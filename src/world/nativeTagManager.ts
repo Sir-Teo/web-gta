@@ -36,7 +36,7 @@ export class NativeTagManager {
  /** CTagManager::UpdateNumTagged (0x49CDE0). */
  updateNumTagged(){this.numTagged=this.tags.filter(t=>t.alpha>ALPHA_TAGGED).length;}
  /** CTagManager::GetPercentageTagged (0x49CDA0). */
- percentageTagged(){return this.numTags?Math.trunc(this.numTagged/this.numTags*100):0;}
+ percentageTagged(){return this.numTags?Math.trunc(Math.fround(Math.fround(this.numTagged/this.numTags)*100)):0;}
  /** CWorld::SprayPaintWorld (0x565B70) for the tags within `radius` (3D, from each tag's origin) of a spray-can shot:
   * each gains 8 alpha, capped at 255. `painted` when one reached 255 this time. The original takes the first 15
   * buildings CWorld::FindObjectsInRange returns, tag or not; only tags are considered here. */

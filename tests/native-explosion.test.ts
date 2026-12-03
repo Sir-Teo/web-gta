@@ -1,5 +1,23 @@
-import {describe,expect,it} from 'vitest';
+import {describe,expect,it,vi} from 'vitest';
 import {EXPLOSION,explosionDirection,explosionFalloff,explosionOnObject,explosionOnPed,explosionOnVehicle,explosionParams,explosionUnfreezes} from '../src/combat/nativeExplosion';
+import {WeaponSystem} from '../src/weapons/WeaponSystem';
+
+it.each([
+ {type:'car',rotation:{x:0,y:0,z:0,w:1},draws:[0,32767,0],at:{x:8.5,y:19,z:27}},
+ {type:'car',rotation:{x:Math.SQRT1_2,y:0,z:0,w:Math.SQRT1_2},draws:[32767,0,32767],at:{x:11.5,y:14,z:30}},
+ {type:'mtruck',rotation:{x:0,y:0,z:0,w:1},draws:[0,32767,0],at:{x:9.8,y:19,z:29.6}},
+])('places a $type wreck explosion using its body axes and world height',({type,rotation,draws,at})=>{
+ const car={modelId:412,pendingExplosion:true,assets:{vehicle:{type},collision:{bounds:{max:[2,4,2]}}},
+  car:{body:{translation:()=>({x:10,y:20,z:30}),rotation:()=>rotation}}};
+ const explode=vi.fn(),host=Object.assign(Object.create(WeaponSystem.prototype),{explode,fleet:()=>({cars:[car]})});
+ const random=vi.spyOn(Math,'random');for(const draw of draws)random.mockReturnValueOnce(draw/32768);
+ try{host.releaseExplosions();}finally{random.mockRestore();}
+ expect(explode).toHaveBeenCalledOnce();
+ const [position,kind,victim]=explode.mock.calls[0];
+ expect([position.x,position.y,position.z]).toEqual([expect.closeTo(at.x,9),expect.closeTo(at.y,9),expect.closeTo(at.z,9)]);
+ expect(kind).toBe(EXPLOSION.car);
+ expect(victim).toBe(car);
+});
 
 describe('CExplosion::AddExplosion parameters',()=>{
  it('sets radius, force and damage share per type',()=>{

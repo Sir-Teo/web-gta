@@ -1,5 +1,328 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
+
+test('scripted rammers back off from their target, not a different vehicle in contact',async({page})=>{
+ await page.goto('/models.html');
+ const results=await page.evaluate(async()=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldCar},{loadFixedWorldBike},{loadWorldRoadMaterials},{WorldCar},{WorldBike},{Simulation},{ScriptCarMissions},{THREE,RAPIER}]=await Promise.all([
+   '/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldCar.ts','/src/assets/fixedWorldBike.ts','/src/assets/worldRoadMaterials.ts',
+   '/src/simulation/WorldCar.ts','/src/simulation/WorldBike.ts','/src/simulation/Simulation.ts','/src/simulation/ScriptCarMissions.ts','/tests/fixtures/native-render-dependencies.ts'
+  ].map(p=>import(p)));
+  await RAPIER.init();
+  const base=new URL('/play/world/',location.href).href,catalog=await openStaticWorldVehicles(await openStaticWorld(base)),road=await loadWorldRoadMaterials(base);
+  const sim=new Simulation(),scene=new THREE.Scene(),at=(x:number,z:number)=>({x,y:5,z});
+  const selection={modelId:492,primaryColor:-1,secondaryColor:-1},stop={x:0,y:0,z:0};
+  const car=new WorldCar(sim,scene,await loadFixedWorldCar(catalog,selection),at(0,0),road,0);
+  const target=new WorldCar(sim,scene,await loadFixedWorldCar(catalog,selection),at(0,-10),road,0);
+  const bike=new WorldBike(sim,scene,await loadFixedWorldBike(catalog,{...selection,modelId:461}),at(15,0),0);
+  const place=(vehicle:typeof car,x:number,z:number)=>{
+   const body=vehicle.car.body;
+   body.setTranslation(at(x,z),true);body.setRotation({x:0,y:0,z:0,w:1},true);body.setLinvel(stop,true);body.setAngvel(stop,true);
+  };
+  try{
+   return [[car,bike],[bike,car]].map(([rammer,other])=>{
+    const missions=new ScriptCarMissions(()=>undefined);
+    missions.carMission(rammer,{mission:16,target,cruise:20,style:2});
+    const tick=(dt=1/60)=>{missions.step(dt);return rammer.autopilot.native;};
+    const stepPhysics=()=>{sim.world.step();rammer.afterStep();rammer.car.body.setLinvel(stop,true);};
+    place(rammer,0,0);place(other,0,-1.7);place(target,.6,-10);stepPhysics();
+    const unrelatedContact=rammer.hasBodyContact(other),before=tick();
+    place(rammer,0,0);place(other,15,0);place(target,.6,-1.7);stepPhysics();
+    const targetContact=rammer.hasBodyContact(target),reverse=tick();
+    place(rammer,0,0);place(target,.6,-10);stepPhysics();
+    const separated=!rammer.hasBodyContact(target),holding=tick(.79);tick(.02);
+    return {unrelatedContact,before,targetContact,reverse,separated,holding,resumed:tick(),mission:missions.mission(rammer)};
+   });
+  }finally{bike.dispose();car.dispose();target.dispose();sim.dispose();}
+ });
+ for(const result of results){
+  expect(result.unrelatedContact).toBe(true);
+  expect(result.before.gas).toBeGreaterThan(0);
+  expect(result.targetContact).toBe(true);
+  expect(result.reverse.gas).toBe(-.5);
+  expect(result.separated).toBe(true);
+  expect(result.holding.gas).toBe(-.5);
+  expect(result.resumed.gas).toBeGreaterThan(0);
+  expect(result.mission).toBe('ramCarClose');
+ }
+});
+
+test('a scripted avoid-cars driver steers around CJ and a collidable lamp without changing its gas or brake',async({page})=>{
+ test.setTimeout(180000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await page.waitForFunction(()=>(window as any).__game?.missionForProfiling()?.snapshot()?.started&&
+  (window as any).__game.state()?.player?.grounded,undefined,{timeout:60000});
+ await endStoryMission(page);
+ const made=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  const cj=g.state().player.position,at={x:cj.x,y:-cj.z-5,z:cj.y+2.5};
+  w.freezePedPosition(1,true);
+  return {at,car:m.vehicles.create(400,at,0),driver:m.peds.create(4,'MALE01',{...at,x:at.x-1.6})};
+ });
+ await page.waitForFunction(({car,driver})=>{
+  const m=(window as any).__game.missionForProfiling();return !!(m.vehicles.entity(car)&&m.peds.entity(driver));
+ },made,{timeout:45000});
+ await page.evaluate(({car,driver})=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.freezeVehiclePosition(car,true);
+  w.warpPedIntoCar(driver,car);
+ },made);
+ await page.waitForFunction(({driver})=>!!(window as any).__game.missionForProfiling().peds.entity(driver)?.rider,made,{timeout:30000});
+ await page.evaluate(({car,driver,at})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  const body=m.vehicles.entity(car).car.body;
+  body.setTranslation({x:at.x,y:at.z,z:-at.y},true);
+  body.setRotation({x:0,y:0,z:0,w:1},true);
+  w.freezeVehiclePosition(car,true);
+  w.givePedScriptedTask(driver,{kind:'carDriveToCoord',vehicle:car,...at,y:at.y+15,speed:10,driveStyle:2,model:-1,drivingStyle:0},0x05d1);
+ },made);
+ const direct=await (await page.waitForFunction(car=>{
+  const p=(window as any).__game.missionForProfiling().vehicles.entity(car)?.autopilot?.native;
+  return p?.gas>.95&&Math.abs(p.steerAngle)<.12?p:null;
+ },made.car)).jsonValue();
+ expect(direct.brake).toBe(0);
+ await page.evaluate(car=>(window as any).__game.missionForProfiling().runtime.world.setVehicleDrivingStyle(car,2),made.car);
+ const around=await (await page.waitForFunction(({car,steer})=>{
+  const p=(window as any).__game.missionForProfiling().vehicles.entity(car)?.autopilot?.native;
+  return p&&Math.abs(p.steerAngle-steer)>.2?p:null;
+ },{car:made.car,steer:direct.steerAngle})).jsonValue();
+ expect(around.gas).toBeCloseTo(direct.gas,2);
+ expect(around.brake).toBe(direct.brake);
+ const straight=()=>page.waitForFunction(({car,steer})=>{
+  const p=(window as any).__game.missionForProfiling().vehicles.entity(car)?.autopilot?.native;
+  return p?.gas>.95&&Math.abs(p.steerAngle-steer)<.12;
+ },{car:made.car,steer:direct.steerAngle});
+ await page.evaluate(({at})=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,at.x+8,at.y+5,-100),made);
+ await straight();
+ const lamp=await page.evaluate(({at,car})=>{
+  const m=(window as any).__game.missionForProfiling();
+  // Keep the lamp test clear of streamed street furniture without unloading the neighborhood.
+  m.vehicles.entity(car).car.body.setTranslation({x:at.x,y:at.z+20,z:-at.y},true);
+  m.runtime.world.freezeVehiclePosition(car,true);
+  m.runtime.world.setVehicleDrivingStyle(car,6);
+  const objects=m.runtime.game.objects;
+  const handle=objects.create(1315,{x:at.x-2.957,y:at.y+5-.147,z:at.z+20},{external:false,missionCleanup:false}).handle;
+  objects.setUsesCollision(handle,false);
+  return handle;
+ },made);
+ await page.waitForFunction(handle=>!!(window as any).__game.scriptObjectViews()?.bodyOf(handle),lamp,{timeout:45000});
+ await straight();
+ await page.evaluate(handle=>(window as any).__game.missionForProfiling().runtime.game.objects.setUsesCollision(handle,true),lamp);
+ const lampTurn=await (await page.waitForFunction(({car,steer})=>{
+  const p=(window as any).__game.missionForProfiling().vehicles.entity(car)?.autopilot?.native;
+  return p?.gas>.95&&Math.abs(p.steerAngle-steer)>.15?p:null;
+ },{car:made.car,steer:direct.steerAngle})).jsonValue();
+ const width=await page.evaluate(car=>(window as any).__game.missionForProfiling().vehicles.entity(car).nativeBody.boundsMax.x,made.car);
+ expect(Math.abs(lampTurn.steerAngle-direct.steerAngle)).toBeCloseTo((2.4*width+.3)/10,2);
+ expect(lampTurn.gas).toBeCloseTo(direct.gas,2);
+ expect(lampTurn.brake).toBe(direct.brake);
+ await page.evaluate(handle=>(window as any).__game.missionForProfiling().runtime.game.objects.setUsesCollision(handle,false),lamp);
+ await straight();
+});
+
+test('a moving style-6 driver weaves around a parked vehicle until its collision is disabled',async({page})=>{
+ test.setTimeout(180000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await page.waitForFunction(()=>(window as any).__game?.missionForProfiling()?.snapshot()?.started&&
+  (window as any).__game.state()?.player?.grounded,undefined,{timeout:60000});
+ await endStoryMission(page);
+ const made=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),cj=g.state().player.position;
+  const at={x:cj.x,y:-cj.z,z:cj.y+22};
+  return {at,car:m.vehicles.create(400,at,0),parked:m.vehicles.create(400,{...at,x:at.x+1.3,y:at.y+11},0),
+   driver:m.peds.create(4,'MALE01',{x:cj.x-2,y:-cj.z,z:cj.y})};
+ });
+ await page.waitForFunction(({car,parked,driver})=>{
+  const m=(window as any).__game.missionForProfiling();return !!(m.vehicles.entity(car)&&m.vehicles.entity(parked)&&m.peds.entity(driver));
+ },made,{timeout:45000});
+ await page.evaluate(({car,parked,driver,at})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  for(const [handle,dx,dy] of [[car,0,0],[parked,1.3,11]]){
+   const body=m.vehicles.entity(handle).car.body;
+   body.setTranslation({x:at.x+dx,y:at.z,z:-at.y-dy},true);
+   body.setRotation({x:0,y:0,z:0,w:1},true);
+   w.freezeVehiclePosition(handle,true);
+  }
+  w.warpPedIntoCar(driver,car);
+ },made);
+ await page.waitForFunction(({driver})=>!!(window as any).__game.missionForProfiling().peds.entity(driver)?.rider,made,{timeout:30000});
+ await page.evaluate(({car,driver,at})=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.givePedScriptedTask(driver,{kind:'carDriveToCoord',vehicle:car,...at,y:at.y+19,speed:30,driveStyle:2,model:-1,drivingStyle:6},0x05d1);
+ },made);
+ await page.waitForFunction(car=>Math.abs((window as any).__game.missionForProfiling().vehicles.entity(car)?.autopilot?.native?.steerAngle)<.03,made.car);
+ await page.evaluate(car=>{
+  const m=(window as any).__game.missionForProfiling(),body=m.vehicles.entity(car).car.body;
+  m.runtime.world.freezeVehiclePosition(car,false);
+  body.lockRotations(true,true);
+  body.setLinvel({x:0,y:0,z:-10},true);
+ },made.car);
+ const around=await (await page.waitForFunction(car=>{
+  const p=(window as any).__game.missionForProfiling().vehicles.entity(car)?.autopilot?.native;
+  return p?.steerAngle>.15?p:null;
+ },made.car, {timeout:3000})).jsonValue();
+ expect(around.steerAngle/(Math.PI/30)).toBeCloseTo(Math.round(around.steerAngle/(Math.PI/30)),2);
+ await page.evaluate(parked=>(window as any).__game.missionForProfiling().runtime.world.setVehicleCollision(parked,false),made.parked);
+ await page.waitForFunction(car=>{
+  const p=(window as any).__game.missionForProfiling().vehicles.entity(car)?.autopilot?.native;
+  return p?.gas>0&&Math.abs(p.steerAngle)<.03;
+ },made.car,{timeout:3000});
+});
+
+test('a scripted road driver brakes for the authored barrier but not the lookalike',async({page})=>{
+ test.setTimeout(120000);
+ const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await page.waitForFunction(()=>(window as any).__game?.missionForProfiling()?.snapshot()?.started&&
+  (window as any).__game.state()?.player?.grounded,undefined,{timeout:60000});
+ await endStoryMission(page);
+ const made=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),{world,game}=m.runtime,p=g.state().player.position;
+  g.traffic().noSpawn=()=>true;
+  g.pedestrians().limits=()=>({civilians:0,total:0});g.pedestrians().removeAllRandomPeds();
+  world.freezePedPosition(1,true);
+  const at={x:p.x+8,y:-p.z+7,z:p.y};
+  const car=m.vehicles.create(400,at,90),driver=m.peds.create(4,'MALE01',{...at,y:at.y+2});
+  const spawn=(id:number,offset:number)=>{
+   const {handle}=game.objects.create(id,{...at,x:at.x-offset},{external:false,missionCleanup:false});
+   game.objects.setUsesCollision(handle,false);return handle;
+  };
+  return {at,car,driver,barrier:spawn(1459,25),lookalike:spawn(1228,6)};
+ });
+ await page.waitForFunction(({car,driver,barrier,lookalike})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),views=g.scriptObjectViews();
+  return m.vehicles.entity(car)&&m.peds.entity(driver)&&views?.bodyOf(barrier)&&views?.bodyOf(lookalike);
+ },made,{timeout:45000});
+ await page.evaluate(({car,driver})=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.freezeVehiclePosition(car,true);w.warpPedIntoCar(driver,car);
+ },made);
+ await page.waitForFunction(({driver})=>!!(window as any).__game.missionForProfiling().peds.entity(driver)?.rider,made,{timeout:30000});
+ await page.waitForFunction(()=>(window as any).__game.scriptCars().pathAreas()?.size>0);
+ const spot=await page.evaluate(async({car,at,barrier,lookalike})=>{
+  const routeModule='/src/simulation/trafficRoute.ts',controlModule='/src/vehicle/nativeCarCtrl.ts';
+  const [{trafficLinks,travelLink},{lanePoint}]:[typeof import('../../src/simulation/trafficRoute'),typeof import('../../src/vehicle/nativeCarCtrl')]=
+   await Promise.all([import(routeModule),import(controlModule)]);
+  const g=(window as any).__game,m=g.missionForProfiling(),e=m.vehicles.entity(car),body=e.car.body,pilot=g.scriptCars();
+  const areas:ReadonlyMap<number,import('../../src/assets/pathNodes').PathArea>=pilot.pathAreas();
+  const dist=(n:import('../../src/assets/pathNodes').PathNode)=>Math.hypot(n.position[0]-at.x,n.position[1]-at.y,n.position[2]-at.z);
+  const nodes=[...areas.values()].flatMap(a=>a.nodes.slice(0,a.vehicleCount)).filter(n=>dist(n)<65).sort((a,b)=>dist(a)-dist(b));
+  for(const node of nodes)for(const link of trafficLinks(areas,node,true)){
+   const next=trafficLinks(areas,link.to,true).find(l=>l.to!==node&&l.dx*link.dx+l.dz*link.dz>.5&&!l.navigation.bridgeLights&&!l.navigation.trafficLightState);
+   if(!next||link.navigation.bridgeLights||link.navigation.trafficLightState||next.to.behaviour===10)continue;
+   const atLink=travelLink(link),nextLink=travelLink(next),lane=lanePoint(atLink,0);
+   if(Math.hypot(atLink.position.x-nextLink.position.x,atLink.position.y-nextLink.position.y)<1)continue;
+   const {x:fx,y:fy}=atLink.forward,yaw=Math.atan2(-fx,fy),pos={x:lane.x-fx*8,y:lane.y-fy*8,z:link.from.position[2]+.7};
+   body.setTranslation({x:pos.x,y:pos.z,z:-pos.y},true);
+   body.setRotation({x:0,y:Math.sin(yaw/2),z:0,w:Math.cos(yaw/2)},true);
+   const {objects}=m.runtime.game;
+   objects.setPosition(lookalike,{x:pos.x+fx*6,y:pos.y+fy*6,z:pos.z});
+   objects.setPosition(barrier,{x:pos.x+fx*25,y:pos.y+fy*25,z:pos.z});
+   pilot.wander(e,{style:6,cruise:20});
+   Object.assign(pilot.missions.get(e),{link,cruiseNext:next});
+   return {x:pos.x+fx*6,y:pos.y+fy*6,z:pos.z};
+  }
+  throw new Error(`No nearby pair of packed road links for the braking fixture (${nodes.length} nodes near ${at.x}, ${at.y}, ${at.z})`);
+ },made);
+ const observe=async(speed:number)=>{
+  let result;
+  await expect.poll(async()=>JSON.stringify(result=await page.evaluate(car=>{
+   const g=(window as any).__game,e=g.missionForProfiling().vehicles.entity(car),m=g.scriptCars().missions.get(e);
+   return {road:m?.roadControl??null,pedals:e.autopilot?.native??null,mission:m?.kind,
+    link:m?.link?.to.address,next:m?.cruiseNext?.to.address,blocker:e.obstructingEntity?.modelId};
+  },made.car)),{timeout:6000}).toContain(`"trafficSpeed":${speed}}`);
+  return result;
+ };
+ expect(await observe(20)).toMatchObject({road:{light:false,bridge:false},pedals:{brake:0}});
+ const enabled=await page.evaluate(({barrier,spot})=>{
+  const g=(window as any).__game;
+  g.missionForProfiling().runtime.game.objects.setPosition(barrier,spot);
+  const body=g.scriptObjectViews().bodyOf(barrier);
+  return Array.from({length:body.numColliders()},(_,i)=>body.collider(i).isEnabled());
+ },{barrier:made.barrier,spot});
+ expect(enabled.length).toBeGreaterThan(0);
+ expect(enabled.every(on=>!on)).toBe(true);
+ expect(await observe(10)).toMatchObject({road:{light:false,bridge:false}});
+ await page.evaluate(({car})=>(window as any).__game.missionForProfiling().runtime.world.setVehicleDrivingStyle(car,5),made);
+ await observe(20);
+ await page.evaluate(({car})=>(window as any).__game.missionForProfiling().runtime.world.setVehicleDrivingStyle(car,4),made);
+ expect(await observe(0)).toMatchObject({road:{light:false,bridge:false},pedals:{gas:0,brake:1}});
+ await page.evaluate(({car,barrier})=>{
+  const {world,game}=(window as any).__game.missionForProfiling().runtime;
+  world.setVehicleDrivingStyle(car,6);game.objects.remove(barrier);
+ },made);
+ expect(await observe(20)).toMatchObject({pedals:{brake:0}});
+ expect(errors).toEqual([]);
+});
+
+test('a seated NPC scans for vehicles while CJ retains the list from before entry',async({page})=>{
+  test.setTimeout(180000);
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto('/');
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+  await page.waitForFunction(()=>(window as any).__game?.missionForProfiling()?.snapshot()?.started&&
+   (window as any).__game.state()?.player?.grounded,undefined,{timeout:60000});
+  await endStoryMission(page);
+  const made=await page.evaluate(()=>{
+   const g=(window as any).__game,m=g.missionForProfiling(),q=g.state().player.position;
+   const at={x:q.x,y:-q.z,z:q.y+4},goal={...at,x:at.x+.5,z:at.z+4};
+   return {at,goal,car:m.vehicles.create(400,at,0),cached:m.vehicles.create(400,{...at,x:at.x-8},0)};
+  });
+  const waitVehicle=async(h:number)=>page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),h,{timeout:45000});
+  const waitScan=async()=>{
+   const from=await page.evaluate(()=>(window as any).__game.gameTimeMs());
+   await page.waitForFunction(from=>(window as any).__game.gameTimeMs()>=from+750,from,{timeout:20000});
+  };
+  await waitVehicle(made.car);await waitVehicle(made.cached);
+  await page.evaluate(({car,cached,at})=>{
+   const g=(window as any).__game,w=g.missionForProfiling().runtime.world;
+   w.freezeVehiclePosition(car,true);w.freezeVehiclePosition(cached,true);
+   w.setCarCoordinatesNoOffset(car,at.x,at.y,at.z);
+  },made);
+  await waitScan();
+  await page.evaluate(car=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(1,car),made.car);
+  await page.waitForFunction(car=>(window as any).__game.missionForProfiling().runtime.world.pedIsSittingInCar(1,car),made.car);
+  const late=await page.evaluate(goal=>(window as any).__game.missionForProfiling().vehicles.create(400,goal,0),made.goal);
+  await waitVehicle(late);
+  await page.evaluate(({late,goal})=>{
+   const w=(window as any).__game.missionForProfiling().runtime.world;
+   w.freezeVehiclePosition(late,true);w.setCarCoordinatesNoOffset(late,goal.x,goal.y,goal.z);
+  },{late,goal:made.goal});
+  const opcode=0x05d1;
+  const order=(driver:number)=>page.evaluate(({driver,car,goal,opcode})=>{
+   const w=(window as any).__game.missionForProfiling().runtime.world;
+   w.setVehicleMission(car,11);w.setVehicleCruiseSpeed(car,21);w.setVehicleDrivingStyle(car,4);
+   w.givePedScriptedTask(driver,{kind:'carDriveToCoord',vehicle:car,...goal,speed:10,driveStyle:2,model:-1,drivingStyle:2},opcode);
+  },{driver,car:made.car,goal:made.goal,opcode});
+  const inspect=(driver:number)=>page.evaluate(({driver,car,opcode,goal})=>{
+   const g=(window as any).__game,m=g.missionForProfiling(),e=m.vehicles.entity(car),pilot=g.scriptCars();
+   const at=m.vehicles.positionOf(car),gap=Math.hypot(at.x-goal.x,at.y-goal.y,at.z-goal.z);
+   return {status:m.runtime.world.scriptTaskStatus(driver,opcode),kind:pilot.mission(e),...pilot.autopilotSettings(e),scripted:!!e.scriptDriven,gap};
+  },{driver,car:made.car,opcode,goal:made.goal});
+  const restored={status:7,cruiseSpeed:21,drivingStyle:4,scripted:false};
+  await order(1);await waitScan();
+  expect(await inspect(1)).toMatchObject({status:1,scripted:true});
+  await page.evaluate(({cached,late,goal})=>{
+   const w=(window as any).__game.missionForProfiling().runtime.world;
+   w.deleteVehicle(late);w.setCarCoordinatesNoOffset(cached,goal.x,goal.y,goal.z);
+  },{cached:made.cached,late,goal:made.goal});
+  await expect.poll(()=>inspect(1),{timeout:10000}).toMatchObject({...restored,kind:'none'});
+  expect((await inspect(1)).gap).toBeGreaterThan(3);
+  const driver=await page.evaluate(({car,at})=>{
+   const m=(window as any).__game.missionForProfiling();
+   m.runtime.world.warpPedFromCarToCoord(1,at.x-5,at.y,at.z-4);
+   return m.peds.createInCar(4,'MALE01',car,'driver');
+  },made);
+  await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h)?.rider,driver,{timeout:30000});
+  await waitScan();await order(driver);
+  await expect.poll(()=>inspect(driver),{timeout:10000}).toMatchObject({...restored,kind:'stopForever'});
+  expect((await inspect(driver)).gap).toBeGreaterThan(3);
+  expect(errors).toEqual([]);
+});
+
 /** TASK_CAR_DRIVE_TO_COORD: a script ped at the wheel of a script car drives it to the point on CCarAI's coordinate
  * mission, the car's mission clears inside 3 units, and the task is over. */
 test('a script driver takes its car to a point',async({page})=>{
@@ -23,20 +346,33 @@ test('a script driver takes its car to a point',async({page})=>{
  // Twelve units along the car's heading of 90 (west).
  const goal=await page.evaluate(({car,driver,opcode})=>{
   const m=(window as any).__game.missionForProfiling(),c=m.vehicles.positionOf(car),goal={x:c.x-12,y:c.y,z:c.z};
-  m.runtime.world.givePedScriptedTask(driver,{kind:'carDriveToCoord',vehicle:car,...goal,speed:10,driveStyle:0,model:-1,drivingStyle:2},opcode);
+  m.runtime.world.setVehicleCruiseSpeed(car,10);
+  m.runtime.world.setVehicleDrivingStyle(car,4);
+  m.runtime.world.setVehicleMission(car,11);
+  m.runtime.world.givePedScriptedTask(driver,{kind:'carDriveToCoord',vehicle:car,...goal,speed:0,driveStyle:0,model:-1,drivingStyle:2},opcode);
   return goal;
  },{...made,opcode:DRIVE});
  const status=()=>page.evaluate(({driver,opcode})=>(window as any).__game.missionForProfiling().runtime.world.scriptTaskStatus(driver,opcode),{driver:made.driver,opcode:DRIVE});
  await expect.poll(status,{timeout:5000}).toBe(1);
+ expect(await page.evaluate(car=>{
+  const g=(window as any).__game,c=g.missionForProfiling().vehicles.entity(car);
+  return g.scriptCars().missions.get(c)?.cruise;
+ },made.car)).toBe(10);
  await expect.poll(status,{timeout:60000}).toBe(7);
  const at=await page.evaluate(({car})=>(window as any).__game.missionForProfiling().vehicles.positionOf(car),made);
  expect(Math.hypot(at.x-goal.x,at.y-goal.y)).toBeLessThan(6);
- // TASK_CAR_TEMP_ACTION 6 (TEMPACT_HANDBRAKESTRAIGHT) for a second: running, then over.
+ const restored=()=>page.evaluate(car=>{
+  const g=(window as any).__game,e=g.missionForProfiling().vehicles.entity(car),pilot=g.scriptCars();
+  return {kind:pilot.mission(e),...pilot.autopilotSettings(e)};
+ },made.car);
+ expect(await restored()).toEqual({kind:'stopForever',cruiseSpeed:10,drivingStyle:4});
+ // TASK_CAR_TEMP_ACTION 6 (TEMPACT_HANDBRAKESTRAIGHT) ends even though the restored mission is still running.
  const TEMP=0x06c7,WANDER=0x05d2;
  const temp=()=>page.evaluate(({driver,opcode})=>(window as any).__game.missionForProfiling().runtime.world.scriptTaskStatus(driver,opcode),{driver:made.driver,opcode:TEMP});
  await page.evaluate(({car,driver,opcode})=>(window as any).__game.missionForProfiling().runtime.world.givePedScriptedTask(driver,{kind:'carTempAction',vehicle:car,actionId:6,time:1000},opcode),{...made,opcode:TEMP});
  await expect.poll(temp,{timeout:5000}).toBe(1);
  await expect.poll(temp,{timeout:10000}).toBe(7);
+ expect(await restored()).toEqual({kind:'stopForever',cruiseSpeed:10,drivingStyle:4});
  // TASK_CAR_DRIVE_WANDER: the car drives off along the roads and the task keeps running.
  await page.evaluate(({car,driver,opcode})=>(window as any).__game.missionForProfiling().runtime.world.givePedScriptedTask(driver,{kind:'carDriveWander',vehicle:car,speed:10,drivingMode:2},opcode),{...made,opcode:WANDER});
  const wanderFrom=await page.evaluate(({car})=>(window as any).__game.missionForProfiling().vehicles.positionOf(car),made);
@@ -58,6 +394,17 @@ test('a script driver takes its car to a point',async({page})=>{
   return {target:cam?.target,car:{x:now.x,y:now.z,z:-now.y},position:cam?.position};
  },made);
  expect(camera.target.x).toBeCloseTo(camera.car.x,1);expect(camera.target.z).toBeCloseTo(camera.car.z,1);
+ // A removed driver cannot continue retasking the car.
+ await page.evaluate(({car,driver,opcode})=>{
+  const m=(window as any).__game.missionForProfiling(),at=m.vehicles.positionOf(car);
+  m.runtime.world.givePedScriptedTask(driver,{kind:'carDriveToCoord',vehicle:car,...at,x:at.x+60,speed:10,driveStyle:2,model:-1,drivingStyle:2},opcode);
+ },{...made,opcode:DRIVE});
+ await expect.poll(status).toBe(1);
+ await page.evaluate(driver=>(window as any).__game.missionForProfiling().runtime.world.deletePed(driver),made.driver);
+ await expect.poll(()=>page.evaluate(car=>{
+  const g=(window as any).__game,c=g.missionForProfiling().vehicles.entity(car);
+  return g.scriptCars().carTaskRunning(c);
+ },made.car)).toBe(false);
  // MARK_CAR_AS_NO_LONGER_NEEDED: the car is a random one again and off the script's mission; its doors, never locked,
  // stay as they were.
  const released=await page.evaluate(({car})=>{

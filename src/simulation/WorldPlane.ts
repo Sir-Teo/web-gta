@@ -342,6 +342,7 @@ export class WorldPlane {
  movingPartPad=0;
  private movingBounds?:import('../assets/col').ColModel['bounds'];
  private physical:ReturnType<typeof installNativeVehicleBody>;private handling:ReturnType<typeof prepareHandling>;
+ get maxFlatVelocity(){return this.handling.maxFlatVelocity;}
  /** Native-coordinate water height query (WATER.DAT). */
  waterLevel?:(x:number,y:number,z?:number,touchingWater?:boolean,normal?:number[])=>number|undefined;
  private water={touching:false,buoyancy:0,rotorSpeed:0};inWater=false;drowning=false;private visual:ReturnType<typeof modelObject>;private ambient=nativeAmbientState();

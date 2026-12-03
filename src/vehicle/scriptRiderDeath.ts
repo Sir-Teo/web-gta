@@ -7,7 +7,11 @@ interface RiderDeathState {
  * Existing seated poses handle a car corpse; an attached one needs a held death clip. */
 export function scriptRiderDeath(rider:RiderDeathState,now:number,animation:(file:string,name:string)=>Promise<NativeAnimation|undefined>,name='ko_shot_front',file='PED'){
  if(rider.gone||rider.health<=0)return;
- rider.health=0;rider.diedInSeat=true;rider.driveBy=undefined;rider.clip=undefined;
+ rider.health=0;rider.diedInSeat=true;
+ playScriptRiderDeath(rider,now,animation,name,file);
+}
+export function playScriptRiderDeath(rider:RiderDeathState,now:number,animation:(file:string,name:string)=>Promise<NativeAnimation|undefined>,name='ko_shot_front',file='PED'){
+ rider.driveBy=undefined;rider.clip=undefined;
  if(!rider.offset)return;
  const own:NonNullable<RiderDeathState['clip']>={name:name.toLowerCase(),started:now,loop:false,hold:true,seconds:Infinity};rider.clip=own;
  void animation(file,name).then(clip=>{if(rider.gone||rider.clip!==own)return;own.animation=clip;own.failed=!clip;}).catch(()=>{if(!rider.gone&&rider.clip===own)own.failed=true;});

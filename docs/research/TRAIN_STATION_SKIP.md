@@ -29,8 +29,10 @@ InitTrains then finds each station's nearest node across all tracks and reads th
 
 The shipped post-initialization station coordinates are retained in TRAIN_STATIONS and checked against the
 original tracks.dat marks. Custom track packs that change those marks need corresponding coordinate integration.
-The existing train factory still assumes the nearest node across all tracks; its native creation routine remains
-unreversed. Station stopping, passenger boarding, player train driving and derailment remain separate work.
+The train factory uses the nearest node across all tracks to select the line, then projects the engine onto it
+when the coordinates match a segment ([PC placement evidence](../FIDELITY_AUDIT.md#mission-trains)).
+[Ambient station stopping](../FIDELITY_AUDIT.md#mission-trains) now uses the PC directional speed cap and
+dwell timers. Passenger boarding, player train driving and derailment remain separate work.
 The main host's LOAD_SCENE remains a no-op; this change does not provide native synchronous destination streaming.
 Invalid custom unlock state with no allowed stations returns unsupported rather than reproducing a native endless
 search. None of these checks establishes a complete train activity play-through.

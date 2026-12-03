@@ -1,8 +1,9 @@
 import { expect, test } from 'vitest';
 import { Quaternion, Vector3 } from 'three';
-import { arrestOpensDriverDoor, bustPullProgress, BUST_PULL_RANGE, BUST_PULL_SECONDS } from '../src/simulation/WorldPolice';
+import { arrestOpensDriverDoor } from '../src/police/nativeArrest';
+import { bustPullProgress, BUST_PULL_RANGE, BUST_PULL_SECONDS } from '../src/simulation/WorldPolice';
 
-test('bust pull accumulates door-hold time and resets on any gap', () => {
+test('bike pull accumulates reach time and resets on any gap', () => {
   expect(BUST_PULL_RANGE).toBe(3.5);
   expect(BUST_PULL_SECONDS).toBe(1.5);
   let progress = 0;

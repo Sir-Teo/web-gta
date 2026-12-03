@@ -139,11 +139,11 @@ describe('CWanted hands the scanner a crime that raised the level',()=>{
  test('with where it was committed, a queued crime keeping its place',()=>{
   const w=new NativeWanted(),heard:[number,{x:number}|undefined][]=[];
   let at={x:1,y:2,z:3};w.crimePosition=()=>at;w.onLevelRaisedByCrime=(type,position)=>heard.push([type,position]);
-  w.reportCrime(CRIME.damageCar,'ped1',()=>0);at={x:9,y:9,z:9};w.update(.6,true,false,false);
+  w.reportCrime(CRIME.damageCar,'ped1',()=>0);at={x:9,y:9,z:9};w.update(.6,true);
   expect(heard).toEqual([]);// 30 chaos: no star yet
-  w.reportCrime(CRIME.damageCar,'ped2',()=>0);at={x:5,y:5,z:5};w.update(.6,true,false,false);
+  w.reportCrime(CRIME.damageCar,'ped2',()=>0);at={x:5,y:5,z:5};w.update(.6,true);
   expect(heard).toEqual([[CRIME.damageCar,{x:9,y:9,z:9}]]);
-  w.reportCrime(CRIME.damageCar,'ped3',()=>0);w.update(.6,true,false,false);expect(heard).toHaveLength(1);// still one star
+  w.reportCrime(CRIME.damageCar,'ped3',()=>0);w.update(.6,true);expect(heard).toHaveLength(1);// still one star
  });
 });
 

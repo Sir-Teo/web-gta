@@ -129,7 +129,7 @@ test('a driving task on the player hands his car to its autopilot until it is ov
  tasks.step(1/30,body());expect(tasks.active).toBe(true);
  running=false;tasks.step(1/30,body());expect(tasks.active).toBe(false);expect(log).toEqual(['start carTempAction','end']);
  // Replaced mid-drive, the car is given back first.
- tasks.give({kind:'carDriveToCoord',vehicle:3,x:0,y:0,z:0,cruise:10,style:0,accurate:false,straight:false},body());tasks.step(1/30,body());
+ tasks.give({kind:'carDriveToCoord',vehicle:3,x:0,y:0,z:0,cruise:10,style:0,mode:0},body());tasks.step(1/30,body());
  tasks.give({kind:'standStill',seconds:1},body());
  expect(log).toEqual(['start carTempAction','end','start carDriveToCoord','end']);
  // Not in the named car: the task is over at once.

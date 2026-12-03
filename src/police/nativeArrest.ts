@@ -31,6 +31,13 @@ export function policePursuitWeapon(o:{current:CopWeapon;wantedLevel:number;
 export const ARREST_REACH=3,ARREST_HEIGHT=2;
 /** CTaskComplexFallAndGetUp::SetDownTime(100'000) on the arrested suspect. */
 export const ARREST_DOWN_TIME=100;
+/** CTaskComplexArrestPed::CreateFirstSubTask opens the door unless the car is upside down or on its side. */
+export function arrestOpensDriverDoor(q:{x:number;y:number;z:number;w:number}){
+ const upZ=1-2*(q.x*q.x+q.z*q.z),rightZ=2*(q.x*q.y+q.w*q.z);
+ return upZ>-.9&&Math.abs(rightZ)<.8;
+}
+/** CCarEnterExit::ms_fMaxSpeed_CanDragPedOut, in native units per frame (5 m/s). */
+export const COP_DOOR_SPEED_LIMIT=.1;
 /** The on-foot arrest test. Positions share one frame; `up` picks the vertical axis. */
 export function copCanArrest(o:{cop:{x:number;y:number;z:number};suspect:{x:number;y:number;z:number};suspectFalling:boolean;up:'y'|'z'}){
  if(!o.suspectFalling)return false;

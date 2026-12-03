@@ -1,20 +1,50 @@
-import {TRAIN_STATIONS,TRAIN_TYPES,findClosestTrackNode,type TrainTrack} from './nativeTrainTracks';
-/* CTrain for the trains a script makes, pinned gta-reversed Train.cpp. ProcessControl (0x6F86A0), SetTrainSpeed,
+import {TRAIN_STATIONS,TRAIN_TYPES,findClosestTrackNode,stationDistances,type TrainTrack} from './nativeTrainTracks';
+/* CTrain on its rails, pinned gta-reversed Train.cpp. ProcessControl (0x6F86A0), SetTrainSpeed,
  * SetTrainCruiseSpeed, FindNumCarriagesPulled and the mission-train removal and release are reversed and followed
- * for a train on its rails. CreateMissionTrain is not reversed; what is here is what ProcessControl needs of it:
- * - the train starts at the track node nearest the point (FindClosestTrackNode, over every track);
+ * for a train on its rails. CreateMissionTrain selects the track by its nearest node, then projects the engine's
+ * requested position onto that track;
  * - its carriages follow the type's table, engine first;
  * - each carriage behind is set its own length along the rails from the one before, so the train runs engine
  *   first: behind it for a clockwise train (which runs up the track's distance) and ahead of the one before
  *   otherwise.
- * Not modelled: a mission train stopping at stations (FindMaximumSpeedToStopAtStations is unreversed, so a mission
- * train does not stop), the player driving a train and derailing (bNotOnARailRoad), the passengers, and
- * TrainHitStuff. SET_TRAIN_FORCED_TO_SLOW_DOWN is kept, but CGameLogic::CalcDistanceToForbiddenTrainCrossing, which
- * it reads, is not ported. Everything is native (x east, y north, z up); speeds are units per 50 fps step. */
+ * Mission trains do not stop at stations. Player train controls and derailment, passengers, and
+ * TrainHitStuff are not modelled. Everything is native (x east, y north, z up); speeds are units per 50 fps step. */
 type V3=[number,number,number];
 /** A carriage model's dimensions as ProcessControl reads them: the collision bounding box's y extent and its lowest
  * z, and the handling's m_fSuspensionLowerLimit. */
 export interface TrainCarriageModel {model:number;boxLength:number;boxMinZ:number;suspensionLowerLimit:number}
+
+/** PC CTrain::FindMaximumSpeedToStopAtStations (0x6F5BA0). */
+export function trainStationControl(train:Pick<NativeTrainCarriage,'trackId'|'railDistance'|'clockwise'>,total:number,stations:readonly number[]){
+ if(train.trackId!==0)return {speed:50,stop:false};
+ const f=Math.fround,offset=train.clockwise?40:-40,half=total*.5,distance=f(train.railDistance);
+ let closest=10_000;
+ for(const station of stations){
+  let delta=f(station)-distance+offset;
+  while(delta>half)delta-=total;
+  while(delta<-half)delta+=total;
+  const ahead=train.clockwise?delta:-delta;
+  if(ahead>0&&ahead<closest)closest=f(ahead);
+ }
+ return {speed:closest<500?f((1-(500-closest)*f(.002))*50):100_000,stop:closest<5};
+}
+
+const crossingDot=(a:V3,b:V3)=>a[2]*b[2]+a[1]*b[1]+a[0]*b[0];
+/** CGameLogic::CalcDistanceToForbiddenTrainCrossing (0x4418E0): distance is horizontal, but heading checks include height. */
+function nearestLockedCrossing(position:V3,cityUnlocked:number,moveSpeed?:V3){
+ const f=Math.fround;
+ let nearest:{distance:number;direction:V3}|undefined;
+ const check=(x:number,y:number)=>{
+  const direction:V3=[f(x-f(position[0])),f(y-f(position[1])),f(-position[2])];
+  if(moveSpeed&&!(crossingDot(direction,moveSpeed)>0))return;
+  const distance=f(Math.hypot(direction[0],direction[1]));
+  if(distance<(nearest?.distance??100_000))nearest={distance,direction};
+ };
+ if(cityUnlocked===0)check(82,-1021);
+ if(cityUnlocked===1)check(-1568,537);
+ if(cityUnlocked<=1)check(2770,277);
+ return nearest;
+}
 
 /** The station IsNextStationAllowed (iOS 0x10047518c) asks about for a train's engine: the first whose StationDist
  * lies beyond the rail distance (none: station 0), or the one before it running anticlockwise; within 100 of that
@@ -54,17 +84,38 @@ export class NativeTrainCarriage {
  /** m_autoPilot.m_nCruiseSpeed. */
  cruiseSpeed=0;
  clockwise=true;isFront=false;isLast=false;missionTrain=true;stopsAtStations=false;stoppedAtStation=false;
- passengersCanEnterAndLeave=false;forceSlowDown=false;notOnARailRoad=false;
+ passengersCanEnterAndLeave=false;forceSlowDown=true;notOnARailRoad=false;
  timeWhenStoppedAtStation=0;
  prev?:NativeTrainCarriage;next?:NativeTrainCarriage;
  /** The matrix ProcessControl writes, and m_vecMoveSpeed. */
  position:V3=[0,0,0];forward:V3=[0,1,0];right:V3=[1,0,0];up:V3=[0,0,1];moveSpeed:V3=[0,0,0];
  constructor(readonly model:TrainCarriageModel){}
+ /** SetNewTrainPosition / FindPositionOnTrackFromCoors (PC 0x6F7140 / 0x6F6CC0). */
+ setPositionOnTrack(track:TrainTrack,point:{x:number;y:number;z:number}){
+  const f=Math.fround,x=f(point.x),y=f(point.y),nodes=track.nodes;
+  this.position=[x,y,f(point.z)];
+  for(let i=0;i<nodes.length;i++){
+   const a=nodes[i],b=nodes[(i+1)%nodes.length],dx=b.x-a.x,dy=b.y-a.y;
+   const length=Math.sqrt(dx*dx+dy*dy);
+   const fraction=f(((x-a.x)*dx+(y-a.y)*dy)/(length*length));
+   if(!(fraction>f(.001)&&fraction<f(1.001)))continue;
+   const ex=f(f(a.x+f(dx*fraction))-x),ey=f(f(a.y+f(dy*fraction))-y);
+   if(!(f(Math.sqrt(f(f(ex*ex)+f(ey*ey))))<3))continue;
+   // The setter interpolates the stored node distances, even on the last-to-first segment.
+   const before=Math.round(a.distance*3)*f(1/3),after=Math.round(b.distance*3)*f(1/3);
+   const rear=f(before+(after-before)*fraction-f(this.model.boxLength)*.5);
+   this.railDistance=rear<0?f(rear+track.totalLength):rear;
+   const [vx,vy,vz]=this.moveSpeed.map(f);
+   const speed=f(Math.sqrt(f(f(f(vz*vz)+f(vy*vy))+f(vx*vx))));
+   this.speed=this.clockwise===(f(f(dy*vy)+f(dx*vx))>0)?-speed:speed;
+   return;
+  }
+ }
  /** FindNumCarriagesPulled. */
  carriagesPulled(){let n=0;for(let c=this.next;c;c=c.next)n++;return n;}
  /** ProcessControl for a carriage on its rails. `timeStep` is CTimer's step in fiftieths of a second, `nowMs` the
   * game clock. */
- processControl(tracks:readonly TrainTrack[],timeStep:number,nowMs:number){
+ processControl(tracks:readonly TrainTrack[],timeStep:number,nowMs:number,cityUnlocked=0,stations?:readonly number[]){
   const track=tracks[this.trackId],nodes=track.nodes,count=nodes.length,total=track.totalLength;
   const old=[...this.position] as V3;
   if(!this.isFront){
@@ -77,23 +128,32 @@ export class NativeTrainCarriage {
    const streak=this.model.model===538;
    let target=this.cruiseSpeed;
    const atStation=(nowMs-this.timeWhenStoppedAtStation)>>>0;
-   if(atStation>=(streak?20000:10000)){
-    if(atStation>=(streak?28000:18000)){
-     if(atStation<(streak?32000:22000)){
-      // The source's loop walks the carriages but clears the engine's own flag each time.
-      if(this.stoppedAtStation)for(let c:NativeTrainCarriage|undefined=this;c;c=c.next)this.stoppedAtStation=false;
-     }
-    }else{
-     target=0;
-     if(this.stoppedAtStation)for(let c:NativeTrainCarriage|undefined=this;c;c=c.next)this.passengersCanEnterAndLeave=false;
-    }
-   }else{
+   const boarding=streak?20_000:10_000,depart=boarding+8_000;
+   if(atStation<boarding){
     target=0;
-    if(!this.stoppedAtStation)for(let c:NativeTrainCarriage|undefined=this;c;c=c.next){this.stoppedAtStation=true;this.passengersCanEnterAndLeave=true;}
+    if(!this.stoppedAtStation)for(let c:NativeTrainCarriage|undefined=this;c;c=c.next){c.stoppedAtStation=true;c.passengersCanEnterAndLeave=true;}
+   }else if(atStation<depart){
+    target=0;
+    if(this.stoppedAtStation)for(let c:NativeTrainCarriage|undefined=this;c;c=c.next)c.passengersCanEnterAndLeave=false;
+   }else if(atStation<depart+4_000){
+    if(this.stoppedAtStation)for(let c:NativeTrainCarriage|undefined=this;c;c=c.next)c.stoppedAtStation=false;
+   }else if(this.stopsAtStations){
+    const station=trainStationControl(this,total,stations??stationDistances(tracks));
+    if(station.stop){target=0;this.timeWhenStoppedAtStation=nowMs;}
+    else target=Math.min(target,station.speed);
    }
    const want=target/50-this.speed;
    if(want>0){this.gas=Math.min(want*30,1)*255;this.brake=0;}
    else{this.gas=0;this.brake=Math.min(want*-30,1)*255;}
+   if(this.forceSlowDown){
+    const crossing=nearestLockedCrossing(this.position,cityUnlocked);
+    if(crossing&&crossing.distance<230){
+     // Block acceleration towards the closest crossing, but brake only if moving towards a locked crossing.
+     this.gas=crossingDot(this.forward,crossing.direction)>0?Math.min(0,this.gas):Math.max(0,this.gas);
+     const ahead=nearestLockedCrossing(this.position,cityUnlocked,this.moveSpeed);
+     if(ahead&&ahead.distance<230)this.brake=512;
+    }
+   }
    const divisor=pulled+3;
    this.speed+=this.gas/256*timeStep*.002/divisor;
    if(this.brake!==0){
@@ -152,19 +212,30 @@ export function findCarriage(train:NativeTrainCarriage,n:number){let c:NativeTra
 /** FindCaboose (unreversed): the last carriage. */
 export function findCaboose(train:NativeTrainCarriage){let c=train;while(c.next)c=c.next;return c;}
 
-/** CreateMissionTrain's layout: the type's carriages on the track node nearest `point`, linked engine first. */
+/** CreateMissionTrain's layout: the type's carriages on the track nearest `point`, linked engine first. */
 export function createMissionTrain(tracks:readonly TrainTrack[],point:{x:number;y:number;z:number},clockwise:boolean,type:number,
  model:(id:number)=>TrainCarriageModel){
+ const {track,node}=findClosestTrackNode(tracks,point);
+ return trainConsist(tracks,track,node,clockwise,type,model,point);
+}
+
+/** Ambient trains start on their selected node and retain the constructor's station-stop flag. */
+export function createAmbientTrain(tracks:readonly TrainTrack[],track:number,node:number,clockwise:boolean,type:number,model:(id:number)=>TrainCarriageModel){
+ return trainConsist(tracks,track,node,clockwise,type,model);
+}
+
+function trainConsist(tracks:readonly TrainTrack[],track:number,node:number,clockwise:boolean,type:number,model:(id:number)=>TrainCarriageModel,
+ missionPoint?:{x:number;y:number;z:number}){
  const layout=TRAIN_TYPES[type];
  if(!layout)throw new Error(`No train type ${type}.`);
- const {track,node}=findClosestTrackNode(tracks,point);
  const carriages=layout.map(id=>new NativeTrainCarriage(model(id)));
  carriages.forEach((c,i)=>{
-  c.trackId=track;c.nodeIndex=node;c.clockwise=clockwise;c.missionTrain=true;
+  c.trackId=track;c.nodeIndex=node;c.clockwise=clockwise;c.missionTrain=!!missionPoint;c.stopsAtStations=!missionPoint;
   c.isFront=i===0;c.isLast=i===carriages.length-1;
   c.prev=carriages[i-1];c.next=carriages[i+1];
   c.length=i===0?0:clockwise?-c.model.boxLength:carriages[i-1].model.boxLength;
   c.railDistance=i===0?tracks[track].nodes[node].distance:carriages[i-1].railDistance+c.length;
+  if(i===0&&missionPoint)c.setPositionOnTrack(tracks[track],missionPoint);
  });
  return carriages;
 }

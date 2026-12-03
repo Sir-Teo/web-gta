@@ -1,6 +1,9 @@
 # Port status
 
 Census 2026-10-22 (gta-reversed `4281f82d8a`); sweep 2026-10-11, 480 s a mission.
+INTRO2 and SWEET4 were refreshed on 2026-12-03 with the [assisted replays](README.md).
+The SWEET4 row uses the run without health or wanted overrides. A later
+[staged pursuit-to-finale pass](ROADMAP.md#sweet4-verified-pursuit-to-finale-checkpoint) does not replace that sweep result.
 
 Per mission: what the static census flags, and what the headless sweep saw. **Reached** is the furthest instruction the mission thread was seen at, as a share of its block; **Skipped** counts the commands the census finds with no world member yet, which the game skips (a mission runs on without them); **Stops** counts those with no handler at all, where the thread would give up; **Stopped** names a command a mission thread gave up on or a page error; **Outcome** is the big message the mission printed (M_PASS* passed, M_FAIL failed); **Waiting** is where the autopilot could not take it further (a chase, a fight, a menu). See [the census](CENSUS.md) for every command and [README](README.md) for the pipeline.
 
@@ -97,7 +100,7 @@ Per mission: what the static census flags, and what the headless sweep saw. **Re
 | 9 | LOWR | 5 | 0 | 0 | 0 |  |  |  |  |  |  |
 | 10 | ZERO5 | 2 | 0 | 0 | 0 |  |  |  |  |  |  |
 | 11 | INTRO1 | 13 | 0 | 0 | 0 |  |  |  |  |  |  |
-| 12 | INTRO2 | 0 | 0 | 0 | 0 |  |  |  |  |  |  |
+| 12 | INTRO2 | 0 | 0 | 0 | 0 | yes | 81.4% | yes | passed |  |  |
 | 13 | SWEET1 | 3 | 0 | 0 | 0 |  |  |  |  |  |  |
 | 14 | SWEET1B | 0 | 0 | 0 | 0 |  |  |  |  |  |  |
 | 15 | SWEET3 | 2 | 0 | 0 | 0 |  |  |  |  |  |  |

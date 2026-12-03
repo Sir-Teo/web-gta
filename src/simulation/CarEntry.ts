@@ -42,6 +42,7 @@ export interface NpcPose {car:WorldCar;seat:0|1;local:V3;clip:string;seconds:num
  * model he was drawn with in the seat, and an officer's gun (a unit's cop stays a cop, CCopPed, once out). */
 export interface LeavingDriver {model:number|string;vitals?:PedVitals;officer?:{weapon:number;accuracy:number;vitals?:PedVitals};dead?:boolean;deathAccounted?:boolean}
 interface ClipUse {key:string;clip:NativeAnimation;group:number}
+export type OutsideDoorPhase='align'|'open'|'locked';
 /** Original-PC ProcessDrivingAnims ride sets: weak below 50, standard below 100,
  * pro thereafter, with slow steering at native move-speed magnitude <= 0.4.
  * Low/kart/truck sets precede skill. */
@@ -289,6 +290,11 @@ export class CarEntry {
   private passengerCar?:WorldCar;
  private slotFor(car:WorldCar,slot:number):ClipUse|undefined{const found=this.clips.slot(car.animGroup,slot);return found?{key:found.key,clip:found.clip,group:found.group}:undefined;}
  private sideSlot(left:number,right:number){return this.car&&this.slotFor(this.car,this.side==='left'?left:right);}
+ outsideDoorClip(car:WorldCar,side:Side,phase:OutsideDoorPhase){
+  const slots=phase==='align'?[VEHICLE_ANIM.alignLHS,VEHICLE_ANIM.alignRHS]:
+   phase==='open'?[VEHICLE_ANIM.openLHS,VEHICLE_ANIM.openRHS]:[VEHICLE_ANIM.doorlockedLHS,VEHICLE_ANIM.doorlockedRHS];
+  return this.slotFor(car,slots[side==='left'?0:1]);
+ }
  private get door(){return this.side==='left'?DOOR.leftFront:DOOR.rightFront;}
  doorPoint(car:WorldCar,side:Side,mult=1):V3|undefined{
   const seat=car.seat(side),getIn=this.slotFor(car,VEHICLE_ANIM.getinLHS);if(!seat||!getIn)return;
@@ -304,15 +310,15 @@ export class CarEntry {
   const getIn=this.slotFor(car,VEHICLE_ANIM.getinLHS);
   return nativeDoorPoint({x:frame.x,y:frame.y,z:frame.z},getIn?clipRootEnd(getIn.clip):{x:0,y:0,z:0},car.assets.handling.values.seatOffset,side,1);
  }
- private ground(point:V3,car:WorldCar){
-  const hit=this.sim.world.castRay(new RAPIER.Ray({x:point.x,y:point.y+1.5,z:point.z},{x:0,y:-1,z:0}),6,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,car.car.body);
+ private ground(point:V3,car:WorldCar,filter?:(c:RAPIER.Collider)=>boolean){
+  const hit=this.sim.world.castRay(new RAPIER.Ray({x:point.x,y:point.y+1.5,z:point.z},{x:0,y:-1,z:0}),6,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,car.car.body,filter);
   return hit?point.y+1.5-hit.timeOfImpact:undefined;
  }
  /** CCarEnterExit::IsRoomForPedToLeaveCar port: a standing capsule fits at the door point. */
- private room(car:WorldCar,side:Side,overAir=false){
-  const local=this.doorPoint(car,side);if(!local)return false;const world=car.worldPoint(local),ground=this.ground(world,car);if(ground===undefined&&!overAir)return false;
+ room(car:WorldCar,side:Side,overAir=false,filter?:(c:RAPIER.Collider)=>boolean){
+  const local=this.doorPoint(car,side);if(!local)return false;const world=car.worldPoint(local),ground=this.ground(world,car,filter);if(ground===undefined&&!overAir)return false;
   // A roll-out at speed may leave over open air (a car off a ramp or a pier): the capsule stands at the door point.
-  return !this.sim.world.intersectionWithShape({x:world.x,y:(ground??world.y-1)+.95,z:world.z},{x:0,y:0,z:0,w:1},new RAPIER.Capsule(.55,.3),undefined,undefined,this.sim.playerCollider,car.car.body);
+  return !this.sim.world.intersectionWithShape({x:world.x,y:(ground??world.y-1)+.95,z:world.z},{x:0,y:0,z:0,w:1},new RAPIER.Capsule(.55,.3),undefined,undefined,this.sim.playerCollider,car.car.body,filter);
  }
  /** CCarEnterExit::IsCarSlowJackRequired for the driver's door: m_pDriver is set. A car a unit drives (police,
   * emergency, drive-by) says whether its driver is in the seat (a roadblock's crew stand at the block, an ambulance's
@@ -356,7 +362,7 @@ export class CarEntry {
   if(car.canJumpOut()&&this.beginJumpOut())return true;
   this.phase='waitSlow';this.time=0;car.exitHandbrake=true;car.driverInput=false;return true;
  }
- /** CTaskComplexCarSlowBeDraggedOut on the seated player (a cop holding the driver's door): CAR_jackedLHS
+ /** CTaskComplexCarSlowBeDraggedOut on the seated player: CAR_jackedLHS
   * through the driver's door, then CTaskSimpleCarSetPedSlowDraggedOut sets the player out at the clip's end
   * offset, on the ground, where the fall-and-get-up that follows lets a cop arrest him. */
  dragOut(){
@@ -388,9 +394,7 @@ export class CarEntry {
  private clipFor():ClipUse|undefined{
   if(!this.car||!this.phase)return;
   switch(this.phase){
-   case 'align':return this.sideSlot(VEHICLE_ANIM.alignLHS,VEHICLE_ANIM.alignRHS);
-   case 'open':return this.sideSlot(VEHICLE_ANIM.openLHS,VEHICLE_ANIM.openRHS);
-   case 'locked':return this.sideSlot(VEHICLE_ANIM.doorlockedLHS,VEHICLE_ANIM.doorlockedRHS);
+   case 'align':case 'open':case 'locked':return this.outsideDoorClip(this.car,this.side,this.phase);
    case 'pullout':return this.sideSlot(VEHICLE_ANIM.pulloutLHS,VEHICLE_ANIM.pulloutRHS);
    case 'getIn':return this.sideSlot(VEHICLE_ANIM.getinLHS,VEHICLE_ANIM.getinRHS);
    case 'closeInside':return this.sideSlot(VEHICLE_ANIM.closedoorLHS,VEHICLE_ANIM.closedoorRHS);
@@ -417,7 +421,7 @@ export class CarEntry {
   for(const name of [...RIDE_SETS.flat(),'DRIVEBY_L','DRIVEBY_R','DRIVEBYL_L','DRIVEBYL_R','CAR_LB','getup_front',CRAWL_OUT]){const clip=this.clips.ped(name);if(clip)out[name.toLowerCase()]=clip;}
   return out;
  }
- private openDoor(car:WorldCar,door:number,kind:DoorAnimKind,time:number,group:number){
+ openDoor(car:WorldCar,door:number,kind:DoorAnimKind,time:number,group:number){
   if(car.doorMissing(door))return;
   const ratio=nativeDoorAnimRatio(car.animGroup,kind,time,car.doors[door].ratio,group);if(ratio!==undefined)car.openDoor(door,ratio);
  }

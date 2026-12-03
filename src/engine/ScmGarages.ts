@@ -60,7 +60,7 @@ export interface GarageResprayWorld {
   * it may not change colour (SET_CAN_RESPRAY_CAR off, or a paintjob) ChooseVehicleColour once (`recoloured` when any
   * of its four colours changed). Nothing when he has no vehicle by then. */
  respray():{repaired:boolean;recoloured:boolean}|undefined;
- pay(amount:number):void;clearWanted():void;
+ pay(amount:number):void;goOnParole():void;
  /** CPad's PLAYERCONTROL_GARAGE and CWanted::m_bPoliceBackOffGarage, held while the car is in the spray. */
  holdPlayer(on:boolean):void;
  /** CGarages::TriggerMessage(id, -1, 4000, -1). */
@@ -435,7 +435,7 @@ export class ScmGarages {
   * repair-and-painting budget 100 more, and GA_2 (wanted) or GA_XX; else, for new paint, GA_15 or GA_16 at random.
   * The garage's m_bUsedRespray is set (HAS_RESPRAY_HAPPENED). */
  private doRespray(garage:ScmGarage,world:GarageResprayWorld){
-  const wanted=world.wantedLevel()>0;if(wanted)world.clearWanted();
+  const wanted=world.wantedLevel()>0;if(wanted)world.goOnParole();
   const done=world.respray();
   if(garage.resprayFree)world.message('GA_22');
   else if((wanted||done?.repaired)&&!this.freeResprays){

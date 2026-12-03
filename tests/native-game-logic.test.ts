@@ -1,8 +1,29 @@
 import {expect,test} from 'vitest';
-import {GAMELOGIC_STATE_BUSTED,GAMELOGIC_STATE_PLAYING,GAMELOGIC_STATE_WASTED,NativeGameLogic,passTime,type GameLogicWorld} from '../src/simulation/nativeGameLogic';
+import {GAMELOGIC_STATE_BUSTED,GAMELOGIC_STATE_PLAYING,GAMELOGIC_STATE_WASTED,isForbiddenTerritory,NativeGameLogic,passTime,shouldCheckForbiddenTerritory,type GameLogicWorld} from '../src/simulation/nativeGameLogic';
 import {LEVEL_COUNTRYSIDE,NativeRestart} from '../src/simulation/nativeRestart';
 
 const countryside=()=>LEVEL_COUNTRYSIDE;
+test('locked city limits follow the original polygon and story unlock thresholds',()=>{
+ const sf=[-2000,300,30] as const,lv=[2000,1500,20] as const;
+ for(const [cityUnlocked,sanFierro,lasVenturas] of [[0,true,true],[1,false,true],[2,false,false],[4,false,false]] as const){
+  expect(isForbiddenTerritory(sf,false,0,cityUnlocked)).toBe(sanFierro);
+  expect(isForbiddenTerritory(lv,false,0,cityUnlocked)).toBe(lasVenturas);
+ }
+ expect(isForbiddenTerritory([2495,-1687,13],false,0,0)).toBe(false);
+ expect(isForbiddenTerritory([2000,550,20],false,0,0)).toBe(false);
+ expect(isForbiddenTerritory([2000,580,20],false,0,0)).toBe(true);
+ expect(isForbiddenTerritory([-250,-1600,20],false,0,0)).toBe(true);
+ expect(isForbiddenTerritory([100,-1600,20],false,0,0)).toBe(false);
+});
+
+test('the forbidden territory check runs immediately or on the matching frame and exempts swimmers and high flyers',()=>{
+ expect([undefined,17,18,19,49,50,51].filter(shouldCheckForbiddenTerritory)).toEqual([undefined,18,50]);
+ expect(isForbiddenTerritory([2000,1500,950],false,3,0)).toBe(true);
+ expect(isForbiddenTerritory([2000,1500,950.01],false,3,0)).toBe(false);
+ expect(isForbiddenTerritory([2000,1500,20],true,0,0)).toBe(false);
+ expect(isForbiddenTerritory([2000,1500,20],false,5,0)).toBe(false);
+});
+
 function fixture(){
  const calls:unknown[][]=[];
  const state={dead:false,arrested:false,fading:false,wanted:0,samples:[20000]};

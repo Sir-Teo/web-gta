@@ -6,12 +6,12 @@ import {Matrix4,Quaternion,Vector3} from 'three';
 import {openStaticWorld} from '../assets/staticWorldArchive';
 import {worldPaths} from '../assets/worldPaths';
 import {pathDirection} from '../assets/pathDirection';
-import {nativeShouldStopForLight} from '../world/nativeSignalStop';
-import {trafficLinks,travelLink,type TrafficLink} from './trafficRoute';
+import {nativeShouldStopForBridge,nativeShouldStopForLight} from '../world/nativeSignalStop';
+import {trafficLinks,trafficSignalApproach,travelLink,type TrafficLink} from './trafficRoute';
 import {generateCarCreationCoors2,newCarCreationCache} from './nativeCarCreationCoors';
 import {approachesPlayer,clampCreationT,laneCountAllows,nodeSpeedCode,nodeSpeedMultiplier,randomCarCreationBearing,speedMultiplierFromNodes,randomCarCruiseSpeed,spawnProbabilityPasses} from '../vehicle/nativeRandomCarSpawn';
 import {GAME_SPEED_TO_CARAI_SPEED,DISTANCE_TO_SCAN_FOR_DANGER,SWIRVE_STOP_WAIT_MS,TRY_NOT_TO_TURN_MODELS,carAIJam,initialLaneChangeCountdown,laneChangeCountdown,lanePoint,makeWayForCarWithSiren,nextLaneOnLink,pickNextNodeRandomly,
- shouldPickNextNode,slowCarDownForCars,slowCarDownForPeds,standoffApplies,steerFollowPath,steerHeadingForTarget,tempActionPedals,type DangerView,type NextCandidate,type TempAction} from '../vehicle/nativeCarCtrl';
+ shouldPickNextNode,slowCarDownForBarriers,slowCarDownForCars,slowCarDownForPeds,standoffApplies,steerFollowPath,steerHeadingForTarget,tempActionPedals,weaveForTraffic,type DangerView,type NextCandidate,type RoadTrafficHazards,type TempAction,type WeaveTraffic} from '../vehicle/nativeCarCtrl';
 import type {Simulation} from './Simulation';
 import type {WorldFleet} from './WorldFleet';
 import type {WorldCar} from './WorldCar';
@@ -56,7 +56,6 @@ const unit=(v:V2):V2=>{const l=Math.hypot(v.x,v.y)||1;return {x:v.x/l,y:v.y/l};}
 const travel=travelLink;
 const lanes=(link:TrafficLink)=>pathDirection(link.from.address,link.to.address,link.navigation);
 const sameNode=(a:TrafficLink['to'],b:TrafficLink['to'])=>a.address.area===b.address.area&&a.address.node===b.address.node;
-const travelSign=(link:TrafficLink)=>link.dx*link.navigation.direction[0]-link.dz*link.navigation.direction[1]>=0?1:-1;
 /** Traffic recovery (authored): terminal stops clear the car so a fresh one spawns
  * elsewhere. Lights and brief obstacle waits never recover; dead ends clear after
  * 8 s and long jams after 20 s. Returns 0 when the car should keep waiting. */
@@ -97,10 +96,9 @@ export class WorldTraffic {
     const b=car.assets.collision.bounds,c=car.worldPoint({x:b.center[0],y:b.center[1],z:b.center[2]});
     if(Math.hypot(c.x-point.x,-c.z-point.y)<b.radius+radius)return true;
    }
-   return (this.peds?.()??[this.sim.player.position]).some(q=>Math.hypot(q.x-point.x,-q.z-point.y)<1+radius);
+   return (this.creationPeds?.()??[this.sim.player.position]).some(q=>Math.hypot(q.x-point.x,-q.z-point.y)<1+radius);
   }
-  /** The traffic-light timer the cars read (CTimer::m_snTimeInMilliseconds from this system's start). */
-  get lightMs(){return this.elapsed*1000;}
+  get simulationMs(){return this.elapsed*1000;}
   private error?:string;
   /** Cars sounding their siren (police pursuit, the player's siren), with their velocity: CCarAI::MakeWayForCarWithSiren. */
   sirens?:()=>{position:V3;velocity:V3}[];
@@ -160,8 +158,10 @@ export class WorldTraffic {
   driverDecisionMaker?:(car:WorldCar)=>number|undefined;
   /** The decision draw (CDecision::MakeDecision's random). */
   random:()=>number=Math.random;
-  /** Pedestrians and the player on foot, for SlowCarDownForPedsSectorList. */
-  peds?:()=>V3[];
+  roadHazards?:()=>RoadTrafficHazards;
+  /** Renderer-space pedestrian positions for the asynchronous population clearance check. */
+  creationPeds?:()=>V3[];
+  weaveTraffic?:()=>WeaveTraffic;
   /** The standoff's pointer comparison: an order for each vehicle, by when the traffic first saw it. */
   private carOrder=new WeakMap<WorldCar,number>();private carOrderNext=0;
   /** A vehicle no traffic driver owns: when the traffic first saw it, for its CAutoPilot clock (set as it is made). */
@@ -329,8 +329,9 @@ export class WorldTraffic {
   const change=laneChangeCountdown(d.laneCountdown,d.next.length,rand);d.laneCountdown=change.countdown;
   d.nextLane=nextLaneOnLink(d.nextLane,lanes(d.next).lanes,change.change,change.right);
  }
- beforeStep(dt:number){
-  this.steps++;const previousNow=this.elapsed*1000;this.elapsed+=dt;const now=this.elapsed*1000,sirens=this.sirens?.()??[],peds=(this.peds?.()??[]).map(toNative);
+ beforeStep(dt:number,gameTimeMs?:number){
+  this.steps++;const previousNow=this.elapsed*1000;this.elapsed+=dt;const now=this.elapsed*1000,sirens=this.sirens?.()??[];
+  const signalMs=(gameTimeMs??Math.floor(now))>>>0;
   // Scan the fleet's live set, never a copy: a stalled driver removed below frees its body, and a copy would hand
   // that freed body to the next driver's danger scan (a Rapier panic that then failed every frame).
   const cars=this.fleet.cars;
@@ -397,17 +398,26 @@ export class WorldTraffic {
    }
    // CCarAI::UpdateCarAI: m_SpeedMult glides 0.01 a 50 Hz step towards the speed code's multiplier, snapping within a step.
    {const target=speedMultiplierFromNodes(driver.speedCode),step=dt*50*.01;driver.speedMult=Math.abs(driver.speedMult-target)<step?target:driver.speedMult+(driver.speedMult>target?-step:step);}
-   // CCarCtrl::FindMaximumSpeedForThisCarInTraffic (iOS 0x100193dcc) under STOP_FOR_CARS: from cruise × m_SpeedMult, the
-   // lowest speed any vehicle or ped in the ±14 box allows. DRIVINGSTYLE_AVOID_CARS returns cruise × m_SpeedMult at once.
+   // FindMaximumSpeedForThisCarInTraffic applies the lowest cap from vehicles, pedestrians and barriers.
    // SlowCarOnRailsDownForTrafficAndLights refreshes a car on rails' limit only on frames where (frame + seed) & 3 is 0;
    // on the others ScanForPedDanger's ±11 ped check runs alone, for its temporary actions.
    const cur=driver.cruiseSpeed*driver.speedMult,b=car.nativeBody,scanFrame=!onRails||driver.railsLimit===undefined||((this.steps+driver.seed)&3)===0;
-   let trafficSpeed=cur,slowedByCars=false,slowedByPeds=false;
+   const signals=()=>{
+    const areas=this.paths?.areas,current=trafficSignalApproach(areas,driver.current),next=trafficSignalApproach(areas,driver.next);
+    const atSignal=(onRails||!driver.avoidCars)&&nativeShouldStopForLight({position:[position.x,position.y],appearance:'car',physicsStatus:!onRails,
+     current,next,previous:onRails?undefined:trafficSignalApproach(areas,driver.previous)},signalMs);
+    return {atSignal,atBridge:nativeShouldStopForBridge(current?.navigation,next?.navigation)};
+   };
+   // A red light or bridge short-circuits the on-rails refresh. The physics steering still scans hazards.
+   const railsSignals=onRails&&scanFrame?signals():undefined;
+   const danger={position,forward:f3,right:right3,moveSpeed:move,front:b.boundsMax.y,halfWidth:b.boundsMax.x};
+   let trafficSpeed=cur,slowedByCars=false,slowedByPeds=false,barrierStop=false;
    if(!driver.avoidCars&&!scanFrame){
+    const peds=this.roadHazards?.().peds??[];
     const inBox=peds.filter(q=>Math.abs(q.x-position.x)<PED_DANGER_SCAN_DISTANCE&&Math.abs(q.y-position.y)<PED_DANGER_SCAN_DISTANCE);
-    const pedScan=slowCarDownForPeds({position,forward:f3,right:right3,moveSpeed:move,front:b.boundsMax.y,halfWidth:b.boundsMax.x},inBox,driver.cruiseSpeed,driver.cruiseSpeed);
+    const pedScan=slowCarDownForPeds(danger,inBox,driver.cruiseSpeed,driver.cruiseSpeed);
     if(pedScan.action)driver.temp={action:pedScan.action,until:now+4000,from:'ped'};
-   }else if(!driver.avoidCars){
+   }else if(!driver.avoidCars&&!railsSignals?.atSignal&&!railsSignals?.atBridge){
     car.pedDangerScan=DISTANCE_TO_SCAN_FOR_DANGER;
     const own=view(car),scan=slowCarDownForCars(own,others(),trafficSpeed,cur,(other,proximity,speed)=>{
      car.obstructingEntity=other.car;
@@ -421,17 +431,17 @@ export class WorldTraffic {
     trafficSpeed=scan.speed;slowedByCars=scan.honk;
     // CPlayerInfo::m_pLastTargetVehicle, which passes the player over, is only set while he falls off a car he was
     // getting into (CTaskComplexEnterCar's fall and get-up), which the browser's entry has not.
-    const inBox=peds.filter(q=>Math.abs(q.x-position.x)<DISTANCE_TO_SCAN_FOR_DANGER&&Math.abs(q.y-position.y)<DISTANCE_TO_SCAN_FOR_DANGER);
-    const pedScan=slowCarDownForPeds({position,forward:f3,right:right3,moveSpeed:move,front:b.boundsMax.y,halfWidth:b.boundsMax.x},inBox,trafficSpeed,cur);
-    trafficSpeed=pedScan.speed;slowedByPeds=pedScan.honk;
+    const hazards=this.roadHazards?.();
+    const pedScan=slowCarDownForPeds(danger,hazards?.peds??[],trafficSpeed,cur);
+    trafficSpeed=slowCarDownForBarriers(danger,hazards?.barriers??[],pedScan.speed,cur);
+    slowedByPeds=pedScan.honk;barrierStop=trafficSpeed===0&&pedScan.speed>0;
     // TEMPACT_WAIT within 4 of the nose, TEMPACT_BRAKE within 2.5, for 4 s, over whatever the car was doing.
     if(pedScan.action)driver.temp={action:pedScan.action,until:now+4000,from:'ped'};
    }
-   const approach=(link:TrafficLink|undefined)=>link&&{navigation:link.navigation,routeAddress:link.to.address,travelSign:travelSign(link)};
-   // ShouldCarStopForLight checks the previous link's light only for a car under physics.
-   const atSignal=scanFrame&&nativeShouldStopForLight({position:[position.x,position.y],appearance:'car',physicsStatus:!onRails,current:approach(driver.current)!,next:approach(driver.next),previous:approach(driver.previous)},Math.floor(now)>>>0);
-   // CCarAI::CarHasReasonToStop: a car stopping for a light is not stuck.
-   if(atSignal&&(onRails||!driver.avoidCars))driver.timeToStartMission=now;
+   const signal=railsSignals??(!onRails?signals():undefined);
+   const roadStop=!!(signal?.atBridge||signal?.atSignal);
+   // CCarAI::CarHasReasonToStop: a car stopping for a signal is not stuck.
+   if(roadStop)driver.timeToStartMission=now;
    // CCarAI::UpdateCarAI's jam handling, which a temporary action skips until the steering below clears it as it runs
    // out (restarting the jam clock), so the frame it ends is not a jam. A car on its roof (up.z under −0.7) skips it
    // and waits (TEMPACT_WAIT) for 1000 ms, refreshed (iOS 0x10018a620; gta-reversed reads a reverse).
@@ -445,13 +455,14 @@ export class WorldTraffic {
     // which restarts both jam clocks.
     const hold=driver.temp&&(driver.temp.action==='wait'||driver.temp.action==='brake')?driver.temp:undefined;
     if(hold&&now>hold.until){driver.temp=undefined;driver.timeToStartMission=driver.timeSwitchedToRealPhysics=now;}
-    // SlowCarOnRailsDownForTrafficAndLights stops a car on rails for a light whatever its driving style.
-    if(scanFrame)driver.railsLimit=atSignal?0:trafficSpeed;
+    // SlowCarOnRailsDownForTrafficAndLights stops a car on rails at signals and bridges regardless of style.
+    if(scanFrame)driver.railsLimit=roadStop?0:trafficSpeed;
     this.stepRails(driver,now,dt,driver.railsLimit!,false,!!hold);
     car.autopilot={steering:0,throttle:0,brake:0,handbrake:false};driver.stopped=null;continue;
    }
-   // Only STOP_FOR_CARS drivers stop for lights, and only their FollowPath reads the traffic speed.
-   const follow=driver.next?steerFollowPath(state,travel(driver.current),driver.currentLane,travel(driver.next),{cruiseSpeed:driver.cruiseSpeed,trafficSpeed:driver.avoidCars?driver.cruiseSpeed:trafficSpeed,stop:atSignal&&!driver.avoidCars})
+   // Only STOP_FOR_CARS drivers stop for lights and read the traffic speed on a physics path.
+   const weaveTraffic=this.weaveTraffic,weave=driver.avoidCars&&weaveTraffic?(target:number,heading:number)=>weaveForTraffic(target,heading,{position,moveSpeed:move,halfWidth:b.boundsMax.x},weaveTraffic(),{vehicle:car}):undefined;
+   const follow=driver.next?steerFollowPath(state,travel(driver.current),driver.currentLane,travel(driver.next),{cruiseSpeed:driver.cruiseSpeed,trafficSpeed:driver.avoidCars?driver.cruiseSpeed:trafficSpeed,stop:roadStop,weave})
      :{swerve:0,accel:0,brake:1,handbrake:speed<.3};
    let pedals=follow;
    if(driver.temp&&now<driver.temp.until)pedals=tempActionPedals(driver.temp.action,driver.temp.until-now,{follow,forwardSpeed:move.x*f3.x+move.y*f3.y+move.z*f3.z});
@@ -463,10 +474,10 @@ export class WorldTraffic {
     driver.temp=driver.temp.action==='swerveStop'?{action:'wait',until:now+SWIRVE_STOP_WAIT_MS,from:driver.temp.from}:undefined;
    }
    // CAutoPilot::m_bSlowedDownBecauseOfCars and ...Peds, which PlayHornIfNecessary reads.
-   car.honkAtCar=slowedByCars;car.honkAtPed=slowedByPeds;car.stoppedForLight=atSignal;
+   car.honkAtCar=slowedByCars;car.honkAtPed=slowedByPeds;car.stoppedForLight=roadStop;
    const forwardSpeed=(move.x*f3.x+move.y*f3.y+move.z*f3.z)*GAME_SPEED_TO_CARAI_SPEED;
    const temp=driver.temp&&now<driver.temp.until?driver.temp:undefined;
-   driver.stopped=temp?.from==='siren'?'siren':temp?'obstacle':!this.paths?.areas.has(driver.current.to.address.area)?'unloaded road':!driver.next?'end of route':atSignal&&!driver.avoidCars?'traffic light':(slowedByCars||slowedByPeds)&&forwardSpeed<1?'obstacle':null;
+   driver.stopped=temp?.from==='siren'?'siren':temp?'obstacle':!this.paths?.areas.has(driver.current.to.address.area)?'unloaded road':!driver.next?'end of route':signal?.atBridge?'bridge':roadStop?'traffic light':barrierStop&&!driver.avoidCars?'barrier':(slowedByCars||slowedByPeds)&&forwardSpeed<1?'obstacle':null;
    const limit=recoveryLimit(driver.stopped);
    if(limit>0){
     if(driver.stalledReason!==driver.stopped){driver.stalledReason=driver.stopped;driver.stalledAt=this.elapsed;}

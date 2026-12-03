@@ -27,6 +27,12 @@ test('the last tag triggers TAG_ALL', () => {
  expect(msg).toEqual({message:'TAG_ALL',tagged:1,total:1});
 });
 
+test('the whole-world tag percentage rounds as native floats before truncation',()=>{
+ const m=new NativeTagManager(Array.from({length:100},(_,i)=>({position:[i,0,0],modelId:1525})));
+ m.load(m.tags.slice(0,29).map(tag=>[tag.key,255] as const));
+ expect(m.percentageTagged()).toBe(29);
+});
+
 test('readWorldTags lists IPL instances of tag-flagged object models in load order', () => {
  const ipl=(rows:string)=>new TextEncoder().encode(`inst\n${rows}\nend\n`);
  const ide=[{id:1525,model:'tag_kilo',dictionary:'tags',section:'objs',flags:0x100004},{id:700,model:'tree',dictionary:'t',section:'objs',flags:0}];

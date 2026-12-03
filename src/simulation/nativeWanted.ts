@@ -14,6 +14,12 @@ export function crimeDetectionRange(type:number){return type===CRIME.destroyHeli
 /** A point in native coordinates (x east, y north, z up). */
 export interface CrimePoint {x:number;y:number;z:number}
 interface QueuedCrime {type:number;id:string;start:number;reported:boolean;dontCare:boolean;position?:CrimePoint}
+export interface WantedDecayContext {
+ countryside?:boolean;
+ indoors?:boolean;
+ /** The player's current ride is a law vehicle, plane or helicopter. */
+ protectedRide?:boolean;
+}
 /** CWanted and CCrime::ReportCrime. Time is in milliseconds of simulation time. */
 export class NativeWanted {
  chaos=0;level=0;maxCopsInPursuit=0;maxCopCarsInPursuit=0;chanceOnRoadBlock=0;multiplier=1;
@@ -33,16 +39,18 @@ export class NativeWanted {
  /** m_PoliceScannerAudioEntity.AddAudioEvent(AE_CRIME_COMMITTED, type, posn): ReportCrimeNow hands the scanner a crime
   * that raised the level, with where it was committed. */
  onLevelRaisedByCrime?:(type:number,position:CrimePoint|undefined)=>void;
+ /** CGameLogic checks forbidden territories after passive decay, before processing queued crimes. */
+ onPassiveDecay?:()=>void;
  private crimes:(QueuedCrime|undefined)[]=Array(16).fill(undefined);
  private lastDecreased=0;private now=0;
- /** CStats for the chase: STAT_TOTAL_NUMBER_OF_WANTED_STARS_ATTAINED (131), _EVADED (132) and
-  * STAT_LONGEST_CHASE_TIME_WITH_5_OR_MORE_STARS (51). IncrementStat ignores the drops' negative amounts. */
+ /** CStats for stars attained/evaded (131/132) and longest/last five-star chases (51/52).
+  * IncrementStat ignores the drops' negative amounts. */
  stats?:{increment(stat:number,value:number):void;setNewRecord(stat:number,value:number):void;set(stat:number,value:number):void};
  private chase?:{seconds:number;counter:number};
  /** m_nChaosLevelBeforeParole, m_nWantedLevelBeforeParole and m_nTimeOfParole: for 20 s after going on parole a new
   * crime brings the old chaos back, and a level that must not drop brings the old level back. */
  chaosBeforeParole=0;levelBeforeParole=0;private timeOfParole=0;
- /** CWanted::ClearWantedLevelAndGoOnParole (0x5625A0), as a shop's new clothes or haircut does: the level and chaos
+ /** CWanted::ClearWantedLevelAndGoOnParole (0x5625A0), used by resprays, new clothes and haircuts: the level and chaos
   * are cleared directly (the pursuit sizes wait for the next UpdateWantedLevel) and remembered. */
  goOnParole(){
   this.stats?.increment(132,this.level);
@@ -107,19 +115,20 @@ export class NativeWanted {
  registerCrimeImmediately(type:number,victim:string,dontCare=false){if(this.addCrimeToQ(type,victim,true,dontCare))this.reportCrimeNow(type,dontCare);}
  /** CWanted::RegisterCrime from CEventDamage::ReportCriminalEvent: queued without a witness check. */
  registerCrime(type:number,victim:string,dontCare=false){this.addCrimeToQ(type,victim,false,dontCare);}
- /** CWanted::Update once per step. `policeWithin18` is WorkOutPolicePresence(player, 18); `elusive` is the default/desert
-  * weather region or an interior; `elusiveVehicle` is a law vehicle, helicopter or plane. */
- update(dt:number,policeWithin18:boolean|(()=>boolean),elusive:boolean,elusiveVehicle:boolean){
+ /** CWanted::Update (0x562C90), retail comparison in ReSA's Wanted33 bank. */
+ update(dt:number,policeWithin18:boolean|(()=>boolean),{countryside=false,indoors=false,protectedRide=false}:WantedDecayContext={}){
   this.now+=dt*1000;
   if(this.storedBackOff!==this.backOff){this.storedBackOff=this.backOff;this.updateWantedLevel();}
-  // The chase at five stars or more is timed in whole seconds; below five the time is recorded (SetNewRecordStat, then
-  // SetStatValue over it, so the stat keeps the last chase's time).
-  if(this.level<5){if(this.chase){this.stats?.setNewRecord(51,this.chase.seconds);this.stats?.set(51,this.chase.seconds);this.chase=undefined;}}
+  // The chase at five stars or more is timed in whole seconds; below five the best and last times are stored separately.
+  if(this.level<5){if(this.chase){this.stats?.setNewRecord(51,this.chase.seconds);this.stats?.set(52,this.chase.seconds);this.chase=undefined;}}
   else{this.chase??={seconds:0,counter:this.now};if(this.now-this.chase.counter>1000){this.chase.seconds++;this.chase.counter=this.now;}}
   if(this.now-this.timeOfParole>20000){this.chaosBeforeParole=0;this.levelBeforeParole=0;}
   if(this.now-this.lastDecreased<=1000)return;
-  if(this.level>1&&elusive&&elusiveVehicle)this.lastDecreased=this.now;
-  else if(!(typeof policeWithin18==='function'?policeWithin18():policeWithin18)){this.lastDecreased=this.now;this.chaos=Math.max(0,this.chaos-(elusive?2:1));this.updateWantedLevel();}
+  if(protectedRide||this.level>1&&(!countryside||indoors))this.lastDecreased=this.now;
+  else if(!(typeof policeWithin18==='function'?policeWithin18():policeWithin18)){
+   this.lastDecreased=this.now;this.chaos=Math.max(0,this.chaos-(countryside?2:1));this.updateWantedLevel();
+   this.onPassiveDecay?.();
+  }
   // CWanted::UpdateCrimesQ.
   for(let i=0;i<this.crimes.length;i++){
    const crime=this.crimes[i];if(!crime)continue;

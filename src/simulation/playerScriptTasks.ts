@@ -132,6 +132,7 @@ export type PlayerTaskControl=
  |{kind:'hold';facing?:number};
 
 export class PlayerScriptTasks{
+ stayInSamePlace=false;
  private sequence?:{orders:ScriptedPedOrder[];at:number;repeat:boolean;sequence:boolean};
  private running?:Running;
  /** A clip left on its last frame, which the next task lets go. */
@@ -141,7 +142,7 @@ export class PlayerScriptTasks{
  /** The kinds the player can carry out; anything else the thread gives up on. */
  static runs(order:ScriptedPedOrder){return order.kind==='jetpack'||order.kind==='standStill'||order.kind==='achieveHeading'||order.kind==='goToPoint'||order.kind==='playAnim'||order.kind==='lookAt'||order.kind==='clearLookAt'||order.kind==='followRoute'||order.kind==='duck'&&order.seconds===undefined||
   order.kind==='enterCar'||order.kind==='leaveCar'||order.kind==='carTempAction'||order.kind==='carDriveToCoord'||
-  order.kind==='lookAtPoint'||order.kind==='die'||order.kind==='diveAndGetUp'||order.kind==='mobilePhone'||order.kind==='followNodeRoute'||order.kind==='gotoPed'||order.kind==='chat'||order.kind==='gunAt'&&(!!order.point||order.target!==undefined);}
+  order.kind==='lookAtPoint'||order.kind==='die'||order.kind==='diveAndGetUp'||order.kind==='mobilePhone'||order.kind==='followNodeRoute'||order.kind==='gotoPed'||order.kind==='chat'||order.kind==='stayInSamePlace'||order.kind==='gunAt'&&(!!order.point||order.target!==undefined);}
  get chat(){return this.running?.kind==='chat'?this.running:undefined;}
  /** Whether a task of the script's runs on the player (GET_SCRIPT_TASK_STATUS). */
  get active(){return !!(this.running||this.sequence);}
@@ -209,6 +210,7 @@ export class PlayerScriptTasks{
    }
    case 'jetpack':if(this.world.startJetpack?.())this.running={kind:'jetpack'};break;
    case 'standStill':this.running={kind:'standStill',remaining:order.seconds};break;
+   case 'stayInSamePlace':this.stayInSamePlace=order.state;break;
    // The script's degrees clockwise from north are the renderer's yaw plus half a turn.
    case 'achieveHeading':this.running={kind:'achieveHeading',heading:order.degrees*Math.PI/180+Math.PI};break;
    case 'goToPoint':this.running={kind:'goToPoint',x:order.x,z:-order.y,y:order.z>MAP_Z_LOW_LIMIT?order.z:undefined,moveState:order.moveState,

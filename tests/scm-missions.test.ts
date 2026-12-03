@@ -2,6 +2,7 @@ import {expect,test} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {MAIN_SCRIPT_SIZE,SCRIPT_SPACE_SIZE,ScmRuntime} from '../src/engine/ScmRuntime';
 import {ScmCameraFade} from '../src/engine/ScmCameraFade';
+import {STAT_RESPECT_MISSION_TOTAL} from '../src/engine/ScmGameState';
 import {scmOpcode} from '../src/engine/scmOpcodes';
 import {NATIVE_NOP_COMMANDS,NATIVE_NOP_OPCODES} from '../src/engine/ScmNativeNops';
 import type {ScmWorldCommands} from '../src/engine/ScmThread';
@@ -152,7 +153,7 @@ test('original MAIN runs its prologue, launches mission INITIAL into the mission
  // MAIN reached WAIT 0 after LOAD_AND_LAUNCH_MISSION_INTERNAL 0.
  expect(main.ip).toBe(56369);expect(main.name).toBe('MAIN');expect(main.deathArrestEnabled).toBe(false);
  const {game}=runtime;
- expect([game.totalNumberOfMissions,game.progressTotal,game.missionRespectTotal]).toEqual([147,187,1339]);
+ expect([game.totalNumberOfMissions,game.progressTotal,game.stats.get(STAT_RESPECT_MISSION_TOTAL)]).toEqual([147,187,1339]);
  expect([game.maximumWantedLevel,game.maximumChaosLevel]).toEqual([6,6900]);
  expect([game.clock.hours,game.clock.minutes,game.clock.lastTick]).toEqual([8,0,100]);
  expect(game.stats.get(165)).toBe(800);expect(game.stats.ints[45]).toBe(800); // SET_FLOAT_STAT on an integer stat truncates into StatTypesInt

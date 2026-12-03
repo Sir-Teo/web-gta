@@ -6,6 +6,7 @@ import {nativePoolBallStep,type PoolPoint,type PoolTable} from './nativePoolBall
 import {nativePoolContactFriction,nativePoolGroundFriction,type PoolFrictionState} from './nativePoolFriction';
 import {POOL_BALL_ROLLING_SOLVER_GROUPS,POOL_BALL_FALLING_SOLVER_GROUPS,SCRIPT_OBJECT_SOLVER_GROUPS,SCRIPT_OBJECT_MESH_SOLVER_GROUPS} from './solverGroups';
 import {objectIntersectsWorld,objectQueryGeometry,type ObjectQueryGeometry} from './nativeObjectIntersection';
+import {isRoadBarrierModel,weaveObjectOffsets,type RoadBarrier,type WeaveObject} from '../vehicle/nativeCarCtrl';
 import {colChunkNames,readCol,type ColModel} from '../assets/col';
 import {readImgEntry,type ImgEntry} from '../assets/img';
 import {orderedConcurrent} from '../assets/orderedConcurrent';
@@ -195,6 +196,34 @@ export class ScriptObjectViews{
  }
  /** An object's body, once its collision is in. */
  bodyOf(handle:number){return this.views.get(handle)?.physical?.body;}
+ appendWeaveObjects(objects:readonly ScmObject[],candidates:WeaveObject[]){
+  const offset=new Vector3(),rotation=new Quaternion();
+  for(const object of objects){
+   if(!ScriptObjectViews.collides(object))continue;
+   const view=this.views.get(object.handle),physical=view?.physical;
+   if(!physical?.sources.size||!view?.collisionOn||view.model!==object.model)continue;
+   const record=this.association(object.model),shift=record&&weaveObjectOffsets(record.model,record.flags);
+   const body=physical.body;
+   if(!shift||!body.isEnabled())continue;
+   const t=body.translation(),q=body.rotation();
+   offset.set(shift[0],0,-shift[1]).applyQuaternion(rotation.set(q.x,q.y,q.z,q.w));
+   candidates.push({position:{x:t.x,y:-t.z,z:t.y},point:{x:t.x+offset.x,y:-t.z-offset.z},upZ:1-2*(q.x*q.x+q.z*q.z)});
+  }
+ }
+ appendRoadBarriers(objects:readonly ScmObject[],candidates:RoadBarrier[]){
+  const offset=new Vector3(),rotation=new Quaternion();
+  for(const object of objects){
+   if(object.worldPlacement||object.broken)continue;
+   const view=this.views.get(object.handle),bounds=view?.col?.bounds,record=this.association(object.model);
+   if(!bounds||view.model!==object.model||!record||!isRoadBarrierModel(record.model))continue;
+   const {position:p}=object,body=view.physical?.body;
+   const live=view.dyn&&body?.isValid()&&body.isEnabled()?body:undefined,t=live?.translation(),q=live?.rotation();
+   const orientation=q?rotation.set(q.x,q.y,q.z,q.w):ScriptObjectViews.orientation(object,rotation);
+   const position=t?{x:t.x,y:-t.z,z:t.y}:{...p},[x,y,z]=bounds.center;
+   offset.set(x,z,-y).applyQuaternion(orientation);
+   candidates.push({position,centre:{x:position.x+offset.x,y:position.y-offset.z,z:position.z+offset.y},radius:bounds.radius});
+  }
+ }
  /** CPhysical::TestCollision(false): the script's current matrix, including a held or collision-disabled object.
   * undefined asks the script to wait for its COL; the query itself never moves a body or changes collision flags. */
  intersectsWorld(object:ScmObject,ignore:(candidate:RAPIER.Collider)=>boolean=()=>false):boolean|undefined{

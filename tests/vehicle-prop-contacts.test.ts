@@ -69,6 +69,36 @@ test('a smashed prop takes the car\'s speed unless the car also hit a wall this 
  };
  const alone=crash(false),walled=crash(true);
  expect(alone.out.smashed).toBe(1);expect(walled.out.smashed).toBe(1);
+ expect([...alone.out.impactOverrides?.values()??[]]).toEqual([null]);
+ expect([...walled.out.impactOverrides?.values()??[]]).toEqual([null]);
  expect(alone.after).not.toEqual(alone.solver);
  expect(walled.after).toEqual(walled.solver);
+});
+
+test('uprooting a light prop replaces the static hit with its two-body intensity',()=>{
+ const world=new RAPIER.World({x:0,y:0,z:0});
+ try{
+  const car=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic());
+  const nose=world.createCollider(RAPIER.ColliderDesc.ball(1).setMass(1500),car);
+  const post=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(1.25,0,0));
+  const postCollider=world.createCollider(RAPIER.ColliderDesc.ball(.3),post);
+  const pre={x:30,y:0,z:0};
+  car.setLinvel(pre,true);world.step();
+  let solverIntensity=0;world.contactPair(nose,postCollider,m=>{solverIntensity=m.contactImpulse(0)/50;});
+  const prop={effect:0,colDamageMultiplier:1,uprootLimit:100,mass:10,turnMass:10,elasticity:.1,state:newObjectState(),damaged:()=>{},
+   uproot:(move:RAPIER.Vector,turn:RAPIER.Vector)=>{
+    post.setBodyType(RAPIER.RigidBodyType.Dynamic,true);post.setLinvel(move,true);post.setAngvel(turn,true);return true;
+   }};
+  const out=resolve({world,body:car,playerColliderHandle:-1,pre,preTurn:{x:0,y:0,z:0},mass:1500,turnMass:3000,occupied:false,wrecked:false,
+   propFor:c=>c.handle===postCollider.handle?prop:undefined});
+  expect(out.uprooted).toBe(1);
+  expect(solverIntensity).toBeGreaterThan(100);
+  const impact=out.impactOverrides?.get(post.handle);
+  expect(impact?.other).toBe(postCollider);
+  expect(impact?.collider).toBe(nose);
+  expect(impact?.normal.x).toBeCloseTo(-1);
+  expect(impact?.intensity).toBeGreaterThan(0);
+  expect(impact?.intensity).toBeLessThan(25);
+  expect(car.linvel().x).toBeGreaterThan(29);
+ }finally{world.free();}
 });

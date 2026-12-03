@@ -7,9 +7,9 @@ import {NativeCharacter,type CharacterSource} from './NativeCharacter';
 import type {WorldCar} from '../simulation/WorldCar';
 /** Native front-seat dummy is mirrored for the driver, as in GetSeatPositionInVehicle. */
 export function driverSeat(car:WorldCar){const dummy=car.car.root.getObjectByName('ped_frontseat');if(!dummy)return;car.car.root.updateWorldMatrix(true,true);const seat=car.car.root.worldToLocal(dummy.getWorldPosition(new Vector3()));seat.x=-Math.abs(seat.x);return seat;}
-/** One NPC in or leaving a car: a civilian roster index or a named pedestrian model, pinned in native car space. */
-/** What an occupant sits on: the vehicle's root (renderer axes) and its body, a car's or a bike's. */
+/** The vehicle's render root and the physics handle used to identify its occupants. */
 export interface OccupantVehicle {car:{root:import('three').Object3D;body:{handle:number}}}
+/** One NPC riding, attached to, or leaving a vehicle, pinned in its native axes. */
 export interface OccupantPose {key:string;car:OccupantVehicle;model:number|string;local:{x:number;y:number;z:number};clip:string;seconds:number;animation?:NativeAnimation;
  /** Entry/exit and attached peds draw independently of the seated vehicle pass. */
  renderWithVehicle?:boolean;
@@ -77,6 +77,8 @@ export class VehicleOccupants {
  headOf(key:string){return this.views.get(key)?.view.headPosition();}
  /** A seated NPC's current rendered bone, sampled after this frame's occupant pose update. */
  boneOf(key:string,id:number,out?:Vector3){const view=this.views.get(key)?.view;return view?.inVehiclePose?view.bonePosition(id,out):undefined;}
+ bonePoseOf(key:string,id:number){return this.views.get(key)?.view.vehicleBonePose(id);}
+ hitBoundsOf(key:string){const view=this.views.get(key)?.view;return view?.root.visible&&view.hasHitSpheres?view.hitBounds():undefined;}
  hitSpheresOf(key:string){const view=this.views.get(key)?.view;return view?.root.visible?view.hitSpheres():undefined;}
  positionOf(key:string){return this.views.get(key)?.view.root.getWorldPosition(new Vector3());}
  snapshot(){return {drivers:this.views.size,ready:!!this.catalog,error:this.error??null};}

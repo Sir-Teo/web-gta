@@ -1,6 +1,6 @@
 import {createPartnerChat,stepPartnerChat,type PartnerChatState} from './nativePartnerChat';
 import {pedReactionMotion} from '../animation/pedReactionMotion';
-import {NativePedScanner} from '../ped/nativePedScanner';
+import {NativePedScanner,PED_BOUND_RADIUS} from '../ped/nativePedScanner';
 import {attackWaveWeapon} from './GangWars';
 import {runOverShake} from '../engine/nativePadShakes';
 import {deadPedWeaponDrops} from './WeaponDrops';
@@ -58,7 +58,10 @@ export {copArmour,copHealth} from '../ped/nativeCopVitals';
 export {healthAfter} from '../ped/damage';
 import {bulletProofVestStops,isInstantHitGun,type BulletDamageProtection} from '../ped/bulletProofs';
 export {bulletProofVestStops,isInstantHitGun} from '../ped/bulletProofs';
-import {ARREST_DOWN_TIME,copCanArrest,policePursuitWeapon,type CopWeapon} from '../police/nativeArrest';
+import {ARREST_DOWN_TIME,ARREST_HEIGHT,COP_DOOR_SPEED_LIMIT,arrestOpensDriverDoor,copCanArrest,policePursuitWeapon,type CopWeapon} from '../police/nativeArrest';
+import type {CarEntry,OutsideDoorPhase,Side} from './CarEntry';
+import {DOOR} from './nativeDoor';
+import {VEHICLE_ANIM_SPECIAL} from '../assets/vehicleAnimGroups';
 import {ReactToGunAimedAt,GANG_SEEING_RANGE,gunAimedAtAffects,gunAimedAtResponse} from '../ped/nativeGunAimedAt';
 import {eventSoundLevel} from '../ped/nativeSoundEvents';
 import {gunshotSenseRange,gunshotWithinRange} from '../ped/nativeGunshotSense';
@@ -104,6 +107,10 @@ const PED_STAND_PROBE = new RAPIER.Capsule(.6,.3);
 const GET_UP_PROBE=new RAPIER.Ball(GET_UP_CLEAR_RADIUS),NO_ROTATION={x:0,y:0,z:0,w:1};
 /** The attacker's CTaskSimpleFight move, with its combo group's victim clips (FIGHT_HIT_1..3). */
 export interface MeleeFight {move:number;group?:string;hits?:readonly import('../assets/ifp').NativeAnimation[]}
+interface CarArrestTask {
+ cop:Pedestrian;car:WorldCar;side:Side;phase:'approach'|OutsideDoorPhase|'failed';age:number;time:number;
+ clip?:ReturnType<CarEntry['outsideDoorClip']>;
+}
 export interface Pedestrian {
  /** Browser death-task phase; latched after the actual death association finishes, independent of removal age. */
  deathState?:'dying'|'dead';
@@ -163,7 +170,7 @@ export interface Pedestrian {
   * that has landed upside down, bleeds, drowns in water and may be told to leave the player's group. */
  flags?:{notAllowedToDuck?:boolean;stayInCarOnJack?:boolean;doesntDropWeaponsWhenDead?:boolean;targetPriority?:boolean;stayOnBike?:boolean;
   getOutUpsideDownCar?:boolean;bleeding?:boolean;drownsInWater?:boolean;neverLeavesGroup?:boolean;
-  canBeShotInVehicle?:boolean;cantBeDraggedOut?:boolean;loadsCollision?:boolean;kindaStayInSamePlace?:boolean;deathPickupsPersist?:boolean;
+  canBeShotInVehicle?:boolean;cantBeDraggedOut?:boolean;loadsCollision?:boolean;stayInSamePlace?:boolean;kindaStayInSamePlace?:boolean;deathPickupsPersist?:boolean;
   /** bIgnoreWeaponRange: CTaskSimpleGunControl keeps aiming at a target past the weapon's range. */
   ignoreWeaponRange?:boolean;
   /** bUpperBodyDamageAnimsOnly (SET_CHAR_USES_UPPERBODY_DAMAGE_ANIMS_ONLY): ComputeDamageAnim keeps it on its feet. */
@@ -235,7 +242,7 @@ export interface Pedestrian {
   /** CTaskComplexDestroyCar on a script car: armed or melee, and the subtask it is in. `seek` is CTaskComplexSeekEntity;
    * `attack` is CTaskSimpleGunControl (for `remaining` seconds) or CTaskSimpleFightingControl; `first` is before
    * CreateFirstSubTask has looked at the range. */
-  |{kind:'destroyCar';vehicle:number;melee:boolean;phase:'first'|'seek'|'attack';remaining:number;
+  |{kind:'destroyCar';vehicle:number;melee:boolean;phase:'first'|'seek'|'pause'|'attack';remaining:number;
    /** While fighting: the point of the car's collision nearest the ped, which the fists aim at. */
    face?:{x:number;z:number}}
   /** The points in the renderer's terms, the target (its origin height) last when `lastIsTarget`. */
@@ -535,11 +542,9 @@ const SEEK_ENTITY_MAX_SECONDS=50,SEEK_AIMING_STAND_SECONDS=2;
 const CHAT_CLIP='idle_chat';
 /** CTaskComplexDestroyCarArmed's CTaskSimpleGunControl lasts 5000 ms. The melee task fights inside the car's bound
  * radius and 0.35, and seeks again once the ped is 0.6 past that. */
-const DESTROY_CAR_GUN_SECONDS=5,DESTROY_CAR_MELEE_REACH=.35,DESTROY_CAR_MELEE_SLACK=.6;
+const DESTROY_CAR_GUN_SECONDS=5,DESTROY_CAR_PAUSE_SECONDS=.1,DESTROY_CAR_MELEE_REACH=.35,DESTROY_CAR_MELEE_SLACK=.6;
 /** MAP_Z_LOW_LIMIT: a script point at or below it is on the ground wherever that is. */
 const MAP_Z_LOW_LIMIT=-100;
-/** CTempColModels::ms_colModelPed1's bounding sphere radius. */
-const PED_BOUND_RADIUS=1;
 /** Heights above the feet of the stand-in ped hit spheres (see hideNearCamera). */
 const HIT_SPHERE_HEIGHTS=[.25,.6,.95,1.3,1.6];
 /** What a ped carries into a car and out again as CJ's passenger. */
@@ -667,7 +672,7 @@ export class WorldPedestrians {
  private frame=0;
  /** Seconds since this crowd started, the light clock when no `lightClock` is given. */
  private elapsed=0;
- /** CTimer::m_snTimeInMilliseconds as the traffic lights read it, shared with the traffic (see WorldTraffic.lightMs). */
+ /** CTimer::m_snTimeInMilliseconds shared with the traffic lights and drivers. */
  lightClock?:()=>number|undefined;
   private cooldown=0;
   private combo=0;
@@ -2108,6 +2113,7 @@ export class WorldPedestrians {
     break;
    case 'threatScanner':ped.threatScanner={onFoot:order.onFoot,inCar:order.inCar,duringScriptTask:order.duringScriptTask};break;
    case 'decisionMaker':ped.decisionMaker=order.index;break;
+   case 'stayInSamePlace':this.setFlag(ped,'stayInSamePlace',order.state);break;
    case 'kindaStayInSamePlace':this.setFlag(ped,'kindaStayInSamePlace',order.state);break;
    case 'ignoreWeaponRange':this.setFlag(ped,'ignoreWeaponRange',order.state);break;
    case 'jump':{
@@ -2248,6 +2254,7 @@ export class WorldPedestrians {
   if(p.officer&&p.weapon?.info.type===WEAPON.pistol)out.push({type:WEAPON.nightstick,totalAmmo:1000});
   return out;
  }
+ loadHeldWeapon(type:number){return this.catalog?.armedWith(type);}
  /** CPed::SetWeaponSkill (SET_CHAR_WEAPON_SKILL): the ped's weapon takes that skill's weapon.dat row. */
  setWeaponSkill(ped:Pedestrian,skill:number){
   if(ped.weaponSkill===skill)return;ped.weaponSkill=skill;
@@ -2407,6 +2414,8 @@ export class WorldPedestrians {
  }
  /** Whether a ped is still in the world. */
  hasPed(ped:Pedestrian){return this.people.includes(ped);}
+ /** Loaded ped references, in population order. */
+ get scanPeds():readonly Pedestrian[]{return this.people;}
  /** The living peds within `radius` of `at` (renderer coordinates), as a ped's CPedScanner collects them. */
  livingNear(at:{x:number;y:number;z:number},radius:number){
   return this.people.filter(p=>{const q=p.actor.player.position;return p.health>0&&Math.hypot(q.x-at.x,q.y-at.y,q.z-at.z)<=radius;});
@@ -3613,14 +3622,104 @@ export class WorldPedestrians {
     this.onMeleeHit?.({x:face.x,y:q.y+PED_ORIGIN_HEIGHT,z:face.z},false);
    });
   }
-  /** CTaskSimpleArrestPed::StartAnim on the player: ARRESTgun on the cop, PEDSTATE_ARRESTED on the
-   * player, and SetDownTime(100'000) so the player stays on the ground. */
-  private arrestPlayer(p:Pedestrian){
+  /** CTaskSimpleArrestPed::StartAnim on the cop. Only an on-foot suspect has a fall task to extend. */
+  private arrestPlayer(p:Pedestrian,seated=false){
    // ProcessPed swaps a melee weapon for the pistol before the clip.
    p.arrest=1;p.fight=undefined;p.copWeapon='pistol';p.view.playReaction('arrestgun');
-   this.sim.knockdown=Math.max(this.sim.knockdown,ARREST_DOWN_TIME+this.sim.knockdownGetUp);
-   this.playerView()?.holdReaction();
+   p.view.holdReaction();
+   if(!seated){
+    this.sim.knockdown=Math.max(this.sim.knockdown,ARREST_DOWN_TIME+this.sim.knockdownGetUp);
+    this.playerView()?.holdReaction();
+   }
    this.law?.arrest();
+  }
+  playerCarEntry?:CarEntry;
+  private carArrest?:CarArrestTask;
+  get carArrestState(){
+   const task=this.carArrest;
+   return task&&{officer:task.cop.id,side:task.side,phase:task.phase,clip:task.clip?.key};
+  }
+  private clearCarArrest(){
+   const task=this.carArrest;
+   if(task?.clip&&task.cop.view.reactionName===task.clip.key)task.cop.view.clearReaction();
+   this.carArrest=undefined;
+  }
+  /** CTaskComplexArrestPed's open-door subtask, using the same car-space door and IFP as player entry. */
+  private stepCarArrest(p:Pedestrian,dt:number,cars:Iterable<WorldCar>,visible:boolean,distance:number){
+   const entry=this.playerCarEntry,car=entry?.car;
+   if(!entry||!car?.occupied||car.disposed||car.wrecked||p.air||p.stagger>0||p.drowning||!arrestOpensDriverDoor(car.car.body.rotation())){
+    if(this.carArrest?.cop===p)this.clearCarArrest();
+    return;
+   }
+   const idle={dx:0,dz:0,speed:0};
+   if(!entry.seated){
+    if(this.carArrest?.cop===p)this.clearCarArrest();
+    // WAIT_UNTIL_PED_OUT_CAR, not a second door task on a suspect who's already leaving.
+    if(distance<5&&entry.phase!=='draggedOut')return idle;
+    return;
+   }
+   let task=this.carArrest;
+   if(task&&task.cop!==p)return;
+   if(!task){
+    if(!visible||distance>50||car.speed2D()>COP_DOOR_SPEED_LIMIT||!entry.doorPoint(car,'left'))return;
+    task=this.carArrest={cop:p,car,side:'left',phase:'approach',age:0,time:0};
+    p.walkRound=undefined;p.seekRoute=undefined;
+   }
+   if(task.phase==='failed')return;
+   const setPhase=(phase:CarArrestTask['phase'])=>{
+    if(task.clip&&p.view.reactionName===task.clip.key)p.view.clearReaction();
+    task.phase=phase;task.time=0;
+    task.clip=phase==='approach'||phase==='failed'?undefined:entry.outsideDoorClip(car,task.side,phase);
+    if(task.clip){p.view.installReactions({[task.clip.key]:task.clip.clip});p.view.playReaction(task.clip.key);}
+   };
+   if((task.age+=dt)>ENTER_CAR_SEEK_SECONDS||distance>50){setPhase('failed');return;}
+   const notPed=(c:RAPIER.Collider)=>!this.people.some(person=>person.collider.handle===c.handle);
+   let room=entry.room(car,task.side,false,notPed);
+   if(!room){
+    const other=task.side==='left'?'right':'left';
+    if(entry.room(car,other,false,notPed)){task.side=other;setPhase('approach');room=true;}
+    else if(task.side==='right'){setPhase('failed');return;}
+    else if(task.phase!=='approach')setPhase('approach');
+   }
+   const local=entry.doorPoint(car,task.side);if(!local){setPhase('failed');return;}
+   const point=car.worldPoint(local),state=p.actor.player,q=state.position;
+   const gap=Math.hypot(point.x-q.x,point.z-q.z),level=Math.abs(point.y-q.y-PED_ORIGIN_HEIGHT)<=ARREST_HEIGHT;
+   const door=task.side==='left'?DOOR.leftFront:DOOR.rightFront;
+   const arrest=()=>{
+    this.clearCarArrest();
+    const target=this.sim.player.position;state.heading=Math.atan2(target.x-q.x,target.z-q.z);
+    this.arrestPlayer(p,true);
+    return idle;
+   };
+   const beginOpening=()=>{
+    if(car.speed2D()>COP_DOOR_SPEED_LIMIT){this.clearCarArrest();return;}
+    if(car.doorFullyOpen(door)||!car.car.doorPosition(door))return arrest();
+    if(car.locked){setPhase('locked');return idle;}
+    if(car.animGroup.special&VEHICLE_ANIM_SPECIAL.noOpenDoor){car.setDoorOpen(door);car.openDoor(door,1);return arrest();}
+    setPhase('open');
+    if(!task.clip){setPhase('failed');return;}
+    return idle;
+   };
+   p.fight=undefined;
+   if(task.phase!=='approach'&&(!level||gap>2*ENTER_CAR_DOOR_RADIUS))setPhase('approach');
+   if(task.phase==='approach'){
+    if(gap<=ENTER_CAR_DOOR_RADIUS&&level){
+     if(!room)return idle;
+     p.walkRound=undefined;state.heading=car.heading();setPhase('align');
+     return task.clip?idle:beginOpening();
+    }
+    if(gap>10||!level)return {...this.seekStep(p,point,dt),speed:p.runSpeed};
+    const move=this.roundCars(p,point,cars);
+    return {dx:move.x,dz:move.z,speed:gap<ENTER_CAR_SLOW_DOWN_DISTANCE?p.walkSpeed:p.runSpeed};
+   }
+   task.time+=dt;
+   if(task.phase==='open'&&task.clip)entry.openDoor(car,door,'open',task.time,task.clip.group);
+   if(task.time<(task.clip?.clip.duration??0))return idle;
+   if(task.phase==='align')return beginOpening();
+   if(task.phase==='locked'){setPhase('failed');return;}
+   car.openDoor(door,1);
+   if(car.speed2D()>COP_DOOR_SPEED_LIMIT){this.clearCarArrest();return;}
+   return arrest();
   }
   /** Eye/aim raycast against the suspect (shared by foot officers and armed turf gangs). */
   /** LineOfSightClearForAttack toward the player or, given `foe`, toward that ped. */
@@ -3764,6 +3863,10 @@ export class WorldPedestrians {
      }).sort((a,b)=>Math.hypot(a.actor.player.position.x-pl.x,a.actor.player.position.z-pl.z)-Math.hypot(b.actor.player.position.x-pl.x,b.actor.player.position.z-pl.z));
      for(const cop of cops.slice(0,law.native.maxCopsInPursuit))this.pursuers.add(cop);
     }}
+   if(this.carArrest){
+    const {cop,car}=this.carArrest;
+    if(!this.pursuers.has(cop)||cop.down>0||this.playerCarEntry?.car!==car||!car.occupied||this.law?.arrested||this.sim.player.health<=0)this.clearCarArrest();
+   }
    const carBodies=new Set<number>();for(const car of cars)carBodies.add(car.car.body.handle);
    const notCarCollider=(c:RAPIER.Collider)=>{const b=c.parent();return !b||!carBodies.has(b.handle);};
    this.clock+=dt;
@@ -3978,24 +4081,39 @@ export class WorldPedestrians {
      if(!destroyCarTargetActive(car)){if(o.melee)p.fight=undefined;this.startNextOrder(p);}
      else{
       const q=p.actor.player.position,c=car.car.body.translation(),distance=Math.hypot(c.x-q.x,c.y-(q.y+PED_ORIGIN_HEIGHT),c.z-q.z);
-      // CalculateSearchPositionAndRanges: half the weapon's range, fired at from 0.9 of it (at least 0.8) and sought
-      // again past 1.1 of it; the melee task's reach is the car's bound radius and 0.35.
-      const half=(p.weapon?.info.weaponRange??0)/2,fireFrom=Math.max(.8,half*.9),seekPast=half*1.1,reach=car.boundRadius+DESTROY_CAR_MELEE_REACH;
-      if(o.phase==='first')o.phase=distance<=(o.melee?reach:fireFrom)?'attack':'seek',o.remaining=DESTROY_CAR_GUN_SECONDS;
-      if(o.phase==='seek'){
-       if(o.melee?distance<=reach:distance<seekPast||!!p.flags?.kindaStayInSamePlace){o.phase='attack';o.remaining=DESTROY_CAR_GUN_SECONDS;}
-       else{({x:dx,z:dz}=this.roundCars(p,c,[...cars].filter(other=>other!==car)));orderSpeed=p.runSpeed;}
-      }else if(o.melee){
-       if(distance>reach+DESTROY_CAR_MELEE_SLACK){o.phase='seek';o.face=undefined;p.fight=undefined;}
+      const reach=car.boundRadius+DESTROY_CAR_MELEE_REACH;
+      if(o.melee){
+       if(o.phase==='first')o.phase=distance<=reach?'attack':'seek';
+       if(o.phase==='seek'){
+        if(distance<=reach)o.phase='attack';
+        else{({x:dx,z:dz}=this.roundCars(p,c,[...cars].filter(other=>other!==car)));orderSpeed=p.runSpeed;}
+       }else if(distance>reach+DESTROY_CAR_MELEE_SLACK){o.phase='seek';o.face=undefined;p.fight=undefined;}
        else{
         // A strike has to reach the body, so the fight closes on the car's collision where it is nearest.
         const body=car.car.body.handle,near=this.sim.world.projectPoint({x:q.x,y:q.y+PED_ORIGIN_HEIGHT,z:q.z},true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,undefined,cl=>cl.parent()?.handle===body);
         o.face=near?{x:near.point.x,z:near.point.z}:{x:c.x,z:c.z};
         if(!p.fight&&Math.hypot(o.face.x-q.x,o.face.z-q.z)>NATIVE_MELEE_COMBOS.UNARMED.range*.8){dx=o.face.x-q.x;dz=o.face.z-q.z;orderSpeed=p.walkSpeed;}
        }
+      }else{
+       // CTaskComplexDestroyCarArmed: a stationary ped pauses instead of seeking. Only the pause uses target range;
+       // the initial and seeking subtasks use the narrower half-weapon-range thresholds.
+       const stay=!!p.flags?.stayInSamePlace,weapon=p.weapon?.info,range=weapon?.weaponRange??0;
+       if(o.phase==='first'){
+        o.phase=distance<=Math.max(.8,range*.5*.9)?'attack':stay?'pause':'seek';
+        o.remaining=o.phase==='attack'?DESTROY_CAR_GUN_SECONDS:DESTROY_CAR_PAUSE_SECONDS;
+       }else if(o.phase==='pause'){
+        if((o.remaining-=dt)<=0){
+         o.phase=!stay?'seek':distance<(weapon?.targetRange??0)?'attack':'pause';
+         o.remaining=o.phase==='attack'?DESTROY_CAR_GUN_SECONDS:DESTROY_CAR_PAUSE_SECONDS;
+        }
+       }else if(o.phase==='attack'&&((o.remaining-=dt)<=0||!!weapon&&!p.flags?.ignoreWeaponRange&&distance>range)){
+        o.phase=stay?'pause':'seek';o.remaining=DESTROY_CAR_PAUSE_SECONDS;
+       }
+       if(o.phase==='seek'){
+        if(distance<range*.5*1.1||stay){o.phase='attack';o.remaining=DESTROY_CAR_GUN_SECONDS;}
+        else{({x:dx,z:dz}=this.roundCars(p,c,[...cars].filter(other=>other!==car)));orderSpeed=p.runSpeed;}
+       }
       }
-      // The gun control runs its time, then the seek, which hands straight back while the car is in range.
-      else if((o.remaining-=dt)<=0){o.remaining=DESTROY_CAR_GUN_SECONDS;if(distance>=seekPast&&!p.flags?.kindaStayInSamePlace)o.phase='seek';}
      }
     }else if(p.order.kind==='gunAt'){
      // Standing to aim; the gun block below points and fires. The task ends with its time or its target.
@@ -4370,7 +4488,8 @@ export class WorldPedestrians {
    const seekAimHolder=seekAim&&(seekAim.target?seekAim.target.actor.player:this.sim.player);
    const seekAiming=!!seekAim&&!!seekAimHolder&&(seekAim.phase==='stand'||Math.hypot(seekAimHolder.position.x-state.position.x,seekAimHolder.position.z-state.position.z)<seekAim.aimRadius);
    const gunOrder=p.order?.kind==='gunAt'||p.order?.kind==='goToPointShooting'&&p.order.aimBranch!=='walk'||seekAiming&&p.order?.kind==='seekAiming'?p.order:undefined;
-   const carToShoot=p.order?.kind==='destroyCar'&&!p.order.melee&&p.order.phase==='attack'?this.resolveScriptVehicle?.(p.order.vehicle)?.entity():undefined;
+   const carAttack=p.order?.kind==='destroyCar'&&!p.order.melee?p.order:undefined;
+   const carToShoot=carAttack?.phase==='attack'?this.resolveScriptVehicle?.(carAttack.vehicle)?.entity():undefined;
    if(destroyCarTargetActive(carToShoot)&&p.weapon&&p.health>0&&p.down===0&&!p.officer){
     // CTaskSimpleGunControl on the car: face it and fire at its middle (spotTarget aims a unit above what it is given).
     const c=carToShoot.car.body.translation();spot=this.spotTarget(p,{x:c.x,y:c.y-1,z:c.z},cars,undefined,carToShoot.car.body);
@@ -4389,6 +4508,8 @@ export class WorldPedestrians {
     // Aiming alone (CTaskComplexGoToPointAiming, CTaskComplexSeekEntityAiming) never fires.
     const fires=gunOrder.kind==='goToPointShooting'?!gunOrder.aimOnly:gunOrder.kind==='gunAt'&&gunOrder.fire;
     gunEngaged=fires&&alive&&spot.distance<p.weapon.info.weaponRange;
+   }else if(carAttack){
+    p.view.setWeaponAim();p.view.setWeaponPose();
    }else if(!p.officer&&p.weapon&&p.health>0&&p.down===0&&this.sim.player.health>0&&(gunFoe||!p.follow)){
     spot=this.spotTarget(p,gunFoe?gunFoe.actor.player.position:this.sim.player.position,cars,gunFoe);
     p.view.setWeaponAim();p.view.setWeaponPose();
@@ -4457,6 +4578,7 @@ export class WorldPedestrians {
    if(p.officer){
     p.flash=Math.max(0,p.flash-dt);p.view.setWeaponAim();p.view.setWeaponPose();let engaged=false;
     const law=this.law!,target=this.sim.player.position,onFoot=this.sim.playerCollider.isEnabled()&&this.sim.playerBody.isEnabled();
+    if(p.arrest>0&&!law.arrested){p.arrest=0;if(p.view.reactionName==='arrestgun')p.view.clearReaction();}
     const {eye,aim,offset,distance,visible}=this.spotTarget(p,target,cars);
     // CTaskComplexPolicePursuit::ControlSubTask re-runs SetWeapon while its subtask is the arrest.
     // At one star a suspect standing on a vehicle or a prop (m_standingOnEntity) leaves the cop's weapon as it is.
@@ -4475,12 +4597,15 @@ export class WorldPedestrians {
      if(p.goTo&&p.down===0){const gx=p.goTo.x-state.position.x,gz=p.goTo.z-state.position.z;if(p.goTo.arrive!==undefined&&Math.hypot(gx,gz)<=p.goTo.arrive)p.goTo=undefined;else{dx=gx;dz=gz;policeSpeed=p.goTo.walk?p.walkSpeed:p.runSpeed;p.arrest=0;p.fight=undefined;}}
       else if(law.level&&this.pursuers.has(p)&&state.health>0&&p.health>0&&p.down===0&&this.sim.player.health>0){
        if(visible&&distance<45)law.see(target);
+       const doorArrest=!onFoot&&!law.arrested?this.stepCarArrest(p,dt,cars,visible,distance):undefined;
        if(law.arrested){
         // CTaskComplexArrestPed: while the suspect is being arrested the other cops seek it to
         // 4 units; the arresting cop stays on its ARRESTgun clip.
         p.fight=undefined;
         if(p.arrest>0){policeSpeed=0;state.heading=Math.atan2(offset.x,offset.z);}
         else{({dx,dz}=this.seekStep(p,target,dt));policeSpeed=Math.hypot(dx,dz)>4?p.runSpeed:0;}
+       }else if(doorArrest){
+        ({dx,dz,speed:policeSpeed}=doorArrest);
        }else if(onFoot&&visible&&copCanArrest({cop:state.position,suspect:target,suspectFalling:this.sim.knockdown>this.sim.knockdownGetUp,up:'y'})){
         policeSpeed=0;state.heading=Math.atan2(offset.x,offset.z);this.arrestPlayer(p);
        }else if(onFoot&&visible&&this.sim.knockdown>this.sim.knockdownGetUp){
@@ -4497,8 +4622,8 @@ export class WorldPedestrians {
         p.fight=undefined;
         const chase=law.lastKnown??target;({dx,dz}=this.seekStep(p,chase,dt));policeSpeed=gunAllowed&&visible&&distance<(p.weapon?.info.targetRange??12)||!visible&&Math.hypot(dx,dz)<2?0:p.runSpeed;
        }
-     if(roadblockCop&&!p.goTo&&policeSpeed!==undefined&&!law.arrested)policeSpeed=0;
-     if(gunAllowed&&visible&&p.weapon&&distance<p.weapon.info.weaponRange&&policeSpeed===0){
+     if(roadblockCop&&!p.goTo&&policeSpeed!==undefined&&!law.arrested&&!doorArrest)policeSpeed=0;
+     if(gunAllowed&&!doorArrest&&!law.arrested&&visible&&p.weapon&&distance<p.weapon.info.weaponRange&&policeSpeed===0){
       engaged=true;p.view.setWeaponPose('police_fire');this.aimGun(p,offset,aim);
      }
     }else{

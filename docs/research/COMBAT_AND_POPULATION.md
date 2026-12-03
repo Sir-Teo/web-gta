@@ -190,12 +190,9 @@ The previous browser build arrested a suspect who stood still or held H to
 surrender for 1.2 s, and cleared the wanted level at once. Neither exists in
 the original game, and both are removed.
 
-Known differences:
-
-- In a car, the stopped unit's crew holds the door and the host drags the
-  player out, then the arrest follows on foot. The retail
-  `CTaskComplexOpenDriverDoor` sequence is not ported.
-- The cop's fight idle, blocking and the gap between combos are browser choices.
+The [upright-car path](NATIVE_ARREST_TASK.md#upright-car-arrest-in-the-browser)
+now runs alongside the on-foot path. The cop's fight idle, blocking and the
+gap between combos are still browser choices.
 
 ## Guns aimed at pedestrians
 
@@ -295,13 +292,13 @@ Known differences:
 
 ## Dragged out of a car and seeking a fallen suspect
 
-- When a stopped police unit's crew holds the driver's door, the player is now
-  dragged out through `CTaskComplexCarSlowBeDraggedOut`: `CAR_jackedLHS` plays
+- The explicit drag-out task still uses `CTaskComplexCarSlowBeDraggedOut`:
+  `CAR_jackedLHS` plays
   through the door, and `CTaskSimpleCarSetPedSlowDraggedOut` sets the player
   out at the clip's end offset, on the ground. The fall-and-get-up that follows
   is the window in which a cop can arrest, as on foot.
 - `CTaskComplexArrestPed::ControlSubTask` replaces the attack with
   `CTaskComplexSeekEntity` when the suspect is falling but out of reach. A cop
   now runs in to arrest a fallen suspect instead of shooting him.
-- Known differences: the cop does not play `CAR_pullout` while it holds the
-  door, and the hold time before the drag is the browser's.
+- A stopped unit's crew pulling a suspect off a bike still uses a browser
+  proximity timer. It is not the upright-car arrest task.

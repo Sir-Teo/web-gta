@@ -6,10 +6,10 @@ function world(){
  // Ganton (Families, holds the Grove Street home), Idlewood (Ballas, adjoining), a far Vagos zone, the home zone and
  // Jefferson (Families, adjoining Idlewood).
  // worldZoneAt needs the SAN_AND fallback first, as the shipped zone table has it.
- const navigation=[zone('SAN_AND',5,[-3000,-3000],[3000,3000]),zone('GAN',0,[2400,-1750],[2600,-1600]),zone('IWD',1,[2000,-1750],[2400,-1600]),zone('LMEX',2,[1000,-2000],[1200,-1800]),zone('HOME',3,[2480,-1680],[2520,-1650]),zone('JEF',4,[2000,-1600],[2400,-1500])];
- const population=[{popType:0,gangStrength:[0,60,0,0,0,0,0,0,0,0],dealerStrength:0,races:15,noCops:false},{popType:0,gangStrength:[70,0,0,0,0,0,0,0,0,0],dealerStrength:0,races:15,noCops:false},
-  {popType:0,gangStrength:[0,0,50,0,0,0,0,0,0,0],dealerStrength:0,races:15,noCops:false},{popType:0,gangStrength:[0,40,0,0,0,0,0,0,0,0],dealerStrength:0,races:15,noCops:false},{popType:0,gangStrength:[0,30,0,0,0,0,0,0,0,0],dealerStrength:0,races:15,noCops:false},{popType:0,gangStrength:Array(10).fill(0),dealerStrength:0,races:15,noCops:false}];
- const zones:WorldZones={navigation,map:[],infoLabels:['GAN','IWD','LMEX','HOME','JEF','SAN_AND'],population};
+ const navigation=[zone('SAN_AND',0,[-3000,-3000],[3000,3000]),zone('GAN',5,[2400,-1750],[2600,-1600]),zone('IWD',1,[2000,-1750],[2400,-1600]),zone('LMEX',2,[1000,-2000],[1200,-1800]),zone('HOME',3,[2480,-1680],[2520,-1650]),zone('JEF',4,[2000,-1600],[2400,-1500])];
+ const population=[{popType:0,gangStrength:Array(10).fill(0),dealerStrength:0,races:15,noCops:false},{popType:0,gangStrength:[70,0,0,0,0,0,0,0,0,0],dealerStrength:0,races:15,noCops:false},
+  {popType:0,gangStrength:[0,0,50,0,0,0,0,0,0,0],dealerStrength:0,races:15,noCops:false},{popType:0,gangStrength:[0,40,0,0,0,0,0,0,0,0],dealerStrength:0,races:15,noCops:false},{popType:0,gangStrength:[0,30,0,0,0,0,0,0,0,0],dealerStrength:0,races:15,noCops:false},{popType:0,gangStrength:[0,60,0,0,0,0,0,0,0,0],dealerStrength:0,races:15,noCops:false}];
+ const zones:WorldZones={navigation,map:[],infoLabels:['SAN_AND','IWD','LMEX','HOME','JEF','GAN'],population};
  return zones;
 }
 function host(zones:WorldZones){
@@ -23,6 +23,15 @@ function host(zones:WorldZones){
  return {h,state};
 }
 const run=(g:GangWars,s:{advance:(ms:number)=>void},ms:number,step=100)=>{for(let t=0;t<ms;t+=step){s.advance(step);g.update(step);}};
+test('territory share counts tied zones and excludes the root zone',()=>{
+ const zones=world(),{h}=host(zones),g=new GangWars(h),population=zones.population!;
+ population[0].gangStrength[GANG.ballas]=100;
+ population[1].gangStrength[GANG.grove]=70;
+ population[2].gangStrength[GANG.ballas]=50;
+ g.updateTerritoryUnderControlPercentage();
+ expect(g.territoryUnderControlPercentage).toBeCloseTo(.8);
+});
+
 test('three Ballas kills on foot provoke an offensive war in the player\'s zone; the waves take the turf for the Families',()=>{
  const zones=world(),{h,state}=host(zones),g=new GangWars(h);g.updateTerritoryUnderControlPercentage();
  expect(g.territoryUnderControlPercentage).toBeCloseTo(.6,5);

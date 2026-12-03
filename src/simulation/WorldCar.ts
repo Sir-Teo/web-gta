@@ -18,6 +18,7 @@ import {HANDLING_HYDRAULIC_GEOM,HANDLING_HYDRAULIC_NONE,NativeHydraulics,hydraul
 import {sphereTouchingVehicle} from '../vehicle/sphereTouchingVehicle';
 import {removeDriverFreebie,setDriverFreebie,type DriverFreebie} from '../vehicle/nativeFreebies';
 import {nativeCoastBrake} from './nativeWheelResponse';
+import {playCarHorn} from './nativeCarHorn';
 /** cHandlingDataMgr::Initialise's fWheelFriction: with no gas and no brake, ProcessWheel brakes each wheel by it over the
  * mass every step, so a car let off the throttle slows and stops. MODEL_RCBANDIT brakes at a fifth. */
 const WHEEL_FRICTION=.9,MODEL_RC_BANDIT=441;
@@ -45,6 +46,7 @@ import {burstCompressionRandomUpper} from './nativeGroundCompression';
 import {railTrackResistance,softGroundResistance} from './nativeSoftGround';
 import {hoverWheelContact,hoverActive} from './nativeHoverSuspension';
 import type {CarWheel} from './nativeDriveContacts';
+import type {WorldTrain} from './WorldTrain';
 const MODEL_VORTEX=539;
 /** What CAutomobile::BlowUpCarsInPath needs of a vehicle it touches. */
 export interface CrushableVehicle {modelId:number;wrecked:boolean;blowUp():void;crimeKey:string}
@@ -56,7 +58,7 @@ const BURST_TYRE_MOD=.13;
  * dummy, in 3D, hits the tank, which then takes PETROL_TANK_DAMAGE (0x44898000) or what health is left. */
 const PETROL_TANK_REACH=.25,PETROL_TANK_DAMAGE=1100;
 import {VEHICLE_ELASTICITY,impulseVelocityChange,vehicleHitsObject,vehicleUprootsObject,type NativeObjectState,type ObjectDamageResult} from './nativeObjectDamage';
-import {resolveVehicleProps,type VehicleProp} from './vehiclePropContacts';
+import {resolveVehicleProps,type VehicleContactImpact,type VehicleProp} from './vehiclePropContacts';
 import {installNativeCar,type NativeCarAssets} from './installNativeCar';
 import type {NativeRaycastPlayerInput} from './NativeRaycastVehicle';
 import type {NativeCollisionSource} from './nativeCollision';
@@ -102,8 +104,9 @@ export const carRefusesDamage=(car:{canBeDamaged:boolean;proofs?:{bullet:boolean
  return !car.canBeDamaged||!!car.proofs?.[k];
 };
 /** Who hurt a car: the player's ped, another ped, or a vehicle. */
-export type CarDamager={player?:true;ped?:unknown;car?:WorldCar};
+export type CarDamager={player?:true;ped?:unknown;car?:WorldCar|WorldTrain};
 const WRECKED_CONTROLS={steerAngle:0,gas:0,brake:.05,handbrake:true} as const;
+const FORCED_STOP_CONTROLS={steerAngle:0,gas:0,brake:1,handbrake:true} as const;
 /** How far under a surface a waiting car's underside may be and still be set on it when its collision comes in. */
 const WAITING_CAR_LIFT_LIMIT=1.5;
 export class WorldCar {
@@ -234,6 +237,7 @@ export class WorldCar {
  readonly horn={counter:0,pattern:0};siren=false;
  /** PlayCarHorn state (see nativeCarHorn.ts); the traffic controller raises the honk flags each step. */
  honkAtCar=false;honkAtPed=false;stoppedForLight=false;hornTimer=0;
+ playCarHorn(){playCarHorn(this);}
  /** Per-step CAutomobile fields used by the vehicle audio entity: wheel states and counts, m_fWheelSpinForAudio,
   * drive wheels on ground, the last wheel contact surface, pedals and the player's pad bytes as 0..1. */
  readonly audio={states:['normal','normal','normal','normal'] as ('normal'|'spinning'|'skidding'|'fixed')[],counts:[0,0,0,0],contactWheels:0,driveOnGround:0,driveOnGroundLastFrame:0,spinForAudio:0,burst:[false,false,false,false],contactSurface:0,brakePedal:0,handbrake:false,accelerate:0,brake:0};
@@ -241,6 +245,7 @@ export class WorldCar {
  exitHandbrake=false;
  /** ProcessControlInputs' automaticallyHandBrake while the exit button is held or the driver is arrested. */
  exitHeld=false;
+ arrestedDriver=false;
  /** Seated driving input; cleared while a driver transition runs. */
  driverInput=true;
  /** A driving task a script gave the player (CTaskSimpleCarDrive as STATUS_PHYSICS): the car's autopilot drives with
@@ -329,6 +334,7 @@ export class WorldCar {
   alarmArmed=false;
   /** The fleet car owning a rigid body handle, for the collision record between vehicles. */
   otherCar?:(bodyHandle:number)=>WorldCar|undefined;
+  otherTrain?:(bodyHandle:number)=>WorldTrain|undefined;
  /** CVehicle::m_nMaxPassengers: GetMaximumNumberOfPassengersFromNumberOfDoors over the door frames the model carries. */
  get maximumPassengers(){
   const frames=this.assets.model.frames.map(f=>f.name.toLowerCase());
@@ -897,9 +903,8 @@ export class WorldCar {
   if(this.onFire){this.burnTimer+=seconds;if(this.burnTimer>CAR_BURN_SECONDS)this.blowUp();}else this.burnTimer=0;
   this.processBomb(seconds);
   this.crushCarsInPath();
-  // CAutomobile::ProcessAI's STATUS_WRECKED branch sets the controls outright: a 0.05 brake, the handbrake, no gas and
-  // the steering straight; the player's pedal logic (brake-then-reverse) never runs for a wreck.
-  this.input.ai=this.wrecked?WRECKED_CONTROLS:this.recordingSlot>=0&&this.recordingControls?this.recordingControls:ai?.native??abandoned;
+  // STATUS_FORCED_STOP overrides the arresting driver's pad and any script autopilot.
+  this.input.ai=this.wrecked?WRECKED_CONTROLS:this.arrestedDriver?FORCED_STOP_CONTROLS:this.recordingSlot>=0&&this.recordingControls?this.recordingControls:ai?.native??abandoned;
   // CAutomobile::DoHoverSuspensionRatios: the Vortex rides its wheel lines on the water surface.
   const hover=this.modelId===MODEL_VORTEX&&this.waterLevel&&hoverActive(this.axes().up[2],this.drowning)
    ?(wheel:CarWheel,line:{start:{x:number;y:number;z:number};end:{x:number;y:number;z:number}},groundContactZ:number|undefined)=>hoverWheelContact({start:line.start,end:line.end,groundContactZ,waterLevel:this.waterLevel!(line.end.x,line.end.y)}):undefined;
@@ -910,7 +915,7 @@ export class WorldCar {
   this.input.steeringControl.playerStatus=this.occupied;this.input.tires.playerControlled=this.controlled;this.input.tires.vehicleGrip.isPlayerVehicle=this.occupied;this.input.tires.vehicleGrip.extraPerfectHandling=this.useCarCheats;
   // ProcessControlInputs (0x6ADDCC): with the player's controls taken, the car is held on the handbrake and brake,
   // its gas cut and its speed capped at 0.28 units a frame.
-  if(this.controlled&&this.controlsDisabled){
+  if(this.controlled&&this.controlsDisabled&&!this.arrestedDriver){
    this.input.pedals.accelerate=0;this.input.pedals.brake=255;this.input.pedals.handbrake=true;
    const v=this.car.body.linvel(),speed=Math.hypot(v.x,v.y,v.z)/50;
    if(speed>=.28){const k=.28/speed;this.car.body.setLinvel({x:v.x*k,y:v.y*k,z:v.z*k},true);}
@@ -1160,14 +1165,15 @@ export class WorldCar {
  }
   /** Physics and rendering stay active within this distance of the player. */
   activeRadius=100;
+  trainCollisionActive?:(car:WorldCar,position:{x:number;z:number})=>boolean;
   private beyondRange=false;
   /** Whether the last step found the car within its active range. */
   private wasNearby=true;
-  /** Within the active radius, with 5 units of hysteresis so a car at its edge does not flap between physics and rails. */
+  /** The player's physics range with 5 units of hysteresis, or a train's loaded collision neighbourhood. */
   inActiveRange(){
    const p=this.sim.worldFocus,b=this.car.body.translation(),d=Math.hypot(p.x-b.x,p.y-b.y,p.z-b.z);
    if(this.beyondRange){if(d<this.activeRadius-5)this.beyondRange=false;}else if(d>=this.activeRadius)this.beyondRange=true;
-   return this.controlled||!this.beyondRange;
+   return this.controlled||!this.beyondRange||this.trainCollisionActive?.(this,b)===true;
   }
   /** ProcessSuspension for the Vortex: the spring force level grows by a quarter of the throttle (CPlane's
    * m_fAccelerationBreakStatus); every other car keeps its handling value. */
@@ -1256,41 +1262,34 @@ export class WorldCar {
  holdForEntry=false;
  /** The NPC driver was dragged out or left; the car keeps no autopilot. */
  driverOut=false;
- /** Collision damage from the velocity change the contact solver applied during the world step (native impulse = mass × Δv per 50 Hz step). */
- private collisionDamage(){
-  const before=this.stepVelocity;this.stepVelocity=undefined;this.damageIntensity=0;if(!before||this.wrecked||!this.car.body.isEnabled())return;
-  const v=this.car.body.linvel(),dv={x:v.x-before.x,y:v.y-before.y,z:v.z-before.z},change=Math.hypot(dv.x,dv.y,dv.z),impact=this.mass*change/50;
-  // CPhysical's SetDamagedPieceRecord keeps every collision's intensity, ground hits and light knocks included;
-  // ProcessOpenDoor reads it.
-  this.damageIntensity=impact;
+ /** CAutomobile::VehicleDamage reads the strongest contact's record, including its source, point and COL piece. */
+ private collisionDamage(impact:VehicleContactImpact|undefined){
+  this.stepVelocity=undefined;
+  this.damageIntensity=impact?.intensity??0;
+  if(!impact)return;
   // CAutomobile::VehicleDamage returns at once for a car that cannot be damaged, and a collision-proof one takes
   // nothing from a crash.
   if(!this.canBeDamaged||this.proofs?.collision)return;
   // The player's own car (STATUS_PLAYER): iOS ScalePlayerVehicleDamage (0x100477f94) takes the intensity to 0.95 (0.42
   // at 100% progress, a quarter of that in strap3) where PC halved it only at 100%, before the threshold, the shake,
   // the panels and the health loss all read it.
-  const intensity=this.occupied?playerVehicleDamage(impact):impact;
+  const intensity=this.occupied?playerVehicleDamage(impact.intensity):impact.intensity;
   const q=this.car.body.rotation();
   if(this.noUpsideDownDamage&&!this.occupied&&1-2*(q.x*q.x+q.z*q.z)<0)return;
   if(intensity<=this.mass/1500*25)return;
+  const v=this.car.body.linvel(),{point,normal:direction,collider,other}=impact;
   const up={x:2*(q.x*q.y-q.w*q.z),y:1-2*(q.x*q.x+q.z*q.z),z:2*(q.y*q.z+q.w*q.x)},right={x:1-2*(q.y*q.y+q.z*q.z),y:2*(q.x*q.y+q.w*q.z),z:2*(q.x*q.z-q.w*q.y)};
-  let piece:number=COLLISION_COMPONENT.default,point:{x:number;y:number;z:number}|undefined,building=true,rammedByPlayer=false,damager:WorldCar|undefined;
+  const piece=this.pieceOf(collider.handle)??COLLISION_COMPONENT.default,parent=other.parent(),handle=parent?.handle;
   const player=this.playerVehicle?.(),playerBike=this.playerBikeBody?.();
-  for(let i=0;i<this.car.body.numColliders();i++){const collider=this.car.body.collider(i);this.sim.world.contactPairsWith(collider,other=>{
-   if(!other||other.isSensor()||other.handle===this.sim.playerCollider.handle)return;const parent=other.parent();
-   let touching=false;this.sim.world.contactPair(collider,other,manifold=>{if(manifold.numContacts()>0)touching=true;});if(!touching)return;
-   if(parent&&!parent.isFixed()){building=false;if(player&&player!==this&&parent.handle===player.car.body.handle||playerBike!==undefined&&parent.handle===playerBike)rammedByPlayer=true;const hit=this.otherCar?.(parent.handle);if(hit&&hit!==this){this.recordVehicleCollision(hit);damager=hit;}}
-   const flags=this.pieceOf(collider.handle);if(flags!==undefined&&flags!==COLLISION_COMPONENT.default||!point){piece=flags??piece;point={...collider.translation()};}
-  });}
+  const damager=handle===undefined?undefined:this.otherCar?.(handle)??this.otherTrain?.(handle);
+  const rammedByPlayer=handle!==undefined&&(player!==this&&handle===player?.car.body.handle||handle===playerBike);
   // A crash with another vehicle leaves it as the damager, by WEAPON_RAMMEDBYCAR (49).
   const rammer=damager??(rammedByPlayer?player:undefined);
   if(rammer){this.lastWeaponDamage=49;this.lastDamagedBy={car:rammer};}
   // CPhysical::ApplyCollision: under the float-away cheat a vehicle the player's vehicle hits loses its gravity.
   if(rammedByPlayer&&CHEATS.isActive('carsFloatAway')&&this.input.gravity)this.input.gravity.applyGravity=false;
-  if(!point)return;
   // Hits from below by buildings (ground) do not damage: DotProduct(direction, up) > 0.6.
-  const direction={x:dv.x/change,y:dv.y/change,z:dv.z/change};
-  if(building&&direction.x*up.x+direction.y*up.y+direction.z*up.z>.6)return;
+  if(!damager&&(!parent||parent.isFixed())&&direction.x*up.x+direction.y*up.y+direction.z*up.z>.6)return;
   // dmgDrawCarCollidingParticles: sparks, a puff of smoke and paint chips at the hit when the car moves faster than
   // √(0.02/50) units a frame.
   if((v.x**2+v.y**2+v.z**2)/2500>.02/50)this.collisionFx={position:{...point},force:intensity};
@@ -1629,24 +1628,54 @@ export class WorldCar {
  get boundRadius(){const b=this.assets.collision.bounds;return Math.hypot(Math.max(-b.min[0],b.max[0]),Math.max(-b.min[1],b.max[1]),Math.max(-b.min[2],b.max[2]));}
  /** CPhysical::ApplyCollision's static-object branch for the props this car touched (vehiclePropContacts). */
  private resolveProps(){
+  if(this.car.body.isSleeping())return;
   const out=resolveVehicleProps({world:this.sim.world,body:this.car.body,playerColliderHandle:this.sim.playerCollider.handle,pre:this.stepVelocity,preTurn:this.stepTurn,
    mass:this.mass,turnMass:this.turnMass,occupied:this.occupied,wrecked:this.wrecked,propFor:this.propFor,pairs:this.stepPairs});
   this.propsSmashed+=out.smashed;this.propsUprooted+=out.uprooted;
+  return out.impactOverrides;
  }
- /** One pass over the step's contact manifolds: CPhysical::m_nNumEntitiesCollided (the bodies touched) and, when
-  * someone listens, each closing collider pair's impact, reported once. */
- private collisions(){
+ /** SetDamagedPieceRecord (0x5428C0): a strictly larger impact replaces the entire previous record. Rapier supplies
+  * the normal impulses for its own contacts; their units are kg m/s, versus native kg units-per-50-Hz-frame. */
+ private collisions(overrides:ReadonlyMap<number,VehicleContactImpact|null>|undefined){
+  this.stepBodyContacts.clear();
   const body=this.car.body;if(!body.isEnabled()){this.entitiesCollided=0;return;}
   const touched=this.touchedScratch;touched.clear();
+  // Rapier retains the last solved impulse on sleeping bodies.
+  const record=!!this.stepVelocity&&!this.wrecked&&!body.isSleeping();
+  let strongest:VehicleContactImpact|undefined;
   // A prop the props pass removed has left the world with its contacts.
   for(const [collider,other] of this.stepPairs){if((other as {removed?:boolean}).removed)continue;
-   if(other.isSensor()||other.handle===this.sim.playerCollider.handle||other.parent()?.handle===body.handle)continue;
+   const owner=other.parent()?.handle;
+   if(other.isSensor()||other.handle===this.sim.playerCollider.handle||owner===body.handle)continue;
+   const replacement=record&&owner!==undefined?overrides?.get(owner):undefined;
+   const forDamage=record&&replacement===undefined;
+   if(replacement&&replacement.collider.handle===collider.handle&&replacement.other.handle===other.handle&&replacement.intensity>(strongest?.intensity??0))strongest=replacement;
    this.sim.world.contactPair(collider,other,(manifold,flipped)=>{
-    if(manifold.numContacts()>0)touched.add(other.parent()?.handle??other.handle);
+    const count=manifold.numContacts();
+    if(count>0){touched.add(owner??other.handle);if(owner!==undefined)this.stepBodyContacts.add(owner);}
+    if(!manifold.numSolverContacts()||!forDamage&&!this.onCollision)return;
+    let impulse=0,best=0,index=-1;
+    for(let i=0;i<count;i++){
+     const value=manifold.contactImpulse(i);impulse+=value;
+     if(value>best){best=value;index=i;}
+    }
+    if(best<=0)return;
+    const n=manifold.normal(),normal=flipped?{x:n.x,y:n.y,z:n.z}:{x:-n.x,y:-n.y,z:-n.z};
+    const intensity=best/50;
+    if(forDamage){
+     // Alarms belong to the touching cars, independently of another contact winning the damage record.
+     if(owner!==undefined){const hit=this.otherCar?.(owner);if(hit&&hit!==this&&(this.alarmArmed||hit.alarmArmed))this.recordVehicleCollision(hit);}
+     if(intensity>(strongest?.intensity??0)){
+      const local=flipped?manifold.localContactPoint2(index):manifold.localContactPoint1(index);
+      if(local){
+       const point=rotate(collider.rotation(),local).add(collider.translation());
+       strongest={collider,other,point:{x:point.x,y:point.y,z:point.z},normal,intensity};
+      }
+     }
+    }
     if(!this.onCollision)return;
-    let impulse=0;for(let c=0;c<manifold.numContacts();c++)impulse+=manifold.contactImpulse(c);
-    const point=manifold.numSolverContacts()?manifold.solverContactPoint(0):null;if(impulse<=0||!point)return;
-    const n=manifold.normal(),normal=flipped?{x:n.x,y:n.y,z:n.z}:{x:-n.x,y:-n.y,z:-n.z},pre=this.stepVelocity;
+    const point=manifold.solverContactPoint(0);if(impulse<=0||!point)return;
+    const pre=this.stepVelocity;
     // ApplyCollision only runs for bodies closing on each other; resting contacts are not reported.
     if(pre&&pre.x*normal.x+pre.y*normal.y+pre.z*normal.z>=0)return;
     this.onCollision({other,point:{x:point.x,y:point.y,z:point.z},normal,impulse:impulse/this.mass/50});
@@ -1657,8 +1686,12 @@ export class WorldCar {
   // CAutomobile::ProcessEntityCollision records a collision (m_nLastCollisionTime) for any contact point or wheel on
   // the ground, so a car standing on the road has always just collided.
   if(touched.size||this.audio.contactWheels>0)this.collisionAge=0;
+  return strongest;
  }
  private touchedScratch=new Set<number>();
+ private stepBodyContacts=new Set<number>();
+ /** The last physics step recorded a chassis contact, independent of which impact caused damage. */
+ hasBodyContact(other:WorldCar){return this.stepBodyContacts.has(other.car.body.handle);}
  /** The car's collider pairs in contact this step, read once (World.contactPairsWith) for the props and the collisions:
   * the two passes were a car's largest calls into Rapier after the step itself. */
  private stepPairs:(readonly [RAPIER.Collider,RAPIER.Collider])[]=[];
@@ -1670,7 +1703,7 @@ export class WorldCar {
  afterStep(seconds=1/60){
   // CVehicle::UpdateClumpAlpha from CAutomobile::ProcessControl: 16 a frame, at the frame limiter's 30 fps.
   if(!this.disposed)this.clumpAlpha.step(seconds);
-  this.readStepPairs();this.resolveProps();this.collisions();this.collisionDamage();this.upsideDownDamage(seconds);this.processComponents(seconds);this.stepSwingingChassis(seconds);this.stepCementDrumVisual(seconds);this.debris.step(seconds);this.debris.sync();
+  this.readStepPairs();this.collisionDamage(this.collisions(this.resolveProps()));this.upsideDownDamage(seconds);this.processComponents(seconds);this.stepSwingingChassis(seconds);this.stepCementDrumVisual(seconds);this.debris.step(seconds);this.debris.sync();
   // The player rides with the car, driving it or as a passenger.
   if(!this.occupied&&!this.playerPassengerSeat)return;const p=this.car.body.translation(),q=this.car.body.rotation(),player=this.sim.player;player.previous={...player.position};player.position={x:p.x,y:p.y,z:p.z};player.heading=Math.atan2(-2*(q.x*q.z+q.w*q.y),-(1-2*(q.x*q.x+q.y*q.y)));player.speed=Math.hypot(this.car.body.linvel().x,this.car.body.linvel().z);player.grounded=true;this.sim.playerBody.setTranslation({x:p.x,y:p.y+.9,z:p.z},true);this.sim.playerBody.setNextKinematicTranslation({x:p.x,y:p.y+.9,z:p.z});
  }

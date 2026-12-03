@@ -18,3 +18,32 @@ test('CJ killed in mid-air is wasted only once he lands',async({page})=>{
  await expect(wasted).toHaveText('wasted',{timeout:60000});
  expect(errors).toEqual([]);
 });
+
+for(const {unlocked,hospital} of [
+ {unlocked:0,hospital:[2027.77,1420.52]},
+ {unlocked:2,hospital:[1578.446,-1770.682]},
+])test(`Las Venturas death uses an eligible hospital at story unlock ${unlocked}`,async({page})=>{
+ test.setTimeout(180000);const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);
+ await page.waitForFunction(()=>{const g=(window as any).__game;return g.police()&&g.traffic()&&g.pedestrians()?.snapshot().ready;},undefined,{timeout:30000});
+ await page.evaluate(unlock=>{
+  const g=(window as any).__game;
+  g.police().canSpawn=()=>false;
+  g.traffic().noSpawn=()=>true;
+  g.pedestrians().limits=()=>({civilians:0,total:0});
+  g.pedestrians().removeAllRandomPeds();
+  g.missionForProfiling().runtime.game.stats.set(181,unlock);
+  g.placePlayer(2080,120,-2392);
+ },unlocked);
+ await page.waitForFunction(()=>{
+  const s=(window as any).__game.state(),p=s.player.position;
+  return s.player.grounded&&Math.hypot(p.x-2080,p.z+2392)<20&&p.y<100&&!s.terrainHold;
+ },undefined,{timeout:60000});
+ await page.evaluate(()=>(window as any).__game.sim.killPlayer());
+ await expect(page.locator('.white-middle-message')).toHaveText('wasted',{timeout:15000});
+ await expect.poll(()=>page.evaluate(([x,z])=>{
+  const s=(window as any).__game.state(),p=s.player.position;
+  return s.player.health===100&&s.player.grounded&&!s.terrainHold&&Math.hypot(p.x-x,p.z-z)<2;
+ },hospital),{timeout:60000}).toBe(true);
+ expect(errors).toEqual([]);
+});

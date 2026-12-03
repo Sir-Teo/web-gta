@@ -45,9 +45,11 @@ import {NativeWanted} from '../simulation/nativeWanted';
  * static, without rendering, HUD messages or save serialization. */
 
 const STAT_FIRST_UNUSED=82,STAT_FIRST_INT=120,STAT_FLOAT_COUNT=82,STAT_INT_COUNT=223;
-const STAT_MAX_HEALTH=24,STAT_STAMINA=22;
+const STAT_MAX_HEALTH=24,STAT_STAMINA=22,STAT_MUSCLE=23,STAT_GIRLFRIEND_RESPECT=65,STAT_CLOTHES_RESPECT=66,STAT_RESPECT=68;
 /** eStats ids the script's own commands name. */
-export const STAT_PROGRESS_MADE=0,STAT_MISSION_ATTEMPTS=146,STAT_MISSIONS_PASSED=147,STAT_CALORIES=245,STAT_RIOT_MISSION_ACCOMPLISHED=335;
+export const STAT_PROGRESS_MADE=0,STAT_TOTAL_RESPECT=64,STAT_MISSION_ATTEMPTS=146,STAT_MISSIONS_PASSED=147,STAT_CITY_UNLOCKED=181,STAT_RESPECT_MISSION=224,STAT_RESPECT_MISSION_TOTAL=228,
+ STAT_CALORIES=245,STAT_RIOT_MISSION_ACCOMPLISHED=335;
+const RESPECT_UNSEEN=-99;
 /** CStuntJumpManager::STUNT_JUMP_COUNT. */
 const STUNT_JUMP_COUNT=256;
 /** CStats::IsStatCapped (0x559630). */
@@ -80,6 +82,34 @@ export class ScmStats {
  private setFloat(stat:number,value:number){const b=this.bound.get(stat);if(b)b.set(Math.fround(value));else this.floats[stat]=value;}
  private int(stat:number){const b=this.bound.get(stat);return b?Math.trunc(b.get()):this.ints[stat-STAT_FIRST_INT];}
  private setInt(stat:number,value:number){const b=this.bound.get(stat);if(b)b.set(value);else this.ints[stat-STAT_FIRST_INT]=value;}
+ private respectPrevious=RESPECT_UNSEEN;
+ private respectThreshold=RESPECT_UNSEEN;
+ /** CStats::UpdateRespectStat (PC 0x55BC50): round the native 24-bit arithmetic before comparing whole points. */
+ updateRespect(money:number,territory:number,taggedPercent:number,maxRespect:boolean){
+  const f=Math.fround;
+  const missionShare=f(f(this.int(STAT_RESPECT_MISSION)*1000)/Math.max(1,this.int(STAT_RESPECT_MISSION_TOTAL)));
+  const extraTerritory=Math.max(0,f(f(territory)-f(.2)));
+  const street=f(this.float(STAT_RESPECT)*f(.4)),story=f(missionShare*f(.36));
+  const dating=f(this.float(STAT_GIRLFRIEND_RESPECT)*f(.03)),turf=f(f(extraTerritory*1250)*f(.05));
+  const partial=f(f(f(street+story)+dating)+turf);
+  const cashShare=Math.min(1,f(money*f(1e-7)));
+  const cashAndPartial=f(f(f(cashShare*1000)*f(.05))+partial);
+  const muscle=f(this.float(STAT_MUSCLE)*f(.03)),clothes=f(this.float(STAT_CLOTHES_RESPECT)*f(.03));
+  const tags=f((taggedPercent*10)*f(.05));
+  const total=maxRespect?1000:Math.max(0,f(f(f(cashAndPartial+muscle)+clothes)+tags));
+  const previous=this.respectPrevious,threshold=this.respectThreshold;
+  if(Math.trunc(previous)===Math.trunc(total))return;
+  this.set(STAT_TOTAL_RESPECT,total);
+  this.respectPrevious=total;
+
+  const increase=total>threshold||previous<2;
+  if(previous!==RESPECT_UNSEEN&&threshold!==RESPECT_UNSEEN){
+   const crossed=total>f(threshold+40)||total<f(threshold-40);
+   if(crossed)this.respectThreshold=total;
+   if(crossed||(increase?previous<2:total<2))this.onUpdateMessage?.(increase,STAT_TOTAL_RESPECT,total);
+  }
+  if(increase?total<previous:total>previous)this.respectThreshold=total;
+ }
  static isFloat(stat:number){return stat<STAT_FIRST_UNUSED;}
  private check(stat:number){
   requireAsset(Number.isInteger(stat)&&stat>=0&&(stat<STAT_FIRST_UNUSED||stat>=STAT_FIRST_INT&&stat<STAT_FIRST_INT+STAT_INT_COUNT),`Stat ${stat} has no PC 1.0 storage.`);
@@ -233,7 +263,7 @@ export class ScmGameState {
  /** CTheScripts statics. OnAMissionFlag is a ScriptSpace byte offset. */
  onAMissionFlag=0;failCurrentMission=0;alreadyRunningAMissionScript=false;
  /** Set by unreversed 042C/030D/0997 handlers; kept as plain totals. */
- totalNumberOfMissions=0;progressTotal=0;missionRespectTotal=0;
+ totalNumberOfMissions=0;progressTotal=0;
  /** CHud::bScriptDontDisplayAreaName inverse. */
  displayAreaName=true;
  /** CHud::bScriptDontDisplayVehicleName, inverted (DISPLAY_CAR_NAMES). */
@@ -281,7 +311,6 @@ export class ScmGameState {
  /** CPlayerPedData::m_bForceInteriorLighting (FORCE_INTERIOR_LIGHTING_FOR_PLAYER): CPhysical::GetLightingTotal lights
   * the player as indoors, as it does in any area but the outside. */
  playerForceInteriorLighting=false;
- missionRespect=0;
  /** Whether the player's gang is showing, which the two appear commands switch. */
  playerGangVisible=true;
  readonly specialCharacters=new ScmSpecialCharacters();

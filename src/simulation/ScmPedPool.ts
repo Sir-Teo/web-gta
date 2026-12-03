@@ -38,6 +38,7 @@ export interface ScmPedPoolHost<Ped>{
  setProofs(ped:Ped,proofs:ScmPedProofs):void;
  /** CPed::GiveWeapon on a body built again (in or out of a car): the weapon the ped held. */
  giveWeapon?(ped:Ped,weaponType:number,ammo:number):void;
+ weaponOf?(ped:Ped):{type:number;ammo:number}|undefined;
  /** The rest of CPed the browser holds on the body, read off the old one and handed to the one built again: its
   * m_acquaintance (SET_CHAR_RELATIONSHIP's edits) and its decision maker. */
  carried?(ped:Ped):unknown;
@@ -230,6 +231,7 @@ export class ScmPedPool<Ped>{
   said.health=health;
   said.dead=health<=0;
   said.armour=this.armourOf(handle);
+  if(this.host.weaponOf)said.weapon=this.pool.read(handle,this.host.weaponOf,()=>said.weapon);
   const carried=this.pool.read(handle,ped=>this.host.carried?.(ped),()=>undefined);
   this.pool.replace(handle,()=>spawn().then(ped=>{
    if(ped===undefined)return ped;

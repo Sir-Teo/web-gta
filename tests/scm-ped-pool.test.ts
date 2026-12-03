@@ -42,6 +42,7 @@ function pool(options:{fails?:boolean}={}){
   setInvulnerable:(ped,enabled)=>{ped.invulnerable=enabled;},
   setAnimGroup:(ped,group)=>{ped.animGroup=group;return true;},
   giveWeapon:(ped,type,ammo)=>{ped.weapon={type,ammo};},
+  weaponOf:ped=>ped.weapon,
   carried:ped=>ped.kept,
   carry:(ped,kept)=>{ped.kept=kept;},
   setProofs:(ped,proofs)=>{ped.proofs=Object.entries(proofs).filter(([,on])=>on).map(([name])=>name);},
@@ -216,6 +217,18 @@ describe('the peds a script creates before the browser can load them',()=>{
   expect(peds.exists(handle)).toBe(true);
  });
 
+ test('a ped carries its remaining ammo through both seat rebuilds',async()=>{
+  const {pool:peds,settle}=pool(),h=peds.create(7,'FAM1',{x:1,y:2,z:3});
+  await settle();
+  peds.setWeapon(h,32,12);
+  peds.entity(h)!.weapon={type:32,ammo:9};
+  peds.warpIntoCar(h,1024,0);await settle();
+  expect(peds.entity(h)?.weapon).toEqual({type:32,ammo:9});
+  peds.entity(h)!.weapon!.ammo=4;
+  peds.detachFromCar(h,{x:2,y:3,z:4});await settle();
+  expect(peds.entity(h)?.weapon).toEqual({type:32,ammo:4});
+ });
+
  test('a ped attached to a car hangs from it, and letting go puts it back on the ground',async()=>{
   const {pool:peds,settle,spawned}=pool();
   const handle=peds.create(4,'MALE01',{x:1,y:2,z:3});
@@ -313,14 +326,14 @@ test('a ped keeps the weapon a script gave it through getting in and out of a ca
  // SWEET1: Sweet is given the spray can on foot, rides to the wall and sprays with it once out.
  const {pool:peds,settle,spawned}=pool();
  const handle=peds.create(4,'MALE01',{x:0,y:0,z:0});await settle();
- peds.setWeapon(handle,41,30000);
+ peds.setWeapon(handle,41,30000);spawned[0].weapon={type:41,ammo:30000};
  peds.warpIntoCar(handle,1024,'driver');await settle();
  expect(spawned[1].weapon).toEqual({type:41,ammo:30000});
  peds.detachFromCar(handle,{x:5,y:5,z:0});await settle();
  expect(spawned[2].weapon).toEqual({type:41,ammo:30000});
  peds.clearWeapon(handle,22);peds.warpIntoCar(handle,1024,'driver');await settle();
  expect(spawned[3].weapon).toEqual({type:41,ammo:30000});
- peds.clearWeapon(handle);peds.detachFromCar(handle,{x:5,y:5,z:0});await settle();
+ peds.clearWeapon(handle);spawned[3].weapon=undefined;peds.detachFromCar(handle,{x:5,y:5,z:0});await settle();
  expect(spawned[4].weapon).toBeUndefined();
 });
 test('what else of CPed the body holds goes with the ped into a car and out of it',async()=>{

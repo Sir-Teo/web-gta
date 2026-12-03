@@ -680,3 +680,12 @@ checks pass; the normal-CJ replacement/locomotion regression passes (the optiona
 fat-player case skipped without its reference directory); production build and
 smoke checks pass with no external runtime requests. Logs:
 `/tmp/web-gta-auto-cj-{unit,browser,replacement,production}.log`.
+
+## Mission-script model rebuild
+
+[`BUILD_PLAYER_MODEL`](https://github.com/gta-reversed/gta-reversed/blob/4281f82d8af83e14935ac84a69dfd1ceebb9f256/source/game_sa/Scripts/Commands/PlayerCommands.cpp#L379)
+now refreshes gameplay CJ's current fat/muscle blend and motion group through
+the same rebuild path as an interior transfer. The browser check executes the
+opcode, verifies the geometry and motion changes, and checks that the active
+character is retained. The rebuild still uses the available classic outfit:
+arbitrary clothing, hairstyles, and the native replay reset are not implemented.

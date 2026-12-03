@@ -6,7 +6,7 @@ import {missionBotTick} from './missionBot';
 test('SYN6 original RPG combat reaches mission passed, rewards and cleanup',async({page})=>{
  test.setTimeout(300000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});await endStoryMission(page);
- const before=await page.evaluate(()=>{const g=(window as any).__game,r=g.missionForProfiling().runtime,before={money:g.sim.money,respect:r.game.missionRespect};r.loadAndLaunchMission(62);return before;});
+ const before=await page.evaluate(()=>{const g=(window as any).__game,r=g.missionForProfiling().runtime,before={money:g.sim.money,respect:r.game.stats.get(224)};r.loadAndLaunchMission(62);return before;});
  await page.waitForFunction(()=>{const t=(window as any).__game.missionForProfiling().runtime.active.find((s:any)=>s.thread.name==='SYN6')?.thread;return t?.locals.getInt32(84*4,true)===-13;},undefined,{timeout:120000});
  // Only CJ moves: the original debug approach and stair trigger preserve creation/pickup/blip order.
  await page.evaluate(()=>{const w=(window as any).__game.missionForProfiling().runtime.world;w.loadScene(-1704.324,637.513,23.896);w.setPedCoordinates(1,-1704.324,637.513,23.896);});
@@ -52,7 +52,7 @@ test('SYN6 original RPG combat reaches mission passed, rewards and cleanup',asyn
   await page.waitForTimeout(100);
   const state=await page.evaluate(h=>{
    const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,t=r.active.find((s:any)=>s.thread.name==='SYN6')?.thread;
-   if(!t)return{ended:true,passed:r.game.missionPassedKey,money:g.sim.money,respect:r.game.missionRespect,rocketAmmo:r.world.pedWeaponAmmo(1,35),control:m.playerControl,frozen:g.sim.playerFrozen,skipped:m.snapshot().skipped,gaveUp:m.snapshot().gaveUp};
+   if(!t)return{ended:true,passed:r.game.missionPassedKey,money:g.sim.money,respect:r.game.stats.get(224),rocketAmmo:r.world.pedWeaponAmmo(1,35),control:m.playerControl,frozen:g.sim.playerFrozen,skipped:m.snapshot().skipped,gaveUp:m.snapshot().gaveUp};
    r.world.setPedHealth(1,100);g.setWantedLevel(0);const health=r.world.vehicleHealth(h);let fired=false;
    if(health>0){const p=m.vehicles.entity(h).car.body.collider(0).translation();fired=g.fireAt(p.x,p.y,p.z);}
    return{ended:false,stage:t.locals.getInt32(60*4,true),health:r.world.vehicleHealth(h),fired};

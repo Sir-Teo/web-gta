@@ -53,6 +53,7 @@ export class WorldBoat {
  private water={touching:true,buoyancy:0};inWater=false;immersion=0;
  private physical:ReturnType<typeof installNativeVehicleBody>;
  private handling:ReturnType<typeof prepareHandling>;
+ get maxFlatVelocity(){return this.handling.maxFlatVelocity;}
  private visual:ReturnType<typeof modelObject>|undefined;private ambient=nativeAmbientState();
  /** Stern wake trail (PruneWakeTrail/AddWakePoint) and buoyancy spray for FX/audio. */
  readonly wake=createWakeTrail();

@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {endStoryMission} from './freeRoam';
 
 test('a car ahead of a sounding siren swerves and stops, then drives on',async({page})=>{
  test.setTimeout(120000);await page.goto('/models.html');const result=await page.evaluate(async()=>{
@@ -26,6 +27,7 @@ test('a car ahead of a sounding siren swerves and stops, then drives on',async({
    return {rolling,yielding:yielding.temp,stopped:yielding.stopped,afterSwerve:swerved.temp,heldTemp:held.temp,heldSpeed:held.speed,resumedTemp:resumed.temp,resumedSpeed:resumed.speed};
   }finally{traffic.dispose();fleet.dispose();if(scene.children.length)throw new Error('Traffic views leaked');sim.dispose();}
  });
+
  expect(result.rolling).toBeGreaterThan(11.2);
  // TEMPACT_SWIRVELEFT_STOP for 2.5 s: swerve towards the kerb with no gas (and a 0.001 brake), then TEMPACT_WAIT
  // (brake 0.2) for 4 s, which brings it to a stop.
@@ -33,4 +35,27 @@ test('a car ahead of a sounding siren swerves and stops, then drives on',async({
  expect(result.afterSwerve).toBe('wait');expect(result.heldTemp).toBe('wait');
  expect(result.heldSpeed).toBeLessThan(result.rolling*.6);
  expect(result.resumedTemp).toBeNull();expect(result.resumedSpeed).toBeGreaterThan(result.heldSpeed);
+});
+
+test('a pursuit car that leaves the fleet stops contributing its siren before the next police update',async({page})=>{
+ test.setTimeout(120000);
+ const retiredBodyWarnings:string[]=[];
+ page.on('console',message=>{if(message.text().startsWith('Removed Rapier body used'))retiredBodyWarnings.push(message.text());});
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>{const g=(window as any).__game;return !!g.traffic()?.sirens&&!!g.police()&&g.groundAt(2480,1668,40)>10;});
+ const sample=await page.evaluate(async()=>{
+  const g=(window as any).__game,police=g.police(),fleet=g.fleet(),traffic=g.traffic();
+  const canSpawn=police.canSpawn;police.canSpawn=()=>true;
+  const car=await police.spawnPatrol({x:2480,y:g.groundAt(2480,1668,40),z:1668},Math.PI/2)
+   .finally(()=>{police.canSpawn=canSpawn;});
+  const unit=police.units.find((u:any)=>u.car===car);
+  if(!car||!unit)throw new Error('The pursuit car did not spawn');
+  unit.siren=true;
+  const before=traffic.sirens().length;
+  fleet.removeTrafficCar(car);
+  return {before,after:traffic.sirens().length,disposed:car.disposed,unitStillPresent:police.units.includes(unit)};
+ });
+ expect(sample).toMatchObject({after:sample.before-1,disposed:true,unitStillPresent:true});
+ expect(retiredBodyWarnings).toEqual([]);
 });

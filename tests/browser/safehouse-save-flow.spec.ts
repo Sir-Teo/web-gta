@@ -17,13 +17,13 @@ test('walking into the original house save disc applies save effects and reloads
  const point=await enterHouse(page);rows.push({mode:'original disc',point});
  rows.push({mode:'approach',...await page.evaluate(async point=>{
   const path='/src/simulation/WorldPickups.ts',{WorldPickups}=await import(path);
-  const g=(window as any).__game,w=g.missionForProfiling().runtime.world,x=point.respawn[0],y=point.respawn[1],floor=g.groundAt(x,-y,point.pickup[2]+1);
+  const g=(window as any).__game,{game,world:w}=g.missionForProfiling().runtime,x=point.respawn[0],y=point.respawn[1],floor=g.groundAt(x,-y,point.pickup[2]+1);
   if(floor===null)throw new Error('No original house floor beside the save disc.');
   w.setPedCoordinatesNoOffset(1,x,y,floor);w.setCharHeading(1,180);g.render().yaw=g.sim.player.heading+Math.PI;
   const t=(window as any).__safehouseSave={original:g.sim.passTime,passes:[] as any[],collect:WorldPickups.prototype.collect,collects:[] as any[]};
   WorldPickups.prototype.collect=function(this:any,state:any){if(state.pickup.category==='save')t.collects.push({id:state.pickup.id,position:{...g.sim.player.position},grounded:g.sim.player.grounded});return t.collect.call(this,state);};
   g.sim.passTime=function(this:any,minutes:number){const before=this.timeMinutes,result=t.original.call(this,minutes);t.passes.push({minutes,before,after:this.timeMinutes});return result;};
-  g.sim.player.health=25;g.sim.player.stamina=-50;
+  g.sim.player.health=25;g.sim.player.stamina=-50;game.stats.set(181,1);
   return {floor,position:{...g.sim.player.position},heading:g.sim.player.heading};
  },point)});
  await page.waitForFunction(()=>(window as any).__game.sim.player.grounded);
@@ -36,12 +36,13 @@ test('walking into the original house save disc applies save effects and reloads
   rows.push({mode:'saved',...saved});expect(saved.passes).toHaveLength(1);expect(saved.passes[0].minutes).toBe(360);expect((saved.passes[0].after-saved.passes[0].before+1440)%1440).toBeCloseTo(360,6);
   expect(saved.health).toBe(100);expect(saved.stamina).toBe(saved.capacity);expect(saved.area).toBe(3);expect(saved.stack).toEqual(['CARLS']);expect(saved.grounded).toBe(true);
   const location=saved.save.savedLocation;expect([location.x,location.y,location.z]).toEqual(point.respawn);expect(location.area).toBe(3);expect(location.enexStack).toHaveLength(1);
+  expect(saved.save.cityUnlocked).toBe(1);
   expect(Math.hypot(saved.position.x-point.respawn[0],saved.position.z+point.respawn[1])).toBeLessThan(.75);
   await expect(page.locator('.screen-fade')).toHaveCSS('opacity','0');await page.screenshot({path:'artifacts/safehouse-save-flow.png'});
  }finally{await page.keyboard.up('KeyW');rows.push({mode:'observed',...await page.evaluate(async()=>{const g=(window as any).__game,t=(window as any).__safehouseSave,path='/src/simulation/WorldPickups.ts',{WorldPickups}=await import(path);if(!t)return {};g.sim.passTime=t.original;WorldPickups.prototype.collect=t.collect;return {collects:t.collects,passes:t.passes};})});writeFileSync('artifacts/safehouse-save-flow.json',JSON.stringify({rows,errors},null,2));}
  await page.reload();await play(page);
- await page.waitForFunction(()=>{const g=(window as any).__game,s=g.state();return s.lighting.area===3&&!s.entryExits.loading&&g.sim.player.grounded;},undefined,{timeout:120000});
- const restored=await page.evaluate(()=>{const g=(window as any).__game,s=g.state();return {position:{...g.sim.player.position},stack:s.entryExits.stack,minutes:g.sim.timeMinutes,area:s.lighting.area};});
+ await page.waitForFunction(()=>{const g=(window as any).__game,s=g.state();return s.lighting.area===3&&!s.entryExits.loading&&g.sim.player.grounded&&g.missionForProfiling()?.runtime.game.stats.get(181)===1;},undefined,{timeout:120000});
+ const restored=await page.evaluate(()=>{const g=(window as any).__game,s=g.state();return {position:{...g.sim.player.position},stack:s.entryExits.stack,minutes:g.sim.timeMinutes,area:s.lighting.area,cityUnlocked:g.missionForProfiling().runtime.game.stats.get(181)};});
  rows.push({mode:'restored',...restored});expect(restored.stack).toEqual(['CARLS']);expect(Math.hypot(restored.position.x-point.respawn[0],restored.position.z+point.respawn[1])).toBeLessThan(1);
  writeFileSync('artifacts/safehouse-save-flow.json',JSON.stringify({rows,errors},null,2));expect(errors).toEqual([]);
 });

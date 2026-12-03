@@ -44,7 +44,7 @@ The census reads source, not behaviour: `faithful` is a claim to check in play, 
 
 ## Stage 2: sweep (`tests/browser/mission-sweep.spec.ts`)
 
-A Playwright spec, skipped unless `SWEEP` is set. It boots the game, ends the opening, and launches each mission as
+A Playwright spec, skipped unless `SWEEP`, `SWEEP_VERIFY_INTRO2`, or `SWEEP_VERIFY_SWEET4` is set. It boots the game, ends the opening, and launches each mission as
 MAIN would (`LOAD_AND_LAUNCH_MISSION_INTERNAL`) from free roam. An autopilot stands in for the player where a static
 reading allows: while the mission thread waits in a loop, CJ (and the characters the same condition group tests,
 with the bike or car they ride) is put at the literal coordinates of the locate or area tests round the wait,
@@ -61,6 +61,108 @@ where it waited. `SWEEP_PLAYER_ONLY=1` moves CJ alone and leaves the mission's o
 script sends them, as they must for a player; a mission that then waits on a homie or a chase car shows where an NPC
 task is not doing its part. Each result also lists the commands the game skipped in that mission. The headless renderer runs the game several times slower than real time; give each mission
 minutes, not seconds.
+
+For missions that rely on a wanted level, `SWEEP_NATIVE_STATE=1` enables the
+objective bot without the sweep's health, wanted, or locate overrides. It
+writes `artifacts/port/native-state-sweep.json` so the ordinary sweep is preserved.
+Set `SWEEP_REPORT_PATH` to write a replay to a separate file without overwriting its default report.
+
+For Wrong Side of the Tracks (`SWEEP=29`), the replay driver first pulls the
+Glendale forward out of Smoke's driveway before handing off to the road
+planner. In the baseline, the road task reversed toward the house and got
+stuck. Once both actors are on the original Sanchez, the driver uses
+keyboard input along the south side of the tracks and through the first
+bend, then follows the right shoulder north. In one native-state replay with
+the PC ray reach, Smoke landed 11 hits on roof actor `36@` (500 to 280 health).
+A later replay reached the parked-car crossing with both riders aboard.
+The train got away in both and the script reported `M_FAIL`. After the
+train's collision wake-up was fixed, the original parked-car explosion
+triggered in two assisted runs, but rider ejections still led to `M_FAIL`.
+Only the chase segment uses keyboard steering; the replay still assists
+driving and boarding and skips cutscenes. A passing sweep test is not a mission pass:
+the report's `passed` field must be `SMOKE_3`, which also triggers the
+reward and cleanup assertions. The report's `smoke3Trace` records the
+parked car's collision availability, bike handoffs and solver-step ejections.
+
+For the SWEET4 failure trace, add `SWEEP=17 SWEEP_TRACE_SWEET4=1` to a
+native-state sweep. `artifacts/port/sweet4-trace.json` records the first true
+crew/car death check, the player state when the mission thread ends, and
+Greenwood health losses, including the type and source of any nearby blast.
+Pursuit samples record wall time separately from game time, the bot's last
+requested order, the live mission and applied pedals. `roadControl` reports
+the signal clock, light and bridge stops, and the traffic speed limit when
+road-follow steering controls the pedals. The limit includes the scripted
+driver's style-specific vehicle, pedestrian, and road-barrier scans.
+`pursuitTail` keeps the last 64
+pursuit samples even if the car never reaches Idlewood. `pursuitFirstApproach`
+retains the first 32 near-bay samples even if a long stall fills the rolling
+`pursuitApproach` trace.
+It also records mission rewards, respray and wanted stats, and player
+control before and after the replay. If the native-state replay reports a
+SWEET4 pass, it checks those results against
+the original mission's rewards and cleanup.
+Add `SWEEP_SWEET4_STANDOFF=1` to try a more cautious Glen Park driving route:
+the bot stays back and lets the passengers shoot instead of driving up to a
+Ballas blip. If no firing position is found, the bot checks intermediate
+bearings for narrow gaps. In the lower park it takes short direct legs
+toward the southern road, rebuilding them if a ram pushes the car away.
+From the recorded displacement north of that corridor, it checks for
+solid ground and fixed obstacles before picking a short leg back into it.
+It pulls away along the eastbound lane before rejoining the road route.
+It treats the flashing spray-can icon and nearby approach marker as one
+destination. At Idlewood it brakes for a fast approach before issuing the
+short tasks that line up the car for the bay. On the
+return marker it backs
+through the reopened door before driving toward Grove Street. These are
+replay routes, not production AI changes. Tracing logs the selected firing positions, cached
+rider sight, initial pursuit route and final bay approach in
+`artifacts/port/sweet4-standoff-trace.json`.
+
+The archived `artifacts/port/sweet4-drive-blocker-trace.json` is a full
+assisted pass, not a staged respray. Check `results[0].passed` for `SWEET_4`
+and compare `sweet4Before` with `sweet4After` for its rewards and cleanup;
+a successful Playwright exit alone does not establish a mission pass.
+
+For a strict full SWEET4 replay:
+
+```sh
+SWEEP_VERIFY_SWEET4=1 SWEEP_SECONDS=600 npx playwright test tests/browser/mission-sweep.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+This selects mission 17 with native state, tracing, and the assisted standoff route. It fails unless the game
+records `SWEET_4`, $500, +6 respect, two stars evaded, one respray, one mission pass, and normal player control
+after cleanup. The pursuit driver skirts vehicles but stops for lights and bridges. The latest strict run
+cleared all 16 enemies, then ended in a seated arrest before Idlewood. This command is a failing reproduction,
+not proof of a complete playthrough.
+
+For the stricter INTRO2 replay:
+
+```sh
+SWEEP_VERIFY_INTRO2=1 npx playwright test tests/browser/mission-sweep.spec.ts --project=parallel --retries=0
+```
+
+The replay launches INTRO2 directly with the $350 that INTRO normally awards.
+The objective bot leaves each shop after one purchase and runs without the
+sweep's locate fallback or in-mission health and wanted overrides. The replay
+checks both purchases against spending stats and cash, the `INTRO_2` pass
+registration, the respect reward, and the return of player control outdoors.
+Output goes to `artifacts/port/intro2-replay.json`.
+The bot still uses assisted player movement and skips cutscenes; this is not a
+keyboard-only playthrough or a check of hairstyle rendering.
+
+For the staged SWEET4 pursuit-to-finale checkpoint:
+
+```sh
+npx playwright test tests/browser/sweet4-respray.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The test lets the mission create and board its crew, then skips the Glen Park waves by resuming at the
+original pursuit setup and retiring the skipped objective marker. It places the occupied Greenwood
+outside the shop with random traffic and police spawns disabled, then follows the live Pay 'n' Spray
+marker into the bay. The script sets two stars, which hold in the city without a police witness and clear
+at the garage. The approach deadline is measured in game time so the car can wait through a real signal
+cycle. The test assists the final return placement and checks the original respray, mission rewards, and
+cleanup. It is not a full replay.
 
 ## Stage 3: report (`scripts/port/pipeline.mjs report`)
 

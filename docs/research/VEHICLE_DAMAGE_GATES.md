@@ -50,3 +50,36 @@ these checks cover weapon damage. The controlled [SYN6 result and reward
 regression](SYN6_VALIDATION.md) passes; an uninterrupted play-through remains unverified.
 Subsequent [blast-creator captures](VEHICLE_BLAST_CREATOR.md) cover delayed
 explosion attribution and timer rounding separately.
+
+## Automobile collision records
+
+The [PC damage record](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Entity/Physical.cpp#L783-L799)
+keeps the greatest individual accepted impact, replacing the source, contact
+point, normal and vehicle component together. The port now picks the greatest
+positive single-contact normal impulse instead of deriving damage from the
+car's total velocity change and picking a source from any touching pair. A
+wall impact no longer credits a weaker car contact as the last rammer. Vehicle
+alarms still use the colliding pair independently of the damage record.
+
+[`CAutomobile::VehicleDamage`](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Entity/Vehicle/Automobile.cpp#L3389-L3425)
+records any qualifying vehicle striker as `WEAPON_RAMMEDBYCAR`, not just another
+automobile. The browser now resolves a train body to the exact carriage that
+struck the car. In a staged `SMOKE3` check, the shipped parked-car predicate
+returns false before contact; the on-rail engine then hits the car, and the
+original SCM explodes and releases it. The change does not add train damage
+or change the collision response.
+
+The on-rail [wake-up scan](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Entity/Vehicle/Train.cpp#L604-L643)
+lets loaded automobiles in the predicted end carriages' sectors join the
+physics step beyond the player's normal range. The staged engine hit still
+works with CJ about 123 units from the crossing, where the car body was
+previously disabled. Ground and water support checks still apply; activation
+does not manufacture a collision or set a damage record.
+
+Rapier's impulse divided by 50 is an adapter estimate, not the native
+`ApplyCollisionAlt` intensity. Sleeping bodies retain cached impulses, which
+cannot produce new damage. When a static prop is destroyed by the
+[native pushback branch](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Entity/Physical.cpp#L3077-L3112),
+its temporary solver impact does not enter the record. When a prop uproots,
+the existing two-body response supplies the intensity in place of its static
+solver impulse. The thresholds and health multipliers are unchanged.

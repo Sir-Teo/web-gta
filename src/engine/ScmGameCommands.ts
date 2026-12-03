@@ -11,7 +11,7 @@ import {requireAsset} from '../assets/binary';
 import {scmOpcode} from './scmOpcodes';
 import {USE_TEXT_DISABLE_NEXT_FRAME,USE_TEXT_ENABLED_BY_SCRIPT} from './ScmMessages';
 import {BLIP_CAR,BLIP_CHAR,BLIP_CONTACT_POINT,BLIP_COORD,BLIP_DISPLAY_BOTH,BLIP_OBJECT,BLIP_PICKUP,BLIP_SPOTLIGHT} from './ScmRadar';
-import {STAT_MISSION_ATTEMPTS,STAT_PROGRESS_MADE} from './ScmGameState';
+import {STAT_MISSION_ATTEMPTS,STAT_PROGRESS_MADE,STAT_RESPECT_MISSION,STAT_RESPECT_MISSION_TOTAL} from './ScmGameState';
 import {skipForwardInRecording,skipToEndAndStopPlaybackRecordedCar,startPlaybackRecordedCar,stopPlaybackRecordedCar} from './carRecordingPlayback';
 import {BUTTON,CONTROLLER_JOYPAD} from './ScmPads';
 import {MENU_TYPE_DEFAULT,MENU_TYPE_GRID} from './ScmMenus';
@@ -345,7 +345,7 @@ const handlers:Record<string,ScmCommandHandler>={
  // Handlers unreversed; each sets one documented static.
  SET_TOTAL_NUMBER_OF_MISSIONS:(t,p,i)=>{game(t,i).totalNumberOfMissions=t.readInt(p[0]);},
  SET_PROGRESS_TOTAL:(t,p,i)=>{game(t,i).progressTotal=t.readInt(p[0]);},
- SET_MISSION_RESPECT_TOTAL:(t,p,i)=>{game(t,i).missionRespectTotal=t.readInt(p[0]);},
+ SET_MISSION_RESPECT_TOTAL:(t,p,i)=>{game(t,i).stats.set(STAT_RESPECT_MISSION_TOTAL,Math.fround(t.readInt(p[0])));},
  /** OnAMissionFlag stores the ScriptSpace offset that IsPlayerOnAMission reads. */
  DECLARE_MISSION_FLAG:(t,p,i)=>{game(t,i).onAMissionFlag=t.globalOffset(p[0]);},
  /** m_IsDeathArrestCheckEnabled on the executing thread. */
@@ -1511,7 +1511,7 @@ const handlers:Record<string,ScmCommandHandler>={
  SUPPRESS_CAR_MODEL:(t,p,i)=>{game(t,i).suppressedCarModels.add(model(t,i,p[0]));},
  MAKE_PLAYER_GANG_DISAPPEAR:(t,_p,i)=>{game(t,i).playerGangVisible=false;},
  MAKE_PLAYER_GANG_REAPPEAR:(t,_p,i)=>{game(t,i).playerGangVisible=true;},
- AWARD_PLAYER_MISSION_RESPECT:(t,p,i)=>{game(t,i).missionRespect+=t.readInt(p[0]);},
+ AWARD_PLAYER_MISSION_RESPECT:(t,p,i)=>{game(t,i).stats.increment(STAT_RESPECT_MISSION,Math.fround(t.readInt(p[0])));},
  // The vehicle questions and the two commands that reach one.
  DOES_VEHICLE_EXIST:(t,p,i)=>{t.updateCompareFlag(world(t,i,'vehicleExistsByHandle')(t.readInt(p[0])),negated(i));},
  IS_CAR_STOPPED:(t,p,i)=>{t.updateCompareFlag(world(t,i,'vehicleIsStopped')(t.readInt(p[0])),negated(i));},
@@ -2941,9 +2941,10 @@ const handlers:Record<string,ScmCommandHandler>={
  TASK_LOOK_AT_CHAR:(t,p,i)=>{
   scriptedTask(t,i,t.readInt(p[0]),{kind:'lookAtPed',target:t.readInt(p[1]),time:t.readInt(p[2])});
  },
- // The driving task names two styles, one before the model it may swap to and one after.
+ // PC 0x490649: resolve destination ground before GiveTask, without lifting the point by the vehicle's base offset.
  TASK_CAR_DRIVE_TO_COORD:(t,p,i)=>{
   const point=vec(t,p,2);
+  if(point.z<=ScmCamera.MAP_Z_LOW_LIMIT)point.z=world(t,i,'groundZForCoord')(point.x,point.y);
   scriptedTask(t,i,t.readInt(p[0]),{kind:'carDriveToCoord',vehicle:t.readInt(p[1]),...point,
    speed:t.readFloat(p[5]),driveStyle:t.readInt(p[6]),model:model(t,i,p[7]),drivingStyle:t.readInt(p[8])});
  },

@@ -1,4 +1,69 @@
 import {test,expect} from '@playwright/test';
+
+test('a close rammer mellows its cruise and reverses only after contact with the suspect car',async({page})=>{
+ await page.goto('/models.html');
+ const result=await page.evaluate(async()=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldCar},{loadWorldRoadMaterials},{WorldCar},{Simulation},{WantedSystem},{WorldPolice},{VehicleAnimationLibrary},{THREE,RAPIER}]=await Promise.all(['/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldCar.ts','/src/assets/worldRoadMaterials.ts','/src/simulation/WorldCar.ts','/src/simulation/Simulation.ts','/src/simulation/WantedSystem.ts','/src/simulation/WorldPolice.ts','/src/assets/vehicleAnimations.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
+  await RAPIER.init();const base=new URL('/play/world/',location.href).href,catalog=await openStaticWorldVehicles(await openStaticWorld(base)),road=await loadWorldRoadMaterials(base);
+  const sim=new Simulation(),scene=new THREE.Scene();
+  const position=(z:number)=>({x:0,y:2,z}),velocity=(z:number)=>({x:0,y:0,z});
+  const spawn=async(modelId:number,z:number)=>new WorldCar(sim,scene,await loadFixedWorldCar(catalog,{modelId,primaryColor:-1,secondaryColor:-1}),position(z),road,0);
+  const car=await spawn(596,20),suspect=await spawn(492,0),fleet={cars:new Set([car,suspect]),removeTrafficCar:()=>{}} as any;
+  const law=new WantedSystem();law.setLevel(2);
+  const police=new WorldPolice(sim,fleet,law,new VehicleAnimationLibrary(base),base);
+  const unit={car,wanted:2,member:{model:'lapd1',weapon:22,accuracy:60},seats:[true,false,false,false],seatHealth:[100,100,100,100],deadSeats:[false,false,false,false],mission:'far',pursuit:'ram',seed:128,siren:false,cruise:34,
+   slowTimer:0,pullTimer:0,leaving:[],entering:[],returning:new Map(),stuck:0,recoveryMode:0,lastRecovery:-Infinity,route:[],routeAt:-Infinity,seconds:0} as any;
+  police.units.push(unit);
+  const move=(distance:number,policeSpeed:number,suspectSpeed:number)=>{
+   car.car.body.setTranslation(position(distance),true);suspect.car.body.setTranslation(position(0),true);
+   car.car.body.setLinvel(velocity(policeSpeed),true);suspect.car.body.setLinvel(velocity(suspectSpeed),true);
+  };
+  const tick=(dt=1/60)=>{
+   police.beforeStep(dt,suspect);
+   if(!car.autopilot?.native)throw new Error(`Missing native pursuit controls in ${unit.mission}`);
+   return car.autopilot.native;
+  };
+  try{
+   move(20,-25,-20);tick();const boundary=unit.mission;
+   move(8,-25,-20);const entered=tick(),close=unit.mission,aim=unit.aim;
+   const mellowed=tick(),noContact=car.hasBodyContact(suspect);
+   move(2,0,0);sim.world.step();car.afterStep();
+   const contact=car.hasBodyContact(suspect);
+   suspect.car.body.setLinvel(velocity(-10),true);car.car.body.setLinvel(velocity(0),true);
+   const fastReverse=tick(),fastDuration=unit.reverseUntil-unit.seconds;
+   suspect.car.body.setLinvel(velocity(0),true);
+   const slowReverse=tick(),slowDuration=unit.reverseUntil-unit.seconds;
+   move(8,0,-10);sim.world.step();car.afterStep();
+   const separated=!car.hasBodyContact(suspect),resumed=tick(.81);
+   unit.pursuit='block';
+   move(8,0,0);const blocking=tick();
+   move(4,0,0);const finalApproach=tick(),holding=tick();
+   move(11,0,0);const leaving=tick(),blockingAgain=tick();
+   return {boundary,close,aim,entered,mellowed,noContact,contact,fastReverse,fastDuration,slowReverse,slowDuration,separated,resumed,
+    blocking,finalApproach,holding,leaving,blockingAgain};
+  }finally{police.dispose();car.dispose();suspect.dispose();sim.dispose();}
+ });
+ expect(result.boundary).toBe('far');
+ expect(result.close).toBe('close');
+ expect(result.aim).toEqual({x:0,z:0});
+ expect(result.entered.gas).toBeGreaterThan(0);
+ expect(result.mellowed.gas).toBe(0);
+ expect(result.mellowed.brake).toBeCloseTo(.15,5);
+ expect(result.noContact).toBe(false);
+ expect(result.contact).toBe(true);
+ expect(result.fastReverse.gas).toBe(-.5);
+ expect(result.fastDuration).toBeCloseTo(.05,5);
+ expect(result.slowReverse.gas).toBe(-.5);
+ expect(result.slowDuration).toBeCloseTo(.8,5);
+ expect(result.separated).toBe(true);
+ expect(result.resumed.gas).toBeGreaterThan(0);
+ expect(result.blocking.handbrake).toBe(false);
+ expect(result.finalApproach.handbrake).toBe(false);
+ expect(result.holding).toMatchObject({gas:0,brake:1,handbrake:true});
+ expect(result.leaving.handbrake).toBe(true);
+ expect(result.blockingAgain.handbrake).toBe(false);
+});
+
 test('a native cop car chases the player, switches to close pursuit, stops within 10 units and its crew climbs out',async({page})=>{
  test.setTimeout(180000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/models.html');
  const result=await page.evaluate(async()=>{

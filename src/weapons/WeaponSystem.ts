@@ -27,13 +27,20 @@ export interface SeatedTarget<V extends SeatedVehicle=import('../simulation/Worl
  /** Its head node in the world (renderer axes), where its view is drawn; else it is taken to be SEATED_HEAD_OFFSET from
   * the seat point. */
  head?:Vec3;
- /** CWorld's direct biker collision, sampled lazily from the drawn native skeleton. */
+ /** CWorld's direct rider collision, sampled lazily from the drawn native skeleton. */
  hitSpheres?:()=>readonly PedHitSphere[]|undefined;
  hitOrigin?:()=>Vec3|undefined;
  /** CPed's crime identity/type remain distinct from the vehicle and from the other people in its seats. */
  crimeVictim?:string;pedType?:string;activeDriveBy?:boolean;
  /** bNoCriticalHits (SET_CHAR_SUFFERS_CRITICAL_HITS off): a head hit does no more than the weapon's damage. */
  noCriticalHits?:boolean}
+/** A ped attached to the carrier, but not in its driver or passenger list. */
+export interface AttachedTarget extends Omit<SeatedTarget<SeatedVehicle>,'seat'|'local'|'kind'|'headingOffset'|'head'|'bike'|'canBeShot'>{
+ kind:'attached';attachmentId:number;rider:object;
+ hitBounds:SkinnedPedBulletTarget['bounds'];
+ hitSpheres:()=>readonly PedHitSphere[]|undefined;
+}
+type BulletRiderTarget=SeatedTarget<SeatedVehicle>|AttachedTarget;
 /** Where a seated ped's head node sits from its seat point (the car's ped_frontseat), in the car's native axes, for an
  * occupant whose view is not drawn: measured from the drawn CAR_sit pose (0.23 back and 0.62 to 0.70 up across the
  * Landstalker, Greenwood, Voodoo and Sultan). */
@@ -70,7 +77,7 @@ import {CRIME} from '../simulation/nativeWanted';
 import {meleeComboFor} from '../simulation/nativeMelee';
 import {NativeFireManager,explosionFireCount,type FireTarget} from '../combat/nativeFire';
 import {bulletLine} from './bulletLine';
-import type {PedBulletIntersection} from './skinnedPedBulletLine';
+import {pedBulletBoxHit,type PedBulletIntersection,type SkinnedPedBulletTarget} from './skinnedPedBulletLine';
 import {EXPLOSION,NativeExplosionSlots,explosionDirection,explosionFalloff,explosionOnPed,explosionOnVehicle,explosionParams,type ExplosionParams} from '../combat/nativeExplosion';
 import type {MeleeSwing} from '../simulation/nativeMelee';
 import {launchVelocity,projectileTuning} from './nativeProjectile';
@@ -217,11 +224,13 @@ export class WeaponSystem {
  instantHitIgnoredBody?:()=>RAPIER.RigidBody|undefined;
  /** The seated NPCs a bullet line can reach (traffic drivers, police crews): seat locals in car space. */
  seatedPeds?:(bikesOnly?:boolean)=>readonly SeatedTarget<SeatedVehicle>[];
- private aimSeatKeys=new WeakMap<SeatedVehicle,Map<number,number>>();
+ attachedPeds?:()=>readonly AttachedTarget[];
+ private aimSeatKeys=new WeakMap<SeatedVehicle,Map<number|string,number>>();
  private nextAimSeatKey=-1;
- private seatKey(target:SeatedTarget<SeatedVehicle>){
+ private seatKey(target:BulletRiderTarget){
+  const slot=target.kind==='attached'?`attached:${target.attachmentId}`:target.seat;
   let seats=this.aimSeatKeys.get(target.car);if(!seats){seats=new Map();this.aimSeatKeys.set(target.car,seats);}
-  let key=seats.get(target.seat);if(key===undefined){key=this.nextAimSeatKey--;seats.set(target.seat,key);}return key;
+  let key=seats.get(slot);if(key===undefined){key=this.nextAimSeatKey--;seats.set(slot,key);}return key;
  }
  /** Touch lock-on uses the existing authored angular picker, with the native vehicle eligibility gate.
   * Stable negative seat keys cannot alias on-foot Rapier collider handles. Mouse rays do not use this list. */
@@ -240,6 +249,7 @@ export class WeaponSystem {
  /** damage retains the legacy head-death amount for ambient crews; damageFactor is the weapon amount before
   * forced death, so a retained CPed can spend armour and apply weakness before its death calculation. */
  onSeatedShot?:(target:SeatedTarget<SeatedVehicle>,damage:number,weapon:number,piece?:number,creator?:ShotCreator,damageFactor?:number)=>'hit'|'killed'|undefined;
+ onAttachedShot?:(target:AttachedTarget,damage:number,weapon:number,piece:number,creator:ShotCreator)=>'hit'|'killed'|undefined;
  /** Enemy mounted guns share the NPC world/tyre/occupant query, including CJ with his physical collider off. */
  npcSeatedShot?:SeatedShot;
  /** DoBulletImpact and CBulletInfo report contact sound only for a normal facing against the normalized shot. */
@@ -247,17 +257,18 @@ export class WeaponSystem {
   const dot=direction.x*normal.x+direction.y*normal.y+direction.z*normal.z;
   if(dot<0)this.onPedBulletHit?.(point,Math.asin(Math.max(-1,Math.min(1,-dot)))*180/Math.PI);
  }
- /** A transferred vehicle head hit or direct biker hit keeps its native piece and samples health after damage.
+ /** A transferred vehicle head hit or direct rider hit keeps its native piece and samples health after damage.
   * The callback's result is authoritative: protected riders produce the contact sound without blood. */
- hitNpcSeatedBullet(target:'player'|SeatedTarget<SeatedVehicle>,contact:{point:Vec3;normal:Vec3;direction:Vec3;piece:number},weapon:number,apply:()=> 'hit'|'killed'|undefined){
+ hitNpcSeatedBullet(target:'player'|BulletRiderTarget,contact:{point:Vec3;normal:Vec3;direction:Vec3;piece:number},weapon:number,apply:()=> 'hit'|'killed'|undefined){
   const {point,normal,direction,piece}=contact;
   this.reportPedBulletHit(point,normal,direction);
   const result=apply();
   if(result)this.fx?.bulletHit({point,normal,collider:target==='player'?this.sim.playerCollider.handle:this.seatKey(target),ped:{head:piece===9,dead:result==='killed'}},weapon>=25&&weapon<=27?4:8);
   return result;
  }
- private damageSeated(target:SeatedTarget<SeatedVehicle>,damage:number,weapon:number,sniper=false,piece=9,creator:ShotCreator='ped'){
-  const result=this.onSeatedShot?.(target,WeaponSystem.occupantDamage(target,damage,weapon,piece),weapon,piece,creator,damage);
+ private damageSeated(target:BulletRiderTarget,damage:number,weapon:number,sniper=false,piece=9,creator:ShotCreator='ped'){
+  const result=target.kind==='attached'?this.onAttachedShot?.(target,damage,weapon,piece,creator):
+   this.onSeatedShot?.(target,WeaponSystem.occupantDamage(target,damage,weapon,piece),weapon,piece,creator,damage);
   if(result){this.hits++;const cop=target.kind==='police'||target.pedType?.toUpperCase()==='COP',victim=target.crimeVictim??`seat:${this.seatKey(target)}`,dontCare=policeDontCareAboutPedType(target.pedType);
    // GenerateDamageEvent reports DAMAGED_PED, DoBulletImpact adds DAMAGE_CAR (CBulletInfo has a cop variant),
    // and CEventDamage queues its weapon/type-specific criminal event. The immediate calls have no cop variant otherwise.
@@ -281,6 +292,18 @@ export class WeaponSystem {
    if(!target.bike||target.canBeShot===false||target.car.disposed||target.car.wrecked||target.car.car.body.handle===ownHandle||passed?.has(this.seatKey(target)))continue;
    const spheres=target.hitSpheres?.();if(!spheres)continue;
    const hit=pedSphereHit(source,direction,nearest?.t??range,spheres);if(hit&&(!nearest||hit.t<nearest.t))nearest={...hit,target};
+  }
+  return nearest;
+ }
+ /** CWorld also tests the skinned model of a ped with m_pAttachedTo, independently of the carrier's seats. */
+ directRiderHit(source:Vec3,direction:Vec3,range:number,except?:unknown,passed?:ReadonlySet<number>,shooter?:object){
+  let nearest:ReturnType<typeof pedSphereHit>&{target:BulletRiderTarget}|undefined=this.bikerHit(source,direction,range,except,passed);
+  for(const target of this.attachedPeds?.()??[]){
+   if(target.rider===shooter||target.car.disposed||target.car.wrecked||passed?.has(this.seatKey(target)))continue;
+   const limit=nearest?.t??range,bounds=target.hitBounds();
+   if(!bounds||!pedBulletBoxHit(source,direction,limit,bounds))continue;
+   const spheres=target.hitSpheres(),hit=spheres&&pedSphereHit(source,direction,limit,spheres);
+   if(hit&&(!nearest||hit.t<nearest.t))nearest={...hit,target};
   }
   return nearest;
  }
@@ -597,9 +620,8 @@ export class WeaponSystem {
  burningAircraftExplosion(position:Vec3){this.explode(position,EXPLOSION_TYPE.rocket);}
  /** CObject::Explode: EXPLOSION_OBJECT (radius 10) half a unit above the object. */
  objectExplosion(position:Vec3){this.explode({...position,y:position.y+.5},EXPLOSION_TYPE.object);}
- /** Cars blown up by damage or burning spawn their blast here. CAutomobile::BlowUpCar puts it up to 0.75 of the
-  * bounding box off centre across and along the car and 1.25 of its height below, EXPLOSION_QUICK_CAR for the RC
-  * Bandit and RC Tiger and EXPLOSION_CAR for the rest. */
+ /** CAutomobile::BlowUpCar (0x6B3780): independent box-relative offsets along the right and forward axes,
+  * then subtract 0.5 to 1.5 times the box height along world up. */
  private releaseExplosions(){
   for(const car of this.fleet()?.cars??[]){
    if(!car.pendingExplosion)continue;car.pendingExplosion=false;
@@ -607,9 +629,9 @@ export class WeaponSystem {
    const cutscene=car.cutsceneExplosion;
    if(cutscene){car.cutsceneExplosion=undefined;const p=car.car.body.translation();this.explode({x:p.x,y:p.y,z:p.z},EXPLOSION_TYPE.molotov,car,false,cutscene.sound);continue;}
    const body=car.car.body,p=body.translation(),r=body.rotation(),q=new Quaternion(r.x,r.y,r.z,r.w),max=car.assets.collision?.bounds.max??[0,0,0];
-   const ox=(Math.random()*2-1)*.75*max[0],oy=(Math.random()*2-1)*.75*max[1],oz=1.25*max[2];
-   const right=new Vector3(1,0,0).applyQuaternion(q),forward=new Vector3(0,0,1).applyQuaternion(q);
-   const at={x:p.x+right.x*ox+forward.x*oy,y:p.y+right.y*ox+forward.y*oy-oz,z:p.z+right.z*ox+forward.z*oy};
+   const type=car.assets.vehicle.type,spread=type==='car'||type==='quad'?.75:.1,random=()=>Math.floor(Math.random()*32768)/32767;
+   const x=(random()*2-1)*spread*max[0],forward=(random()*2-1)*spread*max[1],drop=(random()+.5)*max[2];
+   const at=new Vector3(x,0,-forward).applyQuaternion(q).add(p);at.y-=drop;
    // BlowUpCar's culprit: the player for a bomb he set off.
    this.explode(at,car.modelId===441||car.modelId===564?EXPLOSION_TYPE.quickCar:EXPLOSION_TYPE.car,car,car.explosionByPlayer);car.explosionByPlayer=false;
   }
@@ -803,15 +825,16 @@ export class WeaponSystem {
  private fireMountedGun(body:RAPIER.RigidBody,from:Vector3,direction:Vector3,weapon:number,byPlayer:boolean,fxOptions?:Parameters<WeaponFxHost['gunshot']>[4],playerDriver=false){
   const info=this.inventory.info(weapon),amount=info?.damage??35,range=info?.weaponRange??400;
   const hit=this.ray(from,direction,range,body,undefined,byPlayer),reach=hit?.timeOfImpact??range;
-  const biker=byPlayer&&this.onSeatedShot?this.bikerHit(from,direction,reach,body):undefined;
-  const tyre=this.tyreHit(from,direction,biker?.t??reach,body);
-  const occupant=byPlayer&&!tyre?(biker??(hit&&this.onSeatedShot?this.seatedHit(from,direction,range,hit.collider.parent(),body):undefined)):undefined;
+  const direct=byPlayer&&(this.onSeatedShot||this.onAttachedShot)?this.directRiderHit(from,direction,reach,body):undefined;
+  const tyre=this.tyreHit(from,direction,direct?.t??reach,body);
+  const seatedPlayer=byPlayer&&!tyre&&!direct&&hit&&this.onSeatedShot?this.seatedHit(from,direction,range,hit.collider.parent(),body):undefined;
+  const occupant=tyre?undefined:direct??seatedPlayer;
   const seated=!byPlayer?this.npcSeatedShot?.(from,direction,range,body,hit?.collider.parent(),{distance:tyre?.t??reach,tyre:!!tyre}):undefined;
   const end=from.clone().addScaledVector(direction,occupant?.t??seated?.t??tyre?.t??reach);
   this.tracer(from,end,'aircraft',.1);this.fx?.gunshot(from,direction,weapon,true,fxOptions);
   if(occupant){
-   const piece=biker?.piece??9;
-   let normal=biker?.normal;if(!normal){const head=seatedHeadPoint(occupant.target);normal=normalize(add(end,{x:head.x,y:head.y+OCCUPANT_HEAD_LIFT,z:head.z},-1));}
+   const piece='piece' in occupant?occupant.piece:9;
+   const normal='normal' in occupant?occupant.normal:normalize(add(end,add(seatedHeadPoint(occupant.target),{x:0,y:OCCUPANT_HEAD_LIFT,z:0}),-1));
    this.reportPedBulletHit(end,normal,direction);
    const result=this.damageSeated(occupant.target,amount,weapon,false,piece,playerDriver?'vehicle':'remote');
    if(result)this.fx?.bulletHit({point:end,normal,collider:this.seatKey(occupant.target),ped:{head:piece===9,dead:result==='killed'}},8);
@@ -1078,16 +1101,16 @@ export class WeaponSystem {
    // CWorld::IsInWorldBounds: ±3000 across the map.
    if(Math.abs(next.x)>=3000||Math.abs(next.z)>=3000){this.bullets.splice(i,1);continue;}
    const hit=this.ray(b.position,b.direction,reach,this.sim.playerBody,c=>!b.passed.has(c.handle));
-   const biker=this.onSeatedShot?this.bikerHit(b.position,b.direction,hit?.timeOfImpact??reach,this.sim.playerBody,b.passed):undefined;
-   const tyre=this.tyreHit(b.position,b.direction,biker?.t??hit?.timeOfImpact??reach);
-   const seated=!tyre&&!biker&&hit&&this.onSeatedShot?this.seatedHit(b.position,b.direction,reach,hit.collider.parent(),this.sim.playerBody,b.passed):undefined;
+   const direct=this.onSeatedShot||this.onAttachedShot?this.directRiderHit(b.position,b.direction,hit?.timeOfImpact??reach,this.sim.playerBody,b.passed):undefined;
+   const tyre=this.tyreHit(b.position,b.direction,direct?.t??hit?.timeOfImpact??reach);
+   const seated=!tyre&&!direct&&hit&&this.onSeatedShot?this.seatedHit(b.position,b.direction,reach,hit.collider.parent(),this.sim.playerBody,b.passed):undefined;
    if(tyre){const at=add(b.position,b.direction,tyre.t);if(tyre.car.burstTyre(tyre.wheel,true,'player'))this.onHit?.(b.weapon);this.effect('impact',at);}
-   else if(biker){
-    const point=add(b.position,b.direction,biker.t);b.passed.add(this.seatKey(biker.target));next=point;
-    this.effect('impact',point);this.damageSeated(biker.target,b.damage,b.weapon,true,biker.piece);
+   else if(direct){
+    const point=add(b.position,b.direction,direct.t);b.passed.add(this.seatKey(direct.target));next=point;
+    this.effect('impact',point);this.damageSeated(direct.target,b.damage,b.weapon,true,direct.piece);
     // CBulletInfo::Update emits eight blood particles for every piece; DoBulletImpact's head scaling is separate.
-    this.fx?.bulletHit({point,normal:biker.normal,collider:this.seatKey(biker.target),ped:{head:false,dead:false}},8);
-    this.reportPedBulletHit(point,biker.normal,b.direction);
+    this.fx?.bulletHit({point,normal:direct.normal,collider:this.seatKey(direct.target),ped:{head:false,dead:false}},8);
+    this.reportPedBulletHit(point,direct.normal,b.direction);
    }
    else if(seated){
     // CBulletInfo::Update calls CheckForShootingVehicleOccupant before switching on the hit entity's type.
@@ -1164,32 +1187,32 @@ export class WeaponSystem {
   // The player's shot shakes his pad (StartShake_Distance at the player, 240 ms at 128).
   this.onPadShake?.(240,128,source);
   const shotgun=w.id===25||w.id===26||w.id===27,direction=spread?this.aimSpread(aim,info):aim,hit=this.ray(source,direction,reach,exclude),end=add(source,direction,hit?.timeOfImpact??reach);
-  const biker=this.onSeatedShot?this.bikerHit(source,direction,hit?.timeOfImpact??reach,exclude):undefined;
-  const tyre=this.tyreHit(source,direction,biker?.t??hit?.timeOfImpact??reach,exclude);
+  const direct=this.onSeatedShot||this.onAttachedShot?this.directRiderHit(source,direction,hit?.timeOfImpact??reach,exclude):undefined;
+  const tyre=this.tyreHit(source,direction,direct?.t??hit?.timeOfImpact??reach,exclude);
   if(tyre){
    // DoBulletImpact on a wheel piece: BurstTyre instead of vehicle damage.
    const at=add(source,direction,tyre.t);this.tracer(source,at,'player',.065);this.fx?.gunshot(source,direction,w.id,false);this.effect('impact',at);
    if(tyre.car.burstTyre(tyre.wheel,true,'player'))this.onHit?.(w.id);
    return true;
   }
-  if(biker){
-   const at=add(source,direction,biker.t);let pellets=1;
+  if(direct){
+   const at=add(source,direction,direct.t);let pellets=1;
    if(shotgun){
-    const depth=Math.max(.05,biker.t*(.05/info.accuracy)*1.3),right=normalize({x:-direction.z,y:0,z:direction.x}),up=normalize({x:-direction.y*direction.x,y:direction.x**2+direction.z**2,z:-direction.y*direction.z}),count=w.id===27?SPAS_PELLETS:PELLETS;
+    const depth=Math.max(.05,direct.t*(.05/info.accuracy)*1.3),right=normalize({x:-direction.z,y:0,z:direction.x}),up=normalize({x:-direction.y*direction.x,y:direction.x**2+direction.z**2,z:-direction.y*direction.z}),count=w.id===27?SPAS_PELLETS:PELLETS;
     pellets=0;
     for(let i=0;i<count;i++){
      const angle=(Math.random()*2-1)*Math.PI,spread=i===0?0:Math.random()*depth*.8,target=add(add(at,right,Math.cos(angle)*spread),up,Math.sin(angle)*spread),dir=normalize(add(target,source,-1)),length=distance(target,source)+depth*2;
-     const shell=this.ray(source,dir,length,exclude),ped=this.bikerHit(source,dir,shell?.timeOfImpact??length,exclude),tyre=this.tyreHit(source,dir,ped?.t??shell?.timeOfImpact??length,exclude);
-     if(!tyre&&ped&&this.seatKey(ped.target)===this.seatKey(biker.target))pellets++;
+     const shell=this.ray(source,dir,length,exclude),ped=this.directRiderHit(source,dir,shell?.timeOfImpact??length,exclude),tyre=this.tyreHit(source,dir,ped?.t??shell?.timeOfImpact??length,exclude);
+     if(!tyre&&ped&&this.seatKey(ped.target)===this.seatKey(direct.target))pellets++;
      if(i<8)this.tracer(source,add(source,dir,tyre?.t??ped?.t??shell?.timeOfImpact??length),'player',.065);
     }
    }else this.tracer(source,at,'player',.065);
    this.fx?.gunshot(source,direction,w.id,false);this.effect('impact',at);
    if(pellets){
-    const origin=biker.target.hitOrigin?.(),pointBlank=w.id!==25&&w.id!==27&&!biker.target.noCriticalHits&&origin&&distance(origin,source)<=1;
-    this.reportPedBulletHit(at,biker.normal,direction);
-    const result=this.damageSeated(biker.target,pointBlank?150:pellets*info.damage,w.id,false,biker.piece);
-    if(result)this.fx?.bulletHit({point:at,normal:biker.normal,collider:this.seatKey(biker.target),ped:{head:biker.piece===9,dead:result==='killed'}},shotgun?4:8);
+    const origin=direct.target.hitOrigin?.(),pointBlank=w.id!==25&&w.id!==27&&!direct.target.noCriticalHits&&origin&&distance(origin,source)<=1;
+    this.reportPedBulletHit(at,direct.normal,direction);
+    const result=this.damageSeated(direct.target,pointBlank?150:pellets*info.damage,w.id,false,direct.piece);
+    if(result)this.fx?.bulletHit({point:at,normal:direct.normal,collider:this.seatKey(direct.target),ped:{head:direct.piece===9,dead:result==='killed'}},shotgun?4:8);
    }
    return true;
   }

@@ -105,15 +105,17 @@ export class GangWars {
  /** CGangWars::UpdateTerritoryUnderControlPercentage: the Families' share of the gang zones. */
  updateTerritoryUnderControlPercentage(){
   const zones=this.host.zones();if(!zones)return;
-  let grove=0,ballas=0,vagos=0;
+  let grove=0,all=0;
   for(const zone of zones.navigation){
+   if(!zone.zoneInfoIndex)continue;
    const info=zones.population?.[zone.zoneInfoIndex];if(!info)continue;
-   const b=info.gangStrength[GANG.ballas],g=info.gangStrength[GANG.grove],v=info.gangStrength[GANG.vagos];
-   if(g>b+v)grove++;else if(b>v)ballas++;else if(v>b)vagos++;
+   const own=info.gangStrength[GANG.grove],enemy=info.gangStrength[GANG.ballas]+info.gangStrength[GANG.vagos];
+   if(!own&&!enemy)continue;
+   all++;
+   if(own>=enemy)grove++;
   }
   this.host.territoryStat?.('held',grove);
-  const all=grove+ballas+vagos;
-  this.territoryUnderControlPercentage=all?grove/all:0;
+  this.territoryUnderControlPercentage=all?Math.fround(grove/all):0;
  }
  /** CGangWars::MakePlayerGainInfluenceInZone: every other gang loses `removeMult` of its strength (under 4 goes to 0)
   * to the Families; true when no enemy strength is left. */

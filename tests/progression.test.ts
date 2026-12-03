@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';
 import {readWeaponData} from '../src/weapons/weaponData';
 import {NativeDrivingTraining} from '../src/simulation/nativeDrivingTraining';
 import {readActionReactionStats} from '../src/simulation/nativeStatReactions';
-import {ScmGameState} from '../src/engine/ScmGameState';
+import {ScmGameState,STAT_CITY_UNLOCKED} from '../src/engine/ScmGameState';
 import {ScmThread} from '../src/engine/ScmThread';
 import {readScmHeader,decodeScmInstructions} from '../src/assets/scm';
 beforeAll(async()=>{await RAPIER.init();});
@@ -37,6 +37,39 @@ test('actual MAIN driving default runs before saved ownership without overwritin
   sim.player.health=37;const messages:any[]=[];game.stats.onUpdateMessage=(...args)=>messages.push(args);p.bindDrivingStats(game.stats);
   expect(game.stats.get(160)).toBe(80);expect(sim.player.health).toBe(37);expect(messages).toEqual([]);
   game.stats.increment(160,20);p.save();expect(JSON.parse(raw).drivingSkill).toBe(100);
+ }finally{sim.dispose();}
+});
+test('the original story unlock commands survive continuing from a save point after MAIN initializes',()=>{
+ const sim=new Simulation();let raw='';
+ const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};
+ try{
+  const bytes=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm')),h=readScmHeader(bytes);
+  const write=(game:ScmGameState,start:number,end:number)=>{
+   const i=decodeScmInstructions(bytes,start,end).find(i=>i.name==='SET_INT_STAT'&&i.parameters[0]?.value===STAT_CITY_UNLOCKED);
+   if(!i)throw new Error('Missing story city unlock command');
+   const thread=new ScmThread(bytes,i.offset,0,undefined,{game,startScript(){throw new Error('unexpected script');}});
+   try{thread.run(0,1);}catch(error){if(!String(error).includes('watchdog'))throw error;}
+  };
+  const game=new ScmGameState(),p=new Progression(new WeaponInventory(),sim,storage);
+  write(game,h.entry,h.mainSize);p.bindCityUnlocked(game.stats);
+  expect(game.stats.get(STAT_CITY_UNLOCKED)).toBe(0);
+  for(const [id,value] of [[38,1],[63,2]] as const){
+   const m=h.missions[id];write(game,m.start,m.end);
+   expect(game.stats.get(STAT_CITY_UNLOCKED)).toBe(value);
+  }
+  p.savedLocation={x:-2000,y:300,z:30,heading:0,timeMinutes:720};
+  expect(p.save()).toBe(true);
+  const loaded=new ScmGameState();
+  write(loaded,h.entry,h.mainSize);expect(loaded.stats.get(STAT_CITY_UNLOCKED)).toBe(0);
+  new Progression(new WeaponInventory(),sim,storage).bindCityUnlocked(loaded.stats);
+  expect(loaded.stats.get(STAT_CITY_UNLOCKED)).toBe(2);
+  const save=JSON.parse(raw);
+  for(const old of [{...save,savedLocation:undefined},{...save,cityUnlocked:undefined}]){
+   raw=JSON.stringify(old);
+   const opening=new ScmGameState();write(opening,h.entry,h.mainSize);
+   new Progression(new WeaponInventory(),sim,storage).bindCityUnlocked(opening.stats);
+   expect(opening.stats.get(STAT_CITY_UNLOCKED)).toBe(0);
+  }
  }finally{sim.dispose();}
 });
 

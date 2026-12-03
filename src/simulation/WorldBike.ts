@@ -110,6 +110,15 @@ export class WorldBike {
   }
   return touched.size+(!touched.size&&this.wheelsDown()?1:0);
  }
+ hasBodyContact(other:import('./WorldCar').WorldCar){
+  const handle=other.car.body.handle;
+  for(const [collider,peer] of this.contactPairs()){
+   if((peer as {removed?:boolean}).removed||peer.isSensor()||peer.parent()?.handle!==handle)continue;
+   let touching=false;this.sim.world.contactPair(collider,peer,manifold=>{if(manifold.numContacts()>0)touching=true;});
+   if(touching)return true;
+  }
+  return false;
+ }
  /** The bike's collider pairs in contact, read once a step (World.contactPairsWith) for the props pass and for what it
   * touched, which the frame asks after the step: read when first asked for after each step. */
  private stepPairs:(readonly [RAPIER.Collider,RAPIER.Collider])[]=[];private stepPairsRead=false;
@@ -819,6 +828,7 @@ export class WorldBike {
  }
  /** Seconds since the last collision the contact solver registered (m_nLastCollisionTime). */
  lastCollisionSeconds=Infinity;
+ get collisionAge(){return this.lastCollisionSeconds;}
  /** CVehicle::CanPedJumpOutCar's automobile branch for the quad: tipped past up.z 0.3 and hit within the last second,
   * the plain speed window gives way to a roll-off at any speed from 0.1 units a frame. */
  get tippedAfterCrash(){return this.quad&&rotate(this.body.rotation(),{x:0,y:1,z:0}).y<.3&&this.lastCollisionSeconds<1;}

@@ -53,7 +53,7 @@ export function stepNpcGun(state:NpcGunState,info:NativeWeaponInfo,reloadSeconds
 export const SHOTGUN_TYPES:ReadonlySet<number>=new Set([25,26,27]);
 /** CWeapon::FireInstantHit's line for a ped that is not the player, aiming at a target (the iOS executable's, at
  * 0x100494b6c; SA's is unreversed): the line runs from the muzzle through the target to the weapon's range, times
- * TargetWeaponRangeMultiplier (3 when the target is, or is in, a vehicle that is not a bike), and its end moves by
+ * TargetWeaponRangeMultiplier (3 for a non-bike vehicle or a ped seated in or attached to one), and its end moves by
  * spread × (U(±0.2), U(±0.2), U(±0.1)) native units, spread being (100 − CPed::m_nWeaponAccuracy) over the weapon.dat
  * row's accuracy (none for a shotgun); against the player it is scaled by 0.8 + 0.3 × min(his speed, 0.33) / 0.33 (units
  * a frame). So the error is fixed at the range's end, an angle that does not grow with the target's distance, and the

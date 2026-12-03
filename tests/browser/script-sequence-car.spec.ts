@@ -23,15 +23,17 @@ test('a script ped runs a sequence that drives, waits, gets out and walks on',as
  const PERFORM=0x0618;
  const plan=await page.evaluate(({car,driver,opcode})=>{
   const m=(window as any).__game.missionForProfiling(),c=m.vehicles.positionOf(car);
-  // Twelve units along the car's heading of 90 (west), down Grove Street, then seven units back east along the road.
+  // Walk back east on the driver's side so the restored stop mission cannot leave the car over the walking target.
   const drive={x:c.x-12,y:c.y,z:c.z};
+  const walk={x:drive.x+7,y:drive.y-2,z:-100};
+  m.runtime.world.setVehicleMission(car,11);
   m.runtime.world.givePedSequence(driver,[
    {kind:'carDriveToCoord',vehicle:car,...drive,speed:10,driveStyle:0,model:-1,drivingStyle:2},
    {kind:'pause',time:800},
    {kind:'leaveAnyCar'},
-   {kind:'goStraightToCoord',x:drive.x+7,y:drive.y,z:-100,speed:4,time:-1},
+   {kind:'goStraightToCoord',...walk,speed:4,time:-1},
   ],false,opcode);
-  return {drive,progress:m.runtime.world.pedSequenceProgress(driver)};
+  return {drive,walk,progress:m.runtime.world.pedSequenceProgress(driver)};
  },{...made,opcode:PERFORM});
  // First: the drive, with the ped walking to the driver's door.
  expect(plan.progress).toBe(0);
@@ -41,14 +43,18 @@ test('a script ped runs a sequence that drives, waits, gets out and walks on',as
  expect(await status()).toBe(1);
  // Then the pause in the seat, and the walk once out.
  await expect.poll(progress,{timeout:90000}).toBe(1);
- const stopped=await page.evaluate(({car})=>(window as any).__game.missionForProfiling().vehicles.positionOf(car),made);
+ const {stopped,kind}=await page.evaluate(({car})=>{
+  const g=(window as any).__game,m=g.missionForProfiling();
+  return {stopped:m.vehicles.positionOf(car),kind:g.scriptCars().mission(m.vehicles.entity(car))};
+ },made);
+ expect(kind).toBe('stopForever');
  expect(Math.hypot(stopped.x-plan.drive.x,stopped.y-plan.drive.y)).toBeLessThan(6);
  await expect.poll(progress,{timeout:30000}).toBe(3);
  expect(await page.evaluate(({driver})=>(window as any).__game.missionForProfiling().peds.rideOf(driver)??null,made)).toBeNull();
  await expect.poll(status,{timeout:120000}).toBe(7);
  expect(await progress()).toBe(-1);
  const at=await page.evaluate(({driver})=>(window as any).__game.missionForProfiling().peds.positionOf(driver),made);
- expect(Math.hypot(at.x-(plan.drive.x+7),at.y-plan.drive.y)).toBeLessThan(1.5);
+ expect(Math.hypot(at.x-plan.walk.x,at.y-plan.walk.y)).toBeLessThan(1.5);
  // An on-foot sequence reads its progress too; a task given on its own is no sequence.
  const onFoot=await page.evaluate(({driver,opcode})=>{
   const w=(window as any).__game.missionForProfiling().runtime.world;

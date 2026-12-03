@@ -79,7 +79,7 @@ test('the help box is blocked while a garage message shows (CHud::SetHelpMessage
 
 // CGarage::Update's PAYNSPRAY case (AUTHORED from re3's respray case; see ScmGarages).
 const sprayWorld=(o:Partial<{inside:boolean;refusal:'bmx'|'unsprayable'|undefined;outside:boolean;money:number;wanted:number;repaired:boolean;recoloured:boolean;coin:boolean}>={})=>{
- const log:{messages:string[];paid:number;held:boolean[];cleared:number;resprays:number;sounds:number[]}={messages:[],paid:0,held:[],cleared:0,resprays:0,sounds:[]};
+ const log:{messages:string[];paid:number;held:boolean[];paroles:number;resprays:number;sounds:number[]}={messages:[],paid:0,held:[],paroles:0,resprays:0,sounds:[]};
  const state={inside:true,refusal:undefined as 'bmx'|'unsprayable'|undefined,outside:false,money:500,wanted:2,repaired:true,recoloured:true,coin:true,...o};
  const stats=new Map<number,number>([[176,7],[177,30]]);
  const world={nowMs:0,state,log,stats:{get:(id:number)=>stats.get(id)??0,increment:(id:number,by:number)=>stats.set(id,(stats.get(id)??0)+by),set:(id:number,value:number)=>stats.set(id,value),map:stats},
@@ -87,7 +87,7 @@ const sprayWorld=(o:Partial<{inside:boolean;refusal:'bmx'|'unsprayable'|undefine
   playerCarParkedInside:()=>state.inside,playerCarRefusal:()=>state.refusal,playerOutside:()=>state.outside,
   money:()=>state.money,wantedLevel:()=>state.wanted,
   respray:()=>{log.resprays++;return {repaired:state.repaired,recoloured:state.recoloured};},
-  pay:(n:number)=>{log.paid+=n;state.money-=n;},clearWanted:()=>{log.cleared++;state.wanted=0;},
+  pay:(n:number)=>{log.paid+=n;state.money-=n;},goOnParole:()=>{log.paroles++;state.wanted=0;},
   holdPlayer:(on:boolean)=>{log.held.push(on);},message:(id:string)=>{log.messages.push(id);},coin:()=>state.coin};
  return world;
 };
@@ -109,7 +109,7 @@ test('a wanted car parked inside: the door shuts on the player, two seconds late
  // Shut for two seconds.
  runFrames(g,world,99);expect(spray.doorState).toBe(GARAGE_DOOR_CLOSED);
  runFrames(g,world,2);expect(spray.doorState).toBe(GARAGE_DOOR_OPENING);
- expect(world.log).toMatchObject({resprays:1,cleared:1,paid:100,messages:['GA_2'],held:[true]});
+ expect(world.log).toMatchObject({resprays:1,paroles:1,paid:100,messages:['GA_2'],held:[true]});
  expect(world.stats.map.get(16)).toBe(100);
  expect(spray.usedRespray).toBe(true);expect(g.hasResprayHappened('SPRLAE')).toBe(true);expect(g.hasResprayHappened('sprlae')).toBe(false);
  // His controls come back once the door is halfway up.
@@ -123,12 +123,12 @@ test('a wanted car parked inside: the door shuts on the player, two seconds late
 
 test('the lines: GA_XX for a repair alone; free everywhere, only new paint has a line; GA_22 where it is always free',()=>{
  const repairOnly=sprayGarage(),a=sprayWorld({wanted:0});repairOnly.respray=a;runFrames(repairOnly,a,400);
- expect(a.log).toMatchObject({paid:100,messages:['GA_XX']});
+ expect(a.log).toMatchObject({paid:100,paroles:0,messages:['GA_XX']});
  // SET_FREE_RESPRAYS: nothing taken; the wanted level goes and the new paint gets one of its two lines.
  const free=sprayGarage(),b=sprayWorld({coin:false});free.respray=b;free.freeResprays=true;runFrames(free,b,400);
- expect(b.log).toMatchObject({paid:0,cleared:1,messages:['GA_16']});
+ expect(b.log).toMatchObject({paid:0,paroles:1,messages:['GA_16']});
  const freeSame=sprayGarage(),b2=sprayWorld({recoloured:false});freeSame.respray=b2;freeSame.freeResprays=true;runFrames(freeSame,b2,400);
- expect(b2.log).toMatchObject({paid:0,cleared:1,messages:[]});
+ expect(b2.log).toMatchObject({paid:0,paroles:1,messages:[]});
  const paint=sprayGarage(),c=sprayWorld({wanted:0,repaired:false,coin:true});paint.respray=c;runFrames(paint,c,400);
  expect(c.log).toMatchObject({paid:0,messages:['GA_15']});
  // SET_GARAGE_RESPRAY_FREE (m_bRespraysAlwaysFree): GA_22, nothing taken.

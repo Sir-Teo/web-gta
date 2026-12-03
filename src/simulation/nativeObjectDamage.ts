@@ -167,7 +167,7 @@ export function vehicleUprootsObject(car:CollisionBody&{player?:boolean;armFromP
   }else apply(force,car.offset);
  }
  const objectDv=hit?impulseVelocityChange(hit.entity,object.offset,object.mass,object.turnMass):{move:{x:0,y:0,z:0},turn:{x:0,y:0,z:0}};
- return {car:{move,turn},object:{move:{x:object.moveSpeed.x+objectDv.move.x,y:object.moveSpeed.y+objectDv.move.y,z:object.moveSpeed.z+objectDv.move.z},turn:{x:object.turnSpeed.x+objectDv.turn.x,y:object.turnSpeed.y+objectDv.turn.y,z:object.turnSpeed.z+objectDv.turn.z}}};
+ return {carIntensity:hit?.intensityA??0,car:{move,turn},object:{move:{x:object.moveSpeed.x+objectDv.move.x,y:object.moveSpeed.y+objectDv.move.y,z:object.moveSpeed.z+objectDv.move.z},turn:{x:object.turnSpeed.x+objectDv.turn.x,y:object.turnSpeed.y+objectDv.turn.y,z:object.turnSpeed.z+objectDv.turn.z}}};
 }
 
 /** Velocity change for an impulse applied at `offset`, with SA's scalar turn mass. Native units. */

@@ -43,6 +43,52 @@ test('object definitions reclassify owned collider metadata without replacing or
   installed.setObjectData();expect([...installed.sources.values()].every(s=>s.entityKind==='unknown')).toBe(true);
   installed.dispose();installed.setObjectData(new Map());expect(installed.sources.size).toBe(0);
 });
+test('a streamed lamp contributes one weave target at its rotated base and follows its collision pose',()=>{
+ world=new RAPIER.World({x:0,y:-9.81,z:0});
+ const part=makePart(),s=Math.SQRT1_2,center={x:0,y:0,z:0};
+ part.name='trafficlight1';part.placements[0].rotation=[0,0,-s,s];
+ const installed=installNativeScene(world,new Scene(),[part]);
+ try{
+  expect(installed.weaveObjects(center)).toEqual([]);
+  installed.setObjectData(indexObjectData(readObjectData('trafficlight1 1500 12000 .99 .05 50 280 1 200 1 0 0 0')));
+  const lamps=installed.weaveObjects(center);
+  expect(lamps).toHaveLength(2);
+  expect(lamps[0].point.x).toBeCloseTo(-.147);
+  expect(lamps[0].point.y).toBeCloseTo(2.957);
+  expect(lamps[0].upZ).toBeCloseTo(1);
+  const handle=[...installed.sources].find(([,source])=>source.placement?.position[0]===0)![0];
+  installed.setPlacementCollision(handle,false);
+  expect(installed.weaveObjects(center)).toEqual(lamps.slice(1));
+  installed.setPlacementCollision(handle,true);
+  expect(installed.uprootPlacement(handle,{mass:1500,turnMass:12000,elasticity:.05,damping:0,linvel:center,angvel:center})).toBe(true);
+  const body=world.getCollider(handle).parent()!;
+  body.setTranslation({x:3,y:2,z:-4},true);body.setRotation({x:s,y:0,z:0,w:s},true);
+  expect(installed.weaveObjects(center)[0]).toMatchObject({position:{x:3,y:4,z:2},upZ:expect.closeTo(0)});
+  installed.removePlacement(handle);
+  expect(installed.weaveObjects(center)).toEqual(lamps.slice(1));
+  expect(installed.weaveObjects({x:90,y:0,z:0})).toEqual([]);
+ }finally{installed.dispose();}
+});
+test('streamed road barriers use the rotated COL centre and remain in the scan with collision off',()=>{
+ world=new RAPIER.World({x:0,y:-9.81,z:0});
+ const part=makePart(),s=Math.SQRT1_2;
+ part.name='la_fuckcar2';part.placements[0].rotation=[0,0,-s,s];
+ part.collision!.bounds.center=[2,3,1];
+ const installed=installNativeScene(world,new Scene(),[part,{...makePart(),name:'roadworkbarrier1'}]);
+ try{
+  const [barrier,sibling]=installed.roadBarriers();
+  expect(installed.roadBarriers()).toHaveLength(2);
+  expect(barrier).toEqual({position:{x:0,y:expect.closeTo(0),z:0},centre:{x:expect.closeTo(-3),y:expect.closeTo(2),z:expect.closeTo(1)},radius:part.collision!.bounds.radius});
+  const handle=[...installed.sources].find(([,source])=>source.modelName===part.name&&source.placement?.position[0]===0)![0];
+  installed.setPlacementCollision(handle,false);
+  expect(installed.roadBarriers()).toEqual([barrier,sibling]);
+  world.getCollider(handle).parent()!.setTranslation({x:3,y:2,z:-4},true);
+  expect(installed.roadBarriers()[0].centre).toEqual({x:expect.closeTo(0),y:expect.closeTo(6),z:expect.closeTo(3)});
+  installed.removePlacement(handle);
+  expect(installed.roadBarriers()).toEqual([sibling]);
+ }finally{installed.dispose();}
+ expect(installed.roadBarriers()).toEqual([]);
+});
 test('native scene installs both visual instances and physical source metadata and unloads only its own objects', () => {
   world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   const scene = new Scene(), existing = new Group(); scene.add(existing);

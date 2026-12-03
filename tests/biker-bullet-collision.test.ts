@@ -2,7 +2,7 @@ import {beforeAll,expect,test,vi} from 'vitest';
 import {readFileSync} from 'node:fs';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Simulation} from '../src/simulation/Simulation';
-import {WeaponSystem,type SeatedTarget} from '../src/weapons/WeaponSystem';
+import {WeaponSystem,type AttachedTarget,type SeatedTarget} from '../src/weapons/WeaponSystem';
 import {readWeaponData} from '../src/weapons/weaponData';
 import {PED_HIT_NODES,pedSphereHit} from '../src/combat/nativePedHitSpheres';
 
@@ -39,6 +39,21 @@ test('a flying sniper round hits the direct rider once and preserves ordinary bo
  const f=fixture(3,34);try{
   f.weapons.firstPerson='sniper';expect(f.fire()).toBe(true);f.weapons.tick(1/60);f.weapons.tick(1/60);
   expect(f.seated).toHaveBeenCalledExactlyOnceWith(f.target,125,34,3,'ped',125);expect(f.damage).not.toHaveBeenCalled();
+ }finally{f.dispose();}
+});
+test('a sniper round tracks two exposed attachments on one carrier as distinct victims',()=>{
+ const f=fixture(3,34);try{
+  const attachments=[-3,-5].map((z,i):AttachedTarget=>{
+   const center={x:0,y:2,z};
+   return {kind:'attached',attachmentId:i+1,car:f.target.car,rider:{},hitBounds:()=>({center,rotation:{x:0,y:0,z:0,w:1}}),
+    hitSpheres:()=>[{center,radius:.2,piece:3}]};
+  });
+  const shot=vi.fn(()=> 'hit' as const);
+  f.weapons.seatedPeds=()=>[];f.weapons.onSeatedShot=undefined;
+  f.weapons.attachedPeds=()=>attachments.map(t=>({...t}));f.weapons.onAttachedShot=shot;
+  f.weapons.firstPerson='sniper';f.fire();for(let i=0;i<5;i++)f.weapons.tick(1/60);
+  expect(shot.mock.calls).toEqual(attachments.map(target=>[target,125,34,3,'ped']));
+  expect(f.weapons.seatedHit(f.source,f.direction,10,f.body)).toBeUndefined();
  }finally{f.dispose();}
 });
 test.each(['wall','proof','own','ordinary-car'])('direct rider collision respects %s exclusion',kind=>{

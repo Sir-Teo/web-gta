@@ -1,10 +1,20 @@
 import {test,expect} from 'vitest';
 import {LANE_WIDTH,PATH_DIRECTION,findMaxSteerAngle,findPathDirection,findSpeedMultiplier,initialLaneChangeCountdown,isThisAnAppropriateNode,laneChangeCountdown,lanePoint,nextLaneOnLink,oneWayLaneOffset,pickNextNodeRandomly,
- shouldPickNextNode,slowCarDownForCars,slowCarDownForOtherCar,slowCarDownForPeds,standoffApplies,steerFollowPath,testFrontBumperCrossing,testFrontCornersEnterRect,carAIJam,tempActionPedals,makeWayForCarWithSiren,type NextCandidate,type TravelLink} from '../src/vehicle/nativeCarCtrl';
+ isRoadBarrierModel,ramPlayerCloseTarget,shouldPickNextNode,slowCarDownForBarriers,slowCarDownForCars,slowCarDownForOtherCar,slowCarDownForPeds,standoffApplies,steerFollowPath,steerHeadingForTarget,weaveForTraffic,weaveObjectOffsets,testFrontBumperCrossing,testFrontCornersEnterRect,carAIJam,tempActionPedals,makeWayForCarWithSiren,type NextCandidate,type TravelLink,type WeaveVehicle} from '../src/vehicle/nativeCarCtrl';
 
 // A road running north (+y) with its link at the origin.
 const north=(y=0,laneOffset=.5):TravelLink=>({position:{x:0,y},forward:{x:0,y:1},laneOffset});
 const car=(x:number,y:number,speed=0,heading={x:0,y:1})=>({position:{x,y},forward:heading,moveSpeed:{x:heading.x*speed,y:heading.y*speed,z:0},forward3:{x:heading.x,y:heading.y,z:0}});
+
+test('a rammer turns in based on relative speed, and leads an opposing car by its velocity',()=>{
+ const self={position:{x:1.8,y:-3},forward:{x:0,y:1,z:0},halfWidth:1,moveSpeed:{x:0,y:.3,z:0}};
+ const suspect={forward:self.forward,right:{x:1,y:0},halfWidth:1,moveSpeed:self.moveSpeed};
+ const input={seed:3,car:self,player:{x:0,y:0}};
+ expect(ramPlayerCloseTarget({...input,playerVehicle:suspect})).toEqual({target:{x:1.8,y:0},turn:undefined});
+ expect(ramPlayerCloseTarget({...input,playerVehicle:{...suspect,moveSpeed:{x:0,y:.1,z:0}}}).turn).toBe('left');
+ const headOn=ramPlayerCloseTarget({...input,seed:128,playerVehicle:{...suspect,forward:{x:0,y:-1,z:0},moveSpeed:{x:0,y:-.3,z:0}}});
+ expect(headOn.target).toEqual({x:0,y:-.006});
+});
 
 test('lanes sit to the right of travel: half a lane on two-way roads, spread about the line on one-way roads',()=>{
  expect(oneWayLaneOffset({sameLanes:1,oppositeLanes:1})).toBe(.5);
@@ -71,6 +81,85 @@ test('a turn onto the next link lowers the speed near the corner',()=>{
  const far=steerFollowPath(car(LANE_WIDTH/2,-30,.2),current,0,east,{cruiseSpeed:12,trafficSpeed:12,stop:false});
  const near=steerFollowPath(car(LANE_WIDTH/2,15,.2),current,0,east,{cruiseSpeed:12,trafficSpeed:12,stop:false});
  expect(far.brake).toBeCloseTo(0);expect(near.brake).toBeGreaterThan(0);
+});
+
+test('pedestrian weaving chooses a clear side with strict range and height limits',()=>{
+ const native={position:{x:0,y:0,z:0},moveSpeed:{x:0,y:.2},halfWidth:1},north=Math.PI/2;
+ const center={position:{x:0,y:5,z:0}};
+ expect(weaveForTraffic(north,north,native,{peds:[center]})).toBeCloseTo(north+.32);
+ expect(weaveForTraffic(north,north-.3,native,{peds:[center]})).toBeCloseTo(north-.32);
+ const outside=[{position:{x:0,y:18,z:0}},{position:{x:0,y:5,z:-4}},{position:{x:0,y:.99,z:0}}];
+ expect(weaveForTraffic(north,north,native,{peds:outside})).toBe(north);
+ const west={position:{x:-10,y:-.1,z:0}};
+ expect(weaveForTraffic(Math.PI,Math.PI,native,{peds:[west]})).toBeCloseTo(-Math.PI+Math.atan(.01)+1.6/Math.hypot(10,.1));
+ expect(weaveForTraffic(north,north,native,{peds:[{position:{x:0,y:17.9,z:3.99}}]})).toBeGreaterThan(north);
+});
+
+test('objects clip around the pole base but their origin and up vector determine eligibility',()=>{
+ const native={position:{x:0,y:0,z:0},moveSpeed:{x:0,y:0},halfWidth:1},north=Math.PI/2;
+ const lamp={position:{x:-2.957,y:4.853,z:7.99},point:{x:0,y:5},upZ:1};
+ const weave=(object:typeof lamp)=>weaveForTraffic(north,north,native,{objects:[object]});
+ expect(weave(lamp)).toBeCloseTo(north+.27);
+ expect(weave({...lamp,position:{...lamp.position,z:8}})).toBe(north);
+ expect(weave({...lamp,position:{...lamp.position,y:12}})).toBe(north);
+ expect(weave({...lamp,upZ:Math.fround(.9)})).toBe(north);
+ expect(weave({...lamp,point:{x:0,y:.9}})).not.toBe(north);
+ expect(weaveForTraffic(north,north,native,{peds:[{position:{x:0,y:5,z:0}}],objects:[{...lamp,point:{x:-1,y:5}}]})).toBeCloseTo(north-.32);
+});
+
+test('the object scan recognizes only the named poles or the IDE tree and palm types',()=>{
+ expect(weaveObjectOffsets('TrafficLight1')).toEqual([Math.fround(2.957),Math.fround(.147)]);
+ expect(weaveObjectOffsets('veg_tree',0x2000|0x80)).toEqual([0,0]);
+ expect(weaveObjectOffsets('veg_palm',0x4000|0x80)).toEqual([0,0]);
+ expect(weaveObjectOffsets('mtraffic1')).toBeUndefined();
+ expect(weaveObjectOffsets('garage_door',0x800)).toBeUndefined();
+ expect(weaveObjectOffsets('tag',0x100000|0x2000)).toBeUndefined();
+});
+
+const weaveCar=(x:number,y:number,moveSpeed={x:0,y:0},width=1):WeaveVehicle=>({
+ position:{x,y,z:0},centre:{x,y},forward:{x:0,y:1},right:{x:1,y:0},moveSpeed,
+ boundsMin:{x:-width,y:-2},boundsMax:{x:width,y:2},collision:true,
+});
+test('weaving sweeps the facing edges at relative speed in six-degree steps',()=>{
+ const driver={},obstacle={},north=Math.PI/2,own=weaveCar(0,0,{x:0,y:.2});
+ const steer=(other:WeaveVehicle)=>weaveForTraffic(north,north,{...own,halfWidth:1},
+  {vehicles:new Map([[driver,own],[obstacle,other]])},{vehicle:driver,ignorePeds:true})-north;
+ const step=Math.PI/30;
+ expect(steer(weaveCar(1,10))).toBeCloseTo(2*step,6);
+ expect(steer(weaveCar(-1,10))).toBeCloseTo(-2*step,6);
+ expect(steer(weaveCar(1,10,{x:0,y:.2}))).toBe(0);
+ expect(steer(weaveCar(-7,10,{x:.1,y:0}))).toBeCloseTo(-2*step,6);
+ expect(steer(weaveCar(-7,10,{x:-.1,y:0}))).toBe(0);
+ expect(steer(weaveCar(0,10,{x:0,y:0},2))).toBeCloseTo(4*step,6);
+ expect(steer(weaveCar(0,10))).toBeCloseTo(8*step,6);
+ const asymmetric={...weaveCar(3,10),boundsMin:{x:-.7,y:-3},boundsMax:{x:1.2,y:1}};
+ expect(steer(asymmetric)).toBe(0);
+ expect(steer({...asymmetric,forward:{x:1,y:0},right:{x:0,y:-1}})).toBeCloseTo(2*step,6);
+});
+
+test('vehicle weaving gates by the world bound centre, height and mission exclusions',()=>{
+ const driver={},obstacle={},north=Math.PI/2,own=weaveCar(0,0,{x:0,y:.2}),parked=weaveCar(1,10);
+ const steer=(other:WeaveVehicle,o:{ignorePlayer?:boolean;ignoreVehicle?:object}={})=>
+  weaveForTraffic(north,north,{...own,halfWidth:1},{vehicles:new Map([[driver,own],[obstacle,other]])},{vehicle:driver,...o});
+ expect(steer(parked)).not.toBe(north);
+ expect(steer({...parked,centre:{x:1,y:18}})).toBe(north);
+ expect(steer({...parked,position:{...parked.position,z:8}})).toBe(north);
+ expect(steer(weaveCar(0,-5))).toBe(north);
+ expect(steer({...parked,collision:false})).toBe(north);
+ expect(steer({...parked,escortTarget:driver})).toBe(north);
+ expect(steer({...parked,player:true},{ignorePlayer:true})).toBe(north);
+ expect(steer(parked,{ignoreVehicle:obstacle})).toBe(north);
+});
+
+test('the weave changes road steering and close handbrake, without reducing cruise for the detour',()=>{
+ const self=car(LANE_WIDTH/2,0,.35),goal={x:self.position.x,y:30};
+ const weave=(target:number,forward:number)=>weaveForTraffic(target,forward,
+  {position:{...self.position,z:0},moveSpeed:self.moveSpeed,halfWidth:1},{peds:[{position:{...self.position,y:2,z:0}}]});
+ expect(steerHeadingForTarget(self,goal,22,weave)).toMatchObject({swerve:.55,handbrake:true});
+ const options={cruiseSpeed:22,trafficSpeed:22,stop:false};
+ const direct=steerFollowPath(self,north(30),0,north(60),options),around=steerFollowPath(self,north(30),0,north(60),{...options,weave});
+ expect(around).toEqual({...direct,swerve:.55});
+ expect(steerHeadingForTarget(self,goal,22,weave).accel).toBeCloseTo(.1,5);
 });
 
 const candidate=(x:number,y:number,o:Partial<NextCandidate<string>>={}):NextCandidate<string>=>({value:`${x},${y}`,node:{x,y},uTurn:false,deadEnd:false,switchedOff:false,lanes:1,oppositeLanes:1,...o});
@@ -200,6 +289,35 @@ test('a pedestrian ahead slows the car to no less than 1, makes it wait within 4
  const bike={...c,bike:true};
  expect(slowCarDownForPeds(bike,[ped(3,8)],12,12).honk).toBe(false);
  expect(slowCarDownForPeds(bike,[ped(3,8),ped(3,9)],12,12).honk).toBe(true);
+});
+
+test('the pedestrian scan uses strict sector bounds and signed forward reach, with an inclusive width',()=>{
+ const car={position:{x:0,y:0,z:0},forward:{x:0,y:1,z:0},right:{x:1,y:0,z:0},moveSpeed:{x:0,y:.1,z:0},front:2,halfWidth:1};
+ const scan=(y:number,x=0)=>slowCarDownForPeds(car,[{x,y,z:0}],20,20);
+ expect(scan(13.99,1.5).honk).toBe(true);
+ expect(scan(13.99,1.501).honk).toBe(false);
+ expect(scan(14).honk).toBe(false);
+ expect(scan(2).honk).toBe(false);
+ expect(scan(4.5).action).toBe('wait');
+ expect(scan(6).action).toBeUndefined();
+ expect(slowCarDownForPeds({...car,moveSpeed:{x:0,y:.05,z:0}},[{x:0,y:12,z:0}],20,20).honk).toBe(false);
+ expect(slowCarDownForPeds({...car,moveSpeed:{x:0,y:-1,z:0}},[{x:0,y:6,z:0}],20,20).honk).toBe(false);
+});
+
+test('the three road barrier models use the COL centre to enter the scan but the origin to cap speed',()=>{
+ for(const name of ['DYN_ROADBARRIER_6','la_fuckcar1','LA_FUCKCAR2'])expect(isRoadBarrierModel(name)).toBe(true);
+ for(const name of ['roadworkbarrier1','dyn_roadbarrier_5','trafficlight1'])expect(isRoadBarrierModel(name)).toBe(false);
+ const car={position:{x:0,y:0,z:0},forward:{x:0,y:1,z:0},right:{x:1,y:0,z:0},halfWidth:1};
+ const centre={x:0,y:9,z:0};
+ const cap=(y:number,x=0,c=centre,speed=20)=>slowCarDownForBarriers(car,[{centre:c,position:{x,y,z:0},radius:1}],speed,20);
+ expect(cap(17)).toBeCloseTo(60/13);
+ expect(cap(17,0,centre,2)).toBe(2);
+ expect(cap(6.99,1.99)).toBe(0);
+ for(const [x,y] of [[0,0],[0,7],[0,20],[2,6]])expect(cap(y,x)).toBe(20);
+ for(const c of [{x:-14,y:4,z:0},{x:0,y:14,z:0},{x:0,y:4,z:3}])expect(cap(6,0,c)).toBe(20);
+ const uphill={...car,forward:{x:0,y:.8,z:.6},right:{x:.8,y:-.36,z:.48}};
+ expect(slowCarDownForBarriers(uphill,[{centre:{x:0,y:6,z:4},position:{x:0,y:6,z:4},radius:1}],20,20)).toBeCloseTo((1-.2/13)*20);
+ expect(slowCarDownForBarriers(uphill,[{centre:{x:0,y:13,z:10},position:{x:0,y:6,z:4},radius:1}],20,20)).toBe(20);
 });
 
 test('UpdateCarAI reverses a car jammed against something and turns it to AVOID_CARS',()=>{

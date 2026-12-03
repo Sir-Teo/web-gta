@@ -1,4 +1,5 @@
-import {describe,expect,test} from 'vitest';
+import RAPIER from '@dimforge/rapier3d-compat';
+import {beforeAll,describe,expect,test} from 'vitest';
 import {WorldCar} from '../src/simulation/WorldCar';
 import {carDamageHost} from '../src/simulation/carDamageHost';
 import {ScmThread,type ScmThreadHost,type ScmWorldCommands} from '../src/engine/ScmThread';
@@ -8,6 +9,69 @@ import {scmOpcode} from '../src/engine/scmOpcodes';
 
 const car=(extra:object={})=>({wrecked:false,canBeDamaged:true,occupied:false,health:1000,lastWeaponDamage:-1,blowUp(){this.wrecked=true;},...extra} as any);
 const damage=(target:any,amount:number,explosive=false,options:object={})=>(WorldCar.prototype as any).damage.call(target,amount,undefined,explosive,undefined,options);
+
+describe('automobile solver damage record',()=>{
+ beforeAll(async()=>{await RAPIER.init();});
+
+ function fixture(world:RAPIER.World,box:boolean){
+  const body=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic());
+  const collider=world.createCollider((box?RAPIER.ColliderDesc.cuboid(1,.5,1):RAPIER.ColliderDesc.ball(1)).setMass(1500),body);
+  const wall=world.createCollider(RAPIER.ColliderDesc.cuboid(.5,1,1).setTranslation(1.47,0,0));
+  const car:WorldCar=Object.assign(Object.create(WorldCar.prototype),{
+   sim:{world,playerCollider:{handle:-1}},car:{body,sources:new Map()},mass:1500,collisionDamageMultiplier:1,boundsMaxX:1,
+   health:1000,canBeDamaged:true,canBeVisiblyDamaged:false,lastWeaponDamage:-1,stepPairs:[],touchedScratch:new Set(),stepBodyContacts:new Set(),audio:{contactWheels:0},
+  });
+  const tick=()=>{
+   car['stepVelocity']={...body.linvel()};
+   car['stepTurn']={...body.angvel()};
+   world.step();
+   car['readStepPairs']();
+   car['collisionDamage'](car['collisions'](car['resolveProps']()));
+  };
+  const impulses=(other:RAPIER.Collider)=>{
+   const hits:number[]=[];
+   world.contactPair(collider,other,m=>{for(let i=0;i<m.numContacts();i++)hits.push(m.contactImpulse(i)/50);});
+   return hits;
+  };
+  return {body,car,wall,tick,impulses};
+ }
+
+ test('a hard wall hit does not inherit the weaker car contact or add up the entire manifold',()=>{
+  const world=new RAPIER.World({x:0,y:0,z:0});
+  try{
+   const {body,car,wall,tick,impulses}=fixture(world,true);
+   const peer=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0,0,1.98));
+   const side=world.createCollider(RAPIER.ColliderDesc.cuboid(1,.5,1).setMass(1500),peer);
+   car.otherCar=handle=>handle===peer.handle?carPeer:undefined;
+   const carPeer:WorldCar=Object.assign(Object.create(WorldCar.prototype),{modelId:400,car:{body:peer}});
+   body.setLinvel({x:20,y:0,z:.25},true);tick();
+
+   const wallHits=impulses(wall),strongest=Math.max(...wallHits),weaker=Math.max(...impulses(side));
+   expect(weaker).toBeGreaterThan(0);
+   expect(strongest).toBeGreaterThan(weaker);
+   expect(wallHits.filter(n=>n>0)).toHaveLength(4);
+   expect(car.health).toBeCloseTo(1000-(strongest-25)*.6/4,6);
+   expect(car.lastDamagedBy).toBeUndefined();
+   expect(car.hasBodyContact(carPeer)).toBe(true);
+   expect(car.lastWeaponDamage).toBe(-1);
+   expect(car.collisionFx?.position.x).toBeGreaterThan(body.translation().x+.9);
+  }finally{world.free();}
+ });
+
+ test('retained solver impulses do not damage a sleeping car again',()=>{
+  const world=new RAPIER.World({x:0,y:0,z:0});
+  try{
+   const {body,car,wall,tick,impulses}=fixture(world,false);
+   body.setLinvel({x:20,y:0,z:0},true);tick();
+   const health=car.health;
+   expect(health).toBeLessThan(1000);
+   body.sleep();tick();
+   expect(impulses(wall)[0]).toBeGreaterThan(25);
+   expect(car.health).toBe(health);
+   expect(car.collisionIntensity).toBe(0);
+  }finally{world.free();}
+ });
+});
 
 function ask(opcode:number,ints:number[],world:Partial<ScmWorldCommands>){
  const out:number[]=[opcode&0xff,opcode>>8&0xff];

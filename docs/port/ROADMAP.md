@@ -263,9 +263,532 @@ drives `STOP_FOR_CARS`, goes round a car left in its lane, and gets out at a pla
 
 ### INTRO2: passes under the bot
 
-INTRO2 drives Ryder to the barber's under the bot (two faults fixed on the way: a vehicle's collision mesh rested on
-the road's mesh, which `CCollision::ProcessColModels` never tests triangle against triangle, and Ryder's generator
-put a second Picador inside the mission one). Once `gta_int.img` was published (`public/play/world/int/`, see
-"Interiors are published" in `docs/FIDELITY_AUDIT.md`) the barber's interior opened, and the 2026-10-01 sweep ran it
-to its pass ([STATUS.md](STATUS.md)). CJ's clothes (`player.img`, 66 MB) are still not published, so the haircut and
-the clothes and tattoo shops change nothing on him (`docs/GAPS_CHECKLIST.md`).
+Earlier sweeps fixed two blockers on the way to the barber: a mesh-only vehicle collision against the road, and
+a duplicate Picador from Ryder's generator. Publishing `gta_int.img` made the shop interiors reachable.
+
+The 2026-12-03 replay started with the $350 INTRO normally awards. CJ spent $50 at the barber and $2 at the pizza
+shop, then returned to Grove Street with $298. The script registered `INTRO_2`, awarded three points of mission
+respect, and ended with control back outdoors. The replay used assisted movement and skipped cutscenes, but
+did not replenish health or clear wanted level during the mission. `BUILD_PLAYER_MODEL` now updates CJ's body
+blend and motion group; alternate hair and outfit assets are still missing, so buying a haircut does not yet
+verify that it appears on CJ.
+
+### SWEET4: verified pursuit-to-finale checkpoint
+
+The 2026-12-03 ordinary objective-bot sweep reached the Pay 'n' Spray objective,
+but the Greenwood was destroyed during the pursuit. A second run without
+health or wanted overrides lost the car earlier during the Glen Park waves.
+Both ended on `SWE4_04` / `M_FAIL` without a skipped command or page error.
+This reproduces the bot failure, not a confirmed mission-script defect.
+
+A [separate browser checkpoint](../../tests/browser/pay-n-spray.spec.ts) stages
+the damaged Greenwood in the Idlewood Pay 'n' Spray with SWEET4's two stars
+and free resprays. The garage previously zeroed
+the wanted level directly. The PC
+[`CGarage::Update` respray branch](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Garage.cpp#L999-L1010)
+puts CJ on parole when the door starts reopening: the stars are counted as
+evaded, but the prior level is retained for `ALTER_WANTED_LEVEL_NO_DROP`.
+The checkpoint covers the free repair, control returning, and the pending
+stars. It does not replay the pursuit or pass SWEET4.
+
+The [staged mission checkpoint](../../tests/browser/sweet4-respray.spec.ts) lets the original SWEET4 thread
+create the Greenwood and board its three passengers. It assists CJ's entry, skips the opening cutscene, resumes
+the thread at the original pursuit setup (SCM file offset 584891), and retires the skipped Glen Park marker.
+It places the occupied car outside the shop, then the bot follows the actual Pay 'n' Spray marker into the bay
+in accurate driving mode and stays aboard until the door closes. The final return-marker placement is assisted.
+It does not change health or wanted level. The script sets two stars and
+free resprays, recognizes the live garage's respray and parole, and switches to the return objective. Its outro
+then registers `SWEET_4`, pays $500 and six mission respect, and restores player control.
+
+The Glen Park sequences also now honor `TASK_STAY_IN_SAME_PLACE` as an instant flag setter instead of blocking
+the following `TASK_DESTROY_CAR` forever. The task regression verifies its stationary pause and target-range
+gate. A fresh objective-bot sweep after the fix still reached `SWE4_04` / `M_FAIL` during the waves
+(`$6637=5`, `77@=12` at the last progress sample), with no skipped commands or page errors. The last sample
+showed all three companions aboard and the Greenwood at 285 health; the failing check itself was not captured.
+The staged pass does not verify the waves or the drives between checkpoints.
+
+A subsequent traced sweep confirmed a different Glen Park failure at four
+defeated Ballas: the Greenwood lost 190 health to gunfire, about 27 to
+collisions, and 1,045 to one nearby blast. It burned out from 188 health.
+The next script pass found all three riders dead and took the companion-death
+branch at file offset 576735, before the separate car-death check.
+
+The port now follows the PC
+[`CAutomobile::BlowUpCar`](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Entity/Vehicle/Automobile.cpp#L2796-L2830)
+blast placement, including the forward axis and independently sampled height
+offset. SWEET4's wave triggers also ask `IS_CHAR_SHOOTING` about Sweet; seated
+script peds now report actual drive-by shots through that condition. These
+fixes do not change blast falloff or make the Greenwood immune.
+
+On the next direct replay, the trace identified the source as the first
+Ballas Voodoo (`523@`, model 412). The bot moved to within 4.8 units of its
+blast, which took the Greenwood from 1,207 to 232 health. The same
+companion-death branch ran after it burned out. This is evidence against
+driving up to the nearest enemy blip, not a reason to reduce blast damage.
+
+The stand-off replay let the crew shoot without CJ closing on the Ballas.
+It avoided blast damage but still failed in Glen Park: after five Ballas
+were defeated, 51 hostile hits had taken 1,111.5 vehicle health, and the
+Greenwood burned out. While investigating that fight, the port found that
+the passengers' shots still used a hard-coded accuracy of 60. They now use
+the ped's stored accuracy, which SWEET4 sets to 90 for all three riders.
+
+A replay with that correction and the stand-off route cleared the Glen
+Park waves (`77@=17`) and entered the original two-star pursuit. The script
+failed on the separate car-death check at 576784: the Greenwood was
+drowning at 744 health with all three companions at 100 health. The bot
+had not picked up the Pay 'n' Spray marker. Its marker filter was using
+radar slot indices rather than handles, masking a mission marker if it reused
+a shop's slot.
+
+With the marker filter corrected, the next full replay failed earlier, at
+12 defeated Ballas. Collisions took about 852 health and gunfire took 228.
+A nearby model 517 (Majestic), whose last damage was from a Micro SMG, then
+exploded and took the remaining 370 health. The companion-death check at
+576735 fired after the Greenwood wrecked. That run did not reach the
+corrected pursuit handoff.
+
+The scripted Greenwood passengers now use the Tec-9 the mission gives them
+instead of the ambient gang Micro SMG, including its loaded model and
+weapon data. Their shooting still uses approximate drive-by animation
+timing and muzzle placement.
+
+The revised staged pursuit test follows the live marker and drives into the
+bay, then verifies free respray, two stars evaded and the original return's
+reward. The start-to-finish Tec-9 replay still failed at 12 defeated Ballas:
+33 collisions took about 880 health, 16 gunfire hits took 361, and the
+Greenwood burned out. The crew-death check at 576735 fired before the
+pursuit. The damaged and undamaged respray cases are covered separately;
+this is not evidence that the route from Glen Park to the garage works.
+
+The stand-off bot now prefers firing positions with a clear car-width
+approach over nearer positions behind fixed geometry. A second full replay
+still failed at the same check and wave: 34 collisions took about 1,023
+health and 11 gunfire hits took 247 before the Greenwood burned out. This
+change does not establish that the remaining loss is a damage-model bug
+rather than a driving or recovery problem.
+
+The next full assisted replay used the original scripted rider's cached
+building sight check, entity-relative aim and separate weapon/abort ranges.
+It reached 14 of 16 Glen Park defeats before the Greenwood burned out
+(crew-death check 576735). It did not trigger the pursuit or register a
+pass. The trace records 722 health lost across 32 collision deductions
+and 484.5 across 23 gunfire hits. A `telgrphpole02` was the strongest
+observed solver contact on 10 deductions totaling about 272 health; the
+car repeatedly tried to drive past a pole around
+`(1992.5,-1252.2)`. Eleven deductions totaling about 160 health had no
+positive solver impulse in the sampled contacts. This narrows the next
+comparison to route recovery at that pole and how the host selects a
+damage record; it does not prove that the solver contact caused each
+deduction. Evidence: `artifacts/port/sweet4-native-targets-trace.json`.
+
+The automobile now uses one [strongest-contact record](../research/VEHICLE_DAMAGE_GATES.md#automobile-collision-records)
+for severity, source, impact point, normal and hit component. No health or
+damage multipliers were changed. The next 395-second native-state assisted
+replay timed out in Glen Park at 13 of 16 defeats, with the Greenwood still
+running at about 434 health. It took about 322 collision and 694 gunfire
+damage, with no crash deduction lacking a positive sampled solver contact.
+This run followed a different path from the previous one; the damage totals
+are observations, not a controlled comparison. It did not reach pursuit or
+register a pass. At the end CJ was stopped near `(1977,-1222)` and the bot was
+waiting for the riders with no driving task. The next route check is whether
+the bot can find and reach a firing position from that stop. The staged
+pursuit and return still pass separately. Evidence:
+`artifacts/port/sweet4-contact-record-trace.json` and
+`artifacts/port/sweet4-contact-record-run.log`.
+
+The replay driver now considers firing positions above the enemy's floor,
+uses direct steering for short clear approaches, and changes a stalled
+goal rather than repeatedly restarting the same driving task. A staged
+Glen Park test verifies that the Greenwood starts driving from the recorded
+stall with a rider aboard; it does not verify a shot from that position.
+In the next full assisted replay, the crew cleared all 16 Glen Park enemies
+and the script set two wanted stars and displayed the Pay 'n' Spray marker.
+The Greenwood then drowned near `(1974,-1215)` at about 920 health. The
+script failed on `IS_CAR_DEAD` (file offset 576784), before the garage
+or rewards. The separate staged respray and return still pass. Evidence:
+`artifacts/port/sweet4-crew-routes-trace.json` and
+`artifacts/port/sweet4-crew-routes-run.log`.
+
+The replay with zero-offset spine aim also cleared Glen Park and reached
+stage 6, but the Greenwood drowned again, this time near `(1997,-1208)`
+with about 878 health and all three riders alive. The departure trace shows
+the drive-to-coordinate task first steering toward the road west of the
+park, followed by a collision and recovery attempts; it does not capture
+the final approach to the water. On the packaged graph, a position-based
+search from the recorded start selects the eastbound road at `y=-1261`
+instead. Evidence: `artifacts/port/sweet4-spine-aim-trace.json` and
+`artifacts/port/sweet4-spine-aim-run.log`.
+
+Scripted coordinate drives now use that position-based search and initialize
+their incoming and outgoing links from the chosen route. On the recorded
+spine-aim departure pose, a staged browser test confirms the southern
+route and initial movement with all four occupants aboard; it does not
+show that the car reaches the road. The next full assisted replay cleared
+all 16 enemies, but started the pursuit at a different pose
+`(2000,-1228)`. From there the new search still selected a road west of
+the park. Within seven replay samples the car reached the water and failed at
+`(1976,-1214)` with about 841 health, without a respray or pass. This
+leaves the off-road departure unresolved. Evidence:
+`artifacts/port/sweet4-position-join-trace.json` and
+`artifacts/port/sweet4-position-join-run.log`.
+
+The loaded collision from that failure pose shows a roughly 4.7-unit
+step onto the nearer western road. A separate staged drive followed
+three short, ground-supported legs southeast, toward `(2037,-1261)`.
+The Greenwood reached the road within three units of the last waypoint
+with four wheels on the ground, all four occupants aboard, and no loss
+of health. Only the starting pose was staged; the driving tasks moved
+the car. The final support was `laeroad05` collision. The stand-off replay
+driver now uses this exit in the lower park before following the actual
+respray marker. The staged handoff passed at this pose; at the earlier
+west-facing pose, the same route turned toward the water before reaching
+the first leg. Evidence for the successful departure:
+`artifacts/port/sweet4-position-join-egress.json`.
+
+The first full replay with the southern exit timed out before it could use
+it. The crew defeated 11 of 16 enemies, then had a blocked sightline from
+`(2094,-1214)` to the remaining target behind the Jefferson wall. The
+Greenwood was still running at about 1,064 health; no pursuit, respray, or
+pass registered. Loaded collision shows a narrow opening to the target's
+west, between the replay driver's original sample bearings. The driver
+now checks those intermediate bearings when the normal scan finds nothing.
+A staged browser check selects the opening and gets the car moving with
+all four occupants aboard; it does not verify arrival or a shot. Baseline:
+`artifacts/port/sweet4-southern-exit-trace.json` and
+`artifacts/port/sweet4-southern-exit-run.log`.
+
+The next full native-state replay with the intermediate scan cleared all
+16 enemies and took the southern exit from `(2002,-1233)`. It reached the
+road with all four occupants aboard and then followed both live respray
+markers. It lost time rejoining the road and took repeated police impacts.
+The Greenwood reached the shop at 258 health; it hit the building and a
+utility pole south of the entrance, then burned out around `(2074,-1828)`.
+The original thread failed on the first crew death check (offset 576735)
+after the wreck. It restored control but registered no respray or pass.
+The staged bay and return still work; the live approach under pursuit is
+the remaining blocker for this replay. Evidence:
+`artifacts/port/sweet4-narrow-sightline-trace.json` and
+`artifacts/port/sweet4-narrow-sightline-run.log`.
+
+The original pursuit script flashes the spray-can icon, then adds a plain
+approach marker outside the bay. The replay now follows one street route
+regardless of which marker is visible. On arrival, its short legs turn the
+Greenwood into the east-facing opening instead of chasing either marker
+through the facade or the pole. Staged original-thread runs from the north,
+south, and aligned apron reached the real garage with four wheels on the
+ground and registered the free respray and two evaded stars. These tests
+stage the arrival, not an uninterrupted pursuit from Glen Park. The aligned
+test also backs out through the reopened bay door with all four wheels
+supported before staging the final return. The
+pursuit also exposed a production bug: a police car could still contribute
+its siren after the fleet removed its physics body. Traffic now excludes
+retired siren sources without changing how it yields to live ones.
+
+A full replay with the new Idlewood route cleared all 16 enemies, took the
+southern exit, and found the eastbound road links. It stopped on the handoff
+at `(2036,-1262)` with 858 health and the traffic brake held while two police
+cars were close. The mission ended with generic failure before it reached
+Idlewood, with no recorded crew or vehicle death predicate, no respray, and
+no rewards. Evidence: `artifacts/port/sweet4-idlewood-entry-trace.json` and
+`artifacts/port/sweet4-idlewood-entry-run.log`.
+
+The next full replay with the eastbound pull-away cleared all 16 enemies,
+but a police car rammed the Greenwood on the approach to the southern road.
+The shove and attempted reverse left the old leg far enough away for the
+car to rejoin the western route. It drowned near `(1995,-1210)` with 855
+health and the crew still alive. The thread failed on `IS_CAR_DEAD`
+(offset 576784), before the pull-away, respray, or return. The final player
+state was `playing`. Evidence:
+`artifacts/port/sweet4-east-pullaway-trace.json` and
+`artifacts/port/sweet4-east-pullaway-run.log`.
+
+The replay now remembers the pursuit destination during the script's
+initial flashing icon, while free resprays are active. If the car is pushed
+far from the current park leg, it rebuilds short legs from the displaced
+position before rejoining the roads. This does not change the production
+car controller's straight-to-road switching rule.
+
+The staged Greenwood drove east with all four occupants aboard and no
+health loss, then joined the route toward Idlewood. In the full replay with
+the replan, all 16 enemies fell, but the car started the exit facing north
+and hit scenery and police cars before reaching the road. It recovered
+onto shorter straight legs initially. Later it was pushed north of the park
+exit corridor and rejoined a road toward the water. It drowned near
+`(2001,-1193)` with 585 health and all three riders alive. The same
+`IS_CAR_DEAD` check ended the mission, with no respray or pass. Evidence:
+`artifacts/port/sweet4-park-replan-trace.json` and
+`artifacts/port/sweet4-park-replan-run.log`.
+
+The replay can now check a short reentry leg from north of the park exit
+corridor using chassis-width collision rays and ground samples. In a staged
+run from the recorded post-ram position `(2016.73,-1206.75,20.23)`, the
+Greenwood reached the southern road with all four occupants aboard and no
+health loss. The fixture starts south-facing; it does not reproduce the
+police collision itself.
+
+The next full assisted replay cleared all 16 enemies and reached the
+eastbound road handoff with 699 health. The car then stalled under pursuit
+near `(2116,-1407)` and wrecked near `(2109,-1456)`, before reaching Idlewood.
+Police cruiser contacts accounted for 323 health lost during the pursuit.
+The thread ended on `IS_CHAR_DEAD 394@` (offset 576735), with all three crew
+members dead. No respray or pass registered. Evidence:
+`artifacts/port/sweet4-north-recovery-trace.json` and
+`artifacts/port/sweet4-north-recovery-run.log`.
+
+The full assisted replay with recurring seated drive dispatch again cleared
+all 16 enemies, exited Glen Park, and headed toward Idlewood. After police
+impacts and a drop from the road near `(2008,-1454)`, the Greenwood stopped
+near `(1978,-1420)` with 333 health. Cruiser contacts cost it 344 health
+during pursuit. CJ was arrested; no instrumented crew or vehicle death
+check fired, and no respray or pass registered. Evidence:
+`artifacts/port/sweet4-drive-lifecycle-trace.json` and
+`artifacts/port/sweet4-drive-lifecycle-run.log`.
+
+With seated-task restoration, a full assisted run cleared all 16 enemies
+and reached the Idlewood approach under two stars. It arrived from the
+north at 21.1 units/s, overshot the turn, and came back from the south. The
+Greenwood began its bay entry at 346 health, but police pushed it away before
+the garage accepted it. It wrecked near `(2089,-1876)`, and
+`IS_CHAR_DEAD 394@` (offset 576735) ended the mission. No respray or pass
+registered. Evidence: `artifacts/port/sweet4-drive-restore-trace.json` and
+`artifacts/port/sweet4-drive-restore-run.log`.
+
+The assisted driver now asks for lower cruise before reaching the Idlewood
+turn, rather than relying on the short lineup legs to brake. A staged
+arrival from the north at 21.2 units/s entered the turn at 8.2 units/s and
+registered a real respray without overshooting south of the bay. Police
+spawns are disabled in that fixture: it isolates approach speed, not
+pursuit survival.
+
+The full assisted run with earlier braking cleared all 16 enemies and
+reached the same turn under two stars, but still entered it at 15.7 units/s
+with 781 health. It overshot before registering any respray, then wrecked
+near `(2081,-1887)`. The thread ended on `IS_CHAR_DEAD 394@` (offset
+576735); the respray and mission-pass counters did not move. The trace
+does not record the live cruise byte or brake at the turn, so it does not
+establish why the staged braking result did not carry over. Evidence:
+`artifacts/port/sweet4-paced-approach-trace.json` and
+`artifacts/port/sweet4-paced-approach-run.log`.
+
+The PC pursuit update now distinguishes police blockers from rammers,
+reduces close cruise against a suspect in a car, and gives rammers a short
+reverse after chassis contact. With the new telemetry, the staged northern
+arrival applied 0.5 brake at live cruise 10, reached the turn at 8.2
+units/s, and registered a respray at 0.49 units/s with all four wheels down.
+
+The full assisted run cleared all 16 enemies but entered the pursuit at
+410 health. The Greenwood hit Glen Park buildings while cruisers were in
+contact, then wrecked near `(2058,-1318)`. `IS_CHAR_DEAD 394@` (offset
+576735) ended the mission. No respray or pass registered, and the run never
+sampled the Idlewood turn. This leaves the live approach-speed discrepancy
+unresolved. Evidence: `artifacts/port/sweet4-pursuit-fidelity-staged.json`,
+`artifacts/port/sweet4-pursuit-fidelity-trace.json`, and
+`artifacts/port/sweet4-pursuit-fidelity-run.log`.
+
+The seated drive-to-point task now checks the driver's cached nearby
+entities and ends if one occupies the destination. An NPC sequence
+confirmed that a parked car can end the drive before the arrival radius,
+without preventing its pause, exit, or walk.
+
+A full assisted SWEET4 replay on this build cleared all 16 enemies, entered
+pursuit at about 1004 health, and reached the Idlewood turn at 6.3 units/s.
+The live cruise was 10 while braking on the street before the turn. The
+Greenwood entered the bay with all four wheels down and about 379 health.
+The mission registered one respray, cleared two wanted stars, and passed
+with $500, +6 respect, and restored player control. The run did not override
+health, wanted level, or locate results during the mission. This confirms
+the assisted route on this run, not keyboard-only play or repeatability.
+Evidence: `artifacts/port/sweet4-drive-blocker-trace.json` and
+`artifacts/port/sweet4-drive-blocker-run.log`.
+
+The separate high-speed staged fixture passed in isolation, turning at
+8.2 units/s and stopping at 0.47 with 1450 health. Two earlier attempts
+also got the garage to close but failed the fixture's health check after
+damage on the approach. The isolated pass is archived as
+`artifacts/port/sweet4-drive-blocker-staged.json`.
+
+The pedestrian-weave build cleared all 16 enemies in a full assisted
+replay, but did not pass. The Greenwood was still moving at about 15
+units/s when its street drive ended at Idlewood. It overshot the turn,
+then wrecked during pursuit; `IS_CHAR_DEAD 394@` at offset 576735 ended
+the mission. There were no skipped commands, gave-up entries, or page
+errors. Evidence: `artifacts/port/sweet4-ped-weave-trace.json` and
+`artifacts/port/sweet4-ped-weave-run.log`.
+
+The replay bot now requests full braking before starting the turn if
+the approach is too fast. With the failed run's approach staged at 14.9
+units/s and no pursuing traffic, the turn started at 5.2 units/s. The
+garage accepted the Greenwood at 0.28 units/s with all four wheels down
+and no health loss. The full retry still overshot and wrecked south of
+Idlewood, again ending at offset 576735 before a respray or pass. The
+log confirms a queued brake order, not sustained braking during the
+handoff under pursuit. Evidence: `artifacts/port/sweet4-ped-weave-brake-staged.json`,
+`artifacts/port/sweet4-ped-weave-brake-trace.json`, and
+`artifacts/port/sweet4-ped-weave-brake-run.log`.
+
+With object weaving enabled, all five staged respray approaches passed.
+The full assisted replay cleared all 16 enemies, but CJ was arrested after
+the Greenwood stopped on the southern Glen Park exit during the two-star
+pursuit. No crew/car death check triggered, and the car never reached Idlewood.
+There was no respray or pass. Evidence: `artifacts/port/sweet4-object-weave-trace.json`
+and `artifacts/port/sweet4-object-weave-run.log`.
+
+The vehicle-weave replay also cleared all 16 enemies. The Greenwood made it
+onto the southern road, but stopped under pursuit near `(2110, -1448)`,
+where CJ was arrested with two stars. No crew/car death check triggered,
+and no approach, respray, pass, or rewards were recorded. Evidence:
+`artifacts/port/sweet4-vehicle-weave-trace.json` and
+`artifacts/port/sweet4-vehicle-weave-run.log`.
+
+The close-jam recovery restored the scripted driving handoff without changing
+the vehicle-weave fixture. A fresh SWEET4 replay cleared all 16 enemies, then
+ended in another two-star arrest, before Idlewood. Near `(2067, -1289)` the
+Greenwood held full brake on a live style-0 road order with no temporary
+action. The car was within the packed road link's signal stop window, but
+the archived timestamps are browser wall time, not game time. They cannot
+establish the light phase or distinguish a signal stop from a traffic-speed
+limit. There was no death check, respray, or pass. Evidence:
+`artifacts/port/sweet4-close-jam-trace.json` and
+`artifacts/port/sweet4-close-jam-run.log`.
+
+After the shared signal-clock change, an assisted SWEET4 replay cleared all
+16 enemies and passed the earlier stop near `(2067, -1289)`. CJ was arrested
+with two stars near `(2094, -1742)`, still short of Idlewood. The stop
+persisted after the signal link rotated from current to previous: the
+Greenwood projected 3.60 units from the light, within the six-unit
+previous-link window, and the group-1 light was red. The bridge flag was false,
+and traffic speed was positive in the final samples. There was no crew/car
+death check, respray, pass, or reward. Evidence:
+`artifacts/port/sweet4-road-signals-trace.json` and
+`artifacts/port/sweet4-road-signals-run.log`.
+
+The staged 21.2-unit/s approach still stopped for a signal and reached the
+bay at 0.37 units/s with all four wheels down and its full 1,450 health.
+That fixture excludes ambient attackers to measure parking without gunfire;
+the full pursuit replay does not.
+
+The scripted road-speed scan now accounts for pedestrians and the original
+three barrier models. A live test on packed road links uses the actual
+`DYN_ROADBARRIER_6` model with its collision off: style 4 stops, style 6
+halves cruise, and style 5 ignores it. The `roadworkbarrier1` lookalike does
+not affect the limit. The high-speed staged respray still accepted the
+Greenwood at 0.37 units/s, on four wheels, at 1,450 health.
+
+A fresh assisted replay cleared all 16 enemies, then ended in a two-star
+arrest near `(2067, -1289)`, before Idlewood. This time the live road samples
+confirmed a red-light stop: full brake, no bridge, no temporary action, and a
+traffic limit equal to the full cruise of 22. The archived samples after
+the handoff retained the prior road decision even though autopilot was no
+longer driving; that stale diagnostic is now cleared. No death check,
+respray, pass, or rewards were recorded. Evidence:
+`artifacts/port/sweet4-road-braking-trace.json` and
+`artifacts/port/sweet4-road-braking-run.log`.
+
+Ambient stop-for-cars traffic and cruising patrols also use the shared
+pedestrian and road-barrier roster. A packed-world fixture brings both to a
+stop for model 1459 with its physical collision disabled and verifies that
+they resume when it leaves their path. On rails the cap changes on the next
+staggered refresh; lights and bridges skip the full scan, while the
+between-refresh pedestrian check can still trigger a brake. Patrol pursuit
+clears the cruising driver's pending pedestrian action and uses its
+existing avoidance steering instead.
+
+The upright-car arrest checkpoint replaces the old crew drag shortcut. A
+foot officer reaches the actual door, switches sides when the driver side
+is blocked, and arrests CJ while he is still seated after the door opens.
+The forced stop overrides script gas through the restart. The live browser
+regressions also verify the locked-door failure and the original foot,
+bike, and explicit drag paths.
+
+The next assisted SWEET4 replay cleared all 16 enemies, stopped for a red
+light near `(2093, -1740)`, and reached Idlewood without an arrest. It
+resprayed the Greenwood for free and returned to Grove Street: `SWEET_4`,
+$500, +6 respect and +1 mission pass. There were no skipped commands, gave-up
+entries, page errors or crew/car death failures. The replay assertion still
+failed: wanted decayed from two stars to one before the respray, so the
+garage recorded one star evaded. The disagreement between the pinned PC
+references is resolved by the retail comparisons below. This was an
+assisted run, not a keyboard-only completion. Evidence:
+`artifacts/port/sweet4-seated-arrest-trace.json` and
+`artifacts/port/sweet4-seated-arrest-run.log`.
+
+The [retail-compared wanted update](../FIDELITY_AUDIT.md#cwanted-audit)
+now keeps two or more stars in cities and interiors and keeps every level in
+a law vehicle, plane, or helicopter. Weather region and interior are separate
+inputs. A playable Los Santos test holds two stars at 200 chaos for 24 game
+seconds with no police presence, then verifies one star can still decay.
+Both Pay 'n' Spray tests passed. All five staged SWEET4 approaches also
+passed with the artificial police witness removed, crediting both stars.
+The full mission's two-star reward assertion is unchanged.
+
+The first full assisted replay with this change cleared all 16 enemies,
+stopped for a verified red near `(2067, -1289)`, and still had two stars at
+200 chaos when a cop arrested CJ through the Greenwood's driver door near
+`(2110, -1394)`. The later stop was not red: the car had a traffic cap of
+zero before and after a temporary wait, with police-car contact recorded.
+There was no crew/car failure predicate, respray or pass. The sweep recorder
+completed, but the game did not pass the mission. Evidence:
+`artifacts/port/sweet4-wanted-decay-trace.json` and
+`artifacts/port/sweet4-wanted-decay-run.log`.
+
+The repeat also cleared all 16 enemies and kept two stars at 200 chaos until
+CJ was arrested while seated near `(2109, -1449)`. The later run stopped
+at a red light with a positive traffic cap and no temporary action. Neither
+run reached Idlewood. Both kept normal traffic, pursuit and arrest enabled;
+neither verifies a complete SWEET4 pass with the corrected decay rule.
+Evidence: `artifacts/port/sweet4-wanted-decay-repeat-trace.json` and
+`artifacts/port/sweet4-wanted-decay-repeat-run.log`.
+
+The assisted pursuit driver now skirts vehicles while obeying signals. Its first run cleared all 16 enemies
+but timed out 25 units short of the Idlewood street approach with two stars after backing up near a signal.
+The driver's recovery timer now ignores light and bridge stops. In the next
+[strict replay](README.md#stage-2-sweep-testsbrowsermission-sweepspects) again cleared all 16 and kept both
+stars, but a cop arrested CJ in the Greenwood at a red near `(2110, -1448)`. No respray or pass was recorded.
+Evidence: `artifacts/port/sweet4-signal-weave-{trace.json,run.log}` and
+`artifacts/port/sweet4-signal-aware-{trace.json,run.log}`.
+
+All five staged approaches still credit both stars. The high-speed north fixture waited out a real red
+and parked after 32.5 game seconds, on four wheels at 0.40 units/s and full health. Its old 25-second
+wall-clock limit could expire before the approach finished.
+
+The [story territory rules](../FIDELITY_AUDIT.md#cwanted-audit) now raise
+wanted to four in locked San Fierro and Las Venturas, both on their own
+frame cadence and immediately after passive decay. The original SCM
+unlock stat also gates hospital and police restarts. Both cities were
+checked in the playable world before and after the unlock; the house
+save disc preserves the value on reload. Dying in Las Venturas now sends
+CJ to an eligible Los Santos hospital while it is locked and to a Las
+Venturas hospital after it opens. The save restores the unlock, not the
+rest of the campaign state.
+
+The same stat now gates the three [rail crossings](../FIDELITY_AUDIT.md#mission-trains)
+when the script requests a forced slowdown. On the original track, a
+script-created train brakes while approaching the locked Flint Country
+crossing and accelerates again when San Fierro opens. `SMOKE3` disables
+that restriction for its chase; this checkpoint does not verify the full
+mission.
+
+Mission trains now use PC rail-segment projection on creation and repositioning. In `SMOKE3`, the original
+`SET_MISSION_TRAIN_COORDINATES` puts the engine centre between nodes near Unity Station rather than snapping
+its rear to the nearest node. The following carriages keep their spacing as the train updates. See the
+[REA capture and retail comparison](../FIDELITY_AUDIT.md#mission-trains); the full chase remains unverified.
+
+The four `SMOKE3` roof actors now render at their own offsets on the moving carriage. A staged check
+executes the original attachment and animation instructions and follows the second actor's
+stumble, hang and recovery timing gates. Separate staged shots reach all four animated hit volumes
+without treating the actors as passengers, and the original proofs and cover still block damage.
+Smoke's shipped decision-maker and weapon instructions make him acquire and damage a hated roof
+actor from the Sanchez. The staged check also traces the animated right-hand muzzle and separate
+collision-ray origin used by the PC pillion drive-by, including the longer hitscan ray for a
+target attached to a non-bike vehicle. An assisted replay registered 11 accepted hits and rode
+through the first bend. A later keyboard run reached the parked-car crossing before losing
+the train and ending in `M_FAIL`. A separate staged check confirms the freight engine's
+real collision satisfies the original parked-car explosion and release checks even beyond
+the player's usual physics range, as long as the crossing collision is loaded. Two
+assisted replays also triggered the original explosion, but neither completed the chase.
+
+Ambient main-line trains and San Fierro trams now use the PC selection and retirement rules, with the
+shipped random-train switch controlling new spawns. Main-line trains follow the directional speed cap
+and station dwell. Driver and passenger generation, boarding, player train controls and derailment are
+still separate work. See the [ambient rail evidence](../FIDELITY_AUDIT.md#mission-trains).

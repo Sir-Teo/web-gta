@@ -18,7 +18,7 @@ test('a homie riding in CJ\'s car shoots at the ped attacking CJ',async({page})=
  await page.waitForFunction(s=>{const m=(window as any).__game.missionForProfiling();return !!m.vehicles.entity(s.car)?.car?.body&&!!m.peds.entity(s.homie)&&!!m.peds.entity(s.foe);},setup,{timeout:60000});
  await page.waitForTimeout(1500);
  await page.evaluate(s=>{const g=(window as any).__game,m=g.missionForProfiling(),a=m.adapterRef;
-  a.warpPedIntoCar(1,s.car);a.setGroupMember(a.getPlayerGroup(0),s.homie);a.warpPedIntoCarAsPassenger(s.homie,s.car,0);},setup);
+  a.givePedWeapon(s.homie,32,30000);a.warpPedIntoCar(1,s.car);a.setGroupMember(a.getPlayerGroup(0),s.homie);a.warpPedIntoCarAsPassenger(s.homie,s.car,0);},setup);
  await expect.poll(()=>page.evaluate(s=>{const m=(window as any).__game.missionForProfiling();return m.adapterRef.pedVehicle?.(s.homie)??0;},setup),{timeout:15000}).toBeGreaterThan(0);
  // Nobody threatens yet: the homie rides with his hands in.
  await page.waitForTimeout(1500);

@@ -1406,6 +1406,9 @@ available. Vehicle, boat, population and wanted work already draws on them.
   turn forces on vehicles, and uprooting, pushing and ObjectDamage for props,
   with no line-of-sight shielding. The authored radii, damage and wall check
   are gone. See [the combat notes](research/COMBAT_AND_POPULATION.md).
+- Wrecked automobiles place the blast using the model's right and forward
+  bounding-box offsets and a separate world-height draw, as in PC
+  `CAutomobile::BlowUpCar` (0x6B3780), rather than a fixed drop below the car.
 - Verification: 1,309 unit tests passed; a grenade browser test and the
   weapon, aircraft, FX, combat audio and vehicle life browser tests passed.
 
@@ -1758,15 +1761,19 @@ available. Vehicle, boat, population and wanted work already draws on them.
 
 ## Busted in a car
 
-- A cop at the driver's door used to make CJ step out normally, after which a
-  pistol cop could shoot him where he stood. CJ is now dragged out with
-  `CAR_jackedLHS` and lands on the ground. A cop out of reach runs in rather
-  than shooting, and arrests him there. See
-  [the combat notes](research/COMBAT_AND_POPULATION.md).
-- Verification: a new browser test puts CJ in the Greenwood at two stars,
-  places a cop by the door and drags him out. It checks the drag phase, that CJ
-  is out of the car, the arrest and the busted text. The earlier police tests
-  pass.
+- A pursuing foot officer now approaches, lines up with, and opens an
+  upright car's driver door, switching to the passenger door if the driver
+  side is blocked and the other side is clear. A locked door returns to
+  combat; starting to leave interrupts the seated arrest.
+- A successful opening busts CJ in the driver's seat without a fall or drag.
+  The car applies full brake and handbrake, even with script autopilot still
+  issuing gas. The restart removes CJ from the seat. The separate bike and
+  explicit `CAR_jackedLHS` drag paths still lead to an on-foot arrest.
+- The live browser regressions cover approaching from the wrong side, falling
+  back to the passenger door, and failing to open a locked door. They also
+  verify the arrest pose, applied brakes, restart, and the existing on-foot,
+  bike, and explicit drag paths.
+- Scope and executable evidence: [arrest-task captures](research/NATIVE_ARREST_TASK.md).
 
 ## Cars on their roofs
 
@@ -2004,7 +2011,9 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
     previous links.
   - `CCarAI::MakeWayForCarWithSiren` (0x41D660, reversed): cars faster than
     about 11 m/s ahead of a siren swerve and stop for 2.5 s, and others
-    heading towards it wait 2 or 4 s.
+    heading towards it wait 2 or 4 s. The browser excludes retired police
+    cars as soon as the fleet removes them, before the next police update
+    prunes its unit roster; traffic never reads their freed physics bodies.
 - Cruise speeds first followed Vice City's `GenerateOneRandomCar`, by the model's VEHICLES.IDE class: 9 to 14 CarAI
   units (60 × units per frame, about 7.5 to 11.7 m/s), 12 to 18 for executive cars and 7 to 10 for poor ones, with
   big or long vehicles at three quarters. Traffic used to drive at an authored 5.5 m/s before that.
@@ -2058,8 +2067,10 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
     (`TEMPACT_BRAKE`, brake 1), each for 4 s, over whatever it was doing. Vice City's were 10, |distance − 1| / 10
     and a 3 s wait within 2. A car on rails holds still through either. The player is passed over by the car he
     fell off getting into (`m_pLastTargetVehicle`), which the browser's entry never sets.
-  - **Script cars** (`SET_CAR_DRIVING_STYLE` 0, 1 and 4) and **patrol cars** share the vehicle scan, with
-    `m_SpeedMult` taken as 1. `SLOW_DOWN_FOR_CARS` averages the limit with the cruise speed, as iOS does.
+  - **Script cars** and **patrol cars** share the road scans, with `m_SpeedMult` taken as 1. Cruising patrols use
+    `STOP_FOR_CARS`; they cap speed for cars, collision-enabled pedestrians and barriers. A close pedestrian
+    queues a four-second wait or brake for the next step. Starting a pursuit clears that action and switches to
+    avoid-cars steering, not the patrol speed cap (`CarAI.cpp:265–299,1043–1057`).
   - **Warning the peds** (`CEventPotentialGetRunOver`, raised by the same ped scan and by `ScanForPedDanger`,
     0x1001949b0, the PC scanner being a stub) is the executable's now; it had been Vice City's test:
     - the box is ±44 round the player's vehicle, ±14 round a car that ran the traffic scan and ±11 otherwise (it
@@ -2069,11 +2080,13 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
       reaches within 1 s (it was 4), moving faster than 0.05 units a frame, within half its width plus 0.35 (it
       was 0.5), past its front length either way (a reversing car had led with its back).
     - `native-evasive` puts CJ in the car it rolls at the ped.
-  - **On rails** the limit (`m_fMaxTrafficSpeed`) and the light are refreshed only on frames where (frame + seed) & 3
-    is 0, as `SlowCarOnRailsDownForTrafficAndLights` does; on the others `ScanForPedDanger`'s ±11 ped check runs
-    alone, for its waits and brakes. It had been refreshed every step.
-  - Not ported: `ShouldCarStopForBridge`, the road-barrier objects (`DYN_ROADBARRIER_6`, `la_fuckcar1` and `2`), and
-    the BMX's lane points 1.458 further right (FollowPath and the rails; the browser's traffic makes no BMX).
+  - **On rails** after initialization, the limit (`m_fMaxTrafficSpeed`) is refreshed only on frames where
+    `(frame + seed) & 3` is 0. A light or bridge stop sets the limit to zero without running the full traffic
+    scan (`CarCtrl.cpp:4548–4577`). Other steps retain the previous limit; the browser keeps a separate ±11
+    pedestrian danger check for waits and brakes on those steps.
+  - **Road barriers:** ambient stop-for-cars drivers under physics and on rails use the same loaded COL
+    candidates as script cars and cruising patrols. Physics drivers that switch to avoid-cars do not take this
+    speed cap. The BMX's 1.458-unit lane offset is still unported; browser traffic does not spawn BMXs.
   - `traffic-on-rails` ends INTRO first (it took CJ away from the traffic) and lowers the physics radius to 40, since
     cars made closing on the player seldom left 100.
 - AI cars now set their steer angle, gas, brake and handbrake directly, as
@@ -2091,11 +2104,66 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
     variants wait 4 s (`TEMPACT_WAIT`) as they run out, which is what stops
     a car yielding to a siren. Script cars take all four (10, 11, 20, 21),
     which they had ignored.
-  - Weaving through traffic (`FindAngleToWeaveThroughTraffic`) is not ported.
+  - The pedestrian pass of `FindAngleToWeaveThroughTraffic` now adjusts ordinary road and close-target
+    steering for avoid-cars drivers: scripted styles 2 and 5, pursuing police, and physics traffic
+    switched to avoid-cars. The loaded collision-enabled on-foot roster substitutes for the native
+    repeat sectors. The horizontal search extends from 12 to 24 units with speed; candidates 4 units
+    above or below the car, or closer than 1 unit horizontally, do not affect steering. A close ram
+    aimed at the player excludes CJ, and scripted style 6 does not weave around peds. Gas and brake
+    still use the original heading; close steering can use the handbrake for the corrected sharp turn.
+    Pinned PC reference: `pedrokilo/ReSA@d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7`,
+    `CarCtrl.cpp:1121–1152,5399–5410,5983–6027,7398–7418,7590–7615`;
+    `X87Math.cpp:16257–16375,18130–18198`.
+  - The object pass shares those heading bounds and runs for the same drivers, including script
+    style 6. It considers collision-enabled streetlights and tree/palm objects. The unshifted
+    origin must be within the same horizontal square and less than 8 units above or below the car;
+    the live up axis must have a vertical component greater than 0.9. The angle uses the rotated
+    pole base for five lamp models and the origin of trees and palms. Its margin is narrower than
+    the pedestrian margin. A live style-6 drive against `trafficlight1` deflects by the expected
+    angle without changing gas or brake, then steers straight again with the object's collision off.
+    Pinned PC reference: `CarCtrl.cpp:7294–7391,7565–7587`, `ModelIndices.cpp:357–365`,
+    `Models/AtomicModelInfo.cpp:303–332`, and `Population.cpp:298–303,2351–2405` in the same revision.
+    The browser uses loaded IPL and script-object bodies, with an 80-unit radius around CJ standing
+    in for dummy conversion. Procedural objects are not scanned.
+  - The vehicle pass runs before pedestrian and object steering for the loaded roster, including
+    scripted style 6. It filters by world collision bound centre, height and collision state, then
+    tests facing collision-box edges under relative planar motion. Each obstructed heading bound
+    moves by six degrees at most eight times per vehicle. Close rammers and followers omit their
+    own target; close escorts of the scanning car are also excluded. A live style-6 driver steers
+    around a parked Rancher and resumes its straight heading when the parked car's collision is
+    turned off. This is separate from the traffic speed scan. Pinned PC reference:
+    `CarCtrl.cpp:1665–1714,7422–7563`, `Collision/Collision.cpp:1354–1370`, and
+    `X87Math.cpp:19095–19104`. The pinned reconstruction marks the sweep helper as unvalidated
+    against the executable. The browser does not reproduce x87 rounding or the native repeat-sector
+    ordering. Inactive collision bodies, convoy flags, and racing/recorded and close escort steering
+    remain incomplete.
+  - Scripted close rammers, blockers and drive-by drivers can now reverse out of a collision
+    jam instead of holding the same steering and throttle against a curb. `UpdateCarAI`
+    checks for a recent collision, low planar speed, nonzero cruise and no active temporary
+    action. Avoid-cars drivers wait one second; styles 0 and 4 use the longer seeded delay.
+    The four reverse actions leave the close mission intact. Close escort and follow missions
+    do not use this recovery. Pinned PC reference: `CarAI.cpp:1083–1141` in the same revision.
+  - Road drivers, visible signal heads and pedestrian crossings now read the same game timer.
+    Scripted road styles 0, 1, 5 and 6 obey traffic lights; styles 2, 3 and 4 do not. Drivers check
+    the current, next and physics-only previous navigation links against loaded path data, preserving
+    the green short-circuit and signed stop windows. Entering a bridge-marked link is a separate stop
+    regardless of style. Direct-heading drives ignore both, and ambient traffic on rails keeps its
+    staggered check. Pinned PC reference: `TrafficLights.cpp:53–115`, `CarCtrl.cpp:3369–3379,4548–4567,5434–5459`
+    in the same revision.
+  - Scripted road styles 0, 1, 4 and 6 limit speed for collision-enabled pedestrians in their
+    path and for the authored barrier models (`DYN_ROADBARRIER_6`, `la_fuckcar1`, `la_fuckcar2`).
+    Style 6 still weaves around vehicles without lowering its speed cap for them. Styles 1 and 6
+    average the combined limit with cruise; styles 0 and 4 use the minimum. A close pedestrian
+    queues a four-second wait or brake action starting on the next physics step. The barrier scan
+    uses the live, transformed COL centre to select candidates and the object origin to limit speed,
+    even when its collision is disabled. Neither direct/close steering nor the racing path scans
+    for these speed limits. Pinned PC reference: `CarCtrl.cpp:1239–1291,4211–4271,4407–4508,5053–5087,5434–5458`
+    and `ModelIndices.cpp:341–343,412`. Native repeat-sector order, reciprocal pedestrian events,
+    exact dummy promotion and the player's last-target-vehicle exception are still incomplete.
 - Police cars steer with the same port.
   - Far-away chases (`MISSION_RAMPLAYER_FARAWAY`) follow their route with
     `SteerAICarWithPhysicsFollowPath` as avoid-cars drivers, so traffic and
-    lights do not slow them. A patrolling unit stops for lights.
+    lights do not slow them. A patrolling unit stops for lights. Both stop at flagged bridge entries.
   - Close pursuit (`MISSION_RAMPLAYER_CLOSE`) uses
     `SteerAICarWithPhysicsHeadingForTarget`, with the seeded ramming target.
     A unit on an odd seed that runs with the player's car lines up beside it
@@ -2221,6 +2289,22 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
   browser keeps its 60–110 ring.
 - SA's foot cops come from the stubbed `CPopulation::AddToPopulation`, and Vice
   City spawns no cop cars at one star. Neither is ported.
+
+### Police pursuit of a suspect in a car
+
+- PC `CarAI.cpp` (`FindPoliceCarMissionForWantedLevel`, `UpdateCarAI`, and
+  `MellowOutChaseSpeed`): regular pursuers start in far blocking or ramming
+  missions. The ram share is 0 through one star, 1/4 at two, 1/2 at three, and
+  3/4 at four or above. The handbrake stop comes from reaching the blocking
+  intercept, not from the mission roll. At two stars, an active close mission's
+  cruise drops from 34 to 30 inside 20 units and to 27 inside 10, by 3D distance.
+- PC `CarCtrl.cpp` (`SteerAICarWithPhysics_OnlyMission`): the shared ram target
+  uses relative 3D speed to decide when to turn in. A close police rammer that
+  touched the suspect's chassis on the last physics step reverses for 800 ms
+  if the suspect is slow, or 50 ms otherwise, unless a ram turn is active.
+  The contact does not have to win the damage record.
+- Native road rejoin decisions and the warning to
+  the suspect's passenger are not part of this port.
 
 ## Crimes against pedestrians
 
@@ -5271,7 +5355,7 @@ command gets, and better than leaving a ped standing about as though it had obey
 
 What is carried across: `CTaskSimpleStandStill` with its time in milliseconds, and its looped form, which ends
 only when something aborts it; `CTaskSimplePause`, which for a ped with nothing else to do is the same stand;
-`TASK_STAY_IN_SAME_PLACE`, which is `CTaskComplexBeStill` while set and wandering again when cleared;
+`TASK_STAY_IN_SAME_PLACE`, which changes a ped's `bStayInSamePlace` flag and completes immediately;
 `CTaskSimpleAchieveHeading`, at the half heading rate and 0.2 radian tolerance its own defaults name, whether
 the script gives the heading, a point or another ped; `CTaskComplexWanderStandard`, which is what a street ped
 does unasked, so it is the absence of an order rather than an order; `CTaskComplexDie`; and the two smart
@@ -6047,9 +6131,9 @@ differs. Every finding was checked against the reference before anything changed
   from any impact; the crashed windscreen flies off rather than shattering; a wreck drops a wheel; a torn-off bonnet
   launches as ProcessOpenDoor sends it.
 
-Two of the review claims were set aside: the reference's photograph test for objects is inverted against the peds'
-(a refactor's, most likely), so both use the peds' reading; and the forbidden-territory stars cannot fire while this
-browser runs with every city unlocked.
+The reference's photograph test for objects is inverted against the peds' (a refactor's, most likely), so both use
+the peds' reading. The formerly omitted forbidden-territory stars now use the live story unlock stat
+([CWanted audit](#cwanted-audit)).
 
 Alongside, two rendering mistakes of the kind that look implemented but never show: a ped first drawn solid could
 never fade, because three compiles an opaque material with its alpha forced to 1 and does not recompile when
@@ -6119,8 +6203,8 @@ own and was not "corrected"; what the reference does settle was fixed:
   exploding on impact, and sink when wrecked.
 - **Aircraft.** Leaving a drifting aircraft slows it until the pilot can step out; a burning aircraft crashes and
   burns; the rotor is read on its native scale.
-- **Restart and doors.** The script's restart table is the game's; resurrection restores max health, counts its
-  stats, ends a gang war and, from indoors, restarts near the door entered and streams the outside world back;
+- **Restart and doors.** The script's restart table is the game's and uses its live city unlock stat; resurrection
+  restores max health, counts its stats, ends a gang war and, from indoors, restarts near the door entered and streams the outside world back;
   doors are found through the manager's quadtree leaves, hide while the script holds the controls, and hold CJ
   through a warp.
 - **Garages.** The fifty named grge rows load for the script, and its garage commands follow CGarages' door states.
@@ -6129,7 +6213,7 @@ own and was not "corrected"; what the reference does settle was fixed:
 
 Left as they were, on purpose: the port's 9.81 m/s² gravity (boats and planes scale their buoyancy to it, and the
 authored bike and flight models are balanced on it); the plane drag coefficient (the authored thrust it balances is
-not reversed); every city unlocked; doors defined on building models (a separate job: their 2dfx is not parsed).
+not reversed); doors defined on building models (a separate job: their 2dfx is not parsed).
 
 ## Drops, food, fires, pickups and the police response
 
@@ -6957,7 +7041,9 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
 - **Not ported:**
   - **Bikes and boats:** cops dragging CJ off a bike (CTaskComplexDragPedFromCar is unreversed), and drawing a gun on a boat.
   - **Cops and other criminals:** cops answering other criminals' gunfire and damage (CTaskComplexKillCriminal's subtasks are unreversed), and partners sharing criminals.
-  - **Upright cars:** the door-opening arrest of CJ in an upright car. Cops still shoot into it.
+  - **Vehicle arrest variants:** NPC and passenger suspects, exact door clearance
+    and line-up, and the destroy-car subtask for boats, overturned cars,
+    and a blocked alternate door.
   - **Arrest lines:** the arrest speech (the speech banks are not published).
   - **Special cops:** SWAT, FBI and army at one star, where SetCurrentWeapon(PISTOL) finds no pistol; the port keeps its nightstick stand-in.
   - **Player ped:** the radar arrow dimmed while IsHidden, and the sniper scope dropped on catching fire.
@@ -7095,14 +7181,18 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
 
 ## CWanted audit
 
-- **Matches:** the chaos thresholds and the cops, cars and roadblock chance per level; the maximum wanted level; SetWantedLevel; the ReportCrimeNow chaos table and multipliers; CCrime::ReportCrime's ranges and witness rules; the 16-slot queue (500 ms, 10 s); the once-a-second decay; and the helicopter count. CWanted keeps its time in milliseconds, so nothing here needed rescaling from frames.
-- **Stats:** UpdateWantedLevel adds the new level minus the old to STAT_TOTAL_NUMBER_OF_WANTED_STARS_ATTAINED (131). IncrementStat ignores a drop's negative amount. Losing the last star counts STAT_..._EVADED (132). Update times a chase at five stars or more in whole seconds, then writes it with SetNewRecordStat and SetStatValue over it, so the stat holds the last chase's time. All three now count.
+- **Matches:** the chaos thresholds and the cops, cars and roadblock chance per level; the maximum wanted level; SetWantedLevel; the ReportCrimeNow chaos table and multipliers; CCrime::ReportCrime's ranges and witness rules; the 16-slot queue (500 ms, 10 s); and the helicopter count. CWanted keeps its time in milliseconds, so nothing here needed rescaling from frames.
+- **Passive decay:** Two or more stars cannot decay in a city weather region or inside any interior. The player's current law vehicle, plane or helicopter prevents decay at any level, including when riding as a passenger. Otherwise, after more than 1,000 ms and with no police within 18 units, chaos falls by two in default/desert weather regions or one elsewhere. The queue still processes when these gates block decay. The host uses the active `CWeather::WeatherRegion` independently of the script's current area.
+- **Retail evidence:** The pinned [ReSA `CWanted::Update` reconstruction](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Wanted.cpp#L678-L741) supersedes the older reconstruction here. ReSA's [Wanted33 comparison](https://github.com/pedrokilo/ReSA/tree/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/reversing/Wanted33) reports 1,024 matching original/candidate pairs for `Update`. Its fixtures vary wanted level, weather region, interior, ride presence, vehicle subtype and the law-vehicle return. These are upstream retail comparisons with stubbed dependencies, not a local execution or an end-to-end pursuit comparison.
+- **Stats:** UpdateWantedLevel adds the new level minus the old to STAT_TOTAL_NUMBER_OF_WANTED_STARS_ATTAINED (131). IncrementStat ignores a drop's negative amount. Losing the last star naturally counts one star evaded (132); a respray or other parole credits the level just before it clears. A chase at five stars or more is timed in whole seconds, then records the longest time in stat 51 and the latest chase time separately in stat 52.
 - **Update while dead:** CPlayerPed::ProcessControl calls CWanted::Update before its dead or dying return. The queue and decay now carry on through the wasted sequence.
+- **Forbidden territories:** `CGameLogic::Update` checks on frame 18 modulo 32. Successful passive decay calls the same check immediately before processing queued crimes; an immediate hit clears the last wanted-level change timestamp. The check uses CJ's position or the actual ridden vehicle, skips swimming, altitude above 950, and levels already at four or above, and can impose four stars. It counts crossings against the native polygons rather than using weather regions or zone rectangles. Stat 181 unlocks San Fierro at 1 and Las Venturas at 2; the five-star military-zone check remains separate.
+- **Story unlocks:** The shipped MAIN and INTRO set stat 181 to zero, and `LA1FIN2`, `SYN7`, `CASIN10` and `FINALEC` advance it to 1, 2, 3 and 4. Hospital and police restarts now consult that live value, as train station skips and recruitment do. Continuing from a browser save point restores this stat after MAIN initializes; old saves without it and starts without a saved position use MAIN's default. No general campaign or SCM state is restored by this change.
+- **Territory evidence:** The pinned [ReSA GameLogic27 comparison](https://github.com/pedrokilo/ReSA/tree/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/reversing/GameLogic27) reports 1,024 matching retail/candidate pairs each for the polygon and territory routines with stubbed dependencies, including the line-intersection helper. Exact browser rounding at slanted edges has not been compared against the executable. Playable fixtures stream both cities and verify four stars while locked, then no forced stars after unlocking and clearing wanted. A safehouse save disc round trip verifies the saved stat reaches the running script.
 - **Cutscenes:** both cutscene loads call ClearQdCrimes, and a crime still waiting to be reported is now dropped.
 - **Cops diving:** CTaskSimpleEvasiveDive::StartAnim registers CRIME_VEHICLE_DAMAGE and CRIME_SPEEDING at once (RegisterCrime_Immediately) when a cop dives from a car the player drives.
 - **Efficiency:** the police presence within 18 units is now asked only on the once-a-second decay step, not on every step.
 - **Not ported:**
-  - **Parole:** ClearWantedLevelAndGoOnParole and its 20-second restore. Its only callers are the clothes and haircut purchases, which have no counterpart here.
   - **Kill frenzy:** the ×0.3 during a frenzy; there are no rampages.
   - **Cop-car hijack:** ComputeCopCarBeingStolenResponse's one star when the player takes a police car with its crew aboard.
 - **Unverifiable:** CHeli::UpdateHelis and CreateRoadBlockBetween2Points. AddCrimeToQ's reversed return value looks inverted, so the port keeps the III/VC reading.
@@ -7310,7 +7400,7 @@ These native steps run once a 30 fps game frame with no timestep. Each 60 Hz ste
 - **The purse:** CPlayerInfo::m_nMoney is one value. The score commands (ADD_SCORE, STORE_SCORE, IS_SCORE_GREATER)
   used to move a script-only number the HUD never showed. They now move the player's own money.
 - **Parole** (CWanted::ClearWantedLevelAndGoOnParole):
-  - The level and chaos are cleared and remembered.
+  - Resprays, qualifying clothes and haircuts credit the active stars as evaded, then clear and remember the level and chaos.
   - For 20 s, a new crime restores at least the old chaos, and SetWantedLevelNoDrop restores the old level.
 - **GIVE_WEAPON_TO_CHAR and SET_CURRENT_CHAR_WEAPON on the player** arm and switch CJ. They used to stop the script
   (the first) or do nothing (the second).
@@ -7610,10 +7700,15 @@ the first ones now implemented:
   - Modes: CCarAI::GetCarToGoToCoors (mode 0), …Accurate (1) and …StraightLine (2). The racing mode (3) drives as
     mode 0.
   - The task's speed and driving style become the autopilot's.
-  - UpdateCarAI's reversed switching (CarAI.cpp) is followed: GOTOCOORDINATES turns straight inside
-    m_nStraightLineDistance (default 20), and the straight mission clears inside 3 units (1 when accurate). Past
-    the distance + 5 it rejoins the road every eighth frame.
-  - JoinCarWithRoadSystemGotoCoors (unreversed; Vice City's rule) drives straight when there is no road route.
+  - [UpdateCarAI](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/CarAI.cpp#L782-L810)
+    turns a coordinate road mission straight strictly inside m_nStraightLineDistance (default 20). A straight
+    mission ends strictly inside 3 units (1 when accurate) and retries the road join every eighth frame strictly
+    beyond the distance + 5. Arrival and a rejoin attempt both cancel a temporary action.
+  - [JoinCarWithRoadSystemGotoCoors](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/CarCtrl.cpp#L2849-L2876)
+    now scores nodes at the car and destination positions before finding a route, rather than choosing an initial
+    road by heading. It drops a passed first node and drives straight if fewer than two nodes remain. The first
+    viable route node uses the closest incoming connection other than the outgoing one when available.
+    The search still uses the browser's A* and loaded graph, not the native link costs and path buffer.
   - The road following, the red-light stops for STOP_FOR_CARS and SLOW_DOWN_FOR_CARS, and the stuck recovery are
     the police units'. Traffic avoidance is not modelled.
   - The task is over when the car's mission clears. MISSION_NONE holds the brakes.
@@ -7846,27 +7941,39 @@ the first ones now implemented:
 - The script's eCarMission goes on the driver's car, with the target car (-1 for the missions against the player), the
   cruise speed and the driving style.
 - CCarAI::UpdateCarAI switching is reversed (CarAI.cpp):
-  - RAMPLAYER_FARAWAY closes in within the straight-line distance, or within 40 units head-on (EntitiesGoHeadOn).
+  - RAMPLAYER_FARAWAY closes in strictly inside the straight-line distance, or within 40 units head-on (EntitiesGoHeadOn).
   - A close ram or block falling past that distance + 5 goes back to RAMPLAYER_FARAWAY when a road route exists. SA
     does this for BLOCKPLAYER_CLOSE too.
   - BLOCKPLAYER_FARAWAY has no case, so it keeps following the road.
-  - RAMCAR and BLOCKCAR switch on the target car's distance. BLOCKCAR_CLOSE only rejoins the road when the target gets
-    away. A destroyed target ends the mission; RAMCAR_CLOSE goes back to cruising instead.
+  - RAMCAR and BLOCKCAR switch on the target car's distance. RAMCAR_CLOSE rejoins strictly past the far threshold,
+    as does RAMPLAYER_CLOSE when it finds a road route. Scripted rams use the straight-line distance + 5; the
+    PC executable also has a 50-unit override for the live law-enforcer flag.
+    The port's BLOCKCAR_CLOSE road rejoin remains approximate.
+    A removed target ends the mission; RAMCAR_CLOSE goes back to cruising instead.
   - The escorts measure their switch against the player, not the car they escort, and a straight-line distance of 240
     or more holds them close.
 - The FARAWAY missions follow the road to the moving target. The route is worked out again every 3 s, or once the
   target has moved 20 units.
-- The close steering is Vice City's (SA's SteerAICarWithPhysics_OnlyMission is a stub):
+- Close steering:
   - RAMPLAYER_CLOSE lines up beside the player's car and turns in, or aims a seed-offset point.
   - RAMCAR_CLOSE heads for the car.
   - The blocks aim at the target plus its speed, capped at 0.13 a frame, times 60, and hold the handbrake inside 5
     units until the target is 10 away.
   - EMERGENCYVEHICLE_STOP and STOP_FOREVER hold half brake and the handbrake.
+- In the pinned PC reference (`pedrokilo/ReSA@d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7`,
+  `CarAI.cpp:740–757,816–855`), a close RAMCAR reverses for 800 ms after contact with its target if its own
+  3D speed is below 0.04 native units per frame. A close RAMPLAYER instead measures the player vehicle's speed:
+  the reverse is 800 ms below 0.05, otherwise 50 ms, and cannot interrupt a left or right turn.
+  Only a recorded contact with the target triggers either reverse. Reverse mirrors the mission steering and brakes
+  before backing up if still rolling forward (`CarCtrl.cpp:5069–5087`). Script turn and reverse share the one
+  autopilot temporary action; the ram mission continues after the contact clears and the action expires.
+  The browser regression exercises car and bike rammers against real Rapier contacts with the intended target
+  and a different vehicle.
 - The escort's steering (SteerAICarTowardsPointInEscort) is unreversed, so its station is authored: a lane-width gap
   beside the pair's widths, or four units past their lengths. The escort holds the escorted car's speed and closes the
   gap along its line.
-- Not modelled:
-  - The reverse after a collision with the target (GetHasCollidedWith): the port keeps no per-car collision record.
+- Not modelled for the scripted missions:
+  - RAMPLAYER's player-vehicle lookup still only sees the player's driven automobile in the browser host.
   - The police-only parts (occupants leaving, the chase-speed mellowing).
 
 ### Sequences with car tasks, tasks for peds in cars, GET_SEQUENCE_PROGRESS, and MISSION_NONE's brakes
@@ -7950,8 +8057,45 @@ the first ones now implemented:
   RestoreWithJumpCut clears m_bUseNearClipScript.
 - DISPLAY_HUD is CTheScripts::bDisplayHud. Off, CHud::Draw leaves out the player info (money, weapon, bars) and the
   wanted level.
-- CAR_GOTO_COORDINATES follows VC's handler (SA's is unreversed): CCarAI's coordinate mission at the car's own cruise
-  speed (at least 6; CreateCarForScript's 13 until set) and driving style.
+- CAR_GOTO_COORDINATES and its accurate and racing variants resolve Z at or below -100 from the destination ground,
+  then add the vehicle's center-to-base height. They use the vehicle's driving style, store its cruise speed clamped
+  to at least 1, and turn its engine on unless broken.
+  PC reference: `pedrokilo/ReSA@d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7`,
+  `Scripts/RunningScriptCommands{100To199,700To799,1700To1799}.cpp` at lines 165, 151, and 994 respectively.
+  The port still does not model the raw commands' native physics-status transition or crash-and-burn mission guard.
+- SET_CAR_CRUISE_SPEED truncates the request to its low byte, then caps that byte at the vehicle's prepared
+  transmission flat velocity times 60, truncating again when stored. Zero is allowed; live road missions read
+  the new byte immediately. This clamp does not apply to seated drive tasks or to the raw coordinate commands'
+  separate minimum-speed setup. PC reference: `Scripts/RunningScriptCommands100To199.cpp:213–222`.
+- TASK_CAR_DRIVE_TO_COORD resolves the same Z sentinel at the destination before assigning or recording the task,
+  but passes the ground height without the raw commands' vehicle-base lift. Both drivers use the decoded point.
+  PC reference: same revision, `Scripts/RunningScriptCommands1400To1499.cpp:680–705`.
+- A seated drive-to-point task remains held until the car has no autopilot mission and is strictly within 3 units in
+  3D. While held, it runs the ordinary, accurate, straight or racing helper again each update. Ordinary retasks
+  rejoin roads beyond 5 units on either horizontal axis; the other compatible missions update the stored point
+  beyond 2 units without rejoining. Unknown modes leave the mission alone. Removing or unseating the script driver
+  stops the recurring task; `CAR_SET_IDLE` only clears its autopilot mission. The raw drive opcodes remain one-shot.
+  At setup a positive speed is truncated to its low byte, without a minimum or a vehicle-speed clamp. A
+  nonpositive speed leaves the current cruise speed alone. After the arrival check, the task refills a zero
+  cruise byte from the supplied speed, including when that speed was nonpositive. Raw coordinate assignments
+  keep their own setup. PC reference: `Tasks/TaskTypes/TaskComplexDriveToPoint.cpp:79–131`,
+  `CarAI.cpp:379–462`, and the default speeds in `AutoPilot.cpp:85–89` and `CarCtrl.cpp:530–534`.
+  When the task ends or is replaced, it restores the prior mission, cruise speed and driving style, but not the
+  live destination or route (`Tasks/TaskTypes/TaskComplexCarDrive.cpp:78–86`). A restored mission does not keep
+  the ped's task or sequence step running, and CJ gets the controls back without discarding those settings.
+  Temporary driver actions likewise finish when their action clears, not when the underlying mission ends
+  (`Tasks/TaskTypes/TaskSimpleCarSetTempAction.cpp:63–88`). After the arrival check and cruise refill, seated
+  coordinate tasks now read the driver's cached 16-slot ped and vehicle lists when the actual seat is within
+  6 units of the point. An entity's current position must be strictly inside its own collision-model radius
+  around the target, and the driven vehicle's squared distance must be strictly below 1.5 times the squared
+  sum of the two radii. All three distances are 3D. The driven vehicle can occupy a scan slot but cannot block
+  itself. A blocker ends the task without dispatching the requested point; raw coordinate missions do not do
+  this check (`Tasks/TaskTypes/TaskComplexDriveToPoint.cpp:94–186`).
+  The lists refresh on the first scan and every 17 scan calls. CJ keeps his on-foot vehicle list while seated
+  but still scans for peds; mission drivers continue refreshing both lists, including across body rebuilds.
+  Removed entities cannot block from a cached slot. The browser uses its loaded ped and vehicle rosters rather
+  than native repeat-sector order, so equal-distance ties and render-only ambient occupants remain partial
+  (`EntityScanner.cpp:65–135`, `VehicleScanner.cpp:46–60`, `PedIntelligence.cpp:1032–1039`).
 - CAR_SET_IDLE is MISSION_NONE. CLOSE_ALL_CAR_DOORS shuts every door. IS_VEHICLE_ON_ALL_WHEELS needs four contact
   wheels.
 - SET_CAR_STRONG is vehicleFlags.bTakeLessDamage. CAutomobile::VehicleDamage (reversed) then divides a collision's
@@ -8302,12 +8446,19 @@ Each is now answered:
     is unreversed; its Vice City form measures each join in 2D, closing the loop, and that is followed.
   - Types: CREATE_MISSION_TRAIN's type picks the carriages from the table at 0x8D44F8, as the Sanny Builder
     documentation lists it. INTRO's type 13 is a freight engine and five flat cars.
-  - CreateMissionTrain is unreversed. The train starts at the track node nearest the point over every track. Its
-    carriages run engine first, each a carriage length along the rails from the one before.
+  - CreateMissionTrain chooses the track and fallback rail distance by the closest node across all tracks.
+    For creation and `SET_MISSION_TRAIN_COORDINATES`, the engine takes the first matching XY segment on its
+    track within three units, interpolates the stored rail distances, and subtracts half its collision length.
+    Repositioning sets the world coordinates immediately and only changes rail distance and signed speed on a
+    segment match. Its carriages follow on the next control pass.
   - ProcessControl (reversed) runs for a train on its rails:
     - the engine is drawn to the cruise speed by gas and brake, divided among its carriages;
-    - it waits out the station times from m_nTimeWhenStoppedAtStation, which starts at 0, so a train made in a
-      game's first 22 seconds waits, as in the original;
+    - `SET_TRAIN_FORCED_TO_SLOW_DOWN` uses the live city unlock stat. Within 230 units of a locked crossing it
+      cuts gas towards the crossing, and applies 512 brake only while moving towards a locked crossing.
+      The distance is horizontal; direction includes height. Wrong Side of the Tracks (`SMOKE3`) disables this
+      during the chase and restores it on the surviving train at cleanup.
+    - it uses `m_nTimeWhenStoppedAtStation`, initialized to zero. A train made early in the game can enter
+      the initial hold even if its mission flag prevents scheduled station stops;
     - the carriages behind follow;
     - each is set between the points a bounding box's length apart on the rails, lifted by the handling's
       suspension lower limit.
@@ -8316,11 +8467,105 @@ Each is now answered:
     the reversed helpers where they exist. A carriage's handle is made the first time it is asked for, as
     CPool::GetRef does.
   - A carriage's body is kinematic: it pushes what it meets and nothing moves it.
+- **Freight impact:** The PC [automobile damage path](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Entity/Vehicle/Automobile.cpp#L3389-L3425)
+  records the striking vehicle and `WEAPON_RAMMEDBYCAR` after a qualifying impact. The browser
+  now resolves a train carriage from the same strongest contact used for automobile damage.
+  At the original `SMOKE3` crossing near `(2200,-1732)`, a staged check runs the shipped car
+  placement and `HAS_CAR_BEEN_DAMAGED_BY_CAR` sequence. A real hit from the freight engine now
+  makes the script explode and release the parked car; before, the hit reduced its health but
+  left the predicate false.
+- **Train collision activation:** PC [`CTrain::ProcessControl`](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Entity/Vehicle/Train.cpp#L1546-L1552)
+  scans from the predicted front point of the first and last carriages. Its
+  [3-unit scan](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Entity/Vehicle/Train.cpp#L604-L643)
+  selects 50-unit sectors and requests collision processing even for stationary bodies.
+  The port uses intersecting local sectors to activate automobile physics beyond the player's
+  range, but still requires loaded collision and ground or water support. It does not activate
+  distant coordinates that alias the PC repeat-sector lists. With CJ about 123 units away,
+  the staged `SMOKE3` car previously stayed at 1,000 health even though its collision region
+  was loaded; now the engine's impact advances the original script's parked-car stage to `2`.
+- **SMOKE3 roof actors:** Each explicit attachment has its own render identity and follows the carriage's
+  matrix and SCM offset. The pinned PC [PositionAttachedPed capture](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/reversing/CPed/PositionAttachedPed.asm.txt)
+  documents the native position calculation. The browser fixture executes the four attachment opcodes at
+  `904459`–`904555`, checks the loaded idle and stumble poses at the moving roof offsets, and runs the
+  original `IS_CHAR_PLAYING_ANIM`/`GET_CHAR_ANIM_CURRENT_TIME` gates through `TRAN_STMB`, `TRAN_HNG`
+  and `TRAN_GTUP`.
+- **Roof combat:** The pinned PC [world trace](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/World.cpp#L1925-L1941)
+  tests a ped with `m_pAttachedTo` against its animated collision model. The separate
+  [vehicle-hit handoff](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/reversing/World355Evidence/CWeapon_CheckForShootingVehicleOccupant.txt)
+  considers only the vehicle's driver and passengers. The browser now gives attachments distinct direct
+  hit identities and samples their animated spheres before the first obstruction. Staged shots contact
+  all four actors without transferring through the train body. Actor 37's original proof blocks
+  damage, cover still blocks after that proof is cleared, and a clear shot then damages him.
+- **Smoke's target:** Smoke's in-vehicle acquaintance scan can now find a hated roof actor at the
+  actor's translated offset rather than omitting it or testing the carriage centre. A drive-by uses the
+  ped reference so its rounds follow the current spine, as in the pinned
+  [scanner](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Events/EventScanner.cpp#L708-L771)
+  and [drive-by target code](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Tasks/TaskTypes/TaskSimpleGangDriveBy.cpp#L673-L688).
+  Next to a moving train, the shipped decision-maker and weapon instructions make Smoke fire from
+  the Sanchez and damage the hated actor. This is a staged combat check, not a mission pass.
+- **Bike pillion shot origin:** PC [`FireGun` (0x627CC0)](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Tasks/TaskTypes/TaskSimpleGangDriveBy.cpp#L749-L837)
+  transforms `weapon.dat`'s fire offset by the right-hand bone. It also supplies
+  [`FireInstantHit`](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Weapon.cpp#L1809-L1815)
+  a separate ray start from the animation's selected vehicle face, with a 0.2-unit margin and
+  a strict outward-dot gate above 0.1. Scripted bike pillions with a sampled drive-by pose now
+  use those two origins instead of a fixed point beside the bike. The staged Smoke check
+  observes both origins and accepted damage, while cover still blocks contact. For the timing
+  follow-up, the pinned [PC data](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/DatosExe/DataInicializadaA.cpp#L203-L205)
+  supplies loop start `0.2667`, loop end `0.4333`, and fire `0.3` seconds. These are task
+  animation times, not `weapon.dat` markers. The PC
+  [task](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Tasks/TaskTypes/TaskSimpleGangDriveBy.cpp#L244-L315)
+  requires the active association to cross the fire marker and gates bursts with NPC attack
+  delays. Clip phase, aiming IK and burst timing remain approximate; the old origin remains for other riders
+  and while a pillion pose is unavailable. Attached-ped weapon handling, heading limits,
+  death reactions and a full chase pass remain unverified.
+- **Attached target reach:** PC [`TargetWeaponRangeMultiplier` (0x73B380)](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Weapon.cpp#L553-L586)
+  treats a ped attached to a non-bike vehicle like a seated occupant for hitscan reach.
+  The staged Smoke check confirms the three-range ray without changing the firing gate
+  or letting it shoot through the train.
+- **Assisted chase:** After scripted driving and boarding assistance, the runner uses keyboard
+  input on the original Sanchez past Unity Station and through the first rail bend. One replay
+  landed 11 hits on roof actor `36@` (500 to 280 health) before losing the train. A later
+  right-shoulder run rode north to about `(2203,-1722)` with both riders aboard. Both ended
+  in `M_FAIL`, with no skipped commands or page errors. `SMK3_13` requires a live train
+  that is off-screen and outside the script's 320- or 200-unit locate box while a roof actor
+  survives. A pre-activation-fix run landed 14 hits (500 to 220), missed the staged impact
+  in the live mission, and timed out after both riders came off the bike. After the fix,
+  two assisted replays reached parked-car stage `2`. Solver-step contacts identified a
+  model 466 impact at the crossing in the first run; the attempted detour hit `veg_palm04`
+  about 17 units south of the parked car. Both ejections let the train escape. The runs
+  are not a controlled hit-rate comparison or a mission pass.
+- **Ambient trains:** The outdoor traffic pass samples CJ's station proximity every 3 seconds. It checks for
+  trains every 950 ms away from a station, or every gameplay frame nearby. It uses the camera for seed selection
+  and retirement, with the native below-ground tunnel check and San Fierro tram fallback. A non-mission
+  consist stays until every carriage is out of the 220-unit range. `SWITCH_RANDOM_TRAINS` pauses new
+  selection and pending placement, not movement or retirement. Carriages share the game's asynchronous
+  model cache instead of the native streaming pool; RNG draws are not shared with a native CRT stream.
+- **Station stops:** The main-line controller slows towards the next stop mark in travel order, including
+  wraparound and the directional 40-unit offset. The stopped/boarding flags are applied to each carriage.
+  Streaks offer 20 seconds of boarding and other trains 10, followed by another 8 seconds of dwell before
+  departing. Mission creation clears the scheduled-stop flag even if the script later releases the train.
 - Not modelled:
-  - a mission train stopping at stations, since FindMaximumSpeedToStopAtStations is unreversed;
   - the player driving or derailing a train;
-  - passengers and TrainHitStuff's damage;
-  - SET_TRAIN_FORCED_TO_SLOW_DOWN, which is kept but whose CalcDistanceToForbiddenTrainCrossing is not ported.
+  - ambient driver and passenger generation, doors and boarding interactions, and the ped
+    and special prop branches of `TrainHitStuff`.
+- **Slowdown evidence:** The pinned [GameLogic27 crossing comparison](https://github.com/pedrokilo/ReSA/tree/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/reversing/GameLogic27)
+  reports 1,024 matching retail/candidate pairs for the crossing lookup. The separate
+  [TrainWave3 comparison](https://github.com/pedrokilo/ReSA/tree/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/reversing/TrainWave3)
+  compares the controller with the lookup stubbed. In the browser, a script-created train slows on the shipped
+  track at the locked Flint Country crossing and resumes when the story opens it. This is not a full SMOKE3 replay.
+- **Placement evidence:** Published PC 1.0 US [REA capture](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/reversing/VehicleAudio355Evidence/Train_6F6CC0.txt),
+  with isolated upstream retail comparisons for [rail projection](https://github.com/pedrokilo/ReSA/tree/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/reversing/TrainPosition355)
+  and [train creation](https://github.com/pedrokilo/ReSA/tree/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/reversing/TrainCreate355):
+  1,024 matching pairs each. The browser check executes the shipped `SMOKE3` reposition opcode on the shipped
+  rails. It does not cover native allocation, driver generation, or per-node contact lighting.
+- **Ambient evidence:** The pinned upstream [generation](https://github.com/pedrokilo/ReSA/tree/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/reversing/TrainGeneration355)
+  and [station-cap](https://github.com/pedrokilo/ReSA/tree/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/reversing/TrainLinks355)
+  comparisons each report 1,024 matching historical retail/candidate pairs for the relevant function.
+  Their collaborators and tracks are isolated. The browser check seeds the draw, then follows a Streak
+  into Unity Station, through the boarding and closed-door dwell flags on all three carriages, and out
+  again. The shipped `SMOKE3` switch instructions gate the spawn; after another disable the consist
+  departs and is retired beyond camera range without removing a separate mission train. This does not
+  verify the full mission or San Fierro tram traffic. Native replay and streaming-budget gates are not simulated.
 - FORCE_CAR_LIGHTS sets m_nOverrideLights, which now answers before GetVehicleLightsStatus. SET_CAR_COLLISION sets
   CEntity::m_bUsesCollision on the car's colliders. INTRO next needs the player riding as a passenger
   (WARP_CHAR_INTO_CAR_AS_PASSENGER on the player), which the port does not have yet.
@@ -8555,12 +8800,21 @@ Each is now answered:
   - The player goes through his knockdown with the clip's extracted root motion, an initial heading task and
     the post-pause quarter turn. Association/event integration remains partial (October 22 update below).
 - TASK_LOOK_AT_VEHICLE starts CTaskSimpleTriggerLookAt at where the car is.
-- TASK_DRIVE_BY on a rider is CTaskSimpleGangDriveBy (unreversed), built on the gang drive-by's shooter:
-  - The rider leans out of its window with GANG_DRIVEBYLHS/RHS and the Micro SMG.
+- TASK_DRIVE_BY on a rider is CTaskSimpleGangDriveBy. The port still uses the
+  gang drive-by's approximate window poses and burst timing:
+  - The rider uses its held instant-hit weapon's data, model and ammunition.
+    The PC [`ProcessPed` and `FireGun`](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Tasks/TaskTypes/TaskSimpleGangDriveBy.cpp#L741-L813)
+    use the active weapon, not a hard-coded Micro SMG. A rider with less
+    than 25,000 rounds expends one for each successful shot, and its
+    remaining rounds persist when it enters or leaves the car.
   - Its bursts go at a point, a ped or a car within the task's radius, each burst fired at the command's rate. The
     rounds burst tyres and hurt the player, cars and peds.
   - A new task or CLEAR_CHAR_TASKS ends it.
-  - The rider fires the Micro SMG whatever the script gave it.
+  - `IS_CHAR_SHOOTING` on a seated script ped reports the shot step, not the
+    active aiming pose. The PC opcode reads `CPed::bFiringWeapon`, which
+    `CWeapon::Fire` sets for successful shots.
+  - The bullet line uses the rider's `CPed` accuracy rather than an authored
+    constant, including the 90 set by SWEET4 for its passengers.
 - The game now opens on INTRO for real, and it takes CJ into the police car a few seconds in. The browser specs about
   other things wait for INTRO (so INITIAL finishes the setup), end it (`tests/browser/freeRoam.ts`) and play in free
   roam.
@@ -8617,17 +8871,22 @@ Each is now answered:
 
 - CTaskComplexDestroyCar (reversed): a ped in a car leaves it first (the mission's runner does that before the order).
   After that, a ped with a melee weapon fights the car and any other shoots it. The task ends when the car is wrecked.
-- Armed (CTaskComplexDestroyCarArmed, reversed apart from ControlSubTask's jump):
-  - CalculateSearchPositionAndRanges halves the weapon's range. The ped fires from 0.9 of that (at least 0.8), seeks
-    (CTaskComplexSeekEntity, at a run) until under 1.1 of it, or stops at once when it is kinda staying in place.
-  - The gun control lasts 5000 ms. Then the seek comes back, which hands straight back while the car is in range.
+- Armed ([CTaskComplexDestroyCarArmed](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Tasks/TaskTypes/TaskComplexDestroyCarArmed.cpp), 0x62E0A0, 0x62DF20, 0x628FA0):
+  - The first task fires within 0.9 of half the weapon range (at least 0.8); otherwise it seeks at a run until
+    strictly within 1.1 of half the range, or pauses if `bStayInSamePlace` is set.
+  - After the 5000 ms gun control, a moving ped seeks again. A stationary ped pauses for 100 ms and starts
+    another burst only if the car is strictly within the weapon's **target** range. `bKindaStayInSamePlace` is a
+    different flag and does not substitute for it here.
   - The ped faces the car and fires at its middle through the ordinary ped gun: bursts, spread, tyres, car damage.
 - Melee (CTaskComplexDestroyCarMelee, reversed): the ped seeks to the car's bound radius plus 0.35, fights inside it,
   and seeks again 0.6 beyond.
   - CTaskSimpleFight::FightHitCar is unreversed. The fists close on the nearest point of the car's collision and use
     the UNARMED combo. A strike that lands does its melee.dat damage times the ped's attack strength as melee damage.
   - A melee weapon other than fists (a bat) fights with fists here.
-- bStayInSamePlace is not kept on browser peds (TASK_STAY_IN_SAME_PLACE is a stand), so the pause branches never run.
+- [TASK_STAY_IN_SAME_PLACE](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Scripts/RunningScriptCommands1500To1599.cpp#L852-L864)
+  directly changes the flag for a named ped, or records the instant flag setter in a sequence. It does not replace
+  the ped's attack with an indefinite stand. SET_CHAR_STAY_IN_SAME_PLACE writes the same flag, which survives
+  entry and exit from cars.
 - Verification: `tests/browser/script-destroy-car.spec.ts`, `tests/native-scripted-ped-tasks.test.ts`.
 
 ## Script peds getting on bikes
@@ -8684,7 +8943,8 @@ Each is now answered:
 - GET_CAR_SPEED_VECTOR is m_vecMoveSpeed in units a second.
 - LOCATE_STOPPED_CAR_2D and _3D share the car locate. The box test and IsVehicleStopped must both hold, and the
   highlight is drawn either way.
-- CAR_GOTO_COORDINATES_ACCURATE is CAR_GOTO_COORDINATES on the accurate mission.
+- CAR_GOTO_COORDINATES_ACCURATE uses the same destination, cruise and engine setup as CAR_GOTO_COORDINATES, on the
+  accurate road or straight-line mission.
 
 ## A script ped keeps its state in and out of cars
 
@@ -12036,8 +12296,7 @@ Bugs and mission gaps closed one at a time against the iOS executable (Google61/
   - A bullet reaches them as it does a car's riders: CheckForShootingVehicleOccupant (iOS 0x100498190) asks only that
     the line's first hit be a vehicle (entity type 2 at +0x5a) and walks the driver and passengers whatever its type;
     only the windscreen smash after it is for automobiles (+0x734 = 0). Every seat of a boat or an aircraft counts.
-  - Still open: a ped on a train carriage rides unseen, and the Nevada's ped_frontseat hangs off a child frame and is
-    read as its own matrix.
+  - Still open: the Nevada's ped_frontseat hangs off a child frame and is read as its own matrix.
 - A boat no longer spins like a top. GetHasHitWall was read as any Rapier contact pair with fixed geometry, and a pair
   is only two bounding boxes meeting: the seabed's takes in a whole harbour, so in open water the flag stayed on.
   ProcessBoatControl then skipped the turn resistance (vecTurnRes, the Reefer's 0.96 a step on the yaw) and added the

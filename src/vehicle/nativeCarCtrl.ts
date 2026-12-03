@@ -77,17 +77,107 @@ export function shouldPickNextNode(car:FollowPathCar,current:TravelLink,currentL
  return distance<DISTANCE_TO_NEXT_NODE_TO_SELECT_NEW||d>0&&distance<DISTANCE_TO_FACING_NEXT_NODE_TO_SELECT_NEW||d/(distance*Math.hypot(between.x,between.y))>.7;
 }
 export interface Pedals {swerve:number;accel:number;brake:number;handbrake:boolean}
+export type SteeringHeading=(target:number,forward:number)=>number;
+export interface WeavePed{position:V3;player?:boolean}
+export interface WeaveObject{position:V3;point:V2;upZ:number}
+export interface WeaveVehicle{
+ position:V3;centre:V2;forward:V2;right:V2;moveSpeed:V2;boundsMin:V2;boundsMax:V2;
+ collision:boolean;player?:boolean;escortTarget?:object;
+}
+export interface WeaveTraffic{vehicles?:ReadonlyMap<object,WeaveVehicle>;peds?:readonly WeavePed[];objects?:readonly WeaveObject[]}
+const WEAVE_CAR_STEP=Math.fround(Math.PI/30),WEAVE_CAR_MARGIN=Math.fround(.2);
+type WeaveEdge=readonly [start:V2,end:V2];
+const offset2=(p:V2,d:V2,scale=1):V2=>({x:p.x+d.x*scale,y:p.y+d.y*scale});
+function facingEdges(car:WeaveVehicle,delta:V2):readonly [WeaveEdge,WeaveEdge]{
+ const {position,forward,right,boundsMin:min,boundsMax:max}=car,m=WEAVE_CAR_MARGIN;
+ const leftRear=offset2(offset2(position,right,min.x-m),forward,min.y-m);
+ const bumper=dot(delta,forward)>0?offset2(leftRear,forward,max.y-min.y+2*m):leftRear;
+ const side=dot(delta,right)>0?offset2(leftRear,right,max.x-min.x+2*m):leftRear;
+ return [[bumper,offset2(bumper,right,max.x-min.x)],[side,offset2(side,forward,max.y-min.y)]];
+}
+function weaveEdgesIntersect(a:V2,b:V2,c:V2,d:V2){
+ const side=(p:V2,q:V2,r:V2)=>(r.x-p.x)*(q.y-p.y)-(r.y-p.y)*(q.x-p.x);
+ return side(a,b,c)*side(a,b,d)<=0&&side(c,d,a)*side(c,d,b)<=0;
+}
+/** WeaveForOtherCar sweeps two facing edges along the vehicles' relative motion, not along the cruise speed. */
+function weaveVehicle(car:WeaveVehicle,other:WeaveVehicle,lower:number,upper:number):[number,number]{
+ const delta={x:other.position.x-car.position.x,y:other.position.y-car.position.y};
+ if(dot(delta,car.forward)<0)return [lower,upper];
+ const own=facingEdges(car,delta),theirs=facingEdges(other,{x:-delta.x,y:-delta.y});
+ const wider=other.boundsMax.x>car.boundsMax.x,fixed=wider?theirs:own,moving=wider?own:theirs;
+ const speed=Math.hypot(car.moveSpeed.x,car.moveSpeed.y);
+ const intersects=(angle:number)=>{
+  const scale=wider?-100:100;
+  const drift={x:Math.fround((other.moveSpeed.x-Math.cos(angle)*speed)*scale),y:Math.fround((other.moveSpeed.y-Math.sin(angle)*speed)*scale)};
+  for(const [start,end] of moving){
+   // The native test connects the far end of the edge to the swept start, not the swept end.
+   const nextStart=offset2(start,drift),nextEnd=offset2(end,drift);
+   for(const [a,b] of fixed){
+    if(weaveEdgesIntersect(a,b,start,end)||weaveEdgesIntersect(a,b,end,nextStart)||
+       weaveEdgesIntersect(a,b,nextStart,nextEnd)||weaveEdgesIntersect(a,b,nextEnd,start))return true;
+   }
+  }
+  return false;
+ };
+ for(let i=0;i<8&&intersects(lower);i++)lower=limitRadianAngle(lower-WEAVE_CAR_STEP);
+ for(let i=0;i<8&&intersects(upper);i++)upper=limitRadianAngle(upper+WEAVE_CAR_STEP);
+ return [lower,upper];
+}
+const WEAVE_LAMP_OFFSETS=new Map<string,readonly [right:number,forward:number]>([
+ ['trafficlight1',[Math.fround(2.957),Math.fround(.147)]],
+ ['lamppost1',[Math.fround(.744),0]],['lamppost2',[Math.fround(.043),0]],
+ ['lamppost3',[Math.fround(1.143),Math.fround(.145)]],['doublestreetlght1',[0,Math.fround(-.048)]],
+]);
+const WEAVE_TREE_OFFSET=[0,0] as const;
+/** WeaveForObject: the lamp's base, or the origin of a model whose IDE flags give it the tree or palm special type. */
+export function weaveObjectOffsets(model:string,ideFlags=0){
+ return WEAVE_LAMP_OFFSETS.get(model.toLowerCase())??(ideFlags&0x6000&&!(ideFlags&0x580000)?WEAVE_TREE_OFFSET:undefined);
+}
+/** The vehicle, pedestrian and object passes of FindAngleToWeaveThroughTraffic share the two heading bounds. */
+export function weaveForTraffic(target:number,forward:number,car:{position:V3;moveSpeed:V2;halfWidth:number},traffic:WeaveTraffic,
+ o:{vehicle?:object;ignoreVehicle?:object;ignorePlayer?:boolean;ignorePeds?:boolean}={}){
+ const {position,moveSpeed,halfWidth}=car;
+ const range=12*Math.min(2,1+2.5*Math.hypot(moveSpeed.x,moveSpeed.y));
+ let lower=target,upper=target;
+ const inSquare=(p:V2)=>Math.abs(p.x-position.x)<range&&Math.abs(p.y-position.y)<range;
+ const inRange=(p:V3,z:number)=>inSquare(p)&&Math.abs(p.z-position.z)<z;
+ const clip=(dx:number,dy:number,distance:number,padding:number)=>{
+  const angle=Math.atan2(dy,dx),margin=(2.4*halfWidth+padding)/(2*distance);
+  if(Math.abs(limitRadianAngle(angle-lower))<margin)lower=limitRadianAngle(angle-margin);
+  if(Math.abs(limitRadianAngle(angle-upper))<margin)upper=limitRadianAngle(angle+margin);
+ };
+ const vehicles=traffic.vehicles,own=o.vehicle&&vehicles?.get(o.vehicle);
+ if(vehicles&&own)for(const [vehicle,other] of vehicles){
+  if(vehicle===o.vehicle||vehicle===o.ignoreVehicle||other.escortTarget===o.vehicle||other.player&&o.ignorePlayer||
+     !other.collision||!inSquare(other.centre)||Math.abs(other.position.z-position.z)>=8)continue;
+  [lower,upper]=weaveVehicle(own,other,lower,upper);
+ }
+ if(!o.ignorePeds)for(const ped of traffic.peds??[]){
+  if(ped.player&&o.ignorePlayer||!inRange(ped.position,4))continue;
+  const dx=ped.position.x-position.x,dy=ped.position.y-position.y,distance=Math.hypot(dx,dy);
+  if(distance>=1)clip(dx,dy,distance,.8);
+ }
+ for(const object of traffic.objects??[]){
+  if(object.upZ<=Math.fround(.9)||!inRange(object.position,8))continue;
+  const dx=object.point.x-position.x,dy=object.point.y-position.y,distance=Math.hypot(dx,dy);
+  if(distance>0)clip(dx,dy,distance,Math.fround(.3));
+ }
+ const middle=target+.5*limitRadianAngle(forward-target);
+ const a=Math.abs(limitRadianAngle(lower-middle)),b=Math.abs(limitRadianAngle(upper-middle));
+ if(a>Math.PI/2&&b>Math.PI/2)return limitRadianAngle(middle);
+ return a<b&&b-a>=.08?lower:upper;
+}
 /** The rest of SteerAICarWithPhysicsFollowPath for a car cruising under STOP_FOR_CARS, as the iOS executable has it
  * (0x10019a584): steer at a point 0.35 of the way back from the lane point towards the car (Vice City's 0.4), within
  * FindMaxSteerAngle alone (no high-speed cap), and cruise at the speed allowed by the heading error, the turn onto the
  * next link and the traffic ahead; over it, brake min(0.5, −difference / 12). `trafficSpeed` is
  * FindMaximumSpeedForThisCarInTraffic. */
-export function steerFollowPath(car:FollowPathCar,current:TravelLink,currentLane:number,next:TravelLink,o:{cruiseSpeed:number;trafficSpeed:number;stop:boolean}):Pedals{
+export function steerFollowPath(car:FollowPathCar,current:TravelLink,currentLane:number,next:TravelLink,o:{cruiseSpeed:number;trafficSpeed:number;stop:boolean;weave?:SteeringHeading}):Pedals{
  const here=lanePoint(current,currentLane),distance=Math.hypot(here.x-car.position.x,here.y-car.position.y);
  const pull=Math.fround(.35),projected=distance>DISTANCE_TO_NEXT_NODE_TO_CONSIDER_SLOWING_DOWN?here:{x:here.x-current.forward.x*distance*pull,y:here.y-current.forward.y*distance*pull};
  const angleForward=atanOf(car.forward),angleToPoint=atanOf({x:projected.x-car.position.x,y:projected.y-car.position.y});
  const move=Math.hypot(car.moveSpeed.x,car.moveSpeed.y,car.moveSpeed.z),maxAngle=findMaxSteerAngle(move);
- const steer=Math.min(maxAngle,Math.max(-maxAngle,limitRadianAngle(angleToPoint-angleForward)));
+ const steer=Math.min(maxAngle,Math.max(-maxAngle,limitRadianAngle((o.weave?.(angleToPoint,angleForward)??angleToPoint)-angleForward)));
  const forwardSpeed=(car.moveSpeed.x*car.forward3.x+car.moveSpeed.y*car.forward3.y+car.moveSpeed.z*car.forward3.z)*GAME_SPEED_TO_CARAI_SPEED;
  const styleMultiplier=o.stop?0:o.cruiseSpeed?o.trafficSpeed/o.cruiseSpeed:0;
  const angleMultiplier=findSpeedMultiplier(atanOf({x:here.x-car.position.x,y:here.y-car.position.y})-angleForward,MIN_ANGLE_FOR_SPEED_LIMITING,MAX_ANGLE_FOR_SPEED_LIMITING,MIN_LOWERING_SPEED_COEFFICIENT);
@@ -257,6 +347,10 @@ function normal(v:V2){const l=Math.hypot(v.x,v.y);return l>0?{x:v.x/l,y:v.y/l}:{
 /** A vehicle as CCarCtrl's danger scans read it, in native coordinates: its position, its matrix's forward, the
  * collision model's bound centre in the world (CEntity::GetBoundCentre), its box and its move speed per frame. */
 export interface DangerView extends MovingRect {position:V3;forward:V3;centre:V3;moveSpeed:V2}
+export interface RoadBarrier{position:V3;centre:V3;radius:number}
+export interface RoadTrafficHazards{peds:readonly V3[];barriers:readonly RoadBarrier[]}
+const ROAD_BARRIER_MODELS=new Set(['dyn_roadbarrier_6','la_fuckcar1','la_fuckcar2']);
+export const isRoadBarrierModel=(model:string)=>ROAD_BARRIER_MODELS.has(model.toLowerCase());
 /** FindMaximumSpeedForThisCarInTraffic's scan: half the side of the box centred on the car. */
 export const DISTANCE_TO_SCAN_FOR_DANGER=14;
 /** SlowCarDownForCarsSectorList's filter (iOS 0x100194058): the other vehicle's bound centre strictly inside the
@@ -265,6 +359,18 @@ export function inCarDangerZone(car:{position:V3;forward:V3},centre:V3){
  const dx=centre.x-car.position.x,dy=centre.y-car.position.y;
  if(!(Math.abs(dx)<DISTANCE_TO_SCAN_FOR_DANGER&&Math.abs(dy)<DISTANCE_TO_SCAN_FOR_DANGER&&Math.abs(centre.z-car.position.z)<10))return false;
  return Math.abs(centre.z-(car.position.z+(dx*car.forward.x+dy*car.forward.y)*car.forward.z))<3;
+}
+/** SlowCarDownForObjectsSectorList uses the COL centre for the scan and the object's origin for braking. */
+export function slowCarDownForBarriers(car:{position:V3;forward:V3;right:V3;halfWidth:number},barriers:Iterable<RoadBarrier>,speed:number,cruise:number){
+ for(const {position,centre,radius} of barriers){
+  if(!inCarDangerZone(car,centre))continue;
+  const d={x:position.x-car.position.x,y:position.y-car.position.y,z:position.z-car.position.z};
+  const f=car.forward,r=car.right,along=d.x*f.x+d.y*f.y+d.z*f.z;
+  if(!(along>0&&along<20)||!(Math.abs(d.x*r.x+d.y*r.y+d.z*r.z)<radius+car.halfWidth))continue;
+  if(along<7)return 0;
+  speed=Math.min(speed,(1-(along-7)*Math.fround(1/13))*cruise);
+ }
+ return speed;
 }
 /** SlowCarDownForCarsSectorList over `others`: the lowest speed they allow, starting from `speed`, and whether any
  * raised bHonkAtCar. `standoff` sees each vehicle ahead with its proximity and the speed so far, and may change it. */
@@ -284,8 +390,8 @@ export function slowCarDownForCars<T extends DangerView>(car:DangerView,others:I
 export function standoffApplies(proximity:number,o:{now:number;stillSince:number;otherStillSince:number;forward:V3;otherForward:V3}){
  return proximity>=0&&proximity<.5&&o.now-o.stillSince>=15001&&o.now-o.otherStillSince>=15001&&o.forward.x*o.otherForward.x+o.forward.y*o.otherForward.y<-.5;
 }
-/** The vehicle half of CCarCtrl::SlowCarDownForPedsSectorList as the iOS executable has it (0x1001941b8), over one
- * list of peds already in the ±14 box: a ped under 6 above or below the car and under 3 off its slope, ahead of its
+/** The vehicle half of CCarCtrl::SlowCarDownForPedsSectorList (PC 0x425440; iOS 0x1001941b8):
+ * a ped inside the scan box, under 6 above or below the car and under 3 off its slope, ahead of its
  * nose, due to be reached within 4 s, within 13 of the nose and within the car's width plus 0.5 to the side keeps the
  * car to max(1, max(0, distance − 1) / 13 × curSpeed) and raises bHonkAtPed; within 4 the car waits (TEMPACT_WAIT),
  * within 2.5 it brakes (TEMPACT_BRAKE), each for 4 s, the last ped setting it. A car stopped dead never reaches the
@@ -295,8 +401,8 @@ export function slowCarDownForPeds(car:{position:V3;forward:V3;right:V3;moveSpee
  const p=car.position,f=car.forward,reach=(f.x*car.moveSpeed.x+f.y*car.moveSpeed.y+f.z*car.moveSpeed.z)*50*4;
  let width=car.halfWidth,honk=false,action:'wait'|'brake'|undefined;
  for(const ped of peds){
-  if(!(Math.abs(ped.z-p.z)<6))continue;
   const d={x:ped.x-p.x,y:ped.y-p.y,z:ped.z-p.z};
+  if(!(Math.abs(d.x)<DISTANCE_TO_SCAN_FOR_DANGER&&Math.abs(d.y)<DISTANCE_TO_SCAN_FOR_DANGER&&Math.abs(d.z)<6))continue;
   if(!(Math.abs(ped.z-(p.z+(d.x*f.x+d.y*f.y)*f.z))<3))continue;
   const along=d.x*f.x+d.y*f.y+d.z*f.z;
   if(!(along>car.front)||ped.ignored)continue;
@@ -379,12 +485,12 @@ export function carAIJam(o:{now:number;previousNow:number;moveSpeed2D:number;col
 }
 
 export const MIN_ANGLE_TO_APPLY_HANDBRAKE=.7,MIN_SPEED_TO_APPLY_HANDBRAKE=.3;
-/** CCarCtrl::SteerAICarWithPhysicsHeadingForTarget (VC; stub in SA): steer straight at the target within
+/** CCarCtrl::SteerAICarWithPhysicsHeadingForTarget: steer towards the target within
  * FindMaxSteerAngle, pulling the handbrake for a sharp turn above 0.3 units per frame, and drive at the cruise speed
  * lowered by the heading error. Speeds as in steerFollowPath; `moveSpeed` is 3-D, per frame. */
-export function steerHeadingForTarget(car:{position:V2;forward:V2;moveSpeed:{x:number;y:number;z:number}},target:V2,cruiseSpeed:number):Pedals{
+export function steerHeadingForTarget(car:{position:V2;forward:V2;moveSpeed:V3},target:V2,cruiseSpeed:number,weave?:SteeringHeading):Pedals{
  const angleForward=atanOf(car.forward),angleToTarget=atanOf({x:target.x-car.position.x,y:target.y-car.position.y});
- let steer=limitRadianAngle(angleToTarget-angleForward);
+ let steer=limitRadianAngle((weave?.(angleToTarget,angleForward)??angleToTarget)-angleForward);
  const move=Math.hypot(car.moveSpeed.x,car.moveSpeed.y,car.moveSpeed.z);
  const handbrake=move>MIN_SPEED_TO_APPLY_HANDBRAKE&&Math.abs(steer)>MIN_ANGLE_TO_APPLY_HANDBRAKE;
  const maxAngle=findMaxSteerAngle(move);steer=Math.min(maxAngle,Math.max(-maxAngle,steer));
@@ -402,20 +508,22 @@ export function blockPlayerTarget(player:V2,playerSpeed:V2):V2{
  const l=Math.hypot(playerSpeed.x,playerSpeed.y),f=l>.13?.13/l:1;
  return {x:player.x+playerSpeed.x*f*GAME_SPEED_TO_CARAI_SPEED,y:player.y+playerSpeed.y*f*GAME_SPEED_TO_CARAI_SPEED};
 }
-/** MISSION_RAMPLAYER_CLOSE's target in SteerAICarWithPhysics_OnlyMission (VC): a car on an odd seed that runs with the
+/** MISSION_RAMPLAYER_CLOSE's target in PC SA's SteerAICarWithPhysics_OnlyMission: a car on an odd seed that runs with the
  * player's car (forward dot above 0.5) lines up beside it, on the side seed bit 2 picks, and turns into it
- * (TEMPACT_TURNLEFT or TURNRIGHT for 250 ms) once within 12 × its speed + 2; other cars aim at a point up to 0.8 of a
- * unit to either side, by seed. Without a player car the target is the player. */
-export function ramPlayerCloseTarget(o:{seed:number;player:V2;car:{position:V2;forward:V2;halfWidth:number};
- playerVehicle?:{position:V2;forward:V2;right:V2;halfWidth:number;speed:number}}):{target:V2;turn?:'left'|'right'}{
+ * once within 12 × relative speed + 2. Other seeds aim slightly to the side; opposing headings also lead the target. */
+export function ramPlayerCloseTarget(o:{seed:number;player:V2;car:{position:V2;forward:V3;halfWidth:number;moveSpeed:V3};
+ playerVehicle?:{forward:V3;right:V2;halfWidth:number;moveSpeed:V3}}):{target:V2;turn?:'left'|'right'}{
  const v=o.playerVehicle;if(!v)return {target:{...o.player}};
- if(o.seed&1&&dot(v.forward,o.car.forward)>.5){
-  const side=(v.halfWidth+o.car.halfWidth-.2)*(o.seed&2?1:-1),target={x:v.position.x+v.right.x*side,y:v.position.y+v.right.y*side};
-  const close=12*v.speed+2>Math.hypot(o.car.position.x-target.x,o.car.position.y-target.y);
+ const alignment=dot(v.forward,o.car.forward)+v.forward.z*o.car.forward.z;
+ if(o.seed&1&&alignment>.5){
+  const side=(v.halfWidth+o.car.halfWidth-.2)*(o.seed&2?1:-1),target={x:o.player.x+v.right.x*side,y:o.player.y+v.right.y*side};
+  const relative=Math.hypot(v.moveSpeed.x-o.car.moveSpeed.x,v.moveSpeed.y-o.car.moveSpeed.y,v.moveSpeed.z-o.car.moveSpeed.z);
+  const close=Math.hypot(o.car.position.x-target.x,o.car.position.y-target.y)<12*relative+2;
   return {target,turn:close?o.seed&2?'left':'right':undefined};
  }
  const shift=((o.seed&0xff)-128)/160;
- return {target:{x:v.position.x+v.right.x*shift,y:v.position.y+v.right.y*shift}};
+ const lead=Math.max(0,-alignment)*.02;
+ return {target:{x:o.player.x+v.right.x*shift+v.moveSpeed.x*lead,y:o.player.y+v.right.y*shift+v.moveSpeed.y*lead}};
 }
 /** TEMPACT_TURNLEFT and TURNRIGHT: full lock at full gas. */
 export const turnPedals=(turn:'left'|'right'):Pedals=>({swerve:turn==='left'?1:-1,accel:1,brake:0,handbrake:false});

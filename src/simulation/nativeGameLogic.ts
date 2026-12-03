@@ -24,6 +24,31 @@ export const RESURRECTION_PASS_MINUTES=12*60;
 /** eStats ids incremented by KillPlayer and ArrestPlayer. */
 export const STAT_TIMES_BUSTED=133,STAT_DAYS_PASSED_IN_GAME=134,STAT_NUMBER_OF_HOSPITAL_VISITS=135;
 
+// CGameLogic::SetPlayerWantedLevelForForbiddenTerritories (0x441770), in native map axes.
+const lasVenturasBoundary=[[3000,535],[1759,576],[989,693],[-128,490],[-845,707],[-1477,1677],[-2154,2497],[-2971,2180],[-3000,3000],[3000,3000]] as const;
+const sanFierroBoundary=[[28,-3000],[-30,-1280],[-148,-911],[-487,-372],[-1028,-424],[-1145,479],[-1461,1488],[-3000,1668],[-3000,-3000]] as const;
+function pointWithinLineArea(points:readonly (readonly [number,number])[],x:number,y:number){
+ let crossings=0;
+ // IsPointWithinLineArea counts intersections with a finite eastward ray, including endpoints and collinear edges.
+ for(let i=0;i<points.length;i++){
+  const [ax,ay]=points[i],[bx,by]=points[(i+1)%points.length];
+  if((ay-y)*(by-y)>0)continue;
+  const dy=by-ay,dx=bx-ax,side=(x-ax)*dy-(y-ay)*dx;
+  if(!(side*(side+1_000_000*dy)>0))crossings++;
+ }
+ return (crossings&1)!==0;
+}
+/** The four-star gate runs at frame 18 modulo 32, or immediately after a passive chaos decrease. */
+export function shouldCheckForbiddenTerritory(frame:number|undefined){
+ return frame===undefined||(frame&31)===18;
+}
+export function isForbiddenTerritory(position:readonly [number,number,number],swimming:boolean,wantedLevel:number,cityUnlocked:number){
+ const [x,y,z]=position;
+ if(Math.fround(z)>950||swimming||wantedLevel>=4)return false;
+ return cityUnlocked<=1&&pointWithinLineArea(lasVenturasBoundary,Math.fround(x),Math.fround(y))
+     ||cityUnlocked<=0&&pointWithinLineArea(sanFierroBoundary,Math.fround(x),Math.fround(y));
+}
+
 /** eSkipState. */
 export const SKIP_NONE=0,SKIP_AVAILABLE=1,SKIP_IN_PROGRESS=2,SKIP_FADING_OUT=3,SKIP_AFTER_MISSION=4,SKIP_WAITING_SCRIPT=5;
 /** UpdateSkip's times: the skip lapses 35 s after it was set up; the fade takes 3 s before the move, the fade back 1.5. */

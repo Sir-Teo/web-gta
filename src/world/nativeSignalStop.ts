@@ -30,16 +30,24 @@ export interface NativeSignalRouteVehicle extends Omit<NativeSignalVehicle,'curr
  next?:NativeSignalRoute;
  previous?:NativeSignalRoute;
 }
+/** CTrafficLights::ShouldCarStopForBridge: stop before entering a flagged link, not while leaving it. */
+export function nativeShouldStopForBridge(current:NavigationNode|undefined,next:NavigationNode|undefined):boolean{
+ return !!next?.bridgeLights&&!!current&&!current.bridgeLights;
+}
+/** The all-ones packed address is a sentinel; missing areas and links are not substitutes for nearby roads. */
+export function resolveSignalNavigation(areas:ReadonlyMap<number,PathArea>|undefined,address:PathAddress|null){
+ if(!address||!Number.isInteger(address.area)||address.area<0||address.area>=64||
+  !Number.isInteger(address.node)||address.node<0||address.node>=1024||address.area===63&&address.node===1023)return undefined;
+ return areas?.get(address.area)?.navigation[address.node];
+}
 /** Resolve against the currently loaded areas on every decision. Null and the
  * decoded 0xffff sentinel (area 63, link 1023) are invalid navigation addresses.
  * Unavailable/out-of-range links are skipped; do not substitute nearby nodes. */
 export function nativeShouldStopForPathLight(areas:ReadonlyMap<number,PathArea>,vehicle:NativeSignalRouteVehicle,
  milliseconds:number,conditions:TrafficLightConditions={},ignorePhase=false):boolean {
  const resolve=(route:NativeSignalRoute|undefined):NativeSignalApproach|undefined=>{
-  const address=route?.navigationAddress;
-  if(!route||!address||!Number.isInteger(address.area)||address.area<0||address.area>=64||
-   !Number.isInteger(address.node)||address.node<0||address.node>=1024||address.area===63&&address.node===1023)return;
-  const navigation=areas.get(address.area)?.navigation[address.node];
+  if(!route)return;
+  const navigation=resolveSignalNavigation(areas,route.navigationAddress);
   return navigation?{navigation,routeAddress:route.routeAddress,travelSign:route.travelSign}:undefined;
  };
  return nativeShouldStopForLight({...vehicle,current:resolve(vehicle.current),next:resolve(vehicle.next),previous:resolve(vehicle.previous)},milliseconds,conditions,ignorePhase);

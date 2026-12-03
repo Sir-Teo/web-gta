@@ -21,14 +21,16 @@ const float=(value:number)=>[6,value] as const;
 /** Runs a command and returns the task it gave the ped, or the sequence it recorded into. */
 function given(...instructions:number[][]){
  const tasks:{ped:number;task:ScmScriptedTask;opcode:number}[]=[];
+ const groundQueries:{x:number;y:number}[]=[];
  const game=new ScmGameState();
  const space=new Uint8Array(2048);space.set(instructions.flat(),CODE);
  const host:ScmThreadHost={startScript(){},game,world:{fade(){},
   givePedScriptedTask:(ped:number,task:ScmScriptedTask,opcode:number)=>{tasks.push({ped,task,opcode});},
+  groundZForCoord:(x,y)=>{groundQueries.push({x,y});return x/8;},
  } as ScmWorldCommands};
  const thread=new ScmThread(space,CODE,0,undefined,host);
  try{thread.run(0,16);}catch(error){if(!String(error).includes('watchdog'))throw error;}
- return {tasks,game};
+ return {tasks,game,groundQueries};
 }
 const PED=7,CAR=9;
 const op=scmOpcode;
@@ -85,6 +87,17 @@ describe('the tasks a script hands its peds',()=>{
    [int(PED),int(CAR),float(100),float(200),float(10),float(25),int(4),int(411),int(2)]));
   expect(tasks[0].task).toEqual({kind:'carDriveToCoord',vehicle:CAR,x:100,y:200,z:10,
    speed:25,driveStyle:4,model:411,drivingStyle:2});
+ });
+
+ test('a coordinate drive resolves the destination ground before assigning or recording the task',()=>{
+  const drive=(ped:number,x:number,z:number)=>instruction(op('TASK_CAR_DRIVE_TO_COORD'),
+   [int(ped),int(CAR),float(x),float(200),float(z),float(10),int(0),int(411),int(2)]);
+  const {tasks,game,groundQueries}=given(
+   drive(PED,104,-100),drive(PED,112,-99.5),
+   instruction(op('OPEN_SEQUENCE_TASK'),[[3,0]]),drive(-1,152,-101));
+  expect(groundQueries).toEqual([{x:104,y:200},{x:152,y:200}]);
+  expect(tasks.map(({task})=>task)).toMatchObject([{x:104,y:200,z:13},{x:112,y:200,z:-99.5}]);
+  expect(game.sequences.at(0).tasks).toMatchObject([{x:152,y:200,z:19}]);
  });
 
  test('the drive-by task carries its two targets, its point and its rate',()=>{

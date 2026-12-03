@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {endStoryMission} from './freeRoam';
 test('native police spawn, pursue, respect cover, fire, and bust a suspect who falls beside them',async({page})=>{
  test.setTimeout(120000);await page.goto('/models.html');const result=await page.evaluate(async()=>{
  const [{WorldPedestrians},{WantedSystem},{Simulation},{THREE,RAPIER}]=await Promise.all(['/src/simulation/WorldPedestrians.ts','/src/simulation/WantedSystem.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
@@ -49,4 +50,80 @@ test('at one star a cop beats an unarmed suspect with the nightstick combo, and 
 });
 test('unwitnessed gunfire adds no CWanted chaos in the playable world, as FIRE_WEAPON only matters when police are near',async({page})=>{
  test.setTimeout(120000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});const state=()=>page.evaluate(()=>(window as any).__game.state());await page.keyboard.press('Backquote');await page.locator('[data-weapon="22"]').click();await expect.poll(async()=>(await state()).weapons.ready).toBe(true);await expect.poll(async()=>(await state()).pedestrians.ready,{timeout:15000}).toBe(true);expect((await state()).pedestrians.people.filter((p:any)=>p.officer).length).toBe(0);await page.keyboard.press('ControlLeft');await expect.poll(async()=>(await state()).weapons.shots).toBeGreaterThan(0);await page.waitForTimeout(1500);expect((await state()).wanted.level).toBe(0);expect((await state()).wanted.chaos).toBe(0);await expect(page.locator('.wanted-status')).toBeHidden();await page.keyboard.press('Escape');const wanted=(await state()).wanted;await page.waitForTimeout(250);expect((await state()).wanted).toEqual(wanted);expect(errors).toEqual([]);
+});
+test('two stars do not decay without police witnesses in Los Santos',async({page})=>{
+ test.setTimeout(150000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;return g.police()&&g.traffic()&&g.pedestrians()?.snapshot().ready;
+ },undefined,{timeout:30000});
+ const start=await page.evaluate(()=>{
+  const g=(window as any).__game,crowd=g.pedestrians();
+  g.police().canSpawn=()=>false;
+  g.traffic().noSpawn=()=>true;
+  crowd.limits=()=>({civilians:0,total:0});
+  crowd.removeAllRandomPeds();
+  g.setWantedLevel(2);
+  return g.gameTimeMs();
+ });
+ let seen=0;
+ await expect.poll(async()=>{
+  const s=await page.evaluate(()=>{
+   const g=(window as any).__game,p=g.sim.player.position,point={x:p.x,y:p.y+1,z:p.z};
+   const game=g.missionForProfiling().runtime.game;
+   return {time:g.gameTimeMs(),level:game.wanted.level,chaos:game.wanted.chaos,area:game.currentArea,region:g.weather().region,
+    witnesses:g.pedestrians().policePresence(point,18)+g.police().presence(point,18)};
+  });
+  seen=Math.max(seen,s.witnesses);
+  return {elapsed:s.time-start>=24000,level:s.level,chaos:s.chaos,area:s.area,region:s.region,witnesses:seen};
+ },{intervals:[500],timeout:80000}).toEqual({elapsed:true,level:2,chaos:200,area:0,region:1,witnesses:0});
+ await page.evaluate(()=>(window as any).__game.setWantedLevel(1));
+ await expect.poll(()=>page.evaluate(()=>{
+  const {wanted}=(window as any).__game.missionForProfiling().runtime.game;
+  return {level:wanted.level,decayed:wanted.chaos<70};
+ }),{timeout:5000}).toEqual({level:1,decayed:true});
+});
+
+for(const city of [
+ {name:'San Fierro',x:-2000,z:-300,locked:0},
+ {name:'Las Venturas',x:2080,z:-2392,locked:1},
+])test(`entering locked ${city.name} gives four stars until the story unlocks it`,async({page})=>{
+ test.setTimeout(180000);
+ const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;return g.police()&&g.traffic()&&g.pedestrians()?.snapshot().ready;
+ },undefined,{timeout:30000});
+ const start=await page.evaluate(({x,z,locked})=>{
+  const g=(window as any).__game,game=g.missionForProfiling().runtime.game;
+  g.police().canSpawn=()=>false;
+  g.traffic().noSpawn=()=>true;
+  g.pedestrians().limits=()=>({civilians:0,total:0});
+  g.pedestrians().removeAllRandomPeds();
+  const before={newGameStat:game.stats.get(181),wanted:game.wanted.level};
+  if(locked)game.stats.set(181,locked);
+  g.placePlayer(x,120,z);
+  return before;
+ },city);
+ expect(start).toEqual({newGameStat:0,wanted:0});
+ await expect.poll(()=>page.evaluate(({x,z})=>{
+  const s=(window as any).__game.state();
+  const p=s.player.position;
+  return {landed:s.player.grounded&&Math.hypot(p.x-x,p.z-z)<20&&p.y<100&&!s.terrainHold,wanted:s.wanted.level};
+ },city),{timeout:60000}).toEqual({landed:true,wanted:4});
+ const unlockedAt=await page.evaluate(locked=>{
+  const g=(window as any).__game,game=g.missionForProfiling().runtime.game;
+  game.stats.set(181,locked+1);g.setWantedLevel(0);
+  return g.gameTimeMs();
+ },city.locked);
+ await expect.poll(()=>page.evaluate(({x,z,at})=>{
+  const g=(window as any).__game,game=g.missionForProfiling().runtime.game;
+  const p=g.sim.player.position;
+  return {elapsed:g.gameTimeMs()-at>=2200,wanted:game.wanted.level,stillInCity:Math.hypot(p.x-x,p.z-z)<20};
+ },{...city,at:unlockedAt}),{timeout:15000}).toEqual({elapsed:true,wanted:0,stillInCity:true});
+ expect(errors).toEqual([]);
 });

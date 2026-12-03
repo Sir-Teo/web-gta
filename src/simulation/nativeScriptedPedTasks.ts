@@ -79,13 +79,14 @@ export type ScriptedPedOrder=
  |{kind:'mobilePhone'}
  /** The simple tasks that set something on the ped and are over at once: CTaskSimpleTriggerLookAt at a point,
   * CTaskSimpleTogglePedThreatScanner, CTaskSimpleSetCharDecisionMaker (the decision maker's actual index) and
-  * CTaskSimpleSetKindaStayInSamePlace. */
+  * CTaskSimpleSetStayInSamePlace and CTaskSimpleSetKindaStayInSamePlace. */
  |{kind:'lookAtPoint';x:number;y:number;z:number;seconds:number}
  /** CTaskComplexEvasiveDiveAndGetUp with its heading first: turn to the dive's way (script x, y), EV_DIVE, lie for
   * `seconds`, turn a quarter back and GETUP_FRONT. */
  |{kind:'diveAndGetUp';x:number;y:number;seconds:number}
  |{kind:'threatScanner';onFoot:boolean;inCar:boolean;duringScriptTask:boolean}
  |{kind:'decisionMaker';index:number}
+ |{kind:'stayInSamePlace';state:boolean}
  |{kind:'kindaStayInSamePlace';state:boolean}
  /** CTaskSimpleSetCharIgnoreWeaponRangeFlag (TASK_SET_IGNORE_WEAPON_RANGE_FLAG, reversed): bIgnoreWeaponRange, and the
   * task is over at once. */
@@ -137,7 +138,7 @@ export type ScriptedPedOrder=
  /** The player's driving tasks, on his own car (the script peds' run from the mission): CAutoPilot::SetTempAction for
   * `seconds`, and CCarAI::GetCarToGoToCoors (and its accurate and straight-line forms). */
  |{kind:'carTempAction';vehicle:number;action:number;seconds:number}
- |{kind:'carDriveToCoord';vehicle:number;x:number;y:number;z:number;cruise:number;style:number;accurate:boolean;straight:boolean};
+ |{kind:'carDriveToCoord';vehicle:number;x:number;y:number;z:number;cruise:number;style:number;mode:number};
 /** Where the peds a task names stand, which a turn or a flight is measured against. */
 export interface ScriptedTaskWorld{
  isPlayer?:boolean;
@@ -188,8 +189,7 @@ export function scriptedPedOrder(task:ScmScriptedTask,world:ScriptedTaskWorld):S
   // CTaskSimplePause only waits out its interval. A ped with nothing else to do waits it out standing, which
   // for a ped a script has just made is the whole of what it does.
   case 'pause':return {kind:'standStill',seconds:seconds(task.time)};
-  // TASK_STAY_IN_SAME_PLACE: CTaskComplexBeStill while set, and back to wandering when cleared.
-  case 'stayInSamePlace':return task.state?{kind:'standStill',seconds:Number.POSITIVE_INFINITY}:{kind:'wander'};
+  case 'stayInSamePlace':return {kind:'stayInSamePlace',state:task.state};
   case 'achieveHeading':return {kind:'achieveHeading',degrees:((task.heading%360)+360)%360};
   case 'turnToFaceCoord':{
    const from=world.self();
@@ -238,8 +238,7 @@ export function scriptedPedOrder(task:ScmScriptedTask,world:ScriptedTaskWorld):S
   // every mission), taken here as the task's stage, with no speech context: nothing is said.
   case 'chatWithPed':return world.ped(task.other)?{kind:'chat',partner:task.other,chatter:task.leadSpeaker,updateDirectionCount:task.unknown===0?4:-1}:undefined;
   case 'carTempAction':return {kind:'carTempAction',vehicle:task.vehicle,action:task.actionId,seconds:task.time/1000};
-  case 'carDriveToCoord':return {kind:'carDriveToCoord',vehicle:task.vehicle,x:task.x,y:task.y,z:task.z,cruise:task.speed,style:task.drivingStyle,
-   accurate:task.driveStyle===1,straight:task.driveStyle===2};
+  case 'carDriveToCoord':return {kind:'carDriveToCoord',vehicle:task.vehicle,x:task.x,y:task.y,z:task.z,cruise:task.speed,style:task.drivingStyle,mode:task.driveStyle};
   case 'leaveCar':return {kind:'leaveCar',vehicle:task.vehicle,immediately:false};
   case 'leaveAnyCar':return {kind:'leaveCar',immediately:false};
   case 'leaveCarImmediately':return {kind:'leaveCar',vehicle:task.vehicle,immediately:true};

@@ -60,7 +60,7 @@ test('new clothes take the old ones\' stats back, dress the player and put him o
 
 test('parole lapses after 20 s', () => {
  const wanted=new NativeWanted();wanted.setWantedLevel(3);wanted.goOnParole();
- for(let i=0;i<21;i++)wanted.update(1,true,false,false);
+ for(let i=0;i<21;i++)wanted.update(1,true);
  wanted.setWantedLevelNoDrop(1);expect(wanted.level).toBe(1);
 });
 

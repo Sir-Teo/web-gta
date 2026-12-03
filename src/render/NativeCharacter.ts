@@ -102,6 +102,10 @@ export class NativeCharacter {
   }
   /** The bone's world matrix (RpHAnimHierarchyGetMatrixArray's entry), or undefined without that bone. */
   boneMatrix(id:number,out=new Matrix4()){const bone=this.bone(id);if(!bone)return undefined;return out.copy(this.worldOf(bone));}
+  vehicleBonePose(id:number){
+    const clip=this.vehicleClip,matrix=clip&&this.boneMatrix(id);
+    return clip&&matrix?{clip,matrix}:undefined;
+  }
   /** CPed::GetTransformedBonePosition in the world, or undefined without that bone. */
   bonePosition(id:number,out=new Vector3()){const bone=this.bone(id);if(!bone)return undefined;return out.setFromMatrixPosition(this.worldOf(bone));}
   /** An attached gun's node through the same current local-matrix chain as the skeleton, without stale bone worlds. */

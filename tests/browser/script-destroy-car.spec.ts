@@ -41,3 +41,45 @@ test('a script ped shoots a car to a wreck, and an unarmed one punches another',
  await expect.poll(async()=>(await punched()).health,{timeout:60000}).toBeLessThan(1000);
  expect(errors).toEqual([]);
 });
+
+test('a SWEET4 stationary attack sequence holds position without blocking the attack task',async({page})=>{
+ test.setTimeout(180000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
+ const made=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),p=g.state().player.position;
+  return {car:m.vehicles.create(492,{x:p.x+48,y:-p.z,z:-100},0),ped:m.peds.create(4,'MALE01',{x:p.x+6,y:-p.z,z:p.y})};
+ });
+ await page.waitForFunction(({car,ped})=>{const m=(window as any).__game.missionForProfiling();return !!m.vehicles.entity(car)&&!!m.peds.entity(ped);},made,{timeout:45000});
+ await page.evaluate(({ped})=>(window as any).__game.missionForProfiling().runtime.world.givePedWeapon(ped,22,500),made);
+ await page.waitForFunction(ped=>!!(window as any).__game.missionForProfiling().peds.entity(ped)?.weapon,made.ped,{timeout:30000});
+ const sample=()=>page.evaluate(({car,ped})=>{
+  const m=(window as any).__game.missionForProfiling(),{world}=m.runtime,p=m.peds.entity(ped);
+  return {phase:p.order?.phase,progress:world.pedSequenceProgress(ped),at:world.pedPosition(ped)};
+ },made);
+ const before=await sample();
+ await page.evaluate(({car,ped})=>{
+  const {world}=(window as any).__game.missionForProfiling().runtime,p=world.pedPosition(ped);
+  world.setCarCoordinatesNoOffset(car,p.x+42,p.y,p.z);world.freezeVehiclePosition(car,true);
+  world.givePedSequence(ped,[{kind:'stayInSamePlace',state:true},{kind:'destroyCar',vehicle:car}],false,0x0618);
+ },made);
+ await expect.poll(sample).toMatchObject({progress:1,phase:'pause'});
+ // Outside the initial half-weapon-range threshold, but within the pause's target range.
+ await page.evaluate(({car,ped})=>{
+  const {world}=(window as any).__game.missionForProfiling().runtime,p=world.pedPosition(ped),x=p.x+22;
+  world.setCarCoordinatesNoOffset(car,x,p.y,p.z);
+ },made);
+ await expect.poll(sample,{timeout:10000}).toMatchObject({progress:1,phase:'attack'});
+ const after=await sample();
+ expect(Math.hypot(after.at.x-before.at.x,after.at.y-before.at.y)).toBeLessThan(.25);
+ // Clearing the flag on an active task does not replace that task or its sequence.
+ const moved=await page.evaluate(({car,ped})=>{
+  const m=(window as any).__game.missionForProfiling(),{world}=m.runtime,at=world.pedPosition(ped),order=m.peds.entity(ped).order;
+  world.givePedScriptedTask(ped,{kind:'stayInSamePlace',state:false},0x0638);
+  world.setCarCoordinatesNoOffset(car,at.x+42,at.y,at.z);
+  return order===m.peds.entity(ped).order;
+ },made);
+ expect(moved).toBe(true);
+ await expect.poll(sample,{timeout:10000}).toMatchObject({progress:1,phase:'seek'});
+ expect(errors).toEqual([]);
+});

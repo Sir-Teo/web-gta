@@ -32,12 +32,12 @@ test('native traffic follows its lane, slows behind a car and for a pedestrian, 
    // check is for a STOP_FOR_CARS driver, so this one gets that style back.
    for(const d of (traffic as any).drivers)d.avoidCars=false;
    // A pedestrian in the lane: SlowCarDownForPedsSectorList slows the car and raises bHonkAtPed.
-   const walker=ahead(7).position;traffic.peds=()=>[walker];
+   const walker=ahead(7).position;traffic.roadHazards=()=>({peds:[{x:walker.x,y:-walker.z,z:walker.y}],barriers:[]});
    let honked=0,pedHonk=false,closest=Infinity;
    for(let i=0;i<120;i++){tick();pedHonk||=car.honkAtPed;if(i%2===0)playHornIfNecessary(car,()=>106/32768);honked=Math.max(honked,car.horn.counter);
     const p=car.car.body.translation();closest=Math.min(closest,Math.hypot(p.x-walker.x,p.z-walker.z));}
    const blockedByPed={pedHonk,closest};
-   traffic.peds=()=>[];car.horn.counter=0;
+   traffic.roadHazards=undefined;car.horn.counter=0;
    // Lane keeping on straights: while the car heads along its link (within 11 degrees), not mid-turn onto a new one,
    // following its path (not after a jam's reverse has put it off its lane, nor at the end of its route).
    let maxLaneError=0,alignedSamples=0;for(let i=0;i<1800;i++){tick();const c=traffic.snapshot().cars[0];if(i>300&&c.alignment>.98&&!c.avoidCars&&c.stopped!=='end of route'){alignedSamples++;maxLaneError=Math.max(maxLaneError,c.laneError);}}const longRun=traffic.snapshot();
@@ -71,14 +71,144 @@ test('ambient cars move in Grove Street and pause with the world',async({page})=
  expect((await state()).traffic.error).toBeNull();expect(errors).toEqual([]);
 });
 
+test('packed road hazards stop ambient traffic and patrols but do not cap pursuits',async({page})=>{
+ test.setTimeout(120000);await page.goto('/models.html');
+ const result=await page.evaluate(async()=>{
+  const modules=['/src/simulation/WorldTraffic.ts','/src/simulation/WorldFleet.ts','/src/simulation/Simulation.ts',
+   '/src/assets/worldRoadMaterials.ts','/src/assets/staticWorldArchive.ts','/src/assets/ide.ts','/src/simulation/ScriptObjectViews.ts',
+   '/src/engine/ScmObjects.ts','/src/simulation/trafficRoute.ts','/src/vehicle/nativeCarCtrl.ts','/tests/fixtures/native-render-dependencies.ts',
+   '/src/simulation/WorldPolice.ts','/src/simulation/WantedSystem.ts','/src/assets/vehicleAnimations.ts'];
+  const [{WorldTraffic},{WorldFleet},{Simulation},{loadWorldRoadMaterials},{openStaticWorld},{readIdeAssociations},{ScriptObjectViews},
+   {ScmObjects},{trafficLinks,travelLink,trafficSignalApproach},{lanePoint},{THREE,RAPIER},{WorldPolice},{WantedSystem},{VehicleAnimationLibrary}]=
+   await Promise.all(modules.map(p=>import(p)));
+  await RAPIER.init();const sim=new Simulation(),scene=new THREE.Scene(),base=new URL('/play/world/',location.href).href;
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(200,.5,200).setTranslation(2490,12,1680));sim.respawn={x:2495,y:12.55,z:1687};sim.resetPlayer();sim.world.step();
+  const fleet=new WorldFleet(sim,scene,await loadWorldRoadMaterials(base),undefined,base),traffic=new WorldTraffic(sim,fleet,base);
+  const law=new WantedSystem(),police=new WorldPolice(sim,fleet,law,new VehicleAnimationLibrary(base),base);
+  const source=await openStaticWorld(base),resource=source.manifest.resources.find((r:{path:string})=>r.path==='ide/generic/dynamic2.ide');
+  if(!resource)throw new Error('Barrier IDE not found in the packed world');
+  const views=new ScriptObjectViews(scene,base,readIdeAssociations(await(await source.resource(resource)).text()),sim.world),objects=new ScmObjects();
+  try{
+   fleet.trafficPick=()=>({modelId:492});
+   for(let i=0;i<200&&!traffic.snapshot().cars.length;i++){traffic.update(i*2100);await new Promise(r=>setTimeout(r,20));}
+   const pilot=traffic as any,d=pilot.drivers[0],car=d?.car,areas=pilot.paths?.areas;
+   if(!car||!areas)throw new Error(JSON.stringify(traffic.snapshot()));
+   const links=[...areas.values()].flatMap((a:any)=>a.nodes.slice(0,a.vehicleCount)).filter(n=>Math.hypot(n.position[0]-2495,n.position[1]+1687)<60)
+    .flatMap(n=>trafficLinks(areas,n)).filter(l=>!l.navigation.bridgeLights&&!l.navigation.trafficLightState&&l.length>10);
+   const link=links.find(l=>links.some(n=>n.from===l.to&&l.dx*n.dx+l.dz*n.dz>.9&&l.navigation!==n.navigation));
+   const next=link&&links.find(n=>n.from===link.to&&link.dx*n.dx+link.dz*n.dz>.9&&link.navigation!==n.navigation);
+   if(!link||!next)throw new Error('No two straight packed road links');
+   const tr=travelLink(link),lane=lanePoint(tr,0),{x:fx,y:fy}=tr.forward,yaw=Math.atan2(-fx,fy),p={x:lane.x-fx*8,y:lane.y-fy*8,z:link.from.position[2]+.8};
+   const point=(distance:number)=>({x:p.x+fx*distance,y:p.y+fy*distance,z:p.z});
+   const at=point(4.5),away=point(30),barrier=objects.create(1459,away,{external:false,missionCleanup:false}).handle;
+   objects.setUsesCollision(barrier,false);
+   for(let i=0;i<150&&!views.bodyOf(barrier);i++){views.update(objects.all);await new Promise(r=>setTimeout(r,20));}
+   const objectBody=views.bodyOf(barrier);
+   if(!objectBody)throw new Error('Packed barrier COL did not load');
+   const colliders=Array.from({length:objectBody.numColliders()},(_,i)=>objectBody.collider(i).isEnabled());
+   let hazardReads=0,peds:{x:number;y:number;z:number}[]=[];
+   traffic.roadHazards=()=>{hazardReads++;const barriers:any[]=[];views.appendRoadBarriers(objects.all,barriers);return {peds,barriers};};
+   const place=(position:typeof p)=>{objects.setPosition(barrier,position);views.update(objects.all);};
+   const pose=(speed:number)=>{
+    Object.assign(d,{current:link,next,previous:undefined,currentLane:0,nextLane:0,seed:0,avoidCars:false,speedCode:1,speedMult:1,rails:undefined,railsLimit:undefined,temp:undefined});
+    car.car.body.setTranslation({x:p.x,y:p.z,z:-p.y},true);car.car.body.setRotation({x:0,y:Math.sin(yaw/2),z:0,w:Math.cos(yaw/2)},true);
+    car.car.body.setLinvel({x:fx*speed,y:0,z:-fy*speed},true);
+   };
+   const step=(ms=0)=>traffic.beforeStep(1/50,ms);
+   const pedals=()=>car.autopilot.native;
+   sim.player.position={x:p.x+10,y:p.z,z:-p.y};pose(0);step();const clearPhysics=pedals();
+   place(at);step();const stopPhysics={pedals:pedals(),reason:d.stopped};
+   d.avoidCars=true;step();const avoidPhysics=pedals();
+   place(away);d.avoidCars=false;step();const resumePhysics=pedals();
+   sim.player.position={x:p.x+120,y:p.z,z:-p.y};pose(4);
+   step();const clearRails=d.railsLimit;
+   place(at);
+   while((pilot.steps+1)&3)step();
+   const retainedBeforeStop=d.railsLimit;
+   step();const stopRails=d.railsLimit;
+   for(let i=0;i<12;i++)step();const stoppedSpeed=d.rails.speed;
+   place(away);
+   step();const retainedAfterRemoval=d.railsLimit;
+   while((pilot.steps+1)&3)step();
+   step();const resumeRails=d.railsLimit;
+   for(let i=0;i<12;i++)step();const resumedSpeed=d.rails.speed;
+   // Stage a red approach on the next loaded navigation link. The refresh must not execute the full hazard scan.
+   const approach=trafficSignalApproach(areas,next),nav=approach.navigation;
+   const dot=approach.travelSign===-1?6:-6,[dx,dy]=nav.direction,scale=dot/(dx*dx+dy*dy);
+   Object.assign(nav,{trafficLightState:1,trafficLightDirection:true,attachedTo:next.to.address,position:[p.x-scale*dx,p.y-scale*dy]});
+   pose(4);const beforeRed=hazardReads;step(14000);const red={limit:d.railsLimit,scans:hazardReads-beforeRed};
+   // Between refreshes a close pedestrian can still queue a hold; it does not replace the retained cap.
+   nav.trafficLightState=0;nav.bridgeLights=true;pose(4);
+   const beforeBridge=hazardReads;step();const bridge={limit:d.railsLimit,scans:hazardReads-beforeBridge};
+   nav.bridgeLights=false;pose(4);while(pilot.steps&3)step();
+   step();const pedBaseline=d.railsLimit;const b=car.car.body,bodyPos=b.translation(),r=b.rotation();
+   const forward=new THREE.Vector3(0,0,-1).applyQuaternion(new THREE.Quaternion(r.x,r.y,r.z,r.w));
+   const gap=car.nativeBody.boundsMax.y+1.5;
+   peds=[{x:bodyPos.x+forward.x*gap,y:-bodyPos.z-forward.z*gap,z:bodyPos.y+forward.y*gap}];step();
+   const pedHold={action:d.temp?.action,limit:d.railsLimit,speed:Math.hypot(b.linvel().x,b.linvel().z)};
+   traffic.dispose();peds=[];
+   const patrolCar=await police.spawnPatrol({x:p.x,y:p.z,z:-p.y},yaw),unit=police.units[0];
+   if(!patrolCar||!unit)throw new Error('No cruising patrol car');
+   Object.assign(police,{paths:pilot.paths,roadHazards:traffic.roadHazards});
+   Object.assign(unit,{link,cruiseNext:next});sim.player.position={x:p.x+50,y:p.z,z:-p.y};
+   const patrolBody=patrolCar.car.body;
+   patrolBody.setTranslation({x:p.x,y:p.z,z:-p.y},true);patrolBody.setRotation({x:0,y:Math.sin(yaw/2),z:0,w:Math.cos(yaw/2)},true);
+   const patrolStep=(dt=1/50)=>{police.beforeStep(dt,undefined,0);return patrolCar.autopilot.native;};
+   const clearPatrol=patrolStep();
+   place(at);const stopPatrol=patrolStep();
+   objects.remove(barrier);views.update(objects.all);const resumePatrol=patrolStep();
+   peds=[point(patrolCar.nativeBody.boundsMax.y+3)];
+   patrolBody.setLinvel({x:fx*4,y:0,z:-fy*4},true);
+   patrolStep();const queued={action:unit.pedStop?.action,honk:patrolCar.honkAtPed};
+   peds=[];const waitPatrol=patrolStep(),expiredPatrol=patrolStep(4),afterWait=patrolStep();
+   peds=[point(patrolCar.nativeBody.boundsMax.y+3)];patrolStep();const beforePursuit=hazardReads,interrupted=unit.pedStop?.action;
+   law.setLevel(1);patrolStep();const pursuit={mission:unit.mission,scans:hazardReads-beforePursuit,interrupted,action:unit.pedStop?.action??null};
+   return {colliders,clearPhysics,stopPhysics,avoidPhysics,resumePhysics,clearRails,retainedBeforeStop,stopRails,stoppedSpeed,
+    retainedAfterRemoval,resumeRails,resumedSpeed,red,bridge,pedBaseline,pedHold,clearPatrol,stopPatrol,resumePatrol,queued,waitPatrol,expiredPatrol,afterWait,pursuit};
+  }finally{views.dispose();traffic.dispose();police.dispose();fleet.dispose();sim.dispose();}
+ });
+ expect(result.colliders.length).toBeGreaterThan(0);
+ expect(result.colliders.every((enabled:boolean)=>!enabled)).toBe(true);
+ expect(result.clearPhysics.gas).toBeGreaterThan(0);
+ expect(result.stopPhysics).toMatchObject({reason:'barrier',pedals:{gas:0,brake:1}});
+ expect(result.avoidPhysics).toEqual(result.clearPhysics);
+ expect(result.resumePhysics).toEqual(result.clearPhysics);
+ expect(result.clearRails).toBeGreaterThan(0);
+ expect(result.retainedBeforeStop).toBe(result.clearRails);
+ expect(result.stopRails).toBe(0);
+ expect(result.stoppedSpeed).toBeLessThan(.02);
+ expect(result.retainedAfterRemoval).toBe(0);
+ expect(result.resumeRails).toBeGreaterThan(0);
+ expect(result.resumedSpeed).toBeGreaterThan(.4);
+ expect(result.red).toEqual({limit:0,scans:0});
+ expect(result.bridge).toEqual({limit:0,scans:0});
+ expect(result.pedBaseline).toBeGreaterThan(0);
+ expect(result.pedHold).toEqual({action:'brake',limit:result.pedBaseline,speed:0});
+ expect(result.clearPatrol.gas).toBeGreaterThan(0);
+ expect(result.stopPatrol).toMatchObject({gas:0,brake:1});
+ expect(result.resumePatrol).toEqual(result.clearPatrol);
+ expect(result.queued).toEqual({action:'wait',honk:true});
+ expect(result.waitPatrol).toMatchObject({gas:0,brake:.2});
+ expect(result.expiredPatrol).toEqual(result.waitPatrol);
+ expect(result.afterWait.brake).toBe(0);
+ expect(result.pursuit).toEqual({mission:'far',scans:0,interrupted:'wait',action:null});
+});
+
 test('traffic cars render on the streamed native roadway',async({page})=>{
  test.setTimeout(120000);await page.goto('/models.html');
  await page.evaluate(async()=>{
   const [{WorldTraffic},{WorldFleet},{Simulation},{loadWorldRoadMaterials},{installNativeScene},{THREE:T,RAPIER:R}]=await Promise.all(['/src/simulation/WorldTraffic.ts','/src/simulation/WorldFleet.ts','/src/simulation/Simulation.ts','/src/assets/worldRoadMaterials.ts','/src/simulation/nativeScene.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
   await R.init();const sim=new Simulation(),scene=new T.Scene(),base=new URL('/play/world/',location.href).href;
-  const worker=new Worker('/src/assets/staticWorld.worker.ts',{type:'module'}),receive=()=>new Promise<any>((resolve,reject)=>{worker.onmessage=({data})=>data.type==='error'?reject(new Error(data.message)):resolve(data);worker.onerror=e=>reject(new Error(e.message));});
-  let pending=receive();worker.postMessage({action:'initialize',base});await pending;
-  pending=receive();worker.postMessage({action:'region',id:1,region:{x:2490,y:-1700,radius:160,includeCollisionBounds:true}});const data=await pending;worker.terminate();
+  const worker=new Worker('/src/assets/staticWorld.worker.ts',{type:'module'}),receive=(type:string,followId?:number)=>new Promise<any>((resolve,reject)=>{
+   worker.onmessage=({data})=>{if(data.type==='error')reject(new Error(data.message));else if(data.type===type&&(followId===undefined||data.followId===followId))resolve(data);};
+   worker.onerror=e=>reject(new Error(e.message));
+  });
+  const data=await (async()=>{
+   try{
+    const ready=receive('ready');worker.postMessage({action:'initialize',base});await ready;
+    const terrain=receive('terrain',1);worker.postMessage({action:'region',id:1,region:{x:2490,y:-1700,radius:160,includeCollisionBounds:true}});return await terrain;
+   }finally{worker.terminate();}
+  })();
   const terrain=installNativeScene(sim.world,scene,data.parts,{datasetIdentity:data.datasetIdentity});sim.respawn={x:2495,y:13.5,z:1687};sim.resetPlayer();sim.world.step();
   const fleet=new WorldFleet(sim,scene,await loadWorldRoadMaterials(base),undefined,base),traffic=new WorldTraffic(sim,fleet,base);
   const renderer=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});renderer.setSize(1000,650);renderer.setClearColor(0x81b8d1);renderer.domElement.id='traffic-native-road';renderer.domElement.style.cssText='position:fixed;inset:0;z-index:99999';document.body.append(renderer.domElement);

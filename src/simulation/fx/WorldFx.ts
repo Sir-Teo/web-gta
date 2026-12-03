@@ -139,8 +139,15 @@ export class WorldFx implements WeaponFxHost {
  /** SurfaceInfos_c::IsShootThrough for a ray hit's collision face: CWorld::ProcessLineOfSight with doShootThroughCheck,
   * as every bullet line test passes it, skips such faces (chain-link fences, scaffold poles, see-through cloth). */
  isShootThrough(hit:Pick<RAPIER.RayColliderIntersection,'collider'|'featureType'|'featureId'>){
-  const source=this.collisionSources()?.get(hit.collider.handle)?.source;if(!source)return false;
-  const surface=nativeCollisionSurface(source,hit);return !!surface&&(this.surfaces?.get(surface.material)?.values.shootThrough??0)!==0;
+  return !!this.raySurfaceValues(hit)?.shootThrough;
+ }
+ isSeeThrough(hit:Pick<RAPIER.RayColliderIntersection,'collider'|'featureType'|'featureId'>){
+  return !!this.raySurfaceValues(hit)?.seeThrough;
+ }
+ private raySurfaceValues(hit:Pick<RAPIER.RayColliderIntersection,'collider'|'featureType'|'featureId'>){
+  const source=this.collisionSources()?.get(hit.collider.handle)?.source;
+  const surface=source&&nativeCollisionSurface(source,hit);
+  return surface&&this.surfaces?.get(surface.material)?.values;
  }
  /** CWeapon::DoBulletImpact: blood on peds, sparks on vehicles, the surface BULLET_FX elsewhere. */
  bulletHit(hit:FxHit,amount:number){

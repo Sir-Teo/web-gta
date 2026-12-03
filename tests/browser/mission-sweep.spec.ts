@@ -1,13 +1,16 @@
 import {test,expect} from '@playwright/test';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {dirname} from 'node:path';
 import {endStoryMission} from './freeRoam';
 import {missionBotTick} from './missionBot';
+import {smoke3RailKeys,type RailChaseSample} from './smoke3RailChase';
 import {sweepLiteralDestination,sweepEntranceForDestination} from './missionSweepTargets';
 /* Stage 2 of the porting pipeline (scripts/port/pipeline.mjs): launch missions headless, one after another, and
- * record how far each gets and why it stops. Skipped unless SWEEP is set:
+ * record how far each gets and why it stops. Skipped unless a mission list or a strict replay is requested:
  *
  *   SWEEP=11,12,13 SWEEP_SECONDS=120 npx playwright test tests/browser/mission-sweep.spec.ts --project=parallel
  *   SWEEP=story ...   every mission in the census's launch order (docs/port/census.json)
+ *   SWEEP_VERIFY_SWEET4=1 ...   require the actual SWEET_4 pass and its exact rewards
  *
  * Each mission is started as MAIN would start it (LOAD_AND_LAUNCH_MISSION_INTERNAL) from free roam at Grove Street.
  * An autopilot stands in for the player where it can: while the mission thread waits in a loop on a locate or
@@ -19,10 +22,14 @@ import {sweepLiteralDestination,sweepEntranceForDestination} from './missionSwee
  * SWEEP_PLAYER_ONLY=1 moves nobody but CJ (and what he rides): the mission's own characters have to get where the
  * script sends them by themselves, as they must for a player. Moving them along with CJ hides a homie who never
  * rides or drives to the point, which is what leaves a mission unfinishable in play. */
-const playerOnly=!!process.env.SWEEP_PLAYER_ONLY||!!process.env.SWEEP_BOT;
+const verifyIntro2=process.env.SWEEP_VERIFY_INTRO2==='1';
+const verifySweet4=process.env.SWEEP_VERIFY_SWEET4==='1'&&!verifyIntro2;
+/** SWEEP_NATIVE_STATE=1: use the objective bot without the sweep's health, wanted or locate overrides. */
+const nativeState=verifyIntro2||verifySweet4||process.env.SWEEP_NATIVE_STATE==='1';
 /** SWEEP_BOT=1: the objective bot (missionBot.ts) plays from the radar's blips, and the locate autopilot only steps in
  * while no blip asks anything. Implies SWEEP_PLAYER_ONLY. */
-const bot=!!process.env.SWEEP_BOT;
+const bot=nativeState||!!process.env.SWEEP_BOT;
+const playerOnly=bot||!!process.env.SWEEP_PLAYER_ONLY;
 /** SWEEP_WATCH=65,66,67: mission locals holding ped handles, logged with the progress line (where each is, what it
  * rides and the drive mission its vehicle runs), to see which NPC is not doing its part. */
 const watch=(process.env.SWEEP_WATCH??'').split(',').filter(Boolean);
@@ -36,10 +43,13 @@ const localInts=(process.env.SWEEP_LOCALS??'').split(',').filter(Boolean).map(Nu
 const stats=(process.env.SWEEP_STATS??'').split(',').filter(Boolean).map(s=>s.split('=').map(Number) as [number,number]);
 /** SWEEP_FLOATS=222,227: the mission thread's float locals, printed the same way. */
 const localFloats=(process.env.SWEEP_FLOATS??'').split(',').filter(Boolean).map(Number);
-const list=process.env.SWEEP??'';
+/** SWEEP_TRACE_SWEET4=1: capture the failure predicate, Greenwood damage and the start of the respray route. */
+const traceSweet4=verifySweet4||process.env.SWEEP_TRACE_SWEET4==='1';
+const sweet4Standoff=verifySweet4||process.env.SWEEP_SWEET4_STANDOFF==='1';
+const list=verifyIntro2?'12':verifySweet4?'17':process.env.SWEEP??'';
 test.skip(!list,'set SWEEP to a mission list to run the mission sweep');
-test('mission sweep',async({page})=>{
- const seconds=Number(process.env.SWEEP_SECONDS??90);
+test(verifyIntro2?'INTRO2 buys a haircut and a meal and returns to Grove Street':verifySweet4?'SWEET4 clears the gang, resprays and returns to Grove Street':'mission sweep',async({page})=>{
+ const seconds=Number(process.env.SWEEP_SECONDS??(verifyIntro2?720:verifySweet4?480:90));
  let ids:number[];
  if(list==='story'){
   const census=JSON.parse(readFileSync('docs/port/census.json','utf8'));
@@ -53,6 +63,25 @@ test('mission sweep',async({page})=>{
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling()?.snapshot()?.started??false),{timeout:60000}).toBe(true);
  await endStoryMission(page);
+ // A direct launch skips INTRO, which normally gives CJ $350. Restore that starting cash before the replay.
+ const intro2State=()=>page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),{game}=m.runtime;
+  return {cash:g.sim.money,hairdressing:game.stats.get(31),food:game.stats.get(20),
+   passes:game.stats.get(147),respect:game.stats.get(224),control:m.playerControl,area:game.currentArea,missionRunning:game.alreadyRunningAMissionScript};
+ });
+ const sweet4State=()=>page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),{game}=m.runtime;
+  return {cash:game.money,resprays:game.stats.get(138),evaded:game.stats.get(132),passes:game.stats.get(147),
+   respect:game.stats.get(224),wanted:game.wanted.level,freeResprays:game.freeResprays,control:m.playerControl,
+   frozen:g.sim.playerFrozen,missionRunning:game.alreadyRunningAMissionScript};
+ });
+ const smoke3State=()=>page.evaluate(()=>{
+  const m=(window as any).__game.missionForProfiling(),r=m.runtime,{game}=r;
+  return {passes:game.stats.get(147),respect:game.stats.get(224),control:m.playerControl,missionRunning:game.alreadyRunningAMissionScript,
+   missionFlag:game.onAMissionFlag?new DataView(r.scriptSpace.buffer,r.scriptSpace.byteOffset,r.scriptSpace.byteLength).getInt32(game.onAMissionFlag,true):0};
+ });
+ if(verifyIntro2)await page.evaluate(()=>{(window as any).__game.sim.money=350;});
+ const intro2Before=verifyIntro2?await intro2State():undefined;
  // These source-owned helpers run inside the browser like missionBotTick below.
  await page.evaluate(`window.__sweepLiteralDestination=${sweepLiteralDestination.toString()};window.__sweepEntranceForDestination=${sweepEntranceForDestination.toString()};`);
  // The script, decoded in the page with the game's own decoder, for the autopilot's look at what a thread waits on.
@@ -78,26 +107,117 @@ test('mission sweep',async({page})=>{
   }
   await page.evaluate(()=>{const r=(window as any).__game.missionForProfiling().runtime;try{r.world.setPedCoordinates(1,2495,-1687,13.4);}catch{}});
   await page.waitForTimeout(2000);
+  const sweet4Before=traceSweet4&&id===17?await sweet4State():undefined;
+  const smoke3Before=nativeState&&id===29?await smoke3State():undefined;
   const start=await page.evaluate(([id,stats])=>{
    const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
    for(const [stat,value] of stats)r.game.stats.set(stat,value);
    for(const slot of [...r.active])if(slot.thread.base>0)r.terminateAllWithName(slot.thread.name);
    r.game.alreadyRunningAMissionScript=false;g.setWantedLevel(0);
    (window as any).__sweepGaveUp=m.snapshot().gaveUp.length;(window as any).__sweep.pilot=undefined;
-   r.loadAndLaunchMission(id);return {threads:r.active.length};
+   if(id===29)(window as any).__sweep.smoke3Trace=undefined;
+   r.loadAndLaunchMission(id);return r.active.some((s:any)=>s.thread.base>0&&s.thread.thisMustBeTheOnlyMissionRunning);
   },[id,stats] as const);
   const timeline:{at:number;offset:number;decision:string}[]=[];
+  const railKeys=new Set<string>();
+  const releaseRailKeys=async()=>{for(const key of railKeys){await page.keyboard.up(key);railKeys.delete(key);}};
+  let ridingRail=false;
   let last:any,previous:any,teleports=0,samples=0,maxOffset=0,ended=false,lastAction='',rpgAimHeld=false;const waits=new Map<string,number>();
   const deadline=Date.now()+seconds*1000;
   while(Date.now()<deadline){
-   await page.waitForTimeout(500);
-   const s=await page.evaluate(([id,playerOnly,bot,watch,globals,localInts,localFloats])=>{
+   await page.waitForTimeout(ridingRail?70:500);
+   const s=await page.evaluate(([id,playerOnly,bot,nativeState,intro2Before,watch,globals,localInts,localFloats,traceSweet4,sweet4Standoff])=>{
     const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,sweep=(window as any).__sweep;
     const slot=r.active.find((a:any)=>a.thread.base>0&&a.thread.thisMustBeTheOnlyMissionRunning);
     const gaveUp=m.snapshot().gaveUp.slice((window as any).__sweepGaveUp);
     const said=()=>{const msg=r.game.messages;return [msg.briefs?.[0]?.key,...msg.big.map((style:any[])=>style[0]?.key)].filter(Boolean);};
-    if(!slot)return {ended:true,gaveUp,said:said(),passed:r.game.missionPassedKey??null};
+    const arrestState=()=>{
+     const entry=g.carEntry(),car=entry.car,peds=g.pedestrians();
+     return {wanted:r.world.hasCharBeenArrested(1),task:peds?.carArrestState??null,phase:entry.phase??null,
+      occupied:car?.occupied??false,forcedStop:car?.arrestedDriver??false,knockdown:g.sim.knockdown,
+      doorRatios:car?.doors.slice(2,4).map((door:any)=>Math.abs(door.ratio))??null};
+    };
+    if(!slot){
+     if(traceSweet4&&id===17&&sweep.sweet4Trace){
+      const arrest=arrestState();
+      sweep.sweet4Trace.playerEnd=arrest.wanted?'arrested':r.world.isPlayerDead()?'dead':'playing';
+      sweep.sweet4Trace.arrestEnd={gameTimeMs:g.gameTimeMs(),at:r.world.pedPosition(1),...arrest};
+     }
+     return {ended:true,gaveUp,said:said(),passed:r.game.missionPassedKey??null,railChase:undefined};
+    }
     const t=slot.thread,block=sweep.missions[id],offset=t.ip-t.base,fileOffset=block.start+offset;
+    if(traceSweet4&&id===17&&!sweep.sweet4Trace){
+     const trace=sweep.sweet4Trace={damage:{} as Record<string,{count:number;loss:number}>,collisionContacts:{} as Record<string,{count:number;loss:number}>,recentDrops:[] as unknown[],
+      milestones:{} as Record<number,unknown>,pursuitStart:[] as unknown[],pursuitTail:[] as unknown[],pursuitFirstApproach:[] as unknown[],
+      pursuitApproach:[] as unknown[],failure:null as unknown,watched:false,blast:undefined as unknown};
+     const original=t.updateCompareFlag;
+     t.updateCompareFlag=function(this:any,value:boolean,negated:boolean){
+      // These IS_CHAR_DEAD and IS_CAR_DEAD checks go directly to SWE4_04.
+      const file=block.start+this.currentInstruction.offset-this.base;
+      if(value&&[576735,576740,576745,576784].includes(file)&&!trace.failure){
+       const int=(i:number)=>this.locals.getInt32(i*4,true),ride=m.vehicles.entity(int(543));
+       const p=ride?.car?.body.translation();
+       trace.failure={file,stage:this.globals.getInt32(6637*4,true),wave:int(77),car:{health:ride?.health,wrecked:ride?.wrecked,drowning:ride?.drowning,at:p&&[p.x,-p.z,p.y]},
+        crew:[394,401,408].map(i=>({handle:int(i),health:m.peds.healthOf(int(i))}))};
+      }
+      return original.call(this,value,negated);
+     };
+     const weapons=g.weapons(),explode=weapons.explode;
+     weapons.explode=function(this:any,at:{x:number;y:number;z:number},type:number,victim?:{modelId?:number;lastWeaponDamage?:number},...args:unknown[]){
+      const previous=trace.blast;
+      trace.blast={type,at:[at.x,-at.z,at.y],sourceModel:victim?.modelId,sourceHandle:victim&&m.vehicles.handleOf(victim),sourceLastWeapon:victim?.lastWeaponDamage};
+      try{return explode.call(this,at,type,victim,...args);}finally{trace.blast=previous;}
+     };
+    }
+    if(traceSweet4&&id===17&&!sweep.sweet4Trace.watched){
+     const e=m.vehicles.entity(t.locals.getInt32(543*4,true)),trace=sweep.sweet4Trace;
+     if(e?.car){
+      trace.watched=true;
+      let health=e.health;
+      Object.defineProperty(e,'health',{configurable:true,get:()=>health,set:(next:number)=>{
+       const loss=health-next;
+       if(loss>.01){
+        const path=(new Error().stack??'').split('\n').slice(2,5).map(line=>line.trim().replace(/https?:\/\/[^/]+\//,'')).join(' < ');
+        const row=trace.damage[path]??={count:0,loss:0};
+        row.count++;row.loss+=loss;
+        const p=e.car.body.translation();
+        const by=e.lastDamagedBy,stage=t.globals.getInt32(6637*4,true),wave=t.locals.getInt32(77*4,true);
+        let collision;
+        if(path.includes('collisionDamage')){
+         const world=g.sim.world,sources=g.terrainForProfiling()?.sources;
+         const contacts:{kind:string;model:string|number|null;impulse:number;peak:number;normal:number[]}[]=[];
+         const body=e.car.body;
+         for(let i=0;i<body.numColliders();i++){
+          const own=body.collider(i);
+          world.contactPairsWith(own,(other:import('@dimforge/rapier3d-compat').Collider)=>{
+           if(!other||other.isSensor()||other.handle===g.sim.playerCollider.handle)return;
+           const parent=other.parent(),car=parent&&e.otherCar?.(parent.handle),source=sources?.get(other.handle);
+           const kind=car?'car':source?.entityKind??(parent&&!parent.isFixed()?'dynamic':'fixed');
+           world.contactPair(own,other,(manifold:import('@dimforge/rapier3d-compat').TempContactManifold,flipped:boolean)=>{
+            if(!manifold.numSolverContacts())return;
+            let impulse=0,peak=0;for(let j=0;j<manifold.numContacts();j++){const n=manifold.contactImpulse(j);impulse+=n;peak=Math.max(peak,n);}
+            if(peak<=0)return;
+            const n=manifold.normal(),s=flipped?1:-1;
+            contacts.push({kind,model:car?.modelId??source?.modelName??null,impulse,peak,normal:[n.x*s,-n.z*s,n.y*s]});
+           });
+          });
+         }
+         contacts.sort((a,b)=>b.peak-a.peak);
+         const strongest=contacts[0],name=strongest?`${strongest.kind}:${strongest.model??'unknown'}`:'no solver impulse';
+         const entry=trace.collisionContacts[`${stage}:${wave}:${name}`]??={count:0,loss:0};
+         entry.count++;entry.loss+=loss;
+         const pilot=g.scriptCars().missions.get(e);
+         collision={intensity:e.collisionIntensity,contacts:contacts.slice(0,4),
+          pilot:pilot&&{kind:pilot.kind,goal:[pilot.goal.x,-pilot.goal.z,pilot.goal.y],recovery:pilot.recovery?.kind}};
+        }
+        trace.recentDrops.push({from:health,to:next,stage,wave,at:[p.x,-p.z,p.y],path,
+         weapon:e.lastWeaponDamage,byPed:by?.ped&&m.peds.handleOf(by.ped),blast:trace.blast,collision});
+        if(trace.recentDrops.length>24)trace.recentDrops.shift();
+       }
+       health=next;
+      }});
+     }
+    }
     // The area and locate checks the script makes on CJ, as it makes them (from any subroutine): the last is kept for
     // the bot (window.__scriptPoll), floats read through the thread so a variable's value is the one tested.
     if(!t.__pollHook){t.__pollHook=true;const original=t.updateCompareFlag;
@@ -107,7 +227,7 @@ test('mission sweep',async({page})=>{
         const w=window as any;w.__scriptPoll=poll;(w.__scriptPolls??=new Map()).set(poll.name+poll.floats.join(),poll);}}catch{}
       return original.apply(this,args);};}
     // Keep CJ alive and out of trouble.
-    try{r.world.setPedHealth(1,100);}catch{}g.setWantedLevel(0);
+    if(!nativeState){try{r.world.setPedHealth(1,100);}catch{}g.setWantedLevel(0);}
     // A published cutscene plays: skipped, as the player's skip button would (SkipCutscene), so a sweep is not minutes of them.
     if(r.game.cutscene.running)g.skipCutscene?.();
     // The autopilot. Its candidates are the locate and area tests with literal coordinates round where the thread
@@ -120,13 +240,119 @@ test('mission sweep',async({page})=>{
     const state=sweep.pilot??={offset:-1,since:performance.now(),turn:0,lastKey:'',lastAt:0},now=performance.now();
     if(Math.abs(state.offset-offset)>40){state.offset=offset;state.since=now;state.turn=0;}
     else if(now-state.since>15000){state.since=now;state.turn++;}
-    let moved=false,botAction:unknown=null;
+    let moved=false,botAction:unknown=null,railChase:RailChaseSample|undefined;
+    if(nativeState&&id===29&&t.name==='SMOKE3'){
+     const int=(i:number)=>t.locals.getInt32(i*4,true),ride=int(54),trainHandle=int(40);
+     const smoke=m.peds.rideOf(r.globals.getInt32(130*4,true));
+     const playerRide=r.world.pedVehicle(1),engine=m.vehicles.entity(trainHandle)?.carriage,bike=m.vehicles.entity(ride);
+     if(m.playerControl&&ride>0&&playerRide===ride&&smoke?.vehicle===ride&&!smoke.offset){
+      const body=bike?.car?.body;
+      if(body&&engine&&bike.occupied&&!bike.scriptDriven){
+       const p=body.translation(),q=body.rotation(),v=body.linvel();
+       // Only the measured rail corridor, while live actors ride this mission train.
+       if(p.x<2240&&-p.z< -1610){
+        const roof=[34,35,36,37].map(int).filter(h=>m.peds.exists(h)&&!m.peds.isDead(h)&&m.peds.rideOf(h)?.vehicle===trainHandle&&m.peds.rideOf(h)?.offset);
+        if(roof.length){
+         let tail=engine;while(tail.next)tail=tail.next;
+         const [cx,cy]=tail.position,[fx,fy]=tail.forward,half=tail.model.boxLength/2;
+         railChase={position:[p.x,-p.z],forward:[-2*(q.x*q.z+q.w*q.y),1-2*(q.x*q.x+q.y*q.y)],
+          speed:Math.hypot(v.x,v.z),yawRate:body.angvel().y,trainSpeed:Math.abs(engine.speed)*50,
+          roof:roof.map(h=>{const {x,y}=r.world.pedPosition(h);return [x,y];}),trainRear:[cx-fx*half,cy-fy*half]};
+         botAction={action:'ride beside the rails'};
+        }
+       }
+      }
+     }
+     if(int(80)===2){
+      const trace=sweep.smoke3Trace??={parkedCar:[],handoffs:[],ejections:[],riding:false,lastCarState:''};
+      trace.crossingCar??=m.vehicles.entity(int(57));
+      // Releasing the script handle does not remove the wreck from the world.
+      const parked=trace.crossingCar?.disposed?undefined:trace.crossingCar;
+      const at=r.world.pedPosition(1),ms=g.gameTimeMs();
+      if(int(108)>0||parked){
+       const p=parked?.car?.body.translation(),covered=p?g.sim.collisionLoaded(p.x,p.z):null;
+       const state={stage:int(108),covered,waiting:parked?.waitingForCollision??null,enabled:parked?.car?.body.isEnabled()??null,
+        health:parked?.health??null,engineHit:parked?parked.lastDamagedBy?.car===m.vehicles.entity(trainHandle):null};
+       const key=JSON.stringify(state);
+       if(key!==trace.lastCarState){trace.lastCarState=key;trace.parkedCar.push({ms,at,train:engine?.position,car:p,...state});}
+      }
+      if(trace.riding!==!!railChase){
+       trace.riding=!!railChase;trace.handoffs.push({ms,at,riding:trace.riding,playerRide,smokeRide:smoke?.vehicle,
+        control:m.playerControl,occupied:bike?.occupied,scriptDriven:bike?.scriptDriven,knockdown:g.sim.knockdown,train:engine?.position});
+      }
+      // Capture the solver step of a dismount before the objective bot can act.
+      if(railChase&&!bike.__sweepEjectionTrace){
+       bike.__sweepEjectionTrace=true;
+       const original=bike.afterStep;
+       bike.afterStep=function(this:import('../../src/simulation/WorldBike').WorldBike){
+        const occupied=this.occupied,result=original.call(this);
+        if(occupied&&!this.occupied){
+         const {world}=g.sim,sources=g.terrainForProfiling()?.sources,fleet=g.fleet(),contacts:{model:string;impulse:number}[]=[];
+         for(let i=0;i<this.body.numColliders();i++){
+          const own=this.body.collider(i);
+          world.contactPairsWith(own,(other:import('@dimforge/rapier3d-compat').Collider)=>{
+           const owner=other.parent()?.handle;
+           if(other.isSensor()||owner===this.body.handle)return;
+           world.contactPair(own,other,(manifold:import('@dimforge/rapier3d-compat').TempContactManifold)=>{
+            let impulse=0;for(let j=0;j<manifold.numContacts();j++)impulse+=manifold.contactImpulse(j);
+            if(impulse<=0)return;
+            const vehicle=owner===undefined?undefined:fleet.carByBody(owner)??fleet.vehicleByBody(owner)??[...fleet.trains].find(train=>train.body.handle===owner);
+            const model=vehicle&&vehicle===trace.crossingCar?'SMOKE3 parked car':
+             sources?.get(other.handle)?.modelName??(vehicle?`vehicle ${vehicle.modelId}`:`body ${owner??'fixed'}`);
+            contacts.push({model,impulse});
+           });
+          });
+         }
+         trace.ejections.push({ms:g.gameTimeMs(),at:this.body.translation(),knockdown:g.sim.knockdown,
+          contacts:contacts.sort((a,b)=>b.impulse-a.impulse).slice(0,5)});
+        }
+        return result;
+       };
+      }
+     }
+    }
     // The objective bot first: while a blip asks something, it plays and the locate autopilot waits.
-    if(bot){try{botAction=(window as any).__missionBotTick(.5);}catch(error){botAction={error:String(error)};}if(botAction)moved=true;}
+    if(bot&&!railChase){
+     // INTRO2 needs one purchase per stop. Quit through the menu once its budget shows a sale.
+     const {currentArea,stats,menus}=r.game;
+     const doneShopping=intro2Before&&menus.inUse.some(Boolean)&&(currentArea===2&&stats.get(31)>intro2Before.hairdressing||currentArea===5&&stats.get(20)>intro2Before.food);
+     try{botAction=doneShopping?{action:'menu back'}:(window as any).__missionBotTick(.5,id===17&&sweet4Standoff);}catch(error){botAction={error:String(error)};}
+    }
+    if(botAction)moved=true;
+    if(traceSweet4&&id===17){
+     const stage=t.globals.getInt32(6637*4,true),{milestones,pursuitStart,pursuitTail,pursuitFirstApproach,pursuitApproach}=sweep.sweet4Trace;
+     if(stage>=5&&stage<=7&&!milestones[stage]){
+      milestones[stage]={wave:t.locals.getInt32(77*4,true),wanted:r.game.wanted.level,at:r.world.pedPosition(1),botAction,
+       radar:r.game.radar.traces.filter((b:any)=>b.tracking&&!b.shortRange&&b.display!==0&&b.sprite===63).map((b:any)=>b.position)};
+     }
+     if(stage===6){
+      const handle=t.locals.getInt32(543*4,true),car=m.vehicles.entity(handle);
+      if(car?.car){
+       const pilot=g.scriptCars().missions.get(car),p=car.car.body.translation(),v=car.car.body.linvel();
+       const nearBay=Math.hypot(p.x-2067.4,p.z-1831.2)<65;
+       const order=(window as any).__missionBot?.drive;
+       // A newly queued bot order is not the controller result from the last simulation step.
+       const entry={wallTimeMs:now,gameTimeMs:g.gameTimeMs(),at:[p.x,-p.z,p.y],velocity:[v.x,-v.z,v.y],heading:r.world.vehicleHeading(handle),wheels:car.wheelsOnGround,
+        health:car.health,botAction,playerDrivingTask:car.occupied&&car.scriptDriven,arrest:arrestState(),
+        wantedLevel:r.game.wanted.level,chaos:r.game.wanted.chaos,area:r.game.currentArea,weatherRegion:g.weather().region,
+        order:order?.vehicle===handle?{cruise:order.requestedCruise,style:order.style,mode:order.driveStyle,goal:[order.x,order.y,order.z]}:null,
+        pedals:{gas:car.gasPedal,brake:car.audio.brakePedal,handbrake:car.audio.handbrake},
+        autopilot:car.autopilot?.native??null,roadControl:pilot?.roadControl??null,
+        mission:pilot&&{kind:pilot.kind,cruise:pilot.cruise,style:pilot.style,goal:[pilot.goal.x,-pilot.goal.z,pilot.goal.y],link:pilot.link?.to.position,
+         next:(pilot.route[0]??pilot.cruiseNext)?.to.position,previous:pilot.previousLink?.to.position,recovery:pilot.recovery?.kind,tempAction:pilot.temp?.action??null}};
+       if(pursuitStart.length<40)pursuitStart.push(entry);
+       pursuitTail.push(entry);if(pursuitTail.length>64)pursuitTail.shift();
+       if(nearBay){
+        if(pursuitFirstApproach.length<32)pursuitFirstApproach.push(entry);
+        pursuitApproach.push(entry);if(pursuitApproach.length>64)pursuitApproach.shift();
+       }
+      }
+     }
+    }
     // With the bot playing, the locate teleport is a last resort: only after a minute with no blip asking anything
     // (a tick between a cutscene clearing the blips and the next objective adding them sent CJ ahead of his homies).
     if(botAction||!bot)state.botIdleSince=now;
-    const ahead=botAction||bot&&now-(state.botIdleSince??now)<60000?undefined:near.length?near[state.turn%near.length]:undefined;
+    const ahead=nativeState||botAction||bot&&now-(state.botIdleSince??now)<60000?undefined:near.length?near[state.turn%near.length]:undefined;
     const mayMove=m.playerControl&&!r.game.cutscene.running&&!g.entryExits()?.active;
     // A loop that waits for CJ in a car or on a bike the script named (the BMX, Sweet's Greenwood) puts him in it.
     // Not while the bot is playing: it gets into what the blips ask, and a check nearby may only be a fail test.
@@ -182,11 +408,32 @@ test('mission sweep',async({page})=>{
      const handle=String(local).startsWith('g')?(t as any).globals.getInt32(Number(String(local).slice(1))*4,true):t.locals.getInt32(Number(local)*4,true);
      const seq=(()=>{try{const n=r.world.pedSequenceProgress?.(handle);return n===undefined||n<0?'':` seq${n}`;}catch{return '';}})()
       // The ped's running order and whether it follows the player (the group's default task).
-      +(()=>{try{const e=m.peds.entity(handle);return e?` ${e.order?.kind??'idle'}${e.order?.kind==='playAnim'?`:${e.order.clip}`:''}${e.follow?' fol':''}${e.view?.reactionName?` r:${e.view.reactionName}`:''}`:'';}catch{return '';}})();
+      +(()=>{try{const e=m.peds.entity(handle),d=e?.driveBy;return e?` ${e.order?.kind??'idle'}${e.order?.kind==='playAnim'?`:${e.order.clip}`:''}${e.follow?' fol':''}${e.view?.reactionName?` r:${e.view.reactionName}`:''}${d?` driveby:${d.target.handle??d.target.kind}/${d.shots}${traceSweet4&&d.sight?` sight:${d.sight.clear?'open':'blocked'}`:''}`:''}`:'';}catch{return '';}})();
      try{const p=r.world.pedPosition(handle),v=r.world.pedVehicle?.(handle)??0,car=v>0?m.vehicles.entity(v):undefined,mission=car?g.scriptCars().missions.get(car):undefined,lv=car?.car?.body?.linvel?.()??car?.body?.linvel?.();
       return `${local}@ ${p.x.toFixed(0)},${p.y.toFixed(0)},${p.z.toFixed(0)}${seq} ${v>0?`veh ${v} ${lv?Math.hypot(lv.x,lv.z).toFixed(1):'?'}m/s ${mission?`${mission.kind}->${mission.goal.x.toFixed(0)},${(-mission.goal.z).toFixed(0)} r${mission.route?.length??0}${mission.recovery?` rec${mission.recovery.kind}`:''}`:'no mission'} ${(()=>{const q=(car.car?.body??car.body)?.rotation?.();return q?`up${(1-2*(q.x*q.x+q.z*q.z)).toFixed(2)}`:'';})()} ${(car.car?.body??car.body)?.isEnabled?.()===false?'DISABLED':''} ${car.autopilot?.native?`g${car.autopilot.native.gas.toFixed(1)} s${car.autopilot.native.steerAngle.toFixed(2)} b${car.autopilot.native.brake.toFixed(1)}`:''}`:'on foot'}`;}
      catch(e){return `${local}@ ${handle} ${String(e).slice(0,40)}`;}
     })];
+    if(railChase&&railChase.position[0]>2150&&railChase.speed<2){
+     const body=m.vehicles.entity(r.world.pedVehicle(1)).car.body,world=g.sim.world;
+     const sources=g.terrainForProfiling()?.sources,fleet=g.fleet(),contacts=new Set<string>();
+     for(let i=0;i<body.numColliders();i++){
+      const own=body.collider(i);
+      world.contactPairsWith(own,(other:import('@dimforge/rapier3d-compat').Collider)=>{
+       if(!other||other.isSensor())return;
+       world.contactPair(own,other,(manifold:import('@dimforge/rapier3d-compat').TempContactManifold)=>{
+        if(!manifold.numSolverContacts()||Math.abs(manifold.normal().y)>.7)return;
+        const owner=other.parent()?.handle,car=owner===undefined?undefined:fleet?.carByBody(owner);
+        contacts.add(sources?.get(other.handle)?.modelName??(car?`car ${car.modelId}`:`body ${owner??'fixed'}`));
+       });
+      });
+     }
+     if(contacts.size)watched.push(`rail contacts ${[...contacts].join(', ')}`);
+    }
+    if(traceSweet4&&botAction&&typeof botAction==='object'&&'target' in botAction){
+     const plan=(window as any).__missionBot?.crewPlan,goal=plan?.vantage;
+     if(plan?.target===botAction.target)watched.push(`crew target ${plan.target} at ${plan.at.x.toFixed(1)},${plan.at.y.toFixed(1)},${plan.at.z.toFixed(1)}`
+      +` rejected ${plan.rejected.length}${goal?` ${goal.route} goal ${goal.point.x.toFixed(1)},${goal.point.y.toFixed(1)},${goal.point.z.toFixed(1)}`:''}`);
+    }
     // A watched ped losing health, with what hurt him: the first sign of a homie about to fail the mission.
     const hurt:string[]=[],hp=(window as any).__watchHp??={};
     // CJ's last vehicle: a line whenever it loses over 50 health, is wrecked or drowning, or is gone, with where it is
@@ -211,9 +458,15 @@ test('mission sweep',async({page})=>{
      }
      hp[local]=health;
     }
-    return {ended:false,offset,name:t.currentInstruction?.name??null,moved,gaveUp,loop,said:said(),bot:botAction,watched,hurt};
-   },[id,playerOnly,bot,watch,globals,localInts,localFloats] as const);
+    return {ended:false,offset,name:t.currentInstruction?.name??null,moved,gaveUp,loop,said:said(),bot:botAction,watched,hurt,railChase};
+   },[id,playerOnly,bot,nativeState,intro2Before,watch,globals,localInts,localFloats,traceSweet4,sweet4Standoff] as const);
    samples++;previous=last;last=s;
+   ridingRail=!!s.railChase;
+   if(s.railChase){
+    const keys=smoke3RailKeys(s.railChase);
+    for(const key of railKeys)if(!keys.includes(key)){await page.keyboard.up(key);railKeys.delete(key);}
+    for(const key of keys)if(!railKeys.has(key)){await page.keyboard.down(key);railKeys.add(key);}
+   }else if(railKeys.size)await releaseRailKeys();
    // The bot picks a shop menu's item with the cross button (sprint), as the interior-shops spec does.
    if((s.bot as {action?:string}|null)?.action==='menu accept'){await page.keyboard.down('ShiftLeft');await page.waitForTimeout(150);await page.keyboard.up('ShiftLeft');}
    // Triangle is the enter-car key.
@@ -240,16 +493,47 @@ test('mission sweep',async({page})=>{
    maxOffset=Math.max(maxOffset,s.offset??0);if(s.name)waits.set(s.name,(waits.get(s.name)??0)+1);
    if(s.gaveUp.length)break;
   }
+  await releaseRailKeys();
   if(rpgAimHeld)await page.mouse.up({button:'right'});
   const size=await page.evaluate(id=>{const b=(window as any).__sweep.missions[id];return b.end-b.start;},id);
   const name=await page.evaluate(id=>{const b=(window as any).__sweep.missions[id];const i=b.instructions.find((x:any)=>x.name==='SCRIPT_NAME');return i?.parameters[0]?.value??String(id);},id);
   // The commands the game skipped in this mission (no world member yet), with how often.
   const skipped=await page.evaluate(name=>(window as any).__game.missionForProfiling().snapshot().skipped.filter((e:any)=>e.thread===name).map((e:any)=>`${e.command}×${e.count}`),name);
-  const result={id,name,started:start.threads>0,ended,gaveUp:last?.gaveUp??[],skipped,pageErrors:errors.slice(before),
-   said:last?.said??[],saidBefore:previous?.said??[],
+  const intro2After=intro2Before?await intro2State():undefined;
+  const sweet4After=sweet4Before?await sweet4State():undefined;
+  const smoke3After=smoke3Before?await smoke3State():undefined;
+  const smoke3Trace=smoke3Before?await page.evaluate(()=>{
+   const trace=(window as any).__sweep.smoke3Trace;
+   return trace?{parkedCar:trace.parkedCar,handoffs:trace.handoffs,ejections:trace.ejections}:undefined;
+  }):undefined;
+  const sweet4Trace=sweet4Before?await page.evaluate(()=>(window as any).__sweep.sweet4Trace):undefined;
+  const result={id,name,started:start,ended,gaveUp:last?.gaveUp??[],skipped,pageErrors:errors.slice(before),
+   passed:last?.passed??null,said:last?.said??[],saidBefore:previous?.said??[],
    reached:+(maxOffset/size*100).toFixed(1),waitingOn:last?.ended?null:last?.name??null,waitingAt:last?.ended?null:last?.offset??null,loop:last?.loop??[],teleports,samples,
-   topWaits:[...waits].sort((a,b)=>b[1]-a[1]).slice(0,5),timeline:timeline.slice(0,80)};
+   topWaits:[...waits].sort((a,b)=>b[1]-a[1]).slice(0,5),timeline:timeline.slice(0,80),intro2Before,intro2After,sweet4Before,sweet4After,sweet4Trace,smoke3Before,smoke3After,smoke3Trace};
   results.push(result);console.log(JSON.stringify(result));
-  mkdirSync('artifacts/port',{recursive:true});writeFileSync('artifacts/port/sweep.json',JSON.stringify({generated:new Date().toISOString(),seconds,results},null,1)+'\n');
+  const report=verifyIntro2?'intro2-replay':traceSweet4?sweet4Standoff?'sweet4-standoff-trace':'sweet4-trace':nativeState?'native-state-sweep':'sweep';
+  const reportPath=process.env.SWEEP_REPORT_PATH??`artifacts/port/${report}.json`;
+  mkdirSync(dirname(reportPath),{recursive:true});writeFileSync(reportPath,JSON.stringify({generated:new Date().toISOString(),seconds,results},null,1)+'\n');
+  if(intro2Before&&intro2After){
+   expect(result).toMatchObject({started:true,ended:true,passed:'INTRO_2',gaveUp:[],skipped:[],pageErrors:[]});
+   expect(intro2After).toMatchObject({passes:intro2Before.passes+1,respect:intro2Before.respect+3,control:true,area:0,missionRunning:false});
+   const haircutCost=intro2After.hairdressing-intro2Before.hairdressing,mealCost=intro2After.food-intro2Before.food;
+   expect(haircutCost).toBeGreaterThan(0);
+   expect(mealCost).toBeGreaterThan(0);
+   expect(intro2After.cash).toBe(intro2Before.cash-haircutCost-mealCost);
+  }
+  if(nativeState&&sweet4Before&&sweet4After&&(verifySweet4||result.passed==='SWEET_4')){
+   expect(result).toMatchObject({started:true,ended:true,passed:'SWEET_4',gaveUp:[],skipped:[],pageErrors:[]});
+   expect(sweet4After).toMatchObject({
+    cash:sweet4Before.cash+500,resprays:sweet4Before.resprays+1,evaded:sweet4Before.evaded+2,
+    passes:sweet4Before.passes+1,respect:sweet4Before.respect+6,freeResprays:false,
+    wanted:0,control:true,frozen:false,missionRunning:false,
+   });
+  }
+  if(smoke3Before&&result.passed==='SMOKE_3'){
+   expect(result).toMatchObject({started:true,ended:true,gaveUp:[],skipped:[],pageErrors:[]});
+   expect(smoke3After).toEqual({passes:smoke3Before.passes+1,respect:smoke3Before.respect+5,control:true,missionRunning:false,missionFlag:0});
+  }
  }
 });

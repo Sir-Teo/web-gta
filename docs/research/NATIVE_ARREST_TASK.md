@@ -1,8 +1,8 @@
 # Captured arrest-task choices and reach
 
-The existing on-foot police arrest helper now uses the executable's horizontal radius and
-separate height limit. TASK_CHAR_ARREST_CHAR itself remains skipped while its complete task
-integration is developed; the captures below establish task decisions, not a completed port.
+The on-foot and upright-car police arrest paths use these captures for the task transitions.
+`TASK_CHAR_ARREST_CHAR` itself remains skipped; the captures establish task decisions,
+not the complete command integration.
 
 ## Reproduction
 
@@ -43,8 +43,8 @@ point (3, 0, 2) therefore qualifies, even though its full 3D distance exceeds th
 input of 3.00000001 rounds to 3 in native float storage and qualifies too; 3.0001 fails.
 A height of 2.0001 fails. The next-subtask path uses the same horizontal/height limits.
 
-The pinned PC ControlSubTask body follows a retail-call return and uses a full 3D radius;
-that candidate is not evidence for the observed executable's reach. `copCanArrest` now follows
+The older gta-reversed `ControlSubTask` candidate follows a retail-call return and uses a full
+3D radius; that candidate is not evidence for the observed executable's reach. `copCanArrest` follows
 the captured float32 test in both renderer Y-up and native Z-up frames. Eleven captured
 eligibility cases compare against real SetDownTime(100000) calls, including rejection and
 float boundaries. The down-time call occurs before the current task's abort check: a task
@@ -63,7 +63,25 @@ arrest task for a zero-health input, while the control method finishes that targ
 This does not establish that the isolated next-method input occurs during normal gameplay.
 Task constructors/factory internals, vehicle forces, animation/ped-state changes, player-specific
 speech/pursuit queries and the complete native scheduler are outside the probe. The full
-script command, vehicle-door choreography and NPC arrested-state integration remain unfinished.
+script command and NPC arrested-state integration remain unfinished.
+
+## Upright-car arrest in the browser
+
+The PC reference is `pedrokilo/ReSA@d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7`,
+under `source/game_sa`. `TaskComplexArrestPed` selects the door and transitions
+to `TaskSimpleArrestPed` after a successful opening. `TaskComplexEnterCar`
+provides a 0.5-unit approach radius and checks the NPC speed threshold, 0.1
+native units/frame (5 units/s), after alignment and after the opening.
+`TaskSimpleArrestPed` plays `ARRESTgun`; `CAutomobile::ProcessAI` applies zero
+gas, full brake and handbrake in `STATUS_FORCED_STOP` with an arrested driver.
+
+The browser uses the actual front-door anchors, alignment and outside-open IFP
+clips and timed door articulation. It holds CJ in the driver's seat until
+the busted restart, without applying the on-foot fall task. This path does not
+port the complete native door reservation, clearance geometry, line-up motion,
+body reaction when the car escapes, or destroy-car fallback. Player passengers,
+scripted NPC suspects and the finer lock-state distinctions are outside this
+checkpoint.
 
 ## Validation
 

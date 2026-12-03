@@ -1,5 +1,5 @@
 import type {Vec3} from '../core/math';
-import {CRIME,NativeWanted} from './nativeWanted';
+import {CRIME,NativeWanted,type WantedDecayContext} from './nativeWanted';
 export {CRIME};
 /** Player wanted state: native CWanted chaos, crime queue, witnesses and decay, plus the browser officers' last-known
  * position search. `arrested` is PEDSTATE_ARRESTED: CPlayerInfo::ArrestPlayer keeps the wanted level, which sets the
@@ -30,13 +30,13 @@ export class WantedSystem {
  /** CWanted::RegisterCrime_Immediately. */
  registerCrimeImmediately(type:number,victim:string,dontCare=false){if(!this.arrested)this.native.registerCrimeImmediately(type,victim,dontCare);}
  see(position:Vec3){if(this.level){this.sighted=true;this.lastKnown={...position};}}
- /** CWanted::Update. `elusive`: default/desert weather region or interior; `elusiveVehicle`: law vehicle, helicopter or plane. */
- tick(dt:number,alive=true,elusive=false,elusiveVehicle=false){
+ /** CWanted::Update. */
+ tick(dt:number,alive=true,decay?:WantedDecayContext){
   // CPlayerPed::ProcessControl runs CWanted::Update before its dead or dying return, so the queue and decay go on
   // through the wasted sequence; the level stays until RestorePlayerStuffDuringResurrection clears it. The police
   // presence is asked only on the once-a-second decay step.
   void alive;
-  const before=this.level;this.native.update(dt,()=>this.presence(18)>0,elusive,elusiveVehicle);
+  const before=this.level;this.native.update(dt,()=>this.presence(18)>0,decay);
   if(this.level>before){this.unseen=0;this.lastKnown=this.position();}
   if(this.level)this.unseen=this.sighted?0:this.unseen+dt;
   else{this.unseen=0;this.lastKnown=undefined;}

@@ -53,7 +53,46 @@ The knife's melee row names the `stealth_kn` group. While aiming with the knife 
 
 ## Drive-by firing
 
-`CTaskSimpleGangDriveBy` is not reversed, so the browser uses an authored approximation over the verified clips (`animations/drivebys.ifp`: 8 gang poses; `animations/player_dvbys.ifp`: `Plyr_DrivebyLHS/RHS/Fwd/Bwd`). While driving, Ctrl fires the selected one-handed weapon (pistol, silenced, Desert Eagle, sawn-off, Micro SMG, MP5, AK-47, Tec-9) from the side window the camera faces, in the camera direction; automatic weapons fire while held. Player boats fire the same set over the gunwale (`CVehicle::DoDriveByShootings` runs for player boats). Shots consume ammunition, reuse the instant-hit path with the driven vehicle excluded from its rays, report `FIRE_WEAPON`, and R reloads in the car. The driver pose stays in its ride clip because the chase camera hides the native character while driving; rival turf cars arrive with posed Micro SMG shooters in the passenger seat (Gang_DrivebyLHS/RHS from the verified clips, held gun prop, muzzle rays with weapon.dat dispersion, NPC fire cadence; `src/simulation/GangDriveBy.ts`, shot counting in its snapshot).
+Scripted riders use the held instant-hit weapon's data, model and ammunition.
+The [native PC task](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Tasks/TaskTypes/TaskSimpleGangDriveBy.cpp#L741-L813)
+fires the ped's active weapon. A sampled scripted motorcycle pillion uses
+the right-hand bone for the muzzle and the selected face of the bike for
+the collision origin. Other riders still use approximate window origins.
+Animation phase and burst timing remain approximate, and the port only
+tracks one weapon per scripted ped.
+The [targeting and sight checks](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Tasks/TaskTypes/TaskSimpleGangDriveBy.cpp#L483-L572)
+use the rider's seat position and transform entity-relative offsets through
+the target's matrix. Weapon range is strict and separate from the abort
+radius: once the rider has been inside that radius, moving outside ends
+the task. A dead target also ends it; a deleted target leaves the original
+coordinates as a world point. The initially blocked sight check samples
+building collision after a randomized delay under a second, ignores
+see-through surfaces, and caches the result for roughly two seconds.
+Point targets skip the ray; group and ambient drive-bys keep their prior
+targeting behavior.
+
+For an actual instant-hit round, the native task passes an explicit world
+point only when the script supplied a nonzero offset. With a zero-offset
+ped target, [FireInstantHit](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Weapon.cpp#L1917-L1932)
+aims an NPC's round through that ped's `BONE_SPINE1`. The port samples that
+bone from the active pose, falling back to the entity position when the
+pose is unavailable. The sight and range checks still use the script aim
+point, not the firing bone.
+
+For scripted NPCs, [`TargetWeaponRangeMultiplier` (PC 0x73B380)](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Weapon.cpp#L553-L597)
+extends the ray to three weapon ranges for a non-`CBike` vehicle or a ped
+seated in or attached to one. The endpoint spread is unchanged, so its
+angle is narrower. A motorbike target uses ordinary reach; the PC test
+does not exclude BMX or quad targets. This does not extend the task's
+firing gate or bypass intervening cover. The staged SMOKE3 check measures
+the extended ray while Smoke fires at an attached actor on a moving train.
+
+The [script command](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Scripts/RunningScriptCommands1800To1899.cpp#L302-L328)
+keeps an existing scripted drive-by when its target matches the command's
+ped operand (including no ped for an existing point task). It does not
+deduplicate two vehicle tasks just because their vehicle operands match.
+
+Player and ambient drive-by behavior use authored approximations over the verified clips (`animations/drivebys.ifp`: 8 gang poses; `animations/player_dvbys.ifp`: `Plyr_DrivebyLHS/RHS/Fwd/Bwd`). While driving, Ctrl fires the selected one-handed weapon (pistol, silenced, Desert Eagle, sawn-off, Micro SMG, MP5, AK-47, Tec-9) from the side window the camera faces, in the camera direction; automatic weapons fire while held. Player boats fire the same set over the gunwale (`CVehicle::DoDriveByShootings` runs for player boats). Shots consume ammunition, reuse the instant-hit path with the driven vehicle excluded from its rays, report `FIRE_WEAPON`, and R reloads in the car. The driver pose stays in its ride clip because the chase camera hides the native character while driving; rival turf cars arrive with posed Micro SMG shooters in the passenger seat (Gang_DrivebyLHS/RHS from the verified clips, held gun prop, muzzle rays with weapon.dat dispersion, NPC fire cadence; `src/simulation/GangDriveBy.ts`, shot counting in its snapshot).
 
 ## Remaining scope
 

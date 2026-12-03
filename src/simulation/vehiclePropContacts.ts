@@ -1,5 +1,6 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import {OBJECT_DAMAGE_GATE,VEHICLE_ELASTICITY,impulseVelocityChange,objectDamage,vehicleHitsObject,vehicleUprootsObject,type NativeObjectState,type ObjectDamageResult} from './nativeObjectDamage';
+export interface VehicleContactImpact {collider:RAPIER.Collider;other:RAPIER.Collider;point:V3;normal:V3;intensity:number}
 /** An OBJECT.DAT prop a vehicle can damage: the prop's data and live state, and the owner's callbacks. */
 export type VehicleProp={effect:number;colDamageMultiplier:number;uprootLimit:number;mass:number;state:NativeObjectState;
   /** Called for every ObjectDamage the car deals; the owner removes the prop when `result.removed`. Point and normal are world (y-up). */
@@ -57,9 +58,9 @@ export function carRollsOverProp(car:{position:V3;rotation:{x:number;y:number;z:
  * so dot and cross products carry over, and vectors are converted only where
  * the native code reads a Z component. Returns the props smashed and uprooted. */
 export function resolveVehicleProps(o:VehiclePropContacts){
- let smashed=0,uprooted=0;
+  const out:{smashed:number;uprooted:number;impactOverrides?:Map<number,VehicleContactImpact|null>}={smashed:0,uprooted:0};
   const body=o.body,pre=o.pre,preTurn=o.preTurn;
-  if(!o.propFor||!pre||!preTurn||!body.isEnabled()||o.wrecked)return {smashed,uprooted};
+  if(!o.propFor||!pre||!preTurn||!body.isEnabled()||o.wrecked)return out;
   const handled=new Set<number>(),com=body.worldCom(),position=body.translation();
   let move={x:pre.x/50,y:pre.y/50,z:pre.z/50},turn={x:preTurn.x/50,y:preTurn.y/50,z:preTurn.z/50},changed=0,otherImpact=false;
   type V={x:number;y:number;z:number};
@@ -129,7 +130,9 @@ export function resolveVehicleProps(o:VehiclePropContacts){
      prop.damaged({result:objectDamage(prop.state,outcome.intensity,prop.effect,prop.colDamageMultiplier),damage:outcome.intensity,point:{x:point.x,y:point.y,z:point.z},normal});
     else if(!outcome.damage?.removed)crush(prop,owner,point,normal);
     if(outcome.damage?.removed){
-     changed++;smashed++;
+     // ApplyCollision returns false after this pushback, so the static hit never becomes a damage record.
+     if(!o.bike)(out.impactOverrides??=new Map()).set(owner.handle,null);
+     changed++;out.smashed++;
      const dv=impulseVelocityChange(outcome.impulse!,offset,o.mass,o.turnMass);
      move={x:move.x+dv.move.x,y:move.y+dv.move.y,z:move.z+dv.move.z};turn={x:turn.x+dv.turn.x,y:turn.y+dv.turn.y,z:turn.z+dv.turn.z};
      return;
@@ -143,7 +146,9 @@ export function resolveVehicleProps(o:VehiclePropContacts){
      toNative(normal),outcome.intensity,prop.uprootLimit);
     const objectMove=fromNative(result.object.move),objectTurn=fromNative(result.object.turn);
     if(!prop.uproot({x:objectMove.x*50,y:objectMove.y*50,z:objectMove.z*50},{x:objectTurn.x*50,y:objectTurn.y*50,z:objectTurn.z*50}))return;
-    changed++;uprooted++;
+    // The vehicle's record comes from the two-body branch, not the solver's static response.
+    if(!o.bike)(out.impactOverrides??=new Map()).set(owner.handle,{collider,other,point:{x:point.x,y:point.y,z:point.z},normal,intensity:result.carIntensity});
+    changed++;out.uprooted++;
     move=fromNative(result.car.move);turn=fromNative(result.car.turn);
    });
   };
@@ -159,8 +164,8 @@ export function resolveVehicleProps(o:VehiclePropContacts){
    if(otherImpact)break;
   }
   // A simultaneous wall or car impact keeps the solver's response this step.
-  if(!changed||otherImpact)return {smashed,uprooted};
-  // Collision damage below then measures only the native impulse, as natively.
-  body.setLinvel({x:move.x*50,y:move.y*50,z:move.z*50},true);body.setAngvel({x:turn.x*50,y:turn.y*50,z:turn.z*50},true);
-  return {smashed,uprooted};
+  if(changed&&!otherImpact){
+   body.setLinvel({x:move.x*50,y:move.y*50,z:move.z*50},true);body.setAngvel({x:turn.x*50,y:turn.y*50,z:turn.z*50},true);
+  }
+  return out;
 }

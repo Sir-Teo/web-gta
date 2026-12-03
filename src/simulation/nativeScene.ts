@@ -21,6 +21,7 @@ import {nativeShadowReceivers} from './nativeShadowReceivers';
 import {catalogScenePlacements,planSceneWindow,type ScenePlacementCatalog} from '../assets/sceneWindowPlan';
 import type {ShadowFootprint} from '../render/projectShadowReceiver';
 import {WalkingVegetation,type WalkingVegetationPackage} from '../world/WalkingVegetation';
+import {isRoadBarrierModel,weaveObjectOffsets,type RoadBarrier,type WeaveObject} from '../vehicle/nativeCarCtrl';
 export type InstalledCollisionSource = {modelName:string;source:NativeCollisionSource;entityKind:'building'|'dummy'|'object'|'unknown'} & ({placement:IplInstance;procedural?:false;matrix?:never}|{placement?:never;procedural:true;matrix:Matrix4});
 type VisibilityCamera = Parameters<ReturnType<typeof sceneVisibility>['update']>[0];
 type PhysicalObject=ReturnType<typeof installNativeCollision>;
@@ -95,6 +96,8 @@ export interface InstalledNativeScene {
   setPlacementDrawLast:(handle:number,on:boolean)=>boolean;
   /** The part, placement and collision sources behind a collider handle, without touching them. */
   placementInfo:(handle:number)=>{part:ScenePart;placement:IplInstance;sources:readonly NativeCollisionSource[]}|undefined;
+  weaveObjects:(center:{x:number;y:number;z:number})=>WeaveObject[];
+  roadBarriers:()=>RoadBarrier[];
   /** Unfreezes a placement's fixed body into a dynamic one with OBJECT.DAT mass, as
    * CPhysical::ApplyCollision does when an impact exceeds the uproot limit. Velocities are m/s and rad/s. */
   uprootPlacement:(handle:number,physics:UprootPhysics)=>boolean;
@@ -189,11 +192,13 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
   /** The window that created the pool disposes its retired sources at the end, unless a same-dataset successor adopted it. */
   let ownsPool = shared === undefined;
   const placementOf=new Map<number,{part:number;placement:number;object:PhysicalObject}>();
+  const weavePlacements:{handle:number;body:RAPIER.RigidBody;placement:IplInstance;offset:Vector3;up:Vector3}[]=[];
+  const barrierPlacements:{body:RAPIER.RigidBody;offset:Vector3;radius:number}[]=[];
   let visibility: ReturnType<typeof sceneVisibility> | undefined;
   let vegetation:WalkingVegetation|undefined;
   const dispose = () => {
     if (disposed) return; disposed = true;
-    root.removeFromParent(); vegetation?.dispose();vegetation=undefined;options.vegetation=undefined; visibility?.dispose(); physical.forEach(p => p.dispose()); visuals.forEach(v => v.dispose()); sources.clear();placementOf.clear();physical.clear();keyedPhysical.clear();
+    root.removeFromParent(); vegetation?.dispose();vegetation=undefined;options.vegetation=undefined; visibility?.dispose(); physical.forEach(p => p.dispose()); visuals.forEach(v => v.dispose()); sources.clear();placementOf.clear();physical.clear();keyedPhysical.clear();weavePlacements.length=0;barrierPlacements.length=0;
     // The last window of a dataset takes the pool's retired sources with it; a successor keeps them.
     if(ownsPool){ownsPool=false;sourcePool.dispose();}
     // A caller may keep the disposed handle. Do not let its root or closures
@@ -216,6 +221,8 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
       // walk of each one every frame (about 3000 in a city window, over a millisecond on a desktop and several on a phone)
       // leaves their roots out. A prop knocked loose moves through visibility.move, which updates its own.
       visual.root.matrixWorldAutoUpdate=false;
+      const weaveOffsets=weaveObjectOffsets(part.name,part.definition?.flags);
+      const barrierBounds=isRoadBarrierModel(part.name)?part.collision?.bounds:undefined;
       if (part.collision) for (const index of collisionPlan.indices[partIndex]) {
         const placement=part.placements[index],key=placementKeys.get(`${partIndex}:${index}`),retained=key===undefined?undefined:borrowed.get(key);
         const built=key===undefined?undefined:prebuilt?.physical.get(key);if(built!==undefined)prebuilt!.physical.delete(key!);
@@ -224,6 +231,12 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
         if(retained){reusedPlacementCount++;reusedColliderCount+=object.sources.size;if(object.body.isValid()&&!object.body.isEnabled())smashed.push([partIndex,index]);if(object.body.isValid()&&object.body.isDynamic())moving.set(object,{part:partIndex,placement:index,handle:object.sources.keys().next().value!,local:rotationOnly(placement)});}else physical.add(object);
         if(key!==undefined)keyedPhysical.set(key,object);
         object.sources.forEach((source, handle) => {sources.set(handle, { modelName: part.name, placement, source,entityKind:part.nativeEntityKind??'unknown' });placementOf.set(handle,{part:partIndex,placement:index,object});});
+        const handle=object.sources.keys().next().value;
+        if(weaveOffsets&&handle!==undefined){
+          const basis=rotationOnly(placement);
+          weavePlacements.push({handle,body:object.body,placement,offset:new Vector3(weaveOffsets[0],weaveOffsets[1],0).applyMatrix4(basis),up:new Vector3(0,0,1).applyMatrix4(basis)});
+        }
+        if(barrierBounds)barrierPlacements.push({body:object.body,offset:new Vector3(...barrierBounds.center).applyMatrix4(rotationOnly(placement)),radius:barrierBounds.radius});
       }
     }
     // CEntity::CreateEffects' roadsign atomics on every placement instance (also after effects are supplied).
@@ -260,6 +273,35 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
     if(disposed)return;
     objectData=definitions;
     for(const [handle,source] of sources)if(!source.procedural){const owner=placementOf.get(handle);source.entityKind=(owner&&parts[owner.part].nativeEntityKind)??placedEntityKind(source.modelName,definitions);}
+  };
+  const weaveRotation=new Quaternion(),weaveOffset=new Vector3(),weaveUp=new Vector3();
+  const weaveObjects=(center:{x:number;y:number;z:number})=>{
+    const candidates:WeaveObject[]=[];
+    for(const entry of weavePlacements){
+      const {handle,body,placement,offset,up}=entry,kind=sources.get(handle)?.entityKind;
+      if(kind!=='dummy'&&kind!=='object'||!body.isEnabled()||!world.getCollider(handle)?.isEnabled())continue;
+      const t=body.translation();
+      // The collision host doesn't promote dummies to a separate pool. Use the same 80-unit population radius.
+      if(kind==='dummy'&&(t.x-center.x)**2+(t.y-center.y)**2+(t.z-center.z)**2>=80**2){
+        const [x,y,z]=placement.position;
+        if((x-center.x)**2+(z-center.y)**2+(y+center.z)**2>=80**2)continue;
+      }
+      const q=body.rotation();weaveRotation.set(q.x,q.y,q.z,q.w);
+      const d=weaveOffset.copy(offset).applyQuaternion(weaveRotation);
+      candidates.push({position:{x:t.x,y:-t.z,z:t.y},point:{x:t.x+d.x,y:-t.z-d.z},upZ:weaveUp.copy(up).applyQuaternion(weaveRotation).y});
+    }
+    return candidates;
+  };
+  const barrierOffset=new Vector3(),barrierRotation=new Quaternion();
+  const roadBarriers=()=>{
+    const candidates:RoadBarrier[]=[];
+    for(const {body,offset,radius} of barrierPlacements){
+      // Disabling a collider doesn't remove the object from the scan. A smashed placement, however, leaves the world.
+      if(!body.isValid()||!body.isEnabled())continue;
+      const t=body.translation(),q=body.rotation(),d=barrierOffset.copy(offset).applyQuaternion(barrierRotation.set(q.x,q.y,q.z,q.w));
+      candidates.push({position:{x:t.x,y:-t.z,z:t.y},centre:{x:t.x+d.x,y:-t.z-d.z,z:t.y+d.y},radius});
+    }
+    return candidates;
   };
   const shadowReceivers=(footprint:ShadowFootprint,projection?:import('three').Matrix4)=>{
     requireAsset(!disposed,'Imported shadow scene is disposed.');
@@ -597,6 +639,6 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
     const owner=placementOf.get(handle);if(disposed||!owner||!visibility)return false;
     visibility.setDrawLast(owner.part,owner.placement,on);return true;
   };
-  const installed:InstalledNativeScene={ get parts(){return parts;},datasetIdentity:options.datasetIdentity, area:area!, root, sources, shadowReceivers, missingCollision, setObjectData, setTime, updateView, occludedCount:()=>visibility?.stats.occluded??0, escalatorPlacements, removePlacement, setPlacementHidden, setPlacementCollision, setPlacementScorched, setPlacementDrawLast, placementInfo, uprootPlacement, syncMoving, settleMoving, placementRadius:(handle:number)=>{const owner=placementOf.get(handle);return owner&&!disposed?parts[owner.part].collision?.bounds.radius:undefined;}, vegetation:()=>vegetation?.snapshot(), litPlacements, attractorsNear, mapAttractorExists, mapAttractorsNear:(x,y,z,radius)=>attractorsNear(x,y,radius,z), modelPlacementsNear, modelTriggerPoint, setModelPlacementTaken, setModelPlacementHidden,particlePlacements, tagKeys:()=>[...tagPlacements.keys()], setTagAlpha, get effectsVersion(){return effectsVersion;}, partNames, supplyEffects, visibleModels: () => disposed ? [] : visibility!.models(), placementsNear:(x:number,z:number,radius:number)=>disposed?[]:visibility!.near(x,z,radius), get visibleInstanceCount() { return disposed ? 0 : visibility!.count; }, instanceCount: instances, colliderCount: colliders, reusedColliderCount,reusedPlacementCount,get pooledModelCount(){return sourcePool.size;},get retiredModelCount(){return sourcePool.retiredCount;},get retiredModelMB(){return sourcePool.retiredMB;},retiredModels:()=>sourcePool.retiredModels(),buildStages:stages,prebuild,previewHandles,advanceUvAnimations,get uvAnimatorCount(){return uvAnimators.size;},setNight, dispose, replace };
+  const installed:InstalledNativeScene={ get parts(){return parts;},datasetIdentity:options.datasetIdentity, area:area!, root, sources, shadowReceivers, missingCollision, setObjectData, setTime, updateView, occludedCount:()=>visibility?.stats.occluded??0, escalatorPlacements, removePlacement, setPlacementHidden, setPlacementCollision, setPlacementScorched, setPlacementDrawLast, placementInfo, weaveObjects, roadBarriers, uprootPlacement, syncMoving, settleMoving, placementRadius:(handle:number)=>{const owner=placementOf.get(handle);return owner&&!disposed?parts[owner.part].collision?.bounds.radius:undefined;}, vegetation:()=>vegetation?.snapshot(), litPlacements, attractorsNear, mapAttractorExists, mapAttractorsNear:(x,y,z,radius)=>attractorsNear(x,y,radius,z), modelPlacementsNear, modelTriggerPoint, setModelPlacementTaken, setModelPlacementHidden,particlePlacements, tagKeys:()=>[...tagPlacements.keys()], setTagAlpha, get effectsVersion(){return effectsVersion;}, partNames, supplyEffects, visibleModels: () => disposed ? [] : visibility!.models(), placementsNear:(x:number,z:number,radius:number)=>disposed?[]:visibility!.near(x,z,radius), get visibleInstanceCount() { return disposed ? 0 : visibility!.count; }, instanceCount: instances, colliderCount: colliders, reusedColliderCount,reusedPlacementCount,get pooledModelCount(){return sourcePool.size;},get retiredModelCount(){return sourcePool.retiredCount;},get retiredModelMB(){return sourcePool.retiredMB;},retiredModels:()=>sourcePool.retiredModels(),buildStages:stages,prebuild,previewHandles,advanceUvAnimations,get uvAnimatorCount(){return uvAnimators.size;},setNight, dispose, replace };
   physicsOwnership.set(installed,{owned:physical,active:()=>!disposed});poolOwnership.set(installed,{adopt:()=>{ownsPool=true;}});return installed;
 }

@@ -1,7 +1,7 @@
 import {describe,expect,test} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {TRAIN_STATIONS,TRAIN_TRACK_FILES,findClosestTrackNode,readTrainTrack,stationDistances} from '../src/simulation/nativeTrainTracks';
-import {createMissionTrain,findCaboose,findCarriage,nextStation,skipTrainToAllowedStation,trainStationSkipPlan,setTrainCruiseSpeed,setTrainSpeed} from '../src/simulation/nativeTrain';
+import {NativeTrainCarriage,createAmbientTrain,createMissionTrain,findCaboose,findCarriage,nextStation,skipTrainToAllowedStation,trainStationSkipPlan,setTrainCruiseSpeed,setTrainSpeed,trainStationControl} from '../src/simulation/nativeTrain';
 
 const tracks=TRAIN_TRACK_FILES.map(f=>readTrainTrack(readFileSync(`public/play/world/files/data/paths/${f}`,'utf8')));
 const model=(id:number)=>({model:id,boxLength:id===537?18:15,boxMinZ:-1.2,suspensionLowerLimit:-.1});
@@ -27,6 +27,12 @@ describe('the train tracks',()=>{
 });
 
 describe('a mission train',()=>{
+ test('the original SMOKE3 spawn places the engine centre at the script coordinates',()=>{
+  const [engine]=createMissionTrain(tracks,{x:1725.55,y:-1953.278,z:12.5},false,11,model);
+  engine.processControl(tracks,1,60000);
+  expect(engine.position[0]).toBeCloseTo(1725.55,1);
+  expect(engine.position[1]).toBeCloseTo(-1953.75,1);
+ });
  test('type 13 is a freight engine and five flat cars, laid engine first along the rails',()=>{
   const cars=createMissionTrain(tracks,{x:2285.15,y:-1257.5,z:23},true,13,model);
   expect(cars.map(c=>c.model.model)).toEqual([537,569,569,569,569,569]);
@@ -59,6 +65,107 @@ describe('a mission train',()=>{
   expect(cars[0].speed).toBe(0);
   for(let f=0;f<3000;f++)for(const c of cars)c.processControl(tracks,1,23000+f*20);
   expect(cars[0].speed).toBeGreaterThan(.3);
+ });
+ test('a train under forced slowdown brakes only when approaching a locked crossing',()=>{
+  const approach={x:225.3,y:-1032.67,z:20.22};
+  const train=(clockwise:boolean)=>{
+   const [engine]=createMissionTrain(tracks,approach,clockwise,10,model);
+   setTrainSpeed(engine,20);setTrainCruiseSpeed(engine,50);
+   engine.processControl(tracks,1,60000);
+   engine.processControl(tracks,1,60020);
+   return engine;
+  };
+  const engine=train(true),speed=engine.speed;
+  engine.forceSlowDown=true;engine.processControl(tracks,1,60040,0);
+  expect(engine.gas).toBe(0);
+  expect(engine.brake).toBe(512);
+  expect(engine.speed).toBeLessThan(speed);
+  engine.processControl(tracks,1,60060,1);
+  expect(engine.gas).toBeGreaterThan(0);
+  expect(engine.brake).toBe(0);
+  const outbound=train(false),outboundSpeed=outbound.speed;
+  outbound.forceSlowDown=true;outbound.processControl(tracks,1,60040,0);
+  expect(outbound.speed).toBeLessThan(outboundSpeed);
+  expect(outbound.brake).toBe(0);
+ });
+ test('unlocking San Fierro leaves the Downtown rail crossing locked until Las Venturas opens',()=>{
+  const [engine]=createMissionTrain(tracks,{x:-1691.44,y:446.3,z:11.98},true,10,model);
+  setTrainSpeed(engine,20);setTrainCruiseSpeed(engine,50);
+  for(let i=0;i<2;i++)engine.processControl(tracks,1,60000+i*20,1);
+  engine.forceSlowDown=true;engine.processControl(tracks,1,60040,1);
+  expect(engine.brake).toBe(512);
+  engine.processControl(tracks,1,60060,2);
+  expect(engine.brake).toBe(0);
+ });
+});
+
+describe('SetNewTrainPosition',()=>{
+ const track={totalLength:400,nodes:[
+  {x:0,y:0,z:0,distance:0},{x:100,y:0,z:0,distance:100},
+  {x:100,y:100,z:0,distance:200},{x:0,y:100,z:0,distance:300},
+ ]};
+ test('projects in XY, subtracts half the COL length, and derives signed speed from current movement',()=>{
+  const train=new NativeTrainCarriage(model(537));
+  train.moveSpeed=[.2,0,.15];
+  train.setPositionOnTrack(track,{x:50,y:2,z:99});
+  expect(train.position).toEqual([50,2,99]);
+  expect(train.railDistance).toBe(41);
+  expect(train.speed).toBe(-.25);
+  train.clockwise=false;
+  train.setPositionOnTrack(track,{x:2,y:0,z:0});
+  expect(train.railDistance).toBe(393);
+  expect(train.speed).toBe(.25);
+ });
+ test('retains the old rail distance and speed when the requested point is outside the track tolerance',()=>{
+  const train=new NativeTrainCarriage(model(537));
+  train.railDistance=41;train.speed=.25;
+  train.setPositionOnTrack(track,{x:80,y:3,z:0});
+  expect(train.position).toEqual([80,3,0]);
+  expect(train.railDistance).toBe(41);
+  expect(train.speed).toBe(.25);
+ });
+ test('the last-to-first setter uses the first node’s stored distance, not the loop length',()=>{
+  const train=new NativeTrainCarriage(model(537));
+  train.setPositionOnTrack(track,{x:0,y:50,z:0});
+  expect(train.railDistance).toBe(141);
+ });
+});
+
+describe('scheduled station stops',()=>{
+ test('speed scales with distance ahead, including rail wrap and the strict stop band',()=>{
+  const control=(railDistance:number,clockwise=true,trackId=0)=>trainStationControl({railDistance,clockwise,trackId},2000,[100,1000,1900]);
+  expect(control(1940).speed).toBeCloseTo(20,4);
+  expect(control(143,false).speed).toBeCloseTo(8.3,4);
+  expect(control(135).stop).toBe(false);
+  expect(control(136).stop).toBe(true);
+  expect(control(140)).toEqual({speed:100_000,stop:false});
+  expect(control(136,true,1)).toEqual({speed:50,stop:false});
+  const wrap=(range:number)=>trainStationControl({railDistance:2140-range,clockwise:true,trackId:0},2000,[100]);
+  expect(wrap(499)).toEqual({speed:Math.fround(49.9),stop:false});
+  expect(wrap(500)).toEqual({speed:100_000,stop:false});
+ });
+ test.each([{type:0,boarding:10_000},{type:1,boarding:20_000}])('type $type holds all carriages for boarding, then resumes cruise',({type,boarding})=>{
+  const cars=createAmbientTrain(tracks,0,330,true,type,model),engine=cars[0],stations=stationDistances(tracks);
+  const now=60_000;
+  engine.railDistance=stations[2]+37;setTrainCruiseSpeed(engine,30);
+  const tick=(ms:number)=>{for(const c of cars)c.processControl(tracks,1,ms,2,stations);};
+  tick(now);expect(engine.timeWhenStoppedAtStation).toBe(now);
+  tick(now+20);
+  expect(cars.every(c=>c.stoppedAtStation&&c.passengersCanEnterAndLeave)).toBe(true);
+  tick(now+boarding);
+  expect(cars.every(c=>c.stoppedAtStation&&!c.passengersCanEnterAndLeave)).toBe(true);
+  expect(engine.speed).toBe(0);
+  for(let elapsed=boarding+8000;elapsed<=boarding+12_020;elapsed+=20)tick(now+elapsed);
+  expect(cars.every(c=>!c.stoppedAtStation&&!c.passengersCanEnterAndLeave)).toBe(true);
+  expect(engine.timeWhenStoppedAtStation).toBe(now);
+  expect(engine.speed).toBeGreaterThan(.03);
+ });
+ test('releasing a mission train does not make it stop at a station',()=>{
+  const [engine]=createMissionTrain(tracks,{x:1725.55,y:-1953.278,z:12.5},true,11,model),stations=stationDistances(tracks);
+  engine.railDistance=stations[2]+37;engine.missionTrain=false;setTrainCruiseSpeed(engine,30);
+  engine.processControl(tracks,1,60_000,2,stations);
+  expect(engine.timeWhenStoppedAtStation).toBe(0);
+  expect(engine.gas).toBe(255);
  });
 });
 

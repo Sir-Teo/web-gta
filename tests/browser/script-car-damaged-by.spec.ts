@@ -11,13 +11,20 @@ test('a script car rammed by another knows which car hit it',async({page})=>{
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:60000});
  await expect.poll(async()=>await page.evaluate(()=>(window as any).__game.missionForProfiling()?.snapshot()?.started??false),{timeout:60000}).toBe(true);
  await endStoryMission(page);
- // Two cars on Grove Street, facing west (a heading of 90), one behind the other.
- const made=await page.evaluate(()=>{
+ // Put the two cars on a clear platform above Grove Street, away from dynamic fences.
+ const made=await page.evaluate(async()=>{
+  const dependency='/tests/fixtures/native-render-dependencies.ts';
+  const {RAPIER}=await import(/* @vite-ignore */ dependency) as typeof import('../fixtures/native-render-dependencies');
   const game=(window as any).__game,m=game.missionForProfiling(),p=game.state().player.position;
-  const struck=m.vehicles.create(400,{x:p.x+8,y:-p.z,z:p.y},90),rammer=m.vehicles.create(400,{x:p.x+16,y:-p.z,z:p.y},90);
+  const ground=p.y+20;
+  game.sim.world.createCollider(RAPIER.ColliderDesc.cuboid(18,.5,5).setTranslation(p.x+8,ground-.5,p.z));
+  const struck=m.vehicles.create(400,{x:p.x+8,y:-p.z,z:ground},90),rammer=m.vehicles.create(400,{x:p.x+16,y:-p.z,z:ground},90);
   return {struck,rammer};
  });
- await page.waitForFunction(({struck,rammer})=>{const m=(window as any).__game.missionForProfiling();return !!(m.vehicles.entity(struck)&&m.vehicles.entity(rammer));},made,{timeout:45000});
+ await page.waitForFunction(({struck,rammer})=>{
+  const m=(window as any).__game.missionForProfiling();
+  return [struck,rammer].every(handle=>m.vehicles.entity(handle)?.car.body.isEnabled());
+ },made,{timeout:45000});
  const world=(fn:string,...args:number[])=>page.evaluate(({fn,args})=>(window as any).__game.missionForProfiling().runtime.world[fn](...args),{fn,args});
  expect(await world('vehicleLastWeaponDamage',made.struck)).toBe(-1);
  expect(await world('vehicleWasDamagedByVehicle',made.struck,made.rammer)).toBe(false);

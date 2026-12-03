@@ -7,11 +7,16 @@
  *
  * It runs inside the page: missionBotTick.toString() is evaluated there. It returns what it did, or null when no
  * blip asks anything, so the sweep falls back to its locate-following autopilot. */
-export function missionBotTick(dtSeconds:number){
+export function missionBotTick(dtSeconds:number,crewStandoff=false){
  const w=window as any,g=w.__game,m=g.missionForProfiling(),r=m.runtime,world=r.world,radar=r.game.radar;
  const mem=w.__missionBot??={lastShot:0,lastEnter:0,armed:false,friendLast:undefined as any};
  const BLIP_CAR=1,BLIP_CHAR=2,BLIP_OBJECT=3,BLIP_COORD=4,BLIP_PICKUP=7;
+ const SPRITE_PAY_N_SPRAY=63;
  const me=world.pedPosition(1),vehicle=world.pedVehicle?.(1)??0;
+ const idlewoodBay={x:2067.4,y:-1831.2,z:13.5};
+ const isIdlewoodMarker=(p:{type:number;sprite:number;position:{x:number;y:number}})=>p.type===BLIP_COORD&&(p.sprite===SPRITE_PAY_N_SPRAY
+  ?Math.hypot(p.position.x-idlewoodBay.x,p.position.y-idlewoodBay.y)<1
+  :!p.sprite&&Math.hypot(p.position.x-2075.55,p.position.y+1831.09)<1);
  const alive=(h:number)=>{try{return world.pedExists?.(h)!==false&&(world.pedHealth?.(h)??1)>0;}catch{return false;}};
  const at=(t:any)=>{
   try{
@@ -26,9 +31,14 @@ export function missionBotTick(dtSeconds:number){
  };
  // MAIN's sprite blips (shops, contacts) are there before the mission; a sprite blip the mission adds is an objective
  // (CRASH4's Glen Park and Ammu-Nation, ADD_SPRITE_BLIP_FOR_COORD).
- mem.preSprites??=new Set(radar.traces.map((t:any,i:number)=>t.tracking&&t.sprite!==0?i:-1).filter((i:number)=>i>=0));
- const shown=radar.traces.filter((t:any,i:number)=>t.tracking&&(t.sprite===0||!mem.preSprites.has(i))&&t.display!==0&&!t.shortRange)
+ const blipHandle=(t:{counter:number},index:number)=>(index|t.counter<<16)>>>0;
+ mem.preSprites??=new Set(radar.traces.flatMap((t:any,i:number)=>t.tracking&&t.sprite!==0?[blipHandle(t,i)]:[]));
+ const shown=radar.traces.filter((t:any,i:number)=>t.tracking&&(t.sprite===0||!mem.preSprites.has(blipHandle(t,i)))&&t.display!==0&&!t.shortRange)
   .map((t:any)=>({type:t.type,handle:t.entityHandle,friendly:!!t.friendly,position:at(t),entryExit:t.entryExit,sprite:t.sprite})).filter((b:any)=>b.position&&(b.position.x||b.position.y));
+ // SWEET4 removes and re-adds the same icon to flash it. Keep following the last seen destination until pursuit ends.
+ if(crewStandoff&&vehicle&&r.game.freeResprays&&shown.some(isIdlewoodMarker))mem.idlewoodRide=vehicle;
+ else if(!crewStandoff||!r.game.freeResprays||mem.idlewoodRide!==vehicle)mem.idlewoodRide=undefined;
+ if(!shown.length&&mem.idlewoodRide!==undefined)shown.push({type:BLIP_COORD,sprite:SPRITE_PAY_N_SPRAY,position:idlewoodBay});
  // Beside a plain blip, a sprite blip the mission adds is a detour it offers (SMOKE2's gun at Emmet's: "if you need a
  // weapon"), not the way on.
  const blips=shown.some((b:any)=>!b.sprite)?shown.filter((b:any)=>!b.sprite):shown;
@@ -106,7 +116,7 @@ export function missionBotTick(dtSeconds:number){
  // run down as a player would, round the traffic (AVOID_CARS), at 30, re-aimed every second.
  // A countdown on screen (SWEET7's funeral): a player drives the long legs flat out.
  const hurry=(r.game.onscreenTimer?.clock?.varId??0)!==0;
- const glide=(to:any,stopAt:number,chase=false)=>{
+ const glide=(to:any,stopAt:number,chase=false,accurate=false,crewRoute?:'direct'|'road',order?:{cruise:number;trafficStyle?:2|6})=>{
   const d=distance(to);
   if(vehicle){
    const now=performance.now(),last=mem.drive;
@@ -115,11 +125,11 @@ export function missionBotTick(dtSeconds:number){
    // own TASK_CAR_TEMP_ACTION (TEMPACT_REVERSE, 3), then drive on.
    const moved=mem.lastPos?Math.hypot(me.x-mem.lastPos.x,me.y-mem.lastPos.y):1;mem.lastPos={x:me.x,y:me.y};
    // Held on its brake by its own drive (a red light, the car ahead) it is waiting, not wedged.
-   const own=m.vehicles.entity?.(vehicle)?.autopilot?.native,waiting=!!own&&own.gas<=.05&&own.brake>.05;
+   const car=m.vehicles.entity?.(vehicle),own=car?.autopilot?.native,waiting=!!own&&own.gas<=.05&&own.brake>.05;
+   const signal=car?g.scriptCars().missions.get(car)?.roadControl:undefined;
    mem.stuckFor=moved<.05*Math.max(1,dtSeconds*20)&&!waiting?(mem.stuckFor??0)+dtSeconds:0;
-   // Held that long (a car left in the lane ahead: STOP_FOR_CARS waits behind it for good), a player goes round it:
-   // DRIVINGSTYLE_AVOID_CARS for a few seconds.
-   mem.waitingFor=waiting&&moved<.05*Math.max(1,dtSeconds*20)?(mem.waitingFor??0)+dtSeconds:0;
+   // Go around a stopped car, not a red light or a bridge that just needs time to open.
+   mem.waitingFor=waiting&&!signal?.light&&!signal?.bridge&&moved<.05*Math.max(1,dtSeconds*20)?(mem.waitingFor??0)+dtSeconds:0;
    // A go-round that left it where it was (wedged on SWEET3's verge behind a crashed car left in the lane) starts the
    // next one by backing up first.
    if(mem.waitingFor>8){
@@ -132,16 +142,20 @@ export function missionBotTick(dtSeconds:number){
      return true;
     }
    }
-   const style=chase||mem.aroundUntil&&now<mem.aroundUntil?2:0;
+   const style=order?.trafficStyle??(chase||mem.aroundUntil&&now<mem.aroundUntil?2:0);
    if(mem.reversingUntil&&now<mem.reversingUntil)return true;
    if(mem.stuckFor>5){
     mem.stuckFor=0;mem.reversingUntil=now+1800;mem.drive=undefined;
     try{world.givePedScriptedTask(1,{kind:'carTempAction',vehicle,actionId:3,time:1500},0x0822);}catch{}
     return true;
    }
-   if(!last||last.vehicle!==vehicle||last.style!==style||Math.hypot(last.x-to.x,last.y-to.y)>(chase?3:8)||now-last.at>(chase?1000:4000)){
-    mem.drive={vehicle,x:to.x,y:to.y,at:now,style};
-    try{world.givePedScriptedTask(1,{kind:'carDriveToCoord',vehicle,x:to.x,y:to.y,z:to.z,speed:chase||hurry&&d>40?30:d>40?22:12,driveStyle:0,model:-1,drivingStyle:style},0x05d1);}catch{}
+   const driveStyle=crewRoute==='direct'?2:accurate?1:0;
+   if(!last||last.vehicle!==vehicle||last.style!==style||last.driveStyle!==driveStyle||last.cruise!==order?.cruise||
+    Math.hypot(last.x-to.x,last.y-to.y)>(crewRoute?1:chase?3:8)||!crewRoute&&now-last.at>(chase?1000:4000)){
+    const requestedCruise=order?.cruise??(crewRoute==='direct'?8:chase||hurry&&d>40?30:d>40?22:12);
+    mem.drive={vehicle,x:to.x,y:to.y,z:to.z,at:now,style,driveStyle,cruise:order?.cruise,requestedCruise};
+    try{world.givePedScriptedTask(1,{kind:'carDriveToCoord',vehicle,x:to.x,y:to.y,z:to.z,
+     speed:requestedCruise,driveStyle,model:-1,drivingStyle:style},0x05d1);}catch{}
    }
    return true;
   }
@@ -206,19 +220,22 @@ export function missionBotTick(dtSeconds:number){
   return true;
  };
  if(driveAround){glide(mem.wanderGoal,10);return {action:'drive around'};}
- // Whether nothing fixed (a wall, the room's own mesh) stands between CJ's eye and a ped's chest, in script coordinates.
- const clearShot=(from:any,to:any)=>{
-  const R=g.RAPIER,o={x:from.x,y:from.z+.6,z:-from.y},d={x:to.x-from.x,y:to.z-from.z,z:-(to.y-from.y)},l=Math.hypot(d.x,d.y,d.z);
+ type Point={x:number;y:number;z:number};
+ // Whether nothing fixed (a wall, the room's own mesh) stands between two script coordinates.
+ const clearLine=(from:Point,to:Point)=>{
+  const R=g.RAPIER,o={x:from.x,y:from.z,z:-from.y},d={x:to.x-from.x,y:to.z-from.z,z:-(to.y-from.y)},l=Math.hypot(d.x,d.y,d.z);
   if(!R||l<.01)return true;
   return !g.sim.world.castRay(new R.Ray(o,{x:d.x/l,y:d.y/l,z:d.z/l}),l,true,R.QueryFilterFlags.ONLY_FIXED);
  };
+ const clearShot=(from:Point,to:Point)=>clearLine({...from,z:from.z+.6},{...to,z:to.z+.6});
+ const crewShot=(from:Point,to:Point)=>clearLine({...from,z:from.z+.5},to);
  // Whether a car's width (its middle and 0.9 to either side) runs clear of anything fixed from one point to another,
- // level at height z: the bumper's line, not the eye's.
- const carLineClear=(a:any,b:any,z:number)=>{
-  const R=g.RAPIER,dx=b.x-a.x,dy=b.y-a.y,l=Math.hypot(dx,dy);
+ // at around bumper height, optionally following the grade.
+ const carLineClear=(a:any,b:any,z:number,endZ=z)=>{
+  const R=g.RAPIER,dx=b.x-a.x,dy=b.y-a.y,dz=endZ-z,l=Math.hypot(dx,dy);
   if(!R||l<.5)return true;
-  const sx=-dy/l*.9,sy=dx/l*.9;
-  for(const k of [-1,0,1])if(g.sim.world.castRay(new R.Ray({x:a.x+sx*k,y:z,z:-(a.y+sy*k)},{x:dx/l,y:0,z:-dy/l}),l,true,R.QueryFilterFlags.ONLY_FIXED))return false;
+  const sx=-dy/l*.9,sy=dx/l*.9,length=Math.hypot(l,dz);
+  for(const k of [-1,0,1])if(g.sim.world.castRay(new R.Ray({x:a.x+sx*k,y:z,z:-(a.y+sy*k)},{x:dx/length,y:dz/length,z:-dy/length}),length,true,R.QueryFilterFlags.ONLY_FIXED))return false;
   return true;
  };
  // Where a car comes at a place it cannot reach straight (SWEET3's stop in Smoke's front yard, behind a low wall the
@@ -234,14 +251,38 @@ export function missionBotTick(dtSeconds:number){
   }
   return best;
  };
- // The nearest point round a target, at one to four units, with a floor at its own level and a clear shot at it.
- const vantageOn=(to:any)=>{
+ // On foot, find a clear shot from the target's floor.
+ const vantageOn=(to:any,radii=[1.5,2.5,3.5])=>{
   let best:any,bestD=Infinity;
-  for(const radius of [1.5,2.5,3.5])for(let k=0;k<16;k++){
+  for(const radius of radii)for(let k=0;k<16;k++){
    const a=k/16*Math.PI*2,x=to.x+Math.cos(a)*radius,y=to.y+Math.sin(a)*radius,floor=world.groundZFor3DCoord?.(x,y,to.z+.5);
    if(typeof floor!=='number'||Math.abs(floor-(to.z-1))>1)continue;
    const p={x,y,z:floor+1};if(!clearShot(p,to))continue;
-   const dist=Math.hypot(x-me.x,y-me.y);if(dist<bestD){bestD=dist;best=p;}
+   const dist=distance(p);
+   if(dist<bestD){bestD=dist;best=p;}
+  }
+  return best;
+ };
+ // Check the approach at chassis height, along its grade rather than a level ray through a hill.
+ const crewVantage=(to:Point,rejected:readonly Point[])=>{
+  let best:{point:Point;route:'direct'|'road'}|undefined,bestCost=Infinity;
+  // An alley can fit between two bearings. Only scan the intermediate bearings if the first pass finds nothing.
+  for(const step of [0,.5]){
+   for(const radius of [18,20,24,28])for(let k=0;k<16;k++){
+    const a=(k+step)*Math.PI/8,x=to.x+Math.cos(a)*radius,y=to.y+Math.sin(a)*radius;
+    if(rejected.some(p=>Math.hypot(p.x-x,p.y-y)<4))continue;
+    const floor=world.groundZFor3DCoord?.(x,y,Math.max(me.z,to.z)+1.5);
+    if(typeof floor!=='number'||Math.abs(floor-(me.z-1))>4)continue;
+    const point={x,y,z:floor+1},d=distance(point);
+    if(d<=3||!crewShot(point,to))continue;
+    const open=carLineClear(me,point,me.z-.35,point.z-.35);
+    // The road task switches to point steering inside 20 m, so a blocked short leg cannot be routed around that way.
+    if(!open&&d<=20)continue;
+    const route=open&&d<24?'direct':'road';
+    const cost=d+(route==='road'?25:0);
+    if(cost<bestCost){bestCost=cost;best={point,route};}
+   }
+   if(best)break;
   }
   return best;
  };
@@ -310,6 +351,38 @@ export function missionBotTick(dtSeconds:number){
   // The six seconds run from when he takes the target on, closing in or firing (one held twelve units off behind a
   // tomb, SWEET7, was never fired at, so the clock never ran).
   mem.shootFor+=dtSeconds;
+  if(crewAboard&&crewStandoff){
+   // SWEET4: give the passengers a shot without pulling up next to the Ballas' cars (a car blast reaches 9 units).
+   type CrewApproach={
+    target:number;at:Point;rejected:Point[];scanIn:number;best:number;stalled:number;vantage?:ReturnType<typeof crewVantage>;
+   };
+   const d=distance(e.position),plan:CrewApproach|undefined=mem.crewPlan;
+   const approach:CrewApproach=plan&&plan.target===e.handle&&Math.hypot(e.position.x-plan.at.x,e.position.y-plan.at.y)<4
+    ?plan:{target:e.handle,at:{...e.position},rejected:[],scanIn:0,best:Infinity,stalled:0};
+   mem.crewPlan=approach;
+   if(d>=15&&d<=31&&Math.abs(me.z-e.position.z)<8&&crewShot(me,e.position)){
+    glide(e.position,31);approach.vantage=undefined;
+    return {action:'leave room for the crew',target:e.handle};
+   }
+   if(d>45&&glide(e.position,26))return {action:'drive into crew range',target:e.handle};
+   const previous=approach.vantage;
+   if(previous){
+    const remaining=distance(previous.point);
+    if(remaining<approach.best-1){approach.best=remaining;approach.stalled=0;}else approach.stalled+=dtSeconds;
+    if(remaining<=3||approach.stalled>8){
+     // Reversing in place is movement but not progress toward this firing position.
+     approach.rejected.push(previous.point);approach.vantage=undefined;
+     approach.scanIn=0;
+    }
+   }
+   if(!approach.vantage&&(approach.scanIn-=dtSeconds)<=0){
+    approach.vantage=crewVantage(e.position,approach.rejected);
+    approach.best=approach.vantage?distance(approach.vantage.point):Infinity;approach.stalled=0;approach.scanIn=2;
+   }
+   if(approach.vantage&&glide(approach.vantage.point,3,false,false,approach.vantage.route))return {action:'drive to a clear angle for the crew',target:e.handle};
+   glide(me,3);
+   return {action:'wait for the crew',target:e.handle};
+  }
   // Still standing after that with a wall between them (the den's back room, its door a few units along): a player
   // goes round to where he can see it, the nearest spot near it with a floor under it and nothing fixed in the way.
   if(mem.shootFor>6&&!mem.vantage&&mem.vantageGaveUp!==e.handle&&!clearShot(me,e.position))mem.vantage=vantageOn(e.position);
@@ -520,6 +593,130 @@ export function missionBotTick(dtSeconds:number){
   else if(mem.lastOutdoor)for(const b of places)if(b.position.z<500&&Math.hypot(b.position.x-mem.lastOutdoor.x,b.position.y-mem.lastOutdoor.y)<10)stood.set(key(b),6);
   const p=nearest(places.filter((b:any)=>(stood.get(key(b))??0)<6))??nearest(places);
   if(distance(p.position)<4)stood.set(key(p),(stood.get(key(p))??0)+dtSeconds);
+  // SMOKE3's Glendale faces the driveway exit. The westbound road task reverses toward the house and gets stuck.
+  if(vehicle&&p.type===BLIP_COORD&&Math.hypot(p.position.x-1783.211,p.position.y+1933.133)<.25
+     &&m.vehicles.entity?.(vehicle)?.modelId===466&&me.x>2055&&me.x<2071&&Math.abs(me.y+1694.61)<1.5){
+   glide({x:2074,y:-1694.15,z:13},3,false,false,'direct',{cruise:8});
+   return {action:'pull out of the driveway'};
+  }
+  const idlewoodPursuit=crewStandoff&&isIdlewoodMarker(p);
+  const idlewoodReturn=crewStandoff&&p.type===BLIP_COORD&&!p.sprite&&Math.hypot(p.position.x-2508.16,p.position.y+1666.47)<1;
+  if(vehicle&&idlewoodReturn&&me.x>2061&&me.x<2078&&Math.abs(me.y+1831.43)<3){
+   const garage=r.game.garages?.garages.find((a:any)=>a.name==='sprLAe'&&a.box.base[0]>2000);
+   const exit=mem.resprayExit?.vehicle===vehicle?mem.resprayExit:undefined;
+   if(!exit&&garage?.doorState!==4)return {action:'wait for the respray door'};
+   const now=performance.now();
+   if(!exit||now>=exit.until){
+    world.givePedScriptedTask(1,{kind:'carTempAction',vehicle,actionId:3,time:2800},0x0822);
+    mem.resprayExit={vehicle,until:now+2800};
+    mem.drive=mem.reversingUntil=undefined;mem.stuckFor=mem.waitingFor=0;
+   }
+   return {action:'back out of the respray bay'};
+  }
+  mem.resprayExit=undefined;
+  if(vehicle&&(p.sprite===SPRITE_PAY_N_SPRAY||idlewoodPursuit)){
+   // The nearest road west of Glen Park sits above an embankment. Take the southern exit in short direct legs
+   // before asking the road planner to drive to the shop's street.
+   if(idlewoodPursuit){
+    const road={x:2036.75,y:-1260.875};
+    type ParkExit={vehicle:number;legs:{x:number;y:number}[];at:number};
+    let exit:ParkExit|undefined=mem.parkExit?.vehicle===vehicle?mem.parkExit:undefined;
+    const activeLeg=exit?.legs[exit.at];
+    const parkFloor=me.x>1985&&me.x<2034&&me.y>-1257&&me.z>18&&me.z<23.5;
+    const northRecovery=me.x>2007&&me.x<2027&&me.y>=-1215&&me.y<-1202;
+    if((!exit||northRecovery&&!activeLeg||activeLeg&&distance(activeLeg)>20)&&parkFloor&&(me.y<-1215||northRecovery)){
+     // North of the regular corridor, recover onto its grass before handing the car to the roads.
+     const reentry=northRecovery?[0,4,-4,8,-8].map(dx=>({x:me.x+dx,y:-1219})).find(point=>{
+      if(distance(point)>18)return false;
+      const floor=world.groundZFor3DCoord(point.x,point.y,27);
+      if(!(floor>17&&floor<25)||!carLineClear(me,point,me.z+.3,floor+1))return false;
+      for(const f of [.25,.5,.75]){
+       const ground=world.groundZFor3DCoord(me.x+(point.x-me.x)*f,me.y+(point.y-me.y)*f,27);
+       if(!(ground>17&&Math.abs(ground-(me.z-.7+(floor-me.z+.7)*f))<1))return false;
+      }
+      return true;
+     }):undefined;
+     if(northRecovery&&!reentry){
+      if(mem.drive||mem.reversingUntil)world.clearPedTasks?.(1);
+      mem.drive=mem.reversingUntil=undefined;mem.stuckFor=mem.waitingFor=0;
+      return {action:'wait for park exit collision'};
+     }
+     // A ram can put the old leg far enough away for the engine to switch back to the western road.
+     if(exit){mem.drive=mem.reversingUntil=undefined;mem.stuckFor=mem.waitingFor=0;}
+     const from=reentry??me,count=Math.ceil(Math.hypot(road.x-from.x,road.y-from.y)/18);
+     const legs=Array.from({length:count},(_,i)=>{
+      const t=(i+1)/count;return {x:from.x+(road.x-from.x)*t,y:from.y+(road.y-from.y)*t};
+     });
+     if(reentry)legs.unshift(reentry);
+     exit=mem.parkExit={vehicle,at:0,legs};
+    }
+    if(exit){
+     while(exit.at<exit.legs.length&&distance(exit.legs[exit.at])<=3)exit.at++;
+     const leg=exit.legs[exit.at];
+     if(leg){
+      const floor=world.groundZFor3DCoord(leg.x,leg.y,27);
+      if(!(floor>17&&floor<25))return {action:'wait for park exit collision'};
+      glide({...leg,z:floor+.7},3,false,false,'direct');
+      return {action:'take the southern park exit'};
+     }
+    }
+    // At the road handoff a pursuing car in the lane can hold STOP_FOR_CARS on its brakes. Pull away along the
+    // same supported lane before resuming the ordinary road mission.
+    const east={x:2055,y:-1261.9,z:23.6};
+    if(me.x>=2033&&me.x<2052&&Math.abs(me.y-east.y)<4&&Math.abs(me.z-east.z)<2&&
+       carLineClear(me,east,me.z+.3,east.z+.3)){
+     glide(east,3,false,false,'direct',{cruise:16,trafficStyle:2});
+     return {action:'pull away on the southern road'};
+    }
+    // Both SCM blips refer to the same bay. Turn off the street before the pole south of its narrow east-facing door.
+    const street={x:2080,y:-1819,z:13.2},entrance={x:2074,y:-1831.43,z:13.3};
+    // Let the accurate task brake. Reissuing it after a small overshoot steers the car back inside the bay.
+    if(distance(idlewoodBay)<=1||me.x>=2061&&me.x<idlewoodBay.x&&Math.abs(me.y-entrance.y)<2)
+     return {action:'wait for respray'};
+    // A drive-to-point task can end at its arrival radius while the car is still rolling. Brake before
+    // handing off to the short turn legs, especially if a pursuing car has pushed the Greenwood.
+    const braking=mem.resprayBrake?.vehicle===vehicle?mem.resprayBrake:undefined;
+    if(distance(street)<28&&(world.vehicleSpeed?.(vehicle)??0)>(braking?8:10)){
+     const now=performance.now();
+     if(!braking||now>=braking.until){
+      world.givePedScriptedTask(1,{kind:'carTempAction',vehicle,actionId:24,time:750},0x0822);
+      mem.resprayBrake={vehicle,until:now+750};
+      mem.drive=mem.reversingUntil=undefined;mem.stuckFor=mem.waitingFor=0;
+     }
+     return {action:'brake before the respray turn'};
+    }
+    mem.resprayBrake=undefined;
+    type Lineup={vehicle:number;leg:number;north:boolean};
+    let lineup:Lineup|undefined=mem.resprayLineup?.vehicle===vehicle?mem.resprayLineup:undefined;
+    if(lineup&&(me.x>2095||Math.abs(me.y-entrance.y)>30))lineup=mem.resprayLineup=undefined;
+    const heading=world.vehicleHeading?.(vehicle);
+    const linedUp=me.x<=2076&&me.x>=2061&&Math.abs(me.y-entrance.y)<1.1&&heading>=65&&heading<=115;
+    if(!lineup&&!linedUp){
+     const north=distance(street)<=5&&me.y>=-1824;
+     const south=me.x>=2078&&me.x<=2088&&me.y>=-1853&&me.y<=-1839&&(heading<=60||heading>=300);
+     if(!north&&!south){
+      // Brake while still on the road: starting to slow at the turn let pursuit speed carry the car past the pole.
+      // Weave past cars on the main pursuit leg without ignoring lights or the pedestrian speed cap.
+      glide(street,3,false,false,'road',{cruise:distance(street)<65?10:22,trafficStyle:6});
+      return {action:'drive to the respray street'};
+     }
+     lineup=mem.resprayLineup={vehicle,leg:0,north};
+    }
+    if(lineup){
+     const first=lineup.north?{x:2078,y:-1828,z:13.2,speed:7}:{x:2080,y:-1837,z:13.2,speed:8};
+     const legs=[first,{...entrance,speed:lineup.north?6:8}];
+     while(lineup.leg<legs.length&&distance(legs[lineup.leg])<=3)lineup.leg++;
+     const leg=legs[lineup.leg];
+     if(leg){
+      glide(leg,3,false,false,'direct',{cruise:leg.speed});
+      return {action:'line up with the respray bay'};
+     }
+    }
+    return {action:glide(idlewoodBay,1,false,true,'road',{cruise:7})?'drive into respray bay':'wait for respray'};
+   }
+   // The bay needs the whole car inside; the regular drive task stops three units short.
+   return {action:glide(p.position,1,false,true)?'drive into respray bay':'wait for respray'};
+  }
   // A nearby weapon above the road (SYN6's helipad) is approached on foot; driving to its XY hits the stairs/wall.
   if(vehicle&&p.type===BLIP_PICKUP&&distance(p.position)<40&&p.position.z-me.z>3){
    mem.drive=undefined;try{world.clearPedTasks?.(1);world.warpPedFromCarToCoord(1,me.x+1.5,me.y,me.z);}catch{}

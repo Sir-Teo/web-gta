@@ -32,12 +32,15 @@ export class WorldTrain {
  readonly root=new Group();readonly modelId:number;readonly body:RAPIER.RigidBody;
  readonly reflection=new NativeCarReflection();
  private readonly physical:ReturnType<typeof installNativeVehicleBody>;
+ readonly maxFlatVelocity:number;
  private visual?:ReturnType<typeof modelObject>;private ambient=nativeAmbientState();
  disposed=false;
  /** What main's script-vehicle host reads of any vehicle: the body under `car`, the heading as WorldCar's (the body's
   * yaw turned half round), health and the burning and wrecked flags, which nothing here changes. */
- readonly car:{body:RAPIER.RigidBody};
- health=1000;wrecked=false;onFire=false;missionCar=true;canBeDamaged=true;
+ readonly car:{body:RAPIER.RigidBody;root:Group};
+ health=1000;wrecked=false;onFire=false;canBeDamaged=true;
+ get missionCar(){return this.carriage.missionTrain;}
+ set missionCar(mission:boolean){this.carriage.missionTrain=mission;}
  /** No one rides the clone's trains: the strike rules read the striker as driverless. */
  readonly occupied=false;readonly train=true;
  private nativeBodyCache?:{mass:number;turnMass:number;boundsMin:{x:number;y:number;z:number};boundsMax:{x:number;y:number;z:number}};
@@ -52,8 +55,9 @@ export class WorldTrain {
   this.modelId=asset.vehicle.id;
   const id=TRAIN_HANDLING_IDS[asset.vehicle.handling]??98;
   const handling=prepareHandling(asset.handling,id);
+  this.maxFlatVelocity=handling.maxFlatVelocity;
   this.physical=installNativeVehicleBody(world,asset.collision!,handling,{position:{x:0,y:-1000,z:0},rotation:{x:0,y:0,z:0,w:1}},{friction:.5,restitution:.05});
-  this.body=this.physical.body;this.car={body:this.body};
+  this.body=this.physical.body;this.car={body:this.body,root:this.root};
   this.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased,true);
   try{this.visual=modelObject(asset.model,asset.textures,undefined,undefined,{worldLighting:true,ambient:this.ambient,carEnv:this.reflection.state});if(colors)bindNativeCarPaint(this.visual.materialBindings,asset.textures.find(t=>t.name==='vehiclelights128')).setColors(colors);this.root.add(this.visual.root);}
   catch{this.visual=undefined;}

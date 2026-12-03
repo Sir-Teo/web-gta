@@ -75,9 +75,9 @@ describe('the tasks a script gives a ped',()=>{
   expect(scriptedPedOrder({kind:'cower'},world({}))).toEqual({kind:'playAnim',file:'PED',name:'handscower',loop:false,keepLastFrame:false,seconds:Infinity});
  });
 
- test('staying in the same place holds the ped, and clearing it sends it back to wandering',()=>{
-  expect(scriptedPedOrder({kind:'stayInSamePlace',state:true},world({}))).toEqual({kind:'standStill',seconds:Infinity});
-  expect(scriptedPedOrder({kind:'stayInSamePlace',state:false},world({}))).toEqual({kind:'wander'});
+ test('the stationary flag step leaves the ped available for the next order',()=>{
+  expect(scriptedPedOrder({kind:'stayInSamePlace',state:true},world({}))).toEqual({kind:'stayInSamePlace',state:true});
+  expect(scriptedPedOrder({kind:'stayInSamePlace',state:false},world({}))).toEqual({kind:'stayInSamePlace',state:false});
   expect(scriptedPedOrder({kind:'wanderStandard'},world({}))).toEqual({kind:'wander'});
  });
 

@@ -57,18 +57,28 @@ describe('the checkpoints a script places',()=>{
 });
 
 describe('the runtime’s own switches in this batch',()=>{
- test('the suppressed models, the gang switch and the mission respect are the runtime’s',()=>{
+ test('the suppressed models and the gang switch are the runtime’s',()=>{
   const game=new ScmGameState();
   expect(game.playerGangVisible).toBe(true);
   run({},game,instruction(op('SUPPRESS_CAR_MODEL'),[int(411)]),
-   instruction(op('MAKE_PLAYER_GANG_DISAPPEAR'),[]),
-   instruction(op('AWARD_PLAYER_MISSION_RESPECT'),[int(15)]),
-   instruction(op('AWARD_PLAYER_MISSION_RESPECT'),[int(5)]));
+   instruction(op('MAKE_PLAYER_GANG_DISAPPEAR'),[]));
   expect([...game.suppressedCarModels]).toEqual([411]);
   expect(game.playerGangVisible).toBe(false);
-  expect(game.missionRespect).toBe(20);
   run({},game,instruction(op('MAKE_PLAYER_GANG_REAPPEAR'),[]));
   expect(game.playerGangVisible).toBe(true);
+ });
+
+ test('mission respect awards and the configured total are readable through CStats',()=>{
+  const game=new ScmGameState();
+  game.stats.set(224,5);
+  const result=run({},game,
+   instruction(op('SET_MISSION_RESPECT_TOTAL'),[int(1339)]),
+   instruction(op('AWARD_PLAYER_MISSION_RESPECT'),[int(15)]),
+   instruction(op('AWARD_PLAYER_MISSION_RESPECT'),[int(-5)]),
+   instruction(op('GET_INT_STAT'),[int(224),gvar(40)]),
+   instruction(op('GET_INT_STAT'),[int(228),gvar(44)]));
+  expect(result.readInt(40)).toBe(20);
+  expect(result.readInt(44)).toBe(1339);
  });
 });
 
