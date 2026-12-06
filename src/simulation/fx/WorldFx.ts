@@ -6,6 +6,7 @@ import {decodeNamedTextures} from '../../assets/modelTextures';
 import {nativeTexture} from '../../assets/nativeTexture';
 import type {SurfaceInfoRecord} from '../../assets/surfaceInfo';
 import type {Vec3} from '../../core/math';
+import type {NativeWeather} from '../../world/nativeWeather';
 import {NativeFxRenderer} from '../../render/NativeFxRenderer';
 import type {Simulation} from '../Simulation';
 import type {WorldCar} from '../WorldCar';
@@ -70,6 +71,7 @@ export class WorldFx implements WeaponFxHost {
  private area?:{system:NativeFxSystem;weapon:number;seconds:number};
  private fuel:FuelBurst[]=[];
  private frustum=new THREE.Frustum();private projection=new THREE.Matrix4();private sphere=new THREE.Sphere();
+ private weatherForward=new THREE.Vector3();
  private disposed=false;
  /** CCustomBuildingDNPipeline::m_fDNBalanceParam for CColLighting::GetCurrentLighting. */
  private dayNight=0;
@@ -92,6 +94,13 @@ export class WorldFx implements WeaponFxHost {
   const manager=new NativeFxManager(blueprints,{
    random:Math.random,
    ground:(x,y,top,bottom)=>{const hit=this.sim.world.castRayAndGetNormal(new RAPIER.Ray({x,y:top,z:-y},{x:0,y:-1,z:0}),Math.max(0,top-bottom),true,RAPIER.QueryFilterFlags.ONLY_FIXED);return hit?{z:top-hit.timeOfImpact,normal:[hit.normal.x,-hit.normal.z,hit.normal.y]}:undefined;},
+   rainGround:(x,y)=>{
+    const sources=this.collisionSources();
+    const hit=this.sim.world.castRay(new RAPIER.Ray({x,y:40,z:-y},{x:0,y:-1,z:0}),80,true,
+     RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,undefined,
+     collider=>sources?.get(collider.handle)?.entityKind!=='object');
+    return hit?40-hit.timeOfImpact:undefined;
+   },
    waterLevel:(x,y)=>this.waterLevel(x,y),
    sphereVisible:(x,y,z,radius)=>{this.camera.updateMatrixWorld();this.projection.multiplyMatrices(this.camera.projectionMatrix,this.camera.matrixWorldInverse);this.frustum.setFromProjectionMatrix(this.projection);this.sphere.set(new THREE.Vector3(x,z,-y),radius);return this.frustum.intersectsSphere(this.sphere);},
   });
@@ -285,21 +294,14 @@ export class WorldFx implements WeaponFxHost {
    }
    for(const [boat,state] of this.boatDamage)if(!live.has(boat)){state.fire?.kill();for(const slot of state.propellers)slot.system?.kill();this.boatDamage.delete(boat);}
   }
- /** CWeather rain and sandstorm particles. CWeather::AddRain port (0x72A9A0): ground splashes around the camera
-  * with the FxPrtMult the reversed ped and vehicle rain splashes use; AddSandStormParticles is native. */
- weather(input:{rain:number;sandstorm:number;wind:number;windDir:FxVec;noRain:boolean}){
+ /** Publishes weather to FX and runs CWeather::AddRain on the same game tick. */
+ weather(input:Pick<NativeWeather,'rain'|'wind'|'windDir'|'underwaterness'>,sheltered:boolean){
   const manager=this.manager,effects=this.effects;if(!manager||!effects)return;
-  manager.wind=input.wind;manager.windSpeed=input.wind;manager.rain=input.rain;manager.windDir=input.windDir;
-  if(input.noRain)return;
-  const camera=toNative(this.camera.position),forward=this.camera.getWorldDirection(new THREE.Vector3()),f:FxVec=[forward.x,-forward.z,forward.y];
-  if(input.rain>0&&camera[2]<=900){
-   const count=Math.trunc(input.rain*3+Math.random());
-   for(let i=0;i<count;i++){
-    const d=3+Math.random()*9,x=camera[0]+f[0]*d+(Math.random()*2-1)*8,y=camera[1]+f[1]*d+(Math.random()*2-1)*8,ground=manager.world.ground?.(x,y,camera[2]+5,camera[2]-30);
-    if(ground)effects.statics.prt_splash?.addParticle([x,y,ground.z+.02],[0,0,0],0,{r:1,g:1,b:1,a:.35,size:.02,rot:0,life:.03});
-   }
-  }
-  if(input.sandstorm>0&&Math.random()<input.sandstorm)effects.sandstorm(camera,f,input.windDir);
+  manager.wind=input.wind;manager.windSpeed=input.wind;manager.rain=input.rain;
+  const wind=manager.windDir;wind[0]=input.windDir.x;wind[1]=input.windDir.y;wind[2]=input.windDir.z;
+  if(sheltered||input.underwaterness>0||this.camera.position.y>900||!effects.needsWeatherParticles(input.rain,input.wind))return;
+  const forward=this.camera.getWorldDirection(this.weatherForward);
+  effects.weatherParticles(toNative(this.camera.position),toNative(forward),input.rain,input.wind,wind);
  }
   /** Fx_c::Update for one rendered frame (FX run on frame time, not the fixed simulation step). */
   step(dt:number,cars:Iterable<WorldCar>,hazards:readonly {kind:'flame'|'gas';position:Vec3}[],planes:Iterable<WorldPlane>=[],walkers:readonly {key?:object;position:Vec3;speed:number;grounded:boolean}[]=[],boats:Iterable<WorldBoat>=[]){

@@ -118,6 +118,29 @@ test('the atrium walk-in fades over 1 s behind a 4-unit door walk', () => {
  expect(enex.finishStep(false)).toEqual({fade:1});
 });
 
+test('cancelling an entrance preserves the last successful door, flags and paired exit',()=>{
+ const enex=new EntryExitManager(worldRows(),()=>.9);
+ const motel=enex.pool.find(e=>e.name==='MOTEL1'&&e.area===0)!,inside=motel.link!;
+ const previous=enex.pool.find(e=>e.name==='CARLS'&&e.area===0)!;
+ inside.link=previous;enex.enteredBy=previous;enex.stack.push(previous.link!);
+ const before=motel.flags,stack=enex.stack.slice();
+ const ped={position:entryExitPosition(motel),canStartMission:true};
+ // TransitionStarted pairs the reverse exit before CanPlayerStartMission.
+ expect(enex.update({...ped,canStartMission:false},12)).toBeUndefined();
+ expect(inside.link).toBe(motel);
+ inside.link=previous;
+ expect(enex.update(ped,12)?.spawn).toBe(inside);
+ expect(inside.link).toBe(motel);
+ enex.finishStep(false);enex.finishStep(false);
+ enex.cancel();
+ expect(enex.active).toBeUndefined();expect(enex.enteredBy).toBe(previous);expect(enex.stack).toEqual(stack);
+ expect(motel.flags).toBe(before);expect(inside.link).toBe(previous);
+ expect(enex.update(ped,12)).toBeUndefined();
+ const away={...ped,position:[0,0,0] as const};
+ enex.update(away,12);enex.update(away,12);
+ expect(enex.update(ped,12)?.spawn).toBe(inside);
+});
+
 test('markers show enabled doors leading out of the current area within 40 units of the camera', () => {
  const enex=new EntryExitManager(worldRows(),()=>.9);
  const motel=enex.pool.find(e=>e.name==='MOTEL1'&&e.area===0)!,p=entryExitPosition(motel);
@@ -175,12 +198,19 @@ test('from inside, the restart query moves out through the door entered, and res
  enex.clearStack();expect(enex.stack).toEqual([]);expect(enex.enteredBy).toBeUndefined();
 });
 
-test('EnableBurglaryHouses sets or clears BURGLARY_ACCESS on every door',()=>{
+test('EnableBurglaryHouses changes access only for burglary-tagged doors',()=>{
  const enex=new EntryExitManager(worldRows(),()=>.9);
+ enex.applyScript(readInitialEntryExitSwitches(scm()));
+ const before=enex.pool.map(e=>e.flags);
+ const tagged=enex.pool.filter(e=>e.flags&ENEX.BURGLARY_ACCESS);
+ expect(tagged).toHaveLength(37);
+ expect(tagged.every(e=>(e.flags&ENEX.ENABLE_ACCESS)===0)).toBe(true);
  enex.enableBurglaryHouses(true);
- expect(enex.burglaryHousesEnabled).toBe(true);expect(enex.pool.every(e=>(e.flags&ENEX.BURGLARY_ACCESS)!==0)).toBe(true);
+ expect(enex.burglaryHousesEnabled).toBe(true);
+ expect(enex.pool.map(e=>e.flags)).toEqual(before.map(flags=>flags&ENEX.BURGLARY_ACCESS?flags|ENEX.ENABLE_ACCESS:flags));
  enex.enableBurglaryHouses(false);
- expect(enex.pool.some(e=>(e.flags&ENEX.BURGLARY_ACCESS)!==0)).toBe(false);
+ expect(enex.burglaryHousesEnabled).toBe(false);
+ expect(enex.pool.map(e=>e.flags)).toEqual(before);
 });
 
 test('the world\'s grge rows load as CFileLoader::LoadGarage scans them',()=>{

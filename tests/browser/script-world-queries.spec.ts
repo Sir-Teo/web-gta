@@ -68,10 +68,18 @@ test('a script reads a passenger seat, a line of sight, a group, a car engine, c
  await w('drawCrosshair',false);await expect.poll(crosshair,{timeout:5000}).toBe(false);
  // DRAW_CORONA: registered under the thread's id with the script's colour and size and 450 units of range, and gone
  // once the script stops asking for it each frame.
- const me=await w('pedPosition',1);
- const ask=()=>w('drawCorona',me.x+3,me.y,me.z+1,.5,0,0,255,10,20,4242);
+ const registered=await page.evaluate(async()=>{
+  const g=(window as any).__game,world=g.missionForProfiling().runtime.world,me=world.pedPosition(1);
+  for(let i=0;i<30;i++){
+   world.drawCorona(me.x+3,me.y,me.z+1,.5,0,0,255,10,20,4242);
+   await new Promise<number>(resolve=>requestAnimationFrame(resolve));
+   const corona=g.coronaSlots().find((c:any)=>c.id===4242);
+   if(corona)return corona;
+  }
+  return null;
+ });
  const slot=()=>page.evaluate(()=>(window as any).__game.coronaSlots().find((c:any)=>c.id===4242)??null);
- await expect.poll(async()=>{await ask();return slot();},{timeout:10000}).toMatchObject({color:[255,10,20],alpha:255,size:.5,farClip:450});
+ expect(registered).toMatchObject({color:[255,10,20],alpha:255,size:.5,farClip:450});
  await expect.poll(slot,{timeout:10000}).toBeNull();
  // GET_VEHICLE_CLASS: vehicles.ide's class, the police car's 'ignore' as -1.
  expect(await w('getVehicleClass',made.car)).toBe(-1);

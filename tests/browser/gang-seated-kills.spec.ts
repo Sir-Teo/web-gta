@@ -11,7 +11,12 @@ test('gang drivers and gunners count their gang and creator once, including high
   await page.evaluate(({car,gang})=>{const g=(window as any).__game,m=g.missionForProfiling(),v=m.vehicles.entity(car);m.runtime.world.freezeVehiclePosition(car,true);if(!g.driveby().adoptAttackCar(v,gang))throw Error('No native gang attack crew');g.__gangKillUnit=g.driveby().units.find((u:any)=>u.car===v);},{car,gang});
   await page.waitForFunction(()=>{const g=(window as any).__game,u=g.__gangKillUnit;return g.weapons().seatedPeds().filter((t:any)=>t.car===u.car&&t.kind==='driveby'&&!!t.head).length===2;},undefined,{timeout:45000});
   const result=await page.evaluate(({gang,creator})=>{
-   const g=(window as any).__game,m=g.missionForProfiling(),d=g.driveby(),u=g.__gangKillUnit,w=g.weapons(),stats=m.runtime.game.stats,snapshot=()=>Object.fromEntries([120,121,176,239,240,163,68].map(id=>[id,stats.get(id)]));u.driverHealth=u.shooterHealth=5000;stats.set(68,50);
+   const g=(window as any).__game,m=g.missionForProfiling(),d=g.driveby(),u=g.__gangKillUnit,w=g.weapons(),stats=m.runtime.game.stats,snapshot=()=>Object.fromEntries([120,121,176,239,240,163,68].map(id=>[id,stats.get(id)]));u.shooterHealth=5000;stats.set(68,50);
+   const world=m.runtime.world,vehicle=m.vehicles.handleOf(u.car),bodies=g.sim.world.bodies.len(),driver=world.vehicleDriver(vehicle);
+   if(driver<=1)throw Error(`An occupied gang car returned driver ${driver}`);
+   world.setPedHealth(driver,5000);m.peds.setArmour(driver,12);d.crewShot(u.car,0,5,false,'remote',22);
+   const seated={driver,vehicle,again:world.vehicleDriver(vehicle),ride:world.pedVehicle(driver),model:m.peds.modelOf(driver),expectedModel:u.driver,
+    bodies:g.sim.world.bodies.len()-bodies,health:u.driverHealth,armour:m.peds.armourOf(driver),carArmour:u.driverArmour};
    g.__gangBodyCalls=[];g.__oldGangBody=d.onCrewDiesOut;d.onCrewDiesOut=(car:any,model:string,corpse:any)=>{if(car===u.car)g.__gangBodyCalls.push({corpse,stats:snapshot()});return g.__oldGangBody?.(car,model,corpse);};
    const before=snapshot(),targets=w.seatedPeds().filter((t:any)=>t.car===u.car),rows:any[]=[];
    for(const target of targets){
@@ -24,11 +29,23 @@ test('gang drivers and gunners count their gang and creator once, including high
     }else result=w.damageSeated(target,25,22,false,9,creator);
     rows.push({seat:target.seat,result,health:target.seat?u.shooterHealth:u.driverHealth,accounted:u.deathAccounted[target.seat],blood});
    }
-   const after=snapshot();for(const target of targets){w.onSeatedShot(target,1000,22,9,creator,25);w.onSeatedShot(target,1000,22,9,creator,25);}g.police().law.setLevel(0);return {gang,creator,before,after,repeated:snapshot(),rows,deathAt:u.driverDying.at,gunActive:u.shooter.gunState.active};
+   const after=snapshot();for(const target of targets){w.onSeatedShot(target,1000,22,9,creator,25);w.onSeatedShot(target,1000,22,9,creator,25);}g.police().law.setLevel(0);return {gang,creator,before,after,repeated:snapshot(),rows,deathAt:u.driverDying.at,gunActive:u.shooter.gunState.active,seated};
   },{gang,creator});
   writeFileSync('artifacts/gang-seated-kills-progress.json',JSON.stringify({completed:results,current:result},null,2));
-  await page.waitForFunction(at=>{const g=(window as any).__game,u=g.__gangKillUnit;return u.seconds>at+2&&g.__gangBodyCalls.length===1&&g.pedestrians().people.some((p:any)=>p.modelRef.toLowerCase()===u.driver.toLowerCase()&&p.health===0&&p.gang===u.gang&&Math.hypot(p.actor.player.position.x-u.car.car.body.translation().x,p.actor.player.position.z-u.car.car.body.translation().z)<10);},result.deathAt,{timeout:45000}).catch(async error=>{writeFileSync('artifacts/gang-seated-kills-failure.json',JSON.stringify(await page.evaluate(()=>{const g=(window as any).__game,u=g.__gangKillUnit;return {terrainHold:g.state().terrainHold,unit:{seconds:u.seconds,driver:u.driver,gang:u.gang,driverHealth:u.driverHealth,driverDying:u.driverDying,driverDead:u.driverDead,driverOut:u.car.driverOut,disposed:u.car.disposed,velocity:u.car.disposed?null:u.car.car.body.linvel()},calls:g.__gangBodyCalls,bodies:g.pedestrians().people.filter((p:any)=>p.health<=0).map((p:any)=>({model:p.modelRef,gang:p.gang,health:p.health,position:p.actor.player.position}))};}),null,2));throw error;});
+  const {driver,vehicle,expectedModel}=result.seated;
+  await page.waitForFunction(({driver,deathAt})=>{
+   const g=(window as any).__game,u=g.__gangKillUnit,p=g.missionForProfiling().peds.entity(driver);
+   if(u.seconds<=deathAt+2||g.__gangBodyCalls.length!==1||!p?.actor)return false;
+   const at=p.actor.player.position,car=u.car.car.body.translation();
+   return p.modelRef.toLowerCase()===u.driver.toLowerCase()&&p.health===0&&p.gang===u.gang&&Math.hypot(at.x-car.x,at.z-car.z)<10;
+  },{driver,deathAt:result.deathAt},{timeout:45000}).catch(async error=>{writeFileSync('artifacts/gang-seated-kills-failure.json',JSON.stringify(await page.evaluate(()=>{const g=(window as any).__game,u=g.__gangKillUnit;return {terrainHold:g.state().terrainHold,unit:{seconds:u.seconds,driver:u.driver,gang:u.gang,driverHealth:u.driverHealth,driverDying:u.driverDying,driverDead:u.driverDead,driverOut:u.car.driverOut,disposed:u.car.disposed,velocity:u.car.disposed?null:u.car.car.body.linvel()},calls:g.__gangBodyCalls,bodies:g.pedestrians().people.filter((p:any)=>p.health<=0).map((p:any)=>({model:p.modelRef,gang:p.gang,health:p.health,position:p.actor.player.position}))};}),null,2));throw error;});
   const body=await page.evaluate(()=>{const g=(window as any).__game,stats=g.missionForProfiling().runtime.game.stats;g.driveby().onCrewDiesOut=g.__oldGangBody;return {calls:g.__gangBodyCalls,stats:Object.fromEntries([120,121,176,239,240,163,68].map(id=>[id,stats.get(id)]))};});results.push({...result,body});
+  expect(result.seated).toMatchObject({again:driver,ride:vehicle,model:expectedModel,bodies:0,health:5000,armour:7,carArmour:7});
+  const ended=await page.evaluate(({driver,vehicle})=>{
+   const m=(window as any).__game.missionForProfiling(),ped=m.peds.entity(driver);
+   return {handle:ped?.actor?m.peds.handleOf(ped):null,health:ped?.health,driver:m.runtime.world.vehicleDriver(vehicle)};
+  },{driver,vehicle});
+  expect(ended).toEqual({handle:driver,health:0,driver:-1});
   await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.deleteVehicle(h),car);
  }
  writeFileSync('artifacts/gang-seated-kills.json',JSON.stringify({results,errors},null,2));

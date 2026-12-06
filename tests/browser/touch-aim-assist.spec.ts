@@ -10,7 +10,7 @@ for(const [touch,assist] of [[true,true],[true,false],[false,false]] as const)te
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
  await endStoryMission(page);
  await page.waitForFunction(()=>(window as any).__game.state().pedestrians.people.some((p:any)=>!p.officer&&p.health>0),undefined,{timeout:60000});
- await page.evaluate(()=>(window as any).__game.weapons().inventory.select(22));await page.waitForTimeout(1000);
+ await page.evaluate(()=>{const inv=(window as any).__game.weapons().inventory;inv.give(22,34);inv.select(22);});await page.waitForTimeout(1000);
  const state=()=>page.evaluate(()=>{const s=(window as any).__game.state();return {yaw:s.camera.yaw as number,player:s.player.position,lock:s.weapons.lock};});
  // A ped nine metres out, a fifth of a radian to the side of where the camera looks: well off the crosshair.
  const s=await state(),view={x:-Math.sin(s.yaw),z:-Math.cos(s.yaw)},side=.2;
@@ -40,7 +40,7 @@ test('a swipe moves the touch aim assist onto the next ped',async({page,context}
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
  await endStoryMission(page);
  await page.waitForFunction(()=>(window as any).__game.state().pedestrians.people.filter((p:any)=>!p.officer&&p.health>0).length>=2,undefined,{timeout:60000});
- await page.evaluate(()=>(window as any).__game.weapons().inventory.select(22));await page.waitForTimeout(1000);
+ await page.evaluate(()=>{const inv=(window as any).__game.weapons().inventory;inv.give(22,34);inv.select(22);});await page.waitForTimeout(1000);
  const state=()=>page.evaluate(()=>{const s=(window as any).__game.state();return {yaw:s.camera.yaw as number,player:s.player.position,lock:s.weapons.lock};});
  // Two peds nine metres out, a fifth of a radian either side of the view: the right one (yaw falling) first.
  const s=await state(),view={x:-Math.sin(s.yaw),z:-Math.cos(s.yaw)};

@@ -39,6 +39,22 @@ velocity differences remain incomplete or unverified. This change establishes th
 motion hold and retained collision; it does not establish complete PC or iOS freeze parity.
 Reference identities are recorded in [BUILDING_MODEL_SWAPS.md](BUILDING_MODEL_SWAPS.md).
 
+## Speed between commands and physics
+
+The iOS `SET_CAR_FORWARD_SPEED` handler (`0x1001e3828`) writes the vehicle's move speed even after a
+freeze. `GET_CAR_SPEED` (`0x1001d6224`) and `GET_CAR_SPEED_VECTOR` (`0x1001ef500`) both read those
+fields directly. The browser now retains a script write for subsequent commands in the same frame.
+The next held physics step clears it, while a release before that step resumes with the written speed.
+The ordinary freeze clears linear and angular speed immediately. The freeze-and-don't-load-collision
+command preserves the previous speeds until physics clears them or a release restores them.
+[Pinned iOS executable](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/gta3sa)
+
+Rapier ignores velocity setters once the body becomes position-driven. The hold now zeros live speeds
+before converting the body and avoids two ignored velocity writes on each steady held step. Over nine
+trials of 92,160 hold updates on 512 real Rapier bodies, the median fell from 39.29 ms to 12.02 ms.
+The measurement covers constraint updates alone. The browser regression covers both freeze commands,
+same-frame speed reads and releases, repeated freezes, and the held pose after physics runs.
+
 ## Checks
 
 Five unit checks use real Rapier bodies to verify held poses under gravity, solid ray/physical

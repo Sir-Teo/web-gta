@@ -9,6 +9,8 @@ test('native traffic follows its lane, slows behind a car and for a pedestrian, 
   sim.world.createCollider(RAPIER.ColliderDesc.cuboid(700,.5,700).setTranslation(2490,12,1680));sim.respawn={x:2495,y:12.55,z:1687};sim.resetPlayer();sim.world.step();
   const fleet=new WorldFleet(sim,scene,await loadWorldRoadMaterials(base),undefined,base),traffic=new WorldTraffic(sim,fleet,base);
   try{
+   // This fixture follows the same cruising driver through the obstacle and lane checks.
+   (traffic as any).parkingAvailability=()=>({available:false,approachSide:false});
    for(let i=0;i<300&&!traffic.snapshot().cars.length;i++){traffic.update(i*2100);await new Promise(r=>setTimeout(r,20));}
    if(!fleet.cars.size)throw new Error(JSON.stringify(traffic.snapshot()));
    const car=[...fleet.cars][0] as any;
@@ -196,7 +198,7 @@ test('packed road hazards stop ambient traffic and patrols but do not cap pursui
 
 test('traffic cars render on the streamed native roadway',async({page})=>{
  test.setTimeout(120000);await page.goto('/models.html');
- await page.evaluate(async()=>{
+ const result=await page.evaluate(async()=>{
   const [{WorldTraffic},{WorldFleet},{Simulation},{loadWorldRoadMaterials},{installNativeScene},{THREE:T,RAPIER:R}]=await Promise.all(['/src/simulation/WorldTraffic.ts','/src/simulation/WorldFleet.ts','/src/simulation/Simulation.ts','/src/assets/worldRoadMaterials.ts','/src/simulation/nativeScene.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
   await R.init();const sim=new Simulation(),scene=new T.Scene(),base=new URL('/play/world/',location.href).href;
   const worker=new Worker('/src/assets/staticWorld.worker.ts',{type:'module'}),receive=(type:string,followId?:number)=>new Promise<any>((resolve,reject)=>{
@@ -215,12 +217,32 @@ test('traffic cars render on the streamed native roadway',async({page})=>{
   try{
    for(let i=0;i<300&&!traffic.snapshot().cars.length;i++){traffic.update(i*2100);await new Promise(r=>setTimeout(r,20));}
    if(!fleet.cars.size)throw new Error(JSON.stringify(traffic.snapshot()));
-   for(let i=0;i<180;i++){traffic.beforeStep(1/60);for(const car of fleet.cars)car.beforeStep(1/60,{x:0,y:0},false,terrain.sources);sim.world.step();}
-   const car=[...fleet.cars][0] as any,p=car.car.body.translation();car.car.update(1);car.setLighting([.7,.7,.7],[.7,.7,.7],1,0);terrain.setTime(720,[.7,.7,.7]);
+   for(let i=0;i<180;i++){
+    traffic.beforeStep(1/60);
+    for(const car of fleet.cars)car.beforeStep(1/60,{x:0,y:0},false,terrain.sources);
+    sim.world.step();
+    for(const car of fleet.cars)car.afterStep(1/60);
+   }
+   const car=[...fleet.cars][0],p=car.car.body.translation();car.car.update(1);car.setLighting([.7,.7,.7],[.7,.7,.7],1,0);terrain.setTime(720,[.7,.7,.7]);
    const camera=new T.PerspectiveCamera(55,1000/650,.1,300);camera.position.set(p.x+7,p.y+4,p.z+8);camera.lookAt(p.x,p.y,p.z);camera.updateMatrixWorld();terrain.updateView(camera);renderer.render(scene,camera);
-  }finally{traffic.dispose();fleet.dispose();terrain.dispose();sim.dispose();}
-  (window as any).__disposeTrafficPreview=()=>renderer.dispose();
+   const gl=renderer.getContext(),size=64;
+   const pixels=()=>{const rgba=new Uint8Array(size*size*4);gl.readPixels(468,293,size,size,gl.RGBA,gl.UNSIGNED_BYTE,rgba);return rgba;};
+   const withCar=pixels();
+   car.car.root.visible=false;renderer.render(scene,camera);
+   const roadway=pixels();
+   car.car.root.visible=true;renderer.render(scene,camera);
+   let visiblePixels=0;
+   for(let i=0;i<withCar.length;i+=4){
+    if(withCar[i]!==roadway[i]||withCar[i+1]!==roadway[i+1]||withCar[i+2]!==roadway[i+2])visiblePixels++;
+   }
+   return {alpha:car.alpha,visiblePixels};
+  }finally{
+   traffic.dispose();fleet.dispose();terrain.dispose();sim.dispose();
+   (window as any).__disposeTrafficPreview=()=>renderer.dispose();
+  }
  });
+ expect(result.alpha).toBe(255);
+ expect(result.visiblePixels).toBeGreaterThan(64);
  await page.locator('#traffic-native-road').screenshot({path:'artifacts/traffic-native-road.png'});
  await page.evaluate(()=>(window as any).__disposeTrafficPreview());
 });

@@ -34,11 +34,14 @@ test('a phone drives with the stick at full lock and the Gas pedal',async({page}
  const nitro=page.getByRole('button',{name:'Nitrous',exact:true});await expect(nitro).toBeHidden();
  await page.evaluate(()=>{const car=[...(window as any).__game.fleet().cars].find((c:any)=>c.occupied);car.car.fitEndlessNitro();});
  await expect(nitro).toBeVisible();
- // Radio tunes the next station, named at the top of the screen.
+ // The station on entry can already be visible. Wait for the first tap's new name before reading it back.
+ const radioName=page.locator('.radio-name'),station=()=>radioName.textContent();
+ await expect(radioName).toBeVisible({timeout:5000});
+ const entryStation=await station();
  await press('.touch-button.radio',13);await press('.touch-button.radio',13,'pointerup');
- await expect(page.locator('.radio-name')).toBeVisible({timeout:5000});
+ await expect.poll(station,{timeout:5000}).not.toBe(entryStation);
  // Swiped to the left it tunes back (the port's radio swipe, the PC's Shift+N): a tap on and a swipe back is where it was.
- {const station=()=>page.locator('.radio-name').textContent(),first=await station();
+ {const first=await station();
   await press('.touch-button.radio',14);await press('.touch-button.radio',14,'pointerup');
   await expect.poll(station,{timeout:5000}).not.toBe(first);
   const b=(await page.locator('.touch-button.radio').boundingBox())!,x=b.x+b.width/2,y=b.y+b.height/2;
@@ -76,8 +79,7 @@ test('a phone drives with the stick at full lock and the Gas pedal',async({page}
  expect(errors).toEqual([]);
 });
 
-/** The port's accelerometer steering: with Tilt chosen, the device turned like a wheel steers while Gas drives, no thumb
- * on the stick. (The test page's screen is landscape by nature, angle 0: its x axis to the right, y up the screen.) */
+/** With Tilt chosen, turning the device like a wheel steers while Gas drives. */
 test('a phone steers by tilting with the Tilt setting',async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'tilt'})));
@@ -98,7 +100,10 @@ test('a phone steers by tilting with the Tilt setting',async({page})=>{
  await finger('.touch-button.enter:not([hidden])','pointerdown',3);await finger('.touch-button.enter:not([hidden])','pointerup',3);
  await expect.poll(async()=>(await state()).carEntry.phase,{timeout:60000}).toBe('seated');
  // Leaning back 45 degrees and turned 30 clockwise: full lock to the right.
- const tilt=(wheel:number)=>page.evaluate(wheel=>{const w=wheel*Math.PI/180,a=Math.SQRT1_2,c=Math.SQRT1_2;
+ const tilt=(wheel:number)=>page.evaluate(wheel=>{
+  // Sensor readings use the device axes, which rotate with respect to the screen in mobile emulation.
+  const screenAngle=screen.orientation?.angle??window.orientation??0;
+  const w=(wheel-screenAngle)*Math.PI/180,a=Math.SQRT1_2,c=Math.SQRT1_2;
   window.dispatchEvent(new DeviceOrientationEvent('deviceorientation',{alpha:0,beta:Math.asin(a*Math.cos(w))*180/Math.PI,gamma:Math.atan2(a*Math.sin(w),c)*180/Math.PI}));},wheel);
  await tilt(30);await finger('.touch-button.gas:not([hidden])','pointerdown',11);await gameWait(1.2);
  const early=(await state()).nativeCar;await tilt(30);await gameWait(1.3);const turning=(await state()).nativeCar;

@@ -36,6 +36,19 @@ test('the controls a shown text asks for are known from the text itself',()=>{
  expect(controlsNamedIn('A line that names nothing')).toEqual([]);
  expect(controlsNamedIn(gxtHudText('Tags sprayed'))).toEqual([]);
 });
+test('jetpack help names the thrust and descent inputs on the active device',()=>{
+ const hints='~k~~PED_SPRINT~ to ascend. ~k~~PED_JUMPING~ to descend.';
+ setControlNaming({jetpack:true});
+ expect(gxtHudText(hints)).toBe('SPACE to ascend. SHIFT to descend.');
+ useTouchControlNames(true);
+ const shown=gxtHudText(hints);
+ expect(shown).toBe('JUMP to ascend. SPRINT to descend.');
+ expect(controlsNamedIn(shown)).toEqual(['PED_JUMPING','PED_SPRINT']);
+ setControlNaming({pad:'playstation'});
+ expect(gxtHudText(hints)).toBe('SQUARE to ascend. CROSS to descend.');
+ setControlNaming({pad:undefined,jetpack:false});
+ expect(gxtHudText('~k~~PED_SPRINT~ to sprint.')).toBe('SPRINT to sprint.');
+});
 test('looking and firing are named by the buttons that do them, at the wheel and flying',()=>{
  useTouchControlNames(true);
  expect(gxtHudText('To do a drive-by, first look left or right using ~k~~VEHICLE_LOOKLEFT~ or ~k~~VEHICLE_LOOKRIGHT~'))

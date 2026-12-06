@@ -14,13 +14,14 @@ import {worldLevelAt,type WorldZones} from '../assets/worldZones';
 import {VEHICLE_ANIM,VEHICLE_ANIM_SPECIAL,nativeDoorAnimRatio} from '../assets/vehicleAnimGroups';
 import type {VehicleAnimationLibrary} from '../assets/vehicleAnimations';
 import type {NativeAnimation} from '../assets/ifp';
-import {clipRootEnd,nativeDoorPoint} from './CarEntry';
+import {clipRootEnd,nativeDoorPoint,type PopulationScriptSeat} from './CarEntry';
 import {DOOR,sitClip} from './nativeDoor';
 import {findTrafficRoute,joinCarWithRoadSystem,trafficLinks,trafficSignalApproach,travelLink as travel,type TrafficLink} from './trafficRoute';
 import {Quaternion,Vector3} from 'three';
 import {pathDirection} from '../assets/pathDirection';
 import {nativeShouldStopForBridge,nativeShouldStopForLight} from '../world/nativeSignalStop';
-import {BLOCK_TO_STOP_DISTANCE,DISTANCE_TO_SCAN_FOR_DANGER,STOP_TO_BLOCK_DISTANCE,blockPlayerTarget,lanePoint,slowCarDownForBarriers,slowCarDownForCars,slowCarDownForPeds,nextLaneOnLink,ramPlayerCloseTarget,shouldPickNextNode,steerFollowPath,steerHeadingForTarget,tempActionPedals,turnPedals,weaveForTraffic,type Pedals,type RoadTrafficHazards,type WeaveTraffic} from '../vehicle/nativeCarCtrl';
+import {BLOCK_TO_STOP_DISTANCE,DISTANCE_TO_SCAN_FOR_DANGER,STOP_TO_BLOCK_DISTANCE,RoadTrafficStandoff,blendTrafficSpeedLimit,blockPlayerTarget,carAIJam,lanePoint,newCarAIJamState,slowCarDownForBarriers,slowCarDownForCars,slowCarDownForPeds,nextLaneOnLink,ramPlayerCloseTarget,shouldPickNextNode,steerFollowPath,steerHeadingForTarget,tempActionPedals,turnPedals,weaveForTraffic,type CarAIJamState,type CarRecoveryAction,type Pedals,type RoadTrafficHazards,type TrafficDangerView,type WeaveTraffic} from '../vehicle/nativeCarCtrl';
+import {nodeSpeedCode,speedMultiplierFromNodes,stepRoadSpeedMultiplier} from '../vehicle/nativeRandomCarSpawn';
 import type {Simulation} from './Simulation';
 import type {WorldCar} from './WorldCar';
 import type {WorldPlane} from './WorldPlane';
@@ -134,6 +135,7 @@ interface Unit {
  shotgunSeat?:number;
  /** CPed health per seat under the player's bullets, seats whose cop died in them (CTaskSimpleDieInCar), and the dying driver's 2000 ms coast (CTaskComplexDieInCar). */
  seatHealth:number[];seatArmour?:number[];deathAccounted?:boolean[];deadSeats:boolean[];driverDying?:{at:number};
+ scriptSeats?:Map<number,PopulationScriptSeat>;
  mission:'far'|'close'|'stopped'|'cruise'|'roadblock'|'slowly1'|'slowly2';siren:boolean;cruise:number;
  /** A set piece's MISSION_SLOWLY_DRIVE_TOWARDS_PLAYER destination (native) and its TEMPACT_GOFORWARD end. */
  goal?:{x:number;y:number};goForwardUntil?:number;
@@ -143,17 +145,20 @@ interface Unit {
  pursuit?:'ram'|'block';
  /** Only entered from BLOCKPLAYER_CLOSE when the unit reaches the intercept point. */
  blockStop?:boolean;
- stuck:number;recovery?:{kind:number;remaining:number};recoveryMode:number;lastRecovery:number;
+ jam?:CarAIJamState;recovery?:{action:CarRecoveryAction;kind:number;until:number};
  /** When JoinCarWithRoadSystem last put the unit back on a link. */
  joinedAt?:number;
  aim?:{x:number;z:number};link?:TrafficLink;previousLink?:TrafficLink;route:TrafficLink[];routeAt:number;routeGoal?:{x:number;y:number;z:number};seconds:number;
  /** CAutoPilot lanes, CVehicle::m_nRandomSeed, and the ram mission's temporary turn or reverse. */
  lane?:number;nextLane?:number;cruiseNext?:TrafficLink;seed?:number;turn?:{dir:'left'|'right';until:number};reverseUntil?:number;
+ speedCode?:number;speedMult?:number;
  pedStop?:{action:'wait'|'brake';until:number};
+ /** The cruising autopilot takes DRIVINGSTYLE_AVOID_CARS after resolving a head-on standoff. */
+ avoidTraffic?:boolean;
  /** The player has climbed into the car: the crew still aboard are getting out, and nobody boards it again. */
  taken?:boolean;
 }
-export interface PolicePose {car:WorldCar;seat:number;model:string;local:V3;headingOffset?:number;clip:string;seconds:number;animation?:NativeAnimation;renderWithVehicle?:boolean}
+export interface PolicePose {car:WorldCar;seat:number;model:string;local:V3;headingOffset?:number;clip:string;seconds:number;animation?:NativeAnimation;renderWithVehicle?:boolean;insideVehicle?:boolean}
 /** Law vehicles in pursuit: CCarAI police missions, speeds and switch distances, crew exits and recovery. Spawning comes from the
  * unreversed CCarCtrl::GenerateOneRandomCar. The browser uses car path nodes 60–110 units away,
  * with a strict visibility guard checked again after asset loading. */
@@ -177,18 +182,19 @@ export class WorldPolice {
  canSpawn:(point:V3,radius:number)=>boolean=()=>true;
  /** A unit the police stop tracking (its car taken, gone or culled): its crew on foot are ordinary peds from then on. */
  onUnitDropped?:(unit:object)=>void;
- spawnOfficer?:(model:string,weapon:number,position:V3,heading:number,crew?:{unit:object;seat:number;roadblock?:boolean},accuracy?:number,lying?:{key:string;clip:NativeAnimation},vitals?:PedVitals)=>void;
+ spawnOfficer?:(model:string,weapon:number,position:V3,heading:number,crew?:{unit:object;seat:number;roadblock?:boolean},accuracy?:number,lying?:{key:string;clip:NativeAnimation},vitals?:PedVitals,scriptSeat?:PopulationScriptSeat)=>void;
  /** The street population's cops on foot: list a unit's crew, send one toward a door point (undefined resumes the pursuit), or take one into the car. */
- crew?:{list:(unit:object)=>FootCrew[];goTo:(id:number,point?:{x:number;z:number},walk?:boolean)=>void;board:(id:number)=>boolean};
+ crew?:{list:(unit:object)=>FootCrew[];goTo:(id:number,point?:{x:number;z:number},walk?:boolean)=>void;board:(id:number,scriptSeat:()=>PopulationScriptSeat)=>boolean};
+ onCrewSeated?:(seat:PopulationScriptSeat)=>void;
  /** CTaskComplexLeaveCarAndDie for a unit's shot driver once the car rests: the host plays his exit and lays him dead. */
- onCrewDiesOut?:(car:WorldCar,model:string,corpse?:{armour:number;accounted:boolean})=>void;
+ onCrewDiesOut?:(car:WorldCar,model:string,corpse?:{armour:number;accounted:boolean},scriptSeat?:PopulationScriptSeat)=>void;
  /** EventHandler::RegisterKill runs at the accepted fatal transition, before any later corpse reconstruction. */
  onCrewKilled?:(car:WorldCar,seat:number,creator:ShotCreator)=>void;
  /** The seated crew a bullet line can reach (CWorld::ProcessLineOfSight on seated peds): seat locals in car space. */
- crewSeats(){
+ crewSeats(bodyHandle?:number){
   const out:{car:WorldCar;seat:number;local:V3;headingOffset:number}[]=[];
   for(const u of this.units){
-   if(u.car.wrecked||u.car.occupied)continue;
+   if(u.car.wrecked||u.car.occupied||bodyHandle!==undefined&&u.car.car.body.handle!==bodyHandle)continue;
    for(let seat=0;seat<4;seat++){
     if(!u.seats[seat]||u.deadSeats[seat]||u.leaving.some(l=>l.seat===seat)||u.entering.some(e=>e.seat===seat))continue;
     const frame=u.car.car.nativeFramePosition(seat<2?'ped_frontseat':'ped_backseat');if(!frame)continue;
@@ -214,6 +220,41 @@ export class WorldPolice {
  }
  private armourOf(u:Unit){return u.seatArmour??=Array(4).fill(copArmour(u.member?.model??''));}
  private crewVitals(u:Unit,seat:number):PedVitals{return {health:u.seatHealth[seat],armour:this.armourOf(u)[seat]};}
+ private exposeSeat(unit:Unit,seat:number){
+  const {car}=unit,seats=unit.scriptSeats??=new Map();
+  const existing=seats.get(seat);if(existing)return existing;
+  const armour=this.armourOf(unit);
+  const ref:PopulationScriptSeat={car,seat,model:unit.member.model,pedType:'COP',weapon:seat===unit.shotgunSeat?25:unit.member.weapon,accuracy:unit.member.accuracy,
+   get health(){return unit.seatHealth[seat];},set health(health){
+    if(seats.get(seat)!==ref)return;
+    const wasDead=unit.seatHealth[seat]<=0,dead=health<=0;
+    unit.seatHealth[seat]=health;
+    if(wasDead===dead)return;
+    unit.deadSeats[seat]=dead;
+    if(seat===0){unit.driverDying=undefined;car.driverDead=dead;if(dead)unit.siren=false;}
+   },
+   get armour(){return armour[seat];},set armour(value){if(seats.get(seat)===ref)armour[seat]=value;},
+   exists:()=>seats.get(seat)===ref&&!car.disposed&&!car.wrecked,
+   remove:()=>{
+    if(seats.get(seat)!==ref)return;
+    seats.delete(seat);unit.seats[seat]=false;unit.deadSeats[seat]=false;
+    const entering=unit.entering.findIndex(entry=>entry.seat===seat);if(entering>=0)unit.entering.splice(entering,1);
+    const leaving=unit.leaving.findIndex(exit=>exit.seat===seat);if(leaving>=0)unit.leaving.splice(leaving,1);
+    if(seat===0){unit.driverDying=undefined;unit.siren=false;car.driverOut=true;car.driverDead=false;car.autopilot=undefined;}
+   },
+  };
+  seats.set(seat,ref);return ref;
+ }
+ private takeScriptSeat(unit:Unit,seat:number){
+  const ref=unit.scriptSeats?.get(seat);
+  unit.scriptSeats?.delete(seat);
+  return ref;
+ }
+ /** GET_DRIVER_OF_CAR follows m_pDriver until he is set out at the end of the exit. */
+ scriptDriverInSeat(car:WorldCar){
+  const unit=this.units.find(u=>u.car===car);
+  if(unit?.seats[0]&&!car.driverOut&&!car.occupied&&!car.wrecked&&!car.disposed)return this.exposeSeat(unit,0);
+ }
  /** A crew cop pulls the player off his stopped bike. */
  onPullFromBike?:(bike:WorldBike)=>void;
  error?:string;
@@ -241,16 +282,25 @@ export class WorldPolice {
  get heliActive(){return this.helis.some(h=>!h.disposed&&h.health>0&&!h.occupied);}
  /** Cops still inside their cars, which count against CWanted::m_MaxCopsInPursuit. */
  get seatedCrew(){return this.units.reduce((n,u)=>n+u.seats.filter(Boolean).length,0);}
+ private addUnit(unit:Unit){
+  unit.car.lawEnforcer=true;
+  this.units.push(unit);
+ }
+ private dropUnit(index:number){
+  const [unit]=this.units.splice(index,1);
+  unit.scriptSeats?.clear();
+  this.onUnitDropped?.(unit);
+ }
  update(now:number){
   if(this.disposed||this.busy||!this.paths||now<this.nextCheck)return;this.nextCheck=now+1000;
   const player=this.sim.player.position;
   for(let i=this.units.length-1;i>=0;i--){
    const u=this.units[i];
-   if(u.car.disposed||!this.fleet.cars.has(u.car)){this.units.splice(i,1);this.onUnitDropped?.(u);continue;}
+   if(u.car.disposed||!this.fleet.cars.has(u.car)){this.dropUnit(i);continue;}
    const p=u.car.car.body.translation(),far=Math.hypot(p.x-player.x,p.z-player.z);
    // A car the player took is let go once the crew he left aboard are out of it.
-   if(u.car.occupied){if(!u.leaving.length){this.units.splice(i,1);this.onUnitDropped?.(u);}continue;}
-   if(far>(this.law.level?220:120)&&this.canSpawn(p,6)||!this.fleet.cars.has(u.car)){this.units.splice(i,1);this.fleet.removeTrafficCar(u.car);this.onUnitDropped?.(u);}
+   if(u.car.occupied){if(!u.leaving.length)this.dropUnit(i);continue;}
+   if(far>(this.law.level?220:120)&&this.canSpawn(p,6)){this.dropUnit(i);this.fleet.removeTrafficCar(u.car);}
   }
   // ThePaths keeps the areas around the player loaded, which the roadblock nodes are looked up in whatever the
   // pursuit's car count.
@@ -279,7 +329,7 @@ export class WorldPolice {
     if(!car)continue;if(this.disposed){this.fleet.removeTrafficCar(car);return;}
     const crew=policeCrew(modelId,level,this.law.level,this.random);
     car.autopilot={throttle:0,brake:0,steering:0,handbrake:false};void this.clips.load(car.animGroup).catch(()=>{});
-    this.units.push({car,wanted:this.law.level,pursuit:policePursuitMode(this.law.level,this.random),member:crew.member,shotgunSeat:(crew as {shotgunSeat?:number}).shotgunSeat,seats:Array.from({length:4},(_,i)=>i<crew.seats),seatHealth:[100,100,100,100],seatArmour:Array(4).fill(copArmour(crew.member.model)),deadSeats:[false,false,false,false],mission:'far',siren:false,cruise:policeCruiseSpeed(this.law.level,car.assets.handling.maxFlatVelocity,this.random),slowTimer:0,pullTimer:0,leaving:[],entering:[],returning:new Map(),stuck:0,recoveryMode:0,lastRecovery:-Infinity,link,route:[],routeAt:-Infinity,seconds:0});car.activeRadius=250;
+    this.addUnit({car,wanted:this.law.level,pursuit:policePursuitMode(this.law.level,this.random),member:crew.member,shotgunSeat:(crew as {shotgunSeat?:number}).shotgunSeat,seats:Array.from({length:4},(_,i)=>i<crew.seats),seatHealth:[100,100,100,100],seatArmour:Array(4).fill(copArmour(crew.member.model)),deadSeats:[false,false,false,false],mission:'far',siren:false,cruise:policeCruiseSpeed(this.law.level,car.assets.handling.maxFlatVelocity,this.random),slowTimer:0,pullTimer:0,leaving:[],entering:[],returning:new Map(),link,route:[],routeAt:-Infinity,seconds:0});car.activeRadius=250;
     break;
    }
    }).catch(e=>{this.error=String(e);}).finally(()=>{this.busy=false;});
@@ -287,14 +337,14 @@ export class WorldPolice {
   /** An ambient patrol car (the popcycle's cop share of traffic): the level's cop car with AddPoliceCarOccupants'
    * crew cruising the road network (CCarAI MISSION_CRUISE, stop-for-cars style, traffic lights); once the player is
    * wanted UpdateCarAI gives it the pursuit mission like any law enforcer. */
-  async spawnPatrol(position:V3,heading:number):Promise<WorldCar|undefined>{
+  async spawnPatrol(position:V3,heading:number,speedCode=0):Promise<WorldCar|undefined>{
    if(this.disposed||this.fleet.cars.size>=12)return undefined;
    const level=this.level(),modelId=DEFAULT_COP_CAR[level];
    const car=await this.fleet.spawnTrafficCar(modelId,position,heading,()=>!this.disposed&&this.canSpawn({x:position.x,y:position.y+1,z:position.z},6)).catch(()=>undefined);
    if(!car)return undefined;if(this.disposed){this.fleet.removeTrafficCar(car);return undefined;}
    const crew=policeCrew(modelId,level,0,this.random);
    car.autopilot={throttle:0,brake:0,steering:0,handbrake:false};void this.clips.load(car.animGroup).catch(()=>{});
-   this.units.push({car,wanted:0,member:crew.member,shotgunSeat:(crew as {shotgunSeat?:number}).shotgunSeat,seats:Array.from({length:4},(_,i)=>i<crew.seats),seatHealth:[100,100,100,100],seatArmour:Array(4).fill(copArmour(crew.member.model)),deadSeats:[false,false,false,false],mission:'cruise',siren:false,cruise:policeCruiseSpeed(0,car.assets.handling.maxFlatVelocity,this.random),slowTimer:0,pullTimer:0,leaving:[],entering:[],returning:new Map(),stuck:0,recoveryMode:0,lastRecovery:-Infinity,route:[],routeAt:-Infinity,seconds:0});
+   this.addUnit({car,wanted:0,member:crew.member,shotgunSeat:(crew as {shotgunSeat?:number}).shotgunSeat,seats:Array.from({length:4},(_,i)=>i<crew.seats),seatHealth:[100,100,100,100],seatArmour:Array(4).fill(copArmour(crew.member.model)),deadSeats:[false,false,false,false],mission:'cruise',siren:false,cruise:policeCruiseSpeed(0,car.assets.handling.maxFlatVelocity,this.random),speedCode,speedMult:speedMultiplierFromNodes(speedCode),slowTimer:0,pullTimer:0,leaving:[],entering:[],returning:new Map(),route:[],routeAt:-Infinity,seconds:0});
    return car;
   }
   /** CSetPiece::TryToGenerateCopCar (0x4998A0) and SetupCar: the level's default cop car on the ground at `spawn`, facing
@@ -311,14 +361,14 @@ export class WorldPolice {
    const crew=policeCrew(modelId,level,this.law.level,this.random);
    car.autopilot={throttle:0,brake:0,steering:0,handbrake:false};void this.clips.load(car.animGroup).catch(()=>{});
    const slowly=piece.mission==='slowlyDriveTowardsPlayer';
-   this.units.push({car,wanted:this.law.level,member:crew.member,shotgunSeat:(crew as {shotgunSeat?:number}).shotgunSeat,seats:Array.from({length:4},(_,i)=>i<crew.seats),seatHealth:[100,100,100,100],seatArmour:Array(4).fill(copArmour(crew.member.model)),deadSeats:[false,false,false,false],mission:slowly?'slowly1':'close',siren:!slowly,cruise:piece.cruise,
-    goal:{x:piece.target[0],y:piece.target[1]},goForwardUntil:piece.quick?.1:undefined,slowTimer:0,pullTimer:0,leaving:[],entering:[],returning:new Map(),stuck:0,recoveryMode:0,lastRecovery:-Infinity,route:[],routeAt:-Infinity,seconds:0});
+   this.addUnit({car,wanted:this.law.level,member:crew.member,shotgunSeat:(crew as {shotgunSeat?:number}).shotgunSeat,seats:Array.from({length:4},(_,i)=>i<crew.seats),seatHealth:[100,100,100,100],seatArmour:Array(4).fill(copArmour(crew.member.model)),deadSeats:[false,false,false,false],mission:slowly?'slowly1':'close',siren:!slowly,cruise:piece.cruise,
+    goal:{x:piece.target[0],y:piece.target[1]},goForwardUntil:piece.quick?.1:undefined,slowTimer:0,pullTimer:0,leaving:[],entering:[],returning:new Map(),route:[],routeAt:-Infinity,seconds:0});
    car.activeRadius=250;
    if(piece.quick){const l=Math.hypot(dx,dy)||1;car.car.body.setLinvel({x:dx/l*2/3*50,y:0,z:-dy/l*2/3*50},true);}
    return car;
   }
   /** Removes a set-piece car whose partner failed to generate. */
-  removeSetPieceCar(car:WorldCar){const i=this.units.findIndex(u=>u.car===car);if(i>=0)this.units.splice(i,1);this.fleet.removeTrafficCar(car);}
+  removeSetPieceCar(car:WorldCar){const i=this.units.findIndex(u=>u.car===car);if(i>=0)this.dropUnit(i);this.fleet.removeTrafficCar(car);}
   /** CRoadBlocks::GenerateRoadBlocks, once a frame: ROADBLOX.DAT nodes roll against m_nChanceOnRoadBlock as the player,
    * in any vehicle, comes within 90 units of them, and the script's registered roadblocks go up as he comes back
    * within 90 units of one. */
@@ -363,8 +413,8 @@ export class WorldPolice {
      if(!car)continue;if(this.disposed){this.fleet.removeTrafficCar(car);return;}
      const crew=policeCrew(modelId,level,this.law.level,this.random);
      car.autopilot={throttle:0,brake:1,steering:0,handbrake:true};void this.clips.load(car.animGroup).catch(()=>{});
-     const unit:Unit={car,wanted:this.law.level,member:crew.member,seats:Array.from({length:4},(_,i)=>i<(k?Math.min(2,crew.seats):crew.seats)),seatHealth:[100,100,100,100],seatArmour:Array(4).fill(copArmour(crew.member.model)),deadSeats:[false,false,false,false],mission:'roadblock',siren:true,cruise:0,slowTimer:0,pullTimer:0,leaving:[],entering:[],returning:new Map(),stuck:0,recoveryMode:0,lastRecovery:-Infinity,route:[],routeAt:-Infinity,seconds:0};
-     this.units.push(unit);car.activeRadius=250;
+     const unit:Unit={car,wanted:this.law.level,member:crew.member,seats:Array.from({length:4},(_,i)=>i<(k?Math.min(2,crew.seats):crew.seats)),seatHealth:[100,100,100,100],seatArmour:Array(4).fill(copArmour(crew.member.model)),deadSeats:[false,false,false,false],mission:'roadblock',siren:true,cruise:0,slowTimer:0,pullTimer:0,leaving:[],entering:[],returning:new Map(),route:[],routeAt:-Infinity,seconds:0};
+     this.addUnit(unit);car.activeRadius=250;
      this.placeRoadblockCrew(unit,k?2:4);
     }
    })().catch(e=>{this.error=String(e);}).finally(()=>{this.roadblockBusy=false;});
@@ -421,7 +471,7 @@ export class WorldPolice {
   const hit=this.sim.world.castRay(new RAPIER.Ray({x:world.x,y:world.y+1,z:world.z},{x:0,y:-1,z:0}),5,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,u.car.car.body);
   // Out of a car the player took, a cop is no longer the unit's: it is let go as soon as he is out.
   const rolled=rollout?this.clips.slot(u.car.animGroup,seat%2===0?VEHICLE_ANIM.rolloutLHS:VEHICLE_ANIM.rolloutRHS):undefined;
-  this.spawnOfficer?.(u.member.model,seat===u.shotgunSeat?25:u.member.weapon,{x:world.x,y:(hit?world.y+1-hit.timeOfImpact:world.y-1)+.03,z:world.z},u.car.heading(),u.taken?undefined:{unit:u,seat},u.member.accuracy,rolled&&{key:rolled.key,clip:rolled.clip},this.crewVitals(u,seat));
+  this.spawnOfficer?.(u.member.model,seat===u.shotgunSeat?25:u.member.weapon,{x:world.x,y:(hit?world.y+1-hit.timeOfImpact:world.y-1)+.03,z:world.z},u.car.heading(),u.taken?undefined:{unit:u,seat},u.member.accuracy,rolled&&{key:rolled.key,clip:rolled.clip},this.crewVitals(u,seat),this.takeScriptSeat(u,seat));
  }
  private entrySlot(seat:number,phase:Entering['phase']){
   const left=seat%2===0,rear=seat>=2;
@@ -460,12 +510,14 @@ export class WorldPolice {
   if(seat===0){
    car.driverOut=false;u.driverExitAt=undefined;
    if(this.law.level)this.startPursuit(u);
-   else{u.mission='cruise';u.siren=false;u.slowTimer=0;}
+   else{u.mission='cruise';u.avoidTraffic=false;u.siren=false;u.slowTimer=0;}
   }
+  const ref=u.scriptSeats?.get(seat);if(ref)this.onCrewSeated?.(ref);
  }
  private startPursuit(u:Unit){
   u.pursuit=policePursuitMode(this.law.level,this.random);u.mission='far';u.siren=false;
-  u.slowTimer=0;u.blockStop=false;u.turn=undefined;u.reverseUntil=undefined;u.pedStop=undefined;
+  u.slowTimer=0;u.blockStop=false;u.turn=undefined;u.reverseUntil=undefined;u.pedStop=undefined;u.recovery=undefined;u.avoidTraffic=false;
+  if(u.jam)u.jam.timeToStartMission=this.gameTimeMs;
  }
  /** Cops on foot heading back to, or deciding to return to, the car they arrived in. */
  private recallCrew(u:Unit,dt:number,playerCar?:WorldCar){
@@ -487,7 +539,7 @@ export class WorldPolice {
     const world=local&&car.worldPoint(local),distance=world?Math.hypot(world.x-c.position.x,world.z-c.position.z):Infinity;
     if(!world||!usable||c.down||back.time>30||distance>50){u.returning.delete(c.id);crew.goTo(c.id);continue;}
     if(distance<back.best-.05){back.best=distance;back.stall=0;}else back.stall+=dt;
-    if((distance<=.5||back.stall>1.2&&distance<1.2)&&crew.board(c.id)){u.seatHealth[back.seat]=c.health??u.seatHealth[back.seat];this.armourOf(u)[back.seat]=c.armour??this.armourOf(u)[back.seat];if(u.deathAccounted)u.deathAccounted[back.seat]=false;u.returning.delete(c.id);this.enterPhase(u,back.seat,'align');continue;}
+    if((distance<=.5||back.stall>1.2&&distance<1.2)&&crew.board(c.id,()=>this.exposeSeat(u,back.seat))){u.seatHealth[back.seat]=c.health??u.seatHealth[back.seat];this.armourOf(u)[back.seat]=c.armour??this.armourOf(u)[back.seat];if(u.deathAccounted)u.deathAccounted[back.seat]=false;u.returning.delete(c.id);this.enterPhase(u,back.seat,'align');continue;}
     crew.goTo(c.id,{x:world.x,z:world.z},distance<4);continue;
    }
    if(c.down)continue;
@@ -568,12 +620,14 @@ export class WorldPolice {
  noPoliceZone?:()=>boolean;
  weaveTraffic?:()=>WeaveTraffic;
  roadHazards?:()=>RoadTrafficHazards;
+ roadStandoff=new RoadTrafficStandoff();
+ private gameTimeMs=0;
  beforeStep(dt:number,playerCar?:WorldCar,gameTimeMs?:number){
   this.seconds+=dt;
-  const signalMs=(gameTimeMs??Math.floor(this.seconds*1000))>>>0;
+  const previousMs=this.gameTimeMs,signalMs=this.gameTimeMs=(gameTimeMs??Math.floor(this.seconds*1000))>>>0;
   // A car the fleet or a script let go since the last dispatch update (which prunes once a second) is gone: its
   // body is freed, and reading it would panic the physics world.
-  for(let i=this.units.length-1;i>=0;i--)if(this.units[i].car.disposed||!this.units[i].car.car.body.isValid())this.units.splice(i,1);
+  for(let i=this.units.length-1;i>=0;i--)if(this.units[i].car.disposed||!this.units[i].car.car.body.isValid())this.dropUnit(i);
   if(playerCar&&(playerCar.disposed||!playerCar.car.body.isValid())){
    if(import.meta.env?.DEV)console.warn('Police step: the player\'s car has no body',{disposed:playerCar.disposed,occupied:playerCar.occupied,model:playerCar.modelId});
    playerCar=undefined;
@@ -593,6 +647,17 @@ export class WorldPolice {
   // CCarAI's chase gates: the level is clean, or PoliceBackOff() (SET_POLICE_IGNORE_PLAYER, the garage, everybody's
   // back-off), or the player stands in a no-police cull zone.
   const chaseOff=!this.law.level||this.law.native.backOff||!!this.noPoliceZone?.();
+  let trafficViews:Map<WorldCar,TrafficDangerView&{vehicle:WorldCar}>|undefined;
+  const sampleTraffic=()=>{
+   if(trafficViews)return trafficViews;
+   trafficViews=new Map();
+   for(const vehicle of this.fleet.cars){
+    if(vehicle.disposed)continue;
+    const view={...vehicle.dangerView(),vehicle};
+    trafficViews.set(vehicle,view);this.roadStandoff.observe(vehicle,view.moveSpeed,signalMs);
+   }
+   return trafficViews;
+  };
   for(const u of this.units){
    const car=u.car;u.seconds+=dt;
    car.honkAtPed=car.stoppedForLight=false;car.pedDangerScan=undefined;
@@ -600,7 +665,7 @@ export class WorldPolice {
    if(car.occupied){car.autopilot=undefined;u.pedStop=undefined;this.stepLeaving(u,dt);continue;}
    car.obstructingEntity=undefined;
    // The player dragged the driver out (CreateDragPedOutSubTask): his seat is empty from then on.
-   if(car.driverOut&&(u.seats[0]||u.deadSeats[0])&&!u.leaving.some(l=>l.seat===0)){u.seats[0]=false;u.deadSeats[0]=false;}
+   if(car.driverOut&&(u.seats[0]||u.deadSeats[0])&&!u.leaving.some(l=>l.seat===0)){u.seats[0]=false;u.deadSeats[0]=false;this.takeScriptSeat(u,0);}
    this.stepLeaving(u,dt);
    // Roadblock crews hold the block instead of reboarding while it stands.
    if(u.mission!=='roadblock'&&!u.taken)this.recallCrew(u,dt,playerCar);
@@ -633,7 +698,11 @@ export class WorldPolice {
     if(u.seconds>=u.driverDying.at+DIE_IN_CAR_OFFSET_MS/1000){
      u.driverDying=undefined;
      const v=car.car.body.linvel(),w=car.car.body.angvel(),r=car.car.body.rotation(),upZ=1-2*(r.x*r.x+r.z*r.z);
-     if(canPedStepOutCar(upZ,{x:v.x/50,y:-v.z/50,z:v.y/50},{x:w.x/50,y:-w.z/50,z:w.y/50})){u.seats[0]=false;this.onCrewDiesOut?.(car,u.member.model,{armour:this.armourOf(u)[0],accounted:!!u.deathAccounted?.[0]});car.driverOut=true;}
+     if(canPedStepOutCar(upZ,{x:v.x/50,y:-v.z/50,z:v.y/50},{x:w.x/50,y:-w.z/50,z:w.y/50})){
+      u.seats[0]=false;
+      this.onCrewDiesOut?.(car,u.member.model,{armour:this.armourOf(u)[0],accounted:!!u.deathAccounted?.[0]},u.scriptSeats?.get(0));
+      this.takeScriptSeat(u,0);car.driverOut=true;
+     }
      else{u.deadSeats[0]=true;car.driverDead=true;}
     }
     car.autopilot={throttle:0,brake:0,steering:0,handbrake:false};continue;
@@ -651,7 +720,14 @@ export class WorldPolice {
    }
    // CCarAI::BackToCruisingIfNoWantedLevel: back to cruising in a no-police zone too, where the car takes no mission
    // at all (MISSION_NONE: it stops where it is).
-   if(chaseOff&&u.mission!=='slowly1'&&u.mission!=='slowly2'){u.mission='cruise';u.siren=false;u.blockStop=false;u.turn=undefined;u.reverseUntil=undefined;if(this.noPoliceZone?.()){u.pedStop=undefined;car.autopilot={throttle:0,brake:1,steering:0,handbrake:speed<.5};continue;}}
+   if(chaseOff&&u.mission!=='slowly1'&&u.mission!=='slowly2'){
+    if(u.mission!=='cruise'){
+     u.avoidTraffic=false;u.recovery=undefined;
+     if(u.jam)u.jam.timeToStartMission=signalMs;
+    }
+    u.mission='cruise';u.siren=false;u.blockStop=false;u.turn=undefined;u.reverseUntil=undefined;
+    if(this.noPoliceZone?.()){u.pedStop=undefined;car.autopilot={throttle:0,brake:1,steering:0,handbrake:speed<.5};continue;}
+   }
    else if(u.mission==='cruise')this.startPursuit(u);
    if(!playerCar)u.blockStop=false;
    const alreadyClose=u.mission==='close',ram=u.pursuit==='ram';
@@ -687,9 +763,13 @@ export class WorldPolice {
    // On entry the far mission still supplies cruise. On later close updates MellowOutChaseSpeed overrides it.
    let cruise=u.mission==='cruise'?12:policeCruiseSpeed(this.law.level,car.assets.handling.maxFlatVelocity,()=>.5);
    if(alreadyClose&&!u.blockStop)cruise=mellowChaseSpeed(this.law.level,distance3,!!playerCar,playerSpeed3,cruise);
+   if(u.mission==='cruise'||u.speedMult!==undefined&&u.speedMult!==1){
+    u.speedMult=stepRoadSpeedMultiplier(u.speedMult??1,u.mission==='cruise'?u.speedCode??0:undefined,dt);
+   }
    // CCarCtrl::SteerAICarWithPhysics_OnlyMission, in native space.
    const f3=toNative(forward),fl=Math.hypot(f3.x,f3.y)||1;
    const state={position:toNative(p),forward:{x:f3.x/fl,y:f3.y/fl},moveSpeed:{x:v.x/50,y:-v.z/50,z:v.y/50},forward3:f3};
+   this.roadStandoff.observe(car,state.moveSpeed,signalMs);
    const goal={x:target.x,y:-target.z};
    if(u.turn&&u.seconds>=u.turn.until)u.turn=undefined;
    if(u.reverseUntil!==undefined&&u.seconds>=u.reverseUntil)u.reverseUntil=undefined;
@@ -697,8 +777,20 @@ export class WorldPolice {
     u.reverseUntil=u.seconds+(playerStopped?.8:.05);
    }
    const turn=u.turn;
+   const temporary=!!turn||u.reverseUntil!==undefined;
+   if(temporary)u.recovery=undefined;
+   const clock=u.jam??=newCarAIJamState(signalMs),cruising=u.mission==='cruise';
+   const recovery=carAIJam(clock,{now:signalMs,previousNow:previousMs,moveSpeed:state.moveSpeed,collisionAgeMs:car.collisionAge*1000,
+    seed:u.seed??car.randomSeed,style:cruising&&!u.avoidTraffic?0:2,createdBy:car.missionCar?2:1,
+    shortRecoveryAllowed:cruise>0&&!u.blockStop,cruising,tempAction:temporary||!!u.recovery||!!u.pedStop||u.goForwardUntil!==undefined,
+    bridgeStop:cruising&&nativeShouldStopForBridge(u.link?.navigation,u.cruiseNext?.navigation)});
+   if(recovery){
+    u.recovery={action:recovery.action,kind:clock.recoveryMode,until:u.seconds+recovery.ms/1000};
+    u.avoidTraffic||=recovery.avoidCars;u.pedStop=undefined;
+    if(recovery.horn)car.playCarHorn();
+   }
    const weaveTraffic=this.weaveTraffic,ramPlayer=u.mission==='close'&&ram;
-   const weave=u.mission!=='cruise'&&weaveTraffic?(target:number,heading:number)=>
+   const weave=(u.mission!=='cruise'||u.avoidTraffic)&&weaveTraffic?(target:number,heading:number)=>
     weaveForTraffic(target,heading,{position:state.position,moveSpeed:state.moveSpeed,halfWidth:car.nativeBody.boundsMax.x},weaveTraffic(),{vehicle:car,ignorePlayer:ramPlayer}):undefined;
    let pedals:Pedals|undefined,aim:{x:number;z:number}={x:target.x-p.x,z:target.z-p.z},roadStop=false;
    // A land law car halts at the water's edge rather than driving in after a swimming or boating suspect.
@@ -710,7 +802,10 @@ export class WorldPolice {
    }
    if(u.mission==='cruise'&&u.pedStop){
     const stop=u.pedStop,held=tempActionPedals(stop.action,(stop.until-u.seconds)*1000);
-    if(u.seconds>stop.until)u.pedStop=undefined;
+    if(u.seconds>stop.until){
+     u.pedStop=undefined;clock.timeToStartMission=signalMs;
+     if(stop.action==='brake')clock.timeSwitchedToRealPhysics=signalMs;
+    }
     car.autopilot={throttle:0,brake:0,steering:0,handbrake:false,native:{steerAngle:held.swerve,gas:held.accel,brake:held.brake,handbrake:held.handbrake}};
     continue;
    }
@@ -758,6 +853,7 @@ export class WorldPolice {
     u.lane??=0;u.nextLane??=0;
     // SteerAICarWithPhysicsFollowPath's node change: PickNextNodeToChaseCar along the route, PickNextNodeRandomly when cruising.
     if(next&&next.from===link.to&&shouldPickNextNode(state,travel(link),u.lane,travel(next),u.nextLane)){
+     u.speedCode=nodeSpeedCode(link.to.flags);
      if(u.mission==='far'&&u.route[0]===next)u.route.shift();
      u.previousLink=link;u.link=link=next;u.lane=u.nextLane;u.cruiseNext=undefined;next=u.mission==='far'&&u.route.length?u.route[0]:cruiseNext(link);
      // Vice City's lane change: a lane over one time in four on a segment of 14 or more (the patrol's pick is not
@@ -765,11 +861,11 @@ export class WorldPolice {
      if(next){const change=this.random()<.25,right=this.random()<.5;u.nextLane=nextLaneOnLink(u.lane,pathDirection(next.from.address,next.to.address,next.navigation).lanes,change&&next.length>=14,right);}
     }
     let here=lanePoint(travel(link),u.lane),t=travel(link);
-    // Thrown off its link (12 across it, or 3 above or below the road), or stuck through two recoveries: rejoin the
+    // Thrown off its link (12 across it, or 3 above or below the road): rejoin the
     // road system where the car is (JoinCarWithRoadSystem) and route again from there. SA's chase steering is a stub,
     // so when to rejoin is the browser's.
     const roadZ=(link.from.position[2]+link.to.position[2])/2;
-    const offRoute=Math.abs((state.position.x-here.x)*t.forward.y-(state.position.y-here.y)*t.forward.x)>12||Math.abs(p.y-roadZ)>3||u.recoveryMode>=2&&!!u.recovery;
+    const offRoute=Math.abs((state.position.x-here.x)*t.forward.y-(state.position.y-here.y)*t.forward.x)>12||Math.abs(p.y-roadZ)>3;
     if(offRoute&&this.seconds-(u.joinedAt??-Infinity)>2){
      const joined=joinCarWithRoadSystem(this.paths.areas,{x:p.x,y:-p.z,z:p.y},state.forward);
      if(joined){u.joinedAt=this.seconds;u.link=link=joined;u.previousLink=undefined;u.lane=u.nextLane=0;u.routeAt=-Infinity;u.route=[];next=continuation(link);here=lanePoint(travel(link),0);t=travel(link);}
@@ -777,20 +873,26 @@ export class WorldPolice {
     // With no road left toward the player, drive straight at him; a cruising unit at a dead end drives to its end.
     if(!next||next.from!==link.to)pedals=steerHeadingForTarget(state,u.mission==='cruise'?{x:link.to.position[0],y:link.to.position[1]}:goal,cruise,weave);
     else{
-     // Pursuit ignores traffic lights, not a closed bridge; patrols obey both.
+     // A closed bridge holds all road styles. STOP_FOR_CARS also obeys traffic lights.
      const areas=this.paths.areas,current=trafficSignalApproach(areas,link),ahead=trafficSignalApproach(areas,next);
-     roadStop=nativeShouldStopForBridge(current?.navigation,ahead?.navigation)||u.mission==='cruise'&&nativeShouldStopForLight({
-      position:[state.position.x,state.position.y],appearance:'car',physicsStatus:true,current,
-      next:ahead,previous:trafficSignalApproach(areas,u.previousLink)},signalMs);
+     const stopForTraffic=u.mission==='cruise'&&!u.avoidTraffic;
      let trafficSpeed=cruise;
-     if(u.mission==='cruise'){
+     if(stopForTraffic){
+      const curSpeed=Math.fround(cruise*(u.speedMult??1));
       const hazards=this.roadHazards?.(),right=toNative(new Vector3(1,0,0).applyQuaternion(nq)),b=car.nativeBody.boundsMax;
       const danger={position:state.position,forward:f3,right,moveSpeed:state.moveSpeed,front:b.y,halfWidth:b.x};
-      const pedScan=slowCarDownForPeds(danger,hazards?.peds??[],this.cruiseTrafficSpeed(car,cruise),cruise);
-      trafficSpeed=slowCarDownForBarriers(danger,hazards?.barriers??[],pedScan.speed,cruise);
+      const views=sampleTraffic();
+      const pedScan=slowCarDownForPeds(danger,hazards?.peds??[],this.cruiseTrafficSpeed(u,curSpeed,views,signalMs),curSpeed);
+      trafficSpeed=slowCarDownForBarriers(danger,hazards?.barriers??[],pedScan.speed,curSpeed);
+      if(u.avoidTraffic)trafficSpeed=blendTrafficSpeedLimit(trafficSpeed,curSpeed);
       if(pedScan.action)u.pedStop={action:pedScan.action,until:u.seconds+4};
-      car.honkAtPed=pedScan.honk;car.stoppedForLight=roadStop;car.pedDangerScan=DISTANCE_TO_SCAN_FOR_DANGER;
+      car.honkAtPed=pedScan.honk;car.pedDangerScan=DISTANCE_TO_SCAN_FOR_DANGER;
      }
+     roadStop=nativeShouldStopForBridge(current?.navigation,ahead?.navigation)||stopForTraffic&&!u.avoidTraffic&&nativeShouldStopForLight({
+      position:[state.position.x,state.position.y],appearance:'car',physicsStatus:true,current,
+      next:ahead,previous:trafficSignalApproach(areas,u.previousLink)},signalMs);
+     if(roadStop)clock.timeToStartMission=signalMs;
+     if(stopForTraffic)car.stoppedForLight=roadStop;
      pedals=steerFollowPath(state,t,u.lane,travel(next),{cruiseSpeed:cruise,trafficSpeed,stop:roadStop,weave});
      aim={x:here.x-p.x,z:-here.y-p.z};
     }
@@ -800,37 +902,41 @@ export class WorldPolice {
    if(turn)pedals=turnPedals(turn.dir);
    else if(u.reverseUntil!==undefined)pedals=tempActionPedals('reverse',(u.reverseUntil-u.seconds)*1000,{
     follow:pedals,forwardSpeed:state.moveSpeed.x*f3.x+state.moveSpeed.y*f3.y+state.moveSpeed.z*f3.z});
-   // CCarAI stuck recovery: under 0.012 units/frame for 1000 ms reverses 1500, 4000 ms, then left and right for 2500 ms.
-   const temporary=!!turn||u.reverseUntil!==undefined;
-   if(u.recovery&&!temporary){
-    u.recovery.remaining-=dt;car.autopilot={throttle:0,brake:1,steering:u.recovery.kind===2?-1:u.recovery.kind===3?1:0,handbrake:false};
-    if(u.recovery.remaining<=0)u.recovery=undefined;continue;
+   else if(u.recovery){
+    const action=u.recovery;
+    pedals=tempActionPedals(action.action,(action.until-u.seconds)*1000,{
+     follow:pedals,forwardSpeed:state.moveSpeed.x*f3.x+state.moveSpeed.y*f3.y+state.moveSpeed.z*f3.z});
+    if(u.seconds>action.until)u.recovery=undefined;
    }
-   if(!temporary&&!roadStop&&speed/50<=.012&&u.mission!=='cruise'){u.stuck+=dt;if(u.stuck>1){u.stuck=0;u.recoveryMode=this.seconds-u.lastRecovery>=10?0:(u.recoveryMode+1)%4;u.lastRecovery=this.seconds;u.recovery={kind:u.recoveryMode,remaining:[1.5,4,2.5,2.5][u.recoveryMode]};}}
-   else u.stuck=0;
    car.autopilot={steering:0,throttle:0,brake:0,handbrake:false,native:{steerAngle:pedals.swerve,gas:pedals.accel,brake:pedals.brake,handbrake:pedals.handbrake}};
   }
  }
- /** SlowCarDownForCarsSectorList for a STOP_FOR_CARS patrol (with m_SpeedMult taken as 1). */
- private cruiseTrafficSpeed(car:WorldCar,cruise:number){
-  const others=[...this.fleet.cars].filter(o=>o!==car&&!o.disposed).map(o=>({...o.dangerView(),vehicle:o}));
-  return slowCarDownForCars(car.dangerView(),others,cruise,cruise,(other,_proximity,speed)=>{car.obstructingEntity=other.vehicle;return speed;}).speed;
+ /** SlowCarDownForCarsSectorList for a STOP_FOR_CARS patrol. */
+ private cruiseTrafficSpeed(unit:Unit,curSpeed:number,views:ReadonlyMap<WorldCar,TrafficDangerView&{vehicle:WorldCar}>,now:number){
+  const car=unit.car,own=views.get(car);
+  if(!own)return curSpeed;
+  return slowCarDownForCars(own,views.values(),curSpeed,curSpeed,(other,proximity,speed)=>{
+   car.obstructingEntity=other.vehicle;
+   if(other.vehicle.playersVehicle||!this.roadStandoff.canProceed(own,other,proximity,now))return speed;
+   unit.avoidTraffic=true;
+   return Math.max(speed,Math.fround(curSpeed*Math.fround(.2)));
+  }).speed;
  }
  /** The cop at the wheel of a unit's car (every seat holds the unit's model; the driver's gun is the shotgun when he
   * was handed it), for the ped the player drags out or who leaves it. */
  driverOf(car:WorldCar){
   const u=this.units.find(u=>u.car===car);
-  return u&&{model:u.member.model,officer:{weapon:u.shotgunSeat===0?25:u.member.weapon,accuracy:u.member.accuracy,vitals:this.crewVitals(u,0)},dead:u.seatHealth[0]<=0,deathAccounted:!!u.deathAccounted?.[0]};
+  return u&&{model:u.member.model,officer:{weapon:u.shotgunSeat===0?25:u.member.weapon,accuracy:u.member.accuracy,vitals:this.crewVitals(u,0)},dead:u.seatHealth[0]<=0,deathAccounted:!!u.deathAccounted?.[0],populationSeat:u.scriptSeats?.get(0)};
  }
  /** The cop in the front passenger seat of a unit's car (CCarEnterExit::ComputeSlowJackedPed for the right front
   * door, m_apPassengers[0]), alive or dead, unless he is getting in or out. */
  frontPassengerOf(car:WorldCar){
   const u=this.units.find(u=>u.car===car);
   if(!u||!u.seats[1]||u.leaving.some(l=>l.seat===1)||u.entering.some(e=>e.seat===1))return undefined;
-  return {model:u.member.model,officer:{weapon:u.shotgunSeat===1?25:u.member.weapon,accuracy:u.member.accuracy,vitals:this.crewVitals(u,1)},dead:u.deadSeats[1],deathAccounted:!!u.deathAccounted?.[1]};
+  return {model:u.member.model,officer:{weapon:u.shotgunSeat===1?25:u.member.weapon,accuracy:u.member.accuracy,vitals:this.crewVitals(u,1)},dead:u.deadSeats[1],deathAccounted:!!u.deathAccounted?.[1],populationSeat:u.scriptSeats?.get(1)};
  }
  /** The player is dragging the front passenger out: the car entry draws him from now on. */
- dragPassenger(car:WorldCar){const u=this.units.find(u=>u.car===car);if(u){u.seats[1]=false;u.deadSeats[1]=false;u.seatHealth[1]=100;}}
+ dragPassenger(car:WorldCar){const u=this.units.find(u=>u.car===car);if(u){u.seats[1]=false;u.deadSeats[1]=false;this.takeScriptSeat(u,1);u.seatHealth[1]=100;}}
  /** CCarEnterExit::MakeUndraggedPassengerPedsLeaveCar (0x64F540, unreversed in gta-reversed; iOS 0x1003e9564), run by
   * CTaskComplexEnterCar once the player is in his seat. Every passenger but the one dragged out (and one flagged
   * bStayInCarOnJack) gets CEventPedEnteredMyVehicle; a dead one is passed over. ComputePedEnteredVehicleResponse
@@ -841,7 +947,7 @@ export class WorldPolice {
   const u=this.units.find(u=>u.car===car);if(!u)return;
   u.taken=true;u.returning.clear();
   // A cop still climbing in steps back out at his door.
-  for(const e of u.entering.splice(0))if(e.seat)this.finishExit(u,e.seat);
+  for(const e of u.entering.splice(0))if(e.seat||u.scriptSeats?.has(e.seat))this.finishExit(u,e.seat);
   for(let seat=1;seat<4;seat++)if(u.seats[seat]&&!u.deadSeats[seat])this.beginExit(u,seat,pedEnteredVehicleLeaveDelay(Math.floor(this.random()*65536)));
  }
  /** Whether a unit's driver is in his seat (alive or dead), not getting in or out; undefined for any other car. */
@@ -859,7 +965,7 @@ export class WorldPolice {
    for(let seat=0;seat<4;seat++){
     const leaving=u.leaving.find(l=>l.seat===seat)??(taken?undefined:u.entering.find(e=>e.seat===seat));
     if(!leaving&&taken)continue;
-    if(leaving){const local=this.doorPoint(u.car,seat);if(local)out.push({car:u.car,seat,model:u.member.model,local,clip:leaving.key,seconds:leaving.time,animation:leaving.clip,renderWithVehicle:false});continue;}
+    if(leaving){const local=this.doorPoint(u.car,seat);if(local)out.push({car:u.car,seat,model:u.member.model,local,clip:leaving.key,seconds:leaving.time,animation:leaving.clip,renderWithVehicle:false,insideVehicle:u.seats[seat]});continue;}
     if(!u.seats[seat])continue;
     // A driver the player has started to drag out is drawn by the car entry from that frame (beforeStep clears his seat).
     if(seat===0&&u.car.driverOut)continue;
@@ -873,5 +979,5 @@ export class WorldPolice {
   return out;
  }
  snapshot(){return {ready:!!this.paths,pending:this.busy,error:this.error??null,lastRappel:this.lastRappel,helis:this.helis.map(h=>({modelId:h.modelId,position:{...h.body.translation()},speed:Math.hypot(h.body.linvel().x,h.body.linvel().z),occupied:h.occupied,searchlight:this.searchlights.get(h)??{locked:false,illuminated:false,distance:0}})),units:this.units.map(u=>({handle:u.car.car.body.handle,modelId:u.car.modelId,mission:u.mission,siren:u.siren,crew:u.seats.filter(Boolean).length,health:[...u.seatHealth],armour:[...this.armourOf(u)],dead:[...u.deadSeats],dying:!!u.driverDying,leaving:u.leaving.length,entering:u.entering.map(e=>({seat:e.seat,phase:e.phase})),returning:u.returning.size,position:{...u.car.car.body.translation()},speed:Math.hypot(u.car.car.body.linvel().x,u.car.car.body.linvel().z),recovery:u.recovery?.kind??null,route:u.route.length,routeEnd:u.route.at(-1)?.to.position??null,routeGoal:u.routeGoal??null,link:u.link?{from:u.link.from.position,to:u.link.to.position}:null,aim:u.aim??null}))};}
- dispose(){this.disposed=true;for(const u of this.units)this.fleet.removeTrafficCar(u.car);this.units.length=0;for(const h of this.helis){this.fleet.planes.delete(h);h.dispose();}this.helis.length=0;this.searchlights.clear();}
+ dispose(){this.disposed=true;for(let i=this.units.length-1;i>=0;i--){const car=this.units[i].car;this.dropUnit(i);this.fleet.removeTrafficCar(car);}for(const h of this.helis){this.fleet.planes.delete(h);h.dispose();}this.helis.length=0;this.searchlights.clear();}
 }

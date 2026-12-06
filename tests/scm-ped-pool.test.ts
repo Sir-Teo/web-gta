@@ -5,11 +5,12 @@ import {ScmPedPool,type ScmPedPoolHost} from '../src/simulation/ScmPedPool';
 interface FakePed {id:number;position:{x:number;y:number;z:number};heading:number;health:number;armour?:number;accuracy:number;shootingRate?:number;
  invulnerable:boolean;proofs:string[];alive:boolean;scripted:boolean;animGroup?:string;weapon?:{type:number;ammo:number};kept?:unknown}
 /** A host whose spawning finishes only when the test says so, which is what the browser's really does. */
-function pool(options:{fails?:boolean}={}){
+function pool(options:{fails?:boolean;scriptDriverChanged?:ScmPedPoolHost<FakePed>['scriptDriverChanged']}={}){
  let nextId=1;
  const spawned:FakePed[]=[];
  const pending:(()=>void)[]=[];
  const host:ScmPedPoolHost<FakePed>={
+  scriptDriverChanged:options.scriptDriverChanged,
   spawn:(_type,_model,position)=>new Promise(resolve=>{
    pending.push(()=>{
     if(options.fails){resolve(undefined);return;}
@@ -50,10 +51,67 @@ function pool(options:{fails?:boolean}={}){
   remove:ped=>{ped.alive=false;},
   release:ped=>{ped.scripted=false;},
  };
- return {pool:new ScmPedPool(host),spawned,settle:async()=>{const queued=pending.splice(0);for(const run of queued)run();await Promise.resolve();await Promise.resolve();}};
+ return {pool:new ScmPedPool(host),spawned,settle:async(newestFirst=false)=>{
+  const queued=pending.splice(0);
+  for(const run of newestFirst?queued.reverse():queued)run();
+  await Promise.resolve();await Promise.resolve();
+ }};
 }
 
 describe('the peds a script creates before the browser can load them',()=>{
+ test('driver changes follow script order when two bodies finish loading in reverse order',async()=>{
+  const seats:[number,boolean][]=[];
+  const {pool:peds,settle}=pool({scriptDriverChanged:(vehicle,present)=>seats.push([vehicle,present])});
+  const handle=peds.createInCar(24,210,9,'driver');
+  peds.warpIntoCar(handle,10,'driver');
+  peds.delete(handle);
+  expect(seats).toEqual([[9,true],[9,false],[10,true],[10,false]]);
+  await settle(true);
+  expect(seats).toEqual([[9,true],[9,false],[10,true],[10,false]]);
+ });
+ test('a failed driver spawn releases its reserved seat',async()=>{
+  const seats:[number,boolean][]=[];
+  const {pool:peds,settle}=pool({fails:true,scriptDriverChanged:(vehicle,present)=>seats.push([vehicle,present])});
+  const handle=peds.createInCar(24,210,9,'driver');
+  expect(seats).toEqual([[9,true]]);
+  await settle();await Promise.resolve();
+  expect(peds.exists(handle)).toBe(false);
+  expect(seats).toEqual([[9,true],[9,false]]);
+ });
+ test('damage references still name the attacker when its body is replaced, until its script handle is released',async()=>{
+  const {pool:peds,settle}=pool(),handle=peds.create(4,'MALE01',{x:1,y:2,z:3});
+  await settle();
+  const onFoot=peds.entity(handle)!;
+  expect(peds.damageSourceHandle(onFoot)).toBe(handle);
+  peds.warpIntoCar(handle,9,'driver');
+  expect(peds.handleOf(onFoot)).toBeUndefined();
+  expect(peds.damageSourceHandle(onFoot)).toBe(handle);
+  await settle();
+  const seated=peds.entity(handle)!;
+  peds.detachFromCar(handle,{x:4,y:5,z:6});
+  await settle();
+  expect(peds.damageSourceHandle(onFoot)).toBe(handle);
+  expect(peds.damageSourceHandle(seated)).toBe(handle);
+  peds.markNoLongerNeeded(handle);
+  expect(peds.damageSourceHandle(onFoot)).toBeUndefined();
+  expect(peds.damageSourceHandle(seated)).toBeUndefined();
+ });
+ test.each([false,true])('a rapid seat change keeps the newest body and its carried state (newest loads first: %s)',async newestFirst=>{
+  const {pool:peds,settle,spawned}=pool(),handle=peds.create(4,'MALE01',{x:1,y:2,z:3});
+  await settle();
+  const original=peds.entity(handle)!;
+  const carried={weaponDamage:28,attacker:{}};
+  original.health=71;original.kept=carried;
+  peds.warpIntoCar(handle,9,'driver');
+  const destination={x:4,y:5,z:6},arrivals:FakePed[]=[];
+  peds.detachFromCar(handle,destination,ped=>arrivals.push(ped));
+  await settle(newestFirst);
+  expect(peds.entity(handle)).toBe(arrivals[0]);
+  expect(peds.entity(handle)).toMatchObject({health:71,position:destination,alive:true});
+  expect(peds.entity(handle)?.kept).toBe(carried);
+  expect(spawned.filter(ped=>ped.alive)).toEqual(arrivals);
+  expect(peds.damageSourceHandle(original)).toBe(handle);
+ });
  test('armour assigned before loading reads live losses and survives both vehicle rebuilds',async()=>{
   const {pool:peds,settle}=pool(),h=peds.create(4,'MALE01',{x:1,y:2,z:3});
   peds.setArmour(h,75);expect(peds.armourOf(h)).toBe(75);await settle();

@@ -1,5 +1,62 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
+
+test('jumping from a moving passenger seat keeps the door height and the car’s velocity',async({page})=>{
+ test.setTimeout(120000);
+ const errors:string[]=[];
+ page.on('pageerror',error=>errors.push(error.message));
+ await page.addInitScript(()=>localStorage.setItem('web-gta.progress.v1',JSON.stringify({
+  version:1,savedLocation:{x:2495,y:-1665,z:13.5,heading:0,timeMinutes:480},
+ })));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await expect(page.locator('.screen-fade')).toHaveCSS('opacity','0',{timeout:30000});
+ const handle=await page.evaluate(()=>(window as any).__game.missionForProfiling().vehicles.create(596,{x:2499,y:-1662,z:-100},0));
+ await page.waitForFunction(handle=>{
+  const {vehicles}=(window as any).__game.missionForProfiling();
+  return vehicles.entity(handle)?.canStepOut()&&vehicles.positionOf(handle).z>-50;
+ },handle,{timeout:60000});
+ await page.evaluate(handle=>{
+  const mission=(window as any).__game.missionForProfiling();
+  mission.vehicles.entity(handle).contactBrightness=()=>Math.fround(.203);
+  mission.runtime.world.warpPedIntoCarAsPassenger(1,handle,0);
+ },handle);
+ await page.waitForFunction(handle=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1)===handle,handle);
+ await expect.poll(()=>page.evaluate(()=>{
+  const render=(window as any).__game.render(),ambient=render.lighting.nativeWorldAmbient;
+  const brightness=render.contactSurfaceBrightness;
+  const expected=(ambient[0]+ambient[1]+ambient[2])/3*.95+Math.fround(.203)*.95+.05;
+  return {brightness,shadeApplied:Math.abs(render.nativeCharacter.ambientInput.contact-expected)<1e-6};
+ })).toEqual({brightness:Math.fround(.203),shadeApplied:true});
+ const before=await page.evaluate(handle=>{
+  const game=(window as any).__game,car=game.missionForProfiling().vehicles.entity(handle),body=car.car.body;
+  const position=body.translation(),floor=game.groundAt(position.x,position.z,300),time=game.gameTimeMs();
+  body.setTranslation({...position,y:position.y+3},true);
+  body.setLinvel({x:22,y:5,z:0},true);
+  return {floor,time};
+ },handle);
+ await page.keyboard.press('KeyF');
+ await page.waitForFunction(()=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1)==null);
+ const out=await page.evaluate(handle=>{
+  const game=(window as any).__game,car=game.missionForProfiling().vehicles.entity(handle),player=game.sim.player,render=game.render();
+  return {time:game.gameTimeMs(),height:player.position.y,carHeight:car.car.body.translation().y,
+   grounded:player.grounded,upwardSpeed:player.verticalSpeed,sidewaysSpeed:player.jumpMomentum.x,
+   brightness:render.contactSurfaceBrightness,vehicleLight:!!render.contactVehicle};
+ },handle);
+ expect(out.time-before.time).toBeLessThan(220);
+ expect(out.height-before.floor).toBeGreaterThan(2.5);
+ expect(Math.abs(out.height-out.carHeight)).toBeLessThan(1);
+ expect(out.grounded).toBe(false);
+ expect(out.upwardSpeed).toBeGreaterThan(1);
+ expect(out.sidewaysSpeed).toBeGreaterThan(16);
+ expect(out.brightness).toBe(Math.fround(.203));expect(out.vehicleLight).toBe(false);
+ await page.waitForFunction(()=>{
+  const game=(window as any).__game;
+  return game.sim.player.grounded&&game.render().contactSurfaceBrightness!==Math.fround(.203);
+ });
+ expect(errors).toEqual([]);
+});
+
 /** WARP_CHAR_INTO_CAR_AS_PASSENGER on the player (INTRO seats CJ in the back of Tenpenny's car): he rides in the
  * seat as the car goes, the script sees him in it, and the exit button sets him down beside it. */
 test('the player rides a script car as a passenger and gets out beside it',async({page})=>{
@@ -35,6 +92,7 @@ test('the leave task and a deleted car both put the passenger on foot',async({pa
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling()?.snapshot()?.started??false),{timeout:60000}).toBe(true);
+ await endStoryMission(page);
  const make=()=>page.evaluate(()=>{const g=(window as any).__game,p=g.state().player.position;return g.missionForProfiling().vehicles.create(596,{x:p.x+6,y:-p.z+7,z:-100},0);});
  const seat=async(car:number)=>{
   await page.waitForFunction(c=>!!(window as any).__game.missionForProfiling().vehicles.entity(c),car,{timeout:60000});
@@ -44,13 +102,27 @@ test('the leave task and a deleted car both put the passenger on foot',async({pa
  const first=await make();await seat(first);
  await page.evaluate(c=>(window as any).__game.missionForProfiling().runtime.world.givePedScriptedTask(1,{kind:'leaveCarImmediately',vehicle:c},0x0622),first);
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1)??null),{timeout:10000}).toBeNull();
- const second=await make();await seat(second);
- const before=await page.evaluate(()=>(window as any).__game.state().player.position);
- await page.evaluate(c=>(window as any).__game.missionForProfiling().runtime.world.deleteVehicle(c),second);
+ const second=await make();
+ await page.waitForFunction(c=>{
+  const {vehicles}=(window as any).__game.missionForProfiling();
+  return !!vehicles.entity(c)&&vehicles.positionOf(c).z>-50;
+ },second,{timeout:60000});
+ // Consecutive script commands can warp and delete the car before any physics tick.
+ const transition=await page.evaluate(c=>{
+  const game=(window as any).__game,mission=game.missionForProfiling(),world=mission.runtime.world;
+  const car={...mission.vehicles.entity(c).car.body.translation()},before={...game.sim.player.position};
+  world.warpPedIntoCarAsPassenger(1,c,2);
+  const occupant=world.pedVehicle(1),seated={...game.sim.player.position};
+  world.deleteVehicle(c);
+  return {car,before,occupant,seated,exited:{...game.sim.player.position}};
+ },second);
+ const distance=(position:{x:number;z:number})=>Math.hypot(position.x-transition.car.x,position.z-transition.car.z);
+ expect(transition.occupant).toBe(second);
+ expect(distance(transition.before)).toBeGreaterThan(4);
+ expect(distance(transition.seated)).toBeLessThan(.1);
+ expect(distance(transition.exited)).toBeLessThan(.1);
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1)??null),{timeout:10000}).toBeNull();
- await page.waitForTimeout(1500);
- const after=await page.evaluate(()=>(window as any).__game.state().player);
- expect(Math.hypot(after.position.x-before.x,after.position.z-before.z)).toBeLessThan(2);
+ await expect.poll(async()=>distance(await page.evaluate(()=>(window as any).__game.state().player.position))).toBeLessThan(2);
  expect(errors).toEqual([]);
 });
 

@@ -21,8 +21,9 @@ test('firing a pistol at a ped in reach pistol-whips it with GUN_BUTT and spends
  const clip=(await state()).weapons.clip;
  await page.mouse.move(700,450);await page.mouse.down();await page.waitForTimeout(40);await page.mouse.up();
  await expect.poll(async()=>(await state()).nativeCharacter.reaction,{timeout:5000,intervals:[30]}).toBe('gun_butt');
- // melee.dat PISTOL_WHIP lands on frame 7 for 10 (the player's attack stat applies); the victim plays HIT_GUN_BUTT.
+ // melee.dat PISTOL_WHIP lands on frame 7 for 10 before the player's attack stat and plays the victim's hit clip.
+ await expect.poll(async()=>(await ped())?.reaction,{timeout:5000,intervals:[30]}).toBe('hita_2');
  await expect.poll(async()=>(await ped())?.health).toBeLessThan(100);
- expect((await ped())?.reaction).toBe('hita_2');expect((await state()).weapons.clip).toBe(clip);
+ expect((await state()).weapons.clip).toBe(clip);
  expect(errors).toEqual([]);
 });

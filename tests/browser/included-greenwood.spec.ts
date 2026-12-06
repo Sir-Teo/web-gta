@@ -32,13 +32,14 @@ test('shipped Greenwood rejects changed asset bytes before creating scene resour
  expect(message).toContain('Changed Greenwood resource: greenwoo.dff');
 });
 
-test('native Greenwood uses instance-owned vehicle ambient instead of scene ambient',async({page})=>{
+test('native Greenwood uses instance-owned ambient and point lights',async({page})=>{
  await page.goto('/models.html');
  const result=await page.evaluate(async()=>{
-  const paths=['/tests/fixtures/native-render-dependencies.ts','/src/assets/includedGreenwood.ts','/src/simulation/installNativeCar.ts'];
-  const [{THREE:T,RAPIER:R},{loadIncludedGreenwood},{installNativeCar}]=await Promise.all(paths.map(p=>import(p)));
+  const paths=['/tests/fixtures/native-render-dependencies.ts','/src/assets/includedGreenwood.ts','/src/simulation/installNativeCar.ts','/src/world/nativePointLights.ts'];
+  const [{THREE:T,RAPIER:R},{loadIncludedGreenwood},{installNativeCar},{NativePointLights}]=await Promise.all(paths.map(p=>import(p)));
   await R.init();const assets=await loadIncludedGreenwood('/play/vehicles/greenwood/'),world=new R.World({x:0,y:0,z:0}),scene=new T.Scene();
   const car=installNativeCar(world,scene,assets,{position:{x:0,y:0,z:0},rotation:{x:0,y:0,z:0,w:1}},{friction:.4,restitution:0});
+  const spare=installNativeCar(world,scene,assets,{position:{x:24,y:0,z:0},rotation:{x:0,y:0,z:0,w:1}},{friction:.4,restitution:0});
   const renderer=new T.WebGLRenderer({preserveDrawingBuffer:true});renderer.setSize(128,128);renderer.outputColorSpace=T.SRGBColorSpace;renderer.setClearColor(0,1);
   const camera=new T.PerspectiveCamera(40,1,.1,100);camera.position.set(7,4,8);camera.lookAt(0,0,0);
   scene.add(new T.AmbientLight(0x00ffff,1));
@@ -46,7 +47,25 @@ test('native Greenwood uses instance-owned vehicle ambient instead of scene ambi
   car.setAmbient([0,0,0],1,0);const dark=capture();car.setAmbient([1,0,0],1,0);const red=capture();
   let redDelta=0,otherDelta=0;for(let i=0;i<red.length;i+=4){redDelta+=red[i]-dark[i];otherDelta+=Math.abs(red[i+1]-dark[i+1])+Math.abs(red[i+2]-dark[i+2]);}
   let rejected=false;try{car.setAmbient([NaN,1,1]);}catch{rejected=true;}const unchanged=capture().every((value:number,i:number)=>value===red[i]);
-  car.dispose();world.free();renderer.dispose();return {redDelta,otherDelta,rejected,unchanged};
+  const pool=new NativePointLights();pool.reset(0);pool.addLights([{position:[3,-3,5],radius:14,color:[1,0,0]}],[7,-8,4]);
+  car.setAmbient([0,0,0],1,0,pool);spare.setAmbient([0,0,0],1,0,pool);
+  const local=capture();let localRed=0,localOther=0;
+  for(let i=0;i<local.length;i+=4){localRed+=local[i]-dark[i];localOther+=Math.abs(local[i+1]-dark[i+1])+Math.abs(local[i+2]-dark[i+2]);}
+  pool.reset(0);car.setAmbient([0,0,0],1,0,pool);
+  const cleared=capture().every((value,i)=>value===dark[i]);
+  car.setScorched(true);const scorched=capture();car.setScorched(false);
+  pool.addLights([{position:[3,-3,5],radius:14,color:[1,0,0]}],[7,-8,4]);car.setAmbient([0,0,0],1,0,pool);
+  car.setScorched(true);car.setAmbient([0,0,0],1,0,pool);
+  const scorchedInLight=capture().every((value,i)=>value===scorched[i]);
+  car.setScorched(false);pool.reset(0);
+  pool.addLight({position:[1,0,0],radius:4,color:[0,0,0],kind:'dark'},[7,-8,4]);
+  const scale=car.setAmbient([1,0,0],1,0,pool),dimmed=capture();
+  car.setAmbient([.25,0,0],1,0);
+  const darkened=capture().every((value,i)=>value===dimmed[i]);
+  const visibleDarkening=dimmed.some((value,i)=>value<red[i]);
+  spare.dispose();car.dispose();world.free();renderer.dispose();return {redDelta,otherDelta,rejected,unchanged,localRed,localOther,cleared,scorchedInLight,scale,darkened,visibleDarkening};
  });
  expect(result.redDelta).toBeGreaterThan(1000);expect(result.otherDelta).toBe(0);expect(result.rejected).toBe(true);expect(result.unchanged).toBe(true);
+ expect(result.localRed).toBeGreaterThan(1000);expect(result.localOther).toBe(0);expect(result.cleared).toBe(true);expect(result.scorchedInLight).toBe(true);
+ expect(result.scale).toBe(.25);expect(result.darkened).toBe(true);expect(result.visibleDarkening).toBe(true);
 });

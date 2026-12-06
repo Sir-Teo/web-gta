@@ -5,6 +5,8 @@ import {Group,Scene} from 'three';
 import {ScmObjects} from '../src/engine/ScmObjects';
 import {ScriptObjectViews} from '../src/simulation/ScriptObjectViews';
 import {ScmMission} from '../src/simulation/ScmMission';
+import {ScmGameState} from '../src/engine/ScmGameState';
+import {ScmThread} from '../src/engine/ScmThread';
 import {readScmHeader,decodeScmInstructions} from '../src/assets/scm';
 import {readObjectData,indexObjectData} from '../src/assets/objectData';
 import {SCRIPT_OBJECT_SOLVER_GROUPS} from '../src/simulation/solverGroups';
@@ -51,4 +53,26 @@ test('the original POOL2 table instructions copy their corners unchanged and all
  const defs=indexObjectData(readObjectData(readFileSync('public/play/world/files/object.dat','utf8')));m.runtime.game.objects.objectInfo=model=>{const v=defs.get(String(model).toLowerCase())!.values;return{mass:v.mass!,colDamageEffect:0,colDamageMultiplier:1,smashMultiplier:1,specialCollisionResponse:v.specialCollisionResponse};};
  for(let i=105;i<=120;i++){const object=m.runtime.game.objects.create(header.objectNames[i],{x:0,y:0,z:1},{external:false,missionCleanup:false});expect(object.poolBall).toEqual({applyGravity:false});expect(object.mass).toBe(10);}
  expect(m.skipped.size).toBe(0);expect(m.gaveUp).toEqual([]);
+});
+
+test('POOL2 starts and clears the shared script co-op flag with its original instructions',()=>{
+ const bytes=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const block=readScmHeader(bytes).missions[8];
+ const sites=decodeScmInstructions(bytes,block.start,block.end).filter(site=>site.name==='SET_SCRIPT_COOP_GAME');
+ expect(sites.map(site=>site.parameters[0].value)).toEqual([0,1,0]);
+ const game=new ScmGameState();
+ const run=(site:typeof sites[number])=>{
+  const instruction=bytes.subarray(site.offset,site.end);
+  const code=new Uint8Array(instruction.length+2);
+  code.set(instruction);code.set([0x4e,0],instruction.length);
+  const next=new ScmThread(code,0,0,undefined,{game,startScript:()=>{}});
+  next.run(1000,100,1);
+ };
+ expect(game.scriptCoopGame).toBe(false);
+ for(const clear of [sites[0],sites[2]]){
+  run(sites[1]);
+  expect(game.scriptCoopGame).toBe(true);
+  run(clear);
+  expect(game.scriptCoopGame).toBe(false);
+ }
 });

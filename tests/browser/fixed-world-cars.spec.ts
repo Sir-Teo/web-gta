@@ -29,15 +29,34 @@ test('native fixed spawn becomes a drivable car on its original streamed terrain
   const paths=['/src/simulation/WorldFleet.ts','/src/simulation/Simulation.ts','/src/simulation/nativeScene.ts','/src/assets/worldRoadMaterials.ts','/tests/fixtures/native-render-dependencies.ts'];
   const [{WorldFleet},{Simulation},{installNativeScene},{loadWorldRoadMaterials},{THREE,RAPIER}]=await Promise.all(paths.map(p=>import(p)));
   await RAPIER.init();const workerPath='/src/assets/staticWorld.worker.ts',worker=new Worker(workerPath,{type:'module'}),base=new URL('/play/world/',location.href).href;
-  const receive=()=>new Promise<any>((resolve,reject)=>{worker.onmessage=({data})=>data.type==='error'?reject(new Error(data.message)):resolve(data);worker.onerror=e=>reject(new Error(e.message));});
+  const receive=(type:'ready'|'terrain',id?:number)=>new Promise<any>((resolve,reject)=>{
+   worker.onmessage=({data})=>{
+    if(data.followId!==id)return;
+    if(data.type==='error')reject(new Error(data.message));
+    else if(data.type===type)resolve(data);
+   };
+   worker.onerror=e=>reject(new Error(e.message));
+  });
   const sim=new Simulation(),scene=new THREE.Scene();let terrain:any,fleet:any;
   try{
-   let pending=receive();worker.postMessage({action:'initialize',base});const ready=await pending,record=ready.carGenerators.find((r:any)=>r.modelId===402);
-   pending=receive();worker.postMessage({action:'region',id:1,region:{x:record.position[0],y:record.position[1],radius:180,includeCollisionBounds:true}});const data=await pending;
+   let pending=receive('ready');worker.postMessage({action:'initialize',base});const ready=await pending,record=ready.carGenerators.find((r:any)=>r.modelId===402);
+   pending=receive('terrain',1);worker.postMessage({action:'region',id:1,region:{x:record.position[0],y:record.position[1],radius:180,includeCollisionBounds:true}});const data=await pending;
    terrain=installNativeScene(sim.world,scene,data.parts,{datasetIdentity:data.datasetIdentity});sim.world.step();
    // Clear of the car's bounding sphere, or CCarGenerator::CheckForBlockage keeps it back.
    sim.player.position={x:record.position[0]+6,y:record.position[2],z:-record.position[1]};
-   fleet=new WorldFleet(sim,scene,await loadWorldRoadMaterials(base),undefined,base);fleet.setGenerators([{...record,id:record.id+':missing-floor',position:[record.position[0]+1,record.position[1],-50]},record]);
+   fleet=new WorldFleet(sim,scene,await loadWorldRoadMaterials(base),undefined,base);
+   // MANSON5's buggy occupies a generator spot while collision loads and its physics body is disabled.
+   const spot={x:record.position[0],y:record.position[2],z:-record.position[1]};
+   const blocker=await fleet.spawnScriptCar(record.modelId,spot,record.angle);
+   blocker.car.body.setEnabled(false);
+   const blockedRecord={...record,id:record.id+':blocked'};
+   fleet.setGenerators([blockedRecord]);
+   for(let i=0;i<200&&fleet.cars.size===1&&!fleet.generatorState.get(blockedRecord.id)?.waitFar;i++){
+    fleet.update(i*501);await new Promise(resolve=>setTimeout(resolve,25));
+   }
+   const waitingCarBlocks=fleet.cars.size===1&&fleet.generatorState.get(blockedRecord.id)?.waitFar===true;
+   fleet.removeVehicle(blocker);
+   fleet.setGenerators([{...record,id:record.id+':missing-floor',position:[record.position[0]+1,record.position[1],-50]},record]);
    for(let i=0;i<200&&!fleet.cars.size;i++){fleet.update(i*501);await new Promise(resolve=>setTimeout(resolve,25));}
    if(!fleet.cars.size)throw new Error(JSON.stringify(fleet.snapshot()));
    const car=[...fleet.cars][0] as any;
@@ -47,12 +66,12 @@ test('native fixed spawn becomes a drivable car on its original streamed terrain
    const before={...car.car.body.translation()};sim.player.position={x:before.x+2,y:before.y,z:before.z};const message=car.interact();
    for(let i=0;i<180;i++)tick(1);
    const after={...car.car.body.translation()},rotation=car.car.wheelSnapshot().frontLeft.rotation;
-   pending=receive();worker.postMessage({action:'region',id:2,region:{x:after.x-75,y:-after.z,radius:180,includeCollisionBounds:true}});const next=await pending;
+   pending=receive('terrain',2);worker.postMessage({action:'region',id:2,region:{x:after.x-75,y:-after.z,radius:180,includeCollisionBounds:true}});const next=await pending;
    terrain=terrain.replace(next.parts,(candidate:any)=>car.car.assertTerrainSupport(candidate.sources.keys()),next.datasetIdentity);
    const seamPosition={...car.car.body.translation()};for(let i=0;i<30;i++)tick(1);
    fleet.setGenerators([record]);fleet.update(200000);await new Promise(resolve=>setTimeout(resolve,100));
-   return {support,missingTerrainRejected,seamPosition,id:car.modelId,occupied:car.occupied,message,before,after,rotation,count:fleet.cars.size,failures:fleet.snapshot().failures};
+   return {support,missingTerrainRejected,seamPosition,id:car.modelId,occupied:car.occupied,message,before,after,rotation,waitingCarBlocks,count:fleet.cars.size,failures:fleet.snapshot().failures};
   }finally{fleet?.dispose();terrain?.dispose();sim.dispose();worker.terminate();}
  });
- console.log(JSON.stringify(result));expect(result.missingTerrainRejected).toBe(true);expect(Math.abs(result.support.y-result.before.y)).toBeLessThan(2);expect(result.id).toBe(402);expect(result.occupied).toBe(true);expect(result.seamPosition).toEqual(result.after);expect(result.count).toBe(1);expect(result.failures).toEqual([]);expect(Math.hypot(result.after.x-result.before.x,result.after.z-result.before.z)).toBeGreaterThan(3);expect(Math.abs(result.rotation)).toBeGreaterThan(1);
+ console.log(JSON.stringify(result));expect(result.waitingCarBlocks).toBe(true);expect(result.missingTerrainRejected).toBe(true);expect(Math.abs(result.support.y-result.before.y)).toBeLessThan(2);expect(result.id).toBe(402);expect(result.occupied).toBe(true);expect(result.seamPosition).toEqual(result.after);expect(result.count).toBe(1);expect(result.failures).toEqual([]);expect(Math.hypot(result.after.x-result.before.x,result.after.z-result.before.z)).toBeGreaterThan(3);expect(Math.abs(result.rotation)).toBeGreaterThan(1);
 });

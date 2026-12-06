@@ -1,6 +1,9 @@
 import {beforeAll,expect,test} from 'vitest';
+import {readFileSync} from 'node:fs';
 import RAPIER from '@dimforge/rapier3d-compat';
-import {Scene} from 'three';
+import {PerspectiveCamera,Scene} from 'three';
+import {readIdeAssociations} from '../src/assets/ide';
+import {pickupCategory} from '../src/assets/pickupTypes';
 import {Simulation} from '../src/simulation/Simulation';
 import {STAT,WorldPickups} from '../src/simulation/WorldPickups';
 import type {ScmPickup} from '../src/assets/scmPickups';
@@ -25,6 +28,75 @@ test('unarmed, a weapon is taken at once',()=>{
  const pistol=gun({});const {sim,pickups,given}=setup({weapon:0,ammo:0});
  try{pickups.setPickups([pistol]);sim.player.position=at(pistol);sim.player.health=100;pickups.step(1/60);
   expect(given).toEqual([[22,AMMO(22)]]);}finally{pickups.dispose();sim.dispose();}
+});
+test('the jetpack model in the weapon IDE installs a pack and reports the script pickup',()=>{
+ const ide=readIdeAssociations(readFileSync(new URL('../public/play/world/files/data/default.ide',import.meta.url),'utf8'));
+ const jetpack=ide.find(model=>model.id===370)!;
+ const pickup=gun({id:'script:144',modelId:jetpack.id,model:jetpack.model,dictionary:jetpack.dictionary,
+  section:'script',type:3,category:pickupCategory(jetpack),position:[268.75,1884.125,-30.125]});
+ const sim=new Simulation(),collected:string[]=[];
+ const pickups=new WorldPickups(sim,new Scene(),'collect-test:',{
+  weaponForModel:()=>undefined,giveWeapon:()=>false,wantedLevel:()=>0,setWantedLevel(){},armour:()=>0,setArmour(){},
+  onJetPack:()=>{sim.startJetPack();return true;},onCollect:taken=>collected.push(taken.id),
+ });
+ try{
+  pickups.generate(pickup,Infinity);
+  sim.player.position={x:pickup.position[0],y:pickup.position[2]-1,z:-pickup.position[1]};
+  sim.player.health=100;
+  pickups.step(1/60);
+  expect(sim.jetPack).toBeDefined();
+  expect(collected).toEqual([pickup.id]);
+ }finally{pickups.dispose();sim.dispose();}
+});
+test('an older save owns the same property across its locked and script-generated pickups',()=>{
+ const sim=new Simulation(),notices:string[]=[],owned=new Map<string,number>();
+ const sale=gun({id:'original-sale',category:'propertyForSale',type:18,price:8000});
+ const lock=gun({id:'original-lock',category:'propertyLocked',type:17});
+ const pickups=new WorldPickups(sim,new Scene(),'property-test:',{
+  weaponForModel:()=>undefined,giveWeapon:()=>false,wantedLevel:()=>0,setWantedLevel(){},armour:()=>0,setArmour(){},
+  onNotice:(_pickup,text)=>notices.push(text),
+ },new Set([sale.id]),owned);
+ try{
+  pickups.setPickups([lock,sale]);
+  pickups.generate({...sale,id:'script:42',section:'script'},Infinity);
+  sim.money=20000;sim.player.position=at(sale);pickups.step(1/60);
+  expect([...owned]).toEqual([['80,160',8000]]);
+  expect(pickups.snapshot()).toMatchObject({active:0,scripted:[]});
+  expect(sim.money).toBe(20000);expect(notices).toEqual([]);
+ }finally{pickups.dispose();sim.dispose();}
+});
+test('an authored snapshot and its live script handle share one reward across reloads',()=>{
+ const sim=new Simulation(),reported:{id:string;message:string|undefined}[]=[];
+ const saved=new Set<string>();
+ const pickup=gun({id:'original-photo',modelId:1253,model:'camerapickup',dictionary:'icons',type:20,category:'snapshot'});
+ const other={...pickup,id:'other-photo',position:[40,20,5] as [number,number,number]};
+ const live={...pickup,id:'script:42',section:'script'};
+ const make=()=>new WorldPickups(sim,new Scene(),'snapshot-test:',{
+  weaponForModel:()=>undefined,giveWeapon:()=>false,wantedLevel:()=>0,setWantedLevel(){},armour:()=>0,setArmour(){},
+  onCollect:(item,message)=>reported.push({id:item.id,message}),
+ },saved);
+ const camera=new PerspectiveCamera(60,1,.1,100);
+ const look=(x:number)=>{camera.position.set(x,5,-15);camera.lookAt(x,5,-20);camera.updateMatrixWorld();};
+ const first=make(),resumed=make();
+ try{
+  first.setPickups([pickup,other]);first.generate(live,Infinity);
+  expect(first.snapshot()).toMatchObject({active:2,scripted:[{id:live.id,drawn:false}]});
+  look(10);
+  expect(first.pictureTaken(camera)).toBe(true);
+  expect(sim.money).toBe(100);
+  expect(reported).toEqual([{id:live.id,message:'SN_ONE 1/2'}]);
+  expect([...saved]).toEqual([pickup.id]);
+  first.removeGenerated(live.id);
+  expect(first.pictureTaken(camera)).toBe(false);
+
+  resumed.setPickups([pickup,other]);
+  expect(resumed.generate({...live,id:'script:75'},Infinity)).toBe(false);
+  expect(resumed.pictureTaken(camera)).toBe(false);
+  look(40);
+  expect(resumed.pictureTaken(camera)).toBe(true);
+  expect(sim.money).toBe(100200);
+  expect(reported.at(-1)).toEqual({id:other.id,message:'SN_ALL'});
+ }finally{first.dispose();resumed.dispose();sim.dispose();}
 });
 test('over another loaded weapon of the slot the pickup waits for the collect press, which lasts six frames',()=>{
  const pistol=gun({});const {sim,pickups,given,notices}=setup({weapon:24,ammo:7});

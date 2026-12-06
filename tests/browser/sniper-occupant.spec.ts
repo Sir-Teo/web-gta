@@ -15,7 +15,7 @@ test('a native sniper round damages a seated mission ped once along its flight',
   const target=w.seatedPeds().find((t:any)=>t.rider===m.peds.entity(rider)),head=target.head,source={x:head.x+8,y:head.y+.1,z:head.z};
   const original=w.onSeatedShot;(window as any).__sniperOccupantHits=[];
   w.onSeatedShot=(t:any,damage:number,weapon:number,...context:any[])=>{if(t.rider===m.peds.entity(rider))(window as any).__sniperOccupantHits.push({damage,weapon});return original(t,damage,weapon,...context);};
-  w.inventory.select(34);w.firstPerson='sniper';w.aiming=true;
+  w.inventory.give(34,10);w.inventory.select(34);w.firstPerson='sniper';w.aiming=true;
   const fired=w.fire({origin:source,direction:{x:-1,y:0,z:0}});return {fired,health:m.peds.entity(rider).health,bullets:w.snapshot().bullets,carHealth:v.health,weaponClock:w.nowMs};
  },{car,rider});
  expect(fired).toMatchObject({fired:true,health:500,bullets:1});

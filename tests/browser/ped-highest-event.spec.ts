@@ -18,7 +18,9 @@ test('a ped records the highest-priority event it receives until the scripts hav
    const q=p.actor.player.position,seen=()=>p.highestEvent?.type??0,out:Record<string,number>={};
    // CJ's footsteps right beside him: a quiet sound.
    crowd.hearSoundQuiet({source:'player',level:55,position:{x:q.x+1,y:-q.z,z:q.y+1}});out.footsteps=seen();
-   // A shot fired 20 away, aimed elsewhere: heard. Then one along a line passing a unit from him: whizzed by.
+   // The hearing check measures from the shooter entity. A mission ped's hearing range here is 30 units.
+   sim.player.position={x:q.x+20,y:q.y,z:q.z};p.ranges={sense:30};
+   // A shot aimed elsewhere is heard. Then one along a line passing a unit from him whizzes by.
    crowd.gunShot({x:q.x+20,y:q.y+1,z:q.z},false,undefined,{x:q.x+20,y:q.y+1,z:q.z+40});out.heard=seen();
    crowd.gunShot({x:q.x+20,y:q.y+1,z:q.z+1},false,undefined,{x:q.x-20,y:q.y+1,z:q.z+1});out.whizzed=seen();
    // A quiet sound after it is lower and changes nothing.

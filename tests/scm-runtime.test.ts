@@ -45,6 +45,21 @@ test('local timers truncate each frame to integer milliseconds and wrap as int32
  expect(thread.terminated).toBe(false);
 });
 
+test('a streamed script starts a MAIN child with copied arguments',()=>{
+ const bytes=new Uint8Array(272),globals=new DataView(bytes.buffer);
+ bytes.set([...op(4,global(8),local(0)),...op(0x4e)],256);
+ const runtime=new ScmRuntime(bytes);
+ const {thread}=runtime.startStreamed(Uint8Array.from([...op(0x4f,int(256),local(0)),0,...op(0x4e)]),-1,[42]);
+ runtime.process(0,20);
+ expect(thread.terminated).toBe(true);
+ expect(runtime.active).toHaveLength(1);
+ expect(runtime.active[0].thread).toMatchObject({ip:256,isExternal:false});
+ expect(globals.getInt32(8,true)).toBe(0);
+ runtime.process(20,20);
+ expect(globals.getInt32(8,true)).toBe(42);
+ expect(runtime.active).toEqual([]);
+});
+
 test('script pool is bounded at 96 and terminated slots are available again',()=>{
  const bytes=new Uint8Array(130);bytes.set(op(0x4e),128);
  const runtime=new ScmRuntime(bytes);
@@ -52,6 +67,28 @@ test('script pool is bounded at 96 and terminated slots are available again',()=
  expect(()=>runtime.start(128)).toThrow('pool exhausted');expect(runtime.active).toHaveLength(96);
  runtime.process(0,0);expect(runtime.active).toHaveLength(0);
  expect(runtime.start(128).id).toBe(95);
+});
+
+test.each([true,false])('a cleanup error releases its script slot with an error listener: %s',withListener=>{
+ const bytes=new Uint8Array([...op(0x4e),...op(1,int(1000))]);
+ const failure=new Error('mission cleanup failed');
+ const runtime=new ScmRuntime(bytes,{fade:()=>{},missionCleanUp:()=>{throw failure;}});
+ const older=runtime.start(2),mission=runtime.start(0,[],{mission:true});
+ runtime.game.alreadyRunningAMissionScript=true;
+ const reports:unknown[][]=[];
+ if(withListener)runtime.onThreadError=(error,thread)=>{reports.push([error,thread]);};
+
+ if(withListener)runtime.process(0,20);
+ else expect(()=>runtime.process(0,20)).toThrow(failure);
+
+ expect(runtime.active.map(slot=>slot.id)).toEqual([older.id]);
+ expect(runtime.game.alreadyRunningAMissionScript).toBe(false);
+ expect(runtime.missionRunning).toBe(false);
+ if(withListener){
+  expect(reports).toEqual([[failure,mission.thread]]);
+  expect(older.thread.ip).toBe(bytes.length);
+ }
+ expect(runtime.start(2).id).toBe(mission.id);
 });
 
 test('a failed start leaves parent IP and existing active threads intact',()=>{

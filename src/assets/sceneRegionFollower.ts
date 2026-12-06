@@ -11,9 +11,10 @@ export const REGION_PREFETCH_FRACTION=.3,REGION_PAUSE_FRACTION=.85;
  * car is airborne) must not strand the player at the edge of the loaded world. */
 export const REGION_RETRY_MS=[500,2000,5000],REGION_FAILURE_LIMIT=REGION_RETRY_MS.length;
 const clock=()=>typeof performance!=='undefined'?performance.now():0;
+const regionCovers=(region:SceneRegion,position:{x:number;z:number})=>Math.hypot(position.x-region.x,-position.z-region.y)<region.radius*REGION_PAUSE_FRACTION;
 export class SceneRegionFollower {
  private region:SceneRegion;
- private pending:{id:number;region:SceneRegion}|undefined;
+ private pending:{id:number;region:SceneRegion;primed:boolean}|undefined;
  private enabled=true;
  private requests=0;
  private failures=0;
@@ -23,7 +24,7 @@ export class SceneRegionFollower {
  private requestedRadius?:number;
  private requestedLodRadius?:number;
  setRadius(radius:number,lodRadius?:number){requireAsset(Number.isFinite(radius)&&radius>=32&&radius<=1000,'Invalid following radius.');requireAsset(lodRadius===undefined||Number.isFinite(lodRadius)&&lodRadius>=radius&&lodRadius<=3000,'Invalid distant following radius.');this.requestedRadius=radius;this.requestedLodRadius=lodRadius;}
- constructor(region:SceneRegion){
+ constructor(region:SceneRegion,private readonly nextRequestId?:()=>number){
   requireAsset(region&&[region.x,region.y,region.radius].every(Number.isFinite)&&Math.abs(region.x)<=1e7&&Math.abs(region.y)<=1e7&&region.radius>=32&&region.radius<=1000,'Following terrain requires a 32–1000 unit region.');
   this.setRadius(region.radius,region.lodRadius);
   this.region={x:region.x,y:region.y,radius:region.radius,includeCollisionBounds:true,...(region.lodRadius===undefined?{}:{lodRadius:region.lodRadius})};
@@ -56,21 +57,36 @@ export class SceneRegionFollower {
    if(!primed&&this.requestedRadius===this.region.radius&&this.requestedLodRadius===this.region.lodRadius&&Math.hypot(cx-this.region.x,cy-this.region.y)<this.region.radius*REGION_PREFETCH_FRACTION)return;
    const next={...this.region,x:cx,y:cy,radius:this.requestedRadius??this.region.radius};
   if(this.requestedLodRadius===undefined)delete next.lodRadius;else next.lodRadius=this.requestedLodRadius;
-  this.pending={id:++this.requests,region:next};
+  const id=this.nextRequestId?.()??this.requests+1;
+  this.requests++;
+  this.pending={id,region:next,primed};
   return {id:this.pending.id,region:{...this.pending.region}};
  }
  matches(id:number){return this.enabled&&this.pending?.id===id;}
+ /** A scripted move can leave the requested terrain behind. Retire its id without counting a failure. */
+ discardPendingOutside(position:{x:number;z:number}){
+  const pending=this.pending;
+  if(!pending||regionCovers(pending.region,position))return;
+  this.pending=undefined;
+  return pending.id;
+ }
  /** Past the safety boundary while a window is in flight, or while a failed one waits for its retry. */
  needsPause(position:{x:number;z:number}){
   return this.enabled&&(!!this.pending||this.failures>0)&&!this.covers(position);
  }
  /** Inside the installed window's safety boundary. */
- covers(position:{x:number;z:number}){return Math.hypot(position.x-this.region.x,-position.z-this.region.y)<this.region.radius*REGION_PAUSE_FRACTION;}
+ covers(position:{x:number;z:number}){return regionCovers(this.region,position);}
+ /** Whether the full circle lies in the detailed window already installed. */
+ coversArea(position:{x:number;z:number},radius:number){return Math.hypot(position.x-this.region.x,-position.z-this.region.y)+radius<=this.region.radius;}
  finish(id:number,success:boolean,now=clock()){
   if(!this.matches(id))return false;
-  if(success){this.region=this.pending!.region;this.failures=0;this.retryAt=0;}
+  const request=this.pending!;
+  if(success){this.region=request.region;this.failures=0;this.retryAt=0;}
   else if(++this.failures>=REGION_FAILURE_LIMIT){this.enabled=false;this.gaveUp=true;}
-  else this.retryAt=now+REGION_RETRY_MS[this.failures-1];
+  else{
+    this.retryAt=now+REGION_RETRY_MS[this.failures-1];
+    this.primeNext||=request.primed;
+  }
   this.pending=undefined;return true;
  }
  stop(){this.enabled=false;this.pending=undefined;this.gaveUp=false;}

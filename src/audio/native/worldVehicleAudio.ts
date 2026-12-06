@@ -24,10 +24,15 @@ export function nativeAudioCamera(camera:PerspectiveCamera,player:{x:number;y:nu
  * a car the player stepped out of keeps idling (WorldCar.engineRunning). */
 export function worldCarAudioInput(car:WorldCar,playerAlive:boolean,surfaces?:ReadonlyMap<number,SurfaceAudioFlags>):NativeVehicleAudioInput{
  const body=car.car.body,h=car.assets.handling,a=car.audio,s=surfaces?.get(a.contactSurface),lin=body.linvel();
+ const propSpeed=car.hovercraftPropellerSpeed;
+ const hovercraft=propSpeed!==undefined,playingHovercraft=hovercraft&&car.recordingSlot>=0;
+ const pad=hovercraft&&!car.controlsDisabled?car.pad.hovercraft:undefined;
  return {position:native(body.translation()),...axes(body.rotation()),moveSpeed:{x:lin.x/50,y:-lin.z/50,z:lin.y/50},
-  status:car.wrecked?'wrecked':car.occupied?'player':car.autopilot?'physics':'abandoned',
-  playerDriver:car.occupied,playerInVehicle:car.occupied,playerAlive,engineOn:!car.wrecked&&(car.occupied||!!car.autopilot||!!car.engineRunning),
-  gasPedal:car.gasPedal,brakePedal:a.brakePedal,handbrake:a.handbrake,gear:car.gear,padAccelerate:car.occupied?a.accelerate:0,padBrake:car.occupied?a.brake:0,
+  status:car.wrecked?'wrecked':car.occupied?'player':car.autopilot||playingHovercraft?'physics':'abandoned',
+  playerDriver:car.occupied,playerInVehicle:car.occupied,playerAlive,engineOn:car.engineOn,
+  gasPedal:car.gasPedal,brakePedal:a.brakePedal,handbrake:a.handbrake,gear:car.gear,
+  padAccelerate:car.occupied?(pad?pad.gas/255:a.accelerate):0,padBrake:car.occupied?(pad?pad.brake/255:a.brake):0,
+  propSpeed,hovercraftRudder:car.hovercraftRudder,
   health:car.health,drowning:car.drowning,underwater:false,towing:false,nitro:car.car.nitro.burning,horn:car.horn,sirenOrAlarm:car.siren,alarmState:car.alarm>0?1:0,
   transmission:{driveType:h.values.driveType,maxVelocity:h.values.maxVelocity,maxReverseVelocity:h.maxReverseVelocity,numberOfGears:h.values.gears,gears:h.gears},
   wheels:{states:a.states,counts:a.counts,contactWheels:a.contactWheels,driveOnGround:a.driveOnGround,driveOnGroundLastFrame:a.driveOnGroundLastFrame,spinForAudio:a.spinForAudio,burst:a.burst},
@@ -41,9 +46,9 @@ export function worldBikeAudioInput(bike:WorldBike,playerAlive:boolean):NativeVe
  const body=bike.body,h=bike.assets.handling,a=bike.audio,lin=body.linvel(),wheels=bike.occupied||!!bike.autopilot;
  return {position:native(body.translation()),...axes(body.rotation()),moveSpeed:{x:lin.x/50,y:-lin.z/50,z:lin.y/50},
   status:bike.wrecked?'wrecked':bike.occupied?'player':bike.autopilot?'physics':'abandoned',
-  playerDriver:bike.occupied,playerInVehicle:bike.occupied,playerAlive,engineOn:!bike.wrecked&&wheels,
+  playerDriver:bike.occupied,playerInVehicle:bike.occupied,playerAlive,engineOn:bike.engineOn,
   gasPedal:bike.gasPedal,brakePedal:a.brake,handbrake:bike.brake,gear:bike.gear,
-  padAccelerate:bike.occupied?Math.max(0,bike.throttle):0,padBrake:bike.occupied?Math.max(0,-bike.throttle):0,
+  padAccelerate:bike.occupied?bike.pedalPressures.accelerate:0,padBrake:bike.occupied?bike.pedalPressures.reverse:0,
   health:bike.health,drowning:false,underwater:false,towing:false,horn:bike.horn,sirenOrAlarm:bike.siren,alarmState:0,
   transmission:{driveType:h.values.driveType,maxVelocity:h.values.maxVelocity,maxReverseVelocity:h.maxReverseVelocity,numberOfGears:h.values.gears,gears:h.gears},
   wheels:wheels?{...(bike.quad?bike.quadWheels:a),contactWheels:a.contactWheels,driveOnGround:a.driveOnGround,driveOnGroundLastFrame:a.driveOnGroundLastFrame,spinForAudio:a.spinForAudio}:undefined,
@@ -53,9 +58,9 @@ export function worldBikeAudioInput(bike:WorldBike,playerAlive:boolean):NativeVe
 export function worldBoatAudioInput(boat:WorldBoat,playerAlive:boolean):NativeVehicleAudioInput{
  const body=boat.body,lin=body.linvel();
  return {position:native(body.translation()),...axes(body.rotation()),moveSpeed:{x:lin.x/50,y:-lin.z/50,z:lin.y/50},
-  status:boat.wrecked?'wrecked':boat.occupied?'player':boat.pilot?.physics?'physics':'abandoned',playerDriver:boat.occupied,playerInVehicle:boat.occupied,playerAlive,
-  engineOn:!boat.wrecked&&(boat.occupied||!!boat.pilot?.engineOn),gasPedal:boat.gasPedal,brakePedal:boat.brakePedal,handbrake:false,gear:0,
-  padAccelerate:boat.occupied?Math.max(0,boat.throttle):0,padBrake:boat.occupied?Math.max(0,-boat.throttle):0,
+  status:boat.wrecked?'wrecked':boat.occupied?'player':boat.physicsControlled?'physics':'abandoned',playerDriver:boat.occupied,playerInVehicle:boat.occupied,playerAlive,
+  engineOn:!boat.wrecked&&boat.engineRunning,gasPedal:boat.gasPedal,brakePedal:boat.brakePedal,handbrake:false,gear:0,
+  padAccelerate:boat.occupied?boat.pedalPressures.accelerate:0,padBrake:boat.occupied?boat.pedalPressures.reverse:0,
   health:boat.health,drowning:false,underwater:false,towing:false,horn:{counter:0,pattern:0},sirenOrAlarm:false,alarmState:0,
   boat:{engineSpeed:boat.engineSpeed,inWater:boat.inWater}};
 }
@@ -68,17 +73,15 @@ export function worldTrainAudioInput(train:WorldTrain,playerAlive:boolean):Nativ
   padAccelerate:0,padBrake:0,health:train.health,drowning:false,underwater:false,towing:false,horn:{counter:0,pattern:0},sirenOrAlarm:false,alarmState:0,
   train:{speed:c.speed,clockwise:c.clockwise,front:c.isFront,notOnARailRoad:c.notOnARailRoad,carriage}};
 }
-/** CHeli/CPlane state: the browser throttle stands in for m_fHeliRotorSpeed (0.22 at full) and m_fPropSpeed (0.34 at full).
- * A scripted police airframe runs its engine off the autopilot collective. */
+/** CHeli/CPlane state with independent rotor, propeller and engine fields. */
 export function worldPlaneAudioInput(plane:WorldPlane,playerAlive:boolean,pad:{accelerate:number;brake:number}):NativeVehicleAudioInput{
  const body=plane.body,lin=body.linvel(),alive=plane.health>0;
- const engineOn=alive&&(plane.occupied||plane.policeHeli&&(plane.autopilot?.throttle??0)>0);
  return {position:native(body.translation()),...axes(body.rotation()),moveSpeed:{x:lin.x/50,y:-lin.z/50,z:lin.y/50},
   // An airframe the game flies itself (the police helicopter's autopilot) is STATUS_PHYSICS: ProcessAIHeli's sound.
   status:!alive?'wrecked':plane.occupied?'player':plane.autopilot?'physics':'abandoned',playerDriver:plane.occupied,playerInVehicle:plane.occupied,playerAlive,
-  engineOn,gasPedal:plane.throttle,brakePedal:0,handbrake:false,gear:0,padAccelerate:plane.occupied?pad.accelerate:0,padBrake:plane.occupied?pad.brake:0,
+  engineOn:plane.engineOn,gasPedal:plane.throttle,brakePedal:0,handbrake:false,gear:0,padAccelerate:plane.occupied?pad.accelerate:0,padBrake:plane.occupied?pad.brake:0,
   health:plane.health,drowning:plane.drowning,underwater:false,towing:false,horn:{counter:0,pattern:0},sirenOrAlarm:false,alarmState:0,
-  rotorSpeed:plane.helicopter?plane.rotorSpeed:plane.throttle*.22,propSpeed:plane.throttle*.34,helicopterDisabled:plane.heliAudioDisabled,
+  rotorSpeed:plane.rotorSpeed,propSpeed:plane.propSpeed,helicopterDisabled:plane.heliAudioDisabled,
   // A seaplane's hull skims the water as a boat's does (bBoatInWater).
   boat:{engineSpeed:0,inWater:plane.inWater}};
 }

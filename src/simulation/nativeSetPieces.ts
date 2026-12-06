@@ -1,4 +1,5 @@
-import {SET_PIECE,type ScmSetPiece} from '../assets/scmSetPieces';
+import type {ScmSetPiece} from '../assets/scmSetPieces';
+import {SET_PIECE} from '../engine/ScmSetPieces';
 type V2=readonly [number,number];
 /** What CSetPiece::Update reads: the player's native position and speed (FindPlayerSpeed, units a frame), his wanted
  * level, whether he is in a vehicle, and CTimer::GetTimeInMS. */

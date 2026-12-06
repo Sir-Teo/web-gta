@@ -56,7 +56,8 @@ export class NativePlantEntityCache {
  process(camera:PlantPoint,resolve:ResolveEntity,info:ReadonlyMap<number,SurfaceInfoRecord>,plants:ReadonlyMap<number,NativePlantSurface>,phase?:number){
   for(const entry of this.entries){
    const entity=resolve(entry.identity);if(!entity||entity.collision.mesh.materials.length!==entry.triangles)continue;
-   this.pool.updateEntity(entry.identity,camera,nativePlantCollisionCandidates(entity.collision,entity.matrix,camera,info,plants,phase),phase);
+   const allocated=this.pool.allocatedTriangles(entry.identity);
+   this.pool.updateEntity(entry.identity,camera,nativePlantCollisionCandidates(entity.collision,entity.matrix,camera,info,plants,phase,allocated),phase);
   }
  }
  remove(identity:string){

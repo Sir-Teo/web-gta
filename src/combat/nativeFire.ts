@@ -49,6 +49,8 @@ export interface FireWorld {
  playerInControl?:()=>{key:unknown;position:V3}|undefined;
  /** Vehicles whose position is within `radius`, for the one-in-32 spread. */
  vehiclesNear?:(position:V3,radius:number)=>FireTarget[];
+ /** iOS CFire::ProcessFire sends ObjectFireDamage within three units on one in four updates. */
+ damageObjects?:(position:V3,radius:number,amount:number)=>void;
  cameraPosition:V3;
 }
 
@@ -181,6 +183,7 @@ export class NativeFireManager {
     if(this.startFireOn(vehicle,at,7000,100,world,fire.creator,world.vehicleFireOptions?.(vehicle)))ignited.push({target:vehicle,creator:fire.creator});
    }
   }
+  if(world.damageObjects&&Math.trunc(world.random()*32768)%4===0)world.damageObjects(fire.position,3,world.timeStep*24);
   // CCreepingFire::TryToStartFireAtCoors never starts a fire: its status table starts at zero.
   if(fire.strength<=2&&fire.generations&&Math.trunc(world.random()*16)===0){
    const nearby=this.fires[Math.trunc(world.random()*MAX_NUM_FIRES)];

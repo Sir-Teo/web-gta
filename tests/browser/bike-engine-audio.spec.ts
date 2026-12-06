@@ -21,6 +21,11 @@ test('a motorbike has an engine sound, idling and accelerating',async({page})=>{
  await expect.poll(async()=>(await entity()).banks.some(([slot,bank]:number[])=>slot===40&&bank===125),{timeout:30000}).toBe(true);
  await expect.poll(async()=>(await entity()).bike?.state,{timeout:30000}).toBe(6);
  expect((await entity()).bike.player).toBe(true);
+ // The motorcycle controller still reads the pedals, while CAEVehicleAudioEntity follows the engine flag.
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setVehicleEngineOn(1,false));
+ await expect.poll(async()=>(await entity()).bike?.state).toBe(0);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setVehicleEngineOn(1,true));
+ await expect.poll(async()=>(await entity()).bike?.state).toBe(6);
  // Throttle on: full acceleration (PLAYER_AC_FULL, 3) or the wheelspin it may start with, then cruise; sounds play.
  await page.keyboard.down('KeyW');
  const seen=new Set<number>();let sounds=0;
@@ -46,6 +51,29 @@ test('a quad has the car engine, idling and accelerating',async({page})=>{
  const entity=()=>page.evaluate(()=>{const a=(window as any).__game.state().audio.native;return {quad:a.vehicles.find((v:any)=>v.model===471),banks:a.banks.slots};});
  await expect.poll(async()=>(await entity()).banks.some(([slot,bank]:number[])=>slot===40&&bank===48),{timeout:30000}).toBe(true);
  await expect.poll(async()=>(await entity()).quad?.state,{timeout:30000}).toBe(6);
+ const off=await page.evaluate(()=>{
+  const g=(window as any).__game,w=g.missionForProfiling().runtime.world;
+  w.setVehicleEngineOn(1,false);
+  return {clock:g.gameTimeMs(),position:g.fleet().occupiedBike.body.translation()};
+ });
+ await page.keyboard.down('KeyW');
+ try{await page.waitForFunction(clock=>(window as any).__game.gameTimeMs()>clock+750,off.clock);}
+ finally{await page.keyboard.up('KeyW');}
+ const held=await page.evaluate(()=>(window as any).__game.fleet().occupiedBike.body.translation());
+ expect(Math.hypot(held.x-off.position.x,held.z-off.position.z)).toBeLessThan(.4);
+ await expect.poll(async()=>(await entity()).quad?.state).toBe(0);
+ const blocked=await page.evaluate(()=>{
+  const g=(window as any).__game,w=g.missionForProfiling().runtime.world;
+  w.setVehicleEngineBroken(1,true);w.setVehicleEngineOn(1,true);
+  const quad=g.fleet().occupiedBike;
+  return {broken:quad.engineBroken,on:quad.engineOn};
+ });
+ expect(blocked).toEqual({broken:true,on:false});
+ await page.evaluate(()=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.setVehicleEngineBroken(1,false);w.setVehicleEngineOn(1,true);
+ });
+ await expect.poll(async()=>(await entity()).quad?.state).toBe(6);
  await page.keyboard.down('KeyW');
  const seen=new Set<number>();let sounds=0;
  for(let i=0;i<40;i++){await page.waitForTimeout(150);const e=await entity();seen.add(e.quad?.state);sounds=Math.max(sounds,e.quad?.sounds.length??0);}

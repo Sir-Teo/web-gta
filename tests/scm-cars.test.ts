@@ -1,6 +1,7 @@
 import {describe,expect,test} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {ScmThread,type ScmThreadHost,type ScmWorldCommands} from '../src/engine/ScmThread';
+import {scmOpcode} from '../src/engine/scmOpcodes';
 import {ScmGameState} from '../src/engine/ScmGameState';
 import {readScmHeader,decodeScmInstructions} from '../src/assets/scm';
 
@@ -96,6 +97,14 @@ describe('the vehicles a script holds',()=>{
   expect(host.cars.get(handle)!.proofs).toEqual({bullet:true,fire:true,explosion:false,collision:false,melee:true});
   runOne(thread(command(0x1c3,handle,[]),host.world));
   expect(host.cars.get(handle)!.needed).toBe(false);
+ });
+
+ test.each(['SET_CAR_COORDINATES','SET_CAR_COORDINATES_NO_OFFSET'] as const)('%s preserves the ground request for the world adapter',name=>{
+  const host=carHost(),handle=host.world.createCar!(400,0,0,0);
+  host.world.setCarCoordinatesNoOffset=host.world.setVehicleCoordinates;
+  host.world.groundZForCoord=()=>{throw new Error('The adapter owns the ground lookup');};
+  runOne(thread(command(scmOpcode(name),handle,[float(7),float(8),float(-100)]),host.world));
+  expect(host.cars.get(handle)!.position).toEqual({x:7,y:8,z:-100});
  });
 
  test('a ped counts as in a car only while the world says it holds one',()=>{

@@ -8,6 +8,10 @@ test('native zone corpus locates Grove, Meadows and San Fierro in one world',asy
  const locations=points.map(p=>({label:worldZoneAt(zones,p).infoLabel,level:worldLevelAt(zones,p)}));console.log(locations);
  expect(locations[0]).toEqual({label:'GAN1',level:1});expect(locations[1]).toEqual({label:'MEAD',level:0});expect(locations[2]).toEqual({label:'WESTP2',level:2});
  expect(worldZoneAt(zones,[1e6,1e6,1e6]).infoLabel).toBe('SAN_AND');
+ // iOS FindSmallestZoneForPosition reads float32 positions. These sub-precision offsets both land on the same edge.
+ expect(worldZoneAt(zones,[-2593-.000001,150,5]).infoLabel).toBe('WESTP2');
+ expect(worldZoneAt(zones,[-2593+.000001,150,5],true).infoLabel).toBe('WESTP2');
+ expect(worldZoneAt(zones,[-2593-.001,150,5]).infoLabel).toBe('OCEAF2');
 });
 const record=(label:string,min:[number,number,number],max:[number,number,number],type:0|1|3=0):ZoneRecord=>({infoLabel:label,textLabel:label,type,min,max,level:1,line:1,source:'test'});
 test('zone selection uses truncated coordinates, width plus depth, altitude, inclusive edges and stable ties',()=>{

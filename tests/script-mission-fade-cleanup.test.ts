@@ -21,7 +21,8 @@ for(const [index,row]of capture.cleanupCases.entries())test(`mission cleanup fol
  runtime.start(0,[],{mission:true});runtime.process(100,20);runtime.terminateAllWithName('noname');
  expect(runtime.game.scriptHasFadedOut).toBe(row.native.flag);
  expect(runtime.game.pads.playerSafe[0]).toBe(!!(row.native.padFlags&0x20));
- expect(runtime.game.pads.disabled[0].fireWeapon).toBe(true);
+ // The later cleanup body resets the per-button fields separately from the captured safe-bit masking.
+ expect(runtime.game.pads.disabled[0].fireWeapon).toBe(false);
  expect(fade.mock.calls.map(([ms,direction])=>({seconds:ms/1000,direction}))).toEqual(row.native.fades);
  expect(setPlayerControl.mock.calls).toEqual(row.native.fades.length?[[0,true]]:[]);
  if(row.native.fades.length)expect(fade).toHaveBeenCalledWith(500,1,100);

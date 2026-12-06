@@ -6,10 +6,13 @@ import {WorldBoat} from '../src/simulation/WorldBoat';
 const hull=(rotation:Quaternion)=>{
  let velocity={x:3,y:-1,z:2},q=rotation.clone();
  const boat:any=Object.create(WorldBoat.prototype);
- Object.assign(boat,{occupied:false,anchored:true,body:{linvel:()=>velocity,setLinvel:(v:any)=>{velocity=v;},rotation:()=>({x:q.x,y:q.y,z:q.z,w:q.w}),setRotation:(r:any)=>{q=new Quaternion(r.x,r.y,r.z,r.w);}}});
+ Object.assign(boat,{occupied:false,anchored:true,throttle:0,playerBrakeFrames:0,brakePedal:0,rawSteer:0,steer:0,handling:{values:{steeringLock:30}},body:{translation:()=>({x:0,y:0,z:0}),linvel:()=>velocity,setLinvel:(v:any)=>{velocity=v;},rotation:()=>({x:q.x,y:q.y,z:q.z,w:q.w}),setRotation:(r:any)=>{q=new Quaternion(r.x,r.y,r.z,r.w);}}});
  return {boat,velocity:()=>velocity,rotation:()=>q,turn:(a:number)=>{q=new Quaternion().setFromAxisAngle(new Vector3(0,1,0),a).multiply(q);}};
 };
-const hold=(boat:any)=>(WorldBoat.prototype as any).holdAnchor.call(boat);
+const hold=(boat:any)=>{
+ (WorldBoat.prototype as any).controlInputs.call(boat,1/50);
+ (WorldBoat.prototype as any).holdAnchor.call(boat);
+};
 const off=(a:number,b:number)=>Math.abs(Math.atan2(Math.sin(a-b),Math.cos(a-b)));
 
 test('an anchored boat loses its speed across the water and is swung back to the heading it was anchored at',()=>{

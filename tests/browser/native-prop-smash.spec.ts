@@ -1,6 +1,37 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 
+test('a Sanchez can break a rail-side mesh fence without a wall-impact ejection',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
+ await page.evaluate(()=>(window as any).__game.placePlayer(2286,28,1486));
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,s=g.state(),p=s.player.position;
+  return s.player.grounded&&!s.terrainHold&&Math.hypot(p.x-2286,p.z-1486)<3&&g.sim.collisionLoaded(2286,1474);
+ },undefined,{timeout:60000});
+ const handle=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling();
+  return m.vehicles.create(468,{x:2286,y:-1486,z:g.groundAt(2286,1486,24)+.7},0);
+ });
+ await page.waitForFunction(h=>(window as any).__game.missionForProfiling().vehicles.entity(h)?.body.isEnabled(),handle);
+ await page.evaluate(h=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),bike=m.vehicles.entity(h);
+  m.runtime.world.warpPedIntoCar(1,h);
+  bike.body.setRotation({x:0,y:0,z:0,w:1},true);
+  bike.body.setLinvel({x:0,y:0,z:-23},true);
+ },handle);
+ await page.keyboard.down('KeyW');
+ try{
+  await expect.poll(()=>page.evaluate(h=>{
+   const g=(window as any).__game,bike=g.missionForProfiling().vehicles.entity(h);
+   const fence=g.smashedProps().find((p:{model:string;position:number[]})=>p.model==='dyn_mesh_2'&&Math.hypot(p.position[0]-2285.9,p.position[1]+1474)<.2);
+   return {broke:!!fence,riding:bike.occupied,past:bike.body.translation().z<1472.5};
+  },handle),{timeout:12000}).toEqual({broke:true,riding:true,past:true});
+ }finally{await page.keyboard.up('KeyW');}
+});
+
 test('the world car ploughs through OBJECT.DAT street props instead of stopping dead',async({page})=>{
  test.setTimeout(120000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});

@@ -19,7 +19,7 @@ test('with the way clear it takes the heading to its point and the higher of its
  // It looks first between the point and the way it faces: 15 degrees toward north is clear, taken 1.1 times over.
  expect(ai.heading).toBeCloseTo(Math.PI,5);expect(ai.headingPrev).toBeCloseTo(Math.PI-.2617994*1.1,5);
  expect(ai.altitude).toBe(80);
- expect(ai.gearUp).toBe(true);
+ expect(ai.retractGear).toBe(true);
  // The rudder left, the roll toward the left (FlyingControl's roll negative), the throttle the constructor's full.
  expect(ai.rudder).toBeLessThan(0);expect(ai.roll).toBeLessThan(0);expect(ai.accel).toBe(1);
 });
@@ -37,9 +37,14 @@ test('on its wheels it holds the heading it was made with by the rudder and lift
  expect(ai.pitch).toBe(0);expect(ai.roll).toBe(0);expect(ai.rudder).toBeCloseTo(-.5,5);
  steerAIPlane(ai,body({onGround:true,moveSpeed:[0,.6,0]}),pilot({mission:MISSION_PLANE_FLYINDIRECTION}),open,100100,false,1);
  expect(ai.pitch).toBeCloseTo(.4,5);
- // Still on its wheels' 4 seconds after they lift.
- steerAIPlane(ai,body({moveSpeed:[0,.6,0]}),pilot({mission:MISSION_PLANE_FLYINDIRECTION}),open,103000,false,1);
- expect(ai.gearUp).toBe(false);
+ // It steers for takeoff for 4 seconds after the wheels lift.
+ const takeoff=body({moveSpeed:[0,.6,0]}),departure=pilot({mission:MISSION_PLANE_FLYINDIRECTION});
+ steerAIPlane(ai,takeoff,departure,open,104100,false,1);
+ expect(ai.retractGear).toBe(false);
+ steerAIPlane(ai,takeoff,departure,open,104101,false,1);
+ expect(ai.retractGear).toBe(true);
+ steerAIPlane(ai,body({onGround:true}),departure,open,104200,false,1);
+ expect(ai.retractGear).toBe(false);
  expect(steerAIPlane(ai,body(),pilot({mission:0}),open,103000,false,1)).toBe(false);
 });
 
@@ -81,5 +86,5 @@ test('a dogfight does not invent a target, and only the native random mark start
  expect(steerAIPlane(ai,body(),p,world,100000,true,1)).toBe(false);
  steerAIPlane(ai,body(),p,world,100000,true,1,[0,500,240]);
  expect(p.dogfightBreakaway).not.toBe(true);expect(ai.heading).toBeCloseTo(Math.PI/2);
- expect(ai.maxAltitude).toBe(240);expect(ai.accel).toBe(1);expect(ai.gearUp).toBe(true);
+ expect(ai.maxAltitude).toBe(240);expect(ai.accel).toBe(1);expect(ai.retractGear).toBe(true);
 });

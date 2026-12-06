@@ -1,5 +1,5 @@
 import {describe,expect,test} from 'vitest';
-import {findClosestStraightRoad,findNodeCoorsForScript,findNodeOrientationForCarPlacement,findNodePairClosestToCoors,findNthNodeClosestToCoors,nodeScore} from '../src/simulation/nativeScriptCarNodes';
+import {distToLineSqr,findClosestStraightRoad,findNodeCoorsForScript,findNodeOrientationForCarPlacement,findNodePairClosestToCoors,findNthNodeClosestToCoors,nodeScore} from '../src/simulation/nativeScriptCarNodes';
 import type {PathArea,PathNode} from '../src/assets/pathNodes';
 
 // One area: three car nodes along a road running north (+y), one switched off, one boat node and one ped node.
@@ -16,6 +16,13 @@ function area():Map<number,PathArea>{
  return new Map([[0,{area:0,vehicleCount:4,pedestrianCount:1,linkCount:4,nodes,navigation:[],links,navigationLinks:[],lengths:new Uint8Array(),intersections:new Uint8Array(),bytesRead:0}]]);
 }
 const car={kind:'vehicle' as const,maxDistance:999999.9};
+
+test('road segment distance matches the ARM64 float32 results at both ends and along the segment',()=>{
+ const a=[0,0,0],b=[15.125,13.5,1.375];
+ expect(distToLineSqr(a,b,{x:11.037,y:9.852,z:1.003})).toBe(1.52587890625e-5);
+ expect(distToLineSqr(a,b,{x:-2,y:1,z:.5})).toBe(5.25);
+ expect(distToLineSqr(a,b,{x:16.25,y:14,z:1.25})).toBe(1.53125);
+});
 
 describe('the car path questions the script asks',()=>{
  test('the nth node passes over the ones nearer, and over switched-off and boat nodes when asked',()=>{
@@ -36,6 +43,15 @@ describe('the car path questions the script asks',()=>{
   expect(nodeScore(areas,areas.get(0)!.nodes[2],at,Infinity)).toBeCloseTo(.3,6);
   // A node with no links: 0.2 × √999999.875 more.
   expect(nodeScore(areas,areas.get(0)!.nodes[3],{x:1,y:1,z:0},Infinity)).toBeCloseTo(.2*Math.sqrt(999999.875),3);
+ });
+
+ test('equal scores keep the original order and repeated node references do not take a rank',()=>{
+  const areas=area(),original=areas.get(0)!;
+  original.nodes[1].position=[0,0,0];
+  areas.set(7,original);
+  const at={x:0,y:0,z:0};
+  for(let rank=0;rank<3;rank++)expect(findNthNodeClosestToCoors(areas,at,rank,car)).toBe(original.nodes[rank]);
+  expect(findNthNodeClosestToCoors(areas,at,3,car)).toBeUndefined();
  });
 
  test('a node with width gives the point beside it; one without gives itself',()=>{

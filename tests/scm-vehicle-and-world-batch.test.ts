@@ -72,7 +72,7 @@ describe('the remaining tasks',()=>{
 });
 
 describe('the vehicle setters and the world commands',()=>{
- test('each passes its own operands in the order the schema lists',()=>{
+ test('each setter passes its operands in order and forward speed converts to world units',()=>{
   const {world,calls}=recording();
   const {thread}=run(world,undefined,
    instruction(op('SET_CAR_FORWARD_SPEED'),[int(CAR),float(30)]),
@@ -86,7 +86,7 @@ describe('the vehicle setters and the world commands',()=>{
    instruction(op('ADD_EXPLOSION'),[float(100),float(200),float(5),int(4)]),
    instruction(op('IS_MESSAGE_BEING_DISPLAYED'),[]));
   expect(calls).toEqual([
-   ['forward',CAR,30],['cruise',CAR,18],['colour',CAR,1,2],['loadCollision',CAR,true],
+   ['forward',CAR,25],['cruise',CAR,18],['colour',CAR,1,2],['loadCollision',CAR,true],
    ['onlyPlayer',CAR,true],['burst',CAR,false],
    ['attach',OBJECT,CAR,{x:0,y:1,z:2},{x:10,y:20,z:30}],
    ['killFx',3],['explode',100,200,5,4],['message'],

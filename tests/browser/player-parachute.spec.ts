@@ -15,6 +15,18 @@ test('the parachute script flies the free fall and the canopy and lands CJ',asyn
  const playing=(name:string)=>page.evaluate(name=>!!(window as any).__game.missionForProfiling().runtime.world.pedIsPlayingAnim(1,name),name);
  await page.evaluate(()=>{(window as any).__game.weapons().inventory.give(46,1);});
  await expect.poll(threads,{timeout:60000}).toContain('plchute');
+ const pack=()=>page.evaluate(()=>{
+  const owner=(window as any).__game.render().nativeCharacter,attachment=owner.root.getObjectByName('Parachute pack');
+  if(!attachment)return null;
+  return {onBack:attachment.parent===owner.hand(2),visible:attachment.children[0]?.visible??false,children:attachment.children.length};
+ });
+ await expect.poll(pack,{timeout:30000}).toEqual({onBack:true,visible:true,children:1});
+ await page.screenshot({path:test.info().outputPath('parachute-pack.png')});
+ // Putting away and taking out the parachute mounts just one new pack.
+ await page.evaluate(()=>{(window as any).__game.weapons().inventory.select(0);});
+ await expect.poll(pack).toBeNull();
+ await page.evaluate(()=>{(window as any).__game.weapons().inventory.select(46);});
+ await expect.poll(pack).toEqual({onBack:true,visible:true,children:1});
  // The script makes the canopy (PARACHUTE, model 3131) at once, hidden and hung from CJ; it is drawn once built.
  const canopy=()=>page.evaluate(()=>{const g=(window as any).__game,o=[...g.missionForProfiling().runtime.game.objects.objects.values()].find((o:any)=>o.model==='PARACHUTE');return o?{handle:o.handle,attached:o.attachedTo?.handle??null,built:!!g.scriptObjectViews()?.groupFor(o.handle)}:null;});
  await expect.poll(canopy,{timeout:90000}).toEqual({handle:expect.any(Number),attached:1,built:true});
@@ -45,6 +57,7 @@ test('the parachute script flies the free fall and the canopy and lands CJ',asyn
  const end=await page.evaluate(()=>{const g=(window as any).__game,s=g.state();return {weapon:g.weapons().inventory.owned.has(46),health:s.player.health,grounded:s.player.grounded,tilt:s.player.tilt??null};});
  expect(end).toEqual({weapon:false,health:expect.any(Number),grounded:true,tilt:null});
  expect(end.health).toBeGreaterThan(0);
+ await expect.poll(pack).toBeNull();
  expect(start).toBeTruthy();
  expect(errors).toEqual([]);
 });

@@ -11,6 +11,12 @@ test('NPC shots cross native fire markers, consume magazines and pause for reloa
  expect(state.rounds).toBe(0);expect(state.reload).toBe(reload);
  expect(stepNpcGun(state,info,reload,reload,true)).toBe(false);expect(state.rounds).toBe(info.clip);
 });
+test('an NPC camera reaches its flash marker without spending a round or starting a reload',()=>{
+ const camera=nativeWeaponInfo(data,43)!,state:NpcGunState={time:camera.loop.fire-.01,rounds:1,reload:0,active:true};
+ expect(stepNpcGun(state,camera,1,.02,true)).toBe(true);
+ expect(state.rounds).toBe(1);
+ expect(state.reload).toBe(0);
+});
 test('loss of target cancels the fire marker; weapon loops retain different cadence',()=>{
  const count=(id:number)=>{const info=nativeWeaponInfo(data,id,3)??nativeWeaponInfo(data,id)!;const state={time:0,rounds:10000,reload:0,active:false};let shots=0;
  for(let i=0;i<120;i++)shots+=Number(stepNpcGun(state,info,1,1/60,true));return shots;};

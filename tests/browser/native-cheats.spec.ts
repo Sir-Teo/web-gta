@@ -40,6 +40,29 @@ test('typed cheat codes apply their effects',async({page})=>{
  expect(errors).toEqual([]);
 });
 
+test('a Vortex spawned by the Grove Street fence survives the initial contact',async({page})=>{
+ test.setTimeout(90000);
+ const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});await endStoryMission(page);
+ await expect.poll(()=>page.evaluate(()=>(window as any).__game.state().player.grounded)).toBe(true);
+ await page.evaluate(()=>{
+  const game=(window as any).__game;
+  // Face the fence on the east side of the Grove Street spawn.
+  game.turnPlayer(1.43117);
+  game.spawnVehicle(539);
+ });
+ const state=()=>page.evaluate(()=>{
+  const game=(window as any).__game;
+  return game.state().fleet?.cars.find((car:any)=>car.modelId===539);
+ });
+ await expect.poll(async()=>(await state())?.position,{timeout:30000}).toBeDefined();
+ const started=await page.evaluate(()=>(window as any).__game.gameTimeMs() as number);
+ await page.waitForFunction(start=>(window as any).__game.gameTimeMs()>=start+1500,started);
+ expect(await state()).toMatchObject({wrecked:false});
+ expect((await state()).health).toBeGreaterThan(900);
+ expect(errors).toEqual([]);
+});
+
 // JCNRUAD (smash n boom): CAutomobile::VehicleDamage blows up a car the player's vehicle rams.
 test('smash n boom blows up the car the player rams',async({page})=>{
  test.setTimeout(180000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));

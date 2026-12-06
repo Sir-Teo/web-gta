@@ -23,7 +23,7 @@ test('a wanderer waits for the pedestrian green at a signalled crossing',async({
    }
    if(!found)return {found:false};
    let light=0;internal.lightClock=()=>light;
-   const tick=()=>{crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();crowd.render(1,[.7,.7,.7],0);};
+   const tick=()=>{crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();crowd.render(1);};
    const p=internal.people.find((q:any)=>!q.officer&&q.health>0);p.loiter=false;p.flee=0;
    // A fixed seed: UpdateDir's (3 × frame + seed) % 100 draw must not turn him off the crossing link at the node.
    p.seed=0;

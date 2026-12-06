@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {uploadWrittenVertices} from './bufferUpload';
 /** MAX_MOVING_FOG (Clouds.h). */
 export const MAX_MOVING_FOG=350;
 /** CPostEffects::m_fWaterFXStartUnderWaterness (0x8D514C). */
@@ -116,7 +117,7 @@ export class NativeMovingFog {
    positions.setXYZ(n*4+2,px-rx-ux,py-ry-uy,pz-rz-uz);positions.setXYZ(n*4+3,px-rx+ux,py-ry+uy,pz-rz+uz);
    for(let v=0;v<4;v++)colours.array.set([r,g,b,drawn.alpha[n]],(n*4+v)*4);
   }
-  positions.needsUpdate=true;colours.needsUpdate=true;geometry.setDrawRange(0,drawn.count*6);
+  uploadWrittenVertices(geometry,drawn.count*4,['position','fogColor']);geometry.setDrawRange(0,drawn.count*6);
   this.mesh.material.uniforms.raster.value=texture;
  }
  snapshot(){let active=0,maxAlpha=0;for(let i=0;i<MAX_MOVING_FOG;i++)active+=this.slots[i];for(let n=0;n<this.drawn.count;n++)maxAlpha=Math.max(maxAlpha,this.drawn.alpha[n]);return {active,drawn:this.mesh.visible?this.drawn.count:0,maxAlpha,currentFogIntensity:this.currentFogIntensity,colour:[...this.drawn.colour]};}

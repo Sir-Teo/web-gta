@@ -488,6 +488,7 @@ Reproduced (September 19) with a scripted ride: CJ teleported west along the Los
 - The bundled start scene installs under the archive's identity (its sha256 comes from the published manifest) with its models on the resident list, so the first streamed window borrows 209 of its colliders and sends 10 MB instead of 17.
 - Pre-build: a following window's model instances and the colliders of placements the current window lacks are built ahead at 4 ms per frame (`InstalledNativeScene.prebuild`), so the synchronous commit only assembles the root, visibility, catalog and vegetation and retires the old window. On the scripted drive the commit fell from 13 to 28 ms to 6 to 13 ms, with 5 to 13 ms of pre-build spread over frames; frame period p99 20 ms. A support-check miss is tested against the colliders the next window will own (retained plus pre-built) before anything is assembled, and the pre-built window survives the retry, so a miss costs a few ray casts instead of a synchronous rebuild.
 - Frame profile (dev state `frameProfile`, averages on the scripted drive in headless Chrome): population scheduling 0.02 ms, fixed steps 1.0 ms (traffic 0.07, pedestrians 0.19, player 0.18), between steps and render 0.5 ms, render update 3.2 ms of which the three.js draw submission 2.5 ms (software GL in headless), character shadow capture 0.3 ms, visibility and vegetation 0.26 ms. With 300 to 570 draw calls a frame (two to three render passes over 93 to 163 meshes inside the frustum), draw submission is the next cost on real GPUs. Instancing repeated placements was measured and dropped: `__game.drawGroups()` groups the in-frustum meshes by geometry and material, and at five points (Grove Street, the channel, downtown) only 0 to 45 of them repeat a pair, almost all of those car wheels and pedestrians, not world placements, so a placement is drawn once for its geometry either way; and each placement's own material swap and depth-sort key in `placementFade` would have had to move into per-instance attributes.
+- Placement visibility reuses the frustum result and skips distance checks for culled placements without light effects. Camera aspect, view offsets, roll and timed model transitions refresh the visible set ahead of its periodic update. In six 900×600 Chrome views of the 550-placement bundled start scene, frame bytes, selected placements, draws and triangles matched the baseline. Sphere tests across the six views fell from 3,687 to 3,188. Median CPU time for 1,200 visibility updates fell from 17.0 to 15.3 ms across nine batches.
 - Retired sources: a built model source that no window uses any more stays in the pool within a 48 MB geometry budget, oldest evicted first, as CStreaming keeps a model loaded until memory is needed; the dataset's last window disposes them. Driving 450 m west and back: the outbound leg built 190 sources over 8 windows, the return leg 57 over 7 (`retiredModels`, `retiredModelMB` in the dev state). A retired source keeps the decoded model it was built from and is named in the worker request's resident list, so on the way back every window of the same 450 m ride travels without geometry or rasters (0 MB payload for all seven return windows, 0.9 to 3 MB outbound).
 - Remaining difference: the world is still streamed as whole 180-unit windows replaced at once rather than per model by `CStreaming`'s request list and LRU, so a swap still rebuilds placement hierarchies, visibility entries, vegetation and the collision of placements new to the window on the main thread.
 
@@ -1066,8 +1067,8 @@ helicopter's collective is cut to 10 / (h + 10).
   30 units of the ground with no throttle it comes down by itself, above 30 it goes up by itself, and G (the gear
   widget) sends it the other way. It had switched at once on G alone.
 - Wind: FlyingControl takes every aero term on the speed through the air, the move speed less CWeather::WindDir ×
-  fWindMult (none for a mission's aircraft), and a helicopter levels toward the vertical leaned into the wind; the
-  browser's WindDir is the weather's (WindClipped × 0.7 north-east, the gust tables not being available).
+  fWindMult (none for a mission's aircraft). A helicopter leans into the wind. The browser now supplies CWeather's
+  three-axis gusts sampled from the iOS tables and gameplay timer. [Weather evidence](research/NATIVE_WEATHER.md).
 - Not yet: damaged control surfaces and the AI pilots' steering.
 - `planes.spec` holds the throttle through the climb (the old throttle latched) and measures once the plane is a few
   units up: flown hands-off after a pull it rises and sinks, and can fly into the ground.
@@ -1163,7 +1164,7 @@ Remaining differences seen on the way: the exit handbrake stops a 9 m/s car in a
   where 1.1× (1.8× dead) buoyancy balances CPhysical gravity, the origin 0.727 (0.056) under (`pedFloatDepth`).
 - Fourteen focused swim tests and the production build passed. The complete unit suite then passed 1,108 tests with 41 skipped; three targeted browser tests passed (dry-land jumping, weapon movement restrictions, boat boarding/driving/shore exit). Full original animation association scheduling, lung stats and player breath lifecycle remain open; see [swimming evidence](research/PLAYABLE_SWIMMING.md).
 
-The full objective remains open. The [gap checklist](GAPS_CHECKLIST.md) retains historical implementation detail with outstanding work restored.
+The [gap checklist](GAPS_CHECKLIST.md) tracks remaining gameplay work.
 
 ## Breath ownership and vehicle drowning
 
@@ -1961,6 +1962,19 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
     the car (the iOS `SteerAICarWithPhysicsFollowPath`, 0x10019a584; Vice
     City's 0.4), within `FindMaxSteerAngle` alone. Vice City's 0.2 cap above
     0.45 units per frame is not in the executable.
+  - Road steering now normalizes the body's planar forward axis in float32 and uses the iOS quadrant
+    routine (`0x10023f3dc`) and closed [−π, π] wrap. The old controller chose the wrong direction on 128 of
+    1,536 captured fixed-link cases because it merged the two half-turn endpoints. Projection, steering limits
+    and pedals follow the float32 operations, including the strict movement threshold at 0.7 units per frame.
+    The updated controller agrees on all four pedal outputs in those cases and 8,192 cases with varied lanes,
+    pitches, traffic limits, stops and supplied weave headings. Those captures supply the imported `atanf` by
+    rounding host double `atan` to float32. A repeat using macOS `atanf` found no wrong-side turns and a maximum
+    steering difference of about 0.00000048 radians. The road controller reuses the lane angle beyond 40 units
+    and only computes the next-link heading when a bend can affect speed.
+    An isolated Node benchmark without obstacle weaving recorded medians of 35.0 ms before and 35.8 ms after
+    across 327,680 calls per sample, about 2% slower. In a 60-second terrain-streaming check, traffic work averaged
+    0.18 ms per frame and rendering averaged 3.28 ms per frame. The check made 18 terrain requests without a
+    request failure and briefly paused movement for two of its 300 sampling ticks.
   - Speed follows the cruise speed, lowered by the heading error, by the
     turn onto the next link within 40 units, and by the traffic limit below.
     Over it the car brakes min(0.5, −difference / 12), not Vice City's
@@ -1985,22 +1999,48 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
       switched-off road only from one; pass 3 the same without that test;
       then the U-turn, which on rails restarts the jam clocks with 2 s of
       grace (the executable also switches the car to physics).
-    - The parking-spot types 1 and 2 (`MISSION_PARK_PARALLEL` and
-      `_PERPENDICULAR`) are refused, the parking missions not being ported.
-      A type-10 node ahead holds the car (`TEMPACT_WAIT`) 10 s, script cars
+    - Ambient traffic can select type-1 parallel and type-2 perpendicular
+      parking destinations. Selection checks the approach side, vehicle
+      occupancy within five units of the bay, and whether another driver is
+      already parking. Busy bays also stay out of browser fallback selection.
+      The parking controller takes over under full physics, caps the cruise
+      speed, then switches off the engine and lights and lets the driver
+      leave through the vehicle exit task. Native eligibility matched 1,536
+      captured cases. Both parking controllers matched the target and phase
+      in all 2,376 captures with loaded route nodes. Live browser replays used
+      both types of packed parking bay and tracked the same driver on foot.
+    - A type-10 node ahead holds the car (`TEMPACT_WAIT`) 10 s, script cars
       too, and a type-9 junction holds a random car 4.5 s.
     - Switched-off and don't-wander roads are now candidates for random
       traffic, which the pick's rules keep off them; the browser still leaves
       out water nodes (and a link of no length, which has no direction).
     - The lane changes on a rhythm: a countdown made 2 to 9 drops at each
       new segment over 16 units, node to node; at 0 the car moves a lane (an
-      odd draw outwards) and it restarts at 4 to 7. Vice City's one time in
-      four on segments of 14 or more stays for routes and patrol cars, whose
-      picks are not this one.
-    - `srand(m_nForcedRandomRouteSeed)` is not ported.
-    - The node-change test also fires when the next link is the current one,
-      as a U-turn leaves it (iOS 0x10019a7f4), so the car picks again at once
-      from the node it turned at.
+      odd draw outwards) and it restarts at 4 to 7. For ordinary and accurate coordinate drives,
+      `PickNextNodeToFollowPath` (iOS 0x1001976a0) rolls a one-in-four lane change
+      when successive navigation anchors are more than 16 units apart.
+      Other routes and patrol cars still use the earlier 14-unit segment rule.
+    - Ordinary and accurate coordinate drives keep advancing from the stored navigation link
+      after lateral displacement, as `SteerAICarWithPhysicsFollowPath` (iOS 0x10019a584) does.
+      If a road search fails during streaming, the browser's ghost physics keeps the last known road height.
+    - `SET_CAR_RANDOM_ROUTE_SEED` sets the vehicle's unsigned 16-bit seed. A nonzero seed restarts the
+      Park–Miller generator at each route decision. Wandering uses its draws for the first outgoing link,
+      search direction and lane changes. Ordinary and accurate coordinate drives use its lane draws. The
+      browser keeps these draws local to the vehicle's route decision.
+      [Pinned iOS executable](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/gta3sa)
+      [Apple libc `rand`](https://raw.githubusercontent.com/apple-oss-distributions/Libc/Libc-997.90.3/stdlib/FreeBSD/rand.c)
+    - The node-change test measures distance from the current lane point and the car's alignment with the next
+      segment in float32 (iOS 0x10019a750–0x10019a8c8). It advances inside 5 units, inside 8 units when the car is
+      past the lane point, above 0.7 alignment, or when the packed navigation addresses match after a U-turn.
+      The navigation decoder applies the same float32 scale to the signed direction bytes. BMX models shift both
+      lane points right by 1.458 units. Their steering uses the shifted point until advancing, and the cruise
+      heading uses the original lane point. The new gates match 12,288 captured car and BMX decisions around the
+      cutoffs. The previous double-precision gate disagreed in 1,250 of 6,144 ordinary cases. All four controller
+      outputs match another 8,192 BMX fixtures covering steady following and the first step after a node advances.
+      The browser can resolve an immediate handoff without computing the next segment's length. When a signal or
+      traffic cap sets the target speed to zero, the controller can skip the speed calculations for headings and bends.
+      An isolated benchmark against the preceding float32 steering build measured 36% less time for the node
+      decisions and 28% less for red-light steering. Mixed driving samples stayed within 1%.
 - SA pieces used where they are known:
   - `FindMaxSteerAngle` (0x427FE0, reversed).
   - A lane width of 5.4: SA's `CCarPathLink::OneWayLaneOffset` divides the
@@ -2041,36 +2081,50 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
     - 32 tries every 2 s (iOS tries twice a frame);
     - the length the place is clamped by is a car's 5 units, the model not yet being in;
     - the special-zone test (golf course, factory, airport) and the curve placement are not ported.
-  - **Spec:** `native-random-car-spawn` (unit). `road-rage` now rams a car that has run straight for half a second.
+  - **Specs.** `native-random-car-spawn` covers spawn speeds and multiplier updates. `road-rage` stages a straight
+    collision into a stopped car and checks the player-attributed damage before checking the driver's reaction.
 - **The traffic limit is the iOS `FindMaximumSpeedForThisCarInTraffic` (0x100193dcc) and its
   `SlowCarDownFor*` family** (they had been Vice City's):
-  - **m_SpeedMult:** the limit starts from cruise × `m_SpeedMult`, and every test scales by that (`curSpeed`).
-    `m_SpeedMult` glides 0.01 a 50 Hz step (snapping within one) towards
-    `FindSpeedMultiplierWithSpeedFromNodes` of the speed code `PickNextNodeAccordingStrategy` takes from each node
-    reached: 0.5 at a node of behaviour type 8 or 9, else 0.65, 1, 2.3 or 1 by bits 12 and 13 (Grove Street's
-    roads are almost all 1). Physics cars still drive at most at cruise (the angle and turn multipliers are at most 1);
-    a car on rails eases to the full limit, so it runs 2.3 times as fast on a code-2 road.
+  - The traffic limit starts at cruise × `m_SpeedMult`. In `UpdateCarAI` (`0x10018acf4`), this multiplier eases
+    by 0.01 per 50 Hz step and snaps within one step. `MISSION_CRUISE` targets the recorded road-node speed code.
+    The node selection records the code after that frame's update, so the new target applies on the next step.
+    Nodes with behaviour 8 or 9 target 0.5. Other nodes use bits 12 and 13 to select 0.65, 1, 2.3 or 1.
+    A destination or pursuit mission eases its existing multiplier back toward 1. Physics corner limits cap
+    speed at cruise. Cars on rails can use the full traffic limit. The same float32 update runs for ambient
+    traffic, scripted cars and patrols. It matched all 2,940 native arithmetic cases.
+    [Pinned iOS executable](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/gta3sa)
   - **Vehicles:** another vehicle counts when its bound centre is strictly inside the ±14 box, under 10 above or
     below and under 3 off the car's own slope (it had been the body position and 5). `SlowCarDownForOtherCar` takes
     the lower of two tests: the other's four corners swept across this car's front bumper (0x100194f4c), and Vice
     City's slab test for this car's two front corners only, without Vice City's front-left slip (0x100195134). A
     projected contact within 1 unit stops the car, within 3 it crawls at 1 CarAI unit, and beyond that Vice City's
     max(0, proximity − 0.2) / 1.3 holds. The 62 % cap from any vehicle ahead stays, as on iOS.
-  - **The 15-second standoff** is ported: two cars facing each other (forwards' dot under −0.5) at a proximity under
-    0.5, neither having moved for 15 s, and not the player's car: the one first seen keeps at least 0.2 of curSpeed
-    and turns to `DRIVINGSTYLE_AVOID_CARS`. The executable compares pointers; a vehicle no traffic driver owns uses
-    when the traffic first saw it as its clock. It also switches a car on rails to physics, which the browser's
-    distance-decided rails cannot.
+    If both vehicles are marked as convoy members, the sector scan skips the pair (`0x100195a58`). Marked
+    vehicles with a live assigned target also stay in the fleet when they move out of range (`0x1001929f4`).
+    [Pinned iOS executable](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/gta3sa)
+  - **Head-on standoffs.** The iOS `SlowCarDownForOtherCar` (`0x100194de8`) grants priority to one of two cars when
+    proximity is in [0, 0.5), their forward dot product is under −0.5, and both clocks have aged past 15,000 ms.
+    The priority car keeps at least 20% of its uncapped traffic speed and selects `DRIVINGSTYLE_AVOID_CARS` if the
+    blocking car is outside the player's control and carries no player passenger. Mission, ambient and patrol
+    cars share the same first-seen order, which represents the executable's pointer comparison. Vehicle clocks
+    use unsigned game milliseconds. The browser still chooses on-rails versus full physics by distance.
+    [Pinned iOS executable](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/gta3sa)
+  - After the scan, the iOS routine (`0x100193ff8`) rereads the style. `STOP_FOR_CARS` and
+    `STOP_FOR_CARS_IGNORE_LIGHTS` use the scanned limit directly. The other styles average it with the uncapped
+    traffic speed. A standoff can select `AVOID_CARS` during the scan, so the 20% floor becomes a 60% limit in
+    that frame when no other hazard lowers it. Physics steering also reads the new style before checking traffic
+    lights. The averaging and style selection matched all 400 native arithmetic cases.
   - **Pedestrians:** under 6 above or below and 3 off the slope, ahead of the nose, due within 4 s, within 13 of it
     and the car's width plus 0.5 to the side: the limit is max(1, max(0, distance − 1) / 13 × curSpeed), so a
     pedestrian never stops a car alone. Within 4 the car waits (`TEMPACT_WAIT`, brake 0.2) and within 2.5 brakes
     (`TEMPACT_BRAKE`, brake 1), each for 4 s, over whatever it was doing. Vice City's were 10, |distance − 1| / 10
     and a 3 s wait within 2. A car on rails holds still through either. The player is passed over by the car he
     fell off getting into (`m_pLastTargetVehicle`), which the browser's entry never sets.
-  - **Script cars** and **patrol cars** share the road scans, with `m_SpeedMult` taken as 1. Cruising patrols use
+  - **Script cars** and **patrol cars** share the road scans and the speed multiplier. Cruising patrols use
     `STOP_FOR_CARS`; they cap speed for cars, collision-enabled pedestrians and barriers. A close pedestrian
-    queues a four-second wait or brake for the next step. Starting a pursuit clears that action and switches to
-    avoid-cars steering, not the patrol speed cap (`CarAI.cpp:265–299,1043–1057`).
+    queues a four-second wait or brake for the next step. Starting a pursuit clears that action and uses
+    avoid-cars steering (`CarAI.cpp:265–299,1043–1057`). Each controller samples live vehicle geometry once per
+    step when a road driver needs it. A scripted recovery that moves a car invalidates its controller's sample.
   - **Warning the peds** (`CEventPotentialGetRunOver`, raised by the same ped scan and by `ScanForPedDanger`,
     0x1001949b0, the PC scanner being a stub) is the executable's now; it had been Vice City's test:
     - the box is ±44 round the player's vehicle, ±14 round a car that ran the traffic scan and ±11 otherwise (it
@@ -2170,16 +2224,24 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
     and turns into it (`TEMPACT_TURNLEFT/RIGHT`, 250 ms). Others aim up to
     0.8 units to one side. The handbrake is pulled for turns sharper than
     0.7 rad above 0.3 units per frame.
+    Direct heading is used for scripted final approaches and off-road pursuits too. It now uses the same float32
+    angle handling and steering limit as the road controller. The handbrake tests the float32 speed and the
+    unclamped steering error, while cruise uses the heading before traffic avoidance. The iOS capture at
+    `0x100199fe4` found mismatches in 96 turn directions and 496 handbrake decisions across 6,016 fixtures before
+    the fix. All four outputs agree after it with the same float32-rounded `atanf` input as the road captures.
   - This replaces the authored look-ahead steering and corner speeds. The
     route itself is still the browser's A* search to the node nearest the
     player (`PickNextNodeToChaseCar`'s `DoPathSearch` stands behind it).
-- Jams follow `CCarAI::UpdateCarAI` (reversed).
-  - A car that has moved under 0.012 units per frame for
-    500 × (seed mod 16) + 40 ms, while touching something, reverses for
-    750 ms with its steer mirrored. It turns to `DRIVINGSTYLE_AVOID_CARS`,
-    which ignores traffic and lights, and sounds its horn.
-  - One car in eight that has not moved faster than 0.05 units per frame for
-    30 s does the same with a 400 ms reverse.
+- Jam recovery follows iOS `CCarAI::UpdateCarAI` (`0x10018a4f4`, `0x10018b06c`).
+  - Short recovery requires a permitted mission, a nonzero cruise speed, contact in the last 500 ms, and planar
+    speed strictly below 0.012 units per frame. Styles 0 and 4 wait more than `20,000 + 500 × (seed mod 16)` ms.
+    The other styles wait more than 1,000 ms. Normal motion above 0.05 units per frame refreshes both clocks.
+  - Ambient cruisers reverse for 700 ms. Mission cars and cars driving a destination or pursuit use a 1,500 ms
+    reverse, then 4,000 ms, then 2,500 ms each with left and right steering on subsequent jams inside 10 seconds.
+    Vehicles created as random traffic adopt `DRIVINGSTYLE_AVOID_CARS` when they recover from styles 0, 1, 4 or 6.
+    The short recovery sounds the horn.
+  - One cruiser in eight also takes a 400 ms reverse when its movement clock crosses 30 seconds and the bridge is open.
+    Offscreen obstacle retirement waits 31 seconds so the native recovery can run first.
   - A temporary action keeps the jam check off until the steering clears it
     as it runs out, which restarts the jam clock (and, for `TEMPACT_BRAKE`,
     the movement clock). The port had let the frame a pedestrian's wait ended
@@ -2188,27 +2250,92 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
   - A car on its roof (up.z under −0.7) waits (`TEMPACT_WAIT`) for 1000 ms,
     refreshed, and skips the jam check (iOS 0x10018a620; gta-reversed reads
     a reverse).
-  - The decompiled test lists exactly the missions Vice City exclude, so it
-    is taken as inverted, as the police port already does. Read literally,
-    stationary mission cars would reverse, and cruising cars never would.
+  - The executable masks exclude stationary hold missions, close protection and escorts, and close following.
+    The browser and iOS agree on action, duration and style for all 3,136 captured first-recovery inputs.
+    Another 18,432 cases match the repeated-action clocks, horn, style and recovery output through timer rollover,
+    including the 30-second override and closed-bridge check.
   - Beyond the physics radius (100 units, with 5 of hysteresis) traffic drives
-    on rails (`STATUS_SIMPLE`) instead of freezing. SA's `UpdateCarOnRails` is
-    a stub, so this is Vice City's:
-    - The car follows `CCurves::CalcCurvePoint` (reversed) from one link's
-      lane point to the next, with `GetRandomOffsetForVehicle`'s skew.
-    - The curve takes `CalcSpeedScaleFactor` × 1000 / `m_fMaxTrafficSpeed`
-      ms.
+    on rails (`STATUS_SIMPLE`). The reference iOS controller is
+    `UpdateCarOnRails` (`0x10019310c`).
+    - The car follows `CCurves::CalcCurvePoint` (`0x1001a7954`) from one
+      link's lane point to the next. Each tangent takes two independent
+      three-bit offsets from the packed navigation ID plus the vehicle seed.
+    - The curve duration is `CalcSpeedScaleFactor` × (1000 / current rail
+      speed), evaluated in float32 and truncated to milliseconds. The native
+      node picker gives a newly selected curve at least 10 ms.
     - `SlowCarOnRailsDownForTrafficAndLights` eases that speed toward the
       traffic limit by 0.05 up and 0.7 down per TimeStep, or to 0 at a red
       light. `ModifySpeed` re-times the curve, keeping the car's place on it.
-    - `DragCarToPoint` puts the nose on the point and the tail 3 back, each
-      on the ground below, and pitches the car between them.
+      A zero request sets the stored curve speed to the float32 0.01 floor.
+      The browser uses the float32 arithmetic and integer milliseconds of
+      the iOS routine (`0x1001886c8`). The timing and easing calculations
+      matched 1,024 retimes, 1,536 speed requests, and 512 new-link durations
+      from the reference executable. The browser rebases the curve clock
+      when its session time exceeds the signed conversion range and guards
+      against rounding a newly started curve ahead of the current tick.
+    - `DragCarToPoint` (`0x1001938f8`) places and pitches the car using
+      95% of its longitudinal collision box. It intersects a short segment
+      along the vehicle's current heading before falling back to a projection.
+      Each end tries its last collision triangle, then the near and wider
+      vertical building queries, and retains its previous height if all three
+      miss. The wider query expands when the counter exceeds 16 frames
+      without a world hit.
+      The port matched the pose and query coordinates for 672 ARM64 cases
+      with 3,046 probe calls across level and pitched inputs and counter
+      rollover. These captures supply the terrain hits independently. For 480
+      separate cached-triangle queries the projected triangle test agrees on
+      every hit and miss, with a largest height difference of 0.000244 units.
+      A Rapier regression uses stacked triangles on the same collider to verify
+      that the cached triangle holds its deck. During a live Grove Street run,
+      1,163 of 1,200 supports resolved from cache and the fallback issued 44
+      world raycasts. [iOS reference package](https://github.com/Google61/gta3sa.app/tree/67f70cb72eb207aeca650ea9e8c10b0e7dda166a)
     - The original switches a simple car to physics on events (a collision,
       a U-turn, a long jam, a burst tyre). The browser uses distance
       instead, because its nearby traffic always runs physics.
-      - A car leaving physics first curves from where it is to the link it
-        was heading for. Coming back, it heads for the next link at the
-        rails speed.
+      `SwitchVehicleToRealPhysics` (`0x1001953f8`) clears the temporary action
+      and fake-physics counter, and sets the mission timer 2,000 ms ahead.
+      The ambient route picker also switches to physics on selecting a parking
+      destination, with the perpendicular (`0x2D`) or parallel (`0x2E`)
+      approach phase. The packed exterior paths have 215 perpendicular bays
+      and one parallel bay. `PickNextNodeToFollowPath` (`0x100197974`) checks
+      the newly queued destination on ordinary and accurate coordinate routes.
+      A loaded type-2 node starts perpendicular parking and resets the
+      temporary action and both physics timers. The ARM64 capture exercised
+      894 cases across all 215 loaded type-2 bays, unloaded areas and timer
+      wraparound. The ordinary drive-to-point task keeps the parking mission
+      active. The accurate task reissues its coordinate order on the next
+      update, as its own helper does.
+      - A scripted car brakes in the bay, switches off its engine and lights,
+        and releases its occupants through their existing script handles.
+        The parked autopilot retains STOP_FOREVER for scripts and drops its
+        physics inputs. A subsequent driver can board and drive it again.
+        The native perpendicular and parallel completions (`0x10019da24`
+        and `0x10019dd78`) queued 4,608 immediate leave tasks over 1,024 seat
+        occupancy combinations. Scripted car occupants use their front or
+        rear door clips concurrently, then transfer to their existing
+        on-foot handles. A seat change or a replacement task cancels the
+        old exit. Bikes and vehicles without an exit clip use seat-door
+        placement. Parking waits for collision before driving into a bay.
+      - The ambient car's parking check counts both traffic and scripted
+        vehicles while they steer into a bay. The stop phase releases that
+        gate. The native pool scan at `0x100197cc8` blocked only missions
+        45, 46, 49 and 50 among 1,024 live and free-slot cases.
+      - A car leaving physics first curves from its current pose to the link
+        it was heading for. The curve starts at the front support so the
+        car's center stays in place on the first sample. Returning to physics
+        preserves the velocity from the sampled curve. A repeated navigation
+        address keeps the previous velocity, matching the iOS controller's
+        write guard.
+    - All 768 tangents, 2,688 curve points and velocities, and 384 timing
+      factors match the ARM64 captures exactly. The curve geometry is prepared
+      once and reused across frames and speed adjustments. On the Apple M6,
+      the median for 92,160 curve samples fell from 2.75 ms to 2.58 ms.
+      [iOS reference package](https://github.com/Google61/gta3sa.app/tree/67f70cb72eb207aeca650ea9e8c10b0e7dda166a)
+    - Three live browser runs tracked the same moving car through the handoff
+      and checked its velocity at the switch. They also verified interpolation
+      between consecutive rail positions through the inactive physics step.
+      The streamed-road render test runs the fade-in and checks that the car
+      changes framebuffer pixels.
     - The rails speed reads CarAI speed units as units per second (VC's
       timing), a little faster than physics cruising.
   - Traffic sees vehicles and pedestrians only: a static obstacle is driven
@@ -2274,13 +2401,10 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
 - The route's goal is the node `FindNodeClosestToCoors` would pick. The metric is
   |dx| + |dy| + 3|dz|, as in SA's reversed `FindNodeClosestToCoorsFavourDirection`
   and in Vice City. Before, it was plain 3D distance.
-- A unit thrown off its link rejoins the road where it is, by Vice City's
-  `JoinCarWithRoadSystem` with SA's reversed
-  `FindNodeClosestToCoorsFavourDirection` (a node behind costs up to 40 more).
-  Off its link means 12 across it, 3 above or below it, or stuck through two
-  recoveries. It then routes again from there. Before, it drove straight at the
-  player into walls. When to rejoin is the browser's, because SA's chase
-  steering is a stub.
+- A unit thrown off its link rejoins the road where it is, then routes again
+  from there. The browser triggers recovery at 12 units across the link, 3
+  above or below it, or when stuck through two recoveries. The join itself now
+  follows the ARM64 capture described below.
 - Measured at two stars in Grove Street, three runs each: the first unit came
   close about 8 s sooner, and a cop reached CJ on foot within about a minute.
 - Porting Vice City's placement (`GenerateCarCreationCoors`: 110 ahead within
@@ -2289,6 +2413,40 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
   browser keeps its 60–110 ring.
 - SA's foot cops come from the stubbed `CPopulation::AddToPopulation`, and Vice
   City spawns no cop cars at one star. Neither is ported.
+
+### Road join selection from the iOS executable (December 4, 2026)
+
+- `FindNodeClosestToCoorsFavourDirection` (`0x1001bc488`) walks vehicle nodes
+  in area and file order and keeps the first minimum under 10,000. The score
+  rounds to float32 throughout and normalizes a zero horizontal vector to
+  east. The browser skips a bounded block when its closest possible position
+  already fails the original distance test.
+- `JoinCarWithRoadSystem` (`0x100192244`) chooses the nearest loaded neighbour
+  in planar distance from the selected node. `FindLinksToGoWithTheseNodes`
+  (`0x1001a0e08`) selects the approach by 3D point-to-segment distance and
+  keeps the first authored slot as its default. Both pick the first authored
+  link on a tie.
+- Emulation of the ARM64 slice at commit `67f70cb72eb207aeca650ea9e8c10b0e7dda166a`
+  used decoded nodes across nine loaded-area configurations. All 2,313 node
+  selections and outgoing results match, including 61 cases with no join.
+  All 2,252 approach addresses and travel signs match, including 21 approaches
+  with an unloaded endpoint. Of those, 14 have a usable navigation record.
+  Steering and signal checks use that record. These joins still use the
+  reversed loaded outgoing segment for browser physical support.
+  [iOS reference package](https://github.com/Google61/gta3sa.app/tree/67f70cb72eb207aeca650ea9e8c10b0e7dda166a)
+- The other seven had no loaded approach navigation record. Ordinary and
+  racing steering honor scripted wait actions before the first attempt to follow
+  the road. On detection the car coasts, then applies 0.2 brake while the path
+  areas within 270 units along both axes load. The frame that rejoins still
+  applies the brake. Captures verified both dispatchers and the rectangle gate
+  in all seven cases, including an intermediate load of the navigation area alone.
+- The median of seven Node.js benchmark rounds on an Apple M6 fell from
+  319 ms to 38 ms per 13,512 road joins drawn from the capture inputs.
+- The strict INTRO2 replay returned to Grove Street with the expected cash,
+  haircut, food, respect, and pass count. Both MUSIC3 endings, courier racing,
+  desert pursuit, scripted driving and escorts, and traffic on rails passed
+  their browser checks. The texture and model workshops also passed all 26
+  browser checks, including keyboard navigation and narrow viewports.
 
 ### Police pursuit of a suspect in a car
 
@@ -3353,6 +3511,16 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
   assembly, shadow, weapon, aiming, car entry, occupant, drive-by and street
   life browser tests.
 
+## Engine efficiency: one ground contact sample per wheel
+
+- Tire material resolution and suspension share the current step's sampled wheel geometry. A new step refreshes the
+  contact. Vortex water-plane contacts take precedence during suspension.
+- Cars share each terrain window's collision-source table and query it by collider handle. The next wheel sample
+  sees additions or replacements in the current table.
+- In Chrome, one car driving and braking on a two-material triangle mesh took a median 10.1 ms over 600 fixed steps,
+  down from 11.7 ms. Mesh face queries fell from 4,800 to 2,400. Position, velocity, wheel compression, and the motion
+  checksum matched between runs. Full-frame samples on Grove Street varied with traffic and pedestrian counts.
+
 ### Soft ground: sand drag and rail-track resistance (CAutomobile::DoSoftGroundResistance)
 
 - Source: gta-reversed ead3051 `CAutomobile::DoSoftGroundResistance` (0x6A4AF0), called at the end of
@@ -3420,16 +3588,16 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
 
 ### Vehicle cheats clear their landing spot (CTheScripts::ClearSpaceForMissionEntity)
 
-- Source: gta-reversed ead3051 `CTheScripts::ClearSpaceForMissionEntity` (0x486B00), which the vehicle cheats run on
-  the car they drop: every entity whose collision the new car's collision model overlaps is removed — deletable,
-  unlocked vehicles with their driver and passengers (CPopulation::RemovePed), and deletable peds not in a vehicle.
-- Port: `WorldFleet.clearSpaceFor` queries the physics world with the new car's bounding box at its spawn pose
-  (`intersectionsWithShape`); fleet cars that are neither occupied nor locked are disposed, and ped colliders go to
-  `clearPed` (`WorldPedestrians.removeCollider`). The player's own collider is skipped. `placeCheatVehicle` calls
-  it before the car is created. Not ported: the world's static objects are untouched, as the native only removes
-  vehicles and peds; the native suspension-line exclusion has no counterpart (the box query has no lines).
-- Verification: `tests/browser/cheat-clear-space.spec.ts` (the Greenwood parked and a civilian stood where the
-  Rhino cheat lands are both gone once the tank appears).
+- iOS `CTheScripts::ClearSpaceForMissionEntity` (`0x1001dfb5c`) gathers up to 16 vehicle and pedestrian candidates
+  around the requested point, then tests their collision models. The narrow test uses the subject's current transform
+  and disables its suspension lines. Trip skips call it before moving the player or vehicle.
+- `WorldFleet.clearSpaceFor` uses Rapier's broad phase for candidates, filters by the model's bounding sphere, and
+  tests the installed collision shapes. It excludes the bike's suspension support spheres and uses the existing ped
+  capsule for pedestrians. The removal checks cover the player's seat, pending entry or exit, mission vehicles,
+  seated mission peds and the player's group. Door entry locks are separate from the mission flag.
+- `tests/browser/cheat-clear-space.spec.ts` covers the Rhino drop, a script spawn that removes a parked motorcycle
+  and keeps two bikes with protected riders, and a capsule overlap with separate cases for an empty bounding-box
+  corner and a candidate near a destination away from the current pose.
 
 ### The Vortex hovercraft rides the water (CAutomobile::DoHoverSuspensionRatios)
 
@@ -3452,7 +3620,8 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
   drifting with its car instead of reporting a blocked way (a hovercraft slides on land at 0.05 traction).
 - Verification: `tests/native-hover-suspension.test.ts` and `tests/browser/vortex-hover.spec.ts` (a spawned Vortex
   dropped over the 5.9 m deep water off Santa Maria Beach settles at the surface instead of the floor and drives
-  across it).
+  across it). The [iOS shoreline contact audit](research/WATER.md#hovercraft-shoreline-contacts) records the
+  depth filter, shallow-water material and mixed support over the beach.
 
 ### Frame limiter (FrontEndMenuManager.m_bPrefsFrameLimiter)
 
@@ -3657,9 +3826,11 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
   surface brightness, 1 until a surface sets it; outdoors scaled through TEST_ADD_AMBIENT_LIGHT_FRAC) and never
   passes 0.35, and, with `m_bColorEnable` (true by default), `ColourFilter` draws the copied front buffer over the
   frame twice with SRCALPHA / ONE blending and the pass colour as the vertex colour: each pass adds colour x alpha
-  x screen. `CRGBA::ScaleRGB` stores the scaled bytes through a uint8 cast, so an overflow wraps.
+  x screen. The iOS ARM64 path packs the interpolated RGBA values into bytes at `0x1003850b0`–`0x1003850ec`,
+  then saturates the boosted RGB to 0–255 at `0x100385268`–`0x1003853c8`. The preceding pass-1 riots adjustment
+  still stores the low byte. The browser follows that order and keeps the exposure ramp in single precision.
 - Port: `src/world/nativePostEffects.ts` (the lighting, the s_ExtraMult creep, the multiplier, the pass colours with
-  the byte wrap, the night vision flash count and the infrared expansions); `src/render/NativePostEffects.ts` copies
+  byte packing and saturation, the night vision flash count and the infrared expansions); `src/render/NativePostEffects.ts` copies
   the drawing buffer into a framebuffer texture from a capture object's pre-render hook (order 998, the native
   front buffer copy) and draws the passes as full-screen quads in the native order with the native blends: the two
   colour-filter passes (front buffer x pass colour, source alpha added to the frame; orders 999.1 and 999.2), the
@@ -3676,9 +3847,11 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
   at the spawn, the frame only gaining, most pixels changed, the toggle); `tests/browser/native-vision-effects.spec.ts`
   (night vision greens the frame's centre, infrared turns it magenta, both with the filter greyed, and the plain
   frame returns when the goggles come off).
-- Limits: TEST_ADD_AMBIENT_LIGHT_FRAC is a binary float (0x8CD7B8) the reference does not give, so the exterior
-  scale of the collision lighting is not applied (the interior form runs everywhere); the LA riots multiplier stays
-  1; the vision light setups (SetLightsForNightVision, the infrared default and heat object lights) are not in the
+- The iOS post-effects call at `0x1003851c0` selects the weighted form of `GetLightingFromCol` in every area. The
+  routine at `0x1002529d8` scales ambient plus contact brightness with the first normalized post-effect colour sum,
+  then adds the second sum's contribution. Both sums use the 0.5 weight at `0x100649a1c`.
+  [iOS reference package](https://github.com/Google61/gta3sa.app/tree/67f70cb72eb207aeca650ea9e8c10b0e7dda166a)
+- Limits: the LA riots multiplier stays 1. The vision light setups (SetLightsForNightVision, the infrared default and heat object lights) are not in the
   reference, so the scene's own lighting stays under the goggles (peds keep the browser's heat material); the
   flash adds the buffer at most once where the original's fifty draws saturate.
 
@@ -3690,21 +3863,25 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
   (each capped at 255), scales it by 1 - min(`CWeather::WaterDepth`, 90) / 90 (`m_bWaterDepthDarkness` is on) and
   calls `UnderWaterRipple`, which redraws the copied front buffer over the frame as a triangle strip of rows every
   SCREEN_STRETCH_Y(24) pixels whose texture coordinates sway by sin(0.04 y + 0.0015 t) x xoffset, xoffset being
-  SCREEN_STRETCH_X(4) x `s_WaterGreen` / 24, with the colour at alpha 255. `CWeather::Update`, which sets
-  `UnderWaterness` and `WaterDepth`, is a raw call in the reference.
+  SCREEN_STRETCH_X(4) x `s_WaterGreen` / 24, with the colour at alpha 255.
 - Port: the helpers in `src/world/nativePostEffects.ts` (`waterGreen`, `underWaterColour`, `underWaterWave`,
   `underWaterXOffset`); `NativePostEffects.updateUnderWater` keeps a strip mesh (order 1000.5, after the rain
-  grain as in the original) over the captured frame, rebuilding its rows for the drawing buffer's height and
-  updating the swaying texture coordinates and the tint every frame. The frame loop takes the water surface at
-  the camera (`WaterLevels.level`) and counts the camera under it as underwaterness 1 with the depth the surface
-  less the camera height, feeding both the weather (`underwaterness`, which the moving fog and rain already read)
-  and the pass. `state().postEffects.underwater` shows the state, `s_WaterGreen` and the row count;
+  grain as in the original) over the captured frame. It uses the current drawing buffer dimensions on entry and
+  resize, and reuses geometry while the ripple phase, amplitude and dimensions match. The iOS camera samples
+  `GetWaterLevel` 0.4 units along its view direction at `0x10022a174`–`0x10022a1ec`. It blends underwaterness
+  from 0 at 0.6 units above the wavy surface to 1 at 0.6 below it and records depth at the sample point. The
+  browser samples once before timecycle lighting and shares the result with sky, weather, and the ripple pass.
+  `state().postEffects.underwater` shows the state, `s_WaterGreen` and the row count;
   `__game.postEffectPixelProbe(names)` compares the frame with and without named post-effect quads.
+- Frame timing: iOS `CPostEffects::Render` reads the scaled `CTimer` step at `0x1003851b0`. The timer applies
+  time scale at `0x10026b93c` and caps the step at three 50 Hz ticks at `0x10026ba18`. The browser uses elapsed
+  gameplay time for the exposure ramp, underwater tint, and ripple phase. Held redraws retain the previous
+  underwater tint, which samples green before advancing the step. [iOS reference package](https://github.com/Google61/gta3sa.app)
 - Verification: `tests/native-post-effects.test.ts` (the climb, the colour with and without depth darkness, the
   amplitude and the sway); `tests/browser/native-underwater-ripple.spec.ts` dives CJ off the Santa Maria shore and
-  checks the ripple strip appears with the camera under the surface and changes the frame, and goes on surfacing.
-- Limits: the underwaterness ramp of the original `CWeather::Update` is unknown, so the camera under the surface
-  counts as fully under at once; the row spacing follows the drawing buffer's height as SCREEN_STRETCH_Y does.
+  checks the ripple strip appears with the camera under the surface and changes the frame, then goes on surfacing.
+  It also verifies the partial blend and same-frame timecycle sample, a paused resize, buffer reuse on held redraw,
+  and tint progression at one-eighth game speed.
 
 ### Number plates (CCustomCarPlateMgr, CVehicleModelInfo::SetCarCustomPlate)
 
@@ -3720,12 +3897,12 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
   model shows the model's plate (`CVehicle::CustomCarPlate_TextureCreate` keeps the model's text), and
   `CAutomobile::CustomCarPlate_BeforeRenderingStart` swaps the material's texture for the instance's around
   rendering. `LoadPlatecharsetDat` is a raw call; the palette it loads is unused by the copy.
-- Port: `src/vehicle/nativeCarPlates.ts` (the charset cells, the integer random range, the text generator, the
-  region design and the raster copy). The vehicle catalog decodes the charset and the three platebacks once, keeps
-  one text per model id, and swaps the `carplate` and `carpback` entries of a loaded car's textures before the
-  model is built, so the ordinary material path picks them up; the fleet passes the player's weather region as the
-  spawn region (`nativeWeatherRegion`), `NativeCarAssets.plate` carries the text and design, and the fleet snapshot
-  reports them.
+- Port: `src/vehicle/nativeCarPlates.ts` (charset cells, text generator, region design and raster copy). The vehicle
+  catalog decodes the charset and the three platebacks once. It reuses each model's default text raster and each
+  region's background. The fleet passes the player's weather region. The iOS generator (`0x100377f08`) scales the
+  low 16 random bits by the full 23-letter and nine-digit ranges. All 131,072 letter and digit choices agree with a
+  float32 reference for the iOS calculation. `NativeCarAssets.plate` carries the text and design into the fleet
+  snapshot. [iOS reference package](https://github.com/Google61/gta3sa.app)
 - Verification: `tests/native-car-plates.test.ts` (the cells, the generator against a fixed random, the region
   design and the raster copy from a coded charset); `tests/browser/native-car-plates.spec.ts` checks every fleet
   car's plate matches the native pattern with the Los Santos design, that the material's texture is the generated
@@ -3786,11 +3963,24 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
   instance's pair and clears the render flag of every other extra atomic, which is what taking them out of the
   clump amounts to here; the fleet passes CWeather's rainy weather type (`WorldFleet.raining`, from the new
   `NativeWeather.rainyWeatherType`) so the rain rule can apply.
+- The iOS selector (`0x1002d0068`, `0x1002d01a0`, `0x1002d0e44`) scales the low 16 random bits by 1/65536 and the
+  full range width. Its hide rule truncates the nonnegative offset before subtracting one. The installed car keeps
+  both result slots in order, including `-1` for an empty slot. The iOS `CarHasRoof` (`0x100479fd8`) reads those
+  bytes and counts a convertible as roofed when either slot is zero. All 212 model component rule values and
+  convertible flags match the reference package's `vehicles.ide` and `handling.cfg`. [iOS reference package](https://github.com/Google61/gta3sa.app)
+- An isolated C reference reproduced the iOS float32 selector for every 16-bit roll across eight rule/list cases
+  (524,288 choices) and both fallback slots (131,072 checks). The browser selector agreed in every case.
+- The hideout or impound records the two bytes as `CStoredCar` does at `0x1001b7ddc` and selects them before it
+  constructs the restored vehicle (`0x1001b80b4`). Browser checkpoint parsing keeps both slots, valid upgrades and
+  paintjob indices. Earlier saves without component slots still use the model's rules.
 - Verification: `tests/native-vehicle-extras.test.ts` (the decode and count, the weather rule, each rule's pick,
   the unused list, the fallbacks and the frame order, which is not the hierarchy order: the Bobcat stores extra2
   first); `tests/browser/native-vehicle-extras.spec.ts` spawns a Sadler, a Walton and a Bobcat and checks each
   shows at most two of its extras. Before this the extra atomics kept their render flag, so all four of the
   Sadler's rendered together.
+- `tests/browser/convertible-rain.spec.ts` runs the component opcode for a Stallion with and without the roof and
+  checks the live roof mesh and rain gate from the first-person camera. The safehouse garage browser test restores
+  the same selected slots after a page reload.
 - Limits: the choice uses the browser's random rather than the native CRT sequence, so a given car's parts differ
   from a given save's; the extras stay part of the instance's model rather than being cloned onto the clump, so a
   vehicle keeps its pair for its lifetime as in the original.
@@ -4452,14 +4642,23 @@ win, and the next one would have to be a global merge by material, with the trad
 
 ### Custom number plates for the next car
 
-- Source: gta-reversed ead3051, `CVehicleModelInfo::SetCustomCarPlateText` (0x4C8980), reversed. The plate
-  field holds eight characters and a terminator, and the reference notes that the original truncates what it is
-  given to fit; this port truncates, since the browser follows retail. The design sits beside the text as the
-  model's plate type.
-- Port: the plates live on the game state keyed by model, which is where `CVehicleModelInfo` keeps them, so the
-  next car of that model takes what the script set.
-- Verification: `tests/scm-custom-plates.test.ts` covers a plate cut to eight characters, a short one kept as
-  it is with its design beside it, and two models keeping their own.
+- The iOS `0674` handler (`0x1001ee348`) writes eight characters, changing underscores and empty positions to
+  spaces. `0771` (`0x1001f88d4`) stores the design byte. The vehicle constructor at `0x100476f38` checks the model's
+  plate material, creates one custom foreground raster, clears the text and resets the design to `0xff`. The iOS
+  `CreatePlateTexture` (`0x100378200`) uses the text for the foreground. The unchanged model clump supplies its
+  plate background during vehicle creation. [iOS reference package](https://github.com/Google61/gta3sa.app)
+- Script vehicle creation preserves plate request order for a model while its assets stream. The corresponding
+  vehicle consumes the text only once it can be built with a plate material. Fleet validation runs before a car can
+  consume an unclaimed plate, and generator-specific text takes priority for its spawn. Bumper upgrades keep the
+  car's foreground and select a background by the model's current design byte or weather region at fit time.
+  The iOS upgrade callback (`0x100378534`, called from `0x100480e38`) matches the `carpback` placeholder.
+  The stock plate already uses `plateback1..3`. Removing the upgrade clones the stock atomics (`0x1004817f0`).
+  Both use the linear, clamped sampler from `0x100377e94`. The car and its parts share references to the same
+  installed textures through one texture pool.
+- The browser test runs the Picador and both Bobcat plate commands from the mission scripts. It checks the exact
+  foreground pixels, one-shot consumption, a cancelled traffic spawn, overlapping same-model creation and the
+  plate on a replacement Savanna bumper. The Savanna test also compares regional and explicit plateback pixels
+  and the stock surface restored on removal. [iOS mission script](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/mainV1.scm)
 
 ### Peds created straight into a car
 
@@ -5284,6 +5483,20 @@ exercised deliberately rather than whenever a promise happened to resolve.
 
 ## The peds a script makes
 
+In the pinned iOS script `APGUARD` creates Las Venturas's guard at SCM offset `149782`, sets his decision
+maker at `149864` and checks the player's distance at `149926`. The browser's spawn used to require a
+pedestrian node near the loaded world. When the player was already offshore, the following decision-maker
+command received a missing handle. Scripted creation now places the character and returns his handle
+before path selection. The existing collision wait keeps an offscreen actor in place, and a wander task
+selects its first node when the paths are available. This removes the two nearest-node searches that ran
+for each standing script actor when pedestrian paths were already loaded. The airport guard browser test
+runs the deployed `APGUARD` branch from an empty pedestrian path window, then returns to the airport and
+checks that the same guard walks. [Pinned iOS mission script](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/mainV1.scm)
+
+The same iOS package's ARM64 `CREATE_CHAR` handler starts at `0x1001cf6a8`. It creates a standing
+character, places it at the script coordinates and writes its pool handle at `0x1001d0560`. The
+handler does not query a pedestrian path node. [Pinned iOS executable](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/gta3sa)
+
 The same gap sits in front of `CREATE_CHAR`, and wider: `CPopulation::AddPed` builds the ped inside the
 command, so the script's next instruction sets its health, its accuracy, where it stands and which way it looks.
 So the deferral itself moved into `ScmEntityPool`, which holds a handle, runs whatever the script says against
@@ -5563,9 +5776,12 @@ the adapter says that plainly rather than implying someone is talking.
 ## Who last hurt this ped, and who is allowed to
 
 `CPed::m_pLastEntityDamage` is now kept: the player when the blow came through the browser's own damage entry,
-which everything the player does goes through, and the ped when one ped strikes or shoots another. The command
-names it back in the script's own handles, so the pools are asked which handle holds that ped or that car — and
-something the script never made has no handle to give, so it names nothing rather than inventing one.
+which everything the player does goes through, and the ped when one ped strikes or shoots another. The iOS handler
+(0x1001e4d58) compares that source against a character or their current ride. A drive-by hit keeps its shooter when
+the target is walking, seated, or driving the struck vehicle. Damage queries still resolve that character after a
+vehicle transition replaces their simulated body. When successive seat changes overlap, only the latest body receives
+the saved state. The vehicle queries (0x1001e4df8 and 0x1001e4e48) also accept -1 for any ped or vehicle source,
+respectively, including an attacker without a script handle.
 
 `SET_CAR_ONLY_DAMAGED_BY_PLAYER` is a car's `physicalFlags.bInvulnerable`, and unlike the ped's version it has
 a reader here: a ped's gunfire damages cars, so a car set that way now shrugs off shots from anyone but the
@@ -6689,6 +6905,7 @@ CCullZones now loads the IPL `cull` rows the way CFileLoader::LoadCullZone reads
 **What uses them now**
 - **Rain:** it stops in no-rain zones at the camera or the player (CamNoRain, PlayerNoRain). That covers the streaks, the screen grain, the splashes, the moving fog and the rain sound.
 - **Tunnels:** ConstructRenderList's switches from FindTunnelAttributesForCoors hide tunnel entities (IPL instance bit 0x800) outside tunnel zones, and the outside world inside them. Transition entities (0x1000) always draw.
+- **Tunnel lighting:** the camera's `0x2000` attribute flag enables a weather blend based on where the camera looks relative to the two tunnel mouths. The iOS timecycle applies weather 22, hour row 1 after the script and underwater colours. See [native weather](research/NATIVE_WEATHER.md).
 - **Military zones:** a live player in one gets five stars (SetWantedLevelNoDrop), unless SET_DISABLE_MILITARY_ZONES is set.
 
 - **Extra air resistance:** in the 29 zones along the main roads and freeways (flag 0x4000), CPhysical::ApplyAirResistance multiplies every automobile's drag by CVehicle::m_fAirResistanceMult. That is 2.5, an exe value that plugin-sdk records. It applies while the *player* is in a zone, so it covers all traffic at once. The port's bikes have no native drag step to scale.
@@ -6808,7 +7025,7 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
   - m_FogReduction;
   - CPlantMgr::Update.
 - **Grass mask:** CPlantMgr's triangle mask is the int8 nLocTriSkipCounter % 8. For half its cycle it is negative, and then only phase-0 triangles change.
-- **Underwater timecycle:** CalcColoursForPoint now blends toward the UNDERWATER weather (20) by CWeather::UnderWaterness. The port's UnderWaterness is 0 or 1, from the camera being under water.
+- **Underwater timecycle:** CalcColoursForPoint blends toward the UNDERWATER weather (20) by CWeather::UnderWaterness. The camera's 1.2-unit blend band uses the current wave height.
 - **Extra colours:** SET_EXTRA_COLOURS and CLEAR_EXTRA_COLOURS work; before, their adapters were missing and a script calling them gave up. StartExtraColour picks hour row colour % 8 of extra weather colour / 8 + 21. m_ExtraColourInter ramps by TimeStep / 120 a game frame. The blend comes after the boxes and before underwater, keeping the sky when the extra row's sky top is black (ShouldIgnoreSky).
 - **Goggles:** SetConstantParametersForPostFX's overrides apply. Night vision zeroes the shadows and turns the ambients to (0, 0.4, 0) and the sky to (0, 128, 0). Infrared zeroes the ground lights too, with blue (0, 0, 1) ambients and a (0, 0, 128) sky.
 - **Still open:**
@@ -6825,7 +7042,10 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
 
 ## Car generators audit
 
-- **CheckForBlockage:** a parked car does not spawn onto a vehicle or ped. The test is FindObjectsKindaColliding's 2D sphere reach plus a height overlap within a unit. Instead, the generator tries again 4 ms later once the player has been far away. The wait-until-far flag also survives a spawn now.
+- **CheckForBlockage:** the generator tests the 2D sphere reach and height of vehicles and peds through
+  FindObjectsKindaColliding. Vehicles waiting for terrain collision still occupy their spots. This keeps the hillside
+  generator from spawning into MANSON5's buggy while its physics body is disabled. Blocked generators keep the
+  original 4 ms delay and wait-until-far flag. [Generator reference](https://raw.githubusercontent.com/gta-reversed/gta-reversed/0076f9017b4aeef7433957ac2bd8b6988e9df166/source/game_sa/CarGenerator.cpp)
 - **Script generators:**
   - A special plate (CUSTOM_PLATE_FOR_NEXT_CAR) reaches the car.
   - The generate count is never decremented: the original compares the unsigned count with a signed −1, so the decrement never runs.
@@ -7249,10 +7469,13 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
 
 ## AI drivers when something goes wrong
 
-- **Jam recovery:** CAutomobile::ProcessEntityCollision records a collision for any contact point or grounded wheel, so a car standing on the road has always "just collided". CCarAI's jam timer is held only while the car is airborne. The port had counted body contact only, so a car stopped behind a parked or stalled car sat until the 20 s removal. Now it waits 500 × (seed mod 16) + 40 ms, reverses for 750 ms, honks, and takes the obstacle on DRIVINGSTYLE_AVOID_CARS. canJumpOut's recent-collision test reads the same record.
+- **Jam recovery:** CAutomobile::ProcessEntityCollision records grounded wheels and body contact in the same collision
+  clock. Road traffic, scripted cars and police use that clock for the native recovery timing above. `canJumpOut`
+  also reads the collision record.
 - **Dying driver:** PreparePedVehicleForPedDeath sets TEMPACT_HANDBRAKESTRAIGHT for 2000 ms, so the car skids straight on the handbrake. What the action does is VC's, since the SA steerer is a stub. It also keeps the jam check off while the driver dies.
 - **Flipped cars:** a car with up.z at or under −0.7 keeps TEMPACT_REVERSE for 1000 ms, refreshed every frame.
-- **Two rules on one frame:** when the jam and the one-in-eight 30 s rule fire on the same frame, the 30 s rule's 400 ms reverse replaces the 750 ms one. The horn has already sounded.
+- **Two rules on one frame:** when the short jam and the one-in-eight 30 s rule fire on the same frame, the 30 s rule's
+  400 ms reverse replaces the 700 ms one. The short recovery still sounds the horn.
 - **Horn counter:** the counter and the siren chirp now count down once a 30 fps game frame, not inside the audio frame. Without sound, a honking car had kept its counter at 45 forever.
 - **Not done:**
   - TEMPACT_HEADON_COLLISION (4000 ms after a hard front-on hit, from VehicleDamage). What it does is in the unreversed SteerAICarWithPhysics.
@@ -7691,10 +7914,13 @@ the first ones now implemented:
   such a ped's task as running for ever.
 - **TASK_LEAVE_CAR, TASK_LEAVE_ANY_CAR and TASK_LEAVE_CAR_IMMEDIATELY** (40, 38 and 9 missions) for a script ped
   riding a script car.
-  - The ped is set down on foot at its seat's door point (GetPositionToOpenCarDoor), on the ground there.
-  - The get-out clips are not played.
+  - A stopped car plays the occupant's door and get-out animation before transferring the same script handle
+    to the on-foot ped. The sequence advances once the replacement body is ready. Parking uses the same
+    animation path. Bikes, missing clips and immediate exits from a moving vehicle use seat-door placement,
+    with the group's existing rollout when requested.
   - A ped on foot, or in a car other than the one named, has nothing to do, and the task is over at once.
-  - The player's own exit through these tasks still gives the thread up.
+  - A warp to another seat or a newly assigned primary task cancels the original exit. The player uses his
+    own exit controller.
 - **TASK_CAR_DRIVE_TO_COORD** (324 uses, 55 missions), for a script ped at the wheel of a script car:
   CTaskComplexDriveToPoint through ScriptCarMissions.
   - Modes: CCarAI::GetCarToGoToCoors (mode 0), …Accurate (1) and …StraightLine (2). The racing mode (3) drives as
@@ -7985,9 +8211,11 @@ the first ones now implemented:
 - An on-foot task given to a ped in a car leaves the car first, which it used to drop silently. A pause or a
   stand-still is waited out in the seat. The head-look and flag tasks have nothing to act on in a seat and are over at
   once.
-- TASK_LEAVE_CAR and TASK_LEAVE_ANY_CAR first run CTaskSimpleCarWaitToSlowDown: a script driver's car is put on
-  MISSION_NONE, and the ped waits until the car can be stepped out of (CVehicle::CanPedStepOutCar). The Immediately
-  form does not wait.
+- The iOS TASK_LEAVE_CAR and TASK_LEAVE_CAR_IMMEDIATELY handlers (`0x1001e7a1c` and `0x1001e9cf4`) construct the
+  same leave-car task with different sensible-exit flags. TASK_LEAVE_ANY_CAR (`0x1001e9654`) uses the sensible
+  flag. For a sensible exit by its NPC driver the native controller clears both cruise speed and the
+  autopilot mission (`0x1003d43d0`). The regular task waits for CanPedStepOutCar. The Immediately form skips
+  that wait (`0x1003d46d8`) and uses the normal exit clip when stopped.
 - GET_SEQUENCE_PROGRESS (unreversed) reads the running sequence's m_CurrentTaskIndex, for script peds on foot or in
   cars and for the player, and -1 with no sequence (a single task is none).
 - MISSION_NONE (and a cruise with no road yet) used to give the car a full brake through the pad mapping, which at a
@@ -8152,12 +8380,9 @@ the first ones now implemented:
 
 - REGISTER_MISSION_PASSED and REGISTER_ODDJOB_MISSION_PASSED were only half done. The first only kept the label, and
   the odd job pass went to a world hook that nothing answered, which retired the calling thread.
-- Both now do what reVC's handlers do. The pass counts in STAT_MISSIONS_PASSED (147): VC's CStats::MissionsPassed,
-  which SA keeps as a stat and which no script command raises. CTheScripts::LastMissionPassedTime, which CJ's mood
-  reads, is set to the game timer. REGISTER_MISSION_PASSED also keeps CStats::LastMissionPassedName.
-- Unconfirmed for SA: SA's own handlers are not in gta-reversed. VC's CGameLogic::RemoveShortCutDropOffPointForMission
-  belongs to the shortcut taxi, which SA does not have. CStats::CheckPointReachedSuccessfully has no SA counterpart
-  found.
+- The iOS handlers (`0x1001d6834` and `0x1001e6a7c`) increment `STAT_MISSIONS_PASSED` (147), add the pending kills
+  in stat 176 to `STAT_TOTAL_LEGITIMATE_KILLS` (177), and clear the pending counter. They save the game time for CJ's
+  mood. `REGISTER_MISSION_PASSED` also keeps the named mission pass.
 
 ## The script's car node questions
 
@@ -8286,6 +8511,78 @@ the first ones now implemented:
 - ClearSpaceForMissionEntity removed any ped its box touched. It now removes only one CPed::CanBeDeleted allows:
   neither a ped a mission made nor a follower of the player's group. This covers CREATE_CAR as well.
 
+### CREATE_CAR ground placement
+
+- The iOS opcode at `0x1001cfa7c` calls `CCarCtrl::CreateCarForScript` (`0x100191eb4`). Both of its placement
+  paths use `CWorld::FindGroundZForCoord` when the supplied elevation is at or below −100. The query searches
+  buildings and dummies from +1000 to −1000 and returns 20 if the column is empty. The entity base-offset
+  calculation at `0x100238c28` reads the collision model's minimum Z, then returns its negation.
+  [Pinned iOS executable](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/gta3sa)
+- All browser vehicle families use the same query, also shared with on-foot trip skip. Bicycle, motorcycle and
+  aircraft placement continues to use the browser's existing model support offsets. If the terrain window has
+  yet to enter the physics broad phase, the vehicle handle is available immediately and the ground lookup
+  settles once the window is indexed. Space is cleared at the resolved placement. Heading commands preserve
+  the pending ground lookup, while a new position takes ownership of the vehicle's placement.
+- Browser checks cover five vehicle models, the −100 boundary, a higher object and sensor, the empty-column
+  fallback, explicit elevation and moving a vehicle before terrain arrives. A separate test exercises actual
+  terrain streaming for a mission car and motorcycle.
+
+### Scripted passenger boarding
+
+- The iOS enter-car handlers treat a time operand of −1 as 20,000 ms. Both read the original defaults at
+  `0x100595ad4` and `0x100595ad8`. An operand of −2 goes to the task with its timer disabled. The passenger
+  wrapper at `0x1003d1714` checks the selected seat or available passenger capacity before creating the
+  timed set-in task. [Pinned iOS executable](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/gta3sa)
+- The browser uses the same seat availability when a script ped walks to the door and when it claims the seat.
+  Script passengers, CJ and recruited passengers all count as occupants. A request for any seat can choose
+  another after a competing task boards first. A pending board checks that its task still owns the ped before
+  changing the ped's seat. The player's scripted passenger walk also resolves an available seat before approaching.
+- A car caches its passenger capacity and rear-seat lookup. Repeated seat selection can use that layout while
+  reading live occupancy on each attempt. A browser probe read the layout once across 10,000 selections.
+- The INTRO2 replay driver holds the car still while the mission passenger is already approaching it. In traced
+  replays, Ryder finished boarding 4.6 game seconds after CJ got in, down from 11.9. Both runs completed the mission.
+
+### Scripted road driving
+
+- The INTRO2 trip trace shows the car braking for red at two of the longest waits. At the return junction near
+  (2228, −1669), the signal was still red at 227.1 game seconds. At 237.3 seconds the light was clear and a car
+  ahead held the traffic speed at zero. By 247.5 seconds the car had resumed its route at 18.2 m/s. The replay
+  awarded three respect points and restored player control with no skipped steps, abandoned steps or page errors.
+- The standoff tests cover the exact 15,000 ms boundary, timer rollover, motion resetting eligibility, priority for
+  one car, and continued braking while CJ occupies the blocking car. The scripted scan test verifies that two
+  cars use one fleet sample per physics step.
+- An assisted SWEET4 replay completed the free respray, credited both wanted stars, and resumed the drive home.
+  The runner reached its 480-second deadline near (2228, −1669). A second replay with a longer observation window
+  failed earlier. During a reverse recovery under pursuit, the Greenwood entered the water near (2003, −1204)
+  at 397.3 game seconds. The crew still had full health and the mission recorded `M_FAIL` with the car drowning.
+  Both runs reached the pursuit after the gang encounters.
+- The failed run used the former browser-authored one-second recovery at `(2003, −1204)`. Script drives now use
+  the native wait, collision gate and temporary actions above. Coordinate-drive tests exercise the exact deadline
+  and confirm that starting a new destination resets it. Offscreen repositioning remains a browser recovery for
+  streamed routes.
+- On the updated runtime, both staged Glen Park exits passed, including the car starting north of the escape
+  corridor. The assisted SWEET4 replay completed the encounters, free respray and return to Grove Street within
+  a 720-second observation window. It recorded `SWEET_4`, $500, six respect points, one mission pass, one respray,
+  two wanted stars cleared and restored player control. The INTRO2 replay recorded `INTRO_2`, $50 in hairdressing,
+  $2 in food, three respect points, one mission pass and restored player control. Neither replay had skipped or
+  abandoned steps or page errors.
+- A later assisted replay reached the SWEET4 pursuit and exited the park before it failed on arrest near
+  (2066.49, −1289.31). The replay driver chose style 6, braked for the red light from 351.8 game seconds and was
+  still stationary when the officer opened the door. The replay now uses style 2 on its street approach while
+  CJ is wanted. Style 2 uses the original road controller's traffic avoidance and can continue through signals.
+- With both steering controllers updated, INTRO2 again awarded three respect points, logged $50 in hairdressing
+  and $2 in food, and returned player control. The two staged Glen Park exits passed. The next full assisted
+  SWEET4 run failed before its street approach. It recorded contact with `vgs_palmvtall` on a direct exit leg
+  near (2025.60, −1240.42). The car remained nearly stationary with positive throttle until CJ was arrested at
+  293.9 game seconds. The replay therefore did not exercise the new street-approach style in that run.
+- The staged replay now reproduces the palm collision starting from the recorded heading and velocity. The
+  driver checks for static obstruction in the current exit leg, then looks for a detour with clear approaches
+  and continuous ground support. The staged car reached the road with full health and all passengers aboard.
+- The full assisted SWEET4 replay subsequently recorded `SWEET_4`, $500, six respect points, one respray, two
+  wanted stars cleared and restored player control. It reached Grove Street in 959 samples. INTRO2 recorded
+  `INTRO_2`, $52 in shop spending, three respect points and restored control. Both completed with zero skipped
+  steps, aborted steps, or page errors.
+
 ## Commands that retired the ambient threads
 
 A sweep of missions launched from the running game showed ambient threads giving up on commands nobody answered.
@@ -8338,11 +8635,34 @@ Each is now answered:
   - a skip on offer lapses after 35 seconds, or once the player comes within 25 units of its point;
   - while SkipCanBeActivated (outside, not fading, in a road vehicle, the named one if any; an after-mission skip also
     takes a swimming player) CHud::DrawTripSkip shows the skip icon and "Trip Skip", with SKIP_1's help once;
+    the iOS check (`0x1001ae27c`) uses FindPlayerVehicle with remote control excluded, so a passenger can activate it.
+    The two named-vehicle commands resolve missing handles to a null reference, and vehicle deletion clears the
+    registered reference. The browser checks eligibility against the current player's seat and the live reference.
   - CONVERSATION_YES (the D-pad right; Y on the PC) fades out over 2.5 seconds with SKIP in the bottom-right style.
-    Three seconds on, the player's car is set down at the point with the heading, rolling on, and the clock passes
-    distance/20 + 23 minutes. Then it fades back in, or waits for the script if the script finishes the skip.
+    Once the 3 s deadline has passed, iOS `UpdateSkip` (`0x1001adac0`) loads collision and scenery before moving
+    the player. The browser waits under the black screen while the terrain follower installs the destination and
+    until the next physics step has indexed its colliders for the landing queries.
+    It places the car at the authored elevation and heading, settles it against the road and gives it the native
+    forward speed of 0.4 units per native frame. The clock advances distance/20 + 23 minutes, then the screen fades
+    back in or waits for the script. The MANSON5 replay checks that collision is present before its first vehicle move,
+    that the road probe hits before launch and that the passenger remains aboard.
+    [iOS reference package](https://github.com/Google61/gta3sa.app)
+  - The iOS dispatch reads the vehicle's base class at `0x1001adc28`. Motorcycles and bicycles share
+    `CBike::PlaceOnRoadProperly` (`0x1004571cc`), which casts down across the ten units around the
+    authored elevation at both ends of the collision bounds. Their pitch follows the height difference, their
+    centre moves to the midpoint, and their front suspension supplies the ride height (`0x100450684`).
+    Quads share the automobile's suspension and road placement. Browser replays cover all three classes on a
+    sloped road under a higher deck and check position, launch velocity, rider occupancy and health.
+  - For a player on foot, iOS `UpdateSkip` (`0x1001adbb0`) teleports the ped and places the origin one unit over
+    `FindGroundZForCoord` (`0x100275120`). That query includes buildings and dummies from +1000 to −1000 and
+    returns 20 if none is hit. The browser clears the swim task and movement, keeps the player's heading and
+    translates the ground height into feet and capsule positions. The CASIN10 replay runs the mission's
+    water-failure branch and cleanup, then checks that the player moves to the casino on the first arrival frame.
 - gta-reversed's SetUpSkip stores neither the heading nor the vehicle, which UpdateSkip and SkipCanBeActivated then
   read. Both are kept, since the arguments exist for them.
+- SMOKE1's retry exercises `0a35` and `0a36`. The replay checks that the one-shot waiting signal arrives at full
+  black with collision loaded, and that the mission boards the remaining passenger before its own fade.
+  `0a34` jumps straight to the handler's return at `0x1002084e0` in the iOS executable.
 - ClearSkip(false) ends any skip, after-mission ones included. It runs when a mission launches
   (LOAD_AND_LAUNCH_MISSION_INTERNAL) and when the player is resurrected after being wasted or busted
   (RestorePlayerStuffDuringResurrection).
@@ -8415,9 +8735,17 @@ Each is now answered:
 - carrec.img's recordings were decoded and CVehicleRecording's playback was ported, but nothing streamed a file or
   moved a car. INTRO, the first mission, waited for ever on HAS_CAR_RECORDING_BEEN_LOADED 706 and 707. The script
   requests recordings 323 times and starts 286 playbacks.
-  - REQUEST_CAR_RECORDING now streams the file: carrec.img is fetched the first time, and the slot comes from
-    FindIndexWithFileNameNumber (slot 0 for a number no entry has, as in the original). The frames are cached, and
-    loadRecordingFile is called once they are read.
+  - `REQUEST_CAR_RECORDING` fetches `carrec.img` on first use and decodes the requested entry. The recording data
+    answers `HAS_CAR_RECORDING_BEEN_LOADED`, using slot zero for a number absent from the directory.
+    A start with missing data requests the file and waits at the same instruction before assigning the car a slot,
+    matching the request-and-load sequence at `0x1001c4ecc`.
+  - Active playback slots share and retain their file's frames. The last stop releases the decoded data, including
+    natural completion and skip-to-end. `REMOVE_CAR_RECORDING` releases an exact directory match that has no active
+    users. Playback samples its retained frames directly, and a restart can decode from the existing archive fetch.
+    In a local Node heap check, playing and stopping each of the 426 recordings left 0 of the 59,824 decoded frames
+    resident. With the previous retention policy the sweep held about 26.7 MB of additional JavaScript heap after
+    garbage collection. The new policy held about 0.12 MB. Each run fetched the archive once.
+    [Pinned iOS executable](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/gta3sa)
   - The START, STOP, SKIP_IN and SKIP_TO_END playback commands take the car's side through the host.
   - A car still being built holds a START until it is there.
   - SaveOrRetrieveDataForThisFrame runs after each physics step, where CWorld::Process runs it after the collisions.
@@ -8426,7 +8754,39 @@ Each is now answered:
     treats the car as immovable: things still hit it, and nothing pushes it. The body becomes kinematic (velocity
     based) for the playback, and is dynamic again, keeping its speed, when the playback stops.
   - CAutomobile::ProcessAI does nothing for such a car, so the recording's steer, gas, brake and handbrake drive it.
-  - A playback using car AI (MISSION_FOLLOW_RECORDED_PATH) is still not followed, as before.
+  - The iOS `RestoreInfoForCar` at `0x1001c5db4` restores the current keyframe's velocity and clears turn speed.
+    The interpolation at `0x1001c6300` blends the pose and velocity toward the next frame. The browser blends
+    directly from the two recorded frames and writes one pose and one velocity per update. Paused playback
+    samples the same timestamp, and skipping to the end applies the final frame's velocity.
+    [Pinned iOS executable](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/gta3sa)
+    In a local Rapier benchmark with 16 active slots, the median time for 32,768 updates fell from 32.14 ms
+    to 21.08 ms over 11 samples per version. Each sample ran the playback update without stepping the physics world.
+  - AI playback now assigns `MISSION_FOLLOW_RECORDED_PATH` and leaves the car under physics control.
+    The iOS start routine stores the nearest 3D keyframe as a byte offset at `0x1001c5064`. Steering at
+    `0x10019c080` advances that cursor by 3D proximity, aims at the frame selected on entry, and derives throttle
+    and braking from its horizontal recorded velocity and the script's playback speed. It uses the existing
+    traffic avoidance at twice the ordinary search range. Pause applies half brake and holds the cursor.
+    Reaching the end releases the slot and selects `MISSION_STOP_FOREVER`.
+  - `CHANGE_PLAYBACK_TO_USE_AI` uses the existing slot and returns the car to physics, following
+    `0x1001c58ec`. A car released by its owning script keeps driving its active recording.
+    The iOS mission script uses recording 342 in `DRUGS3`, recordings 553–555 in `CAT1`, and recording 539 twice
+    in `SYN2`. The browser regression drives recording 342 at its scripted speed of 0.85 and seeks backward while
+    the vehicle remains under AI control.
+    [Pinned iOS executable](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/gta3sa)
+    [Pinned iOS mission script](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/mainV1.scm)
+  - `SKIP_IN_PLAYBACK_RECORDED_CAR` follows the signed planar seek at `0x1001c65d4`, updating both the cursor and
+    clock. Zero takes the backward branch with a limit of frame 1. `CAT1` and `SYN2` seek immediately after starting
+    AI playback. A seek restores the destination pose and velocity for AI, then the physics driver resumes steering.
+    [Pinned iOS executable](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/gta3sa)
+  - `SKIP_TO_END_AND_STOP_PLAYBACK_RECORDED_CAR` clears the disabled collision-force bit at `0x1001c5cd0` before
+    restoring the final frame and releasing the slot. Stowaway uses this sequence on recording 150 when the
+    player enters the cargo bay. The browser test observes the Andromada's body mode, pose and velocity at release.
+    If a script freeze is active, the body stays position-driven until the script releases it. The recording changes
+    the mode the freeze restores and uses the existing velocity setters for writes during the hold.
+    Ordinary playback uses direct physics writes. For 32,768 updates over 16 active slots in a local Rapier
+    benchmark, median time over 15 samples was 20.89 ms before the freeze fix and 20.97 ms with the optimized fix.
+    [Pinned iOS executable](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/gta3sa)
+    [Pinned iOS mission script](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/mainV1.scm)
 - The beat tracks (PRELOAD, PLAY and STOP_BEAT_TRACK, GET_BEAT_TRACK_STATUS) had no host, and INTRO stopped at
   PRELOAD_BEAT_TRACK. They are now CAECutsceneTrackManager's status machine, which is reversed, serviced once a frame.
   It drives a silent stream, as the port ships none of the audio streams:
@@ -8706,8 +9066,20 @@ Each is now answered:
   - DAMAGE_CAR_DOOR and DAMAGE_CAR_PANEL crumple the component in place, as CDamageManager's first step of damage
     leaves it.
   - IS_CAR_DOOR_DAMAGED answers for a crumpled, crumpled-open or missing door.
-- SET_CAR_ROTATION_VELOCITY and ADD_TO_CAR_ROTATION_VELOCITY set m_vecTurnSpeed from radians a second, the body's
-  own rate.
+- Both turn-speed commands transform a vehicle-local vector into its world axes. The iOS setter at
+  `0x1001fc880` scales the vector by `CTimer::ms_fTimeStep` before writing `m_vecTurnSpeed`. The additive
+  handler at `0x1001fb678` adds the transformed rate directly. The browser uses the same-frame script
+  matrix when present and retains writes during a freeze until physics clears them or the script releases
+  the vehicle. `tests/browser/script-vehicle-turn-speed.spec.ts` covers both opcodes, a zero timestep,
+  the raw matrix, and release before and after a held physics step.
+  [Pinned iOS executable](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/gta3sa)
+- A running recording accepts both turn-speed commands. Stopping it in the same script update preserves the
+  resulting rate when the rigid body returns to dynamic physics. If playback continues, the next recording
+  update clears the rate. `tests/browser/script-car-recording.spec.ts` covers both paths.
+- The shipped `DRUGS4` script stops recording 375 and immediately sets the motorcycle's turn rate.
+  Executing that command pair from the installed script at `1160213` released the recording and applied
+  the expected world-axis turn rate. The same pair appears at `1219398` in the iOS script with the same
+  rotation operands. [Pinned iOS mission script](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/mainV1.scm)
 - SET_PETROL_TANK_WEAKPOINT keeps vehicleFlags.bPetrolTankIsWeakPoint; the shot that reads it is not ported.
 - ADD_EXPLOSION_NO_SOUND leaves out the blast's sound only. ADD_EXPLOSION_VARIABLE_SHAKE is a plain explosion until
   explosion camera shake is modelled.
@@ -8835,10 +9207,12 @@ Each is now answered:
 - TASK_FLEE_POINT, TASK_FLEE_CHAR and TASK_FLEE_CHAR_ANY_MEANS run as the smart flee the port already had, away from
   where the threat is as the task starts. The plain CTaskComplexFleePoint and FleeEntity keep off the path nodes, and
   the any-means form would take a car; neither is modelled apart.
-- TASK_SHUFFLE_TO_NEXT_CAR_SEAT is CTaskComplexShuffleSeats (reversed), without the CAR_SHUFFLE clip. It moves the
-  ped across the car when that seat is free: the front right to the driver's seat and back, the rear right to the
-  rear left and back.
-- Verification: `tests/browser/script-ped-tasks-more.spec.ts`.
+- TASK_SHUFFLE_TO_NEXT_CAR_SEAT plays the car group's shuffle clip (iOS animation 372 at `0x1003dfc78`). The ped
+  keeps their original seat through playback and takes the opposite seat if it is free at the finish. A following
+  driving task starts after that handoff. The browser aligns the clip to both seat dummies and reverses playback
+  for a shuffle toward the right.
+- `tests/browser/script-ped-tasks-more.spec.ts` exercises the CASINO5 shuffle and wander bytecode, rendered motion,
+  the same rider and view at the wheel, a seat claimed during the shuffle and cancellation.
 
 ## SWEET1B's and INTRO2's switches
 
@@ -8923,7 +9297,9 @@ Each is now answered:
   - objects: any other body.
   - Dummies and the see-through flag have no bodies to test here.
 - DOES_GROUP_EXIST: a group made and not removed; the player's group is always there.
-- SET_CAR_ENGINE_ON sets bEngineOn (the engine sound's state). The car's drive does not read it yet.
+- SET_CAR_ENGINE_ON sets bEngineOn when the engine is intact. It gates car and quad traction, fixed-wing flight forces
+  and engine audio. Motorbikes still take their pedal input, and rotor and propeller speed each retain their own state.
+  A recording can continue moving a Vortex after its engine switches off.
 - Verification: `tests/browser/script-world-queries.spec.ts`.
 
 ## Integer operands read as floats
@@ -9060,7 +9436,54 @@ Each is now answered:
 - CStreaming's pass now brings in every block still held, on the frame after the request. LOAD_ALL_MODELS_NOW
   (CStreaming::LoadAllRequestedModels) brings them in at once. A block let go before the pass stays out. The host
   still reads the IFP when a task first plays one of its clips.
-- Verification: `tests/scm-anim-blocks.test.ts`.
+- REQUEST_ANIMATION and REMOVE_ANIMATION use the calling script's entry in the iOS resource table
+  (`0x1001fa72c`, `0x1001fa790`). Repeating a request keeps one entry. INTMAN's cleanup releases only its own
+  request, so CASINO5 keeps `GANGS` while getting ready to dispatch the ambulance crews. The browser releases
+  a retired thread's entries during its existing resource cleanup.
+- `tests/scm-anim-blocks.test.ts` covers concurrent owners and retirement.
+  `tests/browser/casino5-ambulances.spec.ts` runs the packaged mission through the animation wait, convoy dispatch
+  and hostage reveal after a decoy takes damage, then checks the closing scene and mission rewards.
+
+## Mission decision tables
+
+- CASINO5 loads decision maker type 0 at SCM offset 2172120 and assigns it to both actors in the delivery scene.
+  The pinned iOS `m_empty.ped` has no response for event 15 (`SHOT_FIRED`). Its rows match the table already in
+  the browser depot. The browser previously gave the actors a slot with no table. The missing-data fallback
+  sent them fleeing when they heard nearby shots, so the mission could wait for their walks indefinitely.
+  [iOS decision table](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/m_empty.ped)
+- Ped events and seated threats now use the file the script's current decision maker names. Read-only decision
+  rows are shared. A script that edits a row gets its own table for that allocation, so a later maker cannot
+  inherit the previous slot holder's edits. Browser depots still vary in which decision files they publish.
+- `tests/scm-decision-makers.test.ts` checks the file's response, separate script edits and slot
+  reuse. `tests/browser/casino5-ambulances.spec.ts` checks the staged mission pass and restored player control.
+
+## CASINO9 offshore boarding and return
+
+- The iOS script launches the intercept at native Y 5200, beyond the indexed map. The terrain worker now
+  confirms an empty exterior window without counting a failure. It checks the script's active IPLs and
+  remote camera view before declaring the window empty. Real source and decode errors still retry.
+- The midair script checks that `PLANE_EXIT` is past 95% before clearing the task and attaching the player
+  to the jet for `PLANE_HIJACK`. Both clips advance during the ride. The browser releases the frozen Dodo's
+  seat at the script's task flush, which also runs when the player skips the scene before `PLANE_EXIT` starts.
+  The script then releases the jet attachment and moves the player into area 1.
+- On return, the script sends the player to an airborne jet at `(1405, 6000, 210)`. A verified empty exterior
+  now replaces the cabin's geometry and collision. Exterior lighting and terrain following resume over the sea,
+  and the follower streams the airfield on approach.
+- The district index checks each district's extent before testing individual origins and collision bounds.
+  Across four urban and four offshore queries against the published depot, the selected districts were
+  unchanged. Median offshore query time fell from 1.162 ms to 0.004 ms. Urban queries
+  measured 7.127 ms before and 7.035 ms after. These timings cover district queries alone.
+- `tests/browser/casino9-aircraft.spec.ts` stages approach, combat outcomes and landing with the browser's
+  shipped script, and exercises both boarding skips via the keyboard. The iOS script confirms the
+  boarding animation gate, landing area and reward. The iOS script supplies 28 to the return jet's
+  forward-speed command, and the shipped PC script supplies 45.
+  [Pinned iOS mission script](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/mainV1.scm)
+- The ARM64 `SET_CAR_FORWARD_SPEED` handler (`0x1001e3828`) divides the operand by 60, then scales all
+  three components of the vehicle's forward axis. `GET_CAR_SPEED` (`0x1001d6224`) multiplies the
+  magnitude of native move speed by 50. The browser now converts the operand by 50/60 at the opcode,
+  sets the full linear velocity from the vehicle's matrix and sets a helicopter's rotor to 0.22.
+  The regressions cover pitch, same-frame script matrices, reverse, stop and rotor speed.
+  [Pinned iOS executable](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/gta3sa)
 
 ## Water height, attachment and language queries
 
@@ -9274,10 +9697,17 @@ Each is now answered:
 
 ## SET_DARKNESS_EFFECT and SET_HEATHAZE_EFFECT
 
-`CPostEffects::ScriptDarknessFilterSwitch` sets `m_bDarknessFilter` and its alpha (-1 means the default 170, anything
-else is clamped to a byte); `DarknessFilter` draws a black quad over the frame at that alpha after the colour filter
-and not while goggles are on. `SET_HEATHAZE_EFFECT` sets `m_bHeatHazeFX`, kept but not drawn (HeatHazeFX is not
-reversed). `ScriptResetForEffects`, from the resurrection restore, clears both. Spec: `script-darkness`.
+`CPostEffects::ScriptDarknessFilterSwitch` sets `m_bDarknessFilter` and a byte-clamped alpha. A value of -1 selects
+the default 170. In the iOS ARM64 render at `0x1003854a4`–`0x100385544`, darkness multiplies the colour-grade rows
+by `(255 - alpha) / 255` before framebuffer clamping. Either goggles mode bypasses it. The browser applies that
+order to its timecycle grade. The standard path combines the operations in its existing in-place draws and avoids
+a framebuffer copy. The ripple path carries the same attenuation through its output.
+
+On iOS ARM64, `SET_HEATHAZE_EFFECT` dispatches to `0x100384df0`, which stores `m_bHeatHazeFX`. The world render at
+`0x10038503c` uses no fullscreen heat-haze pass. `ScriptResetForEffects` at `0x100384d7c` clears both flags on
+resurrection. The browser tests run the matching HEIST1 and FINALEB instructions and verify the reset on respawn.
+They also check clipped highlights, draw counts, the alternate captured grade, and the interaction with water and
+goggles. [iOS reference package](https://github.com/Google61/gta3sa.app/tree/67f70cb72eb207aeca650ea9e8c10b0e7dda166a)
 
 ## ANCHOR_BOAT and a boat's anchor
 
@@ -9344,8 +9774,15 @@ itself touches its collision. Spec: `script-touching`.
 
 `CVehicleModelInfo::SetComponentsToUse` fills `ms_compsToUse`, which the next instance's `ChooseComponent` and
 `ChooseSecondComponent` take as they are (-1 for no extra) before resetting each to -2; a slot left at -2 is chosen by
-the model's comps rules. The script's next `CREATE_CAR` carries the pair to its (asynchronous) build, so the extras
-RYDER2, RYDER3 and MUSIC1 ask for are the ones shown. Test: `native-vehicle-extras`.
+the model's comps rules. The iOS `CreateInstance` checks the model's extra count before calling the selectors
+(`0x1002cfe8c`). Script `CREATE_CAR` calls preserve creation order for each pending pair across asynchronous builds.
+Only a vehicle with extras consumes the pair. The browser checks a Greenwood followed by a Stallion for both roof
+variants. Unit checks cover a failed spawn, two eligible vehicles sharing one request, and a newer request issued
+while the earlier cars are still streaming.
+
+The iOS script and the browser script agree at the three mission call sites checked. RYDER3 creates model 600 with
+`[4,4]`, RYDER2 creates model 414 with `[-1,-1]`, and MUSIC1 creates model 413 with `[0,0]`.
+[iOS mission script](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/mainV1.scm)
 
 A ped told to leave a car that has since been deleted (TASK_LEAVE_CAR, or an on-foot task given while seated) is set
 down where it sat rather than stopping the thread.
@@ -9565,12 +10002,51 @@ player. Street drivers in sunk traffic are not drowned here. Spec: `script-car-w
 
 ## SET_VISIBILITY_OF_CLOSEST_OBJECT_OF_TYPE and SET_USES_COLLISION_OF_CLOSEST_OBJECT_OF_TYPE
 
-The visibility command reached a host that did nothing. Both now follow reVC's handler for the first: the point
-dropped to the ground at or below the map's low limit, then the nearest entity of the model within the radius, among
-the map's buildings and dummies and the script's objects, gets `bIsVisible` or `bUsesCollision`. A map placement is
-hidden without touching its collision (or has its colliders taken out without hiding it), and the choice is kept by
-placement key and applied again to every terrain window that streams it in, as `CTheScripts::AddToInvisibilitySwapArray`
-keeps it through LOD swaps. Spec: `script-closest-object-flags`.
+The iOS executable from [Google61/gta3sa.app](https://github.com/Google61/gta3sa.app) handles opcode `0363` at
+`0x1001d7148`. It sets mask `0x81` at `0x1001d72ac` when showing a placement and clears the same bits at `0x1001d8eb8`
+when hiding it. The browser now applies `bIsVisible` and `bUsesCollision` together for this command. The collision-only
+command updates `bUsesCollision`. The host records map flags by placement key and reapplies them when terrain streams
+in. A visibility change invalidates the placement selection so the next frame refreshes coverage and pre-render
+effects even with a stationary camera. Browser coverage exercises map placements and script objects via both commands.
+Exact native candidate ordering remains open.
+
+Both iOS handlers gather matching buildings, objects and dummies within a strict planar radius into a sixteen-entry
+buffer. They rank that buffer by float32 3D distance with a strict limit of twice the radius. `0363` falls back to
+`FindLodOfTypeInRange` (`0x100273ce4`) only if the regular buffer is empty. `088D` (`0x1001fd46c`) leaves out that fallback.
+The browser uses those rules over loaded placements and the permanent text IPL entities. The world worker already
+reads the districts for terrain indexing. It sends a compact metadata table from that same pass, with LOD parents
+classified by both text and binary links. The main thread resolves the selected source key before its geometry or
+collision has streamed. Loaded poses take precedence over source poses, and a committed text building swap keeps
+the same key under its replacement model. Binary-only entities still follow the loaded windows. Native repeat-sector
+aliases and exact pointer-list relink history remain outside the browser query.
+
+The published archive supplies 9,268 permanent placements from 30 IPLs in 333,648 bytes of transferred records.
+Fresh MAIN execution now hides both alternate factory placements while the player is still in Los Santos. The first
+factory window installs both hidden and disables the detailed alternate model's colliders. The regression test drives
+that transition through the normal startup and terrain worker paths.
+
+In the 550-placement bundled start scene, the former named lookup could scan 1,447 collider records. Across its
+138 collider-backed model names, the loaded-window lookup examines a median of one placement and a maximum of 35. The live
+browser regression hides a map placement, streams it out and back, and verifies its collider stays disabled until
+the same source placement is shown again. A separate Chrome probe executed all eight packaged SYN7 visibility
+instructions against the streamed factory. Both building models and both LOD models switched in each direction,
+with zero skipped instructions, script failures or page errors.
+The SCRASH3 instruction pair disabled and restored all five colliders of the selected map lamp. The WUZI1 pair
+disabled and restored collision on the script-created gate, while both targets kept their visibility. ZERO1 ran
+through its reward and cleanup with no skipped instructions or page errors.
+
+### Checkpoint visibility
+
+The iOS save loop at `0x100304550` writes twenty invisibility entries, identified by entity pool and slot. Its load
+loop at `0x100305170` resolves those slots and clears `bIsVisible` and `bUsesCollision`. Showing a tracked object
+releases its slot. Live flags still apply when the table is full, and the collision-only opcode has no entry in
+this table.
+
+The browser records the same twenty permanent map placements using the archive identity and text IPL row. This
+table is captured with the completed safehouse checkpoint. Routine autosaves retain that checkpoint's table, and a
+rejected write leaves the previous table intact. On reload it takes precedence after MAIN's startup instructions
+run. Older saves keep the startup defaults. Native save-file import and the separate building-model swap table
+remain outside this browser save field.
 
 ## GET_MODEL_DIMENSIONS
 
@@ -9852,8 +10328,8 @@ A headless play-through of a new game and of INTRO1 turned up these, each now fi
   0.15-unit kerb or speed bump at scooter speed passed the 75 threshold. The knock-off (and the quad's crash health
   loss) now takes CPhysical's strongest single collision, the largest contact impulse and its normal, from the
   frame's colliders, and a tyre contact only when it meets the tyre side-on (a wall, a car). Spec: `bike-kerb`.
-- **Starting loadout (AUTHORED, not the original).** A new game hands CJ every weapon with full clips and full body
-  armour; INTRO's closing `REMOVE_ALL_CHAR_WEAPONS` is followed by the loadout again. Spec: `starting-loadout`.
+- **Starting loadout.** Start Game clears the saved inventory before CJ is shown. Continue restores the saved
+  loadout. INTRO's `REMOVE_ALL_CHAR_WEAPONS` leaves CJ unarmed. Specs `starting-loadout` and `progression` cover both paths.
 - **Story characters were street civilians.** CREATE_CHAR's model id indexed the five-model civilian roster, so
   Tenpenny, Sweet, Smoke, Ryder and the Ballas came out as bmydj, wfyri and the rest. Ids from MODEL_SPECIAL01 (290)
   now name the special-character slot (`CStreaming::RequestSpecialChar`: script slot n is model 289 + n) and any
@@ -9909,6 +10385,12 @@ that did anything.
   (`ShutdownThisScript`'s sketch). A streamed thread decodes its own file but reads and writes MAIN's globals: the
   thread took its globals from whatever bytes it ran over, so every `$PLAYER_CHAR` would have been the script's own
   code.
+- **Shared code.** `CRunningScript::UpdatePC` jumps to MAIN's script space for nonnegative labels and to the
+  streamed file's base plus the label's magnitude for negative labels. Calls keep the thread's locals and restore
+  the return address and its code space, even after `WAIT` in a shared routine. `START_NEW_SCRIPT`
+  (iOS `0x1001ced48`) starts an ordinary child in MAIN with copied argument bits. The courier uses both paths.
+- **Pickup coordinates.** `GET_PICKUP_COORDINATES` (iOS `0x1001ede44`) writes the pickup's quantized position when
+  the handle resolves and `(0, 0, -100)` when it does not. The courier queries its pickup before creating it.
 - **What now runs.** INTMAN starts `ammu`, `junkfud`, `foodbrains`, `clothes`, `barber`, `tattoo`, `wardrobe` and the
   ambience scripts by the door CJ came through. Checked end to end (spec `interior-shops`): the Ammu-Nation clerk, the
   counter camera, the native menus and `BUY_ITEM` ($200 for a 9mm); a Cluckin' Bell meal off the tray; a Sprunk
@@ -10023,9 +10505,9 @@ that did anything.
 - **Paramedic and vigilante** start and run without stopping on a command. Their patients and criminals are made
   hundreds of units from the player: a mission ped made where nothing is streamed in now waits for its collision
   (`m_bIsStaticWaitingForCollision`) instead of falling for ever, set down on the ground when it arrives if the script
-  asked for the ground (`PutToGroundIfTooLow`). Neither has been driven to its end here. The vigilante's convoy flag,
-  route seed, level-transition switch, `SET_CHAR_IS_CHRIS_CRIMINAL` and `SET_CHAR_FORCE_DIE_IN_CAR` are kept and not
-  yet read (AUTHORED).
+  asked for the ground (`PutToGroundIfTooLow`). The `side-missions` browser spec starts both jobs and checks that
+  a staged level-five Vigilante start gives both suspect cars the same route seed and convoy flags. Full runs of
+  both jobs, the level-transition switch, `SET_CHAR_IS_CHRIS_CRIMINAL` and `SET_CHAR_FORCE_DIE_IN_CAR` remain open.
 - **`GET_RANDOM_CAR_OF_TYPE_IN_AREA`** handed over no car. It now follows the iOS handler (0x1001d79b8; unreversed in
   gta-reversed):
   - **the search:** the vehicle pool from its top down (the browser's newest cars first) for a car or a bike that
@@ -10338,14 +10820,27 @@ that did anything.
     and RestoreVehicleMods: the player's vehicle's upgrades kept and put back; the wheels', bumpers', bonnet's and boot's
     damage the original keeps is not put back), GET_CAR_DOOR_LOCK_STATUS (m_nDoorLock as LOCK_CAR_DOORS last set it,
     else unlocked, or locked for a generator's locked car), CLEAR_WANTED_LEVEL_IN_GARAGE
-    (ClearWantedLevelAndGoOnParole), REQUEST_VEHICLE_MOD, HAS_VEHICLE_MOD_LOADED and MARK_VEHICLE_MOD_AS_NO_LONGER_NEEDED
-    (AUTHORED: the port reads a part when it fits it, so a request is in at once), and MANAGE_ALL_POPULATION and
+    (ClearWantedLevelAndGoOnParole), and MANAGE_ALL_POPULATION and
     SET_RADIO_TO_PLAYERS_FAVOURITE_STATION, which a host may answer (the objects keep themselves; there is no radio),
     and GET_CURRENT_CAR_MOD (iOS 0x1002033a8: the upgrade in a mod slot; the chassis dummies' slot, 11, never answers
     one). carmod1.scm now stops nowhere.
   Specs: `vehicle-upgrades` (unit, on the published file: the tables, the places and slots, the paintjobs, the
   validity and the nitro; browser: CJ in a Landstalker, the parts a shop lists for it, and the twin nitro, hydraulics
   and stereo bought and fitted, then a smaller bottle in the nitro's slot).
+- **Mission upgrade streaming and named model operands.** The iOS handlers for opcodes `06e9`, `06ea` and `06eb`
+  enter at `0x1001f1ea8`, `0x1001f0fa4` and `0x1001f12a8`. They resolve negative operands through the script's
+  used-object table. The request loads the model and its linked partner with flags `0x0c`, the query checks both
+  load states, and release makes both deletable. The browser uses the same resolved models for requesting, fitting,
+  checking the mod slot and removal. It shares in-flight and resident part assets with tuning, keeps requested
+  parts resident and evicts the oldest unpinned model when more than 48 cached entries can be trimmed. The browser
+  cache has its own retention policy. All 194 upgrade definitions and the 23 linked pairs match the reference data.
+  [iOS vehicle upgrades](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/veh_mods.ide)
+  [iOS linked upgrades](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/carmods.dat)
+- `MUSIC1` requests, polls, and fits wheel model `WHEEL_OR1` (1025) through a negative used-object operand.
+  The iOS offsets are 1031333, 1031503 and 1036560. The browser test runs the current script's corresponding
+  instructions, observes loading before fitting, checks four visible upgrade attachments and removes them through
+  `06e8`. It also checks that a linked upgrade waits for both parts and that released assets can be evicted while
+  the attached wheel geometry remains visible. [iOS mission script](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/mainV1.scm)
 - **Paintjobs were never drawn.** GIVE_VEHICLE_PAINTJOB (iOS 0x1001f0fec) calls CVehicle::SetRemap (0x1004763c4,
   reversed at 0x6D0C00): the model's remap dictionary by index, -1 or an index past its remaps taking it off.
   CVehicle::PreRender reads the dictionary and takes its first texture (GetFirstTexture: the head of the dictionary's
@@ -10415,6 +10910,10 @@ that did anything.
   so a Huntley's 0.9 wheels, WHEEL_F_WIDE and WHEEL_R_WIDE, are 1.41 times as wide as modelled and a Manana's 0.62
   ones 0.89 times. Monster trucks and quads keep their width. Measured against the models: every car's wheel mesh is
   modelled at its vehicles.ide diameter and 0.25 to 0.35 wide whatever that diameter, the template this rule widens.
+  CAutomobile::PreRender also adds a Z half turn and reverses the X roll on left wheels. The render path now applies
+  those changes and the native side-dependent steering reduction from `0x1004483f4`. The ordinary wheel rotation
+  arguments matched all 648 ARM64 cases across wheel-node variants, both steering inputs and three axle steering
+  layouts. Landstalker's hub polygons face out on the left as well as the right.
   Specs: `vehicle-upgrades` (unit: the positions),
   `vehicle-parts` (browser: a Sultan's spoiler on its boot, its roof scoop and both skirts from one, painted, then the
   skirts off and a second spoiler in the first's place; its exhaust and both bumpers in place of its own, the front
@@ -10613,8 +11112,8 @@ Found driving the paramedic job and INTRO2 past the pizza shop.
     pick up the crate", "... to put the crate in the truck") before waiting on `IS_CHAR_HOLDING_OBJECT`, then not. The
     iOS build lifts on its own and puts down with a touch button, so the port keeps the PC button.
   - **The search** follows iOS (0x100255bb8): a liftable object strictly within 1.5 units, in 3D, of the point 0.75
-    ahead of CJ, with no angle or height cut. AUTHORED before as 1.5 across in front. iOS takes the last such object in
-    sector order; the nearest is taken here.
+    ahead of CJ, with no angle or height cut. The last qualifying object in repeat-sector order wins. The browser
+    uses live collision bounds and creation order for the list, while native physics can reinsert moving objects.
   - **With one found** the button never goes to a car.
   - **Holding.** He holds it before his chest (`CTaskSimpleHoldEntity`), and the button sets it down 0.6 units ahead.
   - **Not ported:** `CTaskComplexGoPickUpEntity`'s walk to 0.4 outside the object's box and its turn before the lift,
@@ -11247,11 +11746,12 @@ Found driving the paramedic job and INTRO2 past the pizza shop.
   ends (not after the area), the static and click 8 dB down on foot. Widescreen holds new reports and stops one
   playing, and `RestorePlayerStuffDuringResurrection` stops it (`StopPoliceScanner(true)`). The frontend's
   `SCANNER_NOISE_START`, `_STOP` and `_CLICK` (frontend sounds 3 and 24) follow the executable's cases.
-- **AUTHORED:** `CStreaming::IsVeryBusy`, which holds a word's load back, is not consulted; the port applies no
-  paintjobs, so `GetRemapIndex` is always -1; the iOS MP3s carry no headroom, so the words play at 0 dB headroom.
+- **Remaining differences.** Scanner word loads lack the `CStreaming::IsVeryBusy` gate. Playback uses 0 dB headroom
+  for the iOS MP3s.
 - Specs: `police-scanner` (unit: the tables against the banks and the zones, the report's lists, the playback's
   timing, the 10 s hold and widescreen, CWanted's hand-over; browser: a crime at Grove Street fetches banks 147, 149,
-  150 and 151, is heard and runs to its end).
+  150 and 151, is heard and runs to its end). The vehicle regressions cover an applied paint job and a passenger's
+  primary color after a paint job is removed.
 
 ## The touch buttons are the port's widgets
 
@@ -11956,10 +12456,53 @@ Bugs and mission gaps closed one at a time against the iOS executable (Google61/
   handler, so the coke courier (bcesar3.scm) gave up as its bike set off. The first puts a system on the object's frame,
   offset and pointed in its space, as the car and char forms do. The second joins the road system and sets
   MISSION_GOTOCOORDINATES_RACING, or STRAIGHTLINE without a road route, the cruise speed at least 1; TASK_CAR_DRIVE_TO_COORD's
-  racing mode (CCarAI::GetCarToGoToCoorsRacing) sets the racing mission whatever the join finds. UpdateCarAI has no case
-  for it, so unlike MISSION_GOTOCOORDINATES it never turns straight near the point. Its steering,
-  SteerAICarWithPhysicsFollowPath_Racing (0x10019b300, a path search of its own and a racing line), is not ported: the
-  racing car follows the route as the plain mission does.
+  racing mode (`CCarAI::GetCarToGoToCoorsRacing`) sets the racing mission even when the path is still loading.
+  `SteerAICarWithPhysicsFollowPath_Racing` (`0x10019b300`) advances by navigation-link centre, keeps a bounded path
+  window, and switches to a straight approach when that window runs out at the destination.
+  The initial search returns at most eight nodes before RemoveBadStartNode trims the origin. A failed join
+  leaves the local current and next links available to a racing task. When fewer than four nodes trail the
+  staged next node, the refill passes that node as its origin hint and the vehicle position as its fallback.
+  The driver holds while either required navigation region is unloaded. If a refill supplies no next node,
+  it switches to direct steering on the same frame. The cached search builds only the links needed by the
+  racing window.
+  The pinned ARM64 controller was exercised with 45 join and 1,024 refill inputs with declared path results.
+  A warm-cache Node benchmark on a 420-node road preserved all seven output links per query and reduced
+  the median for 4,000 requests from 66 ms to 36 ms.
+  `DealWithBend_Racing` (`0x10019e44c`) chooses the inside line and slows for bends, with separate bicycle thresholds.
+  On links with four or more lanes, the executable retains full cruise for shallow bends and applies the bend
+  limit on sharper turns. The road-edge constraint, close corner intersection, unsigned width, and link advance
+  now use the original float32 operation order. The autopilot reuses its bounded geometry window between link
+  advances and route refills.
+  A comparison against the pinned ARM64 executable covered 906 advance decisions and 5,094 steering outputs.
+  All matched when both sides used the browser's arctangent rounding. With the host's native `atanf`, the
+  remaining differences were under 0.00000048 radians of steering and 0.00000027 pedal pressure.
+  A Node benchmark with 50 frames per route window measured 57 ms for 254,700 updates before the change and
+  43 ms after it, using the median of seven runs of the runtime's geometry cache and steering.
+  The racing driver weaves with the doubled scan range, stops for bridges, and passes proportional braking to the
+  bike's physics. The browser test stages the courier phone acceptance and follows the original script through
+  successive checkpoints both with CJ nearby and while he stays in Los Santos.
+  The direct and road controllers request a 10-unit BMX pedal burst above a 3 CarAI speed-unit deficit
+  (iOS `0x10019a2f0`, `0x10019b05c`). The racing controller requests 15 (`0x10019c044`).
+  The coefficient decays once per live step, drives the rider animation, and applies extra force above 5 while
+  either rear suspension line touches (`CBmx::ProcessAI`, `0x100459698`).
+  [Native BMX force and validation](research/BMX_PLAYER_PEDALS.md#scripted-bursts-and-rear-wheel-traction).
+  The nearby courier test could fail on the preceding build as well as the updated one. Its observer started
+  high above lower ground, and CJ could die before the courier finished the required checkpoints. The fixture
+  now places him on supported ground beside the starting road and checks that his health stays at its starting value.
+  The browser's own stuck recovery also bounds the distance to a usable road, so a missing local path cannot move the
+  bike to an unrelated loaded area.
+- `CPathFind::UpdateStreaming` (`0x450A60` on PC) keeps path regions within 300 units of a ground-based mission
+  vehicle. The script path loader includes those regions around the vehicles it drives and retains its existing
+  player neighbourhood. It shares reads across overlapping requests and retires unused regions when a request
+  settles. `CPhysical::ProcessCollision` (`0x54DFB0` on PC) supports ghost bikes at the active link's road height.
+  The browser applies that height and advances the bike with its usual steering and pedals while its Rapier body is
+  outside the collision set. The bike resumes Rapier collision on loaded ground. The browser's simplified wheel
+  contacts and its single terrain collision window still apply.
+- Scripted riders retain the last attacker and weapon across getting in or out of a vehicle. The SCM damage queries
+  and clear commands reach the rider in either state. An accepted player hit on the courier starts the trail on the
+  carried object. The script drops a ground pickup when the rider dies, pays on collection and registers the odd job
+  on the first success. The browser replay follows the first offer through Y acceptance and covers repeat payments,
+  expiry, and removal of the package, blip and effect.
 - TASK_WALK_ALONGSIDE_CHAR (iOS 0x1001fdad4) had no handler, so home_brains.scm gave up when a resident spotted CJ. It
   gives CTaskComplexWalkAlongsidePed(target, 10): a seek at a sprint to within 3 of the target, a stand while there and
   the seek again as it moves off, over once the target is 10 or more away. Not ported: the walk clips' speeds matched to
@@ -12384,6 +12927,10 @@ Bugs and mission gaps closed one at a time against the iOS executable (Google61/
   hate for MISSION1) fired at Freddy only once Freddy fired at CJ (the group's authored threat); he now fires on sight.
   SET_SENSE_RANGE on a rider is kept too. Not scanned: the respect/like/dislike events, the lighting test.
   tests/browser/rider-threat-drive-by.spec.ts.
+- Passenger threat updates select from live riders in script-handle order. The entity pool indexes loaded bodies by
+  handle and indexes their reverse references as they load or leave. In a staged 45-round browser comparison with
+  18 scripted pedestrians and two riders, total pedestrian entity lookups went from 6,278 to 1,097. A separate
+  Chrome benchmark of 262,144 mixed hits and misses at 512 entities went from 84.3 ms to 1.4 ms median.
 - BAGUVIX (CHEAT_INFINITE_HEALTH) makes CJ proof against weapons under 47; the port had wired that check to the AK
   recruit cheat. iOS CPedDamageResponseCalculator::ComputeWillKillPed (0x10028a1b8) reads m_aCheatsActive[0x45] for it
   and [0x4b] for mega punch (weapons 0, 1, 46). iOS indexes the cheats 8 above PC's enum (mega punch is 67), so 0x45 is
@@ -13418,8 +13965,8 @@ Missions 38 to 48 were swept with the bot for the first time (CAT3, which needs 
 - SWAP_NEAREST_BUILDING_MODEL now selects a loaded CBuilding with the native float32 planar/3D tests and
   sixteen-entry buffer, then replaces its visual model and COL while retaining source/LOD identity and class.
 - Text IPL overrides survive terrain windows; binary overrides retire only after a successful window commit.
-  The 25-slot ledger supports updates and restoration. Exact sector order, resource lifetime and complete
-  save/undo integration remain incomplete, so coverage is authored. [Evidence and limits](research/BUILDING_MODEL_SWAPS.md).
+  The 25-slot ledger supports updates and restoration and persists through browser safehouse checkpoints.
+  Exact sector order and resource lifetime remain incomplete, so coverage is authored. [Evidence and limits](research/BUILDING_MODEL_SWAPS.md).
 - DECON's three original instructions pass in the browser, including changed ground heights, restoration and
   a streamed return to the filled excavation. Building-shot and distant-teleport regressions pass. Full DECON
   completion remains unverified. All 3,431 unit tests pass (51 skipped), and the build passes.

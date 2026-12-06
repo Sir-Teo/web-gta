@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
-/** A phone's controls: starting goes fullscreen, the stick under the left thumb walks CJ, a drag on the right turns the camera, and the Jump
+/** A phone's controls: starting goes fullscreen where supported, the stick under the left thumb walks CJ, a drag on the right turns the camera, and the Jump
  * button jumps; the overlay hides under the pause menu. */
 test.use({hasTouch:true});
 test('touch controls move CJ, turn the camera and press the game\'s buttons',async({page})=>{
@@ -9,8 +9,16 @@ test('touch controls move CJ, turn the camera and press the game\'s buttons',asy
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
  await endStoryMission(page);
  const controls=page.locator('.touch-controls');await expect(controls).toBeVisible();
- // The menu's tap took the page fullscreen, out from under the browser's bars.
- expect(await page.evaluate(()=>!!document.fullscreenElement)).toBe(true);
+ await expect(controls.getByRole('button',{name:'Reload',exact:true})).toHaveCount(0);
+ // Browsers that expose element fullscreen take the page out from under their bars.
+ const fullscreenAvailable=await page.evaluate(()=>{
+  const root=document.documentElement as HTMLElement&{webkitRequestFullscreen?:()=>void};
+  return !!(root.requestFullscreen||root.webkitRequestFullscreen);
+ });
+ if(fullscreenAvailable)await expect.poll(()=>page.evaluate(()=>{
+  const doc=document as Document&{webkitFullscreenElement?:Element};
+  return !!(doc.fullscreenElement||doc.webkitFullscreenElement);
+ })).toBe(true);
  const state=()=>page.evaluate(()=>(window as any).__game.state());
  // Pointer events as a finger sends them, at an element's point.
  const finger=(selector:string,type:string,x:number,y:number,id=7)=>page.evaluate(({selector,type,x,y,id})=>{
@@ -42,6 +50,7 @@ test('touch controls move CJ, turn the camera and press the game\'s buttons',asy
  await expect.poll(async()=>(await state()).player.grounded,{timeout:5000}).toBe(false);
  await finger('.touch-button.jump:not([hidden])','pointerup',box.x+box.width/2,box.y+box.height/2,11);
  // The HUD's weapon icon is the weapon button: a tap takes the next weapon, a swipe to the left the one before.
+ await page.evaluate(()=>{const inv=(window as any).__game.weapons().inventory;inv.give(22,34);inv.give(30,150);inv.select(0);});
  const selected=()=>page.evaluate(()=>(window as any).__game.weapons().inventory.selected as number);
  const slot=(await page.locator('.weapon-slot').boundingBox())!,sx=slot.x+slot.width/2,sy=slot.y+slot.height/2;
  const tapIcon=async(id:number,dx=0)=>{const before=await selected();await finger('.weapon-slot','pointerdown',sx,sy,id);await finger('.weapon-slot','pointerup',sx+dx,sy,id);

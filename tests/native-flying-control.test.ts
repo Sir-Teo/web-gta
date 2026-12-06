@@ -1,5 +1,6 @@
 import {expect,test} from 'vitest';
 import {applyGravityAndAirResistance,flyingControlTail,heightAboveCeiling,heliFlyingControl,heliHoverInputs,hydraThrustAxis,planeFlyingControl,stepHeliRotor,smoothPlaneInput,stepPropSpeed,stickFactor,type FlyingBody,type NativeVec} from '../src/simulation/nativeFlyingControl';
+import {hovercraftFlightReady,hovercraftInput,hovercraftPropeller} from '../src/simulation/nativeHovercraftDrive';
 
 // The RUSTLER's flying handling line.
 const rustler={thrust:.5,thrustFallOff:.3,yaw:-.0001,yawStabilization:.004,sideSlip:.1,roll:.002,rollStabilization:-.002,pitch:.0002,pitchStabilization:.002,
@@ -13,6 +14,24 @@ const sparrow={thrust:.4,thrustFallOff:.95,yaw:-.001,yawStabilization:.01,sideSl
 const body=(o:Partial<FlyingBody>={}):FlyingBody=>({moveSpeed:[0,0,0],turnSpeed:[0,0,0],position:[0,0,100],right:[1,0,0],forward:[0,1,0],up:[0,0,1],comWorld:[0,0,0],
  tailY:-5,allWheelsInAir:true,gearStatus:1,...o});
 const still={rudder:0,pitch:0,roll:0,accel:0};
+
+test('hovercraft pad filtering, turning boost and wheel braking match the captured iOS input step',()=>{
+ const prev={rudder:-0.3651917576789856,pitch:-0.2577819526195526,roll:-0.6224894523620605,accel:0};
+ const pad={leftRight:58,upDown:113,gas:255,brake:9,handbrake:true,hold:false,speedSquared:0,forwardSpeed:0.3500000238418579,steeringLock:30,timeStep:1};
+ expect(hovercraftInput(prev,pad)).toEqual({rudder:-0.28265300393104553,pitch:-0.17908093333244324,roll:-0.5482720732688904,
+  accel:0.9647058844566345,steerAngle:0.09619789570569992,brake:0.01764705963432789});
+ expect(hovercraftInput(still,{...pad,gas:0,brake:255,forwardSpeed:0,handbrake:false})).toMatchObject({accel:-1,brake:0});
+ expect(hovercraftInput(still,{...pad,gas:0,brake:0,forwardSpeed:0,handbrake:false}).brake).toBe(.5);
+ expect(hovercraftInput(still,{...pad,gas:0,brake:0,hold:true}).brake).toBe(1);
+});
+
+test('hovercraft propeller RPM and flight cutoff match the captured iOS wrapper',()=>{
+ const cold=hovercraftPropeller(0,1,1,true),ready=hovercraftPropeller(Math.fround(.0499),1,1,true);
+ expect(cold).toBe(.0034000000450760126);expect(ready).toBe(.05280099809169769);
+ expect(hovercraftFlightReady(cold,.05)).toBe(false);expect(hovercraftFlightReady(ready,0)).toBe(true);
+ expect(hovercraftFlightReady(Math.fround(.05),.05001)).toBe(true);
+ expect(hovercraftPropeller(.0005,0,1,false)).toBe(0);
+});
 
 test('the stick factor is 1 on an axis and √2 on a diagonal; inputs follow the stick 0.069 a step',()=>{
  expect(stickFactor(1,0)).toBeCloseTo(1,6);expect(stickFactor(0,-1)).toBeCloseTo(1,6);expect(stickFactor(1,1)).toBeCloseTo(Math.SQRT2,6);expect(stickFactor(-.5,.5)).toBeCloseTo(Math.SQRT2,6);

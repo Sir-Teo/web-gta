@@ -1,5 +1,37 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
+
+test('mission train creation recovers after a track download outage', async ({page, context}) => {
+ test.setTimeout(180000);
+ let requests=0;
+ let available=false;
+ await context.route('**/play/world/files/data/paths/tracks3.dat',route=>{
+  requests++;
+  return available?route.continue():route.fulfill({status:503});
+ });
+ const errors:string[]=[];
+ page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
+ const spawnTrain=()=>page.evaluate(async()=>{
+  const mission=(window as any).__game.missionForProfiling(),world=mission.runtime.world;
+  const engine=world.createMissionTrain(10,2278.18,-1144.88,27.51,true);
+  await mission.vehicles.whenSettled(engine);
+  const exists=mission.vehicles.exists(engine);
+  return {engine:exists,carriage:exists?world.trainCarriage(engine,1):-1};
+ });
+ expect(await spawnTrain()).toEqual({engine:false,carriage:-1});
+ const failedRequests=requests;
+ expect(failedRequests).toBeGreaterThan(0);
+ available=true;
+ const result=await spawnTrain();
+ expect(requests).toBeGreaterThan(failedRequests);
+ expect(result.engine).toBe(true);
+ expect(result.carriage).toBeGreaterThan(0);
+ expect(errors).toEqual([]);
+});
+
 /** CTrain for CREATE_MISSION_TRAIN: the type's carriages on the nearest track (type 10: a freight engine and one flat
  * car, as RYDER3 makes it), drawn up to the cruise speed along the rails, the carriage a car's length behind. */
 test('a mission train runs along its track at its cruise speed',async({page})=>{
@@ -179,6 +211,14 @@ test('all four SMOKE3 roof attachments are drawn on the moving train and use the
   const m=(window as any).__game.missionForProfiling();
   return m.vehicles.entity(train)&&peds.every(h=>m.peds.entity(h));
  },{train,peds},{timeout:60000});
+ await expect.poll(()=>page.evaluate(h=>{
+  const g=(window as any).__game,t=g.missionForProfiling().vehicles.entity(h),rail=g.fleet().trainGround;
+  const surfaceLoaded=t.track.nodes.some((node:object)=>rail.trainLights.has(node));
+  const ambient=g.render().lighting.nativeWorldAmbient,contact=t.carriage.contactSurfaceBrightness;
+  const expected=(ambient.reduce((sum:number,value:number)=>sum+value,0)/3+contact)*.95+.05;
+  return {surfaceLoaded,contactApplied:Math.abs(t.ambient.directMultiplier.value-expected)<1e-6,
+   reflectionsApplied:Math.abs(t.reflection.state.specIntensity.value-expected*1.85)<2e-6};
+ },train),{timeout:15000}).toEqual({surfaceLoaded:true,contactApplied:true,reflectionsApplied:true});
  await page.evaluate(async({train,peds})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
   const bytes=new Uint8Array(await(await fetch('/play/world/files/scripts/main.scm')).arrayBuffer());
@@ -199,10 +239,10 @@ test('all four SMOKE3 roof attachments are drawn on the moving train and use the
  const read=()=>page.evaluate(({train,peds})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),t=m.vehicles.entity(train),occupants=g.occupants();
   const prefix=`script:${t.body.handle}:`,poses=[];
-  for(const [key,{view}] of occupants.views){
+  for(const [key,{view,contactVehicle}] of occupants.views){
    if(!key.startsWith(prefix)||!view.root.visible)continue;
    const position=occupants.positionOf(key),local=t.root.worldToLocal(position.clone());
-   poses.push({offset:[local.x,-local.z,local.y],position:position.toArray(),clip:view.vehicleClip,bound:view.hasVehicleClip(view.vehicleClip)});
+   poses.push({offset:[local.x,-local.z,local.y],position:position.toArray(),clip:view.vehicleClip,bound:view.hasVehicleClip(view.vehicleClip),inheritsLight:!!contactVehicle});
   }
   const world=m.runtime.world;
   return {trainX:t.body.translation().x,poses:poses.sort((a,b)=>a.offset[1]-b.offset[1]),
@@ -217,8 +257,9 @@ test('all four SMOKE3 roof attachments are drawn on the moving train and use the
   .toEqual({playing:true,progress:1});
  const later=await read();
  for(const [i,y] of [-6.1,-3,2,5].entries()){
-  const {offset,position,bound}=later.poses[i],actor=later.actors[3-i];
+  const {offset,position,bound,inheritsLight}=later.poses[i],actor=later.actors[3-i];
   expect(bound).toBe(true);
+  expect(inheritsLight).toBe(false);
   expect(offset[0]).toBeCloseTo(0,4);expect(offset[1]).toBeCloseTo(y,4);expect(offset[2]).toBeCloseTo(3,4);
   expect(Math.hypot(position[0]-actor.x,position[1]-actor.z,position[2]+actor.y)).toBeLessThan(.05);
  }
@@ -300,7 +341,7 @@ test('all four SMOKE3 roof attachments are drawn on the moving train and use the
  expect(errors).toEqual([]);
 });
 
-test('SMOKE3 Smoke uses the shipped decisions and damages a hated actor on the moving train',async({page})=>{
+test('SMOKE3 Smoke uses the shipped decisions, damages a roof actor and switches targets on the moving train',async({page})=>{
  test.setTimeout(150000);const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);
  await page.evaluate(()=>(window as any).__game.placePlayer(1880,22,1946));
@@ -370,15 +411,51 @@ test('SMOKE3 Smoke uses the shipped decisions and damages a hated actor on the m
   const t=r.start(0,[],{space:code,mission:true}).thread;t.usesMissionCleanup=false;
   const c=m.vehicles.entity(train).carriage;c.timeWhenStoppedAtStation=(g.gameTimeMs()-40000)>>>0;
   w.setTrainSpeed(train,1);w.setTrainCruiseSpeed(train,1);
+  w.setPedMaxHealth(target,1000);w.setPedHealth(target,1000);
   t.run(g.gameTimeMs(),100,1);
   return {accuracy:rider.accuracy,weapon:rider.weapon?.type,x:m.vehicles.positionOf(train).x,health:m.peds.healthOf(target)};
  },handles);
- expect(initial).toMatchObject({weapon:32,accuracy:70,health:100});
+ expect(initial).toMatchObject({weapon:32,accuracy:70,health:1000});
  await expect.poll(()=>page.evaluate(({smoke,target,train,initial})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),task=m.peds.entity(smoke)?.driveBy;
   const traced=g.__smoke3Rays.some((ray:{flashError:number;originDistance:number;extended:boolean})=>ray.flashError<.0001&&ray.originDistance>.05&&ray.extended);
   return {moving:Math.abs(m.vehicles.positionOf(train).x-initial.x)>.15,target:task?.target?.handle,traced,damaged:m.peds.healthOf(target)<initial.health};
  },{...handles,initial}),{timeout:10000}).toEqual({moving:true,target:handles.target,traced:true,damaged:true});
+ const next=await page.evaluate(target=>{
+  const m=(window as any).__game.missionForProfiling(),p=m.runtime.world.pedPosition(target);
+  return m.peds.create(24,108,{x:p.x+12,y:p.y,z:p.z}) as number;
+ },handles.target);
+ await page.waitForFunction(h=>(window as any).__game.missionForProfiling().peds.entity(h),next);
+ await page.evaluate(async({train,next})=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime;
+  const bytes=new Uint8Array(await(await fetch('/play/world/files/scripts/main.scm')).arrayBuffer());
+  const start=904491,end=904523,code=new Uint8Array(end-start+2);
+  code.set(bytes.subarray(start,end));code.set([0x4e,0],end-start);
+  const t=r.start(0,[],{space:code,mission:true}).thread;t.usesMissionCleanup=false;
+  t.locals.setInt32(35*4,next,true);t.locals.setInt32(40*4,train,true);t.run(g.gameTimeMs(),100,1);
+ },{train:handles.train,next});
+ // A long-lived drive-by has already used up the scanner's cooldown by the time this actor dies.
+ await page.waitForFunction(({smoke,target})=>{
+  const m=(window as any).__game.missionForProfiling(),task=m.peds.entity(smoke)?.driveBy;
+  return task?.target?.handle===target&&task.seconds>=3.2&&m.peds.healthOf(target)>0;
+ },handles,{timeout:20000});
+ const retarget=await page.evaluate(({smoke,target,next})=>{
+  const g=(window as any).__game,m=g.missionForProfiling();
+  m.runtime.world.setPedHealth(target,0);
+  const began=g.gameTimeMs();
+  return new Promise<{target:number|undefined;elapsed:number}>(resolve=>{
+   const check=()=>{
+    const active=m.peds.entity(smoke)?.driveBy?.target?.handle,elapsed=g.gameTimeMs()-began;
+    if(active===next||elapsed>=5000)resolve({target:active,elapsed});
+    else requestAnimationFrame(check);
+   };
+   requestAnimationFrame(check);
+  });
+ },{...handles,next});
+ expect(retarget.target).toBe(next);
+ expect(retarget.elapsed).toBeLessThan(1000);
+ await expect.poll(()=>page.evaluate(h=>(window as any).__game.missionForProfiling().peds.healthOf(h),next),
+  {timeout:10000}).toBeLessThan(100);
  expect(errors).toEqual([]);
 });
 

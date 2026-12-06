@@ -16,9 +16,13 @@ export async function loadSceneEnvironment(value:unknown,loaders:Record<'lightin
     if(!data.footsteps||typeof data.footsteps!=='object'||!['bankLookup','packageLookup','feet'].every(key=>data.footsteps![key as keyof typeof data.footsteps] instanceof File))throw new Error('Invalid local footstep files.');
   }
   if(data.player!==undefined&&(!data.player||!Array.isArray(data.player.body)||data.player.body.length===0||data.player.body.length>64||!data.player.body.every(file=>file instanceof File)||!(data.player.animations instanceof File)))throw new Error('Invalid local player files.');
-  const results=await Promise.all(keys.map(async key=>!data[key]||await loaders[key]?.load(data[key]!,key==='lighting'?data.weather:undefined)?undefined:key));
+  const [results,footsteps,player]=await Promise.all([
+    Promise.all(keys.map(async key=>!data[key]||await loaders[key]?.load(data[key]!,key==='lighting'?data.weather:undefined)?undefined:key)),
+    data.footsteps&&loadFootsteps?.(data.footsteps),
+    data.player&&loadPlayer?.(data.player),
+  ]);
   const warnings:string[]=results.filter((key):key is typeof keys[number]=>!!key);
-  if(data.footsteps&&!await loadFootsteps?.(data.footsteps))warnings.push('footsteps');
-  if(data.player&&!await loadPlayer?.(data.player))warnings.push('player');
+  if(data.footsteps&&!footsteps)warnings.push('footsteps');
+  if(data.player&&!player)warnings.push('player');
   return warnings;
 }

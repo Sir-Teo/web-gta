@@ -7,6 +7,9 @@ test('taking the wheel swaps the pistol for the Uzi and getting out gives it bac
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);
  const state=()=>page.evaluate(()=>{const s=(window as any).__game.state();return {weapon:s.weapons.id,occupied:s.nativeCar?.occupied,phase:s.carEntry.phase};});
  await expect.poll(async()=>(await state()).occupied,{timeout:60000}).toBe(false);
+ // A fresh inventory starts empty, so equip the Uzi once before selecting the pistol.
+ await page.keyboard.press('Backquote');await page.locator('[data-weapon="28"]').click();
+ await expect.poll(async()=>(await state()).weapon).toBe(28);
  await page.keyboard.press('Backquote');await page.locator('[data-weapon="22"]').click();
  await expect.poll(async()=>(await state()).weapon).toBe(22);
  await page.evaluate(()=>{const g=(window as any).__game,c=g.state().nativeCar.position;g.placePlayer(c.x-2.5,c.y-.5,c.z);g.turnPlayer(Math.PI/2);});

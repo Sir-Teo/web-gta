@@ -32,9 +32,10 @@ test('bind pose agrees with source vertices and moving a bone deforms only its w
 });
 test('placed skins share geometry while their skeletons and bone poses remain independent', () => {
   const placement = { modelId: 0, modelName: 'rig', instanceType: 0, interior: 0, position: [0,0,0] as [number,number,number], rotation: [0,0,0,1] as [number,number,number,number], lodIndex: -1 };
-  const object = placedModelObjects(model(), [], [placement, { ...placement, position: [10,0,0] }]);
+  const object = placedModelObjects(model(), [], [placement, { ...placement, position: [10,0,0] }], undefined, { staticWorldMatrices: true });
   const [a,b] = meshes(object.root); expect(a.geometry).toBe(b.geometry); expect(a.skeleton).not.toBe(b.skeleton); expect(a.skeleton.bones[1]).not.toBe(b.skeleton.bones[1]);
-  a.skeleton.bones[1].matrix.makeTranslation(1,0,1); object.root.updateMatrixWorld(true);
+  const bone = a.skeleton.bones[1];
+  bone.matrix.makeTranslation(1,0,1); bone.matrixWorldNeedsUpdate = true; object.root.updateMatrixWorld();
   expect(a.applyBoneTransform(4, new Vector3(-.5,0,2)).x).toBeCloseTo(.5, 5);
   expect(b.applyBoneTransform(4, new Vector3(-.5,0,2)).x).toBeCloseTo(-.5, 5);
   let disposed = 0; for (const mesh of [a,b]) mesh.skeleton.boneTexture = { dispose: () => disposed++ } as any;

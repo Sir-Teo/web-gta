@@ -1,4 +1,4 @@
-import {beforeAll,expect,test} from 'vitest';
+import {beforeAll,expect,test,vi} from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Simulation} from '../src/simulation/Simulation';
 import {CarEntry} from '../src/simulation/CarEntry';
@@ -19,4 +19,42 @@ test('an NPC get-out with a wait starts only once the wait has run',()=>{
  entry.stepNpc(.1);expect(steps).toBe(1);
  // No wait: the clip steps at once, as a dragged-out or evicted ped's does.
  entry.npcs.length=0;entry.npcs.push({...npc,wait:0});entry.stepNpc(.1);expect(steps).toBe(2);
+});
+
+test('a parked exit waiting for its clip leaves a reassigned rider alone',async()=>{
+ let clipReady!:()=>void;
+ const ready=new Promise<void>(resolve=>{clipReady=resolve;});
+ const entry=new CarEntry(new Simulation(),{loaded:()=>false,load:()=>ready} as any) as any;
+ entry.seatDoorPoint=()=>({x:0,y:0,z:0});
+ const car={disposed:false,wrecked:false},transition={begin:vi.fn(),place:vi.fn()};
+ let seated=true;
+ const request={stillSeated:()=>seated,cancel:vi.fn()};
+ const exit=entry.exitScriptOccupant(car,'driver',{model:'MALE01',scriptExit:transition},request);
+ expect(exit.running()).toBe(true);
+ seated=false;clipReady();await ready;
+ expect(request.cancel).toHaveBeenCalledOnce();
+ expect(transition.begin).not.toHaveBeenCalled();
+ expect(transition.place).not.toHaveBeenCalled();
+ expect(entry.npcPoses()).toEqual([]);
+ expect(exit.running()).toBe(false);
+});
+
+test('canceling an animated parking exit releases the car without placing the old rider',()=>{
+ const entry=new CarEntry(new Simulation(),{loaded:()=>true} as any) as any;
+ entry.seatDoorPoint=()=>({x:0,y:0,z:0});
+ entry.slotFor=()=>({key:'exit',clip:{duration:1}});
+ const car={disposed:false,wrecked:false,holdForEntry:false,driverLeaving:false};
+ const transition={begin:vi.fn(),place:vi.fn()};
+ let seated=true;
+ const request={stillSeated:()=>seated,cancel:vi.fn()};
+ const exit=entry.exitScriptOccupant(car,'driver',{model:'MALE01',scriptExit:transition},request);
+ expect(exit.running()).toBe(true);
+ expect(transition.begin).toHaveBeenCalledOnce();
+ expect(car).toMatchObject({holdForEntry:true,driverLeaving:true});
+ seated=false;entry.stepNpc(.1);
+ expect(car).toMatchObject({holdForEntry:false,driverLeaving:false});
+ expect(request.cancel).toHaveBeenCalledOnce();
+ expect(transition.place).not.toHaveBeenCalled();
+ expect(entry.npcPoses()).toEqual([]);
+ expect(exit.running()).toBe(false);
 });

@@ -57,6 +57,7 @@ test('an object the script makes is drawn where the script puts it',async({page}
  const hung=await page.evaluate(async()=>{
   const game=(window as any).__game,mission=game.missionForProfiling(),p=game.state().player.position;
   const car=mission.vehicles.create(411,{x:p.x+6,y:-p.z,z:p.y},0);
+  game.sim.timeMinutes=23*60;mission.runtime.game.clock.setGameClock(23,0,0,game.gameTimeMs());
   const deadline=Date.now()+45000;
   while(Date.now()<deadline&&!mission.vehicles.entity(car))await new Promise(r=>setTimeout(r,250));
   if(!mission.vehicles.entity(car))return {built:false};
@@ -68,6 +69,7 @@ test('an object the script makes is drawn where the script puts it',async({page}
   const at=mission.vehicles.positionOf(car),on=mission.runtime.game.objects.at(object.handle).position;
   const frame=mission.runtime.world.vehicleMatrix(car),expected={x:frame.position.x+2*frame.up.x,y:frame.position.y+2*frame.up.y,z:frame.position.z+2*frame.up.z};
   const before={...on};
+  const attachedContact=object.contactSurfaceBrightness??1;
   mission.vehicles.setPosition(car,{x:at.x+15,y:at.y,z:at.z});
   await new Promise(r=>setTimeout(r,600));
   const moved=mission.runtime.game.objects.at(object.handle).position;
@@ -76,8 +78,14 @@ test('an object the script makes is drawn where the script puts it',async({page}
   mission.vehicles.setPosition(car,{x:carNow.x+15,y:carNow.y,z:carNow.z});
   await new Promise(r=>setTimeout(r,600));
   const afterDetach=mission.runtime.game.objects.at(object.handle).position;
+  const detachedContact=object.contactSurfaceBrightness;
+  mission.runtime.game.objects.attach(object.handle,'vehicle',car,{x:0,y:0,z:2},{x:0,y:0,z:0});
+  game.sim.timeMinutes=12*60;mission.runtime.game.clock.setGameClock(12,0,0,game.gameTimeMs());
+  await new Promise(r=>setTimeout(r,300));
+  const reattachedContact=object.contactSurfaceBrightness;
   mission.runtime.game.objects.remove(object.handle);mission.vehicles.delete(car);
-  return {built:true,offsetError:Math.hypot(before.x-expected.x,before.y-expected.y,before.z-expected.z),followed:moved.x-before.x,stayed:afterDetach.x-moved.x};
+  return {built:true,offsetError:Math.hypot(before.x-expected.x,before.y-expected.y,before.z-expected.z),followed:moved.x-before.x,
+   stayed:afterDetach.x-moved.x,attachedContact,detachedContact,reattachedContact};
  });
  expect(hung.built).toBe(true);
  // A tilted car carries its local up axis with it; compare the full transformed offset in one physics pose.
@@ -85,6 +93,9 @@ test('an object the script makes is drawn where the script puts it',async({page}
  // The car moved fifteen east and the object went with it; once let go it stopped following.
  expect(hung.followed).toBeGreaterThan(10);
  expect(Math.abs(hung.stayed!)).toBeLessThan(.001);
+ expect(hung.attachedContact).toBe(1);
+ expect(hung.detachedContact).toBe(0.13333334028720856);
+ expect(hung.reattachedContact).toBe(hung.detachedContact);
 
  expect(errors).toEqual([]);
 });

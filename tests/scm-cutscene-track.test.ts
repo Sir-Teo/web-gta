@@ -70,3 +70,24 @@ test('GetBeatInfo keeps a beat as the next for 50 ms once a number is out, and r
  silent.preloadBeatTrack(11);silent.service(20);h2.arrive();await settle();silent.service(20);silent.play();silent.service(20);h2.at(100);silent.service(0);
  expect(silent.beatProximity(0)).toEqual({time:-1,key:-1,number:-1});
 });
+
+test('an unavailable mission-complete tune finishes and returns the radio',async()=>{
+ const t=new ScmCutsceneTrack(),host=fakeStream(undefined),radio:boolean[]=[];
+ t.stream=host.stream;t.audio={stopForTrack:()=>{},radioAfterTrack:kept=>{radio.push(kept);}};
+ t.preloadBeatTrack(11);t.play(true);t.service(20);host.arrive();await settle();
+ t.service(20);t.service(20);expect(t.reportedStatus).toBe(BEAT_TRACK_PLAYING);
+ t.service(20);
+ expect(t.reportedStatus).toBe(0);
+ expect(host.calls).not.toContain('play');
+ expect(radio).toEqual([false]);
+});
+
+test('a stopped preload cannot make its beat track ready after the player leaves',async()=>{
+ const t=new ScmCutsceneTrack(),host=fakeStream({beats:[[500,1]],lengthMs:1000});
+ t.stream=host.stream;
+ t.preloadBeatTrack(1);t.service(20);
+ t.stop();t.service(20);t.service(20);
+ host.arrive();await settle();t.service(20);
+ expect(t.reportedStatus).toBe(0);
+ expect(host.calls).toEqual(['load 175','stop']);
+});

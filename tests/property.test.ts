@@ -2,8 +2,11 @@ import {beforeAll,expect,test} from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Scene} from 'three';
 import {Simulation} from '../src/simulation/Simulation';
+import {Progression} from '../src/simulation/Progression';
 import {WorldPickups,linkRevenue} from '../src/simulation/WorldPickups';
 import type {ScmPickup} from '../src/assets/scmPickups';
+import {assetRevenueKey} from '../src/assets/pickupTypes';
+import {WeaponInventory} from '../src/weapons/Inventory';
 
 beforeAll(async()=>{await RAPIER.init();});
 
@@ -13,12 +16,12 @@ const disc=(over:Partial<ScmPickup>&{position:[number,number,number]}):ScmPickup
 });
 const at=(pickup:ScmPickup)=>({x:pickup.position[0],y:pickup.position[2],z:-pickup.position[1]});
 
-function setup(collected=new Set<string>(),onMission=()=>false){
- const sim=new Simulation(),scene=new Scene(),messages:string[]=[];
+function setup(collected=new Set<string>(),onMission=()=>false,takings=new Map<string,number>(),sim=new Simulation(),elapsed=new Map<string,number>()){
+ const scene=new Scene(),messages:string[]=[];
  const pickups=new WorldPickups(sim,scene,'property-test:',{
   weaponForModel:()=>undefined,giveWeapon:()=>false,wantedLevel:()=>0,setWantedLevel:()=>{},
   armour:()=>0,setArmour:()=>{},onSave:()=>{},onCollect:(_p,message)=>{if(message)messages.push(message);},onNotice:(_p,text)=>messages.push(text),onMission,
- },collected);
+ },collected,new Map(),takings,elapsed);
  return {sim,pickups,messages};
 }
 
@@ -103,6 +106,84 @@ test('a script revenue pickup earns without a new-game property beside it',()=>{
   sim.money=0;sim.player.health=100;sim.player.position={x:at(till).x+40,y:at(till).y,z:at(till).z};pickups.step(720);
   sim.player.position=at(till);pickups.step(1/60);
   expect(sim.money).toBe(100);
+ }finally{pickups.dispose();sim.dispose();}
+});
+
+test('a revenue pickup posts elapsed earnings on its visible update slice',()=>{
+ const till=disc({id:'script:1',type:16,section:'script',category:'revenue',model:'bigdollar',
+  position:[0,0,0],revenueLimit:10000,revenueRate:10000});
+ const key=assetRevenueKey(till.position),takings=new Map<string,number>();
+ const {sim,pickups}=setup(new Set(),()=>false,takings);
+ try{
+  pickups.generate(till,Infinity);
+  sim.player.position={x:32,y:-1,z:0};
+  pickups.render({x:150,y:1,z:0},0);
+  pickups.step(4,undefined,1);
+  expect(takings.has(key)).toBe(false);
+  pickups.render({x:0,y:1,z:0},0);
+  pickups.step(.1,undefined,32); // Slot 0 streams here and reaches its update slice at frame 36.
+  expect(takings.has(key)).toBe(false);
+  pickups.passTime(360);
+  pickups.step(.1,undefined,36);
+  expect(takings.get(key)).toBe(29.16666603088379);
+ }finally{pickups.dispose();sim.dispose();}
+});
+
+test('an unsampled asset balance survives a reload and uses the native timer arithmetic',()=>{
+ const till=disc({id:'script:4',type:16,section:'script',category:'revenue',model:'bigdollar',
+  position:[0,0,0],revenueLimit:10000,revenueRate:65535});
+ let raw:string|null=null;
+ const storage={getItem:()=>raw,setItem:(_:string,value:string)=>{raw=value;}};
+ const sim=new Simulation(),first=new Progression(new WeaponInventory(),sim,storage);
+ const {pickups}=setup(first.pickups,()=>false,first.assetRevenue,sim);
+ try{
+  pickups.generate(till,Infinity);
+  sim.player.position={x:200,y:-1,z:0};
+  pickups.render({x:150,y:1,z:0},0);
+  pickups.step(86400,undefined,1);
+  first.readAssetRevenueElapsed=()=>pickups.pendingAssetRevenue();
+  expect(first.save()).toBe(true);
+  expect(JSON.parse(raw!).assetRevenue).toEqual([['0,0,0',0,86400000]]);
+ }finally{pickups.dispose();sim.dispose();}
+
+ const resumedSim=new Simulation(),resumed=new Progression(new WeaponInventory(),resumedSim,storage);
+ const resumedPickups=setup(resumed.pickups,()=>false,resumed.assetRevenue,resumedSim,resumed.assetRevenueElapsed).pickups;
+ try{
+  resumedPickups.generate({...till,id:'script:5'},Infinity);
+  resumedSim.player.position={x:200,y:-1,z:0};
+  resumedPickups.render({x:0,y:1,z:0},0);
+  resumedPickups.step(0,undefined,0,false);
+  expect(resumed.assetRevenue.size).toBe(0);
+  resumedPickups.step(0,undefined,6);
+  expect(resumed.assetRevenue.get('0,0,0')).toBe(1011.877685546875);
+  resumedSim.player.position={x:10,y:-1,z:0};
+  resumedPickups.step(.1,undefined,12);
+  expect(resumed.assetRevenue.get('0,0,0')).toBe(1011.877685546875);
+  expect(resumedPickups.pendingAssetRevenue().size).toBe(0);
+ }finally{resumedPickups.dispose();resumedSim.dispose();}
+});
+
+test('the live asset replaces its read-ahead copy and reuses its balance under a new handle',()=>{
+ const sale=disc({position:[10,20,5],price:10000});
+ const fallback=disc({category:'revenue',model:'bigdollar',position:[11.051,21.081,5],revenueLimit:500,revenueRate:100});
+ const till={...fallback,id:'script:42',section:'script',position:[11,21,5] as [number,number,number]};
+ const key=assetRevenueKey(till.position),takings=new Map([[key,15.5]]);
+ const {sim,pickups}=setup(new Set([sale.id]),()=>false,takings);
+ try{
+  pickups.setPickups([sale,fallback]);
+  pickups.generate(till,Infinity);
+  expect(pickups.snapshot().active).toBe(1);
+  sim.player.position={x:51,y:5,z:-21};pickups.step(144);
+  expect(takings.get(key)).toBeCloseTo(25.5);
+  pickups.patchGenerated(till.id,{revenueLimit:20});
+  sim.player.position=at(till);sim.money=0;pickups.step(1/60);
+  expect(sim.money).toBe(20);expect(takings.has(key)).toBe(false);
+  sim.player.position={x:51,y:5,z:-21};pickups.step(144);
+  expect(takings.get(key)).toBeCloseTo(10);
+  pickups.removeGenerated(till.id);
+  expect(takings.has(key)).toBe(false);
+  pickups.step(144);
+  expect(takings.has(key)).toBe(false);
  }finally{pickups.dispose();sim.dispose();}
 });
 

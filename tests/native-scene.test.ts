@@ -1,17 +1,22 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, afterEach, expect, test, vi } from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { Scene, Group, PerspectiveCamera } from 'three';
+import { Scene, Group, Mesh, PerspectiveCamera, Vector3 } from 'three';
 import type * as THREE from 'three';
 import { readDff } from '../src/assets/dff';
-import { readCol } from '../src/assets/col';
+import { readCol, type ColModel } from '../src/assets/col';
 import { installNativeScene } from '../src/simulation/nativeScene';
-import {nativeSceneDestination,assertNativeSceneSupport,assertInstalledSceneSupport} from '../src/simulation/nativeSceneDestination';
+import {nativeSceneDestination,assertNativeSceneSupport,assertInstalledSceneSupport,assertInstalledPedClearance,assertInstalledBoatClearance} from '../src/simulation/nativeSceneDestination';
+import {assertNativeVehicleTerrainSupport} from '../src/simulation/nativeVehicleTerrainSupport';
 import type { ScenePart } from '../src/assets/scene';
 import {readObjectData,indexObjectData} from '../src/assets/objectData';
 import {planSceneCollision,isDistanceBigBuilding} from '../src/assets/sceneCollision';
+import * as collisionPlanning from '../src/assets/sceneCollision';
+import * as windowPlanning from '../src/assets/sceneWindowPlan';
 import {decodeModelTextures} from '../src/assets/modelTextures';
 import {TexturePool} from '../src/assets/TexturePool';
+import {distantModelTextures} from '../src/assets/distantModelTextures';
+import {textureFixture,txdFixture} from './fixtures/native-assets';
 const makePart = (): ScenePart => ({
   model: readDff(new Uint8Array(readFileSync('tests/fixtures/dragonff-model.dff'))),
   collision: readCol(new Uint8Array(readFileSync('tests/fixtures/dragonff-collision-v3.col')))[0],
@@ -23,6 +28,90 @@ const dayNightBalance = (mesh: any) => { const material = (Array.isArray(mesh.ma
 let world: RAPIER.World;
 beforeAll(async () => { await RAPIER.init(); });
 afterEach(() => {world?.free();world=undefined!;});
+test('a verified empty exterior retires the interior and can stream land afterward',()=>{
+ world=new RAPIER.World({x:0,y:-9.81,z:0});
+ const scene=new Scene(),cabin=referencedPart();
+ for(const placement of cabin.placements)placement.interior=1;
+ let installed=installNativeScene(world,scene,[cabin],{datasetIdentity:'fixture'});
+ try{
+  expect(()=>installed.replace([],undefined,'fixture')).toThrow('model limits');
+  expect(installed.area).toBe(1);expect(world.colliders.len()).toBeGreaterThan(0);
+  const cabinRoot=installed.root;
+  installed=installed.replace([],undefined,'fixture',undefined,undefined,true);
+  expect(installed).toMatchObject({area:0,instanceCount:0,colliderCount:0});
+  expect(cabinRoot.parent).toBeNull();expect(world.colliders.len()).toBe(0);
+  installed=installed.replace([referencedPart()],undefined,'fixture');
+  expect(installed).toMatchObject({area:0,instanceCount:2});expect(world.colliders.len()).toBeGreaterThan(0);
+ }finally{installed.dispose();}
+});
+test('changing the camera aspect or rolling the camera immediately refreshes placement visibility',()=>{
+  const now=vi.spyOn(performance,'now').mockReturnValue(1000);
+  world=new RAPIER.World({x:0,y:-9.81,z:0});
+  const part=makePart();part.placements=[{...part.placements[0],position:[8,10,0]}];
+  part.visibilityBounds={sourceModel:part.name,inherited:false,bounds:{center:[0,0,0],min:[-1,-1,-1],max:[1,1,1],radius:1}};
+  const installed=installNativeScene(world,new Scene(),[part]),camera=new PerspectiveCamera(55,1,.1,150);
+  try{
+    installed.updateView(camera);
+    expect(installed.visibleInstanceCount).toBe(0);
+    camera.aspect=2;camera.updateProjectionMatrix();
+    installed.updateView(camera);
+    expect(installed.visibleInstanceCount).toBe(1);
+    camera.rotateZ(Math.PI/2);
+    installed.updateView(camera);
+    expect(installed.visibleInstanceCount).toBe(0);
+  }finally{installed.dispose();now.mockRestore();}
+});
+test('a small camera move or turn immediately reveals placements at the frustum edge',()=>{
+  const now=vi.spyOn(performance,'now').mockReturnValue(1000);
+  world=new RAPIER.World({x:0,y:-9.81,z:0});
+  const part=makePart();part.placements=[{...part.placements[0],position:[5.5,10,0]}];
+  part.visibilityBounds={sourceModel:part.name,inherited:false,bounds:{center:[0,0,0],min:[-.1,-.1,-.1],max:[.1,.1,.1],radius:.1}};
+  const installed=installNativeScene(world,new Scene(),[part]),camera=new PerspectiveCamera(55,1,.1,150);
+  try{
+    installed.updateView(camera);
+    expect(installed.visibleInstanceCount).toBe(0);
+    camera.position.x=.35;
+    installed.updateView(camera);
+    expect(installed.visibleInstanceCount).toBe(1);
+    camera.position.x=0;
+    installed.updateView(camera);
+    expect(installed.visibleInstanceCount).toBe(0);
+    camera.rotateY(-.04);
+    installed.updateView(camera);
+    expect(installed.visibleInstanceCount).toBe(1);
+  }finally{installed.dispose();now.mockRestore();}
+});
+test('a timed object becomes eligible immediately when its hour begins',()=>{
+  const now=vi.spyOn(performance,'now').mockReturnValue(1000);
+  world=new RAPIER.World({x:0,y:-9.81,z:0});
+  const part=makePart();part.placements=[{...part.placements[0],position:[0,10,0]}];
+  part.definition={id:103,model:part.name,dictionary:'test',section:'tobj',drawDistance:120,timeOn:6,timeOff:18};
+  const installed=installNativeScene(world,new Scene(),[part]),camera=new PerspectiveCamera(55,1,.1,150);
+  try{
+    installed.setTime(359);installed.updateView(camera);
+    expect(installed.visibleInstanceCount).toBe(0);
+    installed.setTime(360);installed.updateView(camera);
+    expect(installed.visibleInstanceCount).toBe(1);
+  }finally{installed.dispose();now.mockRestore();}
+});
+test('a restored map placement is selected on the next frame with a stationary camera',()=>{
+  const now=vi.spyOn(performance,'now').mockReturnValue(1000);
+  world=new RAPIER.World({x:0,y:-9.81,z:0});
+  const part=makePart();part.placements=[{...part.placements[0],position:[0,10,0]}];
+  const installed=installNativeScene(world,new Scene(),[part]),camera=new PerspectiveCamera(55,1,.1,150);
+  try{
+    const handle=[...installed.sources.keys()][0];
+    installed.updateView(camera);
+    expect(installed.visibleInstanceCount).toBe(1);
+    expect(installed.setPlacementHidden(handle,true)).toBe(true);
+    installed.updateView(camera);
+    expect(installed.visibleInstanceCount).toBe(0);
+    expect(installed.setPlacementHidden(handle,false)).toBe(true);
+    installed.updateView(camera);
+    expect(installed.visibleInstanceCount).toBe(1);
+    expect(world.getCollider(handle).isEnabled()).toBe(true);
+  }finally{installed.dispose();now.mockRestore();}
+});
 test('map draw-last overrides isolate one placement and preserve its scorched lighting and collision',()=>{
  world=new RAPIER.World({x:0,y:-9.81,z:0});const installed=installNativeScene(world,new Scene(),[makePart()]),meshes:any[]=[];installed.root.traverse(o=>{if((o as any).isMesh)meshes.push(o);});const sibling=meshes[1].material,handle=[...installed.sources].find(([,s])=>s.placement?.position[0]===0)![0],count=world.colliders.len();
  installed.setPlacementScorched(handle,true);expect(installed.setPlacementDrawLast(handle,true)).toBe(true);const selected=[meshes[0].material].flat();expect(selected.every(m=>m.transparent&&m.alphaTest===100/255&&m.userData.nativeRenderScorched.value)).toBe(true);expect(meshes[1].material).toBe(sibling);expect(world.colliders.len()).toBe(count);expect(installed.setPlacementDrawLast(handle,false)).toBe(true);expect([meshes[0].material].flat().every(m=>m.userData.nativeRenderScorched.value)).toBe(true);installed.dispose();expect(installed.setPlacementDrawLast(handle,true)).toBe(false);
@@ -111,6 +200,121 @@ test('native scene rollback removes earlier objects when later visual bounds fai
   const invalid = makePart(); invalid.placements[0].position[0] = 1e7;
   expect(() => installNativeScene(world, scene, [makePart(), invalid])).toThrow('bounds');
   expect(scene.children).toHaveLength(0); expect(world.bodies.len()).toBe(0); expect(world.colliders.len()).toBe(0);
+});
+test('routine matrix refresh skips static placements while an uprooted prop updates its own mesh', () => {
+  world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+  const scene = new Scene(); scene.matrixAutoUpdate = false;
+  const installed = installNativeScene(world, scene, [makePart()]);
+  try {
+    const [prop, sibling] = installed.root.children[0].children;
+    const mesh = prop.children.find(child => child instanceof Mesh)!;
+    const before = new Vector3().setFromMatrixPosition(mesh.matrixWorld);
+    const updateSibling = vi.spyOn(sibling, 'updateMatrixWorld');
+    scene.updateMatrixWorld();
+    expect(updateSibling).not.toHaveBeenCalled();
+
+    const handle = [...installed.sources].find(([, source]) => source.placement?.position[0] === 0)![0];
+    const stationary = { x: 0, y: 0, z: 0 };
+    expect(installed.uprootPlacement(handle, { mass: 100, turnMass: 200, elasticity: .1, damping: 0, linvel: stationary, angvel: stationary })).toBe(true);
+    const displacement = { x: 3, y: 2, z: -4 };
+    world.getCollider(handle).parent()!.setTranslation(displacement, true);
+    installed.syncMoving();
+    scene.updateMatrixWorld();
+    const after = new Vector3().setFromMatrixPosition(mesh.matrixWorld);
+    expect(after.distanceTo(before.add(displacement))).toBeLessThan(1e-6);
+    expect(updateSibling).not.toHaveBeenCalled();
+    scene.updateMatrixWorld(true);
+    expect(updateSibling).toHaveBeenCalledWith(true);
+    expect(new Vector3().setFromMatrixPosition(mesh.matrixWorld)).toEqual(after);
+  } finally { installed.dispose(); }
+});
+test('light transforms stay cached until their placement moves',()=>{
+  world=new RAPIER.World({x:0,y:0,z:0});
+  const part=makePart();
+  part.model.geometries[0].effects=[{type:4,position:[0,0,1]}];
+  const installed=installNativeScene(world,new Scene(),[part]);
+  const camera=new PerspectiveCamera(60,2,.1,500);
+  camera.position.set(5,10,30);camera.lookAt(5,0,0);
+  try{
+    installed.updateView(camera);
+    const [first,second]=installed.litPlacements();
+    expect(first.matrix.slice(12,15)).toEqual([0,0,0]);
+    expect(installed.litPlacements()[0]).toBe(first);
+    const [handle]=installed.sources.keys(),zero={x:0,y:0,z:0};
+    expect(installed.uprootPlacement(handle,{mass:100,turnMass:200,elasticity:.1,damping:0,linvel:zero,angvel:zero})).toBe(true);
+    world.getCollider(handle).parent()!.setTranslation({x:3,y:2,z:-4},true);
+    installed.syncMoving();
+    installed.updateView(camera);
+    const [moved,same]=installed.litPlacements(),[x,y,z]=moved.matrix.slice(12,15);
+    expect(moved.id).toBe(first.id);
+    expect([x,y,z].map(v=>Math.round(v*1e6)/1e6)).toEqual([3,4,2]);
+    expect(first.matrix.slice(12,15)).toEqual([0,0,0]);
+    expect(same).toBe(second);
+  }finally{installed.dispose();}
+});
+test('an uprooted prop receives shadows at its settled pose before and after a retained window swap', () => {
+  world = new RAPIER.World({ x: 0, y: 0, z: 0 });
+  const part = referencedPart();
+  part.placements.length = 1;
+  part.sourceRefs!.length = 1;
+  part.collision = { ...part.collision!, spheres: [], boxes: [], mesh: {
+    positions: new Float32Array([-2, -2, 0, 2, -2, 0, 2, 2, 0, -2, 2, 0]),
+    indices: new Uint32Array([0, 1, 2, 0, 2, 3]), materials: new Uint8Array(2), lights: new Uint8Array([0x35, 0x35]),
+  } };
+  const fixture = 'settled-prop', scene = new Scene();
+  let installed = installNativeScene(world, scene, [part], { datasetIdentity: fixture });
+  try {
+    const handle = [...installed.sources.keys()][0], body = world.getCollider(handle).parent()!;
+    const center = { x: 20, y: 5, z: -3 }, footprint = { center, side: { x: 1, z: 0 }, front: { x: 0, z: 1 }, depth: 4 };
+    const nearProp = () => [...installed.physicalObjectSearchPlacements({x:20,y:3},1)];
+    expect(nearProp()).toEqual([]);
+    const stationary = { x: 0, y: 0, z: 0 };
+    const before = installed.shadowReceiverRevision;
+    expect(installed.uprootPlacement(handle, { mass: 100, turnMass: 200, elasticity: .1, damping: 0, linvel: stationary, angvel: stationary })).toBe(true);
+    expect(installed.shadowReceiverRevision).toBe(before + 1);
+    body.setTranslation({ ...center, y: 4 }, true);
+    body.setRotation({ x: 0, y: Math.sin(Math.PI / 8), z: 0, w: Math.cos(Math.PI / 8) }, true);
+    expect(nearProp()).toEqual([expect.objectContaining({kind:'object',position:{x:20,y:3,z:4}})]);
+    for (let i = 0; i < 10; i++) expect(installed.settleMoving()).toEqual([]);
+    expect(installed.settleMoving()).toEqual([handle]);
+    expect(nearProp()).toHaveLength(1);
+    world.step();
+    installed.syncShadowReceiverRevision();
+    expect(installed.shadowReceiverRevision).toBe(before + 2);
+    const atSettledPose = installed.shadowReceivers(footprint);
+    expect(atSettledPose.chunks.map(chunk => chunk.handle)).toEqual([handle]);
+    expect(atSettledPose.vertexCount).toBeGreaterThan(0);
+    expect(atSettledPose.chunks[0].geometry.positions[1]).toBeCloseTo(4);
+    expect(installed.shadowReceivers({ ...footprint, center: { x: 0, y: 1, z: 0 } }).chunks).toHaveLength(0);
+    const pose = installed.root.children[0].children[0].matrixWorld.clone();
+
+    installed = installed.replace([part], undefined, fixture);
+    expect(installed.reusedPlacementCount).toBe(1);
+    expect(world.getCollider(handle).parent()!.isFixed()).toBe(true);
+    expect(installed.placementInfo(handle)?.uprooted).toBe(true);
+    expect(nearProp()).toHaveLength(1);
+    expect(installed.root.children[0].children[0].matrixWorld.equals(pose)).toBe(true);
+    expect(installed.shadowReceivers(footprint)).toEqual(atSettledPose);
+
+    const revision = installed.shadowReceiverRevision;
+    installed.setPlacementCollision(handle, false);
+    expect(nearProp()).toHaveLength(1);
+    expect(installed.shadowReceivers(footprint).vertexCount).toBe(0);
+    expect(installed.shadowReceiverRevision).toBe(revision + 1);
+    installed.setPlacementCollision(handle, false);
+    expect(installed.shadowReceiverRevision).toBe(revision + 1);
+    world.step();
+    installed.setPlacementCollision(handle, true);
+    expect(installed.shadowReceiverRevision).toBe(revision + 1);
+    expect(installed.shadowReceivers(footprint).vertexCount).toBe(0);
+    world.step();
+    installed.syncShadowReceiverRevision();
+    expect(installed.shadowReceiverRevision).toBe(revision + 2);
+    expect(installed.shadowReceivers(footprint)).toEqual(atSettledPose);
+    expect(installed.removePlacement(handle)).toBeDefined();
+    expect(installed.shadowReceiverRevision).toBe(revision + 3);
+    expect(installed.shadowReceivers(footprint).vertexCount).toBe(0);
+  } finally { installed.dispose(); }
 });
 test('missing collision and transformed scene roots are explicit installation decisions', () => {
   world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }); const scene = new Scene(), part = makePart(); part.collision = undefined;
@@ -276,6 +480,30 @@ test('retained-position checks use the actual standing or crouched capsule and n
 const referencedPart=()=>{
  const part=makePart();part.sourceRefs=part.placements.map((_,index)=>({namespace:'primary',index,format:'text',sourceName:'base.ipl'}));return part;
 };
+test('a retained interior layout keeps its occupied tiles across a streamed window replacement',()=>{
+ world=new RAPIER.World({x:0,y:0,z:0});
+ const part=referencedPart(),identity='interior-fixture';
+ part.placements=[{...part.placements[0],interior:8}];part.sourceRefs!.length=1;
+ part.definition={id:part.placements[0].modelId,model:part.name,dictionary:'fixture',section:'objs',interiorRooms:[{
+  type:2,groupId:1,position:[0,0,0],width:8,depth:7,height:4,rotation:0,door:6,seed:0,status:50,
+  doorRanges:[[-1,-1],[-1,-1],[-1,-1]],windowRanges:[[-1,-1],[-1,-1],[-1,-1]],exclusions:[[-1,-1,-1,-1],[-1,-1,-1,-1],[-1,-1,-1,-1]],
+ }]};
+ const [x,y,z]=part.collision!.bounds.center,center={x,y:z,z:-y},roomTick=(scene:ReturnType<typeof installNativeScene>)=>scene.updateInteriorGroups(8,center,center,false);
+ let installed=installNativeScene(world,new Scene(),[part],{datasetIdentity:identity});
+ try{
+  roomTick(installed);
+  const room=installed.activeInteriorRooms()[0];
+  expect(room.placeFloorFurniture({width:1,depth:1,allowsWindow:false,tall:false,maxAngle:0},{x:2,y:2,lift:0,turn:0},()=>0,()=>123)).toBe(123);
+  installed=installed.replace([structuredClone(part)],undefined,identity);
+  roomTick(installed);
+  expect(installed.activeInteriorRooms()[0]).toBe(room);
+  expect(room.tileAt(2,2)).toBe(5);
+  installed.updateInteriorGroups(0,center,center,false);
+  expect(installed.activeInteriorRooms()).toHaveLength(0);
+  roomTick(installed);
+  expect(installed.activeInteriorRooms()[0].tileAt(2,2)).toBe(0);
+ }finally{installed.dispose();}
+});
 test('object-brain source keys survive streamed reindexing and mutations reject retired placements',()=>{
  world=new RAPIER.World({x:0,y:-9.81,z:0});const part=referencedPart(),models=new Set([part.name]);
  const installed=installNativeScene(world,new Scene(),[part],{datasetIdentity:'brain-fixture'}),before=installed.modelPlacementsNear(models,0,0,50);
@@ -283,14 +511,38 @@ test('object-brain source keys survive streamed reindexing and mutations reject 
  const nextPart=referencedPart();nextPart.placements=[{...part.placements[1]},{...part.placements[1],position:[20,0,0]}];nextPart.sourceRefs=[1,2].map(index=>({namespace:'district:1:primary',index,format:'text',sourceName:'base.ipl'}));
  const next=installed.replace([nextPart],undefined,'brain-fixture'),camera=new PerspectiveCamera(60,1,.1,1000);camera.position.set(10,30,40);camera.lookAt(10,0,0);camera.updateMatrixWorld(true);
  const bodyAt=(x:number)=>world.getCollider([...next.sources].find(([,source])=>source.placement?.position[0]===x)![0])!.parent()!;
+ expect([...next.objectSearchPlacements(part.name)].map(p=>p.position.x)).toEqual([20]);
  // Resolve a previously issued key before the new scene has answered any placement queries.
  expect(next.setModelPlacementTaken(before[1].key,true)).toBe(true);expect(bodyAt(10).isEnabled()).toBe(false);expect(bodyAt(20).isEnabled()).toBe(true);expect(next.visibleInstanceCount).toBe(1);
  expect(next.setModelPlacementTaken(before[0].key,true)).toBe(false);expect(next.setModelPlacementHidden(before[0].key,true)).toBe(false);
  expect(next.modelPlacementsNear(models,0,0,50)[0].key).toBe(before[1].key);
  expect(next.setModelPlacementTaken(before[1].key,false)).toBe(true);expect(bodyAt(10).isEnabled()).toBe(true);next.updateView(camera);expect(next.visibleInstanceCount).toBe(2);
+ next.setModelPlacementCollision(before[1].key,false);
+ expect(bodyAt(10).collider(0).isEnabled()).toBe(false);expect(bodyAt(20).collider(0).isEnabled()).toBe(true);
+ expect([...next.objectSearchPlacements(103)].map(p=>p.key)).toContain(before[1].key);
+ next.setModelPlacementCollision(before[1].key,true);
  expect(next.setModelPlacementHidden(before[1].key,true)).toBe(true);expect(next.visibleInstanceCount).toBe(1);expect(bodyAt(10).isEnabled()).toBe(true);expect(next.setModelPlacementHidden(before[1].key,false)).toBe(true);camera.position.x+=2;camera.updateMatrixWorld(true);next.updateView(camera);expect(next.visibleInstanceCount).toBe(2);
  expect(installed.modelPlacementsNear(models,0,0,50)).toEqual([]);expect(installed.setModelPlacementTaken(before[1].key,false)).toBe(false);
  next.dispose();expect(next.modelPlacementsNear(models,0,0,50)).toEqual([]);expect(next.setModelPlacementTaken(before[1].key,false)).toBe(false);expect(next.setModelPlacementHidden(before[1].key,false)).toBe(false);
+});
+
+test('a visual-only LOD exposes distinct source keys even when coordinates round together',()=>{
+ world=new RAPIER.World({x:0,y:-9.81,z:0});
+ const part=referencedPart();
+ part.definition={id:103,model:part.name,dictionary:'test',section:'objs',drawDistance:400};
+ part.placements[0].position=[0,10,0];part.placements[1].position=[.002,10,0];
+ const scene=new Scene(),installed=installNativeScene(world,scene,[part],{datasetIdentity:'lod-flag-fixture'});
+ try{
+  const [first,second]=[...installed.objectSearchPlacements(103)];
+  expect(first.kind).toBe('lod');expect(second.kind).toBe('lod');expect(first.key).not.toBe(second.key);
+  expect(installed.sources.size).toBe(0);
+  expect(installed.setModelPlacementHidden(second.key,true)).toBe(true);
+  installed.updateView(new PerspectiveCamera(55,1,.1,750));
+  expect(installed.visibleInstanceCount).toBe(1);
+  expect(installed.root.children[0].children.map(p=>p.visible)).toEqual([true,false]);
+  expect(installed.setModelPlacementTaken(first.key,true)).toBe(true);
+  expect([...installed.objectSearchPlacements(part.name)].map(p=>p.key)).toEqual([second.key]);
+ }finally{installed.dispose();}
 });
 test('uncatalogued object-brain keys preserve exact pose identity across placement reordering',()=>{
  world=new RAPIER.World({x:0,y:-9.81,z:0});const part=makePart();part.placements[1].position=[0,0,10];
@@ -394,6 +646,34 @@ test('scene texture ownership survives failed swaps and reuses only an explicit 
  expect(world.colliders.len()).toBe(0);expect(scene.children).toHaveLength(0);expect(unspecified.root.children).toHaveLength(0);
 });
 
+test('prebuilding a sharper terrain variant changes the rendered mip without replacing retained colliders',()=>{
+ world=new RAPIER.World({x:0,y:-9.81,z:0});const scene=new Scene();
+ const full=referencedPart();full.textures=decodeModelTextures(full.model,txdFixture(textureFixture({width:256,height:256})),undefined,['native.txd']);
+ const distant={...full,textures:distantModelTextures(full.textures),distantTextures:true};
+ const texture=(root:Group)=>{
+  let map:THREE.Texture|undefined;
+  root.traverse(object=>{const mesh=object as THREE.Mesh;if(mesh.isMesh)for(const material of [mesh.material].flat())map??=(material as THREE.MeshBasicMaterial).map??undefined;});
+  return map as THREE.DataTexture;
+ };
+ const old=installNativeScene(world,scene,[distant],{datasetIdentity:'fixture'}),reduced=texture(old.root),handles=[...old.sources.keys()];
+ expect(reduced.image.width).toBe(128);
+ const job=old.prebuild([full],'fixture')!;
+ try{
+  while(!job.step(100)){}
+  const prepared=job.result()!;
+  expect(texture(prepared.visuals.get(0)!.root).image.width).toBe(256);
+  expect(texture(old.root)).toBe(reduced);
+  const next=old.replace([full],undefined,'fixture',undefined,prepared);
+  try{
+   expect(texture(next.root).image.width).toBe(256);
+   expect([...next.sources.keys()]).toEqual(handles);
+   expect(next.retiredModelCount).toBe(1);
+   const again=next.replace([distant],undefined,'fixture');
+   try{expect(texture(again.root)).toBe(reduced);}finally{again.dispose();}
+  }finally{next.dispose();}
+ }finally{job.dispose();old.dispose();}
+});
+
 test('candidate support queries see unstepped colliders, ignore retiring terrain and do not advance the live body',()=>{
  world=new RAPIER.World({x:0,y:-9.81,z:0});const scene=new Scene(),surface={material:0,flags:0,brightness:0,light:0};
  const floor=makePart();floor.placements=floor.placements.slice(0,1);floor.placements[0].position=[30,0,0];
@@ -421,6 +701,91 @@ test('a water-supported retained player needs capsule clearance but no floor in 
   expect(assertNativeSceneSupport([part],center,false,water)).toEqual(foot);
  }
  installed.dispose();
+});
+
+test('automatic walking windows accept shallow floor contact and still reject walls, low ceilings and deep overlap',()=>{
+ world=new RAPIER.World({x:0,y:-9.81,z:0});
+ const floor=world.createCollider(RAPIER.ColliderDesc.cuboid(4,.25,4).setTranslation(0,-.25,0));
+ const options={allowRestingGroundContact:true};
+ for(const crouched of [false,true]){
+  const capsuleHeight=crouched?.65:.9;
+  const center={x:0,y:capsuleHeight-.002,z:0};
+  expect(()=>assertInstalledSceneSupport(world,[floor.handle],center,crouched)).toThrow('obstructs');
+  expect(assertInstalledSceneSupport(world,[floor.handle],center,crouched,options).y).toBeCloseTo(-.002,6);
+  expect(()=>assertInstalledSceneSupport(world,[floor.handle],{...center,y:center.y-.03},crouched,options)).toThrow('obstructs');
+  const wall=world.createCollider(RAPIER.ColliderDesc.cuboid(.25,2,4).setTranslation(.547,center.y,0));
+  const ceiling=world.createCollider(RAPIER.ColliderDesc.cuboid(4,.25,4)
+   .setTranslation(0,center.y+capsuleHeight+.25-.003,0));
+  for(const blocker of [wall,ceiling]){
+   expect(()=>assertInstalledSceneSupport(world,[floor.handle,blocker.handle],center,crouched,options)).toThrow('obstructs');
+   world.removeCollider(blocker,false);
+  }
+ }
+});
+
+test('a following window keeps a sliding player on the same steep collider and checks new geometry',()=>{
+ world=new RAPIER.World({x:0,y:-9.81,z:0});
+ const makeSlope=()=>world.createCollider(RAPIER.ColliderDesc.trimesh(
+  new Float32Array([-4,-8,-4,4,-8,-4,4,8,4,-4,8,4]),new Uint32Array([0,2,1,0,3,2])));
+ const slope=makeSlope(),center={x:0,y:.95,z:0};
+ const options={allowRestingGroundContact:true,previousSources:new Set([slope.handle])};
+ expect(()=>assertInstalledSceneSupport(world,[slope.handle],center,false)).toThrow('does not support');
+ expect(assertInstalledSceneSupport(world,[slope.handle],center,false,options).y).toBeCloseTo(.05);
+ const unrelatedSlope=makeSlope();
+ expect(()=>assertInstalledSceneSupport(world,[unrelatedSlope.handle],center,false,options)).toThrow('does not support');
+ const wall=world.createCollider(RAPIER.ColliderDesc.cuboid(.1,1,1).setTranslation(.29,center.y,0));
+ expect(()=>assertInstalledSceneSupport(world,[slope.handle,wall.handle],center,false,options)).toThrow('obstructs');
+ slope.setEnabled(false);
+ expect(()=>assertInstalledSceneSupport(world,[slope.handle],center,false,options)).toThrow('does not support');
+});
+
+test('a scripted destination accepts air and resting overlap while still detecting blocked placement',()=>{
+ world=new RAPIER.World({x:0,y:-9.81,z:0});
+ const floor=world.createCollider(RAPIER.ColliderDesc.cuboid(4,.25,4).setTranslation(0,-.25,0));
+ const candidate=[floor.handle],air={x:0,y:4,z:0},touching={x:0,y:.8997,z:0};
+ expect(assertInstalledPedClearance(world,candidate,air,false).y).toBeCloseTo(3.1);
+ expect(assertInstalledPedClearance(world,candidate,touching,false).y).toBeCloseTo(-.0003,5);
+ expect(()=>assertInstalledSceneSupport(world,candidate,air,false)).toThrow('does not support');
+ expect(()=>assertInstalledSceneSupport(world,candidate,touching,false)).toThrow('obstructs');
+ const obstruction=world.createCollider(RAPIER.ColliderDesc.cuboid(.5,.3,.5).setTranslation(0,4,0));
+ expect(()=>assertInstalledPedClearance(world,[floor.handle,obstruction.handle],air,false)).toThrow('obstructs');
+});
+
+test('a scripted ped origin can use the controller lift through the floor of the incoming window',()=>{
+ world=new RAPIER.World({x:0,y:0,z:0});
+ const floor=world.createCollider(RAPIER.ColliderDesc.cuboid(4,.25,4).setTranslation(0,-.25,0));
+ const center={x:0,y:-.1,z:0},candidate=[floor.handle];
+ expect(()=>assertInstalledPedClearance(world,candidate,center,false)).toThrow('obstructs');
+ expect(assertInstalledPedClearance(world,candidate,center,false,true).y).toBeCloseTo(-1);
+ // Include the headroom at the maximum recovery height, even though it is above the authored capsule.
+ const ceiling=world.createCollider(RAPIER.ColliderDesc.cuboid(4,2,4).setTranslation(0,3.6,0));
+ expect(()=>assertInstalledPedClearance(world,[floor.handle,ceiling.handle],center,false,true)).toThrow('obstructs');
+ ceiling.setSensor(true);
+ expect(assertInstalledPedClearance(world,[floor.handle,ceiling.handle],center,false,true).y).toBeCloseTo(-1);
+});
+
+test('floating boat clearance checks the repositioned hull against incoming geometry',()=>{
+ world=new RAPIER.World({x:0,y:0,z:0});
+ const boat=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setLinvel(0,0,6));
+ world.createCollider(RAPIER.ColliderDesc.cuboid(.45,.3,1.4).setTranslation(0,0,1),boat);
+ const hullBounds:ColModel['bounds']={min:[-.45,-.4,-.3],max:[.45,2.4,.3],center:[0,1,0],radius:1.5};
+ world.step();
+ boat.setTranslation({x:10,y:0,z:0},true);
+ boat.setRotation({x:0,y:Math.SQRT1_2,z:0,w:Math.SQRT1_2},true);
+ const retired=world.createCollider(RAPIER.ColliderDesc.cuboid(.5,.5,.5).setTranslation(12,0,0));
+ const seabed=world.createCollider(RAPIER.ColliderDesc.cuboid(20,1,20).setTranslation(10,-5,0));
+ const sensor=world.createCollider(RAPIER.ColliderDesc.ball(.5).setTranslation(12,0,0).setSensor(true));
+ const fender=world.createCollider(RAPIER.ColliderDesc.cuboid(.25,.5,.5).setTranslation(12.64,0,0));
+ const pier=world.createCollider(RAPIER.ColliderDesc.trimesh(
+  new Float32Array([12,-1,-1,12,1,-1,12,0,1]),new Uint32Array([0,1,2])));
+ const waterWindow=[seabed.handle,sensor.handle,fender.handle];
+ const pose={position:boat.translation(),rotation:boat.rotation(),velocity:boat.linvel()};
+ expect(()=>assertInstalledBoatClearance(world,waterWindow,boat,hullBounds)).not.toThrow();
+ expect(()=>assertInstalledBoatClearance(world,[...waterWindow,pier.handle],boat,hullBounds)).toThrow('obstructs the occupied boat');
+ pier.setEnabled(false);
+ expect(()=>assertInstalledBoatClearance(world,[...waterWindow,pier.handle],boat,hullBounds)).not.toThrow();
+ expect(retired.isValid()).toBe(true);
+ expect({position:boat.translation(),rotation:boat.rotation(),velocity:boat.linvel()}).toEqual(pose);
 });
 for(const water of [{waterLevel:undefined,swimming:true},{waterLevel:0,swimming:false},{waterLevel:-2,swimming:true},{waterLevel:Infinity,swimming:true},{waterLevel:NaN,swimming:true}])test(`shallow/dry/invalid water cannot replace ground support: ${JSON.stringify(water)}`,()=>{
  world=new RAPIER.World({x:0,y:0,z:0});const center={x:0,y:.1,z:0};
@@ -523,6 +888,130 @@ test('a window pre-built across steps commits with its instances and new collide
  expect(next.prebuild([referencedPart()],'elsewhere')).toBeUndefined();
  const spare=next.prebuild([referencedPart()],'fixture')!;spare.dispose();expect(spare.step(10)).toBe(false);expect(spare.result()).toBeUndefined();
  next.dispose();expect(world.colliders.len()).toBe(0);
+});
+
+test('a prepared window shares its placement plans through support preview and commit',()=>{
+ world=new RAPIER.World({x:0,y:-9.81,z:0});const scene=new Scene();
+ const old=installNativeScene(world,scene,[referencedPart()],{datasetIdentity:'fixture'});
+ const part=referencedPart();part.placements.push({...part.placements[0],position:[20,0,0]});
+ part.sourceRefs!.push({namespace:'primary',index:2,format:'text',sourceName:'base.ipl'});
+ const collision=vi.spyOn(collisionPlanning,'planSceneCollision');
+ const window=vi.spyOn(windowPlanning,'planSceneWindow');
+ try{
+  const job=old.prebuild([part],'fixture')!;while(!job.step(100)){}
+  const built=job.result()!;
+  const handles=old.previewHandles(built);
+  expect(new Set(handles).size).toBe(9);
+  const next=old.replace([part],candidate=>expect(new Set(candidate.sources.keys())).toEqual(new Set(handles)),'fixture',undefined,built);
+  built.dispose();next.dispose();
+  expect(collision).toHaveBeenCalledTimes(1);
+  expect(window).toHaveBeenCalledTimes(1);
+ }finally{collision.mockRestore();window.mockRestore();old.dispose();}
+});
+
+test('a prepared collision layout cannot install another destination in the same dataset',()=>{
+ world=new RAPIER.World({x:0,y:-9.81,z:0});const scene=new Scene();
+ const old=installNativeScene(world,scene,[referencedPart()],{datasetIdentity:'fixture'});
+ const part=referencedPart(),input=[part];
+ part.placements[0].position=[20,0,0];
+ const job=old.prebuild(input,'fixture')!;while(!job.step(100)){}
+ const built=job.result()!,prepared=[...built.physical.values()][0];
+ input[0]=referencedPart();input[0].placements[0].position=[40,0,0];
+ try{
+  const next=old.replace(input,undefined,'fixture',undefined,built);
+  expect(next.reusedPlacementCount).toBe(1);
+  expect([...new Set([...next.sources.values()].map(source=>source.placement?.position[0]))]).toEqual([40,10]);
+  expect(new Set([...next.sources.keys()].map(handle=>world.getCollider(handle).parent()?.translation().x))).toEqual(new Set([40,10]));
+  expect(next.root.children).not.toContain(built.visuals.get(0)!.root);
+  built.dispose();expect(prepared.body.isValid()).toBe(false);
+  next.dispose();expect(world.colliders.len()).toBe(0);
+ }finally{built.dispose();old.dispose();}
+});
+
+test('prepared terrain supports candidate checks without affecting live physics before commit',()=>{
+ world=new RAPIER.World({x:0,y:-9.81,z:0});const scene=new Scene();
+ const floor=referencedPart(),surface={material:0,flags:0,brightness:0,light:0};
+ floor.collision={...floor.collision!,spheres:[],boxes:[{min:[-2,-2,-1],max:[2,2,0],surface}],mesh:{positions:new Float32Array(),indices:new Uint32Array(),materials:new Uint8Array(),lights:new Uint8Array()}};
+ const old=installNativeScene(world,scene,[floor],{datasetIdentity:'fixture'});
+ const originalHandles=[...old.sources.keys()];
+ world.getCollider(originalHandles[1]).parent()!.setEnabled(false);
+ const part={...floor,placements:[{...floor.placements[0],position:[40,0,0] as [number,number,number]},floor.placements[1],
+  {...floor.placements[0],position:[20,0,0] as [number,number,number]}],sourceRefs:[...floor.sourceRefs!,{...floor.sourceRefs![0],index:2}]};
+ const player={x:20,y:.925,z:0};
+ const liveFloor=(x:number)=>world.castRay(new RAPIER.Ray({x,y:2,z:0},{x:0,y:-1,z:0}),3,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
+ const job=old.prebuild([part],'fixture')!;while(!job.step(100)){}
+ const built=job.result()!;
+ try{
+  const falling=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(20,.4,0));
+  world.createCollider(RAPIER.ColliderDesc.ball(.15),falling);
+  for(let i=0;i<25;i++)world.step();
+  expect(falling.translation().y).toBeLessThan(-.2);
+  expect(liveFloor(0)?.collider.handle).toBe(originalHandles[0]);
+  expect(liveFloor(20)).toBeNull();expect(liveFloor(40)).toBeNull();
+  const handles=old.previewHandles(built)!;expect(handles).toHaveLength(3);
+  expect(()=>assertInstalledSceneSupport(world,originalHandles,player,false)).toThrow('does not support');
+  expect(assertInstalledSceneSupport(world,handles,player,false).y).toBeCloseTo(.025);
+  expect(assertInstalledSceneSupport(world,handles,{...player,x:40},false).y).toBeCloseTo(.025);
+  expect(()=>assertInstalledSceneSupport(world,handles,{...player,x:0},false)).toThrow('does not support');
+  expect(()=>assertInstalledSceneSupport(world,handles,{...player,x:10},false)).toThrow('does not support');
+  expect(()=>assertInstalledPedClearance(world,handles,{x:40,y:.4,z:0},false)).toThrow('obstructs');
+  const car=world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(20,.5,0));
+  expect(assertNativeVehicleTerrainSupport(world,handles,car,[{start:{x:0,y:0,z:0},lineLength:1}]).y).toBeCloseTo(0);
+  const next=old.replace([part],candidate=>{
+   expect(candidate.reusedPlacementCount).toBe(1);
+   expect(new Set(candidate.sources.keys())).toEqual(new Set(handles));
+   expect(assertInstalledSceneSupport(world,candidate.sources.keys(),player,false).y).toBeCloseTo(.025);
+   expect(assertInstalledSceneSupport(world,candidate.sources.keys(),{...player,x:40},false).y).toBeCloseTo(.025);
+  },'fixture',undefined,built);
+  world.step();expect(liveFloor(0)).toBeNull();expect(liveFloor(10)).toBeNull();
+  expect(handles).toContain(liveFloor(20)?.collider.handle);expect(handles).toContain(liveFloor(40)?.collider.handle);
+  expect(originalHandles.filter(handle=>next.sources.has(handle))).toHaveLength(1);
+  next.dispose();
+ }finally{built.dispose();old.dispose();}
+});
+
+test('committing a prepared window after another swap reconciles against the current owner',()=>{
+ world=new RAPIER.World({x:0,y:-9.81,z:0});const scene=new Scene();
+ const old=installNativeScene(world,scene,[referencedPart()],{datasetIdentity:'fixture'});
+ const destination=referencedPart();
+ destination.placements.push({...destination.placements[0],position:[20,0,0]});
+ destination.sourceRefs!.push({...destination.sourceRefs![0],index:2});
+ const job=old.prebuild([destination],'fixture')!;
+ while(!job.step(100)){}
+ const built=job.result()!,different={...destination,placements:[...destination.placements]};
+ const unused=[...built.physical.values()][0];
+ different.placements[0]={...destination.placements[0],position:[40,0,0]};
+ const current=old.replace([different],undefined,'fixture');
+ try{
+  expect(current.previewHandles(built)).toBeUndefined();
+  const next=current.replace([destination],candidate=>{
+   expect(candidate.reusedPlacementCount).toBe(2);
+   expect([...new Set([...candidate.sources.values()].map(source=>source.placement?.position[0]))]).toEqual([0,10,20]);
+  },'fixture',undefined,built);
+  expect(unused.body.collider(0).isEnabled()).toBe(false);
+  built.dispose();expect(unused.body.isValid()).toBe(false);expect(world.colliders.len()).toBe(next.sources.size);
+  next.dispose();expect(world.colliders.len()).toBe(0);
+ }finally{built.dispose();current.dispose();}
+});
+
+test('rejecting a prepared terrain swap releases the candidate collision and preserves the live window',()=>{
+ world=new RAPIER.World({x:0,y:-9.81,z:0});const scene=new Scene();
+ const old=installNativeScene(world,scene,[referencedPart()],{datasetIdentity:'fixture'});
+ const part=referencedPart();part.placements[0].position=[20,0,0];
+ const job=old.prebuild([part],'fixture')!;while(!job.step(100)){}
+ const built=job.result()!,oldHandles=[...old.sources.keys()];
+ const incoming=[...built.physical.values()][0];
+ try{
+  expect(()=>old.replace([part],candidate=>{
+   expect(candidate.sources.has(incoming.sources.keys().next().value!)).toBe(true);
+   throw Error('reject candidate');
+  },'fixture',undefined,built)).toThrow('reject candidate');
+  expect(incoming.body.isValid()).toBe(false);
+  expect(scene.children).toEqual([old.root]);
+  expect([...old.sources.keys()]).toEqual(oldHandles);
+  expect(world.colliders.len()).toBe(oldHandles.length);
+  expect(world.getCollider(oldHandles[0]).isEnabled()).toBe(true);
+ }finally{built.dispose();old.dispose();}
 });
 
 test('map attractor identities survive placement reindexing and reject removed or disposed source entities',()=>{

@@ -7,12 +7,15 @@ import { AnimationControls } from './AnimationControls';
 import type { IdeAssociation } from './ide';
 import type { ImgEntry } from './img';
 import type { ModelTexture } from './modelTextures';
-import { ModelPreview } from './ModelPreview';
+import type { ModelPreview } from './ModelPreview';
 import type { DffModel } from './dff';
+import { WorkshopArchive } from './workshopArchive';
 import './workshop.css';
 const get = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const preview = new ModelPreview(get('model-canvas')), input = get<HTMLInputElement>('model-file'), status = get('status');
-const animationControls = new AnimationControls(preview);
+const input = get<HTMLInputElement>('model-file'), status = get('status');
+const collisionControl = get<HTMLInputElement>('show-collision');
+let preview: ModelPreview | undefined;
+const animationControls = new AnimationControls();
 const regionPreset=get<HTMLSelectElement>('scene-region-preset'),regionSource=get('scene-region-source');
 regionPreset.append(...WORLD_REGIONS.map(region=>new Option(region.name,region.id)));
 let folderRegionId='';
@@ -48,7 +51,7 @@ const routeControl=get<HTMLSelectElement>('preview-route'),routeNote=get('previe
 routeControl.append(...WORLD_REGIONS.map(region=>new Option(region.name,region.id)));
 const resetRoute=()=>{routeWorker?.terminate();routeWorker=undefined;routeControl.value='';routeControl.disabled=true;routeNote.textContent='';};
 routeControl.onchange=()=>{
- routeWorker?.terminate();routeWorker=undefined;preview.setRoute(new Float32Array());routeNote.textContent='';
+ routeWorker?.terminate();routeWorker=undefined;preview?.setRoute(new Float32Array());routeNote.textContent='';
  const destination=WORLD_REGIONS.find(region=>region.id===routeControl.value);if(!destination||!pathSource)return;
  const current=routeWorker=new Worker(new URL('./model.worker.ts',import.meta.url),{type:'module'});
  routeNote.textContent='Finding road route locally…';
@@ -58,7 +61,7 @@ routeControl.onchange=()=>{
   const route=data.route;
   if(route.status!=='found'){routeNote.textContent=`Road route ${route.status} · ${route.missingReferences} unavailable references.`;return;}
   try{
-   preview.setRoute(route.positions);
+   preview?.setRoute(route.positions);
    routeNote.textContent=`${route.steps} route segments · native length ${route.distance} · ${route.missingReferences} unavailable references. ${route.start.area}:${route.start.node} → ${route.end.area}:${route.end.node}. Magenta lines show the graph route from the loaded region's center to ${destination.name}; geometry outside the loaded region is not shown. These are node connections, not vehicle lane centers.`;
   }catch(error){routeNote.textContent=error instanceof Error?error.message:'Unable to preview route.';}
  };
@@ -78,40 +81,67 @@ let walkPopup:Window|null=null,walkReady=false;
 const updateWalkButton=()=>{get<HTMLButtonElement>('update-walk-terrain').disabled=!walkReady||!walkPopup||walkPopup.closed||get<HTMLButtonElement>('walk-scene').disabled;};
 let worker: Worker | null = null, ideWorker: Worker | null = null;
 let folderWorker:Worker|undefined,folderIndexBuilds=0;
+function preparePreview(current: Worker) {
+  // Start the renderer download beside worker decoding. Allocate WebGL only for a
+  // successful result still associated with the current selection.
+  const runtime = !preview ? import('./ModelPreview') : undefined;
+  void runtime?.catch(() => {});
+  return async () => {
+    const module = await runtime;
+    if (worker !== current) return;
+    if (!preview && module) preview = new module.ModelPreview(get('model-canvas'), collisionControl.checked);
+    return preview;
+  };
+}
 function resetFolderSession(){
  if(worker===folderWorker){worker=null;scenePending=false;}
  folderWorker?.terminate();folderWorker=undefined;folderIndexBuilds=0;
 }
 let associations = new Map<string, IdeAssociation>(), parents = new Map<string, string>();
 let archiveFile: File | null = null, archiveEntries: ImgEntry[] = [];
+let archiveSearch: WorkshopArchive | undefined;
 const archivedModels = get<HTMLSelectElement>('archive-models'), archivedTextures = get<HTMLSelectElement>('archive-textures');
 function selectedArchiveEntry(kind: 'placement' | 'collision' = 'placement') {
   const value = get<HTMLSelectElement>(kind === 'placement' ? 'archive-placements' : 'archive-collisions').value;
   return archiveFile && value !== '' && value !== '-1' ? archiveEntries[Number(value)] : undefined;
 }
 function listAuxiliaryEntries(kind: 'placement' | 'collision' = 'placement') {
-  const query = get<HTMLInputElement>(`${kind}-search`).value.toLowerCase(), select = get<HTMLSelectElement>(kind === 'placement' ? 'archive-placements' : 'archive-collisions');
+  const query = get<HTMLInputElement>(`${kind}-search`).value, select = get<HTMLSelectElement>(kind === 'placement' ? 'archive-placements' : 'archive-collisions');
   const prior = select.value, extension = kind === 'placement' ? '.ipl' : '.col';
-  const matches = archiveEntries.map((entry, index) => ({ entry, index })).filter(e => e.entry.name.toLowerCase().endsWith(extension) && e.entry.name.toLowerCase().includes(query)).slice(0, 200);
+  const matches = archiveSearch?.search(extension, query).matches ?? [];
   select.replaceChildren(new Option(kind === 'placement' ? 'No archive placements' : 'No archive collision', '-1'), ...matches.map(e => new Option(e.entry.name, String(e.index))));
   select.value = matches.some(e => String(e.index) === prior) ? prior : '-1';
   if (kind === 'placement') {
     const streams = get<HTMLSelectElement>('scene-streamed-entries');
     const chosen = new Set([...streams.selectedOptions].map(option => option.value));
-    const visible = [...matches];
-    for (const value of chosen) if (!visible.some(item => String(item.index) === value) && archiveEntries[Number(value)]) visible.push({entry: archiveEntries[Number(value)], index: Number(value)});
+    const visible: { entry: ImgEntry; index: number }[] = [...matches];
+    const visibleIndexes = new Set(visible.map(item => item.index));
+    for (const value of chosen) {
+      const index = Number(value), entry = archiveEntries[index];
+      if (entry && !visibleIndexes.has(index)) visible.push({ entry, index });
+    }
     streams.replaceChildren(...visible.map(({entry,index}) => new Option(entry.name, String(index), false, chosen.has(String(index)))));
   }
 }
 function resetCollisionPicker() { get('collision-archive-browser').hidden = true; get<HTMLSelectElement>('archive-collisions').replaceChildren(); get<HTMLInputElement>('collision-search').value = ''; }
-function resetArchive() { get<HTMLSelectElement>('scene-streamed-entries').replaceChildren(); resetCollisionPicker(); get('placement-archive-browser').hidden = true; get<HTMLSelectElement>('archive-placements').replaceChildren(); archiveFile = null; archiveEntries = []; get('archive-browser').hidden = true; get<HTMLInputElement>('model-archive').value = ''; archivedModels.replaceChildren(); archivedTextures.replaceChildren(); }
+function resetArchive(keepFileInput = false) {
+  get<HTMLSelectElement>('scene-streamed-entries').replaceChildren();
+  resetCollisionPicker();
+  get('placement-archive-browser').hidden = true;
+  get<HTMLSelectElement>('archive-placements').replaceChildren();
+  archiveFile = null;
+  archiveEntries = [];
+  archiveSearch = undefined;
+  get('archive-browser').hidden = true;
+  if (!keepFileInput) get<HTMLInputElement>('model-archive').value = '';
+  archivedModels.replaceChildren();
+  archivedTextures.replaceChildren();
+}
 function listArchive(kind: 'model' | 'texture', selected?: number) {
   const select = kind === 'model' ? archivedModels : archivedTextures;
-  const query = get<HTMLInputElement>(kind === 'model' ? 'model-search' : 'dictionary-search').value.toLowerCase();
+  const query = get<HTMLInputElement>(kind === 'model' ? 'model-search' : 'dictionary-search').value;
   const extension = kind === 'model' ? '.dff' : '.txd';
-  const matches = archiveEntries.map((entry, index) => ({ entry, index })).filter(({ entry }) => entry.name.toLowerCase().endsWith(extension) && entry.name.toLowerCase().includes(query));
-  const visible = matches.slice(0, 200), chosen = matches.find(e => e.index === selected);
-  if (chosen && !visible.includes(chosen)) visible.push(chosen);
+  const visible = archiveSearch?.search(extension, query, selected).matches ?? [];
   select.replaceChildren(...(kind === 'texture' ? [new Option('No archive dictionary', '-1')] : []), ...visible.map(({ entry, index }) => new Option(entry.name, String(index))));
   if (selected !== undefined && visible.some(e => e.index === selected)) select.value = String(selected);
   else select.selectedIndex = select.options.length ? 0 : -1;
@@ -121,24 +151,34 @@ function suggestDictionary() {
   const entry = archivedModels.selectedIndex >= 0 ? archiveEntries[Number(archivedModels.value)] : undefined;
   const association = entry ? associations.get(entry.name.toLowerCase().replace(/\.dff$/, '')) : undefined;
   const dictionary = association ? `${association.dictionary}.txd` : entry?.name.replace(/\.dff$/i, '.txd');
-  const index = dictionary ? archiveEntries.findIndex(e => e.name.toLowerCase() === dictionary.toLowerCase()) : -1;
+  const index = (dictionary ? archiveSearch?.find(dictionary) : undefined) ?? -1;
   get<HTMLInputElement>('dictionary-search').value = ''; listArchive('texture', index);
   get('dictionary-hint').textContent = !entry ? 'No matching models. Change the search or open another archive.' : association ? (index >= 0 ? `IDE model ${association.id} selects ${dictionary}.` : `IDE model ${association.id} requires ${dictionary}, which is absent from this archive. Add a separate TXD file.`) : index >= 0 ? 'A dictionary with the same filename is selected. Change it if this model uses another dictionary.' : 'No same-name dictionary found. Select the model’s dictionary or add a separate TXD file.';
 }
-function clear(keepFolder=false) { assembledFolder=undefined;get<HTMLInputElement>('follow-walk-region').disabled=true; if(!keepFolder||worker===folderWorker)resetFolderSession(); resetRoute(); get<HTMLInputElement>('preview-signal-time').disabled=true;get<HTMLInputElement>('preview-signal-time').value='0';get('preview-signal-clock').textContent='0.000 s'; pathWorker?.terminate();pathWorker=undefined;pathSource=undefined;pathsLoaded=false;get<HTMLInputElement>('preview-paths').checked=false;get<HTMLInputElement>('preview-paths').disabled=true;get('preview-path-status').textContent=''; get<HTMLButtonElement>('frame-region').disabled=true; get<HTMLInputElement>('preview-lod').checked=false;get<HTMLInputElement>('preview-lod').disabled=true; assembledEnvironment=undefined;assembledDatasetIdentity=undefined; animationControls.reset(); assembledModifiers=[]; assembledParts = undefined; assembledRegion = undefined; get<HTMLButtonElement>('walk-scene').disabled = true; get<HTMLButtonElement>('update-walk-terrain').disabled=true; sceneActive = scenePending = false; worker?.terminate(); worker = null; preview.clear(); get('summary').textContent = get('warnings').textContent = get('metadata').textContent = ''; get<HTMLInputElement>('night').value = '0'; }
+function clear(keepFolder=false) { assembledFolder=undefined;get<HTMLInputElement>('follow-walk-region').disabled=true; if(!keepFolder||worker===folderWorker)resetFolderSession(); resetRoute(); get<HTMLInputElement>('preview-signal-time').disabled=true;get<HTMLInputElement>('preview-signal-time').value='0';get('preview-signal-clock').textContent='0.000 s'; pathWorker?.terminate();pathWorker=undefined;pathSource=undefined;pathsLoaded=false;get<HTMLInputElement>('preview-paths').checked=false;get<HTMLInputElement>('preview-paths').disabled=true;get('preview-path-status').textContent=''; get<HTMLButtonElement>('frame-region').disabled=true; get<HTMLInputElement>('preview-lod').checked=false;get<HTMLInputElement>('preview-lod').disabled=true; assembledEnvironment=undefined;assembledDatasetIdentity=undefined; animationControls.reset(); assembledModifiers=[]; assembledParts = undefined; assembledRegion = undefined; get<HTMLButtonElement>('walk-scene').disabled = true; get<HTMLButtonElement>('update-walk-terrain').disabled=true; sceneActive = scenePending = false; worker?.terminate(); worker = null; preview?.clear(); get('summary').textContent = get('warnings').textContent = get('metadata').textContent = ''; get<HTMLInputElement>('night').value = '0'; }
 function load() {
   const entry = archiveFile && archivedModels.selectedIndex >= 0 ? archiveEntries[Number(archivedModels.value)] : undefined;
   const file = archiveFile ?? input.files?.[0]; if (!file || archiveFile && !entry) return;
   const name = entry ? `${archiveFile!.name} / ${entry.name}` : file.name; clear(); get<HTMLInputElement>('texture-file').disabled = false; status.textContent = `Reading ${name} locally…`;
   const current = worker = new Worker(new URL('./model.worker.ts', import.meta.url), { type: 'module' });
-  current.onmessage = ({ data }) => {
+  const openPreview = preparePreview(current);
+  current.onmessage = async ({ data }) => {
     if (worker !== current) return;
-    current.terminate(); worker = null;
-    if (data.error) { status.textContent = data.error; return; }
+    current.terminate();
+    if (data.error) { worker = null; status.textContent = data.error; return; }
     const model: DffModel = data.model;
     const decoded: ModelTexture[] = data.textures;
-    try { preview.load(model, decoded, data.placements, data.collision); } catch (error) { preview.clear(); status.textContent = error instanceof Error ? error.message : 'Model preview failed.'; return; }
-    animationControls.reset(!data.placements);
+    try {
+      const view = await openPreview();
+      if (!view || worker !== current) return;
+      view.load(model, decoded, data.placements, data.collision);
+      animationControls.reset(data.placements ? undefined : view);
+    } catch (error) {
+      if (worker !== current) return;
+      preview?.clear(); status.textContent = error instanceof Error ? error.message : 'Model preview failed.'; return;
+    } finally {
+      if (worker === current) worker = null;
+    }
     status.textContent = `${name} loaded locally.`;
     const vertices = model.geometries.reduce((n, g) => n + g.positions.length / 3, 0), faces = model.geometries.reduce((n, g) => n + g.indices.length / 3, 0);
     get('summary').textContent = `${model.frames.length} frames · ${model.atomics.length} atomics · ${vertices} source vertices · ${faces} source triangles`;
@@ -153,22 +193,27 @@ function load() {
   current.onerror = () => { if (worker === current) { current.terminate(); worker = null; status.textContent = 'The model worker failed. Select the file again to retry.'; } };
   current.postMessage({ file, entry, clumpIndex: Number(get<HTMLInputElement>('model-clump').value), collisionEntry: selectedArchiveEntry('collision'), collisionFile: get<HTMLInputElement>('collision-file').files?.[0], placementEntry: selectedArchiveEntry(), placementFile: get<HTMLInputElement>('placement-file').files?.[0], interior: Number(get<HTMLInputElement>('placement-interior').value), modelId: associations.get((entry?.name ?? file.name).replace(/\.dff$/i, '').toLowerCase())?.id, parents: [...parents], textureEntry: archiveFile && archivedTextures.value !== '-1' ? archiveEntries[Number(archivedTextures.value)] : undefined, textureFile: get<HTMLInputElement>('texture-file').files?.[0] });
 }
-input.onchange = () => { get<HTMLInputElement>('model-clump').value = '0'; resetArchive(); load(); };
-get<HTMLInputElement>('model-clump').onchange = load;
+const clumpInput = get<HTMLInputElement>('model-clump');
+input.onchange = () => { clumpInput.value = '0'; resetArchive(); load(); };
+clumpInput.oninput = () => {
+  if (clumpInput.value && clumpInput.validity.valid) load();
+};
 get<HTMLInputElement>('model-archive').onchange = () => {
   const file = get<HTMLInputElement>('model-archive').files?.[0]; if (!file) return;
   get<HTMLInputElement>('model-clump').value = '0';
-  clear(); get<HTMLSelectElement>('scene-streamed-entries').replaceChildren(); resetCollisionPicker(); get('placement-archive-browser').hidden = true; get<HTMLSelectElement>('archive-placements').replaceChildren(); archiveFile = file; archiveEntries = []; input.value = ''; get<HTMLInputElement>('texture-file').value = ''; get<HTMLInputElement>('texture-file').disabled = true;
-  get('archive-browser').hidden = true; get<HTMLInputElement>('model-search').value = ''; get<HTMLInputElement>('dictionary-search').value = '';
+  clear(); resetArchive(true); archiveFile = file; input.value = ''; get<HTMLInputElement>('texture-file').value = ''; get<HTMLInputElement>('texture-file').disabled = true;
+  get<HTMLInputElement>('model-search').value = ''; get<HTMLInputElement>('dictionary-search').value = '';
   status.textContent = `Reading ${file.name} directory locally…`;
   const current = worker = new Worker(new URL('./model.worker.ts', import.meta.url), { type: 'module' });
   current.onmessage = ({ data }) => {
     if (worker !== current) return; current.terminate(); worker = null; scenePending = false;
     if (data.error) { status.textContent = data.error; return; }
     get<HTMLInputElement>('placement-search').value = ''; get<HTMLSelectElement>('archive-placements').replaceChildren();
-    archiveEntries = data.entries; get('collision-archive-browser').hidden = false; listAuxiliaryEntries('collision'); get('placement-archive-browser').hidden = false; listAuxiliaryEntries(); get('archive-browser').hidden = false; listArchive('model'); suggestDictionary();
-    const models = archiveEntries.filter(e => e.name.toLowerCase().endsWith('.dff')).length;
-    const dictionaries = archiveEntries.filter(e => e.name.toLowerCase().endsWith('.txd')).length;
+    archiveEntries = data.entries;
+    archiveSearch = new WorkshopArchive(archiveEntries);
+    get('collision-archive-browser').hidden = false; listAuxiliaryEntries('collision'); get('placement-archive-browser').hidden = false; listAuxiliaryEntries(); get('archive-browser').hidden = false; listArchive('model'); suggestDictionary();
+    const models = archiveSearch.count('.dff');
+    const dictionaries = archiveSearch.count('.txd');
     get('archive-count').textContent = `${models} models · ${dictionaries} texture dictionaries · ${archiveEntries.length} total entries`;
     get<HTMLInputElement>('texture-file').disabled = models === 0;
     status.textContent = `${file.name} directory loaded. Choose a model to preview.`;
@@ -176,17 +221,26 @@ get<HTMLInputElement>('model-archive').onchange = () => {
   current.onerror = () => { if (worker === current) { current.terminate(); worker = null; status.textContent = 'The archive reader failed. Select the file again to retry.'; } };
   current.postMessage({ action: 'index', file });
 };
-get<HTMLInputElement>('model-search').oninput = () => { listArchive('model'); suggestDictionary(); };
-get<HTMLInputElement>('dictionary-search').oninput = () => listArchive('texture');
+get<HTMLInputElement>('model-search').oninput = () => {
+  const previous = archivedModels.value;
+  listArchive('model', previous === '' ? undefined : Number(previous));
+  if (archivedModels.value === previous) return;
+  clumpInput.value = '0';
+  suggestDictionary();
+};
+get<HTMLInputElement>('dictionary-search').oninput = () => {
+  const previous = archivedTextures.value;
+  listArchive('texture', previous === '' ? undefined : Number(previous));
+};
 archivedModels.onchange = () => { get<HTMLInputElement>('model-clump').value = '0'; suggestDictionary(); };
 get('load-archive-model').onclick = load;
 get<HTMLInputElement>('texture-file').onchange = load;
 get('remove-textures').onclick = () => { get<HTMLInputElement>('texture-file').value = ''; archivedTextures.value = '-1'; load(); };
 get('clear').onclick = () => { get<HTMLInputElement>('player-files').value=''; get<HTMLInputElement>('world-folder').value=''; get<HTMLInputElement>('scene-district-files').value=''; clearRegionPreset(); get<HTMLInputElement>('scene-region-bounds').checked=false; get<HTMLInputElement>('model-clump').value = '0'; get<HTMLInputElement>('scene-region-enabled').checked = false; get<HTMLInputElement>('scene-texture-files').value = ''; get<HTMLInputElement>('collision-file').value = ''; get<HTMLInputElement>('scene-collision-files').value = ''; get<HTMLInputElement>('scene-all-collisions').checked = false; get<HTMLInputElement>('placement-file').value = ''; get<HTMLInputElement>('scene-streamed-files').value = ''; for (const option of get<HTMLSelectElement>('scene-streamed-entries').options) option.selected = false; get<HTMLInputElement>('static-placement-file').value = ''; get<HTMLInputElement>('placement-interior').value = '0'; resetDefinitions(); clear(); resetArchive(); input.value = ''; get<HTMLInputElement>('texture-file').value = ''; get<HTMLInputElement>('texture-file').disabled = true; status.textContent = 'Local model cleared.'; };
-get<HTMLInputElement>('preview-signal-time').oninput=()=>{const milliseconds=Math.round(Number(get<HTMLInputElement>('preview-signal-time').value)*1000);preview.setPathTime(milliseconds);get('preview-signal-clock').textContent=`${(milliseconds/1000).toFixed(3)} s`;};
+get<HTMLInputElement>('preview-signal-time').oninput=()=>{const milliseconds=Math.round(Number(get<HTMLInputElement>('preview-signal-time').value)*1000);preview?.setPathTime(milliseconds);get('preview-signal-clock').textContent=`${(milliseconds/1000).toFixed(3)} s`;};
 get<HTMLInputElement>('preview-paths').onchange=()=>{
  const control=get<HTMLInputElement>('preview-paths');
- if(!control.checked||pathsLoaded){preview.showPaths(control.checked);return;}
+ if(!control.checked||pathsLoaded){preview?.showPaths(control.checked);return;}
  if(!pathSource||pathWorker)return;
  const current=pathWorker=new Worker(new URL('./model.worker.ts',import.meta.url),{type:'module'});
  const note=get('preview-path-status');note.textContent='Reading native paths locally…';
@@ -194,23 +248,26 @@ get<HTMLInputElement>('preview-paths').onchange=()=>{
   if(pathWorker!==current)return;current.terminate();pathWorker=undefined;
   try{
    if(data.error)throw new Error(data.error);
-   preview.setPaths(data.paths,control.checked);pathsLoaded=true;get<HTMLInputElement>('preview-signal-time').disabled=false;preview.setPathTime(Math.round(Number(get<HTMLInputElement>('preview-signal-time').value)*1000));
+   preview?.setPaths(data.paths,control.checked);pathsLoaded=true;get<HTMLInputElement>('preview-signal-time').disabled=false;preview?.setPathTime(Math.round(Number(get<HTMLInputElement>('preview-signal-time').value)*1000));
    const p=data.paths;note.textContent=`${p.land.length/6} land vehicle · ${p.pedestrian.length/6} pedestrian · ${p.water.length/6} water segments · ${p.oneWay.length/12} one-way arrows · ${p.signalGroups.length} signal anchors · ${p.areas}/64 areas · ${p.missingLinks} unresolved links. Cyan/yellow/blue lines and white one-way arrows show through surfaces; they are path connections, not lane curves. Colored dots show signal phases at path anchors, not lamp positions.`;
   }catch(error){control.checked=false;note.textContent=error instanceof Error?error.message:'Path preview failed.';}
  };
  current.onerror=()=>{if(pathWorker!==current)return;current.terminate();pathWorker=undefined;control.checked=false;note.textContent='Path worker failed. Toggle to retry.';};
  current.postMessage({action:'paths',...pathSource});
 };
-get('frame').onclick = () => preview.frame();
-get('frame-region').onclick = () => preview.frame(assembledRegion);
+get('frame').onclick = () => preview?.frame();
+get('frame-region').onclick = () => preview?.frame(assembledRegion);
 get<HTMLInputElement>('preview-lod').onchange=()=>{
   const control=get<HTMLInputElement>('preview-lod');
-  try{preview.setLodVisibility(control.checked);}catch(error){control.checked=false;status.textContent=error instanceof Error?error.message:'Unable to preview LOD visibility.';}
+  try{preview?.setLodVisibility(control.checked);}catch(error){control.checked=false;status.textContent=error instanceof Error?error.message:'Unable to preview LOD visibility.';}
 };
-get<HTMLInputElement>('night').oninput = event => preview.night(Number((event.target as HTMLInputElement).value));
-window.addEventListener('pagehide', () => { followProvider?.dispose();resetFolderSession(); routeWorker?.terminate();pathWorker?.terminate();animationControls.dispose(); walkChannel?.close(); ideWorker?.terminate(); worker?.terminate(); preview.dispose(); });
+get<HTMLInputElement>('night').oninput = event => preview?.night(Number((event.target as HTMLInputElement).value));
+window.addEventListener('pagehide', event => {
+  if (event.persisted) return;
+  followProvider?.dispose();resetFolderSession(); routeWorker?.terminate();pathWorker?.terminate();animationControls.dispose(); walkChannel?.close(); ideWorker?.terminate(); worker?.terminate(); worker = null; preview?.dispose();
+});
 
-if (import.meta.env.DEV) Object.assign(window, { __modelPreview: { state: () => ({...preview.snapshot(),folderIndexBuilds}) } });
+if (import.meta.env.DEV) Object.assign(window, { __modelPreview: { state: () => ({...preview?.snapshot(),folderIndexBuilds}) } });
 
 
 const playerHelp=()=>{get('player-files-help').textContent='Required files: '+playerFilesForOutfit(get<HTMLSelectElement>('player-outfit').value as PlayerOutfit).join(', ');};
@@ -220,11 +277,23 @@ get('assemble-player').onclick=()=>{
   if(!files.length){status.textContent='Select the local CJ body and clothing files first.';return;}
   clear();status.textContent='Assembling native CJ locally…';
   const current=worker=new Worker(new URL('./model.worker.ts',import.meta.url),{type:'module'});
-  current.onmessage=({data})=>{
-    if(worker!==current)return;current.terminate();worker=null;
-    if(data.error){status.textContent=data.error;return;}
-    try{preview.load(data.model,data.textures,undefined,undefined,true);}catch(error){preview.clear();status.textContent=error instanceof Error?error.message:'Player preview failed.';return;}
-    animationControls.reset(true,true);status.textContent='Native CJ assembled locally.';
+  const openPreview = preparePreview(current);
+  current.onmessage = async ({ data }) => {
+    if (worker !== current) return;
+    current.terminate();
+    if (data.error) { worker = null; status.textContent = data.error; return; }
+    try {
+      const view = await openPreview();
+      if (!view || worker !== current) return;
+      view.load(data.model, data.textures, undefined, undefined, true);
+      animationControls.reset(view, true);
+    } catch (error) {
+      if (worker !== current) return;
+      preview?.clear(); status.textContent = error instanceof Error ? error.message : 'Player preview failed.'; return;
+    } finally {
+      if (worker === current) worker = null;
+    }
+    status.textContent='Native CJ assembled locally.';
     const model:DffModel=data.model;
     get('summary').textContent=`Native CJ · ${data.variant} · ${data.outfit} · ${model.geometries.reduce((n,g)=>n+g.positions.length/3,0)} vertices · ${model.geometries.reduce((n,g)=>n+g.indices.length/3,0)} triangles`;
     get('warnings').textContent=model.warnings.join('\n');
@@ -290,13 +359,28 @@ function assembleScene(message:unknown,folder=false) {
   const reuse=folder?folderWorker:undefined;
   const current = worker = reuse??new Worker(new URL('./model.worker.ts', import.meta.url), { type: 'module' });
   if(folder)folderWorker=current;
-  current.onmessage = ({ data }) => {
-    if (worker !== current) return; if(!folder)current.terminate(); worker = null; scenePending = false;
-    if(folder&&!data.error)folderIndexBuilds=data.folderIndexBuilds;
-    if(folder&&data.error&&!data.folderReady)resetFolderSession();
-    if (data.error) { status.textContent = data.error; return; }
+  const openPreview = preparePreview(current);
+  current.onmessage = async ({ data }) => {
+    if (worker !== current) return;
+    if (!folder) current.terminate();
+    if (data.error) {
+      worker = null; scenePending = false;
+      if (folder && !data.folderReady) resetFolderSession();
+      status.textContent = data.error;
+      return;
+    }
+    if (folder) folderIndexBuilds = data.folderIndexBuilds;
     const parts: import('./scene').ScenePart[] = data.scene;
-    try { preview.loadScene(parts,data.region); } catch (error) { preview.clear(); status.textContent = error instanceof Error ? error.message : 'Scene preview failed.'; return; }
+    try {
+      const view = await openPreview();
+      if (!view || worker !== current) return;
+      view.loadScene(parts, data.region);
+    } catch (error) {
+      if (worker !== current) return;
+      preview?.clear(); status.textContent = error instanceof Error ? error.message : 'Scene preview failed.'; return;
+    } finally {
+      if (worker === current) { worker = null; scenePending = false; }
+    }
     if(data.sourceDistricts)regionSource.textContent=`Loaded district sources: ${data.sourceDistricts.join(', ')}.`;
     if(folder)assembledFolder=message as typeof assembledFolder;
     get<HTMLInputElement>('follow-walk-region').disabled=!assembledFolder||!data.region||data.region.radius<32||data.region.radius>1000;
@@ -335,7 +419,7 @@ get('assemble-scene').onclick = () => {
   assembleScene({ action: 'scene', additionalDistricts, region: get<HTMLInputElement>('scene-region-enabled').checked ? {x:Number(get<HTMLInputElement>('scene-region-x').value),y:Number(get<HTMLInputElement>('scene-region-y').value),radius:Number(get<HTMLInputElement>('scene-region-radius').value),includeCollisionBounds:get<HTMLInputElement>('scene-region-bounds').checked} : undefined, textureFiles: [...(get<HTMLInputElement>('scene-texture-files').files ?? [])], additionalPlacementFiles: [...(get<HTMLInputElement>('scene-streamed-files').files ?? [])], additionalPlacementEntries: [...get<HTMLSelectElement>('scene-streamed-entries').selectedOptions].map(option => archiveEntries[Number(option.value)]), additionalCollisionFiles: [...(get<HTMLInputElement>('scene-collision-files').files ?? [])], allArchiveCollisions: get<HTMLInputElement>('scene-all-collisions').checked, staticPlacementFile: get<HTMLInputElement>('static-placement-file').files?.[0], collisionEntry: selectedArchiveEntry('collision'), collisionFile: get<HTMLInputElement>('collision-file').files?.[0], file: archiveFile, placementFile, placementEntry: selectedArchiveEntry(), associations: [...associations.values()], parents: [...parents], interior: Number(get<HTMLInputElement>('placement-interior').value) });
 };
 
-get<HTMLInputElement>('show-collision').onchange = () => preview.showCollision(get<HTMLInputElement>('show-collision').checked);
+collisionControl.onchange = () => preview?.showCollision(collisionControl.checked);
 get('remove-collision').onclick = () => { get<HTMLSelectElement>('archive-collisions').value = '-1'; get<HTMLInputElement>('collision-file').value = ''; get<HTMLInputElement>('scene-collision-files').value = ''; get<HTMLInputElement>('scene-all-collisions').checked = false; if (sceneActive) get('assemble-scene').click(); else load(); };
 
 get('walk-scene').onclick = () => {

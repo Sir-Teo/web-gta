@@ -39,10 +39,12 @@ const CUTSCENE_AUDIO_TRACKS:readonly (readonly [string,number])[]=[
 export function findCutsceneAudioTrackId(name:string){const key=name.toLowerCase();return CUTSCENE_AUDIO_TRACKS.find(([n])=>n.toLowerCase()===key)?.[1]??-1;}
 /** tTrackInfo::tBeat: a beat's time into the track in ms and its key (the dance's arrows, the lowrider's moves). */
 export type TrackBeat=readonly [time:number,key:number];
+interface BeatTrackData {beats:readonly TrackBeat[];lengthMs:number;silent?:boolean}
+const UNAVAILABLE_TRACK:BeatTrackData={beats:[],lengthMs:1,silent:true};
 /** The stream a host plays the tracks on: it loads a track (resolving with its beats and length, or nothing when it
  * cannot be had), starts, pauses and stops it, and says how far into it the audio is. */
 export interface BeatTrackStream {
- load(track:number):Promise<{beats:readonly TrackBeat[];lengthMs:number}|undefined>;
+ load(track:number):Promise<BeatTrackData|undefined>;
  play():void;
  pause(paused:boolean):void;
  stop():void;
@@ -75,16 +77,19 @@ export class ScmCutsceneTrack {
  /** m_bPlayingMissionCompleteTrack: PlayPreloadedBeatTrack(true), the mission-passed tune. */
  missionComplete=false;
  private state:'none'|'loading'|'ready'|'playing'='none';private playedMs=0;
- private track?:{beats:readonly TrackBeat[];lengthMs:number};private request=0;
+ private track?:BeatTrackData;private request=0;
  /** CAEAudioHardware's gBeatInfo, which GetBeatInfo refreshes on every call. */
  readonly beatInfo:BeatInfo={window:Array.from({length:WINDOW},()=>({time:0,key:0})),present:false,beatTypeThisFrame:0,beatNumber:0};
  /** CAEAudioHardware::GetTrackPlayTime. */
  private trackPlayTime(){return this.state==='ready'?TRACK_READY:this.state==='playing'?Math.trunc(this.playedMs):TRACK_STOPPED;}
  /** CAudioEngine::PreloadBeatTrack: the radio or the ambience stops, then CAECutsceneTrackManager::PreloadBeatTrack
   * through gBeatTrackLookup, and PreloadCutsceneTrack without waiting. */
- preloadBeatTrack(beat:number){this.audio?.stopForTrack();this.trackId=BEAT_TRACK_LOOKUP[beat]??-1;this.status=S0;this.audio?.holdAmbience?.();}
+ preloadBeatTrack(beat:number){this.preloadCutsceneTrack(BEAT_TRACK_LOOKUP[beat]??-1);}
  /** CAudioEngine::PreloadCutsceneTrack: as a beat track's, with the cutscene's stream track itself. */
- preloadCutsceneTrack(track:number){this.audio?.stopForTrack();this.trackId=track;this.status=S0;this.audio?.holdAmbience?.();}
+ preloadCutsceneTrack(track:number){
+  this.audio?.stopForTrack();this.audio?.holdAmbience?.();
+  this.trackId=track;this.status=S0;this.playRequest=false;this.paused=false;this.missionComplete=false;
+ }
  /** PlayPreloadedBeatTrack(missionComplete): PlayPreloadedCutsceneTrack. */
  play(missionComplete=false){this.playRequest=true;this.paused=false;this.missionComplete=missionComplete;}
  /** StopBeatTrack: StopCutsceneTrack(true), which waits the track out and brings the radio back. */
@@ -109,19 +114,19 @@ export class ScmCutsceneTrack {
  /** AEAudioHardware.PlayTrack: the stream loads the track, ready by the next service, or once the host has it. */
  private loadTrack(){
   if(this.state==='playing'||this.state==='ready')this.stream?.stop();
-  const request=++this.request;this.playedMs=0;this.track=undefined;
+  const request=++this.request;this.playedMs=0;this.track=undefined;this.beatInfo.beatNumber=0;
   if(!this.stream){this.state='ready';return;}
   this.state='loading';
   void this.stream.load(this.trackId).catch(()=>undefined).then(track=>{
    if(request!==this.request||this.state!=='loading')return;
-   this.track=track;this.state='ready';
+   this.track=track??UNAVAILABLE_TRACK;this.state='ready';
   });
  }
- private stopStream(){this.request++;if(this.state==='playing'||this.state==='ready')this.stream?.stop();this.state='none';this.track=undefined;}
+ private stopStream(){this.request++;if(this.state!=='none')this.stream?.stop();this.state='none';this.track=undefined;}
  /** Service, once an audio frame; `dtMs` runs a silent stream's clock, which a pause holds. */
  service(dtMs:number,gamePaused=false){
   if(this.state==='playing'){
-   const heard=this.stream&&this.track?this.stream.playedMs():undefined;
+   const heard=this.track&&!this.track.silent?this.stream?.playedMs():undefined;
    if(heard!==undefined)this.playedMs=heard;
    else if(!gamePaused&&!this.paused)this.playedMs+=dtMs;
    // The stream runs out at the track's end.
@@ -133,7 +138,8 @@ export class ScmCutsceneTrack {
    case S1:if(time===TRACK_READY)this.status=S2;break;
    case S2:if(this.playRequest){
     this.state='playing';this.status=PLAYING;this.playRequest=false;
-    if(this.track){this.stream?.play();if(this.paused)this.stream?.pause(true);}
+    if(this.missionComplete&&!this.track)this.track=UNAVAILABLE_TRACK;
+    if(this.track&&!this.track.silent){this.stream?.play();if(this.paused)this.stream?.pause(true);}
    }break;
    case PLAYING:if(time===TRACK_STOPPED){
     this.status=S8;

@@ -1,4 +1,5 @@
 import {requireAsset} from '../assets/binary';
+import type {CarRecordingFrame} from '../assets/carRecordings';
 /* CVehicleRecording's script-facing half, pinned gta-reversed ead3051 (`VehicleRecording.cpp`:
  * `RequestRecordingFile` 0x45A020, `HasRecordingFileBeenLoaded` 0x45A060, `RemoveRecordingFile` 0x45A0A0,
  * `StartPlaybackRecordedCar` 0x45A980, `StopPlaybackRecordedCar` 0x45A280, `StopPlaybackWithIndex` 0x459440,
@@ -6,54 +7,60 @@ import {requireAsset} from '../assets/binary';
  * mission plays a car along. Reading the file and driving the car are the host's; this is the bookkeeping. */
 /** CVehicleRecording::TOTAL_VEHICLE_RECORDS: sixteen cars can play a recording at once. */
 export const TOTAL_VEHICLE_RECORDS=16;
-export interface ScmRecordingFile {
- /** The number the script names the file by. */
- fileNumber:number;
- /** Whether the streamer has the data, and how many playbacks hold it. */
- loaded:boolean;references:number;
+export interface ScmRecordingAssets {
+ request(fileNumber:number):void;
+ framesOf(fileNumber:number):readonly CarRecordingFrame[]|undefined;
+ /** The directory number of the file selected for playback, including the slot-zero fallback. */
+ fileNumberFor(fileNumber:number):number;
+ /** Free a loaded file by its exact directory number. */
+ release(fileNumber:number):void;
 }
 export interface ScmPlayback {
  vehicle:number;fileNumber:number;useCarAI:boolean;looped:boolean;
+ /** The selected file stays resident for the life of the slot. */
+ frames?:readonly CarRecordingFrame[];
  /** PlaybackIndex: a byte offset into the recording (frame * 0x20), as the source keeps it; see carRecordingPlayback.ts. */
  index:number;
  /** PlaybackRunningTime (ms into the recording) and PlaybackSpeed. */
  runningTime:number;speed:number;paused:boolean;
 }
 export class ScmVehicleRecordings {
- private files:ScmRecordingFile[]=[];
+ assets?:ScmRecordingAssets;
+ private readonly loadedFiles=new Set<number>();
+ private readonly fileReferences=new Map<number,number>();
  /** The sixteen playback slots, empty where nothing is going on. */
  readonly playbacks:(ScmPlayback|undefined)[]=Array(TOTAL_VEHICLE_RECORDS).fill(undefined);
- /** CVehicleRecording::FindRecording by the number the script uses. */
- private find(fileNumber:number){return this.files.find(file=>file.fileNumber===fileNumber);}
- /** REQUEST_CAR_RECORDING: the streamer is asked for the file and the slot starts empty. A host loads it. */
+ /** REQUEST_CAR_RECORDING asks the streamer to retain the file (iOS 0x1001c50c0). Repeated requests
+  * preserve loaded data and active playback references. */
  requestRecordingFile(fileNumber:number){
   requireAsset(Number.isInteger(fileNumber),'Invalid recording file number.');
-  let file=this.find(fileNumber);
-  if(file){file.loaded=false;file.references=0;}
-  else{file={fileNumber,loaded:false,references:0};this.files.push(file);}
-  this.onRequest?.(fileNumber);
-  return file;
+  if(!this.hasRecordingFileBeenLoaded(fileNumber))this.assets?.request(fileNumber);
  }
- /** CStreaming::RequestModel for the file's slot: the host streams it and calls loadRecordingFile. */
- onRequest?:(fileNumber:number)=>void;
- /** What a host calls once it has the data. */
- loadRecordingFile(fileNumber:number){const file=this.find(fileNumber)??this.requestRecordingFile(fileNumber);file.loaded=true;}
- /** HAS_CAR_RECORDING_BEEN_LOADED: the file is known and its data is there. */
- hasRecordingFileBeenLoaded(fileNumber:number){return !!this.find(fileNumber)?.loaded;}
- /** REMOVE_CAR_RECORDING: a loaded file with nothing holding it goes; one still in use stays. */
+ /** Track readiness for runtimes without a world streamer. */
+ loadRecordingFile(fileNumber:number){
+  requireAsset(Number.isInteger(fileNumber),'Invalid recording file number.');
+  this.loadedFiles.add(fileNumber);
+ }
+ /** HAS_CAR_RECORDING_BEEN_LOADED looks at the selected slot's data (iOS 0x1001c67c4). */
+ hasRecordingFileBeenLoaded(fileNumber:number){
+  return this.assets?this.assets.framesOf(fileNumber)!==undefined:this.loadedFiles.has(fileNumber);
+ }
+ /** REMOVE_CAR_RECORDING frees an exact directory match when it has no users (iOS 0x1001c6820). */
  removeRecordingFile(fileNumber:number){
-  const file=this.find(fileNumber);
-  if(file&&file.loaded&&file.references===0){file.loaded=false;}
+  if(this.fileReferences.has(fileNumber))return;
+  if(this.assets)this.assets.release(fileNumber);
+  else this.loadedFiles.delete(fileNumber);
  }
- references(fileNumber:number){return this.find(fileNumber)?.references??0;}
- /** START_PLAYBACK_RECORDED_CAR: the first idle slot takes the car, at speed one from the start, and the file
-  * gains a reference. The source reads the first inactive slot without checking there is one. */
- startPlayback(vehicle:number,fileNumber:number,useCarAI:boolean,looped:boolean){
+ references(fileNumber:number){return this.fileReferences.get(this.assets?.fileNumberFor(fileNumber)??fileNumber)??0;}
+ /** START_PLAYBACK_RECORDED_CAR loads missing data before it assigns a slot (iOS 0x1001c4ecc).
+  * A negative result lets the current command wait for the browser's asynchronous read. */
+ startPlayback(vehicle:number,fileNumber:number,useCarAI:boolean,looped:boolean,frames=this.assets?.framesOf(fileNumber)){
+  if(this.assets&&!frames){this.requestRecordingFile(fileNumber);return -1;}
   const slot=this.playbacks.findIndex(playback=>!playback);
   requireAsset(slot>=0,'Every vehicle recording slot is playing.');
-  this.playbacks[slot]={vehicle,fileNumber,useCarAI,looped,index:0,runningTime:0,speed:1,paused:false};
-  const file=this.find(fileNumber);
-  if(file)file.references++;
+  const selected=this.assets?.fileNumberFor(fileNumber)??fileNumber;
+  this.playbacks[slot]={vehicle,fileNumber:selected,useCarAI,looped,index:0,runningTime:0,speed:1,paused:false,frames};
+  this.fileReferences.set(selected,(this.fileReferences.get(selected)??0)+1);
   return slot;
  }
  private slotOf(vehicle:number){return this.playbacks.findIndex(playback=>playback?.vehicle===vehicle);}
@@ -66,13 +73,15 @@ export class ScmVehicleRecordings {
   const slot=this.slotOf(vehicle);
   if(slot>=0)this.stopPlaybackWithIndex(slot);
  }
- /** CVehicleRecording::StopPlaybackWithIndex's bookkeeping: the slot empties and the file loses its reference. */
+ /** CVehicleRecording::StopPlaybackWithIndex frees the data when its final slot ends (iOS 0x1001c54c8). */
  stopPlaybackWithIndex(slot:number){
   const playback=this.playbacks[slot];
   if(!playback)return;
-  const file=this.find(playback.fileNumber);
-  if(file&&file.references>0)file.references--;
   this.playbacks[slot]=undefined;
+  playback.frames=undefined;
+  const {fileNumber}=playback,remaining=(this.fileReferences.get(fileNumber)??1)-1;
+  if(remaining>0)this.fileReferences.set(fileNumber,remaining);
+  else{this.fileReferences.delete(fileNumber);this.removeRecordingFile(fileNumber);}
  }
  /** PAUSE_PLAYBACK_RECORDED_CAR and its unpause. */
  setPaused(vehicle:number,paused:boolean){const slot=this.slotOf(vehicle);if(slot>=0)this.playbacks[slot]!.paused=paused;}

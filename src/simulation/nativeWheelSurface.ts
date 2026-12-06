@@ -3,6 +3,8 @@ import type {NativeCollisionSource} from './nativeCollision';
 import {requireAsset} from '../assets/binary';
 
 export interface NativeWheelSurface {material:number;light:number;faceIndex?:number}
+/** Wheel queries only need the current collider's source. */
+export type WheelSourceLookup=Pick<ReadonlyMap<number,NativeCollisionSource>,'get'>;
 /** Rapier encodes back faces as triangle index + triangle count. Mesh installation
  * must preserve source triangle order (no deletion/reordering flags). */
 export function nativeCollisionSurface(source:NativeCollisionSource,hit?:Pick<RAPIER.RayIntersection,'featureType'|'featureId'>):NativeWheelSurface|undefined{
@@ -18,7 +20,7 @@ export function nativeCollisionSurface(source:NativeCollisionSource,hit?:Pick<RA
 /** Refresh wheel raycasts first. Rapier exposes the ground collider but not its
  * triangle ID, so repeat only that collider's ray and verify the original hit.
  * Call before moving either body; missing or mismatched mesh hits remain unresolved. */
-export function sampleNativeWheelSurface(controller:RAPIER.DynamicRayCastVehicleController,index:number,sources:ReadonlyMap<number,NativeCollisionSource>):NativeWheelSurface|undefined{
+export function sampleNativeWheelSurface(controller:RAPIER.DynamicRayCastVehicleController,index:number,sources:WheelSourceLookup):NativeWheelSurface|undefined{
   requireAsset(Number.isInteger(index)&&index>=0&&index<controller.numWheels(),'Invalid wheel surface index.');
   if(!controller.wheelIsInContact(index))return;
   const ground=controller.wheelGroundObject(index);if(!ground)return;

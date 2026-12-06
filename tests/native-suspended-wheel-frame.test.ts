@@ -22,6 +22,16 @@ test('post-suspension sampling subtracts ground velocity and uses flipped normal
   const r=stepNativeSuspendedWheelFrame(handling(),initialNativeVehicleState().wheelFrame,i,false);
   expect(r.contacts.frontLeft!.rightSpeed).toBeCloseTo(.001,7);expect(r.suspension.springs.frontLeft!.normal.z).toBe(1);
 });
+test('a perpendicular chassis keeps its suspension force and completes the tire pass',()=>{
+  const i=input();i.forward={x:1,y:0,z:0};i.steering!.frontLeft=Math.PI/4;
+  i.suspension.wheels.frontLeft!.normal={x:1,y:0,z:0};i.suspension.linear.x=.2;
+  i.tires.wheelParameters.brakePedal=1;
+  const r=stepNativeSuspendedWheelFrame(handling(),initialNativeVehicleState().wheelFrame,i,false);
+  expect(r.suspension.springs.frontLeft!.force.x).toBeGreaterThan(0);
+  expect(r.state.drivetrain.contacts.frontLeft).toBe(4);
+  expect(r.tires.responses.frontLeft!.right).toBeLessThan(0);
+  expect(r.tires.motions[0].linear.x).toBeLessThan(0);
+});
 test('retained airborne tires require explicit fallback while suspension applies no spring there',()=>{
   const i=input(),previous=initialNativeVehicleState().wheelFrame;previous.drivetrain.contacts.rearLeft=4;
   expect(()=>stepNativeSuspendedWheelFrame(handling(),previous,i,false)).toThrow(/fallback/);

@@ -5,8 +5,10 @@ test('aerial windows add native distant scenery without extending playable colli
   const collisionPath='/src/assets/sceneCollision.ts';const {planSceneCollision}=await import(collisionPath);
   const [{installNativeScene},{THREE,RAPIER}]=await Promise.all(['/src/simulation/nativeScene.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));await RAPIER.init();
   const worker=new Worker('/src/assets/staticWorld.worker.ts',{type:'module'});
-  const receive=()=>new Promise<any>((resolve,reject)=>{worker.onmessage=({data})=>data.type==='error'?reject(new Error(data.message)):resolve(data);worker.onerror=e=>reject(new Error(e.message));});
-  const request=async(message:any)=>{const pending=receive();worker.postMessage(message);try{return await pending;}catch(error){throw new Error(JSON.stringify(message)+' '+String(error));}};
+  const receive=(type:string,id?:number)=>new Promise<any>((resolve,reject)=>{worker.onmessage=({data})=>{
+   if(data.type==='error')reject(new Error(data.message));else if(data.type===type&&(id===undefined||data.followId===id))resolve(data);
+  };worker.onerror=e=>reject(new Error(e.message));});
+  const request=async(message:any)=>{const pending=receive(message.action==='initialize'?'ready':'terrain',message.id);worker.postMessage(message);try{return await pending;}catch(error){throw new Error(JSON.stringify(message)+' '+String(error));}};
   try{
    await request({action:'initialize',base:new URL('/play/world/',location.href).href});const results=[];
    for(const [x,y] of [[400,2500],[2495,-1687],[-2020,-100],[2020,1500]]){
@@ -23,4 +25,42 @@ test('aerial windows add native distant scenery without extending playable colli
   }finally{worker.terminate();}
  });
  console.log(JSON.stringify(result));for(const region of result){expect(region.added).toBeGreaterThan(0);expect(region.missing).toEqual([]);expect(region.sameCollision).toBe(true);expect(region.stats.retainedBytes).toBeLessThanOrEqual(64*1024*1024);}
+});
+
+test('expired transfers are removed before the worker decodes their terrain',async({page,context})=>{
+ test.setTimeout(60000);
+ let release!:()=>void,requested=false;
+ const manifest=new Promise<void>(resolve=>{release=resolve;});
+ await context.route('**/play/world/manifest.json',async route=>{
+  requested=true;await manifest;await route.continue();
+ });
+ const decoded:number[]=[];
+ page.on('console',message=>{
+  const match=/^\[world\] window (-?\d+) at /.exec(message.text());
+  if(match)decoded.push(Number(match[1]));
+ });
+ await page.goto('/models.html');
+ await page.evaluate(()=>{
+  const worker=new Worker('/src/assets/staticWorld.worker.ts',{type:'module'});
+  const replies:{id:number;type:string;message?:string}[]=[];
+  (window as any).cancelTerrainProbe={worker,replies};
+  worker.onmessage=({data})=>{
+   if(data.followId!==undefined)replies.push({id:data.followId,type:data.type,message:data.message});
+  };
+  worker.postMessage({action:'initialize',base:new URL('/play/world/',location.href).href});
+  const region={x:400,y:2500,radius:180,includeCollisionBounds:true};
+  for(const id of [-1,-2])worker.postMessage({action:'region',id,region});
+  for(const id of [-1,-2])worker.postMessage({action:'cancel-region',id});
+  worker.postMessage({action:'region',id:-3,region});
+ });
+ try{
+  await expect.poll(()=>requested).toBe(true);
+ }finally{release();}
+ await page.waitForFunction(()=>(window as any).cancelTerrainProbe.replies.some((reply:{id:number})=>reply.id===-3));
+ const replies=await page.evaluate(()=>{
+  const {worker,replies}=(window as any).cancelTerrainProbe;
+  worker.terminate();return replies;
+ });
+ expect(replies).toEqual([{id:-3,type:'terrain',message:undefined}]);
+ expect(decoded).toEqual([-3]);
 });

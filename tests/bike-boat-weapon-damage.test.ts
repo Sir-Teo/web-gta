@@ -20,7 +20,7 @@ for(const [name,Vehicle] of [['bike',WorldBike],['boat',WorldBoat]] as const){
  });
  test(`a ${name} carried out of range still goes up on its bomb timer`,()=>{
   let blown=0;
-  const far=vehicle({bombTimerMs:32,frozen:false,sim:{worldFocus:{x:0,y:0,z:0}},collisionLoaded:()=>true,body:{translation:()=>({x:400,y:0,z:0}),setEnabled(){}},root:{visible:true},blowUp(this:any){blown++;this.wrecked=true;}});
+  const far=vehicle({bombTimerMs:32,frozen:false,sim:{worldFocus:{x:0,y:0,z:0}},collisionLoaded:()=>true,body:{translation:()=>({x:400,y:0,z:0}),isEnabled:()=>false,setEnabled(){}},root:{visible:true},blowUp(this:any){blown++;this.wrecked=true;}});
   const step=()=>(Vehicle.prototype as any).beforeStep.call(far,1/50);
   step();expect(blown).toBe(0);expect(far.bombTimerMs).toBe(16);
   step();expect(blown).toBe(1);

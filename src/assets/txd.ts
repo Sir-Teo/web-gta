@@ -72,16 +72,18 @@ export function decodeTexture(texture: NativeTexture, level = 0):Uint8ClampedArr
     const at = y * stride + x * size, dest = (y * width + x) * 4;
     let r: number, g: number, b: number, a = 255;
     if (texture.palette) {
-      const p = bytes[at] * 4; [r, g, b, a] = texture.palette.subarray(p, p + 4);
+      const p = bytes[at] * 4;
+      r = texture.palette[p]; g = texture.palette[p + 1]; b = texture.palette[p + 2]; a = texture.palette[p + 3];
     } else if (size >= 3) {
-      [b, g, r] = bytes.subarray(at, at + 3); if (format === 'ARGB8888') a = bytes[at + 3];
+      b = bytes[at]; g = bytes[at + 1]; r = bytes[at + 2];
+      if (format === 'ARGB8888') a = bytes[at + 3];
     } else {
       const v = bytes[at] | bytes[at + 1] << 8;
       if (format === 'RGB565') { r = scale(v >>> 11, 5); g = scale((v >>> 5) & 63, 6); b = scale(v & 31, 5); }
       else if (format === 'ARGB4444') { r = ((v >>> 8) & 15) * 17; g = ((v >>> 4) & 15) * 17; b = (v & 15) * 17; a = (v >>> 12) * 17; }
       else { r = scale((v >>> 10) & 31, 5); g = scale((v >>> 5) & 31, 5); b = scale(v & 31, 5); if (format === 'ARGB1555') a = v & 0x8000 ? 255 : 0; }
     }
-    rgba.set([r, g, b, a], dest);
+    rgba[dest] = r; rgba[dest + 1] = g; rgba[dest + 2] = b; rgba[dest + 3] = a;
   }
   return rgba;
 }

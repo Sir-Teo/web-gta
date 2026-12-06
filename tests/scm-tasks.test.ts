@@ -44,6 +44,15 @@ describe('the tasks a script hands a ped',()=>{
   expect(host.given[0].task).toEqual({kind:'killPedOnFoot',target:8,time:-1,flags:3,actionDelay:250,actionChance:60,mustBeOnFoot:true});
  });
 
+ test.each(['TASK_ENTER_CAR_AS_DRIVER','TASK_ENTER_CAR_AS_PASSENGER'] as const)('%s distinguishes the default timer from untimed entry',name=>{
+  const host=taskHost();
+  for(const time of [-2,-1,0,40000]){
+   const operands=name==='TASK_ENTER_CAR_AS_PASSENGER'?[42,43,time,0]:[42,43,time];
+   run(command(scmOpcode(name),operands),host.world,host.game);
+  }
+  expect(host.given.map(({task})=>'time' in task?task.time:undefined)).toEqual([-2,20000,0,40000]);
+ });
+
  test('a handle of -1 records the task into the sequence instead of giving it to a ped',()=>{
   const host=taskHost();
   host.game.sequences.open();

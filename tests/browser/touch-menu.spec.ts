@@ -5,6 +5,22 @@ import {endStoryMission} from './freeRoam';
  * bottom of the screen; and a tapped button lights while pressed, without the browser's tap flash, and does not stay lit
  * as if hovered once its page is closed. */
 test.use({viewport:{width:667,height:375},hasTouch:true,isMobile:true});
+
+test('a portrait phone can browse settings and open the workshops before starting', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?touch=1');
+  await expect(page.getByRole('dialog', { name: 'San Andreas' })).toBeVisible();
+  await expect(page.locator('canvas.world')).toHaveAttribute('inert', '');
+  await page.getByRole('button', { name: 'Controls', exact: true }).tap();
+  await expect(page.getByRole('region', { name: 'Controls', exact: true })).toBeVisible();
+  await expect(page.locator('.touch-rotate')).toBeHidden();
+  const popupReady = page.waitForEvent('popup');
+  await page.getByRole('link', { name: 'Texture library' }).tap();
+  const popup = await popupReady;
+  await expect(popup.getByRole('heading', { name: 'Local texture library' })).toBeVisible();
+  await popup.close();
+});
+
 test('a short phone\'s menu opens its pages beside the list, one at a time',async({page})=>{
  test.setTimeout(150000);
  await page.goto('/?touch=1');

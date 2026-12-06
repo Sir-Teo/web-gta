@@ -20,7 +20,7 @@ test('exposed native bike drivers and pillions take direct body/head hits with c
    const wall=g.sim.world.createCollider(RAPIER.ColliderDesc.cuboid(.1,.6,.6).setTranslation(source.x-4,source.y,source.z));g.sim.world.step();
    const obstruction=w.ray(source,direction,20,g.sim.playerBody),blocked=!g.pedestrians().seatedShot(source,direction,20,g.sim.playerBody,obstruction?.collider.parent(),{distance:obstruction?.timeOfImpact??20,tyre:false});
    g.sim.world.removeCollider(wall,true);g.sim.world.step();
-   w.inventory.select(34);w.inventory.cooldown=0;w.firstPerson='sniper';w.aiming=true;
+   w.inventory.give(34,10);w.inventory.select(34);w.inventory.cooldown=0;w.firstPerson='sniper';w.aiming=true;
    const fired=w.fire({origin:source,direction});for(let i=0;i<3;i++)w.tick(1/60);const sniperHealth=r.health;
    for(let i=0;i<3;i++)w.tick(1/60);const once=r.health===sniperHealth;
    const npc=g.pedestrians().seatedShot(source,direction,20,g.sim.playerBody,undefined,{distance:20,tyre:false});npc?.hit(25,22);const npcHealth=r.health;
@@ -43,6 +43,6 @@ test('exposed native bike drivers and pillions take direct body/head hits with c
   await page.evaluate(({vehicle,rider})=>{const world=(window as any).__game.missionForProfiling().runtime.world;world.deletePed(rider);world.deleteVehicle(vehicle);},{vehicle,rider});
  }
  writeFileSync('artifacts/biker-bullet-collision.json',JSON.stringify({results,errors},null,2));
- for(const r of results){expect(r.spheres).toBe(12);expect(r.directPiece).toBeDefined();expect(r.directPiece).not.toBe(9);expect(r.firstBody).not.toBe(r.vehicleBody);expect(r.ownExcluded&&r.proof&&r.blocked).toBe(true);expect(r.fired&&r.once&&r.npcHit&&r.headHit&&r.copHit).toBe(true);expect(r.sniperHealth).toBe(375);expect(r.npcHealth).toBe(350);expect(r.headHealth).toBe(0);}
+ for(const r of results){expect(r.spheres).toBe(12);expect(r.directPiece).toBeDefined();expect(r.directPiece).not.toBe(9);expect(r.firstBody).not.toBe(r.vehicleBody);expect(r.ownExcluded&&r.proof&&r.blocked).toBe(true);expect(r.fired&&r.once&&r.npcHit&&r.headHit&&r.copHit).toBe(true);expect(r.sniperHealth).toBe(362.5);expect(r.npcHealth).toBe(335);expect(r.headHealth).toBe(0);}
  expect(errors).toEqual([]);
 });

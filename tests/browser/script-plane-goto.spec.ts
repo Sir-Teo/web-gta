@@ -28,6 +28,23 @@ test('a script plane told to fly to a point turns toward it and keeps its height
  await expect.poll(async()=>gap(await at()),{timeout:25000,intervals:[1000]}).toBeLessThan(gap(start)-250);
  const now=await at();
  expect(now.z).toBeGreaterThan(40);
+ const turnOff=await page.evaluate(handle=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),aircraft=m.vehicles.entity(handle);
+  m.runtime.world.setVehicleEngineOn(handle,false);
+  return {clock:g.gameTimeMs(),propeller:aircraft.propSpeed,position:aircraft.body.translation()};
+ },plane);
+ await page.waitForFunction(clock=>(window as any).__game.gameTimeMs()>clock+650,turnOff.clock);
+ const falling=await page.evaluate(async handle=>{
+  const source='/src/audio/native/worldVehicleAudio.ts';
+  const {worldPlaneAudioInput}=await import(source);
+  const aircraft=(window as any).__game.missionForProfiling().vehicles.entity(handle);
+  return {position:aircraft.body.translation(),throttle:aircraft.throttle,propeller:aircraft.propSpeed,engineOn:worldPlaneAudioInput(aircraft,true,{accelerate:0,brake:0}).engineOn};
+ },plane);
+ expect(falling).toMatchObject({throttle:0,engineOn:false});
+ expect(falling.position.y).toBeLessThan(turnOff.position.y-.4);
+ expect(falling.propeller).toBeGreaterThan(0);
+ await w('setVehicleEngineOn',plane,true);
+ await expect.poll(()=>page.evaluate(handle=>(window as any).__game.missionForProfiling().vehicles.entity(handle).throttle,plane)).toBeGreaterThan(0);
  expect(errors).toEqual([]);
 });
 

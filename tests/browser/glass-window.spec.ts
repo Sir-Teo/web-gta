@@ -9,9 +9,12 @@ test('bullets crack and then shatter the showroom windows of Otto\'s Autos into 
  await expect.poll(async()=>(await state()).player.grounded).toBe(true);
  await page.keyboard.press('Backquote');await page.locator('[data-weapon="22"]').click();
  await expect.poll(async()=>(await state()).weapons.ready).toBe(true);
- // Otto's Autos, San Fierro (native -1650, 1215): drop in from above and let the window stream.
- await page.evaluate(()=>(window as any).__game.placePlayer(-1650,120,-1215));
- await expect.poll(async()=>{const s=await state();return s.player.grounded&&s.following?.region?.x!==2495;},{timeout:90000}).toBe(true);
+ // Request the showroom terrain through the same placement command used by missions.
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,-1650,1215,8));
+ await expect.poll(async()=>{
+  const s=await state(),p=s.player.position;
+  return !s.terrainHold&&s.player.grounded&&s.player.health>0&&Math.hypot(p.x+1650,p.z+1215)<10;
+ },{timeout:90000}).toBe(true);
  await expect.poll(async()=>(await page.evaluate(()=>(window as any).__game.glassNear(40).length)),{timeout:30000}).toBeGreaterThan(0);
  // Pick a ground-floor pane and a street-level stand 6 units away whose line of sight reaches that pane's collider first.
  const stand=await page.evaluate(()=>{
@@ -30,8 +33,12 @@ test('bullets crack and then shatter the showroom windows of Otto\'s Autos into 
   return null;
  });
  expect(stand).not.toBeNull();
- await page.evaluate(({x,y,z})=>(window as any).__game.placePlayer(x,y+.05,z),stand!);
- await page.waitForTimeout(500);
+ await page.evaluate(({x,y,z,target})=>{
+  const g=(window as any).__game;
+  g.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,x,-z,y+.05);
+  g.turnPlayer(Math.atan2(target[0]-x,target[2]-z));
+ },stand!);
+ await expect.poll(async()=>{const s=await state();return !s.terrainHold&&s.player.grounded&&s.weapons.id===22;},{timeout:10000}).toBe(true);
  let cracked=0,broken=0,panes=0;
  for(let i=0;i<24&&!broken;i++){
   await page.evaluate(([x,y,z])=>(window as any).__game.fireAt(x,y,z),stand!.target);
@@ -44,6 +51,7 @@ test('bullets crack and then shatter the showroom windows of Otto\'s Autos into 
  // The broken window no longer collides or shows: its placement is gone from the glass list as an unbroken pane.
  const after=await page.evaluate(()=>(window as any).__game.glassNear(40));
  expect(after.some((w:any)=>w.state?.brokenAltogether)).toBe(true);
+ await page.screenshot({path:test.info().outputPath('showroom-window.png')});
  // Panes fall and land within a few seconds.
  await expect.poll(async()=>(await page.evaluate(()=>(window as any).__game.glass().panes)),{timeout:20000}).toBe(0);
  expect(errors).toEqual([]);

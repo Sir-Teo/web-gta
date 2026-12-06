@@ -14,14 +14,17 @@ test('a traffic driver leaves his burning car and flees it 15 units; gang bystan
    for(let i=0;i<300&&(!traffic.snapshot().cars.length||crowd.snapshot().people.length<2);i++){traffic.update(i*2100);crowd.update(i*1600);await new Promise(r=>setTimeout(r,20));}
    if(!fleet.cars.size)throw new Error(JSON.stringify(traffic.snapshot()));
    const car=[...fleet.cars][0] as any;await entry.clips.load(car.animGroup);
+   for(const other of [...fleet.cars])if(other!==car)fleet.removeTrafficCar(other);
    const tick=()=>{const at=car.car.body.translation();sim.player.position={x:at.x+10,y:at.y,z:at.z+10};traffic.beforeStep(1/60);entry.step(1/60,{pedal:false,moving:false});crowd.beforeStep(1/60,[...fleet.cars]);for(const c of fleet.cars)c.beforeStep(1/60,{x:0,y:0},false);sim.world.step();for(const c of fleet.cars)c.afterStep(1/60);crowd.afterStep();};
    for(let i=0;i<120;i++)tick();
-   // Two bystanders 6 m from where the car will stop: a gang member and a plain civilian.
+   // Keep the two bystanders out of the driver's exit path and isolate the fire event from other traffic.
    const [gangster,civilian]=crowd.people.filter((p:any)=>!p.officer&&p.health>0);
+   for(const other of [...crowd.people])if(other!==gangster&&other!==civilian)crowd.removeCollider(other.collider.handle);
    const stand=(p:any,x:number,z:number)=>{p.actor.player.position={x,y:12.55,z};p.loiter=true;p.flee=0;p.fleePlayer=undefined;p.body.setTranslation({x,y:13.45,z},true);p.body.setNextKinematicTranslation({x,y:13.45,z});p.collider.setTranslation({x,y:13.45,z});};
    gangster.gang=1;civilian.gang=undefined;
    let evicted=0,immediate:any=null,firePoint={x:0,z:0};const fired:number[]=[];
-   traffic.onFire=(c:any)=>{fired.push(c.car.body.handle);const at=c.car.body.translation();firePoint={x:at.x,z:at.z};stand(gangster,at.x+6,at.z);stand(civilian,at.x-6,at.z);
+   traffic.onFire=(c:any)=>{fired.push(c.car.body.handle);const at=c.car.body.translation();firePoint={x:at.x,z:at.z};
+    const front=c.worldPoint({x:5,y:3,z:0}),rear=c.worldPoint({x:5,y:-3,z:0});stand(gangster,front.x,front.z);stand(civilian,rear.x,rear.z);
     evicted+=entry.evictDriver(c,(position:any,heading:number)=>crowd.spawnFleeing(0,position,heading,undefined,{from:{x:at.x,z:at.z},safe:15}))?1:0;crowd.vehicleOnFire({x:at.x,z:at.z});immediate={gangFlee:gangster.flee,gangSafe:gangster.fleePlayer?.safe??null,civFlee:civilian.flee};};
    const before={fired:fired.length,driverOut:car.driverOut,autopilot:!!car.autopilot,people:crowd.people.length};
    car.health=200;

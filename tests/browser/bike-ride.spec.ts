@@ -86,12 +86,15 @@ test('a quad keeps its body level and leans only the rider into the turn',async(
    for(let i=0;i<30;i++)tick();quad.interact();
    for(let i=0;i<60;i++)tick({throttle:1,steer:0,brake:false});
    for(let i=0;i<60;i++)tick({throttle:.5,steer:1,brake:false});
-   return {lean:quad.snapshot().lean,rider:quad.riderLean,overlay:quad.riderPose().overlay};
+   const fullLean=quad.assets.bike.fullAnimLean*Math.PI/180;
+   // At this speed the quad's steering lock is reduced. Full stick does not imply the full rider blend.
+   const expectedBlend=1+(quad.assets.bike.speedSteer-1)*Math.min(1,Math.abs(quad.speed())/15);
+   return {lean:quad.snapshot().lean,rider:quad.riderLean,fullLean,expectedBlend,overlay:quad.riderPose().overlay};
   }finally{quad.dispose();sim.dispose();}
  });
  expect(result.lean).toBe(0);
- expect(result.rider).toBeGreaterThan(.7);
- expect(result.overlay?.clip).toBe('quad_right');expect(result.overlay?.amount).toBeGreaterThan(.95);
+ expect(result.rider/result.fullLean).toBeCloseTo(result.expectedBlend,2);
+ expect(result.overlay?.clip).toBe('quad_right');expect(result.overlay?.amount).toBeCloseTo(result.expectedBlend,2);
  expect(errors).toEqual([]);
 });
 
@@ -143,7 +146,7 @@ test('a bike rolling over 0.2 units a frame cannot be boarded (CTaskComplexEnter
  expect(result.still).toBe('');expect(result.rolling).toMatch(/too fast/);
 });
 
-test('in the air a BMX spins with the stick up to 0.04 rad a step, and a motorbike does not steer',async({page})=>{
+test('in the air a BMX spins with the stick and a motorcycle keeps its direction of travel',async({page})=>{
  test.setTimeout(180000);
  await page.goto('/models.html');const result=await page.evaluate(async()=>{
   const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldBike},{WorldBike},{Simulation},{THREE,RAPIER}]=await Promise.all(['/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldBike.ts','/src/simulation/WorldBike.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
@@ -160,8 +163,17 @@ test('in the air a BMX spins with the stick up to 0.04 rad a step, and a motorbi
     for(let i=0;i<30;i++)tick();bike.interact();
     // Lifted well clear of the ground, moving forward, not turning.
     bike.body.setTranslation({x:0,y:60,z:0},true);bike.body.setLinvel({x:0,y:0,z:-8},true);bike.body.setAngvel({x:0,y:0,z:0},true);
+    for(let i=0;i<5;i++)tick({throttle:0,steer:0,brake:false});
     let fastest=0;for(let i=0;i<45;i++){tick({throttle:0,steer:1,brake:false});fastest=Math.min(fastest,bike.body.angvel().y);}
     out[`spin${modelId}`]=bike.body.angvel().y;out[`fastest${modelId}`]=fastest;
+    if(modelId===468){
+     for(const [name,input] of [['coast',{throttle:0,steer:0,brake:false}],['throttle',{throttle:1,steer:1,brake:false}],['brake',{throttle:0,steer:-1,brake:true}]] as const){
+      bike.body.setLinvel({x:3,y:0,z:-8},true);
+      for(let i=0;i<10;i++)tick(input);
+      const velocity=bike.body.linvel();
+      out[`${name}X`]=velocity.x;out[`${name}Z`]=velocity.z;
+     }
+    }
    }finally{bike.dispose();sim.dispose();}
   }
   return out;
@@ -170,4 +182,54 @@ test('in the air a BMX spins with the stick up to 0.04 rad a step, and a motorbi
  expect(result.spin481).toBeLessThan(-1.5);expect(result.fastest481).toBeGreaterThan(-2.2);
  // A Sanchez in the air keeps the spin it had: none.
  expect(Math.abs(result.spin468)).toBeLessThan(.1);
+ expect(result.coastX).toBeGreaterThan(2.9);
+ expect(result.coastZ).toBeLessThan(-7.9);
+ expect(result.coastX/-result.coastZ).toBeCloseTo(3/8,5);
+ for(const pedal of ['throttle','brake']){
+  expect(result[`${pedal}X`]).toBeCloseTo(result.coastX,5);
+  expect(result[`${pedal}Z`]).toBeCloseTo(result.coastZ,5);
+ }
+});
+
+test('a motorbike counts one suspension line and retains its contact for four native steps',async({page})=>{
+ await page.goto('/models.html');
+ const result=await page.evaluate(async()=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldBike},{WorldBike},{Simulation},{bikeWheelSupports,bikeWheelSuspensionRays},{THREE,RAPIER}]=await Promise.all(['/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldBike.ts','/src/simulation/WorldBike.ts','/src/simulation/Simulation.ts','/src/vehicle/nativeBikeWheels.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
+  await RAPIER.init();
+  const catalog=await openStaticWorldVehicles(await openStaticWorld(new URL('/play/world/',location.href).href));
+  const assets=await loadFixedWorldBike(catalog,{modelId:461,primaryColor:-1,secondaryColor:-1});
+  const wheel=bikeWheelSupports(assets.model,assets.wheelFrames,assets.vehicle.frontWheelSize,assets.vehicle.rearWheelSize)[0];
+  const {suspensionUpperLimit,suspensionLowerLimit}=assets.handling.values;
+  const line=bikeWheelSuspensionRays(wheel,suspensionUpperLimit,suspensionLowerLimit);
+  const sim=new Simulation(),scene=new THREE.Scene();
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(100,.5,100).setTranslation(0,-3.5,0));
+  const pad=sim.world.createCollider(RAPIER.ColliderDesc.cuboid(.08,.1,.08).setTranslation(line.x,-.1,-line.forward));
+  sim.respawn={x:1.5,y:-2.9,z:0};sim.resetPlayer();sim.world.step();sim.player.grounded=true;
+  const bike=new WorldBike(sim,scene,assets,{x:0,y:line.length-line.z-.05,z:0},0);
+  try{
+   const tick=()=>{bike.beforeStep(1/50,{throttle:0,steer:0,brake:false});sim.world.step();bike.afterStep();};
+   bike.interact();
+   bike.beforeStep(1/50,{throttle:1,steer:0,brake:false});
+   const on={points:bike.wheelContactPoints,ratios:bike.wheelSuspensionRatios,airborne:bike.airborne,speed:bike.speed()};
+   sim.world.step();bike.afterStep();
+   sim.world.removeCollider(pad,true);sim.world.step();
+   const off=[];
+   for(let i=0;i<4;i++){tick();off.push({points:bike.wheelContactPoints,airborne:bike.airborne});}
+   sim.world.createCollider(RAPIER.ColliderDesc.cuboid(10,.5,10).setTranslation(0,-.5,0));
+   bike.place({x:0,y:line.length-line.z-.05,z:0},{x:0,y:0,z:0,w:1});
+   sim.world.step();
+   bike.beforeStep(1/50,{throttle:1,steer:0,brake:false});
+   const driven={points:bike.wheelContactPoints,speed:bike.speed(),gear:bike.gear};
+   return {on,off,driven};
+  }finally{bike.dispose();sim.dispose();}
+ });
+ expect(result.on.points).toBe(1);
+ expect(result.on.ratios[0]).toBeLessThan(1);
+ expect(result.on.ratios.slice(1)).toEqual([1,1,1]);
+ expect(result.on.airborne).toBe(false);
+ expect(result.on.speed).toBeCloseTo(0,4);
+ expect(result.off).toEqual([1,1,1,0].map(points=>({points,airborne:true})));
+ expect(result.driven.points).toBe(4);
+ expect(result.driven.gear).toBe(1);
+ expect(result.driven.speed).toBeCloseTo(.32,5);
 });

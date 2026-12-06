@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import { useRapierWasmFile } from './scripts/rapierWasm.mjs';
 import { serviceWorkerSource } from './scripts/serviceWorker.mjs';
@@ -8,7 +8,7 @@ import { serviceWorkerSource } from './scripts/serviceWorker.mjs';
 const SHELL_PUBLIC = ['manifest.webmanifest', 'favicon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'fonts/UnifrakturCook-Bold.ttf', 'play/touch/widgets.png'];
 
 /** sw.js with the game page's app shell: its HTML, the JS and CSS the game entry loads (statically or later, by import()),
- * the workers and SHELL_PUBLIC. The asset and model viewer pages' own chunks stay out. */
+ * the workers and SHELL_PUBLIC. */
 const serviceWorker = (): Plugin => {
   let publicDir = '', assetsDir = 'assets';
   return {
@@ -18,16 +18,24 @@ const serviceWorker = (): Plugin => {
   generateBundle(_options, bundle) {
     // One missing file fails the worker's whole install, so a renamed one fails the build instead.
     for (const file of SHELL_PUBLIC) if (!existsSync(join(publicDir, file))) this.error(`The service worker's shell names ${file}, which public/ does not have.`);
+    // Vite emits workers as assets referenced by URL, including URLs inside another worker.
+    const workers = new Map(Object.values(bundle).filter(item => item.type === 'asset' && /\.worker-[\w-]+\.js$/.test(item.fileName))
+      .map(item => [item.fileName, basename(item.fileName)]));
     const shell = new Set<string>(), visit = (file: string) => {
       const item = bundle[file];
       if (!item || shell.has(file)) return;
       shell.add(file);
-      if (item.type !== 'chunk') return;
-      for (const next of [...item.imports, ...item.dynamicImports, ...item.viteMetadata?.importedCss ?? [], ...item.viteMetadata?.importedAssets ?? []]) visit(next);
+      let code: string;
+      if (item.type === 'chunk') {
+        code = item.code;
+        for (const next of [...item.imports, ...item.dynamicImports, ...item.viteMetadata?.importedCss ?? [], ...item.viteMetadata?.importedAssets ?? []]) visit(next);
+      } else {
+        if (!workers.has(file)) return;
+        code = typeof item.source === 'string' ? item.source : Buffer.from(item.source).toString('utf8');
+      }
+      for (const [worker, name] of workers) if (code.includes(name)) visit(worker);
     };
     for (const item of Object.values(bundle)) if (item.type === 'chunk' && item.isEntry && item.name === 'game') visit(item.fileName);
-    // Workers are emitted as assets the chunks reach by new URL(), not by import.
-    for (const item of Object.values(bundle)) if (item.type === 'asset' && /\.worker-[\w-]+\.js$/.test(item.fileName)) shell.add(item.fileName);
     const urls = ['index.html', ...[...shell].filter(file => /\.(js|css|wasm)$/.test(file)).sort(), ...SHELL_PUBLIC];
     this.emitFile({ type: 'asset', fileName: 'sw.js', source: serviceWorkerSource(urls, undefined, `${assetsDir}/`) });
   },
@@ -71,7 +79,7 @@ const worldPackedOnly = (): Plugin => {
   return {
     name: 'world-packed-only',
     apply: 'build',
-    configResolved(config) { publicDir = config.publicDir; outDir = join(config.root, config.build.outDir); },
+    configResolved(config) { publicDir = config.publicDir; outDir = resolve(config.root, config.build.outDir); },
     closeBundle() {
       const manifest = JSON.parse(readFileSync(join(publicDir, 'play/world/manifest.json'), 'utf8')) as { resources: { path: string; packed?: { file: string } }[] };
       for (const resource of manifest.resources) {
@@ -91,13 +99,12 @@ export default defineConfig({
   build: {
     target: 'es2022',
     rollupOptions: {
-      input: { game: 'index.html', assets: 'assets.html', models: 'models.html' },
+      input: { game: 'index.html' },
       output: {
         codeSplitting: {
           includeDependenciesRecursively: false,
           groups: [
             { name: 'physics', test: /@dimforge\/rapier3d/ },
-            { name: 'model-controls', test: /\/three\/examples\/jsm\/controls\/OrbitControls/, priority: 10 },
             { name: 'three', test: /\/three\// },
           ],
         },

@@ -11,7 +11,10 @@ test('mission rider bullets report one native-type kill with creator and player-
  const cases=[{type:4,creator:'npc',crew:false},{type:8,creator:'npc',crew:true},{type:6,creator:'ped',crew:false},{type:8,creator:'ped',crew:true},{type:7,creator:'ped',crew:false},{type:4,creator:'vehicle',crew:false},{type:4,creator:'remote',crew:false}],results:any[]=[];
  for(const c of cases){
   const ped=await page.evaluate(({car,c})=>(window as any).__game.missionForProfiling().peds.createInCar(c.type,'MALE01',car,'driver'),{car,c});
-  await page.waitForFunction(h=>{const g=(window as any).__game,m=g.missionForProfiling();return g.weapons().seatedPeds().some((t:any)=>t.rider===m.peds.entity(h)&&!!t.head);},ped,{timeout:45000});
+  await page.waitForFunction(h=>{
+   const g=(window as any).__game,rider=g.missionForProfiling().peds.entity(h);
+   return !!rider&&g.weapons().seatedPeds().some((t:any)=>t.rider===rider&&!!t.head);
+  },ped,{timeout:45000});
   results.push(await page.evaluate(async({ped,c})=>{
    const dep='/tests/fixtures/native-render-dependencies.ts',{RAPIER}=await import(/* @vite-ignore */ dep),probe='/tests/fixtures/fireNpcMountedAt.ts',{fireMountedAt}=await import(/* @vite-ignore */ probe),g=(window as any).__game,m=g.missionForProfiling(),host=m.runtime.world,w=g.weapons(),stats=m.runtime.game.stats;
    stats.set(64,1000);if(c.crew)m.adapterRef.setGroupMember(m.adapterRef.getPlayerGroup(0),ped);

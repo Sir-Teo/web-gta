@@ -4,7 +4,7 @@ import {NativeSoundManager,type NativeBankSlots,type NativeBankSound} from '../s
 import {NativeBankLoader,SLOT,type NativeBankManifest} from '../src/audio/native/NativeBankLoader';
 import {NativeAudioEngine,NATIVE_AUDIO_FRAME_MS} from '../src/audio/native/NativeAudioEngine';
 import {NativeTwinLoopSound} from '../src/audio/native/NativeTwinLoopSound';
-import {AE_STATE,NativeVehicleAudio,type NativeVehicleAudioInput} from '../src/audio/native/NativeVehicleAudio';
+import {AE,AE_STATE,NativeVehicleAudio,type NativeVehicleAudioInput} from '../src/audio/native/NativeVehicleAudio';
 import {NativeHornInput} from '../src/audio/native/nativeHornInput';
 const camera=(x=0,y=0,z=0):NativeCamera=>({position:{x,y,z},right:{x:1,y:0,z:0},forward:{x:0,y:1,z:0},up:{x:0,y:0,z:1},firstPerson:false,justSwitched:false});
 const flush=()=>new Promise(r=>setTimeout(r,0));
@@ -79,6 +79,29 @@ const car=(over:Partial<NativeVehicleAudioInput>={}):NativeVehicleAudioInput=>({
 async function frames(e:NativeAudioEngine,key:object,model:number,input:()=>NativeVehicleAudioInput,count:number){
  for(let i=0;i<count;i++){e.frame(NATIVE_AUDIO_FRAME_MS,()=>({camera:camera(),vehicles:[[key,model,input()]]}));await flush();}
 }
+test('the Vortex loop tracks native propeller pitch, pedals and engine shutdown',async()=>{
+ const e=engine(),key={},v=car({status:'player',playerDriver:true,playerInVehicle:true,engineOn:false});
+ await frames(e,key,539,()=>v,4);
+ const audio=e.vehicle(key,539)!;
+ expect(audio.engineSounds[1]).toBeUndefined();
+ v.engineOn=true;await frames(e,key,539,()=>v,4);
+ const loop=audio.engineSounds[1]!;
+ expect(audio.dummyEngineBank).toBe(77);
+ expect(loop).toMatchObject({sound:0,rollOff:3.5,speed:Math.fround(.8),volume:audio.eventVolume-12});
+ v.propSpeed=.34;v.hovercraftRudder=-1.5;v.padAccelerate=1;v.moveSpeed.y=.3;
+ await frames(e,key,539,()=>v,1);
+ expect(loop.speed).toBe(Math.fround(Math.fround(.8)+.005333332344889641));
+ expect(loop.volume).toBe(audio.eventVolume-6);
+ await frames(e,key,539,()=>v,115);
+ expect(audio.engineSounds[1]).toBe(loop);
+ expect(loop.speed).toBe(1.399999976158142);
+ v.padBrake=1;await frames(e,key,539,()=>v,30);
+ expect(loop.speed).toBe(1.25);
+ v.moveSpeed.y=.000999;await frames(e,key,539,()=>v,12);
+ expect(loop.speed).toBe(1.2999999523162842);
+ v.engineOn=false;await frames(e,key,539,()=>v,2);
+ expect(audio.engineSounds[1]).toBeUndefined();
+});
 test('dummy car engines start, crossfade idle into cruise and keep sounding after stopping again',async()=>{
  const e=engine(),key={},input=car();await flush();
  await frames(e,key,596,()=>input,4);
@@ -500,6 +523,21 @@ test('player helicopter rotors and weather rain loops',async()=>{
  expect(e.weather.snapshot().rainLoops).toBe(2);expect(e.weather.rainVolume).toBe(-30);
  expect(e.manager.sounds.some(s=>s.inUse&&s.slot===SLOT.frontendGame&&s.sound===29)).toBe(true);
 });
+test('the stereo thunder layers use finite duration gain even for the shortest strike',async()=>{
+ const e=engine();await flush();
+ const layers=()=>e.manager.sounds.filter(sound=>sound.inUse&&sound.slot===SLOT.explosions&&sound.entity===e.weather);
+ const frame=(lightningDuration:number,noRain=false)=>e.frame(NATIVE_AUDIO_FRAME_MS,()=>({camera:camera(),vehicles:[],weather:{rain:.7,windClipped:1,lightningDuration,noRain,outside:true,cameraZ:10}}));
+ e.thunder();frame(0);
+ const distant=layers().filter(sound=>sound.has(SOUND.rolledOff));
+ expect(layers()).toHaveLength(4);expect(distant.map(sound=>sound.currPos.x)).toEqual([-.906,.906]);
+ expect(distant.every(sound=>sound.sound===1&&sound.has(SOUND.frontEnd))).toBe(true);
+ expect(distant[0].volume).toBeCloseTo(Math.min(0,e.defaultVolume(AE.thunder)+20*Math.log10(.25)),5);
+ expect(distant[1].volume).toBe(distant[0].volume);
+ expect(distant[0].speed/distant[1].speed).toBeCloseTo(.8909,6);
+ frame(0);expect(layers()).toHaveLength(4);
+ e.manager.cancelSoundsInBankSlot(SLOT.explosions,true);e.thunder();frame(20,true);expect(layers()).toHaveLength(0);
+ e.thunder();frame(20);expect(layers().find(sound=>sound.has(SOUND.rolledOff))?.volume).toBeCloseTo(e.defaultVolume(AE.thunder),5);
+});
 test('gunshots layer dry, low, stereo front-end and tail sounds by camera distance',async()=>{
  const e=engine();await flush();
  const shots=()=>e.manager.sounds.filter(s=>s.inUse&&s.slot===SLOT.weaponGen);
@@ -719,4 +757,10 @@ test('a scripted boat starts its native engine loop and BOAT_STOP ends it withou
  for(let i=0;i<45;i++){b.controlInputs(1/30);b.stepPropeller(1/30);await frames(e,b,452,()=>worldBoatAudioInput(b,true),1);}
  const audio=e.vehicle(b,452)!;expect(b.occupied).toBe(false);expect(b.engineSpeed).toBeGreaterThan(.3);expect(audio.engineSounds[2]?.inUse).toBe(true);expect(audio.currentDummyEngineFrequency).toBeGreaterThan(.9);
  b.boatStop();await frames(e,b,452,()=>worldBoatAudioInput(b,true),8);expect(audio.engineSounds[2]?.inUse).not.toBe(true);
+ b.pilot=undefined;b.setScriptDriverPresent(true);
+ await frames(e,b,452,()=>worldBoatAudioInput(b,true),8);
+ expect(audio.engineSounds[2]?.inUse).toBe(true);
+ b.setScriptDriverPresent(false);
+ await frames(e,b,452,()=>worldBoatAudioInput(b,true),8);
+ expect(audio.engineSounds[2]?.inUse).not.toBe(true);
 });

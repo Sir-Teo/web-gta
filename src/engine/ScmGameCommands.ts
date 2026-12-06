@@ -12,14 +12,16 @@ import {scmOpcode} from './scmOpcodes';
 import {USE_TEXT_DISABLE_NEXT_FRAME,USE_TEXT_ENABLED_BY_SCRIPT} from './ScmMessages';
 import {BLIP_CAR,BLIP_CHAR,BLIP_CONTACT_POINT,BLIP_COORD,BLIP_DISPLAY_BOTH,BLIP_OBJECT,BLIP_PICKUP,BLIP_SPOTLIGHT} from './ScmRadar';
 import {STAT_MISSION_ATTEMPTS,STAT_PROGRESS_MADE,STAT_RESPECT_MISSION,STAT_RESPECT_MISSION_TOTAL} from './ScmGameState';
-import {skipForwardInRecording,skipToEndAndStopPlaybackRecordedCar,startPlaybackRecordedCar,stopPlaybackRecordedCar} from './carRecordingPlayback';
+import {changeCarPlaybackToUseAI,skipForwardInRecording,skipToEndAndStopPlaybackRecordedCar,startPlaybackRecordedCar,stopPlaybackRecordedCar} from './carRecordingPlayback';
 import {BUTTON,CONTROLLER_JOYPAD} from './ScmPads';
 import {MENU_TYPE_DEFAULT,MENU_TYPE_GRID} from './ScmMenus';
 import {missionAudioSlot} from './ScmMissionAudio';
 import {switchArea} from './ScmNodeSwitches';
 import {ScmCamera} from './ScmCamera';
 import {fixAngleDegrees} from './ScmObjects';
-import {MissingWorldAdapter,UnsupportedScmCommand,type ScmScriptedTask,type ScmThread,type ScmWorldCommands} from './ScmThread';
+import type {ScmScriptedTask,ScmThread,ScmWorldCommands} from './ScmThread';
+import {MissingWorldAdapter,ScmEntityPending,UnsupportedScmCommand} from './scmErrors';
+import {scriptPlateText} from '../vehicle/nativeCarPlates';
 
 export type ScmCommandHandler=(thread:ScmThread,p:ScmParameter[],i:ScmInstruction,nowMs:number)=>void;
 
@@ -270,7 +272,8 @@ function playAnimTask(t:ScmThread,p:ScmParameter[],interruptable:boolean):ScmScr
 function startPlayback(thread:ScmThread,i:ScmInstruction,car:number,fileNumber:number,useCarAI:boolean,looped:boolean){
  const g=game(thread,i),host=g.carRecordingHost;
  thread.host?.world?.awaitVehicle?.(car);
- if(host)startPlaybackRecordedCar(host,car,fileNumber,useCarAI,looped);else g.vehicleRecordings.startPlayback(car,fileNumber,useCarAI,looped);
+ const slot=host?startPlaybackRecordedCar(host,car,fileNumber,useCarAI,looped):g.vehicleRecordings.startPlayback(car,fileNumber,useCarAI,looped);
+ if(slot<0)throw new ScmEntityPending(`vehicle recording ${fileNumber}`);
 }
 function scriptedTask(thread:ScmThread,i:ScmInstruction,pedHandle:number,task:ScmScriptedTask){
  if(pedHandle===-1){game(thread,i).sequences.addTaskToActiveSequence(task);return;}
@@ -320,6 +323,8 @@ function model(t:ScmThread,i:ScmInstruction,p:ScmParameter){
 }
 /** The move state SET_NEXT_DESIRED_MOVE_STATE left for an enter-car task, which takes it; the next is a run again. */
 function takeNextDesiredMoveState(t:ScmThread,i:ScmInstruction){const g=game(t,i),state=g.nextDesiredMoveState;g.nextDesiredMoveState=6;return state;}
+/** Both iOS TASK_ENTER_CAR handlers use their 20-second default for -1 and disable the timer for -2. */
+const enterCarTime=(time:number)=>time===-1?20000:time;
 /** Print/PrintNow: subtitle-only text is dropped while subtitles are off. */
 function subtitleAllowed(t:ScmThread,i:ScmInstruction,key:string){
  const state=game(t,i);if(state.showSubtitles)return true;
@@ -338,6 +343,16 @@ function printWithNumbers(count:number,mode:'queue'|'now'|'big'):ScmCommandHandl
 }
 function displayTextWithNumbers(count:number):ScmCommandHandler{
  return (t,p,i)=>{const values=insertable(t,p,3,count);game(t,i).introText.display(t.readFloat(p[0]),t.readFloat(p[1]),t.text(p[2]),values[0],values[1]);};
+}
+
+/** SET_PLAYER_CONTROL mirrors MakePlayerSafe's pad, player-info, and world changes. */
+function setPlayerControl(t:ScmThread,i:ScmInstruction,player:number,control:boolean){
+ const state=game(t,i);
+ state.pads.setPlayerSafe(player,!control);
+ state.playerInfo.canBeDamaged=control;
+ state.playerInfo.everybodyBackOff=!control;
+ world(t,i,'setPlayerControl')(player,control);
+ world(t,i,'makePlayerSafe')(player,!control,10);
 }
 
 const handlers:Record<string,ScmCommandHandler>={
@@ -409,16 +424,7 @@ const handlers:Record<string,ScmCommandHandler>={
  /* SET_PLAYER_CONTROL is MakePlayerSafe with the state inverted, and that routine sets the pad's own safe
   * flag, clears the damage flag and makes everybody back off before it reaches the ped, which is the host's.
   * IS_PLAYER_CONTROL_ON, whose own handler the reference does not register, is that same pad flag read back. */
- SET_PLAYER_CONTROL:(t,p,i)=>{
-  const player=t.readInt(p[0]),control=bool(t,p[1]),state=game(t,i);
-  state.pads.setPlayerSafe(player,!control);
-  state.playerInfo.canBeDamaged=control;
-  state.playerInfo.everybodyBackOff=!control;
-  world(t,i,'setPlayerControl')(player,control);
-  // SetPlayerControl is CPlayerInfo::MakePlayerSafe(!state, 10): the host's half makes the player and every car
-  // undamageable while control is off, and damageable again when it comes back.
-  world(t,i,'makePlayerSafe')(player,!control,10);
- },
+ SET_PLAYER_CONTROL:(t,p,i)=>{setPlayerControl(t,i,t.readInt(p[0]),bool(t,p[1]));},
  IS_PLAYER_CONTROL_ON:(t,p,i)=>{t.updateCompareFlag(!game(t,i).pads.playerSafe[t.readInt(p[0])],negated(i));},
  // BUILD_PLAYER_MODEL is CClothes::RebuildPlayer over the description the clothes commands filled, and then
  // CReplay::Init; both are the host's, which owns the model and the replay buffer.
@@ -565,15 +571,15 @@ const handlers:Record<string,ScmCommandHandler>={
  IS_GROUP_MEMBER:(t,p,i)=>{
   t.updateCompareFlag(world(t,i,'pedIsInGroup')(t.readInt(p[0]),t.readInt(p[1])),negated(i));
  },
- // --- CVehicleModelInfo's custom plates (SetCustomCarPlateText 0x4C8980 is reversed; the two command
- // dispatches are not). The plate field holds eight characters, which is where retail's truncation comes from.
+ // CVehicleModelInfo's custom plate fields (iOS 0674 at 0x1001ee348 and 0771 at 0x1001f88d4).
  CUSTOM_PLATE_FOR_NEXT_CAR:(t,p,i)=>{
-  const g=game(t,i),key=model(t,i,p[0]),entry=g.customPlates.get(key)??{};
-  entry.text=t.text(p[1]).slice(0,8);g.customPlates.set(key,entry);
+  const g=game(t,i),key=model(t,i,p[0]),design=g.customPlates.get(key)?.design,text=scriptPlateText(t.text(p[1]));
+  // Keep any older requested instance's text while its browser model is still loading.
+  g.customPlates.set(key,design===undefined?{text}:{text,design});
  },
  CUSTOM_PLATE_DESIGN_FOR_NEXT_CAR:(t,p,i)=>{
   const g=game(t,i),key=model(t,i,p[0]),entry=g.customPlates.get(key)??{};
-  entry.design=t.readInt(p[1]);g.customPlates.set(key,entry);
+  entry.design=t.readInt(p[1])&255;g.customPlates.set(key,entry);
  },
  /* The eighteen variable-bit commands (0x8B4-0x8C5). Each takes the variable itself and then the bit, which is
   * an immediate for the CONST forms, a global variable for the VAR forms and a local one for the LVAR forms; the
@@ -606,9 +612,9 @@ const handlers:Record<string,ScmCommandHandler>={
  },
  // CIplStore::RequestIplAndIgnore (0x405850) and its removals: besides the streaming request, each one sets
  // whether that placement group takes part in dynamic streaming any more. A host does the streaming.
- REQUEST_IPL:(t,p,i)=>{game(t,i).iplGroups.set(t.text(p[0]).toLowerCase(),{requested:true,discreet:false});},
- REMOVE_IPL:(t,p,i)=>{game(t,i).iplGroups.set(t.text(p[0]).toLowerCase(),{requested:false,discreet:false});},
- REMOVE_IPL_DISCREETLY:(t,p,i)=>{game(t,i).iplGroups.set(t.text(p[0]).toLowerCase(),{requested:false,discreet:true});},
+ REQUEST_IPL:(t,p,i)=>{game(t,i).setIplGroup(t.text(p[0]),true);},
+ REMOVE_IPL:(t,p,i)=>{game(t,i).setIplGroup(t.text(p[0]),false);},
+ REMOVE_IPL_DISCREETLY:(t,p,i)=>{game(t,i).setIplGroup(t.text(p[0]),false,true);},
  // ATTACH_ANIMS_TO_MODEL: CBaseModelInfo::SetAnimFile, the block a model takes its animations from.
  ATTACH_ANIMS_TO_MODEL:(t,p,i)=>{game(t,i).modelAnimFiles.set(model(t,i,p[0]),t.text(p[1]));},
  // --- CScriptsForBrains. The record's fields and these operands line up one to one: the streamed script
@@ -655,15 +661,15 @@ const handlers:Record<string,ScmCommandHandler>={
  HAS_PICKUP_BEEN_COLLECTED:(t,p,i)=>{t.updateCompareFlag(game(t,i).pickups.hasBeenCollected(t.readInt(p[0])),negated(i));},
  DOES_PICKUP_EXIST:(t,p,i)=>{t.updateCompareFlag(game(t,i).pickups.exists(t.readInt(p[0])),negated(i));},
  REMOVE_PICKUP:(t,p,i)=>{game(t,i).pickups.remove(t.readInt(p[0]));},
+ // iOS 0x1001ede44 writes (0, 0, -100) when the handle lookup fails.
  GET_PICKUP_COORDINATES:(t,p,i)=>{
-  const pickup=game(t,i).pickups.at(t.readInt(p[0]));
-  requireAsset(pickup,'GET_PICKUP_COORDINATES names a pickup that is not there.');
-  t.writeFloat(p[1],pickup!.position.x);t.writeFloat(p[2],pickup!.position.y);t.writeFloat(p[3],pickup!.position.z);
+  const position=game(t,i).pickups.at(t.readInt(p[0]))?.position;
+  t.writeFloat(p[1],position?.x??0);t.writeFloat(p[2],position?.y??0);t.writeFloat(p[3],position?.z??-100);
  },
- // --- CAnimManager's blocks (AnimManager.cpp's reference counting is reversed; these dispatches are not).
- REQUEST_ANIMATION:(t,p,i)=>{game(t,i).animBlocks.request(t.text(p[0]));},
+ // --- Animation blocks (iOS 0x1001e3148, 0x1001e41b8 and 0x1001e3358).
+ REQUEST_ANIMATION:(t,p,i)=>{game(t,i).animBlocks.request(t.text(p[0]),t);},
  HAS_ANIMATION_LOADED:(t,p,i)=>{t.updateCompareFlag(game(t,i).animBlocks.hasLoaded(t.text(p[0])),negated(i));},
- REMOVE_ANIMATION:(t,p,i)=>{game(t,i).animBlocks.remove(t.text(p[0]));},
+ REMOVE_ANIMATION:(t,p,i)=>{game(t,i).animBlocks.remove(t.text(p[0]),t);},
  // --- CVehicleRecording (VehicleRecording.cpp is reversed; these dispatches are not, and each names the
  // routine it reaches). Reading the file and driving the car are the host's.
  REQUEST_CAR_RECORDING:(t,p,i)=>{game(t,i).vehicleRecordings.requestRecordingFile(t.readInt(p[0]));},
@@ -672,6 +678,11 @@ const handlers:Record<string,ScmCommandHandler>={
  // CVehicleRecording's playbacks, the car's side through the host's cars (carRecordingPlayback.ts).
  START_PLAYBACK_RECORDED_CAR:(t,p,i)=>{startPlayback(t,i,t.readInt(p[0]),t.readInt(p[1]),false,false);},
  START_PLAYBACK_RECORDED_CAR_USING_AI:(t,p,i)=>{startPlayback(t,i,t.readInt(p[0]),t.readInt(p[1]),true,false);},
+ // iOS 0x1002039d8 hands the existing slot to car AI without restarting its file.
+ CHANGE_PLAYBACK_TO_USE_AI:(t,p,i)=>{
+  const host=game(t,i).carRecordingHost;
+  if(host)changeCarPlaybackToUseAI(host,t.readInt(p[0]));
+ },
  START_PLAYBACK_RECORDED_CAR_LOOPED:(t,p,i)=>{startPlayback(t,i,t.readInt(p[0]),t.readInt(p[1]),false,true);},
  STOP_PLAYBACK_RECORDED_CAR:(t,p,i)=>{const g=game(t,i),host=g.carRecordingHost;if(host)stopPlaybackRecordedCar(host,t.readInt(p[0]));else g.vehicleRecordings.stopPlayback(t.readInt(p[0]));},
  PAUSE_PLAYBACK_RECORDED_CAR:(t,p,i)=>{game(t,i).vehicleRecordings.setPaused(t.readInt(p[0]),true);},
@@ -813,7 +824,7 @@ const handlers:Record<string,ScmCommandHandler>={
  SET_CHAR_AREA_VISIBLE:(t,p,i)=>{world(t,i,'setPedAreaVisible')(t.readInt(p[0]),t.readInt(p[1]));},
  SET_CHAR_NEVER_TARGETTED:(t,p,i)=>{world(t,i,'setPedNeverTargeted')(t.readInt(p[0]),bool(t,p[1]));},
  SET_CURRENT_CHAR_WEAPON:(t,p,i)=>{world(t,i,'setPedCurrentWeapon')(t.readInt(p[0]),t.readInt(p[1]));},
- // The damage counts when that ped dealt it, or when the vehicle it rides in did.
+ // iOS 0x1001e4d58: the damage counts when that ped dealt it, or when the vehicle it currently rides in did.
  HAS_CHAR_BEEN_DAMAGED_BY_CHAR:(t,p,i)=>{
   const damage=world(t,i,'pedLastDamagedBy')(t.readInt(p[0])),other=t.readInt(p[1]);
   const otherVehicle=world(t,i,'pedVehicle')(other);
@@ -1417,12 +1428,20 @@ const handlers:Record<string,ScmCommandHandler>={
  LOAD_SPECIAL_CHARACTER:(t,p,i)=>{game(t,i).specialCharacters.load(t.readInt(p[0]),t.text(p[1]));},
  UNLOAD_SPECIAL_CHARACTER:(t,p,i)=>{game(t,i).specialCharacters.unload(t.readInt(p[0]));},
  // The mission's own two reports, and the counters and timers it clears by number.
- MISSION_HAS_FINISHED:(t,_p,i)=>{game(t,i).missionFinished=true;},
+ MISSION_HAS_FINISHED:(t,_p,i)=>{
+  const g=game(t,i);g.missionFinished=true;
+  // These results fade in before cleanup, so cleanup's fade-out branch never releases the safe pad.
+  // Hand back controls once the mission has registered the pass and finished its results sequence.
+  const name=t.name.toUpperCase();
+  const hasResult=(name==='DESERT5'&&t.registeredMissionPass==='DESERT5')||(name==='DES10'&&t.registeredMissionPass==='DESER10');
+  if(t.usesMissionCleanup&&hasResult&&
+    g.pads.playerSafe[0]&&!t.doneDeathArrest&&!t.host?.world?.isPlayerRestarting?.())setPlayerControl(t,i,0,true);
+ },
  // The mission-passed report keeps the key it names; the stat behind it is CStats::IncrementStat, which the
  // progress commands already reach, so this only records the key rather than guessing which stat it moves.
  // CStats::LastMissionPassedName, then the pass itself (reVC's REGISTER_MISSION_PASSED: MissionsPassed, which SA keeps as
  // STAT_MISSIONS_PASSED, and CTheScripts::LastMissionPassedTime; the shortcut taxi's drop-off is Vice City's alone).
- REGISTER_MISSION_PASSED:(t,p,i,now)=>{const g=game(t,i);g.missionPassedKey=t.text(p[0]);g.registerMissionPassed(now);},
+ REGISTER_MISSION_PASSED:(t,p,i,now)=>{const g=game(t,i);g.missionPassedKey=t.registeredMissionPass=t.text(p[0]);g.registerMissionPassed(now);},
  // The onscreen commands name a global variable itself: COnscreenTimer keeps its offset and reads it every frame.
  CLEAR_ONSCREEN_COUNTER:(t,p,i)=>{game(t,i).onscreenTimer.clearCounter(t.globalOffset(p[0]));},
  CLEAR_ONSCREEN_TIMER:(t,p,i)=>{game(t,i).onscreenTimer.clearClock(t.globalOffset(p[0]));},
@@ -1435,10 +1454,10 @@ const handlers:Record<string,ScmCommandHandler>={
   scriptedTask(t,i,t.readInt(p[0]),{kind:'goToCoordAnyMeans',...point,speed:t.readInt(p[4]),vehicle:t.readInt(p[5])});
  },
  TASK_ENTER_CAR_AS_DRIVER:(t,p,i)=>{
-  scriptedTask(t,i,t.readInt(p[0]),{kind:'enterCarAsDriver',vehicle:t.readInt(p[1]),time:t.readInt(p[2]),moveState:takeNextDesiredMoveState(t,i)});
+  scriptedTask(t,i,t.readInt(p[0]),{kind:'enterCarAsDriver',vehicle:t.readInt(p[1]),time:enterCarTime(t.readInt(p[2])),moveState:takeNextDesiredMoveState(t,i)});
  },
  TASK_ENTER_CAR_AS_PASSENGER:(t,p,i)=>{
-  scriptedTask(t,i,t.readInt(p[0]),{kind:'enterCarAsPassenger',vehicle:t.readInt(p[1]),time:t.readInt(p[2]),seat:t.readInt(p[3]),moveState:takeNextDesiredMoveState(t,i)});
+  scriptedTask(t,i,t.readInt(p[0]),{kind:'enterCarAsPassenger',vehicle:t.readInt(p[1]),time:enterCarTime(t.readInt(p[2])),seat:t.readInt(p[3]),moveState:takeNextDesiredMoveState(t,i)});
  },
  TASK_LEAVE_CAR:(t,p,i)=>{scriptedTask(t,i,t.readInt(p[0]),{kind:'leaveCar',vehicle:t.readInt(p[1])});},
  TASK_STAND_STILL:(t,p,i)=>{scriptedTask(t,i,t.readInt(p[0]),{kind:'standStill',time:t.readInt(p[1])});},
@@ -1450,7 +1469,8 @@ const handlers:Record<string,ScmCommandHandler>={
   scriptedTask(t,i,t.readInt(p[0]),{kind:'setDecisionMaker',decisionMaker:t.readInt(p[1])});
  },
  // The vehicle setters, each one field of the car the script names.
- SET_CAR_FORWARD_SPEED:(t,p,i)=>{world(t,i,'setVehicleForwardSpeed')(t.readInt(p[0]),t.readFloat(p[1]));},
+ // iOS 0x1001e3828 divides the operand by 60 to get native move speed. The host uses units per second (50 native steps).
+ SET_CAR_FORWARD_SPEED:(t,p,i)=>{world(t,i,'setVehicleForwardSpeed')(t.readInt(p[0]),t.readFloat(p[1])*(50/60));},
  SET_CAR_CRUISE_SPEED:(t,p,i)=>{world(t,i,'setVehicleCruiseSpeed')(t.readInt(p[0]),t.readFloat(p[1]));},
  CHANGE_CAR_COLOUR:(t,p,i)=>{world(t,i,'changeVehicleColour')(t.readInt(p[0]),t.readInt(p[1]),t.readInt(p[2]));},
  SET_LOAD_COLLISION_FOR_CAR_FLAG:(t,p,i)=>{world(t,i,'setVehicleLoadCollisionFlag')(t.readInt(p[0]),bool(t,p[1]));},
@@ -1617,7 +1637,9 @@ const handlers:Record<string,ScmCommandHandler>={
  SET_PETROL_TANK_WEAKPOINT:(t,p,i)=>{world(t,i,'setVehiclePetrolTankWeakpoint')(t.readInt(p[0]),bool(t,p[1]));},
  SET_CAR_STATUS:(t,p,i)=>{world(t,i,'setVehicleStatus')(t.readInt(p[0]),t.readInt(p[1]));},
  SET_CAR_ROTATION_VELOCITY:(t,p,i)=>{
-  const velocity=vec(t,p,1);world(t,i,'setVehicleRotationVelocity')(t.readInt(p[0]),velocity.x,velocity.y,velocity.z);
+  // The iOS setter (0x1001fc880) scales by the current timestep before writing turn speed.
+  const velocity=vec(t,p,1),step=Math.fround(t.timeStep??1);
+  world(t,i,'setVehicleRotationVelocity')(t.readInt(p[0]),Math.fround(velocity.x*step),Math.fround(velocity.y*step),Math.fround(velocity.z*step));
  },
  FREEZE_CAR_POSITION_AND_DONT_LOAD_COLLISION:(t,p,i)=>{
   world(t,i,'freezeVehiclePositionAndDontLoadCollision')(t.readInt(p[0]),bool(t,p[1]));
@@ -2473,6 +2495,7 @@ const handlers:Record<string,ScmCommandHandler>={
  MARK_MISSION_TRAINS_AS_NO_LONGER_NEEDED:(t,p,i)=>{world(t,i,'markMissionTrainsAsNoLongerNeeded')();},
  REQUEST_VEHICLE_MOD:(t,p,i)=>{world(t,i,'requestVehicleMod')(model(t,i,p[0]));},
  ADD_VEHICLE_MOD:(t,p,i)=>{t.writeInt(p[2],world(t,i,'addVehicleMod')(t.readInt(p[0]),model(t,i,p[1])));},
+ REMOVE_VEHICLE_MOD:(t,p,i)=>{world(t,i,'removeVehicleMod')(t.readInt(p[0]),model(t,i,p[1]));},
  SET_CHAR_FORCE_DIE_IN_CAR:(t,p,i)=>{world(t,i,'setCharForceDieInCar')(t.readInt(p[0]),bool(t,p[1]));},
  UNMARK_ALL_ROAD_NODES_AS_DONT_WANDER:(t,p,i)=>{world(t,i,'unmarkAllRoadNodesAsDontWander')();},
  FIRE_SINGLE_BULLET:(t,p,i)=>{world(t,i,'fireSingleBullet')(t.readFloat(p[0]),t.readFloat(p[1]),t.readFloat(p[2]),t.readFloat(p[3]),t.readFloat(p[4]),t.readFloat(p[5]),t.readInt(p[6]));},
@@ -2505,7 +2528,8 @@ const handlers:Record<string,ScmCommandHandler>={
  IS_THIS_HELP_MESSAGE_BEING_DISPLAYED:(t,p,i)=>{t.updateCompareFlag(world(t,i,'isThisHelpMessageBeingDisplayed')(t.text(p[0])),negated(i));},
  IS_CAR_UPRIGHT:(t,p,i)=>{t.updateCompareFlag(world(t,i,'isCarUpright')(t.readInt(p[0])),negated(i));},
  GET_STRING_WIDTH:(t,p,i)=>{t.writeInt(p[1],world(t,i,'getStringWidth')(t.text(p[0])));},
- SET_SCRIPT_COOP_GAME:(t,p,i)=>{world(t,i,'setScriptCoopGame')(bool(t,p[0]));},
+ // The iOS handler at 0x1002077b0 stores whether the operand is nonzero in the shared script flag.
+ SET_SCRIPT_COOP_GAME:(t,p,i)=>{game(t,i).scriptCoopGame=bool(t,p[0]);},
  CLEAR_OBJECT_LAST_WEAPON_DAMAGE:(t,p,i)=>{world(t,i,'clearObjectLastWeaponDamage')(t.readInt(p[0]));},
  SET_OBJECT_TURN_MASS:(t,p,i)=>{world(t,i,'setObjectTurnMass')(t.readInt(p[0]),t.readFloat(p[1]));},
  SET_ENABLE_RC_DETONATE_ON_CONTACT:(t,p,i)=>{world(t,i,'setEnableRcDetonateOnContact')(bool(t,p[0]));},
@@ -2616,7 +2640,8 @@ const handlers:Record<string,ScmCommandHandler>={
  ENSURE_PLAYER_HAS_DRIVE_BY_WEAPON:(t,p,i)=>{world(t,i,'ensurePlayerHasDriveByWeapon')(t.readInt(p[0]),t.readInt(p[1]));},
  SET_MISSION_TRAIN_COORDINATES:(t,p,i)=>{world(t,i,'setMissionTrainCoordinates')(t.readInt(p[0]),t.readFloat(p[1]),t.readFloat(p[2]),t.readFloat(p[3]));},
  HAS_VEHICLE_MOD_LOADED:(t,p,i)=>{t.updateCompareFlag(world(t,i,'hasVehicleModLoaded')(model(t,i,p[0])),negated(i));},
- TASK_CHAR_ARREST_CHAR:(t,p,i)=>{world(t,i,'taskCharArrestChar')(t.readInt(p[0]),t.readInt(p[1]));},
+ // iOS 0x1001F0E94 constructs CTaskComplexArrestPed and assigns it through GivePedScriptedTask (0x6E4).
+ TASK_CHAR_ARREST_CHAR:(t,p,i)=>{scriptedTask(t,i,t.readInt(p[0]),{kind:'arrestPed',target:t.readInt(p[1])});},
  DRAW_LIGHT_WITH_RANGE:(t,p,i)=>{world(t,i,'drawLightWithRange')(t.readFloat(p[0]),t.readFloat(p[1]),t.readFloat(p[2]),t.readInt(p[3]),t.readInt(p[4]),t.readInt(p[5]),t.readFloat(p[6]));},
  ADD_BIG_GUN_FLASH:(t,p,i)=>{world(t,i,'addBigGunFlash')(t.readFloat(p[0]),t.readFloat(p[1]),t.readFloat(p[2]),t.readFloat(p[3]),t.readFloat(p[4]),t.readFloat(p[5]));},
  // The _OLD forms (iOS 0x1001d24cc, 0x1001d2544) take a colour and a display: CRadar::SetEntityBlip and SetCoordBlip
@@ -2654,7 +2679,7 @@ const handlers:Record<string,ScmCommandHandler>={
  ACTIVATE_HELI_SPEED_CHEAT:(t,p,i)=>{world(t,i,'activateHeliSpeedCheat')(t.readInt(p[0]),t.readInt(p[1]));},
  HELI_KEEP_ENTITY_IN_VIEW:(t,p,i)=>{world(t,i,'heliKeepEntityInView')(t.readInt(p[0]),t.readInt(p[1]),t.readInt(p[2]),t.readFloat(p[3]),t.readFloat(p[4]));},
  SET_CAR_COORDINATES_NO_OFFSET:(t,p,i)=>{
-  const v=vec(t,p,1);if(v.z<=ScmCamera.MAP_Z_LOW_LIMIT)v.z=world(t,i,'groundZForCoord')(v.x,v.y);
+  const v=vec(t,p,1);
   world(t,i,'setCarCoordinatesNoOffset')(t.readInt(p[0]),v.x,v.y,v.z);
  },
  ATTACH_CAMERA_TO_CHAR:(t,p,i)=>{
@@ -2700,6 +2725,7 @@ const handlers:Record<string,ScmCommandHandler>={
  SET_FREE_HEALTH_CARE:(t,p,i)=>{world(t,i,'setFreeHealthCare')(t.readInt(p[0]),bool(t,p[1]));},
  FIND_NUMBER_TAGS_TAGGED:(t,p,i)=>{t.writeInt(p[0],world(t,i,'findNumberTagsTagged')());},
  UPDATE_PICKUP_MONEY_PER_DAY:(t,p,i)=>{world(t,i,'updatePickupMoneyPerDay')(t.readInt(p[0]),t.readInt(p[1]));},
+ // iOS 0x1001dabbc opens the frontend. The conditional at 0x1001da3fc waits for it to close.
  ACTIVATE_SAVE_MENU:(t,p,i)=>{world(t,i,'activateSaveMenu')();},
  HAS_SAVE_GAME_FINISHED:(t,p,i)=>{t.updateCompareFlag(world(t,i,'hasSaveGameFinished')(),negated(i));},
  // A named model is the script's own used-object id (negative), which is what the script compares it with.
@@ -2752,6 +2778,7 @@ const handlers:Record<string,ScmCommandHandler>={
  TASK_PLAY_ANIM_WITH_FLAGS:(t,p,i)=>{scriptedTask(t,i,t.readInt(p[0]),playAnimTask(t,p,bool(t,p[9])));},
  IS_ATTACHED_PLAYER_HEADING_ACHIEVED:(t,p,i)=>{t.updateCompareFlag(world(t,i,'isAttachedPlayerHeadingAchieved')(t.readInt(p[0])),negated(i));},
  IS_CAR_TOUCHING_CAR:(t,p,i)=>{t.updateCompareFlag(world(t,i,'isCarTouchingCar')(t.readInt(p[0]),t.readInt(p[1])),negated(i));},
+ // The iOS additive command (0x1001fb678) uses the local rate directly.
  ADD_TO_CAR_ROTATION_VELOCITY:(t,p,i)=>{world(t,i,'addToCarRotationVelocity')(t.readInt(p[0]),t.readFloat(p[1]),t.readFloat(p[2]),t.readFloat(p[3]));},
  // iOS 0x1001fd5a0: the same entity blip as ADD_BLIP_FOR_CHAR, display both and scale 3.
  ADD_BLIP_FOR_DEAD_CHAR:entityBlip(BLIP_CHAR),
@@ -2783,6 +2810,8 @@ const handlers:Record<string,ScmCommandHandler>={
  TASK_GO_TO_OBJECT:(t,p,i)=>{scriptedTask(t,i,t.readInt(p[0]),{kind:'goToObject',object:t.readInt(p[1]),time:t.readInt(p[2]),radius:t.readFloat(p[3])});},
  SET_CAR_ESCORT_CAR_RIGHT:(t,p,i)=>{world(t,i,'setCarEscortCarRight')(t.readInt(p[0]),t.readInt(p[1]));},
  SET_CAR_ESCORT_CAR_LEFT:(t,p,i)=>{world(t,i,'setCarEscortCarLeft')(t.readInt(p[0]),t.readInt(p[1]));},
+ SET_CAR_ESCORT_CAR_REAR:(t,p,i)=>{world(t,i,'setCarEscortCarRear')(t.readInt(p[0]),t.readInt(p[1]));},
+ SET_CAR_ESCORT_CAR_FRONT:(t,p,i)=>{world(t,i,'setCarEscortCarFront')(t.readInt(p[0]),t.readInt(p[1]));},
  GIVE_NON_PLAYER_CAR_NITRO:(t,p,i)=>{world(t,i,'giveNonPlayerCarNitro')(t.readInt(p[0]));},
  GET_ROPE_HEIGHT_FOR_OBJECT:(t,p,i)=>{t.writeFloat(p[1],world(t,i,'getRopeHeightForObject')(t.readInt(p[0])));},
  GET_RANDOM_CAR_OF_TYPE_IN_ANGLED_AREA_NO_SAVE:(t,p,i)=>{t.writeInt(p[6],world(t,i,'getRandomCarOfTypeInAngledAreaNoSave')(t.readFloat(p[0]),t.readFloat(p[1]),t.readFloat(p[2]),t.readFloat(p[3]),t.readFloat(p[4]),model(t,i,p[5])));},
@@ -2831,6 +2860,7 @@ const handlers:Record<string,ScmCommandHandler>={
  COPY_GROUP_DECISION_MAKER:(t,p,i)=>{const {handle,from}=game(t,i).decisionMakers.copy(t.readInt(p[0]),t.usesMissionCleanup);t.writeInt(p[1],handle);t.host?.world?.seedDecisionMaker?.(handle,from);},
  IS_MODEL_IN_CDIMAGE:(t,p,i)=>{t.updateCompareFlag(world(t,i,'isModelInCdimage')(model(t,i,p[0])),negated(i));},
  GET_RANDOM_CAR_OF_TYPE_IN_AREA:(t,p,i)=>{t.writeInt(p[5],world(t,i,'getRandomCarOfTypeInArea')(t.readFloat(p[0]),t.readFloat(p[1]),t.readFloat(p[2]),t.readFloat(p[3]),model(t,i,p[4])));},
+ // iOS 0x1001fddac asks InteriorManager for a group type, such as house (0), rather than an area code.
  IS_PROCEDURAL_INTERIOR_ACTIVE:(t,p,i)=>{t.updateCompareFlag(world(t,i,'isProceduralInteriorActive')(t.readInt(p[0])),negated(i));},
  GET_POSITION_OF_ENTRY_EXIT_CHAR_USED:(t,p,i)=>{const result=world(t,i,'getPositionOfEntryExitCharUsed')(t.readInt(p[0]));t.writeFloat(p[1],result.x);t.writeFloat(p[2],result.y);t.writeFloat(p[3],result.z);t.writeFloat(p[4],result.heading);},
  FIND_TRAIN_DIRECTION:(t,p,i)=>{t.updateCompareFlag(world(t,i,'findTrainDirection')(t.readInt(p[0])),negated(i));},
@@ -2957,7 +2987,7 @@ const handlers:Record<string,ScmCommandHandler>={
  // CPointRoute holds eight points (0x64 bytes), and a point past the eighth is not added (Route::AddUnlessFull).
  EXTEND_ROUTE:(t,p,i)=>{const route=game(t,i).route;if(route.length<8)route.push({...vec(t,p,0)});},
  FLUSH_ROUTE:(t,_p,i)=>{game(t,i).route.length=0;},
- CLEAR_CHAR_TASKS_IMMEDIATELY:(t,p,i)=>{world(t,i,'clearPedTasksImmediately')(t.readInt(p[0]));},
+ CLEAR_CHAR_TASKS_IMMEDIATELY:(t,p,i)=>{world(t,i,'clearPedTasksImmediately')(t.readInt(p[0]),t.name);},
  // --- The vehicles a script holds (VehicleCommands.cpp is reversed; the creation dispatch reaches
  // CCarCtrl::CreateCarForScript, which is). A host owns them and answers by handle.
  CREATE_CAR:(t,p,i)=>{
@@ -2974,9 +3004,9 @@ const handlers:Record<string,ScmCommandHandler>={
   const position=world(t,i,'vehiclePosition')(t.readInt(p[0]));
   t.writeFloat(p[1],position.x);t.writeFloat(p[2],position.y);t.writeFloat(p[3],position.z);
  },
- // A point at or below MAP_Z_LOW_LIMIT is the ground's under it (FindGroundZForCoord).
+ // Keep MAP_Z_LOW_LIMIT through the world adapter, which can defer FindGroundZForCoord until collision arrives.
  SET_CAR_COORDINATES:(t,p,i)=>{
-  const v=vec(t,p,1);if(v.z<=ScmCamera.MAP_Z_LOW_LIMIT)v.z=world(t,i,'groundZForCoord')(v.x,v.y);
+  const v=vec(t,p,1);
   world(t,i,'setVehicleCoordinates')(t.readInt(p[0]),v.x,v.y,v.z);
  },
  GET_CAR_HEADING:(t,p,i)=>{t.writeFloat(p[1],fixAngleDegrees(world(t,i,'vehicleHeading')(t.readInt(p[0]))));},

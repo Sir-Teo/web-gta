@@ -2,23 +2,35 @@
 
 The original seven fixed-wing models are supported: Rustler 476, Beagle 511, Cropduster 512, Stuntplane 513, Shamal 519, Nevada 553 and Dodo 593. Nine helicopters (Leviathan, Hunter, Seasparrow, Sparrow, Maverick, News Maverick, Police Maverick, Cargobob and Raindance) and Hydra 520 bring the hangar total to seventeen. Scripts additionally support RC Baron 464, RC Raider 465, RC Goblin 501 and Andromada 592, for twenty-one assembled aircraft models. DFF geometry, TXD textures, COL collision, IDE wheel sizes, CARCOLS paint, base handling mass/inertia and flying-handling coefficients come from the existing hash-verified static archive and resource lock.
 
-The map hangar places the selected model at browser coordinates (150, ground height, -2500) on Verdant Meadows, facing east. This is an explicit browser convenience, not a recovered mission spawn. It loads a 180-metre detailed window plus original distant LODs out to 1,000 metres in the same world and enters the aircraft. The original fixed-model IPL plane spawns also load nearby; RC models are controlled through the mission remote-control path rather than the hangar. Andromada is available to scripts, including its [moving cargo ramp](MOVABLE_VEHICLE_PARTS.md#andromada-cargo-ramp-and-aircraft-host); Skimmer and airliners remain unsupported.
+The map hangar places the selected model at browser coordinates (321.52, ground height, -2502.31) on Verdant Meadows, facing west. The shortcut uses the runway center and heading from the iOS takeoff lesson. The script sets X and the runway bounds at offsets 2092869–2092979, then creates and points the Rustler at offset 2096719. From the former mid-runway eastbound start, a failed climb ran into the aircraft boneyard. The shortcut now uses the longer westbound runway and settles each selectable model on the terrain. [Pinned iOS script](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/mainV1.scm)
+
+The hangar loads a 180-metre detailed window plus original distant LODs out to 1,000 metres in the same world and enters the aircraft. The original fixed-model IPL plane spawns also load nearby. RC models are controlled through the mission remote-control path. Andromada is available to scripts, including its [moving cargo ramp](MOVABLE_VEHICLE_PARTS.md#andromada-cargo-ramp-and-aircraft-host). Skimmer and airliners remain unsupported.
 
 ## Simulation and presentation
 
 Flight runs `CVehicle::FlyingControl` as the iOS executable has it (`src/simulation/nativeFlyingControl.ts`), in native units, replacing the earlier fixed-step browser flight adapter: `CPhysical`'s gravity and air resistance (`fDragMult / 2000`, times `fGearUpR` with the gear up), the plane branch with its stall timer, and `CPlane::ProcessControlInputs`' input smoothing and propeller speed. The pinned [CVehicle::FlyingControl reference](https://github.com/gta-reversed/gta-reversed/blob/0076f9017b4aeef7433957ac2bd8b6988e9df166/source/game_sa/Entity/Vehicle/Vehicle.cpp) has only a fragment of that routine. Side grip, brakes and nose-wheel steering on the ground remain the browser's (`src/simulation/WorldPlane.ts`).
 
-Rapier uses the original COL body plus support spheres at native wheel frames. Shared wheel atomics are replicated onto empty wheel frames. Damaged and low-detail alternatives are hidden; propellers and control surfaces animate. Gear-frame aircraft can retract their wheel supports; aircraft without gear frames retain fixed gear. Retraction is an immediate browser operation, not the native transition animation. Pose interpolation remains in the renderer; simulation state stays in the controller.
+Rapier uses the original COL body plus support spheres at native wheel frames. Shared wheel atomics are replicated onto empty wheel frames. Damaged and low-detail alternatives are hidden, and propellers and control surfaces animate. Pilot-controlled landing gear takes about one second to move, then switches the wheel colliders and drag. Script commands can set either endpoint immediately. Pose interpolation remains in the renderer while the controller owns simulation state.
 
 The aircraft follows the player camera and minimap, hides the on-foot character and disables its collider while occupied. Leaving requires low speed, ground contact and a clear capsule-sized exit beside a wing. Airborne terrain replacements preserve the aircraft's physical pose/velocity instead of requiring pedestrian ground support. Original terminal LODs load out to 1,000 metres around every exterior window, flying or not, while nearby detail and collision keep a 180-metre window. Existing loading pauses protect its edge. See [aerial streaming](AERIAL_WORLD_STREAMING.md) for memory policy, active IPL selection and remaining limits.
 
 ## Controls and limits
 
-W/S supplies the current throttle/brake input; down/up arrows raise/lower the nose; A/D banks; Q/E operates the rudder and ground steering; G toggles supported gear; Space brakes on the ground; F enters/exits; M opens the map. Flight telemetry reports local forward airspeed, height above the raycast ground, throttle, gear and low-speed stall warning.
+W/S controls throttle and braking, down/up arrows raise/lower the nose, A/D banks, and Q/E operates the rudder and ground steering. Use 2, numpad plus, or G to toggle supported gear. Space brakes on the ground, F enters/exits, and M opens the map. Flight telemetry reports local forward airspeed, height above the raycast ground, throttle, gear and low-speed stall warning.
 
 Helicopters fly `FlyingControl`'s heli branch (`heliFlyingControl`): the collective comes from the throttle, the rotor must spin up before it lifts, and holding Space brakes the drift as `CHeli`'s hover button does (`heliHoverInputs`). T swings the Hydra's nozzle; past the VTOL angle the Hydra flies the heli model on the Hunter's flying handling (`hydraThrustAxis`). Native rotor frames rotate. Rustler, Hunter and Hydra have mounted guns (Ctrl); Hunter and Hydra have rockets (B), with bounded ammunition and self-collision exclusion. Weapon hits and hard impacts reduce aircraft health; destruction releases occupancy and damages the player.
 
 Missions, autopilot and exact flight dynamics remain unfinished. Source aircraft carry no `_dam` visual variants (audited Rustler/Maverick against Greenwood), so damage reads through the smoke/fire bands and stopped rotors. The project remains a recreation in progress.
+
+### Flying school
+
+`DESERT5` checks `IS_CAR_IN_AIR_PROPER` once the Rustler climbs above 25 units in the takeoff lesson. Both the mission vehicle handle and the player vehicle alias now account for aircraft wheel support and solid building or vehicle contacts. The mission's keyboard gear instruction uses 2. [Pinned iOS script](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/mainV1.scm) · [Native collision check](https://github.com/gta-reversed/gta-reversed/blob/4281f82d8af83e14935ac84a69dfd1ceebb9f256/source/game_sa/Scripts/Commands/VehicleCommands.cpp#L86-L93)
+
+The browser saves the ten best grades, lesson availability and selection, the introduction and licence notice flags, and the flying skill stat. `INITIAL` sets the defaults first. The loaded script determines the address of the school globals, which differs between desktop and iOS.
+
+The final skydive records its passing grade before closing the results. After `DESERT5` awards the pass, the browser saves the country mission stage and whether its story marker is active. On reload the saved stage and completion flag let the original `DESERT` contact thread open the next mission. Loading a save does not issue another graduation reward. [Pinned iOS script](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/mainV1.scm)
+
+Graduation fades back in before mission cleanup, so the browser's fade-out cleanup branch cannot give control back. The browser releases the player's controls at `MISSION_HAS_FINISHED` when that run of `DESERT5` has registered the pass. The same contact starts `DESERT6` immediately after graduation and after a reload.
 
 ### Entry and exit clips
 
@@ -103,3 +115,8 @@ this relative-climb release and throttle held through gear retraction, without
 page errors or failed requests. Verified samples are retained in
 artifacts/player-float-production-verified.json; the initial-hop failure remains
 in artifacts/player-float-takeoff-115-failure.*.
+
+The map shortcut now starts the Rustler on the westbound lesson heading. Production
+smoke checks a settled start, builds to 112 km/h, and eases off the elevator once
+the aircraft has gained at least three metres or drops below 100 km/h. It
+still verifies climb and gear retraction using the visible HUD and keyboard.

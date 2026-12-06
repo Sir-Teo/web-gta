@@ -1,17 +1,25 @@
 import {expect,test} from 'vitest';
 import {WorldBoat} from '../src/simulation/WorldBoat';
-import {nativeAmbientState} from '../src/assets/nativeMaterial';
+import {Vector3} from 'three';
+import {nativePhysicalAmbientState} from '../src/assets/nativeMaterial';
+import {NativePointLights} from '../src/world/nativePointLights';
 
 test('CBoat::BlowUpCar throws the hull up 0.13 a frame and lights it scorched from then on',()=>{
  let velocity={x:1,y:2,z:3};
- const boat:any={wrecked:false,health:100,occupied:false,ambient:nativeAmbientState(),body:{linvel:()=>velocity,setLinvel:(v:any)=>{velocity=v;}},
+ const boat:any={wrecked:false,health:100,occupied:false,ambient:nativePhysicalAmbientState(),root:{visible:true,position:new Vector3()},body:{linvel:()=>velocity,setLinvel:(v:any)=>{velocity=v;}},
   scorch:(WorldBoat.prototype as any).scorch};
+ const lights=new NativePointLights();lights.addLights([{position:[0,0,3],radius:6,color:[1,0,0]}],[0,0,0]);
+ WorldBoat.prototype.setLighting.call(boat,[1,1,1],1,0,lights,[0,0,0]);
+ expect(boat.ambient.directMultiplier.value).toBeCloseTo(.525,7);
+ expect(boat.ambient.color.value.x).toBeCloseTo(.525,7);
+ expect(boat.ambient.extraLights.count.value).toBe(1);
  (WorldBoat.prototype as any).blowUp.call(boat);
  expect(boat.wrecked).toBe(true);expect(velocity.y).toBeCloseTo(2+6.5,9);
  expect([...boat.ambient.color.value.toArray(),boat.ambient.enabled.value,boat.ambient.directMultiplier.value]).toEqual([.18,.18,.18,true,0]);
  // The time-of-day lighting no longer reaches it.
- WorldBoat.prototype.setLighting.call(boat,[1,1,1],1,0);
+ WorldBoat.prototype.setLighting.call(boat,[1,1,1],1,0,lights);
  expect(boat.ambient.color.value.toArray()).toEqual([.18,.18,.18]);
+ expect(boat.ambient.extraLights.count.value).toBe(0);
 });
 
 // CBoat::ProcessControl (0x6F0F50) fire section.

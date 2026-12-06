@@ -31,7 +31,7 @@ test('boat bumper cameras follow dummy slot zero at the helm, with a world-heigh
     try{await page.waitForFunction(start=>(window as any).__game.weapons().nowMs>start+600,start,{timeout:30000});rows.push(...await page.evaluate(()=>(window as any).__game.__boatBumperRows.filter((r:any)=>!r.terrainHold).slice(-10)));}
     finally{await page.keyboard.up('KeyW');await page.keyboard.up('KeyA');}
    }
-   await page.evaluate(()=>{const g=(window as any).__game,b=g.fleet().occupiedBoat;b.finishExit({x:2605,y:3,z:2605});g.fleet().removeScriptVehicle(b);});
+   await page.evaluate(()=>{const g=(window as any).__game,b=g.fleet().occupiedBoat;b.finishExit({x:2605,y:3,z:2605});g.fleet().removeVehicle(b);});
   }
  }finally{const last=await page.evaluate(()=>{const g=(window as any).__game,b=g.render().bumper;g.__restoreBoatBumper?.();return {frames:g.__boatBumperRows,state:{mode:g.render().cameraSettings.vehicle,bumper:b&&{source:b.source,quaternion:b.quaternion},terrainHold:g.state().terrainHold,boat:g.fleet().occupiedBoat?.modelId}};});writeFileSync('artifacts/boat-bumper-camera-live.json',JSON.stringify({rows,errors,last},null,2));}
  // The geometric oracle uses doubles; float32 source steps are checked exactly by native reference fixtures/replay.

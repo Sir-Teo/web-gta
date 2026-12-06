@@ -34,9 +34,21 @@ test('prepares wheel clones without child offsets and hides case-sensitive damag
   expect(visual.root.getObjectByName('bonnet_dam')!.children).toHaveLength(0);
  }finally{visual.dispose();}
 });
+test('keeps separate wheel meshes while cloning each axle to the opposite side',()=>{
+ const raw=fixture(),wheels=resolveCarWheelFrames(raw);
+ raw.frames.push({name:'wheel01',parent:wheels.frontRight,matrix:new Matrix4().makeTranslation(0,-3,0).toArray()});
+ raw.geometries.push(raw.geometries[0]);
+ raw.atomics.push({...raw.atomics[1],frame:raw.frames.length-1,geometry:raw.geometries.length-1});
+ const rearGeometry=raw.geometries.length-1,prepared=prepareCarModel(raw);
+ const at=(frame:number)=>prepared.atomics.filter(atomic=>atomic.frame===frame).map(atomic=>atomic.geometry);
+ expect(at(wheels.frontRight)).toEqual([raw.atomics[1].geometry]);
+ expect(at(wheels.frontLeft)).toEqual([raw.atomics[1].geometry]);
+ expect(at(wheels.rearRight)).toEqual([rearGeometry]);
+ expect(at(wheels.rearLeft)).toEqual([rearGeometry]);
+});
 test('ambiguous or already-prepared wheels reject instead of duplicating meshes',()=>{
  const raw=fixture();expect(()=>prepareCarModel(prepareCarModel(raw))).toThrow(/already contains/);
- raw.atomics.push({...raw.atomics[1]});expect(()=>prepareCarModel(raw)).toThrow(/exactly one atomic/);
+ raw.atomics.push({...raw.atomics[1]});expect(()=>prepareCarModel(raw)).toThrow(/Ambiguous car wheel layout/);
  // No wheel atomic at all (the Vortex hovercraft): the model keeps its suspension lines and gains no wheel meshes.
  const empty=fixture();empty.atomics.splice(1,1);expect(prepareCarModel(empty).atomics.length).toBe(empty.atomics.length);
 });

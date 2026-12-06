@@ -10,6 +10,27 @@ import {nativeWeaponInfo,readWeaponData} from '../src/weapons/weaponData';
 beforeAll(async()=>RAPIER.init());
 const data=readWeaponData(readFileSync('public/play/world/files/data/weapon.dat','utf8')),info=nativeWeaponInfo(data,28,1)!;
 const pointOnly={entityTarget:()=>null,buildingSightClear:()=>true};
+test('removing a scripted shooter vehicle ends the drive-by without reading its body',()=>{
+ const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+ const car={car:{body}} as Parameters<typeof stepScriptDriveBy>[1];
+ const task=newScriptDriveBy({kind:'point',x:1,y:.5,z:-12},40,100,true);
+ const world:ScriptDriveByWorld={...pointOnly,sim,cars:()=>[],hitPed:()=>false,bulletLine:()=>null,random:()=>.5};
+ const step=()=>stepScriptDriveBy(task,car,info,1,1/30,world);
+ try{
+  for(let i=0;i<60&&!task.shots;i++)step();
+  expect(task.shots).toBe(1);
+  expect(task.shotThisStep).toBe(true);
+  sim.world.removeRigidBody(body);
+  const translation=vi.spyOn(body,'translation').mockReturnValue({x:0,y:0,z:0});
+  const rotation=vi.spyOn(body,'rotation').mockReturnValue({x:0,y:0,z:0,w:1});
+  step();
+  expect(translation).not.toHaveBeenCalled();
+  expect(rotation).not.toHaveBeenCalled();
+  expect(task.shotThisStep).toBe(false);
+  expect(task.finished).toBe(true);
+  expect(task.shots).toBe(1);
+ }finally{sim.dispose();}
+});
 test('a scripted rider may fire before entering abort range, but the task ends after leaving it',()=>{
  const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed()),car={car:{body}} as any;
  const origin={x:1,y:.45,z:0},at={x:1,y:.45,z:-20},driveBy=newScriptDriveBy({kind:'ped',handle:42,offset:{x:0,y:0,z:0}},10,100,true);
@@ -181,7 +202,7 @@ test.each([false,true])('gang-car rounds propagate native collision pieces to an
  const host={sim,fleet:{cars:[]},gunCache:{info,reloadSeconds:1},bulletLine:query,hitPed,prepareBulletImpact:prepare},unit={gang:8,car:{car:{body}},shooter:{gunState:{time:0,rounds:info.clip,reload:0,active:false},side:'right',shots:0}};
  try{
   for(let i=0;i<90&&!unit.shooter.shots;i++)(GangDriveBy.prototype as any).stepShooter.call(host,unit,1/30,sim.player.position);
-  expect(unit.shooter.shots).toBe(1);expect(query).toHaveBeenCalledOnce();expect(query.mock.calls[0][3]).toBe(body);expect(prepare).toHaveBeenCalledOnce();expect(prepare.mock.calls[0][4]).toEqual({pedType:'GANG9'});expect(finish).toHaveBeenCalledExactlyOnceWith(true);
+  expect(unit.shooter.shots).toBe(1);expect(query).toHaveBeenCalledOnce();expect(query.mock.calls[0][3]).toBe(body);expect(prepare).toHaveBeenCalledOnce();expect(prepare.mock.calls[0][4]).toEqual({pedType:'GANG9',damageSource:unit.shooter});expect(finish).toHaveBeenCalledExactlyOnceWith(true);
   if(player){expect(hitPed).not.toHaveBeenCalled();expect(sim.damageEvents.at(-1)).toMatchObject({piece:7,weapon:28});}
   else{expect(hitPed).toHaveBeenCalledOnce();expect(hitPed.mock.calls[0][5]).toBe(5);expect(hitPed.mock.calls[0][6]).toBe(prepare.mock.calls[0][4]);expect(sim.damageEvents).toEqual([]);}
  }finally{sim.dispose();}
@@ -200,7 +221,7 @@ test.each([0,1,9])('gang %s seated gunner identifies its native gang on an inter
  const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,.5,0));sim.player.position={x:0,y:0,z:-10};sim.playerBody.setTranslation({x:0,y:.9,z:-10},true);sim.playerBody.setNextKinematicTranslation({x:0,y:.9,z:-10});sim.world.step();
  const hit=vi.fn(),seatedShot=vi.fn<NonNullable<ScriptDriveByWorld['seatedShot']>>(()=>({t:4,victim:'seat',hit})),host={sim,fleet:{cars:[]},gunCache:{info,reloadSeconds:1},bulletLine:()=>null,seatedShot},unit={gang,car:{car:{body}},shooter:{gunState:{time:0,rounds:info.clip,reload:0,active:false},side:'right',shots:0}};
  try{for(let i=0;i<90&&!unit.shooter.shots;i++)(GangDriveBy.prototype as any).stepShooter.call(host,unit,1/30,sim.player.position);
-  expect(unit.shooter.shots).toBe(1);expect(seatedShot).toHaveBeenCalledOnce();expect(seatedShot.mock.calls[0][5]?.shooter).toEqual({pedType:`GANG${gang+1}`});expect(hit).toHaveBeenCalledExactlyOnceWith(info.damage,info.type);
+  expect(unit.shooter.shots).toBe(1);expect(seatedShot).toHaveBeenCalledOnce();expect(seatedShot.mock.calls[0][5]?.shooter).toEqual({pedType:`GANG${gang+1}`,damageSource:unit.shooter});expect(hit).toHaveBeenCalledExactlyOnceWith(info.damage,info.type);
  }finally{sim.dispose();}
 });
 
@@ -213,7 +234,7 @@ test.each(['script','gang'])('the %s muzzle routes native Families and player-gr
     if(emitter==='script')stepScriptDriveBy(d,unit.car as any,info,1,1/30,{...pointOnly,sim,cars:()=>[],hitPed:()=>false,bulletLine,canDamagePlayer,prepareBulletImpact,random:()=>.5},shooter);
     else (GangDriveBy.prototype as any).stepShooter.call({sim,fleet:{cars:[]},gunCache:{info,reloadSeconds:1},bulletLine,canDamagePlayer,prepareBulletImpact},unit,1/30,sim.player.position);
    }
-   expect(canDamagePlayer).toHaveBeenCalledOnce();expect(canDamagePlayer.mock.calls[0][0]).toEqual(shooter);expect(canDamagePlayer.mock.calls[0][1]).toBe(info.type);expect(sim.player.health).toBe(before);expect(sim.damageEvents).toEqual([]);expect(finish).toHaveBeenCalledExactlyOnceWith(false);
+   expect(canDamagePlayer).toHaveBeenCalledOnce();expect(canDamagePlayer.mock.calls[0][0]).toEqual(emitter==='script'?shooter:{...shooter,damageSource:unit.shooter});expect(canDamagePlayer.mock.calls[0][1]).toBe(info.type);expect(sim.player.health).toBe(before);expect(sim.damageEvents).toEqual([]);expect(finish).toHaveBeenCalledExactlyOnceWith(false);
   }finally{sim.dispose();}
  }
 });

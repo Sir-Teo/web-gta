@@ -11,6 +11,7 @@ test('holding the weapon icon on a phone opens the arsenal and it stays open',as
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});await endStoryMission(page);
  // INTRO may have taken the player's controls before it was ended; free roam gives them back (as the port's hand-back does).
  await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPlayerControl(undefined,true));
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.givePedWeapon(1,22,34));
  const box=(await page.locator('.weapon-slot').boundingBox())!,x=box.x+box.width/2,y=box.y+box.height/2;
  const cdp=await context.newCDPSession(page),selected=()=>page.evaluate(()=>(window as any).__game.weapons().inventory.selected as number);
  const touch=async(ms:number)=>{await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:1}]});await page.waitForTimeout(ms);await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});};

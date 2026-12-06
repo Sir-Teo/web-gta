@@ -42,6 +42,31 @@ test('uses the imported vector projection rather than radius, heading or normali
  v.current=approach({direction:[0,-1]});v.position=[900,195];expect(stop(v,12000)).toBe(true);
 });
 
+test('rounds the projected distance at the native stop window boundaries',()=>{
+ // Packed directions and float32 world coordinates exercised in the iOS routine.
+ const v:NativeSignalVehicle={position:[1837.6270751953125,-1627.47509765625],appearance:'car',physicsStatus:true};
+ const packed=(x:number,y:number,travelSign:number)=>{
+  const scale=Math.fround(.01);
+  return {...approach({position:[1814,-1612.375],direction:[Math.fround(x*scale),Math.fround(y*scale)],trafficLightState:2}),travelSign};
+ };
+ v.current=packed(100,77,-1);
+ expect(stop(v,0)).toBe(false); // +12
+ v.position=[1837.626953125,-1627.47509765625];
+ expect(stop(v,0)).toBe(true);
+ delete v.current;
+ v.next=packed(60,60,1);
+ v.position=[1843.3006591796875,-1641.6756591796875];
+ expect(stop(v,0)).toBe(false); // zero after cancellation
+ v.position=[1843.300537109375,-1641.6756591796875];
+ expect(stop(v,0)).toBe(true);
+ delete v.next;
+ v.previous=packed(5,-39,1);
+ v.position=[1455.82958984375,-1642.90966796875];
+ expect(stop(v,0)).toBe(false); // -6
+ v.position=[1455.8297119140625,-1642.90966796875];
+ expect(stop(v,0)).toBe(true);
+});
+
 test('checks current then next then physics-only previous, preserving green short-circuit',()=>{
  const v=vehicle(approach({trafficLightState:2}));v.next=approach();
  v.current!.navigation.position=[1000,200];

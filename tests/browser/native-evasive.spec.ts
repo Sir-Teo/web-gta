@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {endStoryMission} from './freeRoam';
 
 /** CJ into the car the hooks placed (the starter car), then its horn and a 12 m/s launch. */
 const seatAndLaunch=()=>{
@@ -9,6 +10,7 @@ const seatAndLaunch=()=>{
 test('a ped in the path of a honking car steps or dives out of the way',async({page})=>{
  test.setTimeout(120000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
  const state=()=>page.evaluate(()=>(window as any).__game.state());
  await expect.poll(async()=>(await state()).player.grounded).toBe(true);
  await expect.poll(async()=>(await state()).pedestrians?.ready,{timeout:30000}).toBe(true);
@@ -23,18 +25,18 @@ test('a ped in the path of a honking car steps or dives out of the way',async({p
  // CJ drives the car at the ped with its horn going: nine in ten frames an unwarned ped would stay put. Only a
  // vehicle the player or the AI drives warns the peds in its path (SlowCarDownForPedsSectorList), not an empty one.
  await page.evaluate(seatAndLaunch);
- const seen:string[]=[];
+ const seen:string[]=[];let lateralTravel=0;
  for(let i=0;i<40;i++){
   const ped=(await state()).pedestrians.people.find((p:any)=>p.id===id);
   if(ped?.evade&&seen.at(-1)!==ped.evade)seen.push(ped.evade);
+  if(ped)lateralTravel=Math.max(lateralTravel,Math.abs(ped.position.x-start.x));
   await page.waitForTimeout(50);
  }
  expect(seen.length,JSON.stringify(seen)).toBeGreaterThan(0);
  // CTaskComplexEvasiveStep or CTaskComplexEvasiveDiveAndGetUp: turn first, then the move.
  expect(seen[0]).toMatch(/^(step|dive):/);expect(seen.some(s=>s.endsWith(':move'))).toBe(true);
- const end=(await state()).pedestrians.people.find((p:any)=>p.id===id);
- // Out of the car's lane: the step backs a unit sideways, the dive carries several.
- expect(Math.abs(end.position.x-start.x)).toBeGreaterThan(.6);
+ // Measure leaving the lane before the car and camera pass the civilian.
+ expect(lateralTravel).toBeGreaterThan(.6);
  expect(errors).toEqual([]);
 });
 

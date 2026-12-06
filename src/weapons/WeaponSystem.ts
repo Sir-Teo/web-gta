@@ -7,17 +7,17 @@ import {planeGunPosition} from '../simulation/nativePlaneGunPosition';
 import {PLANE_GUN_SHAKE,ROCKET_SHAKE} from '../engine/nativePadShakes';
 import {THROW_START_CLIP,THROW_CLIP,THROW_UP_CLIP,THROW_FORCE_PER_COUNTER,throwClip,throwFireTime,throwFiresNow,throwButtonCounter,type ThrowClip} from './nativeThrowProjectile';
 import {Vector3,Quaternion} from 'three';
-import {pedSphereHit,type PedHitSphere} from '../combat/nativePedHitSpheres';
+import {pedPieceAt,pedSphereHit,type PedHitSphere} from '../combat/nativePedHitSpheres';
 import {policeDontCareAboutPedType,sameNonCivilianPedType,type Acquainted} from '../ped/nativeAcquaintance';
 import {OCCUPANT_HEAD_LIFT,occupantHeadHit,type SeatedShot} from '../vehicle/nativeDieInCar';
-import {isInstantHitGun,pedPieceAt} from '../simulation/WorldPedestrians';
+import {isInstantHitGun} from '../ped/bulletProofs';
 import {pedCanBeTargettedVehicleWise} from '../ped/nativeVehicleTargeting';
 import type {AimCandidate} from '../input/aimAssist';
 /** What a seated target rides, by its body: a car, or a script's boat or aircraft (CheckForShootingVehicleOccupant
  * asks only that the line's first hit be a vehicle). */
 export interface SeatedVehicle {car:{body:{handle:number;translation():Vec3;rotation():{x:number;y:number;z:number;w:number}}};pedTargetable?:boolean;occupied?:boolean;disposed?:boolean;wrecked?:boolean;driverDead?:boolean}
 /** A seated NPC a bullet can reach: its vehicle, seat index and seat local (native vehicle space). */
-export interface SeatedTarget<V extends SeatedVehicle=import('../simulation/WorldCar').WorldCar> {car:V;seat:number;local:Vec3;kind:'traffic'|'police'|'driveby'|'emergency'|'script'|'passenger';
+export interface SeatedTarget<V extends SeatedVehicle=import('../simulation/WorldCar').WorldCar> {car:V;seat:number;local:Vec3;kind:'traffic'|'motorcyclist'|'police'|'driveby'|'emergency'|'script'|'passenger';
  /** SetPedPositionInCar's turn relative to the vehicle, used until the rendered head node is ready. */
  headingOffset?:number;
  /** A script's ped in its seat: the host's own record of it. */
@@ -75,7 +75,7 @@ import {bulletTyreHit,pushShotVehicle} from './bulletVehicle';
 import {HeatSeekLock,pickHeatSeekTarget,type HeatSeekCandidate} from './nativeHeatSeeker';
 import {CRIME} from '../simulation/nativeWanted';
 import {meleeComboFor} from '../simulation/nativeMelee';
-import {NativeFireManager,explosionFireCount,type FireTarget} from '../combat/nativeFire';
+import {NativeFireManager,explosionFireCount,type FireTarget,type FireWorld} from '../combat/nativeFire';
 import {bulletLine} from './bulletLine';
 import {pedBulletBoxHit,type PedBulletIntersection,type SkinnedPedBulletTarget} from './skinnedPedBulletLine';
 import {EXPLOSION,NativeExplosionSlots,explosionDirection,explosionFalloff,explosionOnPed,explosionOnVehicle,explosionParams,type ExplosionParams} from '../combat/nativeExplosion';
@@ -223,7 +223,7 @@ export class WeaponSystem {
   * own unconditional exclusion, and sniper/projectile/area paths keep their separate native rules. */
  instantHitIgnoredBody?:()=>RAPIER.RigidBody|undefined;
  /** The seated NPCs a bullet line can reach (traffic drivers, police crews): seat locals in car space. */
- seatedPeds?:(bikesOnly?:boolean)=>readonly SeatedTarget<SeatedVehicle>[];
+ seatedPeds?:(bikesOnly?:boolean,bodyHandle?:number)=>readonly SeatedTarget<SeatedVehicle>[];
  attachedPeds?:()=>readonly AttachedTarget[];
  private aimSeatKeys=new WeakMap<SeatedVehicle,Map<number|string,number>>();
  private nextAimSeatKey=-1;
@@ -314,7 +314,8 @@ export class WeaponSystem {
   // Bodies by handle: Rapier's collider.parent() may hand back a fresh wrapper for the same body.
   const hit=(hitBody as {handle?:number}|undefined)?.handle;if(hit===undefined)return undefined;
   const own=(except as {handle?:number;car?:{body?:{handle:number}}}|undefined);const ownHandle=own?.car?.body?.handle??own?.handle;
-  const targets=(this.seatedPeds?.()??[]).filter(t=>t.canBeShot!==false&&t.car.car.body.handle===hit&&t.car.car.body.handle!==ownHandle&&(!passed||!passed.has(this.seatKey(t))));
+  if(hit===ownHandle)return undefined;
+  const targets=(this.seatedPeds?.(false,hit)??[]).filter(t=>t.canBeShot!==false&&t.car.car.body.handle===hit&&(!passed||!passed.has(this.seatKey(t))));
   const heads=targets.map(t=>{const h=seatedHeadPoint(t);return {x:h.x,y:h.y+OCCUPANT_HEAD_LIFT,z:h.z};});
   const found=occupantHeadHit(source,direction,heads,range);
   return found&&{target:targets[found.index],t:found.t};
@@ -349,6 +350,7 @@ export class WeaponSystem {
  /** CWeapon::DoBulletImpact's object branch for a bullet hitting a non-ped, non-vehicle collider. `incremental` marks a shotgun pellet. */
  /** DoBulletImpact on an object, preserving whether the player fired the round. */
  onObjectShot?:(hit:RAPIER.RayColliderIntersection,point:Vec3,incremental:boolean,sniper:boolean,weapon:number,byPlayer?:boolean)=>void;
+ onObjectFireDamage?:FireWorld['damageObjects'];
  /** The melee swing CTaskSimpleFight plays: a combo stage, the ground attack or the moving attack. */
  onMeleeSwing?:(w:WeaponDefinition,swing:MeleeSwing)=>void;
  onHit?:(weapon:number)=>void;
@@ -1364,6 +1366,7 @@ export class WeaponSystem {
     return undefined;
    },
    targetDead:(t:FireTarget)=>t.kind==='ped'&&!!this.pedestrians()?.pedPosition?.(t.key as number)?.dead,
+   damageObjects:this.onObjectFireDamage,
    damageVehicle:(t:FireTarget,amount:number,creator?:unknown)=>{const entry=this.burnableVehicles().find(e=>e.v===t.key);if(entry&&(entry.v as {damage(amount:number,collider?:number,explosive?:boolean,shotDir?:undefined,options?:{kind?:'fire';byPlayer?:boolean}):boolean}).damage(amount,undefined,false,undefined,{kind:'fire',byPlayer:creator==='player'})&&creator==='player')this.onCrime?.(CRIME.destroyVehicle,entry.crime);},
    vehicleFireOptions:(t:FireTarget)=>{const v=t.key as {proofs?:{fire?:boolean};onFire?:boolean};return {fireproof:!!v.proofs?.fire,engineDamaged:!!v.onFire};},
    // An automobile's fire sits at its DUMMY_LIGHT_FRONT_MAIN (the headlights frame), 0.15 up.

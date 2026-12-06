@@ -10,6 +10,7 @@ export type NativeCollisionSource = { kind: 'sphere' | 'box'; index: number; sur
  * world numbers its handles independently). A window's colliders are not in Rapier's broad phase until the next step,
  * so a query over them tests each one directly; these let it skip the far ones without crossing into WASM. */
 const reaches = new WeakMap<RAPIER.World, Map<number, readonly [number, number, number, number]>>();
+const preparedColliders = new WeakMap<RAPIER.RigidBody,RAPIER.Collider[]>();
 /** The collider's bounding sphere when it is still where it was installed; undefined when unknown or moved. */
 export function colliderReach(world: RAPIER.World, handle: number) { return reaches.get(world)?.get(handle); }
 /** A body that became dynamic (an uprooted prop) moves away from its recorded bounds: query it unconditionally. */
@@ -18,8 +19,23 @@ export function forgetColliderReach(world: RAPIER.World, handles: Iterable<numbe
 export function installNativeCollision(world: RAPIER.World, model: ColModel, placement: IplInstance) {
   return installNativeCollisionMatrix(world,model,placementMatrix(placement));
 }
+/** Prepare geometry for direct terrain checks without inserting it into live collision. */
+export function prepareNativeCollision(world:RAPIER.World,model:ColModel,placement:IplInstance){
+  return installNativeCollisionMatrix(world,model,placementMatrix(placement),true);
+}
+export function activatePreparedNativeCollision(body:RAPIER.RigidBody){
+  const colliders=preparedColliders.get(body);
+  if(!colliders)return;
+  for(const collider of colliders)collider.setEnabled(true);
+  preparedColliders.delete(body);
+}
+/** For support queries over explicit candidate handles, including their prepared collision. */
+export function canQueryTerrainSupport(collider:RAPIER.Collider){
+  const parent=collider.parent();
+  return (collider.isEnabled()&&parent?.isEnabled()!==false)||(parent!==null&&preparedColliders.has(parent));
+}
 /** Rigid native-local to world matrix. Procedural visual scaling must not change collision. */
-export function installNativeCollisionMatrix(world:RAPIER.World,model:ColModel,matrix:Matrix4){
+export function installNativeCollisionMatrix(world:RAPIER.World,model:ColModel,matrix:Matrix4,prepared=false){
   const e=matrix.elements;
   requireAsset(e.every(Number.isFinite)&&e[3]===0&&e[7]===0&&e[11]===0&&e[15]===1,'Invalid native collision matrix.');
   const axes=[new Vector3(e[0],e[1],e[2]),new Vector3(e[4],e[5],e[6]),new Vector3(e[8],e[9],e[10])];
@@ -27,6 +43,8 @@ export function installNativeCollisionMatrix(world:RAPIER.World,model:ColModel,m
   const position = new Vector3(), rotation = new Quaternion(), scale = new Vector3();
   matrix.decompose(position, rotation, scale);
   const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(position.x, position.y, position.z));
+  const pending=prepared?[] as RAPIER.Collider[]:undefined;
+  if(pending)preparedColliders.set(body,pending);
   const sources = new Map<number, NativeCollisionSource>(); let disposed = false;
   let known = reaches.get(world); if (!known) { known = new Map(); reaches.set(world, known); }
   const reachMap = known;
@@ -40,9 +58,12 @@ export function installNativeCollisionMatrix(world:RAPIER.World,model:ColModel,m
     const out = [centre.x, centre.y, centre.z, radius] as const;
     return out.every(Number.isFinite) ? out : undefined;
   })();
-  const dispose = () => { if (disposed) return; disposed = true; for (const handle of sources.keys()) reachMap.delete(handle); sources.clear(); if (body.isValid()) world.removeRigidBody(body); };
+  const dispose = () => { if (disposed) return; disposed = true; preparedColliders.delete(body); for (const handle of sources.keys()) reachMap.delete(handle); sources.clear(); if (body.isValid()) world.removeRigidBody(body); };
   const add = (description: RAPIER.ColliderDesc, source: NativeCollisionSource) => {
+    // Explicit collider activation takes effect immediately for the commit's direct support checks.
+    if(pending)description.setEnabled(false);
     const collider = world.createCollider(description, body); sources.set(collider.handle, source);
+    pending?.push(collider);
     if (reach) reachMap.set(collider.handle, reach);
   };
   const rotated = (point: ArrayLike<number>) => new Vector3(point[0], point[1], point[2]).applyQuaternion(rotation);

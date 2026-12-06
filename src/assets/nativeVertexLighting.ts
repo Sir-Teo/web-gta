@@ -39,6 +39,13 @@ export const nativeVertexLighting = `
  #endif
  vec3 nativeLight = nativeAmbient * (nativeAmbientEnabled ? nativeAmbientColor : nativeIndirect);
  nativeLight += nativeDiffuse * nativeDirect * (nativeAmbientEnabled ? nativeContactMultiplier : 1.0);
+ #ifdef NATIVE_EXTRA_LIGHTS
+  for(int i=0;i<NATIVE_EXTRA_LIGHTS;i++){
+   if(i>=nativeExtraLightCount)break;
+   vec3 direction=(viewMatrix*vec4(nativeExtraLightDirections[i],0.0)).xyz;
+   nativeLight += nativeDiffuse*nativeExtraLightColors[i]*max(dot(nativeNormal,direction),0.0);
+  }
+ #endif
  if(nativeRenderScorched) nativeLight = nativeAmbient * vec3(0.18);
  #if defined(USE_COLOR) || defined(USE_COLOR_ALPHA)
   nativeLight += vColor.rgb;

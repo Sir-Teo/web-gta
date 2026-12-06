@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {GAME_CAMERA_FOV} from './cameraProjection';
 import {projectCorona} from './coronaProjection';
 import {MAX_NUM_CORONAS,coronaIntensity,type CoronaReflection} from '../world/nativeCoronas';
+import {uploadWrittenVertices} from './bufferUpload';
 
 const vertexShader=`attribute vec2 corner;attribute vec3 center;attribute vec2 extent;attribute vec4 tint;varying vec2 vUv;varying vec4 vTint;
 void main(){vUv=vec2(corner.x*.5+.5,.5-corner.y*.5);vTint=tint;gl_Position=vec4(center.xy+corner*extent,0.,1.);}`;
@@ -55,7 +56,7 @@ export class NativeCoronaReflections {
   this.drawn=n;this.mesh.visible=n>0;this.mesh.geometry.setDrawRange(0,n*6);
   if(n){
    this.mesh.material.uniforms.raster.value=raster;
-   for(const name of ['center','extent','tint'])(this.mesh.geometry.getAttribute(name) as THREE.BufferAttribute).needsUpdate=true;
+   uploadWrittenVertices(this.mesh.geometry,n*4,['center','extent','tint']);
   }
  }
  dispose(){this.mesh.removeFromParent();this.mesh.geometry.dispose();this.mesh.material.dispose();}

@@ -8,6 +8,8 @@
  * slots. ONLY_WHEN_RAINING counts as no rule at all unless the old or new weather is a rainy one, which sends the
  * choice to the fallback: two frames in three, one of the components no rule lists. The second component runs the
  * B rule the same way, and falls back only when the A rule was valid, again two frames in three. */
+import {iosRandomIntInRange as randomInRange} from '../engine/nativeRandomRange';
+
 export const NUM_VEHICLE_EXTRAS=6,COMP_RULE_NONE=0xf;
 export const COMPONENT_RULE={allowAlways:1,onlyWhenRaining:2,maybeHide:3,fullRandom:4} as const;
 export interface VehicleComps {extraARule:number;extraAComp:number;extraBRule:number;extraBComp:number}
@@ -24,12 +26,10 @@ export function countCompsInRule(comps:number){
 }
 /** IsValidCompRule: every rule holds except ONLY_WHEN_RAINING out of the rain. */
 export function isValidCompRule(rule:number,raining:boolean){return rule!==COMPONENT_RULE.onlyWhenRaining||raining;}
-/** CGeneral::GetRandomNumberInRange for integers: [min, max) as the original's exclusive form. */
-const randomInRange=(random:()=>number,min:number,max:number)=>Math.trunc(min+(max-1-min)*Math.min(1,Math.max(0,random())));
 /** The global ChooseComponent: a component of the rule's list, or none. */
 export function chooseComponentByRule(rule:number,comps:number,random:()=>number){
  if(rule===COMPONENT_RULE.allowAlways||rule===COMPONENT_RULE.onlyWhenRaining){
-  const count=countCompsInRule(comps);if(!count)return -1;
+  const count=countCompsInRule(comps);
   return comps>>>4*randomInRange(random,0,count)&0xf;
  }
  if(rule===COMPONENT_RULE.maybeHide){
@@ -73,22 +73,26 @@ export function chooseSecondExtra(comps:VehicleComps,numExtras:number,random:()=
 }
 /** ms_compsToUse's unset value. */
 export const COMPS_NOT_SET=-2;
+/** The two signed component bytes passed to CVehicleModelInfo::ChooseComponent and ChooseSecondComponent. */
+export type VehicleExtraSlots=readonly [number,number];
+export type TakeVehicleExtraSlots=()=>VehicleExtraSlots|undefined;
 /** CreateInstance's pair of extras for one vehicle, as indices into the model's extras in name order.
  * `componentsToUse` is ms_compsToUse (SET_CAR_MODEL_COMPONENTS): a slot other than -2 is taken as it is, -1 for none,
- * in place of that slot's choice. */
-export function chooseVehicleExtras(comps:number,numExtras:number,random:()=>number=Math.random,raining=false,componentsToUse?:readonly [number,number]){
- if(!numExtras)return [] as number[];
+ * in place of that slot's choice. The game records both selections before checking whether the atomics exist. */
+export function chooseVehicleExtras(comps:number,numExtras:number,random:()=>number=Math.random,raining=false,componentsToUse?:VehicleExtraSlots):VehicleExtraSlots{
+ if(!numExtras)return [-1,-1];
  const decoded=decodeVehicleComps(comps);
  const first=componentsToUse&&componentsToUse[0]!==COMPS_NOT_SET?componentsToUse[0]:chooseFirstExtra(decoded,numExtras,random,raining);
  const second=componentsToUse&&componentsToUse[1]!==COMPS_NOT_SET?componentsToUse[1]:chooseSecondExtra(decoded,numExtras,random,raining);
- return [first,second].filter(index=>index>=0&&index<numExtras);
+ return [first,second];
 }
 /** The model's `extra1`..`extra6` frames in name order, as PreprocessHierarchy collects them. */
+const EXTRA_FRAME_NAME=/^extra([1-6])$/i;
 export function vehicleExtraFrames(frames:readonly {name:string}[]){
- const found:number[]=[];
- for(let n=1;n<=NUM_VEHICLE_EXTRAS;n++){
-  const index=frames.findIndex(f=>f.name.trim().toLowerCase()===`extra${n}`);
-  if(index>=0)found.push(index);
+ const slots=new Array<number|undefined>(NUM_VEHICLE_EXTRAS);
+ for(let index=0;index<frames.length;index++){
+  const match=EXTRA_FRAME_NAME.exec(frames[index].name.trim());
+  if(match)slots[Number(match[1])-1]??=index;
  }
- return found;
+ return slots.filter((index):index is number=>index!==undefined);
 }

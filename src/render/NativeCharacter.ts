@@ -8,7 +8,8 @@ import {nativeButtonSprintResult,SPRINT_MODE} from '../simulation/nativePlayerSp
 import {MODE_FIXED} from '../engine/ScmCamera';
 import {nativeLandingPlayback} from '../simulation/nativeLanding';
 import {bindPlayerShoulders} from '../animation/playerShoulders';
-import { nativeAmbientState } from '../assets/nativeMaterial';
+import {nativePhysicalAmbientState,setNativeEntityAmbient} from '../assets/nativeMaterial';
+import type {NativePointLights} from '../world/nativePointLights';
 import {setNativeScorched} from '../assets/nativeScorched';
 import {nativePlayerMaterial} from './nativePlayerMaterial';
 import { MotionTransition } from '../animation/MotionTransition';
@@ -57,11 +58,13 @@ const rollAction = (action: Action) => action === 'crouchRollL' || action === 'c
 /** CTaskSimpleDuck::SetMoveAnim's clips by move command. */
 const DUCK_ACTIONS = { fwd: 'crouchWalk', bwd: 'crouchWalkBack', rollL: 'crouchRollL', rollR: 'crouchRollR', stop: 'crouchIdle' } as const satisfies Record<DuckMoveClip, Action>;
 const TRANSITION_SECONDS = .18;
+const entityLightPosition=new Vector3();
 /** Session-local native locomotion. The simulation owns time and physical position. */
 export class NativeCharacter {
   readonly root = new Group();
   private worldPoseReady=false;
-  private ambient = nativeAmbientState();
+  private ambient = nativePhysicalAmbientState();
+  private ambientInput:{rgb?:readonly number[];multiplier:number;contact:number;area:number;darkening:number}={multiplier:1,contact:1,area:0,darkening:1};
   private owner: ReturnType<typeof modelObject>;
   private shoulders?: ReturnType<typeof bindPlayerShoulders>;
   private clips: Partial<Record<Action, { binding: ReturnType<typeof bindAnimation>; motion?: { between(fromSeconds: number, toSeconds: number, parentToWorld: Matrix4, loop?: boolean): { x: number; y?: number; z: number } }; parent: Matrix4; duration: number }>> = {};
@@ -309,6 +312,12 @@ export class NativeCharacter {
   }
   /** Stop the current reaction and restore the pose it overrode. */
   clearReaction(){if(this.reaction){this.reactions.get(this.reaction.name)?.restore();this.reaction=undefined;}}
+  /** Named animations use the same clock on foot and in a vehicle. */
+  stepReaction(dt:number){
+    const reaction=this.reaction;if(!reaction)return;
+    if(!this.reactionPaused&&!reaction.stopped)reaction.time+=dt*reaction.speed;
+    if(reaction.time>=reaction.end)this.clearReaction();
+  }
   /** The reaction clip playing, if any. */
   get reactionName(){return this.reaction?.name;}
   /** The current reaction's clip has played to its end (true with none playing): CTaskSimpleDie's m_dieAnimFinished. */
@@ -563,7 +572,7 @@ export class NativeCharacter {
     this.ikClockMs+=dt*1000;this.ikFrameMs+=dt*1000;this.stepHeading=sim.player.heading;
     this.stepAimLook(dt*1000);
     this.aimBlend=this.weaponPose&&!lowered?Math.min(1,this.aimBlend+8*dt):Math.max(0,this.aimBlend-(this.weaponPose&&lowered?4:8)*dt);
-    if(this.reaction){if(!this.reactionPaused&&!this.reaction.stopped)this.reaction.time+=dt*this.reaction.speed;if(this.reaction.time>=this.reaction.end){this.reactions.get(this.reaction.name)?.restore();this.reaction=undefined;}}
+    this.stepReaction(dt);
     this.landingFootContacts = undefined;
     // CTaskComplexInAirAndLand makes no land task after a climb or into water: the swim (and the climb, resetAirborne)
     // ends the air time.
@@ -833,7 +842,7 @@ export class NativeCharacter {
   /** Samples a vehicle clip with the entity pinned in car space (`vehicle` + native-space `local`) or standing in the world.
    * `blend` fades from the previously rendered pose (BlendAnimation delta × time); `overlay` weights a partial clip's final
    * frame, `overlays` layer sequentially, and `partials` sum simultaneous track-aware associations. */
-  updateVehicle(frame:{vehicle?:Object3D;local?:{x:number;y:number;z:number};headingOffset?:number;position?:{x:number;y:number;z:number};heading?:number;renderWithVehicle?:boolean},pose:{clip:string;seconds:number;blend?:number;overlay?:{clip:string;amount:number};overlays?:readonly {clip:string;amount:number;seconds:number}[];partials?:readonly {clip:string;amount:number;seconds:number}[]}){
+  updateVehicle(frame:{vehicle?:Object3D;local?:{x:number;y:number;z:number};headingOffset?:number;position?:{x:number;y:number;z:number};heading?:number;renderWithVehicle?:boolean},pose:{clip:string;seconds:number;blend?:number;overlay?:{clip:string;amount:number};overlays?:readonly {clip:string;amount:number;seconds:number}[];partials?:readonly {clip:string;amount:number;seconds:number}[];scriptAnimation?:string}){
     setVehicleRenderOwner(this.root,frame.renderWithVehicle===false?undefined:frame.vehicle);
     const binding=this.vehicleBindings.get(pose.clip);if(!binding){this.root.visible=false;return false;}
     if(frame.vehicle&&frame.local){this.root.position.copy(frame.vehicle.localToWorld(new Vector3(frame.local.x,frame.local.z,-frame.local.y)));this.root.quaternion.copy(frame.vehicle.getWorldQuaternion(new Quaternion()));if(frame.headingOffset)this.root.quaternion.multiply(new Quaternion().setFromAxisAngle(new Vector3(0,1,0),frame.headingOffset));this.root.visible=frame.vehicle.visible;this.worldPoseReady=true;}
@@ -856,6 +865,8 @@ export class NativeCharacter {
       this.overlayTransition??=new PoseTransition(this.transitionTargets());
       this.overlayTransition.capture();overlay.sample(Math.min(layer.seconds,overlay.duration),false,false);this.overlayTransition.apply(layer.amount);
     }
+    const reaction=this.reaction;
+    if(reaction&&reaction.name===pose.scriptAnimation)this.reactions.get(reaction.name)?.sample(reaction.time,reaction.loop,false);
     this.updatePoseMatrices();this.poseRevision++;return true;
   }
   /** Leaves vehicle posing; the next on-foot sample restores every bone the vehicle clips touched. */
@@ -912,12 +923,23 @@ export class NativeCharacter {
   /** The player's shoulder correction starts from a full update of its own, so it needs no second pass. */
   private updatePoseMatrices(){if(this.shoulders)this.shoulders.update();else this.owner.root.updateMatrixWorld(true);}
   get shadowPoseRevision(){return this.poseRevision;}
-  setAmbient(rgb?: readonly number[], multiplier=1, contactMultiplier=1) {
+  setAmbient(rgb?: readonly number[], multiplier=1, contactMultiplier=1,area=0) {
     if (!Number.isFinite(contactMultiplier)||contactMultiplier<0) throw new Error('Invalid native contact multiplier.');
     if (!Number.isFinite(multiplier) || multiplier < 0 || rgb && (rgb.length !== 3 || rgb.some(v=>!Number.isFinite(v)||v<0||!Number.isFinite(v*multiplier)))) throw new Error('Native character ambient light must be finite and nonnegative.');
-    if (rgb) this.ambient.color.value.set(rgb[0]*multiplier,rgb[1]*multiplier,rgb[2]*multiplier);
-    this.ambient.directMultiplier.value=contactMultiplier;
-    this.ambient.enabled.value=!!rgb;
+    const input=this.ambientInput;
+    input.rgb=rgb;input.multiplier=multiplier;input.contact=contactMultiplier;input.area=area;input.darkening=1;
+    setNativeEntityAmbient(this.ambient,rgb,multiplier,contactMultiplier,area);
+  }
+  setLocalLights(lights:NativePointLights){
+    const extra=this.ambient.extraLights;
+    let darkening=1;
+    if(this.root.visible&&!this.renderScorched&&lights.count)darkening=lights.sample(this.root.getWorldPosition(entityLightPosition),extra);
+    else extra.count.value=0;
+    const input=this.ambientInput;
+    if(darkening!==input.darkening){
+      setNativeEntityAmbient(this.ambient,input.rgb,input.multiplier,input.contact,input.area,darkening);
+      input.darkening=darkening;
+    }
   }
   setNight(amount: number) { this.owner.setNight(amount); }
   private renderScorched=false;

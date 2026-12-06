@@ -11,8 +11,9 @@ export class FixedClock {
     const maxSteps = Math.ceil(this.maxElapsed / this.step - 1e-9);
     let steps = 0;
     while (this.accumulator + 1e-10 >= this.step && steps < maxSteps) {
-      simulate(this.step);
+      // A step can reset the clock when it starts a streaming hold.
       this.accumulator -= this.step;
+      simulate(this.step);
       this.tick++; steps++;
     }
     // A whole step or more left over is only possible after a step threw out of a frame (its time was added and never

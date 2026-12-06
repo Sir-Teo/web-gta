@@ -21,17 +21,17 @@ export const MISSION_PLANE_FLYTOCOORS=22,MISSION_PLANE_ATTACK_PLAYER=35,MISSION_
  * (the rudder, the pitch, the roll and the throttle), the throttle the AI copies in, the roll it last read
  * (m_fSteeringFactor), the heading it was made with, the altitudes (TellPlaneToGoToCoors' two and the height it is
  * holding), the heading it wants and the one it takes, the pitch it last read (m_forwardZ), when its wheels last
- * touched, and its gear. */
+ * touched. The steering step also signals when to retract the landing gear. */
 export interface PlaneAI {
  rudder:number;pitch:number;roll:number;accel:number;accelPrev:number;steeringFactor:number;creationHeading:number;
  maxAltitude:number;altitude:number;minAltitude:number;heading:number;headingPrev:number;forwardZ:number;
- startedFlyingTime:number;gearUp:boolean;
+ startedFlyingTime:number;retractGear:boolean;
 }
 /** CPlane's constructor: the controls at rest, the throttle to come full, 15, 25 and 20 for the altitudes; the creation
  * heading as the plane was placed. */
 export function newPlaneAI(creationHeading:number):PlaneAI{
  return {rudder:0,pitch:0,roll:0,accel:0,accelPrev:1,steeringFactor:0,creationHeading,maxAltitude:15,altitude:25,minAltitude:20,
-  heading:0,headingPrev:0,forwardZ:0,startedFlyingTime:0,gearUp:false};
+  heading:0,headingPrev:0,forwardZ:0,startedFlyingTime:0,retractGear:false};
 }
 /** The CAutoPilot fields the steering reads: the mission, m_vecDestinationCoors, m_nTempAction (16 to 18 take the way
  * the plane faces, or two radians either side, for the search; 15 pulls up until slow), and bIsRCVehicle. */
@@ -124,12 +124,12 @@ export function flyAIPlaneInCertainDirection(ai:PlaneAI,body:PlaneAIBody,pilot:P
  if(searchDue)searchHeading(ai,body,pilot,world);
  const rotate=pilot.rc?ROTATE_SPEED_RC:ROTATE_SPEED,facing=atanOfXY(body.forward[0],body.forward[1]),speed=forwardSpeed(body);
  if(body.onGround)ai.startedFlyingTime=nowMs;
- let pitch:number,ground:boolean;
- if(nowMs-ai.startedFlyingTime<=TAKEOFF_MS){
-  ground=true;pitch=speed<rotate?0:.4;ai.pitch=pitch;
+ const ground=nowMs-ai.startedFlyingTime<=TAKEOFF_MS;
+ ai.retractGear=!ground;
+ let pitch:number;
+ if(ground){
+  pitch=speed<rotate?0:.4;ai.pitch=pitch;
  }else{
-  ground=false;
-  if(!ai.gearUp)ai.gearUp=true;
   const ahead=body.position[2]+body.moveSpeed[2]*100,angle=Math.asin(clamp(body.forward[2],-1,1));
   const predicted=angle+(angle-ai.forwardZ)*(100/ts);ai.forwardZ=angle;
   let wanted=clamp((ai.altitude-ahead)/30,-.4,.4);if(speed<rotate)wanted=Math.min(wanted,.25);

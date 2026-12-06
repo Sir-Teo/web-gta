@@ -56,3 +56,55 @@ cadence; the initial failure capture remains available for flight investigation.
 
 This preserves health/armour for the named transitions. Other CPed fields,
 complete emergency-crew damage and native task/render identity remain open.
+
+## Mission occupants
+
+Mission 33 in the [iOS script](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/mainV1.scm)
+checks the original driver in the convoy car before it checks CJ in the same car.
+At mission-relative offsets 2541 and 2809, the iOS script uses locals 84 and 81
+for the driver and car. The packaged PC script calls the mission `MUSIC3` and
+uses locals 76 and 73. The normal door-entry task now puts the original script
+occupant on foot at the native animation endpoint. The script retains the
+original handle, body state and carried weapon. The occupant's former driving
+task stops as the exit begins.
+
+`SET_CHAR_CANT_BE_DRAGGED_OUT` follows the ped across seat changes. Ordinary
+entry at a protected occupant's door finishes on foot. Clearing the flag lets
+the native pull-out sequence run again.
+
+The browser regression enters a scripted Elegant with `F` at each front door.
+It verifies the appropriate pull-out clip, cleared seats, and the same driver
+and passenger handles and vitals on foot. The native-state mission replay uses
+the normal entry task and advances to the respray branch, which the reference
+requests when the car is visibly damaged or its health is at most 700. A
+separate test verifies parking at Santa Maria, the $100 charge, repair with the
+original paint, and return to the street. The longer replay reached the late
+rendezvous scene and waited for an NPC to enter a car. Its `LOAD_SCENE` request
+could show the camera position without loading the terrain there. The world
+streamer now keeps CJ's terrain and adds the fixed-camera scene. A staged
+replay verifies the distant driver boards while CJ stays in place, and the
+extra terrain unloads when the scene ends. A live replay that missed the
+appointment also passed the boarding check and reached the original mission
+failure screen after the scene.
+
+The on-time branch exposed two later failures. `GENERATE_RANDOM_FLOAT_IN_RANGE`
+uses `-1122.3` followed by `-1133.7` in both scripts, at PC offset `1016560`
+and iOS offset `1076270`. The runtime accepts descending float endpoints
+and interpolates in the supplied order. The photographers also use weapon
+type `43` with `TASK_KILL_CHAR_ON_FOOT_TIMED` to take photos. Their camera
+shots now play the flash without raising `CEventGunShot`. In the browser
+regression, both drivers board, all 20 photographers survive the cutscene,
+and the script gives the player control of the convoy car again.
+
+## Scripted walking around vehicles
+
+TRUTH2 waits for player task `1491` at PC offset `1343788` before handing CJ
+the rocket launcher. The preceding `TASK_GO_STRAIGHT_TO_COORD` at `1343739`
+leads to a point beside the parked camper. The browser's straight-line player
+task could keep walking into the camper. It now shares the NPCs' native
+vehicle-corner routing and still uses the original arrival and timeout rules.
+The browser test stages the post-field checkpoint and verifies that the
+mission restores control with ten rockets. It brings down the helicopter
+with the issued launcher, observes Truth entering the camper, and stages the
+end of the drive. The original closing sequence registers `TRUTH_2` and
+restores player control at Doherty.

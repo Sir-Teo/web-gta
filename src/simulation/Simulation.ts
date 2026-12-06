@@ -1,7 +1,8 @@
 import { CHEATS, megaPunchBlow } from './nativeCheats';
 import {healthAfterFloat32,pedDamageFactor,scriptPedDamage,spendPedArmourFloat32} from '../ped/damage';
-import { characterMovement } from './characterMovement';
+import { characterMovement, liftedCharacterCenter } from './characterMovement';
 import { currentShapeCast } from './currentShapeCast';
+import { SimulationWorld } from './SimulationWorld';
 import { landingDamage, DEATH_RECOVERY_SECONDS } from './health';
 import { GAME_MINUTES_PER_SECOND, wrapMinutes } from '../world/timecycle';
 import { PED_ORIGIN_HEIGHT, pedFloatDepth, swimResistance, swimRotationTowardSurface, swimSubmergeVelocity, swimSubmergeZ } from './nativeSwim';
@@ -76,7 +77,7 @@ export class Simulation {
   streamingFocus?:()=>Vec3|undefined;
   get worldFocus(){return this.streamingFocus?.()??this.player.position;}
   animationMovement: { requested: { x: number; z: number }; applied: { x: number; z: number } } | null = null;
-  readonly world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+  readonly world = new SimulationWorld({ x: 0, y: -9.81, z: 0 });
   readonly playerBody: RAPIER.RigidBody;
   readonly playerCollider: RAPIER.Collider;
   /** The last on-foot sweep: colliders it ran into and the requested horizontal velocity (m/s). */
@@ -124,10 +125,14 @@ export class Simulation {
   }
   /** CGameLogic::PassTime's clock half: the minutes carry into hours and days, and the weekday gains the days but
    * wraps past Sunday to Monday only, not by seven. */
-  passTime(minutes: number) {
+  previewPassTime(minutes: number) {
     const total = this.timeMinutes + minutes, days = Math.floor(total / 1440);
-    this.timeMinutes = wrapMinutes(total);
-    if (days > 0) { this.weekDay += days; if (this.weekDay > 7) this.weekDay = 1; }
+    const day = days>0?this.weekDay+days:this.weekDay;
+    return { timeMinutes:wrapMinutes(total),weekDay:days>0&&day>7?1:day,days };
+  }
+  passTime(minutes: number) {
+    const {timeMinutes,weekDay,days}=this.previewPassTime(minutes);
+    this.timeMinutes=timeMinutes;this.weekDay=weekDay;
     return days;
   }
   clockRate() { return CHEATS.isActive('alwaysMidnight') || CHEATS.isActive('orangeSky') ? 0 : CHEATS.isActive('fasterClock') ? 30 : GAME_MINUTES_PER_SECOND; }
@@ -221,7 +226,18 @@ export class Simulation {
    * vehicles a script attached to others). */
   afterWorldStep?:()=>void;
   beforeWorldStep?:()=>void;
-  stepWorld(){this.beforeWorldStep?.();if(this.ignoredBodyPairs.size||this.towBodyPairs.size)this.world.step(this.hookEvents,this.physicsHooks);else this.world.step();this.afterWorldStep?.();}
+  private integrateWorld(){
+    if(this.ignoredBodyPairs.size||this.towBodyPairs.size)this.world.step(this.hookEvents,this.physicsHooks);
+    else this.world.step();
+  }
+  stepWorld(){this.beforeWorldStep?.();this.integrateWorld();this.afterWorldStep?.();}
+  /** Register new fixed colliders in Rapier's query broad phase before resuming a terrain hold. */
+  refreshCollisionQueries(){
+    const timestep=this.world.timestep;
+    this.world.timestep=0;
+    try{this.integrateWorld();}
+    finally{this.world.timestep=timestep;}
+  }
   /** CPhysical::SetVelocity on the player (SET_CHAR_VELOCITY), in native units per 50th of a second: the air carries
    * the horizontal part as his jump momentum, and a rise takes him off the ground; standing, the next step's
    * animation drives him again, as CPed's own move speed does. */
@@ -289,26 +305,27 @@ export class Simulation {
   private shapeBlocked(position: Vec3, rotation: RAPIER.Rotation, shape: RAPIER.Shape, excluded: RAPIER.RigidBody) {
     if (this.world.intersectionWithShape(position, rotation, shape, RAPIER.QueryFilterFlags.ONLY_FIXED,
       undefined, this.playerCollider, excluded)) return true;
-    let blocked = false;
-    this.world.bodies.forEach(body => {
-      if (blocked || body.isFixed() || !body.isEnabled() || body.handle === excluded.handle) return;
+    for (const body of this.world.movableBodies) {
+      if (!body.isEnabled() || body.handle === excluded.handle) continue;
       for (let i = 0; i < body.numColliders(); i++) {
         const collider = body.collider(i);
         if (collider.isEnabled() && collider.handle !== this.playerCollider.handle &&
-          collider.intersectsShape(shape, position, rotation)) { blocked = true; return; }
+          collider.intersectsShape(shape, position, rotation)) return true;
       }
-    });
-    return blocked;
+    }
+    return false;
   }
   get playerCenterHeight() { return this.player.crouched ? 0.65 : 0.9; }
-  /** The lowest centre height above `center`, within 3 units in quarter-unit steps, where the player's capsule touches
-   * none of the fixed world; nothing when it is not inside the world now or no such height is found. */
-  private liftOutOfWorld(center: { x: number; y: number; z: number }) {
-    const shape = this.playerCollider.shape, rotation = this.playerCollider.rotation();
-    const inside = (y: number) => { let hit = false; this.world.intersectionsWithShape({ x: center.x, y, z: center.z }, rotation, shape, () => { hit = true; return false; }, RAPIER.QueryFilterFlags.ONLY_FIXED | RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, this.playerCollider, this.playerBody); return hit; };
-    if (!inside(center.y)) return undefined;
-    for (let rise = .25; rise <= 3; rise += .25) if (!inside(center.y + rise)) return center.y + rise;
-    return undefined;
+  private recoverPlayerFromWorld() {
+    const center = this.playerBody.translation(), lifted = liftedCharacterCenter(this.world, this.playerCollider, center);
+    if (lifted === undefined) return false;
+    const pose = { x: center.x, y: lifted, z: center.z };
+    this.playerBody.setTranslation(pose, true);
+    this.playerBody.setNextKinematicTranslation(pose);
+    this.player.position = { ...this.player.position, y: lifted - this.playerCenterHeight };
+    this.player.verticalSpeed = 0;
+    this.player.grounded = false;
+    return true;
   }
   setCrouched(crouched: boolean): boolean {
     if (crouched === this.player.crouched) return true;
@@ -342,6 +359,8 @@ export class Simulation {
   playerHeld=false;
   /** FREEZE_CHAR_POSITION: bDontApplySpeed holds motion, including gravity, impulses and animation root motion. */
   playerFrozen=false;
+  /** Recover on the first movable frame after a script places the player by its model origin. */
+  recoverScriptedOrigin=false;
   /** CPlayerInfo::m_bFireProof and CHEAT_INFINITE_HEALTH (playerWeaponProofCheat), which the host answers. */
   playerFireProof?:()=>boolean;playerWeaponProof?:()=>boolean;
   /** SurfacesInfos_c::IsSoftLanding for what the player has just come down on (landingDamage), which the host answers. */
@@ -435,7 +454,9 @@ export class Simulation {
   /** CPed::CheckIfInTheAir's probe: ground within 1.54 below the origin, 0.54 below the feet. */
   private groundNearBelow() {
     const p = this.playerBody.translation();
-    return !!this.world.castRay(new RAPIER.Ray({ x: p.x, y: p.y - this.playerCenterHeight + 1, z: p.z }, { x: 0, y: -1, z: 0 }), 1.54, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, this.playerCollider, this.playerBody);
+    const ignored = this.exitIgnored?.body.handle;
+    const filter = ignored === undefined ? undefined : (collider: RAPIER.Collider) => collider.parent()?.handle !== ignored;
+    return !!this.world.castRay(new RAPIER.Ray({ x: p.x, y: p.y - this.playerCenterHeight + 1, z: p.z }, { x: 0, y: -1, z: 0 }), 1.54, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, this.playerCollider, this.playerBody, filter);
   }
   /** A ride ending off the ground: set out beside the vehicle he stands, bailed out above nothing he is in the air
    * from the first step, so the clip chosen for that step does not take the speed the exit handed him. */
@@ -443,6 +464,13 @@ export class Simulation {
   /** An exit that hands the player the vehicle's move speed (CTaskSimpleCarJumpOut, a bail-out, a knock-off) set it:
    * the ride ending keeps that speed instead of standing him still. */
   exitCarriesSpeed = false;
+  inheritVehicleExitVelocity(velocity: Vec3) {
+    this.player.grounded = false;
+    this.player.speed = Math.hypot(velocity.x, velocity.z);
+    this.player.verticalSpeed = velocity.y;
+    this.player.jumpMomentum = { x: velocity.x, z: velocity.z };
+    this.exitCarriesSpeed = true;
+  }
   /** The bodies of the vehicles that struck the player this step: the sweep that carries out their push leaves them out,
    * as the ped's collision response moves it clear of the car rather than stopping against it. */
   pushingBodies = new Set<number>();
@@ -519,6 +547,14 @@ export class Simulation {
   /** What the player's legs did on foot this step, for CStats::UpdateStatsWhenSprinting and UpdateStatsWhenRunning. */
   footMove: 'still' | 'run' | 'sprint' = 'still';
   private moveCharacter(dt: number, controls: Controls) {
+    // At a scripted origin the capsule can straddle the floor. Resolve that overlap before a sweep pushes it down.
+    if (this.recoverScriptedOrigin) {
+      this.recoverScriptedOrigin = false;
+      if (this.recoverPlayerFromWorld()) {
+        this.playerCollider.setTranslation(this.playerBody.translation());
+        return;
+      }
+    }
     const wasGrounded = this.player.grounded;
     const length = this.player.health > 0 ? Math.hypot(controls.x, controls.y) : 0;
     const sprintFactor=this.player.swimming?0:this.applyPlayerSprint(dt,controls,SPRINT_MODE.ground);
@@ -685,8 +721,7 @@ export class Simulation {
     const blocked = !resolved.grounded && this.player.verticalSpeed < 0 && dt > 0 && movement.y > this.player.verticalSpeed * dt * .5;
     if (blocked) {
       this.player.verticalSpeed = movement.y / dt;
-      const lifted = this.liftOutOfWorld(position);
-      if (lifted !== undefined) { this.playerBody.setTranslation({ x: position.x, y: lifted, z: position.z }, true); this.playerBody.setNextKinematicTranslation({ x: position.x, y: lifted, z: position.z }); this.player.position = { ...this.player.position, y: lifted - this.playerCenterHeight }; this.player.verticalSpeed = 0; this.player.grounded = false; return; }
+      if (this.recoverPlayerFromWorld()) return;
     }
     // The same rule rising: a jump into a ceiling loses the speed the ceiling stopped, instead of pressing along under
     // it until gravity cancels the rise.
@@ -743,6 +778,7 @@ export class Simulation {
    * ground, bIsStanding's part, without a landing).
    * `onFlushPlayerTasks` lets the host drop the fall and get-up clips with the task. */
   flushPlayerTasks() {
+    this.recoverScriptedOrigin = false;
     this.climb = undefined; this.jumpGlide = undefined; this.hitHead = 0; this.fall = { minVz: 0, falling: false };
     this.player.verticalSpeed = 0; this.player.jumpMomentum = { x: 0, z: 0 }; this.collisionPush = { x: 0, z: 0 }; this.collisionShift = { x: 0, z: 0 };
     if (this.player.health > 0 && this.knockdown > 0) { this.knockdown = 0; this.knockdownGetUp = 0; this.onFlushPlayerTasks?.(); }

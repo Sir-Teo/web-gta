@@ -1,5 +1,5 @@
 import {describe,expect,test} from 'vitest';
-import {WALK_ROUND_PAD,walkRoundCar,type CarFootprint} from '../src/ped/nativeWalkRoundCar';
+import {WALK_ROUND_PAD,routeRoundObject,stepCarDoorRoute,walkRoundCar,type CarFootprint} from '../src/ped/nativeWalkRoundCar';
 
 /** A car at the origin facing +x: 2.5 half length, 1 half width. */
 const car:CarFootprint={center:{x:0,z:0},forward:{x:1,z:0},halfLength:2.5,halfWidth:1};
@@ -44,4 +44,36 @@ describe('CTaskComplexWalkRoundCar’s way round',()=>{
   // Inside the padding with the body not in the way, the door is walked at once.
   expect(walkRoundCar({x:.5,z:-1.6},{x:.5,z:-1.3},car)).toBeUndefined();
  });
+});
+
+test('the object route chooses the opposite side if a wall blocks a later leg',()=>{
+ const from={x:-5,z:.5},target={x:5,z:.5};
+ const route=routeRoundObject(from,target,car,.35,(a,b)=>a.z>1&&b.z>1);
+ expect(route).toEqual([{x:-2.85,z:-1.35},{x:2.85,z:-1.35}]);
+});
+
+test('an escape from the object padding must lead back to the original target',()=>{
+ const from={x:2.5,z:1.2},target={x:5,z:0},pad=.35;
+ const wall=(a:{x:number;z:number},b:{x:number;z:number})=>a.z>=1.35&&b.z<1.35;
+ expect(routeRoundObject(from,target,car,pad,wall)?.[0]).toEqual({x:2.9,z:1.2});
+ expect(routeRoundObject(from,target,car,pad,(a,b)=>wall(a,b)||a===from&&b.x>a.x)).toBeUndefined();
+});
+
+test('the door route advances past the corner, survives the turn, and ends once the door is clear',()=>{
+ const door={x:.5,z:1.4};
+ const route=stepCarDoorRoute({x:1,z:-4},door,car)!;
+ expect(route.points).toEqual([{x:L,z:-W},{x:L,z:W}]);
+ expect(stepCarDoorRoute({x:L-.25,z:-W},door,car,route)).toBe(route);
+ expect(route.at).toBe(1);
+ expect(stepCarDoorRoute({x:L-.6,z:-W},door,car,route)).toBe(route);
+ expect(route.at).toBe(1);
+ expect(stepCarDoorRoute({x:L,z:W},door,car,route)).toBeUndefined();
+});
+
+test('a car moving the door far enough replaces the route during approach',()=>{
+ const from={x:1,z:-4},door={x:.5,z:1.4};
+ const route=stepCarDoorRoute(from,door,car)!;
+ expect(stepCarDoorRoute(from,{...door,x:door.x+.05},car,route)).toBe(route);
+ const moved={...car,center:{x:.2,z:0}};
+ expect(stepCarDoorRoute(from,{...door,x:door.x+.2},moved,route)?.points[0]).toEqual({x:L+.2,z:-W});
 });

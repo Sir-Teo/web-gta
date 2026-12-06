@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
-/** SET_VEHICLE_AIR_RESISTANCE_MULTIPLIER (HOODS5, DESERT9) scales a car's handling drag; IS_THIS_MODEL_A_CAR, _BOAT,
+/** SET_VEHICLE_AIR_RESISTANCE_MULTIPLIER (HOODS5, DESERT9) scales handling drag; IS_THIS_MODEL_A_CAR, _BOAT,
  * _HELI and _PLANE read the model's vehicles.ide type; SET_CAR_STAY_IN_SLOW_LANE (STEAL2, TORENO2) sets the
  * autopilot's flag; IS_GERMAN_GAME is false; SET_CHAR_VELOCITY (DESERT9, HEIST9) throws the player. */
 test('a script scales a car\'s drag, reads model types, keeps a car in the slow lane and throws the player',async({page})=>{
@@ -37,6 +37,25 @@ test('a script scales a car\'s drag, reads model types, keeps a car in the slow 
  await page.waitForTimeout(1500);
  const [light,heavy]=[await w('vehicleSpeed',cars[0]),await w('vehicleSpeed',cars[1])];
  expect(heavy).toBeLessThan(light);
+ // DESERT9 applies 0.2–2 to a PCJ-600. Compare both settings with the same speed and orientation.
+ const bikes=await page.evaluate(()=>{
+  const {vehicles}=(window as any).__game.missionForProfiling();
+  return [-2489,-2517].map(y=>vehicles.create(461,{x:1510,y,z:12.55},90));
+ });
+ await page.waitForFunction(handles=>{
+  const {vehicles}=(window as any).__game.missionForProfiling();
+  return handles.every((handle:number)=>vehicles.entity(handle)?.body.isEnabled());
+ },bikes,{timeout:30000});
+ await page.evaluate(([light,heavy])=>{
+  const {world}=(window as any).__game.missionForProfiling().runtime;
+  world.setVehicleAirResistanceMultiplier(light,.2);
+  world.setVehicleAirResistanceMultiplier(heavy,2);
+  for(const bike of [light,heavy])world.setVehicleForwardSpeed(bike,30);
+ },bikes);
+ await expect.poll(()=>page.evaluate(([light,heavy])=>{
+  const {world}=(window as any).__game.missionForProfiling().runtime;
+  return world.vehicleSpeed(light)-world.vehicleSpeed(heavy);
+ },bikes),{timeout:4000}).toBeGreaterThan(1);
  // The slow-lane flag goes to the autopilot.
  await w('setVehicleStayInSlowLane',cars[0],true);
  expect(await page.evaluate(c=>(window as any).__game.missionForProfiling().vehicles.entity(c).autopilotFields.stayInSlowLane,cars[0])).toBe(1);

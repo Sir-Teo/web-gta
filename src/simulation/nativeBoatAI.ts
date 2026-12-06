@@ -1,4 +1,4 @@
-import {nativeAtanOfXY} from '../core/nativeAtan';
+import {nativeAtanOfXY,nativePlanarHeading,nativeRadianDelta} from '../core/nativeAtan';
 /* A script's boat under CAutoPilot as the iOS executable drives it. BOAT_GOTO_COORDS (0x02D3, iOS 0x1001d5f30) and
  * BOAT_STOP (0x02D4, iOS 0x1001d5f80) set the mission (+0x4ea), the destination (+0x51c), the cruise speed (+0x500) and
  * bEngineOn, and make the boat STATUS_PHYSICS. CBoat::ProcessControl (iOS 0x10045c26c) then runs SteerAICarWithPhysics
@@ -32,10 +32,9 @@ export function boatStop(pilot:BoatPilot){
  * in 2D) falls short of the cruise speed, fully once it is a quarter short, easing to none at the cruise speed; over
  * it, reverse at 0.1, or 0.2 when 5 over, with the steering turned round. No brake. */
 export function steerAIBoatHeadingForTarget(body:BoatAIBody,target:{x:number;y:number},cruiseSpeed:number):BoatAIControls{
- const f=Math.fround,PI=f(Math.PI),TWO_PI=f(2*Math.PI),x=f(body.forward.x),y=f(body.forward.y),len=f(Math.sqrt(f(f(x*x)+f(y*y)))),fx=len===0?1:f(x/len),fy=len===0?y:f(y/len);
- let turn=f(nativeAtanOfXY(f(f(target.x)-f(body.position.x)),f(f(target.y)-f(body.position.y)))-nativeAtanOfXY(fx,fy));
- while(turn<-PI)turn=f(turn+TWO_PI);
- while(turn>PI)turn=f(turn-TWO_PI);
+ const f=Math.fround;
+ const targetAngle=nativeAtanOfXY(f(f(target.x)-f(body.position.x)),f(f(target.y)-f(body.position.y)));
+ const turn=nativeRadianDelta(targetAngle,nativePlanarHeading(body.forward.x,body.forward.y));
  let steer=Math.min(.5,Math.max(-.5,turn)),gas:number;
  const vx=f(body.moveSpeed.x),vy=f(body.moveSpeed.y),speed=f(Math.sqrt(f(f(vx*vx)+f(vy*vy)))),cruise=f(cruiseSpeed),short=f(cruise+f(speed*-60));
  if(short>0){const ratio=f(short/cruise);gas=ratio>.25?1:f(1+f(f(.25-ratio)*-4));}

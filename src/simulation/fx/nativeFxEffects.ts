@@ -1,5 +1,6 @@
 import {FX_PLAY,fxIdentity,fxPrtMult,fxTransformVector,processEmission,type FxMatrix,type FxVec,type NativeFxManager,type NativeFxSystem} from './NativeFx';
 import {boatFireControl} from '../nativeBoatFire';
+import {fxQuality} from './fxQuality';
 /** eExplosionType values used by CExplosion::AddExplosion. */
 export const EXPLOSION={grenade:0,molotov:1,rocket:2,car:4,quickCar:5,boat:6,aircraft:7,mine:8,object:9,tankFire:10,small:11,rcVehicle:12,weakRocket:3} as const;
 /** eSparkType. */
@@ -16,11 +17,16 @@ export function fxMatFromVec(origin:FxVec,direction:FxVec):FxMatrix{
 /** The static randomFactor local in CVehicle::AddExhaustParticles, drawn once. */
 let exhaustRandomFactor:number|undefined;
 const STATIC_SYSTEMS=['prt_blood','prt_boatsplash','prt_bubble','prt_cardebris','prt_collisionsmoke','prt_gunshell','prt_sand','prt_sand2','prt_smoke_huge','prt_smokeII_3_expand','prt_spark','prt_spark_2','prt_splash','prt_wake','prt_watersplash','prt_wheeldirt','prt_glass'] as const;
+const f=Math.fround,RAIN_THRESHOLD=f(.1),SANDSTORM_WIND=f(1.01),RAIN_HAZE_STEP=f(.0025);
+const RAIN_SPLASH=fxPrtMult(1,1,1,.25,f(.02),0,f(.03));
+const SANDSTORM_PARTICLE=fxPrtMult(f(.67),f(.65),f(.55),.25,1,0,f(.2));
+const ZERO_VELOCITY:FxVec=[0,0,0];
 /** Fx_c: the static particle systems and the game's FX triggers. Call sites follow the reversed game code; the
  * bodies of AddBlood, AddSparks, AddBulletImpact, AddDebris and TriggerGunshot are reconstructions (their
  * addresses are not reversed) that feed the native blueprints. */
 export class NativeFxEffects {
  readonly statics:Record<typeof STATIC_SYSTEMS[number],NativeFxSystem|undefined>;
+ rainHazeAlpha=0;
  constructor(readonly fx:NativeFxManager,private camera:()=>FxVec){
   // Fx_c::InitStaticSystems: created at the origin, never played; particles arrive through AddParticle.
   this.statics=Object.fromEntries(STATIC_SYSTEMS.map(name=>[name,fx.create(name,[0,0,0],undefined,true)])) as NativeFxEffects['statics'];
@@ -228,10 +234,53 @@ export class NativeFxEffects {
   current.system.enablePrim(0,!underWater&&!input.sand);current.system.enablePrim(1,!underWater&&input.sand);current.system.enablePrim(2,underWater);
   return height;
  }
- /** CWeather::AddSandStormParticles. */
- sandstorm(camera:FxVec,forward:FxVec,windDir:FxVec){
-  const p:FxVec=[camera[0]+forward[0]*10+this.random(0,40)-20,camera[1]+forward[1]*10+this.random(0,40)-20,camera[2]+this.random(0,7)-2];
-  this.statics.prt_sand2?.addParticle(p,[windDir[0]*25,windDir[1]*25,windDir[2]*25],0,fxPrtMult(.67,.65,.55,.25,1,0,.2));
+ needsWeatherParticles(rain:number,wind:number){return f(rain)>RAIN_THRESHOLD||this.rainHazeAlpha>0||wind>SANDSTORM_WIND;}
+ /** CWeather::AddRain and AddSandStormParticles (iOS 0x1003995d0 and 0x100399f4c), once per weather tick. */
+ weatherParticles(camera:FxVec,forward:FxVec,rain:number,wind:number,windDir:FxVec){
+  if(wind>SANDSTORM_WIND&&(fxQuality()!=='low'||(this.weatherRoll()&1)!==0)&&this.weatherRoll()%3===0){
+   this.windParticle(camera,forward,windDir,25,SANDSTORM_PARTICLE);
+  }
+  const strength=f(rain);
+  if(strength<=RAIN_THRESHOLD&&this.rainHazeAlpha===0)return;
+  this.rainSplashes(camera,forward,strength);
+  const target=f(strength*f(.2));
+  let alpha=this.rainHazeAlpha;
+  if(alpha<target)alpha=f(alpha+RAIN_HAZE_STEP);
+  if(alpha>target)alpha=f(alpha-RAIN_HAZE_STEP);
+  this.rainHazeAlpha=Math.min(1,Math.max(0,alpha));
+  if(this.weatherRoll()%3===0){
+   this.windParticle(camera,forward,windDir,15,fxPrtMult(f(.9),f(.9),1,this.rainHazeAlpha,1,0,f(.2)));
+  }
+ }
+ private weatherRoll(){return Math.trunc(this.fx.world.random()*0x80000000);}
+ private weatherOffset(min:number,span:number){
+  const unit=f(this.weatherRoll())/0x80000000;
+  return f(f(unit*span)+min);
+ }
+ private rainSplashes(camera:FxVec,forward:FxVec,rain:number){
+  const spots=Math.trunc(f(rain*5)),splash=this.statics.prt_splash,ground=this.fx.world.rainGround;
+  if(!spots||!splash||!ground)return;
+  const perSpot=15+Math.trunc(f(rain*2)),radius=Math.max(f(rain*10),40)*.5;
+  const orientation=f(Math.atan2(forward[0],forward[1]));
+  const cameraX=f(camera[0]),cameraY=f(camera[1]);
+  for(let spot=0;spot<spots;spot++){
+   const distance=this.weatherOffset(0,radius),angleRoll=this.weatherRoll();
+   const angle=(angleRoll&1)===0?f(orientation+f(((angleRoll&255)-128)*f(.00625))):f((this.weatherRoll()&255)*f(6.28/256));
+   const x=f(cameraX+f(distance*f(Math.sin(angle)))),y=f(cameraY+f(distance*f(Math.cos(angle))));
+   const floor=ground(x,y);
+   if(floor===undefined)continue;
+   const z=f(f(floor)+RAIN_THRESHOLD);
+   for(let particle=0;particle<perSpot;particle++){
+    const px=f(x+this.weatherOffset(-15,30)),py=f(y+this.weatherOffset(-15,30));
+    this.weatherRoll(); // The zero-width vertical offset still consumes a draw.
+    splash.addParticle([px,py,z],ZERO_VELOCITY,0,RAIN_SPLASH,-1,f(1.2),f(.6),false);
+   }
+  }
+ }
+ private windParticle(camera:FxVec,forward:FxVec,wind:FxVec,speed:number,mult:typeof RAIN_SPLASH){
+  const centerX=f(f(camera[0])+f(f(forward[0])*10)),centerY=f(f(camera[1])+f(f(forward[1])*10));
+  const at:FxVec=[f(centerX+this.weatherOffset(-20,40)),f(centerY+this.weatherOffset(-20,40)),f(f(camera[2])+this.weatherOffset(-2,7))];
+  this.statics.prt_sand2?.addParticle(at,[f(wind[0]*speed),f(wind[1]*speed),f(wind[2]*speed)],0,mult,-1,f(1.2),f(.6),false);
  }
  dispose(){this.fx.clear();}
 }

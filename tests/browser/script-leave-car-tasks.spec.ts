@@ -31,3 +31,54 @@ test('everyone leaves a car, a rider leaves and flees a point, and a ped goes to
  await expect.poll(async()=>{const p=await w('pedPosition',passenger) as {x:number;y:number};return Math.hypot(p.x-at.x,p.y-at.y);},{timeout:60000}).toBeLessThan(4.5);
  expect(errors).toEqual([]);
 });
+
+test('a sensible exit waits for its own car and canceling get-out releases the seat',async({page})=>{
+ test.setTimeout(180000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>(window as any).__game.state().player.grounded,{},{timeout:60000});
+ const handles=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),p=g.state().player.position;
+  const at={x:p.x+8,y:-p.z+7,z:p.y};
+  const car=m.vehicles.create(400,at,90),other=m.vehicles.create(400,{...at,x:at.x-8},90);
+  const driver=m.peds.create(4,'MALE01',{...at,x:at.x-4});
+  return {car,other,driver};
+ });
+ await page.waitForFunction(({car,other,driver})=>{
+  const m=(window as any).__game.missionForProfiling();
+  return m.vehicles.entity(car)&&m.vehicles.entity(other)&&m.peds.entity(driver);
+ },handles,{timeout:45000});
+ await page.evaluate(({car,driver})=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(driver,car),handles);
+ await page.waitForFunction(({driver})=>(window as any).__game.missionForProfiling().peds.entity(driver)?.rider,handles);
+ const waiting=await page.evaluate(({car,other,driver})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,c=m.vehicles.entity(car);
+  w.setVehicleCruiseSpeed(car,15);
+  c.car.body.setLinvel({x:-7,y:0,z:0},true);
+  w.givePedScriptedTask(driver,{kind:'leaveAnyCar'},0x0633);
+  const observed={step:m.runners.get(driver)?.step?.kind,vehicle:w.pedVehicle(driver),cruise:g.scriptCars().autopilotSettings(c).cruiseSpeed};
+  w.warpPedIntoCar(driver,other);
+  return observed;
+ },handles);
+ expect(waiting).toEqual({step:'slowing',vehicle:handles.car,cruise:0});
+ await expect.poll(()=>page.evaluate(({other,driver})=>{
+  const g=(window as any).__game,m=g.missionForProfiling();
+  return {seated:m.peds.rideOf(driver)?.vehicle===other&&!!m.peds.entity(driver)?.rider,
+   status:m.runtime.world.scriptTaskStatus(driver,0x0633)};
+ },handles)).toEqual({seated:true,status:7});
+ await page.evaluate(({other,driver})=>(window as any).__game.missionForProfiling().runtime.world.givePedScriptedTask(driver,{kind:'leaveCar',vehicle:other},0x05cd),handles);
+ const canceled=await page.waitForFunction(({other,driver})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,c=m.vehicles.entity(other);
+  if(!c.driverLeaving||!g.carEntry().npcPoses().some(({pose}:any)=>pose.car===c&&pose.seconds>0))return;
+  w.clearPedTasks(driver);
+  return {seated:w.pedVehicle(driver),status:w.scriptTaskStatus(driver,0x05cd),held:c.holdForEntry,leaving:c.driverLeaving,out:c.driverOut};
+ },handles,{timeout:15000});
+ expect(await canceled.jsonValue()).toEqual({seated:handles.other,status:7,held:false,leaving:false,out:false});
+ const immediate=await page.evaluate(({other,driver})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world,c=m.vehicles.entity(other);
+  c.car.body.setLinvel({x:-7,y:0,z:0},true);
+  w.givePedScriptedTask(driver,{kind:'leaveCarImmediately',vehicle:other},0x0622);
+  return {step:m.runners.get(driver)?.step?.kind,seated:!!m.peds.rideOf(driver)};
+ },handles);
+ expect(immediate).toEqual({step:'settle',seated:false});
+});

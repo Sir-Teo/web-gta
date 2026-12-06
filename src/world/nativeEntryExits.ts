@@ -108,6 +108,8 @@ export class EntryExitManager {
  state=0;
  /** mp_Active and CEntryExit::ms_spawnPoint. */
  active?:EntryExitTransition;
+ private entryFlagsBeforeTransition=0;
+ private exitLinkBeforeTransition?:EntryExit;
  /** ms_entryExitStack. */
  readonly stack:EntryExit[]=[];
  /** ms_bDisabled. */
@@ -145,13 +147,16 @@ export class EntryExitManager {
   }
   return best;
  }
- /** CEntryExitManager::EnableBurglaryHouses (0x43F180): the switch, and BURGLARY_ACCESS set or cleared on every door. */
  /** EnableEntryExitPlayerGroupWarping (unreversed): ENEX_FLAG_ACCEPT_NPC_GROUP on the entrances within `radius` of
   * (x, y), native, which lets the player's group come through with him. */
  setAcceptNpcGroupNear(x:number,y:number,radius:number,on:boolean){
   for(const e of this.pool){const p=entryExitPosition(e);if((p[0]-x)**2+(p[1]-y)**2<=radius*radius)set(e,ENEX.ACCEPT_NPC_GROUP,on);}
  }
- enableBurglaryHouses(on:boolean){this.burglaryHousesEnabled=on;for(const e of this.pool)set(e,ENEX.BURGLARY_ACCESS,on);}
+ /** CEntryExitManager::EnableBurglaryHouses (iOS 0x1001a9814) changes access for burglary-tagged doors. */
+ enableBurglaryHouses(on:boolean){
+  this.burglaryHousesEnabled=on;
+  for(const e of this.pool)if(has(e,ENEX.BURGLARY_ACCESS))set(e,ENEX.ENABLE_ACCESS,on);
+ }
  /** SWITCH_ENTRY_EXIT: every record of that name. */
  switchAccess(name:string,on:boolean){const key=name.toLowerCase();for(const e of this.pool)if(e.name.toLowerCase()===key)set(e,ENEX.ENABLE_ACCESS,on);}
  /** SET_NAMED_ENTRY_EXIT_FLAG: the flag bits on every record of that name. */
@@ -201,10 +206,13 @@ export class EntryExitManager {
    else if(ped.vehicle.type==='bike'){if(!has(e,ENEX.BIKES_AND_MOTORCYCLES))return undefined;}
    else return undefined;
   }else if(has(e,ENEX.DISABLE_EXIT))return undefined;
-  let spawn=e;
-  if(e.link){spawn=e.link;e.link.link=e;}
+  const spawn=e.link??e;
+  const previousExitLink=spawn.link;
+  if(spawn!==e)spawn.link=e;
   const p=entryExitPosition(e),d=[spawn.exit[0]-p[0],spawn.exit[1]-p[1],spawn.exit[2]-p[2]],far=d[0]**2+d[1]**2+d[2]**2>10*10;
   if(!ped.canStartMission)return undefined;
+  this.exitLinkBeforeTransition=previousExitLink;
+  this.entryFlagsBeforeTransition=e.flags;
   set(e,ENEX.ENTERED_WITHOUT_EXIT,true);
   if(has(e,ENEX.UNKNOWN_PAIRING)||has(e,ENEX.FOOD_DATE)||ped.vehicle)return {enex:e,spawn,warping:far};
   // No swing or lock door objects: FindNearestDoor(*this, 10) finds none.
@@ -229,7 +237,16 @@ export class EntryExitManager {
   this.push(t.enex);this.enteredBy=t.enex;
   set(t.spawn,ENEX.ENTERED_WITHOUT_EXIT,false);
   if(has(t.spawn,ENEX.DELETE_ENEX))set(t.spawn,ENEX.ENABLE_ACCESS,false);
-  this.active=undefined;
+  this.active=undefined;this.exitLinkBeforeTransition=undefined;
+ }
+ /** Streaming can fail after the fade. Preserve the last successful door and leave this one ready to try again. */
+ cancel(){
+  const t=this.active;if(!t)return;
+  const mask=ENEX.ENTERED_WITHOUT_EXIT|ENEX.UNKNOWN_PAIRING;
+  t.enex.flags=(t.enex.flags&~mask)|(this.entryFlagsBeforeTransition&mask);
+  if(t.spawn!==t.enex&&t.spawn.link===t.enex)t.spawn.link=this.exitLinkBeforeTransition;
+  this.active=undefined;this.exitLinkBeforeTransition=undefined;
+  this.state=3;
  }
  /** CEntryExit::GetPositionRelativeToOutsideWorld (0x43EA00) for the ped's m_pEnex, the door last entered: inside
   * an interior the point moves by the outside door's centre less the interior spawn's exit. */

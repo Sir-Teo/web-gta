@@ -25,17 +25,15 @@ test('the sun draws its lens flare when it is on screen',async({page})=>{
  // Every sprite of SunFlareDef draws while the sun's corona is lit.
  const flares=(await state()).coronaFlares;
  expect(flares.drawn).toBe(26);
- // The eighth sprite sits at a quarter of the sun's offset from the centre. Hiding the flares takes its warm light
- // off that spot and leaves the rest of the frame alone.
- const pixelAt=(ndc:[number,number])=>page.evaluate(ndc=>new Promise<number[]>(resolve=>requestAnimationFrame(()=>{
-  const canvas=document.querySelector<HTMLCanvasElement>('canvas.world')!,gl=canvas.getContext('webgl2')!,pixel=new Uint8Array(4);
-  gl.readPixels(Math.floor((ndc[0]+1)/2*canvas.width),Math.floor((ndc[1]+1)/2*canvas.height),1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);resolve([...pixel]);
- })),ndc);
- const spot:[number,number]=[flares.sun[0]*.25,flares.sun[1]*.25];
- const lit=await pixelAt(spot);
- await page.evaluate(()=>(window as any).__game.hideFlares(true));await page.waitForTimeout(200);
- const dark=await pixelAt(spot);
- await page.evaluate(()=>(window as any).__game.hideFlares(false));await page.waitForTimeout(200);
+ // The eighth sprite sits at a quarter of the sun's offset from the centre. Read both passes before the sun or
+ // camera moves, at the current sprite's position.
+ const {lit,dark}=await page.evaluate(()=>{
+  const game=(window as any).__game,[x,y]=game.state().coronaFlares.sun;
+  const mesh=game.render().scene.getObjectByName('Native corona flares'),visible=mesh.visible;
+  const read=()=>game.readPixel((1+x*.25)/2,(1+y*.25)/2) as number[];
+  try{const lit=read();mesh.visible=false;return {lit,dark:read()};}
+  finally{mesh.visible=visible;}
+ });
  // The sprite is warm: it adds far more red than blue.
  expect(lit[0]-dark[0]).toBeGreaterThan(10);
  expect(lit[0]-dark[0]).toBeGreaterThan(lit[2]-dark[2]);

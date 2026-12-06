@@ -19,12 +19,13 @@ export function nativePlantFriendly(collision:ColModel|undefined,info:ReadonlyMa
 /** Adapt imported static scene content for vegetation. Result order is scene
  * order, not a reconstruction of original world insertion history. Requires
  * an explicit OBJECT.DAT index so unknown entity kinds cannot become buildings. */
-export function nativeScenePlantEntities(parts:ScenePart[],info:ReadonlyMap<number,SurfaceInfoRecord>,objects:ReadonlyMap<string,ObjectDataRecord>,area:number){
+export function nativeScenePlantEntities(parts:ScenePart[],info:ReadonlyMap<number,SurfaceInfoRecord>,objects:ReadonlyMap<string,ObjectDataRecord>,area:number,
+ collisionIndices?:readonly (readonly number[])[]){
  requireAsset(Number.isInteger(area)&&area>=0&&area<=255,'Invalid plant scene area.');
- const plan=planSceneCollision(parts),entities:NativePlantEntity[]=[],identities=new Set<string>();
+ const indices=collisionIndices??planSceneCollision(parts).indices,entities:NativePlantEntity[]=[],identities=new Set<string>();
  for(const [partIndex,part] of parts.entries()){
   if(part.definition?.section!=='objs'||placedEntityKind(part.name,objects)!=='building'||!nativePlantFriendly(part.collision,info))continue;
-  for(const index of plan.indices[partIndex]){
+  for(const index of indices[partIndex]){
    const placement=part.placements[index],ref=part.sourceRefs?.[index];
    requireAsset(!!ref?.sourceName,'Vegetation requires original placement source identities.');
    const identity=JSON.stringify([ref.sourceName.toLowerCase(),ref.index]);

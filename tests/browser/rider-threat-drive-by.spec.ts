@@ -20,6 +20,9 @@ test('a script passenger drives by at a ped it hates when its decision maker say
  await w('addGroupDecisionMakerEventResponse',made.groupDm,36,1510,{respect:0,hate:100,like:0,dislike:0},true,false);
  const group=await w('getPlayerGroup',0);
  await w('setGroupDecisionMaker',group,made.groupDm);
+ const toggleScanner=(inCar:boolean)=>w('givePedScriptedTask',made.homie,
+  {kind:'togglePedThreatScanner',onFoot:false,inCar,duringScriptTask:false},0x688);
+ await toggleScanner(false);
  await w('warpPedIntoCar',1,made.car);
  await w('warpPedIntoCarAsPassenger',made.homie,made.car,0);
  await expect.poll(()=>page.evaluate(m=>!!(window as any).__game.missionForProfiling().peds.entity(m.homie)?.rider,made),{timeout:30000}).toBe(true);
@@ -27,12 +30,17 @@ test('a script passenger drives by at a ped it hates when its decision maker say
  await w('givePedWeapon',made.homie,32,30000);
  await w('setGroupMember',group,made.homie);
  const threat=()=>page.evaluate(m=>{const r=(window as any).__game.missionForProfiling().peds.entity(m.homie);return {threat:!!r?.threat,driveBy:!!r?.driveBy,range:r?.threat?.range,shots:r?.driveBy?.shots??0};},made);
- // Nobody hated about yet. (The car is in the open street: one put into the kerbside fence burns.)
- await page.waitForTimeout(4000);
- expect(await threat()).toEqual({threat:false,driveBy:false,range:undefined,shots:0});
  await w('setPedRelationship',made.homie,4,24);
  // Freddy: CREATE_CHAR 24 (MISSION1), twelve units up the street.
  const freddy=await page.evaluate(at=>(window as any).__game.missionForProfiling().peds.create(24,'MALE01',{x:at.x+3,y:at.y+20,z:at.z}),at);
+ await page.waitForFunction(handle=>!!(window as any).__game.missionForProfiling().peds.entity(handle),freddy,{timeout:30000});
+ // Disabling the scanner on foot carries through boarding and the first scan interval.
+ const start=await page.evaluate(()=>(window as any).__game.gameTimeMs());
+ await page.waitForFunction(start=>(window as any).__game.gameTimeMs()-start>=4000,start,{timeout:20000});
+ expect(await threat()).toEqual({threat:false,driveBy:false,range:undefined,shots:0});
+ expect(await w('pedHealth',freddy)).toBe(100);
+ // The script can enable scanning while he is seated.
+ await toggleScanner(true);
  await expect.poll(async()=>(await threat()).driveBy,{timeout:20000}).toBe(true);
  expect(await page.evaluate(m=>(window as any).__game.missionForProfiling().vehicles.entity(m.car).health,made)).toBe(1000);
  // Range: the TEC-9's target range against a gang type's 40 + 5.

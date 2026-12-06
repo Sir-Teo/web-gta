@@ -11,13 +11,17 @@ test('a script deletes the car the player is driving and he is left standing whe
  await endStoryMission(page);
  const car=await page.evaluate(()=>{const g=(window as any).__game,p=g.state().player.position;return g.missionForProfiling().vehicles.create(400,{x:p.x+6,y:-p.z,z:-100},0);});
  await page.waitForFunction((h:number)=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),car,{timeout:60000});
- const w=(fn:string,...args:unknown[])=>page.evaluate(({fn,args})=>(window as any).__game.missionForProfiling().runtime.world[fn](...args),{fn,args});
- await w('warpPedIntoCar',1,car);
- expect(await w('pedVehicle',1)).toBe(car);
- const seat=await w('vehiclePosition',car);
- await w('deleteVehicle',car);
- expect(await w('pedVehicle',1)).toBeUndefined();
- const at=await w('pedPosition',1);expect(Math.hypot(at.x-seat.x,at.y-seat.y)).toBeLessThan(3);
+ const {occupied,left,seat,aboard,at}=await page.evaluate(car=>{
+  const world=(window as any).__game.missionForProfiling().runtime.world;
+  world.warpPedIntoCar(1,car);
+  const occupied=world.pedVehicle(1),seat=world.vehiclePosition(car),aboard=world.pedPosition(1);
+  world.deleteVehicle(car);
+  return {occupied,seat,aboard,left:world.pedVehicle(1),at:world.pedPosition(1)};
+ },car);
+ expect(occupied).toBe(car);
+ expect(aboard).toEqual(seat);
+ expect(left).toBeUndefined();
+ expect(Math.hypot(at.x-seat.x,at.y-seat.y)).toBeLessThan(3);
  // The world goes on: he walks, and nothing faulted.
  await page.waitForTimeout(2000);
  const s=await page.evaluate(()=>{const s=(window as any).__game.state();return {faults:s.subsystemFaults,onFoot:s.nativeCar?.occupied??false};});

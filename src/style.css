@@ -39,21 +39,150 @@
 .garage-message{position:absolute;left:50%;top:calc(155 / 448 * var(--screen-h));transform:translateX(-50%);text-align:center;font-family:'Arial Black',Arial,sans-serif;font-weight:900;font-size:calc(16 * 1.4 / 448 * var(--hud-h,var(--screen-h)));line-height:1;letter-spacing:-.02em;color:rgb(172,203,241);-webkit-text-stroke:2px #000;paint-order:stroke fill;text-shadow:2px 2px 0 #000;white-space:pre-line;width:max-content;max-width:calc(100vw - 230 / 640 * 100vw);pointer-events:none}.garage-message[hidden]{display:none}
 .prompt{position:absolute;left:50%;bottom:13%;transform:translateX(-50%);text-align:center;font-weight:bold;font-size:16px;letter-spacing:.2px;color:#eee8d0;text-shadow:2px 2px 0 #171b16,-1px -1px #171b16;white-space:pre-line;width:max-content;max-width:min(640px,80vw)}
 .onboarding{position:absolute;bottom:2.4%;left:50%;transform:translateX(-50%);font-size:11px;color:#e1dcc6;text-shadow:1px 1px #161a15;white-space:nowrap;opacity:.85;transition:opacity 2s}.onboarding span{font-weight:bold;font-size:10px;letter-spacing:.4px}.onboarding b{margin:0 8px;color:#d8ca93}.playing-long .onboarding,.in-vehicle .onboarding{opacity:0}
-.menu-backdrop{position:absolute;inset:0;pointer-events:auto;background:linear-gradient(90deg,rgba(10,21,19,.88),rgba(14,25,21,.53) 40%,rgba(22,30,21,.09) 75%);display:flex;align-items:center;padding:6vw}.menu{max-width:590px}.setting{font-size:12px;text-transform:uppercase;letter-spacing:4px;color:#c6c9af;margin:0 0 20px}.menu h1{font-family:Unifraktur,Georgia,serif;font-size:clamp(52px,6.5vw,90px);font-weight:700;line-height:1.05;letter-spacing:-1px;margin:0;color:#ede8d3;text-shadow:3px 4px 0 #0b110c}.menu-location{font-family:Unifraktur,Georgia,serif;font-size:36px;color:#bcba89;margin:6px 0 40px}.menu-actions{display:flex;align-items:flex-start;flex-direction:column;gap:16px}.menu button{border:none;background:none;padding:0;color:#e1deca;font-weight:700;font-size:19px;cursor:pointer;text-align:left;text-shadow:1px 2px #161e15}.menu button:disabled{color:#929d88;cursor:wait}.menu-message{font-size:13px;max-width:430px;line-height:1.6;color:#ddc693;min-height:20px;margin-top:24px}.build-label{font-size:10px;letter-spacing:1px;color:#a9b09c;margin-top:30px}
-/* The menu's links in its own pale green rather than the browser's blue on the dark backdrop. */
-.menu a{color:#c0d394}.menu a:visited{color:#a9bd85}
-/* The character workshop opens the model viewer in a second tab beside the game: a desktop's tool, more than a phone
- * holds beside the game. */
-/* A phone's menu leaves out the desktop's workshop link and Lighting, whose panel takes local timecycle, water and texture files. */
-.touch #character-workshop,.touch #lighting,.touch .lighting-panel{display:none}.controls-panel{margin-top:22px;font-size:12px;line-height:1.7;color:#c9cdbd}.controls-panel b{display:block;color:#e5e1ca;margin-top:12px}
+.menu-backdrop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  overflow: auto;
+  padding: clamp(16px, 5vw, 72px);
+  background: linear-gradient(90deg, #121914f5 0%, #121914da 28%, #1219147a 58%, #12191426 100%);
+  pointer-events: auto;
+}
+.menu-backdrop:has(#play:disabled, #play[hidden]) {
+  background: radial-gradient(ellipse at 84% 36%, #273729, #141c16 68%);
+}
+.menu {
+  --menu-accent: #d5e7a4;
+  --menu-edge: #a4b99146;
+  width: min(100%, 560px);
+  max-height: 100%;
+  padding: 6px 10px 6px 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: #edf0e6;
+  scrollbar-color: #809475 #20281e;
+}
+.menu:focus { outline: 0; }
+.checkpoint-menu {
+  box-sizing: border-box;
+  width: min(26rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  padding: clamp(16px, 4vw, 26px);
+  background: #202a20;
+  border: 1px solid var(--menu-edge);
+  border-radius: 10px;
+  pointer-events: auto;
+}
+.checkpoint-menu::backdrop { background: #101510db; }
+.checkpoint-menu h2 { margin: 0; font: 740 1.65rem/1.12 system-ui, sans-serif; }
+.checkpoint-menu p { margin: 12px 0 18px; font: 400 .95rem/1.4 system-ui, sans-serif; color: #d6dfcd; }
+.checkpoint-menu p[hidden] { display: none; }
+.checkpoint-menu .checkpoint-error { color: #ffd3af; }
+.checkpoint-menu .menu-options button { min-height: 44px; }
+.checkpoint-menu [data-checkpoint-save] { color: var(--menu-accent); }
+.menu input:is([type="range"], [type="checkbox"]) { accent-color: var(--menu-accent); }
+.menu h1 {
+  margin: 0;
+  font: 740 clamp(36px, 5.5vw, 79px)/1 system-ui, sans-serif;
+  letter-spacing: -.06em;
+}
+.menu-location { margin: 8px 0 0; color: #c6d4be; font-size: 16px; }
+.menu-actions { display: grid; gap: 9px; justify-items: start; margin-top: 20px; }
+.menu-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.menu button {
+  color: #e4ebdc;
+  background: none;
+  border: 0;
+  font: 650 14px/1.25 system-ui, sans-serif;
+  cursor: pointer;
+}
+.menu button:disabled { color: #b0b9ac; cursor: default; }
+.menu :is(button, a, summary, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--menu-accent);
+  outline-offset: 2px;
+}
+.menu-options button, #play {
+  min-height: 38px;
+  padding: 7px 11px;
+  border: 1px solid var(--menu-edge);
+  border-radius: 6px;
+  background: #263125d9;
+  text-align: left;
+}
+.menu-options button[aria-expanded="true"] {
+  color: var(--menu-accent);
+  border-color: #a4b9919c;
+}
+#play {
+  min-height: 46px;
+  padding-inline: 16px;
+  border-color: transparent;
+  background: var(--menu-accent);
+  color: #182212;
+  font-size: 16px;
+}
+#play:disabled { background: #44513e; color: #edf0e6; cursor: wait; }
+.menu-message {
+  max-width: 450px;
+  margin: 14px 0 0;
+  color: #d6decf;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.menu-message:empty { display: none; }
+.menu a { color: var(--menu-accent); text-underline-offset: 3px; }
+.menu a:hover { color: #f0f7d5; }
+.menu-workshop {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  margin-top: 16px;
+  border-top: 1px solid var(--menu-edge);
+  font-size: 13px;
+}
+.menu-workshop a { display: inline-flex; align-items: center; gap: 5px; min-height: 34px; }
+#character-workshop { display: inline-block; margin-top: 14px; font-size: 13px; }
+.touch #character-workshop, .touch #lighting, .touch .lighting-panel { display: none; }
+.controls-panel { font-size: 13px; line-height: 1.55; color: #ced9c7; }
+.controls-panel b { display: block; color: #edf0e6; margin-top: 12px; }
+.menu-pages > div {
+  margin-top: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--menu-edge);
+  border-radius: 8px;
+  background: #151d16eb;
+}
+.menu-pages > * { max-width: 100%; }
 .paused .status,.paused .location,.paused .onboarding,.paused .prompt,.paused .big-message{visibility:hidden}
 .loading-cover{position:absolute;inset:0;display:grid;place-items:center;color:#c9ccad;background:#15221d;font:17px Georgia,serif;z-index:5}
-@media(max-width:900px){.big-message b{font-size:26px}.big-message span{font-size:15px}.status{right:5%;top:4%;gap:8px}.game-time{font-size:21px}.cash{font-size:23px}.weapon{width:42px}.prompt{font-size:12px;bottom:28%;width:90%;white-space:pre-line}.onboarding{font-size:9px;bottom:2%;max-width:95%;white-space:normal;text-align:center}.menu-backdrop{padding:8vw}.menu-location{margin-bottom:24px}.menu button{font-size:17px}.controls-panel{font-size:10px}}
+@media(max-width:900px){.big-message b{font-size:26px}.big-message span{font-size:15px}.status{right:5%;top:4%;gap:8px}.game-time{font-size:21px}.cash{font-size:23px}.weapon{width:42px}.prompt{font-size:12px;bottom:28%;width:90%;white-space:pre-line}.onboarding{font-size:9px;bottom:2%;max-width:95%;white-space:normal;text-align:center}}
 @media(prefers-reduced-motion:reduce){.onboarding{transition:none}}
 
-@media(max-height:550px){.menu-backdrop{align-items:flex-start;overflow:auto;padding:28px 6vw}.menu h1{font-size:48px}.menu-location{font-size:28px;margin-bottom:20px}.setting{margin-bottom:12px}.menu-actions{gap:10px}.menu-message{margin-top:15px}.build-label{margin-top:14px}}
+@media (max-height: 550px) {
+  .menu-backdrop { align-items: flex-start; padding-block: 14px; }
+  .menu h1 { font-size: clamp(28px, 5vw, 48px); }
+  .menu-actions { margin-top: 12px; }
+  .menu-options button, #play { min-height: 32px; }
+  .menu-workshop { margin-top: 10px; }
+}
 
-:is(.audio-panel,.display-panel){margin-top:22px;width:min(330px,80vw);font-size:13px;color:#d9ddcc}:is(.audio-panel,.display-panel)>label{display:flex;justify-content:space-between;margin:12px 0 6px}.audio-panel input[type=range]{width:100%;accent-color:#a4ba80}:is(.audio-panel,.display-panel) .mute{justify-content:flex-start;gap:9px;align-items:center}.audio-panel a{color:#b9c99f}.audio-credits,#audio-status{font-size:11px;line-height:1.5}.menu-backdrop{overflow:auto}.menu{max-height:100%;overflow:auto;padding:8px 12px 8px 0}:is(.audio-panel,.display-panel) input:focus-visible{outline:2px solid #c0d394;outline-offset:3px}
+@media (min-width: 960px) and (min-height: 551px) {
+  .menu:has(.menu-pages > :not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(340px, 43%) minmax(0, 1fr);
+    gap: clamp(18px, 3vw, 44px);
+    width: min(100%, 990px);
+    height: min(100%, 680px);
+    overflow: hidden;
+  }
+  .menu:has(.menu-pages > :not([hidden])) h1 { font-size: clamp(44px, 4.4vw, 66px); }
+  .menu-overview, .menu-pages { min-width: 0; padding: 3px; overflow: auto; overscroll-behavior: contain; }
+  .menu-pages > :not([hidden]) { margin: 0 0 14px; }
+}
+
+:is(.audio-panel,.display-panel){margin-top:22px;width:min(330px,80vw);font-size:13px;color:#d9ddcc}:is(.audio-panel,.display-panel)>label{display:flex;justify-content:space-between;margin:12px 0 6px}.audio-panel input[type=range]{width:100%;accent-color:#a4ba80}:is(.audio-panel,.display-panel) .mute{justify-content:flex-start;gap:9px;align-items:center}#audio-status{font-size:11px;line-height:1.5}:is(.audio-panel,.display-panel) input:focus-visible{outline:2px solid #c0d394;outline-offset:3px}
 
 
 .brief-panel{margin-top:20px;width:min(520px,84vw);max-height:calc(42 * var(--screen-h) / 100);overflow:auto;overscroll-behavior:contain;font-size:14px;line-height:1.45;color:#d9ddcc}.brief-panel ol{list-style:none;margin:0;padding:0}.brief-panel li{white-space:pre-line;padding:7px 0;border-bottom:1px solid #ffffff1c}.brief-panel li:last-child{color:#f3efdd;border-bottom:none}
@@ -142,8 +271,7 @@ html.touch{touch-action:pan-x pan-y}.touch .game-ui{-webkit-user-select:none;-we
  * it, and the touch buttons, over the fade so they can be tapped, so there they go with the screen as it fades: a phone
  * held black while the opening loads shows the title card or Loading on its own, not a HUD and buttons over nothing.
  * The pause button stays, for a long wait. */
-.touch .game-ui :is(.status,.native-navigation,.touch-controls>:not(.touch-top),.touch-top>:not(.pause)){transition:opacity var(--fade-ms,0ms) linear}
-.touch .game-ui.screen-faded :is(.status,.native-navigation,.touch-controls>:not(.touch-top),.touch-top>:not(.pause)){opacity:0}
+.touch .game-ui :is(.status,.native-navigation,.touch-controls>:not(.touch-top),.touch-top>:not(.pause)){opacity:var(--fade-visibility,1)}
 /* A keyboard being played on a touch screen: the buttons, the stick and the steering question give way to the keys; the
    pause and camera buttons stay, and the right side still takes a look drag. */
 .touch-controls.keys :is(.touch-buttons,.touch-context,.touch-stick,.touch-steering-choice){visibility:hidden}
@@ -221,13 +349,11 @@ html.touch{touch-action:pan-x pan-y}.touch .game-ui{-webkit-user-select:none;-we
 .touch-steering-choice div{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}.touch-steering-choice .touch-button.small{height:42px;border-radius:21px;padding:0 16px;font-size:14px}
 .touch-context{position:absolute;right:calc(var(--touch-cluster) + 8px);top:calc(env(safe-area-inset-top,0px) + var(--touch-row,246) / 448 * var(--touch-safe-h) - 17px);display:flex;gap:8px;pointer-events:none}
 .touch-context .touch-button.small{height:40px;border-radius:20px;padding:0 16px;background:#b8902acc;border-color:#ffe9a8;font-size:14px}
-.touch-rotate{display:none;position:absolute;inset:0;z-index:6;place-content:center;justify-items:center;gap:16px;padding:24px;background:#0b110cd9;pointer-events:auto;text-align:center}
+.touch-rotate{display:grid;position:absolute;inset:0;z-index:6;place-content:center;justify-items:center;gap:16px;padding:24px;background:#0b110cf2;pointer-events:auto;text-align:center}
 .touch-rotate p{margin:0;font:600 20px/1.3 system-ui,sans-serif;color:#ede8d3;text-shadow:0 1px 2px #000}
 .touch-rotate p::before{content:'';display:block;width:44px;height:72px;margin:0 auto 18px;border:3px solid #ede8d3;border-radius:8px;animation:touch-rotate 2.4s ease-in-out infinite}
 @keyframes touch-rotate{0%,25%{transform:rotate(0)}55%,100%{transform:rotate(-90deg)}}
 @media(prefers-reduced-motion:reduce){.touch-rotate p::before{animation:none;transform:rotate(-90deg)}}
-/* Upright, a phone gets the card until it turns. */
-@media(orientation:portrait) and (max-width:600px){.touch-rotate:not(.dismissed){display:grid}}
 /* On a touch screen the key hints and the desktop-only readouts give way to the controls, and the HUD text the
  * original sets in the bottom right corner (area and vehicle names, the mission title and timers) moves left of the buttons. */
 .touch .onboarding{display:none}
@@ -283,26 +409,38 @@ html.touch{touch-action:pan-x pan-y}.touch .game-ui{-webkit-user-select:none;-we
 .touch .arsenal{left:max(4vw,16px,env(safe-area-inset-left));right:max(4vw,16px,env(safe-area-inset-right))}
 /* A phone held sideways is short: the pause menu drops its second title and tightens, so its options and the touch
  * settings fit. */
-@media(max-height:420px){.menu-location{display:none}.menu h1{font-size:34px}.setting{margin-bottom:6px;font-size:11px;letter-spacing:3px}
- .menu-backdrop{padding-top:max(14px,env(safe-area-inset-top));padding-bottom:12px}.menu-actions{gap:10px;margin-top:8px}.menu button{font-size:17px}}
+@media (max-height: 420px) {
+  .menu-location { display: none; }
+  .menu-backdrop { padding-top: max(14px, env(safe-area-inset-top)); padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  .menu-options button { padding: 4px 8px; font-size: 13px; }
+}
+@media (orientation: portrait) and (max-width: 600px) {
+  .touch .menu-backdrop { background: radial-gradient(ellipse at 100% 28%, #29362aed, #141c16 77%); }
+}
 /* A finger's tap gets no browser flash (Android's box, even round the round radar, iOS's grey wash): the touch buttons
  * light themselves (.on), and the menus' buttons answer while pressed, as hover no longer does on a touch screen. */
 html.touch{-webkit-tap-highlight-color:transparent}
-.touch .menu button:active:not(:disabled){color:#b2ca86}.touch .arsenal button:active{background:#637b47;color:white}
+.touch .menu-options button,.touch #play{min-height:44px}
+.touch .menu-options button:active:not(:disabled){color:#d5e7a4;background:#374833}.touch #play:active:not(:disabled){background:#ecf5cc}.touch .arsenal button:active{background:#637b47;color:white}
 /* Subtitles a phone can read: a narrow window's 12 px is three percent of a sideways phone's height; on a touch screen
  * they follow the height instead, as the original's text scales with the screen, from 13 to 16 px. */
 .touch .prompt{font-size:clamp(13px,calc(4 * var(--screen-h) / 100),16px);line-height:1.3}
 /* Hover only where a pointer hovers: a finger's tap leaves :hover on what it touched, which would keep a closed page's
  * button and a weapon it did not choose lit as if chosen. */
-@media(hover:hover){.menu button:hover:not(:disabled){color:#b2ca86}.arsenal button:hover{background:#637b47;color:white}}
-/* A phone or a small tablet sideways: the open page (Brief, Controls, Display, Audio) stands beside the menu's list in its own
- * scrolling column, as the port's menu shows its settings, rather than under it, past the bottom of the screen. */
-@media(max-height:550px) and (orientation:landscape){
- .touch .menu:has(> :is(.brief-panel,.controls-panel,.audio-panel,.display-panel):not([hidden])){display:grid;grid-template-columns:minmax(170px,34%) minmax(0,1fr);grid-template-rows:repeat(7,auto) 1fr;column-gap:clamp(16px,3vw,32px);align-items:start;width:100%;max-width:none;height:100%;overflow:hidden;padding-right:0}
- .touch .menu:has(> :is(.brief-panel,.controls-panel,.audio-panel,.display-panel):not([hidden]))>*{grid-column:1;min-width:0}
- .touch .menu>:is(.brief-panel,.controls-panel,.audio-panel,.display-panel):not([hidden]){grid-column:2;grid-row:1/-1;align-self:start;width:auto;max-height:100%;box-sizing:border-box;margin:0;overflow:auto;overscroll-behavior:contain;padding:8px 16px;border-radius:10px;background:rgba(10,21,19,.8)}
- .touch .menu:has(> :is(.brief-panel,.controls-panel,.audio-panel,.display-panel):not([hidden])) .setting{letter-spacing:2px}
- .touch .menu-actions button[aria-expanded=true]{color:#b2ca86}
+@media(hover:hover){.menu-options button:hover:not(:disabled){color:#d5e7a4;background:#374833}#play:hover:not(:disabled){background:#ecf5cc}.arsenal button:hover{background:#637b47;color:white}}
+@media (max-height: 550px) and (min-width: 480px) and (orientation: landscape) {
+  .touch .menu:has(.menu-pages > :not([hidden])) {
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(174px, 34%) minmax(0, 1fr);
+    gap: clamp(12px, 3vw, 32px);
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+  }
+  .touch .menu-overview { min-width: 0; padding: 3px; overflow: auto; overscroll-behavior: contain; }
+  .touch .menu-overview #play { padding-inline: 10px; font-size: 14px; }
+  .touch .menu-pages { display: grid; grid-template-rows: minmax(0, 1fr); min-width: 0; }
+  .touch .menu-pages > :not([hidden]) { align-self: start; width: auto; max-height: 100%; margin: 0; overflow: auto; overscroll-behavior: contain; }
 }
 /* What the game keeps on the device (ui/storagePanel.ts), under the settings. */
 .storage-settings{margin-top:14px;max-width:360px}.storage-settings small{display:block;font-size:12px;line-height:1.5;color:#c3c9bb;margin:2px 0 8px}

@@ -28,5 +28,5 @@ export async function loadFixedWorldBike(catalog:Awaited<ReturnType<typeof openS
  const handling=prepareHandling(asset.handling,id);
  const bike=readBikeHandling(catalog.handling.supplements).get(asset.vehicle.handling);
  requireAsset(bike,`Unresolved bike handling supplement: ${asset.vehicle.handling}.`);
- return {vehicle:asset.vehicle,handling,model:asset.model,collision:asset.collision!,textures:asset.textures,wheelFrames,colors,lightTexture,bike:bike!,animGroup:readVehicleAnimGroups(catalog.handling.supplements).get(handling.values.animationGroup)};
+ return {vehicle:asset.vehicle,handling,model:asset.model,collision:asset.collision!,textures:asset.textures,plate:asset.plate,wheelFrames,colors,lightTexture,bike:bike!,animGroup:readVehicleAnimGroups(catalog.handling.supplements).get(handling.values.animationGroup)};
 }

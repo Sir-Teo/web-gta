@@ -1,7 +1,7 @@
 import type { DisplaySettings } from '../core/frameLimiter';
 import type { AudioSettings } from '../audio/settings';
 import {healthBarHidden,armourBarHidden,hudMoney,healthBarWidth,barFill} from './nativeHudBars';
-import { NativeHudNames } from './nativeHudNames';
+import { NativeHudNames, type NativeHudNameFrame } from './nativeHudNames';
 import type { DrawnHudBigMessages } from './nativeHudBigMessages';
 import {elementSize} from './elementSize';
 import type { Simulation } from '../simulation/Simulation';
@@ -20,12 +20,18 @@ export function clearOf(box: { left: number; top: number; right: number; bottom:
 export class Hud {
   readonly element = document.createElement('div');
   readonly menu: HTMLElement;
+  private readonly menuDialog: HTMLElement;
+  private readonly screenFade: HTMLElement;
+  private fadeValue = 0;
+  private fadeCovering = false;
   private weaponIcon=document.createElement('img');
   private ammoText=document.createElement('span');
   private radioLeftMs=0;private radioPending=false;private inVehicle=false;
   /** CHud's zone and vehicle name slots. */
   readonly names=new NativeHudNames();
   private messageUntil = 0;
+  private messageText = '';
+  private terrainNotice = '';
   private prompt: HTMLElement;
   private bigMessageUntil = 0;
   private whiteMiddleUntil = 0;
@@ -40,7 +46,8 @@ export class Hud {
   private nameEls?:{radio:HTMLElement;zone:HTMLElement;vehicle:HTMLElement};
   /** CHud::DrawAreaName: with gang wars active the zone name takes the current zone's gang colour (all channels non-zero). */
   zoneNameColour?:readonly [number,number,number];
-  drawNames(dtMs:number,paused=false,inVehicle=false,areaNameOff=false,widescreen=false,vehicleNameOff=false){
+  drawNames(dtMs:number,frame:NativeHudNameFrame&{paused:boolean;inVehicle:boolean;widescreen:boolean}){
+    const {paused,inVehicle,widescreen}=frame;
     this.inVehicle=inVehicle;
     const radio=this.nameEls?.radio??this.element.querySelector<HTMLElement>('.radio-name')!;
     const els=this.nameEls??={radio,zone:this.element.querySelector<HTMLElement>('.location')!,vehicle:this.element.querySelector<HTMLElement>('.vehicle-name')!};
@@ -48,7 +55,7 @@ export class Hud {
     radio.hidden=!inVehicle||paused||widescreen||this.radioLeftMs<=0;
     // CHud::Draw skips DrawAreaName and DrawVehicleName in widescreen, so their fades and timers wait (CSS hides them).
     if(paused||widescreen)return;
-    const out=this.names.update(dtMs,{message:!!this.prompt.textContent,bigMessage:this.element.classList.contains('white-middle')||this.missionTitleShowing,areaNameOff,vehicleNameOff});
+    const out=this.names.update(dtMs,{...frame,message:!!this.prompt.textContent,bigMessage:this.element.classList.contains('white-middle')||this.missionTitleShowing});
     for(const [key,el,name] of [['zone',els.zone,out.zone],['vehicle',els.vehicle,out.vehicle]] as const){
       if(el.hidden!==!name)el.hidden=!name;
       if(name){if(el.textContent!==name.text)el.textContent=name.text;this.put(`${key}.alpha`,String(name.alpha/255),v=>{el.style.opacity=v;});
@@ -66,7 +73,7 @@ export class Hud {
     this.put('fist.display',unarmed&&!this.fistIcon?'':'none',v=>{fist.style.display=v;});if(this.weaponIcon.hidden!==!shown)this.weaponIcon.hidden=!shown;
     if(shown&&this.weaponIcon.src!==shown)this.weaponIcon.src=shown;if(this.weaponIcon.alt!==name)this.weaponIcon.alt=name;
   }
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, private readonly worldCanvas: HTMLCanvasElement, menu: HTMLElement) {
     this.element.className = 'game-ui';
     this.element.innerHTML = `
       <section class="status" aria-label="Player status">
@@ -81,6 +88,15 @@ export class Hud {
       <div class="hud-big light-blue-top" role="status" hidden></div><div class="hud-big middle-smaller" role="status" hidden></div>
       <div class="hud-big white-middle-smaller" role="status" hidden></div><div class="hud-big oddjob-title" role="status" hidden></div>
       <div class="screen-fade" aria-hidden="true"></div>
+      <dialog class="checkpoint-menu menu" aria-labelledby="checkpoint-title">
+        <h2 id="checkpoint-title">Save game</h2>
+        <p class="checkpoint-description"></p>
+        <p class="checkpoint-error" role="alert" hidden></p>
+        <div class="menu-options">
+          <button type="button" data-checkpoint-save>Save checkpoint</button>
+          <button type="button" data-checkpoint-cancel>Cancel</button>
+        </div>
+      </dialog>
       <div class="hud-big mission-title" role="status" hidden></div>
       <div class="big-message" role="status" aria-live="polite" hidden><b></b><span></span></div>
       <div class="white-middle-message" role="status" aria-live="assertive" hidden></div>
@@ -94,57 +110,27 @@ export class Hud {
       <div class="mission-timers" hidden></div>
       <div class="trip-skip" hidden><img alt=""><span></span></div>
       <div class="stat-update" hidden><span class="stat-name"></span> <b class="stat-sign"></b><div class="stat-bar"><i></i></div></div>
-      <div class="onboarding"><span>W A S D</span> move <b>·</b> <span>SHIFT</span> sprint <b>·</b> <span>SPACE</span> jump <b>·</b> <span>C</span> crouch <b>·</b> drag to look <b>·</b> <span>&#96;</span> arsenal <b>·</b> <span>F</span> enter car <b>·</b> <span>M</span> map</div>
-      <div class="menu-backdrop"><section class="menu" aria-label="Game menu">
-        <p class="setting">San Andreas</p><h1>San Andreas</h1><p class="menu-location">San Andreas</p>
-        <div class="menu-actions"><button id="play" disabled>Loading the native world…</button><button id="menu-map" hidden>Map</button><button id="new-game" hidden>New Game</button><button id="brief" hidden>Brief</button><button id="controls">Controls</button><button id="display">Display</button><button id="audio">Audio</button><button id="lighting">Lighting</button><button id="install" hidden>Add to Home screen</button></div>
-        <div class="brief-panel" hidden aria-label="Brief"><ol></ol></div>
-        <div class="controls-panel" hidden><p><b>On foot</b> W A S D · Move &nbsp; Shift · Sprint &nbsp; Space · Jump &nbsp; C · Crouch / Stand &nbsp; R · Reload &nbsp; Ctrl · Fire / Use &nbsp; Right mouse · Aim &nbsp; Left mouse while aiming · Fire &nbsp; Wheel · Switch weapon &nbsp; &#96; · Arsenal</p><p><b>Vehicles</b> F · Enter / Exit nearest car &nbsp; W/S · Accelerate / Brake / Reverse &nbsp; A/D · Steer &nbsp; Space · Handbrake</p><p><b>Boats</b> F · Board / Leave nearest runabout (leaving needs shallow water) &nbsp; W/S · Throttle / Reverse &nbsp; A/D · Steer &nbsp; Space · Brake &nbsp; Ctrl · Drive-by</p><p><b>Jetpack</b> W/S · Tilt forward / back &nbsp; A/D · Strafe &nbsp; Space · Ascend &nbsp; Shift · Descend &nbsp; F · Drop while standing still</p><p><b>Aircraft</b> W/S · Throttle &nbsp; ↓/↑ · Nose up/down &nbsp; A/D · Bank &nbsp; Q/E · Rudder &nbsp; G · Retractable gear &nbsp; T · Hydra hover/forward mode &nbsp; Ctrl · Mounted guns &nbsp; B · Rockets &nbsp; Space · Helicopter hover &nbsp; Space · Ground brake &nbsp; F · Exit after landing and stopping. Choose an aircraft from the full map to fly from Verdant Meadows.</p><p><b>Map</b> M · Full map &nbsp; Click map · Waypoint &nbsp; Wheel / PgUp / PgDn · Zoom &nbsp; Arrows · Pan &nbsp; Home · Find CJ</p><p><b>Camera</b> V / Home · Camera distance &nbsp; Drag mouse · Look &nbsp; Middle mouse / Numpad 1 · Look behind &nbsp; L · Lock pointer &nbsp; Escape · Pause</p><p class="mouse-settings"><label>Mouse sensitivity <input type="range" id="mouse-sens" aria-label="Mouse sensitivity"></label> &nbsp; <label><input type="checkbox" id="mouse-invert"> Invert mouse vertically</label></p></div>
-        <div class="display-panel" hidden aria-label="Display settings">
-          <label class="mute"><input id="display-frame-limiter" type="checkbox"> Frame limiter (30 frames a second, as the PC original)</label>
-          <label class="mute"><input id="display-subtitles" type="checkbox"> Subtitles</label>
-          <label class="mute">Radar <select id="display-radar" aria-label="Radar"><option value="map">Map &amp; blips</option><option value="blips">Blips only</option><option value="off">Off</option></select></label>
-        </div>
-        <div class="audio-panel" hidden aria-label="Audio settings">
-          <label for="audio-master">Master volume <output id="value-master"></output></label><input id="audio-master" type="range" min="0" max="100" step="1">
-          <label for="audio-effects">Sound effects <output id="value-effects"></output></label><input id="audio-effects" type="range" min="0" max="100" step="1">
-          <label class="mute"><input id="audio-muted" type="checkbox"> Mute all sound</label>
-          <p id="audio-status" role="status"></p><p class="audio-credits">Native San Andreas footsteps, weapons and explosions.</p>
-        </div>
-        <div class="lighting-panel" hidden aria-label="Local lighting">
-          <label>Local timecycle file <input id="lighting-file" type="file" accept=".dat,text/plain"></label>
-          <label for="lighting-weather">Weather</label><select id="lighting-weather" disabled></select>
-          <button id="lighting-clear" disabled>Restore scene lighting</button>
-          <p id="lighting-status" role="status">Use a local timecycle file for sky, fog and building lighting.</p>
-          <details><summary>Water surfaces</summary>
-            <label>Local water.dat <input id="water-file" type="file" accept=".dat,text/plain"></label>
-            <button id="water-clear" disabled>Clear water surfaces</button>
-            <p id="water-status" role="status">Imported water geometry uses local timecycle color with wave swells. Particle TXD can supply water texture. Boats exit overboard into the swim.</p>
-          </details>
-          <details><summary>Sun texture</summary>
-            <label>Local particle TXD <input id="sun-texture-file" type="file" accept=".txd"></label>
-            <button id="sun-texture-clear" disabled>Clear sun texture</button>
-            <p id="sun-texture-status" role="status">Optional coronastar raster. Requires a local timecycle; sprite sizing is experimental.</p>
-          </details>
-          <details><summary>Imported object definitions</summary>
-            <label>Local OBJECT.DAT <input id="object-data-file" type="file" accept=".dat,text/plain"></label>
-            <button id="object-data-clear" disabled>Clear object definitions</button>
-            <p id="object-data-status" role="status"></p>
-          </details>
-        </div>
-        <p><a id="character-workshop" target="_blank" rel="noopener" hidden>Open character workshop for this session</a></p><p class="menu-message" role="status"></p><p class="build-label">Native world development · <a href="${import.meta.env.BASE_URL}assets.html" target="_blank" rel="noopener">Local texture library</a></p>
-      </section></div>`;
+      <div class="onboarding"><span>W A S D</span> move <b>·</b> <span>SHIFT</span> sprint <b>·</b> <span>SPACE</span> jump <b>·</b> <span>C</span> crouch <b>·</b> drag to look <b>·</b> <span>F</span> enter car <b>·</b> <span>M</span> map</div>`;
+    this.screenFade = this.element.querySelector<HTMLElement>('.screen-fade')!;
+    this.menu = menu;
+    this.menu.hidden = true;
+    this.element.append(this.menu);
     container.append(this.element);
     this.weaponIcon.className='weapon native-weapon-icon';this.weaponIcon.hidden=true;
     // CHud::DrawWeapon puts the ammo readout (DrawAmmo) centred under the weapon icon.
     const fist=this.element.querySelector('.status svg.weapon')!,slot=document.createElement('div');slot.className='weapon-slot';
     fist.replaceWith(slot);this.ammoText.className='weapon-ammo';this.ammoText.hidden=true;slot.append(fist,this.weaponIcon,this.ammoText);
-    this.menu = this.element.querySelector('.menu-backdrop')!;
-    // Tab and Shift+Tab walk the open menu's controls and wrap round, so the keyboard never falls back to the game.
+    this.menuDialog = this.menu.querySelector('.menu')!;
+    // Keep browser navigation within the menu and forward Escape to the pause handler.
     this.menu.addEventListener('keydown', e => {
-      if (e.code !== 'Tab') return;
-      const controls = [...this.menu.querySelectorAll<HTMLElement>('button,input,select,a[href]')].filter(c => !(c as HTMLButtonElement).disabled && !c.hidden && c.offsetParent !== null), at = controls.indexOf(document.activeElement as HTMLElement);
-      if (!controls.length) return;
+      if (e.code === 'Escape') return;
+      e.stopPropagation();
+      if (e.key !== 'Tab') return;
+      const controls = [...this.menu.querySelectorAll<HTMLElement>('button,input,select,a[href],details > summary,[tabindex="0"]')]
+        .filter(control => control.tabIndex >= 0 && !control.matches(':disabled') &&
+          (control.checkVisibility?.({ visibilityProperty: true }) ?? control.getClientRects().length > 0));
+      const at = controls.indexOf(document.activeElement as HTMLElement);
+      if (!controls.length) { e.preventDefault(); return; }
       if (e.shiftKey && at <= 0) { e.preventDefault(); controls[controls.length - 1].focus(); } else if (!e.shiftKey && (at < 0 || at === controls.length - 1)) { e.preventDefault(); controls[0].focus(); }
     });
     this.prompt = this.element.querySelector('.prompt')!;
@@ -154,20 +140,33 @@ export class Hud {
     // beside its list (style.css puts it there on a short screen).
     // Display is the PC front end's Display Setup (and the mobile ports' Display): the frame limiter, subtitles, the
     // radar, and on a touch screen the port's graphics settings.
-    const panels = { brief: '.brief-panel', lighting: '.lighting-panel', audio: '.audio-panel', display: '.display-panel', controls: '.controls-panel' } as const;
-    const toggle = (name: keyof typeof panels) => {
-      const panel = this.element.querySelector<HTMLElement>(panels[name])!, open = panel.hidden;
-      if (open && document.documentElement.classList.contains('touch')) for (const [other, selector] of Object.entries(panels)) if (other !== name) { this.element.querySelector<HTMLElement>(selector)!.hidden = true; this.button(other).setAttribute('aria-expanded', 'false'); }
+    const panels = new Map<string, HTMLElement>();
+    for (const name of ['brief', 'lighting', 'audio', 'display', 'controls']) {
+      const panel = this.element.querySelector<HTMLElement>(`.${name}-panel`);
+      if (panel) panels.set(name, panel);
+    }
+    const toggle = (name: string) => {
+      const panel = panels.get(name)!, open = panel.hidden;
+      if (open && document.documentElement.classList.contains('touch')) for (const [other, sibling] of panels) if (other !== name) { sibling.hidden = true; this.button(other).setAttribute('aria-expanded', 'false'); }
       panel.hidden = !open; this.button(name).setAttribute('aria-expanded', String(open));
       return panel;
     };
-    for (const name of Object.keys(panels) as (keyof typeof panels)[]) this.button(name).setAttribute('aria-expanded', 'false');
-    // Opened, the list shows its newest line, and a phone's short menu scrolls the page down to it.
-    this.button('brief').onclick = () => { const panel = toggle('brief'); if (!panel.hidden) { panel.scrollTop = panel.scrollHeight; panel.scrollIntoView({ block: 'nearest' }); } };
-    this.button('lighting').onclick = () => toggle('lighting');
-    this.button('audio').onclick = () => toggle('audio');
-    this.button('display').onclick = () => toggle('display');
-    this.button('controls').onclick = () => toggle('controls');
+    for (const [name, panel] of panels) {
+      panel.id = `menu-${name}-panel`;
+      panel.tabIndex = 0;
+      panel.setAttribute('role', 'region');
+      panel.setAttribute('aria-labelledby', name);
+      this.button(name).disabled = false;
+      this.button(name).setAttribute('aria-controls', panel.id);
+      this.button(name).setAttribute('aria-expanded', 'false');
+      this.button(name).onclick = () => {
+        const panel = toggle(name);
+        if (name === 'brief' && !panel.hidden) {
+          panel.scrollTop = panel.scrollHeight;
+          panel.scrollIntoView({ block: 'nearest' });
+        }
+      };
+    }
   }
   bindAudio(settings: AudioSettings, update: (settings: AudioSettings) => void) {
     const values = { ...settings };
@@ -194,23 +193,53 @@ export class Hud {
   button(id: string) { return this.element.querySelector<HTMLButtonElement>(`#${id}`)!; }
   /** Opening the menu moves the keyboard into it (its first control), so Tab reaches its buttons from the game. */
   setMenu(open: boolean) {
-    const opening = open && this.menu.hidden;this.menu.hidden = !open; this.element.classList.toggle('paused', open);
-    if (opening && !this.menu.contains(document.activeElement)) this.menu.querySelector<HTMLElement>('button:not([disabled]):not([hidden])')?.focus({ preventScroll: true });
+    const opening = open && this.menu.hidden;
+    this.menu.hidden = !open;
+    this.worldCanvas.inert = open;
+    this.element.classList.toggle('paused', open);
+    if (!opening || this.menu.contains(document.activeElement)) return;
+    const play = this.button('play');
+    (play.hidden || play.disabled ? this.menuDialog : play).focus({ preventScroll: true });
   }
   /** CGarages::PrintMessages: the garage message line (pickup and tag tallies) for this frame, or none. */
   garageMessage(text?:string){const el=this.garageEl??=this.element.querySelector<HTMLElement>('.garage-message')!;if(text){if(el.textContent!==text)el.textContent=text;el.hidden=false;}else if(!el.hidden){el.hidden=true;el.textContent='';}}
   private garageEl?:HTMLElement;
   /** A prompt line, timed on the game clock like CMessages' messages, so it does not run out while the game is paused. */
-  message(text: string, milliseconds = 3000) { this.prompt.textContent = text; this.messageUntil = this.messageClock() + milliseconds; }
+  message(text: string, milliseconds = 3000) {
+    this.messageText = text;
+    this.messageUntil = this.messageClock() + milliseconds;
+    this.drawPrompt();
+  }
+  /** The terrain notice is visible for the duration of the streaming hold. */
+  setTerrainNotice(text: string) {
+    this.terrainNotice = text;
+    this.drawPrompt();
+  }
+  private drawPrompt() {
+    const text = this.terrainNotice || this.messageText;
+    if (this.prompt.textContent !== text) this.prompt.textContent = text;
+  }
   /** CHud::SetHelpMessage: the top-left help box. DrawHelpText is not reversed; the box shows for `milliseconds`. */
   /** Dresses the help box's text after it is set (the touch controls' glyphs beside the buttons it names). */
   decorateHelp?: (box: HTMLElement, text: string) => void;
-  help(text: string, milliseconds = 5000) {
-    const box = this.element.querySelector<HTMLElement>('.help-box')!;box.textContent = text;box.hidden = !text;
-    if (text) this.decorateHelp?.(box, text);
-    this.helpUntil = text ? this.messageClock() + milliseconds : 0;
+  help(text: string | (() => string), milliseconds = 5000) {
+    this.helpText = typeof text === 'function' ? text : undefined;
+    const shown = typeof text === 'function' ? text() : text;
+    this.drawHelp(shown);
+    this.helpUntil = shown ? this.messageClock() + milliseconds : 0;
     // The help line and the stat box are one box (m_pHelpMessage): either replaces the other.
     this.element.querySelector<HTMLElement>('.stat-update')!.hidden = true;this.statUpdateUntil = 0;
+  }
+  private helpText?: () => string;
+  /** Re-label the current help when controls change, preserving when the message expires. */
+  refreshHelp() {
+    if (this.helpText && this.helpUntil > this.messageClock()) this.drawHelp(this.helpText());
+  }
+  private drawHelp(text: string) {
+    const box = this.element.querySelector<HTMLElement>('.help-box')!;
+    box.textContent = text;
+    box.hidden = !text;
+    if (text) this.decorateHelp?.(box, text);
   }
   private helpUntil = 0;
   /** The texts on screen that can ask for a control: the help box's and the prompt line's. */
@@ -241,7 +270,6 @@ export class Hud {
     box.hidden = false; this.statUpdateUntil = this.messageClock() + milliseconds;
     this.element.querySelector<HTMLElement>('.help-box')!.hidden = true;this.helpUntil = 0;
   }
-  /** DO_FADE: `out` fades the screen to the fading colour over `milliseconds`, otherwise back to the game. */
   /** CCamera::DrawBordersForWideScreen: black bars to GetScreenRect's top and bottom while widescreen is on. */
   /** The script's mission clock and counters (COnscreenTimer::ProcessForDisplay's text). CHud::DrawMissionTimers is
    * unreversed, so the rows' placement and type are authored: under the wanted level, the label on the left and the
@@ -271,14 +299,18 @@ export class Hud {
     document.body.classList.toggle('widescreen',on);
   }
   /** CCamera::SetFadeColour (SET_FADING_COLOUR): the colour the screen fades to. */
-  fadeColour(r:number,g:number,b:number){const screen=this.element.querySelector<HTMLElement>('.screen-fade')!,colour=`rgb(${r},${g},${b})`;if(screen.dataset.colour!==colour){screen.dataset.colour=colour;screen.style.background=colour;}}
-  fade(out: boolean, milliseconds = 1000) {
-    const screen = this.element.querySelector<HTMLElement>('.screen-fade')!;
-    screen.style.transition = `opacity ${Math.max(0, milliseconds)}ms linear`;
-    screen.style.opacity = out ? '1' : '0';
-    // What a touch screen raises over the fade goes with it, over the same time (style.css).
-    this.element.style.setProperty('--fade-ms', `${Math.max(0, milliseconds)}ms`);
-    this.element.classList.toggle('screen-faded', out);
+  fadeColour(r:number,g:number,b:number){const screen=this.screenFade,colour=`rgb(${r},${g},${b})`;if(screen.dataset.colour!==colour){screen.dataset.colour=colour;screen.style.background=colour;}}
+  /** DoFade composites the camera's current alpha, which is advanced by the game clock. */
+  drawCameraFade(value: number, covering: boolean) {
+    if (value !== this.fadeValue) {
+      this.fadeValue = value;
+      this.screenFade.style.opacity = String(value / 255);
+      this.element.style.setProperty('--fade-visibility', String((255 - value) / 255));
+    }
+    if (covering !== this.fadeCovering) {
+      this.fadeCovering = covering;
+      this.element.classList.toggle('screen-faded', covering);
+    }
   }
   /** CTimer::GetTimeInMS for the messages CMessages and CHud time: game time, which stops while paused. */
   messageClock: () => number = () => performance.now();
@@ -446,7 +478,7 @@ export class Hud {
     menuMessage(text: string) { this.element.querySelector('.menu-message')!.textContent = text; }
   /** Whether a message the script put up is still on screen, which is what IS_MESSAGE_BEING_DISPLAYED asks:
    * CHud's big message, or the prompt line the text commands write. */
-  get messageShowing(){return !!this.prompt.textContent||!this.element.querySelector<HTMLElement>('.big-message')!.hidden;}
+  get messageShowing(){return !!this.messageText||!this.element.querySelector<HTMLElement>('.big-message')!.hidden;}
   /** Last values written to the DOM, so a frame that changes nothing writes nothing. */
   private written=new Map<string,string>();
   private put(key:string,value:string,write:(value:string)=>void){if(this.written.get(key)!==value){this.written.set(key,value);write(value);}}
@@ -455,8 +487,8 @@ export class Hud {
     const q=(selector:string)=>this.element.querySelector<HTMLElement>(selector)!;
     const e=this.els??=(()=>{const health=q('.health-bar'),armour=q('.armour-bar'),breath=q('.breath-bar');
       return {help:q('.help-box'),stat:q('.stat-update'),health,healthFill:health.querySelector<HTMLElement>('i')!,armour,armourFill:armour.querySelector<HTMLElement>('i')!,breath,breathFill:breath.querySelector<HTMLElement>('i')!};})();
-    if(this.prompt.textContent&&this.messageClock()>this.messageUntil)this.prompt.textContent='';
     const now=this.messageClock();
+    if(this.messageText&&now>this.messageUntil){this.messageText='';this.drawPrompt();}
     if(this.helpUntil&&now>this.helpUntil){this.helpUntil=0;e.help.hidden=true;}
     if(this.statUpdateUntil&&now>this.statUpdateUntil){this.statUpdateUntil=0;e.stat.hidden=true;}
     this.helpDrawn=!!this.helpUntil||!!this.statUpdateUntil;

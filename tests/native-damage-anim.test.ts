@@ -137,6 +137,16 @@ test('a victim whose task refuses to abort is marked instead of animated, and Co
  expect(computeDamageEventAnim(base({health:30,pedPiece:PED_PIECE.torso}))).toMatchObject({clip:'dam_stomach_frmft'});
 });
 
+test('a front pistol whip selects its hit reaction and respects a task that refuses to abort',()=>{
+ const hit=base({direction:0,weapon:WEAPON.pistol,pedPiece:PED_PIECE.torso,
+  source:{ped:true,player:true,pistolWhip:{group:'melee_1',clip:'hita_2'}}});
+ const reaction=computeDamageAnim(hit);
+ expect(reaction).toMatchObject({id:ANIM_ID.pistolWhipHit,clip:'hita_2',fallDown:false});
+ expect(reaction.id).not.toBe(ANIM_ID.doorLHingeO);
+ expect(computeDamageAnim({...hit,victim:{...npc,taskRefusesAbort:true}}))
+  .toMatchObject({id:ANIM_ID.doorLHingeO,clip:undefined,fallDown:false});
+});
+
 test('bUpperBodyDamageAnimsOnly: a shotgun to the torso of a standing ped no longer knocks it down',()=>{
  const hit=(upperBodyOnly:boolean)=>computeDamageAnim({weapon:WEAPON.shotgun,pedPiece:PED_PIECE.torso,direction:0,health:80,damageArmour:0,damageHealth:20,
   victim:{player:false,inVehicle:false,moveState:PEDMOVE.still,upperBodyOnly},source:{ped:true},nextRandom:()=>0});

@@ -1,18 +1,38 @@
-import type {WaterPolygon} from '../assets/water';
-import {WAVE_MULTIPLIERS_X,WAVE_MULTIPLIERS_Y} from './waterWaves';
+import type {WaterPolygon,WaterVertex} from '../assets/water';
+import type {Vec3} from '../core/math';
+import {WATER_SINE_TABLE,WAVE_MULTIPLIERS_X,WAVE_MULTIPLIERS_Y} from './waterWaves';
 /* CWaterLevel's gameplay heights as the iOS executable computes them (GetWaterLevel 0x1004897f4, GetWaterLevelNoWaves
  * 0x100489894, TestQuadToGetWaterLevel 0x100489a94, TestTriangleToGetWaterLevel 0x100489d20, AddWaveToResult
  * 0x10048934c, CalculateWavesOnlyForCoordinate2 0x100489610). gta-reversed has none of them reversed. Native coordinates
  * (x east, y north, z up). */
 const f=Math.fround;
-/** The map's 12 × 12 grid of 500-unit blocks, from -3000. */
-const BLOCK=500,BLOCKS=12,MAP_EDGE=3000;
+const CAMERA_WATER_PROBE=f(.4),CAMERA_WATER_HALF_BAND=f(.6),CAMERA_WATER_BAND=f(1.2);
+const cameraProbe=(origin:number,forward:number)=>f(f(origin)+f(f(forward)*CAMERA_WATER_PROBE));
+/** The camera's water probe at iOS ARM64 0x10022a174. Camera vectors are in browser coordinates. */
+export function sampleCameraWater(levels:Pick<WaterLevelIndex,'level'>,position:Vec3,forward:Vec3,state:{underwaterness:number;depth:number}){
+ const z=cameraProbe(position.y,forward.y),height=levels.level(cameraProbe(position.x,forward.x),-cameraProbe(position.z,forward.z),z);
+ if(height===undefined){state.underwaterness=0;state.depth=0;return;}
+ const surface=f(height);
+ state.depth=Math.max(0,f(surface-z));
+ if(surface<f(z-CAMERA_WATER_HALF_BAND)){state.underwaterness=0;return;}
+ if(surface>f(z+CAMERA_WATER_HALF_BAND)){state.underwaterness=1;return;}
+ const offset=f(z-f(surface-CAMERA_WATER_HALF_BAND));
+ state.underwaterness=Math.min(1,Math.max(0,f(f(offset/-CAMERA_WATER_BAND)+1)));
+}
+/** The map's 12 × 12 water grid. Any block beyond it is open sea. */
+export const WATER_BLOCK_SIZE=500,WATER_MAP_EDGE=3000;
+const BLOCK=WATER_BLOCK_SIZE,BLOCKS=12,MAP_EDGE=WATER_MAP_EDGE;
+/** AddWaterLevelVertex joins the corners at the map edge to open sea. */
+export function clampWaterEdgeVertex(vertex:WaterVertex):WaterVertex{
+ const [x,y]=vertex.position;
+ if(Math.abs(x)<MAP_EDGE&&Math.abs(y)<MAP_EDGE)return vertex;
+ const clamp=(v:number)=>Math.max(-MAP_EDGE,Math.min(MAP_EDGE,Math.trunc(v)));
+ return {position:[clamp(x),clamp(y),0],flow:[0,0],bigWaves:1,smallWaves:0};
+}
 /** WATER.DAT flag 2: bLimitedDepth, water that is not there more than 6 units under its surface. */
 const WATER_LIMITED_DEPTH=2;
-/** CMaths' sin table (0x100820768): sinf(i × 2π/256), 256 entries, which the gameplay waves index. */
-const SIN_LUT=Float32Array.from({length:256},(_,i)=>f(Math.sin(f(i*f(2*Math.PI/256)))));
 const TWO_PI=f(2*Math.PI),K1T=f(2*Math.PI/5000),K1X=f(2*Math.PI/64),K2T=f(2*Math.PI/3500),K2X=f(2*Math.PI/26),K2Y=f(2*Math.PI/52),K3T=f(2*Math.PI/3000),K3Y=f(2*Math.PI/20);
-const sinLut=(phase:number)=>SIN_LUT[(Math.trunc(f(f(phase*256)/TWO_PI))>>>0)&255];
+const sinLut=(phase:number)=>WATER_SINE_TABLE[(Math.trunc(f(f(phase*256)/TWO_PI))>>>0)&255];
 /** CalculateWavesOnlyForCoordinate2: the three swells at an integer grid point, through the sin table. */
 export function gameplayWaveAt(x:number,y:number,big:number,small:number,timeMs:number,waterTimeOffset:number,wavyness:number){
  const ax=Math.abs(x|0),ay=Math.abs(y|0),mult=f(f(WAVE_MULTIPLIERS_X[(ax>>1)&7]*WAVE_MULTIPLIERS_Y[(ay>>1)&7])*wavyness);
@@ -31,10 +51,9 @@ export class WaterLevelIndex {
  private readonly blocks:Polygon[][]=Array.from({length:BLOCKS*BLOCKS},()=>[]);
  constructor(polygons:readonly WaterPolygon[]){
   // AddWaterLevelVertex: integer x and y, clamped to ±3000 with {z 0, big 1, small 0} outside.
-  const vertex=(p:WaterPolygon['vertices'][number]):Vertex=>{
-   const x=Math.trunc(p.position[0]),y=Math.trunc(p.position[1]);
-   if(x<=-MAP_EDGE||x>=MAP_EDGE||y<=-MAP_EDGE||y>=MAP_EDGE)return {x:Math.max(-MAP_EDGE,Math.min(MAP_EDGE,x)),y:Math.max(-MAP_EDGE,Math.min(MAP_EDGE,y)),z:0,big:1,small:0};
-   return {x,y,z:f(p.position[2]),big:f(p.bigWaves),small:f(p.smallWaves)};
+  const vertex=(raw:WaterVertex):Vertex=>{
+   const p=clampWaterEdgeVertex(raw),[x,y,z]=p.position;
+   return {x:Math.trunc(x),y:Math.trunc(y),z:f(z),big:f(p.bigWaves),small:f(p.smallWaves)};
   };
   const quads:Polygon[]=[],triangles:Polygon[]=[];
   for(const polygon of polygons){

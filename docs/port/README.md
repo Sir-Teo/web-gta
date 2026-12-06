@@ -67,22 +67,20 @@ objective bot without the sweep's health, wanted, or locate overrides. It
 writes `artifacts/port/native-state-sweep.json` so the ordinary sweep is preserved.
 Set `SWEEP_REPORT_PATH` to write a replay to a separate file without overwriting its default report.
 
-For Wrong Side of the Tracks (`SWEEP=29`), the replay driver first pulls the
+For Wrong Side of the Tracks, `SWEEP_VERIFY_SMOKE3=1` enables the native-state replay
+and requires a mission pass. The replay driver first pulls the
 Glendale forward out of Smoke's driveway before handing off to the road
 planner. In the baseline, the road task reversed toward the house and got
 stuck. Once both actors are on the original Sanchez, the driver uses
 keyboard input along the south side of the tracks and through the first
-bend, then follows the right shoulder north. In one native-state replay with
-the PC ray reach, Smoke landed 11 hits on roof actor `36@` (500 to 280 health).
-A later replay reached the parked-car crossing with both riders aboard.
-The train got away in both and the script reported `M_FAIL`. After the
-train's collision wake-up was fixed, the original parked-car explosion
-triggered in two assisted runs, but rider ejections still led to `M_FAIL`.
-Only the chase segment uses keyboard steering; the replay still assists
-driving and boarding and skips cutscenes. A passing sweep test is not a mission pass:
-the report's `passed` field must be `SMOKE_3`, which also triggers the
-reward and cleanup assertions. The report's `smoke3Trace` records the
-parked car's collision availability, bike handoffs and solver-step ejections.
+bend. It yields to crossing traffic and follows the shoulder around the
+parked-car wreck and along the hillside and the later rail crossings. The replay
+assists the initial drive and boarding and skips cutscenes.
+
+The report's `smoke3Trace` records the parked car's collision availability,
+bike handoffs and the contacts that eject the riders. The strict replay checks
+that the script registers `SMOKE_3`, adds one mission pass and five respect points,
+restores player control, and clears both mission-running flags.
 
 For the SWEET4 failure trace, add `SWEEP=17 SWEEP_TRACE_SWEET4=1` to a
 native-state sweep. `artifacts/port/sweet4-trace.json` records the first true

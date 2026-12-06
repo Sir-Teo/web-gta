@@ -15,12 +15,28 @@ type Context = { readonly state: string; addEventListener(type: 'statechange', l
  * nor lets a page do so outside a gesture: while the game wants sound and the context is not running, the next touch or
  * key resumes it. */
 export function resumeAfterInterruption(context: Context, wanted: () => boolean, resume: () => void, target: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>) {
-  let armed = false;
-  const gesture = () => { disarm(); if (wanted() && context.state !== 'running' && context.state !== 'closed') resume(); };
+  let armed = false, disposed = false;
+  let recheck: ReturnType<typeof setTimeout> | undefined;
+  const needsResume = () => !disposed && wanted() && context.state !== 'running' && context.state !== 'closed';
+  function gesture() {
+    disarm();
+    if (!needsResume()) return;
+    // Pointer and touch events from the same gesture share this attempt. A browser can reject resume or leave it
+    // pending without a state change, so listen for the next gesture without waiting for that promise.
+    recheck = setTimeout(() => { recheck = undefined; check(); }, 0);
+    resume();
+  }
   const arm = () => { if (armed) return; armed = true; for (const type of GESTURES) target.addEventListener(type, gesture, { capture: true, passive: true }); };
   const disarm = () => { if (!armed) return; armed = false; for (const type of GESTURES) target.removeEventListener(type, gesture, { capture: true }); };
   /** Arms the next gesture when the context is held up while the game wants sound, and lets go once it runs. */
-  const check = () => { if (context.state === 'running' || context.state === 'closed' || !wanted()) disarm(); else arm(); };
+  function check() {
+    if (needsResume()) {
+      if (recheck === undefined) arm();
+    } else {
+      clearTimeout(recheck); recheck = undefined;
+      disarm();
+    }
+  }
   context.addEventListener('statechange', check);
-  return { check, get armed() { return armed; }, dispose() { disarm(); context.removeEventListener('statechange', check); } };
+  return { check, get armed() { return armed; }, dispose() { disposed = true; check(); context.removeEventListener('statechange', check); } };
 }

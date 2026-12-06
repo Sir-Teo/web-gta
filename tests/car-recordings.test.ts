@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {CAR_RECORDING_FRAME_BYTES,decodeCarRecordingFrames,findIndexWithFileNameNumber,findRecording,loadCarRecording,readCarRecording,readCarRecordingIndex,recordingFileNumber,type CarRecordingFrame,type CarRecordingVector} from '../src/assets/carRecordings';
 import {readImgEntry} from '../src/assets/img';
 import {ScmVehicleRecordings} from '../src/engine/ScmVehicleRecordings';
-import {changeCarPlaybackToUseAI,currentFrameIndex,restoreInfoForMatrix,saveOrRetrieveDataForThisFrame,setRecordingToPointClosestToCoors,skipForwardInRecording,skipToEndAndStopPlaybackRecordedCar,startPlaybackRecordedCar,type CarRecordingMatrix,type CarRecordingPlaybackHost,type CarRecordingVehicle} from '../src/engine/carRecordingPlayback';
+import {changeCarPlaybackToUseAI,currentFrameIndex,restoreInfoForMatrix,saveOrRetrieveDataForThisFrame,setRecordingToPointClosestToCoors,skipForwardInRecording,skipToEndAndStopPlaybackRecordedCar,startPlaybackRecordedCar,type CarRecordingMatrix,type CarRecordingPlaybackHost,type CarRecordingVehicle,type RecordedPathSteering} from '../src/engine/carRecordingPlayback';
 
 const archive=()=>openAsBlob('public/play/world/files/data/paths/carrec.img');
 async function recording(fileNumber:number){
@@ -101,7 +101,7 @@ describe('playback',()=>{
   const t=(300-204)/(408-204);
   for(let k=0;k<3;k++){
    expect(car.matrix.position[k]).toBeCloseTo(frames[1].position[k]*(1-t)+frames[2].position[k]*t,3);
-   expect(car.moveSpeed[k]).toBeCloseTo(frames[2].velocity[k]*t,6);
+   expect(car.moveSpeed[k]).toBeCloseTo(frames[1].velocity[k]*(1-t)+frames[2].velocity[k]*t,6);
   }
   expect(car.gas).toBe(frames[1].gas);expect(car.moved).toBe(1);
   const up=restoreInfoForMatrix(frames[1]).up;expect(up[2]).toBeGreaterThan(0.9);
@@ -121,6 +121,37 @@ describe('playback',()=>{
   h.recordings.setPaused(1,false);saveOrRetrieveDataForThisFrame(h,4*50);
   expect(playback.runningTime).toBe(100);
  });
+ test('forward playback holds the previous controls at exact timestamps, including after a seek',()=>{
+  const frames=[0,100,200,200,400,600].map((time,i)=>frame(time,[time,0,0],{gas:i*.1}));
+  const car=testVehicle(),h=host({1:frames},{1:car}),slot=startPlaybackRecordedCar(h,1,1,false,false);
+  const playing=h.recordings.playbacks[slot]!;
+  saveOrRetrieveDataForThisFrame(h,4*100);
+  expect(currentFrameIndex(playing)).toBe(0);expect(car.gas).toBe(0);expect(car.matrix.position[0]).toBe(100);
+  saveOrRetrieveDataForThisFrame(h,4*100);
+  expect(currentFrameIndex(playing)).toBe(1);expect(car.gas).toBeCloseTo(.1);expect(car.matrix.position[0]).toBe(200);
+  saveOrRetrieveDataForThisFrame(h,4);
+  expect(currentFrameIndex(playing)).toBe(3);expect(car.gas).toBeCloseTo(.3);expect(car.matrix.position[0]).toBeCloseTo(201);
+  saveOrRetrieveDataForThisFrame(h,4*349);
+  expect(currentFrameIndex(playing)).toBe(4);expect(car.matrix.position[0]).toBeCloseTo(550);
+ });
+ test('rewinding a recording selects the last frame at or before the clock',()=>{
+  const frames=[0,100,200,400,600].map(time=>frame(time,[time,0,0]));
+  const car=testVehicle(),h=host({1:frames},{1:car}),slot=startPlaybackRecordedCar(h,1,1,false,false);
+  saveOrRetrieveDataForThisFrame(h,4*450);
+  const playing=h.recordings.playbacks[slot]!;
+  expect(currentFrameIndex(playing)).toBe(3);
+  h.recordings.setSpeed(1,-1);saveOrRetrieveDataForThisFrame(h,4*250);
+  expect(currentFrameIndex(playing)).toBe(2);expect(car.matrix.position[0]).toBe(200);
+  saveOrRetrieveDataForThisFrame(h,4*125);
+  expect(currentFrameIndex(playing)).toBe(0);expect(car.matrix.position[0]).toBe(75);
+ });
+ test('forward playback stops at the first later timestamp in an out-of-order recording',()=>{
+  const frames=[0,100,300,200,250,600].map(time=>frame(time,[time,0,0],{gas:time/1000}));
+  const car=testVehicle(),h=host({1:frames},{1:car}),slot=startPlaybackRecordedCar(h,1,1,false,false);
+  saveOrRetrieveDataForThisFrame(h,4*225);
+  expect(currentFrameIndex(h.recordings.playbacks[slot]!)).toBe(1);
+  expect(car.gas).toBeCloseTo(.1);expect(car.matrix.position[0]).toBe(225);
+ });
  test('interpolation between two frames',()=>{
   const frames=[frame(0,[0,0,0],{gas:1}),frame(100,[10,20,0],{velocity:[0.5,0,0],right:[0,1,0],top:[-1,0,0]}),frame(200,[20,20,0])];
   const car=testVehicle(),h=host({1:frames},{1:car});startPlaybackRecordedCar(h,1,1,false,false);
@@ -128,6 +159,17 @@ describe('playback',()=>{
   expect(car.matrix.position).toEqual([2.5,5,0]);expect(car.moveSpeed).toEqual([0.125,0,0]);
   expect(car.matrix.right).toEqual([0.75,0.25,0]);expect(car.matrix.forward).toEqual([-0.25,0.75,0]);expect(car.matrix.up).toEqual([0,0,1]);
   expect(car.gas).toBe(1);expect(car.handbrake).toBe(false);
+ });
+ test('playback blends adjacent recorded velocities independently of the body’s preceding velocity',()=>{
+  const frames=[frame(0,[0,0,0],{velocity:[.5,-.25,.125]}),frame(100,[10,20,0],{velocity:[1,.25,-.375]})];
+  const car=testVehicle(),h=host({1:frames},{1:car});
+  car.moveSpeed=[1.5,1,-2];
+  startPlaybackRecordedCar(h,1,1,false,false);
+  saveOrRetrieveDataForThisFrame(h,4*25);
+  expect(car.moveSpeed).toEqual([.625,-.125,0]);
+  car.moveSpeed=[-1,-2,1];h.recordings.setPaused(1,true);
+  saveOrRetrieveDataForThisFrame(h,4*50);
+  expect(car.moveSpeed).toEqual([.625,-.125,0]);
  });
  test('a looped playback starts over at the end and a plain one stops',()=>{
   const frames=[frame(0,[0,0,0]),frame(100,[10,0,0]),frame(200,[20,0,0])];
@@ -149,23 +191,60 @@ describe('playback',()=>{
   startPlaybackRecordedCar(h,1,1,false,false);startPlaybackRecordedCar(h,2,1,false,false);startPlaybackRecordedCar(h,3,1,true,false);
   burnt.renderScorched=true;saveOrRetrieveDataForThisFrame(h,100);
   expect(h.recordings.playing).toBe(1);
-  const playback=h.recordings.playbacks[2]!;expect(playback.runningTime).toBe(0);expect(playback.index).toBe(1);
+  const playback=h.recordings.playbacks[2]!;expect(playback.runningTime).toBe(0);expect(playback.index).toBe(CAR_RECORDING_FRAME_BYTES);
   expect(ai.matrix.position).toEqual([9,0,0]);
   saveOrRetrieveDataForThisFrame(h,100,true);expect(playback.runningTime).toBe(0);
  });
+ test('AI recording follows 3D proximity and releases the slot at the last frame',()=>{
+  const frames=[0,20,40,60].map((x,i)=>frame(100*i,[x,0,0],{velocity:[.2,0,0]}));
+  const car=testVehicle([21,0,0]),h=host({1:frames},{1:car});
+  let drive!:RecordedPathSteering;
+  h.followRecordedPath=(handle,steer)=>{expect(handle).toBe(1);drive=steer;};
+  const slot=startPlaybackRecordedCar(h,1,1,true,false),playback=h.recordings.playbacks[slot]!;
+  const state={position:{x:21,y:-1,z:20},forward:{x:1,y:0},forward3:{x:1,y:0,z:0},moveSpeed:{x:.1,y:0,z:0}};
+  expect(currentFrameIndex(playback)).toBe(1);
+  expect(drive(state)?.accel).toBeCloseTo(.75);
+  expect(currentFrameIndex(playback)).toBe(1);
+
+  state.position.z=0;
+  const pedals=drive(state);
+  expect(currentFrameIndex(playback)).toBe(2);
+  // Steering is toward frame 1 this step, even when the cursor has moved to frame 2.
+  expect(pedals?.swerve).toBeCloseTo(.7);
+  expect(pedals?.handbrake).toBe(false);
+  expect(car.matrix.position).toEqual([21,0,0]);
+  expect(car.collidable).toBe(true);
+
+  state.position.x=59;
+  h.recordings.setPaused(1,true);
+  expect(drive(state)).toEqual({swerve:0,accel:0,brake:.5,handbrake:false});
+  expect(currentFrameIndex(playback)).toBe(2);
+  h.recordings.setPaused(1,false);
+  expect(drive(state)).toBeUndefined();
+  expect(car.recordingId).toBe(-1);
+  expect(h.recordings.isPlaybackGoingOn(1)).toBe(false);
+  expect(h.recordings.references(1)).toBe(0);
+ });
  test('SetRecordingToPointClosestToCoors, ChangeCarPlaybackToUseAI and the skips',()=>{
-  const frames=[frame(0,[0,0,0]),frame(100,[10,0,0]),frame(200,[20,0,0]),frame(300,[30,0,0],{gas:0.5}),frame(400,[40,0,0])];
+  const frames=[frame(0,[0,0,0]),frame(100,[10,0,0]),frame(200,[20,0,0]),frame(300,[30,0,0],{gas:0.5}),frame(400,[40,0,0],{velocity:[.125,.25,-.5]})];
   const car=testVehicle(),h=host({1:frames},{1:car});startPlaybackRecordedCar(h,1,1,false,false);
   const playback=h.recordings.playbacks[0]!;
-  setRecordingToPointClosestToCoors(playback,frames,[21,1,0]);expect(playback.index).toBe(2);
+  setRecordingToPointClosestToCoors(playback,frames,[21,1,0]);expect(currentFrameIndex(playback)).toBe(2);
   playback.index=0;
   skipForwardInRecording(h,1,25);
-  // Walks on to frame 3 (30 m), then backs off to frame 2 (20 m); the index is not moved.
-  expect(playback.runningTime).toBe(200);expect(playback.index).toBe(0);
+  // The iOS cursor stops on the first frame at or beyond the distance.
+  expect(playback.runningTime).toBe(300);expect(currentFrameIndex(playback)).toBe(3);
+  expect(car.matrix.position).toEqual([0,0,0]);
+  skipForwardInRecording(h,1,0);
+  expect(playback.runningTime).toBe(200);expect(currentFrameIndex(playback)).toBe(2);
   car.matrix.position=[31,0,0];changeCarPlaybackToUseAI(h,1);
-  expect(playback.useCarAI).toBe(true);expect(playback.index).toBe(3);expect(car.status).toBe('physics');
+  expect(playback.useCarAI).toBe(true);expect(currentFrameIndex(playback)).toBe(3);expect(car.status).toBe('physics');
+  skipForwardInRecording(h,1,-100);
+  expect(playback.runningTime).toBe(100);expect(currentFrameIndex(playback)).toBe(1);
+  expect(car.matrix.position).toEqual([10,0,0]);
   skipToEndAndStopPlaybackRecordedCar(h,1);
-  expect(car.matrix.position).toEqual([40,0,0]);expect(car.collidable).toBe(false);expect(car.recordingId).toBe(-1);
+  expect(car.matrix.position).toEqual([40,0,0]);expect(car.moveSpeed).toEqual([.125,.25,-.5]);
+  expect(car.collidable).toBe(false);expect(car.recordingId).toBe(-1);
   expect(h.recordings.isPlaybackGoingOn(1)).toBe(false);expect(h.recordings.references(1)).toBe(0);
  });
 });

@@ -100,6 +100,12 @@ export class ScmPads {
  setDisabled(padIndex:number,button:keyof ScmPads['disabled'][number],disabled:boolean){
   this.pad(padIndex);this.disabled[padIndex][button]=disabled;
  }
+ /** CMissionCleanup::Process clears pad 0's script-controlled buttons and drunk input delay. */
+ resetMissionButtons(){
+  const buttons=this.disabled[0];
+  buttons.duck=buttons.enterCar=buttons.fireWeapon=buttons.jump=buttons.cycleWeapon=false;
+  this.drunkInputDelay[0]=0;
+ }
  setApplyBrakes(padIndex:number,on:boolean){this.pad(padIndex);this.applyBrakes[padIndex]=on;}
  setSafeForCutscene(padIndex:number,on:boolean){this.pad(padIndex);this.safeForCutscene[padIndex]=on;}
  /** What a host writes each frame. */

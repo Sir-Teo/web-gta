@@ -22,6 +22,7 @@ export interface ScmEntityPoolHost<Entity>{
 }
 export class ScmEntityPool<Entity>{
  private readonly records=new Map<number,PooledEntity<Entity>>();
+ private readonly entityHandles=new Map<Entity,number|number[]>();
  private next:number;
  /** `first` keeps a pool's handles clear of the ones the browser hands out for the player and his car, which
   * the script addresses by the same commands. */
@@ -41,37 +42,72 @@ export class ScmEntityPool<Entity>{
  adopt(entity:Entity){
   const handle=this.next++;
   this.records.set(handle,{handle,entity,settled:true,failed:false,deleted:false,noLongerNeeded:false,pending:[]});
+  if(entity!==undefined)this.indexEntity(entity,handle);
   return handle;
  }
  /** Swap what a handle names for something else the browser makes, which is what a ped changing from walking
   * to riding does: the old entity goes, the handle stays, and the new one arrives the same way the first did. */
  replace(handle:number,spawn:()=>Promise<Entity|undefined>){
   const record=this.records.get(handle);if(!record||record.deleted)return;
-  if(record.entity){this.host.remove(record.entity);record.entity=undefined;}
+  this.removeBody(record);
   record.settled=false;record.failed=false;record.pending.length=0;
   this.settleInto(record,spawn);
  }
  private settleInto(record:PooledEntity<Entity>,spawn:()=>Promise<Entity|undefined>){
-  record.making=spawn().then(entity=>{
+  const making:Promise<void>=spawn().then(entity=>{
+   if(record.deleted||record.making!==making){
+    if(entity!==undefined&&record.entity!==entity)this.host.remove(entity);
+    return;
+   }
    record.settled=true;
    if(!entity){record.failed=true;return;}
-   if(record.deleted){this.host.remove(entity);return;}
    record.entity=entity;
-   for(const action of record.pending)action(entity);
-   record.pending.length=0;
-  }).catch(()=>{record.settled=true;record.failed=true;});
+   if(!record.noLongerNeeded)this.indexEntity(entity,record.handle);
+   if(record.pending.length===0)return;
+   for(const action of record.pending.splice(0)){
+    if(record.deleted||record.making!==making)break;
+    action(entity);
+   }
+  }).catch(()=>{if(record.making===making){record.settled=true;record.failed=true;}});
+  record.making=making;
  }
  /** The entity once its making has settled: at once for one already made, nothing for one that failed or has gone. */
  async whenSettled(handle:number):Promise<Entity|undefined>{
   const record=this.records.get(handle);if(!record)return undefined;
-  if(!record.settled)await record.making;
+  while(!record.settled&&!record.deleted)await record.making;
   return record.deleted?undefined:record.entity;
  }
  /** The browser's own entity, once it has one. */
  entity(handle:number){return this.records.get(handle)?.entity;}
- /** The handle that names this entity, or nothing when no handle does. The script's pools hold a few at a
-  * time, so the search is a walk rather than a second index to keep in step. */
- handleOf(entity:Entity){for(const record of this.records.values())if(record.entity===entity)return record.handle;return undefined;}
+ /** The earliest handle that names this loaded entity, or nothing when no handle does. */
+ handleOf(entity:Entity){
+  const handles=this.entityHandles.get(entity);
+  return typeof handles==='number'?handles:handles?.[0];
+ }
+ private indexEntity(entity:Entity,handle:number){
+  const existing=this.entityHandles.get(entity);
+  if(existing===undefined){this.entityHandles.set(entity,handle);return;}
+  const handles=typeof existing==='number'?[existing]:existing;
+  handles.push(handle);
+  // An older handle can load after the entity was adopted under another handle.
+  handles.sort((a,b)=>a-b);
+  this.entityHandles.set(entity,handles);
+ }
+ private unindexEntity(entity:Entity,handle:number){
+  const handles=this.entityHandles.get(entity);
+  if(handles===handle)this.entityHandles.delete(entity);
+  else if(Array.isArray(handles)){
+   const remaining=handles.filter(existing=>existing!==handle);
+   this.entityHandles.set(entity,remaining.length===1?remaining[0]:remaining);
+  }
+ }
+ private removeBody(record:PooledEntity<Entity>){
+  const entity=record.entity;
+  if(entity===undefined)return;
+  this.host.remove(entity);
+  this.unindexEntity(entity,record.handle);
+  record.entity=undefined;
+ }
  /** Whether the entity has finished being made, whether or not it succeeded. */
  settled(handle:number){return this.records.get(handle)?.settled??true;}
  /** A handle the script still holds whose entity has not failed and has not gone. */
@@ -95,19 +131,22 @@ export class ScmEntityPool<Entity>{
  /** The entity goes now if it is here, and is refused on arrival if it is not. */
  /** Drop a handle's record and leave its entity alone: for a handle naming something the script never made, once
   * that is gone. */
- forget(handle:number){this.records.delete(handle);}
+ forget(handle:number){
+  const record=this.records.get(handle);if(!record)return;
+  record.noLongerNeeded=true;
+  if(record.entity!==undefined)this.unindexEntity(record.entity,handle);
+  this.records.delete(handle);
+ }
  delete(handle:number){
   const record=this.records.get(handle);if(!record)return;
   record.deleted=true;record.pending.length=0;
-  if(record.entity){this.host.remove(record.entity);record.entity=undefined;}
+  this.removeBody(record);
   this.records.delete(handle);
  }
  /** The entity stays in the world for the streamer to reclaim, and the script stops being able to address it. */
  markNoLongerNeeded(handle:number){
-  const record=this.records.get(handle);if(!record)return;
-  record.noLongerNeeded=true;
   // What the script said before letting go still applies when the entity arrives — the handing back most of
   // all, which is what stops the population manager treating it as the script's for ever.
-  this.records.delete(handle);
+  this.forget(handle);
  }
 }

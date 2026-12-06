@@ -2,6 +2,7 @@ import {openStaticWorld} from './staticWorldArchive';
 import {readIfp,type NativeAnimation} from './ifp';
 import {readImgEntry} from './img';
 import {requireAsset} from './binary';
+import {loadWorldPedAnimations} from './worldPedAnimations';
 import {VEHICLE_ANIM_GROUP_TABLES,vehicleAnimation,type VehicleAnimGroupData} from './vehicleAnimGroups';
 type Block=Map<string,NativeAnimation>;
 /** ped.ifp plus the streamed IFP blocks named by car anim groups, with clips keyed by lower-case name. */
@@ -11,20 +12,29 @@ export class VehicleAnimationLibrary {
  private blocks=new Map<string,Block>();
  error?:string;
  constructor(private base:string){}
- private open(){return this.source??=openStaticWorld(this.base);}
+ private open(){
+  if(this.source)return this.source;
+  const pending=openStaticWorld(this.base);
+  this.source=pending;
+  void pending.catch(()=>{if(this.source===pending)this.source=undefined;});
+  return pending;
+ }
  block(file:string){
   const key=file.toLowerCase();let promise=this.pending.get(key);
   if(!promise){
    promise=(async()=>{
-    const source=await this.open();let bytes:Uint8Array;
-    if(key==='ped'){const resource=source.manifest.resources.find(r=>r.path==='animations/ped.ifp');requireAsset(resource,'Missing pedestrian animations.');bytes=new Uint8Array(await (await source.resource(resource!)).arrayBuffer());}
-    else{const entry=source.entry(`${key}.ifp`);requireAsset(entry,`Missing ${key}.ifp.`);bytes=await readImgEntry(source.file,entry!);}
-    const block=new Map(readIfp(bytes).animations.map(clip=>[clip.name.toLowerCase(),clip]));this.blocks.set(key,block);return block;
+    const source=await this.open();
+    const pack=key==='ped'?await loadWorldPedAnimations(source):await this.readBlock(source,key);
+    const block=new Map(pack.animations.map(clip=>[clip.name.toLowerCase(),clip]));this.blocks.set(key,block);return block;
    })();
    promise.catch(error=>{this.error=String(error);this.pending.delete(key);});
    this.pending.set(key,promise);
   }
   return promise;
+ }
+ private async readBlock(source:Awaited<ReturnType<typeof openStaticWorld>>,key:string){
+  const entry=source.entry(`${key}.ifp`);requireAsset(entry,`Missing ${key}.ifp.`);
+  return readIfp(await readImgEntry(source.file,entry!));
  }
  /** Loads ped.ifp and both IFP blocks a vehicle anim group can resolve to. */
  async load(data:VehicleAnimGroupData){await Promise.all(['ped',...new Set([data.first,data.second].map(group=>VEHICLE_ANIM_GROUP_TABLES[group]?.file).filter((f):f is string=>!!f))].map(file=>this.block(file)));}

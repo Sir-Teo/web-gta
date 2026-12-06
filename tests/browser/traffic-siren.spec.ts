@@ -8,6 +8,8 @@ test('a car ahead of a sounding siren swerves and stops, then drives on',async({
   sim.world.createCollider(RAPIER.ColliderDesc.cuboid(700,.5,700).setTranslation(2490,12,1680));sim.respawn={x:2495,y:12.55,z:1687};sim.resetPlayer();sim.world.step();
   const fleet=new WorldFleet(sim,scene,await loadWorldRoadMaterials(base),undefined,base),traffic=new WorldTraffic(sim,fleet,base);
   try{
+   // The siren approaches a cruising driver, so keep this fixture on the through road.
+   (traffic as any).parkingAvailability=()=>({available:false,approachSide:false});
    for(let i=0;i<300&&!traffic.snapshot().cars.length;i++){traffic.update(i*2100);await new Promise(r=>setTimeout(r,20));}
    if(!fleet.cars.size)throw new Error(JSON.stringify(traffic.snapshot()));
    const car=[...fleet.cars][0] as any;

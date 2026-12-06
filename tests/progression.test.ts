@@ -7,11 +7,25 @@ import {readFileSync} from 'node:fs';
 import {readWeaponData} from '../src/weapons/weaponData';
 import {NativeDrivingTraining} from '../src/simulation/nativeDrivingTraining';
 import {readActionReactionStats} from '../src/simulation/nativeStatReactions';
-import {ScmGameState,STAT_CITY_UNLOCKED} from '../src/engine/ScmGameState';
+import {ScmGameState,STAT_CITY_UNLOCKED,STAT_FLYING_SKILL} from '../src/engine/ScmGameState';
+import {readFlightSchoolLayout,readFlightSchoolProgress,writeFlightSchoolProgress} from '../src/assets/scmFlightSchool';
+import {ScmRuntime} from '../src/engine/ScmRuntime';
+import {BLIP_CONTACT_POINT,BLIP_DISPLAY_BOTH} from '../src/engine/ScmRadar';
 import {ScmThread} from '../src/engine/ScmThread';
 import {readScmHeader,decodeScmInstructions} from '../src/assets/scm';
 beforeAll(async()=>{await RAPIER.init();});
-test('versioned saves restore ammo, money and practice; malformed fields retain defaults',()=>{const sim=new Simulation(),inv=new WeaponInventory();let raw='';const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};try{const p=new Progression(inv,sim,storage);inv.select(31);inv.fire();sim.money=999;p.hit(31);p.save();const restored=new WeaponInventory();new Progression(restored,sim,storage);expect(restored.selected).toBe(31);expect(restored.ammo.get(31)?.clip).toBe(49);expect(restored.practice.get(31)).toBe(5);expect(sim.money).toBe(999);raw=JSON.stringify({version:1,money:'lots',ammo:[[31,Infinity,-1]],practice:[[31,999999]],selected:999});const safe=new WeaponInventory();new Progression(safe,sim,storage);expect(safe.selected).toBe(0);expect(safe.ammo.get(31)?.clip).toBe(50);expect(safe.practice.size).toBe(0);}finally{sim.dispose();}});
+test('versioned checkpoint saves restore the active weapon, ammo, money and practice',()=>{const sim=new Simulation(),inv=new WeaponInventory();let raw='';const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};try{const p=new Progression(inv,sim,storage);p.savedLocation={x:2510,y:-1680,z:13.2,heading:1,timeMinutes:720};inv.refill();inv.select(31);inv.fire();sim.money=999;p.hit(31);p.save();const restored=new WeaponInventory();new Progression(restored,sim,storage);expect(restored.selected).toBe(31);expect(restored.ammo.get(31)?.clip).toBe(49);expect(restored.practice.get(31)).toBe(5);expect(sim.money).toBe(999);raw=JSON.stringify({version:1,money:'lots',ammo:[[31,Infinity,-1]],practice:[[31,999999]],selected:999,savedLocation:p.savedLocation});const safe=new WeaponInventory();new Progression(safe,sim,storage);expect(safe.selected).toBe(0);expect(safe.ammo.get(31)?.clip).toBe(0);expect(safe.practice.size).toBe(0);}finally{sim.dispose();}});
+test('a missing or invalid checkpoint leaves the player unarmed and keeps the autosaved parachute',()=>{
+ const sim=new Simulation();
+ try{
+  for(const savedLocation of [undefined,{x:2510,y:-1680,z:13.2,heading:1,timeMinutes:-1}]){
+   const inventory=new WeaponInventory(),raw=JSON.stringify({version:1,owned:[0,31,46],selected:46,ammo:[[31,7,23]],savedLocation});
+   const progression=new Progression(inventory,sim,{getItem:()=>raw,setItem:()=>{}});
+   expect(progression.hadSave).toBe(true);expect(progression.savedLocation).toBeUndefined();
+   expect(inventory.selected).toBe(0);expect(inventory.owned.has(46)).toBe(true);expect(inventory.ammo.get(31)).toEqual({clip:7,reserve:23});
+  }
+ }finally{sim.dispose();}
+});
 test('practice has bounded effects',()=>{const sim=new Simulation(),inv=new WeaponInventory(),p=new Progression(inv,sim);try{inv.select(31);for(let i=0;i<1000;i++)p.hit(31);expect(inv.proficiency).toBe(1);expect(inv.reloadDuration).toBeCloseTo(inv.weapon.reload*.8);}finally{sim.dispose();}});
 test('saves from before the Activities were removed still load, their fields dropped on the next save',()=>{const sim=new Simulation();let raw=JSON.stringify({version:1,money:1234,drivingSkill:40,distances:{walk:10,drive:20},completed:['walk'],missions:{current:2},missionCounters:{kills:3}});const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};try{const p=new Progression(new WeaponInventory(),sim,storage);expect(sim.money).toBe(1234);expect(p.drivingSkill).toBe(40);expect(p.save()).toBe(true);const data=JSON.parse(raw);for(const key of ['distances','completed','missions','missionCounters'])expect(data).not.toHaveProperty(key);}finally{sim.dispose();}});
 test('native driving awards persist without duplicate distance awards from autosave movement or teleports',()=>{
@@ -71,6 +85,132 @@ test('the original story unlock commands survive continuing from a save point af
    expect(opening.stats.get(STAT_CITY_UNLOCKED)).toBe(0);
   }
  }finally{sim.dispose();}
+});
+
+test('flight school results survive early autosaves and restore into the loaded script layout',()=>{
+ const sim=new Simulation();let raw:string|null=null;
+ const storage={getItem:()=>raw,setItem:(_:string,value:string)=>{raw=value;}};
+ try{
+  const bytes=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+  const layout=readFlightSchoolLayout(bytes)!,base=layout.scoreBase;
+  expect(base).toBe(1942*4);
+  const makeSpace=()=>new Uint8Array(new ArrayBuffer(base+60),4);
+  const view=(space:Uint8Array)=>new DataView(space.buffer,space.byteOffset,space.byteLength);
+  const initial={bestScores:Array<number>(10).fill(0),unlocked:1,selected:1,introduced:false,licenceNoticeShown:false};
+  const earned={bestScores:[92,85,0,0,0,0,0,0,0,0],unlocked:4,selected:3,introduced:true,licenceNoticeShown:false};
+  const first=new Progression(new WeaponInventory(),sim,storage),game=new ScmGameState(),space=makeSpace();
+  writeFlightSchoolProgress(view(space),base,initial);
+  first.bindFlightSchool(new ScmRuntime(space,undefined,undefined,game),{scoreBase:base});
+  expect(first.save()).toBe(true);
+  expect(JSON.parse(raw!)).not.toHaveProperty('flightSchool');
+  game.stats.increment(STAT_FLYING_SKILL,120);
+  writeFlightSchoolProgress(view(space),base,earned);
+  expect(first.save()).toBe(true);
+
+  const continued=new Progression(new WeaponInventory(),sim,storage),nextGame=new ScmGameState(),nextSpace=makeSpace();
+  expect(continued.save()).toBe(true);
+  writeFlightSchoolProgress(view(nextSpace),base,initial);
+  continued.bindFlightSchool(new ScmRuntime(nextSpace,undefined,undefined,nextGame),{scoreBase:base});
+  expect(readFlightSchoolProgress(view(nextSpace),base)).toEqual(earned);
+  expect(nextGame.stats.get(STAT_FLYING_SKILL)).toBe(120);
+
+  expect(continued.startNewGame()).toBe(true);
+  const fresh=new Progression(new WeaponInventory(),sim,storage),freshGame=new ScmGameState();
+  writeFlightSchoolProgress(view(nextSpace),base,initial);
+  fresh.bindFlightSchool(new ScmRuntime(nextSpace,undefined,undefined,freshGame),{scoreBase:base});
+  expect(readFlightSchoolProgress(view(nextSpace),base)).toEqual(initial);
+  expect(freshGame.stats.get(STAT_FLYING_SKILL)).toBe(0);
+ }finally{sim.dispose();}
+});
+
+test('flight school graduation restores the completed route and upgrades legacy grades without replaying the pass',()=>{
+ const bytes=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const layout=readFlightSchoolLayout(bytes)!,story=layout.graduation!;
+ expect(story).toMatchObject({completedGlobal:87*4,completedStat:331,stageGlobal:593*4,firstStage:5,finalStage:9,
+  lastContact:{stage:8,unlockedGlobal:1389*4,phoneThread:185154}});
+ const simulation=new Simulation();let raw:string|null=null;
+ const storage={getItem:()=>raw,setItem:(_:string,value:string)=>{raw=value;}};
+ const boot=()=>{
+  const {runtime}=ScmRuntime.load(bytes),view=new DataView(runtime.scriptSpace.buffer);
+  view.setInt32(story.stageGlobal,4,true);
+  for(const [marker,sprite] of [[story.schoolMarker,36],[story.storyMarker,5]] as const){
+   marker.position.forEach((address,i)=>view.setFloat32(address,i+1,true));
+   view.setInt32(marker.sprite,sprite,true);
+  }
+  const progress=new Progression(new WeaponInventory(),simulation,storage);
+  progress.bindFlightSchool(runtime,layout);
+  return {runtime,view,progress};
+ };
+ try{
+  const pending=boot();
+  writeFlightSchoolProgress(pending.view,layout.scoreBase,{bestScores:Array<number>(10).fill(85),unlocked:12,selected:12,introduced:true,licenceNoticeShown:true});
+  pending.view.setInt32(story.completedGlobal,1,true);
+  expect(pending.progress.save()).toBe(true);
+  expect(JSON.parse(raw!).flightSchoolStory).toBeNull();
+  const continued=boot();
+  expect(continued.view.getInt32(story.stageGlobal,true)).toBe(4);
+  expect(continued.runtime.game.stats.get(story.completedStat)).toBe(0);
+
+  continued.view.setInt32(story.completedGlobal,1,true);
+  continued.view.setInt32(story.stageGlobal,5,true);
+  continued.runtime.game.stats.set(story.completedStat,1);
+  const radar=continued.runtime.game.radar;
+  continued.view.setInt32(story.storyMarker.handle,radar.setCoordBlip(BLIP_CONTACT_POINT,{x:1,y:2,z:3},BLIP_DISPLAY_BOTH),true);
+  expect(continued.progress.save()).toBe(true);
+  const graduated=boot();
+  expect(graduated.view.getInt32(story.stageGlobal,true)).toBe(5);
+  expect(graduated.runtime.game.stats.get(story.completedStat)).toBe(1);
+  expect(graduated.runtime.game.missionPassedKey).toBeUndefined();
+  expect(graduated.runtime.active.map(({thread})=>thread.ip)).toEqual([story.storyThread,story.lastContact!.phoneThread]);
+  expect(graduated.runtime.game.radar.traces.filter(trace=>trace.tracking).map(trace=>trace.sprite)).toEqual([36,5]);
+
+  const legacy=JSON.parse(raw!);delete legacy.flightSchoolStory;raw=JSON.stringify(legacy);
+  const migrated=boot();
+  expect(migrated.view.getInt32(story.stageGlobal,true)).toBe(5);
+  expect(migrated.runtime.game.stats.get(story.completedStat)).toBe(1);
+ }finally{simulation.dispose();}
+});
+
+test.each([false,true])('the desert save restores the Truth call and its marker independently of graduation (marker=%s)',hasStoryMarker=>{
+ const bytes=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const layout=readFlightSchoolLayout(bytes)!,story=layout.graduation!;
+ const {runtime}=ScmRuntime.load(bytes),view=new DataView(runtime.scriptSpace.buffer);
+ const simulation=new Simulation();
+ let raw=JSON.stringify({version:1,flightSchoolStory:{stage:8,hasStoryMarker}});
+ try{
+  const progress=new Progression(new WeaponInventory(),simulation,{getItem:()=>raw,setItem:(_,data)=>{raw=data;}});
+  progress.bindFlightSchool(runtime,layout);
+  expect(view.getInt32(story.stageGlobal,true)).toBe(8);
+  expect(view.getInt32(1389*4,true)).toBe(hasStoryMarker?1:0);
+  expect(runtime.game.radar.index(view.getUint32(story.storyMarker.handle,true))>=0).toBe(hasStoryMarker);
+  expect(runtime.active.map(({thread})=>thread.ip)).toEqual([story.storyThread,185154]);
+  expect(progress.save()).toBe(true);
+  expect(JSON.parse(raw).flightSchoolStory).toEqual({stage:8,hasStoryMarker});
+ }finally{simulation.dispose();}
+});
+
+test('a completed desert save restores the native airstrip rewards without repaying the mission',()=>{
+ const bytes=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const layout=readFlightSchoolLayout(bytes)!,story=layout.graduation!;
+ const {runtime}=ScmRuntime.load(bytes),view=new DataView(runtime.scriptSpace.buffer);
+ const simulation=new Simulation();
+ let raw=JSON.stringify({version:1,money:34000,flightSchoolStory:{stage:9,hasStoryMarker:false}});
+ try{
+  const progress=new Progression(new WeaponInventory(),simulation,{getItem:()=>raw,setItem:(_,data)=>{raw=data;}});
+  progress.bindFlightSchool(runtime,layout);
+  const {pickups,stats}=runtime.game;
+  const pack=pickups.all.find(p=>p.model===370);
+  const revenue=pickups.at(view.getInt32(7512*4,true));
+  expect(pack).toMatchObject({type:15,collected:false,position:{x:431,y:2537.75,z:16.125}});
+  expect(revenue).toMatchObject({model:'bigdollar',type:16,price:10000,moneyPerDay:10000});
+  expect(view.getInt32(7511*4,true)).toBe(10000);
+  expect(stats.get(333)).toBe(1);
+  expect(view.getInt32(story.stageGlobal,true)).toBe(9);
+  expect(runtime.active.map(({thread})=>thread.ip)).toEqual([story.lastContact!.phoneThread]);
+  expect(simulation.money).toBe(34000);
+  expect(progress.save()).toBe(true);
+  expect(JSON.parse(raw).flightSchoolStory).toEqual({stage:9,hasStoryMarker:false});
+ }finally{simulation.dispose();}
 });
 
 test('only the weapons with skill stats train, each at its AR_STATS.DAT rate',()=>{
@@ -138,6 +278,24 @@ test('a save as large as the loader allows is restored, and a failed write says 
  }finally{sim.dispose();}
 });
 
+test('a rejected checkpoint leaves its previous location and atmosphere available to the next autosave',()=>{
+ const sim=new Simulation();const location={x:1,y:2,z:3,heading:0,timeMinutes:600,
+  weather:{old:8,new:5,forced:-1,list:18,interpolation:.2,rain:.4},extraColour:{on:false,inter:.6,hour:3,weather:22}};
+ let raw=JSON.stringify({version:1,revision:3,savedLocation:location}),blocked=true;
+ const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{if(blocked)throw new Error('QuotaExceededError');raw=v;}};
+ try{
+  const p=new Progression(new WeaponInventory(),sim,storage),before=raw;
+  expect(p.save({location:{...location,x:10,timeMinutes:960,weather:{...location.weather,forced:16},extraColour:{...location.extraColour,on:true}}})).toBe(false);
+  expect(p.savedLocation).toMatchObject(location);expect(raw).toBe(before);
+  blocked=false;p.tick(5);
+  expect(JSON.parse(raw)).toMatchObject({revision:4,savedLocation:location});
+  raw=JSON.stringify({version:1,savedLocation:{...location,weather:{...location.weather,old:23}}});
+  const repaired=new Progression(new WeaponInventory(),sim,storage).savedLocation;
+  expect(repaired).toMatchObject({x:1,timeMinutes:600,extraColour:location.extraColour});
+  expect(repaired?.weather).toBeUndefined();
+ }finally{sim.dispose();}
+});
+
 test('the explored map squares survive a reload',()=>{
  const sim=new Simulation();let raw='';const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};
  try{
@@ -151,18 +309,34 @@ test('a new game clears the saved progress and saves nothing more',()=>{
  const sim=new Simulation();let raw=JSON.stringify({version:1,money:1234,savedLocation:{x:1,y:2,z:3,heading:0,timeMinutes:600}});const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};
  try{
   const p=new Progression(new WeaponInventory(),sim,storage);expect(p.savedLocation).toBeDefined();
-  expect(p.startNewGame()).toBe(true);expect(raw).toBe('');expect(p.save()).toBe(false);expect(raw).toBe('');
-  sim.money=0;const fresh=new Progression(new WeaponInventory(),sim,storage);expect(fresh.savedLocation).toBeUndefined();expect(sim.money).toBe(0);
+  expect(p.startNewGame()).toBe(true);const cleared=raw;expect(p.save()).toBe(false);expect(raw).toBe(cleared);
+  sim.money=0;const fresh=new Progression(new WeaponInventory(),sim,storage);expect(fresh.savedLocation).toBeUndefined();expect(fresh.hadSave).toBe(false);expect(sim.money).toBe(0);
+ }finally{sim.dispose();}
+});
+
+test('stale tabs cannot bring back progress discarded by New Game',()=>{
+ const sim=new Simulation();let raw=JSON.stringify({version:1,revision:12,money:1234,savedLocation:{x:1,y:2,z:3,heading:0,timeMinutes:600}});
+ const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};
+ try{
+  const old=new Progression(new WeaponInventory(),sim,storage),current=new Progression(new WeaponInventory(),sim,storage);
+  expect(current.startNewGame()).toBe(true);const cleared=raw;
+  expect(old.save()).toBe(false);expect(old.conflict).toBe(true);expect(raw).toBe(cleared);
+  sim.money=0;
+  const fresh=new Progression(new WeaponInventory(),sim,storage);
+  expect(fresh.hadSave).toBe(false);expect(fresh.save()).toBe(true);
+  expect(JSON.parse(raw)).toMatchObject({version:1,revision:14,money:0});
+  expect(JSON.parse(raw)).not.toHaveProperty('savedLocation');
  }finally{sim.dispose();}
 });
 
 test('a New Game whose save cannot be cleared says so, and a fresh start does not read the old save',()=>{
- const sim=new Simulation();const raw=JSON.stringify({version:1,money:1234,savedLocation:{x:1,y:2,z:3,heading:0,timeMinutes:600}});
- const storage={getItem:()=>raw,setItem:()=>{throw new Error('QuotaExceededError');}};
+ const sim=new Simulation();let raw=JSON.stringify({version:1,revision:12,money:1234,savedLocation:{x:1,y:2,z:3,heading:0,timeMinutes:600}}),blocked=true;
+ const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{if(blocked)throw new Error('QuotaExceededError');raw=v;}};
  try{
   const p=new Progression(new WeaponInventory(),sim,storage);expect(p.savedLocation).toBeDefined();
   expect(p.startNewGame()).toBe(false);
   sim.money=0;const fresh=new Progression(new WeaponInventory(),sim,storage,true);expect(fresh.savedLocation).toBeUndefined();expect(sim.money).toBe(0);
+  blocked=false;expect(fresh.save()).toBe(true);expect(JSON.parse(raw)).toMatchObject({version:1,revision:13,money:0});
  }finally{sim.dispose();}
 });
 test('an interior save keeps its area and door stack; bad ones are dropped',()=>{
@@ -199,6 +373,20 @@ test('a save with nothing changed since the last is not written again',()=>{
   const p=new Progression(new WeaponInventory(),sim,storage);
   expect(p.save()).toBe(true);expect(p.save()).toBe(true);expect(writes).toBe(1);
   sim.money+=10;expect(p.save()).toBe(true);expect(writes).toBe(2);expect(JSON.parse(raw).money).toBe(sim.money);
+ }finally{sim.dispose();}
+});
+
+test('even unchanged progress reports a conflict after another tab replaces the stored record',()=>{
+ const sim=new Simulation();let raw:string|null=null,writes=0;
+ const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;writes++;}};
+ try{
+  const p=new Progression(new WeaponInventory(),sim,storage);
+  expect(p.save()).toBe(true);const last=raw;
+  // An import or another client can replace the record at the same revision.
+  raw=JSON.stringify({version:1,revision:1,money:900});
+  expect(p.save()).toBe(false);expect(p.conflict).toBe(true);expect(writes).toBe(1);
+  raw=last;sim.money+=10;
+  expect(p.save()).toBe(false);expect(writes).toBe(1);
  }finally{sim.dispose();}
 });
 test("the safehouse garages' kept cars (CGarages::aCarsInSafeHouse) go into the save and come back; a broken one is dropped",()=>{const sim=new Simulation();let raw='';const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};try{

@@ -8,6 +8,7 @@ import type {Input} from './Input';
 /** The standard mapping's buttons, by the PlayStation names SA's own controls use. */
 export const PAD={cross:0,circle:1,square:2,triangle:3,l1:4,r1:5,l2:6,r2:7,select:8,start:9,l3:10,r3:11,up:12,down:13,left:14,right:15} as const;
 type PadButton=keyof typeof PAD;
+const PAD_BUTTONS=Object.entries(PAD) as [PadButton,number][];
 /** On foot: cross sprints, square jumps, triangle enters, circle attacks, R1 targets, L1 is the action button, L2 and R2
  * step the weapon, L3 crouches, R3 looks behind, select changes the view, the D-pad's up and down lead and hold the
  * crew and its left and right say no and yes. */
@@ -29,7 +30,7 @@ const MAPS:Readonly<Record<Exclude<PadContext,'menu'>,Readonly<Partial<Record<Pa
 /** The keys a pad's pressed buttons hold in a context. */
 export function padCodes(pressed:readonly boolean[],context:Exclude<PadContext,'menu'>):Set<string>{
  const map=MAPS[context],codes=new Set<string>();
- for(const [name,index] of Object.entries(PAD) as [PadButton,number][]){const code=map[name];if(code&&pressed[index])codes.add(code);}
+ for(const [name,index] of PAD_BUTTONS){const code=map[name];if(code&&pressed[index])codes.add(code);}
  return codes;
 }
 /** A stick's dead zone (a resting stick drifts) and the camera's turn at full deflection, in mouse pixels a second. */
@@ -39,13 +40,14 @@ interface PadState{readonly vibrationActuator?:{playEffect?:(type:string,params:
  * that MFi and most other pads print. */
 export type PadFamily='playstation'|'xbox';
 export const padFamily=(id='')=>/054c|playstation|dualshock|dualsense/i.test(id)?'playstation' as const:'xbox' as const;
-export interface PadFrame{start:boolean;menuMove:-1|0|1;menuSelect:boolean}
+export interface PadFrame{readonly start:boolean;readonly menuMove:-1|0|1;readonly menuSelect:boolean}
+const IDLE_FRAME:PadFrame=Object.freeze({start:false,menuMove:0,menuSelect:false});
 export class GamepadInput {
  /** When a pad last moved a stick or pressed a button (performance.now()): the touch controls stand aside after it. */
  lastUsed=-Infinity;
  /** The family of the pad played last. */
  family:PadFamily='xbox';
- private held=new Set<string>();private ownsStick=false;private previous:boolean[]=[];
+ private held=new Set<string>();private previous?:boolean[];
  constructor(private readonly input:Input,private readonly pads:()=>readonly (PadState|null)[]=()=>(navigator.getGamepads?.()??[]) as readonly (PadState|null)[]){}
  /** A pad's shake (CPad::StartShake) on the pad played, where the browser can rumble it: `strength` 0 to 1. */
  rumble(ms:number,strength:number){
@@ -55,25 +57,41 @@ export class GamepadInput {
  /** One frame: `context` is what the pad plays, the menu while the game is held. */
  poll(dt:number,context:PadContext,now=performance.now()):PadFrame{
   const pad=this.pads().find(p=>!!p&&p.connected&&p.mapping==='standard');
-  if(pad)this.family=padFamily(pad.id);
-  const pressed=pad?pad.buttons.map(b=>b.pressed||b.value>.5):[];
-  const edge=(index:number)=>!!pressed[index]&&!this.previous[index];
+  if(!pad){
+   if(this.previous){
+    for(const code of this.held)this.input.releaseAfterFrame(code,'gamepad');
+    this.held.clear();this.previous=undefined;this.releaseStick();
+   }
+   return IDLE_FRAME;
+  }
+  this.family=padFamily(pad.id);
+  const pressed=pad.buttons.map(b=>b.pressed||b.value>.5);
+  const edge=(index:number)=>!!pressed[index]&&!this.previous?.[index];
   const frame:PadFrame={start:edge(PAD.start),menuMove:context==='menu'?(edge(PAD.up)?-1:edge(PAD.down)?1:0):0,menuSelect:context==='menu'&&edge(PAD.cross)};
   this.previous=pressed;
-  const [lx=0,ly=0,rx=0,ry=0]=pad?.axes??[],dead=(x:number,y:number)=>Math.hypot(x,y)<STICK_DEAD_ZONE;
+  const [lx=0,ly=0,rx=0,ry=0]=pad.axes,dead=(x:number,y:number)=>Math.hypot(x,y)<STICK_DEAD_ZONE;
   if(pressed.some(Boolean)||!dead(lx,ly)||!dead(rx,ry))this.lastUsed=now;
   // The game's keys: the buttons held now, the ones let go released once the frame has seen them.
   const codes=context==='menu'?new Set<string>():padCodes(pressed,context);
-  for(const code of this.held)if(!codes.has(code)){this.held.delete(code);this.input.releaseAfterFrame(code);}
-  for(const code of codes)if(!this.held.has(code)){this.held.add(code);this.input.hold(code);}
+  for(const code of this.held)if(!codes.has(code)){this.held.delete(code);this.input.releaseAfterFrame(code,'gamepad');}
+  for(const code of codes){
+   const wasHeld=this.held.has(code);
+   if(wasHeld&&this.input.heldBy(code,'gamepad'))continue;
+   // Input.clear() can run between two polls. Restore a held button without generating another press.
+   this.held.add(code);this.input.hold(code,'gamepad',!wasHeld);
+  }
   // The left stick as the touch stick's analog walk (a light push walks, the PC's Alt) and steer.
   if(context!=='menu'&&!dead(lx,ly)){
    const length=Math.min(1,Math.hypot(lx,ly)),scale=length/Math.hypot(lx,ly);
-   this.input.stick={x:lx*scale,y:-ly*scale};this.input.stickFromPad=true;this.ownsStick=true;
-   if(length<.55)this.input.hold('AltLeft');else this.input.release('AltLeft');
-  }else if(this.ownsStick){this.input.stick=undefined;this.input.stickFromPad=false;this.input.release('AltLeft');this.ownsStick=false;}
+   this.input.stick={x:lx*scale,y:-ly*scale};this.input.stickFromPad=true;
+   if(length<.55)this.input.hold('AltLeft','gamepad');else this.input.release('AltLeft','gamepad');
+  }else this.releaseStick();
   // The right stick turns the camera as a mouse would.
   if(context!=='menu'&&!dead(rx,ry)){this.input.lookX+=rx*LOOK_PIXELS_PER_SECOND*dt;this.input.lookY+=ry*LOOK_PIXELS_PER_SECOND*dt;this.input.touches++;}
   return frame;
+ }
+ private releaseStick(){
+  if(this.input.stickFromPad){this.input.stick=undefined;this.input.stickFromPad=false;}
+  this.input.release('AltLeft','gamepad');
  }
 }

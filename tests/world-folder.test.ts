@@ -89,6 +89,20 @@ test('prepared folder reuses discovery indexes and isolates returned metadata fr
  await expect(session.plan('grove-street',{...region,x:NaN},true)).rejects.toThrow('Invalid');expect(session.indexBuilds).toBe(2);
 });
 
+test('empty local terrain still considers the script camera view and active standalone IPLs',async()=>{
+ const archive=new File([imgFixture([]) as BlobPart],'gta3.img');
+ const source=[{path:'depot/gta3.img',file:archive},entry('ide/LA/LAe2.ide',ide(1,'terrain')),
+  entry('ipl/LA/LAe2.ipl','inst\n1 terrain 0 0 0 0 0 0 0 1 -1\n1 terrain 1 10 0 0 0 0 0 1 -1\nend')];
+ const script={file:archive,placementFile:new File(['inst\n1 terrain 0 1000 0 0 0 0 0 1 -1\nend'],'script.ipl')};
+ const session=await prepareWorldFolder(source),land={x:0,y:0,radius:2},sea={x:1000,y:0,radius:2};
+ expect((await session.plan('grove-street',{...sea,scriptView:land},true)).sourceDistricts).toEqual(['la/lae2']);
+ expect((await session.plan('grove-street',{...sea,interior:1,scriptView:{...land,x:10}},true)).sourceDistricts).toEqual(['la/lae2']);
+ expect((await session.plan('grove-street',{...land,scriptView:sea},true)).sourceDistricts).toEqual(['la/lae2']);
+ await expect(session.plan('grove-street',{...sea,scriptView:sea},true)).rejects.toThrow('No supplied district');
+ const standalone=await session.plan('grove-street',sea,true,[script]);
+ expect(standalone).toMatchObject({placementFile:script.placementFile,sourceDistricts:[],additionalDistricts:[]});
+});
+
 test('a failed source index is not retained and a new folder session reads its own inputs',async()=>{
  const placement=entry('ipl/LA/LAe2.ipl','inst\n1 terrain 0 0 0 0 0 0 0 1 -1\nend');
  const source=[{path:'depot/gta3.img',file:new File([imgFixture([]) as BlobPart],'gta3.img')},entry('ide/LA/LAe2.ide',ide(1,'terrain')),placement];
@@ -99,10 +113,13 @@ test('a failed source index is not retained and a new folder session reads its o
  const next=await prepareWorldFolder(source);await next.plan('grove-street',region,true);expect(next.indexBuilds).toBe(1);expect(read).toHaveBeenCalledTimes(3);
 });
 
-test('prepared folder returns independent archive entry records for each request',async()=>{
- const session=await prepareWorldFolder(files()),first=await session.plan('gant-bridge');
+test('prepared folder returns independent metadata for each request',async()=>{
+ const session=await prepareWorldFolder([...files(),entry('supplemental/extra.dff','model')]),first=await session.plan('gant-bridge');
  first.placementEntry!.name='changed.ipl';first.additionalDistricts![0].placementEntry!.offset=0;
- const second=await session.plan('gant-bridge');expect(second.placementEntry!.name).toBe('sfw_stream0.ipl');expect(second.additionalDistricts![0].placementEntry!.offset).toBeGreaterThan(0);
+ first.parents[0][1]='changed';first.modelFiles!.length=0;
+ const second=await session.plan('gant-bridge');
+ expect(second.placementEntry!.name).toBe('sfw_stream0.ipl');expect(second.additionalDistricts![0].placementEntry!.offset).toBeGreaterThan(0);
+ expect(second.parents).toEqual([['shared','parent']]);expect(second.modelFiles?.map(file=>file.name)).toEqual(['extra.dff']);
 });
 
 test('dataset identity is private to one folder session and disabled for ambiguous placement filenames',async()=>{

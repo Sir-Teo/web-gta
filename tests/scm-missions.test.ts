@@ -194,10 +194,17 @@ test('a mission script ending processes its cleanup: the world lets its entities
  made.push(runtime.currentThread===undefined);
  expect(g.carDensityMultiplier).toBe(0);expect(g.widescreenOn).toBe(true);
  const sequence=g.sequences.open(true);g.sequences.close(sequence);
+ const buttons=['duck','enterCar','fireWeapon','jump','cycleWeapon'] as const;
+ for(const button of buttons)g.pads.setDisabled(0,button,true);
+ g.pads.setDisabled(1,'enterCar',true);
+ g.pads.setDrunkInputDelay(0,10);
  runtime.process(40,20);
  // TERMINATE_THIS_SCRIPT on the mission: its cleanup list is processed once.
  expect(cleaned).toBe(1);
  expect(g.carDensityMultiplier).toBe(1);expect(g.widescreenOn).toBe(false);
+ expect(buttons.map(button=>g.pads.disabled[0][button])).toEqual([false,false,false,false,false]);
+ expect(g.pads.disabled[1].enterCar).toBe(true);
+ expect(g.pads.drunkInputDelay[0]).toBe(0);
  expect(g.sequences.index(sequence)).toBe(-1);
  // MAIN ending is not a mission's end.
  runtime.terminateAllWithName('noname');expect(cleaned).toBe(1);

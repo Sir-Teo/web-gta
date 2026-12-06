@@ -4,13 +4,15 @@ import {nativeAmbientState} from '../assets/nativeMaterial';
 import {openStaticWorld} from '../assets/staticWorldArchive';
 import {ModelReadCache,readModel} from '../assets/readModel';
 import {modelObject} from '../assets/ModelObjects';
-import {INTERIOR_HEIGHT,PICKUP_TYPE,type ScmPickup} from '../assets/scmPickups';
+import {INTERIOR_HEIGHT,PICKUP_SLOTS,PICKUP_TYPE,assetRevenueKey,propertyKey,type ScmPickup} from '../assets/pickupTypes';
+export {PICKUP_SLOTS} from '../assets/pickupTypes';
 import {nativePickupCoordinate} from '../assets/nativePickupPosition';
 import type {Simulation} from './Simulation';
 /** AmmoForWeapon_OnStreet, indexed by eWeaponType. */
 export const AMMO_ON_STREET=[0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,8,8,8,8,4,4,30,10,10,15,10,10,60,60,80,80,60,20,10,4,3,100,500,5,1,500,500,36,0,0,1] as const;
 /** CPickup::Update pickup radius on foot: |dz| < 2 and 2D distance < √1.8; bribes also touch a vehicle within 2 units. */
 export const PICKUP_REACH={height:2,radius:Math.sqrt(1.8),bribeVehicle:2};
+const pickupTouchingPlayer=(world:Vector3,p:{x:number;y:number;z:number})=>Math.abs(p.y+1-world.y)<PICKUP_REACH.height&&Math.hypot(world.x-p.x,world.z-p.z)<PICKUP_REACH.radius;
 /** CPickup::Update regeneration: ON_STREET 30 s, ON_STREET_SLOW 36 s (bribes 30 s), then only once the player is 10 units away. */
 export function regenerationSeconds(type:number,category:string){return type===PICKUP_TYPE.onStreet?30:type===PICKUP_TYPE.onStreetSlow?category==='bribe'?30:36:undefined;}
 export interface PickupHost {
@@ -26,7 +28,8 @@ export interface PickupHost {
  /** A help text a pickup shows without being taken (CHud::SetHelpMessage). */
  onNotice?(pickup:ScmPickup,text:string):void;
  /** A PICKUPSAVE disc the player walked into: the PSAVE threads run the save menu and put the player back beside it. */
- onSave?(pickup:ScmPickup):void;
+ /** True if a save attempt began. The disc re-arms when the player leaves its reach. */
+ onSave?(pickup:ScmPickup):boolean|void;
  /** A jetpack the player walked into: GivePlayerGoodiesWithPickUpMI hands him CTaskSimpleJetPack. It refuses the
   * pickup while he already wears one. */
  onJetPack?():boolean;
@@ -44,15 +47,17 @@ export interface PickupHost {
  grantAmmo?(weapon:number,ammo:number):void;
  /** CPad::GetTarget: aiming clears the collect buffer and hides the collect help. */
  targeting?():boolean;
+ /** FindPlayerCoors uses the occupied vehicle's position for asset revenue. */
+ revenueVehiclePosition?():{x:number;y:number;z:number}|undefined;
  /** CStats::IncrementStat and GetStatValue: the collectable tallies, luck and the bribe count. */
  incrementStat?(stat:number,value:number):void;statValue?(stat:number):number;
 }
 /** eStats: STAT_NUMBER_OF_POLICE_BRIBES, STAT_SNAPSHOTS_TAKEN, STAT_TOTAL_SNAPSHOTS, STAT_LUCK, STAT_HORSESHOES_COLLECTED,
  * STAT_TOTAL_HORSESHOES, STAT_OYSTERS_COLLECTED and STAT_TOTAL_OYSTERS. */
 export const STAT={policeBribes:182,snapshotsTaken:231,totalSnapshots:232,luck:233,horseshoesCollected:241,totalHorseshoes:242,oystersCollected:243,totalOysters:244} as const;
-/** CPickups::aPickUps holds 620 slots. */
-export const PICKUP_SLOTS=620;
 interface State {pickup:ScmPickup;disabled:boolean;regenerateAt:number;object?:Object3D;loading:boolean;quietUntil?:number;helpShown?:boolean;
+ /** The live script pickup for a snapshot that was read ahead from initialization. */
+ scriptSnapshot?:ScmPickup;
  /** m_nFlags.bEmpty: the ammo was taken out of a weapon pickup (ExtractAmmoFromPickup); the weapon then comes with none. */
  empty?:boolean;
  /** The pickup's aPickUps slot, which picks the frames CPickups::Update reaches it on. */
@@ -64,35 +69,114 @@ interface State {pickup:ScmPickup;disabled:boolean;regenerateAt:number;object?:O
  /** PICKUP_ONCE_TIMEOUT_SLOW: the second the pickup gives up and removes itself. */
  expiresAt?:number}
 const COLLECTABLE={horseshoe:'HO',oyster:'OY',snapshot:'SN'} as const;
+const propertySite=(pickup:ScmPickup)=>pickup.category==='propertyLocked'||pickup.category==='propertyForSale'
+ ?propertyKey(pickup.position[0],pickup.position[1]):undefined;
+const revenueSite=(pickup:ScmPickup)=>pickup.category==='revenue'&&pickup.revenueLimit!==undefined?assetRevenueKey(pickup.position):undefined;
+const affectsRevenue=(pickup:ScmPickup)=>pickup.category==='revenue'||pickup.category==='propertyForSale';
 /** Native CPickups for the new-game pickup set: streamed models within 100 units of the camera, collection, regeneration and collectables. */
 export class WorldPickups {
- private states:State[]=[];private seconds=0;private disposed=false;private ambient=nativeAmbientState();
+ private states:State[]=[];private seconds=0;private playedMilliseconds=0;private disposed=false;private ambient=nativeAmbientState();
+ private readonly spawned=new Set<State>();
+ private showSnapshots=false;
+ private readonly revenueUpdatedAt=new Map<string,number>();
  private source?:ReturnType<typeof openStaticWorld>;private cache?:ModelReadCache;
  private models=new Map<string,Promise<{model:import('../assets/dff').DffModel;textures:import('../assets/modelTextures').ModelTexture[]}|undefined>>();
+ private scriptRevenueOnly=false;
+ private scriptSavesOnly=false;
   /** ONCE pickups and collectables already taken, by ScmPickup id. */
   readonly collected:Set<string>;
-  /** Session revenue accrued per revenue pickup id (ownership persists; accrual restarts each session). */
-  private takings=new Map<string,number>();
  readonly totals={horseshoe:0,oyster:0,snapshot:0};
  error?:string;
- constructor(private sim:Simulation,private scene:Scene,private base:string,private host:PickupHost,collected=new Set<string>()){
+ constructor(private sim:Simulation,private scene:Scene,private base:string,private host:PickupHost,collected=new Set<string>(),
+  private ownedProperties=new Map<string,number>(),private readonly takings=new Map<string,number>(),
+  restoredRevenueElapsed:ReadonlyMap<string,number>=new Map()){
   // Saves from before generated pickups were kept out of the set.
   for(const id of collected)if(/^(script|jetpack|gangwar):/.test(id))collected.delete(id);
   this.collected=collected;
+  for(const [key,elapsed] of restoredRevenueElapsed)this.revenueUpdatedAt.set(key,-elapsed);
  }
  setPickups(pickups:readonly ScmPickup[]){
-  for(const state of this.states)state.object?.removeFromParent();
-  // Exterior plus interior discs: interiors stream by 3D distance like exteriors.
-  this.states=pickups.map((pickup,slot)=>({pickup,disabled:this.collected.has(pickup.id),regenerateAt:0,loading:false,slot,visible:false}));this.revenueLinks=undefined;this.bySlot=undefined;
+  for(const state of this.states){state.removed=true;this.despawn(state);}
+  // Older saves remember static purchases by the for-sale pickup ID.
+  for(const pickup of pickups)if(pickup.category==='propertyForSale'&&this.collected.has(pickup.id)){
+   const site=propertySite(pickup)!;
+   if(!this.ownedProperties.has(site))this.ownedProperties.set(site,pickup.price??0);
+  }
+  this.states=pickups.map((pickup,slot)=>{
+   const site=propertySite(pickup),owned=site!==undefined&&this.ownedProperties.has(site);
+   const suppressed=this.scriptRevenueOnly&&pickup.category==='revenue'||this.scriptSavesOnly&&pickup.category==='save';
+   return {pickup,disabled:owned||suppressed||this.collected.has(pickup.id),regenerateAt:owned||suppressed?Infinity:0,loading:false,slot,visible:false};
+  });this.revenueLinks=undefined;this.bySlot=undefined;
+  for(const [key,{state,property}] of this.assetRevenueLinks()){
+   if(this.owned(state.pickup,property)&&!this.revenueUpdatedAt.has(key))this.revenueUpdatedAt.set(key,Math.floor(this.playedMilliseconds));
+  }
   this.usedSlots=new Set(this.states.map(state=>state.slot));this.lowestFree=0;
   for(const key of Object.keys(this.totals) as (keyof typeof this.totals)[])this.totals[key]=pickups.filter(p=>p.category===key).length;
+ }
+ /** A loaded pickup snapshot owns the revenue sites, including any sites the script removed. */
+ useScriptRevenueOnly(){
+  this.scriptRevenueOnly=true;
+  for(const state of this.states)if(state.pickup.category==='revenue'&&state.pickup.section!=='script'){
+   state.disabled=true;state.regenerateAt=Infinity;this.despawn(state);
+  }
+  this.revenueLinks=undefined;
+ }
+ /** PSAVE1 creates its own discs once the story is running. */
+ useScriptSavesOnly(){
+  this.scriptSavesOnly=true;
+  for(const state of this.states)if(state.pickup.category==='save'&&state.pickup.section!=='script'){
+   state.disabled=true;state.regenerateAt=Infinity;this.despawn(state);
+  }
  }
  counts(){const count=(category:string)=>this.states.filter(s=>s.pickup.category===category&&this.collected.has(s.pickup.id)).length;return {horseshoe:count('horseshoe'),oyster:count('oyster'),snapshot:count('snapshot')};}
  /** A pickup's renderer-space position, made once per pickup (pickups do not move); callers only read it. */
  private readonly worlds=new WeakMap<ScmPickup,Vector3>();
  private world(p:ScmPickup){let w=this.worlds.get(p);if(!w){w=new Vector3(nativePickupCoordinate(p.position[0]),nativePickupCoordinate(p.position[2]),-nativePickupCoordinate(p.position[1]));this.worlds.set(p,w);}return w;}
- /** Each revenue pickup's property, linked once per change of the pickup list. */
- private revenueLinks?:Map<ScmPickup,ScmPickup|undefined>;
+ /** Revenue and its corresponding property, rebuilt only when either changes. */
+ private revenueLinks?:Map<string,{state:State;property?:ScmPickup}>;
+ private assetRevenueLinks(){
+  if(this.revenueLinks)return this.revenueLinks;
+  const links=new Map<string,{state:State;property?:ScmPickup}>();
+  const forSale=this.states.map(state=>state.pickup).filter(p=>p.category==='propertyForSale');
+  for(const state of this.states){
+   const p=state.pickup,key=revenueSite(p);
+   if(key===undefined||state.disabled)continue;
+   if(p.section==='script')links.set(key,{state});
+   else if(!links.has(key))links.set(key,{state,property:linkRevenue(p,forSale)});
+  }
+  return this.revenueLinks=links;
+ }
+ /** Keep the age of each asset's last update through a save. The browser's game clock starts over on load. */
+ pendingAssetRevenue(){
+  const now=Math.floor(this.playedMilliseconds),pending=new Map<string,number>();
+  for(const [key,last] of this.revenueUpdatedAt){
+   const elapsed=(now-last)>>>0;
+   if(elapsed)pending.set(key,elapsed);
+  }
+  return pending;
+ }
+ /** The asset branch runs on the visible pickup's update slice. The native clock and the rate product are uint32,
+  * and the addition and clamp use float32 (iOS 0x1001c027c). */
+ private updateRevenue(state:State,world:Vector3,player:{x:number;y:number;z:number},now:number){
+  const pickup=state.pickup,key=revenueSite(pickup);
+  if(key===undefined)return;
+  const link=this.assetRevenueLinks().get(key);
+  if(link?.state!==state||!this.owned(pickup,link.property))return;
+  const last=this.revenueUpdatedAt.get(key)??now;
+  this.revenueUpdatedAt.set(key,now);
+  const f=Math.fround,previous=this.takings.get(key)??0,limit=f(Math.max(0,(pickup.revenueLimit??0)|0));
+  let balance=f(previous);
+  const elapsed=(now-last)>>>0,rate=(pickup.revenueRate??0)&0xffff;
+  if(elapsed&&rate&&balance<limit){
+   const vehicle=this.host.revenueVehiclePosition?.();
+   const dx=f(f(vehicle?.x??player.x)-world.x),dy=f(f(vehicle?.z??player.z)-world.z),dz=f(f(vehicle?.y??(player.y+1))-world.y);
+   const distance=f(Math.sqrt(f(f(dz*dz)+f(f(dx*dx)+f(dy*dy)))));
+   if(distance>10)balance=f(balance+f(f(Math.imul(elapsed,rate)>>>0)/1440000));
+  }
+  balance=Math.min(balance,limit);
+  if(balance===previous)return;
+  if(balance>0)this.takings.set(key,balance);else this.takings.delete(key);
+ }
  private load(p:ScmPickup){
   const key=`${p.model}|${p.dictionary}`.toLowerCase();let promise=this.models.get(key);
   if(!promise){
@@ -109,30 +193,64 @@ export class WorldPickups {
  private spawn(state:State){
   if(state.object||state.loading)return;state.loading=true;
   void this.load(state.pickup).then(asset=>{
-   state.loading=false;if(!asset||this.disposed||state.disabled||state.object)return;
+   state.loading=false;if(!asset||this.disposed||state.removed||state.disabled||state.object)return;
+   const position=this.world(state.pickup),camera=this.camera;
+   if(this.frameGated?!state.visible:!camera||Math.hypot(position.x-camera.x,position.z-camera.z)>=100)return;
    const object=modelObject(asset.model,asset.textures,undefined,undefined,{worldLighting:true,ambient:this.ambient}),holder=new Group();
    // Weapon models carry their muzzle-flash atomic, which only renders while firing.
    for(const binding of object.materialBindings)if(binding.source.texture?.toLowerCase().startsWith('muzzle'))binding.material.visible=false;
-   object.root.traverse(o=>{o.frustumCulled=false;});holder.add(object.root);holder.position.copy(this.world(state.pickup));holder.userData.dispose=()=>object.dispose();
+   object.root.traverse(o=>{o.frustumCulled=false;});holder.add(object.root);holder.position.copy(position);holder.userData.dispose=()=>object.dispose();
    // Oysters sit under water in the original (m_bUnderwater); they keep their script position here.
-   this.scene.add(holder);state.object=holder;
+   holder.visible=state.pickup.category!=='snapshot'||this.showSnapshots;
+   this.scene.add(holder);state.object=holder;this.spawned.add(state);
   });
  }
- /** CPickups::GenerateNewOne (0x456F20, unreversed): a pickup made during play rather than by the script, such as the
-  * jetpack a flier drops. PICKUP_ONCE_TIMEOUT_SLOW pickups give up after a while; the original's timeout is in that
-  * routine, so 5 minutes stands in. It is never saved. */
+ /** CPickups::GenerateNewOne for a pickup made during play. A timed pickup expires after `timeoutSeconds`.
+  * A live snapshot can take over its read-ahead location, which keeps its save key. False tells the script
+  * bridge that this photo was already saved. */
  generate(pickup:ScmPickup,timeoutSeconds=300){
+  if(pickup.section==='script'&&pickup.type===PICKUP_TYPE.snapshot){
+   const initial=this.states.find(state=>state.pickup.section!=='script'&&state.pickup.type===PICKUP_TYPE.snapshot&&
+    !state.scriptSnapshot&&state.pickup.position.every((coordinate,axis)=>coordinate===pickup.position[axis]));
+   if(initial){
+    if(this.collected.has(initial.pickup.id))return false;
+    initial.scriptSnapshot=pickup;initial.disabled=false;initial.regenerateAt=0;
+    return;
+   }
+  }
+  const site=propertySite(pickup);
+  if(site!==undefined){
+   if(this.ownedProperties.has(site))return;
+   if(pickup.section==='script')for(const state of this.states){
+    // Once the script supplies the property, its pickup replaces the read-ahead copy from INITIAL.
+    if(state.pickup.section==='script'||propertySite(state.pickup)!==site)continue;
+    state.disabled=true;state.regenerateAt=Infinity;this.despawn(state);
+   }
+  }
+  const revenue=revenueSite(pickup);
+  if(revenue!==undefined&&pickup.section==='script')for(const state of this.states){
+   // Once the live script supplies this pickup, its read-ahead copy has no separate balance or model.
+   if(state.pickup.section==='script'||revenueSite(state.pickup)!==revenue)continue;
+   state.disabled=true;state.regenerateAt=Infinity;this.despawn(state);
+  }
   // GenerateNewOne takes the first free slot.
   let slot=this.lowestFree;while(this.usedSlots.has(slot))slot++;
   this.usedSlots.add(slot);this.lowestFree=slot+1;
   const state:State={pickup,disabled:false,regenerateAt:0,loading:false,expiresAt:this.seconds+timeoutSeconds,slot,visible:false};
-  this.states.push(state);this.revenueLinks=undefined;this.bySlot?.[slot%PICKUP_SLOTS].push(state);
+  this.states.push(state);if(affectsRevenue(pickup))this.revenueLinks=undefined;this.bySlot?.[slot%PICKUP_SLOTS].push(state);
+  if(revenue!==undefined&&pickup.section==='script'&&!this.revenueUpdatedAt.has(revenue)){
+   this.revenueUpdatedAt.set(revenue,Math.floor(this.playedMilliseconds));
+  }
  }
  /** The slots in use, and none free below `lowestFree`: the start's script makes some hundreds of pickups, and each
   * looked over every slot taken before it. */
  private usedSlots=new Set<number>();private lowestFree=0;
  /** Changes what a generated pickup carries, as a script's UPDATE_PICKUP_MONEY_PER_DAY does. */
- patchGenerated(id:string,patch:Partial<ScmPickup>){const state=this.states.find(s=>s.pickup.id===id);if(state){state.pickup={...state.pickup,...patch};this.revenueLinks=undefined;}}
+ patchGenerated(id:string,patch:Partial<ScmPickup>){
+  const state=this.states.find(s=>s.pickup.id===id);if(!state)return;
+  const before=state.pickup;state.pickup={...before,...patch};
+  if(affectsRevenue(before)||affectsRevenue(state.pickup))this.revenueLinks=undefined;
+ }
  /** CPickups::RemoveUnnecessaryPickups: every PICKUP_ONCE_TIMEOUT and PICKUP_MONEY pickup inside the sphere (browser
   * axes) is removed; CPickup::Remove leaves its slot empty for the rest of the session. */
  removeUnnecessary(at:{x:number;y:number;z:number},radius:number){
@@ -150,10 +268,31 @@ export class WorldPickups {
  /** IS_MONEY_PICKUP_AT_COORDS's walk: the PICKUP_MONEY pickups (MONEY_DOESNTDISAPPEAR is another type) within the
   * radius of the native point. */
  moneyInBubble(p:{x:number;y:number;z:number},radius:number){return this.states.some(s=>s.pickup.type===PICKUP_TYPE.money&&Math.hypot(s.pickup.position[0]-p.x,s.pickup.position[1]-p.y,s.pickup.position[2]-p.z)<radius);}
- removeGenerated(id:string){const state=this.states.find(s=>s.pickup.id===id);if(state)this.remove(state);}
+ removeGenerated(id:string){
+  const state=this.states.find(s=>s.pickup.id===id||s.scriptSnapshot?.id===id);
+  if(!state)return;
+  if(state.scriptSnapshot?.id===id){
+   state.scriptSnapshot=undefined;state.disabled=true;state.regenerateAt=Infinity;this.despawn(state);
+  }else this.remove(state);
+ }
  /** Takes a generated pickup back out of the world. */
- private remove(state:State){const index=this.states.indexOf(state);if(index>=0){this.states.splice(index,1);this.usedSlots.delete(state.slot);this.lowestFree=Math.min(this.lowestFree,state.slot);}state.removed=true;this.revenueLinks=undefined;this.bySlot=undefined;this.despawn(state);}
- private despawn(state:State){if(!state.object)return;state.object.removeFromParent();(state.object.userData.dispose as (()=>void)|undefined)?.();state.object=undefined;}
+ private remove(state:State){
+  const index=this.states.indexOf(state);
+  if(index>=0){
+   const key=revenueSite(state.pickup);
+   if(key!==undefined&&this.assetRevenueLinks().get(key)?.state===state){
+    this.takings.delete(key);this.revenueUpdatedAt.delete(key);
+   }
+   this.states.splice(index,1);this.usedSlots.delete(state.slot);this.lowestFree=Math.min(this.lowestFree,state.slot);
+  }
+  state.removed=true;if(affectsRevenue(state.pickup))this.revenueLinks=undefined;
+  this.bySlot=undefined;this.despawn(state);
+ }
+ private despawn(state:State){
+  const object=state.object;if(!object)return;
+  state.object=undefined;this.spawned.delete(state);
+  object.removeFromParent();(object.userData.dispose as (()=>void)|undefined)?.();
+ }
   /** The game frame CPickups::Update last ran on, and the camera the last drawn frame used (TheCamera during
    * CGame::Process). */
   private lastFrame?:number;private camera?:{x:number;z:number};
@@ -166,26 +305,16 @@ export class WorldPickups {
   private collectBuffer=0;private collectFrame?:number;private armedThisFrame=false;
   /** CPickups::PlayerOnWeaponPickup: frames left of standing on a weapon pickup he cannot simply take. */
   playerOnWeaponPickup=0;
-  step(dt:number,vehicle?:(point:Vector3,radius:number)=>boolean,frame?:number){
-   this.seconds+=dt;const player=this.sim.player,p=player.position;
+ private saveContact?:Vector3;
+  step(dt:number,vehicle?:(point:Vector3,radius:number)=>boolean,frame?:number,canUpdate=true){
+   this.seconds+=dt;this.playedMilliseconds+=dt*1000;
+   const p=this.sim.player.position;
+   if(this.saveContact&&!pickupTouchingPlayer(this.saveContact,p))this.saveContact=undefined;
    // CPickups::Update once a game frame: the collect buffer and the weapon-pickup counter run down, and aiming
    // (GetTarget) empties the buffer.
    if(frame===undefined||frame!==this.collectFrame){this.collectFrame=frame;if(this.collectBuffer>0&&!this.armedThisFrame)this.collectBuffer--;this.armedThisFrame=false;if(this.playerOnWeaponPickup>0)this.playerOnWeaponPickup--;}
    if(this.host.targeting?.())this.collectBuffer=0;
-   // CPickup::Update for PICKUP_ASSET_REVENUE: by the frame's own milliseconds, a day's takings every 1,440,000 ms (one
-   // game day), and only while the player is more than 10 units off; PassTime does not touch it.
-   if(dt>0){
-    if(!this.revenueLinks){
-     const forSale=this.states.map(s=>s.pickup).filter(q=>q.category==='propertyForSale');
-     this.revenueLinks=new Map(this.states.filter(s=>s.pickup.category==='revenue'&&s.pickup.revenueLimit!==undefined).map(s=>[s.pickup,linkRevenue(s.pickup,forSale)]));
-    }
-    for(const [pickup,link] of this.revenueLinks){
-     if(!this.owned(pickup,link)){this.takings.delete(pickup.id);continue;}
-     const w=this.world(pickup);if(Math.hypot(w.x-p.x,w.y-(p.y+1),w.z-p.z)<=10)continue;
-     this.takings.set(pickup.id,Math.min(pickup.revenueLimit??0,(this.takings.get(pickup.id)??0)+dt*1000*(pickup.revenueRate??0)/1440000));
-    }
-   }
-  if(frame===undefined){this.frameGated=false;this.updatePickups(vehicle,this.states.slice());return;}
+  if(frame===undefined){this.frameGated=false;if(canUpdate)this.updatePickups(vehicle,this.states.slice());return;}
   this.frameGated=true;
   // One pass a game frame; a stall of many frames runs at most one full round of each.
   const first=this.lastFrame===undefined?frame:Math.max(this.lastFrame+1,frame-31);this.lastFrame=frame;
@@ -198,8 +327,10 @@ export class WorldPickups {
      if(state.visible){if(!state.disabled)this.spawn(state);}else this.despawn(state);
     }
    }
-   const from=Math.floor(PICKUP_SLOTS*(f%6)/6),to=Math.floor(PICKUP_SLOTS*(f%6+1)/6);
-   this.updatePickups(vehicle,this.slotRange(from,to).filter(state=>state.visible));
+   if(canUpdate){
+    const from=Math.floor(PICKUP_SLOTS*(f%6)/6),to=Math.floor(PICKUP_SLOTS*(f%6+1)/6);
+    this.updatePickups(vehicle,this.slotRange(from,to).filter(state=>state.visible));
+   }
   }
  }
  /** The states in slots [from, to), by slot. */
@@ -211,21 +342,23 @@ export class WorldPickups {
  /** Whether CPickups::Update's frame slices run (step was given the game frame). */
  private frameGated=false;
  private updatePickups(vehicle:((point:Vector3,radius:number)=>boolean)|undefined,reached:readonly State[]){
-  const player=this.sim.player,p=player.position;
+  const player=this.sim.player,p=player.position,now=Math.floor(this.playedMilliseconds);
   // Backwards, as the whole list once went, so the collection order is unchanged; a timed-out pickup removes itself.
   for(let i=reached.length-1;i>=0;i--){
    const state=reached[i];if(state.removed)continue;
-   const {pickup}=state,world=this.world(pickup),distance=Math.hypot(world.x-p.x,world.y-(p.y+1),world.z-p.z);
+   const {pickup}=state,world=this.world(pickup);
    // CPickup::Update: a timed-out pickup removes itself.
    if(state.expiresAt!==undefined&&this.seconds>state.expiresAt){this.remove(state);continue;}
+   if(pickup.category==='revenue')this.updateRevenue(state,world,p,now);
    if(state.disabled){
     if(this.collected.has(pickup.id))continue;
     // Regenerating, CPickup::Update gives it its object at once.
-    if(this.seconds>state.regenerateAt&&distance>10){state.disabled=false;if(this.frameGated)this.spawn(state);}else continue;
+    if(this.seconds>state.regenerateAt&&Math.hypot(world.x-p.x,world.y-(p.y+1),world.z-p.z)>10){
+     state.disabled=false;if(this.frameGated)this.spawn(state);
+    }else continue;
    }
    if(pickup.category==='snapshot'||player.health<=0)continue;
-   const xy=Math.hypot(world.x-p.x,world.z-p.z),dz=Math.abs(p.y+1-world.y);
-   const touched=pickup.category==='bribe'&&vehicle?.(world,PICKUP_REACH.bribeVehicle)||!vehicle&&dz<PICKUP_REACH.height&&xy<PICKUP_REACH.radius;
+   const touched=pickup.category==='bribe'&&vehicle?.(world,PICKUP_REACH.bribeVehicle)||!vehicle&&pickupTouchingPlayer(world,p);
    if(touched)this.collect(state);
   }
  }
@@ -271,12 +404,13 @@ export class WorldPickups {
      if(pickup.type!==PICKUP_TYPE.onStreet&&pickup.type!==PICKUP_TYPE.onStreetSlow)this.extractAmmo(state,weapon);return;}
     if(!host.giveWeapon(weapon,pickup.ammo||(state.empty?0:AMMO_ON_STREET[weapon])))return;break;
    }
-    // PSAVE1 removes and immediately recreates the disc, so it stays where it is.
-    case 'save':host.onSave?.(pickup);return;
+    // PSAVE1 recreates the disc. Keep one attempt per physical contact, including across pickup instances.
+    case 'save':if(!this.saveContact&&host.onSave?.(pickup)===true)this.saveContact=this.world(pickup);return;
     // A locked property shows its text once (bHelpMessageDisplayed): PROP_4 unless the script gave its own label.
     case 'propertyLocked':if(!state.helpShown){state.helpShown=true;host.onNotice?.(pickup,gxtHudText(gxtText(pickup.text||'PROP_4',"You can't buy this property yet.")));}return;
     case 'propertyForSale':{
-     if(this.collected.has(pickup.id))return;
+     const site=propertySite(pickup)!;
+     if(this.collected.has(pickup.id)||this.ownedProperties.has(site))return;
      const price=pickup.price??0;
      // CPickup::Update: PROP_2 while the player is on a mission, PROP_1 when he is short of the price.
      if(host.onMission?.()){
@@ -287,15 +421,21 @@ export class WorldPickups {
       if(this.seconds>=(state.quietUntil??-Infinity)){state.quietUntil=this.seconds+3;host.onNotice?.(pickup,gxtHudText(gxtText('PROP_1',`Not enough cash · $${price}`)));}
       return;
      }
-     this.sim.money-=price;this.take(state);this.despawn(state);
+     this.sim.money-=price;this.ownedProperties.set(site,price);this.take(state);this.despawn(state);
+     for(const other of this.states)if(other!==state&&propertySite(other.pickup)===site){other.disabled=true;other.regenerateAt=Infinity;this.despawn(other);}
+     for(const [key,{property}] of this.assetRevenueLinks()){
+      if(property&&propertySite(property)===site)this.revenueUpdatedAt.set(key,Math.floor(this.playedMilliseconds));
+     }
      host.onCollect?.(pickup,`Property purchased · -$${price}`);return;
     }
     case 'revenue':{
-     if(!this.owned(pickup,linkRevenue(pickup,this.states.map(s=>s.pickup).filter(q=>q.category==='propertyForSale'))))return;
-     const amount=Math.floor(this.takings.get(pickup.id)??0);
+     const key=revenueSite(pickup);if(key===undefined)return;
+     const link=this.assetRevenueLinks().get(key);
+     if(link?.state!==state||!this.owned(pickup,link.property))return;
+     const amount=Math.floor(Math.min(this.takings.get(key)??0,pickup.revenueLimit??0));
      // CPickup::Update refuses the pickup under $10, silently; collecting pays with the money sound and no text.
      if(amount<10)return;
-     this.takings.set(pickup.id,0);this.sim.money+=amount;
+     this.takings.delete(key);this.sim.money+=amount;
      host.onCollect?.(pickup);return;
     }
     // CPickups::GivePlayerGoodiesWithPickUpMI: 20 s of adrenaline and a full sprint (ResetSprintEnergy).
@@ -322,7 +462,7 @@ export class WorldPickups {
    if(state.expiresAt!==undefined){this.remove(state);return;}
    state.disabled=true;this.collected.add(state.pickup.id);
   }
-  private owned(pickup:ScmPickup,link:ScmPickup|undefined){return pickup.section==='script'||!!link&&this.collected.has(link.id);}
+  private owned(pickup:ScmPickup,link:ScmPickup|undefined){return pickup.section==='script'||!!link&&(this.collected.has(link.id)||this.ownedProperties.has(propertySite(link)!));}
   /** CPickup::ExtractAmmoFromPickup: the pickup's ammo (the street amount for one with none, unless it was emptied
    * before) goes to the weapon held in its slot, and the pickup is left empty. Never from a shop. */
   private extractAmmo(state:State,weapon:number){
@@ -356,50 +496,62 @@ export class WorldPickups {
   }
   /** CPickups::PassTime: regeneration timers move forward with the clock. */
   passTime(seconds:number){this.seconds+=Math.max(0,seconds);}
- /** CPickups::PictureTaken: the nearest snapshot within 90/FOV × 20 units whose 0.2-unit sphere is on screen. `fov` is
-  * the camera's native FOV (the camera's zoom), not the vertical angle of the projection. */
+ /** CPickups::PictureTaken: the nearest snapshot within 90/FOV × 20 units whose 0.2-unit sphere is on screen.
+  * `fov` is the native zoom value. The individual and set rewards are separate (iOS 0x1001c4680). */
  pictureTaken(camera:PerspectiveCamera,fov=camera.fov){
   const frustum=new Frustum().setFromProjectionMatrix(new Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
   const range=90/fov*20;let best:State|undefined,bestDistance=Infinity;
   for(const state of this.states){
-   if(state.pickup.category!=='snapshot'||state.disabled)continue;
+   if(state.pickup.type!==PICKUP_TYPE.snapshot||state.disabled)continue;
    const world=this.world(state.pickup),distance=world.distanceTo(camera.position);
    if(distance<range&&distance<bestDistance&&frustum.intersectsSphere(new Sphere(world,.2))){best=state;bestDistance=distance;}
   }
   if(!best)return false;
-  // CPickups::PictureTaken pays $100,000 a photograph, counts STAT_SNAPSHOTS_TAKEN, and pays as much again for the last one.
-  best.disabled=true;this.collected.add(best.pickup.id);this.despawn(best);this.sim.money+=100000;this.host.incrementStat?.(STAT.snapshotsTaken,1);
-  const done=this.counts().snapshot,total=this.totals.snapshot;if(done>=total)this.sim.money+=100000;
-  this.host.onCollect?.(best.pickup,done>=total?'SN_ALL':`SN_ONE ${done}/${total}`);return true;
+  best.disabled=true;best.regenerateAt=Infinity;
+  if(best.pickup.section!=='script')this.collected.add(best.pickup.id);
+  this.despawn(best);this.sim.money+=100;this.host.incrementStat?.(STAT.snapshotsTaken,1);
+  const statTotal=this.host.statValue?.(STAT.totalSnapshots),total=statTotal||this.totals.snapshot;
+  const done=(statTotal?this.host.statValue?.(STAT.snapshotsTaken):undefined)??this.counts().snapshot;
+  const complete=total>0&&done===total;
+  if(complete)this.sim.money+=100000;
+  this.host.onCollect?.(best.scriptSnapshot??best.pickup,complete?'SN_ALL':`SN_ONE ${done}/${total}`);return true;
  }
  /** CPickup::IsVisible streams objects within 100 units of the camera; DoPickUpEffects glows them. */
- render(camera:{x:number;y:number;z:number},milliseconds:number){
+ render(camera:{x:number;y:number;z:number},milliseconds:number,viewfinder=false,snapshotHint?:(point:Vector3)=>void){
   this.camera={x:camera.x,z:camera.z};
-  for(const state of this.states){
-   const world=this.world(state.pickup);
-   // With the game frame, the streaming slices of step own the objects; here they only turn.
-   if(!this.frameGated){
+  this.showSnapshots=viewfinder;
+  if(!this.frameGated){
+   for(const state of this.states){
+    const world=this.world(state.pickup);
     const visible=!state.disabled&&Math.hypot(world.x-camera.x,world.z-camera.z)<100;
     if(!visible){this.despawn(state);continue;}
     this.spawn(state);
    }
-   if(!state.object)continue;
-   const category=state.pickup.category,collectable=category==='horseshoe'||category==='oyster'||category==='snapshot';
+  }
+  // The frame slices own streaming. Render work is proportional to the objects in the scene.
+  for(const state of this.spawned){
+   const object=state.object!;
+   const category=state.pickup.category;
+   if(category==='snapshot'){
+    object.visible=viewfinder;
+    if(!viewfinder){snapshotHint?.(object.position);continue;}
+   }
+   const collectable=category==='horseshoe'||category==='oyster';
    // CEntity::PreRender's pickup effects: money only turns (DoMoneyEffects, 2048 ms a turn) and a briefcase turns twice
-   // as fast (DoMineEffects, 1024 ms; its red `coronaringb` torus corona and shadow are not drawn here). Everything else
-   // goes through DoPickUpEffects, which is not reversed. DoCollectableEffects is for MI_COLLECTABLE1, `package1`, which
-   // SA never places, so the horseshoes', oysters' and snapshots' 4096 ms turn here is AUTHORED, as are the others'
-   // money turn and breathing scale.
+   // as fast (DoMineEffects, 1024 ms). The snapshot uses the ordinary 2048 ms rotation (iOS 0x1001c319c).
    const angle=category==='briefcase'?(milliseconds%1024)*.0061132815:collectable?(milliseconds%4096)*.0015283204:(milliseconds%2048)*.0030566407;
-   state.object.rotation.set(0,angle,0);
-   state.object.scale.setScalar(category==='money'||category==='briefcase'?1:1+Math.sin(milliseconds*0.006+world.x)*0.08);
+   object.rotation.y=angle;
+   object.scale.setScalar(category==='money'||category==='briefcase'||category==='snapshot'?1:1+Math.sin(milliseconds*0.006+object.position.x)*0.08);
   }
  }
  setAmbient(rgb:readonly number[]|undefined,multiplier=1){if(rgb)this.ambient.color.value.set(rgb[0]*multiplier,rgb[1]*multiplier,rgb[2]*multiplier);this.ambient.enabled.value=!!rgb;this.ambient.directMultiplier.value=1;}
- snapshot(){return {pickups:this.states.length,active:this.states.filter(s=>!s.disabled).length,spawned:this.states.filter(s=>s.object).length,collected:this.collected.size,counts:this.counts(),totals:{...this.totals},error:this.error??null,
+ snapshot(){return {pickups:this.states.length,active:this.states.filter(s=>!s.disabled).length,spawned:this.spawned.size,collected:this.collected.size,counts:this.counts(),totals:{...this.totals},error:this.error??null,
    // The pickups a script made, which it can ask after by the handle it holds them with.
-   scripted:this.states.filter(s=>s.pickup.section==='script').map(s=>({id:s.pickup.id,drawn:!!s.object}))};}
-  dispose(){this.disposed=true;for(const state of this.states)this.despawn(state);this.states=[];this.usedSlots.clear();this.lowestFree=0;}
+   scripted:this.states.flatMap(state=>{
+    const pickup=state.scriptSnapshot??state.pickup;
+    return pickup.section==='script'?[{id:pickup.id,drawn:!!state.object?.visible}]:[];
+   })};}
+  dispose(){this.disposed=true;for(const state of this.spawned)this.despawn(state);this.states=[];this.usedSlots.clear();this.lowestFree=0;}
 }
 /** Asset revenue linkage (authored): each revenue pickup belongs to its nearest
  * for-sale property within half a kilometre. Native linkage is script state. */

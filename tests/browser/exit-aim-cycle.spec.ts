@@ -57,8 +57,11 @@ test('car exits, aim-walking and entry spam leave the player state clean',async(
  await page.keyboard.press('KeyF');
  await expect.poll(async()=>(await state()).carEntry.phase??null,{timeout:20000}).toBeNull();
  const out=await clean('A exited');
- // East, along the open street: north is the houses' porches.
- await page.evaluate(()=>(window as any).__game.turnPlayer(Math.PI/2));
+ // The car can stop anywhere in the cul-de-sac. Take the first step away from its body.
+ await page.evaluate(()=>{
+  const g=(window as any).__game,s=g.state(),p=s.player.position,c=s.nativeCar.position;
+  g.turnPlayer(Math.atan2(p.x-c.x,p.z-c.z));
+ });
  await page.keyboard.down('KeyW');await gameWait(1.5);const walk=await probe();await page.keyboard.up('KeyW');
  expect(dist(walk,out)).toBeGreaterThan(1);expect(['walk','run','sprint','walkStart']).toContain(walk.action);
  await clean('A stopped');

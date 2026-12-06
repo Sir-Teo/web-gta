@@ -19,6 +19,11 @@ The playable world uses original native content from the inspected public datase
 | HUD | Native sprites from `models/hud.txd` in the published world (`src/ui/nativeHudSprites.ts`) |
 | Favicon | Project-authored |
 
+## iOS reference material
+
+- The iOS 2.01 app bundle contains the compiled `gta3sa` executable and packaged resources. The browser project already pins this revision in its touch, text and audio tooling. [Google61/gta3sa.app at `67f70cb7`](https://github.com/Google61/gta3sa.app/tree/67f70cb72eb207aeca650ea9e8c10b0e7dda166a)
+- The Ghidra project contains community analysis of a 64-bit iOS executable, with a separate 32-bit Android program for comparison. Its README describes partial analysis, and the project metadata identifies the programs as `ios64` and `and32`. The exact iOS executable match with the pinned 2.01 bundle remains unverified. [squ1dd13/gtasa-ios-ghidra at `def61f43`](https://github.com/squ1dd13/gtasa-ios-ghidra/tree/def61f43c24a61bc587b2f9485d3bfec220d23f7)
+
 ## iOS bundle coverage
 
 Checked against the iOS bundle at revision `67f70cb7`:
@@ -43,8 +48,8 @@ Checked against the iOS bundle at revision `67f70cb7`:
   and never rescanned, so every iOS sample stores `(int)(1.28 * 100)` = 128 (PC: 100). Line 320 (RAINY_COUNTRYSIDE
   8 PM) keeps R*'s `255` typo, so sscanf shifts the row and the last two fields keep the 7 PM values; PC fixed it.
   Swapping needs carry-over parsing of short rows and the 1.28 path through WorldLighting. `fonts.dat` (proportional widths for
-  GET_STRING_WIDTH), `clothes.dat`, `furnitur.dat`, `statdisp.dat`, `gridref.dat`, `colorcycle.dat` and `default.dat`
-  are present in the bundle but unused by the port.
+  GET_STRING_WIDTH), `clothes.dat`, `statdisp.dat`, `gridref.dat`, `colorcycle.dat` and `default.dat` are unused.
+  `furnitur.dat` passes the furniture catalog reader. The shipped world has no automatic room furnishings yet.
 
 The manifest records exact source byte lengths, hashes and upstream URLs. Public
 availability and successful parsing do not certify a retail version or establish

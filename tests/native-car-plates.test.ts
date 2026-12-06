@@ -1,5 +1,5 @@
 import {expect,test} from 'vitest';
-import {generatePlateText,plateCharCell,plateDesignForRegion,plateRandomInRange,renderPlateRaster,plateModelTextures} from '../src/vehicle/nativeCarPlates';
+import {generatePlateText,plateCharCell,plateDesignForRegion,plateRandomInRange,renderPlateRaster,plateTextTexture} from '../src/vehicle/nativeCarPlates';
 import {WEATHER_REGION} from '../src/world/weatherRegion';
 test('GetCharacterPositionInCharSet: letters and digits in order, four cells a row, the blank cell for anything else',()=>{
  expect(plateCharCell('a')).toEqual({col:0,row:0});expect(plateCharCell('A')).toEqual({col:0,row:0});expect(plateCharCell('d')).toEqual({col:3,row:0});expect(plateCharCell('e')).toEqual({col:0,row:1});
@@ -12,7 +12,11 @@ test('GeneratePlateText: two letters, two digits, a space, a digit and two lette
  expect(generatePlateText(()=>1,8,true)).toBe('ZZ99 9ZZ');
  expect(generatePlateText(()=>.5)).toBe('LL44 4LL');
  expect(generatePlateText(()=>0,3)).toBeUndefined();expect(generatePlateText(()=>0,4)).toBe('AA00');
- expect(plateRandomInRange(()=>.999,65,88)).toBe(86);expect(plateRandomInRange(()=>1,65,88)).toBe(87);expect(plateRandomInRange(()=>.999,65,90,true)).toBe(89);
+ expect(plateRandomInRange(()=>.999,65,88)).toBe(87);expect(plateRandomInRange(()=>1,65,88)).toBe(87);expect(plateRandomInRange(()=>.999,65,90,true)).toBe(90);
+ expect(plateRandomInRange(()=>2849/65536,65,88)).toBe(65);
+ expect(plateRandomInRange(()=>2850/65536,65,88)).toBe(66);
+ expect(plateRandomInRange(()=>7281/65536,48,57)).toBe(48);
+ expect(plateRandomInRange(()=>7282/65536,48,57)).toBe(49);
 });
 test('GetMapRegionPlateDesign: LA takes plateback3, LV and the desert plateback2, SF and the default plateback1',()=>{
  expect(plateDesignForRegion(WEATHER_REGION.la)).toBe(2);expect(plateDesignForRegion(WEATHER_REGION.lv)).toBe(1);expect(plateDesignForRegion(WEATHER_REGION.desert)).toBe(1);
@@ -26,7 +30,6 @@ test('RenderLicenseplateTextToRaster copies each character cell into the 64 x 16
  expect(cell(0,0,0)).toEqual([0,0,0,0]);expect(cell(1,7,15)).toEqual([1,0,7,15]);expect(cell(2,0,0)).toEqual([3,6,0,0]);expect(cell(3,0,0)).toEqual([0,7,0,0]);
  expect(cell(4,3,3)).toEqual([0,9,3,3]);expect(cell(5,0,0)).toEqual([1,7,0,0]);expect(cell(6,0,0)).toEqual([2,0,0,0]);expect(cell(7,0,0)).toEqual([3,0,0,0]);
  expect(()=>renderPlateRaster('AB12 3CD',{width:16,height:256,data:new Uint8ClampedArray(16*256*4)})).toThrow();
- const made=plateModelTextures('AB12 3CD',{name:'platecharset',filter:1,addressU:1,addressV:1,hasAlpha:false,mips:[{width:32,height:256,data:charset.data}]},[{name:'plateback1',filter:2,addressU:1,addressV:1,hasAlpha:false,mips:[{width:64,height:32,data:new Uint8ClampedArray(64*32*4)}]}],0);
- expect(made.carplate.name).toBe('carplate');expect(made.carplate.mips[0]).toMatchObject({width:64,height:16});expect(made.carplate.filter).toBe(1);
- expect(made.carpback?.name).toBe('carpback');expect(made.carpback?.mips[0].width).toBe(64);
+ const made=plateTextTexture('AB12 3CD',{name:'platecharset',filter:1,addressU:1,addressV:1,hasAlpha:false,mips:[{width:32,height:256,data:charset.data}]});
+ expect(made.name).toBe('carplate');expect(made.mips[0]).toMatchObject({width:64,height:16,data:plate});expect(made.filter).toBe(1);
 });

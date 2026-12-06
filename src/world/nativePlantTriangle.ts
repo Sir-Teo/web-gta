@@ -8,7 +8,10 @@ const point=(p:PlantPoint):PlantPoint=>{
 };
 const subtract=(a:PlantPoint,b:PlantPoint):PlantPoint=>[f(a[0]-b[0]),f(a[1]-b[1]),f(a[2]-b[2])];
 const squared=(v:PlantPoint)=>f(f(f(v[0]*v[0])+f(v[1]*v[1]))+f(v[2]*v[2]));
-const distanceSquared=(a:PlantPoint,b:PlantPoint)=>squared(subtract(a,b));
+const distanceSquared=(a:PlantPoint,b:PlantPoint)=>{
+ const x=f(a[0]-b[0]),y=f(a[1]-b[1]),z=f(a[2]-b[2]);
+ return f(f(f(x*x)+f(y*y))+f(z*z));
+};
 const midpoint=(a:PlantPoint,b:PlantPoint):PlantPoint=>[f(f(a[0]+b[0])/2),f(f(a[1]+b[1])/2),f(f(a[2]+b[2])/2)];
 
 /** Inputs are already transformed collision vertices, not render-mesh vertices.

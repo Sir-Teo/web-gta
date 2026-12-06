@@ -29,6 +29,8 @@ export interface FxWorld {
  random():number;
  /** CWorld::ProcessVerticalLine for FX_INFO_GROUNDCOLLIDE: highest ground at or below `top` down to `bottom`. */
  ground?(x:number,y:number,top:number,bottom:number):{z:number;normal:FxVec}|undefined;
+ /** CWeather::AddRain's vertical line from z = 40 to −40, over buildings and dummies. */
+ rainGround?(x:number,y:number):number|undefined;
  /** CWaterLevel::GetWaterLevelNoWaves for float/underwater particles. */
  waterLevel?(x:number,y:number):number|undefined;
  /** Camera frustum test used by FxManager_c::ShouldCreate (native space). */
@@ -73,7 +75,10 @@ const infoTime=(info:FxInfoBlueprint,currentTime:number,mult:number,length:numbe
 function randomDirection(world:FxWorld):FxVec{const v:FxVec=[world.random()*2-1,world.random()*2-1,world.random()*2-1],l=Math.hypot(...v);return l>0?[v[0]/l,v[1]/l,v[2]/l]:[0,0,0];}
 export class NativeFxPrim {
  readonly particles:FxParticle[]=[];
+ private immediateEmission?:EmissionInfo;
  constructor(readonly bp:FxPrimBlueprint,readonly system:FxSystemBlueprint,readonly manager:NativeFxManager){}
+ /** Direct AddParticle calls sample time zero. Their emission rate is unused. */
+ emissionAtBirth(){return this.immediateEmission??=processEmission(this.bp,0,0,this.system.length,false);}
  /** FxEmitterBP_c::Update. */
  update(dt:number){
   for(let i=0;i<this.particles.length;i++){
@@ -204,7 +209,7 @@ export class NativeFxSystem {
  }
  /** FxEmitter_c::AddParticle (position overload). */
  private addEmitterParticle(emitter:Emitter,pos:FxVec,vel:FxVec,timeSince:number,mult:FxPrtMult,rotZ:number,brightness:number,createLocal:boolean){
-  const emission=processEmission(emitter.prim.bp,0,0,this.bp.length,this.useConstTime);
+  const emission=emitter.prim.emissionAtBirth();
   let matrix=fxTranslation(...pos);if(this.parent)matrix=fxMultiply(matrix,this.parent);
   const world=emitter.prim.bp.matrix?fxMultiply(primMatrix(emitter.prim.bp),matrix):matrix;
   const particle=this.manager.createParticle(emitter.prim,this,emission,world,vel,timeSince,mult,brightness,createLocal);

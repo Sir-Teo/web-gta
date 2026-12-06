@@ -19,6 +19,14 @@ test('a rejected mission rider impact spends no armour',()=>{
  const ped:ScriptRiderDamageState={health:100,armour:100,invulnerable:false,proofs:bulletProof};
  expect(scriptRiderShot(ped,25,22,true)).toBeUndefined();expect(ped.armour).toBe(100);
 });
+test('a mission rider reports the attacker and weapon from accepted hits only',()=>{
+ const ped:ScriptRiderDamageState={health:100,invulnerable:false,proofs:{...bulletProof,bullet:false}};
+ expect(scriptRiderShot(ped,25,22,true)).toBe('hit');
+ expect(ped).toMatchObject({lastDamagedBy:{player:true},lastWeaponDamage:22});
+ ped.proofs!.bullet=true;
+ expect(scriptRiderShot(ped,1000,34,false)).toBeUndefined();
+ expect(ped).toMatchObject({lastDamagedBy:{player:true},lastWeaponDamage:22});
+});
 test.each([22,34,38])('a seated mission ped rejects weapon %s from player and NPC sources while bullet proof',weapon=>{
  for(const byPlayer of [false,true]){
   const ped:ScriptRiderDamageState={health:100,invulnerable:false,proofs:{...bulletProof}};

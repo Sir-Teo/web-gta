@@ -149,7 +149,7 @@ const TOUCH_MENU:Readonly<Record<string,string>>={GO_FORWARD:'▲',GO_BACK:'▼'
 /** How the HUD's text names controls: by the keys, the touch buttons (the steering as the settings give it, a script
  * menu's own while one is up), or a game controller's buttons while one is played; flying, by an aircraft's buttons.
  * A touch screen whose keyboard is being played (`keys`, a tablet's) names the keys. */
-interface ControlNaming{touch:boolean;steering:'stick'|'arrows'|'tilt';flying:boolean;menu?:boolean;pad?:'playstation'|'xbox';keys?:boolean}
+interface ControlNaming{touch:boolean;steering:'stick'|'arrows'|'tilt';flying:boolean;jetpack?:boolean;menu?:boolean;pad?:'playstation'|'xbox';keys?:boolean}
 let naming:ControlNaming={touch:false,steering:'stick',flying:false},controlNames=BROWSER_CONTROLS,touchNames=false;
 function rebuildControlNames(){
  const touch=naming.touch&&!naming.keys;
@@ -163,8 +163,8 @@ function rebuildControlNames(){
 export function useTouchControlNames(touch:boolean,steering=naming.steering,flying=naming.flying){
  naming=touch?{...naming,touch,steering,flying}:{touch:false,steering:'stick',flying:false};rebuildControlNames();
 }
-/** Whether the player flies, and which game controller (if any) is being played, for the names. */
-export function setControlNaming(next:{flying?:boolean;menu?:boolean;pad?:'playstation'|'xbox'|undefined;keys?:boolean}){
+/** The active flight, menu, and input context for naming controls. */
+export function setControlNaming(next:Partial<Omit<ControlNaming,'touch'|'steering'>>){
  naming={...naming,...next};rebuildControlNames();
 }
 /** What HUD text calls a control now (its key, touch button or pad button), or undefined for one with no name. */
@@ -176,7 +176,14 @@ export function controlNaming():'keys'|'touch'|'playstation'|'xbox'{return namin
 const NAMED=new Map<string,readonly string[]>();
 export function controlsNamedIn(text:string):readonly string[]{return NAMED.get(text)??[];}
 /** Insert the active input names while retaining the other native formatting tags for font measurement. */
-export function gxtControlKeyText(text:string,named?:string[]){return text.replace(/~k~~([A-Z0-9_]+)~/g,(_,action:string)=>{named?.push(action);return controlNames[action]??action.replace(/_/g,' ');});}
+export function gxtControlKeyText(text:string,named?:string[]){
+ return text.replace(/~k~~([A-Z0-9_]+)~/g,(_,action:string)=>{
+  // The mission calls the standard pad's ascent and descent sprint and jump. The browser uses jump for thrust.
+  const bound=naming.jetpack&&!naming.menu?(jetpackControls[action]??action):action;
+  named?.push(bound);return controlNames[bound]??bound.replace(/_/g,' ');
+ });
+}
+const jetpackControls:Readonly<Record<string,string>>={PED_SPRINT:'PED_JUMPING',PED_JUMPING:'PED_SPRINT'};
 /** Resolve control names/newlines for the HUD. Script atlas text retains palette/highlight tags;
  * ordinary DOM HUD callers keep plain text. Both forms retain touch control discovery. */
 export function gxtHudText(text:string,preserveColours=false){

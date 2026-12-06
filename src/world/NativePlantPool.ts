@@ -27,6 +27,8 @@ export class NativePlantPool {
  get size(){return 256-this.free.length;}
  /** Snapshot in native render order: slot order, most recently added first. */
  triangles(){return this.lists.flat();}
+ /** A live lookup so lazy candidate scans see releases made earlier in the update. */
+ allocatedTriangles(entity:string):ReadonlyMap<number,AllocatedPlantTriangle>|undefined{return this.entities.get(entity);}
 
  updateEntity(entity:string,camera:PlantPoint,candidates:Iterable<NativePlantCandidate>,phase?:number){
   requireAsset(!!entity,'Missing plant entity identity.');

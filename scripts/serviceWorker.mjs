@@ -16,7 +16,7 @@ const PAGES=new Set([new URL(PAGE).pathname,new URL(self.registration.scope).pat
 // The game's own data under play/ (the start package, the world manifest, audio banks, scripts, the map): fetched as
 // ever and kept, so an installed game started without a connection plays on what it fetched before. The world's
 // chunks, packed resources and directories are kept already, by their checksum (staticWorldArchive): not twice.
-const PLAY=new URL(scoped('play/')).pathname,PLAY_CACHE='web-gta-play-v1',PLAY_KEPT_ELSEWHERE=new RegExp('^world/(?:int/)?(?:chunks/|directory[.]bin$)|^world/packed/');
+const PLAY=new URL(scoped('play/')).pathname,PLAY_CACHE='web-gta-play-v1',PLAY_KEPT_ELSEWHERE=new RegExp('^world/(?:(?:int|cut)/)?(?:chunks/|directory[.]bin$)|^world/packed/');
 self.addEventListener('install',event=>{event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll([...PRECACHED])).then(()=>self.skipWaiting()));});
 // The previous build's shell stays (caches.keys() lists in creation order): a page loaded before this deploy still
 // imports its own chunks later (a car, a mission), and the server has replaced them. Older ones go.

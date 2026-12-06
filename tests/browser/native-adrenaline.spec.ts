@@ -11,6 +11,7 @@ test('an adrenaline pill gives CJ 20 s of adrenaline and full stamina',async({pa
   const out={adrenaline:sim.player.adrenaline,stamina:sim.player.stamina,exhausted:sim.player.sprintExhausted,active:pickups.snapshot().active};
   pickups.dispose();sim.dispose();return out;
  });
- expect(result).toEqual({adrenaline:20,stamina:100,exhausted:false,active:0});
+ // ResetSprintEnergy sets 450 energy units at the starting stamina stat of 100.
+ expect(result).toEqual({adrenaline:20,stamina:450,exhausted:false,active:0});
  expect(errors).toEqual([]);
 });

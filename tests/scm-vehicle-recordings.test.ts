@@ -38,13 +38,15 @@ describe('the recordings a script plays a car along',()=>{
   expect(game.vehicleRecordings.references(101)).toBe(1);
   const going=run(build(scmOpcode('IS_PLAYBACK_GOING_ON_FOR_CAR'),[7]),game);
   expect(going.condition).toBe(true);
+  run(build(scmOpcode('REQUEST_CAR_RECORDING'),[101]),game);
+  expect(run(build(scmOpcode('HAS_CAR_RECORDING_BEEN_LOADED'),[101]),game).condition).toBe(true);
+  expect(game.vehicleRecordings.references(101)).toBe(1);
   // A held file is not removed.
   run(build(scmOpcode('REMOVE_CAR_RECORDING'),[101]),game);
   expect(game.vehicleRecordings.hasRecordingFileBeenLoaded(101)).toBe(true);
   run(build(scmOpcode('STOP_PLAYBACK_RECORDED_CAR'),[7]),game);
   expect(game.vehicleRecordings.playing).toBe(0);
   expect(game.vehicleRecordings.references(101)).toBe(0);
-  run(build(scmOpcode('REMOVE_CAR_RECORDING'),[101]),game);
   expect(game.vehicleRecordings.hasRecordingFileBeenLoaded(101)).toBe(false);
  });
 

@@ -12,7 +12,7 @@ function fixture(){
  const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,1,-5));
  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(1,.8,1),body);sim.world.step();
  const damage=vi.fn(()=>false),car={car:{body},health:1000,wrecked:false,canBeDamaged:true,tyresDontBurst:true,damage};
- const weapons=new WeaponSystem(sim,()=>undefined,()=>({cars:[car],boats:[]} as any));weapons.installNative(data);weapons.inventory.select(34);weapons.firstPerson='sniper';weapons.aiming=true;
+ const weapons=new WeaponSystem(sim,()=>undefined,()=>({cars:[car],boats:[]} as any));weapons.installNative(data);weapons.inventory.refill();weapons.inventory.select(34);weapons.firstPerson='sniper';weapons.aiming=true;
  const target:SeatedTarget<any>={car,seat:0,local:{x:0,y:0,z:0},kind:'traffic',head:{x:0,y:1,z:-5},noCriticalHits:true},seated=vi.fn((_target:SeatedTarget<any>,_damage:number,_weapon:number)=> 'hit' as const),crime=vi.fn(),practice=vi.fn();
  weapons.seatedPeds=()=>[target];weapons.onSeatedShot=seated;weapons.onCrime=crime;weapons.onHit=practice;
  const fire=()=>weapons.fire({origin:{x:0,y:1.1,z:0},direction:{x:0,y:0,z:-1}});

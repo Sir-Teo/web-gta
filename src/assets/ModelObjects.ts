@@ -294,24 +294,39 @@ export function flattenStaticModel(root: THREE.Object3D) {
   root.updateMatrixWorld(true);
   return dropped;
 }
-export function placedModelObjects(model: DffModel, textures: ModelTexture[], placements: IplInstance[], pool = new TexturePool(), options: { buildingLighting?: BuildingLightingState; worldLighting?:boolean; ambient?:NativeAmbientState; flatten?:boolean } = {}, shared?: { sources: ModelObjectPool; key: string }) {
+class PlacedModelGroup extends THREE.Group {
+  staticWorldMatrices = false;
+
+  override updateMatrixWorld(force?: boolean) {
+    // Three still visits descendants with matrixWorldAutoUpdate disabled. These placements already have
+    // their world matrices, and physics-driven movement updates the affected placement directly.
+    if (force || this.matrixWorldNeedsUpdate || !this.staticWorldMatrices) super.updateMatrixWorld(force);
+  }
+}
+
+export function placedModelObjects(model: DffModel, textures: ModelTexture[], placements: IplInstance[], pool = new TexturePool(), options: { buildingLighting?: BuildingLightingState; worldLighting?:boolean; ambient?:NativeAmbientState; flatten?:boolean; staticWorldMatrices?:boolean } = {}, shared?: { sources: ModelObjectPool; key: string }) {
   const triangles = model.atomics.filter(a => a.flags & 4).reduce((sum, a) => sum + model.geometries[a.geometry].indices.length / 3, 0);
   if (!placements.length || placements.length > 4096 || placements.length * triangles > 2000000 || placements.length * (model.frames.length + model.atomics.length) > 100000) throw new Error('Placement preview exceeds its instance, triangle or hierarchy limit.');
-  const source = shared ? shared.sources.acquire(shared.key, () => modelObject(model, textures, undefined, pool, options), modelGeometryBytes(model) + (RETAINED_MODELS.textures ? modelTextureBytes(textures) : 0), model.geometries.length ? { model, textures } : undefined) : modelObject(model, textures, undefined, pool, options), root = new THREE.Group(), skeletons = new Set<THREE.Skeleton>();
+  const source = shared ? shared.sources.acquire(shared.key, () => modelObject(model, textures, undefined, pool, options), modelGeometryBytes(model) + (RETAINED_MODELS.textures ? modelTextureBytes(textures) : 0), model.geometries.length ? { model, textures } : undefined) : modelObject(model, textures, undefined, pool, options), root = new PlacedModelGroup(), skeletons = new Set<THREE.Skeleton>();
   root.matrixAutoUpdate = false;
   let disposed=false;
   const dispose = () => { if(disposed)return;disposed=true;root.removeFromParent();skeletons.forEach(s => s.dispose()); skeletons.clear(); if (shared) shared.sources.release(shared.key); else source.dispose(); };
   try {
    const clonesAt = clock();
    if (options.flatten) flattenStaticModel(source.root);
+   let hasBones = false;
    for (const placement of placements) {
     modelBuildStats.clones++;
     const instance = cloneSkinned(source.root);
-    instance.traverse(object => { if (object instanceof THREE.SkinnedMesh) skeletons.add(object.skeleton); });
+    instance.traverse(object => {
+      if (object instanceof THREE.SkinnedMesh) skeletons.add(object.skeleton);
+      if (object instanceof THREE.Bone) hasBones = true;
+    });
     instance.matrixAutoUpdate = false;
     instance.matrix.copy(placementMatrix(placement)); root.add(instance);
    }
    root.updateMatrixWorld(true);
+   root.staticWorldMatrices = !!options.staticWorldMatrices && !hasBones && !skeletons.size;
    modelBuildStats.clonesMs += clock() - clonesAt;
    // Validate from the single-model bounds (box math) instead of walking
    // every cloned vertex: identical limits, no per-region vertex traversal.

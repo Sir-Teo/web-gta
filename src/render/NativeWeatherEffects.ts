@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {projectCorona} from './coronaProjection';
 import {GAME_CAMERA_FOV} from './cameraProjection';
+import {GrainRaster} from './GrainRaster';
 const lineVertex=`attribute vec4 lineColor;varying vec4 vColor;
 void main(){vColor=lineColor;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`;
 const displayFragment=`varying vec4 vColor;
@@ -30,7 +31,7 @@ export class NativeWeatherEffects {
  /** CPostEffects s_CurrentStrength for the rain grain. */
  grainStrength=0;
  private lines:THREE.LineSegments<THREE.BufferGeometry,THREE.ShaderMaterial>;
- private grain:THREE.Mesh<THREE.PlaneGeometry,THREE.ShaderMaterial>;private grainPixels=new Uint8Array(256*256*4);private grainTexture:THREE.DataTexture;
+ private grain:THREE.Mesh<THREE.PlaneGeometry,THREE.ShaderMaterial>;private readonly grainRaster=new GrainRaster();
  private rainbow:THREE.Mesh<THREE.PlaneGeometry,THREE.ShaderMaterial>[];
  private grainFrame?:number;
  private forward=new THREE.Vector3();private position=new THREE.Vector3();
@@ -38,11 +39,10 @@ export class NativeWeatherEffects {
   const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(RAIN_STREAKS*6),3).setUsage(THREE.DynamicDrawUsage));geometry.setAttribute('lineColor',new THREE.BufferAttribute(new Float32Array(RAIN_STREAKS*8),4).setUsage(THREE.DynamicDrawUsage));
   this.lines=new THREE.LineSegments(geometry,new THREE.ShaderMaterial({vertexShader:lineVertex,fragmentShader:displayFragment,transparent:true,depthWrite:false,depthTest:true,blending:THREE.NormalBlending}));
   this.lines.name='Native rain streaks';this.lines.frustumCulled=false;this.lines.visible=false;this.lines.renderOrder=6;
-  this.grainTexture=new THREE.DataTexture(this.grainPixels,256,256,THREE.RGBAFormat);this.grainTexture.wrapS=this.grainTexture.wrapT=THREE.RepeatWrapping;this.grainTexture.magFilter=this.grainTexture.minFilter=THREE.LinearFilter;this.grainTexture.colorSpace=THREE.NoColorSpace;
-  this.grain=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({uniforms:{raster:{value:this.grainTexture},uvScale:{value:new THREE.Vector2(1,1)},strength:{value:0}},transparent:true,depthTest:false,depthWrite:false,blending:THREE.NormalBlending,
+  this.grain=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({uniforms:{raster:{value:this.grainRaster.texture},uvScale:{value:new THREE.Vector2(1,1)},strength:{value:0}},transparent:true,depthTest:false,depthWrite:false,blending:THREE.NormalBlending,
    vertexShader:'uniform vec2 uvScale;varying vec2 vUv;void main(){vUv=vec2(uv.x,1.-uv.y)*uvScale;gl_Position=vec4(position.xy,0.,1.);}',
    // SRCALPHA/INVSRCALPHA with white vertex colour and alpha = strength: the grey byte is both colour and alpha.
-   fragmentShader:`uniform sampler2D raster;uniform float strength;varying vec2 vUv;void main(){vec4 t=texture2D(raster,vUv);vec4 c=vec4(t.rgb,t.a*strength);c.rgb=mix(pow((c.rgb+.055)/1.055,vec3(2.4)),c.rgb/12.92,step(c.rgb,vec3(.04045)));gl_FragColor=c;
+   fragmentShader:`uniform sampler2D raster;uniform float strength;varying vec2 vUv;void main(){float noise=texture2D(raster,vUv).r;vec4 c=vec4(vec3(noise),noise*strength);c.rgb=mix(pow((c.rgb+.055)/1.055,vec3(2.4)),c.rgb/12.92,step(c.rgb,vec3(.04045)));gl_FragColor=c;
     #include <colorspace_fragment>
    }`}));
   this.grain.name='Native rain grain';this.grain.frustumCulled=false;this.grain.visible=false;this.grain.renderOrder=1000;
@@ -72,7 +72,7 @@ export class NativeWeatherEffects {
    for(let f=0;f<frames;f++)if(input.rain>0||this.grainStrength!==0){const target=128*input.rain;if(this.grainStrength<target)this.grainStrength++;else if(this.grainStrength>target)this.grainStrength--;this.grainStrength=Math.max(0,this.grainStrength);}
    const strength=Math.trunc(this.grainStrength/4);
    this.grain.visible=strength>0&&!input.noRain&&!input.underwater&&cam.z<=900;
-   if(this.grain.visible){for(let i=0;i<this.grainPixels.length;i+=4){const v=Math.trunc(this.random()*256);this.grainPixels[i]=this.grainPixels[i+1]=this.grainPixels[i+2]=this.grainPixels[i+3]=v;}this.grainTexture.needsUpdate=true;
+   if(this.grain.visible){this.grainRaster.refresh(this.random);
     // SCREEN_STRETCH_X(1.5) texture repeats across the width, scaled by height / width vertically.
     const ux=1.5*viewport.width/640;this.grain.material.uniforms.uvScale.value.set(ux,viewport.height/viewport.width*ux);this.grain.material.uniforms.strength.value=strength/255;}
   }
@@ -109,5 +109,5 @@ export class NativeWeatherEffects {
   positions.needsUpdate=true;colors.needsUpdate=true;
  }
  snapshot(){return {rainStrength:this.rainParticleStrength,grain:this.grainStrength,streaks:this.lines.visible,rainbow:this.rainbow.some(m=>m.visible)};}
- dispose(){this.lines.removeFromParent();this.lines.geometry.dispose();this.lines.material.dispose();this.grain.removeFromParent();this.grain.geometry.dispose();this.grain.material.dispose();this.grainTexture.dispose();for(const m of this.rainbow){m.removeFromParent();m.geometry.dispose();m.material.dispose();}}
+ dispose(){this.lines.removeFromParent();this.lines.geometry.dispose();this.lines.material.dispose();this.grain.removeFromParent();this.grain.geometry.dispose();this.grain.material.dispose();this.grainRaster.texture.dispose();for(const m of this.rainbow){m.removeFromParent();m.geometry.dispose();m.material.dispose();}}
 }

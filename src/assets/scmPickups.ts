@@ -1,21 +1,9 @@
 import {requireAsset} from './binary';
 import {nativePickupCoordinate} from './nativePickupPosition';
-import {readScmHeader,decodeScmInstructions,type ScmInstruction,type ScmParameter} from './scm';
+import {readScmHeader,decodeScmInstruction,decodeScmInstructions,type ScmInstruction,type ScmParameter} from './scm';
 import type {IdeAssociation} from './ide';
-/** ePickupType. */
-export const PICKUP_TYPE={none:0,inShop:1,onStreet:2,once:3,onceTimeout:4,onceTimeoutSlow:5,collectable1:6,money:8,onStreetSlow:15,assetRevenue:16,propertyLocked:17,propertyForSale:18,moneyDoesntDisappear:19,snapshot:20,onceForMission:22} as const;
-export type PickupCategory='weapon'|'health'|'armour'|'bribe'|'info'|'save'|'snapshot'|'horseshoe'|'oyster'|'propertyLocked'|'propertyForSale'|'revenue'|'keycard'|'briefcase'|'clothes'|'adrenaline'|'money'|'jetpack'|'other';
-export interface ScmPickup {
- /** Stable save key: model and rounded source position (kept across native storage corrections). */
- id:string;command:string;section:string;offset:number;
- modelId:number;model:string;dictionary:string;type:number;category:PickupCategory;
- /** Explicit CREATE_PICKUP_WITH_AMMO count, or 0 for AmmoForWeapon_OnStreet. */
- ammo:number;price?:number;text?:string;revenueLimit?:number;revenueRate?:number;
- position:[number,number,number];
-}
-/** The pickup kind a model stands for: a weapon model, or one of the MI_PICKUP_* models by name. */
-export const pickupCategory=(definition:{section:string;model:string}):PickupCategory=>definition.section==='weap'?'weapon':CATEGORY[definition.model.toLowerCase()]??'other';
-const CATEGORY:Record<string,PickupCategory>={health:'health',bodyarmour:'armour',bribe:'bribe',info:'info',pickupsave:'save',camerapickup:'snapshot',cj_horse_shoe:'horseshoe',cj_oyster:'oyster',property_locked:'propertyLocked',property_fsale:'propertyForSale',bigdollar:'revenue',keycard:'keycard',briefcase:'briefcase',clothesp:'clothes',adrenaline:'adrenaline',money:'money'};
+import {PICKUP_TYPE,assetRevenueKey,pickupCategory,type ScmPickup} from './pickupTypes';
+export {INTERIOR_HEIGHT,PICKUP_TYPE,pickupCategory,type PickupCategory,type ScmPickup} from './pickupTypes';
 /** Operand layouts; commands without a model operand imply their model and pickup type (handlers not reversed). */
 const LAYOUT:Record<string,{fields:readonly string[];model?:string;type?:number}>={
  CREATE_PICKUP:{fields:['model','type','x','y','z']},
@@ -27,8 +15,25 @@ const LAYOUT:Record<string,{fields:readonly string[];model?:string;type?:number}
  CREATE_HORSESHOE_PICKUP:{fields:['x','y','z'],model:'cj_horse_Shoe',type:PICKUP_TYPE.once},
  CREATE_OYSTER_PICKUP:{fields:['x','y','z'],model:'CJ_OYSTER',type:PICKUP_TYPE.once},
 };
-/** CPopulation::PopulateInterior treats heights of 900 and above as interior space. */
-export const INTERIOR_HEIGHT=900;
+/** Map a saved revenue site back to the handle variable named by the loaded script. The authored commands use
+ * literal float points; scan just those signatures so platform-specific opcodes elsewhere do not affect restoration. */
+export function readProtectionPickupGlobals(bytes:Uint8Array){
+ const {entry,chunks}=readScmHeader(bytes),globalsEnd=chunks[0].end;
+ const sites=new Map<string,number|null>();
+ for(let at=bytes.indexOf(0xa6,entry);at!==-1;at=bytes.indexOf(0xa6,at+1)){
+  if(bytes[at+1]!==4||bytes[at+2]!==6||bytes[at+7]!==6||bytes[at+12]!==6)continue;
+  let command:ScmInstruction;
+  try{command=decodeScmInstruction(bytes,at);}catch{continue;}
+  const [x,y,z,,,output]=command.parameters;
+  if(command.name!=='CREATE_PROTECTION_PICKUP'||output?.type!==2||typeof output.value!=='number')continue;
+  const offset=output.value;
+  if(offset<8||offset%4!==0||offset+4>globalsEnd||typeof x.value!=='number'||typeof y.value!=='number'||typeof z.value!=='number'||
+     !Number.isFinite(x.value)||!Number.isFinite(y.value)||!Number.isFinite(z.value))continue;
+  const key=assetRevenueKey([x.value,y.value,z.value]),known=sites.get(key);
+  sites.set(key,known===undefined||known===offset?offset:null);
+ }
+ return sites;
+}
 /** New-game pickups: MAIN's initialization block up to its first START_NEW_SCRIPT, then the INITIAL and INITIL2 missions.
  * Instructions are read in order with straight-line literal global writes resolved; no branches run. */
 export function readInitialPickups(bytes:Uint8Array,definitions:readonly IdeAssociation[]){

@@ -22,3 +22,24 @@ test('a bank that keeps failing stops being fetched after three retries',async()
  for(const wait of [0,5000,20000,60000,120000,600000]){await vi.advanceTimersByTimeAsync(wait);loader.loadSoundBank(5,7);await settle();}
  expect(calls).toBe(4);
 });
+test('reselecting a resident bank cancels a pending single sound for the same slot',async()=>{
+ const loader=new NativeBankLoader(manifest,async()=>bytes);
+ expect(await loader.loadSoundBankAsync(5,26)).toBe(true);
+ let release!:(sound:import('../src/audio/native/NativeSoundManager').NativeBankSound)=>void;
+ loader.otherSound=()=>new Promise(resolve=>{release=resolve;});
+ const pending=loader.loadSoundAsync(147,0,26);
+ expect(await loader.loadSoundBankAsync(5,26)).toBe(true);
+ release({samples:new Float32Array(1),sampleRate:8000,headroom:0,loopStart:-1});
+ expect(await pending).toBe(false);
+ expect(loader.isSoundBankLoaded(5,26)).toBe(true);
+});
+test('a whole-bank request expands a slot holding one sound from that bank',async()=>{
+ const loader=new NativeBankLoader(manifest,async()=>bytes);
+ loader.otherSound=async()=>({samples:new Float32Array(1),sampleRate:8000,headroom:0,loopStart:-1});
+ expect(await loader.loadSoundAsync(5,0,26)).toBe(true);
+ expect(loader.isSoundBankLoaded(5,26)).toBe(true);
+ expect(loader.isWholeBankLoaded(5,26)).toBe(false);
+ expect(await loader.loadSoundBankAsync(5,26)).toBe(true);
+ expect(loader.isWholeBankLoaded(5,26)).toBe(true);
+ expect(loader.isSoundLoaded(5,0,26)).toBe(false);
+});

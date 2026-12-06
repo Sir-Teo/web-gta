@@ -23,7 +23,7 @@ async function waitForModel(page:Page,ref:{sourceName:string;format:string;index
  await page.waitForFunction(({ref,name})=>(window as any).__game.terrainForProfiling()?.parts.some((p:any)=>p.name.toLowerCase()===name&&p.sourceRefs?.some((r:any)=>r.sourceName===ref.sourceName&&r.format===ref.format&&r.index===ref.index)),{ref,name},{timeout:60000});
 }
 
-test('DECON’s original building swaps replace the excavation’s visible model and COL, restore it and survive streaming',async({page})=>{
+test('DECON’s building swaps change the excavation and survive streaming and a safehouse checkpoint',async({page})=>{
  test.setTimeout(300000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});await endStoryMission(page);
  await page.evaluate(()=>{const g=(window as any).__game;g.missionForProfiling().runtime.world.setPedCoordinates(1,-2073,250,38);g.sim.player.health=10000;});
  await page.waitForFunction(()=>(window as any).__game.terrainForProfiling()?.parts.some((p:any)=>p.name.toLowerCase()==='hubhole1_sfse'),undefined,{timeout:90000});
@@ -46,5 +46,62 @@ test('DECON’s original building swaps replace the excavation’s visible model
  await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,-2073,250,38));
  await waitForModel(page,before.ref,'hubhole4_sfse');
  const returned=(await snapshot(page,before.ref))!;expect(returned.ref).toEqual(before.ref);expect(returned.signature).toBe(filled.signature);expect(returned.meshes).toBeGreaterThan(0);
- const state=await page.evaluate(()=>{const m=(window as any).__game.missionForProfiling();return {skipped:m.snapshot().skipped,gaveUp:m.snapshot().gaveUp};});expect(state).toEqual({skipped:[],gaveUp:[]});expect(errors).toEqual([]);
+ const scriptState=()=>page.evaluate(()=>{const m=(window as any).__game.missionForProfiling();return {skipped:m.snapshot().skipped,gaveUp:m.snapshot().gaveUp};});
+ expect(await scriptState()).toEqual({skipped:[],gaveUp:[]});
+
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,2490,-1668,14));
+ await page.waitForFunction(()=>{const g=(window as any).__game,s=g.state();return Math.abs(s.player.position.x-2490)<10&&s.player.grounded&&!s.terrainHold&&g.groundAt(2495.33,1690.75,16)!==null;},undefined,{timeout:90000});
+ await page.evaluate(()=>{const g=(window as any).__game,floor=g.groundAt(2495.33,1690.75,16);if(floor===null)throw new Error('The house entrance has not streamed.');g.placePlayer(2495.33,floor,1690.75);});
+ const inside=()=>page.waitForFunction(()=>{const s=(window as any).__game?.state();return s?.lighting.area===3&&!s.entryExits.loading&&s.player.grounded&&!s.terrainHold&&s.fadeAlpha===0;},undefined,{timeout:90000});
+ await inside();
+ await page.evaluate(async()=>{
+  const path='/src/assets/scmSavePoints.ts',{readInitialSavePoints}=await import(path);
+  const bytes=new Uint8Array(await(await fetch('/play/world/files/scripts/main.scm')).arrayBuffer());
+  const [x,y,z]=readInitialSavePoints(bytes).find((p:any)=>p.slot===0).pickup;
+  const g=(window as any).__game,floor=g.groundAt(x,-y,z+1);
+  if(floor===null)throw new Error('No supporting floor under the original save disc.');
+  g.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,x,y,floor);
+ });
+ await page.getByRole('dialog',{name:'Save game'}).getByRole('button',{name:'Save checkpoint'}).click({timeout:15000});
+ await expect(page.locator('.prompt')).toContainText('Game saved.',{timeout:15000});
+ const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!));
+ expect(saved.savedLocation.area).toBe(3);
+ expect(saved.buildingSwaps).toEqual({datasetIdentity:expect.stringMatching(/^static-world:/),rows:[[before.ref.sourceName.toLowerCase(),before.ref.index,'hubhole1_sfse','hubhole4_sfse']]});
+
+ await page.reload();await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});await inside();
+ await page.evaluate(()=>{
+  const mission=(window as any).__game.missionForProfiling();
+  mission.runtime.game.currentArea=0;
+  mission.adapterRef.setPedAreaVisible(1,0);
+  mission.adapterRef.setPedCoordinates(1,-2073,250,38);
+ });
+ await page.waitForFunction(ref=>(window as any).__game.terrainForProfiling()?.parts.some((part:any)=>part.sourceRefs?.some((row:any)=>row.sourceName===ref.sourceName&&row.format===ref.format&&row.index===ref.index)),before.ref,{timeout:90000});
+ const reloaded=(await snapshot(page,before.ref))!;
+ const surfaceProfile=(value:typeof filled)=>value.heights.map((hit:any)=>hit&&{y:hit.y,model:hit.model,material:hit.material});
+ expect(reloaded.name).toBe('hubhole4_sfse');expect(reloaded.signature).toBe(filled.signature);expect(surfaceProfile(reloaded)).toEqual(surfaceProfile(filled));
+ expect(reloaded.ledger.tracked).toEqual(filled.ledger.tracked);
+ expect(await scriptState()).toEqual({skipped:[],gaveUp:[]});
+
+ // Keep the real safehouse checkpoint ledger and stage an outdoor checkpoint beside the swapped building.
+ await page.evaluate(()=>{
+  const key='web-gta.progress.v1',save=JSON.parse(localStorage.getItem(key)!);
+  save.savedLocation={...save.savedLocation,x:-2073,y:250,z:38,area:0,enexStack:[]};
+  localStorage.setItem(key,JSON.stringify(save));
+ });
+ await page.addInitScript(ref=>{
+  const w=window as any;
+  const capture=()=>{
+   const scene=w.__game?.terrainForProfiling();
+   const first=scene?.parts.find((part:any)=>part.sourceRefs?.some((row:any)=>row.sourceName===ref.sourceName&&row.format===ref.format&&row.index===ref.index));
+   if(first)w.firstCheckpointBuilding=first.name;
+   else requestAnimationFrame(capture);
+  };
+  requestAnimationFrame(capture);
+ },before.ref);
+ await page.reload();await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
+ await page.waitForFunction(()=>(window as any).firstCheckpointBuilding!==undefined,undefined,{timeout:90000});
+ expect(await page.evaluate(()=>(window as any).firstCheckpointBuilding)).toBe('hubhole4_sfse');
+ const first=(await snapshot(page,before.ref))!;
+ expect(first.signature).toBe(filled.signature);expect(surfaceProfile(first)).toEqual(surfaceProfile(filled));
+ expect(errors).toEqual([]);
 });

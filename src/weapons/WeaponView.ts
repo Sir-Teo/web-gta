@@ -10,12 +10,16 @@ import type {WeaponSystem} from './WeaponSystem';
 /** Guns whose poses come from native animation association groups. */
 const groupedKind=(kind:string)=>['bullet','shotgun','flame','spray','extinguisher','rocket','guided'].includes(kind);
 const upperBodyKind=(kind:string)=>['bullet','shotgun','flame','spray','extinguisher'].includes(kind);
-/** RenderWeaponPedsForPC left gun: left-hand matrix, 180 degrees about X, then (0.04,-0.05,0). */
 interface WornGoggles {id:number;owner:NativeCharacter;object?:ReturnType<typeof modelObject>}
+/** RenderWeaponPedsForPC left gun: left-hand matrix, 180 degrees about X, then (0.04,-0.05,0). */
 const LEFT_WEAPON=new Matrix4().makeRotationX(Math.PI).multiply(new Matrix4().makeTranslation(.04,-.05,0));
+/** Position the pack on the assembled player's Spine bone, compensating for the rest tilt of Spine1. */
+const PARACHUTE_PACK_BONE=2;
+const PARACHUTE_PACK=new Matrix4().makeTranslation(.24,-.12,0).multiply(new Matrix4().makeRotationY(Math.PI/2));
 export class WeaponView {
  private catalog:ReturnType<typeof openWeaponAssets>;
  private held?:ReturnType<typeof modelObject>;
+ private heldPivot?:Group;
  private leftHeld?:ReturnType<typeof modelObject>;
  private projectileLoads=new Set<number>();
  private assets=new Map<string,WeaponAssets>();
@@ -67,7 +71,7 @@ export class WeaponView {
  private current(){return this.assets.get(this.key(this.selected,this.group));}
  async equip(id:number){
   const generation=++this.serial,w=weaponById(id)!,info=this.weapons.inventory.info(id),group=info?.animGroup&&groupedKind(w.kind)&&WEAPON_ANIM_GROUPS[info.animGroup]?info.animGroup:undefined,twin=!!info&&hasWeaponFlag(info,WEAPON_FLAG.twinPistol);
-  this.weapons.ready=false;this.selected=id;this.group=group;this.twin=twin;this.icon=undefined;this.crosshair=undefined;this.error=undefined;this.owner=this.character();this.held?.dispose();this.held=undefined;this.leftHeld?.root.userData.pivot?.removeFromParent();this.leftHeld?.dispose();this.leftHeld=undefined;this.character()?.setWeaponPose();this.character()?.setWeaponAim();this.character()?.setWeaponReload();
+  this.weapons.ready=false;this.selected=id;this.group=group;this.twin=twin;this.icon=undefined;this.crosshair=undefined;this.error=undefined;this.owner=this.character();this.clearHeld();this.leftHeld?.root.userData.pivot?.removeFromParent();this.leftHeld?.dispose();this.leftHeld=undefined;this.character()?.setWeaponPose();this.character()?.setWeaponAim();this.character()?.setWeaponReload();
   try{
    const key=this.key(id,group);let assets=this.assets.get(key);if(!assets){assets=await (await this.catalog).load(id,group,this.weapons.inventory.meleeCombo(id));this.assets.set(key,assets);while(this.assets.size>8)this.assets.delete(this.assets.keys().next().value!);}
    if(this.disposed||generation!==this.serial)return;
@@ -83,10 +87,16 @@ export class WeaponView {
    for(const clip of [assets.throwStart,assets.throwUp])if(clip)this.owner.installReactions({[clip.name.toLowerCase()]:clip},true);
    // The combo's swings (the style's own block for the fists): each attack, the ground and the moving one.
    const melee=assets.melee;if(melee)for(const clip of [...melee.attacks,melee.ground,melee.moving])if(clip)this.owner.installReactions({[clip.name.toLowerCase()]:clip});
-   const hand=this.owner.hand();
    const attach=(held:ReturnType<typeof modelObject>)=>{held.root.rotation.set(0,0,0);held.root.traverse(o=>{const index=o.userData.nativeFrame;if(index!==undefined&&assets!.asset!.model.frames[index].parent<0){o.matrix.identity();o.matrixWorldNeedsUpdate=true;}delete o.userData.nativeFrame;});};
    if(assets.asset){
-    this.held=modelObject(assets.asset.model,assets.asset.textures);attach(this.held);if(!hand)throw new Error('Character has no right-hand weapon attachment.');hand.add(this.held.root);
+    const parachute=w.kind==='parachute',bone=this.owner.hand(parachute?PARACHUTE_PACK_BONE:undefined);
+    if(!bone)throw new Error(parachute?'Character has no spine for the parachute pack.':'Character has no right-hand weapon attachment.');
+    this.held=modelObject(assets.asset.model,assets.asset.textures);attach(this.held);
+    if(parachute){
+     const pivot=this.heldPivot=new Group();pivot.name='Parachute pack';pivot.matrixAutoUpdate=false;pivot.matrix.copy(PARACHUTE_PACK);
+     pivot.add(this.held.root);bone.add(pivot);
+    }else bone.add(this.held.root);
+    this.held.root.visible=this.showHeld(w.kind);
     if(twin){const left=this.owner.hand(34);if(!left)throw new Error('Character has no left-hand weapon attachment.');this.leftHeld=modelObject(assets.asset.model,assets.asset.textures);attach(this.leftHeld);const pivot=new Group();pivot.matrixAutoUpdate=false;pivot.matrix.copy(LEFT_WEAPON);pivot.add(this.leftHeld.root);left.add(pivot);this.leftHeld.root.userData.pivot=pivot;}
    }
    if(id===46&&!this.canopy){const asset=await (await this.catalog).canopy();if(this.disposed||generation!==this.serial)return;this.canopy=modelObject(asset.model,asset.textures);this.canopyBinding=bindAnimation(asset.model,this.canopy.root,asset.clip);this.canopyBinding.sample(0);this.canopyPlayerClip=asset.playerClip;this.scene.add(this.canopy.root);this.canopy.root.visible=false;}
@@ -94,6 +104,9 @@ export class WeaponView {
    this.error=undefined;this.weapons.ready=true;
   }catch(e){if(generation===this.serial&&!this.disposed){this.error=String(e);this.weapons.ready=false;}}
  }
+ private clearHeld(){this.held?.dispose();this.held=undefined;this.heldPivot?.removeFromParent();this.heldPivot=undefined;}
+ /** PutOnGoggles sets m_DontPlaceInHand while the goggles are worn. */
+ private showHeld(kind:string){return this.visible()&&!((kind==='nightvision'||kind==='infrared')&&this.weapons.vision);}
  muzzle(left=false){let muzzle:import('three').Object3D|undefined;(left&&this.leftHeld?this.leftHeld:this.held)?.root.traverse(o=>{if(o.name.toLowerCase()==='gunflash')muzzle=o;});return muzzle?.getWorldPosition(new Vector3());}
  /** CPlayerPed::ProcessControl's minigun spin (0.025 a time step up to 0.45 while the use-gun task runs, 0.003 down
   * without it) and CPed::PreRenderAfterTest turning the held gun's minigun2 frame about its X axis by TimeStep × spin. */
@@ -121,8 +134,7 @@ export class WeaponView {
   const flash=inventory.cooldown>inventory.interval-.065;
   if(this.held)for(const b of this.held.materialBindings)if(b.source.texture.toLowerCase().startsWith('muzzle'))b.material.visible=flash&&this.weapons.lastHand==='right';
   if(this.leftHeld)for(const b of this.leftHeld.materialBindings)if(b.source.texture.toLowerCase().startsWith('muzzle'))b.material.visible=flash&&this.weapons.lastHand==='left';
-  // PutOnGoggles sets m_DontPlaceInHand while the goggles are worn.
-  if(this.held)this.held.root.visible=this.visible()&&w.kind!=='parachute'&&!((w.kind==='nightvision'||w.kind==='infrared')&&this.weapons.vision);
+  if(this.held)this.held.root.visible=this.showHeld(w.kind);
   this.updateGoggles(owner);if(this.goggles?.object)this.goggles.object.root.visible=this.visible();
   if(this.leftHeld)this.leftHeld.root.visible=this.visible(true);
   const active=new Set(this.weapons.projectiles.map(p=>p.id));for(const [id,view] of this.projectileViews)if(!active.has(id)){view.dispose();this.projectileViews.delete(id);}
@@ -146,5 +158,5 @@ export class WeaponView {
   if(!inventory.native||!(clipSeconds>0))return 1-inventory.reloading/total;
   return elapsed<clipSeconds*(this.twin?2:1)?elapsed%clipSeconds/clipSeconds:1;
  }
- dispose(){this.disposed=true;this.serial++;this.goggles?.object?.dispose();this.goggles=undefined;this.held?.dispose();this.leftHeld?.root.userData.pivot?.removeFromParent();this.leftHeld?.dispose();this.canopy?.dispose();for(const v of this.projectileViews.values())v.dispose();for(const p of this.particleViews)(p.material as MeshBasicMaterial).dispose();this.effects.removeFromParent();this.sphere.dispose();this.effectMaterial.dispose();this.assets.clear();}
+ dispose(){this.disposed=true;this.serial++;this.goggles?.object?.dispose();this.goggles=undefined;this.clearHeld();this.leftHeld?.root.userData.pivot?.removeFromParent();this.leftHeld?.dispose();this.canopy?.dispose();for(const v of this.projectileViews.values())v.dispose();for(const p of this.particleViews)(p.material as MeshBasicMaterial).dispose();this.effects.removeFromParent();this.sphere.dispose();this.effectMaterial.dispose();this.assets.clear();}
 }

@@ -7,7 +7,7 @@
 import type {IplCullZone} from '../assets/ipl';
 
 export const ZONE={camCloseIn:0x1,stairs:0x2,firstPerson:0x4,noRain:0x8,noPolice:0x10,loadCollision:0x40,tunnelTransition:0x80,
- policeAbandonCars:0x100,inRoomForAudio:0x200,fewerPeds:0x400,tunnel:0x800,militaryZone:0x1000,extraAirResistance:0x4000,fewerCars:0x8000} as const;
+ policeAbandonCars:0x100,inRoomForAudio:0x200,fewerPeds:0x400,tunnel:0x800,militaryZone:0x1000,tunnelLighting:0x2000,extraAirResistance:0x4000,fewerCars:0x8000} as const;
 /** CPopulation::FindPedDensityMultiplierCullZone (0x610F00): 0.6 in a fewer-peds zone. Its reversed caller,
  * FindNumberOfPedsWeCanPlaceOnBenches, truncates the product; AddToPopulation, which caps the street population,
  * is not reversed, so the port scales its own ped caps the same way as a stand-in. */
@@ -60,6 +60,7 @@ export class NativeCullZones {
   * the player's flags (refreshed every eighth frame) say stairs, and a stairs zone holds him now. */
  playerOnStairs(p:V3){return !!(this.player&ZONE.stairs)&&this.attributeZones.some(z=>(z.flags&ZONE.stairs)!==0&&z.def.contains(p));}
  get camNoRain(){return !!(this.camera&ZONE.noRain);}
+ get camTunnelLighting(){return !!(this.camera&ZONE.tunnelLighting);}
  get playerNoRain(){return !!(this.player&ZONE.noRain);}
  /** CCullZones::NoPolice: the player stands in a zone the police do not go into (POLICES_DONT_GO). */
  get noPolice(){return !!(this.player&ZONE.noPolice);}

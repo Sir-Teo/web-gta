@@ -1,5 +1,5 @@
 import {requireAsset} from '../assets/binary';
-import {PICKUP_TYPE} from '../assets/scmPickups';
+import {PICKUP_TYPE} from '../assets/pickupTypes';
 import {nativePickupCoordinate} from '../assets/nativePickupPosition';
 /* The pickups a script places. `CPickups::GenerateNewOne` (0x456F20) is one of the routines the reference
  * still calls into the executable, so the slot allocation and merging behind it are not known; what is known,
@@ -22,16 +22,24 @@ export class ScmPickups {
  private readonly pickups=new Map<number,ScmPickup>();
  private next=1;
  private uncollected=0;
+ private liveVersion=0;
  get count(){return this.pickups.size;}
- /** Records not yet collected, kept as they change: the host compares it every frame. */
+ /** Records that can still appear in the world. */
  get uncollectedCount(){return this.uncollected;}
+ /** Changes when handles enter or leave the live set, even if its size stays the same. */
+ get liveRevision(){return this.liveVersion;}
  get all():readonly ScmPickup[]{return [...this.pickups.values()];}
+ *protectionPickups(){
+  for(const pickup of this.pickups.values())if(pickup.type===PICKUP_TYPE.assetRevenue&&!pickup.collected)yield pickup;
+ }
  /** The record a handle names, or nothing once it has been removed. */
  at(handle:number){return this.pickups.get(handle);}
  private create(model:number|string,type:number,position:{x:number;y:number;z:number},extra:Partial<ScmPickup>={}){
   requireAsset([position.x,position.y,position.z].every(Number.isFinite),'Invalid pickup position.');
   const handle=this.next++;
-  this.pickups.set(handle,{handle,model,type,ammo:0,position:{x:nativePickupCoordinate(position.x),y:nativePickupCoordinate(position.y),z:nativePickupCoordinate(position.z)},collected:false,...extra});this.uncollected++;
+  this.pickups.set(handle,{handle,model,type,ammo:0,position:{x:nativePickupCoordinate(position.x),y:nativePickupCoordinate(position.y),z:nativePickupCoordinate(position.z)},collected:false,...extra});
+  this.uncollected++;
+  this.liveVersion++;
   return handle;
  }
  /** CREATE_PICKUP and CREATE_PICKUP_WITH_AMMO: the script names both the model and the type. */
@@ -45,6 +53,10 @@ export class ScmPickups {
  /** CREATE_PROTECTION_PICKUP: the asset revenue pickup, with its daily take and its limit. */
  createProtectionPickup(position:{x:number;y:number;z:number},revenueLimit:number,revenueRate:number){
   return this.create('bigdollar',PICKUP_TYPE.assetRevenue,position,{moneyPerDay:revenueRate,price:revenueLimit});
+ }
+ restoreProtectionTerms(pickup:ScmPickup,limit:number,rate:number){
+  if(pickup.price===limit&&pickup.moneyPerDay===rate)return;
+  pickup.price=limit;pickup.moneyPerDay=rate;this.liveVersion++;
  }
  /** CREATE_LOCKED_PROPERTY_PICKUP and its for-sale twin, which carry the label the HUD shows. */
  createLockedPropertyPickup(position:{x:number;y:number;z:number},text:string){
@@ -65,10 +77,15 @@ export class ScmPickups {
  collect(handle:number){
   const pickup=this.pickups.get(handle);if(!pickup||pickup.collected)return;
   pickup.reported=true;
-  if(!regenerates(pickup.type)){pickup.collected=true;this.uncollected--;}
+  if(!regenerates(pickup.type)){pickup.collected=true;this.uncollected--;this.liveVersion++;}
  }
  /** REMOVE_PICKUP: the record goes, and its handle stops naming anything. */
- remove(handle:number){const pickup=this.pickups.get(handle);if(pickup&&!pickup.collected)this.uncollected--;this.pickups.delete(handle);}
+ remove(handle:number){
+  const pickup=this.pickups.get(handle);
+  if(!pickup)return;
+  this.pickups.delete(handle);
+  if(!pickup.collected){this.uncollected--;this.liveVersion++;}
+ }
  /** DOES_PICKUP_EXIST. */
  exists(handle:number){return this.pickups.has(handle);}
 }

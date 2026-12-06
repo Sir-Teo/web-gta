@@ -1,8 +1,9 @@
-import {describe,expect,test} from 'vitest';
+import {describe,expect,test,vi} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {StreamTracks} from '../src/audio/StreamTracks';
 import {BEAT_TRACK_LOOKUP} from '../src/engine/ScmCutsceneTrack';
+import {WORLD_STALL_MS} from '../src/assets/downloadStall';
 
 const sha=(b:Uint8Array)=>createHash('sha256').update(b).digest('hex');
 
@@ -62,4 +63,85 @@ describe('the stream tracks from the iOS port’s AMBIENCE, BEATS and AA packs',
   await tracks.loadOnce(5);await tracks.loadOnce(5);expect(decodes).toBe(2);
   await tracks.load(183);await tracks.loadOnce(183);expect(decodes).toBe(3);
  });
+});
+
+const tune=new Uint8Array([0xff,0xf3,1,2]);
+const tuneManifest={version:1,tracks:[{id:183,path:'track-183.mp3',bytes:tune.length,sha256:sha(tune),beats:[]}]};
+const fakeDecodedTune=async()=>({duration:9.14}) as AudioBuffer;
+
+test('an idle track body is cancelled and a later load retries it',async()=>{
+ vi.useFakeTimers();
+ try{
+  let downloads=0,cancelled=false,finished=false;
+  const fetcher=(async(url:URL)=>{
+   if(String(url).endsWith('streams.json'))return Response.json(tuneManifest);
+   if(++downloads===1)return new Response(new ReadableStream<Uint8Array<ArrayBuffer>>({
+    start(controller){controller.enqueue(tune.slice(0,1));},
+    cancel(){cancelled=true;},
+   }));
+   return new Response(tune.slice());
+  }) as typeof fetch;
+  const tracks=new StreamTracks('https://game.test/',fakeDecodedTune,fetcher);
+  const stalled=tracks.load(183);
+  void stalled.then(()=>{finished=true;});
+  await vi.advanceTimersByTimeAsync(0);
+  expect(downloads).toBe(1);
+  await vi.advanceTimersByTimeAsync(WORLD_STALL_MS+1);
+  expect(cancelled).toBe(true);
+  expect(finished).toBe(true);
+  expect(await stalled).toBeUndefined();
+  expect((await tracks.load(183))?.buffer.duration).toBe(9.14);
+  expect(downloads).toBe(2);
+ }finally{vi.useRealTimers();}
+});
+
+test('a transient manifest failure allows the next track load to retry',async()=>{
+ let manifests=0;
+ const fetcher=(async(url:URL)=>{
+  if(String(url).endsWith('streams.json'))return ++manifests===1?new Response(null,{status:503}):Response.json(tuneManifest);
+  return new Response(tune.slice());
+ }) as typeof fetch;
+ const tracks=new StreamTracks('https://game.test/',fakeDecodedTune,fetcher);
+ expect(await tracks.load(183)).toBeUndefined();
+ expect((await tracks.load(183))?.buffer.duration).toBe(9.14);
+ expect(manifests).toBe(2);
+});
+
+test('a hung decode retains the beat cues and allows decoding again',async()=>{
+ vi.useFakeTimers();
+ try{
+  const beats=[[500,1],[1000,33]];
+  const manifest={version:1,tracks:[{...tuneManifest.tracks[0],beats}]};
+  const fetcher=(async(url:URL)=>String(url).endsWith('streams.json')?Response.json(manifest):new Response(tune.slice())) as typeof fetch;
+  let decodes=0;
+  const tracks=new StreamTracks('https://game.test/',()=>{
+   if(++decodes===1)return new Promise<AudioBuffer>(()=>{});
+   return fakeDecodedTune();
+  },fetcher);
+  const stalled=tracks.loadBeatTrack(183);
+  await vi.waitFor(()=>expect(decodes).toBe(1));
+  await vi.advanceTimersByTimeAsync(WORLD_STALL_MS);
+  expect(await stalled).toEqual({beats});
+  expect((await tracks.load(183))?.buffer.duration).toBe(9.14);
+ }finally{vi.useRealTimers();}
+});
+
+test('an older one-off stream failure does not evict a newer cached track',async()=>{
+ let downloads=0,rejectFirst!:(reason:Error)=>void,entered!:()=>void;
+ const pending=new Promise<Response>((_,reject)=>{rejectFirst=reject;});
+ const started=new Promise<void>(resolve=>{entered=resolve;});
+ const fetcher=(async(url:URL)=>{
+  if(String(url).endsWith('streams.json'))return Response.json(tuneManifest);
+  if(++downloads===1){entered();return pending;}
+  return new Response(tune.slice());
+ }) as typeof fetch;
+ const tracks=new StreamTracks('https://game.test/',fakeDecodedTune,fetcher);
+ const older=tracks.loadOnce(183);
+ await started;
+ const installed=await tracks.load(183);
+ expect(installed?.buffer.duration).toBe(9.14);
+ rejectFirst(new Error('Failed radio stream'));
+ expect(await older).toBeUndefined();
+ expect((await tracks.load(183))?.buffer).toBe(installed?.buffer);
+ expect(downloads).toBe(2);
 });

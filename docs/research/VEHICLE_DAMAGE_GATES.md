@@ -55,11 +55,10 @@ explosion attribution and timer rounding separately.
 
 The [PC damage record](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Entity/Physical.cpp#L783-L799)
 keeps the greatest individual accepted impact, replacing the source, contact
-point, normal and vehicle component together. The port now picks the greatest
-positive single-contact normal impulse instead of deriving damage from the
-car's total velocity change and picking a source from any touching pair. A
-wall impact no longer credits a weaker car contact as the last rammer. Vehicle
-alarms still use the colliding pair independently of the damage record.
+point, normal and vehicle component together. The port keeps the highest
+eligible contact intensity with its corresponding source, so a wall impact
+outranks a weaker car contact. Vehicle alarms use the colliding pair
+independently of the damage record.
 
 [`CAutomobile::VehicleDamage`](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Entity/Vehicle/Automobile.cpp#L3389-L3425)
 records any qualifying vehicle striker as `WEAPON_RAMMEDBYCAR`, not just another
@@ -76,9 +75,16 @@ works with CJ about 123 units from the crossing, where the car body was
 previously disabled. Ground and water support checks still apply; activation
 does not manufacture a collision or set a damage record.
 
-Rapier's impulse divided by 50 is an adapter estimate, not the native
-`ApplyCollisionAlt` intensity. Sleeping bodies retain cached impulses, which
-cannot produce new damage. When a static prop is destroyed by the
+Fixed automobile contacts use the incoming point speed and effective mass from
+iOS `CPhysical::ApplyCollisionAlt` at `0x10024e7e4`. The calculation uses the
+pre-step linear and angular velocities, the contact normal and the lever arm
+from the center of mass. Stationary and separating contacts contribute zero.
+This prevents separation corrections at a blocked spawn from becoming damage
+events. Rapier solves the body motion, and moving-body records use its
+individual contact impulses divided by 50.
+
+Sleeping bodies retain cached impulses, which cannot produce new damage. When
+a static prop is destroyed by the
 [native pushback branch](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Entity/Physical.cpp#L3077-L3112),
 its temporary solver impact does not enter the record. When a prop uproots,
 the existing two-body response supplies the intensity in place of its static

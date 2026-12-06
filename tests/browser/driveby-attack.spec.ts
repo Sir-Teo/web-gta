@@ -15,7 +15,7 @@ test('a hating gang\'s attack car cruises in with a posed drive-by crew',async({
    let shots=0;driveby.onShot=()=>{shots++;};
   try{
    for(let i=0;i<300&&!driveby.snapshot().units.length;i++){driveby.update(i*1600);await new Promise(r=>setTimeout(r,20));}
-   const tick=()=>{driveby.beforeStep(1/60);for(const c of fleet.cars)c.beforeStep(1/60,{x:0,y:0},false);sim.world.step();for(const c of fleet.cars)c.afterStep();occupants.update([...occupants.drivers(fleet.cars,(c:any)=>driveby.covers(c)),...driveby.poses()],[.7,.7,.7],0);};
+   const tick=()=>{driveby.beforeStep(1/60);for(const c of fleet.cars)c.beforeStep(1/60,{x:0,y:0},false);sim.world.step();for(const c of fleet.cars)c.afterStep();occupants.update([...occupants.drivers(fleet.cars,(c:any)=>driveby.covers(c)),...driveby.poses()]);};
    for(let i=0;i<30;i++){tick();if(i%10===0)await new Promise(r=>setTimeout(r,0));}
    const unit=driveby.snapshot().units[0];
    if(!unit)throw new Error(JSON.stringify(driveby.snapshot()));

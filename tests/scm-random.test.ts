@@ -25,3 +25,18 @@ test('native random range endpoints include the float maximum and exclude the in
  expect(thread.locals.getFloat32(0,true)).toBe(-2);expect(thread.locals.getFloat32(4,true)).toBe(8);
  expect(thread.locals.getInt32(8,true)).toBe(-10);expect(thread.locals.getInt32(12,true)).toBe(9);expect(samples).toEqual([]);
 });
+
+test('the MUSIC3 random float command interpolates from its first operand to its second',()=>{
+ const bytes=new Uint8Array(300);
+ const first=-1122.3,second=-1133.7;
+ bytes.set([...op(520,float(first),float(second),local(0)),...op(520,float(first),float(second),local(1)),
+  ...op(520,float(first),float(second),local(2)),...op(0x4e)],128);
+ const samples=[0,8192,32767];
+ const runtime=new ScmRuntime(bytes,undefined,{next:()=>samples.shift()!});
+ const thread=runtime.start(128).thread;
+ runtime.process(0,20);
+ expect(thread.locals.getFloat32(0,true)).toBe(Math.fround(first));
+ expect(thread.locals.getFloat32(4,true)).toBeCloseTo(-1125.15,3);
+ expect(thread.locals.getFloat32(8,true)).toBe(Math.fround(second));
+ expect(samples).toEqual([]);
+});

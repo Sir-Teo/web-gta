@@ -11,6 +11,8 @@ test('a tablet played with its keyboard puts the touch buttons away until it is 
  await endStoryMission(page);
  const controls=page.locator('.touch-controls'),fire=page.getByRole('button',{name:'Fire',exact:true});
  await expect(fire).toBeVisible();await expect(controls).not.toHaveClass(/\bkeys\b/);
+ const aim=page.getByRole('button',{name:'Aim',exact:true});
+ await aim.tap();await expect(aim).toHaveClass(/\bon\b/);
  const help=()=>page.evaluate(()=>{const g=(window as any).__game.missionForProfiling().runtime.game;g.help.set('Hold ~k~~PED_SPRINT~ to run.',false,true,false,g.messages);});
  await help();await expect(page.locator('.help-box')).toHaveText('Hold SPRINT to run.');
  // A key the game reads: the buttons go, the help shown reads again with the key's name, and the key walks CJ.
@@ -30,7 +32,10 @@ test('a tablet played with its keyboard puts the touch buttons away until it is 
  // A tap there brings them back, and the help names the touch buttons again.
  await touch('touchStart',700,300);await touch('touchEnd',700,300);
  await expect(controls).not.toHaveClass(/\bkeys\b/);await expect(fire).toBeVisible();
- await help();await expect(page.locator('.help-box')).toHaveText('Hold SPRINT to run.');
+ await expect(page.locator('.help-box')).toHaveText('Hold SPRINT to run.');
+ // The first tap on Aim engages it again after switching back to touch.
+ await aim.tap();await expect(aim).toHaveClass(/\bon\b/);
+ await aim.tap();await expect(aim).not.toHaveClass(/\bon\b/);
  // Keys again, then a touch on the stick's side brings them back at once.
  await page.keyboard.press('KeyD');await expect(fire).toBeHidden();
  await touch('touchStart',120,600);await touch('touchEnd',120,600);

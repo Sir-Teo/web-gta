@@ -1,6 +1,7 @@
 import type {NativeAnimation} from '../assets/ifp';
+import type {CarDoorRoute,V2} from '../ped/nativeWalkRoundCar';
 import {PED_ORIGIN_HEIGHT} from './nativeSwim';
-import {achieveHeadingStep,goToPointArrived,goToPointMoveState,nextRoutePoint,type ScriptedPedOrder} from './nativeScriptedPedTasks';
+import {achieveHeadingStep,goToPointArrived,goToPointMoveState,nextRoutePoint,slideToCoordStep,SLIDE_DURATION,SLIDE_HEADING_TOLERANCE,type ScriptedPedOrder} from './nativeScriptedPedTasks';
 import {NATIVE_PLAYER_HEADING_CHANGE_RATE} from './nativePlayerLocomotion';
 import {FOLLOW_NODE_POINT_RADIUS,FOLLOW_NODE_SLOW_DOWN_DISTANCE,FOLLOW_NODE_TARGET_TOLERANCE} from './nativeFollowNodeRoute';
 import {npcBurstLength,npcBurstPause} from './npcGun';
@@ -16,12 +17,18 @@ const GO_TO_PED_WALK_DISTANCE=2;
 /** MAP_Z_LOW_LIMIT: a script point at or below it is on the ground wherever that is. */
 const MAP_Z_LOW_LIMIT=-100;
 
+interface PlayerFall {
+ active():boolean;
+ abort():void;
+}
 type Running=
  |{kind:'chat';partner:number;task:PartnerChatState}
  |{kind:'jetpack'}
  |{kind:'standStill';remaining:number}
  |{kind:'dive';phase:'loading'|'turning'|'diving'|'done';yaw:number;lie:number}
+ |{kind:'fall';task:PlayerFall}
  |{kind:'achieveHeading';heading:number}
+ |{kind:'slideToCoord';x:number;z:number;heading:number;speed:number;remaining:number}
  |{kind:'goToPoint';x:number;z:number;y?:number;moveState:number;radius:number;moveStateRadius:number;remaining:number}
  |{kind:'playAnim';clip:string;loop:boolean;hold:boolean;release:boolean;remaining:number;phase:'loading'|'ready'|'playing';elapsed:number;uninterruptable:boolean}
  |{kind:'followRoute';points:{x:number;y:number;z:number}[];at:number;mode:number;traversals:number;moveState:number}
@@ -32,11 +39,11 @@ type Running=
   * the seconds left. */
  |{kind:'gunAt';point:{x:number;y:number;z:number};target?:number;remaining:number;fire:boolean;burstLeft:number;pause:number;thrown:boolean;started:boolean}
  /** CTaskComplexFollowNodeRoute: the planned points (renderer coordinates) one after another to the target. */
- |{kind:'followNodeRoute';target:{x:number;y:number;z:number};points:{x:number;y:number;z:number}[];nodes:readonly unknown[];at:number;lastIsTarget:boolean;moveState:number;remaining:number;tolerance:number}
+ |{kind:'followNodeRoute';target:{x:number;y:number;z:number};points:{x:number;y:number;z:number}[];nodes:readonly unknown[];at:number;lastIsTarget:boolean;moveState:number;remaining:number;tolerance:number;keepNodesHeadingAway:boolean;pointRadius:number}
  /** CTaskComplexSeekEntity on a script ped (TASK_GOTO_CHAR and its kin), as a script ped's gotoPed runs. */
  |{kind:'gotoPed';target:number;radius:number;remaining:number;offset?:{radius:number;angle:number};follow?:boolean;sprint?:boolean;giveUp?:number}
  /** CTaskComplexEnterCarAsPassenger: to the seat's door, then set in. */
- |{kind:'enterPassenger';vehicle:number;seat:number;remaining:number}
+ |{kind:'enterPassenger';vehicle:number;seat:number;remaining:number;doorRoute?:CarDoorRoute}
  /** CTaskComplexUseMobilePhone as his primary task: on the call until TASK_USE_MOBILE_PHONE stops it. */
  |{kind:'mobilePhone'};
 
@@ -67,10 +74,10 @@ export interface PlayerTaskWorld{
  /** The Timed form out of time: set in at the wheel. */
  warpIntoCar?(vehicle:number):void;
  /** GetPositionToOpenCarDoor for a passenger seat of a script car (renderer coordinates), or none. */
+ passengerSeat?(vehicle:number,requested:number,from?:{x:number;z:number}):number|undefined;
  passengerDoor?(vehicle:number,seat:number):{x:number;y:number;z:number}|undefined;
- /** CPedGeometryAnalyser's route round the car: the corner to make for first when the car stands between him and the
-  * door (renderer coordinates), or none. */
- routeRoundCar?(vehicle:number,from:{x:number;z:number},to:{x:number;z:number}):{x:number;z:number}|undefined;
+ /** CPedGeometryAnalyser's route to the door when the car blocks the direct approach (renderer coordinates). */
+ carDoorRoute?(vehicle:number,from:PlayerTaskBody['position'],door:V2,route?:CarDoorRoute):CarDoorRoute|undefined;
  /** CTaskSimpleCarSetPedInAsPassenger: he is set in the seat (0 the front right, 1 and 2 the rear); whether he is. */
  warpIntoCarAsPassenger?(vehicle:number,seat:number):boolean;
  /** CTaskComplexLeaveCar on the player: 'started' once he is getting out, 'wait' while the car is not yet still
@@ -87,9 +94,11 @@ export interface PlayerTaskWorld{
  mobilePhone?(start:boolean):void;
  /** CTaskComplexFollowNodeRoute's ComputePathNodes and ComputeRoute from his feet to the target (renderer
   * coordinates), as a script ped's route is planned; `currentNode` resumes past the last one reached. */
- planNodeRoute?(feet:{x:number;y:number;z:number},target:{x:number;y:number;z:number},options:{keepNodesHeadingAway?:boolean;currentNode?:never}):{points:{x:number;y:number;z:number}[];nodes:readonly unknown[];lastIsTarget:boolean;resumeAt:number}|undefined;
+ planNodeRoute?(feet:{x:number;y:number;z:number},target:{x:number;y:number;z:number},options:{keepNodesHeadingAway?:boolean;currentNode?:never}):{points:{x:number;y:number;z:number}[];nodes:readonly unknown[];lastIsTarget:boolean;resumeAt:number;pointRadius?:number}|undefined;
  /** The ground's height under a point (renderer coordinates), looked for down from `top`. */
  groundUnder?(x:number,z:number,top:number):number|undefined;
+ /** CTaskComplexWalkRoundCar's direction around a vehicle in the path to a scripted point. */
+ roundCars?(feet:{x:number;y:number;z:number},target:{x:number;z:number}):{x:number;z:number}|undefined;
  /** The way a script ped's handle faces (the renderer's yaw); none once he is gone. */
  pedYaw?(handle:number):number|undefined;
  /** Where a script ped's handle stands (renderer coordinates), for a task aimed at him; none once he is gone. */
@@ -112,6 +121,8 @@ export interface PlayerTaskWorld{
  /** CTaskComplexEvasiveDiveAndGetUp: the dive along a renderer yaw, the lie and the get-up; `diving` while it lasts. */
  dive?(yaw:number,lieSeconds:number):boolean;
  diving?():boolean;
+ /** CTaskComplexFallAndGetUp: the clip and floor time supplied by the script. */
+ fallAndGetUp?(clip:string,lieSeconds:number):PlayerFall|undefined;
  /** CTaskComplexDie: he dies. */
  die?():void;
  /** CTaskSimpleJetPack owns the task while its existing controller continues reading the player's pad. */
@@ -125,11 +136,11 @@ export interface PlayerTaskWorld{
  /** CPedPlacement::FindZCoorForPed and SetPosn: the feet on the ground under the point. */
  placeOnGround(x:number,z:number,originY?:number):void;
 }
-/** What the running task asks of the pad this frame: a stick pushed toward `yaw` (renderer yaw of the direction),
- * the walk or sprint modifier, or the player held still facing `facing`. */
+/** A running task can steer the pad, hold the player, or supply a world-space animation shift. */
 export type PlayerTaskControl=
  |{kind:'move';yaw:number;walk:boolean;sprint:boolean}
- |{kind:'hold';facing?:number};
+ |{kind:'hold';facing?:number}
+ |{kind:'slide';facing:number;shift:{x:number;z:number}};
 
 export class PlayerScriptTasks{
  stayInSamePlace=false;
@@ -140,12 +151,14 @@ export class PlayerScriptTasks{
  private generation=0;
  constructor(private world:PlayerTaskWorld){}
  /** The kinds the player can carry out; anything else the thread gives up on. */
- static runs(order:ScriptedPedOrder){return order.kind==='jetpack'||order.kind==='standStill'||order.kind==='achieveHeading'||order.kind==='goToPoint'||order.kind==='playAnim'||order.kind==='lookAt'||order.kind==='clearLookAt'||order.kind==='followRoute'||order.kind==='duck'&&order.seconds===undefined||
+ static runs(order:ScriptedPedOrder){return order.kind==='jetpack'||order.kind==='standStill'||order.kind==='achieveHeading'||order.kind==='slideToCoord'||order.kind==='goToPoint'||order.kind==='playAnim'||order.kind==='lookAt'||order.kind==='clearLookAt'||order.kind==='followRoute'||order.kind==='duck'&&order.seconds===undefined||
   order.kind==='enterCar'||order.kind==='leaveCar'||order.kind==='carTempAction'||order.kind==='carDriveToCoord'||
-  order.kind==='lookAtPoint'||order.kind==='die'||order.kind==='diveAndGetUp'||order.kind==='mobilePhone'||order.kind==='followNodeRoute'||order.kind==='gotoPed'||order.kind==='chat'||order.kind==='stayInSamePlace'||order.kind==='gunAt'&&(!!order.point||order.target!==undefined);}
+  order.kind==='lookAtPoint'||order.kind==='die'||order.kind==='diveAndGetUp'||order.kind==='fallAndGetUp'||order.kind==='mobilePhone'||order.kind==='followNodeRoute'||order.kind==='gotoPed'||order.kind==='chat'||order.kind==='stayInSamePlace'||order.kind==='gunAt'&&(!!order.point||order.target!==undefined);}
  get chat(){return this.running?.kind==='chat'?this.running:undefined;}
  /** Whether a task of the script's runs on the player (GET_SCRIPT_TASK_STATUS). */
  get active(){return !!(this.running||this.sequence);}
+ /** The named association the script owns, including a pose held after its task ends. */
+ get animation(){return this.running?.kind==='playAnim'?this.running.clip:this.held;}
  /** A TASK_PLAY_ANIM_NON_INTERRUPTABLE clip runs on him: the in-air event's fall and landing do not take over. */
  get uninterruptable(){return this.running?.kind==='playAnim'&&this.running.uninterruptable;}
  give(order:ScriptedPedOrder,body:PlayerTaskBody){return this.giveSequence([order],false,body,false);}
@@ -171,10 +184,11 @@ export class PlayerScriptTasks{
  clear(body:PlayerTaskBody){
   if(this.running?.kind==='chat'&&body.view?.reactionName==='idle_chat')body.view.clearReaction();
   if(this.running?.kind==='gunAt')this.world.aimAt?.(undefined);
-  const clip=this.running?.kind==='playAnim'?this.running.clip:this.held;
+  const clip=this.animation;
   if(clip!==undefined&&body.view?.reactionName===clip)body.view.clearReaction();
   this.endCarTask();
   this.endJetpackTask(true);
+  if(this.running?.kind==='fall')this.running.task.abort();
   this.running=undefined;this.sequence=undefined;this.held=undefined;this.generation++;
  }
  private next(body:PlayerTaskBody){
@@ -197,6 +211,7 @@ export class PlayerScriptTasks{
   if(this.running?.kind==='chat'&&body.view?.reactionName==='idle_chat')body.view.clearReaction();
   this.endCarTask();
   this.endJetpackTask(true);
+  if(this.running?.kind==='fall')this.running.task.abort();
   if(this.running?.kind==='gunAt')this.world.aimAt?.(undefined);
   this.running=undefined;this.generation++;
   if(this.held!==undefined){if(body.view?.reactionName===this.held)body.view.clearReaction();this.held=undefined;}
@@ -213,6 +228,7 @@ export class PlayerScriptTasks{
    case 'stayInSamePlace':this.stayInSamePlace=order.state;break;
    // The script's degrees clockwise from north are the renderer's yaw plus half a turn.
    case 'achieveHeading':this.running={kind:'achieveHeading',heading:order.degrees*Math.PI/180+Math.PI};break;
+   case 'slideToCoord':this.running={kind:'slideToCoord',x:order.x,z:-order.y,heading:order.degrees*Math.PI/180+Math.PI,speed:order.speed,remaining:SLIDE_DURATION};break;
    case 'goToPoint':this.running={kind:'goToPoint',x:order.x,z:-order.y,y:order.z>MAP_Z_LOW_LIMIT?order.z:undefined,moveState:order.moveState,
     radius:order.radius,moveStateRadius:order.moveStateRadius,remaining:order.seconds};break;
    case 'playAnim':{
@@ -234,17 +250,18 @@ export class PlayerScriptTasks{
    case 'followNodeRoute':{
     const q=body.position,top=order.z>MAP_Z_LOW_LIMIT?order.z+1:q.y+PED_ORIGIN_HEIGHT+50,ground=this.world.groundUnder?.(order.x,-order.y,top);
     const target={x:order.x,y:ground===undefined?Math.max(order.z,q.y+PED_ORIGIN_HEIGHT):ground+1,z:-order.y};
-    const plan=this.world.planNodeRoute?.(q,target,{keepNodesHeadingAway:true});
+    const keepNodesHeadingAway=order.keepNodesHeadingAway??true;
+    const plan=this.world.planNodeRoute?.(q,target,{keepNodesHeadingAway});
     if(plan&&plan.points.length)this.running={kind:'followNodeRoute',target,points:plan.points,nodes:plan.nodes,at:plan.resumeAt,lastIsTarget:plan.lastIsTarget,
-     moveState:order.moveState,remaining:order.seconds,tolerance:order.tolerance??FOLLOW_NODE_TARGET_TOLERANCE};
+     moveState:order.moveState,remaining:order.seconds,tolerance:order.tolerance??FOLLOW_NODE_TARGET_TOLERANCE,keepNodesHeadingAway,pointRadius:plan.pointRadius??FOLLOW_NODE_POINT_RADIUS};
     break;
    }
    case 'followRoute':this.running={kind:'followRoute',points:order.points.map(q=>({x:q.x,y:q.z,z:-q.y})),at:0,mode:order.mode,traversals:0,moveState:order.moveState};break;
    case 'duck':this.world.duck?.(order.crouch);break;
    case 'enterCar':
     // TASK_ENTER_CAR_AS_PASSENGER (WUZI5 walks CJ round to Woozie's passenger door): the walk to the seat's door and
-    // the set-in, as a script ped boards (its door clips are not played); -1 takes the front passenger seat.
-    if(order.seat!=='driver'){this.running={kind:'enterPassenger',vehicle:order.vehicle,seat:Math.max(0,order.seat),remaining:order.seconds};break;}
+    // the set-in, as a script ped boards. Resolve a free passenger seat before starting the approach.
+    if(order.seat!=='driver'){this.running={kind:'enterPassenger',vehicle:order.vehicle,seat:order.seat,remaining:order.seconds};break;}
     this.running={kind:'enterCar',vehicle:order.vehicle,remaining:order.seconds,started:false};break;
    case 'leaveCar':this.running={kind:'leaveCar',vehicle:order.vehicle,immediately:order.immediately,started:false};break;
    case 'carTempAction':case 'carDriveToCoord':this.running={kind:'carTask',order,started:false};break;
@@ -273,6 +290,11 @@ export class PlayerScriptTasks{
      if(this.generation!==generation||this.running!==own)return;
      if(animation&&body.view){body.view.installReactions({ev_dive:animation});start();}else own.phase='done';
     });
+    break;
+   }
+   case 'fallAndGetUp':{
+    const task=body.onFoot?this.world.fallAndGetUp?.(order.clip,order.lieMs/1000):undefined;
+    if(task)this.running={kind:'fall',task};
     break;
    }
    default:break;
@@ -343,14 +365,17 @@ export class PlayerScriptTasks{
    case 'enterPassenger':{
     // Seated (or the car gone): the task is over.
     if((this.world.carState?.()??'none')==='seated'){this.next(body);return undefined;}
-    const door=this.world.passengerDoor?.(o.vehicle,o.seat);
-    if(!door){this.next(body);return {kind:'hold'};}
+    const q=body.position;
+    const seat=this.world.passengerSeat?this.world.passengerSeat(o.vehicle,o.seat,o.remaining>dt?q:undefined):Math.max(0,o.seat);
+    const door=seat===undefined?undefined:this.world.passengerDoor?.(o.vehicle,seat);
+    if(seat===undefined||!door){this.next(body);return {kind:'hold'};}
     if(o.remaining!==Number.POSITIVE_INFINITY)o.remaining-=dt;
-    const q=body.position,gx=door.x-q.x,gz=door.z-q.z,distance=Math.hypot(gx,gz);
+    const gx=door.x-q.x,gz=door.z-q.z,distance=Math.hypot(gx,gz);
     // At the door, or out of time (the timed task sets him in): CTaskSimpleCarSetPedInAsPassenger.
-    if(o.remaining<=0||goToPointArrived(distance,undefined,.5,body.speed*dt)){if(!this.world.warpIntoCarAsPassenger?.(o.vehicle,o.seat))this.next(body);return {kind:'hold'};}
+    if(o.remaining<=0||goToPointArrived(distance,undefined,.5,body.speed*dt)){if(!this.world.warpIntoCarAsPassenger?.(o.vehicle,seat))this.next(body);return {kind:'hold'};}
     // Round the car first when it stands between him and the door, as a script ped goes.
-    const via=this.world.routeRoundCar?.(o.vehicle,q,door)??door;
+    const route=o.doorRoute=this.world.carDoorRoute?.(o.vehicle,q,door,o.doorRoute);
+    const via=route?.points[route.at]??door;
     return {kind:'move',yaw:Math.atan2(via.x-q.x,via.z-q.z),walk:distance<4,sprint:false};
    }
    case 'dive':{
@@ -364,18 +389,40 @@ export class PlayerScriptTasks{
     if(o.phase==='done'||!this.world.diving?.())this.next(body);
     return undefined;
    }
+   case 'fall':{
+    if(o.task.active())return {kind:'hold'};
+    this.next(body);
+    return undefined;
+   }
    case 'achieveHeading':{
     const turned=achieveHeadingStep(body.heading,o.heading,NATIVE_PLAYER_HEADING_CHANGE_RATE,dt);
     if(turned.done)this.next(body);
     return {kind:'hold',facing:turned.heading};
    }
+   case 'slideToCoord':{
+    const slide=slideToCoordStep(body.position,o,o.speed,dt);
+    const {heading}=achieveHeadingStep(body.heading,o.heading,NATIVE_PLAYER_HEADING_CHANGE_RATE,dt);
+    const difference=o.heading-heading,off=Math.abs(Math.atan2(Math.sin(difference),Math.cos(difference)));
+    o.remaining-=dt;
+    if(o.remaining<=0||slide.reached&&off<SLIDE_HEADING_TOLERANCE)this.next(body);
+    return {kind:'slide',facing:heading,shift:slide.shift};
+   }
    case 'goToPoint':{
-    // Out of time and not yet standing, CTaskComplexGoToPointAndStandStillTimed puts the ped on the point.
+    // The timed task starts its clock with the first subtask, including a vehicle exit.
     if(o.remaining!==Number.POSITIVE_INFINITY){o.remaining-=dt;if(o.remaining<=0){o.remaining=Number.POSITIVE_INFINITY;this.world.placeOnGround(o.x,o.z,o.y);return {kind:'hold'};}}
+    // CTaskComplexGoToPointAndStandStill starts with LeaveCar while the ped is seated.
+    const carState=this.world.carState?.()??'none';
+    if(carState==='seated'){
+     const exit=this.world.leaveCar?.(undefined,false)??'none';
+     if(exit==='none'&&this.world.carState?.()==='seated')this.next(body);
+     return {kind:'hold'};
+    }
+    if(carState==='entering')return {kind:'hold'};
     const q=body.position,gx=o.x-q.x,gz=o.z-q.z,distance=Math.hypot(gx,gz);
     if(goToPointArrived(distance,o.y===undefined?undefined:q.y+PED_ORIGIN_HEIGHT-o.y,o.radius,body.speed*dt)){this.next(body);return {kind:'hold'};}
     const moveState=goToPointMoveState(o.moveState,distance,o.moveStateRadius);
-    return {kind:'move',yaw:Math.atan2(gx,gz),walk:moveState<=5,sprint:moveState>=7};
+    const direction=this.world.roundCars?.(q,o)??{x:gx,z:gz};
+    return {kind:'move',yaw:Math.atan2(direction.x,direction.z),walk:moveState<=5,sprint:moveState>=7};
    }
    case 'gotoPed':{
     const holder=this.world.pedPoint?.(o.target),yaw=this.world.pedYaw?.(o.target);
@@ -404,15 +451,15 @@ export class PlayerScriptTasks{
      if(legs===4)return {kind:'hold'};
      const point=o.points[o.at];if(!point)break;
      const gx=point.x-q.x,gz=point.z-q.z,distance=Math.hypot(gx,gz),last=o.lastIsTarget&&o.at===o.points.length-1;
-     if(!goToPointArrived(distance,q.y+PED_ORIGIN_HEIGHT-point.y,last?o.tolerance:FOLLOW_NODE_POINT_RADIUS,body.speed*dt)){
+     if(!goToPointArrived(distance,q.y+PED_ORIGIN_HEIGHT-point.y,last?o.tolerance:o.pointRadius,body.speed*dt)){
       const moveState=last?goToPointMoveState(o.moveState,distance,FOLLOW_NODE_SLOW_DOWN_DISTANCE):o.moveState;
       return {kind:'move',yaw:Math.atan2(gx,gz),walk:moveState<=5,sprint:moveState>=7};
      }
      if(last)break;
      if(++o.at>=o.points.length){
-      const plan=this.world.planNodeRoute?.(q,o.target,{keepNodesHeadingAway:true,currentNode:o.nodes[o.points.length-1] as never});
+      const plan=this.world.planNodeRoute?.(q,o.target,{keepNodesHeadingAway:o.keepNodesHeadingAway,currentNode:o.nodes[o.points.length-1] as never});
       if(!plan||!plan.points.length)break;
-      Object.assign(o,{points:plan.points,nodes:plan.nodes,lastIsTarget:plan.lastIsTarget,at:plan.resumeAt});
+      Object.assign(o,{points:plan.points,nodes:plan.nodes,lastIsTarget:plan.lastIsTarget,at:plan.resumeAt,pointRadius:plan.pointRadius??FOLLOW_NODE_POINT_RADIUS});
      }
     }
     this.next(body);return {kind:'hold'};

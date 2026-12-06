@@ -10,7 +10,7 @@ function fixture(){
   v.setUint32(p+24,1|16|32|128|1024|(11<<16)|(2<<20),true);
  }
  const p=76;v.setInt16(p,-40,true);v.setInt16(p+2,80,true);v.setUint16(p+4,15,true);
- v.setInt8(p+8,-75);v.setInt8(p+9,25);v.setInt8(p+10,-8);v.setUint8(p+11,1|(2<<3)|64);v.setUint16(p+12,6,true);
+ v.setInt8(p+8,-97);v.setInt8(p+9,26);v.setInt8(p+10,-8);v.setUint8(p+11,1|(2<<3)|64);v.setUint16(p+12,6,true);
  const links=90;v.setUint16(links,15,true);v.setUint16(links+2,1,true);v.setUint16(links+4,15,true);
  const nav=links+194*4;v.setUint16(nav,15<<10,true);v.setUint16(nav+2,65535,true);
  bytes.set([13,7,99],nav+4);bytes.set([1,2,3],nav+4+194);
@@ -20,7 +20,7 @@ test('reads signed native coordinates, lane direction, flags and separately rese
  const bytes=fixture(),a=readPathNodes(bytes,15);
  expect(a.nodes[0]).toMatchObject({position:[-12.5,25,-37.5],kind:'vehicle',width:1.5,baseLink:0,linkCount:1,floodFill:9,deadEnd:true,switchedOff:true,water:true,dontWander:true,spawnProbability:11,behaviour:2});
  expect(a.nodes[1].kind).toBe('pedestrian');
- expect(a.navigation[0]).toMatchObject({position:[-5,10],attachedTo:{area:15,node:0},direction:[-.75,.25],width:-.5,oppositeLanes:1,sameLanes:2,trafficLightDirection:true,trafficLightState:2,bridgeLights:true});
+ expect(a.navigation[0]).toMatchObject({position:[-5,10],attachedTo:{area:15,node:0},direction:[-.9699999690055847,.25999999046325684],width:-.5,oppositeLanes:1,sameLanes:2,trafficLightDirection:true,trafficLightState:2,bridgeLights:true});
  expect(a.links.slice(0,2)).toEqual([{area:15,node:1},{area:15,node:0}]);
  expect(a.navigationLinks).toEqual([{area:15,node:0},null]);
  expect(a.links.length).toBe(194);expect(a.linkCount).toBe(2);

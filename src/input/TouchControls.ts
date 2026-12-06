@@ -28,12 +28,6 @@ export async function goFullscreen(root:Element=document.documentElement,doc:Pic
   await orientation?.lock?.('landscape');
  }catch{/* refused: play on as the page is */}
 }
-/** Whether to suggest the home screen: an iPhone's browser has no element fullscreen to take, but the game added to the
- * home screen opens without the browser's bars (the manifest's display). Not once it has been opened from there. */
-export function suggestHomeScreen(root:{requestFullscreen?:unknown;webkitRequestFullscreen?:unknown}=document.documentElement,
- nav:{userAgent:string;standalone?:boolean}=navigator,fromHomeScreen=globalThis.matchMedia?.('(display-mode: fullscreen), (display-mode: standalone)').matches??false){
- return /iPhone|iPod/.test(nav.userAgent)&&!root.requestFullscreen&&!root.webkitRequestFullscreen&&nav.standalone!==true&&!fromHomeScreen;
-}
 /** The install offer Android's browser makes (BeforeInstallPromptEvent): its prompt and the player's answer. */
 interface InstallOffer extends Event {prompt():Promise<unknown>;readonly userChoice:Promise<{outcome:'accepted'|'dismissed'}>}
 /** Android's browser offers to install a page that has a manifest (beforeinstallprompt), in a bar of its own: on a
@@ -135,13 +129,13 @@ const PORT_WIDGETS:Readonly<Record<PortLayoutFile,Readonly<Record<PortWidget,Por
  * H-brake HANDBRAKE_AND_AIR_SHOOT, Fire CAR_SHOOT, Horn HORN, the arrows VEHICLE_STEER_LEFT and _RIGHT and, while a
  * drive-by can be fired, ◀ Look and Look ▶ VEHICLE_SHOOT_LEFT and _RIGHT above them; flying, Fire is
  * AIR_SHOOT and Rocket CAR_SHOOT's place. The buttons the port has no widget for take free places of its grid: Jump and
- * Radio the hydraulics' (where a phone's weapon swap stands; the HUD's weapon icon swaps here), Crouch, Reload, Look back
+ * Radio the hydraulics' (where a phone's weapon swap stands; the HUD's weapon icon swaps here), Crouch, Look back
  * and Nitrous a column further in, as far in again as the hydraulics are from the enter button (the phone's row above
  * stays clear, as the port's is but for a call: the wanted stars hang there under the status), the yaw there too. */
 function portLayout(file:PortLayoutFile):Readonly<Record<LayoutGroup,Readonly<Record<string,PortPlace>>>>{
  const w=PORT_WIDGETS[file],[outer]=w.ENTER_CAR,[second,upper,size]=w.HYDRAULICS,lower=w.CAR_SHOOT[1],inner=2*second-outer;
  return {
-  foot:{fire:w.TARGETING_AND_ATTACK,aim:w.VC_SHOOT,enter:w.ENTER_CAR,sprint:w.BUTTON_SPRINT_AND_SWIM,jump:w.HYDRAULICS,crouch:[inner,upper,size],reload:[inner,lower,size],skip:w.SKIP_CUTSCENE},
+  foot:{fire:w.TARGETING_AND_ATTACK,aim:w.VC_SHOOT,enter:w.ENTER_CAR,sprint:w.BUTTON_SPRINT_AND_SWIM,jump:w.HYDRAULICS,crouch:[inner,upper,size],skip:w.SKIP_CUTSCENE},
   vehicle:{gas:w.ACCELERATE,reverse:w.BRAKE,jump:w.HANDBRAKE_AND_AIR_SHOOT,fire:w.CAR_SHOOT,enter:w.ENTER_CAR,sprint:w.HORN,radio:w.HYDRAULICS,crouch:[inner,upper,size],
    nitro:[inner,lower,size],'steer-left':w.VEHICLE_STEER_LEFT,'steer-right':w.VEHICLE_STEER_RIGHT,'look-left':w.VEHICLE_SHOOT_LEFT,'look-right':w.VEHICLE_SHOOT_RIGHT,'reply-yes':w.POSITIVE,'reply-no':w.NEGATIVE,'store-accept':w.STORE_ACCEPT,'store-cancel':w.STORE_CANCEL,
    'rhythm-up':w.RHYTHM_UP,'rhythm-down':w.RHYTHM_DOWN,'rhythm-left':w.RHYTHM_LEFT,'rhythm-right':w.RHYTHM_RIGHT},
@@ -214,7 +208,6 @@ const BUTTONS:ButtonSpec[]=[
  // At the wheel the eye looks behind (both look keys together, the PC's middle button); left and right come above the
  // buttons when a drive-by can be fired or a help text asks.
  {label:'Look back',code:'MouseMiddle',className:'crouch',modes:['vehicle'],icon:'eye'},
- {label:'Reload',code:'KeyR',className:'reload',modes:['foot','scope'],icon:'reload'},
  // At the wheel the right thumb has the pedals, as the mobile ports give it, so the stick can steer to full lock
  // while the car accelerates (a stick pushed only sideways is no push forward).
  {label:'Gas',code:'KeyW',className:'gas',modes:['vehicle'],icon:'up',art:'accelerate',driver:true,slide:true},
@@ -297,6 +290,7 @@ const portPlace=(element:HTMLElement,[x,y,size]:PortPlace)=>{
  for(const [name,value] of [['--x',x],['--y',y],['--r',PORT_SIZE[size]]] as const)if(element.style.getPropertyValue(name)!==String(value))element.style.setProperty(name,String(value));};
 /** Keeps a finger's later events on the element it came down on; a pointer the browser no longer tracks throws. */
 const capture=(element:Element,pointerId:number)=>{try{element.setPointerCapture?.(pointerId);}catch{/* the pointer is already gone */}};
+const POINTER_END=['pointerup','pointercancel','lostpointercapture'] as const;
 /** Camera drag gain: a finger's pixels to the mouse's movement units. */
 const LOOK_GAIN=1.6;
 export class TouchControls {
@@ -310,18 +304,16 @@ export class TouchControls {
  private lookPointer?:number;private lookLast={x:0,y:0};
  /** Through a scope, the two fingers on the look side pinching the zoom, and how far apart they were last. */
  private pinch?:{a:number;b:number;spread:number};private lookFingers=new Map<number,{x:number;y:number}>();
- private held=new Map<number,string>();
+ private held=new Map<number,{code:string;element:HTMLElement}>();
  private context:{action:string;element:HTMLButtonElement}[]=[];
  private latched=new Set<string>();
  private buttons:{spec:ButtonSpec;element:HTMLButtonElement}[]=[];
  private mode?:TouchMode;
  /** A tablet takes the port's iPad layouts. */
  private readonly tablet=isTabletScreen();
- /** The button each held finger is pressing now, which a slide moves on. */
- private heldButton=new Map<number,HTMLElement>();
  private offered=new Set<string>();
  private abort=new AbortController();
- constructor(private readonly input:Input,parent:HTMLElement,private readonly actions:{pause:()=>void;arsenal:()=>void;playOn?:()=>void},private settings:TouchSettings=DEFAULT_TOUCH,private readonly changeSettings:(settings:TouchSettings)=>void=()=>{}){
+ constructor(private readonly input:Input,parent:HTMLElement,actions:{pause:()=>void;arsenal?:()=>void;playOn?:()=>void},private settings:TouchSettings=DEFAULT_TOUCH,private readonly changeSettings:(settings:TouchSettings)=>void=()=>{}){
   const options={signal:this.abort.signal};
   this.element.className='touch-controls';this.element.setAttribute('aria-label','Touch controls');useTouchWidgetAtlas();
   const look=document.createElement('div');look.className='touch-look';
@@ -337,16 +329,14 @@ export class TouchControls {
    button.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();capture(button,e.pointerId);
     if(this.editing){this.drag(e,spec,button);return;}
     this.buzz();if(spec.toggle){if(this.latched.has(spec.code)){this.latched.delete(spec.code);input.release(spec.code);button.classList.remove('on');}else{this.latched.add(spec.code);input.hold(spec.code);button.classList.add('on');}return;}
-    this.held.set(e.pointerId,spec.code);this.heldButton.set(e.pointerId,button);input.hold(spec.code);button.classList.add('on');},options);
+    this.holdButton(e.pointerId,button,spec.code);},options);
    if(spec.slide)button.addEventListener('pointermove',e=>{if(!this.editing)this.slide(e);},options);
    if(spec.looksIn){const last=new Map<number,{x:number;y:number}>();
     button.addEventListener('pointerdown',e=>{if(!this.editing)last.set(e.pointerId,{x:e.clientX,y:e.clientY});},options);
-    button.addEventListener('pointermove',e=>{const from=last.get(e.pointerId);if(!from||this.held.get(e.pointerId)!==spec.code||!spec.looksIn!.includes(this.mode??'foot'))return;
+    button.addEventListener('pointermove',e=>{const from=last.get(e.pointerId);if(!from||this.held.get(e.pointerId)?.element!==button||!spec.looksIn!.includes(this.mode??'foot'))return;
      input.lookX+=(e.clientX-from.x)*LOOK_GAIN*this.settings.lookSpeed;input.lookY+=(e.clientY-from.y)*LOOK_GAIN*this.settings.lookSpeed;last.set(e.pointerId,{x:e.clientX,y:e.clientY});input.touches++;},options);
-    for(const type of ['pointerup','pointercancel'] as const)button.addEventListener(type,e=>{last.delete(e.pointerId);},options);}
-   const up=(e:PointerEvent)=>{if(spec.toggle)return;const code=this.held.get(e.pointerId);if(code===undefined)return;this.held.delete(e.pointerId);if(![...this.held.values()].includes(code))input.releaseAfterFrame(code);
-    (this.heldButton.get(e.pointerId)??button).classList.remove('on');this.heldButton.delete(e.pointerId);};
-   button.addEventListener('pointerup',up,options);button.addEventListener('pointercancel',up,options);
+    for(const type of POINTER_END)button.addEventListener(type,e=>{last.delete(e.pointerId);},options);}
+   if(!spec.toggle)for(const type of POINTER_END)button.addEventListener(type,e=>this.releaseButton(e.pointerId,type==='pointerup'),options);
    pad.append(button);this.buttons.push({spec,element:button});
   }
   const top=document.createElement('div');top.className='touch-top';
@@ -363,19 +353,28 @@ export class TouchControls {
   // A phone held upright squeezes the HUD, which is laid out for a sideways screen: until it is turned, a card asks for
   // that (the game holds underneath, as switching apps holds it). Play anyway keeps it upright for the rest of the visit
   // and plays on.
-  const rotate=document.createElement('div');rotate.className='touch-rotate';rotate.setAttribute('role','status');
-  const rotateText=document.createElement('p');rotateText.textContent='Turn your phone sideways to play';
+  const rotate=document.createElement('div');rotate.className='touch-rotate';rotate.hidden=true;
+  rotate.setAttribute('role','dialog');rotate.setAttribute('aria-modal','true');rotate.setAttribute('aria-labelledby','touch-rotate-title');
+  const rotateText=document.createElement('p');rotateText.id='touch-rotate-title';rotateText.textContent='Turn your phone sideways to play';
   const rotateDismiss=document.createElement('button');rotateDismiss.type='button';rotateDismiss.className='touch-button small';rotateDismiss.textContent='Play anyway';
-  rotateDismiss.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();rotate.classList.add('dismissed');actions.playOn?.();},options);
+  const dismissRotate = (e: Event) => {
+    if (rotate.hidden) return;
+    e.preventDefault(); e.stopPropagation();
+    rotate.hidden = true;
+    rotate.classList.add('dismissed');
+    actions.playOn?.();
+  };
+  rotateDismiss.addEventListener('pointerdown',dismissRotate,options);
+  rotateDismiss.addEventListener('click',dismissRotate,options);
+  rotate.addEventListener('keydown',event=>{if(event.key==='Tab')event.preventDefault();event.stopPropagation();},options);
   rotate.append(rotateText,rotateDismiss);this.rotateCard=rotate;
   const context=document.createElement('div');context.className='touch-context';
   for(const {action,label,code,name,widget} of CONTEXT){
    const button=document.createElement('button');button.type='button';button.dataset.code=code;button.hidden=true;
    if(widget){button.className=`touch-button ${widget.className} art`;button.innerHTML=touchWidgetArtHtml(widget.art);button.setAttribute('aria-label',label);}
    else{button.textContent=label;button.className='touch-button small';if(name)button.setAttribute('aria-label',name);}
-   button.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();capture(button,e.pointerId);this.held.set(e.pointerId,code);input.hold(code);button.classList.add('on');this.buzz();},options);
-   const up=(e:PointerEvent)=>{if(this.held.get(e.pointerId)!==code)return;this.held.delete(e.pointerId);if(![...this.held.values()].includes(code))input.releaseAfterFrame(code);button.classList.remove('on');};
-   button.addEventListener('pointerup',up,options);button.addEventListener('pointercancel',up,options);
+   button.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();capture(button,e.pointerId);this.holdButton(e.pointerId,button,code);this.buzz();},options);
+   for(const type of POINTER_END)button.addEventListener(type,e=>this.releaseButton(e.pointerId,type==='pointerup'),options);
    (widget?pad:context).append(button);this.context.push({action,element:button});
   }
   // The port's steering popup: the first time at the wheel it asks how to steer, and keeps the answer (the touch settings
@@ -418,14 +417,16 @@ export class TouchControls {
   // The HUD's weapon icon is the weapon button, as the mobile ports': a tap takes the next weapon (E) and a swipe to the
   // left the one before (Q), on foot.
   const slot=parent.querySelector<HTMLElement>('.weapon-slot');
-  if(slot){let press:{id:number;x:number;at:number;timer:number;held:boolean}|undefined;
+  const openArsenal=actions.arsenal;
+  if(slot){let press:{id:number;x:number;at:number;timer?:number;held:boolean}|undefined;
    slot.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();capture(slot,e.pointerId);
-    const p={id:e.pointerId,x:e.clientX,at:performance.now(),held:false,timer:window.setTimeout(()=>{p.held=true;actions.arsenal();},ARSENAL_HOLD_MS)};press=p;},options);
+    const p={id:e.pointerId,x:e.clientX,at:openArsenal?performance.now():0,held:false,timer:openArsenal?window.setTimeout(()=>{p.held=true;openArsenal();},ARSENAL_HOLD_MS):undefined};press=p;},options);
    slot.addEventListener('pointerup',e=>{if(press?.id!==e.pointerId)return;const p=press;press=undefined;window.clearTimeout(p.timer);
     // A hold whose timer a long frame kept waiting is still a hold.
-    if(!p.held&&performance.now()-p.at>=ARSENAL_HOLD_MS){p.held=true;actions.arsenal();}
+    if(openArsenal&&!p.held&&performance.now()-p.at>=ARSENAL_HOLD_MS){p.held=true;openArsenal();}
     if(!p.held&&(this.mode==='foot'||this.mode==='scope'))input.tap(e.clientX-p.x<-24?'KeyQ':'KeyE');},options);
-   slot.addEventListener('pointercancel',()=>{if(press)window.clearTimeout(press.timer);press=undefined;},options);
+   for(const type of ['pointercancel','lostpointercapture'] as const)slot.addEventListener(type,e=>{
+    if(press?.id!==e.pointerId)return;window.clearTimeout(press.timer);press=undefined;},options);
    // No click or long-press menu after the finger lifts: held, the icon opens the arsenal, whose close button lies under
    // the same spot and would take the click the lift makes.
    slot.addEventListener('touchstart',e=>{if(e.cancelable)e.preventDefault();},{...options,passive:false});
@@ -434,17 +435,16 @@ export class TouchControls {
   // Y, CONVERSATION_YES, the D-pad right the skip waits for; its help says so only the first time.
   const tripSkip=parent.querySelector<HTMLElement>('.trip-skip');
   if(tripSkip){tripSkip.setAttribute('role','button');tripSkip.setAttribute('aria-label','Trip skip');
-   tripSkip.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();capture(tripSkip,e.pointerId);this.held.set(e.pointerId,'KeyY');input.hold('KeyY');this.buzz();},options);
-   const lift=(e:PointerEvent)=>{if(this.held.get(e.pointerId)!=='KeyY')return;this.held.delete(e.pointerId);if(![...this.held.values()].includes('KeyY'))input.releaseAfterFrame('KeyY');};
-   tripSkip.addEventListener('pointerup',lift,options);tripSkip.addEventListener('pointercancel',lift,options);
+   tripSkip.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();capture(tripSkip,e.pointerId);this.holdButton(e.pointerId,tripSkip,'KeyY');this.buzz();},options);
+   for(const type of POINTER_END)tripSkip.addEventListener(type,e=>this.releaseButton(e.pointerId,type==='pointerup'),options);
    tripSkip.addEventListener('touchstart',e=>{if(e.cancelable)e.preventDefault();},{...options,passive:false});}
   // The stick floats: it is centred where the thumb lands in the left zone and follows it out to its radius.
   stickZone.addEventListener('pointerdown',e=>{if(this.stickPointer!==undefined)return;e.preventDefault();capture(stickZone,e.pointerId);
    this.stickPointer=e.pointerId;this.stickOrigin={x:e.clientX,y:e.clientY};const r=stickZone.getBoundingClientRect();
    this.stickBase.style.left=`${e.clientX-r.left}px`;this.stickBase.style.top=`${e.clientY-r.top}px`;this.stickBase.hidden=false;this.moveStick(e.clientX,e.clientY);},options);
   stickZone.addEventListener('pointermove',e=>{if(e.pointerId===this.stickPointer)this.moveStick(e.clientX,e.clientY);},options);
-  const stickUp=(e:PointerEvent)=>{if(e.pointerId!==this.stickPointer)return;this.stickPointer=undefined;this.stickBase.hidden=true;input.stick=undefined;input.release('AltLeft');this.stickKnob.style.transform='';};
-  stickZone.addEventListener('pointerup',stickUp,options);stickZone.addEventListener('pointercancel',stickUp,options);
+  const stickUp=(e:PointerEvent)=>{if(e.pointerId===this.stickPointer)this.releaseStick();};
+  for(const type of POINTER_END)stickZone.addEventListener(type,stickUp,options);
   // The right side drags the camera as the mouse does.
   // Through a scope a second finger there pinches: spread, the two zoom in, as the mobile ports' sniper rifle and camera
   // do (its help: "Pinching your fingers on the screen away from each other zooms in"); one lifted, the other looks on.
@@ -464,7 +464,7 @@ export class TouchControls {
    if(pinch&&(e.pointerId===pinch.a||e.pointerId===pinch.b)){this.pinch=undefined;const other=e.pointerId===pinch.a?pinch.b:pinch.a,at=this.lookFingers.get(other);
     this.lookPointer=at?other:undefined;if(at)this.lookLast={...at};}
    else if(e.pointerId===this.lookPointer)this.lookPointer=undefined;};
-  look.addEventListener('pointerup',lookUp,options);look.addEventListener('pointercancel',lookUp,options);
+  for(const type of POINTER_END)look.addEventListener(type,lookUp,options);
   // No page scroll, zoom or long-press menu under the thumbs.
   this.element.addEventListener('touchstart',e=>{if(e.cancelable)e.preventDefault();},{...options,passive:false});
   this.element.addEventListener('contextmenu',e=>e.preventDefault(),options);
@@ -491,6 +491,24 @@ export class TouchControls {
   // A light push walks (the PC's walk key); past half way CJ runs.
   if(Math.hypot(stick.x,stick.y)<.55)this.input.hold('AltLeft');else this.input.release('AltLeft');
  }
+ private holdButton(id:number,element:HTMLElement,code:string){
+  this.held.set(id,{code,element});this.input.hold(code);element.classList.add('on');
+ }
+ private releaseButton(id:number,completed:boolean){
+  const held=this.held.get(id);if(!held)return;
+  this.held.delete(id);
+  let codeHeld=this.latched.has(held.code),elementHeld=false;
+  for(const other of this.held.values()){
+   if(other.code===held.code)codeHeld=true;
+   if(other.element===held.element)elementHeld=true;
+  }
+  if(!codeHeld){if(completed)this.input.releaseAfterFrame(held.code);else this.input.cancel(held.code);}
+  if(!elementHeld)held.element.classList.remove('on');
+ }
+ private releaseElement(element:HTMLElement){
+  for(const [id,held] of this.held)if(held.element===element)this.releaseButton(id,false);
+  element.classList.remove('on');
+ }
  /** On foot, through a scope, swimming, at the wheel, flying or watching a scene: the other modes' buttons are hidden,
   * and a latched aim is let go anywhere it cannot aim. */
  setMode(mode:TouchMode){
@@ -498,11 +516,13 @@ export class TouchControls {
   if(this.editing){this.editing.mode=mode;return;}
   if(mode===this.mode)return;
   this.mode=mode;this.element.dataset.mode=mode;
+  if(mode==='cutscene'){this.releaseStick();this.releaseLook();}
+  else if(mode==='vehicle'&&this.settings.steering==='arrows')this.releaseStick();
   this.showButtons();this.steer();this.place();
   // A cutscene's camera is the script's, and a scope's is the weapon's own.
   this.cameraButton.hidden=mode==='cutscene'||mode==='scope';
   this.askSteering();
-  if(mode!=='foot'&&mode!=='scope')for(const code of [...this.latched]){this.latched.delete(code);this.input.release(code);}
+  if(mode!=='foot'&&mode!=='scope'){for(const code of this.latched)this.input.cancel(code);this.latched.clear();}
   for(const {spec,element} of this.buttons)if(spec.toggle)element.classList.toggle('on',this.latched.has(spec.code));
  }
  /** The Hydraulics button: a tap is a press of its key for a frame (the horn's toggle), a drag past a few pixels the
@@ -521,7 +541,7 @@ export class TouchControls {
    const clamp=(v:number)=>Math.max(-1,Math.min(1,v/reach));stick(clamp(dx),clamp(dy));},options);
   const up=(e:PointerEvent)=>{if(e.pointerId!==finger?.id)return;const tapped=!finger.moved&&e.type==='pointerup';finger=undefined;button.classList.remove('on');stick(0,0);
    if(tapped){this.input.hold(spec.code);this.input.releaseAfterFrame(spec.code);}};
-  button.addEventListener('pointerup',up,options);button.addEventListener('pointercancel',up,options);
+  for(const type of POINTER_END)button.addEventListener(type,up,options);
   this.dropCarGun=()=>{if(finger){finger=undefined;button.classList.remove('on');stick(0,0);}};
  }
  private dropCarGun=()=>{};
@@ -533,21 +553,19 @@ export class TouchControls {
    if(this.editing){this.drag(e,spec,button);return;}
    fingers.set(e.pointerId,{x:e.clientX,y:e.clientY});button.classList.add('on');this.buzz();},options);
   const up=(e:PointerEvent)=>{const from=fingers.get(e.pointerId);if(!from)return;fingers.delete(e.pointerId);if(!fingers.size)button.classList.remove('on');
-   if(e.type!=='pointerup')return;
+   if(e.type!=='pointerup'||button.hidden||this.element.hidden||this.keyboard)return;
    const dx=e.clientX-from.x,dy=e.clientY-from.y,reach=Math.max(16,button.getBoundingClientRect().width/3);
    const code=dx<=-reach&&Math.abs(dx)>Math.abs(dy)?back:spec.code;this.input.hold(code);this.input.releaseAfterFrame(code);};
-  button.addEventListener('pointerup',up,options);button.addEventListener('pointercancel',up,options);
+  for(const type of POINTER_END)button.addEventListener(type,up,options);
  }
  /** A held finger moved: over another slide button showing now, the press moves to it (the old one let go unless another
   * finger holds it). Off every button it stays on the last, so a thumb that strays off a pedal keeps driving. */
  private slide(e:PointerEvent){
-  const from=this.heldButton.get(e.pointerId),code=this.held.get(e.pointerId);if(!from||code===undefined)return;
+  const from=this.held.get(e.pointerId)?.element;if(!from)return;
   const over=document.elementFromPoint(e.clientX,e.clientY)?.closest<HTMLElement>('.touch-button');
   if(!over||over===from)return;
   const to=this.buttons.find(b=>b.element===over&&b.spec.slide&&!b.element.hidden);if(!to)return;
-  this.held.set(e.pointerId,to.spec.code);this.heldButton.set(e.pointerId,to.element);
-  if(![...this.held.values()].includes(code))this.input.releaseAfterFrame(code);
-  from.classList.remove('on');this.input.hold(to.spec.code);to.element.classList.add('on');this.buzz();
+  this.releaseButton(e.pointerId,true);this.holdButton(e.pointerId,to.element,to.spec.code);this.buzz();
  }
  /** The steering question, the first time at the wheel (not in a passenger seat). */
  private askSteering(){this.steeringPopup.hidden=!(this.mode==='vehicle'&&!this.passenger&&!this.settings.steeringChosen);}
@@ -578,40 +596,49 @@ export class TouchControls {
  }
  private showButtons(){
   const mode=this.mode??'foot';
+  const scriptButtons=this.element.dataset.menu==='on'||this.element.dataset.rhythm==='on';
   for(const {spec,element} of this.buttons){
    // Adjusting, a layout's every button shows, the ones it offers only now and then too.
    // (The Hydraulics button rides on the radio's place, and is moved with it.)
    if(this.editing){element.hidden=(spec.modes?!spec.modes.includes(mode):mode==='cutscene')||!!spec.steering&&spec.steering!==this.settings.steering||!!spec.carGun||!!spec.slot;continue;}
-   const hidden=(spec.modes?!spec.modes.includes(mode):mode==='cutscene')||!!spec.contextual&&!this.offered.has(spec.className)||!!spec.steering&&spec.steering!==this.settings.steering||!!spec.driver&&this.passenger||!!spec.givesWayTo&&this.offered.has(spec.givesWayTo);
+   const hidden=scriptButtons||(spec.modes?!spec.modes.includes(mode):mode==='cutscene')||!!spec.contextual&&!this.offered.has(spec.className)||!!spec.steering&&spec.steering!==this.settings.steering||!!spec.driver&&this.passenger||!!spec.givesWayTo&&this.offered.has(spec.givesWayTo);
    if(element.hidden===hidden)continue;element.hidden=hidden;
-   if(hidden&&spec.carGun)this.dropCarGun();
-   // A button that goes while a finger holds it lets go of its key.
-   if(hidden&&!spec.toggle){for(const [id,code] of this.held)if(code===spec.code&&element.classList.contains('on'))this.held.delete(id);if(![...this.held.values()].includes(spec.code))this.input.release(spec.code);element.classList.remove('on');}
+   if(hidden){
+    if(spec.carGun)this.dropCarGun();
+    if(spec.toggle&&this.latched.delete(spec.code))this.input.cancel(spec.code);
+    this.releaseElement(element);
+   }
   }
  }
  /** The pad actions the help box and prompt name now: their context buttons show, the rest hide (let go if held). */
  setPrompts(actions:Iterable<string>){
   const asked=new Set(actions);
   // A script menu up (its arrows asked): the menu's own lines take taps, and its buttons move under the left thumb.
-  const menu=asked.has('MENU_SELECT');if((this.element.dataset.menu==='on')!==menu){if(menu)this.element.dataset.menu='on';else delete this.element.dataset.menu;}
+  const menu=asked.has('MENU_SELECT'),menuChanged=(this.element.dataset.menu==='on')!==menu;
+  if(menuChanged){if(menu){this.element.dataset.menu='on';this.releaseStick();this.releaseLook();}else delete this.element.dataset.menu;}
   // A rhythm game's arrows stand where the pad's buttons do, which give way while they are up, as a menu's do.
-  const rhythm=asked.has('RHYTHM_UP');if((this.element.dataset.rhythm==='on')!==rhythm){if(rhythm)this.element.dataset.rhythm='on';else delete this.element.dataset.rhythm;}
+  const rhythm=asked.has('RHYTHM_UP'),rhythmChanged=(this.element.dataset.rhythm==='on')!==rhythm;
+  if(rhythmChanged){if(rhythm)this.element.dataset.rhythm='on';else delete this.element.dataset.rhythm;}
+  if(menuChanged||rhythmChanged){this.showButtons();this.steer();}
   for(const {action,element} of this.context){
-   const hidden=!asked.has(action);if(element.hidden===hidden)continue;element.hidden=hidden;
-   if(hidden){const code=element.dataset.code!;for(const [id,held] of this.held)if(held===code)this.held.delete(id);if(![...this.held.values()].includes(code))this.input.release(code);element.classList.remove('on');}
+   const hidden=!asked.has(action)||this.passenger&&action==='TOGGLE_SUBMISSIONS';
+   if(element.hidden===hidden)continue;element.hidden=hidden;
+   if(hidden)this.releaseElement(element);
   }
  }
  private orientation:{beta:number|null;gamma:number|null}={beta:null,gamma:null};
  /** The settings now in force: the button size, and tilt steering on or off. */
  apply(settings:TouchSettings){
   this.settings=settings;this.element.dataset.steering=settings.steering;
+  if(this.mode==='vehicle'&&settings.steering==='arrows')this.releaseStick();
   document.documentElement.style.setProperty('--touch-scale',String(settings.buttonScale));
   this.showButtons();this.steer();this.place();
  }
  /** Feeds the tilt to the input while it steers: in a car, on a bike or in a boat with tilt steering chosen. */
  private steer(){
   const angle=globalThis.screen?.orientation?.angle??(globalThis as {orientation?:number}).orientation??0;
-  this.input.tilt=this.settings.steering==='tilt'&&this.mode==='vehicle'&&!this.passenger&&!this.element.hidden&&!this.keyboard?tiltSteering(this.orientation.beta,this.orientation.gamma,((angle%360)+360)%360):undefined;
+  const scriptButtons=this.element.dataset.menu==='on'||this.element.dataset.rhythm==='on';
+  this.input.tilt=this.settings.steering==='tilt'&&this.mode==='vehicle'&&!this.passenger&&!this.element.hidden&&!this.keyboard&&!scriptButtons?tiltSteering(this.orientation.beta,this.orientation.gamma,((angle%360)+360)%360):undefined;
  }
  /** A press's buzz, as a phone game's buttons give: a short vibration, or an iPhone's Taptic tick (touchHaptic). */
  private haptic?:()=>void;
@@ -621,8 +648,7 @@ export class TouchControls {
  private keyboard=false;
  setKeyboard(on:boolean){
   if(this.keyboard===on)return;this.keyboard=on;this.element.classList.toggle('keys',on);
-  if(on){for(const code of new Set(this.held.values()))this.input.release(code);this.held.clear();if(this.stickPointer!==undefined){this.stickPointer=undefined;this.stickBase.hidden=true;this.input.stick=undefined;this.input.release('AltLeft');}
-   for(const {element} of this.buttons)element.classList.remove('on');}
+  if(on)this.releaseButtonsAndStick();
   this.steer();
  }
  /** Hidden under the menus: everything held is let go so nothing stays pressed behind them. */
@@ -630,8 +656,21 @@ export class TouchControls {
   if(this.editing||this.element.hidden===!visible)return;
   this.element.hidden=!visible;
   this.steer();
-  if(!visible){this.dropCarGun();for(const code of new Set([...this.held.values(),...this.latched]))this.input.release(code);this.held.clear();this.latched.clear();this.input.stick=undefined;this.input.release('AltLeft');this.stickPointer=this.lookPointer=this.pinch=undefined;this.lookFingers.clear();this.stickBase.hidden=true;
-   for(const {element} of this.buttons)element.classList.remove('on');}
+  if(!visible){this.releaseButtonsAndStick();this.releaseLook();}
+ }
+ private releaseLook(){this.lookPointer=this.pinch=undefined;this.lookFingers.clear();}
+ private releaseStick(){
+  this.stickPointer=undefined;this.stickBase.hidden=true;this.stickKnob.style.transform='';
+  if(!this.input.stickFromPad)this.input.stick=undefined;
+  this.input.cancel('AltLeft');
+ }
+ private releaseButtonsAndStick(){
+  this.dropCarGun();
+  for(const {code,element} of this.held.values()){this.input.cancel(code);element.classList.remove('on');}
+  for(const code of this.latched)this.input.cancel(code);
+  this.held.clear();this.latched.clear();
+  for(const {element} of [...this.buttons,...this.context])element.classList.remove('on');
+  this.releaseStick();
  }
  /** Each button moved where the player put it in this layout (the CSS translate, kept apart from the grid's place). */
  private place(){
@@ -690,8 +729,8 @@ export class TouchControls {
   const move=(m:PointerEvent)=>{if(m.pointerId!==e.pointerId||this.editing!==editing)return;
    const x=Math.round(Math.min(LAYOUT_RANGE.x.max,Math.max(LAYOUT_RANGE.x.min,start[0]+(m.clientX-x0)/unit))*10)/10,y=Math.round(Math.min(LAYOUT_RANGE.y.max,Math.max(LAYOUT_RANGE.y.min,start[1]+(m.clientY-y0)/unit))*10)/10;
    editing.layout[key]=start[2]===undefined?[x,y]:[x,y,start[2]];this.place();};
-  const end=(m:PointerEvent)=>{if(m.pointerId!==e.pointerId)return;button.classList.remove('on');button.removeEventListener('pointermove',move);button.removeEventListener('pointerup',end);button.removeEventListener('pointercancel',end);};
-  button.addEventListener('pointermove',move);button.addEventListener('pointerup',end);button.addEventListener('pointercancel',end);
+  const end=(m:PointerEvent)=>{if(m.pointerId!==e.pointerId)return;button.classList.remove('on');button.removeEventListener('pointermove',move);for(const type of POINTER_END)button.removeEventListener(type,end);};
+  button.addEventListener('pointermove',move);for(const type of POINTER_END)button.addEventListener(type,end);
  }
  /** The touched button's size against the others', by `step`: back at its own size, only its place is kept. */
  private resize(step:number){
@@ -715,7 +754,13 @@ export class TouchControls {
  private rotateCard?:HTMLElement;
  /** Whether the player chose to play on upright (the card's Play anyway). */
  get uprightAllowed(){return !!this.rotateCard?.classList.contains('dismissed');}
- dispose(){this.abort.abort();this.element.remove();this.rotateCard?.remove();}
+ showRotatePrompt(show: boolean) {
+  if (!this.rotateCard || this.rotateCard.hidden === !show) return false;
+  this.rotateCard.hidden = !show;
+  if (show) this.rotateCard.querySelector('button')?.focus();
+  return true;
+ }
+ dispose(){this.releaseButtonsAndStick();this.releaseLook();this.abort.abort();this.element.remove();this.rotateCard?.remove();}
 }
 
 /** The pause menu's touch settings, the iOS and Android port's own: steering by the stick, the arrows or tilting the

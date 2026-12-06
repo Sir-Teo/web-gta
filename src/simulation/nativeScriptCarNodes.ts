@@ -1,9 +1,8 @@
-import type {PathArea,PathNode} from '../assets/pathNodes';
+import {PATH_NODE_SEARCH_BLOCK,type PathArea,type PathNode,type PathNodeBounds} from '../assets/pathNodes';
 /* The car path questions the script asks, over the loaded areas (native coordinates):
  * - CPathFind::FindNodeClosestToCoors (SA's unreversed; the iOS executable's, 0x1001ba348): the node with the least
  *   0.3 × (|dx| + |dy| + 3|dz|) + 0.2 × its distance to the nearest of its links (see nodeScore).
- * - FindNthNodeClosestToCoors (iOS 0x1001bbce8): the same N more times, each time passing over the nodes already
- *   picked.
+ * - FindNthNodeClosestToCoors (iOS 0x1001bbce8): the same search ranked by score, with earlier nodes winning ties.
  * - FindNodeCoorsForScript (gta-reversed 0x4505E0): a node of some width gives a point beside it, across from its
  *   first link, so a car set down there is not on the divider.
  * - FindNodeOrientationForCarPlacement (reVC's): the heading of the node's first link.
@@ -26,13 +25,19 @@ export interface NodeSearch {
  water?:boolean;
 }
 
+const f32=Math.fround;
+const squaredLength=(x:number,y:number,z:number)=>f32(f32(f32(x*x)+f32(y*y))+f32(z*z));
 /** CCollision::DistToLineSqr (iOS 0x10017fdec): the squared distance from `p` to the segment from `a` to `b`. */
 export function distToLineSqr(a:readonly number[],b:readonly number[],p:{x:number;y:number;z:number}){
- const vx=b[0]-a[0],vy=b[1]-a[1],vz=b[2]-a[2],wx=p.x-a[0],wy=p.y-a[1],wz=p.z-a[2],dot=vx*wx+vy*wy+vz*wz,ww=wx*wx+wy*wy+wz*wz;
- if(dot<=0)return ww;
- const vv=vx*vx+vy*vy+vz*vz;
- if(dot>=vv)return (p.x-b[0])**2+(p.y-b[1])**2+(p.z-b[2])**2;
- const r=ww-dot*dot/vv;return r<=0?0:r;
+ const ax=f32(a[0]),ay=f32(a[1]),az=f32(a[2]),bx=f32(b[0]),by=f32(b[1]),bz=f32(b[2]);
+ const px=f32(p.x),py=f32(p.y),pz=f32(p.z);
+ const vx=f32(bx-ax),vy=f32(by-ay),vz=f32(bz-az),wx=f32(px-ax),wy=f32(py-ay),wz=f32(pz-az);
+ const dot=f32(f32(f32(vx*wx)+f32(vy*wy))+f32(vz*wz));
+ if(dot<=0)return squaredLength(wx,wy,wz);
+ const vv=squaredLength(vx,vy,vz);
+ if(dot>=vv)return squaredLength(f32(px-bx),f32(py-by),f32(pz-bz));
+ const distance=f32(squaredLength(wx,wy,wz)-f32(f32(dot*dot)/vv));
+ return distance<=0?0:distance;
 }
 /** FindNodeClosestToCoors' score of a node (iOS 0x1001bba4c and 0x1001bb90c): 0.3 × (|dx| + |dy| + 3|dz|), and, only
  * when that alone beats `best`, 0.2 × the distance to the nearest of the node's links (the segments to its loaded
@@ -45,22 +50,41 @@ export function nodeScore(areas:ReadonlyMap<number,PathArea>,node:PathNode,point
  for(let i=0;i<node.linkCount;i++){const to=linked(areas,node,i);if(to)nearest=Math.min(nearest,distToLineSqr(node.position,to.position,point));}
  return f(d+f(.2*Math.sqrt(nearest)));
 }
+/** The node-position term by itself is a lower bound because the link-distance term is nonnegative. */
+function blockScore(bounds:PathNodeBounds,point:{x:number;y:number;z:number}){
+ const {min,max}=bounds,f=Math.fround;
+ const dx=Math.max(min[0]-point.x,point.x-max[0],0),dy=Math.max(min[1]-point.y,point.y-max[1],0),dz=Math.max(min[2]-point.z,point.z-max[2],0);
+ return f(f(f(dx+dy)+f(dz*3))*.3);
+}
 /** FindNthNodeClosestToCoors: the nth (0 the nearest) node of the kind, the score under `maxDistance`. Nothing when
  * fewer than n + 1 qualify. Ties keep the first found (the executable looks in the point's own area first, then in
  * rings of areas round it; here the loaded areas in their order). */
 export function findNthNodeClosestToCoors(areas:ReadonlyMap<number,PathArea>,point:{x:number;y:number;z:number},nth:number,search:NodeSearch){
- const picked=new Set<PathNode>();
- for(let n=0;;n++){
-  let best:PathNode|undefined,bestScore=search.maxDistance;
-  for(const area of areas.values())for(const node of area.nodes){
-   if(node.kind!==search.kind||picked.has(node)||node.water!==!!search.water||search.ignoreDisabled&&node.switchedOff)continue;
-   const score=nodeScore(areas,node,point,bestScore);
-   if(score<bestScore){bestScore=score;best=node;}
+ const index=Math.max(0,Math.ceil(nth));
+ if(!Number.isFinite(index))return undefined;
+ const {kind,ignoreDisabled,maxDistance}=search,water=!!search.water;
+ // A recovery can ask for several ranks in the same frame. Maintain a bounded list in one pass, with no list for the
+ // common nearest-node query. Once it fills, only a score strictly below its last entry can change the answer.
+ const ranked:{node:PathNode;score:number}[]|undefined=index>0?[]:undefined;
+ let nearest:PathNode|undefined,limit=maxDistance;
+ for(const area of areas.values())for(let start=0;start<area.nodes.length;start+=PATH_NODE_SEARCH_BLOCK){
+  const bounds=area.nodeBounds?.[start/PATH_NODE_SEARCH_BLOCK];
+  if(bounds&&blockScore(bounds,point)>=limit)continue;
+  for(let i=start,end=Math.min(area.nodes.length,start+PATH_NODE_SEARCH_BLOCK);i<end;i++){
+   const node=area.nodes[i];
+   if(node.kind!==kind||node.water!==water||ignoreDisabled&&node.switchedOff)continue;
+   const score=nodeScore(areas,node,point,limit);
+   if(!(score<limit))continue;
+   if(!ranked){nearest=node;limit=score;continue;}
+   if(ranked.some(entry=>entry.node===node))continue;
+   let at=ranked.length;
+   while(at>0&&score<ranked[at-1].score)at--;
+   ranked.splice(at,0,{node,score});
+   if(ranked.length>index+1)ranked.pop();
+   if(ranked.length===index+1)limit=ranked[index].score;
   }
-  if(!best)return undefined;
-  if(n>=nth)return best;
-  picked.add(best);
  }
+ return ranked?ranked[index]?.node:nearest;
 }
 
 /** FindNodeCoorsForScript: the node itself, or, for a node with width and links, the point width + 2.7 to the left of

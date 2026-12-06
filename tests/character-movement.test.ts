@@ -93,6 +93,32 @@ test('query restores collider and body transforms before the world integration',
   expect(resolved.movement.x).toBeGreaterThan(.09);
   expect(sim.playerCollider.translation()).toEqual(collider); expect(sim.playerCollider.translationWrtParent()).toEqual(local); expect(sim.playerBody.translation()).toEqual(body);
 });
+test.each([[.1,0],[.58,4]])('grounded travel of %s m only queries collider poses between substeps', (x,poses) => {
+  setup('box'); advance(10,0,0);
+  const start=sim.playerCollider.translation();
+  const translation=vi.spyOn(sim.playerCollider,'translation');
+  const setTranslation=vi.spyOn(sim.playerCollider,'setTranslation');
+  const result=characterMovement(sim.character,sim.playerCollider,{x,y:-.08,z:0},undefined,false);
+  expect(result.grounded).toBe(true);
+  expect(result.movement).toEqual({x:expect.closeTo(x,5),y:expect.closeTo(0,3),z:expect.closeTo(0,5)});
+  expect(translation).toHaveBeenCalledTimes(poses);
+  expect(setTranslation).toHaveBeenCalledTimes(poses);
+  expect(sim.playerCollider.translation()).toEqual(start);
+});
+
+test.each([.12,.36])('skipping contact details preserves a blocked %s meter movement', x => {
+  setup('box');
+  const wall = sim.world.createCollider(RAPIER.ColliderDesc.cuboid(.1,2,2).setTranslation(.45,1,0));
+  sim.world.step();
+  const desired = {x,y:-.1,z:0};
+  const inspect = vi.spyOn(sim.character, 'numComputedCollisions');
+  const withHits = characterMovement(sim.character,sim.playerCollider,desired);
+  expect(withHits.hits.has(wall.handle)).toBe(true);
+  inspect.mockClear();
+  const withoutHits = characterMovement(sim.character,sim.playerCollider,desired,undefined,false);
+  expect(withoutHits).toEqual({...withHits,hits:new Set()});
+  expect(inspect).not.toHaveBeenCalled();
+});
 
 test('restores the temporary collider pose even when the vertical query fails', () => {
   setup(); const start = sim.playerCollider.translation();

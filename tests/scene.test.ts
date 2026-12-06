@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { imgFixture } from './fixtures/native-assets';
+import { imgFixture, textureFixture, txdFixture } from './fixtures/native-assets';
 import { readScene } from '../src/assets/scene';
+import { rehydrateResidentParts, residentModelsOf } from '../src/assets/residentModels';
 const model = new Uint8Array(readFileSync('tests/fixtures/dragonff-model.dff'));
 const texture = new Uint8Array(readFileSync('tests/fixtures/dragonff-model-textures.txd'));
 const file = new File([imgFixture([{ name: 'first.dff', bytes: model }, { name: 'second.dff', bytes: model }, { name: 'shared.txd', bytes: texture }]) as BlobPart], 'scene.img');
@@ -12,6 +13,32 @@ test('scene assembly resolves multiple model types, groups repeats and reports o
   expect(result.scene.map(p => [p.name, p.placements.length, p.textures.length])).toEqual([['first', 2, 1], ['second', 1, 1]]);
   expect(result.scene[0].textures[0]).toBe(result.scene[1].textures[0]);
   expect(result.requested).toBe(4); expect(result.omitted).toBe(1); expect(result.notices.join(' ')).toContain('Missing model: absent.dff');
+});
+test('approaching a resident building reloads its largest mip and reuses the other model payloads', async () => {
+  const large = txdFixture(textureFixture({ width: 256, height: 256 }));
+  const archive = new File([imgFixture([{ name: 'first.dff', bytes: model }, { name: 'second.dff', bytes: model },
+    { name: 'large.txd', bytes: large }, { name: 'shared.txd', bytes: texture }]) as BlobPart], 'mips.img');
+  const placements = new File(['inst\n1 first 0 220 0 0 0 0 0 1 -1\n2 second 0 100 0 0 0 0 0 1 -1\nend'], 'mips.ipl');
+  const load = async (x: number, resident?: ReadonlySet<string>) => (await readScene({ file: archive, placementFile: placements,
+    associations: [{ ...associations[0], dictionary: 'large', drawDistance: 400 }, associations[1]], parents: [], interior: 0,
+    region: { x, y: 0, radius: 180, lodRadius: 1000 } }, undefined, undefined, 2, resident)).scene;
+  const distant = await load(0);
+  expect(distant[0].textures[0].mips[0].width).toBe(128);
+  const held = residentModelsOf(distant);
+  const near = await load(120, new Set(held.keys()));
+  expect(near[0].textures[0]?.mips.map(mip => mip.width)).toEqual([256, 128]);
+  const [repeated] = await load(0, new Set(held.keys()));
+  expect(repeated.resident).toBe(true);
+  expect(repeated.model.geometries).toHaveLength(0);
+
+  expect(near[1].resident).toBe(true);
+  expect(rehydrateResidentParts(near, held)).toEqual([]);
+  expect(near[1].model).toBe(held.get('second')!.model);
+  const full = residentModelsOf(near);
+  const back = await load(0, new Set(full.keys()));
+  expect(back[0].resident).toBe(true);
+  expect(rehydrateResidentParts(back, full)).toEqual([]);
+  expect(back[0].textures[0].mips[0].width).toBe(256);
 });
 test('scene assembly rejects ambiguous IDs and empty interiors, and reports absent dictionaries', async () => {
   await expect(readScene({ file, placementFile, associations: [associations[0], { ...associations[1], id: 1 }], parents: [], interior: 0 })).rejects.toThrow('Ambiguous');

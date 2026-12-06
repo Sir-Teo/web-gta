@@ -1,10 +1,80 @@
 import {test,expect} from 'vitest';
-import {LANE_WIDTH,PATH_DIRECTION,findMaxSteerAngle,findPathDirection,findSpeedMultiplier,initialLaneChangeCountdown,isThisAnAppropriateNode,laneChangeCountdown,lanePoint,nextLaneOnLink,oneWayLaneOffset,pickNextNodeRandomly,
- isRoadBarrierModel,ramPlayerCloseTarget,shouldPickNextNode,slowCarDownForBarriers,slowCarDownForCars,slowCarDownForOtherCar,slowCarDownForPeds,standoffApplies,steerFollowPath,steerHeadingForTarget,weaveForTraffic,weaveObjectOffsets,testFrontBumperCrossing,testFrontCornersEnterRect,carAIJam,tempActionPedals,makeWayForCarWithSiren,type NextCandidate,type TravelLink,type WeaveVehicle} from '../src/vehicle/nativeCarCtrl';
+import {shouldPickNextRacingLink,steerRacingPath,type RacingLink} from '../src/vehicle/nativeRacingCarCtrl';
+import {LANE_WIDTH,PATH_DIRECTION,RoadTrafficStandoff,findMaxSteerAngle,findPathDirection,findSpeedMultiplier,forcedCarRouteRandom,initialLaneChangeCountdown,isThisAnAppropriateNode,laneChangeCountdown,lanePoint,nextLaneOnLink,oneWayLaneOffset,pickNextNodeRandomly,
+ isRoadBarrierModel,ramPlayerCloseTarget,shouldPickNextNode,slowCarDownForBarriers,slowCarDownForCars,slowCarDownForOtherCar,slowCarDownForPeds,standoffApplies,steerFollowPath,steerHeadingForTarget,weaveForTraffic,weaveObjectOffsets,testFrontBumperCrossing,testFrontCornersEnterRect,carAIJam,newCarAIJamState,tempActionPedals,makeWayForCarWithSiren,type NextCandidate,type TravelLink,type WeaveVehicle} from '../src/vehicle/nativeCarCtrl';
 
 // A road running north (+y) with its link at the origin.
-const north=(y=0,laneOffset=.5):TravelLink=>({position:{x:0,y},forward:{x:0,y:1},laneOffset});
+const north=(y=0,laneOffset=.5):TravelLink=>({position:{x:0,y},forward:{x:0,y:1},laneOffset,navigationId:y});
 const car=(x:number,y:number,speed=0,heading={x:0,y:1})=>({position:{x,y},forward:heading,moveSpeed:{x:heading.x*speed,y:heading.y*speed,z:0},forward3:{x:heading.x,y:heading.y,z:0}});
+const raceLink=(link:TravelLink):RacingLink=>({...link,sameLanes:1,oppositeLanes:1,width:0});
+
+test('racing steers through the bend and scales cruise by the turn and distance',()=>{
+ const current=raceLink(north(10)),next=raceLink({...north(20),position:{x:15,y:10},forward:{x:1,y:0}});
+ const options={cruiseSpeed:40,stop:false,bicycle:false};
+ const approaching=steerRacingPath(car(0,0,.25),[current,next],options);
+ expect(approaching.accel).toBeCloseTo(.875);
+ expect(approaching.swerve).toBeGreaterThan(.23);
+ const fast=steerRacingPath(car(0,0,.4),[current,next],options);
+ expect(fast.brake).toBeCloseTo(.1);
+ expect(fast.swerve).toBeLessThan(-.2);
+});
+
+test('wide roads preserve racing cruise through a sweep and lower it for a sharp bend',()=>{
+ const lanes={width:3,sameLanes:2,oppositeLanes:2};
+ const current={...north(20),...lanes,laneOffset:oneWayLaneOffset(lanes)};
+ const sweep={...current,position:{x:18,y:39},navigationId:1,sameLanes:3,oppositeLanes:1,
+  forward:{x:Math.fround(77*Math.fround(.01)),y:Math.fround(64*Math.fround(.01))}};
+ const corner={...current,position:{x:20,y:20},navigationId:1,forward:{x:1,y:0}};
+ const driver=car(0,10,.2);
+ const wideSweep=steerRacingPath(driver,[current,sweep],{cruiseSpeed:19,stop:false,bicycle:false});
+ const wideCorner=steerRacingPath(driver,[current,corner],{cruiseSpeed:24,stop:false,bicycle:false});
+ expect(wideSweep.accel).toBe(.875);
+ expect(wideSweep.swerve).toBeCloseTo(-.4542149305343628,6);
+ expect(wideCorner.accel).toBe(.15000009536743164);
+ expect(wideCorner.swerve).toBeCloseTo(-.009999752044677734,6);
+});
+
+test('racing folds a short link into the next bend and uses the unsigned road width',()=>{
+ const current=raceLink(north(20)),shortLink=raceLink(north(33));
+ const lanes={width:-6,sameLanes:2,oppositeLanes:1};
+ const corner={...lanes,position:{x:6,y:38},navigationId:38,laneOffset:oneWayLaneOffset(lanes),
+  forward:{x:Math.fround(80*Math.fround(.01)),y:Math.fround(60*Math.fround(.01))}};
+ const pedals=steerRacingPath(car(0,10,.2),[current,shortLink,corner],{cruiseSpeed:24,stop:false,bicycle:false});
+ expect(pedals.accel).toBeCloseTo(.7030484676361084,6);
+ expect(pedals.swerve).toBeCloseTo(.2637118101119995,6);
+});
+
+test('the racing link advance compares the float32 distance to eight units',()=>{
+ const current={x:0,y:0},next={x:20,y:0};
+ const justOutside={x:-7.999999523162842,y:.0027};
+ expect(shouldPickNextRacingLink(justOutside,current,next,false)).toBe(false);
+ expect(shouldPickNextRacingLink({x:-7.999,y:.0027},current,next,false)).toBe(true);
+ expect(shouldPickNextRacingLink(justOutside,current,current,true)).toBe(true);
+});
+
+test('racing lifts the throttle at the steering limit and applies the bicycle braking rule',()=>{
+ const links=[raceLink(north(20)),raceLink(north(40))] as const;
+ const options={cruiseSpeed:24,stop:false,bicycle:false,weave:(aim:number)=>aim+1.2};
+ const clipped=steerRacingPath(car(0,0,.25),links,options);
+ expect(clipped).toMatchObject({swerve:Math.fround(Math.fround(.9)-.25),accel:0,brake:0,handbrake:false});
+ expect(steerRacingPath(car(0,0,.1),links,options).accel).toBe(1);
+ expect(steerRacingPath(car(0,0,.8),links,{...options,bicycle:true}).brake).toBe(1);
+});
+
+test('only bicycles request a pedal burst above three AI speed units',()=>{
+ const bicycle={...car(0,0),bicycle:true},target={x:0,y:70},current=north(20,0),next=north(40,0);
+ const route=[raceLink(current),raceLink(next)] as const;
+ for(const cruiseSpeed of [3,4]){
+  const options={cruiseSpeed,trafficSpeed:cruiseSpeed,stop:false,bicycle:true};
+  expect(steerHeadingForTarget(bicycle,target,cruiseSpeed).bmxPedalBurst).toBe(cruiseSpeed>3?10:undefined);
+  expect(steerFollowPath(bicycle,current,0,next,options).bmxPedalBurst).toBe(cruiseSpeed>3?10:undefined);
+  expect(steerRacingPath(bicycle,route,options).bmxPedalBurst).toBe(cruiseSpeed>3?15:undefined);
+  expect(steerRacingPath(bicycle,route,{...options,stop:true}).bmxPedalBurst).toBeUndefined();
+  expect(steerRacingPath(bicycle,route,{...options,bicycle:false}).bmxPedalBurst).toBeUndefined();
+ }
+ const fastBike={...car(0,0,.25),bicycle:true};
+ expect(steerRacingPath(fastBike,route,{cruiseSpeed:40,stop:false,bicycle:true,weave:aim=>aim+1.2}).bmxPedalBurst).toBeUndefined();
+});
 
 test('a rammer turns in based on relative speed, and leads an opposing car by its velocity',()=>{
  const self={position:{x:1.8,y:-3},forward:{x:0,y:1,z:0},halfWidth:1,moveSpeed:{x:0,y:.3,z:0}};
@@ -26,7 +96,7 @@ test('lanes sit to the right of travel: half a lane on two-way roads, spread abo
  expect(lanePoint(north(),0)).toEqual({x:LANE_WIDTH/2,y:0});
  expect(lanePoint(north(),1)).toEqual({x:LANE_WIDTH*1.5,y:0});
  // Travelling south, right is west.
- expect(lanePoint({position:{x:0,y:0},forward:{x:0,y:-1},laneOffset:.5},0).x).toBeCloseTo(-LANE_WIDTH/2);
+ expect(lanePoint({...north(),forward:{x:0,y:-1}},0).x).toBeCloseTo(-LANE_WIDTH/2);
 });
 
 test('FindMaxSteerAngle, FindSpeedMultiplier and FindPathDirection',()=>{
@@ -55,6 +125,24 @@ test('a car picks its next node near the lane point, or once past it',()=>{
  // After a U-turn the next link is the current one, turned round: the car picks again at once.
  const back={...current,forward:{x:0,y:-1}};
  expect(shouldPickNextNode(car(2.7,-20),current,0,back,0)).toBe(true);
+ // Distinct navigation links can have the same compressed position.
+ expect(shouldPickNextNode(car(2.7,-20),current,0,{...back,navigationId:1024},0)).toBe(false);
+});
+
+test('node handoff uses the float32 distance cutoff and the BMX lane offset',()=>{
+ const current=north(0,0),next=north(30,0);
+ expect(shouldPickNextNode(car(0,-4.9999999),current,0,next,0)).toBe(false);
+ expect(shouldPickNextNode(car(0,-4.999999),current,0,next,0)).toBe(true);
+ const rider=car(6,-1);
+ expect(shouldPickNextNode(rider,current,0,next,0)).toBe(false);
+ expect(shouldPickNextNode({...rider,bicycle:true},current,0,next,0)).toBe(true);
+});
+
+test('a BMX targets the offset lane until it advances to a new link',()=>{
+ const current=north(30,0),next=north(60,0),rider={...car(1.458,0),bicycle:true};
+ const options={cruiseSpeed:12,trafficSpeed:12,stop:false};
+ expect(steerFollowPath(rider,current,0,next,options).swerve).toBeCloseTo(0,6);
+ expect(steerFollowPath(rider,current,0,next,{...options,advanced:true}).swerve).toBeGreaterThan(.07);
 });
 
 test('FollowPath steers towards the lane and cruises at the cruise speed on a straight road',()=>{
@@ -76,8 +164,31 @@ test('FollowPath steers towards the lane and cruises at the cruise speed on a st
  expect(red.accel).toBe(0);expect(red.brake).toBe(1);
 });
 
+test('FollowPath retains both float32 half-turns when the car faces away from the lane',()=>{
+ const east={x:1,y:0},west={x:-1,y:0};
+ const options={cruiseSpeed:8,trafficSpeed:8,stop:false};
+ const left={...north(0,0),forward:west},right={...left,forward:east};
+ const westbound=steerFollowPath(car(8,0,0,east),left,0,{...left,position:{x:-80,y:0},navigationId:1},options);
+ const eastbound=steerFollowPath(car(-8,0,0,west),right,0,{...right,position:{x:80,y:0},navigationId:1},options);
+ expect(westbound).toEqual({swerve:-Math.fround(.7),accel:Math.fround(.8),brake:0,handbrake:false});
+ expect(eastbound).toEqual({...westbound,swerve:Math.fround(.7)});
+
+ const limit=steerFollowPath(car(8,0,.7,east),left,0,{...left,position:{x:-80,y:0},navigationId:1},options);
+ const faster=steerFollowPath(car(8,0,.71,east),left,0,{...left,position:{x:-80,y:0},navigationId:1},options);
+ expect(limit.swerve).toBe(-Math.fround(Math.fround(.9)-Math.fround(.7)));
+ expect(faster.swerve).toBe(-Math.fround(.2));
+});
+
+test('direct steering keeps the negative half-turn and brakes only above the float32 movement threshold',()=>{
+ const east={x:1,y:0},target={x:-40,y:0};
+ const atThreshold=steerHeadingForTarget(car(0,0,.3,east),target,20),above=steerHeadingForTarget(car(0,0,.30000004,east),target,20);
+ expect(atThreshold.swerve).toBe(-Math.fround(Math.fround(.9)-Math.fround(.3)));
+ expect(atThreshold.handbrake).toBe(false);
+ expect(above.handbrake).toBe(true);
+});
+
 test('a turn onto the next link lowers the speed near the corner',()=>{
- const current=north(20),east:TravelLink={position:{x:20,y:30},forward:{x:1,y:0},laneOffset:.5};
+ const current=north(20),east:TravelLink={position:{x:20,y:30},forward:{x:1,y:0},laneOffset:.5,navigationId:30};
  const far=steerFollowPath(car(LANE_WIDTH/2,-30,.2),current,0,east,{cruiseSpeed:12,trafficSpeed:12,stop:false});
  const near=steerFollowPath(car(LANE_WIDTH/2,15,.2),current,0,east,{cruiseSpeed:12,trafficSpeed:12,stop:false});
  expect(far.brake).toBeCloseTo(0);expect(near.brake).toBeGreaterThan(0);
@@ -155,10 +266,11 @@ test('the weave changes road steering and close handbrake, without reducing crui
  const self=car(LANE_WIDTH/2,0,.35),goal={x:self.position.x,y:30};
  const weave=(target:number,forward:number)=>weaveForTraffic(target,forward,
   {position:{...self.position,z:0},moveSpeed:self.moveSpeed,halfWidth:1},{peds:[{position:{...self.position,y:2,z:0}}]});
- expect(steerHeadingForTarget(self,goal,22,weave)).toMatchObject({swerve:.55,handbrake:true});
+ const capped=Math.fround(Math.fround(.9)-Math.fround(.35));
+ expect(steerHeadingForTarget(self,goal,22,weave)).toMatchObject({swerve:capped,handbrake:true});
  const options={cruiseSpeed:22,trafficSpeed:22,stop:false};
  const direct=steerFollowPath(self,north(30),0,north(60),options),around=steerFollowPath(self,north(30),0,north(60),{...options,weave});
- expect(around).toEqual({...direct,swerve:.55});
+ expect(around).toEqual({...direct,swerve:capped});
  expect(steerHeadingForTarget(self,goal,22,weave).accel).toBeCloseTo(.1,5);
 });
 
@@ -195,6 +307,15 @@ test('PickNextNodeRandomly walks the links once from a drawn start in a drawn di
  expect(pickNextNodeRandomly({...base,candidates:[sharp,c],random:draws(0,1)}).choice).toBe(sharp);
 });
 
+test('seeded junctions walk in the direction of bit four of the second draw',()=>{
+ const left=candidate(-10,0),back=candidate(0,-10,{uTurn:true}),right=candidate(10,0);
+ const base={previous:{x:0,y:-10},current:{x:0,y:0},lanesOnCurrent:1,onOneWayRoad:false,nextLane:0,junction,
+  previousSwitchedOff:false,candidates:[left,back,right],random:()=>0};
+ // Both seeds start at the blocked middle link, then choose opposite directions.
+ expect(pickNextNodeRandomly({...base,seededRandom:forcedCarRouteRandom(1)}).choice).toBe(right);
+ expect(pickNextNodeRandomly({...base,seededRandom:forcedCarRouteRandom(4)}).choice).toBe(left);
+});
+
 test('IsThisAnAppropriateNode judges a candidate against the junction',()=>{
  const car={boundsMax:{x:1,y:2.4,z:1}};
  // A dead end or switched-off node is fine from a junction that is one; land to water is not (but for the Vortex).
@@ -202,12 +323,17 @@ test('IsThisAnAppropriateNode judges a candidate against the junction',()=>{
  expect(isThisAnAppropriateNode(candidate(0,10,{switchedOff:true}),{...junction,switchedOff:true},car)).toBe(true);
  expect(isThisAnAppropriateNode(candidate(0,10,{water:true}),junction,car)).toBe(false);
  expect(isThisAnAppropriateNode(candidate(0,10,{water:true}),junction,{...car,vortex:true})).toBe(true);
- // Behaviour types 5 and 10 are for tall vehicles, 8 and 9 for small ones, and the parking spots are refused.
+ // Behaviour types 5 and 10 are for tall vehicles and 8 and 9 are for small ones.
  expect(isThisAnAppropriateNode(candidate(0,10,{behaviour:10}),junction,car)).toBe(false);
  expect(isThisAnAppropriateNode(candidate(0,10,{behaviour:10}),junction,{boundsMax:{x:1.3,y:4,z:2.2}})).toBe(true);
  expect(isThisAnAppropriateNode(candidate(0,10,{behaviour:9}),junction,car)).toBe(true);
  expect(isThisAnAppropriateNode(candidate(0,10,{behaviour:9}),junction,{boundsMax:{x:1.3,y:4.5,z:1}})).toBe(false);
  expect(isThisAnAppropriateNode(candidate(0,10,{behaviour:1}),junction,car)).toBe(false);
+ const stall=candidate(0,10,{behaviour:2,deadEnd:true,switchedOff:true,parking:{available:true,approachSide:true}});
+ expect(isThisAnAppropriateNode(stall,junction,car)).toBe(true);
+ expect(isThisAnAppropriateNode({...stall,parking:{available:false,approachSide:true}},junction,car)).toBe(false);
+ expect(isThisAnAppropriateNode({...stall,parking:{available:true,approachSide:false}},junction,car)).toBe(false);
+ expect(isThisAnAppropriateNode({...stall,lanes:0,parking:{available:true,approachSide:false}},junction,car)).toBe(true);
  // Don't-wander nodes keep out only a mission car cruising.
  expect(isThisAnAppropriateNode(candidate(0,10,{dontWander:true}),junction,car)).toBe(true);
  expect(isThisAnAppropriateNode(candidate(0,10,{dontWander:true}),junction,{...car,missionCruiser:true})).toBe(false);
@@ -254,6 +380,14 @@ test('SlowCarDownForOtherCar crawls within 3 units of contact and stops within 1
  expect(slowCarDownForOtherCar(car,stopped(0,-8),12,12)).toBeUndefined();
 });
 
+test('convoy cars skip one another in the braking scan and still brake for ordinary traffic',()=>{
+ const view=(y:number,partOfConvoy:boolean)=>({partOfConvoy,position:{x:0,y,z:0},centre:{x:0,y,z:0},forward:{x:0,y:1,z:0},moveSpeed:{x:0,y:0},front:2.4,back:2.4,halfWidth:1});
+ const driver=view(0,true),escort=view(5,true),traffic=view(5,false);
+ expect(slowCarDownForCars(driver,[escort],12,12)).toEqual({speed:12,honk:false});
+ expect(slowCarDownForCars(driver,[escort,traffic],12,12)).toEqual({speed:0,honk:true});
+ expect(slowCarDownForCars(view(0,false),[escort],12,12)).toEqual({speed:0,honk:true});
+});
+
 test('SlowCarDownForCarsSectorList takes vehicles by their bound centre in the box and off the slope',()=>{
  const view=(x:number,y:number,z=0,cz=z)=>({position:{x,y,z},forward:{x:0,y:1,z:0},centre:{x,y,z:cz},moveSpeed:{x:0,y:0},front:2.4,back:2.4,halfWidth:1});
  const car=view(0,0);
@@ -270,6 +404,21 @@ test('SlowCarDownForCarsSectorList takes vehicles by their bound centre in the b
  expect(standoffApplies(.3,{now:20000,stillSince:5000,otherStillSince:0,forward:{x:0,y:1,z:0},otherForward:{x:0,y:-1,z:0}})).toBe(false);
  expect(standoffApplies(.3,{now:20000,stillSince:0,otherStillSince:0,forward:{x:0,y:1,z:0},otherForward:{x:1,y:0,z:0}})).toBe(false);
  expect(standoffApplies(.5,{now:20000,stillSince:0,otherStillSince:0,forward:{x:0,y:1,z:0},otherForward:{x:0,y:-1,z:0}})).toBe(false);
+});
+
+test('a road standoff grants priority to one car across game-clock rollover and resets on movement',()=>{
+ const tracker=new RoadTrafficStandoff();
+ const view=(y:number,direction:number)=>({vehicle:{},position:{x:0,y,z:0},centre:{x:0,y,z:0},
+  forward:{x:0,y:direction,z:0},moveSpeed:{x:0,y:0},front:2.4,back:2.4,halfWidth:1});
+ const first=view(0,1),second=view(5,-1),started=0xfffffff0;
+ tracker.observe(first.vehicle,first.moveSpeed,started);
+ tracker.observe(second.vehicle,second.moveSpeed,started);
+ expect(tracker.canProceed(first,second,.3,(started+15000)>>>0)).toBe(false);
+ const now=(started+15001)>>>0;
+ expect(tracker.canProceed(first,second,.3,now)).toBe(true);
+ expect(tracker.canProceed(second,first,.3,now)).toBe(false);
+ tracker.observe(second.vehicle,{x:0,y:-.06},now);
+ expect(tracker.canProceed(first,second,.3,now)).toBe(false);
 });
 
 test('a pedestrian ahead slows the car to no less than 1, makes it wait within 4 and brake within 2.5',()=>{
@@ -320,18 +469,33 @@ test('the three road barrier models use the COL centre to enter the scan but the
  expect(slowCarDownForBarriers(uphill,[{centre:{x:0,y:13,z:10},position:{x:0,y:6,z:4},radius:1}],20,20)).toBe(20);
 });
 
-test('UpdateCarAI reverses a car jammed against something and turns it to AVOID_CARS',()=>{
- const base={moveSpeed2D:0,collisionAgeMs:0,seed:3,tempAction:false,timeToStartMission:0,timeSwitchedToRealPhysics:0};
- // 500 × (3 mod 16) + 40 = 1540 ms stuck while touching something.
- expect(carAIJam({...base,now:1500,previousNow:1480}).action).toBeUndefined();
- expect(carAIJam({...base,now:1600,previousNow:1580}).action).toEqual({ms:750,horn:true});
- // Waiting at a light touches nothing: the timer keeps restarting.
- expect(carAIJam({...base,now:5000,previousNow:4980,collisionAgeMs:2000}).action).toBeUndefined();
- // Moving faster than 0.05 units per frame restarts both timers.
- expect(carAIJam({...base,now:5000,previousNow:4980,moveSpeed2D:.06})).toMatchObject({timeToStartMission:5000,timeSwitchedToRealPhysics:5000,action:undefined});
- // One car in eight gives up after 30 s without moving.
- expect(carAIJam({...base,seed:8,collisionAgeMs:2000,now:30010,previousNow:29990}).action).toEqual({ms:400,horn:false});
- expect(carAIJam({...base,seed:9,collisionAgeMs:2000,now:30010,previousNow:29990}).action).toBeUndefined();
+const jamInput={moveSpeed:{x:0,y:0},collisionAgeMs:0,seed:3,tempAction:false,style:0,createdBy:1 as const,
+ shortRecoveryAllowed:true,cruising:true};
+test('iOS traffic recovery requires recent contact and strictly exceeds the seeded wait',()=>{
+ const run=(now:number,options:Partial<Parameters<typeof carAIJam>[1]>={})=>
+  carAIJam(newCarAIJamState(0),{...jamInput,now,previousNow:now-1,...options});
+ expect(run(21500)).toBeUndefined();
+ expect(run(21501,{collisionAgeMs:500})).toEqual({action:'reverse',ms:700,horn:true,avoidCars:true});
+ expect(run(21501,{collisionAgeMs:501})).toBeUndefined();
+ expect(run(21501,{style:4,tempAction:true})).toBeUndefined();
+ expect(run(21501,{style:4,moveSpeed:{x:.012,y:0}})).toBeUndefined();
+ expect(run(21501,{shortRecoveryAllowed:false})).toBeUndefined();
+ const state=newCarAIJamState(0);
+ carAIJam(state,{...jamInput,now:5000,previousNow:4980,moveSpeed:{x:.06,y:0}});
+ expect(state).toMatchObject({timeToStartMission:5000,timeSwitchedToRealPhysics:5000});
+});
+
+test('consecutive mission recoveries use 1500, 4000 and two steered 2500 ms reverses',()=>{
+ const state=newCarAIJamState(10000);
+ const run=(now:number,tempAction=false)=>carAIJam(state,{...jamInput,now,previousNow:now-1,
+  createdBy:2,style:2,cruising:false,tempAction});
+ expect(run(11000)).toBeUndefined();
+ expect(run(11001)).toEqual({action:'reverse',ms:1500,horn:true,avoidCars:false});
+ expect(run(12500,true)).toBeUndefined();
+ expect(run(12502)).toMatchObject({action:'reverse',ms:4000});
+ expect(run(16503)).toMatchObject({action:'reverseLeft',ms:2500});
+ expect(run(19004)).toMatchObject({action:'reverseRight',ms:2500});
+ expect(run(29004)).toMatchObject({action:'reverse',ms:1500});
  // TEMPACT_REVERSE mirrors the steer and backs at half gas, braking first while rolling forward.
  expect(tempActionPedals('reverse',500,{follow:{swerve:.3,accel:1,brake:0,handbrake:false},forwardSpeed:0})).toEqual({swerve:-.3,accel:-.5,brake:0,handbrake:false});
  expect(tempActionPedals('reverse',500,{follow:{swerve:.3,accel:1,brake:0,handbrake:false},forwardSpeed:.1})).toMatchObject({accel:0,brake:.5});
@@ -356,8 +520,20 @@ test('MakeWayForCarWithSiren: fast cars ahead in its line swerve and stop, cars 
  expect(tempActionPedals('swerveStop',1200)).toEqual({swerve:.25,accel:0,brake:.001,handbrake:false});
 });
 
-test('the 30 s rule\'s 400 ms reverse replaces the jam\'s 750 on the frame both fire, keeping its horn; a dying driver pulls the handbrake straight',()=>{
- const both=carAIJam({now:40000,previousNow:39990,moveSpeed2D:0,collisionAgeMs:0,seed:8,tempAction:false,timeToStartMission:0,timeSwitchedToRealPhysics:9995});
- expect(both.action).toEqual({ms:400,horn:true});
+test('the 30 s cruise rule can replace a short reverse and honors a closed bridge',()=>{
+ const state={...newCarAIJamState(0),timeSwitchedToRealPhysics:9999};
+ const both={...jamInput,now:40000,previousNow:39999,seed:8};
+ expect(carAIJam({...state},both)).toEqual({action:'reverse',ms:400,horn:true,avoidCars:true});
+ expect(carAIJam({...state},{...both,bridgeStop:true})).toMatchObject({action:'reverse',ms:700});
+ expect(carAIJam({...state},{...both,cruising:false})).toMatchObject({action:'reverse',ms:1500});
+ expect(carAIJam({...state},{...both,collisionAgeMs:2000})).toMatchObject({action:'reverse',ms:400,horn:false});
+ expect(carAIJam({...state},{...both,collisionAgeMs:2000,seed:9})).toBeUndefined();
  expect(tempActionPedals('handbrakeStraight',1500)).toEqual({swerve:0,accel:0,brake:0,handbrake:true});
+});
+
+test('a cruise jam clock can cross the game millisecond wrap',()=>{
+ const started=(7-30001)>>>0,state=newCarAIJamState(started);
+ const recovery=carAIJam(state,{...jamInput,now:7,previousNow:6,seed:0,collisionAgeMs:501});
+ expect(recovery).toEqual({action:'reverse',ms:400,horn:false,avoidCars:true});
+ expect(state).toMatchObject({timeToStartMission:2007,timeSwitchedToRealPhysics:7});
 });

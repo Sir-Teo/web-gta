@@ -40,14 +40,16 @@ test('GIVE creates a controllable RC Bandit without moving or seating CJ, and RE
 
 test('TAKE controls a flying RC Baron, streams its remote focus and keeps CJ at the source',async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await boot(page);
- await world(page,'setPedCoordinates',1,370,-1880,6);
- await page.waitForFunction(()=>{const s=(window as any).__game.state();return s.player.grounded&&!s.terrainHold;},undefined,{timeout:90000});
- let before=await player(page);
+ await world(page,'setPedCoordinates',1,370,-1880,7.2);
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,s=g.state(),p=s.player.position,ground=g.groundAt(370,1880,10);
+  return s.player.grounded&&s.nativeCharacter?.action==='idle'&&!s.terrainHold&&ground!==null&&Math.abs(p.y-ground)<.1&&Math.hypot(p.x-370,p.z-1880)<1;
+ },undefined,{timeout:90000});
  const h=await page.evaluate(()=>(window as any).__game.missionForProfiling().vehicles.create(464,{x:370,y:-2380,z:100},0) as number);
  await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),h,{timeout:60000});
  await world(page,'planeStartsInAir',h);await world(page,'setVehicleForwardSpeed',h,20);
  await world(page,'setEnableRcDetonate',false);await world(page,'setEnableRcDetonateOnContact',false);
- before=await player(page);await world(page,'takeRemoteControlOfCar',0,h);
+ const before=await player(page);await world(page,'takeRemoteControlOfCar',0,h);
  await page.waitForFunction(h=>(window as any).__game.missionForProfiling().vehicles.entity(h)?.remoteControlled===true,h);
  const start=await page.evaluate(h=>(window as any).__game.missionForProfiling().vehicles.positionOf(h),h);
  await page.keyboard.down('KeyW');
@@ -61,6 +63,7 @@ test('TAKE controls a flying RC Baron, streams its remote focus and keeps CJ at 
  expect(Math.hypot(probe.radar.position.x-probe.position.x,probe.radar.position.z+probe.position.y)).toBeLessThan(2);expect(probe.radar.range).toBe(180);
  expect(probe.cameraGap).toBeLessThan(25);expect(probe.occupied).toBe(false);expect(probe.target).toEqual({kind:'vehicle',handle:h});
  expect(Math.hypot(probe.player.x-before.x,probe.player.y-before.y,probe.player.z-before.z)).toBeLessThan(.05);
+ await page.screenshot({path:test.info().outputPath('rc-baron-flight.png')});
  // No call to fireAircraft: the real remote input path must fire the RC Baron's nose gun.
  const shots=await page.evaluate(()=>(window as any).__game.weapons().aircraftShots);
  await page.keyboard.down('ControlLeft');
@@ -68,8 +71,21 @@ test('TAKE controls a flying RC Baron, streams its remote focus and keeps CJ at 
  await page.keyboard.up('ControlLeft');
  await world(page,'setPlayerControl',0,false);await page.keyboard.down('KeyW');
  await expect.poll(()=>page.evaluate(h=>(window as any).__game.missionForProfiling().vehicles.entity(h).throttle,h),{timeout:10000}).toBe(0);
- await page.keyboard.up('KeyW');await world(page,'setPlayerControl',0,true);await world(page,'removeRCBuggy');
+ await page.keyboard.up('KeyW');await world(page,'setPlayerControl',0,true);
+ await page.waitForFunction(()=>(window as any).__game.groundAt(370,1880,10)===null);
+ await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),control=m.world.controlRemoteVehicle;
+  m.world.controlRemoteVehicle=(vehicle:unknown)=>{
+   control(vehicle);
+   if(!vehicle&&!m.remote.inRemoteMode){
+    (window as any).__rcSourceHeldAtHandBack=g.state().terrainHold;
+    m.world.controlRemoteVehicle=control;
+   }
+  };
+  m.runtime.world.removeRCBuggy();
+ });
  await expect.poll(()=>world(page,'isPlayerInRemoteMode',0),{timeout:15000}).toBe(false);
+ expect(await page.evaluate(()=>(window as any).__rcSourceHeldAtHandBack)).toBe(true);
  await page.waitForFunction(()=>{const s=(window as any).__game.state();return !s.terrainHold&&s.player.grounded;},undefined,{timeout:60000});
  const ended=await player(page);expect(Math.hypot(ended.x-before.x,ended.y-before.y,ended.z-before.z)).toBeLessThan(.1);
  expect(errors).toEqual([]);

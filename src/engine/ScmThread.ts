@@ -7,21 +7,9 @@ import {SCM_GAME_COMMANDS} from './ScmGameCommands';
 import {SCM_COMMAND_OUTPUTS,SCM_CONDITION_COMMANDS} from './scmCommandSignatures';
 import type {ScmGameState} from './ScmGameState';
 import type {ScmCarCheckWorld} from './ScmCarChecks';
+import {MissingWorldAdapter,ScmEntityPending,ScmScenePending,UnsupportedScmCommand} from './scmErrors';
 
-export class UnsupportedScmCommand extends Error {
- constructor(readonly offset:number,readonly opcode:number,readonly command:string,readonly detail=''){
-  super(`Unsupported SCM command ${command} (0x${opcode.toString(16)}) at ${offset}${detail?`: ${detail}`:''}`);
- }
-}
-/** A command naming a ped or car the browser is still building. The original has the entity the moment the creating
- * command returns; here the thread waits at the command and runs it again the next frame, once the entity is there.
- * Anything outside a thread that meets one treats it as the command it cannot run. */
-/** A command whose handler needs a world member the host has not ported. Unlike an opcode with no handler at all,
- * the command is known and its operands are read, so a host may choose to skip it (ScmThreadHost.skipUnported). */
-export class MissingWorldAdapter extends UnsupportedScmCommand {}
-export class ScmEntityPending extends UnsupportedScmCommand {
- constructor(what:string){super(-1,0,'AN_ENTITY_THE_BROWSER_IS_STILL_BUILDING',what);}
-}
+export {MissingWorldAdapter,ScmEntityPending,UnsupportedScmCommand} from './scmErrors';
 type NumericKind='int'|'float';
 /** One scratch word for the untagged 32-bit union a script parameter is. Written and read within a single
  * read, so a thread never sees another's. */
@@ -31,7 +19,9 @@ const UNION_BITS=new DataView(new ArrayBuffer(4));
 /** One scripted task as its command describes it; a host builds the CTask this names. */
 export type ScmScriptedTask=
  |{kind:'jetpack'}
+ |{kind:'useScriptedAttractor';slot:number}
  |{kind:'killPedOnFoot';target:number;time:number;flags:number;actionDelay:number;actionChance:number;mustBeOnFoot:boolean}
+ |{kind:'arrestPed';target:number}
  |{kind:'turnToFaceEntity';target:number}
  /** TASK_HAND_GESTURE: CTaskComplexSignalAtPed at the other ped. */
  |{kind:'handGesture';target:number}
@@ -101,6 +91,7 @@ export type ScmScriptedTask=
  |{kind:'leaveCarImmediately';vehicle:number}
  |{kind:'dieNamedAnim';animationName:string;animationFile:string;blendSpeed:number;time:number}
  |{kind:'slideToCoord';x:number;y:number;z:number;heading:number;slideSpeed:number}
+ |{kind:'simpleSlideToCoord';x:number;y:number;z:number;heading:number;slideSpeed:number}
  |{kind:'slideToCoordAndPlayAnim';x:number;y:number;z:number;heading:number;slideSpeed:number;animationName:string;animationFile:string;blendSpeed:number;loop:boolean;lockX:boolean;lockY:boolean;keepLastFrame:boolean;time:number}
  |{kind:'fleePed';threat:number;radius:number;time:number}
  |{kind:'fleePoint';x:number;y:number;z:number;radius:number;time:number}
@@ -490,6 +481,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  startCutscene?():void;
  clearCutscene?():void;
  /* Vehicle and world commands whose operands the schema names. */
+ /** Forward move speed in world units per second, after the script operand's conversion. */
  setVehicleForwardSpeed?(handle:number,forwardSpeed:number):void;
  setVehicleCruiseSpeed?(handle:number,maxSpeed:number):void;
  changeVehicleColour?(handle:number,colour1:number,colour2:number):void;
@@ -544,6 +536,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  setVehicleHeavy?(handle:number,state:boolean):void;
  setVehiclePetrolTankWeakpoint?(handle:number,state:boolean):void;
  setVehicleStatus?(handle:number,status:number):void;
+ /** Vehicle-local radians per second after the setter applies the current script timestep. */
  setVehicleRotationVelocity?(handle:number,x:number,y:number,z:number):void;
  freezeVehiclePositionAndDontLoadCollision?(handle:number,state:boolean):void;
  openVehicleDoor?(handle:number,door:number):void;
@@ -829,6 +822,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  markMissionTrainsAsNoLongerNeeded?():void;
  requestVehicleMod?(modelId:number|string):void;
  addVehicleMod?(handle:number,modelId:number|string):number;
+ removeVehicleMod?(handle:number,modelId:number|string):void;
  setCharForceDieInCar?(handle:number,state:boolean):void;
  unmarkAllRoadNodesAsDontWander?():void;
  fireSingleBullet?(fromX:number,fromY:number,fromZ:number,toX:number,toY:number,toZ:number,damage:number):void;
@@ -851,7 +845,6 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  isThisHelpMessageBeingDisplayed?(gxt:string):boolean;
  isCarUpright?(handle:number):boolean;
  getStringWidth?(entry:string):number;
- setScriptCoopGame?(state:boolean):void;
  clearObjectLastWeaponDamage?(handle:number):void;
  setObjectTurnMass?(handle:number,turnMass:number):void;
  setEnableRcDetonateOnContact?(state:boolean):void;
@@ -931,7 +924,6 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  ensurePlayerHasDriveByWeapon?(handle:number,ammo:number):void;
  setMissionTrainCoordinates?(handle:number,x:number,y:number,z:number):void;
  hasVehicleModLoaded?(modelId:number|string):boolean;
- taskCharArrestChar?(char:number,target:number):void;
  drawLightWithRange?(x:number,y:number,z:number,red:number,green:number,blue:number,radius:number):void;
  addBigGunFlash?(fromX:number,fromY:number,fromZ:number,toX:number,toY:number,toZ:number):void;
  getNthClosestCarNodeWithHeading?(xCoord:number,yCoord:number,zCoord:number,nth:number):{x:number,y:number,z:number,heading:number};
@@ -1031,6 +1023,8 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  taskGoToObject?(char:number,object:number,time:number,radius:number):void;
  setCarEscortCarRight?(handle:number,handle2:number):void;
  setCarEscortCarLeft?(handle:number,handle2:number):void;
+ setCarEscortCarRear?(handle:number,handle2:number):void;
+ setCarEscortCarFront?(handle:number,handle2:number):void;
  giveNonPlayerCarNitro?(handle:number):void;
  getRopeHeightForObject?(handle:number):number;
  getRandomCarOfTypeInAngledAreaNoSave?(leftBottomX:number,leftBottomY:number,rightTopX:number,rightTopY:number,angle:number,modelId:number|string):number;
@@ -1065,7 +1059,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  copyGroupDecisionMaker?(handleOrTemplate:number):number;
  isModelInCdimage?(modelId:number|string):boolean;
  getRandomCarOfTypeInArea?(leftBottomX:number,leftBottomY:number,rightTopX:number,rightTopY:number,modelId:number|string):number;
- isProceduralInteriorActive?(areaId:number):boolean;
+ isProceduralInteriorActive?(groupType:number):boolean;
  getPositionOfEntryExitCharUsed?(handle:number):{x:number,y:number,z:number,heading:number};
  findTrainDirection?(handle:number):boolean;
  /** CTrain::IsNextStationAllowed: the next station along the train's way lies in a city the player may reach. */
@@ -1200,7 +1194,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
   * `halfX` is the half width along x, the size RenderIndicatorShadow takes; `id` stands for the script's this + m_IP. */
  highlightArea?(id:number,centre:{x:number;y:number;z?:number},halfX:number):void;
  /** CPedIntelligence::FlushImmediately. */
- clearPedTasksImmediately?(handle:number):void;
+ clearPedTasksImmediately?(handle:number,scriptName?:string):void;
  /** TheCamera::IsSphereVisible for IS_POINT_ON_SCREEN. */
  isSphereVisible?(point:{x:number;y:number;z:number},radius:number):boolean;
  /** CRenderer::RequestObjectsInDirection with CStreaming::LoadScene, the scene load that faces a heading. */
@@ -1249,7 +1243,11 @@ export class ScmThread {
  isExternal=false;externalType=-1;
  /** CRunningScript::Init defaults for the mission-lifecycle flags. */
  usesMissionCleanup=false;thisMustBeTheOnlyMissionRunning=false;deathArrestEnabled=true;doneDeathArrest=false;isTextBlockOverride=false;
+ /** The pass registered by this run of the mission script. */
+ registeredMissionPass?:string;
  readonly stack:number[]=[];
+ private readonly stackInMain:boolean[]=[];
+ private executingMain=false;
  readonly locals:DataView;
  private readonly globals:DataView;
  /** The bytes the thread's instructions are decoded from: the script space, or a streamed script's own file. */
@@ -1261,15 +1259,21 @@ export class ScmThread {
  get currentInstruction(){return {name:this.decoded.name,offset:this.decoded.offset};}
  /** `globalSpace` is CTheScripts::ScriptSpace, where every thread's global variables live. A streamed script runs over
   * its own file's bytes (`scriptSpace`) but reads and writes the same globals as MAIN. */
- constructor(readonly scriptSpace:Uint8Array,entry:number,readonly base=0,locals=new DataView(new ArrayBuffer(34*4)),readonly host?:ScmThreadHost,globalSpace:Uint8Array=scriptSpace){
+ constructor(readonly scriptSpace:Uint8Array,entry:number,readonly base=0,locals=new DataView(new ArrayBuffer(34*4)),readonly host?:ScmThreadHost,private readonly globalSpace:Uint8Array=scriptSpace){
   this.globals=new DataView(globalSpace.buffer,globalSpace.byteOffset,globalSpace.byteLength);
   this.code=globalSpace===scriptSpace?this.globals:new DataView(scriptSpace.buffer,scriptSpace.byteOffset,scriptSpace.byteLength);
   this.locals=locals;this.strings=new ScmStrings(this.globals,locals);this.ip=this.address(entry);
  }
- private address(offset:number){
-  requireAsset(Number.isInteger(offset)&&offset>=0&&offset<this.scriptSpace.length,'SCM instruction address out of bounds.');return offset;
+ private address(offset:number,space=this.scriptSpace){
+  requireAsset(Number.isInteger(offset)&&offset>=0&&offset<space.length,'SCM instruction address out of bounds.');return offset;
  }
- private target(label:number){return this.address(label>=0?label:this.base-label);}
+ /** UpdatePC uses ScriptSpace for absolute labels and m_BaseIP for relative ones. */
+ private target(label:number){
+  const inMain=this.isExternal&&label>=0;
+  const offset=this.address(label>=0?label:this.base-label,inMain?this.globalSpace:this.scriptSpace);
+  this.executingMain=inMain;
+  return offset;
+ }
  private variable(p:ScmParameter){
   if(p.type===7||p.type===8){
    requireAsset(Array.isArray(p.value)&&p.value.length===6,'Invalid SCM array reference.');
@@ -1338,13 +1342,14 @@ export class ScmThread {
   * mission-wrapper behaviour this port follows. */
  resetIp(){
   requireAsset(this.stack.length>0,'ResetIP with an empty GOSUB stack is undefined in the source.');
-  this.ip=this.stack[0];this.stack.length=0;
+  this.ip=this.stack[0];this.executingMain=this.stackInMain[0];
+  this.stack.length=0;this.stackInMain.length=0;
  }
  /** Run until WAIT/termination. The watchdog throws instead of silently
   * yielding a runaway script and changing original cooperative scheduling. */
  /** CTimer::ms_fTimeStep for the frame being run, for the commands that move things by it. */
  timeStep?:number;
- run(nowMs:number,budget=10000,timeStep?:number):'waiting'|'terminated'{
+ run(nowMs:number,budget=10000,timeStep?:number):'waiting'|'waiting-for-scene'|'terminated'{
   requireAsset(Number.isInteger(nowMs)&&nowMs>=0&&nowMs<=0xffffffff,'Invalid SCM clock.');
   requireAsset(Number.isInteger(budget)&&budget>0,'Invalid SCM instruction budget.');
   requireAsset(timeStep===undefined||Number.isFinite(timeStep)&&timeStep>=0,'Invalid SCM timestep.');
@@ -1358,7 +1363,8 @@ export class ScmThread {
   }
   if(nowMs<this.wakeTime)return 'waiting';
   for(let count=0;count<budget;count++){
-   decodeScmInstructionInto(this.scriptSpace,this.code,this.ip,this.scriptSpace.length,this.decoded);
+   const bytes=this.executingMain?this.globalSpace:this.scriptSpace;
+   decodeScmInstructionInto(bytes,this.executingMain?this.globals:this.code,this.ip,bytes.length,this.decoded);
    const i:ScmInstruction=this.decoded,op=i.opcode&0x7fff,p=i.parameters;
    let next=i.end;
    if(op===0){/* NOP */}
@@ -1433,15 +1439,22 @@ export class ScmThread {
    else if(op===0x4e){this.terminated=true;this.ip=next;return 'terminated';}
    else if(op===0x4f){
     if(!this.host)throw new UnsupportedScmCommand(i.offset,op,i.name);
-    const entry=this.read(p[0],'int');this.address(entry);
+    // START_NEW_SCRIPT creates an ordinary child at ScriptSpace + label, including from a streamed parent.
+    const entry=this.address(this.read(p[0],'int'),this.globalSpace);
     requireAsset(p.length-1<=34,'SCM new-thread arguments exceed local storage.');
     // Raw union bits, including floats and referenced variables, are copied.
     const args=p.slice(1).map(parameter=>this.read(parameter,'int'));
     this.host.startScript(entry,args);
    }
    else if(op===0x50){
-    next=this.target(this.read(p[0],'int'));requireAsset(this.stack.length<8,'SCM subroutine stack overflow.');this.stack.push(i.end);
-   }else if(op===0x51){requireAsset(this.stack.length>0,'SCM subroutine stack underflow.');next=this.stack.pop()!;}
+    requireAsset(this.stack.length<8,'SCM subroutine stack overflow.');
+    const returnInMain=this.executingMain;
+    next=this.target(this.read(p[0],'int'));
+    this.stack.push(i.end);this.stackInMain.push(returnInMain);
+   }else if(op===0x51){
+    requireAsset(this.stack.length>0,'SCM subroutine stack underflow.');
+    next=this.stack.pop()!;this.executingMain=this.stackInMain.pop()!;
+   }
    else if(op===0xd6){
     const logical=this.read(p[0],'int');requireAsset(logical===0||logical>=1&&logical<=8||logical>=21&&logical<=28,'Invalid SCM logical operator.');
     this.logical=logical===0?0:logical+1;this.condition=logical>=1&&logical<=8;
@@ -1455,7 +1468,7 @@ export class ScmThread {
    }else if(op===0xd7){
     // LAUNCH_MISSION: CTheScripts::StartNewScript(&ScriptSpace[label]).
     if(!this.host?.launchMission)throw new UnsupportedScmCommand(i.offset,op,i.name);
-    this.host.launchMission(this.address(this.read(p[0],'int')));
+    this.host.launchMission(this.address(this.read(p[0],'int'),this.globalSpace));
    }else if(op===0x417){
     if(!this.host?.loadMission)throw new UnsupportedScmCommand(i.offset,op,i.name);
     this.host.loadMission(this.read(p[0],'int'));
@@ -1474,7 +1487,7 @@ export class ScmThread {
     try{handler(this,p,i,nowMs);}
     catch(error){
      if(error instanceof MissingWorldAdapter&&this.host?.skipUnported?.(this,error))this.skipCommand(i);
-     else{if(!(error instanceof ScmEntityPending))throw error;this.wakeTime=nowMs>>>0;return 'waiting';}
+     else{if(!(error instanceof ScmEntityPending))throw error;this.wakeTime=nowMs>>>0;return error instanceof ScmScenePending?'waiting-for-scene':'waiting';}
     }
    }
    this.ip=next;

@@ -27,3 +27,15 @@ test('recovering an older line does not overwrite a newer native preload',async(
  native.scriptAudio.preloadMissionAudio(0,2001);expect(await bank.loadSoundAsync(147,1,MISSION_BANK_SLOT_FIRST)).toBe(true);
  release(buffer);expect(await old).toBe(true);expect(native.scriptAudio.missionLinks[0].event).toBe(2001);expect(bank.isSoundLoaded(147,1,MISSION_BANK_SLOT_FIRST)).toBe(true);expect(bank.isSoundLoaded(147,0,MISSION_BANK_SLOT_FIRST)).toBe(false);
 });
+test('a cancelled mission line does not refill the same slot after it is reused',async()=>{
+ let release!:(buffer:AudioBuffer)=>void,started!:()=>void,decodes=0;
+ const decoding=new Promise<void>(resolve=>{started=resolve;}),pending=new Promise<AudioBuffer>(resolve=>{release=resolve;});
+ const {audio,bank,native}=setup(async()=>{if(++decodes===1){started();return pending;}return buffer;});
+ const controller=new AbortController(),old=audio.loadSpeech(2000,1,controller.signal);
+ await decoding;
+ controller.abort();
+ expect(await audio.loadSpeech(2001,1)).toBe(true);
+ release(buffer);expect(await old).toBe(false);
+ expect(native.scriptAudio.missionLinks[0].event).toBe(2001);
+ expect(bank.isSoundLoaded(147,1,MISSION_BANK_SLOT_FIRST)).toBe(true);
+});

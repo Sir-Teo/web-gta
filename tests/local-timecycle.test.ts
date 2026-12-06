@@ -1,5 +1,5 @@
 import {expect,test} from 'vitest';
-import {LocalTimecycle,brightenSky} from '../src/world/LocalTimecycle';
+import {LocalTimecycle,brightenSky,readSavedExtraColour} from '../src/world/LocalTimecycle';
 const text=()=>Array.from({length:184},(_,row)=>{const v=Array(51).fill(0);v[0]=64;v[9]=row<8?255:0;v[11]=row<8?0:255;return v.join(' ');}).join('\n');
 test('local lighting swaps atomically, caches samples and restores authored fallback',()=>{
   const lighting=new LocalTimecycle();expect(lighting.sample(0)).toBeUndefined();lighting.load(text(),'local.dat');
@@ -9,6 +9,19 @@ test('local lighting swaps atomically, caches samples and restores authored fall
   expect(()=>lighting.load('broken','bad.dat')).toThrow();expect(lighting.name).toBe('local.dat');expect(lighting.sample(0)).toBe(sample);
   lighting.setWeather(1);expect(lighting.sample(0)!.extraSunny).toBe(false);expect(lighting.sample(0)!.top).toEqual([0,0,1]);expect(()=>lighting.setWeather(23)).toThrow();
   lighting.clear();expect(lighting.sample(0)).toBeUndefined();expect(lighting.name).toBe('');
+});
+
+test('checkpoint extra colours restore the selected row and continue a partial fade out',()=>{
+ const colours=text().split('\n').map(row=>row.split(' '));
+ colours[22*8+3][0]='192';
+ const lighting=new LocalTimecycle();lighting.load(colours.map(row=>row.join(' ')).join('\n'),'checkpoint.dat');
+ const baseline=lighting.sample(0),saved={on:false,inter:.75,hour:3,weather:22};
+ lighting.restoreExtraColour(readSavedExtraColour(saved)!);
+ expect(lighting.sample(0)?.ambient[0]).toBeCloseTo(160/255);
+ lighting.stepExtraColour(30);expect(lighting.extraColour.inter).toBe(.5);
+ expect(lighting.sample(0)?.ambient[0]).toBeCloseTo(128/255);
+ lighting.stepExtraColour(60);expect(lighting.sample(0)).toEqual(baseline);
+ for(const patch of [{on:1},{inter:Infinity},{hour:8},{weather:20}])expect(readSavedExtraColour({...saved,...patch})).toBeUndefined();
 });
 
 test('usable native fog distances are sampled and invalid ranges preserve other lighting channels',()=>{
@@ -108,6 +121,24 @@ test('CalcColoursForPoint blends toward the UNDERWATER weather by UnderWaterness
  expect(lighting.sample(0)!.skyColors!.top).toEqual([255,0,0]);
  expect(lighting.sample(0,undefined,1,0,1)!.skyColors!.top).toEqual([0,0,255]);
  expect(lighting.sample(0,undefined,1,0,.5)!.skyColors!.top).toEqual([127,0,127]);
+});
+test('the iOS tunnel row blends after scripted and underwater colours',()=>{
+ const rows=text().split('\n').map(row=>row.split(' '));
+ const tunnel=rows[22*8+1];tunnel[0]='40';tunnel[9]='255';tunnel[10]='255';tunnel[11]='255';tunnel[27]='400';tunnel[28]='100';
+ rows[21*8][0]='160';rows[21*8][9]='0';rows[21*8][10]='255';rows[21*8][11]='0';
+ const weather={old:0,new:0,interpolation:0,foggyness:0,cloudCoverage:0,extraSunnyness:1,inTunnelness:.5};
+ const lighting=new LocalTimecycle();lighting.load(rows.map(r=>r.join(' ')).join('\n'),'tunnel.dat');
+ lighting.setWeatherState(weather);lighting.startExtraColour(0,false);
+ expect(lighting.sample(0,undefined,1,0,.5)!.skyColors!.top).toEqual([127,191,191]);
+ expect(lighting.sample(0,undefined,1,0,.5)!.ambient[0]).toBeCloseTo(76/255,7);
+ lighting.setWeatherState({...weather,inTunnelness:1});
+ expect(lighting.sample(720)!.fog).toEqual({start:100,end:400});
+ expect(lighting.sample(720)!.ambient[0]).toBeCloseTo(40/255,7);
+ // A black tunnel sky retains the sky that the active script supplied.
+ tunnel[9]=tunnel[10]=tunnel[11]='0';lighting.load(rows.map(r=>r.join(' ')).join('\n'),'black-tunnel-sky.dat');
+ expect(lighting.sample(720)!.skyColors!.top).toEqual([0,255,0]);
+ lighting.setWeatherState({...weather,inTunnelness:0});
+ expect(lighting.sample(720)!.ambient[0]).toBeCloseTo(160/255,7);
 });
 test('SetConstantParametersForPostFX turns the ambients and sky green for night vision and blue for infrared',()=>{
  const lighting=new LocalTimecycle();lighting.load(text(),'goggles.dat');

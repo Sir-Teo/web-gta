@@ -84,8 +84,8 @@ export function isBuildableCar(catalog:Pick<Awaited<ReturnType<typeof openStatic
  // The Vortex (539) is a plane-typed CPlane that drives as an automobile on its suspension lines (hover ratios).
  return !!vehicle&&(vehicle.type==='car'||vehicle.id===539)&&handlingIdOf(catalog,vehicle.handling)!==undefined;
 }
-export async function loadFixedWorldCar(catalog:Awaited<ReturnType<typeof openStaticWorldVehicles>>,generator:Pick<WorldCarGenerator,'modelId'|'primaryColor'|'secondaryColor'|'plateText'>&{plateRegion?:number;raining?:boolean;playerColours?:{model:string;indices:readonly number[]}}):Promise<NativeCarAssets>{
- const asset=await catalog.load(generator.modelId,{plateRegion:generator.plateRegion,plateText:generator.plateText?.()}),id=handlingIdOf(catalog,asset.vehicle.handling);
+export async function loadFixedWorldCar(catalog:Awaited<ReturnType<typeof openStaticWorldVehicles>>,generator:Pick<WorldCarGenerator,'modelId'|'primaryColor'|'secondaryColor'>&{plateRegion?:number;raining?:boolean;playerColours?:{model:string;indices:readonly number[]}}):Promise<NativeCarAssets>{
+ const asset=await catalog.load(generator.modelId,{plateRegion:generator.plateRegion}),id=handlingIdOf(catalog,asset.vehicle.handling);
  // A monster truck (Monster, Dumper, Dune) is a CAutomobile whose own suspension routines are not reversed; it is built
  // as a car on its handling line.
  // A trailer is a CTrailer, a CAutomobile with support legs (nativeTrailerSupport): a script makes one as a car.
@@ -110,5 +110,5 @@ export async function loadFixedWorldCar(catalog:Awaited<ReturnType<typeof openSt
  // The small RC cars, Vortex and some trailers (PETROTR, UTILTR1) have no vehiclelights128 in their native materials.
  requireAsset((lightTexture)||[441,539,564,594].includes(asset.vehicle.id)||asset.vehicle.type==='trailer','Native car light texture is missing.');
  const handling=prepareHandling(asset.handling,id);
- return {vehicle:asset.vehicle,handling,model:asset.model,collision:asset.collision!,textures:catalog.lightsOnTexture&&lightTexture?[...asset.textures,catalog.lightsOnTexture]:asset.textures,lightsOnTexture:lightTexture?catalog.lightsOnTexture:undefined,wheelFrames,colors,colourIndices:chosen.indices,colourVariation:variationCount?variation:0,lightTexture,plate:asset.plate,raining:generator.raining,animGroup:readVehicleAnimGroups(catalog.handling.supplements).get(handling.values.animationGroup)};
+ return {vehicle:asset.vehicle,handling,model:asset.model,collision:asset.collision!,textures:catalog.lightsOnTexture&&lightTexture?[...asset.textures,catalog.lightsOnTexture]:asset.textures,lightsOnTexture:lightTexture?catalog.lightsOnTexture:undefined,wheelFrames,colors,colourIndices:chosen.indices,colourVariation:variationCount?variation:0,lightTexture,plate:asset.plate,raining:generator.raining,animGroup:readVehicleAnimGroups(catalog.handling.supplements).get(handling.values.animationGroup),flyingHandling:asset.vehicle.id===539?asset.flyingHandling:undefined};
 }

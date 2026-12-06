@@ -8,8 +8,7 @@ import {scriptThingHandle} from './ScmFires';
  *
  * That number is opaque to the script: it holds the handle and hands it to the commands that dress a ped or a
  * group with it. So the slots are allocated here, in the order the script asks, and wrapped in the same
- * script-thing handle every other table uses. The decisions themselves live in files this port does not
- * publish, and choosing between them belongs to a host, so only what the script can see is kept. */
+ * script-thing handle every other table uses. The host reads the named decision files and chooses the active task. */
 /** TOTAL_DECISION_MAKERS. */
 export const TOTAL_DECISION_MAKERS=20;
 /** eDecisionMakerType's built-in entries, which the script's own loads come after. */
@@ -92,6 +91,8 @@ export class ScmDecisionMakers {
  }
  /** What a handle names, or nothing once its slot has been freed. */
  get(handle:number){return this.at(handle);}
+ /** The active maker a ped's decision slot refers to. */
+ atIndex(index:number){return this.slots[index];}
  /** REMOVE_DECISION_MAKER, and the mission cleanup that frees the ones a mission loaded. */
  remove(handle:number){const index=ScmDecisionMakers.indexOf(handle);if(index<TOTAL_DECISION_MAKERS)this.slots[index]=undefined;}
  cleanUpMissionMakers(){

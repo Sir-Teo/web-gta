@@ -31,9 +31,11 @@ export class AnimationControls {
   private seconds = 0;
   private duration = 0;
   private playing = false;
-  constructor(private preview: ModelPreview) {
+  private preview?: ModelPreview;
+  constructor() {
     this.assignNormal.onclick = () => {
-      if (!this.playerBody || !this.normalMovement) return;
+      const preview = this.preview;
+      if (!preview || !this.playerBody || !this.normalMovement) return;
       try {
         for (const value of Object.values(this.normalMovement)) preview.loadAnimation(value.clip, value.track === undefined ? undefined : {track:value.track});
         this.assignments = {...this.assignments,...this.normalMovement};
@@ -45,8 +47,9 @@ export class AnimationControls {
     const target = new URLSearchParams(location.search).get('characterTarget');
     if (target) this.test.textContent = 'Use character in linked game';
     this.test.onclick = () => {
+      const preview = this.preview;
       const walk = this.assignments.walk ?? this.selected();
-      if (!walk || walk.track === undefined) return;
+      if (!preview || !walk || walk.track === undefined) return;
       const source = { ...preview.characterSource(walk.clip, walk.track), convention: this.convention.value as CharacterConvention, idle: this.assignments.idle, run: this.assignments.run, sprint: this.assignments.sprint, crouchIdle: this.assignments.crouchIdle, crouchWalk: this.assignments.crouchWalk, airborne: this.assignments.airborne, landing: this.assignments.landing, landingMoving: this.assignments.landingMoving, launch: this.assignments.launch, launchRight: this.assignments.launchRight }, token = crypto.randomUUID();
       if (target) {
         this.channel?.close(); clearTimeout(this.sessionTimeout);
@@ -75,15 +78,17 @@ export class AnimationControls {
     this.file.onchange = () => this.load();
     this.select.onchange = () => { this.motionOptions(); this.bind(); };
     this.motion.onchange = () => this.bind();
-    this.time.oninput = () => { this.pause(); this.seconds = Number(this.time.value); preview.sampleAnimation(this.seconds); this.display(); };
+    this.time.oninput = () => { this.pause(); this.seconds = Number(this.time.value); this.preview?.sampleAnimation(this.seconds); this.display(); };
     this.play.onclick = () => {
       if (this.playing) this.pause();
       else { this.playing = true; this.previous = performance.now(); this.play.textContent = 'Pause animation'; this.frame = requestAnimationFrame(this.tick); }
     };
-    this.restore.onclick = () => { this.pause(); preview.restoreAnimation(); this.test.disabled = this.play.disabled = this.time.disabled = true; this.seconds = 0; this.display(); this.select.value = ''; this.motion.disabled = true; this.status.textContent = 'Bind pose restored. Select a clip to inspect it again.'; this.refreshAssignments(); };
+    this.restore.onclick = () => { this.pause(); this.preview?.restoreAnimation(); this.test.disabled = this.play.disabled = this.time.disabled = true; this.seconds = 0; this.display(); this.select.value = ''; this.motion.disabled = true; this.status.textContent = 'Bind pose restored. Select a clip to inspect it again.'; this.refreshAssignments(); };
     document.addEventListener('visibilitychange', this.visibility);
   }
-  reset(enabled = false,playerBody=false) {
+  reset(preview?: ModelPreview, playerBody = false) {
+    this.preview = preview;
+    const enabled = preview !== undefined;
     this.playerBody = playerBody; this.normalMovement = undefined;
     this.assignments = {};
     this.convention.value = playerBody?'san-andreas-ped':'feet'; this.convention.disabled = !enabled||playerBody;
@@ -124,7 +129,7 @@ export class AnimationControls {
   private visibility = () => { if (document.hidden) this.pause(); };
   private display() { this.time.value = String(this.seconds); this.clock.textContent = `${this.seconds.toFixed(3)} / ${this.duration.toFixed(3)} s`; }
   private tick = (now: number) => {
-    if (!this.playing) return;
+    if (!this.playing || !this.preview) return;
     this.seconds = this.duration > 0 ? (this.seconds + Math.min((now - this.previous) / 1000, .1)) % this.duration : 0;
     this.previous = now; this.preview.sampleAnimation(this.seconds); this.display(); this.frame = requestAnimationFrame(this.tick);
   };
@@ -135,7 +140,7 @@ export class AnimationControls {
   }
   private bind() {
     this.pause(); this.test.disabled = this.play.disabled = this.time.disabled = true;
-    const clip = this.package?.animations[Number(this.select.value)]; if (!clip) return;
+    const clip = this.package?.animations[Number(this.select.value)]; if (!clip || !this.preview) return;
     try {
       const track = Number(this.motion.value);
       const result = this.preview.loadAnimation(clip, track >= 0 ? { track } : undefined); this.seconds = 0; this.duration = result.duration; this.time.max = String(result.duration); this.display();
@@ -145,7 +150,7 @@ export class AnimationControls {
     this.refreshAssignments();
   }
   private load() {
-    const file = this.file.files?.[0]; if (!file) return;
+    const file = this.file.files?.[0]; if (!file || !this.preview) return;
     this.test.disabled = true;
     this.pause(); this.preview.restoreAnimation(); this.worker?.terminate(); this.package = undefined; this.normalMovement = undefined;
     this.select.replaceChildren(); this.motion.disabled = this.select.disabled = this.play.disabled = this.restore.disabled = this.time.disabled = true;

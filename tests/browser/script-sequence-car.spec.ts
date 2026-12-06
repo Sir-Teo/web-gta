@@ -4,7 +4,7 @@ import {endStoryMission} from './freeRoam';
  * (CTaskComplexCarDrive), drives to the point, waits in its seat, gets out once the car is still, and walks on.
  * GET_SEQUENCE_PROGRESS reads the task it is on, and -1 once the sequence is over. (Where the car stops, and at what
  * angle to the kerb, varies, so the walk round it, CTaskComplexWalkRoundCar, is checked by the unit tests.) */
-test('a script ped runs a sequence that drives, waits, gets out and walks on',async({page})=>{
+test('a script ped runs a sequence that drives, waits, gets out and walks on',async({page},info)=>{
  test.setTimeout(300000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');
@@ -44,11 +44,27 @@ test('a script ped runs a sequence that drives, waits, gets out and walks on',as
  // Then the pause in the seat, and the walk once out.
  await expect.poll(progress,{timeout:90000}).toBe(1);
  const {stopped,kind}=await page.evaluate(({car})=>{
-  const g=(window as any).__game,m=g.missionForProfiling();
-  return {stopped:m.vehicles.positionOf(car),kind:g.scriptCars().mission(m.vehicles.entity(car))};
+  const g=(window as any).__game,m=g.missionForProfiling(),r=g.render(),c=m.vehicles.entity(car);
+  r.fixedCamera={position:c.worldPoint({x:-5.5,y:-3,z:1.5}),target:()=>c.worldPoint({x:-1.25,y:.3,z:.25})};
+  return {stopped:m.vehicles.positionOf(car),kind:g.scriptCars().mission(c)};
  },made);
  expect(kind).toBe('stopForever');
  expect(Math.hypot(stopped.x-plan.drive.x,stopped.y-plan.drive.y)).toBeLessThan(6);
+ const exit=await page.waitForFunction(({car,driver,opcode})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,c=m.vehicles.entity(car);
+  const pose=g.carEntry().npcPoses().find(({pose}:any)=>pose.car===c&&pose.seat===0)?.pose;
+  if(!pose||pose.seconds<.43||c.doors[2].ratio<.55)return;
+  const r=g.render();
+  r.renderer.render(r.scene,r.camera);
+  const wheels=['wheel_lf_dummy','wheel_lb_dummy','wheel_rf_dummy','wheel_rb_dummy'];
+  const wheelFacing=wheels.map(name=>Math.sign(c.car.root.getObjectByName(name)?.matrix.elements[0]??0));
+  return {progress:w.pedSequenceProgress(driver),status:w.scriptTaskStatus(driver,opcode),vehicle:w.pedVehicle(driver),
+   wheelFacing,image:r.renderer.domElement.toDataURL('image/png')};
+ },{...made,opcode:PERFORM},{timeout:30000});
+ const exiting=await exit.jsonValue() as {progress:number;status:number;vehicle:number;wheelFacing:number[];image:string};
+ expect(exiting).toMatchObject({progress:2,status:1,vehicle:made.car,wheelFacing:[-1,-1,1,1]});
+ await info.attach('script sequence opening the driver door',{body:Buffer.from(exiting.image.split(',')[1],'base64'),contentType:'image/png'});
+ await page.evaluate(()=>{(window as any).__game.render().fixedCamera=undefined;});
  await expect.poll(progress,{timeout:30000}).toBe(3);
  expect(await page.evaluate(({driver})=>(window as any).__game.missionForProfiling().peds.rideOf(driver)??null,made)).toBeNull();
  await expect.poll(status,{timeout:120000}).toBe(7);

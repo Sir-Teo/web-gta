@@ -76,7 +76,10 @@ test('the SWEET4 sweep takes short park exit legs before driving to the respray 
   expect(pullAway).toMatchObject({kind:'carDriveToCoord',driveStyle:2,drivingStyle:2,x:2055,y:-1261.9});
   here={x:2052.5,y:pullAway.y,z:pullAway.z};
   expect(missionBotTick(.5,true)).toEqual({action:'drive to the respray street'});
-  expect(drive.mock.calls[4]?.[1]).toMatchObject({kind:'carDriveToCoord',driveStyle:0,x:2080,y:-1819});
+  expect(drive.mock.calls[4]?.[1]).toMatchObject({kind:'carDriveToCoord',driveStyle:0,drivingStyle:6,x:2080,y:-1819});
+  Object.assign(mission.runtime.game,{wanted:{level:2}});
+  expect(missionBotTick(.5,true)).toEqual({action:'drive to the respray street'});
+  expect(drive.mock.calls[5]?.[1]).toMatchObject({kind:'carDriveToCoord',driveStyle:0,drivingStyle:2,x:2080,y:-1819});
  }finally{vi.unstubAllGlobals();}
 });
 

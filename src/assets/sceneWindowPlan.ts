@@ -1,19 +1,21 @@
 import {requireAsset} from './binary';
 import type {ScenePart} from './scene';
 import type {PlacementRef} from './scenePlacements';
-import {planSceneCollision} from './sceneCollision';
+import {planSceneCollision,type SceneCollisionPlan} from './sceneCollision';
 
 export interface CatalogPlacement {key:string;part:number;placement:number;model:string;fingerprint:string;lodTargetKey?:string;unresolvedLodTarget:boolean;physical:boolean;}
 export interface ScenePlacementCatalog {dataset:string;entries:ReadonlyMap<string,CatalogPlacement>;unresolvedLodTargets:number;}
 const localKey=(ref:{namespace:string;index:number})=>`${ref.namespace}:${ref.index}`;
+export const sourcePlacementKey=(dataset:string,sourceName:string,format:PlacementRef['format'],index:number)=>
+ JSON.stringify([dataset,sourceName.toLowerCase(),format,index]);
 /** Dataset identifies one immutable selected-content session/version. Filenames
  * alone must not identify assets across different depots or modified sources. */
-export function catalogScenePlacements(parts:ScenePart[],dataset:string):ScenePlacementCatalog {
+export function catalogScenePlacements(parts:ScenePart[],dataset:string,collision?:SceneCollisionPlan):ScenePlacementCatalog {
  requireAsset(typeof dataset==='string'&&dataset.length>0&&dataset.length<=256,'Invalid scene dataset identity.');
- const collision=planSceneCollision(parts),stable=new Map<string,string>(),entries=new Map<string,CatalogPlacement>();
+ const {indices}=collision??planSceneCollision(parts),stable=new Map<string,string>(),entries=new Map<string,CatalogPlacement>();
  const stableKey=(ref:PlacementRef)=>{
   requireAsset(typeof ref.sourceName==='string'&&ref.sourceName.trim().length>0&&ref.sourceName.length<=1024&&(ref.format==='text'||ref.format==='binary'),'Streaming catalog requires a valid placement source.');
-  return JSON.stringify([dataset,ref.sourceName.toLowerCase(),ref.format,ref.index]);
+  return sourcePlacementKey(dataset,ref.sourceName,ref.format,ref.index);
  };
  for(const part of parts){
   requireAsset(!!part.sourceRefs,'Streaming catalog requires placement source references.');
@@ -21,7 +23,7 @@ export function catalogScenePlacements(parts:ScenePart[],dataset:string):ScenePl
  }
  let unresolvedLodTargets=0;
  parts.forEach((part,partIndex)=>{
-  const physical=new Set(collision.indices[partIndex]);
+  const physical=new Set(indices[partIndex]);
   part.placements.forEach((placement,index)=>{
    const ref=part.sourceRefs![index],key=stable.get(localKey(ref))!;
    requireAsset(!entries.has(key),`Duplicate source placement identity: ${ref.sourceName} / ${ref.index}.`);

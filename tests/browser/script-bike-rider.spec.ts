@@ -51,7 +51,7 @@ test('a script ped gets on a script BMX and rides it to a point, and the peds ke
 
 /** TASK_ENTER_CAR_AS_DRIVER on the player and a bike: TWAR7 sends CJ to a PCJ-600 behind the Ballas' house and waits
  * for him on it. The player's enter task knew only cars, ended at once on the bike, and the mission waited for good. */
-test('a script sends the player to a bike and he gets on it',async({page})=>{
+test('a script puts the player on a bike, then sends him to a point on foot',async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
@@ -64,6 +64,17 @@ test('a script sends the player to a bike and he gets on it',async({page})=>{
  await expect.poll(()=>page.evaluate(b=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1)===b,bike),{timeout:30000}).toBe(true);
  // The task is over once he is on (GET_SCRIPT_TASK_STATUS reads finished).
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.scriptTaskStatus(1,0x05cb)),{timeout:10000}).toBe(7);
+ const target=await page.evaluate(()=>{
+  const world=(window as any).__game.missionForProfiling().runtime.world,p=world.pedPosition(1);
+  const target={x:p.x-5,y:p.y+2,z:-100};
+  world.setPlayerControl(0,false);
+  world.givePedScriptedTask(1,{kind:'goStraightToCoord',...target,speed:4,time:-1},0x05d3);
+  return target;
+ });
+ await expect.poll(()=>page.evaluate(({x,y})=>{
+  const world=(window as any).__game.missionForProfiling().runtime.world,p=world.pedPosition(1);
+  return !world.pedVehicle(1)&&Math.hypot(p.x-x,p.y-y)<1&&world.scriptTaskStatus(1,0x05d3)===7;
+ },target),{timeout:20000}).toBe(true);
  expect(errors).toEqual([]);
 });
 
@@ -105,4 +116,31 @@ test('a script warps the player off a bike to a point',async({page})=>{
   w.warpPedFromCarToCoord(1,at.x+4,at.y,at.z);const p=g.state().player.position;return {vehicle:w.pedVehicle(1)??null,riding:!!g.fleet().occupiedBike,dx:p.x-(at.x+4),dy:-p.z-at.y};},bike);
  expect(out.vehicle).toBe(null);expect(out.riding).toBe(false);expect(Math.abs(out.dx)).toBeLessThan(.05);expect(Math.abs(out.dy)).toBeLessThan(.05);
  expect(errors).toEqual([]);
+});
+
+test('seated targets skip a rider as soon as the bike leaves the world',async({page})=>{
+ test.setTimeout(120000);
+ const staleBodies:string[]=[];
+ page.on('console',m=>{if(m.text().startsWith('Removed Rapier body used'))staleBodies.push(m.text());});
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await page.waitForFunction(()=>{const g=(window as any).__game;return g?.state()?.player?.grounded&&g.missionForProfiling()?.snapshot()?.started;},undefined,{timeout:60000});
+ await endStoryMission(page);
+ const bike=await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.sim.player.position;
+  return g.missionForProfiling().vehicles.create(461,{x:p.x+8,y:-p.z,z:-100},90);
+ });
+ await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),bike);
+ const rider=await page.evaluate(h=>(window as any).__game.missionForProfiling().peds.createInCar(4,'MALE01',h,'driver'),bike);
+ await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),rider);
+ const result=await page.evaluate(({bike,rider})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),v=m.vehicles.entity(bike),p=m.peds.entity(rider),weapons=g.weapons();
+  const before=weapons.seatedPeds(true,v.body.handle).some((target:any)=>target.rider===p);
+  g.fleet().removeVehicle(v);
+  // The weapon scan may run before the occupant renderer removes the stale rider on its next update.
+  const after=weapons.seatedPeds(true).some((target:any)=>target.rider===p);
+  return {before,after,disposed:v.disposed};
+ },{bike,rider});
+ expect(result).toEqual({before:true,after:false,disposed:true});
+ expect(staleBodies.filter(message=>message.includes('seatedPeds'))).toEqual([]);
 });

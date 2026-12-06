@@ -1,5 +1,5 @@
 import {expect,test,vi} from 'vitest';
-import {ClampToEdgeWrapping,DataTexture,LinearFilter} from 'three';
+import {ClampToEdgeWrapping,DataTexture,LinearFilter,RepeatWrapping} from 'three';
 import {LocalSunTexture} from '../src/render/LocalSunTexture';
 import type {ModelTexture} from '../src/assets/modelTextures';
 const source:ModelTexture={name:'coronastar',filter:2,addressU:3,addressV:3,hasAlpha:false,mips:[{width:1,height:1,data:new Uint8ClampedArray([255,0,0,255])}]};
@@ -44,12 +44,17 @@ test('cloud allocation failure rolls back the pair and sun-only replacement rele
 });
 
 test('water preparation fails atomically and the optional raster is released on sun-only replacement',async()=>{
- const {owner,workers,file}=setup();const first=owner.load(file);workers[0].onmessage({data:{texture:source,cloud:{...source,name:'cloud1'},water:{...source,name:'waterclear256'}}});await first;
- const sun=owner.texture,cloud=owner.cloudTexture,water=owner.waterTexture!;let released=0;water.addEventListener('dispose',()=>released++);
+ const {owner,workers,file}=setup();const first=owner.load(file);workers[0].onmessage({data:{texture:source,cloud:{...source,name:'cloud1'},water:{...source,name:'waterclear256'},extras:[{...source,name:'seabd32'}]}});await first;
+ const sun=owner.texture,cloud=owner.cloudTexture,water=owner.waterTexture!,seabed=owner.extraTexture('seabd32')!;
+ let released=0;for(const raster of [water,seabed]){
+  raster.addEventListener('dispose',()=>released++);
+  expect([raster.magFilter,raster.minFilter,raster.wrapS,raster.wrapT]).toEqual([LinearFilter,LinearFilter,RepeatWrapping,RepeatWrapping]);
+ }
  const spy=vi.spyOn(DataTexture.prototype,'dispose'),failed=owner.load(file),rejection=expect(failed).rejects.toThrow();
  workers[1].onmessage({data:{texture:source,cloud:source,water:{...source,mips:[]}}});await rejection;expect(spy).toHaveBeenCalledTimes(2);spy.mockRestore();
- expect(owner.texture).toBe(sun);expect(owner.cloudTexture).toBe(cloud);expect(owner.waterTexture).toBe(water);expect(released).toBe(0);
- const replacement=owner.load(file);workers[2].onmessage({data:{texture:source}});await replacement;expect(released).toBe(1);expect(owner.waterTexture).toBeUndefined();owner.dispose();
+ expect(owner.texture).toBe(sun);expect(owner.cloudTexture).toBe(cloud);expect(owner.waterTexture).toBe(water);expect(owner.extraTexture('seabd32')).toBe(seabed);expect(released).toBe(0);
+ const replacement=owner.load(file);workers[2].onmessage({data:{texture:source}});await replacement;
+ expect(released).toBe(2);expect(owner.waterTexture).toBeUndefined();expect(owner.extraTexture('seabd32')).toBeUndefined();owner.dispose();
 });
 
 test('the moving fog mask takes MovingFogRender sampler states and is released with its set',async()=>{

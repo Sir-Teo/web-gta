@@ -38,8 +38,8 @@ hidden pose for over five seconds while the table and healthy opponent remain pr
 Shift enters the shooting view, which explicitly places CJ by the cue while retaining the
 native freeze. F returns to aiming, then quits and releases the freeze with CJ back above
 the floor. The stake remains committed: original instruction 371157 clears the refundable
-amount on Proceed, so the final balance is $450. The two single-player SET_SCRIPT_COOP_GAME
-sites are still reported skipped.
+amount on Proceed, so the final balance is $450. See
+[pool match coverage](POOL_MATCH.md) for the later co-op flag integration.
 
 This fixes the on-foot physical controller. It does not implement native physical collision
 scheduling, every task's direct position writes, multiplayer pool, a complete pool match or

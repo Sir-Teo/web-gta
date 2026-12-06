@@ -68,6 +68,8 @@ function placementFadeMaterials(root: Object3D, ideFlags = 0, interior = 0,world
     }
   }
   let last = 255, lastFading = false, disposed = false,scorched=false;
+  const drawLast=!!(ideFlags&0x4);
+  let sortedDistance:number|undefined;
   const scorchedCopies=new Map<Material,Material>();
   const applyScorched=()=>{
     const select=(source:Material)=>{
@@ -103,7 +105,10 @@ function placementFadeMaterials(root: Object3D, ideFlags = 0, interior = 0,world
     setDistance(distance: number) {
       if (disposed) return;
       if (!Number.isFinite(distance) || distance < 0) throw new Error('Placement render distance must be finite and nonnegative.');
-      for (const entry of meshes) entry.mesh.renderOrder = lastFading || ideFlags & 0x4 ? -distance : entry.order;
+      const sort=lastFading||drawLast?distance:undefined;
+      if(sort===sortedDistance)return;
+      sortedDistance=sort;
+      for(const entry of meshes)entry.mesh.renderOrder=sort===undefined?entry.order:-sort;
     },
     setAlpha(alpha: number, fading = alpha < 255) {
       if (disposed) return;

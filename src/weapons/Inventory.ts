@@ -71,10 +71,10 @@ export class WeaponInventory {
  /** Player weapon skill stats (0-1000), keyed by skillStatWeapon. */
  readonly practice=new Map<number,number>();
  get proficiency(){return (this.practice.get(skillStatWeapon(this.selected))??0)/1000;}
- readonly ammo=new Map(WEAPONS.map(w=>[w.id,{clip:w.magazine,reserve:w.reload?w.magazine*8:0}]));
- /** The weapons the player holds (CPed::m_aWeapons). Explore starts with the whole arsenal; Busted or Wasted leaves
-  * fists, and CPed::GiveWeapon then fills the thirteen slots one weapon at a time. */
- readonly owned=new Set<number>(WEAPONS.map(w=>w.id));
+ readonly ammo=new Map(WEAPONS.map(w=>[w.id,{clip:0,reserve:0}]));
+ /** The weapons the player holds (CPed::m_aWeapons). A new player starts with fists;
+  * Busted or Wasted returns to fists, and CPed::GiveWeapon fills the thirteen slots one weapon at a time. */
+ readonly owned=new Set<number>([0]);
  /** CWeaponInfo::m_nSlot, once WEAPON.DAT has loaded. */
  slotOf(id:number){return this.info(id)?.slot;}
  /** CPed::GetWeaponInSlot: the weapon held in `slot` (fists count as none). */
@@ -112,7 +112,7 @@ export class WeaponInventory {
  magazine(id=this.selected){const w=weaponById(id)!,info=this.info(id);return info&&w.magazine?Math.max(1,info.clip):w.magazine;}
  /** Largest clip across skill levels, used to validate saved ammunition. */
  maxMagazine(id:number){const w=weaponById(id);if(!w)return 0;if(!this.native||!w.magazine)return w.magazine;return Math.max(w.magazine,...([0,1,2] as const).map(skill=>nativeWeaponInfo(this.native!,id,skill)?.clip??0));}
- private reloadable(id:number){const w=weaponById(id)!;return w.reload>0||!!this.native&&w.magazine>0&&!['nightvision','infrared','parachute','detonator'].includes(w.kind);}
+ reloadable(id:number){const w=weaponById(id)!;return w.reload>0||!!this.native&&w.magazine>0&&!['nightvision','infrared','parachute','detonator'].includes(w.kind);}
  get twin(){const info=this.info();return !!info&&hasWeaponFlag(info,WEAPON_FLAG.twinPistol);}
  /** Native fire interval: the use-gun animation loop, CWeapon::Fire shot delay and one 30 Hz frame. */
  get interval(){

@@ -47,13 +47,14 @@ import {NativeWanted} from '../simulation/nativeWanted';
 const STAT_FIRST_UNUSED=82,STAT_FIRST_INT=120,STAT_FLOAT_COUNT=82,STAT_INT_COUNT=223;
 const STAT_MAX_HEALTH=24,STAT_STAMINA=22,STAT_MUSCLE=23,STAT_GIRLFRIEND_RESPECT=65,STAT_CLOTHES_RESPECT=66,STAT_RESPECT=68;
 /** eStats ids the script's own commands name. */
-export const STAT_PROGRESS_MADE=0,STAT_TOTAL_RESPECT=64,STAT_MISSION_ATTEMPTS=146,STAT_MISSIONS_PASSED=147,STAT_CITY_UNLOCKED=181,STAT_RESPECT_MISSION=224,STAT_RESPECT_MISSION_TOTAL=228,
+export const STAT_PROGRESS_MADE=0,STAT_TOTAL_RESPECT=64,STAT_MISSION_ATTEMPTS=146,STAT_MISSIONS_PASSED=147,STAT_CITY_UNLOCKED=181,STAT_FLYING_SKILL=223,STAT_RESPECT_MISSION=224,STAT_RESPECT_MISSION_TOTAL=228,
  STAT_CALORIES=245,STAT_RIOT_MISSION_ACCOMPLISHED=335;
+export const STAT_KILLS_SINCE_LAST_CHECKPOINT=176,STAT_TOTAL_LEGITIMATE_KILLS=177;
 const RESPECT_UNSEEN=-99;
 /** CStuntJumpManager::STUNT_JUMP_COUNT. */
 const STUNT_JUMP_COUNT=256;
 /** CStats::IsStatCapped (0x559630). */
-const CAPPED_STATS=new Set([65,66,67,21,22,23,24,25,69,70,71,72,73,74,75,76,77,78,79,80,164,165,160,223,225,229,233,241,242,243,244,230]);
+const CAPPED_STATS=new Set([65,66,67,21,22,23,24,25,69,70,71,72,73,74,75,76,77,78,79,80,164,165,160,STAT_FLYING_SKILL,225,229,233,241,242,243,244,230]);
 
 /** CStats value storage: StatTypesFloat[82] and StatTypesInt[223]. Stats at or
  * above FIRST_UNUSED_STAT but below FIRST_INT_STAT have no storage in PC 1.0. */
@@ -62,6 +63,7 @@ export interface ScmStatsPlayer {health():number;maxHealth():number;addHealth(va
  /** m_nNumHoursDidntEat = 0. */
  ateEnough():void}
 const STAT_FAT=21,STAT_ENERGY=165,STAT_LUNG_CAPACITY=225;
+export const STAT_MONEY_SPENT_ON_PROPERTY=15;
 /** STAT_COST_OF_PROPERTY_DAMAGED: the dollars of property the player wrecked. */
 export const STAT_COST_OF_PROPERTY_DAMAGED=125;
 export class ScmStats {
@@ -244,6 +246,8 @@ export class ScmClock {
 /** CWanted::SetMaximumWantedLevel (0x561E70) chaos table. */
 const MAXIMUM_CHAOS=[0,115,365,875,1800,3500,6900];
 
+interface PendingCustomPlate {text?:string;design?:number;spawn?:Promise<void>}
+
 export class ScmGameState {
  readonly stats=new ScmStats();
  /** CPlayerInfo's two-wheel, wheelie and stoppie counters, which the host runs each frame (CPlayerInfo::Process). */
@@ -262,16 +266,20 @@ export class ScmGameState {
  fadeColour={red:0,green:0,blue:0};fadeTargetIsSplashScreen=false;
  /** CTheScripts statics. OnAMissionFlag is a ScriptSpace byte offset. */
  onAMissionFlag=0;failCurrentMission=0;alreadyRunningAMissionScript=false;
+ /** SET_SCRIPT_COOP_GAME's byte (iOS 0x100724f30), cleared by CTheScripts::Init. */
+ scriptCoopGame=false;
  /** Set by unreversed 042C/030D/0997 handlers; kept as plain totals. */
  totalNumberOfMissions=0;progressTotal=0;
  /** CHud::bScriptDontDisplayAreaName inverse. */
  displayAreaName=true;
  /** CHud::bScriptDontDisplayVehicleName, inverted (DISPLAY_CAR_NAMES). */
  displayVehicleName=true;
- /** CHud::bScriptDontDisplayRadar inverse, and CHud::SetZoneName's key from SET_AREA_NAME. */
+ /** CHud::bScriptDontDisplayRadar inverse. */
  displayRadar=true;
  /** CTheScripts::RadarZoomValue: 0, or what SET_RADAR_ZOOM takes off the on-foot radar range. */
- radarZoom=0;areaName?:string;
+ radarZoom=0;
+ /** SET_AREA_NAME's text key, consumed when the script hands its HUD updates to the renderer. */
+ areaName?:string;
  /** CPopulation::PedDensityMultiplier. */
  pedDensityMultiplier=1;
  /** CCullZones::bMilitaryZonesDisabled. */
@@ -321,9 +329,13 @@ export class ScmGameState {
  /** CTheScripts::LastMissionPassedTime: when a mission or an odd job was last passed, -1 until one has been. CJ's
   * mood (CAEPedSpeechAudioEntity::GetCurrentCJMood) reads it. */
  lastMissionPassedTime=-1;
- /** What passing a mission or an odd job does besides naming it: the count of missions passed goes up and the time is
-  * kept. */
- registerMissionPassed(nowMs:number){this.stats.increment(STAT_MISSIONS_PASSED,1);this.lastMissionPassedTime=nowMs>>>0;}
+ /** Both iOS pass handlers (0x1001d6834 and 0x1001e6a7c) commit the pending kills to the career tally. */
+ registerMissionPassed(nowMs:number){
+  this.stats.increment(STAT_MISSIONS_PASSED,1);
+  this.stats.increment(STAT_TOTAL_LEGITIMATE_KILLS,this.stats.get(STAT_KILLS_SINCE_LAST_CHECKPOINT));
+  this.stats.set(STAT_KILLS_SINCE_LAST_CHECKPOINT,0);
+  this.lastMissionPassedTime=nowMs>>>0;
+ }
  /** The last PLAY_MISSION_PASSED_TUNE the script asked for, by the tune's number. */
  missionPassedTune?:number;
  /** SET_NEXT_DESIRED_MOVE_STATE: the eMoveState the next enter-car task walks or runs to the door at, back to
@@ -422,12 +434,24 @@ export class ScmGameState {
  readonly carGenerators=new ScmCarGenerators();
  /** The CObjects a script created, standing in for their slots in the object pool. */
  readonly objects=new ScmObjects();
- /** CVehicleModelInfo's custom plate text and plate type, per vehicle model, which the next car of that model
-  * takes. The text field holds eight characters and a terminator, so retail truncates what it is given. */
- readonly customPlates=new Map<number|string,{text?:string;design?:number}>();
+ /** CVehicleModelInfo's pending eight-character text and plate type, indexed by the vehicle model. */
+ readonly customPlates=new Map<number|string,PendingCustomPlate>();
+ takeCustomPlate(model:number|string,plate:PendingCustomPlate|undefined){
+  const text=plate?.text;if(!plate||text===undefined)return undefined;
+  plate.text=undefined;plate.design=undefined;
+  if(this.customPlates.get(model)===plate)this.customPlates.delete(model);
+  return text;
+ }
  /** CIplStore: the placement groups a script asked for by name, and the ones it dropped. Each entry is the
   * dynamic-streaming flag the request and the removal set, which is what the routines do besides streaming. */
  readonly iplGroups=new Map<string,{requested:boolean;discreet:boolean}>();
+ iplGroupsRevision=0;
+ setIplGroup(name:string,requested:boolean,discreet=false){
+  const key=name.toLowerCase(),previous=this.iplGroups.get(key);
+  if(previous?.requested===requested&&previous.discreet===discreet)return;
+  this.iplGroups.set(key,{requested,discreet});
+  this.iplGroupsRevision++;
+ }
  /** CBaseModelInfo::SetAnimFile: the animation block a model draws its animations from, by model. */
  readonly modelAnimFiles=new Map<number|string,string>();
  /** CScriptsForBrains: the streamed scripts waiting on an object, a ped or a name. */
@@ -475,7 +499,7 @@ export class ScmGameState {
  carRecordingVehicles?:Omit<CarRecordingPlaybackHost,'recordings'>;
  get carRecordingHost():CarRecordingPlaybackHost|undefined{
   const v=this.carRecordingVehicles;
-  return v&&{recordings:this.vehicleRecordings,frames:n=>v.frames(n),vehicle:h=>v.vehicle(h)};
+  return v&&{...v,recordings:this.vehicleRecordings};
  }
  /** CTaskSequences' sixty-four sequences, which a script records tasks into. */
  readonly sequences=new ScmSequences();

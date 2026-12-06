@@ -21,6 +21,9 @@ test('a controller plays on a phone and works the pause menu',async({page,contex
  await page.evaluate(()=>{const g=(window as any).__game;g.placePlayer(2495,g.groundAt(2495,1687,300)+.05,1687);g.turnPlayer(Math.PI);});
  await expect.poll(async()=>{const s=await state();return !s.terrainHold&&s.player.grounded;},{timeout:30000}).toBe(true);
  await expect(page.locator('.touch-controls')).toBeVisible();
+ await page.evaluate(()=>{const g=(window as any).__game.missionForProfiling().runtime.game;g.help.set('Press ~k~~VEHICLE_ENTER_EXIT~ to get in, ~k~~PED_LOCK_TARGET~ to aim and ~k~~GROUP_CONTROL_FWD~ to recruit.',false,true,false,g.messages);});
+ const help=page.locator('.help-box');
+ await expect(help).toContainText('Press ENTER to get in');
  // The left stick pushed forward walks CJ off; the touch buttons give way to the pad.
  const before=(await state()).player.position;await stick(0,-1);
  await expect.poll(async()=>{const p=(await state()).player.position;return Math.hypot(p.x-before.x,p.z-before.z);},{timeout:20000}).toBeGreaterThan(1.5);
@@ -30,12 +33,30 @@ test('a controller plays on a phone and works the pause menu',async({page,contex
  await expect.poll(named).toBe('Press Y to get in.');
  // The help box draws the pad's buttons: a face button as its own symbol in its colour, a shoulder as a chip, the D-pad
  // as its arrow.
- await page.evaluate(async()=>{const gxt='/src/assets/gxt.ts',{gxtHudText}=await import(gxt);(window as any).__game.hud().help(gxtHudText('Press ~k~~VEHICLE_ENTER_EXIT~ to get in, ~k~~PED_LOCK_TARGET~ to aim and ~k~~GROUP_CONTROL_FWD~ to recruit.'),60000);});
- await expect(page.locator('.help-box .help-key.pad')).toHaveText(['Y','RB','▲']);await expect(page.locator('.help-box')).toContainText('Press Y to get in, RB to aim and');
- await page.evaluate(()=>(window as any).__game.hud().help(''));
+ await expect(help.locator('.help-key.pad')).toHaveText(['Y','RB','▲']);await expect(help).toContainText('Press Y to get in, RB to aim and');
  // Cross held sprints.
  await button(0,true);await expect.poll(async()=>(await state()).nativeCharacter?.action,{timeout:10000}).toBe('sprint');
- await button(0,false);await stick(0,0);
+ // An overlay can open and close between two polls. The script's Cross still reflects the held button.
+ const beforeMap=(await state()).tick;
+ await page.evaluate(()=>{
+  const panel=document.querySelector<HTMLElement>('.world-map-panel')!;
+  document.querySelector<HTMLButtonElement>('.minimap-button')!.click();
+  if(panel.hidden)throw new Error('The map did not open');
+  panel.querySelector<HTMLButtonElement>('.map-close')!.click();
+  if(!panel.hidden)throw new Error('The map did not close');
+ });
+ await expect.poll(async()=>(await state()).tick).toBeGreaterThan(beforeMap+4);
+ expect(await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.pads.pads[0].cross)).toBe(255);
+ // The keyboard can keep sprint held after the controller lets Cross go.
+ await page.keyboard.down('Shift');
+ try{
+  await button(0,false);
+  const releaseTick=(await state()).tick;
+  await expect.poll(async()=>(await state()).tick).toBeGreaterThan(releaseTick+12);
+  expect((await state()).nativeCharacter?.action).toBe('sprint');
+ }finally{await page.keyboard.up('Shift');}
+ await expect.poll(async()=>(await state()).nativeCharacter?.action).not.toBe('sprint');
+ await stick(0,0);
  // Start pauses; the D-pad moves along the menu and cross presses: Controls opens its panel.
  await button(9,true);await expect.poll(async()=>(await state()).paused).toBe(true);await button(9,false);
  for(let i=0;i<8&&!(await page.evaluate(()=>document.activeElement?.textContent==='Controls'));i++){await button(13,true);await page.waitForTimeout(250);await button(13,false);await page.waitForTimeout(250);}
@@ -47,5 +68,6 @@ test('a controller plays on a phone and works the pause menu',async({page,contex
  const cdp=await context.newCDPSession(page);
  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:600,y:150,id:1}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
  await expect(page.locator('.touch-controls')).toBeVisible();await expect.poll(named).toBe('Press ENTER to get in.');
+ await expect(help).toContainText('Press ENTER to get in');
  expect(errors).toEqual([]);
 });

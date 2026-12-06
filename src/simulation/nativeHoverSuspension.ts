@@ -1,22 +1,20 @@
-/* CAutomobile::DoHoverSuspensionRatios (gta-reversed ead3051): the Vortex (539), and every car under the unused
- * CARS_ON_WATER cheat, rides its suspension lines on the water surface. With the car's up axis over 0.3 and the
- * car not drowning, each wheel line whose end has a water level above the wheel's ground contact (or above
- * MAP_Z_LOW_LIMIT without one) and within a unit above the line end takes its collision fraction from the water
- * plane: 1 when the water is at or under the line end, (start.z − water)/(start.z − end.z) when it is between the
- * ends, 0 above the start; the contact point is the line at that fraction lifted to the water level, normal up.
- * Native world space: z up, units. */
-export type V3={x:number;y:number;z:number};
-export const MAP_Z_LOW_LIMIT=-1000;
-export const HOVER_MIN_UP=0.3,HOVER_WATER_REACH=1;
-export interface HoverWheelInput {start:V3;end:V3;groundContactZ?:number;waterLevel?:number}
-export interface HoverWheelContact {fraction:number;point:V3;normal:V3}
-export function hoverWheelContact(input:HoverWheelInput):HoverWheelContact|undefined{
- const water=input.waterLevel;if(water===undefined)return undefined;
- const colPointZ=input.groundContactZ??MAP_Z_LOW_LIMIT;
- if(!(water>colPointZ&&input.end.z-HOVER_WATER_REACH<water))return undefined;
- const {start,end}=input;
- const fraction=water<=end.z?1:water<=start.z?(start.z-water)/(start.z-end.z):0;
- return {fraction,point:{x:start.x+(end.x-start.x)*fraction,y:start.y+(end.y-start.y)*fraction,z:water},normal:{x:0,y:0,z:1}};
+/* CAutomobile::DoHoverSuspensionRatios (iOS 0x10044e694), in native world coordinates (Z up). */
+import type {Vec3} from '../core/math';
+
+const f=Math.fround;
+const NO_GROUND_HEIGHT=-100,MIN_UP=f(.3),WATER_REACH=1,END_FRACTION=f(.99999);
+export const HOVER_WATER_SURFACE=39;
+export interface HoverWheelLine {start:Vec3;end:Vec3}
+export interface HoverWheelInput extends HoverWheelLine {groundContactZ?:number;waterLevel?:number}
+export interface HoverWheelContact {fraction:number;point:Vec3;normal:Vec3}
+
+export function hoverWheelContact({waterLevel,start,end,groundContactZ}:HoverWheelInput):HoverWheelContact|undefined{
+ if(waterLevel===undefined)return undefined;
+ const water=f(waterLevel),ground=f(groundContactZ??NO_GROUND_HEIGHT),top=f(start.z),bottom=f(end.z);
+ if(water<=ground||water<=f(bottom-WATER_REACH))return undefined;
+ // The selected executable keeps a weak contact when water sits at or just under the line end.
+ const fraction=water<=bottom?END_FRACTION:water<=top?f(f(top-water)/f(top-bottom)):0;
+ const x=f(start.x),y=f(start.y);
+ return {fraction,point:{x:f(x+f(f(f(end.x)-x)*fraction)),y:f(y+f(f(f(end.y)-y)*fraction)),z:water},normal:{x:0,y:0,z:1}};
 }
-/** Whether the hover ratios run this step: the up axis over 0.3 and the car not drowning. */
-export function hoverActive(upZ:number,drowning:boolean){return upZ>=HOVER_MIN_UP&&!drowning;}
+export function hoverActive(upZ:number,drowning:boolean){return f(upZ)>=MIN_UP&&!drowning;}

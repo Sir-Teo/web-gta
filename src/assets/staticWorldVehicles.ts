@@ -11,11 +11,14 @@ import {readVehicleAnimGroups} from './vehicleAnimGroups';
 import {decodeNamedTextures,type ModelTexture} from './modelTextures';
 import {readTxd} from './txd';
 import {firstTextureOf} from '../vehicle/nativeVehicleRemap';
-import {generatePlateText,plateDesignForRegion,plateModelTextures} from '../vehicle/nativeCarPlates';
+import {generatePlateText,plateDesignForRegion,plateTextTexture} from '../vehicle/nativeCarPlates';
 import {VehicleColourRotation} from '../vehicle/nativeVehicleColours';
 import {requireAsset} from './binary';
 import {readIdeAssociations} from './ide';
 import {readCarMods,vehicleRemaps,vehicleUpgradePlace} from '../vehicle/nativeVehicleUpgrades';
+type VehiclePartAsset=Pick<Awaited<ReturnType<typeof readModel>>,'model'|'textures'>;
+/** Keep a small reuse window for unpinned upgrade models during repeated shop previews. */
+const VEHICLE_PART_CACHE_SIZE=48;
 /** Shared native asset catalog for every vehicle type. Physics preparation belongs to its type-specific controller. */
 export async function openStaticWorldVehicles(source:Awaited<ReturnType<typeof openStaticWorld>>){
  const file=async(name:string)=>{const resource=source.manifest.resources.find(r=>r.path===`vehicles/${name}`);requireAsset(resource,`Missing native vehicle resource: ${name}`);return source.resource(resource!);};
@@ -30,32 +33,63 @@ export async function openStaticWorldVehicles(source:Awaited<ReturnType<typeof o
  const sharedBytes=new Uint8Array(await shared.arrayBuffer()),plateSet=decodeNamedTextures(['platecharset','plateback1','plateback2','plateback3','vehiclelightson128'],sharedBytes,undefined,['vehicle']);
  // CVehicleModelInfo::SetupCommonData: ms_pLightsOnTexture, the lit lamp that replaces vehiclelights128.
  const lightsOnTexture=plateSet.find(t=>t.name.toLowerCase()==='vehiclelightson128');
- const plateCharset=plateSet.find(t=>t.name.toLowerCase()==='platecharset'),plateBacks=[1,2,3].map(i=>plateSet.find(t=>t.name.toLowerCase()===`plateback${i}`)).filter((t):t is NonNullable<typeof t>=>!!t);
- const plateTexts=new Map<number,string>(),plateRandom=()=>Math.floor(Math.random()*32768)/32767;
+ const plateCharset=plateSet.find(t=>t.name.toLowerCase()==='platecharset');
+ // Initialise (iOS 0x100377e94) sets linear filtering and clamp on all three platebacks.
+ const plateBacks=[1,2,3].map(i=>plateSet.find(t=>t.name.toLowerCase()===`plateback${i}`)).map(back=>back&&{...back,name:'carpback',filter:2,addressU:3,addressV:3,sourceDictionary:undefined});
+ const plateBackground=(region:number,design=0xff)=>plateBacks[design]??plateBacks[plateDesignForRegion(region)];
+ // The model's default plate raster can be reused across every vehicle of that model. Custom plates belong to instances.
+ const defaultPlates=new Map<number,{text:string;texture:ModelTexture}>();
  // CVehicleModelInfo::ChooseVehicleColour's per-model rotation, shared by every vehicle built from this catalog.
  const colourRotation=new VehicleColourRotation();
  // CVehicleModelInfo::LoadVehicleUpgrades: carmods.dat, its names resolved to veh_mods.ide's model ids.
  const upgrades=await (async()=>{
   const modsResource=source.manifest.resources.find(r=>r.path==='ide/veh_mods/veh_mods.ide');requireAsset(modsResource,'Missing native vehicle upgrade definitions.');
   const associations=readIdeAssociations(await (await source.resource(modsResource!)).text());
-  const ids=new Map(associations.map(r=>[r.model.toLowerCase(),r.id] as const)),dictionaries=new Map(associations.map(r=>[r.id,r.dictionary.toLowerCase()] as const));
-  const partAssets=new Map<number,Promise<{model:Awaited<ReturnType<typeof readModel>>['model'];textures:ModelTexture[]}|undefined>>();
+  const ids=new Map(associations.map(r=>[r.model.toLowerCase(),r.id] as const));
+  const parts=new Map(associations.map(r=>[r.id,{name:r.model.toLowerCase(),dictionary:r.dictionary.toLowerCase(),place:vehicleUpgradePlace(r.model)}] as const));
   const carMods=readCarMods(await carModsFile.text());
+  const links=new Map<number,number>();
+  for(const [left,right] of carMods.links){
+   const a=ids.get(left),b=ids.get(right);
+   if(a!==undefined&&b!==undefined){links.set(a,b);links.set(b,a);}
+  }
+  const partAssets=new Map<number,{task:Promise<VehiclePartAsset>;asset?:VehiclePartAsset;required:boolean}>();
+  const trimParts=()=>{
+   for(const [id,part] of partAssets){
+    if(partAssets.size<=VEHICLE_PART_CACHE_SIZE)break;
+    if(part.asset&&!part.required)partAssets.delete(id);
+   }
+  };
+  const partAsset=(id:number,required=false):Promise<VehiclePartAsset|undefined>=>{
+   const cached=partAssets.get(id);
+   if(cached){
+    if(required)cached.required=true;
+    partAssets.delete(id);partAssets.set(id,cached);
+    return cached.task;
+   }
+   const part=parts.get(id),entry=part&&entries.get(`${part.name}.dff`);
+   if(!part||!entry)return Promise.resolve(undefined);
+   const dictionary=part.dictionary;
+   const request=dictionary==='vehicle'?{file:source.file,entry,textureFile:shared}:{file:source.file,entry,textureEntry:entries.get(`${dictionary}.txd`),parents:[[dictionary,'vehicle']] as [string,string][]};
+   const task=readModel(request,cache).then(({model,textures})=>{
+    const asset={model,textures};record.asset=asset;trimParts();return asset;
+   }).catch(error=>{
+    partAssets.delete(id);throw error;
+   });
+   const record:{task:Promise<VehiclePartAsset>;asset?:VehiclePartAsset;required:boolean}={task,required};
+   partAssets.set(id,record);
+   return task;
+  };
   const remaps=vehicleRemaps(source.entries.map(e=>e.name),new Set(definitions.filter(d=>d.id>=400&&d.id<=630).map(d=>d.model.toLowerCase())));
   const remapTextures=new Map<string,Promise<ModelTexture|undefined>>();
   return {carMods,
-   /** An upgrade's model and textures (veh_mods.ide: its dictionary is vehicle.txd, or a car's own, which falls back
-    * on vehicle.txd as the car's does), read once. */
-   partAsset:(id:number)=>{
-    let found=partAssets.get(id);
-    if(!found){
-     const name=[...ids].find(([,value])=>value===id)?.[0],entry=name?entries.get(`${name}.dff`):undefined,dictionary=dictionaries.get(id);
-     const request=!entry||!dictionary?undefined:dictionary==='vehicle'?{file:source.file,entry,textureFile:shared}:{file:source.file,entry,textureEntry:entries.get(`${dictionary}.txd`),parents:[[dictionary,'vehicle']] as [string,string][]};
-     found=request?readModel(request,cache).then(asset=>({model:asset.model,textures:asset.textures})):Promise.resolve(undefined);
-     partAssets.set(id,found);
-    }
-    return found;
+   partAsset,
+   loadedPart:(id:number)=>partAssets.get(id)?.asset,
+   releasePart:(id:number)=>{
+    const cached=partAssets.get(id);if(cached)cached.required=false;
+    trimParts();
    },
+   linkedPart:(id:number)=>links.get(id),
    /** A paintjob's texture: CVehicle::PreRender's GetFirstTexture of the remap dictionary, read once. */
    remapTexture:(name:string)=>{
     const key=name.toLowerCase();let found=remapTextures.get(key);
@@ -71,26 +105,36 @@ export async function openStaticWorldVehicles(source:Awaited<ReturnType<typeof o
    },
    /** An upgrade's model id by name (CModelInfo::GetModelInfo), and back. */
    idOf:(name:string)=>ids.get(name.toLowerCase()),
-   nameOf:(id:number)=>{for(const [name,value] of ids)if(value===id)return name;return undefined;},
+   nameOf:(id:number)=>parts.get(id)?.name,
    /** CAtomicModelInfo's CarMod and bUsesVehDummy for an upgrade's model id. */
-   placeOf:(id:number)=>{for(const [name,value] of ids)if(value===id)return vehicleUpgradePlace(name);return undefined;},
+   placeOf:(id:number)=>parts.get(id)?.place,
    /** CVehicleModelInfo::m_anUpgrades of a vehicle model by name: the upgrades' model ids. */
    upgradesOf:(model:string)=>(carMods.mods.get(model.toLowerCase())??[]).map(name=>ids.get(name)).filter((id):id is number=>id!==undefined),
    /** CVehicleModelInfo::m_anRemapTxds of a vehicle model by name: its paintjobs' texture dictionaries. */
    remapsOf:(model:string)=>remaps.get(model.toLowerCase())??[]};
  })();
- return {definitions,handling,colors,flyingHandling,carGroups,colourRotation,lightsOnTexture,upgrades,rawPopulationCycle,populationCycle,populationCarModelsAt(zoneType:number,day:number,hour:number){return populationCarModels(populationCycleAt(populationCycle,zoneType,day,hour),carGroups);},async load(modelId:number,options:{plateRegion?:number;plateText?:string}={}){
+ return {definitions,handling,colors,flyingHandling,carGroups,colourRotation,lightsOnTexture,plateBackground,upgrades,rawPopulationCycle,populationCycle,populationCarModelsAt(zoneType:number,day:number,hour:number){return populationCarModels(populationCycleAt(populationCycle,zoneType,day,hour),carGroups);},
+ setPlateText(asset:{plate?:{text:string;design:number};textures?:ModelTexture[]},text:string){
+  if(!plateCharset||!asset.plate||!asset.textures||asset.plate.text===text)return;
+  const texture=plateTextTexture(text,plateCharset);
+  asset.textures=asset.textures.map(t=>t.name==='carplate'?texture:t);
+  asset.plate={...asset.plate,text};
+ },
+ async load(modelId:number,options:{plateRegion?:number}={}){
   const matches=definitions.filter(v=>v.id===modelId);requireAsset(matches.length===1,'Vehicle ID is missing or ambiguous.');const vehicle=matches[0];
   const flight=flyingHandling.get(vehicle.handling);if(vehicle.type==='plane'||vehicle.type==='heli')requireAsset(flight,`Unresolved flying handling: ${vehicle.handling}`);
   const entry=entries.get(vehicle.model.toLowerCase()+'.dff'),textureEntry=entries.get(vehicle.dictionary.toLowerCase()+'.txd');requireAsset(entry&&textureEntry,`Missing vehicle model or dictionary: ${vehicle.model}`);
   const asset=await readModel({file:source.file,entry,textureEntry,parents:[[vehicle.dictionary.toLowerCase(),'vehicle']]},cache);
   let plate:{text:string;design:number}|undefined;
-  if(plateCharset&&plateBacks.length===3&&asset.textures.some(t=>t.name.toLowerCase()==='carplate')){
-   // A script generator's special plate (CCarGenerator::DoInternalProcessing's plate text) replaces the model's own.
-   const text=options.plateText??plateTexts.get(modelId)??generatePlateText(plateRandom)!;if(options.plateText===undefined)plateTexts.set(modelId,text);
-   const design=plateDesignForRegion(options.plateRegion??0),made=plateModelTextures(text,plateCharset,plateBacks,design);
-   asset.textures=asset.textures.map(t=>t.name.toLowerCase()==='carplate'?made.carplate:t.name.toLowerCase()==='carpback'&&made.carpback?made.carpback:t);
-   plate={text,design};
+  if(plateCharset&&asset.textures.some(t=>t.name.toLowerCase()==='carplate')){
+   let standard=defaultPlates.get(modelId);
+   if(!standard){
+    const text=generatePlateText(Math.random)!;
+    standard={text,texture:plateTextTexture(text,plateCharset)};defaultPlates.set(modelId,standard);
+   }
+   const design=plateDesignForRegion(options.plateRegion??0),back=plateBacks[design],foreground=standard.texture;
+   asset.textures=asset.textures.map(t=>t.name.toLowerCase()==='carplate'?foreground:t.name.toLowerCase()==='carpback'&&back?back:t);
+   plate={text:standard.text,design};
   }
   const names=new Set(asset.textures.map(t=>t.name.toLowerCase()));
   const missingTextures=[...new Set(asset.model.geometries.flatMap(g=>g.materials.map(m=>m.texture).filter(n=>n&&!names.has(n.toLowerCase()))))];

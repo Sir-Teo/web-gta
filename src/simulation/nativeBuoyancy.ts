@@ -153,7 +153,8 @@ export function applyNativeBikeBuoyancy(body:NativeBuoyancyBody,level:(x:number,
  return {inWater:true,drowning,ratio};
 }
 /** CBoat wake trail (PruneWakeTrail/AddWakePoint): stern points living 150 native
- * frames, spaced at least 2 units apart, at most 32 kept (31 player, 20 mission, 15 else). */
+ * frames and spaced more than 2 units apart. The newest point joins up to 31
+ * player, 20 mission or 15 ambient history points. */
 export const WAKE={lifetime:150,interval:2,max:32} as const;
 export interface WakeTrail {coords:{x:number;y:number}[];speeds:number[];counters:number[]}
 export function createWakeTrail():WakeTrail{return {coords:[],speeds:[],counters:[]};}

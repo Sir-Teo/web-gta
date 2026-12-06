@@ -15,8 +15,7 @@ test('a molotov lights native fires that burn CJ and a nearby pedestrian',async(
  await expect.poll(async()=>(await state()).pedestrians.people.some((p:any)=>!p.officer&&p.health>0),{timeout:60000}).toBe(true);
  const id=await page.evaluate(()=>(window as any).__game.placePed(2484,12.55,1668));
  await page.waitForTimeout(400);
- // A new game's starting loadout gives full armour, which takes fire as it takes every blow but a fall's or drowning's
- // (CPedDamageResponseCalculator::AdjustPedArmour); it is health this is about.
+ // Keep this check about health even if a saved game or a script had given CJ armour.
  await page.evaluate(()=>{(window as any).__game.sim.player.armour=0;});
  const before=(await state()).player.health;
  const ignitionMs=await page.evaluate(()=>{const g=(window as any).__game;g.explodeAt(2480,12.8,1668,1);return g.weapons().nowMs;});

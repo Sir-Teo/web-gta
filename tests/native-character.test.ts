@@ -25,6 +25,25 @@ test('independent entry/exit poses keep drawing, and seated render ownership cle
  withHiddenVehicle(vehicle,()=>expect(character.root.visible).toBe(false));
  character.update(sim,1);withHiddenVehicle(vehicle,()=>expect(character.root.visible).toBe(true));
 });
+test('the script-owned animation advances and poses a seated character',()=>{
+ setup();
+ const vehicle=new Object3D(),frame={vehicle,local:{x:0,y:0,z:0}},clip=source().clip,pose={clip:'seat',seconds:0};
+ character.installVehicleClips({seat:clip});character.installReactions({script:clip});
+ const bones=()=>{
+  const matrices:number[][]=[];
+  character.root.traverse(node=>{if(Number.isInteger(node.userData.nativeFrame))matrices.push(node.matrix.toArray());});
+  return matrices;
+ };
+ character.updateVehicle(frame,pose);const seated=bones();
+ character.playReaction('script');character.stepReaction(clip.duration/2);
+ expect(character.reactionProgress).toBeCloseTo(.5);
+ character.updateVehicle(frame,{...pose,scriptAnimation:'script'});const animated=bones();
+ expect(animated).not.toEqual(seated);
+ character.setReactionPlaying('script',false);character.stepReaction(clip.duration);
+ character.updateVehicle(frame,{...pose,scriptAnimation:'script'});
+ expect(bones()).toEqual(animated);expect(character.reactionProgress).toBeCloseTo(.5);
+ character.clearReaction();character.updateVehicle(frame,pose);expect(bones()).toEqual(seated);
+});
 test('scorched character lighting survives normal ambient updates and thermal replacement, then restores per-material uniforms',()=>{
  setup();const materials=new Set<import('three').Material>();character.root.traverse(o=>{if(o instanceof Mesh)for(const material of [o.material].flat())materials.add(material);});expect(materials.size).toBeGreaterThan(0);
  character.setScorched(true);character.setAmbient([1,1,1],4,2);expect([...materials].every(m=>m.userData.nativeRenderScorched.value)).toBe(true);character.setThermal(true);character.setScorched(false);character.setThermal(false);expect([...materials].every(m=>m.userData.nativeRenderScorched.value===false)).toBe(true);

@@ -10,6 +10,8 @@ export interface ShadowFootprint {
  depth:number;
 }
 type Vertex={x:number;y:number;z:number;u:number;v:number};
+const FACE_OUTSIDE_MASK=0x3f,VERTEX_CLASSIFIED=0x40;
+const MAX_CACHED_CULL_VERTICES=65_536;
 const surfaceAreaSquared=(a:Vertex,b:Vertex,c:Vertex)=>{
  const x=(b.y-a.y)*(c.z-a.z)-(b.z-a.z)*(c.y-a.y),y=(b.z-a.z)*(c.x-a.x)-(b.x-a.x)*(c.z-a.z),z=(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
  return x*x+y*y+z*z;
@@ -41,35 +43,38 @@ export function projectShadowReceiver(mesh:ColMesh,transform:Matrix4,footprint:S
  const sourcePoints=facing==='native-col'?[new Vector3(),new Vector3(),new Vector3()]:undefined;
  const normalMatrix=facing==='native-col'?new Matrix3().getNormalMatrix(transform):undefined;
  const vertex=(index:number):Vertex=>{
-  if(index*3+2>=mesh.positions.length)throw new Error('Shadow receiver index is outside its mesh.');
   p.fromArray(mesh.positions,index*3).applyMatrix4(transform);
-  if(![p.x,p.y,p.z].every(Number.isFinite))throw new Error('Invalid shadow receiver position.');
   const x=p.x-center.x,z=p.z-center.z;
   return {x:p.x,y:p.y,z:p.z,u:(x*front.z-front.x*z)/determinant,v:(side.x*z-x*side.z)/determinant};
  };
  const planes=[(p:Vertex)=>p.u+1,(p:Vertex)=>1-p.u,(p:Vertex)=>p.v+1,(p:Vertex)=>1-p.v,(p:Vertex)=>center.y-p.y,(p:Vertex)=>p.y-(center.y-depth)];
  // The footprint's world bounds, widened by the most the native surface offset can move a face (and a hair): a face
- // wholly beyond one side of them shares nothing with the footprint and clips to nothing, so it is dropped before its
- // vertices, polygon and clipping lists are built. Most of a receiver mesh's faces are; a phone's garbage collector
- // collected them all every frame. A face with a non-finite point is not dropped here, and throws as before.
+ // wholly beyond one side clips to nothing. Shared COL vertices get one outcode for this footprint.
  const e=transform.elements,reach=surfaceOffset*transform.getMaxScaleOnAxis()+1e-4;
  const halfX=Math.abs(side.x)+Math.abs(front.x)+reach,halfZ=Math.abs(side.z)+Math.abs(front.z)+reach;
  const minX=center.x-halfX,maxX=center.x+halfX,minZ=center.z-halfZ,maxZ=center.z+halfZ,minY=center.y-depth-reach,maxY=center.y+reach;
- const beyondBounds=(face:number)=>{
-  let below=0,above=0,left=0,right=0,near=0,far=0;
-  for(let k=0;k<3;k++){
-   const at=mesh.indices[face*3+k]*3;if(at+2>=mesh.positions.length)return false;
-   const px=mesh.positions[at],py=mesh.positions[at+1],pz=mesh.positions[at+2],w=1/(e[3]*px+e[7]*py+e[11]*pz+e[15]);
-   const x=(e[0]*px+e[4]*py+e[8]*pz+e[12])*w,y=(e[1]*px+e[5]*py+e[9]*pz+e[13])*w,z=(e[2]*px+e[6]*py+e[10]*pz+e[14])*w;
-   if(x<minX)left++;else if(x>maxX)right++;
-   if(z<minZ)near++;else if(z>maxZ)far++;
-   if(y<minY)below++;else if(y>maxY)above++;
-  }
-  return left===3||right===3||near===3||far===3||below===3||above===3;
+ const source=mesh.positions,indices=mesh.indices;
+ const outcodes=new Uint8Array(Math.min(source.length/3,indices.length,MAX_CACHED_CULL_VERTICES));
+ const affine=e[3]===0&&e[7]===0&&e[11]===0&&e[15]===1;
+ const classify=(index:number)=>{
+  const at=index*3;
+  if(at+2>=source.length)throw new Error('Shadow receiver index is outside its mesh.');
+  const px=source[at],py=source[at+1],pz=source[at+2];
+  const w=affine?1:1/(e[3]*px+e[7]*py+e[11]*pz+e[15]);
+  const x=(e[0]*px+e[4]*py+e[8]*pz+e[12])*w,y=(e[1]*px+e[5]*py+e[9]*pz+e[13])*w,z=(e[2]*px+e[6]*py+e[10]*pz+e[14])*w;
+  if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(z))throw new Error('Invalid shadow receiver position.');
+  const outsideX=x<minX?1:x>maxX?2:0;
+  const outsideY=y<minY?4:y>maxY?8:0;
+  const outsideZ=z<minZ?16:z>maxZ?32:0;
+  const code=VERTEX_CLASSIFIED|outsideX|outsideY|outsideZ;
+  if(index<outcodes.length)outcodes[index]=code;
+  return code;
  };
- for(let face=0;face<mesh.indices.length/3;face++){
-  if(beyondBounds(face))continue;
-  let polygon=[0,1,2].map(i=>vertex(mesh.indices[face*3+i]));
+ for(let face=0;face<indices.length/3;face++){
+  const at=face*3,aIndex=indices[at],bIndex=indices[at+1],cIndex=indices[at+2];
+  const aCode=outcodes[aIndex]||classify(aIndex),bCode=outcodes[bIndex]||classify(bIndex),cCode=outcodes[cIndex]||classify(cIndex);
+  if(aCode&bCode&cCode&FACE_OUTSIDE_MASK)continue;
+  let polygon=[vertex(aIndex),vertex(bIndex),vertex(cIndex)];
   if(facing==='native-col'){
    // Quantize in native source space, then compare in world coordinates with
    // the affine depth gradient. Rotating before quantization changes the result.
@@ -95,16 +100,24 @@ export function projectShadowReceiver(mesh:ColMesh,transform:Matrix4,footprint:S
   if(uvProjection?surfaceAreaSquared(a,b,c)<=1e-20:Math.abs(normalY)<=1e-10)continue;
   if(normalY<0)polygon.reverse();
   for(const plane of planes){
-   const next:Vertex[]=[];
+   // If the whole polygon passes this plane, keep it. Evaluate each vertex once and
+   // copy the accepted prefix only when the plane actually cuts the polygon.
+   let next:Vertex[]|undefined;
+   let a=polygon[0],da=plane(a);
+   const firstDistance=da;
    for(let i=0;i<polygon.length;i++){
-    const a=polygon[i],b=polygon[(i+1)%polygon.length],da=plane(a),db=plane(b);
-    if(da>=0)next.push(a);
-    if((da<0)!==(db<0)){
-     const t=da/(da-db);
-     next.push({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,z:a.z+(b.z-a.z)*t,u:a.u+(b.u-a.u)*t,v:a.v+(b.v-a.v)*t});
+    const last=i+1===polygon.length,b=last?polygon[0]:polygon[i+1],db=last?firstDistance:plane(b);
+    if(next||!(da>=0&&db>=0)){
+     next??=polygon.slice(0,i);
+     if(da>=0)next.push(a);
+     if((da<0)!==(db<0)){
+      const t=da/(da-db);
+      next.push({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,z:a.z+(b.z-a.z)*t,u:a.u+(b.u-a.u)*t,v:a.v+(b.v-a.v)*t});
+     }
     }
+    a=b;da=db;
    }
-   polygon=next;if(polygon.length<3)break;
+   if(next){polygon=next;if(polygon.length<3)break;}
   }
   for(let i=1;i+1<polygon.length;i++){
    const tri=[polygon[0],polygon[i],polygon[i+1]], [a,b,c]=tri;

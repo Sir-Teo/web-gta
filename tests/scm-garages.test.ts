@@ -206,7 +206,7 @@ test("a safehouse garage's door (CGarage::Update's hideout case, iOS): up for CJ
  const log={stored:0,restored:[] as number[]};
  const car=(model:number):StoredCar=>({model,position:[2505,-1695,13],forward:[0,100,0],colours:[1,1,0,0],flags:0,nitroBoosts:0});
  g.hideouts={playerCentre:()=>[at.x,at.y,at.z],playerVehicle:()=>at.vehicle,playerOutside:()=>at.outside,carsInside:()=>at.inside,carBlockingDoor:()=>at.blocking,
-  removeCarsInside:()=>{log.stored++;return [car(400)];},restoreCar:stored=>{log.restored.push(stored.model);return true;}};
+  planCarStorage:()=>({kept:[car(400)],remove:()=>{log.stored++;}}),restoreCar:stored=>{log.restored.push(stored.model);return true;}};
  const run=(n:number)=>{for(let i=0;i<n;i++)g.update(20);};
  // On foot 5 units off: shut; 3 off: it starts up (it keeps no cars yet).
  run(3);expect(garage.doorState).toBe(GARAGE_DOOR_CLOSED);
@@ -240,7 +240,7 @@ test('the hangar (type 44) opens without stored cars and keeps none; an inactive
  const at={x:5,y:-2,z:1};const log={stored:0,restored:0};
  g.storedCars[hideOutSlot(44)][0]={model:400,position:[5,5,1],forward:[0,100,0],colours:[0,0,0,0],flags:0,nitroBoosts:0};
  g.hideouts={playerCentre:()=>[at.x,at.y,at.z],playerVehicle:()=>undefined,playerOutside:()=>true,carsInside:()=>0,carBlockingDoor:()=>false,
-  removeCarsInside:()=>{log.stored++;return [];},restoreCar:()=>{log.restored++;return true;}};
+  planCarStorage:()=>({kept:[],remove:()=>{log.stored++;}}),restoreCar:()=>{log.restored++;return true;}};
  g.update(20);expect(g.garages[0].doorState).toBe(GARAGE_DOOR_OPENING);expect(log.restored).toBe(0);
  for(let i=0;i<1000;i++)g.update(20);at.x=500;for(let i=0;i<2000;i++)g.update(20);
  expect(g.garages[0].doorState).toBe(GARAGE_DOOR_CLOSED);expect(log.stored).toBe(0);
@@ -258,7 +258,7 @@ test("a hideout keeps up to four cars in its type's slot (CStoredCar): kept on t
  const at={y:-1699.36-3,vehicle:'vehicle' as 'vehicle'|undefined,given:[car(400),car(401),car(402),car(403),car(404)],ready:false};
  const asked:number[]=[],helps:string[]=[],clock={now:20000,nearDoor:false};
  g.hideouts={playerCentre:()=>[2505,at.y,13],playerVehicle:()=>at.vehicle,playerOutside:()=>true,carsInside:()=>0,carBlockingDoor:()=>false,
-  removeCarsInside:(_g,max)=>{asked.push(max);return at.given.slice(0,max);},restoreCar:()=>at.ready,
+  planCarStorage:(_g,max)=>({kept:at.given.slice(0,max),remove:()=>{asked.push(max);}}),restoreCar:()=>at.ready,
   playerNearDoor:(_g,distance)=>{expect(distance).toBe(5);return clock.nearDoor;},help:key=>helps.push(key),get nowMs(){return clock.now;}};
  const run=(n:number)=>{for(let i=0;i<n;i++)g.update(20);};
  run(1);run(200);expect(garage.doorState).toBe(GARAGE_DOOR_OPEN);
@@ -287,11 +287,14 @@ test('before a save every safehouse garage not shut is shut on the spot, its car
  g.load([{name:'cjsafe',type:16,corner:[2502.31,-1699.36,12.4323],front:[2508.61,-1699.36],far:[2502.31,-1691.01,16.5666],flags:1},{name:'hangar',type:44,corner:[0,0,0],front:[10,0],far:[0,10,5],flags:0},{name:'safe2',type:17,corner:[100,0,0],front:[110,0],far:[100,10,5],flags:0}]);
  const log:string[]=[];
  g.hideouts={playerCentre:()=>[0,0,0],playerVehicle:()=>undefined,playerOutside:()=>true,carsInside:()=>0,carBlockingDoor:()=>false,
-  removeCarsInside:(garage,max)=>{log.push(`store ${garage.name} ${max}`);return [{model:400,position:[2505,-1695,13],forward:[0,100,0],colours:[1,1,0,0],flags:0,nitroBoosts:0}];},
-  removeCarBlockingDoor:garage=>{log.push(`doorway ${garage.name}`);}};
+  planCarStorage:(garage,max,reserved)=>({kept:[{model:400,position:[2505,-1695,13],forward:[0,100,0],colours:[1,1,0,0],flags:0,nitroBoosts:0}],
+   remove:()=>{log.push(`store ${garage.name} ${max}`);if(reserved)log.push(`doorway ${garage.name}`);}})};
  const [safe,hangar]=g.garages;
  safe.doorState=GARAGE_DOOR_OPENING;safe.doorPosition=.4;hangar.doorState=GARAGE_DOOR_OPEN;hangar.doorPosition=1;
- g.closeHideOutGaragesBeforeSave();
+ const save=g.prepareHideoutSave();
+ expect([safe.doorState,safe.doorPosition]).toEqual([GARAGE_DOOR_OPENING,.4]);expect(g.storedCount(safe)).toBe(0);expect(log).toEqual([]);
+ expect(save.storedCars[hideOutSlot(safe.type)].map(car=>car?.model??null)).toEqual([400,null,null,null]);
+ save.commit();save.commit();
  // The half-open safehouse shuts and keeps its car; the hangar (not a safehouse) and the shut one are left.
  expect([safe.doorState,safe.doorPosition]).toEqual([GARAGE_DOOR_CLOSED,0]);expect(g.storedCount(safe)).toBe(1);
  expect([hangar.doorState,hangar.doorPosition]).toEqual([GARAGE_DOOR_OPEN,1]);
@@ -376,7 +379,7 @@ test("an impound's cars come out when the player is within 60 units and between 
  const lot=g.garages[0];lot.doorState=GARAGE_DOOR_CLOSED;g.storedCars[12][0]=impoundCar(400);g.storedCars[12][1]=impoundCar(401);
  const at={x:10,y:-70,z:8,ready:true};const restored:[number,boolean|undefined][]=[];let asked:number[]=[];
  g.hideouts={playerCentre:()=>[at.x,at.y,at.z],playerVehicle:()=>undefined,playerOutside:()=>true,carsInside:()=>0,carBlockingDoor:()=>false,
-  removeCarsInside:(_g,max)=>{asked.push(max);return [impoundCar(405)];},restoreCar:(car,impound)=>{if(at.ready)restored.push([car.model,impound]);return at.ready;}};
+  planCarStorage:(_g,max)=>({kept:[impoundCar(405)],remove:()=>{asked.push(max);}}),restoreCar:(car,impound)=>{if(at.ready)restored.push([car.model,impound]);return at.ready;}};
  // 70 off: nothing.
  g.update(20);expect(restored).toEqual([]);expect(lot.doorState).toBe(GARAGE_DOOR_CLOSED);
  // 59 off but above 2 under the roof (13): nothing; at 8 the cars, lined up, come back as impounded.

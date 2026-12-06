@@ -20,8 +20,9 @@ for(const[index,row]of fixture.cases.entries()){
   fleet.update(200000);expect([parked,generated,driven,plane,boat,bike].map(v=>v.disposed)).toEqual([false,false,false,false,false,false]);
  });
  test(`traffic retains drivers and loads paths around native centre ${index}`,async()=>{
-  const sim=simulation(row),car=vehicle({...sim.worldFocus,x:sim.worldFocus.x+10},sim),removed=vi.fn(),loadAround=vi.fn(async()=>{}),owner={sim,disposed:false,busy:false,nextCheck:0,paths:{loadAround},drivers:[{car}],fleet:{canChangePopulation:()=>true,removeTrafficCar:removed,trafficDrivers:()=>3,cars:new Set(),outside:()=>false}}as any;
-  WorldTraffic.prototype.update.call(owner,200000);await Promise.resolve();await Promise.resolve();expect(removed).not.toHaveBeenCalled();expect(owner.drivers).toHaveLength(1);expect(loadAround).toHaveBeenCalledWith(sim.worldFocus.x,sim.worldFocus.z);
+  const sim=simulation(row),car=vehicle({...sim.worldFocus,x:sim.worldFocus.x+10},sim),bike={...vehicle({...sim.worldFocus,x:sim.worldFocus.x+20},sim),ambientRider:true};
+  const removed=vi.fn(),removedBike=vi.fn(),loadAround=vi.fn(async()=>{}),owner={sim,disposed:false,busy:false,nextCheck:0,paths:{loadAround},drivers:[{car}],motorcycleDrivers:[{bike}],fleet:{canChangePopulation:()=>true,removeTrafficCar:removed,removeVehicle:removedBike,trafficDrivers:()=>3,cars:new Set(),outside:()=>false}}as any;
+  WorldTraffic.prototype.update.call(owner,200000);await Promise.resolve();await Promise.resolve();expect(removed).not.toHaveBeenCalled();expect(removedBike).not.toHaveBeenCalled();expect(owner.drivers).toHaveLength(1);expect(owner.motorcycleDrivers).toHaveLength(1);expect(loadAround).toHaveBeenCalledWith(sim.worldFocus.x,sim.worldFocus.z);
  });
  test(`pedestrian retirement uses native centre ${index}`,()=>{
   const sim=simulation(row),at={...sim.worldFocus,x:sim.worldFocus.x+10},ped={health:100,actor:{player:{position:at}},alpha:255,neededUntil:0},remove=vi.fn(),owner={sim,disposed:false,catalog:{},pcdm:()=>1,clock:0,people:[ped],busy:true,canSpawn:()=>true,remove}as any;

@@ -87,8 +87,8 @@ export class ScmStuckCarCheck {
  /** CStuckCarCheck::Init: every slot free. */
  init(){for(let i=0;i<this.cars.length;i++)this.cars[i]=emptyStuckCar();}
  clearStuckFlag(handle:number){for(const car of this.cars)if(car.handle===handle)car.carStuck=false;}
- /** HasCarBeenStuckForAWhile. */
- isStuck(handle:number){return this.cars.some(c=>c.handle===handle&&c.carStuck);}
+ /** HasCarBeenStuckForAWhile (iOS 0x1001cb8a0) reads the first matching slot. */
+ isStuck(handle:number){return this.cars.find(c=>c.handle===handle)?.carStuck??false;}
  /** IsCarInStuckCarArray. */
  has(handle:number){return this.cars.some(c=>c.handle===handle);}
  /** Process. */
@@ -98,10 +98,14 @@ export class ScmStuckCarCheck {
    const car=this.cars[i];
    if(car.handle<0)continue;
    if(!world.vehicleExists?.(car.handle)||!world.vehiclePosition){this.cars[i]=emptyStuckCar();continue;}
-   const position=world.vehiclePosition(car.handle);
-   // A car nobody drives is never stuck: its clock and place start again.
-   if(!world.vehicleHasDriver?.(car.handle)){car.lastPos={...position};car.lastChecked=now|0;continue;}
+   // A car with no driver starts its clock and position again. A driven car needs a pose only when
+   // the movement check is due or recovery needs the current search origin.
+   if(!world.vehicleHasDriver?.(car.handle)){
+    car.lastPos={...world.vehiclePosition(car.handle)};car.lastChecked=now|0;continue;
+   }
+   let position:StuckCar['lastPos']|undefined;
    if(now>((car.lastChecked+car.checkTime)>>>0)){
+    position=world.vehiclePosition(car.handle);
     const moved=Math.hypot(position.x-car.lastPos.x,position.y-car.lastPos.y,position.z-car.lastPos.z);
     car.carStuck=moved<car.stuckRadius;car.lastPos={...position};car.lastChecked=now|0;
    }
@@ -114,8 +118,10 @@ export class ScmStuckCarCheck {
     if(node)this.attemptToWarpVehicle(car.handle,node,node.heading,world);
     continue;
    }
+   if(car.numberOfNodesToCheck===0)continue;
+   const origin=position??world.vehiclePosition(car.handle);
    for(let n=0;n<car.numberOfNodesToCheck;n++){
-    const node=world.carPlacementNode?.(car.lastPos,n);
+    const node=world.carPlacementNode?.(origin,n);
     if(node&&this.attemptToWarpVehicle(car.handle,node,node.heading,world))break;
    }
   }

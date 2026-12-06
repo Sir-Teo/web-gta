@@ -39,7 +39,7 @@ test('a phone keeps its screen on while playing, its buttons buzz, back pauses, 
  await page.getByRole('button',{name:'Resume game',exact:true}).click();await expect.poll(paused).toBe(false);
  // Switching apps hides the page: the game pauses and the progress is saved there and then, not at the next autosave
  // (a phone may kill a hidden page without a pagehide).
- const saved=await page.evaluate(()=>{const inventory=(window as any).__game.weapons().inventory,next=[...inventory.owned].find((id:number)=>id!==inventory.selected);
+ const saved=await page.evaluate(()=>{const inventory=(window as any).__game.weapons().inventory;inventory.give(22,17);inventory.select(0);const next=22;
   inventory.select(next);Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>'hidden'});
   document.dispatchEvent(new Event('visibilitychange'));return {next,stored:JSON.parse(localStorage.getItem('web-gta.progress.v1')!).selected};});
  expect(saved.stored).toBe(saved.next);

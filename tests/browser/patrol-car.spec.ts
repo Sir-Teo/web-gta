@@ -8,7 +8,10 @@ test('the popcycle cop share puts a cruising patrol car in traffic that joins th
   sim.world.createCollider(RAPIER.ColliderDesc.cuboid(700,.5,700).setTranslation(2490,12,1680));sim.respawn={x:2495,y:12.55,z:1687};sim.resetPlayer();sim.world.step();
   const fleet=new WorldFleet(sim,scene,await loadWorldRoadMaterials(base),undefined,base) as any,traffic=new WorldTraffic(sim,fleet,base) as any;
   const law=new WantedSystem(),clips=new VehicleAnimationLibrary(base),police=new WorldPolice(sim,fleet,law,clips,base) as any;
-  traffic.spawnPatrol=(position:any,heading:number)=>police.spawnPatrol(position,heading);
+  let spawnSpeedCode:number|undefined;
+  traffic.spawnPatrol=(position:any,heading:number,speedCode:number)=>{
+   spawnSpeedCode=speedCode;return police.spawnPatrol(position,heading,speedCode);
+  };
   try{
    for(let i=0;i<300&&!fleet.catalog;i++){fleet.update(i*100);await new Promise(r=>setTimeout(r,20));}
    if(!fleet.catalog)throw new Error('fleet catalog did not load');
@@ -23,7 +26,8 @@ test('the popcycle cop share puts a cruising patrol car in traffic that joins th
    fleet.patrolCarDue=()=>true;
    for(let i=0;i<300&&!police.units.length;i++){traffic.update(i*2100);await new Promise(r=>setTimeout(r,20));}
    const unit=police.units[0];if(!unit)throw new Error(JSON.stringify({traffic:traffic.snapshot(),police:police.snapshot()}));
-   const spawned={modelId:unit.car.modelId,mission:unit.mission,siren:unit.siren,cruise:unit.cruise,seats:unit.seats.filter(Boolean).length,trafficDrivers:traffic.snapshot().cars.length};
+   const spawned={modelId:unit.car.modelId,mission:unit.mission,siren:unit.siren,cruise:unit.cruise,seats:unit.seats.filter(Boolean).length,
+    trafficDrivers:traffic.snapshot().cars.length,speedCode:unit.speedCode,speedMult:unit.speedMult,spawnSpeedCode};
    const tick=()=>{const at=unit.car.car.body.translation();sim.player.position={x:at.x+8,y:at.y,z:at.z+8};traffic.beforeStep(1/60);police.beforeStep(1/60);for(const c of fleet.cars)c.beforeStep(1/60,{x:0,y:0},false);sim.world.step();for(const c of fleet.cars)c.afterStep();};
    // A cruising patrol waits on its brakes until it is joined to a road link, which needs the paths around it loaded
    // (the game's own load is not awaited between these hand-driven ticks).
@@ -44,6 +48,8 @@ test('the popcycle cop share puts a cruising patrol car in traffic that joins th
  expect(result.spawned.siren).toBe(false);
  expect(result.spawned.cruise).toBeGreaterThanOrEqual(12);
  expect(result.spawned.seats).toBeGreaterThanOrEqual(1);
+ expect(result.spawned.speedCode).toBe(result.spawned.spawnSpeedCode);
+ expect(result.spawned.speedMult).toBe([.65,1,2.3,1].map(Math.fround)[result.spawned.speedCode]);
  // The patrol car belongs to the police system, not the traffic driver list.
  expect(result.spawned.trafficDrivers).toBe(0);
  expect(result.cruised.mission).toBe('cruise');

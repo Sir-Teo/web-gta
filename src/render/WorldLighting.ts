@@ -1,6 +1,7 @@
 import { NativeMoon } from './NativeMoon';
 import {nativeLowLodScale} from '../world/nativeLowLod';
 import {LocalWater} from './LocalWater';
+import {sampleCameraWater} from '../world/waterLevel';
 import {nativeAltitudeFarClip} from '../world/nativeFarClip';
 import {viewDistanceShare} from './lodDistance';
 import {GAME_CAMERA_FOV} from './cameraProjection';
@@ -18,15 +19,19 @@ import { NativeStars } from './NativeStars';
 import { NativeLowClouds } from './NativeLowClouds';
 import type { ImportedLighting } from '../world/LocalTimecycle';
 
+const LIGHTNING_AMBIENT:ImportedLighting['ambient']=[1,1,1];
+
 export class WorldLighting {
   private sunUniforms = {coreDirection:{value:new THREE.Vector3()},coronaDirection:{value:new THREE.Vector3()},sunCore:{value:new THREE.Color()},sunCorona:{value:new THREE.Color()},coreVisible:{value:0},coronaVisible:{value:0}};
   private cameraWorldPosition = new THREE.Vector3();
+  private cameraForward = new THREE.Vector3();
   private nativeSky: NativeSky;
   private nativeStars: NativeStars;
   private nativeMoon: NativeMoon;
   private lowClouds: NativeLowClouds;
   private streak: NativeStreak;
   readonly water:LocalWater;
+  readonly cameraWater = {underwaterness:0,depth:0};
   private skyTimeMs=0;
   // Runtime factors can be supplied independently; local weather rows use the documented viewer fog approximation.
   readonly skyWeather = { foggyness: 0, underwaterness: 0, cloudCoverage: 0 };
@@ -46,8 +51,10 @@ export class WorldLighting {
   night = 0;
   lowLodScale=1;
   regionalLodMultiplier=1;
-  nativeWorldAmbient?: ImportedLighting['ambient'];
-  nativeObjectAmbient?: readonly number[];
+  private worldAmbient?: ImportedLighting['ambient'];
+  private objectAmbient?: ImportedLighting['objectAmbient'];
+  get nativeWorldAmbient(){return this.lightningFlash&&this.worldAmbient?LIGHTNING_AMBIENT:this.worldAmbient;}
+  get nativeObjectAmbient(){return this.lightningFlash&&this.worldAmbient?LIGHTNING_AMBIENT:this.objectAmbient;}
   /** The frame's timecycle post-effect colours for CPostEffects::ColourFilter. */
   nativePostFx?: ImportedLighting['postFx'];
   /** CTimeCycle::m_CurrentColours.m_fSpriteBrightness (stored ×10), for 2d effect lights. */
@@ -61,7 +68,7 @@ export class WorldLighting {
   nativeSkyBottom?:readonly [number,number,number];
   /** CTimeCycle's sky top bytes, for CClouds' volumetric cloud grey. */
   nativeSkyTop?:readonly [number,number,number];
-  nativeTimecycle?: (minutes:number,position:Vec3,lightsMult:number)=>ImportedLighting|undefined;
+  nativeTimecycle?: (minutes:number,position:Vec3,lightsMult:number,underwaterness:number)=>ImportedLighting|undefined;
   sunObstructed?: (sun:THREE.Vector3,camera:THREE.Vector3)=>boolean;
   private occlusionCache={blocked:false,age:1,sun:new THREE.Vector3(),camera:new THREE.Vector3()};
   private throttledSunObstructed=(sun:THREE.Vector3,camera:THREE.Vector3):boolean=>{
@@ -95,14 +102,19 @@ export class WorldLighting {
   }
   update(minutes: number, player: Vec3, camera: THREE.PerspectiveCamera, seconds=0,lookMask=0,sourceFov=GAME_CAMERA_FOV,advanceSun=true) {
     camera.getWorldPosition(this.cameraWorldPosition);
-    const sample = sampleTimecycle(minutes),sampled = this.nativeTimecycle?.(minutes,this.cameraWorldPosition,this.sunLightMultiplier);
-    // CWeather::LightningFlash: the frame starts with a white sky top and bottom (DoRWStuffStartOfFrame_Horizon), so the
-    // fog and low sky bands turn white, and SetLightsWithTimeOfDayColour sets both ambients to 1.
-    const white:[number,number,number]=[1,1,1],whiteBytes:[number,number,number]=[255,255,255];
-    const native = sampled&&this.lightningFlash?{...sampled,top:white,horizon:white,objectAmbient:white,ambient:white,skyColors:{top:whiteBytes,bottom:whiteBytes}}:sampled;
+    if(advanceSun)this.skyTimeMs=(this.skyTimeMs+Math.max(0,seconds)*1000)%0x100000000;
+    this.water.setFrameTime(this.skyTimeMs);
+    const levels=this.water.levels;
+    if(levels)sampleCameraWater(levels,this.cameraWorldPosition,camera.getWorldDirection(this.cameraForward),this.cameraWater);
+    else this.cameraWater.underwaterness=this.cameraWater.depth=0;
+    const underwaterness=this.cameraWater.underwaterness;
+    this.skyWeather.underwaterness=underwaterness;
+    const sample = sampleTimecycle(minutes),native = this.nativeTimecycle?.(minutes,this.cameraWorldPosition,this.sunLightMultiplier,underwaterness);
+    // The iOS frame setup whites fog RGB, and SetLightsWithTimeOfDayColour sets both ambients to 1.
+    const flash=!!native&&this.lightningFlash;
     this.regionalLodMultiplier=native?.regionalLodMultiplier??1;
     this.lowLodScale=nativeLowLodScale(this.cameraWorldPosition.y,this.area===0,this.regionalLodMultiplier);
-    this.nativeObjectAmbient=native?.objectAmbient;this.nativeWorldAmbient=native?.ambient;this.nativeSpriteBrightness=native?.spriteBrightness;this.nativeSunBytes=native?.sunBytes;this.nativeSpriteSize=native?.spriteSize;this.nativeLightsOnGroundBrightness=native?.lightsOnGroundBrightness;
+    this.objectAmbient=native?.objectAmbient;this.worldAmbient=native?.ambient;this.nativeSpriteBrightness=native?.spriteBrightness;this.nativeSunBytes=native?.sunBytes;this.nativeSpriteSize=native?.spriteSize;this.nativeLightsOnGroundBrightness=native?.lightsOnGroundBrightness;
     this.nativeShadowStrength=native?.shadowStrength;this.nativeSkyBottom=native?.skyColors?.bottom;this.nativeSkyTop=native?.skyColors?.top;this.nativePostFx=native?.postFx;
     if(native){sample.top=native.top;sample.horizon=native.horizon;}
     this.night = sample.night;
@@ -116,7 +128,7 @@ export class WorldLighting {
     const fog=sourceFog ? {start:sourceFog.start*share,end:share<1?Math.min(end,Math.max(end*share,300+1.2*Math.max(0,this.cameraWorldPosition.y))):end} : undefined;
     if(fog){this.importedFog.near=fog.start;this.importedFog.far=fog.end;this.scene.fog=this.importedFog;}
     else{this.authoredFog.density=sample.fog;this.scene.fog=this.authoredFog;}
-    this.scene.fog.color.setRGB(...sample.horizon);
+    this.scene.fog.color.setRGB(...(flash?LIGHTNING_AMBIENT:sample.horizon));
     const far=fog?.end??this.originalFar.get(camera)!;
     if(camera.far!==far){camera.far=far;camera.updateProjectionMatrix();}
     camera.updateWorldMatrix(true, false);
@@ -126,9 +138,10 @@ export class WorldLighting {
     this.nativeStars.update(camera,minutes,!!native&&this.area===0,this.sunTexture.texture,sourceFov,advanceSun);
     // CClouds::Render: the moon's colour balance is max(Foggyness, CloudCoverage).
     this.nativeMoon.update(camera,minutes,!!native&&this.area===0,this.sunTexture.extraTexture('coronamoon'),sourceFov,Math.max(native?.skyFoggyness??this.skyWeather.foggyness,this.skyWeather.cloudCoverage));
-    if(advanceSun)this.skyTimeMs=(this.skyTimeMs+Math.max(0,seconds)*1000)%0x100000000;
     this.streak.update(camera,minutes,this.skyTimeMs,!!native?.extraSunny&&this.area===0);
-    this.water.update(this.area,native?.water,this.sunTexture.waterTexture,this.skyTimeMs,this.cameraWorldPosition);
+    const projection=camera.projectionMatrix.elements;
+    const waterViewReach=Math.hypot(far,far/projection[0],far/projection[5]);
+    this.water.updateVisuals(this.area,native?.water,this.sunTexture.waterTexture,this.cameraWorldPosition,waterViewReach,this.sunTexture.extraTexture('seabd32'));
     this.lowClouds.update(camera,this.area===0?native?.lowClouds:undefined,this.sunTexture.cloudTexture,sourceFov);
     this.occlusionCache.age+=seconds;
     if(advanceSun)this.sunCoronas.update(minutes,camera,native?.sunCore??sample.sun,native?.sunCorona??sample.sun,seconds,lookMask,this.sunObstructed?this.throttledSunObstructed:undefined,native?.sunSize??0,this.area===0);

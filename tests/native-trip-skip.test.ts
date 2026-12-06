@@ -22,11 +22,12 @@ describe('CGameLogic’s trip skip',()=>{
   press();g.updateSkip(200,w);
   expect(g.skipState).toBe(SKIP_IN_PROGRESS);
   g.updateSkip(3199,w);expect(g.skipState).toBe(SKIP_IN_PROGRESS);
-  g.updateSkip(3200,w);expect(g.skipState).toBe(SKIP_FADING_OUT);
+  g.updateSkip(3200,w);expect(g.skipState).toBe(SKIP_IN_PROGRESS);
+  g.updateSkip(3201,w);expect(g.skipState).toBe(SKIP_FADING_OUT);
   // 400 units away: 400 / 20 + 23 minutes.
   expect(log).toContainEqual(['teleport',[400,0,10],90]);expect(log).toContainEqual(['pass',43]);
-  g.updateSkip(4700,w);expect(g.skipState).toBe(SKIP_FADING_OUT);
-  g.updateSkip(4701,w);expect(g.skipState).toBe(SKIP_NONE);
+  g.updateSkip(4701,w);expect(g.skipState).toBe(SKIP_FADING_OUT);
+  g.updateSkip(4702,w);expect(g.skipState).toBe(SKIP_NONE);
   expect(log.filter(e=>(e as unknown[])[0]==='fade')).toEqual([['fade',0,2.5],['fade',1,1.5]]);
  });
 
@@ -40,7 +41,9 @@ describe('CGameLogic’s trip skip',()=>{
 
  test('a skip for a named vehicle is only for that vehicle; after a mission a swimmer may skip',()=>{
   const g=logic(),{w}=world();
-  g.setUpSkip([400,0,0],0,false,{},false,0,w);expect(g.skipCanBeActivated(w)).toBe(false);
+  const named={disposed:false};
+  g.setUpSkip([400,0,0],0,false,named,false,0,w);expect(g.skipCanBeActivated(w)).toBe(false);
+  named.disposed=true;expect(g.skipCanBeActivated(w)).toBe(true);
   const onFoot=world({playerRoadVehicle:()=>undefined,playerSwimming:()=>true});
   g.setUpSkip([400,0,0],0,true,undefined,false,0,onFoot.w);expect(g.skipState).toBe(SKIP_AFTER_MISSION);expect(g.skipCanBeActivated(onFoot.w)).toBe(true);
   g.setUpSkip([400,0,0],0,false,undefined,false,0,onFoot.w);expect(g.skipCanBeActivated(onFoot.w)).toBe(false);
@@ -49,9 +52,15 @@ describe('CGameLogic’s trip skip',()=>{
  });
 
  test('finished by the script: the skip waits, and the script’s question takes it back to none once',()=>{
-  const g=logic(),{w,press}=world();
-  g.setUpSkip([400,0,0],0,false,undefined,true,0,w);press();g.updateSkip(1,w);g.updateSkip(3001,w);
+  let ready=false;
+  const g=logic(),{w,log,press}=world({prepareSkipDestination:()=>ready});
+  g.setUpSkip([400,0,0],0,false,undefined,true,0,w);log.length=0;
+  press();g.updateSkip(1,w);g.updateSkip(3001,w);
+  g.updateSkip(3200,w);
+  expect(g.skipState).toBe(SKIP_IN_PROGRESS);expect(log).toEqual([['camera',true],['fade',0,2.5],['SKIP']]);
+  ready=true;g.updateSkip(3300,w);
   expect(g.skipState).toBe(SKIP_WAITING_SCRIPT);
+  expect(log.slice(3)).toEqual([['teleport',[400,0,0],0],['clear'],['pass',43],['camera',false]]);
   expect(g.isSkipWaitingForScriptToFadeIn()).toBe(true);expect(g.isSkipWaitingForScriptToFadeIn()).toBe(false);
  });
 
@@ -60,5 +69,11 @@ describe('CGameLogic’s trip skip',()=>{
   g.setUpSkip([400,0,0],0,true,undefined,false,0,w);g.clearSkip(true,w);expect(g.skipState).toBe(SKIP_AFTER_MISSION);
   press();g.updateSkip(1,w);expect(g.skipState).toBe(SKIP_IN_PROGRESS);
   g.clearSkip(false,w);expect(g.skipState).toBe(SKIP_NONE);expect(log).toContainEqual(['fade',1,.5]);
+ });
+
+ test('an idle skip does not query the player position on every game step',()=>{
+  const g=logic(),{w}=world({playerPosition:()=>{throw new Error('An idle skip has no destination to check.');}});
+  g.updateSkip(100,w);
+  expect(g.skipState).toBe(SKIP_NONE);
  });
 });

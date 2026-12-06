@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { readIdeAssociations, mergeIdeAssociations } from '../src/assets/ide';
 test('IDE associations preserve source IDs and names across supported sections and ignore unrelated records', () => {
   const records = readIdeAssociations('\uFEFF# diagnostic\r\nobjs\r\n100, Building, Shared, 200, 0 # comment\r\nend\r\n2dfx\ninvalid association data\nend\nhier\n101 tree foliage\nend');
@@ -39,4 +40,24 @@ test('five-field legacy type-one records retain flags from the native initial sc
   const records=readIdeAssociations('objs\n1489 DYN_SALE_POST BREAK_STREET2 1 0\n1490 sample dict 1 32\nend');
   expect(records.map(r=>[r.drawDistance,r.flags])).toEqual([[0,0],[32,32]]);
   expect(()=>readIdeAssociations('objs\n1 sample dict 2 0\nend')).toThrow('visibility');
+});
+
+test('weapon and animated-object IDE records keep the named animation block', () => {
+ const weapons=readIdeAssociations(readFileSync('public/play/world/files/data/default.ide','utf8'));
+ expect(weapons.find(record=>record.id===346)).toMatchObject({model:'colt45',section:'weap',animationBlock:'colt45'});
+ expect(weapons.find(record=>record.id===325)?.animationBlock).toBeUndefined();
+ const [animated]=readIdeAssociations('anim\n16778 des_ufosign des_ufoinn CountN2 150 0\nend');
+ expect(animated.animationBlock).toBe('countn2');
+ expect(()=>readIdeAssociations('weap\n346 colt45 colt45 ../ped 1 30 0\nend')).toThrow('animation block');
+});
+
+test('interior IDE effects attach to their model and preserve the authored room layout', () => {
+ const records=readIdeAssociations(readFileSync('public/play/world/files/ide/interior/gen_intb.ide','utf8'));
+ const rooms=records.find(record=>record.id===14756)?.interiorRooms;
+ expect(rooms?.map(room=>[room.groupId,room.type])).toEqual([[-1,2],[-1,4]]);
+ expect(rooms?.[0]).toMatchObject({position:[Math.fround(-1.8988),Math.fround(-5.81881),Math.fround(-0.0196533)],
+  width:9,depth:7,height:4,rotation:-180,door:6,seed:0,status:25,
+  doorRanges:[[4,7],[-1,-1],[-1,-1]],windowRanges:[[-1,-1],[4,8],[-1,-1]],
+  exclusions:[[-1,-1,-1,-1],[-1,-1,-1,-1],[-1,-1,-1,-1]]});
+ expect(records.find(record=>record.id===14757)?.interiorRooms).toBeUndefined();
 });

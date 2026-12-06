@@ -106,6 +106,7 @@ describe('the special characters and the mission reports',()=>{
 
  test('the mission reports are kept',()=>{
   const game=new ScmGameState();
+  game.stats.set(176,4);game.stats.set(177,10);
   run(game,{},instruction(op('MISSION_HAS_FINISHED'),[]),
    instruction(op('REGISTER_MISSION_PASSED'),['INTRO1']));
   expect(game.missionFinished).toBe(true);
@@ -113,9 +114,12 @@ describe('the special characters and the mission reports',()=>{
   // Passing counts in STAT_MISSIONS_PASSED and keeps the time; an odd job passes the same way, with no name.
   expect(game.stats.get(STAT_MISSIONS_PASSED)).toBe(1);
   expect(game.lastMissionPassedTime).toBe(0);
+  expect([game.stats.get(176),game.stats.get(177)]).toEqual([0,14]);
+  game.stats.set(176,2);
   run(game,{},instruction(op('REGISTER_ODDJOB_MISSION_PASSED'),[]));
   expect(game.stats.get(STAT_MISSIONS_PASSED)).toBe(2);
   expect(game.missionPassedKey).toBe('INTRO1');
+  expect([game.stats.get(176),game.stats.get(177)]).toEqual([0,16]);
  });
 });
 

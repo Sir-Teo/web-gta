@@ -35,7 +35,9 @@ export const ANIM_ID={noAnimation:-1,koShotFront0:15,koShotFront2:17,koShotFace:
  /** ComputeDamageAnim's marker for a victim whose task refused to abort. */
  doorLHingeO:-2,
  /** ANIM_ID_FIGHT_HIT_1: added to the source's current move in its combo group. */
- fightHit1:-3} as const;
+ fightHit1:-3,
+ /** Group-specific pistol-whip hit, with its clip supplied by the attack. */
+ pistolWhipHit:-4} as const;
 
 /** aStdAnimations entries for the ids the damage choice can produce, lowercased like the ped.ifp catalog. */
 const STD_NAMES:Readonly<Record<number,string>>={
@@ -205,7 +207,7 @@ export function computeDamageAnim(input:DamageAnimInput):DamageAnimResult{
     return finishDamage(out,input,noComboHit,force,hitAnimDelayUntil);
    }
    if(pistolWhip){
-    const out:DamageAnimResult={id:ANIM_ID.fightHit1+1,clip:pistolWhip.clip,group:pistolWhip.group,blend:16,speed,fallDown,force:0};
+    const out:DamageAnimResult={id:ANIM_ID.pistolWhipHit,clip:pistolWhip.clip,group:pistolWhip.group,blend:16,speed,fallDown,force:0};
     return finishDamage(out,input,noComboHit,force,hitAnimDelayUntil);
    }
   }

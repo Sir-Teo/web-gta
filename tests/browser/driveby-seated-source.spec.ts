@@ -2,6 +2,55 @@ import {test,expect} from '@playwright/test';
 import {writeFileSync} from 'node:fs';
 import {endStoryMission} from './freeRoam';
 
+test('a mounted NPC hit names its attacker after the damaged rider gets out',async({page})=>{
+ const errors:string[]=[];
+ page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);
+ const cars=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position;
+  return [8,17].map(dx=>m.vehicles.create(492,{x:p.x+dx,y:-p.z,z:p.y+1},0));
+ });
+ await page.waitForFunction(cars=>cars.every(car=>(window as any).__game.missionForProfiling().vehicles.entity(car)?.car.body.isEnabled()),cars);
+ const peds=await page.evaluate(cars=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  for(const car of cars)w.freezeVehiclePosition(car,true);
+  return {victim:m.peds.createInCar(4,'MALE01',cars[0],'driver'),attacker:m.peds.createInCar(7,'MALE01',cars[1],0)};
+ },cars);
+ await page.waitForFunction(({victim,attacker})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),rider=m.peds.entity(victim);
+  return !!rider&&!!m.peds.entity(attacker)&&g.weapons().seatedPeds().some((seat:any)=>seat.rider===rider&&seat.head);
+ },peds);
+ const result=await page.evaluate(async({peds,cars})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=g.weapons(),world=m.runtime.world;
+  const {victim,attacker}=peds,rider=m.peds.entity(victim),shooter=m.peds.entity(attacker),own=m.vehicles.entity(cars[1]);
+  const target=w.seatedPeds().find((seat:any)=>seat.rider===rider),head={...target.head,y:target.head.y+.1};
+  const directions=Array.from({length:8},(_,i)=>({x:Math.cos(i*Math.PI/4),y:0,z:Math.sin(i*Math.PI/4)}));
+  const contact=directions.map(direction=>{
+   const from={x:head.x-direction.x*6,y:head.y,z:head.z-direction.z*6};
+   const shot=w.npcBulletLine(from,direction,20,own.car.body);
+   return g.pedestrians().seatedShot(from,direction,20,own,shot?.collider.parent(),{distance:shot?.timeOfImpact??20,tyre:false,shooter});
+  }).find(hit=>hit?.victim===rider);
+  if(!contact)throw Error('No clear hit on the mission driver.');
+  world.setPedSuffersCriticalHits(victim,false);
+  const before=rider.health;
+  contact.hit(30,28);
+  const result={before,health:rider.health,source:world.pedLastDamagedBy(victim)?.ped,weapon:world.pedLastWeaponDamage(victim)};
+  const at=m.vehicles.positionOf(cars[0]);
+  world.warpPedFromCarToCoord(victim,at.x+3,at.y,at.z);
+  return result;
+ },{peds,cars});
+ expect(result.health).toBeLessThan(result.before);
+ expect(result).toMatchObject({source:peds.attacker,weapon:28});
+ await expect.poll(()=>page.evaluate(({victim})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  if(!m.peds.entity(victim)?.actor)return null;
+  return {source:w.pedLastDamagedBy(victim)?.ped,weapon:w.pedLastWeaponDamage(victim)};
+ },peds)).toEqual({source:peds.attacker,weapon:28});
+ expect(errors).toEqual([]);
+});
+
 test('scripted drive-by keeps its ped type when hitting an ambient gang driver',async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);await page.waitForFunction(()=>{const g=(window as any).__game;return g?.state().player.grounded&&g.driveby()?.snapshot().ready&&g.weapons().fx?.effects;},undefined,{timeout:60000});
  const handles=await page.evaluate(()=>{const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position;g.sim.playerCanBeDamaged=false;return [12,20].map(dx=>m.vehicles.create(492,{x:p.x+dx,y:-p.z,z:p.y+.7},0));});

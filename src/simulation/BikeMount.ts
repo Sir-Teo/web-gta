@@ -193,7 +193,7 @@ export class BikeMount {
      this.setOut=true;
      const seat=bike.seat(),w=seat?this.worldPoint(bike,seat):new Vector3().copy(bike.body.translation() as V3),ground=this.ground(w,bike),v=bike.body.linvel();
      bike.finishExit({x:w.x,y:Math.max(ground??w.y-1,w.y-1),z:w.z});
-     this.sim.player.heading=bike.heading();this.sim.player.grounded=false;this.sim.player.verticalSpeed=v.y;this.sim.exitCarriesSpeed=true;
+     this.sim.player.heading=bike.heading();this.sim.inheritVehicleExitVelocity(v);
      // CTaskSimpleCarJumpOut::ProcessPed: m_pEntityIgnoredCollision = the vehicle, as he leaves from its saddle.
      this.sim.ignoreVehicleOnExit(bike.body);
     }

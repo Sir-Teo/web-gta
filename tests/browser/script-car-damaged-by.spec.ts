@@ -32,9 +32,12 @@ test('a script car rammed by another knows which car hit it',async({page})=>{
  await page.evaluate(({rammer})=>{const car=(window as any).__game.missionForProfiling().vehicles.entity(rammer);car.car.body.setLinvel({x:-15,y:0,z:0},true);},made);
  await expect.poll(()=>world('vehicleWasDamagedByVehicle',made.struck,made.rammer),{timeout:10000}).toBe(true);
  expect(await world('vehicleLastWeaponDamage',made.struck)).toBe(49);
+ expect(await world('vehicleWasDamagedByVehicle',made.struck,-1)).toBe(true);
+ expect(await world('vehicleWasDamagedByPed',made.struck,-1)).toBe(false);
  expect(await world('vehicleWasDamagedByPed',made.struck,1)).toBe(false);
  await world('clearVehicleLastDamageEntity',made.struck);
  expect(await world('vehicleWasDamagedByVehicle',made.struck,made.rammer)).toBe(false);
+ expect(await world('vehicleWasDamagedByVehicle',made.struck,-1)).toBe(false);
  // The weapon stays until CLEAR_CAR_LAST_WEAPON_DAMAGE.
  expect(await world('vehicleLastWeaponDamage',made.struck)).toBe(49);
  await world('clearCarLastWeaponDamage',made.struck);

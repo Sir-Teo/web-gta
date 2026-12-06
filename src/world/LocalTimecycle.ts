@@ -4,13 +4,22 @@ import type {TimecycleBox} from '../assets/timecycleBoxes';
 import {nativeExtraSunny} from './nativeStreak';
 import { readTimecycle } from '../assets/timecycle';
 import { interpolate, prepareTimecycle, sampleNativeTimecycle, sampleNativeWeatherTimecycle, type NativeTimecycle } from './nativeTimecycle';
-import {isExtraSunny} from './nativeWeather';
+import {isExtraSunny,WEATHER} from './nativeWeather';
 import type { NativeSkyColors } from './nativeSkyColors';
 import { viewerFoggyness, viewerLowCloudVisibility } from './viewerWeather';
 
 type RGB = [number,number,number];
 /** CWeather values the timecycle and sky read each frame. */
-export interface NativeWeatherState {old:number;new:number;interpolation:number;foggyness:number;cloudCoverage:number;extraSunnyness:number}
+export interface NativeWeatherState {old:number;new:number;interpolation:number;foggyness:number;cloudCoverage:number;extraSunnyness:number;inTunnelness?:number}
+export interface SavedExtraColour {on:boolean;inter:number;hour:number;weather:number}
+export function readSavedExtraColour(value:unknown):SavedExtraColour|undefined{
+  if(typeof value!=='object'||value===null)return;
+  const {on,inter,hour,weather}=value as Partial<SavedExtraColour>;
+  if(typeof on!=='boolean'||typeof inter!=='number'||!(inter>=0&&inter<=1)||
+     typeof hour!=='number'||!Number.isInteger(hour)||hour<0||hour>=8||
+     weather!==WEATHER.extraColours1&&weather!==WEATHER.extraColours2)return;
+  return {on,inter,hour,weather};
+}
 export interface ImportedLighting { regionalLodMultiplier?:number; water?:{color:RGB;opacity:number}; extraSunny?:boolean; lowClouds?: {color:RGB;visibility:number}; skyColors?: NativeSkyColors; skyFoggyness?: number; top: RGB; horizon: RGB; ambient: RGB; objectAmbient?: RGB; directionalMultiplier?:number; shadowStrength?:number; sunCore: RGB; sunCorona: RGB; /** m_nSunCore and m_nSunCorona as timecyc bytes. */ sunBytes?:{core:RGB;corona:RGB}; sunSize:number;
   /** m_CurrentColours.m_fSpriteBrightness, m_fSpriteSize and m_fLightsOnGroundBrightness: the stored ×10 values,
    * interpolated. */ spriteBrightness?:number; spriteSize?:number; lightsOnGroundBrightness?:number; fog?: {start:number;end:number};
@@ -18,6 +27,9 @@ export interface ImportedLighting { regionalLodMultiplier?:number; water?:{color
   postFx?:{pass1:{r:number;g:number;b:number;a:number};pass2:{r:number;g:number;b:number;a:number}} }
 const displayChannel=(byte:number)=>{const c=byte/255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;};
 const skyBytes=(...channels:number[])=>channels.map(c=>((Math.trunc(c)%256)+256)%256) as RGB;
+/** iOS CalcColoursForPoint (0x10026a60c) selects hour row 1 of weather 22 for tunnels. */
+const TUNNEL_COLOUR=WEATHER.extraColours2*8+1;
+const blackSkyTop=(row:{skyTopR:number;skyTopG:number;skyTopB:number})=>row.skyTopR===0&&row.skyTopG===0&&row.skyTopB===0;
 /** CTimeCycle::SetConstantParametersForPostFX (0x560210), after CalcColoursForPoint while goggles are on: night vision
  * zeroes the shadows and turns the ambients to (0, 0.4, 0) and the sky to (0, 128, 0); infrared also zeroes the lights on
  * the ground and turns the ambients to (0, 0, 1) and the sky to (0, 0, 128). A fresh object, since samples are cached. */
@@ -40,12 +52,13 @@ export class LocalTimecycle {
   get nativeWeather(){return this.weatherState?{...this.weatherState}:undefined;}
   get modifierCount(){return this.boxes.length;}
   /** m_bExtraColourOn, m_ExtraColourInter, m_ExtraColour (the hour row) and m_ExtraColourWeatherType. */
-  readonly extraColour={on:false,inter:0,hour:0,weather:21};
+  readonly extraColour:SavedExtraColour={on:false,inter:0,hour:0,weather:WEATHER.extraColours1};
+  restoreExtraColour(saved:SavedExtraColour){Object.assign(this.extraColour,saved);this.cached=undefined;}
   /** CTimeCycle::StartExtraColour (0x55FEC0): row colour % 8 of the extra weather colour / 8 + 21, on at once unless it
    * is to fade in. */
   startExtraColour(colour:number,fade:boolean){
     if(!Number.isInteger(colour)||colour<0||colour>=16)throw new Error('Invalid extra colour.');
-    Object.assign(this.extraColour,{on:true,hour:colour%8,weather:Math.trunc(colour/8)+21,inter:fade?0:1});this.cached=undefined;
+    this.restoreExtraColour({on:true,hour:colour%8,weather:Math.trunc(colour/8)+WEATHER.extraColours1,inter:fade?0:1});
   }
   /** CTimeCycle::StopExtraColour (0x55FF20): off, at once unless it is to fade out. */
   stopExtraColour(fade:boolean){this.extraColour.on=false;if(!fade)this.extraColour.inter=0;this.cached=undefined;}
@@ -73,17 +86,17 @@ export class LocalTimecycle {
   sample(minutes:number,position?:{x:number;y:number;z:number},lightsMult=1,fogReduction=0,underwaterness=0):ImportedLighting|undefined{
     if(!this.data)return undefined;
     const point=position&&this.boxes.length?[Math.fround(position.x),Math.fround(-position.z),Math.fround(position.y)] as const:undefined;
-    const key=`${point?.join(',')??''}|${lightsMult}|${fogReduction}|${underwaterness}|${this.extraColour.inter}`,state=this.weatherState,weatherKey=state?`${state.old},${state.new},${state.interpolation},${state.foggyness},${state.cloudCoverage},${state.extraSunnyness}`:undefined;
+    const key=`${point?.join(',')??''}|${lightsMult}|${fogReduction}|${underwaterness}|${this.extraColour.inter}`,state=this.weatherState,weatherKey=state?`${state.old},${state.new},${state.interpolation},${state.foggyness},${state.cloudCoverage},${state.extraSunnyness},${state.inTunnelness??0}`:undefined;
     if(this.cached?.minutes===minutes&&this.cached.position===key&&this.cached.weather===weatherKey)return this.cached.value;
     const base=reduceFog(brightenSky(state?sampleNativeWeatherTimecycle(this.data,minutes,state.old,state.new,state.interpolation,position?.y??0):sampleNativeTimecycle(this.data,minutes,this.selectedWeather),lightsMult),fogReduction);
     const spatial=point?applyTimecycleBoxes(base,this.data,this.boxes,point):undefined;
-    // CalcColoursForPoint then blends toward the UNDERWATER weather (20), its two hour samples interpolated, by
-    // CWeather::UnderWaterness.
-    // First the script's extra colours by m_ExtraColourInter, keeping the sky when the extra row's sky top is black
-    // (ShouldIgnoreSky).
+    // CalcColoursForPoint layers script colours, the interpolated underwater row, then the fixed tunnel row.
+    // ShouldIgnoreSky preserves the current sky when the incoming extra or tunnel row has a black sky top.
     const boxed=spatial?.colors??base,extra=this.extraColour,extraSet=extra.inter>0?this.data.samples[extra.weather*8+extra.hour]:undefined;
-    const above=extraSet?interpolate(boxed,extraSet,extra.inter,extraSet.skyTopR===0&&extraSet.skyTopG===0&&extraSet.skyTopB===0):boxed;
-    const c=underwaterness>0?interpolate(above,sampleNativeTimecycle(this.data,minutes,20),Math.min(1,underwaterness)):above;
+    const above=extraSet?interpolate(boxed,extraSet,extra.inter,blackSkyTop(extraSet)):boxed;
+    const water=underwaterness>0?interpolate(above,sampleNativeTimecycle(this.data,minutes,WEATHER.underwater),Math.min(1,underwaterness)):above;
+    const inTunnelness=state?.inTunnelness??0,tunnel=inTunnelness>0?this.data.samples[TUNNEL_COLOUR]:undefined;
+    const c=tunnel?interpolate(water,tunnel,inTunnelness,blackSkyTop(tunnel)):water;
     const value:ImportedLighting={
       regionalLodMultiplier:spatial?.lodDistanceMultiplier,
       water:{color:[c.waterR,c.waterG,c.waterB].map(displayChannel) as RGB,opacity:Math.max(0,Math.min(1,c.waterAlpha/255))},

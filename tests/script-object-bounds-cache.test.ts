@@ -3,6 +3,7 @@ import {afterEach,expect,test,vi} from 'vitest';
 import {Scene} from 'three';
 import {ScriptObjectViews} from '../src/simulation/ScriptObjectViews';
 import {readCol} from '../src/assets/col';
+import {ScmObjects} from '../src/engine/ScmObjects';
 const open=vi.hoisted(()=>vi.fn());vi.mock('../src/assets/staticWorldArchive',()=>({openStaticWorld:(...args:unknown[])=>open(...args)}));
 afterEach(()=>{vi.useRealTimers();open.mockReset();});
 function fixture(){
@@ -29,4 +30,27 @@ test('missing model or absent collision resolves to null rather than pending for
 test('a transient collision read failure does not poison bounds as permanently absent',async()=>{
  vi.useFakeTimers();const {views,read,bounds}=fixture(),original=read.getMockImplementation()!;let failed=false;read.mockImplementation(async(from,to)=>{if(from===0&&!failed){failed=true;throw Error('temporary COL download failure');}return original(from,to);});
  try{expect(views.modelBounds(102)).toBeUndefined();await vi.waitFor(()=>expect(views.error).toContain('temporary COL'));expect(views.modelBounds(102)).toBeUndefined();await vi.advanceTimersByTimeAsync(2001);expect(views.modelBounds(102)).toBeUndefined();await vi.waitFor(()=>expect(views.modelBounds(102)).toEqual(bounds));}finally{views.dispose();}
+});
+
+test('a prop that retires while its model loads leaves no late view',async()=>{
+ const {views,read}=fixture();
+ let release!:()=>void;
+ const gate=new Promise<void>(resolve=>release=resolve),readBytes=read.getMockImplementation()!;
+ read.mockImplementation(async(from,to)=>{await gate;return readBytes(from,to);});
+ const objects=new ScmObjects(),add=()=>objects.create(102,{x:0,y:0,z:0},{external:false,missionCleanup:false});
+ try{
+  const retired=add();
+  views.update(objects.all);
+  await vi.waitFor(()=>expect(read).toHaveBeenCalled());
+  objects.remove(retired.handle);
+  views.update(objects.all);
+  release();
+  await views.sceneModelPart(102);
+  await new Promise(resolve=>setImmediate(resolve));
+  expect(views.groupFor(retired.handle)).toBeUndefined();
+
+  const returned=add();
+  views.update(objects.all);
+  await vi.waitFor(()=>expect(views.groupFor(returned.handle)).toBeDefined());
+ }finally{release();views.dispose();}
 });

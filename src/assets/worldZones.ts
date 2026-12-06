@@ -32,20 +32,21 @@ export function prepareWorldZones(records:readonly ZoneRecord[]):WorldZones{
  }
  return {navigation,map,infoLabels};
 }
-const inside=(zone:WorldZone,p:Point)=>p.every((v,i)=>v>=zone.min[i]&&v<=zone.max[i]);
+const inside=({min,max}:WorldZone,x:number,y:number,z:number)=>x>=min[0]&&x<=max[0]&&y>=min[1]&&y<=max[1]&&z>=min[2]&&z<=max[2];
 /** CTheZones::FindZone (reversed): whether any navigation zone whose label is `name` holds the point. The info type
  * compares the zone's own name (GetInfoLabel), the navigation type its text label (GetNaviLabel), which a zone
  * split in parts shares: OCEAF1, OCEAF2 and OCEAF3 are all OCEAF. */
 export function findZone(zones:WorldZones,p:Point,name:string,type:'info'|'navi'){
- validatePoint(p);const wanted=name.toUpperCase();
- return zones.navigation.some(zone=>(type==='info'?zone.infoLabel:zone.textLabel)===wanted&&inside(zone,p));
+ validatePoint(p);const wanted=name.toUpperCase(),[x,y,z]=p;
+ return zones.navigation.some(zone=>(type==='info'?zone.infoLabel:zone.textLabel)===wanted&&inside(zone,x,y,z));
 }
 const size=(zone:WorldZone)=>zone.max[0]-zone.min[0]+zone.max[1]-zone.min[1];
 function validatePoint(p:Point){requireAsset(p.length===3&&p.every(Number.isFinite),'Invalid native zone query point.');}
-/** Native axes: x east, y north, z up. Ties retain earlier source order. */
+/** FindSmallestZoneForPosition reads a float32 CVector (iOS 0x1002782c8). Ties retain earlier source order. */
 export function worldZoneAt(zones:WorldZones,p:Point,navigationOnly=false){
  validatePoint(p);let best=zones.navigation[0];requireAsset(best?.infoLabel==='SAN_AND','Missing native navigation fallback.');let bestSize=size(best);
- for(const zone of zones.navigation){if(navigationOnly&&zone.type!==0||!inside(zone,p))continue;const next=size(zone);if(next<bestSize){best=zone;bestSize=next;}}
+ const x=Math.fround(p[0]),y=Math.fround(p[1]),z=Math.fround(p[2]);
+ for(const zone of zones.navigation){if(navigationOnly&&zone.type!==0||!inside(zone,x,y,z))continue;const next=size(zone);if(next<bestSize){best=zone;bestSize=next;}}
  return best;
 }
-export function worldLevelAt(zones:WorldZones,p:Point){validatePoint(p);requireAsset(zones.map[0]?.infoLabel==='THEMAP','Missing native map fallback.');return zones.map.slice(1).find(zone=>inside(zone,p))?.level??zones.map[0].level;}
+export function worldLevelAt(zones:WorldZones,p:Point){validatePoint(p);requireAsset(zones.map[0]?.infoLabel==='THEMAP','Missing native map fallback.');const [x,y,z]=p;return zones.map.slice(1).find(zone=>inside(zone,x,y,z))?.level??zones.map[0].level;}

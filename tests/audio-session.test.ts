@@ -1,4 +1,4 @@
-import {expect,test} from 'vitest';
+import {expect,test,vi} from 'vitest';
 import {resumeAfterInterruption,useAmbientAudioSession} from '../src/audio/audioSession';
 
 test('the audio session is the port\'s Ambient where the browser names it',()=>{
@@ -31,4 +31,29 @@ test('a context a call suspends mid-game starts again at the next touch, and not
  context.to('suspended');playing=false;page.dispatchEvent(new Event('mousedown'));expect(resumed).toHaveLength(2);
  playing=true;context.to('interrupted');recovery.dispose();page.dispatchEvent(new Event('touchend'));expect(resumed).toHaveLength(2);
  context.to('suspended');expect(recovery.armed).toBe(false);
+});
+
+test('a resume that leaves the context interrupted can be retried on a later gesture',()=>{
+ vi.useFakeTimers();
+ const context=new FakeContext(),page=new EventTarget(),resume=vi.fn();let playing=true;
+ const recovery=resumeAfterInterruption(context,()=>playing,resume,page);
+ try{
+  context.to('interrupted');
+  page.dispatchEvent(new Event('pointerup'));
+  page.dispatchEvent(new Event('touchend'));
+  expect(resume).toHaveBeenCalledTimes(1);
+  vi.runOnlyPendingTimers();
+  expect(recovery.armed).toBe(true);
+  page.dispatchEvent(new Event('touchend'));
+  expect(resume).toHaveBeenCalledTimes(2);
+  playing=false;recovery.check();
+  expect(vi.getTimerCount()).toBe(0);
+  expect(recovery.armed).toBe(false);
+
+  playing=true;recovery.check();page.dispatchEvent(new Event('keydown'));
+  expect(resume).toHaveBeenCalledTimes(3);
+  recovery.dispose();expect(vi.getTimerCount()).toBe(0);page.dispatchEvent(new Event('touchend'));
+  expect(recovery.armed).toBe(false);
+  expect(resume).toHaveBeenCalledTimes(3);
+ }finally{recovery.dispose();vi.useRealTimers();}
 });

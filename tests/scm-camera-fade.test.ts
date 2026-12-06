@@ -2,7 +2,8 @@ import {expect,test} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {ScmCameraFade} from '../src/engine/ScmCameraFade';
 import {ScmRuntime} from '../src/engine/ScmRuntime';
-import {readScmHeader} from '../src/assets/scm';
+import {decodeScmInstruction,readScmHeader} from '../src/assets/scm';
+import {ScmMission,type ScmMissionWorld} from '../src/simulation/ScmMission';
 
 test('native screen fade retains its extra completion frame and reverses from the current alpha',()=>{
  const fade=new ScmCameraFade();fade.fade(1000,0,100);
@@ -21,6 +22,48 @@ test('a fade of no length: to black takes a frame to finish, back in finishes at
  // gta-reversed's reconstruction adds nothing here and leaves the overlay fading for ever; RYDER2's DO_FADE 0 1 waits
  // on GET_FADING_STATUS right after it.
  fade.fade(0,1,0);fade.process(1);expect(fade.value).toBe(0);expect(fade.fading).toBe(false);
+});
+
+test('a 200 ms camera fade at 30 Hz matches the reference opacity and completion frames',()=>{
+ const fade=new ScmCameraFade();
+ const frames=(direction:number,count:number)=>{
+  fade.fade(200,direction,0);
+  return Array.from({length:count},()=>{fade.process(1/30);return [fade.value,fade.fading];});
+ };
+ expect(frames(0,8)).toEqual([
+  [42,true],[84,true],[127,true],[169,true],[212,true],[254,true],[255,true],[255,false],
+ ]);
+ expect(frames(1,7)).toEqual([
+  [212,true],[170,true],[127,true],[85,true],[42,true],[0,true],[0,false],
+ ]);
+});
+
+test('an unrecognized fade direction preserves the reference camera alpha and holds the fade flag',()=>{
+ const fade=new ScmCameraFade();
+ fade.fade(1000,0,0);fade.process(0.5);
+ fade.fade(0,2,500);fade.process(0.5);
+ expect(fade).toMatchObject({value:127,alpha:127.5,fading:true});
+});
+
+test('SWEET1B covers the scene without ducking audio when the mission disables music fading',()=>{
+ const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const toggle=decodeScmInstruction(script,518183),cover=decodeScmInstruction(script,toggle.end);
+ expect([toggle.name,toggle.parameters[0].value,cover.name,cover.parameters.map(arg=>arg.value)])
+  .toEqual(['SET_MUSIC_DOES_FADE',0,'DO_FADE',[0,0]]);
+ const code=new Uint8Array(cover.end-toggle.offset+2);
+ code.set(script.subarray(toggle.offset,cover.end));
+ code.set([0x4e,0],cover.end-toggle.offset);
+ const cameraFade=new ScmCameraFade();
+ const mission=new ScmMission(script,{infoLabels:['TEST'],navigation:[],map:[]},{cameraFade} as ScmMissionWorld);
+ mission.runtime.start(0,[],{space:code}).thread.run(1000,100,1);
+ cameraFade.process(0.02);
+ expect(cameraFade).toMatchObject({value:255,musicFading:false,faderScalingFactor:1});
+
+ // The reference still allows a direction 1 fade to restore the gain with the flag set.
+ cameraFade.faderScalingFactor=0.5;
+ mission.runtime.world!.fade(0,1,1020);
+ cameraFade.process(0.02);
+ expect(cameraFade).toMatchObject({value:0,musicFading:false,faderScalingFactor:1});
 });
 
 test('original MAIN invokes its fade, runs the game-state prologue and stops at the first world request',()=>{

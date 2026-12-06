@@ -26,7 +26,7 @@ test('landed fist blows report the unarmed impact hook once per strike',async({p
    sim.playerBody.setTranslation({x:second.position.x,y:second.position.y+.9,z:second.position.z-1.2},true);
    sim.playerBody.setNextKinematicTranslation({x:second.position.x,y:second.position.y+.9,z:second.position.z-1.2});
    sim.player.heading=0;sim.world.step();
-   weapons.inventory.select(5);
+   weapons.inventory.give(5,1);weapons.inventory.select(5);
    const dir={x:0,y:0,z:1};
    weapons.fire({origin:{...sim.player.position},direction:dir});
    // Bat_1's melee.dat hit frame is 11 of 30 fps: the blow lands 0.37 s into the swing.

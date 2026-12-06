@@ -10,9 +10,7 @@ beforeAll(async()=>{await RAPIER.init();});
 
 function disc(){
   const points=readInitialSavePoints(new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm')));
-  const outside=points.filter(p=>p.pickup[2]<900);
-  expect(outside).toHaveLength(1);
-  return outside[0];
+  return points.find(p=>p.slot===2)!;
 }
 
 function setup(onSave:(id:string)=>void){
@@ -24,9 +22,7 @@ function setup(onSave:(id:string)=>void){
   return {sim,pickups,scene};
 }
 
-/** The Verdant Meadows disc (slot 2) sits ~6 m below the streamed airstrip ground, so its
- * native 1-unit reach is never entered in the running world. The save flow itself works;
- * the fix is terrain/interior streaming around the disc, not a larger reach. */
+/** The area 10 safehouse is directly below the airstrip. Pickup reach is measured from the player's feet. */
 test('verdant save disc collects at script height but not from the streamed strip',()=>{
   const point=disc();
   expect(point.pickup.map(v=>+v.toFixed(3))).toEqual([416.955,2538.813,9.508]);
@@ -37,8 +33,8 @@ test('verdant save disc collects at script height but not from the streamed stri
   const saves:string[]=[],{sim,pickups}=setup(id=>saves.push(id));
   try{
     pickups.setPickups([{id:'save-disc',command:'CREATE_PICKUP',section:'INITIAL',offset:0,modelId:1277,model:'pickupsave',dictionary:'pickupsave',type:3,category:'save',ammo:0,position:point.pickup}]);
-    // Feet at the script height: |dz| = |(9.508+1) - 9.508| < 2, xy = 0.
-    sim.player.position={x:point.pickup[0],y:point.pickup[2],z:-point.pickup[1]};
+    // On the packaged interior floor: |dz| = |(9+1) - 9.508| < 2, xy = 0.
+    sim.player.position={x:point.pickup[0],y:9,z:-point.pickup[1]};
     pickups.step(1/60);
     expect(saves).toEqual(['save-disc']);
   }finally{pickups.dispose();sim.dispose();}

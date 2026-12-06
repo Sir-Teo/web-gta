@@ -8,6 +8,12 @@ import {requireAsset} from '../assets/binary';
 
 export const RANDOM_SAMPLE_MAX=32767;
 
+/** The iOS range selector truncates the low 16 random bits scaled by the full, exclusive range width. */
+export function iosRandomIntInRange(random:()=>number,minimum:number,maximum:number){
+ const roll=Math.min(65535,Math.max(0,Math.trunc(random()*65536)));
+ return minimum+Math.trunc(roll*(maximum-minimum)/65536);
+}
+
 function factor(sample:number){
  requireAsset(Number.isInteger(sample)&&sample>=0&&sample<=RANDOM_SAMPLE_MAX,'Invalid native random sample.');
  return Math.fround(sample*Math.fround(1/RANDOM_SAMPLE_MAX));
@@ -21,8 +27,8 @@ export function randomIntInRange(sample:number,minimum:number,maximum:number){
  requireAsset(value>=-2147483648&&value<=2147483647,'Native random integer out of range.');
  return value;
 }
-/** CGeneral::GetRandomNumberInRange(float, float): maximum is inclusive. */
-export function randomFloatInRange(sample:number,minimum:number,maximum:number){
- requireAsset(Number.isFinite(minimum)&&Number.isFinite(maximum)&&maximum>=minimum,'Invalid native float range.');
- return lerp(Math.fround(minimum),maximum,factor(sample));
+/** CGeneral::GetRandomNumberInRange(float, float) interpolates between the supplied endpoints, both inclusive. */
+export function randomFloatInRange(sample:number,first:number,second:number){
+ requireAsset(Number.isFinite(first)&&Number.isFinite(second),'Invalid native float range.');
+ return lerp(Math.fround(first),second,factor(sample));
 }

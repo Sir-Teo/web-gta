@@ -20,7 +20,7 @@ test('a recruited homie boards, rides and climbs back out',async({page})=>{
   const out:Record<string,unknown>={};
   try{
    for(let i=0;i<300&&!crowd.snapshot().people.some((p:any)=>p.gang===1);i++){crowd.update(i*1600);await new Promise(r=>setTimeout(r,20));}
-   const tick=()=>{entry.stepPassengers(1/60);crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();occupants.update([...entry.passengerPoses()],[.7,.7,.7],0);};
+   const tick=()=>{entry.stepPassengers(1/60);crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();occupants.update([...entry.passengerPoses()]);};
    for(let i=0;i<30;i++)tick();
    const mark=crowd.snapshot().people.find((p:any)=>p.gang===1);
    if(!mark)throw new Error('No Families member');

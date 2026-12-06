@@ -46,7 +46,7 @@ export function stepNpcGun(state:NpcGunState,info:NativeWeaponInfo,reloadSeconds
  if(fired&&burst&&--state.burstLeft!<=0){state.burstLeft=0;state.pause=npcBurstPause(info.fire==='projectile',burst.rate,burst.random);state.active=false;state.time=0;}
  // A reload drops what is left of the burst: back in FIREBURST the last command was RELOAD, so the attack timer restarts
  // and a fresh pause follows the reload.
- if(fired&&--state.rounds<=0){state.reload=reloadSeconds;state.active=false;state.time=0;if(burst){state.burstLeft=0;state.pause=npcBurstPause(info.fire==='projectile',burst.rate,burst.random);}return true;}
+ if(fired&&info.fire!=='camera'&&--state.rounds<=0){state.reload=reloadSeconds;state.active=false;state.time=0;if(burst){state.burstLeft=0;state.pause=npcBurstPause(info.fire==='projectile',burst.rate,burst.random);}return true;}
  return fired;
 }
 /** The shotguns, whose shot takes no random end point (their pellets spread instead). */

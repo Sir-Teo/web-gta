@@ -3,6 +3,7 @@ import { afterEach, beforeAll, expect, test } from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Matrix4, Vector3 } from 'three';
 import { Simulation } from '../src/simulation/Simulation';
+import { PlayerScriptTasks } from '../src/simulation/playerScriptTasks';
 import { locomotionMotion } from '../src/animation/locomotion';
 import { readIfp } from '../src/assets/ifp';
 let sim: Simulation;
@@ -38,6 +39,21 @@ test('root-driven capsule stops at a wall and reports requested versus collision
   expect(sim.animationMovement!.requested.z).toBeCloseTo(2/60, 6);
   expect(Math.abs(sim.animationMovement!.applied.z)).toBeLessThan(.001);
   expect(sim.player.position.x).toBeGreaterThan(2.5);
+});
+test('a script slide stops at a wall and ends at its deadline', () => {
+  setup(); sim.world.createCollider(RAPIER.ColliderDesc.cuboid(10, 3, .1).setTranslation(0, 3, 2)); sim.world.step();
+  const tasks = new PlayerScriptTasks({ animation: async () => undefined, placeOnGround: () => { throw new Error('Unexpected relocation'); } });
+  const body = () => ({ position: sim.player.position, speed: sim.player.speed, heading: sim.player.heading, onFoot: true });
+  tasks.give({ kind: 'slideToCoord', x: 0, y: -3, z: 1, degrees: 180, speed: .5 }, body());
+  const dt = 1 / 30;
+  for (let frame = 0; frame < 61; frame++) {
+    const step = tasks.step(dt, body());
+    if (step?.kind === 'slide') sim.step(dt, { ...controls, y: 0, facing: step.facing, animationMotion: step.shift, animationMotionSpace: 'world' });
+    if (frame === 29) expect(tasks.active).toBe(true);
+  }
+  expect(tasks.active).toBe(false);
+  expect(sim.player.position.z).toBeGreaterThan(1.4);
+  expect(sim.player.position.z).toBeLessThan(1.61);
 });
 test('incapacitation suppresses animation movement and ordinary steps clear feedback', () => {
   setup(); sim.player.health = 0;

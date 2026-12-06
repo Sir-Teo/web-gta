@@ -48,6 +48,25 @@ test('a wrecked boat takes nothing from its autopilot',async()=>{
   handling:{values:{steeringLock:30}},body:{rotation:()=>({x:0,y:0,z:0,w:1}),translation:()=>({x:0,y:0,z:0}),linvel:()=>({x:0,y:0,z:0})}});
  (WorldBoat.prototype as any).controlInputs.call(boat,1/50);
  expect(boat.gasPedal).toBe(0);
+ expect(boat.brakePedal).toBe(.5);
+ expect(boat.brake).toBe(false);
  boat.wrecked=false;(WorldBoat.prototype as any).controlInputs.call(boat,1/50);
  expect(boat.gasPedal).toBe(1);
+});
+
+test('player takeover uses linear steering and retains a partial reverse press at 60 Hz',async()=>{
+ const {WorldBoat}=await import('../src/simulation/WorldBoat');
+ const boat=Object.assign(Object.create(WorldBoat.prototype),{
+  occupied:true,wrecked:false,anchored:true,playerBrakeFrames:0,rawSteer:0,steer:.5,
+  playerPedals:{accelerate:0,reverse:.6},brakePedal:0,handling:{values:{steeringLock:30}},
+ });
+ const step=()=>boat.controlInputs(1/60);
+ step();
+ expect(boat.anchored).toBe(false);
+ expect(boat.gasPedal).toBe(0);
+ expect(boat.rawSteer).toBeCloseTo(-1/12,7);
+ expect(boat.steerAngle).toBeCloseTo(-Math.PI/72,7);
+ step();
+ expect(boat.brakePedal).toBeCloseTo(.06,7);
+ expect(boat.gasPedal).toBeCloseTo(-.018,7);
 });

@@ -14,10 +14,13 @@ test('ZERO4 barrel queries its current COL pose even with collision and collisio
  await expect.poll(query,{timeout:30000}).toBe(false);
  const fixture=await page.evaluate(async h=>{
   const path='/tests/fixtures/native-render-dependencies.ts',{RAPIER,THREE}=await import(/* @vite-ignore */ path);
-  const g=(window as any).__game,v=g.scriptObjectViews(),c=v.bodyOf(h).collider(0),p=c.translation(),shape=c.shape;
-  // A contact against the actual model geometry; place a small sphere on its first triangle vertex when needed.
-  const at=shape.vertices?new THREE.Vector3(shape.vertices[0],shape.vertices[1],shape.vertices[2]).applyQuaternion(new THREE.Quaternion().copy(c.rotation())).add(p):p;
-  const obstacle=g.sim.world.createCollider(RAPIER.ColliderDesc.ball(.3).setTranslation(at.x,at.y,at.z));
+  const g=(window as any).__game,v=g.scriptObjectViews(),m=g.missionForProfiling(),o=m.runtime.game.objects.at(h);
+  const [x,y,z]=v.views.get(h).col.spheres[0].center;
+  const at=new THREE.Vector3(x,z,-y).applyQuaternion(v.constructor.orientation(o,new THREE.Quaternion()))
+   .add(new THREE.Vector3(o.position.x,o.position.z,-o.position.y));
+  const world=g.sim.world,obstacle=world.createCollider(RAPIER.ColliderDesc.ball(.3).setTranslation(at.x,at.y,at.z));
+  // Insert the fixture into Rapier's broad phase before the first query.
+  world.step();
   return obstacle.handle as number;
  },h);
  await expect.poll(query,{timeout:10000}).toBe(true);

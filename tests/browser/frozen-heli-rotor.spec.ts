@@ -13,10 +13,12 @@ test('a frozen Maverick spins its real rotor frames, winds down and retains soli
    for(let i=0;i<60;i++){heli.beforeStep(1/60,input);sim.world.step();heli.afterStep();heli.update(1);}
    const speed=heli.rotorSpeed,changed=rotors.map((o,i)=>o.matrix.toArray().some((v:number,j:number)=>Math.abs(v-before[i][j])>1e-4)),held={...heli.body.translation()},heldRotation={...heli.body.rotation()};
    let solid=false;for(let x=-2;x<=2&&!solid;x++)for(let z=-4;z<=4&&!solid;z++)solid=!!sim.world.castRay(new RAPIER.Ray({x,y:110,z},{x:0,y:-1,z:0}),20,true,undefined,undefined,undefined,undefined,(c:any)=>c.parent()?.handle===heli.body.handle);
+   heli.engineRunning=false;for(let i=0;i<20;i++){heli.beforeStep(1/60,input);sim.world.step();heli.update(1);}
+   const rotorWithEngineOff=heli.rotorSpeed;
    heli.remoteControlled=false;for(let i=0;i<120;i++){heli.beforeStep(1/60,input);sim.world.step();heli.afterStep();heli.update(1);}
    const stopped=rotors.map(o=>o.matrix.toArray());for(let i=0;i<10;i++){heli.beforeStep(1/60,input);sim.world.step();heli.update(1);}
-   return {rotorCount:rotors.length,speed,changed,position,rotation,held,heldRotation,solid,stoppedSpeed:heli.rotorSpeed,stoppedFrames:rotors.every((o,i)=>o.matrix.toArray().every((v:number,j:number)=>v===stopped[i][j])),enabled:heli.body.isEnabled(),final:{...heli.body.translation()}};
+   return {rotorCount:rotors.length,speed,changed,position,rotation,held,heldRotation,solid,rotorWithEngineOff,stoppedSpeed:heli.rotorSpeed,stoppedFrames:rotors.every((o,i)=>o.matrix.toArray().every((v:number,j:number)=>v===stopped[i][j])),enabled:heli.body.isEnabled(),final:{...heli.body.translation()}};
   }finally{heli.dispose();sim.dispose();}
  });
- expect(result.rotorCount).toBeGreaterThan(0);expect(result.speed).toBeCloseTo(.03,6);expect(result.changed.every(Boolean)).toBe(true);expect(result.held).toEqual(result.position);expect(result.heldRotation).toEqual(result.rotation);expect(result.final).toEqual(result.position);expect(result.solid).toBe(true);expect(result.enabled).toBe(true);expect(result.stoppedSpeed).toBe(0);expect(result.stoppedFrames).toBe(true);expect(errors).toEqual([]);
+ expect(result.rotorCount).toBeGreaterThan(0);expect(result.speed).toBeCloseTo(.03,6);expect(result.changed.every(Boolean)).toBe(true);expect(result.held).toEqual(result.position);expect(result.heldRotation).toEqual(result.rotation);expect(result.final).toEqual(result.position);expect(result.solid).toBe(true);expect(result.enabled).toBe(true);expect(result.rotorWithEngineOff).toBeCloseTo(.04,6);expect(result.stoppedSpeed).toBe(0);expect(result.stoppedFrames).toBe(true);expect(errors).toEqual([]);
 });

@@ -5,6 +5,30 @@ INTRO2 and SWEET4 were refreshed on 2026-12-03 with the [assisted replays](READM
 The SWEET4 row uses the run without health or wanted overrides. A later
 [staged pursuit-to-finale pass](ROADMAP.md#sweet4-verified-pursuit-to-finale-checkpoint) does not replace that sweep result.
 
+On 2026-12-05, the browser connected both save-menu commands in MAIN to the
+checkpoint dialog. The pinned iOS executable opens the frontend at
+`0x1001dabbc` and checks both the queued and active screens at `0x1001da3fc`.
+The browser holds `PSAVE1` while the dialog is open. Confirming writes the
+browser's single checkpoint and applies the save effects after the write succeeds.
+Closing the dialog releases the script to recreate the pickup and restore
+the player and camera. The current offline census found 41 queued commands and
+three skipped commands across 416,669 instruction sites.
+[Pinned iOS package](https://github.com/Google61/gta3sa.app/tree/67f70cb72eb207aeca650ea9e8c10b0e7dda166a).
+
+The iOS burglary access routine at `0x1001a9814` uses bit 12 to select doors
+and sets or clears bit 14 on those doors. BURGJB now opens its 37 tagged doors
+and closes them when time runs out. The browser regression starts the job
+with the sub-mission key in a Boxville and checks all 376 door records.
+POOL2's three co-op flag instructions now run in shared script state. The
+offline census now has 40 queued commands, including two skipped commands.
+[Pool command evidence](../research/POOL_MATCH.md).
+
+The published IDE room definitions now reach the streamed interior scene.
+BURGJB's active-group query runs during entry, exit, and the indoor timer
+expiry. The offline census now has 39 queued commands and one skipped
+command (`SET_PLAYER_MOOD`).
+[Interior activation evidence](../research/CLOSEST_STEALABLE_OBJECT.md#burglary-interior-activation).
+
 Per mission: what the static census flags, and what the headless sweep saw. **Reached** is the furthest instruction the mission thread was seen at, as a share of its block; **Skipped** counts the commands the census finds with no world member yet, which the game skips (a mission runs on without them); **Stops** counts those with no handler at all, where the thread would give up; **Stopped** names a command a mission thread gave up on or a page error; **Outcome** is the big message the mission printed (M_PASS* passed, M_FAIL failed); **Waiting** is where the autopilot could not take it further (a chase, a fight, a menu). See [the census](CENSUS.md) for every command and [README](README.md) for the pipeline.
 
 | # | Mission | Authored | Silent | Skipped | Stops | Swept | Reached | Ended | Outcome | Stopped | Waiting on |
@@ -241,8 +265,6 @@ The first commands of the census queue that gta-reversed has a reversed handler 
 - FREEZE_CAR_POSITION (authored, 277 sites, first in MAIN; reference absent). adapter comments name an authored stand-in (freezeVehiclePosition)
 - ROTATE_OBJECT (authored, 41 sites, first in MAIN; reference absent). handler comments name an authored stand-in
 - ARE_MEASUREMENTS_IN_METRES (authored, 6 sites, first in MAIN; reference absent). adapter comments name an authored stand-in (measurementsAreInMetres)
-- ACTIVATE_SAVE_MENU (skipped, 1 sites, first in MAIN; reference absent). adapter lacks activateSaveMenu (skipped: outputs read as none)
-- HAS_SAVE_GAME_FINISHED (skipped, 1 sites, first in MAIN; reference absent). adapter lacks hasSaveGameFinished (skipped: outputs read as none)
 - GET_USER_OF_CLOSEST_MAP_ATTRACTOR (authored, 11 sites, first in slot_machine.scm; reference absent). handler comments name an authored stand-in
 - TASK_PLAY_ANIM_SECONDARY (authored, 6 sites, first in vending_machine.scm; reference absent). adapter comments name an authored stand-in (taskPlayAnimSecondary)
 - LOCK_DOOR (authored, 3 sites, first in gf_date.scm; reference absent). adapter comments name an authored stand-in (lockDoor)
@@ -252,4 +274,3 @@ The first commands of the census queue that gta-reversed has a reversed handler 
 - REQUEST_VEHICLE_MOD (authored, 5 sites, first in carmod1.scm; reference absent). adapter comments name an authored stand-in (requestVehicleMod)
 - MANAGE_ALL_POPULATION (silent, 1 sites, first in carmod1.scm; reference absent). adapter lacks manageAllPopulation
 - GET_STRING_WIDTH (authored, 3 sites, first in OTB; reference absent). adapter comments name an authored stand-in (getStringWidth)
-- SET_SCRIPT_COOP_GAME (skipped, 3 sites, first in POOL2; reference absent). adapter lacks setScriptCoopGame (skipped: outputs read as none)

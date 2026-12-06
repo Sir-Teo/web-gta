@@ -1,4 +1,4 @@
-import {expect,test} from 'vitest';
+import {expect,test,vi} from 'vitest';
 import {combineImgs} from '../src/assets/staticWorldArchive';
 import {readImgIndex,readImgEntry} from '../src/assets/img';
 
@@ -70,6 +70,55 @@ test('a download the connection loses is a WorldDownloadError, which fails the w
  }finally{globalThis.fetch=original;}
 },20000);
 
+test('an archive waits for a pending manifest preload and refreshes a failed response',async()=>{
+ const {openStaticWorld,preloadWorldManifest}=await import('../src/assets/staticWorldArchive');
+ const base=new URL('https://pages.invalid/preload-recovery/');
+ let resolveFirst!: (response:Response)=>void;
+ const first=new Promise<Response>(resolve=>{resolveFirst=resolve;});
+ const fetch=vi.fn<typeof globalThis.fetch>().mockReturnValueOnce(first)
+  .mockResolvedValueOnce(Response.json({version:1,archive:{name:'gta3.img',bytes:2048}}));
+ vi.stubGlobal('fetch',fetch);
+ try{
+  const preload=preloadWorldManifest(base);
+  const opening=openStaticWorld(base.href);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const missing=expect(preload).rejects.toThrow('World manifest download failed');
+  const retried=expect(opening).rejects.toThrow('Invalid world content inventory.');
+  resolveFirst(new Response(null,{status:404}));
+  await Promise.all([missing,retried]);
+  expect(fetch).toHaveBeenCalledTimes(2);
+ }finally{vi.unstubAllGlobals();}
+});
+
+test.each(['headers','body'] as const)('a stalled manifest %s fails the open and can be retried',async phase=>{
+ const {openStaticWorld,WORLD_STALL_MS,WorldDownloadError}=await import('../src/assets/staticWorldArchive');
+ const base=`https://pages.invalid/stall-${phase}/`;
+ let body:ReadableStreamDefaultController<Uint8Array<ArrayBuffer>>|undefined;
+ const mock=vi.fn<typeof fetch>().mockImplementationOnce(async(_url,options)=>{
+  const signal=options?.signal;
+  if(phase==='headers')return new Promise((_,reject)=>signal?.addEventListener('abort',()=>reject(signal.reason),{once:true}));
+  return new Response(new ReadableStream<Uint8Array<ArrayBuffer>>({start(controller){
+   body=controller;
+   signal?.addEventListener('abort',()=>controller.error(signal.reason),{once:true});
+  }}));
+ }).mockResolvedValueOnce(new Response(null,{status:404}));
+ vi.useFakeTimers();vi.stubGlobal('fetch',mock);
+ try{
+  const open=openStaticWorld(base).catch(error=>error);
+  if(phase==='body'){
+   await vi.advanceTimersByTimeAsync(WORLD_STALL_MS-1);
+   body!.enqueue(new TextEncoder().encode('{'));
+   await vi.advanceTimersByTimeAsync(1);
+   expect(mock.mock.calls[0][1]?.signal?.aborted).toBe(false);
+  }
+  await vi.advanceTimersByTimeAsync(WORLD_STALL_MS);
+  expect(mock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  expect(await open).toBeInstanceOf(WorldDownloadError);
+  await expect(openStaticWorld(base)).rejects.toThrow('World manifest download failed');
+  expect(mock).toHaveBeenCalledTimes(2);
+ }finally{vi.unstubAllGlobals();vi.useRealTimers();}
+});
+
 test('a phone\'s chunk budget keeps fewer decoded chunks, and a dropped one is inflated again when read',async()=>{
  const {openStaticWorld,setChunkCacheBudget}=await import('../src/assets/staticWorldArchive');
  const {gzipSync}=await import('node:zlib'),{createHash}=await import('node:crypto');
@@ -91,6 +140,12 @@ test('a phone\'s chunk budget keeps fewer decoded chunks, and a dropped one is i
   // The last read is still decoded; the first was dropped and is inflated again.
   await readImgEntry(archive.file,archive.entries[3]);expect(archive.stats().downloads).toBe(4);
   expect((await readImgEntry(archive.file,archive.entries[0]))[0]).toBe(41);expect(archive.stats()).toMatchObject({downloads:5,retainedBytes:2*2048});
+  // A chunk larger than the budget can serve concurrent reads without occupying the decoded cache.
+  setChunkCacheBudget(2047);
+  const tiny=await openStaticWorld(base,new AbortController().signal),entry=tiny.entries[0];
+  expect((await Promise.all([readImgEntry(tiny.file,entry),readImgEntry(tiny.file,entry)])).map(bytes=>bytes[0])).toEqual([41,41]);
+  expect(tiny.stats()).toMatchObject({downloads:1,retainedBytes:0,pending:0});
+  await readImgEntry(tiny.file,entry);expect(tiny.stats()).toMatchObject({downloads:2,retainedBytes:0});
  }finally{globalThis.fetch=original;setChunkCacheBudget(64*1024*1024);}
 });
 
@@ -117,7 +172,7 @@ test('with Cache Storage keeping the bytes by checksum, a download passes the HT
 
 test('a chunk kept in Cache Storage is checked by its gzip CRC rather than hashed again, and a damaged one is fetched again',async()=>{
  const {openStaticWorld,worldCacheKey,WORLD_CACHE}=await import('../src/assets/staticWorldArchive');
- const {gzipSync}=await import('node:zlib'),{createHash}=await import('node:crypto'),{vi}=await import('vitest');
+ const {gzipSync}=await import('node:zlib'),{createHash}=await import('node:crypto');
  const sha=(b:Uint8Array)=>createHash('sha256').update(b).digest('hex');
  const names=['a.dff','b.dff','c.dff'],whole=img(names),directory=whole.slice(0,2048),files:Record<string,Uint8Array>={'directory.bin':directory};
  const chunks=names.map((_,i)=>{const raw=whole.slice((1+i)*2048,(2+i)*2048).fill(i,100,2048),packed=new Uint8Array(gzipSync(raw)),file=`chunks/${i}.bin`;files[file]=packed;return {file,bytes:packed.length,expandedBytes:raw.length,sha256:sha(packed)};});

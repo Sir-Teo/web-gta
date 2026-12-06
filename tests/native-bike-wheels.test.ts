@@ -26,8 +26,7 @@ test('each wheel holds the bike up with a ball of its vehicles.ide size',()=>{
  expect(bikeWheelSupports(model,{front:[2],rear:[3]}).map(s=>s.radius)).toEqual([.3,.3]);
 });
 
-// CBike::PlaceOnRoadProperly sets the bike down on its wheels: the rest height comes from the lowest tyre bottom when
-// that reaches below the collision model, so the tyres are not sunk into the road at spawn.
+// At spawn, the browser's lowest tyre or hull collider determines how far up to place the rigid body.
 test('the rest bottom is the lowest tyre bottom, or the collision bottom when that is lower',()=>{
  // Front tyre centre z -0.3 radius 0.33 → -0.63; rear -0.1 - 0.35 → -0.45.
  expect(bikeRestBottom(model,{front:[2],rear:[3]},-.3,.66,.7)).toBeCloseTo(-.63,6);

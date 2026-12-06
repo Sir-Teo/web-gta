@@ -1,21 +1,36 @@
 import {Quaternion,Vector3} from 'three';
-import type {PathArea} from '../assets/pathNodes';
+import type {NavigationNode,PathArea} from '../assets/pathNodes';
 import {pathDirection} from '../assets/pathDirection';
+import {roadRecoveryAreasLoaded} from '../assets/worldPaths';
 import {nativeShouldStopForBridge,nativeShouldStopForLight} from '../world/nativeSignalStop';
-import {SWIRVE_STOP_WAIT_MS,TRY_NOT_TO_TURN_MODELS,initialLaneChangeCountdown,swirvePedals,laneChangeCountdown,lanePoint,nextLaneOnLink,pickNextNodeRandomly,type NextCandidate,ramPlayerCloseTarget,shouldPickNextNode,steerFollowPath,steerHeadingForTarget,tempActionPedals,turnPedals,type Pedals} from '../vehicle/nativeCarCtrl';
-import {slowCarDownForBarriers,slowCarDownForCars,slowCarDownForPeds,weaveForTraffic,type DangerView,type FollowPathCar,type RoadTrafficHazards,type SteeringHeading,type WeaveTraffic} from '../vehicle/nativeCarCtrl';
-import {findCoordinateTrafficJoin,findTrafficRoute,joinCarWithRoadSystem,trafficLinks,trafficSignalApproach,travelLink as travel,type TrafficLink} from './trafficRoute';
+import {WEATHER_REGION} from '../world/weatherRegion';
+import type {RecordedPathSteering} from '../engine/carRecordingPlayback';
+import {BMX_MODELS,DISTANCE_TO_NEXT_NODE_TO_SELECT_NEW,SWIRVE_STOP_WAIT_MS,TRY_NOT_TO_TURN_MODELS,forcedCarRouteRandom,initialLaneChangeCountdown,swirvePedals,laneChangeCountdown,lanePoint,nextLaneOnLink,pickNextNodeRandomly,type NextCandidate,ramPlayerCloseTarget,shouldPickNextNode,steerFollowPath,steerHeadingForTarget,tempActionPedals,turnPedals,type Pedals} from '../vehicle/nativeCarCtrl';
+import {RoadTrafficStandoff,blendTrafficSpeedLimit,carAIJam,newCarAIJamState,slowCarDownForBarriers,slowCarDownForCars,slowCarDownForPeds,steerInEscort,weaveForTraffic,type CarAIJamState,type FollowPathCar,type RoadTrafficHazards,type SteeringHeading,type TrafficDangerView,type WeaveTraffic} from '../vehicle/nativeCarCtrl';
+import {nodeSpeedCode,stepRoadSpeedMultiplier} from '../vehicle/nativeRandomCarSpawn';
+import {shouldPickNextRacingLink,steerRacingPath,type RacingLink} from '../vehicle/nativeRacingCarCtrl';
+import {parkingStep} from '../vehicle/nativeParking';
+import {canPedStepOutCar} from '../vehicle/nativeDieInCar';
+import {chaseRoadContinuation,findCoordinateTrafficJoin,findRuralChaseRoute,findTrafficRoute,findTrafficRouteFromPosition,ghostRoadHeight,joinCarWithRoadSystem,resolveTrafficNavigation,trafficApproachLink,trafficLinks,trafficSignalApproach,travelLink as travel,type TrafficLink} from './trafficRoute';
 import type {WorldCar} from './WorldCar';
-import {LAW_ENFORCEMENT_MODELS} from './nativeWanted';
+import {NATIVE_SIREN_MODELS} from '../audio/native/nativeHornInput';
+interface ScriptVehicleBody{readonly car:{body:import('@dimforge/rapier3d-compat').RigidBody}}
 /** What CAutoPilot drives: a car, or a bike, whose rider takes the same pedals (CBike::ProcessControlInputs). */
-export interface ScriptDrivable {
- readonly car:{body:import('@dimforge/rapier3d-compat').RigidBody};
+export interface ScriptDrivable extends ScriptVehicleBody {
  readonly wrecked:boolean;readonly disposed:boolean;readonly occupied:boolean;readonly missionCar?:boolean;scriptDriven?:boolean;
  readonly nativeBody:{boundsMin:{x:number;y:number;z:number};boundsMax:{x:number;y:number;z:number}};
- readonly modelId?:number;readonly collisionAge:number;
+ readonly modelId?:number;readonly collisionAge:number;readonly randomSeed?:number;readonly trafficOrigin?:boolean;
+ readonly lawEnforcer?:boolean;
+ readonly partOfConvoy?:boolean;readonly forcedRandomRouteSeed?:number;
  readonly motorbike?:boolean;readonly quad?:boolean;
- hasBodyContact(other:WorldCar):boolean;
+ hasBodyContact(other:ScriptVehicleBody):boolean;
  playCarHorn?():void;
+ readonly horn?:{counter:number};
+ siren?:boolean;
+ needsGhostRoad?():boolean;
+ scriptGhostRoad?:number;
+ parkingManeuver?:boolean;parkingBrake?:boolean;readonly waitingForCollision?:boolean;
+ engineRunning?:boolean;lightsFlag?:boolean;lightsOn?:boolean;
  autopilot?:WorldCar['autopilot'];
  obstructingEntity?:object;
  honkAtPed?:boolean;stoppedForLight?:boolean;
@@ -31,13 +46,13 @@ export interface ScriptDrivable {
  *   straight-line distance + 5 it rejoins the road, checked every eighth frame. Both clear the temporary action.
  * - JoinCarWithRoadSystemGotoCoors searches from the coordinate endpoints and answers "go straight" when fewer
  *   than two route nodes remain after RemoveBadStartNode.
- * The path following and the stuck recovery use the police units' steering and recovery (see WorldPolice). */
+ * The jam clock and temporary-drive actions run over the selected mission. */
 
 /** eCarMission, the ones a script's drive asks for. */
-export type ScriptCarMissionKind='gotoCoords'|'gotoCoordsStraight'|'gotoCoordsAccurate'|'gotoCoordsStraightAccurate'|'gotoCoordsRacing'|'cruise'|'none'
+export type ScriptCarMissionKind='gotoCoords'|'gotoCoordsStraight'|'gotoCoordsAccurate'|'gotoCoordsStraightAccurate'|'gotoCoordsRacing'|'parkPerpendicular'|'cruise'|'none'
  |'ramPlayerFar'|'ramPlayerClose'|'blockPlayerFar'|'blockPlayerClose'|'blockPlayerStop'
  |'ramCarFar'|'ramCarClose'|'blockCarFar'|'blockCarClose'|'blockCarStop'
- |'emergencyStop'|'stopForever'|'escort'|'escortFar'|'driveByFar'|'driveByClose'|'followCarFar'|'followCarClose';
+ |'emergencyStop'|'stopForever'|'escort'|'escortFar'|'driveByFar'|'driveByClose'|'followCarFar'|'followCarClose'|'recordedPath';
 /** eCarMission's numbers for TASK_CAR_MISSION, and the kind each starts as. */
 export const CAR_MISSION:Readonly<Record<number,ScriptCarMissionKind>>={0:'none',1:'cruise',2:'ramPlayerFar',3:'ramPlayerClose',4:'blockPlayerFar',
  5:'blockPlayerClose',6:'blockPlayerStop',10:'emergencyStop',11:'stopForever',15:'ramCarFar',16:'ramCarClose',17:'blockCarFar',18:'blockCarClose',
@@ -48,7 +63,28 @@ export type EscortSide='left'|'right'|'rear'|'front';
 export const escortSide=(mission:number):EscortSide|undefined=>(['left','right','rear','front'] as const)[mission>=65?mission-65:mission-29];
 /** The kinds that follow the road toward a goal (SteerAICarWithPhysicsFollowPath), a moving one for the FARAWAY missions. */
 const ROAD_KINDS:ReadonlySet<ScriptCarMissionKind>=new Set(['gotoCoords','gotoCoordsAccurate','gotoCoordsRacing','ramPlayerFar','blockPlayerFar','ramCarFar','blockCarFar','escortFar','driveByFar','followCarFar']);
-const CLOSE_JAM_KINDS:ReadonlySet<ScriptCarMissionKind>=new Set(['ramPlayerClose','ramCarClose','blockPlayerClose','blockCarClose','driveByClose']);
+const RACING_PATH_NODES=8;
+const RACING_LOOKAHEAD_LINKS=5;
+function racingLink(link:TrafficLink,navigation=link.navigation):RacingLink{
+ const {sameLanes,oppositeLanes,width}=navigation;
+ return {...travel(link,navigation),sameLanes,oppositeLanes,width};
+}
+type RacingRoadWindow=readonly [RacingLink,RacingLink,...RacingLink[]];
+const racingRoadWindows=new WeakMap<readonly TrafficLink[],{current:TrafficLink;next:TrafficLink;navigation:NavigationNode;count:number;links:RacingRoadWindow}>();
+function racingRoadWindow(current:TrafficLink,next:TrafficLink,route:readonly TrafficLink[],navigation:NavigationNode):RacingRoadWindow{
+ const cached=racingRoadWindows.get(route);
+ // A route refill supplies a new array. Advancing within one consumes its first entry.
+ if(cached?.current===current&&cached.next===next&&cached.navigation===navigation&&cached.count===route.length)return cached.links;
+ const links:[RacingLink,RacingLink,...RacingLink[]]=[racingLink(current,navigation),racingLink(next)];
+ for(let i=1;i<Math.min(route.length,RACING_LOOKAHEAD_LINKS);i++)links.push(racingLink(route[i]));
+ racingRoadWindows.set(route,{current,next,navigation,count:route.length,links});
+ return links;
+}
+const PURSUIT_CLOSE_MISSION:Partial<Record<ScriptCarMissionKind,ScriptCarMissionKind>>={
+ ramPlayerFar:'ramPlayerClose',blockPlayerFar:'blockPlayerClose',ramCarFar:'ramCarClose',blockCarFar:'blockCarClose',escortFar:'escort',
+};
+// The supported missions in the iOS UpdateCarAI exclusion masks at 0x10018a548 and 0x10018a6ec.
+const JAM_EXEMPT_MISSIONS:ReadonlySet<ScriptCarMissionKind>=new Set(['none','blockPlayerStop','stopForever','escort','followCarClose']);
 /** MISSION_FOLLOWCAR_CLOSE (iOS 0x1001997d0): headed for the car it follows as any close mission is, and inside the
  * follow distance + 10 its own pedals from the gap and the two speeds (60 x the move speed in 2-D): the gap past the
  * follow distance doubled (five times when short of it), plus the leader's speed less its own; under 0 no gas and a
@@ -66,26 +102,34 @@ export function blockTargetPoint(target:{x:number;y:number},speed:{x:number;y:nu
  const length=Math.hypot(speed.x,speed.y),k=length>MAX_SPEED_TO_ACCOUNT_IN_INTERCEPTING?MAX_SPEED_TO_ACCOUNT_IN_INTERCEPTING/length:1;
  return {x:target.x+speed.x*k*60,y:target.y+speed.y*k*60};
 }
-/** The escort's station beside, behind or ahead of the car it escorts (CCarCtrl::SteerAICarTowardsPointInEscort is
- * unreversed, so the spacing is authored): a lane-width gap beside the pair's widths, or four units past their
- * lengths, native 2-D. */
-export function escortStation(side:EscortSide,target:{position:{x:number;y:number};forward:{x:number;y:number};halfWidth:number;halfLength:number},own:{halfWidth:number;halfLength:number}){
- const right={x:target.forward.y,y:-target.forward.x};
- const across=target.halfWidth+own.halfWidth+2,along=target.halfLength+own.halfLength+4;
- switch(side){
-  case 'left':return {x:target.position.x-right.x*across,y:target.position.y-right.y*across};
-  case 'right':return {x:target.position.x+right.x*across,y:target.position.y+right.y*across};
-  case 'rear':return {x:target.position.x-target.forward.x*along,y:target.position.y-target.forward.y*along};
-  case 'front':return {x:target.position.x+target.forward.x*along,y:target.position.y+target.forward.y*along};
- }
+/** Escort offsets in the lead car's basis, projected onto the ground and advanced by one frame (iOS 0x100199430). */
+export function escortStation(side:EscortSide,target:{position:{x:number;y:number};right:{x:number;y:number};forward:{x:number;y:number};
+ moveSpeed:{x:number;y:number};halfWidth:number;halfLength:number},own:{halfWidth:number;halfLength:number}){
+ const lateral=side==='left'||side==='right';
+ const direction=lateral?target.right:target.forward;
+ const gap=lateral?target.halfWidth+own.halfWidth+2:target.halfLength+own.halfLength+7;
+ const offset=(side==='left'||side==='rear')?-gap:gap;
+ return {x:target.position.x+direction.x*offset+target.moveSpeed.x,y:target.position.y+direction.y*offset+target.moveSpeed.y};
 }
-/** Where the player is, for the missions against him: his position, the car he drives (if any) and his speed, renderer
- * space, units a second. */
-export interface ScriptCarPlayer{position:{x:number;y:number;z:number};vehicle?:WorldCar;velocity:{x:number;y:number;z:number}}
+interface PursuitVehicle extends ScriptVehicleBody {
+ readonly nativeBody?:Pick<ScriptDrivable['nativeBody'],'boundsMax'>;
+ readonly assets?:{collision?:{bounds:{max:readonly number[]}}};
+}
+export interface ScriptVehicleTarget extends PursuitVehicle {readonly disposed:boolean}
+/** The player's position and facing, or the vehicle he is in, with speed in renderer units per second. */
+export interface ScriptCarPlayer{position:{x:number;y:number;z:number};heading?:number;vehicle?:PursuitVehicle;velocity:{x:number;y:number;z:number}}
 /** SteerAICarWithPhysics_OnlyMission's MISSION_NONE (VC): no swerve or gas, half brake, the handbrake on. */
 /** The last-resort unstick: seconds without headway, and how near the player it never happens. */
 export const UNSTICK_SECONDS=8,UNSTICK_NEAR=15;
+const UNSTICK_MAX_ROAD_DISTANCE=50;
 export const HOLD:Pedals={swerve:0,accel:0,brake:.5,handbrake:true};
+const COAST:Pedals={swerve:0,accel:0,brake:0,handbrake:false};
+const WAIT_FOR_ROAD:Pedals={...COAST,brake:Math.fround(.2)};
+function nativeAutopilot(pedals:Pedals,bmxPedalBurst?:Pedals['bmxPedalBurst']){
+ const native:NonNullable<NonNullable<WorldCar['autopilot']>['native']>={steerAngle:pedals.swerve,gas:pedals.accel,brake:pedals.brake,handbrake:pedals.handbrake};
+ if(bmxPedalBurst!==undefined)native.bmxPedalBurst=bmxPedalBurst;
+ return {steering:0,throttle:0,brake:0,handbrake:false,native};
+}
 /** eCarDrivingStyle. */
 export const DRIVINGSTYLE={stopForCars:0,slowDownForCars:1,avoidCars:2,ploughThrough:3,stopForCarsIgnoreLights:4,avoidCarsObeyLights:5,avoidCarsStopForPedsObeyLights:6} as const;
 /** CCarCtrl::CreateCarForScript's cruise speed. */
@@ -96,18 +140,24 @@ interface Mission{
  /** m_vecDestinationCoors, renderer space. */
  goal:{x:number;y:number;z:number};
  cruise:number;style:number;straightLineDistance:number;
+ /** CAutoPilot's road speed code and smoothed multiplier, retained when a new mission takes over. */
+ speedCode?:number;speedMult?:number;
  link?:TrafficLink;previousLink?:TrafficLink;lane:number;nextLane:number;route:TrafficLink[];cruiseNext?:TrafficLink;joinedAt:number;
+ waitingForApproach?:boolean;
+ parking?:{link:TrafficLink;phase:'approach'|'final'|'stopping'};
+ parked?:true;
  roadControl?:{signalMs:number;light:boolean;bridge:boolean;trafficSpeed:number};
+ /** The active recording slot supplies live path steering until it stops. */
+ recordedPath?:RecordedPathSteering;
  /** CAutoPilot's lane-change countdown (field_50), which PickNextNodeRandomly runs down. */
  laneCountdown?:number;
- stuck:number;recoveryMode:number;lastRecovery:number;recovery?:{kind:number;remaining:number};
- lastCloseProgress?:number;
+ jam?:CarAIJamState;
  /** Seconds without headway, for the last-resort unstick. */
  jammed?:number;
  /** m_nTempAction and its deadline in simulation seconds (m_nTempActionTime). */
- temp?:{action:number;until:number};
- /** m_TargetEntity for the car missions; nothing for the player's. */
- target?:WorldCar;
+ temp?:{action:number;until:number;recoveryMode?:number};
+ /** m_TargetEntity. Null is a missing named vehicle, undefined is for a mission aimed at the player. */
+ target?:ScriptVehicleTarget|null;
  escort?:EscortSide;
  /** When the moving goal's route was last worked out, and for where. */
  routeAt?:number;routeGoal?:{x:number;y:number;z:number};
@@ -115,6 +165,10 @@ interface Mission{
  followDistance?:number;
  /** m_nRandomSeed's low byte, for the ram's side. */
  seed:number;
+}
+function deferRoadApproach(m:Mission){
+ m.waitingForApproach=true;m.jam=undefined;m.jammed=0;
+ return COAST;
 }
 export interface CoordinateDriveTaskOptions{mode:number;cruise:number;style:number;driverSeated?:()=>boolean;targetBlocked?:(goal:Mission['goal'])=>boolean}
 export interface ScriptCarTaskHandle{running():boolean;cancel():void}
@@ -138,38 +192,44 @@ export function scriptTempActionPedals(action:number,remainingMs:number,o:{follo
   case TEMPACT.goForward:return {swerve:0,accel:.5,brake:0,handbrake:false};
   case TEMPACT.swirveLeft:case TEMPACT.swirveLeftStop:return swirvePedals(false,remainingMs);
   case TEMPACT.swirveRight:case TEMPACT.swirveRightStop:return swirvePedals(true,remainingMs);
-  case TEMPACT.reverseLeft:return back(1);
-  case TEMPACT.reverseRight:return back(-1);
+  case TEMPACT.reverseLeft:return tempActionPedals('reverseLeft',remainingMs,o);
+  case TEMPACT.reverseRight:return tempActionPedals('reverseRight',remainingMs,o);
   case TEMPACT.reverseStraight:return back(0);
   case TEMPACT.brake:return {swerve:0,accel:0,brake:1,handbrake:false};
   default:return undefined;
  }
 }
-export type ScriptCarPaths={areas:ReadonlyMap<number,PathArea>;loadAround(x:number,z:number):Promise<void>};
+type PathFocus={x:number;z:number};
+export type ScriptCarPaths={areas:ReadonlyMap<number,PathArea>;hasArea?(x:number,z:number):boolean;
+ loadAround(x:number,z:number,missionVehicles?:readonly PathFocus[]):Promise<void>};
 type Paths=ScriptCarPaths;
 
 const toNative=(v:{x:number;y:number;z:number})=>({x:v.x,y:-v.z,z:v.y});
-const moveSpeedMagnitude=(car:ScriptDrivable)=>{const v=car.car.body.linvel();return Math.hypot(v.x,v.y,v.z)/50;};
+const moveSpeedMagnitude=(car:ScriptVehicleBody)=>{const v=car.car.body.linvel();return Math.hypot(v.x,v.y,v.z)/50;};
 
 export class ScriptCarMissions{
  private missions=new Map<ScriptDrivable,Mission>();
  private coordinateTasks=new WeakMap<ScriptDrivable,CoordinateDriveTask>();
  private playerHandoffs=new WeakSet<ScriptDrivable>();
- private seconds=0;private frame=0;private lastLoad=-Infinity;
+ private seconds=0;private gameTimeMs=0;private frame=0;private lastLoad=-Infinity;
  /** The player, for the missions against him; with none, those missions hold the car still. */
  player?:()=>ScriptCarPlayer;
+ weatherRegion?:()=>number;
  /** The loaded collision under a renderer (x, z), looking down from height `from`, or undefined where none is
   * streamed in. */
  ground?:(x:number,z:number,from:number)=>number|undefined;
  /** The vehicles on the road as CCarCtrl's danger scans read them (WorldCar.dangerView), each with the vehicle itself
   * so a car finds its own. */
- traffic?:()=>Iterable<DangerView&{vehicle:object}>;
+ traffic?:()=>Iterable<TrafficDangerView>;
+ readonly roadStandoff=new RoadTrafficStandoff();
+ private trafficSample?:{views:TrafficDangerView[];byVehicle:Map<object,TrafficDangerView>};
  roadHazards?:()=>RoadTrafficHazards;
  weaveTraffic?:()=>WeaveTraffic;
+ onParked?:(car:ScriptDrivable)=>void;
  constructor(private paths:()=>Paths|undefined,private random:()=>number=Math.random){}
  /** TASK_CAR_MISSION: CTaskComplexCarDriveMission sets the autopilot's mission, target, cruise speed and style.
   * Missions the browser does not drive give nothing back. */
- carMission(car:ScriptDrivable,o:{mission:number;target?:WorldCar;cruise:number;style:number;
+ carMission(car:ScriptDrivable,o:{mission:number;target?:ScriptDrivable;cruise:number;style:number;
   /** m_TargetEntity is the player (CGangWars::CreateAttackWave's drive-by car); a drive-by with neither clears. */
   targetPlayer?:boolean}){
   const kind=CAR_MISSION[o.mission];if(kind===undefined)return false;
@@ -180,17 +240,32 @@ export class ScriptCarMissions{
   const existing=this.missions.get(car),m:Mission={...this.idle(car,existing?.straightLineDistance),kind,cruise:o.cruise,style:o.style,target:needsCar||kind.startsWith('driveBy')?o.target:undefined,
    escort:kind.startsWith('escort')?escortSide(o.mission):undefined,seed:Math.floor(this.random()*32768)};
   this.activate(car,m);
-  if(ROAD_KINDS.has(kind)){const goal=this.targetPosition(m);if(goal){m.goal=goal;this.route(car,m);m.routeAt=this.seconds;m.routeGoal={...goal};}}
+  if(ROAD_KINDS.has(kind)){const goal=this.targetPosition(m);if(goal)this.routeToTarget(car,m,goal);}
   return true;
  }
  /** SET_CAR_FOLLOW_CAR (iOS 0x1001fbf90): CCarAI::TellCarToFollowOtherCar (0x10018c710) makes the leader the target,
   * joins the road system, sets MISSION_FOLLOWCAR_FARAWAY, the engine (the host's), a cruise speed of at least 6 and the
   * follow distance truncated into its byte. */
- followCar(car:ScriptDrivable,leader:WorldCar,o:{distance:number;cruise:number;style:number}){
-  const existing=this.missions.get(car),m:Mission={...this.idle(car,existing?.straightLineDistance),kind:'followCarFar',cruise:Math.max(o.cruise,6),style:o.style,
-   target:leader,followDistance:Math.trunc(o.distance)&255,seed:Math.floor(this.random()*32768)};
+ followCar(car:ScriptDrivable,leader:ScriptVehicleTarget|undefined,distance:number){
+  const m=this.missions.get(car)??this.idle(car);
+  m.kind='followCarFar';m.target=leader??null;m.cruise=Math.max(m.cruise,6);m.followDistance=Math.trunc(distance)&255;
   this.activate(car,m);
-  const goal=this.targetPosition(m);if(goal){m.goal=goal;this.route(car,m);m.routeAt=this.seconds;m.routeGoal={...goal};}
+  m.joinedAt=this.seconds;
+  const goal=this.targetPosition(m);
+  if(goal)this.routeToTarget(car,m,goal);
+  else this.route(car,m);
+ }
+ /** CVehicleRecording assigns MISSION_FOLLOW_RECORDED_PATH to the car's autopilot. */
+ followRecordedPath(car:ScriptDrivable,drive:RecordedPathSteering){
+  const m=this.missions.get(car)??this.idle(car);
+  m.kind='recordedPath';m.recordedPath=drive;
+  this.activate(car,m);
+ }
+ /** The four SET_CAR_ESCORT_CAR commands write the target and mission, leaving the other autopilot fields alone. */
+ escortCar(car:ScriptDrivable,leader:ScriptDrivable|undefined,side:EscortSide){
+  const m=this.missions.get(car)??this.idle(car);
+  m.kind='escort';m.target=leader??null;m.escort=side;
+  this.activate(car,m);
  }
  /** SET_CAR_CRUISE_SPEED and SET_CAR_DRIVING_STYLE write CAutoPilot's own fields, which its steering reads each frame:
   * a mission already under way takes the new value. */
@@ -200,12 +275,17 @@ export class ScriptCarMissions{
   return m?{cruiseSpeed:m.cruise,drivingStyle:m.style}:car.autopilotFields;
  }
  /** Where the mission's target is: the target car, or the player (FindPlayerCoors). */
- private targetPosition(m:Mission){
+ private targetPosition(m:Mission,player?:ScriptCarPlayer){
+  if(m.target===null)return;
   if(m.target)return m.target.disposed?undefined:{...m.target.car.body.translation()};
-  const player=this.player?.();return player?{...(player.vehicle?player.vehicle.car.body.translation():player.position)}:undefined;
+  player??=this.player?.();return player?{...(player.vehicle?player.vehicle.car.body.translation():player.position)}:undefined;
  }
  /** Whether the car's autopilot has a mission, independent of the driver task. */
  driving(car:ScriptDrivable){const m=this.missions.get(car);return !!m&&m.kind!=='none';}
+ hasActiveParking(){
+  for(const [car,m] of this.missions)if(m.kind==='parkPerpendicular'&&!car.disposed)return true;
+  return false;
+ }
  carTaskRunning(car:ScriptDrivable){return this.coordinateTasks.has(car)||this.driving(car)||this.inTempAction(car);}
  /** Whether a temporary action still runs on the car (TASK_CAR_TEMP_ACTION's CTaskSimpleCarDrive). */
  inTempAction(car:ScriptDrivable){return !!this.missions.get(car)?.temp;}
@@ -220,24 +300,32 @@ export class ScriptCarMissions{
  wander(car:ScriptDrivable,o:{cruise:number;style:number}){
   const existing=this.missions.get(car),m:Mission={...this.idle(car,existing?.straightLineDistance),kind:'cruise',cruise:o.cruise,style:o.style};
   this.activate(car,m);
-  const paths=this.paths();if(!paths)return;
-  const p=car.car.body.translation();m.link=joinCarWithRoadSystem(paths.areas,{x:p.x,y:-p.z,z:p.y},this.forward(car));
+  const paths=this.paths();
+  if(paths)m.link=joinCarWithRoadSystem(paths.areas,toNative(car.car.body.translation()),this.forward(car));
+  return m;
  }
  mission(car:ScriptDrivable){return this.missions.get(car)?.kind;}
- weaveEscortTarget(car:ScriptDrivable){const m=this.missions.get(car);return m?.kind==='escort'?m.target:undefined;}
+ /** PossiblyRemoveVehicle keeps a convoy vehicle while its autopilot has a live target. */
+ keepsConvoyVehicle(car:ScriptDrivable){
+  const target=car.partOfConvoy?this.missions.get(car)?.target:undefined;
+  return !!target&&!target.disposed;
+ }
+ weaveEscortTarget(car:ScriptDrivable){const m=this.missions.get(car);return m?.kind==='escort'?m.target??undefined:undefined;}
  /** One-shot assignment to the car's autopilot, not the driver's CTaskComplexDriveToPoint. */
  /** `racing`: MISSION_GOTOCOORDINATES_RACING, which UpdateCarAI never turns straight however near the point. CCarAI::
   * GetCarToGoToCoorsRacing (TASK_CAR_DRIVE_TO_COORD's mode 3) sets it 'always'; CAR_GOTO_COORDINATES_RACING (iOS
   * 0x1001f23f0) goes STRAIGHTLINE when JoinCarWithRoadSystemGotoCoors finds no road route ('orStraight'). */
  gotoCoords(car:ScriptDrivable,goal:{x:number;y:number;z:number},o:{accurate?:boolean;straight?:boolean;racing?:'always'|'orStraight';cruise:number;style:number;straightLineDistance?:number}){
-  const existing=this.missions.get(car),road=!o.straight||o.racing?this.coordinateRoad(car,goal):undefined;
+  const existing=this.missions.get(car),road=!o.straight||o.racing?this.coordinateRoad(car,goal,undefined,!!o.racing):undefined;
   const kind:ScriptCarMissionKind=o.racing?(o.racing==='orStraight'&&!road?.found?'gotoCoordsStraight':'gotoCoordsRacing')
    :road?.found?(o.accurate?'gotoCoordsAccurate':'gotoCoords'):(o.accurate?'gotoCoordsStraightAccurate':'gotoCoordsStraight');
+  const route=road?.route??existing?.route??[];
   const m:Mission={kind,goal:{...goal},cruise:o.cruise,style:o.style,straightLineDistance:o.straightLineDistance??existing?.straightLineDistance??20,
-   lane:0,nextLane:0,route:road?.route??existing?.route??[],link:road?road.link:existing?.link,joinedAt:-Infinity,
-   stuck:0,recoveryMode:0,lastRecovery:-Infinity,seed:existing?.seed??0,
+   lane:0,nextLane:0,route,link:road?road.link:existing?.link,joinedAt:-Infinity,
+   seed:existing?.seed??0,
    target:existing?.target,escort:existing?.escort,followDistance:existing?.followDistance};
   this.activate(car,m);
+  if(m.jam)m.jam.timeToStartMission=this.gameTimeMs;
   return m;
  }
  startCoordinateTask(car:ScriptDrivable,goal:Mission['goal'],o:CoordinateDriveTaskOptions):ScriptCarTaskHandle{
@@ -257,7 +345,7 @@ export class ScriptCarMissions{
   const task=this.coordinateTasks.get(car);if(!task)return false;
   this.coordinateTasks.delete(car);
   const m=this.missions.get(car);
-  if(m&&!car.disposed)Object.assign(m,task.original);
+  if(m&&!car.disposed){this.clearParking(car,m);Object.assign(m,task.original);}
   return true;
  }
  /** CTaskComplexDriveToPoint::Drive, and the per-mode CCarAI helpers it calls with setCruiseSpeed=false. */
@@ -265,6 +353,9 @@ export class ScriptCarMissions{
   const task=this.coordinateTasks.get(car);if(!task)return m;
   if(task.driverSeated?.()===false){this.finishCoordinateTask(car);return m;}
   const {goal,mode,style}=task;
+  // GetCarToGoToCoors (iOS 0x10018bad8) accepts parking as an active mission.
+  // Once the bay is reached, the queued leave task takes over after braking.
+  if(m.parking?.phase==='stopping'||mode===0&&m.kind==='parkPerpendicular')return m;
   // Both SCM drive-to-point forms use radius -1. Their arrival gate uses 3D distance, not UpdateCarAI's XY stop.
   if(m.kind==='none'&&Math.hypot(goal.x-p.x,goal.y-p.y,goal.z-p.z)<3){this.finishCoordinateTask(car);return m;}
   // The recurring Drive refills a zero byte even when the supplied speed was nonpositive at setup.
@@ -285,7 +376,7 @@ export class ScriptCarMissions{
  /** SET_CAR_STRAIGHT_LINE_DISTANCE: m_nStraightLineDistance (a byte). */
  setStraightLineDistance(car:ScriptDrivable,distance:number){const m=this.missions.get(car);if(m)m.straightLineDistance=distance&255;else this.missions.set(car,this.idle(car,distance&255));}
  /** Only the autopilot mission clears here. A seated coordinate task can dispatch it again. */
- clear(car:ScriptDrivable){const m=this.missions.get(car);if(m)m.kind='none';}
+ clear(car:ScriptDrivable){const m=this.missions.get(car);if(m){this.clearParking(car,m);m.kind='none';}}
  cancelCarTask(car:ScriptDrivable){if(!this.finishCoordinateTask(car))this.clear(car);}
  /** The restored autopilot can keep its fields without driving while CJ has the controls. */
  releasePlayerCar(car:ScriptDrivable){
@@ -294,64 +385,144 @@ export class ScriptCarMissions{
   if(car.honkAtPed!==undefined)car.honkAtPed=false;
   if(car.stoppedForLight!==undefined)car.stoppedForLight=false;
   if(car.disposed){this.forget(car);return;}
-  const m=this.missions.get(car);if(m)m.roadControl=undefined;
+  const m=this.missions.get(car);if(m){this.clearParking(car,m);m.roadControl=undefined;}
   this.playerHandoffs.add(car);
  }
- forget(car:ScriptDrivable){this.coordinateTasks.delete(car);this.playerHandoffs.delete(car);this.missions.delete(car);}
- private activate(car:ScriptDrivable,m:Mission){this.playerHandoffs.delete(car);this.missions.set(car,m);}
+ forget(car:ScriptDrivable){const m=this.missions.get(car);if(m)this.clearParking(car,m);this.coordinateTasks.delete(car);this.playerHandoffs.delete(car);this.missions.delete(car);if(car.needsGhostRoad)car.scriptGhostRoad=undefined;}
+ private activate(car:ScriptDrivable,m:Mission){
+  const previous=this.missions.get(car);
+  m.parked=undefined;
+  if(previous&&(previous!==m||m.kind!=='parkPerpendicular'&&m.kind!=='stopForever'))this.clearParking(car,previous);
+  if(previous&&previous!==m){m.speedCode=previous.speedCode;m.speedMult=previous.speedMult;m.jam=previous.jam;}
+  this.playerHandoffs.delete(car);this.missions.set(car,m);
+ }
+ private clearParking(car:ScriptDrivable,m:Mission){
+  m.parked=undefined;
+  if(!m.parking)return;
+  m.parking=undefined;
+  if(car.parkingManeuver!==undefined)car.parkingManeuver=false;
+  if(car.parkingBrake!==undefined)car.parkingBrake=false;
+ }
+ private beginParking(car:ScriptDrivable,m:Mission,link:TrafficLink,now:number){
+  m.kind='parkPerpendicular';m.parking={link,phase:'approach'};
+  m.temp=undefined;m.jammed=0;
+  const jam=m.jam??=newCarAIJamState(now);
+  jam.timeToStartMission=(now+2000)>>>0;jam.timeSwitchedToRealPhysics=now;
+  if(car.parkingManeuver!==undefined)car.parkingManeuver=true;
+ }
+ private finishParking(car:ScriptDrivable,m:Mission){
+  const body=car.car.body,v=body.linvel(),w=body.angvel();
+  if(!canPedStepOutCar(1,toNative({x:v.x/50,y:v.y/50,z:v.z/50}),toNative({x:w.x/50,y:w.y/50,z:w.z/50})))return;
+  this.finishCoordinateTask(car);
+  this.clearParking(car,m);
+  try{this.onParked?.(car);}finally{
+   m.kind='stopForever';m.parked=true;car.autopilot=undefined;
+  }
+ }
  private idle(car:ScriptDrivable,straightLineDistance=20):Mission{
   const cruise=(car.autopilotFields?.cruiseSpeed??(car.missionCar?CREATED_CRUISE_SPEED:10))&255;
-  return {kind:'none',goal:{x:0,y:0,z:0},cruise,style:car.autopilotFields?.drivingStyle??0,straightLineDistance,lane:0,nextLane:0,route:[],joinedAt:-Infinity,stuck:0,recoveryMode:0,lastRecovery:-Infinity,seed:0};
+  return {kind:'none',goal:{x:0,y:0,z:0},cruise,style:car.autopilotFields?.drivingStyle??0,straightLineDistance,lane:0,nextLane:0,route:[],joinedAt:-Infinity,seed:0};
  }
- /** Whether a moving target has no route from the heading-biased road entry used by chase tasks. */
- private join(car:ScriptDrivable,goal:{x:number;y:number;z:number}){
-  const paths=this.paths();if(!paths)return true;
-  const p=car.car.body.translation(),f=this.forward(car);
-  const link=joinCarWithRoadSystem(paths.areas,{x:p.x,y:-p.z,z:p.y},f);if(!link)return true;
-  const route=findTrafficRoute(paths.areas,link.to,goal);
-  return !route||route.length<1;
- }
- private coordinateRoad(car:ScriptDrivable,goal:Mission['goal']):{found:boolean;link?:TrafficLink;route:TrafficLink[]}{
-  const paths=this.paths();if(!paths)return {found:false,route:[]};
-  const position=toNative(car.car.body.translation()),entry=findCoordinateTrafficJoin(paths.areas,position,toNative(goal));
+ private coordinateRoad(car:ScriptDrivable,goal:Mission['goal'],fallback?:TrafficLink,racing=false):{found:boolean;link?:TrafficLink;route:TrafficLink[]}{
+  const paths=this.paths();if(!paths)return {found:false,link:fallback,route:[]};
+  const at=car.car.body.translation();
+  if(paths.hasArea?.(at.x,at.z)===false)return {found:false,link:fallback,route:[]};
+  const position=toNative(at),entry=findCoordinateTrafficJoin(paths.areas,position,toNative(goal),racing?RACING_PATH_NODES-1:undefined);
   if(entry)return {found:true,...entry};
-  return {found:false,link:joinCarWithRoadSystem(paths.areas,position,this.forward(car)),route:[]};
+  const link=fallback??joinCarWithRoadSystem(paths.areas,position,this.forward(car));
+  // JoinCarWithRoadSystem keeps a current and next navigation link even when the racing path buffer is empty.
+  if(racing&&link)return {found:false,link:trafficApproachLink(paths.areas,link,position),route:[link]};
+  return {found:false,link,route:[]};
  }
- private route(car:ScriptDrivable,m:Mission){
+ /** JoinCarWithRoadSystemGotoCoors (iOS 0x10019838c) installs the approach from the car's current position.
+  * A route rejected by RemoveBadStartNode leaves the close mission active and falls back to its local road link. */
+ private rejoinPursuitRoad(car:ScriptDrivable,m:Mission,goal:Mission['goal'],kind:ScriptCarMissionKind){
+  const {found,link,route}=this.coordinateRoad(car,goal);
+  m.link=link;m.route=route;m.previousLink=m.cruiseNext=undefined;m.lane=m.nextLane=0;
+  if(!found)return;
+  m.kind=kind;m.joinedAt=m.routeAt=this.seconds;m.routeGoal={...goal};
+  if(kind==='ramPlayerFar'||kind==='blockPlayerFar'){
+   this.stopPursuitSiren(car);
+  }
+ }
+ private startPursuitSiren(car:ScriptDrivable){
+  if(car.siren!==undefined&&car.modelId!==undefined&&NATIVE_SIREN_MODELS.has(car.modelId))car.siren=true;
+ }
+ private stopPursuitSiren(car:ScriptDrivable){
+  if(car.horn)car.horn.counter=0;
+  if(car.siren!==undefined)car.siren=false;
+ }
+ private routeToTarget(car:ScriptDrivable,m:Mission,goal:Mission['goal'],keepCurrentLink=false,position?:Mission['goal']){
+  m.goal=m.routeGoal=goal;m.routeAt=this.seconds;
+  this.route(car,m,keepCurrentLink,position);
+ }
+ private route(car:ScriptDrivable,m:Mission,keepCurrentLink=false,position?:Mission['goal']){
   const paths=this.paths();if(!paths)return;
+  const link=m.link;
+  // PickNextNodeToChaseCar starts from the node the car is already heading for. Moving the goal does not rejoin
+  // the road from the car's position, which can select the last node again and send the car back through a turn.
+  if(keepCurrentLink&&link&&[link.from,link.to].every(node=>paths.areas.get(node.address.area)?.nodes[node.address.node]===node)){
+   m.route=findTrafficRoute(paths.areas,link.to,m.goal)??[];
+   m.cruiseNext=undefined;
+   return;
+  }
   m.lane=m.nextLane=0;m.cruiseNext=m.previousLink=undefined;
   if(m.kind.startsWith('gotoCoords')){
-   const {link,route}=this.coordinateRoad(car,m.goal);
+   const {link,route}=this.coordinateRoad(car,m.goal,undefined,m.kind==='gotoCoordsRacing');
    m.link=link;m.route=route;return;
   }
-  const p=car.car.body.translation();
-  m.link=joinCarWithRoadSystem(paths.areas,{x:p.x,y:-p.z,z:p.y},this.forward(car));
-  m.route=m.link?findTrafficRoute(paths.areas,m.link.to,m.goal)??[]:[];
+  m.link=joinCarWithRoadSystem(paths.areas,toNative(position??car.car.body.translation()),this.forward(car));
+  m.route=m.link&&m.target!==null?findTrafficRoute(paths.areas,m.link.to,m.goal)??[]:[];
+ }
+ private nextRoadLink(m:Mission,areas:Paths['areas'],link:TrafficLink,position:FollowPathCar['position'],goal:FollowPathCar['position']){
+  const planned=m.route[0];
+  if(planned||m.kind.startsWith('gotoCoords'))return planned;
+  if(m.cruiseNext?.from!==link.to)m.cruiseNext=chaseRoadContinuation(areas,link,position,goal);
+  return m.cruiseNext;
+ }
+ /** The physics driver can leave its road at a node decision (iOS 0x10019a8d0). Ghost cars still travel by links. */
+ private selectRuralPursuitRoad(m:Mission,areas:Paths['areas'],state:FollowPathCar){
+  const close=PURSUIT_CLOSE_MISSION[m.kind],link=m.link;
+  if(!close||!link)return false;
+  const region=this.weatherRegion?.();
+  if(region!==WEATHER_REGION.default&&region!==WEATHER_REGION.desert)return false;
+  const navigation=link.approachReference?resolveTrafficNavigation(areas,link):link.navigation;
+  if(!navigation)return false;
+  const goal=toNative(m.goal),next=this.nextRoadLink(m,areas,link,state.position,goal),current=travel(link,navigation);
+  const point=lanePoint(current,m.lane);
+  const atNode=next?shouldPickNextNode(state,current,m.lane,travel(next),m.nextLane):
+   Math.hypot(state.position.x-point.x,state.position.y-point.y)<DISTANCE_TO_NEXT_NODE_TO_SELECT_NEW;
+  if(!atNode)return false;
+  const route=findRuralChaseRoute(areas,link.to,state.position,goal);
+  m.route=route??[];m.cruiseNext=undefined;
+  if(!route)m.kind=close;
+  return route!==undefined;
  }
  /** SteerAICarWithPhysics_OnlyMission's close missions, or nothing for the others. */
- private closePedals(car:ScriptDrivable,m:Mission,state:FollowPathCar,weave?:SteeringHeading):Pedals|undefined{
-  const player=this.player?.();
-  const speedOf=(c:ScriptDrivable)=>{const v=c.car.body.linvel();return {x:v.x/50,y:-v.z/50};};
-  const targetNative=()=>{
-   if(m.target){const t=m.target.car.body.translation();return {at:{x:t.x,y:-t.z},speed:speedOf(m.target)};}
+ private closePedals(car:ScriptDrivable,m:Mission,state:FollowPathCar&{position:{z:number}},weave?:SteeringHeading):Pedals|undefined{
+  const speedOf=(c:ScriptVehicleBody)=>{const v=c.car.body.linvel();return {x:v.x/50,y:-v.z/50};};
+  const targetNative=(player?:ScriptCarPlayer)=>{
+   if(m.target)return {at:toNative(m.target.car.body.translation()),speed:speedOf(m.target)};
+   player??=this.player?.();
    if(!player)return undefined;
-   if(player.vehicle){const t=player.vehicle.car.body.translation();return {at:{x:t.x,y:-t.z},speed:speedOf(player.vehicle)};}
-   return {at:{x:player.position.x,y:-player.position.z},speed:{x:player.velocity.x/50,y:-player.velocity.z/50}};
+   if(player.vehicle)return {at:toNative(player.vehicle.car.body.translation()),speed:speedOf(player.vehicle)};
+   return {at:toNative(player.position),speed:{x:player.velocity.x/50,y:-player.velocity.z/50}};
   };
   switch(m.kind){
    case 'ramPlayerClose':{
-    const t=targetNative();if(!t)return {swerve:0,accel:0,brake:1,handbrake:false};
+    const player=this.player?.(),t=targetNative(player);if(!t)return {swerve:0,accel:0,brake:1,handbrake:false};
     const v=player?.vehicle,vr=v?.car.body.rotation(),vq=vr&&new Quaternion(vr.x,vr.y,vr.z,vr.w),speed=v?.car.body.linvel();
     const vf=vq&&toNative(new Vector3(0,0,-1).applyQuaternion(vq)),vright=vq&&toNative(new Vector3(1,0,0).applyQuaternion(vq));
+    const halfWidth=v?.nativeBody?.boundsMax.x??v?.assets?.collision?.bounds.max[0];
     const ram=ramPlayerCloseTarget({seed:m.seed,player:t.at,car:{position:state.position,forward:state.forward3,halfWidth:car.nativeBody.boundsMax.x,moveSpeed:state.moveSpeed},
-     playerVehicle:v&&vf&&vright&&speed?{forward:vf,right:vright,halfWidth:v.nativeBody.boundsMax.x,moveSpeed:{x:speed.x/50,y:-speed.z/50,z:speed.y/50}}:undefined});
+     playerVehicle:vf&&vright&&speed&&halfWidth!==undefined?{forward:vf,right:vright,halfWidth,moveSpeed:{x:speed.x/50,y:-speed.z/50,z:speed.y/50}}:undefined});
     if(ram.turn&&!m.temp)m.temp={action:ram.turn==='left'?TEMPACT.turnLeft:TEMPACT.turnRight,until:this.seconds+.25};
     return steerHeadingForTarget(state,ram.target,m.cruise,weave);
    }
    case 'ramCarClose':{const t=targetNative();return t?steerHeadingForTarget(state,t.at,m.cruise,weave):undefined;}
    case 'followCarClose':{
     const t=targetNative();if(!t||!m.target)return undefined;
-    const a=car.car.body.translation(),b=m.target.car.body.translation();
+    const a=state.position,b=t.at;
     return followCarClosePedals(steerHeadingForTarget(state,t.at,m.cruise,weave),Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z),m.followDistance??0,Math.hypot(t.speed.x,t.speed.y),Math.hypot(state.moveSpeed.x,state.moveSpeed.y));
    }
    // MISSION_DO_DRIVEBY_CLOSE (iOS 0x100199968): heading for the point 10 units off the target square to the line from
@@ -378,57 +549,69 @@ export class ScriptCarMissions{
     return {swerve:0,accel:0,brake:1,handbrake:true};
    }
    case 'escort':{
-    const target=m.target;if(!target)return undefined;
-    const tp=target.car.body.translation(),tr=target.car.body.rotation(),tf=toNative(new Vector3(0,0,-1).applyQuaternion(new Quaternion(tr.x,tr.y,tr.z,tr.w)));
-    const fl=Math.hypot(tf.x,tf.y)||1,forward={x:tf.x/fl,y:tf.y/fl},b=target.nativeBody,o=car.nativeBody;
-    const station=escortStation(m.escort??'rear',{position:{x:tp.x,y:-tp.z},forward,halfWidth:b.boundsMax.x,halfLength:b.boundsMax.y},{halfWidth:o.boundsMax.x,halfLength:o.boundsMax.y});
-    // Aim a few units down the escorted car's line from the station, and hold its speed, closing the gap along it.
-    const ts=speedOf(target),targetSpeed=(ts.x*forward.x+ts.y*forward.y)*60;
-    const behind=(station.x-state.position.x)*forward.x+(station.y-state.position.y)*forward.y;
-    const aim={x:station.x+forward.x*5,y:station.y+forward.y*5};
-    return steerHeadingForTarget(state,aim,Math.max(0,Math.min(m.cruise,targetSpeed+behind*2)));
+    const target=m.target;if(!target?.nativeBody)return undefined;
+    const body=target.car.body,p=body.translation(),r=body.rotation(),v=body.linvel();
+    const q=new Quaternion(r.x,r.y,r.z,r.w),forward=toNative(new Vector3(0,0,-1).applyQuaternion(q));
+    const right=toNative(new Vector3(1,0,0).applyQuaternion(q)),moveSpeed={x:v.x/50,y:-v.z/50,z:v.y/50};
+    const b=target.nativeBody.boundsMax,o=car.nativeBody.boundsMax;
+    const station=escortStation(m.escort??'rear',{position:{x:p.x,y:-p.z},right,forward,moveSpeed,halfWidth:b.x,halfLength:b.y},{halfWidth:o.x,halfLength:o.y});
+    return steerInEscort(state,station,forward,moveSpeed,weave);
    }
   }
   return undefined;
  }
- private forward3(car:ScriptDrivable){const q=car.car.body.rotation();return toNative(new Vector3(0,0,-1).applyQuaternion(new Quaternion(q.x,q.y,q.z,q.w)));}
+ private forward3(car:ScriptVehicleBody){const q=car.car.body.rotation();return toNative(new Vector3(0,0,-1).applyQuaternion(new Quaternion(q.x,q.y,q.z,q.w)));}
  private forward(car:ScriptDrivable){const f=this.forward3(car),l=Math.hypot(f.x,f.y)||1;return {x:f.x/l,y:f.y/l};}
  /** A car SET_CAR_COORDINATES moved: JoinCarWithRoadSystem for a cruise from where it now stands, and the road route
   * worked out again for the missions that drive to a point or at the player. */
  rejoinRoads(car:ScriptDrivable){
   const m=this.missions.get(car);if(!m)return;
-  m.link=m.previousLink=undefined;m.cruiseNext=undefined;m.route=[];
+  m.link=m.previousLink=undefined;m.cruiseNext=undefined;m.route=[];m.waitingForApproach=undefined;
   if(m.kind!=='cruise'&&ROAD_KINDS.has(m.kind))this.route(car,m);
  }
  /** CAutoPilot's m_startingRouteNode and m_currentAddress for a car on a mission: the ends of the link it drives. */
  routeNodes(car:ScriptDrivable){const link=this.missions.get(car)?.link;return link&&{starting:link.from,current:link.to};}
  /** The loaded car path areas the script's node questions search (CPathFind searches only the areas it has loaded),
   * kept streaming round `around` as the missions keep them. Nothing until the first load has finished. */
- pathAreas(around?:{x:number;z:number}){
+ pathAreas(around?:PathFocus){
   const paths=this.paths();
-  if(paths&&around&&this.seconds-this.lastLoad>2){this.lastLoad=this.seconds;void paths.loadAround(around.x,around.z).catch(()=>{});}
+  this.loadPathNeighborhood(paths,around);
   return paths?.areas;
+ }
+ private loadPathNeighborhood(paths:ScriptCarPaths|undefined,around:PathFocus|undefined){
+  if(!paths||!around||this.seconds-this.lastLoad<=2)return;
+  this.lastLoad=this.seconds;
+  const vehicles:PathFocus[]=[];
+  for(const car of this.missions.keys())if(car.missionCar&&!car.disposed&&!car.wrecked)vehicles.push(car.car.body.translation());
+  void paths.loadAround(around.x,around.z,vehicles).catch(()=>{});
  }
  /** One frame for every car a script is driving: UpdateCarAI's mission switching, then the steering. */
  step(dt:number,around?:{x:number;z:number},gameTimeMs?:number){
   this.seconds+=dt;this.frame++;
+  this.trafficSample=undefined;
+  const previousMs=this.gameTimeMs,signalMs=this.gameTimeMs=(gameTimeMs??Math.floor(this.seconds*1000))>>>0;
   if(!this.missions.size)return;
-  const signalMs=(gameTimeMs??Math.floor(this.seconds*1000))>>>0;
   const paths=this.paths();
-  if(paths&&around&&this.missions.size&&this.seconds-this.lastLoad>2){this.lastLoad=this.seconds;void paths.loadAround(around.x,around.z).catch(()=>{});}
+  this.loadPathNeighborhood(paths,around);
   for(const [car,current] of this.missions){
    if(car.disposed){this.forget(car);continue;}
+   if(car.needsGhostRoad)car.scriptGhostRoad=undefined;
    current.roadControl=undefined;
+   if(current.parked&&!car.occupied&&!car.wrecked){car.autopilot=undefined;continue;}
    if(!car.wrecked&&this.playerHandoffs.has(car))continue;
    // The player's own car drives on its mission only while a script's driving task has it (scriptDriven).
    if(car.wrecked||car.occupied&&!car.scriptDriven){
     this.finishCoordinateTask(car);
+    this.clearParking(car,current);
     current.kind='none';current.temp=undefined;
     continue;
    }
    const p=car.car.body.translation();
-   const m=this.updateCoordinateTask(car,current,p);
-   this.switchTargetMission(car,m,p);
+   const assigned=this.updateCoordinateTask(car,current,p);
+   const m=this.switchTargetMission(car,assigned,p)??assigned;
+   if(m.kind==='cruise'||m.speedMult!==undefined&&m.speedMult!==1){
+    m.speedMult=stepRoadSpeedMultiplier(m.speedMult??1,m.kind==='cruise'?m.speedCode??0:undefined,dt);
+   }
    const gx=m.goal.x-p.x,gz=m.goal.z-p.z,distSq=gx*gx+gz*gz;
    switch(m.kind){
     case 'gotoCoords':if(distSq<m.straightLineDistance**2)m.kind='gotoCoordsStraight';break;
@@ -438,68 +621,89 @@ export class ScriptCarMissions{
      if(distSq<(accurate?1:9)){m.kind='none';m.temp=undefined;break;}
      if(distSq>(m.straightLineDistance+5)**2&&this.frame%8===0){
       m.temp=undefined;
-      const {found,link,route}=this.coordinateRoad(car,m.goal);
+      // Keep the last road height when the destination route falls outside the streamed path areas.
+      const {found,link,route}=this.coordinateRoad(car,m.goal,m.link);
       m.link=link;m.previousLink=m.cruiseNext=undefined;m.route=route;m.lane=m.nextLane=0;
       if(found)m.kind=accurate?'gotoCoordsAccurate':'gotoCoords';
      }
      break;
     }
    }
-   car.autopilot=this.drive(car,m,dt,signalMs);
+   const remote=m.kind!=='none'&&m.kind!=='recordedPath'&&car.needsGhostRoad?.()===true;
+   // A straight drive may be within its switch distance before its spawn area finishes loading.
+   if(remote&&!m.link&&(m.kind==='gotoCoordsStraight'||m.kind==='gotoCoordsStraightAccurate')&&paths&&paths.hasArea?.(p.x,p.z)!==false){
+    m.link=joinCarWithRoadSystem(paths.areas,toNative(p),this.forward(car));
+   }
+   const ghost=remote&&!!m.link;
+   car.autopilot=this.drive(car,m,dt,signalMs,previousMs,ghost);
+   const parking=m.parking;
+   if(parking&&!car.waitingForCollision&&car.needsGhostRoad?.()!==true){
+    if(parking.phase==='stopping')this.finishParking(car,m);
+   }else if(ghost&&m.link)car.scriptGhostRoad=ghostRoadHeight(m.link,p);
   }
  }
  /** CCarAI::UpdateCarAI for the missions against a target (CarAI.cpp, reversed), with the moving goal kept up for the
   * FARAWAY ones: their route is worked out again every 3 s, or once the target has moved 20 units. */
  private switchTargetMission(car:ScriptDrivable,m:Mission,p:{x:number;y:number;z:number}){
-  if(m.kind==='none'||m.kind==='cruise'||m.kind.startsWith('gotoCoords')||m.kind==='emergencyStop'||m.kind==='stopForever')return;
+  if(m.kind==='none'||m.kind==='cruise'||m.kind.startsWith('gotoCoords')||m.kind==='parkPerpendicular'||m.kind==='emergencyStop'||m.kind==='stopForever'||m.kind==='recordedPath')return;
   // A target car that is gone ends the mission (RAMCAR_CLOSE's ends in cruising instead).
-  if(m.target?.disposed){
-   if(m.kind==='ramCarClose'){const cruise=m.cruise,style=m.style;this.wander(car,{cruise,style});}else m.kind='none';
+  if(m.target===null||m.target?.disposed){
+   if(m.kind==='ramCarClose')return this.wander(car,m);
+   m.kind='none';
    return;
   }
-  const target=this.targetPosition(m);if(!target){m.kind='none';return;}
-  const player=this.player?.(),playerAt=player?(player.vehicle?player.vehicle.car.body.translation():player.position):target;
-  const d2=(target.x-p.x)**2+(target.z-p.z)**2,close=m.straightLineDistance,far=close+5;
+  const escort=m.kind==='escort'||m.kind==='escortFar';
+  const player=!m.target||escort?this.player?.():undefined;
+  const target=this.targetPosition(m,player);if(!target){m.kind='none';return;}
+  const reference=escort&&player?(player.vehicle?.car.body.translation()??player.position):target;
+  const d2=(reference.x-p.x)**2+(reference.z-p.z)**2,close=m.straightLineDistance,far=car.lawEnforcer?50:close+5;
+  let rejoin=false;
   switch(m.kind){
-   // EntitiesGoHeadOn: the two face each other within 40 units.
-   case 'ramPlayerFar':if(d2<close**2||d2<40**2&&this.headOn(car,player))m.kind='ramPlayerClose';break;
+   // UpdateCarAI (iOS 0x100189180 and 0x100189250) checks the close distance, or a head-on approach inside 40 units.
+   case 'ramPlayerFar':case 'blockPlayerFar':
+    if(d2<close**2||d2<40**2&&this.headOn(car,player,p,target)){
+     m.kind=m.kind==='ramPlayerFar'?'ramPlayerClose':'blockPlayerClose';
+     this.startPursuitSiren(car);
+    }
+    break;
    case 'ramPlayerClose':{
     const vehicle=player?.vehicle,action=m.temp?.action;
-    if(d2>far**2){if(!this.join(car,target))m.kind='ramPlayerFar';}
+    if(d2>far**2)this.rejoinPursuitRoad(car,m,target,'ramPlayerFar');
     else if(vehicle&&action!==TEMPACT.turnLeft&&action!==TEMPACT.turnRight&&car.hasBodyContact(vehicle)){
      m.temp={action:TEMPACT.reverse,until:this.seconds+(moveSpeedMagnitude(vehicle)<.05?.8:.05)};
     }
     break;
    }
-   case 'blockPlayerClose':if(d2>far**2&&!this.join(car,target))m.kind='ramPlayerFar';break;
+   // The iOS dispatch returns MISSION_BLOCKPLAYER_CLOSE to MISSION_BLOCKPLAYER_FARAWAY (0x100189d60).
+   case 'blockPlayerClose':if(d2>far**2)this.rejoinPursuitRoad(car,m,target,'blockPlayerFar');break;
    case 'ramCarFar':if(d2<close**2)m.kind='ramCarClose';break;
    case 'ramCarClose':
-    if(d2>far**2){m.kind='ramCarFar';this.route(car,m);}
+    if(d2>far**2){m.kind='ramCarFar';rejoin=true;}
     else if(m.target&&car.hasBodyContact(m.target)&&moveSpeedMagnitude(car)<.04)m.temp={action:TEMPACT.reverse,until:this.seconds+.8};
     break;
-   case 'blockCarFar':if(d2<=close**2)m.kind='blockCarClose';break;
-   // BLOCKCAR_CLOSE only rejoins the road when the target gets away; the mission stays.
-   case 'blockCarClose':if(d2>=close**2){const q=car.car.body.translation(),paths=this.paths();if(paths){m.link=joinCarWithRoadSystem(paths.areas,{x:q.x,y:-q.z,z:q.y},this.forward(car));m.previousLink=undefined;}}break;
+   // BLOCKCAR mirrors the siren lifecycle of BLOCKPLAYER, but rejoins its local road link (iOS 0x10018a220).
+   case 'blockCarFar':if(d2<close**2){m.kind='blockCarClose';this.startPursuitSiren(car);}break;
+   case 'blockCarClose':if(d2>far**2){m.kind='blockCarFar';this.stopPursuitSiren(car);rejoin=true;}break;
    // The escort's switching measures the player, not the car it escorts; a straight-line distance of 240 or more
    // holds it close.
-   case 'escort':{const e2=(playerAt.x-p.x)**2+(playerAt.z-p.z)**2;if(m.straightLineDistance<240&&e2>=far**2&&!this.join(car,playerAt)){m.kind='escortFar';this.route(car,m);}break;}
-   case 'escortFar':{const e2=(playerAt.x-p.x)**2+(playerAt.z-p.z)**2;if(e2<=close**2)m.kind='escort';break;}
-   // DO_DRIVEBY_FARAWAY and _CLOSE (UpdateCarAI 0x41F4D7, 0x41F5B1): close in at the close distance, and back to the
-   // road system at the far one.
-   case 'driveByFar':if(d2<=close**2)m.kind='driveByClose';break;
-   // FOLLOWCAR_FARAWAY and _CLOSE (UpdateCarAI, iOS 0x1001895ac and 0x100188fa4): close in short of the straight-line
-   // distance; back to the road past it + 5, or past 50 for a police car (bIsLawEnforcer).
+   case 'escort':if(close<240&&d2>far**2)this.rejoinPursuitRoad(car,m,reference,'escortFar');break;
+   case 'escortFar':if(d2<close**2)m.kind='escort';break;
+   // Follow and drive-by missions rejoin their local road link beyond FindSwitchDistanceFar (iOS 0x10018a2fc).
+   case 'driveByFar':if(d2<close**2)m.kind='driveByClose';break;
+   case 'driveByClose':if(d2>far**2){m.kind='driveByFar';rejoin=true;}break;
    case 'followCarFar':if(d2<close**2)m.kind='followCarClose';break;
-   case 'followCarClose':{const limit=car.modelId!==undefined&&LAW_ENFORCEMENT_MODELS.has(car.modelId)?50:far;if(d2>limit**2){m.kind='followCarFar';this.route(car,m);}break;}
-   case 'driveByClose':if(d2>=far**2){m.kind='driveByFar';this.route(car,m);}break;
+   case 'followCarClose':if(d2>far**2){m.kind='followCarFar';rejoin=true;}break;
   }
   if(ROAD_KINDS.has(m.kind)){
-   m.goal={...target};
-   if(this.seconds-(m.routeAt??-Infinity)>3||!m.routeGoal||Math.hypot(m.routeGoal.x-target.x,m.routeGoal.z-target.z)>20){m.routeAt=this.seconds;m.routeGoal={...target};this.route(car,m);}
+   m.goal=target;
+   if(rejoin)m.joinedAt=this.seconds;
+   if(rejoin||this.seconds-(m.routeAt??-Infinity)>3||!m.routeGoal||(m.routeGoal.x-target.x)**2+(m.routeGoal.z-target.z)**2>20**2){
+    this.routeToTarget(car,m,target,!rejoin,p);
+   }
   }
  }
- /** AUTHORED last resort: a car or bike a script drives that has made no headway for UNSTICK_SECONDS, through every
-  * recovery mode, is set down on its route a few units on, facing along it. The recovery above backs and turns out
+ /** AUTHORED last resort: a car or bike a script drives that has made no headway for UNSTICK_SECONDS
+  * is set down on its route a few units on, facing along it. Native recovery backs and turns out
   * of most jams, but a bike wedged on a kerb or against another rider stays put, and a homie who never arrives leaves
   * the mission waiting for good (INTRO1's ride to Grove Street: Smoke on the slope at 1345,-1227, Sweet and Ryder
   * against each other). The original never shows this happen; it is kept out of sight of the player, beyond
@@ -512,6 +716,8 @@ export class ScriptCarMissions{
   if(player&&Math.hypot(player.position.x-p.x,player.position.z-p.z)<UNSTICK_NEAR)return false;
   const next=m.route[0]??m.link;if(!next)return false;
   const t=travel(next),at=lanePoint(t,m.lane);
+  // With the local path area absent, the nearest loaded link can be across town.
+  if((at.x-p.x)**2+(at.y+p.z)**2>UNSTICK_MAX_ROAD_DISTANCE**2){m.jammed=0;return false;}
   // Only onto collision that is there: a car set down past the streamed window fell through the world.
   const road=Math.max(next.from.position[2],next.to.position[2]),ground=this.ground?this.ground(at.x,-at.y,road+4):road;
   if(ground===undefined){m.jammed=0;return false;}
@@ -519,7 +725,8 @@ export class ScriptCarMissions{
   const yaw=Math.atan2(-t.forward.x,t.forward.y);
   car.car.body.setTranslation({x:at.x,y:z,z:-at.y},true);car.car.body.setRotation({x:0,y:Math.sin(yaw/2),z:0,w:Math.cos(yaw/2)},true);
   car.car.body.setLinvel({x:0,y:0,z:0},true);car.car.body.setAngvel({x:0,y:0,z:0},true);
-  m.jammed=0;m.stuck=0;m.recovery=undefined;m.recoveryMode=0;
+  this.trafficSample=undefined;
+  m.jammed=0;m.jam=newCarAIJamState(this.gameTimeMs);
   if(m.route[0]===next){m.route.shift();m.link=next;}
   m.previousLink=undefined;
   this.unstuck++;
@@ -527,101 +734,176 @@ export class ScriptCarMissions{
  }
  /** How many times unstick has set a car down (a dev count). */
  unstuck=0;
- /** CCarAI::EntitiesGoHeadOn(player, car). */
- private headOn(car:ScriptDrivable,player?:ScriptCarPlayer){
+ /** CCarAI::EntitiesGoHeadOn(player, car) compares their forward vectors to the line between both entities. */
+ private headOn(car:ScriptDrivable,player:ScriptCarPlayer|undefined,position:Mission['goal'],target:Mission['goal']){
   if(!player)return false;
-  const p=car.car.body.translation(),a=player.vehicle?player.vehicle.car.body.translation():player.position;
-  const dx=a.x-p.x,dz=a.z-p.z,l=Math.hypot(dx,dz)||1,d={x:dx/l,y:-dz/l};
-  const own=this.forward(car),theirs=player.vehicle?this.forward(player.vehicle):undefined;
+  const theirs=player.vehicle?this.forward3(player.vehicle):player.heading===undefined?undefined:
+   {x:Math.sin(player.heading),y:-Math.cos(player.heading),z:0};
   if(!theirs)return false;
-  return theirs.x*d.x+theirs.y*d.y<=-.8&&own.x*d.x+own.y*d.y>=.8;
+  const dx=target.x-position.x,dy=position.z-target.z,dz=target.y-position.y,length=Math.hypot(dx,dy,dz);
+  if(!length)return false;
+  const alignment=(forward:{x:number;y:number;z:number})=>Math.fround((forward.x*dx+forward.y*dy+forward.z*dz)/length);
+  const facing=Math.fround(.8);
+  return alignment(theirs)<=-facing&&alignment(this.forward3(car))>=facing;
  }
- private vehicleSpeedLimit(car:ScriptDrivable,cruise:number){
-  const others=[...this.traffic?.()??[]],own=others.find(o=>o.vehicle===car);if(!own)return cruise;
-  return slowCarDownForCars(own,others,cruise,cruise,(other,_proximity,speed)=>{car.obstructingEntity=other.vehicle;return speed;}).speed;
+ private vehicleSpeedLimit(car:ScriptDrivable,m:Mission,now:number,curSpeed:number){
+  if(!this.trafficSample){
+   const traffic=this.traffic?.(),views:Array<TrafficDangerView>=Array.isArray(traffic)?traffic:[...traffic??[]];
+   const byVehicle=new Map<object,TrafficDangerView>();
+   for(const view of views){
+    byVehicle.set(view.vehicle,view);
+    this.roadStandoff.observe(view.vehicle,view.moveSpeed,now);
+   }
+   this.trafficSample={views,byVehicle};
+  }
+  const {views,byVehicle}=this.trafficSample,own=byVehicle.get(car);
+  if(!own)return curSpeed;
+  return slowCarDownForCars(own,views,curSpeed,curSpeed,(other,proximity,speed)=>{
+   car.obstructingEntity=other.vehicle;
+   if(!this.roadStandoff.canProceed(own,other,proximity,now)||other.vehicle===this.player?.()?.vehicle)return speed;
+   m.style=DRIVINGSTYLE.avoidCars;
+   return Math.max(speed,Math.fround(curSpeed*Math.fround(.2)));
+  }).speed;
  }
- /** PC UpdateCarAI (0x41FADB): a close attacker can back out of a jam without changing missions or routes. */
- private recoverCloseJam(car:ScriptDrivable,m:Mission,speedSq:number){
-  if(speedSq>.002500000176951289)m.lastCloseProgress=this.seconds;
-  if(!CLOSE_JAM_KINDS.has(m.kind)||m.temp||m.cruise===0)return;
-  if(car.collisionAge>.5)m.lastCloseProgress=this.seconds;
-  const start=m.lastCloseProgress??=this.seconds;
-  const wait=m.style===DRIVINGSTYLE.stopForCars||m.style===DRIVINGSTYLE.stopForCarsIgnoreLights?(40+(m.seed&15))*.5:1;
-  if(speedSq>=Math.fround(.000144)||this.seconds-start<=wait)return;
-  m.recoveryMode=this.seconds-m.lastRecovery>=10?0:(m.recoveryMode+1)%4;
-  const action=m.recoveryMode===2?TEMPACT.reverseLeft:m.recoveryMode===3?TEMPACT.reverseRight:TEMPACT.reverse;
-  m.temp={action,until:this.seconds+[1.5,4,2.5,2.5][m.recoveryMode]};
-  m.lastCloseProgress=m.lastRecovery=this.seconds;
-  car.playCarHorn?.();
+ private recoverJam(car:ScriptDrivable,m:Mission,moveSpeed:{x:number;y:number},now:number,previousNow:number){
+  const clock=m.jam??=newCarAIJamState(now),cruising=m.kind==='cruise';
+  const recovery=carAIJam(clock,{now,previousNow,moveSpeed,collisionAgeMs:car.collisionAge*1000,
+   seed:car.randomSeed??m.seed,style:m.style,createdBy:car.missionCar!==false?2:car.trafficOrigin?1:3,
+   shortRecoveryAllowed:m.cruise>0&&!JAM_EXEMPT_MISSIONS.has(m.kind),cruising,tempAction:!!m.temp,
+   bridgeStop:cruising&&nativeShouldStopForBridge(m.link?.navigation,m.cruiseNext?.navigation)});
+  if(!recovery)return;
+  if(recovery.avoidCars)m.style=DRIVINGSTYLE.avoidCars;
+  m.temp={action:TEMPACT[recovery.action],until:this.seconds+recovery.ms/1000,recoveryMode:clock.recoveryMode};
+  if(recovery.horn)car.playCarHorn?.();
  }
- private drive(car:ScriptDrivable,m:Mission,dt:number,signalMs:number):WorldCar['autopilot']{
+ private drive(car:ScriptDrivable,m:Mission,dt:number,signalMs:number,previousMs:number,ghost:boolean):WorldCar['autopilot']{
   // SteerAICarWithPhysics clears the old reference before dispatching the mission (iOS 0x100198534).
   car.obstructingEntity=undefined;
   if(car.honkAtPed!==undefined)car.honkAtPed=false;
   if(car.stoppedForLight!==undefined)car.stoppedForLight=false;
+  if(m.parking?.phase==='stopping')return nativeAutopilot(HOLD);
   const p=car.car.body.translation(),v=car.car.body.linvel(),forward3=this.forward3(car),l=Math.hypot(forward3.x,forward3.y)||1;
   const f={x:forward3.x/l,y:forward3.y/l};
-  const state={position:toNative(p),forward:f,moveSpeed:{x:v.x/50,y:-v.z/50,z:v.y/50},forward3};
-  this.recoverCloseJam(car,m,state.moveSpeed.x**2+state.moveSpeed.y**2);
+  const bicycle=car.modelId!==undefined&&BMX_MODELS.has(car.modelId);
+  const state={position:toNative(p),forward:f,moveSpeed:{x:v.x/50,y:-v.z/50,z:v.y/50},forward3,bicycle};
+  // An invalid approach sets the flag inside road following. Subsequent physics frames wait before dispatching any action.
+  if(m.waitingForApproach&&ROAD_KINDS.has(m.kind)){
+   const areas=this.paths()?.areas;
+   if(areas&&roadRecoveryAreasLoaded(areas,p.x,p.z)){
+    m.waitingForApproach=undefined;
+    this.route(car,m);
+   }
+   return nativeAutopilot(WAIT_FOR_ROAD);
+  }
+  m.waitingForApproach=undefined;
+  this.roadStandoff.observe(car,state.moveSpeed,signalMs);
+  if(!ghost)this.recoverJam(car,m,state.moveSpeed,signalMs,previousMs);
+  else{
+   m.jam=undefined;
+   if(m.temp?.recoveryMode!==undefined)m.temp=undefined;
+  }
   const temp=m.temp,reversing=temp?.action===TEMPACT.reverse,remaining=(temp?.until??this.seconds)-this.seconds;
   const forwardSpeed=state.moveSpeed.x*forward3.x+state.moveSpeed.y*forward3.y+state.moveSpeed.z*forward3.z;
   const native=(pedals:Pedals):WorldCar['autopilot']=>{
+   const burst=pedals.bmxPedalBurst;
    if(reversing){
     if(remaining<0&&m.temp===temp)m.temp=undefined;
     m.roadControl=undefined;
     pedals=tempActionPedals('reverse',0,{follow:pedals,forwardSpeed});
    }
-   return {steering:0,throttle:0,brake:0,handbrake:false,native:{steerAngle:pedals.swerve,gas:pedals.accel,brake:pedals.brake,handbrake:pedals.handbrake}};
+   return nativeAutopilot(pedals,burst);
   };
   if(temp&&!reversing){
    // The swerves to a stop wait 4 s as they run out.
    const waiting=temp.action===TEMPACT.wait||temp.action===TEMPACT.brake;
-   if(waiting?remaining<0:remaining<=0)m.temp=temp.action===TEMPACT.swirveLeftStop||temp.action===TEMPACT.swirveRightStop?{action:TEMPACT.wait,until:this.seconds+SWIRVE_STOP_WAIT_MS/1000}:undefined;
+   if(waiting||temp.recoveryMode!==undefined?remaining<0:remaining<=0){
+    m.temp=temp.action===TEMPACT.swirveLeftStop||temp.action===TEMPACT.swirveRightStop?{action:TEMPACT.wait,until:this.seconds+SWIRVE_STOP_WAIT_MS/1000}:undefined;
+    if(waiting&&m.jam){
+     m.jam.timeToStartMission=signalMs;
+     if(temp.action===TEMPACT.brake)m.jam.timeSwitchedToRealPhysics=signalMs;
+    }
+   }
    const pedals=scriptTempActionPedals(temp.action,Math.max(0,remaining)*1000,{forwardSpeed});
-   if(pedals){if(waiting)m.jammed=m.stuck=0;return native(pedals);}
+   if(pedals){if(waiting)m.jammed=0;return native(pedals);}
   }
   // MISSION_NONE: no gas, half brake and the handbrake, as the car's own pedals (the pad's brake at a standstill
   // would put it in reverse).
   if(m.kind==='none')return native(HOLD);
   // EMERGENCYVEHICLE_STOP and STOP_FOREVER: half brake with the handbrake on.
   if(m.kind==='emergencyStop'||m.kind==='stopForever')return native({swerve:0,accel:0,brake:.5,handbrake:true});
-  const weaveTraffic=this.weaveTraffic,ramPlayer=m.kind==='ramPlayerClose';
+  if(m.kind==='recordedPath'){
+   const traffic=this.weaveTraffic;
+   const weave=traffic?(target:number,heading:number)=>weaveForTraffic(target,heading,
+    {position:state.position,moveSpeed:state.moveSpeed,halfWidth:car.nativeBody.boundsMax.x},traffic(),{vehicle:car,rangeScale:2}):undefined;
+   const pedals=m.recordedPath?.(state,weave);
+   if(pedals)return native(pedals);
+   m.kind='stopForever';m.recordedPath=undefined;
+   return nativeAutopilot(COAST);
+  }
+  const paths=this.paths(),areas=paths?.areas;
+  if(m.parking){
+   const {link,phase}=m.parking;
+   if(!areas?.has(link.from.address.area)||!areas.has(link.to.address.area)){
+    this.clearParking(car,m);m.kind='stopForever';return nativeAutopilot(COAST);
+   }
+   if(ghost||car.waitingForCollision)return native(HOLD);
+   const result=parkingStep('perpendicular',phase,link.from.position,link.to.position,state.position);
+   const pedals=steerHeadingForTarget(state,result.target,m.cruise);
+   m.cruise=Math.min(8,m.cruise);
+   if(result.phase!=='parked'){m.parking.phase=result.phase;return native(pedals);}
+   m.kind='stopForever';m.parking.phase='stopping';m.temp=undefined;
+   if(car.parkingBrake!==undefined)car.parkingBrake=true;
+   if(car.engineRunning!==undefined)car.engineRunning=false;
+   if(car.lightsFlag!==undefined)car.lightsFlag=false;
+   if(car.lightsOn!==undefined)car.lightsOn=false;
+   return nativeAutopilot(HOLD);
+  }
+  const advanceRuralRoute=!ghost&&!!areas&&this.selectRuralPursuitRoad(m,areas,state);
+  const weaveTraffic=this.weaveTraffic,ramPlayer=m.kind==='ramPlayerClose',racing=m.kind==='gotoCoordsRacing';
   const style=m.kind==='blockPlayerClose'||m.kind==='blockCarClose'?DRIVINGSTYLE.avoidCars:m.style;
-  const ignorePeds=style===DRIVINGSTYLE.avoidCarsStopForPedsObeyLights;
-  const weaves=style===DRIVINGSTYLE.avoidCars||style===DRIVINGSTYLE.avoidCarsObeyLights||ignorePeds;
-  const ignoreVehicle=m.kind==='ramCarClose'||m.kind==='followCarClose'?m.target:undefined;
-  const weave=weaveTraffic&&weaves&&m.kind!=='gotoCoordsRacing'?(target:number,forward:number)=>
+  const ignorePeds=m.kind!=='escort'&&style===DRIVINGSTYLE.avoidCarsStopForPedsObeyLights;
+  const weaves=m.kind==='escort'||style===DRIVINGSTYLE.avoidCars||style===DRIVINGSTYLE.avoidCarsObeyLights||ignorePeds;
+  const ignoreVehicle=m.kind==='ramCarClose'||m.kind==='followCarClose'?m.target??undefined:undefined;
+  const weave=weaveTraffic&&weaves?(target:number,forward:number)=>
    weaveForTraffic(target,forward,{position:state.position,moveSpeed:state.moveSpeed,halfWidth:car.nativeBody.boundsMax.x},weaveTraffic(),{vehicle:car,ignoreVehicle,ignorePlayer:ramPlayer,ignorePeds}):undefined;
   const close=this.closePedals(car,m,state,weave);
   if(close)return native(close);
   const goal={x:m.goal.x,y:-m.goal.z};
-  const paths=this.paths(),areas=paths?.areas;
   let roadStop=false,barrierStop=false;
-  const follow=(link:TrafficLink,next:TrafficLink)=>{
-   const racing=m.kind==='gotoCoordsRacing';
+  let advanced=false;
+  const follow=(link:TrafficLink,next:TrafficLink,navigation=link.navigation)=>{
    const scanCars=!racing&&(style===DRIVINGSTYLE.stopForCars||style===DRIVINGSTYLE.slowDownForCars||style===DRIVINGSTYLE.stopForCarsIgnoreLights);
-   let trafficSpeed=scanCars?this.vehicleSpeedLimit(car,m.cruise):m.cruise;
-   const hazards=!racing&&(scanCars||ignorePeds)&&this.roadHazards?.();
+   const scanRoad=!racing&&(scanCars||ignorePeds),curSpeed=Math.fround(m.cruise*(m.speedMult??1));
+   let trafficSpeed=scanCars?this.vehicleSpeedLimit(car,m,signalMs,curSpeed):scanRoad?curSpeed:m.cruise;
+   const hazards=scanRoad&&this.roadHazards?.();
    if(hazards){
     const b=car.nativeBody.boundsMax,q=car.car.body.rotation(),right=toNative(new Vector3(1,0,0).applyQuaternion(new Quaternion(q.x,q.y,q.z,q.w)));
     const scan={position:state.position,forward:forward3,right,moveSpeed:state.moveSpeed,front:b.y,halfWidth:b.x,bike:car.motorbike&&!car.quad};
-    const peds=slowCarDownForPeds(scan,hazards.peds,trafficSpeed,m.cruise);
+    const peds=slowCarDownForPeds(scan,hazards.peds,trafficSpeed,curSpeed);
     if(car.honkAtPed!==undefined)car.honkAtPed=peds.honk;
     // Physics dispatch has already selected this frame's action, even when reverse calls back into road following.
     if(peds.action)m.temp={action:peds.action==='brake'?TEMPACT.brake:TEMPACT.wait,until:this.seconds+4};
-    trafficSpeed=slowCarDownForBarriers(scan,hazards.barriers,peds.speed,m.cruise);
-    barrierStop=!ignorePeds&&style!==DRIVINGSTYLE.slowDownForCars&&trafficSpeed===0&&peds.speed>0;
+    trafficSpeed=slowCarDownForBarriers(scan,hazards.barriers,peds.speed,curSpeed);
+    barrierStop=(m.style===DRIVINGSTYLE.stopForCars||m.style===DRIVINGSTYLE.stopForCarsIgnoreLights)&&trafficSpeed===0&&peds.speed>0;
    }
-   if(!racing&&(style===DRIVINGSTYLE.slowDownForCars||ignorePeds))trafficSpeed=(m.cruise+trafficSpeed)*.5;
-   const obeyLights=!racing&&(style===DRIVINGSTYLE.stopForCars||style===DRIVINGSTYLE.slowDownForCars||style===DRIVINGSTYLE.avoidCarsObeyLights||ignorePeds);
+   // The traffic scan can select AVOID_CARS. The limit and light test read the style after that change.
+   if(scanRoad&&m.style!==DRIVINGSTYLE.stopForCars&&m.style!==DRIVINGSTYLE.stopForCarsIgnoreLights)trafficSpeed=blendTrafficSpeedLimit(trafficSpeed,curSpeed);
+   const obeyLights=!racing&&(m.style===DRIVINGSTYLE.stopForCars||m.style===DRIVINGSTYLE.slowDownForCars||m.style===DRIVINGSTYLE.avoidCarsObeyLights||ignorePeds);
    const current=trafficSignalApproach(areas,link),ahead=trafficSignalApproach(areas,next);
    const light=obeyLights&&nativeShouldStopForLight({position:[state.position.x,state.position.y],appearance:'car',physicsStatus:true,
     current,next:ahead,previous:trafficSignalApproach(areas,m.previousLink)},signalMs);
    const bridge=nativeShouldStopForBridge(current?.navigation,ahead?.navigation);
    m.roadControl={signalMs,light,bridge,trafficSpeed};
    roadStop=light||bridge;
+   if(roadStop&&m.jam)m.jam.timeToStartMission=signalMs;
    if(car.stoppedForLight!==undefined)car.stoppedForLight=roadStop;
-   return steerFollowPath(state,travel(link),m.lane,travel(next),{cruiseSpeed:m.cruise,trafficSpeed,stop:roadStop,weave});
+   if(racing){
+    const scan=weaveTraffic?(target:number,forward:number)=>weaveForTraffic(target,forward,
+     {position:state.position,moveSpeed:state.moveSpeed,halfWidth:car.nativeBody.boundsMax.x},weaveTraffic(),{vehicle:car,ignorePeds,rangeScale:2}):undefined;
+    return steerRacingPath(state,racingRoadWindow(link,next,m.route,navigation),
+     {cruiseSpeed:m.cruise,stop:roadStop,bicycle,weave:scan});
+   }
+   return steerFollowPath(state,travel(link,navigation),m.lane,travel(next),{cruiseSpeed:m.cruise,trafficSpeed,stop:roadStop,weave,advanced});
   };
   let pedals:Pedals|undefined;
   if(m.kind==='cruise'){
@@ -633,14 +915,16 @@ export class ScriptCarMissions{
    // the candidates: a car that joined the road system on one (Grove Street's) found no link at all from its end.
    // (Filtering the way back out and drawing from the rest left a car at a dead end with nothing, circling the end
    // of its last link: an ambulance wandering off from Grove Street's turning circle ran down the people there.)
+   let seededRandom:ReturnType<typeof forcedCarRouteRandom>;
    const pick=(from:TrafficLink)=>{
+    seededRandom=forcedCarRouteRandom(car.forcedRandomRouteSeed);
     const onFrom=pathDirection(from.from.address,from.to.address,from.navigation);
     const candidates:NextCandidate<TrafficLink>[]=trafficLinks(paths.areas,from.to,true).map(link=>{const l=pathDirection(link.from.address,link.to.address,link.navigation);
      return {value:link,node:{x:link.to.position[0],y:link.to.position[1]},uTurn:link.to.address.area===from.from.address.area&&link.to.address.node===from.from.address.node,
       deadEnd:link.to.deadEnd,switchedOff:link.to.switchedOff,water:link.to.water,dontWander:link.to.dontWander,behaviour:link.to.behaviour,lanes:l.lanes,oppositeLanes:l.reverseLanes};});
     const chosen=pickNextNodeRandomly({previous:{x:from.from.position[0],y:from.from.position[1]},current:{x:from.to.position[0],y:from.to.position[1]},candidates,
      lanesOnCurrent:onFrom.lanes,onOneWayRoad:onFrom.reverseLanes===0,nextLane:m.nextLane,junction:from.to,previousSwitchedOff:from.from.switchedOff,
-     vehicle:{tryNotToTurn:car.modelId!==undefined&&TRY_NOT_TO_TURN_MODELS.has(car.modelId),missionCruiser:true,boundsMax:car.nativeBody.boundsMax},random:count=>Math.floor(this.random()*count)}).choice?.value;
+     vehicle:{tryNotToTurn:car.modelId!==undefined&&TRY_NOT_TO_TURN_MODELS.has(car.modelId),missionCruiser:true,boundsMax:car.nativeBody.boundsMax},random:count=>Math.floor(this.random()*count),seededRandom}).choice?.value;
     // A type-10 node ahead holds any car 10 s (TEMPACT_WAIT); a type-9 junction's 4.5 s is for random cars only.
     if(chosen?.to.behaviour===10)m.temp={action:TEMPACT.wait,until:this.seconds+10};
     return chosen;
@@ -648,9 +932,12 @@ export class ScriptCarMissions{
    if(!m.cruiseNext||m.cruiseNext.from!==link.to)m.cruiseNext=pick(link);
    let next=m.cruiseNext;
    if(next&&shouldPickNextNode(state,travel(link),m.lane,travel(next),m.nextLane)){
+    advanced=true;
+    m.speedCode=nodeSpeedCode(link.to.flags);
     m.previousLink=link;m.link=next;m.lane=m.nextLane;m.cruiseNext=pick(next);next=m.cruiseNext;
     if(next){
-     const change=laneChangeCountdown(m.laneCountdown??=initialLaneChangeCountdown(()=>Math.floor(this.random()*0x80000000)),next.length,()=>Math.floor(this.random()*0x80000000));m.laneCountdown=change.countdown;
+     const random=()=>Math.floor(this.random()*0x80000000);
+     const change=laneChangeCountdown(m.laneCountdown??=initialLaneChangeCountdown(random),next.length,seededRandom??random);m.laneCountdown=change.countdown;
      m.nextLane=nextLaneOnLink(m.lane,pathDirection(next.from.address,next.to.address,next.navigation).lanes,change.change,change.right,car.autopilotFields?.stayInSlowLane===1,car.autopilotFields?.stayInFastLane===1);
     }
    }
@@ -658,48 +945,104 @@ export class ScriptCarMissions{
    if(next&&at)pedals=follow(at,next);
    else if(at){const end=travel(at).position;pedals=steerHeadingForTarget(state,end,m.cruise,weave);}
   }
-  if(ROAD_KINDS.has(m.kind)&&paths&&m.link){
-   let link=m.link,next=m.route.length?m.route[0]:undefined;
-   if(next&&next.from===link.to&&shouldPickNextNode(state,travel(link),m.lane,travel(next),m.nextLane)){
-    m.route.shift();m.previousLink=link;m.link=link=next;m.lane=m.nextLane;next=m.route[0];
-    // Along a route Vice City's lane change stands: a lane over one time in four on a segment of 14 or more.
-    if(next){const change=this.random()<.25,right=this.random()<.5;m.nextLane=nextLaneOnLink(m.lane,pathDirection(next.from.address,next.to.address,next.navigation).lanes,change&&next.length>=14,right,car.autopilotFields?.stayInSlowLane===1,car.autopilotFields?.stayInFastLane===1);}
+  if(racing){
+   // A task may select racing before its path has streamed in.
+   if(!m.route[0]&&areas&&this.frame%8===0){
+    const road=this.coordinateRoad(car,m.goal,m.link,true);
+    if(road.link&&road.route.length){m.link=road.link;m.route=road.route;}
    }
-   const here=lanePoint(travel(link),m.lane),t=travel(link),roadZ=(link.from.position[2]+link.to.position[2])/2;
-   const offRoute=Math.abs((state.position.x-here.x)*t.forward.y-(state.position.y-here.y)*t.forward.x)>12||Math.abs(p.y-roadZ)>3||m.recoveryMode>=2&&!!m.recovery;
-   if(offRoute&&this.seconds-m.joinedAt>2){m.joinedAt=this.seconds;this.route(car,m);link=m.link??link;next=m.route[0];}
-   if(next&&next.from===link.to)pedals=follow(link,next);
-   else if(!next&&(m.kind==='gotoCoords'||m.kind==='gotoCoordsAccurate'||m.kind==='gotoCoordsRacing')){
+   const link=m.link,next=m.route[0];
+   if(!link||!next||!areas||!areas.has(link.to.address.area)||!areas.has(next.to.address.area))return native(HOLD);
+   const navigation=resolveTrafficNavigation(areas,link);
+   if(!navigation)return native(link.approachReference?deferRoadApproach(m):HOLD);
+   if(!resolveTrafficNavigation(areas,next))return native(HOLD);
+   const [currentNav,nextNav]=racingRoadWindow(link,next,m.route,navigation);
+   if(shouldPickNextRacingLink(state.position,currentNav.position,nextNav.position,currentNav.navigationId===nextNav.navigationId)){
+    // DoPathSearch receives the staged next node as the origin hint and the car's point as its fallback.
+    // The controller consumes the origin and any repeat of the already-staged node from the eight-node result.
+    let tail=m.route.slice(1);
+    if(m.route.length<5){
+     const address=next.to.address,origin=areas.get(address.area)?.nodes[address.node];
+     const refill=findTrafficRouteFromPosition(areas,state.position,toNative(m.goal),RACING_PATH_NODES-1,origin);
+     if(!refill?.length)tail=[];
+     else if(refill[0].to===origin)tail=refill.slice(1);
+     else if(refill[0].from===origin)tail=refill;
+     else{
+      const outgoing=trafficLinks(areas,origin??next.to,true).find(candidate=>candidate.to===refill[0].to);
+      if(outgoing)tail=[outgoing,...refill.slice(1)];
+     }
+    }
+    m.route=tail;
+    if(!tail.length){
+     m.kind='gotoCoordsStraight';
+     pedals=steerHeadingForTarget(state,goal,m.cruise,weave);
+    }else{
+     m.previousLink=link;m.link=next;
+     pedals=follow(next,tail[0]);
+    }
+   }else pedals=follow(link,next,navigation);
+  }else if(ROAD_KINDS.has(m.kind)&&paths&&m.link){
+   const coordinate=m.kind==='gotoCoords'||m.kind==='gotoCoordsAccurate';
+   let link=m.link,next=this.nextRoadLink(m,paths.areas,link,state.position,goal);
+   // The approach's navigation record can be loaded even when the far endpoint has streamed out.
+   let navigation=link.approachReference?resolveTrafficNavigation(areas,link):link.navigation;
+   if(!navigation)return native(deferRoadApproach(m));
+   if(next&&next.from===link.to&&(advanceRuralRoute||shouldPickNextNode(state,travel(link,navigation),m.lane,travel(next),m.nextLane))){
+    advanced=true;
+    m.speedCode=nodeSpeedCode(link.to.flags);
+    if(m.route[0]===next)m.route.shift();
+    m.previousLink=link;m.link=link=next;m.lane=m.nextLane;
+    navigation=link.navigation;
+    next=this.nextRoadLink(m,paths.areas,link,state.position,goal);
+    if(next){
+     const planned=m.route[0]===next;
+     let change=false,right=false;
+     if(planned){
+      if(coordinate){
+       // PickNextNodeToFollowPath (iOS 0x1001976a0): navigation anchors more than 16 units apart
+       // permit a one-in-four lane change. Draw the direction only when a change was selected.
+       const [x,y]=link.navigation.position,[nx,ny]=next.navigation.position;
+       const random=forcedCarRouteRandom(car.forcedRandomRouteSeed);
+       change=(nx-x)**2+(ny-y)**2>256&&(random?(random()&0x600)===0:this.random()<.25);
+       right=change&&(random?(random()&1)!==0:this.random()<.5);
+      }else{
+       change=this.random()<.25&&next.length>=14;
+       right=this.random()<.5;
+      }
+     }
+     m.nextLane=nextLaneOnLink(m.lane,pathDirection(next.from.address,next.to.address,next.navigation).lanes,
+      change,right,car.autopilotFields?.stayInSlowLane===1,car.autopilotFields?.stayInFastLane===1);
+     // PickNextNodeToFollowPath (iOS 0x100197974) checks the newly queued node after advancing the current link.
+     const {area,node}=next.to.address;
+     if(coordinate&&paths.areas.get(area)?.nodes[node]?.behaviour===2)this.beginParking(car,m,next,signalMs);
+    }
+   }
+   // Coordinate missions advance from the stored link in SteerAICarWithPhysicsFollowPath (iOS 0x10019a584).
+   // Joining the closest road after lateral contact can put their target behind the car again.
+   if(!coordinate&&this.seconds-m.joinedAt>2){
+    const t=travel(link,navigation),here=lanePoint(t,m.lane),roadZ=(link.from.position[2]+link.to.position[2])/2;
+    const offRoute=Math.abs((state.position.x-here.x)*t.forward.y-(state.position.y-here.y)*t.forward.x)>12
+     ||Math.abs(p.y-roadZ)>3;
+    if(offRoute){
+     m.joinedAt=this.seconds;this.route(car,m);link=m.link??link;
+     navigation=link.navigation;
+     next=this.nextRoadLink(m,paths.areas,link,state.position,goal);
+    }
+   }
+   if(next&&next.from===link.to)pedals=follow(link,next,navigation);
+   else if(!next&&coordinate){
     // SteerAICarWithPhysicsFollowPath (VC): with the path search spent (PickNextNodeToFollowPath finds under two
     // nodes), the go-to missions turn straight for the point, the accurate one staying accurate.
-    // AUTHORED: the racing mission steers by SteerAICarWithPhysicsFollowPath_Racing (iOS 0x10019b300, its own path
-    // search and racing line, not ported); here it follows the route as the plain one does and ends as it does.
     m.kind=m.kind==='gotoCoordsAccurate'?'gotoCoordsStraightAccurate':'gotoCoordsStraight';
     pedals=steerHeadingForTarget(state,goal,m.cruise,weave);
-   }else if(!next){
-    // The route is spent before the switch distance: carry on along the road's continuation.
-    if(m.cruiseNext?.from!==link.to){
-     const options=trafficLinks(paths.areas,link.to,true).filter(n=>n.to!==link.from);
-     m.cruiseNext=options.length?options[Math.floor(this.random()*options.length)]:undefined;
-    }
-    if(m.cruiseNext)pedals=follow(link,m.cruiseNext);
    }
   }
   pedals??=steerHeadingForTarget(state,goal,m.cruise,weave);
   if(reversing)return native(pedals);
+  // A ghost has a synthetic road plane and cannot be pinned by streamed geometry.
+  if(ghost){m.jammed=0;return native(pedals);}
   if(roadStop||barrierStop||m.temp?.action===TEMPACT.wait||m.temp?.action===TEMPACT.brake)m.jammed=0;
   else if(this.unstick(car,m,dt,Math.hypot(v.x,v.z))){m.roadControl=undefined;return native(HOLD);}
-  // CCarAI's stuck recovery, as the police units run it: under 0.012 units a frame for a second.
-  if(m.recovery){
-   m.roadControl=undefined;
-   m.recovery.remaining-=dt;const r=m.recovery;if(r.remaining<=0)m.recovery=undefined;
-   return {throttle:0,brake:1,steering:r.kind===2?-1:r.kind===3?1:0,handbrake:false};
-  }
-  // Only a car that is trying to go can be stuck: one held at a red light or behind the car ahead (its pedals the brake,
-  // no gas) is waiting, and the recovery's reverse took it back up the road from the lights.
-  const trying=pedals.accel>.05&&pedals.brake<.05;
-  if(trying&&Math.hypot(v.x,v.z)/50<=.012){m.stuck+=dt;if(m.stuck>1){m.stuck=0;m.recoveryMode=this.seconds-m.lastRecovery>=10?0:(m.recoveryMode+1)%4;m.lastRecovery=this.seconds;m.recovery={kind:m.recoveryMode,remaining:[1.5,4,2.5,2.5][m.recoveryMode]};}}
-  else m.stuck=0;
   return native(pedals);
  }
 }

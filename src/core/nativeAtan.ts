@@ -12,3 +12,18 @@ export function nativeAtanOfXY(x:number,y:number){
  if(y>0)return x>0?atan(f(y/x)):f(PI-atan(f(y/-x)));
  return x>0?f(TWO_PI-atan(f(-y/x))):f(PI+atan(f(y/x)));
 }
+
+/** The steering routines normalize the body's XY forward axis and use positive X for a vertical axis. */
+export function nativePlanarHeading(x:number,y:number){
+ x=f(x);y=f(y);
+ const length=f(Math.sqrt(f(f(x*x)+f(y*y))));
+ return length===0?nativeAtanOfXY(1,y):nativeAtanOfXY(f(x/length),f(y/length));
+}
+
+/** The float angle subtraction and wrap used by road and boat steering. Both ends of [-PI, PI] are valid turns. */
+export function nativeRadianDelta(target:number,forward:number){
+ let turn=f(f(target)-f(forward));
+ while(turn<-PI)turn=f(turn+TWO_PI);
+ while(turn>PI)turn=f(turn-TWO_PI);
+ return turn;
+}

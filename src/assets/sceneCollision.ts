@@ -38,3 +38,4 @@ export function planSceneCollision(parts: ScenePart[]) {
   const placements=parts.map((part,i)=>indices[i].map(index=>part.placements[index]));
   return { nodes, indices, placements, lodTargets: targets.size, missing: parts.flatMap((part,i) => placements[i].length && !part.collision ? [part.name] : []) };
 }
+export type SceneCollisionPlan = ReturnType<typeof planSceneCollision>;

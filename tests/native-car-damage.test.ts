@@ -1,5 +1,5 @@
 import {expect,test} from 'vitest';
-import {COLLISION_COMPONENT,COMPONENT,DAMSTATE,applyCollisionComponents,applyComponentDamage,collisionHealthLoss,createCarDamage,progressDoor,progressPanel} from '../src/simulation/nativeCarDamage';
+import {COLLISION_COMPONENT,COMPONENT,DAMSTATE,applyCollisionComponents,applyComponentDamage,collisionHealthLoss,createCarDamage,fixedCarImpactIntensity,progressDoor,progressPanel} from '../src/simulation/nativeCarDamage';
 test('panels and doors follow CDamageManager progression and random fall-off gates',()=>{
  const d=createCarDamage();expect(progressPanel(d,5,()=>0)).toBe(true);expect(d.panels[5]).toBe(DAMSTATE.opened);progressPanel(d,5,()=>0);expect(d.panels[5]).toBe(DAMSTATE.damaged);
  expect(progressPanel(d,5,()=>.5)).toBe(false);expect(progressPanel(d,5,()=>0)).toBe(true);expect(d.panels[5]).toBe(DAMSTATE.openedDamaged);expect(progressPanel(d,5,()=>0)).toBe(false);
@@ -17,6 +17,22 @@ test('front bumper hits spread to wings and bonnet like VehicleDamage, and healt
  expect(collisionHealthLoss({intensity:26,mass:1600,collisionDamageMultiplier:.5,playerVehicle:false,hitByPlayerVehicle:false})).toBe(0);
  const base=(500-1600/1500*25)*.5*.6;expect(collisionHealthLoss({intensity:500,mass:1600,collisionDamageMultiplier:.5,playerVehicle:true,hitByPlayerVehicle:false})).toBeCloseTo(base/2,5);
  expect(collisionHealthLoss({intensity:500,mass:1600,collisionDamageMultiplier:.5,playerVehicle:false,hitByPlayerVehicle:true})).toBeCloseTo(base/1.5,5);expect(collisionHealthLoss({intensity:500,mass:1600,collisionDamageMultiplier:.5,playerVehicle:false,hitByPlayerVehicle:false})).toBeCloseTo(base/4,5);
+});
+
+// Captured from iOS 0x10024e7e4 with a fixed building and the stock car elasticity.
+test.each([
+ ['stationary',[0,0,0],[0,0,0],[0,1,0],[1,0,0],0,0],
+ ['separating',[.2,0,0],[0,0,0],[0,1,0],[1,0,0],0,0],
+ ['centered',[-.2,0,0],[0,0,0],[0,0,0],[1,0,0],0,209.99998474121094],
+ ['offset',[-.2,0,0],[0,0,0],[0,1,0],[1,0,0],0,140],
+ ['rotation',[0,0,0],[0,0,.1],[0,1,0],[1,0,0],0,70],
+ ['slanted incoming',[-.15,.02,.04],[.03,-.02,.07],[.85,-.96,.17],[-.36,-.8,-.48],0,25.01218605041504],
+ ['slow upside down',[-.005,.004,.003],[0,0,.002],[0,2,0],[1,0,0],.0112,2.8499999046325684],
+ ['submerged upside down',[-.005,.004,.003],[0,0,.002],[0,2,0],[1,0,0],0,3.1499996185302734],
+] as const)('fixed car collision intensity matches the iOS %s contact',(_label,linear,angular,offset,normal,slowLimit,intensity)=>{
+ const rounded=(v:readonly [number,number,number])=>[Math.fround(v[0]),Math.fround(v[1]),Math.fround(v[2])] as const;
+ const result=fixedCarImpactIntensity({linear:rounded(linear),angular:rounded(angular),mass:1000,turnMass:2000,slowLimit},rounded(offset),rounded(normal));
+ expect(result).toBeCloseTo(intensity,5);
 });
 
 test('the Securicar takes seven times from the player, RC models thirty times, and a Rhino hit fifteen (VehicleDamage)',()=>{

@@ -20,6 +20,28 @@ export interface AttractorEffect {
  /** Native world space: position and unit directions (CPedAttractorManager::ComputeEffect*). */
  position:readonly [number,number,number];queueDir:readonly [number,number,number];useDir:readonly [number,number,number];forwardDir:readonly [number,number,number];
 }
+type Point={x:number;y:number;z:number};
+export type ScriptedAttractorScan=Point&{queueX:number;queueY:number;pedTypes:readonly number[]};
+export interface ScriptedAttractorCandidate{
+ pedType:number;model:number|undefined;position:Point;heading:number;health:number;
+}
+/** CAttractorScanner's timer starts on each pedestrian's first update. While TASK_COMPLEX_USE_EFFECT is active,
+ * each update pushes the next check three seconds out (iOS 0x100354d00–0x100354da8). */
+export class NativeAttractorScanTimer{
+ private nextAt?:number;
+ due(nowMs:number,usingEffect:boolean){
+  const due=!usingEffect&&this.nextAt!==undefined&&nowMs>=this.nextAt;
+  if(usingEffect||due||this.nextAt===undefined)this.nextAt=nowMs+(usingEffect?3000:1500);
+  return due;
+ }
+}
+/** CAttractorScanner (iOS 0x100354cac) uses a 15-unit 3D radius for scripted effects. The approach must be
+ * on the queue direction's side, with a normalized horizontal dot product greater than .25 (0x100332048). */
+export function scriptedAttractorDistance(point:Point,effect:Point,queueX:number,queueY:number){
+ const x=point.x-effect.x,y=point.y-effect.y,z=point.z-effect.z;
+ const planarSquared=x*x+y*y,distanceSquared=planarSquared+z*z;
+ if(distanceSquared<15*15&&queueX*x+queueY*y>.25*Math.sqrt(planarSquared))return distanceSquared;
+}
 /** CGeneral::GetRadianAngleBetweenPoints(dir.x, dir.y, 0, 0) as the browser heading (0 faces +z, i.e. native -y). */
 export function attractorHeading(dir:readonly [number,number,number]){return Math.atan2(dir[0],-dir[1]);}
 export class AttractorQueue {

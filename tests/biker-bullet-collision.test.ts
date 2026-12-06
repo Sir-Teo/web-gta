@@ -12,7 +12,7 @@ function fixture(piece=3,weapon=22){
  const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,.3,-5));
  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(.5,.3,1),body);sim.world.step();
  const damage=vi.fn(()=>false),car={car:{body},body,health:1000,wrecked:false,damage};
- const weapons=new WeaponSystem(sim,()=>undefined,()=>({cars:[],boats:[],bikes:[car]} as any));weapons.installNative(data);weapons.inventory.select(weapon);weapons.aiming=true;
+ const weapons=new WeaponSystem(sim,()=>undefined,()=>({cars:[],boats:[],bikes:[car]} as any));weapons.installNative(data);weapons.inventory.refill();weapons.inventory.select(weapon);weapons.aiming=true;
  (weapons as any).aimSpread=(direction:unknown)=>direction;
  const target:SeatedTarget<any>={car,bike:true,seat:0,local:{x:0,y:0,z:0},kind:'script',hitSpheres:()=>[{center:{x:0,y:2,z:-5},radius:.2,piece}]},seated=vi.fn(()=> 'hit' as const);
  weapons.seatedPeds=()=>[target];weapons.onSeatedShot=seated;

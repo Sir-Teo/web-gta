@@ -3,7 +3,11 @@ import {WorldBoat} from '../src/simulation/WorldBoat';
 import {worldBoatAudioInput} from '../src/audio/native/worldVehicleAudio';
 
 function boat(over:Record<string,unknown>={}){
- return {modelId:452,occupied:false,wrecked:false,health:1000,engineSpeed:0,inWater:true,gasPedal:1,brakePedal:0,throttle:0,pilot:{physics:true,engineOn:true},body:{translation:()=>({x:1,y:2,z:3}),rotation:()=>({x:0,y:0,z:0,w:1}),linvel:()=>({x:0,y:0,z:-5})},...over} as unknown as WorldBoat;
+ return Object.assign(Object.create(WorldBoat.prototype),{
+  modelId:452,occupied:false,wrecked:false,health:1000,engineSpeed:0,inWater:true,gasPedal:1,brakePedal:0,throttle:0,
+  pilot:{physics:true,engineOn:true},
+  body:{translation:()=>({x:1,y:2,z:3}),rotation:()=>({x:0,y:0,z:0,w:1}),linvel:()=>({x:0,y:0,z:-5})},
+ },over) as WorldBoat;
 }
 for(const [label,gas,target] of [['forward',1,.34],['reverse',-.3,.141],['idle',0,0]] as const)test(`a physics-controlled boat updates native propeller ${label} without CJ aboard`,()=>{
  const b=boat({gasPedal:gas,engineSpeed:.2});(WorldBoat.prototype as any).stepPropeller.call(b,1/50);

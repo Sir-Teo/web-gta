@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {nativeRasterOutput} from '../assets/nativeRasterOutput';
+import {uploadWrittenVertices} from './bufferUpload';
 
 type Point={position:readonly [number,number,number];alpha:number};
 /** Three trails of fifteen segments. */
@@ -30,7 +31,7 @@ export class NativePlaneTrailsMesh {
     this.position.set([p.position[0],p.position[2],-p.position[1]],(i*2+k)*3);this.color.set([1,1,1,p.alpha/255],(i*2+k)*4);
    }
   });
-  for(const name of ['position','color'])this.lines.geometry.getAttribute(name).needsUpdate=true;
+  uploadWrittenVertices(this.lines.geometry,vertices,['position','color']);
  }
  dispose(){this.lines.removeFromParent();this.lines.geometry.dispose();this.lines.material.dispose();}
 }

@@ -14,15 +14,33 @@ void main(){if(any(lessThan(vUv,vec2(0.)))||any(greaterThan(vUv,vec2(1.))))disca
 }`;
 /** How much larger than the footprint a receiver cut is made, and how much deeper, so a moving pool can reuse it. */
 const CUT_MARGIN=1.25,CUT_SLACK=.1;
-interface CutEntry {depth:number;center:{x:number;y:number;z:number};side:{x:number;z:number};front:{x:number;z:number};positions:Float32Array;uvs:Float32Array;seen:number}
+type PlaneVector={x:number;z:number};
+interface PoolProjection {center:PlaneVector;side:PlaneVector;front:PlaneVector}
+interface CutEntry {depth:number;center:{x:number;y:number;z:number};side:PlaneVector;front:PlaneVector;positions:Float32Array;uvs:Float32Array;seen:number;projection?:PoolProjection;uvVersion:number}
+interface PackedPool {cut:CutEntry;start:number;uvVersion:number;red:number;green:number;blue:number;alpha:number}
 /** Whether the footprint at `center` (same shape) still lies inside the cut, and its top within CUT_SLACK of the cut's. */
 const near=(a:number,b:number)=>Math.abs(a-b)<=1e-3;
+const sameVector=(a:PlaneVector,b:PlaneVector)=>a.x===b.x&&a.z===b.z;
 function fitsCut(entry:CutEntry,side:{x:number;z:number},front:{x:number;z:number},center:{x:number;y:number;z:number},depth:number){
  if(entry.depth!==depth||!near(entry.side.x,side.x)||!near(entry.side.z,side.z)||!near(entry.front.x,front.x)||!near(entry.front.z,front.z)||Math.abs(center.y-entry.center.y)>CUT_SLACK)return false;
  const det=side.x*front.z-front.x*side.z,x=center.x-entry.center.x,z=center.z-entry.center.z;
  // In the footprint's own units the cut spans ±CUT_MARGIN and the footprint ±1 about its centre.
  const du=(x*front.z-front.x*z)/det,dv=(side.x*z-x*side.z)/det;
  return Math.abs(du)+1<=CUT_MARGIN&&Math.abs(dv)+1<=CUT_MARGIN;
+}
+/** Keep changes from consecutive frames if Three has not uploaded the buffer yet. */
+function queueUpload(attribute:THREE.BufferAttribute,first:number,end:number){
+ if(first>=end)return;
+ const start=first*attribute.itemSize,last=end*attribute.itemSize,pending=attribute.updateRanges[0];
+ if(pending){
+  const mergedStart=Math.min(start,pending.start),mergedEnd=Math.max(last,pending.start+pending.count);
+  pending.start=mergedStart;pending.count=mergedEnd-mergedStart;
+ }else attribute.addUpdateRange(start,last-start);
+ attribute.needsUpdate=true;
+}
+function dynamicAttribute(vertices:number,itemSize:number){
+ const attribute=new THREE.BufferAttribute(new Float32Array(vertices*itemSize),itemSize).setUsage(THREE.DynamicDrawUsage);
+ return attribute.onUpload(()=>attribute.clearUpdateRanges());
 }
 /** The additive light pools ProcessLightsForEntity stores under lit 2d effects (CShadows::StoreStaticShadow,
  * SHADOW_ADDITIVE, `shad_exp`), drawn as CShadows::RenderStaticShadows does: ONE/ONE, raised 0.06, no fog, no lighting.
@@ -34,7 +52,8 @@ export class NativeLightPools {
  /** Per light id: the receiver triangles (three vertices each) cut around a pose, and the frame it was last drawn.
   * A moving light (a car's headlight pool, a walking ped) reuses its cut while it stays inside, then replaces it. */
  private cache=new Map<number,CutEntry>();
- private shown:{positions:Float32Array;uvs:Float32Array;color:readonly [number,number,number];intensity:number;position:[number,number,number]}[]=[];
+ private shown:{cut:CutEntry;color:LightPool['color'];intensity:number;position:LightPool['position']}[]=[];
+ private packed:PackedPool[]=[];
  private frames=0;
  private capacity=0;
  drawn=0;
@@ -58,7 +77,7 @@ export class NativeLightPools {
   scene.add(this.mesh);
  }
  /** Forget cached polygons, as a new scene's collision replaces the old. */
- clear(){this.cache.clear();}
+ clear(){this.cache.clear();this.shown.length=0;this.packed.length=0;}
  /** Cached lights, for tests. */
  get cached(){return this.cache.size;}
  set renderOrder(value:number){this.mesh.renderOrder=value;}
@@ -80,44 +99,60 @@ export class NativeLightPools {
       for(let i=0;i<g.positions.length;i+=3)merged.push(g.positions[i],g.positions[i+1]+.06,g.positions[i+2]);
     }catch{/* Over the receiver budget: no pool. */}
     const positions=new Float32Array(merged);
-    entry={depth:pool.maxHeight,center:{...center},side:{...side},front:{...front},positions,uvs:new Float32Array(positions.length/3*2),seen:this.frames};
+    entry={depth:pool.maxHeight,center:{...center},side:{...side},front:{...front},positions,uvs:new Float32Array(positions.length/3*2),seen:this.frames,uvVersion:0};
     this.cache.set(pool.id,entry);
    }
    entry.seen=this.frames;
    if(!entry.positions.length)continue;
    // projectShadowReceiver's U along `side`, V along `front`, each -1..1 across the footprint, mapped to 0..1.
-   const {positions,uvs}=entry;
-   for(let i=0,j=0;i<positions.length;i+=3,j+=2){
-    const x=positions[i]-center.x,z=positions[i+2]-center.z;
-    uvs[j]=((x*front.z-front.x*z)/det+1)/2;uvs[j+1]=((side.x*z-x*side.z)/det+1)/2;
+   const {positions,uvs,projection}=entry;
+   if(!projection||!sameVector(projection.center,center)||!sameVector(projection.side,side)||!sameVector(projection.front,front)){
+    for(let i=0,j=0;i<positions.length;i+=3,j+=2){
+     const x=positions[i]-center.x,z=positions[i+2]-center.z;
+     uvs[j]=((x*front.z-front.x*z)/det+1)/2;uvs[j+1]=((side.x*z-x*side.z)/det+1)/2;
+    }
+    entry.projection={center,side,front};entry.uvVersion++;
    }
-   shown.push({positions,uvs,color:pool.color,intensity:pool.intensity,position:pool.position});
+   shown.push({cut:entry,color:pool.color,intensity:pool.intensity,position:pool.position});
   }
   // Lights not drawn for a while (out of range, or a car gone) give their polygons back.
   if(++this.frames%120===0)for(const [id,entry] of this.cache)if(this.frames-entry.seen>600)this.cache.delete(id);
   // RenderStaticShadows scales the vertex alpha by (1 - Foggyness / 2), which additive blending ignores.
-  let vertices=0;for(const s of shown)vertices+=s.positions.length/3;
+  let vertices=0;for(const s of shown)vertices+=s.cut.positions.length/3;
   this.drawn=shown.length;this.first=shown[0]?.position??null;this.mesh.visible=vertices>0;
-  if(!vertices)return;
-  const geometry=this.mesh.geometry;
-  if(vertices>this.capacity||!geometry.getAttribute('position')){
+  if(!vertices){this.packed.length=0;return;}
+  if(vertices>this.capacity){
    this.capacity=Math.max(vertices,this.capacity*2,1024);
-   geometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(this.capacity*3),3).setUsage(THREE.DynamicDrawUsage));
-   geometry.setAttribute('uv',new THREE.BufferAttribute(new Float32Array(this.capacity*2),2).setUsage(THREE.DynamicDrawUsage));
-   geometry.setAttribute('poolColor',new THREE.BufferAttribute(new Float32Array(this.capacity*4),4).setUsage(THREE.DynamicDrawUsage));
+   const geometry=new THREE.BufferGeometry(),previous=this.mesh.geometry;
+   geometry.setAttribute('position',dynamicAttribute(this.capacity,3));
+   geometry.setAttribute('uv',dynamicAttribute(this.capacity,2));
+   geometry.setAttribute('poolColor',dynamicAttribute(this.capacity,4));
+   this.mesh.geometry=geometry;previous.dispose();
+   this.packed.length=0;
   }
+  const geometry=this.mesh.geometry;
   const position=geometry.getAttribute('position') as THREE.BufferAttribute,uv=geometry.getAttribute('uv') as THREE.BufferAttribute,color=geometry.getAttribute('poolColor') as THREE.BufferAttribute;
   const positions=position.array as Float32Array,uvs=uv.array as Float32Array,colors=color.array as Float32Array;
-  let v=0;
-  for(const s of shown){
-   positions.set(s.positions,v*3);uvs.set(s.uvs,v*2);
-   const r=s.color[0]/255,g=s.color[1]/255,b=s.color[2]/255,a=s.intensity/255,n=s.positions.length/3;
-   for(let k=0,c=v*4;k<n;k++,c+=4){colors[c]=r;colors[c+1]=g;colors[c+2]=b;colors[c+3]=a;}
-   v+=n;
+  let vertex=0,positionStart=vertices,positionEnd=0,uvStart=vertices,uvEnd=0,colorStart=vertices,colorEnd=0;
+  for(let i=0;i<shown.length;i++){
+   const {cut,color:tint,intensity}=shown[i],previous=this.packed[i],end=vertex+cut.positions.length/3;
+   const sameSlot=previous?.cut===cut&&previous.start===vertex;
+   const writeUv=!sameSlot||previous.uvVersion!==cut.uvVersion;
+   const writeColor=!sameSlot||previous.red!==tint[0]||previous.green!==tint[1]||previous.blue!==tint[2]||previous.alpha!==intensity;
+   if(!sameSlot){positions.set(cut.positions,vertex*3);positionStart=Math.min(positionStart,vertex);positionEnd=end;}
+   if(writeUv){uvs.set(cut.uvs,vertex*2);uvStart=Math.min(uvStart,vertex);uvEnd=end;}
+   if(writeColor){
+    const r=tint[0]/255,g=tint[1]/255,b=tint[2]/255,a=intensity/255;
+    for(let c=vertex*4;c<end*4;c+=4){colors[c]=r;colors[c+1]=g;colors[c+2]=b;colors[c+3]=a;}
+    colorStart=Math.min(colorStart,vertex);colorEnd=end;
+   }
+   if(!sameSlot||writeUv||writeColor)this.packed[i]={cut,start:vertex,uvVersion:cut.uvVersion,red:tint[0],green:tint[1],blue:tint[2],alpha:intensity};
+   vertex=end;
   }
-  for(const attribute of [position,uv,color]){attribute.clearUpdateRanges();attribute.addUpdateRange(0,vertices*attribute.itemSize);attribute.needsUpdate=true;}
+  this.packed.length=shown.length;
+  queueUpload(position,positionStart,positionEnd);queueUpload(uv,uvStart,uvEnd);queueUpload(color,colorStart,colorEnd);
   geometry.setDrawRange(0,vertices);
   this.mesh.material.uniforms.raster.value=raster;
  }
- dispose(){this.mesh.removeFromParent();this.mesh.geometry.dispose();this.mesh.material.dispose();}
+ dispose(){this.clear();this.mesh.removeFromParent();this.mesh.geometry.dispose();this.mesh.material.dispose();}
 }

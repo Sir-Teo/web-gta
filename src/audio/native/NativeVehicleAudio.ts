@@ -9,7 +9,7 @@ import {cullAirResistance} from '../../simulation/nativeAirResistance';
 export const AE_VEHICLE={car:0,bike:1,bmx:2,boat:3,heli:4,plane:5,seaplane:6,oneGear:7,train:8,special:9,none:10} as const;
 /** eAudioEvents used by vehicles and weather. */
 export const AE={generalVehicleSound:77,carBonnetOpen:78,carBonnetClose:84,tyreBurst:90,windscreenShatter:91,lightSmash:92,carHorn:95,bikeBell:96,siren:97,nitroIgnition:102,startEngine:103,suspensionHydraulic:107,suspensionTrigger:109,suspensionOn:110,suspensionOff:111,pedCrunch:119,thunder:141,rainCollision:142,rain:143,cityNoise:144} as const;
-/** eDummyEngineSoundType::AE_DUMMY_ID, the golf cart's loop. */
+/** eDummyEngineSoundType::AE_DUMMY_ID, used by the Caddy and Vortex loops. */
 const ENGINE_DUMMY_ID=1;
 const ENGINE={carRev:1,carId:2,playerCrz:3,playerAc:4,playerOff:5,nitro1:7,nitro2:8,steam:9,fucked:10} as const;
 const AIRCRAFT={distant:1,front:2,near:3,rear:4,thrust:5,jetDistant:7} as const;
@@ -81,6 +81,8 @@ export interface NativeVehicleAudioInput {
  contactSurface?:{grass:boolean;wet:boolean};
  /** CHeli::m_fHeliRotorSpeed and CPlane::m_fPropSpeed. */
  rotorSpeed?:number;propSpeed?:number;
+ /** CPlane::m_fRudder for the Vortex. */
+ hovercraftRudder?:number;
  /** m_IsHelicopterDisabled, which DISABLE_HELI_AUDIO sets (DisableHelicoptor) and clears (EnableHelicoptor). */
  helicopterDisabled?:boolean;
  /** COMPONENT_WING_RR world position for helicopters. */
@@ -441,7 +443,7 @@ export class NativeVehicleAudio implements NativeAudioEntity {
  private playGeneric(kind:'road'|'flat'|'reverse',sfx:number,speed=1,volume=-100){
   volume+=this.eventVolume;
   const key=kind==='road'?'roadNoise':kind==='flat'?'flatTire':'reverseGear',rollOff=kind==='road'?CFG.roadNoiseRollOff:kind==='flat'?CFG.flatTireRollOff:CFG.reverseGearRollOff;
-  const typeKey=`${key}SoundType` as 'roadNoiseSoundType',soundKey=`${key}Sound` as 'roadNoiseSound';
+  const typeKey=`${key}SoundType` as const,soundKey=`${key}Sound` as const;
   if(this[typeKey]!==sfx){
    const s=this[soundKey];this[soundKey]=undefined;if(s){s.setFlags(SOUND.requestUpdates,false);s.stopSound();}
    this[typeKey]=sfx;if(sfx!==-1)this[soundKey]=this.play(SLOT.vehicleGen,sfx,volume,{rollOff,speed,flags:SOUND.requestUpdates});
@@ -861,8 +863,7 @@ export class NativeVehicleAudio implements NativeAudioEntity {
   const rollOff=st===BOAT.engine?cfg.engineRollOff:st===BOAT.distant?cfg.distantRollOff:cfg.waterSkimRollOff;
   this.engineSounds[st]=this.play(slot,sfx,volume,{rollOff,speed,flags:SOUND.requestUpdates});
  }
- /** ProcessSpecialVehicle (0x501AB0). The RC toys are not driven here, and the Vortex's ProcessDummyHovercraft
-  * (0x500F50) is not reversed, so it plays only its rain and horn. */
+ /** ProcessSpecialVehicle (0x501AB0). */
  private processSpecialVehicle(speed:number){
   const v=this.vehicle,m=this.modelId,c=this.manager.env.camera.position,cameraDistance=()=>Math.hypot(c.x-v.position.x,c.y-v.position.y,c.z-v.position.z);
   switch(m){
@@ -872,8 +873,24 @@ export class NativeVehicleAudio implements NativeAudioEntity {
     this.processVehicleSirenAlarmHorn();this.processDummyGolfCart(speed);this.processRainOnVehicle();
     if(v.status!=='simple')this.processEngineDamage(speed);
     break;
-   case MODEL.vortex:this.processRainOnVehicle();this.processVehicleSirenAlarmHorn();break;
+   case MODEL.vortex:this.processDummyHovercraft(speed);this.processRainOnVehicle();this.processVehicleSirenAlarmHorn();break;
   }
+ }
+ /** iOS ProcessDummyHovercraft at 0x10016c7cc. */
+ private processDummyHovercraft(speed:number){
+  if(!this.ensureHasDummySlot()||!this.ensureSoundBankIsLoaded(true))return;
+  const v=this.vehicle;
+  if(!v.engineOn||this.wrecked){this.gracefullyStop(ENGINE_DUMMY_ID);return;}
+  const f=Math.fround;
+  const ratio=clamp(f(f(v.propSpeed??0)/f(.34)),0,1);
+  const rudder=f(Math.min(1,Math.abs(f(f(v.hovercraftRudder??0)/1.5)))*f(.15));
+  const [gas,brake]=this.accelAndBrake();
+  const pedal=f(f(speed)<f(.001)?(gas>brake?.1:0):brake>0?-.05:gas>0?.1:0);
+  const target=f(pedal+f(rudder+f(f(ratio*f(.34999996423721313))+f(.8))));
+  const previous=this.currentDummyEngineFrequency,step=f(.005333332344889641);
+  const frequency=previous<0?target:clamp(target,f(previous-step),f(previous+step));
+  this.currentDummyEngineFrequency=frequency;
+  this.updateGenericVehicleSound(ENGINE_DUMMY_ID,this.dummySlot,this.dummyEngineBank,0,frequency,f(f(ratio*6)-12),3.5);
  }
  /** ProcessDummyGolfCart (0x501270), which the Caddy plays whoever drives it: one loop whose pitch and volume follow
   * the speed ratio from a twentieth up. */

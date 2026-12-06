@@ -9,7 +9,8 @@ beforeAll(async()=>{await RAPIER.init();});afterEach(()=>{world?.free();world=un
 const input={throttle:1,pitch:1,roll:1,rudder:1,brake:false};
 function setup(modelId=487){
  world=new RAPIER.World({x:0,y:-9.81,z:0});const body=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0,20,0)),collider=world.createCollider(RAPIER.ColliderDesc.cuboid(2,1,4),body);
- const heli=Object.assign(Object.create(WorldPlane.prototype),{modelId,assets:{vehicle:{type:'heli'}},body,root:new Group(),sim:{worldFocus:{x:0,y:20,z:0}},clumpAlpha:new NativeClumpAlpha(()=>{}),frozen:true,occupied:true,health:1000,drowning:false,recordingSlot:-1,rotorSpeed:0,propAngle:0,remoteGroundLoaded:()=>true}) as WorldPlane;
+ const assets={vehicle:{type:'heli'},collision:{bounds:{min:[-2,-4,-1],max:[2,4,1]}}};
+ const heli=Object.assign(Object.create(WorldPlane.prototype),{modelId,assets,body,root:new Group(),sim:{world,worldFocus:{x:0,y:20,z:0}},clumpAlpha:new NativeClumpAlpha(()=>{}),frozen:true,occupied:true,health:1000,drowning:false,recordingSlot:-1,rotorSpeed:0,propAngle:0,remoteGroundLoaded:()=>true}) as WorldPlane;
  return {world,body,collider,heli,angle:()=>Number((heli as any).propAngle)};
 }
 test('frozen controlled rotors spin up at their normal/RC rates without moving the solid hull',()=>{

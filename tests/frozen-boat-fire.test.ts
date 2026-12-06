@@ -3,10 +3,10 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import {Group} from 'three';
 import {WorldBoat} from '../src/simulation/WorldBoat';
 import {NativeClumpAlpha} from '../src/simulation/nativeClumpAlpha';
-import {nativeAmbientState} from '../src/assets/nativeMaterial';
+import {nativePhysicalAmbientState} from '../src/assets/nativeMaterial';
 let world:RAPIER.World|undefined;beforeAll(async()=>{await RAPIER.init();});afterEach(()=>{world?.free();world=undefined;});
 function setup(x=0,z=0){
- world=new RAPIER.World({x:0,y:-9.81,z:0});const body=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x,10,z)),collider=world.createCollider(RAPIER.ColliderDesc.cuboid(2,1,3),body),boat=Object.assign(Object.create(WorldBoat.prototype),{body,root:new Group(),sim:{player:{position:{x:0,y:0,z:0}}},clumpAlpha:new NativeClumpAlpha(()=>{}),ambient:nativeAmbientState(),frozen:true,occupied:false,wrecked:false,health:200,burnTimer:4.9,bombTimerMs:0,pendingExplosion:false}) as WorldBoat;
+ world=new RAPIER.World({x:0,y:-9.81,z:0});const body=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x,10,z)),collider=world.createCollider(RAPIER.ColliderDesc.cuboid(2,1,3),body),boat=Object.assign(Object.create(WorldBoat.prototype),{body,root:new Group(),sim:{player:{position:{x:0,y:0,z:0}}},clumpAlpha:new NativeClumpAlpha(()=>{}),ambient:nativePhysicalAmbientState(),frozen:true,occupied:false,wrecked:false,health:200,burnTimer:4.9,bombTimerMs:0,pendingExplosion:false}) as WorldBoat;
  return {world,body,collider,boat};
 }
 test('a frozen burning hull reaches the strict fire deadline, explodes and retains its held pose and collision',()=>{

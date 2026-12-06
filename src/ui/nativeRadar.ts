@@ -34,3 +34,13 @@ export function radarPoint(d:{x:number;z:number},viewHeading:number,range:number
 export function limitRadarPoint(p:{u:number;v:number}){const m=Math.hypot(p.u,p.v);return m>1?{u:p.u/m,v:p.v/m}:p;}
 /** Where the north blip sits: due north at the range times the square root of 2, limited to the rim. */
 export function radarNorth(viewHeading:number,range:number){return limitRadarPoint(radarPoint({x:0,z:-range*Math.SQRT2},viewHeading,range));}
+
+/** CRadar's sprite names (RadarBlipSpriteFilenames, Radar.cpp), by eRadarSprite. */
+export const RADAR_SPRITE_NAMES:readonly (string|undefined)[]=[undefined,undefined,'radar_centre',undefined,'radar_north','radar_airYard',
+ 'radar_ammugun','radar_barbers','radar_BIGSMOKE','radar_boatyard','radar_burgerShot','radar_bulldozer','radar_CATALINAPINK','radar_CESARVIAPANDO',
+ 'radar_chicken','radar_CJ',undefined,'radar_diner','radar_emmetGun','radar_enemyAttack','radar_fire','radar_girlfriend','radar_hostpital',
+ 'radar_LocoSyndicate','radar_MADDOG','radar_mafiaCasino','radar_MCSTRAP','radar_modGarage','radar_OGLOC','radar_pizza','radar_police',
+ 'radar_propertyG','radar_propertyR','radar_race','radar_RYDER','radar_saveGame','radar_school','radar_qmark','radar_SWEET','radar_tattoo',
+ 'radar_THETRUTH','radar_waypoint','radar_TorenoRanch','radar_triads','radar_triadsCasino','radar_tshirt','radar_WOOZIE','radar_ZERO',
+ 'radar_dateDisco','radar_dateDrink','radar_dateFood','radar_truck','radar_cash','radar_flag','radar_gym','radar_impound','radar_light',
+ 'radar_runway','radar_gangB','radar_gangP','radar_gangY','radar_gangN','radar_gangG','radar_spray'];

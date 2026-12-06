@@ -1,5 +1,27 @@
 import {test,expect} from '@playwright/test';
 
+test('the low-light colour filter keeps channels bright across the byte ceiling',async({page})=>{
+ await page.goto('/models.html');
+ const samples=await page.evaluate(async()=>{
+  const [{NativePostEffects},{THREE}]=await Promise.all(['/src/render/NativePostEffects.ts','/tests/fixtures/native-render-dependencies.ts'].map(path=>import(path)));
+  const scene=new THREE.Scene(),camera=new THREE.Camera(),renderer=new THREE.WebGLRenderer();
+  renderer.setSize(32,32);renderer.setClearColor(0x404040);
+  const fx=new NativePostEffects(scene);
+  const sample=(value:number)=>{
+   fx.update({r:value,g:0,b:0,a:128.75},{r:0,g:value,b:0,a:128.75},{extraMult:0});
+   renderer.render(scene,camera);
+   const gl=renderer.getContext(),pixel=new Uint8Array(4);
+   gl.readPixels(16,16,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+   return {rgb:[...pixel.subarray(0,3)],draws:renderer.info.render.calls,capture:fx.snapshot().captureSize};
+  };
+  const below=sample(127),above=sample(128);
+  fx.dispose();renderer.dispose();
+  return {below,above};
+ });
+ expect(samples.above.rgb).toEqual(samples.below.rgb);
+ expect(samples.above).toEqual({rgb:[96,96,64],draws:1,capture:{width:0,height:0}});
+});
+
 // CPostEffects::ColourFilter: the timecycle's post-effect colours brighten and tint the whole frame additively.
 test('the timecycle post-effect colours filter the frame; the goggles grey the filter to 64',async({page})=>{
  test.setTimeout(180000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));

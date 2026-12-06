@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import type {Pedestrian} from '../../src/simulation/WorldPedestrians';
 
 test('Grove crew recruitment follows, fights and disbands',async({page})=>{
  test.setTimeout(180000);await page.goto('/models.html');const result=await page.evaluate(async()=>{
@@ -26,6 +27,11 @@ test('Grove crew recruitment follows, fights and disbands',async({page})=>{
    sim.world.step();
    // Without a target the buttons only command a group, and there is none yet.
    out.untargeted=crowd.groupControl('forward');
+   // Recruitment supplies a pistol. This fixture exercises the unarmed response to a nightstick attack.
+   crowd.onRecruit=(ped:Pedestrian)=>{
+    const weapon=ped.weapon?.info.type??ped.weaponType;
+    if(weapon!==undefined)crowd.clearWeapon(ped,weapon);
+   };
    // Targeting him (he stands two units west, ahead of CJ) and pressing a group button recruits him.
    sim.player.heading=-Math.PI/2;
    out.joined=crowd.groupControl('forward',{range:10});

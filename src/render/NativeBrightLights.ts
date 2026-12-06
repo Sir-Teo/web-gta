@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {nativeRasterOutput} from '../assets/nativeRasterOutput';
 import {MAX_NUM_BRIGHTLIGHTS} from '../world/nativeBrightLights';
+import {uploadWrittenVertices} from './bufferUpload';
 
 /** Hexagons take 12 vertices and octagons 18. */
 const CAPACITY=MAX_NUM_BRIGHTLIGHTS*18;
@@ -33,7 +34,7 @@ export class NativeBrightLightsMesh {
    this.position[v*3]=buffer.positions[v*3];this.position[v*3+1]=buffer.positions[v*3+2];this.position[v*3+2]=-buffer.positions[v*3+1];
    for(let k=0;k<4;k++)this.color[v*4+k]=buffer.colors[v*4+k]/255;
   }
-  for(const name of ['position','color'])this.mesh.geometry.getAttribute(name).needsUpdate=true;
+  uploadWrittenVertices(this.mesh.geometry,vertices,['position','color']);
  }
  dispose(){this.mesh.removeFromParent();this.mesh.geometry.dispose();this.mesh.material.dispose();}
 }

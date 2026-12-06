@@ -9,7 +9,7 @@ test('the Rhino aims its turret at the camera, fires its cannon on Ctrl and blow
  await expect.poll(async()=>(await state()).nativeCar!=null,{timeout:30000}).toBe(true);
  await page.waitForTimeout(1000);
  // The Greenwood starts where the tank will land (ClearSpaceForMissionEntity would remove it): park it 20 m aside first.
- const greenwood=await page.evaluate(()=>{const g=(window as any).__game;const s=g.state();const p=s.player.position,h=s.player.heading,c=s.fleet.cars.find((c:any)=>c.id==='starter');g.placeFleetCar('starter',p.x+Math.cos(h)*20,p.y+.6,p.z-Math.sin(h)*20,h);return c.handle;});
+ await page.evaluate(()=>{const g=(window as any).__game,p=g.state().player;const h=p.heading;g.placeFleetCar('starter',p.position.x+Math.cos(h)*20,p.position.y+.6,p.position.z-Math.sin(h)*20,h);});
  // The Rhino cheat drops a tank at CJ's feet; F boards it.
  await page.keyboard.type('AIWPRTON');
  await expect.poll(async()=>((await state()).fleet?.cars??[]).some((c:any)=>c.modelId===432),{timeout:30000}).toBe(true);
@@ -28,20 +28,26 @@ test('the Rhino aims its turret at the camera, fires its cannon on Ctrl and blow
  await page.waitForTimeout(1500);
  const aim1=(await state()).tank;
  expect(Math.abs(aim1.yaw-aim0.yaw)).toBeGreaterThan(0.1);
- // BlowUpCarsInPath: the starter Greenwood parked 35 m down the street is wrecked when the tank drives through it
- // (the tank needs the run-up to pass 5 m/s, and it is the world car itself now that CJ drives it).
- await page.evaluate((greenwood:number)=>{const g=(window as any).__game;const s=g.state();const t=s.fleet.cars.find((c:any)=>c.modelId===432);const p=t.position,h=t.heading;g.placeFleetCar('handle:'+greenwood,p.x-35*Math.sin(h),p.y+.5,p.z-35*Math.cos(h),h);},greenwood);
- await page.waitForTimeout(500);
- const starter=async()=>(await state()).fleet.cars.find((c:any)=>c.handle===greenwood);
- // The car has to still be in the fleet before the run-up means anything. It is not always: the starter
- // Greenwood is sometimes gone by here, and waiting says so plainly instead of reading `wrecked` off nothing.
- await expect.poll(async()=>!!(await starter()),{timeout:10000}).toBe(true);
- expect((await starter()).wrecked).toBe(false);
+ // BlowUpCarsInPath needs a run-up to pass 5 m/s. Use a clear runway and a fresh target after checking the cannon.
+ await page.evaluate(()=>{
+  const g=(window as any).__game,w=g.missionForProfiling().runtime.world,tank=w.pedVehicle(1);
+  w.setVehicleCoordinates(tank,1500,-2593,12.55);w.setVehicleHeading(tank,270);
+ });
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,s=g.state(),p=s.nativeCar?.position;
+  return !!p&&s.nativeCar.occupied&&!s.terrainHold&&Math.hypot(p.x-1500,p.z-2593)<1&&g.groundAt(1500,2593,20)!==null;
+ },undefined,{timeout:60000});
+ const greenwood=await page.evaluate(()=>(window as any).__game.missionForProfiling().vehicles.create(492,{x:1535,y:-2593,z:12.55},270));
+ await page.waitForFunction(h=>(window as any).__game.missionForProfiling().vehicles.entity(h)?.wheelsOnGround===4,greenwood,{timeout:20000});
+ const target=()=>page.evaluate(h=>{
+  const g=(window as any).__game,car=g.missionForProfiling().vehicles.entity(h);
+  return {wrecked:car.wrecked,health:car.health,tank:g.state().nativeCar?.position};
+ },greenwood);
+ expect(await target()).toMatchObject({wrecked:false,health:1000});
  await page.keyboard.down('KeyW');
- const trace:any[]=[];
- for(let i=0;i<50;i++){await page.waitForTimeout(500);const s=await state();const t=s.fleet.cars.find((c:any)=>c.modelId===432),o=s.fleet.cars.find((c:any)=>c.handle===greenwood);trace.push({i,speed:+Math.hypot(s.nativeCar.velocity.x,s.nativeCar.velocity.z).toFixed(1),gap:+Math.hypot(t.position.x-o.position.x,t.position.z-o.position.z).toFixed(1),wrecked:o.wrecked});if(o.wrecked)break;}
- await page.keyboard.up('KeyW');
- console.log('TRACE '+JSON.stringify(trace));
- expect(trace[trace.length-1].wrecked).toBe(true);
+ try{
+  await expect.poll(async()=>(await target()).wrecked,{timeout:15000}).toBe(true);
+ }finally{await page.keyboard.up('KeyW');}
+ expect((await target()).tank.x).toBeGreaterThan(1525);
  expect(errors).toEqual([]);
 });

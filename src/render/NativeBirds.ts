@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {BIRD_INDICES,MAX_BIRDS,birdVertices,type NativeBirds} from '../world/nativeBirds';
+import {uploadWrittenVertices} from './bufferUpload';
 
 const vertexShader=`attribute vec4 birdColor;varying vec4 vColor;varying vec2 vUv;
 void main(){vColor=birdColor;vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`;
@@ -18,7 +19,12 @@ export class NativeBirdsMesh {
   geometry.setAttribute('position',new THREE.BufferAttribute(this.positions,3).setUsage(THREE.DynamicDrawUsage));
   geometry.setAttribute('birdColor',new THREE.BufferAttribute(this.colors,4,true).setUsage(THREE.DynamicDrawUsage));
   geometry.setAttribute('uv',new THREE.BufferAttribute(this.uvs,2).setUsage(THREE.DynamicDrawUsage));
-  geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(MAX_BIRDS*60),1).setUsage(THREE.DynamicDrawUsage));geometry.setDrawRange(0,0);
+  const indices=new Uint16Array(MAX_BIRDS*60);
+  for(let bird=0;bird<MAX_BIRDS;bird++)for(let i=0;i<BIRD_INDICES.length;i++){
+   const left=bird*16+BIRD_INDICES[i];
+   indices[bird*60+i]=left;indices[bird*60+30+i]=left+8;
+  }
+  geometry.setIndex(new THREE.BufferAttribute(indices,1));geometry.setDrawRange(0,0);
   this.mesh=new THREE.Mesh(geometry,new THREE.ShaderMaterial({uniforms:{raster:{value:null}},vertexShader,fragmentShader,transparent:true,depthTest:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.NormalBlending}));
   // RenderEffects draws the birds first, before the skidmarks and coronas.
   this.mesh.name='Native birds';this.mesh.frustumCulled=false;this.mesh.visible=false;this.mesh.renderOrder=5;
@@ -29,7 +35,7 @@ export class NativeBirdsMesh {
  frame(birds:NativeBirds|undefined,timeMs:number,camera:readonly [number,number,number],raster:THREE.Texture|undefined,
   /** The camera's native forward axis and near clip, for CalcScreenCoors' near-plane test. */
   view?:{forward:readonly [number,number,number];near:number}){
-  const geometry=this.mesh.geometry,index=geometry.getIndex()!;let stored=0;
+  const geometry=this.mesh.geometry;let stored=0;
   if(birds&&raster&&birds.count>0){
    birds.birds.forEach((bird,slot)=>{
     if(!bird.created)return;
@@ -41,15 +47,13 @@ export class NativeBirdsMesh {
      this.positions.set([v.positions[i*3],v.positions[i*3+2],-v.positions[i*3+1]],(base+i)*3);
      this.colors.set(v.colors.subarray(i*4,i*4+4),(base+i)*4);this.uvs.set(v.uvs.subarray(i*2,i*2+2),(base+i)*2);
     }
-    for(let i=0;i<30;i++){index.setX(stored*60+i,base+BIRD_INDICES[i]);index.setX(stored*60+30+i,base+BIRD_INDICES[i]+8);}
     stored++;
    });
   }
   this.mesh.visible=stored>0;geometry.setDrawRange(0,stored*60);
   if(stored){
    this.mesh.material.uniforms.raster.value=raster;
-   for(const name of ['position','birdColor','uv'])(geometry.getAttribute(name) as THREE.BufferAttribute).needsUpdate=true;
-   index.needsUpdate=true;
+   uploadWrittenVertices(geometry,stored*16,['position','birdColor','uv']);
   }
  }
  dispose(){this.mesh.removeFromParent();this.mesh.geometry.dispose();this.mesh.material.dispose();}

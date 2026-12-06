@@ -1,8 +1,49 @@
-import {expect,test} from 'vitest';
-import {AttractorQueue,attractorParams,attractorHeading} from '../src/simulation/nativeAttractors';
+import {expect,test,vi} from 'vitest';
+import {AttractorQueue,NativeAttractorScanTimer,attractorParams,attractorHeading,scriptedAttractorDistance} from '../src/simulation/nativeAttractors';
 import {PED_ATTRACTOR} from '../src/assets/twoDEffect';
+import {WorldPedestrians,type Pedestrian} from '../src/simulation/WorldPedestrians';
 
 const stop={key:'k',type:PED_ATTRACTOR.stop,position:[10,20,3] as const,queueDir:[0,1,0] as const,useDir:[-1,0,0] as const,forwardDir:[-1,0,0] as const};
+
+test('pedestrian scans keep independent phases and wait three seconds after the last effect-use update',()=>{
+ const older=new NativeAttractorScanTimer(),younger=new NativeAttractorScanTimer();
+ expect(older.due(100,false)).toBe(false);
+ expect(younger.due(600,false)).toBe(false);
+ expect(older.due(1599,false)).toBe(false);
+ expect(older.due(1600,false)).toBe(true);
+ expect(younger.due(1600,false)).toBe(false);
+ expect(younger.due(2100,false)).toBe(true);
+ expect(older.due(3100,true)).toBe(false);
+ expect(older.due(4500,true)).toBe(false);
+ expect(older.due(7499,false)).toBe(false);
+ expect(older.due(7500,false)).toBe(true);
+ expect(older.due(8999,false)).toBe(false);
+ expect(older.due(9000,false)).toBe(true);
+});
+
+test('scripted attractors use a strict 15-unit 3D range and the queue direction',()=>{
+ const effect={x:0,y:0,z:0},distance=(x:number,y:number,z:number)=>scriptedAttractorDistance({x,y,z},effect,0,1);
+ expect(distance(0,14,0)).toBe(196);
+ expect(distance(0,15,0)).toBeUndefined();
+ expect(distance(0,14,6)).toBeUndefined();
+ expect(distance(0,-2,0)).toBeUndefined();
+ expect(distance(5,1,0)).toBeUndefined();
+ expect(distance(3,1,0)).toBe(10);
+});
+
+test('nomination stops at a better walkable candidate and skips path checks for farther peds',()=>{
+ const ped=(y:number)=>({pedType:'CIVMALE',health:100,down:0,flee:0,retaliate:0,
+  actor:{player:{position:{x:0,y:0,z:-y},heading:0}}}) as Pedestrian;
+ const nominee=ped(6),farthest=ped(9),closer=ped(2),anotherCloser=ped(3);
+ const floor=vi.fn(()=>true);
+ const createWorld=(people:Pedestrian[])=>Object.assign(Object.create(WorldPedestrians.prototype),{people,wanderPathClear:floor}) as WorldPedestrians;
+ const effect={x:0,y:0,z:1,queueX:0,queueY:1,pedTypes:[4]};
+ expect(createWorld([nominee,anotherCloser,closer,farthest]).nominateScriptAttractorPed(nominee,effect,36)).toBeUndefined();
+ expect(floor).toHaveBeenCalledExactlyOnceWith({x:0,y:2,z:1},effect,2);
+ floor.mockClear();
+ expect(createWorld([ped(6),nominee,farthest]).nominateScriptAttractorPed(nominee,effect,36)?.pedType).toBe(4);
+ expect(floor).not.toHaveBeenCalled();
+});
 
 test('ATMs and bus stops queue five peds, seats one; slots step back along the queue direction with a jitter behind the head',()=>{
  expect(attractorParams(PED_ATTRACTOR.atm).maxPeds).toBe(5);expect(attractorParams(PED_ATTRACTOR.seat)).toEqual({maxPeds:1,spacing:1,arriveRange:0.125,deltaPos:0.1,deltaHeading:0.1});

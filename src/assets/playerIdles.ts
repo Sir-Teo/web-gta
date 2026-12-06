@@ -1,6 +1,7 @@
 import {openStaticWorld} from './staticWorldArchive';
 import {readIfp,resolveTrackBones,type NativeAnimation} from './ifp';
 import {readImgEntry} from './img';
+import {loadWorldPedAnimations} from './worldPedAnimations';
 
 /** CTaskSimplePlayerOnFoot::PlayIdleAnimations' ANIM_GROUP_PLAYIDLES clips, in its table order: ANIM_ID_STRETCH,
  * ANIM_ID_TIME, ANIM_ID_SHLDR and ANIM_ID_STRLEG. */
@@ -11,8 +12,7 @@ export type PlayerIdleClip=typeof PLAYER_IDLE_CLIPS[number];
 export async function loadPlayerIdles(base:string){
  const source=await openStaticWorld(base);
  const entry=source.entry('playidles.ifp');if(!entry)throw new Error('Missing playidles.ifp.');
- const pedResource=source.manifest.resources.find(r=>r.path==='animations/ped.ifp');if(!pedResource)throw new Error('Missing ped animations.');
- const pack=readIfp(await readImgEntry(source.file,entry)),ped=readIfp(new Uint8Array(await (await source.resource(pedResource)).arrayBuffer()));
+ const [pack,ped]=await Promise.all([readImgEntry(source.file,entry).then(readIfp),loadWorldPedAnimations(source)]);
  const out={} as Record<PlayerIdleClip,NativeAnimation>;
  for(const name of PLAYER_IDLE_CLIPS){
   const clip=pack.animations.find(a=>a.name.toLowerCase()===name);if(!clip)throw new Error(`playidles.ifp lacks ${name}.`);

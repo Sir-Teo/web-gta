@@ -4,18 +4,20 @@ import {NativeCarReflection} from '../assets/nativeCarEnvMap';
 import {stepWheelAnimation} from './nativeWheelAnimation';
 import {bindNativeWheelAnimation,type WheelAnimationPoses} from '../render/nativeWheelAnimation';
 import {NATIVE_CAR_WHEELS} from './nativeDriveContacts';
-import {nativeAmbientState} from '../assets/nativeMaterial';
+import {nativePhysicalAmbientState,setNativePhysicalLighting} from '../assets/nativeMaterial';
+import type {NativePointLights} from '../world/nativePointLights';
 import {nativeEnvCoefficients} from '../assets/nativeEnvMap';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import {Group,Matrix4,Mesh,Vector3,type Scene} from 'three';
-import {DOOR_NODES} from './nativeDoor';
+import {DOOR_NODES,MODEL_FLAG} from './nativeDoor';
 import type {DffModel} from '../assets/dff';
 import type {ColModel} from '../assets/col';
 import type {VehicleIdeRecord} from '../assets/vehicleIde';
 import type {ModelTexture} from '../assets/modelTextures';
 import {modelObject} from '../assets/ModelObjects';
+import {TexturePool} from '../assets/TexturePool';
 import {prepareCarModel} from '../assets/prepareCarModel';
-import {chooseVehicleExtras,vehicleExtraFrames} from '../vehicle/nativeVehicleExtras';
+import {chooseVehicleExtras,vehicleExtraFrames,type TakeVehicleExtraSlots,type VehicleExtraSlots} from '../vehicle/nativeVehicleExtras';
 import {bindNativeCarPaint,type NativeCarColors} from '../render/nativeCarPaint';
 import {bindNativeCarLightMaterials,setCarLightState} from '../render/nativeCarLightMaterials';
 import {bindNativeCarDirt} from '../render/nativeCarDirt';
@@ -25,6 +27,7 @@ import {nativeVehicleSuspension} from './nativeVehicleSuspension';
 import {nativeSuspensionRestPose} from './nativeSuspensionRestPose';
 import {applyNativeWheelRestPose} from '../render/nativeWheelRestPose';
 import {bindNativeCarLod} from '../render/nativeCarLod';
+import {bindNativeHovercraftVisuals} from '../render/nativeHovercraftVisuals';
 import {resolveCarWheelFrames} from '../assets/carWheelFrames';
 import {nativeWheelScale} from '../vehicle/nativeWheelScale';
 import {installNativeVehicleBody} from './nativeVehicleBody';
@@ -32,23 +35,26 @@ import {NativeRaycastVehicle,type NativeRaycastPlayerInput} from './NativeRaycas
 import type {prepareHandling} from './nativeHandling';
 import type {CarWheel} from './nativeDriveContacts';
 import type {VehicleAnimGroupData} from '../assets/vehicleAnimGroups';
+import type {FlyingHandling} from '../assets/flyingHandling';
 export interface NativeCarAssets {
   vehicle:VehicleIdeRecord;handling:ReturnType<typeof prepareHandling>;model:DffModel;collision:ColModel;textures?:ModelTexture[];
   wheelFrames?:Record<CarWheel,number>;colors?:NativeCarColors;lightTexture?:ModelTexture;lightsOnTexture?:ModelTexture;
   /** CVehicleModelInfo's extra component choice: the instance's random and CWeather's rainy state. */
   extraRandom?:()=>number;raining?:boolean;
-  /** CVehicleModelInfo::ms_compsToUse as SET_CAR_MODEL_COMPONENTS left it for this instance. */
-  componentsToUse?:readonly [number,number];
+  /** A stored car's two component slots. */
+  componentsToUse?:VehicleExtraSlots;
   /** ChooseVehicleColour's carcols variation and its four palette indices. */
   colourIndices?:readonly [number,number,number,number];colourVariation?:number;
   /** CVehicleModelInfo's plate text and GetMapRegionPlateDesign's plateback (CCustomCarPlateMgr). */
   plate?:{text:string;design:number};
   /** The handling `^` row selected by the vehicle's anim group column. */
   animGroup?:VehicleAnimGroupData;
+  /** Flight handling for the hovercraft's propeller and aerodynamic forces. */
+  flyingHandling?:FlyingHandling;
 }
 /** Owned ordinary-car assembly. Asset associations must already be resolved.
  * Visuals clone the native wheel atomic and hide damaged variants; full component preprocessing remains pending. */
-export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCarAssets,pose:Parameters<typeof installNativeVehicleBody>[3],contact:Parameters<typeof installNativeVehicleBody>[4]){
+export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCarAssets,pose:Parameters<typeof installNativeVehicleBody>[3],contact:Parameters<typeof installNativeVehicleBody>[4],takeComponents?:TakeVehicleExtraSlots){
   scene.updateMatrixWorld(true);requireAsset(scene.matrixWorld.equals(new Matrix4()),'Native car requires an untransformed scene root.');
   const wheelFrames=assets.wheelFrames??resolveCarWheelFrames(assets.model);
   const lines=nativeVehicleSuspension(assets.vehicle,assets.handling,assets.model,wheelFrames);
@@ -63,11 +69,14 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
   // CVehicleModelInfo::CreateInstance: PreprocessHierarchy takes every `extra` atomic out of the clump and this
   // instance adds back at most the two its comps rules choose, so the rest of the model's extras never render.
   const extraFrames=vehicleExtraFrames(assets.model.frames);
-  const chosenExtras=extraFrames.length?chooseVehicleExtras(assets.vehicle.components,extraFrames.length,assets.extraRandom,assets.raining,assets.componentsToUse):[];
-  const shownExtraFrames=new Set(chosenExtras.map(index=>extraFrames[index]));
+  const override=extraFrames.length?(takeComponents?.()??assets.componentsToUse):undefined;
+  const components=chooseVehicleExtras(assets.vehicle.components,extraFrames.length,assets.extraRandom,assets.raining,override);
+  const firstExtraFrame=extraFrames[components[0]],secondExtraFrame=extraFrames[components[1]];
+  // CVehicle::CarHasRoof (iOS 0x100479fd8) accepts either recorded slot when it names component zero.
+  const hasRoof=(assets.handling.values.modelFlags&MODEL_FLAG.convertible)===0||components[0]===0||components[1]===0;
   const prepared={...basePrepared,atomics:basePrepared.atomics.map((a,i)=>{
     const name=assets.model.frames[a.frame].name;
-    if(extraFrames.includes(a.frame)&&!shownExtraFrames.has(a.frame))return {...a,flags:0};
+    if(extraFrames.includes(a.frame)&&a.frame!==firstExtraFrame&&a.frame!==secondExtraFrame)return {...a,flags:0};
     return name.includes('_dam')?{...a,flags:assets.model.atomics[i]?.flags??a.flags}:a;
   })};
   const damagedFrames=new Map<string,import('three').Object3D>();
@@ -78,12 +87,15 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
   const applyDamage=()=>{for(const part of parts.values())applyPartDamage(part);for(const [name,node] of damagedFrames){const base=name.replace(/_(ok|dam)$/,''),state=componentStates[base]??0,door=/^(door_|bonnet|boot)/.test(base),missing=state===4||!door&&state===3,damaged=door?state===2||state===3:state>0;node.visible=!missing&&(name.endsWith('_dam')?damaged:!damaged);}};
   const doorFrames:(import('three').Object3D|undefined)[]=[],doorPositions:Vector3[]=[];
   const physical=installNativeVehicleBody(world,assets.collision,assets.handling,pose,contact),root=new Group();root.name=assets.vehicle.model;
-  const ambient=nativeAmbientState(),reflection=new NativeCarReflection(),carEnv=reflection.state;let scorched=false;
+  const ambient=nativePhysicalAmbientState(),reflection=new NativeCarReflection(),carEnv=reflection.state;let scorched=false;
   let lod:ReturnType<typeof bindNativeCarLod>|undefined;
+  let hovercraftVisuals:ReturnType<typeof bindNativeHovercraftVisuals>|undefined;
   let paint:ReturnType<typeof bindNativeCarPaint>|undefined;
   let lights:ReturnType<typeof bindNativeCarLightMaterials>|undefined;
   let dirt:ReturnType<typeof bindNativeCarDirt>|undefined;
   let visual:ReturnType<typeof modelObject>|undefined,controller:NativeRaycastVehicle|undefined,disposed=false;
+  // The body and replacement parts can reference the same immutable plate, paint or shared vehicle raster.
+  const texturePool=new TexturePool();
   /** The tuning parts drawn on the car (CVehicle::CreateUpgradeAtomic), each with its paint; and what the car's own
    * atomics were last given, which a part fitted later takes too. */
   /** How a part shows its component's damage: a replacement switches to its damaged atomic as the component's own
@@ -105,7 +117,7 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
   };
   /** CVehicle::CreateUpgradeAtomic / CreateReplacementAtomic: one instance of a part at a frame. */
   const build=(model:DffModel,textures:ModelTexture[],frame:import('three').Object3D,role:PartRole,offsetX:number|undefined,component:string|undefined,replaced:import('three').Object3D[],everyDetail:boolean)=>{
-   const part=modelObject(model,textures,undefined,undefined,{worldLighting:true,ambient,carEnv});
+   const part=modelObject(model,textures,undefined,texturePool,{worldLighting:true,ambient,carEnv});
    // The atomic's own frame is replaced by the upgrade position (or, for a replacement, the component's frame): the
    // part stands at the frame itself. A double exhaust's second copy has a frame of its own, the exhaust's x mirrored
    // (-2 times its offset from its parent).
@@ -131,15 +143,24 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
   };
   let wheelScales=wheelScalesFor(1);
   let previous={...physical.body.translation()},previousRotation={...physical.body.rotation()};
+  let placedOnRails=false;
   const dispose=()=>{if(disposed)return;disposed=true;root.removeFromParent();controller?.dispose();for(const part of parts.keys())part.dispose();parts.clear();visual?.dispose();physical.dispose();};
   const update=(alpha:number)=>{
     requireAsset(!disposed,'Native car is disposed.');requireAsset(Number.isFinite(alpha)&&alpha>=0&&alpha<=1,'Invalid vehicle interpolation fraction.');
     wheelAnimation?.update(wheelPrevious,wheelCurrent,alpha);
+    hovercraftVisuals?.update(alpha);
     interpolateVehiclePose(root,{body:physical.body,previous,previousRotation},alpha);
   };
   try{
     controller=new NativeRaycastVehicle(world,physical.body,assets.handling,lines);
-    visual=modelObject(prepared,assets.textures??[],undefined,undefined,{worldLighting:true,ambient,carEnv});
+    visual=modelObject(prepared,assets.textures??[],undefined,texturePool,{worldLighting:true,ambient,carEnv});
+    if(assets.flyingHandling){
+      const {frontLeft,rearLeft,rearRight}=lines;
+      hovercraftVisuals=bindNativeHovercraftVisuals(visual.root,{
+        wheelbase:Math.fround(frontLeft.start.y-rearLeft.start.y),track:Math.fround(rearRight.start.x-rearLeft.start.x),
+        restZ:assets.model.frames[wheelFrames.frontLeft].matrix[14],wheelRadius:frontLeft.radius,
+      });
+    }
     reflection.useModel(prepared);dirt=bindNativeCarDirt(visual.materialBindings);applyNativeWheelRestPose(visual.root,wheelFrames,wheelPose.positions);wheelAnimation=bindNativeWheelAnimation(visual.root,wheelFrames,wheel=>wheelScales?.[wheel]);if(assets.lightTexture)lights=bindNativeCarLightMaterials(visual.materialBindings,assets.lightTexture,assets.lightsOnTexture&&visual.textureMap(assets.lightsOnTexture.name));paint=bindNativeCarPaint(visual.materialBindings,assets.lightTexture);if(assets.colors)paint.setColors(assets.colors);lod=bindNativeCarLod(visual.root,prepared,wheelFrames);visual.root.traverse(o=>{if(/_(ok|dam)$/.test(o.name)&&prepared.frames.some(f=>f.name===o.name.replace(/_(ok|dam)$/,'_dam')))damagedFrames.set(o.name,o);});applyDamage();
     for(const name of DOOR_NODES){const frame=visual.root.getObjectByName(name);doorFrames.push(frame);doorPositions.push(frame?new Vector3().setFromMatrixPosition(frame.matrix):new Vector3());}
     // The model's Z-up to Y-up turn never changes.
@@ -159,7 +180,10 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
       if(b.material.transparent!==transparent){b.material.transparent=transparent;b.material.needsUpdate=true;}
     }
   };
-  return {root,setComponentDamage(states:Record<string,number>){componentStates={...states};applyDamage();},body:physical.body,sources:physical.sources,dispose,update,setAlpha,materialBindings:allBindings,
+  return {root,components,hasRoof,setComponentDamage(states:Record<string,number>){componentStates={...states};applyDamage();},body:physical.body,sources:physical.sources,dispose,update,setAlpha,materialBindings:allBindings,
+    stepHovercraftVisuals(speed:number,timeStep:number,forwardSpeed:number,rightSpeed:number){
+      hovercraftVisuals?.step(speed,timeStep,wheelCurrent,forwardSpeed,rightSpeed);
+    },
     /** What CAutomobile::PlaceOnRoadProperly reads: the front wheel line's y, the rear one's (negated), and
      * m_fFrontHeightAboveRoad and m_fRearHeightAboveRoad (SetupSuspensionLines, at rest). */
     roadPose:{frontY:lines.frontLeft.start.y,rearY:-lines.rearRight.start.y,frontHeight:wheelPose.frontHeight,rearHeight:wheelPose.rearHeight} as const,
@@ -238,15 +262,14 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
     setScorched(on:boolean){
      requireAsset(!disposed,'Native car is disposed.');scorched=on;carEnv.enabled.value=!on;
      visual!.root.traverse(o=>{if(o instanceof Mesh)for(const m of Array.isArray(o.material)?o.material:[o.material]){const env=nativeEnvCoefficients.get(m);if(env)env.value=on?0:env.base;}});
-     if(on){ambient.color.value.set(.18,.18,.18);ambient.enabled.value=true;ambient.directMultiplier.value=0;}
+     if(on){ambient.color.value.set(.18,.18,.18);ambient.enabled.value=true;ambient.directMultiplier.value=0;ambient.extraLights.count.value=0;}
     },
-    setAmbient(rgb:readonly number[]|undefined,multiplier=1,contactMultiplier=1){
-      requireAsset(!disposed,'Native car is disposed.');if(scorched)return;
+    setAmbient(rgb:readonly number[]|undefined,multiplier=1,contactMultiplier=1,lights?:NativePointLights){
+      requireAsset(!disposed,'Native car is disposed.');if(scorched)return 1;
       requireAsset(Number.isFinite(multiplier)&&multiplier>=0&&Number.isFinite(contactMultiplier)&&contactMultiplier>=0&&(!rgb||rgb.length===3&&rgb.every(v=>Number.isFinite(v)&&v>=0&&Number.isFinite(v*multiplier))),'Invalid native car ambient lighting.');
-      if(rgb)ambient.color.value.set(rgb[0]*multiplier,rgb[1]*multiplier,rgb[2]*multiplier);
-      ambient.enabled.value=!!rgb;ambient.directMultiplier.value=contactMultiplier;
+      return setNativePhysicalLighting(ambient,rgb,multiplier,contactMultiplier,root,lights);
     },
-    assertTerrainSupport(handles:Iterable<number>){requireAsset(!disposed,'Native car is disposed.');return assertNativeVehicleTerrainSupport(world,handles,physical.body,lines);},
+    assertTerrainSupport(handles:Iterable<number>){requireAsset(!disposed,'Native car is disposed.');return assertNativeVehicleTerrainSupport(world,handles,physical.body,Object.values(lines));},
     snapshot(){return controller!.snapshot();},
     nitrousControl(...args:Parameters<NativeRaycastVehicle['nitrousControl']>){requireAsset(!disposed,'Native car is disposed.');controller!.nitrousControl(...args);},
     get nitro(){return controller!.nitro;},
@@ -269,14 +292,22 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
     /** The pose the render interpolates from, taken now: a step that moves the car by other means than stepPlayer (a
      * recording, which holds the body kinematic) must still mark where the step began, or the car is drawn part way
      * back to wherever it last stepped. */
-    markStepStart(){requireAsset(!disposed,'Native car is disposed.');previous={...physical.body.translation()};previousRotation={...physical.body.rotation()};wheelPrevious=wheelCurrent;},
+    markStepStart(preserveRailPlacement=false){
+      requireAsset(!disposed,'Native car is disposed.');
+      if(!preserveRailPlacement||!placedOnRails){
+        previous={...physical.body.translation()};previousRotation={...physical.body.rotation()};
+      }
+      placedOnRails=false;wheelPrevious=wheelCurrent;
+    },
     /** A car on rails (STATUS_SIMPLE) is placed rather than simulated: the render interpolates from where it was. */
     placeOnRails(position:{x:number;y:number;z:number},rotation:{x:number;y:number;z:number;w:number},velocity:{x:number;y:number;z:number}){
       requireAsset(!disposed,'Native car is disposed.');
       previous={...physical.body.translation()};previousRotation={...physical.body.rotation()};
+      placedOnRails=true;
       physical.body.setTranslation(position,false);physical.body.setRotation(rotation,false);physical.body.setLinvel(velocity,false);physical.body.setAngvel({x:0,y:0,z:0},false);
     },
     stepPlayer(seconds:number,input:NativeRaycastPlayerInput,alreadySkidding:boolean,options?:Parameters<NativeRaycastVehicle['stepPlayer']>[3]){
+      placedOnRails=false;
       requireAsset(!disposed,'Native car is disposed.');
       const position={...physical.body.translation()},rotation={...physical.body.rotation()};
       const result=controller!.stepPlayer(seconds,input,alreadySkidding,options);

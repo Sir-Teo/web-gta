@@ -37,3 +37,56 @@ there is no QUAD_still in the shipped block. Scripted quad drivers now remain
 drawn at rest. Seated script offset commands also use the real lean/seat matrix,
 while coordinate and heading commands retain the native vehicle shortcut
 ([source and verification](SEATED_PED_MATRICES.md)).
+
+## Motorcycle suspension
+
+Motorcycles with front and rear wheel dummies use four suspension lines from
+the model and handling data. Each line samples the collision surface and the
+ground velocity at the contact. The existing COL body primitives handle solid
+impacts. The iOS `CBike::ProcessControl` spring pass at `0x10045238c` applies all
+four springs, takes a snapshot of relative contact speeds, then applies the
+dampers in wheel order. The browser reuses the body pose for all four queries
+and commits the resulting linear and angular velocities once per step.
+
+The calculation matched 1,680 frames executed from the original iOS binary,
+including moving ground, tilted bikes and timestep limits. The capture used
+`gta3sa.app` at `67f70cb72eb207aeca650ea9e8c10b0e7dda166a`, ARM64 executable
+SHA-256 `4b7891fffee7380f2f892348f1cea5c201e316945dae4e80b727c49ab4435e9b`,
+and stepped the spring pass through `0x100452780`. The browser test
+holds the accelerator from the TWAR7 motorcycle spawn on the real map and
+checks that the bike clears the ground seam with its rider aboard. Additional
+browser checks cover the wall collision, pillion knock-off and reboarding, and
+the normal pickup animation, which preserves the motorcycle's heading.
+
+The pillion's collision with the crashed bike stays disabled until the two
+bodies' bounds separate, matching the `CEventKnockOffBike` and `CPhysical`
+handoff. A passenger who stands up close to the bike can walk out of the
+overlap and reach its boarding point.
+
+The comparison covers the spring and damper forces. The browser uses Rapier
+for contact queries, the iOS motorcycle transmission and
+[steering limit](BIKE_STEERING.md#motorcycle-steering-under-load) for player
+controls, and authored chassis yaw and rider balance. Bicycles and quads use
+their own controllers.
+
+The same four ray hits now provide instantaneous compression and the remembered
+contact count. The iOS pass at `0x1004528e0` refreshes a hit line to four native
+time steps and decrements a missed line until it reaches zero. All 1,200 captured
+timer frames matched, including the rear contact flag and the total line count.
+The motorcycle reuses these results for wheel control, audio and riding skill,
+and uses the raw compression for airborne checks and wheelie/stoppie statistics.
+The browser checks separate a one-line hit from an airborne bike with a
+remaining contact timer and drive out of TWAR7's yard using the gamepad input
+path.
+
+An isolated 120-step ride on flat ground made 494 ray queries after sharing
+the contact state, down from 1,574 on the previous implementation. The same
+bike, input sequence, terrain and query instrumentation produced identical
+final positions and speeds in both runs.
+
+A longer TWAR7 replay completed both opening drives with the normal traffic
+signals. A separate staged replay used gamepad driving through recordings
+31–34 and reached the fifth segment. An isolated replay identified the ramp
+crash near `(1718, -1081)` as contact with the oncoming PCJ-600 running
+recording 52. The same ramp run cleared with ambient traffic alone. It also
+cleared at two tested entry times with the four recorded vehicles on that stretch.

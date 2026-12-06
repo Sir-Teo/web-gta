@@ -1,4 +1,46 @@
 import {test,expect} from '@playwright/test';
+
+test('keeping the player rejects imported terrain without support and keeps the old floor',async({page})=>{
+ const token=crypto.randomUUID();
+ await page.addInitScript(token=>{
+  const channel=new BroadcastChannel(`scene-test-${token}`),scope=window as any;
+  channel.onmessage=async({data})=>{
+   if(data.type==='region-installed'||data.type==='region-error'){scope.terrainReply=data;return;}
+   if(data.type!=='ready')return;
+   const path=new URL('/src/assets/dff.ts',window.location.href).href,{readDff}=await import(path);
+   const model=readDff(new Uint8Array(await(await fetch('/tests/fixtures/dragonff-model.dff')).arrayBuffer()));
+   const mesh={positions:new Float32Array([-50,-50,0,50,-50,0,50,50,0,-50,50,0]),indices:new Uint32Array([0,1,2,0,2,3]),materials:new Uint8Array([0,0]),lights:new Uint8Array([187,187])};
+   const collision={name:'floor',id:0,version:3,flags:2,bounds:{min:[-50,-50,0],max:[50,50,0],center:[0,0,0],radius:71},spheres:[],boxes:[],mesh,shadow:null,faceGroups:[],warnings:[]};
+   const part={name:'floor',model,collision,textures:[],dictionaryNames:[],notices:[],placements:[{modelId:1,modelName:'floor',instanceType:0,interior:0,position:[0,0,0],rotation:[0,0,0,1],lodIndex:-1}]};
+   channel.postMessage({type:'scene',parts:[part],preferredSpawn:{x:0,z:0}});
+   scope.replaceFixtureTerrain=(positions:number[])=>{
+    scope.terrainReply=undefined;
+    const placements=positions.map(x=>({...part.placements[0],position:[x,0,0]}));
+    channel.postMessage({type:'replace-terrain',preservePosition:true,parts:[{...part,placements}]});
+   };
+  };
+ },token);
+ await page.goto(`/?sceneTest=${token}`);
+ await page.getByRole('button',{name:'Walk imported scene',exact:true}).click();
+ const snapshot=()=>page.evaluate(()=>{const s=(window as any).__game.state();return {position:s.player.position,grounded:s.player.grounded,paused:s.paused,instances:s.importedInstances};});
+ await expect.poll(async()=>(await snapshot()).grounded).toBe(true);
+ await page.keyboard.press('Escape');
+ await expect.poll(async()=>(await snapshot()).paused).toBe(true);
+ const before=await snapshot();
+ const replace=async(positions:number[])=>{
+  await page.evaluate(positions=>(window as any).replaceFixtureTerrain(positions),positions);
+  const reply=await page.waitForFunction(()=>(window as any).terrainReply);
+  return reply.jsonValue();
+ };
+ expect(await replace([0,100])).toEqual({type:'region-installed'});
+ const retained=await snapshot();
+ expect(retained).toEqual({...before,instances:2});
+ expect(await replace([300])).toEqual({type:'region-error',message:'The new terrain does not support the current player position.'});
+ expect(await snapshot()).toEqual(retained);
+ await page.getByRole('button',{name:'Resume game',exact:true}).click();
+ await expect.poll(async()=>(await snapshot()).grounded).toBe(true);
+});
+
 test('a walk session accepts another native region and survives a rejected replacement',async({page})=>{
  test.setTimeout(90000);const depot=process.env.GTA_CONTENT_DIR;test.skip(!depot,'Requires the native content depot.');
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));

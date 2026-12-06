@@ -29,6 +29,18 @@ describe('CStuckCarCheck',()=>{
   state.position={x:4,y:0,z:0};check.process(7002,w);expect(check.isStuck(5)).toBe(false);
  });
 
+ test('a driven car with no recovery to run is only read when its check is due',()=>{
+  let positionReads=0;
+  const position={x:0,y:0,z:0};
+  const {w}=world({vehiclePosition:()=>{positionReads++;return position;}}),check=new ScmStuckCarCheck();
+  check.add(5,position,0,2,5000);
+  for(let now=16;now<=5000;now+=16)check.process(now,w);
+  expect(positionReads).toBe(0);
+  check.process(5001,w);
+  expect(positionReads).toBe(1);
+  expect(check.isStuck(5)).toBe(true);
+ });
+
  test('a car nobody drives starts its clock and place again, and a gone car frees its slot',()=>{
   const {state,w}=world(),check=new ScmStuckCarCheck();
   check.add(5,state.position,0,2,1000);
@@ -46,12 +58,32 @@ describe('CStuckCarCheck',()=>{
   expect(()=>check.process(10,w)).not.toThrow();
  });
 
+ test('the first registration decides whether a watched car is stuck',()=>{
+  const {state,w}=world(),check=new ScmStuckCarCheck();
+  check.add(5,state.position,0,2,2000);
+  check.add(5,state.position,0,2,1000);
+  check.process(1001,w);
+  expect(check.cars[1].carStuck).toBe(true);
+  expect(check.isStuck(5)).toBe(false);
+  check.process(2001,w);
+  expect(check.isStuck(5)).toBe(true);
+ });
+
  test('a warp check puts a stuck car on the first node it may use, out of sight',()=>{
   const {state,w}=world({isSphereVisible:point=>point.x===100}),check=new ScmStuckCarCheck();
   check.add(5,state.position,0,2,1000,{stuck:true,flipped:false,inWater:false,nodesToCheck:3});
   // Seen by the camera, the car stays.
   state.onScreen=true;check.process(1001,w);expect(state.warps).toEqual([]);
   // Out of sight: node 0 is in view, so node 1 takes it.
+  state.onScreen=false;check.process(1002,w);
+  expect(state.warps).toEqual([[5,{x:101,y:0,z:0,heading:90},90]]);
+ });
+
+ test('a recovery retry searches for a node from the current position',()=>{
+  const {state,w}=world({carPlacementNode:point=>({...point,x:point.x+100,heading:90})}),check=new ScmStuckCarCheck();
+  check.add(5,state.position,0,2,1000,{stuck:true,flipped:false,inWater:false,nodesToCheck:1});
+  state.onScreen=true;check.process(1001,w);
+  state.position={x:1,y:0,z:0};
   state.onScreen=false;check.process(1002,w);
   expect(state.warps).toEqual([[5,{x:101,y:0,z:0,heading:90},90]]);
  });

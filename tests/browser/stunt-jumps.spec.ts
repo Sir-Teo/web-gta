@@ -8,12 +8,19 @@ test('a native unique stunt jump starts in the air over its ramp and pays out on
   const jumps=readInitialStuntJumps(new Uint8Array(await (await fetch(`${base}files/scripts/main.scm`)).arrayBuffer()));
   const catalog=await openStaticWorldVehicles(source),road=await loadWorldRoadMaterials(base);
   const worker=new Worker('/src/assets/staticWorld.worker.ts',{type:'module'});
-  const receive=()=>new Promise<any>((resolve,reject)=>{worker.onmessage=({data})=>data.type==='error'?reject(new Error(data.message)):resolve(data);});
-  let pending=receive();worker.postMessage({action:'initialize',base});await pending;
+  const receive=(type:'ready'|'terrain',id?:number)=>new Promise<any>((resolve,reject)=>{
+   worker.onmessage=({data})=>{
+    if(data.followId!==id)return;
+    if(data.type==='error')reject(new Error(data.message));
+    else if(data.type===type)resolve(data);
+   };
+   worker.onerror=event=>reject(new Error(event.message));
+  });
+  let pending=receive('ready');worker.postMessage({action:'initialize',base});await pending;
   const jump=jumps[1],centre=[0,1,2].map(i=>(jump.start.min[i]+jump.start.max[i])/2),landing=[0,1,2].map(i=>(jump.end.min[i]+jump.end.max[i])/2);
   const dir=[landing[0]-centre[0],landing[1]-centre[1]],span=Math.hypot(dir[0],dir[1]);dir[0]/=span;dir[1]/=span;
   const sim=new Simulation(),scene=new THREE.Scene();
-  pending=receive();worker.postMessage({action:'region',id:31,region:{x:(centre[0]+landing[0])/2,y:(centre[1]+landing[1])/2,radius:200,includeCollisionBounds:true}});const data=await pending;
+  pending=receive('terrain',31);worker.postMessage({action:'region',id:31,region:{x:(centre[0]+landing[0])/2,y:(centre[1]+landing[1])/2,radius:200,includeCollisionBounds:true}});const data=await pending;
   const terrain=installNativeScene(sim.world,scene,data.parts,{datasetIdentity:data.datasetIdentity});sim.world.step();
   const car=new WorldCar(sim,scene,await loadFixedWorldCar(catalog,{modelId:541,primaryColor:-1,secondaryColor:-1}),{x:centre[0],y:centre[2]+1,z:-centre[1]},road,Math.atan2(-dir[0],dir[1]));
   sim.player.position={x:centre[0]+2,y:centre[2]+1,z:-centre[1]};car.interact();

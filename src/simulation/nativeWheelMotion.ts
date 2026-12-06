@@ -11,7 +11,7 @@ const dot=(a:Vec3,b:Vec3)=>f(f(f(a.x*b.x)+f(a.y*b.y))+f(a.z*b.z));
 const cross=(a:Vec3,b:Vec3):Vec3=>({x:f(f(a.y*b.z)-f(a.z*b.y)),y:f(f(a.z*b.x)-f(a.x*b.z)),z:f(f(a.x*b.y)-f(a.y*b.x))});
 export interface WheelMotionInput {
   response:Pick<ReturnType<typeof nativeWheelResponse>,'forward'|'right'|'turnForward'|'turnRight'>;
-  /** Orthonormal wheel basis, in world-aligned native Z-up axes. */
+  /** Native wheel directions in world-aligned Z-up axes. An axial hit can make them parallel. */
   forward:Vec3;right:Vec3;
   /** World-aligned offsets from the vehicle origin, NOT absolute positions. */
   point:Vec3;centerOfMass:Vec3;
@@ -23,7 +23,6 @@ export interface WheelMotionInput {
 export function nativeWheelVelocityDelta(input:WheelMotionInput){
   const forward=vector(input.forward),right=vector(input.right),point=vector(input.point),center=vector(input.centerOfMass);
   const mass=f(input.mass),turnMass=f(input.turnMass);requireAsset(mass>0&&turnMass>0,'Wheel motion requires positive mass and turn mass.');
-  requireAsset(Math.abs(dot(forward,forward)-1)<1e-5&&Math.abs(dot(right,right)-1)<1e-5&&Math.abs(dot(forward,right))<1e-5,'Wheel motion requires an orthonormal contact basis.');
   const r=input.response,linear=add(scale(forward,f(r.forward)),scale(right,f(r.right)));
   const turn=add(scale(forward,f(r.turnForward)),scale(right,f(r.turnRight))),length=f(Math.sqrt(dot(turn,turn)));
   if(length===0)return {linear,angular:{x:0,y:0,z:0},effectiveTurnMass:mass};

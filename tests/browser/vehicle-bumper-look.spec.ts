@@ -40,7 +40,7 @@ test('real bumper look keys turn cars, bikes and boats aside and behind, then re
     await page.waitForFunction(()=>(window as any).__game.render().glance==='none',undefined,{timeout:20000});
    }
    returns.push(await page.evaluate(()=>(window as any).__game.__bumperLookRows.at(-1)));
-   await page.evaluate(({h,p})=>{const g=(window as any).__game;g.__bumperLookVehicle=undefined;if(h===undefined){const b=g.fleet().occupiedBoat;b.finishExit({x:2605,y:3,z:2605});g.fleet().removeScriptVehicle(b);}else{const w=g.missionForProfiling().runtime.world;w.warpPedFromCarToCoord(1,p.x,-p.z,p.y+1);w.deleteVehicle(h);}},{h:handle,p:origin});
+   await page.evaluate(({h,p})=>{const g=(window as any).__game;g.__bumperLookVehicle=undefined;if(h===undefined){const b=g.fleet().occupiedBoat;b.finishExit({x:2605,y:3,z:2605});g.fleet().removeVehicle(b);}else{const w=g.missionForProfiling().runtime.world;w.warpPedFromCarToCoord(1,p.x,-p.z,p.y+1);w.deleteVehicle(h);}},{h:handle,p:origin});
   }
  }finally{await page.evaluate(()=>(window as any).__game.__restoreBumperLook?.());writeFileSync('artifacts/vehicle-bumper-look-live.json',JSON.stringify({rows,returns,errors},null,2));}
  expect(rows).toHaveLength(54);for(const row of rows){expect(row.directionDot,JSON.stringify(row)).toBeGreaterThan(.99999);expect(row.near).toBeCloseTo(.05,7);expect(row.fov).toBe(60);}for(const row of returns){expect(row.look).toBe('none');expect(row.directionDot).toBeGreaterThan(.99999);expect(row.near).toBe(.08);}expect(errors).toEqual([]);

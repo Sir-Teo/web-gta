@@ -35,6 +35,7 @@ test('quads interpolate CRenPar bilinearly across the detailed grid',()=>{
  expect(b.vertexCount).toBe(49*49);expect(b.indexCount).toBe(48*48*6);
  for(let v=0;v<b.vertexCount;v++){
   const x=b.positions[v*3],y=-b.positions[v*3+2];expect(x%2).toBe(0);expect(y%2).toBe(0);expect(x).toBeGreaterThanOrEqual(52);expect(x).toBeLessThanOrEqual(148);
+  expect(b.rectangles[v]).toBe(1);
   expect(b.waves[v*2]).toBeCloseTo(x/200,5);expect(b.waves[v*2+1]).toBeCloseTo(.4*x/200,5);expect(b.positions[v*3+1]).toBeCloseTo(1+2*y/200,5);
  }
  // Polygons outside the range are left to the flat surface; a partial overlap is clipped to the range.
@@ -51,7 +52,7 @@ test('triangles subdivide exactly along their hypotenuse with planar wave amplit
   area+=Math.abs((p[1][0]-p[0][0])*(p[2][1]-p[0][1])-(p[1][1]-p[0][1])*(p[2][0]-p[0][0]))/2;
  }
  expect(area).toBeCloseTo(200,6);
- for(let v=0;v<b.vertexCount;v++){const x=b.positions[v*3],y=-b.positions[v*3+2];expect(x+y).toBeLessThanOrEqual(20+1e-9);expect(b.waves[v*2]).toBeCloseTo(x/20,6);expect(b.waves[v*2+1]).toBeCloseTo(y/20,6);}
+ for(let v=0;v<b.vertexCount;v++){const x=b.positions[v*3],y=-b.positions[v*3+2];expect(x+y).toBeLessThanOrEqual(20+1e-9);expect(b.rectangles[v]).toBe(0);expect(b.waves[v*2]).toBeCloseTo(x/20,6);expect(b.waves[v*2+1]).toBeCloseTo(y/20,6);}
 });
 test('builder buffers grow and are reused',()=>{
  const [polygon]=readWater(`${vertex(-3000,-3000,1,1)} ${vertex(3000,-3000,1,1)} ${vertex(-3000,3000,1,1)} ${vertex(3000,3000,1,1)} 1`).polygons,surface=waterSurface(polygon)!,b=new DetailedWaterBuilder();
@@ -59,9 +60,32 @@ test('builder buffers grow and are reused',()=>{
  b.build([surface],waterCameraRange(2,2));expect(b.grown).toBe(false);expect(b.vertexCount).toBe(49*49);
 });
 
-import {WaterLevelIndex,gameplayWaveAt} from '../src/world/waterLevel';
+import {WaterLevelIndex,gameplayWaveAt,sampleCameraWater} from '../src/world/waterLevel';
 const waterVertex=(x:number,y:number,z=1,big=.8,small=.4)=>({position:[x,y,z] as [number,number,number],flow:[0,0] as [number,number],bigWaves:big,smallWaves:small});
 const poly=(vertices:ReturnType<typeof waterVertex>[],flags=0)=>({vertices,flags,line:0}) as never;
+test('the camera probes ahead and blends across both sides of the wave surface',()=>{
+ const index=new WaterLevelIndex([poly([waterVertex(0,0,0,1,0),waterVertex(20,0,0,1,0),waterVertex(0,20,0,1,0),waterVertex(20,20,0,1,0)])]);
+ const sample={underwaterness:0,depth:0},forward={x:0,y:0,z:-1};
+ // With the origin outside the polygon, only the offset probe reaches the water.
+ expect(index.level(5,-.2,0)).toBeUndefined();
+ for(const [height,amount] of [[.7,0],[.3,.25],[0,.5],[-.3,.75],[-.7,1]]){
+  sampleCameraWater(index,{x:5,y:height,z:.2},forward,sample);
+  expect(sample.underwaterness).toBeCloseTo(amount,6);
+  expect(sample.depth).toBeCloseTo(Math.max(0,-height),6);
+ }
+ sampleCameraWater(index,{x:5,y:.2,z:-5},{x:0,y:-1,z:0},sample);
+ expect(sample.depth).toBeCloseTo(.2,6);
+ expect(sample.underwaterness).toBeCloseTo(2/3,6);
+ sampleCameraWater(index,{x:5,y:-.7,z:.2},{x:0,y:0,z:1},sample);
+ expect(sample).toEqual({underwaterness:0,depth:0});
+
+ // At this wave crest the sample is halfway in the blend while the base plane lies far below it.
+ index.waves.wavyness=1;
+ expect(index.levelNoWaves(16,0,1.5)).toBe(0);
+ sampleCameraWater(index,{x:16,y:1.5,z:.4},forward,sample);
+ expect(sample.underwaterness).toBeCloseTo(.5,6);
+ expect(sample.depth).toBeCloseTo(0,6);
+});
 test('GetWaterLevel adds AddWaveToResult: the 2-unit cell triangle\'s corners through the sin table; NoWaves stays flat',()=>{
  const index=new WaterLevelIndex([poly([waterVertex(-100,-100),waterVertex(100,-100),waterVertex(-100,100),waterVertex(100,100)])]);
  expect(index.level(3.3,5.1)).toBe(1);

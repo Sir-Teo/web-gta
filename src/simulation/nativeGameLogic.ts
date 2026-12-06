@@ -75,10 +75,12 @@ export interface SkipWorld {
  fade(direction:0|1,seconds:number):void;
  /** CMessages::AddBigMessage(TheText.Get("SKIP"), 4500, STYLE_BOTTOM_RIGHT). */
  showSkipMessage():void;
+ /** CStreaming loads the destination before the skip moves the player. False holds the move and fade. */
+ prepareSkipDestination?(position:readonly [number,number,number]):boolean;
  /** CHud::SetMessage(nullptr). */
  clearHudMessage():void;
  /** ClearSpaceForMissionEntity and the move: the player's vehicle teleported, turned to the heading, put on the road
-  * and set rolling forward at a fifth of a unit a frame, the camera behind it; or the player on foot set on the
+  * and set rolling forward at 0.4 units per native frame, the camera behind it; or the player on foot set on the
   * ground one unit up. */
  teleportForSkip(position:readonly [number,number,number],headingDegrees:number):void;
  playerPosition():[number,number,number];
@@ -211,16 +213,22 @@ export class NativeGameLogic {
   * an after-mission skip also takes a swimming player. */
  skipCanBeActivated(world:SkipWorld){
   if(!world.canSeeOutside()||world.isFading()||!this.canPlayerTripSkip())return false;
+  // SetUpSkip registers an entity reference. When the vehicle is deleted, the offer loses its vehicle restriction.
+  if((this.skipVehicle as {disposed?:boolean}|undefined)?.disposed)this.skipVehicle=undefined;
   const vehicle=world.playerRoadVehicle();
   if(vehicle!==undefined&&(this.skipVehicle===undefined||this.skipVehicle===vehicle))return true;
   return this.skipState===SKIP_AFTER_MISSION&&world.playerSwimming();
  }
  /** IsSkipWaitingForScriptToFadeIn: true once, taking the skip back to none. */
  isSkipWaitingForScriptToFadeIn(){if(this.skipState!==SKIP_WAITING_SCRIPT)return false;this.skipState=SKIP_NONE;return true;}
+ /** UpdateSkip's planar distance uses float arithmetic before the range check and time calculation. */
+ private skipDistance(world:SkipWorld){
+  const [x,y]=world.playerPosition(),f=Math.fround,dx=f(f(x)-f(this.skipPosition[0])),dy=f(f(y)-f(this.skipPosition[1]));
+  return f(Math.sqrt(f(f(dx*dx)+f(dy*dy))));
+ }
  /** UpdateSkip. */
  updateSkip(nowMs:number,world:SkipWorld){
-  const at=world.playerPosition();
-  if(this.skipState===SKIP_AVAILABLE&&Math.hypot(at[0]-this.skipPosition[0],at[1]-this.skipPosition[1])<SKIP_NEAR_DISTANCE
+  if(this.skipState===SKIP_AVAILABLE&&this.skipDistance(world)<SKIP_NEAR_DISTANCE
    ||this.canPlayerTripSkip()&&nowMs>this.skipTimer+SKIP_LAPSE_MS){this.skipState=SKIP_NONE;return;}
   switch(this.skipState){
    case SKIP_AVAILABLE:case SKIP_AFTER_MISSION:
@@ -231,11 +239,11 @@ export class NativeGameLogic {
     }
     return;
    case SKIP_IN_PROGRESS:{
-    if(nowMs<this.skipTimer)return;
-    const distance=Math.hypot(at[0]-this.skipPosition[0],at[1]-this.skipPosition[1]);
+    if(nowMs<=this.skipTimer||world.prepareSkipDestination?.(this.skipPosition)===false)return;
+    const distance=this.skipDistance(world);
     world.teleportForSkip(this.skipPosition,this.skipHeading);
     this.skipTimer=nowMs+SKIP_FADE_BACK_MS;world.clearHudMessage();
-    world.passTime(Math.trunc(distance/20+23));
+    world.passTime(Math.trunc(Math.fround(Math.fround(distance/20)+23)));
     if(this.skipToBeFinishedByScript){this.skipState=SKIP_WAITING_SCRIPT;world.setPadCamera(false);}
     else{world.fade(1,1.5);this.skipState=SKIP_FADING_OUT;}
     return;

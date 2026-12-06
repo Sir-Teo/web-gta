@@ -47,3 +47,39 @@ and the production build passes. Logs: `artifacts/native-bike-final-unit.log`,
 The standard Playwright configuration also passes the full native-model fork
 and wheel checks with `PW_CHROMIUM_EXECUTABLE=/usr/bin/chromium`, without a
 separate cloud configuration (`artifacts/standard-browser-config.log`).
+
+## Motorcycle steering under load
+
+The iOS `CBike::ProcessControl` steering pass at `0x100452b14–0x100452d6c`
+limits forward steering for the player while either front suspension line
+retains contact. It divides the handling grip by forward speed squared and
+converts the result to an angle. The grip uses wheelbase-to-tarmac adhesion
+and `SpeedSteer`. The more compressed rear line supplies the material used
+for the `SlipSteer` adjustment on loose ground and sand. Lean in the turn's
+direction increases the available angle. At rest the fork returns towards
+centre using the timestep-adjusted native decay.
+
+The steering calculation matched all 1,800 sampled outputs from the pinned
+iOS executable. The split-surface browser fixture varies each axle's surface
+independently and measures four suspension casts per step. The resolved
+angle feeds both the rendered fork and the browser's current chassis yaw
+model. The native tire-force pass is a separate part of the chassis response.
+
+## Tire state under slip and braking
+
+`CVehicle::ProcessBikeWheel` at `0x1004778bc` limits longitudinal and lateral
+wheel response against the contact's adhesion. It reports rolling, spinning,
+skidding, or locked for each axle. The browser now uses those states for tire
+audio and wheel rotation. It reuses the existing suspension hits and feeds the
+front tire's response into the rear tire's speed calculation. The caller
+supplies the road material, wetness, handling biases, and pedal pressure.
+The handling initializer at `0x1002f4ec8–0x1002f4ed0` sets wheel friction to
+`0.9`. The bike wheel routine uses one fifth of that coefficient below a mass
+of 500 for the ordinary motorcycle coast-brake path.
+
+All 3,200 samples from the pinned iOS executable matched linear velocity,
+angular velocity, and wheel state. Applying those velocity changes to the
+browser chassis lowered the freeway ramp replay from two recorded traffic
+timings completed to zero. The wheel state integration keeps the tested
+chassis controller. The ramp again completes at both baseline timings and
+with the four recorded vehicles removed.

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {nativeRasterOutput} from '../assets/nativeRasterOutput';
 import {MAX_VOLUMETRIC_CLOUDS,VOLUMETRIC_CLOUD_MODEL,VolumetricCloudField,type VolumetricCloudFrame} from '../world/nativeVolumetricClouds';
+import {uploadWrittenVertices} from './bufferUpload';
 /** CClouds::VolumetricCloudsRender's draw half: one mesh holding every cloud's three quads, filled each frame from
  * the field's state. Depth tested against the world and alpha blended without writing depth, culling neither side
  * (ImmediateModeRenderStatesSet). Native (x, y, z up) becomes renderer (x, z, -y). */
@@ -43,11 +44,7 @@ export class NativeVolumetricClouds {
   this.drawn=draws.length;
   const geometry=this.mesh.geometry;
   geometry.setDrawRange(0,vertex);
-  // Ranges are only cleared when the mesh is drawn; a hidden mesh would pile them up frame after frame.
-  const position=geometry.getAttribute('position') as THREE.BufferAttribute,color=geometry.getAttribute('color') as THREE.BufferAttribute;
-  position.clearUpdateRanges();color.clearUpdateRanges();
-  position.addUpdateRange(0,vertex*3);color.addUpdateRange(0,vertex*4);
-  geometry.getAttribute('position').needsUpdate=true;geometry.getAttribute('color').needsUpdate=true;
+  uploadWrittenVertices(geometry,vertex,['position','color']);
   this.mesh.visible=vertex>0;
  }
  snapshot(){return {...this.field.snapshot(),drawn:this.drawn,visible:this.mesh.visible,textured:!!this.mesh.material.map};}

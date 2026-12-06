@@ -26,12 +26,12 @@ export interface ScmMissionAudioSlot {
  remainingMs:number;
  /** Played this frame and not yet sized from the subtitle the frame left up (settleLengths). */
  sizing:boolean;
- /** The host is streaming the sample in: the slot stays loading until it says the sample is in (streamed). */
- streaming:boolean;
 }
-const emptySlot=():ScmMissionAudioSlot=>({audioEvent:-1,bankId:-1,bankSlotId:-1,loadingStatus:AUDIO_NOT_LOADED,playing:false,finished:false,remainingMs:0,sizing:false,streaming:false});
+const emptySlot=():ScmMissionAudioSlot=>({audioEvent:-1,bankId:-1,bankSlotId:-1,loadingStatus:AUDIO_NOT_LOADED,playing:false,finished:false,remainingMs:0,sizing:false});
 /** A sample's length when nothing better is known (no host plays the SCRIPT pack's lines). */
 export const DEFAULT_SAMPLE_MS=2000;
+/** The mission can proceed with its subtitle if the browser never delivers its audio. */
+export const MAX_MISSION_AUDIO_WAIT_MS=45000;
 /** Conversational speech runs at about fifteen characters a second, with a short breath before the line. */
 const MS_PER_CHARACTER=66,LEAD_MS=300,SHORTEST_LINE_MS=800;
 /** A spoken line's length from its subtitle, for when the sample itself is not to hand: the HUD tokens (~w~ and
@@ -57,6 +57,7 @@ export function missionAudioSlot(operand:number){const index=(operand+0xff)&0xff
 export const REPORTS_KEPT=64;
 export class ScmMissionAudio {
  readonly slots:ScmMissionAudioSlot[]=Array.from({length:MISSION_AUDIO_COUNT},emptySlot);
+ private readonly loads=new Map<number,{controller:AbortController;remainingMs:number}>();
  /** The events the script reported, in order, for a host that plays them one by one. */
  readonly reported:{audioEvent:number;at:{x:number;y:number;z:number}|{kind:string;handle:number}}[]=[];
  /** Every command's slot operand is one-based, and the engine's is not. */
@@ -73,25 +74,34 @@ export class ScmMissionAudio {
   // sample every frame it waits for the button, and then waits for HAS_MISSION_AUDIO_LOADED, which a reload each
   // frame would never let come true. (PreloadMissionAudio is unreversed; the scripts need it this way.)
   if(slot.audioEvent===sampleId&&slot.loadingStatus!==AUDIO_NOT_LOADED&&!slot.playing&&!slot.finished)return slot;
+  this.cancelLoad(scriptSlot);
   Object.assign(slot,emptySlot(),{audioEvent:sampleId,loadingStatus:AUDIO_LOADING});
   return slot;
  }
  /** What a host calls once the bank is in, if before the next service: the slot is ready to play. */
  loaded(scriptSlot:number,bankId=-1,bankSlotId=-1){
+  this.cancelLoad(scriptSlot);
   const slot=this.slot(scriptSlot);slot.loadingStatus=AUDIO_LOADED;slot.bankId=bankId;slot.bankSlotId=bankSlotId;
  }
- /** A host that streams the sample in takes over the slot's loading: until streamed, it stays loading, as the
-  * script's HAS_MISSION_AUDIO_LOADED loop waits on the bank to arrive. False when the slot is not loading it. */
- stream(scriptSlot:number,sampleId:number){
+ /** Start one host load per slot. A failed or overdue load gives the script the same fallback as a missing line. */
+ stream(scriptSlot:number,sampleId:number,start:(signal:AbortSignal)=>Promise<boolean>){
   const slot=this.slot(scriptSlot);
-  if(slot.audioEvent!==sampleId||slot.loadingStatus!==AUDIO_LOADING)return false;
-  slot.streaming=true;return true;
+  if(slot.audioEvent!==sampleId||slot.loadingStatus!==AUDIO_LOADING||this.loads.has(scriptSlot))return false;
+  const load={controller:new AbortController(),remainingMs:MAX_MISSION_AUDIO_WAIT_MS};
+  this.loads.set(scriptSlot,load);
+  const finish=()=>{
+   if(this.loads.get(scriptSlot)!==load)return;
+   this.loads.delete(scriptSlot);
+   slot.loadingStatus=AUDIO_LOADED;
+  };
+  try {void start(load.controller.signal).then(finish,finish);}
+  catch {finish();}
+  return true;
  }
- /** The host's sample is in (or will never be, which the script cannot tell apart): a slot still loading that
-  * sample is ready to play. One since cleared or given another sample is left alone. */
- streamed(scriptSlot:number,sampleId:number){
-  const slot=this.slot(scriptSlot);
-  if(slot.audioEvent===sampleId&&slot.loadingStatus===AUDIO_LOADING&&slot.streaming){slot.streaming=false;slot.loadingStatus=AUDIO_LOADED;}
+ private cancelLoad(scriptSlot:number){
+  const load=this.loads.get(scriptSlot);
+  this.loads.delete(scriptSlot);
+  load?.controller.abort();
  }
  /** HAS_MISSION_AUDIO_LOADED. */
  hasLoaded(scriptSlot:number){return this.slot(scriptSlot).loadingStatus===AUDIO_LOADED;}
@@ -113,11 +123,15 @@ export class ScmMissionAudio {
    if(ms!==undefined&&slot.playing){requireAsset(Number.isFinite(ms)&&ms>=0,'Invalid mission audio length.');slot.remainingMs=ms;}
   }
  }
- /** CAudioEngine::Service's part in the slots, once a frame: a sample the script asked for has streamed in by the
-  * next frame, and a playing one runs out after its length. */
+ /** Advance slots with no host request, enforce the streaming deadline, and finish played samples. */
  service(deltaMs:number){
-  for(const slot of this.slots){
-   if(slot.loadingStatus===AUDIO_LOADING){if(!slot.streaming)slot.loadingStatus=AUDIO_LOADED;}
+  for(const [index,slot] of this.slots.entries()){
+   if(slot.loadingStatus===AUDIO_LOADING){
+    const scriptSlot=index+1,load=this.loads.get(scriptSlot);
+    if(load&&(load.remainingMs-=deltaMs)>0)continue;
+    this.cancelLoad(scriptSlot);
+    slot.loadingStatus=AUDIO_LOADED;
+   }
    else if(slot.playing&&(slot.remainingMs-=deltaMs)<=0){slot.remainingMs=0;slot.playing=false;slot.finished=true;}
   }
  }
@@ -133,7 +147,7 @@ export class ScmMissionAudio {
  get anyPlaying(){return this.slots.some(slot=>slot.playing);}
  get anyLoading(){return this.slots.some(slot=>slot.loadingStatus===AUDIO_LOADING);}
  /** CLEAR_MISSION_AUDIO: the slot goes back to empty, which is -1 in its three fields. */
- clear(scriptSlot:number){Object.assign(this.slot(scriptSlot),emptySlot());}
+ clear(scriptSlot:number){this.cancelLoad(scriptSlot);Object.assign(this.slot(scriptSlot),emptySlot());}
  /** SET_MISSION_AUDIO_POSITION: the sound sits at a point instead of following anything. */
  setPosition(scriptSlot:number,position:{x:number;y:number;z:number}){
   requireAsset([position.x,position.y,position.z].every(Number.isFinite),'Invalid mission audio position.');

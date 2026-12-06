@@ -3,7 +3,7 @@ import {NativeAudioEngine,type NativeAudioFrame,type NativeCombatSource} from '.
 import {MISSION_BANK_SLOT_FIRST} from './native/NativeScriptAudio';
 import type {SurfaceAudioFlags} from '../assets/surfaceAudio';
 import {WebAudioChannels} from './native/WebAudioChannels';
-import {SCRIPT_BANK_FIRST,SCRIPT_SLOT_FIRST,SOUNDS_PER_BANK,ScriptSpeech,scriptSpeechMp3} from './ScriptSpeech';
+import {ScriptSpeech,type SpeechPack} from './ScriptSpeech';
 import type {NativeBankSound} from './native/NativeSoundManager';
 import {PAIN_BANKS} from './native/painSpeech';
 import {StreamTracks} from './StreamTracks';
@@ -16,7 +16,7 @@ import {nativeHeadroomGain} from './nativeHeadroom';
 import {readNativeFootsteps,nativeFootstepChoice,type NativeFootstepFiles} from '../assets/nativeFootsteps';
 import {sfxPcmSamples,type SfxSound} from '../assets/sfx';
 import type {FootstepCategory} from '../assets/surfaceAudio';
-import { clamp, type Vec3 } from '../core/math';
+import type { Vec3 } from '../core/math';
 import type { Simulation } from '../simulation/Simulation';
 import { SoundEvents, type SoundEvent } from './events';
 import { parseAudioSettings, readAudioSettings, saveAudioSettings, type AudioSettings } from './settings';
@@ -50,35 +50,64 @@ export class AudioSystem {
   private nativeChannels?:WebAudioChannels;
   private nativeFrames=0;
   private nativePlayer?:()=>Vec3;
-  async loadNativeAudio(base:string){try{const bank=await NativeBankLoader.open(base);if(this.disposed)return false;bank.otherBanks=id=>(PAIN_BANKS as readonly number[]).includes(id)?this.decodeMp3Bank(new URL('pain/',base).href,'pain.json',id):Promise.reject(new Error(`Sound bank ${id} is not packaged.`));bank.otherSound=(id,sound)=>this.scriptSound(id,sound);this.native=new NativeAudioEngine(bank);try{const manifest=await (await fetch(new URL('eventvol.json',base))).json();const response=await fetch(new URL('eventvol.dat',base));if(response.ok){const bytes=new Uint8Array(await response.arrayBuffer());if(bytes.length===manifest.bytes&&manifest.sha256===[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(v=>v.toString(16).padStart(2,'0')).join(''))this.native.eventVolumes=new Int8Array(bytes.buffer);}}catch{/* Mix stays at 0 dB without the table. */}if(this.nativePlayer)this.setPlayer(this.nativePlayer);this.attachNative();return true;}catch{this.failed++;return false;}}
+  async loadNativeAudio(base:string){
+    try{
+      const bank=await NativeBankLoader.open(base);if(this.disposed)return false;
+      const pain=this.createSpeech(new URL('pain/',base).href,{manifest:'pain.json',firstBank:PAIN_BANKS[0],linesKept:24});
+      bank.otherSound=(id,sound)=>(PAIN_BANKS as readonly number[]).includes(id)?this.bankSpeechSound(pain,id,sound):this.scriptSound(id,sound);
+      this.native=new NativeAudioEngine(bank);
+      try{
+        const manifest=await (await fetch(new URL('eventvol.json',base))).json(),response=await fetch(new URL('eventvol.dat',base));
+        if(response.ok){
+          const bytes=new Uint8Array(await response.arrayBuffer());
+          if(bytes.length===manifest.bytes&&manifest.sha256===[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(v=>v.toString(16).padStart(2,'0')).join(''))this.native.eventVolumes=new Int8Array(bytes.buffer);
+        }
+      }catch{/* Mix stays at 0 dB without the table. */}
+      if(this.nativePlayer)this.setPlayer(this.nativePlayer);
+      this.attachNative();return true;
+    }catch{this.failed++;return false;}
+  }
   /** Mission dialogue (ScriptSpeech.ts) and the line each of CAEScriptAudioEntity's four slots is playing. */
   private speech?:ScriptSpeech;
+  private speechSamples=new WeakMap<AudioBuffer,NativeBankSound>();
   private speechVoices=new Map<number,{source:AudioBufferSourceNode;gain:GainNode}>();
   private speechPlayed=0;
   /** Where the SCRIPT banks are; nothing downloads until a mission loads a line. */
-  useScriptSpeech(base:string){
-    this.speech=new ScriptSpeech(base,mp3=>{
+  useScriptSpeech(base:string){this.speech=this.createSpeech(base);}
+  private createSpeech(base:string,pack?:SpeechPack){
+    return new ScriptSpeech(base,mp3=>{
       if(!this.context)this.prepare();
       const ctx=this.context;if(!ctx)return Promise.reject(new Error('No audio context.'));
       return ctx.decodeAudioData(mp3);
-    });
+    },undefined,pack);
   }
   /** LOAD_MISSION_AUDIO's sample, resolving once it can play (false: it cannot be had, and the mission runs on). With
    * native audio, CAEScriptAudioEntity::PreloadMissionAudio asks it into the slot's bank slot too (one decode serves
    * both). */
-  async loadSpeech(sample:number,scriptSlot?:number){
+  loadSpeech(sample:number,scriptSlot?:number,signal?:AbortSignal){
     const native=this.native,script=native?.scriptAudio,index=scriptSlot===undefined?-1:scriptSlot-1;
-    if(script&&index>=0){
-      script.preloadMissionAudio(index,sample);
-      const link=script.missionLinks[index];
-      if(link?.event===sample&&link.soundId>=0&&await native!.bank.loadSoundAsync(link.bank,link.soundId,MISSION_BANK_SLOT_FIRST+index))return true;
-    }
-    const loaded=await(this.speech?.load(sample)??false);
-    // A recovered download must fill the native slot too; otherwise playback loses its entity/volume routing.
-    // Another preload may have replaced the link while the line was downloading.
-    const link=script?.missionLinks[index];
-    if(loaded&&link?.event===sample&&link.soundId>=0)await native!.bank.loadSoundAsync(link.bank,link.soundId,MISSION_BANK_SLOT_FIRST+index);
-    return loaded;
+    return this.missionAudioLoad(index,signal,async()=>{
+      if(script&&index>=0){
+        script.preloadMissionAudio(index,sample);
+        const link=script.missionLinks[index];
+        if(link?.event===sample&&link.soundId>=0&&await native!.bank.loadSoundAsync(link.bank,link.soundId,MISSION_BANK_SLOT_FIRST+index))return true;
+      }
+      if(signal?.aborted)return false;
+      const loaded=await(this.speech?.load(sample)??false);
+      if(signal?.aborted)return false;
+      // A recovered download must fill the native slot too, unless another preload has replaced its link.
+      const link=script?.missionLinks[index];
+      if(loaded&&link?.event===sample&&link.soundId>=0)await native!.bank.loadSoundAsync(link.bank,link.soundId,MISSION_BANK_SLOT_FIRST+index);
+      return loaded;
+    });
+  }
+  private async missionAudioLoad(index:number,signal:AbortSignal|undefined,start:()=>Promise<boolean>){
+    if(signal?.aborted)return false;
+    const bank=this.native?.bank;
+    const cancel=()=>{if(index>=0)bank?.cancelPending(MISSION_BANK_SLOT_FIRST+index);};
+    signal?.addEventListener('abort',cancel,{once:true});
+    try {return await start()&&!signal?.aborted;}
+    finally {signal?.removeEventListener('abort',cancel);}
   }
   /** The loaded line's length, which the script's HAS_MISSION_AUDIO_FINISHED waits out. */
   speechLengthMs(sample:number){const line=this.speech?.line(sample);return line&&line.duration*1000;}
@@ -137,9 +166,16 @@ export class AudioSystem {
   readonly beatTracks:BeatTrackStream={
     load:async id=>{
       this.stopTrack();this.trackLoaded=undefined;const request=++this.trackRequest;
-      const loaded=await this.streams?.load(id);
+      const loaded=await this.streams?.loadBeatTrack(id);
       if(!loaded||request!==this.trackRequest||this.disposed)return undefined;
-      this.trackLoaded=loaded;return {beats:loaded.beats,lengthMs:loaded.buffer.duration*1000};
+      if(loaded.buffer){
+        this.trackLoaded={buffer:loaded.buffer,beats:loaded.beats};
+        return {beats:loaded.beats,lengthMs:loaded.buffer.duration*1000};
+      }
+      // The last cue still has to reach the script before the silent track ends.
+      const lastBeat=loaded.beats.at(-1)?.[0];
+      if(lastBeat!==undefined)return {beats:loaded.beats,lengthMs:lastBeat+1000,silent:true};
+      return undefined;
     },
     play:()=>{
       const ctx=this.context,loaded=this.trackLoaded;if(!ctx||!loaded||this.disposed)return;
@@ -156,7 +192,7 @@ export class AudioSystem {
       track.playedS+=(ctx.currentTime-track.since)*track.rate;track.since=ctx.currentTime;
       track.rate=paused?0:1;track.source.playbackRate.value=track.rate;
     },
-    stop:()=>{this.stopTrack();},
+    stop:()=>{this.trackRequest++;this.trackLoaded=undefined;this.stopTrack();},
     playedMs:()=>{
       const ctx=this.context,track=this.track;if(!ctx||!track)return undefined;
       return (track.playedS+(ctx.currentTime-track.since)*track.rate)*1000;
@@ -198,34 +234,18 @@ export class AudioSystem {
     try{track.source.stop();}catch{/* Already ended. */}
     track.source.disconnect();track.gain.disconnect();
   }
-  /** A bank packaged as MP3s (scripts/content/package-script-speech.mjs: the PAIN_A pack), decoded to the PCM the
-   * native sound manager plays. */
-  private mp3Manifests=new Map<string,Promise<{banks:{id:number;path:string;bytes:number;sha256:string}[]}>>();
   /** One sound of a SCRIPT pack bank (the police scanner's words, which CAEAudioHardware::LoadSound loads one at a
    * time), decoded through the mission dialogue's loader. */
-  private async scriptSound(bank:number,sound:number):Promise<NativeBankSound|undefined>{
-    if(!this.speech||bank<SCRIPT_BANK_FIRST||sound<0||sound>=SOUNDS_PER_BANK)return undefined;
-    const sample=SCRIPT_SLOT_FIRST+(bank-SCRIPT_BANK_FIRST)*SOUNDS_PER_BANK+sound;
-    if(!await this.speech.load(sample))return undefined;
-    const line=this.speech.line(sample);
-    return line&&{samples:line.getChannelData(0),sampleRate:line.sampleRate,headroom:0,loopStart:-1};
-  }
-  private async decodeMp3Bank(base:string,manifestName:string,id:number):Promise<NativeBankSound[]>{
-    let manifest=this.mp3Manifests.get(base);
-    if(!manifest){manifest=fetch(new URL(manifestName,base)).then(r=>r.ok?r.json():Promise.reject(new Error(`${manifestName} unavailable.`)));this.mp3Manifests.set(base,manifest);manifest.catch(()=>this.mp3Manifests.delete(base));}
-    const entry=(await manifest).banks.find(b=>b.id===id);
-    if(!entry||entry.path!==`bank-${id}.bin`)throw new Error(`Sound bank ${id} is not packaged.`);
-    const r=await fetch(new URL(entry.path,base));if(!r.ok)throw new Error(`Sound bank ${id} unavailable.`);
-    const bytes=new Uint8Array(await r.arrayBuffer());
-    if(bytes.length!==entry.bytes||[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(v=>v.toString(16).padStart(2,'0')).join('')!==entry.sha256)throw new Error(`Sound bank ${id} checksum mismatch.`);
-    if(!this.context)this.prepare();
-    const ctx=this.context;if(!ctx)throw new Error('No audio context.');
-    const count=new DataView(bytes.buffer).getUint16(0,true);
-    return Promise.all(Array.from({length:count},async(_,i)=>{
-      const mp3=scriptSpeechMp3(bytes,i);if(!mp3)throw new Error(`Sound bank ${id} lacks sound ${i}.`);
-      const buffer=await ctx.decodeAudioData(mp3.slice().buffer);
-      return {samples:buffer.getChannelData(0),sampleRate:buffer.sampleRate,headroom:0,loopStart:-1};
-    }));
+  private scriptSound(bank:number,sound:number){return this.bankSpeechSound(this.speech,bank,sound);}
+  private async bankSpeechSound(speech:ScriptSpeech|undefined,bank:number,sound:number):Promise<NativeBankSound|undefined>{
+    const line=await speech?.loadBankSound(bank,sound);
+    if(!line)return undefined;
+    let decoded=this.speechSamples.get(line);
+    if(!decoded){
+      decoded={samples:line.getChannelData(0),sampleRate:line.sampleRate,headroom:0,loopStart:-1};
+      this.speechSamples.set(line,decoded);
+    }
+    return decoded;
   }
   /** The player's browser position for native weapon and footstep entities. */
   setPlayer(position:()=>Vec3){this.nativePlayer=position;this.native?.setPlayer(()=>{const p=position();return {x:p.x,y:-p.z,z:p.y};});}
@@ -251,7 +271,9 @@ export class AudioSystem {
   /** A garage's door moving (CGarage::SlideDoorOpen and SlideDoorClosed's m_GarageAudio.AddAudioEvent). */
   garageDoorEvent(garage:string,event:number,position:{x:number;y:number;z:number}){this.native?.garageDoor(garage).addAudioEvent(event,position,0,1);}
   /** A whole SCRIPT bank for a mission audio slot (false when there is no native audio to hold it), and its release. */
-  loadMissionBank(index:number,bank:number){return this.native?.scriptAudio.loadMissionBank(index,bank)??Promise.resolve(false);}
+  loadMissionBank(index:number,bank:number,signal?:AbortSignal){
+    return this.missionAudioLoad(index,signal,()=>this.native?.scriptAudio.loadMissionBank(index,bank)??Promise.resolve(false));
+  }
   clearMissionBank(index:number){this.native?.scriptAudio.clearMissionBank(index);}
   pedFootstep(ped:object,position:Vec3,move:'walk'|'run'|'sprint',foot:'left'|'right'){if(this.native&&this.audible)this.native.pedFootstep(ped,{x:position.x,y:-position.z,z:position.y},move,foot);}
   /** `shooter` names an NPC and follows its position (renderer frame), so the ped keeps its own weapon audio entity. */
@@ -337,7 +359,7 @@ export class AudioSystem {
     panner.positionX.value = position.x; panner.positionY.value = position.y; panner.positionZ.value = position.z;
     return panner;
   }
-  reset(sim: Simulation) { this.events.reset(sim); this.stopShots();   }
+  reset(sim: Simulation) { this.events.reset(sim); this.stopShots(); this.native?.clearPainSpeech(); }
   tick(sim: Simulation, landingContacts?: readonly ('right' | 'left')[], playerSurface?: FootstepCategory, native?:{surface:SurfaceAudioFlags|undefined;move:'walk'|'run'|'sprint'}) {
     for (const event of this.events.observe(sim, true, landingContacts, playerSurface)) {
       if(this.native&&native&&event.footstep){
@@ -372,7 +394,7 @@ export class AudioSystem {
   update(ear: Vec3, yaw: number, pitch: number) {
     const ctx = this.context; this.ear = { ...ear };
     if (!ctx || !this.playing) return;
-    const listener = ctx.listener, now = ctx.currentTime;
+    const listener = ctx.listener;
     listener.positionX.value = ear.x; listener.positionY.value = ear.y; listener.positionZ.value = ear.z;
     listener.forwardX.value = -Math.sin(yaw) * Math.cos(pitch); listener.forwardY.value = -Math.sin(pitch); listener.forwardZ.value = -Math.cos(yaw) * Math.cos(pitch);
     listener.upX.value = 0; listener.upY.value = 1; listener.upZ.value = 0;

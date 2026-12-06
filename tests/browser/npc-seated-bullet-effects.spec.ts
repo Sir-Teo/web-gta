@@ -19,7 +19,12 @@ for(const player of [false,true])test(`incoming seated impacts use accepted nati
    const ped=player?1:m.peds.createInCar(4,'MALE01',vehicle,'driver');if(player)host.warpPedIntoCar(1,vehicle);
    g.sim.playerCanBeDamaged=true;g.sim.playerProofs=undefined;return ped;
   },{vehicle,player});
-  await page.waitForFunction(({vehicle,ped,player})=>{const g=(window as any).__game,m=g.missionForProfiling(),v=m.vehicles.entity(vehicle);return player?g.render().vehiclePose?.frame.vehicle===v.car.root:g.weapons().seatedPeds().some((t:any)=>t.rider===m.peds.entity(ped)&&!!t.head);},{vehicle,ped,player},{timeout:45000});
+  await page.waitForFunction(({vehicle,ped,player})=>{
+   const g=(window as any).__game,m=g.missionForProfiling();
+   if(player)return g.render().vehiclePose?.frame.vehicle===m.vehicles.entity(vehicle).car.root;
+   const rider=m.peds.entity(ped);
+   return !!rider&&g.weapons().seatedPeds().some((t:any)=>t.rider===rider&&!!t.head);
+  },{vehicle,ped,player},{timeout:45000});
   results.push(await page.evaluate(async({vehicle,ped,player,c})=>{
    const dep='/tests/fixtures/native-render-dependencies.ts',{RAPIER}=await import(/* @vite-ignore */ dep),probe='/tests/fixtures/fireNpcMountedAt.ts',{fireMountedAt}=await import(/* @vite-ignore */ probe),geometry='/src/combat/nativePedHitSpheres.ts',{pedSphereHit}=await import(/* @vite-ignore */ geometry),g=(window as any).__game,m=g.missionForProfiling(),w=g.weapons(),sim=g.sim,v=m.vehicles.entity(vehicle),rider=player?sim.player:m.peds.entity(ped),target=player?undefined:w.seatedPeds().find((t:any)=>t.rider===rider);
    m.runtime.world.setPedCanBeShotInVehicle(ped,true);

@@ -28,6 +28,13 @@ use; downloads have exact length and SHA-256 checks. The decoded chunk cache
 retains at most 64 MiB. This does not bound all renderer, model, texture or worker
 memory to 64 MiB. The initial Grove package avoids requiring the archive download
 before play; metadata and nearby chunks load independently through a worker.
+The worker decodes vegetation data. The game thread owns the vegetation renderer
+and Rapier. Separating the readers from their renderer reduced the production
+terrain worker from 1,185 kB to 106 kB gzipped.
+The worker opens only the loose files used by the world metadata and scene
+planner. Game scripts for shops, text, sprite dictionaries, and vehicle recordings
+load through their game systems. A cold production worker opened 147 loose files
+and transferred 4.1 MB for them, down from 204 files and 7.7 MB.
 
 Rebuild after acquiring the locked content:
 
@@ -61,8 +68,9 @@ jump to Downtown 15.5 MB instead of 64.0 MB. Over throttled HTTP/2 (50 Mbps,
 installs in 13.6 s and 58 MB instead of 30.3 s and 156 MB.
 
 Verified downloads are also kept in Cache Storage by SHA-256
-(`fetchStaticWorldBytes`), so a returning player reads them from disk; the
-worker prunes entries the manifests no longer name.
+(`fetchStaticWorldBytes`), so a returning player reads them from disk. The bytes
+worker captures the cache response before transferring a loose file's buffer to
+the page. The terrain worker prunes entries the manifests no longer name.
 
 The 172 loose companion files (`files/`: `ped.ifp`, `main.scm`, the `.txd`/`.fxp`
 models, the `.dat`/`.ide`/`.ipl` tables) are also published gzip-compressed under
@@ -76,9 +84,26 @@ them from disk. Rerun after any change to `files/` or the manifest's resources:
 node scripts/pack-world-resources.mjs
 ```
 
+Neighboring windows reuse district stream lookups, validated IDE scopes, and
+the collision name index. One placement pass selects the scenery to stream and
+the models that need full-resolution textures. Selected rows carry their LOD and
+source references through decoding. A 60-window Node replay, including 12
+scripted camera windows, matched placements, geometry, texture payloads, and
+collision bounds. Warm scene selection fell from 5.6 ms to 4.5 ms at the median
+and from 8.8 ms to 5.5 ms at the 90th percentile.
+
+Streetlights and signals reuse their native placement transforms until they
+move or gain new effects. The corona pool looks up active IDs directly and
+still fills the first free slot. A mobile Chromium benchmark with 3× CPU
+throttling matched 720 lighting frames across Grove Street, Downtown and the
+Las Venturas Strip. Median lighting work for 1,800 frames fell from 25.2 ms to
+14.7 ms in Grove Street and from 68.8 ms to 37.8 ms Downtown.
+
 The runtime prefetches after movement through 30% of its 180-unit window and
 pauses at 85% of it if loading is slow; outdoors every window also requests a
-1,000-unit LOD ring. Interiors stream from the published `gta_int.img` chunks
+1,000-unit LOD ring. The player can keep sliding through a handoff when both
+windows share the active slope collider. The incoming window still checks for
+new obstructions. Interiors stream from the published `gta_int.img` chunks
 (`int/`). The original 144 radar textures supply a minimap and full map, with
 player heading, car marker and click waypoint. Vehicles, aircraft, traffic,
 population, weather and the story's missions run on the native ports; what is

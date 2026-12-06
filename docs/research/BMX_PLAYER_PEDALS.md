@@ -50,11 +50,44 @@ The host supplies the steering angle from its handling lock and smoothed
 steering, current pedal/brake state and actual sprint press edges. Scripted
 bicycle drivers and motor-driven vehicles do not consume this player branch.
 Frozen, unloaded and skipped-physics bikes retain their existing early exits.
-The host has no native BIKE_SPRINT association yet, so it supplies no fast
-association. Boost/coefficient are retained as decision outputs; the full
-native bicycle acceleration formula and sprint-animation blending remain
-open. [Cycling training](CYCLING_STAT_TRAINING.md) now consumes this decision
-separately. Existing authored vehicle acceleration remains.
+The runtime supplies the current sprint association blend and hands the pedal
+coefficient to the bicycle rider animation. [Cycling training](CYCLING_STAT_TRAINING.md)
+consumes the gas, boost and velocity at the original stat-call position.
+
+## Scripted bursts and rear-wheel traction
+
+The direct and road steering blocks request a coefficient of 10 when a
+bicycle's target speed exceeds its current speed by more than 3 CarAI units.
+The racing acceleration block requests 15. The bike accepts the request once
+its previous coefficient reaches zero, then decays it on the same frame.
+The ordinary AI decay rates are 0.02 per native time step above 5 and 0.01 at
+or below 5. `IMPROVE_CAR_BY_CHEATING` uses the faster rate throughout
+and raises the NPC pedal force by 25%. The current coefficient drives
+sprint and crank animation.
+
+The shared force block applies extra acceleration along the bicycle's
+forward axis while its coefficient is above 5 and either rear suspension
+line has a hit. The two lines sit one-quarter wheel diameter ahead of and
+behind the rear wheel center. Heavy lean or drive-by blends suppress gas and
+the pedal force. Player force also uses the live fat, stamina, muscle and
+cycling skill stats. The runtime uses Rapier suspension-line queries for
+traction and adds the captured impulse to the existing bicycle integration.
+Synthetic roads advance distant mission bicycles without a traction impulse.
+The original suspension dynamics remain an open part of bicycle physics.
+
+The pinned ARM64 request, decay, force, stat and suspension blocks were run
+against 432 request cases, 168 decay cases, 1,024 force, pose and stat cases,
+and 192 rear line pairs. The pre-existing direct and road steering outputs
+also matched their 23,936 captured cases. Browser checks exercise the three
+scripted driving modes, rider animation and the change in acceleration when
+the bike leaves the ground.
+[Pinned iOS package](https://github.com/Google61/gta3sa.app/tree/67f70cb72eb207aeca650ea9e8c10b0e7dda166a).
+
+The December 4 regression run passed 19,103 unit tests with 51 skips.
+Browser coverage included the courier's checkpoints and payout, five SWEET4
+respray approaches, bicycle trip skips, and the full INTRO2 replay with its
+haircut, meal and mission award. The production smoke test passed with
+zero page errors and failed requests.
 
 ## Host validation
 

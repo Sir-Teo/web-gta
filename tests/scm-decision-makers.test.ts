@@ -1,8 +1,11 @@
 import {describe,expect,test} from 'vitest';
+import {readFileSync} from 'node:fs';
 import {ScmThread,type ScmThreadHost,type ScmWorldCommands} from '../src/engine/ScmThread';
 import {ScmGameState} from '../src/engine/ScmGameState';
 import {COUNT_GAME_DECISION_MAKERS,PED_DECISION_MAKER_NAMES,ScmDecisionMakers,TOTAL_DECISION_MAKERS} from '../src/engine/ScmDecisionMakers';
 import {scmOpcode} from '../src/engine/scmOpcodes';
+import {EVENT,RELATIONSHIP,TASK,makeDecision,readDecisionMaker} from '../src/ped/nativeDecisionMaker';
+import {ScmMission} from '../src/simulation/ScmMission';
 
 const CODE=512;
 function instruction(opcode:number,operands:readonly (readonly [number,number])[]){
@@ -26,6 +29,25 @@ function run(game:ScmGameState,missionCleanup:boolean,...instructions:number[][]
 }
 
 describe('the decision makers a script loads',()=>{
+ test('loaded mission decisions use the matching file and give each loaded slot its own edits',()=>{
+  const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+  const empty=readDecisionMaker(readFileSync('public/play/world/files/data/decision/allowed/m_empty.ped','utf8'));
+  const mission=new ScmMission(script,{infoLabels:['TEST'],population:[]} as any,{
+   decisionMakerFile:(name:string)=>name==='m_empty.ped'?empty:undefined,
+  } as any);
+  const {game,world}=mission.runtime;
+  const load=(type:number)=>run(game,true,instruction(scmOpcode('LOAD_CHAR_DECISION_MAKER'),[int(type),gvar(40)])).global(40);
+  const first=load(0),second=load(0),slot=game.decisionMakers.actualIndex(first);
+  expect(mission.decisionMaker(slot)).toBe(empty);
+  expect(makeDecision(mission.decisionMaker(slot),EVENT.shotFired,RELATIONSHIP.neutral,false,()=>0)).toBe(TASK.none);
+  world!.addPedDecisionMakerEventResponse!(first,EVENT.shotFired,TASK.smartFleeEntity,{respect:100,hate:100,like:100,dislike:100},false,true);
+  expect(makeDecision(mission.decisionMaker(slot),EVENT.shotFired,RELATIONSHIP.neutral,false,()=>0)).toBe(TASK.smartFleeEntity);
+  expect(mission.decisionMaker(game.decisionMakers.actualIndex(second))).toBe(empty);
+  game.decisionMakers.remove(first);
+  expect(game.decisionMakers.actualIndex(load(1))).toBe(slot);
+  expect(mission.decisionMaker(slot)).toBeUndefined();
+ });
+
  test('a load takes the first slot after the built-in ones and reads that type’s own file',()=>{
   const game=new ScmGameState();
   const {global}=run(game,false,instruction(scmOpcode('LOAD_CHAR_DECISION_MAKER'),[int(1),gvar(40)]));

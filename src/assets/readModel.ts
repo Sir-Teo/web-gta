@@ -19,6 +19,7 @@ export function namedIndex<T extends {name:string}>(list: readonly T[]): Readonl
   return index.byName as Map<string, T>;
 }
 const findNamed = <T extends {name:string}>(list: readonly T[], name: string) => namedIndex(list).get(name);
+const DICTIONARY_CACHE_LIMIT = 64 * 1024 * 1024;
 export class ModelReadCache {
   /** Models read through the cache are bound for rendering, so their DXT rasters stay compressed. */
   readonly decode = new TextureDecodeCache(true);
@@ -41,13 +42,14 @@ export class ModelReadCache {
   /** Bound source bytes plus decoded pixels across successive world windows.
    * Weak decode keys let evicted dictionary pixels die once scenes release them. */
   trimDecoded() {
-    // Runs after every model read: the decode cache keeps each dictionary's decoded pixel total, so this walks the
-    // retained dictionaries once instead of every texture and mip they hold.
-    const costs = [...this.bytes].map(([key, bytes]) => ({key, bytes, cost: bytes.byteLength + (this.decode.pixelBytes.get(bytes) ?? 0)}));
-    let retained = costs.reduce((sum, entry) => sum + entry.cost, 0);
-    for (const entry of costs) {
-      if (retained <= 64 * 1024 * 1024) break;
-      this.bytes.delete(entry.key); this.size -= entry.bytes.byteLength; retained -= entry.cost;
+    // Count each retained dictionary's pixels directly. Only visit LRU entries a second time when evicting them.
+    let retained = this.size;
+    for (const bytes of this.bytes.values()) retained += this.decode.pixelBytes.get(bytes) ?? 0;
+    for (const [key, bytes] of this.bytes) {
+      if (retained <= DICTIONARY_CACHE_LIMIT) break;
+      this.bytes.delete(key);
+      this.size -= bytes.byteLength;
+      retained -= bytes.byteLength + (this.decode.pixelBytes.get(bytes) ?? 0);
     }
     return {dictionaries: this.bytes.size, retainedBytes: retained, pending: this.pending.size};
   }
@@ -63,7 +65,7 @@ export class ModelReadCache {
     try { return await task; } finally { this.pending.delete(key); }
   }
   private retain(key: number | File, bytes: Uint8Array) {
-    while (this.size + bytes.byteLength > 64 * 1024 * 1024 && this.bytes.size) {
+    while (this.size + bytes.byteLength > DICTIONARY_CACHE_LIMIT && this.bytes.size) {
       const [oldKey, old] = this.bytes.entries().next().value!; this.bytes.delete(oldKey); this.size -= old.byteLength;
     }
     this.bytes.set(key, bytes); this.size += bytes.byteLength; return bytes;

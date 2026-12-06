@@ -7,6 +7,7 @@ import {nativePoolContactFriction,nativePoolGroundFriction,type PoolFrictionStat
 import {POOL_BALL_ROLLING_SOLVER_GROUPS,POOL_BALL_FALLING_SOLVER_GROUPS,SCRIPT_OBJECT_SOLVER_GROUPS,SCRIPT_OBJECT_MESH_SOLVER_GROUPS} from './solverGroups';
 import {objectIntersectsWorld,objectQueryGeometry,type ObjectQueryGeometry} from './nativeObjectIntersection';
 import {isRoadBarrierModel,weaveObjectOffsets,type RoadBarrier,type WeaveObject} from '../vehicle/nativeCarCtrl';
+import {objectWalkRoundFootprint} from '../ped/nativeWalkRoundObject';
 import {colChunkNames,readCol,type ColModel} from '../assets/col';
 import {readImgEntry,type ImgEntry} from '../assets/img';
 import {orderedConcurrent} from '../assets/orderedConcurrent';
@@ -17,9 +18,16 @@ const POSE=new Quaternion();
 /* Turning a record into a transform needs no new objects: the same few are reused every time, because this
  * runs once per script object per frame and the script's objects mostly stand still. */
 const TURN=new Quaternion(),TILT=new Quaternion(),UP=new Vector3(0,1,0),EAST=new Vector3(1,0,0),NORTH=new Vector3(0,0,1);
+const SEARCH_CENTRE=new Vector3();
 /** Position, heading, the three rotation angles and the scale. */
 const TRANSFORM_FIELDS=8;
-import {nativeAmbientState} from '../assets/nativeMaterial';
+type ObjectCollision='off'|'solid'|'attached-target';
+import {nativeAmbientState,nativePhysicalAmbientState,setNativePhysicalLighting} from '../assets/nativeMaterial';
+import {isMobileBuildingAtomic} from '../assets/buildingPipelines';
+import type {NativePointLights} from '../world/nativePointLights';
+import {DEFAULT_CONTACT_SURFACE_BRIGHTNESS} from '../world/nativePostEffects';
+import {DEFAULT_COLLISION_LIGHT,nativeContactBrightness} from '../assets/collisionLighting';
+import {nativeContactLightMultiplier} from './nativeContactLighting';
 import {setNativeScorched} from '../assets/nativeScorched';
 import {placementFade} from '../render/placementFade';
 import {openStaticWorld} from '../assets/staticWorldArchive';
@@ -64,11 +72,11 @@ function bindObjectAnimation(root:import('three').Object3D,clip:NativeAnimation)
  };
 }
 export class ScriptObjectViews{
- private readonly views=new Map<number,{group:Group;dispose:()=>void;model:number|string;applied:Float64Array;shown:boolean;
-  physical?:ReturnType<typeof installNativeCollisionMatrix>;collisionOn:boolean;col?:ColModel;poolGravity?:boolean;poolPending?:{move:PoolPoint;turn:PoolPoint};
+ private readonly views=new Map<number,{group:Group;dispose:()=>void;model:number|string;object:ScmObject;applied:Float64Array;shown:boolean;
+  physical?:ReturnType<typeof installNativeCollisionMatrix>;collision:ObjectCollision;col?:ColModel;poolGravity?:boolean;poolPending?:{move:PoolPoint;turn:PoolPoint};
   asset:{model:import('../assets/dff').DffModel;textures:import('../assets/modelTextures').ModelTexture[]};root:import('three').Object3D;
   /** The object's own materials, and the fade alpha last put on them. */
-  materials:import('three').Material[];alpha?:number;
+  materials:import('three').Material[];alpha?:number;ambient?:ReturnType<typeof nativePhysicalAmbientState>;
   renderPolicy?:ReturnType<typeof placementFade>;policyArea?:number;
   anim?:{name:string;binding?:ReturnType<typeof bindObjectAnimation>;time:number};
   /** While the object is a moving CPhysical: what was last written into its record from the body (to tell the
@@ -92,7 +100,7 @@ export class ScriptObjectViews{
    if(!object.poolBall)continue;
    const view=this.views.get(object.handle);if(!view?.physical)continue;
    this.poolCollision(view,object.poolBall.applyGravity);
-   if(view.collisionOn!==ScriptObjectViews.collides(object)){const sleeping=view.physical.body.isSleeping();view.collisionOn=ScriptObjectViews.collides(object);for(let i=0;i<view.physical.body.numColliders();i++)view.physical.body.collider(i).setEnabled(view.collisionOn);if(sleeping)view.physical.body.sleep();}
+   this.updateCollision(object,view);
    const moving=ScriptObjectViews.moves(object);
    if(!moving){if(view.dyn)this.stopMoving(object,view);continue;}
    if(!view.dyn)this.startMoving(object,view);
@@ -147,6 +155,7 @@ export class ScriptObjectViews{
  private poolCollision(view:NonNullable<ReturnType<ScriptObjectViews['views']['get']>>,applyGravity:boolean){
   if(!view.physical||view.poolGravity===applyGravity)return;
   const body=view.physical.body,sleeping=body.isSleeping();view.poolGravity=applyGravity;
+  if(view.collision==='attached-target')return;
   for(let i=0;i<body.numColliders();i++)body.collider(i).setSolverGroups(applyGravity?POOL_BALL_FALLING_SOLVER_GROUPS:POOL_BALL_ROLLING_SOLVER_GROUPS);
   if(sleeping)body.sleep();
  }
@@ -160,7 +169,7 @@ export class ScriptObjectViews{
  private readonly collisions=new Map<string,Promise<ColModel|undefined>>();
  private readonly intersectionModels=new Map<string,ObjectQueryGeometry|null|undefined>();
  private readonly models=new Map<string,Promise<{model:import('../assets/dff').DffModel;textures:import('../assets/modelTextures').ModelTexture[]}|undefined>>();
- private readonly loading=new Set<number>();
+ private readonly loading=new Map<number,{object:ScmObject;model:ScmObject['model']}>();
  private readonly byId=new Map<number,IdeAssociation>();
  private readonly byName=new Map<string,IdeAssociation>();
  private source?:ReturnType<typeof openStaticWorld>;
@@ -178,12 +187,51 @@ export class ScriptObjectViews{
   }
  }
  get drawn(){return this.views.size;}
+ setLighting(worldAmbient:readonly number[]|undefined,objectAmbient:readonly number[]|undefined,multiplier:number,night:number,lights:NativePointLights){
+  if(!this.views.size)return;
+  const packedBrightness=nativeContactBrightness(DEFAULT_COLLISION_LIGHT,night);
+  let packedContact:number|undefined;
+  for(const {object,ambient,shown,group} of this.views.values())if(shown){
+   // CObject::PreRender leaves the previous brightness on physical attachments. A ped's hold task only poses the object.
+   if(!object.attachedTo)object.contactSurfaceBrightness=packedBrightness;
+   if(!ambient)continue;
+   const brightness=object.contactSurfaceBrightness??DEFAULT_CONTACT_SURFACE_BRIGHTNESS;
+   let contact=1;
+   if(worldAmbient){
+    contact=brightness===packedBrightness?(packedContact??=nativeContactLightMultiplier(worldAmbient,brightness)):
+     nativeContactLightMultiplier(worldAmbient,brightness);
+   }
+   setNativePhysicalLighting(ambient,objectAmbient,multiplier*contact,contact,group,lights);
+  }
+ }
  /** The script object a collider belongs to, for a shot or blast that met it. */
  objectForCollider(collider:number){return this.owners.get(collider);}
+ collisionSource(collider:number){
+  const owner=this.objectForCollider(collider);
+  return owner===undefined?undefined:this.views.get(owner)?.physical?.sources.get(collider);
+ }
+ /** The current collision footprint of a solid script object met by a pedestrian. */
+ walkRoundFootprint(collider:number,originY:number){
+  const owner=this.objectForCollider(collider);
+  if(owner===undefined)return undefined;
+  const view=this.views.get(owner),body=view?.physical?.body;
+  if(view?.collision!=='solid'||!view.col||!body?.isEnabled())return undefined;
+  const box=objectWalkRoundFootprint(view.col,body.translation(),body.rotation(),originY);
+  return box?{box,body:body.handle}:undefined;
+ }
  /** Minus the lowest z of the object's COL bounding box, once its collision is in. */
  baseOffset(handle:number){const b=this.views.get(handle)?.col?.bounds;return b?-b.min[2]:undefined;}
  /** The COL bounding sphere's radius, once the collision is in. */
  boundsRadius(handle:number){return this.views.get(handle)?.col?.bounds.radius;}
+ /** Transform the COL sphere using the live record, which may have moved since the view last updated. */
+ sectorBounds(object:ScmObject){
+  const bounds=this.views.get(object.handle)?.col?.bounds;
+  if(!bounds)return undefined;
+  const [x,y,z]=bounds.center,r=bounds.radius;
+  SEARCH_CENTRE.set(x,z,-y).applyQuaternion(ScriptObjectViews.orientation(object,POSE));
+  const cx=object.position.x+SEARCH_CENTRE.x,cy=object.position.y-SEARCH_CENTRE.z;
+  return {minX:cx-r,minY:cy-r,maxX:cx+r,maxY:cy+r};
+ }
  private readonly boxes=new Map<string,{min:{x:number;y:number;z:number};max:{x:number;y:number;z:number}}|null>();
  /** GET_MODEL_DIMENSIONS for an object model: its COL bounding box. Undefined while the collision is being read,
   * null for a model the IDEs do not name or that has no collision. */
@@ -199,9 +247,9 @@ export class ScriptObjectViews{
  appendWeaveObjects(objects:readonly ScmObject[],candidates:WeaveObject[]){
   const offset=new Vector3(),rotation=new Quaternion();
   for(const object of objects){
-   if(!ScriptObjectViews.collides(object))continue;
+   if(ScriptObjectViews.collisionMode(object)!=='solid')continue;
    const view=this.views.get(object.handle),physical=view?.physical;
-   if(!physical?.sources.size||!view?.collisionOn||view.model!==object.model)continue;
+   if(view?.collision!=='solid'||!physical?.sources.size||view.model!==object.model)continue;
    const record=this.association(object.model),shift=record&&weaveObjectOffsets(record.model,record.flags);
    const body=physical.body;
    if(!shift||!body.isEnabled())continue;
@@ -280,6 +328,7 @@ export class ScriptObjectViews{
  groupFor(handle:number){return this.views.get(handle)?.group;}
  /** The txd an IDE gives a model of that name (a cutscene's cast member from gta3.img). */
  textureDictionary(model:string){return this.byName.get(model.toLowerCase())?.dictionary;}
+ modelId(model:string){return this.association(model)?.id;}
  /** A replacement CBuilding uses the new model's clump and COL together, without becoming a script object. */
  async sceneModelPart(model:number|string):Promise<ScenePart|undefined>{
   const record=this.association(model);if(!record)return undefined;
@@ -329,6 +378,7 @@ export class ScriptObjectViews{
    const view=this.views.get(object.handle);
    if(view&&view.model!==object.model){this.remove(object.handle);}
    else if(view){
+    view.object=object;
     if(view.physical){
      const wanted=ScriptObjectViews.moves(object);
      if(wanted&&!view.dyn)this.startMoving(object,view);
@@ -345,7 +395,7 @@ export class ScriptObjectViews{
     // Most of a script's objects never move again after it puts them down, so the transform is rebuilt only
     // when the record says something about it has changed.
     const shown=this.shows(object);
-    if(shown!==view.shown||object.matrix||ScriptObjectViews.moved(object,view.applied)){
+    if(shown!==view.shown||object.matrix&&!object.interiorFixture||ScriptObjectViews.moved(object,view.applied)){
      this.place(view.group,object);ScriptObjectViews.record(object,view.applied);view.shown=shown;
      if(view.physical&&!view.dyn)ScriptObjectViews.pose(view.physical.body,object,false);
     }
@@ -365,39 +415,43 @@ export class ScriptObjectViews{
      view.alpha=object.fadeAlpha;
      for(const material of view.materials){material.transparent=true;material.opacity=object.fadeAlpha/255;}
     }
-    if(view.physical&&view.collisionOn!==ScriptObjectViews.collides(object)){
-     const sleeping=!!object.poolBall&&view.physical.body.isSleeping();
-     view.collisionOn=ScriptObjectViews.collides(object);
-     for(let i=0;i<view.physical.body.numColliders();i++)view.physical.body.collider(i).setEnabled(view.collisionOn);
-     if(sleeping)view.physical.body.sleep();
-    }
+    this.updateCollision(object,view);
     continue;
    }
    this.spawn(object);
   }
-  for(const handle of [...this.views.keys()])if(!live.has(handle))this.remove(handle);
+  for(const handle of this.views.keys())if(!live.has(handle))this.remove(handle);
+  for(const handle of this.loading.keys())if(!live.has(handle))this.loading.delete(handle);
  }
  private spawn(object:ScmObject){
-  if(this.loading.has(object.handle))return;
+  const pending=this.loading.get(object.handle);
+  if(pending?.object===object&&pending.model===object.model)return;
   const record=this.association(object.model);if(!record)return;
-  this.loading.add(object.handle);
+  const request={object,model:object.model};
+  this.loading.set(object.handle,request);
   // A failed read leaves no view: the object is spawned again once the failure has been forgotten.
-  void Promise.all([this.load(record),this.world?this.collision(record.model):undefined]).catch(()=>{this.loading.delete(object.handle);return [] as const;}).then(([asset,col])=>{
+  void Promise.all([this.load(record),this.world?this.collision(record.model):undefined]).catch(()=>[] as const).then(([asset,col])=>{
+   if(this.loading.get(object.handle)!==request)return;
    this.loading.delete(object.handle);
-   if(!asset||this.disposed||this.views.has(object.handle))return;
-   const built=modelObject(asset.model,asset.textures,undefined,undefined,{worldLighting:true,ambient:this.ambient});
+   if(!asset||this.disposed||request.model!==object.model||this.views.has(object.handle))return;
+   const firstAtomic=asset.model.atomics[0];
+   const lightObject=!object.interiorFixture&&firstAtomic&&(record.section==='weap'||
+    !isMobileBuildingAtomic(firstAtomic.pipeline,asset.model.geometries[firstAtomic.geometry]));
+   const ambient=lightObject?nativePhysicalAmbientState():undefined;
+   const built=modelObject(asset.model,asset.textures,undefined,undefined,{worldLighting:true,ambient:ambient??this.ambient});
    for(const binding of built.materialBindings)setNativeScorched(binding.material,!!object.renderScorched);
    // A weapon model (the guns an Ammu-Nation lays on its counter) carries its muzzle-flash atomic, which only renders
    // while firing.
    for(const binding of built.materialBindings)if(binding.source.texture?.toLowerCase().startsWith('muzzle'))binding.material.visible=false;
    let physical:ReturnType<typeof installNativeCollisionMatrix>|undefined;
+   const collision=ScriptObjectViews.collisionMode(object);
    if(this.world&&col&&(col.spheres.length||col.boxes.length||col.mesh.indices.length)){
     try{
      physical=installNativeCollisionMatrix(this.world,col,NATIVE_AXES);
      physical.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased,true);
      ScriptObjectViews.pose(physical.body,object,true);
-     if(!object.poolBall)for(let i=0;i<physical.body.numColliders();i++){const c=physical.body.collider(i);c.setSolverGroups(c.shapeType()===RAPIER.ShapeType.TriMesh?SCRIPT_OBJECT_MESH_SOLVER_GROUPS:SCRIPT_OBJECT_SOLVER_GROUPS);}
-     for(const collider of physical.sources.keys()){this.owners.set(collider,object.handle);if(!ScriptObjectViews.collides(object))this.world.getCollider(collider)?.setEnabled(false);}
+     ScriptObjectViews.applyCollision(physical.body,collision,object.poolBall?.applyGravity);
+     for(const collider of physical.sources.keys())this.owners.set(collider,object.handle);
     }catch(error){physical?.dispose();physical=undefined;this.error=String(error);}
    }
    // Frustum culling stays on: a script's objects are world props standing where it put them, and most of
@@ -405,7 +459,7 @@ export class ScriptObjectViews{
    const group=new Group();group.add(built.root);
    this.place(group,object);this.scene.add(group);
    const applied=new Float64Array(TRANSFORM_FIELDS);ScriptObjectViews.record(object,applied);
-   this.views.set(object.handle,{group,dispose:()=>built.dispose(),model:object.model,applied,shown:this.shows(object),physical,collisionOn:ScriptObjectViews.collides(object),col,asset,root:built.root,materials:built.materialBindings.map(b=>b.material)});
+   this.views.set(object.handle,{group,dispose:()=>built.dispose(),model:object.model,object,applied,shown:this.shows(object),physical,collision,col,asset,root:built.root,materials:built.materialBindings.map(b=>b.material),ambient});
   });
  }
  /** The association's pose on the clump's frames: each track drives the frame of its name (an object's clump has no
@@ -541,10 +595,33 @@ export class ScriptObjectViews{
   return applied[0]!==p.x||applied[1]!==p.y||applied[2]!==p.z||applied[3]!==object.heading
    ||applied[4]!==r.x||applied[5]!==r.y||applied[6]!==r.z||applied[7]!==object.scale;
  }
- /** Whether the colliders are on: the object uses collision and hangs from nothing. An attached object's body would
-  * sit inside what it hangs from and push it (the original leaves the pair out of each other's collision), so here
-  * it goes without collision while attached. */
- private static collides(object:ScmObject){return object.usesCollision&&!object.attachedTo;}
+ /** Attached props avoid pushing their carrier. A script can still make one a target, like DES10's freight crates,
+  * in which case ray queries need its collision shape without enabling solver impulses. */
+ private static collisionMode(object:ScmObject):ObjectCollision{
+  if(!object.usesCollision)return 'off';
+  if(!object.attachedTo)return 'solid';
+  return object.targetable?'attached-target':'off';
+ }
+ private static applyCollision(body:RAPIER.RigidBody,collision:ObjectCollision,poolGravity?:boolean){
+  for(let i=0;i<body.numColliders();i++){
+   const collider=body.collider(i);
+   const groups=collision==='attached-target'?0:poolGravity===true?POOL_BALL_FALLING_SOLVER_GROUPS:
+    poolGravity===false?POOL_BALL_ROLLING_SOLVER_GROUPS:collider.shapeType()===RAPIER.ShapeType.TriMesh?
+    SCRIPT_OBJECT_MESH_SOLVER_GROUPS:SCRIPT_OBJECT_SOLVER_GROUPS;
+   collider.setSolverGroups(groups);
+   collider.setEnabled(collision!=='off');
+  }
+ }
+ private updateCollision(object:ScmObject,view:NonNullable<ReturnType<ScriptObjectViews['views']['get']>>){
+  const body=view.physical?.body;
+  if(!body)return;
+  const collision=ScriptObjectViews.collisionMode(object);
+  if(collision===view.collision)return;
+  const sleeping=!!object.poolBall&&body.isSleeping();
+  ScriptObjectViews.applyCollision(body,collision,object.poolBall?.applyGravity);
+  view.collision=collision;
+  if(sleeping)body.sleep();
+ }
  /** CEntity's heading about the up axis, then SET_OBJECT_ROTATION's tilts, as the renderer's quaternion. */
  private static orientation(object:ScmObject,into:Quaternion){
   if(object.matrix){const m=object.matrix,q=rotationFromNativeRows([m.right.x,m.right.y,m.right.z],[m.forward.x,m.forward.y,m.forward.z]);return into.set(q.x,q.y,q.z,q.w);}
@@ -578,5 +655,5 @@ export class ScriptObjectViews{
   view.group.removeFromParent();view.renderPolicy?.dispose();view.dispose();this.views.delete(handle);
   if(view.physical){for(const collider of view.physical.sources.keys())this.owners.delete(collider);view.physical.dispose();}
  }
- dispose(){this.disposed=true;this.poolSteps.clear();for(const handle of [...this.views.keys()])this.remove(handle);}
+ dispose(){this.disposed=true;this.loading.clear();this.poolSteps.clear();for(const handle of this.views.keys())this.remove(handle);}
 }

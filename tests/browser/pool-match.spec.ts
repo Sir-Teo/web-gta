@@ -35,6 +35,6 @@ test('a full pool match pays its result and declining a rematch refunds the new 
   }
   await page.waitForTimeout(1000);
  }
- const final=await state();console.log('POOL_MATCH_FINAL',JSON.stringify({finished,shots,winner,winningBalance,...final}));await page.screenshot({path:'artifacts/pool-match-final.png'});expect(finished).toBe(true);expect(winner).toBeDefined();expect(winningBalance).toBe(winner===1?550:450);expect(final.money).toBe(winningBalance);expect(final.frozen).toBe(false);expect(final.gaveUp).toEqual([]);expect(errors).toEqual([]);
+ const final=await state();console.log('POOL_MATCH_FINAL',JSON.stringify({finished,shots,winner,winningBalance,...final}));await page.screenshot({path:'artifacts/pool-match-final.png'});expect(finished).toBe(true);expect(winner).toBeDefined();expect(winningBalance).toBe(winner===1?550:450);expect(final.money).toBe(winningBalance);expect(final.frozen).toBe(false);expect(final.gaveUp).toEqual([]);expect(final.skipped).toEqual([]);expect(errors).toEqual([]);
  const retained=await page.evaluate(session=>{const m=(window as any).__game.missionForProfiling();return{table:m.runtime.game.objects.exists(session.table),opponent:m.peds.exists(session.opponent)};},session);expect(retained).toEqual({table:true,opponent:true});
 });

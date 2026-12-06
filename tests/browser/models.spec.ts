@@ -1,5 +1,61 @@
 import { test, expect } from '@playwright/test';
 
+test('archive browsing defers the renderer and can cancel its first preview while it loads', async ({ page }) => {
+  const { imgFixture } = await import('../fixtures/native-assets');
+  const { readFile } = await import('node:fs/promises');
+  const fixture = 'tests/fixtures/dragonff-model.dff';
+  await page.addInitScript(() => {
+    const canvas = HTMLCanvasElement.prototype;
+    const state: Window & { modelContextRequests?: number } = window;
+    state.modelContextRequests = 0;
+    canvas.getContext = new Proxy(canvas.getContext, {
+      apply(target, element: HTMLCanvasElement, args) {
+        if (element.id === 'model-canvas' && args[0] === 'webgl2') state.modelContextRequests = (state.modelContextRequests ?? 0) + 1;
+        return Reflect.apply(target, element, args);
+      },
+    });
+  });
+  const renderModule = /\/src\/assets\/ModelPreview\.ts(?:\?|$)/;
+  const requests: string[] = [];
+  page.on('request', request => { if (renderModule.test(request.url())) requests.push(request.url()); });
+  let deferRenderer = false;
+  let releaseRenderer: () => void = () => {};
+  const gate = new Promise<void>(resolve => { releaseRenderer = resolve; });
+  await page.route(renderModule, async route => {
+    if (deferRenderer) await gate;
+    await route.continue();
+  });
+  try {
+    await page.goto('/models.html', { waitUntil: 'domcontentloaded' });
+    await page.getByLabel('Or open a .img archive').setInputFiles({
+      name: 'local.img', mimeType: 'application/octet-stream',
+      buffer: Buffer.from(imgFixture([{ name: 'test.dff', bytes: await readFile(fixture) }])),
+    });
+    const status = page.getByRole('status');
+    await expect(status).toContainText('directory loaded');
+    const contexts = () => page.evaluate(() => (window as Window & { modelContextRequests?: number }).modelContextRequests);
+    expect(requests).toEqual([]);
+    expect(await contexts()).toBe(0);
+
+    deferRenderer = true;
+    const runtime = page.waitForRequest(renderModule);
+    await page.getByRole('button', { name: 'Load archived model' }).click();
+    const rendererUrl = (await runtime).url();
+    await page.getByRole('button', { name: 'Clear / cancel' }).click();
+    releaseRenderer();
+    await page.evaluate(async url => { await import(url); }, rendererUrl);
+    await expect(status).toHaveText('Local model cleared.');
+    expect(await contexts()).toBe(0);
+
+    await page.getByLabel('Open a .dff model').setInputFiles(fixture);
+    await expect(status).toHaveText('dragonff-model.dff loaded locally.');
+    expect(await contexts()).toBe(1);
+    await expect(page.locator('#summary')).toContainText('6 source triangles');
+  } finally {
+    releaseRenderer();
+  }
+});
+
 test('local model worker renders independent DFF geometry and changes source vertex lighting', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   await page.goto('/models.html');
@@ -11,6 +67,7 @@ test('local model worker renders independent DFF geometry and changes source ver
   await page.getByText('Frames and materials', { exact: true }).click();
   await expect(page.locator('#metadata')).toContainText('rotated_pyramid');
   const canvas = page.getByLabel('Model preview');
+  await expect(canvas).toBeInViewport();
   const day = await canvas.screenshot();
   await page.screenshot({ path: 'artifacts/local-model-day.png', fullPage: true });
   await page.getByLabel('Day / night vertex colors').fill('1');
@@ -21,6 +78,10 @@ test('local model worker renders independent DFF geometry and changes source ver
   await page.mouse.move(bounds.x + bounds.width / 2 + 120, bounds.y + bounds.height / 2 + 50, { steps: 8 }); await page.mouse.up();
   expect((await canvas.screenshot()).equals(night)).toBe(false);
   await page.getByRole('button', { name: 'Frame model' }).click();
+  const framed = await canvas.screenshot();
+  await canvas.focus();
+  await canvas.press('Shift+ArrowLeft');
+  expect((await canvas.screenshot()).equals(framed)).toBe(false);
   await page.getByRole('button', { name: 'Clear / cancel' }).click(); await expect(page.getByRole('status')).toHaveText('Local model cleared.');
   expect(errors).toEqual([]);
 });
@@ -34,6 +95,21 @@ test('model preview recovers from bad files, replaces pending files and fits a n
   await expect(page.getByRole('status')).toHaveText('dragonff-model-strips.dff loaded locally.');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await page.screenshot({ path: 'artifacts/local-model-mobile.png', fullPage: true });
+});
+
+test('the narrow model tools navigation reaches every section by keyboard', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 560 });
+  await page.goto('/models.html');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: 'Skip to model workshop' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('main')).toBeFocused();
+  const navigation = page.getByRole('navigation', { name: 'Model tools' });
+  for (const [name, id] of [['Sources', 'model-sources'], ['Viewport', 'model-viewport'], ['Scene setup', 'scene-tools'], ['Collision', 'collision-tools'], ['Animation', 'animation-tools']]) {
+    await navigation.getByRole('link', { name, exact: true }).press('Enter');
+    await expect(page.locator(`#${id}`)).toBeFocused();
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
 
 test('binding and removing a local TXD changes model pixels without retaining old textures', async ({ page }) => {

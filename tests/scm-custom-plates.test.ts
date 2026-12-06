@@ -30,19 +30,32 @@ describe('the plates a script puts on the next car',()=>{
   expect(game.customPlates.get(400)?.text).toBe('SANANDRE');
  });
 
- test('a short plate is kept as it is, and the design sits beside it',()=>{
+ test('the command pads short text, replaces underscores and stores the design byte',()=>{
   const game=new ScmGameState();
-  run(plateCommand(scmOpcode('CUSTOM_PLATE_FOR_NEXT_CAR'),401,'CJ1'),game);
-  run(plateCommand(scmOpcode('CUSTOM_PLATE_DESIGN_FOR_NEXT_CAR'),401,undefined,2),game);
-  expect(game.customPlates.get(401)).toEqual({text:'CJ1',design:2});
+  run(plateCommand(scmOpcode('CUSTOM_PLATE_FOR_NEXT_CAR'),401,'_CJ1'),game);
+  run(plateCommand(scmOpcode('CUSTOM_PLATE_DESIGN_FOR_NEXT_CAR'),401,undefined,258),game);
+  expect(game.customPlates.get(401)).toEqual({text:' CJ1    ',design:2});
  });
 
  test('each model keeps its own plate',()=>{
   const game=new ScmGameState();
   run(plateCommand(scmOpcode('CUSTOM_PLATE_FOR_NEXT_CAR'),400,'ONE'),game);
   run(plateCommand(scmOpcode('CUSTOM_PLATE_FOR_NEXT_CAR'),401,'TWO'),game);
-  expect(game.customPlates.get(400)?.text).toBe('ONE');
-  expect(game.customPlates.get(401)?.text).toBe('TWO');
-  expect(game.customPlates.size).toBe(2);
+  const first=game.customPlates.get(400);
+  expect(game.takeCustomPlate(400,first)).toBe('ONE     ');
+  expect(game.takeCustomPlate(400,first)).toBeUndefined();
+  expect(game.customPlates.get(400)).toBeUndefined();
+  expect(game.customPlates.get(401)?.text).toBe('TWO     ');
+  expect(game.customPlates.size).toBe(1);
+ });
+
+ test('a newer write keeps its own text while the vehicle already requested uses the earlier text',()=>{
+  const game=new ScmGameState();
+  run(plateCommand(scmOpcode('CUSTOM_PLATE_FOR_NEXT_CAR'),400,'ONE'),game);
+  const earlier=game.customPlates.get(400);
+  run(plateCommand(scmOpcode('CUSTOM_PLATE_FOR_NEXT_CAR'),400,'TWO'),game);
+  expect(game.takeCustomPlate(400,earlier)).toBe('ONE     ');
+  expect(game.takeCustomPlate(400,game.customPlates.get(400))).toBe('TWO     ');
+  expect(game.customPlates.size).toBe(0);
  });
 });

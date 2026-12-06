@@ -41,7 +41,15 @@ Screenshots are `artifacts/pool-match-result.png` and `artifacts/pool-match-fina
 
 The final build and all 3,695 unit tests pass (51 skipped). The shorter normal
 entry and player-shot/next-turn regressions also passed during this work.
-Multiplayer remains unimplemented: SET_SCRIPT_COOP_GAME is still skipped (three
-calls in the completed rematch/quit flow). Native ball/contact integration remains
-partial as described in [POOL_BALLS.md](POOL_BALLS.md); full single-player script
-coverage does not establish exact native trajectories or every possible foul.
+The iOS `SET_SCRIPT_COOP_GAME` handler at `0x1002077b0` stores the result of
+comparing its operand with zero in the byte at `0x100724f30`. The script
+runtime now owns that flag. The original POOL2 sites at SCM offsets 369640,
+371206 and 423400 clear, set and clear it. The separate player query at
+`0x1001fb4ec` tests for both player characters through `0x1001ad998`.
+Local multiplayer and native ball trajectories
+still require coverage. [Pinned iOS executable](https://github.com/Google61/gta3sa.app/tree/67f70cb72eb207aeca650ea9e8c10b0e7dda166a).
+
+The December 5 full-match regression played 15 player shots through an opponent
+win, committed a new $50 stake at the rematch prompt, and refunded it on quit.
+CJ ended with $450 and control restored. All reached commands executed without
+skips or thread errors.

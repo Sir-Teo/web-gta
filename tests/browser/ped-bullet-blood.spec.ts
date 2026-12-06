@@ -11,6 +11,11 @@ test('native blood particles use post-hit health, head/shotgun scaling and disti
  for(const c of cases){
   const handle=await page.evaluate(()=>{const g=(window as any).__game,p=g.sim.player.position;return g.missionForProfiling().peds.create(4,'MALE01',{x:p.x+10,y:-p.z,z:p.y});});
   await page.waitForFunction(h=>{const p=(window as any).__game.missionForProfiling().peds.entity(h);return p?.view.hasHitSpheres&&!p.collisionWait&&!p.collider.isSensor();},handle,{timeout:45000});
+  await page.evaluate(id=>{
+   const world=(window as any).__game.missionForProfiling().runtime.world;
+   world.givePedWeapon(1,id,100);world.setPedCurrentWeapon(1,id);
+  },c.weapon);
+  await page.waitForFunction(id=>{const w=(window as any).__game.weapons();return w.inventory.selected===id&&w.ready;},c.weapon,{timeout:45000});
   results.push(await page.evaluate(({handle,c})=>{
    const g=(window as any).__game,m=g.missionForProfiling(),host=m.runtime.world,w=g.weapons(),p=m.peds.entity(handle),q=p.actor.player.position;
    host.freezePedPosition(handle,true);host.setPedSuffersCriticalHits(handle,false);host.setPedHealth(handle,c.health);host.setPedProofs(handle,{bullet:c.proof,fire:false,explosion:false,collision:false,melee:false});
@@ -19,7 +24,7 @@ test('native blood particles use post-hit health, head/shotgun scaling and disti
    const playerStart={...g.sim.player.position},fx=w.fx,oldBlood=fx.effects.blood,oldMuzzle=w.muzzle,oldSpread=w.aimSpread,oldRandom=Math.random,blood:any[]=[];
    fx.effects.blood=function(...args:any[]){blood.push({count:args[2],health:p.health});return oldBlood.apply(this,args);};w.muzzle=()=>ray.source;w.aimSpread=(d:any)=>d;
    try{
-    g.placePlayer(ray.source.x,ray.source.y-1.3,ray.source.z);Math.random=()=>.5;w.inventory.give(c.weapon,100);w.inventory.select(c.weapon);w.inventory.cooldown=0;w.firstPerson=c.weapon===34?'sniper':undefined;w.aiming=true;
+    g.placePlayer(ray.source.x,ray.source.y-1.3,ray.source.z);Math.random=()=>.5;w.inventory.cooldown=0;w.firstPerson=c.weapon===34?'sniper':undefined;w.aiming=true;
     const fired=w.fire({origin:ray.source,direction:ray.direction});if(c.weapon===34)w.tick(1/60);
     return {...c,fired,blood,after:p.health,weakness:p.defendMult};
    }finally{fx.effects.blood=oldBlood;w.muzzle=oldMuzzle;w.aimSpread=oldSpread;Math.random=oldRandom;w.firstPerson=undefined;g.placePlayer(playerStart.x,playerStart.y,playerStart.z);}

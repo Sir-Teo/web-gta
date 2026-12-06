@@ -18,6 +18,14 @@ describe('fixed simulation time', () => {
     clock.reset();
     expect(clock.advance(0, () => {})).toBe(0);
   });
+  it('discards queued steps when a running step starts a hold and resumes without a time debt', () => {
+    const clock = new FixedClock(NATIVE_MAX_FRAME_SECONDS);
+    const alpha = clock.advance(.1, () => clock.reset());
+    expect(clock.tick).toBe(1);
+    expect(alpha).toBe(0);
+    expect(clock.advance(clock.step, () => {})).toBeCloseTo(0);
+    expect(clock.tick).toBe(2);
+  });
   it('holds a slow frame to CTimer\'s three 50 Hz frames, playing slower instead of taking more steps', () => {
     const clock = new FixedClock(NATIVE_MAX_FRAME_SECONDS);
     // A phone drawing five frames a second: never more than four 60 Hz steps a frame, so the world runs slower.
@@ -31,8 +39,8 @@ describe('fixed simulation time', () => {
   });
   it('drops the time piled up while a step threw, so the fraction never passes one afterwards', () => {
     for (const clock of [new FixedClock(), new FixedClock(NATIVE_MAX_FRAME_SECONDS)]) {
-      // Five seconds of frames whose step throws (a bad input at the wheel): the frame aborts before the step is taken off.
-      for (let i = 0; i < 300; i++) expect(() => clock.advance(1 / 60, () => { throw new Error('bad step'); })).toThrow('bad step');
+      // Each slow frame fails on its first step, leaving the later steps queued.
+      for (let i = 0; i < 300; i++) expect(() => clock.advance(.05, () => { throw new Error('bad step'); })).toThrow('bad step');
       // The step good again: one frame's worth is stepped and the rest let go, not played back as a fraction over one.
       let steps = 0; const fraction = clock.advance(1 / 60, () => steps++);
       expect(steps).toBeLessThanOrEqual(6); expect(fraction).toBeGreaterThanOrEqual(0); expect(fraction).toBeLessThan(1);

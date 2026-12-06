@@ -6,8 +6,8 @@ import {NATIVE_CAR_WHEELS,type CarWheel} from './nativeDriveContacts';
 import type {NativeSuspensionLine} from './nativeSuspension';
 /** Ordinary collision-line branch of the airborne contact-point setup. Surface
  * normal and ground speed stay explicitly caller-owned; no stale ray is queried. */
-export function sampleNativeWheelFallbacks(body:RAPIER.RigidBody,lines:Record<CarWheel,NativeSuspensionLine>,surfaces:Partial<Record<CarWheel,{normal:Vec3;groundSpeed:Vec3}>>){
-  const c=sampleNativeChassis(body),result:Partial<Record<CarWheel,{point:Vec3;normal:Vec3;groundSpeed:Vec3}>>={};
+export function sampleNativeWheelFallbacks(body:RAPIER.RigidBody,lines:Record<CarWheel,NativeSuspensionLine>,surfaces:Partial<Record<CarWheel,{normal:Vec3;groundSpeed:Vec3}>>,c=sampleNativeChassis(body)){
+  const result:Partial<Record<CarWheel,{point:Vec3;normal:Vec3;groundSpeed:Vec3}>>={};
   const f=(n:number)=>{const v=Math.fround(n);requireAsset(Number.isFinite(v),'Nonfinite wheel fallback.');return v;};
   const vector=(v:Vec3)=>({x:f(v.x),y:f(v.y),z:f(v.z)});
   for(const wheel of NATIVE_CAR_WHEELS){

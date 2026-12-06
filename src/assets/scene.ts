@@ -4,7 +4,7 @@ import {distantModelTextures} from './distantModelTextures';
 import { inArea, selectSceneRegion, type SceneRegion } from './sceneRegion';
 import { readSceneCollisionSources, type SceneCollisionSources } from './sceneCollisionSources';
 import { readScenePlacements, type PlacementRef, type ScenePlacementSources } from './scenePlacements';
-import { WorldDownloadError, requireAsset } from './binary';
+import { AssetFormatError, WorldDownloadError, requireAsset } from './binary';
 import { type IplInstance } from './ipl';
 import { readImgIndex, type ImgEntry } from './img';
 import { sceneVisibilityBounds, type SceneVisibilityBounds } from './sceneBounds';
@@ -13,9 +13,23 @@ import { timeModelCounterparts } from './timeModels';
 import type { IdeAssociation } from './ide';
 import { readModel, ModelReadCache, namedIndex } from './readModel';
 import type { ColModel } from './col';
+import { residentModelKey } from './residentModels';
 export interface SceneRequest extends ScenePlacementSources, SceneCollisionSources { staticPlacementFile?: File; modelFiles?: File[]; textureFiles?: File[]; region?: SceneRegion; collisionFile?: File; collisionEntry?: ImgEntry; associations: IdeAssociation[]; parents: [string, string][]; interior: number; }
-export type ScenePart = Awaited<ReturnType<typeof readModel>> & { name: string; placements: IplInstance[]; /** A model swap keeps its original entity class even when the new model has an OBJECT.DAT row. */ nativeEntityKind?:'building'|'dummy'; /** The main thread holds this model: its payload was left out of the window message (see residentModels.ts). */ resident?: boolean; sourceIndices?: number[]; sourceRefs?: PlacementRef[]; placementFormat?: 'text' | 'binary'; definition?: IdeAssociation; timeCounterpart?: string; visibilityBounds?: SceneVisibilityBounds };
-/** `resident` names models the caller still holds: their parts carry only collision and placements, no decode (see residentModels.ts). */
+export type ScenePart = Awaited<ReturnType<typeof readModel>> & {
+  name:string;placements:IplInstance[];
+  /** A model swap keeps its original entity class even when the new model has an OBJECT.DAT row. */
+  nativeEntityKind?:'building'|'dummy';
+  /** The main thread holds this payload. Only window-specific data is sent back. */
+  resident?:boolean;
+  /** The payload omits larger authored mip levels and cannot satisfy a nearby placement. */
+  distantTextures?:boolean;
+  sourceIndices?:number[];sourceRefs?:PlacementRef[];placementFormat?:'text'|'binary';definition?:IdeAssociation;timeCounterpart?:string;visibilityBounds?:SceneVisibilityBounds;
+};
+const EMPTY_MODEL = { frames: [], geometries: [], atomics: [], warnings: [] };
+export class NoScenePlacementsError extends AssetFormatError {
+  constructor(){super('Scene requires 1–4,096 placements in the selected interior.');}
+}
+/** `resident` identifies the model and texture variants the caller can restore without transferring their payloads. */
 export async function readScene(request: SceneRequest,geometryCache?:ModelGeometryCache,modelCache?:ModelReadCache,concurrency=8,resident?:ReadonlySet<string>) {
   requireAsset(Number.isInteger(request.interior) && request.interior >= 0 && request.interior <= 255, 'Interior must be an integer from 0 to 255.');
   const clock=()=>(typeof performance!=='undefined'?performance.now():Date.now());let mark=clock();const timings:Record<string,number>={};const lap=(name:string)=>{const now=clock();timings[name]=+(now-mark).toFixed(1);mark=now;};
@@ -27,24 +41,28 @@ export async function readScene(request: SceneRequest,geometryCache?:ModelGeomet
     requireAsset(!byId.has(a.id) || byId.get(a.id)!.model.toLowerCase() === a.model.toLowerCase(), `Ambiguous IDE model ID ${a.id}.`); byId.set(a.id, a);
   }
   const counterparts = timeModelCounterparts(request.associations);
-  const groups = new Map<string, IplInstance[]>(), notices = [...placementsData.warnings]; let missingIds = 0;
-  const refs = new Map(rows.map(row => [row.placement, row.ref]));
+  const groups = new Map<string, (typeof rows)[number][]>(), notices = [...placementsData.warnings]; let missingIds = 0;
   const collisionSources = await readSceneCollisionSources(request, entries);lap('collisions');
   const collisionModels = collisionSources.models;
-  const collisionByName=new Map(collisionModels?.map(model=>[model.name.toLowerCase(),model]));
-  // Both selections below ask for the same bounds per model: resolve each model once, not per placement row.
+  const collisionByName=collisionModels?namedIndex(collisionModels):undefined;
+  // Placements of the same model share the same authored collision bounds.
   const boundsMemo = new Map<string|number, ColModel['bounds']|undefined>();
   const boundsFor = (p: IplInstance) => {
     const k = p.modelName ?? p.modelId; if (boundsMemo.has(k)) return boundsMemo.get(k);
-    const name = p.modelName ?? byId.get(p.modelId)?.model, bounds = name ? collisionByName.get(name.toLowerCase())?.bounds : undefined;
+    const name = p.modelName ?? byId.get(p.modelId)?.model, bounds = name ? collisionByName?.get(name.toLowerCase())?.bounds : undefined;
     boundsMemo.set(k, bounds); return bounds;
   };
-  const instances = selectSceneRegion(rows, request.interior, request.region,boundsFor,p=>{const distance=byId.get(p.modelId)?.drawDistance;return p.lodIndex<0&&isDistanceBigBuilding(distance)?distance:undefined;},byKey);
-  requireAsset(instances.length > 0 && instances.length <= 4096, 'Scene requires 1–4,096 placements in the selected interior.');
-  for (const instance of instances) {
-    const name = (instance.modelName ?? byId.get(instance.modelId)?.model)?.toLowerCase();
+  const definitionFor=(p:IplInstance)=>p.modelName?byName.get(p.modelName.toLowerCase())??byId.get(p.modelId):byId.get(p.modelId);
+  const {selected,nearby} = selectSceneRegion(rows, request.interior, request.region,boundsFor,p=>{const distance=byId.get(p.modelId)?.drawDistance;return p.lodIndex<0&&isDistanceBigBuilding(distance)?distance:undefined;},byKey,definitionFor);
+  if(selected.length===0)throw new NoScenePlacementsError();
+  requireAsset(selected.length<=4096,'Scene requires 1–4,096 placements in the selected interior.');
+  for (const row of selected) {
+    const {placement}=row;
+    const name = (placement.modelName ?? byId.get(placement.modelId)?.model)?.toLowerCase();
     if (!name) { missingIds++; continue; }
-    if (!groups.has(name)) groups.set(name, []); groups.get(name)!.push(instance);
+    const group=groups.get(name);
+    if(group)group.push(row);
+    else groups.set(name,[row]);
   }
   if (request.region) notices.push(`Scene area uses placement origins within ${request.region.radius} units of native XY ${request.region.x}, ${request.region.y}, plus linked LOD ancestors. Objects with distant origins may cross the boundary.`);
   if(request.region?.includeCollisionBounds)notices.push('Area selection also includes intersecting transformed COL bounds. Missing COL bounds use placement origins; visual geometry can extend beyond collision bounds.');
@@ -57,33 +75,47 @@ export async function readScene(request: SceneRequest,geometryCache?:ModelGeomet
     requireAsset(/^[^\\/]+\.dff$/.test(name)&&file.size>0&&file.size<=64*1024*1024,`Invalid supplemental model: ${file.name}.`);
     requireAsset(!supplements.has(name),`Ambiguous supplemental model: ${file.name}.`);supplements.set(name,file);
   }
-  const nearNames=new Set(selectSceneRegion(rows,request.interior,request.region?{...request.region,lodRadius:undefined}:undefined,boundsFor,undefined,byKey).map(p=>(p.modelName??byId.get(p.modelId)?.model)?.toLowerCase()));
+  const nearNames=new Set<string>();
+  for(const {placement} of nearby){
+    const name=(placement.modelName??byId.get(placement.modelId)?.model)?.toLowerCase();
+    if(name)nearNames.add(name);
+  }
   const cache = modelCache?.matches(request.file,request.textureFiles) ? modelCache : new ModelReadCache(request.file, entries, request.textureFiles,geometryCache), countedPixels = new Set<ArrayBufferLike>();
   if (cache.externalDictionaries.size) notices.push(`External scene dictionaries override same-name archived dictionaries: ${[...cache.externalDictionaries.keys()].join(', ')}`);
   const scene: ScenePart[] = []; let memory = 0, triangles = 0, nodes = 0, missingModels = 0;
   const byEntryName = namedIndex(entries);
   lap('select');
-  const loads = orderedConcurrent(groups, async ([name, placements]) => {
+  const loads = orderedConcurrent(groups, async ([name, modelRows]) => {
     const entry = byEntryName.get(`${name}.dff`);
     const modelFile=entry?undefined:supplements.get(`${name}.dff`);
-    if (!entry&&!modelFile) return {name, placements};
+    if (!entry&&!modelFile) return {name, modelRows};
     const dictionary = byName.get(name)?.dictionary ?? name;
     const textureEntry = byEntryName.get(`${dictionary.toLowerCase()}.txd`);
     const textureFile = cache.externalDictionaries.get(`${dictionary.toLowerCase()}.txd`);
+    const near = nearNames.has(name);
+    // A full raster can also serve a distant model. Only a full raster serves a newly nearby model.
+    const heldDistant = !near && !!entry && resident?.has(residentModelKey(name,true)) === true;
+    const reused = !!entry && (heldDistant || resident?.has(name) === true);
     let part: Awaited<ReturnType<typeof readModel>> | undefined, corrupt: string | undefined;
     // A resident model is not decoded again: the main thread puts its own copy back. World models keep their
     // collision in COL files, so the part's collision comes from the same lookup readModel makes.
-    if (resident?.has(name) && entry) part = { model: { frames: [], geometries: [], atomics: [], warnings: [] }, textures: [], dictionaryNames: [], notices: [], collision: collisionByName.get(name), collisionSource: undefined };
+    if (reused) part = { model: EMPTY_MODEL, textures: [], dictionaryNames: [], notices: [], collision: collisionByName?.get(name), collisionSource: undefined };
     // A model whose bytes do not decode is treated like one absent from the archive: CStreaming draws nothing for
     // it and the rest of the sector still loads. Failing the whole window would strand the player at its edge. A
     // download the connection lost fails the window instead, which is asked for again (staticWorldArchive).
     else try { part = await readModel({ file: request.file, entry, modelFile, textureFile, textureEntry, collisionModels, parents: request.parents }, cache); }
     catch (error) { if (error instanceof WorldDownloadError) throw error; corrupt = error instanceof Error ? error.message : String(error); }
-    return {name, placements, part, corrupt, modelFile, textureEntry, textureFile, dictionary};
+    return {name, modelRows, part, corrupt, modelFile, textureEntry, textureFile, dictionary, near, reused, heldDistant};
   }, concurrency);
-  for await (const {name, placements, part, corrupt, modelFile, textureEntry, textureFile, dictionary} of loads) {
-    if (!part) { missingModels += placements.length; notices.push(corrupt ? `Corrupt model: ${name}.dff (${placements.length} placements): ${corrupt}` : `Missing model: ${name}.dff (${placements.length} placements).`); continue; }
-    if(!nearNames.has(name)&&part.textures.length)part.textures=distantModelTextures(part.textures);
+  for await (const {name, modelRows, part, corrupt, modelFile, textureEntry, textureFile, dictionary, near, reused, heldDistant} of loads) {
+    const count=modelRows.length;
+    if (!part) { missingModels += count; notices.push(corrupt ? `Corrupt model: ${name}.dff (${count} placements): ${corrupt}` : `Missing model: ${name}.dff (${count} placements).`); continue; }
+    let distantTextures = heldDistant;
+    if(!near&&part.textures.length){
+      const reduced=distantModelTextures(part.textures);
+      distantTextures=reduced.some((texture,index)=>texture!==part.textures[index]);
+      if(distantTextures)part.textures=reduced;
+    }
     if(modelFile)part.notices.push(`Supplemental model: ${modelFile.name}; absent from ${request.file.name}.`);
     if (!textureEntry && !textureFile) part.notices.push(`Missing dictionary: ${dictionary}.txd.`);
     const bound = new Set(part.textures.map(t => t.name.toLowerCase()));
@@ -91,18 +123,18 @@ export async function readScene(request: SceneRequest,geometryCache?:ModelGeomet
     if (missing.length) part.notices.push(`Unbound textures: ${missing.join(', ')}`);
     for (const geometry of part.model.geometries) for (const a of [geometry.positions, geometry.normals, geometry.colors, geometry.nightColors, geometry.indices, geometry.materialIds, geometry.skin?.indices, geometry.skin?.weights, geometry.skin?.inverseMatrices, geometry.skin?.usedBones, ...geometry.uvs]) memory += a?.byteLength ?? 0;
     for (const texture of part.textures) for (const mip of texture.mips) if (!countedPixels.has(mip.data.buffer)) { memory += mip.data.byteLength; countedPixels.add(mip.data.buffer); }
-    triangles += placements.length * part.model.atomics.filter(a => a.flags & 4).reduce((n, a) => n + part.model.geometries[a.geometry].indices.length / 3, 0);
-    nodes += placements.length * (part.model.frames.length + part.model.atomics.length);
+    triangles += count * part.model.atomics.filter(a => a.flags & 4).reduce((n, a) => n + part.model.geometries[a.geometry].indices.length / 3, 0);
+    nodes += count * (part.model.frames.length + part.model.atomics.length);
     requireAsset(memory <= 128 * 1024 * 1024 && triangles <= 2000000 && nodes <= 100000, `Scene exceeds its decoded memory, triangle or hierarchy limit (${memory} bytes, ${triangles} triangles, ${nodes} nodes).`);
-    scene.push({ ...part, collisionSource: collisionSources.origins.get(name), name, placements, sourceIndices: placements.map(p => refs.get(p)!.index), sourceRefs: placements.map(p => refs.get(p)!), placementFormat: request.additionalDistricts?.length || placementsData.hasStatic ? undefined : rows[0]?.ref.format, definition: byName.get(name), timeCounterpart: counterparts.get(name) });
+    scene.push({ ...part, collisionSource: collisionSources.origins.get(name), name, placements:modelRows.map(row=>row.placement), resident:reused||undefined, distantTextures:distantTextures||undefined, sourceIndices:modelRows.map(row=>row.ref.index), sourceRefs:modelRows.map(row=>row.ref), placementFormat: request.additionalDistricts?.length || placementsData.hasStatic ? undefined : rows[0]?.ref.format, definition: byName.get(name), timeCounterpart: counterparts.get(name) });
   }
   lap('models');
   requireAsset(scene.length > 0, 'No scene models could be resolved from the selected archive and definitions.');
   const loaded = new Set(scene.flatMap(part => part.sourceRefs!.map(key)));
-  const lodLinks = instances.filter(p => p.lodIndex >= 0).map(p => {
-    const ref = refs.get(p)!, targetRef = ref.lodTarget!, target = byKey.get(key(targetRef))?.placement;
+  const lodLinks = selected.filter(row => row.placement.lodIndex >= 0).map(({placement,ref}) => {
+    const targetRef = ref.lodTarget!, target = byKey.get(key(targetRef))?.placement;
     const status = targetRef.namespace === 'static' && !placementsData.hasStatic ? 'external-static-array' : !target ? 'missing-placement' : !inArea(target.interior,request.interior) ? 'other-interior' : !loaded.has(key(targetRef)) ? 'missing-model' : ref.namespace !== targetRef.namespace ? 'resolved-static' : 'local';
-    return { sourceIndex: ref.index, targetIndex: p.lodIndex, sourceKey: key(ref), targetKey: key(targetRef), status };
+    return { sourceIndex: ref.index, targetIndex: placement.lodIndex, sourceKey: key(ref), targetKey: key(targetRef), status };
   });
   if (lodLinks.some(link => !['local', 'resolved-static'].includes(link.status))) notices.push('Some LOD links need an external static IPL array or an unavailable placement/model; see metadata.');
   const collisionPlan = planSceneCollision(scene);
@@ -112,5 +144,5 @@ export async function readScene(request: SceneRequest,geometryCache?:ModelGeomet
   if (collisionPlan.lodTargets) notices.push(`${collisionPlan.lodTargets} resolved LOD replacements are excluded from playable collision.`);
   notices.push('Raw placements only: LOD links, draw distances, collision and streaming are not applied.');
   if(placementsData.timecycleBoxes.length)notices.push(`${placementsData.timecycleBoxes.length} regional timecycle modifiers retained; playable color, fog and regional low-LOD scaling require a local timecycle table.`);
-  return { timings, timecycleBoxes:placementsData.timecycleBoxes, scene, lodLinks, notices, region: request.region ? {...request.region} : undefined, collisionSource: collisionSources.sourceNames.join('; ') || undefined, placementSource, staticPlacementSource, requested: instances.length, omitted: missingIds + missingModels };
+  return { timings, timecycleBoxes:placementsData.timecycleBoxes, scene, lodLinks, notices, region: request.region ? {...request.region} : undefined, collisionSource: collisionSources.sourceNames.join('; ') || undefined, placementSource, staticPlacementSource, requested: selected.length, omitted: missingIds + missingModels };
 }

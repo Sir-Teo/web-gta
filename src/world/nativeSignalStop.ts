@@ -1,5 +1,5 @@
 import type {NavigationNode,PathAddress,PathArea} from '../assets/pathNodes';
-import {nativeTrafficLights,type TrafficLightConditions} from './nativeTrafficLights';
+import {nativeTrafficLights,type TrafficLightConditions,type TrafficLightState} from './nativeTrafficLights';
 
 /** Resolved autopilot link; omit links whose address or path area is unavailable.
  * routeAddress maps to currentAddress / startingRouteNode / endingRouteNode for
@@ -59,17 +59,24 @@ export function nativeShouldStopForLight(vehicle:NativeSignalVehicle,millisecond
  conditions:TrafficLightConditions={},ignorePhase=false):boolean {
  const {cars}=nativeTrafficLights(milliseconds,conditions);
  if(vehicle.appearance==='heli'||vehicle.appearance==='plane')return false;
- for(const [approach,window] of [[vehicle.current,12],[vehicle.next,12],[vehicle.physicsStatus?vehicle.previous:undefined,6]] as const){
-  if(!approach)continue;
-  const {navigation:n,routeAddress,travelSign}=approach;
-  if(n.trafficLightState===0)continue;
-  const attached=n.attachedTo.area===routeAddress.area&&n.attachedTo.node===routeAddress.node;
-  if(attached!==n.trafficLightDirection)continue;
-  if(!ignorePhase&&((n.trafficLightState!==1||cars[0]===0)&&(n.trafficLightState!==2||cars[1]===0)))return false;
-  // Native decoded vectors need not have exactly unit length. Normalizing them
-  // would move the stop window relative to the imported road geometry.
-  const dot=(vehicle.position[0]-n.position[0])*n.direction[0]+(vehicle.position[1]-n.position[1])*n.direction[1];
-  if(travelSign===-1?dot>0&&dot<window:dot<0&&dot>-window)return true;
- }
- return false;
+ const {position}=vehicle;
+ return stopForApproach(vehicle.current,position,12,cars,ignorePhase)
+  ?? stopForApproach(vehicle.next,position,12,cars,ignorePhase)
+  ?? (vehicle.physicsStatus?stopForApproach(vehicle.previous,position,6,cars,ignorePhase):undefined)
+  ?? false;
+}
+
+/** A definite result ends the native scan. Undefined advances to the next link. */
+function stopForApproach(approach:NativeSignalApproach|undefined,position:readonly [number,number],window:number,
+ cars:readonly [TrafficLightState,TrafficLightState],ignorePhase:boolean):boolean|undefined {
+ if(!approach)return;
+ const {navigation:n,routeAddress,travelSign}=approach;
+ if(n.trafficLightState===0)return;
+ const attached=n.attachedTo.area===routeAddress.area&&n.attachedTo.node===routeAddress.node;
+ if(attached!==n.trafficLightDirection)return;
+ if(!ignorePhase&&((n.trafficLightState!==1||cars[0]===0)&&(n.trafficLightState!==2||cars[1]===0)))return false;
+ // iOS 0x10020d428 uses float32 positions, separate subtracts and multiplies, then a float32 add.
+ const f=Math.fround,dx=f(f(position[0])-n.position[0]),dy=f(f(position[1])-n.position[1]);
+ const dot=f(f(dx*n.direction[0])+f(dy*n.direction[1]));
+ if(travelSign===-1?dot>0&&dot<window:dot<0&&dot>-window)return true;
 }

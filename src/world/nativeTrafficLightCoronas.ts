@@ -36,8 +36,8 @@ export interface TrafficLightFrame {
 export const TRAFFIC_LIGHT_COLOURS:readonly (readonly [number,number,number])[]=[[0,255,0],[255,128,0],[255,0,0]];
 /** fLightMult (PC 0x8A621C; iOS 0x100593648): 0.4 / 255. */
 const TRAFFIC_POINT_LIGHT_MULT=Math.fround(.0015686274),TRAFFIC_POINT_LIGHT_RADIUS=14;
-export function displayActualLight(entity:{id:number;name?:string;matrix:readonly number[];effects:readonly Model2dEffect[]},frame:TrafficLightFrame,coronas:NativeCoronas,bright?:NativeBrightLights,pointLights?:EntityPointLight[]):LightPool[]{
- const m=entity.matrix;if(m[10]<.96)return [];
+export function displayActualLight(entity:{id:number;name?:string;matrix:readonly number[];effects:readonly Model2dEffect[]},frame:TrafficLightFrame,coronas:NativeCoronas,bright?:NativeBrightLights,pointLights?:EntityPointLight[],pools:LightPool[]=[]):LightPool[]{
+ const m=entity.matrix;if(m[10]<.96)return pools;
  const lensBase=entity.name&&SMALL_LENS_MODELS.has(entity.name)?BRIGHT_LIGHT.greenSmall:BRIGHT_LIGHT.greenBig;
  const state=frame.visual[trafficLightType(m)===TRAFFIC_DIRECTION.northSouth?0:1];
  const sameDir=frame.cameraForward[0]*m[4]+frame.cameraForward[1]*m[5]+frame.cameraForward[2]*m[6]>0;
@@ -56,7 +56,7 @@ export function displayActualLight(entity:{id:number;name?:string;matrix:readonl
   // The lens faces along the pole: RegisterOne takes its up and right.
   bright?.registerOne(world,[m[8],m[9],m[10]],[m[0],m[1],m[2]],state+lensBase,frame.camera);
  });
- if(!entity.effects.length||state===TRAFFIC_LIGHT.off||!lit)return [];
+ if(!entity.effects.length||state===TRAFFIC_LIGHT.off||!lit)return pools;
  // vecCenter /= m_n2dfxCount: every effect counts, not only the lights.
  const n=entity.effects.length,mult=frame.lightsOnGroundBrightness*frame.trafficLightsBrightness/80;
  // CPointLights::AddLight (iOS 0x10020df08) at the centre, radius 14, the state's colour (no channel under 50) ×
@@ -66,6 +66,8 @@ export function displayActualLight(entity:{id:number;name?:string;matrix:readonl
   if(c)pointLights.push({position:[center[0]/n,center[1]/n,center[2]/n],radius:TRAFFIC_POINT_LIGHT_RADIUS,
    color:[Math.fround(Math.max(c[0],50)*TRAFFIC_POINT_LIGHT_MULT),Math.fround(Math.max(c[1],50)*TRAFFIC_POINT_LIGHT_MULT),Math.fround(Math.max(c[2],50)*TRAFFIC_POINT_LIGHT_MULT)]});
  }
- if(frame.trafficLightsBrightness<=.05)return [];
- return [{id:entity.id+255,position:[center[0]/n,center[1]/n,center[2]/n],size:8,color:[Math.trunc(lit[0]*mult)&255,Math.trunc(lit[1]*mult)&255,Math.trunc(lit[2]*mult)&255],intensity:128,maxHeight:12}];
+ if(frame.trafficLightsBrightness<=.05)return pools;
+ pools.push({id:entity.id+255,position:[center[0]/n,center[1]/n,center[2]/n],size:8,
+  color:[Math.trunc(lit[0]*mult)&255,Math.trunc(lit[1]*mult)&255,Math.trunc(lit[2]*mult)&255],intensity:128,maxHeight:12});
+ return pools;
 }

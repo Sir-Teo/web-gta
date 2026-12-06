@@ -165,3 +165,53 @@ test('a chasing cop car goes back to cruising when the police back off, though t
  expect(result.backedOff).toEqual({mission:'cruise',level:2});
  expect(result.noPolice).toBe('cruise');expect(result.brake).toBe(1);
 });
+
+test('a cruising patrol breaks a head-on standoff once the blocking car carries no player',async({page})=>{
+ await page.goto('/models.html');
+ const result=await page.evaluate(async()=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldCar},{loadWorldRoadMaterials},{WorldCar},{Simulation},
+   {WantedSystem},{WorldPolice},{VehicleAnimationLibrary},{THREE,RAPIER},{trafficLinks,travelLink},{lanePoint}]=await Promise.all([
+   '/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldCar.ts','/src/assets/worldRoadMaterials.ts',
+   '/src/simulation/WorldCar.ts','/src/simulation/Simulation.ts','/src/simulation/WantedSystem.ts','/src/simulation/WorldPolice.ts',
+   '/src/assets/vehicleAnimations.ts','/tests/fixtures/native-render-dependencies.ts','/src/simulation/trafficRoute.ts','/src/vehicle/nativeCarCtrl.ts'
+  ].map(path=>import(path)));
+  await RAPIER.init();
+  const base=new URL('/play/world/',location.href).href,catalog=await openStaticWorldVehicles(await openStaticWorld(base));
+  const road=await loadWorldRoadMaterials(base),sim=new Simulation(),scene=new THREE.Scene();
+  const nodes=[0,40,80].map((y,node)=>({address:{area:0,node},position:[0,y,0],kind:'vehicle',baseLink:node,linkCount:node<2?1:0}));
+  const navigation=nodes.slice(1).map((node,i)=>({position:[0,(nodes[i].position[1]+node.position[1])/2],attachedTo:node.address,
+   direction:[0,1],width:5,sameLanes:1,oppositeLanes:1,trafficLightDirection:false,trafficLightState:0,bridgeLights:false,flags:0}));
+  const addresses=navigation.map((_,node)=>({area:0,node}));
+  const areas=new Map([[0,{nodes,navigation,links:nodes.slice(1).map(node=>node.address),navigationLinks:addresses}]]);
+  const [link]=trafficLinks(areas,nodes[0],true),[next]=trafficLinks(areas,nodes[1],true);
+  const lane=lanePoint(travelLink(link),0),at={x:lane.x,y:1,z:-lane.y+6};
+  const spawn=async(modelId:number)=>new WorldCar(sim,scene,await loadFixedWorldCar(catalog,{modelId,primaryColor:-1,secondaryColor:-1}),at,road,0);
+  const car=await spawn(596),blocker=await spawn(492);
+  const noseSeparation=car.nativeBody.boundsMax.y+blocker.nativeBody.boundsMax.y+.2;
+  blocker.car.body.setTranslation({...at,z:at.z-noseSeparation},true);
+  blocker.car.body.setRotation({x:0,y:1,z:0,w:0},true);
+  const police=new WorldPolice(sim,{cars:new Set([car,blocker])},new WantedSystem(),new VehicleAnimationLibrary(base),base);
+  police.paths={areas};
+  const unit={car,member:{model:'lapd1',weapon:22},seats:[true,false,false,false],seatHealth:[100,100,100,100],
+   deadSeats:[false,false,false,false],mission:'cruise',avoidTraffic:false,seed:0,cruise:12,slowTimer:0,leaving:[],entering:[],returning:new Map(),
+   link,cruiseNext:next,lane:0,nextLane:0,speedCode:-1,speedMult:.5,stuck:0,recoveryMode:0,route:[],routeAt:-Infinity,seconds:0};
+  police.units.push(unit);
+  const tick=(now:number)=>{
+   police.beforeStep(.02,undefined,now);
+   return {avoids:!!unit.avoidTraffic,gas:car.autopilot?.native?.gas,blocking:car.obstructingEntity===blocker};
+  };
+  try{
+   blocker.playerPassengerSeat=1;
+   const initial=tick(1000),exactly15s=tick(16000),withPlayer=tick(16001);
+   blocker.playerPassengerSeat=0;
+   return {initial,exactly15s,withPlayer,proceeds:tick(16002),nextFrame:tick(16022)};
+  }finally{blocker.dispose();car.dispose();sim.dispose();}
+ });
+ const stopped={avoids:false,gas:0,blocking:true};
+ expect(result.initial).toEqual(stopped);
+ expect(result.exactly15s).toEqual(stopped);
+ expect(result.withPlayer).toEqual(stopped);
+ // The 20% floor averages with the uncapped limit because the scan has selected AVOID_CARS.
+ expect(result.proceeds).toEqual({avoids:true,gas:expect.closeTo(12*.5*.6*.25),blocking:true});
+ expect(result.nextFrame).toEqual({avoids:true,gas:1,blocking:false});
+});

@@ -51,7 +51,16 @@ export function clampCreationT(t:number,length:number,nodeDistance:number){
 }
 /** CCarCtrl::FindSpeedMultiplierWithSpeedFromNodes (iOS 0x100191398, table 0x100592e80): 0.5 for code −1, 0.65 for
  * 0, 1 and 2.3 for 1 and 2, and 1 otherwise. */
-export const speedMultiplierFromNodes=(code:number)=>code>=-1&&code<=2?[.5,.65,1,2.3][code+1]:1;
+const NODE_SPEED_MULTIPLIERS=[.5,Math.fround(.65),1,Math.fround(2.3)];
+export const speedMultiplierFromNodes=(code:number)=>NODE_SPEED_MULTIPLIERS[code+1]??1;
+const SPEED_MULTIPLIER_STEP=Math.fround(.01);
+/** CCarAI::UpdateCarAI (iOS 0x10018acf4). Only MISSION_CRUISE supplies a road speed code. */
+export function stepRoadSpeedMultiplier(multiplier:number,code:number|undefined,dt:number){
+ const target=code===undefined?1:speedMultiplierFromNodes(code);
+ if(multiplier===target)return target;
+ const f=Math.fround,step=f(f(dt*50)*SPEED_MULTIPLIER_STEP);
+ return Math.abs(f(multiplier-target))<step?target:f(multiplier+(multiplier>target?-step:step));
+}
 /** The speed code PickNextNodeAccordingStrategy (iOS 0x1001936c0) takes from the node a car reaches: bits 12 and 13
  * of its flags, or −1 at a node of behaviour type 8 or 9 (bits 21 to 23 = 4). GenerateOneRandomCar takes bits 12
  * and 13 alone (`reached` false). */

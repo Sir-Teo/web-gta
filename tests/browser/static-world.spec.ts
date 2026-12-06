@@ -1,15 +1,33 @@
 import {test,expect} from '@playwright/test';
-test('complete static world resolves distant regions through one archive source',async({page})=>{
- test.setTimeout(180000);await page.goto('/models.html');
+import {createHash} from 'node:crypto';
+test('complete static world resolves distant regions through one archive source',async({page,context})=>{
+ test.setTimeout(180000);
+ const deferred=['data/paths/carrec.img','text/american.gxt','scripts/script.img','models/txd/ld_rce1.txd'];
+ const manifest=await (await page.request.get('/play/world/manifest.json')).json() as {resources:{path:string;packed?:{file:string}}[]};
+ const deferredUrls=new Set(manifest.resources.filter(resource=>deferred.includes(resource.path))
+  .map(resource=>`/play/world/${resource.packed?.file??`files/${resource.path}`}`));
+ expect(deferredUrls.size).toBe(deferred.length);
+ const unexpected:string[]=[];
+ await context.route(url=>deferredUrls.has(url.pathname),async route=>{
+  unexpected.push(route.request().url());
+  await route.abort();
+ });
+ await page.goto('/models.html');
  const result=await page.evaluate(async()=>{
   const path='/src/assets/staticWorld.worker.ts',worker=new Worker(path,{type:'module'});
-  const receive=()=>new Promise<any>((resolve,reject)=>{worker.onmessage=({data})=>data.type==='error'?reject(new Error(data.message)):resolve(data);worker.onerror=event=>reject(new Error(event.message));});
+  const receive=(type:string,followId?:number)=>new Promise<any>((resolve,reject)=>{
+   worker.onmessage=({data})=>{
+    if(data.type==='error')reject(new Error(data.message));
+    else if(data.type===type&&(followId===undefined||data.followId===followId))resolve(data);
+   };
+   worker.onerror=event=>reject(new Error(event.message));
+  });
   try{
-   let pending=receive();worker.postMessage({action:'initialize',base:new URL('/play/world/',location.href).href});const ready=await pending;/* 1,043 in gta3.img's placements and two more in gta_int.img's. */if(ready.carGenerators.length!==1045)throw new Error('Incomplete vehicle generator index: '+ready.carGenerators.length);if(ready.worldZones.navigation.length!==379||ready.worldZones.map.length!==7)throw new Error('Incomplete native spatial zones');
+   let pending=receive('ready');worker.postMessage({action:'initialize',base:new URL('/play/world/',location.href).href});const ready=await pending;/* 1,043 in gta3.img's placements and two more in gta_int.img's. */if(ready.carGenerators.length!==1045)throw new Error('Incomplete vehicle generator index: '+ready.carGenerators.length);if(ready.worldZones.navigation.length!==379||ready.worldZones.map.length!==7)throw new Error('Incomplete native spatial zones');
    const regions=[{x:2570,y:-1687,radius:180,includeCollisionBounds:true},{x:400,y:2500,radius:180,includeCollisionBounds:true},{x:-2020,y:-100,radius:160,includeCollisionBounds:true}];
    const results=[];
    for(const [i,region] of regions.entries()){
-    pending=receive();worker.postMessage({action:'region',id:i+1,region});const data=await pending;
+    pending=receive('terrain',i+1);worker.postMessage({action:'region',id:i+1,region});const data=await pending;
     results.push({generators:data.carGenerators.length,districts:data.sourceDistricts,models:data.parts.length,placements:data.parts.reduce((n:number,p:any)=>n+p.placements.length,0),identity:data.datasetIdentity,stats:data.stats});
    }
    return results;
@@ -18,6 +36,7 @@ test('complete static world resolves distant regions through one archive source'
  expect(new Set(result.map(r=>r.identity)).size).toBe(1);expect(result.map(r=>r.generators)).toEqual([2,4,0]);
  for(const region of result){expect(region.models).toBeGreaterThan(10);expect(region.placements).toBeGreaterThan(30);expect(region.stats.retainedBytes).toBeLessThanOrEqual(64*1024*1024);expect(region.stats.pending).toBe(0);}
  expect(result[0].districts.some((d:string)=>d.startsWith('la/'))).toBe(true);expect(result[1].districts.some((d:string)=>d.startsWith('country/'))).toBe(true);expect(result[2].districts.some((d:string)=>d.startsWith('sf/'))).toBe(true);
+ expect(unexpected).toEqual([]);
  console.log(JSON.stringify(result));
 });
 
@@ -56,6 +75,32 @@ test('a changed world chunk is rejected before native decoding',async({page})=>{
   try{await readImgEntry(source.file,source.entries.find((e:any)=>e.name==='greenwoo.dff'));return 'unexpected success';}catch(error){return (error as Error).message;}
  });
  expect(message).toContain('World content checksum mismatch:');
+});
+
+test('a loose resource transferred from the bytes worker can be loaded from cache after a reload',async({page,context})=>{
+ const path='/play/world/cache-test.bin',text='world bytes worker\n';
+ const resource={bytes:Buffer.byteLength(text),sha256:createHash('sha256').update(text).digest('hex')};
+ let requests=0,offline=false;
+ await context.route(url=>url.pathname===path,async route=>{
+  requests++;
+  if(offline)await route.abort('internetdisconnected');
+  else await route.fulfill({body:text});
+ });
+ const read=()=>page.evaluate(async({path,resource})=>{
+  const module='/src/assets/staticWorldArchive.ts',{fetchStaticWorldBytes}=await import(module);
+  return new TextDecoder().decode(await fetchStaticWorldBytes(new URL(path,location.href),resource));
+ },{path,resource});
+ await page.goto('/models.html');
+ expect(await read()).toBe(text);
+ await expect.poll(()=>page.evaluate(async sha256=>{
+  const module='/src/assets/staticWorldArchive.ts',{WORLD_CACHE,worldCacheKey}=await import(module);
+  const cached=await (await caches.open(WORLD_CACHE)).match(worldCacheKey(sha256));
+  return cached?.text();
+ },resource.sha256)).toBe(text);
+ offline=true;
+ await page.reload();
+ expect(await read()).toBe(text);
+ expect(requests).toBe(1);
 });
 
 test('temporary hosting errors retry the same world chunk before decoding',async({page})=>{

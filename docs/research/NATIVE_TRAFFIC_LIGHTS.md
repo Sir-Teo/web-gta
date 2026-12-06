@@ -90,8 +90,21 @@ their travel signs retain `_smthCurr`, `_smthNext` and `_smthPrev`.
 Nine focused tests across timing/approach files pass, including strict distance
 boundaries in all three slots, both signs, area-sensitive direction flags,
 unnormalized projections, ordered green short-circuits, status restrictions,
-aircraft and overrides. This is a source-derived decision rule, not a measured
-retail-executable equivalence claim; arithmetic currently uses JavaScript numbers.
+aircraft and overrides.
+
+The iOS ARM64 routine at `0x10020d344` in the
+[reference package](https://github.com/Google61/gta3sa.app/tree/67f70cb72eb207aeca650ea9e8c10b0e7dda166a)
+uses float32 subtraction, two float32 products and a float32 sum for each
+projection. Rounding only after the sum changes some strict 6- and 12-unit
+boundary decisions. The browser now rounds at each operation and checks the
+three slots in order without building temporary arrays.
+
+All 26,354 captured iOS decisions match, including phase endpoints, competing
+slots, aircraft and override checks, and 10,134 cases using the archive's 1,689
+packed signal records. The capture supplies decoded vehicle fields and loaded
+path memory, with appearance and riot queries stubbed to the requested inputs.
+Regression cases retain coordinates that exercise the exact 0, 6 and 12
+projection boundaries.
 
 `nativeShouldStopForPathLight` accepts autopilot navigation addresses and resolves
 them against the currently loaded `PathArea` map for each decision. Route-node

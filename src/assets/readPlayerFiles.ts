@@ -14,7 +14,6 @@ export async function readPlayerFiles(files:File[],variant:PlayerBodyVariant|Pla
   const byName=new Map<string,File>();
   for(const file of files){const name=file.name.toLowerCase();requireAsset(!byName.has(name),`Duplicate player file: ${name}.`);byName.set(name,file);}
   for(const name of required)requireAsset(byName.has(name),`Missing player base file: ${name}.`);
-  const bytes=new Map<string,Uint8Array>();
-  for(const name of required)bytes.set(name,new Uint8Array(await byName.get(name)!.arrayBuffer()));
+  const bytes=new Map(await Promise.all(required.map(async name=>[name,new Uint8Array(await byName.get(name)!.arrayBuffer())] as const)));
   return {...readPlayerBaseBody(bytes,variant,outfit,cutscene),outfit,sourceFiles:[...required]};
 }

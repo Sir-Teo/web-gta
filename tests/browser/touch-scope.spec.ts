@@ -8,7 +8,7 @@ test('a phone zooms the sniper scope in and out',async({page})=>{
  await page.goto('/?touch=1');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
  await endStoryMission(page);
- await page.evaluate(()=>(window as any).__game.weapons().inventory.select(34));await page.waitForTimeout(1000);
+ await page.evaluate(()=>{const inv=(window as any).__game.weapons().inventory;inv.give(34,10);inv.select(34);});await page.waitForTimeout(1000);
  const camera=()=>page.evaluate(()=>{const c=(window as any).__game.state().camera;return {fov:c.fov as number,firstPerson:c.firstPerson};});
  const controls=page.locator('.touch-controls');
  await page.locator('.touch-button.aim').dispatchEvent('pointerdown',{pointerType:'touch'});
@@ -22,13 +22,13 @@ test('a phone zooms the sniper scope in and out',async({page})=>{
  await hold('Zoom +',1200);const near=(await camera()).fov;expect(near,JSON.stringify({wide,near})).toBeLessThan(wide-5);
  await hold('Zoom −',800);expect((await camera()).fov).toBeGreaterThan(near+2);
  // Two fingers on the look side pinch, as the port's scope: spread to three times apart, the view's half-width is a
- // third, and the camera does not turn while they do; one lifted, the other looks on and the zoom stays.
+ // third until the sniper scope reaches 15°. Pinching holds the camera angle, and lifting a finger resumes looking.
  const finger=(type:string,id:number,x:number,y:number)=>page.evaluate(({type,id,x,y})=>{document.querySelector('.touch-look')!.dispatchEvent(new PointerEvent(type,{pointerId:id,pointerType:'touch',isPrimary:id===41,clientX:x,clientY:y,bubbles:true,cancelable:true}));},{type,id,x,y});
  await page.waitForTimeout(300);const before=await camera(),beforeYaw=await page.evaluate(()=>(window as any).__game.state().camera.viewYaw as number);
  await finger('pointerdown',41,500,200);await finger('pointerdown',42,560,200);
  for(let step=1;step<=6;step++){await finger('pointermove',41,500-10*step,200);await finger('pointermove',42,560+10*step,200);}
  await page.waitForTimeout(300);const pinched=await camera(),half=(fov:number)=>Math.tan(fov*Math.PI/360);
- expect(half(pinched.fov)/half(before.fov),JSON.stringify({before,pinched})).toBeCloseTo(1/3,2);
+ expect(half(pinched.fov)/half(before.fov),JSON.stringify({before,pinched})).toBeCloseTo(Math.max(1/3,half(15)/half(before.fov)),2);
  expect(Math.abs(await page.evaluate(()=>(window as any).__game.state().camera.viewYaw as number)-beforeYaw)).toBeLessThan(.01);
  await finger('pointerup',42,620,200);await finger('pointermove',41,380,200);await finger('pointermove',41,300,200);await page.waitForTimeout(300);
  expect(Math.abs(await page.evaluate(()=>(window as any).__game.state().camera.viewYaw as number)-beforeYaw)).toBeGreaterThan(.01);

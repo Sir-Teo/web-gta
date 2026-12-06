@@ -1,9 +1,10 @@
-import {afterEach,beforeAll,expect,test} from 'vitest';
+import {afterEach,beforeAll,expect,test,vi} from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {readHandling} from '../src/assets/handling';
 import {prepareHandling} from '../src/simulation/nativeHandling';
 import {NativeVehicleForces,type NativeVehicleForceInput} from '../src/simulation/NativeVehicleForces';
 import {NATIVE_CAR_WHEELS} from '../src/simulation/nativeDriveContacts';
+import {sampleNativeChassis,sampleNativeForwardSpeed} from '../src/simulation/nativeChassis';
 let world:RAPIER.World;
 beforeAll(async()=>{await RAPIER.init();});afterEach(()=>world?.free());
 function setup(){
@@ -33,8 +34,17 @@ test('failed frame leaves body velocities and committed state unchanged',()=>{
 test('caller mutation cannot overwrite owned handling or committed wheel history',()=>{
   const {controller,input,handling}=setup();handling.values.mass=0;
   const result=controller.step(input,false),before=controller.snapshot();result.state.drivetrain.contacts.rearLeft=0;result.state.drivetrain.transmission.gear=5;
+  result.state.drivetrain.transmission.inertia!.ratio=99;result.state.wheels.frontRight='fixed';
   const exposed=controller.snapshot();exposed.wheelFrame.wheels.rearLeft='fixed';exposed.tireTemperature=99;
   expect(controller.snapshot()).toEqual(before);
+});
+test('the road pre-sample uses the full chassis forward speed on a slope',()=>{
+  const {body}=setup();
+  body.setRotation({x:.2,y:.3,z:.4,w:Math.sqrt(.71)},true);
+  body.setLinvel({x:13.83,y:-6.41,z:-8.57},true);
+  const chassis=sampleNativeChassis(body);
+  expect(chassis.forwardSpeed).not.toBe(0);
+  expect(sampleNativeForwardSpeed(body)).toBe(chassis.forwardSpeed);
 });
 test('native gravity enters suspension before one body batch and does not run again in Rapier',()=>{
   const {body,controller,input}=setup();world.gravity={x:0,y:-9.81,z:0};body.setGravityScale(0,true);
@@ -113,23 +123,76 @@ test('simultaneous pedal input reaches burnout heating and failed frames preserv
   first.steeringInput.state.raw=1;expect(controller.snapshot()).toEqual(before);
 });
 
-async function nativeRoad(hz:number){
+async function nativeRoad(hz:number,meshRoad=false){
   const {NativeRaycastVehicle}=await import('../src/simulation/NativeRaycastVehicle');
   const {nativeSuspensionLine}=await import('../src/simulation/nativeSuspension');
   const {body,handling,input}=setup();world.timestep=1/hz;body.setGravityScale(0,true);body.setTranslation({x:0,y:.65,z:0},true);
-  world.createCollider(RAPIER.ColliderDesc.cuboid(100,.1,100).setTranslation(0,-.1,0));
+  const source={kind:'mesh' as const,mesh:{positions:new Float32Array([-100,0,-100,100,0,-100,100,0,100,-100,0,100]),
+    indices:new Uint32Array([0,2,1,0,3,2]),materials:new Uint8Array([1,28]),lights:new Uint8Array([0x23,0xA7])}};
+  const floor=world.createCollider(meshRoad?RAPIER.ColliderDesc.trimesh(source.mesh.positions,source.mesh.indices):
+    RAPIER.ColliderDesc.cuboid(100,.1,100).setTranslation(0,-.1,0));
   const lines=Object.fromEntries(NATIVE_CAR_WHEELS.map(w=>[w,nativeSuspensionLine({x:w.endsWith('Left')?-1:1,y:w.startsWith('front')?2:-2,z:0},.25,-.25,1)])) as ConstructorParameters<typeof NativeRaycastVehicle>[3];
   const controller=new NativeRaycastVehicle(world,body,handling,lines);
   input.gravity={applyGravity:true,disableMoveForce:false,usesCollision:true};input.airResistance={};world.step();
   const c=controls();c.steering.steeringAxis=0;c.pedals.accelerate=0;let latch=false;
   const resolveWheel=()=>({ground:{status:'normal' as const,sandGroup:false,railTrack:false,rhino:false,wetRoads:0,rotation:0,wheelSpeed:0},
     suspension:{forceLevel:1,bias:.5,damping:.15},surface:{adhesiveLimit:1,wetMultiplier:1,offRoad:false,burst:false},fallback:{normal:{x:0,y:0,z:1},groundSpeed:{x:0,y:0,z:0}}});
-  const step=(resolve=resolveWheel)=>{
-    const result=controller.stepPlayer(1/hz,{...input,...c,resolveWheel:resolve},latch);latch=result.alreadySkidding;world.step();
+  const step=(resolve:Parameters<typeof controller.stepPlayer>[1]['resolveWheel']=resolveWheel,options?:Parameters<typeof controller.stepPlayer>[3])=>{
+    const result=controller.stepPlayer(1/hz,{...input,...c,resolveWheel:resolve},latch,options);latch=result.alreadySkidding;world.step();
     expect(body.translation().y).toBeGreaterThan(.45);expect(body.translation().y).toBeLessThan(.8);return result;
   };
-  return {body,controller,c,step,resolveWheel,dispose:()=>controller.dispose()};
+  return {body,controller,c,step,resolveWheel,floor,source,dispose:()=>controller.dispose()};
 }
+test('a vehicle step resolves each mesh contact once and refreshes its material on the next step',async()=>{
+  const rig=await nativeRoad(60,true);
+  const cast=vi.spyOn(rig.floor,'castRayAndGetNormal');
+  const sources=new Map([[rig.floor.handle,rig.source]]);
+  const tireMaterials:number[]=[];
+  const first=rig.step((_wheel,contact)=>{
+    if(contact?.surface)tireMaterials.push(contact.surface.material);
+    return rig.resolveWheel();
+  },{sources});
+  expect(tireMaterials).toHaveLength(4);
+  expect(new Set(tireMaterials)).toEqual(new Set([1,28]));
+  expect(NATIVE_CAR_WHEELS.map(wheel=>first.sampled.geometry[wheel]?.surface?.material)).toEqual(tireMaterials);
+  expect(cast).toHaveBeenCalledTimes(4);
+  sources.set(rig.floor.handle,{...rig.source,mesh:{...rig.source.mesh,materials:new Uint8Array([3,5])}});
+  const second=rig.step(rig.resolveWheel,{sources});
+  expect(new Set(NATIVE_CAR_WHEELS.map(wheel=>second.sampled.geometry[wheel]?.surface?.material))).toEqual(new Set([3,5]));
+  expect(cast).toHaveBeenCalledTimes(8);
+  rig.dispose();
+});
+test('hover suspension resolves shallow water and dry ground from the same wheel contacts',async()=>{
+  const {hoverWheelContact}=await import('../src/simulation/nativeHoverSuspension');
+  const rig=await nativeRoad(60,true);
+  const cast=vi.spyOn(rig.floor,'castRayAndGetNormal');
+  const sources=new Map([[rig.floor.handle,rig.source]]);
+  const materials=new Map<string,number|undefined>();
+  let waterHeight=.1;
+  const options={sources,hover:(line:import('../src/simulation/nativeHoverSuspension').HoverWheelLine,groundContactZ:number|undefined)=>
+    hoverWheelContact({...line,groundContactZ,waterLevel:line.end.x<0?waterHeight:undefined})};
+  const sample=()=>rig.step((wheel,contact,planeMaterial)=>{
+    const material=planeMaterial??contact?.surface?.material;
+    materials.set(wheel,material);
+    if(material===39)expect(contact?.normal).toEqual({x:0,y:0,z:1});
+    return rig.resolveWheel();
+  },options);
+  try{
+    const wet=sample();
+    expect(materials.get('frontLeft')).toBe(39);
+    expect(materials.get('rearLeft')).toBe(39);
+    expect([1,28]).toContain(materials.get('frontRight'));
+    expect([1,28]).toContain(materials.get('rearRight'));
+    expect(wet.sampled.geometry.frontLeft).toBeUndefined();
+    expect(wet.sampled.wheels.frontLeft).toBeDefined();
+    expect(cast).toHaveBeenCalledTimes(2);
+    waterHeight=-.05;
+    const dry=sample();
+    expect([...materials.values()]).not.toContain(39);
+    expect(dry.sampled.geometry.frontLeft?.surface?.material).toBe(materials.get('frontLeft'));
+    expect(cast).toHaveBeenCalledTimes(6);
+  }finally{rig.dispose();}
+});
 test.each([30,60])('native pedal acceleration and braking remain controlled over real world steps at %i Hz',async(hz)=>{
   const {body,controller,c,step,dispose}=await nativeRoad(hz);
   for(let tick=0;tick<hz*2;tick++)step();
@@ -169,4 +232,17 @@ test('raycast owner preserves force history on resolver failure and rejects use 
   let calls=0;expect(()=>rig.step(()=>{if(++calls===4)throw new Error('Missing material profile');return rig.resolveWheel();})).toThrow(/Missing material/);expect(calls).toBe(4);
   expect(rig.controller.snapshot()).toEqual(before);expect(rig.body.linvel()).toEqual(velocity);
   rig.dispose();rig.dispose();expect(()=>rig.step()).toThrow(/disposed/);
+});
+
+test('wheel counts retain the synthetic road surface across a switch to empty real collision',async()=>{
+  const rig=await nativeRoad(60);
+  const resolve=()=>({...rig.resolveWheel(),fallback:undefined});
+  const ghost=rig.step(resolve,{ghostRoadHeight:0});
+  expect(ghost.state.drivetrain.contacts.frontLeft).toBe(4);
+  const physical=rig.step(resolve,{filter:()=>false});
+  expect(physical.sampled.wheels.frontLeft).toBeUndefined();
+  expect(physical.state.drivetrain.contacts.frontLeft).toBeCloseTo(4-50/60);
+  expect(physical.contacts.frontLeft!.right.x).toBeCloseTo(1,6);
+  expect(physical.tires.responses.frontLeft).toBeDefined();
+  rig.dispose();
 });

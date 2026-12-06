@@ -1,8 +1,9 @@
-import {describe,expect,test} from 'vitest';
+import {describe,expect,test,vi} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {ScriptSpeech,scriptSpeechMp3,scriptSpeechSound} from '../src/audio/ScriptSpeech';
-import {ScmMissionAudio,AUDIO_LOADED,AUDIO_LOADING} from '../src/engine/ScmMissionAudio';
+import {ScmMissionAudio,AUDIO_LOADED,AUDIO_LOADING,MAX_MISSION_AUDIO_WAIT_MS} from '../src/engine/ScmMissionAudio';
+import { WORLD_STALL_MS } from '../src/assets/downloadStall';
 
 /** A packaged bank: a u16 count, per sound a u32 offset and a u32 size, then the sounds. */
 function bank(...sounds:number[][]){
@@ -35,6 +36,49 @@ test('a failed speech decode retries from the retained verified bank',async()=>{
 test('an absent optional speech manifest stays cached without repeated downloads',async()=>{
  let fetches=0;const speech=new ScriptSpeech('https://game.test/audio/',async()=>{throw new Error('Unexpected decode');},(async()=>{fetches++;return new Response(null,{status:404});})as typeof fetch);
  expect(await speech.load(2000)).toBe(false);expect(await speech.load(2001)).toBe(false);expect(await speech.load(2000)).toBe(false);expect(fetches).toBe(1);
+});
+
+test('speech coalesces a stalled bank download and retries after the response body stops progressing',async()=>{
+ vi.useFakeTimers();
+ try {
+  const bytes=bank([1],[2]),manifest={version:1,firstBank:147,banks:[{id:147,path:'bank-147.bin',sounds:2,bytes:bytes.length,sha256:sha(bytes)}]};
+  let banks=0,cancelled=false,body!:ReadableStreamDefaultController<Uint8Array>;
+  const fetcher:typeof fetch=async url=>{
+   if(String(url).endsWith('script.json'))return Response.json(manifest);
+   if(++banks===1)return new Response(new ReadableStream({
+    start(controller){body=controller;},cancel(){cancelled=true;},
+   }));
+   return new Response(bytes.slice());
+  };
+  const speech=new ScriptSpeech('https://game.test/audio/',async()=>({duration:1})as AudioBuffer,fetcher);
+  const first=Promise.all([speech.load(2000),speech.load(2001)]);
+  await vi.advanceTimersByTimeAsync(WORLD_STALL_MS-1);
+  body.enqueue(bytes.subarray(0,2));
+  await vi.advanceTimersByTimeAsync(WORLD_STALL_MS-1);
+  expect(cancelled).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await first).toEqual([false,false]);expect(cancelled).toBe(true);expect(banks).toBe(1);
+  expect(await Promise.all([speech.load(2000),speech.load(2001)])).toEqual([true,true]);
+  expect(banks).toBe(2);
+ } finally {vi.useRealTimers();}
+});
+
+test('a decoder that never answers releases the line for a later retry',async()=>{
+ vi.useFakeTimers();
+ try {
+  const bytes=bank([1]),manifest={version:1,firstBank:147,banks:[{id:147,path:'bank-147.bin',sounds:1,bytes:bytes.length,sha256:sha(bytes)}]};
+  let decoding!:()=>void,banks=0,decodes=0;
+  const started=new Promise<void>(resolve=>{decoding=resolve;});
+  const speech=new ScriptSpeech('https://game.test/audio/',async()=>{
+   if(++decodes===1){decoding();return new Promise<AudioBuffer>(()=>{});}
+   return {duration:2} as AudioBuffer;
+  },async url=>String(url).endsWith('script.json')?Response.json(manifest):(banks++,new Response(bytes.slice())));
+  const first=speech.load(2000);
+  await started;await vi.advanceTimersByTimeAsync(WORLD_STALL_MS);
+  expect(await first).toBe(false);
+  expect(await speech.load(2000)).toBe(true);
+  expect(speech.line(2000)?.duration).toBe(2);expect(banks).toBe(1);
+ } finally {vi.useRealTimers();}
 });
 
 describe('mission dialogue from the SCRIPT pack',()=>{
@@ -82,18 +126,42 @@ describe('mission dialogue from the SCRIPT pack',()=>{
   expect(speech.line(2200)).toBeUndefined();
  });
 
- test('a streamed slot stays loading until its line is in, and a cleared slot ignores a late one',()=>{
+ test('a streamed slot ignores duplicates and stale replies after a clear and reload of the same line',async()=>{
   const audio=new ScmMissionAudio();
-  audio.preload(1,20000);expect(audio.stream(1,20000)).toBe(true);
+  let releaseOld!:(loaded:boolean)=>void,oldSignal!:AbortSignal;
+  const old=new Promise<boolean>(resolve=>{releaseOld=resolve;});
+  const start=vi.fn((signal:AbortSignal)=>{oldSignal=signal;return old;});
+  audio.preload(1,20000);expect(audio.stream(1,20000,start)).toBe(true);
   audio.service(33);audio.service(33);
   expect(audio.slots[0].loadingStatus).toBe(AUDIO_LOADING);
-  audio.streamed(1,20000);expect(audio.hasLoaded(1)).toBe(true);
-  expect(audio.stream(1,20000)).toBe(false);// already in
-  audio.preload(2,20001);audio.stream(2,20001);audio.clear(2);audio.streamed(2,20001);
-  expect(audio.slots[1].loadingStatus).not.toBe(AUDIO_LOADED);
-  audio.preload(3,20002);audio.stream(3,20002);audio.preload(3,20003);audio.streamed(3,20002);
-  expect(audio.slots[2]).toMatchObject({audioEvent:20003,loadingStatus:AUDIO_LOADING});
-  audio.service(33);expect(audio.slots[2].loadingStatus).toBe(AUDIO_LOADED);// not streamed: the next frame has it
+  audio.preload(1,20000);expect(audio.stream(1,20000,start)).toBe(false);expect(start).toHaveBeenCalledOnce();
+  audio.clear(1);expect(oldSignal.aborted).toBe(true);
+  let releaseNew!:(loaded:boolean)=>void;
+  const current=new Promise<boolean>(resolve=>{releaseNew=resolve;});
+  audio.preload(1,20000);expect(audio.stream(1,20000,()=>current)).toBe(true);
+  releaseOld(true);await old;
+  expect(audio.hasLoaded(1)).toBe(false);
+  releaseNew(true);await current;
+  expect(audio.hasLoaded(1)).toBe(true);
+  expect(audio.stream(1,20000,start)).toBe(false);
+ });
+
+ test('a rejected or overdue load lets the script play its fallback line',async()=>{
+  const audio=new ScmMissionAudio();
+  let signal!:AbortSignal;
+  audio.preload(1,20000);
+  audio.stream(1,20000,request=>{signal=request;return new Promise<boolean>(()=>{});});
+  audio.service(MAX_MISSION_AUDIO_WAIT_MS-1);
+  expect(audio.hasLoaded(1)).toBe(false);
+  audio.service(1);
+  expect(signal.aborted).toBe(true);expect(audio.hasLoaded(1)).toBe(true);
+  expect(audio.play(1)).toBe(true);
+
+  audio.preload(2,1800);
+  audio.stream(2,1800,async()=>{throw new Error('Bank unavailable.');});
+  await Promise.resolve();
+  expect(audio.hasLoaded(2)).toBe(true);
+  expect(audio.slots[1].loadingStatus).toBe(AUDIO_LOADED);
  });
 
  test('a played line runs for its decoded length',()=>{

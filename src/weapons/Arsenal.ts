@@ -8,10 +8,27 @@ export class Arsenal {
  onToggle?:(open:boolean)=>void;
  onSelect?:(id:number)=>void;
  constructor(container:HTMLElement,private weapons:WeaponSystem){
+  this.readout.className='weapon-readout';this.readout.setAttribute('aria-label','Equipped weapon');this.crosshair.className='weapon-crosshair';this.crosshair.hidden=true;
+  // CHud::DrawCrossHairs draws a first-person crosshair raster four times, mirrored into each quarter.
+  for(let i=0;i<4;i++)this.crosshair.append(document.createElement('i'));
+  // CHud::Draw draws the crosshairs before the rest of the HUD, which covers them.
+  container.prepend(this.crosshair);container.append(this.readout);
+  if(import.meta.env.DEV)this.mountMenu(container);
+ }
+ private mountMenu(container:HTMLElement){
+  if(!import.meta.env.DEV)return;
+  const weapons=this.weapons;
   this.element.className='arsenal';this.element.hidden=true;this.element.setAttribute('aria-label','Arsenal');
   this.element.innerHTML='<header><div><small>LOADOUT</small><h2>Arsenal</h2><p>All weapons unlocked · Select to equip</p></div><button class="arsenal-close">Close <kbd>[Esc]</kbd></button></header><div class="arsenal-actions"><input type="search" placeholder="Find a weapon…" aria-label="Find a weapon"><button class="refill-ammo">Refill ammunition</button></div><div class="arsenal-grid"></div><p class="arsenal-help">Right mouse: aim · Left mouse / Ctrl: fire or use · R: melee · Wheel: switch weapons, or zoom a scope</p>';
   const grid=this.element.querySelector('.arsenal-grid')!;
-  for(const group of [...new Set(WEAPONS.map(w=>w.group))]){const section=document.createElement('section');section.innerHTML=`<h3>${group}</h3>`;for(const w of WEAPONS.filter(w=>w.group===group)){const button=document.createElement('button');button.dataset.weapon=String(w.id);button.textContent=w.name;button.onclick=()=>{weapons.inventory.select(w.id);this.onSelect?.(w.id);this.toggle(false);};section.append(button);}grid.append(section);}
+  for(const group of [...new Set(WEAPONS.map(w=>w.group))]){const section=document.createElement('section');section.innerHTML=`<h3>${group}</h3>`;for(const w of WEAPONS.filter(w=>w.group===group)){const button=document.createElement('button');button.dataset.weapon=String(w.id);button.textContent=w.name;button.onclick=()=>{
+   const inventory=weapons.inventory;
+   if(!inventory.owned.has(w.id)){
+    const clip=inventory.magazine(w.id),reserve=inventory.reloadable(w.id)?Math.max(clip*8,24):0;
+    inventory.give(w.id,Math.max(1,clip+reserve),false);
+   }
+   inventory.select(w.id);this.onSelect?.(w.id);this.toggle(false);
+  };section.append(button);}grid.append(section);}
   // Escape closes; Tab and Shift+Tab move through the controls and wrap round inside the open arsenal.
   this.element.addEventListener('keydown',e=>{
    if(e.code==='Escape'){e.preventDefault();e.stopPropagation();this.toggle(false);return;}
@@ -32,15 +49,11 @@ export class Arsenal {
    }
    empty.hidden=shown>0;
   });
-  this.readout.className='weapon-readout';this.readout.setAttribute('aria-label','Equipped weapon');this.crosshair.className='weapon-crosshair';this.crosshair.hidden=true;
-  // CHud::DrawCrossHairs draws a first-person crosshair raster four times, mirrored into each quarter.
-  for(let i=0;i<4;i++)this.crosshair.append(document.createElement('i'));
-  // CHud::Draw draws the crosshairs before the rest of the HUD, which covers them.
-  container.prepend(this.crosshair);container.append(this.element,this.readout);
+  container.append(this.element);
  }
  /** Opening puts the keyboard in the search field; on a touch screen that would raise the on-screen keyboard over
   * the list, so the close button takes the focus instead (Escape still closes). */
- toggle(open=!this.open){this.open=open;this.element.hidden=!open;this.onToggle?.(open);this.update();if(open)this.element.querySelector<HTMLElement>(document.documentElement.classList.contains('touch')?'.arsenal-close':'input')!.focus();else (document.querySelector('canvas.world') as HTMLCanvasElement)?.focus();}
+ toggle(open=!this.open){if(!import.meta.env.DEV)return;this.open=open;this.element.hidden=!open;this.onToggle?.(open);this.update();if(open)this.element.querySelector<HTMLElement>(document.documentElement.classList.contains('touch')?'.arsenal-close':'input')!.focus();else (document.querySelector('canvas.world') as HTMLCanvasElement)?.focus();}
  /** `scope` is the held weapon's CROSSHAIR raster as an image URL. */
  /** hud.txd's siteM16 and siterocket as image URLs, once loaded. */
  hudSprites:Record<string,string>={};
@@ -48,10 +61,10 @@ export class Arsenal {
  private pressedId?:number;private shownRadius?:number;
  update(error?:string,scope?:string){
   // Read only what the HUD shows: the full weapon snapshot (projectiles, shots, fires) is for the dev API, not every frame.
-  const s={ready:this.weapons.ready,id:this.weapons.inventory.selected},w=this.weapons.inventory.weapon;
+  const w=this.weapons.inventory.weapon;
   // The original HUD has no weapon name, skill or state line; CHud::DrawAmmo draws the ammo under the icon.
   // Only a failed weapon asset is reported here.
-  {const text=!s.ready&&error?`${w.name} · Asset unavailable`:'';if(this.readout.textContent!==text)this.readout.textContent=text;}
+  {const text=!this.weapons.ready&&error?`${w.name} · Asset unavailable`:'';if(this.readout.textContent!==text)this.readout.textContent=text;}
   // CHud::DrawCrossHairs draws each raster four times, mirrored into each quarter:
   // - the sniper's and camera's CROSSHAIR quarters span 210 × 210 and 256 × 192 of the 640 × 448 frame around the centre;
   // - the rocket's siterocket quarters are 24 × 24, 20 from the centre;
@@ -69,6 +82,8 @@ export class Arsenal {
   this.crosshair.classList.toggle('native-rocket',rocket);this.crosshair.classList.toggle('native-site',circle&&!!image);
   this.crosshair.classList.toggle('scope',mode==='sniper'&&!image);this.crosshair.classList.toggle('site',!!mode&&!image&&mode!=='sniper');
   if(image&&this.crosshair.dataset.image!==image){this.crosshair.dataset.image=image;this.crosshair.style.setProperty('--scope-image',`url("${image}")`);}
-  const radius=this.weapons.crosshairRadius;if(radius!==this.shownRadius){this.shownRadius=radius;this.crosshair.style.setProperty('--crosshair-radius',String(radius));}this.crosshair.classList.toggle('dot',radius<=.2&&circle);if(s.id!==this.pressedId){this.pressedId=s.id;for(const button of this.element.querySelectorAll<HTMLButtonElement>('[data-weapon]'))button.setAttribute('aria-pressed',String(Number(button.dataset.weapon)===s.id));}}
+  const radius=this.weapons.crosshairRadius;if(radius!==this.shownRadius){this.shownRadius=radius;this.crosshair.style.setProperty('--crosshair-radius',String(radius));}this.crosshair.classList.toggle('dot',radius<=.2&&circle);
+  if(import.meta.env.DEV&&w.id!==this.pressedId){this.pressedId=w.id;for(const button of this.element.querySelectorAll<HTMLButtonElement>('[data-weapon]'))button.setAttribute('aria-pressed',String(Number(button.dataset.weapon)===w.id));}
+ }
  dispose(){this.element.remove();this.readout.remove();this.crosshair.remove();}
 }

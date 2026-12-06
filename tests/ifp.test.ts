@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { Quaternion, Vector3 } from 'three';
 import { readIfp } from '../src/assets/ifp';
+import { loadWorldAnimationBlock, loadWorldPedAnimations } from '../src/assets/worldPedAnimations';
 import { animationTime, sampleTrack } from '../src/animation/sample';
 const fixture = (version = 'anp3') => new Uint8Array(readFileSync(`tests/fixtures/animation-${version}.ifp`));
 const mutate = (edit: (view: DataView, bytes: Uint8Array) => void) => { const bytes = fixture(); edit(new DataView(bytes.buffer), bytes); return bytes; };
@@ -67,4 +68,38 @@ test('standalone and selected IMG animation reads preserve the same package and 
   const external = await readAnimation({ file }), packed = await readAnimation({ file: archive, entry });
   expect(packed.animation).toEqual(external.animation); expect(packed.name).toBe('anim.img / turn.ifp');
   await expect(readAnimation({ file: archive, entry: { ...entry, offset: archive.size } })).rejects.toThrow('outside');
+});
+
+test('world animation readers share pending source tracks and can retry a failed archive read', async () => {
+  const bytes = fixture(), file = new File([bytes], 'ped.ifp');
+  const entry = {path:'animations/ped.ifp',bytes:file.size,sha256:'fixture'};
+  const resource = vi.fn().mockRejectedValueOnce(new Error('world request failed')).mockResolvedValue(file);
+  const archive = {manifest:{resources:[entry]},resource};
+  const failure = loadWorldPedAnimations(archive);
+  expect(loadWorldPedAnimations(archive)).toBe(failure);
+  await expect(failure).rejects.toThrow('world request failed');
+
+  const retry = loadWorldPedAnimations(archive);
+  expect(loadWorldPedAnimations(archive)).toBe(retry);
+  const decoded = await retry;
+  expect(decoded).toEqual(readIfp(bytes));
+  expect(await loadWorldPedAnimations(archive)).toBe(decoded);
+  expect(resource.mock.calls).toEqual([[entry],[entry]]);
+
+  const otherArchive = {...archive,resource:vi.fn().mockResolvedValue(file)};
+  expect(await loadWorldPedAnimations(otherArchive)).not.toBe(decoded);
+  expect(otherArchive.resource).toHaveBeenCalledExactlyOnceWith(entry);
+});
+
+test('model and clip readers share one decoded animation block by its case-insensitive archive name', async () => {
+  const bytes=fixture(),file=new File([bytes],'animation.img'),read=vi.spyOn(file,'slice');
+  const entry=vi.fn(name=>name==='colt45.ifp'?{name,offset:0,length:bytes.length,archivedSectors:0}:undefined);
+  const source={file,entry,manifest:{resources:[]},resource:vi.fn()};
+  const loaded=loadWorldAnimationBlock(source,'COLT45');
+  expect(loadWorldAnimationBlock(source,'colt45')).toBe(loaded);
+  const decoded=await loaded;
+  expect(decoded?.animations[0].name).toBe('diagnostic_turn');
+  expect(await loadWorldAnimationBlock(source,'Colt45')).toBe(decoded);
+  expect(entry).toHaveBeenCalledExactlyOnceWith('colt45.ifp');
+  expect(read).toHaveBeenCalledTimes(1);
 });

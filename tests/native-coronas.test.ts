@@ -34,6 +34,23 @@ test('only-long-distance coronas show from 50 units away', () => {
  c.register({id:2,color:[9,9,9],intensity:255,position:[60,0,0],size:1,range:100,neonFade:true},camera);expect(c.coronas.find(k=>k.id===2)?.alpha).toBe(255);
 });
 
+test('corona registration reuses the lowest free slot and drops released IDs from coordinate updates',()=>{
+ const c=new NativeCoronas();
+ const register=(id:number,intensity=255)=>c.register({id,color:[255,200,100],intensity,position:[10,0,0],size:1,range:100},camera);
+ for(let id=1;id<=MAX_NUM_CORONAS;id++)register(id);
+ register(MAX_NUM_CORONAS+1);
+ expect(c.count).toBe(MAX_NUM_CORONAS);
+ expect(c.coronas.map(slot=>slot.id)).toEqual(Array.from({length:MAX_NUM_CORONAS},(_,index)=>index+1));
+ for(const id of [7,3]){register(id,0);register(id,0);}
+ expect(c.count).toBe(MAX_NUM_CORONAS-2);
+ register(100);register(101);
+ c.updateCoors(3,[30,0,0],100,camera);
+ c.updateCoors(101,[20,0,0],100,camera);
+ expect(c.coronas[2]).toMatchObject({id:100,position:[10,0,0]});
+ expect(c.coronas[6]).toMatchObject({id:101,position:[20,0,0]});
+ expect(c.count).toBe(MAX_NUM_CORONAS);
+});
+
 const lamp=(flags:number,flashType=0):Model2dEffect=>({position:[0,0,5],type:0,light:{color:[249,145,34,200],coronaFarClip:100,pointlightRange:12,coronaSize:2.5,shadowSize:8,flashType,enableReflection:true,flareType:0,shadowColorMultiplier:40,flags,coronaTexture:'coronastar',shadowTexture:'shad_exp',shadowZDistance:0,offset:[0,0,0]}});
 const identity=[1,0,0,0,0,1,0,0,0,0,1,0,100,200,10,1];
 const frame=(over:Partial<EntityLightFrame>={}):EntityLightFrame=>({timeMs:0,frame:0,dayNightBalance:1,wetRoads:0,rain:0,spriteBrightness:10,camera:[100,190,12],rand:()=>0,...over});
@@ -126,7 +143,9 @@ test('a corona taking a freed slot starts without the old occupant\'s ground hei
  const c=new NativeCoronas();
  c.register({id:7,color:[255,200,100],intensity:255,position:[10,0,0],size:1,range:100},camera);
  const slot=c.coronas.find(k=>k.id===7)!;slot.validHeight=true;slot.heightAboveGround=3;
- slot.id=0;c.count--;
+ c.update(1,camera,0,clear);
+ c.update(1,camera,0,clear);
+ expect(c.count).toBe(0);
  c.register({id:8,color:[255,200,100],intensity:255,position:[20,0,0],size:1,range:100},camera);
  expect(c.coronas.find(k=>k.id===8)!.validHeight).toBe(false);
 });
@@ -154,4 +173,13 @@ test('a lit lamp adds a point light of its colour × LightFade × TimeFade / 256
  expect(lights).toHaveLength(1);expect(lights[0].position).toEqual([100,200,15]);expect(lights[0].radius).toBe(12);
  expect(lights[0].color[0]).toBeCloseTo(249/256,9);
  const day:typeof lights=[];processLightsForEntity(entity,frame({dayNightBalance:0}),new NativeCoronas(),day);expect(day).toEqual([]);
+});
+
+test('a zero-RGB 2d effect with a light radius submits a dark source only while active',()=>{
+ const effect=lamp(LIGHT_FLAG.atNight);effect.light!.color=[0,0,0,255];
+ const entity={id:1000,seed:5,matrix:identity,effects:[effect]},lights:import('../src/world/nativeEntityLights').EntityPointLight[]=[];
+ processLightsForEntity(entity,frame({dayNightBalance:0}),new NativeCoronas(),lights);
+ expect(lights).toEqual([]);
+ processLightsForEntity(entity,frame(),new NativeCoronas(),lights);
+ expect(lights).toEqual([{kind:'dark',position:[100,200,15],radius:12,color:[0,0,0]}]);
 });

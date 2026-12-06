@@ -131,7 +131,7 @@ export function resolveVehicleProps(o:VehiclePropContacts){
     else if(!outcome.damage?.removed)crush(prop,owner,point,normal);
     if(outcome.damage?.removed){
      // ApplyCollision returns false after this pushback, so the static hit never becomes a damage record.
-     if(!o.bike)(out.impactOverrides??=new Map()).set(owner.handle,null);
+     (out.impactOverrides??=new Map()).set(owner.handle,null);
      changed++;out.smashed++;
      const dv=impulseVelocityChange(outcome.impulse!,offset,o.mass,o.turnMass);
      move={x:move.x+dv.move.x,y:move.y+dv.move.y,z:move.z+dv.move.z};turn={x:turn.x+dv.turn.x,y:turn.y+dv.turn.y,z:turn.z+dv.turn.z};

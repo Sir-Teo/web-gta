@@ -15,6 +15,11 @@ import {makeDecision,RELATIONSHIP,type DecisionMaker} from '../ped/nativeDecisio
  * r = max(its target range, max(seeing, hearing) + 5): CTaskSimpleGangDriveBy(threat, none, r, 90, AI_ALL_DIRN). */
 export const EVENT_ACQUAINTANCE_PED_HATE=36,TASK_SIMPLE_GANG_DRIVEBY=1022,TASK_GROUP_USE_MEMBER_DECISION=1510;
 export const ACQUAINTANCE_SCAN_SECONDS=.5,ACQUAINTANCE_RAISED_SECONDS=3;
+export interface PedThreatScanSettings {onFoot:boolean;inCar:boolean;duringScriptTask:boolean}
+/** CPedAcquaintanceScanner's mission-ped gate (iOS 0x1003565f0). The first switch permits scanning anywhere. */
+export function allowsScriptThreatScan(settings:PedThreatScanSettings|undefined,inCar:boolean,hasScriptTask:boolean){
+ return !settings||settings.onFoot||settings.inCar&&inCar||settings.duringScriptTask&&hasScriptTask;
+}
 /** The front test's and line of sight's cap in CPed::OurPedCanSeeThisOne. */
 export const ACQUAINTANCE_SIGHT_RANGE=40;
 /** CPedScanner's slots. */

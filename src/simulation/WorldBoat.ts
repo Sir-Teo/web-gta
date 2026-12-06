@@ -2,6 +2,7 @@ import {applyScriptVehicleForce,type ScriptVehicleForceBasis} from './nativeScri
 import {NativeClumpAlpha} from './nativeClumpAlpha';
 import {bindClumpAlpha} from '../render/nativeClumpAlpha';
 import {bindNativeBoatComponents} from '../render/nativeBoatComponents';
+import {attachBoatWaterDepth} from '../render/boatWaterDepth';
 import type {BoatFlapMotion} from './nativeBoatFlap';
 import {boatFireControl,boatFirePosition} from './nativeBoatFire';
 import {bindNativeCarDirt} from '../render/nativeCarDirt';
@@ -10,15 +11,20 @@ import {randomSeed} from './nativeVehicleLights';
 import {bindNativeCarPaint,type NativeCarColors} from '../render/nativeCarPaint';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {syncFrozenVehicle} from './nativeFrozenVehicle';
+import {usesRecordingMotion,type RecordedVehicle} from './recordingBody';
 import {NativeDrivingAnims} from './nativeDrivingAnims';
 import {vehicleDestroyed} from './vehicleDestroyed';
 import {boatDriverNeedsBreath} from './playerBreath';
+import {splitThrottle,type VehiclePedals} from '../input/vehiclePedals';
+import {padSteeringAxis} from './nativeSteeringInput';
 import {Group,Quaternion,Vector3,type Scene} from 'three';
 import type {Simulation} from './Simulation';
 import type {openStaticWorldVehicles} from '../assets/staticWorldVehicles';
 import {readBoatHandling,type BoatHandlingData} from '../assets/boatHandling';
 import {modelObject} from '../assets/ModelObjects';
-import {nativeAmbientState} from '../assets/nativeMaterial';
+import {nativePhysicalAmbientState,setNativePhysicalLighting} from '../assets/nativeMaterial';
+import {nativeContactLightMultiplier} from './nativeContactLighting';
+import type {NativePointLights} from '../world/nativePointLights';
 import {nativeEnvCoefficients} from '../assets/nativeEnvMap';
 import {installNativeVehicleBody} from './nativeVehicleBody';
 import {prepareHandling} from './nativeHandling';
@@ -30,7 +36,11 @@ import type {PhysicalProofs} from '../combat/nativePhysicalProofs';
 import {blastBombTimerMs,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,vehicleRefusesWeaponDamage,type VehicleDamager} from './carDamageHost';
 import {stepBombTimer} from '../vehicle/nativeCarBomb';
 import {nativeBoatDrive} from './nativeBoatDrive';
-import {DEFAULT_CRUISE_SPEED,MISSION_GOTOCOORDINATES_ASTHECROWSWIMS,MISSION_NONE,boatCruiseSpeed,boatGotoCoords,boatStop,steerAIBoat,type BoatPilot} from './nativeBoatAI';
+import {DEFAULT_CRUISE_SPEED,MISSION_NONE,boatCruiseSpeed,boatGotoCoords,boatStop,steerAIBoat,type BoatPilot} from './nativeBoatAI';
+const IDLE_CONTROL_RANGE=150,BOAT_STREAM_RANGE=250,BOAT_CONTROL_FRAMES_PER_SECOND=30;
+/** CBoat::PreRender sets the physical contact brightness to .5 (iOS 0x10045b26c). */
+const BOAT_CONTACT_BRIGHTNESS=.5;
+const ZERO_VELOCITY={x:0,y:0,z:0};
 export const PLAYABLE_BOATS:Readonly<Record<number,string>>={430:'Predator',446:'Squalo',452:'Speeder',453:'Reefer',454:'Tropic',472:'Coastguard',473:'Dinghy',484:'Marquis',493:'Jetmax',595:'Launch'};
 type Assets=Awaited<ReturnType<Awaited<ReturnType<typeof openStaticWorldVehicles>>['load']>>;
 /** Drivable hulls over WATER.DAT. Buoyancy, wake trail, spray, drive forces,
@@ -39,11 +49,13 @@ type Assets=Awaited<ReturnType<Awaited<ReturnType<typeof openStaticWorldVehicles
 export class WorldBoat {
  private readonly alphaBinding=bindClumpAlpha(()=>this.visual?.materialBindings??[],material=>this.components?.opacity(material));
  private components?:ReturnType<typeof bindNativeBoatComponents>;
+ private releaseWaterDepth?:()=>void;
  private componentSeconds=0;
  private readonly clumpAlpha=new NativeClumpAlpha(this.alphaBinding);
  get alpha(){return this.clumpAlpha.value;}
  setClumpAlpha(value:number){this.clumpAlpha.set(value);}
  readonly body:RAPIER.RigidBody;readonly root=new Group();
+ recordingSlot=-1;recordingControls?:RecordedVehicle['recordingControls'];
  /** CCustomCarEnvMapPipeline's reflection state (every vehicle model uses the car pipeline). */
  readonly reflection=new NativeCarReflection();readonly name:string;readonly modelId:number;
  readonly boatHandling:BoatHandlingData;
@@ -54,7 +66,7 @@ export class WorldBoat {
  private physical:ReturnType<typeof installNativeVehicleBody>;
  private handling:ReturnType<typeof prepareHandling>;
  get maxFlatVelocity(){return this.handling.maxFlatVelocity;}
- private visual:ReturnType<typeof modelObject>|undefined;private ambient=nativeAmbientState();
+ private visual:ReturnType<typeof modelObject>|undefined;private ambient=nativePhysicalAmbientState();
  /** Stern wake trail (PruneWakeTrail/AddWakePoint) and buoyancy spray for FX/audio. */
  readonly wake=createWakeTrail();
  readonly splashes:{position:NativeVec;velocity:NativeVec}[]=[];splashReport?:NativeVec;private splashClock=0;
@@ -96,7 +108,7 @@ export class WorldBoat {
  bombTimerMs=0;bombDetonatedByPlayer=false;explosionByPlayer=false;
  /** CBoat::BlowUpCar: the hull is scorched and thrown up 0.13 units a frame, and the occupant is killed with it. */
  blowUp(byPlayer=false){
-  if(this.wrecked||this.canBeDamaged===false)return;this.explosionByPlayer=byPlayer;this.wrecked=true;this.health=0;this.bombTimerMs=0;this.pendingExplosion=true;vehicleDestroyed.report?.('boat',this.modelId);
+  if(this.wrecked||this.canBeDamaged===false)return;this.explosionByPlayer=byPlayer;this.wrecked=true;this.engineRunning=false;this.health=0;this.bombTimerMs=0;this.pendingExplosion=true;vehicleDestroyed.report?.('boat',this.modelId);
   const v=this.body.linvel();this.body.setLinvel({x:v.x,y:v.y+.13*50,z:v.z},true);
   this.scorch();
   if(this.occupied){this.occupied=false;this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);this.sim.vehicleOccupantDied();}
@@ -136,6 +148,7 @@ export class WorldBoat {
   if(assets.model&&!assets.missingTextures.length){
    try{this.visual=modelObject(assets.model,assets.textures,undefined,undefined,{worldLighting:true,ambient:this.ambient,carEnv:this.reflection.state});bindNativeCarDirt(this.visual.materialBindings).setLevel(randomSeed()%15);if(colors)bindNativeCarPaint(this.visual.materialBindings,assets.textures.find(t=>t.name==='vehiclelights128')).setColors(colors);this.root.add(this.visual.root);this.components=bindNativeBoatComponents(this.visual.root,this.modelId);}catch{this.visual=undefined;}
   }
+  if(this.visual)this.releaseWaterDepth=attachBoatWaterDepth(this.root,this.modelId);
   scene.add(this.root);
   this.previous={...position};this.previousRotation={...this.body.rotation()};this.update(1);
  }
@@ -187,13 +200,14 @@ export class WorldBoat {
  finishEnter(){
   // At the helm the boat is STATUS_PLAYER: its autopilot keeps its settings but no longer drives it.
   if(this.pilot)this.pilot.physics=false;
+  this.scriptDriverPresent=false;this.playerBrakeFrames=0;this.engineRunning=!this.engineBroken&&!this.wrecked;
   this.sim.setCrouched(false);this.occupied=true;this.driverPose='car_sit';this.driving.reset();this.sim.playerCollider.setEnabled(false);this.sim.cameraExcludedBody=this.body;this.afterStep();return `${this.name} · W/S throttle · A/D steer · Space brake · F exit`;
  }
  finishExit(foot?:{x:number;y:number;z:number}){
   const spot=foot??this.exitFoot();
   // Neither ground beside the hull nor water to go over into (a boat on land, both sides blocked): he stays aboard.
   if(!spot&&this.waterLevel?.(this.body.translation().x,-this.body.translation().z)===undefined)return 'No clear ground beside the boat.';
-  this.occupied=false;this.throttle=0;this.steer=0;this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);
+  this.occupied=false;this.throttle=0;this.playerPedals=undefined;this.steer=0;this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);
   if(spot){this.sim.player.position=spot;this.sim.player.previous={...spot};this.sim.player.speed=0;this.sim.player.verticalSpeed=0;this.sim.player.grounded=true;this.sim.playerBody.setTranslation({x:spot.x,y:spot.y+.9,z:spot.z},true);this.sim.playerBody.setNextKinematicTranslation({x:spot.x,y:spot.y+.9,z:spot.z});this.sim.playerCollider.setTranslation({x:spot.x,y:spot.y+.9,z:spot.z});return 'On foot';}
   // No ground beside the hull: overboard into the water (swim engages on the next step).
   const p=this.body.translation(),level=this.waterLevel?.(p.x,-p.z);
@@ -217,51 +231,87 @@ export class WorldBoat {
   * speed, CPlane's PLANE_STD_PROP_SPEED 0.18 at rest, up to PLANE_MAX_PROP_SPEED 0.34 on the gas and down to 0.05 on
   * full reverse, at PLANE_ROC_PROP_SPEED 0.01 a frame (five times that with a pedal down); other statuses decay by
   * 0.95 a frame. The four constants are exe-only (0x8D33CC to 0x8D33D8); two gta-reversed forks record them. */
- private stepPropeller(dt:number){
+ private stepPropeller(dt:number,recorded:boolean){
   const MIN=.05,STD=.18,MAX=.34,ROC=.01,timeStep=dt*50;
-  if(this.wrecked||!this.occupied&&!this.pilot?.physics){if(this.engineSpeed>0)this.engineSpeed*=Math.pow(.95,dt*30);return;}
+  if(this.wrecked||!recorded&&!this.occupied&&!this.physicsControlled){if(this.engineSpeed>0)this.engineSpeed*=Math.pow(.95,dt*30);return;}
   const gas=this.gasPedal,rate=gas!==0?ROC*5:ROC;
   // The Skimmer (a CBoat in the original) idles at the standard speed; a boat's prop stops with the pedal up.
   const target=gas===0?(this.modelId===460?STD:0):gas<0?(STD-MIN)*gas+STD:(MAX-STD)*gas+STD;
   this.engineSpeed+=(target-this.engineSpeed)*timeStep*rate;
  }
+ settleSpawnGround?:()=>boolean;
  /** CBoat::ProcessControl buoyancy section for a drifting hull (no throttle yet):
   * native float, browser gravity, stern wake points and bow spray. */
- beforeStep(dt:number,input:{throttle:number;steer:number;brake:boolean}={throttle:0,steer:0,brake:false},camera?:{x:number;y:number;z:number}){
+ beforeStep(dt:number,input:{throttle:number;steer:number;brake:boolean;pedals?:VehiclePedals}={throttle:0,steer:0,brake:false},camera?:{x:number;y:number;z:number}){
   this.componentSeconds=(this.componentSeconds??0)+dt;
   this.clumpAlpha.step(dt);
+  // ProcessControl ages the existing trail even if a script holds the hull in place.
+  if(this.wake?.counters.length)pruneWakeTrail(this.wake,dt*50);
   // ProcessDelayedExplosion (CBoat::ProcessControl) runs whether or not the hull is in the world: a blast's victim
   // carried out of range still goes up on time.
   if(stepBombTimer(this,dt*50)&&!this.wrecked)this.blowUp(this.bombDetonatedByPlayer);
-  // A frozen boat keeps its solid hull while its motion is held.
-  // A boat its autopilot is taking somewhere goes on beyond 250 m, as a piloted heli does.
+  const awaitingGround=this.settleSpawnGround?.()===false;
   const focus=this.sim.worldFocus??this.sim.player.position,at=this.body.translation();
-  const nearby=Math.hypot(focus.x-at.x,focus.y-at.y,focus.z-at.z)<250,steps=nearby||!this.wrecked&&this.pilot?.physics===true&&this.pilot.mission===MISSION_GOTOCOORDINATES_ASTHECROWSWIMS;
-  const frozen=syncFrozenVehicle(this.body,this.frozen);this.body.setEnabled(steps);this.root.visible=nearby;if(!steps)return;
-  this.previous={...this.body.translation()};this.previousRotation={...this.body.rotation()};
+  const dx=at.x-focus.x,dy=at.y-focus.y,dz=at.z-focus.z;
+  const nearby=dx*dx+dy*dy+dz*dz<BOAT_STREAM_RANGE*BOAT_STREAM_RANGE;
+  const recorded=usesRecordingMotion(this.body,this.recordingSlot);
+  const controlled=!this.wrecked&&(this.occupied||this.physicsControlled);
+  // BOAT_STOP retains physics status even with no route and its engine stopped.
+  const steps=recorded||!awaitingGround&&(nearby||controlled);
+  const frozen=syncFrozenVehicle(this.body,this.frozen);
+  // Clear old momentum if the focus jumps past the streaming range in one step.
+  const leavingRange=!steps&&!awaitingGround&&!frozen&&this.body.isEnabled();
+  this.body.setEnabled(steps);
+  const cameraNearby=this.missionCar&&camera&&Math.hypot(at.x-camera.x,at.y-camera.y,at.z-camera.z)<BOAT_STREAM_RANGE;
+  this.root.visible=nearby||recorded||!!cameraNearby;
+  if(!steps&&!leavingRange)return;
+  this.previous={...at};this.previousRotation={...this.body.rotation()};
   if(frozen){this.processFire(dt,camera);return;}
   // Attached to another vehicle (ATTACH_CAR_TO_CAR): a kinematic body the host sets on it after the step.
   if(this.body.bodyType()===RAPIER.RigidBodyType.KinematicPositionBased)return;
-  this.throttle=input.throttle;this.steer=input.steer;this.brake=input.brake;
-  if(this.wrecked){this.throttle=0;}
-  this.controlInputs(dt);
-  this.stepPropeller(dt);
+  if(recorded){
+   const controls=this.recordingControls;
+   this.throttle=this.gasPedal=controls?.gas??0;
+   this.brakePedal=controls?.brake??0;this.brake=controls?.handbrake??false;
+   this.steerAngle=controls?.steerAngle??0;this.playerPedals=undefined;
+  }else{
+   this.playerPedals=this.wrecked?undefined:input.pedals;
+   this.throttle=this.wrecked?0:input.throttle;
+   this.steer=input.steer;this.brake=input.brake;
+   this.controlInputs(dt);
+   // The idle status branch measures 3D distance in float32, adding native X and Y before height.
+   if(!controlled){
+    const f=Math.fround,x=f(dx),y=f(dz),z=f(dy);
+    const distance=f(Math.sqrt(f(f(f(x*x)+f(y*y))+f(z*z))));
+    if(distance>IDLE_CONTROL_RANGE){
+     this.body.setLinvel(ZERO_VELOCITY,false);
+     this.body.setAngvel(ZERO_VELOCITY,false);
+     this.body.sleep();
+     this.stepVelocity=undefined;
+     this.engine01=this.waveVolume=0;
+     return;
+    }
+   }
+  }
+  this.stepPropeller(dt,recorded);
   // CBoat::ProcessControl: a scorched hull loses buoyancy each frame until it is down to 80% of its weight and sinks.
   // The loss is per game frame (30 fps), not scaled by the timestep.
   if(this.wrecked){const mass=this.handling.values.mass,floor=mass*.008*100/125;if(floor<this.water.buoyancy)this.water.buoyancy=Math.max(floor,this.water.buoyancy-mass*.001*.008*dt*30);}
   this.processFire(dt,camera);
-  this.floatOnWater(dt);
-  this.holdAnchor();
-  this.stepVelocity={...this.body.linvel()};
-  pruneWakeTrail(this.wake,dt*50);
+  this.floatOnWater(dt,recorded);
+  if(!recorded)this.holdAnchor();
+  this.stepVelocity=recorded?undefined:{...this.body.linvel()};
   const v=this.body.linvel(),speed=Math.hypot(v.x,v.z)/50;
   this.engine01=Math.min(1,Math.abs(this.throttle)*0.7+Math.min(1,speed/20)*0.3);
   // ProcessBoatControl: upright enough (up.z > −0.6), on the water, and moving over 0.05 a frame in 2D, which the gas
-  // pedal past 0.05 stands in for; the wake takes the 3D speed, and a boat not the player's keeps 15 points.
+  // pedal past 0.05 stands in for. AddWakePoint uses the 3D speed and different trail limits for player, mission and ambient boats.
   {const q=this.body.rotation(),upZ=1-2*(q.x*q.x+q.z*q.z),move=Math.abs(this.gasPedal)>.05?1:speed;
-   if(upZ>-.6&&this.onWater&&move>.05){const p=this.body.translation();addWakePoint(this.wake,{x:p.x,y:-p.z},Math.hypot(v.x,v.y,v.z)/50,this.occupied?31:15);}}
+   if(upZ>-.6&&this.onWater&&move>.05){const p=this.body.translation();addWakePoint(this.wake,{x:p.x,y:-p.z},Math.hypot(v.x,v.y,v.z)/50,this.occupied?31:this.missionCar?20:15);}}
  }
  occupied=false;throttle=0;steer=0;brake=false;waveVolume=0;
+ private playerPedals?:VehiclePedals;
+ private playerBrakeFrames=0;
+ get pedalPressures(){return this.playerPedals??splitThrottle(this.throttle);}
  /** CVehicle::bGunSwitchedOff, independent of SET_PLAYER_CAN_DO_DRIVE_BY. */
  gunSwitchedOff=false;
  /** bOnWater from the last ProcessBoatControl. */
@@ -274,26 +324,41 @@ export class WorldBoat {
  gasPedal=0;brakePedal=0;rawSteer=0;steerAngle=0;
  /** CBoat::m_EngineSpeed, the propeller's speed, which the engine sound follows. */
  engineSpeed=0;
- /** CBoat::ProcessControlInputs (0x6F0A10): the brake pedal eases toward the pad's brake a tenth a frame and, once
-  * past 0.05, reverses at 0.3 of it; the steering eases toward the negated stick at 0.2 a step, and the lock is the
-  * handling's, applied to the signed square. Keyboard steering (the mouse branch is not modelled). A script's boat in
-  * STATUS_PHYSICS takes its pedals and steer angle from its autopilot instead (nativeBoatAI.ts). */
+ /** CBoat::ProcessControlInputs (iOS 0x10045beb8) scales the smoothed pad axis by the steering lock.
+  * STATUS_PHYSICS takes its controls from the autopilot. */
  private controlInputs(dt:number){
-  // A wrecked boat is STATUS_WRECKED, which no autopilot drives.
-  if(!this.occupied&&!this.wrecked&&this.pilot?.physics){
+  // STATUS_ABANDONED and STATUS_WRECKED replace the controls on the first idle frame.
+  if(this.wrecked||!this.occupied&&!this.physicsControlled){
+   this.gasPedal=this.steerAngle=0;
+   this.brakePedal=.5;
+   this.brake=false;
+   return;
+  }
+  this.anchored=false;
+  this.lockedHeading=undefined;
+  if(!this.occupied){
    const q=this.body.rotation(),p=this.body.translation(),v=this.body.linvel(),f=new Vector3(0,0,-1).applyQuaternion(q as Quaternion);
-   const c=steerAIBoat(this.pilot,{position:{x:p.x,y:-p.z},forward:{x:f.x,y:-f.z},moveSpeed:{x:v.x/50,y:-v.z/50}});
+   const c=steerAIBoat(this.autopilot(),{position:{x:p.x,y:-p.z},forward:{x:f.x,y:-f.z},moveSpeed:{x:v.x/50,y:-v.z/50}});
    this.gasPedal=c.gas;this.brakePedal=c.brake;this.steerAngle=c.steer;this.brake=c.handbrake;
    return;
   }
-  const accelerate=this.occupied?Math.max(0,this.throttle):0,brake=this.occupied?Math.max(0,-this.throttle):0,steer=this.occupied?this.steer:0;
-  // ProcessControlInputs eases the brake a tenth of the way once a game frame (30 fps), unscaled.
-  this.brakePedal=Math.max(0,Math.min(1,this.brakePedal+(brake-this.brakePedal)*(1-Math.pow(.9,dt*30))));
-  if(this.brakePedal>=.05)this.gasPedal=this.brakePedal*-.3;else{this.brakePedal=0;this.gasPedal=accelerate;}
-  this.rawSteer=Math.max(-1,Math.min(1,this.rawSteer+(-steer-this.rawSteer)*.2*dt*50));
-  this.steerAngle=this.handling.values.steeringLock*Math.PI/180*Math.sign(this.rawSteer)*this.rawSteer*this.rawSteer;
+  const f=Math.fround,{accelerate,reverse}=this.pedalPressures;
+  // The brake threshold and tenth-step lerp run together at game-frame cadence.
+  const elapsed=this.playerBrakeFrames+dt*BOAT_CONTROL_FRAMES_PER_SECOND;
+  const frames=Math.floor(elapsed+1e-9);
+  this.playerBrakeFrames=Math.max(0,elapsed-frames);
+  const pressure=f(Math.round(reverse*255)/255);
+  for(let i=0;i<frames;i++){
+   const brake=f(this.brakePedal+f(f(pressure-this.brakePedal)*f(.1)));
+   this.brakePedal=brake>=f(.05)?Math.min(1,brake):0;
+  }
+  this.gasPedal=this.brakePedal>=f(.05)?f(this.brakePedal*f(-.3)):f(Math.round(accelerate*255)/255);
+  const axis=-padSteeringAxis(this.steer)/128,delta=f(f(axis-this.rawSteer)*f(.2));
+  this.rawSteer=Math.max(-1,Math.min(1,f(this.rawSteer+f(f(dt*50)*delta))));
+  const lock=f(f(f(this.handling.values.steeringLock)*f(Math.PI))/180);
+  this.steerAngle=f(this.rawSteer*lock);
  }
- private floatOnWater(dt:number){
+ private floatOnWater(dt:number,recorded:boolean){
   this.onWater=false;
   // cBuoyancy asks GetWaterLevel at the body's own height with its bTouchingWater (iOS 0x10045f9f0), so
   // limited-depth water far over it, or water far under it, is none.
@@ -317,6 +382,9 @@ export class WorldBoat {
    for(const edge of nativeBuoyancySplashEdges(sample.sample)){const particles=nativeSplashParticles({...state,moveSpeed},edge.from,edge.to);if(particles){this.splashes.push(...particles);this.splashReport=moveSpeed;}}
   }
   this.water.touching=state.touchingWater;this.inWater=result.inWater;this.immersion=result.inWater?result.immersion:0;
+  const onWater=result.inWater&&result.force>dt*50*state.mass*.0008;this.onWater=onWater;
+  // Recorded velocity owns the hull's motion. The buoyancy sample still drives the spray and wake.
+  if(recorded){this.lastImmersion=this.immersion;return;}
   // cBuoyancy::ProcessBuoyancyBoat answers for a boat whenever the water level is known, with no force when no hull
   // point is under, so the drive still runs in the air (thrust while the propeller is near the surface, the turn
   // damping, the handbrake). With no water polygon under it at all, ProcessBoatControl stops there. bOnWater needs more
@@ -325,7 +393,6 @@ export class WorldBoat {
    this.lastImmersion=this.immersion;const [mx,my,mz]=state.moveSpeed,[tx,ty,tz]=state.turnSpeed;
    this.body.setLinvel({x:mx*50,y:mz*50-NATIVE_GRAVITY_MS2*dt,z:-my*50},true);this.body.setAngvel({x:tx*50,y:tz*50,z:-ty*50},true);return;
   }
-  const onWater=result.inWater&&result.force>dt*50*state.mass*.0008;this.onWater=onWater;
   // ProcessBoatControl drive forces over the post-buoyancy state (engine-speed ramp and Skimmer branches omitted).
   const drive=nativeBoatDrive({
    gasPedal:this.gasPedal,steerAngle:this.steerAngle,handbrake:this.brake,player:this.occupied,
@@ -352,7 +419,6 @@ export class WorldBoat {
  /** CBoat::ProcessControl's tail: an anchored hull loses its speed across the water and is turned back to the
   * heading it was anchored at about its own position; the swell still lifts, pitches and rolls it. */
  private holdAnchor(){
-  if(!this.wrecked&&(this.occupied||this.pilot?.physics)){this.anchored=false;this.lockedHeading=undefined;}
   if(!this.anchored)return;
   const v=this.body.linvel();this.body.setLinvel({x:0,y:v.y,z:0},true);
   const heading=this.heading();
@@ -361,7 +427,7 @@ export class WorldBoat {
   this.body.setRotation(turn.multiply(new Quaternion().copy(this.body.rotation())),true);
  }
  /** ANCHOR_BOAT sets the flag alone: a hull let go and anchored again swings back to the heading it first held,
-  * which only the player's driving forgets. */
+  * which player or script physics control clears. */
  setAnchored(state:boolean){this.anchored=state;}
  get anchorHeading(){return this.lockedHeading;}
  update(alpha:number){
@@ -411,17 +477,25 @@ export class WorldBoat {
  /** bRenderScorched: lit by a 0.18 grey ambient alone (WorldReplaceNormalLightsWithScorched), no reflection pass. */
  private scorch(){
   this.ambient.color.value.set(.18,.18,.18);this.ambient.enabled.value=true;this.ambient.directMultiplier.value=0;
+  this.ambient.extraLights.count.value=0;
   this.visual?.root.traverse(o=>{const m=(o as {material?:unknown}).material;for(const x of Array.isArray(m)?m:m?[m]:[]){const env=nativeEnvCoefficients.get(x);if(env)env.value=0;}});
  }
- /** SetupLightingForEntity's multiplier, GetLightingFromCol(true) × 0.95 + 0.05: the object ambient's mean with a
-  * contact brightness of 0.5 stands in (this vehicle keeps no contact lighting). */
- private updateReflection(rgb:readonly number[]|undefined){
+ private updateReflection(lighting:number){
   // A blown-up vehicle's atomics lose their reflection passes.
   this.reflection.state.enabled.value=!(this as {wrecked?:boolean}).wrecked;
-  const mean=rgb?(rgb[0]+rgb[1]+rgb[2])/3:.5;
-  this.reflection.update(Math.min(1.05,(mean+.5)*.95+.05),this.body.translation(),this.body.rotation());
+  this.reflection.update(lighting,this.body.translation(),this.body.rotation());
  }
- setLighting(rgb:readonly number[]|undefined,multiplier:number,night:number){if(this.reflection)this.updateReflection(rgb);if(this.wrecked){this.visual?.setNight(night);return;}if(rgb)this.ambient.color.value.set(rgb[0]*multiplier,rgb[1]*multiplier,rgb[2]*multiplier);this.ambient.enabled.value=!!rgb;this.visual?.setNight(night);}
+ contactBrightness(_night:number){return BOAT_CONTACT_BRIGHTNESS;}
+ setLighting(rgb:readonly number[]|undefined,multiplier:number,night:number,lights?:NativePointLights,worldAmbient?:readonly number[]){
+  const contact=worldAmbient?nativeContactLightMultiplier(worldAmbient,BOAT_CONTACT_BRIGHTNESS):1;
+  const darkening=this.wrecked?1:setNativePhysicalLighting(this.ambient,rgb,multiplier*contact,contact,this.root,lights);
+  if(this.reflection){
+   const mean=rgb?(rgb[0]+rgb[1]+rgb[2])/3:.5;
+   const reflection=worldAmbient?contact:Math.min(1.05,(mean+BOAT_CONTACT_BRIGHTNESS)*.95+.05);
+   this.updateReflection(reflection*darkening);
+  }
+  this.visual?.setNight(night);
+ }
   snapshot(){return {inWater:this.inWater,immersion:+this.immersion.toFixed(3),modelId:this.modelId,name:this.name,health:this.health,wrecked:this.wrecked,onFire:this.onFire,occupied:this.occupied,wake:this.wake.coords.length,splashes:this.splashes.length,position:{...this.body.translation()},velocity:{...this.body.linvel()}};}
  /** What the script's vehicle host reads of any vehicle: the body under `car`, the heading as WorldCar's (the
   * body's yaw turned half round), and whether it has gone. `car.root` is what the occupant renderer seats riders on. */
@@ -432,11 +506,26 @@ export class WorldBoat {
  consideredByPlayer=true;
  /** CAutoPilot as a script sets it on a boat (nativeBoatAI.ts), made on first use; `physics` is STATUS_PHYSICS. */
  pilot?:BoatPilot&{physics:boolean};
- private autopilot(){return this.pilot??={mission:MISSION_NONE,target:{x:0,y:0,z:0},cruiseSpeed:DEFAULT_CRUISE_SPEED,engineOn:false,physics:false};}
+ private scriptDriverPresent=false;
+ get physicsControlled(){return this.scriptDriverPresent||this.pilot?.physics===true;}
+ /** CVehicle's engine flag is independent of who is steering. */
+ private engineOn?:boolean;
+ engineBroken=false;
+ get engineRunning(){return this.engineOn??(this.occupied||this.pilot?.engineOn===true);}
+ set engineRunning(on:boolean){this.engineOn=on;if(this.pilot)this.pilot.engineOn=on;}
+ /** SetPedInAsDriver starts an intact engine. Removing an NPC driver abandons the hull and stops it. */
+ setScriptDriverPresent(present:boolean){
+  if(!present&&!this.scriptDriverPresent)return;
+  this.scriptDriverPresent=present;
+  if(this.occupied)return;
+  if(!present&&this.pilot)this.pilot.physics=false;
+  this.engineRunning=present&&!this.engineBroken&&!this.wrecked;
+ }
+ private autopilot(){return this.pilot??={mission:MISSION_NONE,target:{x:0,y:0,z:0},cruiseSpeed:DEFAULT_CRUISE_SPEED,engineOn:this.engineRunning,physics:false};}
  /** BOAT_GOTO_COORDS: off to (x, y) at the cruise speed, the engine on unless the boat is wrecked (bEngineBroken). */
- tellBoatToGoToCoors(x:number,y:number,z:number){const p=this.autopilot();boatGotoCoords(p,x,y,z,this.wrecked,(x,y)=>this.waterLevel?.(x,y));p.physics=true;}
+ tellBoatToGoToCoors(x:number,y:number,z:number){const p=this.autopilot();boatGotoCoords(p,x,y,z,this.wrecked||this.engineBroken,(x,y)=>this.waterLevel?.(x,y));this.engineRunning=p.engineOn;p.physics=true;}
  /** BOAT_STOP: no mission, the engine off, the cruise speed 0. */
- boatStop(){const p=this.autopilot();boatStop(p);p.physics=true;}
+ boatStop(){const p=this.autopilot();boatStop(p);this.engineRunning=false;p.physics=true;}
  /** SET_BOAT_CRUISE_SPEED: the autopilot's cruise speed, whatever the boat is doing. */
  setBoatCruiseSpeed(speed:number){this.autopilot().cruiseSpeed=boatCruiseSpeed(speed);}
  /** FREEZE_CAR_POSITION: the body held where it is. */
@@ -447,5 +536,5 @@ export class WorldBoat {
  }
 
  heading(){const q=this.body.rotation();return Math.atan2(-2*(q.x*q.z+q.w*q.y),-(1-2*(q.x*q.x+q.y*q.y)));}
- dispose(){this.disposed=true;this.root.removeFromParent();this.visual?.dispose();this.physical.dispose();}
+ dispose(){this.disposed=true;this.releaseWaterDepth?.();this.root.removeFromParent();this.visual?.dispose();this.physical.dispose();}
 }

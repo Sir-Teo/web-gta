@@ -6,9 +6,19 @@ const seed=(page:Page)=>page.addInitScript(()=>{localStorage.setItem('web-gta.pr
 const player=(page:Page)=>page.evaluate(()=>{const s=(window as any).__game.state();return {p:s.player.position,grounded:s.player.grounded,minutes:s.timeMinutes};});
 const start=async(page:Page)=>{await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});};
 
-test('a save made inside an interior loads back inside it',async({page})=>{
+test('a save made inside an interior loads back inside it before revealing the world',async({page,context})=>{
  test.skip(!interiorsPublished,'Requires gta_int.img published with the world.');test.setTimeout(240000);
- const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await seed(page);await start(page);
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ let held=false,release!:()=>void;
+ const gate=new Promise<void>(resolve=>{release=resolve;});
+ // Hold the interior's model payload while the script initializes and the player is waiting to resume.
+ await context.route('**/play/world/int/chunks/**',async route=>{held=true;await gate;await route.continue().catch(()=>{});});
+ try{
+  await seed(page);await start(page);
+  await expect.poll(()=>held,{timeout:60000}).toBe(true);
+  await expect(page.locator('.screen-fade')).toHaveCSS('opacity','1');
+ }finally{release();}
+ await expect(page.locator('.screen-fade')).toHaveCSS('opacity','0',{timeout:120000});
  await expect.poll(async()=>{const s=await player(page);return s.grounded&&s.p.y>1000;},{timeout:120000}).toBe(true);
  // It stays there: the floor it stands on is the interior's.
  await page.waitForTimeout(5000);const s=await player(page);
@@ -16,9 +26,16 @@ test('a save made inside an interior loads back inside it',async({page})=>{
  expect(errors).toEqual([]);
 });
 
-test('a save made inside an interior that cannot stream keeps its clock and leaves the player at the start',async({page})=>{
- test.skip(interiorsPublished,'Interiors are published.');test.setTimeout(240000);
+test('a save made inside an unavailable interior keeps its clock and leaves the player at the start',async({page,context})=>{
+ test.setTimeout(240000);
+ await context.route('**/play/world/manifest.json',async route=>{
+  const response=await route.fetch(),manifest=await response.json();
+  manifest.archives=(manifest.archives??[]).filter((archive:{name:string})=>archive.name!=='gta_int.img');
+  await route.fulfill({response,json:manifest});
+ });
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await seed(page);await start(page);
+ await expect(page.locator('.prompt')).toContainText('Your save point could not be loaded.',{timeout:60000});
+ await expect(page.locator('.screen-fade')).toHaveCSS('opacity','0');
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
  await expect.poll(async()=>(await player(page)).minutes,{timeout:60000}).toBeGreaterThanOrEqual(600);
  // Not set down in the air where the house would be.

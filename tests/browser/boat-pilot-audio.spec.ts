@@ -20,14 +20,14 @@ test('SCM boat navigation drives propeller and native engine audio without CJ ab
     w.setVehicleHeading(h,90);b.body.setLinvel({x:speed,y:0,z:0},true);w.boatGotoCoords(h,p.x+50,-p.z,0);b.controlInputs(1/50);
     out.push({speed,rotation:{...b.body.rotation()},steer:b.steerAngle,gas:b.gasPedal,brake:b.brakePedal,occupied:b.occupied,pilot:{...b.pilot}});
    }
-   b.body.setLinvel({x:0,y:0,z:0},true);w.setVehicleHeading(h,0);w.boatStop(h);return out;
+   b.body.setLinvel({x:0,y:0,z:0},true);w.setVehicleHeading(h,0);w.boatStop(h);w.setBoatCruiseSpeed(h,10);return out;
   },handle);
   expect(headingControls[0]).toMatchObject({steer:.5,gas:1,brake:0,occupied:false,pilot:{physics:true,engineOn:true}});
   expect(headingControls[1]).toMatchObject({steer:-.5,gas:Math.fround(-.1),brake:0});
   for(const mode of ['goto','restart']){
    await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.boatGotoCoords(h,2600,-2500,0),handle);
    await expect.poll(async()=>{const r=await read();return r.prop>(mode==='goto'?.2:.1)&&r.audio?.sounds.includes(2);},{timeout:45000}).toBe(true);
-   const running=await read();rows.push({mode,...running});expect(running.occupied).toBe(false);expect(running.audio.player).toBe(false);expect(running.pilot).toMatchObject({physics:true,engineOn:true});expect(running.banks.some(([slot,bank]:number[])=>slot===running.audio.dummySlot&&bank===21)).toBe(true);
+   const running=await read();rows.push({mode,...running});expect(running.occupied).toBe(false);expect(running.audio.player).toBe(false);expect(running.pilot).toMatchObject({physics:true,engineOn:true,cruiseSpeed:mode==='goto'?10:1});expect(running.banks.some(([slot,bank]:number[])=>slot===running.audio.dummySlot&&bank===21)).toBe(true);
    await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.boatStop(h),handle);
    await expect.poll(async()=>{const r=await read();return r.pilot?.engineOn===false&&!r.audio?.sounds.includes(2)&&r.prop<Math.min(.1,running.prop/2);},{timeout:30000}).toBe(true);rows.push({mode:mode==='goto'?'stop':'final stop',...await read()});
   }

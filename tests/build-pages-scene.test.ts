@@ -1,5 +1,5 @@
-import {INCLUDED_SCENES} from '../src/assets/includedScenes';
-import {readSceneVegetation} from '../src/world/WalkingVegetation';
+import {WORLD_START} from '../src/assets/worldStart';
+import {readSceneVegetation} from '../src/assets/nativeVegetationFolder';
 import {nativeScenePlantEntities} from '../src/world/nativeScenePlants';
 import {readNativeProcAssets} from '../src/assets/nativeProcAssets';
 import {readSceneCollisionSources} from '../src/assets/sceneCollisionSources';
@@ -15,9 +15,6 @@ import {readScene} from '../src/assets/scene';
 import {encodeScenePack} from '../src/assets/scenePack';
 
 test.skipIf(!process.env.GTA_PUBLISH_PACK)('build the included GitHub Pages native scene',async()=>{
- const selected=INCLUDED_SCENES.find(scene=>scene.id===(process.env.GTA_PUBLISH_REGION??'san-andreas'));
- expect(selected,'Unknown included scene').toBeDefined();
- const region=selected!;
  const depot=process.env.GTA_CONTENT_DIR!;
  const archive=await openAsBlob(join(depot,'gta3.img'));Object.defineProperty(archive,'name',{value:'gta3.img'});
  const files:WorldFolderFile[]=[{path:'depot/gta3.img',file:archive as File}];
@@ -25,7 +22,7 @@ test.skipIf(!process.env.GTA_PUBLISH_PACK)('build the included GitHub Pages nati
  for(const resource of resources){if(resource.path==='gta3.img'||resource.path==='scenes.json')continue;const path=resource.path;files.push({path:`depot/${path}`,file:new File([await readFile(join(depot,path))],basename(path))});}
  for(const path of [...PLAYER_CLASSIC_FILES.map(name=>`player/${name}`),'animations/ped.ifp'])files.push({path:`depot/${path}`,file:new File([await readFile(join(depot,path))],basename(path))});
  // The source lock uses the same manifest companion paths as the folder loader.
- const request=await planWorldFolder(files,region.id==='san-andreas'?'grove-street':region.id),loaded=await readScene(request);
+ const request=await planWorldFolder(files,'grove-street'),loaded=await readScene(request);
  expect(loaded.omitted).toBe(0);
  const vegetation=(await readSceneVegetation(request.environment))!;
  const entities=nativeScenePlantEntities(loaded.scene,vegetation.surfaceInfo,vegetation.objects,0);
@@ -44,8 +41,8 @@ test.skipIf(!process.env.GTA_PUBLISH_PACK)('build the included GitHub Pages nati
   if(value&&typeof value==='object')return Object.fromEntries(await Promise.all(Object.entries(value).map(async([k,v])=>[k,await encode(v)])));
   return value;
  }
- const pack=await encode({parts:loaded.scene,timecycleBoxes:loaded.timecycleBoxes,proceduralAssets,environment:request.environment,datasetIdentity:region.datasetIdentity,preferredSpawn:region.spawn});
+ const pack=await encode({parts:loaded.scene,timecycleBoxes:loaded.timecycleBoxes,proceduralAssets,environment:request.environment,datasetIdentity:WORLD_START.datasetIdentity,preferredSpawn:WORLD_START.spawn});
  const expanded=encodeScenePack(pack,buffers);expect(expanded.length).toBeLessThan(256*1024*1024);const data=gzipSync(expanded,{level:9});expect(data.length).toBeLessThan(50*1024*1024);
- await mkdir('public/play',{recursive:true});await writeFile(`public/play/${region.file}`,data);
- await writeFile(`/tmp/web-gta-pages-${region.id}-pack.json`,JSON.stringify({region:region.id,bytes:data.length,expandedBytes:expanded.length,parts:loaded.scene.length,instances:loaded.scene.reduce((n,p)=>n+p.placements.length,0),proceduralModels:proceduralAssets.length,environment:Object.keys(request.environment)},null,2));
+ await mkdir('public/play',{recursive:true});await writeFile(`public/play/${WORLD_START.file}`,data);
+ await writeFile('/tmp/web-gta-pages-san-andreas-pack.json',JSON.stringify({region:'san-andreas',bytes:data.length,expandedBytes:expanded.length,parts:loaded.scene.length,instances:loaded.scene.reduce((n,p)=>n+p.placements.length,0),proceduralModels:proceduralAssets.length,environment:Object.keys(request.environment)},null,2));
 },120000);

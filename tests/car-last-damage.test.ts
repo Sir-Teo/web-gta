@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import {beforeAll,describe,expect,test} from 'vitest';
+import {Quaternion,Vector3} from 'three';
 import {WorldCar} from '../src/simulation/WorldCar';
 import {carDamageHost} from '../src/simulation/carDamageHost';
 import {ScmThread,type ScmThreadHost,type ScmWorldCommands} from '../src/engine/ScmThread';
@@ -10,7 +11,7 @@ import {scmOpcode} from '../src/engine/scmOpcodes';
 const car=(extra:object={})=>({wrecked:false,canBeDamaged:true,occupied:false,health:1000,lastWeaponDamage:-1,blowUp(){this.wrecked=true;},...extra} as any);
 const damage=(target:any,amount:number,explosive=false,options:object={})=>(WorldCar.prototype as any).damage.call(target,amount,undefined,explosive,undefined,options);
 
-describe('automobile solver damage record',()=>{
+describe('automobile collision damage record',()=>{
  beforeAll(async()=>{await RAPIER.init();});
 
  function fixture(world:RAPIER.World,box:boolean){
@@ -18,7 +19,7 @@ describe('automobile solver damage record',()=>{
   const collider=world.createCollider((box?RAPIER.ColliderDesc.cuboid(1,.5,1):RAPIER.ColliderDesc.ball(1)).setMass(1500),body);
   const wall=world.createCollider(RAPIER.ColliderDesc.cuboid(.5,1,1).setTranslation(1.47,0,0));
   const car:WorldCar=Object.assign(Object.create(WorldCar.prototype),{
-   sim:{world,playerCollider:{handle:-1}},car:{body,sources:new Map()},mass:1500,collisionDamageMultiplier:1,boundsMaxX:1,
+   sim:{world,playerCollider:{handle:-1}},car:{body,sources:new Map()},mass:1500,turnMass:2000,collisionDamageMultiplier:1,boundsMaxX:1,
    health:1000,canBeDamaged:true,canBeVisiblyDamaged:false,lastWeaponDamage:-1,stepPairs:[],touchedScratch:new Set(),stepBodyContacts:new Set(),audio:{contactWheels:0},
   });
   const tick=()=>{
@@ -33,24 +34,38 @@ describe('automobile solver damage record',()=>{
    world.contactPair(collider,other,m=>{for(let i=0;i<m.numContacts();i++)hits.push(m.contactImpulse(i)/50);});
    return hits;
   };
-  return {body,car,wall,tick,impulses};
+  return {body,car,collider,wall,tick,impulses};
  }
 
  test('a hard wall hit does not inherit the weaker car contact or add up the entire manifold',()=>{
   const world=new RAPIER.World({x:0,y:0,z:0});
   try{
-   const {body,car,wall,tick,impulses}=fixture(world,true);
+   const {body,car,collider,wall,tick,impulses}=fixture(world,true);
    const peer=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0,0,1.98));
    const side=world.createCollider(RAPIER.ColliderDesc.cuboid(1,.5,1).setMass(1500),peer);
    car.otherCar=handle=>handle===peer.handle?carPeer:undefined;
    const carPeer:WorldCar=Object.assign(Object.create(WorldCar.prototype),{modelId:400,car:{body:peer}});
    body.setLinvel({x:20,y:0,z:.25},true);tick();
 
-   const wallHits=impulses(wall),strongest=Math.max(...wallHits),weaker=Math.max(...impulses(side));
+   const wallHits=impulses(wall),weaker=Math.max(...impulses(side));
    expect(weaker).toBeGreaterThan(0);
-   expect(strongest).toBeGreaterThan(weaker);
    expect(wallHits.filter(n=>n>0)).toHaveLength(4);
-   expect(car.health).toBeCloseTo(1000-(strongest-25)*.6/4,6);
+   // The wall normal is -X, so each point contributes the squared arm in Y and Z.
+   const center=body.worldCom(),rotation=new Quaternion().copy(collider.rotation()),translation=collider.translation();
+   const candidates:number[]=[];
+   world.contactPair(collider,wall,(manifold,flipped)=>{
+    for(let i=0;i<manifold.numContacts();i++){
+     const local=flipped?manifold.localContactPoint2(i):manifold.localContactPoint1(i);
+     if(!local)continue;
+     const at=new Vector3().copy(local).applyQuaternion(rotation).add(translation);
+     const squaredArm=(at.y-center.y)**2+(at.z-center.z)**2;
+     candidates.push((20/50)*1.05/(1/1500+squaredArm/2000));
+    }
+   });
+   const wallImpact=Math.max(...candidates);
+   expect(wallImpact).toBeGreaterThan(weaker);
+   expect(car.collisionIntensity).toBeCloseTo(wallImpact,3);
+   expect(car.health).toBeCloseTo(1000-(wallImpact-25)*.6/4,4);
    expect(car.lastDamagedBy).toBeUndefined();
    expect(car.hasBodyContact(carPeer)).toBe(true);
    expect(car.lastWeaponDamage).toBe(-1);

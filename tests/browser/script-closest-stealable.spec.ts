@@ -14,9 +14,12 @@ test('BURGJB’s original loot queries find a live stealable object and update a
   const runs=sites.map((site:any)=>{
    const code=new Uint8Array(site.end-site.offset+2);code.set(bytes.subarray(site.offset,site.end));code.set([0x4e,0],site.end-site.offset);
    const query=()=>{const slot=m.runtime.start(0,[],{space:code,mission:true});slot.thread.usesMissionCleanup=false;[at.x,at.y,at.z].forEach((v,k)=>slot.thread.locals.setFloat32((63+k)*4,v,true));slot.thread.run(g.gameTimeMs(),100,1);return slot.thread.locals.getInt32(49*4,true);};
-   const o=objects.at(loot);o.position={...at,x:at.x+2};m.runtime.world.setObjectAsStealable(loot,true);const initial=query();o.position.x=at.x+6;const moved=query();o.position.x=at.x+2;m.runtime.world.setObjectAsStealable(loot,false);const disabled=query();m.runtime.world.setObjectAsStealable(junk,true);const other=query();m.runtime.world.setObjectAsStealable(junk,false);return {initial,moved,disabled,other};
+   const o=objects.at(loot);o.position={...at,x:at.x+2};m.runtime.world.setObjectAsStealable(loot,true);const initial=query();
+   const tied=objects.create(o.model,o.position,{external:false,missionCleanup:false});m.runtime.world.setObjectAsStealable(tied.handle,true);
+   const newerWon=query()===tied.handle;objects.remove(tied.handle);
+   o.position.x=at.x+6;const moved=query();o.position.x=at.x+2;m.runtime.world.setObjectAsStealable(loot,false);const disabled=query();m.runtime.world.setObjectAsStealable(junk,true);const other=query();m.runtime.world.setObjectAsStealable(junk,false);return {initial,newerWon,moved,disabled,other};
   });
   objects.remove(loot);return {runs,deleted:m.runtime.world.getClosestStealableObject(at.x,at.y,at.z,5),skipped:m.snapshot().skipped,gaveUp:m.snapshot().gaveUp};
  },made);
- expect(result.runs).toEqual(Array.from({length:2},()=>({initial:made.loot,moved:-1,disabled:-1,other:made.junk})));expect(result.deleted).toBe(-1);expect(result.skipped).toEqual([]);expect(result.gaveUp).toEqual([]);expect(errors).toEqual([]);
+ expect(result.runs).toEqual(Array.from({length:2},()=>({initial:made.loot,newerWon:true,moved:-1,disabled:-1,other:made.junk})));expect(result.deleted).toBe(-1);expect(result.skipped).toEqual([]);expect(result.gaveUp).toEqual([]);expect(errors).toEqual([]);
 });

@@ -32,17 +32,40 @@ describe('pain cries from the PAIN_A pack',()=>{
    const mp3=scriptSpeechMp3(bytes,0)!;expect(mp3[0]).toBe(0xff);
   }
  });
- test('a ped’s cry waits for its bank in a speech slot, then plays from it',async()=>{
+ test('a ped’s first cry plays when its single requested clip reaches the speech slot',async()=>{
   const loader=new NativeBankLoader({version:1,packageSha256:'',banks:[]},async()=>new Uint8Array());
-  const asked:number[]=[];
-  loader.otherBanks=async id=>{asked.push(id);return Array.from({length:131},()=>({samples:new Float32Array(100),sampleRate:22050,headroom:0,loopStart:-1}));};
+  const asked:number[][]=[];
+  loader.otherSound=async (bank,sound)=>{asked.push([bank,sound]);return {samples:new Float32Array(100),sampleRate:22050,headroom:0,loopStart:-1};};
   const engine=new NativeAudioEngine(loader,undefined,()=>0);
   engine.pedSpeech({},{x:0,y:0,z:0},'pain',0,{voice:PAIN_VOICE_MALE,context:'high'});
   expect(engine.painCries).toBe(0);
   await new Promise(r=>setTimeout(r,0));
-  expect(asked.filter(id=>id>=144&&id<=146)).toEqual([145]);expect(loader.isSoundBankLoaded(145,21)).toBe(true);
-  engine.pedSpeech({},{x:0,y:0,z:0},'pain',0,{voice:PAIN_VOICE_MALE,context:'high'});
+  expect(asked).toEqual([[145,46]]);expect(loader.isSoundLoaded(145,46,21)).toBe(true);
   expect(engine.painCries).toBe(1);
+ });
+ test('simultaneous cries keep separate slots and a reset cancels outstanding speech',async()=>{
+  const loader=new NativeBankLoader({version:1,packageSha256:'',banks:[]},async()=>new Uint8Array());
+  const clip={samples:new Float32Array(100),sampleRate:22050,headroom:0,loopStart:-1};
+  const requests:(()=>void)[]=[];
+  loader.otherSound=()=>new Promise(resolve=>{requests.push(()=>resolve(clip));});
+  const engine=new NativeAudioEngine(loader,undefined,()=>0),position={x:0,y:0,z:0},ped={};
+  engine.setPlayer(()=>position);
+  for(const context of ['high','onFire'] as const)engine.pedSpeech(ped,position,'pain',0,{voice:PAIN_VOICE_FEMALE,context});
+  for(let i=0;i<5;i++)engine.pedSpeech({},position,'pain',0,{voice:PAIN_VOICE_FEMALE,context:'high'});
+  engine.playerPain('high');
+  expect(requests).toHaveLength(6);
+  engine.clearPainSpeech();
+  for(const release of requests)release();
+  await new Promise(r=>setTimeout(r,0));
+  expect(engine.painCries).toBe(0);
+  expect(loader.loadedBank(20)).toBe(-1);expect(loader.loadedBank(22)).toBe(-1);
+  engine.pedSpeech({},position,'pain',0,{voice:PAIN_VOICE_FEMALE,context:'onFire'});
+  engine.pedSpeech({},position,'pain',0,{voice:PAIN_VOICE_FEMALE,context:'high'});
+  requests.at(-1)!();requests.at(-2)!();
+  await new Promise(r=>setTimeout(r,0));
+  expect(engine.painCries).toBe(2);
+  expect(loader.isSoundLoaded(146,69,22)).toBe(true);
+  expect(loader.isSoundLoaded(146,36,21)).toBe(true);
  });
 });
 
@@ -65,12 +88,13 @@ describe('CJ’s pain',()=>{
   expect(painSound('deathLow',PAIN_VOICE_CARL,()=>0)).toEqual({bank:144,sound:25});
   expect(painSound('drowning',PAIN_VOICE_MALE,()=>0)).toBeUndefined();
  });
- test('the player’s cry plays at his position from slot 20 once the bank is in',async()=>{
+ test('the player’s first cry plays at his position from the reserved slot and starts his cooldown',async()=>{
   const loader=new NativeBankLoader({version:1,packageSha256:'',banks:[]},async()=>new Uint8Array());
-  loader.otherBanks=async()=>Array.from({length:169},()=>({samples:new Float32Array(100),sampleRate:22050,headroom:0,loopStart:-1}));
+  loader.otherSound=async()=>({samples:new Float32Array(100),sampleRate:22050,headroom:0,loopStart:-1});
   const engine=new NativeAudioEngine(loader,undefined,()=>0);engine.setPlayer(()=>({x:1,y:2,z:3}));
   engine.playerPain('high');await new Promise(r=>setTimeout(r,0));
-  expect(loader.isSoundBankLoaded(144,20)).toBe(true);
-  engine.playerPain('high');expect(engine.painCries).toBe(0);// within his pain timer
+  expect(loader.isSoundLoaded(144,87,20)).toBe(true);
+  expect(engine.manager.sounds.find(sound=>sound.inUse&&sound.slot===20)?.currPos).toEqual({x:1,y:2,z:3});
+  engine.playerPain('high');expect(engine.painCries).toBe(1);
  });
 });

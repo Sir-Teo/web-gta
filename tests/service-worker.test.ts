@@ -93,16 +93,19 @@ test('the game\'s data is the network\'s and kept, so a start without a connecti
  expect(await text(SCOPE+'play/world-start.scene.bin')).toBe('data 2');expect(await text(SCOPE+'play/world-start.scene.bin')).toBe('data 3');
  expect(await text(SCOPE+'play/world/manifest.json')).toBe('data 4');expect(await text(SCOPE+'play/audio/bank-39.bin')).toBe('data 5');
  // Kept by their checksum elsewhere, or asked for in part, or not found: passed through, nothing kept.
- for(const path of ['play/world/chunks/00f4.bin','play/world/int/chunks/0a.bin','play/world/packed/00b7.bin','play/world/directory.bin','play/world/int/directory.bin'])
+ for(const path of ['play/world/chunks/00f4.bin','play/world/int/chunks/0a.bin','play/world/cut/chunks/3a.bin','play/world/packed/00b7.bin',
+  'play/world/directory.bin','play/world/int/directory.bin','play/world/cut/directory.bin'])
   expect(await sw.request(SCOPE+path)).toBeUndefined();
  expect(await text(SCOPE+'play/world/int/manifest.json')).toBe('data 6');
+ expect(await text(SCOPE+'play/world/cut/manifest.json')).toBe('data 7');
  expect(await sw.request(SCOPE+'play/audio/bank-1.bin','cors','GET',{range:'bytes=0-9'})).toBeUndefined();
  expect(((await sw.request(SCOPE+'play/missing.bin')) as Response).status).toBe(404);
  const kept=sw.stores.get('web-gta-play-v1')!;
- expect([...kept.keys()].map(k=>k.slice(SCOPE.length)).sort()).toEqual(['play/audio/bank-39.bin','play/world-start.scene.bin','play/world/int/manifest.json','play/world/manifest.json']);
+ expect([...kept.keys()].map(k=>k.slice(SCOPE.length)).sort()).toEqual(['play/audio/bank-39.bin','play/world-start.scene.bin','play/world/cut/manifest.json','play/world/int/manifest.json','play/world/manifest.json']);
  // Offline, the kept copies answer (the latest, query aside), and what was never fetched fails as before.
  online=false;
  expect(await text(SCOPE+'play/world-start.scene.bin?v=2')).toBe('data 3');expect(await text(SCOPE+'play/world/manifest.json')).toBe('data 4');
+ expect(await text(SCOPE+'play/world/cut/manifest.json')).toBe('data 7');
  expect(await sw.request(SCOPE+'play/audio/bank-2.bin')).toBe('failed');
 });
 

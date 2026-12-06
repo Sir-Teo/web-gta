@@ -32,6 +32,21 @@ test('the script puts the player in its car, moves him, and takes him out',async
  expect(swapped).toEqual({vehicle:second,first:-1,second:1});
  await page.evaluate(([a]:number[])=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(1,a),[car,second]);
  expect(await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1))).toBe(car);
+ // The same driver transfer can leave an aircraft directly for a road car.
+ const plane=await page.evaluate(async (car:number)=>{
+  const mission=(window as any).__game.missionForProfiling(),at=mission.vehicles.positionOf(car);
+  const handle=mission.vehicles.create(593,{...at,x:at.x+12},0);
+  if(!await mission.vehicles.whenSettled(handle))throw Error('The Dodo did not spawn');
+  return handle;
+ },car);
+ const changedVehicle=await page.evaluate(({car,plane})=>{
+  const mission=(window as any).__game.missionForProfiling(),{world}=mission.runtime;
+  world.warpPedIntoCar(1,plane);
+  const pilot=world.pedVehicle(1);
+  world.warpPedIntoCar(1,car);
+  return {pilot,driver:world.pedVehicle(1),aircraftOccupied:mission.vehicles.entity(plane).occupied};
+ },{car,plane});
+ expect(changedVehicle).toEqual({pilot:plane,driver:car,aircraftOccupied:false});
  // WARP_CHAR_FROM_CAR_TO_COORD: out and on foot at the point.
  const out=await page.evaluate((car:number)=>{
   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,c=m.vehicles.positionOf(car);
@@ -106,4 +121,35 @@ test('a warp into or out of a car ends the task the player was running',async({p
   w.warpPedFromCarToCoord(1,c.x+4,c.y,c.z);return w.scriptTaskStatus(1,0x633);
  },car);
  expect(out).toBe(7);
+});
+
+/** Both characters occupy the same vehicle origin while the script moves the vehicle by its base. */
+test('the no-offset form moves an occupied car when called on its driver or passenger',async({page})=>{
+ test.setTimeout(180000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const {car,npc}=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,p=g.state().player.position;
+  const car=m.vehicles.create(400,{x:p.x+6,y:-p.z,z:p.y},0);
+  return {car,npc:w.createCharInsideCar(car,8,'FAM1',0)};
+ });
+ await page.waitForFunction(({car,npc})=>{
+  const m=(window as any).__game.missionForProfiling();
+  return !!m.vehicles.entity(car)&&!!m.peds.entity(npc);
+ },{car,npc},{timeout:45000});
+ const result=await page.evaluate(({car,npc})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world,c=m.vehicles.entity(car);
+  w.warpPedIntoCar(1,car);
+  const before=m.vehicles.positionOf(car),point={x:before.x+3,y:before.y,z:before.z};
+  w.setPedCoordinatesNoOffset(npc,point.x,point.y,point.z);
+  const passenger=m.vehicles.positionOf(car),base=-c.nativeBody.boundsMin.z;
+  w.setPedCoordinatesNoOffset(1,point.x+3,point.y,point.z);
+  const driver=m.vehicles.positionOf(car);
+  return {point,passenger,driver,base,npcRide:w.pedVehicle(npc),playerRide:w.pedVehicle(1)};
+ },{car,npc});
+ expect(result.passenger.x).toBeCloseTo(result.point.x,2);
+ expect(result.driver.x).toBeCloseTo(result.point.x+3,2);
+ for(const pose of [result.passenger,result.driver])expect(pose.z).toBeCloseTo(result.point.z+result.base,2);
+ expect(result.npcRide).toBe(car);expect(result.playerRide).toBe(car);
 });

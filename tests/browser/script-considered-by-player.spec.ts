@@ -9,16 +9,26 @@ test('the player cannot pick a car the script took out of his consideration',asy
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling()?.snapshot()?.started??false),{timeout:60000}).toBe(true);
  await endStoryMission(page);
  const car=await page.evaluate(()=>{const g=(window as any).__game,p=g.state().player.position,h=g.state().player.heading;
+  const fleet=g.fleet();fleet.carDensity=()=>0;fleet.canChangePopulation=()=>false;
   return g.missionForProfiling().vehicles.create(429,{x:p.x+Math.sin(h)*3.5,y:-(p.z+Math.cos(h)*3.5),z:-100},0);});
  await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),car,{timeout:60000});
- await page.waitForTimeout(1500);
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,s=g.state();return s.player.grounded&&!s.terrainHold&&s.fadeAlpha===0&&!g.carEntry().active;
+ });
+ await page.evaluate(h=>{
+  const g=(window as any).__game,fleet=g.fleet(),target=g.missionForProfiling().vehicles.entity(h);
+  // Isolate the scripted target from parked and traffic vehicles already present when the test began.
+  for(const pool of [fleet.cars,fleet.bikes,fleet.boats,fleet.planes])for(const vehicle of pool){
+   if(vehicle!==target)vehicle.consideredByPlayer=false;
+  }
+ },car);
  const w=(fn:string,...args:unknown[])=>page.evaluate(({fn,args})=>(window as any).__game.missionForProfiling().runtime.world[fn](...args),{fn,args});
  const entering=()=>page.evaluate(()=>(window as any).__game.state().carEntry.car);
  await w('setVehicleIsConsideredByPlayer',car,false);
- await page.keyboard.press('KeyF');await page.waitForTimeout(800);
- expect(await entering()).not.toBe(429);
- await page.keyboard.press('KeyF');await page.waitForTimeout(300);
+ await page.keyboard.press('KeyF');await page.waitForTimeout(500);
+ expect(await entering()).toBeNull();
  await w('setVehicleIsConsideredByPlayer',car,true);
- await expect.poll(async()=>{await page.keyboard.press('KeyF');await page.waitForTimeout(600);return entering();},{timeout:20000}).toBe(429);
+ await page.keyboard.press('KeyF');
+ await expect.poll(entering,{timeout:20000}).toBe(429);
  expect(errors).toEqual([]);
 });

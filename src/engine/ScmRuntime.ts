@@ -1,8 +1,10 @@
 import {MISSION_AUDIO_COUNT} from './ScmMissionAudio';
 import {requireAsset} from '../assets/binary';
 import {readScmHeader} from '../assets/scm';
+import {readProtectionPickupGlobals} from '../assets/scmPickups';
 import {ScmGameState} from './ScmGameState';
-import {ScmThread,UnsupportedScmCommand,type MissingWorldAdapter,type ScmWorldCommands} from './ScmThread';
+import {ScmThread,type ScmWorldCommands} from './ScmThread';
+import {UnsupportedScmCommand,type MissingWorldAdapter} from './scmErrors';
 
 /** CTheScripts::MAIN_SCRIPT_SIZE and MISSION_SCRIPT_SIZE: ScriptSpace holds
  * MAIN.SCM in its lower part and the current mission block above it. */
@@ -40,13 +42,13 @@ export class ScmRuntime {
   const runtime=new ScmRuntime(scriptSpace,world,random,game,{file,offsets:header.missions.map(m=>m.start),exclusiveMissions:header.exclusiveMissions,objectNames:header.objectNames});
   return {runtime,header};
  }
+ assetRevenueGlobals(){return this.missionSource&&readProtectionPickupGlobals(this.missionSource.file);}
  /** Told when a thread meets a command whose world member the host lacks. Answering true skips the command and the
   * thread runs on (ScmThread's skip path); otherwise onUnsupported hears of it and the thread is retired. */
  onMissingAdapter?:(error:MissingWorldAdapter,thread:ScmThread)=>boolean;
  /** Told when a thread meets a command this runtime has not ported; that thread is retired and the rest run on. */
  onUnsupported?:(error:UnsupportedScmCommand,thread:ScmThread)=>void;
- /** Any other failure inside one thread's command (a handle naming nothing, say). With a host listening, that thread
-  * alone is retired, as for an unsupported command, instead of the whole runtime stopping. */
+ /** A failure in one thread's commands or cleanup. A listener lets the other scripts continue. */
  onThreadError?:(error:unknown,thread:ScmThread)=>void;
  get active(){const list:{id:number;thread:ScmThread}[]=[];for(let s=this.head;s;s=s.next)list.push({id:s.id,thread:s.thread});return list;}
  /** The name of CTheScripts::pActiveScripts' head, the most recently started thread still running (StartNewScript
@@ -136,6 +138,7 @@ export class ScmRuntime {
   for(let slot=1;slot<=MISSION_AUDIO_COUNT;slot++)g.missionAudio.clear(slot);
   g.releaseWeather();
   g.playerInfo.policeBackOff=false;g.playerInfo.everybodyBackOff=false;g.playerInfo.canDoDriveBy=true;
+  g.pads.resetMissionButtons();
   g.upsideDownCars.init();g.stuckCars.init();
   g.sequences.cleanUpMissionSequences();g.decisionMakers.cleanUpMissionMakers();
   if(g.introRectangles.missionDictionary)g.introRectangles.removeDictionary();
@@ -143,20 +146,27 @@ export class ScmRuntime {
  }
  private retire(slot:Slot){
   if(slot.retired)return;slot.retired=true;
-  // TERMINATE_THIS_SCRIPT on a mission script processes the mission's cleanup list.
-  if(slot.thread.usesMissionCleanup)this.missionCleanUp();
-  // ShutdownThisScript's sketch: an external thread gives its file's user count back.
-  if(slot.thread.isExternal){
-   const scripts=this.game.streamedScripts,index=scripts.indexOfMemory(slot.thread.scriptSpace);
-   if(index>=0)scripts.at(index).users=Math.max(0,scripts.at(index).users-1);
-   this.onExternalEnded?.(slot.thread);
+  try{
+   // TERMINATE_THIS_SCRIPT on a mission script processes the mission's cleanup list.
+   if(slot.thread.usesMissionCleanup)this.missionCleanUp();
+   // ShutdownThisScript's sketch: an external thread gives its file's user count back.
+   if(slot.thread.isExternal){
+    const scripts=this.game.streamedScripts,index=scripts.indexOfMemory(slot.thread.scriptSpace);
+    if(index>=0)scripts.at(index).users=Math.max(0,scripts.at(index).users-1);
+    this.onExternalEnded?.(slot.thread);
+   }
+  }catch(error){
+   if(!this.onThreadError)throw error;
+   this.onThreadError(error,slot.thread);
+  }finally{
+   // Cleanup calls the browser host. Even if it throws, this slot must leave the scheduler.
+   this.game.animBlocks.releaseThread(slot.thread);
+   if(slot.previous)slot.previous.next=slot.next;else this.head=slot.next;
+   if(slot.next)slot.next.previous=slot.previous;
+   this.idle.unshift(slot.id);
+   // ShutdownThisScript (0x465AA0) releases the mission-running flag.
+   if(slot.thread.thisMustBeTheOnlyMissionRunning)this.game.alreadyRunningAMissionScript=false;
   }
-  if(slot.previous)slot.previous.next=slot.next;else this.head=slot.next;
-  if(slot.next)slot.next.previous=slot.previous;
-  this.idle.unshift(slot.id);
-  // ShutdownThisScript (0x465AA0) is unreversed in the pinned checkout; the
-  // mission-running flag is released from that routine's documented purpose.
-  if(slot.thread.thisMustBeTheOnlyMissionRunning)this.game.alreadyRunningAMissionScript=false;
  }
  /** CTheScripts::IsPlayerOnAMission: the global DECLARE_MISSION_FLAG names is 1. */
  playerOnAMission(){const flag=this.game.onAMissionFlag;return !!flag&&flag+4<=this.globals.byteLength&&this.globals.getUint32(flag,true)===1;}
@@ -196,7 +206,7 @@ export class ScmRuntime {
    if(world?.missionAudioLengthMs)this.game.missionAudio.settleLengths(sample=>world.missionAudioLengthMs!(sample,this.game.messages.briefs[0]?.key));
    this.game.missionAudio.service(delta);
    // The streamer's pass: the animation blocks requested last frame are in.
-   this.game.animBlocks.service();
+   this.game.animBlocks.service(nowMs);
    tick(this.missionLocals);
    for(let slot=this.head,next:Slot|undefined;slot;slot=next){
     next=slot.next;
@@ -213,7 +223,7 @@ export class ScmRuntime {
     // rest of the script keeps running, which is what lets MAIN's own loop go on after a mission gives up.
     // `onUnsupported` is how a host hears about it; without one the command still throws.
     this.currentThread=thread;
-    try{thread.run(nowMs,instructionBudget,Math.fround(timeStepMs/20));}
+    try{if(thread.run(nowMs,instructionBudget,Math.fround(timeStepMs/20))==='waiting-for-scene')break;}
     catch(error){
      if(error instanceof UnsupportedScmCommand&&this.onUnsupported)this.onUnsupported(error,slot.thread);
      else if(!(error instanceof UnsupportedScmCommand)&&this.onThreadError)this.onThreadError(error,slot.thread);

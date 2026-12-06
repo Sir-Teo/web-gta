@@ -22,7 +22,7 @@ test('animation worker decodes local source tracks and rejects unsupported conta
     try {
       return await new Promise<string>((resolve, reject) => {
         worker.onerror = e => reject(new Error(e.message)); worker.onmessage = e => resolve(e.data.error);
-        worker.postMessage({ action: 'animation', file: new File(['ANPK'], 'unsupported.ifp') });
+        worker.postMessage({ action: 'animation', file: new File(['ANPX'], 'unsupported.ifp') });
       });
     } finally { worker.terminate(); }
   });
@@ -54,7 +54,7 @@ test('local clip playback scrubs a skinned rig, pauses, restores its pose and ca
   const time = await page.locator('#animation-clock').textContent(); await page.waitForTimeout(150); await expect(page.locator('#animation-clock')).toHaveText(time!);
   await page.getByRole('button', { name: 'Frame model', exact: true }).click();
   await page.locator('#model-canvas').screenshot({ path: 'artifacts/native-animation-playback.png' });
-  await page.getByLabel('Optional .ifp animations').setInputFiles({ name: 'bad.ifp', mimeType: 'application/octet-stream', buffer: Buffer.from('ANPK') });
+  await page.getByLabel('Optional .ifp animations').setInputFiles({ name: 'bad.ifp', mimeType: 'application/octet-stream', buffer: Buffer.from('ANPX') });
   await expect(page.locator('#animation-status')).toContainText('Unsupported IFP');
   await expect(page.getByRole('button', { name: 'Play animation', exact: true })).toBeDisabled();
   await page.getByLabel('Optional .ifp animations').setInputFiles('tests/fixtures/animation-rig.ifp');

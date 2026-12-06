@@ -1,5 +1,5 @@
 import {expect,test} from 'vitest';
-import {answersHateWithDriveBy,closestHated,senseRange,threatDriveByRange} from '../src/simulation/nativeRiderThreat';
+import {allowsScriptThreatScan,answersHateWithDriveBy,closestHated,senseRange,threatDriveByRange} from '../src/simulation/nativeRiderThreat';
 import type {DecisionChoice,DecisionMaker} from '../src/ped/nativeDecisionMaker';
 
 const row=(task:number,inVehicle:boolean,onFoot:boolean):DecisionChoice=>({task,chances:[0,100,0,0],inVehicle,onFoot});
@@ -7,6 +7,17 @@ const row=(task:number,inVehicle:boolean,onFoot:boolean):DecisionChoice=>({task,
 // gang drive-by on foot or in a car.
 const group:DecisionMaker=new Map([[36,[row(1510,true,false)]]]);
 const ogLoc:DecisionMaker=new Map([[36,[row(1022,true,true)]]]);
+
+test('the mission ped scanner accepts each of the three script permits',()=>{
+ const off={onFoot:false,inCar:false,duringScriptTask:false};
+ expect(allowsScriptThreatScan(undefined,false,false)).toBe(true);
+ expect(allowsScriptThreatScan(off,true,true)).toBe(false);
+ expect(allowsScriptThreatScan({...off,onFoot:true},true,false)).toBe(true);
+ expect(allowsScriptThreatScan({...off,inCar:true},false,false)).toBe(false);
+ expect(allowsScriptThreatScan({...off,inCar:true},true,false)).toBe(true);
+ expect(allowsScriptThreatScan({...off,duringScriptTask:true},false,false)).toBe(false);
+ expect(allowsScriptThreatScan({...off,duringScriptTask:true},false,true)).toBe(true);
+});
 
 test('the group passes the hate to the member, whose own decision maker drives by',()=>{
  expect(answersHateWithDriveBy({decisionMaker:group},ogLoc,()=>0)).toBe(true);

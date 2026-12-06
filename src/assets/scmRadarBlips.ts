@@ -1,18 +1,9 @@
 import {requireAsset} from './binary';
 import {readScmHeader,decodeScmInstructions,type ScmParameter} from './scm';
+export {RADAR_SPRITE_NAMES} from '../ui/nativeRadar';
 
 /** A sprite blip the INITIAL mission leaves on the radar. Native world x, y, z. */
 export interface ScmRadarBlip {x:number;y:number;z:number;sprite:number;shortRange:boolean}
-
-/** CRadar's sprite names (RadarBlipSpriteFilenames, Radar.cpp), by eRadarSprite. */
-export const RADAR_SPRITE_NAMES:readonly (string|undefined)[]=[undefined,undefined,'radar_centre',undefined,'radar_north','radar_airYard',
- 'radar_ammugun','radar_barbers','radar_BIGSMOKE','radar_boatyard','radar_burgerShot','radar_bulldozer','radar_CATALINAPINK','radar_CESARVIAPANDO',
- 'radar_chicken','radar_CJ',undefined,'radar_diner','radar_emmetGun','radar_enemyAttack','radar_fire','radar_girlfriend','radar_hostpital',
- 'radar_LocoSyndicate','radar_MADDOG','radar_mafiaCasino','radar_MCSTRAP','radar_modGarage','radar_OGLOC','radar_pizza','radar_police',
- 'radar_propertyG','radar_propertyR','radar_race','radar_RYDER','radar_saveGame','radar_school','radar_qmark','radar_SWEET','radar_tattoo',
- 'radar_THETRUTH','radar_waypoint','radar_TorenoRanch','radar_triads','radar_triadsCasino','radar_tshirt','radar_WOOZIE','radar_ZERO',
- 'radar_dateDisco','radar_dateDrink','radar_dateFood','radar_truck','radar_cash','radar_flag','radar_gym','radar_impound','radar_light',
- 'radar_runway','radar_gangB','radar_gangP','radar_gangY','radar_gangN','radar_gangG','radar_spray'];
 
 const LITERAL=new Set([1,4,5,6]);
 const BLIP_COMMANDS:Readonly<Record<string,{shortRange:boolean}>>={

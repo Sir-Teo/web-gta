@@ -21,7 +21,9 @@ test('native lung stats reach swimming, recovery, reset and the visible breath b
   rows.push({mode:'stat change',...change});expect(change.capacity).toBe(4000);expect(change.after).toBe(change.before);
   await page.evaluate(p=>{const g=(window as any).__game;g.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,p.x,-p.z,p.y);g.sim.player.breath=2000;g.sim.player.requireHandleBreath=false;},initial.position);
   await page.waitForFunction(()=>{const g=(window as any).__game;return !g.state().terrainHold&&!g.sim.player.swimming;},undefined,{timeout:60000});
-  await expect(bar).toBeVisible();await expect(bar).toHaveAttribute('aria-valuemax','4000');const recovered=await read();rows.push({mode:'dry recovery and scaled HUD',...recovered});expect(recovered.breath).toBeGreaterThan(2000);expect(recovered.fill).toBeGreaterThanOrEqual(50);expect(recovered.fill).toBeLessThan(70);
+  await expect(bar).toBeVisible();await expect(bar).toHaveAttribute('aria-valuemax','4000');
+  await expect.poll(async()=>(await read()).breath).toBeGreaterThan(2000);
+  const recovered=await read();rows.push({mode:'dry recovery and scaled HUD',...recovered});expect(recovered.fill).toBeGreaterThanOrEqual(50);expect(recovered.fill).toBeLessThan(70);
   const reset=await page.evaluate(()=>{const g=(window as any).__game;g.sim.resetPlayerBreath();return {breath:g.sim.player.breath,handled:g.sim.player.requireHandleBreath};});rows.push({mode:'reset',...reset});expect(reset).toEqual({breath:4000,handled:false});await expect(bar).toBeHidden();
   await page.screenshot({path:'artifacts/player-lung-capacity.png'});
  }finally{writeFileSync('artifacts/player-lung-capacity.json',JSON.stringify({rows,errors},null,2));await page.evaluate(v=>{const s=(window as any).__game.missionForProfiling().runtime.game.stats;s.set(225,v.lung);s.set(22,v.stamina);},initial);}

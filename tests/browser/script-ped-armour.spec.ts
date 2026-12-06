@@ -15,7 +15,7 @@ test('script armour absorbs live on-foot hits, reports its remainder and follows
   const hit=(damage:number,weapon:number,piece=3,kind='bullet')=>crowd.damageCollider(p.collider.handle,damage,{x:0,z:1},kind,{weapon,piece,byPlayer:true});
   reset();hit(25,22);state('absorbed');hit(100,22);state('overflow');
   reset();p.defendMult=2;hit(30,22);state('weakness');
-  reset();p.follow=true;hit(200,22);state('friendly');
+  reset();a.setGroupMember(a.getPlayerGroup(0),h);hit(200,22);state('friendly');a.removePedFromGroup(h);
   reset();hit(25,54,3,'collision');state('fall');
   reset();hit(25,53,3,'collision');state('drowning');
   reset();p.proofs={bullet:true};hit(25,22);state('proof');

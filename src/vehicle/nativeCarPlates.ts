@@ -9,9 +9,14 @@
  * default). Every vehicle of the model shows the model's plate (CVehicle::CustomCarPlate_TextureCreate keeps the
  * model's text). LoadPlatecharsetDat is a raw call: the palette it loads is unused by the copy. */
 import type {ModelTexture} from '../assets/modelTextures';
+import {iosRandomIntInRange} from '../engine/nativeRandomRange';
 import {WEATHER_REGION} from '../world/weatherRegion';
 export const PLATE_TEXT_LENGTH=8,PLATE_CHAR_WIDTH=8,PLATE_CHAR_HEIGHT=16,PLATE_CHARSET_COLUMNS=4,PLATE_WIDTH=64,PLATE_HEIGHT=16,PLATE_CHARSET_WIDTH=32,PLATE_CHARSET_HEIGHT=256;
 export const PLATE_BLANK_CELL={col:0,row:9};
+/** SCM 0674 pads the eight-byte text and treats underscores as spaces. */
+export function scriptPlateText(text:string){
+ return text.slice(0,PLATE_TEXT_LENGTH).replace(/[_\0]/g,' ').padEnd(PLATE_TEXT_LENGTH);
+}
 /** GetCharacterPositionInCharSet: the charset column and row of a character. */
 export function plateCharCell(character:string){
  const c=character.toLowerCase();let index=-1;
@@ -21,7 +26,7 @@ export function plateCharCell(character:string){
 }
 /** CGeneral::GetRandomNumberInRange for integers: min + the unit random over [min, max) as the original (or [min, max] with the bug fix). */
 export function plateRandomInRange(random:()=>number,min:number,max:number,inclusive=false){
- const top=inclusive?max:max-1;return Math.trunc(min+(top-min)*Math.min(1,Math.max(0,random())));
+ return iosRandomIntInRange(random,min,max+(inclusive?1:0));
 }
 /** GeneratePlateText: letters then digits then space-digit-letter-letter groups to the length (8). */
 export function generatePlateText(random:()=>number,length=PLATE_TEXT_LENGTH,bugFix=false){
@@ -55,11 +60,8 @@ export function renderPlateRaster(text:string,charset:PlateCharset){
  }
  return out;
 }
-/** The model textures a car's clump gets in place of `carplate` and `carpback`: the plate text raster (nearest
- * filtering, as CreatePlateTexture sets) and the region's plateback under the material's own name. */
-export function plateModelTextures(text:string,charset:ModelTexture,backs:readonly ModelTexture[],design:number):{carplate:ModelTexture;carpback:ModelTexture|undefined}{
+/** CreatePlateTexture (iOS 0x100378200) builds the foreground from the text, independently of the plateback. */
+export function plateTextTexture(text:string,charset:ModelTexture):ModelTexture{
  const mip=charset.mips[0];
- const carplate:ModelTexture={name:'carplate',filter:1,addressU:1,addressV:1,hasAlpha:false,mips:[{width:PLATE_WIDTH,height:PLATE_HEIGHT,data:renderPlateRaster(text,{width:mip.width,height:mip.height,data:mip.data})}]};
- const back=backs[design];
- return {carplate,carpback:back?{...back,name:'carpback',sourceDictionary:undefined}:undefined};
+ return {name:'carplate',filter:1,addressU:1,addressV:1,hasAlpha:false,mips:[{width:PLATE_WIDTH,height:PLATE_HEIGHT,data:renderPlateRaster(text,{width:mip.width,height:mip.height,data:mip.data})}]};
 }

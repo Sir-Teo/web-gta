@@ -119,8 +119,8 @@ ball above the lower safety plane; the script scores it before that matters. The
 retained as `artifacts/script-pool-table.png`.
 
 This focused instruction flow does not establish a complete player/AI pool game, foul logic,
-turn handling, betting, payouts or campaign completion. SET_SCRIPT_COOP_GAME remains skipped
-at POOL2's three sites. The census classifies SET_POOL_TABLE_COORDS as authored.
+turn handling, betting, payouts or campaign completion. The census classifies
+SET_POOL_TABLE_COORDS as authored.
 
 The normal bar-entry investigation subsequently found and fixed the player's input-only
 freeze, which let gravity unload the table during aiming. See

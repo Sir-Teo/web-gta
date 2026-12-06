@@ -1,8 +1,8 @@
-import {describe,expect,test} from 'vitest';
+import {describe,expect,test,vi} from 'vitest';
 import {ScmVehiclePool,type ScmVehiclePoolHost} from '../src/simulation/ScmVehiclePool';
 
 /** A car the fake browser holds, with the place it was last put. */
-interface FakeCar {id:number;position:{x:number;y:number;z:number};heading:number;alive:boolean}
+interface FakeCar {id:number;position:{x:number;y:number;z:number};heading:number;alive:boolean;released?:boolean}
 /** A host whose spawning finishes only when the test says so, which is what the browser's really does. */
 function pool(options:{fails?:boolean;lift?:number}={}){
  let nextId=1;
@@ -21,6 +21,7 @@ function pool(options:{fails?:boolean;lift?:number}={}){
   headingOf:car=>car.heading,
   aliveOf:car=>car.alive,
   remove:car=>{car.alive=false;},
+  release:car=>{car.released=true;},
  };
  return {pool:new ScmVehiclePool(host),spawned,settle:async()=>{const queued=pending.splice(0);for(const run of queued)run();await Promise.resolve();await Promise.resolve();}};
 }
@@ -86,13 +87,31 @@ describe('the cars a script creates before the browser can build them',()=>{
   expect(cars.exists(handle)).toBe(false);
  });
 
- test('a car the streamer may reclaim stops being addressable but is not removed',async()=>{
+ test('a released car keeps its handle until the streamer reclaims it',async()=>{
   const {pool:cars,settle,spawned}=pool();
   const handle=cars.create(411,{x:0,y:0,z:0},0);
   await settle();
   cars.markNoLongerNeeded(handle);
+  expect(spawned[0]).toMatchObject({alive:true,released:true});
+  expect(cars.exists(handle)).toBe(true);
+  expect(cars.handleFor(spawned[0],411)).toBe(handle);
+  expect(cars.entity(handle)).toBe(spawned[0]);
+  spawned[0].alive=false;
   expect(cars.exists(handle)).toBe(false);
-  expect(spawned[0].alive).toBe(true);
+  expect(cars.entity(handle)).toBeUndefined();
+  expect(await cars.whenSettled(handle)).toBeUndefined();
+  cars.create(411,{x:0,y:0,z:0},0);
+  expect(cars.handles).not.toContain(handle);
+ });
+
+ test('a release ordered during spawning applies when the car arrives',async()=>{
+  const {pool:cars,settle,spawned}=pool();
+  const handle=cars.create(411,{x:0,y:0,z:0},0);
+  cars.setHeading(handle,90);
+  cars.markNoLongerNeeded(handle);
+  await settle();
+  expect(cars.entity(handle)).toBe(spawned[0]);
+  expect(spawned[0]).toMatchObject({alive:true,released:true,heading:90});
  });
 
  test('a car the browser has since dropped stops existing',async()=>{
@@ -132,9 +151,13 @@ describe('turning or moving a car that has driven off',()=>{
   const {pool:cars,settle,spawned}=pool();
   const handle=cars.create(411,{x:0,y:0,z:0},0);
   // SET_CAR_COORDINATES names a point on the road; only the built car knows its base-of-model height.
-  cars.setPosition(handle,{x:5,y:6,z:2},()=>.8);cars.setHeading(handle,45);
+  const lift=vi.fn(()=>.8);
+  cars.setPosition(handle,{x:5,y:6,z:2},lift);cars.setHeading(handle,45);
   await settle();
   expect(spawned[0].position).toEqual({x:5,y:6,z:2.8});expect(spawned[0].heading).toBe(45);
+  cars.setHeading(handle,90);
+  expect(spawned[0].position).toEqual({x:5,y:6,z:2.8});expect(spawned[0].heading).toBe(90);
+  expect(lift).toHaveBeenCalledTimes(1);
   // Once it is there the script's command lifts the point itself, and no second rise is added.
   cars.setPosition(handle,{x:9,y:9,z:3.5},()=>.8);
   expect(spawned[0].position).toEqual({x:9,y:9,z:3.5});

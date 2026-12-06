@@ -1,15 +1,17 @@
-import {expect,test} from 'vitest';
+import {expect,test,vi} from 'vitest';
 import {ScriptCarMissions,scriptTempActionPedals,TEMPACT} from '../src/simulation/ScriptCarMissions';
 import type {WorldCar} from '../src/simulation/WorldCar';
 import type {NavigationNode,PathArea,PathNode} from '../src/assets/pathNodes';
 import type {WeaveVehicle} from '../src/vehicle/nativeCarCtrl';
+import {WEATHER_REGION} from '../src/world/weatherRegion';
+import * as trafficRoute from '../src/simulation/trafficRoute';
 
 /** A car at a renderer point facing native north (-z), at rest. */
 function car(x:number,z:number){
  const at={x,y:0,z};
  const c={disposed:false,wrecked:false,occupied:false,collisionAge:Infinity,autopilot:undefined as unknown,
   nativeBody:{boundsMax:{x:1,y:2.4,z:1}},honkAtPed:false,stoppedForLight:false,
-  car:{body:{translation:()=>at,rotation:()=>({x:0,y:0,z:0,w:1}),linvel:()=>({x:0,y:0,z:-5})}}};
+  car:{body:{translation:()=>at,rotation:()=>({x:0,y:0,z:0,w:1}),linvel:()=>({x:0,y:0,z:-5}),angvel:()=>({x:0,y:0,z:0})}}};
  return {car:c as unknown as WorldCar,at,raw:c};
 }
 
@@ -33,7 +35,7 @@ test('the accurate mission only clears inside 1 unit',()=>{
  at.z=-49.5;missions.step(1/50);expect(missions.mission(c)).toBe('none');
 });
 
-function coordinateMissions(setup?:(area:PathArea)=>void){
+function coordinateMissions(setup?:(area:PathArea)=>void,random?:()=>number){
  const nodes:PathNode[]=[12,-4,-19,-60].map((y,id)=>({address:{area:0,node:id},position:[0,y,0],kind:'vehicle',
   baseLink:id===0?0:2*id-1,linkCount:id===0||id===3?1:2,width:5,floodFill:0,flags:0,deadEnd:false,
   switchedOff:false,switchedOffOriginal:false,water:false,dontWander:false,spawnProbability:15,behaviour:0}));
@@ -44,15 +46,15 @@ function coordinateMissions(setup?:(area:PathArea)=>void){
   lengths:new Uint8Array([16,16,15,15,41,41]),intersections:new Uint8Array(6),bytesRead:0};
  setup?.(area);
  const paths={areas:new Map([[0,area]]),loadAround:async()=>{}};
- return new ScriptCarMissions(()=>paths);
+ return new ScriptCarMissions(()=>paths,random);
 }
 
-function signalMissions(links:Partial<NavigationNode>[]){
+function signalMissions(links:Partial<NavigationNode>[],random?:()=>number){
  return coordinateMissions(area=>{
   const template=area.navigation[0];
   area.navigation=[-8,-18,-40].map((y,i)=>({...template,position:[0,y],width:0,attachedTo:area.nodes[i+1].address,trafficLightDirection:true,...links[i]}));
   area.navigationLinks=[0,0,1,1,2,2].map(node=>({area:0,node}));
- });
+ },random);
 }
 function signalDriver(){
  const driver=car(-2.7,0);
@@ -60,6 +62,495 @@ function signalDriver(){
  driver.raw.car.body.linvel=()=>({x:0,y:0,z:5});
  return driver;
 }
+
+test('a scripted cruiser uses each reached road speed code starting on the following step',()=>{
+ const missions=signalMissions([],()=>.5),{car:c,at}=signalDriver(),areas=missions.pathAreas()!;
+ const nodes=areas.get(0)!.nodes;
+ nodes[1].flags=0x801000; // A slow node, even though its ordinary speed code is 1.
+ const drive=missions.wander(c,{cruise:20,style:0});
+ drive.link=trafficRoute.trafficLinks(areas,nodes[0])[0];
+ at.z=-2;
+ missions.step(.02);
+ expect(drive.link?.to).toBe(nodes[1]);
+ expect(drive.roadControl?.trafficSpeed).toBeCloseTo(19.8);
+ for(let i=0;i<39;i++)missions.step(.02);
+ expect(drive.roadControl?.trafficSpeed).toBeCloseTo(13);
+ at.z=8;missions.step(.02);
+ expect(drive.link?.from).toBe(nodes[1]);
+ expect(drive.roadControl?.trafficSpeed).toBeCloseTo(13);
+ missions.step(.02);
+ expect(drive.roadControl?.trafficSpeed).toBeCloseTo(12.8);
+ for(let i=0;i<19;i++)missions.step(.02);
+ expect(drive.roadControl?.trafficSpeed).toBe(10);
+});
+
+test('a scripted cruiser with a route seed chooses its branch independently of other random draws',()=>{
+ const random=vi.fn(()=>.99);
+ const missions=coordinateMissions(area=>{
+  const junction=area.nodes[1],branch={...area.nodes[3],address:{area:0,node:4},position:[13,-24,0] as [number,number,number],baseLink:7};
+  area.nodes.push(branch);area.vehicleCount++;
+  junction.linkCount=3;area.nodes[2].baseLink=4;area.nodes[3].baseLink=6;
+  area.links.splice(3,0,branch.address);area.links.push(junction.address);
+  area.navigationLinks.push({area:0,node:0},{area:0,node:0});
+  area.lengths=new Uint8Array([16,16,15,24,15,41,41,24]);area.intersections=new Uint8Array(8);area.linkCount=8;
+ },random);
+ const areas=missions.pathAreas()!,nodes=areas.get(0)!.nodes;
+ const drivers=[1,2,1].map(seed=>{
+  const driver=signalDriver();
+  Object.assign(driver.car,{forcedRandomRouteSeed:seed});
+  driver.at.z=-12;
+  const drive=missions.wander(driver.car,{cruise:20,style:0});
+  drive.link=trafficRoute.trafficLinks(areas,nodes[0])[0];
+  drive.laneCountdown=7;
+  return drive;
+ });
+ missions.step(.02);
+ expect(drivers.map(drive=>drive.link?.to.address.node)).toEqual([2,4,2]);
+ expect(random).not.toHaveBeenCalled();
+});
+
+test.each([[1,1],[2,0]])('a seeded coordinate drive uses native lane draws for seed %i',(seed,lane)=>{
+ const random=vi.fn(()=>.99),missions=signalMissions([{}, {}, {position:[0,-35],sameLanes:2,oppositeLanes:2}],random);
+ const driver=signalDriver();
+ Object.assign(driver.car,{forcedRandomRouteSeed:seed});
+ const order=missions.gotoCoords(driver.car,{x:0,y:0,z:60},{cruise:45,style:2,accurate:true});
+ driver.at.z=8;
+ missions.step(1/50);
+ expect(order.link?.to.position[1]).toBe(-19);
+ expect(order.nextLane).toBe(lane);
+ expect(random).not.toHaveBeenCalled();
+});
+
+test('distance retirement protects only convoy vehicles with a live assigned leader',()=>{
+ const missions=new ScriptCarMissions(()=>undefined),{car:follower}=car(0,0),{car:leader}=car(0,-12);
+ missions.followCar(follower,leader,20);
+ expect(missions.keepsConvoyVehicle(follower)).toBe(false);
+ Object.assign(follower,{partOfConvoy:true});
+ expect(missions.keepsConvoyVehicle(follower)).toBe(true);
+ leader.disposed=true;
+ expect(missions.keepsConvoyVehicle(follower)).toBe(false);
+ leader.disposed=false;
+ Object.assign(follower,{partOfConvoy:false});
+ expect(missions.keepsConvoyVehicle(follower)).toBe(false);
+});
+
+test('a replacement coordinate order eases a previous cruise multiplier back to one',()=>{
+ const missions=signalMissions([]),{car:c}=signalDriver(),goal={x:0,y:0,z:60};
+ const first=missions.gotoCoords(c,goal,{cruise:20,style:0});
+ missions.step(.02);
+ expect(first.roadControl?.trafficSpeed).toBe(20);
+ const wandering=missions.wander(c,{cruise:20,style:0});
+ for(let i=0;i<40;i++)missions.step(.02);
+ expect(wandering.roadControl?.trafficSpeed).toBeCloseTo(13);
+ const order=missions.gotoCoords(c,goal,{cruise:20,style:0});
+ missions.step(.02);
+ expect(order.roadControl?.trafficSpeed).toBeCloseTo(13.2);
+ for(let i=0;i<40;i++)missions.step(.02);
+ expect(order.roadControl?.trafficSpeed).toBe(20);
+});
+
+test.each([[-34,0,0],[-34.125,1,2]])('coordinate lane changes use the distance between navigation anchors (%s)',
+ (nextY,expectedLane,expectedDraws)=>{
+  const random=vi.fn(()=>.1);
+  const missions=signalMissions([{}, {}, {position:[0,nextY],sameLanes:2,oppositeLanes:2}],random);
+  const driver=signalDriver();
+  const order=missions.gotoCoords(driver.car,{x:0,y:0,z:60},{cruise:45,style:2,accurate:true});
+  driver.at.z=8;
+  missions.step(1/50);
+  expect(order.link?.to.position[1]).toBe(-19);
+  expect(order.nextLane).toBe(expectedLane);
+  expect(random).toHaveBeenCalledTimes(expectedDraws);
+ });
+
+test.each([
+ {behaviour:2,accurate:false,expected:'parkPerpendicular'},
+ {behaviour:2,accurate:true,expected:'parkPerpendicular'},
+ {behaviour:1,accurate:false,expected:'gotoCoords'},
+ {behaviour:0,accurate:true,expected:'gotoCoordsAccurate'},
+])('a coordinate path checks the behaviour of its newly queued node ($behaviour, accurate $accurate)',({behaviour,accurate,expected})=>{
+ const missions=signalMissions([{}, {}, {}]),driver=signalDriver();
+ missions.pathAreas()!.get(0)!.nodes[3].behaviour=behaviour;
+ const order=missions.gotoCoords(driver.car,{x:0,y:0,z:60},{cruise:13,style:2,accurate});
+ driver.at.z=8;
+ missions.step(1/50,undefined,0xffff_ff00);
+ expect(order.kind).toBe(expected);
+ expect(order.link?.to.address.node).toBe(2);
+ expect(order.parking?.link.to.address.node).toBe(behaviour===2?3:undefined);
+ if(behaviour===2)expect(order.jam).toMatchObject({timeToStartMission:1744,timeSwitchedToRealPhysics:0xffff_ff00});
+});
+
+test.each([0,1])('a seated drive-to-point order preserves parking only in ordinary mode (%s)',mode=>{
+ const missions=signalMissions([{}, {}, {}]),driver=signalDriver();
+ const c=Object.assign(driver.car,{parkingManeuver:false,parkingBrake:false,engineRunning:true});
+ missions.pathAreas()!.get(0)!.nodes[3].behaviour=2;
+ const drive=missions.startCoordinateTask(c,{x:0,y:0,z:60},{cruise:13,style:2,mode,driverSeated:()=>true});
+ missions.step(1/50);
+ driver.at.z=8;missions.step(1/50);
+ expect(missions.mission(c)).toBe('parkPerpendicular');
+ expect(c.parkingManeuver).toBe(true);
+ expect(missions.hasActiveParking()).toBe(true);
+ Object.assign(driver.at,{x:0,z:58.1});
+ const parked=vi.fn();missions.onParked=parked;
+ missions.step(1/50);
+ if(mode===0){
+  expect(missions.mission(c)).toBe('stopForever');
+  expect(c.parkingBrake).toBe(true);
+  expect(c.engineRunning).toBe(false);
+  expect(parked).not.toHaveBeenCalled();
+ }else{
+  expect(missions.mission(c)).toBe('gotoCoordsStraightAccurate');
+  expect(c.parkingManeuver).toBe(false);
+  expect(c.engineRunning).toBe(true);
+ }
+ expect(missions.hasActiveParking()).toBe(false);
+ drive.cancel();missions.step(1/50);
+ expect(c.parkingManeuver).toBe(false);
+ expect(c.parkingBrake).toBe(false);
+ expect(parked).not.toHaveBeenCalled();
+});
+
+test('a parking route losing its path area stops without ordering the occupants out',()=>{
+ const missions=signalMissions([{}, {}, {}]),driver=signalDriver();
+ const c=Object.assign(driver.car,{parkingManeuver:false,parkingBrake:false,engineRunning:true});
+ const areas=missions.pathAreas() as Map<number,PathArea>;
+ areas.get(0)!.nodes[3].behaviour=2;
+ const order=missions.gotoCoords(c,{x:0,y:0,z:60},{cruise:13,style:2});
+ driver.at.z=8;
+ missions.step(1/50);
+ expect(order.kind).toBe('parkPerpendicular');
+ const leave=vi.fn();missions.onParked=leave;
+ areas.clear();
+ missions.step(1/50);
+ expect(order.kind).toBe('stopForever');
+ expect(c.autopilot?.native).toEqual({steerAngle:0,gas:0,brake:0,handbrake:false});
+ expect(c.parkingManeuver).toBe(false);
+ expect(c.engineRunning).toBe(true);
+ expect(leave).not.toHaveBeenCalled();
+});
+
+test('a coordinate driver pushed sideways keeps the navigation link it already selected',()=>{
+ const missions=signalMissions([{}, {}, {}]),driver=signalDriver();
+ const order=missions.gotoCoords(driver.car,{x:0,y:0,z:60},{cruise:45,style:2,accurate:true});
+ driver.at.z=8;
+ missions.step(1/50);
+ const current=order.link;
+ expect(current?.to.position[1]).toBe(-19);
+ Object.assign(driver.at,{x:-28,z:1});
+ missions.step(1/50);
+ expect(order.link).toBe(current);
+ expect(order.route[0]?.to.position[1]).toBe(-60);
+});
+
+test('a failed route search keeps the known road height while path areas are streaming',()=>{
+ const missions=signalMissions([{}, {}, {}]),driver=signalDriver();
+ const ghost=Object.assign(driver.car,{needsGhostRoad:()=>true});
+ const order=missions.gotoCoords(ghost,{x:0,y:0,z:60},{cruise:45,style:2,accurate:true});
+ driver.at.z=41;
+ missions.step(1/50);
+ expect(order.kind).toBe('gotoCoordsStraightAccurate');
+ const current=order.link;
+ const areas=missions.pathAreas() as Map<number,PathArea>;
+ const remote=signalMissions([{}, {}, {}]).pathAreas()!.get(0)!;
+ for(const node of remote.nodes){node.position[1]+=1000;node.position[2]=150;}
+ for(const node of remote.navigation)node.position[1]+=1000;
+ areas.set(0,remote);
+ driver.at.z=32;
+ for(let i=0;i<7;i++)missions.step(1/50);
+ expect(order.kind).toBe('gotoCoordsStraightAccurate');
+ expect(order.link).toBe(current);
+ expect(ghost.scriptGhostRoad).toBe(0);
+});
+
+test('a road pursuit takes the continuation towards its target once the route is exhausted',()=>{
+ const missions=signalMissions([{}, {}, {}]);
+ const driver=signalDriver();
+ const area=missions.pathAreas()!.get(0)!;
+ const junction=area.nodes[3];
+ const east={...junction,address:{area:0,node:4},position:[50,-60,0] as PathNode['position'],baseLink:8,linkCount:1};
+ const south={...junction,address:{area:0,node:5},position:[0,-120,0] as PathNode['position'],baseLink:9,linkCount:1};
+ junction.linkCount=3;
+ area.nodes.push(east,south);
+ area.vehicleCount=6;
+ area.linkCount=10;
+ area.links.push(east.address,south.address,junction.address,junction.address);
+ area.navigation.push({...area.navigation[2],position:[25,-60],direction:[-1,0],attachedTo:east.address},
+  {...area.navigation[2],position:[0,-90],attachedTo:south.address});
+ area.navigationLinks.push(...[3,4,3,4].map(node=>({area:0,node})));
+ area.lengths=new Uint8Array([...area.lengths,50,60,50,60]);
+ area.intersections=new Uint8Array(area.linkCount);
+ Object.assign(driver.at,{x:15,z:60});
+ missions.player=()=>({position:{x:19,y:0,z:60},velocity:{x:0,y:0,z:0}});
+ missions.setStraightLineDistance(driver.car,3);
+ expect(missions.carMission(driver.car,{mission:4,cruise:20,style:0})).toBe(true);
+ expect(missions.routeNodes(driver.car)?.current).toBe(junction);
+ missions.step(1/50);
+ expect(missions.routeNodes(driver.car)).toEqual({starting:junction,current:east});
+ expect(missions.mission(driver.car)).toBe('blockPlayerFar');
+});
+
+test.each([[2,'ramPlayerFar','ramPlayerClose'],[4,'blockPlayerFar','blockPlayerClose']] as const)(
+ 'mission %i switches strictly inside its close distance and sets the siren for a siren-equipped car',(mission,far,close)=>{
+  const missions=signalMissions([{}, {}, {}]),driver=car(0,0),position={x:0,y:0,z:20};
+  const equipped=Object.assign(driver.car,{modelId:596,siren:false,horn:{counter:3}});
+  missions.player=()=>({position,heading:Math.PI/2,velocity:{x:0,y:0,z:0}});
+  missions.carMission(equipped,{mission,cruise:20,style:0});
+  missions.step(1/50);
+  expect(missions.mission(equipped)).toBe(far);
+  expect(equipped.siren).toBe(false);
+  position.z=19.75;
+  missions.step(1/50);
+  expect(missions.mission(equipped)).toBe(close);
+  expect(equipped.siren).toBe(true);
+  position.z=60;
+  missions.step(1/50);
+  expect(missions.mission(equipped)).toBe(far);
+  expect(equipped.siren).toBe(false);
+  expect(equipped.horn.counter).toBe(0);
+ });
+
+test.each([[2,'ramPlayerFar','ramPlayerClose'],[4,'blockPlayerFar','blockPlayerClose']] as const)(
+ 'mission %i closes on a head-on player on foot within 40 units using three-dimensional alignment',(mission,far,close)=>{
+  const missions=new ScriptCarMissions(()=>undefined),driver=car(0,0);
+  const player={position:{x:0,y:0,z:-40},heading:0,velocity:{x:0,y:0,z:0}};
+  missions.player=()=>player;
+  missions.carMission(driver.car,{mission,cruise:20,style:0});
+  missions.step(1/50);
+  expect(missions.mission(driver.car)).toBe(far);
+  player.position.z=-30;player.position.y=30;
+  missions.step(1/50);
+  expect(missions.mission(driver.car)).toBe(far);
+  player.position.y=0;player.heading=Math.PI/2;
+  missions.step(1/50);
+  expect(missions.mission(driver.car)).toBe(far);
+  player.heading=0;
+  missions.step(1/50);
+  expect(missions.mission(driver.car)).toBe(close);
+ });
+
+test('head-on blocking uses the player vehicle orientation instead of the seated player heading',()=>{
+ const missions=new ScriptCarMissions(()=>undefined),driver=car(0,0),ridden=car(0,-32);
+ const player={position:ridden.at,vehicle:ridden.car,heading:0,velocity:{x:0,y:0,z:0}};
+ missions.player=()=>player;
+ missions.carMission(driver.car,{mission:4,cruise:20,style:0});
+ missions.step(1/50);
+ expect(missions.mission(driver.car)).toBe('blockPlayerFar');
+ ridden.raw.car.body.rotation=()=>({x:0,y:1,z:0,w:0});player.heading=Math.PI;
+ missions.step(1/50);
+ expect(missions.mission(driver.car)).toBe('blockPlayerClose');
+});
+
+test.each([[2,'ramPlayerClose'],[4,'blockPlayerClose'],[15,'ramCarClose'],[17,'blockCarClose'],[65,'escort']] as const)(
+ 'rural pursuit mission %i goes direct when the target has no nearby road node', (mission,close)=>{
+  const missions=signalMissions([{}, {}, {}]),driver=signalDriver(),target=car(200,40);
+  missions.weatherRegion=()=>WEATHER_REGION.desert;
+  missions.player=()=>({position:target.at,velocity:{x:0,y:0,z:0}});
+  driver.at.z=40;
+  expect(missions.carMission(driver.car,{mission,target:target.car,cruise:20,style:0})).toBe(true);
+  expect(missions.routeNodes(driver.car)?.current.position[1]).toBe(-60);
+  missions.step(1/50);
+  expect(missions.mission(driver.car)).toBe(close);
+ });
+
+test.each([[WEATHER_REGION.default,108,false],[WEATHER_REGION.default,109,true],[WEATHER_REGION.la,109,false]] as const)(
+ 'region %i applies the three-times-direct-distance cutoff to encoded road cost %i', (region,cost,direct)=>{
+  const missions=signalMissions([{}, {}, {}]),driver=signalDriver();
+  missions.weatherRegion=()=>region;
+  missions.pathAreas()!.get(0)!.lengths.set([16,16,69,69,cost-69,cost-69]);
+  missions.player=()=>({position:{x:driver.at.x,y:0,z:4},velocity:{x:0,y:0,z:0}});
+  driver.at.z=40;
+  expect(missions.carMission(driver.car,{mission:4,cruise:20,style:0})).toBe(true);
+  expect(missions.routeNodes(driver.car)?.current.position[1]).toBe(-60);
+  missions.step(1/50);
+  expect(missions.mission(driver.car)).toBe(direct?'blockPlayerClose':'blockPlayerFar');
+ });
+
+test('a rural pursuit keeps the road until the physics driver reaches a node decision',()=>{
+ const missions=signalMissions([{}, {}, {}]),driver=signalDriver();
+ let ghost=false;
+ driver.car.needsGhostRoad=()=>ghost;
+ missions.weatherRegion=()=>WEATHER_REGION.desert;
+ missions.player=()=>({position:{x:200,y:0,z:40},velocity:{x:0,y:0,z:0}});
+ driver.at.z=1;
+ missions.carMission(driver.car,{mission:4,cruise:20,style:0});
+ expect(missions.routeNodes(driver.car)?.current.position[1]).toBe(-19);
+ missions.step(1/50);
+ expect(missions.mission(driver.car)).toBe('blockPlayerFar');
+ driver.at.z=18;ghost=true;
+ missions.step(1/50);
+ expect(missions.mission(driver.car)).toBe('blockPlayerFar');
+ expect(driver.car.scriptGhostRoad).toBe(0);
+ driver.at.z=18;ghost=false;
+ missions.step(1/50);
+ expect(missions.mission(driver.car)).toBe('blockPlayerClose');
+});
+
+test.each([[3,'ramPlayerFar'],[5,'blockPlayerFar'],[29,'escortFar']] as const)(
+ 'close mission %i rejoins on the route toward the player from the car’s current position',(mission,far)=>{
+  const missions=signalMissions([{}, {}, {}]),driver=car(0,0),escortTarget=car(0,35);
+  const [north,junction]=missions.pathAreas()!.get(0)!.nodes;
+  missions.player=()=>({position:{x:0,y:0,z:60},velocity:{x:0,y:0,z:0}});
+  expect(missions.carMission(driver.car,{mission,target:escortTarget.car,cruise:20,style:0})).toBe(true);
+  missions.step(1/50);
+  expect(missions.mission(driver.car)).toBe(far);
+  expect(missions.routeNodes(driver.car)).toEqual({starting:north,current:junction});
+ });
+
+test('a close pursuit replaces the old road link when the player pulls away in the opposite direction',()=>{
+ const missions=signalMissions([{}, {}, {}]),driver=car(0,0),player={x:0,y:0,z:-12};
+ const [north,junction]=missions.pathAreas()!.get(0)!.nodes;
+ missions.player=()=>({position:player,velocity:{x:0,y:0,z:0}});
+ missions.carMission(driver.car,{mission:2,cruise:20,style:0});
+ missions.step(1/50);
+ expect(missions.mission(driver.car)).toBe('ramPlayerClose');
+ expect(missions.routeNodes(driver.car)).toEqual({starting:junction,current:north});
+ missions.tempAction(driver.car,TEMPACT.wait,.5);
+ player.z=60;
+ missions.step(1/50);
+ expect(missions.mission(driver.car)).toBe('ramPlayerFar');
+ expect(missions.routeNodes(driver.car)).toEqual({starting:north,current:junction});
+});
+
+test('a close pursuit stays direct when the car already passed the only usable start node',()=>{
+ const missions=signalMissions([{}, {}, {}]),driver=car(0,8);
+ missions.setStraightLineDistance(driver.car,3);
+ missions.player=()=>({position:{x:0,y:0,z:19},velocity:{x:0,y:0,z:0}});
+ missions.carMission(driver.car,{mission:3,cruise:20,style:0});
+ missions.step(1/50);
+ expect(missions.mission(driver.car)).toBe('ramPlayerClose');
+});
+
+test.each([[16,'ramCarClose','ramCarFar'],[18,'blockCarClose','blockCarFar'],[53,'followCarClose','followCarFar'],
+ [60,'driveByClose','driveByFar']] as const)('mission %i rejoins once using the target’s current position',(mission,close,far)=>{
+ const missions=signalMissions([{}, {}, {}]),driver=sized(0,0),target=car(0,-25);
+ const areas=missions.pathAreas()!,north=areas.get(0)!.nodes[0];
+ missions.carMission(driver.car,{mission,target:target.car,cruise:20,style:2});
+ missions.step(.02);expect(missions.mission(driver.car)).toBe(close);
+
+ const route=vi.spyOn(trafficRoute,'findTrafficRoute');
+ try{
+  target.at.z=60;
+  missions.step(.02);
+  expect(missions.mission(driver.car)).toBe(far);
+  expect(route).toHaveBeenCalledExactlyOnceWith(areas,north,target.at);
+ }finally{route.mockRestore();}
+});
+
+test('a close rammer starts cruising in the frame its target is removed',()=>{
+ const missions=signalMissions([{}, {}, {}]),driver=sized(0,0),target=car(0,-15);
+ missions.carMission(driver.car,{mission:16,target:target.car,cruise:20,style:0});
+ missions.step(.02);expect(missions.mission(driver.car)).toBe('ramCarClose');
+ target.raw.disposed=true;
+ const readTarget=vi.spyOn(target.raw.car.body,'translation').mockImplementation(()=>{throw new Error('Vehicle body was removed');});
+ missions.step(.02);
+ expect(readTarget).not.toHaveBeenCalled();
+ expect(missions.mission(driver.car)).toBe('cruise');
+ expect(missions.routeNodes(driver.car)?.current).toBeDefined();
+});
+
+test.each([[17,'blockCarFar','blockCarClose'],[61,'driveByFar','driveByClose'],[65,'escortFar','escort']] as const)(
+ 'mission %i switches only strictly inside the close distance',(mission,far,close)=>{
+  const missions=new ScriptCarMissions(()=>undefined),driver=car(0,0),target=car(0,-20);
+  missions.player=()=>({position:target.at,velocity:{x:0,y:0,z:0}});
+  missions.carMission(driver.car,{mission,target:target.car,cruise:20,style:0});
+  missions.step(.02);expect(missions.mission(driver.car)).toBe(far);
+  target.at.z=-19.99;
+  missions.step(.02);expect(missions.mission(driver.car)).toBe(close);
+ });
+
+test('a siren-equipped target blocker turns the siren on when it closes and clears it on road rejoin',()=>{
+ const missions=signalMissions([{}, {}, {}]),driver=car(0,0),target=car(0,-12);
+ const equipped=Object.assign(driver.car,{modelId:596,siren:false,horn:{counter:3}});
+ missions.carMission(equipped,{mission:17,target:target.car,cruise:20,style:0});
+ missions.step(.02);
+ expect(missions.mission(equipped)).toBe('blockCarClose');
+ expect(equipped.siren).toBe(true);
+ target.at.z=60;
+ missions.step(.02);
+ expect(missions.mission(equipped)).toBe('blockCarFar');
+ expect(equipped.siren).toBe(false);
+ expect(equipped.horn.counter).toBe(0);
+});
+
+test('only a vehicle assigned to law enforcement uses the 50-unit road-rejoin distance',()=>{
+ const missions=signalMissions([{}, {}, {}]),target=car(0,36);
+ const patrol=Object.assign(car(0,0).car,{modelId:596,lawEnforcer:true});
+ const scriptCar=Object.assign(car(0,0).car,{modelId:596,lawEnforcer:false});
+ missions.carMission(patrol,{mission:53,target:target.car,cruise:20,style:0});
+ missions.carMission(scriptCar,{mission:53,target:target.car,cruise:20,style:0});
+ missions.step(.02);
+ expect(missions.mission(patrol)).toBe('followCarClose');
+ expect(missions.mission(scriptCar)).toBe('followCarFar');
+ target.at.z=50;missions.step(.02);
+ expect(missions.mission(patrol)).toBe('followCarClose');
+ target.at.z=50.01;missions.step(.02);
+ expect(missions.mission(patrol)).toBe('followCarFar');
+});
+
+test('assigning a leader keeps the temporary action and uses the truncated follow distance',()=>{
+ const missions=signalMissions([{}, {}, {}]),driver=sized(0,0),leader=sized(0,-5);
+ Object.assign(driver.car,{autopilotFields:{cruiseSpeed:3,drivingStyle:4}});
+ missions.tempAction(driver.car,TEMPACT.wait,.5);
+ // An entity with a rigid body can be followed even if it has no car handling or steering data.
+ missions.followCar(driver.car,{car:leader.car.car,disposed:false},258.75);
+ expect(missions.mission(driver.car)).toBe('followCarFar');
+ expect(missions.autopilotSettings(driver.car)).toEqual({cruiseSpeed:6,drivingStyle:4});
+ expect(missions.routeNodes(driver.car)?.current).toBeDefined();
+ const pedals=()=>(driver.raw.autopilot as NonNullable<WorldCar['autopilot']>).native;
+ missions.step(.02);
+ expect(missions.mission(driver.car)).toBe('followCarClose');
+ expect(pedals()).toMatchObject({gas:0,brake:.2,handbrake:false});
+ missions.step(.5);
+ const leadPosition=vi.spyOn(leader.raw.car.body,'translation'),ownPosition=vi.spyOn(driver.raw.car.body,'translation');
+ const player=vi.fn(()=>({position:{x:0,y:0,z:0},velocity:{x:0,y:0,z:0}}));
+ missions.player=player;
+ missions.step(.02);
+ expect(pedals()?.gas).toBeCloseTo(.3);
+ expect(leadPosition).toHaveBeenCalledTimes(2);
+ expect(ownPosition).toHaveBeenCalledTimes(2);
+ expect(player).not.toHaveBeenCalled();
+});
+
+test('follow and escort assignments with a missing named vehicle never chase the player',()=>{
+ const missions=signalMissions([{}, {}, {}]),driver=sized(0,0);
+ const player=vi.fn(()=>({position:{x:0,y:0,z:-10},velocity:{x:0,y:0,z:0}}));
+ missions.player=player;
+ const route=vi.spyOn(trafficRoute,'findTrafficRoute');
+ try{
+  missions.followCar(driver.car,undefined,5);
+  expect(missions.mission(driver.car)).toBe('followCarFar');
+  expect(missions.routeNodes(driver.car)?.current).toBeDefined();
+  missions.step(.02);
+  expect(missions.mission(driver.car)).toBe('none');
+  missions.escortCar(driver.car,undefined,'front');
+  missions.step(.02);
+  expect(missions.mission(driver.car)).toBe('none');
+  expect(route).not.toHaveBeenCalled();
+  expect(player).not.toHaveBeenCalled();
+ }finally{route.mockRestore();}
+});
+
+test('changing an escort station preserves its cruise, driving style, and temporary action',()=>{
+ const missions=signalMissions([{}, {}, {}]),driver=sized(0,0),leader=sized(0,-17);
+ missions.carMission(driver.car,{mission:29,target:leader.car,cruise:30,style:3});
+ missions.tempAction(driver.car,TEMPACT.wait,.5);
+ missions.escortCar(driver.car,leader.car,'rear');
+ missions.step(.02);
+ expect(missions.mission(driver.car)).toBe('escort');
+ expect(missions.autopilotSettings(driver.car)).toEqual({cruiseSpeed:30,drivingStyle:3});
+ expect(missions.inTempAction(driver.car)).toBe(true);
+ expect(missions.weaveEscortTarget(driver.car)).toBe(leader.car);
+});
+
+test('an escort rejoins only after the player crosses the far distance',()=>{
+ const missions=coordinateMissions(),driver=car(0,0),escort=car(0,36),player={x:0,y:0,z:25};
+ missions.player=()=>({position:player,velocity:{x:0,y:0,z:0}});
+ missions.carMission(driver.car,{mission:29,target:escort.car,cruise:20,style:0});
+ missions.step(1/50);
+ expect(missions.mission(driver.car)).toBe('escort');
+ player.z=25.01;
+ missions.step(1/50);
+ expect(missions.mission(driver.car)).toBe('escortFar');
+});
 
 test.each([[0,true],[1,true],[2,false],[3,false],[4,false],[5,true],[6,true]] as const)(
  'road style %i obeys the shared signal clock: %s',(style,obeys)=>{
@@ -114,6 +605,129 @@ test('racing ignores red lights but still follows the bridge stop',()=>{
  missions.step(1/50,undefined,12000);
  expect(c.autopilot?.native?.gas).toBeGreaterThan(0);
  expect(c.autopilot?.native?.brake).toBe(0);
+});
+
+test.each([false,true])('an approach with an unloaded far endpoint uses its loaded bridge navigation (racing: %s)',racing=>{
+ const missions=signalMissions([{position:[0,-10],direction:[0,-1]},{bridgeLights:true}]);
+ const area=missions.pathAreas()!.get(0)!;
+ area.links[1]={area:35,node:0};
+ const {car:c}=signalDriver();
+ const drive=missions.gotoCoords(c,{x:0,y:0,z:60},{cruise:20,style:0,racing:racing?'always':undefined});
+ expect(drive.link?.approachReference?.navigationAddress).toEqual({area:0,node:0});
+ const next=drive.route[0];
+ missions.step(1/50);
+ expect(drive.route[0]).toBe(next);
+ expect(c.autopilot?.native).toMatchObject({gas:0,brake:1,handbrake:false});
+});
+
+test.each([false,true])('a missing approach record waits for the local rectangle before rejoining (racing: %s)',racing=>{
+ const area=signalMissions([{position:[0,-10],direction:[0,-1]}]).pathAreas()!.get(0)!;
+ const approachNode={...area.nodes[0],address:{area:35,node:0}};
+ area.links[1]=approachNode.address;
+ area.navigationLinks[1]={area:35,node:0};
+ const areas=new Map([[0,area]]),missions=new ScriptCarMissions(()=>({areas,loadAround:async()=>{}}));
+ const {car:c}=signalDriver();
+ const drive=missions.gotoCoords(c,{x:0,y:0,z:60},{cruise:20,style:0,racing:racing?'always':undefined});
+ const next=drive.route[0];
+ expect(drive.link?.approachReference?.navigationAddress).toEqual({area:35,node:0});
+ const wait=missions.tempAction(c,TEMPACT.wait,1);
+ missions.step(1/50);
+ expect(c.autopilot?.native).toMatchObject({gas:0,brake:.2,handbrake:false});
+ expect(drive.waitingForApproach).toBeUndefined();
+ wait.cancel();
+ missions.step(1/50);
+ expect(c.autopilot?.native).toMatchObject({steerAngle:0,gas:0,brake:0,handbrake:false});
+ missions.step(1/50);
+ expect(c.autopilot?.native).toMatchObject({steerAngle:0,gas:0,brake:Math.fround(.2),handbrake:false});
+ expect(drive.route[0]).toBe(next);
+
+ const approachArea={...area,area:35,nodes:[approachNode],vehicleCount:1,linkCount:1,links:[area.nodes[1].address],
+  navigation:[area.navigation[0]],navigationLinks:[{area:35,node:0}]};
+ areas.set(35,approachArea);
+ missions.step(1/50);
+ expect(c.autopilot?.native?.brake).toBe(Math.fround(.2));
+ expect(drive.route[0]).toBe(next);
+ for(const id of [27,28,36])areas.set(id,{...area,area:id,nodes:[],vehicleCount:0,navigation:[],links:[],navigationLinks:[],linkCount:0});
+ missions.step(1/50);
+ expect(c.autopilot?.native?.brake).toBe(Math.fround(.2));
+ expect(drive.link?.navigationAddress).toEqual({area:35,node:0});
+ expect(drive.link?.from).toBe(approachNode);
+ missions.step(1/50);
+ expect(c.autopilot?.native?.gas).toBeGreaterThan(0);
+});
+
+test('racing advances from the navigation anchor before reaching the ordinary lane point',()=>{
+ const missions=signalMissions([{}, {}, {}]),driver=signalDriver();
+ driver.at.x=0;
+ const racing=missions.gotoCoords(driver.car,{x:0,y:0,z:60},{cruise:40,style:0,racing:'always'});
+ driver.at.z=.5;
+ missions.step(1/50);
+ expect(racing.link?.to.position[1]).toBe(-19);
+ expect(racing.kind).toBe('gotoCoordsRacing');
+ driver.at.z=10.5;
+ missions.step(1/50);
+ expect(racing.kind).toBe('gotoCoordsStraight');
+});
+
+test('a racing task with no initial path keeps its local road and drives straight after the refill fails',()=>{
+ const missions=coordinateMissions(area=>{
+  area.nodes.splice(2);
+  area.nodes[1].linkCount=1;
+  area.vehicleCount=2;
+  area.links.splice(2);
+  area.navigationLinks.splice(2);
+  area.linkCount=2;
+ });
+ const driver=car(0,2),target={x:6,y:0,z:0};
+ driver.raw.car.body.rotation=()=>({x:0,y:1,z:0,w:0});
+ const racing=missions.gotoCoords(driver.car,target,{cruise:20,style:2,racing:'always'});
+ expect(racing.kind).toBe('gotoCoordsRacing');
+ expect(racing.route).toHaveLength(1);
+ expect(racing.link?.navigationAddress).toEqual(racing.route[0].navigationAddress);
+ missions.step(1/50);
+ expect(racing.kind).toBe('gotoCoordsStraight');
+ expect(driver.car.autopilot?.native?.gas).toBeGreaterThan(0);
+ expect(driver.car.autopilot?.native?.handbrake).toBe(false);
+});
+
+test('racing drops the bad start within its eight-node window and refills from the staged node',()=>{
+ const nodes:PathNode[]=Array.from({length:16},(_,node)=>({address:{area:0,node},position:[0,node*20,0],kind:'vehicle',
+  baseLink:Math.max(0,node*2-1),linkCount:node===0||node===15?1:2,width:5,floodFill:0,flags:0,deadEnd:node===0||node===15,
+  switchedOff:false,switchedOffOriginal:false,water:false,dontWander:false,spawnProbability:15,behaviour:0}));
+ const navigation:NavigationNode[]=nodes.slice(1).map((node,i)=>({position:[0,i*20+10],attachedTo:node.address,direction:[0,1],
+  width:0,sameLanes:1,oppositeLanes:1,trafficLightDirection:false,trafficLightState:0,bridgeLights:false,flags:0}));
+ const linkCount=navigation.length*2;
+ const area={area:0,nodes,navigation,vehicleCount:nodes.length,pedestrianCount:0,linkCount,
+  links:navigation.flatMap((_,i)=>[nodes[i+1].address,nodes[i].address]),navigationLinks:navigation.flatMap((_,node)=>[{area:0,node},{area:0,node}]),
+  lengths:new Uint8Array(linkCount).fill(20),intersections:new Uint8Array(linkCount),bytesRead:0};
+ const areas=new Map([[0,area]]),missions=new ScriptCarMissions(()=>({areas,loadAround:async()=>{}}));
+ const driver=car(0,-5),racing=missions.gotoCoords(driver.car,{x:0,y:0,z:-300},{cruise:20,style:2,racing:'always'});
+ expect(racing.link?.to).toBe(nodes[1]);
+ expect(racing.route.map(link=>link.to.address.node)).toEqual([2,3,4,5,6,7]);
+ for(const z of [-10,-30,-50]){driver.at.z=z;missions.step(1/50);}
+ expect(racing.link?.to).toBe(nodes[4]);
+ expect(racing.route.map(link=>link.to.address.node)).toEqual([5,6,7,8,9,10,11]);
+ expect(racing.route[0].from).toBe(racing.link?.to);
+
+ areas.delete(0);
+ missions.step(1/50);
+ expect(driver.car.autopilot?.native).toMatchObject({gas:0,handbrake:true});
+ expect(racing.link?.to).toBe(nodes[4]);
+ areas.set(0,area);
+ missions.step(1/50);
+ expect(driver.car.autopilot?.native?.gas).toBeGreaterThan(0);
+ expect(racing.kind).toBe('gotoCoordsRacing');
+});
+
+test('racing uses the wide obstacle scan even with the ordinary stop-for-cars style',()=>{
+ const missions=signalMissions([{}, {}, {}]),driver=signalDriver();
+ driver.at.x=0;
+ missions.gotoCoords(driver.car,{x:0,y:0,z:60},{cruise:40,style:0,racing:'always'});
+ missions.step(1/50);
+ const clear=driver.car.autopilot!.native!.steerAngle;
+ missions.weaveTraffic=()=>({peds:[{position:{x:0,y:-27,z:0}}]});
+ missions.step(1/50);
+ expect(Math.abs(driver.car.autopilot!.native!.steerAngle-clear)).toBeGreaterThan(.03);
 });
 
 test('direct steering does not scan for signals or traffic hazards on an earlier road route',()=>{
@@ -449,10 +1063,12 @@ test('the block aims where the target will be, its speed counted up to 0.13 a fr
 
 test('the escort stations beside, behind or ahead of the car it escorts',async()=>{
  const {escortStation}=await import('../src/simulation/ScriptCarMissions');
- const target={position:{x:0,y:0},forward:{x:0,y:1},halfWidth:1,halfLength:2.5},own={halfWidth:1,halfLength:2.5};
+ const target={position:{x:0,y:0},right:{x:1,y:0},forward:{x:0,y:1},moveSpeed:{x:0,y:.25},halfWidth:1,halfLength:2.5};
+ const own={halfWidth:1,halfLength:2.5};
  const at=(side:'left'|'right'|'rear'|'front')=>{const p=escortStation(side,target,own);return {x:p.x+0,y:p.y+0};};
- expect(at('left')).toEqual({x:-4,y:0});expect(at('right')).toEqual({x:4,y:0});
- expect(at('rear')).toEqual({x:0,y:-9});expect(at('front')).toEqual({x:0,y:9});
+ expect(at('left')).toEqual({x:-4,y:.25});expect(at('right')).toEqual({x:4,y:.25});
+ expect(at('rear')).toEqual({x:0,y:-11.75});expect(at('front')).toEqual({x:0,y:12.25});
+ expect(escortStation('left',{...target,right:{x:.5,y:0}},own)).toEqual({x:-2,y:.25});
 });
 
 test('a ram on the player closes in within the straight-line distance, and a block stops in front of a target car',()=>{
@@ -524,20 +1140,20 @@ test('a close rammer backs out of a recent collision after a one-second jam and 
  const pedals=()=>((rammer.raw.autopilot as NonNullable<WorldCar['autopilot']>).native!);
  missions.player=()=>({position:{x:4,y:0,z:-8},velocity:{x:0,y:0,z:0}});
  missions.carMission(rammer.car,{mission:3,cruise:20,style:2});
- missions.step(2);missions.step(2);
+ missions.step(2,undefined,20000);missions.step(2,undefined,22000);
  expect(missions.inTempAction(rammer.car)).toBe(false);
  const steer=pedals().steerAngle;
  rammer.raw.collisionAge=.5;
- missions.step(1);
+ missions.step(1,undefined,23000);
  expect(missions.inTempAction(rammer.car)).toBe(false);
- missions.step(.25);
+ missions.step(.25,undefined,23250);
  expect(missions.inTempAction(rammer.car)).toBe(true);
  expect(pedals()).toMatchObject({steerAngle:-steer,gas:-.5,brake:0});
  expect(missions.mission(rammer.car)).toBe('ramPlayerClose');
- missions.step(1.5);
+ missions.step(1.5,undefined,24750);
  expect(missions.inTempAction(rammer.car)).toBe(true);
  rammer.raw.collisionAge=.51;
- missions.step(.25);missions.step(.25);
+ missions.step(.25,undefined,25000);missions.step(.25,undefined,25250);
  expect(missions.inTempAction(rammer.car)).toBe(false);
  expect(pedals().gas).toBeGreaterThan(0);
 });
@@ -558,19 +1174,52 @@ test('close following and stop-for-cars rams do not use the one-second jam recov
  expect(missions.inTempAction(follower.car)).toBe(false);
 });
 
-test('an escort holds the escorted car’s speed and closes the gap to its station',()=>{
+test.each([[0,0],[4,7]])('a blocked coordinate drive waits for the native jam deadline in style %i with seed %i',(style,seed)=>{
+ const missions=new ScriptCarMissions(()=>undefined),driver=sized(0,0);
+ Object.assign(driver.raw,{randomSeed:seed,collisionAge:.1});
+ const start=10000,duration=20000+500*seed,drive=missions.gotoCoords(driver.car,{x:0,y:0,z:-18},{straight:true,cruise:8,style});
+ const tick=(now:number)=>{missions.step(.02,undefined,now);return driver.car.autopilot?.native?.gas;};
+ expect(tick(start)).toBeGreaterThan(0);
+ expect(tick(start+1001)).toBeGreaterThan(0);
+ expect(tick(start+duration)).toBeGreaterThan(0);
+ expect(tick(start+duration+1)).toBe(-.5);
+ expect(drive.temp?.action).toBe(TEMPACT.reverse);
+ expect(drive.style).toBe(style);
+ expect(missions.mission(driver.car)).toBe('gotoCoordsStraight');
+});
+
+test('a new coordinate order resets the jam deadline for the same stopped car',()=>{
+ const missions=new ScriptCarMissions(()=>undefined),driver=sized(0,0);
+ driver.raw.collisionAge=0;
+ const order=(z:number)=>missions.gotoCoords(driver.car,{x:0,y:0,z},{straight:true,cruise:8,style:0});
+ order(-18);missions.step(.02,undefined,10000);
+ missions.step(.02,undefined,29000);
+ order(-16);missions.step(.02,undefined,30001);
+ expect(driver.car.autopilot?.native?.gas).toBeGreaterThan(0);
+ missions.step(.02,undefined,49001);
+ expect(driver.car.autopilot?.native?.gas).toBe(-.5);
+});
+
+test('an escort catches up independently of cruise and brakes when the station falls behind',()=>{
  const missions=new ScriptCarMissions(()=>undefined);
- const leader=sized(0,-20,{x:0,y:0,z:-10}),escort=sized(0,0);
+ const leader=sized(0,-20,{x:0,y:0,z:-10}),escort=sized(0,0,{x:0,y:0,z:-20});
  missions.player=()=>({position:{x:0,y:0,z:-20},velocity:{x:0,y:0,z:0}});
- expect(missions.carMission(escort.car,{mission:31,target:leader.car,cruise:40,style:2})).toBe(true);
- missions.step(1/50);
+ expect(missions.carMission(escort.car,{mission:31,target:leader.car,cruise:1,style:0})).toBe(true);
+ const pedals=()=>{
+  missions.step(1/50);
+  return (escort.raw.autopilot as NonNullable<WorldCar['autopilot']>).native;
+ };
+ // The controller caps catch-up at the leader's speed plus ten even when the cruise speed is one.
+ expect(pedals()).toMatchObject({gas:0,brake:.1,steerAngle:0,handbrake:false});
  expect(missions.mission(escort.car)).toBe('escort');
- // Behind its station (9 units behind the leader, at z=-11), it drives on.
- const drive=escort.raw.autopilot as {native:{gas:number;brake:number}};
- expect(drive.native.gas).toBeGreaterThan(0);
- // Eight units past the station (the leader's 12 less twice the gap) it lets the leader draw ahead.
- escort.at.z=-19;missions.step(1/50);
- expect((escort.raw.autopilot as {native:{gas:number;brake:number}}).native.gas).toBe(0);
+ escort.at.z=9;expect(pedals()).toMatchObject({gas:0,brake:.1,steerAngle:0,handbrake:false});
+ escort.raw.car.body.linvel=()=>({x:0,y:0,z:-5});
+ expect(pedals()).toMatchObject({gas:1,brake:0,steerAngle:0,handbrake:false});
+ escort.at.z=-4;expect(pedals()?.gas).toBeCloseTo(.96);
+ escort.raw.car.body.linvel=()=>({x:0,y:0,z:-20});
+ expect(pedals()?.brake).toBeCloseTo(.42);
+ escort.at.z=-8;expect(pedals()).toMatchObject({gas:0,brake:.1,steerAngle:0,handbrake:false});
+ escort.at.z=-12;expect(pedals()).toMatchObject({gas:0,brake:1,steerAngle:0,handbrake:false});
 });
 
 test('a car that makes no headway through every recovery is set down on its route, out of the player\'s sight',()=>{
@@ -581,7 +1230,8 @@ test('a car that makes no headway through every recovery is set down on its rout
  missions.gotoCoords(c,{x:0,y:0,z:-500},{cruise:20,style:0});
  const m=(missions as any).missions.get(c);
  // A route link running native north from (0,20) to (0,40).
- const link={from:{position:[0,20,5]},to:{position:[0,40,5]},navigation:{position:[0,30],direction:[0,1],sameLanes:1,oppositeLanes:1},start:{x:0,z:-20},end:{x:0,z:-40},length:20,dx:0,dz:-20};
+ const link={from:{position:[0,20,5]},to:{position:[0,40,5]},navigationAddress:{area:0,node:0},
+  navigation:{position:[0,30],direction:[0,1],sameLanes:1,oppositeLanes:1},start:{x:0,z:-20},end:{x:0,z:-40},length:20,dx:0,dz:-20};
  m.kind='gotoCoords';m.link=link;m.route=[];
  for(let i=0;i<50*7;i++)missions.step(1/50);
  expect(at).toEqual({x:0,y:0,z:0});
@@ -601,6 +1251,11 @@ test('a car that makes no headway through every recovery is set down on its rout
  missions.ground=()=>7.5;
  for(let i=0;i<50*10;i++)missions.step(1/50);
  expect((missions as any).unstuck).toBe(2);expect(at.y).toBe(8.5);
+ // If only a distant area is loaded, its nearest road is not a recovery point.
+ at={x:-2000,y:0,z:0};
+ for(let i=0;i<50*10;i++)missions.step(1/50);
+ expect(at).toEqual({x:-2000,y:0,z:0});
+ expect(missions.unstuck).toBe(2);
 });
 
 test.each([[0,0,0],[1,10,10],[2,20,20],[3,20,20],[4,0,0],[5,20,20],[6,10,20]])(
@@ -619,6 +1274,42 @@ test.each([[0,0,0],[1,10,10],[2,20,20],[3,20,20],[4,0,0],[5,20,20],[6,10,20]])(
   missions.roadHazards=()=>({peds:[point(8)],barriers:[{position:point(6),centre:point(6),radius:1}]});
   expect(driveLimit()).toBe(withBarrier);
  });
+
+test.each([false,true])('a mission car resolves a head-on standoff at a red light with player blocker %s',(playerBlocker)=>{
+ const missions=signalMissions([{trafficLightState:1}]),{car:c,raw}=signalDriver(),blocker=car(-2.7,5).car;
+ raw.car.body.linvel=()=>({x:0,y:0,z:0});
+ const rect=(nativeY:number,direction:number,vehicle:WorldCar)=>{
+  const point={x:-2.7,y:nativeY,z:0};
+  return {vehicle,position:point,centre:point,forward:{x:0,y:direction,z:0},moveSpeed:{x:0,y:0},front:2.4,back:2.4,halfWidth:1};
+ };
+ missions.traffic=()=>[rect(0,-1,c),rect(-5,1,blocker)];
+ missions.player=()=>({position:{x:0,y:0,z:0},vehicle:playerBlocker?blocker:undefined,velocity:{x:0,y:0,z:0}});
+ const drive=missions.gotoCoords(c,{x:0,y:0,z:60},{cruise:20,style:0});
+ missions.step(.02,undefined,12000);
+ expect(drive.roadControl).toMatchObject({light:true,trafficSpeed:0});
+ missions.step(.02,undefined,27000);
+ expect(drive.roadControl?.trafficSpeed).toBe(0);
+ missions.step(.02,undefined,27001);
+ expect(drive.roadControl?.trafficSpeed).toBeCloseTo(playerBlocker?0:12);
+ expect(drive.roadControl?.light).toBe(playerBlocker);
+ expect(missions.autopilotSettings(c)?.drivingStyle).toBe(playerBlocker?0:2);
+});
+
+test('mission road scans share one live traffic sample per step',()=>{
+ const missions=signalMissions([]),first=signalDriver().car,second=signalDriver().car;
+ const rect=(x:number,vehicle:WorldCar)=>{
+  const point={x,y:0,z:0};
+  return {vehicle,position:point,centre:point,forward:{x:0,y:-1,z:0},moveSpeed:{x:0,y:0},front:2.4,back:2.4,halfWidth:1};
+ };
+ const traffic=vi.fn(()=>[rect(-2.7,first),rect(2.7,second)]);
+ missions.traffic=traffic;
+ const drives=[first,second].map(c=>missions.gotoCoords(c,{x:0,y:0,z:60},{cruise:20,style:0}));
+ missions.step(.02);
+ expect(drives.every(drive=>drive.roadControl!==undefined)).toBe(true);
+ expect(traffic).toHaveBeenCalledTimes(1);
+ missions.step(.02);
+ expect(traffic).toHaveBeenCalledTimes(2);
+});
 
 test.each([[6,0.2],[4.5,1]])('a pedestrian %f ahead queues brake %f for four seconds after the road scan',(distance,brake)=>{
  const missions=signalMissions([]),{car:c}=signalDriver();

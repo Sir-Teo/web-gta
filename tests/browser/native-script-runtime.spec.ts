@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
-/** CGame::Initialise starts MAIN.SCM. The published game boots the original script, runs its opening in the
- * frame loop and stops at the first command the runtime has not ported, which its snapshot reports. */
+import type {ScmRuntime} from '../../src/engine/ScmRuntime';
+/** CGame::Initialise starts MAIN.SCM, and the frame loop runs its opening and streamed threads. */
 test('the published game runs the original script’s opening',async({page})=>{
  test.setTimeout(300000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
@@ -8,14 +8,24 @@ test('the published game runs the original script’s opening',async({page})=>{
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:60000});
  await expect.poll(async()=>await page.evaluate(()=>(window as any).__game.scm()?.started??false),{timeout:30000}).toBe(true);
- // The opening runs its whole thread set. Nothing gives up any more, so the test waits for the last of the
- // threads to be started rather than for a thread to stop.
- await expect.poll(async()=>await page.evaluate(()=>((window as any).__game.scm()?.threads?.length??0)),{timeout:30000}).toBeGreaterThanOrEqual(26);
+ // Wait for the opening's main-script threads. Nearby streamed object scripts start independently.
+ await expect.poll(()=>page.evaluate(()=>{
+  const runtime:ScmRuntime=(window as any).__game.missionForProfiling().runtime;
+  return runtime.active.filter(({thread})=>!thread.isExternal).length;
+ }),{timeout:30000}).toBeGreaterThanOrEqual(26);
  // The intro plays two cutscenes and sets its own time of day while it does; waiting for them keeps this test
  // reading one moment of the script rather than whichever moment the machine happened to reach. PROLOG1 plays (22 s
  // at the airport) before PROLOG3 is asked for.
- await expect.poll(async()=>await page.evaluate(()=>((window as any).__game.scm()?.cutscenes??0)),{timeout:120000}).toBeGreaterThanOrEqual(2);
- const scm=await page.evaluate(()=>(window as any).__game.scm());
+ await expect.poll(()=>page.evaluate(()=>{
+  const scm=(window as any).__game.scm();
+  return scm.cutscenes>=2&&scm.requestedModels>0&&scm.areasCleared>0;
+ }),{timeout:120000}).toBe(true);
+ const {scm,threads,parachuteUsers}=await page.evaluate(()=>{
+  const game=(window as any).__game,runtime:ScmRuntime=game.missionForProfiling().runtime,scripts=runtime.game.streamedScripts;
+  const threads=runtime.active.filter(({thread})=>!thread.isExternal).map(({thread})=>thread.name);
+  const parachuteUsers=scripts.at(scripts.findStreamedScript('player_parachute')).users;
+  return {scm:game.scm(),threads,parachuteUsers};
+ });
  console.log('SCM '+JSON.stringify(scm));
  // The clock the script set, the relationships it declared and the wanted ceiling it chose.
  // The opening sets eight o'clock, and the intro then sets its own half past six, which is one of the fifty
@@ -37,19 +47,15 @@ test('the published game runs the original script’s opening',async({page})=>{
  expect(scm.stuntJumps).toBe(70);
  expect(scm.carGenerators).toBe(208);
  expect(scm.objects).toBeGreaterThan(0);
- // Each thread gives up on its own command rather than one of them stopping the whole script. MAIN now runs
- // far enough to start the whole external thread set, and each of those stops at the first thing it needs from
- // a world the browser does not yet answer for: the peds and vehicles a started game would already hold.
- // MAIN no longer gives up at all: the only thread that does is the intro, at the cutscene it wants to load.
- // Every command the script reaches is now handled, so no thread gives up and none stops the script.
  expect(scm.gaveUp).toEqual([]);
  // The intro asked for two cutscenes, a model and an area clear on its way through.
  expect(scm.cutscenes).toBe(2);
  expect(scm.requestedModels).toBeGreaterThan(0);
- // All twenty-seven threads the opening has started by PROLOG3 are running their own waits (PLCHUTE the last).
- expect(scm.threads.length).toBe(27);
- for(const name of ['A_CONT','APCHECK','COLLS','CRANES','GFAGNT','GYM','HJ','INTMAN','INTRO','MAIN','PLCHUTE','TRAINSL'])
-  expect(scm.threads.map((thread:{name:string})=>thread.name)).toContain(name);
+ expect(scm.areasCleared).toBeGreaterThan(0);
+ expect(threads).toHaveLength(26);
+ expect(threads).toEqual(expect.arrayContaining(['A_CONT','APCHECK','COLLS','CRANES','GFAGNT','GYM','HJ','INTMAN','INTRO','MAIN','TRAINSL']));
+ // MAIN streams player_parachute (PLCHUTE) only when the player has weapon 46, the parachute.
+ expect(parachuteUsers).toBe(0);
  // INTRO loaded its own block of mission text.
  expect(scm.missionText).toBe('INTRO1');
  // MAIN dressed the player and asked for their model to be rebuilt, and left them in control of themselves.
@@ -61,5 +67,7 @@ test('the published game runs the original script’s opening',async({page})=>{
  expect(scm.zonesTouched).toBe(292);
  // The script's own player creation point is recorded; the browser had already placed the player.
  expect(scm.playerStart).toMatchObject({x:2488.562255859375});
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.givePedWeapon(1,46,1));
+ await expect.poll(()=>page.evaluate(()=>(window as any).__game.scm().threads.some((t:{name:string})=>t.name==='PLCHUTE')),{timeout:30000}).toBe(true);
  expect(errors).toEqual([]);
 });

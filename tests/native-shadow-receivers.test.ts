@@ -5,6 +5,7 @@ import {installNativeCollision} from '../src/simulation/nativeCollision';
 import type {InstalledCollisionSource} from '../src/simulation/nativeScene';
 import type {ColModel} from '../src/assets/col';
 import type {IplInstance} from '../src/assets/ipl';
+import {placementMatrix} from '../src/assets/placement';
 const footprint={center:{x:2495,y:13,z:1687},side:{x:1,z:0},front:{x:0,z:1},depth:4};
 let world:RAPIER.World;
 beforeAll(async()=>RAPIER.init());afterEach(()=>world?.free());
@@ -13,7 +14,7 @@ function add(sources:Map<number,InstalledCollisionSource>,x=2495,light=0x35){
  const placement:IplInstance={modelId:1,modelName:'floor',instanceType:0,interior:0,position:[x,-1687,12],rotation:[0,0,0,1],lodIndex:-1};
  const model={spheres:[],boxes:[],mesh:{positions:new Float32Array([-2,-2,0,2,-2,0,2,2,0,-2,2,0]),indices:new Uint32Array([0,1,2,0,2,3]),materials:new Uint8Array([1,1]),lights:new Uint8Array([light,light])}} as unknown as ColModel;
  const installed=installNativeCollision(world,model,placement);
- installed.sources.forEach((source,handle)=>sources.set(handle,{source,placement,modelName:'floor',entityKind:'building'}));
+ installed.sources.forEach((source,handle)=>sources.set(handle,{source,placement,matrix:placementMatrix(placement),modelName:'floor',entityKind:'building'}));
  return installed;
 }
 test('spatially selects placed native meshes and excludes distant, unknown, sensor and moving geometry',()=>{

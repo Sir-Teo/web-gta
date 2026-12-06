@@ -3,9 +3,14 @@ import {test,expect} from '@playwright/test';
 for(const [area,name] of [['grove-street','Grove Street']]){
  test(`packaged CJ shadow follows movement, freezes on pause and survives context recovery in ${name}`,async({page})=>{
   test.setTimeout(90000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+   // Resume into free roam so the opening cutscene cannot take movement controls during the shadow check.
+   await page.addInitScript(()=>localStorage.setItem('web-gta.progress.v1',JSON.stringify({
+    version:1,savedLocation:{x:2493,y:-1683,z:13.3,heading:Math.PI,timeMinutes:480},
+   })));
   await page.goto(`/?area=${area}`);await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
   const state=()=>page.evaluate(()=>(window as any).__game.state());
   const pixels=()=>page.evaluate(()=>(window as any).__game.shadowPixelProbe());
+   await expect.poll(async()=>{const s=await state();return s.player.grounded&&!s.terrainHold&&s.fadeAlpha===0;}).toBe(true);
   await expect.poll(async()=>(await state()).nativeShadow.intensity).toBe(100);
   const start=await state();const first=await pixels();
   expect(first.changed).toBeGreaterThan(100);expect(first.brightened).toBe(0);expect(first.maxDarkening).toBeGreaterThan(0);

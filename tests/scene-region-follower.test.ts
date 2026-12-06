@@ -9,9 +9,42 @@ test('requests overlapping native XY windows only for eligible movement and comm
  expect(follower.request({x:130,z:-229.9},true)).toBeUndefined();expect(follower.request({x:130,z:-230},true)?.id).toBe(2);
  const snapshot=follower.snapshot();snapshot.region.x=999;expect(follower.snapshot().region.x).toBe(130);
 });
+test('replacement followers share request IDs while counting their own windows',()=>{
+ let next=0;const requestId=()=>++next;
+ const old=new SceneRegionFollower({x:0,y:0,radius:100},requestId);
+ const stale=old.request({x:40,z:0},true)!;
+ old.stop();
+ const current=new SceneRegionFollower({x:500,y:0,radius:100},requestId);
+ const fresh=current.request({x:540,z:0},true)!;
+ expect(current.snapshot()).toMatchObject({requests:1,pending:fresh.id});
+ expect(current.finish(stale.id,true)).toBe(false);
+ expect(current.finish(fresh.id,true)).toBe(true);
+ expect(current.snapshot().region.x).toBe(540);
+});
 test('an explicit stop rejects late responses and further requests',()=>{
  const follower=new SceneRegionFollower({x:0,y:0,radius:50});follower.request({x:30,z:0},true);follower.stop();
  expect(follower.finish(1,true)).toBe(false);expect(follower.request({x:100,z:0},true)).toBeUndefined();expect(follower.snapshot()).toMatchObject({enabled:false,pending:null,requests:1,region:{x:0,y:0}});
+});
+test('camera coverage compares the entire detail circle with the installed window',()=>{
+ const follower=new SceneRegionFollower({x:100,y:200,radius:180});
+ expect(follower.coversArea({x:100,z:-260},120)).toBe(true);
+ expect(follower.coversArea({x:100,z:-261},120)).toBe(false);
+ const next=follower.request({x:100,z:-300},true)!;
+ expect(follower.coversArea({x:100,z:-300},120)).toBe(false);
+ follower.finish(next.id,true);
+ expect(follower.coversArea({x:100,z:-300},120)).toBe(true);
+});
+test('a script destination keeps a pending window only when it covers the new position',()=>{
+ const follower=new SceneRegionFollower({x:0,y:0,radius:100});
+ const first=follower.request({x:160,z:0},true)!;
+ expect(follower.discardPendingOutside({x:165,z:0})).toBeUndefined();
+ expect(follower.discardPendingOutside({x:0,z:0})).toBe(first.id);
+ expect(follower.snapshot()).toMatchObject({pending:null,failures:0,region:{x:0}});
+ const next=follower.request({x:400,z:0},true)!;
+ expect(follower.finish(first.id,false)).toBe(false);
+ expect(follower.finish(first.id,true)).toBe(false);
+ expect(follower.finish(next.id,true)).toBe(true);
+ expect(follower.snapshot()).toMatchObject({pending:null,failures:0,region:{x:400}});
 });
 test('a failed window retries after its backoff and following stops only after repeated failures',()=>{
  const follower=new SceneRegionFollower({x:0,y:0,radius:50});
@@ -81,12 +114,17 @@ test('distant scenery radius changes independently without widening the collisio
  expect(()=>follower.setRadius(400,399)).toThrow('distant');
 });
 
-test('a primed follower asks for the window it stands in once, ignoring the prefetch distance',()=>{
+test('a primed follower asks for the window it stands in and retries it while stationary',()=>{
  const follower=new SceneRegionFollower({x:0,y:0,radius:100});
  expect(follower.request({x:5,z:0},true,{x:0,z:0})).toBeUndefined();
  follower.primeNext=true;
- const primed=follower.request({x:5,z:0},true,{x:0,z:0})!;expect(primed.region.x).toBe(5);
- follower.finish(primed.id,true);
+ const primed=follower.request({x:5,z:0},true,{x:0,z:0},1000)!;expect(primed.region.x).toBe(5);
+ follower.finish(primed.id,false,1000);
+ const retryAt=1000+REGION_RETRY_MS[0];
+ expect(follower.request({x:5,z:0},true,undefined,retryAt-1)).toBeUndefined();
+ const retry=follower.request({x:5,z:0},true,undefined,retryAt);
+ expect(retry).toMatchObject({id:2,region:primed.region});
+ follower.finish(retry!.id,true);
  expect(follower.primeNext).toBe(false);expect(follower.request({x:6,z:0},true,{x:0,z:0})).toBeUndefined();
 });
 test('following that gave up after repeated failures restarts on retry; a stopped follower does not',()=>{

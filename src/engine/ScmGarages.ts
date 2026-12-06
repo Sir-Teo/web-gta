@@ -148,6 +148,8 @@ export interface StoredCar {
  forward:[number,number,number];
  /** m_nPrimaryColor to m_nQuaternaryColor. */
  colours:[number,number,number,number];
+ /** The two m_anExtras bytes (iOS save offsets 0x37–0x38), with −1 for an empty slot. */
+ components?:readonly [number,number];
  /** m_nStoredCarFlags: 1 bullet proof, 2 fire proof, 4 explosion proof, 8 collision proof, 16 melee proof, 128 nitro
   * fitted. */
  flags:number;
@@ -190,7 +192,12 @@ export function readStoredCar(value:unknown):StoredCar|undefined{
  const ints=(a:unknown,n:number)=>Array.isArray(a)&&a.length===n&&a.every(x=>Number.isInteger(x));
  if(!v||!Number.isInteger(v.model)||!(v.model!>0)||!Array.isArray(v.position)||v.position.length!==3||!v.position.every(Number.isFinite)||!ints(v.forward,3)||!ints(v.colours,4)||!Number.isInteger(v.flags)||!Number.isInteger(v.nitroBoosts))return undefined;
  const bomb=Number.isInteger(v.bomb)&&v.bomb!>0&&v.bomb!<=5?v.bomb:undefined;
- return {model:v.model!,position:[...v.position] as StoredCar['position'],forward:[...v.forward!] as StoredCar['forward'],colours:[...v.colours!] as StoredCar['colours'],flags:v.flags!,nitroBoosts:v.nitroBoosts!,...(bomb?{bomb}:{})};
+ const components=v.components;
+ const hasComponents=ints(components,2)&&components!.every(x=>x>=-128&&x<=127&&x!==-2);
+ const mods=Array.isArray(v.mods)&&v.mods.every(x=>Number.isInteger(x)&&x>0&&x<=32767)?v.mods:undefined;
+ const paintjob=Number.isInteger(v.paintjob)&&v.paintjob!>=0&&v.paintjob!<=255?v.paintjob:undefined;
+ return {model:v.model!,position:[...v.position] as StoredCar['position'],forward:[...v.forward!] as StoredCar['forward'],colours:[...v.colours!] as StoredCar['colours'],flags:v.flags!,nitroBoosts:v.nitroBoosts!,
+  ...(bomb?{bomb}:{}),...(hasComponents?{components:[components![0],components![1]]}:{}),...(mods?{mods:[...mods]}:{}),...(paintjob!==undefined?{paintjob}:{})};
 }
 /** The garage types CGarage::Update moves the doors of by the player and a target car (iOS 0x1001b2a00): the tuning
  * shops (36 Loco Low Co, 37 Wheel Arch Angels, 38 Transfender), the mission garages (1 ONLY_TARGET_VEH, 14, 20, 21,
@@ -248,16 +255,12 @@ export interface GarageHideoutWorld {
  carsInside(garage:ScmGarage):number;
  /** IsAnyCarBlockingDoor: a vehicle half in and half out. */
  carBlockingDoor(garage:ScmGarage):boolean;
- /** StoreAndRemoveCarsForThisHideOut's world part (reversed, 0x449900): every vehicle with its middle in the box that
-  * is not a mission's is taken out of the world, and of those without a sphere a unit outside it the first `max` come
-  * back stored (CStoredCar::StoreCar). Without it the garage keeps no cars of its own. */
- removeCarsInside?(garage:ScmGarage,max:number):StoredCar[];
+ /** Inspect the cars a garage will keep and remove. For a checkpoint, also include the first car blocking the door
+  * and reserve removals across all garages before serializing. */
+ planCarStorage?(garage:ScmGarage,max:number,reserved?:Set<object>):{kept:StoredCar[];remove():void};
  /** CStoredCar::RestoreCar with CWorld::Add: true once the car stands in the world again (or never can), false while
   * it is still being made. An impound's car is also set on its wheels (PlaceOnRoadProperly) and marked impounded. */
  restoreCar?(car:StoredCar,impound?:boolean):boolean;
- /** RemoveCarsBlockingDoorNotInside (iOS 0x1001b6b48): from the pool's end, the first vehicle touching the box with
-  * its middle out of it, not locked and deletable, removed. */
- removeCarBlockingDoor?(garage:ScmGarage):void;
  /** For a full garage: whether the player's vehicle (FindPlayerEntity) is under `distance` from one of the garage's
   * doors (FindDoorsWithGarage) in x and y. */
  playerNearDoor?(garage:ScmGarage,distance:number):boolean;
@@ -492,10 +495,11 @@ export class ScmGarages {
  /** StoreAndRemoveCarsForThisHideOut (0x449900, reversed): the slot cleared and refilled with the cars the world gives
   * up (at most four). */
  private storeAndRemoveCarsForThisHideOut(garage:ScmGarage,world:GarageHideoutWorld,max=STORED_CARS_PER_GARAGE){
-  const slot=this.storedCars[hideOutSlot(garage.type)];if(!slot||!world.removeCarsInside)return;
-  const kept=world.removeCarsInside(garage,max);
-  for(let i=0;i<STORED_CARS_PER_GARAGE;i++)slot[i]=kept[i]??null;
+  const index=hideOutSlot(garage.type);if(!this.storedCars[index])return;
+  const plan=world.planCarStorage?.(garage,max);if(!plan)return;
+  plan.remove();this.storedCars[index]=this.storageSlot(plan.kept);
  }
+ private storageSlot(kept:readonly StoredCar[]){return Array.from({length:STORED_CARS_PER_GARAGE},(_,i)=>kept[i]??null);}
  /** CGarage::Update's impound case (types 33 to 35; iOS 0x1001b2d40, unreversed in the reference). The lot has no
   * door to move: its state says whether its cars are out. Shut, with the player (FindPlayerCoors) within 60 units of
   * its footprint in x and y and between its floor and 2 units under its roof, the kept cars are lined up in it
@@ -553,13 +557,23 @@ export class ScmGarages {
   * its cars kept and those in its doorway cleared, before the game saves. (gta-reversed's 0x44A170 asks for an open
   * door; the iOS executable for any not closed.) */
  closeHideOutGaragesBeforeSave(){
-  const world=this.hideouts;
+  this.prepareHideoutSave().commit();
+ }
+ prepareHideoutSave(){
+  const storedCars=this.storedCars.slice(),reserved=new Set<object>(),updates:(()=>void)[]=[];
   for(const garage of this.garages){
    if(!isHideOutGarageType(garage.type)||garage.doorState===GARAGE_DOOR_CLOSED)continue;
-   garage.doorState=GARAGE_DOOR_CLOSED;
-   if(world){this.storeAndRemoveCarsForThisHideOut(garage,world);world.removeCarBlockingDoor?.(garage);}
-   garage.doorPosition=0;
+   const index=hideOutSlot(garage.type),plan=this.hideouts?.planCarStorage?.(garage,STORED_CARS_PER_GARAGE,reserved);
+   const row=plan&&storedCars[index]?this.storageSlot(plan.kept):undefined;
+   if(row)storedCars[index]=row;
+   updates.push(()=>{
+    garage.doorState=GARAGE_DOOR_CLOSED;
+    plan?.remove();
+    if(row)this.storedCars[index]=row;
+    garage.doorPosition=0;
+   });
   }
+  return {storedCars,commit:()=>{for(const update of updates.splice(0))update();}};
  }
  /** RestoreCarsForThisHideOut (iOS 0x1001b6efc): each stored car put back (RestoreCar), its place cleared once it
   * stands; true when the slot is empty. */

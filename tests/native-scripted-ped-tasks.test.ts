@@ -1,5 +1,5 @@
 import {describe,expect,test} from 'vitest';
-import {ACHIEVE_HEADING_TOLERANCE,achieveHeadingStep,goToPointArrived,goToPointMoveState,nativeHeadingDegrees,nextRoutePoint,patrolRouteStart,scriptedPedOrder,slideToCoordStep,type ScriptedTaskWorld} from '../src/simulation/nativeScriptedPedTasks';
+import {ACHIEVE_HEADING_TOLERANCE,achieveHeadingStep,goToPointArrived,goToPointCircled,goToPointMoveState,nativeHeadingDegrees,nextRoutePoint,patrolRouteStart,scriptedPedOrder,slideToCoordStep,type ScriptedTaskWorld} from '../src/simulation/nativeScriptedPedTasks';
 import type {ScmScriptedTask} from '../src/engine/ScmThread';
 
 const world=(peds:Record<number,{x:number;y:number;z:number}>,self={x:0,y:0,z:0}):ScriptedTaskWorld=>
@@ -155,6 +155,17 @@ describe('the tasks a script gives a ped',()=>{
   expect(goToPointArrived(.4,undefined,.5,0)).toBe(true);
  });
 
+ test('a go-to-point tracks both sides of each axis only at the target height',()=>{
+  const task={targetSides:0};
+  expect(goToPointCircled(task,1,0,0)).toBe(false);
+  expect(goToPointCircled(task,0,1,1.9)).toBe(false);
+  expect(goToPointCircled(task,-1,-1,2)).toBe(false);
+  expect(goToPointCircled(task,-1,0,0)).toBe(false);
+  expect(goToPointCircled(task,0,-1,undefined)).toBe(true);
+  expect(goToPointCircled(task,0,0,-2)).toBe(false);
+  expect(goToPointCircled({targetSides:0},0,-1,0)).toBe(false);
+ });
+
  test('killing a ped on foot needs the target to exist, and lasts until it dies or for the timed form’s time',()=>{
   const task=(target:number,time:number):ScmScriptedTask=>({kind:'killPedOnFoot',target,time,flags:0,actionDelay:0,actionChance:0,mustBeOnFoot:true});
   expect(scriptedPedOrder(task(3,-1),world({3:{x:1,y:1,z:0}}))).toEqual({kind:'killPed',target:3,seconds:Infinity});
@@ -221,7 +232,7 @@ describe('the tasks a script gives a ped',()=>{
   expect(scriptedPedOrder({kind:'killPedOnFootTimed',target:3,time:2000},w)).toEqual({kind:'killPed',target:3,seconds:2});
   expect(scriptedPedOrder({kind:'scratchHead'},w)).toMatchObject({kind:'playAnim',name:'XPRESSscratch',loop:false});
   expect(scriptedPedOrder({kind:'handsUp',time:3000},w)).toMatchObject({kind:'playAnim',name:'handsup',keepLastFrame:true,release:true,seconds:3});
-  expect(scriptedPedOrder({kind:'goToCoordAnyMeans',x:1,y:2,z:3,speed:6,vehicle:-1},w)).toMatchObject({kind:'goToPoint',x:1,y:2,moveState:6});
+  expect(scriptedPedOrder({kind:'goToCoordAnyMeans',x:1,y:2,z:3,speed:6,vehicle:-1},w)).toEqual({kind:'followNodeRoute',x:1,y:2,z:3,moveState:6,seconds:Infinity,tolerance:.5,keepNodesHeadingAway:false});
   // iOS 0x1001e8d64: -1 is 50000 ms (then the ped is put on the target), -2 no limit; the radius form's radius is the
   // target tolerance.
   expect(scriptedPedOrder({kind:'followPathNodesToCoord',x:1,y:2,z:3,speed:4,time:-1},w)).toEqual({kind:'followNodeRoute',x:1,y:2,z:3,moveState:4,seconds:50,tolerance:undefined});

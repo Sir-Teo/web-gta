@@ -1,5 +1,5 @@
 import {expect,test} from 'vitest';
-import {PORT_LAYOUTS,PORT_SIZE,goFullscreen,portStickTravel,isTabletScreen,offerInstall,portLayoutFile,suggestHomeScreen,wantsTouchControls,type PortLayoutFile} from '../src/input/TouchControls';
+import {PORT_LAYOUTS,PORT_SIZE,goFullscreen,portStickTravel,isTabletScreen,offerInstall,portLayoutFile,wantsTouchControls,type PortLayoutFile} from '../src/input/TouchControls';
 import {Input} from '../src/input/Input';
 test('touch controls show on a coarse pointer, and the address can force them either way',()=>{
  expect(wantsTouchControls('',true)).toBe(true);expect(wantsTouchControls('',false)).toBe(false);
@@ -12,13 +12,14 @@ test('the touch stick reads as an analog stick, and held buttons read as their k
  expect(input.axes()).toMatchObject({x:0,y:0,forward:false,back:false});
  // Marked as the touch stick's, which the vehicles steer on the port's curve (a pad's stick is not).
  input.stick={x:.5,y:.8};expect(input.axes()).toEqual({x:.5,y:.8,forward:true,back:false,touchStick:true});
+ expect(input.vehiclePedals()).toEqual({accelerate:.8,reverse:0});
  input.stick={x:0,y:-.6};expect(input.axes()).toMatchObject({forward:false,back:true});
  // A thumb resting in the dead zone is no push.
  input.stick={x:.05,y:.05};expect(input.axes()).toMatchObject({x:0,y:0});
  // At the wheel the Gas and Brake pedals drive whatever the stick's push: full lock to the side still accelerates.
  input.stick={x:1,y:0};input.hold('KeyW');expect(input.axes()).toEqual({x:1,y:1,forward:true,back:false,touchStick:true});
  input.release('KeyW');input.hold('KeyS');expect(input.axes()).toEqual({x:1,y:-1,forward:false,back:true,touchStick:true});
- input.hold('KeyW');expect(input.axes()).toMatchObject({forward:true,back:true});input.release('KeyW');input.release('KeyS');
+ input.hold('KeyW');expect(input.axes()).toMatchObject({forward:true,back:true});expect(input.vehiclePedals()).toEqual({accelerate:1,reverse:1});input.release('KeyW');input.release('KeyS');
  input.stick=undefined;input.hold('KeyF');expect(input.down('KeyF')).toBe(true);expect(input.consume('KeyF')).toBe(true);expect(input.consume('KeyF')).toBe(false);
  input.release('KeyF');expect(input.down('KeyF')).toBe(false);
  input.tap('KeyM');expect(input.down('KeyM')).toBe(false);expect(input.consume('KeyM')).toBe(true);
@@ -42,15 +43,6 @@ test('starting on a phone takes the screen and holds it sideways, and a refusal 
  // A refused request does not throw out of the menu's button.
  const refused={requestFullscreen:async()=>{throw new TypeError('Permissions check failed');}} as unknown as Element;
  await expect(goFullscreen(refused,{fullscreenElement:null},orientation)).resolves.toBeUndefined();
-});
-test('an iPhone in its browser is told the home screen plays full screen, not once it plays from there or can go fullscreen',()=>{
- const iphone={userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'};
- expect(suggestHomeScreen({},iphone,false)).toBe(true);
- // Opened from the home screen (navigator.standalone, or the manifest's display mode).
- expect(suggestHomeScreen({},{...iphone,standalone:true},false)).toBe(false);expect(suggestHomeScreen({},iphone,true)).toBe(false);
- // A browser that can take the screen itself, and an Android phone.
- expect(suggestHomeScreen({requestFullscreen:()=>{}},iphone,false)).toBe(false);
- expect(suggestHomeScreen({},{userAgent:'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36'},false)).toBe(false);
 });
 test('Android\'s install offer is held for the menu\'s button, which takes it once',async()=>{
  const target=new EventTarget(),button={hidden:true,onclick:null as null|(()=>void)},prompted:string[]=[];
@@ -78,7 +70,7 @@ test('each layout puts the buttons at its own file\'s widgets, sized as the port
  // SCALE_SMALL, _MEDIUM, _LARGE and _LARGER from the executable.
  expect(PORT_SIZE).toEqual({small:17,medium:24,large:29,larger:32});
  const phone=PORT_LAYOUTS.TouchDefaultPhoneWidescreen;
- expect(phone.foot).toMatchObject({fire:[607,310,'medium'],aim:[553,310,'medium'],enter:[607,246,'medium'],sprint:[603,381,'large'],jump:[554,245,'medium'],crouch:[501,245,'medium'],reload:[501,310,'medium']});
+ expect(phone.foot).toMatchObject({fire:[607,310,'medium'],aim:[553,310,'medium'],enter:[607,246,'medium'],sprint:[603,381,'large'],jump:[554,245,'medium'],crouch:[501,245,'medium']});
  expect(phone.vehicle).toMatchObject({gas:[602,380,'large'],reverse:[541,381,'large'],sprint:[614,191,'small'],'steer-left':[36,380,'large']});
  // A drive-by's ◀ Look and Look ▶ are the port's VEHICLE_SHOOT_LEFT and _RIGHT widgets, above the steering arrows.
  expect(phone.vehicle).toMatchObject({'look-left':[42,310,'medium'],'look-right':[97,310,'medium']});

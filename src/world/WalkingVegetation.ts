@@ -5,33 +5,14 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import {requireAsset} from '../assets/binary';
 import {NativeProcObjects} from '../render/NativeProcObjects';
 import {NativeProcPlacementManager} from './NativeProcPlacementManager';
-import type {readNativeProcAssets} from '../assets/nativeProcAssets';
 import {Group,Frustum,Matrix4,Sphere,Vector3,type PerspectiveCamera} from 'three';
 import type {ScenePart} from '../assets/scene';
-import {readNativeVegetationFolder,validateNativeVegetationFiles} from '../assets/nativeVegetationFolder';
+import type {SceneVegetation} from '../assets/nativeVegetationFolder';
 import {WindowsCrtRandom} from '../core/WindowsCrtRandom';
 import {nativeScenePlantEntities} from './nativeScenePlants';
 import {NativeVegetationScene} from './NativeVegetationScene';
 import {nativeGrassWind,type NativeGrassWindState} from './nativeGrassWind';
 import {windowsCrtGrassSamples} from './windowsCrtGrassSamples';
-export type WalkingVegetationPackage=Awaited<ReturnType<typeof readNativeVegetationFolder>> & {proceduralAssets?:Awaited<ReturnType<typeof readNativeProcAssets>>};
-export async function readSceneVegetation(environment:unknown):Promise<WalkingVegetationPackage|undefined>{
- if(!environment||typeof environment!=='object'||!('vegetation' in environment)||environment.vegetation===undefined)return;
- validateNativeVegetationFiles(environment.vegetation);return readNativeVegetationFolder(environment.vegetation);
-}
-/** readSceneVegetation for a caller that receives the same package with every streamed window: parses it once
- * (four data files and a CPU-decoded grass dictionary) and hands each window its own shallow copy, since a window
- * sets its procedural assets on the package. A different file set (path, size, date) is read afresh. */
-export function sceneVegetationReader(){
- let key:string|undefined,cached:Promise<WalkingVegetationPackage|undefined>|undefined;
- return async(environment:unknown):Promise<WalkingVegetationPackage|undefined>=>{
-  if(!environment||typeof environment!=='object'||!('vegetation' in environment)||environment.vegetation===undefined)return;
-  const files=environment.vegetation as readonly {path:string;file:File}[];
-  const next=Array.isArray(files)?files.map(f=>`${f?.path}:${f?.file?.size}:${f?.file?.lastModified}`).join('|'):undefined;
-  if(next===undefined||next!==key||!cached){key=next;cached=readSceneVegetation(environment);cached.catch(()=>{if(key===next)key=cached=undefined;});}
-  const data=await cached;return data&&{...data};
- };
-}
 
 /** Current PC compatibility policy, not a retail-state reconstruction: seeded
  * CRT samples, cyclic eight-phase updates, full cache scan every 32 view updates,
@@ -46,8 +27,9 @@ export class WalkingVegetation {
  private windState:NativeGrassWindState={milliseconds:0,wind:0,seed:0};
  private bending=0;
  private frustum=new Frustum();private projection=new Matrix4();private position=new Vector3();private sphere=new Sphere();
- constructor(parts:ScenePart[],data:WalkingVegetationPackage,area:number,world?:RAPIER.World,sources?:Map<number,InstalledCollisionSource>){
-  const random=new WindowsCrtRandom(1),entities=nativeScenePlantEntities(parts,data.surfaceInfo,data.objects,area);
+ constructor(parts:ScenePart[],data:SceneVegetation,area:number,world?:RAPIER.World,sources?:Map<number,InstalledCollisionSource>,
+  collisionIndices?:readonly (readonly number[])[]){
+  const random=new WindowsCrtRandom(1),entities=nativeScenePlantEntities(parts,data.surfaceInfo,data.objects,area,collisionIndices);
   let hooks={randomSample:()=>random.nextUnit(),addObjects:()=>false,removeObjects:()=>{}} as import('./NativePlantPool').NativePlantPoolHooks;
   try{
    if(data.proceduralAssets){

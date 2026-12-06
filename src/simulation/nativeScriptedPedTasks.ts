@@ -1,4 +1,4 @@
-import {followRouteSeconds} from './nativeFollowNodeRoute';
+import {followRouteSeconds,FOLLOW_NODE_TARGET_TOLERANCE} from './nativeFollowNodeRoute';
 import type {ScmScriptedTask} from '../engine/ScmThread';
 /* What a script's task asks of a ped, in the script's own terms.
  *
@@ -32,6 +32,8 @@ export type ScriptedPedOrder=
  /** CTaskComplexKillPedOnFoot: attack a ped (a script handle, the player's included) until it is dead or gone, or for
   * `seconds`. */
  |{kind:'killPed';target:number;seconds:number}
+ /** CTaskComplexArrestPed tracks its target as they move between a vehicle and the ground. */
+ |{kind:'arrestPed';target:number}
  /** CTaskSimpleRunNamedAnim: a clip from a script's animation block, looped or once (then held on its last frame
   * or let go), for `seconds` when the script gives a time. */
  |{kind:'playAnim';file:string;name:string;loop:boolean;keepLastFrame:boolean;seconds:number;
@@ -125,7 +127,7 @@ export type ScriptedPedOrder=
  |{kind:'destroyCar';vehicle:number}
  /** CTaskComplexFollowNodeRoute: along the ped path nodes to a point at eMoveState, or straight at it when it is near
   * and clear; put on the point when `seconds` run out. */
- |{kind:'followNodeRoute';x:number;y:number;z:number;moveState:number;seconds:number;tolerance?:number}
+ |{kind:'followNodeRoute';x:number;y:number;z:number;moveState:number;seconds:number;tolerance?:number;keepNodesHeadingAway?:boolean}
  /** CTaskSimpleSwim (TASK_SWIM_TO_COORD): the ped swims to the point and treads water there, until it stands out of
   * the water. */
  |{kind:'swim';x:number;y:number;z:number}
@@ -191,6 +193,7 @@ export function scriptedPedOrder(task:ScmScriptedTask,world:ScriptedTaskWorld):S
   case 'pause':return {kind:'standStill',seconds:seconds(task.time)};
   case 'stayInSamePlace':return {kind:'stayInSamePlace',state:task.state};
   case 'achieveHeading':return {kind:'achieveHeading',degrees:((task.heading%360)+360)%360};
+  case 'simpleSlideToCoord':return {kind:'slideToCoord',x:task.x,y:task.y,z:task.z,degrees:task.heading,speed:task.slideSpeed};
   case 'turnToFaceCoord':{
    const from=world.self();
    return {kind:'achieveHeading',degrees:nativeHeadingDegrees(task.x-from.x,task.y-from.y)};
@@ -221,6 +224,7 @@ export function scriptedPedOrder(task:ScmScriptedTask,world:ScriptedTaskWorld):S
   // The attack style flags, the action delay and chance, and the must-be-on-foot bit are not modelled: the ped
   // fights with the browser's own armed and melee combat.
   case 'killPedOnFoot':return world.ped(task.target)?{kind:'killPed',target:task.target,seconds:seconds(task.time)}:undefined;
+  case 'arrestPed':return {...task};
   // The blend delta and the X and Y root locks are not modelled: the clip replaces the pose at once and the ped stays
   // where it stands. The interruptable bit is kept for the player, whose fall it holds off.
   case 'playAnim':return {kind:'playAnim',file:task.animationFile,name:task.animationName,loop:task.loop,keepLastFrame:task.keepLastFrame,
@@ -244,8 +248,12 @@ export function scriptedPedOrder(task:ScmScriptedTask,world:ScriptedTaskWorld):S
   case 'leaveCarImmediately':return {kind:'leaveCar',vehicle:task.vehicle,immediately:true};
   case 'swimToCoord':return {kind:'swim',x:task.x,y:task.y,z:task.z};
   case 'followPathNodesToCoord':return {kind:'followNodeRoute',x:task.x,y:task.y,z:task.z,moveState:task.speed,seconds:followRouteSeconds(task.time),tolerance:task.radius};
-  case 'goToCoordAnyMeans':return {kind:'goToPoint',x:task.x,y:task.y,z:task.z,moveState:task.speed,radius:GO_STRAIGHT_TARGET_RADIUS,
-   moveStateRadius:GO_STRAIGHT_MOVE_STATE_RADIUS,seconds:Number.POSITIVE_INFINITY};
+  case 'goToCoordAnyMeans':{
+   const {x,y,z,speed:moveState,vehicle}=task;
+   // CTaskComplexGoToPointAnyMeans starts CTaskComplexFollowNodeRoute on foot with no named car (iOS 0x10040bdf0).
+   if(vehicle===-1)return {kind:'followNodeRoute',x,y,z,moveState,seconds:Infinity,tolerance:FOLLOW_NODE_TARGET_TOLERANCE,keepNodesHeadingAway:false};
+   return {kind:'goToPoint',x,y,z,moveState,radius:GO_STRAIGHT_TARGET_RADIUS,moveStateRadius:GO_STRAIGHT_MOVE_STATE_RADIUS,seconds:Infinity};
+  }
   case 'goToObject':return world.objectPosition?.(task.object)?{kind:'gotoObject',point:()=>world.objectPosition?.(task.object),radius:task.radius,seconds:followRouteSeconds(task.time)}:undefined;
   case 'gotoPed':return world.ped(task.target)?{kind:'gotoPed',target:task.target,radius:task.radius,seconds:followRouteSeconds(task.time)}:undefined;
   // AUTHORED: CTaskComplexFollowPedFootsteps is unreversed past its constructor (which sets PEDMOVE_WALK and a point
@@ -335,6 +343,16 @@ export function goToPointMoveState(moveState:number,distance:number,moveStateRad
 export function goToPointArrived(distance:number,heightGap:number|undefined,radius:number,step:number){
  return distance<radius&&(heightGap===undefined||Math.abs(heightGap)<2)||distance<=step;
 }
+/** CTaskSimpleGoTo::HasCircledTarget (0x667A10). The task remembers which sides of both horizontal axes the ped
+ * has reached at the target's height. Detouring can complete the walk outside the regular arrival radius. */
+export function goToPointCircled(task:{targetSides:number},xGap:number,zGap:number,heightGap:number|undefined){
+ if(heightGap!==undefined&&Math.abs(heightGap)>=2)return false;
+ if(xGap>0)task.targetSides|=1;
+ else if(xGap<0)task.targetSides|=2;
+ if(zGap>0)task.targetSides|=4;
+ else if(zGap<0)task.targetSides|=8;
+ return task.targetSides===15;
+}
 /** CTaskComplexFollowPointRoute::GetSubTaskType once a point is reached: the next index, or the route's turn at its
  * end by mode (reversing the points for RETURN's first pass and BACK_AND_FORTH), or nothing when it is over. */
 export function nextRoutePoint(route:{points:{x:number;y:number;z:number}[];at:number;mode:number;traversals:number;anims?:unknown[]}){
@@ -368,7 +386,7 @@ export function patrolRouteStart(points:readonly {x:number;y:number;z:number}[],
 }
 /** CTaskSimpleSlideToCoord's reach, 0.05 squared ([0x100592d64]), and the heading it must be turned to within, 0.1 rad
  * ([0x10058cb80]). */
-export const SLIDE_REACHED_SQ=.0025,SLIDE_HEADING_TOLERANCE=.1;
+export const SLIDE_REACHED_SQ=.0025,SLIDE_HEADING_TOLERANCE=.1,SLIDE_DURATION=2;
 /** One step of CTaskSimpleSlideToCoord::ProcessPed (iOS 0x10040d958): until within 0.05 of the point the ped's moving
  * shift is the way left times the task's speed, once a game frame (30 fps here), so it closes that share of the gap
  * each frame; within it, none. The caller ends the task within reach and turned, or after its two seconds. */

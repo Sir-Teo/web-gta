@@ -16,25 +16,23 @@ test('the Los Santos bomb shop fits a timed bomb for $500, and the car-gun butto
  await endStoryMission(page);
  await expect.poll(async()=>(await state(page)).player.grounded,{timeout:60000}).toBe(true);
  await expect.poll(()=>page.evaluate(()=>!!(window as any).__game.fleet()),{timeout:60000}).toBe(true);
- // CJ on the pavement west of the shop first, so the window around it streams in and the door is found. (The ground
- // is looked for from below the roofs there.)
- await page.evaluate(()=>{const g=(window as any).__game;g.placePlayer(1829.9,g.groundAt(1829.9,1858.1,20)+.05,1858.1);});
- await expect.poll(async()=>{const s=await state(page);return !s.terrainHold&&s.player.grounded;},{timeout:120000}).toBe(true);
+ // Use the script's placement so the terrain streams in before the player can fall through it.
+ await page.evaluate(()=>{(window as any).__game.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,1829.9,-1858.1,12.55);});
+ await expect.poll(async()=>{const s=await state(page);return !s.terrainHold&&s.player.grounded&&s.player.health>0;},{timeout:120000}).toBe(true);
  await expect.poll(async()=>(await shop(page)).doors,{timeout:120000,intervals:[2000]}).toBeGreaterThan(0);
  // The shop stands open, as it does from the start.
  expect((await shop(page)).doorState).toBe(1);
- // A Landstalker made out in the street facing north (as a script makes a car, at a given height), CJ in it from its
- // west side (the shop is too narrow to open a door in), and the car then set down in the middle of the shop facing
- // east, his money made up to $1000.
+ // Start CJ in a Landstalker outside the shop, then position the occupied car in the bay facing east.
  const landstalker=(page:Page)=>page.evaluate(()=>{const car=[...(window as any).__game.fleet().cars].find((c:any)=>c.modelId===400&&!c.disposed&&c.missionCar);
   return car&&{handle:car.car.body.handle,bomb:car.bombOnBoard,timer:car.bombTimerMs,byPlayer:car.bombInstalledByPlayer,wrecked:car.wrecked};});
- await page.evaluate(async()=>{const g=(window as any).__game;await g.fleet().spawnScriptCar(400,{x:1825.5,y:g.groundAt(1825.5,1858.1,20),z:1858.1},0);});
+ const car=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling();
+  return m.vehicles.create(400,{x:1825.5,y:-1858.1,z:g.groundAt(1825.5,1858.1,20)},0);
+ });
  await expect.poll(()=>landstalker(page),{timeout:60000}).toBeTruthy();
  expect((await landstalker(page))!.bomb).toBe(0);
- await page.evaluate(()=>{const g=(window as any).__game;g.placePlayer(1823.2,g.groundAt(1823.2,1858.1,20)+.05,1858.1);g.turnPlayer(Math.PI/2);});
- await expect.poll(async()=>{const s=await state(page);return !s.terrainHold&&s.player.grounded;},{timeout:30000}).toBe(true);
- await page.locator('canvas.world').click({position:{x:400,y:300}});
- await page.keyboard.press('KeyF');
+ await page.waitForFunction(car=>(window as any).__game.missionForProfiling().vehicles.entity(car)?.wheelsOnGround===4,car);
+ await page.evaluate(car=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(1,car),car);
  await expect.poll(async()=>(await state(page)).carEntry.phase,{timeout:60000}).toBe('seated');
  await page.evaluate(handle=>{const g=(window as any).__game;g.sim.money=1000;g.placeFleetCar(`handle:${handle}`,1850.5,g.groundAt(1850.5,1856.3,15)+1.2,1856.3,-Math.PI/2);},(await landstalker(page))!.handle);
  // The door comes down on him, and two seconds later goes up on the fitted bomb.

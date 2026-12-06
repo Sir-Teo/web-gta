@@ -55,7 +55,7 @@ test('native parachute canopy binds, deploys, and limits descent',async({page})=
   const [{openWorldPedestrians},{NativeCharacter},{WeaponSystem},{WeaponView},{Simulation},{THREE,RAPIER}]=await Promise.all(['/src/assets/worldPedestrians.ts','/src/render/NativeCharacter.ts','/src/weapons/WeaponSystem.ts','/src/weapons/WeaponView.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
   await RAPIER.init();const base=new URL('/play/world/',location.href).href,catalog=await openWorldPedestrians(base),owner=new NativeCharacter(catalog.models[0]),scene=new THREE.Scene(),sim=new Simulation();scene.add(owner.root);owner.setAmbient([1,1,1]);
   sim.respawn={x:0,y:20,z:0};sim.resetPlayer();sim.player.grounded=false;sim.player.verticalSpeed=-20;
-  const weapons=new WeaponSystem(sim,()=>undefined,()=>undefined),view=new WeaponView(scene,()=>owner,base,weapons);weapons.inventory.select(46);await view.equip(46);
+  const weapons=new WeaponSystem(sim,()=>undefined,()=>undefined),view=new WeaponView(scene,()=>owner,base,weapons);weapons.inventory.give(46,1);weapons.inventory.select(46);await view.equip(46);
   if(view.error)throw new Error(view.error);weapons.fire({origin:{x:0,y:22,z:2},direction:{x:0,y:0,z:-1}});
   for(let i=0;i<30;i++){weapons.tick(1/60);const controls={x:0,y:0,jump:false,sprint:false,cameraYaw:0,parachute:weapons.parachute};owner.step(1/60,controls,sim);sim.step(1/60,controls);view.update();owner.update(sim,1);}
   const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(800,600);renderer.setClearColor(0x5688a6);renderer.domElement.id='chute-preview';renderer.domElement.style.cssText='position:fixed;inset:0;z-index:9999';document.body.append(renderer.domElement);
@@ -75,11 +75,11 @@ test('firearms kill native pedestrians and destroy native cars',async({page})=>{
    for(let i=0;i<300&&(!crowd.targets().length||!fleet.cars.size);i++){crowd.update(i*1600);traffic.update(i*2100);await new Promise(r=>setTimeout(r,20));}sim.world.step();
    const target=crowd.targets()[0];if(!target)throw new Error('No civilian');
    const position=target.position;sim.player.position={x:position.x,y:position.y-1.3,z:position.z+3};sim.playerBody.setTranslation({...sim.player.position,y:position.y},true);sim.world.step();
-   weapons.inventory.select(34);weapons.aiming=true;weapons.fire({origin:{x:position.x,y:position.y,z:position.z+3},direction:{x:0,y:0,z:-1}});
+   weapons.inventory.give(34,10);weapons.inventory.select(34);weapons.aiming=true;weapons.fire({origin:{x:position.x,y:position.y,z:position.z+3},direction:{x:0,y:0,z:-1}});
    const dead=crowd.snapshot().people.filter((p:any)=>p.state==='dead').length;
    for(let i=0;i<240;i++){crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();}const deadAfter=crowd.snapshot().people.filter((p:any)=>p.state==='dead').length;
    const car=[...fleet.cars][0] as any;if(!car)throw new Error('No vehicle');const p=car.car.body.translation();
-   sim.player.position={x:p.x,y:p.y-1.3,z:p.z+10};sim.playerBody.setTranslation({...sim.player.position,y:p.y},true);sim.world.step();weapons.inventory.select(38);
+   sim.player.position={x:p.x,y:p.y-1.3,z:p.z+10};sim.playerBody.setTranslation({...sim.player.position,y:p.y},true);sim.world.step();weapons.inventory.give(38,500);weapons.inventory.select(38);
    // Fire until the car burns (under 250): a round that takes the last of its health would blow it up at once.
    for(let i=0;i<40&&car.health>=250;i++){weapons.tick(.1);weapons.fire({origin:{x:p.x,y:p.y,z:p.z+10},direction:{x:0,y:0,z:-1}});}
    const burning=car.onFire,panels=[...car.damageState.panels];
@@ -120,7 +120,7 @@ test('knife stealth kills follow the native stealth_kn sequence from behind',asy
    const victim=crowd.snapshot().people.find((p:any)=>p.state==='walk');if(!victim)throw new Error('No civilian');
    const behind={x:victim.position.x-Math.sin(victim.heading)*1.6,y:victim.position.y,z:victim.position.z-Math.cos(victim.heading)*1.6};
    sim.player.position={...behind};sim.playerBody.setTranslation({...behind,y:behind.y+.9},true);sim.player.grounded=true;sim.player.speed=0;sim.world.step();
-   weapons.inventory.select(4);weapons.aiming=true;const front={...behind,z:behind.z+.1};
+   weapons.inventory.give(4,1);weapons.inventory.select(4);weapons.aiming=true;const front={...behind,z:behind.z+.1};
    const inFront=crowd.stealthTarget({x:victim.position.x+Math.sin(victim.heading)*1.6,y:victim.position.y,z:victim.position.z+Math.cos(victim.heading)*1.6});
    for(let i=0;i<6;i++)weapons.tick(1/60);const ready=weapons.stealthReady;
    const kills:any[]=[];crowd.onKill=(k:any)=>kills.push(k);

@@ -24,13 +24,13 @@ export interface EntityLightFrame {
 /** A placed entity with 2d effects. `matrix` is its column-major native world matrix (the IPL rotation and position). */
 export interface LitEntity {
  /** A unique base for the corona ids of its effects (`(uint32)this + C`). */
- id:number;
+ readonly id:number;
  /** m_nRandomSeed. */
- seed:number;
+ readonly seed:number;
  /** The model's name, lowercased. */
- name?:string;
- matrix:readonly number[];
- effects:readonly Model2dEffect[];
+ readonly name?:string;
+ readonly matrix:readonly number[];
+ readonly effects:readonly Model2dEffect[];
 }
 /** A light pool CShadows::StoreStaticShadow keeps under a lit effect (SHADOW_ADDITIVE). */
 export interface LightPool {id:number;position:[number,number,number];size:number;color:[number,number,number];intensity:number;maxHeight:number;
@@ -40,14 +40,13 @@ export interface LightPool {id:number;position:[number,number,number];size:numbe
 const transform=(m:readonly number[],p:readonly number[]):[number,number,number]=>[m[0]*p[0]+m[4]*p[1]+m[8]*p[2]+m[12],m[1]*p[0]+m[5]*p[1]+m[9]*p[2]+m[13],m[2]*p[0]+m[6]*p[1]+m[10]*p[2]+m[14]];
 
 /** CEntity::ProcessLightsForEntity (0x6FC7A0) for the light effects: the flash modes, day and night fading and the
- * corona each registers. Returns the light pools to store. Point lights and fog-only lights are not ported. */
+ * corona each registers. Returns the light pools to store. */
 const EFFECT_SUN_GLARE=4;
-/** CPointLights::AddLight's PLTYPE_POINTLIGHT from a lit 2d effect (colours 0..255 scaled, generateShadows set). */
-export interface EntityPointLight {position:[number,number,number];radius:number;color:[number,number,number]}
-/** `pointLights`, when given, collects the point lights the effects add (their lighting of the world is not ported;
- * CShadows::RenderExtraPlayerShadows reads them). */
-export function processLightsForEntity(entity:LitEntity,frame:EntityLightFrame,coronas:NativeCoronas,pointLights?:EntityPointLight[]):LightPool[]{
- const pools:LightPool[]=[];
+/** A CPointLights source in native world axes. The directional source's owner bypasses its cone. */
+export type EntityPointLight={position:[number,number,number];radius:number;color:[number,number,number]}&
+ ({kind?:'point'|'dark'}|{kind:'spot';direction:[number,number,number];owner?:object});
+/** Append the entity's lights to the frame's collections. */
+export function processLightsForEntity(entity:LitEntity,frame:EntityLightFrame,coronas:NativeCoronas,pointLights?:EntityPointLight[],pools:LightPool[]=[]):LightPool[]{
  // Objects tipped more than about 16° are skipped (m_matrix->GetUp().z < 0.96).
  if(entity.matrix[10]<.96)return pools;
  const time=frame.timeMs>>>0,balance=frame.dayNightBalance;
@@ -69,7 +68,7 @@ export function processLightsForEntity(entity:LitEntity,frame:EntityLightFrame,c
   }
   const light=effect.light;if(!light)return;
   const seed=(entity.seed^SEED_RANDOMISER[C%8])&0xffff;
-  const position=transform(entity.matrix,effect.position),flags=light.flags;
+  const flags=light.flags;
   let timeFade=1,applyLight=false,applyOffVersion=false,applyOnVersion=false,updateCoors=false,lightFade=1;
   const atDay=!!(flags&LIGHT_FLAG.atDay),atNight=!!(flags&LIGHT_FLAG.atNight);
   if(atDay&&atNight)applyOffVersion=true;
@@ -109,7 +108,8 @@ export function processLightsForEntity(entity:LitEntity,frame:EntityLightFrame,c
     default:break;
    }
   }
-  const id=entity.id+C;
+  if(!applyLight&&!applyOnVersion&&!updateCoors)return;
+  const id=entity.id+C,position=transform(entity.matrix,effect.position);
   let skip=false;
   if(applyLight){
    let canCreate=true;
@@ -136,10 +136,11 @@ export function processLightsForEntity(entity:LitEntity,frame:EntityLightFrame,c
     checkObstacles:!!(flags&LIGHT_FLAG.checkObstacles),neonFade:!!(flags&LIGHT_FLAG.onlyLongDistance),pullTowardsCamera:1.5,fadeSpeed:15},frame.camera);
   }
   if(!skip&&updateCoors)coronas.updateCoors(id,position,light.coronaFarClip,frame.camera);
-  // POINT LIGHTS: a lit effect with a range adds a light of its colour × LightFade × TimeFade / 256 (a black one is an
-  // antilight, which casts nothing).
-  if(pointLights&&light.pointlightRange!==0&&applyLight&&(light.color[0]||light.color[1]||light.color[2])){
-   const m=lightFade*timeFade/256;pointLights.push({position:[...position] as [number,number,number],radius:light.pointlightRange,color:[light.color[0]*m,light.color[1]*m,light.color[2]*m]});
+  // ProcessLightsForEntity submits zero-RGB effects as dark sources (iOS 0x100377328).
+  if(pointLights&&light.pointlightRange!==0&&applyLight){
+   const [r,g,b]=light.color,radius=light.pointlightRange;
+   if(r||g||b){const m=lightFade*timeFade/256;pointLights.push({position,radius,color:[r*m,g*m,b*m]});}
+   else pointLights.push({position,radius,color:[0,0,0],kind:'dark'});
   }
   if(light.shadowSize!==0){
    const maxHeight=light.shadowZDistance||15;

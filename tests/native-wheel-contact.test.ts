@@ -20,8 +20,16 @@ test('road projection and native steering produce a tangent orthonormal basis',(
   const c=Math.SQRT1_2,basis=nativeContactBasis({x:0,y:1,z:0},{x:0,y:c,z:c},0)!;
   expect(basis.forward.y).toBeCloseTo(c,6);expect(basis.forward.z).toBeCloseTo(-c,6);expect(basis.right.x).toBeCloseTo(1,6);
   const turned=nativeContactBasis({x:0,y:1,z:0},{x:0,y:0,z:1},Math.PI/2)!;expect(turned.forward.x).toBeCloseTo(-1,6);expect(turned.right.y).toBeCloseTo(1,6);
-  expect(nativeContactBasis({x:0,y:0,z:1},{x:0,y:0,z:1},0)).toBeUndefined();
   expect(()=>nativeContactBasis({x:0,y:2,z:0},{x:0,y:0,z:1},0)).toThrow(/unit/);
+});
+test('wheel projection normalizes small tangents and follows the native zero-vector convention',()=>{
+  const up={x:0,y:0,z:1};
+  const small=nativeContactBasis({x:0,y:5e-7,z:1},up,0)!;
+  expect(small.forward.y).toBeCloseTo(1,6);expect(small.right.x).toBeCloseTo(1,6);
+  const vertical=nativeContactBasis(up,up,0)!;
+  expect(vertical.forward.x).toBe(1);expect(vertical.right.y).toBe(-1);
+  const sideways={x:1,y:0,z:0},steered=nativeContactBasis(sideways,sideways,Math.PI/4)!;
+  expect(steered.forward.x).toBeCloseTo(0,6);expect(steered.right.x).toBeCloseTo(Math.SQRT2,6);
 });
 test('real contact subtracts moving and rotating ground velocity at the hit point',()=>{
   const {body,platform,floor,controller,refresh}=setup();body.setLinvel({x:0,y:0,z:10},true);body.setAngvel({x:0,y:1,z:0},true);
@@ -42,8 +50,8 @@ test('sampled contact feeds tire braking and native motion back into the real bo
   applyNativeWheelDelta(body,nativeWheelVelocityDelta({...sample,response,mass:1000,turnMass:2000}));
   expect(body.linvel().z).toBeCloseTo(9.5,6);expect(Math.abs(body.angvel().y)).toBeGreaterThan(0);
 });
-test('missing contact and degenerate basis skip response while invalid indices reject',()=>{
-  const {body,controller,refresh}=setup();refresh();expect(sampleNativeWheelContact(controller,0,{x:0,y:1,z:0},0)).toBeUndefined();
+test('missing contact skips response while invalid indices reject',()=>{
+  const {body,controller,refresh}=setup();refresh();
   body.setTranslation({x:0,y:10,z:0},true);world!.step();refresh();expect(sampleNativeWheelContact(controller,0,{x:0,y:0,z:1},0)).toBeUndefined();
   expect(()=>sampleNativeWheelContact(controller,1,{x:0,y:0,z:1},0)).toThrow(/index/);
 });
@@ -52,5 +60,5 @@ test('geometric contact retains native ground velocity without requiring a tange
   const {platform,controller,refresh}=setup();platform.setLinvel({x:0,y:0,z:2},true);platform.setAngvel({x:0,y:.5,z:0},true);refresh();
   const sample=sampleNativeWheelGeometry(controller,0)!;
   expect(sample.normal).toEqual({x:0,y:-0,z:1});expect(sample.groundSpeed.y).toBeCloseTo(-.03,6);
-  expect(sampleNativeWheelContact(controller,0,{x:0,y:1,z:0},0)).toBeUndefined();
+  expect(sampleNativeWheelContact(controller,0,{x:0,y:1,z:0},0)?.forward.x).toBe(1);
 });

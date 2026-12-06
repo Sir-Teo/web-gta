@@ -84,3 +84,39 @@ test('a script ped stands until told, walks straight to a point, and a timed go-
  await expect.poll(()=>page.evaluate(({handle,opcode})=>(window as any).__game.missionForProfiling().runtime.world.scriptTaskStatus(handle,opcode),{handle:ped,opcode:LOOK}),{timeout:5000}).toBe(7);
  expect(errors).toEqual([]);
 });
+
+test('a script ped finishes a walk after circling the waypoint outside the arrival radius',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const ped=await page.evaluate(()=>{
+  const game=(window as any).__game,mission=game.missionForProfiling(),p=game.state().player.position;
+  return mission.peds.create(4,'MALE01',{x:p.x+8,y:-p.z,z:p.y});
+ });
+ await page.waitForFunction(ped=>!!(window as any).__game.missionForProfiling().peds.entity(ped)?.actor,ped,{timeout:45000});
+ const order=0x05d3;
+ const target=await page.evaluate(({ped,order})=>{
+  const m=(window as any).__game.missionForProfiling(),q=m.peds.entity(ped).actor.player.position;
+  const target={x:q.x+2,y:-q.z,z:q.y};
+  m.runtime.world.givePedScriptedTask(ped,{kind:'goStraightToCoord',...target,z:-100,speed:4,time:-1},order);
+  return target;
+ },{ped,order});
+ const status=()=>page.evaluate(({ped,order})=>(window as any).__game.missionForProfiling().runtime.world.scriptTaskStatus(ped,order),{ped,order});
+ await expect.poll(status).toBe(1);
+ // Sample a walk around an obstruction. The capsule never comes within the task's half-unit arrival radius.
+ for(const [dx,dy] of [[-1.5,1.5],[1.5,1.5],[1.5,-1.5]]){
+  const time=await page.evaluate(({ped,target,dx,dy})=>{
+   const game=(window as any).__game,{world}=game.missionForProfiling().runtime;
+   world.setPedCoordinates(ped,target.x+dx,target.y+dy,target.z);
+   return game.gameTimeMs();
+  },{ped,target,dx,dy});
+  await page.waitForFunction(time=>(window as any).__game.gameTimeMs()>=time+50,time);
+ }
+ await expect.poll(status,{timeout:800}).toBe(7);
+ const gap=await page.evaluate(({ped,target})=>{
+  const q=(window as any).__game.missionForProfiling().peds.positionOf(ped);
+  return Math.hypot(q.x-target.x,q.y-target.y);
+ },{ped,target});
+ expect(gap).toBeGreaterThan(1);
+});

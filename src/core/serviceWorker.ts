@@ -1,7 +1,7 @@
 /** Registers the build's sw.js (scripts/serviceWorker.mjs): the installed game's page, scripts and styles come from the
  * phone's own storage, so it opens without waiting on the network and still opens without one. A production build
  * only (the dev server's modules are not hashed), not under automation (the browser specs load each build fresh), and
- * once the page has loaded, so the precache does not compete with the game's own start-up downloads. */
+ * once the page has loaded. The game calls this after the initial terrain download settles. */
 export function registerShell(
   nav: { serviceWorker?: { register(url: string, options: { scope: string }): Promise<unknown> }; webdriver?: boolean },
   win: { addEventListener(type: 'load', listener: () => void, options: { once: true }): void; document: { readyState: string } },

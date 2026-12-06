@@ -1,3 +1,5 @@
+import {nativeAtanOfXY,nativePlanarHeading,nativeRadianDelta} from '../core/nativeAtan';
+
 /* Ambient traffic driving: CCarCtrl's path following for cars the game drives with physics.
  *
  * In the pinned gta-reversed (0076f9017b4aeef7433957ac2bd8b6988e9df166) SteerAICarWithPhysics,
@@ -14,6 +16,7 @@
  * speeds (units per frame × 60). */
 
 export const LANE_WIDTH=5.4,GAME_SPEED_TO_CARAI_SPEED=60;
+export const BMX_MODELS:ReadonlySet<number>=new Set([481,509,510]);
 export const DISTANCE_TO_NEXT_NODE_TO_CONSIDER_SLOWING_DOWN=40,
  DISTANCE_TO_NEXT_NODE_TO_SELECT_NEW=5,DISTANCE_TO_FACING_NEXT_NODE_TO_SELECT_NEW=8,MIN_LOWERING_SPEED_COEFFICIENT=.4,MAX_ANGLE_FOR_SPEED_LIMITING=1.2,
  MIN_ANGLE_FOR_SPEED_LIMITING=.4,MIN_ANGLE_FOR_SPEED_LIMITING_BETWEEN_NODES=.1;
@@ -27,8 +30,8 @@ export function limitRadianAngle(angle:number){while(angle>Math.PI)angle-=2*Math
 const atanOf=(v:V2)=>Math.atan2(v.y,v.x);
 
 /** A navigation link as a car travels it: its point, its direction of travel (the link direction times the
- * travel sign) and CCarPathLink::OneWayLaneOffset. */
-export interface TravelLink {position:V2;forward:V2;laneOffset:number}
+ * travel sign), CCarPathLink::OneWayLaneOffset and the packed CCarPathLinkAddress. */
+export interface TravelLink {position:V2;forward:V2;laneOffset:number;navigationId:number}
 /** CCarPathLink::OneWayLaneOffset (iOS 0x1001bdb54): lanes of a one-way road are spread about its line, and a
  * two-way road's first lane starts half a lane plus the link's width (its unsigned byte, sixteenths of a unit, over
  * 86.4, so the width over one 5.4 lane) to the right. Vice City's, which the port first took, had no width. */
@@ -44,6 +47,17 @@ export function oneWayLaneOffset(link:{sameLanes:number;oppositeLanes:number;wid
 export function lanePoint(link:TravelLink,lane:number):V2{
  const d=(lane+link.laneOffset)*LANE_WIDTH;
  return {x:link.position.x+d*link.forward.y,y:link.position.y-d*link.forward.x};
+}
+const PHYSICS_LANE_WIDTH=Math.fround(LANE_WIDTH),NODE_ADVANCE_COSINE=Math.fround(.7);
+const BMX_LANE_BIAS=1.4580000638961792; // Float constant read at iOS 0x10019a758.
+/** The float32 lane point used by physics steering and the timed road curves. */
+export function physicsLanePoint(link:TravelLink,lane:number,bias=0):V2{
+ const f=Math.fround,offset=f(f(f(lane+f(link.laneOffset))*PHYSICS_LANE_WIDTH)+bias);
+ return {x:f(f(link.position.x)+f(offset*f(link.forward.y))),y:f(f(link.position.y)-f(offset*f(link.forward.x)))};
+}
+function physicsPlanarLength(x:number,y:number){
+ const f=Math.fround;
+ return f(Math.sqrt(f(f(x*x)+f(y*y))));
 }
 /** CCarCtrl::FindMaxSteerAngle (0x427FE0 in SA, reversed). */
 export const findMaxSteerAngle=(moveSpeed:number)=>Math.min(.7,Math.max(.2,.9-moveSpeed));
@@ -65,18 +79,21 @@ export function findPathDirection(prev:V2,cur:V2,next:V2,out?:{sharp:boolean}){
  return a.x*b.y-a.y*b.x>0?PATH_DIRECTION.LEFT:PATH_DIRECTION.RIGHT;
 }
 
-export interface FollowPathCar {position:V2;forward:V2;moveSpeed:{x:number;y:number;z:number};forward3:{x:number;y:number;z:number}}
-/** The node-change test at the top of SteerAICarWithPhysicsFollowPath: close to the current link's lane point,
- * nearly facing past it, or already moving away along the next segment; or, as the iOS executable adds (0x10019a7f4),
- * the next link is the current one, as a U-turn leaves it, so the car picks again at once. */
+export interface FollowPathCar {position:V2;forward:V2;moveSpeed:{x:number;y:number;z:number};forward3:{x:number;y:number;z:number};bicycle?:boolean}
+/** The float32 node-change test in SteerAICarWithPhysicsFollowPath (iOS 0x10019a750–0x10019a8c8).
+ * Test distance to the current lane point and alignment with the next segment. After a U-turn the two packed
+ * navigation addresses match and the car picks again at once. BMX models shift both points to the right. */
 export function shouldPickNextNode(car:FollowPathCar,current:TravelLink,currentLane:number,next:TravelLink,nextLane:number){
- if(next.position.x===current.position.x&&next.position.y===current.position.y)return true;
- const here=lanePoint(current,currentLane),there=lanePoint(next,nextLane);
- const toCar={x:car.position.x-here.x,y:car.position.y-here.y},distance=Math.hypot(toCar.x,toCar.y);
- const between={x:there.x-here.x,y:there.y-here.y},d=dot(between,toCar);
- return distance<DISTANCE_TO_NEXT_NODE_TO_SELECT_NEW||d>0&&distance<DISTANCE_TO_FACING_NEXT_NODE_TO_SELECT_NEW||d/(distance*Math.hypot(between.x,between.y))>.7;
+ if(next.navigationId===current.navigationId)return true;
+ const f=Math.fround,bias=car.bicycle?BMX_LANE_BIAS:0,here=physicsLanePoint(current,currentLane,bias);
+ const carX=f(f(car.position.x)-here.x),carY=f(f(car.position.y)-here.y),distance=physicsPlanarLength(carX,carY);
+ if(distance<DISTANCE_TO_NEXT_NODE_TO_SELECT_NEW)return true;
+ const there=physicsLanePoint(next,nextLane,bias),dx=f(there.x-here.x),dy=f(there.y-here.y);
+ const projection=f(f(dx*carX)+f(dy*carY));
+ return projection>0&&(distance<DISTANCE_TO_FACING_NEXT_NODE_TO_SELECT_NEW||
+  f(projection/f(distance*physicsPlanarLength(dx,dy)))>NODE_ADVANCE_COSINE);
 }
-export interface Pedals {swerve:number;accel:number;brake:number;handbrake:boolean}
+export interface Pedals {swerve:number;accel:number;brake:number;handbrake:boolean;bmxPedalBurst?:10|15}
 export type SteeringHeading=(target:number,forward:number)=>number;
 export interface WeavePed{position:V3;player?:boolean}
 export interface WeaveObject{position:V3;point:V2;upZ:number}
@@ -135,9 +152,9 @@ export function weaveObjectOffsets(model:string,ideFlags=0){
 }
 /** The vehicle, pedestrian and object passes of FindAngleToWeaveThroughTraffic share the two heading bounds. */
 export function weaveForTraffic(target:number,forward:number,car:{position:V3;moveSpeed:V2;halfWidth:number},traffic:WeaveTraffic,
- o:{vehicle?:object;ignoreVehicle?:object;ignorePlayer?:boolean;ignorePeds?:boolean}={}){
+ o:{vehicle?:object;ignoreVehicle?:object;ignorePlayer?:boolean;ignorePeds?:boolean;rangeScale?:number}={}){
  const {position,moveSpeed,halfWidth}=car;
- const range=12*Math.min(2,1+2.5*Math.hypot(moveSpeed.x,moveSpeed.y));
+ const range=12*Math.min(2,1+2.5*Math.hypot(moveSpeed.x,moveSpeed.y))*(o.rangeScale??1);
  let lower=target,upper=target;
  const inSquare=(p:V2)=>Math.abs(p.x-position.x)<range&&Math.abs(p.y-position.y)<range;
  const inRange=(p:V3,z:number)=>inSquare(p)&&Math.abs(p.z-position.z)<z;
@@ -167,27 +184,68 @@ export function weaveForTraffic(target:number,forward:number,car:{position:V3;mo
  if(a>Math.PI/2&&b>Math.PI/2)return limitRadianAngle(middle);
  return a<b&&b-a>=.08?lower:upper;
 }
+const FOLLOW_PATH_PULL=Math.fround(.35);
+const PHYSICS_MAX_STEER=Math.fround(.7),PHYSICS_MIN_STEER=Math.fround(.2),PHYSICS_STEER_BASE=Math.fround(.9);
+const PHYSICS_HEADING_RANGE=Math.fround(Math.fround(MAX_ANGLE_FOR_SPEED_LIMITING)-Math.fround(MIN_ANGLE_FOR_SPEED_LIMITING));
+const PHYSICS_MAX_REDUCTION=Math.fround(1-Math.fround(MIN_LOWERING_SPEED_COEFFICIENT));
+export function physicsSteerLimit(speed:number){
+ return speed>PHYSICS_MAX_STEER?PHYSICS_MIN_STEER:Math.min(PHYSICS_MAX_STEER,Math.fround(PHYSICS_STEER_BASE-speed));
+}
+export function physicsMoveMagnitude(x:number,y:number,z:number){
+ const f=Math.fround;
+ return f(Math.sqrt(f(f(f(x*x)+f(y*y))+f(z*z))));
+}
+function cruiseHeadingMultiplier(target:number,forward:number){
+ const f=Math.fround,headingError=Math.max(0,f(Math.abs(nativeRadianDelta(target,forward))-f(MIN_ANGLE_FOR_SPEED_LIMITING)));
+ return headingError>PHYSICS_HEADING_RANGE?f(MIN_LOWERING_SPEED_COEFFICIENT):f(1-f(f(headingError/PHYSICS_HEADING_RANGE)*PHYSICS_MAX_REDUCTION));
+}
 /** The rest of SteerAICarWithPhysicsFollowPath for a car cruising under STOP_FOR_CARS, as the iOS executable has it
  * (0x10019a584): steer at a point 0.35 of the way back from the lane point towards the car (Vice City's 0.4), within
  * FindMaxSteerAngle alone (no high-speed cap), and cruise at the speed allowed by the heading error, the turn onto the
  * next link and the traffic ahead; over it, brake min(0.5, −difference / 12). `trafficSpeed` is
  * FindMaximumSpeedForThisCarInTraffic. */
-export function steerFollowPath(car:FollowPathCar,current:TravelLink,currentLane:number,next:TravelLink,o:{cruiseSpeed:number;trafficSpeed:number;stop:boolean;weave?:SteeringHeading}):Pedals{
- const here=lanePoint(current,currentLane),distance=Math.hypot(here.x-car.position.x,here.y-car.position.y);
- const pull=Math.fround(.35),projected=distance>DISTANCE_TO_NEXT_NODE_TO_CONSIDER_SLOWING_DOWN?here:{x:here.x-current.forward.x*distance*pull,y:here.y-current.forward.y*distance*pull};
- const angleForward=atanOf(car.forward),angleToPoint=atanOf({x:projected.x-car.position.x,y:projected.y-car.position.y});
- const move=Math.hypot(car.moveSpeed.x,car.moveSpeed.y,car.moveSpeed.z),maxAngle=findMaxSteerAngle(move);
- const steer=Math.min(maxAngle,Math.max(-maxAngle,limitRadianAngle((o.weave?.(angleToPoint,angleForward)??angleToPoint)-angleForward)));
- const forwardSpeed=(car.moveSpeed.x*car.forward3.x+car.moveSpeed.y*car.forward3.y+car.moveSpeed.z*car.forward3.z)*GAME_SPEED_TO_CARAI_SPEED;
- const styleMultiplier=o.stop?0:o.cruiseSpeed?o.trafficSpeed/o.cruiseSpeed:0;
- const angleMultiplier=findSpeedMultiplier(atanOf({x:here.x-car.position.x,y:here.y-car.position.y})-angleForward,MIN_ANGLE_FOR_SPEED_LIMITING,MAX_ANGLE_FOR_SPEED_LIMITING,MIN_LOWERING_SPEED_COEFFICIENT);
- const wide=findSpeedMultiplier(atanOf(current.forward)-atanOf(next.forward),MIN_ANGLE_FOR_SPEED_LIMITING_BETWEEN_NODES,MAX_ANGLE_FOR_SPEED_LIMITING,MIN_LOWERING_SPEED_COEFFICIENT);
- const nodesMultiplier=distance>DISTANCE_TO_NEXT_NODE_TO_CONSIDER_SLOWING_DOWN||o.cruiseSpeed<12?1:1-(1-distance/DISTANCE_TO_NEXT_NODE_TO_CONSIDER_SLOWING_DOWN)*(1-wide);
- const speed=o.cruiseSpeed*Math.min(styleMultiplier,angleMultiplier,nodesMultiplier),difference=speed-forwardSpeed;
+export function steerFollowPath(car:FollowPathCar,current:TravelLink,currentLane:number,next:TravelLink,o:{cruiseSpeed:number;trafficSpeed:number;stop:boolean;weave?:SteeringHeading;advanced?:boolean}):Pedals{
+ const f=Math.fround,forwardX=f(current.forward.x),forwardY=f(current.forward.y);
+ const bias=car.bicycle&&!o.advanced?BMX_LANE_BIAS:0,{x:laneX,y:laneY}=physicsLanePoint(current,currentLane,bias);
+ const x=f(car.position.x),y=f(car.position.y),dx=f(laneX-x),dy=f(laneY-y);
+ const distance=physicsPlanarLength(dx,dy);
+ const approaching=distance<=DISTANCE_TO_NEXT_NODE_TO_CONSIDER_SLOWING_DOWN;
+ const {moveSpeed,forward3}=car;
+ const angleForward=nativePlanarHeading(forward3.x,forward3.y);
+ const angleToPoint=approaching?nativeAtanOfXY(
+  f(f(laneX-f(f(forwardX*distance)*FOLLOW_PATH_PULL))-x),
+  f(f(laneY-f(f(forwardY*distance)*FOLLOW_PATH_PULL))-y),
+ ):nativeAtanOfXY(dx,dy);
+ const vx=f(moveSpeed.x),vy=f(moveSpeed.y),vz=f(moveSpeed.z);
+ const maxAngle=physicsSteerLimit(physicsMoveMagnitude(vx,vy,vz));
+ const steer=Math.min(maxAngle,Math.max(-maxAngle,nativeRadianDelta(o.weave?.(angleToPoint,angleForward)??angleToPoint,angleForward)));
+ const forwardXY=f(f(vx*f(forward3.x))+f(vy*f(forward3.y)));
+ const forwardSpeed=f(f(forwardXY+f(vz*f(forward3.z)))*GAME_SPEED_TO_CARAI_SPEED);
+ const styleMultiplier=o.stop?0:o.cruiseSpeed?f(f(o.trafficSpeed)/f(o.cruiseSpeed)):0;
+ let speedMultiplier=styleMultiplier;
+ if(styleMultiplier>0){
+  // The cruise cap uses the original lane center even when a BMX steers further right.
+  let angleToLane=angleToPoint;
+  if(bias){
+   const center=physicsLanePoint(current,currentLane);
+   angleToLane=nativeAtanOfXY(f(center.x-x),f(center.y-y));
+  }else if(approaching)angleToLane=nativeAtanOfXY(dx,dy);
+  speedMultiplier=Math.min(styleMultiplier,cruiseHeadingMultiplier(angleToLane,angleForward));
+  if(approaching&&o.cruiseSpeed>=12&&(forwardX!==f(next.forward.x)||forwardY!==f(next.forward.y))){
+   const bend=Math.abs(nativeRadianDelta(nativeAtanOfXY(forwardX,forwardY),nativeAtanOfXY(next.forward.x,next.forward.y)));
+   const bendError=Math.max(0,f(bend-f(MIN_ANGLE_FOR_SPEED_LIMITING_BETWEEN_NODES)));
+   const bendRange=f(f(MAX_ANGLE_FOR_SPEED_LIMITING)-f(MIN_ANGLE_FOR_SPEED_LIMITING_BETWEEN_NODES));
+   const turnMultiplier=f(1-f(Math.min(1,f(bendError/bendRange))*PHYSICS_MAX_REDUCTION));
+   const proximity=f(1-f(distance/DISTANCE_TO_NEXT_NODE_TO_CONSIDER_SLOWING_DOWN));
+   speedMultiplier=Math.min(speedMultiplier,f(1-f(proximity*f(1-turnMultiplier))));
+  }
+ }
+ const speed=f(o.cruiseSpeed*speedMultiplier),difference=f(speed-forwardSpeed);
  let accel=0,brake=0;
- if(speed<.05&&difference<.03)brake=1;
- else if(difference<=0)brake=Math.min(.5,difference/-12);
- else accel=Math.min(1,difference*(forwardSpeed<2?.25:.125));
+ if(speed<f(.05)&&difference<f(.03))brake=1;
+ else if(difference<=0)brake=Math.min(.5,f(difference/-12));
+ else accel=Math.min(1,f(difference*(forwardSpeed<2?.25:.125)));
+ if(car.bicycle&&difference>3)return {swerve:steer,accel,brake,handbrake:false,bmxPedalBurst:10};
  return {swerve:steer,accel,brake,handbrake:false};
 }
 
@@ -199,6 +257,8 @@ export interface NextCandidate<T> {
  deadEnd:boolean;switchedOff:boolean;
  /** Node flags 0x80 (water) and 0x400 (don't wander), and the behaviour type (bits 20 to 23). */
  water?:boolean;dontWander?:boolean;behaviour?:number;
+ /** The host supplies the vacancy and approach checks for a parking connection. */
+ parking?:{available:boolean;approachSide:boolean};
  /** Lanes in the direction of travel along the connection, and against it. */
  lanes:number;oppositeLanes:number;
 }
@@ -211,12 +271,16 @@ export interface PickingVehicle {tryNotToTurn?:boolean;onRails?:boolean;vortex?:
 /** ThisVehicleShouldTryNotToTurn (inlined in the iOS PickNextNodeRandomly): the linerunner, dumper, bus, coach,
  * packer, flatbed, tanker, roadtrain and cement truck go straight on. */
 export const TRY_NOT_TO_TURN_MODELS:ReadonlySet<number>=new Set([403,406,431,437,443,455,514,515,524]);
+/** The pinned iOS driver resets libc rand at each route decision when the vehicle's halfword seed is nonzero. */
+export function forcedCarRouteRandom(seed:number|undefined){
+ let state=seed??0;
+ return state===0?undefined:()=>state=state*16807%0x7fff_ffff;
+}
 /** CCarCtrl::IsThisAnAppropriateNode as the iOS executable has it (0x100197a14), for a candidate off the junction:
  * not the way back; no switch between land and water (but for the Vortex); node behaviour types 5 and 10 only for
  * vehicles 2 or more tall, 8 and 9 only for ones at most 1.5 tall, 2 wide and 4 long, and neither against a one-way
  * road; no don't-wander node for a mission car cruising, a dead end or a switched-off node from a junction that is
- * not one; and not against a one-way road. Behaviour types 1 and 2 (parallel and perpendicular parking spots) send a
- * random car to park, which the browser has not: they are refused. */
+ * not one; and not against a one-way road. Parking spots have their own availability and approach checks. */
 export function isThisAnAppropriateNode(c:NextCandidate<unknown>,junction:JunctionFlags,vehicle:PickingVehicle={}){
  const againstOneWay=c.lanes===0,size=vehicle.boundsMax;
  if(c.uTurn)return false;
@@ -224,7 +288,7 @@ export function isThisAnAppropriateNode(c:NextCandidate<unknown>,junction:Juncti
  switch(c.behaviour){
   case 5:case 10:if(againstOneWay||!(size&&size.z>=2))return false;break;
   case 8:case 9:if(againstOneWay||!size||size.z>1.5||size.x>2||size.y>4)return false;break;
-  case 1:case 2:return false;
+  case 1:case 2:return !vehicle.missionCruiser&&c.parking?.available===true&&(againstOneWay||c.parking.approachSide);
  }
  if(vehicle.missionCruiser&&c.dontWander&&!junction.dontWander)return false;
  if(c.deadEnd&&!junction.deadEnd)return false;
@@ -239,22 +303,23 @@ export function isThisAnAppropriateNode(c:NextCandidate<unknown>,junction:Juncti
  * - else the U-turn.
  * `random` is rand() % count (the direction is rand()'s bit 4). Vice City's drew 14 times a pass, with repeats. */
 export function pickNextNodeRandomly<T>(o:{previous:V2;current:V2;candidates:readonly NextCandidate<T>[];
- lanesOnCurrent:number;onOneWayRoad:boolean;nextLane:number;junction:JunctionFlags;previousSwitchedOff:boolean;vehicle?:PickingVehicle;random:(count:number)=>number}):{choice:NextCandidate<T>|undefined;uTurn:boolean}{
+ lanesOnCurrent:number;onOneWayRoad:boolean;nextLane:number;junction:JunctionFlags;previousSwitchedOff:boolean;vehicle?:PickingVehicle;random:(count:number)=>number;seededRandom?:()=>number}):{choice:NextCandidate<T>|undefined;uTurn:boolean}{
  const {candidates}=o,n=candidates.length;if(!n)return {choice:undefined,uTurn:true};
  let allowed=0;
  if(o.nextLane===0)allowed|=PATH_DIRECTION.LEFT;
  if(o.nextLane===o.lanesOnCurrent-1)allowed|=PATH_DIRECTION.RIGHT;
  if(o.lanesOnCurrent<3||allowed===0)allowed|=PATH_DIRECTION.STRAIGHT;
  if(o.vehicle?.tryNotToTurn)allowed=PATH_DIRECTION.STRAIGHT;
- const start=o.random(n),onwards=o.random(2)===1,at=(k:number)=>candidates[onwards?(start+k)%n:(start+n-k)%n];
+ const seeded=o.seededRandom,start=seeded?seeded()%n:o.random(n),onwards=seeded?(seeded()&16)!==0:o.random(2)===1;
+ const at=(k:number)=>candidates[onwards?(start+k)%n:(start+n-k)%n];
  const turn={sharp:false};
  for(let k=0;k<n;k++){
   const c=at(k),direction=findPathDirection(o.previous,o.current,c.node,turn);
   if(o.vehicle?.onRails&&turn.sharp)continue;
   if((c.oppositeLanes>0||!o.onOneWayRoad)&&(direction&allowed)&&isThisAnAppropriateNode(c,o.junction,o.vehicle))return {choice:c,uTurn:false};
  }
- for(let k=0;k<n;k++){const c=at(k);if(!c.uTurn&&c.lanes>0&&(!c.switchedOff||o.previousSwitchedOff))return {choice:c,uTurn:false};}
- for(let k=0;k<n;k++){const c=at(k);if(!c.uTurn&&c.lanes>0)return {choice:c,uTurn:false};}
+ for(let k=0;k<n;k++){const c=at(k);if(!c.uTurn&&c.lanes>0&&c.parking?.available!==false&&(!c.switchedOff||o.previousSwitchedOff))return {choice:c,uTurn:false};}
+ for(let k=0;k<n;k++){const c=at(k);if(!c.uTurn&&c.lanes>0&&c.parking?.available!==false)return {choice:c,uTurn:false};}
  return {choice:candidates.find(c=>c.uTurn),uTurn:true};
 }
 /** CAutoPilot's lane-change countdown (field_50), 2 to 9 as the car is made. */
@@ -346,7 +411,8 @@ export function slowCarDownForOtherCar(car:MovingRect&{forward:V2},other:MovingR
 function normal(v:V2){const l=Math.hypot(v.x,v.y);return l>0?{x:v.x/l,y:v.y/l}:{x:1,y:v.y};}
 /** A vehicle as CCarCtrl's danger scans read it, in native coordinates: its position, its matrix's forward, the
  * collision model's bound centre in the world (CEntity::GetBoundCentre), its box and its move speed per frame. */
-export interface DangerView extends MovingRect {position:V3;forward:V3;centre:V3;moveSpeed:V2}
+export interface DangerView extends MovingRect {position:V3;forward:V3;centre:V3;moveSpeed:V2;partOfConvoy?:boolean}
+export type TrafficDangerView=DangerView&{vehicle:object};
 export interface RoadBarrier{position:V3;centre:V3;radius:number}
 export interface RoadTrafficHazards{peds:readonly V3[];barriers:readonly RoadBarrier[]}
 const ROAD_BARRIER_MODELS=new Set(['dyn_roadbarrier_6','la_fuckcar1','la_fuckcar2']);
@@ -377,18 +443,40 @@ export function slowCarDownForBarriers(car:{position:V3;forward:V3;right:V3;half
 export function slowCarDownForCars<T extends DangerView>(car:DangerView,others:Iterable<T>,speed:number,curSpeed:number,standoff?:(other:T,proximity:number,speed:number)=>number){
  let honk=false;
  const rect={position:car.position,front:car.front,back:car.back,halfWidth:car.halfWidth,forward:car.forward};
+ const convoy=car.partOfConvoy;
  for(const other of others){
-  if(other===car||!inCarDangerZone(car,other.centre))continue;
+  // The native sector scan skips a pair of convoy cars before checking projected contact.
+  if(other===car||convoy&&other.partOfConvoy||!inCarDangerZone(car,other.centre))continue;
   const r=slowCarDownForOtherCar(rect,other,speed,curSpeed);if(!r)continue;
   honk=true;speed=standoff?standoff(other,r.proximity,r.speed):r.speed;
  }
  return {speed,honk};
 }
+/** FindMaximumSpeedForThisCarInTraffic averages the cap with cruise × m_SpeedMult for styles other than 0 and 4. */
+export const blendTrafficSpeedLimit=(speed:number,curSpeed:number)=>Math.fround(Math.fround(speed+curSpeed)*.5);
 /** The 15-second standoff at the end of SlowCarDownForOtherCar: two cars facing each other (their forwards' dot under
  * −0.5) with a proximity under 0.5, neither having moved for 15 s. The car this is asked of keeps at least 0.2 of
  * curSpeed and turns to DRIVINGSTYLE_AVOID_CARS. */
 export function standoffApplies(proximity:number,o:{now:number;stillSince:number;otherStillSince:number;forward:V3;otherForward:V3}){
- return proximity>=0&&proximity<.5&&o.now-o.stillSince>=15001&&o.now-o.otherStillSince>=15001&&o.forward.x*o.otherForward.x+o.forward.y*o.otherForward.y<-.5;
+ return proximity>=0&&proximity<.5&&((o.now-o.stillSince)>>>0)>=15001&&((o.now-o.otherStillSince)>>>0)>=15001&&o.forward.x*o.otherForward.x+o.forward.y*o.otherForward.y<-.5;
+}
+/** SlowCarDownForOtherCar (iOS 0x100194de8) compares the two autopilot clocks and lets one vehicle proceed.
+ * First-seen order represents the original's vehicle pointer comparison, shared by all road drivers. */
+export class RoadTrafficStandoff{
+ private readonly vehicles=new WeakMap<object,{order:number;stillSince:number}>();
+ private nextOrder=0;
+ observe(vehicle:object,moveSpeed:V2,now:number,autopilotClock?:number){
+  let clock=this.vehicles.get(vehicle);
+  if(!clock){clock={order:this.nextOrder++,stillSince:now};this.vehicles.set(vehicle,clock);}
+  if(moveSpeed.x**2+moveSpeed.y**2>=.002500000176951289)clock.stillSince=now;
+  else if(autopilotClock!==undefined)clock.stillSince=autopilotClock;
+ }
+ canProceed(own:TrafficDangerView,other:TrafficDangerView,proximity:number,now:number){
+  const a=this.vehicles.get(own.vehicle),b=this.vehicles.get(other.vehicle);
+  return !!a&&!!b&&a.order<b.order&&standoffApplies(proximity,{
+   now,stillSince:a.stillSince,otherStillSince:b.stillSince,forward:own.forward,otherForward:other.forward,
+  });
+ }
 }
 /** The vehicle half of CCarCtrl::SlowCarDownForPedsSectorList (PC 0x425440; iOS 0x1001941b8):
  * a ped inside the scan box, under 6 above or below the car and under 3 off its slope, ahead of its
@@ -419,7 +507,8 @@ export function slowCarDownForPeds(car:{position:V3;forward:V3;right:V3;moveSpee
 }
 
 /** CAutoPilot temporary actions a cruising car can be given. */
-export type TempAction='wait'|'brake'|'swerveStop'|'reverse'|'handbrakeStraight';
+export type CarRecoveryAction='reverse'|'reverseLeft'|'reverseRight';
+export type TempAction='wait'|'brake'|'swerveStop'|CarRecoveryAction|'handbrakeStraight';
 /** CCarAI::MakeWayForCarWithSiren (0x41D660, reversed) for one random car against one car sounding its siren:
  * a car more than 0.8 inside the siren's line of travel that faces along it (or nearly straight against it)
  * swerves and stops for 2.5 s (TEMPACT_SWIRVELEFT_STOP; the right-hand variant, taken by cars facing the siren,
@@ -460,44 +549,86 @@ export function tempActionPedals(action:TempAction,remainingMs:number,o:{follow?
  // TEMPACT_HANDBRAKESTRAIGHT (VC; the SA steerer is a stub): wheel straight, no pedals, the handbrake on.
  if(action==='handbrakeStraight')return {swerve:0,accel:0,brake:0,handbrake:true};
  // TEMPACT_REVERSE: the mission's own steer, mirrored, backing at half gas (braking first while still rolling forward).
- if(action==='reverse'){const rolling=(o.forwardSpeed??0)>.04;return {swerve:-(o.follow?.swerve??0),accel:rolling?0:-.5,brake:rolling?.5:0,handbrake:false};}
+ if(action==='reverse'||action==='reverseLeft'||action==='reverseRight'){
+  const rolling=(o.forwardSpeed??0)>.04,swerve=action==='reverseLeft'?1:action==='reverseRight'?-1:-(o.follow?.swerve??0);
+  return {swerve,accel:rolling?0:-.5,brake:rolling?.5:0,handbrake:false};
+ }
  return swirvePedals(false,remainingMs);
 }
-/** CCarAI::UpdateCarAI's jam handling for a random car cruising under STOP_FOR_CARS (0x41FB1B–0x41FD3C). The
- * decompiled test reads as if only stationary and escort missions qualified; that is the list VC excludes, so the
- * test is taken as inverted, as for the police. `timeToStartMission` is reset while the car moves faster than 0.05
- * units per frame or has touched nothing for 500 ms; a car slower than 0.012 for 500 × (seed mod 16) + 40 ms after
- * that reverses for 750 ms, turns to DRIVINGSTYLE_AVOID_CARS and sounds its horn. One car in eight (seed mod 8 = 0)
- * that has not moved faster than 0.05 for 30 s also switches to AVOID_CARS and reverses for 400 ms. */
-export function carAIJam(o:{now:number;previousNow:number;moveSpeed2D:number;collisionAgeMs:number;seed:number;tempAction:boolean;timeToStartMission:number;timeSwitchedToRealPhysics:number;stopForCars?:boolean}){
- let {timeToStartMission,timeSwitchedToRealPhysics}=o;
- if(o.moveSpeed2D>=.05){timeSwitchedToRealPhysics=o.now;timeToStartMission=o.now;}
- let action:{ms:number;horn:boolean}|undefined;
- if(!o.tempAction){
-  if(o.collisionAgeMs>500)timeToStartMission=o.now;
-  // The seeded interval is the STOP_FOR_CARS styles'; any other waits a second.
-  const interval=o.stopForCars===false?1000:500*(o.seed%16)+40;
-  if(o.moveSpeed2D<=.012&&o.now-timeToStartMission>interval){action={ms:750,horn:true};timeToStartMission=o.now;}
+export interface CarAIJamState{
+ timeToStartMission:number;timeSwitchedToRealPhysics:number;lastRecovery:number;recoveryMode:number;
+}
+export const newCarAIJamState=(now:number):CarAIJamState=>({timeToStartMission:now,timeSwitchedToRealPhysics:now,lastRecovery:0,recoveryMode:0});
+export interface CarAIJamAction{action:CarRecoveryAction;ms:number;horn:boolean;avoidCars:boolean}
+const JAM_PROGRESS_SQ=Math.fround(Math.fround(.05)**2),JAM_STOPPED_SQ=Math.fround(Math.fround(.012)**2);
+const JAM_ACTIONS:readonly CarRecoveryAction[]=['reverse','reverse','reverseLeft','reverseRight'];
+const JAM_DURATIONS=[1500,4000,2500,2500] as const;
+/** CCarAI::UpdateCarAI (iOS 0x10018a4f4, 0x10018b06c). The clocks belong to the autopilot across orders.
+ * The short reverse requires recent contact. The 30-second cruise rule can replace that action on the same frame. */
+export function carAIJam(state:CarAIJamState,o:{now:number;previousNow:number;moveSpeed:V2;collisionAgeMs:number;
+ seed:number;style:number;createdBy:1|2|3|4;shortRecoveryAllowed:boolean;cruising:boolean;tempAction:boolean;bridgeStop?:boolean}):CarAIJamAction|undefined{
+ const f=Math.fround,now=o.now>>>0,x=f(o.moveSpeed.x),y=f(o.moveSpeed.y),speedSq=f(f(x*x)+f(y*y));
+ if(speedSq>JAM_PROGRESS_SQ)state.timeToStartMission=state.timeSwitchedToRealPhysics=now;
+ let action:CarAIJamAction|undefined;
+ if(o.shortRecoveryAllowed&&!o.tempAction){
+  if(o.collisionAgeMs>=501)state.timeToStartMission=now;
+  const interval=(o.style===0||o.style===4)?20000+500*(o.seed&15):1000;
+  if(speedSq<JAM_STOPPED_SQ&&((now-state.timeToStartMission)|0)>interval){
+   const mode=now<((state.lastRecovery+10000)>>>0)?(state.recoveryMode+1)&3:0;
+   state.recoveryMode=mode;state.lastRecovery=state.timeToStartMission=now;
+   const quick=o.cruising&&o.createdBy!==2;
+   action={action:quick?'reverse':JAM_ACTIONS[mode],ms:quick?700:JAM_DURATIONS[mode],horn:true,
+    avoidCars:o.createdBy===1&&(o.style===0||o.style===1||o.style===4||o.style===6)};
+  }
  }
- // Checked after the jam, so on the frame both fire its 400 ms reverse replaces the 750 (the horn has already sounded).
- if(o.seed%8===0&&o.now-timeSwitchedToRealPhysics>30000&&o.previousNow-timeSwitchedToRealPhysics<=30000)action={ms:400,horn:action?.horn??false};
- return {timeToStartMission,timeSwitchedToRealPhysics,action};
+ if(o.cruising&&(o.seed&7)===0&&!o.bridgeStop&&((now-state.timeSwitchedToRealPhysics)>>>0)>30000&&
+   ((o.previousNow-state.timeSwitchedToRealPhysics)>>>0)<=30000){
+  state.timeToStartMission=(now+2000)>>>0;
+  state.timeSwitchedToRealPhysics=now;
+  action={action:'reverse',ms:400,horn:action?.horn??false,avoidCars:true};
+ }
+ return action;
 }
 
 export const MIN_ANGLE_TO_APPLY_HANDBRAKE=.7,MIN_SPEED_TO_APPLY_HANDBRAKE=.3;
-/** CCarCtrl::SteerAICarWithPhysicsHeadingForTarget: steer towards the target within
+/** CCarCtrl::SteerAICarWithPhysicsHeadingForTarget (iOS 0x100199fe4): steer towards the target within
  * FindMaxSteerAngle, pulling the handbrake for a sharp turn above 0.3 units per frame, and drive at the cruise speed
- * lowered by the heading error. Speeds as in steerFollowPath; `moveSpeed` is 3-D, per frame. */
-export function steerHeadingForTarget(car:{position:V2;forward:V2;moveSpeed:V3},target:V2,cruiseSpeed:number,weave?:SteeringHeading):Pedals{
- const angleForward=atanOf(car.forward),angleToTarget=atanOf({x:target.x-car.position.x,y:target.y-car.position.y});
- let steer=limitRadianAngle((weave?.(angleToTarget,angleForward)??angleToTarget)-angleForward);
- const move=Math.hypot(car.moveSpeed.x,car.moveSpeed.y,car.moveSpeed.z);
- const handbrake=move>MIN_SPEED_TO_APPLY_HANDBRAKE&&Math.abs(steer)>MIN_ANGLE_TO_APPLY_HANDBRAKE;
- const maxAngle=findMaxSteerAngle(move);steer=Math.min(maxAngle,Math.max(-maxAngle,steer));
- const speed=cruiseSpeed*findSpeedMultiplier(angleToTarget-angleForward,MIN_ANGLE_FOR_SPEED_LIMITING,MAX_ANGLE_FOR_SPEED_LIMITING,MIN_LOWERING_SPEED_COEFFICIENT);
- const current=move*GAME_SPEED_TO_CARAI_SPEED,difference=speed-current;
- if(difference<=0)return {swerve:steer,accel:0,brake:Math.min(.5,-difference/20),handbrake};
- return {swerve:steer,accel:current<25?Math.min(1,difference*.1):1,brake:0,handbrake};
+ * lowered by the unmodified heading error. Speeds as in steerFollowPath; `moveSpeed` is 3-D, per frame. */
+export function steerHeadingForTarget(car:{position:V2;forward:V2;forward3?:V3;moveSpeed:V3;bicycle?:boolean},target:V2,cruiseSpeed:number,weave?:SteeringHeading):Pedals{
+ const f=Math.fround,forward=car.forward3??car.forward;
+ const angleForward=nativePlanarHeading(forward.x,forward.y);
+ const angleToTarget=nativeAtanOfXY(f(f(target.x)-f(car.position.x)),f(f(target.y)-f(car.position.y)));
+ const steer=nativeRadianDelta(weave?.(angleToTarget,angleForward)??angleToTarget,angleForward);
+ const move=physicsMoveMagnitude(f(car.moveSpeed.x),f(car.moveSpeed.y),f(car.moveSpeed.z));
+ const handbrake=move>f(MIN_SPEED_TO_APPLY_HANDBRAKE)&&Math.abs(steer)>f(MIN_ANGLE_TO_APPLY_HANDBRAKE);
+ const maxAngle=physicsSteerLimit(move),swerve=Math.min(maxAngle,Math.max(-maxAngle,steer));
+ const speed=f(cruiseSpeed*cruiseHeadingMultiplier(angleToTarget,angleForward));
+ const current=f(move*GAME_SPEED_TO_CARAI_SPEED),difference=f(speed-current);
+ if(difference<=0)return {swerve,accel:0,brake:Math.min(.5,f(difference/-20)),handbrake};
+ const pedals:Pedals={swerve,accel:current<25?Math.min(1,f(difference/10)):1,brake:0,handbrake};
+ if(car.bicycle&&difference>3)pedals.bmxPedalBurst=10;
+ return pedals;
+}
+/** CCarCtrl::SteerAICarTowardsPointInEscort (iOS 0x10019cdc0). Control pedals against the moving station in CarAI speed units. */
+export function steerInEscort(car:FollowPathCar,station:V2,leaderForward:V2,leaderMoveSpeed:V3,weave?:SteeringHeading):Pedals{
+ const forward=car.forward.x===0&&car.forward.y===0?{x:1,y:0}:car.forward;
+ const gap={x:station.x-car.position.x,y:station.y-car.position.y};
+ const ahead=dot(gap,forward),distance=Math.hypot(gap.x,gap.y);
+ if(ahead<=.5&&distance<15)return {swerve:0,accel:0,brake:ahead< -3?1:.1,handbrake:false};
+
+ const angleForward=atanOf(forward),angleToTarget=atanOf({x:gap.x+3*leaderForward.x,y:gap.y+3*leaderForward.y});
+ const move=Math.hypot(car.moveSpeed.x,car.moveSpeed.y,car.moveSpeed.z),maxSteer=findMaxSteerAngle(move);
+ const heading=limitRadianAngle((weave?.(angleToTarget,angleForward)??angleToTarget)-angleForward);
+ const swerve=Math.max(-maxSteer,Math.min(maxSteer,heading));
+ let desired=8;
+ if(ahead>.5){
+  const leader=Math.hypot(leaderMoveSpeed.x,leaderMoveSpeed.y,leaderMoveSpeed.z)*GAME_SPEED_TO_CARAI_SPEED;
+  desired=distance>=15?300:Math.max(distance*3.5,leader+Math.min(ahead-.6,4));
+  desired=Math.min(desired,leader+10);
+ }
+ const current=move*GAME_SPEED_TO_CARAI_SPEED,difference=desired-current;
+ if(difference<=0)return {swerve,accel:0,brake:Math.min(1,-difference/20),handbrake:false};
+ return {swerve,accel:current<25?Math.min(1,difference/10):1,brake:0,handbrake:false};
 }
 /** MISSION_BLOCKPLAYER_CLOSE's target, SteerAICarWithPhysicsTryingToBlockTarget (re3; SA's own steering is unreversed):
  * the player's spot a CARAI second of his speed ahead, the speed capped at MAX_SPEED_TO_ACCOUNT_IN_INTERCEPTING (0.13 a

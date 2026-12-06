@@ -43,6 +43,31 @@ test('COL candidates retain triangle identity, lighting, source transforms and p
  expect(large.near(large.center)).toBe(true);expect(large.retainedNear(large.center)).toBe(false);
 });
 
+test('phased scans retain face group order and see a triangle released earlier in the same tick',()=>{
+ const col=readCol(new Uint8Array(readFileSync('tests/fixtures/dragonff-collision-v3.col')))[0],id=nativeSurfaceId('GRASS_SHORT_LUSH');
+ col.flags=8;
+ col.mesh={positions:new Float32Array([-170,0,0,170,0,0,0,350,0]),indices:new Uint32Array(Array.from({length:12},()=>[0,1,2]).flat()),materials:new Uint8Array(12).fill(id),lights:new Uint8Array(12)};
+ const bounds={min:[-170,0,0] as [number,number,number],max:[170,350,0] as [number,number,number]};
+ col.faceGroups=[{...bounds,start:0,end:0},{...bounds,start:2,end:11}];
+ const info=new Map([[id,{values:{procPlant:1}} as SurfaceInfoRecord]]);
+ const plants=initializeNativePlants(readPlants('GRASS_SHORT_LUSH 0 0 0 1 220 210 165 160 22 40 .5 .51 1.5 .65 5 1 1'));
+ const matrix=new Matrix4(),camera=[0,Math.fround(350/3),0] as const;
+ let seeds=0;
+ const pool=new NativePlantPool({randomSample:()=>{seeds++;return .5;},addObjects:()=>false,removeObjects:()=>{}});
+ const update=(phase:number)=>pool.updateEntity('terrain',camera,nativePlantCollisionCandidates(col,matrix,camera,info,plants,phase,pool.allocatedTriangles('terrain')),phase);
+
+ update(0);
+ const original=pool.triangles();
+ expect(original.map(entry=>entry.candidate.index)).toEqual([8,0]);
+ update(-1);
+ expect(pool.triangles()).toEqual(original);
+ expect(seeds).toBe(6);
+ update(0);
+ expect(pool.triangles().map(entry=>entry.candidate.index)).toEqual([8,0]);
+ expect(pool.triangles()[0]).not.toBe(original[0]);
+ expect(seeds).toBe(12);
+});
+
 test.skipIf(!process.env.GTA_CONTENT_DIR)('real eastern countryside exposes native vegetation-bearing collision triangles',async()=>{
  const depot=process.env.GTA_CONTENT_DIR!,manifest=JSON.parse(await readFile(join(depot,'scenes.json'),'utf8')).sa;
  const archive=await openAsBlob(join(depot,'gta3.img'));Object.defineProperty(archive,'name',{value:'gta3.img'});

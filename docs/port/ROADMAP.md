@@ -772,14 +772,18 @@ mission.
 Mission trains now use PC rail-segment projection on creation and repositioning. In `SMOKE3`, the original
 `SET_MISSION_TRAIN_COORDINATES` puts the engine centre between nodes near Unity Station rather than snapping
 its rear to the nearest node. The following carriages keep their spacing as the train updates. See the
-[REA capture and retail comparison](../FIDELITY_AUDIT.md#mission-trains); the full chase remains unverified.
+[REA capture and retail comparison](../FIDELITY_AUDIT.md#mission-trains).
 
 The four `SMOKE3` roof actors now render at their own offsets on the moving carriage. A staged check
 executes the original attachment and animation instructions and follows the second actor's
 stumble, hang and recovery timing gates. Separate staged shots reach all four animated hit volumes
 without treating the actors as passengers, and the original proofs and cover still block damage.
 Smoke's shipped decision-maker and weapon instructions make him acquire and damage a hated roof
-actor from the Sanchez. The staged check also traces the animated right-hand muzzle and separate
+actor from the Sanchez. In a staged two-target check, after the first drive-by had run for more
+than three seconds, Smoke used to spend another 3.03 game seconds without a target. The scan
+cooldown now runs from the scan that raised the event. Once that cooldown has already elapsed,
+he acquires the next roof actor within one game second of the first actor dying. The staged
+check also traces the animated right-hand muzzle and separate
 collision-ray origin used by the PC pillion drive-by, including the longer hitscan ray for a
 target attached to a non-bike vehicle. An assisted replay registered 11 accepted hits and rode
 through the first bend. A later keyboard run reached the parked-car crossing before losing
@@ -787,6 +791,65 @@ the train and ending in `M_FAIL`. A separate staged check confirms the freight e
 real collision satisfies the original parked-car explosion and release checks even beyond
 the player's usual physics range, as long as the crossing collision is loaded. Two
 assisted replays also triggered the original explosion, but neither completed the chase.
+The retargeting replay again triggered the explosion. It ended in `M_FAIL` after its
+keyboard driver hit the telegraph pole at `(2281.23, -1374.45)` and lost the train. A
+staged keyboard run with the revised test route cleared that pole and reached the
+tunnel interior at `y = -1060` without dismounting. The following live chase reached
+`y = -1002` with Smoke still aboard, after the second rooftop actor had entered the
+hanging stage. The browser closed during that run, before the mission could report
+a result. The following uninterrupted replay hit the bridge collision near
+`(2196.48, -1852.95)` and lost the train. The freight still triggered the intended
+parked-car explosion. The replay ended in `M_FAIL` with no missing commands or
+page errors.
+
+A staged Sanchez crash now sends both CJ and Smoke through the fall and get-up.
+Smoke keeps his mission handle, group, health, armour and weapon, then boards again
+when CJ returns to the saddle. His stay-on-bike flag prevents the crash dismount for
+both riders. The standing check uses the same collision exclusions as the fall, so
+Smoke can get up when he lands beside his own bike.
+
+A live replay cleared the bridge, freight-car crossing, tunnel and hanging sequence
+with both riders aboard. Smoke shot one roof actor off the train and damaged the
+next. At the end of the replay's keyboard route near `(2196, -699)`, the road driver
+took over and lost the train. A staged keyboard ride then followed the extended
+shoulder past an opposing mission train and reached `y = -550` while still mounted.
+The extended live replay hit the mission's track barrier near `(2151.29, -664.91)`.
+Both riders came off, and both were back on the Sanchez 8.47 game seconds later.
+They rode through to `y = -541` before the keyboard route ended and the script
+reported `M_FAIL`. A staged keyboard run with the actual barrier loaded then cleared
+it on the outside shoulder.
+
+The outside route then cleared the barrier and followed the hillside down to
+`(2468, -282)` with both riders aboard and no crashes. The freight hit the parked car
+and the rooftop hanging sequence ran. Smoke killed one actor and wounded another.
+The mission reached its train-loss cutscene with two targets still alive.
+
+With more room to build speed on the open stretches, two strict replays cleared the
+train and triggered the return objective. The first road handoff stalled at the
+embankment. On the next replay both riders rode down to the coastal road near
+`(2788, -259)`. An oncoming car then ejected them on the northern shortcut near
+`(2301, -1273)`. Staged runs rode the southbound coastal route into Los Santos
+and brought both riders inside the driveway's arrival check.
+
+A subsequent attempt slipped off the rail deck beside the ravine. A tighter line
+and lower speed cleared that stretch in a staged keyboard run and in the next
+live chase. That live chase hit an opposing freight near `(2017, -417)`. The replay
+now considers the train's moving collision bounds and leaves more clearance
+through the bend. A staged run yielded until the train passed, then rode through
+to `y = -389` without a dismount.
+
+The threat scanner now keeps its script settings through boarding and dismounting.
+A browser regression records zero shots while the passenger's scanner is disabled,
+then confirms that he acquires the target and fires when the script enables in-car
+scanning. The permitted modes follow the iOS scanner at `0x1003565f0`.
+
+The strict replay cleared the train and brought Smoke home in one run. The freight
+exploded the parked car, both riders stayed mounted through the coast-road handoff,
+and the mission registered `SMOKE_3`. It added one pass and five respect points,
+restored CJ's controls, and cleared both mission-running flags. The replay reported
+zero skipped commands and zero browser errors. It uses keyboard controls for the
+chase and the rail exit, with assistance for the road legs, boarding and cutscene
+skips.
 
 Ambient main-line trains and San Fierro trams now use the PC selection and retirement rules, with the
 shipped random-train switch controlling new spawns. Main-line trains follow the directional speed cap

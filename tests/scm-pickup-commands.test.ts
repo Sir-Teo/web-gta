@@ -65,6 +65,21 @@ describe('the pickups a script places',()=>{
   expect(game.pickups.hasBeenCollected(handle)).toBe(false);
  });
 
+ test('pickup coordinates write the native fallback for an unset or removed handle',()=>{
+  const game=new ScmGameState();
+  const handle=game.pickups.createPickup(321,PICKUP_TYPE.once,{x:1.19,y:-2.19,z:3.31});
+  const coords=(pickup:number)=>{
+   const {thread}=threadAt(Uint8Array.of(0x5b,0x06,3,0,0,3,1,0,3,2,0,3,3,0,0x4e,0),0,game);
+   thread.locals.setInt32(0,pickup,true);
+   expect(thread.run(0)).toBe('terminated');
+   return [4,8,12].map(offset=>thread.locals.getFloat32(offset,true));
+  };
+  expect(coords(handle)).toEqual([1.125,-2.125,3.25]);
+  expect(coords(0)).toEqual([0,0,-100]);
+  game.pickups.remove(handle);
+  expect(coords(handle)).toEqual([0,0,-100]);
+ });
+
  test('the money, protection and collectable forms carry their own type',()=>{
   const game=new ScmGameState();
   const money=game.pickups.at(game.pickups.createMoneyPickup({x:0,y:0,z:0},500))!;

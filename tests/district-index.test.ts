@@ -15,7 +15,8 @@ test('rotated bounds and exact circle tangencies agree with the existing scene r
  const index=buildDistrictIndex([{id:'a',placements:[p],boundsFor:()=>bounds}]);
  const rows=[{placement:p,ref:{namespace:'primary' as const,index:0,format:'text' as const,sourceName:'a.ipl'}}];
  for(const x of [7,8,10,12,13])for(const y of [9,10,20,30,31]){
-  const region={x,y,radius:1,includeCollisionBounds:true};expect(queryDistrictIndex(index,region).length>0).toBe(selectSceneRegion(rows,0,region,()=>bounds).length>0);
+  const region={x,y,radius:1,includeCollisionBounds:true};
+  expect(queryDistrictIndex(index,region).length>0).toBe(selectSceneRegion(rows,0,region,()=>bounds).selected.length>0);
  }
  p.position[0]=1000;expect(queryDistrictIndex(index,{x:10,y:20,radius:1})).toHaveLength(1);
 });
@@ -29,6 +30,16 @@ test('AREA_CODE_13 placements join every area',()=>{
  expect(queryDistrictIndex(index,{x:0,y:0,radius:1}).map(m=>m.id)).toEqual(['a']);
  expect(queryDistrictIndex(index,{x:0,y:0,radius:1,interior:5}).map(m=>m.id)).toEqual(['a','b']);
  const rows=[placement(0,0,13),placement(0,0,5),placement(0,0)].map((p,index)=>({placement:p,ref:{namespace:'primary' as const,index,format:'text' as const,sourceName:'a.ipl'}}));
- expect(selectSceneRegion(rows,5,{x:0,y:0,radius:1}).map(p=>p.interior)).toEqual([13,5]);
- expect(selectSceneRegion(rows,0,undefined).map(p=>p.interior)).toEqual([13,0]);
+ expect(selectSceneRegion(rows,5,{x:0,y:0,radius:1}).selected.map(row=>row.placement.interior)).toEqual([13,5]);
+ expect(selectSceneRegion(rows,0).selected.map(row=>row.placement.interior)).toEqual([13,0]);
+});
+test('directional discovery includes sectors beyond the camera circle without opening districts behind it',()=>{
+ const extended={...bounds,min:[-140,-2,-1] as [number,number,number],radius:141};
+ const index=buildDistrictIndex([{id:'north',placements:[placement(800,230)]},{id:'south',placements:[placement(800,-190)]},
+  {id:'near',placements:[placement(785,17)]},{id:'interior',placements:[placement(800,230,1)]},
+  {id:'edge',placements:[placement(1010,210)],boundsFor:()=>extended}]);
+ const query=(heading:number)=>queryDistrictIndex(index,{x:800,y:17,radius:40,includeCollisionBounds:true,
+  direction:{heading,viewWindowX:.5,height:0,lodMultiplier:1,hour:12}}).map(district=>district.id);
+ expect(query(0)).toEqual(['north','near','edge']);
+ expect(query(180)).toEqual(['south','near']);
 });

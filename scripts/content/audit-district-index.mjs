@@ -44,8 +44,8 @@ try{
   region.unselectedSources=region.matches.filter(match=>!region.presetSources.includes(match.id)).map(match=>{
    const source=sources.find(source=>source.id.toLowerCase()===match.id);
    const rows=source.placements.map((placement,index)=>({placement,ref:{namespace:'primary',index,format:'text',sourceName:source.id}}));
-   const selected=readers.selectSceneRegion(rows,0,{...selection,includeCollisionBounds:true},source.boundsFor);
-   return {id:match.id,models:[...new Set(selected.map(source.nameFor))]};
+   const {selected}=readers.selectSceneRegion(rows,0,{...selection,includeCollisionBounds:true},source.boundsFor);
+   return {id:match.id,models:[...new Set(selected.map(({placement})=>source.nameFor(placement)))]};
   });
  }
  const report={archive:join(depot,'gta3.img'),districts,regions};

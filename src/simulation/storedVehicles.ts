@@ -5,7 +5,7 @@ import {packStoredPaintjob} from '../vehicle/nativeVehicleRemap';
 /** What CStoredCar::StoreCar reads of a vehicle and RestoreCar gives back: its body, and what an automobile carries. */
 export interface StorableVehicle {
  modelId:number;
- car:{body:{translation():{x:number;y:number;z:number};rotation():{x:number;y:number;z:number;w:number}};nitro?:{installed:boolean;boosts:number}};
+ car:{body:{translation():{x:number;y:number;z:number};rotation():{x:number;y:number;z:number;w:number}};nitro?:{installed:boolean;boosts:number};components?:readonly [number,number]};
  assets:{colourIndices?:readonly number[]};
  proofs?:PhysicalProofs;bombOnBoard?:number;
  /** CVehicle::GetRemapIndex and m_anUpgrades, for an automobile. */
@@ -13,7 +13,7 @@ export interface StorableVehicle {
 }
 /** CStoredCar::StoreCar (iOS 0x1001b7d00) for the parts the port's vehicles carry: the model, the position (native
  * axes), the forward times 100 cut to whole numbers, the four colours (-1 for a vehicle that keeps none), the proofs
- * and nitro as m_nStoredCarFlags, the nitro boosts, the bomb, the upgrades (m_awCarMods) and the paintjob
+ * and nitro as m_nStoredCarFlags, the nitro boosts, the bomb, both extras, the upgrades (m_awCarMods) and the paintjob
  * (GetRemapIndex, byte 0x3a). */
 export function storeVehicle(v:StorableVehicle):StoredCar{
  const body=v.car.body,t=body.translation(),q=body.rotation();
@@ -25,7 +25,9 @@ export function storeVehicle(v:StorableVehicle):StoredCar{
  // An int8 (no negative zero).
  const pack=(f:number)=>Math.trunc(f*100)||0;
  const mods=v.upgrades?[...v.upgrades.values()]:[];
- return {model:v.modelId,position:[t.x,-t.z,t.y],forward:[pack(fx),pack(-fz),pack(fy)],colours:[colours[0],colours[1],colours[2],colours[3]],flags,nitroBoosts:nitro?.installed?nitro.boosts:0,...(bomb?{bomb}:{}),...(mods.length?{mods}:{}),paintjob:packStoredPaintjob(v.paintjob??-1)};
+ const components=v.car.components;
+ return {model:v.modelId,position:[t.x,-t.z,t.y],forward:[pack(fx),pack(-fz),pack(fy)],colours:[colours[0],colours[1],colours[2],colours[3]],flags,nitroBoosts:nitro?.installed?nitro.boosts:0,
+  ...(bomb?{bomb}:{}),...(components?{components:[components[0],components[1]]}:{}),...(mods.length?{mods}:{}),paintjob:packStoredPaintjob(v.paintjob??-1)};
 }
 /** RestoreCar's place and turn in renderer axes: the position as stored, the forward unpacked and squared with the up
  * as re3's RestoreCar does (right = forward × up, up = right × forward). */

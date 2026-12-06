@@ -128,3 +128,17 @@ test('faces wholly beyond the footprint add nothing, however many a receiver has
  // A non-finite point is refused whether or not its face is near.
  expect(()=>projectShadowReceiver(mesh([50,0,50,NaN,0,51,51,0,50]),new Matrix4(),footprint)).toThrow('Invalid shadow receiver position.');
 });
+
+test('shared vertices are classified against the current footprint, including sparse high indices',()=>{
+ const right=65_536,positions=new Float32Array((right+1)*3);
+ positions.set([-6,0,-1,0,0,-1,0,0,1]);
+ positions.set([6,0,-1],right*3);
+ const source={positions,indices:new Uint32Array([0,1,2,1,right,2]),materials:new Uint8Array(2),lights:new Uint8Array([0x11,0x22])};
+ const transform=new Matrix4();
+ for(const [x,face,light] of [[-2,0,0x11],[2,1,0x22],[-2,0,0x11]] as const){
+  const result=projectShadowReceiver(source,transform,{...footprint,center:{...footprint.center,x}});
+  expect(result.faces.length).toBeGreaterThan(0);
+  expect([...new Set(result.faces)]).toEqual([face]);
+  expect([...new Set(result.lights)]).toEqual([light]);
+ }
+});

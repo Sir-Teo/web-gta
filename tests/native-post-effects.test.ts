@@ -11,23 +11,35 @@ test('night vision and infrared grey both passes to 64; the riots multiplier sca
  expect(p1).toEqual({r:64,g:64,b:64,a:90});expect(p2).toEqual({r:64,g:64,b:64,a:40});
  const [q1,q2]=postFxPasses({r:200,g:100,b:50,a:90},{r:10,g:20,b:30,a:40},{laRiotsLightMult:.5});
  expect(q1).toEqual({r:100,g:50,b:25,a:90});expect(q2).toEqual({r:10,g:20,b:30,a:40});
- // At the cap the multiplier is 1; at no lighting it doubles (and the uint8 cast wraps 400 to 144).
+ // At the cap the multiplier is 1. At zero lighting it doubles and saturates the scaled channels.
  expect(colourMultFactor(SCREEN_EXTRA_MULT_BASE_CAP)).toBe(1);expect(colourMultFactor(0)).toBe(2);expect(colourMultFactor(.175)).toBeCloseTo(1.5,9);
  const [d1]=postFxPasses({r:200,g:100,b:50,a:90},{r:10,g:20,b:30,a:40},{extraMult:0});
- expect(d1).toEqual({r:144,g:200,b:100,a:90});
+ expect(d1).toEqual({r:255,g:200,b:100,a:90});
+ const [highlight,shadow]=postFxPasses({r:169.9,g:170.1,b:171.9,a:90.9},{r:170.1,g:100.7,b:.91,a:99.9},{extraMult:.175});
+ expect(highlight).toEqual({r:253,g:255,b:255,a:90});
+ expect(shadow).toEqual({r:255,g:150,b:0,a:99});
+ // Pass 1 keeps its byte conversion after the riots multiplier and before the saturating boost.
+ const [riot]=postFxPasses({r:128,g:130,b:63,a:255},{r:0,g:0,b:0,a:0},{laRiotsLightMult:2,extraMult:0});
+ expect(riot).toEqual({r:0,g:8,b:252,a:255});
 });
 test('s_ExtraMult creeps toward the collision lighting at 0.0005 a step and never passes 0.35',()=>{
- expect(screenExtraMult(.35,.9,1)).toBe(.35);
- expect(screenExtraMult(.35,.1,1)).toBeCloseTo(.3495,9);
- expect(screenExtraMult(.2,.9,2)).toBeCloseTo(.201,9);
- expect(screenExtraMult(.2,.2002,1)).toBeCloseTo(.2002,9);
+ expect(screenExtraMult(.35,.9,1)).toBe(Math.fround(.35));
+ expect(screenExtraMult(.35,.1,1)).toBe(0.34950000047683716);
+ expect(screenExtraMult(.2,.9,2)).toBe(0.20100000500679016);
+ expect(screenExtraMult(.2,.2002,1)).toBe(Math.fround(.2002));
+ let extra=.35;
+ for(let i=0;i<300;i++)extra=screenExtraMult(extra,0,50/30);
+ expect(extra).toBe(0.10000023245811462);
 });
 test('the lighting from the collision surface is the averaged ambient plus the contact brightness',()=>{
  expect(lightingFromCol([.3,.3,.3],1,true)).toBeCloseTo(1.3,9);
  expect(lightingFromCol([.3,.6,.9],.5,false)).toBeCloseTo(1.1,9);
- // The exterior scale only applies with the unknown fraction supplied.
  expect(lightingFromCol([.3,.3,.3],.5,false,{sum1:765,sum2:0},.5)).toBeCloseTo(.8,9);
- expect(lightingFromCol([.3,.3,.3],.5,false,{sum1:0,sum2:765},.5)).toBeCloseTo(.8,9);
+ // iOS adds half of the second normalized sum after scaling the base by the first sum.
+ const weather={sum1:382.5,sum2:382.5};
+ expect(lightingFromCol([.3,.3,.3],.5,false,weather)).toBeCloseTo(.85,9);
+ expect(lightingFromCol([.3,.3,.3],.5,true,weather)).toBeCloseTo(.8,9);
+ expect(lightingFromCol([.3,.3,.3],.5,false,{sum1:0,sum2:765},.5)).toBeCloseTo(.9,9);
 });
 test('the night vision flash lowers the count to at most zero before its loop, so it never draws',()=>{
  // The loop counts the lowered count, which is never above zero: no flash quad is ever drawn.
@@ -46,6 +58,27 @@ test('under water s_WaterGreen climbs to 24, the colour is the water colour plus
  expect(underWaterColour(24,45)).toEqual([124,127,124]);expect(underWaterColour(24,200)).toEqual([0,0,0]);expect(underWaterColour(24,45,false)).toEqual([0,0,0]);
  expect(underWaterXOffset(24,640)).toBe(4);expect(underWaterXOffset(12,1280)).toBe(4);
  expect(underWaterWave(0,0,4)).toBe(0);expect(underWaterWave(Math.PI/2/.04,0,4)).toBeCloseTo(4,9);
+});
+
+test('an underwater redraw at the same game time keeps the last tint and ripple geometry',async()=>{
+ const {NativePostEffects}=await import('../src/render/NativePostEffects');
+ const fx=new NativePostEffects();
+ const ripple=fx.group.getObjectByName('Native underwater ripple') as import('three').Mesh<import('three').BufferGeometry,import('three').ShaderMaterial>;
+ const uvVersion=()=>(ripple.geometry.getAttribute('uv') as import('three').BufferAttribute).version;
+ const options={underwaterness:1,timeMs:100,drawingBufferWidth:640,drawingBufferHeight:448};
+ try{
+  fx.update(undefined,undefined,{...options,timeStep:3});
+  const tint=ripple.material.uniforms.colour.value.toArray();
+  const version=uvVersion();
+  expect(fx.snapshot().underwater).toMatchObject({active:true,green:3,rows:20});
+  fx.update(undefined,undefined,{...options,timeStep:0});
+  expect(ripple.material.uniforms.colour.value.toArray()).toEqual(tint);
+  expect(uvVersion()).toBe(version);
+  fx.update(undefined,undefined,{...options,timeStep:0,drawingBufferWidth:960,drawingBufferHeight:720});
+  expect(ripple.material.uniforms.colour.value.toArray()).toEqual(tint);
+  expect(fx.snapshot().underwater.rows).toBe(20);
+  expect(uvVersion()).toBeGreaterThan(version);
+ }finally{fx.dispose();}
 });
 
 test('the colour filter scales the frame in place, with no copy of it, unless the goggles or the water read the copy',async()=>{

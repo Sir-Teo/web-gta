@@ -1,16 +1,62 @@
 import {WEAPONS} from '../weapons/catalog';
 import {skillStatWeapon,type WeaponInventory} from '../weapons/Inventory';
 import type {Simulation} from './Simulation';
-import {STAT_CITY_UNLOCKED,type ScmStats} from '../engine/ScmGameState';
+import {STAT_CITY_UNLOCKED,STAT_FLYING_SKILL,type ScmStats} from '../engine/ScmGameState';
+import {parseFlightSchoolProgress,readFlightSchoolProgress,writeFlightSchoolProgress,type FlightSchoolProgress} from '../assets/flightSchoolProgress';
+import type {FlightSchoolLayout} from '../assets/scmFlightSchool';
+import type {ScmRuntime} from '../engine/ScmRuntime';
+import type {ScmPickups} from '../engine/ScmPickups';
+import {bindFlightSchoolStory,parseFlightSchoolStory,type FlightSchoolStoryProgress} from './flightSchoolStory';
 import {NativeZonesVisited} from '../world/nativeZonesVisited';
 import {HIDEOUT_SLOT_COUNT,STORED_CARS_PER_GARAGE,readStoredCar,type StoredCar} from '../engine/ScmGarages';
-/** The revision a stored save carries (0 for none, or one written before revisions). */
-const storedRevision=(raw:string|null|undefined)=>{const m=raw?/"revision":(\d+)/.exec(raw):null;return m?Number(m[1]):0;};
+import {assetRevenueKey,PICKUP_SLOTS} from '../assets/pickupTypes';
+import {nativePickupCoordinate} from '../assets/nativePickupPosition';
+import {readSavedMapVisibility,type SavedMapVisibility} from './nativeMapVisibility';
+import {readSavedBuildingSwaps,type SavedBuildingSwaps} from './nativeBuildingSwap';
+import {readSavedWeather,type SavedWeather} from '../world/nativeWeather';
+import {readSavedExtraColour,type SavedExtraColour} from '../world/LocalTimecycle';
 const KEY='web-gta.progress.v1';
 /** The largest save the loader reads, well above what its own caps allow (2000 pickups, 512 stunt jumps, 200 tags). A
  * save that would not fit is not written, so the last one the loader accepts stays. */
 const MAX_SAVE_LENGTH=512*1024;
 const finite=(v:unknown,max:number)=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=max;
+function readSave(raw:string|null|undefined){
+ if(!raw||raw.length>MAX_SAVE_LENGTH)return undefined;
+ try{const data=JSON.parse(raw);return data?.version===1?data:undefined;}catch{return undefined;}
+}
+const saveRevision=(value:unknown)=>typeof value==='number'&&Number.isSafeInteger(value)&&value>0?value:0;
+const nextRevision=(value:number)=>value<Number.MAX_SAFE_INTEGER?value+1:1;
+function loadPropertyRows(rows:unknown,target:Map<string,number>,maxValue:number){
+ if(!Array.isArray(rows))return;
+ for(const row of rows.slice(0,64)){
+  if(Array.isArray(row)&&typeof row[0]==='string'&&/^-?\d{1,5},-?\d{1,5}$/.test(row[0])&&Number.isInteger(row[1])&&finite(row[1],maxValue))target.set(row[0],row[1]);
+ }
+}
+function loadAssetRevenue(rows:unknown,balances:Map<string,number>,elapsed:Map<string,number>){
+ if(!Array.isArray(rows))return;
+ for(const row of rows.slice(0,PICKUP_SLOTS)){
+  if(!Array.isArray(row)||typeof row[0]!=='string'||!/^-?\d{1,5},-?\d{1,5},-?\d{1,5}$/.test(row[0])||
+     typeof row[1]!=='number'||!finite(row[1],0xffffffff))continue;
+  const [x,y,z]=row[0].split(',').map(Number);
+  if(assetRevenueKey([x/8,y/8,z/8])!==row[0])continue;
+  if(row[1]>0)balances.set(row[0],row[1]);
+  if(Number.isInteger(row[2])&&row[2]>0&&finite(row[2],0xffffffff))elapsed.set(row[0],row[2]);
+ }
+}
+type ScriptAssetRevenue=[x:number,y:number,z:number,limit:number,rate:number];
+function readScriptAssetRevenue(rows:unknown):ScriptAssetRevenue[]|undefined{
+ if(!Array.isArray(rows)||rows.length>PICKUP_SLOTS)return undefined;
+ const assets:ScriptAssetRevenue[]=[];
+ for(const row of rows){
+  if(!Array.isArray(row)||row.length!==5)return undefined;
+  const [x,y,z,limit,rate]=row;
+  if(![x,y,z].every(p=>typeof p==='number'&&nativePickupCoordinate(p)===p)||
+     !Number.isInteger(limit)||!finite(limit,0xffffffff)||!Number.isInteger(rate)||!finite(rate,0xffff))return undefined;
+  assets.push([x,y,z,limit,rate]);
+ }
+ return assets;
+}
+interface SavedLocation {x:number;y:number;z:number;heading:number;timeMinutes:number;weekDay?:number;area?:number;enexStack?:number[];weather?:SavedWeather;extraColour?:SavedExtraColour}
 /** The player's progress the game keeps between sessions, in a bounded, versioned local save: money, weapons and
  * their practice, vehicle/body/training stats, city unlocks, collected pickups, sprayed tags, stunt jumps, explored map squares, the cars in
  * the safehouse garages and the last save point. Saves from before the Activities were removed keep loading; their fields are ignored. */
@@ -21,6 +67,11 @@ export class Progression {
  cyclingSkill=0;
  /** Raw motorbike skill 229 also supplies CPed::GetBikeRidingSkill. */
  bikeSkill=0;
+ private flyingSkill=0;
+ private flightSchool?:FlightSchoolProgress;
+ private flightSchoolBinding?:{base:number;view:DataView};
+ private flightSchoolStory?:FlightSchoolStoryProgress|null;
+ private readFlightSchoolStory?:()=>FlightSchoolStoryProgress|undefined;
  private cityUnlocked?:number;
  /** CStats::Save/Load (PC 0x5D3B40/0x5D3BF0) store fat/stamina/muscle/raw max health (21–24) as floats and lungs (225) as int.
   * This browser-save subset keeps their current values; native training counters are not serialized. */
@@ -31,6 +82,18 @@ export class Progression {
  tags:[string,number][]=[];
  /** Collected one-time pickups and collectables (CPickups states), by ScmPickup id. */
  readonly pickups=new Set<string>();
+ /** Property positions and what the player paid, independent of session-specific pickup handles. */
+ readonly ownedProperties=new Map<string,number>();
+ /** Uncollected revenue at each pickup's native position. Cash and revenue are saved together on payout. */
+ readonly assetRevenue=new Map<string,number>();
+ /** Time played since each asset's last scheduled update, relative to the current session. */
+ readonly assetRevenueElapsed=new Map<string,number>();
+ readAssetRevenueElapsed?:()=>ReadonlyMap<string,number>;
+ private scriptAssetRevenue?:ScriptAssetRevenue[];
+ private scriptRevenueSource?:ScmPickups;
+ private restoredScriptAssetRevenue=false;
+ /** Story offers earned so far, with the progress value used by their follow-up script when present. */
+ readonly propertyOffers=new Map<string,number>();
  /** CTheZones' explored map squares, saved as the original saves them. */
  readonly zones=new NativeZonesVisited();
  /** CStuntJumpManager found/completed jumps, by ScmStuntJump id. */
@@ -39,18 +102,26 @@ export class Progression {
  storedCars:(StoredCar|null)[][]=Array.from({length:HIDEOUT_SLOT_COUNT},()=>Array<StoredCar|null>(STORED_CARS_PER_GARAGE).fill(null));
  /** Where the last save point put the player (native x/y, browser height), the clock it saved and, inside, the
   * interior (CGame::currArea) and the doors taken into it (CEntryExitManager's stack, as pool indices). */
- savedLocation?:{x:number;y:number;z:number;heading:number;timeMinutes:number;weekDay?:number;area?:number;enexStack?:number[]};private saveTime=0;
+ savedLocation?:SavedLocation;private saveTime=0;
+ /** The permanent map flags from the last completed checkpoint save. */
+ savedMapVisibility?:SavedMapVisibility;
+ savedBuildingSwaps?:SavedBuildingSwaps;
  /** Whether stored progress was loaded (cash, weapons, stats or a save point), which New Game would throw away. */
  hadSave=false;
  /** The save's revision this tab last read or wrote; a write bumps it. */
  private revision=0;
- /** The text the next save would write if nothing has changed since the last one. */
- private lastWritten?:string;
- /** Another tab saved newer progress, so this one stopped saving. */
+ /** The record this session opened or last wrote. Undefined means it could not read the store at launch. */
+ private lastStored?:string|null;
+ private lastSavedState?:string;
+ /** The saved game changed elsewhere, so this tab stopped overwriting it. */
  conflict=false;
  /** `fresh`: a New Game whose old save could not be cleared: what is stored is not read, and the next save replaces it. */
  constructor(private inventory:WeaponInventory,private sim:Simulation,private storage?:Pick<Storage,'getItem'|'setItem'>,fresh=false){
-  try{const raw=fresh?undefined:storage?.getItem(KEY);if(!raw||raw.length>MAX_SAVE_LENGTH)return;const data=JSON.parse(raw);if(data.version!==1)return;this.hadSave=true;if(Number.isSafeInteger(data.revision)&&data.revision>0)this.revision=data.revision;
+  try{
+   this.lastStored=storage?.getItem(KEY);
+   const data=readSave(this.lastStored);this.revision=saveRevision(data?.revision);
+   if(!data||fresh||data.reset===true)return;
+   this.hadSave=true;
    // CPlayerInfo::m_nMoney is signed: the HUD draws a debt as -$%07d.
    if(Number.isInteger(data.money)&&data.money>=-9999999&&data.money<=999999999)sim.money=data.money;
    // Stat 160 is int32. Older browser distance awards stored fractions in the natural 0–1000 range.
@@ -60,24 +131,36 @@ export class Progression {
    if(Number.isInteger(bike)&&bike>=-2147483648&&bike<=2147483647)this.bikeSkill=bike;
    const cycling=data.cyclingSkill;
    if(Number.isInteger(cycling)&&cycling>=-2147483648&&cycling<=2147483647)this.cyclingSkill=cycling;
+   const flying=data.flyingSkill;
+   if(Number.isInteger(flying)&&flying>=-2147483648&&flying<=2147483647)this.flyingSkill=flying;
+   this.flightSchool=parseFlightSchoolProgress(data.flightSchool);
+   if(Object.hasOwn(data,'flightSchoolStory'))this.flightSchoolStory=parseFlightSchoolStory(data.flightSchoolStory)??null;
    if(Number.isInteger(data.cityUnlocked)&&data.cityUnlocked>=-2147483648&&data.cityUnlocked<=2147483647)this.cityUnlocked=data.cityUnlocked;
    const training=data.trainingStats,lung=training?.lungCapacity;
    for(const field of ['stamina','fat','muscle','maxHealth'] as const){const value=training?.[field];if(typeof value==='number'&&Number.isFinite(value)&&Number.isFinite(Math.fround(value))){this.trainingStats[field]=Math.fround(value);if(field!=='stamina')this.bodyStatsOwned.add(field);}}
    if(Number.isInteger(lung)&&lung>=-2147483648&&lung<=2147483647)this.trainingStats.lungCapacity=lung;
    // The clip is checked against the magazines once WEAPON.DAT has loaded (the inventory holds the rows until then).
    if(Array.isArray(data.ammo))inventory.restoreAmmo(data.ammo.filter((row:unknown):row is [number,number,number]=>Array.isArray(row)&&row.length===3&&WEAPONS.some(w=>w.id===row[0])&&finite(row[1],1000)&&finite(row[2],100000)&&Number.isInteger(row[1])&&Number.isInteger(row[2])));
-   // The weapons held; saves from before the slot model keep the whole arsenal.
+   // The weapons held; older saves without slot ownership retain the new game's unarmed default.
    if(Array.isArray(data.owned)){inventory.owned.clear();inventory.owned.add(0);for(const id of data.owned)if(WEAPONS.some(w=>w.id===id))inventory.owned.add(id);}
    if(Array.isArray(data.practice))for(const row of data.practice)if(Array.isArray(row)&&WEAPONS.some(w=>w.id===row[0])&&finite(row[1],1000))inventory.practice.set(skillStatWeapon(row[0]),row[1]);
-   if(Number.isInteger(data.selected))inventory.select(data.selected);
    if(Number.isInteger(data.fightingStyle)&&data.fightingStyle>=4&&data.fightingStyle<=16)inventory.fightingStyle=data.fightingStyle;
    if(Number.isInteger(data.allowedAttackMoves)&&data.allowedAttackMoves>=0&&data.allowedAttackMoves<=15)inventory.allowedAttackMoves=data.allowedAttackMoves;
    if(Array.isArray(data.pickups))for(const id of data.pickups.slice(0,2000))if(typeof id==='string'&&id.length<=64)this.pickups.add(id);
+   loadPropertyRows(data.ownedProperties,this.ownedProperties,999999999);
+   loadPropertyRows(data.propertyOffers,this.propertyOffers,32);
+   loadAssetRevenue(data.assetRevenue,this.assetRevenue,this.assetRevenueElapsed);
+   this.scriptAssetRevenue=readScriptAssetRevenue(data.scriptAssetRevenue);
    this.zones.load(data.zonesVisited);
    if(Array.isArray(data.tags))this.tags=data.tags.slice(0,200).filter((t:unknown)=>Array.isArray(t)&&typeof t[0]==='string'&&t[0].length<=64&&finite(t[1],255)&&Number.isInteger(t[1]));
    const saved=data.savedLocation;
    if(saved&&[saved.x,saved.y,saved.z,saved.heading,saved.timeMinutes].every(v=>typeof v==='number'&&Number.isFinite(v))&&Math.abs(saved.x)<4000&&Math.abs(saved.y)<4000&&saved.z>-200&&saved.z<2000&&saved.timeMinutes>=0&&saved.timeMinutes<1440)this.savedLocation={x:saved.x,y:saved.y,z:saved.z,heading:saved.heading,timeMinutes:saved.timeMinutes,weekDay:Number.isInteger(saved.weekDay)&&saved.weekDay>=1&&saved.weekDay<=7?saved.weekDay:undefined,
+    weather:readSavedWeather(saved.weather),extraColour:readSavedExtraColour(saved.extraColour),
     ...(Number.isInteger(saved.area)&&saved.area>0&&saved.area<=18?{area:saved.area,enexStack:Array.isArray(saved.enexStack)?saved.enexStack.slice(0,8).filter((i:unknown)=>Number.isInteger(i)&&(i as number)>=0&&(i as number)<400):[]}:{})};
+   // The opening starts unarmed. Only a valid checkpoint restores the active slot.
+   if(this.savedLocation&&Number.isInteger(data.selected))inventory.select(data.selected);
+   this.savedMapVisibility=readSavedMapVisibility(data.mapVisibility);
+   this.savedBuildingSwaps=readSavedBuildingSwaps(data.buildingSwaps);
    for(const [key,set] of [['stuntJumpsFound',this.stuntJumpsFound],['stuntJumpsDone',this.stuntJumpsDone]] as const)if(Array.isArray(data[key]))for(const id of data[key].slice(0,256))if(typeof id==='string'&&id.length<=64)set.add(id);
    if(Array.isArray(data.storedCars))this.storedCars.forEach((slot,i)=>{const row=data.storedCars[i];if(Array.isArray(row))for(let k=0;k<STORED_CARS_PER_GARAGE;k++)slot[k]=readStoredCar(row[k])??null;});
   }catch{/* Disabled storage or invalid saves leave the playable defaults intact. */}
@@ -100,6 +183,78 @@ export class Progression {
  /** Keep saved motorbike skill authoritative after MAIN setup. */
  bindBikeStats(stats:ScmStats){
   stats.bind(229,{get:()=>this.bikeSkill,set:value=>{this.bikeSkill=value;}});
+ }
+ /** Restore just the asset pickups present in the saved game, rebinding globals to the new pool handles. */
+ bindScriptAssetRevenue(runtime:ScmRuntime){
+  const pickups=this.scriptRevenueSource=runtime.game.pickups,saved=this.scriptAssetRevenue;
+  if(!saved)return false;
+  const sites=runtime.assetRevenueGlobals();
+  if(!sites?.size)return false;
+  const pending=new Map<string,ScriptAssetRevenue>();
+  for(const row of saved){
+   const [x,y,z]=row,key=assetRevenueKey([x,y,z]);
+   if(sites.get(key)==null)return false;
+   pending.set(key,row);
+  }
+  const space=runtime.scriptSpace,globals=new DataView(space.buffer,space.byteOffset,space.byteLength);
+  for(const pickup of pickups.protectionPickups()){
+   const {x,y,z}=pickup.position,key=assetRevenueKey([x,y,z]),offset=sites.get(key);
+   if(offset==null)continue;
+   const restored=pending.get(key);
+   if(restored){
+    pickups.restoreProtectionTerms(pickup,restored[3],restored[4]);
+    globals.setInt32(offset,pickup.handle,true);
+    pending.delete(key);
+   }else{
+    if(globals.getInt32(offset,true)===pickup.handle)globals.setInt32(offset,-1,true);
+    pickups.remove(pickup.handle);
+   }
+  }
+  for(const [key,[x,y,z,limit,rate]] of pending){
+   const handle=pickups.createProtectionPickup({x,y,z},limit,rate);
+   globals.setInt32(sites.get(key)!,handle,true);
+  }
+  return this.restoredScriptAssetRevenue=true;
+ }
+ private savedScriptAssetRevenue(){
+  if(!this.scriptRevenueSource)return this.scriptAssetRevenue;
+  const assets=new Map<string,ScriptAssetRevenue>();
+  for(const pickup of this.scriptRevenueSource.protectionPickups()){
+   const {x,y,z}=pickup.position;
+   assets.set(assetRevenueKey([x,y,z]),[x,y,z,pickup.price??0,pickup.moneyPerDay??0]);
+  }
+  return [...assets.values()];
+ }
+ private savedAssetRevenue(){
+  const elapsed=this.readAssetRevenueElapsed?.()??this.assetRevenueElapsed;
+  if(!this.assetRevenue.size&&!elapsed.size)return undefined;
+  const rows:[site:string,balance:number,elapsed?:number][]=[];
+  for(const [key,balance] of this.assetRevenue){
+   const time=elapsed.get(key);
+   rows.push(time?[key,balance,time]:[key,balance]);
+  }
+  for(const [key,time] of elapsed)if(!this.assetRevenue.has(key))rows.push([key,0,time]);
+  return rows;
+ }
+ /** INITIAL sets the lesson defaults before the saved grades and selectors are restored. DESERT5 owns subsequent writes. */
+ bindFlightSchool(runtime:ScmRuntime,layout?:FlightSchoolLayout){
+  runtime.game.stats.bind(STAT_FLYING_SKILL,{get:()=>this.flyingSkill,set:value=>{this.flyingSkill=value;}});
+  if(!layout)return;
+  const {scriptSpace:space}=runtime,{scoreBase:base,graduation}=layout;
+  const view=new DataView(space.buffer,space.byteOffset,space.byteLength);
+  this.flightSchoolBinding={base,view};
+  if(this.flightSchool)writeFlightSchoolProgress(view,base,this.flightSchool);
+  if(graduation){
+   // Saves from the first browser implementation kept the grades but dropped the story unlock.
+   const legacyGraduate=this.flightSchoolStory===undefined&&this.flightSchool?.bestScores.every(score=>score>=70);
+   const saved=this.flightSchoolStory??(legacyGraduate?{stage:graduation.firstStage,hasStoryMarker:true}:undefined);
+   this.readFlightSchoolStory=bindFlightSchoolStory(runtime,view,graduation,saved,!this.restoredScriptAssetRevenue);
+  }
+ }
+ private savedFlightSchool(){
+  const binding=this.flightSchoolBinding;
+  const school=binding?readFlightSchoolProgress(binding.view,binding.base):this.flightSchool;
+  if(school&&(school.introduced||school.unlocked>1||school.licenceNoticeShown||school.bestScores.some(score=>score>0)))return school;
  }
  /** Restore city unlocks after MAIN's defaults when continuing from an actual save point. */
  bindCityUnlocked(stats:ScmStats){
@@ -138,14 +293,51 @@ export class Progression {
   if(!this.storage)return;
   const ok=this.save();if(!ok&&!this.saveFailing)this.onSaveFailed?.(this.conflict?'conflict':'storage');this.saveFailing=!ok;
  }
- /** Whether the save was written: not without storage, not when it would be too long to load, not when the write fails. */
- save(){if(!this.storage)return false;try{const text=JSON.stringify({version:1,money:this.sim.money,selected:this.inventory.selected,fightingStyle:this.inventory.fightingStyle,allowedAttackMoves:this.inventory.allowedAttackMoves,ammo:this.inventory.ammoRows(),owned:[...this.inventory.owned],practice:[...this.inventory.practice],pickups:[...this.pickups],stuntJumpsFound:[...this.stuntJumpsFound],stuntJumpsDone:[...this.stuntJumpsDone],savedLocation:this.savedLocation,drivingSkill:this.drivingSkill,cyclingSkill:this.cyclingSkill,bikeSkill:this.bikeSkill,cityUnlocked:this.cityUnlocked,trainingStats:this.savedTrainingStats(),tags:this.tags,zonesVisited:this.zones.save(),storedCars:this.storedCars,revision:this.revision+1});if(text.length>MAX_SAVE_LENGTH)return false;
-  // Nothing changed since the last write: the stored save is already this one.
-  if(text===this.lastWritten)return true;
-  // Another tab that has saved since this one loaded (a higher revision) is not overwritten with this tab's older state.
-  if(storedRevision(this.storage.getItem(KEY))>this.revision){this.conflict=true;return false;}
-  this.storage.setItem(KEY,text);this.revision++;this.lastWritten=JSON.stringify({...JSON.parse(text),revision:this.revision+1});return true;}catch{return false;}}
+ /** Save local progress only while the record still matches the one this session observed. */
+ save(checkpoint?:{location:SavedLocation;storedCars?:Progression['storedCars'];mapVisibility?:SavedMapVisibility;buildingSwaps?:SavedBuildingSwaps}){
+  if(!this.storage||this.conflict)return false;
+  try{
+   const mapVisibility=checkpoint?.mapVisibility??this.savedMapVisibility;
+   const buildingSwaps=checkpoint?checkpoint.buildingSwaps:this.savedBuildingSwaps;
+   const state=JSON.stringify({
+    version:1,money:this.sim.money,selected:this.inventory.selected,fightingStyle:this.inventory.fightingStyle,allowedAttackMoves:this.inventory.allowedAttackMoves,
+    ammo:this.inventory.ammoRows(),owned:[...this.inventory.owned],practice:[...this.inventory.practice],pickups:[...this.pickups],
+    ownedProperties:this.ownedProperties.size?[...this.ownedProperties]:undefined,
+    propertyOffers:this.propertyOffers.size?[...this.propertyOffers]:undefined,
+    assetRevenue:this.savedAssetRevenue(),
+    scriptAssetRevenue:this.savedScriptAssetRevenue(),
+    stuntJumpsFound:[...this.stuntJumpsFound],stuntJumpsDone:[...this.stuntJumpsDone],savedLocation:checkpoint?.location??this.savedLocation,
+    drivingSkill:this.drivingSkill,cyclingSkill:this.cyclingSkill,bikeSkill:this.bikeSkill,cityUnlocked:this.cityUnlocked,trainingStats:this.savedTrainingStats(),
+    flyingSkill:this.flyingSkill,flightSchool:this.savedFlightSchool(),
+    flightSchoolStory:this.readFlightSchoolStory?this.readFlightSchoolStory()??null:this.flightSchoolStory,
+    tags:this.tags,zonesVisited:this.zones.save(),storedCars:checkpoint?.storedCars??this.storedCars,mapVisibility,buildingSwaps,
+   });
+   const current=this.storage.getItem(KEY);
+   if(this.lastStored===undefined&&current===null)this.lastStored=null;
+   if(current!==this.lastStored){this.conflict=true;return false;}
+   if(state!==this.lastSavedState){
+    const revision=nextRevision(this.revision);
+    // Comparing an unchanged state takes one serialization. Only a changed state needs the revision appended.
+    const text=`${state.slice(0,-1)},"revision":${revision}}`;
+    if(text.length>MAX_SAVE_LENGTH)return false;
+    this.storage.setItem(KEY,text);
+    this.lastStored=text;this.lastSavedState=state;this.revision=revision;
+   }
+   if(checkpoint){this.savedLocation=checkpoint.location;this.savedMapVisibility=mapVisibility;this.savedBuildingSwaps=buildingSwaps;}
+   return true;
+  }catch{return false;}
+ }
  /** The front end's New Game: the progress is gone, and nothing more is saved until the page loads the new game. */
  /** Whether the old save is gone; when it could not be cleared the caller starts the new game without reading it. */
- startNewGame(){let cleared=!this.storage;try{this.storage?.setItem(KEY,'');cleared=this.storage?.getItem(KEY)==='';}catch{cleared=false;}this.storage=undefined;return cleared;}
+ startNewGame(){
+  const storage=this.storage;this.storage=undefined;
+  if(!storage)return true;
+  try{
+   // Keep the revision advancing across a reset, including when the menu belongs to an older tab.
+   const revision=nextRevision(saveRevision(readSave(storage.getItem(KEY))?.revision));
+   const reset=JSON.stringify({version:1,revision,reset:true});
+   storage.setItem(KEY,reset);
+   return storage.getItem(KEY)===reset;
+  }catch{return false;}
+ }
 }

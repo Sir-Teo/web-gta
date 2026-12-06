@@ -36,21 +36,22 @@ export class NativeWeatherAudio implements NativeAudioEntity {
   const input=this.input;
   if(!input.outside||input.noRain||!this.ensureLoaded(BANK.explosions,SLOT.explosions))return;
   this.thunderVariation=(this.thunderVariation+1)%3;
-  const variation=[1.15,1,.85][this.thunderVariation],right=variation*.4,left=right*.8908987181403393,flags=SOUND.frontEnd|SOUND.uncancellable|SOUND.requestUpdates;
+  const variation=[1.15,1,.85][this.thunderVariation],right=variation*.4,left=right*.8909,flags=SOUND.frontEnd|SOUND.uncancellable|SOUND.requestUpdates;
   const posLeft={x:-.906,y:.423,z:0},posRight={x:.906,y:.423,z:0};
   this.manager.playSound({slot:SLOT.explosions,sound:4,entity:this,position:posLeft,volume:-100,speed:left,flags,event:EVENT.thunder});
   this.manager.playSound({slot:SLOT.explosions,sound:4,entity:this,position:posRight,volume:-100,speed:right,flags,event:EVENT.thunder});
-  const volume=this.defaultVolume(AE.thunder)+Math.log10(input.lightningDuration*.0375)*20;
+  const volume=Math.min(0,this.thunderLevel(input.lightningDuration));
   this.manager.playSound({slot:SLOT.explosions,sound:1,entity:this,position:posLeft,volume,speed:left,flags:flags|SOUND.rolledOff,event:EVENT.thunderRollOff});
   this.manager.playSound({slot:SLOT.explosions,sound:1,entity:this,position:posRight,volume,speed:right,flags:flags|SOUND.rolledOff,event:EVENT.thunderRollOff});
  }
+ private thunderLevel(duration:number){return this.defaultVolume(AE.thunder)+audioLog10(duration*.0375+.25)*20;}
  /** UpdateParameters (0x505A00). */
  updateParameters(sound:NativeSound,playPosition:number){
   if(playPosition<=0)return;
   const input=this.input;
   const fadeOut=()=>{if(sound.volume<=-50)sound.stopSoundAndForget();else sound.volume=Math.max(-50,sound.volume-.6);};
   if(sound.event===EVENT.thunder){
-   const duration=input.lightningDuration,requested=audioLog10(duration*.0375+.25)*20+this.defaultVolume(AE.thunder),position=600-500*Math.trunc(duration/20);
+   const duration=input.lightningDuration,requested=this.thunderLevel(duration),position=600-500*Math.trunc(duration/20);
    if(playPosition>position){
     if(playPosition>position+200||requested<=0)sound.volume=Math.min(0,requested);
     else{const v=10**(requested/20);sound.volume=audioLog10((playPosition-position)*(1-v)/200+v)*20;}

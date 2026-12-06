@@ -1,4 +1,6 @@
-import {TRAIN_STATIONS,TRAIN_TYPES,findClosestTrackNode,stationDistances,type TrainTrack} from './nativeTrainTracks';
+import {TRAIN_STATIONS,TRAIN_TYPES,findClosestTrackNode,stationDistances,type TrainNode,type TrainTrack} from './nativeTrainTracks';
+import {DEFAULT_COLLISION_LIGHT,nativeContactBrightness} from '../assets/collisionLighting';
+import {DEFAULT_CONTACT_SURFACE_BRIGHTNESS} from '../world/nativePostEffects';
 /* CTrain on its rails, pinned gta-reversed Train.cpp. ProcessControl (0x6F86A0), SetTrainSpeed,
  * SetTrainCruiseSpeed, FindNumCarriagesPulled and the mission-train removal and release are reversed and followed
  * for a train on its rails. CreateMissionTrain selects the track by its nearest node, then projects the engine's
@@ -13,6 +15,7 @@ type V3=[number,number,number];
 /** A carriage model's dimensions as ProcessControl reads them: the collision bounding box's y extent and its lowest
  * z, and the handling's m_fSuspensionLowerLimit. */
 export interface TrainCarriageModel {model:number;boxLength:number;boxMinZ:number;suspensionLowerLimit:number}
+export interface TrainLighting {night:number;lightAt:(node:TrainNode)=>number}
 
 /** PC CTrain::FindMaximumSpeedToStopAtStations (0x6F5BA0). */
 export function trainStationControl(train:Pick<NativeTrainCarriage,'trackId'|'railDistance'|'clockwise'>,total:number,stations:readonly number[]){
@@ -89,6 +92,7 @@ export class NativeTrainCarriage {
  prev?:NativeTrainCarriage;next?:NativeTrainCarriage;
  /** The matrix ProcessControl writes, and m_vecMoveSpeed. */
  position:V3=[0,0,0];forward:V3=[0,1,0];right:V3=[1,0,0];up:V3=[0,0,1];moveSpeed:V3=[0,0,0];
+ contactSurfaceBrightness=DEFAULT_CONTACT_SURFACE_BRIGHTNESS;
  constructor(readonly model:TrainCarriageModel){}
  /** SetNewTrainPosition / FindPositionOnTrackFromCoors (PC 0x6F7140 / 0x6F6CC0). */
  setPositionOnTrack(track:TrainTrack,point:{x:number;y:number;z:number}){
@@ -115,7 +119,7 @@ export class NativeTrainCarriage {
  carriagesPulled(){let n=0;for(let c=this.next;c;c=c.next)n++;return n;}
  /** ProcessControl for a carriage on its rails. `timeStep` is CTimer's step in fiftieths of a second, `nowMs` the
   * game clock. */
- processControl(tracks:readonly TrainTrack[],timeStep:number,nowMs:number,cityUnlocked=0,stations?:readonly number[]){
+ processControl(tracks:readonly TrainTrack[],timeStep:number,nowMs:number,cityUnlocked=0,stations?:readonly number[],lighting?:TrainLighting){
   const track=tracks[this.trackId],nodes=track.nodes,count=nodes.length,total=track.totalLength;
   const old=[...this.position] as V3;
   if(!this.isFront){
@@ -176,12 +180,15 @@ export class NativeTrainCarriage {
    current=nodes[this.nodeIndex].distance;
    next=this.nodeIndex+1<count?this.nodeIndex+1:0;nextDistance=nodeDistance(this.nodeIndex+1);
   }
-  const at=(from:number,to:number,distance:number,base:number):V3=>{
+  const fraction=(to:number,distance:number,base:number)=>{
    let span=nodes[to].distance-base;if(span<0)span+=total;
-   const u=(distance-base)/span,a=nodes[from],b=nodes[to];
+   return (distance-base)/span;
+  };
+  const at=(from:number,to:number,u:number):V3=>{
+   const a=nodes[from],b=nodes[to];
    return [a.x*(1-u)+b.x*u,a.y*(1-u)+b.y*u,a.z*(1-u)+b.z*u];
   };
-  const rear=at(this.nodeIndex,next,this.railDistance,current);
+  const rear=at(this.nodeIndex,next,fraction(next,this.railDistance,current));
   // Its front, a bounding box's length on.
   let front=this.model.boxLength+this.railDistance;if(front>total)front-=total;
   let index=this.nodeIndex;
@@ -190,7 +197,11 @@ export class NativeTrainCarriage {
    index=(index+1)%count;current=nodes[index].distance;
    next=index+1<count?index+1:0;nextDistance=nodeDistance(index+1);
   }
-  const ahead=at(index,next,front,current);
+  const noseFraction=fraction(next,front,current),ahead=at(index,next,noseFraction);
+  const night=lighting?.night??0,f32=Math.fround;
+  const startLight=nativeContactBrightness(lighting?.lightAt(nodes[index])??DEFAULT_COLLISION_LIGHT,night);
+  const endLight=nativeContactBrightness(lighting?.lightAt(nodes[next])??DEFAULT_COLLISION_LIGHT,night);
+  this.contactSurfaceBrightness=f32(startLight+f32(f32(endLight-startLight)*f32(noseFraction)));
   this.position=[(rear[0]+ahead[0])/2,(rear[1]+ahead[1])/2,(rear[2]+ahead[2])/2+this.model.suspensionLowerLimit-this.model.boxMinZ];
   let f:V3=[ahead[0]-rear[0],ahead[1]-rear[1],ahead[2]-rear[2]];
   const fl=Math.hypot(...f)||1;f=[f[0]/fl,f[1]/fl,f[2]/fl];

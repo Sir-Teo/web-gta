@@ -7,37 +7,48 @@
  * toward that lighting by SCREEN_EXTRA_MULT_CHANGE_RATE (0.0005) a time step, capped at SCREEN_EXTRA_MULT_BASE_CAP
  * (0.35), and the multiplier is 1 + (1 - s_ExtraMult / 0.35) x SCREEN_EXTRA_MULT_BASE_MULT (1). The lighting is the
  * ambient (before brightness, so the timecycle ambient) averaged over its channels plus the contact surface
- * brightness (1 until a surface sets it); the byte scaling wraps like the uint8 cast; outdoors the original scales that by the post-effect colour sums through
- * TEST_ADD_AMBIENT_LIGHT_FRAC, a float at 0x8CD7B8 the reference does not give, so the exterior scale is a
- * parameter that defaults to none. */
+ * brightness (1 until a surface sets it). iOS weights the two post-effect colour sums at half strength for the
+ * exterior calculation. It packs the interpolated RGBA values into bytes before applying the low-light RGB boost,
+ * which saturates each channel to 0–255. */
 export const SCREEN_EXTRA_MULT_CHANGE_RATE=0.0005,SCREEN_EXTRA_MULT_BASE_CAP=0.35,SCREEN_EXTRA_MULT_BASE_MULT=1,SCREEN_EXTRA_MULT_INITIAL=0.35;
 export const VISION_POSTFX_GREY=64,DEFAULT_CONTACT_SURFACE_BRIGHTNESS=1;
 export interface PostFxColour {r:number;g:number;b:number;a:number}
-/** CRGBA::ScaleRGB stores (uint8)(channel x mult): no clamp, a byte wrap. */
+/** Conversion to a stored unsigned byte. */
 const byte=(v:number)=>((Math.trunc(v)%256)+256)%256;
-/** CPhysical::GetLightingFromCol: the ambient channels averaged plus the contact surface brightness; outdoors the
- * post-effect sums scale it by `ambientFrac` (TEST_ADD_AMBIENT_LIGHT_FRAC), which the reference does not give. */
-export function lightingFromCol(ambient:readonly [number,number,number],contactBrightness:number,interior:boolean,postFxSums?:{sum1:number;sum2:number},ambientFrac=0){
- let lighting=(ambient[0]+ambient[1]+ambient[2])/3+contactBrightness;
- if(!interior&&postFxSums&&ambientFrac>0)lighting*=(postFxSums.sum1/765*ambientFrac+1-ambientFrac)+postFxSums.sum2/765*ambientFrac;
- return lighting;
+const f32=Math.fround,extraMultCap=f32(SCREEN_EXTRA_MULT_BASE_CAP);
+/** CPhysical::GetLightingFromCol (iOS 0x1002529d8). The exterior path uses TEST_ADD_AMBIENT_LIGHT_FRAC from 0x100649a1c. */
+export function lightingFromCol(ambient:readonly [number,number,number],contactBrightness:number,interior:boolean,postFxSums?:{sum1:number;sum2:number},ambientFrac=.5){
+ const lighting=(ambient[0]+ambient[1]+ambient[2])/3+contactBrightness;
+ if(interior||!postFxSums||ambientFrac<=0)return lighting;
+ const baseScale=1-ambientFrac+postFxSums.sum1/765*ambientFrac;
+ return lighting*baseScale+postFxSums.sum2/765*ambientFrac;
 }
-/** s_ExtraMult after a frame of `timeStep` native steps: toward the lighting by the change rate, capped at 0.35. */
+/** The iOS ARM64 update steps toward the target and stores the result as a float. */
 export function screenExtraMult(previous:number,lightFromCol:number,timeStep:number){
- const step=timeStep*SCREEN_EXTRA_MULT_CHANGE_RATE;let light=lightFromCol;
- if(Math.abs(light-previous)>=step)light=light<=previous?previous-step:previous+step;
- return Math.min(light,SCREEN_EXTRA_MULT_BASE_CAP);
+ const current=f32(previous),target=f32(lightFromCol),step=f32(f32(timeStep)*f32(SCREEN_EXTRA_MULT_CHANGE_RATE));
+ const delta=f32(target-current);
+ const next=Math.abs(delta)<step?target:f32(current+(delta>0?step:-step));
+ return Math.min(next,extraMultCap);
 }
 /** The colour multiplier for both passes: 1 + (1 - extra / 0.35) x 1. */
-export function colourMultFactor(extraMult:number){return 1+(1-extraMult/SCREEN_EXTRA_MULT_BASE_CAP)*SCREEN_EXTRA_MULT_BASE_MULT;}
-/** The two pass colours CPostEffects::Render hands ColourFilter (bytes). */
+export function colourMultFactor(extraMult:number){
+ const ratio=f32(f32(extraMult)/extraMultCap);
+ return f32(1+f32(f32(1-ratio)*SCREEN_EXTRA_MULT_BASE_MULT));
+}
+const boostedChannel=(channel:number,boost:number)=>Math.trunc(Math.min(255,Math.max(0,f32(channel*boost))));
+function gradePass(pass:PostFxColour,goggles:boolean,boost:number,riots=1):PostFxColour{
+ let r=goggles?VISION_POSTFX_GREY:byte(f32(pass.r));
+ let g=goggles?VISION_POSTFX_GREY:byte(f32(pass.g));
+ let b=goggles?VISION_POSTFX_GREY:byte(f32(pass.b));
+ if(riots!==1){
+  r=byte(f32(r*riots));g=byte(f32(g*riots));b=byte(f32(b*riots));
+ }
+ return {r:boostedChannel(r,boost),g:boostedChannel(g,boost),b:boostedChannel(b,boost),a:byte(f32(pass.a))};
+}
+/** iOS ARM64 packs both interpolated colours, then saturates the RGB boost at 0x100385268–0x1003853c8. */
 export function postFxPasses(pass1:PostFxColour,pass2:PostFxColour,options:{vision?:boolean;laRiotsLightMult?:number;extraMult?:number}={}):[PostFxColour,PostFxColour]{
- let p1={...pass1},p2={...pass2};
- if(options.vision){p1={...p1,r:VISION_POSTFX_GREY,g:VISION_POSTFX_GREY,b:VISION_POSTFX_GREY};p2={...p2,r:VISION_POSTFX_GREY,g:VISION_POSTFX_GREY,b:VISION_POSTFX_GREY};}
- const riots=options.laRiotsLightMult??1;p1={...p1,r:byte(p1.r*riots),g:byte(p1.g*riots),b:byte(p1.b*riots)};
- const factor=colourMultFactor(options.extraMult??SCREEN_EXTRA_MULT_BASE_CAP);
- p1={...p1,r:byte(p1.r*factor),g:byte(p1.g*factor),b:byte(p1.b*factor)};p2={...p2,r:byte(p2.r*factor),g:byte(p2.g*factor),b:byte(p2.b*factor)};
- return [p1,p2];
+ const goggles=options.vision??false,boost=colourMultFactor(options.extraMult??extraMultCap);
+ return [gradePass(pass1,goggles,boost,f32(options.laRiotsLightMult??1)),gradePass(pass2,goggles,boost)];
 }
 /** ColourFilter's two additive passes as one multiplier of the screen: the screen gains pass colour x alpha x screen
  * per pass, so the frame becomes screen x (1 + a1 c1 + a2 c2) per channel (unit colours, the sum capped at 1 as a
@@ -77,7 +88,7 @@ export function infraredExpansions(){return [1,2,3,4].map(j=>j*INFRARED_FILTER_R
  * UnderWaterRipple redraws the front buffer as a triangle strip of rows every SCREEN_STRETCH_Y(24) pixels whose
  * texture coordinates sway by sin(0.04 y + 0.0015 t) x xoffset, xoffset being SCREEN_STRETCH_X(4) x
  * s_WaterGreen / 24, with the colour at alpha 255 (so the frame is replaced by the tinted, rippled copy).
- * CWeather::Update, which sets UnderWaterness and WaterDepth, is a raw call in the reference. */
+ * The camera's wave-surface probe supplies UnderWaterness and WaterDepth. */
 export const WATER_FX_START_UNDERWATERNESS=0.535,WATER_GREEN_MAX=24,WATER_FULL_DARKNESS_DEPTH=90,WATER_X_OFFSET=4,WATER_Y_OFFSET=24,WATER_STRENGTH=64,WATER_SPEED=0.0015,WATER_FREQ=0.04;
 export const WATER_COLOUR:readonly [number,number,number]=[64,64,64];
 /** s_WaterGreen after a frame of `timeStep` steps under water, or 0 above it. */

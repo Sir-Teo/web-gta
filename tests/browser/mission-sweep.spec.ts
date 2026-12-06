@@ -3,7 +3,7 @@ import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {endStoryMission} from './freeRoam';
 import {missionBotTick} from './missionBot';
-import {smoke3RailKeys,type RailChaseSample} from './smoke3RailChase';
+import {smoke3RailEndY,smoke3RailKeys,smoke3RoadHandoff,type RailChaseSample} from './smoke3RailChase';
 import {sweepLiteralDestination,sweepEntranceForDestination} from './missionSweepTargets';
 /* Stage 2 of the porting pipeline (scripts/port/pipeline.mjs): launch missions headless, one after another, and
  * record how far each gets and why it stops. Skipped unless a mission list or a strict replay is requested:
@@ -11,6 +11,7 @@ import {sweepLiteralDestination,sweepEntranceForDestination} from './missionSwee
  *   SWEEP=11,12,13 SWEEP_SECONDS=120 npx playwright test tests/browser/mission-sweep.spec.ts --project=parallel
  *   SWEEP=story ...   every mission in the census's launch order (docs/port/census.json)
  *   SWEEP_VERIFY_SWEET4=1 ...   require the actual SWEET_4 pass and its exact rewards
+ *   SWEEP_VERIFY_SMOKE3=1 ...   require the actual SMOKE_3 pass and its exact rewards
  *
  * Each mission is started as MAIN would start it (LOAD_AND_LAUNCH_MISSION_INTERNAL) from free roam at Grove Street.
  * An autopilot stands in for the player where it can: while the mission thread waits in a loop on a locate or
@@ -24,8 +25,9 @@ import {sweepLiteralDestination,sweepEntranceForDestination} from './missionSwee
  * rides or drives to the point, which is what leaves a mission unfinishable in play. */
 const verifyIntro2=process.env.SWEEP_VERIFY_INTRO2==='1';
 const verifySweet4=process.env.SWEEP_VERIFY_SWEET4==='1'&&!verifyIntro2;
+const verifySmoke3=process.env.SWEEP_VERIFY_SMOKE3==='1'&&!verifyIntro2&&!verifySweet4;
 /** SWEEP_NATIVE_STATE=1: use the objective bot without the sweep's health, wanted or locate overrides. */
-const nativeState=verifyIntro2||verifySweet4||process.env.SWEEP_NATIVE_STATE==='1';
+const nativeState=verifyIntro2||verifySweet4||verifySmoke3||process.env.SWEEP_NATIVE_STATE==='1';
 /** SWEEP_BOT=1: the objective bot (missionBot.ts) plays from the radar's blips, and the locate autopilot only steps in
  * while no blip asks anything. Implies SWEEP_PLAYER_ONLY. */
 const bot=nativeState||!!process.env.SWEEP_BOT;
@@ -41,15 +43,18 @@ const localInts=(process.env.SWEEP_LOCALS??'').split(',').filter(Boolean).map(Nu
 /** SWEEP_STATS=225=100: stats set before each launch, for a mission that turns a fresh save away (WUZI2 wants lung
  * capacity, stat 225, over 50). */
 const stats=(process.env.SWEEP_STATS??'').split(',').filter(Boolean).map(s=>s.split('=').map(Number) as [number,number]);
+/** SWEEP_CASH=100 starts a mission with cash from earlier progress for the ordinary respray or shop checks. */
+const startCash=process.env.SWEEP_CASH===undefined?null:Number(process.env.SWEEP_CASH);
 /** SWEEP_FLOATS=222,227: the mission thread's float locals, printed the same way. */
 const localFloats=(process.env.SWEEP_FLOATS??'').split(',').filter(Boolean).map(Number);
 /** SWEEP_TRACE_SWEET4=1: capture the failure predicate, Greenwood damage and the start of the respray route. */
 const traceSweet4=verifySweet4||process.env.SWEEP_TRACE_SWEET4==='1';
 const sweet4Standoff=verifySweet4||process.env.SWEEP_SWEET4_STANDOFF==='1';
-const list=verifyIntro2?'12':verifySweet4?'17':process.env.SWEEP??'';
+const list=verifyIntro2?'12':verifySweet4?'17':verifySmoke3?'29':process.env.SWEEP??'';
 test.skip(!list,'set SWEEP to a mission list to run the mission sweep');
-test(verifyIntro2?'INTRO2 buys a haircut and a meal and returns to Grove Street':verifySweet4?'SWEET4 clears the gang, resprays and returns to Grove Street':'mission sweep',async({page})=>{
- const seconds=Number(process.env.SWEEP_SECONDS??(verifyIntro2?720:verifySweet4?480:90));
+test(verifyIntro2?'INTRO2 buys a haircut and a meal and returns to Grove Street':verifySweet4?'SWEET4 clears the gang, resprays and returns to Grove Street':verifySmoke3?'SMOKE3 clears the train and brings Smoke home':'mission sweep',async({page})=>{
+ // The SWEET4 replay needs time for both the respray and the return trip through traffic.
+ const seconds=Number(process.env.SWEEP_SECONDS??(verifySmoke3?750:verifyIntro2||verifySweet4?720:90));
  let ids:number[];
  if(list==='story'){
   const census=JSON.parse(readFileSync('docs/port/census.json','utf8'));
@@ -109,15 +114,16 @@ test(verifyIntro2?'INTRO2 buys a haircut and a meal and returns to Grove Street'
   await page.waitForTimeout(2000);
   const sweet4Before=traceSweet4&&id===17?await sweet4State():undefined;
   const smoke3Before=nativeState&&id===29?await smoke3State():undefined;
-  const start=await page.evaluate(([id,stats])=>{
+  const start=await page.evaluate(([id,stats,cash])=>{
    const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
    for(const [stat,value] of stats)r.game.stats.set(stat,value);
+   if(cash!==null)r.game.money=cash;
    for(const slot of [...r.active])if(slot.thread.base>0)r.terminateAllWithName(slot.thread.name);
    r.game.alreadyRunningAMissionScript=false;g.setWantedLevel(0);
    (window as any).__sweepGaveUp=m.snapshot().gaveUp.length;(window as any).__sweep.pilot=undefined;
    if(id===29)(window as any).__sweep.smoke3Trace=undefined;
    r.loadAndLaunchMission(id);return r.active.some((s:any)=>s.thread.base>0&&s.thread.thisMustBeTheOnlyMissionRunning);
-  },[id,stats] as const);
+  },[id,stats,startCash] as const);
   const timeline:{at:number;offset:number;decision:string}[]=[];
   const railKeys=new Set<string>();
   const releaseRailKeys=async()=>{for(const key of railKeys){await page.keyboard.up(key);railKeys.delete(key);}};
@@ -126,7 +132,7 @@ test(verifyIntro2?'INTRO2 buys a haircut and a meal and returns to Grove Street'
   const deadline=Date.now()+seconds*1000;
   while(Date.now()<deadline){
    await page.waitForTimeout(ridingRail?70:500);
-   const s=await page.evaluate(([id,playerOnly,bot,nativeState,intro2Before,watch,globals,localInts,localFloats,traceSweet4,sweet4Standoff])=>{
+   const s=await page.evaluate(([id,playerOnly,bot,nativeState,intro2Before,watch,globals,localInts,localFloats,traceSweet4,sweet4Standoff,railEndY,roadHandoff])=>{
     const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,sweep=(window as any).__sweep;
     const slot=r.active.find((a:any)=>a.thread.base>0&&a.thread.thisMustBeTheOnlyMissionRunning);
     const gaveUp=m.snapshot().gaveUp.slice((window as any).__sweepGaveUp);
@@ -208,7 +214,7 @@ test(verifyIntro2?'INTRO2 buys a haircut and a meal and returns to Grove Street'
          entry.count++;entry.loss+=loss;
          const pilot=g.scriptCars().missions.get(e);
          collision={intensity:e.collisionIntensity,contacts:contacts.slice(0,4),
-          pilot:pilot&&{kind:pilot.kind,goal:[pilot.goal.x,-pilot.goal.z,pilot.goal.y],recovery:pilot.recovery?.kind}};
+          pilot:pilot&&{kind:pilot.kind,goal:[pilot.goal.x,-pilot.goal.z,pilot.goal.y],recovery:pilot.temp?.recoveryMode}};
         }
         trace.recentDrops.push({from:health,to:next,stage,wave,at:[p.x,-p.z,p.y],path,
          weapon:e.lastWeaponDamage,byPed:by?.ped&&m.peds.handleOf(by.ped),blast:trace.blast,collision});
@@ -240,31 +246,70 @@ test(verifyIntro2?'INTRO2 buys a haircut and a meal and returns to Grove Street'
     const state=sweep.pilot??={offset:-1,since:performance.now(),turn:0,lastKey:'',lastAt:0},now=performance.now();
     if(Math.abs(state.offset-offset)>40){state.offset=offset;state.since=now;state.turn=0;}
     else if(now-state.since>15000){state.since=now;state.turn++;}
-    let moved=false,botAction:unknown=null,railChase:RailChaseSample|undefined;
+    let moved=false,botAction:unknown=null,railChase:RailChaseSample|undefined,recoverBike:number|undefined;
     if(nativeState&&id===29&&t.name==='SMOKE3'){
      const int=(i:number)=>t.locals.getInt32(i*4,true),ride=int(54),trainHandle=int(40);
      const smoke=m.peds.rideOf(r.globals.getInt32(130*4,true));
      const playerRide=r.world.pedVehicle(1),engine=m.vehicles.entity(trainHandle)?.carriage,bike=m.vehicles.entity(ride);
+     const stage=int(80),trace=sweep.smoke3Trace;
+     if(stage===3&&trace&&!trace.returnStart){
+      const at=r.world.pedPosition(1);
+      trace.returnStart={ms:g.gameTimeMs(),at,needsRailExit:at.y>=-550&&at.y<-230&&at.x<2740};
+     }
+     const needsRailExit=stage===3&&trace?.returnStart?.needsRailExit&&!trace.roadHandoff;
+     const lastFall=trace?.ejections.at(-1);
+     if(stage===3&&!playerRide&&bike?.body.isEnabled()&&!bike.wrecked&&lastFall&&
+      (needsRailExit||g.gameTimeMs()-lastFall.ms<16000))recoverBike=ride;
      if(m.playerControl&&ride>0&&playerRide===ride&&smoke?.vehicle===ride&&!smoke.offset){
       const body=bike?.car?.body;
-      if(body&&engine&&bike.occupied&&!bike.scriptDriven){
+      if(body&&bike.occupied&&!bike.scriptDriven){
        const p=body.translation(),q=body.rotation(),v=body.linvel();
-       // Only the measured rail corridor, while live actors ride this mission train.
-       if(p.x<2240&&-p.z< -1610){
-        const roof=[34,35,36,37].map(int).filter(h=>m.peds.exists(h)&&!m.peds.isDead(h)&&m.peds.rideOf(h)?.vehicle===trainHandle&&m.peds.rideOf(h)?.offset);
-        if(roof.length){
-         let tail=engine;while(tail.next)tail=tail.next;
-         const [cx,cy]=tail.position,[fx,fy]=tail.forward,half=tail.model.boxLength/2;
+       if(needsRailExit&&p.y<11&&Math.hypot(p.x-roadHandoff[0],-p.z-roadHandoff[1])<4)
+        trace.roadHandoff={ms:g.gameTimeMs(),at:r.world.pedPosition(1),playerRide,smokeRide:smoke.vehicle};
+       const leavingTracks=needsRailExit&&!trace.roadHandoff;
+       // Keep keyboard steering beside the track until the roof is clear or the recorded route ends.
+       if(leavingTracks||stage===2&&engine&&-p.z<railEndY){
+        const roof=leavingTracks?[]:[34,35,36,37].map(int).filter(h=>m.peds.exists(h)&&!m.peds.isDead(h)&&m.peds.rideOf(h)?.vehicle===trainHandle&&m.peds.rideOf(h)?.offset);
+        if(leavingTracks||roof.length){
+         let tail=engine;while(tail?.next)tail=tail.next;
+         const trainRear:RailChaseSample['trainRear']=tail?
+          [tail.position[0]-tail.forward[0]*tail.model.boxLength/2,tail.position[1]-tail.forward[1]*tail.model.boxLength/2]:[p.x,-p.z];
+         const traffic:RailChaseSample['traffic'][number][]=[];
+         const fleet=g.fleet() as import('../../src/simulation/WorldFleet').WorldFleet|undefined;
+         for(const car of fleet?.cars??[]){
+          if(car.disposed||!car.car.body.isEnabled())continue;
+          const b=car.assets.collision.bounds,center=car.worldPoint({x:b.center[0],y:b.center[1],z:b.center[2]});
+          if(Math.abs(center.y-p.y)>3||Math.hypot(center.x-p.x,center.z-p.z)>70)continue;
+          const origin=car.car.body.translation(),velocity=car.car.body.linvel();
+          const halfAxes=[[b.max[0]-b.min[0],0,0],[0,b.max[1]-b.min[1],0],[0,0,b.max[2]-b.min[2]]]
+           .map(([x,y,z])=>{
+            const axis=car.worldPoint({x:x/2,y:y/2,z:z/2});return [axis.x-origin.x,origin.z-axis.z] as const;
+           });
+          traffic.push({center:[center.x,-center.z],velocity:[velocity.x,-velocity.z],halfAxes});
+         }
+         // The opposing freight shares this shoulder through the hillside bend.
+         if(-p.z>=-708)for(const train of fleet?.trains??[]){
+          const {body,carriage}=train;
+          const [x,y,z]=carriage.position;
+          if(train.disposed||carriage.trackId===engine?.trackId||!body.isEnabled()||Math.abs(z-p.y)>4||Math.hypot(x-p.x,y+p.z)>95)continue;
+          const b=train.asset.collision!.bounds,halfWidth=(b.max[0]-b.min[0])/2,halfLength=carriage.model.boxLength/2;
+          const [rx,ry]=carriage.right,[fx,fy]=carriage.forward,velocity=body.linvel();
+          traffic.push({center:[x+rx*b.center[0]+fx*b.center[1],y+ry*b.center[0]+fy*b.center[1]],
+           velocity:[velocity.x,-velocity.z],halfAxes:[[rx*halfWidth,ry*halfWidth],[fx*halfLength,fy*halfLength]]});
+         }
          railChase={position:[p.x,-p.z],forward:[-2*(q.x*q.z+q.w*q.y),1-2*(q.x*q.x+q.y*q.y)],
-          speed:Math.hypot(v.x,v.z),yawRate:body.angvel().y,trainSpeed:Math.abs(engine.speed)*50,
-          roof:roof.map(h=>{const {x,y}=r.world.pedPosition(h);return [x,y];}),trainRear:[cx-fx*half,cy-fy*half]};
-         botAction={action:'ride beside the rails'};
+          speed:Math.hypot(v.x,v.z),yawRate:body.angvel().y,trainSpeed:Math.abs(engine?.speed??0)*50,
+          roof:roof.map(h=>{const {x,y}=r.world.pedPosition(h);return [x,y];}),trainRear,traffic,leavingTracks};
+         botAction={action:leavingTracks?'ride to the coastal road':'ride beside the rails'};
         }
        }
       }
      }
-     if(int(80)===2){
+     if(stage===2){
       const trace=sweep.smoke3Trace??={parkedCar:[],handoffs:[],ejections:[],riding:false,lastCarState:''};
+      // A fall is recoverable while the train is still in play. Go back to the actual bike and use the enter key.
+      if(engine&&!playerRide&&bike?.body.isEnabled()&&!bike.wrecked&&trace.ejections.length&&
+       [34,35,36,37].some(i=>m.peds.exists(int(i))&&!m.peds.isDead(int(i))))recoverBike=ride;
       trace.crossingCar??=m.vehicles.entity(int(57));
       // Releasing the script handle does not remove the wreck from the world.
       const parked=trace.crossingCar?.disposed?undefined:trace.crossingCar;
@@ -287,7 +332,8 @@ test(verifyIntro2?'INTRO2 buys a haircut and a meal and returns to Grove Street'
        bike.afterStep=function(this:import('../../src/simulation/WorldBike').WorldBike){
         const occupied=this.occupied,result=original.call(this);
         if(occupied&&!this.occupied){
-         const {world}=g.sim,sources=g.terrainForProfiling()?.sources,fleet=g.fleet(),contacts:{model:string;impulse:number}[]=[];
+         const {world}=g.sim,sources=g.terrainForProfiling()?.sources,fleet=g.fleet();
+         const contacts:{model:string;impulse:number;body?:number;at?:{x:number;y:number;z:number};velocity?:{x:number;y:number;z:number}}[]=[];
          for(let i=0;i<this.body.numColliders();i++){
           const own=this.body.collider(i);
           world.contactPairsWith(own,(other:import('@dimforge/rapier3d-compat').Collider)=>{
@@ -299,7 +345,8 @@ test(verifyIntro2?'INTRO2 buys a haircut and a meal and returns to Grove Street'
             const vehicle=owner===undefined?undefined:fleet.carByBody(owner)??fleet.vehicleByBody(owner)??[...fleet.trains].find(train=>train.body.handle===owner);
             const model=vehicle&&vehicle===trace.crossingCar?'SMOKE3 parked car':
              sources?.get(other.handle)?.modelName??(vehicle?`vehicle ${vehicle.modelId}`:`body ${owner??'fixed'}`);
-            contacts.push({model,impulse});
+            const otherBody=other.parent();
+            contacts.push({model,impulse,body:owner,at:otherBody?.translation(),velocity:otherBody?.linvel()});
            });
           });
          }
@@ -316,7 +363,8 @@ test(verifyIntro2?'INTRO2 buys a haircut and a meal and returns to Grove Street'
      // INTRO2 needs one purchase per stop. Quit through the menu once its budget shows a sale.
      const {currentArea,stats,menus}=r.game;
      const doneShopping=intro2Before&&menus.inUse.some(Boolean)&&(currentArea===2&&stats.get(31)>intro2Before.hairdressing||currentArea===5&&stats.get(20)>intro2Before.food);
-     try{botAction=doneShopping?{action:'menu back'}:(window as any).__missionBotTick(.5,id===17&&sweet4Standoff);}catch(error){botAction={error:String(error)};}
+     const coastalReturn=id===29&&!!sweep.smoke3Trace?.roadHandoff;
+     try{botAction=doneShopping?{action:'menu back'}:(window as any).__missionBotTick(.5,id===17&&sweet4Standoff,recoverBike,coastalReturn);}catch(error){botAction={error:String(error)};}
     }
     if(botAction)moved=true;
     if(traceSweet4&&id===17){
@@ -339,7 +387,7 @@ test(verifyIntro2?'INTRO2 buys a haircut and a meal and returns to Grove Street'
         pedals:{gas:car.gasPedal,brake:car.audio.brakePedal,handbrake:car.audio.handbrake},
         autopilot:car.autopilot?.native??null,roadControl:pilot?.roadControl??null,
         mission:pilot&&{kind:pilot.kind,cruise:pilot.cruise,style:pilot.style,goal:[pilot.goal.x,-pilot.goal.z,pilot.goal.y],link:pilot.link?.to.position,
-         next:(pilot.route[0]??pilot.cruiseNext)?.to.position,previous:pilot.previousLink?.to.position,recovery:pilot.recovery?.kind,tempAction:pilot.temp?.action??null}};
+         next:(pilot.route[0]??pilot.cruiseNext)?.to.position,previous:pilot.previousLink?.to.position,recovery:pilot.temp?.recoveryMode,tempAction:pilot.temp?.action??null}};
        if(pursuitStart.length<40)pursuitStart.push(entry);
        pursuitTail.push(entry);if(pursuitTail.length>64)pursuitTail.shift();
        if(nearBay){
@@ -403,14 +451,14 @@ test(verifyIntro2?'INTRO2 buys a haircut and a meal and returns to Grove Street'
      // Script peds standing where the browser's collision window left them (bc3a443d): a mission waiting on one shows here.
      const n=(m.peds.handles as number[]).filter(h=>m.peds.entity(h)?.collisionWait).length;return n?` colwait ${n}`:'';})()}${(()=>{
      // The area the script has on (SET_AREA_VISIBLE) and the entry-exit manager's state, when either is not idle.
-     const enex=g.state?.().entryExits,area=r.game.currentArea??0;return area||enex?.state||enex?.active?` area ${area} enex ${enex?.state}${enex?.active?' '+enex.active:''}`:'';})()} CJ ${me.x.toFixed(0)},${me.y.toFixed(0)},${me.z.toFixed(0)} ${(r.world.pedVehicle?.(1)??0)>0?`riding ${r.world.pedVehicle(1)}${(()=>{const car=m.vehicles.entity(r.world.pedVehicle(1));return car?.car?.body?`${car.waitingForCollision?' WAIT':''}${car.car.body.isEnabled()?'':' OFF'}${car.frozen?' FROZEN':''} w${car.wheelsOnGround??'?'}`:'';})()} hp ${(()=>{try{return Math.round(r.world.vehicleHealth?.(r.world.pedVehicle(1)));}catch{return '?';}})()} ${(()=>{const car=m.vehicles.entity(r.world.pedVehicle(1)),mi=car?g.scriptCars().missions.get(car):undefined,lv=car?.car?.body?.linvel?.()??car?.body?.linvel?.();return `${lv?Math.hypot(lv.x,lv.z).toFixed(1):'?'}m/s ${mi?`${mi.kind}->${mi.goal.x.toFixed(0)},${(-mi.goal.z).toFixed(0)}${mi.recovery?` rec${mi.recovery.kind}`:''}`:'no mission'}`;})()}`:'on foot'}`,...(watch as string[]).map(local=>{
+     const enex=g.state?.().entryExits,area=r.game.currentArea??0;return area||enex?.state||enex?.active?` area ${area} enex ${enex?.state}${enex?.active?' '+enex.active:''}`:'';})()} CJ ${me.x.toFixed(0)},${me.y.toFixed(0)},${me.z.toFixed(0)} ${(r.world.pedVehicle?.(1)??0)>0?`riding ${r.world.pedVehicle(1)}${(()=>{const car=m.vehicles.entity(r.world.pedVehicle(1));return car?.car?.body?`${car.waitingForCollision?' WAIT':''}${car.car.body.isEnabled()?'':' OFF'}${car.frozen?' FROZEN':''} w${car.wheelsOnGround??'?'}`:'';})()} hp ${(()=>{try{return Math.round(r.world.vehicleHealth?.(r.world.pedVehicle(1)));}catch{return '?';}})()} ${(()=>{const car=m.vehicles.entity(r.world.pedVehicle(1)),mi=car?g.scriptCars().missions.get(car):undefined,lv=car?.car?.body?.linvel?.()??car?.body?.linvel?.();return `${lv?Math.hypot(lv.x,lv.z).toFixed(1):'?'}m/s ${mi?`${mi.kind}->${mi.goal.x.toFixed(0)},${(-mi.goal.z).toFixed(0)}${mi.temp?.recoveryMode!==undefined?` rec${mi.temp.recoveryMode}`:''}`:'no mission'}`;})()}`:'on foot'}`,...(watch as string[]).map(local=>{
      // A `g` prefix names a global ($131, Sweet in SWEET1) rather than a mission local.
      const handle=String(local).startsWith('g')?(t as any).globals.getInt32(Number(String(local).slice(1))*4,true):t.locals.getInt32(Number(local)*4,true);
      const seq=(()=>{try{const n=r.world.pedSequenceProgress?.(handle);return n===undefined||n<0?'':` seq${n}`;}catch{return '';}})()
       // The ped's running order and whether it follows the player (the group's default task).
       +(()=>{try{const e=m.peds.entity(handle),d=e?.driveBy;return e?` ${e.order?.kind??'idle'}${e.order?.kind==='playAnim'?`:${e.order.clip}`:''}${e.follow?' fol':''}${e.view?.reactionName?` r:${e.view.reactionName}`:''}${d?` driveby:${d.target.handle??d.target.kind}/${d.shots}${traceSweet4&&d.sight?` sight:${d.sight.clear?'open':'blocked'}`:''}`:''}`:'';}catch{return '';}})();
      try{const p=r.world.pedPosition(handle),v=r.world.pedVehicle?.(handle)??0,car=v>0?m.vehicles.entity(v):undefined,mission=car?g.scriptCars().missions.get(car):undefined,lv=car?.car?.body?.linvel?.()??car?.body?.linvel?.();
-      return `${local}@ ${p.x.toFixed(0)},${p.y.toFixed(0)},${p.z.toFixed(0)}${seq} ${v>0?`veh ${v} ${lv?Math.hypot(lv.x,lv.z).toFixed(1):'?'}m/s ${mission?`${mission.kind}->${mission.goal.x.toFixed(0)},${(-mission.goal.z).toFixed(0)} r${mission.route?.length??0}${mission.recovery?` rec${mission.recovery.kind}`:''}`:'no mission'} ${(()=>{const q=(car.car?.body??car.body)?.rotation?.();return q?`up${(1-2*(q.x*q.x+q.z*q.z)).toFixed(2)}`:'';})()} ${(car.car?.body??car.body)?.isEnabled?.()===false?'DISABLED':''} ${car.autopilot?.native?`g${car.autopilot.native.gas.toFixed(1)} s${car.autopilot.native.steerAngle.toFixed(2)} b${car.autopilot.native.brake.toFixed(1)}`:''}`:'on foot'}`;}
+      return `${local}@ ${p.x.toFixed(0)},${p.y.toFixed(0)},${p.z.toFixed(0)}${seq} ${v>0?`veh ${v} ${lv?Math.hypot(lv.x,lv.z).toFixed(1):'?'}m/s ${mission?`${mission.kind}->${mission.goal.x.toFixed(0)},${(-mission.goal.z).toFixed(0)} r${mission.route?.length??0}${mission.temp?.recoveryMode!==undefined?` rec${mission.temp.recoveryMode}`:''}`:'no mission'} ${(()=>{const q=(car.car?.body??car.body)?.rotation?.();return q?`up${(1-2*(q.x*q.x+q.z*q.z)).toFixed(2)}`:'';})()} ${(car.car?.body??car.body)?.isEnabled?.()===false?'DISABLED':''} ${car.autopilot?.native?`g${car.autopilot.native.gas.toFixed(1)} s${car.autopilot.native.steerAngle.toFixed(2)} b${car.autopilot.native.brake.toFixed(1)}`:''}`:'on foot'}`;}
      catch(e){return `${local}@ ${handle} ${String(e).slice(0,40)}`;}
     })];
     if(railChase&&railChase.position[0]>2150&&railChase.speed<2){
@@ -459,7 +507,7 @@ test(verifyIntro2?'INTRO2 buys a haircut and a meal and returns to Grove Street'
      hp[local]=health;
     }
     return {ended:false,offset,name:t.currentInstruction?.name??null,moved,gaveUp,loop,said:said(),bot:botAction,watched,hurt,railChase};
-   },[id,playerOnly,bot,nativeState,intro2Before,watch,globals,localInts,localFloats,traceSweet4,sweet4Standoff] as const);
+   },[id,playerOnly,bot,nativeState,intro2Before,watch,globals,localInts,localFloats,traceSweet4,sweet4Standoff,smoke3RailEndY,smoke3RoadHandoff] as const);
    samples++;previous=last;last=s;
    ridingRail=!!s.railChase;
    if(s.railChase){
@@ -504,7 +552,7 @@ test(verifyIntro2?'INTRO2 buys a haircut and a meal and returns to Grove Street'
   const smoke3After=smoke3Before?await smoke3State():undefined;
   const smoke3Trace=smoke3Before?await page.evaluate(()=>{
    const trace=(window as any).__sweep.smoke3Trace;
-   return trace?{parkedCar:trace.parkedCar,handoffs:trace.handoffs,ejections:trace.ejections}:undefined;
+   return trace?{parkedCar:trace.parkedCar,handoffs:trace.handoffs,ejections:trace.ejections,returnStart:trace.returnStart,roadHandoff:trace.roadHandoff}:undefined;
   }):undefined;
   const sweet4Trace=sweet4Before?await page.evaluate(()=>(window as any).__sweep.sweet4Trace):undefined;
   const result={id,name,started:start,ended,gaveUp:last?.gaveUp??[],skipped,pageErrors:errors.slice(before),
@@ -512,7 +560,7 @@ test(verifyIntro2?'INTRO2 buys a haircut and a meal and returns to Grove Street'
    reached:+(maxOffset/size*100).toFixed(1),waitingOn:last?.ended?null:last?.name??null,waitingAt:last?.ended?null:last?.offset??null,loop:last?.loop??[],teleports,samples,
    topWaits:[...waits].sort((a,b)=>b[1]-a[1]).slice(0,5),timeline:timeline.slice(0,80),intro2Before,intro2After,sweet4Before,sweet4After,sweet4Trace,smoke3Before,smoke3After,smoke3Trace};
   results.push(result);console.log(JSON.stringify(result));
-  const report=verifyIntro2?'intro2-replay':traceSweet4?sweet4Standoff?'sweet4-standoff-trace':'sweet4-trace':nativeState?'native-state-sweep':'sweep';
+  const report=verifyIntro2?'intro2-replay':verifySmoke3?'smoke3-replay':traceSweet4?sweet4Standoff?'sweet4-standoff-trace':'sweet4-trace':nativeState?'native-state-sweep':'sweep';
   const reportPath=process.env.SWEEP_REPORT_PATH??`artifacts/port/${report}.json`;
   mkdirSync(dirname(reportPath),{recursive:true});writeFileSync(reportPath,JSON.stringify({generated:new Date().toISOString(),seconds,results},null,1)+'\n');
   if(intro2Before&&intro2After){
@@ -531,8 +579,8 @@ test(verifyIntro2?'INTRO2 buys a haircut and a meal and returns to Grove Street'
     wanted:0,control:true,frozen:false,missionRunning:false,
    });
   }
-  if(smoke3Before&&result.passed==='SMOKE_3'){
-   expect(result).toMatchObject({started:true,ended:true,gaveUp:[],skipped:[],pageErrors:[]});
+  if(smoke3Before&&(verifySmoke3||result.passed==='SMOKE_3')){
+   expect(result).toMatchObject({started:true,ended:true,passed:'SMOKE_3',gaveUp:[],skipped:[],pageErrors:[]});
    expect(smoke3After).toEqual({passes:smoke3Before.passes+1,respect:smoke3Before.respect+5,control:true,missionRunning:false,missionFlag:0});
   }
  }

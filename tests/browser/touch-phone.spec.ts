@@ -38,6 +38,7 @@ test('a phone plays with real touches: two thumbs, three fingers, the weapon ico
  await expect.poll(async()=>(await state()).nativeCharacter?.action,{timeout:10000}).toBe('sprint');
  await fingers.lift(run);await fingers.lift(cam);await fingers.lift(stick);
  // The weapon icon: a tap steps the weapon.
+ await page.evaluate(()=>{const inv=(window as any).__game.weapons().inventory;inv.give(22,34);inv.give(30,150);inv.select(0);});
  const selected=()=>page.evaluate(()=>(window as any).__game.weapons().inventory.selected as number),icon=await centre(page,'.weapon-slot'),before=await selected();
  await fingers.tap(icon.x,icon.y);await expect.poll(selected,{timeout:5000}).not.toBe(before);
  // Aim (a tap latches it) and Fire held: the pistol fires.

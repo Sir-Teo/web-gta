@@ -35,3 +35,26 @@ test('a ride ending above nothing is in the air at once',()=>{
   expect(at(.1)).toBe(false);
   expect(at(40)).toBe(true);
 });
+
+test('terrain enters the query broad phase without advancing a falling body',()=>{
+  const sim=new Simulation();
+  try{
+    const world=sim.world;
+    const falling=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(3,8,0).setLinvel(2,-4,0));
+    world.createCollider(RAPIER.ColliderDesc.ball(.25),falling);
+    sim.stepWorld();
+    const position=falling.translation(),velocity=falling.linvel(),timestep=world.timestep;
+    const ground=world.createCollider(RAPIER.ColliderDesc.cuboid(20,.5,20).setTranslation(0,-.5,0));
+    const ray=new RAPIER.Ray({x:0,y:2,z:0},{x:0,y:-1,z:0});
+    const query=()=>world.castRay(ray,5,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
+    expect(query()).toBeNull();
+
+    sim.refreshCollisionQueries();
+    expect(query()?.collider.handle).toBe(ground.handle);
+    expect(falling.translation()).toEqual(position);
+    expect(falling.linvel()).toEqual(velocity);
+    expect(world.timestep).toBe(timestep);
+  }finally{
+    sim.dispose();
+  }
+});

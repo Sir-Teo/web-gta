@@ -14,7 +14,7 @@ test('a brawler shakes its fist at CJ in the water instead of following him in',
   const crowd=new WorldPedestrians(sim,scene,new URL('/play/world/',location.href).href,()=>undefined);
   try{
    for(let i=0;i<300&&!crowd.snapshot().people.length;i++){crowd.update(i*1600);await new Promise(r=>setTimeout(r,25));}
-   const tick=()=>{crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();crowd.render(1,[.7,.7,.7],0);};
+   const tick=()=>{crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();crowd.render(1);};
    const p=(crowd as any).people.find((q:any)=>!q.officer&&q.health>0);
    const q=p.actor.player.position;sim.player.position={x:q.x+6,y:q.y,z:q.z};
    p.retaliate=10;p.foe=undefined;p.flee=0;p.loiter=false;sim.player.swimming=true;

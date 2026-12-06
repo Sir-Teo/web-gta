@@ -21,7 +21,7 @@ test('street peds answer the player from their decision makers',async({page})=>{
   try{
    for(let i=0;i<300&&crowd.snapshot().people.length<2;i++){crowd.update(i*1600);await new Promise(r=>setTimeout(r,25));}
    const internal=crowd as any;internal.catalog.decisionMakers=texts.map((t:string)=>readDecisionMaker(t));
-   const tick=()=>{crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();crowd.render(1,[.7,.7,.7],0);};
+   const tick=()=>{crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();crowd.render(1);};
    const people:any[]=internal.people.filter((p:any)=>!p.officer);
    const fresh=(p:any,dm:number)=>{p.decisionMaker=dm;p.health=100;p.retaliate=0;p.flee=0;p.fleePlayer=undefined;p.event=undefined;p.gunReact=undefined;p.down=0;p.stagger=0;p.gang=undefined;p.weapon=undefined;};
    const at=(p:any)=>{const q=p.actor.player.position;sim.player.position={x:q.x,y:q.y,z:q.z-1.2};sim.player.heading=0;};

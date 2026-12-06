@@ -88,7 +88,7 @@ export async function readScenePlacements(request:ScenePlacementSources){
   checkSources(result);
   for(const [index,district]of extras.entries()){
     const data=await readSingleScenePlacementsCached(district);checkSources(data);
-    requireAsset(data.hasStatic||data.rows.every(r=>r.ref.format==='text'),'Additional binary districts require their own static IPL.');
+    requireAsset(data.hasStatic||data.rows.every(r=>r.ref.format==='text'||!r.ref.lodTarget),'Binary IPLs with LOD links require their own static IPL.');
     requireAsset(result.rows.length+data.rows.length<=200000,'Combined district sources exceed 200,000 instances.');
     const scoped=(namespace:PlacementNamespace)=>`district:${index+1}:${namespace}` as PlacementNamespace;
     for(const row of data.rows){

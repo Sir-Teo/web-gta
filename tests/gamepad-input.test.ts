@@ -48,6 +48,44 @@ test('under a menu the pad holds no keys: the D-pad moves, cross selects, Start 
  press('start',true);expect(gamepad.poll(1/30,'foot').start).toBe(true);expect(gamepad.poll(1/30,'foot').start).toBe(false);
  input.dispose();
 });
+test('touch and controller holds of the same action survive the other device releasing',()=>{
+ const {input,press,gamepad}=setup();
+ try{
+  input.hold('KeyW');expect(input.consume('KeyW')).toBe(true);
+  press('cross',true);gamepad.poll(1/30,'vehicle');
+  expect(input.consume('KeyW')).toBe(false);
+  input.release('KeyW');expect(input.down('KeyW')).toBe(true);
+  input.hold('KeyW');input.frameStart();
+  press('cross',false);gamepad.poll(1/30,'vehicle');
+  expect(input.down('KeyW')).toBe(true);
+  input.releaseAfterFrame('KeyW');input.frameStart();
+  expect(input.down('KeyW')).toBe(false);
+ }finally{input.dispose();}
+});
+test('a button still held after an overlay clears input is read on the next poll',()=>{
+ const {input,press,gamepad}=setup();
+ try{
+  input.frameStart();press('cross',true);gamepad.poll(1/30,'vehicle');
+  expect(input.consume('KeyW')).toBe(true);
+  input.clear();input.frameStart();gamepad.poll(1/30,'vehicle');
+  expect(input.vehiclePedals().accelerate).toBe(1);
+  expect(input.consume('KeyW')).toBe(false);
+ }finally{input.dispose();}
+});
+test('disconnecting a pad releases its buttons and stick while a touch control stays held',()=>{
+ const {input,pad,press,gamepad}=setup();
+ try{
+  input.frameStart();input.hold('KeyS');press('cross',true);pad.axes=[-.3,0,0,0];gamepad.poll(1/30,'vehicle');
+  expect(input.stickFromPad).toBe(true);
+  expect(input.vehiclePedals()).toEqual({accelerate:1,reverse:1});
+  pad.connected=false;input.frameStart();
+  expect(gamepad.poll(1/30,'vehicle')).toEqual({start:false,menuMove:0,menuSelect:false});
+  expect(input.stick).toBeUndefined();expect(input.down('AltLeft')).toBe(false);
+  expect(input.vehiclePedals()).toEqual({accelerate:0,reverse:1});
+  pad.connected=true;input.frameStart();gamepad.poll(1/30,'vehicle');
+  expect(input.vehiclePedals()).toEqual({accelerate:1,reverse:1});
+ }finally{input.dispose();}
+});
 test('a pad goes by its own names: a PlayStation pad by its shapes, others by the Xbox letters',()=>{
  expect(padFamily('054c-0ce6-DualSense Wireless Controller')).toBe('playstation');
  expect(padFamily('Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)')).toBe('xbox');

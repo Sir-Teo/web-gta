@@ -1,4 +1,6 @@
 import {SPRINT_MODE,controlNativeSprint,handleNativeSprintEnergy,nativeButtonSprintResult,type NativeSprintState} from './nativePlayerSprint';
+import type {Vec3} from '../core/math';
+import type {Pedals} from '../vehicle/nativeCarCtrl';
 const f=Math.fround;
 export interface BmxPedalState extends NativeSprintState {steer:number;gas:number;brake:number;boost:boolean;coefficient:number}
 export interface BmxPedalInput {
@@ -25,4 +27,43 @@ export function stepBmxPedalControl(state:BmxPedalState,input:BmxPedalInput,time
   else state.coefficient=Math.max(0,f(state.coefficient+f(-.4)));
  }
  return state.boost;
+}
+
+/** CBmx::ProcessAI consumes the steering request before its same-frame coefficient decay (iOS 0x100459140). */
+export function stepBmxDriverPedals(coefficient:number,burst:Pedals['bmxPedalBurst'],timeStep:number,useCarCheats=false){
+ coefficient=f(coefficient);
+ if(coefficient<=0){
+  if(burst===undefined)return 0;
+  coefficient=burst;
+ }
+ const decay=coefficient>5||useCarCheats?f(-.02):f(-.01);
+ return Math.max(0,f(coefficient+f(f(timeStep)*decay)));
+}
+
+/** CStats::GetFatAndMuscleModifier mode 5 (iOS 0x1002664f8). */
+export function bmxPlayerPedalPower(fat:number,stamina:number,muscle:number,cyclingSkill:number){
+ const weight=f(1+f(f(f(fat)-200)/-800));
+ const strength=f(f(f(f(muscle)-50)*.5)/950);
+ const endurance=f(f(f(stamina)/1000)*.5);
+ return Math.min(2,Math.max(.25,f(f(f(weight+strength)+endurance)+f(f(cyclingSkill)/1000))));
+}
+
+/** CBmx::ProcessAI chooses which lean and drive-by association to test, then cuts gas if either exceeds half blend. */
+export function bmxPedalPoseBlocksPower(associations:readonly {identifier:number;amount:number}[]){
+ const blend=(id:number)=>associations.find(a=>a.identifier===id)?.amount??0;
+ const forward=blend(199),lean=forward>=.5?forward:blend(198);
+ if(lean>.5)return true;
+ const left=blend(202),right=left>=.5?left:blend(203);
+ return (right>=.5?right:blend(204))>.5;
+}
+
+/** CBmx::ProcessAI's extra rear-wheel pedal force (iOS 0x100459698), through CPhysical::ApplyMoveForce.
+ * Call after the coefficient and rear contact gates. Inputs and returned velocity delta use native 50 Hz units. */
+export function bmxPedalVelocityDelta(forward:Vec3,velocity:Vec3,maxFlatVelocity:number,mass:number,timeStep:number,power:number):Vec3{
+ const x=f(forward.x),y=f(forward.y),z=f(forward.z),weight=f(mass);
+ const forwardSpeed=f(f(f(f(velocity.x)*x)+f(f(velocity.y)*y))+f(f(velocity.z)*z));
+ const strength=Math.min(2,Math.max(0,f(f(f(forwardSpeed/f(maxFlatVelocity))*-1.5)+f(2.4))));
+ const force=f(f(f(f(f(strength*f(power))*.25)*weight)*f(.008))*f(timeStep));
+ const inverseMass=f(1/weight);
+ return {x:f(f(x*force)*inverseMass),y:f(f(y*force)*inverseMass),z:f(f(z*force)*inverseMass)};
 }

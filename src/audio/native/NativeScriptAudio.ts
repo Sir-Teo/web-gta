@@ -230,8 +230,8 @@ export class NativeScriptAudio implements NativeAudioEntity {
    if(c.custom==='stereo'){for(const [sound,x] of [[0,-1],[1,1]] as const)this.playMissionBankSound(event,{position:{x,y:0,z:0}},sound,3,false,0,2,1);return;}
    // 1028 and 1107: the keypad's sound 0 (or Black Project's 3) when that bank is in slot 28, else Uncle Sam's 3 (4).
    const [own,ownSound,otherSound]=event===1028?[242,0,3]:[167,3,4];
-   if(this.bank.isSoundBankLoaded(own,MISSION_BANK_SLOT_FIRST+2))this.playMissionBankSound(event,at,ownSound,2,false,0,2,1);
-   else if(this.bank.isSoundBankLoaded(345,MISSION_BANK_SLOT_FIRST+2))this.playMissionBankSound(event,at,otherSound,2,false,0,2,1);
+   if(this.bank.isWholeBankLoaded(own,MISSION_BANK_SLOT_FIRST+2))this.playMissionBankSound(event,at,ownSound,2,false,0,2,1);
+   else if(this.bank.isWholeBankLoaded(345,MISSION_BANK_SLOT_FIRST+2))this.playMissionBankSound(event,at,otherSound,2,false,0,2,1);
    return;
   }
   if('stop' in c&&c.stop!==undefined){
@@ -298,8 +298,10 @@ export class NativeScriptAudio implements NativeAudioEntity {
  /** GetMissionAudioLoadingStatus (iOS 0x100156f68): whether the slot's line (or bank) is in its bank slot; a slot
   * with none counts as loaded. */
  missionAudioLoaded(index:number){
+  const bank=this.missionBanks[index],slot=MISSION_BANK_SLOT_FIRST+index;
+  if(bank>=0)return this.bank.isWholeBankLoaded(bank,slot);
   const link=this.missionLinks[index];if(!link||link.bank<0)return true;
-  return link.soundId<0?this.bank.isSoundBankLoaded(link.bank,MISSION_BANK_SLOT_FIRST+index):this.bank.isSoundLoaded(link.bank,link.soundId,MISSION_BANK_SLOT_FIRST+index);
+  return this.bank.isSoundLoaded(link.bank,link.soundId,slot);
  }
  /** PlayLoadedMissionAudio (iOS 0x100156fec): once the line is in its bank slot, at its sample's default volume (an
   * event of 0xffff at -100; the speech slots 1 and 2 at +6 where the table says -128) and a roll-off of 2; at what the
@@ -331,6 +333,7 @@ export class NativeScriptAudio implements NativeAudioEntity {
   * nowhere, with no sound; its sample and bank stay. */
  clearMissionAudio(index:number){
   const link=this.missionLinks[index];if(!link)return;
+  this.bank.cancelPending(MISSION_BANK_SLOT_FIRST+index);
   this.manager.cancelSoundsInBankSlot(MISSION_BANK_SLOT_FIRST+index,true);
   link.physical=undefined;link.sound=undefined;link.position={...NOWHERE};
  }
@@ -347,7 +350,7 @@ export class NativeScriptAudio implements NativeAudioEntity {
   if(link!==2&&link!==3)return;
   if(once&&this.manager.areSoundsOfThisEventPlayingForThisEntity(event,this))return;
   const bank=this.missionBanks[link],slot=MISSION_BANK_SLOT_FIRST+link;
-  if(bank<0||!this.bank.isSoundBankLoaded(bank,slot))return;
+  if(bank<0||!this.bank.isWholeBankLoaded(bank,slot))return;
   const physical='physical' in at?at.physical:undefined,point='position' in at?at.position:undefined;
   const ahead=!physical&&!!point&&(point.x===0&&point.y===0&&point.z===0||point.x===-1000&&point.y===-1000&&point.z===-1000);
   const side=!physical&&!!point&&(point.x===1||point.x===-1)&&point.y===0&&point.z===0;

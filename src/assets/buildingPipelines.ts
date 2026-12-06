@@ -12,6 +12,10 @@ interface PrelitGeometry { colors?: Uint8Array; nightColors?: Uint8Array }
 export const isBuildingAtomic = (pipeline: number | undefined, geometry: PrelitGeometry) =>
   isBuildingPipeline(pipeline) || !!(geometry.nightColors && geometry.colors);
 
+/** The iOS renderer also recognizes prelit geometry with the native building flag (0x1004a71e0). */
+export const isMobileBuildingAtomic = (pipeline:number|undefined,geometry:PrelitGeometry&{flags:number}) =>
+  (geometry.flags&0x208)===0x208 || isBuildingAtomic(pipeline,geometry);
+
 /** CCustomBuildingRenderer::AtomicSetup (0x5D7F00): the day/night pipe when the geometry has both colour sets, the plain
  * building pipe otherwise, whatever pipeline ID the atomic was stored with. */
 export const isDayNightAtomic = (geometry: PrelitGeometry) => !!(geometry.nightColors && geometry.colors);

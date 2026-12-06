@@ -21,12 +21,14 @@ test('a bike lying on its side is picked up and ridden',async({page})=>{
  await page.evaluate(()=>{const g=(window as any).__game,t=[...g.fleet().bikes][0].body.translation();g.placePlayer(t.x+1.5,g.groundAt(t.x+1.5,t.z,t.y+5)+.05,t.z);});
  await expect.poll(()=>page.evaluate(()=>{const s=(window as any).__game.state();return !s.terrainHold&&s.player.grounded;}),{timeout:30000}).toBe(true);
  await page.waitForTimeout(500);
+ const heading=await page.evaluate(()=>[...(window as any).__game.fleet().bikes][0].heading());
  await page.keyboard.press('KeyF');
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.bikeMount().phase??null),{timeout:10000}).toBe('pickUp');
  await expect.poll(()=>page.evaluate(()=>!!(window as any).__game.fleet().occupiedBike),{timeout:90000}).toBe(true);
  await page.waitForTimeout(1500);
- const after=await page.evaluate(()=>{const g=(window as any).__game,q=[...g.fleet().bikes][0].body.rotation();return {rightY:2*(q.x*q.y+q.w*q.z),riding:!!g.fleet().occupiedBike};});
+ const after=await page.evaluate(()=>{const g=(window as any).__game,bike=[...g.fleet().bikes][0],q=bike.body.rotation();return {rightY:2*(q.x*q.y+q.w*q.z),heading:bike.heading(),riding:!!g.fleet().occupiedBike};});
  expect(Math.abs(after.rightY)).toBeLessThan(.5);
+ expect(Math.cos(after.heading-heading)).toBeGreaterThan(.95);
  expect(after.riding).toBe(true);
  expect(errors).toEqual([]);
 });

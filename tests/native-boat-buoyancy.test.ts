@@ -82,13 +82,13 @@ test('wake points queue newest-first with spacing, caps and decay',()=>{
  // Decay prunes the oldest first.
  for(let i=0;i<WAKE.lifetime;i++)pruneWakeTrail(trail,1);
  expect(trail.coords).toHaveLength(0);
- // Capacity follows the caller (mission boats keep fewer points).
- const busy=createWakeTrail();
- for(let i=0;i<30;i++)addWakePoint(busy,{x:i*3,y:0},1,15);
- expect(busy.coords.length).toBeLessThanOrEqual(16);
- const player=createWakeTrail();
- for(let i=0;i<40;i++)addWakePoint(player,{x:i*3,y:0},1);
- expect(player.coords.length).toBeLessThanOrEqual(WAKE.max);
+ // Each category keeps its history limit plus the newest point.
+ for(const limit of [15,20,31]){
+  const busy=createWakeTrail();
+  for(let i=0;i<40;i++)addWakePoint(busy,{x:i*3,y:0},1,limit);
+  expect(busy.coords).toHaveLength(limit+1);
+  expect(busy.coords[limit].x).toBe((39-limit)*3);
+ }
 });
 test('against the world (GetHasHitWall) the hull points turn nothing; the drive turns 0.4 of the force instead',()=>{
  const s=Math.sin(.2),c=Math.cos(.2);

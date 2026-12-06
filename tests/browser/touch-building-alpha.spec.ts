@@ -10,9 +10,24 @@ const frameDraws=async(page:Page,touch:boolean)=>{
  await page.evaluate(()=>{const r=(window as any).__game.render();r.yaw=1.6;});
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.state().visibleImportedInstances as number),{timeout:30000}).toBeGreaterThan(100);
  await page.waitForTimeout(2000);
- return page.evaluate(async()=>{const r=(window as any).__game.render(),gl=r.renderer,orig=gl.renderBufferDirect;let all=0,second=0,cutOut=0;
-  gl.renderBufferDirect=function(_c:unknown,_s:unknown,_g:unknown,m:any){all++;if(m.userData?.nativeDualHigh)second++;else if(m.transparent&&m.alphaTest>0&&m.depthWrite)cutOut++;return orig.apply(this,arguments as any);};
-  await new Promise(res=>requestAnimationFrame(()=>requestAnimationFrame(res)));all=second=cutOut=0;await new Promise(res=>requestAnimationFrame(res));gl.renderBufferDirect=orig;return {all,second,cutOut};});
+ return page.evaluate(()=>new Promise<{all:number;second:number;cutOut:number}>((resolve,reject)=>{
+  const view=(window as any).__game.render(),gl=view.renderer,render=gl.render,draw=gl.renderBufferDirect;
+  const deadline=window.setTimeout(()=>{gl.render=render;reject(new Error('The world renderer did not draw a frame.'));},5000);
+  gl.render=function(scene:unknown,camera:unknown){
+   if(scene!==view.scene||camera!==view.camera)return render.call(this,scene,camera);
+   window.clearTimeout(deadline);gl.render=render;
+   let all=0,second=0,cutOut=0;
+   gl.renderBufferDirect=function(_c:unknown,_s:unknown,_g:unknown,material:any){
+    all++;
+    if(material.userData?.nativeDualHigh)second++;
+    else if(material.transparent&&material.alphaTest>0&&material.depthWrite)cutOut++;
+    return draw.apply(this,arguments as any);
+   };
+   try{render.call(this,scene,camera);resolve({all,second,cutOut});}
+   catch(error){reject(error);throw error;}
+   finally{gl.renderBufferDirect=draw;}
+  };
+ }));
 };
 test.describe('desktop',()=>{
  test('the desktop draws buildings\' alpha in two passes',async({page})=>{

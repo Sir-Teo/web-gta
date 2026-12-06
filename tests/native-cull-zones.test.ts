@@ -12,6 +12,9 @@ test('LoadCullZone splits tunnel zones from attribute zones and CZoneDef tests t
  expect(zones.attributesAt([3,3,1])).toBe(ZONE.noRain);expect(zones.attributesAt([30,3,1])).toBe(0);
  // Update: the camera on frame 2 of 8, the player on 6.
  zones.update(2,[3,3,1],[99,99,0],false);expect(zones.camNoRain).toBe(true);expect(zones.playerNoRain).toBe(false);
+ zones.update(10,[-1450,-102,8],[99,99,0],false);expect(zones.camTunnelLighting).toBe(true);
+ zones.update(14,[3,3,1],[-1450,-102,8],false);expect(zones.camTunnelLighting).toBe(true);
+ zones.update(18,[3,3,1],[-1450,-102,8],false);expect(zones.camTunnelLighting).toBe(false);
  expect(zones.renderTunnels([-1450,-102,8])).toEqual({tunnels:true,outside:false});
  expect(zones.renderTunnels([0,0,500])).toEqual({tunnels:false,outside:true});
 });

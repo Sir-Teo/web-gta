@@ -12,7 +12,7 @@ function fixture({weapon=22,head=false,health=10000,proof=false,fxReady=true}={}
  const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,1,-5)),collider=sim.world.createCollider(RAPIER.ColliderDesc.cuboid(.4,.9,.4),body);sim.world.step();
  const order:string[]=[],blood=vi.fn(),rendered:any[]=[],damage=vi.fn((_h:number,amount:number)=>{order.push('damage');if(proof||health<=0)return false;health=Math.max(0,health-amount);return {id:11,officer:false,pedType:'CIVMALE'};});
  const crowd={damageCollider:damage,targets:()=>health>0?[{handle:collider.handle,position:{x:0,y:1,z:-5},noCriticalHits:true}]:[],bulletImpact:()=>({head,dead:health<=0}),trainsSkill:()=>health>0,frighten(){}};
- const weapons=new WeaponSystem(sim,()=>crowd as any,()=>undefined);weapons.installNative(data);weapons.inventory.select(weapon);weapons.aiming=true;
+ const weapons=new WeaponSystem(sim,()=>crowd as any,()=>undefined);weapons.installNative(data);weapons.inventory.refill();weapons.inventory.select(weapon);weapons.aiming=true;
  (weapons as any).aimSpread=(direction:unknown)=>direction;weapons.muzzle=()=>({x:0,y:1.7,z:0});weapons.onBulletHit=()=>order.push('audio');
  weapons.fx={ready:fxReady,gunshot(){},areaEffect(){},explosion(){},bulletHit(hit,amount){order.push('blood');rendered.push({hit,amount,health});WorldFx.prototype.bulletHit.call({effects:{blood}} as any,hit,amount);}};
  const fire=()=>{if(weapon===34)weapons.firstPerson='sniper';expect(weapons.fire({origin:{x:0,y:1.7,z:0},direction:{x:0,y:0,z:-1}})).toBe(true);if(weapon===34)weapons.tick(1/60);};

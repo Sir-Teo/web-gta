@@ -13,6 +13,16 @@ calls CPedAttractorManager::GetPedUsingEffect at `0x1003316ec`. The pinned rever
 GetHeadOfQueue. That function (`PedAttractor.cpp`, PC `0x5EB590`) returns the first arrived ped,
 or null. Registration alone and proximity do not qualify. BroadcastArrival moves a ped into the
 arrived list; the scripted subtype has one slot (`PedScriptedAttractor.h`, PC `0x5EEA30`).
+RegisterPed at `0x10032dc2c` counts both lists against this limit. The explicit use task
+at `0x1003c305c` asks for a subtask through GetTaskForPed (`0x10032d92c`), which returns null
+when the pedestrian has no registration.
+
+The approach in `CTaskComplexGoToAttractor::CreateFirstSubTask` (`0x10040b484`) first walks to the
+position with a 0.5-unit radius and a 2-unit slowdown distance (`0x10040b554`). It then builds
+`CTaskSimpleSlideToCoord` with the same position, the requested heading and a speed of 0.5
+(`0x10040b5a4`–`0x10040b5b8`). `CreateNextSubTask` broadcasts arrival after those stages (`0x10040b428`).
+The slide writes the animation displacement at `0x10040db00`. In this mode it has a two-second
+deadline (`0x10040d9c0`) and otherwise ends when position and heading meet their tolerances.
 
 At `0x1001f0844`, character -1 tests whether the returned pointer is non-null. A specific character
 compares its resolved pointer with the result at `0x1001f0830`. The iOS invalid-character path at
@@ -22,21 +32,75 @@ as the -1 wildcard in the reference command wrapper.
 
 ## Integration and checks
 
-The existing authored use-attractor path runs approach, achieve-heading and the attractor's script
-sequence. It now keeps the first registered user's task-record identity and the sequence step that
-marks arrival. Queries answer only after approach and heading finish, and release ownership when
-the task finishes, is replaced or is cleared, the ped dies, or the attractor is deleted. Peds created
+The direct use-attractor path for the player and NPCs runs approach, position and heading alignment, and the attractor's script
+sequence. It keeps the first registered user's task-record identity and the sequence step that
+marks arrival. Queries answer only after approach and alignment finish. Ownership ends when the
+pedestrian's task finishes, is replaced or is cleared, or the pedestrian dies. Peds created
 at an attractor use the corresponding heading/sequence path after their model is ready. No spatial
 test is substituted for registration.
 
-The command remains **authored**: full native registration/arrival events, queue timing, ambient
-scripted-attractor users and model-readiness behavior remain outside the existing task path. This
-does not add the missing ADD_PEDTYPE_AS_ATTRACTOR_USER behavior or general queue arbitration;
-concurrent task assignment retains the existing authored use-attractor limits. The query tracks
-the first user rather than treating every concurrent sequence as the queue head.
+Direct and deferred tasks respect the same single slot from the start of the approach. A rejected
+direct task replaces the previous primary task and finishes without approaching. A later request
+can take the slot once the registered user finishes. Full native registration and arrival events,
+queue timing and model readiness remain partially modeled.
 
-Three unit checks execute both original CASINO6 operand forms, including negation, approach/heading
+Unit checks execute both original CASINO6 operand forms, including negation, approach/heading
 steps, first-user identity, task completion/replacement, death, deletion and the iOS null-pointer
 cases. The browser exercises a live NPC walking to the attractor, its natural sequence completion,
 explicit task clearing and a newly created user, running both original query instructions throughout.
-Full CASINO6 completion remains unverified.
+It also issues two requests during the same frame and checks that the second pedestrian can start
+an approach once the first has finished. Starting the second pedestrian 0.4 units from the effect
+checks that it moves into position before either original query reports arrival.
+The player regression starts inside the approach radius and checks both position and heading when
+arrival is first reported. The slide supplies a world-space movement request to the player's
+existing collision controller, using the same displacement calculation as NPCs.
+
+Both casino branches also record `TASK_USE_ATTRACTOR -1 205@` as part of an outer guard sequence.
+The iOS handler at `0x1001f6178` resolves the effect before giving the task to the script dispatcher.
+The browser records the fixed slot and runs it when the guard reaches that sequence step. The outer
+progress stays at step 2 while the guard walks to the effect, lines up and performs the action.
+Browser checks run both original sequence fragments and their arrival queries in the casino interior.
+
+The iOS allocator at `0x10037134c` has 64 slots. `ADD_ATTRACTOR` returns `-1` when the table is full
+and gives each occupied slot a versioned reference. `CLEAR_ATTRACTOR` releases the slot explicitly.
+The mission allocator adds cleanup type 7 at `0x1001e8714`, and the cleanup case at `0x1001ca910`
+releases mission-owned entries. The clear handler at `0x1001e8a9c` and the mission cleanup case
+both update the activation flag. `GetTaskForPed` (`0x10032d92c`) reads the manager's pedestrian
+task independently. Registration matches the fixed effect address and entity (`0x10032f20c`),
+and `IS_CHAR_AT_SCRIPTED_ATTRACTOR` resolves each valid handle to that same slot address
+(`0x1001eed24`). A task already using the slot continues through a clear. If the slot is issued
+again, a query through the new handle can see its existing occupant. The old handle stays invalid.
+
+`ADD_ATTRACTOR` resolves the action sequence handle to a sequence slot (`0x1001e860c` and
+`0x1001e868c`). `CTaskComplexUsePairedAttractor` reads that slot at arrival (`0x1003c52d0`). The
+browser resolves the action on the next script update after arrival. Reallocating an effect during its approach
+preserves the original approach position and heading and supplies the replacement action. Once
+the action starts, it runs to completion independently of a later reallocation.
+
+Tests cover a queued task that starts after a clear, a queued task that starts after reallocation,
+a casino guard that stays on its action across reallocation, and a guard whose three-second
+replacement action is assigned while it is still approaching the original position. The player
+check also reallocates the effect during approach and verifies the replacement action stays active
+past the original deadline. A unit fixture reuses the separate sequence slot before arrival.
+
+`ADD_PEDTYPE_AS_ATTRACTOR_USER` at `0x1001ee900` fills one of four entries. The scanner at `0x100354cac`
+and the closest-free task at `0x1003c6fd0` consult the list. The explicit task at `0x1001f6178`
+uses the effect named by its operand. The scanner checks every 1.5 seconds and limits scripted effects
+to 15 units. Its approach requires a clear walk from the queue side (`0x100332048`). The scanner then
+offers the event to the closest eligible pedestrian (`0x1003555e8`), whose decision maker can choose
+`TASK_COMPLEX_USE_EFFECT`.
+
+Each pedestrian starts a 1.5-second timer on its first scanner update. While its current task is
+`TASK_COMPLEX_USE_EFFECT`, every update pushes its deadline three seconds ahead (`0x100354d00`–`0x100354da8`).
+A scan first picks its nearest usable effect (`0x100355458`), then confirms that the effect nominates
+that pedestrian. The browser advances the timer on pedestrian updates and checks scripted effects
+when it expires. Nomination skips path checks for farther pedestrians and stops at the first closer
+pedestrian with a clear approach. A scan offer runs the shared approach, alignment, and action as a
+pedestrian event.
+Browser checks run both CASINO6 registration instructions, check selection with several pedestrians,
+and verify that the staged mission reaches `REGISTER_MISSION_PASSED` with the registration command handled.
+
+For placed attractors, `CTaskComplexUseEffect::MakeAbortable` (`0x1003c2ed0`) marks a failed
+approach on a collision with a standing pedestrian or player when both are within 1.5 units of the
+slot. The browser checks character sweep contacts during the last 1.5 units of the approach. The
+bus-stop test exercises two pedestrians moving up to neighbouring slots after the head departs.

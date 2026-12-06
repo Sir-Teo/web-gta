@@ -35,3 +35,50 @@ test('the script walks the player to a point and turns him',async({page})=>{
  await expect.poll(reaction,{timeout:30000}).toBe(null);
  expect(errors).toEqual([]);
 });
+
+test('a scripted interaction aligns the player before reporting arrival',async({page},testInfo)=>{
+ test.setTimeout(90000);
+ const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:60000});
+ await endStoryMission(page);
+ const fixture=await page.evaluate(()=>{
+  const game=(window as any).__game,mission=game.missionForProfiling(),world=mission.runtime.world;
+  const position=world.pedPosition(1),target={...position,x:position.x+.4};
+  const sequence=mission.runtime.game.sequences.open();
+  mission.runtime.game.sequences.addTaskToActiveSequence({kind:'standStill',time:2000});
+  mission.runtime.game.sequences.close(sequence);
+  const attractor=world.addAttractor(target.x,target.y,target.z,90,0,sequence);
+  world.setCharHeading(1,180);
+  world.taskUseAttractor(1,attractor);
+  const progress=world.pedSequenceProgress(1);
+  const sequences=mission.runtime.game.sequences,replacementAction=sequences.open();
+  sequences.addTaskToActiveSequence({kind:'standStill',time:4000});sequences.close(replacementAction);
+  world.clearAttractor(attractor);
+  const replacement=world.addAttractor(target.x+5,target.y,target.z,0,0,replacementAction);
+  return {attractor:replacement,target,progress,arrived:world.pedIsAtScriptedAttractor(1,replacement)};
+ });
+ expect(fixture.progress).toBe(0);
+ expect(fixture.arrived).toBe(false);
+ const aligned=await page.waitForFunction(({attractor,target})=>{
+  const game=(window as any).__game,world=game.missionForProfiling().runtime.world;
+  if(!world.pedIsAtScriptedAttractor(1,attractor))return;
+  const p=world.pedPosition(1),heading=game.state().player.heading;
+  return {offset:Math.hypot(p.x-target.x,p.y-target.y),headingError:Math.abs(Math.atan2(Math.sin(heading-1.5*Math.PI),Math.cos(heading-1.5*Math.PI))),at:game.gameTimeMs()};
+ },fixture,{timeout:10000});
+ const arrival=await aligned.jsonValue();
+ expect(arrival?.offset).toBeLessThan(.1);
+ expect(arrival?.headingError).toBeLessThan(.11);
+ await page.screenshot({path:testInfo.outputPath('player-attractor-aligned.png')});
+ const action=await page.waitForFunction(({attractor,until})=>{
+  const game=(window as any).__game;
+  if(game.gameTimeMs()>=until)return {active:game.missionForProfiling().runtime.world.pedIsAtScriptedAttractor(1,attractor)};
+ },{attractor:fixture.attractor,until:(arrival?.at??0)+2300});
+ expect(await action.jsonValue()).toEqual({active:true});
+ await page.evaluate(attractor=>{
+  const world=(window as any).__game.missionForProfiling().runtime.world;
+  world.clearPedTasks(1);world.clearAttractor(attractor);
+ },fixture.attractor);
+ expect(errors).toEqual([]);
+});

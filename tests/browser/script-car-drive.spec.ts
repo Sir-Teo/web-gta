@@ -1,6 +1,113 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 
+for(const kind of ['car','motorcycle'])test(`a mission ${kind} keeps driving beyond the collision range and rejoins physics`,async({page})=>{
+ await page.goto('/models.html');
+ const result=await page.evaluate(async kind=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldCar},{loadWorldRoadMaterials},{WorldCar},{Simulation},{ScriptCarMissions},{THREE,RAPIER},
+   {loadFixedWorldBike},{WorldBike},{bikeRestBottom}]=await Promise.all([
+   '/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldCar.ts','/src/assets/worldRoadMaterials.ts',
+   '/src/simulation/WorldCar.ts','/src/simulation/Simulation.ts','/src/simulation/ScriptCarMissions.ts','/tests/fixtures/native-render-dependencies.ts',
+   '/src/assets/fixedWorldBike.ts','/src/simulation/WorldBike.ts','/src/vehicle/nativeBikeWheels.ts'
+  ].map(path=>import(path)));
+  await RAPIER.init();
+  const base=new URL('/play/world/',location.href).href;
+  const catalog=await openStaticWorldVehicles(await openStaticWorld(base)),road=await loadWorldRoadMaterials(base);
+  const sim=new Simulation(),scene=new THREE.Scene(),dt=1/60;
+  let focus={x:600,y:5,z:0},collisionLoaded=false;
+  sim.streamingFocus=()=>focus;
+  sim.collisionLoaded=()=>collisionLoaded;
+  sim.world.timestep=dt;
+  const position={x:0,y:4.8,z:0},colors={primaryColor:-1,secondaryColor:-1};
+  const car=kind==='car'?new WorldCar(sim,scene,await loadFixedWorldCar(catalog,{modelId:507,...colors}),position,road,0)
+   :new WorldBike(sim,scene,await loadFixedWorldBike(catalog,{modelId:468,...colors}),position,0);
+  car.missionCar=true;
+  if(car instanceof WorldCar)car.engineRunning=true;
+  const {model,wheelFrames,collision,vehicle}=car.assets;
+  const rideHeight=car instanceof WorldCar?car.car.roadPose.frontHeight
+   :-bikeRestBottom(model,wheelFrames,collision.bounds.min[2],vehicle.frontWheelSize,vehicle.rearWheelSize);
+  car.car.body.setTranslation({x:0,y:4+rideHeight,z:0},true);
+  car.car.body.setRotation({x:0,y:0,z:0,w:1},true);
+  const coordinates=[0,20,60,120,195,270];
+  const nodes=coordinates.map((y,node)=>({address:{area:0,node},position:[0,y,4+y/16],kind:'vehicle',
+   baseLink:Math.max(0,node*2-1),linkCount:node===0||node===coordinates.length-1?1:2,width:5,floodFill:0,flags:0,deadEnd:node===0||node===coordinates.length-1,
+   switchedOff:false,switchedOffOriginal:false,water:false,dontWander:false,spawnProbability:15,behaviour:0}));
+  const navigation=coordinates.slice(1).map((y,i)=>({position:[0,(coordinates[i]+y)/2],attachedTo:nodes[i+1].address,direction:[0,1],
+   width:5,sameLanes:1,oppositeLanes:1,trafficLightDirection:false,trafficLightState:0,bridgeLights:false,flags:0}));
+  const linkCount=navigation.length*2;
+  const areas=new Map([[0,{area:0,nodes,navigation,vehicleCount:nodes.length,pedestrianCount:0,linkCount,
+   links:navigation.flatMap((_,i)=>[nodes[i+1].address,nodes[i].address]),navigationLinks:navigation.flatMap((_,node)=>[{area:0,node},{area:0,node}]),
+   lengths:new Uint8Array(navigation.flatMap((_,i)=>Array(2).fill(coordinates[i+1]-coordinates[i]))),intersections:new Uint8Array(linkCount),bytesRead:0}]]);
+  const missions=new ScriptCarMissions(()=>({areas,loadAround:async()=>{}}));
+  missions.player=()=>({position:{x:0,y:20,z:-250},velocity:{x:0,y:0,z:0}});
+  missions.carMission(car,{mission:4,cruise:20,style:2});
+  const sources=new Map();
+  const step=()=>{
+   missions.step(dt);
+   if(car instanceof WorldBike)car.beforeStep(dt,car.autopilotInput());else car.beforeStep(dt,{x:0,y:0},false,sources);
+   sim.world.step();car.afterStep();
+  };
+  const state=()=>({at:car.car.body.translation(),speed:-car.car.body.linvel().z,enabled:car.car.body.isEnabled(),route:missions.routeNodes(car)?.current.address.node});
+  try{
+   for(let i=0;i<360;i++)step();
+   const ghost=state();
+   car.frozen=true;
+   for(let i=0;i<20;i++)step();
+   const frozen=state();
+   car.frozen=false;
+   focus={...ghost.at};collisionLoaded=true;
+   const floor=sim.world.createCollider(RAPIER.ColliderDesc.cuboid(50,.5,100).setTranslation(0,ghost.at.y-rideHeight-.5,ghost.at.z));
+   const ground=(material:number)=>({source:{kind:'box',index:0,surface:{material,light:0,flags:0,brightness:0xA7}}});
+   sources.set(floor.handle,ground(1));
+   for(let i=0;i<60;i++)step();
+   const near=state();
+   const materials=()=>car instanceof WorldCar?car.wheelGround.flatMap((wheel:{material:number}|null)=>wheel?[wheel.material]:[]):[];
+   const initialMaterials=materials();
+   sources.set(floor.handle,ground(2));step();
+   return {ghost,frozen,near,recovery:missions.unstuck,rideHeight,initialMaterials,updatedMaterials:materials()};
+  }finally{car.dispose();sim.dispose();}
+ },kind);
+ expect(result.ghost.enabled).toBe(false);
+ expect(result.ghost.at.z).toBeLessThan(-25);
+ expect(Math.abs(result.ghost.at.y-(4-result.ghost.at.z/16+result.rideHeight))).toBeLessThan(.4);
+ expect(result.ghost.speed,JSON.stringify(result)).toBeGreaterThan(5);
+ expect(result.ghost.route,JSON.stringify(result)).toBeGreaterThan(1);
+ expect(result.frozen.at).toEqual(result.ghost.at);
+ expect(result.near.enabled).toBe(true);
+ expect(result.near.at.z,JSON.stringify(result)).toBeLessThan(result.ghost.at.z-1);
+ expect(result.recovery).toBe(0);
+ if(kind==='car'){
+  expect([...new Set(result.initialMaterials)]).toEqual([1]);
+  expect([...new Set(result.updatedMaterials)]).toEqual([2]);
+ }
+});
+
+test('a scripted motorbike applies the brake pressure sent by its autopilot',async({page})=>{
+ await page.goto('/models.html');
+ const brake=await page.evaluate(async()=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldBike},{WorldBike},{Simulation},{THREE,RAPIER}]=await Promise.all([
+   '/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldBike.ts',
+   '/src/simulation/WorldBike.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts'
+  ].map(path=>import(path)));
+  await RAPIER.init();
+  const base=new URL('/play/world/',location.href).href;
+  const catalog=await openStaticWorldVehicles(await openStaticWorld(base));
+  const sim=new Simulation(),position={x:0,y:5,z:0};
+  sim.streamingFocus=()=>position;
+  sim.collisionLoaded=()=>true;
+  const bike=new WorldBike(sim,new THREE.Scene(),await loadFixedWorldBike(catalog,{modelId:468,primaryColor:-1,secondaryColor:-1}),position,0);
+  try{
+   sim.world.createCollider(RAPIER.ColliderDesc.cuboid(20,.5,20).setTranslation(0,4,0));
+   sim.world.step();
+   bike.car.body.setLinvel({x:0,y:0,z:-8},true);
+   bike.autopilot={throttle:0,brake:0,steering:0,handbrake:false,native:{steerAngle:0,gas:0,brake:.2,handbrake:false}};
+   bike.beforeStep(1/60,bike.autopilotInput());
+   return {pedal:bike.brakePedal,handbrake:bike.brake};
+  }finally{bike.dispose();sim.dispose();}
+ });
+ expect(brake).toEqual({pedal:.2,handbrake:false});
+});
+
 test('scripted rammers back off from their target, not a different vehicle in contact',async({page})=>{
  await page.goto('/models.html');
  const results=await page.evaluate(async()=>{
@@ -222,7 +329,7 @@ test('a scripted road driver brakes for the authored barrier but not the lookali
    objects.setPosition(lookalike,{x:pos.x+fx*6,y:pos.y+fy*6,z:pos.z});
    objects.setPosition(barrier,{x:pos.x+fx*25,y:pos.y+fy*25,z:pos.z});
    pilot.wander(e,{style:6,cruise:20});
-   Object.assign(pilot.missions.get(e),{link,cruiseNext:next});
+   Object.assign(pilot.missions.get(e),{link,cruiseNext:next,speedCode:1});
    return {x:pos.x+fx*6,y:pos.y+fy*6,z:pos.z};
   }
   throw new Error(`No nearby pair of packed road links for the braking fixture (${nodes.length} nodes near ${at.x}, ${at.y}, ${at.z})`);
@@ -335,6 +442,8 @@ test('a script driver takes its car to a point',async({page})=>{
  await endStoryMission(page);
  const made=await page.evaluate(()=>{
   const game=(window as any).__game,m=game.missionForProfiling(),p=game.state().player.position;
+  game.traffic().noSpawn=()=>true;
+  m.runtime.world.clearExcitingStuffFromArea({x:p.x,y:-p.z,z:p.y},45,true,true);
   // In the street north of CJ's yard, facing west (a heading of 90).
   const car=m.vehicles.create(400,{x:p.x+8,y:-p.z+7,z:p.y},90),driver=m.peds.create(4,'MALE01',{x:p.x+6,y:-p.z+4,z:p.y});
   return {car,driver};
@@ -342,6 +451,15 @@ test('a script driver takes its car to a point',async({page})=>{
  await page.waitForFunction(({car,driver}:{car:number;driver:number})=>{const m=(window as any).__game.missionForProfiling();return !!(m.vehicles.entity(car)&&m.peds.entity(driver));},made,{timeout:45000});
  await page.evaluate(({car,driver})=>{(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(driver,car);},made);
  await page.waitForFunction(({driver}:{driver:number})=>!!(window as any).__game.missionForProfiling().peds.entity(driver)?.rider,made,{timeout:30000});
+ const releasedHandle=await page.evaluate(({car,driver})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  w.markVehicleNoLongerNeeded(car);
+  const riding=w.pedVehicle(driver);
+  w.setVehicleCruiseSpeed(riding,10);
+  w.setCarAsMissionCar(riding);
+  return riding;
+ },made);
+ expect(releasedHandle).toBe(made.car);
  const DRIVE=0x05d1;
  // Twelve units along the car's heading of 90 (west).
  const goal=await page.evaluate(({car,driver,opcode})=>{

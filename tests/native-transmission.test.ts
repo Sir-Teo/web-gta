@@ -1,7 +1,8 @@
 import {expect,test} from 'vitest';
+import {readFileSync} from 'node:fs';
 import {readHandling} from '../src/assets/handling';
 import {prepareHandling} from '../src/simulation/nativeHandling';
-import {stepNativeTransmission,type TransmissionInput} from '../src/simulation/nativeTransmission';
+import {stepNativeMotorcycleTransmission,stepNativeTransmission,type TransmissionInput} from '../src/simulation/nativeTransmission';
 const handling=()=>prepareHandling(readHandling('DIAGNOSTIC 1200 2400 0 0 0 0 75 .8 .9 .5 5 180 24 10 R P 8 .6 0 35 1.2 .15 .02 .3 -.2 .55 .1 .25 .7 12345 0 0 1 2 3').records[0],0);
 const input:TransmissionInput={velocity:0,throttle:1,timeStep:1,hasDriveWheelContact:true};
 test('drive increment follows gear boost, throttle and native timestep independently of mass forces',()=>{
@@ -55,4 +56,21 @@ test('invalid numeric and inertia inputs fail without partially committing trans
   expect(()=>stepNativeTransmission(h,{gear:6},input)).toThrow(/gear/);
   h.values.engineInertia=0;expect(()=>stepNativeTransmission(h,prior,{...input,hasDriveWheelContact:false})).toThrow(/inertia/);
   expect(prior).toEqual(before);
+});
+
+test('motorcycle gears and drive increments match iOS ARM64 float32 captures',()=>{
+ const {records}=readHandling(readFileSync('public/play/world/files/vehicles/handling.cfg','utf8'));
+ const captures=[
+  {id:162,gear:4,velocity:.7437935471534729,throttle:1,timeStep:.5,cheat:'perfect',resultGear:4,acceleration:.0011400000657886267},
+  {id:162,gear:3,velocity:-.05,throttle:.6290730237960815,timeStep:3,cheat:'nitros',resultGear:1,acceleration:.01207820139825344},
+  {id:162,gear:0,velocity:-.05,throttle:-.58,timeStep:1,cheat:'nitros',resultGear:0,acceleration:-.008351999334990978},
+  {id:162,gear:5,velocity:.9786680936813354,throttle:1,timeStep:50/30,cheat:'nitros',resultGear:5,acceleration:0},
+  {id:166,gear:2,velocity:.12496975064277649,throttle:.82,timeStep:.5,cheat:'perfect',resultGear:2,acceleration:.003070079954341054},
+ ] as const;
+ for(const {id,gear,resultGear,acceleration,...input} of captures){
+  const h=prepareHandling(records[id],id);
+  const result=stepNativeMotorcycleTransmission(h,gear,input);
+  expect(result.state.gear).toBe(resultGear);
+  expect(result.acceleration).toBe(acceleration);
+ }
 });

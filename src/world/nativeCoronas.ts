@@ -29,13 +29,23 @@ const empty=():NativeCorona=>({id:0,color:[0,0,0],alpha:0,faded:0,position:[0,0,
 
 export class NativeCoronas {
  readonly coronas:NativeCorona[]=Array.from({length:MAX_NUM_CORONAS},empty);
+ private readonly slotById=new Map<number,number>();
+ // Keep the first free slot so draw order and slot-staggered reflection updates stay stable.
+ private firstFree=0;
  /** NumCoronas. */
- count=0;
+ get count(){return this.slotById.size;}
  /** bChangeBrightnessImmediately: three frames after the camera's look direction changes. */
  changeImmediately=0;
  private lastLook=0;private frameStep=0;
+ private release(index:number){
+  const corona=this.coronas[index];
+  this.slotById.delete(corona.id);
+  corona.id=0;
+  this.firstFree=Math.min(this.firstFree,index);
+ }
  /** CCoronas::RegisterCorona (0x6FC180), unattached. `camera` is TheCamera's position. */
  register(r:CoronaRegistration,camera:readonly [number,number,number]){
+  if(!r.id)return;
   const dx=camera[0]-r.position[0],dy=camera[1]-r.position[1];
   if(r.range*r.range<dx*dx+dy*dy)return;
   let alpha=r.intensity;
@@ -45,12 +55,17 @@ export class NativeCoronas {
    // alpha *= uint8((d - 35) / 15): zero until 50 units.
    if(d<50)alpha=(alpha*Math.trunc((d-35)/15))&255;
   }
-  let c=this.coronas.find(k=>k.id===r.id);
-  if(c){
-   if(!c.alpha&&!alpha){c.id=0;this.count--;return;}
+  const index=this.slotById.get(r.id);
+  let c:NativeCorona;
+  if(index!==undefined){
+   c=this.coronas[index];
+   if(!c.alpha&&!alpha){this.release(index);return;}
   }else{
-   c=this.coronas.find(k=>!k.id);if(!c)return;
-   c.faded=r.fullBrightAtStart?255:0;c.offScreen=true;c.justCreated=true;c.validHeight=false;c.id=r.id;this.count++;
+   if(this.firstFree===MAX_NUM_CORONAS)return;
+   c=this.coronas[this.firstFree];
+   this.slotById.set(r.id,this.firstFree);
+   c.faded=r.fullBrightAtStart?255:0;c.offScreen=true;c.justCreated=true;c.validHeight=false;c.id=r.id;
+   do{this.firstFree++;}while(this.firstFree<MAX_NUM_CORONAS&&this.coronas[this.firstFree].id);
   }
   c.color=[r.color[0],r.color[1],r.color[2]];c.alpha=alpha;c.position=[r.position[0],r.position[1],r.position[2]];c.size=r.size;
   c.registeredThisFrame=true;c.farClip=r.range;c.nearClip=r.pullTowardsCamera??1.5;c.flareType=r.flareType??0;c.reflection=!!r.reflection;
@@ -60,7 +75,8 @@ export class NativeCoronas {
  updateCoors(id:number,position:readonly [number,number,number],range:number,camera:readonly [number,number,number]){
   const dx=camera[0]-position[0],dy=camera[1]-position[1];
   if(range*range<dx*dx+dy*dy)return;
-  const c=this.coronas.find(k=>k.id===id);if(c)c.position=[position[0],position[1],position[2]];
+  const index=this.slotById.get(id);
+  if(index!==undefined)this.coronas[index].position=[position[0],position[1],position[2]];
  }
  /** CCoronas::Update (0x6FADF0) with CRegisteredCorona::Update for each slot. `lookMask` is the camera's look flags;
   * `lineOfSightClear` tests buildings only. */
@@ -69,7 +85,8 @@ export class NativeCoronas {
   this.frameStep+=timeStep;let frames=0;while(this.frameStep>=50/30){this.frameStep-=50/30;frames++;}
   if(this.lastLook===lookMask)this.changeImmediately=Math.max(this.changeImmediately-frames,0);else{this.changeImmediately=3;this.frameStep=0;}
   this.lastLook=lookMask;
-  for(const c of this.coronas){
+  for(let index=0;index<MAX_NUM_CORONAS;index++){
+   const c=this.coronas[index];
    if(!c.id)continue;
    if(!c.registeredThisFrame)c.alpha=0;
    const step=timeStep*c.fadeSpeed;
@@ -80,7 +97,7 @@ export class NativeCoronas {
      if(this.changeImmediately)c.faded=c.alpha;
     }
    }else c.faded=Math.trunc(Math.max(0,c.faded-step));
-   if(!c.faded&&!c.justCreated){c.id=0;this.count--;}
+   if(!c.faded&&!c.justCreated)this.release(index);
    c.justCreated=false;c.registeredThisFrame=false;
   }
  }

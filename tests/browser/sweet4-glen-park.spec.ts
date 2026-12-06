@@ -196,3 +196,27 @@ test('the SWEET4 replay exits from a recorded post-ram position north of the par
  });
  expect(errors).toEqual([]);
 });
+
+test('the SWEET4 replay drives around the palm on the recorded park exit leg',async({page})=>{
+ test.setTimeout(120000);
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ const start={x:2023.2644,y:-1236.5221,z:22.0751},leg={x:2028.9492,y:-1247.4315},road={x:2036.75,y:-1260.875};
+ const {car,crew,health}=await stageParkCar(page,start,199.27085);
+ await page.evaluate(`window.__missionBotTick=${missionBotTick.toString()}`);
+ await page.evaluate(({car,goal,leg,road})=>{
+  const w=window as any,m=w.__game.missionForProfiling(),{radar}=m.runtime.game;
+  w.__missionBotTick(.5,true);
+  w.__missionBot.parkExit={vehicle:car,at:0,legs:[leg,road]};
+  radar.setSprite(radar.setCoordBlip(4,goal,3),63);
+  w.__missionBotTick(.5,true);
+  m.vehicles.entity(car).car.body.setLinvel({x:2.26757,y:.64387,z:5.21159},true);
+ },{car,goal:garage,leg,road});
+ const exit=await page.waitForFunction(({car,crew,road})=>{
+  const w=window as any,g=w.__game,m=g.missionForProfiling(),{world}=m.runtime,e=m.vehicles.entity(car),at=world.pedPosition(1);
+  w.__missionBotTick(.25,true);
+  if(at.x<road.x-3&&!e?.drowning&&!e?.wrecked)return false;
+  return {health:e?.health,drowned:!!e?.drowning,aboard:[1,...crew].every(h=>world.pedVehicle(h)===car)};
+ },{car,crew,road},{timeout:24000,polling:250});
+ expect(await exit.jsonValue()).toMatchObject({health,drowned:false,aboard:true});
+ expect(errors).toEqual([]);
+});

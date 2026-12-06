@@ -24,6 +24,11 @@ test('the script reads CJ crouching, the horn and the population zone type',asyn
  await page.keyboard.up('KeyW');
  expect(speed*50).toBeGreaterThan(2);expect(speed*50).toBeLessThan(12);
  expect(Math.hypot(moving.x,moving.y)*50).toBeGreaterThan(1.5);expect(Math.hypot(moving.x,moving.y)*50).toBeLessThan(14);
+ // CanPedDuck rejects the run state until CJ has finished slowing down.
+ await page.waitForFunction(()=>{
+  const s=(window as any).__game.state();
+  return s.player.grounded&&s.nativeCharacter?.action==='idle';
+ });
  await page.keyboard.press('KeyC');
  await expect.poll(()=>ask('pedIsDucking',1),{timeout:5000}).toBe(true);
  await page.keyboard.press('KeyC');

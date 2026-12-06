@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {WeaponInventory} from '../src/weapons/Inventory';
 import {readWeaponData,nativeWeaponInfo,nativeWeaponReloadMs} from '../src/weapons/weaponData';
 const data=readWeaponData(readFileSync('public/play/world/files/data/weapon.dat','utf8'));
-const inventory=()=>{const i=new WeaponInventory();i.installNative(data);i.select(22);return i;};
+const inventory=()=>{const i=new WeaponInventory();i.installNative(data);i.refill();i.select(22);return i;};
 const empty=(i:WeaponInventory)=>{while(i.ammo.get(22)!.clip>0){i.cooldown=0;i.fire();}};
 
 test('a reload left running while the weapon is put away finishes by its own clock (CWeapon::m_TimeForNextShotMs)',()=>{

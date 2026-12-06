@@ -15,6 +15,9 @@ test('a phone passenger has no pedals, wheel or horn, and gets out with Enter',a
  const car=await page.evaluate(()=>{const g=(window as any).__game,p=g.state().player.position;return g.missionForProfiling().vehicles.create(596,{x:p.x+6,y:-p.z+7,z:-100},0);});
  await page.waitForFunction(c=>!!(window as any).__game.missionForProfiling().vehicles.entity(c),car,{timeout:60000});
  await page.waitForFunction(c=>(window as any).__game.missionForProfiling().vehicles.positionOf(c).z>-50,car,{timeout:30000});
+ // A driver's help prompt can still be up when a script puts the player in the passenger seat.
+ await page.evaluate(async()=>{const gxt='/src/assets/gxt.ts',{gxtHudText}=await import(gxt);(window as any).__game.hud().help(gxtHudText('Tap ~k~~TOGGLE_SUBMISSIONS~ to start the side mission.'),60000);});
+ await expect(page.locator('.help-box')).toHaveText('Tap MISSION to start the side mission.');
  await page.evaluate(c=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCarAsPassenger(1,c,0),car);
  const controls=page.locator('.touch-controls');await expect(controls).toHaveAttribute('data-mode','vehicle');
  const shown=(label:string)=>page.locator(`.touch-button[aria-label="${label}"]:not([hidden])`);

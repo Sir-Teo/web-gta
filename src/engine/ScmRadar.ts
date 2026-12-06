@@ -1,4 +1,5 @@
 import {requireAsset} from '../assets/binary';
+import {propertyKey} from '../assets/pickupTypes';
 
 /* CRadar blip table (ms_RadarTrace) from the pinned gta-reversed checkout
  * 0076f9017b4aeef7433957ac2bd8b6988e9df166, Radar.cpp. Drawing, legend and
@@ -10,6 +11,7 @@ export const BLIP_NONE=0,BLIP_CAR=1,BLIP_CHAR=2,BLIP_OBJECT=3,BLIP_COORD=4,BLIP_
 export const BLIP_DISPLAY_NEITHER=0,BLIP_DISPLAY_MARKERONLY=1,BLIP_DISPLAY_BLIPONLY=2,BLIP_DISPLAY_BOTH=3;
 export const BLIP_COLOUR_GREEN=1,BLIP_COLOUR_THREAT=7,BLIP_COLOUR_DESTINATION=8;
 export const RADAR_SPRITE_NONE=0;
+const RADAR_SPRITE_PROPERTY_FOR_SALE=31,RADAR_SPRITE_PROPERTY_NOT_FOR_SALE=32;
 export const BLIP_FLAG_FRIEND=0,BLIP_FLAG_THREAT=1,BLIP_FLAG_UNK=2;
 
 export interface ScmRadarTrace {
@@ -86,5 +88,13 @@ export class ScmRadar {
  clearBlip(blip:number){const index=this.index(blip);if(index>=0)ScmRadar.clear(this.traces[index]);}
  /** CRadar::ClearBlipForEntity: every trace of that type bound to the handle. */
  clearBlipForEntity(type:number,entityHandle:number){for(const t of this.traces)if(t.type===type&&t.entityHandle===entityHandle)ScmRadar.clear(t);}
+ /** Restore an offer on INITIAL's handle, which the purchase script later uses to clear it. */
+ restorePropertyBlip(site:string,owned:boolean){
+  for(const trace of this.traces){
+   if(!trace.tracking||(trace.sprite!==RADAR_SPRITE_PROPERTY_FOR_SALE&&trace.sprite!==RADAR_SPRITE_PROPERTY_NOT_FOR_SALE)||propertyKey(trace.position.x,trace.position.y)!==site)continue;
+   if(owned)ScmRadar.clear(trace);
+   else{trace.sprite=RADAR_SPRITE_PROPERTY_FOR_SALE;trace.shortRange=true;trace.display=BLIP_DISPLAY_BLIPONLY;}
+  }
+ }
  get tracked(){return this.traces.filter(t=>t.tracking).length;}
 }

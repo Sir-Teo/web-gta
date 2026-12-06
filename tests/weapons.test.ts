@@ -8,16 +8,16 @@ import {Simulation} from '../src/simulation/Simulation';
 beforeAll(async()=>{await RAPIER.init();});
 const camera={origin:{x:0,y:1.3,z:3},direction:{x:0,y:0,z:-1}};
 function setup(){const sim=new Simulation();sim.world.createCollider(RAPIER.ColliderDesc.cuboid(100,.5,100).setTranslation(0,-.5,0));const body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0,1,-10));const target=sim.world.createCollider(RAPIER.ColliderDesc.capsule(.6,.4),body);sim.world.step();let damage=0;
- const weapons=new WeaponSystem(sim,()=>({damageCollider:(handle,amount)=>{if(handle!==target.handle)return false;damage+=amount;return true;},targets:()=>[{handle:target.handle,id:1,fireProof:false,position:{...body.translation()},inAir:false,officer:false,armed:false,attacking:false,down:false,noCriticalHits:false,crew:false}],frighten:()=>{}}),()=>undefined);
+ const weapons=new WeaponSystem(sim,()=>({damageCollider:(handle,amount)=>{if(handle!==target.handle)return false;damage+=amount;return true;},targets:()=>[{handle:target.handle,id:1,fireProof:false,position:{...body.translation()},inAir:false,officer:false,armed:false,attacking:false,down:false,noCriticalHits:false,crew:false}],frighten:()=>{}}),()=>undefined);weapons.inventory.refill();
  return {sim,weapons,target,damage:()=>damage,tick:(seconds:number)=>{for(let t=0;t<seconds;t+=1/60){weapons.tick(1/60);sim.world.step();}},dispose:()=>{weapons.dispose();sim.dispose();}};
 }
 test('all 44 handheld IDs are selectable and ammo is isolated by weapon',()=>{
  expect(WEAPONS).toHaveLength(44);expect(new Set(WEAPONS.map(w=>w.id)).size).toBe(44);
- const inv=new WeaponInventory();for(const w of WEAPONS){expect(inv.select(w.id)).toBe(true);expect(inv.weapon).toBe(w);}expect(inv.select(19)).toBe(false);
+ const inv=new WeaponInventory();inv.refill();for(const w of WEAPONS){expect(inv.select(w.id)).toBe(true);expect(inv.weapon).toBe(w);}expect(inv.select(19)).toBe(false);
  inv.select(22);expect(inv.fire()).toBe(true);expect(inv.fire()).toBe(false);expect(inv.ammo.get(22)!.clip).toBe(16);inv.select(31);expect(inv.ammo.get(31)!.clip).toBe(50);
 });
 test('reload transfers only missing rounds, a reload put away finishes when its weapon comes back, and empty reserves stay empty',()=>{
- const inv=new WeaponInventory();inv.select(24);inv.fire();inv.reload();inv.tick(.5);inv.select(22);inv.tick(4);expect(inv.ammo.get(24)!.clip).toBe(6);
+ const inv=new WeaponInventory();inv.refill();inv.select(24);inv.fire();inv.reload();inv.tick(.5);inv.select(22);inv.tick(4);expect(inv.ammo.get(24)!.clip).toBe(6);
  inv.select(24);inv.reload();inv.tick(2);expect(inv.ammo.get(24)).toEqual({clip:7,reserve:55});inv.ammo.set(24,{clip:0,reserve:0});expect(inv.fire()).toBe(false);expect(inv.reload()).toBe(false);
 });
 test('bullets hit the nearest collider; muzzle obstructions block a clear camera sightline',()=>{
@@ -58,7 +58,7 @@ test('player ped instant-hit and sniper impacts notify the world independently o
  }finally{f.dispose();}
 });
 test('native WEAPON.DAT skill levels select clips, fire loops, twin pistols and automatic reloads',()=>{
- const inv=new WeaponInventory();inv.installNative(nativeData);inv.select(22);
+ const inv=new WeaponInventory();inv.installNative(nativeData);inv.refill();inv.select(22);
  expect(inv.snapshot()).toMatchObject({skill:'poor',magazine:17,clip:17,twin:false,animGroup:'colt45'});expect(inv.interval).toBeCloseTo(.354,4);
  for(let i=0;i<16;i++){expect(inv.fire()).toBe(true);inv.tick(inv.interval);}
  expect(inv.fire()).toBe(true);expect(inv.ammo.get(22)!.clip).toBe(0);expect(inv.reloading).toBe(1);expect(inv.fire()).toBe(false);inv.tick(1.01);expect(inv.ammo.get(22)!.clip).toBe(17);

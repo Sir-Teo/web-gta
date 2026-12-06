@@ -27,6 +27,9 @@ does not prevent the model replacement. The iOS update/clear tails are `0x1001da
 `0x1001db1b4`. The reversed PC AddToBuildingSwapArray at `0x481140` agrees.
 UndoBuildingSwaps (`0x481290`) restores tracked originals during game reinitialization;
 ordinary mission cleanup does not call it. Native saves serialize this ledger with pool references.
+The iOS script save writes the 25 entries starting at `0x10030446c`. Load reads them at
+`0x10030508c` and calls CBuilding::ReplaceWithNewModel at `0x100305150`, then adds the
+building back to the world. Both the final and original model IDs survive the checkpoint.
 
 PC reference: gta-reversed revision `4281f82d8af83e14935ac84a69dfd1ceebb9f256`,
 `Entity/Building.cpp`, `Scripts/TheScripts.cpp` and `Game.cpp`. Executable identity is recorded
@@ -49,10 +52,17 @@ window. A rejected or speculative window cannot erase a live override. The comma
 an in-flight terrain prebuild or a missing replacement asset, then retries through the existing
 ScmEntityPending path. New window messages receive the current overrides.
 
+The browser's safehouse checkpoint stores the 25 tracked text rows by archive identity, IPL filename
+and source row, with their original and current model names. Loading checks the original building
+against the permanent placement index, resolves each distinct replacement asset once and reindexes
+its transformed collision bounds. The first checkpoint terrain window receives the restored mesh
+and COL together before MAIN runs. Ordinary progress writes preserve the last manual checkpoint's
+swap table. Legacy browser saves can omit the table. Binary IPL swaps are session-only.
+
 Candidate order is loaded placement order rather than native sector/pointer-list order. Native
 big-building list coverage, render-object creation timing, per-entity render flags, exact model
-reference counts/removal, TXD parent loading for a newly requested model and complete save/undo
-integration remain unverified or incomplete. The browser holds model data for restoration and
+reference counts/removal and TXD parent loading for newly requested models remain unverified or
+incomplete. The browser holds model data for restoration and
 reconciles the current window rather than changing one allocated CEntity in place. General
 models without supported collision may fail explicitly. No native save compatibility is claimed.
 
@@ -71,12 +81,16 @@ The matching text IPL row is at `(-2049.171875, 250.3203125, 33.078125)`.
 Another pit model already exists below ground; checks therefore follow the original source row,
 rather than selecting whichever part first has the requested model name.
 
-Seven unit checks cover strict planar/3D selection, float32 boundaries, sixteen-entry ordering,
+Unit checks cover strict planar/3D selection, float32 boundaries, sixteen-entry ordering,
 classification, source/LOD preservation, restoration, 25-slot bookkeeping, failed-window retention,
 binary retirement, changed physical surfaces and retained neighboring bodies, plus dispatch of
-all three original instructions. The live browser check executes those instructions, observes
+all three original instructions. Checkpoint tests cover invalid source rows, replaced search bounds,
+failed checkpoint writes and preservation through autosaves. The live browser check executes the original instructions, observes
 different installed mesh data and ground heights, restores the original and streams away and back
-to the filled replacement. Full DECON completion remains unverified.
+to the filled replacement. It saves at the original safehouse disc and verifies the filled excavation's
+source row, mesh and collision after reloading. A second reload places the same saved ledger beside
+the excavation and checks the replacement in the first installed terrain window. Full DECON
+completion remains unverified.
 
 A separate 120-second player-only mission probe on October 22 ran DECON through the garage
 opening and to the construction site with zero skipped commands, thread failures or page errors.

@@ -1,22 +1,24 @@
 import {MELEE_SWING_CLIPS} from '../simulation/nativeMelee';
 import {openStaticWorld} from '../assets/staticWorldArchive';
 import {readModel,ModelReadCache} from '../assets/readModel';
-import {readImgEntry} from '../assets/img';
-import {readIfp,type AnimationPackage,type NativeAnimation} from '../assets/ifp';
+import {resolveTrackBones,type NativeAnimation} from '../assets/ifp';
+import {loadWorldAnimationBlock,loadWorldPedAnimations} from '../assets/worldPedAnimations';
 import {readTxd,decodeTexture} from '../assets/txd';
 import {weaponById} from './catalog';
 import {WEAPON_ANIM_GROUPS,readWeaponData} from './weaponData';
 export type WeaponAssets=Awaited<ReturnType<Awaited<ReturnType<typeof openWeaponAssets>>['load']>>;
 export async function openWeaponAssets(base:string){
- const source=await openStaticWorld(base),cache=new ModelReadCache(source.file,source.entries),packs=new Map<string,AnimationPackage>();
+ const source=await openStaticWorld(base),cache=new ModelReadCache(source.file,source.entries);
  const entries=new Map(source.entries.map(e=>[e.name.toLowerCase(),e]));
- const pedPack=async()=>{let canonical=packs.get('');if(!canonical){const r=source.manifest.resources.find(r=>r.path==='animations/ped.ifp');if(!r)throw new Error('Missing ped animations.');canonical=readIfp(new Uint8Array(await (await source.resource(r)).arrayBuffer()));packs.set('',canonical);}return canonical;};
- const pack=async(name:string)=>{if(!name)return pedPack();let result=packs.get(name);if(!result){const e=entries.get(name+'.ifp');if(!e)throw new Error(`Missing ${name} animations.`);result=readIfp(await readImgEntry(source.file,e));packs.set(name,result);}return result;};
+ const pack=async(name:string)=>{
+  const result=await loadWorldAnimationBlock(source,name);
+  if(!result)throw new Error(`Missing ${name} animations.`);
+  return result;
+ };
  /** Name-only tracks resolve to native skeleton bone IDs through the canonical pedestrian pack. */
  const resolveBones=async(clip:NativeAnimation)=>{
   if(!clip.tracks.some(t=>t.boneId<0))return clip;
-  const canonical=await pedPack(),names=new Map<string,Set<number>>();for(const c of canonical.animations)for(const t of c.tracks)if(t.boneId>=0){const name=t.name.trim().toLowerCase();if(!names.has(name))names.set(name,new Set());names.get(name)!.add(t.boneId);}
-  return {...clip,tracks:clip.tracks.map(t=>{if(t.boneId>=0)return t;const aliases:Record<string,string>={'r fingers':'r finger','l fingers':'l finger','root l finger01':'l finger01','root r finger01':'r finger01'};const name=t.name.trim().toLowerCase(),ids=names.get(aliases[name]??name);if(ids?.size!==1)throw new Error(`Unresolved native weapon bone: ${t.name}.`);return {...t,boneId:[...ids][0]};})};
+  return resolveTrackBones(clip,await loadWorldPedAnimations(source));
  };
  const clipFrom=async(file:string,name:string)=>{const found=(await pack(file)).animations.find(c=>c.name.toLowerCase()===name.toLowerCase());return found&&resolveBones(found);};
  return {

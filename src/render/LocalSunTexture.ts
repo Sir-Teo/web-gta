@@ -3,6 +3,11 @@ import {nativeTexture} from '../assets/nativeTexture';
 import type {ModelTexture} from '../assets/modelTextures';
 
 type DecodeWorker=Pick<Worker,'onmessage'|'onerror'|'onmessageerror'|'postMessage'|'terminate'>;
+/** DefinedState sets linear filtering and wrap before CWaterLevel binds its rasters. */
+function waterSampler(texture:THREE.Texture){
+  texture.magFilter=texture.minFilter=THREE.LinearFilter;
+  texture.wrapS=texture.wrapT=THREE.RepeatWrapping;
+}
 /** A session owns the sun/star, cloud and water rasters as an atomic set.
  * Consumers borrow them for the current frame and must not dispose or retain replacements. */
 export class LocalSunTexture {
@@ -43,11 +48,18 @@ export class LocalSunTexture {
           if(data.error)throw new Error(data.error);
           if(!data.texture)throw new Error('Sun texture decoder returned no raster.');
           next=nativeTexture(data.texture);cloud=data.cloud?nativeTexture(data.cloud):undefined;water=data.water?nativeTexture(data.water):undefined;
+          if(water)waterSampler(water);
           if(data.fog){fog=nativeTexture(data.fog);fog.magFilter=fog.minFilter=THREE.LinearFilter;fog.wrapS=fog.wrapT=THREE.ClampToEdgeWrapping;}
           // RenderStaticShadows samples with rwFILTERLINEAR.
           if(data.pool){pool=nativeTexture(data.pool);pool.magFilter=pool.minFilter=THREE.LinearFilter;pool.wrapS=pool.wrapT=THREE.ClampToEdgeWrapping;}
           // RenderStoredShadows samples its rasters clamped and linear.
-          for(const extra of data.extras??[]){const t=nativeTexture(extra);if(extra.name.toLowerCase().startsWith('shad_')||['headlight','bloodpool_64'].includes(extra.name.toLowerCase())){t.magFilter=t.minFilter=THREE.LinearFilter;t.wrapS=t.wrapT=THREE.ClampToEdgeWrapping;}extras.set(extra.name.toLowerCase(),t);}
+          for(const extra of data.extras??[]){
+            const name=extra.name.toLowerCase(),t=nativeTexture(extra);
+            if(name.startsWith('shad_')||name==='headlight'||name==='bloodpool_64'){
+              t.magFilter=t.minFilter=THREE.LinearFilter;t.wrapS=t.wrapT=THREE.ClampToEdgeWrapping;
+            }else if(name==='seabd32'||name==='waterwake')waterSampler(t);
+            extras.set(name,t);
+          }
         }catch(error){next?.dispose();cloud?.dispose();water?.dispose();fog?.dispose();pool?.dispose();extras.forEach(t=>t.dispose());fail(error);return;}
         const previous=this.current,previousCloud=this.cloud,previousWater=this.water,previousFog=this.fog,previousPool=this.pool,previousExtras=this.extras;
         this.current=next;this.cloud=cloud;this.water=water;this.fog=fog;this.pool=pool;this.extras=extras;this.name=file.name;close();resolve(true);previous?.dispose();previousCloud?.dispose();previousWater?.dispose();previousFog?.dispose();previousPool?.dispose();previousExtras.forEach(t=>t.dispose());

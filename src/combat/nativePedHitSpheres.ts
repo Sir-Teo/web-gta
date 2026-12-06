@@ -1,4 +1,5 @@
 import {raySphere,type V3} from '../vehicle/nativeDieInCar';
+import {PED_PIECE} from './nativeDamageAnim';
 /** CPedModelInfo::m_pColNodeInfos (PC 0x8A6308), captured from ARM64 0x10064afc8 (12 records, stride 32).
  * AnimatePedColModelSkinned transforms each local center by its current skeleton bone. */
 export const PED_HIT_NODES:readonly {bone:number;piece:number;x:number;radius:number}[]=[
@@ -22,4 +23,17 @@ export function pedSphereHit(origin:V3,direction:V3,range:number,spheres:readonl
   best={t,piece:sphere.piece,normal:{x:x/length,y:y/length,z:z/length}};
  }
  return best;
+}
+
+/** Browser stand-in for the CPedModelInfo hit spheres a bullet meets (the table is retail data): height above the feet
+ * picks head, torso, midsection or legs and the side of the ped picks the limb, for a ped at `feet` facing `heading`. */
+export function pedPieceAt(feet:{x:number;y:number;z:number},heading:number,point?:{x:number;y:number;z:number}){
+ if(!point)return PED_PIECE.torso;
+ const height=point.y-feet.y;
+ // The ped's left on the browser x/z plane when it faces (sin h, cos h).
+ const left=(point.x-feet.x)*Math.cos(heading)-(point.z-feet.z)*Math.sin(heading);
+ if(height>=1.45)return PED_PIECE.head;
+ if(height>=1)return Math.abs(left)>.22?left>0?PED_PIECE.leftArm:PED_PIECE.rightArm:PED_PIECE.torso;
+ if(height>=.85)return PED_PIECE.ass;
+ return left>=0?PED_PIECE.leftLeg:PED_PIECE.rightLeg;
 }

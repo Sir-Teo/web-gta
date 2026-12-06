@@ -1,10 +1,12 @@
 import {nativeDayNightBalance} from '../world/nativeDayNight';
+import {NativePointLights} from '../world/nativePointLights';
 import {withHiddenVehicle} from './vehicleRenderOwnership';
 import {nativeBumperGround} from './nativeBumperGround';
 import { retainPrograms } from './retainPrograms';
 import { ProgramWarmer } from './programWarmer';
 import { setCompressedTextureSupport } from '../assets/nativeTexture';
-import {nativeContactBrightness,nativeContactLightMultiplier} from '../simulation/nativeContactLighting';
+import {nativeContactBrightness,nativeContactLightMultiplier,nativePlayerGroundBrightness,type VehicleContactLighting} from '../simulation/nativeContactLighting';
+import {DEFAULT_CONTACT_SURFACE_BRIGHTNESS} from '../world/nativePostEffects';
 import {applyWindowedCameraProjection, GAME_CAMERA_FOV} from './cameraProjection';
 import { NativeCharacter, type CharacterSource } from './NativeCharacter';
 import {NativeCharacterShadow,type ShadowReceiverQuery} from './NativeCharacterShadow';
@@ -18,6 +20,8 @@ import { angleDelta, clamp, damp } from '../core/math';
 import {FirstPersonZoom,firstPersonAlphaRange,firstPersonSourceOffset,isRocketMode,type FirstPersonMode} from '../weapons/nativeFirstPerson';
 import {MOUSE_ACCEL_DEFAULT} from '../input/mouseSettings';
 import {AIM_ASSIST_SETTLE as LOOK_SETTLE,aimAssistTurn} from '../input/aimAssist';
+
+const PLAYER_CAMERA_CLEARANCE = .75;
 
 export class GameRenderer {
   readonly renderer: THREE.WebGLRenderer;
@@ -92,7 +96,19 @@ export class GameRenderer {
   vehicleDistance=9;
   /** Whether Q and E look left and right from the vehicle (not in aircraft, where they are the rudder). */
   vehicleLooks=true;
-  contactLighting?: number;
+  private groundContactLight?:number;
+  contactSurfaceBrightness=DEFAULT_CONTACT_SURFACE_BRIGHTNESS;
+  /** The actual seat assignment. Animations can be posed relative to a vehicle before boarding and after exit. */
+  contactVehicle?:VehicleContactLighting;
+  get contactLighting(){return this.groundContactLight;}
+  recordGroundContact(light:number,timeStep:number){
+    this.groundContactLight=light;
+    const target=nativeContactBrightness(light,nativeDayNightBalance(this.sim.timeMinutes));
+    this.contactSurfaceBrightness=nativePlayerGroundBrightness(this.contactSurfaceBrightness,target,timeStep);
+  }
+  recordVehicleContact(vehicle:VehicleContactLighting){
+    this.contactSurfaceBrightness=vehicle.contactBrightness(nativeDayNightBalance(this.sim.timeMinutes));
+  }
   nativeCharacter?: NativeCharacter;
   readonly nativeShadow=new NativeCharacterShadow();
   shadowReceivers?:ShadowReceiverQuery;
@@ -124,6 +140,7 @@ export class GameRenderer {
   get lookingAround(){return this.lastElapsed-this.lastLook<=LOOK_SETTLE;}
   private wasVehicleView=false;
   readonly lighting: WorldLighting;
+  readonly pointLights=new NativePointLights();
   private observer: ResizeObserver;
   constructor(readonly canvas: HTMLCanvasElement, readonly sim: Simulation) {
     // Native PS2-era presentation uses blob shadows (NativeCharacterShadow), not
@@ -246,12 +263,9 @@ export class GameRenderer {
     if(this.vehicleView&&!this.wasVehicleView)this.lastLook=-Infinity;
     this.wasVehicleView=this.vehicleView;
     if(this.vehicleView&&elapsed-this.lastLook>2)this.yaw+=angleDelta(this.yaw,p.heading-Math.PI)*(1-Math.exp(-2*dt));
-    // Process_FollowPed_SA is a retail stub too. The follow camera hangs on a string: it keeps its place while the ped
-    // moves, so walking away trails it behind him and walking past it swings it round. The string is the line from
-    // the ped to where the camera was last frame; the yaw eases onto it while he moves and nobody is looking round.
-    // Not while the target button is held: CJ faces the camera then, and the string would turn him with it, round and
-    // round as he shuffles sideways in a fight stance.
-    else if(!this.vehicleView&&!fp&&!this.aiming&&!this.targetHeld&&this.glance==='none'&&elapsed-this.lastLook>1&&p.speed>.5&&this.cameraReady){
+    // A touch or controller stick lets the camera trail the player's movement. Keyboard directions use the
+    // current view as a fixed reference so a held sideways key does not steer itself into a turn.
+    else if(!paused&&input.activeStick&&!this.vehicleView&&!fp&&!this.aiming&&!this.targetHeld&&this.glance==='none'&&elapsed-this.lastLook>1&&p.speed>.5&&this.cameraReady){
       // The follow camera's own place, not a fixed script camera's or the first-person head that may have replaced it.
       const dx=this.followPosition.x-p.position.x,dz=this.followPosition.z-p.position.z;
       if(Math.hypot(dx,dz)>.5)this.yaw+=angleDelta(this.yaw,Math.atan2(dx,dz))*(1-Math.exp(-6*dt));
@@ -307,17 +321,27 @@ export class GameRenderer {
     const near=this.scriptNearClip??bumperNear??(fp&&isRocketMode(fp)?.15:.08);
     if(fov!==this.sourceFov||near!==this.camera.near){this.sourceFov=fov;this.camera.near=near;applyWindowedCameraProjection(this.camera,Math.max(1,this.renderer.getSize(this.drawSize).x),Math.max(1,this.drawSize.y),fov);}
     mark=clock();this.lighting.update(this.sim.timeMinutes, p.position, this.camera,dt,coronaLookMask(this.glance),this.sourceFov,!paused);lap('lighting');
-    const contact = this.contactLighting !== undefined && this.lighting.nativeWorldAmbient ? nativeContactLightMultiplier(this.lighting.nativeWorldAmbient,nativeContactBrightness(this.contactLighting!,nativeDayNightBalance(this.sim.timeMinutes))) : 1;
-    this.nativeCharacter?.setAmbient(this.lighting.nativeObjectAmbient,this.lighting.sunLightMultiplier*contact,contact);
+    if(this.contactVehicle)this.recordVehicleContact(this.contactVehicle);
+    const contact=this.lighting.nativeWorldAmbient?nativeContactLightMultiplier(this.lighting.nativeWorldAmbient,this.contactSurfaceBrightness):1;
+    this.nativeCharacter?.setAmbient(this.lighting.nativeObjectAmbient,this.lighting.sunLightMultiplier*contact,contact,this.lighting.area);
     this.nativeCharacter?.setScorched(this.sim.playerRenderScorched);
-    this.beforeRender?.(this.camera);lap('beforeRender');
+    this.pointLights.reset(this.lighting.area);
+    this.beforeRender?.(this.camera);
+    this.nativeCharacter?.setLocalLights(this.pointLights);lap('beforeRender');
     this.nativeShadow.update(this.renderer,this.nativeCharacter,this.shadowReceivers,this.camera.position,this.sim.timeMinutes,this.lighting.nativeShadowStrength,paused,this.playerShadowAllowed);lap('shadow');
     this.programWarmer.beforeRender(performance.now());
     // Forward MODE_1STPERSON culls the player's vehicle in SetupEntityVisibility.
     // Seated bodies belong to that vehicle draw; keep their pose updates above.
     const hiddenVehicle=!this.fixedCamera&&this.bumperView&&this.glance==='none'?this.bumper?.vehicle:undefined;
     const draw=()=>this.renderer.render(this.scene,this.camera);
-    if(hiddenVehicle)withHiddenVehicle(hiddenVehicle,draw);else draw();
+    const player=this.nativeCharacter?.root;
+    // A wall can push the follow camera into the player. Hide the mesh for the main draw so the street stays visible.
+    if(player?.visible&&!this.fixedCamera&&!this.vehicleView&&!fp&&this.distance<PLAYER_CAMERA_CLEARANCE&&
+       Math.hypot(this.camera.position.x-player.position.x,this.camera.position.z-player.position.z)<PLAYER_CAMERA_CLEARANCE){
+      player.visible=false;
+      try{draw();}finally{player.visible=true;}
+    }else if(hiddenVehicle)withHiddenVehicle(hiddenVehicle,draw);
+    else draw();
     this.afterRender?.();retainPrograms(this.renderer);lap('render');this.profile.frames++;
   }
   dispose() {

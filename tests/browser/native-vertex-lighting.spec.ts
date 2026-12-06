@@ -3,8 +3,8 @@ import {test,expect} from '@playwright/test';
 test('generic native lighting clamps and shades vertices before triangle interpolation',async({page})=>{
  await page.goto('/models.html');
  const result=await page.evaluate(async()=>{
-  const paths=['/tests/fixtures/native-render-dependencies.ts','/src/assets/nativeMaterial.ts'];
-  const [{THREE},{nativeAmbientState,nativeLitMaterial}]=await Promise.all(paths.map(p=>import(p)));
+  const paths=['/tests/fixtures/native-render-dependencies.ts','/src/assets/nativeMaterial.ts','/src/world/nativePointLights.ts'];
+  const [{THREE},{nativeAmbientState,nativeLitMaterial},{nativeExtraLightState}]=await Promise.all(paths.map(p=>import(p)));
   const renderer=new THREE.WebGLRenderer();renderer.setSize(128,128);renderer.outputColorSpace=THREE.LinearSRGBColorSpace;
   const failures:string[]=[];renderer.debug.onShaderError=()=>failures.push('shader compilation');
   const scene=new THREE.Scene(),camera=new THREE.OrthographicCamera(-1,1,1,-1,.1,10);camera.position.z=2;
@@ -28,12 +28,20 @@ test('generic native lighting clamps and shades vertices before triangle interpo
   material.dispose();material=nativeLitMaterial({vertexColors:true},[1,0,1],ambient);mesh.material=material;
   const directional=capture();
   sun.intensity=0;point.intensity=1;spot.intensity=1;const local=capture();
+  point.intensity=0;spot.intensity=0;ambient.directMultiplier.value=0;
+  const extraLights=nativeExtraLightState();
+  extraLights.count.value=1;extraLights.directions.value[0].set(0,0,1);extraLights.colors.value[0].set(.25,0,.5);
+  material.dispose();material=nativeLitMaterial({vertexColors:true},[1,0,1],{...ambient,extraLights});mesh.material=material;
+  const entityLight=capture();
+  extraLights.count.value=0;const entityLightCleared=capture();
   mesh.removeFromParent();material.dispose();geometry.dispose();target.dispose();renderer.dispose();
-  return {clamped,zeroNormals,directional,local,failures};
+  return {clamped,zeroNormals,directional,local,entityLight,entityLightCleared,failures};
  });
  // At this pixel the first vertex's barycentric weight is 0.244140625.
  expect(result.clamped[0]).toBeCloseTo(101,0);
  expect(result.zeroNormals[0]).toBeCloseTo(51,0);
  expect(result.directional[0]).toBeCloseTo(62,0);
  expect(result.local[0]).toBeGreaterThan(0);expect(result.failures).toEqual([]);
+ expect(result.entityLight.slice(0,3)).toEqual([16,0,31]);
+ expect(result.entityLightCleared.slice(0,3)).toEqual([0,0,0]);
 });

@@ -2,6 +2,7 @@ import {expect,test} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {ScmMission} from '../src/simulation/ScmMission';
 import {readScmHeader,decodeScmInstructions} from '../src/assets/scm';
+import type {ObjectSearchPlacement} from '../src/simulation/nativeObjectSearch';
 const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm')),block=readScmHeader(script).missions[125],sites=decodeScmInstructions(script,block.start,block.end).filter(i=>i.opcode===0x866);
 
 test('both original BURGJB loot queries return a live object handle and -1 when it is no longer liftable',()=>{
@@ -14,4 +15,16 @@ test('both original BURGJB loot queries return a live object handle and -1 when 
   junk.stealable=true;expect(query()).toBe(junk.handle);junk.stealable=false;
  }
  expect(m.snapshot().skipped).toEqual([]);expect(m.snapshot().gaveUp).toEqual([]);
+});
+
+test('unadopted physical map objects count in the buffer and adopted placements count once',()=>{
+ const point={x:100,y:100,z:0};
+ const props:ObjectSearchPlacement[]=Array.from({length:16},(_,i)=>({key:`map-${i}`,kind:'object',position:{...point,x:99}}));
+ const m=new ScmMission(script,{infoLabels:['TEST'],population:[]} as any,{physicalObjectSearchPlacements:()=>props} as any);
+ const objects=m.runtime.game.objects,loot=objects.create('dyn_wine_big',point,{external:false,missionCleanup:false});loot.stealable=true;
+ const query=()=>m.runtime.world!.getClosestStealableObject!(point.x,point.y,point.z,5);
+ expect(query()).toBe(-1);
+ props.pop();expect(query()).toBe(loot.handle);
+ objects.adoptWorld('dyn_wine_big',{...point,x:99},0,props[0].key);
+ expect(query()).toBe(loot.handle);
 });

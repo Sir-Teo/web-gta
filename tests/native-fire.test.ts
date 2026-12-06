@@ -39,6 +39,16 @@ describe('CFire::ProcessFire',()=>{
   const m=new NativeFireManager(),f=m.startFire({x:100,y:0,z:0},7000,0,clock(0,0))!;
   m.update(world(10));expect(f.active).toBe(false);
  });
+ it('applies iOS object fire damage within three units on the one-in-four draw',()=>{
+  const manager=new NativeFireManager(),at={x:1,y:2,z:3};
+  const damage:[typeof at,number,number][]=[];
+  manager.startFire(at,7000,0,clock(0));
+  const damageObjects:FireWorld['damageObjects']=(position,radius,amount)=>damage.push([position,radius,amount]);
+  manager.update(world(10,{random:()=>1/32768,damageObjects}));
+  expect(damage).toEqual([]);
+  manager.update(world(20,{random:()=>4/32768,timeStep:50/30,damageObjects}));
+  expect(damage).toEqual([[at,3,40]]);
+ });
  it('sets the player alight within the square root of 1.2 units',()=>{
   const m=new NativeFireManager();m.startFire({x:0,y:0,z:0},7000,0,clock(0,0));
   const far=m.update(world(10,{ignitablePlayer:()=>({key:'cj',position:{x:1.2,y:0,z:0}})}));expect(far).toEqual([]);

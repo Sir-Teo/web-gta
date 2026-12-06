@@ -3,8 +3,7 @@
  * - CWaterLevel::CalculateWavesOnlyForCoordinate (0x6E6EF0): three sines over the integer |x|,|y| of a vertex, scaled
  *   by faWaveMultipliersX[(|x|/2)%8] * faWaveMultipliersY[(|y|/2)%8] * CWeather::Wavyness and the vertex's WATER.DAT
  *   big/small wave amplitudes; each phase is ((GetTimeInMS() - m_nWaterTimeOffset) % period) * 2π/period + 2π(kx·x+ky·y).
- *   GetSinFast's lookup table is replaced by Math.sin. Only the height is ported; the normal/colorMult/glare outputs
- *   feed the unreversed high-detail renderer (0x6EB810, 0x6EDDC0), whose use of them is unknown.
+ *   The continuous helper below uses Math.sin. The render shader and gameplay use the native lookup table.
  * - faWaveMultipliersX/Y (0x8D38C8, 0x8D38E8) are exe data the source does not carry; they are read from the iOS
  *   executable (0x100596730 and 0x100596750, indexed by (|x| >> 1) & 7 and (|y| >> 1) & 7 at 0x100489610).
  * - CWaterLevel::SyncWater (SYNC_WATER; no address in the source) sets m_nWaterTimeOffset to GetTimeInMS().
@@ -18,12 +17,24 @@ import type {WaterPolygon} from '../assets/water';
 export const WAVE_MULTIPLIERS_X:readonly number[]=[1,.85,.73,.77,.75,.8,.73,.8].map(Math.fround);
 export const WAVE_MULTIPLIERS_Y:readonly number[]=[.75,.9,.95,.82,.7,.75,.9,1].map(Math.fround);
 export const DETAILED_WATER_DIST=48;
+/** CMaths::ms_SinTable (iOS 0x100820768). */
+export const WATER_SINE_TABLE=Float32Array.from({length:256},(_,i)=>Math.fround(Math.sin(Math.fround(i*Math.fround(2*Math.PI/256)))));
+/** Water vertex colour used by the flat passes and high-detail triangles. */
+export const FLAT_WATER_LIGHT=.5770000219345093;
 /** CalculateWave(period ms, kx, ky, amplitude = big·a + small·b). */
 export const WATER_WAVES:readonly (readonly [period:number,kx:number,ky:number,big:number,small:number])[]=[[5000,1/64,1/64,2,0],[3500,1/26,1/52,0,1],[3000,0,1/20,0,.5]];
 /** The time part of each wave's phase: uint32 (GetTimeInMS() - m_nWaterTimeOffset) % period * 2π/period. */
 export function waterWavePhases(timeMs:number,waterTimeOffset:number,out:number[]=[0,0,0]){
  const elapsed=((Math.floor(timeMs)>>>0)-(Math.floor(waterTimeOffset)>>>0))>>>0;
  for(let i=0;i<3;i++){const period=WATER_WAVES[i][0];out[i]=elapsed%period*(2*Math.PI/period);}return out;
+}
+/** Native float constants used by the rendering routine at 0x10048bcf0. */
+export function waterRenderWavePhases(timeMs:number,waterTimeOffset:number,out:number[]){
+ const elapsed=((timeMs>>>0)-(waterTimeOffset>>>0))>>>0;
+ out[0]=Math.fround((elapsed%5000)*.00125663704238832);
+ out[1]=Math.fround((elapsed%3500)*.0017951958579942584);
+ out[2]=Math.fround((elapsed%3000)*.002094395225867629);
+ return out;
 }
 /** CalculateWavesOnlyForCoordinate's outWave for native (x,y) (truncated to int32 like its arguments). */
 export function calculateWavesOnlyForCoordinate(x:number,y:number,bigWaves:number,smallWaves:number,timeMs:number,waterTimeOffset=0,wavyness=1){
@@ -73,6 +84,7 @@ function clipToTriangle(points:[number,number][],tri:readonly [number,number][])
  * per-vertex [bigWaves, smallWaves]. Buffers are reused between builds; `grown` says they were reallocated. */
 export class DetailedWaterBuilder {
  positions=new Float32Array(3*1024);waves=new Float32Array(2*1024);uvs=new Float32Array(2*1024);indices=new Uint32Array(6*1024);
+ rectangles=new Uint8Array(1024);
  vertexCount=0;indexCount=0;grown=false;
  private r=[0,0,0];private xs:number[]=[];private ys:number[]=[];
  build(surfaces:readonly WaterSurface[],range:WaterCameraRange){
@@ -99,11 +111,13 @@ export class DetailedWaterBuilder {
  private vertex(s:WaterSurface,x:number,y:number){
   const r=this.r,v=this.vertexCount++;s.sample(x,y,r);
   this.positions[v*3]=x;this.positions[v*3+1]=r[0];this.positions[v*3+2]=-y;this.waves[v*2]=r[1];this.waves[v*2+1]=r[2];this.uvs[v*2]=x/25;this.uvs[v*2+1]=y/25;
+  this.rectangles[v]=s.triangle?0:1;
  }
  private tri(a:number,b:number,c:number){const i=this.indices,n=this.indexCount;i[n]=a;i[n+1]=b;i[n+2]=c;this.indexCount=n+3;}
  private reserve(vertices:number,indices:number){
-  const grow=<T extends Float32Array|Uint32Array>(array:T,need:number,make:(n:number)=>T)=>{if(need<=array.length)return array;this.grown=true;const next=make(Math.max(need,array.length*2));next.set(array);return next;};
+  const grow=<T extends Float32Array|Uint32Array|Uint8Array>(array:T,need:number,make:(n:number)=>T)=>{if(need<=array.length)return array;this.grown=true;const next=make(Math.max(need,array.length*2));next.set(array);return next;};
   const v=this.vertexCount+vertices,i=this.indexCount+indices;
   this.positions=grow(this.positions,v*3,n=>new Float32Array(n));this.waves=grow(this.waves,v*2,n=>new Float32Array(n));this.uvs=grow(this.uvs,v*2,n=>new Float32Array(n));this.indices=grow(this.indices,i,n=>new Uint32Array(n));
+  this.rectangles=grow(this.rectangles,v,n=>new Uint8Array(n));
  }
 }

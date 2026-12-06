@@ -7,7 +7,7 @@ import {objectDetachMotion,type DetachBasis,type DetachVector} from './nativeObj
  * world it draws. Positions are native (x east, y north, z up) and headings are radians, as CEntity keeps them. */
 /** eObjectType, CObject::m_nObjectType: a script that runs as a mission creates OBJECT_MISSION, an external one
  * OBJECT_MISSION2; CTheScripts::CleanUpThisObject turns either into OBJECT_TEMPORARY. */
-export const OBJECT_MISSION=2,OBJECT_TEMPORARY=3,OBJECT_MISSION2=6;
+export const OBJECT_MISSION=2,OBJECT_TEMPORARY=3,OBJECT_TYPE_DECORATION=5,OBJECT_MISSION2=6;
 /** CObject::IsMissionObject. */
 export const isMissionObjectType=(type:number)=>type===OBJECT_MISSION||type===OBJECT_MISSION2;
 /** CPools' object pool holds this many; the script never comes close. */
@@ -59,6 +59,8 @@ export interface ScmObject {
  renderDamaged:boolean;
  /** CPhysical::physicalFlags.bRenderScorched, selecting fixed ambient lighting in CObject::SetupLighting. */
  renderScorched?:boolean;
+ /** CPhysical::m_fContactSurfaceBrightness from the last unattached pre-render. Starts at 1. */
+ contactSurfaceBrightness?:number;
  /** CEntity::bDrawLast: draw through the distance-sorted alpha entity list. Unset keeps the model's default. */
  drawLast?:boolean;
  /** objectFlags.bIsBroken: the break manager took it. */
@@ -111,6 +113,8 @@ export interface ScmObject {
  magnetic?:boolean;
  /** SET_OBJECT_AS_STEALABLE: the player may pick it up with the enter/exit button and carry it. */
  stealable?:boolean;
+ /** Solid room furniture rendered through the object view. It participates as a building in world searches. */
+ interiorFixture?:boolean;
  /** CPhysical::physicalFlags' five proofs, in the order SET_CAR_PROOFS and SET_CHAR_PROOFS take them. */
  proofs:{bullet:boolean;fire:boolean;explosion:boolean;collision:boolean;melee:boolean};
  /** CTheScripts::MissionCleanUp holds the object while this is set; DONT_REMOVE_OBJECT takes it off the list. */

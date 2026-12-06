@@ -8,7 +8,10 @@ test('player pistol and flying sniper seated contacts keep native damage, blood 
  for(const model of [492,461])for(const weapon of [22,34])for(const proof of [false,true]){
   const car=await page.evaluate(model=>{const g=(window as any).__game,p=g.sim.player.position;return g.missionForProfiling().vehicles.create(model,{x:p.x+8,y:-p.z,z:p.y+1},0);},model);await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),car,{timeout:45000});
   const ped=await page.evaluate(car=>{const m=(window as any).__game.missionForProfiling();m.runtime.world.freezeVehiclePosition(car,true);return m.peds.createInCar(4,'MALE01',car,'driver');},car);
-  await page.waitForFunction(h=>{const g=(window as any).__game,m=g.missionForProfiling();return g.weapons().seatedPeds().some((t:any)=>t.rider===m.peds.entity(h)&&!!t.head);},ped,{timeout:45000});
+  await page.waitForFunction(h=>{
+   const g=(window as any).__game,rider=g.missionForProfiling().peds.entity(h);
+   return !!rider&&g.weapons().seatedPeds().some((t:any)=>t.rider===rider&&!!t.head);
+  },ped,{timeout:45000});
   const result=await page.evaluate(async({car,ped,model,weapon,proof})=>{
    const geometry='/src/combat/nativePedHitSpheres.ts',{pedSphereHit}=await import(/* @vite-ignore */ geometry),g=(window as any).__game,m=g.missionForProfiling(),host=m.runtime.world,w=g.weapons(),v=m.vehicles.entity(car),r=m.peds.entity(ped),target=w.seatedPeds().find((t:any)=>t.rider===r),piece=model===461?3:9,spheres=model===461?target.hitSpheres():undefined,center=spheres?spheres.find((s:any)=>s.piece===3).center:{...target.head,y:target.head.y+.1};
    host.setPedHealth(ped,10000);host.setPedSuffersCriticalHits(ped,false);host.setPedProofs(ped,{bullet:proof,fire:false,explosion:false,collision:false,melee:false});

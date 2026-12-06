@@ -1,4 +1,4 @@
-import {beforeAll,expect,test} from 'vitest';
+import {beforeAll,expect,test,vi} from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Scene} from 'three';
 import {Simulation} from '../src/simulation/Simulation';
@@ -45,5 +45,34 @@ test('CPickups::GenerateNewOne takes the first free slot, a removed pickup\'s sl
   expect([slots().get('made:600'),slots().get('made:601'),slots().get('made:602')]).toEqual([7,13,603]);
   // A new script's list starts the slots again.
   pickups.setPickups([money(0,[0,0,0])]);pickups.generate(made(700));expect(slots().get('made:700')).toBe(1);
+ }finally{pickups.dispose();sim.dispose();}
+});
+
+test.each(['removed','replaced','streamed out'] as const)('a pickup %s during model loading leaves no orphaned view',async(reason)=>{
+ const sim=new Simulation(),scene=new Scene(),pickups=new WorldPickups(sim,scene,'slices-load:',{weaponForModel:()=>undefined,giveWeapon:()=>false,wantedLevel:()=>0,setWantedLevel:()=>{},armour:()=>0,setArmour:()=>{}});
+ const asset={model:{frames:[],geometries:[],atomics:[],warnings:[]},textures:[]};
+ let finishLoad!:(value:typeof asset)=>void;
+ const loading=new Promise<typeof asset>(resolve=>{finishLoad=resolve;});
+ const load=vi.spyOn(pickups as unknown as {load:()=>Promise<typeof asset>},'load').mockReturnValue(loading);
+ const pickup=money(0,[0,0,0]),near={x:0,y:1,z:0},far={x:200,y:1,z:0};
+ try{
+  pickups.generate(pickup);
+  pickups.render(near,0);
+  expect(load).toHaveBeenCalledOnce();
+  if(reason==='removed')pickups.removeGenerated(pickup.id);
+  if(reason==='replaced')pickups.setPickups([]);
+  if(reason==='streamed out')pickups.render(far,1);
+  finishLoad(asset);
+  await loading;
+  expect(scene.children).toHaveLength(0);
+  if(reason==='streamed out'){
+   pickups.render(near,2);
+   await loading;
+   expect(scene.children).toHaveLength(1);
+   const dispose=vi.spyOn(scene.children[0].userData,'dispose');
+   pickups.setPickups([]);
+   expect(dispose).toHaveBeenCalledOnce();
+   expect(scene.children).toHaveLength(0);
+  }
  }finally{pickups.dispose();sim.dispose();}
 });

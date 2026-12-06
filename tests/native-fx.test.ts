@@ -1,11 +1,108 @@
 import {readFile} from 'node:fs/promises';
 import {expect,test,vi} from 'vitest';
+import {BufferAttribute,BufferGeometry,Mesh,PerspectiveCamera,Scene,ShaderMaterial,StaticDrawUsage,Texture} from 'three';
 import {readFxProject} from '../src/assets/fxProject';
+import {NativeFxRenderer} from '../src/render/NativeFxRenderer';
 import {FX_KILL,FX_PARTICLE_POOL,NativeFxManager,fxIdentity,fxPrtMult,type FxVec} from '../src/simulation/fx/NativeFx';
 import {EXPLOSION,NativeFxEffects,fxMatFromVec} from '../src/simulation/fx/nativeFxEffects';
+import {fxQuality,setFxQuality} from '../src/simulation/fx/fxQuality';
 const seeded=(seed=7)=>()=>{seed|=0;seed=seed+0x6d2b79f5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return ((t^t>>>14)>>>0)/4294967296;};
 const blueprints=async()=>readFxProject(await readFile('public/play/world/files/models/effects.fxp','utf8'));
 const run=(fx:NativeFxManager,camera:FxVec,seconds:number,step=1/60)=>{for(let t=0;t<seconds;t+=step)fx.update(camera,step);};
+test('animated splash batches keep their active upload ranges through growth, expiry and reuse',async()=>{
+ const fx=new NativeFxManager(await blueprints(),{random:seeded(13)}),scene=new Scene(),camera=new PerspectiveCamera();
+ const first=new Texture(),second=new Texture(),textures=new Map([['splash_up1',first],['splash_up2',second]]);
+ const renderer=new NativeFxRenderer(scene,fx,textures),splash=fx.create('prt_splash',[0,0,0])!,particles=splash.emitters[0].prim.particles;
+ const quality=fxQuality();setFxQuality('high');
+ try{
+  const add=(i:number)=>{
+   splash.addParticle([i,0,1],[0,0,1],0);
+   particles[i].currentLife=particles[i].totalLife*(i%2?.6:.2);
+  };
+  for(let i=0;i<8;i++)add(i);
+  renderer.update(camera,0);
+  const mesh=scene.children[0] as Mesh<BufferGeometry,ShaderMaterial[]>,oldGeometry=mesh.geometry,retired=vi.fn();
+  oldGeometry.addEventListener('dispose',retired);
+  for(let i=8;i<20;i++)add(i);
+  renderer.update(camera,0);
+  const geometry=mesh.geometry;
+  expect(geometry).not.toBe(oldGeometry);
+  expect(retired).toHaveBeenCalledOnce();
+  const position=geometry.getAttribute('position') as BufferAttribute,color=geometry.getAttribute('fxColor') as BufferAttribute,uv=geometry.getAttribute('uv') as BufferAttribute;
+  expect(geometry.groups).toEqual([{start:0,count:60,materialIndex:0},{start:60,count:60,materialIndex:1}]);
+  expect(mesh.material.map(material=>material.uniforms.raster.value)).toEqual([first,second]);
+  expect(position.updateRanges).toEqual([{start:0,count:20*12}]);
+  expect(color.updateRanges).toEqual([{start:0,count:20*16}]);
+  expect(uv.usage).toBe(StaticDrawUsage);
+  expect(Array.from(uv.array.slice(0,8))).toEqual([0,0,1,0,0,1,1,1]);
+  const uvVersion=uv.version;
+
+  particles.splice(3);renderer.update(camera,.7);
+  expect(mesh.geometry).toBe(geometry);
+  expect(geometry.groups).toEqual([{start:0,count:12,materialIndex:0},{start:12,count:6,materialIndex:1}]);
+  expect(position.updateRanges).toEqual([{start:0,count:3*12}]);
+  expect(color.updateRanges).toEqual([{start:0,count:3*16}]);
+  expect(uv.version).toBe(uvVersion);
+  run(fx,[0,0,0],10);renderer.update(camera,.7);
+  expect(mesh.visible).toBe(false);
+  splash.addParticle([2,0,1],[0,0,1],0);
+  renderer.update(camera,.7);
+  expect(mesh.visible).toBe(true);
+  expect(renderer.quads).toBe(1);
+  expect(position.updateRanges).toEqual([{start:0,count:12}]);
+ }finally{renderer.dispose();first.dispose();second.dispose();fx.clear();setFxQuality(quality);}
+ expect(scene.children).toEqual([]);
+});
+test('an unavailable animated raster uses the primary splash texture',async()=>{
+ const fx=new NativeFxManager(await blueprints(),{random:seeded(37)}),scene=new Scene(),camera=new PerspectiveCamera();
+ const first=new Texture(),renderer=new NativeFxRenderer(scene,fx,new Map([['splash_up1',first]]));
+ const splash=fx.create('prt_splash',[0,0,0])!,quality=fxQuality();setFxQuality('high');
+ try{
+  splash.addParticle([0,0,1],[0,0,1],0);
+  const particle=splash.emitters[0].prim.particles[0];
+  particle.currentLife=particle.totalLife*.6;
+  renderer.update(camera,0);
+  const mesh=scene.children[0] as Mesh<BufferGeometry,ShaderMaterial[]>;
+  expect(mesh.geometry.groups).toEqual([{start:0,count:6,materialIndex:0}]);
+  expect(mesh.material.map(material=>material.uniforms.raster.value)).toEqual([first]);
+ }finally{renderer.dispose();first.dispose();fx.clear();setFxQuality(quality);}
+});
+test('iOS rain uses one ground probe per patch and continues emitting haze while it fades',async()=>{
+ const half=0x40000000,f=Math.fround;
+ const rolls=[half,128,...Array<number>(48).fill(half),half,1,64,0,half,half,half];
+ const rainGround=vi.fn().mockReturnValueOnce(7).mockReturnValue(undefined);
+ const fx=new NativeFxManager(await blueprints(),{random:()=>(rolls.shift()??0)/0x80000000,rainGround});
+ const effects=new NativeFxEffects(fx,()=>[10,20,13]);
+ const splash=vi.spyOn(effects.statics.prt_splash!,'addParticle').mockImplementation(()=>{});
+ const haze=vi.spyOn(effects.statics.prt_sand2!,'addParticle').mockImplementation(()=>{});
+ effects.weatherParticles([10,20,13],[0,1,0],.5,1,[.25,-.125,0]);
+ expect(rainGround).toHaveBeenCalledTimes(2);
+ expect(rainGround).toHaveBeenNthCalledWith(1,10,30);
+ expect(rainGround.mock.calls[1][0]).toBeCloseTo(20,4);
+ expect(rainGround.mock.calls[1][1]).toBeCloseTo(20.008,3);
+ expect(splash).toHaveBeenCalledTimes(16);
+ expect(splash).toHaveBeenLastCalledWith([10,30,f(7+f(.1))],[0,0,0],0,fxPrtMult(1,1,1,.25,f(.02),0,f(.03)),-1,f(1.2),f(.6),false);
+ expect(effects.rainHazeAlpha).toBe(f(.0025));
+ expect(haze).toHaveBeenCalledExactlyOnceWith([10,30,14.5],[3.75,-1.875,0],0,fxPrtMult(f(.9),f(.9),1,f(.0025),1,0,f(.2)),-1,f(1.2),f(.6),false);
+ effects.weatherParticles([10,20,13],[0,1,0],0,1,[0,0,0]);
+ expect(rainGround).toHaveBeenCalledTimes(2);expect(haze).toHaveBeenCalledTimes(2);
+ expect(effects.rainHazeAlpha).toBe(0);
+ effects.weatherParticles([10,20,13],[0,1,0],.1,1,[0,0,0]);
+ expect(haze).toHaveBeenCalledTimes(2);
+});
+test('the iOS sandstorm gate uses wind, one-in-three and the additional low-quality roll',async()=>{
+ const rolls=[0,1,0,0,0,0],fx=new NativeFxManager(await blueprints(),{random:()=>(rolls.shift()??0)/0x80000000});
+ const effects=new NativeFxEffects(fx,()=>[0,0,20]),sand=vi.spyOn(effects.statics.prt_sand2!,'addParticle').mockImplementation(()=>{});
+ const quality=fxQuality();setFxQuality('low');
+ try{
+  effects.weatherParticles([0,0,20],[1,0,0],0,Math.fround(1.01),[0,1,0]);
+  effects.weatherParticles([0,0,20],[1,0,0],0,1.5,[0,1,0]);
+  expect(sand).not.toHaveBeenCalled();
+  effects.weatherParticles([0,0,20],[1,0,0],0,1.5,[0,1,0]);
+  const f=Math.fround;
+  expect(sand).toHaveBeenCalledExactlyOnceWith([-10,-20,18],[0,25,0],0,fxPrtMult(f(.67),f(.65),f(.55),.25,1,0,f(.2)),-1,f(1.2),f(.6),false);
+ }finally{setFxQuality(quality);}
+});
 test('a PlayAndKill explosion emits its burst, lets particles expire and destroys itself',async()=>{
  const fx=new NativeFxManager(await blueprints(),{random:seeded()}),effects=new NativeFxEffects(fx,()=>[0,-30,0]);
  expect(effects.explosion(EXPLOSION.aircraft,[0,0,0])).toBe('explosion_large');

@@ -16,7 +16,19 @@ test('a touch screen\'s HUD and buttons go with the screen fade, all but the pau
  await endStoryMission(page);
  for(const selector of ['.game-ui .status','.native-navigation','.touch-buttons','.touch-top .camera'])await expect.poll(()=>opacity(selector),{timeout:20000,message:selector}).toBe(1);
  // A script's fade out and in takes them out and back again.
- await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.fade(500,0,performance.now()));
+ await page.evaluate(()=>{
+  const game=(window as any).__game;
+  game.missionForProfiling().runtime.world.fade(900,0,game.gameTimeMs());
+ });
+ const partial=await (await page.waitForFunction(()=>{
+  const value=(window as any).__game.missionForProfiling().fade.value;
+  if(value<64||value>192)return false;
+  return {value,overlay:+getComputedStyle(document.querySelector('.screen-fade')!).opacity,
+   controls:+getComputedStyle(document.querySelector('.touch-buttons')!).opacity};
+ })).jsonValue();
+ if(!partial)throw new Error('Expected an intermediate camera fade');
+ expect(partial.overlay).toBeCloseTo(partial.value/255,5);
+ expect(partial.controls).toBeCloseTo(1-partial.value/255,5);
  await expect.poll(()=>opacity('.touch-buttons'),{timeout:20000}).toBe(0);expect(await opacity('.touch-top .pause')).toBe(1);
  await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.fade(500,1,performance.now()));
  await expect.poll(()=>opacity('.touch-buttons'),{timeout:20000}).toBe(1);await expect.poll(()=>opacity('.game-ui .status'),{timeout:20000}).toBe(1);

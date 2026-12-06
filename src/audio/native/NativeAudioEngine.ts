@@ -1,6 +1,6 @@
 import {NativeDoorAudio} from './NativeDoorAudio';
 import {NativeScriptAudio} from './NativeScriptAudio';
-import {NativeAudioEnvironment,SOUND,type NativeCamera,type NativePhysicalEntity,type NativeVec} from './NativeSound';
+import {NativeAudioEnvironment,SOUND,type NativeCamera,type NativePhysicalEntity,type NativeSound,type NativeVec} from './NativeSound';
 import {gxtText} from '../../assets/gxt';
 import {RADIO_ID,RADIO_TYPE,vehicleRadioSettings} from './vehicleRadio';
 import {NativeWaterCannonAudio} from './NativeWaterCannonAudio';
@@ -15,7 +15,7 @@ import {BANK,SLOT,type NativeBankLoader} from './NativeBankLoader';
 import {AE_VEHICLE,NativeVehicleAudio,type NativeVehicleAudioContext,type NativeVehicleAudioInput} from './NativeVehicleAudio';
 import {NativeWeatherAudio,type NativeWeatherAudioInput} from './NativeWeatherAudio';
 import {VEHICLE_AUDIO_SETTINGS} from './vehicleAudioSettings';
-import {RADIO_STATIONS,nextStation,speechSample,radioBedParams,type RadioStation,type SpeechEvent} from './radioSpeech';
+import {RADIO_STATIONS,speechSample,radioBedParams,type RadioStation,type SpeechEvent} from './radioSpeech';
 import {NativeTwinLoopSound} from './NativeTwinLoopSound';
 import {PAIN_CONTEXTS,PAIN_VOICE_CARL,painSound,type PainContext} from './painSpeech';
 import {AE_CRIME_COMMITTED,NativePoliceScanner,type ScannerCrimeScene} from './NativePoliceScanner';
@@ -28,6 +28,10 @@ const AE_SPEECH_PED=52;
 /** gSpeechContextLookup's RepeatTime for the contexts the comment events stand for: PAIN_HIGH/LOW, RUN_FROM_FIGHT,
  * the abuse and insult contexts, JOIN_GANG_YES. */
 const SPEECH_REPEAT_MS:Record<SpeechEvent,number>={pain:2000,flee:7000,threat:7000,greet:1500,busted:7000,wasted:7000,jacked:7000};
+/** The six ped speech slots sit between the vehicle and mission audio banks. */
+const PAIN_SPEECH_SLOTS=6;
+type PainTimer={next:number};
+type PainUtterance={speaker?:PainTimer;sound?:NativeSound};
 export interface NativeAudioFrame {
  camera:NativeCamera;vehicles:Iterable<readonly [object,number,NativeVehicleAudioInput]>;weather?:NativeWeatherAudioInput;ambient?:NativeAmbientInput;
  /** Active fires (burning cars, flame hazards) for CAEFireAudioEntity, keyed by owner. */
@@ -320,27 +324,55 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
   * for everyone (gGlobalSpeechContextNextPlayTime). I_PlayLoadedSound plays at AE_SPEECH_PED's volume, rolled off 3
   * while the player's vehicle sets the radio settings and 2 otherwise. */
  private speechNext=new Map<SpeechEvent,number>();
- /** `voice` gives a pain cry its PAIN_A voice and context: GetPainVoice's bank, loaded into a speech slot of its own
-  * (AUTHORED: the original streams each line into one of six shared speech slots), and a sound from
-  * gPainSpeechLookup's range. Until the bank is in, the cry is silent; a bank that cannot be had falls back to the
-  * combat-bank vocal. */
- speech(event:SpeechEvent,position:NativeVec,seed=0,pain?:{next:number},voice?:{voice:number;context:PainContext}){
+ private readonly painUtterances:(PainUtterance|undefined)[]=Array.from({length:PAIN_SPEECH_SLOTS});
+ /** Play the requested PAIN_A clip when it reaches its speech slot. Other comments use the shared vocal bank. */
+ speech(event:SpeechEvent,position:NativeVec,seed=0,pain?:PainTimer,voice?:{voice:number;context:PainContext}){
   const repeat=event==='pain'&&voice?PAIN_CONTEXTS[voice.context].repeatMs:SPEECH_REPEAT_MS[event];
   const next=this.timeMs+repeat+1+Math.floor(this.random()*1000);
   if(event==='pain'&&pain){if(this.timeMs<pain.next)return;pain.next=next;}
   else{if(this.timeMs<(this.speechNext.get(event)??0))return;this.speechNext.set(event,next);}
   if(event==='pain'&&voice){
-   const pick=painSound(voice.context,voice.voice,this.random),slot=SLOT.speechFirst+voice.voice;
+   const pick=painSound(voice.context,voice.voice,this.random);
    if(pick){
-    if(this.bank.isSoundBankLoaded(pick.bank,slot)){
-     this.manager.playSound({slot,sound:pick.sound,position,volume:this.defaultVolume(AE_SPEECH_PED)+(PAIN_CONTEXTS[voice.context].volume??0),rollOff:this.playerInVehicle?3:2,speed:1,flags:SOUND.requestUpdates|SOUND.uncancellable});
-     this.painCries++;return;
-    }
-    if(!this.bank.failures.has(pick.bank)){this.bank.loadSoundBank(pick.bank,slot);return;}
+    this.queuePainSpeech(pick,voice.voice,voice.context,position,seed,pain);return;
    }
   }
+  this.playSpeechFallback(event,position,seed);
+ }
+ private playSpeechFallback(event:SpeechEvent,position:NativeVec,seed:number){
   const s=speechSample(event,seed);
   if(this.bank.isSoundBankLoaded(BANK.weapons,SLOT.weaponGen))this.manager.playSound({slot:SLOT.weaponGen,sound:s.sample,position,volume:this.defaultVolume(AE_SPEECH_PED),rollOff:this.playerInVehicle?3:2,speed:1,flags:SOUND.requestUpdates|SOUND.uncancellable});
+ }
+ private queuePainSpeech(pick:{bank:number;sound:number},preferred:number,context:PainContext,position:NativeVec,seed:number,speaker:PainTimer|undefined){
+  const occupied=(index:number)=>{
+   const request=this.painUtterances[index];
+   return request&&(!request.sound||request.sound.inUse&&request.sound.slot===SLOT.speechFirst+index);
+  };
+  if(speaker&&this.painUtterances.some((request,index)=>request?.speaker===speaker&&occupied(index)))return;
+  // Keep the player's slot available even when nearby pedestrians are speaking.
+  const index=!occupied(preferred)?preferred:preferred===PAIN_VOICE_CARL?-1:this.painUtterances.findIndex((_,i)=>i>0&&!occupied(i));
+  if(index<0)return;
+  const slot=SLOT.speechFirst+index,request:PainUtterance={speaker};
+  const volume=this.defaultVolume(AE_SPEECH_PED)+(PAIN_CONTEXTS[context].volume??0),rollOff=this.playerInVehicle?3:2;
+  this.painUtterances[index]=request;
+  const loaded=(ok:boolean)=>{
+   if(this.painUtterances[index]!==request)return;
+   if(ok)request.sound=this.manager.playSound({slot,sound:pick.sound,position,volume,rollOff,speed:1,flags:SOUND.requestUpdates|SOUND.uncancellable});
+   else this.playSpeechFallback('pain',position,seed);
+   if(request.sound)this.painCries++;
+   else this.painUtterances[index]=undefined;
+  };
+  if(this.bank.isSoundLoaded(pick.bank,pick.sound,slot))loaded(true);
+  else void this.bank.loadSoundAsync(pick.bank,pick.sound,slot).then(loaded,()=>loaded(false));
+ }
+ clearPainSpeech(){
+  for(const [index,request] of this.painUtterances.entries()){
+   if(!request)continue;
+   const slot=SLOT.speechFirst+index;
+   this.bank.cancelPending(slot);
+   if(request.sound?.inUse&&request.sound.slot===slot)request.sound.stopSoundAndForget();
+  }
+  this.painUtterances.fill(undefined);
  }
  /** An NPC speech comment through the shared ped entities. */
  /** CWanted::ReportCrimeNow's AddAudioEvent(AE_CRIME_COMMITTED, crimeType, posn) when a crime raised the level. */
@@ -453,6 +485,6 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
   return frames;
  }
   /** Stop everything (CAESoundManager::Reset). */
-  reset(){this.doors.reset();for(const e of this.entities.values())e.terminate();this.entities.clear();for(const e of this.fires.values())e.terminate();this.fires.clear();this.policeScanner.reset();this.radioTracks.reset();this.manager.reset();}
+  reset(){this.clearPainSpeech();this.doors.reset();for(const e of this.entities.values())e.terminate();this.entities.clear();for(const e of this.fires.values())e.terminate();this.fires.clear();this.policeScanner.reset();this.radioTracks.reset();this.manager.reset();}
   snapshot(){const slots:Record<number,number>={};for(const sound of this.manager.sounds)if(sound.inUse)slots[sound.slot]=(slots[sound.slot]??0)+1;return {entryDoors:{started:this.doors.movingSoundsStarted},waterCannon:this.waterCannon.snapshot(),...this.manager.snapshot(),slots,footsteps:this.playerPed?.footstepsPlayed??0,painCries:this.painCries,scanner:this.policeScanner.snapshot(),script:this.scriptAudio.snapshot(),garageDoors:Object.fromEntries([...this.garageDoors].map(([name,door])=>[name,Object.fromEntries(door.told)])),radio:{...this.radioTracks.snapshot(),stream:this.radioStream?.snapshot?.()??null},banks:this.bank.snapshot(),vehicles:[...this.entities.values()].map(e=>e.snapshot()),fires:this.fires.size,weather:this.weather.snapshot()};}
 }

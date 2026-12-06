@@ -1,3 +1,5 @@
+import {VEHICLE_ELASTICITY} from './nativeObjectDamage';
+
 /** CDamageManager and CAutomobile::VehicleDamage rules for ordinary cars. */
 /** eVehicleCollisionComponent: the COL surface piece byte. */
 export const COLLISION_COMPONENT={default:0,bonnet:1,boot:2,bumpFront:3,bumpRear:4,doorLF:5,doorRF:6,doorLR:7,doorRR:8,wingLF:9,wingRF:10,wingLR:11,wingRR:12,windscreen:0x13} as const;
@@ -77,7 +79,32 @@ export function applyCollisionComponents(damage:NativeCarDamage,piece:number,int
  }
  return changes;
 }
-/** CAutomobile::VehicleDamage health loss for the collision path (collForceMult 1). */
+type ImpactVector=readonly [number,number,number];
+interface FixedImpactMotion {
+ linear:ImpactVector;
+ angular:ImpactVector;
+ mass:number;
+ turnMass:number;
+ /** Zero for the ordinary branch. The slow upside-down branch reads this speed limit. */
+ slowLimit:number;
+}
+
+/** CPhysical::ApplyCollisionAlt (iOS 0x10024e7e4), the automobile damage intensity
+ * against an immovable contact. Velocities are native units per frame and the
+ * contact offset is relative to the world-space center of mass. */
+export function fixedCarImpactIntensity(motion:FixedImpactMotion,offset:ImpactVector,normal:ImpactVector){
+ const f=Math.fround,[x,y,z]=offset,[nx,ny,nz]=normal,[vx,vy,vz]=motion.linear,[wx,wy,wz]=motion.angular;
+ const speedX=f(vx+f(f(wy*z)-f(wz*y))),speedY=f(vy+f(f(wz*x)-f(wx*z))),speedZ=f(vz+f(f(wx*y)-f(wy*x)));
+ const normalSpeed=f(f(f(speedX*nx)+f(speedY*ny))+f(speedZ*nz));
+ if(normalSpeed>=0)return 0;
+ const crossX=f(f(y*nz)-f(z*ny)),crossY=f(f(z*nx)-f(x*nz)),crossZ=f(f(x*ny)-f(y*nx));
+ const squared=f(f(f(crossX*crossX)+f(crossY*crossY))+f(crossZ*crossZ));
+ const effectiveMass=f(1/f(f(1/motion.mass)+f(squared/motion.turnMass)));
+ const slow=motion.slowLimit;
+ const multiplier=Math.abs(vx)<slow&&Math.abs(vy)<slow&&Math.abs(vz)<f(slow+slow)?f(.95):f(1+f(VEHICLE_ELASTICITY));
+ return f(-f(normalSpeed*multiplier)*effectiveMass);
+}
+
 /** CAutomobile::VehicleDamage's collision health loss before the player/rammed-by-player divisors (the value its
  * CEventVehicleDamageCollision test reads: over 5). */
 export function collisionHealthLossRaw(input:{intensity:number;mass:number;collisionDamageMultiplier:number;modelId?:number;damagerModelId?:number;damagerIsPlayer?:boolean}){

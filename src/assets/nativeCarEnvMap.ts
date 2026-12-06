@@ -9,7 +9,7 @@ import type {CarEnvMaterial} from './dff';
  *   (−OffsetU, v), where OffsetU slides with the car's travel and v = clamp(up.x + up.y, 0, 0.1) (1 − v upside
  *   down), blended over the texel at alpha min(255, specIntensity × 24) / 255 (BLENDFACTORALPHA).
  * specIntensity is gSpecIntensity × 1.85: the entity's SetupLightingForEntity multiplier,
- * GetLightingFromCol(true) × 0.95 + 0.05 (times the unreversed point-light factor, taken as 1). */
+ * GetLightingFromCol(true) × 0.95 + 0.05, scaled by the nearby darkening lights. */
 export interface NativeCarEnvState {
  /** gSpecIntensity × 1.85. */ specIntensity:{value:number};
  /** The car root's native x, y (SHINE_CAM's u, v). */ position:{value:Vector2};

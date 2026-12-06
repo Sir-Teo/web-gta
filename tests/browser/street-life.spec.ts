@@ -3,7 +3,7 @@ import {test,expect} from '@playwright/test';
 test('native civilians load, walk, react to punches and cars, and dispose cleanly',async({page})=>{
  test.setTimeout(180000);await page.goto('/models.html');
  const result=await page.evaluate(async()=>{
-  const [{openWorldPedestrians},{WorldPedestrians},{Simulation},{THREE,RAPIER}]=await Promise.all(['/src/assets/worldPedestrians.ts','/src/simulation/WorldPedestrians.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
+  const [{openWorldPedestrians},{WorldPedestrians},{Simulation},{THREE,RAPIER},{NativePointLights}]=await Promise.all(['/src/assets/worldPedestrians.ts','/src/simulation/WorldPedestrians.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts','/src/world/nativePointLights.ts'].map(p=>import(p)));
   await RAPIER.init();const catalog=await openWorldPedestrians(new URL('/play/world/',location.href).href);
   const clips=Object.keys(catalog.animations).filter(n=>/fight|punch|ko_|getup/.test(n));
   const sim=new Simulation(),scene=new THREE.Scene();
@@ -13,7 +13,7 @@ test('native civilians load, walk, react to punches and cars, and dispose cleanl
   try{
    for(let i=0;i<300&&!crowd.snapshot().people.length;i++){crowd.update(i*1600);await new Promise(r=>setTimeout(r,25));}
    const initial=crowd.snapshot();if(!initial.people.length)throw new Error(JSON.stringify(initial));
-   const tick=(cars:any[]=[])=>{crowd.beforeStep(1/60,cars);sim.world.step();crowd.afterStep();crowd.render(1,[.7,.7,.7],0);};
+   const tick=(cars:any[]=[])=>{crowd.beforeStep(1/60,cars);sim.world.step();crowd.afterStep();crowd.render(1);};
    for(let i=0;i<60;i++)tick();const walked=crowd.snapshot();
    const first=walked.people[0];sim.player.position={...first.position,z:first.position.z-1.2};sim.player.heading=0;
    sim.player.heading=Math.PI;const behind=crowd.punch();
@@ -30,6 +30,7 @@ test('native civilians load, walk, react to punches and cars, and dispose cleanl
    // Native hit frames land after the swing: the hook connects ~20 ticks later.
    for(let i=0;i<25;i++)tick();const down=crowd.snapshot();
    for(let i=0;i<230;i++)tick();
+   crowd.setLighting(undefined,[.7,.7,.7],1,0,new NativePointLights());
    const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});renderer.setSize(800,500);renderer.setClearColor(0x535b58);
    renderer.domElement.id='knockdown-preview';renderer.domElement.style.cssText='position:fixed;inset:0;z-index:99999';document.body.append(renderer.domElement);
    const camera=new THREE.PerspectiveCamera(45,1.6,.1,100),foot=crowd.snapshot().people[0].position;camera.position.set(foot.x+3,foot.y+2,foot.z+4);camera.lookAt(foot.x,foot.y+.4,foot.z);renderer.render(scene,camera);

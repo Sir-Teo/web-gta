@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import type {CarRecordingMatrix,CarRecordingVehicle} from '../engine/carRecordingPlayback';
+import {setFrozenVehiclePlaybackMode,setScriptVehicleAngularVelocity,setScriptVehicleLinearVelocity} from './nativeFrozenVehicle';
 /* A vehicle body as CVehicleRecording sees it. Native is x east, y north, z up; the renderer is (x, z, -y). A vehicle
  * body's front is its local -z, its right local +x and its up local +y, so the native rows are right-handed
  * (up = right x forward), as CMatrix's are.
@@ -11,6 +12,7 @@ type V3=[number,number,number];
 type Q={x:number;y:number;z:number;w:number};
 const toNative=(v:{x:number;y:number;z:number}):V3=>[v.x,-v.z,v.y];
 const toBrowser=(v:readonly number[])=>({x:v[0],y:v[2],z:-v[1]});
+const ZERO_TURN_SPEED={x:0,y:0,z:0};
 function rotate(q:Q,v:{x:number;y:number;z:number}){
  const t={x:2*(q.y*v.z-q.z*v.y),y:2*(q.z*v.x-q.x*v.z),z:2*(q.x*v.y-q.y*v.x)};
  return {x:v.x+q.w*t.x+q.y*t.z-q.z*t.y,y:v.y+q.w*t.y+q.z*t.x-q.x*t.z,z:v.z+q.w*t.z+q.x*t.y-q.y*t.x};
@@ -38,32 +40,54 @@ export function rotationFromNativeRows(right:readonly number[],forward:readonly 
 export interface RecordedVehicle {
  readonly body:RAPIER.RigidBody;
  readonly wrecked?:boolean;
+ readonly frozen?:boolean;
  /** m_fSteerAngle, m_GasPedal, m_BrakePedal and bIsHandbrakeOn as the recording sets them; undefined gives the car
   * back to its own controls. */
  recordingControls?:{steerAngle:number;gas:number;brake:number;handbrake:boolean};
  /** m_autoPilot.m_vehicleRecordingId. */
  recordingSlot:number;
 }
+/** Direct playback advances a kinematic body independently of the player's vehicle physics range. */
+export function usesRecordingMotion(body:RAPIER.RigidBody,slot:number){
+ return slot>=0&&body.bodyType()===RAPIER.RigidBodyType.KinematicVelocityBased;
+}
+const recordingAdapters=new WeakMap<RecordedVehicle,{releasedType:RAPIER.RigidBodyType;vehicle:CarRecordingVehicle}>();
 /** CVehicle's members, as CVehicleRecording reads and writes them. Move speeds are native units per 50 fps frame. */
-export function recordingVehicle(v:RecordedVehicle):CarRecordingVehicle{
+export function recordingVehicle(v:RecordedVehicle,releasedType=RAPIER.RigidBodyType.Dynamic):CarRecordingVehicle{
+ const cached=recordingAdapters.get(v);
+ if(cached?.releasedType===releasedType)return cached.vehicle;
  const controls=()=>v.recordingControls??={steerAngle:0,gas:0,brake:0,handbrake:false};
- return {
+ const vehicle:CarRecordingVehicle={
   getMatrix:()=>nativeMatrixOf(v.body.rotation(),v.body.translation()),
   setMatrix:matrix=>{v.body.setTranslation(toBrowser(matrix.position),true);v.body.setRotation(rotationFromNativeRows(matrix.right,matrix.forward),true);},
   getMoveSpeed:()=>{const s=toNative(v.body.linvel());return [s[0]/50,s[1]/50,s[2]/50];},
-  setMoveSpeed:speed=>{const s=toBrowser(speed);v.body.setLinvel({x:s.x*50,y:s.y*50,z:s.z*50},true);},
-  resetTurnSpeed:()=>{v.body.setAngvel({x:0,y:0,z:0},true);},
+  setMoveSpeed:speed=>{
+   const move={x:speed[0]*50,y:speed[2]*50,z:-speed[1]*50};
+   if(v.frozen)setScriptVehicleLinearVelocity(v.body,move);
+   else v.body.setLinvel(move,true);
+  },
+  resetTurnSpeed:()=>{
+   if(v.frozen)setScriptVehicleAngularVelocity(v.body,ZERO_TURN_SPEED,false);
+   else v.body.setAngvel(ZERO_TURN_SPEED,true);
+  },
   setSteerAngle:angle=>{controls().steerAngle=angle;},
   setGasPedal:power=>{controls().gas=power;},
   setBrakePedal:power=>{controls().brake=power;},
   setHandbrake:on=>{controls().handbrake=on;},
   get renderScorched(){return !!v.wrecked;},
   setDisableCollisionForce:on=>{
+   if(setFrozenVehiclePlaybackMode(v.body,on,releasedType)){if(!on)v.recordingControls=undefined;return;}
    const kinematic=v.body.bodyType()===RAPIER.RigidBodyType.KinematicVelocityBased;
    if(on&&!kinematic)v.body.setBodyType(RAPIER.RigidBodyType.KinematicVelocityBased,true);
-   // Given back to physics, the car keeps the recording's speed and takes its own controls again.
-   else if(!on&&kinematic){const speed=v.body.linvel();v.body.setBodyType(RAPIER.RigidBodyType.Dynamic,true);v.body.setLinvel(speed,true);v.recordingControls=undefined;}
+   else if(!on&&kinematic){
+    const speed=v.body.linvel();
+    v.body.setBodyType(releasedType,true);
+    if(releasedType===RAPIER.RigidBodyType.Dynamic)v.body.setLinvel(speed,true);
+    v.recordingControls=undefined;
+   }
   },
   setRecordingId:slot=>{v.recordingSlot=slot;if(slot<0)v.recordingControls=undefined;},
  };
+ recordingAdapters.set(v,{releasedType,vehicle});
+ return vehicle;
 }

@@ -34,3 +34,14 @@ test('off the map the camera is on the open sea',()=>{
  expect(w.find(3000,0)).toEqual({distance:0,height:0});
  expect(w.find(0,-3000)).toEqual({distance:0,height:0});
 });
+
+test('the desired current takes the closest quad even when the ambience selects a wavy one',()=>{
+ const calm=square(0,0,10,10,3,[0,0]);
+ calm.vertices[0].flow=[-.1,.1];
+ calm.vertices[1].flow=[.6,.3];
+ const w=new NearestWater([calm,square(20,0,30,10,5)]),flow={x:1,y:1};
+ expect(w.find(1,1,flow)).toEqual({distance:19,height:5});
+ expect(flow).toEqual({x:38/64,y:19/64});
+ w.find(5,5,flow);expect(flow).toEqual({x:-6/64,y:6/64});
+ w.find(3000,0,flow);expect(flow).toEqual({x:0,y:0});
+});

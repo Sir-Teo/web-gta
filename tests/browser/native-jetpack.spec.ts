@@ -18,8 +18,8 @@ test('the jetpack cheat flies the player',async({page})=>{
  const held=(await state()).weapons.id;
  await page.keyboard.type('N',{delay:30});await page.keyboard.press('KeyM');
  await expect.poll(async()=>(await state()).jetPack!==null,{timeout:10000}).toBe(true);
- // RemoveWeaponWhenEnteringVehicle(true): the Uzi with ammo is taken up (Explore holds the whole arsenal).
- await expect.poll(async()=>(await state()).weapons.id).toBe(28);
+ // The cheat adds a jetpack without granting a gun to a new, unarmed player.
+ await expect.poll(async()=>(await state()).weapons.id).toBe(0);
  // Coasting, the nominal thrust is under gravity, so the pack lowers the player back to the ground.
  await gameWait(1500);
  expect((await state()).player.grounded).toBe(true);

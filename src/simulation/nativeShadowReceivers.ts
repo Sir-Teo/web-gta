@@ -1,6 +1,5 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type {Matrix4} from 'three';
-import {placementMatrix} from '../assets/placement';
 import {projectShadowReceiver,shadowFootprintBounds,type ShadowFootprint} from '../render/projectShadowReceiver';
 import type {InstalledCollisionSource} from './nativeScene';
 
@@ -16,7 +15,9 @@ export function nativeShadowReceivers(world:RAPIER.World,sources:ReadonlyMap<num
  let overflow=false;
  world.collidersWithAabbIntersectingAabb(bounds.center,bounds.halfExtents,collider=>{
   const source=sources.get(collider.handle);
-  if(!source||source.source.kind!=='mesh'||collider.isSensor()||!collider.isEnabled()||!collider.parent()?.isFixed())return true;
+  if(!source||source.source.kind!=='mesh'||collider.isSensor()||!collider.isEnabled())return true;
+  const body=collider.parent();
+  if(!body?.isFixed()||!body.isEnabled())return true;
   if(selected.length===budget.candidates){overflow=true;return false;}
   selected.push({handle:collider.handle,source});return true;
  });
@@ -31,7 +32,7 @@ export function nativeShadowReceivers(world:RAPIER.World,sources:ReadonlyMap<num
   if(triangles>budget.triangles)throw new Error('Shadow receiver triangle budget exceeded.');
   // Related reVC CastShadowEntityXYZ offsets native triangle points before
   // world transformation/projection. The SA equivalent remains unverified.
-  const geometry=projectShadowReceiver(source.source.mesh,(source.procedural?source.matrix:placementMatrix(source.placement)),footprint,budget.vertices-vertices,uvProjection,uvProjection?'native-col':'double-sided',uvProjection ? .028 : 0);
+  const geometry=projectShadowReceiver(source.source.mesh,source.matrix,footprint,budget.vertices-vertices,uvProjection,uvProjection?'native-col':'double-sided',uvProjection ? .028 : 0);
   vertices+=geometry.positions.length/3;
   if(geometry.positions.length)chunks.push({handle,modelName:source.modelName,geometry});
  }

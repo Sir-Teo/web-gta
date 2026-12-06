@@ -51,7 +51,6 @@ export function stepNativeSuspendedWheelFrame(handling:ReturnType<typeof prepare
   for(const wheel of NATIVE_CAR_WHEELS){
     const geometry=s.wheels[wheel]??input.fallback[wheel];if(!geometry){contacts[wheel]=undefined;continue;}
     const normal=suspension.springs[wheel]?.normal??geometry.normal,basis=nativeContactBasis(input.forward,normal,steering![wheel]);
-    if(!basis){contacts[wheel]=undefined;continue;}
     const rotation=cross(suspension.angular,sub(geometry.point,s.centerOfMass));
     const speed=sub({x:f(suspension.linear.x+rotation.x),y:f(suspension.linear.y+rotation.y),z:f(suspension.linear.z+rotation.z)},geometry.groundSpeed);
     contacts[wheel]={...basis,point:geometry.point,centerOfMass:s.centerOfMass,forwardSpeed:dot(speed,basis.forward),rightSpeed:dot(speed,basis.right)};

@@ -2,6 +2,7 @@ import { Group, type Object3D, type Scene } from 'three';
 import { readCutsceneFile, readCutsceneCameraPaths, type CutsceneDefinition, type CutsceneCameraPaths } from '../assets/cutscene';
 import { readIfp, type AnimationPackage } from '../assets/ifp';
 import { decodeCutsceneBundle } from '../assets/cutsceneBundle';
+import { stallGuard, watchDownload } from '../assets/downloadStall';
 import type { DffModel } from '../assets/dff';
 import type { ModelTexture } from '../assets/modelTextures';
 import { modelObject } from '../assets/ModelObjects';
@@ -45,7 +46,8 @@ export type CutsceneState = 'none' | 'loading' | 'loaded' | 'failed';
 
 export class CutscenePlayer {
  private published?: Record<string, Published>;
- private readonly ready: Promise<void>;
+ private manifest?: Promise<Record<string, Published>>;
+ private readonly manifestController = new AbortController();
  state: CutsceneState = 'none';
  /** ms_cutsceneName, lower-cased, while one is loaded or loading. */
  name?: string;
@@ -66,6 +68,7 @@ export class CutscenePlayer {
  /** The host's part of LoadCutSceneFile once the .cut is read: the offset's scene (CStreaming::LoadScene) and the
   * extra colour. */
  onDefinition?: (definition: CutsceneDefinition) => void;
+ onTrack?: (track: number) => void;
  /** The host's particle systems, for the .cut's peffect lines. */
  effects?: CutsceneEffects;
  /** CCutsceneMgr::HideRequestedObjects: the host hides the map's objects of each removal's model within 1.5 of its point
@@ -77,50 +80,75 @@ export class CutscenePlayer {
  private showObjects?: () => void;
  /** The scene's ambient for the cast, as a ped's (NativeCharacter.setAmbient). */
  readonly ambient = nativeAmbientState();
- private load?: { name: string; cancelled: boolean };
- private source?: ReturnType<typeof openStaticWorld>;
+ private load?: AbortController;
  private cache?: ModelReadCache;
  error?: string;
  constructor(private readonly scene: Scene, private readonly base: string, private readonly playBase: string,
   private readonly playerBody: () => Promise<CutsceneCastSource | undefined>) {
-  this.ready = fetch(new URL('cuts/manifest.json', playBase)).then(r => r.ok ? r.json() : undefined)
-   .then((m: { cutscenes?: Record<string, Published> } | undefined) => { this.published = m?.cutscenes ?? {}; })
-   .catch(() => { this.published = {}; });
+  void this.loadManifest().catch(() => {});
+ }
+ private loadManifest() {
+  return this.manifest ??= this.download('manifest.json', this.manifestController.signal)
+   .then(bytes => {
+    const { cutscenes } = JSON.parse(new TextDecoder().decode(bytes)) as { cutscenes: Record<string, Published> };
+    if (!cutscenes || typeof cutscenes !== 'object') throw new Error('Invalid cutscene manifest.');
+    return this.published = cutscenes;
+   })
+   .catch(error => { this.manifest = undefined; throw error; });
  }
  /** Whether the cutscene is one the browser has: answered once the manifest is in, no before. */
  publishes(name: string) { return !!this.published?.[name.toLowerCase()]; }
  /** CCutsceneMgr::LoadCutsceneData for a published cutscene; `false` for one the browser cannot play. */
  begin(name: string) {
-  const key = name.toLowerCase(), entry = this.published?.[key];
+  const key = name.toLowerCase();
   this.clear();
-  if (!entry) return false;
-  this.name = key; this.state = 'loading'; this.track = entry.track ?? -1; this.skipped = false;
-  const load = this.load = { name: key, cancelled: false };
-  void this.read(key, entry).then(() => { if (!load.cancelled) this.state = 'loaded'; })
-   .catch(error => { if (load.cancelled) return; this.error = String(error); this.state = 'failed'; this.disposeCast(); });
+  this.error = undefined;
+  if (this.published && !Object.hasOwn(this.published, key)) return false;
+  this.name = key; this.state = 'loading'; this.skipped = false;
+  const { signal } = this.load = new AbortController();
+  void (async () => {
+   const published = this.published ?? await this.loadManifest();
+   signal.throwIfAborted();
+   if (!Object.hasOwn(published, key)) throw new Error(`Cutscene ${key} is unavailable.`);
+   const entry = published[key];
+   this.track = entry.track ?? -1;
+   if (this.track >= 0) this.onTrack?.(this.track);
+   await this.read(entry, signal);
+   if (!signal.aborted) this.state = 'loaded';
+  })().catch(error => { if (!signal.aborted) this.fail(error); });
   return true;
  }
- private async fetchBytes(file: string) {
-  const response = await fetch(new URL(`cuts/${file}`, this.playBase));
-  if (!response.ok) throw new Error(`Cutscene file ${file}: HTTP ${response.status}.`);
-  let bytes = new Uint8Array(await response.arrayBuffer());
+ private async download(file: string, signal: AbortSignal) {
+  const guard = stallGuard(signal);
+  try {
+   const response = await fetch(new URL(`cuts/${file}`, this.playBase), { signal: guard.signal });
+   if (!response.ok) { void response.body?.cancel().catch(() => {}); throw new Error(`Cutscene file ${file}: HTTP ${response.status}.`); }
+   if (!response.body) throw new Error(`Cutscene file ${file} is empty.`);
+   return new Uint8Array(await new Response(watchDownload(response.body, guard)).arrayBuffer());
+  } catch (error) {
+   if (!signal.aborted && guard.signal.aborted) throw new Error(`Cutscene file ${file} download stalled.`, { cause: error });
+   throw error;
+  } finally { guard.done(); }
+ }
+ private async read(entry: Published, signal: AbortSignal) {
+  let bytes = await this.download(entry.bundle.file, signal);
   // The bundle is gzipped on disk; a server that decodes it on the way leaves it as it is.
   if (bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
-  return bytes;
- }
- private async read(name: string, entry: Published) {
+  signal.throwIfAborted();
   const latin = new TextDecoder('latin1');
-  const { cut, dat, anp3 } = decodeCutsceneBundle(await this.fetchBytes(entry.bundle.file));
+  const { cut, dat, anp3 } = decodeCutsceneBundle(bytes);
   const definition = readCutsceneFile(latin.decode(cut)), paths = readCutsceneCameraPaths(latin.decode(dat)), clips = readIfp(anp3);
-  if (this.load?.name !== name || this.load.cancelled) return;
   this.definition = definition; this.paths = paths;
   this.onDefinition?.(definition);
   // LoadCutsceneData_loading: an object per model line with its clip on it, the models read side by side. A line's
   // further clips (a repeated slot, which SetCutsceneAnim layers on the object made last) are not played; no
   // cutscene has one. A model that will not load leaves its slot empty, so the effects still count objects from one.
   const slots = await Promise.all(definition.cast.filter(member => !member.repeat).map(member =>
-   this.member(member.model, member.anim, clips).catch(error => { this.error = `${member.model}: ${error}`; return undefined; })));
-  if (this.load?.name !== name || this.load.cancelled) { for (const built of slots) built?.dispose(); return; }
+   this.member(member.model, member.anim, clips, signal).catch(error => {
+    if (!signal.aborted) this.error = `${member.model}: ${error}`;
+    return undefined;
+   })));
+  if (signal.aborted) { for (const built of slots) built?.dispose(); return; }
   this.cast = slots.filter((built): built is CastMember => !!built);
   // The effects, each on its object's bone (a skinned clump: the part is a bone tag) or frame (by name), or none.
   for (const effect of definition.effects) {
@@ -132,15 +160,16 @@ export class CutscenePlayer {
  }
  private async model(name: string): Promise<CutsceneCastSource | undefined> {
   if (name === 'csplay') return this.playerBody();
-  const source = await (this.source ??= openStaticWorld(this.base));this.cache ??= new ModelReadCache(source.file, source.entries);
+  const source = await openStaticWorld(this.base);this.cache ??= new ModelReadCache(source.file, source.entries);
   const dictionary = source.entry(`${name}.txd`) ? name : this.textureDictionary?.(name) ?? name;
   const entry = source.entry(`${name}.dff`), textureEntry = source.entry(`${dictionary}.txd`);
   if (!entry) throw new Error('model not in the archives');
   const read = await readModel({ file: source.file, entry, textureEntry }, this.cache);
   return { model: read.model, textures: read.textures };
  }
- private async member(name: string, anim: string, clips: AnimationPackage): Promise<CastMember | undefined> {
+ private async member(name: string, anim: string, clips: AnimationPackage, signal: AbortSignal): Promise<CastMember | undefined> {
   const asset = await this.model(name);
+  signal.throwIfAborted();
   if (!asset) return undefined;
   const built = modelObject(asset.model, asset.textures, undefined, undefined, { worldLighting: true, ambient: this.ambient });
   const group = new Group(); group.add(built.root); group.visible = false;
@@ -218,9 +247,15 @@ export class CutscenePlayer {
   this.effectSystems = [];
   this.showObjects?.(); this.showObjects = undefined;
  }
+ fail(error: unknown) {
+  this.load?.abort();
+  this.error = String(error); this.state = 'failed';
+  this.running = false; this.starting = false; this.camera = undefined;
+  this.disposeCast();
+ }
  /** DeleteCutsceneData: the cast goes and the camera lets go. */
  clear() {
-  if (this.load) this.load.cancelled = true;
+  this.load?.abort();
   this.load = undefined; this.disposeCast();
   this.state = 'none'; this.name = undefined; this.definition = undefined; this.paths = undefined; this.camera = undefined;
   this.running = false; this.starting = false; this.timerSeconds = 0; this.textIndex = 0; this.finishing = false; this.track = -1;
@@ -230,6 +265,6 @@ export class CutscenePlayer {
  /** The .cut's effects made of those it names, and how many are playing, for the dev hook. */
  effectCounts() { return { named: this.definition?.effects.length ?? 0, made: this.effectSystems.length, playing: this.effectSystems.filter(e => e.playing).length }; }
  /** The manifest, for a host that wants to know before it asks. */
- whenReady() { return this.ready; }
- dispose() { this.clear(); }
+ whenReady() { return this.loadManifest().then(() => undefined); }
+ dispose() { this.manifestController.abort(); this.clear(); }
 }

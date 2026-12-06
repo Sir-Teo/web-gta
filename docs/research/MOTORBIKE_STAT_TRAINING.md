@@ -32,10 +32,10 @@ float32 conversion, the 1,000 cap and conversion back determine raw skill.
 Feedback requires updates enabled, gain greater than 1 and resulting skill
 below 1,000.
 
-Otherwise native float32 three-dimensional speed above float32(0.6), or
-fewer than three suspension contact points above float32(0.1), weighs time
-by 1.5. Speed above float32(0.2) weighs time by 0.5. All other frames preserve
-the counter. Milliseconds first truncate from the native float32 time step;
+Otherwise a native float32 three-dimensional speed above 0.6 weighs time by
+1.5. The same weight applies above 0.1 when fewer than three suspension lines
+retain contact. Speed above 0.2 weighs time by 0.5 in the remaining cases. All
+other frames preserve the counter. Milliseconds first truncate from the native float32 time step;
 the weighted value is then added to the float32 old counter and saturating
 conversion determines the next unsigned integer. This is not cycling's
 ceil-and-wrap arithmetic. At 30 Hz fast riding adds **49**, rather than the
@@ -44,9 +44,10 @@ old browser calculation's 50; ordinary steady riding adds 16.
 The caller follows the [captured vehicle ownership block](VEHICLE_STAT_DISPATCH.md):
 quad automobiles do not train motorbike skill, and exact zero native squared
 speed skips the call. Ten motorbike dispatch captures independently verify
-that gate for signed/directional motion and float32-underflow inputs. Two browser wheel supports stand in for four native
-suspension lines, so one supported physical wheel contributes two contact
-points. Individual one-line contacts/native suspension geometry remain open.
+that gate for signed/directional motion and float32-underflow inputs. Rideable
+motorcycles with four suspension lines supply each line's remembered contact
+independently. The browser covers a single-line hit and its four-step expiry.
+See [motorcycle suspension](PLAYABLE_BIKES.md#motorcycle-suspension).
 
 The separate simplified NativeStatReactions motorbike path is removed. The
 host supplies raw saved skill before GetStatValue's float32 conversion and

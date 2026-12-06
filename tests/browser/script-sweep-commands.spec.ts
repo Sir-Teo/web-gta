@@ -8,6 +8,7 @@ test('the player’s entry exit, ped-type relationships and weapon slots answer 
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling()?.snapshot()?.started??false),{timeout:60000}).toBe(true);
  await endStoryMission(page);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.givePedWeapon(1,22,34));
  const out=await page.evaluate(()=>{
   const w=(window as any).__game.missionForProfiling().runtime.world;
   // Caligula's Palace's door, as the casino missions name it.
@@ -16,7 +17,7 @@ test('the player’s entry exit, ped-type relationships and weapon slots answer 
   // ACQUAINTANCE_TYPE_PED_HATE (4): PEDTYPE_GANG1 (7) hates PEDTYPE_GANG3 (9).
   const before=w.isRelationshipSet(4,7,9);w.setRelationship(4,7,9);const set=w.isRelationshipSet(4,7,9);
   w.clearRelationship(4,7,9);const cleared=w.isRelationshipSet(4,7,9);
-  // Slot 3 (index 2, the handler takes one off) holds the pistols: Explore carries the whole arsenal.
+  // Slot 3 (index 2, the handler takes one off) holds the pistol just given by the script.
   const pistol=w.pedWeaponInSlot(1,2);
   return {name,at,before,set,cleared,pistol,max:w.maxGroupMembers()};
  });

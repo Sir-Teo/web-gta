@@ -37,6 +37,23 @@ test('mission-relative GOSUB and RETURN preserve the instruction after the call'
  expect(thread.run(0)).toBe('terminated');expect(thread.locals.getInt32(0,true)).toBe(42);expect(thread.stack).toEqual([]);
 });
 
+test('a streamed script calls MAIN with its own locals and returns to the correct code across a wait',()=>{
+ const main=new Uint8Array(200),streamed=new Uint8Array(80);
+ main.set(op(2,int(144)),128);
+ main.set([...op(0x50,int(-64)),...op(1,int(0)),...op(0x51)],144);
+ streamed.set([...op(0x50,int(-32)),...op(4,global(8),local(0)),...op(0x4e)]);
+ streamed.set([...op(0x50,int(128)),...op(10,local(0),int(40)),...op(0x51)],32);
+ streamed.set([...op(6,local(0),int(2)),...op(0x51)],64);
+ const thread=new ScmThread(streamed,0,0,undefined,undefined,main);
+ thread.isExternal=true;
+ expect(thread.run(10)).toBe('waiting');
+ expect(thread.locals.getInt32(0,true)).toBe(2);
+ expect(thread.run(10)).toBe('terminated');
+ expect(new DataView(main.buffer).getInt32(8,true)).toBe(42);
+ expect(thread.scriptSpace).toBe(streamed);
+ expect(thread.stack).toEqual([]);
+});
+
 test('AND/OR conditions apply opcode negation and consume the requested comparison count',()=>{
  const eq=(a:number,b:number,not=false)=>op(56|(not?0x8000:0),int(a),int(b));
  const thread=new ScmThread(space([...op(0xd6,int(1)),...eq(1,1),...eq(2,3,true),...op(1,int(0)),...op(0xd6,int(21)),...eq(1,2),...eq(1,1),...op(0x4e)]),128);

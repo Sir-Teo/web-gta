@@ -16,7 +16,7 @@ test('Transfender\'s door opens for a car of its kind within 8 units, not for a 
  await expect.poll(()=>page.evaluate(s=>(window as any).__game.groundAt(s.x,s.z,60)??-999,spot),{timeout:60000}).toBeGreaterThan(0);
  const enter=async(model:number,z:number)=>page.evaluate(async({model,s,z})=>{
   const g=(window as any).__game,fleet=g.fleet(),y=g.groundAt(s.x,z,60);
-  const prev=(window as any).__car;if(prev){g.carEntry().cancel();prev.setPedOut?.({x:s.x+4,y,z},0);fleet.removeScriptCar(prev);}
+  const prev=(window as any).__car;if(prev){g.carEntry().cancel();prev.setPedOut?.({x:s.x+4,y,z},0);fleet.removeVehicle(prev);}
   const car=await fleet.spawnScriptCar(model,{x:s.x,y,z},Math.PI/2);(window as any).__car=car;g.carEntry().warpIn(car);
   return car.assets.handling.values.handlingFlags;
  },{model,s:spot,z});

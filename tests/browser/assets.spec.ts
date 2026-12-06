@@ -15,10 +15,30 @@ test('local TXD worker previews exact pixels and original mip levels without upl
   await page.screenshot({ path: 'artifacts/local-texture-library.png' });
   await page.getByLabel('Mip level').selectOption('1');
   await expect(page.getByRole('status')).toHaveText('calibration_grid · mip 1 decoded locally.');
+  await expect(page.locator('#displayed-mip')).toHaveText('Mip 1 · 32 × 32 px');
   expect(await pixel()).toEqual([128, 128, 128, 128]);
   await page.getByLabel('Smooth preview').check(); await expect(page.locator('#pixels')).toHaveCSS('image-rendering', 'auto');
   expect(requests.every(r => r.method === 'GET' && new URL(r.url).origin === new URL(page.url()).origin)).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test('texture archive search keeps a selected dictionary beyond the result limit', async ({ page }) => {
+  await page.goto('/assets.html');
+  const bytes = fixture();
+  const files = Array.from({ length: 201 }, (_, index) => ({ name: `grid_${index}.txd`, bytes }));
+  await page.getByLabel('Open a .txd or .img file').setInputFiles({
+    name: 'many.img', mimeType: 'application/octet-stream', buffer: Buffer.from(imgFixture(files)),
+  });
+  const search = page.getByLabel('Find a dictionary');
+  const dictionaries = page.getByLabel('Texture dictionaries', { exact: true });
+  await expect(dictionaries.locator('option')).toHaveCount(200);
+  await search.fill('GRID_200');
+  await expect(dictionaries).toHaveValue('200');
+  await search.clear();
+  await expect(dictionaries).toHaveValue('200');
+  await expect(dictionaries.locator('option')).toHaveCount(201);
+  await search.press('Enter');
+  await expect(page.getByRole('status')).toHaveText('calibration_grid · mip 0 decoded locally.');
 });
 
 test('IMG selection opens dictionaries, reports bad data and clears or replaces local files', async ({ page }) => {
@@ -46,6 +66,8 @@ test('texture library remains usable at a narrow viewport', async ({ page }) => 
   await page.setViewportSize({ width: 390, height: 844 }); await page.goto('/assets.html');
   await page.getByLabel('Open a .txd or .img file').setInputFiles({ name: 'calibration.txd', mimeType: 'application/octet-stream', buffer: Buffer.from(fixture()) });
   await expect(page.getByRole('status')).toContainText('decoded locally');
+  await page.getByRole('link', { name: 'View preview' }).press('Enter');
+  await expect(page.getByRole('region', { name: 'Texture preview' })).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await page.screenshot({ path: 'artifacts/local-textures-mobile.png', fullPage: true });
 });

@@ -3,7 +3,7 @@ import {Quaternion,Vector3,type Matrix4} from 'three';
 import {stepNpcGun,npcShotEnd,type NpcGunState} from './npcGun';
 import {bulletTyreHit,pushShotVehicle} from '../weapons/bulletVehicle';
 import type {SeatedShot} from '../vehicle/nativeDieInCar';
-import type {Acquainted} from '../ped/nativeAcquaintance';
+import type {NpcBulletShooter} from '../weapons/skinnedPedBulletLine';
 import type {NativeWeaponInfo} from '../weapons/weaponData';
 import type {Vec3} from '../core/math';
 import type {Simulation} from './Simulation';
@@ -15,7 +15,7 @@ type DriveByEntityState={position:Vec3;health:number;rayRangeMultiplier?:1|3};
 export type DriveByTarget={kind:'point';x:number;y:number;z:number}|DriveByEntityTarget
  /** A threat the group picked (a street ped, a rider in another car): its feet where it is now, renderer coordinates. */
  |{kind:'live';position:()=>{x:number;y:number;z:number}|undefined};
-type DriveByShooter=Acquainted&{follow?:boolean;accuracy?:number};
+type DriveByShooter=NpcBulletShooter&{accuracy?:number};
 const pillionClips=['pass_driveby_fwd','pass_driveby_lhs','pass_driveby_bwd','pass_driveby_rhs'] as const;
 type PillionDriveByClip=typeof pillionClips[number];
 type PillionFirePose={matrix:Matrix4;clip:PillionDriveByClip;boundsMin:Vec3;boundsMax:Vec3};
@@ -84,6 +84,12 @@ export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar,info:NativeWeapon
  d.seconds+=dt;
  d.shotThisStep=false;
  if(d.finished)return;
+ const body=car.car.body;
+ if(car.disposed||!body.isValid()){
+  d.firing=false;
+  d.finished=true;
+  return;
+ }
  if(d.gunType!==info.type){
   d.gunType=info.type;
   d.gun={time:0,rounds:Math.min(info.clip,weapon?.ammo??info.clip),reload:0,active:false};
@@ -104,7 +110,7 @@ export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar,info:NativeWeapon
    entity=target;aim=target.position;
   }
  }
- const p=car.car.body.translation(),q=car.car.body.rotation();
+ const p=body.translation(),q=body.rotation();
  const heading=Math.atan2(2*(q.w*q.y+q.x*q.z),1-2*(q.x*q.x+q.y*q.y));
  const right={x:Math.cos(heading),z:-Math.sin(heading)},side=d.side==='right'?1:-1;
  const window=new Vector3(p.x+right.x*side,p.y+.75,p.z+right.z*side);
@@ -144,7 +150,7 @@ export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar,info:NativeWeapon
   const source=pose?pillionRayOrigin(muzzle,aim,p,q,pose):muzzle;
   const endPoint=npcShotEnd(source,shotAim,info,shooter?.accuracy??60,{rangeMultiplier:entity?.rayRangeMultiplier},world.random);
   const direction=new Vector3(endPoint.x,endPoint.y,endPoint.z).sub(source),lineLength=direction.length();direction.divideScalar(lineLength||1);
-  const shot:import('../weapons/skinnedPedBulletLine').PedBulletIntersection|null|undefined=world.bulletLine?world.bulletLine(source,direction,lineLength,car.car.body):world.sim.world.castRayAndGetNormal(new RAPIER.Ray(source,direction),lineLength,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,car.car.body);
+  const shot:import('../weapons/skinnedPedBulletLine').PedBulletIntersection|null|undefined=world.bulletLine?world.bulletLine(source,direction,lineLength,body):world.sim.world.castRayAndGetNormal(new RAPIER.Ray(source,direction),lineLength,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,body);
   const cars=[...world.cars()].filter(c=>c!==car);
   const reach=shot?.timeOfImpact??lineLength,tyre=bulletTyreHit(cars,source,direction,reach);
   // A line whose first hit is a car may hand the hit on to one of its occupants, along the whole line.
@@ -161,7 +167,10 @@ export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar,info:NativeWeapon
   else if(shot?.collider.handle===world.sim.playerCollider.handle)accepted=world.canDamagePlayer?.(shooter,info.type)!==false&&world.sim.damagePlayer(info.damage,false,{weapon:info.type,from:{x:muzzle.x,z:muzzle.z},piece:shot.pedPiece,friendly:world.friendlyWithPlayer?.(shooter)});
   else if(shot){
    const hitCar=cars.find(c=>shot.collider.parent()?.handle===c.car.body.handle);
-   if(hitCar){pushShotVehicle(hitCar,shot.normal,end,info.type);if(!hitCar.onlyDamagedByPlayer)hitCar.damage(info.damage,undefined,false,undefined,{weapon:info.type});}
+   if(hitCar){
+    pushShotVehicle(hitCar,shot.normal,end,info.type);
+    if(!hitCar.onlyDamagedByPlayer)hitCar.damage(info.damage,undefined,false,undefined,{weapon:info.type,by:shooter&&{ped:shooter.damageSource??shooter}});
+   }
    else accepted=world.hitPed(shot.collider.handle,info.damage,info.type,{x:direction.x,z:direction.z},end,shot.pedPiece,shooter);
   }
   finish?.(accepted);

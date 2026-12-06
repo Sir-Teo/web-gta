@@ -75,19 +75,19 @@ export class NativeVehicleForces {
   fitEndlessNitro(){this.handling.values.handlingFlags|=0x80000;this.nitroBoosts=101;}
   /** Whether the nitro is burning (a negative m_fTireTemperature with it fitted). */
   get nitroBurning(){return this.nitroInstalled&&this.tireTemperature<0;}
-  stepPlayer(input:NativeVehiclePlayerInput,alreadySkidding:boolean){
+  stepPlayer(input:NativeVehiclePlayerInput,alreadySkidding:boolean,chassis=sampleNativeChassis(this.body)){
     const ai=input.ai;
     const pedals=ai?{gas:Math.fround(Math.max(-1,Math.min(1,ai.gas))),brake:Math.fround(Math.max(0,Math.min(1,ai.brake))),burnout:false,handbrake:ai.handbrake}
-      :nativePedals({...input.pedals,forwardSpeed:sampleNativeChassis(this.body).forwardSpeed,previousGas:this.previousGas});
+      :nativePedals({...input.pedals,forwardSpeed:chassis.forwardSpeed,previousGas:this.previousGas});
     const steering=ai?{state:{...this.steering,secondAngle:0},angle:Math.fround(ai.steerAngle)}:stepNativeSteeringInput(this.steering,{...input.steering,timeStep:input.suspension.timeStep,
       steeringLockDegrees:this.handling.values.steeringLock,rearHandbrakeSteering:(this.handling.values.handlingFlags&0x40)!==0,handbrake:pedals.handbrake});
     const result=this.step({...input,steeringControl:{...input.steeringControl,angle:steering.angle,secondAngle:steering.state.secondAngle},
-      tires:{...input.tires,throttle:pedals.gas,engineEnabled:input.pedals.engineOn,wheelParameters:{...input.tires.wheelParameters,brakePedal:pedals.brake,handbrake:pedals.handbrake,burnout:pedals.burnout}}},alreadySkidding);
+      tires:{...input.tires,throttle:pedals.gas,engineEnabled:input.pedals.engineOn,wheelParameters:{...input.tires.wheelParameters,brakePedal:pedals.brake,handbrake:pedals.handbrake,burnout:pedals.burnout}}},alreadySkidding,chassis);
     this.steering={...steering.state};
     return {...result,pedals,steeringInput:steering};
   }
-  step(input:NativeVehicleForceInput,alreadySkidding:boolean){
-    const chassis=sampleNativeChassis(this.body),h=this.handling;
+  step(input:NativeVehicleForceInput,alreadySkidding:boolean,chassis=sampleNativeChassis(this.body)){
+    const h=this.handling;
     requireAsset(!input.gravity||this.body.gravityScale()===0,'Disable Rapier chassis gravity before applying native gravity.');
     const gravity=input.gravity?nativeGravity(input.suspension.timeStep,input.gravity):undefined;
     let linear=gravity?{...chassis.linear,z:Math.fround(chassis.linear.z+gravity.linear.z)}:chassis.linear;
@@ -101,7 +101,9 @@ export class NativeVehicleForces {
     },alreadySkidding);
     // Prepare owned state before writes. A rejected computation leaves body/history
     // unchanged; callers cannot mutate committed history through returned results.
-    const next=structuredClone(result.state),temperature=result.tires.tireTemperature;
+    const {drivetrain,wheels}=result.state,{transmission,contacts}=drivetrain;
+    const next={drivetrain:{contacts:{...contacts},transmission:{...transmission,inertia:transmission.inertia&&{...transmission.inertia}}},wheels:{...wheels}};
+    const temperature=result.tires.tireTemperature;
     const motions=[...(gravity?[gravity]:[]),...(air?[air.delta]:[]),...result.motions];
     applyNativeWheelDeltas(this.body,motions);
     this.wheelFrame=next;this.tireTemperature=temperature;this.previousGas=input.tires.throttle;

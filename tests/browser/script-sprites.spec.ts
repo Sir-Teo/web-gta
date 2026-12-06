@@ -6,7 +6,13 @@ test('native script textures draw in order, rotate after stretching, mirror, fad
   const frame=()=>({lines:[],count:0,rectangles:rectangles.rectangles,rectangleCount:rectangles.count,sprites:rectangles.spriteBindings}),draw=(width=640)=>layer.draw(frame(),()=>'',width,448,1),pass=(before=false)=>host.querySelector<HTMLCanvasElement>(before?'canvas.before-fade':'canvas.after-fade')!,ink=(before=false)=>!pass(before).hidden&&pass(before).getContext('2d')!.getImageData(0,0,pass(before).width,448).data.some((v,i)=>i%4===3&&v>0);
   rectangles.drawSprite(1,120,100,64,64,[255,255,255,255]);draw();const initiallyEmpty=!ink();await sprites.settled();draw();
   const raster=txd.readTxd(new Uint8Array(await(await fetch('/play/world/files/models/txd/ld_otb2.txd')).arrayBuffer())).find((r:any)=>r.name.toLowerCase()==='ric1'),raw=txd.decodeTexture(raster,0),source=document.createElement('canvas');source.width=raster.width;source.height=raster.height;source.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(raw),raster.width,raster.height),0,0);const expected=document.createElement('canvas'),reference=expected.getContext('2d')!,checks:boolean[]=[];
-  const reset=(width=640)=>{expected.width=width;expected.height=448;reference.imageSmoothingEnabled=[2,5,6].includes(raster.filter);},equal=(before=false)=>{const a=pass(before).getContext('2d')!.getImageData(0,0,expected.width,448).data,b=reference.getImageData(0,0,expected.width,448).data;return a.every((v,i)=>v===b[i]);},clear=()=>rectangles.beginFrame(m.USE_TEXT_ENABLED_BY_SCRIPT);
+  const reset=(width=640)=>{expected.width=width;expected.height=448;reference.imageSmoothingEnabled=[2,5,6].includes(raster.filter);};
+  const equal=(before=false)=>{
+   const a=pass(before).getContext('2d')!.getImageData(0,0,expected.width,448).data,b=reference.getImageData(0,0,expected.width,448).data;
+   // Chromium's canvas paths can round a premultiplied RGB channel by one level on translucent texels.
+   return a.every((v,i)=>v===b[i]||i%4!==3&&a[i-i%4+3]<255&&Math.abs(v-b[i])===1);
+  };
+  const clear=()=>rectangles.beginFrame(m.USE_TEXT_ENABLED_BY_SCRIPT);
   try{
    reset();reference.drawImage(source,88,68,64,64);checks.push(equal());
    clear();rectangles.drawSprite(1,120,100,64,64,[128,255,64,128]);draw();reset();const tinted=document.createElement('canvas');tinted.width=source.width;tinted.height=source.height;const tint=new Uint8ClampedArray(raw);for(let i=0;i<tint.length;i+=4){tint[i]=Math.round(raw[i]*128/255);tint[i+2]=Math.round(raw[i+2]*64/255);}tinted.getContext('2d')!.putImageData(new ImageData(tint,source.width,source.height),0,0);reference.globalAlpha=128/255;reference.drawImage(tinted,88,68,64,64);checks.push(equal());

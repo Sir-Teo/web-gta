@@ -27,9 +27,9 @@ test('rotated native contact basis maps both linear and axial directions consist
   const vehicle=body();const rotated={...input,forward:{x:1,y:0,z:0},right:{x:0,y:-1,z:0},point:{x:0,y:-1,z:0}};
   applyNativeWheelDelta(vehicle,nativeWheelVelocityDelta(rotated));expect(vehicle.linvel().x).toBeCloseTo(.5,6);expect(vehicle.linvel().z).toBeCloseTo(0,6);expect(vehicle.angvel().y).toBeCloseTo(1/6,6);
 });
-test('invalid basis, mass or angular output cannot partially change physical velocity',()=>{
+test('nonfinite axes, invalid mass or angular output cannot partially change physical velocity',()=>{
   expect(()=>nativeWheelVelocityDelta({...input,turnMass:0})).toThrow(/mass/);
-  expect(()=>nativeWheelVelocityDelta({...input,right:input.forward})).toThrow(/basis/);
+  expect(()=>nativeWheelVelocityDelta({...input,right:{x:NaN,y:0,z:0}})).toThrow(/Nonfinite/);
   const vehicle=body();vehicle.setLinvel({x:1,y:2,z:3},true);
   expect(()=>applyNativeWheelDelta(vehicle,{linear:{x:1,y:0,z:0},angular:{x:NaN,y:0,z:0},effectiveTurnMass:1000})).toThrow();expect(vehicle.linvel()).toEqual({x:1,y:2,z:3});
   const fixed=world!.createRigidBody(RAPIER.RigidBodyDesc.fixed());expect(()=>applyNativeWheelDelta(fixed,nativeWheelVelocityDelta(input))).toThrow(/dynamic/);

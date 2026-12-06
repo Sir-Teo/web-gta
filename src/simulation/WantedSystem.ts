@@ -42,7 +42,7 @@ export class WantedSystem {
   else{this.unseen=0;this.lastKnown=undefined;}
   this.sighted=false;
  }
- arrest(){if(!this.level||this.arrested)return;this.arrested=true;this.onArrest?.();}
+ arrest(scripted=false){if(this.arrested||!this.level&&!scripted)return;this.arrested=true;this.onArrest?.();}
  /** CWanted::SetWantedLevel, as bribes (level − 1) use it. */
  setLevel(level:number){this.native.setWantedLevel(level);if(!this.level){this.unseen=0;this.lastKnown=undefined;}}
  /** CWanted::SetWantedLevelNoDrop: a player on parole below the level he had first gets it back, then the level only ever

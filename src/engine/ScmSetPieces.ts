@@ -26,3 +26,6 @@ export class ScmSetPieces {
   return true;
  }
 }
+
+/** eSetPieceType. */
+export const SET_PIECE={none:0,twoCarsSlow:1,oneCarQuick:2,oneCarMedium:3,onePed:4,twoPeds:5,twoCarsQuickBeforeHit:6,twoCarsQuick:7,twoCarsMedium:8} as const;

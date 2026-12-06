@@ -1,6 +1,8 @@
 import {AssetFormatError,WorldDownloadError,requireAsset} from './binary';
 export {WorldDownloadError};
 import {readImgIndex} from './img';
+import {stallGuard} from './downloadStall';
+export {stallGuard,WORLD_STALL_MS} from './downloadStall';
 /** `packed`: a gzip copy published beside the raw file (scripts/pack-world-resources.mjs); `bytes` and `sha256` describe
  * the expanded content either way. */
 export interface StaticWorldResource {path:string;bytes:number;sha256:string;url?:string;packed?:{file:string;bytes:number}}
@@ -27,16 +29,6 @@ async function collect(stream:ReadableStream<Uint8Array>,limit:number,progress?:
  catch(error){await reader.cancel();throw error;}finally{reader.releaseLock();}
  const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}return bytes;
 }
-/** A download that receives nothing for this long is abandoned, so a request the network never answers fails (and is
- * retried by its caller) instead of holding the world worker, and every window queued behind it, for good. */
-export const WORLD_STALL_MS=20000;
-/** The caller's signal, also aborted once `stallMs` pass without `alive()` being called. */
-export function stallGuard(signal?:AbortSignal,stallMs=WORLD_STALL_MS){
- const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined;
- const abort=()=>controller.abort(signal!.reason);signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
- const alive=()=>{clearTimeout(timer);timer=setTimeout(()=>controller.abort(new Error('World content download stalled.')),stallMs);};alive();
- return {signal:controller.signal,alive,done:()=>{clearTimeout(timer);signal?.removeEventListener('abort',abort);}};
-}
 async function fetchWorldResource(url:URL,signal?:AbortSignal,cache:RequestCache='default'){
  for(let attempt=0;;attempt++){
   signal?.throwIfAborted();
@@ -51,6 +43,30 @@ async function fetchWorldResource(url:URL,signal?:AbortSignal,cache:RequestCache
    signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
   });
  }
+}
+export async function readWorldManifest(base:URL,signal?:AbortSignal):Promise<StaticWorldManifest>{
+ const url=new URL('manifest.json',base),guard=stallGuard(signal);
+ let bytes:Uint8Array<ArrayBuffer>;
+ try{
+  const response=await fetchWorldResource(url,guard.signal,'no-cache');
+  requireAsset(response.ok&&response.body,'World manifest download failed.');
+  bytes=await collect(response.body!,16*1024*1024,guard.alive);
+ }catch(error){
+  if(signal?.aborted||error instanceof AssetFormatError)throw error;
+  const message=guard.signal.aborted?'World manifest download stalled':'World manifest download failed';
+  throw new WorldDownloadError(`${message}: ${url.pathname}`,{cause:error});
+ }finally{guard.done();}
+ return JSON.parse(new TextDecoder().decode(bytes)) as StaticWorldManifest;
+}
+/** The terrain installer can learn the dataset identity before opening its archive on this thread. */
+const preloadedManifests=new Map<string,Promise<StaticWorldManifest>>();
+export function preloadWorldManifest(base:URL){
+ const key=new URL('manifest.json',base).href,existing=preloadedManifests.get(key);
+ if(existing)return existing;
+ const manifest=readWorldManifest(base);
+ preloadedManifests.set(key,manifest);
+ void manifest.catch(()=>{if(preloadedManifests.get(key)===manifest)preloadedManifests.delete(key);});
+ return manifest;
 }
 const sha256Hex=async(bytes:Uint8Array)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes as Uint8Array<ArrayBuffer>)),b=>b.toString(16).padStart(2,'0')).join('');
 /** Downloaded world bytes kept across sessions, keyed by their SHA-256 (GitHub Pages revalidates after ten minutes and
@@ -72,8 +88,12 @@ async function cachedWorldBytes(resource:{bytes:number;sha256:string},hash=true)
  }catch{return undefined;}
 }
 async function forgetWorldBytes(resource:{sha256:string}){try{await (await worldCache())?.delete(cacheKey(resource.sha256));}catch{/* Downloaded and stored over regardless. */}}
-function storeWorldBytes(resource:{sha256:string},bytes:Uint8Array){
- void worldCache().then(cache=>cache?.put(cacheKey(resource.sha256),new Response(bytes as Uint8Array<ArrayBuffer>,{headers:{'content-type':'application/octet-stream'}}))).catch(()=>{});
+function storeWorldBytes(cache:Cache,resource:{sha256:string},bytes:Uint8Array<ArrayBuffer>){
+ // Capture the response body before the bytes worker transfers its buffer to the page.
+ try{
+  const response=new Response(bytes,{headers:{'content-type':'application/octet-stream'}});
+  void cache.put(cacheKey(resource.sha256),response).catch(()=>{});
+ }catch{/* The verified download remains usable when storage is unavailable. */}
 }
 /** Drops cached entries the current manifest no longer names (a republished world's old chunks). */
 export async function pruneWorldCache(keep:Iterable<string>){
@@ -136,7 +156,7 @@ async function fetchHere(url:URL,resource:{bytes:number;sha256:string},signal?:A
  // phone streams (the whole world is 617 MB), and evict other sites' entries for it. Without Cache Storage the HTTP
  // cache is the only one, and a stale copy of a republished path fails the checksum once, so a second attempt
  // bypasses it.
- const modes:RequestCache[]=await worldCache()?['no-store']:['default','reload'];
+ const cache=await worldCache(),modes:RequestCache[]=cache?['no-store']:['default','reload'];
  for(const mode of modes){
   const guard=stallGuard(signal);let bytes:Uint8Array<ArrayBuffer>;
   try{
@@ -152,7 +172,10 @@ async function fetchHere(url:URL,resource:{bytes:number;sha256:string},signal?:A
    catch(error){if(signal?.aborted||error instanceof AssetFormatError)throw error;throw new WorldDownloadError(`World content download broke off: ${url.pathname}`,{cause:error});}
   }finally{guard.done();}
   requireAsset(bytes.length===resource.bytes,'Incomplete static world resource.');
-  if(await sha256Hex(bytes)===resource.sha256){storeWorldBytes(resource,bytes);return bytes;}
+  if(await sha256Hex(bytes)===resource.sha256){
+   if(cache)storeWorldBytes(cache,resource,bytes);
+   return bytes;
+  }
   if(mode==='reload')break;
  }
  throw new AssetFormatError(`World content checksum mismatch: ${url.pathname}`);
@@ -214,8 +237,9 @@ export function openStaticWorld(baseUrl:string,signal?:AbortSignal){
  * gta_int.img together, so a second archive does not double what a world retains. */
 interface ChunkBudget {retained:number;order:Map<string,{bytes:number;drop:()=>void}>}
 async function openImg(base:URL,name:string,signal?:AbortSignal,budget:ChunkBudget={retained:0,order:new Map()}){
- const response=await fetchWorldResource(new URL('manifest.json',base),signal,'no-cache');requireAsset(response.ok&&response.body,'World manifest download failed.');
- const manifest=JSON.parse(new TextDecoder().decode(await collect(response.body!,16*1024*1024))) as StaticWorldManifest;
+ const manifestUrl=new URL('manifest.json',base).href,preload=signal?undefined:preloadedManifests.get(manifestUrl);
+ if(preload)preloadedManifests.delete(manifestUrl);
+ const manifest=await (preload?.catch(()=>readWorldManifest(base))??readWorldManifest(base,signal));
  requireAsset(manifest.version===1&&manifest.archive?.name===name&&Number.isSafeInteger(manifest.archive.bytes)&&manifest.archive.bytes>0&&manifest.archive.bytes<=2*1024*1024*1024,'Invalid static world archive.');
  requireAsset(Array.isArray(manifest.chunks)&&manifest.chunks.length>0&&manifest.chunks.length<=4096&&Array.isArray(manifest.ranges)&&manifest.ranges.length<=200000&&Array.isArray(manifest.resources)&&manifest.resources.length<=2048,'Invalid world content inventory.');
  const directorySpec=manifest.archive.directory;validateResource(directorySpec);requireAsset(safePath(directorySpec.file),'Invalid archive directory path.');
@@ -231,6 +255,7 @@ async function openImg(base:URL,name:string,signal?:AbortSignal,budget:ChunkBudg
   const cached=cache.get(index);if(cached){const held=budget.order.get(key(index));if(held){budget.order.delete(key(index));budget.order.set(key(index),held);}return cached;}
   const existing=pending.get(index);if(existing)return existing;
   const task=(async()=>{const spec=manifest.chunks[index],bytes=await worldChunk(new URL(spec.file,base),spec,signal);downloads++;
+   if(bytes.length>retainedLimit)return bytes;
    while(budget.retained+bytes.length>retainedLimit&&budget.order.size)budget.order.values().next().value!.drop();
    cache.set(index,bytes);retainedBytes+=bytes.length;budget.retained+=bytes.length;
    budget.order.set(key(index),{bytes:bytes.length,drop:()=>{cache.delete(index);retainedBytes-=bytes.length;budget.retained-=bytes.length;budget.order.delete(key(index));}});
