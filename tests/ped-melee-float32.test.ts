@@ -3,8 +3,8 @@ import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 
 function fixture(health:number,armour=0){
  const ped={id:7,health,armour,defendMult:1.1,pedType:'CIVMALE',collider:{handle:12},actor:{player:{position:{x:0,y:0,z:0},heading:0}},view:{hasReaction:()=>false}} as any;
- const host=Object.assign(Object.create(WorldPedestrians.prototype),{people:[ped],onKill:vi.fn(),noteEvent:vi.fn(),hitPiece:()=>3,applyReaction:vi.fn(),damageReaction:vi.fn(()=>({})),damageResponse:vi.fn(()=>true)}) as any;
- return {ped,host,hit:(damage=25)=>host.damageCollider(12,damage,{x:0,z:1},'melee',{weapon:5,fight:{move:2}})};
+ const host=Object.assign(Object.create(WorldPedestrians.prototype),{sim:{player:{position:{x:0,y:0,z:-1}}},people:[ped],onKill:vi.fn(),noteEvent:vi.fn(),hitPiece:()=>3,applyReaction:vi.fn(),damageReaction:vi.fn(()=>({})),damageResponse:vi.fn(()=>true)}) as any;
+ return {ped,host,hit:(damage=25)=>host.damageCollider(12,damage,{x:0,z:1},'melee',{weapon:5,fight:{combo:'BBALLBAT',move:2}})};
 }
 test.each([
  {mode:'one',health:83.5,armour:0,after:1,armourAfter:0,response:82.5,absorbed:0},

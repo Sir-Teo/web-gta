@@ -9,6 +9,7 @@ import {nativeQuaternionBasis,vehicleQuaternionRotation,type NativeVehicleBasis}
 import {taxiLights} from './render/taxiLights';
 import {objectAttachmentsIgnore} from './simulation/nativeObjectIntersection';
 import {ScmGarages,garageFootprint,isCarSprayable,BMX_CLASS_MODELS,STAT_VEHICLE_RESPRAYS,type StoredCar} from './engine/ScmGarages';
+import {giveScriptMeleeAttack} from './simulation/nativeMelee';
 import {carBombEvents} from './vehicle/nativeCarBomb';
 import {restoreStoredParts,storedPlacement,storeVehicle} from './simulation/storedVehicles';
 import {unpackStoredPaintjob} from './vehicle/nativeVehicleRemap';
@@ -387,7 +388,7 @@ import {carCollider,worldColliderSurface} from './audio/native/worldCollisionAud
 import {SURFACE} from './audio/native/NativeCollisionAudio';
 import {nativeCollisionSurface} from './simulation/nativeWheelSurface';
 import {explosionDirection,explosionFalloff,explosionOnObject,explosionUnfreezes} from './combat/nativeExplosion';
-import {PED_PIECE,PEDMOVE,WEAPON,browserLocalDirection,computeDamageEventAnim,computeDeathAnim} from './combat/nativeDamageAnim';
+import {ANIM_ID,PED_PIECE,PEDMOVE,WEAPON,browserLocalDirection,computeDamageEventAnim,computeDeathAnim,damageSourceFight,isPartialShotHit} from './combat/nativeDamageAnim';
 import {WindowsCrtRandom} from './core/WindowsCrtRandom';
 import {COL_DAMAGE_EFFECT,OBJECT_FX,bulletHitsObject,sniperHitsObject,pedHitsObject,newObjectState,objectDamage,objectDamagePlaysFx,type NativeObjectState} from './simulation/nativeObjectDamage';
 import {GlassPanes,PANE_TYPE,isGlassDefinition,newGlassState,wasGlassHitByBullet,windowFrame,windowRespondsToCollision,windowRespondsToExplosion,windowRespondsToSoftCollision,type GlassState} from './simulation/nativeGlass';
@@ -1183,7 +1184,7 @@ async function boot() {
    return {active,abort:()=>{
     if(!active())return;
     sim.knockdown=sim.knockdownLie=sim.knockdownGetUp=0;
-    sim.onFlushPlayerTasks?.();
+    sim.onFlushPlayerTasks?.(true);
    }};
   },
   // The player's driving tasks: the car he sits in, or the bike he rides, the one the script names, drives on its
@@ -1385,6 +1386,8 @@ async function boot() {
   const playerSprintDisabled=()=>!!mission?.runtime.game.playerInfo.sprintDisabled||!!weapons.goggles;
   /** The fire button got through to an aimed gun this step (m_LastCmd FIRE for CTaskSimpleUseGun::SetMoveAnim). */
   let gunFiring=false;
+  /** A tap during the handoff to a first-person weapon camera. */
+  let pendingScopeFire:number|undefined;
   /** The weapon whose CTaskSimpleUseGun the fire button started without the target button, while that task runs. */
   let hipGun:number|undefined;
   let climbsSeen=0;
@@ -1997,7 +2000,14 @@ async function boot() {
   const scratchAimTarget=new Vector3();
   weaponView.aimTarget=()=>{if(scriptAim)return scratchAimTarget.copy(scriptAim);const d=aimDirection(),c=render.camera.position,p=sim.player.position;return scratchAimTarget.copy(c).addScaledVector(d,d.x*(p.x-c.x)+d.y*(p.y+1.7-c.y)+d.z*(p.z-c.z)+20);};
   // CTaskSimpleUseGun's PISTOLWHIP: GUN_BUTT, or GUN_BUTT_crouch ducked, from the pistlwhp group.
-  weapons.onPistolWhip=crouched=>{const view=render.nativeCharacter;const clip=crouched?'gun_butt_crouch':'gun_butt';if(view?.hasReaction(clip))view.playReaction(clip);};
+  weapons.onPistolWhip=crouched=>{
+   const view=render.nativeCharacter,clip=crouched?'gun_butt_crouch':'gun_butt';
+   // Drop the aim command before sampling the first strike pose this frame.
+   view?.setWeaponAim();
+   view?.setWeaponPose();
+   view?.playMeleeReaction(clip);
+   return view?.reactionDuration(clip);
+  };
   weapons.onSound=(event,id,position,source)=>sound.combat(event,id,position,source);
   NativeWeaponAudio.canSeeOutside=()=>render.lighting.area===0;
   // CEventDamage::AffectsPed's MAKE_PLAYER_FIRE_PROOF and ComputeWillKillPed's CHEAT_NO_ONE_CAN_STOP_US (the AK recruit cheat).
@@ -2110,6 +2120,7 @@ async function boot() {
   const addPlayerHealth=(amount:number)=>{const max=mission?.runtime.game.playerInfo.maxHealth??100;sim.player.health=Math.max(sim.player.health,Math.min(max,sim.player.health+amount));};
   law.position=()=>({...sim.player.position});law.presence=radius=>{const point={x:sim.player.position.x,y:sim.player.position.y+1,z:sim.player.position.z};return (pedestrians?.policePresence(point,radius)??0)+(police?.presence(point,radius)??0);};
   weapons.onStealth=seconds=>render.nativeCharacter?.playReaction('kill_knife_player',seconds,true);
+  weapons.onStealthAborted=()=>{const view=render.nativeCharacter;if(view?.reactionName==='kill_knife_player')view.clearReaction();};
   law.onArrest=()=>{arrested=true;input.clear();};
   /** Native axes: x east, y north, z up. */
   const nativePlayerPosition=():[number,number,number]=>[sim.player.position.x,-sim.player.position.z,sim.player.position.y];
@@ -2267,10 +2278,11 @@ async function boot() {
   const hudBigMessages=new NativeHudBigMessages();let hudBigMessagesClock=0;
   let skipButtonDown=false,skipButtonPressed=false,skipPadCamera=false,tripSkipHelpShown=false;
   let tripSkipTerrain:{x:number;y:number;z:number}|undefined;
-  // CPad::DisablePlayerControls: the script's SET_PLAYER_CONTROL, or bCamera while a trip skip moves the player.
+  // CPad::DisablePlayerControls includes SET_PLAYER_CONTROL, the cutscene flag, and bCamera during a trip skip.
   /** CPad's PLAYERCONTROL_GARAGE: a Pay 'n' Spray holds the player while his car is in it. */
   let garageHold=false;
-  const playerControlsDisabled=()=>loadingCheckpoint()||mission?.playerControl===false||skipPadCamera||garageHold;
+  const playerControlsDisabled=()=>loadingCheckpoint()||mission?.playerControl===false||
+    mission?.runtime.game.pads.safeForCutscene[0]===true||sim.playerHeld||skipPadCamera||garageHold;
   const remoteMode=()=>mission?.remote.inRemoteMode===true;
   sim.streamingFocus=()=>{const v=fleet?.remoteVehicle;return v&&!v.disposed?(isScriptCar(v)?v.car.body:v.body).translation():undefined;};
   /** The pad's own switches the player commands set (SET_PLAYER_ENTER_CAR_BUTTON and the rest): CPad's getters for
@@ -3509,7 +3521,16 @@ async function boot() {
   };
   // The parachute script owns these airborne poses and its landing. Keep the ordinary fall state clear.
   sim.playerFallHeld=()=>playerTasks.uninterruptable||parachuteOwnsPose();
-  sim.onFlushPlayerTasks=()=>{playerFallVersion++;playerDive=undefined;playerGetUp=0;playerStuckUnderCar=false;playerFallClip=undefined;render.nativeCharacter?.clearReaction();};
+  const abortPlayerAttack=()=>{
+    weapons.interruptMelee();
+    weapons.interruptThrow();
+    weapons.interruptStealth();
+    render.nativeCharacter?.clearMeleeReaction();
+  };
+  sim.onFlushPlayerTasks=gettingUp=>{
+    abortPlayerAttack();
+    if(gettingUp){playerFallVersion++;playerDive=undefined;playerGetUp=0;playerStuckUnderCar=false;playerFallClip=undefined;render.nativeCharacter?.clearReaction();}
+  };
   /** CPedPlacement::IsPositionClearOfCars at the player's origin (a unit above the feet). */
   const carOverPlayer=()=>{
     const q=sim.player.position,origin={x:q.x,y:q.y+1,z:q.z},probe=new RAPIER.Ball(GET_UP_CLEAR_RADIUS),still={x:0,y:0,z:0,w:1};
@@ -3563,6 +3584,13 @@ async function boot() {
         if(playerFallClip&&view.reactionName!==playerFallClip&&view.hasReaction(playerFallClip))view.playReaction(playerFallClip,Infinity,false,view.reactionDuration(playerFallClip)??0);else view.holdReaction();if(dt>0)sim.damagePlayer(stuckUnderCarDamage(dt*50,true),false,{weapon:WEAPON.runOverByCar});
       }else{playerStuckUnderCar=false;view.playReaction(getUpClip(playerFallClip),playerGetUp,true);playerGetUp=0;}
     }
+    applyPlayerDamageEvents();
+    // Deaths without a damage event (fire, drowning, a wrecked car) still leave CJ down.
+    if(view&&sim.player.health<=0&&!playerDied){playerDied=true;if(view.hasReaction('ko_shot_front'))view.playReaction('ko_shot_front',Infinity);}
+  };
+  const applyPlayerDamageEvents=()=>{
+    if(!sim.damageEvents.length)return;
+    const view=render.nativeCharacter;
     for(const event of sim.damageEvents.splice(0)){
       if(!view)continue;
       // Weapons take GetLocalDirection toward the attacker (Weapon.cpp DoBulletImpact); a blast takes it from the blast
@@ -3570,12 +3598,19 @@ async function boot() {
       const p=sim.player.position,away=event.weapon===WEAPON.explosion?-1:1,direction=event.from?browserLocalDirection(sim.player.heading,(event.from.x-p.x)*away,(event.from.z-p.z)*away):0;
       const moveState=sim.player.speed<.1?PEDMOVE.still:sim.player.speed<3?PEDMOVE.walk:sim.player.speed<7?PEDMOVE.run:PEDMOVE.sprint;
       const victim={player:true,inVehicle:false,moveState,fallingOrGettingUp:sim.knockdown>0,standing:sim.player.grounded,submerged:sim.player.swimming,hitAnimDelayUntil:playerHitAnimDelay,driving:false};
+      const fight=damageSourceFight(event.fight),comboHit=direction===0?event.fight?.hits?.[event.fight.move]:undefined;
+      const bindComboHit=()=>{
+        if(!comboHit)return;
+        const name=comboHit.name.toLowerCase();
+        if(!view.hasReaction(name))view.installReactions({[name]:comboHit});
+      };
       if(event.died){
         playerDied=true;playerGetUp=0;playerStuckUnderCar=false;
         // ComputeDeathAnim's floor branch has no player test: CJ killed while he falls or lies (head below his root)
         // takes FLOOR_HIT, or FLOOR_HIT_F on his front.
         const lying=sim.knockdown>sim.knockdownGetUp;
-        const death=computeDeathAnim({weapon:event.weapon,pedPiece:event.piece??PED_PIECE.torso,direction,health:0,damageArmour:event.armour,damageHealth:event.health,victim:{...victim,headBelowRoot:lying,lyingOnFront:lying&&isFrontClip(playerFallClip)},source:{ped:true},megaPunch:megaPunchBlow(event.weapon),nextRandom:()=>playerDamageRandom.next()});
+        const death=computeDeathAnim({weapon:event.weapon,pedPiece:event.piece??PED_PIECE.torso,direction,health:0,damageArmour:event.armour,damageHealth:event.health,victim:{...victim,headBelowRoot:lying,lyingOnFront:lying&&isFrontClip(playerFallClip)},source:{ped:true,fight},megaPunch:megaPunchBlow(event.weapon),nextRandom:()=>playerDamageRandom.next()});
+        if(death.id===ANIM_ID.fightHit1)bindComboHit();
         const clip=death.clip&&view.hasReaction(death.clip)?death.clip:'ko_shot_front';view.playReaction(clip,Infinity);
         knockPlayer(death.force,event.from);
         continue;
@@ -3608,10 +3643,7 @@ async function boot() {
       if(event.inAirTask)continue;
       // CTaskSimpleJetPack::MakeAbortable refuses a damage event while the flier lives: no fall, no flinch on the pack.
       if(sim.jetPack&&sim.player.health>0)continue;
-      // A cop's nightstick finisher (melee.dat FALL_3) floors CJ only from the front: ComputeDamageAnim's combo branch,
-      // FIGHT_HIT_1 + move from the bat group with the fall (that group's Bat_Hit clips are not on CJ; the knockout
-      // stands in). From another side it is an ordinary hit.
-      if(event.fall&&(event.weapon!==WEAPON.nightstick||direction===0)){
+      if(event.fall){
         // TriggerExplosionSectorList lifts a standing ped (bIsStanding false, 4 up): it falls with the
         // blast's knockout clip for the direction and gets up.
         // A car strike (KillPedWithCar's lesser branch) falls the same way with the ramming clips.
@@ -3627,9 +3659,8 @@ async function boot() {
       // ram or run-over and a fall get a response (the fall task above); a blast that leaves CJ standing plays no flinch
       // and starts no hit-animation wait, so a gunshot just after it still flinches him.
       if(event.weapon>=47)continue;
-      // A street ped's fist combo hands its move to CEventDamage::ComputeAnim: the player plays HitA_1..3.
-      const fight=event.fight&&{comboSet:4,currentMove:event.fight.move,comboActive:event.fight.move===2,hitComboActive:false,hitClip:(move:number)=>`hita_${move+1}`,group:'melee_1'};
       const hit=computeDamageEventAnim({weapon:event.weapon,pedPiece:event.piece??PED_PIECE.torso,direction,health:sim.player.health,damageArmour:event.armour,damageHealth:event.health,victim,source:{ped:true,fight},previousAnimId:playerDamageAnimId,nextRandom:()=>playerDamageRandom.next(),nowMs:Math.floor(elapsed*1000)});
+      if(hit.id===ANIM_ID.fightHit1)bindComboHit();
       if(hit.hitAnimDelayUntil!==undefined)playerHitAnimDelay=hit.hitAnimDelayUntil;
       playerDamageAnimId=hit.id;
       if(!hit.clip||!view.hasReaction(hit.clip))continue;
@@ -3638,11 +3669,15 @@ async function boot() {
         // Fall, lie a second, then get up; input waits for all of it.
         const fall=view.reactionDuration(hit.clip)??1,getUp=playerFall(view,hit.clip);
         sim.knockdown=fall+1+getUp;sim.knockdownLie=1;sim.knockdownGetUp=playerGetUp=getUp;view.playReaction(hit.clip,fall+1);
-      }else view.playReaction(hit.clip);
+      }else if(!isPartialShotHit(hit.id)){
+        // CTaskSimpleBeHit holds the physical response slot. A partial gunshot flinch
+        // adds an animation association and leaves the weapon task running.
+        weapons.interruptMelee();
+        weapons.fadeThrowOnHit();
+        view.playHitReaction(hit.clip,direction===0?event.attackerHandle:undefined);
+      }else if(!view.gettingHit)view.playReaction(hit.clip);
       knockPlayer(hit.force,event.from);
     }
-    // Deaths without a damage event (fire, drowning, a wrecked car) still leave CJ down.
-    if(view&&sim.player.health<=0&&!playerDied){playerDied=true;if(view.hasReaction('ko_shot_front'))view.playReaction('ko_shot_front',Infinity);}
   };
   /** CEventDamage::ComputeDeathAnim / ComputeDamageAnim's ApplyMoveForce on the player: the force away from the source
    * (m_fMass 70, so force × 50 / 70 m/s) and 5 up, which lifts him off his feet. */
@@ -3783,6 +3818,11 @@ async function boot() {
     else if(paused&&started&&!resume.hidden&&!resume.disabled&&performance.now()-lockLostAt>300)play();
     else pause();
   });
+  const walkHeld=()=>input.down('AltLeft')||input.down('AltRight');
+  weapons.meleeRunHeld=()=>{
+    const {x,y}=input.axes();
+    return (x!==0||y!==0)&&!walkHeld();
+  };
   // A game controller, as the iOS and Android port takes one: it holds the keys (src/input/GamepadInput), the touch
   // controls stand aside once it is played and come back at a touch, and under a menu its D-pad and cross work the menu.
   const gamepad=new GamepadInput(input);let lastTouchAt=-Infinity,lastKeyAt=-Infinity;
@@ -4541,7 +4581,7 @@ async function boot() {
     // CTaskSimplePlayerOnFoot, whose ProcessPlayerWeapon aims and fires, is not the task running while a knockdown's fall
     // and get-up (the event-response slot) or the death sequence owns the player, nor while a jump's launch or the
     // in-air task does (CTaskComplexJump replaces it as the primary task until the landing).
-    const playerDown=sim.knockdown>0||sim.player.health<=0;
+    const playerDown=sim.knockdown>0||sim.player.health<=0||render.nativeCharacter?.gettingHit;
     const playerJumping=!!render.nativeCharacter?.jumping&&!sim.jetPack&&!sim.player.swimming;
     // CPad::GetTarget answers false while DisablePlayerControls is set (the script's SET_PLAYER_CONTROL, the skip
     // camera, an arrest), and ProcessPlayerWeapon never runs in a passenger seat.
@@ -4554,8 +4594,12 @@ async function boot() {
     // follow camera stays.
     const aimCamera=weapons.aiming&&(!!firstPerson||(f=>f==='instant'||f==='area')(weapons.inventory.info()?.fire));
     render.aiming=aimCamera;render.targetHeld=weapons.aiming;render.firstPerson=firstPerson;weapons.firstPerson=firstPerson;
+    if(!firstPerson||menuHeld||terrainPause||interiorTransfer||pendingScopeFire!==weapons.inventory.selected)pendingScopeFire=undefined;
     // PED_SNIPER_ZOOM_IN and ZOOM_OUT held: PgUp and PgDn, with the optional X and Z.
     render.zoomInput.held=input.down('PageUp')||input.down('KeyX')?1:input.down('PageDown')||input.down('KeyZ')?-1:0;
+    // Scripts read the raw mouse delta even when the camera and weapon tasks use it first.
+    const scriptMouseMovement=input.takeScriptMouseMovement();
+    let aimCameraPrepared=false;
     exitJustDown=false;
     if (!paused&&!terrainPause&&!interiorTransfer&&!navigation?.open&&!arsenal.open) {
       const tPopulation=performance.now();
@@ -4697,6 +4741,12 @@ async function boot() {
       if (input.consume('KeyL')) canvas.requestPointerLock()?.catch(() => hud.message('Pointer lock unavailable. Drag to look.'));
       // CTimer::SetTimeScale(0.3) while a unique stunt jump plays.
       const tSteps=performance.now();
+      // The scope uses the weapon-cycle buttons for zoom. Read them before resolving the aim view.
+      if(firstPerson){
+       const zoomIn=input.consume('WheelPrevious'),zoomOut=input.consume('WheelNext'),left=input.consume('KeyQ'),right=input.consume('KeyE');
+       if(zoomIn||zoomOut||left||right)render.zoomInput.notch=zoomIn||left?1:-1;
+      }
+      if(!scriptAim)aimCameraPrepared=render.prepareAimCamera(dt,input,elapsed);
       stepSnapShot(dt);
       alpha = clock.advance(savedTransfer||savedTransferInstalling||scriptAreaHold?0:dt*timeScale(), step => {
         sim.beginPlayerBreathFrame(step);
@@ -4798,7 +4848,16 @@ async function boot() {
         {const canSkip=gameLogic.skipCanBeActivated(skipWorld);
          if(canSkip&&!tripSkipHelpShown){tripSkipHelpShown=true;hud.help(()=>gxtHudText(gxtText('SKIP_1','')),5000);}else if(!canSkip)tripSkipHelpShown=false;
          hud.tripSkip(canSkip,canSkip?gxtHudText(gxtText('FEC_TSK','TRIP SKIP')):'');}
-        weapons.tick(step,weapons.aiming?{origin:{...render.camera.position},direction:aimDirection()}:undefined,(fleet?.occupiedBike||worldCar?.occupied&&carEntry.phase==='seated'&&worldCar.modelId!==432&&worldCar.modelId!==601)&&mission?.runtime.game.playerInfo.canDoDriveBy!==false?gameTimeMs:undefined);
+        applyPlayerDamageEvents();
+        const entryBusy=[...(fleet?.planes??[])].some(p=>p.entryBusy);
+        const onFoot=!remoteMode()&&!worldCar?.occupied&&!fleet?.occupiedPlane&&!fleet?.occupiedBoat&&!fleet?.occupiedBike&&!playerPassenger&&!entryBusy&&!bikeMount.active&&(!carEntry.active||carEntry.phase==='approach');
+        const fireDisabled=playerControlsDisabled()||padSwitchedOff('fireWeapon');
+        // Read the held button before ticking weapon tasks, including throw charge and gun-butt recovery.
+        const mouseFires=weapons.aiming||document.pointerLockElement===canvas;
+        weapons.fireHeld=onFoot&&!fireDisabled&&sim.knockdown===0&&sim.player.health>0&&((mouseFires||input.mouseFireClaimed)&&input.down('MouseFire')||input.down('ControlLeft')||input.down('ControlRight'));
+        weapons.tick(step,weapons.aiming?{origin:{...render.camera.position},direction:aimDirection()}:undefined,
+         (fleet?.occupiedBike||worldCar?.occupied&&carEntry.phase==='seated'&&worldCar.modelId!==432&&worldCar.modelId!==601)&&mission?.runtime.game.playerInfo.canDoDriveBy!==false?gameTimeMs:undefined);
+        applyPlayerDamageEvents();
         // The touch controls' aim assist (input/aimAssist): an aimed gun in the follow camera eases onto the ped nearest
         // the crosshair that the camera can see. A swipe switches targets, as the mobile ports' lock-on does: while the
         // finger turns the camera the target held is not favoured, so the ped the swipe ends on is taken.
@@ -4809,8 +4868,6 @@ async function boot() {
            return !sim.world.castRay(new RAPIER.Ray(origin,{x:to.x/d,y:to.y/d,z:to.z/d}),d-.3,true,RAPIER.QueryFilterFlags.ONLY_FIXED);});
           aimAssistHandle=target?.handle;render.aimAssist=target?.position;}
          else{aimAssistHandle=undefined;render.aimAssist=undefined;}}
-        const entryBusy=[...(fleet?.planes??[])].some(p=>p.entryBusy);
-        const onFoot=!remoteMode()&&!worldCar?.occupied&&!fleet?.occupiedPlane&&!fleet?.occupiedBoat&&!fleet?.occupiedBike&&!playerPassenger&&!entryBusy&&!bikeMount.active&&(!carEntry.active||carEntry.phase==='approach');
         // CTaskSimplePlayerOnFoot raises CEventGunAimedAt on a locked ped. With the mouse there is no lock; the ped under
         // the crosshair (m_p3rdPersonMouseTarget, from the stubbed Compute3rdPersonMouseTarget) gets it instead.
         if(onFoot&&weapons.aiming&&weapons.lock&&weapons.inventory.info()?.fire==='instant')pedestrians?.gunAimedAt(weapons.lock.handle,{...sim.player.position});
@@ -4823,17 +4880,15 @@ async function boot() {
         // PED_CYCLE_WEAPON_LEFT and _RIGHT: the PC defaults Q and E, and the mouse wheel. (In a vehicle Q and E look aside.)
         const cycleLeft=input.consume('KeyQ'),cycleRight=input.consume('KeyE');
         const next=input.consume('WheelNext')||onFoot&&cycleRight,previous=input.consume('WheelPrevious')||onFoot&&cycleLeft;
-        // The first-person weapon modes ignore weapon cycling; the wheel zooms instead (up zooms in).
-        if(render.firstPerson){if(next||previous)render.zoomInput.notch=previous?1:-1;}
         // CTaskComplexUseGoggles sets m_bDontAllowWeaponChange for as long as the goggles go on or come off.
-        else if(onFoot&&!sim.jetPack&&!weapons.goggles&&!playerControlsDisabled()&&!padSwitchedOff('cycleWeapon')&&(next||previous)){const before=weapons.inventory.selected;weapons.inventory.cycle(next?1:-1);if(weapons.inventory.selected!==before){weapons.inventory.loadClipForNewWeapon();weapons.attackButtonCounter=0;}void weaponView.equip(weapons.inventory.selected);}
+        if(!render.firstPerson&&onFoot&&!sim.jetPack&&!weapons.goggles&&!playerControlsDisabled()&&!padSwitchedOff('cycleWeapon')&&(next||previous)){const before=weapons.inventory.selected;weapons.inventory.cycle(next?1:-1);if(weapons.inventory.selected!==before){weapons.inventory.loadClipForNewWeapon();weapons.attackButtonCounter=0;}void weaponView.equip(weapons.inventory.selected);}
         // SA has no reload control: CWeapon::Fire reloads when a clip runs out.
-        const mouse=input.consume('MouseFire'),key=input.consume('ControlLeft')||input.consume('ControlRight'),click=input.consume('MouseClick');
+        const mouse=input.consume('MouseFire'),leftFire=input.consume('ControlLeft'),rightFire=input.consume('ControlRight'),key=leftFire||rightFire,click=input.consume('MouseClick');
         // The left button fires whenever it is not dragging the camera: aiming, under pointer lock, or a short click.
-        const mouseFires=weapons.aiming||document.pointerLockElement===canvas;
+        if(onFoot&&mouseFires&&(mouse||input.down('MouseFire')))input.claimMouseFire();
         // CPad::GetWeapon is the held button: every gun keeps firing at its own rate while it is down.
         const held=weapons.inventory.weapon.automatic||['bullet','shotgun','rocket','guided','camera'].includes(weapons.inventory.weapon.kind);
-        const firing=playerControlsDisabled()||padSwitchedOff('fireWeapon')?false:held?(mouseFires&&input.down('MouseFire')||input.down('ControlLeft')||input.down('ControlRight')||key||mouseFires&&mouse||click):(mouseFires&&mouse||click||key);
+        const firing=fireDisabled?false:held?(mouseFires&&input.down('MouseFire')||input.down('ControlLeft')||input.down('ControlRight')||key||mouseFires&&mouse||click):(mouseFires&&mouse||click||key);
         // The minigun's use-gun task runs while it is aimed or fired: its barrel spins up, and spins dry without a shot.
         {const miniUse=onFoot&&weapons.inventory.selected===38&&(weapons.aiming||firing);weaponView.stepGunSpin(step,miniUse);if(miniUse&&!firing)sound.nativeEngine?.minigunSpin();}
         {const justDown=mouseFires&&mouse||click||key;if(justDown&&onFoot&&!playerControlsDisabled()&&!sim.player.swimming){const fail=weapons.fireFailEvent();if(fail!==undefined)sound.frontend(fail);}}
@@ -4842,7 +4897,8 @@ async function boot() {
         // Aimed without bMoveFire, a gun waits for m_MoveCmd to settle before it fires (CTaskSimpleUseGun::StartAnim).
         // Firing wins over moving: CTaskSimpleUseGun::SetMoveAnim drops move control while the last command is FIRE on
         // a weapon without bMoveFire, so CJ plants and shoots rather than walking on without a shot.
-        gunFiring=firing;
+        const openingScope=!!render.firstPerson&&!render.firstPersonReady;
+        gunFiring=firing&&!openingScope;
         // CTaskSimpleJetPack::ProcessControlInput fires only an instant-hit weapon aimed with the arm.
         stepJetPackWeapon();
         // The drive task is gone once the getout, the drag-out or the jump-out starts: no drive-by from then on, and
@@ -4851,9 +4907,19 @@ async function boot() {
         // CTaskSimpleCarGetOut gives the weapon back (ReplaceWeaponWhenExitingVehicle) as its clip starts, not once he is out.
         stepDriverWeapon(!!(worldCar?.occupied&&!leavingCar||fleet?.occupied&&!(leavingCar&&carEntry.car===fleet.occupied)||fleet?.occupiedBoat||fleet?.occupiedBike||fleet?.occupiedPlane));
         const jetFireAllowed=!sim.jetPack||!jetWeaponHidden&&(()=>{const info=weapons.inventory.info();return !!info&&info.fire==='instant'&&!!(info.flags&WEAPON_FLAG.aimWithArm);})();
-        if(onFoot&&jetFireAllowed&&!playerDown&&!playerJumping&&!sim.climbing&&!law.arrested&&!weapons.stealth&&!duck.rolling&&!(render.nativeCharacter?.sprinting&&weapons.inventory.weapon.kind!=='melee'&&!weapons.aiming)&&firing){const direction=aimDirection();weapons.fire({origin:render.camera.position,direction});}
-        // CPad::GetWeapon for the throw task's button counter: the fire button while it stays down.
-        weapons.throwHeld=onFoot&&!playerDown&&(mouseFires&&input.down('MouseFire')||input.down('ControlLeft')||input.down('ControlRight'));
+        const targetFacing=!openingScope&&weapons.aiming&&(aimCamera||weapons.inventory.weapon.kind==='melee'&&!sim.player.crouched)?render.yaw+Math.PI:undefined;
+        const canFireOnFoot=onFoot&&!fireDisabled&&jetFireAllowed&&sim.knockdown===0&&!render.nativeCharacter?.gettingHit&&!playerJumping&&!sim.climbing&&!law.arrested&&!weapons.stealth&&!duck.rolling&&!(render.nativeCharacter?.sprinting&&weapons.inventory.weapon.kind!=='melee'&&!weapons.aiming);
+        // ProcessPlayerWeapon returns after requesting the scope. Carry a browser tap to the first step with its view.
+        if(canFireOnFoot&&openingScope&&!render.fixedCamera){
+         if(firing)pendingScopeFire=weapons.inventory.selected;
+        }else{
+         const scopeTap=!!render.firstPerson&&pendingScopeFire===weapons.inventory.selected;
+         pendingScopeFire=undefined;
+         if(canFireOnFoot&&!openingScope&&(firing||scopeTap)){
+          gunFiring=true;
+          weapons.fire({origin:render.camera.position,direction:aimDirection()},targetFacing,aimAssistHandle);
+         }
+        }
         // Drive-by: Ctrl fires the selected one-handed weapon from the driven car or boat (CTaskSimpleGangDriveBy port).
         // CPad::GetCarGunFired and CarGunJustDown answer false while DisablePlayerControls is set: no vehicle weapon fires.
         const carGunOff=playerControlsDisabled();
@@ -5010,11 +5076,13 @@ async function boot() {
           fistWeapon:()=>([WEAPON.unarmed,WEAPON.brassKnuckle,WEAPON.golfClub,WEAPON.knife] as number[]).includes(weapons.inventory.selected),
           // CTaskSimpleShakeFist: ANIM_ID_FUCKU from the default group.
           shakeFist:()=>{const view=render.nativeCharacter;if(view&&!view.reactionName&&view.hasReaction('fucku'))view.playReaction('fucku');}})){playerCarHits.contacts++;if(hit.hurt){playerCarHits.hurt++;playerCarHits.hurtBy=hit.response.event.kind;}playerCarHits.last=hit.response.event.kind;}
+        applyPlayerDamageEvents();
         const controlsOff=playerControlsDisabled();
-        const axes = law.arrested||weapons.stealth||entryBusy||controlsOff?{x:0,y:0}:input.axes();
+        const gettingHit=render.nativeCharacter?.gettingHit;
+        const axes = law.arrested||weapons.stealth||entryBusy||controlsOff||gettingHit?{x:0,y:0}:input.axes();
         // At the wheel the touch stick steers on the iOS port's curve (stickSteering); on foot, and a pad's stick, read straight.
         const steerAxes='touchStick' in axes&&axes.touchStick?{...axes,x:stickSteering(axes.x)}:axes;
-        let jumpPressed=input.consume('Space')&&!law.arrested&&!weapons.stealth&&!entryBusy&&!controlsOff&&!padSwitchedOff('jump')&&!playerDown;
+        let jumpPressed=input.consume('Space')&&!law.arrested&&!weapons.stealth&&!entryBusy&&!controlsOff&&!padSwitchedOff('jump')&&!playerDown&&!gettingHit&&sim.knockdown===0;
         // CTaskSimplePlayerOnFoot::PlayerControlDucked (reversed): sprint, a jump press or an exit-vehicle press stands a
         // crouched CJ up (ClearTaskDuckSecondary). Only the ducked control runs that frame, so the press does not also jump.
         if(sim.player.crouched&&sim.player.grounded&&!law.arrested&&(jumpPressed||exitJustDown||input.down('ShiftLeft')||input.down('ShiftRight'))&&(duck.rolling||sim.setCrouched(false)))jumpPressed=false;
@@ -5036,10 +5104,11 @@ async function boot() {
         // PlayerControlZelda jumps only while the target button is up; PlayerControlZeldaWeapon, which moves CJ while a
         // hip-fired rifle's use-gun task runs, never does.
         const sprintPressedLeft=input.consume('ShiftLeft'),sprintPressedRight=input.consume('ShiftRight');
-        let controls:import('./simulation/Simulation').Controls = { ...axes, jetPack:!!sim.jetPack, jetPackInput:sim.jetPack?{accelerate:input.down('Space')&&!controlsOff&&!law.arrested,brake:(input.down('ShiftLeft')||input.down('ShiftRight'))&&!controlsOff&&!law.arrested}:undefined, cameraYaw: render.yaw, cameraPitch: Math.asin(Math.max(-1,Math.min(1,render.camera.getWorldDirection(fogReductionForward).y))), walk: input.down('AltLeft') || input.down('AltRight'), sprint: !controlsOff&&(input.down('ShiftLeft') || input.down('ShiftRight')),sprintJustPressed:!controlsOff&&(sprintPressedLeft||sprintPressedRight),playerSprintDisabled:playerSprintDisabled(),sprintDisabled:playerSprintDisabled()||!!((weapons.inventory.info()?.flags??0)&WEAPON_FLAG.heavy)||aimOverridesSprint&&weapons.aiming, jump: jumpPressed&&!input.down('MouseAim')&&hipGun===undefined&&!((weapons.inventory.info()?.flags??0)&WEAPON_FLAG.heavy),jumpHeld:input.down('Space')&&!controlsOff&&!law.arrested&&!padSwitchedOff('jump'),
+        let controls:import('./simulation/Simulation').Controls = { ...axes, jetPack:!!sim.jetPack, jetPackInput:sim.jetPack?{accelerate:input.down('Space')&&!controlsOff&&!law.arrested,brake:(input.down('ShiftLeft')||input.down('ShiftRight'))&&!controlsOff&&!law.arrested}:undefined, cameraYaw: render.yaw, cameraPitch: Math.asin(Math.max(-1,Math.min(1,render.camera.getWorldDirection(fogReductionForward).y))), walk:walkHeld(), sprint: !controlsOff&&(input.down('ShiftLeft') || input.down('ShiftRight')),sprintJustPressed:!controlsOff&&(sprintPressedLeft||sprintPressedRight),playerSprintDisabled:playerSprintDisabled(),sprintDisabled:playerSprintDisabled()||!!((weapons.inventory.info()?.flags??0)&WEAPON_FLAG.heavy)||aimOverridesSprint&&weapons.aiming, jump: jumpPressed&&!input.down('MouseAim')&&hipGun===undefined&&!((weapons.inventory.info()?.flags??0)&WEAPON_FLAG.heavy),jumpHeld:input.down('Space')&&!controlsOff&&!law.arrested&&!padSwitchedOff('jump'),
           // The touch settings' Auto climb (the port's MOB_ATC, on by default): its check is the pad's left stick pushed
           // forward past half (LeftStickY under -64), the touch stick or a played pad's.
-          autoClimb:touchScreen&&touchSettings.autoClimb&&!controlsOff&&!law.arrested&&(input.stick?.y??0)>64/128,exitVehicle:input.down('KeyF')&&!controlsOff&&!law.arrested&&!padSwitchedOff('enterCar'),parachute:weapons.parachute,facing:weapons.stealth?sim.player.heading:weapons.aiming&&(render.aiming||weapons.inventory.weapon.kind==='melee'&&!sim.player.crouched)?render.yaw+Math.PI:hipGun!==undefined?turnToward(sim.player.heading,render.yaw+Math.PI,step):undefined };
+          autoClimb:touchScreen&&touchSettings.autoClimb&&!controlsOff&&!law.arrested&&(input.stick?.y??0)>64/128,exitVehicle:input.down('KeyF')&&!controlsOff&&!law.arrested&&!padSwitchedOff('enterCar'),parachute:weapons.parachute,facing:weapons.stealth?sim.player.heading:targetFacing??(hipGun!==undefined?turnToward(sim.player.heading,render.yaw+Math.PI,step):undefined),
+          meleeFacing:canFireOnFoot&&!controlsOff&&!gettingHit?weapons.meleeFacing(aimAssistHandle):undefined };
         // The renderer also uses fixed transforms for attached and fly-by cameras. SetRealMoveAnim's
         // 0.7 sprint override belongs only to the active native MODE_FIXED, including a stunt camera.
         controls.cameraMode=render.fixedCamera?.nativeMode;
@@ -5238,10 +5307,29 @@ async function boot() {
           // CTaskSimpleClimb's finish blends IDLE in at 1000 and zeroes the move ratio: the run or sprint from before the
           // jump does not carry over the ledge.
           if(sim.climbsFinished!==climbsSeen){climbsSeen=sim.climbsFinished;render.nativeCharacter?.resetLocomotion();}
+          const hitShift=sim.player.grounded?render.nativeCharacter?.hitForwardShift(step):undefined;
+          const strikeStep=!held&&sim.player.grounded&&!sim.climbing?render.nativeCharacter?.meleeForwardStep(step):undefined;
+          const hitAttacker=render.nativeCharacter?.hitAttacker;
           const animated=sim.climbing?controls:render.nativeCharacter?.step(step, stepped, sim)??controls;
           let moved=(weapons.aiming||hipGun!==undefined)&&(controls.gunMove||controls.fightMove)&&!animated.animationMotion?controls:animated;
+          if(strikeStep&&moved.animationMotionSpace!=='world'){
+            const stride=moved.animationMotion;
+            moved={...moved,animationMotionSpace:'actor',animationMotion:{x:(stride?.x??0)*strikeStep.strideWeight,z:(stride?.z??0)*strikeStep.strideWeight+strikeStep.forward}};
+          }
+          const stealthMotion=weapons.stealthMotion(step);
+          if(stealthMotion)moved={...moved,x:0,y:0,sprint:false,jump:false,...stealthMotion};
+          if(gettingHit){
+            // CTaskSimpleBeHit::ProcessPed (0x620A20) updates the aiming rotation toward a frontal NPC attacker each frame.
+            const attacker=hitAttacker===undefined?undefined:pedestrians?.pedPosition(hitAttacker)?.position;
+            let facing:number|undefined;
+            if(attacker){
+              const dx=attacker.x-sim.player.position.x,dz=attacker.z-sim.player.position.z;
+              if(dx||dz)facing=turnToward(sim.player.heading,Math.atan2(dx,dz),step);
+            }
+            moved={...moved,x:0,y:0,facing,meleeFacing:undefined,animationMotion:hitShift===undefined?undefined:{x:0,z:hitShift},animationMotionSpace:'actor',holdMove:true};
+          }
           // CTaskSimpleSlideToCoord supplies the animation shift. The capsule resolves it against world collision.
-          if(scriptedSlide)moved={...moved,facing:scriptedSlide.facing,animationMotion:scriptedSlide.shift,animationMotionSpace:'world'};
+          if(scriptedSlide)moved={...moved,facing:scriptedSlide.facing,meleeFacing:undefined,animationMotion:scriptedSlide.shift,animationMotionSpace:'world'};
           if(playerDive){
            const view=render.nativeCharacter;
            if(sim.player.health<=0||sim.knockdown<=0||sim.climbing||view?.reactionName&&view.reactionName!=='ev_dive')playerDive=undefined;
@@ -5585,8 +5673,9 @@ async function boot() {
       broken.length=0;
       mission.refreshAttachments();
       // The crane arms' ropes (CObject::ProcessControlLogic) and CRopes::Update move the hooks and loads before their bodies sync.
-      mission.stepRopes(paused?0:dt*timeScale());
-      scriptObjectViews.update(mission.scriptObjects(),paused?0:dt*timeScale());
+      const objectStep=menuHeld||terrainPause||interiorTransfer||savedTransfer||savedTransferInstalling||scriptAreaHold?0:dt*timeScale();
+      mission.stepRopes(objectStep);
+      scriptObjectViews.update(mission.scriptObjects(),objectStep);
       {const c=render.camera.position;(ropeViews??=new NativeRopes(render.scene)).update(mission.ropes.visible({x:c.x,y:-c.z,z:c.y},ROPE_RENDER_RANGE));}
     }
     // CCamera's fixed mode, which the script takes and gives back. The browser keeps its own camera until the
@@ -5703,10 +5792,9 @@ async function boot() {
     let draw=true;
     if((!started||paused||arsenal.open)&&!navigation?.open){if(heldRedraws>0)heldRedraws--;else if(now-heldDrawnAt<HELD_REDRAW_MS)draw=false;if(draw)heldDrawnAt=now;}
     else heldRedraws=HELD_REDRAWS;
-    const scriptMouseMovement=input.takeScriptMouseMovement();
     if(draw){
     render.lighting.water.textureTimeMs=gameTimeMs;
-    render.update(dt, alpha, input, elapsed, paused||terrainPause||!!navigation?.open||arsenal.open);
+    render.update(dt, alpha, input, elapsed, paused||terrainPause||!!navigation?.open||arsenal.open, aimCameraPrepared);
     frameProfile.render+=performance.now()-tRender;frameProfile.frames++;}
     wantedHud.update(law,gameTimeMs);
     arsenal.update(weaponView.error,weaponView.crosshair);
@@ -7967,6 +8055,7 @@ async function boot() {
                  playerSequenceProgress:()=>playerTasks.progress,
                  scriptPedSequenceProgress:ped=>{const p=onFoot(ped);return p&&pedestrians?pedestrians.sequenceProgress(p):-1;},
                  clearPlayerTasks:(immediately,scriptName)=>{
+                  if(immediately)abortPlayerAttack();
                   // CASINO9's two exit paths converge on the task flush before the Shamal attachment.
                   // A skip can reach it before PLANE_EXIT starts, while the scripted Dodo is still frozen.
                   const plane=fleet?.occupiedPlane;
@@ -8311,14 +8400,14 @@ async function boot() {
                   return over;
                  },
                  clearScriptRiderClip:ped=>{const rider=asRider(ped);if(rider)rider.clip=undefined;},
-                 setPedFightingStyle:(ped,style,moves)=>{
+                 setPedFightingStyle:(ped,style,move)=>{
                   if(ped===undefined){
-                   weapons.inventory.fightingStyle=style;weapons.inventory.allowedAttackMoves=moves;progression.save();
+                   giveScriptMeleeAttack(weapons.inventory,style,move);progression.save();
                    // Fists and brass knuckles swing the style's own clips from here, so they are taken up again.
                    if(weapons.inventory.selected===0||weapons.inventory.selected===1)void weaponView.equip(weapons.inventory.selected);
                    return;
                   }
-                  const p=onFoot(ped);if(p)pedestrians?.setFightingStyle(p,style,moves);
+                  const p=onFoot(ped);if(p)pedestrians?.setFightingStyle(p,style,move);
                  },
                  setDarknessFilter:(enable,alpha)=>{postEffects.scriptDarknessFilterSwitch(enable,alpha);},
                  setHeatHazeFX:enable=>{postEffects.heatHazeFX=enable;},

@@ -29,7 +29,7 @@ export class Input {
   private scriptMouseX=0;private scriptMouseY=0;
   private drag = false;
   /** Left-button press point and time, to tell a click from a camera drag. */
-  private press?: { x: number; y: number; at: number; moved: number };
+  private press?: { at: number; moved: number; fired: boolean };
   /** Bumped by every key, button, wheel or mouse movement: CPad's last-touched time. */
   touches = 0;
   /** Letter keys in press order, for CCheat::AddToCheatString. */
@@ -58,7 +58,7 @@ export class Input {
     }, options);
     window.addEventListener('blur', () => this.clear(), options);
     canvas.addEventListener('mousedown', e => {
-      if(e.button===0){this.drag=true;this.holdPhysical('MouseFire');this.press={x:e.clientX,y:e.clientY,at:performance.now(),moved:0};}
+      if(e.button===0){this.drag=true;this.holdPhysical('MouseFire');this.press={at:performance.now(),moved:0,fired:false};}
       if(e.button===2)this.holdPhysical('MouseAim');
       if (e.button === 1) { e.preventDefault(); this.physical.add('MouseMiddle'); }
       canvas.focus();
@@ -69,7 +69,7 @@ export class Input {
         // SA's left button fires. Without pointer lock it also drags the camera, so a
         // short, nearly still press is the attack.
         const p=this.press;this.press=undefined;
-        if(p&&document.pointerLockElement!==canvas&&p.moved<6&&performance.now()-p.at<350)this.pressed.add('MouseClick');
+        if(p&&!p.fired&&document.pointerLockElement!==canvas&&p.moved<6&&performance.now()-p.at<350)this.pressed.add('MouseClick');
       }
       if(e.button===2)this.physical.delete('MouseAim');
       if (e.button === 1) this.physical.delete('MouseMiddle');
@@ -159,6 +159,10 @@ export class Input {
   takeScriptMouseMovement(){const result={x:this.scriptMouseX||this.lookX,y:this.scriptMouseY||this.lookY};this.scriptMouseX=this.scriptMouseY=0;return result;}
   /** The left button held without dragging the camera (under 6 pixels moved): without pointer lock, the fire button. */
   stillHold() { const p = this.press; return this.physical.has('MouseFire') && !!p && p.moved < 6; }
+  /** A press used as a trigger must not also become a click when released. */
+  claimMouseFire() { if (this.press) this.press.fired = true; }
+  /** A held press already used to fire, even if aim is released before the button is. */
+  get mouseFireClaimed() { return this.press?.fired === true; }
   consume(code: string) { const value = this.pressed.has(code); this.pressed.delete(code); return value; }
   get activeStick() {
     const stick = this.stick;

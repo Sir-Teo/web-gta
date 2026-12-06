@@ -1,5 +1,6 @@
 import { CHEATS, megaPunchBlow } from './nativeCheats';
 import {healthAfterFloat32,pedDamageFactor,scriptPedDamage,spendPedArmourFloat32} from '../ped/damage';
+import type {MeleeFight} from '../combat/nativeDamageAnim';
 import { characterMovement, liftedCharacterCenter } from './characterMovement';
 import { currentShapeCast } from './currentShapeCast';
 import { SimulationWorld } from './SimulationWorld';
@@ -60,6 +61,8 @@ export interface Controls { x: number; y: number; sprint: boolean; walk?: boolea
   gunMove?: { aimWithArm: boolean; moveAim: boolean; moveFire: boolean; firing: boolean; moveSpeed: number };
   /** CTaskSimpleFight's stance: a melee weapon targeted on foot, shuffling on the FightSh clips. */
   fightMove?: boolean; cameraYaw: number; facing?:number; parachute?:boolean;
+  /** CTaskSimpleFight's aiming rotation. CPed turns toward this heading at its normal rate. */
+  meleeFacing?: number;
   /** CTaskSimpleDuck's move clip and crouch-walk speed while crouched (see nativeDuck). */
   duck?: { clip: import('../locomotion/nativeDuck').DuckMoveClip; speed: number }; animationMotion?: { x: number; z: number }; animationMotionY?: number; animationMotionSpace?: 'world' | 'actor'; swimWater?: number;
   /** CTaskSimpleJetPack owns the ped: it flies on the pack's thrust and hangs in the idle pose. */
@@ -82,6 +85,11 @@ export class Simulation {
   readonly playerCollider: RAPIER.Collider;
   /** The last on-foot sweep: colliders it ran into and the requested horizontal velocity (m/s). */
   lastMove: { hits: number[]; velocity: { x: number; z: number } } = { hits: [], velocity: { x: 0, z: 0 } };
+  private clearPlayerSweep() { this.lastMove = { hits: [], velocity: { x: 0, z: 0 } }; }
+  forgetPlayerSweepHit(handle: number) {
+    const hit = this.lastMove.hits.indexOf(handle);
+    if (hit !== -1) this.lastMove.hits.splice(hit, 1);
+  }
   readonly character: RAPIER.KinematicCharacterController;
   cameraExcludedBody?:RAPIER.RigidBody;
   sunCollisionEligible?: (handle:number)=>boolean;
@@ -230,7 +238,8 @@ export class Simulation {
     if(this.ignoredBodyPairs.size||this.towBodyPairs.size)this.world.step(this.hookEvents,this.physicsHooks);
     else this.world.step();
   }
-  stepWorld(){this.beforeWorldStep?.();this.integrateWorld();this.afterWorldStep?.();}
+  stepWorld(){this.clearPlayerSweep();this.stepPhysics();}
+  private stepPhysics(){this.beforeWorldStep?.();this.integrateWorld();this.afterWorldStep?.();}
   /** Register new fixed colliders in Rapier's query broad phase before resuming a terrain hold. */
   refreshCollisionQueries(){
     const timestep=this.world.timestep;
@@ -283,6 +292,7 @@ export class Simulation {
     if (this.player.swimming && this.fall.falling) this.fall = { minVz: 0, falling: false };
     // Held (a cutscene's window elsewhere), the player stands where he is, as a ped with no collision loaded under
     // him waits for it (m_bIsStaticWaitingForCollision).
+    if (this.playerFrozen || this.playerHeld) this.clearPlayerSweep();
     if(this.playerFrozen){
       // CPhysical::ApplyMoveSpeed/ApplyTurnSpeed clear speed under bDontApplySpeed. Scripts can still place the ped.
       this.collisionPush={x:0,z:0};this.collisionShift={x:0,z:0};this.player.speed=0;this.player.verticalSpeed=0;this.player.jumpMomentum={x:0,z:0};
@@ -291,7 +301,7 @@ export class Simulation {
     else if (this.playerHeld) { this.collisionPush = { x: 0, z: 0 }; this.collisionShift = { x: 0, z: 0 }; }
     else if (this.climb) { this.collisionPush = { x: 0, z: 0 }; this.collisionShift = { x: 0, z: 0 }; this.stepClimb(dt, controls); }
     else this.moveCharacter(dt, controls);
-    this.stepWorld();
+    this.stepPhysics();
     const center = this.playerBody.translation();
     this.player.position = { x: center.x, y: center.y - this.playerCenterHeight, z: center.z };
     // Fallen out of the world: only far below the lowest ground (the sea floor is above -50). The earlier rule,
@@ -371,7 +381,7 @@ export class Simulation {
   playerProofs?:PhysicalProofs;
   /** CPed::Say of a pain context for the player (the host plays it in CJ's PAIN_A voice). */
   onPlayerPain?: (context: PlayerPainContext) => void;
-  damagePlayer(amount: number, bypassArmour = false, event?: { weapon: number; from?: { x: number; z: number }; fall?: boolean; fight?: { move: number }; piece?: number;
+  damagePlayer(amount: number, bypassArmour = false, event?: { weapon: number; from?: { x: number; z: number }; attackerHandle?: number; fall?: boolean; fight?: MeleeFight; piece?: number;
     /** The damager is a ped CJ is friendly with (CPedIntelligence::IsFriendlyWith, either way round). */ friendly?: boolean;
     /** CTaskSimplePlayerOnFire's ComputeFireDamage: health only, a CEventDamage only once it kills. */ burning?: boolean }) {
     // CEventDamage::AffectsPed rejects damage to a dead ped. Repeated hazards
@@ -427,7 +437,7 @@ export class Simulation {
     this.onPlayerPain?.('deathLow');
   }
   /** CEventDamage for the player, for the reaction the renderer plays (ComputeDamageAnim / ComputeDeathAnim). */
-  damageEvents: { weapon: number; from?: { x: number; z: number }; fall?: boolean; fight?: { move: number }; piece?: number; armour: number; health: number; died: boolean; inAirTask?: boolean }[] = [];
+  damageEvents: { weapon: number; from?: { x: number; z: number }; attackerHandle?: number; fall?: boolean; fight?: MeleeFight; piece?: number; armour: number; health: number; died: boolean; inAirTask?: boolean }[] = [];
   /** Whether the player's active task is CTaskSimpleJump, CTaskSimpleInAir or CTaskSimpleLand as a damage event is
    * raised (the host reads it from the character), since the reaction is played a frame or more later. */
   playerInAirTask?: () => boolean;
@@ -603,13 +613,14 @@ export class Simulation {
     // CPed::CalculateNewVelocity (reVC Ped.cpp; SA's is unreversed) turns the ped toward it at the heading change
     // rate every frame it is in control, stick or no stick: a tap sideways swings CJ all the way round. In the air no
     // on-foot task steers.
-    if (this.turnTarget !== undefined && !held && this.player.health > 0 && (this.player.grounded || controls.parachute)) {
-      const remaining = angleDelta(this.player.heading, this.turnTarget);
+    const turnTarget=controls.meleeFacing??this.turnTarget;
+    if (turnTarget !== undefined && !held && this.player.health > 0 && (this.player.grounded || controls.parachute)) {
+      const remaining = angleDelta(this.player.heading, turnTarget);
       this.player.heading += clamp(remaining, -playerTurnStep(dt), playerTurnStep(dt));
-      if (Math.abs(remaining) <= playerTurnStep(dt)) this.turnTarget = undefined;
+      if (controls.meleeFacing!==undefined||Math.abs(remaining)<=playerTurnStep(dt)) this.turnTarget = undefined;
     }
     // PlayerControlZeldaWeapon and the aimed tasks set m_fAimingRotation from the camera, not the stick.
-    if(controls.facing!==undefined){this.player.heading=controls.facing;this.turnTarget=undefined;}
+    if(controls.facing!==undefined&&controls.meleeFacing===undefined){this.player.heading=controls.facing;this.turnTarget=undefined;}
     this.turnFrom = this.player.heading;
     if (this.jetPack && !this.jetPack.finished) return this.moveJetPack(dt, controls);
     if (this.player.swimming && this.player.health > 0) return this.moveSwimming(dt, controls);
@@ -776,14 +787,18 @@ export class Simulation {
    * (CTaskSimpleInAir's minimum speed) and a knockdown's CTaskComplexFallAndGetUp, so none of them carries on from where
    * he was; m_vecMoveSpeed is reset, so no fall speed, jump momentum or push lands with him (the next step finds the
    * ground, bIsStanding's part, without a landing).
-   * `onFlushPlayerTasks` lets the host drop the fall and get-up clips with the task. */
+   * `onFlushPlayerTasks` lets the host clear its weapon task and any interrupted get-up. */
   flushPlayerTasks() {
+    // CPed::Teleport clears the old collision entity and move speed before rejoining the world.
+    this.clearPlayerSweep();
     this.recoverScriptedOrigin = false;
     this.climb = undefined; this.jumpGlide = undefined; this.hitHead = 0; this.fall = { minVz: 0, falling: false };
     this.player.verticalSpeed = 0; this.player.jumpMomentum = { x: 0, z: 0 }; this.collisionPush = { x: 0, z: 0 }; this.collisionShift = { x: 0, z: 0 };
-    if (this.player.health > 0 && this.knockdown > 0) { this.knockdown = 0; this.knockdownGetUp = 0; this.onFlushPlayerTasks?.(); }
+    const gettingUp = this.player.health > 0 && this.knockdown > 0;
+    if (gettingUp) { this.knockdown = 0; this.knockdownGetUp = 0; }
+    this.onFlushPlayerTasks?.(gettingUp);
   }
-  onFlushPlayerTasks?: () => void;
+  onFlushPlayerTasks?: (gettingUp: boolean) => void;
   private startClimb(launch: boolean, dt: number, controls: Controls) {
     const world = this.climbWorld, durations = this.climbDurations;
     // Both the launch and the in-air test need CGame::CanSeeOutSideFromCurrArea: no climbing inside interiors.
@@ -802,9 +817,15 @@ export class Simulation {
   /** One frame of the climb: the animation update, ProcessPed, then the move speed it set. */
   private stepClimb(dt: number, controls: Controls) {
     const task = this.climb!, timeStep = dt * 50, ped = this.nativePed();
+    const previousPosition = ped.position;
     task.updateAnim(dt);
     if (this.player.health <= 0) task.abort(ped);
     const done = task.process(ped, { jump: !!controls.jumpHeld, jumpJustDown: controls.jump, exitVehicle: !!controls.exitVehicle, autoClimb: !!controls.autoClimb }, this.climbWorld!, timeStep) || task.finished;
+    // ProcessPed uses SetPosn on a new climb height. Only the separate move speed belongs in the kinematic step.
+    if (ped.position !== previousPosition) {
+      const { x, y, z } = ped.position;
+      this.playerBody.setTranslation({ x, y: z - 1 + this.playerCenterHeight, z: -y }, true);
+    }
     // Standing on the top, the ground stops the finish's small downward speed.
     const fall = done && task.standing ? 0 : ped.moveSpeed.z * timeStep;
     const center = { x: ped.position.x + ped.moveSpeed.x * timeStep, y: ped.position.z + fall - 1 + this.playerCenterHeight, z: -(ped.position.y + ped.moveSpeed.y * timeStep) };
@@ -812,7 +833,7 @@ export class Simulation {
     this.player.heading = ped.heading + Math.PI;
     // CTaskSimpleClimb::StartAnim's finish leaves the ped still with a zero move blend.
     this.player.speed = 0; this.player.moveBlend = 0; this.player.grounded = false; this.player.verticalSpeed = 0;
-    this.lastMove = { hits: [], velocity: { x: 0, z: 0 } };
+    this.clearPlayerSweep();
     if (!done) return;
     this.climb = undefined;
     // CTaskSimpleClimb::StartAnim's CLIMB_FINISHED / FINISHED_V: IDLE at 1000 wipes the move anims (the renderer resets

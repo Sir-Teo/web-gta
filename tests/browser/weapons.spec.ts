@@ -50,13 +50,17 @@ test('camera downloads a photo in its first-person mode, vision toggles and snip
  await equip(34);await page.mouse.down({button:'right'});await expect(page.locator('.weapon-crosshair.native-scope')).toBeVisible();await page.screenshot({path:'artifacts/weapons-scope.png'});await page.mouse.up({button:'right'});await expect(page.locator('.weapon-crosshair')).toBeHidden();
 });
 
-test('native parachute canopy binds, deploys, and limits descent',async({page})=>{
+test('native parachute deploys and stays equipped when weapon data arrives',async({page})=>{
  await page.goto('/models.html');const result=await page.evaluate(async()=>{
   const [{openWorldPedestrians},{NativeCharacter},{WeaponSystem},{WeaponView},{Simulation},{THREE,RAPIER}]=await Promise.all(['/src/assets/worldPedestrians.ts','/src/render/NativeCharacter.ts','/src/weapons/WeaponSystem.ts','/src/weapons/WeaponView.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
   await RAPIER.init();const base=new URL('/play/world/',location.href).href,catalog=await openWorldPedestrians(base),owner=new NativeCharacter(catalog.models[0]),scene=new THREE.Scene(),sim=new Simulation();scene.add(owner.root);owner.setAmbient([1,1,1]);
   sim.respawn={x:0,y:20,z:0};sim.resetPlayer();sim.player.grounded=false;sim.player.verticalSpeed=-20;
-  const weapons=new WeaponSystem(sim,()=>undefined,()=>undefined),view=new WeaponView(scene,()=>owner,base,weapons);weapons.inventory.give(46,1);weapons.inventory.select(46);await view.equip(46);
+  const weapons=new WeaponSystem(sim,()=>undefined,()=>undefined);
+  const installNative=weapons.installNative.bind(weapons);
+  const nativeReady=new Promise<()=>void>(resolve=>{weapons.installNative=(data:unknown)=>resolve(()=>installNative(data));});
+  const view=new WeaponView(scene,()=>owner,base,weapons);weapons.inventory.give(46,1);weapons.inventory.select(46);await view.equip(46);
   if(view.error)throw new Error(view.error);weapons.fire({origin:{x:0,y:22,z:2},direction:{x:0,y:0,z:-1}});
+  (await nativeReady)();
   for(let i=0;i<30;i++){weapons.tick(1/60);const controls={x:0,y:0,jump:false,sprint:false,cameraYaw:0,parachute:weapons.parachute};owner.step(1/60,controls,sim);sim.step(1/60,controls);view.update();owner.update(sim,1);}
   const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(800,600);renderer.setClearColor(0x5688a6);renderer.domElement.id='chute-preview';renderer.domElement.style.cssText='position:fixed;inset:0;z-index:9999';document.body.append(renderer.domElement);
   const camera=new THREE.PerspectiveCamera(45,4/3,.1,100);camera.position.set(10,sim.player.position.y+4,10);camera.lookAt(0,sim.player.position.y+3,0);renderer.render(scene,camera);
@@ -108,8 +112,8 @@ test('native reload clips bind and upper-body weapon poses preserve walking legs
  });expect(result.loaded).toHaveLength(10);expect(result.firstLeg).toEqual(result.walkingLeg);expect(result.reloadLeg).toEqual(result.plainReloadLeg);expect(result.nextLeg).not.toEqual(result.firstLeg);expect(result.aimHand).not.toEqual(result.plainHand);expect(result.reloadA).not.toEqual(result.reloadB);expect(result.reload).toBeNull();
 });
 
-test('knife stealth kills follow the native stealth_kn sequence from behind',async({page})=>{
- test.setTimeout(120000);await page.goto('/models.html');const result=await page.evaluate(async()=>{
+for(const meleeProof of [false,true])test(`knife stealth damage follows the native sequence from behind (melee proof: ${meleeProof})`,async({page})=>{
+ test.setTimeout(120000);await page.goto('/models.html');const result=await page.evaluate(async meleeProof=>{
   const [{WorldPedestrians},{WeaponSystem},{Simulation},{readWeaponData},{THREE,RAPIER}]=await Promise.all(['/src/simulation/WorldPedestrians.ts','/src/weapons/WeaponSystem.ts','/src/simulation/Simulation.ts','/src/weapons/weaponData.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
   await RAPIER.init();const sim=new Simulation(),scene=new THREE.Scene(),base=new URL('/play/world/',location.href).href;
   sim.world.createCollider(RAPIER.ColliderDesc.cuboid(200,.5,200).setTranslation(2490,12,1680));sim.respawn={x:2490,y:12.55,z:1680};sim.resetPlayer();sim.world.step();
@@ -119,18 +123,38 @@ test('knife stealth kills follow the native stealth_kn sequence from behind',asy
    for(let i=0;i<300&&!crowd.snapshot().people.length;i++){crowd.update(i*1600);await new Promise(r=>setTimeout(r,20));}
    const victim=crowd.snapshot().people.find((p:any)=>p.state==='walk');if(!victim)throw new Error('No civilian');
    const behind={x:victim.position.x-Math.sin(victim.heading)*1.6,y:victim.position.y,z:victim.position.z-Math.cos(victim.heading)*1.6};
-   sim.player.position={...behind};sim.playerBody.setTranslation({...behind,y:behind.y+.9},true);sim.player.grounded=true;sim.player.speed=0;sim.world.step();
+   sim.player.position={...behind};sim.playerBody.setTranslation({...behind,y:behind.y+.9},true);sim.player.grounded=true;sim.player.speed=0;sim.player.heading=victim.heading;sim.world.step();
    weapons.inventory.give(4,1);weapons.inventory.select(4);weapons.aiming=true;const front={...behind,z:behind.z+.1};
    const inFront=crowd.stealthTarget({x:victim.position.x+Math.sin(victim.heading)*1.6,y:victim.position.y,z:victim.position.z+Math.cos(victim.heading)*1.6});
+   const wall=sim.world.createCollider(RAPIER.ColliderDesc.ball(.3).setTranslation((behind.x+victim.position.x)/2,behind.y+1,(behind.z+victim.position.z)/2));
+   sim.world.step();
+   const throughWall=crowd.stealthTarget(behind)?.id===victim.id;
+   sim.world.removeCollider(wall,true);sim.world.step();
    for(let i=0;i<6;i++)weapons.tick(1/60);const ready=weapons.stealthReady;
    const kills:any[]=[];crowd.onKill=(k:any)=>kills.push(k);
+   const target=(crowd as any).people.find((p:any)=>p.id===victim.id);
+   const duration=target.view.reactionDuration('kill_knife_ped_damage');
    const started=weapons.fire({origin:front,direction:{x:0,y:0,z:1}});const during=crowd.snapshot().people.find((p:any)=>p.id===victim.id).state;
-   let states:string[]=[];for(let i=0;i<200;i++){weapons.tick(1/60);crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();states.push(crowd.snapshot().people.find((p:any)=>p.id===victim.id).state);}
-   const gap=Math.hypot(sim.player.position.x-victim.position.x,sim.player.position.z-victim.position.z);
-   return {inFront:!!inFront,ready,started,during,final:states.at(-1),stealthCleared:!weapons.stealth,gap,kills:kills.filter(k=>k.id===victim.id).map(k=>k.byPlayer)};
+   const states:string[]=[];let gap=Infinity;
+   for(let i=0;i<360;i++){
+    if(i===45&&meleeProof)target.proofs={bullet:false,fire:false,explosion:false,collision:false,melee:true};
+    weapons.tick(1/60);crowd.beforeStep(1/60,[]);sim.step(1/60,{x:0,y:0,cameraYaw:0,sprint:false,jump:false,...weapons.stealthMotion(1/60)});crowd.afterStep();
+    states.push(crowd.snapshot().people.find((p:any)=>p.id===victim.id).state);
+    if(i===45)gap=Math.hypot(sim.player.position.x-victim.position.x,sim.player.position.z-victim.position.z);
+   }
+   return {inFront:!!inFront,throughWall,ready,started,during,final:states.at(-1),firstDeath:states.indexOf('dead'),duration,
+    stealthCleared:!weapons.stealth,gap,health:target.health,kills:kills.filter(k=>k.id===victim.id).map(k=>k.byPlayer)};
   }finally{weapons.dispose();crowd.dispose();sim.dispose();}
- });
- expect(result.inFront).toBe(false);expect(result.ready).toBeGreaterThan(1/16);expect(result.started).toBe(true);expect(result.during).toBe('stealth');expect(result.final).toBe('dead');expect(result.gap).toBeLessThan(1.4);
+ },meleeProof);
+ expect.soft(result.inFront).toBe(false);expect.soft(result.throughWall).toBe(false);
+ expect(result.ready).toBeGreaterThan(1/16);expect(result.started).toBe(true);expect(result.during).toBe('stealth');
+ expect(result.gap).toBeLessThan(1.4);expect(result.stealthCleared).toBe(true);
+ if(meleeProof){
+  expect(result.firstDeath).toBe(-1);expect(result.health).toBeGreaterThan(0);expect(result.final).toBe('walk');expect(result.kills).toEqual([]);
+  return;
+ }
+ expect(result.final).toBe('dead');
+ expect(Math.abs((result.firstDeath+1)/60-result.duration)).toBeLessThanOrEqual(1/60+1e-5);
  // CTaskSimpleStealthKill kills through a CEventDamage from the attacker: the player's kill, reported once.
  expect(result.kills).toEqual([true]);
 });

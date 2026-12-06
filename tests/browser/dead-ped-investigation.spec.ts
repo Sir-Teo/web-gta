@@ -24,7 +24,7 @@ test('a stealth kill sends a ped who saw it to investigate the body: stand, run 
    stand(victim,o.x,o.z,0);stand(watcher,o.x,o.z+5,Math.PI);stand(behind,o.x,o.z-5,Math.PI);stand(far,o.x,o.z+12,Math.PI);stand(weak,o.x+6,o.z,-Math.PI/2);
    const seq=[.5,.3,.95];let k=0;crowd.deadPedRandom=()=>seq[k++]??.5;
    for(let i=0;i<5;i++)tick();
-   victim.stealth=0;
+   crowd.stealthKill(victim.id,{x:o.x,z:o.z-1});
    let died=-1;for(let i=0;i<300;i++){tick();if(victim.health<=0){died=i;break;}}
    const atDeath={died,draws:k,watcher:watcher.investigate?.phase??null,behind:behind.investigate?.phase??null,far:far.investigate?.phase??null,weakFlee:weak.flee,weakSafe:weak.fleePlayer?.safe??null,weakInvestigate:weak.investigate?.phase??null};
    const phases:string[]=[];let lookDist=Infinity,looked=false,gesture=false,lookAtBody=false,minDist=Infinity,goStart=-1,goEnd=-1,lookFrames=0,endAt=-1;

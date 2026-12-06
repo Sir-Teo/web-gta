@@ -28,12 +28,26 @@ test('the dock crane hangs its magnet on a rope whose height the script reads an
   ({gap:Math.hypot(h.hook!.position.x-h.top.x,h.hook!.position.y-h.top.y,h.hook!.position.z-h.top.z),reach:(31-h.wound)*h.spacing});
  const r1=reach(first);
  expect(r1.gap).toBeLessThan(r1.reach+.5);expect(first.hook!.position.z).toBeLessThan(first.top.z-5);
- // SET_ROPE_HEIGHT_FOR_OBJECT 0.2 lets out more of it: fewer nodes wound, the magnet lower.
+ // Stage a length change while the map holds the world. It should only move the hook after play resumes.
+ await page.keyboard.press('KeyM');
+ const map=page.locator('.world-map-panel');
+ await expect(map).toBeVisible();
+ const gameTime=()=>page.evaluate(()=>(window as any).__game.gameTimeMs() as number);
+ const heldTime=await gameTime(),heldRope=(await rope())!;
+ const frames=()=>page.evaluate(()=>(window as any).__game.state().frameProfile.frames as number);
+ const before=await frames();
  await page.evaluate((h:number)=>(window as any).__game.missionForProfiling().runtime.world.setRopeHeightForObject(h,.2),arm!);
+ await expect.poll(frames).toBeGreaterThanOrEqual(before+5);
+ expect(await gameTime()).toBe(heldTime);
+ expect(await rope()).toMatchObject({wound:heldRope.wound,end:heldRope.end,hook:heldRope.hook});
+ await test.info().attach('crane held by the map',{body:await page.screenshot(),contentType:'image/png'});
+ await page.keyboard.press('KeyM');
+ await expect(map).toBeHidden();
  await page.waitForTimeout(3000);
  const second=(await rope())!;
  expect(second.height).toBeCloseTo(.2,5);expect(second.wound).toBe(6);
  expect(second.hook!.position.z).toBeLessThan(first.hook!.position.z-2);
  expect(reach(second).gap).toBeLessThan(reach(second).reach+.5);
+ await test.info().attach('crane after resuming',{body:await page.screenshot(),contentType:'image/png'});
  expect(errors).toEqual([]);
 });

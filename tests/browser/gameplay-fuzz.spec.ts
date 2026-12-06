@@ -64,14 +64,14 @@ test('gameplay fuzz',async({page})=>{
     case 'aimFire':{
      const weapon=pick([22,24,25,28,30,31,35]);await page.evaluate(w=>{const g=(window as any).__game,m=g.missionForProfiling();m.runtime.world.givePedWeapon(1,w,500);m.runtime.world.setPedCurrentWeapon(1,w);},weapon);
      await page.mouse.down({button:'right'});await page.waitForTimeout(400);await page.mouse.down();await hold([dir],1500,episode,place,actions);await page.mouse.up();await page.mouse.up({button:'right'});break;}
-    case 'punch':await page.evaluate(()=>{const g=(window as any).__game,m=g.missionForProfiling();m.runtime.world.setPedCurrentWeapon(1,0);});for(let i=0;i<4;i++){await page.keyboard.press('KeyR');await page.waitForTimeout(300);}await check(episode,place,actions);break;
+    case 'punch':await page.evaluate(()=>{const g=(window as any).__game,m=g.missionForProfiling();m.runtime.world.setPedCurrentWeapon(1,0);});await page.waitForFunction(()=>(window as any).__game.weapons().ready);for(let i=0;i<4;i++){await page.keyboard.press('ControlLeft');await page.waitForTimeout(300);}await check(episode,place,actions);break;
     case 'spawnDrive':{
      await page.evaluate(m=>(window as any).__game.spawnVehicle(m),pick([596,481,522,510,471,400,411,560]));await page.waitForTimeout(2500);
      await page.keyboard.press('KeyF');await page.waitForTimeout(3000);
      await hold(['KeyW',pick(['KeyA','KeyD'])],3000+rand()*3000,episode,place,actions);await page.keyboard.press('KeyF');await page.waitForTimeout(2500);await check(episode,place,actions);break;}
     case 'jackNearest':await page.keyboard.press('KeyF');await page.waitForTimeout(5000);await check(episode,place,actions);await page.keyboard.press('KeyF');await page.waitForTimeout(2500);break;
     case 'fallFromHeight':await page.evaluate(()=>{const g=(window as any).__game,p=g.sim.player.position;g.placePlayer(p.x,p.y+25,p.z);});await hold([],4000,episode,place,actions);break;
-    case 'grenade':await page.evaluate(()=>{const g=(window as any).__game,m=g.missionForProfiling();m.runtime.world.givePedWeapon(1,16,5);m.runtime.world.setPedCurrentWeapon(1,16);});await page.mouse.down();await page.waitForTimeout(600);await page.mouse.up();await hold([],3000,episode,place,actions);break;
+    case 'grenade':await page.evaluate(()=>{const g=(window as any).__game,m=g.missionForProfiling();m.runtime.world.givePedWeapon(1,16,5);m.runtime.world.setPedCurrentWeapon(1,16);});await page.waitForFunction(()=>(window as any).__game.weapons().ready);await hold(['ControlLeft'],600,episode,place,actions);await hold([],3000,episode,place,actions);break;
     case 'wanted':await page.evaluate(()=>(window as any).__game.setWantedLevel(2));await hold([dir],4000,episode,place,actions);await page.evaluate(()=>(window as any).__game.setWantedLevel(0));break;
    }
   }

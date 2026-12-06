@@ -28,6 +28,8 @@ import type { Controls, Simulation } from '../simulation/Simulation';
 import { NativeMoveAnims, type MoveClip } from '../animation/nativeMoveAnims';
 import { NativeGunMoveAnims, GUN_MOVES, type GunMoveClip } from '../animation/nativeGunMoveAnims';
 import type { DuckMoveClip } from '../locomotion/nativeDuck';
+import { BE_HIT_BLEND_RATE } from '../combat/nativeDamageAnim';
+import { FIGHT_ATTACK_BLEND_RATE, MELEE_SWING_CLIPS } from '../simulation/nativeMelee';
 export interface CharacterClip { clip: NativeAnimation; track?: number; forwardMotion?: boolean }
 /** Swim roles by CTaskSimpleSwim clip: tread and glide hold station. */
 export type SwimAction = 'swimTread' | 'swimBreast' | 'swimCrawl' | 'swimUnder' | 'swimGlide' | 'swimDive';
@@ -49,6 +51,7 @@ const FIGHT_ACTIONS: Record<GunMoveClip, Action> = { stand: 'fightIdle', idle: '
 const MOVE_CLIPS = ['idle', 'walkStart', 'walk', 'run', 'sprint', 'runStop', 'runStopR'] as const;
 const LOOPED_MOVES = new Set<MoveClip>(['idle', 'walk', 'run', 'sprint']);
 const idleAction = (action: Action) => action === 'idle' || action === 'crouchIdle' || action === 'gunStand' || action === 'fightIdle' || action === 'swimTread' || action === 'swimGlide' || action === 'swimDive';
+const upperBodyBone = (id: number) => id >= 2 && id <= 5 || id >= 21 && id <= 36;
 const launchAction = (action: Action) => action === 'launch' || action === 'launchRight';
 const landingAction = (action: Action) => action === 'landing' || action === 'landingMoving';
 const airborneAction = (action: Action) => action === 'airborne' || action === 'fallGlide';
@@ -59,6 +62,14 @@ const rollAction = (action: Action) => action === 'crouchRollL' || action === 'c
 const DUCK_ACTIONS = { fwd: 'crouchWalk', bwd: 'crouchWalkBack', rollL: 'crouchRollL', rollR: 'crouchRollR', stop: 'crouchIdle' } as const satisfies Record<DuckMoveClip, Action>;
 const TRANSITION_SECONDS = .18;
 const entityLightPosition=new Vector3();
+/** AnimAssocDescriptions marks HIT_FRONT, HIT_WALK and the combo hits for forward velocity extraction. */
+const FORWARD_HIT_CLIPS=new Set(['hit_front','hit_walk','hit_gun_butt',
+  ...Object.values(MELEE_SWING_CLIPS).flatMap(combo=>combo.hits.map(name=>name.toLowerCase()))]);
+/** aWeaponDescs4/5 give forward extraction to FIGHT_1..3. Only the kung fu group uses it on FIGHT_M. */
+const FORWARD_SWING_CLIPS=new Set(['gun_butt','gun_butt_crouch','fightc_m',
+  ...Object.values(MELEE_SWING_CLIPS).flatMap(combo=>combo.attacks.map(name=>name.toLowerCase()))]);
+type ReactionPose={name:string;time:number;loop:boolean;keepMovingLegs?:boolean};
+type CharacterPoseState=Pick<Simulation,'player'>&Partial<Pick<Simulation,'knockdown'>>;
 /** Session-local native locomotion. The simulation owns time and physical position. */
 export class NativeCharacter {
   readonly root = new Group();
@@ -299,15 +310,24 @@ export class NativeCharacter {
   get carryPoseName(){return this.carryPose;}
   /** The script or reaction clip on top of the move: CAnimBlendAssociation's m_fCurrentTime and m_fSpeed, with the
    * clip time it is let go at (Infinity while held). */
-  private reaction?: {name:string;time:number;end:number;speed:number;loop:boolean;
+  private reaction?: ReactionPose & {end:number;speed:number;
+    hitTask?:boolean;
+    forwardBlend?:number;
+    hitAttacker?:number;
     /** ANIMATION_IS_PLAYING cleared (SET_CHAR_ANIM_PLAYING_FLAG): the clip holds its frame, its speed kept. */
     stopped?:boolean};
+  fadingThrowPose?:()=>{name:string;time:number;remaining:number;initialBlend:number}|undefined;
+  private throwBasePose?:PoseTransition;
+  private outgoingThrowPose?:PoseTransition;
+  private meleeBlendPose?:PoseTransition;
   installReactions(clips:Record<string,NativeAnimation>,upperBody=false) {
     for(const [name,source] of Object.entries(clips)){
       const own=withoutForeignTracks(this.source.model,source);
-      const clip=upperBody?{...own,tracks:own.tracks.filter(t=>t.boneId>=2&&t.boneId<=5||t.boneId>=21&&t.boneId<=36)}:own;
+      const clip=upperBody?{...own,tracks:own.tracks.filter(t=>upperBodyBone(t.boneId))}:own;
       const track=clip.tracks.findIndex(t=>t.boneId===0&&t.translations);
-      this.reactions.set(name,bindAnimation(this.source.model,this.owner.root,clip,track>=0?{track,axes:['x','y']}:undefined));
+      const nativeName=source.name.toLowerCase();
+      const axes=FORWARD_HIT_CLIPS.has(nativeName)||FORWARD_SWING_CLIPS.has(nativeName)?['y'] as const:['x','y'] as const;
+      this.reactions.set(name,bindAnimation(this.source.model,this.owner.root,clip,track>=0?{track,axes}:undefined));
     }
   }
   /** Stop the current reaction and restore the pose it overrode. */
@@ -315,11 +335,19 @@ export class NativeCharacter {
   /** Named animations use the same clock on foot and in a vehicle. */
   stepReaction(dt:number){
     const reaction=this.reaction;if(!reaction)return;
+    if(reaction.forwardBlend!==undefined)reaction.forwardBlend=Math.min(1,reaction.forwardBlend+(reaction.hitTask?BE_HIT_BLEND_RATE:FIGHT_ATTACK_BLEND_RATE)*dt);
     if(!this.reactionPaused&&!reaction.stopped)reaction.time+=dt*reaction.speed;
     if(reaction.time>=reaction.end)this.clearReaction();
   }
   /** The reaction clip playing, if any. */
   get reactionName(){return this.reaction?.name;}
+  /** A CTaskSimpleBeHit owns the character until its animation finishes. */
+  get gettingHit(){return !!this.reaction?.hitTask;}
+  get hitAttacker(){return this.reaction?.hitAttacker;}
+  /** The physical response owns the animated body while weapon state continues to update. */
+  canPlayWeaponPose(sim:CharacterPoseState){
+    return !this.gettingHit&&(sim.knockdown??0)<=0&&sim.player.health>0;
+  }
   /** The current reaction's clip has played to its end (true with none playing): CTaskSimpleDie's m_dieAnimFinished. */
   get reactionPlayedOut(){const r=this.reaction;if(!r)return true;return r.time>=(this.reactions.get(r.name)?.duration??0);}
   /** How far through the clip the reaction is, from nothing to one (m_fCurrentTime over the hierarchy's total time):
@@ -363,6 +391,21 @@ export class NativeCharacter {
   /** The root's X (to the right) and Y (ahead) movement a reaction clip extracts between two of its times: the moving
    * shift CAnimBlendAssociation hands the ped for a clip that moves it. Nothing for a clip not installed. */
   reactionClipMotion(name:string,from:number,to:number){const motion=this.reactions.get(name)?.rootMotion;return motion?motion.delta(from,to,false,new Vector3()):new Vector3();}
+  /** RpAnimBlend updates the association's blend first, then extracts its weighted forward velocity. */
+  private forwardReactionStep(dt:number){
+    const r=this.reaction;
+    if(r?.forwardBlend===undefined||this.reactionPaused||r.stopped)return undefined;
+    const next=Math.min(r.end,r.time+dt*r.speed),blend=Math.min(1,r.forwardBlend+(r.hitTask?BE_HIT_BLEND_RATE:FIGHT_ATTACK_BLEND_RATE)*dt);
+    return {forward:this.reactionClipMotion(r.name,r.time,next).y*blend,strideWeight:1-blend};
+  }
+  hitForwardShift(dt:number){return this.gettingHit?this.forwardReactionStep(dt)?.forward:undefined;}
+  meleeForwardStep(dt:number){return this.gettingHit?undefined:this.forwardReactionStep(dt);}
+  /** Sample a reaction on the current simulation pose for a bone query between draws. */
+  reactionBoneMatrix(sim:Pick<Simulation,'player'>,name:string,time:number,bone:number){
+    if(this.vehicleClip||!this.hasReaction(name)||!this.bone(bone))return undefined;
+    this.update(sim,1,{name,time,loop:false});
+    return this.boneMatrix(bone);
+  }
   /** `loop` wraps the clip (an ANIMATION_LOOPED association); otherwise it stops on its last frame. */
   playReaction(name:string,duration?:number,fitDuration=false,startSeconds=0,loop=false,rate=1) {
     const binding=this.reactions.get(name);if(!binding)return;
@@ -370,6 +413,27 @@ export class NativeCharacter {
     const speed=(fitDuration&&duration?binding.duration/duration:1)*rate;
     this.reaction={name,time:startSeconds*speed,end:(duration??binding.duration)*speed,speed,loop};
   }
+  /** A forward swing blends its footwork with the standing pose or shuffle. */
+  playMeleeReaction(name:string,ground=false,advances=!ground){
+    const binding=this.reactions.get(name);
+    if(!binding)return;
+    this.playReaction(name);
+    this.reaction!.keepMovingLegs = !ground;
+    if(advances&&binding.rootMotion)this.reaction!.forwardBlend=0;
+  }
+  clearMeleeReaction() {
+    if (this.reaction?.keepMovingLegs !== undefined) this.clearReaction();
+  }
+  playHitReaction(name:string,attackerHandle?:number){
+    if(!this.hasReaction(name))return;
+    this.playReaction(name);
+    this.reaction!.hitTask=true;
+    if(FORWARD_HIT_CLIPS.has(name))this.reaction!.forwardBlend=0;
+    this.reaction!.hitAttacker=attackerHandle;
+  }
+  private movingOnFoot = false;
+  private readonly isUpperBodyTarget = (target: Object3D) =>
+    upperBodyBone(this.source.model.frames[target.userData.nativeFrame]?.hanim?.id ?? -1);
   private action: Action = 'idle';
   /** CTaskComplexJump, CTaskSimpleInAir or CTaskSimpleLand holds the ped: the launch clip, the in-air pose or the landing. */
   get jumping() { return launchAction(this.action) || airborneAction(this.action) || landingAction(this.action); }
@@ -564,7 +628,7 @@ export class NativeCharacter {
   /** A ride ends (CTaskSimpleCarSetPedOut leaves the ped standing): the move blend ratio does not carry over from the
    * run up to the car, which would walk him on after the door closes. */
   resetLocomotion(){this.moveBlend=0;this.lastGroundAction='idle';this.moveAnims?.reset();}
-  step(dt: number, controls: Controls, sim: Pick<Simulation, 'player'>&Partial<Pick<Simulation,'previewPlayerSprint'|'playerBodyMovementModifier'>>): Controls {
+  step(dt: number, controls: Controls, sim: CharacterPoseState&Partial<Pick<Simulation,'previewPlayerSprint'|'playerBodyMovementModifier'>>): Controls {
     const originalControls=controls;
     controls={...controls,sprintInput:controls.sprintInput??controls.sprint};
     // BlendAnimation(aim, 8) on AIM, blend delta -8 on release, -4 when a weapon without bMoveAim lowers on the move.
@@ -580,6 +644,7 @@ export class NativeCharacter {
     // Out of the water the on-foot task starts afresh from idle: no run stop from the sprint that ran into the water.
     if (this.swamLast) { this.swamLast = false; this.moveAnims?.reset(); }
     const moving = Math.hypot(controls.x, controls.y) > 0;
+    this.movingOnFoot = moving && sim.player.grounded;
     const runnable=!!(this.clips.sprint??this.clips.run);
     if(!runnable)controls={...controls,sprintDisabled:true};
     const sprint=sim.previewPlayerSprint?.(dt,controls,SPRINT_MODE.ground);
@@ -624,7 +689,7 @@ export class NativeCharacter {
     if (action !== this.action) {
       this.launchSpeed=launchAction(action)&&this.motionSpace==='actor'?Math.fround(sim.playerBodyMovementModifier?.()??1):1;
       this.landingSpeed=landingAction(action)&&this.motionSpace==='actor'?nativeLandingPlayback({initialSpeed:1,modifier:sim.playerBodyMovementModifier?.()??1,sprintState:this.lastGroundAction==='sprint',sprintHeld:!!(controls.sprintInput??controls.sprint),isPlayer:!!sim.playerBodyMovementModifier}):1;
-      this.samplePose(this.seconds, this.transitionTime);
+      this.samplePose(this.seconds, this.transitionTime,this.canPlayWeaponPose(sim));
       const fastLandingTransition = this.motionSpace === 'actor' && (landingAction(action) || this.action === 'landingMoving' && this.seconds >= this.active.duration);
       this.transition.capture(); this.transitionDuration = fastLandingTransition ? .01 : TRANSITION_SECONDS; this.poseGeneration++; this.transitionTime = 0; this.motionTransition.begin();
       const phase = this.seconds / this.active.duration;
@@ -761,7 +826,7 @@ export class NativeCharacter {
   }
   /** CTaskSimpleSwim clip selection: tread holds station, breast follows the
    * move blend, crawl runs at sprint pressure, under glides without it. */
-  private stepSwim(dt: number, controls: Controls, sim: Pick<Simulation, 'player'>&Partial<Pick<Simulation,'previewPlayerSprint'>>): Controls {
+  private stepSwim(dt: number, controls: Controls, sim: CharacterPoseState&Partial<Pick<Simulation,'previewPlayerSprint'>>): Controls {
     const state = sim.player.swimState ?? 0;
     // Underwater, GetButtonSprintResults selects SWIM_UNDER; otherwise SWIM_GLIDE carries no root motion.
     // NPC/fallback hosts without player sprint input retain their own movement request.
@@ -777,7 +842,7 @@ export class NativeCharacter {
     }
     this.swimPlaybackSpeed = speed;
     if (action !== this.action) {
-      this.samplePose(this.seconds, this.transitionTime);
+      this.samplePose(this.seconds, this.transitionTime,this.canPlayWeaponPose(sim));
       this.transition.capture(); this.transitionDuration = TRANSITION_SECONDS; this.poseGeneration++; this.transitionTime = 0; this.motionTransition.begin();
       this.active.binding.restore();
       this.action = action;
@@ -877,7 +942,7 @@ export class NativeCharacter {
   get sprinting(){return this.moveAnims?this.action==='move'&&this.moveAnims.moveState==='sprint':this.action==='sprint';}
   /** CPlayerPedData::m_fMoveBlendRatio: 0 still, 1 walking, 2 running. */
   get moveBlendRatio(){return this.moveBlend;}
-  update(sim: Pick<Simulation, 'player'>, alpha: number) {
+  update(sim: CharacterPoseState, alpha: number, reaction:ReactionPose|undefined=this.reaction) {
     setVehicleRenderOwner(this.root);
     if(this.vehicleClip)this.endVehicle();
     // A dead CJ stays drawn: the death clip plays on his body through the wasted sequence.
@@ -893,9 +958,9 @@ export class NativeCharacter {
     const tilt = p.tilt;
     this.root.rotation.set(tilt ? tilt.x : 0, heading + this.headingOffset, tilt ? -tilt.y : 0, 'YXZ');this.renderedHeading=heading;
     this.worldPoseReady=true;
-    this.samplePose(this.previous + (this.seconds-this.previous)*alpha, this.previousTransitionTime + (this.transitionTime-this.previousTransitionTime)*alpha);
+    this.samplePose(this.previous + (this.seconds-this.previous)*alpha, this.previousTransitionTime + (this.transitionTime-this.previousTransitionTime)*alpha,this.canPlayWeaponPose(sim),reaction);
   }
-  private samplePose(seconds: number, transitionTime: number) {
+  private samplePose(seconds: number, transitionTime: number, weaponPoseAllowed=true, reaction:ReactionPose|undefined=this.reaction) {
     this.transition.restoreTargets();
     // Clips layer on local matrices; world matrices are brought up to date once, below.
     const fraction = this.seconds === this.previous ? 1 : (seconds - this.previous) / (this.seconds - this.previous);
@@ -905,15 +970,37 @@ export class NativeCharacter {
     this.transition.apply(transitionTime / this.transitionDuration);
     // CTaskSimpleFight owns the whole body while it shuffles (FIGHTIDLE, FightSh_*): no held weapon pose is laid over it,
     // which froze the legs under the melee clip's first frame while CJ slid along.
-    const aimPose=this.aimPose&&this.aimBlend>0&&!this.reaction&&this.action!=='fightMove'?this.reactions.get(this.aimPose.name):undefined;
+    const aimPose=weaponPoseAllowed&&this.aimPose&&this.aimBlend>0&&!reaction&&this.action!=='fightMove'?this.reactions.get(this.aimPose.name):undefined;
     if(aimPose){
       if(this.aimBlend>=1)aimPose.sample(this.aimPose!.time,false,false);
       else{this.aimTransition??=new PoseTransition(this.transitionTargets());this.aimTransition.capture();aimPose.sample(this.aimPose!.time,false,false);this.aimTransition.apply(this.aimBlend);}
     }
-    if(this.carryPose&&!this.reaction)this.reactions.get(this.carryPose)?.sample(seconds,true,false);
-    if(this.reaction)this.reactions.get(this.reaction.name)?.sample(this.reaction.time,this.reaction.loop,false);
-    if(this.weaponReload){const binding=this.reactions.get(this.weaponReload.name);binding?.sample(this.weaponReload.progress*binding.duration,false,false);}
-    if(!this.weaponReload)this.aimUpperBody();
+    if(this.carryPose&&!reaction)this.reactions.get(this.carryPose)?.sample(seconds,true,false);
+    if(reaction){
+      const fade=reaction===this.reaction&&this.gettingHit?this.fadingThrowPose?.():undefined;
+      const outgoing=fade&&this.reactions.get(fade.name);
+      if(fade&&outgoing){
+        const base=this.throwBasePose??=new PoseTransition(this.transitionTargets());
+        this.outgoingThrowPose??=new PoseTransition(this.transitionTargets());
+        base.capture();
+        outgoing.sample(fade.time,false,false);
+        base.apply(fade.initialBlend);
+        this.outgoingThrowPose.capture();
+        base.apply(0);
+      }
+      const swingBlend=reaction===this.reaction&&!this.gettingHit?this.reaction?.forwardBlend:undefined;
+      const meleeBase=swingBlend!==undefined&&swingBlend<1?(this.meleeBlendPose??=new PoseTransition(this.transitionTargets())):undefined;
+      meleeBase?.capture();
+      this.reactions.get(reaction.name)?.sample(reaction.time,reaction.loop,false,
+        swingBlend===undefined&&reaction.keepMovingLegs&&this.source.playerBody&&this.movingOnFoot?this.isUpperBodyTarget:undefined);
+      if(swingBlend!==undefined)meleeBase?.apply(swingBlend);
+      if(fade&&outgoing)this.outgoingThrowPose?.apply(1-fade.remaining);
+    }
+    if(weaponPoseAllowed){
+      const reload=this.weaponReload;
+      if(reload){const binding=this.reactions.get(reload.name);binding?.sample(reload.progress*binding.duration,false,false);}
+      else this.aimUpperBody();
+    }
     this.applyLegSwing();
     this.applyHeadLook();
     this.updatePoseMatrices();

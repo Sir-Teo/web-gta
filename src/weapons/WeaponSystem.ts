@@ -5,9 +5,10 @@ import {driveByAutoAim,type DriveByAimTarget} from './nativeDriveByAim';
 import {NativeFixedMachineGuns,aimFixedMachineGun,type FixedGunAimTarget} from '../simulation/nativeFixedMachineGuns';
 import {planeGunPosition} from '../simulation/nativePlaneGunPosition';
 import {PLANE_GUN_SHAKE,ROCKET_SHAKE} from '../engine/nativePadShakes';
-import {THROW_START_CLIP,THROW_CLIP,THROW_UP_CLIP,THROW_FORCE_PER_COUNTER,throwClip,throwFireTime,throwFiresNow,throwButtonCounter,type ThrowClip} from './nativeThrowProjectile';
+import {THROW_START_CLIP,THROW_CLIP,THROW_UP_CLIP,THROW_START_BLEND,THROW_BLEND,THROW_FORCE_PER_COUNTER,throwClip,throwFireTime,throwFiresNow,throwButtonCounter,type ThrowClip} from './nativeThrowProjectile';
 import {Vector3,Quaternion} from 'three';
 import {pedPieceAt,pedSphereHit,type PedHitSphere} from '../combat/nativePedHitSpheres';
+import {BE_HIT_BLEND_RATE,PED_PIECE} from '../combat/nativeDamageAnim';
 import {policeDontCareAboutPedType,sameNonCivilianPedType,type Acquainted} from '../ped/nativeAcquaintance';
 import {OCCUPANT_HEAD_LIFT,occupantHeadHit,type SeatedShot} from '../vehicle/nativeDieInCar';
 import {isInstantHitGun} from '../ped/bulletProofs';
@@ -65,7 +66,7 @@ import {PED_ORIGIN_HEIGHT} from '../simulation/nativeSwim';
 import {MISSION_PLANE_ATTACK_PLAYER,MISSION_PLANE_ATTACK_PLAYER_POLICE,MISSION_PLANE_DOG_FIGHT_PLAYER} from '../simulation/nativePlaneAI';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {WeaponInventory} from './Inventory';
-import {weaponById,type WeaponDefinition} from './catalog';
+import {THROWN_KINDS,weaponById,type WeaponDefinition} from './catalog';
 import {WEAPON_FLAG,hasWeaponFlag,nativeAimOffset,nativeWeaponInfo,nativeWeaponRadiusOnScreen,type NativeWeaponData,type NativeWeaponInfo} from './weaponData';
 import type {Simulation} from '../simulation/Simulation';
 import type {WorldPedestrians} from '../simulation/WorldPedestrians';
@@ -74,12 +75,15 @@ import type {Vec3} from '../core/math';
 import {bulletTyreHit,pushShotVehicle} from './bulletVehicle';
 import {HeatSeekLock,pickHeatSeekTarget,type HeatSeekCandidate} from './nativeHeatSeeker';
 import {CRIME} from '../simulation/nativeWanted';
-import {meleeComboFor} from '../simulation/nativeMelee';
+import {MELEE_MOVE_FLAG,NATIVE_MELEE_COMBOS,NATIVE_PISTOL_WHIP_STAGE,meleeComboFor,playerMeleeMoves} from '../simulation/nativeMelee';
+import {PED_SOLVER_GROUPS} from '../simulation/solverGroups';
+import {nextChainIndex} from '../combat/meleeChain';
+import {meleeColliderContact,meleeStrikeProbes} from '../combat/meleeContact';
 import {NativeFireManager,explosionFireCount,type FireTarget,type FireWorld} from '../combat/nativeFire';
 import {bulletLine} from './bulletLine';
 import {pedBulletBoxHit,type PedBulletIntersection,type SkinnedPedBulletTarget} from './skinnedPedBulletLine';
 import {EXPLOSION,NativeExplosionSlots,explosionDirection,explosionFalloff,explosionOnPed,explosionOnVehicle,explosionParams,type ExplosionParams} from '../combat/nativeExplosion';
-import type {MeleeSwing} from '../simulation/nativeMelee';
+import type {MeleeSwing,NativeMeleeStage} from '../simulation/nativeMelee';
 import {launchVelocity,projectileTuning} from './nativeProjectile';
 import {bounceVelocity,molotovArmed,projectileAirResistance,settledElasticity,stepRocketVelocity,type SeekTarget} from './nativeProjectile';
 import type {WeaponFxHost} from '../simulation/fx/WorldFx';
@@ -98,7 +102,6 @@ function projectileFuse(kind:string,rocket:boolean){try{return projectileTuning(
 /** The driver's drive-by weapons: the SMG slot's Uzi, MP5 and Tec-9, the only one RemoveWeaponWhenEnteringVehicle takes up. */
 const DRIVEBY_WEAPONS=new Set([28,29,32]);
 /** The kinds CTaskSimpleThrowProjectile throws (weapon.dat bThrow). */
-const THROWN_KINDS=new Set(['grenade','gas','molotov','satchel']);
 /** eExplosionType values the weapon system raises (CExplosion::AddExplosion). */
 const EXPLOSION_TYPE=EXPLOSION;
 /** How the player damaged something, for native crime reporting. */
@@ -149,42 +152,96 @@ const GUN_KINDS:ReadonlySet<string>=new Set(['bullet','shotgun']);
 const GUN_TASK_LINGER_MS=300;
 /** CShotInfo::ms_afRandTable: -0.05 to 0.045 in 0.005 steps. */
 const randTable=()=>-.05+.005*Math.floor(Math.random()*20);
+type PendingStrike={remaining:number;weapon:number;damage:number;move:number;stage:NativeMeleeStage}&(
+ {whip:true;target?:undefined}|{whip?:false;target?:number;combo:string}
+);
 export class WeaponSystem {
  readonly inventory=new WeaponInventory();
  effects:WeaponEffect[]=[];projectiles:Projectile[]=[];hazards:Hazard[]=[];shots:AreaShot[]=[];
  vision:'nightvision'|'infrared'|null=null;parachute=false;
  /** Whether player_parachute.scm flies the parachute (MAIN runs it while CJ carries one). */
  scriptParachute:()=>boolean=()=>false;photoRequested=false;ready=true;aiming=false;
- /** Melee combo chain (melee.dat hit/chain frames): stage and last landed hit. */
- private meleeStage=0;private meleeAt=-10;private meleeWeapon=-1;
+ /** Melee combo chain (melee.dat hit/chain frames): stage and start time. */
+ private meleeStage=0;private meleeAt=-10;private meleeWeapon=-1;private meleeCombo?:string;
  /** CTaskSimpleFight's idle time: a melee press with no target makes the fight task with 2000 ms to live, and
   * CTaskSimplePlayerOnFoot::ProcessPed hands a standing player to PlayerControlFighter while it lives. */
  private fightStanceUntilMs=-1;
  get fightStance(){return this.nowMs<this.fightStanceUntilMs;}
  /** CTaskSimpleFight's pending strike: it lands on the move's melee.dat hit frame, from where the player stands then. */
- private strike?:{remaining:number;weapon:number;damage:number;move:number;range:number;target?:number;whip?:boolean};
- /** CTaskSimpleUseGun's m_LastCmd was PISTOLWHIP: the next whip waits for another command. */
- private lastWhip=false;
- /** GUN_BUTT starts (crouched or standing). */
- onPistolWhip?:(crouched:boolean)=>void;
+ private strike?:PendingStrike;
+ /** A fight turn owns m_fAimingRotation through the swing, including while CJ is in the aimed shuffle. */
+ private meleeTurn?:{heading:number;until:number};
+ meleeFacing(lockedPed?:number){
+  // PISTOLWHIP updates m_fAimingRotation from the gun task's live target (iOS 0x1003ada6c–0x1003adab4).
+  if(this.pistolWhipping&&lockedPed!==undefined){
+   const target=this.pedestrians()?.pedPosition?.(lockedPed);
+   if(target&&!target.dead){
+    const {x,z}=this.sim.player.position,dx=target.position.x-x,dz=target.position.z-z;
+    if(dx!==0||dz!==0)return Math.atan2(dx,dz);
+   }
+  }
+  const turn=this.meleeTurn;
+  return turn&&this.meleeWeapon===this.inventory.selected&&this.nowMs<turn.until?turn.heading:undefined;
+ }
+ /** Aborting the attack task discards both the current strike and its buffered command. */
+ interruptMelee(){
+  const selected=this.inventory.selected;
+  if(this.meleeWeapon===selected||this.lastWhipWeapon===selected)this.inventory.cooldown=0;
+  this.strike=undefined;
+  this.meleeTurn=undefined;
+  this.meleeQueued=undefined;
+  this.fightStanceUntilMs=-1;
+  this.meleeWeapon=-1;
+  this.meleeAt=-Infinity;
+  this.lastWhipWeapon=undefined;
+ }
+ /** CTaskSimpleUseGun's last command was PISTOLWHIP while firing stayed active. */
+ private lastWhipWeapon?:number;
+ get pistolWhipping(){return this.lastWhipWeapon===this.inventory.selected&&this.inventory.cooldown>0;}
+ /** GUN_BUTT starts (crouched or standing), using the loaded association's length. */
+ onPistolWhip?:(crouched:boolean)=>number|undefined;
  /** The held melee weapon's combo group and its victim clips (FIGHT_HIT_1..3), from the weapon view. */
- meleeClips?:()=>{group?:string;hits?:readonly import('../assets/ifp').NativeAnimation[];durations?:{attacks:readonly number[];ground?:number;moving?:number}}|undefined;
+ meleeClips?:(combo?:string)=>{group?:string;hits?:readonly import('../assets/ifp').NativeAnimation[];durations?:{attacks:readonly number[];ground?:number;moving?:number}}|undefined;
+ /** The current pad input may stop a run before the locomotion step updates footMove. */
+ meleeRunHeld?:()=>boolean;
  /** An attack press during a move: the next move starts at this one's chain frame. */
  /** The melee weapon a press was queued with, waiting for the move's chain frame. */
  private meleeQueued?:number;
  /** CTaskSimpleThrowProjectile on the player: WEAPON_start_throw, then the throw clip whose fire frame releases the projectile. */
- private throwState?:{clip:typeof THROW_START_CLIP|ThrowClip;elapsed:number;heldMs:number;released:boolean;fired:boolean;weapon:WeaponDefinition;camera:{origin:Vec3;direction:Vec3}};
- /** CPad::GetWeapon this frame (the fire button held), timing the throw's button counter. */
- throwHeld=false;
+ private throwState?:{clip:typeof THROW_START_CLIP|ThrowClip;elapsed:number;heldMs:number;released:boolean;fired:boolean;spentWeapon?:number;fadeAt?:number};
+ /** CPad::GetWeapon this frame (the fire button held). */
+ fireHeld=false;
  /** CPlayerPedData::m_fAttackButtonCounter (set by the throw task at its fire frame; the gun task's growth is a stub). */
  attackButtonCounter=0;
  /** The last throw's CWeapon::Fire force (counter × 0.0375); CProjectileInfo::AddProjectile, which spends it, is a raw call. */
  lastThrowForce=0;
  /** The weapon view plays the throw task's clips on the player. */
  onThrowClip?:(name:string)=>void;
+ onThrowAborted?:(name:string)=>void;
  /** The installed throw clips' lengths, from the weapon view. */
  throwClipSeconds?:(name:string)=>number|undefined;
+ /** CTaskSimpleThrowProjectile takes its fire offset through the right hand at the release frame. */
+ throwOrigin?:(clip:ThrowClip,seconds:number,offset:readonly [number,number,number])=>Vec3|undefined;
  get throwing(){return this.throwState?{clip:this.throwState.clip,fired:this.throwState.fired,heldMs:Math.round(this.throwState.heldMs),released:this.throwState.released}:null;}
+ /** CAnimManager::BlendAnimation fades the previous partial association out at the incoming hit's blend rate. */
+ fadeThrowOnHit(){const s=this.throwState;if(s)s.fadeAt??=s.elapsed;}
+ get fadingThrowPose(){
+  const s=this.throwState;
+  if(!s?.fadeAt)return undefined;
+  const remaining=Math.max(0,1-(s.elapsed-s.fadeAt)*BE_HIT_BLEND_RATE);
+  const initialBlend=Math.min(1,s.fadeAt*(s.clip===THROW_START_CLIP?THROW_START_BLEND:THROW_BLEND));
+  return {name:s.clip,time:s.elapsed,remaining,initialBlend};
+ }
+ /** The throwable that has already left CJ's hand during the current follow-through. */
+ get throwRecoveryWeapon(){return this.throwState?.spentWeapon;}
+ /** CTaskSimpleThrowProjectile::MakeAbortable drops the animation while the world owns any released projectile. */
+ interruptThrow(){
+  const pending=this.throwState;
+  if(!pending)return;
+  this.throwState=undefined;
+  this.attackButtonCounter=0;
+  this.onThrowAborted?.(pending.clip);
+ }
  /** What the crosshair rests on while aiming a gun: m_p3rdPersonMouseTarget. With mouse and keys
   * (CCamera::m_bUseMouse3rdPerson), ProcessPlayerWeapon clears any weapon lock each frame, so shots follow the crosshair;
   * Compute3rdPersonMouseTarget is a stub, and the first ped or vehicle on the crosshair ray stands in for it. */
@@ -235,7 +292,7 @@ export class WeaponSystem {
  /** Touch lock-on uses the existing authored angular picker, with the native vehicle eligibility gate.
   * Stable negative seat keys cannot alias on-foot Rapier collider handles. Mouse rays do not use this list. */
  automaticAimTargets():AimCandidate[]{
-  const targets:AimCandidate[]=[...(this.pedestrians()?.targets()??[])];
+  const targets:AimCandidate[]=[...(this.pedestrians()?.targets(false,'torso')??[])];
   for(const t of this.seatedPeds?.()??[]){
    if(t.neverTargeted||t.car.occupied||t.car.disposed||t.car.wrecked||t.seat===0&&t.car.driverDead||
     !pedCanBeTargettedVehicleWise(true,{bike:t.bike,pedTargetable:t.car.pedTargetable}))continue;
@@ -352,16 +409,31 @@ export class WeaponSystem {
  onObjectShot?:(hit:RAPIER.RayColliderIntersection,point:Vec3,incremental:boolean,sniper:boolean,weapon:number,byPlayer?:boolean)=>void;
  onObjectFireDamage?:FireWorld['damageObjects'];
  /** The melee swing CTaskSimpleFight plays: a combo stage, the ground attack or the moving attack. */
- onMeleeSwing?:(w:WeaponDefinition,swing:MeleeSwing)=>void;
+ onMeleeSwing?:(w:WeaponDefinition,swing:MeleeSwing,combo?:string)=>void;
  onHit?:(weapon:number)=>void;
  /** CCrime::ReportCrime (`queued` false) and CWanted::RegisterCrime from CEventDamage::ReportCriminalEvent (`queued` true). */
  onCrime?:(type:number,victim:string|undefined,queued?:boolean,dontCare?:boolean)=>void;
  /** CTaskSimpleStealthKill (keepTargetAlive): the attacker's KILL_Knife_Player sequence. */
- stealth?:{id:number;remaining:number;target:Vec3};
+ stealth?:{id:number;remaining:number;target:()=>Vec3|undefined};
  /** Seconds the KILL_Partial ready pose has been held on the current victim. */
  stealthReady=0;private stealthCandidate?:number;
  onStealth?:(seconds:number)=>void;
+ onStealthAborted?:()=>void;
  stealthClipSeconds=2.67;
+ interruptStealth(){
+  const active=this.stealth;
+  this.stealth=undefined;
+  this.stealthReady=0;this.stealthCandidate=undefined;
+  if(active)this.onStealthAborted?.();
+ }
+ /** CTaskSimpleStealthKill applies its shift in the attacker's local forward axis, through the ped's motion step. */
+ stealthMotion(dt:number){
+  const target=this.stealth?.target();if(!target)return;
+  const p=this.sim.player.position,dx=target.x-p.x,dz=target.z-p.z;
+  const gap=Math.hypot(dx,target.y-p.y,dz)-1;
+  const shift=Math.abs(gap)>.02?Math.min(.05*dt/NATIVE_STEP,gap):0;
+  return {facing:undefined,meleeFacing:Math.atan2(dx,dz),animationMotion:{x:0,z:shift},animationMotionSpace:'actor' as const};
+ }
  /** Pending goggles_put_on animation before vision toggles. */
  goggles?:{kind:'nightvision'|'infrared';remaining:number};
  gogglesClipSeconds=.8;
@@ -415,7 +487,7 @@ export class WeaponSystem {
  npcShot(from:Vec3,to:Vec3,weapon=22,hit=true){this.tracer(from,to,'ped',.09);if(hit)this.effect('impact',to);this.fx?.gunshot(from,normalize(add(to,from,-1)),weapon,false);}
  /** Native FX (effects.fxp); the sphere effects remain as the fallback while it loads or when it is unavailable. */
  fx?:WeaponFxHost;
-  constructor(readonly sim:Simulation,private pedestrians:()=>({damageCollider(handle:number,damage:number,direction:{x:number;z:number},kind?:DamageKind,hit?:{weapon?:number;point?:Vec3;piece?:number;noSource?:boolean;byPlayer?:boolean}):boolean|PedestrianVictim}&Pick<WorldPedestrians,'targets'|'frighten'>&Partial<Pick<WorldPedestrians,'stealthTarget'|'stealthKill'|'gunShot'|'pedPosition'|'bulletLine'|'bulletImpact'|'bodyHandles'|'trainsSkill'|'instantHitRound'|'driveByAimCandidates'>>)|undefined,private fleet:()=>(Pick<WorldFleet,'cars'|'boats'>&Partial<Pick<WorldFleet,'planes'|'bikes'|'trains'|'useDetonator'>>)|undefined){}
+  constructor(readonly sim:Simulation,private pedestrians:()=>({damageCollider(handle:number,damage:number,direction:{x:number;z:number},kind?:DamageKind,hit?:{weapon?:number;point?:Vec3;piece?:number;noSource?:boolean;byPlayer?:boolean}):boolean|PedestrianVictim}&Pick<WorldPedestrians,'targets'|'frighten'>&Partial<Pick<WorldPedestrians,'stealthTarget'|'stealthKill'|'gunShot'|'pedPosition'|'bulletLine'|'bulletImpact'|'bodyHandles'|'trainsSkill'|'instantHitRound'|'driveByAimCandidates'|'groundMeleeTarget'|'standingMeleeHeading'|'canPistolWhip'|'meleePedContacts'>>)|undefined,private fleet:()=>(Pick<WorldFleet,'cars'|'boats'>&Partial<Pick<WorldFleet,'planes'|'bikes'|'trains'|'useDetonator'>>)|undefined){}
  installNative(data:NativeWeaponData){this.inventory.installNative(data);}
  get native(){return this.inventory.native;}
  /** CProjectileInfo::RemoveAllProjectiles: every grenade, rocket and satchel in flight or stuck is gone, unexploded. */
@@ -462,7 +534,7 @@ export class WeaponSystem {
  private playerFireSince?:number;
  /** Whether the last damage() hit trains the weapon skill (see DoBulletImpact). */
  private hitTrains=false;
- private damage(handle:number,amount:number,direction:Vec3,explosive=false,kind:DamageKind=explosive?'explosion':'bullet',hit?:{weapon?:number;point?:Vec3;piece?:number;fight?:import('../simulation/WorldPedestrians').MeleeFight;pistolWhip?:boolean;push?:{x:number;z:number};byPlayer?:boolean;sniper?:boolean;creator?:ShotCreator}){
+ private damage(handle:number,amount:number,direction:Vec3,explosive=false,kind:DamageKind=explosive?'explosion':'bullet',hit?:{weapon?:number;point?:Vec3;piece?:number;fight?:import('../combat/nativeDamageAnim').MeleeFight;pistolWhip?:boolean;push?:{x:number;z:number};byPlayer?:boolean;sniper?:boolean;creator?:ShotCreator}){
   // CWeapon::DoBulletImpact's test before CStats::UpdateStatsWhenWeaponHit, taken before the damage lands: a ped alive
   // and not in the player's group, a vehicle that can be damaged, is not bullet-proof and is not wrecked.
   this.hitTrains=false;
@@ -699,34 +771,39 @@ export class WeaponSystem {
  }
  /** CTaskSimpleThrowProjectile::ProcessPed each frame: the button counter while the button is down, the start clip
   * handing over to WEAPON_throw or WEAPON_throwu, and the projectile at the throw clip's fire frame. */
- private stepThrow(dt:number,camera?:{origin:Vec3;direction:Vec3}){
+ private stepThrow(dt:number){
   const s=this.throwState;if(!s)return;
+  const weapon=this.inventory.weapon;
   // ProcessPed ends the task with nothing thrown once the active weapon is not a thrown one, and MakeAbortable ends it
   // on a fall-down or fatal damage event; otherwise CWeapon::Fire throws whichever thrown weapon is active.
-  if(!THROWN_KINDS.has(this.inventory.weapon.kind)||this.sim.knockdown>0||this.sim.player.health<=0){this.throwState=undefined;this.attackButtonCounter=0;return;}
-  s.weapon=this.inventory.weapon;
-  if(camera)s.camera={origin:{...camera.origin},direction:{...camera.direction}};
-  if(!s.released){if(this.throwHeld)s.heldMs+=dt*1000;else s.released=true;}
+  if(!THROWN_KINDS.has(weapon.kind)||this.sim.knockdown>0||this.sim.player.health<=0){this.interruptThrow();return;}
+  // ControlThrow receives button-up from the on-foot task. The secondary throw still advances during a physical hit.
+  if(!s.released){if(this.fireHeld||s.fadeAt!==undefined)s.heldMs+=dt*1000;else s.released=true;}
   s.elapsed+=dt;
+  const faded=s.fadeAt===0||s.fadeAt!==undefined&&s.elapsed-s.fadeAt>=1/BE_HIT_BLEND_RATE;
   const seconds=(name:string)=>this.throwClipSeconds?.(name)??({[THROW_START_CLIP]:.2,[THROW_CLIP]:.87,[THROW_UP_CLIP]:.67} as Record<string,number>)[name];
   if(s.clip===THROW_START_CLIP){
-   // The player's throw has no target entity (Compute3rdPersonMouseTarget is a stub), so WEAPON_throw plays.
-   if(s.elapsed>=seconds(THROW_START_CLIP)){s.clip=throwClip({buttonReleased:s.released,satchel:s.weapon.id===39});s.elapsed=0;this.onThrowClip?.(s.clip);}
+   // Auto-removing the windup calls its finish callback too. The player's throw has no target, so WEAPON_throw plays.
+   if(faded||s.elapsed>=seconds(THROW_START_CLIP)){
+    s.clip=throwClip({buttonReleased:s.released,satchel:weapon.id===39});s.elapsed=0;s.fadeAt=undefined;this.onThrowClip?.(s.clip);
+   }
    return;
   }
-  const info=this.inventory.info(s.weapon.id),fireTime=info?throwFireTime(s.clip,info):s.clip===THROW_CLIP?.2667:.2;
+  // UpdateBlend removes a fully faded association before its animation time can cross the fire marker.
+  if(faded){this.interruptThrow();return;}
+  const info=this.inventory.info(),fireTime=info?throwFireTime(s.clip,info):s.clip===THROW_CLIP?.2667:.2;
   if(!s.fired&&throwFiresNow(fireTime,s.elapsed,dt)){
    s.fired=true;this.attackButtonCounter=throwButtonCounter(s.heldMs);this.lastThrowForce=this.attackButtonCounter*THROW_FORCE_PER_COUNTER;
-   this.launchThrown(s.weapon,s.camera);
+   if(this.launchThrown(weapon,info&&this.throwOrigin?.(s.clip,s.elapsed,info.fireOffset)))s.spentWeapon=weapon.id;
   }
   if(s.elapsed>=seconds(s.clip)){this.throwState=undefined;this.attackButtonCounter=0;}
  }
  /** CWeapon::Fire for the thrown projectile at the fire frame: the ammunition, the sound, the crime and the projectile. */
- private launchThrown(w:WeaponDefinition,_camera:{origin:Vec3;direction:Vec3}){
+ private launchThrown(w:WeaponDefinition,handOrigin?:Vec3){
   if(this.sim.player.health<=0||!this.sim.playerBody.isEnabled()||!this.inventory.fire())return false;
   this.onSound?.('fire',w.id,this.sim.player.position);
   const h=this.sim.player.heading,forward={x:Math.sin(h),y:0,z:Math.cos(h)};
-  let source={...this.sim.player.position,y:this.sim.player.position.y+(this.sim.player.crouched?.9:1.3)};
+  let source=handOrigin??{...this.sim.player.position,y:this.sim.player.position.y+(this.sim.player.crouched?.9:1.3)};
   // CWeapon::FireProjectile: the origin is pushed forward until it is at least 0.3 in front of the ped.
   const ahead=(source.x-this.sim.player.position.x)*forward.x+(source.z-this.sim.player.position.z)*forward.z;
   if(ahead<.3)source=add(source,forward,.3-ahead);
@@ -740,17 +817,23 @@ export class WeaponSystem {
   const losTo=source.y-centre.y>0?add(source,forward,.6):source,gap=distance(losFrom,losTo);
   const peds=this.pedestrians()?.bodyHandles;
   const blocked=gap>1e-6&&!!this.sim.world.castRay(new RAPIER.Ray(losFrom,normalize(add(losTo,losFrom,-1))),gap,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,this.sim.playerBody,c=>!peds?.has(c.parent()?.handle??-1));
-  let flies=true;
+  let spawn:Vec3|undefined=source,force=this.lastThrowForce;
   if(blocked){
-   // A grenade or satchel is put down a unit behind the thrower, 0.4 below his centre, when TestSphereAgainstWorld
-   // (radius 0.3, peds only) touches a ped there. Otherwise CProjectileInfo::RemoveNotAdd (unreversed) takes it: the
-   // throw is spent and nothing flies. A ped's collision spheres (radius 0.35) run about a metre either side of its centre.
-   const behind={x:centre.x-forward.x,y:centre.y-.4,z:centre.z-forward.z};
-   flies=(w.kind==='grenade'||w.kind==='satchel')&&!!this.pedestrians()?.targets(true).some(t=>Math.hypot(t.position.x-behind.x,t.position.z-behind.z)<.65&&Math.abs(t.position.y-behind.y)<1.3);
-   source=behind;
+   spawn=undefined;
+   if(w.kind==='grenade'||w.kind==='satchel'){
+    // FireProjectile in the iOS executable (0x100496de8–0x100497050) puts the projectile behind the thrower
+    // with zero throw force when TestSphereAgainstWorld finds room. A ped in that sphere triggers RemoveNotAdd.
+    const behind={x:centre.x-forward.x,y:centre.y-.4,z:centre.z-forward.z};
+    const ped=this.sim.world.intersectionWithShape(behind,{x:0,y:0,z:0,w:1},new RAPIER.Ball(.3),
+     RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,this.sim.playerBody,c=>c.solverGroups()===PED_SOLVER_GROUPS);
+    if(ped)this.explode(source,EXPLOSION_TYPE.grenade,undefined,true);
+    else{spawn=behind;force=0;}
+   }else if(w.kind==='molotov')this.explode(source,EXPLOSION_TYPE.molotov,undefined,true);
+   // RemoveNotAdd (0x10049254c) bursts a Molotov or explosive charge on the spot and does nothing for tear gas.
   }
-  // AddProjectile throws along the thrower's heading, at the throw's force (the aim only turned him).
-  if(flies)this.projectiles.push({id:this.serial++,weapon:w.id,position:{...source},velocity:projectileVelocity(w.kind,forward,this.lastThrowForce),fuse:projectileFuse(w.kind,false),stuck:false,byPlayer:true});
+  // AddProjectile checks for a free slot at release and throws along the ped's heading. FireProjectile still spends
+  // the throw when the pool is full (the iOS AddProjectile returns false at 0x100492048, which FireProjectile ignores).
+  if(spawn&&this.projectiles.length<MAX_PROJECTILES)this.projectiles.push({id:this.serial++,weapon:w.id,position:{...spawn},velocity:projectileVelocity(w.kind,forward,force),fuse:projectileFuse(w.kind,false),stuck:false,byPlayer:true});
   // CWeapon::Fire: a thrown satchel gives the detonator a charge, and after the last satchel the hand goes to it.
   if(w.id===39){this.inventory.give(40,1);const left=this.inventory.ammo.get(39)!;if(left.clip+left.reserve<=0)this.inventory.select(40);}
   return true;
@@ -936,21 +1019,21 @@ export class WeaponSystem {
  /** Until when the gun task (CTaskSimpleUseGun) counts as running after a shot fired without aiming. */
  private gunTaskUntilMs=-Infinity;
   /** Camera selects a target; a separate muzzle ray prevents firing through nearby walls. */
-  fire(camera:{origin:Vec3;direction:Vec3}){
+  fire(camera:{origin:Vec3;direction:Vec3},facing=this.sim.player.heading,lockedPed?:number){
    // Attachment disables the ped's collision, without disabling his weapon task. Seated bodies are disabled.
    const w=this.inventory.weapon;if(!this.ready||this.sim.player.health<=0||this.sim.player.swimming||!this.sim.playerBody.isEnabled())return false;
   // CWeapon::Fire does nothing with the parachute: player_parachute.scm opens it on the button the fire reads, and
   // without the script the browser's own canopy stands in for it.
   if(w.kind==='parachute'&&(this.sim.player.grounded||this.scriptParachute()))return false;
-  if(['grenade','gas','molotov','rocket','guided','satchel'].includes(w.kind)&&this.projectiles.length>=MAX_PROJECTILES)return false;
   // CTaskSimpleThrowProjectile: a throwable's press starts WEAPON_start_throw; the projectile leaves at the throw
   // clip's fire frame (stepThrow), where the ammunition is spent.
   if(THROWN_KINDS.has(w.kind)){
    if(this.throwState)return false;
    const ammo=this.inventory.ammo.get(w.id);if(this.inventory.cooldown>0||this.inventory.reloading||!ammo||this.inventory.magazine()&&ammo.clip<=0)return false;
-   this.throwState={clip:THROW_START_CLIP,elapsed:0,heldMs:0,released:!this.throwHeld,fired:false,weapon:w,camera:{origin:{...camera.origin},direction:{...camera.direction}}};
+   this.throwState={clip:THROW_START_CLIP,elapsed:0,heldMs:0,released:!this.fireHeld,fired:false};
    this.onThrowClip?.(THROW_START_CLIP);return true;
   }
+  if((w.kind==='rocket'||w.kind==='guided')&&this.projectiles.length>=MAX_PROJECTILES)return false;
   const info=this.inventory.info(),twin=!!info&&hasWeaponFlag(info,WEAPON_FLAG.twinPistol);
   // A b1stPerson weapon only gets PlayerPassiveControlGun outside its camera weapon mode: it cannot fire.
   const mode=info?firstPersonMode(w.id,info):undefined;
@@ -960,21 +1043,28 @@ export class WeaponSystem {
    const target=this.stealthTarget();
    // Pressing attack with KILL_Partial blended past 0.5 starts the stealth kill instead of a melee swing.
    // CTaskSimplePlayerOnFoot::ProcessPlayerWeapon reports CRIME_STAB_PED whoever the victim is.
-   if(target&&target.id===this.stealthCandidate&&this.pedestrians()?.stealthKill?.(target.id,this.sim.player.position)){this.stealth={id:target.id,remaining:this.stealthClipSeconds,target:target.position};this.stealthReady=0;this.onSound?.('impact',w.id,this.sim.player.position,'stealth');this.onCrime?.(CRIME.stabPed,`ped:${target.id}`);this.onStealth?.(this.stealthClipSeconds);this.onHit?.(w.id);return true;}
+   if(target&&target.id===this.stealthCandidate){
+    const liveTarget=this.pedestrians()?.stealthKill?.(target.id,this.sim.player.position);
+    if(liveTarget){
+     this.stealth={id:target.id,remaining:this.stealthClipSeconds,target:liveTarget};this.stealthReady=0;
+     this.onSound?.('impact',w.id,this.sim.player.position,'stealth');this.onCrime?.(CRIME.stabPed,`ped:${target.id}`);this.onStealth?.(this.stealthClipSeconds);this.onHit?.(w.id);return true;
+    }
+   }
   }
   // ProcessPlayerWeapon: an instant-hit or area gun fired at a ped in reach swings the butt instead (PISTOLWHIP).
-  if(info&&(info.fire==='instant'||info.fire==='area')&&this.inventory.cooldown<=0){
-   const whip=this.lastWhip?undefined:this.pistolWhipTarget();
-   if(whip){
-    this.lastWhip=true;this.onPistolWhip?.(this.sim.player.crouched);
-    // melee.dat PISTOL_WHIP: ATTACK1 hit frame 7, damage 10, reach 1.6; GUN_BUTT runs 0.433 s.
-    this.strike={remaining:7/30,weapon:w.id,damage:10,move:-1,range:1.6,target:whip,whip:true};this.inventory.cooldown=.433;
+  if(info&&(info.fire==='instant'||info.fire==='area')&&this.inventory.cooldown<=0&&!this.inventory.reloading){
+   const {position,crouched}=this.sim.player;
+   if(this.lastWhipWeapon!==w.id&&this.pedestrians()?.canPistolWhip?.(position,facing,lockedPed)){
+    const stage=NATIVE_PISTOL_WHIP_STAGE,duration=this.onPistolWhip?.(crouched)??13/30;
+    this.lastWhipWeapon=w.id;
+    this.strike={remaining:stage.hit,weapon:w.id,damage:stage.damage,move:crouched?1:0,stage,whip:true};
+    this.inventory.cooldown=Math.max(stage.hit,duration);
     return true;
    }
-   this.lastWhip=false;
+   this.lastWhipWeapon=undefined;
   }
   // A press while a combo move plays waits for its chain frame (CTaskSimpleFight chains moves; ProcessPed is a stub).
-  if(w.kind==='melee'&&this.inventory.cooldown>0&&info&&meleeComboFor(this.inventory.meleeCombo(w.id))){this.meleeQueued=w.id;return false;}
+  if(w.kind==='melee'&&(this.inventory.cooldown>0||this.strike?.weapon===w.id)&&info&&meleeComboFor(this.inventory.meleeCombo(w.id))){this.meleeQueued=w.id;return false;}
   if(!this.inventory.fire())return false;this.onUse?.(w);this.onSound?.('fire',w.id,this.sim.player.position);
   // CTaskComplexUseGoggles: goggles_put_on runs first; PutOnGoggles/TakeOffGoggles apply when it finishes.
   if(w.kind==='nightvision'||w.kind==='infrared'){if(!this.goggles)this.goggles={kind:w.kind,remaining:this.gogglesClipSeconds};return true;}
@@ -993,7 +1083,7 @@ export class WeaponSystem {
   let source=handSource(left);
   const range=info&&info.fire!=='melee'?playerAimReach(w.kind,info):w.range;
   let direction=normalize(camera.direction);
-  if(w.kind==='melee')direction={x:Math.sin(this.sim.player.heading),y:0,z:Math.cos(this.sim.player.heading)};
+  if(w.kind==='melee')direction={x:Math.sin(facing),y:0,z:Math.cos(facing)};
   else {
    // CCamera::Find3rdPersonCamTargetVector: the crosshair line starts where it passes the muzzle (the camera source moved
    // along it by the muzzle's projection), so nothing between the camera and CJ is the sight, and the range counts from there.
@@ -1004,36 +1094,36 @@ export class WeaponSystem {
   if(w.kind==='melee'){
    // The press makes (or drives) the fight task, with 2000 ms of idle life from here.
    this.fightStanceUntilMs=this.nowMs+2000;
-   // Native melee.dat combo resolved through the weapon.dat baseCombo row:
-   // stage damage with the 1.6 m strike reach; only landed swings chain.
-   // Sprinting swings use the AMOVING row instead of the staged damage.
-   const combo=info?meleeComboFor(this.inventory.meleeCombo(w.id)):undefined;
-   const now=this.nowMs/1000;
-   const range=combo?.range??w.range,moving=this.sim.player.speed>6;
-   // A downed ped in reach takes the AGROUND attack (FightA_G, a kick or stamp) instead of a standing swing.
-   const downed=moving?undefined:this.pedestrians()?.targets().find(t=>{
-    if(!t.down)return false;const dx=t.position.x-this.sim.player.position.x,dz=t.position.z-this.sim.player.position.z,d=Math.hypot(dx,dz);
-    return d<range+.6&&Math.abs(t.position.y-this.sim.player.position.y)<1.5&&(dx*direction.x+dz*direction.z)>d*.5;
-   });
-   if(downed&&combo){
-    const d=normalize({x:downed.position.x-this.sim.player.position.x,y:0,z:downed.position.z-this.sim.player.position.z});
-    this.sim.player.heading=Math.atan2(d.x,d.z);this.meleeStage=0;this.meleeWeapon=w.id;this.meleeAt=now;
-    this.onMeleeSwing?.(w,{kind:'ground'});this.inventory.cooldown=this.nextMoveAfter(combo.ground.chain,this.meleeClips?.()?.durations?.ground);
-    this.strike={remaining:combo.ground.hit,weapon:w.id,damage:combo.ground.damage,move:3,range:range+.6,target:downed.handle};
+   const heldComboName=info?this.inventory.meleeCombo(w.id):undefined,heldCombo=meleeComboFor(heldComboName);
+   if(heldComboName&&heldCombo){
+    const flags=playerMeleeMoves(heldComboName,this.inventory.allowedAttackMoves);
+    // ChooseAttackPlayer uses AMOVING at PEDMOVE_JOG or faster (iOS 0x1003aa6a4). The aimed shuffle is a fight stance.
+    const moving=!this.aiming&&this.sim.footMove!=='still'&&this.meleeRunHeld?.()!==false;
+    const crowd=this.pedestrians(),{position:feet,heading}=this.sim.player;
+    const downed=moving?undefined:crowd?.groundMeleeTarget?.(feet,heading,heldCombo.ground.radius);
+    const special=moving?MELEE_MOVE_FLAG.moving:downed?MELEE_MOVE_FLAG.ground:0;
+    const fallback=!!special&&!(flags&special),comboName=fallback?'UNARMED':heldComboName,combo=fallback?NATIVE_MELEE_COMBOS.UNARMED:heldCombo;
+    const durations=this.meleeClips?.(comboName)?.durations;
+    const lastStage=flags&MELEE_MOVE_FLAG.attack3?2:flags&MELEE_MOVE_FLAG.attack2?1:0;
+    const now=this.nowMs/1000;
+    const chaining=!special&&w.id===this.meleeWeapon&&this.meleeCombo===comboName&&this.meleeStage<lastStage;
+    this.meleeStage=chaining?nextChainIndex(this.meleeStage,now-this.meleeAt,combo.stages[this.meleeStage].chain):0;
+    this.meleeWeapon=w.id;this.meleeCombo=comboName;this.meleeAt=special?-Infinity:now;
+    const turn=downed?Math.atan2(downed.position.x-feet.x,downed.position.z-feet.z):crowd?.standingMeleeHeading?.(feet,heading);
+    const swing:MeleeSwing=moving?{kind:'moving'}:downed?{kind:'ground'}:{kind:'attack',stage:this.meleeStage as 0|1|2};
+    const move=swing.kind==='attack'?combo.stages[swing.stage]:combo[swing.kind];
+    const duration=swing.kind==='attack'?durations?.attacks[swing.stage]:durations?.[swing.kind];
+    const end=Math.max(move.hit,duration??move.chain);
+    this.meleeTurn=turn===undefined?undefined:{heading:turn,until:this.nowMs+end*1000};
+    this.onMeleeSwing?.(w,swing,comboName);
+    // With no further link the native task lets the terminal attack finish its animation.
+    this.inventory.cooldown=swing.kind==='attack'&&swing.stage===lastStage?end:this.nextMoveAfter(move,duration);
+    this.strike={remaining:move.hit,weapon:w.id,damage:move.damage,move:moving?4:downed?3:this.meleeStage,
+     stage:move,target:downed?.handle,combo:comboName};
     return true;
    }
-   if(combo){
-    // Presses before the chain frame carry the combo on; the strike itself waits for the hit frame.
-    const chained=!moving&&w.id===this.meleeWeapon&&now-this.meleeAt<combo.stages[this.meleeStage].chain+0.25;
-    this.meleeStage=chained?(this.meleeStage+1)%3:0;this.meleeWeapon=w.id;this.meleeAt=now;
-    const move=moving?combo.moving:combo.stages[this.meleeStage];
-    this.onMeleeSwing?.(w,moving?{kind:'moving'}:{kind:'attack',stage:this.meleeStage as 0|1|2});
-    const durations=this.meleeClips?.()?.durations;
-    this.inventory.cooldown=this.nextMoveAfter(move.chain,moving?durations?.moving:durations?.attacks[this.meleeStage]);
-    this.strike={remaining:move.hit,weapon:w.id,damage:move.damage,move:moving?4:this.meleeStage,range};
-    return true;
-   }
-   const hit=this.sim.world.castShape(source,{x:0,y:0,z:0,w:1},direction,new RAPIER.Ball(.45),.01,range,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,this.sim.playerBody);
+   this.meleeWeapon=w.id;
+   const hit=this.sim.world.castShape(source,{x:0,y:0,z:0,w:1},direction,new RAPIER.Ball(.45),.01,w.range,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,this.sim.playerBody);
    // Without WEAPON.DAT there is no melee.dat combo: the swing cuts whatever is in front at once.
    if(hit){this.damage(hit.collider.handle,w.damage,direction,false,'melee',{weapon:w.id});this.onSound?.('impact',w.id,source);this.effect('impact',add(source,direction,hit.time_of_impact));}
    this.onMeleeSwing?.(w,{kind:'attack',stage:0});
@@ -1069,8 +1159,8 @@ export class WeaponSystem {
   if(w.kind==='guided'&&this.hsLock.locked(this.nowMs)&&this.hsLock.pressedTime){
    // FireProjectile: once CWeaponEffects::IsLockedOn (the red crosshair's rotation), pick again from CJ's position
    // along his heading.
-   const feet=this.sim.player.position,h=this.sim.player.heading;
-   target=pickHeatSeekTarget(this.heatSeekCandidates(),{x:feet.x,y:feet.y+1,z:feet.z},{x:Math.sin(h),y:0,z:Math.cos(h)},1.2,{preferred:this.hsLock.lastTarget});
+   const feet=this.sim.player.position;
+   target=pickHeatSeekTarget(this.heatSeekCandidates(),{x:feet.x,y:feet.y+1,z:feet.z},{x:Math.sin(facing),y:0,z:Math.cos(facing)},1.2,{preferred:this.hsLock.lastTarget});
   }
   // With nothing picked the heat-seeker's projectile type becomes WEAPON_ROCKET, flying as a plain rocket.
   const kind=w.kind==='guided'&&target===undefined?'rocket':w.kind;
@@ -1451,44 +1541,33 @@ export class WeaponSystem {
   this.shots=this.shots.filter(s=>s.remaining>0);
 
  }
- /** CTaskSimpleUseGun::RequirePistolWhip (0x61E200): a living ped within 1 across the ground, in front within 30° of
-  * the heading, whose head is between the player's position (one above the feet) and 1.5 above it, and not floored. */
- private pistolWhipTarget(){
-  const p=this.sim.player.position,h=this.sim.player.heading,forward={x:Math.sin(h),z:Math.cos(h)},right={x:forward.z,z:-forward.x};
-  // The ped scanner's own list: a ped the script hides from targeting is still whipped.
-  return this.pedestrians()?.targets(true).find(t=>{
-   if(t.down)return false;
-   // The pedestrian body sits 0.9 above its feet; its head bone about 0.75 higher.
-   const head=t.position.y+.75;if(p.y+1>=head||p.y+2.5<=head)return false;
-   const dx=t.position.x-p.x,dz=t.position.z-p.z;if(dx*dx+dz*dz>=1)return false;
-   const along=dx*forward.x+dz*forward.z;if(along<=0)return false;
-   return Math.abs(dx*right.x+dz*right.z)/along<1/Math.sqrt(3);
-  })?.handle;
- }
- /** The next move may start at this one's melee.dat chain frame, or when its swing clip ends if that comes first
-  * (a chain frame of 99 never chains). */
- private nextMoveAfter(chain:number,duration?:number){return duration!==undefined?Math.min(chain,duration):chain;}
- /** CTaskSimpleFight::FightStrike at the move's hit frame: a 0.45 sphere swept along the player's heading, or the downed
-  * ped a ground attack was aimed at. FightStrike is a retail stub, so the sweep stands in for its strike spheres. */
- private resolveStrike(s:NonNullable<WeaponSystem['strike']>){
+ /** Short animation clips may end a move early, once its contact frame has run. */
+ private nextMoveAfter(move:{chain:number;hit:number},duration?:number){return Math.max(move.hit,Math.min(move.chain,duration??Infinity));}
+ /** FightStrike uses the move's hit level and the ped's pose on the impact frame. */
+ private resolveStrike(s:PendingStrike){
   if(this.sim.player.health<=0||!this.sim.playerBody.isEnabled())return;
-  const p=this.sim.player.position,source={...p,y:p.y+(this.sim.player.crouched?.9:1.3)},direction={x:Math.sin(this.sim.player.heading),y:0,z:Math.cos(this.sim.player.heading)};
-  const clips=this.meleeClips?.(),fight={move:s.move,group:clips?.group,hits:clips?.hits};
-  if(s.whip){
-   const t=this.pedestrians()?.targets().find(t=>t.handle===s.target);
-   if(!t||Math.hypot(t.position.x-p.x,t.position.z-p.z)>s.range)return;
-   this.damage(t.handle,s.damage,normalize({x:t.position.x-p.x,y:0,z:t.position.z-p.z}),false,'melee',{weapon:s.weapon,pistolWhip:true});this.onSound?.('impact',0,source);this.effect('impact',t.position);
-   return;
+  const {position:p,previous,heading,crouched}=this.sim.player,crowd=this.pedestrians();
+  const source={...p,y:p.y+(crouched?.9:1.3)},direction={x:Math.sin(heading),y:0,z:Math.cos(heading)};
+  // CTaskSimpleUseGun calls FightStrike with a temporary PISTOL_WHIP combo (iOS 0x1003ada20–0x1003ada5c).
+  // EventDamage reads the running gun task for the reaction, rather than a persistent melee combo on CJ.
+  const clips=s.whip?undefined:this.meleeClips?.(s.combo);
+  const fight=s.whip?undefined:{combo:s.combo,move:s.move,group:clips?.group,hits:clips?.hits};
+  const probes=meleeStrikeProbes(p,heading,s.stage,s.move===4?add(p,previous,-1):undefined);
+  const contacts=crowd?.meleePedContacts?.(source,probes,s.stage.radius,s.target)??[];
+  for(const {handle,point} of contacts){
+   if(this.damage(handle,s.damage,direction,false,'melee',{weapon:s.weapon,point,piece:PED_PIECE.torso,fight,pistolWhip:s.whip})){
+    this.onSound?.('impact',s.whip?0:s.weapon,point);this.effect('impact',point);
+   }
   }
-  if(s.target!==undefined){
-   const t=this.pedestrians()?.targets().find(t=>t.handle===s.target&&t.down);
-   if(!t||Math.hypot(t.position.x-p.x,t.position.z-p.z)>s.range||Math.abs(t.position.y-p.y)>1.5)return;
-   this.damage(t.handle,s.damage,normalize({x:t.position.x-p.x,y:0,z:t.position.z-p.z}),false,'melee',{weapon:s.weapon,fight});this.onSound?.('impact',s.weapon,source);this.effect('impact',t.position);
-   return;
+  if(s.target!==undefined)return;
+  const hit=meleeColliderContact(this.sim.world,probes[0],s.stage.radius,this.sim.playerBody,collider=>{
+   const body=collider.parent();
+   return collider.solverGroups()!==PED_SOLVER_GROUPS&&(!body||!crowd?.bodyHandles?.has(body.handle));
+  });
+  if(hit){
+   this.damage(hit.collider.handle,s.damage,direction,false,'melee',{weapon:s.weapon,fight});
+   this.onSound?.('impact',s.weapon,hit.point);this.effect('impact',hit.point);
   }
-  const hit=this.sim.world.castShape(source,{x:0,y:0,z:0,w:1},direction,new RAPIER.Ball(.45),.01,s.range,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,this.sim.playerBody);
-  if(!hit)return;
-  this.damage(hit.collider.handle,s.damage,direction,false,'melee',{weapon:s.weapon,fight});this.onSound?.('impact',s.weapon,source);this.effect('impact',add(source,direction,hit.time_of_impact));
  }
  /** Every vehicle a heat seeker may pick (bVehicleCanBeTargettedByHS), by body handle; wrecks have no health. */
  private heatSeekCandidates():HeatSeekCandidate<number>[]{
@@ -1560,12 +1639,9 @@ export class WeaponSystem {
   if(this.goggles){this.goggles.remaining-=dt;if(this.goggles.remaining<=0){this.vision=this.vision===this.goggles.kind?null:this.goggles.kind;this.goggles=undefined;}}
   const candidate=this.stealthTarget();if(candidate&&candidate.id===this.stealthCandidate)this.stealthReady+=dt;else{this.stealthReady=0;this.stealthCandidate=candidate?.id;}
   if(this.stealth){
-   // The attacker turns to the victim and closes to one metre at up to 0.05 per native step; inside a metre he
-   // steps back the whole way at once (min(0.05 x step, shift) with shift negative).
-   this.stealth.remaining-=dt;const p=this.sim.player.position,dx=this.stealth.target.x-p.x,dz=this.stealth.target.z-p.z,d=Math.hypot(dx,dz);
-   if(d>.01)this.sim.player.heading=Math.atan2(dx,dz);
-   const shift=d-1;if(Math.abs(shift)>.02&&d>.01&&this.sim.playerBody.isEnabled()){const step=shift<0?shift:Math.min(shift,.05*dt/NATIVE_STEP),center=this.sim.playerBody.translation(),next={x:center.x+dx/d*step,y:center.y,z:center.z+dz/d*step};const blocked=this.sim.world.castRay(new RAPIER.Ray(center,{x:dx/d*Math.sign(step),y:0,z:dz/d*Math.sign(step)}),Math.abs(step)+.3,true,RAPIER.QueryFilterFlags.ONLY_FIXED);if(!blocked){this.sim.playerBody.setNextKinematicTranslation(next);this.sim.player.position={...this.sim.player.position,x:next.x,z:next.z};}}
-   if(this.stealth.remaining<=0||this.sim.player.health<=0)this.stealth=undefined;
+   this.stealth.remaining-=dt;
+   if(this.sim.player.health<=0||!this.sim.playerBody.isEnabled()||!this.stealth.target())this.interruptStealth();
+   else if(this.stealth.remaining<=0)this.stealth=undefined;
   }
   if(!nativeDriveBy&&this.inventory.reloading){
    if(this.reloadSoundId!==this.inventory.selected){this.reloadSoundId=this.inventory.selected;this.reloadSoundA=false;this.reloadSoundB=false;}
@@ -1575,20 +1651,22 @@ export class WeaponSystem {
    if(!this.reloadSoundA&&elapsed>=a){this.reloadSoundA=true;this.onSound?.('reloadA',this.inventory.selected,this.sim.player.position);}
    if(!this.reloadSoundB&&elapsed>=b){this.reloadSoundB=true;this.onSound?.('reloadB',this.inventory.selected,this.sim.player.position);}
   }else this.reloadSoundId=-1;
-  this.inventory.tick(dt,driveByTimeMs);this.effects=this.effects.filter(e=>(e.life-=dt)>0);this.stepThrow(dt,camera);
+  this.inventory.tick(dt,driveByTimeMs);this.effects=this.effects.filter(e=>(e.life-=dt)>0);this.stepThrow(dt);
   // The canopy closes on landing, in water as on the ground (a ped submerged in water is not using a parachute).
   if(this.sim.player.grounded||this.sim.player.swimming||this.sim.player.health<=0)this.parachute=false;
-  // A queued press belongs to the fight it was made in: a weapon switch, a knockdown or death drops it (it would
-  // otherwise fire whatever is held by then, past every input check), and the pending strike goes with a fall as
-  // CTaskSimpleThrowProjectile's MakeAbortable ends the throw (CTaskSimpleFight's own is a retail stub).
-  const down=this.sim.knockdown>0||this.sim.player.health<=0;
-  if(this.meleeQueued!==undefined&&(down||this.inventory.selected!==this.meleeQueued))this.meleeQueued=undefined;
-  if(this.strike&&down)this.strike=undefined;
-  if(this.meleeQueued!==undefined&&this.inventory.cooldown<=0){
-   this.meleeQueued=undefined;
-   const p=this.sim.player.position;this.fire({origin:{...p,y:p.y+1.3},direction:{x:Math.sin(this.sim.player.heading),y:0,z:Math.cos(this.sim.player.heading)}});
-  }
+  const interrupted=this.sim.knockdown>0||this.sim.player.health<=0||this.sim.player.swimming||this.sim.climbing||!this.sim.playerBody.isEnabled();
+  const selected=this.inventory.selected;
+  if(interrupted)this.interruptMelee();
+  if(this.lastWhipWeapon!==selected||!this.fireHeld&&this.inventory.cooldown<=0)this.lastWhipWeapon=undefined;
+  if(this.meleeQueued!==undefined&&selected!==this.meleeQueued)this.meleeQueued=undefined;
+  if(selected!==this.meleeWeapon){this.fightStanceUntilMs=-1;this.meleeAt=-Infinity;this.meleeTurn=undefined;}
+  if(this.strike&&this.strike.weapon!==selected)this.strike=undefined;
   if(this.strike){this.strike.remaining-=dt;if(this.strike.remaining<=0){const strike=this.strike;this.strike=undefined;this.resolveStrike(strike);}}
+  if(this.meleeQueued!==undefined&&!this.strike&&this.inventory.cooldown<=0){
+   this.meleeQueued=undefined;
+   const {position:p,heading}=this.sim.player;
+   this.fire({origin:{...p,y:p.y+1.3},direction:{x:Math.sin(heading),y:0,z:Math.cos(heading)}});
+  }
   this.updateAreaShots(dt);this.updateBullets(dt);const previousMs=this.nowMs;this.nowMs+=dt*1000;this.updateAIPlaneWeapons(previousMs);this.updateAIHelicopterWeapons(previousMs);this.explosionSlots.expire(this.nowMs);this.updateFires(dt);this.releaseExplosions();
   for(const h of this.hazards){h.remaining-=dt;h.tick-=dt;if(h.tick<=0){h.tick=.5;this.effect(h.kind,h.position,h.position,.7,h.radius);this.radial(h.position,h.radius,h.kind==='flame'?12:4,h.kind==='flame',h.kind==='gas');this.pedestrians()?.frighten(h.position,15);}}
   this.hazards=this.hazards.filter(h=>h.remaining>0);

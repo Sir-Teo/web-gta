@@ -1,4 +1,4 @@
-import {MELEE_SWING_CLIPS} from '../simulation/nativeMelee';
+import {MELEE_MOVE_FLAG,MELEE_SWING_CLIPS,playerMeleeMoves} from '../simulation/nativeMelee';
 import {openStaticWorld} from '../assets/staticWorldArchive';
 import {readModel,ModelReadCache} from '../assets/readModel';
 import {resolveTrackBones,type NativeAnimation} from '../assets/ifp';
@@ -21,6 +21,17 @@ export async function openWeaponAssets(base:string){
   return resolveTrackBones(clip,await loadWorldPedAnimations(source));
  };
  const clipFrom=async(file:string,name:string)=>{const found=(await pack(file)).animations.find(c=>c.name.toLowerCase()===name.toLowerCase());return found&&resolveBones(found);};
+ const loadMelee=async(combo:string,defaultFile='')=>{
+  const swings=MELEE_SWING_CLIPS[combo];if(!swings)return undefined;
+  const file=swings.file??defaultFile;
+  const [attacks,hits,ground,moving]=await Promise.all([
+   Promise.all(swings.attacks.map(name=>clipFrom(file,name))),Promise.all(swings.hits.map(name=>clipFrom(file,name))),
+   clipFrom(file,swings.ground),clipFrom(file,swings.moving),
+  ]);
+  if(!attacks.every((clip):clip is NativeAnimation=>!!clip))return undefined;
+  return {file,attacks,ground,moving,hits:hits.every((clip):clip is NativeAnimation=>!!clip)?hits:undefined};
+ };
+ const specialMoves=MELEE_MOVE_FLAG.ground|MELEE_MOVE_FLAG.moving;
  return {
   /** Original WEAPON.DAT from the static world resources. */
   async weaponData(){const r=source.manifest.resources.find(r=>r.path==='data/weapon.dat');if(!r)throw new Error('Missing native weapon data.');return readWeaponData(new TextDecoder('windows-1252').decode(await (await source.resource(r)).arrayBuffer()));},
@@ -40,18 +51,13 @@ export async function openWeaponAssets(base:string){
    if(w.clip?.toLowerCase()==='weapon_throw'){throwStart=await clipFrom(w.pack??'','WEAPON_start_throw');throwUp=await clipFrom(w.pack??'','WEAPON_throwu');}
    if(w.reloadClip){reloadClip=await clipFrom(w.reloadPack!,w.reloadClip);if(!reloadClip)throw new Error(`Missing ${w.name} reload animation.`);}
   }
-  // The combo's native swing clips: three attacks, the ground attack and the moving attack.
-  let melee:{attacks:NativeAnimation[];ground?:NativeAnimation;moving?:NativeAnimation;hits?:NativeAnimation[];file:string}|undefined;
   // Before WEAPON.DAT is installed, the pack names the same combo its baseCombo would.
   const combo=baseCombo??({'':'UNARMED',baseball:'BBALLBAT',knife:'KNIFE',sword:'SWORD',chainsaw:'CHAINSAW',dildo:'DILDO',flowers:'FLOWERS'} as Record<string,string>)[w.pack??''];
-  const swings=w.kind==='melee'&&combo?MELEE_SWING_CLIPS[combo]:undefined;
-  if(swings){
-   const file=swings.file??w.pack??'';
-   const attacks=await Promise.all(swings.attacks.map(name=>clipFrom(file,name)));
-   const hits=await Promise.all(swings.hits.map(name=>clipFrom(file,name)));
-   if(attacks.every(Boolean))melee={file,attacks:attacks as NativeAnimation[],ground:await clipFrom(file,swings.ground),moving:await clipFrom(file,swings.moving),hits:hits.every(Boolean)?hits as NativeAnimation[]:undefined};
-  }
-  const clips={clip:clip!,crouchClip,reloadClip,crouchReloadClip,throwStart,throwUp,melee,animGroup:group?animGroup:undefined};
+  const melee=w.kind==='melee'&&combo?await loadMelee(combo,w.pack):undefined;
+  // ChooseAttackPlayer switches to standard fists for a running or ground strike unavailable in the held combo.
+  const mayUseStandard=combo&&combo!=='UNARMED'&&(playerMeleeMoves(combo,0)&specialMoves)!==specialMoves;
+  const standardMelee=melee&&mayUseStandard?await loadMelee('UNARMED'):undefined;
+  const clips={clip:clip!,crouchClip,reloadClip,crouchReloadClip,throwStart,throwUp,melee,standardMelee,animGroup:group?animGroup:undefined};
   if(!w.model)return {...clips,asset:undefined,icon:undefined,crosshair:undefined,projectileAsset:undefined};
   const entry=entries.get(w.model+'.dff'),textureEntry=entries.get(w.model+'.txd');if(!entry||!textureEntry)throw new Error(`Missing native ${w.name} model or textures.`);
   const asset=await readModel({file:source.file,entry,textureEntry},cache);

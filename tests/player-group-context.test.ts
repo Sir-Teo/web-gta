@@ -3,7 +3,7 @@ import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 
 function fixture(member=true,follow=false){
  const p={id:7,pedType:'GANG2',health:100,armour:0,defendMult:1.1,noCriticalHits:true,follow,down:0,retaliate:0,collider:{handle:12,setShape:vi.fn()},actor:{player:{position:{x:0,y:0,z:0},heading:0}},view:{hasReaction:()=>false,playReaction:vi.fn()}} as any;
- const inPlayerGroup=vi.fn((source:any)=>member&&source===p),host=Object.assign(Object.create(WorldPedestrians.prototype),{people:[p],inPlayerGroup,sameScriptGroup:()=>false,onKill:vi.fn(),noteEvent:vi.fn(),hitPiece:()=>3,applyReaction:vi.fn(),damageReaction:vi.fn(()=>({})),damageResponse:vi.fn(()=>true)}) as any;
+ const inPlayerGroup=vi.fn((source:any)=>member&&source===p),host=Object.assign(Object.create(WorldPedestrians.prototype),{sim:{player:{position:{x:0,y:0,z:-1}}},people:[p],inPlayerGroup,sameScriptGroup:()=>false,onKill:vi.fn(),noteEvent:vi.fn(),hitPiece:()=>3,applyReaction:vi.fn(),damageReaction:vi.fn(()=>({})),damageResponse:vi.fn(()=>true)}) as any;
  return {p,host,inPlayerGroup};
 }
 for(const kind of ['bullet','melee'] as const)test(`a script group member without follow receives native friendly ${kind} scaling`,()=>{
@@ -25,7 +25,7 @@ for(const entry of ['player','remote','npc','fist','fire'])test(`${entry} death 
  const f=fixture();f.p.health=1;
  if(entry==='player'||entry==='remote')f.host.damageCollider(12,25,{x:0,z:1},'bullet',{weapon:22,piece:3,byPlayer:entry==='player'});
  else if(entry==='npc')f.host.npcBulletHit(12,25,22,{x:0,z:1},{x:0,y:1,z:0},3,{pedType:'COP'});
- else if(entry==='fist')f.host.strikeFoe({pedType:'CIVMALE',attackMult:1,actor:{player:{position:{x:0,y:0,z:-1}}}},f.p,2,25);
+ else if(entry==='fist')f.host.strikeFoe({pedType:'CIVMALE',attackMult:1,actor:{player:{position:{x:0,y:0,z:-1}}}},f.p,{combo:'UNARMED',move:2},25);
  else f.host.burn(f.p,25,false);
  expect(f.p.health).toBe(0);expect(f.host.onKill).toHaveBeenCalledOnce();expect(f.host.onKill.mock.calls[0][0]).toMatchObject({id:7,pedType:'GANG2',recruit:true,byPlayer:entry==='player'});
 });

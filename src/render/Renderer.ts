@@ -22,6 +22,7 @@ import {MOUSE_ACCEL_DEFAULT} from '../input/mouseSettings';
 import {AIM_ASSIST_SETTLE as LOOK_SETTLE,aimAssistTurn} from '../input/aimAssist';
 
 const PLAYER_CAMERA_CLEARANCE = .75;
+const PLAYER_CAMERA_HEIGHT_CLEARANCE = 1;
 
 export class GameRenderer {
   readonly renderer: THREE.WebGLRenderer;
@@ -41,6 +42,7 @@ export class GameRenderer {
   /** The camera's first-person weapon mode (see nativeFirstPerson), or undefined for the follow camera. */
   firstPerson?:FirstPersonMode;
   get scoped(){return !!this.firstPerson;}
+  get firstPersonReady(){return !!this.firstPerson&&this.renderedFirstPerson===this.firstPerson&&!this.fixedCamera&&!this.bumperView;}
   /** Process_Sniper's zoom, and this frame's zoom input: `notch` +1 for a wheel notch in and −1 out, `held` +1 while
    * zoom in is held and −1 for zoom out. */
   readonly zoom=new FirstPersonZoom();
@@ -48,7 +50,7 @@ export class GameRenderer {
   /** CCam::m_fFOV: the native FOV the projection is built from. */
   private sourceFov=GAME_CAMERA_FOV;
   get fov(){return this.sourceFov;}
-  private wasFirstPerson=false;
+  private renderedFirstPerson?:FirstPersonMode;
   private wasAiming=false;
   /** The frontend's mouse options: the sensitivity slider turns the sideways look only (the retail camera's vertical
    * rate stays 0.0015), and CPad::UpdateMouse inverts the vertical movement in play with bInvertMouseY. */
@@ -190,16 +192,16 @@ export class GameRenderer {
   }
   /** SET_CHAR_VISIBLE off on the player. */
   scriptPlayerHidden = false;
-  update(dt: number, alpha: number, input: Input, elapsed: number, paused=false) {
+  /** Resolve the live aim view before the weapon task reads it. Scope entry still takes the ped's rendered head pose. */
+  prepareAimCamera(dt: number, input: Input, elapsed: number) {
+    if (!this.targetHeld || this.vehicleView || this.fixedCamera || this.cameraFocus ||
+        this.firstPerson && !this.firstPersonReady) return false;
+    this.updateCamera(dt, input, elapsed, false);
+    return true;
+  }
+  private updateCamera(dt: number, input: Input, elapsed: number, paused: boolean) {
     const p = this.sim.player;this.lastElapsed=elapsed;
-    const clock=()=>performance.now();let mark=clock();const lap=(key:keyof typeof this.profile)=>{const now=clock();(this.profile as any)[key]+=now-mark;mark=now;};
     this.crouchAmount = damp(this.crouchAmount, p.crouched ? 1 : 0, 14, dt);
-    if(this.vehiclePose&&this.nativeCharacter){if(!this.nativeCharacter.updateVehicle(this.vehiclePose.frame,this.vehiclePose.pose))this.nativeCharacter.root.visible=false;}
-    else{this.nativeCharacter?.update(this.sim, alpha);if((this.vehicleView||this.firstPerson)&&this.nativeCharacter)this.nativeCharacter.root.visible=false;}
-    // SET_CHAR_VISIBLE on the player (CEntity::m_bIsVisible): nothing of him is drawn, in a vehicle or out.
-    if(this.scriptPlayerHidden&&this.nativeCharacter)this.nativeCharacter.root.visible=false;
-    // The prelight night blend on the schedule every other entity uses (CustomBuildingRenderer's DN balance).
-    this.nativeCharacter?.setNight(nativeDayNightBalance(this.sim.timeMinutes));lap('character');
     const fp=this.firstPerson;
     // CCamera::SetCameraDirectlyBehindForFollowPed_CamOnAString records the ped's facing and the camera takes
     // it on the next update. The camera sits along its own direction from the ped, so behind him is his facing
@@ -207,11 +209,11 @@ export class GameRenderer {
     if(this.camDirectlyBehind!==undefined){this.yaw=this.camDirectlyBehind+Math.PI;this.camDirectlyBehind=undefined;this.lastLook=elapsed;}
     if(this.camDirectlyInFront!==undefined){this.yaw=this.camDirectlyInFront;this.camDirectlyInFront=undefined;this.lastLook=elapsed;}
     // CCamera::StartTransition into a first-person weapon mode: the ped's heading, level, and Process_Sniper's reset zoom.
-    if(fp&&!this.wasFirstPerson){this.yaw=p.heading+Math.PI;this.pitch=0;this.zoom.reset();}
-    else if(!fp&&this.wasFirstPerson)this.pitch=clamp(this.pitch,this.aiming?-1.1:-.18,1.05);
+    if(fp&&fp!==this.renderedFirstPerson){this.yaw=p.heading+Math.PI;this.pitch=0;this.zoom.reset();}
+    else if(!fp&&this.renderedFirstPerson)this.pitch=clamp(this.pitch,this.aiming?-1.1:-.18,1.05);
     // Leaving the aimed view puts the follow camera back within its own pitch range, as leaving first person does.
     else if(!fp&&!this.aiming&&this.wasAiming)this.pitch=clamp(this.pitch,-.18,1.05);
-    this.wasFirstPerson=!!fp;this.wasAiming=this.aiming;
+    this.wasAiming=this.aiming;
     const previousGlance = this.glance;
     // Looking behind is a third-person control (AffectControllerStateOn_ButtonDown_ThirdPersonOnly).
     // In a road vehicle Q and E look left and right and both together look behind (m_bLookingLeft/Right).
@@ -320,6 +322,21 @@ export class GameRenderer {
     // Process_Rocket's near clip plane is 0.15.
     const near=this.scriptNearClip??bumperNear??(fp&&isRocketMode(fp)?.15:.08);
     if(fov!==this.sourceFov||near!==this.camera.near){this.sourceFov=fov;this.camera.near=near;applyWindowedCameraProjection(this.camera,Math.max(1,this.renderer.getSize(this.drawSize).x),Math.max(1,this.drawSize.y),fov);}
+    // Aim unprojects the crosshair before WebGLRenderer can update the camera's world matrix.
+    this.camera.updateMatrixWorld();
+    this.renderedFirstPerson=this.fixedCamera||this.bumperView?undefined:fp;
+  }
+  update(dt: number, alpha: number, input: Input, elapsed: number, paused=false, aimCameraPrepared=false) {
+    const p=this.sim.player,fp=this.firstPerson;
+    const clock=()=>performance.now();let mark=clock();const lap=(key:keyof typeof this.profile)=>{const now=clock();this.profile[key]+=now-mark;mark=now;};
+    if(this.vehiclePose&&this.nativeCharacter){if(!this.nativeCharacter.updateVehicle(this.vehiclePose.frame,this.vehiclePose.pose))this.nativeCharacter.root.visible=false;}
+    else{this.nativeCharacter?.update(this.sim, alpha);if((this.vehicleView||fp)&&this.nativeCharacter)this.nativeCharacter.root.visible=false;}
+    // SET_CHAR_VISIBLE on the player (CEntity::m_bIsVisible): nothing of him is drawn, in a vehicle or out.
+    if(this.scriptPlayerHidden&&this.nativeCharacter)this.nativeCharacter.root.visible=false;
+    // The prelight night blend on the schedule every other entity uses (CustomBuildingRenderer's DN balance).
+    this.nativeCharacter?.setNight(nativeDayNightBalance(this.sim.timeMinutes));lap('character');
+    // Reuse the weapon view for this draw. A vehicle or script can take ownership during the simulation step.
+    if(!aimCameraPrepared||this.fixedCamera||this.vehicleView||this.cameraFocus)this.updateCamera(dt,input,elapsed,paused);
     mark=clock();this.lighting.update(this.sim.timeMinutes, p.position, this.camera,dt,coronaLookMask(this.glance),this.sourceFov,!paused);lap('lighting');
     if(this.contactVehicle)this.recordVehicleContact(this.contactVehicle);
     const contact=this.lighting.nativeWorldAmbient?nativeContactLightMultiplier(this.lighting.nativeWorldAmbient,this.contactSurfaceBrightness):1;
@@ -335,8 +352,9 @@ export class GameRenderer {
     const hiddenVehicle=!this.fixedCamera&&this.bumperView&&this.glance==='none'?this.bumper?.vehicle:undefined;
     const draw=()=>this.renderer.render(this.scene,this.camera);
     const player=this.nativeCharacter?.root;
-    // A wall can push the follow camera into the player. Hide the mesh for the main draw so the street stays visible.
-    if(player?.visible&&!this.fixedCamera&&!this.vehicleView&&!fp&&this.distance<PLAYER_CAMERA_CLEARANCE&&
+    // The player can cross the camera while its smoothed target lags behind. Test against the drawn body.
+    if(player?.visible&&!this.fixedCamera&&!this.vehicleView&&!fp&&
+       Math.abs(this.camera.position.y-player.position.y)<PLAYER_CAMERA_HEIGHT_CLEARANCE&&
        Math.hypot(this.camera.position.x-player.position.x,this.camera.position.z-player.position.z)<PLAYER_CAMERA_CLEARANCE){
       player.visible=false;
       try{draw();}finally{player.visible=true;}

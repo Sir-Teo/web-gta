@@ -5,6 +5,8 @@ import {WeaponInventory} from '../src/weapons/Inventory';
 import {WeaponSystem,criminalEventCrime} from '../src/weapons/WeaponSystem';
 import {CRIME} from '../src/simulation/nativeWanted';
 import {Simulation} from '../src/simulation/Simulation';
+import {PED_SOLVER_GROUPS} from '../src/simulation/solverGroups';
+import {EXPLOSION} from '../src/combat/nativeExplosion';
 beforeAll(async()=>{await RAPIER.init();});
 const camera={origin:{x:0,y:1.3,z:3},direction:{x:0,y:0,z:-1}};
 function setup(){const sim=new Simulation();sim.world.createCollider(RAPIER.ColliderDesc.cuboid(100,.5,100).setTranslation(0,-.5,0));const body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0,1,-10));const target=sim.world.createCollider(RAPIER.ColliderDesc.capsule(.6,.4),body);sim.world.step();let damage=0;
@@ -142,19 +144,22 @@ test('the knife offers a stealth kill only below move blend 1.9, not sprinting a
 });
 test('a grenade press winds up 0.2 s, throws at anim loop 2 fire and counts the held button into m_fAttackButtonCounter',()=>{
  const f=setup();try{
-  f.weapons.inventory.select(16);f.weapons.throwHeld=true;
+  f.weapons.inventory.select(16);f.weapons.fireHeld=true;
   expect(f.weapons.fire(camera)).toBe(true);expect(f.weapons.fire(camera)).toBe(false);expect(f.weapons.throwing?.clip).toBe('weapon_start_throw');
   expect(f.weapons.inventory.ammo.get(16)!.clip).toBe(f.weapons.inventory.magazine()||f.weapons.inventory.ammo.get(16)!.clip);
   f.tick(.15);expect(f.weapons.throwing?.clip).toBe('weapon_start_throw');expect(f.weapons.projectiles).toHaveLength(0);
+  expect(f.weapons.throwRecoveryWeapon).toBeUndefined();
   f.tick(.1);expect(f.weapons.throwing?.clip).toBe('weapon_throw');expect(f.weapons.throwing?.fired).toBe(false);
   // Anim loop 2 fire is frame 8 (0.2667 s) into WEAPON_throw.
   let fired=-1;for(let i=0;i<40&&fired<0;i++){f.tick(1/60);if(f.weapons.throwing?.fired)fired=i;}
   expect(fired).toBeGreaterThanOrEqual(0);expect(f.weapons.projectiles).toHaveLength(1);
+  expect(f.weapons.throwRecoveryWeapon).toBe(16);
   const held=f.weapons.throwing!.heldMs;expect(held).toBeGreaterThan(400);expect(held).toBeLessThan(533);
   expect(f.weapons.attackButtonCounter).toBeCloseTo(held/20,1);expect(f.weapons.lastThrowForce).toBeCloseTo(held/20*.0375,3);
   // The task ends with WEAPON_throw (0.87 s) and the counter clears; a tap counts nothing.
   f.tick(1);expect(f.weapons.throwing).toBeNull();expect(f.weapons.attackButtonCounter).toBe(0);
-  f.weapons.throwHeld=false;f.weapons.inventory.cooldown=0;expect(f.weapons.fire(camera)).toBe(true);f.tick(.6);
+  expect(f.weapons.throwRecoveryWeapon).toBeUndefined();
+  f.weapons.fireHeld=false;f.weapons.inventory.cooldown=0;expect(f.weapons.fire(camera)).toBe(true);f.tick(.6);
   expect(f.weapons.projectiles.length).toBeGreaterThanOrEqual(1);expect(f.weapons.throwing?.heldMs).toBe(0);expect(f.weapons.lastThrowForce).toBe(0);
  }finally{f.dispose();}
 });
@@ -168,13 +173,67 @@ test('a throw ends with nothing thrown once the weapon is switched away or CJ is
   expect(f.weapons.throwing).toBeNull();expect(f.weapons.projectiles).toHaveLength(0);expect(f.weapons.inventory.ammo.get(16)!.clip).toBe(grenades);
  }finally{f.dispose();}
 });
+test.each([
+ {name:'a slot opens during the windup',before:32,roomAtRelease:true},
+ {name:'another launcher fills the last slot during the windup',before:31,roomAtRelease:false},
+])('a throwable checks the 32 projectile slots at release when $name',({before,roomAtRelease})=>{
+ const f=setup();try{
+  const w=f.weapons,origin={x:100,y:100,z:100},up={x:0,y:1,z:0};
+  w.inventory.select(16);const ammo=w.inventory.ammo.get(16)!,grenades=ammo.clip+ammo.reserve;
+  for(let i=0;i<before;i++)expect(w.launchHeatSeeker(origin,up,undefined)).toBe(true);
+  expect(w.fire(camera)).toBe(true);f.tick(.15);
+  if(roomAtRelease)w.projectiles[0].fuse=0;
+  else expect(w.launchHeatSeeker(origin,up,undefined)).toBe(true);
+  f.tick(.45);
+  expect(w.projectiles).toHaveLength(32);
+  expect(w.projectiles.filter(p=>p.weapon===16)).toHaveLength(roomAtRelease?1:0);
+  expect(ammo.clip+ammo.reserve).toBe(grenades-1);
+  expect(w.throwRecoveryWeapon).toBe(16);
+ }finally{f.dispose();}
+});
+test.each([
+ {name:'grenade drops behind CJ',weapon:16,pedBehind:false,speed:7.5},
+ {name:'grenade bursts if someone is in the way behind CJ',weapon:16,pedBehind:true,blast:EXPLOSION.grenade},
+ {name:'satchel drops behind CJ',weapon:39,pedBehind:false,speed:3.75},
+ {name:'satchel bursts if someone is in the way behind CJ',weapon:39,pedBehind:true,blast:EXPLOSION.grenade},
+ {name:'Molotov bursts at the release point',weapon:18,pedBehind:false,blast:EXPLOSION.molotov},
+ {name:'tear gas is spent without a blast',weapon:17,pedBehind:false},
+])('with a wall blocking the release, $name',({weapon,pedBehind,speed,blast})=>{
+ const f=setup();try{
+  const {sim,weapons}=f,feet=sim.player.position;
+  sim.player.heading=0;
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(1,2,.05).setTranslation(feet.x,feet.y+1,feet.z+.45));
+  if(pedBehind){
+   const body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(feet.x,feet.y+.9,feet.z-1));
+   sim.world.createCollider(RAPIER.ColliderDesc.capsule(.6,.3).setSolverGroups(PED_SOLVER_GROUPS),body);
+  }
+  sim.world.step();
+  weapons.installNative(nativeData);weapons.inventory.select(weapon);weapons.fireHeld=true;
+  weapons.throwOrigin=()=>({x:feet.x,y:feet.y+2,z:feet.z+.3});
+  const ammo=weapons.inventory.ammo.get(weapon)!,before=ammo.clip+ammo.reserve;
+  expect(weapons.fire(camera)).toBe(true);f.tick(.57);
+  expect(weapons.lastThrowForce).toBeGreaterThan(.65);
+  expect(ammo.clip+ammo.reserve).toBe(before-1);
+  expect(weapons.throwRecoveryWeapon).toBe(weapon);
+  expect(weapons.projectiles).toHaveLength(speed===undefined?0:1);
+  if(speed!==undefined){
+   expect(weapons.projectiles[0].position.z-feet.z).toBeLessThan(-.25);
+   expect(weapons.projectiles[0].velocity.z).toBeCloseTo(speed,2);
+  }
+  expect(weapons.explosions).toBe(blast===undefined?0:1);
+  if(blast!==undefined)expect(weapons.explosionSlots.inArea(blast,
+   {x:feet.x-.05,y:-feet.z-.35,z:feet.y+1.95},{x:feet.x+.05,y:-feet.z-.25,z:feet.y+2.05})).toBe(true);
+ }finally{f.dispose();}
+});
 test('a thrown satchel gives the detonator one charge, the last one hands it over, and the detonator spends it (CWeapon::Fire)',()=>{
  const f=setup();try{
   const inv=f.weapons.inventory;inv.ammo.set(39,{clip:1,reserve:0});inv.ammo.set(40,{clip:0,reserve:0});
-  inv.select(39);f.weapons.fire(camera);f.tick(.6);
+ inv.select(39);f.weapons.fire(camera);
+ for(let frame=0;frame<40&&inv.selected===39;frame++)f.tick(1/60);
   expect(f.weapons.projectiles).toHaveLength(1);
   // The last satchel is gone, so the hand is on the detonator with its charge.
   expect(inv.selected).toBe(40);expect(inv.ammo.get(40)!.clip).toBe(1);
+ expect(f.weapons.throwRecoveryWeapon).toBe(39);
   f.weapons.fire(camera);expect(f.weapons.explosions).toBeGreaterThan(0);
   expect(inv.ammo.get(40)!.clip).toBe(0);
   f.tick(1);expect(f.weapons.fire(camera)).toBe(false);

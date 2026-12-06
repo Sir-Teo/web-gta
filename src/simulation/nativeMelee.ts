@@ -5,7 +5,7 @@
  *   ATTACK2 hit 8.0  chain 17.0 radius 0.4 H damage 9
  *   ATTACK3 hit 10.0 chain 20.0 radius 0.4 H damage 15
  *   AGROUND hit 10.5 chain 20.0 radius 0.4 G damage 25 (downed victims)
- *   AMOVING hit 7.0  chain 10.0 radius 0.4 HL damage 5 (attacker sprinting)
+ *   AMOVING hit 7.0  chain 10.0 radius 0.4 HL damage 5 (attacker running)
  * Weapon combos follow the same layout (hit/chain frames at 30 fps):
  *   BBALLBAT 11/22/18, 14/28/18, 13/99/25 (golf, nightstick, bat, shovel, cue)
  *   KNIFE 8/20/10, 9/24/10, 10/99/25 (knife, white dildo, vibrator)
@@ -15,27 +15,33 @@
  *   CHAINSAW 14/25/50, 14/20/60, 13/99/100 (holding attack chains its moves)
  * The weapon.dat melee rows map each weapon ID to its baseCombo; the browser
  * resolves that name here. CTaskSimpleFight applies damage on the hit frame
- * and opens the next chain at the chain frame; unarmed strikes queue so
- * animation and damage stay aligned, while swung weapons keep the existing
- * immediate cast with native damage, chain windows and 1.6 m reach.
+ * and opens the next link at the chain frame. The swing queues contact at
+ * the hit frame and uses the combo's reach and the selected move's radius.
  */
-export interface NativeMeleeStage { hit: number; chain: number; radius: number; damage: number }
-export interface NativeMeleeCombo { range: number; stages: [NativeMeleeStage, NativeMeleeStage, NativeMeleeStage]; ground: { hit: number; chain: number; damage: number }; moving: { hit: number; chain: number; damage: number } }
+export const MELEE_HIT_LEVELS = {
+  H: {height: .5, extend: false}, L: {height: 0, extend: false}, G: {height: -1, extend: false},
+  HL: {height: .5, extend: true}, LL: {height: 0, extend: true}, GL: {height: -1, extend: true},
+} as const;
+type HitLevel = keyof typeof MELEE_HIT_LEVELS;
+export interface NativeMeleeStage { hit: number; chain: number; radius: number; damage: number; level: HitLevel }
+export interface NativeMeleeCombo { range: number; stages: [NativeMeleeStage, NativeMeleeStage, NativeMeleeStage]; ground: NativeMeleeStage; moving: NativeMeleeStage }
 const FPS = 30;
-const stage = (hit: number, chain: number, radius: number, damage: number): NativeMeleeStage => ({ hit: hit / FPS, chain: chain / FPS, radius, damage });
+/** CTaskSimpleFight starts a combo's swing at 8 per second (iOS 0x1003aa038–0x1003aa078). */
+export const FIGHT_ATTACK_BLEND_RATE = 8;
+const stage = (hit: number, chain: number, radius: number, damage: number, level: HitLevel = 'H'): NativeMeleeStage => ({ hit: hit / FPS, chain: chain / FPS, radius, damage, level });
 export const NATIVE_MELEE_COMBOS: Record<string, NativeMeleeCombo> = {
-  UNARMED: { range: 1.6, stages: [stage(5, 10, 0.4, 6), stage(8, 17, 0.4, 9), stage(10, 20, 0.4, 15)], ground: { hit: 10.5 / FPS, chain: 20 / FPS, damage: 25 }, moving: { hit: 7 / FPS, chain: 10 / FPS, damage: 5 } },
-  BBALLBAT: { range: 1.6, stages: [stage(11, 22, 0.5, 18), stage(14, 28, 0.5, 18), stage(13, 99, 0.5, 25)], ground: { hit: 18 / FPS, chain: 30 / FPS, damage: 25 }, moving: { hit: 11 / FPS, chain: 13 / FPS, damage: 10 } },
-  KNIFE: { range: 1.6, stages: [stage(8, 20, 0.4, 10), stage(9, 24, 0.4, 10), stage(10, 99, 0.4, 25)], ground: { hit: 11 / FPS, chain: 21 / FPS, damage: 25 }, moving: { hit: 6 / FPS, chain: 10 / FPS, damage: 10 } },
-  SWORD: { range: 1.6, stages: [stage(11, 20, 0.5, 10), stage(15, 22, 0.5, 15), stage(12, 99, 0.5, 25)], ground: { hit: 18 / FPS, chain: 30 / FPS, damage: 25 }, moving: { hit: 8 / FPS, chain: 10 / FPS, damage: 10 } },
-  DILDO: { range: 1.6, stages: [stage(11, 22, 0.5, 18), stage(15, 28, 0.5, 18), stage(13, 99, 0.5, 25)], ground: { hit: 18 / FPS, chain: 30 / FPS, damage: 25 }, moving: { hit: 11 / FPS, chain: 13 / FPS, damage: 10 } },
-  FLOWERS: { range: 1.6, stages: [stage(6, 21, 0.5, 18), stage(15, 28, 0.5, 18), stage(13, 99, 0.5, 25)], ground: { hit: 18 / FPS, chain: 30 / FPS, damage: 25 }, moving: { hit: 11 / FPS, chain: 13 / FPS, damage: 10 } },
+  UNARMED: { range: 1.6, stages: [stage(5, 10, 0.4, 6), stage(8, 17, 0.4, 9), stage(10, 20, 0.4, 15)], ground: stage(10.5, 20, 0.4, 25, 'G'), moving: stage(7, 10, 0.4, 5, 'HL') },
+  BBALLBAT: { range: 1.6, stages: [stage(11, 22, 0.5, 18, 'L'), stage(14, 28, 0.5, 18, 'L'), stage(13, 99, 0.5, 25, 'L')], ground: stage(18, 30, 0.4, 25, 'GL'), moving: stage(11, 13, 0.5, 10, 'LL') },
+  KNIFE: { range: 1.6, stages: [stage(8, 20, 0.4, 10), stage(9, 24, 0.4, 10), stage(10, 99, 0.4, 25)], ground: stage(11, 21, 0.4, 25, 'G'), moving: stage(6, 10, 0.4, 10, 'HL') },
+  SWORD: { range: 1.6, stages: [stage(11, 20, 0.5, 10), stage(15, 22, 0.5, 15), stage(12, 99, 0.5, 25)], ground: stage(18, 30, 0.5, 25, 'G'), moving: stage(8, 10, 0.5, 10, 'HL') },
+  DILDO: { range: 1.6, stages: [stage(11, 22, 0.5, 18, 'L'), stage(15, 28, 0.5, 18, 'L'), stage(13, 99, 0.5, 25, 'L')], ground: stage(18, 30, 0.5, 25, 'G'), moving: stage(11, 13, 0.5, 10, 'LL') },
+  FLOWERS: { range: 1.6, stages: [stage(6, 21, 0.5, 18), stage(15, 28, 0.5, 18, 'L'), stage(13, 99, 0.5, 25, 'L')], ground: stage(18, 30, 0.5, 25, 'G'), moving: stage(11, 13, 0.5, 10, 'HL') },
   // The three styles the gyms teach, melee.dat's UNARMED_2 (boxing, melee_2), UNARMED_3 (kung fu, melee_3) and
   // UNARMED_4 (kickboxing, melee_4).
-  UNARMED_2: { range: 1.6, stages: [stage(6, 18, 0.4, 10), stage(8, 27, 0.4, 7), stage(11, 99, 0.4, 16)], ground: { hit: 12 / FPS, chain: 21 / FPS, damage: 25 }, moving: { hit: 4 / FPS, chain: 10 / FPS, damage: 5 } },
-  UNARMED_3: { range: 1.6, stages: [stage(9, 15, 0.4, 6), stage(13, 23, 0.4, 9), stage(15, 99, 0.4, 15)], ground: { hit: 8 / FPS, chain: 17 / FPS, damage: 25 }, moving: { hit: 7 / FPS, chain: 10 / FPS, damage: 5 } },
-  UNARMED_4: { range: 1.6, stages: [stage(13, 25, 0.4, 12), stage(6, 48, 0.5, 15), stage(9, 99, 0.4, 200)], ground: { hit: 11 / FPS, chain: 99 / FPS, damage: 25 }, moving: { hit: 9 / FPS, chain: 10 / FPS, damage: 5 } },
-  CHAINSAW: { range: 1.6, stages: [stage(14, 25, 0.5, 50), stage(14, 20, 0.5, 60), stage(13, 99, 0.5, 100)], ground: { hit: 10 / FPS, chain: 11 / FPS, damage: 25 }, moving: { hit: 1 / FPS, chain: 1.1 / FPS, damage: 25 } },
+  UNARMED_2: { range: 1.6, stages: [stage(6, 18, 0.4, 10, 'L'), stage(8, 27, 0.4, 7), stage(11, 99, 0.4, 16)], ground: stage(12, 21, 0.4, 25, 'G'), moving: stage(4, 10, 0.35, 5, 'HL') },
+  UNARMED_3: { range: 1.6, stages: [stage(9, 15, 0.4, 6), stage(13, 23, 0.4, 9), stage(15, 99, 0.4, 15)], ground: stage(8, 17, 0.4, 25, 'G'), moving: stage(7, 10, 0.4, 5, 'HL') },
+  UNARMED_4: { range: 1.6, stages: [stage(13, 25, 0.4, 12, 'L'), stage(6, 48, 0.5, 15, 'HL'), stage(9, 99, 0.4, 200, 'L')], ground: stage(11, 99, 0.4, 25, 'G'), moving: stage(9, 10, 0.4, 5, 'HL') },
+  CHAINSAW: { range: 1.6, stages: [stage(14, 25, 0.5, 50, 'LL'), stage(14, 20, 0.5, 60, 'LL'), stage(13, 99, 0.5, 100, 'LL')], ground: stage(10, 11, 0.4, 25, 'G'), moving: stage(1, 1.1, 0.4, 25, 'LL') },
 };
 /** Resolve a weapon.dat baseCombo to its melee.dat table. */
 export function meleeComboFor(baseCombo: string | undefined): NativeMeleeCombo | undefined {
@@ -46,6 +52,8 @@ export const NATIVE_UNARMED_RANGE = NATIVE_MELEE_COMBOS.UNARMED.range;
 export const NATIVE_UNARMED_STAGES: NativeMeleeStage[] = NATIVE_MELEE_COMBOS.UNARMED.stages;
 export const NATIVE_UNARMED_GROUND_DAMAGE = NATIVE_MELEE_COMBOS.UNARMED.ground.damage;
 export const NATIVE_UNARMED_MOVING_DAMAGE = NATIVE_MELEE_COMBOS.UNARMED.moving.damage;
+/** PISTOL_WHIP's first two rows share the same hit frame, radius, level and damage. */
+export const NATIVE_PISTOL_WHIP_STAGE = stage(7, 99, .5, 10, 'L');
 
 /** CPlayerPed::FindPedToAttack line distance with the gang discount. */
 export function attackLineDistance(origin: { x: number; z: number }, forward: { x: number; z: number }, point: { x: number; z: number }, gang: boolean): number {
@@ -91,8 +99,37 @@ export type MeleeSwing={kind:'attack';stage:0|1|2}|{kind:'ground'}|{kind:'moving
  * FALL_1 (1), FALL_2 (2) and FALL_3 (4), the combo moves whose hit knocks the victim
  * down; then FALL_RUN, BLOCK and OWN_IDLE; then NOFALL_1..3. */
 export const MELEE_COMBO_FLAGS:Record<string,number>={UNARMED:0x60f,UNARMED_2:0x64f,UNARMED_3:0x64f,UNARMED_4:0x264f,BBALLBAT:0x64f,KNIFE:0x64f,GOLFCLUB:0x00f,SWORD:0x64f,CHAINSAW:0x44f,DILDO:0x607,FLOWERS:0x00};
-/** Whether attack `stage` (0, 1 or 2) of a combo knocks its victim down. */
-export function meleeAttackFalls(combo:string,stage:0|1|2){return (((MELEE_COMBO_FLAGS[combo]??0)>>4)&(1<<stage))!==0;}
+export const MELEE_MOVE_FLAG = { attack2: 1, attack3: 2, ground: 4, moving: 8 } as const;
+/** GIVE_MELEE_ATTACK_TO_CHAR takes a move command (07FE, iOS 0x1001fcb18 and 0x1001fd054). */
+export function applyScriptMeleeMove(mask:number,command:number){
+ if(command===1)return 0;
+ if(command===6)return mask|0xf;
+ return command>=2&&command<=5?mask|(1<<(command-2)):mask;
+}
+export function giveScriptMeleeAttack(ped:{fightingStyle?:number;allowedAttackMoves?:number},style:number,command:number){
+ const mask=ped.fightingStyle===style?ped.allowedAttackMoves??0:0;
+ ped.fightingStyle=style;
+ ped.allowedAttackMoves=applyScriptMeleeMove(mask,command);
+}
+function fightMoveFlags(combo:string,allowedAttackMoves:number){
+ const flags=MELEE_COMBO_FLAGS[combo]??0;
+ return combo==='UNARMED_2'||combo==='UNARMED_3'||combo==='UNARMED_4'?flags&allowedAttackMoves:flags;
+}
+/** ChooseAttackPlayer intersects the learned gym styles' flags with m_nAllowedAttackMoves (iOS 0x1003aa554). */
+export function playerMeleeMoves(combo:string,allowedAttackMoves:number){
+ return fightMoveFlags(combo,allowedAttackMoves)&0xf;
+}
+export type NpcMeleeMove=0|1|2|3;
+/** ChooseAttackAI (iOS 0x1003aa818). A third move carrying FALL_3 is skipped against wanted CJ above 20 HP. */
+export function npcMeleeOpener(combo:string,allowedAttackMoves:number,sample:number,protectWantedPlayer:boolean,findGroundTarget?:()=>boolean):NpcMeleeMove {
+ const flags=fightMoveFlags(combo,allowedAttackMoves),roll=Math.fround(sample);
+ if(roll>Math.fround(.8)&&(flags&MELEE_MOVE_FLAG.attack3)){
+  if(!(protectWantedPlayer&&(flags&0x40)))return 2;
+ }else if((flags&MELEE_MOVE_FLAG.ground)&&findGroundTarget?.())return 3;
+ return roll>.5&&(flags&MELEE_MOVE_FLAG.attack2)?1:0;
+}
+/** IsComboSet uses FALL_1 through FALL_RUN for the three attacks, ground strike and running strike. */
+export function meleeAttackFalls(combo:string,move:number){return move>=0&&move<=4&&!!((MELEE_COMBO_FLAGS[combo]??0)&(0x10<<move));}
 /** eFightingStyle: STYLE_STANDARD (4), STYLE_BOXING (5), STYLE_KUNG_FU (6) and STYLE_KNEE_HEAD (7) are melee.dat's
  * UNARMED_1 to UNARMED_4 by combo index; CPlayerPed starts on STYLE_GRAB_KICK (15, KICK_STD's index) with every move
  * allowed (15). */

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { NATIVE_UNARMED_STAGES, NATIVE_UNARMED_GROUND_DAMAGE, NATIVE_UNARMED_MOVING_DAMAGE, NATIVE_MELEE_COMBOS, meleeComboFor, attackLineDistance } from '../src/simulation/nativeMelee';
+import { NATIVE_UNARMED_STAGES, NATIVE_UNARMED_GROUND_DAMAGE, NATIVE_UNARMED_MOVING_DAMAGE, NATIVE_MELEE_COMBOS, meleeComboFor, attackLineDistance, giveScriptMeleeAttack, npcMeleeOpener, playerMeleeMoves } from '../src/simulation/nativeMelee';
 
 test('unarmed stages match melee.dat UNARMED_1 hit/chain/damage', () => {
   expect(NATIVE_UNARMED_STAGES).toHaveLength(3);
@@ -35,6 +35,39 @@ test('lock-on prefers the ped closest to the camera line', () => {
   const ahead = attackLineDistance(origin, fwd, { x: 0.1, z: 5 }, false);
   const side = attackLineDistance(origin, fwd, { x: 5, z: 5 }, false);
   expect(ahead).toBeLessThan(side);
+});
+
+test('the gym scripts grant all moves with command six and individual commands accumulate in one style', () => {
+  const fighter = { fightingStyle: 15, allowedAttackMoves: 15 };
+  giveScriptMeleeAttack(fighter, 5, 6);
+  expect(playerMeleeMoves('UNARMED_2', fighter.allowedAttackMoves)).toBe(15);
+  giveScriptMeleeAttack(fighter, 6, 2);
+  expect(fighter).toEqual({ fightingStyle: 6, allowedAttackMoves: 1 });
+  giveScriptMeleeAttack(fighter, 6, 4);
+  giveScriptMeleeAttack(fighter, 6, 5);
+  expect(fighter.allowedAttackMoves).toBe(13);
+  giveScriptMeleeAttack(fighter, 6, 3);
+  expect(fighter.allowedAttackMoves).toBe(15);
+  giveScriptMeleeAttack(fighter, 6, 1);
+  expect(fighter.allowedAttackMoves).toBe(0);
+});
+
+test('the NPC opener uses the float thresholds and the effective FALL_3 flag', () => {
+  expect(npcMeleeOpener('UNARMED', 0, .5, false)).toBe(0);
+  expect(npcMeleeOpener('UNARMED', 0, .8, false)).toBe(1);
+  expect(npcMeleeOpener('UNARMED', 0, .95, true)).toBe(2);
+  expect(npcMeleeOpener('BBALLBAT', 0, .95, false)).toBe(2);
+  expect(npcMeleeOpener('BBALLBAT', 0, .95, true)).toBe(1);
+  expect(npcMeleeOpener('UNARMED_2', 2, .65, true)).toBe(0);
+  expect(npcMeleeOpener('UNARMED_2', 2, .95, true)).toBe(2);
+});
+
+test('the ground opener has priority over the second move when the style allows it', () => {
+  const down = () => true;
+  expect(npcMeleeOpener('UNARMED_2', 5, .6, false, down)).toBe(3);
+  expect(npcMeleeOpener('UNARMED_2', 1, .6, false, down)).toBe(1);
+  expect(npcMeleeOpener('UNARMED_2', 7, .9, false, down)).toBe(2);
+  expect(npcMeleeOpener('BBALLBAT', 0, .9, true, down)).toBe(1);
 });
 
 test('the gym styles are melee.dat UNARMED_2 to UNARMED_4, and only they change the fists', async () => {

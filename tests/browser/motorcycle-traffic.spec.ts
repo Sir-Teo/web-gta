@@ -1,5 +1,32 @@
 import {expect,test} from '@playwright/test';
 
+test('ambient traffic draws motorcycles without a forced model near the beach',async({page},testInfo)=>{
+ test.setTimeout(120000);
+ await page.addInitScript(()=>{
+  let seed=89107;
+  Math.random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/0x100000000);
+  localStorage.setItem('web-gta.progress.v1',JSON.stringify({
+   version:1,savedLocation:{x:640,y:-1700,z:14,heading:1,timeMinutes:720},
+  }));
+ });
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return g?.traffic()?.snapshot().ready&&g.fleet()?.snapshot().zone&&g.sim.player.grounded;
+ });
+ const read=()=>page.evaluate(()=>{
+  const g=(window as any).__game,traffic=g.traffic().snapshot(),fleet=g.fleet();
+  return {location:g.sim.player.position,zone:fleet.snapshot().zone,forced:fleet.forceRandomCarModel(),
+   movingBikes:traffic.motorcycles.filter((d:any)=>d.distance>4),faults:g.state().subsystemFaults};
+ });
+ await expect.poll(async()=>(await read()).movingBikes.length,{timeout:75000}).toBeGreaterThan(0);
+ const sample=await read();
+ expect(sample.forced).toBe(-1);
+ expect(sample.faults).toEqual([]);
+ await testInfo.attach('unforced motorcycle traffic',{body:JSON.stringify(sample),contentType:'application/json'});
+});
+
 test('zone motorcycle models appear in moving traffic and can be taken over by the player',async({page})=>{
  test.setTimeout(120000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));

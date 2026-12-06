@@ -1,5 +1,43 @@
 import {test,expect} from '@playwright/test';
 
+test('a gang-war wave skips a blocked slot and rechecks the ground after loading weapons',async({page})=>{
+ await page.goto('/models.html');
+ const result=await page.evaluate(async()=>{
+  const [{WorldPedestrians},{WantedSystem},{Simulation},{THREE,RAPIER}]=await Promise.all(['/src/simulation/WorldPedestrians.ts','/src/simulation/WantedSystem.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(/* @vite-ignore */ p)));
+  await RAPIER.init();
+  const sim=new Simulation(),scene=new THREE.Scene(),base=new URL('/play/world/',location.href).href;
+  const crowd=new WorldPedestrians(sim,scene,base,()=>undefined,new WantedSystem()) as any;
+  const center={x:2490,y:12.55,z:1680};
+  const block=(x:number)=>sim.world.createCollider(RAPIER.ColliderDesc.cuboid(.7,1,.7).setTranslation(x,14.55,center.z));
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(300,.5,300).setTranslation(center.x,12,center.z));
+  block(center.x+2.4);
+  sim.respawn=center;sim.resetPlayer();sim.world.step();
+  crowd.pedTargets=()=>({dealers:0,gangs:0,cops:0,other:0,gangStrengths:Array(10).fill(0)});
+  const random=Math.random;
+  try{
+   for(let i=0;i<300&&!crowd.nearestNode(center);i++){crowd.update(i*1600);await new Promise(r=>setTimeout(r,20));}
+   if(!crowd.nearestNode(center))throw Error('No pedestrian path near the wave');
+   const catalog=crowd.catalog,load=catalog.armedWith;
+   const loads:number[]=[];
+   catalog.armedWith=async function(type:number){
+    loads.push(type);
+    const weapon=await load.call(this,type);
+    if(type===28){block(center.x);sim.world.step();}
+    return weapon;
+   };
+   Math.random=()=>.5;
+   const count=await crowd.spawnAttackWave(0,3,center,60,false,undefined,{player:{x:center.x,z:center.z+10}});
+   return {count,loads,positions:crowd.people.filter((p:any)=>p.attackWave).map((p:any)=>p.actor.player.position)};
+  }finally{Math.random=random;crowd.dispose();sim.dispose();}
+ });
+ expect(result.count).toBe(1);
+ expect(result.loads).toEqual([28,25]);
+ expect(result.positions).toHaveLength(1);
+ expect(result.positions[0].x).toBeCloseTo(2487.6);
+ expect(result.positions[0].y).toBeCloseTo(12.53);
+ expect(result.positions[0].z).toBe(1680);
+});
+
 test('a gang war attack wave stands round a path node, armed and hostile, counts as overcome when down, and is released',async({page})=>{
  test.setTimeout(180000);await page.goto('/models.html');const result=await page.evaluate(async()=>{
   const [{WorldPedestrians},{WantedSystem},{Simulation},{THREE,RAPIER}]=await Promise.all(['/src/simulation/WorldPedestrians.ts','/src/simulation/WantedSystem.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(/* @vite-ignore */ p)));

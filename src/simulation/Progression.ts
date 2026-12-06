@@ -9,6 +9,7 @@ import type {ScmPickups} from '../engine/ScmPickups';
 import {bindFlightSchoolStory,parseFlightSchoolStory,type FlightSchoolStoryProgress} from './flightSchoolStory';
 import {NativeZonesVisited} from '../world/nativeZonesVisited';
 import {HIDEOUT_SLOT_COUNT,STORED_CARS_PER_GARAGE,readStoredCar,type StoredCar} from '../engine/ScmGarages';
+import {applyScriptMeleeMove} from './nativeMelee';
 import {assetRevenueKey,PICKUP_SLOTS} from '../assets/pickupTypes';
 import {nativePickupCoordinate} from '../assets/nativePickupPosition';
 import {readSavedMapVisibility,type SavedMapVisibility} from './nativeMapVisibility';
@@ -145,7 +146,11 @@ export class Progression {
    if(Array.isArray(data.owned)){inventory.owned.clear();inventory.owned.add(0);for(const id of data.owned)if(WEAPONS.some(w=>w.id===id))inventory.owned.add(id);}
    if(Array.isArray(data.practice))for(const row of data.practice)if(Array.isArray(row)&&WEAPONS.some(w=>w.id===row[0])&&finite(row[1],1000))inventory.practice.set(skillStatWeapon(row[0]),row[1]);
    if(Number.isInteger(data.fightingStyle)&&data.fightingStyle>=4&&data.fightingStyle<=16)inventory.fightingStyle=data.fightingStyle;
-   if(Number.isInteger(data.allowedAttackMoves)&&data.allowedAttackMoves>=0&&data.allowedAttackMoves<=15)inventory.allowedAttackMoves=data.allowedAttackMoves;
+   const moves=data.allowedAttackMoves;
+   if(Number.isInteger(moves)&&moves>=0&&moves<=15){
+    // Old browser saves stored the latest script command in this field. Their new-game mask was already 15.
+    inventory.allowedAttackMoves=data.meleeMoveMask===true||moves>6?moves:applyScriptMeleeMove(0,moves);
+   }
    if(Array.isArray(data.pickups))for(const id of data.pickups.slice(0,2000))if(typeof id==='string'&&id.length<=64)this.pickups.add(id);
    loadPropertyRows(data.ownedProperties,this.ownedProperties,999999999);
    loadPropertyRows(data.propertyOffers,this.propertyOffers,32);
@@ -300,7 +305,7 @@ export class Progression {
    const mapVisibility=checkpoint?.mapVisibility??this.savedMapVisibility;
    const buildingSwaps=checkpoint?checkpoint.buildingSwaps:this.savedBuildingSwaps;
    const state=JSON.stringify({
-    version:1,money:this.sim.money,selected:this.inventory.selected,fightingStyle:this.inventory.fightingStyle,allowedAttackMoves:this.inventory.allowedAttackMoves,
+    version:1,money:this.sim.money,selected:this.inventory.selected,fightingStyle:this.inventory.fightingStyle,allowedAttackMoves:this.inventory.allowedAttackMoves,meleeMoveMask:true,
     ammo:this.inventory.ammoRows(),owned:[...this.inventory.owned],practice:[...this.inventory.practice],pickups:[...this.pickups],
     ownedProperties:this.ownedProperties.size?[...this.ownedProperties]:undefined,
     propertyOffers:this.propertyOffers.size?[...this.propertyOffers]:undefined,

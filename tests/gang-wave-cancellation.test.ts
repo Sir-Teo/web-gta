@@ -6,7 +6,8 @@ function fixture(){
  const defaults:any={character:{},characterSpeeds:{walk:1,run:2,sprint:3},characterStats:{attack:1,defend:1},armedWith:{weapon:22}},catalog:any={gangs:[['BALLAS1']]};
  for(const [name,value] of Object.entries(defaults))catalog[name]=vi.fn(async()=>value);
  const people:any[]=[],createPed=vi.fn((o:any)=>{const ped={...o,health:100};people.push(ped);return ped;});
- const host:any=Object.assign(Object.create(WorldPedestrians.prototype),{people,catalog,disposed:false,attackWaveGeneration:0,nearestNode:()=>({position:[0,0,0]}),sim:{world:{castRay:()=>({timeOfImpact:1})}},createPed,chooseTarget:vi.fn()});
+ const world={castRayAndGetNormal:()=>({timeOfImpact:1,normal:{y:1}}),intersectionWithShape:()=>null};
+ const host:any=Object.assign(Object.create(WorldPedestrians.prototype),{people,catalog,disposed:false,attackWaveGeneration:0,nearestNode:()=>({position:[0,0,0]}),sim:{world},createPed,chooseTarget:vi.fn()});
  const spawn=(count=2,defenders=false)=>host.spawnAttackWave(0,count,{x:0,y:0,z:0},60,defenders);return {host,catalog,defaults,people,createPed,spawn};
 }
 test.each(['character','characterSpeeds','characterStats','armedWith'])('release during %s loading prevents late attackers',async stage=>{

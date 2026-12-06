@@ -233,6 +233,18 @@ test('the fighting style the gyms teach is saved and restored',()=>{
  }finally{sim.dispose();}
 });
 
+test('legacy gym saves convert the script command into an unlocked move mask',()=>{
+ const sim=new Simulation();let raw=JSON.stringify({version:1,fightingStyle:5,allowedAttackMoves:6});
+ const storage={getItem:()=>raw,setItem:(_:string,value:string)=>{raw=value;}};
+ try{
+  const inventory=new WeaponInventory(),progression=new Progression(inventory,sim,storage);
+  expect([inventory.fightingStyle,inventory.allowedAttackMoves]).toEqual([5,15]);
+  progression.save();
+  const restored=new WeaponInventory();new Progression(restored,sim,storage);
+  expect([restored.fightingStyle,restored.allowedAttackMoves]).toEqual([5,15]);
+ }finally{sim.dispose();}
+});
+
 test('sprayed tags survive a save and a reload',()=>{
  const sim=new Simulation();let raw='';const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};
  try{

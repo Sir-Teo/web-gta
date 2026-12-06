@@ -1,5 +1,6 @@
 /** Native handheld IDs and model names; tuning is authored for this browser simulation. */
 export type WeaponKind='melee'|'bullet'|'shotgun'|'rocket'|'guided'|'grenade'|'gas'|'molotov'|'satchel'|'detonator'|'flame'|'spray'|'extinguisher'|'camera'|'nightvision'|'infrared'|'parachute';
+export const THROWN_KINDS:ReadonlySet<WeaponKind>=new Set(['grenade','gas','molotov','satchel']);
 export interface WeaponDefinition {id:number;name:string;model?:string;kind:WeaponKind;group:string;damage:number;range:number;interval:number;magazine:number;reload:number;pellets:number;spread:number;automatic:boolean;pack?:string;clip?:string;reloadClip?:string;reloadPack?:string;}
 const melee=(id:number,name:string,model:string|undefined,damage=20,range=2,pack='baseball',clip='Bat_1'):WeaponDefinition=>({id,name,model,kind:'melee',group:'Melee',damage,range,interval:.65,magazine:0,reload:0,pellets:1,spread:0,automatic:id===9,pack,clip});
 const gun=(id:number,name:string,model:string,damage:number,range:number,magazine:number,interval:number,pack:string,clip:string,automatic=false,pellets=1,spread=.008):WeaponDefinition=>({id,name,model,kind:pellets>1?'shotgun':'bullet',group:range>=180?'Rifles':pellets>1?'Shotguns':automatic?'Automatic':'Handguns',damage,range,magazine,interval,pack,clip,automatic,pellets,spread,reload:magazine>50?3:1.5});

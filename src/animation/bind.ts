@@ -102,9 +102,10 @@ export function bindAnimation(model: DffModel, root: Object3D, clip: NativeAnima
       mesh.frustumCulled = animated ? false : culled;
     }
   };
-  const visitPose=(seconds:number,loop:boolean,visit:LocalPoseVisitor)=>{
+  const visitPose=(seconds:number,loop:boolean,visit:LocalPoseVisitor,include?:(target:Object3D)=>boolean)=>{
     const time=animationTime(clip,seconds,loop);
     for(const b of bindings){
+      if(include&&!include(b.target))continue;
       sampleTrack(b.track,time,b.pose);
       if(motion&&b.track===motionTrack&&b.pose.translation){
         motion.anchor(b.position,anchor);
@@ -123,13 +124,13 @@ export function bindAnimation(model: DffModel, root: Object3D, clip: NativeAnima
     visitPose,
     markAnimated(){refresh(true,false);},
     /** `updateWorld` false leaves world matrices to the caller, which layers several clips and updates once. */
-    sample(seconds: number, loop = true, updateWorld = true) {
+    sample(seconds: number, loop = true, updateWorld = true, include?: (target: Object3D) => boolean) {
       const time=visitPose(seconds,loop,(target,rotation,translation,position,scale)=>{
         // Native quaternion-to-matrix conventions match Three in source space.
         // Source translation is absolute local position; rotation-only tracks retain rest translation.
         target.matrix.compose(translation??position,rotation,scale);
         target.matrixWorldNeedsUpdate=true;
-      });
+      }, include);
       refresh(true, updateWorld); return time;
     },
     updateBounds() { for (const { mesh } of meshes) { mesh.boundingSphere = null!; mesh.computeBoundingBox(); mesh.computeBoundingSphere(); } },

@@ -1,4 +1,9 @@
 import {expect,test} from 'vitest';
+import {readFileSync} from 'node:fs';
+import RAPIER from '@dimforge/rapier3d-compat';
+import {Simulation} from '../src/simulation/Simulation';
+import {WeaponSystem} from '../src/weapons/WeaponSystem';
+import {readWeaponData} from '../src/weapons/weaponData';
 import {HeatSeekLock,distToLine,evaluateHeatSeekTarget,pickHeatSeekTarget} from '../src/weapons/nativeHeatSeeker';
 
 const o={x:0,y:0,z:0},ahead={x:1,y:0,z:0};
@@ -36,4 +41,21 @@ test('the lock turns red after 1.5 s on one target in sight, and restarts when t
  // Out of sight at the next once-a-second test: the timer keeps restarting.
  sight=false;step(4300);step(6000);expect(lock.locked(6000)).toBe(false);
  target=undefined;step(6100);expect(lock.marked).toBeUndefined();expect(lock.locked(6100)).toBe(false);
+});
+
+test('a missile uses the launch facing while the ped is still turning to the scope',async()=>{
+ await RAPIER.init();
+ const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(20,101,0));
+ const weapons=new WeaponSystem(sim,()=>undefined,()=>({cars:[],boats:[{body,wrecked:false}]}) as any);
+ try{
+  sim.player.position={x:0,y:100,z:0};sim.player.heading=0;
+  weapons.installNative(readWeaponData(new TextDecoder('windows-1252').decode(readFileSync('public/play/world/files/data/weapon.dat'))));
+  weapons.inventory.give(36,3);
+  weapons.firstPerson='rocketHs';
+  const camera={origin:{x:0,y:101,z:0},direction:{x:1,y:0,z:0}};
+  for(let i=0;i<180;i++)weapons.tick(1/60,camera);
+  expect(weapons.snapshot().heatSeek.locked).toBe(true);
+  expect(weapons.fire(camera,Math.PI/2)).toBe(true);
+  expect(weapons.projectiles[0]).toMatchObject({kind:'guided',target:body.handle});
+ }finally{weapons.dispose();sim.dispose();}
 });

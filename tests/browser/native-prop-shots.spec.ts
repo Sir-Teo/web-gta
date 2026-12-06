@@ -1,8 +1,10 @@
 import {test,expect} from '@playwright/test';
+import {endStoryMission} from './freeRoam';
 
 test('a pistol round knocks a cardboard box loose through DoBulletImpact',async({page})=>{
  test.setTimeout(120000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
  const state=()=>page.evaluate(()=>(window as any).__game.state());
  await expect.poll(async()=>(await state()).player.grounded).toBe(true);
  await expect.poll(async()=>(await state()).objectKinds.includes('dummy'),{timeout:30000}).toBe(true);
@@ -13,15 +15,15 @@ test('a pistol round knocks a cardboard box loose through DoBulletImpact',async(
  // Stand CJ on the road a few metres south of it.
  await page.evaluate(()=>(window as any).__game.placePlayer(2492.3,12.6,1660));await page.waitForTimeout(400);
  // The pistol's spread can miss a small box at this range, so up to five rounds, a moment apart.
- const loose=async()=>(await page.evaluate(()=>(window as any).__game.movedProps())).find((p:any)=>p.key.startsWith('cardboardbox:2492.27'))?.dynamic??false;
- for(let shot=0;shot<5&&!await loose();shot++){
+ const moved=()=>page.evaluate(()=>(window as any).__game.movedProps().find((p:any)=>p.key.startsWith('cardboardbox:2492.27')));
+ for(let shot=0;shot<5&&!(await moved())?.dynamic;shot++){
   await page.evaluate(({x,y,z})=>(window as any).__game.fireAt(x,y,z),box);
   await page.waitForTimeout(700);
  }
- await expect.poll(loose,{timeout:5000}).toBe(true);
- await page.waitForTimeout(1500);
- const moved=(await page.evaluate(()=>(window as any).__game.movedProps())).find((p:any)=>p.key.startsWith('cardboardbox:2492.27'));
  // Pushed along the shot, away from CJ at the house.
- expect(Math.hypot(moved.at.x-box.x,moved.at.z-box.z)).toBeGreaterThan(.3);
+ await expect.poll(async()=>{
+  const prop=await moved();
+  return prop?.dynamic&&prop.at?Math.hypot(prop.at.x-box.x,prop.at.z-box.z):0;
+ },{timeout:5000}).toBeGreaterThan(.3);
  expect(errors).toEqual([]);
 });

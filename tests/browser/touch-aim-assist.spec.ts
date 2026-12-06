@@ -59,3 +59,33 @@ test('a swipe moves the touch aim assist onto the next ped',async({page,context}
  await page.waitForTimeout(800);const after=await state();expect(after.lock).toBe(left);expect(after.yaw).toBeGreaterThan(s.yaw);
  expect(errors).toEqual([]);
 });
+
+test('touch aim assist follows the skinned torso during a surrender animation',async({page})=>{
+ await page.goto('/?touch=1');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return g.sim.player.grounded&&g.pedestrians()?.people.some((p:any)=>!p.officer&&p.health>0&&p.view.hasHitSpheres);
+ });
+ const id=await page.evaluate(()=>{
+  const g=(window as any).__game,r=g.render(),at=g.sim.player.position,w=g.weapons();
+  w.inventory.give(22,34);w.inventory.select(22);
+  const yaw=r.yaw-.12,id=g.placePed(at.x-9*Math.sin(yaw),at.y,at.z-9*Math.cos(yaw));
+  const p=g.pedestrians().people.find((p:any)=>p.id===id);
+  p.frozen=true;p.decisionMaker=6;
+  p.view.playReaction('handscower',Infinity,false,p.view.reactionDuration('handscower')*.6);
+  return id;
+ });
+ await page.waitForFunction(()=>(window as any).__game.weapons().ready);
+ await page.locator('.touch-button.aim').dispatchEvent('pointerdown',{pointerType:'touch'});
+ const sample=()=>page.evaluate(id=>{
+  const g=(window as any).__game,p=g.pedestrians().people.find((p:any)=>p.id===id);
+  const torso=p.view.bonePosition(3),body=p.body.translation(),aim=g.render().aimAssist;
+  const error=(at:{x:number;y:number;z:number})=>Math.hypot(torso.x-at.x,torso.y-at.y,torso.z-at.z);
+  return {lock:g.weapons().lock?.handle===p.collider.handle,aimError:aim?error(aim):Infinity,bodyError:error(body)};
+ },id);
+ await expect.poll(async()=>(await sample()).aimError,{timeout:3000}).toBeLessThan(.07);
+ expect((await sample()).bodyError).toBeGreaterThan(.15);
+ await expect.poll(async()=>(await sample()).lock).toBe(true);
+});

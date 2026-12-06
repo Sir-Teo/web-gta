@@ -3351,6 +3351,9 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
     gives up after 1 s (0.5 s hanging) short of a hold. Exit-vehicle drops
     the ped. The finish leaves it standing with 0.05 forward, and the vault
     falling at (forward / 50, −0.05).
+    At a new climb height, `ProcessPed` calls `SetPosn` and sets the move
+    speed separately. The browser places the collision body at the new
+    anchor before integrating the climb speed for the frame.
   - The association timing follows `CAnimManager::BlendAnimation` and
     `CAnimBlendAssociation::UpdateBlend` / `UpdateTime`: a new partial clip
     starts at blend 0, and a clip is finished when its time equals its
@@ -7006,9 +7009,9 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
 
 ## Projectiles and plane trails audit
 
-- **Throw line of sight:** a throw now runs FireProjectile's line-of-sight test against buildings, vehicles and objects. It runs from the origin projected back onto the thrower's plane to the origin, 0.6 further forward when the origin is above his centre.
-  - When the test is blocked, a grenade or satchel is put down a unit behind him, but only if the peds-only sphere test there touches someone.
-  - Otherwise the throw is spent and nothing flies. CProjectileInfo::RemoveNotAdd is unreversed, so its effect is not reproduced. Before, a grenade thrown into a wall spawned beyond it.
+- `CTaskSimpleThrowProjectile` transforms the weapon's fire offset by the right-hand bone at the release frame. `CWeapon::FireProjectile` moves that point at least 0.3 units forward and checks for buildings, vehicles and objects along the projected release line.
+  - When an obstruction blocks the release, the iOS `FireProjectile` (0x100496de8–0x100497050) tests for peds in a 0.3-radius sphere one unit behind CJ and 0.4 units below his centre. A grenade or satchel spawns there with zero throw force if the sphere is clear.
+  - `CProjectileInfo::RemoveNotAdd` (iOS 0x10049254c) bursts a blocked grenade or satchel at the release point when the space behind CJ is occupied. A blocked Molotov bursts at its release point and blocked tear gas is spent without a blast.
 - **Heat-seeker:** with no target picked, it flies as a plain rocket (projType WEAPON_ROCKET).
 - **IS_PROJECTILE_IN_AREA:** it counts only grenades, tear gas, molotovs and rockets; satchels are skipped.
 - **Plane trails:** CMovingThings::Update runs indoors too, so a trail no longer jumps after an interior.
@@ -13373,6 +13376,10 @@ Missions 38 to 48 were swept with the bot for the first time (CAT3, which needs 
   keep), and carries on once it is.
   Specs: `script-crane-rope` (the dock crane's magnet hangs within the rope's reach; GET_ROPE_HEIGHT reads 0.5 and SET
   0.2 lets the magnet down), `rope` (unit).
+- Crane and winch physics now hold with the game clock under overlays and during terrain or interior transfers.
+  `CGame::Process` also gates `CRopes::Update` on the timer's pause state. The dock crane regression checks that
+  the hook holds its position with the map open and resumes moving when it closes.
+  [PC update loop](https://raw.githubusercontent.com/gta-reversed/gta-reversed/0076f9017b4aeef7433957ac2bd8b6988e9df166/source/game_sa/Game.cpp#L697-L749)
 - **The hook took nothing, and STEAL4's four rope commands were skipped.** CRope::Update's last part (iOS 0x10025e2c8
   on) now runs: with nothing on the hook and its 60-frame wait over, it takes the first thing whose bounds' top is within
   2.5 of the hook's node. The dock crane takes the four kmb containers and barrel4 (a container lying on its side by its

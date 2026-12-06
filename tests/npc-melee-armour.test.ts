@@ -11,7 +11,7 @@ for(const row of reference.cases)test(`native armour capture weapon=${row.weapon
 function fixture(health:number,armour:number){
  const source={id:11,pedType:'CIVMALE',attackMult:1,actor:{player:{position:{x:0,y:0,z:-1}}}},victim={id:7,pedType:'CIVFEMALE',health,armour,defendMult:1.1,actor:{player:{position:{x:0,y:0,z:0},heading:0}},view:{hasReaction:()=>false},down:0,retaliate:0};
  const host=Object.assign(Object.create(WorldPedestrians.prototype),{people:[source,victim],sameScriptGroup:()=>false,onKill:vi.fn(),onMeleeHit:vi.fn(),damageReaction:vi.fn(()=>({})),applyReaction:vi.fn(()=>false)});
- return {source,victim,host,hit:(damage=25)=>host.strikeFoe(source,victim,2,damage)};
+ return {source,victim,host,hit:(damage=25)=>host.strikeFoe(source,victim,{combo:'UNARMED_4',move:2},damage)};
 }
 test.each([
  {mode:'one',health:28.5,armour:0,expectedHealth:1,expectedArmour:0,healthResponse:27.5,armourResponse:0},

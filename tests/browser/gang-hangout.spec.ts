@@ -1,4 +1,56 @@
 import {test,expect} from '@playwright/test';
+import {endStoryMission} from './freeRoam';
+
+test('a gang uses clear spawn positions beside the storm drain building',async({page},testInfo)=>{
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.evaluate(()=>{
+  const g=(window as any).__game;
+  g.missionForProfiling().runtime.world.setPedCoordinates(1,2600,-1400,-100);
+ });
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,crowd=g.pedestrians();
+  return g.sim.player.grounded&&!g.state().terrainHold&&Math.abs(g.sim.player.position.x-2600)<1&&
+   [...crowd.catalog.areas.values()].some((a:any)=>a.nodes.some((n:any)=>n.position[0]===2590.625&&n.position[1]===-1412.375));
+ });
+ await page.evaluate(()=>{(window as any).__game.pedestrians().nextCheck=Infinity;});
+ await page.waitForFunction(()=>!(window as any).__game.pedestrians().busy);
+ const spawns=await page.evaluate(async()=>{
+  const g=(window as any).__game,crowd=g.pedestrians(),catalog=crowd.catalog;
+  const node=[...catalog.areas.values()].flatMap((a:any)=>a.nodes).find((n:any)=>n.position[0]===2590.625&&n.position[1]===-1412.375);
+  const gang=catalog.gangs.findIndex((list:string[])=>list.includes('lsv3'));
+  const originalRandom=Math.random,oldRoster=crowd.gangRoster,oldCanSpawn=crowd.canSpawn,oldCreate=crowd.createPed;
+  const spawned:{id:number;x:number;y:number;z:number}[]=[];
+  // The leader and first follower are on the sidewalk. The second offset puts the ray origin inside hydro3_lae.
+  const offsets=[[.64,.72,.2,.8],[.28,.92,.2,.8]];
+  let member=0;
+  crowd.gangRoster={choose(){
+   const values=offsets[member++-1]?.slice();
+   if(values)Math.random=()=>{const value=values.shift()!;if(!values.length)Math.random=originalRandom;return value;};
+   return 'lsv3';
+  }};
+  crowd.canSpawn=()=>true;
+  crowd.createPed=function(options:any){
+   const p=oldCreate.call(this,options);
+   if(options.node===node&&options.gang===gang)spawned.push({id:p.id,...options.position});
+   return p;
+  };
+  try{await crowd.spawnGangParty(gang,3,node,g.sim.player.position);}
+  finally{Math.random=originalRandom;crowd.gangRoster=oldRoster;crowd.canSpawn=oldCanSpawn;crowd.createPed=oldCreate;}
+  return spawned;
+ });
+ expect(spawns.map(p=>p.x)).toEqual([2590.625,2589.395]);
+ await page.evaluate(()=>{
+  const render=(window as any).__game.render(),camera=render.camera.position;
+  render.fixedCamera={position:camera.clone().set(2595,28.8,1410),target:()=>camera.clone().set(2589.8,26.3,1412.9)};
+ });
+ await page.waitForFunction(spawns=>{
+  const crowd=(window as any).__game.pedestrians();
+  return spawns.every(({id,y})=>crowd.people.some((p:any)=>p.id===id&&p.alpha>200&&p.actor.player.position.y>y-.75));
+ },spawns);
+ await page.screenshot({path:testInfo.outputPath('storm-drain-spawn.png')});
+});
 
 test('a gang party hangs out like CTaskComplexGangLeader: the leader stands, turns to a member, talks with the gangs clips, looks at members, then walks off and the party breaks up',async({page})=>{
  test.setTimeout(180000);await page.goto('/models.html');const result=await page.evaluate(async()=>{
