@@ -40,3 +40,21 @@ test('overlapping path requests share reads and a late read cannot restore an ab
   expect([...paths.areas.keys()]).toEqual([54,55,62,63]);
  }finally{finishFirst();pathAreaMaps.delete(paths.areas);}
 });
+
+test('a road placement request shares its files without changing the streamed neighbourhood',async()=>{
+ const reads:number[]=[];
+ let finish=()=>{};
+ const delayed=new Promise<Uint8Array<ArrayBuffer>>(resolve=>{finish=()=>resolve(new Uint8Array(areaSize));});
+ const paths=pathArchive(async id=>{reads.push(id);return id===14?delayed:new Uint8Array(areaSize);});
+ try{
+  await paths.loadAround(410,21);
+  const first=paths.readAreasNear(2074,1794,30),second=paths.readAreasNear(2074,1794,30);
+  expect(paths.hasArea(410,21)).toBe(true);
+  await paths.loadAround(2600,-2600);
+  finish();
+  expect((await first).map(a=>a.area)).toEqual([14]);
+  expect((await first)[0]).toBe((await second)[0]);
+  expect(reads.filter(id=>id===14)).toHaveLength(1);
+  expect([...paths.areas.keys()]).toEqual([54,55,62,63]);
+ }finally{finish();pathAreaMaps.delete(paths.areas);}
+});

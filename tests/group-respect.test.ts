@@ -1,5 +1,6 @@
 import {expect,test} from 'vitest';
 import {ScmStats} from '../src/engine/ScmGameState';
+import {CarEntry} from '../src/simulation/CarEntry';
 import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 
 test('total respect combines the native stats, turf share, cash and percentage tagged',()=>{
@@ -61,4 +62,25 @@ test('making room for mission members uses the current respect capacity and reta
  expect(street.filter(p=>p.follow)).toHaveLength(1);expect(mission.follow).toBe(true);expect(dead.follow).toBe(true);
  stats.set(64,0);crowd.makeRoomForMissionPeds(0,1);
  expect(street.some(p=>p.follow)).toBe(false);expect(mission.follow).toBe(true);
+});
+
+test('lowering the script gang limit releases street followers in slot order across foot and vehicle',()=>{
+ const crowd=Object.create(WorldPedestrians.prototype) as any,entry=Object.create(CarEntry.prototype) as any;
+ const first={follow:true,health:100,followSlot:0},last={follow:true,health:100,followSlot:3};
+ const mission={follow:true,health:100,followSlot:1,mission:true};
+ const passenger={follow:true,keep:{slot:2},driveBy:{},groupDriveBy:'threat'};
+ crowd.people=[last,mission,first];crowd.playerCarEntry=entry;
+ crowd.leaveGroup=(ped:typeof first)=>{ped.follow=false;};
+ entry.passengers=[passenger];entry.leaving=[];
+
+ crowd.setScriptGangLimit(258,1);
+ expect(crowd.scriptGangLimit).toBe(2);
+ expect([first.follow,last.follow,mission.follow,passenger.follow]).toEqual([false,true,true,false]);
+ expect(passenger.driveBy).toBeUndefined();
+ expect(passenger.groupDriveBy).toBeUndefined();
+ expect(entry.passengers).toEqual([passenger]);
+
+ crowd.setScriptGangLimit(0,1);
+ expect(last.follow).toBe(false);
+ expect(mission.follow).toBe(true);
 });

@@ -1,7 +1,7 @@
 import {WEAPONS} from '../weapons/catalog';
 import {skillStatWeapon,type WeaponInventory} from '../weapons/Inventory';
 import type {Simulation} from './Simulation';
-import {STAT_CITY_UNLOCKED,STAT_FLYING_SKILL,type ScmStats} from '../engine/ScmGameState';
+import {STAT_CITY_UNLOCKED,STAT_CRIMINALS_KILLED_ON_VIGILANTE_MISSION,STAT_FLYING_SKILL,STAT_HIGHEST_VIGILANTE_MISSION_LEVEL,STAT_KILLS_SINCE_LAST_CHECKPOINT,STAT_PEOPLE_YOUVE_WASTED,STAT_TOTAL_LEGITIMATE_KILLS,type ScmStats} from '../engine/ScmGameState';
 import {parseFlightSchoolProgress,readFlightSchoolProgress,writeFlightSchoolProgress,type FlightSchoolProgress} from '../assets/flightSchoolProgress';
 import type {FlightSchoolLayout} from '../assets/scmFlightSchool';
 import type {ScmRuntime} from '../engine/ScmRuntime';
@@ -17,10 +17,14 @@ import {readSavedBuildingSwaps,type SavedBuildingSwaps} from './nativeBuildingSw
 import {readSavedWeather,type SavedWeather} from '../world/nativeWeather';
 import {readSavedExtraColour,type SavedExtraColour} from '../world/LocalTimecycle';
 const KEY='web-gta.progress.v1';
+// The completion latch COPCAR reads before awarding the level 12 upgrade in the bundled MAIN.SCM.
+const VIGILANTE_COMPLETED=1488*4;
+const KILL_STATS=[['people',STAT_PEOPLE_YOUVE_WASTED],['pending',STAT_KILLS_SINCE_LAST_CHECKPOINT],['career',STAT_TOTAL_LEGITIMATE_KILLS]] as const;
 /** The largest save the loader reads, well above what its own caps allow (2000 pickups, 512 stunt jumps, 200 tags). A
  * save that would not fit is not written, so the last one the loader accepts stays. */
 const MAX_SAVE_LENGTH=512*1024;
 const finite=(v:unknown,max:number)=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=max;
+const int32=(v:unknown):v is number=>typeof v==='number'&&Number.isInteger(v)&&v>=-0x80000000&&v<=0x7fffffff;
 function readSave(raw:string|null|undefined){
  if(!raw||raw.length>MAX_SAVE_LENGTH)return undefined;
  try{const data=JSON.parse(raw);return data?.version===1?data:undefined;}catch{return undefined;}
@@ -57,7 +61,7 @@ function readScriptAssetRevenue(rows:unknown):ScriptAssetRevenue[]|undefined{
  }
  return assets;
 }
-interface SavedLocation {x:number;y:number;z:number;heading:number;timeMinutes:number;weekDay?:number;area?:number;enexStack?:number[];weather?:SavedWeather;extraColour?:SavedExtraColour}
+interface SavedLocation {x:number;y:number;z:number;heading:number;timeMinutes:number;weekDay?:number;armour?:number;area?:number;enexStack?:number[];weather?:SavedWeather;extraColour?:SavedExtraColour}
 /** The player's progress the game keeps between sessions, in a bounded, versioned local save: money, weapons and
  * their practice, vehicle/body/training stats, city unlocks, collected pickups, sprayed tags, stunt jumps, explored map squares, the cars in
  * the safehouse garages and the last save point. Saves from before the Activities were removed keep loading; their fields are ignored. */
@@ -74,6 +78,13 @@ export class Progression {
  private flightSchoolStory?:FlightSchoolStoryProgress|null;
  private readFlightSchoolStory?:()=>FlightSchoolStoryProgress|undefined;
  private cityUnlocked?:number;
+ private maxArmour?:number;
+ private vigilanteCompleted=false;
+ private vigilanteKills=0;
+ private highestVigilanteLevel=0;
+ private vigilanteBinding?:{game:ScmRuntime['game'];globals:DataView};
+ private killStats={people:0,pending:0,career:0};
+ private killsByPedType=new Int32Array(32);
  /** CStats::Save/Load (PC 0x5D3B40/0x5D3BF0) store fat/stamina/muscle/raw max health (21–24) as floats and lungs (225) as int.
   * This browser-save subset keeps their current values; native training counters are not serialized. */
  readonly trainingStats={stamina:100,lungCapacity:0,fat:0,muscle:0,maxHealth:569};
@@ -137,6 +148,14 @@ export class Progression {
    this.flightSchool=parseFlightSchoolProgress(data.flightSchool);
    if(Object.hasOwn(data,'flightSchoolStory'))this.flightSchoolStory=parseFlightSchoolStory(data.flightSchoolStory)??null;
    if(Number.isInteger(data.cityUnlocked)&&data.cityUnlocked>=-2147483648&&data.cityUnlocked<=2147483647)this.cityUnlocked=data.cityUnlocked;
+   if(Number.isInteger(data.maxArmour)&&finite(data.maxArmour,255))this.maxArmour=data.maxArmour;
+   this.vigilanteCompleted=data.vigilanteCompleted===true;
+   if(Number.isInteger(data.vigilanteKills)&&finite(data.vigilanteKills,0x7fffffff))this.vigilanteKills=data.vigilanteKills;
+   if(Number.isInteger(data.highestVigilanteLevel)&&finite(data.highestVigilanteLevel,0x7fffffff))this.highestVigilanteLevel=data.highestVigilanteLevel;
+   const kills=data.killStats;
+   for(const [key] of KILL_STATS)if(int32(kills?.[key]))this.killStats[key]=kills[key];
+   const byType=kills?.byType;
+   if(Array.isArray(byType)&&byType.length===this.killsByPedType.length&&byType.every(int32))this.killsByPedType.set(byType);
    const training=data.trainingStats,lung=training?.lungCapacity;
    for(const field of ['stamina','fat','muscle','maxHealth'] as const){const value=training?.[field];if(typeof value==='number'&&Number.isFinite(value)&&Number.isFinite(Math.fround(value))){this.trainingStats[field]=Math.fround(value);if(field!=='stamina')this.bodyStatsOwned.add(field);}}
    if(Number.isInteger(lung)&&lung>=-2147483648&&lung<=2147483647)this.trainingStats.lungCapacity=lung;
@@ -160,7 +179,7 @@ export class Progression {
    if(Array.isArray(data.tags))this.tags=data.tags.slice(0,200).filter((t:unknown)=>Array.isArray(t)&&typeof t[0]==='string'&&t[0].length<=64&&finite(t[1],255)&&Number.isInteger(t[1]));
    const saved=data.savedLocation;
    if(saved&&[saved.x,saved.y,saved.z,saved.heading,saved.timeMinutes].every(v=>typeof v==='number'&&Number.isFinite(v))&&Math.abs(saved.x)<4000&&Math.abs(saved.y)<4000&&saved.z>-200&&saved.z<2000&&saved.timeMinutes>=0&&saved.timeMinutes<1440)this.savedLocation={x:saved.x,y:saved.y,z:saved.z,heading:saved.heading,timeMinutes:saved.timeMinutes,weekDay:Number.isInteger(saved.weekDay)&&saved.weekDay>=1&&saved.weekDay<=7?saved.weekDay:undefined,
-    weather:readSavedWeather(saved.weather),extraColour:readSavedExtraColour(saved.extraColour),
+    armour:finite(saved.armour,255)?saved.armour:undefined,weather:readSavedWeather(saved.weather),extraColour:readSavedExtraColour(saved.extraColour),
     ...(Number.isInteger(saved.area)&&saved.area>0&&saved.area<=18?{area:saved.area,enexStack:Array.isArray(saved.enexStack)?saved.enexStack.slice(0,8).filter((i:unknown)=>Number.isInteger(i)&&(i as number)>=0&&(i as number)<400):[]}:{})};
    // The opening starts unarmed. Only a valid checkpoint restores the active slot.
    if(this.savedLocation&&Number.isInteger(data.selected))inventory.select(data.selected);
@@ -188,6 +207,21 @@ export class Progression {
  /** Keep saved motorbike skill authoritative after MAIN setup. */
  bindBikeStats(stats:ScmStats){
   stats.bind(229,{get:()=>this.bikeSkill,set:value=>{this.bikeSkill=value;}});
+ }
+ /** Restore armour capacity and COPCAR's records and reward flag after MAIN initializes. */
+ bindVigilante(runtime:ScmRuntime){
+  const {game,scriptSpace:space}=runtime,globals=new DataView(space.buffer,space.byteOffset,space.byteLength);
+  this.vigilanteBinding={game,globals};
+  if(this.maxArmour!==undefined)game.playerInfo.maxArmour=this.maxArmour;
+  if(this.vigilanteCompleted)globals.setInt32(VIGILANTE_COMPLETED,1,true);
+  game.stats.bind(STAT_CRIMINALS_KILLED_ON_VIGILANTE_MISSION,{get:()=>this.vigilanteKills,set:value=>{this.vigilanteKills=value;}});
+  game.stats.bind(STAT_HIGHEST_VIGILANTE_MISSION_LEVEL,{get:()=>this.highestVigilanteLevel,set:value=>{this.highestVigilanteLevel=value;}});
+ }
+ /** CStats::Save keeps the kill totals and the counts by native ped type. */
+ bindKillStats(stats:ScmStats){
+  for(const [key,id] of KILL_STATS)stats.bind(id,{get:()=>this.killStats[key],set:value=>{this.killStats[key]=value;}});
+  stats.pedsKilledOfThisType.set(this.killsByPedType);
+  this.killsByPedType=stats.pedsKilledOfThisType;
  }
  /** Restore just the asset pickups present in the saved game, rebinding globals to the new pool handles. */
  bindScriptAssetRevenue(runtime:ScmRuntime){
@@ -304,6 +338,10 @@ export class Progression {
   try{
    const mapVisibility=checkpoint?.mapVisibility??this.savedMapVisibility;
    const buildingSwaps=checkpoint?checkpoint.buildingSwaps:this.savedBuildingSwaps;
+   const vigilante=this.vigilanteBinding;
+   // Only a confirmed checkpoint commits pending kills. Save the projected totals before changing them in play.
+   const kills=checkpoint?{...this.killStats,pending:0,career:(this.killStats.career+Math.max(0,this.killStats.pending))|0}:this.killStats;
+   const byType=this.killsByPedType.some(count=>count!==0)?[...this.killsByPedType]:undefined;
    const state=JSON.stringify({
     version:1,money:this.sim.money,selected:this.inventory.selected,fightingStyle:this.inventory.fightingStyle,allowedAttackMoves:this.inventory.allowedAttackMoves,meleeMoveMask:true,
     ammo:this.inventory.ammoRows(),owned:[...this.inventory.owned],practice:[...this.inventory.practice],pickups:[...this.pickups],
@@ -313,6 +351,10 @@ export class Progression {
     scriptAssetRevenue:this.savedScriptAssetRevenue(),
     stuntJumpsFound:[...this.stuntJumpsFound],stuntJumpsDone:[...this.stuntJumpsDone],savedLocation:checkpoint?.location??this.savedLocation,
     drivingSkill:this.drivingSkill,cyclingSkill:this.cyclingSkill,bikeSkill:this.bikeSkill,cityUnlocked:this.cityUnlocked,trainingStats:this.savedTrainingStats(),
+    maxArmour:vigilante?.game.playerInfo.maxArmour??this.maxArmour,
+    vigilanteCompleted:(vigilante?vigilante.globals.getInt32(VIGILANTE_COMPLETED,true)===1:this.vigilanteCompleted)||undefined,
+    vigilanteKills:this.vigilanteKills||undefined,highestVigilanteLevel:this.highestVigilanteLevel||undefined,
+    killStats:kills.people||kills.pending||kills.career||byType?{...kills,byType}:undefined,
     flyingSkill:this.flyingSkill,flightSchool:this.savedFlightSchool(),
     flightSchoolStory:this.readFlightSchoolStory?this.readFlightSchoolStory()??null:this.flightSchoolStory,
     tags:this.tags,zonesVisited:this.zones.save(),storedCars:checkpoint?.storedCars??this.storedCars,mapVisibility,buildingSwaps,
@@ -328,7 +370,7 @@ export class Progression {
     this.storage.setItem(KEY,text);
     this.lastStored=text;this.lastSavedState=state;this.revision=revision;
    }
-   if(checkpoint){this.savedLocation=checkpoint.location;this.savedMapVisibility=mapVisibility;this.savedBuildingSwaps=buildingSwaps;}
+   if(checkpoint){this.savedLocation=checkpoint.location;this.savedMapVisibility=mapVisibility;this.savedBuildingSwaps=buildingSwaps;this.killStats=kills;}
    return true;
   }catch{return false;}
  }

@@ -5,13 +5,13 @@ import {roadRecoveryAreasLoaded} from '../assets/worldPaths';
 import {nativeShouldStopForBridge,nativeShouldStopForLight} from '../world/nativeSignalStop';
 import {WEATHER_REGION} from '../world/weatherRegion';
 import type {RecordedPathSteering} from '../engine/carRecordingPlayback';
-import {BMX_MODELS,DISTANCE_TO_NEXT_NODE_TO_SELECT_NEW,SWIRVE_STOP_WAIT_MS,TRY_NOT_TO_TURN_MODELS,forcedCarRouteRandom,initialLaneChangeCountdown,swirvePedals,laneChangeCountdown,lanePoint,nextLaneOnLink,pickNextNodeRandomly,type NextCandidate,ramPlayerCloseTarget,shouldPickNextNode,steerFollowPath,steerHeadingForTarget,tempActionPedals,turnPedals,type Pedals} from '../vehicle/nativeCarCtrl';
+import {BMX_MODELS,DISTANCE_TO_NEXT_NODE_TO_SELECT_NEW,SWIRVE_STOP_WAIT_MS,TRY_NOT_TO_TURN_MODELS,carRouteTurnRight,forcedCarRouteRandom,initialLaneChangeCountdown,swirvePedals,laneChangeCountdown,lanePoint,nextLaneOnLink,pickNextNodeRandomly,type NextCandidate,ramPlayerCloseTarget,shouldPickNextNode,steerFollowPath,steerHeadingForTarget,tempActionPedals,turnPedals,type Pedals} from '../vehicle/nativeCarCtrl';
 import {RoadTrafficStandoff,blendTrafficSpeedLimit,carAIJam,newCarAIJamState,slowCarDownForBarriers,slowCarDownForCars,slowCarDownForPeds,steerInEscort,weaveForTraffic,type CarAIJamState,type FollowPathCar,type RoadTrafficHazards,type SteeringHeading,type TrafficDangerView,type WeaveTraffic} from '../vehicle/nativeCarCtrl';
 import {nodeSpeedCode,stepRoadSpeedMultiplier} from '../vehicle/nativeRandomCarSpawn';
 import {shouldPickNextRacingLink,steerRacingPath,type RacingLink} from '../vehicle/nativeRacingCarCtrl';
 import {parkingStep} from '../vehicle/nativeParking';
 import {canPedStepOutCar} from '../vehicle/nativeDieInCar';
-import {chaseRoadContinuation,findCoordinateTrafficJoin,findRuralChaseRoute,findTrafficRoute,findTrafficRouteFromPosition,ghostRoadHeight,joinCarWithRoadSystem,resolveTrafficNavigation,trafficApproachLink,trafficLinks,trafficSignalApproach,travelLink as travel,type TrafficLink} from './trafficRoute';
+import {chaseRoadContinuation,findCoordinateTrafficJoin,findRuralChaseRoute,findTrafficRoute,findTrafficRouteFromPosition,ghostRoadHeight,joinCarWithRoadSystem,resolveTrafficNavigation,trafficApproachLink,trafficJunctionLinks,trafficLinks,trafficSignalApproach,travelLink as travel,type TrafficLink} from './trafficRoute';
 import type {WorldCar} from './WorldCar';
 import {NATIVE_SIREN_MODELS} from '../audio/native/nativeHornInput';
 interface ScriptVehicleBody{readonly car:{body:import('@dimforge/rapier3d-compat').RigidBody}}
@@ -30,7 +30,7 @@ export interface ScriptDrivable extends ScriptVehicleBody {
  needsGhostRoad?():boolean;
  scriptGhostRoad?:number;
  parkingManeuver?:boolean;parkingBrake?:boolean;readonly waitingForCollision?:boolean;
- engineRunning?:boolean;lightsFlag?:boolean;lightsOn?:boolean;
+ engineRunning?:boolean;readonly engineBroken?:boolean;lightsFlag?:boolean;lightsOn?:boolean;
  autopilot?:WorldCar['autopilot'];
  obstructingEntity?:object;
  honkAtPed?:boolean;stoppedForLight?:boolean;
@@ -331,6 +331,8 @@ export class ScriptCarMissions{
  startCoordinateTask(car:ScriptDrivable,goal:Mission['goal'],o:CoordinateDriveTaskOptions):ScriptCarTaskHandle{
   this.finishCoordinateTask(car);
   const m=this.missions.get(car)??this.idle(car),cruiseByte=o.cruise&255;
+  // Parking switched the engine off. A new driving task can move the parked car again.
+  if(m.parked&&car.engineRunning===false&&!car.engineBroken&&!car.wrecked)car.engineRunning=true;
   const task:CoordinateDriveTask={mode:o.mode,style:o.style,driverSeated:o.driverSeated,targetBlocked:o.targetBlocked,goal:{...goal},cruiseByte,
    original:{kind:m.kind,cruise:m.cruise,style:m.style}};
   if(o.cruise>0)m.cruise=cruiseByte;
@@ -919,7 +921,9 @@ export class ScriptCarMissions{
    const pick=(from:TrafficLink)=>{
     seededRandom=forcedCarRouteRandom(car.forcedRandomRouteSeed);
     const onFrom=pathDirection(from.from.address,from.to.address,from.navigation);
-    const candidates:NextCandidate<TrafficLink>[]=trafficLinks(paths.areas,from.to,true).map(link=>{const l=pathDirection(link.from.address,link.to.address,link.navigation);
+    const candidates=trafficJunctionLinks(paths.areas,from.to).map((link):NextCandidate<TrafficLink>|undefined=>{
+     if(!link)return;
+     const l=pathDirection(link.from.address,link.to.address,link.navigation);
      return {value:link,node:{x:link.to.position[0],y:link.to.position[1]},uTurn:link.to.address.area===from.from.address.area&&link.to.address.node===from.from.address.node,
       deadEnd:link.to.deadEnd,switchedOff:link.to.switchedOff,water:link.to.water,dontWander:link.to.dontWander,behaviour:link.to.behaviour,lanes:l.lanes,oppositeLanes:l.reverseLanes};});
     const chosen=pickNextNodeRandomly({previous:{x:from.from.position[0],y:from.from.position[1]},current:{x:from.to.position[0],y:from.to.position[1]},candidates,
@@ -936,7 +940,7 @@ export class ScriptCarMissions{
     m.speedCode=nodeSpeedCode(link.to.flags);
     m.previousLink=link;m.link=next;m.lane=m.nextLane;m.cruiseNext=pick(next);next=m.cruiseNext;
     if(next){
-     const random=()=>Math.floor(this.random()*0x80000000);
+     const random=()=>Math.floor(this.random()*0x8000);
      const change=laneChangeCountdown(m.laneCountdown??=initialLaneChangeCountdown(random),next.length,seededRandom??random);m.laneCountdown=change.countdown;
      m.nextLane=nextLaneOnLink(m.lane,pathDirection(next.from.address,next.to.address,next.navigation).lanes,change.change,change.right,car.autopilotFields?.stayInSlowLane===1,car.autopilotFields?.stayInFastLane===1);
     }
@@ -1004,7 +1008,7 @@ export class ScriptCarMissions{
        const [x,y]=link.navigation.position,[nx,ny]=next.navigation.position;
        const random=forcedCarRouteRandom(car.forcedRandomRouteSeed);
        change=(nx-x)**2+(ny-y)**2>256&&(random?(random()&0x600)===0:this.random()<.25);
-       right=change&&(random?(random()&1)!==0:this.random()<.5);
+       right=change&&(random?carRouteTurnRight(random()):this.random()<.5);
       }else{
        change=this.random()<.25&&next.length>=14;
        right=this.random()<.5;

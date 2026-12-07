@@ -34,10 +34,11 @@ test('the dock crane hangs its magnet on a rope whose height the script reads an
  await expect(map).toBeVisible();
  const gameTime=()=>page.evaluate(()=>(window as any).__game.gameTimeMs() as number);
  const heldTime=await gameTime(),heldRope=(await rope())!;
- const frames=()=>page.evaluate(()=>(window as any).__game.state().frameProfile.frames as number);
- const before=await frames();
  await page.evaluate((h:number)=>(window as any).__game.missionForProfiling().runtime.world.setRopeHeightForObject(h,.2),arm!);
- await expect.poll(frames).toBeGreaterThanOrEqual(before+5);
+ // The map can skip world rendering while the browser continues to run its frame callbacks.
+ await page.evaluate(async()=>{
+  for(let frame=0;frame<5;frame++)await new Promise<number>(resolve=>requestAnimationFrame(resolve));
+ });
  expect(await gameTime()).toBe(heldTime);
  expect(await rope()).toMatchObject({wound:heldRope.wound,end:heldRope.end,hook:heldRope.hook});
  await test.info().attach('crane held by the map',{body:await page.screenshot(),contentType:'image/png'});

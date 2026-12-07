@@ -1,12 +1,8 @@
 /** Installs the local asset tools before Hud binds its menu buttons. */
 export function mountDeveloperMenu(menu: HTMLElement) {
   menu.querySelector('.menu-options')?.insertAdjacentHTML('beforeend', '<button id="lighting">Lighting</button>');
-  menu.querySelector('.menu-overview')?.insertAdjacentHTML('beforeend', `
+  menu.querySelector('.menu-workshop')?.insertAdjacentHTML('beforebegin', `
     <a id="character-workshop" target="_blank" rel="noopener" hidden>Open character workshop for this session</a>
-    <nav class="menu-workshop" aria-label="Content workshop">
-      <a href="${import.meta.env.BASE_URL}assets.html" target="_blank" rel="noopener">Texture library <span aria-hidden="true">↗</span></a>
-      <a href="${import.meta.env.BASE_URL}models.html" target="_blank" rel="noopener">Model preview <span aria-hidden="true">↗</span></a>
-    </nav>
   `);
   menu.querySelector('.menu-pages')?.insertAdjacentHTML('beforeend', `
     <div class="lighting-panel" hidden aria-label="Local lighting">

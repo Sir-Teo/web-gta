@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stageGroveStreet} from './freeRoam';
 /** A street car the player takes has a handle of its own once a script asks (CPools gives every vehicle one), which
  * goes on naming it after he gets out. The script's peds in his group get in with him as passengers and out after
  * him (CGroupEventHandler's leader entered and exited car responses). */
@@ -9,6 +9,7 @@ test('the player\'s street car gets a handle, and his group\'s script peds ride 
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling()?.snapshot()?.started??false),{timeout:60000}).toBe(true);
  await endStoryMission(page);
+ await stageGroveStreet(page);
  const w=(fn:string,...args:unknown[])=>page.evaluate(({fn,args})=>(window as any).__game.missionForProfiling().runtime.world[fn](...args),{fn,args});
  const ped=await page.evaluate(()=>{const g=(window as any).__game,p=g.state().player.position;return g.missionForProfiling().peds.create(4,'MALE01',{x:p.x+2,y:-p.z+2,z:p.y});});
  await page.waitForFunction((h:number)=>!!(window as any).__game.missionForProfiling().peds.entity(h),ped,{timeout:45000});

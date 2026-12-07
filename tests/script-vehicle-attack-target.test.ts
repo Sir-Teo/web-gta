@@ -20,7 +20,25 @@ test('automobile combat keeps the actual object rather than wrapping its damage 
 let world:RAPIER.World|undefined;beforeAll(async()=>{await RAPIER.init();});afterEach(()=>{world?.free();world=undefined;});
 for(const obstruction of[false,true])test(`script vehicle sight follows its body with CJ elsewhere, obstruction ${obstruction}`,()=>{
  world=new RAPIER.World({x:0,y:0,z:0});const playerBody=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(-100,1,0)),playerCollider=world.createCollider(RAPIER.ColliderDesc.ball(.4),playerBody),body=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,1,0)),collider=world.createCollider(RAPIER.ColliderDesc.ball(.4),body),target=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(20,1,0));world.createCollider(RAPIER.ColliderDesc.cuboid(1,1,1),target);
- if(obstruction)world.createCollider(RAPIER.ColliderDesc.cuboid(1,3,3).setTranslation(10,1,0));world.step();const owner={sim:{world,playerBody,playerCollider},people:[],playerRide:()=>({body:playerBody})},ped={actor:{player:{position:{x:0,y:0,z:0}}},body,collider},spot=(WorldPedestrians.prototype as any).spotTarget.call(owner,ped,{x:20,y:0,z:0},[],undefined,target);expect(spot.visible).toBe(!obstruction);
+ if(obstruction)world.createCollider(RAPIER.ColliderDesc.cuboid(1,3,3).setTranslation(10,1,0));world.step();const owner={sim:{world,playerBody,playerCollider},bodyHandles:new Set<number>(),playerRide:()=>({body:playerBody})},ped={actor:{player:{position:{x:0,y:0,z:0}}},body,collider},spot=(WorldPedestrians.prototype as any).spotTarget.call(owner,ped,{x:20,y:0,z:0},[],undefined,target);expect(spot.visible).toBe(!obstruction);
+});
+
+test.each(['window','body','wall'])('NPC sight of CJ in a car with a %s along the ray',obstacle=>{
+ world=new RAPIER.World({x:0,y:0,z:0});
+ const playerCollider=world.createCollider(RAPIER.ColliderDesc.ball(.4).setTranslation(20,1,0));
+ playerCollider.setEnabled(false);
+ const body=world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+ const collider=world.createCollider(RAPIER.ColliderDesc.ball(.4),body);
+ const bystander=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(5,1,0));
+ world.createCollider(RAPIER.ColliderDesc.capsule(.6,.3),bystander);
+ const car=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(20,0,0));
+ world.createCollider(RAPIER.ColliderDesc.cuboid(1,obstacle==='body'?2:.5,1),car);
+ if(obstacle==='wall')world.createCollider(RAPIER.ColliderDesc.cuboid(.5,2,2).setTranslation(10,0,0));
+ world.step();
+ const owner={sim:{world,playerCollider},bodyHandles:new Set([body.handle,bystander.handle])};
+ const ped={actor:{player:{position:{x:0,y:0,z:0}}},body,collider};
+ const cars=[{occupied:true,car:{body:car}}];
+ expect((WorldPedestrians.prototype as any).spotTarget.call(owner,ped,{x:20,y:0,z:0},cars).visible).toBe(obstacle!=='wall');
 });
 
 for(const Vehicle of[WorldBike,WorldBoat,WorldPlane])for(const protectedNow of[false,true])test(`${Vehicle.name}: ordinary NPC bullet impacts dispatch damage with their creator, player protection ${protectedNow}`,()=>{

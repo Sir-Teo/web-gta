@@ -121,11 +121,13 @@ test('a clip plays once and the task ends with it; clearing drops it',async()=>{
  const tasks=new PlayerScriptTasks(world),b={...body(),view};
  const step=(dt:number)=>{time+=dt*speed;tasks.step(dt,b);};
  tasks.give({kind:'playAnim',file:'PED',name:'IDLE_chat',loop:false,keepLastFrame:false,seconds:Infinity},b);
- tasks.step(1/30,b);expect(played).toEqual([['idle_chat',undefined,false,0,false]]);
+ tasks.step(1/30,b);expect(played).toEqual([['idle_chat',Infinity,false,0,false]]);
  step(.05);expect(tasks.active).toBe(true);
  // Stopped by SET_CHAR_ANIM_SPEED, the clip holds the task past its length.
  speed=0;step(.2);expect(tasks.active).toBe(true);
- speed=1;step(.06);expect(tasks.active).toBe(false);expect(reaction).toBeUndefined();
+ speed=1;step(.06);expect(tasks.active).toBe(false);
+ step(.05);expect(view.reactionProgress).toBe(1);expect(reaction).toBe('idle_chat');
+ tasks.releaseFinishedAnimation(view);expect(reaction).toBeUndefined();
  tasks.give({kind:'playAnim',file:'PED',name:'IDLE_chat',loop:true,keepLastFrame:false,seconds:Infinity},b);
  tasks.step(1/30,b);expect(reaction).toBe('idle_chat');
  tasks.clear(b);expect(reaction).toBeUndefined();expect(tasks.active).toBe(false);
@@ -133,6 +135,14 @@ test('a clip plays once and the task ends with it; clearing drops it',async()=>{
  tasks.give({kind:'playAnim',file:'PED',name:'IDLE_chat',loop:true,keepLastFrame:false,seconds:Infinity},b);
  tasks.step(1/30,b);expect(reaction).toBe('idle_chat');
  tasks.give({kind:'standStill',seconds:1},b);expect(reaction).toBeUndefined();expect(tasks.active).toBe(true);
+ // A script can clear a sequence after the old clip ends while its replacement is still waiting to play.
+ tasks.giveSequence([
+  {kind:'playAnim',file:'PED',name:'IDLE_chat',loop:false,keepLastFrame:false,seconds:Infinity},
+  {kind:'playAnim',file:'PED',name:'IDLE_tired',loop:false,keepLastFrame:false,seconds:Infinity},
+ ],false,b);
+ tasks.step(1/30,b);
+ step(.11);expect(reaction).toBe('idle_chat');expect(tasks.animation).toBe('idle_tired');
+ tasks.clear(b);expect(reaction).toBeUndefined();expect(tasks.active).toBe(false);
 });
 
 test('the look-at trigger starts the head look and is over at once, letting a sequence go on',()=>{
@@ -319,9 +329,17 @@ test('TASK_ENTER_CAR_AS_PASSENGER on the player walks him to the seat\'s door an
  expect(tasks.step(.1,body(5.8,0))).toEqual({kind:'hold'});expect(warps).toEqual([0]);
  // Seated: the task is over.
  expect(tasks.step(.1,body(5.8,0))).toBeUndefined();expect(tasks.active).toBe(false);
- // Timed out first, he is set in where he is.
- seated=false;tasks.give({kind:'enterCar',vehicle:3,seat:0,seconds:.5},body());
- tasks.step(.6,body());expect(warps).toEqual([0,0]);
+ // The timed task can set him in from another floor if it expires before the approach ends.
+ const below={...body(5.8,0),position:{x:5.8,y:-5,z:0}};
+ seated=false;tasks.give({kind:'enterCar',vehicle:3,seat:0,seconds:.5},below);
+ expect(tasks.step(.1,below)).toEqual({kind:'move',yaw:Math.PI/2,walk:true,sprint:false});
+ expect(warps).toEqual([0]);
+ tasks.step(.5,below);expect(warps).toEqual([0,0]);
+ // The normal seek ends after 30 seconds if CJ is still trying to reach the door.
+ seated=false;tasks.give({kind:'enterCar',vehicle:3,seat:0,seconds:Number.POSITIVE_INFINITY},body());
+ expect(tasks.step(29,body())?.kind).toBe('move');
+ expect(tasks.step(1,body())?.kind).toBe('hold');
+ expect(tasks.active).toBe(false);expect(warps).toEqual([0,0]);
 });
 
 test('player partner-chat math uses the ped origin above his feet and clearing drops the reciprocal state',()=>{

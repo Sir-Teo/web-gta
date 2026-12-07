@@ -179,8 +179,8 @@ test('a phone gets the Mission button in a taxi',async({page})=>{
  expect(errors).toEqual([]);
 });
 
-/** A bicycle has no radio (its RadioType is disabled): on the BMX Gas pedals and Radio does not come up. */
-test('a phone rides a BMX with no Radio button',async({page})=>{
+/** A bicycle has no radio. Short taps on Gas build up the pedal boost. */
+test('a phone pedals a BMX by tapping Gas and has no Radio button',async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'stick',steeringChosen:true})));
  await page.goto('/?touch=1');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});await endStoryMission(page);
@@ -194,7 +194,16 @@ test('a phone rides a BMX with no Radio button',async({page})=>{
   b.dispatchEvent(new PointerEvent(type,{pointerId:3,pointerType:'touch',clientX:r.x+r.width/2,clientY:r.y+r.height/2,bubbles:true,cancelable:true}));},type);
  await expect.poll(()=>page.evaluate(()=>!!(window as any).__game.fleet().occupiedBike),{timeout:30000}).toBe(true);
  await expect(page.locator('.touch-controls')).toHaveAttribute('data-mode','vehicle');
- await expect(page.locator('.touch-button.gas:not([hidden])')).toBeVisible();
+ const gas=page.locator('.touch-button.gas:not([hidden])');await expect(gas).toBeVisible();
  await page.waitForTimeout(1000);await expect(page.locator('.touch-button.radio:not([hidden])')).toHaveCount(0);
+ await page.evaluate(()=>{const {sim}=(window as any).__game;sim.player.stamina=sim.playerSprintCapacity();sim.player.sprintButtonSpeed=0;});
+ const {x,y,width,height}=(await gas.boundingBox())!;
+ await expect.poll(async()=>{
+  await page.touchscreen.tap(x+width/2,y+height/2);
+  return page.evaluate(()=>{
+   const g=(window as any).__game,{sim}=g;
+   return sim.player.sprintButtonSpeed>6&&g.fleet().occupiedBike.playerBoost&&sim.player.stamina<sim.playerSprintCapacity();
+  });
+ },{intervals:[40,40,40,40,40,40,40,40,40],timeout:2500}).toBe(true);
  expect(errors).toEqual([]);
 });

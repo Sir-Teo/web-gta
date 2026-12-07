@@ -2,6 +2,51 @@ import {test,expect} from '@playwright/test';
 import {writeFileSync} from 'node:fs';
 import {endStoryMission} from './freeRoam';
 
+test('tapping Accelerate boosts a bicycle with the keyboard and controller',async({page})=>{
+ test.setTimeout(90000);
+ await page.addInitScript(()=>{
+  const pad={connected:true,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},()=>({pressed:false,value:0}))};
+  Object.defineProperty(navigator,'getGamepads',{configurable:true,value:()=>[pad]});
+ });
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const handle=await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.sim.player.position;
+  return g.missionForProfiling().vehicles.create(481,{x:p.x+5,y:-p.z,z:-100},90);
+ });
+ await page.waitForFunction(h=>(window as any).__game.missionForProfiling().vehicles.entity(h)?.body.isEnabled(),handle);
+ await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(1,h),handle);
+ await page.waitForFunction(()=>(window as any).__game.fleet().occupiedBike?.modelId===481);
+ const results=await page.evaluate(async()=>{
+  const g=(window as any).__game,p=g.sim.player,pad=navigator.getGamepads()[0]!,canvas=document.querySelector('canvas.world')!;
+  const gameStep=async()=>{
+   const start=g.gameTimeMs();
+   while(g.gameTimeMs()===start)await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
+  };
+  const methods={
+   keyboard:(down:boolean)=>canvas.dispatchEvent(new KeyboardEvent(down?'keydown':'keyup',{code:'KeyW',key:'w',bubbles:true})),
+   controller:(down:boolean)=>Object.assign(pad.buttons[0],{pressed:down,value:Number(down)}),
+  };
+  const outcomes=[];
+  for(const [method,press] of Object.entries(methods)){
+   p.stamina=100;p.sprintButtonSpeed=0;
+   let buttonSpeed=0,spent=false;
+   for(let i=0;i<5;i++){
+    const before=p.stamina;
+    press(true);await gameStep();
+    buttonSpeed=Math.max(buttonSpeed,p.sprintButtonSpeed);spent||=p.stamina<before;
+    press(false);await gameStep();
+   }
+   outcomes.push({method,buttonSpeed,spent});
+  }
+  return outcomes;
+ });
+ for(const result of results){
+  expect(result.buttonSpeed,result.method).toBeGreaterThan(5);
+  expect(result.spent,result.method).toBe(true);
+ }
+});
+
 test('riding a BMX updates native sprint energy and retained pedal input through actual keys',async({page})=>{
  test.setTimeout(180000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);
@@ -44,7 +89,7 @@ test('riding a BMX updates native sprint energy and retained pedal input through
   });
   await page.waitForFunction(()=>(window as any).__bmxEnergy.rows.some((r:any)=>r.button>5&&r.after<r.before),undefined,{timeout:15000});
   result=await page.evaluate(()=>(window as any).__bmxEnergy.rows);
-  const idle=result.find((r:any)=>r.input.throttle===0&&!r.input.sprint&&r.button===0&&r.after>r.before),turn=result.find((r:any)=>r.input.throttle>0&&Math.abs(r.steer)>.1&&!r.boost&&r.button===0&&r.after>r.before);
+  const idle=result.find((r:any)=>r.input.throttle===0&&!r.input.sprint&&r.button===0&&r.after>r.before),turn=result.find((r:any)=>r.input.throttle>0&&Math.abs(r.steer)>.1&&!r.boost&&r.button<=5&&r.after>r.before);
   expect(idle.after).toBe(Math.fround(idle.before+Math.fround(Math.fround(idle.dt*50)*.5)));
   expect(turn.after).toBe(Math.fround(turn.before+Math.fround(Math.fround(Math.fround(turn.dt*50)*.5)*.5)));
  }finally{

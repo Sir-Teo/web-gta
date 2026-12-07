@@ -3,11 +3,14 @@ import {nativeContactBrightness} from '../assets/collisionLighting';
 import type {PlantPoint} from './nativePlantTriangle';
 import type {NativePlantCover} from './nativeVegetation';
 
+const validCoordinate=(n:number)=>Number.isFinite(n)&&Math.abs(n)<=1e7;
+const validPoint=(p:PlantPoint)=>p.length===3&&validCoordinate(p[0])&&validCoordinate(p[1])&&validCoordinate(p[2]);
+
 /** Native vector subtraction, squared sum and square root round to float32. */
 export function nativeGrassDistance(a:PlantPoint,b:PlantPoint){
  const f=Math.fround;
- requireAsset([a,b].every(p=>p.length===3&&p.every(n=>Number.isFinite(n)&&Math.abs(n)<=1e7)),'Invalid grass distance coordinates.');
- const [x,y,z]=a.map((n,i)=>f(f(n)-f(b[i])));
+ requireAsset(validPoint(a)&&validPoint(b),'Invalid grass distance coordinates.');
+ const x=f(f(a[0])-f(b[0])),y=f(f(a[1])-f(b[1])),z=f(f(a[2])-f(b[2]));
  return f(Math.sqrt(f(f(f(x*x)+f(y*y))+f(z*z))));
 }
 

@@ -36,6 +36,7 @@ test('a shot through a script driver\'s head kills him in his seat; one into the
  await expect.poll(async()=>{await fire((await aims())!.head);await page.waitForTimeout(250);return health();},{timeout:20000,intervals:[0]}).toBeLessThan(100);
  expect(await w('pedIsDeadForScript',driver)).toBe(false);
  // Suffering them again, the next one in the head kills him where he sits.
+ await w('setCharForceDieInCar',driver,true);
  await w('setPedSuffersCriticalHits',driver,true);
  await expect.poll(async()=>{await fire((await aims())!.head);await page.waitForTimeout(250);return w('pedIsDeadForScript',driver);},{timeout:20000,intervals:[0]}).toBe(true);
  expect(await page.evaluate(h=>{const e=(window as any).__game.missionForProfiling().peds.entity(h);return {seat:e?.seat,inSeat:!!e?.diedInSeat};},driver)).toEqual({seat:'driver',inSeat:true});

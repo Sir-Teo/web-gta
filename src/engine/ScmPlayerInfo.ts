@@ -38,6 +38,11 @@ export class ScmPlayerInfo {
  readonly lastBuildingModelsShot=new Int32Array([-1,-1]);
  /** CCutsceneMgr::ms_cutsceneProcessing, which the cutscene-safe command sets. */
  cutsceneProcessing=false;
+ /** CPlayerInfo::Process takes modifier 9 and truncates it to m_nMaxHealth (iOS 0x100253d70).
+  * The stat fraction uses the PC health ceiling of 176. */
+ updateMaxHealth(stat:number){
+  this.maxHealth=Math.fround(Math.fround(stat/1000)*176)&0xff;
+ }
  /** INCREASE_PLAYER_MAX_HEALTH: the maximum goes up by the amount and the ped is filled to it. The command
   * takes a byte, so the field wraps as the byte it is. */
  increaseMaxHealth(amount:number){

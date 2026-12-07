@@ -69,5 +69,11 @@ test('a controller plays on a phone and works the pause menu',async({page,contex
  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:600,y:150,id:1}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
  await expect(page.locator('.touch-controls')).toBeVisible();await expect.poll(named).toBe('Press ENTER to get in.');
  await expect(help).toContainText('Press ENTER to get in');
+ // An unplugged controller restores touch input immediately, including the names in the active help.
+ await stick(0,-1);
+ await expect(page.locator('.touch-controls')).toBeHidden();
+ await page.evaluate(()=>{(window as any).__pad.connected=false;});
+ await expect(page.locator('.touch-controls')).toBeVisible();
+ await expect.poll(named).toBe('Press ENTER to get in.');
  expect(errors).toEqual([]);
 });

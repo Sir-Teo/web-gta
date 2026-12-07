@@ -24,7 +24,7 @@ test('a portrait phone can browse settings and open the workshops before startin
 test('a short phone\'s menu opens its pages beside the list, one at a time',async({page})=>{
  test.setTimeout(150000);
  await page.goto('/?touch=1');
- await expect(page.locator('.menu-message')).toContainText('Your left thumb walks',{timeout:120000});
+ await expect(page.getByRole('button',{name:'Explore San Andreas',exact:true})).toBeEnabled({timeout:120000});
  const controls=page.getByRole('button',{name:'Controls',exact:true}),audio=page.getByRole('button',{name:'Audio',exact:true});
  await controls.tap();
  const panel=page.locator('.controls-panel'),box=async(selector:string)=>(await page.locator(selector).boundingBox())!;

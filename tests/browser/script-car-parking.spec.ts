@@ -108,6 +108,7 @@ test('a scripted coordinate drive parks at the routed bay and releases its occup
   const w=(window as any).__game.missionForProfiling().runtime.world;
   w.givePedScriptedTask(driver,{kind:'carDriveToCoord',vehicle:car,...goal,y:goal.y+12,speed:8,driveStyle:2,model:-1,drivingStyle:0},opcode);
  },{...handles,goal,opcode});
+ await expect.poll(status,{timeout:5000}).toMatchObject({engine:true});
  await expect.poll(async()=>(await status()).distance,{timeout:18000}).toBeGreaterThan(5);
  expect(errors).toEqual([]);
 });

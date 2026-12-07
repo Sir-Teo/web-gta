@@ -26,26 +26,28 @@ test('native police spawn, pursue, respect cover, fire, and bust a suspect who f
  // ArrestPlayer keeps the wanted level for the fee, and the suspect is held down.
  expect(result.levelBefore).toBeGreaterThan(0);expect(result.level).toBe(result.levelBefore);expect(result.knockdown).toBeGreaterThan(90);
 });
-test('at one star a cop beats an unarmed suspect with the nightstick combo, and the third swing knocks him down',async({page})=>{
+test('at one star a cop hits an unarmed suspect with the three-stage nightstick combo',async({page})=>{
  test.setTimeout(120000);await page.goto('/models.html');const result=await page.evaluate(async()=>{
  const [{WorldPedestrians},{WantedSystem},{Simulation},{THREE,RAPIER}]=await Promise.all(['/src/simulation/WorldPedestrians.ts','/src/simulation/WantedSystem.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
  await RAPIER.init();const sim=new Simulation(),scene=new THREE.Scene(),law=new WantedSystem();sim.world.createCollider(RAPIER.ColliderDesc.cuboid(200,.5,200).setTranslation(2490,12,1680));sim.respawn={x:2490,y:12.55,z:1680};sim.resetPlayer();sim.world.step();law.setLevel(1);
  const crowd=new WorldPedestrians(sim,scene,new URL('/play/world/',location.href).href,()=>undefined,law);
+ crowd.meleeRandom=()=>.25;
  try{
  for(let i=0;i<200&&!crowd.snapshot().people.some((p:any)=>p.officer);i++){crowd.update(i*1600);await new Promise(r=>setTimeout(r,20));}
  const tick=()=>{law.tick(1/60);crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();};
- const hits:{weapon:number;fall?:boolean}[]=[];
- for(let i=0;i<3600&&!hits.some(h=>h.fall);i++){tick();hits.push(...sim.damageEvents.splice(0));}
+ const hits:{weapon:number;fight?:{combo:string;move:number}}[]=[];
+ for(let i=0;i<3600&&!hits.some(h=>h.fight?.move===2);i++){tick();hits.push(...sim.damageEvents.splice(0));}
  const weapons=crowd.snapshot().people.filter((p:any)=>p.officer).map((p:any)=>p.copWeapon);
  return {hits,weapons,health:sim.player.health,arrested:law.arrested};
  }finally{crowd.dispose();sim.dispose();}
  });
  expect(result.weapons).toContain('nightstick');
- // BBALLBAT: two swings that only hurt, then FALL_3 on the third.
- const fall=result.hits.findIndex(h=>h.fall);
- expect(fall).toBeGreaterThanOrEqual(2);expect(result.hits.every(h=>h.weapon===3)).toBe(true);
+ // The game applies the reaction after consuming the damage event and resolving its direction.
+ expect(result.hits.map(h=>[h.weapon,h.fight?.combo,h.fight?.move])).toEqual([
+  [3,'BBALLBAT',0],[3,'BBALLBAT',1],[3,'BBALLBAT',2],
+ ]);
  expect(result.health).toBeLessThan(100);
- // Nothing set the knockdown here, so there is no arrest yet.
+ // This isolated simulation does not consume hit animations or start the fall task.
  expect(result.arrested).toBe(false);
 });
 test('unwitnessed gunfire adds no CWanted chaos in the playable world, as FIRE_WEAPON only matters when police are near',async({page})=>{

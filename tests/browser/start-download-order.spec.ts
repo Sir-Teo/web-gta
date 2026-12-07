@@ -3,16 +3,28 @@ import type {StaticWorldManifest} from '../../src/assets/staticWorldArchive';
 
 test('the game page links to the workshops before the game script downloads', async ({ page }) => {
   let releaseScript: () => void = () => {};
-  const gate = new Promise<void>(resolve => { releaseScript = resolve; });
+  let releaseStyles: () => void = () => {};
+  const scriptGate = new Promise<void>(resolve => { releaseScript = resolve; });
+  const stylesGate = new Promise<void>(resolve => { releaseStyles = resolve; });
   await page.route(/\/src\/main\.ts(?:\?|$)/, async route => {
-    await gate;
+    await scriptGate;
+    await route.continue();
+  });
+  await page.route(/\/src\/style\.css(?:\?|$)/, async route => {
+    await stylesGate;
     await route.continue();
   });
   try {
-    await page.goto('/', { waitUntil: 'commit' });
+    // A slow stylesheet must not hold up the initial terrain request.
+    await Promise.all([
+      page.waitForRequest('**/world-start.scene.bin', { timeout: 15000 }),
+      page.goto('/', { waitUntil: 'commit' }),
+    ]);
+    releaseStyles();
     const menu = page.getByRole('dialog', { name: 'San Andreas' });
     await expect(menu.getByRole('heading', { name: 'San Andreas' })).toBeVisible();
     await expect(menu.getByRole('button', { name: 'Loading the native world…' })).toBeDisabled();
+    await expect(page.locator('#game-menu')).toHaveCSS('position', 'absolute');
     await expect(page.locator('canvas.world')).toHaveCount(0);
     const textureLibrary = menu.getByRole('link', { name: 'Texture library' });
     const opened = page.waitForEvent('popup');
@@ -27,6 +39,7 @@ test('the game page links to the workshops before the game script downloads', as
     await expect(textureLibrary).toBeFocused();
     await expect(menu.getByRole('button', { name: 'Explore San Andreas' })).toBeEnabled({ timeout: 30000 });
   } finally {
+    releaseStyles();
     releaseScript();
   }
 });

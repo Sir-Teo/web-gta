@@ -65,7 +65,7 @@ test('scripted drive-by keeps its ped type when hitting an ambient gang driver',
  const results:any[]=[];
  // Center native dispersion draws for each tested round; the trace hook restores randomness immediately.
  for(const pedType of ['GANG1','GANG2']){
-  await page.evaluate(pedType=>{const g=(window as any).__game,m=g.missionForProfiling(),s=g.__drivebySource;s.shooter.pedType=pedType;s.events.length=0;s.traces.length=0;s.random=Math.random;Math.random=()=>.5;m.runtime.world.givePedScriptedTask(m.peds.handleOf(s.shooter),{kind:'driveBy',targetPed:-1,targetVehicle:-1,x:s.head.x,y:-s.head.z,z:s.head.y,radius:100,type:0,rightHandCarSeat:true,fireRate:100},0x0713);},pedType);
+  await page.evaluate(pedType=>{const g=(window as any).__game,m=g.missionForProfiling(),s=g.__drivebySource;s.shooter.pedType=pedType;s.events.length=0;s.traces.length=0;s.random=Math.random;Math.random=()=>.5;m.runtime.world.givePedScriptedTask(m.peds.handleOf(s.shooter),{kind:'driveBy',targetPed:-1,targetVehicle:-1,x:s.head.x,y:-s.head.z,z:s.head.y,radius:100,type:8,rightHandCarSeat:true,fireRate:100},0x0713);},pedType);
   await page.waitForFunction(()=>{const g=(window as any).__game,s=g.__drivebySource;if(!s.shooter.driveBy?.shots)return false;s.lastShots=s.shooter.driveBy.shots;s.shooter.driveBy=undefined;return true;},undefined,{timeout:15000,polling:50});
   results.push(await page.evaluate(()=>{const s=(window as any).__game.__drivebySource;return {type:s.shooter.pedType,health:s.unit.driverHealth,shots:s.lastShots,events:[...s.events],traces:[...s.traces]};}));
  }

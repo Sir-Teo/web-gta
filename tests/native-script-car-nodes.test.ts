@@ -1,5 +1,7 @@
 import {describe,expect,test} from 'vitest';
+import {readFileSync} from 'node:fs';
 import {distToLineSqr,findClosestStraightRoad,findNodeCoorsForScript,findNodeOrientationForCarPlacement,findNodePairClosestToCoors,findNthNodeClosestToCoors,nodeScore} from '../src/simulation/nativeScriptCarNodes';
+import {ScmMission} from '../src/simulation/ScmMission';
 import type {PathArea,PathNode} from '../src/assets/pathNodes';
 
 // One area: three car nodes along a road running north (+y), one switched off, one boat node and one ped node.
@@ -16,6 +18,16 @@ function area():Map<number,PathArea>{
  return new Map([[0,{area:0,vehicleCount:4,pedestrianCount:1,linkCount:4,nodes,navigation:[],links,navigationLinks:[],lengths:new Uint8Array(),intersections:new Uint8Array(),bytesRead:0}]]);
 }
 const car={kind:'vehicle' as const,maxDistance:999999.9};
+
+test('GET_CLOSEST_CHAR_NODE returns the path node itself for a Paramedic patient',()=>{
+ const areas=area(),path=areas.get(0)!,ped=path.nodes[4];
+ ped.width=1;ped.baseLink=path.links.length;ped.linkCount=1;
+ path.links.push({area:0,node:1});
+ const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const mission=new ScmMission(script,{infoLabels:['TEST'],population:[]} as any,{carPathAreas:()=>areas} as any);
+ expect(mission.runtime.world!.closestPedNode!(0,1,0)).toEqual({x:0,y:1,z:0});
+ expect(mission.runtime.world!.closestVehicleNode!(0,0,0)).toEqual({x:-3.7,y:0,z:0});
+});
 
 test('road segment distance matches the ARM64 float32 results at both ends and along the segment',()=>{
  const a=[0,0,0],b=[15.125,13.5,1.375];

@@ -1,5 +1,40 @@
 import {test,expect} from '@playwright/test';
+import {readFileSync} from 'node:fs';
+import type {StaticWorldManifest} from '../../src/assets/staticWorldArchive';
 import {endStoryMission} from './freeRoam';
+
+test('a held weapon becomes usable after its interrupted download recovers',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const base='public/play/world/';
+ const manifest=JSON.parse(readFileSync(base+'manifest.json','utf8')) as StaticWorldManifest;
+ const directory=readFileSync(base+manifest.archive.directory.file);
+ const nameOffset=directory.indexOf('grenade.ifp\0');
+ expect(nameOffset).toBeGreaterThanOrEqual(16);
+ const animationOffset=directory.readUInt32LE(nameOffset-8)*2048;
+ const range=manifest.ranges.find(range=>range.offset===animationOffset);
+ expect(range).toBeDefined();
+ const route=`**/play/world/${manifest.chunks[range!.chunk].file}`;
+ await page.route(route,request=>request.fulfill({status:503,body:'Temporarily unavailable'}));
+ const weapon=()=>page.evaluate(()=>(window as any).__game.state().weapons);
+ await page.evaluate(()=>{
+  const world=(window as any).__game.missionForProfiling().runtime.world;
+  world.givePedWeapon(1,16,5);
+  world.setPedCurrentWeapon(1,16);
+ });
+ await expect.poll(async()=>(await weapon()).error,{timeout:15000}).toContain('World content download failed');
+ expect(await weapon()).toMatchObject({id:16,ready:false});
+ await page.unroute(route);
+ await expect.poll(async()=>(await weapon()).ready,{timeout:12000}).toBe(true);
+ expect(await weapon()).toMatchObject({id:16,error:null});
+ await page.keyboard.down('ControlLeft');
+ try{await expect.poll(async()=>(await weapon()).throwing).toBeTruthy();}
+ finally{await page.keyboard.up('ControlLeft');}
+ await expect.poll(async()=>(await weapon()).projectiles).toBe(1);
+});
+
 test('every handheld weapon has a native model, textures and a firing/use animation',async({page})=>{
  test.setTimeout(120000);await page.goto('/models.html');const result=await page.evaluate(async()=>{
  const [{openWeaponAssets},{WEAPONS},{modelObject}]=await Promise.all(['/src/weapons/assets.ts','/src/weapons/catalog.ts','/src/assets/ModelObjects.ts'].map(p=>import(p)));

@@ -1,12 +1,12 @@
 import {test,expect} from '@playwright/test';
 /** Harness: a Greenwood on a flat pad with the native entry sequence driven by fixed 1/60 s steps. */
-const harness=async()=>{
+const harness=async(loadClips=true)=>{
  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldCar},{loadWorldRoadMaterials},{WorldCar},{Simulation},{CarEntry},{VehicleAnimationLibrary},{openWorldPedestrians},{NativeCharacter},{THREE,RAPIER}]=await Promise.all(['/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldCar.ts','/src/assets/worldRoadMaterials.ts','/src/simulation/WorldCar.ts','/src/simulation/Simulation.ts','/src/simulation/CarEntry.ts','/src/assets/vehicleAnimations.ts','/src/assets/worldPedestrians.ts','/src/render/NativeCharacter.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
  await RAPIER.init();const base=new URL('/play/world/',location.href).href,catalog=await openStaticWorldVehicles(await openStaticWorld(base)),road=await loadWorldRoadMaterials(base),peds=await openWorldPedestrians(base);
  const sim=new Simulation(),scene=new THREE.Scene();sim.world.createCollider(RAPIER.ColliderDesc.cuboid(200,.5,200).setTranslation(0,-.5,0));sim.world.step();
  const assets=await loadFixedWorldCar(catalog,{modelId:492,primaryColor:53,secondaryColor:0}),car=new WorldCar(sim,scene,assets,{x:0,y:1.2,z:0},road);car.setLighting([1,1,1],[1,1,1],1,0);
  const player=new NativeCharacter(peds.models[0]);player.setAmbient([1,1,1]);scene.add(player.root);
- const entry=new CarEntry(sim,new VehicleAnimationLibrary(base));await entry.clips.load(car.animGroup);
+ const entry=new CarEntry(sim,new VehicleAnimationLibrary(base));if(loadClips)await entry.clips.load(car.animGroup);
  const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(900,650);renderer.setClearColor(0x717b80);renderer.domElement.id='entry-preview';renderer.domElement.style.cssText='position:fixed;inset:0;z-index:9999';document.body.append(renderer.domElement);
  const camera=new THREE.PerspectiveCamera(40,900/650,.1,100);scene.add(new THREE.AmbientLight(0xffffff,1));
  const reset=(x:number,z:number)=>{sim.respawn={x,y:0,z};sim.resetPlayer();sim.player.heading=Math.PI;};
@@ -29,6 +29,35 @@ const harness=async()=>{
  };
  return {sim,car,entry,player,step,render,reset,dispose(){car.dispose();player.dispose();sim.dispose();renderer.dispose();renderer.domElement.remove();}};
 };
+
+test('the driver entry cannot align to a door one floor above CJ',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/models.html');
+ await page.evaluate(`(${harness.toString()})().then(h=>{window.__entry=h;})`);
+ await page.waitForFunction(()=>!!(window as any).__entry);
+ const result=await page.evaluate(()=>{
+  const {car,entry,sim,reset,step}=(window as any).__entry;
+  const above={x:0,y:6.2,z:0};
+  car.car.body.setTranslation(above,true);
+  const door=car.worldPoint(entry.doorPoint(car,'left'));
+  reset(door.x-.25,door.z);
+  sim.world.step();
+  sim.player.grounded=true;
+  entry.enter(car);
+  const controls={x:0,y:0,cameraYaw:0,jump:false,sprint:false,walk:false};
+  for(let i=0;i<100&&entry.phase==='approach';i++)entry.approach(1/60,controls,{x:0,y:0,quit:false});
+  const below={phase:entry.phase??null,pinned:entry.pinned,occupied:car.occupied};
+  entry.cancel();
+  car.car.body.setTranslation({x:0,y:1.2,z:0},true);
+  car.car.body.setLinvel({x:0,y:0,z:0},true);
+  reset(door.x-.25,door.z);
+  sim.world.step();
+  entry.enter(car);
+  for(let i=0;i<600&&!entry.seated;i++)step();
+  return {below,seated:entry.seated,occupied:car.occupied};
+ });
+ expect(result).toMatchObject({below:{phase:null,pinned:false,occupied:false},seated:true,occupied:true});
+});
 test('the player walks to the driver door and plays the native entry and exit sequence with animated doors',async({page})=>{
  test.setTimeout(180000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/models.html');
  await page.evaluate(`(${harness.toString()})().then(h=>{window.__entry=h;})`);await page.waitForFunction(()=>!!(window as any).__entry,undefined,{timeout:120000});
@@ -56,6 +85,57 @@ test('the player walks to the driver door and plays the native entry and exit se
  });
  expect(poses.open).toBeGreaterThan(.5);await page.locator('#entry-preview').screenshot({path:'artifacts/car-entry-open.png'});
  await page.evaluate(()=>(window as any).__entry.dispose());expect(errors).toEqual([]);
+});
+test('a single entry request survives a delayed animation download',async({page})=>{
+ await page.goto('/models.html');
+ await page.evaluate(`(${harness.toString()})(false).then(h=>{window.__entry=h;})`);
+ await page.waitForFunction(()=>!!(window as any).__entry);
+ const result=await page.evaluate(async()=>{
+  const h=(window as any).__entry;
+  let release!:()=>void;
+  const download=new Promise<void>(resolve=>{release=resolve;});
+  const load=h.entry.clips.load.bind(h.entry.clips);
+  const pending=download.then(()=>load(h.car.animGroup));
+  h.entry.clips.load=()=>pending;
+  try{
+   h.reset(-4,1);
+   const started=h.entry.enter(h.car);
+   for(let i=0;i<60*4;i++)h.step();
+   const waiting=h.entry.snapshot();
+   release();await pending;
+   for(let i=0;i<60*12&&!h.entry.seated;i++)h.step();
+   return {started,waiting,seated:h.entry.seated,occupied:h.car.occupied};
+  }finally{h.dispose();}
+ });
+ expect(result.started).toBe(true);
+ expect(result.waiting).toMatchObject({phase:'approach',message:null});
+ expect(result.seated).toBe(true);
+ expect(result.occupied).toBe(true);
+});
+test('steering away cancels car entry while the animation is downloading',async({page})=>{
+ await page.goto('/models.html');
+ await page.evaluate(`(${harness.toString()})(false).then(h=>{window.__entry=h;})`);
+ await page.waitForFunction(()=>!!(window as any).__entry);
+ const result=await page.evaluate(async()=>{
+  const h=(window as any).__entry;
+  let release!:()=>void;
+  const download=new Promise<void>(resolve=>{release=resolve;});
+  const load=h.entry.clips.load.bind(h.entry.clips);
+  const pending=download.then(()=>load(h.car.animGroup));
+  h.entry.clips.load=()=>pending;
+  try{
+   h.reset(-4,1);
+   const started=h.entry.enter(h.car);
+   h.step({axes:{x:-1,y:0}});
+   const afterSteering=h.entry.snapshot();
+   release();await pending;
+   for(let i=0;i<60*6;i++)h.step();
+   return {started,afterSteering,occupied:h.car.occupied};
+  }finally{h.dispose();}
+ });
+ expect(result.started).toBe(true);
+ expect(result.afterSteering).toMatchObject({phase:null,cancelReason:'steer'});
+ expect(result.occupied).toBe(false);
 });
 test('holding accelerate while getting in leaves the door swinging, jumping out abandons a moving car',async({page})=>{
  test.setTimeout(180000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/models.html');

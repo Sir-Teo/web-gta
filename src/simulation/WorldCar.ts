@@ -169,9 +169,8 @@ export class WorldCar {
  static onFreebie?:(car:WorldCar,freebie:DriverFreebie|{kind:'weapon';weapon:number;ammo:number})=>void;
  /** vehicleFlags.bTyresDontBurst, which SET_CAR_CAN_BURST_TYRES clears: a shot wheel keeps its air. */
  tyresDontBurst=false;
- /** CAutoPilot's own fields as a script sets them: the cruise speed, the driving style and whether the car
-  * loads collision round itself. Nothing drives a script's car here yet, so these are held and no more. */
- autopilotFields?:{cruiseSpeed?:number;drivingStyle?:number;loadsCollision?:number;cantGoAgainstTraffic?:number;stayInSlowLane?:number;stayInFastLane?:number};
+ /** CAutoPilot fields written by script commands. */
+ autopilotFields?:{cruiseSpeed?:number;drivingStyle?:number;loadsCollision?:number;cantGoAgainstTraffic?:number;stayInSlowLane?:number;stayInFastLane?:number;avoidLevelTransitions?:number};
  /** CAutoPilot::m_ObstructingEntity: the last vehicle accepted by the current traffic scan. */
  obstructingEntity?:object;
  /** physicalFlags.bInvulnerable on a car, which SET_CAR_ONLY_DAMAGED_BY_PLAYER sets: a blow from anyone but
@@ -654,7 +653,7 @@ export class WorldCar {
   if(this.wrecked||!this.canBeDamaged)return;const cutscene=this.cutsceneExplosion;
   // BlowUpCar: the bomb goes with the car.
   this.bombOnBoard=BOMB.none;this.bombTimerMs=0;
-  const driverAboard=!!this.autopilot&&!this.driverOut&&!this.occupied;this.wrecked=true;this.engineRunning=false;this.health=0;this.autopilot=undefined;this.pendingExplosion=!cutscene||cutscene.explosion;this.onBlowUp?.(driverAboard);vehicleDestroyed.report?.('road',this.modelId);
+  const driverAboard=!!this.autopilot&&!this.driverOut&&!this.occupied;this.wrecked=true;this.engineRunning=false;this.health=0;this.autopilot=undefined;this.pendingExplosion=!cutscene||cutscene.explosion;this.onBlowUp?.(driverAboard);vehicleDestroyed.report?.('road',this);
   const doors:ComponentChange[]=[];
   for(let i=0;i<this.damageState.doors.length;i++){if(this.damageState.doors[i]!==DAMSTATE.notPresent){this.damageState.doors[i]=DAMSTATE.notPresent;doors.push({kind:'door',index:i,state:DAMSTATE.notPresent});}}
   // FuckCarCompletely resets every panel status to OK afterwards, so bumper and panel atomics keep their earlier damage.

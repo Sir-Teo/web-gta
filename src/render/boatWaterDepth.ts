@@ -46,17 +46,20 @@ export function attachBoatWaterDepth(root:Object3D,modelId:number){
 
  const owned=entry;
  let released=false;
- return ()=>{
-  if(released)return;
-  released=true;
-  mesh.removeFromParent();
-  if(--owned.users===0){
-   owned.geometry.dispose();
-   activeGeometries.delete(modelId);
-  }
-  if(!activeGeometries.size){
-   material?.dispose();
-   material=undefined;
-  }
+ return {
+  setVisible(visible:boolean){mesh.visible=visible;},
+  dispose(){
+   if(released)return;
+   released=true;
+   mesh.removeFromParent();
+   if(--owned.users===0){
+    owned.geometry.dispose();
+    activeGeometries.delete(modelId);
+   }
+   if(!activeGeometries.size){
+    material?.dispose();
+    material=undefined;
+   }
+  },
  };
 }

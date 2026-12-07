@@ -1,5 +1,5 @@
 import {describe,expect,test} from 'vitest';
-import {ACHIEVE_HEADING_TOLERANCE,achieveHeadingStep,goToPointArrived,goToPointCircled,goToPointMoveState,nativeHeadingDegrees,nextRoutePoint,patrolRouteStart,scriptedPedOrder,slideToCoordStep,type ScriptedTaskWorld} from '../src/simulation/nativeScriptedPedTasks';
+import {ACHIEVE_HEADING_TOLERANCE,achieveHeadingStep,carDoorApproach,carDoorInRange,goToPointArrived,goToPointCircled,goToPointMoveState,nativeHeadingDegrees,nextRoutePoint,patrolRouteStart,scriptedPedOrder,slideToCoordStep,type ScriptedTaskWorld} from '../src/simulation/nativeScriptedPedTasks';
 import type {ScmScriptedTask} from '../src/engine/ScmThread';
 
 const world=(peds:Record<number,{x:number;y:number;z:number}>,self={x:0,y:0,z:0}):ScriptedTaskWorld=>
@@ -153,6 +153,21 @@ describe('the tasks a script gives a ped',()=>{
   expect(goToPointArrived(.4,2,.5,.05)).toBe(false);expect(goToPointArrived(.4,2,.5,.4)).toBe(true);
   // A point on the ground has no height to check.
   expect(goToPointArrived(.4,undefined,.5,0)).toBe(true);
+ });
+
+ test('a completed door approach can align only when the ped origin is within three units of the door height',()=>{
+  expect(carDoorApproach(.4,1.99,.05)).toBe('reached');
+  expect(carDoorApproach(.4,2,.05)).toBe('moving');
+  expect(carDoorApproach(.4,2.999,.4)).toBe('reached');
+  expect(carDoorApproach(.4,3,.4)).toBe('missed');
+  expect(carDoorApproach(.4,-5,.4)).toBe('missed');
+ });
+
+ test('the door seek limit is measured from the ped origin to the vehicle in three dimensions',()=>{
+  const feet={x:0,y:0,z:0};
+  expect(carDoorInRange(feet,{x:50,y:1,z:0})).toBe(true);
+  expect(carDoorInRange(feet,{x:50,y:2,z:0})).toBe(false);
+  expect(carDoorInRange(feet,{x:0,y:52,z:0})).toBe(false);
  });
 
  test('a go-to-point tracks both sides of each axis only at the target height',()=>{

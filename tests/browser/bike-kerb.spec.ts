@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import type {Collider} from '@dimforge/rapier3d-compat';
 
 /** CBike rides on suspension lines, which never raise a collision: only the bike's collision model (frame and
  * rider spheres) feeds DamageKnockOffRider. Kerbs and bumps the wheels climb leave the rider on; a wall still
@@ -21,9 +22,21 @@ test('a BMX rides over kerbs and bumps without throwing the rider, and a wall st
    }
    sim.respawn={x:1.5,y:.55,z:2};sim.resetPlayer();sim.world.step();sim.player.grounded=true;
    const bike=new WorldBike(sim,scene,await loadFixedWorldBike(catalog,{modelId,primaryColor:-1,secondaryColor:-1}),{x:0,y:1.5,z:0},0);
+   // The playable world enables this lookup, even in steps with no breakable prop.
+   bike.propFor=()=>undefined;
+   const readPairs=sim.world.contactPairsWith.bind(sim.world);
+   let pairReads=0,maxPairReads=0;
+   sim.world.contactPairsWith=(collider:Collider,visit:(other:Collider)=>void)=>{
+    if(collider.parent()?.handle===bike.body.handle)pairReads++;
+    readPairs(collider,visit);
+   };
    const r:Record<string,unknown>={};out[modelId]=r;
    try{
-    const tick=(input?:{throttle:number;steer:number;brake:boolean})=>{bike.beforeStep(1/60,input);sim.world.step();bike.afterStep();bike.update(1);};
+    const tick=(input?:{throttle:number;steer:number;brake:boolean})=>{
+     pairReads=0;
+     bike.beforeStep(1/60,input);sim.world.step();bike.afterStep();bike.update(1);
+     maxPairReads=Math.max(maxPairReads,pairReads);
+    };
     for(let i=0;i<30;i++)tick();
     bike.interact();
     let top=0;
@@ -34,6 +47,7 @@ test('a BMX rides over kerbs and bumps without throwing the rider, and a wall st
     bike.body.setTranslation({x:0,y:1.5,z:-340},true);bike.body.setRotation({x:0,y:0,z:0,w:1},true);bike.body.setLinvel({x:0,y:0,z:-30},true);
     for(let i=0;i<120&&bike.snapshot().occupied;i++)tick({throttle:0,steer:0,brake:false});
     r.wallKnocked=!bike.snapshot().occupied;
+    r.pairReads=maxPairReads;r.colliders=bike.body.numColliders();
    }finally{bike.dispose();sim.dispose();}
   }
   return out;
@@ -43,6 +57,7 @@ test('a BMX rides over kerbs and bumps without throwing the rider, and a wall st
   // Past two raised stretches (four kerbs) and two speed bumps.
   expect(r.z).toBeLessThan(-100);
   expect(r.wallKnocked).toBe(true);
+  expect(r.pairReads).toBe(r.colliders);
  }
  expect(errors).toEqual([]);
 });

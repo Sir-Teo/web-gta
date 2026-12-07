@@ -147,9 +147,25 @@ test('the Ganton gym bench takes CJ for a set',async({page})=>{
  // The gym's sounds: LOAD_MISSION_AUDIO of SOUND_BANK_GYM puts the whole gym bank (226) in a mission bank slot, and the
  // script's reports (1117 as the set starts) play from it.
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.state().audio.native?.banks.slots.some(([slot,bank]:number[])=>slot>=26&&slot<=29&&bank===226)),{timeout:30000}).toBe(true);
- await page.keyboard.down('ShiftLeft');await page.waitForTimeout(3000);await page.keyboard.up('ShiftLeft');
+ const reps=()=>page.evaluate(()=>{
+  const counters=(window as any).__game.missionForProfiling().runtime.game.onscreenTimer.counters;
+  return Number(counters.find((c:any)=>c.enabled&&c.textKey==='GYM1_2')?.displayed??0);
+ });
+ await page.mouse.move(750,450);
+ for(let i=0;i<18&&await reps()<2;i++){
+  await page.keyboard.press('ShiftLeft',{delay:90});
+  await page.waitForTimeout(35);
+  await page.mouse.down();await page.waitForTimeout(90);await page.mouse.up();
+  await page.waitForTimeout(35);
+ }
+ expect(await reps()).toBeGreaterThanOrEqual(2);
  const script=await page.evaluate(()=>(window as any).__game.state().audio.native?.script);
  expect(Object.keys(script.handled).map(Number).some(e=>e>=1113&&e<=1124)).toBe(true);
+ await tap(page,'KeyF');
+ await expect.poll(()=>page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling();
+  return {control:m.playerControl,counters:m.runtime.game.onscreenTimer.counters.some((c:any)=>c.enabled),collision:g.sim.playerCollider.isEnabled()};
+ }),{timeout:18000}).toEqual({control:true,counters:false,collision:true});
  expect((await shop(page)).gaveUp).toEqual([]);
  expect(errors).toEqual([]);
 });

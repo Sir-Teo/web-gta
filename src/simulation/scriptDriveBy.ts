@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Quaternion,Vector3,type Matrix4} from 'three';
-import {stepNpcGun,npcShotEnd,type NpcGunState} from './npcGun';
+import {npcShotEnd} from './npcGun';
 import {bulletTyreHit,pushShotVehicle} from '../weapons/bulletVehicle';
 import type {SeatedShot} from '../vehicle/nativeDieInCar';
 import type {NpcBulletShooter} from '../weapons/skinnedPedBulletLine';
@@ -8,10 +8,10 @@ import type {NativeWeaponInfo} from '../weapons/weaponData';
 import type {Vec3} from '../core/math';
 import type {Simulation} from './Simulation';
 import type {WorldCar} from './WorldCar';
-/* CTaskSimpleGangDriveBy's range and sight gates, with approximate car window muzzle and burst cadence.
+/* CTaskSimpleGangDriveBy's range, direction, sight and burst timing. Car window poses use a fixed muzzle here.
  * Renderer coordinates throughout. */
 export type DriveByEntityTarget={kind:'ped'|'vehicle';handle:number;offset:Vec3};
-type DriveByEntityState={position:Vec3;health:number;rayRangeMultiplier?:1|3};
+type DriveByEntityState={position:Vec3;health:number;rayRangeMultiplier?:1|3;targetSpeed?:number};
 export type DriveByTarget={kind:'point';x:number;y:number;z:number}|DriveByEntityTarget
  /** A threat the group picked (a street ped, a rider in another car): its feet where it is now, renderer coordinates. */
  |{kind:'live';position:()=>{x:number;y:number;z:number}|undefined};
@@ -19,10 +19,11 @@ type DriveByShooter=NpcBulletShooter&{accuracy?:number};
 const pillionClips=['pass_driveby_fwd','pass_driveby_lhs','pass_driveby_bwd','pass_driveby_rhs'] as const;
 type PillionDriveByClip=typeof pillionClips[number];
 type PillionFirePose={matrix:Matrix4;clip:PillionDriveByClip;boundsMin:Vec3;boundsMax:Vec3};
+type DriveByGun={rounds:number;reload:number;burstLeft:number;toShot?:number};
 export interface ScriptDriveBy {
- target:DriveByTarget;radius:number;fireRate:number;
+ target:DriveByTarget;radius:number;fireRate:number;style:number;
  /** The window it fires from: the task's right-hand-seat flag, or the side facing the target. */
- side:'left'|'right';gun:NpcGunState;gunType?:number;seconds:number;aimPoint?:{x:number;y:number;z:number};shots:number;shotThisStep:boolean;
+ side:'left'|'right';gun:DriveByGun;gunType?:number;seconds:number;aimPoint?:{x:number;y:number;z:number};shots:number;shotThisStep:boolean;
  reachedAbortRange:boolean;finished:boolean;
  sight?:{checkAfterMs:number;clear:boolean};
  /** Whether the burst the gun is in (or about to start) was taken, by the fire rate. */
@@ -75,9 +76,48 @@ function pillionRayOrigin(muzzle:Vector3,aim:Vec3,position:Vec3,rotation:{x:numb
  return muzzle.clone().addScaledVector(direction,(face-offset+sign*Math.fround(.2))/forward);
 }
 /** The task as given; its magazine fills at the first step, once the weapon is known. */
-export function newScriptDriveBy(target:DriveByTarget,radius:number,fireRate:number,rightSide:boolean):ScriptDriveBy{
- return {target,radius,fireRate,side:rightSide?'right':'left',gun:{time:0,rounds:0,reload:0,active:false},seconds:0,shots:0,shotThisStep:false,firing:false,
+export function newScriptDriveBy(target:DriveByTarget,radius:number,fireRate:number,rightSide:boolean,style=8):ScriptDriveBy{
+ return {target,radius,fireRate:Math.max(0,Math.min(100,fireRate)),style,side:rightSide?'right':'left',gun:{rounds:0,reload:0,burstLeft:0},seconds:0,shots:0,shotThisStep:false,firing:false,
   reachedAbortRange:false,finished:false};
+}
+/** The attack style selects the allowed sectors relative to the vehicle's forward axis. */
+function driveByWithinArc(style:number,dx:number,dz:number,right:{x:number;z:number}){
+ if(style===8)return true;
+ const angle=Math.atan2(-(dx*right.x+dz*right.z),dx*right.z-dz*right.x);
+ const angleFromFront=Math.abs(angle),side=angleFromFront>=Math.PI/4&&angleFromFront<=3*Math.PI/4;
+ switch(style){
+ case 0:return side&&angle>0;
+ case 1:return side&&angle<0;
+ case 2:case 3:case 4:return side;
+ case 5:return angleFromFront<=Math.PI/4;
+ case 6:return angleFromFront>=3*Math.PI/4;
+ case 7:return !side;
+ default:return false;
+ }
+}
+/** The drive-by pose's fire marker is one frame into its five-frame loop at 30 Hz. Frequency sets the attack delay. */
+function stepDriveByBurst(gun:DriveByGun,clip:number,frequency:number,reloadSeconds:number,dt:number,ready:boolean,random:()=>number){
+ const attackDelay=()=>.2+((100-frequency)*.1-.2)*random();
+ if(gun.reload>0){
+  gun.reload=Math.max(0,gun.reload-dt);
+  if(!gun.reload)gun.rounds=clip;
+  return false;
+ }
+ if(!ready||!frequency){
+  if(gun.burstLeft){gun.burstLeft=0;gun.toShot=undefined;}
+  return false;
+ }
+ gun.toShot??=attackDelay()+1/30;
+ gun.toShot-=dt;
+ if(gun.toShot>1e-8)return false;
+ if(!gun.burstLeft)gun.burstLeft=2+Math.floor(random()*Math.max(0,Math.floor(clip/2)-1));
+ gun.burstLeft--;
+ if(--gun.rounds<=0){
+  gun.reload=Math.max(reloadSeconds,2);
+  gun.burstLeft=0;
+ }
+ gun.toShot+=gun.burstLeft?1/6:attackDelay()+1/30;
+ return true;
 }
 /** One frame of the drive-by from `car`. */
 export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar,info:NativeWeaponInfo,reloadSeconds:number,dt:number,world:ScriptDriveByWorld,shooter?:DriveByShooter,weapon?:{ammo:number}){
@@ -92,7 +132,7 @@ export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar,info:NativeWeapon
  }
  if(d.gunType!==info.type){
   d.gunType=info.type;
-  d.gun={time:0,rounds:Math.min(info.clip,weapon?.ammo??info.clip),reload:0,active:false};
+  d.gun={rounds:Math.min(info.clip,weapon?.ammo??info.clip),reload:0,burstLeft:0};
  }
  let aim:Vec3,entity:DriveByEntityState|undefined;
  if(d.target.kind==='live'){
@@ -132,13 +172,11 @@ export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar,info:NativeWeapon
   }
   clear=sight.clear;
  }
- const inRange=(weapon?.ammo??1)>0&&clear&&(live?dist<=Math.min(d.radius,info.weaponRange):dist<info.weaponRange);
- // A burst starts only when the fire rate lets it.
- if(!d.gun.active&&!d.gun.reload)d.firing=inRange&&world.random()*100<d.fireRate;
- const engaged=inRange&&d.firing;
- if(engaged&&!d.gun.active&&!d.gun.reload)d.aimPoint={...aim};
- const oldTime=d.gun.time;
- const fire=stepNpcGun(d.gun,info,reloadSeconds,dt,engaged);
+ const inRange=(weapon?.ammo??1)>0&&clear&&driveByWithinArc(d.style,dx,dz,right)
+  &&(live?dist<=Math.min(d.radius,info.weaponRange):dist<info.weaponRange);
+ const fire=stepDriveByBurst(d.gun,info.clip,d.fireRate,reloadSeconds,dt,inRange,world.random);
+ d.firing=inRange&&(fire||d.gun.burstLeft>0);
+ if(d.firing)d.aimPoint={...aim};
  if(fire){
   if(weapon&&weapon.ammo<25000)weapon.ammo--;
   d.shotThisStep=true;
@@ -148,7 +186,10 @@ export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar,info:NativeWeapon
   const pose=world.pillionFirePose?.(shooter);
   const muzzle=pose?new Vector3(...info.fireOffset).applyMatrix4(pose.matrix):window;
   const source=pose?pillionRayOrigin(muzzle,aim,p,q,pose):muzzle;
-  const endPoint=npcShotEnd(source,shotAim,info,shooter?.accuracy??60,{rangeMultiplier:entity?.rayRangeMultiplier},world.random);
+  const targetSpeed=entity?.targetSpeed;
+  const endPoint=npcShotEnd(source,shotAim,info,shooter?.accuracy??60,{
+   rangeMultiplier:entity?.rayRangeMultiplier,targetIsPlayer:targetSpeed!==undefined,targetSpeed,
+  },world.random);
   const direction=new Vector3(endPoint.x,endPoint.y,endPoint.z).sub(source),lineLength=direction.length();direction.divideScalar(lineLength||1);
   const shot:import('../weapons/skinnedPedBulletLine').PedBulletIntersection|null|undefined=world.bulletLine?world.bulletLine(source,direction,lineLength,body):world.sim.world.castRayAndGetNormal(new RAPIER.Ray(source,direction),lineLength,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,body);
   const cars=[...world.cars()].filter(c=>c!==car);
@@ -157,7 +198,6 @@ export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar,info:NativeWeapon
   const seated=world.seatedShot?.(source,direction,lineLength,car,shot?.collider.parent(),{distance:tyre?.t??reach,tyre:!!tyre,shooter});
   if(seated&&seated.t<=lineLength){
    const at=source.clone().addScaledVector(direction,seated.t);d.shots++;world.onShot?.(muzzle,at,info.type,true);seated.hit(info.damage,info.type);
-   if(d.gun.active&&d.gun.time<oldTime)d.aimPoint={...aim};
    return;
   }
   const end=source.clone().addScaledVector(direction,tyre?tyre.t:reach);d.shots++;
@@ -175,5 +215,4 @@ export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar,info:NativeWeapon
   }
   finish?.(accepted);
  }
- if(d.gun.active&&d.gun.time<oldTime)d.aimPoint={...aim};
 }

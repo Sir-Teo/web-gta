@@ -201,6 +201,7 @@
 .flying .onboarding { display:none; }
 .map-aircraft { font:inherit; color:#fff; background:#253329; border:1px solid #72826e; padding:7px; }
 .world-map-panel canvas { flex-shrink:1; min-height:0; }
+.world-map-panel { visibility:visible; }
 .world-map-panel canvas{touch-action:none}
 /* A short screen (a phone held sideways) puts the map's controls in a column beside it, the status line under them, so
    the map takes the whole height inside the panel's insets and padding. */

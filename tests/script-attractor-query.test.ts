@@ -64,7 +64,7 @@ test('a scanner offer gives an ambient pedestrian an action without a script tas
  expect(ped.running).toBe(false);
  expect(query(0,handle)).toBe(false);
  streamed=false;w.clearAttractor!(attr);
- (m as any).reclaimAmbientAttractorPeds(5500);
+ (m as any).reclaimStreetPedReferences(5500);
  expect(m.peds.handleOf(ped)).toBeUndefined();
 });
 

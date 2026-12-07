@@ -20,6 +20,7 @@ test('typed cheat codes apply their effects',async({page})=>{
  await page.keyboard.type('AEZAKMI',{delay:30});await page.keyboard.type('OSRBLHH',{delay:30});
  await expect.poll(async()=>(await state()).cheats.times).toBe(3);
  expect((await state()).cheats.active).toContain('neverWanted');expect((await state()).wanted.level).toBe(0);
+ await page.evaluate(()=>{const g=(window as any).__game;g.placePlayer(2495,g.groundAt(2495,1668,30),1668);});
  await page.keyboard.type('AIWPRTON',{delay:30});
  await expect.poll(async()=>(await state()).fleet?.cars.some((c:any)=>c.modelId===432),{timeout:20000}).toBe(true);
  const s=await state(),rhino=s.fleet.cars.find((c:any)=>c.modelId===432),p=s.player.position;

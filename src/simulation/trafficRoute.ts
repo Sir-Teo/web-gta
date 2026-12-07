@@ -19,6 +19,12 @@ export function trafficLinks(areas:ReadonlyMap<number,PathArea>,from:PathNode,cl
  }
  return links;
 }
+/** Random driving walks the full native neighbour list and skips unavailable links as it reaches them. */
+export function trafficJunctionLinks(areas:ReadonlyMap<number,PathArea>,from:PathNode){
+ const area=areas.get(from.address.area);
+ if(!area||!roadNodeAllowed(from,true))return [];
+ return Array.from({length:from.linkCount},(_,i)=>trafficLinkAt(areas,area,from.baseLink+i,from,true));
+}
 function trafficLinkAt(areas:ReadonlyMap<number,PathArea>,area:PathArea,slot:number,from:PathNode,closed:boolean){
  const address=area.links[slot],to=address&&areas.get(address.area)?.nodes[address.node],ref=area.navigationLinks[slot],navigation=ref&&areas.get(ref.area)?.navigation[ref.node];
  // Mission cars may also drive against one-way lanes, keeping to the road centre.

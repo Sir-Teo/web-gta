@@ -27,7 +27,7 @@ for(const model of [0,492,461])test(`scripted drive-by respects CJ friendship in
    if(!ray)throw Error('No native CJ contact');g.placeFleetCar(`handle:${s.car.car.body.handle}`,ray.from.x-1,ray.from.y-.75,ray.from.z,0);host.freezeVehiclePosition(handles.source,true);
    g.sim.player.health=5000;g.sim.player.armour=0;s.shots=0;s.damage.length=0;s.events.length=0;s.traces.length=0;s.random=Math.random;
    host.givePedWeapon(shooter,28,30000);
-   Math.random=()=>.5;host.givePedScriptedTask(shooter,{kind:'driveBy',targetPed:-1,targetVehicle:-1,x:center.x,y:-center.z,z:center.y,radius:100,type:0,rightHandCarSeat:true,fireRate:100},0x0713);
+   Math.random=()=>.5;host.givePedScriptedTask(shooter,{kind:'driveBy',targetPed:-1,targetVehicle:-1,x:center.x,y:-center.z,z:center.y,radius:100,type:8,rightHandCarSeat:true,fireRate:100},0x0713);
   },{mode,model,handles,shooter});
   await page.waitForFunction(()=>{const s=(window as any).__game.__drivebyFriend;return s.shots>0;},undefined,{timeout:15000,polling:50});
   results.push(await page.evaluate(mode=>{const g=(window as any).__game,s=g.__drivebyFriend;return {mode,health:g.sim.player.health,friendly:g.pedestrians().friendlyWithPlayer(s.rider),grouped:g.pedestrians().inPlayerGroup(s.rider),factor:Math.fround(Math.fround(g.weapons().inventory.info(28).damage)*s.mult),shots:s.shots,traces:[...s.traces],blood:[...s.events],damage:[...s.damage]};},mode));

@@ -21,8 +21,7 @@ export interface ZoneOverlay {x1:number;z1:number;x2:number;z2:number;colour:str
 export class NativeMap {
  onFly?:(modelId:number)=>Promise<void>;
  onToggle?:(open:boolean)=>void;
- /** Whether the map may open now: not while the game shows its widescreen borders (a cutscene or scripted scene),
-  * where the HUD, the map with it, is hidden. */
+ /** Whether play or the pause menu can open the map under the current script's restrictions. */
  canOpen?:()=>boolean;
  /** Letter keys the open map takes from the game, passed on to CCheat's string. */
  onLetter?:(letter:string)=>void;
@@ -102,12 +101,24 @@ export class NativeMap {
   this.panel.addEventListener('keyup',e=>{this.mapKeys.delete(e.code);});
   // CPad::IsMouseWheelUp zooms in, down zooms out, 28 lines a notch; a sideways scroll does nothing.
   this.full.addEventListener('wheel',e=>{e.preventDefault();if(e.deltaY===0)return;this.view.zoom(e.deltaY<0?FRONTEND_MAP_WHEEL_STEP:-FRONTEND_MAP_WHEEL_STEP);this.requestDraw();},{passive:false});
-  // On a touch screen one finger drags the map and two pinch it, about the point between them, as the mobile ports'
-  // map does; a tap still sets the waypoint, and the click that ends a drag or pinch does not.
-  const fingers=new Map<number,{x:number;y:number}>();let travel=0,dragged=false;
+  // One finger pans and two pinch. A single finger released in place sets a waypoint, even when the browser
+  // generates no click after a touch gesture.
+  const fingers=new Map<number,{x:number;y:number}>();let travel=0,dragged=false,mousePress=false;
+  const setWaypoint=(x:number,y:number)=>{
+   this.panel.focus({preventScroll:true});
+   const r=this.full.getBoundingClientRect(),side=Math.min(r.width,r.height);
+   if(!side)return;
+   // A narrow panel can letterbox the map. Only the drawn square accepts a waypoint.
+   const u=(x-r.left-(r.width-side)/2)/side,v=(y-r.top-(r.height-side)/2)/side;
+   if(u<0||u>1||v<0||v>1)return;
+   this.notice=undefined;
+   this.element.querySelector<HTMLSelectElement>('.map-destination')!.value='';
+   const m=this.view.toMap(u,v);this.waypoint=mapToWorld(m.x,m.y);this.draw();
+  };
   const gesture=()=>{const ps=[...fingers.values()],n=ps.length||1;return {x:ps.reduce((t,p)=>t+p.x,0)/n,y:ps.reduce((t,p)=>t+p.y,0)/n,spread:ps.length>1?Math.hypot(ps[0].x-ps[1].x,ps[0].y-ps[1].y):0};};
   this.full.addEventListener('pointerdown',e=>{
-   if(e.pointerType!=='touch'){dragged=false;return;}
+   mousePress=e.pointerType!=='touch'&&e.button===0;
+   if(e.pointerType!=='touch')return;
    try{this.full.setPointerCapture(e.pointerId);}catch{/* the pointer is already gone */}
    if(!fingers.size){travel=0;dragged=false;}
    fingers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(fingers.size>1)dragged=true;
@@ -121,24 +132,25 @@ export class NativeMap {
    this.view.follow({u:u(a.x),v:v(a.y),spread:a.spread},{u:u(b.x),v:v(b.y),spread:b.spread});
    this.requestDraw();
   });
-  const lift=(e:PointerEvent)=>{fingers.delete(e.pointerId);};
-  this.full.addEventListener('pointerup',lift);this.full.addEventListener('pointercancel',lift);
+  this.full.addEventListener('pointerup',e=>{
+   if(fingers.delete(e.pointerId)&&!dragged)setWaypoint(e.clientX,e.clientY);
+  });
+  const cancel=(e:PointerEvent)=>{fingers.delete(e.pointerId);mousePress=false;};
+  this.full.addEventListener('pointercancel',cancel);
+  this.full.addEventListener('lostpointercapture',e=>{fingers.delete(e.pointerId);});
   this.element.querySelector<HTMLButtonElement>('.map-clear')!.onclick=()=>{this.notice=undefined;this.waypoint=undefined;this.element.querySelector<HTMLSelectElement>('.map-destination')!.value='';this.draw();};
-  this.element.querySelector<HTMLSelectElement>('.map-destination')!.onchange=e=>{const places:Record<string,{x:number;z:number}>={grove:{x:2495,z:1687},meadows:{x:400,z:-2500},'ls-airport':{x:1685,z:2420},'sf-airport':{x:-1330,z:240},'lv-airport':{x:1450,z:-1450}};const destination=places[(e.target as HTMLSelectElement).value];if(destination){this.notice=undefined;this.waypoint={...destination};this.draw();}(e.target as HTMLSelectElement).blur();};
+  this.element.querySelector<HTMLSelectElement>('.map-destination')!.onchange=e=>{const places:Record<string,{x:number;z:number}>={grove:{x:2495,z:1687},meadows:{x:400,z:-2500},'ls-airport':{x:1685,z:2420},'sf-airport':{x:-1330,z:240},'lv-airport':{x:1450,z:-1450}};const destination=places[(e.target as HTMLSelectElement).value];if(destination){this.notice=undefined;this.waypoint={...destination};this.draw();}this.panel.focus({preventScroll:true});};
   if(import.meta.env.DEV){
    const fly=this.element.querySelector<HTMLButtonElement>('.map-fly')!;
    fly.onclick=async()=>{if(!this.onFly)return;fly.disabled=true;try{await this.onFly(Number(this.element.querySelector<HTMLSelectElement>('.map-aircraft')!.value));}catch(error){this.notice=error instanceof Error?error.message:String(error);this.draw();}finally{fly.disabled=false;}};
   }
   const track=(e:MouseEvent)=>{const r=this.full.getBoundingClientRect(),side=Math.min(r.width,r.height),u=(e.clientX-r.left-(r.width-side)/2)/side,v=(e.clientY-r.top-(r.height-side)/2)/side;this.pointer=u>=0&&u<=1&&v>=0&&v<=1?{x:u,y:v,held:(e.buttons&1)!==0}:undefined;this.requestDraw();};
   this.full.addEventListener('mousemove',track);this.full.addEventListener('mousedown',track);this.full.addEventListener('mouseup',track);this.full.addEventListener('mouseleave',()=>{this.pointer=undefined;this.requestDraw();});
-  this.full.onclick=e=>{if(dragged){dragged=false;return;}this.notice=undefined;this.element.querySelector<HTMLSelectElement>('.map-destination')!.value='';const r=this.full.getBoundingClientRect();
-   // The square map is drawn contained (object-fit) in a box the panel may squeeze out of square: measure the click
-   // against the drawn square, and leave the bars beside it alone.
-   const side=Math.min(r.width,r.height),u=(e.clientX-r.left-(r.width-side)/2)/side,v=(e.clientY-r.top-(r.height-side)/2)/side;
-   if(u<0||u>1||v<0||v>1)return;
-   const m=this.view.toMap(u,v);this.waypoint=mapToWorld(m.x,m.y);this.draw();};
+  this.full.onclick=e=>{
+   if(!mousePress)return;
+   mousePress=false;setWaypoint(e.clientX,e.clientY);
+  };
   this.image.onload=()=>{this.loaded=true;this.draw();};this.image.onerror=()=>{this.status.textContent='Map image could not load. Reload to retry.';};
-  this.element.addEventListener('click',e=>{if(e.target instanceof HTMLButtonElement)e.target.blur();});
   // The radar is first drawn when play starts: fetch it once the menu is ready. A low priority alone still shared a
   // phone's connection with the start package the menu waits on (1.1 MB beside its 9.5).
   this.image.fetchPriority='low';void after.then(()=>{this.image.src=`${import.meta.env.BASE_URL}play/navigation/san-andreas.png`;});
@@ -159,7 +171,9 @@ export class NativeMap {
  private notice?:string;
  toggle(open=!this.open){if(open&&!this.open&&this.canOpen?.()===false)return;if(open!==this.open){this.view.reset();this.mapKeys.clear();}this.notice=undefined;this.panel.hidden=!open;this.onToggle?.(open);
   // The open map takes the keyboard (Tab walks its controls from the panel); closed, the game has it back.
-  if(open)this.panel.focus({preventScroll:true});else if(this.panel.contains(document.activeElement)||document.activeElement instanceof HTMLButtonElement)(document.querySelector('canvas.world') as HTMLCanvasElement|null)?.focus();
+  if(open)this.panel.focus({preventScroll:true});
+  else if(this.panel.contains(document.activeElement)||document.activeElement===this.radarButton||document.activeElement===document.body)
+   document.querySelector<HTMLCanvasElement>('canvas.world')?.focus({preventScroll:true});
   this.draw();}
  update(position:{x:number;z:number},heading:number,radar?:{viewHeading:number;range:number;ring?:number;altitude?:number;zoomed?:boolean;horizon?:number}){this.stepMapKeys();if(radar)this.radar=radar;this.position={x:position.x,z:position.z};this.heading=heading;this.draw();}
  snapshot(){return {position:{...this.position},heading:this.heading,...this.radar};}

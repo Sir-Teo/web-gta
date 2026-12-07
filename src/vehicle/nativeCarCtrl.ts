@@ -1,4 +1,5 @@
 import {nativeAtanOfXY,nativePlanarHeading,nativeRadianDelta} from '../core/nativeAtan';
+import {WindowsCrtRandom} from '../core/WindowsCrtRandom';
 
 /* Ambient traffic driving: CCarCtrl's path following for cars the game drives with physics.
  *
@@ -271,11 +272,14 @@ export interface PickingVehicle {tryNotToTurn?:boolean;onRails?:boolean;vortex?:
 /** ThisVehicleShouldTryNotToTurn (inlined in the iOS PickNextNodeRandomly): the linerunner, dumper, bus, coach,
  * packer, flatbed, tanker, roadtrain and cement truck go straight on. */
 export const TRY_NOT_TO_TURN_MODELS:ReadonlySet<number>=new Set([403,406,431,437,443,455,514,515,524]);
-/** The pinned iOS driver resets libc rand at each route decision when the vehicle's halfword seed is nonzero. */
+/** PC 1.0 reseeds the Windows CRT at each route decision when the vehicle's halfword seed is nonzero. */
 export function forcedCarRouteRandom(seed:number|undefined){
- let state=seed??0;
- return state===0?undefined:()=>state=state*16807%0x7fff_ffff;
+ if(!seed)return;
+ const random=new WindowsCrtRandom(seed);
+ return ()=>random.next();
 }
+/** PC CGeneral::GetRandomTrueFalse compares rand() with RAND_MAX / 2. */
+export const carRouteTurnRight=(sample:number)=>sample<0x3fff;
 /** CCarCtrl::IsThisAnAppropriateNode as the iOS executable has it (0x100197a14), for a candidate off the junction:
  * not the way back; no switch between land and water (but for the Vortex); node behaviour types 5 and 10 only for
  * vehicles 2 or more tall, 8 and 9 only for ones at most 1.5 tall, 2 wide and 4 long, and neither against a one-way
@@ -294,15 +298,15 @@ export function isThisAnAppropriateNode(c:NextCandidate<unknown>,junction:Juncti
  if(c.deadEnd&&!junction.deadEnd)return false;
  return !(c.switchedOff&&!junction.switchedOff||againstOneWay);
 }
-/** CCarCtrl::PickNextNodeRandomly's choice as the iOS executable makes it (0x10019052c): one draw for where to start
- * among the junction's links and one for which way to walk them, every link tried once a pass in that order:
+/** CCarCtrl::PickNextNodeRandomly (PC 0x42DE80): one draw for where to start among all authored links and one for
+ * which way to walk them, skipping unavailable slots without changing the order or the modulus:
  * - first the turns the lane allows (only straight on for ThisVehicleShouldTryNotToTurn; no turn sharper than 107.5
  *   degrees for a car on rails), never one-way onto one-way, and IsThisAnAppropriateNode;
  * - then any link with lanes the car's way that is not the way back, onto a switched-off road only from one;
  * - then any link with lanes the car's way that is not the way back;
  * - else the U-turn.
  * `random` is rand() % count (the direction is rand()'s bit 4). Vice City's drew 14 times a pass, with repeats. */
-export function pickNextNodeRandomly<T>(o:{previous:V2;current:V2;candidates:readonly NextCandidate<T>[];
+export function pickNextNodeRandomly<T>(o:{previous:V2;current:V2;candidates:readonly (NextCandidate<T>|undefined)[];
  lanesOnCurrent:number;onOneWayRoad:boolean;nextLane:number;junction:JunctionFlags;previousSwitchedOff:boolean;vehicle?:PickingVehicle;random:(count:number)=>number;seededRandom?:()=>number}):{choice:NextCandidate<T>|undefined;uTurn:boolean}{
  const {candidates}=o,n=candidates.length;if(!n)return {choice:undefined,uTurn:true};
  let allowed=0;
@@ -314,24 +318,25 @@ export function pickNextNodeRandomly<T>(o:{previous:V2;current:V2;candidates:rea
  const at=(k:number)=>candidates[onwards?(start+k)%n:(start+n-k)%n];
  const turn={sharp:false};
  for(let k=0;k<n;k++){
-  const c=at(k),direction=findPathDirection(o.previous,o.current,c.node,turn);
+  const c=at(k);if(!c)continue;
+  const direction=findPathDirection(o.previous,o.current,c.node,turn);
   if(o.vehicle?.onRails&&turn.sharp)continue;
   if((c.oppositeLanes>0||!o.onOneWayRoad)&&(direction&allowed)&&isThisAnAppropriateNode(c,o.junction,o.vehicle))return {choice:c,uTurn:false};
  }
- for(let k=0;k<n;k++){const c=at(k);if(!c.uTurn&&c.lanes>0&&c.parking?.available!==false&&(!c.switchedOff||o.previousSwitchedOff))return {choice:c,uTurn:false};}
- for(let k=0;k<n;k++){const c=at(k);if(!c.uTurn&&c.lanes>0&&c.parking?.available!==false)return {choice:c,uTurn:false};}
- return {choice:candidates.find(c=>c.uTurn),uTurn:true};
+ for(let k=0;k<n;k++){const c=at(k);if(c&&!c.uTurn&&c.lanes>0&&c.parking?.available!==false&&(!c.switchedOff||o.previousSwitchedOff))return {choice:c,uTurn:false};}
+ for(let k=0;k<n;k++){const c=at(k);if(c&&!c.uTurn&&c.lanes>0&&c.parking?.available!==false)return {choice:c,uTurn:false};}
+ return {choice:candidates.find(c=>c?.uTurn),uTurn:true};
 }
 /** CAutoPilot's lane-change countdown (field_50), 2 to 9 as the car is made. */
 export const initialLaneChangeCountdown=(rand:()=>number)=>(rand()&7)+2;
-/** PickNextNodeRandomly's lane-change rhythm (iOS 0x100191088): a new segment over 16 units node to node takes one off
- * the countdown; at 0 it restarts at 4 to 7 and the car moves a lane, outwards on an odd draw. `rand` is rand(). */
+/** PickNextNodeRandomly takes one off the countdown on a segment over 16 units.
+ * At zero it restarts at 4 to 7 and moves a lane outwards on a low CRT draw. */
 export function laneChangeCountdown(countdown:number,segmentLength:number,rand:()=>number){
  if(!(segmentLength*segmentLength>256))return {countdown,change:false,right:false};
  countdown=(countdown-1)&255;
  if(countdown!==0)return {countdown,change:false,right:false};
  countdown=(rand()&3)|4;
- return {countdown,change:true,right:(rand()&1)!==0};
+ return {countdown,change:true,right:carRouteTurnRight(rand())};
 }
 /** PickNextNodeRandomly's lane on the next link: a lane over when the countdown says so (to the right when `right`),
  * clamped to the lanes in the direction of travel (0 when there are none). `slowLane` is CAutoPilot::bStayInSlowLane
@@ -627,7 +632,7 @@ export function steerInEscort(car:FollowPathCar,station:V2,leaderForward:V2,lead
   desired=Math.min(desired,leader+10);
  }
  const current=move*GAME_SPEED_TO_CARAI_SPEED,difference=desired-current;
- if(difference<=0)return {swerve,accel:0,brake:Math.min(1,-difference/20),handbrake:false};
+ if(difference<=0)return {swerve,accel:0,brake:Math.min(.5,-difference/20),handbrake:false};
  return {swerve,accel:current<25?Math.min(1,difference/10):1,brake:0,handbrake:false};
 }
 /** MISSION_BLOCKPLAYER_CLOSE's target, SteerAICarWithPhysicsTryingToBlockTarget (re3; SA's own steering is unreversed):

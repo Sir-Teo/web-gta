@@ -1,12 +1,19 @@
 import {test,expect} from 'vitest';
 import {shouldPickNextRacingLink,steerRacingPath,type RacingLink} from '../src/vehicle/nativeRacingCarCtrl';
 import {LANE_WIDTH,PATH_DIRECTION,RoadTrafficStandoff,findMaxSteerAngle,findPathDirection,findSpeedMultiplier,forcedCarRouteRandom,initialLaneChangeCountdown,isThisAnAppropriateNode,laneChangeCountdown,lanePoint,nextLaneOnLink,oneWayLaneOffset,pickNextNodeRandomly,
- isRoadBarrierModel,ramPlayerCloseTarget,shouldPickNextNode,slowCarDownForBarriers,slowCarDownForCars,slowCarDownForOtherCar,slowCarDownForPeds,standoffApplies,steerFollowPath,steerHeadingForTarget,weaveForTraffic,weaveObjectOffsets,testFrontBumperCrossing,testFrontCornersEnterRect,carAIJam,newCarAIJamState,tempActionPedals,makeWayForCarWithSiren,type NextCandidate,type TravelLink,type WeaveVehicle} from '../src/vehicle/nativeCarCtrl';
+ isRoadBarrierModel,ramPlayerCloseTarget,shouldPickNextNode,slowCarDownForBarriers,slowCarDownForCars,slowCarDownForOtherCar,slowCarDownForPeds,standoffApplies,steerFollowPath,steerHeadingForTarget,steerInEscort,weaveForTraffic,weaveObjectOffsets,testFrontBumperCrossing,testFrontCornersEnterRect,carAIJam,newCarAIJamState,tempActionPedals,makeWayForCarWithSiren,type NextCandidate,type TravelLink,type WeaveVehicle} from '../src/vehicle/nativeCarCtrl';
 
 // A road running north (+y) with its link at the origin.
 const north=(y=0,laneOffset=.5):TravelLink=>({position:{x:0,y},forward:{x:0,y:1},laneOffset,navigationId:y});
 const car=(x:number,y:number,speed=0,heading={x:0,y:1})=>({position:{x,y},forward:heading,moveSpeed:{x:heading.x*speed,y:heading.y*speed,z:0},forward3:{x:heading.x,y:heading.y,z:0}});
 const raceLink=(link:TravelLink):RacingLink=>({...link,sameLanes:1,oppositeLanes:1,width:0});
+
+test('an escort limits speed correction to half brake and can brake fully when its station is close behind',()=>{
+ const leader=car(3,5,.1),escort=car(0,0,.8);
+ const steerTo=(station:{x:number;y:number})=>steerInEscort(escort,station,leader.forward,leader.moveSpeed);
+ expect(steerTo(leader.position)).toMatchObject({accel:0,brake:.5,handbrake:false});
+ expect(steerTo({x:3,y:-5})).toEqual({swerve:0,accel:0,brake:1,handbrake:false});
+});
 
 test('racing steers through the bend and scales cruise by the turn and distance',()=>{
  const current=raceLink(north(10)),next=raceLink({...north(20),position:{x:15,y:10},forward:{x:1,y:0}});
@@ -307,13 +314,15 @@ test('PickNextNodeRandomly walks the links once from a drawn start in a drawn di
  expect(pickNextNodeRandomly({...base,candidates:[sharp,c],random:draws(0,1)}).choice).toBe(sharp);
 });
 
-test('seeded junctions walk in the direction of bit four of the second draw',()=>{
+test('seeded junctions use the PC draws and walk across unloaded slots in the original order',()=>{
  const left=candidate(-10,0),back=candidate(0,-10,{uTurn:true}),right=candidate(10,0);
  const base={previous:{x:0,y:-10},current:{x:0,y:0},lanesOnCurrent:1,onOneWayRoad:false,nextLane:0,junction,
   previousSwitchedOff:false,candidates:[left,back,right],random:()=>0};
  // Both seeds start at the blocked middle link, then choose opposite directions.
- expect(pickNextNodeRandomly({...base,seededRandom:forcedCarRouteRandom(1)}).choice).toBe(right);
- expect(pickNextNodeRandomly({...base,seededRandom:forcedCarRouteRandom(4)}).choice).toBe(left);
+ expect(pickNextNodeRandomly({...base,seededRandom:forcedCarRouteRandom(6)}).choice).toBe(right);
+ expect(pickNextNodeRandomly({...base,seededRandom:forcedCarRouteRandom(7)}).choice).toBe(left);
+ // Seed 1 draws 41, so it starts at slot 1 of 4, skips the unavailable link and walks back to slot 0.
+ expect(pickNextNodeRandomly({...base,candidates:[left,undefined,right,back],seededRandom:forcedCarRouteRandom(1)}).choice).toBe(left);
 });
 
 test('IsThisAnAppropriateNode judges a candidate against the junction',()=>{
@@ -341,10 +350,11 @@ test('IsThisAnAppropriateNode judges a candidate against the junction',()=>{
 
 test('the lane-change countdown moves a lane every 4 to 7 long segments',()=>{
  expect(initialLaneChangeCountdown(()=>0x7fffffff)).toBe(9);expect(initialLaneChangeCountdown(()=>0)).toBe(2);
- // A segment of 16 or less leaves it; a longer one counts down, and at 0 the car moves (odd draw: to the right).
+ // A segment of 16 or less leaves it; a longer one counts down, and at 0 a low CRT draw moves the car outwards.
  expect(laneChangeCountdown(3,16,()=>0)).toEqual({countdown:3,change:false,right:false});
  expect(laneChangeCountdown(3,17,()=>0)).toEqual({countdown:2,change:false,right:false});
- const q=[2,1];expect(laneChangeCountdown(1,17,()=>q.shift()!)).toEqual({countdown:6,change:true,right:true});
+ const q=[2,16];expect(laneChangeCountdown(1,17,()=>q.shift()!)).toEqual({countdown:6,change:true,right:true});
+ const high=[2,0x3fff];expect(laneChangeCountdown(1,17,()=>high.shift()!)).toEqual({countdown:6,change:true,right:false});
  expect(nextLaneOnLink(0,2,true,true)).toBe(1);expect(nextLaneOnLink(0,2,true,false)).toBe(0);expect(nextLaneOnLink(1,1,false,false)).toBe(0);
  // bStayInSlowLane: the outermost lane whatever the draw; a link with no lanes gives lane 0.
  expect(nextLaneOnLink(0,3,true,false,true)).toBe(2);expect(nextLaneOnLink(2,2,false,false,true)).toBe(1);expect(nextLaneOnLink(1,0,false,false)).toBe(0);

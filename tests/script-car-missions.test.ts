@@ -95,7 +95,7 @@ test('a scripted cruiser with a route seed chooses its branch independently of o
   area.lengths=new Uint8Array([16,16,15,24,15,41,41,24]);area.intersections=new Uint8Array(8);area.linkCount=8;
  },random);
  const areas=missions.pathAreas()!,nodes=areas.get(0)!.nodes;
- const drivers=[1,2,1].map(seed=>{
+ const drivers=[7,1,7].map(seed=>{
   const driver=signalDriver();
   Object.assign(driver.car,{forcedRandomRouteSeed:seed});
   driver.at.z=-12;
@@ -109,7 +109,7 @@ test('a scripted cruiser with a route seed chooses its branch independently of o
  expect(random).not.toHaveBeenCalled();
 });
 
-test.each([[1,1],[2,0]])('a seeded coordinate drive uses native lane draws for seed %i',(seed,lane)=>{
+test.each([[3,1],[1,0]])('a seeded coordinate drive uses native lane draws for seed %i',(seed,lane)=>{
  const random=vi.fn(()=>.99),missions=signalMissions([{}, {}, {position:[0,-35],sameLanes:2,oppositeLanes:2}],random);
  const driver=signalDriver();
  Object.assign(driver.car,{forcedRandomRouteSeed:seed});

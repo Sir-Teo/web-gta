@@ -22,18 +22,23 @@ test('Stowaway runs the convoy, cargo bay, and parachute escape',async({page})=>
   const vehicle=recordings.vehicle;
   recordings.vehicle=(handle:number)=>{
    const actor=vehicle(handle);
-   if(!actor||!game.vehicleRecordings.playbacks.some((p:any)=>p?.vehicle===handle&&p.fileNumber===150))return actor;
-   const setRecordingId=actor.setRecordingId;
-   actor.setRecordingId=(slot:number)=>{
-    setRecordingId?.(slot);
-    if(slot>=0)return;
-    const plane=g.missionForProfiling().vehicles.entity(handle),last=g.carRecordings().framesOf(150).at(-1);
+   const playback=game.vehicleRecordings.playbacks.find((p:any)=>p?.vehicle===handle&&p.fileNumber===150);
+   const last=playback?.frames?.at(-1);
+   if(!actor||!last)return actor;
+   // The adapter is cached across recordings. Watch this lookup and sample after both handoff calls.
+   let cleared=false,restored=false;
+   const capture=()=>{
+    if(!cleared||!restored)return;
+    const plane=g.missionForProfiling().vehicles.entity(handle);
     const position=actor.getMatrix().position,velocity=actor.getMoveSpeed();
     (window as any).__stowawayRecordingHandoff={dynamic:plane.body.isDynamic(),slot:plane.recordingSlot,
      positionError:Math.hypot(...position.map((v:number,i:number)=>v-last.position[i])),
      velocityError:Math.hypot(...velocity.map((v:number,i:number)=>v-last.velocity[i]))};
    };
-   return actor;
+   return Object.create(actor,{
+    setRecordingId:{value:(slot:number)=>{actor.setRecordingId?.(slot);cleared=slot<0;capture();}},
+    setDisableCollisionForce:{value:(disabled:boolean)=>{actor.setDisableCollisionForce?.(disabled);restored=!disabled;capture();}},
+   });
   };
   const marker=game.radar.traces[game.radar.index(globals.getUint32(581*4,true))];
   if(!marker)throw new Error('The saved airstrip contact is missing.');

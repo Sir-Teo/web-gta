@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {writeFileSync} from 'node:fs';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stageGroveStreet} from './freeRoam';
 
 test('stand-still script members retain friendly damage, practice exclusion and recruited kill accounting',async({page})=>{
  test.setTimeout(300000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);
@@ -9,12 +9,13 @@ test('stand-still script members retain friendly damage, practice exclusion and 
  const rows:any[]=[];
  for(const mode of ['grouped','separated','removed following','melee','player kill','npc kill']){
   await page.waitForFunction(()=>(window as any).__game.weapons().inventory.cooldown<=0,undefined,{timeout:15000});
-  const handle=await page.evaluate(mode=>{const g=(window as any).__game,p=g.sim.player.position;return g.missionForProfiling().peds.create(mode==='removed following'?7:8,'MALE01',{x:p.x+10,y:-p.z,z:p.y});},mode);await page.waitForFunction(h=>{const p=(window as any).__game.missionForProfiling().peds.entity(h);return p?.view.hasHitSpheres&&!p.collisionWait;},handle,{timeout:45000});
+  if(mode==='melee')await stageGroveStreet(page);
+  const handle=await page.evaluate(mode=>{const g=(window as any).__game,p=g.sim.player.position;return g.missionForProfiling().peds.create(mode==='removed following'?7:8,'MALE01',mode==='melee'?{x:p.x,y:-p.z-1,z:p.y}:{x:p.x+10,y:-p.z,z:p.y});},mode);await page.waitForFunction(h=>{const p=(window as any).__game.missionForProfiling().peds.entity(h);return p?.view.hasHitSpheres&&!p.collisionWait;},handle,{timeout:45000});
   await page.evaluate(({handle,group,mode})=>{const g=(window as any).__game,m=g.missionForProfiling();m.runtime.world.freezePedPosition(handle,true);m.runtime.world.setPedSuffersCriticalHits(handle,false);m.runtime.world.setGroupDefaultTaskAllocator(group,mode==='removed following'?0:2);m.adapterRef.setGroupMember(group,handle);}, {handle,group:saved.group,mode});
   await page.waitForFunction(({handle,following})=>{const g=(window as any).__game,p=g.missionForProfiling().peds.entity(handle);return p.follow===following&&g.pedestrians().inPlayerGroup(p);},{handle,following:mode==='removed following'},{timeout:15000});
   if(mode==='melee'){
    await page.evaluate(handle=>{const g=(window as any).__game,m=g.missionForProfiling(),crowd=g.pedestrians(),p=m.peds.entity(handle),stats=m.runtime.game.stats;stats.set(68,100);m.runtime.world.setPedHealth(handle,1000);m.peds.setArmour(handle,0);crowd.scriptFall(p,'ko_shot_front',5000);g.placePlayer(p.actor.player.position.x,p.actor.player.position.y,p.actor.player.position.z-1);const s={p,oldReaction:crowd.damageReaction,responses:[] as any[],member:crowd.inPlayerGroup(p),follow:p.follow,practice:crowd.trainsSkill(p.collider.handle)};g.__groupMelee=s;crowd.damageReaction=function(...args:any[]){if(args[0]===p)s.responses.push({health:args[2],armour:args[9]});return s.oldReaction.apply(this,args);};},handle);
-   await page.waitForFunction(()=>{const g=(window as any).__game,p=g.sim.player.position,s=g.__groupMelee,t=g.pedestrians().targets().find((t:any)=>t.handle===s.p.collider.handle);return t?.down&&Math.abs(t.position.y-p.y)<1.5;},undefined,{timeout:15000});
+   await page.waitForFunction(()=>{const g=(window as any).__game,s=g.__groupMelee;return g.sim.player.grounded&&s.p.down>0&&s.p.view.reactionPlayedOut;},undefined,{timeout:15000});
    const fired=await page.evaluate(()=>{const g=(window as any).__game,s=g.__groupMelee,w=g.weapons(),at=g.sim.player.position;g.sim.player.heading=Math.atan2(s.p.actor.player.position.x-at.x,s.p.actor.player.position.z-at.z);w.inventory.give(0,1);w.inventory.select(0);return w.fire({origin:{...at,y:at.y+1.3},direction:{x:0,y:0,z:1}});});
    await page.waitForFunction(()=>(window as any).__game.__groupMelee.responses.length>0,undefined,{timeout:15000});
    rows.push(await page.evaluate(fired=>{const g=(window as any).__game,s=g.__groupMelee;g.pedestrians().damageReaction=s.oldReaction;return {mode:'melee',fired,member:s.member,follow:s.follow,practice:s.practice,health:s.p.health,responses:[...s.responses]};},fired));

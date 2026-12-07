@@ -61,6 +61,7 @@ export class GamepadInput {
    if(this.previous){
     for(const code of this.held)this.input.releaseAfterFrame(code,'gamepad');
     this.held.clear();this.previous=undefined;this.releaseStick();
+    this.lastUsed=-Infinity;
    }
    return IDLE_FRAME;
   }

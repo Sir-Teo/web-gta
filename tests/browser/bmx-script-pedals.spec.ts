@@ -52,6 +52,10 @@ test('scripted BMX riders apply ordinary and racing bursts only with rear tracti
     body.setLinvel({x:0,y:0,z:0},true);
     bike.beforeStep(dt,request);
     const coefficient=bike.pedalCoefficient,groundSpeed=speed();
+    const overspeed=assets.handling.maxFlatVelocity*50*1.1;
+    body.setLinvel({x:0,y:0,z:-overspeed},true);
+    bike.beforeStep(dt,request);
+    const retainedOverspeed=speed();
 
     body.setTranslation({...position,y:position.y+1},true);
     body.setLinvel({x:0,y:0,z:0},true);
@@ -72,7 +76,7 @@ test('scripted BMX riders apply ordinary and racing bursts only with rear tracti
     const advanced=body.translation().z<position.z-1,decayed=bike.pedalCoefficient<coefficient;
     seated=false;
     tick();
-    results.push({mode,kind,burst,coefficient,groundSpeed,airSpeed,improvedSpeed,sprint,advanced,decayed,abandoned:bike.pedalCoefficient});
+    results.push({mode,kind,burst,coefficient,groundSpeed,overspeed,retainedOverspeed,airSpeed,improvedSpeed,sprint,advanced,decayed,abandoned:bike.pedalCoefficient});
    }finally{bike.dispose();sim.dispose();}
   }
   return results;
@@ -83,6 +87,8 @@ test('scripted BMX riders apply ordinary and racing bursts only with rear tracti
   expect(run.burst,JSON.stringify(run)).toBe(burst);
   expect(run.coefficient).toBe(Math.fround(burst-Math.fround(.02)));
   expect(run.groundSpeed).toBeGreaterThan(run.airSpeed+.1);
+  // The next drivetrain step must leave the momentum the rear-wheel pedal force built above the flat-speed limit.
+  expect(run.retainedOverspeed).toBeGreaterThan(run.overspeed-.05);
   expect(run.improvedSpeed-run.airSpeed).toBeCloseTo((run.groundSpeed-run.airSpeed)*1.25,5);
   expect(run.sprint).toBe(true);
   expect(run.advanced).toBe(true);

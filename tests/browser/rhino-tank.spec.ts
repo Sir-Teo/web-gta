@@ -18,10 +18,16 @@ test('the Rhino aims its turret at the camera, fires its cannon on Ctrl and blow
  await expect.poll(async()=>(await state()).tank!=null,{timeout:20000}).toBe(true);
  await page.waitForTimeout(500);
  const before=(await state()).weapons.explosions;
+ const blastCreators=await page.evaluateHandle(()=>{
+  const weapons=(window as any).__game.weapons(),applyBlast=weapons.onExplosion,creators:boolean[]=[];
+  weapons.onExplosion=(point:any,params:any,byPlayer:boolean)=>{creators.push(byPlayer);applyBlast(point,params,byPlayer);};
+  return creators;
+ });
  // Ctrl fires: an EXPLOSION_TANK_FIRE within 800 ms, and no more than one a second.
  await page.keyboard.down('ControlLeft');await page.waitForTimeout(1000);await page.keyboard.up('ControlLeft');
  const shots=(await state()).weapons.explosions-before;
  expect(shots).toBeGreaterThanOrEqual(1);expect(shots).toBeLessThanOrEqual(2);
+ expect((await blastCreators.jsonValue())[0]).toBe(true);
  // The turret follows the camera: a look to the side turns the yaw away from 0.
  const aim0=(await state()).tank;
  await page.mouse.move(720,450);await page.mouse.down();await page.mouse.move(420,450,{steps:10});await page.mouse.up();

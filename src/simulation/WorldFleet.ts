@@ -22,6 +22,8 @@ import {requireAsset} from '../assets/binary';
 import {openStaticWorldVehicles} from '../assets/staticWorldVehicles';
 import {loadFixedWorldCar,isBuildableCar} from '../assets/fixedWorldCar';
 import {bikeRestBottom} from '../vehicle/nativeBikeWheels';
+import {vehicleFitsStaticSpawn} from './nativeVehicleBody';
+import type {ColModel} from '../assets/col';
 import {vehicleExtraFrames,type TakeVehicleExtraSlots} from '../vehicle/nativeVehicleExtras';
 import {loadFixedWorldBike} from '../assets/fixedWorldBike';
 import {WorldBike,PLAYABLE_BIKES} from './WorldBike';
@@ -52,6 +54,7 @@ import {PED_BOUND_RADIUS} from '../ped/nativePedScanner';
 
 type FleetVehicle=WorldCar|WorldBike|WorldBoat|WorldPlane|WorldTrain;
 const MISSION_CLEAR_LIMIT=16;
+const CHEAT_ROAD_TURNS=[0,-Math.PI/4,Math.PI/4,-Math.PI/2,Math.PI/2,-3*Math.PI/4,3*Math.PI/4,Math.PI];
 const vehicleCollision=(vehicle:FleetVehicle)=>vehicle instanceof WorldTrain?vehicle.asset.collision:vehicle.assets.collision;
 /** CCarCtrl::PruneVehiclesOfInterest drops a vehicle of interest 180000 ms after it was last registered. */
 const VEHICLE_OF_INTEREST_MS=180000;
@@ -833,22 +836,36 @@ export class WorldFleet {
    return plane;
   }
   if(PLAYABLE_BIKES[modelId]){
-   const assets=await catalog.load(modelId),d=(assets.collision?.bounds.radius??0)+2;
-   return this.spawnBike(modelId,player.x+forward.x*d,player.z+forward.z*d,rotZ,player.y);
+   const assets=await loadFixedWorldBike(catalog,{modelId,primaryColor:-1,secondaryColor:-1});
+   if(this.disposed)throw new Error('World fleet disposed.');
+   const model=assets.collision,bottom=bikeRestBottom(assets.model,assets.wheelFrames,model.bounds.min[2],assets.vehicle.frontWheelSize,assets.vehicle.rearWheelSize);
+   const ground=this.cheatRoadPosition(player,heading,model,bottom,(x,z)=>this.groundNear(x,z,player.y));
+   if(!ground)throw new Error('No bike terrain near the spawn.');
+   return this.placeBikeOnGround(assets,ground,rotZ,bottom);
   }
   const assets=await loadFixedWorldCar(catalog,{modelId,primaryColor:-1,secondaryColor:-1,plateRegion:nativeWeatherRegion(this.sim.player.position.x,-this.sim.player.position.z),raining:this.raining?.()??false,playerColours:this.playerColours()});
   if(this.disposed)throw new Error('World fleet disposed.');
-  const d=assets.collision.bounds.radius+2,position={x:player.x+forward.x*d,y:player.y,z:player.z+forward.z*d};
-  const top=position.y+4,hit=this.sim.world.castRayAndGetNormal(new RAPIER.Ray({...position,y:top},{x:0,y:-1,z:0}),10,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
-  if(!hit)return undefined;
-  const ground=top-hit.timeOfImpact;
-  const at={...position,y:ground-assets.collision.bounds.min[2]+.1};
+  const model=assets.collision,bottom=model.bounds.min[2];
+  const ground=this.cheatRoadPosition(player,heading,model,bottom,(x,z)=>this.spawnSurface(x,player.y+4,z,10)??this.groundNear(x,z,player.y));
+  if(!ground)return undefined;
+  const at={...ground,y:ground.y-bottom+.1};
   // CCheat::VehicleCheat sets no clump alpha either.
   this.installCustomPlate(assets);
   const car=new WorldCar(this.sim,this.scene,assets,at,this.road,rotZ);car.otherCar=handle=>this.carByBody(handle);car.otherVehicle=handle=>this.vehicleByBody(handle);
   // CCheat::VehicleCheat leaves it STATUS_ABANDONED, as CCarGenerator does its parked cars.
   car.driverless=true;car.playerVehicle=()=>this.occupied;car.playerBikeBody=()=>this.occupiedBike?.body.handle;car.waterLevel=this.waterLevel;
   this.clearSpaceFor(car);this.trackCar(car);return car;
+ }
+ /** Try the authored placement first, then nearby positions where the vehicle fits on the ground. */
+ private cheatRoadPosition(player:{x:number;z:number},heading:number,model:ColModel,bottom:number,groundAt:(x:number,z:number)=>number|undefined){
+  const fits=vehicleFitsStaticSpawn(this.sim.world,model,heading+Math.PI*1.5);
+  for(const spacing of [2,4,6]){
+   const distance=model.bounds.radius+spacing;
+   for(const turn of CHEAT_ROAD_TURNS){
+    const angle=heading+turn,x=player.x+Math.sin(angle)*distance,z=player.z+Math.cos(angle)*distance,y=groundAt(x,z);
+    if(y!==undefined&&fits({x,y:y-bottom+.1,z}))return {x,y,z};
+   }
+  }
  }
  /** Removes a street ped by its collider handle (CPopulation::RemovePed for ClearSpaceForMissionEntity). */
  clearPed?:(colliderHandle:number)=>boolean;
@@ -1037,25 +1054,31 @@ export class WorldFleet {
   vehicle.waterLevel=this.waterLevel;if(vehicle instanceof WorldBoat)this.boats.add(vehicle);else this.bikes.add(vehicle);
   this.generatedOther.set(vehicle,record.id);
  }
- /** The cheat's bike: CCheat::VehicleCheat never refuses the spot. It clears the space with
-  * CTheScripts::ClearSpaceForMissionEntity and CBike::PlaceOnRoadProperly sets it on the ground nearest the player's
-  * own height (a vertical line 5 units up and down), so a bridge, roof or garage above him is not taken for the floor. */
+ /** Place a bike at a supplied point, on the surface near its reference height. */
  async spawnBike(modelId:number,x:number,z:number,heading:number,height?:number){
   const catalog=await this.catalogReady,assets=await loadFixedWorldBike(catalog,{modelId,primaryColor:-1,secondaryColor:-1});if(this.disposed)throw new Error('World fleet disposed.');
   const ground=this.groundNear(x,z,height);
   if(ground===undefined)throw new Error('No bike terrain beneath the spawn.');
-  const at={x,y:ground-bikeRestBottom(assets.model,assets.wheelFrames,assets.collision.bounds.min[2],assets.vehicle.frontWheelSize,assets.vehicle.rearWheelSize)+.1,z};
+  return this.placeBikeOnGround(assets,{x,y:ground,z},heading);
+ }
+ private placeBikeOnGround(assets:Awaited<ReturnType<typeof loadFixedWorldBike>>,ground:{x:number;y:number;z:number},heading:number,
+  bottom=bikeRestBottom(assets.model,assets.wheelFrames,assets.collision.bounds.min[2],assets.vehicle.frontWheelSize,assets.vehicle.rearWheelSize)){
+  const at={...ground,y:ground.y-bottom+.1};
   this.installCustomPlate(assets);
   const bike=new WorldBike(this.sim,this.scene,assets,at,heading,this.road);bike.waterLevel=this.waterLevel;this.clearSpaceFor(bike);this.bikes.add(bike);return bike;
  }
- /** The fixed ground under (x, z): with a reference height, the surface nearest it within 5 units up or down (the
-  * pair of vertical lines PlaceOnRoadProperly casts), otherwise the highest. */
+ private spawnSurface(x:number,y:number,z:number,length:number,direction=-1){
+  const hit=this.sim.world.castRay(new RAPIER.Ray({x,y,z},{x:0,y:direction,z:0}),length,true,
+   RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
+  // A solid ray starting inside a collider hits at zero, which does not identify a surface.
+  return hit&&hit.timeOfImpact>0?y+direction*hit.timeOfImpact:undefined;
+ }
+ /** With a reference height, look for support within five units and confirm an upper hit from above. */
  private groundNear(x:number,z:number,height?:number){
-  const cast=(from:number,length:number,up=false)=>{const hit=this.sim.world.castRay(new RAPIER.Ray({x,y:from,z},{x:0,y:up?1:-1,z:0}),length,true,RAPIER.QueryFilterFlags.ONLY_FIXED);return hit?from+(up?1:-1)*hit.timeOfImpact:undefined;};
-  if(height===undefined)return cast(1000,2000);
-  const below=cast(height,5),above=cast(height,5,true);
-  if(below===undefined)return above;if(above===undefined)return below;
-  return Math.abs(above-height)<Math.abs(below-height)?above:below;
+  if(height===undefined)return this.spawnSurface(x,1000,z,2000);
+  const below=this.spawnSurface(x,height+.05,z,5.05);
+  const above=this.spawnSurface(x,height,z,Math.abs((below??height-5)-height),1);
+  return above===undefined?below:this.spawnSurface(x,above+.05,z,.1)??below;
  }
  async spawnBoat(modelId:number,x:number,z:number,heading:number){
   const catalog=await this.catalogReady,assets=await catalog.load(modelId);if(this.disposed)throw new Error('World fleet disposed.');

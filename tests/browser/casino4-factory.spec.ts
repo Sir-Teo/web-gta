@@ -141,9 +141,19 @@ test('CASINO4 boards both passengers, starts the chase and registers the mission
  },pickup.car);
  await expect.poll(()=>page.evaluate(stats=>{
   const game=(window as any).__game,mission=game.missionForProfiling(),{runtime}=mission;
+  const thread=runtime.active.find(({thread}:any)=>thread.name==='CASINO4')?.thread;
+  // If the pursuers survived the chase, the arrival starts a firefight. Wait for their attack orders and
+  // stage their defeat through the damage command so the script can register the kills and run its closing movie.
+  if(thread&&mission.playerControl){
+   const allies=[71,72].map(slot=>mission.peds.entity(thread.locals.getInt32(slot*4,true)));
+   for(const slot of [113,114,115,116]){
+    const handle=thread.locals.getInt32(slot*4,true),ped=mission.peds.entity(handle);
+    if(ped?.health>0&&ped.order?.kind==='killPed'&&ped.order.foe&&allies.includes(ped.order.foe))runtime.world.damagePed(handle,1000,true);
+   }
+  }
   // Use the normal skip for the closing movie, as for the opening one.
   if(runtime.game.cutscene.running)game.skipCutscene();
-  return {passed:runtime.game.missionPassedKey,active:runtime.active.some(({thread}:any)=>thread.name==='CASINO4'),
+  return {passed:runtime.game.missionPassedKey,active:!!thread,
    respect:runtime.game.stats.get(stats.respect),progress:runtime.game.stats.get(stats.progress),control:mission.playerControl,
    gaveUp:mission.snapshot().gaveUp,skipped:mission.snapshot().skipped};
  },{respect:STAT_RESPECT_MISSION,progress:STAT_PROGRESS_MADE}),{timeout:75000,intervals:[300,500]}).toEqual({

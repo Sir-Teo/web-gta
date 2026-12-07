@@ -36,6 +36,7 @@ test('real bicycle riding awards native cycling/body/stamina stats and restores 
   const award=result.rows.find((r:any)=>r.seeded);expect(award.model).toBe(481);expect(award.input).toMatchObject({staminaCounter:300001,skillCounter:120001,fatCounter:150001,healthCounter:600001,boost:true,gas:1,stamina:100,fat:200,muscle:50,maxHealth:569,skill:0,energy:-1});
   expect(award.output).toMatchObject({fat:162,stamina:150,muscle:60,maxHealth:589,skill:50,staminaCounter:0,skillCounter:0});expect(award.output.messages.map((m:any)=>m.stat)).toEqual([21,24,22,230]);
   expect(result.stats).toEqual([162,150,60,589,50]);
+  await expect(page.getByRole('progressbar',{name:'Health',exact:true})).toHaveAttribute('aria-valuemax','103');
   const idle=result.rows.filter((r:any)=>!r.input.gas&&!r.input.boost);expect(idle.every((r:any)=>r.output.staminaCounter===r.input.staminaCounter&&r.bodyChecks===0)).toBe(true);
  }finally{
   await page.keyboard.up('KeyW');
@@ -46,5 +47,6 @@ test('real bicycle riding awards native cycling/body/stamina stats and restores 
  await play();await endStoryMission(page);
  restored=await page.evaluate(()=>{const g=(window as any).__game,s=g.missionForProfiling().runtime.game.stats;return {stats:[21,22,23,24,230].map(id=>s.get(id)),capacity:g.sim.playerSprintCapacity()};});
  expect(restored).toEqual({stats:[162,150,60,589,50],capacity:600});
+ await expect(page.getByRole('progressbar',{name:'Health',exact:true})).toHaveAttribute('aria-valuemax','103');
  writeFileSync('artifacts/cycling-training-live.json',JSON.stringify({result,stored,restored,errors},null,2));expect(errors).toEqual([]);
 });

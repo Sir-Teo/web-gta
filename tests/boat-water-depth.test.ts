@@ -19,7 +19,7 @@ test('water depth follows the iOS Speeder boundary and Coastguard seam',()=>{
   expect(maskOf(coastguard).renderOrder).toBeLessThan(WATER_SURFACE_RENDER_ORDER);
   expect(attachBoatWaterDepth(root,460)).toBeUndefined();
   expect(attachBoatWaterDepth(root,493)).toBeUndefined();
- }finally{speeder();release();}
+ }finally{speeder.dispose();release.dispose();}
 });
 
 test('boats share each hull geometry and release it after the last user',()=>{
@@ -32,12 +32,14 @@ test('boats share each hull geometry and release it after the last user',()=>{
  try{
   expect(a.geometry).toBe(b.geometry);
   expect(material).toBe(b.material);
-  closeFirst();closeFirst();
+  closeFirst.setVisible(false);
+  expect(a.visible).toBe(false);expect(b.visible).toBe(true);
+  closeFirst.dispose();closeFirst.dispose();
   expect(first.children).toHaveLength(0);
   expect(second.children).toEqual([b]);
   expect([geometryDisposals,materialDisposals]).toEqual([0,0]);
-  closeSecond();
+  closeSecond.dispose();
   expect([geometryDisposals,materialDisposals]).toEqual([1,1]);
   expect(second.children).toHaveLength(0);
- }finally{closeFirst();closeSecond();}
+ }finally{closeFirst.dispose();closeSecond.dispose();}
 });

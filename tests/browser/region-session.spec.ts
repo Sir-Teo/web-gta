@@ -65,7 +65,7 @@ test('a walk session accepts another native region and survives a rejected repla
  await game.screenshot({path:'artifacts/native-session-chiliad-east.png'});
  // Exercise the receiver's failure path independently of the workshop's guards.
  await page.evaluate(token=>{const channel=new BroadcastChannel(`scene-test-${token}`);channel.postMessage({type:'replace-terrain',parts:[]});channel.close();},new URL(url).searchParams.get('sceneTest'));
- await expect(game.locator('.menu')).toContainText('The previous terrain is still available.');
+ await expect(game.getByRole('dialog',{name:'San Andreas'}).getByRole('status')).toContainText('The previous terrain is still available.');
  expect((await state()).importedInstances).toBe(427);
  await game.getByRole('button',{name:'Resume game',exact:true}).click();await expect.poll(async()=>(await state()).player.grounded).toBe(true);
  await load('mount-chiliad');await page.getByRole('button',{name:'Update terrain in walk session',exact:true}).click();

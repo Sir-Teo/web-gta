@@ -54,10 +54,12 @@ test('a phone sets the radar to blips only or off, and opens the map from the pa
  const offPaints=await paints();
  await page.getByRole('button',{name:'Map',exact:true}).tap();
  await expect(page.locator('.world-map-panel')).toBeVisible();
- await expect.poll(()=>page.evaluate(()=>(window as any).__game.state().paused)).toBe(false);
+ await expect.poll(()=>page.evaluate(()=>(window as any).__game.state().paused)).toBe(true);
  await expect(radar).toBeHidden();
  await expect.poll(async()=>(await paints()).map).toBeGreaterThan(offPaints.map+3);
  expect((await paints()).radar).toBe(offPaints.radar);
+ await page.getByRole('button',{name:/^Close/}).tap();
+ await expect(page.getByRole('button',{name:'Resume game',exact:true})).toBeVisible();
  // Back to the map and blips: kept for the next visit.
  await page.reload();await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('grove-display-v1')!).radarMode)).toBe('off');
  expect(errors).toEqual([]);

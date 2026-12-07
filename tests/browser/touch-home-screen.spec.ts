@@ -13,6 +13,18 @@ test('an iPhone is told to add the game to the home screen to play full screen',
  expect(await page.evaluate(()=>!!document.fullscreenElement)).toBe(false);
  expect(errors).toEqual([]);
 });
+
+test('an iPhone launched from the home screen hides the installation tip',async({page})=>{
+ test.setTimeout(150000);
+ await page.addInitScript(()=>{
+  Object.defineProperty(navigator,'standalone',{value:true});
+  for(const name of ['requestFullscreen','webkitRequestFullscreen'])delete (Element.prototype as any)[name];
+ });
+ await page.goto('/');
+ await expect(page.getByRole('button',{name:'Explore San Andreas',exact:true})).toBeEnabled({timeout:120000});
+ await expect(page.locator('.menu-message')).not.toContainText('Add to Home Screen');
+});
+
 /** Android's browser offers to install the page (beforeinstallprompt, stood in for here): the menu's Add to Home screen
  * button takes the offer, and the iPhone's Share tip is not given. */
 test.describe('on an Android phone',()=>{

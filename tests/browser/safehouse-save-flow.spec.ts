@@ -175,7 +175,8 @@ test('walking into the original house save disc applies save effects and reloads
   const t=(window as any).__safehouseSave={original:g.sim.passTime,passes:[] as any[],collect:WorldPickups.prototype.collect,collects:[] as any[]};
   WorldPickups.prototype.collect=function(this:any,state:any){if(state.pickup.category==='save')t.collects.push({id:state.pickup.id,position:{...g.sim.player.position},grounded:g.sim.player.grounded});return t.collect.call(this,state);};
   g.sim.passTime=function(this:any,minutes:number){const before=this.timeMinutes,result=t.original.call(this,minutes);t.passes.push({minutes,before,after:this.timeMinutes});return result;};
-  g.sim.player.health=25;g.sim.player.stamina=-50;game.stats.set(181,1);
+  g.sim.player.health=25;g.sim.player.stamina=-50;game.stats.set(181,1);w.addArmourToPed(1,37);
+  game.stats.set(121,6);game.stats.set(176,2);game.stats.set(177,4);game.stats.pedsKilledOfThisType[20]=2;
   return {floor,position:{...g.sim.player.position},heading:g.sim.player.heading};
  },point)});
  await page.waitForFunction(()=>(window as any).__game.sim.player.grounded);
@@ -193,10 +194,20 @@ test('walking into the original house save disc applies save effects and reloads
   expect(Math.hypot(saved.position.x-point.respawn[0],saved.position.z+point.respawn[1])).toBeLessThan(.75);
   await expect(page.locator('.screen-fade')).toHaveCSS('opacity','0');await page.screenshot({path:'artifacts/safehouse-save-flow.png'});
  }finally{await page.keyboard.up('KeyW');rows.push({mode:'observed',...await page.evaluate(async()=>{const g=(window as any).__game,t=(window as any).__safehouseSave,path='/src/simulation/WorldPickups.ts',{WorldPickups}=await import(path);if(!t)return {};g.sim.passTime=t.original;WorldPickups.prototype.collect=t.collect;return {collects:t.collects,passes:t.passes};})});writeFileSync('artifacts/safehouse-save-flow.json',JSON.stringify({rows,errors},null,2));}
+ await page.evaluate(()=>{
+  (window as any).__game.sim.player.armour=12;
+  window.dispatchEvent(new Event('pagehide'));
+ });
  await page.reload();await play(page);
  await page.waitForFunction(()=>{const g=(window as any).__game,s=g.state();return s.lighting.area===3&&!s.entryExits.loading&&g.sim.player.grounded&&g.missionForProfiling()?.runtime.game.stats.get(181)===1;},undefined,{timeout:120000});
- const restored=await page.evaluate(()=>{const g=(window as any).__game,s=g.state();return {position:{...g.sim.player.position},stack:s.entryExits.stack,minutes:g.sim.timeMinutes,area:s.lighting.area,cityUnlocked:g.missionForProfiling().runtime.game.stats.get(181)};});
+ const restored=await page.evaluate(()=>{
+  const g=(window as any).__game,s=g.state(),stats=g.missionForProfiling().runtime.game.stats;
+  return {position:{...g.sim.player.position},stack:s.entryExits.stack,minutes:g.sim.timeMinutes,area:s.lighting.area,
+   armour:g.sim.player.armour,cityUnlocked:stats.get(181),kills:stats.get(121),pendingKills:stats.get(176),careerKills:stats.get(177),criminal:stats.pedsKilledOfThisType[20]};
+ });
  rows.push({mode:'restored',...restored});expect(restored.stack).toEqual(['CARLS']);expect(Math.hypot(restored.position.x-point.respawn[0],restored.position.z+point.respawn[1])).toBeLessThan(1);
+ expect(restored.armour).toBe(37);
+ expect(restored).toMatchObject({kills:6,pendingKills:0,careerKills:6,criminal:2});
  writeFileSync('artifacts/safehouse-save-flow.json',JSON.stringify({rows,errors},null,2));expect(errors).toEqual([]);
 });
 
@@ -395,6 +406,7 @@ test('a rejected checkpoint preserves the player state and can be retried from t
   };
   g.sim.passTime=function(this:any,minutes:number){trial.minutes.push(minutes);return trial.passTime.call(this,minutes);};
   g.sim.player.health=25;
+  const stats=g.missionForProfiling().runtime.game.stats;stats.set(176,2);stats.set(177,4);
   const floor=g.groundAt(x,-y,z+1);
   if(floor===null)throw new Error('No safehouse floor at the save disc.');
   g.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,x,y,floor);
@@ -403,19 +415,23 @@ test('a rejected checkpoint preserves the player state and can be retried from t
  await expect(saveMenu(page).getByRole('alert')).toHaveText('The game could not be saved.');
  const failed=await page.evaluate(()=>{
   const g=(window as any).__game,t=(window as any).__saveTrial;
-  return {health:g.sim.player.health,position:g.sim.player.position,minutes:t.minutes,paused:g.state().paused,checkpoint:JSON.parse(localStorage.getItem('web-gta.progress.v1')??'{}').savedLocation};
+  const stats=g.missionForProfiling().runtime.game.stats;
+  return {health:g.sim.player.health,position:g.sim.player.position,minutes:t.minutes,paused:g.state().paused,checkpoint:JSON.parse(localStorage.getItem('web-gta.progress.v1')??'{}').savedLocation,
+   pendingKills:stats.get(176),careerKills:stats.get(177)};
  });
  expect(failed.health).toBe(25);
  expect(failed.minutes).toEqual([]);
  expect(failed.paused).toBe(true);
  expect(failed.checkpoint).toBeUndefined();
+ expect(failed).toMatchObject({pendingKills:2,careerKills:4});
  expect(Math.hypot(failed.position.x-point.pickup[0],failed.position.z+point.pickup[1])).toBeLessThan(.5);
  expect(await page.evaluate(()=>(window as any).__saveTrial.attempts)).toBe(1);
  await page.evaluate(()=>{(window as any).__saveTrial.blocked=false;});
  await confirmSave(page);
  await expect(saveMenu(page)).toBeHidden();
  await expect(page.locator('.prompt')).toContainText('Game saved.',{timeout:10000});
- const saved=await page.evaluate(()=>{const g=(window as any).__game,t=(window as any).__saveTrial;
-  return {health:g.sim.player.health,attempts:t.attempts,minutes:t.minutes,checkpoint:JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation};});
- expect(saved).toMatchObject({health:100,attempts:2,minutes:[360],checkpoint:{area:3,enexStack:[expect.any(Number)]}});
+ const saved=await page.evaluate(()=>{const g=(window as any).__game,t=(window as any).__saveTrial,stats=g.missionForProfiling().runtime.game.stats;
+  return {health:g.sim.player.health,attempts:t.attempts,minutes:t.minutes,checkpoint:JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation,
+   pendingKills:stats.get(176),careerKills:stats.get(177)};});
+ expect(saved).toMatchObject({health:100,attempts:2,minutes:[360],checkpoint:{area:3,enexStack:[expect.any(Number)]},pendingKills:0,careerKills:6});
 });

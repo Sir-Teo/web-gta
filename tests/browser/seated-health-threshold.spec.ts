@@ -37,7 +37,7 @@ test('ordinary seated wounds preserve exactly one HP and report death below one 
    try{
     // Keep the recruit's ordinary DieInCar result in the seat for observation rather than starting a door exit.
     if(recruit){host.freezeVehiclePosition(car,false);v.car.body.setLinvel({x:5,y:0,z:0},true);if(v.canStepOut())throw Error('Threshold ride is still stopped');}
-    const before=m.runtime.game.stats.get(120),carBefore=v.health,fired=fireNpcMountedAt(g,ray.source,ray.direction,RAPIER),after=health(),dead=!!rider.diedInSeat,scriptDead=recruit?undefined:host.pedIsDeadForScript(ped),others=m.runtime.game.stats.get(120)-before;
+    const before=m.runtime.game.stats.get(120),carBefore=v.health,fired=fireNpcMountedAt(g,ray.source,ray.direction,RAPIER),after=health(),scriptDead=recruit?undefined:host.pedIsDeadForScript(ped),dead=recruit?!!rider.diedInSeat:scriptDead,others=m.runtime.game.stats.get(120)-before;
     v.car.body.setLinvel({x:0,y:0,z:0},true);host.freezeVehiclePosition(car,true);return {recruit,remainder,fired,base,after,dead,scriptDead,others,blood,carBefore,carHealth:v.health,carDamage:carBefore-v.health};
    }finally{fx.blood=old;}
   },{car,ped,recruit,remainder}));

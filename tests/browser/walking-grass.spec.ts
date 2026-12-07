@@ -27,7 +27,7 @@ test('walking session installs native grass and replaces its owner with terrain'
  await expect.poll(async()=>(await state()).nativeVegetation.wind.milliseconds).toBeGreaterThan(pausedWind.milliseconds);
  const before=(await state()).nativeVegetation.entities;
  await page.evaluate(token=>{const channel=new BroadcastChannel(`scene-test-${token}`);channel.postMessage({type:'replace-terrain',parts:[]});channel.close();},new URL(game.url()).searchParams.get('sceneTest'));
- await expect(game.locator('.menu')).toContainText('The previous terrain is still available.');
+ await expect(game.getByRole('dialog',{name:'San Andreas'}).getByRole('status')).toContainText('The previous terrain is still available.');
  expect((await state()).nativeVegetation.entities).toBe(before);expect((await state()).importedInstances).toBe(203);
  expect(errors).toEqual([]);
 });

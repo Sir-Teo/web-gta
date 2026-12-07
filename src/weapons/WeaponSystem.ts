@@ -692,6 +692,9 @@ export class WeaponSystem {
  }
  /** The EXPLOSION_ROCKET a burning aircraft nobody flies sets off where it is. */
  burningAircraftExplosion(position:Vec3){this.explode(position,EXPLOSION_TYPE.rocket);}
+
+ /** CAutomobile::TankControl passes FindPlayerPed as the cannon blast's creator. */
+ tankCannonExplosion(position:Vec3){this.explode(position,EXPLOSION_TYPE.tankFire,undefined,true);}
  /** CObject::Explode: EXPLOSION_OBJECT (radius 10) half a unit above the object. */
  objectExplosion(position:Vec3){this.explode({...position,y:position.y+.5},EXPLOSION_TYPE.object);}
  /** CAutomobile::BlowUpCar (0x6B3780): independent box-relative offsets along the right and forward axes,

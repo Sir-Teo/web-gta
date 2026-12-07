@@ -184,6 +184,7 @@ export interface ScmMissionWorld {
  objectSearchPlacements?(model:number|string,point:{x:number;y:number;z:number},radius:number):Iterable<ObjectSearchPlacement>;
  physicalObjectSearchPlacements?(point:V3,radius:number):Iterable<ObjectSearchPlacement>|undefined;
  scriptObjectSectorBounds?(object:ScmObject):ObjectSectorBounds|undefined;
+ scriptObjectOnScreen(object:ScmObject):boolean;
  /** Whether any map object of the model within `radius` (inclusive) has been smashed. */
  worldObjectOfTypeSmashedWithin?(point:{x:number;y:number;z:number},radius:number,model:number|string):boolean;
  /** Script render and collision flags on a placement, kept while it streams in and out. */
@@ -429,7 +430,7 @@ export interface ScmMissionWorld {
  setScriptPedHealth(ped:unknown,health:number):void;
  scriptPedArmour?(ped:unknown):number|undefined;
  setScriptPedArmour?(ped:unknown,armour:number):void;
- killScriptPed(ped:unknown):void;
+ killScriptPed(ped:unknown,drowning?:boolean):void;
  setScriptPedAccuracy(ped:unknown,accuracy:number):void;
  /** CPed::m_nWeaponShootingRate, which CTaskSimpleGunControl's bursts and pauses read. */
  setScriptPedShootingRate?(ped:unknown,rate:number):void;
@@ -526,7 +527,7 @@ export interface ScmMissionWorld {
  setScriptPedArea(ped:unknown,area:number):void;
  setScriptPedSkill(ped:unknown,skill:number):void;
  setScriptPedUsedEntryExit(ped:unknown):void;
- setScriptVehicleAutopilot(car:unknown,field:'cruiseSpeed'|'drivingStyle'|'loadsCollision'|'cantGoAgainstTraffic'|'stayInSlowLane'|'stayInFastLane',value:number):void;
+ setScriptVehicleAutopilot(car:unknown,field:'cruiseSpeed'|'drivingStyle'|'loadsCollision'|'cantGoAgainstTraffic'|'stayInSlowLane'|'stayInFastLane'|'avoidLevelTransitions',value:number):void;
  setScriptPedRelationship(ped:unknown,relationship:number,pedType:number):void;
  clearScriptPedRelationship(ped:unknown,relationship:number,pedType:number):void;
  clearScriptPedRelationships(ped:unknown,relationship:number):void;
@@ -707,8 +708,10 @@ export interface ScmMissionWorld {
  gangWarGoingOn?():boolean;
  /** A script ped in the player's group follows him on foot as his recruits do, or stops. */
  setScriptPedFollowsPlayer?(ped:unknown,follows:boolean):void;
- /** The living followers in the player's group the script has no handle for: street recruits, on foot or riding with him. */
+ /** The living street recruits in the player's group, on foot or riding with him. */
  playerStreetGroupFollowers?():number;
+ /** Live on-foot recruits whose population ownership stays with the world. */
+ playerStreetGroupMembers?():readonly {ped:unknown;pedType:number;model?:number|string}[];
  /** CPostEffects::ScriptDarknessFilterSwitch and ScriptHeatHazeFXSwitch. */
  setDarknessFilter?(enable:boolean,alpha:number):void;
  setHeatHazeFX?(enable:boolean):void;
@@ -756,8 +759,7 @@ export interface ScmMissionWorld {
  playScriptFx(system:unknown,andKill:boolean):void;
  stopScriptFx(system:unknown):void;
  killScriptFx(system:unknown):void;
- /** Whether a point in the script's own coordinates is on screen, and whether it is under the water. */
- pointOnScreen(position:{x:number;y:number;z:number},radius:number):boolean;
+ /** Whether a point in the script's own coordinates is under the water. */
  pointUnderWater(position:{x:number;y:number;z:number}):boolean;
  /** What CCamera::Restore asks of the player. */
  playerCameraState():{inVehicle:boolean;enteringCar:boolean;exitingCar:boolean};
@@ -944,7 +946,7 @@ export interface ScmMissionWorld {
   * ClearScriptRoadBlocks. */
  switchPoliceHelis?(state:boolean):void;
  /** The player group's limits: SET_SCRIPT_LIMIT_TO_GANG_SIZE and SET_GROUP_SEPARATION_RANGE. */
- setScriptLimitToGangSize?(size:number):void;
+ setScriptLimitToGangSize?(size:number,missionMembers:number):void;
  /** CGangWars::SetGangWarsActive. */
  setGangWarsActive?(state:boolean):void;setPlayerGroupSeparationRange?(range:number):void;
  /** CMissionCleanup::Process's reset of the player's group: separation 120 and FOLLOW_LIMITED until the next group command. */
@@ -1426,13 +1428,23 @@ export class ScmMission {
    clearRelationship:(relationship,pedType,otherPedType)=>{this.world.setPedTypeRelationship?.(relationship,pedType,otherPedType,false);},
    isRelationshipSet:(relationship,pedType,otherPedType)=>this.host('pedTypeRelationshipSet','IS_RELATIONSHIP_SET')(relationship,pedType,otherPedType),
    // GET_GROUP_SIZE: whether the group has a leader, and its members besides.
-   // CountMembersExcludingLeader counts every follower: on the player's group that takes in the street Families he
-   // recruited, which the script holds no handle for (RIOT2 waits for Cesar and two of them), up to the group's seven.
+   // CountMembersExcludingLeader counts script followers and street recruits (RIOT2 waits for Cesar and two recruits),
+   // up to the group's seven.
    groupSize:group=>{
     const g=this.groups.get(group),street=group===PLAYER_GROUP_HANDLE?this.world.playerStreetGroupFollowers?.()??0:0;
     return {leader:g?.leader!==undefined?1:0,members:g?Math.min(LEADER_MEM_ID,g.countFollowers()+street):0};
    },
-   groupMember:(group,slot)=>this.groups.get(group)?.memberAt(slot)??-1,
+   groupMember:(group,slot)=>{
+    const members=this.groups.get(group),member=members?.memberAt(slot);
+    if(member!==undefined||group!==PLAYER_GROUP_HANDLE||!members||!Number.isInteger(slot)||slot<0||slot>=LEADER_MEM_ID)return member??-1;
+    // Fill the vacant follower slots with the street recruits, in population order.
+    let streetSlot=slot;
+    for(let i=0;i<slot;i++)if(members.memberAt(i)!==undefined)streetSlot--;
+    const recruit=this.world.playerStreetGroupMembers?.()[streetSlot];
+    if(!recruit)return -1;
+    const {ped,pedType,model}=recruit;
+    return this.referenceStreetPed(ped,pedType,model,this.world.scriptPedPosition(ped),this.world.scriptPedHeading(ped),this.world.scriptPedHealth(ped));
+   },
    setPhotoCameraEffect:on=>{this.host('setPhotoCameraEffect','SET_PHOTO_CAMERA_EFFECT')(on);},
    maxGroupMembers:()=>this.host('maxGroupMembers','FIND_MAX_NUMBER_OF_GROUP_MEMBERS')(),
    // CPed::GetWeaponInSlot(slot): its type, total ammo and CPickups::ModelForWeapon.
@@ -1668,7 +1680,12 @@ export class ScmMission {
     if(!Number.isInteger(type)||type<0||type>4)throw new UnsupportedScmCommand(-1,0,'SET_GROUP_DEFAULT_TASK_ALLOCATOR',`allocator ${type}`);
     this.group(group).defaultTaskAllocator=type;
    },
-   pedIsInGroup:(handle,group)=>this.groups.get(group)?.isMember(handle)??false,
+   pedIsInGroup:(handle,group)=>{
+    if(this.groups.get(group)?.isMember(handle))return true;
+    if(group!==PLAYER_GROUP_HANDLE||!this.peds.exists(handle))return false;
+    const ped=this.peds.entity(handle);
+    return this.world.playerStreetGroupMembers?.().some(member=>member.ped===ped)??false;
+   },
    pedIsGroupLeader:(handle,group)=>this.groups.get(group)?.isLeader(handle)??false,
    // GET_NUMBER_OF_FOLLOWERS asks after the group this ped leads.
    pedFollowerCount:handle=>{
@@ -2044,8 +2061,7 @@ export class ScmMission {
     return this.runtime.game.objects.all.some(o=>isMissionObjectType(o.objectType)&&within(o.position));
    },
    setObjectVisible:(handle,state)=>{this.runtime.game.objects.at(handle).visible=state;},
-   // CEntity::GetIsOnScreen and physicalFlags.bSubmergedInWater, asked of where the object stands.
-   objectIsOnScreen:handle=>this.world.pointOnScreen(this.runtime.game.objects.at(handle).position,1),
+   objectIsOnScreen:handle=>this.world.scriptObjectOnScreen(this.runtime.game.objects.at(handle)),
    objectIsInWater:handle=>this.world.pointUnderWater(this.runtime.game.objects.at(handle).position),
    // CEntity's attachment: the object hangs from a car, a ped or another object at an offset in that entity's
    // own axes, and stays where it had got to when it is let go.
@@ -2328,14 +2344,17 @@ export class ScmMission {
     const areas=this.world.carPathAreas?.();if(!areas)return {x:0,y:0,z:0};
     if(z<=-100)z=this.findGroundZForCoord(x,y);
     const node=findNthNodeClosestToCoors(areas,{x,y,z},0,{kind:'pedestrian',maxDistance:999999.88,ignoreDisabled:false});
-    return node?findNodeCoorsForScript(areas,node):{x:0,y:0,z:0};
+    if(!node)return {x:0,y:0,z:0};
+    const [nx,ny,nz]=node.position;
+    return {x:nx,y:ny,z:nz};
    },
    forceBigMessageAndCounter:state=>{this.runtime.game.forceBigMessageAndCounter=state;},
    // CVehicle's convoy flag and unsigned route seed are read at the next traffic scan and route decision.
    markVehicleAsConvoyCar:(handle,on)=>{(this.liveVehicle(handle) as {partOfConvoy?:boolean}).partOfConvoy=on;},
    setCarRandomRouteSeed:(handle,seed)=>{(this.liveVehicle(handle) as {forcedRandomRouteSeed?:number}).forcedRandomRouteSeed=seed&0xffff;},
    // AUTHORED: the level-transition and criminal flags are stored for the script.
-   setCarAvoidLevelTransitions:(handle,on)=>{this.liveVehicle(handle);this.carFlag(handle).avoidLevelTransitions=on;},
+   // PC opcode 0428 writes the autopilot flag. Junction selection does not consult it.
+   setCarAvoidLevelTransitions:(handle,on)=>{this.world.setScriptVehicleAutopilot(this.liveVehicle(handle),'avoidLevelTransitions',on?1:0);},
    setPedChrisCriminal:(handle,on)=>{if(handle!==PLAYER_PED_HANDLE&&this.peds.exists(handle))this.pedFlag(handle).chrisCriminal=on;},
    setCharForceDieInCar:(handle,on)=>{if(handle!==PLAYER_PED_HANDLE&&this.peds.exists(handle))this.pedFlag(handle).forceDieInCar=on;},
    // IS_MODEL_IN_CDIMAGE: CStreaming's directory has the model. The vigilante draws random ped ids until one exists.
@@ -3262,7 +3281,7 @@ export class ScmMission {
    makePlayerSafe:(_player,safe,radius)=>{this.world.makePlayerSafe(safe,radius);},
    setAllVehiclesCanBeDamaged:state=>{this.world.setAllVehiclesCanBeDamaged?.(state);},
    switchPoliceHelis:state=>{this.world.switchPoliceHelis?.(state);},
-   setScriptLimitToGangSize:size=>{this.world.setScriptLimitToGangSize?.(size);},
+   setScriptLimitToGangSize:size=>{this.world.setScriptLimitToGangSize?.(size,this.group(PLAYER_GROUP_HANDLE).countFollowers());},
    setGangWarsActive:state=>{this.world.setGangWarsActive?.(state);},
    syncWater:()=>{this.world.syncWater?.();},
    // Only the player's group follows the browser's own rules; the script's other groups keep the range in their record.
@@ -3316,7 +3335,7 @@ export class ScmMission {
    setHealth:(ped,health)=>{this.world.setScriptPedHealth(ped,health);},
    armourOf:ped=>this.world.scriptPedArmour?.(ped),
    setArmour:(ped,armour)=>{this.world.setScriptPedArmour?.(ped,armour);},
-   kill:ped=>{this.world.killScriptPed(ped);},
+   kill:(ped,drowning)=>{this.world.killScriptPed(ped,drowning);},
    setAccuracy:(ped,accuracy)=>{this.world.setScriptPedAccuracy(ped,accuracy);},
    setShootingRate:(ped,rate)=>{this.world.setScriptPedShootingRate?.(ped,rate);},
    setInvulnerable:(ped,enabled)=>{this.world.setScriptPedInvulnerable(ped,enabled);},
@@ -3403,13 +3422,17 @@ export class ScmMission {
   this.runtime.game.zones.load(zones.infoLabels,zones.population);
   this.entry=header.entry;this.streamedTable=header.streamed;this.largestStreamedSize=header.largestStreamedSize;
  }
- /** Flags a script set on its cars and peds that nothing in the port reads yet (see the vigilante's adapters). */
- private readonly carFlags=new Map<number,{avoidLevelTransitions?:boolean;alwaysSkidMarks?:boolean;providesCover?:boolean}>();
+ /** The switches scripts set for routing, skid marks and cover. */
+ private readonly carFlags=new Map<number,{alwaysSkidMarks?:boolean;providesCover?:boolean}>();
  /** CPlayerInfo's m_bCanShowVitalStats, which SET_PLAYER_DISPLAY_VITAL_STATS_BUTTON sets. */
  displayVitalStatsButton=true;
  private readonly pedFlags=new Map<number,{chrisCriminal?:boolean;forceDieInCar?:boolean;wantedByPolice?:boolean;druggedUp?:boolean;ignoreHeightDifferenceFollowingNodes?:boolean}>();
  private carFlag(handle:number){let f=this.carFlags.get(handle);if(!f){f={};this.carFlags.set(handle,f);}return f;}
  private pedFlag(handle:number){let f=this.pedFlags.get(handle);if(!f){f={};this.pedFlags.set(handle,f);}return f;}
+ /** SET_CHAR_IS_CHRIS_CRIMINAL follows the script ped when it changes seats or gets out. */
+ isChrisCriminal(handle:number){return this.pedFlags.get(handle)?.chrisCriminal===true;}
+ /** SET_CHAR_FORCE_DIE_IN_CAR can change while the ped's script handle stays the same. */
+ forcesDeathInCar(handle:number){return this.pedFlags.get(handle)?.forceDieInCar===true;}
  /** CTheScripts::LastRandomPedId: the street ped GET_RANDOM_CHAR_IN_ZONE handed out last, which it passes over. */
  private lastRandomPed:unknown;
  /** The allocator takes the first free slot. A cleared slot keeps its effect data for tasks that already refer to it. */
@@ -3725,14 +3748,21 @@ export class ScmMission {
  private readonly attractorArrivals=new Map<number,{attractor:number;opcode:number}>();
  /** One registered ped per effect slot, independent of the script handle's generation. */
  private readonly scriptAttractorUsers=new Map<number,ScriptAttractorUse>();
- /** References obtained by the event scanner name ambient peds without turning them into mission peds. */
- private readonly scannedAttractorPeds=new Set<number>();
+ /** References obtained without taking an ambient ped away from the population manager. */
+ private readonly referencedStreetPeds=new Set<number>();
+ private referenceStreetPed(ped:unknown,pedType:number,model:number|string|undefined,position:{x:number;y:number;z:number},heading:number,health:number){
+  const known=this.peds.handleOf(ped);
+  if(known!==undefined)return known;
+  const handle=this.peds.adopt(ped,pedType,model,position,heading,health);
+  this.referencedStreetPeds.add(handle);
+  return handle;
+ }
  private readonly lastScriptAttractor=new WeakMap<object,number>();
- private nextAttractorPedCleanup=0;
- private reclaimAmbientAttractorPeds(nowMs:number){
-  if(!this.scannedAttractorPeds.size||nowMs<this.nextAttractorPedCleanup)return;
-  this.nextAttractorPedCleanup=nowMs+1500;
-  for(const handle of this.scannedAttractorPeds)if(this.peds.forgetIfGone(handle))this.scannedAttractorPeds.delete(handle);
+ private nextStreetPedCleanup=0;
+ private reclaimStreetPedReferences(nowMs:number){
+  if(!this.referencedStreetPeds.size||nowMs<this.nextStreetPedCleanup)return;
+  this.nextStreetPedCleanup=nowMs+1500;
+  for(const handle of this.referencedStreetPeds)if(this.peds.forgetIfGone(handle))this.referencedStreetPeds.delete(handle);
  }
  usingScriptAttractor(entity:object){
   if(!this.scriptAttractorUsers.size&&!this.mapAttractorUses.size)return false;
@@ -3757,8 +3787,7 @@ export class ScmMission {
   if(known!==undefined&&this.taskRecords.has(known))return;
   const candidate=world.nominateScriptAttractorPed(entity,point,distance);
   if(!candidate||!world.acceptsScriptAttractor(entity))return;
-  const ped=known??this.peds.adopt(entity,candidate.pedType,candidate.model,candidate.position,candidate.heading,candidate.health);
-  if(known===undefined)this.scannedAttractorPeds.add(ped);
+  const ped=known??this.referenceStreetPed(entity,candidate.pedType,candidate.model,candidate.position,candidate.heading,candidate.health);
   const approach=this.scriptAttractorApproach(point.slot,true)!;
   // The scanner's response is a task from an event. It does not install an SCM task record.
   this.giveDeferredScriptAttractorOrders(ped,[...approach,WAIT_FOR_SCRIPT_ATTRACTOR_ACTION]);
@@ -4496,7 +4525,7 @@ export class ScmMission {
  }
  /** AITarget uses the entity matrix, not GET_CHAR_COORDINATES' vehicle centre. */
  driveByTarget({kind,handle,offset:{x,y,z}}:DriveByEntityTarget){
-  const isPed=kind==='ped';
+  const isPed=kind==='ped',targetIsPlayer=isPed&&handle===PLAYER_PED_HANDLE;
   const entity=isPed?this.pedByHandle(handle):this.vehicleByHandle(handle);
   if(entity===undefined){
    const pool=isPed?this.peds:this.vehicles;
@@ -4510,7 +4539,7 @@ export class ScmMission {
   return {
    position:{x:p.x+r.x*x+f.x*y+u.x*z,y:p.z+r.z*x+f.z*y+u.z*z,z:-(p.y+r.y*x+f.y*y+u.y*z)},
    health:isPed?(handle===PLAYER_PED_HANDLE?this.world.playerPed().health:this.peds.healthOf(handle)):this.world.scriptVehicleHealth(entity),
-   vehicle,
+   vehicle,targetIsPlayer,
   };
  }
  /** Where the peds a task names stand: the ped itself, a script ped, or the player (whose handle is no pool ped). */
@@ -4534,7 +4563,7 @@ export class ScmMission {
   for(const handle of this.peds.handles){
    const ride=this.peds.rideOf(handle);if(!ride||ride.offset||!this.vehicles.exists(ride.vehicle))continue;
    const car=this.vehicles.entity(ride.vehicle);
-   if(car&&(this.peds.healthOf(handle)??0)>0&&drowns.call(this.world,car))this.peds.loseHealth(handle,timeStepMs/20);
+   if(car&&(this.peds.healthOf(handle)??0)>0&&drowns.call(this.world,car))this.peds.drownInVehicle(handle,timeStepMs/20);
   }
  }
  /** The iOS 0363 handler writes bIsVisible and bUsesCollision together (entity flag mask 0x81). */
@@ -5670,7 +5699,7 @@ export class ScmMission {
    this.processGreetings(timeStepMs/1000);
    this.drownRiders(timeStepMs);
    this.processTaskRecords();
-   this.reclaimAmbientAttractorPeds(nowMs);
+   this.reclaimStreetPedReferences(nowMs);
    const game=this.runtime.game;game.onscreenTimer.process(this.globals,timeStepMs,game.widescreenOn,()=>this.world.frontendAudioEvent?.(33));
    // CAudioEngine::Service after the frame: the beat track's status moves on.
    game.cutsceneTrack.service(timeStepMs);}

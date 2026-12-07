@@ -10,6 +10,38 @@ import {nativeWeaponInfo,readWeaponData} from '../src/weapons/weaponData';
 beforeAll(async()=>RAPIER.init());
 const data=readWeaponData(readFileSync('public/play/world/files/data/weapon.dat','utf8')),info=nativeWeaponInfo(data,28,1)!;
 const pointOnly={entityTarget:()=>null,buildingSightClear:()=>true};
+test('a side-window drive-by only shoots when the target is alongside',()=>{
+ const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed()),car={car:{body}} as any;
+ const aim={x:0,y:.5,z:-12},world:ScriptDriveByWorld={...pointOnly,sim,cars:()=>[],hitPed:()=>false,bulletLine:()=>null,random:()=>.5,
+  entityTarget:()=>({position:aim,health:100})};
+ const task=newScriptDriveBy({kind:'ped',handle:42,offset:{x:0,y:0,z:0}},40,100,true,4);
+ const step=()=>stepScriptDriveBy(task,car,info,1,1/30,world);
+ try{
+  for(let i=0;i<120;i++)step();
+  expect(task.shots).toBe(0);
+  aim.z=0;aim.x=12;
+  for(let i=0;i<120&&!task.shots;i++)step();
+  expect(task.shots).toBe(1);
+  aim.z=12;aim.x=0;
+  for(let i=0;i<120;i++)step();
+  expect(task.shots).toBe(1);
+ }finally{sim.dispose();}
+});
+
+test('a low-frequency drive-by leaves a pause between bursts before it needs a reload',()=>{
+ const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed()),car={car:{body}} as any;
+ const task=newScriptDriveBy({kind:'point',x:12,y:.5,z:0},40,40,true,4),weapon={...info,clip:10};
+ const shotAt:number[]=[],world:ScriptDriveByWorld={...pointOnly,sim,cars:()=>[],hitPed:()=>false,bulletLine:()=>null,random:()=>.39,
+  onShot:()=>shotAt.push(task.seconds)};
+ try{
+  for(let i=0;i<240;i++)stepScriptDriveBy(task,car,weapon,1,1/30,world);
+  expect(shotAt[0]).toBeGreaterThanOrEqual(2.45);
+  expect(shotAt[1]-shotAt[0]).toBeCloseTo(1/6,3);
+  expect(shotAt[2]-shotAt[1]).toBeCloseTo(1/6,3);
+  expect(shotAt[3]-shotAt[2]).toBeGreaterThan(2.45);
+ }finally{sim.dispose();}
+});
+
 test('removing a scripted shooter vehicle ends the drive-by without reading its body',()=>{
  const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
  const car={car:{body}} as Parameters<typeof stepScriptDriveBy>[1];

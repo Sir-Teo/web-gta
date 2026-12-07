@@ -26,6 +26,7 @@
         window.__startScenePack = { url, response, controller };
       }
     </script>
+    <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <div id="app">
@@ -34,7 +35,7 @@
           <h1 id="game-menu-title">San Andreas</h1>
           <p class="menu-location" hidden></p>
           <div class="menu-actions">
-            <button id="play" disabled>Loading…</button>
+            <button id="play" disabled>Loading the native world…</button>
             <div class="menu-options">
               <button id="menu-map" hidden>Map</button>
               <button id="new-game" hidden>New Game</button>
@@ -46,6 +47,7 @@
             </div>
           </div>
           <p class="menu-message" role="status"></p>
+          <!-- local workshop links -->
         </div>
         <div class="menu-pages">
           <div class="brief-panel" hidden aria-label="Brief"><ol></ol></div>

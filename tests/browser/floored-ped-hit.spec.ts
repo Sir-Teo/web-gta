@@ -5,7 +5,7 @@ import {test,expect} from '@playwright/test';
  * blow while he is getting up floors him again. */
 test('a ped lying down takes a blow without a new fall; one getting up is floored again',async({page})=>{
  test.setTimeout(180000);await page.goto('/models.html');const result=await page.evaluate(async()=>{
-  const [{WorldPedestrians},{WantedSystem},{Simulation},{THREE,RAPIER}]=await Promise.all(['/src/simulation/WorldPedestrians.ts','/src/simulation/WantedSystem.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(/* @vite-ignore */ p)));
+  const [{WorldPedestrians},{WantedSystem},{Simulation},{THREE,RAPIER},{getUpClip}]=await Promise.all(['/src/simulation/WorldPedestrians.ts','/src/simulation/WantedSystem.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts','/src/ped/nativeGetUp.ts'].map(p=>import(/* @vite-ignore */ p)));
   await RAPIER.init();const sim=new Simulation(),scene=new THREE.Scene(),base=new URL('/play/world/',location.href).href;
   sim.world.createCollider(RAPIER.ColliderDesc.cuboid(200,.5,200).setTranslation(2490,12,1680));
   sim.respawn={x:2490,y:12.55,z:1680};sim.resetPlayer();sim.world.step();sim.player.grounded=true;
@@ -21,11 +21,12 @@ test('a ped lying down takes a blow without a new fall; one getting up is floore
    const beforeBlow=p.down;
    crowd.damageCollider(p.collider.handle,1,{x:0,z:1},'melee',{weapon:0,byPlayer:true});
    const afterBlow=p.down,lyingClip=p.view.reactionName,health=p.health;
-   const getUp=p.view.reactionDuration('getup_front')??p.view.reactionDuration('getup')??1.37;
-   while(p.down>getUp*.5)tick();
-   const gettingUp=p.down;
+   const getUpName=getUpClip(p.fallClip),getUp=p.view.reactionDuration(getUpName)??1.37;
+   // The floor reaction needs the early get-up pose, before the head rises above the root.
+   for(let i=0;i<600&&p.down>getUp*.9;i++)tick();
+   const gettingUp=p.down,gettingUpClip=p.view.reactionName;
    crowd.damageCollider(p.collider.handle,1,{x:0,z:1},'melee',{weapon:0,byPlayer:true});
-   return {floored,beforeBlow,afterBlow,lyingClip,health,gettingUp,refloored:p.down};
+   return {floored,beforeBlow,afterBlow,lyingClip,health,getUpName,gettingUpClip,gettingUp,refloored:p.down};
   }finally{crowd.dispose();sim.dispose();}
  });
  expect(result.health).toBeGreaterThan(0);
@@ -33,5 +34,6 @@ test('a ped lying down takes a blow without a new fall; one getting up is floore
  expect(result.afterBlow).toBeCloseTo(result.beforeBlow,5);
  expect(result.afterBlow).toBeLessThan(result.floored);
  // Getting up: a fresh fall.
+ expect(result.gettingUpClip).toBe(result.getUpName);
  expect(result.refloored).toBeGreaterThan(result.gettingUp+.5);
 });

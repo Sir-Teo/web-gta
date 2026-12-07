@@ -49,9 +49,12 @@ type Assets=Awaited<ReturnType<Awaited<ReturnType<typeof openStaticWorldVehicles
 export class WorldBoat {
  private readonly alphaBinding=bindClumpAlpha(()=>this.visual?.materialBindings??[],material=>this.components?.opacity(material));
  private components?:ReturnType<typeof bindNativeBoatComponents>;
- private releaseWaterDepth?:()=>void;
+ private waterDepth?:ReturnType<typeof attachBoatWaterDepth>;
  private componentSeconds=0;
- private readonly clumpAlpha=new NativeClumpAlpha(this.alphaBinding);
+ private readonly clumpAlpha=new NativeClumpAlpha(alpha=>{
+  this.alphaBinding(alpha);
+  this.waterDepth?.setVisible(alpha>0);
+ });
  get alpha(){return this.clumpAlpha.value;}
  setClumpAlpha(value:number){this.clumpAlpha.set(value);}
  readonly body:RAPIER.RigidBody;readonly root=new Group();
@@ -108,7 +111,7 @@ export class WorldBoat {
  bombTimerMs=0;bombDetonatedByPlayer=false;explosionByPlayer=false;
  /** CBoat::BlowUpCar: the hull is scorched and thrown up 0.13 units a frame, and the occupant is killed with it. */
  blowUp(byPlayer=false){
-  if(this.wrecked||this.canBeDamaged===false)return;this.explosionByPlayer=byPlayer;this.wrecked=true;this.engineRunning=false;this.health=0;this.bombTimerMs=0;this.pendingExplosion=true;vehicleDestroyed.report?.('boat',this.modelId);
+  if(this.wrecked||this.canBeDamaged===false)return;this.explosionByPlayer=byPlayer;this.wrecked=true;this.engineRunning=false;this.health=0;this.bombTimerMs=0;this.pendingExplosion=true;vehicleDestroyed.report?.('boat',this);
   const v=this.body.linvel();this.body.setLinvel({x:v.x,y:v.y+.13*50,z:v.z},true);
   this.scorch();
   if(this.occupied){this.occupied=false;this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);this.sim.vehicleOccupantDied();}
@@ -148,7 +151,7 @@ export class WorldBoat {
   if(assets.model&&!assets.missingTextures.length){
    try{this.visual=modelObject(assets.model,assets.textures,undefined,undefined,{worldLighting:true,ambient:this.ambient,carEnv:this.reflection.state});bindNativeCarDirt(this.visual.materialBindings).setLevel(randomSeed()%15);if(colors)bindNativeCarPaint(this.visual.materialBindings,assets.textures.find(t=>t.name==='vehiclelights128')).setColors(colors);this.root.add(this.visual.root);this.components=bindNativeBoatComponents(this.visual.root,this.modelId);}catch{this.visual=undefined;}
   }
-  if(this.visual)this.releaseWaterDepth=attachBoatWaterDepth(this.root,this.modelId);
+  if(this.visual)this.waterDepth=attachBoatWaterDepth(this.root,this.modelId);
   scene.add(this.root);
   this.previous={...position};this.previousRotation={...this.body.rotation()};this.update(1);
  }
@@ -196,6 +199,13 @@ export class WorldBoat {
   }
   return null;
  }
+ /** The right side of the hull when the only exit is into the water. */
+ exitOverboard(){
+  const p=this.body.translation(),level=this.waterLevel?.(p.x,-p.z);
+  if(level===undefined)return undefined;
+  const side=new Vector3(this.assets.collision!.bounds.max[0]+1.2,0,0).applyQuaternion(new Quaternion().copy(this.body.rotation()));
+  return {x:p.x+side.x,y:level-.8,z:p.z+side.z};
+ }
  /** Boarding warp with the seated driver pose (no boat entry clips exist in the archive). */
  finishEnter(){
   // At the helm the boat is STATUS_PLAYER: its autopilot keeps its settings but no longer drives it.
@@ -205,17 +215,13 @@ export class WorldBoat {
  }
  finishExit(foot?:{x:number;y:number;z:number}){
   const spot=foot??this.exitFoot();
-  // Neither ground beside the hull nor water to go over into (a boat on land, both sides blocked): he stays aboard.
-  if(!spot&&this.waterLevel?.(this.body.translation().x,-this.body.translation().z)===undefined)return 'No clear ground beside the boat.';
+  const exit=spot??this.exitOverboard();
+  if(!exit)return 'No clear ground beside the boat.';
   this.occupied=false;this.throttle=0;this.playerPedals=undefined;this.steer=0;this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);
   if(spot){this.sim.player.position=spot;this.sim.player.previous={...spot};this.sim.player.speed=0;this.sim.player.verticalSpeed=0;this.sim.player.grounded=true;this.sim.playerBody.setTranslation({x:spot.x,y:spot.y+.9,z:spot.z},true);this.sim.playerBody.setNextKinematicTranslation({x:spot.x,y:spot.y+.9,z:spot.z});this.sim.playerCollider.setTranslation({x:spot.x,y:spot.y+.9,z:spot.z});return 'On foot';}
   // No ground beside the hull: overboard into the water (swim engages on the next step).
-  const p=this.body.translation(),level=this.waterLevel?.(p.x,-p.z);
-  if(level===undefined)return 'No clear ground beside the boat.';
-  const q=new Quaternion().copy(this.body.rotation()),side=new Vector3(this.assets.collision!.bounds.max[0]+1.2,0,0).applyQuaternion(q);
-  const over={x:p.x+side.x,y:level-0.8,z:p.z+side.z};
-  this.sim.player.position=over;this.sim.player.previous={...over};this.sim.player.speed=0;this.sim.player.verticalSpeed=0;this.sim.player.grounded=false;
-  this.sim.playerBody.setTranslation({x:over.x,y:over.y+.9,z:over.z},true);this.sim.playerBody.setNextKinematicTranslation({x:over.x,y:over.y+.9,z:over.z});this.sim.playerCollider.setTranslation({x:over.x,y:over.y+.9,z:over.z});
+  this.sim.player.position=exit;this.sim.player.previous={...exit};this.sim.player.speed=0;this.sim.player.verticalSpeed=0;this.sim.player.grounded=false;
+  this.sim.playerBody.setTranslation({x:exit.x,y:exit.y+.9,z:exit.z},true);this.sim.playerBody.setNextKinematicTranslation({x:exit.x,y:exit.y+.9,z:exit.z});this.sim.playerCollider.setTranslation({x:exit.x,y:exit.y+.9,z:exit.z});
   return 'Swimming';
  }
  interact(){
@@ -536,5 +542,5 @@ export class WorldBoat {
  }
 
  heading(){const q=this.body.rotation();return Math.atan2(-2*(q.x*q.z+q.w*q.y),-(1-2*(q.x*q.x+q.y*q.y)));}
- dispose(){this.disposed=true;this.releaseWaterDepth?.();this.root.removeFromParent();this.visual?.dispose();this.physical.dispose();}
+ dispose(){this.disposed=true;this.waterDepth?.dispose();this.root.removeFromParent();this.visual?.dispose();this.physical.dispose();}
 }

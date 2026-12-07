@@ -29,7 +29,7 @@ test('car/bike mission riders and car recruits spend original hit factors before
       g.placePlayer(ray.source.x,ray.source.y-1.3,ray.source.z);w.inventory.give(22,100);w.muzzle=()=>ray.source;w.aimSpread=(direction:any)=>direction;w.firstPerson=undefined;w.inventory.select(22);w.aiming=true;fired=w.fire({origin:ray.source,direction:ray.direction});
      }else fired=fireMountedAt(g,ray.source,ray.direction,RAPIER,trial.source!=='npc',trial.source==='vehicle');
      if(recruit&&trial.critical){v.car.body.setLinvel({x:0,y:0,z:0},true);m.runtime.world.freezeVehiclePosition(car,true);}
-     const current=recruit?r.keep:r;return {model,recruit,...trial,fired,health:current.health,armour:current.armour,queried:recruit?undefined:m.adapterRef.pedArmour(ped),dead:!!r.diedInSeat,blood,carDamage:carBefore-v.health,base:w.inventory.info(trial.source==='ped'?22:38).damage};
+     const current=recruit?r.keep:r;return {model,recruit,...trial,fired,health:current.health,armour:current.armour,queried:recruit?undefined:m.adapterRef.pedArmour(ped),dead:recruit?!!r.diedInSeat:m.peds.isDead(ped),blood,carDamage:carBefore-v.health,base:w.inventory.info(trial.source==='ped'?22:38).damage};
     }finally{fx.blood=oldBlood;w.muzzle=oldMuzzle;w.aimSpread=oldSpread;if(trial.source==='ped')g.placePlayer(start.x,start.y,start.z);}
    },{car,ped,recruit,model,trial}));
   }

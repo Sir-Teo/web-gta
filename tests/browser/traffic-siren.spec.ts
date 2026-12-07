@@ -1,6 +1,37 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 
+test('CJ can toggle the ambulance siren when the native audio banks fail to load',async({page})=>{
+ test.setTimeout(120000);
+ await page.route('**/play/audio/banks.json',route=>route.fulfill({status:503}));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,s=g?.state();
+  return s?.player.grounded&&s.audio.failed>0&&s.audio.native===null&&!!g.traffic()?.sirens;
+ },undefined,{timeout:30000});
+ const ambulance=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling();
+  return m.vehicles.create(416,{x:2482,y:-1666,z:-100},90);
+ });
+ await page.waitForFunction(handle=>(window as any).__game.missionForProfiling().vehicles.entity(handle)?.body.isEnabled(),ambulance);
+ await page.evaluate(handle=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(1,handle),ambulance);
+ await page.evaluate(async()=>{
+  const g=(window as any).__game,canvas=document.querySelector('canvas')!,start=g.gameTimeMs();
+  const tap=(type:string)=>canvas.dispatchEvent(new KeyboardEvent(type,{code:'KeyH',key:'h',bubbles:true}));
+  tap('keydown');
+  await new Promise<void>(resolve=>{
+   const release=()=>{if(g.gameTimeMs()-start>=40){tap('keyup');resolve();}else requestAnimationFrame(release);};
+   requestAnimationFrame(release);
+  });
+ });
+ await expect.poll(()=>page.evaluate(handle=>{
+  const g=(window as any).__game,car=g.missionForProfiling().vehicles.entity(handle),p=car.body.translation();
+  return {siren:car.siren,yieldingSignal:g.traffic().sirens().some((s:any)=>Math.hypot(s.position.x-p.x,s.position.z-p.z)<.1)};
+ },ambulance)).toEqual({siren:true,yieldingSignal:true});
+});
+
 test('a car ahead of a sounding siren swerves and stops, then drives on',async({page})=>{
  test.setTimeout(120000);await page.goto('/models.html');const result=await page.evaluate(async()=>{
   const [{WorldTraffic},{WorldFleet},{Simulation},{loadWorldRoadMaterials},{THREE,RAPIER}]=await Promise.all(['/src/simulation/WorldTraffic.ts','/src/simulation/WorldFleet.ts','/src/simulation/Simulation.ts','/src/assets/worldRoadMaterials.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));

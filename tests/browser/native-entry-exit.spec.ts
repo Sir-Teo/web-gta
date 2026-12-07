@@ -219,6 +219,48 @@ test('CJ walks into his house and back out through the entry exits',async({page}
  expect(errors).toEqual([]);
 });
 
+test('police cars waiting outside a shop use the exit’s road paths',async({page})=>{
+ test.skip(!interiorsPublished,'Requires published interiors.');test.setTimeout(90000);
+ const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});await endStoryMission(page);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,2063,-1796,-100));
+ await page.waitForFunction(()=>{
+  const s=(window as any).__game.state();return s.player.grounded&&!s.terrainHold&&Math.abs(s.player.position.x-2063)<8;
+ },undefined,{timeout:30000});
+ await enterPublishedDoor(page,'BARBERS');
+ await expect.poll(async()=>(await state(page)).lighting.area,{timeout:30000}).toBe(2);
+ await expect.poll(async()=>(await state(page)).fadeAlpha,{timeout:12000}).toBe(0);
+ await page.evaluate(()=>{const g=(window as any).__game,p=g.sim.player.position;g.placePlayer(p.x+2.8,p.y,p.z);});
+ await expect.poll(async()=>(await state(page)).entryExits.state).toBe(0);
+ await page.waitForFunction(()=>{
+  const paths=(window as any).__game.traffic()?.paths;
+  return paths?.areas.size>0&&!paths.hasArea(2074,1794);
+ },undefined,{timeout:10000});
+ const dispatchStarted=await page.evaluate(()=>{
+  const w=window as any,g=w.__game,fleet=g.fleet(),spawn=fleet.spawnTrafficCar;
+  w.waitingCars=[];
+  w.indoorDispatches=[];
+  fleet.spawnTrafficCar=async function(model:number,at:{x:number;y:number;z:number},...args:unknown[]){
+   if(g.render().lighting.area===2&&[427,596,597,598,599].includes(model))w.indoorDispatches.push(model);
+   const car=await spawn.call(this,model,at,...args);
+   if(car&&model===596&&Math.hypot(at.x-2074,at.z-1794)<30)w.waitingCars.push(car);
+   return car;
+  };
+  g.setWantedLevel(4);
+  return g.gameTimeMs() as number;
+ });
+ await page.waitForFunction(start=>(window as any).__game.gameTimeMs()-start>2600,dispatchStarted);
+ expect(await page.evaluate(()=>(window as any).indoorDispatches)).toEqual([]);
+ await page.evaluate(()=>{
+  const g=(window as any).__game;
+  const exit=g.entryExits().pool.find((e:any)=>e.name==='BARBERS'&&e.area===2),[x0,y0,x1,y1]=exit.rect;
+  g.placePlayer((x0+x1)/2,exit.entranceZ-.95,-(y0+y1)/2);
+ });
+ await expect.poll(async()=>(await state(page)).lighting.area,{timeout:30000}).toBe(0);
+ await expect.poll(()=>page.evaluate(()=>(window as any).waitingCars.some((car:{driverless:boolean})=>car.driverless)),{timeout:10000}).toBe(true);
+ expect(errors).toEqual([]);
+});
+
 // RestorePlayerStuffDuringResurrection: CJ killed in his house wakes at a Los Santos hospital in the normal world,
 // the door stack empty; CGameLogic picked that hospital from outside his front door, not the interior's height.
 test('dying indoors respawns CJ outside with the door stack cleared',async({page})=>{

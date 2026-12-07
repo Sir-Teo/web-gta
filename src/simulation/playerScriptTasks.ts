@@ -1,7 +1,7 @@
 import type {NativeAnimation} from '../assets/ifp';
 import type {CarDoorRoute,V2} from '../ped/nativeWalkRoundCar';
 import {PED_ORIGIN_HEIGHT} from './nativeSwim';
-import {achieveHeadingStep,goToPointArrived,goToPointMoveState,nextRoutePoint,slideToCoordStep,SLIDE_DURATION,SLIDE_HEADING_TOLERANCE,type ScriptedPedOrder} from './nativeScriptedPedTasks';
+import {CAR_DOOR_SEEK_SECONDS,achieveHeadingStep,carDoorApproach,goToPointArrived,goToPointMoveState,nextRoutePoint,slideToCoordStep,SLIDE_DURATION,SLIDE_HEADING_TOLERANCE,type ScriptedPedOrder} from './nativeScriptedPedTasks';
 import {NATIVE_PLAYER_HEADING_CHANGE_RATE} from './nativePlayerLocomotion';
 import {FOLLOW_NODE_POINT_RADIUS,FOLLOW_NODE_SLOW_DOWN_DISTANCE,FOLLOW_NODE_TARGET_TOLERANCE} from './nativeFollowNodeRoute';
 import {npcBurstLength,npcBurstPause} from './npcGun';
@@ -43,7 +43,7 @@ type Running=
  /** CTaskComplexSeekEntity on a script ped (TASK_GOTO_CHAR and its kin), as a script ped's gotoPed runs. */
  |{kind:'gotoPed';target:number;radius:number;remaining:number;offset?:{radius:number;angle:number};follow?:boolean;sprint?:boolean;giveUp?:number}
  /** CTaskComplexEnterCarAsPassenger: to the seat's door, then set in. */
- |{kind:'enterPassenger';vehicle:number;seat:number;remaining:number;doorRoute?:CarDoorRoute}
+ |{kind:'enterPassenger';vehicle:number;seat:number;remaining:number;seek:number;doorRoute?:CarDoorRoute}
  /** CTaskComplexUseMobilePhone as his primary task: on the call until TASK_USE_MOBILE_PHONE stops it. */
  |{kind:'mobilePhone'};
 
@@ -74,7 +74,7 @@ export interface PlayerTaskWorld{
  /** The Timed form out of time: set in at the wheel. */
  warpIntoCar?(vehicle:number):void;
  /** GetPositionToOpenCarDoor for a passenger seat of a script car (renderer coordinates), or none. */
- passengerSeat?(vehicle:number,requested:number,from?:{x:number;z:number}):number|undefined;
+ passengerSeat?(vehicle:number,requested:number,from?:PlayerTaskBody['position']):number|undefined;
  passengerDoor?(vehicle:number,seat:number):{x:number;y:number;z:number}|undefined;
  /** CPedGeometryAnalyser's route to the door when the car blocks the direct approach (renderer coordinates). */
  carDoorRoute?(vehicle:number,from:PlayerTaskBody['position'],door:V2,route?:CarDoorRoute):CarDoorRoute|undefined;
@@ -148,6 +148,8 @@ export class PlayerScriptTasks{
  private running?:Running;
  /** A clip left on its last frame, which the next task lets go. */
  private held?:string;
+ /** A clip ending during physics stays visible through the next SCM step. */
+ private finishedAnimation?:string;
  private generation=0;
  constructor(private world:PlayerTaskWorld){}
  /** The kinds the player can carry out; anything else the thread gives up on. */
@@ -158,7 +160,13 @@ export class PlayerScriptTasks{
  /** Whether a task of the script's runs on the player (GET_SCRIPT_TASK_STATUS). */
  get active(){return !!(this.running||this.sequence);}
  /** The named association the script owns, including a pose held after its task ends. */
- get animation(){return this.running?.kind==='playAnim'?this.running.clip:this.held;}
+ get animation(){return this.running?.kind==='playAnim'?this.running.clip:this.held??this.finishedAnimation;}
+ releaseFinishedAnimation(view:PlayerTaskBody['view']){
+  const clip=this.finishedAnimation;
+  if(clip===undefined)return;
+  this.finishedAnimation=undefined;
+  if(view?.reactionName===clip)view.clearReaction();
+ }
  /** A TASK_PLAY_ANIM_NON_INTERRUPTABLE clip runs on him: the in-air event's fall and landing do not take over. */
  get uninterruptable(){return this.running?.kind==='playAnim'&&this.running.uninterruptable;}
  give(order:ScriptedPedOrder,body:PlayerTaskBody){return this.giveSequence([order],false,body,false);}
@@ -169,6 +177,7 @@ export class PlayerScriptTasks{
   // looped named animation, die, swim or phone task (71). A complex sequence itself still has priority 53.
   const first=orders[start],highPriority=!sequence&&(first?.kind==='die'||first?.kind==='mobilePhone'||first?.kind==='playAnim'&&first.loop);
   if(this.world.jetpackRunning?.()&&!highPriority)return false;
+  this.releaseFinishedAnimation(body.view);
   // CTaskSimpleAnim::MakeAbortable on the command event: the clip the old task plays blends out, a looped one too.
   if(this.running?.kind==='playAnim'&&body.view?.reactionName===this.running.clip)body.view.clearReaction();
   this.sequence={orders:[...orders],at:Math.min(Math.max(0,start),orders.length),repeat,sequence};
@@ -184,6 +193,7 @@ export class PlayerScriptTasks{
  clear(body:PlayerTaskBody){
   if(this.running?.kind==='chat'&&body.view?.reactionName==='idle_chat')body.view.clearReaction();
   if(this.running?.kind==='gunAt')this.world.aimAt?.(undefined);
+  this.releaseFinishedAnimation(body.view);
   const clip=this.animation;
   if(clip!==undefined&&body.view?.reactionName===clip)body.view.clearReaction();
   this.endCarTask();
@@ -261,7 +271,7 @@ export class PlayerScriptTasks{
    case 'enterCar':
     // TASK_ENTER_CAR_AS_PASSENGER (WUZI5 walks CJ round to Woozie's passenger door): the walk to the seat's door and
     // the set-in, as a script ped boards. Resolve a free passenger seat before starting the approach.
-    if(order.seat!=='driver'){this.running={kind:'enterPassenger',vehicle:order.vehicle,seat:order.seat,remaining:order.seconds};break;}
+    if(order.seat!=='driver'){this.running={kind:'enterPassenger',vehicle:order.vehicle,seat:order.seat,remaining:order.seconds,seek:CAR_DOOR_SEEK_SECONDS};break;}
     this.running={kind:'enterCar',vehicle:order.vehicle,remaining:order.seconds,started:false};break;
    case 'leaveCar':this.running={kind:'leaveCar',vehicle:order.vehicle,immediately:order.immediately,started:false};break;
    case 'carTempAction':case 'carDriveToCoord':this.running={kind:'carTask',order,started:false};break;
@@ -370,9 +380,12 @@ export class PlayerScriptTasks{
     const door=seat===undefined?undefined:this.world.passengerDoor?.(o.vehicle,seat);
     if(seat===undefined||!door){this.next(body);return {kind:'hold'};}
     if(o.remaining!==Number.POSITIVE_INFINITY)o.remaining-=dt;
+    o.seek-=dt;
     const gx=door.x-q.x,gz=door.z-q.z,distance=Math.hypot(gx,gz);
+    const approach=carDoorApproach(distance,q.y+PED_ORIGIN_HEIGHT-door.y,body.speed*dt);
     // At the door, or out of time (the timed task sets him in): CTaskSimpleCarSetPedInAsPassenger.
-    if(o.remaining<=0||goToPointArrived(distance,undefined,.5,body.speed*dt)){if(!this.world.warpIntoCarAsPassenger?.(o.vehicle,seat))this.next(body);return {kind:'hold'};}
+    if(o.remaining<=0||approach==='reached'){if(!this.world.warpIntoCarAsPassenger?.(o.vehicle,seat))this.next(body);return {kind:'hold'};}
+    if(o.seek<=0||approach==='missed'){this.next(body);return {kind:'hold'};}
     // Round the car first when it stands between him and the door, as a script ped goes.
     const route=o.doorRoute=this.world.carDoorRoute?.(o.vehicle,q,door,o.doorRoute);
     const via=route?.points[route.at]??door;
@@ -472,12 +485,22 @@ export class PlayerScriptTasks{
    case 'playAnim':{
     const view=body.view;
     if(o.phase==='loading')return {kind:'hold'};
-    if(o.phase==='ready'&&view){view.playReaction(o.clip,o.loop||o.hold?Number.POSITIVE_INFINITY:undefined,false,0,o.loop);o.phase='playing';o.elapsed=0;return {kind:'hold'};}
+    if(o.phase==='ready'&&view){
+     this.releaseFinishedAnimation(view);
+     // Let the task observe the last frame, even when several physics slices run before SCM.
+     view.playReaction(o.clip,Number.POSITIVE_INFINITY,false,0,o.loop);
+     o.phase='playing';o.elapsed=0;
+     return {kind:'hold'};
+    }
     o.elapsed+=dt;o.remaining-=dt;
     // The clip ends when its own time does, which a script can stop or move; the task's time is the clock's.
     const replaced=view?.reactionName!==o.clip,ended=!o.loop&&!(o.hold&&o.release)&&(view?.reactionProgress??1)>=1;
     if(o.remaining<=0||replaced||ended){
-     if(!replaced&&view){if(o.hold&&!o.release)this.held=o.clip;else view.clearReaction();}
+     if(!replaced&&view){
+      if(o.hold&&!o.release)this.held=o.clip;
+      else if(ended)this.finishedAnimation=o.clip;
+      else view.clearReaction();
+     }
      this.next(body);
     }
     return {kind:'hold'};

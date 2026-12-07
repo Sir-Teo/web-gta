@@ -29,10 +29,27 @@ function markAreas(ids:Set<number>,left:number,bottom:number,right:number,top:nu
 export function worldPaths(source:Pick<Awaited<ReturnType<typeof openStaticWorld>>,'file'|'entry'>){
  const areas=new Map<number,PathArea>();pathAreaMaps.add(areas);
  const pending=new Map<number,Promise<PathArea>>();
+ const readArea=(id:number)=>{
+  const loaded=areas.get(id);if(loaded)return Promise.resolve(loaded);
+  let load=pending.get(id);
+  if(!load){
+   const entry=source.entry(`nodes${id}.dat`);
+   if(!entry)return undefined;
+   load=readImgEntry(source.file,entry).then(bytes=>readPathNodes(bytes,id)).finally(()=>pending.delete(id));
+   pending.set(id,load);
+  }
+  return load;
+ };
  let latest:Set<number>|undefined;
  return {areas,hasArea(x:number,z:number){
   const column=gridIndex(x),row=gridIndex(-z);
   return column>=0&&column<8&&row>=0&&row<8&&areas.has(row*8+column);
+ },async readAreasNear(x:number,z:number,radius:number){
+  // A placement query can target a street outside the current traffic neighbourhood during a doorway transfer.
+  const needed=new Set<number>();
+  markAreas(needed,gridIndex(x-radius),gridIndex(-z-radius),gridIndex(x+radius),gridIndex(-z+radius));
+  const results=await Promise.all([...needed].map(readArea));
+  return results.filter((area):area is PathArea=>area!==undefined);
  },async loadAround(x:number,z:number,missionVehicles:readonly PathFocus[]=[]){
   const needed=new Set<number>(),column=gridIndex(x),row=gridIndex(-z);
   markAreas(needed,column-1,row-1,column+1,row+1);
@@ -42,13 +59,7 @@ export function worldPaths(source:Pick<Awaited<ReturnType<typeof openStaticWorld
   latest=needed;
   for(const id of needed){
    if(areas.has(id))continue;
-   let load=pending.get(id);
-   if(!load){
-    const entry=source.entry(`nodes${id}.dat`);
-    if(!entry)continue;
-    load=readImgEntry(source.file,entry).then(bytes=>readPathNodes(bytes,id)).finally(()=>pending.delete(id));
-    pending.set(id,load);
-   }
+   const load=readArea(id);if(!load)continue;
    const area=await load;
    if(latest!==needed)return;
    areas.set(id,area);pathAreaLoaded.hook?.(areas,id);

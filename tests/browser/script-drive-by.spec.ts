@@ -23,11 +23,19 @@ test('a script rider fires its Tec-9 at a car-relative point, spends its ammo, a
   body.setRotation(turn,true);body.setNextKinematicRotation(turn);
   const at=body.translation();
   w.givePedWeapon(h,32,3);w.setPedAccuracy(h,100);
-  w.givePedScriptedTask(h,{kind:'driveBy',targetPed:-1,targetVehicle:t,x:.25,y:0,z:0,radius:25,type:0,rightHandCarSeat:true,fireRate:100},op);
+  w.givePedScriptedTask(h,{kind:'driveBy',targetPed:-1,targetVehicle:t,x:.25,y:0,z:0,radius:25,type:4,rightHandCarSeat:true,fireRate:100},op);
   return {type:w.pedActiveWeapon(h).type,ammo:w.pedWeaponAmmo(h,32),aim:{x:at.x,y:at.y,z:at.z-.25}};
  },{h:rider,c:made.car,t:made.target,op:DRIVE_BY});
  expect(arm).toMatchObject({type:32,ammo:3});
- await page.waitForFunction(h=>(window as any).__game.missionForProfiling().runtime.world.pedIsShooting(h),rider,{timeout:60000});
+ const armedAt=await page.evaluate(()=>(window as any).__game.gameTimeMs() as number);
+ await page.waitForFunction(start=>(window as any).__game.gameTimeMs()-start>1000,armedAt);
+ expect(await page.evaluate(h=>(window as any).__game.missionForProfiling().peds.entity(h).driveBy.shots,rider)).toBe(0);
+ await page.evaluate(({h,t,op})=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.givePedScriptedTask(h,{kind:'driveBy',targetPed:-1,targetVehicle:t,x:.25,y:0,z:0,radius:25,type:8,rightHandCarSeat:true,fireRate:100},op);
+ },{h:rider,t:made.target,op:DRIVE_BY});
+ // The shooting flag pulses for one simulation step and can clear before a browser frame observes it.
+ await page.waitForFunction(h=>(window as any).__game.missionForProfiling().peds.entity(h)?.driveBy?.shots>0,rider,{timeout:60000});
  const aim=await page.evaluate(h=>(window as any).__game.missionForProfiling().peds.entity(h).driveBy.aimPoint,rider);
  for(const axis of ['x','y','z'] as const)expect(aim[axis]).toBeCloseTo(arm.aim[axis],3);
  await expect.poll(health,{timeout:60000}).toBeLessThan(before);
@@ -122,6 +130,48 @@ test('a zero-offset drive-by traces through the live target spine, not its scrip
  expect(miss(round.spine)).toBeLessThan(.001);
  expect(miss(round.origin)).toBeGreaterThan(.1);
  expect(errors).toEqual([]);
+});
+
+test('a scripted drive-by uses the moving player’s speed to calculate incoming shot spread',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const car=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position,R=g.RAPIER,ground=p.y+18;
+  g.sim.world.createCollider(R.ColliderDesc.cuboid(36,.5,36).setTranslation(p.x,ground-.5,p.z));
+  g.placePlayer(p.x,ground+.05,p.z);
+  return m.vehicles.create(492,{x:p.x+11,y:-p.z,z:ground+.6},90);
+ });
+ await page.waitForFunction(c=>!!(window as any).__game.missionForProfiling().vehicles.entity(c)?.car.body.isEnabled(),car);
+ const rider=await page.evaluate(c=>(window as any).__game.missionForProfiling().peds.createInCar(8,'MALE01',c,0),car);
+ await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),rider);
+ await page.keyboard.down('KeyW');
+ try{
+  await page.waitForFunction(()=>(window as any).__game.sim.player.speed>1.5);
+  await page.evaluate(async({car,rider})=>{
+   const gunPath='/src/simulation/npcGun.ts',dataPath='/src/weapons/weaponData.ts';
+   const [{npcShotEnd},{nativeWeaponInfo}]=await Promise.all([import(gunPath),import(dataPath)]);
+   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,weapons=g.weapons();
+   const player=w.getPlayerChar(0),offset={x:.1,y:0,z:0},body=m.vehicles.entity(car).car.body;
+   w.freezeVehiclePosition(car,true);
+   const bulletLine=weapons.npcBulletLine,random=Math.random;
+   Math.random=()=>.75;
+   weapons.npcBulletLine=function(from:any,direction:any,range:number,ignored:any){
+    if(ignored?.handle!==body.handle)return bulletLine.call(this,from,direction,range,ignored);
+    Math.random=random;weapons.npcBulletLine=bulletLine;
+    const {position}=m.driveByTarget({kind:'ped',handle:player,offset});
+    const info=nativeWeaponInfo(weapons.native,32)!,speed=g.sim.player.speed/50;
+    const expected=npcShotEnd(from,position,info,25,{targetIsPlayer:true,targetSpeed:speed},()=>.75);
+    g.__driveBySpread={speed,error:Math.hypot(from.x+direction.x*range-expected.x,from.y+direction.y*range-expected.y,from.z+direction.z*range-expected.z)};
+    return undefined;
+   };
+   w.givePedWeapon(rider,32,1);w.setPedAccuracy(rider,25);
+   w.givePedScriptedTask(rider,{kind:'driveBy',targetPed:player,targetVehicle:-1,...offset,radius:40,type:8,rightHandCarSeat:true,fireRate:100},0x0713);
+  },{car,rider});
+  const spread=await (await page.waitForFunction(()=>(window as any).__game.__driveBySpread,undefined,{timeout:10000})).jsonValue();
+  expect(spread.speed).toBeGreaterThan(.03);
+  expect(spread.error).toBeLessThan(.0001);
+ }finally{await page.keyboard.up('KeyW');}
 });
 
 test('a drive-by sequence waits for boarding and advances when the target leaves abort range',async({page})=>{

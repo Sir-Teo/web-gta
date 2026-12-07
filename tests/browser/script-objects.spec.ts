@@ -39,6 +39,55 @@ test('an object the script makes is drawn where the script puts it',async({page}
  expect(drawn.position).not.toBe(null);
  expect(Math.hypot(drawn.position!.x-drawn.expected.x,drawn.position!.y-drawn.expected.y,drawn.position!.z-drawn.expected.z)).toBeLessThan(.001);
 
+ // Attachments and script animation can supply a matrix while the stored Euler angles stay at zero.
+ const visibleYaw=()=>page.evaluate(handle=>{
+  const views=(window as any).__game.scriptObjectViews();
+  return [views.groupFor(handle).quaternion.y,views.bodyOf(handle).rotation().y].map(y=>Math.abs(y));
+ },made.handle);
+ await page.evaluate(handle=>{
+  const objects=(window as any).__game.missionForProfiling().runtime.game.objects;
+  objects.at(handle).matrix={right:{x:0,y:1,z:0},forward:{x:-1,y:0,z:0},up:{x:0,y:0,z:1}};
+ },made.handle);
+ await expect.poll(async()=>Math.min(...await visibleYaw())).toBeGreaterThan(.7);
+ const repeatedPoseWrites=await page.evaluate(handle=>{
+  const game=(window as any).__game,mission=game.missionForProfiling(),views=game.scriptObjectViews();
+  const object=mission.runtime.game.objects.at(handle),quaternion=views.groupFor(handle).quaternion;
+  const copy=quaternion.copy;
+  let writes=0;
+  quaternion.copy=function(source:typeof quaternion){writes++;return copy.call(this,source);};
+  try{
+   for(let i=0;i<10;i++){
+    object.matrix=structuredClone(object.matrix);
+    views.update(mission.scriptObjects(),0);
+   }
+   return writes;
+  }finally{quaternion.copy=copy;}
+ },made.handle);
+ expect(repeatedPoseWrites).toBe(0);
+ await page.evaluate(handle=>{
+  const objects=(window as any).__game.missionForProfiling().runtime.game.objects;
+  objects.setRotation(handle,0,0,0);
+ },made.handle);
+ await expect.poll(async()=>Math.max(...await visibleYaw())).toBeLessThan(.001);
+ const dynamicTilt=await page.evaluate(handle=>{
+  const game=(window as any).__game,mission=game.missionForProfiling(),views=game.scriptObjectViews();
+  const objects=mission.runtime.game.objects,object=objects.at(handle),body=views.bodyOf(handle);
+  const update=()=>views.update(mission.scriptObjects(),0);
+  objects.setDynamic(handle,true);
+  update();
+  object.matrix={right:{x:1,y:0,z:0},forward:{x:0,y:Math.SQRT1_2,z:Math.SQRT1_2},up:{x:0,y:-Math.SQRT1_2,z:Math.SQRT1_2}};
+  update();
+  const before=Math.abs(body.rotation().x);
+  objects.setRotation(handle,0,0,0);
+  update();
+  const after=Math.abs(body.rotation().x);
+  objects.setDynamic(handle,false);
+  update();
+  return {before,after};
+ },made.handle);
+ expect(dynamicTilt.before).toBeGreaterThan(.38);
+ expect(dynamicTilt.after).toBeLessThan(.001);
+
  // Moving the object in the script moves what is drawn, and deleting it takes the drawing away.
  const moved=await page.evaluate(async({handle}:{handle:number})=>{
   const game=(window as any).__game,mission=game.missionForProfiling();

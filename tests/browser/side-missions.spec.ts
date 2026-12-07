@@ -27,6 +27,57 @@ const moveCar=(page:Page,car:number,at:{x:number;y:number;z:number})=>page.evalu
  const w=(window as any).__game.missionForProfiling().runtime.world;w.setVehicleCoordinates(car,at.x,at.y,at.z<=-100?w.groundZForCoord(at.x,at.y):at.z);
 },{car,at});
 
+test('Paramedic releases street recruits on start and restores recruitment on cancel',async({page})=>{
+ test.setTimeout(180000);
+ const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ await atTheWheel(page,416);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.stats.set(68,1000));
+ await page.waitForFunction(()=>(window as any).__game.missionForProfiling().runtime.world.maxGroupMembers()>0);
+ const initialRecruit=await page.evaluate(async()=>{
+  const g=(window as any).__game,crowd=g.pedestrians(),p=g.sim.player.position;
+  const built=await crowd.spawnPassenger('fam1',{x:p.x+12,y:p.y,z:p.z},0,false,{health:100,gang:1});
+  if(!built)throw new Error('The street recruit could not spawn.');
+  const ped=crowd.people.at(-1);
+  return crowd.groupControl('forward',{handle:ped.collider.handle,range:20});
+ });
+ expect(initialRecruit).toBe('joined');
+ const groupSize=()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.groupSize(0).members);
+ expect(await groupSize()).toBe(1);
+ const toggleParamedic=async()=>{
+  await page.keyboard.down('Digit2');
+  await page.waitForTimeout(600);
+  await page.keyboard.up('Digit2');
+ };
+ const gangLimit=()=>page.evaluate(()=>(window as any).__game.pedestrians().scriptGangLimit);
+ expect(await gangLimit()).toBe(99);
+ await toggleParamedic();
+ await expect.poll(async()=>(await mission(page)).threads,{timeout:30000}).toContain('AMBULAN');
+ await expect.poll(gangLimit).toBe(0);
+ expect(await groupSize()).toBe(0);
+ await expect(page.locator('.mission-timers')).toBeVisible({timeout:15000});
+ await toggleParamedic();
+ await expect.poll(async()=>(await mission(page)).threads,{timeout:30000}).not.toContain('AMBULAN');
+ await expect(page.locator('.mission-timers')).toBeHidden();
+ expect(await gangLimit()).toBe(99);
+ await page.keyboard.press('KeyF',{delay:150});
+ await page.waitForFunction(()=>!(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1),undefined,{timeout:15000});
+ const handle=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position;
+  return m.peds.create(8,105,{x:p.x+3,y:-p.z,z:p.y});
+ });
+ await page.waitForFunction(h=>{
+  const m=(window as any).__game.missionForProfiling();
+  return m.runtime.world.maxGroupMembers()>0&&!!m.peds.entity(h);
+ },handle,{timeout:30000});
+ const join=await page.evaluate(h=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),ped=m.peds.entity(h);
+  return g.pedestrians().groupControl('forward',{handle:ped.collider.handle,range:20});
+ },handle);
+ expect(join).toBe('joined');
+ expect((await mission(page)).gaveUp).toEqual([]);
+ expect(errors).toEqual([]);
+});
+
 test('the Boxville burglary job opens only tagged doors and closes them when time runs out',async({page},testInfo)=>{
  test.setTimeout(180000);
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
@@ -318,6 +369,43 @@ for(const [model,thread] of [[416,'AMBULAN'],[596,'COPCAR']] as const){
   expect(errors).toEqual([]);
  });
 }
+
+test('Vigilante awards the armour upgrade once across a browser reload',async({page})=>{
+ test.setTimeout(240000);
+ const reward=()=>page.evaluate(()=>{
+  const g=(window as any).__game,{runtime}=g.missionForProfiling(),space=runtime.scriptSpace;
+  return {maxArmour:runtime.game.playerInfo.maxArmour,armour:g.sim.player.armour,money:g.sim.money,kills:runtime.game.stats.get(152),highestLevel:runtime.game.stats.get(157),
+   completed:new DataView(space.buffer,space.byteOffset,space.byteLength).getInt32(1488*4,true)};
+ });
+ const finishWave12=async()=>{
+  await page.keyboard.press('Digit2',{delay:600});
+  await page.waitForFunction(()=>{
+   const {runtime}=(window as any).__game.missionForProfiling();
+   return runtime.active.some(({thread}:any)=>thread.name==='COPCAR'&&thread.locals.getInt32(266*4,true)===604);
+  });
+  await page.evaluate(()=>{
+   const {runtime}=(window as any).__game.missionForProfiling(),space=runtime.scriptSpace;
+   const {thread}=runtime.active.find(({thread}:any)=>thread.name==='COPCAR');
+   // Enter the original wave payout branch after staging twelve completed waves.
+   thread.locals.setInt32(51*4,11,true);
+   new DataView(space.buffer,space.byteOffset,space.byteLength).setInt32(8227*4,12,true);
+   runtime.game.stats.increment(152,78);
+   thread.ip=thread.base+(2935734-2921766);
+  });
+ };
+
+ await atTheWheel(page,596);
+ const initial=await reward();
+ expect(initial).toMatchObject({maxArmour:100,completed:0});
+ await finishWave12();
+ await expect.poll(reward).toEqual({maxArmour:150,armour:150,completed:1,money:initial.money+7200,kills:78,highestLevel:12});
+
+ await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+ await atTheWheel(page,596);
+ await expect.poll(reward).toMatchObject({maxArmour:150,completed:1,money:initial.money+7200,kills:78,highestLevel:12});
+ await finishWave12();
+ await expect.poll(reward).toMatchObject({maxArmour:150,completed:1,money:initial.money+14400,kills:156,highestLevel:12});
+});
 
 test('a later Vigilante wave gives both suspect cars the same route seed and convoy flag',async({page})=>{
  test.setTimeout(180000);

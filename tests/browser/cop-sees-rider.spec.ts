@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {endStoryMission,stageGroveStreet} from './freeRoam';
 
 test('a foot cop sees and shoots CJ on the bike he rides, and a wall still hides him',async({page})=>{
  test.setTimeout(180000);await page.goto('/models.html');const result=await page.evaluate(async()=>{
@@ -35,4 +36,32 @@ test('a foot cop sees and shoots CJ on the bike he rides, and a wall still hides
  expect(result.walled).toBe(false);
 expect(result.shot).toBeGreaterThan(0);
 expect(result.protected).toBe(true);
+});
+
+test('a foot cop sees CJ through the passenger side of a car',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
+ await stageGroveStreet(page);
+ await page.waitForFunction(()=>(window as any).__game.state().pedestrians?.ready,undefined,{timeout:60000});
+ const handle=await page.evaluate(()=>(window as any).__game.missionForProfiling().vehicles.create(492,{x:2512,y:-1680,z:-100},0));
+ await page.waitForFunction(handle=>(window as any).__game.missionForProfiling().vehicles.entity(handle)?.wheelTouchedGround,handle);
+ await page.evaluate(handle=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCarAsPassenger(1,handle,0),handle);
+ await page.waitForFunction(handle=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1)===handle,handle);
+ const observed=await page.evaluate(async handle=>{
+  const g=(window as any).__game,crowd=g.pedestrians(),car=g.missionForProfiling().vehicles.entity(handle);
+  const p=g.sim.player.position,x=p.x+3,z=p.z,y=g.groundAt(x,z,p.y+5);
+  if(y===null||!await g.placeCop(x,y+.05,z))throw Error('Could not place the observing officer');
+  const officer=crowd.people.find((ped:any)=>ped.officer);
+  const see=()=>crowd.spotTarget(officer,p,g.fleet().cars).visible;
+  const clear=see();
+  const wall=g.sim.world.createCollider(g.RAPIER.ColliderDesc.cuboid(.1,2,2).setTranslation(x-1,y+1,z));
+  // Publish the temporary wall to the same scene query used by the live officer.
+  g.sim.refreshCollisionQueries();
+  const blocked=see();
+  g.sim.world.removeCollider(wall,false);
+  return {clear,blocked,seated:!g.sim.playerCollider.isEnabled(),driver:car.occupied};
+ },handle);
+ expect(observed).toEqual({clear:true,blocked:false,seated:true,driver:false});
 });

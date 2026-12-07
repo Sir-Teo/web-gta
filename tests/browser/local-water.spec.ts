@@ -233,17 +233,20 @@ test('boat depth keeps water out of the hull while preserving its transparent ma
   const source={color:[0,0,1],opacity:.5};
   const draw=(detail=false)=>{water.update(0,source,undefined,0,detail?camera.position:undefined);renderer.render(scene,camera);};
   const bow=()=>sample(60,80),stern=()=>sample(60,45),side=()=>sample(84,45);
+  let depth:ReturnType<typeof attachBoatWaterDepth>;
   try{
    surface(0);draw();const flooded=bow();
-   const release=attachBoatWaterDepth(hull,472);
+   depth=attachBoatWaterDepth(hull,472);
    draw();const repelled=[bow(),stern(),side()];
    draw(true);const detailed=[bow(),stern(),side()];
    hull.rotation.y=Math.PI/2;draw();const rotated=[bow(),sample(45,60)];
    hull.rotation.y=0;hull.position.y=-1;draw();const submerged=bow();
    hull.position.y=0;hull.visible=false;draw();const hidden=bow();
-   hull.visible=true;release();draw();const removed=bow();
-   return {flooded,repelled,detailed,rotated,submerged,hidden,removed,gameplayHeight:water.levels.level(0,0)};
-  }finally{water.dispose();deck.geometry.dispose();deck.material.dispose();renderer.dispose();}
+   hull.visible=true;deck.material.opacity=0;depth.setVisible(false);draw();const faded=bow();
+   deck.material.opacity=.5;depth.setVisible(true);draw();const restored=bow();
+   depth.dispose();draw();const removed=bow();
+   return {flooded,repelled,detailed,rotated,submerged,hidden,faded,restored,removed,gameplayHeight:water.levels.level(0,0)};
+  }finally{depth?.dispose();water.dispose();deck.geometry.dispose();deck.material.dispose();renderer.dispose();}
  });
  const near=(actual:number[],expected:number[])=>{for(let c=0;c<3;c++)expect(Math.abs(actual[c]-expected[c])).toBeLessThanOrEqual(1);};
  near(pixels.flooded,[0,64,128]);
@@ -256,6 +259,8 @@ test('boat depth keeps water out of the hull while preserving its transparent ma
  near(pixels.rotated[1],pixels.repelled[0]);
  near(pixels.submerged,pixels.flooded);
  near(pixels.hidden,[0,0,128]);
+ near(pixels.faded,pixels.hidden);
+ near(pixels.restored,pixels.repelled[0]);
  near(pixels.removed,pixels.flooded);
  expect(pixels.gameplayHeight).toBe(0);
  expect(errors).toEqual([]);

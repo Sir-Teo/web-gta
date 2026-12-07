@@ -4,8 +4,9 @@ export const NATIVE_SIREN_MODELS:ReadonlySet<number>=new Set([407,416,423,427,43
  * holding the horn sounds it, a tap shorter than four frames toggles bSirenOrAlarm on siren vehicles. Call once per game frame. */
 export class NativeHornInput {
  private history=[false,false,false,false,false];private current=0;
- process(vehicle:{horn:{counter:number};siren:boolean},held:boolean,usesSiren:boolean){
+ process(vehicle:{horn:{counter:number};siren:boolean}|undefined,held:boolean,usesSiren:boolean){
   this.current=(this.current+1)%5;this.history[this.current]=held;
+  if(!vehicle)return;
   const now=this.history[this.current],previous=this.history[(this.current+4)%5],oldest=this.history[(this.current+1)%5];
   if(usesSiren){
    if(now)vehicle.horn.counter=previous?1:0;

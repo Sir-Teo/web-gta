@@ -96,6 +96,134 @@ test('a passenger can reach the door when a standing pedestrian is in the way',a
  expect(bystander).toMatchObject({health:100,task:'standStill'});
 });
 
+test('an ambulance passenger walks round a wall before reaching the door',async({page})=>{
+ test.setTimeout(95000);
+ await page.addInitScript(()=>localStorage.setItem('web-gta.progress.v1',JSON.stringify({
+  version:1,cityUnlocked:3,savedLocation:{x:2510,y:-1680,z:13.2,heading:0,timeMinutes:580},
+ })));
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await page.waitForFunction(()=>{
+  const game=(window as any).__game,state=game?.state();
+  return game?.pedestrians()?.catalog&&game.missionForProfiling()?.snapshot().started&&state.player.grounded&&!state.terrainHold;
+ },undefined,{timeout:30000});
+ const car=await page.evaluate(()=>{
+  const game=(window as any).__game,m=game.missionForProfiling(),{RAPIER,sim}=game;
+  // Isolate the ambulance and its route on a flat surface above the street.
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(22,.2,22).setTranslation(2510,18.8,1680));
+  return m.vehicles.create(416,{x:2512,y:-1680,z:19},0);
+ });
+ await page.waitForFunction(handle=>{
+  const car=(window as any).__game.missionForProfiling().vehicles.entity(handle);
+  return car?.body.isEnabled()&&Math.abs(car.body.linvel().y)<.05;
+ },car,{timeout:15000});
+ const rider=await page.evaluate(car=>{
+  const game=(window as any).__game,m=game.missionForProfiling(),{RAPIER,sim}=game;
+  const door=game.pedestrians().resolveScriptVehicle(car).doorPoint(0);
+  // The wall crosses the approach. Its nearer end leaves enough room to go around on foot.
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(.1,1.5,3.5).setTranslation(door.x+2.4,20.5,door.z+1.9));
+  return m.peds.create(4,'MALE01',{x:door.x+5,y:-door.z+1.8,z:19});
+ },car);
+ await page.waitForFunction(rider=>!!(window as any).__game.missionForProfiling().peds.entity(rider)?.actor,rider);
+ await page.evaluate(({car,rider})=>{
+  const world=(window as any).__game.missionForProfiling().runtime.world;
+  world.givePedScriptedTask(rider,{kind:'enterCarAsPassenger',vehicle:car,seat:0,time:-2},0x05ca);
+ },{car,rider});
+ await page.waitForFunction(rider=>{
+  const p=(window as any).__game.missionForProfiling().peds.entity(rider);
+  return p?.walkRound?.phase==='follow'&&!!p.walkRound.route.route.length;
+ },rider,{timeout:6000});
+ await expect.poll(()=>page.evaluate(rider=>(window as any).__game.missionForProfiling().peds.rideOf(rider),rider),
+  {timeout:9500}).toEqual({vehicle:car,seat:0});
+});
+
+test('the player and an NPC must reach the floor of the ambulance door before boarding',async({page})=>{
+ test.setTimeout(95000);
+ await page.addInitScript(()=>localStorage.setItem('web-gta.progress.v1',JSON.stringify({
+  version:1,cityUnlocked:3,savedLocation:{x:2510,y:-1680,z:13.2,heading:0,timeMinutes:580},
+ })));
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,s=g?.state();
+  return g?.pedestrians()?.catalog&&g.missionForProfiling()?.snapshot().started&&s.player.grounded&&!s.terrainHold;
+ },undefined,{timeout:30000});
+ const car=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),{RAPIER,sim}=g;
+  for(const y of [19,24])sim.world.createCollider(RAPIER.ColliderDesc.cuboid(20,.2,20).setTranslation(2510,y-.2,1680));
+  return m.vehicles.create(416,{x:2512,y:-1680,z:24},0);
+ });
+ await page.waitForFunction(handle=>{
+  const c=(window as any).__game.missionForProfiling().vehicles.entity(handle);
+  return c?.body.isEnabled()&&Math.abs(c.body.linvel().y)<.05;
+ },car,{timeout:15000});
+ const actors=await page.evaluate(car=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),vehicle=g.pedestrians().resolveScriptVehicle(car);
+  const front=vehicle.doorPoint(0),rear=vehicle.doorPoint(1);
+  const rider=m.peds.create(4,'MALE01',{x:front.x+.25,y:-front.z,z:19});
+  g.placePlayer(rear.x-.25,19,rear.z);
+  return {car,rider,front,rear};
+ },car);
+ await page.waitForFunction(({rider})=>{
+  const g=(window as any).__game,p=g.missionForProfiling().peds.entity(rider)?.actor?.player;
+  return p?.position.y<20&&g.sim.player.grounded&&!g.state().terrainHold;
+ },actors,{timeout:15000});
+ const order=()=>page.evaluate(({car,rider})=>{
+  const g=(window as any).__game,w=g.missionForProfiling().runtime.world;
+  w.setPlayerControl(0,false);
+  w.givePedScriptedTask(rider,{kind:'enterCarAsPassenger',vehicle:car,seat:0,time:-2},0x05ca);
+  w.givePedScriptedTask(1,{kind:'enterCarAsPassenger',vehicle:car,seat:1,time:-2},0x05ca);
+  return g.gameTimeMs() as number;
+ },actors);
+ const start=await order();
+ await page.waitForFunction(s=>(window as any).__game.gameTimeMs()>=s+1000,start,{timeout:12000});
+ const occupants=()=>page.evaluate(({car})=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  return [w.pedInPassengerSeat(car,0),w.pedInPassengerSeat(car,1)];
+ },actors);
+ expect(await occupants()).toEqual([-1,-1]);
+
+ await page.evaluate(({rider,front,rear})=>{
+  const g=(window as any).__game,m=g.missionForProfiling();
+  g.pedestrians().placeScriptedPed(m.peds.entity(rider),{x:front.x+.25,y:24,z:front.z,recoverFromOverlap:true});
+  g.placePlayer(rear.x-.25,24,rear.z);
+ },actors);
+ await order();
+ await expect.poll(occupants,{timeout:8000}).toEqual([actors.rider,1]);
+});
+
+test('scripted passengers end their approach when the vehicle is outside the seek range',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return g?.pedestrians()?.catalog&&g.state().player.grounded&&!g.state().terrainHold;
+ },undefined,{timeout:30000});
+ const actors=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position;
+  // A flat pad keeps both passengers and the distant ambulance on the same floor.
+  g.sim.world.createCollider(g.RAPIER.ColliderDesc.cuboid(45,.2,10).setTranslation(p.x+30,39.8,p.z));
+  g.placePlayer(p.x,40,p.z);
+  const car=m.vehicles.create(416,{x:p.x+60,y:-p.z,z:40},0);
+  const rider=m.peds.create(4,'MALE01',{x:p.x+2,y:-p.z,z:40});
+  return {car,rider};
+ });
+ await page.waitForFunction(({car,rider})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),vehicle=m.vehicles.entity(car);
+  return vehicle?.body.isEnabled()&&Math.abs(vehicle.body.linvel().y)<.05&&m.peds.entity(rider)?.actor.player.grounded&&g.sim.player.grounded;
+ },actors,{timeout:15000});
+ await page.evaluate(({car,rider})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  w.setPlayerControl(0,false);
+  w.givePedScriptedTask(rider,{kind:'enterCarAsPassenger',vehicle:car,seat:0,time:-2},0x05ca);
+  w.givePedScriptedTask(1,{kind:'enterCarAsPassenger',vehicle:car,seat:1,time:-2},0x05ca);
+ },actors);
+ await expect.poll(()=>page.evaluate(({rider})=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  return [w.scriptTaskStatus(rider,0x05ca),w.scriptTaskStatus(1,0x05ca)];
+ },actors),{timeout:2400}).toEqual([7,7]);
+});
+
 test('timed passenger tasks respect CJ’s seat and claim an empty seat only once',async({page})=>{
  test.setTimeout(95000);
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));

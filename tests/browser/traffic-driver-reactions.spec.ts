@@ -13,6 +13,38 @@ const setup=`
   for(let i=0;i<60;i++)tick();
 `;
 
+test('road placement returns the closest land vehicle nodes beside city streets and docks',async({page})=>{
+ test.setTimeout(90000);await page.goto('/models.html');
+ const result=await page.evaluate(async setup=>{
+  const run=new Function(`return (async()=>{${setup}
+   const nearest=(point,radius,limit)=>{
+    const candidates=[...traffic.paths.areas.values()].flatMap(a=>a.nodes).filter(n=>n.kind==='vehicle'&&!n.water);
+    const expected=candidates.map(({position:[x,y,height]})=>({x,y:height,z:-y,d:Math.hypot(x-point.x,-y-point.z)}))
+     .filter(n=>n.d<=radius).sort((a,b)=>a.d-b.d).slice(0,limit);
+    const actual=traffic.roadNodesNear(point,radius,limit);
+    const coords=nodes=>nodes.map(({x,y,z})=>[x,y,z]);
+    return {expected:coords(expected),actual:coords(actual)};
+   };
+   try{
+    await traffic.paths.loadAround(1450,1740);
+    const city=nearest({x:1450,z:1740},30,3);
+    const wider=nearest({x:1450,z:1740},400,1);
+    await traffic.paths.loadAround(2550,2750);
+    const boat=[...traffic.paths.areas.values()].flatMap(a=>a.nodes).find(n=>n.kind==='vehicle'&&n.water);
+    if(!boat)throw new Error('Expected a loaded boat path');
+    const [x,y]=boat.position;
+    return {city,wider,water:nearest({x,z:-y},0,1)};
+   }finally{traffic.dispose();fleet.dispose();sim.dispose();}
+  })()`);
+  return run();
+ },setup);
+ expect(result.city.expected).toHaveLength(2);
+ expect(result.city.actual).toEqual(result.city.expected);
+ expect(result.wider.expected).toHaveLength(1);
+ expect(result.wider.actual).toEqual(result.wider.expected);
+ expect(result.water).toEqual({expected:[],actual:[]});
+});
+
 test('a driver shot dead is a corpse from the shot on, even if CJ drags him out at once',async({page})=>{
  test.setTimeout(180000);await page.goto('/models.html');
  const result=await page.evaluate(async setup=>{
@@ -83,14 +115,19 @@ test('a ram from the bike CJ rides provokes the driver as a car\'s does',async({
   const run=new Function(`return (async()=>{${setup}
    try{
     const t=traffic,driver=t.drivers.find(d=>d.car===car);t.driverDecisionMaker=()=>3;t.random=()=>.9;t.playerOnMission=()=>false;
-    // A 200 kg stand-in for CJ's bike, 8 units off the car's side and closing at 25 m/s.
-    const at=car.car.body.translation(),bike=sim.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(at.x+8,at.y,at.z).setLinvel(-25,0,0).setGravityScale(0));
+    // Meet the car head-on so the 200 kg stand-in for CJ's bike clears the driver's damage threshold.
+    const at=car.worldPoint({x:0,y:6,z:0}),heading=car.heading();
+    const bike=sim.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(at.x,at.y,at.z)
+     .setLinvel(-32*Math.sin(heading),0,-32*Math.cos(heading)).setGravityScale(0));
     sim.world.createCollider(RAPIER.ColliderDesc.cuboid(.4,.6,1).setMass(200),bike);
     car.playerBikeBody=()=>bike.handle;
+    let damage=0;const react=car.onCollisionDamage;
+    car.onCollisionDamage=(raw,byPlayer)=>{if(byPlayer)damage=Math.max(damage,raw);react(raw,byPlayer);};
     for(let i=0;i<60&&!driver.chase&&!driver.raged&&!driver.fleeScene;i++){t.beforeStep(1/60);for(const c of fleet.cars)c.beforeStep(1/60,{x:0,y:0},false);sim.world.step();for(const c of fleet.cars)c.afterStep?.(1/60);}
-    return {chase:!!driver.chase};
+    return {chase:!!driver.chase,damage};
    }finally{traffic.dispose();fleet.dispose();sim.dispose();}})()`);
   return run();
  },setup);
+ expect(result.damage).toBeGreaterThan(5);
  expect(result.chase).toBe(true);
 });

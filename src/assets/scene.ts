@@ -26,6 +26,7 @@ export type ScenePart = Awaited<ReturnType<typeof readModel>> & {
   sourceIndices?:number[];sourceRefs?:PlacementRef[];placementFormat?:'text'|'binary';definition?:IdeAssociation;timeCounterpart?:string;visibilityBounds?:SceneVisibilityBounds;
 };
 const EMPTY_MODEL = { frames: [], geometries: [], atomics: [], warnings: [] };
+const MAX_SCENE_MODELS = 1024;
 export class NoScenePlacementsError extends AssetFormatError {
   constructor(){super('Scene requires 1–4,096 placements in the selected interior.');}
 }
@@ -42,6 +43,7 @@ export async function readScene(request: SceneRequest,geometryCache?:ModelGeomet
   }
   const counterparts = timeModelCounterparts(request.associations);
   const groups = new Map<string, (typeof rows)[number][]>(), notices = [...placementsData.warnings]; let missingIds = 0;
+  const modelNameFor=(p:IplInstance)=>(p.modelName??byId.get(p.modelId)?.model)?.toLowerCase();
   const collisionSources = await readSceneCollisionSources(request, entries);lap('collisions');
   const collisionModels = collisionSources.models;
   const collisionByName=collisionModels?namedIndex(collisionModels):undefined;
@@ -58,7 +60,7 @@ export async function readScene(request: SceneRequest,geometryCache?:ModelGeomet
   requireAsset(selected.length<=4096,'Scene requires 1–4,096 placements in the selected interior.');
   for (const row of selected) {
     const {placement}=row;
-    const name = (placement.modelName ?? byId.get(placement.modelId)?.model)?.toLowerCase();
+    const name = modelNameFor(placement);
     if (!name) { missingIds++; continue; }
     const group=groups.get(name);
     if(group)group.push(row);
@@ -67,18 +69,45 @@ export async function readScene(request: SceneRequest,geometryCache?:ModelGeomet
   if (request.region) notices.push(`Scene area uses placement origins within ${request.region.radius} units of native XY ${request.region.x}, ${request.region.y}, plus linked LOD ancestors. Objects with distant origins may cross the boundary.`);
   if(request.region?.includeCollisionBounds)notices.push('Area selection also includes intersecting transformed COL bounds. Missing COL bounds use placement origins; visual geometry can extend beyond collision bounds.');
   if (missingIds) notices.push(`${missingIds} placements lack an IDE model definition.`);
-  requireAsset(groups.size<=1024&&[...groups.keys()].filter(name=>!isDistanceBigBuilding(byName.get(name)?.drawDistance)).length<=512, 'Scene exceeds its detailed/distant model limits.');
+  const nearNames=new Set<string>();
+  for(const {placement} of nearby){
+    const name=modelNameFor(placement);
+    if(name)nearNames.add(name);
+  }
+  // Two distant rings may exceed the same budget as a normal window. Keep both detailed regions and
+  // every linked LOD, then discard standalone distant models farthest from both views.
+  const region=request.region,camera=region?.scriptView;
+  let omittedDistant=0;
+  if(camera&&groups.size>MAX_SCENE_MODELS){
+    const lodParents=new Set<string>();
+    for(const {ref} of selected){
+      const target=ref.lodTarget&&byKey.get(key(ref.lodTarget));
+      const name=target&&modelNameFor(target.placement);
+      if(name)lodParents.add(name);
+    }
+    const distant:{name:string;distance:number;placements:number}[]=[];
+    for(const [name,group] of groups){
+      if(nearNames.has(name)||lodParents.has(name)||!isDistanceBigBuilding(byName.get(name)?.drawDistance)||
+         group.some(({ref})=>ref.lodTarget))continue;
+      let distance=Infinity;
+      for(const {placement:{position:[x,y]}} of group){
+        distance=Math.min(distance,Math.hypot(x-region.x,y-region.y),Math.hypot(x-camera.x,y-camera.y));
+      }
+      distant.push({name,distance,placements:group.length});
+    }
+    distant.sort((a,b)=>b.distance-a.distance);
+    for(const {name,placements} of distant.slice(0,groups.size-MAX_SCENE_MODELS)){
+      groups.delete(name);omittedDistant+=placements;
+    }
+    if(omittedDistant)notices.push(`Omitted ${omittedDistant} distant placements from the split-camera window.`);
+  }
+  requireAsset(groups.size<=MAX_SCENE_MODELS&&[...groups.keys()].filter(name=>!isDistanceBigBuilding(byName.get(name)?.drawDistance)).length<=512, 'Scene exceeds its detailed/distant model limits.');
   const modelFiles=request.modelFiles??[],supplements=new Map<string,File>();
   requireAsset(modelFiles.length<=256&&modelFiles.reduce((sum,f)=>sum+f.size,0)<=128*1024*1024,'Supplemental models exceed the 256-file or 128 MiB limit.');
   for(const file of modelFiles){
     const name=file.name.toLowerCase();
     requireAsset(/^[^\\/]+\.dff$/.test(name)&&file.size>0&&file.size<=64*1024*1024,`Invalid supplemental model: ${file.name}.`);
     requireAsset(!supplements.has(name),`Ambiguous supplemental model: ${file.name}.`);supplements.set(name,file);
-  }
-  const nearNames=new Set<string>();
-  for(const {placement} of nearby){
-    const name=(placement.modelName??byId.get(placement.modelId)?.model)?.toLowerCase();
-    if(name)nearNames.add(name);
   }
   const cache = modelCache?.matches(request.file,request.textureFiles) ? modelCache : new ModelReadCache(request.file, entries, request.textureFiles,geometryCache), countedPixels = new Set<ArrayBufferLike>();
   if (cache.externalDictionaries.size) notices.push(`External scene dictionaries override same-name archived dictionaries: ${[...cache.externalDictionaries.keys()].join(', ')}`);
@@ -144,5 +173,5 @@ export async function readScene(request: SceneRequest,geometryCache?:ModelGeomet
   if (collisionPlan.lodTargets) notices.push(`${collisionPlan.lodTargets} resolved LOD replacements are excluded from playable collision.`);
   notices.push('Raw placements only: LOD links, draw distances, collision and streaming are not applied.');
   if(placementsData.timecycleBoxes.length)notices.push(`${placementsData.timecycleBoxes.length} regional timecycle modifiers retained; playable color, fog and regional low-LOD scaling require a local timecycle table.`);
-  return { timings, timecycleBoxes:placementsData.timecycleBoxes, scene, lodLinks, notices, region: request.region ? {...request.region} : undefined, collisionSource: collisionSources.sourceNames.join('; ') || undefined, placementSource, staticPlacementSource, requested: selected.length, omitted: missingIds + missingModels };
+  return { timings, timecycleBoxes:placementsData.timecycleBoxes, scene, lodLinks, notices, region: region ? {...region} : undefined, collisionSource: collisionSources.sourceNames.join('; ') || undefined, placementSource, staticPlacementSource, requested: selected.length, omitted: missingIds + missingModels + omittedDistant };
 }

@@ -5,9 +5,10 @@ import {DIE_IN_CAR_OFFSET_MS,canPedStepOutCar} from '../vehicle/nativeDieInCar';
 import {Matrix4,Quaternion,Vector3} from 'three';
 import {openStaticWorld} from '../assets/staticWorldArchive';
 import {worldPaths} from '../assets/worldPaths';
+import type {PathArea} from '../assets/pathNodes';
 import {pathDirection} from '../assets/pathDirection';
 import {nativeShouldStopForBridge,nativeShouldStopForLight} from '../world/nativeSignalStop';
-import {trafficLinks,trafficSignalApproach,travelLink,type TrafficLink} from './trafficRoute';
+import {trafficJunctionLinks,trafficLinks,trafficSignalApproach,travelLink,type TrafficLink} from './trafficRoute';
 import {generateCarCreationCoors2,newCarCreationCache} from './nativeCarCreationCoors';
 import {approachesPlayer,clampCreationT,laneCountAllows,nodeSpeedCode,randomCarCreationBearing,speedMultiplierFromNodes,stepRoadSpeedMultiplier,randomCarCruiseSpeed,spawnProbabilityPasses} from '../vehicle/nativeRandomCarSpawn';
 import {BMX_MODELS,GAME_SPEED_TO_CARAI_SPEED,DISTANCE_TO_SCAN_FOR_DANGER,SWIRVE_STOP_WAIT_MS,TRY_NOT_TO_TURN_MODELS,carAIJam,forcedCarRouteRandom,initialLaneChangeCountdown,laneChangeCountdown,lanePoint,makeWayForCarWithSiren,nextLaneOnLink,pickNextNodeRandomly,
@@ -486,9 +487,11 @@ export class WorldTraffic {
   d.speedCode=nodeSpeedCode(from.from.flags);
   const areas=this.paths?.areas;if(!areas){d.next=undefined;return;}
   const carDriver='car' in d?d:undefined,vehicle='car' in d?d.car:d.bike;
-  const seededRandom=forcedCarRouteRandom(vehicle.forcedRandomRouteSeed),rand=seededRandom??(()=>Math.floor(Math.random()*0x80000000));
+  const seededRandom=forcedCarRouteRandom(vehicle.forcedRandomRouteSeed),rand=seededRandom??(()=>Math.floor(Math.random()*0x8000));
   const junction=from.to,onFrom=lanes(from),now=this.elapsed*1000;
-  const candidates:NextCandidate<TrafficLink>[]=trafficLinks(areas,junction,true).map(link=>{const l=lanes(link),kind=parkingKind(link.to.behaviour);
+  const candidates=trafficJunctionLinks(areas,junction).map((link):NextCandidate<TrafficLink>|undefined=>{
+   if(!link)return;
+   const l=lanes(link),kind=parkingKind(link.to.behaviour);
    return {value:link,node:{x:link.to.position[0],y:link.to.position[1]},uTurn:sameNode(link.to,from.from),deadEnd:link.to.deadEnd,switchedOff:link.to.switchedOff,
     water:link.to.water,dontWander:link.to.dontWander,behaviour:link.to.behaviour,lanes:l.lanes,oppositeLanes:l.reverseLanes,
     parking:kind&&carDriver?this.parkingAvailability(carDriver,link,kind):undefined};});
@@ -761,11 +764,33 @@ export class WorldTraffic {
   else if(response==='killPedOnFoot'){if(!isKillTaskAppropriate({holdsGun:false,attackerHoldsGun:true}))fleeScene();}
   else if(response==='leaveCarAndFlee'){driver.fled=true;this.onLeaveCarAndFlee?.(car);}
  }
- /** The loaded car path nodes within `maxDistance` of a browser point, nearest first (CPathFind::FindNthNodeClosestToCoors
-  * over the vehicle nodes). Browser x/y/z. */
- roadNodesNear(point:{x:number;z:number},maxDistance:number){
+ /** Loaded land vehicle nodes within a horizontal radius, nearest first in browser coordinates. */
+ roadNodesNear(point:{x:number;z:number},maxDistance:number,limit=Infinity){
+  return this.paths?this.roadNodesWithin(this.paths.areas.values(),point,maxDistance,limit):[];
+ }
+ /** Resolve placement at a destination before traffic has followed the player there. */
+ async loadRoadNodesNear(point:{x:number;z:number},maxDistance:number,limit:number){
   if(!this.paths)return [];
-  return [...this.paths.areas.values()].flatMap(a=>a.nodes).map(n=>({x:n.position[0],y:n.position[2],z:-n.position[1],d:Math.hypot(n.position[0]-point.x,-n.position[1]-point.z)})).filter(n=>n.d<=maxDistance).sort((a,b)=>a.d-b.d);
+  const areas=await this.paths.readAreasNear(point.x,point.z,maxDistance);
+  return this.disposed?[]:this.roadNodesWithin(areas,point,maxDistance,limit);
+ }
+ private roadNodesWithin(areas:Iterable<PathArea>,point:{x:number;z:number},maxDistance:number,limit:number){
+  if(maxDistance<0||limit<1)return [];
+  const nearby:{x:number;y:number;z:number;distanceSquared:number}[]=[];
+  const byDistance=(a:typeof nearby[number],b:typeof nearby[number])=>a.distanceSquared-b.distanceSquared;
+  let cutoff=maxDistance*maxDistance;
+  for(const {nodes,vehicleCount} of areas)for(let i=0;i<vehicleCount;i++){
+   const {position:[x,nativeY,y],water}=nodes[i];
+   if(water)continue;
+   const z=-nativeY,dx=x-point.x,dz=z-point.z,distanceSquared=dx*dx+dz*dz;
+   if(!(distanceSquared<=cutoff))continue;
+   nearby.push({x,y,z,distanceSquared});
+   if(nearby.length>limit){
+    nearby.sort(byDistance);nearby.pop();
+    cutoff=nearby[nearby.length-1].distanceSquared;
+   }
+  }
+  return nearby.sort(byDistance).map(({x,y,z,distanceSquared})=>({x,y,z,d:Math.sqrt(distanceSquared)}));
  }
  dispose(){this.disposed=true;for(const d of this.drivers)this.fleet.removeTrafficCar(d.car);this.drivers=[];for(const {bike} of this.motorcycleDrivers)if(!bike.disposed&&bike.ambientRider)this.fleet.removeVehicle(bike);this.motorcycleDrivers=[];}
 }

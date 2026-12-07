@@ -2,6 +2,7 @@ import {Group,Matrix4,Mesh,MeshBasicMaterial,SphereGeometry,Vector3} from 'three
 import type {Scene} from 'three';
 import {bindAnimation} from '../animation/bind';
 import {modelObject} from '../assets/ModelObjects';
+import {WorldDownloadError} from '../assets/binary';
 import {openWeaponAssets,type WeaponAssets} from './assets';
 import {THROWN_KINDS,weaponById,type WeaponDefinition} from './catalog';
 import {WEAPON_ANIM_GROUPS,WEAPON_FLAG,hasWeaponFlag} from './weaponData';
@@ -16,8 +17,10 @@ const LEFT_WEAPON=new Matrix4().makeRotationX(Math.PI).multiply(new Matrix4().ma
 /** Position the pack on the assembled player's Spine bone, compensating for the rest tilt of Spine1. */
 const PARACHUTE_PACK_BONE=2;
 const PARACHUTE_PACK=new Matrix4().makeTranslation(.24,-.12,0).multiply(new Matrix4().makeRotationY(Math.PI/2));
+const WEAPON_DOWNLOAD_RETRY_MS=2000;
 export class WeaponView {
- private catalog:ReturnType<typeof openWeaponAssets>;
+ private catalog?:ReturnType<typeof openWeaponAssets>;
+ private retryEquipAt?:number;
  private held?:ReturnType<typeof modelObject>;
  private heldPivot?:Group;
  private leftHeld?:ReturnType<typeof modelObject>;
@@ -51,12 +54,10 @@ export class WeaponView {
   if(id===undefined||!owner||this.goggles)return;
   const goggles:WornGoggles={id,owner};this.goggles=goggles;
   const attach=(a:WeaponAssets)=>{if(this.goggles!==goggles||!a.asset||this.disposed)return;const head=owner.hand(5);if(!head)return;const object=modelObject(a.asset.model,a.asset.textures);object.root.traverse(o=>{const index=o.userData.nativeFrame;if(index!==undefined&&a.asset!.model.frames[index].parent<0){o.matrix.identity();o.matrixWorldNeedsUpdate=true;}delete o.userData.nativeFrame;});object.root.rotation.set(0,0,0);object.root.position.set(0,.084,0);head.add(object.root);goggles.object=object;};
-  const cached=this.assets.get(this.key(id));if(cached)attach(cached);else void this.catalog.then(c=>c.load(id)).then(a=>{this.assets.set(this.key(id),a);attach(a);}).catch(e=>{if(!this.disposed)this.error=String(e);});
+  const cached=this.assets.get(this.key(id));if(cached)attach(cached);else void this.loadCatalog().then(c=>c.load(id)).then(a=>{this.assets.set(this.key(id),a);attach(a);}).catch(e=>{if(!this.disposed)this.error=String(e);});
  }
- constructor(private scene:Scene,private character:()=>NativeCharacter|undefined,base:string,private weapons:WeaponSystem){
-  this.catalog=openWeaponAssets(base);void this.catalog.catch(e=>{this.error=String(e);});
-  // update() re-equips when the native skill group differs from the loaded pose.
-  void this.catalog.then(c=>c.weaponData()).then(data=>{if(!this.disposed)weapons.installNative(data);}).catch(e=>{if(!this.disposed)this.error=String(e);});
+ constructor(private scene:Scene,private character:()=>NativeCharacter|undefined,private base:string,private weapons:WeaponSystem){
+  this.loadCatalog();
   scene.add(this.effects);
   // Melee swings play their combo stage's clip from the native group table.
   weapons.meleeClips=combo=>{const m=this.melee(combo);return m?{group:m.file||'ped',hits:m.hits,durations:{attacks:m.attacks.map(c=>c.duration),ground:m.ground?.duration,moving:m.moving?.duration}}:undefined;};
@@ -81,18 +82,28 @@ export class WeaponView {
   };
   weapons.inventory.reloadClipSeconds=(id,crouched)=>{const a=this.current();if(!a||this.selected!==id)return undefined;return (crouched?a.crouchReloadClip??a.reloadClip:a.reloadClip)?.duration;};
  }
+ private loadCatalog(){
+  if(this.catalog)return this.catalog;
+  const catalog=this.catalog=openWeaponAssets(this.base);
+  void catalog.then(c=>c.weaponData(),error=>{
+   if(error instanceof WorldDownloadError&&this.catalog===catalog)this.catalog=undefined;
+   throw error;
+  }).then(data=>{if(!this.disposed)this.weapons.installNative(data);}).catch(error=>{if(!this.disposed)this.error=String(error);});
+  return catalog;
+ }
  private key(id:number,group?:string,combo?:string){return `${id}/${group??''}/${combo??''}`;}
  /** The parachute has a melee row in WEAPON.DAT, but its pack and canopy use their own clips. */
  private heldCombo(w:WeaponDefinition){return w.kind==='melee'?this.weapons.inventory.meleeCombo(w.id):undefined;}
  private current(){return this.equippedKey?this.assets.get(this.equippedKey):undefined;}
  private melee(combo?:string){const a=this.current();return combo==='UNARMED'&&a?.standardMelee?a.standardMelee:a?.melee;}
  async equip(id:number){
+  this.retryEquipAt=undefined;
   if(this.selected!==id)this.character()?.clearMeleeReaction();
   const generation=++this.serial,w=weaponById(id)!,info=this.weapons.inventory.info(id),group=info?.animGroup&&groupedKind(w.kind)&&WEAPON_ANIM_GROUPS[info.animGroup]?info.animGroup:undefined,twin=!!info&&hasWeaponFlag(info,WEAPON_FLAG.twinPistol);
   const combo=this.heldCombo(w),key=this.key(id,group,combo);
   this.weapons.ready=false;this.selected=id;this.equippedKey=key;this.twin=twin;this.icon=undefined;this.crosshair=undefined;this.error=undefined;this.owner=this.character();this.clearHeld();this.leftHeld?.root.userData.pivot?.removeFromParent();this.leftHeld?.dispose();this.leftHeld=undefined;this.character()?.setWeaponPose();this.character()?.setWeaponAim();this.character()?.setWeaponReload();
   try{
-   const cached=this.assets.get(key),assets=cached??await (await this.catalog).load(id,group,combo);
+   const cached=this.assets.get(key),assets=cached??await (await this.loadCatalog()).load(id,group,combo);
    if(this.disposed||generation!==this.serial)return;
    if(!cached){this.assets.set(key,assets);while(this.assets.size>8)this.assets.delete(this.assets.keys().next().value!);}
    const url=(raster:{width:number;height:number;data:ArrayLike<number>})=>{const c=document.createElement('canvas');c.width=raster.width;c.height=raster.height;c.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(raster.data),c.width,c.height),0,0);return c.toDataURL();};
@@ -118,10 +129,14 @@ export class WeaponView {
     this.held.root.visible=this.showHeld(w);
     if(twin){const left=this.owner.hand(34);if(!left)throw new Error('Character has no left-hand weapon attachment.');this.leftHeld=modelObject(assets.asset.model,assets.asset.textures);attach(this.leftHeld);const pivot=new Group();pivot.matrixAutoUpdate=false;pivot.matrix.copy(LEFT_WEAPON);pivot.add(this.leftHeld.root);left.add(pivot);this.leftHeld.root.userData.pivot=pivot;}
    }
-   if(id===46&&!this.canopy){const asset=await (await this.catalog).canopy();if(this.disposed||generation!==this.serial)return;this.canopy=modelObject(asset.model,asset.textures);this.canopyBinding=bindAnimation(asset.model,this.canopy.root,asset.clip);this.canopyBinding.sample(0);this.canopyPlayerClip=asset.playerClip;this.scene.add(this.canopy.root);this.canopy.root.visible=false;}
+   if(id===46&&!this.canopy){const asset=await (await this.loadCatalog()).canopy();if(this.disposed||generation!==this.serial)return;this.canopy=modelObject(asset.model,asset.textures);this.canopyBinding=bindAnimation(asset.model,this.canopy.root,asset.clip);this.canopyBinding.sample(0);this.canopyPlayerClip=asset.playerClip;this.scene.add(this.canopy.root);this.canopy.root.visible=false;}
    if(this.canopyPlayerClip)this.owner?.installReactions({para_float:this.canopyPlayerClip});
    this.error=undefined;this.weapons.ready=true;
-  }catch(e){if(generation===this.serial&&!this.disposed){this.error=String(e);this.weapons.ready=false;}}
+  }catch(e){
+   if(generation!==this.serial||this.disposed)return;
+   this.error=String(e);
+   if(e instanceof WorldDownloadError)this.retryEquipAt=performance.now()+WEAPON_DOWNLOAD_RETRY_MS;
+  }
  }
  private clearHeld(){this.held?.dispose();this.held=undefined;this.heldPivot?.removeFromParent();this.heldPivot=undefined;}
  private showHeld(w:WeaponDefinition){
@@ -148,7 +163,8 @@ export class WeaponView {
   // WEAPON.DAT loading, a learned fight style or a gun skill change can replace the equipped animation group.
   const info=inventory.info(),w=inventory.weapon,group=info?.animGroup&&groupedKind(w.kind)&&WEAPON_ANIM_GROUPS[info.animGroup]?info.animGroup:undefined;
   const key=this.key(w.id,group,this.heldCombo(w)),twin=!!info&&hasWeaponFlag(info,WEAPON_FLAG.twinPistol);
-  if(owner&&(owner!==this.owner||key!==this.equippedKey||twin!==this.twin))void this.equip(w.id);
+  const retry=this.retryEquipAt!==undefined&&performance.now()>=this.retryEquipAt&&navigator.onLine!==false;
+  if(owner&&(owner!==this.owner||key!==this.equippedKey||twin!==this.twin||retry))void this.equip(w.id);
   const a=this.current(),crouched=this.weapons.sim.player.crouched,reloading=inventory.reloading,whipping=this.weapons.pistolWhipping;
   const weaponPoseAllowed=owner?.canPlayWeaponPose(this.weapons.sim);
   const reloadClip=a&&(crouched&&a.crouchReloadClip&&info&&hasWeaponFlag(info,WEAPON_FLAG.crouchFire)?a.crouchReloadClip:a.reloadClip);
@@ -169,7 +185,7 @@ export class WeaponView {
   this.updateGoggles(owner);if(this.goggles?.object)this.goggles.object.root.visible=this.visible();
   if(this.leftHeld)this.leftHeld.root.visible=this.visible(true);
   const active=new Set(this.weapons.projectiles.map(p=>p.id));for(const [id,view] of this.projectileViews)if(!active.has(id)){view.dispose();this.projectileViews.delete(id);}
-  for(const p of this.weapons.projectiles){let view=this.projectileViews.get(p.id);const loaded=[...this.assets.entries()].find(([k])=>k.startsWith(`${p.weapon}/`))?.[1],asset=loaded?.projectileAsset??loaded?.asset;if(!asset&&!this.projectileLoads.has(p.weapon)){this.projectileLoads.add(p.weapon);void this.catalog.then(c=>c.load(p.weapon)).then(a=>{if(!this.disposed)this.assets.set(this.key(p.weapon),a);}).catch(e=>{if(!this.disposed)this.error=String(e);});}if(!view&&asset){view=modelObject(asset.model,asset.textures);this.scene.add(view.root);this.projectileViews.set(p.id,view);}if(view){view.root.position.set(p.position.x,p.position.y,p.position.z);if(p.weapon===35||p.weapon===36)view.root.quaternion.setFromUnitVectors(new Vector3(0,1,0),new Vector3(p.velocity.x,p.velocity.y,p.velocity.z).normalize());}}
+  for(const p of this.weapons.projectiles){let view=this.projectileViews.get(p.id);const loaded=[...this.assets.entries()].find(([k])=>k.startsWith(`${p.weapon}/`))?.[1],asset=loaded?.projectileAsset??loaded?.asset;if(!asset&&!this.projectileLoads.has(p.weapon)){this.projectileLoads.add(p.weapon);void this.loadCatalog().then(c=>c.load(p.weapon)).then(a=>{if(!this.disposed)this.assets.set(this.key(p.weapon),a);}).catch(e=>{if(!this.disposed)this.error=String(e);});}if(!view&&asset){view=modelObject(asset.model,asset.textures);this.scene.add(view.root);this.projectileViews.set(p.id,view);}if(view){view.root.position.set(p.position.x,p.position.y,p.position.z);if(p.weapon===35||p.weapon===36)view.root.quaternion.setFromUnitVectors(new Vector3(0,1,0),new Vector3(p.velocity.x,p.velocity.y,p.velocity.z).normalize());}}
   let particle=0;for(const effect of this.weapons.effects){
    // Bullet lines draw as CBulletTraces streaks (NativeBulletTracesMesh).
    if(effect.kind==='tracer')continue;

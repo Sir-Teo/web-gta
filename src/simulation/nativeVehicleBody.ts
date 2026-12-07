@@ -1,9 +1,47 @@
 import RAPIER from '@dimforge/rapier3d-compat';
+import {Quaternion,Vector3} from 'three';
 import type {Vec3} from '../core/math';
 import type {ColModel} from '../assets/col';
 import {requireAsset} from '../assets/binary';
 import type {prepareHandling} from './nativeHandling';
 import type {NativeCollisionSource} from './nativeCollision';
+function forEachVehicleCollisionPart(model:ColModel,add:(desc:RAPIER.ColliderDesc,source:NativeCollisionSource)=>void){
+  model.spheres.forEach((sphere,index)=>{requireAsset(Number.isFinite(Math.fround(sphere.radius))&&sphere.radius>0&&sphere.center.length===3&&sphere.center.every(n=>Number.isFinite(Math.fround(n))),'Invalid vehicle collision sphere.');add(RAPIER.ColliderDesc.ball(sphere.radius).setTranslation(sphere.center[0],sphere.center[2],-sphere.center[1]),{kind:'sphere',index,surface:sphere.surface});});
+  model.boxes.forEach((box,index)=>{
+    const half=box.max.map((n,i)=>(n-box.min[i])/2),center=box.max.map((n,i)=>(n+box.min[i])/2);
+    requireAsset(half.every(n=>Number.isFinite(n)&&n>0)&&center.every(Number.isFinite),'Invalid vehicle collision box.');
+    add(RAPIER.ColliderDesc.cuboid(half[0],half[2],half[1]).setTranslation(center[0],center[2],-center[1]),{kind:'box',index,surface:box.surface});
+  });
+  if(model.mesh.indices.length){
+    const m=model.mesh,vertices=new Float32Array(m.positions.length);
+    requireAsset(vertices.length%3===0&&m.indices.length%3===0&&m.indices.every(i=>i<vertices.length/3)&&m.positions.every(Number.isFinite),'Invalid vehicle collision mesh.');
+    for(let i=0;i<vertices.length;i+=3){vertices[i]=m.positions[i];vertices[i+1]=m.positions[i+2];vertices[i+2]=-m.positions[i+1];}
+    add(RAPIER.ColliderDesc.trimesh(vertices,m.indices),{kind:'mesh',mesh:m});
+  }
+}
+
+/** Use the vehicle's COL shapes to find a spawn pose clear of solid scenery. */
+export function vehicleFitsStaticSpawn(world:RAPIER.World,model:ColModel,heading:number){
+  const rotation=new Quaternion(0,Math.sin(heading/2),0,Math.cos(heading/2));
+  const parts:{shape:RAPIER.Shape;offset:Vector3}[]=[];
+  forEachVehicleCollisionPart(model,desc=>{
+    parts.push({shape:desc.shape,offset:new Vector3().copy(desc.translation).applyQuaternion(rotation)});
+  });
+  const center=new Vector3(),flags=RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS;
+  return (position:Vec3)=>{
+    for(const {shape,offset} of parts){
+      center.copy(offset).add(position);
+      let blocked=false;
+      world.intersectionsWithShape(center,rotation,shape,collider=>{
+        blocked=(collider.contactShape(shape,center,rotation,0)?.distance??0)<-.08;
+        return !blocked;
+      },flags);
+      if(blocked)return false;
+    }
+    return true;
+  };
+}
+
 /** Dynamic COL adapter. Pose uses browser axes; source geometry/COM convert once.
  * Rapier contact friction/restitution are explicit approximations, not SURFINFO. */
 export function installNativeVehicleBody(world:RAPIER.World,model:ColModel,handling:ReturnType<typeof prepareHandling>,pose:{position:Vec3;rotation:RAPIER.Rotation},contact:{friction:number;restitution:number;
@@ -21,18 +59,7 @@ export function installNativeVehicleBody(world:RAPIER.World,model:ColModel,handl
   const dispose=()=>{if(disposed)return;disposed=true;sources.clear();if(body.isValid())world.removeRigidBody(body);};
   const add=(desc:RAPIER.ColliderDesc,source:NativeCollisionSource)=>{if(contact.frictionCombineRule!==undefined)desc.setFrictionCombineRule(contact.frictionCombineRule);const collider=world.createCollider(desc.setDensity(0).setFriction(contact.friction).setRestitution(contact.restitution),body);sources.set(collider.handle,source);};
   try{
-    model.spheres.forEach((sphere,index)=>{requireAsset(Number.isFinite(Math.fround(sphere.radius))&&sphere.radius>0&&sphere.center.length===3&&sphere.center.every(n=>Number.isFinite(Math.fround(n))),'Invalid vehicle collision sphere.');add(RAPIER.ColliderDesc.ball(sphere.radius).setTranslation(sphere.center[0],sphere.center[2],-sphere.center[1]),{kind:'sphere',index,surface:sphere.surface});});
-    model.boxes.forEach((box,index)=>{
-      const half=box.max.map((n,i)=>(n-box.min[i])/2),center=box.max.map((n,i)=>(n+box.min[i])/2);
-      requireAsset(half.every(n=>Number.isFinite(n)&&n>0)&&center.every(Number.isFinite),'Invalid vehicle collision box.');
-      add(RAPIER.ColliderDesc.cuboid(half[0],half[2],half[1]).setTranslation(center[0],center[2],-center[1]),{kind:'box',index,surface:box.surface});
-    });
-    if(model.mesh.indices.length){
-      const m=model.mesh,vertices=new Float32Array(m.positions.length);
-      requireAsset(vertices.length%3===0&&m.indices.length%3===0&&m.indices.every(i=>i<vertices.length/3)&&m.positions.every(Number.isFinite),'Invalid vehicle collision mesh.');
-      for(let i=0;i<vertices.length;i+=3){vertices[i]=m.positions[i];vertices[i+1]=m.positions[i+2];vertices[i+2]=-m.positions[i+1];}
-      add(RAPIER.ColliderDesc.trimesh(vertices,m.indices),{kind:'mesh',mesh:m});
-    }
+    forEachVehicleCollisionPart(model,add);
     body.recomputeMassPropertiesFromColliders();
   }catch(error){dispose();throw error;}
   return {body,sources,dispose};

@@ -7,7 +7,10 @@ test('bike bumper sources use the interpolated body origin before the lean matri
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);
  await page.waitForFunction(()=>(window as any).__game.sim.player.grounded,undefined,{timeout:60000});const origin=await page.evaluate(()=>({...((window as any).__game.sim.player.position)}));
  await page.evaluate(async()=>{
-  const dep='/src/simulation/recordingBody.ts',{nativeMatrixOf}=await import(dep),g=(window as any).__game,r=g.render(),update=r.update;let previousTick=g.state().tick;g.__originRows=[];
+  const [{nativeMatrixOf},{nativeVehicleBumperSource}]=await Promise.all([
+   import('/src/simulation/recordingBody.ts' as string),import('/src/render/nativeVehicleBumperSource.ts' as string),
+  ]);
+  const g=(window as any).__game,r=g.render(),update=r.update;let previousTick=g.state().tick;g.__originRows=[];
   r.update=function(this:any,...args:any[]){
    const bike=g.__originBike,tick=g.state().tick,timeStep=Math.fround(Math.min(3,(tick-previousTick)*50/60));previousTick=tick;
    if(!bike)return update.apply(this,args);
@@ -20,8 +23,10 @@ test('bike bumper sources use the interpolated body origin before the lean matri
    };}
    const result=update.apply(this,args);
    if(this.bumperView&&this.glance==='none'){
-    const expected=bike.root.position.clone().set(0,seat.z+.62,-seat.y-.08).applyQuaternion(bike.root.quaternion).add(bodyOrigin);if(query?.blocked){expected.x=p.x;expected.z=p.z;}
-    const velocity=bike.body.linvel();g.__originRows.push({model:bike.modelId,stage:g.__originStage,alpha,lean:bike.lean,bodyOrigin,rootPosition:bike.root.position.toArray(),previous:{...previous},physicalPosition:{...p},camera:this.camera.position.toArray(),horizontalError:Math.hypot(this.camera.position.x-expected.x,this.camera.position.z-expected.z),query,nativeInput:{vehicleType:bike.quad?0:9,matrix,dummy:[seat.x,seat.y,seat.z],vehiclePosition:[bodyOrigin.x,-bodyOrigin.z,bodyOrigin.y],...(neck?{neck:[neck.x,-neck.z,neck.y],velocity:[velocity.x/50,-velocity.z/50,velocity.y/50],timeStep,front:[front.x,-front.z,front.y],up:[up.x,-up.z,up.y],lineClear:!query?.blocked}:{})}});
+    const dummy=[seat.x,seat.y,seat.z],vehiclePosition=[bodyOrigin.x,-bodyOrigin.z,bodyOrigin.y];
+    // Calculate in native float32, supplying the independently interpolated origin instead of the leaned root.
+    const expected=query?.blocked?[p.x,-p.z]:nativeVehicleBumperSource({boat:false,dummy,position:vehiclePosition,matrix});
+    const velocity=bike.body.linvel();g.__originRows.push({model:bike.modelId,stage:g.__originStage,alpha,lean:bike.lean,bodyOrigin,rootPosition:bike.root.position.toArray(),previous:{...previous},physicalPosition:{...p},camera:this.camera.position.toArray(),horizontalError:Math.hypot(this.camera.position.x-expected[0],this.camera.position.z+expected[1]),query,nativeInput:{vehicleType:bike.quad?0:9,matrix,dummy,vehiclePosition,...(neck?{neck:[neck.x,-neck.z,neck.y],velocity:[velocity.x/50,-velocity.z/50,velocity.y/50],timeStep,front:[front.x,-front.z,front.y],up:[up.x,-up.z,up.y],lineClear:!query?.blocked}:{})}});
    }
    return result;
   };
@@ -46,5 +51,5 @@ test('bike bumper sources use the interpolated body origin before the lean matri
    await page.evaluate(({h,p})=>{const g=(window as any).__game,w=g.missionForProfiling().runtime.world;g.__originBike=undefined;w.warpPedFromCarToCoord(1,p.x,-p.z,p.y+1);w.deleteVehicle(h);},{h:handle,p:origin});
   }
  }finally{await page.keyboard.up('KeyW');await page.evaluate(()=>(window as any).__game.__restoreOrigin?.());writeFileSync('artifacts/bike-bumper-origin-live.json',JSON.stringify({rows,errors},null,2));}
- expect(rows).toHaveLength(53);for(const row of rows)expect(row.horizontalError,JSON.stringify(row)).toBeLessThan(.0002);expect(rows.filter(r=>r.stage==='moving')).toHaveLength(5);expect(errors).toEqual([]);
+ expect(rows).toHaveLength(53);for(const row of rows)expect(row.horizontalError,JSON.stringify(row)).toBe(0);expect(rows.filter(r=>r.stage==='moving')).toHaveLength(5);expect(errors).toEqual([]);
 });

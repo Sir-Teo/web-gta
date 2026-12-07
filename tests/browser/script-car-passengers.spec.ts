@@ -69,6 +69,7 @@ test('scripted rear passengers render, follow the car and receive seat-specific 
  },{car,riders,heads:result.heads})).toBe(true);
  const death=await page.evaluate(({car,riders})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),w=g.weapons(),r=m.peds.entity(riders[3]),t=w.seatedPeds().find((t:any)=>t.rider===r);
+  m.runtime.world.setCharForceDieInCar(riders[3],true);
   const result=w.onSeatedShot(t,1000,22);return {result,health:r.health,dead:r.diedInSeat,stillAllocated:m.peds.entity(riders[3])===r,targeted:w.seatedPeds().some((t:any)=>t.rider===r)};
  },{car,riders});
  expect(death).toEqual({result:'killed',health:0,dead:true,stillAllocated:true,targeted:false});

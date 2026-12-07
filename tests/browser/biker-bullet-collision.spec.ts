@@ -33,6 +33,7 @@ test('exposed native bike drivers and pillions take direct body/head hits with c
     copHit=r.health<before;crowd.removeScripted(cop);
    }
    // The pillion's raised arms can shield a side-on head ray: choose an exposed surface of the actual head sphere.
+   m.runtime.world.setCharForceDieInCar(rider,true);
    const headRay=[{x:0,y:-1,z:0},{x:-1,y:0,z:0},{x:1,y:0,z:0},{x:0,y:0,z:-1},{x:0,y:0,z:1}].map(d=>({direction:d,source:{x:head.center.x-d.x*4,y:head.center.y-d.y*4,z:head.center.z-d.z*4}})).find(q=>w.bikerHit(q.source,q.direction,8,g.sim.playerBody)?.piece===9);
    const headLine=headRay&&g.pedestrians().seatedShot(headRay.source,headRay.direction,8,g.sim.playerBody,undefined,{distance:8,tyre:false});headLine?.hit(25,22);
    return {...c,spheres:spheres.length,directPiece:direct?.piece,firstBody:ray?.collider.parent()?.handle??null,vehicleBody:v.body.handle,ownExcluded,proof,blocked,fired,sniperHealth,once,npcHit:!!npc,npcHealth,copHit,headHit:!!headLine,headHealth:r.health};

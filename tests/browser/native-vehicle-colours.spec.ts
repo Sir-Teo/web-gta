@@ -9,19 +9,17 @@ test('cars of one model take different carcols variations',async({page})=>{
  await expect.poll(async()=>(await state()).player.grounded,{timeout:60000}).toBe(true);
  // The fleet comes up after the player lands; the spawns and samples need it.
  await expect.poll(()=>page.evaluate(()=>!!(window as any).__game.fleet()),{timeout:60000}).toBe(true);
- // Four Sadlers in turn: each cheat spawn replaces the last, so the paint is read as each arrives.
- const paints:any[]=[];
- const sample=()=>page.evaluate(()=>{const car=[...(window as any).__game.fleet().cars].find((c:any)=>c.assets.vehicle.id===543);
-  return car?{variation:car.assets.colourVariation,indices:car.assets.colourIndices,primary:car.assets.colors[0]}:null;});
- for(let i=0;i<4;i++){
-  await page.evaluate(()=>(window as any).__game.spawnVehicle(543));
-  // Under load a spawn can take a while: wait for a car whose paint is not the one already recorded.
-  const previous=paints.length?JSON.stringify(paints[paints.length-1]):null;
-  let paint=null;
-  for(let wait=0;wait<40;wait++){paint=await sample();if(paint&&JSON.stringify(paint)!==previous)break;await page.waitForTimeout(250);}
-  if(paint&&JSON.stringify(paint)!==previous)paints.push(paint);
- }
- expect(paints.length,JSON.stringify(paints)).toBeGreaterThanOrEqual(3);
+ // Await each cheat spawn and sample the specific instance it made. Other Sadlers can be parked nearby.
+ const paints=await page.evaluate(async()=>{
+  const game=(window as any).__game,fleet=game.fleet(),player=game.sim.player;
+  const results=[];
+  for(let i=0;i<4;i++){
+   const car=await fleet.spawnCheatVehicle(543,player.position,player.heading);
+   if(!car)throw new Error(`Sadler ${i+1} did not spawn.`);
+   results.push({variation:car.assets.colourVariation,indices:car.assets.colourIndices,primary:car.assets.colors[0]});
+  }
+  return results;
+ });
  const variations=paints.map((p:any)=>p.variation);
  expect(new Set(variations).size,JSON.stringify(paints)).toBeGreaterThan(1);
  // Consecutive spawns step the counter, so no two in a row repeat.

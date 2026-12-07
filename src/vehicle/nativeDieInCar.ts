@@ -4,10 +4,9 @@
  * car's occupant through CWeapon::CheckForShootingVehicleOccupant (iOS 0x100498190) alone: when the line's first hit is
  * the car, each occupant with bCanBeShotInVehicle on is one sphere of 0.2 about its head node lifted 0.1 (piece 9, the
  * head), tested along the whole line, and the nearest takes the hit. CTaskComplexDie then runs CTaskComplexDieInCar:
- * death by explosion, in an aircraft, or with the car already still (CVehicle::CanPedStepOutCar) ends in the seat or
- * straight out of the door; otherwise PreparePedVehicleForPedDeath drops the cruise speed to zero, the driver keeps the
- * wheel for 2000 ms, and then he leaves and dies (CTaskComplexLeaveCarAndDie) if the car can be stepped out of, or dies
- * in the seat (CTaskSimpleDieInCar, CAR_dead_LHS) if it is still moving. */
+ * forced in-car deaths, explosions and aircraft keep the occupant in the seat. Occupants who can step out leave
+ * through their door. A moving automobile's driver holds the wheel for 2000 ms with cruise speed zero and the
+ * handbrake on, then leaves if mission-created or the car is still enough. */
 export type V3={x:number;y:number;z:number};
 /** A muzzle line may meet a biker or attached ped before the first world/tyre hit, or transfer a vehicle hit to an occupant. */
 export type SeatedShot=(from:V3,direction:V3,range:number,own:unknown,hitBody:unknown,first?:{distance:number;tyre:boolean;playerHit?:(damage:number,weapon:number,piece:number)=>boolean;shooter?:import('../weapons/skinnedPedBulletLine').NpcBulletShooter})=>{t:number;direct?:boolean;victim?:unknown;hit:(damage:number,weapon:number)=>void}|undefined;
@@ -28,16 +27,16 @@ export function occupantHeadHit(origin:V3,direction:V3,heads:readonly V3[],range
  return best;
 }
 /** CVehicle::CanPedStepOutCar(false): still (speed under 0.01 a step in the plane, 0.05 vertically, turning under
- * 0.02 a step) whether upright or on its side. Boats always allow it (not modelled here). */
-export function canPedStepOutCar(upZ:number,moveSpeed:V3,turnSpeed:V3){
+ * 0.02 a step) whether upright or on its side. A boat's tilt test precedes its exemption from the speed test. */
+export function canPedStepOutCar(upZ:number,moveSpeed:V3,turnSpeed:V3,boat=false){
+ if(boat&&Math.abs(upZ)>0.1)return true;
  const planar=Math.hypot(moveSpeed.x,moveSpeed.y),turn2=turnSpeed.x*turnSpeed.x+turnSpeed.y*turnSpeed.y+turnSpeed.z*turnSpeed.z;
- void upZ;
  return Math.abs(moveSpeed.z)<=0.05&&planar<=0.01&&turn2<=0.0004;
 }
-/** CTaskComplexDieInCar::CreateFirstSubTask's choice for a driver shot in an automobile. */
-export function dieInCarPlan(input:{explosion:boolean;aircraft:boolean;driver:boolean;canStepOut:boolean}):'seat'|'leaveAndDie'|'wait'{
- if(input.explosion||input.aircraft)return 'seat';
- if(input.canStepOut)return 'leaveAndDie';
- if(!input.driver)return 'seat';
+/** CTaskComplexDieInCar::CreateFirstSubTask. */
+export function dieInCarPlan(input:{forceInCar:boolean;explosion:boolean;drowning:boolean;aircraft:boolean;automobile:boolean;driver:boolean;canStepOut:boolean}):'seat'|'leaveAndDie'|'wait'{
+ if(input.forceInCar||input.explosion||input.aircraft)return 'seat';
+ if(input.drowning||input.canStepOut)return 'leaveAndDie';
+ if(!input.driver||!input.automobile)return 'seat';
  return 'wait';
 }

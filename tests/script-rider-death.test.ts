@@ -15,6 +15,6 @@ test('an old death animation load cannot replace a removed or changed rider clip
 });
 
 test('restoring a dead script body retains scorched state, a low collider and a visible held pose without another hit',()=>{
- const setTranslation=vi.fn(),setNextKinematicTranslation=vi.fn(),setShape=vi.fn(),playReaction=vi.fn(),p={health:100,down:0,renderScorched:true,order:{kind:'wander'},actor:{player:{position:{x:3,y:4,z:5}}},body:{setTranslation,setNextKinematicTranslation},collider:{setShape},view:{playReaction}} as any;
+ const setTranslation=vi.fn(),setNextKinematicTranslation=vi.fn(),setShape=vi.fn(),playReaction=vi.fn(),p={health:100,down:0,renderScorched:true,order:{kind:'wander'},actor:{player:{position:{x:3,y:4,z:5}}},body:{setTranslation,setNextKinematicTranslation},collider:{setShape,setTranslation:vi.fn()},view:{playReaction}} as any;
  WorldPedestrians.prototype.restoreDeadScriptPed.call({people:[p]} as any,p);expect(p).toMatchObject({health:0,down:Infinity,renderScorched:true,order:undefined,fallClip:'ko_shot_front'});expect(setTranslation).toHaveBeenCalledWith({x:3,y:4.3,z:5},true);expect(setNextKinematicTranslation).toHaveBeenCalledWith({x:3,y:4.3,z:5});expect(setShape).toHaveBeenCalledOnce();expect(playReaction).toHaveBeenCalledWith('ko_shot_front',Infinity);
 });

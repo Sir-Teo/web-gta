@@ -2015,20 +2015,22 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
       traffic, which the pick's rules keep off them; the browser still leaves
       out water nodes (and a link of no length, which has no direction).
     - The lane changes on a rhythm: a countdown made 2 to 9 drops at each
-      new segment over 16 units, node to node; at 0 the car moves a lane (an
-      odd draw outwards) and it restarts at 4 to 7. For ordinary and accurate coordinate drives,
-      `PickNextNodeToFollowPath` (iOS 0x1001976a0) rolls a one-in-four lane change
+      new segment over 16 units, node to node. At 0 the car moves a lane and
+      the counter restarts at 4 to 7. The PC's low random draw moves the car outwards.
+      For ordinary and accurate coordinate drives, `PickNextNodeToFollowPath` rolls a one-in-four lane change
       when successive navigation anchors are more than 16 units apart.
       Other routes and patrol cars still use the earlier 14-unit segment rule.
     - Ordinary and accurate coordinate drives keep advancing from the stored navigation link
       after lateral displacement, as `SteerAICarWithPhysicsFollowPath` (iOS 0x10019a584) does.
       If a road search fails during streaming, the browser's ghost physics keeps the last known road height.
     - `SET_CAR_RANDOM_ROUTE_SEED` sets the vehicle's unsigned 16-bit seed. A nonzero seed restarts the
-      Park–Miller generator at each route decision. Wandering uses its draws for the first outgoing link,
-      search direction and lane changes. Ordinary and accurate coordinate drives use its lane draws. The
-      browser keeps these draws local to the vehicle's route decision.
-      [Pinned iOS executable](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/gta3sa)
-      [Apple libc `rand`](https://raw.githubusercontent.com/apple-oss-distributions/Libc/Libc-997.90.3/stdlib/FreeBSD/rand.c)
+      PC Windows CRT generator at each route decision. A cruising car uses its draws for the first link,
+      traversal direction and lane changes. Unavailable links keep their slots in the ordered list so
+      streaming cannot change the divisor or shift the remaining slots. Ordinary and accurate coordinate
+      drives use the PC lane draws. The browser keeps seeded draws local to each route decision.
+      The junction replay at node 15:182 now takes branches 593 and 284 with seeds 1 and 5, respectively.
+      [PC randomness](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Core/General.h#L21-L44)
+      [PC route selection](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/carctrl.cpp#L3908-L4019)
     - The node-change test measures distance from the current lane point and the car's alignment with the next
       segment in float32 (iOS 0x10019a750–0x10019a8c8). It advances inside 5 units, inside 8 units when the car is
       past the lane point, above 0.7 alignment, or when the packed navigation addresses match after a U-turn.
@@ -3665,6 +3667,10 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
   killed passenger dies in his seat (CAR_dead_RHS); dead seats no longer count toward the pursuit. Drive-by crews
   (`GangDriveBy.crewSeats/crewShot`) follow suit: the driver coasts and dies out of the door or in his seat, a dead
   shooter drops his gun pose for CAR_dead_RHS and stops firing.
+- Scripted occupants choose the exit or seat from `CTaskComplexDieInCar`. A moving automobile's scripted
+  driver gets zero cruise speed, no mission and a two-second straight handbrake action before the exit. Forced
+  in-car deaths, explosions, aircraft deaths and passengers unable to step out retain their seats. A fatal drowning tick
+  sends an ordinary car occupant out into the water, while the script's forced-death flag keeps him aboard.
 - Not ported: the death event handed to the other occupants, the driver's death speech, civilian passengers.
 - Verification: `tests/native-die-in-car.test.ts` and `tests/browser/shoot-driver.spec.ts` (a pistol from 3 m off
   the window wounds the driver to 75, the fatal shot zeroes the cruise speed, and two seconds later the car has
@@ -8623,8 +8629,10 @@ Each is now answered:
 - CDarkel::RegisteredKills (reversed) is kept in the engine for player 0. Every BlowUpCar, whoever caused it, counts
   the vehicle's model (RegisterCarBlownUpByPlayer). GET_NUM_OF_MODELS_KILLED_BY_PLAYER reads the count and
   RESET_NUM_OF_MODELS_KILLED_BY_PLAYER clears it; both went to world hooks that nothing answered.
-- The script only ever asks about a vehicle (model 459). The ped kills RegisterKillByPlayer also counts are not
-  counted yet: the port's peds do not carry their SA model index.
+- The bundled script queries model 459. Player weapon kills on foot and against script riders also register their
+  native model index and ped type. Car and boat wrecks register seated script peds through KillPedsInVehicle,
+  including occupied seats with corpses. SET_CHAR_IS_CHRIS_CRIMINAL records the victim under PED_TYPE_CRIMINAL
+  for stats. Checkpoints save the counts by ped type and transfer pending kills to the career total.
 - SWITCH_CAR_GENERATOR on a slot nothing had set up threw "index out of range". CTheCarGenerators::Get indexes the
   whole 500-slot array, so such a slot is an unused generator: the switch changes it to no effect. An index past the
   array still fails.
@@ -10509,8 +10517,14 @@ that did anything.
   hundreds of units from the player: a mission ped made where nothing is streamed in now waits for its collision
   (`m_bIsStaticWaitingForCollision`) instead of falling for ever, set down on the ground when it arrives if the script
   asked for the ground (`PutToGroundIfTooLow`). The `side-missions` browser spec starts both jobs and checks that
-  a staged level-five Vigilante start gives both suspect cars the same route seed and convoy flags. Full runs of
-  both jobs, the level-transition switch, `SET_CHAR_IS_CHRIS_CRIMINAL` and `SET_CHAR_FORCE_DIE_IN_CAR` remain open.
+  a staged level-five Vigilante start gives both suspect cars the same route seed and convoy flags. Staged runs
+  cleared all twelve waves of both jobs. A rifle replay hit the first Vigilante driver and verified that
+  `SET_CHAR_FORCE_DIE_IN_CAR` kept his body in the seat. In a controller replay, a single staged placement left
+  the Rhino 124 metres from the first suspect in Los Santos. The replay drove 89 metres, aimed and fired through
+  the standard controller inputs. The mission paid $50 and credited one kill. `SET_CAR_AVOID_LEVEL_TRANSITIONS` writes the vehicle's
+  autopilot bit. The PC junction selector ignores that bit. The browser replay drives the same route with the
+  bit clear and set. Full runs using regular controls remain open.
+  [PC opcode 0428](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/script6.cpp#L404-L411)
 - **`GET_RANDOM_CAR_OF_TYPE_IN_AREA`** handed over no car. It now follows the iOS handler (0x1001d79b8; unreversed in
   gta-reversed):
   - **the search:** the vehicle pool from its top down (the browser's newest cars first) for a car or a bike that

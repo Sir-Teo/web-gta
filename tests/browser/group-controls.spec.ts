@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
+import type {Pedestrian} from '../../src/simulation/WorldPedestrians';
 /** The group buttons as the game's help text states them: "Hold PED_LOCK_TARGET to target a gang member and press
  * GROUP_CONTROL_FWD or GROUP_CONTROL_BWD to recruit him"; with a group, BWD tells it to stay in position and FWD to
  * follow; holding either for 1.2 s (iOS ProcessGroupBehaviour) disbands it. */
@@ -50,4 +51,56 @@ test('G and H recruit a targeted homie, order stay and follow, and a held button
  await expect.poll(crew,{timeout:60000}).toBe(0);
  await page.keyboard.up('KeyH');
  expect(errors).toEqual([]);
+});
+
+test('a new recruit walks to his formation slot without pushing a stationary CJ along the street',async({page})=>{
+ test.setTimeout(120000);
+ await page.addInitScript(()=>localStorage.setItem('web-gta.progress.v1',JSON.stringify({
+  version:1,savedLocation:{x:2510,y:-1680,z:13.2,heading:1,timeMinutes:720},
+ })));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,p=g?.sim.player;
+  return p?.grounded&&Math.hypot(p.position.x-2510,p.position.z-1680)<4&&g.fleet()&&g.pedestrians()?.catalog&&
+   g.missionForProfiling()?.runtime.active.length>2&&!g.state().terrainHold;
+ });
+ await page.evaluate(()=>{
+  const g=(window as any).__game,fleet=g.fleet(),{game}=g.missionForProfiling().runtime;
+  game.carDensityMultiplier=0;game.pedDensityMultiplier=0;
+  for(const car of fleet.cars)if(!car.missionCar&&!car.occupied)fleet.removeTrafficCar(car);
+  g.pedestrians().removeAllRandomPeds();
+ });
+ const entered=await page.evaluate(()=>(window as any).__game.gameTimeMs() as number);
+ await page.waitForFunction(time=>{
+  const g=(window as any).__game;
+  return g.gameTimeMs()>=time+1800&&g.missionForProfiling().adapterRef.pedIsStopped(1);
+ },entered);
+ const start=await page.evaluate(async()=>{
+  const g=(window as any).__game,crowd=g.pedestrians(),p=g.sim.player.position;
+  // Slot zero is northwest of CJ, so a recruit on the southeast side has to go around him.
+  const recruit=await new Promise<Pedestrian|undefined>((resolve,reject)=>{
+   if(!crowd.spawnParkedDriver('FAM1',{x:p.x+.9,y:p.y,z:p.z+.4},0,1,undefined,resolve))reject(new Error('Could not place the recruit.'));
+  });
+  if(!recruit)throw new Error('The recruit did not stream in.');
+  const {stats,playerInfo}=g.missionForProfiling().runtime.game;
+  stats.set(68,400);stats.set(64,400);playerInfo.groupStuffDisabled=false;
+  const q=recruit.actor.player.position,origin={...g.sim.player.position};
+  g.turnPlayer(Math.atan2(q.x-origin.x,q.z-origin.z));
+  return {origin,joined:g.groupButton(),time:g.gameTimeMs() as number};
+ });
+ expect(start.joined).toBe('joined');
+ await page.waitForFunction(time=>(window as any).__game.gameTimeMs()-time>=2200,start.time);
+ const drift=await page.evaluate(origin=>{
+  const {x,z}=(window as any).__game.sim.player.position;
+  return Math.hypot(x-origin.x,z-origin.z);
+ },start.origin);
+ // Allow one capsule radius of contact separation while checking that the recruit never walks CJ down the street.
+ expect(drift).toBeLessThan(.35);
+ await page.waitForFunction(()=>(window as any).__game.missionForProfiling().adapterRef.pedIsStopped(1),undefined,{timeout:5000});
+ // The follow-limited allocator finishes within one unit of its target.
+ await expect.poll(()=>page.evaluate(()=>{
+  const g=(window as any).__game,p=g.sim.player.position,q=g.pedestrians().people.find((p:Pedestrian)=>p.follow)?.actor.player.position;
+  return q?Math.hypot(q.x-(p.x-1),q.z-(p.z-1)):Infinity;
+ }),{timeout:12000}).toBeLessThan(1.05);
 });

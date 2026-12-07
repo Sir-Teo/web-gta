@@ -111,15 +111,13 @@ export function stepCarDoorRoute(from:V2,door:V2,box:CarFootprint,route?:CarDoor
  }
  return undefined;
 }
-/** Where to walk now to get from `from` to `to` without walking into the car: nothing while the straight way is clear,
- * otherwise the next corner of the shortest way round the padded box. That way runs corner to corner along the box,
- * and its first leg must be clear of the world's fixed geometry (`blocked`). A ped inside the padded box (set down at a
- * door) steps straight out of it first, across its nearer long side or end: walking on along the body snags the ped
- * on it. */
-export function walkRoundCar(from:V2,to:V2,box:CarFootprint,pad=WALK_ROUND_PAD,blocked?:(from:V2,to:V2)=>boolean):V2|undefined{
+/** The next corner of the shortest clear route around the padded obstacle, when it blocks the straight path.
+ * A ped inside the padding steps out across the nearest side before following the corners. */
+export function walkRoundFootprint(from:V2,to:V2,box:BoxFootprint,pad=WALK_ROUND_PAD,blocked?:BlockedLeg):V2|undefined{
  const route=roundBoxRoute(from,to,box,pad,blocked,false);
  if(!route)return undefined;
  const [first,second]=route;
  const next=first!==to&&second&&Math.hypot(first.x-from.x,first.z-from.z)<.3?second:first;
  return next===to?undefined:next;
 }
+export {walkRoundFootprint as walkRoundCar};

@@ -1,4 +1,5 @@
 import {followRouteSeconds,FOLLOW_NODE_TARGET_TOLERANCE} from './nativeFollowNodeRoute';
+import {PED_ORIGIN_HEIGHT} from './nativeSwim';
 import type {ScmScriptedTask} from '../engine/ScmThread';
 /* What a script's task asks of a ped, in the script's own terms.
  *
@@ -342,6 +343,18 @@ export function goToPointMoveState(moveState:number,distance:number,moveStateRad
  * or when the step the ped is about to take would carry it past the point, whatever the height. */
 export function goToPointArrived(distance:number,heightGap:number|undefined,radius:number,step:number){
  return distance<radius&&(heightGap===undefined||Math.abs(heightGap)<2)||distance<=step;
+}
+/** CTaskComplexGoToCarDoorAndStandStill uses a half-unit go-to. Its WasTaskSuccessful check rejects a completed
+ * approach three or more units off vertically, including one ended by the predicted step crossing the target. */
+export function carDoorApproach(distance:number,heightGap:number,step:number){
+ if(!goToPointArrived(distance,heightGap,.5,step))return 'moving';
+ return Math.abs(heightGap)<3?'reached':'missed';
+}
+export const CAR_DOOR_SEEK_SECONDS=30;
+/** CTaskComplexGoToCarDoorAndStandStill::IsVehicleInRange uses both entity origins in 3D. */
+export function carDoorInRange(feet:{x:number;y:number;z:number},centre:{x:number;y:number;z:number}){
+ const dx=centre.x-feet.x,dy=centre.y-feet.y-PED_ORIGIN_HEIGHT,dz=centre.z-feet.z;
+ return dx*dx+dy*dy+dz*dz<=50*50;
 }
 /** CTaskSimpleGoTo::HasCircledTarget (0x667A10). The task remembers which sides of both horizontal axes the ped
  * has reached at the target's height. Detouring can complete the walk outside the regular arrival radius. */

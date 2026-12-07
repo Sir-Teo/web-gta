@@ -7,6 +7,21 @@ import { serviceWorkerSource } from './scripts/serviceWorker.mjs';
 /** The public files the game page loads itself: its manifest, icons, the menu's font and the touch buttons' widget art. */
 const SHELL_PUBLIC = ['manifest.webmanifest', 'favicon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'fonts/UnifrakturCook-Bold.ttf', 'play/touch/widgets.png'];
 
+/** The local workshops are usable while the game module is still downloading. */
+const localWorkshopLinks = (): Plugin => ({
+  name: 'local-workshop-links',
+  apply: 'serve',
+  transformIndexHtml: {
+    order: 'pre',
+    handler(html) {
+      return html.replace('<!-- local workshop links -->', `<nav class="menu-workshop" aria-label="Content workshop">
+            <a href="%BASE_URL%assets.html" target="_blank" rel="noopener">Texture library <span aria-hidden="true">↗</span></a>
+            <a href="%BASE_URL%models.html" target="_blank" rel="noopener">Model preview <span aria-hidden="true">↗</span></a>
+          </nav>`);
+    },
+  },
+});
+
 /** sw.js with the game page's app shell: its HTML, the JS and CSS the game entry loads (statically or later, by import()),
  * the workers and SHELL_PUBLIC. */
 const serviceWorker = (): Plugin => {
@@ -93,7 +108,7 @@ const worldPackedOnly = (): Plugin => {
 
 export default defineConfig({
   base: process.env.BASE_PATH || '/',
-  plugins: [rapierWasmFile(), serviceWorker(), worldPackedOnly()],
+  plugins: [localWorkshopLinks(), rapierWasmFile(), serviceWorker(), worldPackedOnly()],
   // Playwright sets this only in its server process; avoid sharing optimizer state with the editor.
   cacheDir: process.env.PLAYWRIGHT_TEST ? 'node_modules/.vite-browser-tests' : 'node_modules/.vite',
   build: {

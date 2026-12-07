@@ -17,3 +17,18 @@ export async function endStoryMission(page:Page){
   r.world.fade(1,1,performance.now());r.game.displayAreaName=true;
  });
 }
+
+/** An open part of Grove Street for tests that need room around the actors or car. */
+export async function stageGroveStreet(page:Page){
+ await page.waitForFunction(()=>(window as any).__game?.fleet());
+ await page.evaluate(()=>{
+  const g=(window as any).__game,fleet=g.fleet(),game=g.missionForProfiling().runtime.game;
+  game.carDensityMultiplier=0;game.pedDensityMultiplier=0;
+  for(const car of fleet.cars)if(!car.missionCar&&!car.occupied)fleet.removeTrafficCar(car);
+  g.pedestrians().removeAllRandomPeds();
+  const x=2510,z=1680,y=g.groundAt(x,z,20);
+  if(y===null)throw new Error('The Grove Street fixture has no support.');
+  g.placePlayer(x,y+.025,z);
+ });
+ await page.waitForFunction(()=>(window as any).__game.sim.player.grounded);
+}

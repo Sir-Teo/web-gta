@@ -111,20 +111,28 @@ test('the manual detonation switch consumes a fresh RC fire press without direct
 
 test('the contact switch detonates an RC Bandit at another car wheel independently of the fire switch',async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await boot(page);
- const other=await page.evaluate(()=>(window as any).__game.missionForProfiling().vehicles.create(492,{x:2530,y:-1700,z:14},0) as number);
- await page.waitForFunction(h=>(window as any).__game.missionForProfiling().vehicles.entity(h)?.wheelsOnGround>0,other,{timeout:60000});
+ // Put the target on the street, clear of the house and garden.
+ const other=await page.evaluate(()=>(window as any).__game.missionForProfiling().vehicles.create(492,{x:2491,y:-1680,z:13.5},0) as number);
  await world(page,'setEnableRcDetonate',false);await world(page,'setEnableRcDetonateOnContact',false);
- await world(page,'giveRemoteControlledModelToPlayer',0,2550,-1700,14,0,441);
+ await world(page,'giveRemoteControlledModelToPlayer',0,2491,-1668,13.5,0,441);
  const handle=await world(page,'getRemoteControlledCar',0) as number;
  await page.waitForFunction(h=>(window as any).__game.missionForProfiling().vehicles.entity(h)?.remoteControlled===true,handle,{timeout:60000});
- await page.evaluate(({handle,other,fixed})=>{
+ await page.waitForFunction(({handle,other,fixed})=>{
   const m=(window as any).__game.missionForProfiling(),a=m.vehicles.entity(handle),b=m.vehicles.entity(other);
   // Hold the cars' geometry for the native wheel/box test; a generic collider contact must not be its substitute.
+  if(!b||b.suspensionCompression[0]>=1)return false;
   const point=b.worldPoint(b.car.nativeFramePosition('wheel_lf_dummy'));
   b.car.body.setBodyType(fixed,true);a.car.body.setBodyType(fixed,true);a.car.body.setTranslation(point,true);
- },{handle,other,fixed:RAPIER.RigidBodyType.Fixed});
+  return true;
+ },{handle,other,fixed:RAPIER.RigidBodyType.Fixed},{timeout:60000});
  await page.waitForTimeout(200);
  expect(await page.evaluate(()=>(window as any).__game.missionForProfiling().remote.afterExplosion)).toBe(false);
+ const contact=await page.evaluate(({handle,other})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),bandit=m.vehicles.entity(handle),target=m.vehicles.entity(other);
+  return {wheel:target.worldPoint(target.car.nativeFramePosition('wheel_lf_dummy')),bandit:bandit.car.body.translation(),
+   compression:target.suspensionCompression,touching:g.fleet().remoteBanditTouchesWheels()};
+ },{handle,other});
+ expect(contact.touching,JSON.stringify(contact)).toBe(true);
  await world(page,'setEnableRcDetonateOnContact',true);
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling().remote.afterExplosion),{timeout:10000}).toBe(true);
  expect(await world(page,'vehicleHealth',handle)).toBe(0);

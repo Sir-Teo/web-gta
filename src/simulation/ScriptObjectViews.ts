@@ -19,8 +19,8 @@ const POSE=new Quaternion();
  * runs once per script object per frame and the script's objects mostly stand still. */
 const TURN=new Quaternion(),TILT=new Quaternion(),UP=new Vector3(0,1,0),EAST=new Vector3(1,0,0),NORTH=new Vector3(0,0,1);
 const SEARCH_CENTRE=new Vector3();
-/** Position, heading, the three rotation angles and the scale. */
-const TRANSFORM_FIELDS=8;
+/** Position, heading, three rotation angles, scale and the optional matrix's right and forward axes. */
+const TRANSFORM_FIELDS=15;
 type ObjectCollision='off'|'solid'|'attached-target';
 import {nativeAmbientState,nativePhysicalAmbientState,setNativePhysicalLighting} from '../assets/nativeMaterial';
 import {isMobileBuildingAtomic} from '../assets/buildingPipelines';
@@ -224,12 +224,18 @@ export class ScriptObjectViews{
  /** The COL bounding sphere's radius, once the collision is in. */
  boundsRadius(handle:number){return this.views.get(handle)?.col?.bounds.radius;}
  /** Transform the COL sphere using the live record, which may have moved since the view last updated. */
- sectorBounds(object:ScmObject){
-  const bounds=this.views.get(object.handle)?.col?.bounds;
+ boundingSphere(object:ScmObject,center:Vector3){
+  const view=this.views.get(object.handle),bounds=view?.model===object.model?view.col?.bounds:undefined;
   if(!bounds)return undefined;
-  const [x,y,z]=bounds.center,r=bounds.radius;
-  SEARCH_CENTRE.set(x,z,-y).applyQuaternion(ScriptObjectViews.orientation(object,POSE));
-  const cx=object.position.x+SEARCH_CENTRE.x,cy=object.position.y-SEARCH_CENTRE.z;
+  const [x,y,z]=bounds.center,p=object.position;
+  center.set(x,z,-y).applyQuaternion(ScriptObjectViews.orientation(object,POSE));
+  center.x+=p.x;center.y+=p.z;center.z-=p.y;
+  return bounds.radius;
+ }
+ sectorBounds(object:ScmObject){
+  const r=this.boundingSphere(object,SEARCH_CENTRE);
+  if(r===undefined)return undefined;
+  const cx=SEARCH_CENTRE.x,cy=-SEARCH_CENTRE.z;
   return {minX:cx-r,minY:cy-r,maxX:cx+r,maxY:cy+r};
  }
  private readonly boxes=new Map<string,{min:{x:number;y:number;z:number};max:{x:number;y:number;z:number}}|null>();
@@ -395,7 +401,7 @@ export class ScriptObjectViews{
     // Most of a script's objects never move again after it puts them down, so the transform is rebuilt only
     // when the record says something about it has changed.
     const shown=this.shows(object);
-    if(shown!==view.shown||object.matrix&&!object.interiorFixture||ScriptObjectViews.moved(object,view.applied)){
+    if(shown!==view.shown||ScriptObjectViews.moved(object,view.applied)){
      this.place(view.group,object);ScriptObjectViews.record(object,view.applied);view.shown=shown;
      if(view.physical&&!view.dyn)ScriptObjectViews.pose(view.physical.body,object,false);
     }
@@ -527,8 +533,8 @@ export class ScriptObjectViews{
    if(!object.isStatic&&d.isStatic){body.wakeUp();body.setLinvel({x:v.x*50,y:v.z*50,z:-v.y*50},true);const w=object.turnSpeed;body.setAngvel({x:w.x*50,y:w.z*50,z:-w.y*50},true);}
   }
   if(p.x!==d.pos.x||p.y!==d.pos.y||p.z!==d.pos.z)body.setTranslation({x:p.x,y:p.z,z:-p.y},true);
-  // A whole matrix the runtime set (a rope turning its load or hook) turns the body; otherwise the heading and tilts do.
-  if(object.matrix&&object.matrix!==d.matrix)body.setRotation(ScriptObjectViews.orientation(object,POSE),true);
+  // Replacing or clearing a runtime matrix changes the body's orientation even if the angles stayed the same.
+  if(object.matrix!==d.matrix)body.setRotation(ScriptObjectViews.orientation(object,POSE),true);
   else if(object.heading!==d.heading||r.x!==d.rot.x||r.y!==d.rot.y||r.z!==d.rot.z){object.matrix=undefined;body.setRotation(ScriptObjectViews.orientation(object,POSE),true);}
   if(v.x!==d.vel.x||v.y!==d.vel.y||v.z!==d.vel.z)body.setLinvel({x:v.x*50,y:v.z*50,z:-v.y*50},true);
   // The turn speed is an axial vector; the native-to-renderer swap of axes is a proper rotation, so it maps as a point.
@@ -584,16 +590,26 @@ export class ScriptObjectViews{
   * heading turns about the up axis, and SET_OBJECT_ROTATION's three angles turn about each of them in turn. */
  /** Whether the object should be drawn at all: CEntity::bIsVisible, and the area it belongs to. */
  private shows(object:ScmObject){return object.visible&&(object.areaCode===0||object.areaCode===this.visibleArea?.());}
- /** The eight numbers the transform is built from, written into and compared against a row of its own, so a
-  * frame in which nothing moved allocates nothing and touches no matrices. */
+ /** Remember the values, including which source supplied the orientation. A script can replace or clear a matrix
+  * without changing any of the Euler angles, and stationary attachments can supply a fresh matrix each frame. */
  private static record(object:ScmObject,into:Float64Array){
-  const {position:p,rotation:r}=object;
+  const {position:p,rotation:r,matrix}=object;
   into[0]=p.x;into[1]=p.y;into[2]=p.z;into[3]=object.heading;into[4]=r.x;into[5]=r.y;into[6]=r.z;into[7]=object.scale;
+  into[8]=matrix?1:0;
+  if(matrix){
+   const {right,forward}=matrix;
+   into[9]=right.x;into[10]=right.y;into[11]=right.z;
+   into[12]=forward.x;into[13]=forward.y;into[14]=forward.z;
+  }
  }
  private static moved(object:ScmObject,applied:Float64Array){
-  const {position:p,rotation:r}=object;
-  return applied[0]!==p.x||applied[1]!==p.y||applied[2]!==p.z||applied[3]!==object.heading
-   ||applied[4]!==r.x||applied[5]!==r.y||applied[6]!==r.z||applied[7]!==object.scale;
+  const {position:p,rotation:r,matrix}=object;
+  if(applied[0]!==p.x||applied[1]!==p.y||applied[2]!==p.z||applied[3]!==object.heading
+   ||applied[4]!==r.x||applied[5]!==r.y||applied[6]!==r.z||applied[7]!==object.scale||applied[8]!==Number(!!matrix))return true;
+  if(!matrix)return false;
+  const {right,forward}=matrix;
+  return applied[9]!==right.x||applied[10]!==right.y||applied[11]!==right.z
+   ||applied[12]!==forward.x||applied[13]!==forward.y||applied[14]!==forward.z;
  }
  /** Attached props avoid pushing their carrier. A script can still make one a target, like DES10's freight crates,
   * in which case ray queries need its collision shape without enabling solver impulses. */

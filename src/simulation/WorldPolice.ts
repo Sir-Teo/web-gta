@@ -302,14 +302,17 @@ export class WorldPolice {
    if(u.car.occupied){if(!u.leaving.length)this.dropUnit(i);continue;}
    if(far>(this.law.level?220:120)&&this.canSpawn(p,6)){this.dropUnit(i);this.fleet.removeTrafficCar(u.car);}
   }
+  // Road traffic cannot see outside from an interior. Its coordinates can overlap an unrelated street.
+  if(!this.fleet.outside())return;
   // ThePaths keeps the areas around the player loaded, which the roadblock nodes are looked up in whatever the
   // pursuit's car count.
   if(this.law.native.chanceOnRoadBlock)void this.paths.loadAround(player.x,player.z).catch(e=>{this.error=String(e);});
   const wanted=this.law.level,active=this.units.filter(u=>!u.car.wrecked&&u.seats[0]&&!u.deadSeats[0]&&u.mission!=='cruise').length;
   if(!wanted||active>=this.law.native.maxCopCarsInPursuit||this.fleet.cars.size>=12)return;
   const paths=this.paths;this.busy=true;
+  const dispatching=()=>!this.disposed&&this.law.level>0&&this.fleet.outside();
   void paths.loadAround(player.x,player.z).then(async()=>{
-   if(this.disposed)return;
+   if(!dispatching())return;
    const camera=this.camera(),p=this.sim.player.position;
    const links=[...paths.areas.values()].flatMap(a=>a.nodes).filter(n=>{const d=Math.hypot(n.position[0]-p.x,-n.position[1]-p.z);return d>60&&d<110;}).flatMap(n=>trafficLinks(paths.areas,n));
    const scored=links.map(link=>{const dx=link.start.x-camera.position.x,dz=link.start.z-camera.position.z,l=Math.hypot(dx,dz)||1,ahead=(dx*camera.forward.x+dz*camera.forward.z)/l,toward=((p.x-link.start.x)*link.dx+(p.z-link.start.z)*link.dz)/Math.max(1,Math.hypot(p.x-link.start.x,p.z-link.start.z));return {link,score:(ahead>.3?1:0)-toward*.5+this.random()*.2};}).sort((a,b)=>a.score-b.score);
@@ -322,10 +325,13 @@ export class WorldPolice {
    const candidates=scored.filter(({link})=>this.canSpawn({x:link.start.x,y:link.from.position[2]+1,z:link.start.z},6)).slice(0,40)
     .map(c=>({...c,detour:road(c.link)>direct(c.link)*2.5+40})).sort((a,b)=>Number(a.detour)-Number(b.detour)||a.score-b.score).slice(0,12);
    for(const {link} of candidates){
+    if(!dispatching())return;
     const {x,z}=link.start;if([...this.fleet.cars].some(c=>Math.hypot(c.car.body.translation().x-x,c.car.body.translation().z-z)<12))continue;
     const level=this.level();let modelId=choosePoliceCarModel(level,this.law.level,this.random);
-    let car=await this.fleet.spawnTrafficCar(modelId,{x,y:link.from.position[2],z},Math.atan2(-link.dx,-link.dz),()=>!this.disposed&&this.law.level>0&&Math.hypot(x-this.sim.player.position.x,z-this.sim.player.position.z)>45&&this.canSpawn({x,y:link.from.position[2]+1,z},6)).catch(()=>undefined);
-    if(!car&&modelId!==DEFAULT_COP_CAR[level]){modelId=DEFAULT_COP_CAR[level];car=await this.fleet.spawnTrafficCar(modelId,{x,y:link.from.position[2],z},Math.atan2(-link.dx,-link.dz),()=>!this.disposed&&this.law.level>0&&Math.hypot(x-this.sim.player.position.x,z-this.sim.player.position.z)>45&&this.canSpawn({x,y:link.from.position[2]+1,z},6)).catch(()=>undefined);}
+    const position={x,y:link.from.position[2],z},heading=Math.atan2(-link.dx,-link.dz);
+    const canPublish=()=>dispatching()&&Math.hypot(x-this.sim.player.position.x,z-this.sim.player.position.z)>45&&this.canSpawn({x,y:position.y+1,z},6);
+    let car=await this.fleet.spawnTrafficCar(modelId,position,heading,canPublish).catch(()=>undefined);
+    if(!car&&modelId!==DEFAULT_COP_CAR[level]&&dispatching()){modelId=DEFAULT_COP_CAR[level];car=await this.fleet.spawnTrafficCar(modelId,position,heading,canPublish).catch(()=>undefined);}
     if(!car)continue;if(this.disposed){this.fleet.removeTrafficCar(car);return;}
     const crew=policeCrew(modelId,level,this.law.level,this.random);
     car.autopilot={throttle:0,brake:0,steering:0,handbrake:false};void this.clips.load(car.animGroup).catch(()=>{});

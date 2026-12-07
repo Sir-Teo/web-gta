@@ -43,13 +43,26 @@ test('gameplay fuzz',async({page})=>{
   for(let t=0;t<ms;t+=1000){await page.waitForTimeout(Math.min(1000,ms-t));await check(episode,place,actions);}
   for(const k of keys)await page.keyboard.up(k);pushing=false;
  };
+ const waitForWeapon=async()=>{
+  try{await page.waitForFunction(()=>(window as any).__game.weapons().ready,undefined,{timeout:25000});}
+  catch(cause){
+   const {id,error}=await page.evaluate(()=>(window as any).__game.state().weapons);
+   throw new Error(`Weapon ${id} did not load${error?`: ${error}`:'.'}`,{cause});
+  }
+ };
  const log:unknown[]=[];
+ let place=0;
  for(let episode=0;episode<episodes;episode++){
-  const place=Math.floor(rand()*PLACES.length),[x,y]=PLACES[place];
+  const nextPlace=Math.floor(rand()*PLACES.length);
   // A new place every few episodes; the terrain streams in under CJ first.
   if(episode%3===0){
+   place=nextPlace;
+   const [x,y]=PLACES[place];
    await page.evaluate(([x,y])=>{const g=(window as any).__game,m=g.missionForProfiling();m.runtime.world.setPedCoordinates(1,x,y,-100);},[x,y]);
-   await page.waitForFunction(()=>{const s=(window as any).__game.state();return s.player.grounded&&!s.terrainHold;},undefined,{timeout:90000}).catch(()=>{});
+   await page.waitForFunction(([x,y])=>{
+    const s=(window as any).__game.state(),p=s.player.position;
+    return !s.terrainHold&&(s.player.grounded||s.player.swimming)&&Math.hypot(p.x-x,p.z+y)<10;
+   },[x,y],{timeout:90000});
    await page.evaluate(()=>(window as any).__game.setWantedLevel(0));
   }
   const actions:string[]=[];
@@ -64,14 +77,14 @@ test('gameplay fuzz',async({page})=>{
     case 'aimFire':{
      const weapon=pick([22,24,25,28,30,31,35]);await page.evaluate(w=>{const g=(window as any).__game,m=g.missionForProfiling();m.runtime.world.givePedWeapon(1,w,500);m.runtime.world.setPedCurrentWeapon(1,w);},weapon);
      await page.mouse.down({button:'right'});await page.waitForTimeout(400);await page.mouse.down();await hold([dir],1500,episode,place,actions);await page.mouse.up();await page.mouse.up({button:'right'});break;}
-    case 'punch':await page.evaluate(()=>{const g=(window as any).__game,m=g.missionForProfiling();m.runtime.world.setPedCurrentWeapon(1,0);});await page.waitForFunction(()=>(window as any).__game.weapons().ready);for(let i=0;i<4;i++){await page.keyboard.press('ControlLeft');await page.waitForTimeout(300);}await check(episode,place,actions);break;
+    case 'punch':await page.evaluate(()=>{const g=(window as any).__game,m=g.missionForProfiling();m.runtime.world.setPedCurrentWeapon(1,0);});await waitForWeapon();for(let i=0;i<4;i++){await page.keyboard.press('ControlLeft');await page.waitForTimeout(300);}await check(episode,place,actions);break;
     case 'spawnDrive':{
      await page.evaluate(m=>(window as any).__game.spawnVehicle(m),pick([596,481,522,510,471,400,411,560]));await page.waitForTimeout(2500);
      await page.keyboard.press('KeyF');await page.waitForTimeout(3000);
      await hold(['KeyW',pick(['KeyA','KeyD'])],3000+rand()*3000,episode,place,actions);await page.keyboard.press('KeyF');await page.waitForTimeout(2500);await check(episode,place,actions);break;}
     case 'jackNearest':await page.keyboard.press('KeyF');await page.waitForTimeout(5000);await check(episode,place,actions);await page.keyboard.press('KeyF');await page.waitForTimeout(2500);break;
     case 'fallFromHeight':await page.evaluate(()=>{const g=(window as any).__game,p=g.sim.player.position;g.placePlayer(p.x,p.y+25,p.z);});await hold([],4000,episode,place,actions);break;
-    case 'grenade':await page.evaluate(()=>{const g=(window as any).__game,m=g.missionForProfiling();m.runtime.world.givePedWeapon(1,16,5);m.runtime.world.setPedCurrentWeapon(1,16);});await page.waitForFunction(()=>(window as any).__game.weapons().ready);await hold(['ControlLeft'],600,episode,place,actions);await hold([],3000,episode,place,actions);break;
+    case 'grenade':await page.evaluate(()=>{const g=(window as any).__game,m=g.missionForProfiling();m.runtime.world.givePedWeapon(1,16,5);m.runtime.world.setPedCurrentWeapon(1,16);});await waitForWeapon();await hold(['ControlLeft'],600,episode,place,actions);await hold([],3000,episode,place,actions);break;
     case 'wanted':await page.evaluate(()=>(window as any).__game.setWantedLevel(2));await hold([dir],4000,episode,place,actions);await page.evaluate(()=>(window as any).__game.setWantedLevel(0));break;
    }
   }

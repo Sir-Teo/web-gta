@@ -12,14 +12,21 @@ test('a bullet line reaches a car occupant through one sphere of 0.2 about the h
  expect(occupantHeadHit({x:10,y:3,z:0.9},{x:-1,y:0,z:0},heads,60)).toBeUndefined();
  expect(occupantHeadHit({x:10,y:3,z:1.2},{x:-1,y:0,z:0},heads,5)).toBeUndefined();
 });
-test('a driver steps out to die only once the car is still; the seat, explosions and aircraft keep him in',()=>{
+test('seated death chooses an immediate exit, a timed stop or the seat by vehicle, wound and script flag',()=>{
  expect(canPedStepOutCar(1,{x:0,y:0.005,z:0},{x:0,y:0,z:0})).toBe(true);
  expect(canPedStepOutCar(1,{x:0,y:0.02,z:0},{x:0,y:0,z:0})).toBe(false);
  expect(canPedStepOutCar(1,{x:0,y:0,z:0.06},{x:0,y:0,z:0})).toBe(false);
  expect(canPedStepOutCar(1,{x:0,y:0,z:0},{x:0,y:0,z:0.03})).toBe(false);
- expect(dieInCarPlan({explosion:true,aircraft:false,driver:true,canStepOut:true})).toBe('seat');
- expect(dieInCarPlan({explosion:false,aircraft:true,driver:true,canStepOut:true})).toBe('seat');
- expect(dieInCarPlan({explosion:false,aircraft:false,driver:true,canStepOut:true})).toBe('leaveAndDie');
- expect(dieInCarPlan({explosion:false,aircraft:false,driver:false,canStepOut:false})).toBe('seat');
- expect(dieInCarPlan({explosion:false,aircraft:false,driver:true,canStepOut:false})).toBe('wait');
+ expect(canPedStepOutCar(1,{x:.2,y:0,z:0},{x:0,y:0,z:0},true)).toBe(true);
+ expect(canPedStepOutCar(.1,{x:.2,y:0,z:0},{x:0,y:0,z:0},true)).toBe(false);
+ const driver={forceInCar:false,explosion:false,drowning:false,aircraft:false,automobile:true,driver:true,canStepOut:true};
+ expect(dieInCarPlan({...driver,forceInCar:true})).toBe('seat');
+ expect(dieInCarPlan({...driver,explosion:true})).toBe('seat');
+ expect(dieInCarPlan({...driver,aircraft:true})).toBe('seat');
+ expect(dieInCarPlan(driver)).toBe('leaveAndDie');
+ expect(dieInCarPlan({...driver,driver:false,canStepOut:false})).toBe('seat');
+ expect(dieInCarPlan({...driver,automobile:false,canStepOut:false})).toBe('seat');
+ expect(dieInCarPlan({...driver,canStepOut:false})).toBe('wait');
+ expect(dieInCarPlan({...driver,drowning:true,canStepOut:false})).toBe('leaveAndDie');
+ expect(dieInCarPlan({...driver,drowning:true,forceInCar:true})).toBe('seat');
 });

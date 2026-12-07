@@ -2,7 +2,9 @@ import {expect,test,vi} from 'vitest';
 import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 
 function fixture(member=true,follow=false){
- const p={id:7,pedType:'GANG2',health:100,armour:0,defendMult:1.1,noCriticalHits:true,follow,down:0,retaliate:0,collider:{handle:12,setShape:vi.fn()},actor:{player:{position:{x:0,y:0,z:0},heading:0}},view:{hasReaction:()=>false,playReaction:vi.fn()}} as any;
+ const p={id:7,pedType:'GANG2',health:100,armour:0,defendMult:1.1,noCriticalHits:true,follow,down:0,retaliate:0,
+  body:{setTranslation:vi.fn(),setNextKinematicTranslation:vi.fn()},collider:{handle:12,setShape:vi.fn(),setTranslation:vi.fn()},
+  actor:{player:{position:{x:0,y:0,z:0},heading:0}},view:{hasReaction:()=>false,playReaction:vi.fn()}} as any;
  const inPlayerGroup=vi.fn((source:any)=>member&&source===p),host=Object.assign(Object.create(WorldPedestrians.prototype),{sim:{player:{position:{x:0,y:0,z:-1}}},people:[p],inPlayerGroup,sameScriptGroup:()=>false,onKill:vi.fn(),noteEvent:vi.fn(),hitPiece:()=>3,applyReaction:vi.fn(),damageReaction:vi.fn(()=>({})),damageResponse:vi.fn(()=>true)}) as any;
  return {p,host,inPlayerGroup};
 }

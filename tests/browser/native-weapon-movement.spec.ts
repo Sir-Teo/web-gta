@@ -1,6 +1,9 @@
 import {test,expect} from '@playwright/test';
+import {endStoryMission} from './freeRoam';
+
 test('heavy weapons and aiming suppress jump launch while unarmed sprint still works',async({page})=>{
- test.setTimeout(60000);await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:45000});
+ test.setTimeout(120000);await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:45000});
+ await endStoryMission(page);
  const state=()=>page.evaluate(()=>(window as any).__game.state());
  await expect.poll(async()=>(await state()).player.grounded).toBe(true);
  const equip=async(id:number)=>{await page.keyboard.press('Backquote');await page.locator(`[data-weapon="${id}"]`).click();await expect.poll(async()=>(await state()).weapons.ready).toBe(true);};

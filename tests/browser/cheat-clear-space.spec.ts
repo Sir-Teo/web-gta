@@ -10,9 +10,10 @@ test('a vehicle cheat clears the car and the ped standing where it lands (ClearS
  await expect.poll(async()=>(await state()).nativeCar!=null,{timeout:30000}).toBe(true);
  await endStoryMission(page);
  // The Rhino cheat lands the tank (bound radius + 2) ahead of CJ: park the Greenwood 6 m ahead and stand a civilian
- // 7 m ahead, both inside the tank's box.
+ // 7.5 m ahead in the open cul-de-sac, both inside the tank's box.
  await expect.poll(async()=>(await state()).pedestrians.people.filter((p:any)=>!p.officer&&p.health>0).length,{timeout:30000}).toBeGreaterThan(0);
- const setup=await page.evaluate(()=>{const g=(window as any).__game;const s=g.state();const p=s.player.position,h=s.player.heading;
+ const setup=await page.evaluate(()=>{const g=(window as any).__game;g.placePlayer(2489,g.groundAt(2489,1672,30),1672);g.turnPlayer(Math.PI/2);
+  const {position:p,heading:h}=g.state().player;
   const fx=Math.sin(h),fz=Math.cos(h);const cx=p.x+fx*6,cz=p.z+fz*6;const y=g.groundAt(cx,cz,p.y+5)??p.y;
   g.placeFleetCar('starter',cx,y+.6,cz,h);const ped=g.placePed(p.x+fx*7.5,g.groundAt(p.x+fx*7.5,p.z+fz*7.5,p.y+5)??p.y,p.z+fz*7.5);return {ped,px:p.x+fx*7.5,pz:p.z+fz*7.5};});
  await page.waitForTimeout(300);

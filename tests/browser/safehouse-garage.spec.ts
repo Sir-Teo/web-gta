@@ -1,5 +1,58 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
+
+test('a failed vehicle download leaves the saved car in its garage until a retry succeeds',async({page})=>{
+ test.setTimeout(120000);
+ const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>{const g=(window as any).__game;return g.fleet()&&g.sim.player.grounded;});
+ await page.evaluate(async()=>{
+  const g=(window as any).__game,garages=g.missionForProfiling().runtime.game.garages,fleet=g.fleet();
+  const binary='/src/assets/binary.ts',{WorldDownloadError}=await import(binary) as typeof import('../../src/assets/binary');
+  const original=fleet.restoreStoredVehicle.bind(fleet);
+  let release!:()=>void;
+  const retryGate=new Promise<void>(resolve=>{release=resolve;});
+  const probe={attempts:0,failedAt:0,release};(window as any).__garageRestoreProbe=probe;
+  fleet.restoreStoredVehicle=async(...args:any[])=>{
+   if(args[0].model!==543)return original(...args);
+   if(++probe.attempts===1){
+    probe.failedAt=g.gameTimeMs();
+    throw new WorldDownloadError('Simulated interrupted vehicle download');
+   }
+   await retryGate;
+   return original(...args);
+  };
+  const x=2505.5,z=1695.2,ground=g.groundAt(x,z,15);
+  if(ground===null)throw new Error('Missing garage floor.');
+  garages.storedCars[0][0]={model:543,position:[x,-z,ground+1.2],forward:[0,100,0],colours:[1,3,0,0],flags:0,nitroBoosts:0};
+  const doorZ=1702.36;g.placePlayer(x,g.groundAt(x,doorZ,20)+.05,doorZ);
+ });
+ await page.waitForFunction(()=>{
+  const probe=(window as any).__garageRestoreProbe;
+  return probe.attempts>0&&(window as any).__game.gameTimeMs()>=probe.failedAt+200;
+ });
+ const garage=()=>page.evaluate(()=>{
+  const g=(window as any).__game,garages=g.missionForProfiling().runtime.game.garages,probe=(window as any).__garageRestoreProbe;
+  const cars=[...g.fleet().cars].filter((car:any)=>{
+   const p=car.car.body.translation();
+   return car.modelId===543&&Math.hypot(p.x-2505.5,p.z-1695.2)<3;
+  });
+  return {state:garages.garages.find((x:any)=>x.name==='cjsafe').doorState,stored:garages.storedCars[0][0]?.model??null,
+   attempts:probe.attempts,cars:cars.length,colours:cars[0]?.assets.colourIndices};
+ });
+ expect(await garage()).toMatchObject({state:0,stored:543,cars:0});
+ await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+ const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')??'{}').storedCars?.[0]?.[0]?.model);
+ expect(saved).toBe(543);
+ await expect.poll(async()=>(await garage()).attempts).toBe(2);
+ expect(await garage()).toMatchObject({state:0,stored:543,cars:0});
+ await page.evaluate(()=>(window as any).__garageRestoreProbe.release());
+ await expect.poll(garage).toMatchObject({state:1,stored:null,cars:1,attempts:2,colours:[1,3,0,0]});
+ expect(errors).toEqual([]);
+});
+
 // CGarage::Update's hideout case (the iOS executable's): the Johnson house garage (cjsafe) opens for CJ walking up to
 // it and shuts once he walks away. Before, a safehouse garage's door never moved.
 test('the Johnson house garage opens for CJ on foot and shuts when he walks off',async({page})=>{

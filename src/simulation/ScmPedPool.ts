@@ -36,7 +36,7 @@ export interface ScmPedPoolHost<Ped>{
  setHealth(ped:Ped,health:number):void;
  armourOf?(ped:Ped):number|undefined;
  setArmour?(ped:Ped,armour:number):void;
- kill(ped:Ped):void;
+ kill(ped:Ped,drowning?:boolean):void;
  setAccuracy(ped:Ped,accuracy:number):void;
  /** CPed::m_nWeaponShootingRate. */
  setShootingRate?(ped:Ped,rate:number):void;
@@ -296,19 +296,18 @@ export class ScmPedPool<Ped>{
   if(said.maxHealth===DEFAULT_PED_HEALTH)said.maxHealth=health;
   this.pool.apply(handle,ped=>{this.host.setHealth(ped,health);});
  }
- /** Damage that goes straight off the health (WEAPON_DROWNING in a sunk car has no armour to take it): none left
-  * kills the ped. The maximum is left alone. */
- loseHealth(handle:number,amount:number){
+ /** A submerged vehicle drains health directly and starts the drowning death task on a lethal tick. */
+ drownInVehicle(handle:number,amount:number){
   const said=this.said.get(handle);if(!said||!(amount>0))return;
   const health=this.healthOf(handle)-amount;
-  if(health<=0){this.kill(handle);return;}
+  if(health<=0){this.kill(handle,true);return;}
   said.health=health;
   this.pool.apply(handle,ped=>{this.host.setHealth(ped,health);});
  }
- kill(handle:number){
+ kill(handle:number,drowning?:boolean){
   const said=this.said.get(handle);if(!said)return;
   said.dead=true;said.health=0;
-  this.pool.apply(handle,ped=>{this.host.kill(ped);});
+  this.pool.apply(handle,ped=>{this.host.kill(ped,drowning);});
  }
  /** The ped's body built again (into a car, onto one, or out on foot), with the health it has now and what the
   * script set on it. */

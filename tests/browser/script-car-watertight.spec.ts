@@ -14,14 +14,21 @@ test('a script ped in a sunk car drowns unless the car is watertight',async({pag
  await page.waitForFunction(()=>{const st=(window as any).__game.state();return !st.terrainHold&&st.player.grounded;},undefined,{timeout:120000});
  expect(await w('waterHeightAtCoords',850,-1900,false)).toBeCloseTo(0,0);
  const made=await page.evaluate(()=>{const m=(window as any).__game.missionForProfiling();
-  return {open:m.vehicles.create(400,{x:846,y:-1900,z:2},0),tight:m.vehicles.create(400,{x:856,y:-1900,z:2},0),a:m.peds.create(4,'MALE01',{x:840,y:-1860,z:13}),b:m.peds.create(4,'MALE01',{x:842,y:-1860,z:13})};});
- await page.waitForFunction(m=>{const g=(window as any).__game.missionForProfiling();return !!g.vehicles.entity(m.open)&&!!g.vehicles.entity(m.tight)&&!!g.peds.entity(m.a)&&!!g.peds.entity(m.b);},made,{timeout:60000});
- await w('warpPedIntoCar',made.a,made.open);await w('warpPedIntoCar',made.b,made.tight);
+  const open=m.vehicles.create(400,{x:846,y:-1900,z:2},0),tight=m.vehicles.create(400,{x:856,y:-1900,z:2},0),forced=m.vehicles.create(400,{x:866,y:-1900,z:2},0);
+  return {open,tight,forced,a:m.peds.createInCar(4,'MALE01',open,'driver'),b:m.peds.createInCar(4,'MALE01',tight,'driver'),c:m.peds.createInCar(4,'MALE01',forced,'driver')};});
+ await page.waitForFunction(m=>{const g=(window as any).__game.missionForProfiling();return [m.open,m.tight,m.forced].every(h=>g.vehicles.entity(h))&&[m.a,m.b,m.c].every(h=>g.peds.entity(h));},made,{timeout:60000});
  await w('setVehicleWatertight',made.tight,true);
+ await w('setCharForceDieInCar',made.c,true);
  await expect.poll(()=>page.evaluate(m=>{const g=(window as any).__game.missionForProfiling();return g.vehicles.entity(m.open).drowning&&g.vehicles.entity(m.tight).drowning;},made),{timeout:60000}).toBe(true);
  await expect.poll(()=>w('pedHealth',made.a),{timeout:30000}).toBeLessThan(60);
  expect(await w('pedHealth',made.b)).toBe(100);
  // IS_CAR_DEAD: a drowning car is dead to the script (bIsDrowning), watertight or not.
  expect([await w('vehicleIsDeadForScript',made.open),await w('vehicleIsDeadForScript',made.tight)]).toEqual([true,true]);
+ const occupants=()=>page.evaluate(({a,c})=>{
+  const m=(window as any).__game.missionForProfiling(),ordinary=m.peds.entity(a),forced=m.peds.entity(c);
+  return {ordinary:{dead:m.peds.isDead(a),inCar:!!m.peds.rideOf(a),floating:!!ordinary?.drowned},
+   forced:{dead:m.peds.isDead(c),inCar:!!m.peds.rideOf(c),stayedInSeat:!!forced?.diedInSeat}};
+ },made);
+ await expect.poll(occupants,{timeout:15000}).toEqual({ordinary:{dead:true,inCar:false,floating:true},forced:{dead:true,inCar:true,stayedInSeat:true}});
  expect(errors).toEqual([]);
 });

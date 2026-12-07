@@ -17,6 +17,40 @@ class Fingers {
 }
 /** Where to put a finger on an element, once it is on screen (the controls come back a frame after a menu closes). */
 const centre=async(page:Page,selector:string)=>{const target=page.locator(selector).first();await target.waitFor({state:'visible',timeout:10000});const b=(await target.boundingBox())!;return {x:b.x+b.width/2,y:b.y+b.height/2};};
+test('map pinches and taps work while the paused world stays idle',async({page,context})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.locator('.minimap-button').tap();
+ const map=page.locator('.world-map-panel canvas'),status=page.locator('.map-status');
+ await expect(status).toContainText('Pinch zooms');
+ const point=await centre(page,'.world-map-panel canvas');
+ const fingers=new Fingers(await context.newCDPSession(page));
+ // Some touch gestures produce no compatibility click. A tap uses the browser's pointer events directly.
+ await map.evaluate(canvas=>window.addEventListener('click',event=>{
+  if(event.target===canvas)event.stopImmediatePropagation();
+ },true));
+ const a=await fingers.press(point.x-15,point.y),b=await fingers.press(point.x+15,point.y);
+ await fingers.move(a,point.x-45,point.y);
+ await fingers.move(b,point.x+45,point.y);
+ await fingers.lift(b);await fingers.lift(a);
+ await expect(status).toContainText('Pinch zooms');
+ for(const offset of [25,45,65]){
+  await fingers.tap(point.x+offset,point.y+10);
+  await expect(status).toContainText('Waypoint',{timeout:2000});
+  await page.getByRole('button',{name:'Clear waypoint'}).tap();
+  await expect(status).toContainText('Pinch zooms');
+ }
+ const frame=()=>page.evaluate(()=>(window as any).__game.render().profile.frames as number);
+ await page.waitForTimeout(700);
+ const before=await frame();
+ await page.waitForTimeout(2200);
+ expect((await frame())-before).toBeLessThanOrEqual(2);
+ await map.tap({position:{x:80,y:85}});
+ await expect(status).toContainText('Waypoint');
+});
+
 test('a phone plays with real touches: two thumbs, three fingers, the weapon icon, the radar, the camera, the stars, a subtitle and the pause button',async({page,context})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});

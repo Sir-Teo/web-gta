@@ -48,7 +48,7 @@ import {modelObject} from '../assets/ModelObjects';
 import {nativePhysicalAmbientState,setNativePhysicalLighting} from '../assets/nativeMaterial';
 import type {NativePointLights} from '../world/nativePointLights';
 import {installNativeVehicleBody} from './nativeVehicleBody';
-import {composeVehicleRoot,interpolateVehiclePose} from '../render/vehiclePose';
+import {composeVehicleRoot,interpolateVehicleTransform} from '../render/vehiclePose';
 import {requireAsset} from '../assets/binary';
 import {bikeLeanTarget,approachBikeLean} from './nativeBikeLean';
 import {bikeLeanDrop,bikeRiderLean,quadRiderLean} from './nativeBikeLean';
@@ -166,8 +166,7 @@ export class WorldBike {
   }
   return false;
  }
- /** The bike's collider pairs in contact, read once a step (World.contactPairsWith) for the props pass and for what it
-  * touched, which the frame asks after the step: read when first asked for after each step. */
+ /** The bike's collider pairs in contact, read once a step for prop impacts, knock-offs and contact queries. */
  private stepPairs:(readonly [RAPIER.Collider,RAPIER.Collider])[]=[];private stepPairsRead=false;
  private readStepPairs(){
   const pairs=this.stepPairs,body=this.body;pairs.length=0;this.stepPairsRead=true;if(!body.isEnabled())return;
@@ -321,7 +320,7 @@ export class WorldBike {
  private readonly wheelSupports:ReturnType<typeof bikeWheelSupports>;
  private readonly suspensionLines:readonly {x:number;y:number;z:number;length:number}[];
  private readonly suspensionTravel:number;
- private readonly motorcycleAirResistance?:number;
+ private readonly bikeAirResistance?:number;
  private readonly motorcyclePitchTargets:{wheelie:number;stoppie:number};
  private readonly suspensionTimers:BikeSuspensionLines=[0,0,0,0];
  private readonly lineMaterials=[0,0,0,0];
@@ -377,7 +376,7 @@ export class WorldBike {
    const {x,z,forward,backward,length}=bikeWheelSuspensionRays(wheel,suspensionUpperLimit,suspensionLowerLimit);
    return [{x,y:forward,z,length},{x,y:backward,z,length}];
   }):[];
-  if(this.suspensionLines.length)this.motorcycleAirResistance=nativeCarAirResistance(assets.handling.values.dragMultiplier);
+  if(this.suspensionLines.length||!this.motorbike)this.bikeAirResistance=nativeCarAirResistance(assets.handling.values.dragMultiplier);
   const rearWheel=this.wheelSupports.at(-1);
   if(!this.motorbike&&assets.wheelFrames.rear.length&&rearWheel){
    this.rearPedalRays=bikeWheelSuspensionRays(rearWheel,suspensionUpperLimit,suspensionLowerLimit);
@@ -450,7 +449,7 @@ export class WorldBike {
  /** CBike::BlowUpCar; CBmx overrides it with a NOP, so the BMX, Chopper and Mountain Bike never explode (the
   * blow-up-cars cheat and a wreck included). */
  blowUp(byPlayer=false){
-  if(this.wrecked||!this.motorbike||this.canBeDamaged===false)return;this.explosionByPlayer=byPlayer;this.wrecked=true;this.engineRunning=false;this.health=0;this.bombTimerMs=0;this.pendingExplosion=true;vehicleDestroyed.report?.('road',this.modelId);
+  if(this.wrecked||!this.motorbike||this.canBeDamaged===false)return;this.explosionByPlayer=byPlayer;this.wrecked=true;this.engineRunning=false;this.health=0;this.bombTimerMs=0;this.pendingExplosion=true;vehicleDestroyed.report?.('road',this);
   if(this.playersVehicle){this.occupied=false;this.playerPassengerSeat=0;this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);this.sim.vehicleOccupantDied();}
  }
  /** Set upright at its heading, still, just clear of the ground: the end of a pick-up (CBike's bGettingPickedUp). */
@@ -607,8 +606,8 @@ export class WorldBike {
   // CAutomobile::ProcessControl for the quad and CBike::ProcessControlInputs for the rest: the player's bike with the
   // controls disabled is held to 0.28 units a frame.
   if(input.disabled){const f=controlsOffSpeedScale(Math.hypot(v.x,v.y,v.z));if(f<1){v.x*=f;v.y*=f;v.z*=f;}}
-  const nativeMotorcycle=ghostRoad===undefined&&this.motorcycleAirResistance!==undefined;
-  const airCoefficient=this.scriptAirResistance??(nativeMotorcycle?this.motorcycleAirResistance:undefined);
+  const nativeMotorcycle=ghostRoad===undefined&&this.suspensionLines.length>0;
+  const airCoefficient=this.scriptAirResistance??(ghostRoad===undefined?this.bikeAirResistance:undefined);
   let verticalSpeed=ghostRoad===undefined?v.y-NATIVE_GRAVITY_MS2*dt:0,airTurn:WorldPoint|undefined;
   if(airCoefficient!==undefined){
    // CPhysical applies drag after gravity in native 50 Hz units.
@@ -676,7 +675,11 @@ export class WorldBike {
    // CQuadBike delegates power to CAutomobile's engine gate. CBike still calculates drive from the pedals.
    if((!this.quad||engineOn)&&(motorcycleContacts?gas!==0:Math.abs(gas)>.05)){
     if(motorcycleContacts){if(motorcycleContacts.rear>0)want+=thrust*50;}
-    else want=gas>0?Math.min(top,speed+accelRate*dt*gas):Math.max(reverse,speed+accelRate*dt*gas);
+    else if(gas>0){
+     // The flat-speed limit caps transmission thrust. Pedal force can push a bicycle faster, with drag still applied.
+     const driveLimit=bicycle?Math.max(top,speed):top;
+     want=Math.min(driveLimit,speed+accelRate*dt*gas);
+    }else want=Math.max(reverse,speed+accelRate*dt*gas);
    }else want=speed>0?Math.max(0,speed-COAST_DECEL*dt):Math.min(0,speed+COAST_DECEL*dt);
    if(braking>0)want=speed>0?Math.max(0,speed-brakeRate*dt*braking):Math.min(0,speed+brakeRate*dt*braking);
   }
@@ -1141,20 +1144,18 @@ export class WorldBike {
   * bike's up (an obstacle as tall as the axle: a wall, a car), where the frame's spheres would have struck. */
  private strongestCollision(impactOverrides:ReadonlyMap<number,VehicleContactImpact|null>|undefined){
   const up=rotate(this.body.rotation(),{x:0,y:1,z:0});let best:{intensity:number;normal:{x:number;y:number;z:number}}|undefined;
-  for(let i=0;i<this.body.numColliders();i++){
-   const collider=this.body.collider(i),wheel=this.wheelColliders.has(collider.handle);
-   this.sim.world.contactPairsWith(collider,other=>{
-    if(!other||other.isSensor()||other.handle===this.sim.playerCollider.handle)return;
-    const owner=other.parent()?.handle;
-    if(owner===this.body.handle||owner!==undefined&&impactOverrides?.get(owner)===null)return;
-    this.sim.world.contactPair(collider,other,(manifold,flipped)=>{
-     if(!manifold.numContacts())return;
-     const m=manifold.normal(),normal=flipped?{x:m.x,y:m.y,z:m.z}:{x:-m.x,y:-m.y,z:-m.z};
-     if(wheel&&normal.x*up.x+normal.y*up.y+normal.z*up.z>=.3)return;
-     let impulse=0;for(let c=0;c<manifold.numContacts();c++)impulse+=manifold.contactImpulse(c);
-     const intensity=impulse/50;
-     if(intensity>0&&(!best||intensity>best.intensity))best={intensity,normal};
-    });
+  for(const [collider,other] of this.contactPairs()){
+   if((other as {removed?:boolean}).removed||other.isSensor()||other.handle===this.sim.playerCollider.handle)continue;
+   const owner=other.parent()?.handle;
+   if(owner===this.body.handle||owner!==undefined&&impactOverrides?.get(owner)===null)continue;
+   const wheel=this.wheelColliders.has(collider.handle);
+   this.sim.world.contactPair(collider,other,(manifold,flipped)=>{
+    if(!manifold.numContacts())return;
+    const m=manifold.normal(),normal=flipped?{x:m.x,y:m.y,z:m.z}:{x:-m.x,y:-m.y,z:-m.z};
+    if(wheel&&normal.x*up.x+normal.y*up.y+normal.z*up.z>=.3)return;
+    let impulse=0;for(let c=0;c<manifold.numContacts();c++)impulse+=manifold.contactImpulse(c);
+    const intensity=impulse/50;
+    if(intensity>0&&(!best||intensity>best.intensity))best={intensity,normal};
    });
   }
   return best;
@@ -1250,7 +1251,7 @@ export class WorldBike {
   this.forkSteering?.update(-(this.previousSteer+(this.steer-this.previousSteer)*alpha)*this.assets.handling.values.steeringLock*Math.PI/180);
   this.wheelRoll?.update(this.previousWheelAngles,this.wheelPoses.map(p=>p.rotation),alpha);
   this.pedals?.update(this.previousCrankAngle,this.crankAngle,alpha);
-  interpolateVehiclePose(this.root,{body:this.body,previous:this.previous,previousRotation:this.previousRotation},alpha);
+  interpolateVehicleTransform(this.root,{body:this.body,previous:this.previous,previousRotation:this.previousRotation},alpha);
   this.renderBodyPosition.copy(this.root.position);
   const lit=this.lightsOn&&!this.wrecked;
   if(this.lamp)this.lamp.visible=lit;
@@ -1260,7 +1261,7 @@ export class WorldBike {
   const up=new Vector3(0,1,0).applyQuaternion(this.root.quaternion);
   this.root.quaternion.multiply(new Quaternion().setFromAxisAngle(new Vector3(0,0,1),-this.lean)).multiply(new Quaternion().setFromAxisAngle(new Vector3(1,0,0),-.05*Math.abs(this.lean)));
   this.root.position.addScaledVector(up,bikeLeanDrop(this.lean,this.assets.collision!.bounds.min[2]));
-  // interpolateVehiclePose owns the root matrix; the lean is added after it, so recompose.
+  // Publish the final leaned pose before the camera and rider read its world transforms.
   composeVehicleRoot(this.root);
  }
  /** Rider animation selection for the player model (IFP block + clip names). */

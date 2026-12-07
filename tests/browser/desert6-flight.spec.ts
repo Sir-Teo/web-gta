@@ -120,7 +120,12 @@ test('N.O.E. releases its cargo and pays once the Rustler stops on the home runw
   else{await page.keyboard.up(key);held.delete(key);}
  };
  const release=async()=>{for(const key of held)await hold(key,false);};
- await positionRustler(page,gate.x,gate.y-62,gate.z+3,0);
+ await positionRustler(page,gate.x,gate.y-62,gate.z+12,0);
+ // Give the script time to detect the climb and arm the cargo gate before the plane crosses it.
+ await page.waitForFunction(()=>{
+  const {missionLocals}=(window as any).__game.missionForProfiling().runtime;
+  return missionLocals.getInt32(35*4,true)===2;
+ },undefined,{timeout:15000});
  await releaseRustler(page,34);
  await hold('KeyW',true);
  try{
