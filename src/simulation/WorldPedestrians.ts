@@ -36,6 +36,7 @@ import {followersToRemove} from '../ped/nativePedGroup';
 import {FOLLOW_NODE_POINT_RADIUS,FOLLOW_NODE_SLOW_DOWN_DISTANCE,FOLLOW_NODE_TARGET_TOLERANCE,cornerMoveRatio,cornerSlowing,planFollowNodeRoute,type CornerSlowing,type NodeRouteOptions} from './nativeFollowNodeRoute';
 import {INTERIOR_ROUTE_POINT_RADIUS,planInteriorPedRoute} from './interiorPedRoute';
 import {CAR_DOOR_SEEK_SECONDS,GO_STRAIGHT_MOVE_STATE_RADIUS,SWAT_ROPE_LENGTH,SWAT_ROPE_NODES,SWAT_ROPE_SECONDS,SWAT_ROPE_SHARE_PER_SECOND,swatRopePoint,achieveHeadingStep,carDoorApproach,carDoorInRange,goToPointArrived,goToPointCircled,goToPointMoveState,nextRoutePoint,patrolRouteStart,type ScriptedPedOrder,slideToCoordStep,SLIDE_DURATION,SLIDE_HEADING_TOLERANCE} from './nativeScriptedPedTasks';
+import {NativeFollowFootsteps} from './nativeFollowFootsteps';
 import {ACQUAINTANCE_DISLIKE,ACQUAINTANCE_HATE,ACQUAINTANCE_IGNORE,ACQUAINTANCE_LIKE,ACQUAINTANCE_RESPECT,NATIVE_PED_TYPES,NativeAcquaintance,nativePedType,pedTypeName,pedTypeInfo,policeDontCareAboutPedType,sameNonCivilianPedType,type Acquainted} from '../ped/nativeAcquaintance';
 import {allowsScriptThreatScan,type PedThreatScanSettings} from './nativeRiderThreat';
 export {pedTypeName,type Acquainted} from '../ped/nativeAcquaintance';
@@ -253,7 +254,7 @@ export interface Pedestrian {
   |{kind:'killPed';foe?:Pedestrian;remaining:number}
   |ScriptArrestOrder
   /** CTaskSimpleRunNamedAnim: the clip (by its lower-case name) once its block has loaded, and how long it has run. */
-  |{kind:'playAnim';clip:string;loop:boolean;hold:boolean;release:boolean;remaining:number;started:boolean;elapsed:number;
+  |{kind:'playAnim';clip:string;loop:boolean;hold:boolean;release:boolean;finishFade:boolean;remaining:number;started:boolean;elapsed:number;
    /** A patrol's clip at a point: the route goes on from the next point when it is over. */
    resume?:Extract<NonNullable<Pedestrian['order']>,{kind:'followRoute'}>}
   /** CTaskComplexEnterCar(…Timed): the car's script handle and seat, the time left before the ped is set in the seat,
@@ -263,7 +264,7 @@ export interface Pedestrian {
   |{kind:'followRoute';points:{x:number;y:number;z:number}[];at:number;mode:number;traversals:number;moveState:number;
    anims?:({name:string;file:string}|undefined)[]}
   /** CTaskComplexSeekEntity after a ped (undefined for the player), to within the radius. */
-  |{kind:'gotoPed';target?:Pedestrian;radius:number;remaining:number;offset?:{radius:number;angle:number};follow?:boolean;sprint?:boolean;giveUp?:number;
+  |{kind:'gotoPed';target?:Pedestrian;radius:number;remaining:number;offset?:{radius:number;angle:number};follow?:boolean;sprint?:boolean;giveUp?:number;footsteps?:NativeFollowFootsteps;
    /** A script object's position (native axes) to seek instead of a ped (TASK_GO_TO_OBJECT). */
    point?:()=>{x:number;y:number;z:number}|undefined}
   /** TASK_DIVE_AND_GET_UP: over when the evasive dive it started is. */
@@ -2285,7 +2286,8 @@ export class WorldPedestrians {
     ped.retaliate=0;ped.foe=undefined;ped.fight=undefined;ped.walkRound=undefined;ped.seekRoute=undefined;
     break;
    case 'playAnim':{
-    const clip=order.name.toLowerCase(),own={kind:'playAnim' as const,clip,loop:order.loop,hold:order.keepLastFrame,release:!!order.release,remaining:order.seconds,started:false,elapsed:0};
+    const clip=order.name.toLowerCase(),own={kind:'playAnim' as const,clip,loop:order.loop,hold:order.keepLastFrame,release:!!order.release,
+     finishFade:!!order.finishFade,remaining:order.seconds,started:false,elapsed:0};
     ped.order=own;ped.flee=0;ped.loiter=false;
     const catalog=this.catalog;
     // A PED clip may already be on the ped; any other is fetched from its block and put on it once read. A block or
@@ -2418,7 +2420,8 @@ export class WorldPedestrians {
    case 'gotoObject':ped.order={kind:'gotoPed',point:order.point,radius:order.radius,remaining:order.seconds};ped.flee=0;ped.loiter=false;break;
    case 'gotoPed':{
     const target=this.resolveScriptPed?.(order.target);if(!target)break;
-    ped.order={kind:'gotoPed',target:target==='player'?undefined:target,radius:order.radius,remaining:order.seconds,offset:order.offset,follow:order.follow,sprint:order.sprint,giveUp:order.giveUp};ped.flee=0;ped.loiter=false;
+    ped.order={kind:'gotoPed',target:target==='player'?undefined:target,radius:order.radius,remaining:order.seconds,offset:order.offset,follow:order.follow,sprint:order.sprint,giveUp:order.giveUp,
+     footsteps:order.footsteps?new NativeFollowFootsteps():undefined};ped.flee=0;ped.loiter=false;
     break;
    }
    case 'enterCar':{
@@ -2598,17 +2601,18 @@ export class WorldPedestrians {
   if(local)return {points:local,nodes:plan.nodes,lastIsTarget:true,resumeAt:0,pointRadius:INTERIOR_ROUTE_POINT_RADIUS};
   return {points:plan.points.map(n=>({x:n.x,y:n.z,z:-n.y})),nodes:plan.nodes,lastIsTarget:plan.lastIsTarget,resumeAt:plan.resumeAt,pointRadius:FOLLOW_NODE_POINT_RADIUS};
  }
+ private readonly pedRouteObstacle=(collider:RAPIER.Collider)=>
+  (collider.parent()?.isFixed()??true)||this.isScriptObjectCollider?.(collider.handle)===true;
  private interiorNodeRoute(from:{x:number;y:number;z:number},target:{x:number;y:number;z:number}){
   const to={...target,y:target.y-PED_ORIGIN_HEIGHT};
   const top=Math.max(from.y,to.y)+.3,bottom=Math.min(from.y,to.y)-.3;
   const floor=(x:number,z:number)=>this.verticalLine(x,-z,top,bottom);
-  const obstacle=(collider:RAPIER.Collider)=>(collider.parent()?.isFixed()??true)||this.isScriptObjectCollider?.(collider.handle)===true;
   const clear=(a:typeof from,b:typeof to)=>{
    const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,distance=Math.hypot(dx,dz);
    if(Math.abs(dy)>Math.max(.24,distance*.55))return false;
    // A ped can start against a wall. The padded probe may leave that contact in a separating direction.
    if(this.sim.world.castShape({x:a.x,y:a.y+.96,z:a.z},INTERIOR_ROUTE_ROTATION,{x:dx,y:dy,z:dz},INTERIOR_ROUTE_PROBE,0,1,false,
-    RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,undefined,obstacle))return false;
+    RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,undefined,this.pedRouteObstacle))return false;
    const samples=Math.ceil(distance/.5);
    for(let i=1;i<samples;i++){
     const t=i/samples,height=floor(a.x+dx*t,a.z+dz*t);
@@ -4307,15 +4311,18 @@ export class WorldPedestrians {
    * two units, or each second, the seek's scan), and the last point reached short of the target plans the next stretch.
    * The step's direction is the route's and its length the distance to the target itself, so the chase's stop
    * distances still measure to what it seeks. */
-  private seekStep(p:Pedestrian,target:{x:number;y:number;z:number},dt:number){
+  private seekStep(p:Pedestrian,target:{x:number;y:number;z:number},dt:number,{keepWaypointDistance=false,keepUnchangedRoute=false}={}){
    const q=p.actor.player.position,distance=Math.hypot(target.x-q.x,target.z-q.z);
    let r=p.seekRoute;
    // After a replan the walk resumes at the node it was heading for, when the new route holds it (m_CurrPtIdx).
    const replan=(old:typeof r)=>{const plan=this.planNodeRoute(p,target,{currentNode:old?.nodes[old.at]});return {points:plan.points,nodes:plan.nodes,lastIsTarget:plan.lastIsTarget,at:plan.resumeAt,target:{...target},age:0};};
-   if(!r||Math.hypot(r.target.x-target.x,r.target.z-target.z)>2||(r.age+=dt)>1){r=p.seekRoute=replan(r);}
+   const shift=r?Math.hypot(r.target.x-target.x,r.target.z-target.z):0;
+   // The formation seek's SetTarget keeps its route when the target hasn't moved; ignore capsule jitter.
+   if(!r||shift>2||(r.age+=dt)>1&&(!keepUnchangedRoute||shift>.05||Math.abs(r.target.y-target.y)>.05)){r=p.seekRoute=replan(r);}
    while(r.at<r.points.length-1&&Math.hypot(r.points[r.at].x-q.x,r.points[r.at].z-q.z)<1)r.at++;
    if(r.at===r.points.length-1&&!r.lastIsTarget&&Math.hypot(r.points[r.at].x-q.x,r.points[r.at].z-q.z)<1){r=p.seekRoute=replan(r);}
    const w=r.points[r.at]??target,dx=w.x-q.x,dz=w.z-q.z,l=Math.hypot(dx,dz);
+   if(keepWaypointDistance)return {dx,dz};
    return l>1e-3?{dx:dx/l*distance,dz:dz/l*distance}:{dx:target.x-q.x,dz:target.z-q.z};
   }
   private damageOtherVehicle(collider:RAPIER.Collider,amount:number,weapon:number,shooter:Pedestrian){
@@ -4633,7 +4640,7 @@ export class WorldPedestrians {
     }else if(p.order.kind==='playAnim'){
      const o=p.order;dx=0;dz=0;
      // elapsed -1 marks a clip still being read.
-     if(!o.started){p.view.playReaction(o.clip,o.loop||o.hold?Number.POSITIVE_INFINITY:undefined,false,0,o.loop);o.started=true;o.elapsed=0;}
+     if(!o.started){p.view.playReaction(o.clip,o.loop||o.hold||o.finishFade?Number.POSITIVE_INFINITY:undefined,false,0,o.loop);o.started=true;o.elapsed=0;}
      else if(o.elapsed>=0){
       o.elapsed+=dt;o.remaining-=dt;
       // The script's time ends the task, a looped clip included; otherwise it ends as the clip does, or when something
@@ -4642,7 +4649,11 @@ export class WorldPedestrians {
       // The clip ends when its own time does (SET_CHAR_ANIM_SPEED can stop it, SET_CHAR_ANIM_CURRENT_TIME move it).
       const replaced=p.view.reactionName!==o.clip,ended=!o.loop&&!(o.hold&&o.release)&&(p.view.reactionProgress??1)>=1;
       if(o.remaining<=0||replaced||ended){
-       if(!replaced){if(o.hold&&!o.release)p.heldScriptClip=o.clip;else p.view.clearReaction();}
+       if(!replaced){
+        if(o.hold&&!o.release)p.heldScriptClip=o.clip;
+        else if(ended&&o.finishFade)p.view.fadeFinishedReaction();
+        else p.view.clearReaction();
+       }
        this.startNextOrder(p);
       }
      }
@@ -4842,6 +4853,21 @@ export class WorldPedestrians {
      const target=holder&&(o.offset?(()=>{const a=holder.heading-Math.PI+o.offset!.angle;return {x:holder.position.x-Math.sin(a)*o.offset!.radius,y:holder.position.y,z:holder.position.z-Math.cos(a)*o.offset!.radius};})():holder.position);
      if(o.remaining!==Number.POSITIVE_INFINITY)o.remaining-=dt;
      if(!target||o.remaining<=0)this.startNextOrder(p);
+     else if(o.footsteps){
+      const next=o.footsteps.update(dt,q,target,(from,to)=>{
+       const dx=to.x-from.x,dy=to.y-from.y,dz=to.z-from.z,length=Math.hypot(dx,dy,dz);
+       return length<1e-3||!this.sim.world.castRay(new RAPIER.Ray({x:from.x,y:from.y+PED_ORIGIN_HEIGHT,z:from.z},
+        {x:dx/length,y:dy/length,z:dz/length}),length,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+        undefined,undefined,undefined,this.pedRouteObstacle);
+      });
+      if(next?.seek){
+       ({dx,dz}=this.seekStep(p,{...next.point,y:next.point.y+PED_ORIGIN_HEIGHT},dt,{keepWaypointDistance:true}));
+       orderSpeed=p.runSpeed;
+      }else{
+       p.seekRoute=undefined;
+       if(next){({x:dx,z:dz}=this.roundCars(p,next.point,cars));orderSpeed=next.run?p.runSpeed:p.walkSpeed;}
+      }
+     }
      else{
       const gx=target.x-q.x,gz=target.z-q.z,distance=Math.hypot(gx,gz);
       // Too far behind (CTaskComplexWalkAlongsidePed's give-up distance), the task is over.
@@ -5518,7 +5544,8 @@ export class WorldPedestrians {
  }
  /** CTaskComplexFollowLeaderInFormation(group, leader, Offsets[slot], 10), FOLLOW_LIMITED's task (iOS 0x100433f2c,
   * 0x1004343e8, 0x1004344b4): the seek to the player plus Offsets[slot] in world axes (never turned, never latched),
-  * done within 1 unit (the car's bounding radius while he drives), walking under 2 units, running under 10 and
+  * routed through pedestrian nodes on foot and done within 1 unit (the car's bounding radius while he drives),
+  * walking under 2 units, running under 10 and
   * sprinting beyond, and standing 500 ms beside a still player. While he drives more than 10 units off it stops and
   * pauses until he is on foot within 10. */
  private formationFollower(p:Pedestrian,leaderAt:{x:number;y:number;z:number},ride:WorldCar|undefined,leaderStill:boolean,dt:number){
@@ -5527,9 +5554,11 @@ export class WorldPedestrians {
   if(p.followStand!==undefined){p.followStand-=dt;if(p.followStand>0)return {dx:0,dz:0,speed:0};p.followStand=undefined;}
   if(p.holdPosition){p.followStand=FOLLOWER_STAND_SECONDS;return {dx:0,dz:0,speed:0};}
   if(ride&&gap>FORMATION_FOLLOW_DISTANCE){p.followPaused=true;return {dx:0,dz:0,speed:0};}
-  const [ox,oy]=GROUP_TELEPORT_OFFSETS[slot],dx=leaderAt.x+ox-here.x,dz=leaderAt.z-oy-here.z,d=Math.hypot(dx,dz);
+  const [ox,oy]=GROUP_TELEPORT_OFFSETS[slot],target={x:leaderAt.x+ox,y:leaderAt.y+PED_ORIGIN_HEIGHT,z:leaderAt.z-oy};
+  const dx=target.x-here.x,dz=target.z-here.z,d=Math.hypot(dx,dz);
   if(d<=(ride?ride.boundRadius:1)){if(leaderStill)p.followStand=FOLLOWER_STAND_SECONDS;return {dx,dz,speed:0};}
-  return {dx,dz,speed:d<2?p.walkSpeed:d<10?p.runSpeed:p.sprintSpeed};
+  return {...(ride?{dx,dz}:this.seekStep(p,target,dt,{keepWaypointDistance:true,keepUnchangedRoute:true})),
+   speed:d<2?p.walkSpeed:d<10?p.runSpeed:p.sprintSpeed};
  }
  /** CTaskComplexGangFollower for a recruit following the player on foot (iOS 0x1003faa78, 0x1003faf30, 0x1003fb200):
   * the seek to the player plus the member slot's formation offset (gangFollowerOffset), walking, running or

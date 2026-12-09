@@ -22,7 +22,7 @@ import {playCarHorn} from './nativeCarHorn';
 /** cHandlingDataMgr::Initialise's fWheelFriction: with no gas and no brake, ProcessWheel brakes each wheel by it over the
  * mass every step, so a car let off the throttle slows and stops. MODEL_RCBANDIT brakes at a fifth. */
 const WHEEL_FRICTION=.9,MODEL_RC_BANDIT=441;
-import {NATIVE_WHEELBASE_SURFACE} from '../assets/surfaceIds';
+import {NATIVE_WHEELBASE_SURFACE,nativeSurfaceId} from '../assets/surfaceIds';
 import {LAW_ENFORCEMENT_MODELS} from './nativeWanted';
 import {CHEATS} from './nativeCheats';
 import {initialCarCollisionLighting,nativeCarContactBrightness} from './nativeCarContactLighting';
@@ -62,7 +62,7 @@ const BURST_TYRE_MOD=.13;
 /** CVehicle::InflictDamage (unreversed in gta-reversed; iOS 0x1004781b4): a round strictly within this of the petrolcap
  * dummy, in 3D, hits the tank, which then takes PETROL_TANK_DAMAGE (0x44898000) or what health is left. */
 const PETROL_TANK_REACH=.25,PETROL_TANK_DAMAGE=1100;
-import {VEHICLE_ELASTICITY,impulseVelocityChange,vehicleHitsObject,vehicleUprootsObject,type NativeObjectState,type ObjectDamageResult} from './nativeObjectDamage';
+import {VEHICLE_ELASTICITY,impulseVelocityChange,newObjectState,twoBodyCollision,vehicleHitsObject,vehicleUprootsObject,type NativeObjectState,type ObjectDamageResult} from './nativeObjectDamage';
 import {resolveVehicleProps,type VehicleContactImpact,type VehicleProp} from './vehiclePropContacts';
 import {installNativeCar,type NativeCarAssets} from './installNativeCar';
 import type {TakeVehicleExtraSlots} from '../vehicle/nativeVehicleExtras';
@@ -90,6 +90,7 @@ export function tickAlarm(alarm:number,dt:number){return Math.max(0,alarm-Math.m
 /** handling.cfg `^ 0` (STDCARAMIMS) for cars loaded without their anim group rows. */
 export const DEFAULT_VEHICLE_ANIM_GROUP:VehicleAnimGroupData={id:0,first:0,second:0,flags:0,special:0,times:{getIn:.5,jumpOut:0,getOut:-.5,jackedOut:-.3,fallOut:.3},openOut:[.41,.8],closeIn:[.3,.45],openIn:[.06,.43],closeOut:[.2,.43]};
 type V3={x:number;y:number;z:number};
+const FORKLIFT_MOVING_SURFACE=nativeSurfaceId('CAR_MOVINGCOMPONENT');
 /** Browser (x, y up, z south) to native (x, y north, z up). */
 const native=(v:V3):Vec=>[v.x,-v.z,v.y];
 /** CVehicle::InflictDamage's chance, out of 128, that an AI ped's round on a car's body bursts a tyre (iOS jump table
@@ -282,6 +283,9 @@ export class WorldCar {
  /** OBJECT.DAT props this car can damage: the prop's data and live state, and
   * a callback that removes the placement once it is smashed or broken. */
  propFor?:(other:RAPIER.Collider)=>VehicleProp|undefined;
+ forkObjectFor?:(other:RAPIER.Collider)=>Pick<VehicleProp,'mass'|'turnMass'|'elasticity'|'uprootLimit'|'uproot'>|undefined;
+ private lastForkOffset=0;
+ private forkSpeed=0;
  /** Props destroyed by this car, for diagnostics. */
  propsSmashed=0;propsUprooted=0;
  private previousMotion?:{linear:V3;angular:V3};
@@ -653,7 +657,7 @@ export class WorldCar {
   if(this.wrecked||!this.canBeDamaged)return;const cutscene=this.cutsceneExplosion;
   // BlowUpCar: the bomb goes with the car.
   this.bombOnBoard=BOMB.none;this.bombTimerMs=0;
-  const driverAboard=!!this.autopilot&&!this.driverOut&&!this.occupied;this.wrecked=true;this.engineRunning=false;this.health=0;this.autopilot=undefined;this.pendingExplosion=!cutscene||cutscene.explosion;this.onBlowUp?.(driverAboard);vehicleDestroyed.report?.('road',this);
+  const driverAboard=!!this.autopilot&&!this.driverOut&&!this.occupied;this.wrecked=true;this.engineRunning=false;this.health=0;this.autopilot=undefined;this.pendingExplosion=!cutscene||cutscene.explosion;this.onBlowUp?.(driverAboard);vehicleDestroyed.report?.('road',this,this.pendingExplosion);
   const doors:ComponentChange[]=[];
   for(let i=0;i<this.damageState.doors.length;i++){if(this.damageState.doors[i]!==DAMSTATE.notPresent){this.damageState.doors[i]=DAMSTATE.notPresent;doors.push({kind:'door',index:i,state:DAMSTATE.notPresent});}}
   // FuckCarCompletely resets every panel status to OK afterwards, so bumper and panel atomics keep their earlier damage.
@@ -918,6 +922,12 @@ export class WorldCar {
    const settlingGround=this.settleSpawnGround;
    const awaitingGround=settlingGround?.()===false;
    this.controlMovingComponent(-1,seconds*50);
+   if(this.modelId===530){
+    const offset=this.movingComponentOffset();
+    // AddMovingCollisionSpeed doubles the fork's translation speed along the vehicle's up axis.
+    this.forkSpeed=seconds>0?2*(offset-this.lastForkOffset)/seconds:0;
+    this.lastForkOffset=offset;
+   }
    this.collisionAge+=seconds;
    this.sourceOwner=sources;
    this.groupColliders();
@@ -1880,10 +1890,68 @@ export class WorldCar {
   // A collider removed since the step (a prop the last car's pass knocked over) still has its pair, and comes back null.
   for(let i=0;i<body.numColliders();i++){const collider=body.collider(i);this.sim.world.contactPairsWith(collider,other=>{if(other)pairs.push([collider,other]);});}
  }
+ /** Rapier changes the tine mesh in place, so the solver does not see its velocity. Use the
+  * surface-65 contact to wake a settled script object before it can be supported by the moving mesh. */
+ private activateForkLoads(){
+  const lookup=this.forkObjectFor,body=this.body;
+  if(!lookup||this.wrecked)return;
+  const pre=this.stepVelocity??body.linvel(),turn=this.stepTurn??body.angvel();
+  const up=rotate(body.rotation(),{x:0,y:1,z:0}),fork=up.clone().multiplyScalar(this.forkSpeed),com=body.worldCom();
+  const moveSpeed={x:(pre.x+fork.x)/50,y:(pre.y+fork.y)/50,z:(pre.z+fork.z)/50};
+  const turnSpeed={x:turn.x/50,y:turn.y/50,z:turn.z/50},zero={x:0,y:0,z:0};
+  const handled=new Set<number>();
+  for(const [collider,other] of this.stepPairs){
+   const source=this.car.sources.get(collider.handle),load=other.parent();
+   if(!source||!load||handled.has(load.handle)||other.isSensor())continue;
+   const settled=load.isKinematic();
+   if(settled&&!this.forkSpeed)continue;
+   const object=lookup(other);if(!object)continue;
+   const at=load.worldCom(),velocity=load.linvel(),spin=load.angvel();
+   let best:{point:V3;offset:V3;impulse:V3;intensity:number;normal:V3;depth:number}|undefined;
+   this.sim.world.contactPair(collider,other,(manifold,flipped)=>{
+    const material=source.kind==='mesh'?source.mesh.materials[flipped?manifold.subshape2():manifold.subshape1()]:source.surface.material;
+    if(material!==FORKLIFT_MOVING_SURFACE)return;
+    if(!settled&&manifold.numSolverContacts())return;
+    const n=manifold.normal(),normal=flipped?n:{x:-n.x,y:-n.y,z:-n.z};
+    if(settled&&fork.dot(normal)>=0)return;
+    for(let i=0;i<manifold.numContacts();i++){
+     const depth=-manifold.contactDist(i);if(depth<0)continue;
+     const local=flipped?manifold.localContactPoint2(i):manifold.localContactPoint1(i);
+     if(!local)continue;
+     const point=rotate(collider.rotation(),local).add(collider.translation());
+     const offset={x:point.x-com.x,y:point.y-com.y,z:point.z-com.z};
+     const car={mass:this.mass,turnMass:this.turnMass,elasticity:VEHICLE_ELASTICITY,offset,moveSpeed,turnSpeed};
+     if(settled&&!vehicleHitsObject({...car,normal},newObjectState(),
+      {mass:object.mass,uprootLimit:object.uprootLimit,effect:0,colDamageMultiplier:1}).uprooted)continue;
+     const arm={x:point.x-at.x,y:point.y-at.y,z:point.z-at.z};
+     const hit=twoBodyCollision(car,{mass:object.mass,turnMass:object.turnMass,elasticity:object.elasticity,offset:arm,
+      moveSpeed:settled?zero:{x:velocity.x/50,y:velocity.y/50,z:velocity.z/50},
+      turnSpeed:settled?zero:{x:spin.x/50,y:spin.y/50,z:spin.z/50}},normal);
+     if(!settled&&(up.dot(normal)>-.7||up.dot({x:at.x-point.x,y:at.y-point.y,z:at.z-point.z})<=0))continue;
+     if(hit&&(!best||hit.intensityB>best.intensity))best={point,offset:arm,impulse:hit.entity,intensity:hit.intensityB,normal,depth};
+    }
+   });
+   if(!best)continue;
+   handled.add(load.handle);
+   const {point,offset,impulse,normal,depth}=best;
+   if(settled){
+    const v=impulseVelocityChange(impulse,offset,object.mass,object.turnMass);
+    object.uproot({x:v.move.x*50,y:v.move.y*50,z:v.move.z*50},{x:v.turn.x*50,y:v.turn.y*50,z:v.turn.z*50});
+   }else {
+    load.applyImpulseAtPoint({x:impulse.x*50,y:impulse.y*50,z:impulse.z*50},point,true);
+    // The collider's replacement has no solver position correction. Resolve penetration only
+    // for a load supported above the tines, never for a side scrape or an object below them.
+    if(depth>.004){
+     const p=load.translation(),shift=(depth-.004)/-up.dot(normal);
+     load.setTranslation({x:p.x+up.x*shift,y:p.y+up.y*shift,z:p.z+up.z*shift},true);
+    }
+   }
+  }
+ }
  afterStep(seconds=1/60){
   // CVehicle::UpdateClumpAlpha from CAutomobile::ProcessControl: 16 a frame, at the frame limiter's 30 fps.
   if(!this.disposed)this.clumpAlpha.step(seconds);
-  this.readStepPairs();this.collisionDamage(this.collisions(this.resolveProps()));this.upsideDownDamage(seconds);this.processComponents(seconds);this.stepSwingingChassis(seconds);this.stepCementDrumVisual(seconds);this.debris.step(seconds);this.debris.sync();
+  this.readStepPairs();this.activateForkLoads();this.collisionDamage(this.collisions(this.resolveProps()));this.upsideDownDamage(seconds);this.processComponents(seconds);this.stepSwingingChassis(seconds);this.stepCementDrumVisual(seconds);this.debris.step(seconds);this.debris.sync();
   // The player rides with the car, driving it or as a passenger.
   if(this.playersVehicle)this.syncSeatedPlayer(false);
  }

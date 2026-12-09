@@ -311,6 +311,7 @@ export class NativeCharacter {
   /** The script or reaction clip on top of the move: CAnimBlendAssociation's m_fCurrentTime and m_fSpeed, with the
    * clip time it is let go at (Infinity while held). */
   private reaction?: ReactionPose & {end:number;speed:number;
+    finishBlend?:number;
     hitTask?:boolean;
     forwardBlend?:number;
     hitAttacker?:number;
@@ -319,7 +320,7 @@ export class NativeCharacter {
   fadingThrowPose?:()=>{name:string;time:number;remaining:number;initialBlend:number}|undefined;
   private throwBasePose?:PoseTransition;
   private outgoingThrowPose?:PoseTransition;
-  private meleeBlendPose?:PoseTransition;
+  private reactionBlendPose?:PoseTransition;
   installReactions(clips:Record<string,NativeAnimation>,upperBody=false) {
     for(const [name,source] of Object.entries(clips)){
       const own=withoutForeignTracks(this.source.model,source);
@@ -332,12 +333,19 @@ export class NativeCharacter {
   }
   /** Stop the current reaction and restore the pose it overrode. */
   clearReaction(){if(this.reaction){this.reactions.get(this.reaction.name)?.restore();this.reaction=undefined;}}
+  /** ANIMATION_IS_FINISH_AUTO_REMOVE keeps the final association while it blends out at -4. */
+  fadeFinishedReaction(){
+    const reaction=this.reaction,clip=reaction&&this.reactions.get(reaction.name);
+    if(!reaction||!clip)return;
+    reaction.time=clip.duration;reaction.stopped=true;reaction.finishBlend=1;
+  }
   /** Named animations use the same clock on foot and in a vehicle. */
   stepReaction(dt:number){
     const reaction=this.reaction;if(!reaction)return;
     if(reaction.forwardBlend!==undefined)reaction.forwardBlend=Math.min(1,reaction.forwardBlend+(reaction.hitTask?BE_HIT_BLEND_RATE:FIGHT_ATTACK_BLEND_RATE)*dt);
     if(!this.reactionPaused&&!reaction.stopped)reaction.time+=dt*reaction.speed;
-    if(reaction.time>=reaction.end)this.clearReaction();
+    if(reaction.finishBlend!==undefined)reaction.finishBlend=Math.max(0,reaction.finishBlend-4*dt);
+    if(reaction.time>=reaction.end||reaction.finishBlend===0)this.clearReaction();
   }
   /** The reaction clip playing, if any. */
   get reactionName(){return this.reaction?.name;}
@@ -437,6 +445,8 @@ export class NativeCharacter {
   private action: Action = 'idle';
   /** CTaskComplexJump, CTaskSimpleInAir or CTaskSimpleLand holds the ped: the launch clip, the in-air pose or the landing. */
   get jumping() { return launchAction(this.action) || airborneAction(this.action) || landingAction(this.action); }
+  private jumpLaunchCancelled=false;
+  cancelJumpLaunch(){this.jumpLaunchCancelled=launchAction(this.action);}
   private lastGroundAction: Action = 'idle';
   private landingSpeed = 1;
   private launchSpeed = 1;
@@ -663,12 +673,14 @@ export class NativeCharacter {
     const landing = !!this.clips.landing && !sim.player.crouched && (landed || landingAction(this.action) && this.seconds < this.active.duration);
     const selectedLanding = landingAction(this.action) && !landed ? this.action : this.clips.landingMoving && moving && this.moveBlend > 1.5 ? 'landingMoving' : 'landing';
     const canLaunch = this.supported(sim) && sim.player.grounded && !sim.player.crouched && !landing;
-    const launchFinished = canLaunch && launchAction(this.action) && this.seconds >= this.active.duration;
-    const launch = canLaunch && !!this.clips.launch && !launchFinished && (controls.jump || launchAction(this.action));
+    const continuingLaunch=launchAction(this.action)&&!this.jumpLaunchCancelled;
+    this.jumpLaunchCancelled=false;
+    const launchFinished = canLaunch && continuingLaunch && this.seconds >= this.active.duration;
+    const launch = canLaunch && !!this.clips.launch && !launchFinished && (controls.jump || continuingLaunch);
     // The current locomotion role supplies phase; original association weights are not yet available.
     const launchPhase = this.seconds / this.active.duration % 1 + .367;
     const rightFoot = !!this.clips.launchRight && (this.action === 'move' ? this.launchPhase() >= .5 : (this.action === 'walk' || this.action === 'run' || this.action === 'sprint') && (launchPhase > 1 ? launchPhase - 1 : launchPhase) >= .5);
-    const selectedLaunch = launchAction(this.action) ? this.action : rightFoot ? 'launchRight' : 'launch';
+    const selectedLaunch = continuingLaunch ? this.action : rightFoot ? 'launchRight' : 'launch';
     // CTaskSimpleJetPack::ProcessAnims blends the idle animation while the pack carries the ped.
     const selected: Action = !this.supported(sim) ? 'idle' : controls.jetPack && !sim.player.grounded ? 'idle' : sim.player.grounded && landing ? selectedLanding : launch ? selectedLaunch : this.clips.airborne && (inAir || (controls.jump || launchFinished) && !sim.player.crouched) ? (this.clips.fallGlide && inAir && !controls.jump && !launchFinished && !((sim as Partial<Pick<Simulation,'jumpLaunched'>>).jumpLaunched ?? true) ? 'fallGlide' : 'airborne') : sim.player.crouched ? this.duckAction(controls, moving) : !moving ? 'idle' : controls.sprint && runnable ? this.clips.sprint ? 'sprint' : 'run' : this.clips.sprint && !controls.walk ? 'run' : 'walk';
     const locomotion = selected === 'idle' || selected === 'walk' || selected === 'run' || selected === 'sprint';
@@ -988,12 +1000,13 @@ export class NativeCharacter {
         this.outgoingThrowPose.capture();
         base.apply(0);
       }
-      const swingBlend=reaction===this.reaction&&!this.gettingHit?this.reaction?.forwardBlend:undefined;
-      const meleeBase=swingBlend!==undefined&&swingBlend<1?(this.meleeBlendPose??=new PoseTransition(this.transitionTargets())):undefined;
-      meleeBase?.capture();
+      const association=reaction===this.reaction&&!this.gettingHit?this.reaction:undefined;
+      const blend=association?.finishBlend??association?.forwardBlend;
+      const base=blend!==undefined&&blend<1?(this.reactionBlendPose??=new PoseTransition(this.transitionTargets())):undefined;
+      base?.capture();
       this.reactions.get(reaction.name)?.sample(reaction.time,reaction.loop,false,
-        swingBlend===undefined&&reaction.keepMovingLegs&&this.source.playerBody&&this.movingOnFoot?this.isUpperBodyTarget:undefined);
-      if(swingBlend!==undefined)meleeBase?.apply(swingBlend);
+        blend===undefined&&reaction.keepMovingLegs&&this.source.playerBody&&this.movingOnFoot?this.isUpperBodyTarget:undefined);
+      if(blend!==undefined)base?.apply(blend);
       if(fade&&outgoing)this.outgoingThrowPose?.apply(1-fade.remaining);
     }
     if(weaponPoseAllowed){

@@ -212,6 +212,56 @@ test.each([90,100])('a drive-by uses accuracy %i from the riding ped',accuracy=>
   expect(origin.x+direction.x*length).toBeCloseTo(point.x+.1*(100-accuracy)/info.accuracy,6);
  }finally{sim.dispose();}
 });
+test('INTRO1 style-4 drive-by fires from the side facing CJ, not the passenger seat side',()=>{
+ const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed()),car={car:{body}} as any;
+ const position={x:-10,y:.75,z:0},driveBy=newScriptDriveBy({kind:'ped',handle:1,offset:{x:0,y:0,z:0}},5000,40,true,4);
+ const bulletLine=vi.fn<NonNullable<ScriptDriveByWorld['bulletLine']>>(()=>null);
+ const world:ScriptDriveByWorld={...pointOnly,sim,cars:()=>[],entityTarget:()=>({position,health:100}),
+  riderPosition:()=>({x:.6,y:.5,z:0}),hitPed:()=>false,bulletLine,random:()=>.5};
+ const stepUntilShot=()=>{
+  for(let i=0;i<240&&!bulletLine.mock.calls.length;i++)stepScriptDriveBy(driveBy,car,info,1,1/30,world);
+  expect(bulletLine).toHaveBeenCalledOnce();
+  const origin=bulletLine.mock.calls[0][0];bulletLine.mockClear();return origin.x;
+ };
+ try{
+  expect(stepUntilShot()).toBeLessThan(0);
+  position.x=10;
+  expect(stepUntilShot()).toBeGreaterThan(0);
+ }finally{sim.dispose();}
+});
+test('INTRO1 style-4 drive-by selects its first pose outside the firing arc, then retains it until the opposite side sector',()=>{
+ const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed()),car={car:{body}} as any;
+ const position={x:0,y:0,z:0},driveBy=newScriptDriveBy({kind:'ped',handle:1,offset:{x:0,y:0,z:0}},5000,40,true,4);
+ const world:ScriptDriveByWorld={...pointOnly,sim,cars:()=>[],entityTarget:()=>({position,health:100}),
+  buildingSightClear:()=>true,hitPed:()=>false,bulletLine:()=>null,random:()=>.5};
+ const aim=(degrees:number)=>{
+  const angle=degrees*Math.PI/180;
+  position.x=-10*Math.sin(angle);position.z=-10*Math.cos(angle);
+  for(let i=0;i<30;i++)stepScriptDriveBy(driveBy,car,info,1,1/30,world);
+ };
+ try{
+  aim(10);expect(driveBy.aimSide).toBeUndefined();
+  aim(30);expect(driveBy.aimSide).toBe('left');expect(driveBy.shots).toBe(0);
+  aim(-30);expect(driveBy.aimSide).toBe('left');expect(driveBy.shots).toBe(0);
+  aim(-60);expect(driveBy.aimSide).toBe('right');
+ }finally{sim.dispose();}
+});
+test('a cross-roof shot uses the animated hand and the opposite collision face',()=>{
+ const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed()),car={car:{body}} as any;
+ const position={x:-10,y:.75,z:0},task=newScriptDriveBy({kind:'point',...position},100,100,true,4);
+ const bulletLine=vi.fn<NonNullable<ScriptDriveByWorld['bulletLine']>>(()=>null);
+ const onShot=vi.fn<NonNullable<ScriptDriveByWorld['onShot']>>();
+ const weapon={...info,fireOffset:[0,0,0] as typeof info.fireOffset};
+ const world:ScriptDriveByWorld={...pointOnly,sim,cars:()=>[],hitPed:()=>false,bulletLine,onShot,random:()=>.5,
+  carFirePose:(_shooter,clip)=>clip==='gang_drivebytop_rhs'?{
+   matrix:new Matrix4().makeTranslation(-1.5,.75,0),boundsMin:{x:-1,y:-2,z:0},boundsMax:{x:1,y:2,z:1},
+  }:undefined};
+ try{
+  for(let i=0;i<60&&!task.shots;i++)stepScriptDriveBy(task,car,weapon,1,1/30,world,{accuracy:100});
+  expect(onShot.mock.calls[0][0].x).toBe(-1.5);
+  expect(bulletLine.mock.calls[0][0].x).toBeCloseTo(-1.8,6);
+ }finally{sim.dispose();}
+});
 test.each([false,true])('script drive-bys use the shared native trace and carry the piece to %s/player damage',player=>{
  const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,1,0)),ped=sim.world.createCollider(RAPIER.ColliderDesc.ball(.2).setTranslation(0,1,-5));
  const collider=player?sim.playerCollider:ped,piece=player?7:5,hitPed=vi.fn((..._args:Parameters<ScriptDriveByWorld['hitPed']>)=>true),query=vi.fn((..._args:Parameters<NonNullable<ScriptDriveByWorld['bulletLine']>>)=>({collider,pedPiece:piece,timeOfImpact:5,normal:{x:0,y:0,z:1},featureType:RAPIER.FeatureType.Face,featureId:0}));

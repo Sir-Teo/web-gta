@@ -1,5 +1,37 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
+test("Smoke boards his parked BMX on INTRO1's opening slope",async({page})=>{
+ test.setTimeout(150000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.evaluate(()=>{
+  const g=(window as any).__game,w=g.missionForProfiling().runtime.world;
+  w.setPedCoordinates(1,975,-1105,23.5);
+ });
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,p=g.sim.player.position;
+  return Math.abs(p.x-975)<1&&Math.abs(p.z-1105)<1&&g.sim.player.grounded;
+ },undefined,{timeout:30000});
+ const made=await page.evaluate(()=>{
+  const m=(window as any).__game.missionForProfiling();
+  return {bike:m.vehicles.create(481,{x:971.4,y:-1110.5,z:23.3},110),
+   ped:m.peds.create(24,'SMOKE',{x:957.073,y:-1106.504,z:22.715})};
+ });
+ await page.waitForFunction(({bike,ped})=>{
+  const m=(window as any).__game.missionForProfiling(),b=m.vehicles.entity(bike);
+  return b?.body.isEnabled()&&!!m.peds.entity(ped);
+ },made,{timeout:30000});
+ await page.evaluate(({ped,bike})=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.givePedScriptedTask(ped,{kind:'enterCarAsDriver',vehicle:bike,time:-1},0x05cb);
+ },made);
+ await expect.poll(()=>page.evaluate(({ped,bike})=>{
+  const m=(window as any).__game.missionForProfiling(),p=m.runtime.world.vehiclePosition(bike);
+  return {seated:m.runtime.world.pedVehicle(ped)===bike,near:Math.hypot(p.x-971.4,p.y+1110.5)<2};
+ },made),{timeout:15000}).toEqual({seated:true,near:true});
+});
+
 /** INTRO1's homies get on their BMXs by TASK_ENTER_CAR_AS_DRIVER and ride them by TASK_CAR_DRIVE_TO_COORD. Resolving
  * a bike for a ped's enter task used to read a car's frames off it and threw every frame, which stopped every street
  * and script ped; and the driving tasks did nothing on a bike. */

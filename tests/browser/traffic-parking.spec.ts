@@ -19,31 +19,32 @@ for(const bay of bays)test(`traffic leaves the rails for a packed ${bay.kind} ba
   return g.traffic()?.paths?.areas.has(area)&&g.pedestrians()?.catalog&&g.sim.collisionLoaded?.(at.x,at.z);
  },bay,{timeout:90000});
  const entry=await page.evaluate(async bay=>{
-  const [{trafficLinks,travelLink},{newCarAIJamState,physicsLanePoint}]=await Promise.all([
-   '/src/simulation/trafficRoute.ts','/src/vehicle/nativeCarCtrl.ts'].map(path=>import(/* @vite-ignore */ path)));
+  const [{trafficLinks,trafficJunctionLinks,travelLink},{newCarAIJamState,physicsLanePoint},{railCollisionLength}]=await Promise.all([
+   '/src/simulation/trafficRoute.ts','/src/vehicle/nativeCarCtrl.ts','/src/vehicle/nativeRailPlacement.ts'].map(path=>import(/* @vite-ignore */ path)));
   const g=(window as any).__game,traffic=g.traffic(),fleet=g.fleet(),areas=traffic.paths.areas,area=areas.get(bay.area);
   traffic.noSpawn=()=>true;
   for(const c of [...fleet.cars] as any[])if(c.trafficOrigin)fleet.removeTrafficCar(c);
   const previous=trafficLinks(areas,area.nodes[bay.previous],true).find((l:any)=>l.to.address.node===bay.approach);
   const incoming=trafficLinks(areas,area.nodes[bay.approach],true).find((l:any)=>l.to.address.node===bay.junction);
-  const choices=trafficLinks(areas,area.nodes[bay.junction],true),parkingIndex=choices.findIndex((l:any)=>l.to.address.node===bay.spot);
+  const choices=trafficJunctionLinks(areas,area.nodes[bay.junction]),parkingIndex=choices.findIndex((l:any)=>l?.to.address.node===bay.spot);
   if(!previous||!incoming||parkingIndex<0)throw new Error('The packed parking connection is missing.');
   const lane=physicsLanePoint(travelLink(incoming),0),{heading,y}=bay.spawn;
   const x='x' in bay.spawn?bay.spawn.x:lane.x,z='z' in bay.spawn?bay.spawn.z:-lane.y;
   const car=await fleet.spawnTrafficCar(492,{x,y,z},heading);
   if(!car)throw new Error('The parking test car could not spawn on the street.');
   await g.carEntry().clips.load(car.animGroup);
-  const now=traffic.simulationMs>>>0;
+  const now=traffic.simulationMs>>>0,bounds=car.assets.collision.bounds,groundHeight=y-car.car.roadPose.frontHeight;
   const driver={...newCarAIJamState(now),car,current:previous,next:incoming,currentLane:0,nextLane:0,seed:0,avoidCars:false,
    laneCountdown:8,cruiseSpeed:13,speedCode:1,speedMult:1,stopped:null,distance:0,last:{x,z},health:76,
-   rails:{enteredMs:(now-1000)>>>0,spendMs:1000,speed:5}};
+   rails:{enteredMs:(now-1000)>>>0,spendMs:1000,speed:5,length:railCollisionLength(bounds.min[1],bounds.max[1]),
+    ground:{front:{height:groundHeight},rear:{height:groundHeight},framesSinceWorldHit:0}}};
   g.setTime(22*60);car.engineRunning=true;car.lightsOn=car.lightsFlag=true;
   car.activeRadius=20;car.autopilot={steering:0,throttle:0,brake:0,handbrake:false};
   car.car.body.setLinvel({x:-Math.sin(heading)*4,y:0,z:-Math.cos(heading)*4},true);
   traffic.drivers.push(driver);
   const original=Math.random;
   try{
-   Math.random=()=>parkingIndex/0x80000000;
+   Math.random=()=>parkingIndex/0x8000;
    traffic.stepRails(driver,now,1/60,5,false);
   }finally{Math.random=original;}
   const mission=g.missionForProfiling();

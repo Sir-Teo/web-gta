@@ -1,6 +1,7 @@
 import {applyScriptVehicleForce,type ScriptVehicleForceBasis} from './nativeScriptVehicleForce';
 import {aircraftGunDummy,planeGunPosition} from './nativePlaneGunPosition';
 import {NativeClumpAlpha} from './nativeClumpAlpha';
+import {vehicleDestroyed} from './vehicleDestroyed';
 import {bindClumpAlpha} from '../render/nativeClumpAlpha';
 import {NativeMovingComponent,movingComponentSpec,movingComponentPivot,movingComponentCollision,applyMovingCollisionShapes} from './nativeMovingComponent';
 import {bindNativeCarDirt} from '../render/nativeCarDirt';
@@ -130,7 +131,7 @@ export class WorldPlane {
   * - a blast (WEAPON_EXPLOSION) that destroys the aircraft leaves it on the bomb timer.
   * Without a weapon (a crash, the burn-out, the water) it is taken as given, and the aircraft goes up at once. */
  damage(amount:number,weapon?:number,byPlayer?:boolean,by?:VehicleDamager|null){
-  if(this.health<=0||this.canBeDamaged===false)return false;
+  if(this.wrecked||this.health<=0||this.canBeDamaged===false)return false;
   if(weapon!==undefined){
    if(vehicleRefusesWeaponDamage(this,weapon,byPlayer))return false;
    recordVehicleDamage(this,weapon,byPlayer,by);
@@ -151,7 +152,13 @@ export class WorldPlane {
  private wreckedStatus=false;
  get wrecked(){return this.wreckedStatus===true;}
  /** BlowUpCar's end for the aircraft: the engine stops and the player aboard dies with it. */
- private destroyed(byPlayer=false){if(this.canBeDamaged===false)return false;this.explosionByPlayer=byPlayer;this.wreckedStatus=true;this.engineRunning=false;this.health=0;this.bombTimerMs=0;this.throttle=0;if(this.playersVehicle){this.occupied=false;this.playerPassengerSeat=0;this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);this.sim.vehicleOccupantDied();}return true;}
+ private destroyed(byPlayer=false){
+  if(this.wrecked||this.canBeDamaged===false)return false;
+  this.explosionByPlayer=byPlayer;this.wreckedStatus=true;this.engineRunning=false;this.health=0;this.bombTimerMs=0;this.throttle=0;
+  vehicleDestroyed.report?.('aircraft',this);
+  if(this.playersVehicle){this.occupied=false;this.playerPassengerSeat=0;this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);this.sim.vehicleOccupantDied();}
+  return true;
+ }
  toggleVtol(){if(this.modelId!==520)return '';this.vtol=!this.vtol;return this.vtol?'Hydra: vertical lift':'Hydra: forward flight';}
  /** physicalFlags.bMakeMassTwiceAsBig (SET_CAR_HEAVY): the water's drag ×1.5. */
  heavy=false;

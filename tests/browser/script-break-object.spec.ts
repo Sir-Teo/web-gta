@@ -30,3 +30,75 @@ test('BREAK_OBJECT shatters a script bottle into pieces and hides it',async({pag
  await expect.poll(()=>page.evaluate(m=>[(window as any).__game.rayDown(m.x,m.z,m.top)?.scriptObject??null,(window as any).__game.rayDown(m.x+12,m.z,m.top)?.scriptObject??null],made),{timeout:10000}).toEqual([null,null]);
  expect(errors).toEqual([]);
 });
+
+test('Gray Imports keypad only reports damage after a player bullet breaks it',async({page})=>{
+ test.setTimeout(150000);
+ const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const keypad=await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.state().player.position,r=g.missionForProfiling().runtime;
+  const {objects}=r.game,point={x:p.x+4,y:p.y+1.15,z:p.z};
+  const object=objects.create('sec_keypad',{x:point.x,y:-point.z,z:point.y},{external:false,missionCleanup:false});
+  objects.freezePosition(object.handle,true);
+  r.world.setObjectHealth(object.handle,10);
+  r.world.setObjectOnlyDamagedByPlayer(object.handle,true);
+  r.world.givePedWeapon(1,31,120);
+  r.world.setPedCurrentWeapon(1,31);
+  return {point,handle:object.handle,effect:object.colDamageEffect,damaged:objects.hasBeenDamaged(object.handle)};
+ });
+ expect(keypad).toMatchObject({effect:200,damaged:false});
+ await expect.poll(()=>page.evaluate(({point})=>{
+  const g=(window as any).__game,from=g.state().player.position;
+  return g.rayBetween({...from,y:from.y+1.3},point)?.scriptObject??null;
+ },keypad),{timeout:30000}).toBe(keypad.handle);
+ await expect.poll(()=>page.evaluate(({point,handle})=>{
+  const g=(window as any).__game,{objects}=g.missionForProfiling().runtime.game;
+  if(!objects.hasBeenDamaged(handle))g.fireAt(point.x,point.y,point.z);
+  const object=objects.at(handle);
+  return {damaged:objects.hasBeenDamaged(handle),visible:object.visible,lastWeapon:object.lastWeaponDamage};
+ },keypad),{timeout:15000}).toEqual({damaged:true,visible:false,lastWeapon:31});
+ expect(errors).toEqual([]);
+});
+
+test('Gray Imports keypad can be hit at the original warehouse',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const keypad=await page.evaluate(()=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime,{objects}=r.game;
+  r.world.setPedCoordinates(1,2179.29,-2254.30,13.795);
+  const point={x:2174.896,y:15.208,z:2258.914};
+  const object=objects.create('sec_keypad',{x:point.x,y:-point.z,z:point.y},{external:false,missionCleanup:false});
+  objects.freezePosition(object.handle,true);
+  objects.setHeading(object.handle,35.23);
+  r.world.setObjectHealth(object.handle,10);
+  r.world.setObjectOnlyDamagedByPlayer(object.handle,true);
+  r.world.givePedWeapon(1,31,120);
+  r.world.setPedCurrentWeapon(1,31);
+  return {point,handle:object.handle};
+ });
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return g.sim.player.grounded&&g.sim.player.position.x>2174&&g.sim.player.position.x<2184;
+ },undefined,{timeout:45000});
+ const sight=()=>page.evaluate(({point})=>{
+  const g=(window as any).__game,p=g.sim.player.position;
+  return g.rayBetween({...p,y:p.y+1.3},point);
+ },keypad);
+ await expect.poll(sight,{timeout:15000}).toMatchObject({model:'imrancomp1_las2',scriptObject:null});
+ await page.evaluate(()=>{
+  const g=(window as any).__game,x=2179.3154,z=2254.4946;
+  const y=g.groundAt(x,z,16.208);
+  if(y===null)throw new Error('Warehouse approach has no loaded floor');
+  g.missionForProfiling().runtime.world.setPedCoordinates(1,x,-z,y);
+ });
+ await expect.poll(()=>page.evaluate(({point,handle})=>{
+  const g=(window as any).__game,{objects}=g.missionForProfiling().runtime.game,p=g.sim.player.position;
+  const sight=g.rayBetween({...p,y:p.y+1.3},point);
+  if(!objects.hasBeenDamaged(handle)&&sight?.scriptObject===handle)g.fireAt(point.x,point.y,point.z);
+  return {damage:objects.hasBeenDamaged(handle),sight,p};
+ },keypad),{timeout:12000}).toMatchObject({damage:true});
+});

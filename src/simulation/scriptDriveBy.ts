@@ -8,22 +8,23 @@ import type {NativeWeaponInfo} from '../weapons/weaponData';
 import type {Vec3} from '../core/math';
 import type {Simulation} from './Simulation';
 import type {WorldCar} from './WorldCar';
-/* CTaskSimpleGangDriveBy's range, direction, sight and burst timing. Car window poses use a fixed muzzle here.
- * Renderer coordinates throughout. */
+/* CTaskSimpleGangDriveBy's range, direction, sight and burst timing. Renderer coordinates throughout. */
 export type DriveByEntityTarget={kind:'ped'|'vehicle';handle:number;offset:Vec3};
 type DriveByEntityState={position:Vec3;health:number;rayRangeMultiplier?:1|3;targetSpeed?:number};
 export type DriveByTarget={kind:'point';x:number;y:number;z:number}|DriveByEntityTarget
  /** A threat the group picked (a street ped, a rider in another car): its feet where it is now, renderer coordinates. */
  |{kind:'live';position:()=>{x:number;y:number;z:number}|undefined};
 type DriveByShooter=NpcBulletShooter&{accuracy?:number};
+type DriveBySide='left'|'right';
 const pillionClips=['pass_driveby_fwd','pass_driveby_lhs','pass_driveby_bwd','pass_driveby_rhs'] as const;
 type PillionDriveByClip=typeof pillionClips[number];
-type PillionFirePose={matrix:Matrix4;clip:PillionDriveByClip;boundsMin:Vec3;boundsMax:Vec3};
+type DriveByFirePose={matrix:Matrix4;boundsMin:Vec3;boundsMax:Vec3};
+type PillionFirePose=DriveByFirePose&{clip:PillionDriveByClip};
 type DriveByGun={rounds:number;reload:number;burstLeft:number;toShot?:number};
 export interface ScriptDriveBy {
  target:DriveByTarget;radius:number;fireRate:number;style:number;
- /** The window it fires from: the task's right-hand-seat flag, or the side facing the target. */
- side:'left'|'right';gun:DriveByGun;gunType?:number;seconds:number;aimPoint?:{x:number;y:number;z:number};shots:number;shotThisStep:boolean;
+ /** The seat flag and, for AI_SIDE, the independently selected firing face. */
+ side:DriveBySide;aimSide?:DriveBySide;gun:DriveByGun;gunType?:number;seconds:number;aimPoint?:{x:number;y:number;z:number};shots:number;shotThisStep:boolean;
  reachedAbortRange:boolean;finished:boolean;
  sight?:{checkAfterMs:number;clear:boolean};
  /** Whether the burst the gun is in (or about to start) was taken, by the fire rate. */
@@ -37,6 +38,7 @@ export interface ScriptDriveByWorld {
  pedShotPosition?:(handle:number)=>Vec3|undefined;
  riderPosition?:(shooter:DriveByShooter|undefined)=>Vec3|undefined;
  pillionFirePose?:(shooter:DriveByShooter|undefined)=>PillionFirePose|undefined;
+ carFirePose?:(shooter:DriveByShooter|undefined,clip:string)=>DriveByFirePose|undefined;
  buildingSightClear:(from:Vec3,to:Vec3)=>boolean;
  hitPed:(collider:number,damage:number,weapon:number,direction:{x:number;z:number},end:Vector3,piece?:number,shooter?:NonNullable<Parameters<SeatedShot>[5]>['shooter'])=>boolean;
  /** CEventDamage's raw ped-source guards for CJ, including script/player group membership. */
@@ -62,10 +64,8 @@ export function pillionDriveByClip(bikeHeading:number,targetHeading:number):Pill
 export function isPillionDriveByClip(clip:string):clip is PillionDriveByClip{
  return pillionClips.some(name=>name===clip);
 }
-/** FireGun (PC 0x627CC0) supplies FireInstantHit a separate ray origin from the animation's bike face. */
-function pillionRayOrigin(muzzle:Vector3,aim:Vec3,position:Vec3,rotation:{x:number;y:number;z:number;w:number},pose:PillionFirePose){
- const lateral=pose.clip==='pass_driveby_lhs'||pose.clip==='pass_driveby_rhs';
- const negative=pose.clip==='pass_driveby_lhs'||pose.clip==='pass_driveby_bwd';
+/** FireGun (PC 0x627CC0) supplies FireInstantHit a separate ray origin from the animation's vehicle face. */
+function driveByRayOrigin(muzzle:Vector3,aim:Vec3,position:Vec3,rotation:{x:number;y:number;z:number;w:number},pose:DriveByFirePose,lateral:boolean,negative:boolean){
  const axis=new Vector3(lateral?1:0,0,lateral?0:-1).applyQuaternion(new Quaternion(rotation.x,rotation.y,rotation.z,rotation.w));
  const direction=new Vector3(aim.x,aim.y,aim.z).sub(muzzle).normalize();
  const sign=negative?-1:1,forward=sign*direction.dot(axis);
@@ -75,15 +75,18 @@ function pillionRayOrigin(muzzle:Vector3,aim:Vec3,position:Vec3,rotation:{x:numb
  // The PC test and divisor use the outward dot, but the face and margin retain their signed coordinates.
  return muzzle.clone().addScaledVector(direction,(face-offset+sign*Math.fround(.2))/forward);
 }
+export function scriptDriveByCarClip(d:ScriptDriveBy){
+ const seat=d.side==='left'?'lhs':'rhs';
+ return `gang_driveby${d.aimSide&&d.aimSide!==d.side?'top_':''}${seat}`;
+}
 /** The task as given; its magazine fills at the first step, once the weapon is known. */
 export function newScriptDriveBy(target:DriveByTarget,radius:number,fireRate:number,rightSide:boolean,style=8):ScriptDriveBy{
  return {target,radius,fireRate:Math.max(0,Math.min(100,fireRate)),style,side:rightSide?'right':'left',gun:{rounds:0,reload:0,burstLeft:0},seconds:0,shots:0,shotThisStep:false,firing:false,
   reachedAbortRange:false,finished:false};
 }
 /** The attack style selects the allowed sectors relative to the vehicle's forward axis. */
-function driveByWithinArc(style:number,dx:number,dz:number,right:{x:number;z:number}){
+function driveByWithinArc(style:number,angle:number){
  if(style===8)return true;
- const angle=Math.atan2(-(dx*right.x+dz*right.z),dx*right.z-dz*right.x);
  const angleFromFront=Math.abs(angle),side=angleFromFront>=Math.PI/4&&angleFromFront<=3*Math.PI/4;
  switch(style){
  case 0:return side&&angle>0;
@@ -172,7 +175,20 @@ export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar,info:NativeWeapon
   }
   clear=sight.clear;
  }
- const inRange=(weapon?.ammo??1)>0&&clear&&driveByWithinArc(d.style,dx,dz,right)
+ const angle=Math.atan2(-(dx*right.x+dz*right.z),dx*right.z-dz*right.x);
+ let inArc=clear&&driveByWithinArc(d.style,angle);
+ if(d.style===4&&clear){
+  // LookForTarget picks the first pose in a wider sector than it can fire in.
+  // Once selected, only a lateral quadrant can replace that pose.
+  const sectorAngle=angle+Math.PI/4;
+  const sector=Math.floor((sectorAngle<0?sectorAngle+2*Math.PI:sectorAngle)/(Math.PI/2));
+  const absAngle=Math.abs(angle);
+  const chosen=d.aimSide?(sector===1?'left':sector===3?'right':undefined)
+   :absAngle>Math.PI/12&&absAngle<11*Math.PI/12?(angle>0?'left':'right'):undefined;
+  if(chosen)d.aimSide=chosen;
+  inArc&&=chosen!==undefined;
+ }
+ const inRange=(weapon?.ammo??1)>0&&inArc
   &&(live?dist<=Math.min(d.radius,info.weaponRange):dist<info.weaponRange);
  const fire=stepDriveByBurst(d.gun,info.clip,d.fireRate,reloadSeconds,dt,inRange,world.random);
  d.firing=inRange&&(fire||d.gun.burstLeft>0);
@@ -183,9 +199,13 @@ export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar,info:NativeWeapon
   // CWeapon::FireInstantHit uses the firing ped's accuracy, including SET_CHAR_ACCURACY.
   const target=d.target,shotAim=target.kind==='ped'&&target.offset.x===0&&target.offset.y===0&&target.offset.z===0
    ?world.pedShotPosition?.(target.handle)??aim:aim;
-  const pose=world.pillionFirePose?.(shooter);
-  const muzzle=pose?new Vector3(...info.fireOffset).applyMatrix4(pose.matrix):window;
-  const source=pose?pillionRayOrigin(muzzle,aim,p,q,pose):muzzle;
+  const pillion=world.pillionFirePose?.(shooter),carPose=!pillion&&d.aimSide?world.carFirePose?.(shooter,scriptDriveByCarClip(d)):undefined;
+  const pose=pillion||carPose,shotSide=d.aimSide==='left'?-1:1;
+  const muzzle=pose?new Vector3(...info.fireOffset).applyMatrix4(pose.matrix):d.aimSide
+   ?new Vector3(p.x+right.x*shotSide,p.y+.75,p.z+right.z*shotSide):window;
+  const source=pillion?driveByRayOrigin(muzzle,aim,p,q,pillion,pillion.clip==='pass_driveby_lhs'||pillion.clip==='pass_driveby_rhs',
+   pillion.clip==='pass_driveby_lhs'||pillion.clip==='pass_driveby_bwd')
+   :carPose?driveByRayOrigin(muzzle,aim,p,q,carPose,true,d.aimSide==='left'):muzzle;
   const targetSpeed=entity?.targetSpeed;
   const endPoint=npcShotEnd(source,shotAim,info,shooter?.accuracy??60,{
    rangeMultiplier:entity?.rayRangeMultiplier,targetIsPlayer:targetSpeed!==undefined,targetSpeed,

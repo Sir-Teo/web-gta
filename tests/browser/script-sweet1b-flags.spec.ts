@@ -1,4 +1,4 @@
-import {test,expect} from '@playwright/test';
+import {test,expect,type Page} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 /** SWEET1B's and INTRO2's switches: LISTEN_TO_PLAYER_GROUP_COMMANDS keeps a follower through the player's dismissal,
  * ENABLE_ENTRY_EXIT_PLAYER_GROUP_WARPING sets ACCEPT_NPC_GROUP on the entrances near a point, ATTACH_FX_SYSTEM_TO_CHAR_BONE
@@ -23,4 +23,212 @@ test('the group, entrance, effect and speech switches the early story sets',asyn
  },ped);
  expect(out).toMatchObject({ignores:true,head:false,say:-1,interior:false});
  expect(errors).toEqual([]);
+});
+
+async function waitForScene(page:Page,name:string){
+ await page.waitForFunction(name=>{
+  const scene=(window as any).__game.missionForProfiling().runtime.game.cutscene;
+  return scene.name===name&&scene.running&&scene.time>0;
+ },name,{timeout:35000});
+}
+
+async function startRyderRide(page:Page){
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.loadAndLaunchMission(14));
+ await waitForScene(page,'SWEET1B');
+ await page.keyboard.press('Space',{delay:150});
+ await page.waitForFunction(()=>{
+  const m=(window as any).__game.missionForProfiling(),r=m.runtime;
+  return m.playerControl&&r.game.currentArea===0&&!!m.vehicles.entity(r.globals.getInt32(136*4,true));
+ });
+ await page.evaluate(()=>{
+  const r=(window as any).__game.missionForProfiling().runtime;
+  r.world.warpPedIntoCar(1,r.globals.getInt32(136*4,true));
+ });
+ const ride=await page.waitForFunction(()=>{
+  const {runtime:r}=(window as any).__game.missionForProfiling();
+  const car:number=r.globals.getInt32(136*4,true),ryder:number=r.globals.getInt32(132*4,true);
+  return r.world.pedVehicle(1)===car&&r.world.pedVehicle(ryder)===car&&{car,ryder};
+ },undefined,{timeout:25000});
+ const boarded=await ride.jsonValue();
+ if(!boarded)throw new Error('CJ and Ryder did not board the original Greenwood.');
+ return boarded;
+}
+
+for(const skipDealer of [true,false])test(`SWEET1B puts Ryder on foot after ${skipDealer?'skipping':'playing'} the dealer cutscene`,async({page})=>{
+ test.setTimeout(240000);
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ await startRyderRide(page);
+ // Only move CJ's occupied car. The original SCM handles both exits and Ryder's placement.
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,2301.07,-1754.4,12.54));
+ await waitForScene(page,'SWEET1C');
+ if(skipDealer)await page.keyboard.press('Space',{delay:150});
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
+  const thread=r.active.find(({thread}:any)=>thread.name==='SWEET1B')?.thread;
+  return m.playerControl&&r.game.currentArea===0&&r.game.cutscene.name!=='SWEET1C'&&
+   thread?.locals.getInt32(102*4,true)===1&&g.state().fadeAlpha===0&&!g.state().terrainHold;
+ },undefined,{timeout:skipDealer?35000:150000});
+ const state=await page.evaluate(()=>{
+  const m=(window as any).__game.missionForProfiling(),r=m.runtime,ryder=r.globals.getInt32(132*4,true);
+  const cj=r.world.pedPosition(1),position=r.world.pedPosition(ryder);
+  return {playerVehicle:r.world.pedVehicle(1)??null,ryderVehicle:r.world.pedVehicle(ryder)??null,
+   closeEnough:Math.abs(position.x-cj.x)<30&&Math.abs(position.y-cj.y)<30&&Math.abs(position.z-cj.z)<8,
+   gaveUp:m.snapshot().gaveUp};
+ });
+ expect(state).toEqual({playerVehicle:null,ryderVehicle:null,closeEnough:true,gaveUp:[]});
+ if(skipDealer)await test.step('leaving Ryder behind temporarily replaces the dealer objective',async()=>{
+  await page.waitForFunction(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   const thread=r.active.find(({thread}:any)=>thread.name==='SWEET1B').thread;
+   return r.game.radar.index(thread.locals.getInt32(44*4,true))>=0;
+  });
+  await page.evaluate(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   const p=r.world.pedPosition(r.globals.getInt32(132*4,true));
+   r.world.setPedCoordinatesDontWarpGang(1,p.x,p.y+42,-100);
+  });
+  await page.waitForFunction(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   const thread=r.active.find(({thread}:any)=>thread.name==='SWEET1B').thread,local=(index:number)=>thread.locals.getInt32(index*4,true);
+   const radar=r.game.radar,marker=radar.traces[radar.index(local(39))];
+   return local(47)===1&&radar.index(local(44))===-1&&marker?.friendly&&marker.entityHandle===r.globals.getInt32(132*4,true);
+  });
+  await page.evaluate(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   const p=r.world.pedPosition(r.globals.getInt32(132*4,true));
+   r.world.setPedCoordinatesDontWarpGang(1,p.x+3,p.y,-100);
+  });
+  await page.waitForFunction(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   const thread=r.active.find(({thread}:any)=>thread.name==='SWEET1B').thread,local=(index:number)=>thread.locals.getInt32(index*4,true);
+   const radar=r.game.radar,marker=radar.traces[radar.index(local(44))];
+   return local(47)===0&&radar.index(local(39))===-1&&marker?.entityHandle===local(35);
+  });
+ });
+ if(skipDealer)await test.step('the outdoor melee tutorial starts only inside the dealer gate',async()=>{
+  const approach=async(distance:number)=>page.evaluate(distance=>{
+   const m=(window as any).__game.missionForProfiling(),r=m.runtime;
+   const t=r.active.find(({thread}:any)=>thread.name==='SWEET1B').thread;
+   const dealer=t.locals.getInt32(35*4,true),p=r.world.pedPosition(dealer);
+   r.world.setPedCoordinates(1,p.x,p.y-distance,-100);
+  },distance);
+  await approach(12);
+  await page.waitForFunction(()=>{
+   const g=(window as any).__game,r=g.missionForProfiling().runtime;
+   const t=r.active.find(({thread}:any)=>thread.name==='SWEET1B').thread;
+   return t.locals.getInt32(52*4,true)===1&&g.sim.player.grounded;
+  });
+  await approach(3.5);
+  await page.waitForFunction(()=>{
+   const m=(window as any).__game.missionForProfiling(),r=m.runtime;
+   const t=r.active.find(({thread}:any)=>thread.name==='SWEET1B').thread;
+   return t.locals.getInt32(52*4,true)===2&&t.locals.getInt32(105*4,true)>=1&&m.playerControl&&r.game.currentArea===0;
+  },undefined,{timeout:20000});
+  const state=await page.evaluate(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   const t=r.active.find(({thread}:any)=>thread.name==='SWEET1B').thread;
+   const dealer=t.locals.getInt32(35*4,true);
+   return {pass:t.registeredMissionPass??null,dealerAlive:r.world.pedExists(dealer)&&!r.world.pedIsDeadForScript(dealer)};
+  });
+  expect(state).toEqual({pass:null,dealerAlive:true});
+ });
+ if(skipDealer&&process.env.SWEEP_FULL_SWEET1B==='1'){
+  test.setTimeout(360000);
+  const rewardState=()=>page.evaluate(()=>{
+   const m=(window as any).__game.missionForProfiling(),r=m.runtime;
+   return {cash:r.game.money,passes:r.game.stats.get(147),respect:r.game.stats.get(224),stage:r.globals.getInt32(452*4,true),
+    area:r.game.currentArea,control:m.playerControl,running:r.game.alreadyRunningAMissionScript};
+  });
+  const before=await rewardState();
+  await test.step('the original den entrance opens after the staged dealer defeat',async()=>{
+   await page.evaluate(()=>{
+    const g=(window as any).__game,r=g.missionForProfiling().runtime;
+    const t=r.active.find(({thread}:any)=>thread.name==='SWEET1B').thread;
+    g.sweet1bAttempt=t;
+    r.world.killPed(t.locals.getInt32(35*4,true));
+   });
+   await page.waitForFunction(()=>{
+    const m=(window as any).__game.missionForProfiling(),r=m.runtime;
+    const t=r.active.find(({thread}:any)=>thread.name==='SWEET1B')?.thread;
+    return t?.locals.getInt32(102*4,true)===2&&m.playerControl;
+   },undefined,{timeout:90000});
+   await page.evaluate(()=>{
+    const r=(window as any).__game.missionForProfiling().runtime;
+    r.world.setPedCoordinates(1,2171.781,-1676.78,-100);
+    r.world.setPedCoordinates(r.globals.getInt32(132*4,true),2173,-1678,-100);
+   });
+   await page.waitForFunction(()=>{
+    const m=(window as any).__game.missionForProfiling(),r=m.runtime;
+    const t=r.active.find(({thread}:any)=>thread.name==='SWEET1B')?.thread;
+    return t?.locals.getInt32(102*4,true)===3&&m.playerControl;
+   },undefined,{timeout:50000});
+  });
+  const useDenDoor=()=>page.evaluate(()=>{
+   const g=(window as any).__game,r=g.missionForProfiling().runtime,p=r.world.pedPosition(1);
+   const door=g.interiorExitNear(p.x,p.y,p.z,true);
+   if(!door||Math.hypot(door.x-p.x,door.y-p.y)>15)throw new Error('SWEET1B den door is not available.');
+   r.world.setPedCoordinates(1,door.x,door.y,door.z);
+  });
+  await test.step('the den uses its own area, actors, and return objective',async()=>{
+   await useDenDoor();
+   await page.waitForFunction(()=>{
+    const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
+    const t=g.sweet1bAttempt;
+    return r.game.currentArea===5&&m.playerControl&&[37,62,64].every(i=>r.world.pedExists(t.locals.getInt32(i*4,true)));
+   },undefined,{timeout:90000});
+   expect((await rewardState()).passes).toBe(before.passes);
+   await page.evaluate(()=>{
+    const g=(window as any).__game,r=g.missionForProfiling().runtime;
+    for(const i of [37,62,64])r.world.killPed(g.sweet1bAttempt.locals.getInt32(i*4,true));
+   });
+   await page.waitForFunction(()=>{
+    const g=(window as any).__game;
+    return g.sweet1bAttempt.locals.getInt32(102*4,true)===4&&g.missionForProfiling().playerControl;
+   },undefined,{timeout:25000});
+  });
+  await test.step('returning outside with Ryder registers the script pass and rewards',async()=>{
+   await useDenDoor();
+   await page.waitForFunction(()=>{const g=(window as any).__game;return g.missionForProfiling().runtime.game.currentArea===0&&g.state().fadeAlpha===0;},
+    undefined,{timeout:35000});
+   await page.evaluate(()=>{
+    const r=(window as any).__game.missionForProfiling().runtime;
+    r.world.setPedCoordinates(1,2513.3,-1671.9,-100);
+    r.world.setPedCoordinates(r.globals.getInt32(132*4,true),2512,-1670,-100);
+   });
+   await page.waitForFunction(()=>{
+    const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
+    return !r.active.some(({thread}:any)=>thread===g.sweet1bAttempt)&&m.playerControl&&!r.game.alreadyRunningAMissionScript;
+   },undefined,{timeout:50000});
+   expect(await page.evaluate(()=>(window as any).__game.sweet1bAttempt.registeredMissionPass)).toBe('SWEET1B');
+   expect(await rewardState()).toEqual({cash:before.cash,passes:before.passes+1,respect:before.respect+3,stage:before.stage+1,area:0,control:true,running:false});
+  });
+ }
+ expect(errors).toEqual([]);
+});
+
+test('a scripted passenger exit is not undone while CJ stays in the Greenwood',async({page})=>{
+ test.setTimeout(150000);
+ const ride=await startRyderRide(page);
+ await page.evaluate(ryder=>(window as any).__game.missionForProfiling().runtime.world.givePedScriptedTask(ryder,{kind:'leaveAnyCar'},0x0633),ride.ryder);
+ const exited=await page.waitForFunction(ryder=>{
+  const g=(window as any).__game,m=g.missionForProfiling();
+  if(!m.peds.rideOf(ryder)&&m.peds.entity(ryder)?.actor)return g.gameTimeMs();
+ },ride.ryder);
+ const start=await exited.jsonValue();
+ const state=await page.waitForFunction(({start,car,ryder})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  const reboarding=m.peds.entity(ryder)?.order?.kind==='enterCar'||w.pedVehicle(ryder)===car;
+  if(reboarding||g.gameTimeMs()-start>=4500)return {reboarding,leader:w.pedVehicle(1)};
+ },{...ride,start});
+ expect(await state.jsonValue()).toEqual({reboarding:false,leader:ride.car});
+ await page.evaluate(car=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world,p=w.vehiclePosition(car);
+  w.warpPedFromCarToCoord(1,p.x-3,p.y,-100);
+ },ride.car);
+ await page.waitForFunction(()=>(window as any).__game.missionForProfiling().groupCar===undefined);
+ await page.evaluate(car=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(1,car),ride.car);
+ await page.waitForFunction(({car,ryder})=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(ryder)===car,ride);
 });

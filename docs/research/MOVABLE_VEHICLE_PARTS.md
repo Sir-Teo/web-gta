@@ -34,9 +34,11 @@ CMonsterTruck::PreRender (PC 0x6C7DE0, reversed) for the dumper.
 
 This is intentionally classified as **authored coverage** in the census: native angle/COL behavior is implemented
 for these supported cars, while the complete vehicle family is unfinished. The cement drum and fire-ladder
-pitch/sway drawing are connected; see below and [ladder evidence](DOOR_ANGLE_AND_LADDER.md). Andromada is now supported (see below); native AddMovingCollisionSpeed's
-contact velocity/impulse behavior remains unported. Rapier resolves changed shapes; this is not proof that loads
-lift or balance as in the original. The shared four-slot special-COL pool (GetSpecialColModel, iOS 0x100480370)
+pitch/sway drawing are connected; see below and [ladder evidence](DOOR_ANGLE_AND_LADDER.md). Andromada is now supported (see below).
+Forklift contacts with script objects use `AddMovingCollisionSpeed`'s doubled up-axis velocity and the
+original uproot threshold. Where a contact has no Rapier solver response, the port applies the load's
+impact and resolves penetration above the tines. This is limited to forklift surface-65 contacts with
+movable script loads, not a general port of moving-contact impulses. The shared four-slot special-COL pool (GetSpecialColModel, iOS 0x100480370)
 is also not reproduced; supported browser vehicles already own separate collision copies. Full mission completion
 is unverified.
 
@@ -44,7 +46,10 @@ Unit checks cover script storage, gates, signed clamping, dead zones, asymmetric
 state, exact offset factors, marked/unmarked primitives, original-geometry restoration and adapter dispatch.
 Browser checks exercise all four supported models, immutable assets, visible frames and direct shape contacts at
 old/new forklift tine heights, plus keyboard raising/lowering and disabled controls. A touch check exercises the
-contextual Lift stick and release behavior.
+contextual Lift stick and release behavior. With a parked forklift and the authored Ryder2 crate in lifting
+position, keyboard input lifts an unfrozen settled crate, carries it over a short straight drive, and lowers it.
+A frozen crate stays stationary even with actual tine contact. Turning with a load and unloading all six crates
+into the mission van remain unverified.
 
 ## Cement mixer drawing
 

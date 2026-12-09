@@ -38,6 +38,7 @@ export type ScriptedPedOrder=
  /** CTaskSimpleRunNamedAnim: a clip from a script's animation block, looped or once (then held on its last frame
   * or let go), for `seconds` when the script gives a time. */
  |{kind:'playAnim';file:string;name:string;loop:boolean;keepLastFrame:boolean;seconds:number;
+  finishFade?:boolean;
   /** A held last frame is let go when the time runs out rather than kept (CTaskSimpleHandsUp). */
   release?:boolean;
   /** TASK_PLAY_ANIM_NON_INTERRUPTABLE: the clip's task refuses an abort short of an immediate one, so an event
@@ -67,8 +68,8 @@ export type ScriptedPedOrder=
   /** CEntitySeekPosCalculatorRadiusAngleOffset (TASK_GOTO_CHAR_OFFSET): the point `radius` out from the target at
    * `angle` radians from its heading, 0 being straight ahead of it. */
   offset?:{radius:number;angle:number};
-  /** TASK_FOLLOW_FOOTSTEPS: at a walk, and on arrival the ped waits for the target to move off rather than ending. */
   follow?:boolean;
+  footsteps?:boolean;
   /** At a sprint (CTaskComplexSeekEntity::SetMoveState(PEDMOVE_SPRINT)). */
   sprint?:boolean;
   /** The task is over once the target is this far off across the ground. */
@@ -166,7 +167,7 @@ export const GO_STRAIGHT_TARGET_RADIUS=.5,GO_STRAIGHT_MOVE_STATE_RADIUS=2;
 const moveStateOf=(task:{moveState?:number})=>task.moveState!==undefined&&task.moveState!==6?{moveState:task.moveState}:{};
 /** A task time in milliseconds as seconds; the original's -1 means for ever. */
 const seconds=(milliseconds:number)=>milliseconds<0?Number.POSITIVE_INFINITY:milliseconds/1000;
-/** How close TASK_FOLLOW_FOOTSTEPS' stand-in keeps behind its target (AUTHORED). */
+/** The direct seek radius used when the player receives TASK_FOLLOW_FOOTSTEPS. */
 const FOLLOW_FOOTSTEPS_RADIUS=1.5;
 /** CTaskComplexWalkAlongsidePed: ControlSubTask's SetEntityMinDist2D(3) on its seek, and the give-up distance the
  * TASK_WALK_ALONGSIDE_CHAR handler constructs it with. */
@@ -257,10 +258,7 @@ export function scriptedPedOrder(task:ScmScriptedTask,world:ScriptedTaskWorld):S
   }
   case 'goToObject':return world.objectPosition?.(task.object)?{kind:'gotoObject',point:()=>world.objectPosition?.(task.object),radius:task.radius,seconds:followRouteSeconds(task.time)}:undefined;
   case 'gotoPed':return world.ped(task.target)?{kind:'gotoPed',target:task.target,radius:task.radius,seconds:followRouteSeconds(task.time)}:undefined;
-  // AUTHORED: CTaskComplexFollowPedFootsteps is unreversed past its constructor (which sets PEDMOVE_WALK and a point
-  // route of the target's steps). The ped walks after the target, waits within FOLLOW_FOOTSTEPS_RADIUS of it, and the
-  // task never ends by itself; dealer.scm gives it to a dealer for 6 s before sending him back.
-  case 'followFootsteps':return world.ped(task.target)?{kind:'gotoPed',target:task.target,radius:FOLLOW_FOOTSTEPS_RADIUS,seconds:Number.POSITIVE_INFINITY,follow:true}:undefined;
+  case 'followFootsteps':return world.ped(task.target)?{kind:'gotoPed',target:task.target,radius:FOLLOW_FOOTSTEPS_RADIUS,seconds:Number.POSITIVE_INFINITY,follow:true,footsteps:true}:undefined;
   // CTaskComplexWalkAlongsidePed (reversed): a seek at a sprint to within 3 of the target, a stand while there and the
   // seek again as it moves off, the task over once it is 10 or more away. AUTHORED: the walk clips' speeds matched to
   // the target's (0.85 to 1.25), the side offset taken after standing beside it, and leaving a car first.

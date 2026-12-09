@@ -42,5 +42,26 @@ test('a script ped plays a named clip from ped.ifp and from a script animation b
  // A clip no block has ends the task at once.
  await play('ATTRACTORS','no_such_clip',false,false,-1);
  await expect.poll(status,{timeout:20000}).toBe(7);
+ // Burning Desire checks the finished wave by name before sending Denise on to the house.
+ const finished=await page.evaluate(handle=>{
+  const m=(window as any).__game.missionForProfiling(),world=m.runtime.world,at=world.pedPosition(handle);
+  const name='BD_GF_WAVE';
+  world.givePedScriptedTask(handle,{kind:'slideToCoordAndPlayAnim',...at,heading:world.pedHeading(handle),slideSpeed:.2,
+   animationName:name,animationFile:'BD_FIRE',blendSpeed:4,loop:false,lockX:false,lockY:false,keepLastFrame:false,time:-1},0x0804);
+  return new Promise<{seen:boolean;finished:boolean}>(resolve=>{
+   const deadline=performance.now()+12000;
+   let seen=false;
+   const read=()=>{
+    const playing=world.pedIsPlayingAnim(handle,name);
+    seen||=playing;
+    const finished=playing&&world.pedAnimProgress(handle,name)===1;
+    if(finished||seen&&!playing||performance.now()>deadline)resolve({seen,finished});
+    else requestAnimationFrame(read);
+   };
+   read();
+  });
+ },ped);
+ expect(finished).toEqual({seen:true,finished:true});
+ await expect.poll(()=>playing('BD_GF_WAVE'),{timeout:5000}).toBe(false);
  expect(errors).toEqual([]);
 });

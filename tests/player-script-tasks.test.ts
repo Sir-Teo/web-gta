@@ -27,6 +27,28 @@ test('a player fall waits through recovery, advances its sequence, and can be cl
  expect(cancelled).toBe(1);
 });
 
+test('a scripted climb waits for footing, requests one forced launch, and owns the sequence until recovery',()=>{
+ let state:'ready'|'jumping'|'waiting'='waiting',cancelled=0;
+ const tasks=new PlayerScriptTasks({...world,jumpState:()=>state,cancelJump:()=>{cancelled++;}}),b=body();
+ const jump={kind:'jump',forceClimb:true,highJump:true} as const;
+ tasks.giveSequence([jump,{kind:'standStill',seconds:1}],false,b);
+ expect(tasks.step(.1,b)).toEqual({kind:'hold'});
+ state='ready';
+ expect(tasks.step(.1,b)).toEqual({kind:'jump',launch:true,forceClimb:true});
+ state='jumping';
+ expect(tasks.step(.1,b)).toEqual({kind:'jump',launch:false,forceClimb:true});
+ expect(tasks.progress).toBe(0);
+ state='ready';
+ tasks.step(.1,b);
+ expect(tasks.progress).toBe(1);
+ expect(cancelled).toBe(0);
+ tasks.give(jump,b);
+ tasks.step(.1,b);
+ tasks.clear(b);
+ expect(cancelled).toBe(1);
+ expect(tasks.active).toBe(false);
+});
+
 test('a jetpack task keeps the pad free, waits for the pack to end, and then advances its sequence',()=>{
  let pack=false,started=0,ended=0;const tasks=new PlayerScriptTasks({...world,startJetpack:()=>{pack=true;started++;return true;},jetpackRunning:()=>pack,endJetpack:()=>{pack=false;ended++;}}),b=body();
  expect(PlayerScriptTasks.runs({kind:'jetpack'})).toBe(true);tasks.giveSequence([{kind:'jetpack'},{kind:'standStill',seconds:1}],false,b);expect(started).toBe(1);expect(tasks.active).toBe(true);expect(tasks.progress).toBe(0);

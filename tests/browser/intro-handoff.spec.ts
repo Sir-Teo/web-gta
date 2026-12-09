@@ -1,0 +1,190 @@
+import {test,expect} from '@playwright/test';
+import {launchIntro1AtJohnsonHouse,rideTutorialToJohnsonHouse,skipPrologueScene} from './introTutorial';
+
+const stagedPass=process.env.SWEEP_STAGED_INTRO1==='1';
+const keyboardTravel=process.env.SWEEP_TUTORIAL_KEYBOARD==='1';
+
+for(const scene of ['PROLOG1','PROLOG3',undefined] as const)test(`${scene?`skipping ${scene}`:'playing the full prologue'} hands off to the original BMX tutorial${scene==='PROLOG1'?' and INTRO1 can be retried':keyboardTravel?' and CJ rides it to Grove Street':''}`,async({page})=>{
+ test.skip(!scene&&process.env.SWEEP_FULL_PROLOGUE!=='1','set SWEEP_FULL_PROLOGUE=1 to play the full opening');
+ test.setTimeout(scene==='PROLOG1'&&stagedPass||scene==='PROLOG3'&&keyboardTravel||!scene?480000:240000);
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
+ if(scene){
+  await skipPrologueScene(page,scene);
+  // INTRO checks WAS_CUTSCENE_SKIPPED after CLEAR_CUTSCENE at both sites, then sets $5353 to 1.
+  await expect.poll(()=>page.evaluate(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   return r.globals.getInt32(5353*4,true);
+  }),{timeout:15000}).toBe(1);
+ }
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,m=g?.missionForProfiling();if(!m)return false;
+  const r=m.runtime,bike=r.globals.getInt32(60*4,true);
+  return m.playerControl&&r.game.displayAreaName&&g.sim.money===350&&r.world.vehicleModel(bike)===481&&m.vehicles.entity(bike)?.body.isEnabled();
+ },undefined,{timeout:scene?60000:360000});
+ const start=await page.evaluate(()=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime;
+  const bike=r.globals.getInt32(60*4,true),at=r.world.vehiclePosition(bike),cj=r.world.pedPosition(1);
+  return {bike,at,cj,area:r.game.currentArea,mission:r.playerOnAMission(),health:g.sim.player.health,branch:r.globals.getInt32(5353*4,true)};
+ });
+ expect(start).toMatchObject({area:0,mission:true,health:100,branch:scene?1:0});
+ expect(Math.hypot(start.at.x-2246.508,start.at.y+1263.087)).toBeLessThan(2);
+ expect(Math.hypot(start.cj.x-2239.367,start.cj.y+1261.939)).toBeLessThan(2);
+
+ if(scene!=='PROLOG1'&&keyboardTravel)await rideTutorialToJohnsonHouse(page,start.bike,start.at);
+ else if(scene!=='PROLOG3')await launchIntro1AtJohnsonHouse(page,start.bike,start.at);
+ const status=await page.evaluate(()=>(window as any).__game.missionForProfiling().snapshot());
+ expect(status.gaveUp).toEqual([]);
+ if(scene==='PROLOG1'){
+  const skipIntro1Scenes=async()=>{
+   for(const name of ['INTRO1A','INTRO1B']){
+    await page.waitForFunction(name=>{
+     const scene=(window as any).__game.missionForProfiling().runtime.game.cutscene;
+     return scene.name===name&&scene.running&&scene.time>0;
+    },name,{timeout:35000});
+    await page.keyboard.press('Space',{delay:150});
+   }
+  };
+  await test.step('INTRO1 fails at the BMX rendezvous and MAIN offers it again',async()=>{
+   await skipIntro1Scenes();
+   await page.waitForFunction(()=>{
+    const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
+    const attempt=r.active.find(({thread}:any)=>thread.name==='INTRO1'&&thread.thisMustBeTheOnlyMissionRunning)?.thread;
+    if(!attempt||!m.playerControl||!g.sim.playerCanBeDamaged||g.state().fadeAlpha!==0)return false;
+    const bike=attempt.locals.getInt32(37*4,true),cj=r.world.pedPosition(1);
+    return r.world.vehicleModel(bike)===481&&Math.hypot(cj.x-970.087,cj.y+1107.776)<6;
+   },undefined,{timeout:90000});
+   const rewards=await page.evaluate(()=>{
+    const g=(window as any).__game,r=g.missionForProfiling().runtime;
+    g.intro1Attempt=r.active.find(({thread}:any)=>thread.name==='INTRO1'&&thread.thisMustBeTheOnlyMissionRunning).thread;
+    if(!g.sim.damagePlayer(1000,true,{weapon:54})||g.sim.player.health!==0)throw new Error('INTRO1 damage did not make CJ wasted');
+    return {respect:r.game.stats.get(224),passes:r.game.stats.get(147)};
+   });
+   // The original death check takes INTRO1's failure and cleanup path without incrementing $448.
+   await page.waitForFunction(()=>{
+    const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
+    return !r.active.some(({thread}:any)=>thread===g.intro1Attempt)&&!r.playerOnAMission()&&
+     !r.game.alreadyRunningAMissionScript&&r.world.isPlayerPlaying(0)&&m.playerControl&&g.sim.player.grounded;
+   },undefined,{timeout:90000});
+   const after=await page.evaluate(()=>{
+    const g=(window as any).__game,r=g.missionForProfiling().runtime;
+    const state={respect:r.game.stats.get(224),passes:r.game.stats.get(147),
+     progress:r.globals.getInt32(448*4,true),pass:g.intro1Attempt.registeredMissionPass??null};
+    const [x,y,z]=[459,460,461].map(i=>r.globals.getFloat32(i*4,true));
+    r.world.setPedCoordinates(1,x,y,z);
+    return state;
+   });
+   expect(after).toEqual({...rewards,progress:0,pass:null});
+   await page.waitForFunction(()=>{
+    const g=(window as any).__game,r=g.missionForProfiling().runtime;
+    return r.playerOnAMission()&&r.active.some(({thread}:any)=>
+     thread.name==='INTRO1'&&thread.thisMustBeTheOnlyMissionRunning&&thread!==g.intro1Attempt);
+   },undefined,{timeout:45000});
+   expect(await page.evaluate(()=>(window as any).__game.missionForProfiling().snapshot().gaveUp)).toEqual([]);
+  });
+  if(stagedPass)await test.step('staged BMX rendezvous register INTRO1 and unlock the original INTRO2 contact',async()=>{
+   await skipIntro1Scenes();
+   const before=await page.evaluate(()=>{
+    const g=(window as any).__game,r=g.missionForProfiling().runtime;
+    g.intro1Retry=r.active.find(({thread}:any)=>thread.name==='INTRO1'&&thread.thisMustBeTheOnlyMissionRunning).thread;
+    return {cash:r.game.money,respect:r.game.stats.get(224),passes:r.game.stats.get(147)};
+   });
+   const waitForScript=async(from:number,to:number)=>page.waitForFunction(([from,to])=>{
+    const g=(window as any).__game,m=g.missionForProfiling(),t=g.intro1Retry;
+    const offset=455276+t.currentInstruction.offset-t.base;
+    return m.playerControl&&g.state().fadeAlpha===0&&offset>=from&&offset<to;
+   },[from,to],{timeout:90000});
+   await waitForScript(462305,464525);
+   await page.evaluate(()=>{
+    const g=(window as any).__game,r=g.missionForProfiling().runtime,t=g.intro1Retry;
+    r.world.warpPedIntoCar(1,t.locals.getInt32(37*4,true));
+   });
+   const stageRendezvous=async(x:number,y:number,z:number,actors:('CJ'|number)[])=>page.evaluate(({x,y,z,actors})=>{
+    const g=(window as any).__game,r=g.missionForProfiling().runtime,t=g.intro1Retry;
+    for(const [i,actor] of actors.entries()){
+     const ped=actor==='CJ'?1:t.locals.getInt32(actor*4,true);
+     const ride=r.world.pedVehicle(ped);
+     if(ride>0)r.world.setVehicleCoordinates(ride,x+i*3,y,z);
+     else r.world.setPedCoordinates(ped,x+i*3,y,z);
+    }
+   },{x,y,z,actors});
+   // Observe an actual wait after placing CJ alone: the authored gate also requires the other rider.
+   const waitForRider=async(file:number,x:number,y:number,local:number,cjX:number,cjY:number,riderRange:number)=>
+    page.waitForFunction(({file,x,y,local,cjX,cjY,riderRange})=>{
+     const g=(window as any).__game,r=g.missionForProfiling().runtime,t=g.intro1Retry;
+     const cj=r.world.pedPosition(1),rider=r.world.pedPosition(t.locals.getInt32(local*4,true));
+     return 455276+t.currentInstruction.offset-t.base===file&&Math.abs(cj.x-x)<cjX&&Math.abs(cj.y-y)<cjY&&
+      (Math.abs(rider.x-x)>riderRange||Math.abs(rider.y-y)>riderRange)&&!t.registeredMissionPass;
+    },{file,x,y,local,cjX,cjY,riderRange},{timeout:15000});
+   // The original locate gates and cutscenes run; only travel to the two rendezvous is staged.
+   await waitForScript(462506,464525);
+   await stageRendezvous(1644.773,-1051.334,22.898,['CJ']);
+   await waitForRider(462591,1644.773,-1051.334,67,10,12,12);
+   await stageRendezvous(1647.773,-1051.334,22.898,[67]);
+   await waitForScript(466766,468865);
+   await stageRendezvous(2493.820,-1669.910,12.800,['CJ']);
+   await waitForRider(466839,2493.820,-1669.910,66,4,3.5,65);
+   await stageRendezvous(2496.820,-1669.910,12.800,[66,65]);
+   for(const label of [-17756,-18131]){
+    await page.waitForFunction(label=>{
+     const t=(window as any).__game.intro1Retry;
+     return t.sceneSkipIp===label||t.registeredMissionPass==='INTRO_1';
+    },label,{timeout:90000});
+    await page.keyboard.press('Space',{delay:150});
+   }
+   await page.waitForFunction(()=>{
+    const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
+    return g.intro1Retry.registeredMissionPass==='INTRO_1'&&!r.playerOnAMission()&&m.playerControl&&r.game.currentArea===0;
+   },undefined,{timeout:45000});
+   const after=await page.evaluate(()=>{
+    const r=(window as any).__game.missionForProfiling().runtime;
+    return {cash:r.game.money,respect:r.game.stats.get(224),passes:r.game.stats.get(147),progress:r.globals.getInt32(448*4,true)};
+   });
+   expect(after).toEqual({cash:before.cash,respect:before.respect+3,passes:before.passes+1,progress:1});
+   // INTROST requires the Johnson house's save tutorial before it recreates the Ryder contact.
+   const settledArea=(area:number)=>page.waitForFunction(area=>{
+    const s=(window as any).__game.state();
+    return s.lighting.area===area&&s.player.grounded&&!s.entryExits.loading&&s.fadeAlpha===0;
+   },area,{timeout:90000});
+   await page.evaluate(()=>{
+    const g=(window as any).__game,r=g.missionForProfiling().runtime;
+    if(r.world.pedVehicle(1)>0)r.world.warpPedFromCarToCoord(1,2495.7,-1689,13.5);
+    const floor=g.groundAt(2495.33,1690.75,16);
+    if(floor===null)throw new Error('The Johnson house porch is not loaded.');
+    g.placePlayer(2495.33,floor,1690.75);
+   });
+   await settledArea(3);
+   await page.waitForFunction(()=>{
+    const m=(window as any).__game.missionForProfiling(),r=m.runtime;
+    return m.playerControl&&r.globals.getInt32(65*4,true)===2;
+   },undefined,{timeout:45000});
+   await page.evaluate(()=>{
+    const g=(window as any).__game,p=g.state().player.position;
+    g.placePlayer(2497.5,p.y,1694.5);
+   });
+   await page.waitForFunction(()=>(window as any).__game.state().entryExits.state===0);
+   await page.evaluate(()=>{
+    const g=(window as any).__game,floor=g.groundAt(2496.05,1692.73,1016);
+    if(floor===null)throw new Error('The Johnson house exit floor is not loaded.');
+    g.placePlayer(2496.05,floor,1692.73);
+   });
+   await settledArea(0);
+   await page.waitForFunction(()=>{
+    const r=(window as any).__game.missionForProfiling().runtime;
+    return r.active.some(({thread}:any)=>thread.name==='INT'&&thread.base===0);
+   },undefined,{timeout:30000});
+   await page.evaluate(()=>{
+    const r=(window as any).__game.missionForProfiling().runtime;
+    const [x,y,z]=[465,466,467].map(i=>r.globals.getFloat32(i*4,true));
+    r.world.setPedCoordinates(1,x,y,z);
+   });
+   await page.waitForFunction(()=>{
+    const r=(window as any).__game.missionForProfiling().runtime;
+    return r.playerOnAMission()&&r.active.some(({thread}:any)=>thread.name==='INTRO2'&&thread.thisMustBeTheOnlyMissionRunning);
+   },undefined,{timeout:45000});
+   expect(await page.evaluate(()=>(window as any).__game.missionForProfiling().snapshot().gaveUp)).toEqual([]);
+  });
+ }
+ expect(errors).toEqual([]);
+});

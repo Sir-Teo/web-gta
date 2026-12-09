@@ -4139,6 +4139,8 @@ export class ScmMission {
     const vehicle=task.kind==='leaveAnyCar'?undefined:task.vehicle;
     if(!riding||vehicle!==undefined&&vehicle!==ride.vehicle)return undefined;
     if(task.kind==='leaveCar'&&task.delay)return {kind:'wait',remaining:task.delay/1000,then:{...task,delay:0}};
+    if(opcode!==0&&ride.vehicle===this.groupCar&&this.groups.get(PLAYER_GROUP_HANDLE)?.isFollower(handle))
+     this.groupScriptExits.add(handle);
     return this.leaveCar(handle,opcode,{vehicle,immediately:task.kind==='leaveCarImmediately',jump:this.groupLeaving.delete(handle)});
    }
    // A sequence's shuffle (SWEET4: Sweet's girl slides over to the wheel, then drives off) is over once she has moved.
@@ -4901,8 +4903,8 @@ export class ScmMission {
   return this.sequenceSteps.get(handle)?.[flat]??{outer:flat,inner:-1};
  }
  /** AUTHORED stand-ins for tasks the browser has no order of its own for, as the orders it does run:
-  * - TASK_CHAR_SLIDE_TO_COORD_AND_PLAY_ANIM (CTaskComplexSlideToCoord then the named clip): the ped walks to the
-  *   point, turns to the heading and plays the clip.
+  * - TASK_CHAR_SLIDE_TO_COORD_AND_PLAY_ANIM: the port walks, turns, then plays the clip. The original uses
+  *   CTaskComplexGoToPointAndStandStill followed by CTaskSimpleSlideToCoord with the animation running during the slide.
   * - TASK_CHAR_SLIDE_TO_COORD (iOS 0x1001f8c54) is not a stand-in: CTaskComplexGoToPointAndStandStill at a walk to the
   *   point (radius 0.5, as TASK_GO_STRAIGHT_TO_COORD's untimed form) and CTaskSimpleSlideToCoord (the slideToCoord order).
   * - TASK_PICK_UP_OBJECT as a step of a sequence: the object is in the hand from when the sequence is given, and the
@@ -4915,9 +4917,14 @@ export class ScmMission {
    // A negative speed is the task's default, 0.1 ([0x10058cb80]).
    return walk?[walk,{kind:'slideToCoord',x:task.x,y:task.y,z:task.z,degrees:task.heading,speed:task.slideSpeed<0?.1:task.slideSpeed}]:undefined;
   }
-  if(task.kind==='slideToCoordAndPlayAnim')return built([
-   {kind:'goStraightToCoord',x:task.x,y:task.y,z:task.z,speed:4,time:3000},{kind:'achieveHeading',heading:task.heading},
-   {kind:'playAnim',animationName:task.animationName,animationFile:task.animationFile,blendSpeed:task.blendSpeed,loop:task.loop,lockX:task.lockX,lockY:task.lockY,keepLastFrame:task.keepLastFrame,time:task.time,interruptable:false}]);
+  if(task.kind==='slideToCoordAndPlayAnim'){
+   const orders=built([
+    {kind:'goStraightToCoord',x:task.x,y:task.y,z:task.z,speed:4,time:3000},{kind:'achieveHeading',heading:task.heading},
+    {kind:'playAnim',animationName:task.animationName,animationFile:task.animationFile,blendSpeed:task.blendSpeed,loop:task.loop,lockX:task.lockX,lockY:task.lockY,keepLastFrame:task.keepLastFrame,time:task.time,interruptable:false}]);
+   const anim=orders?.at(-1);
+   if(anim?.kind==='playAnim'&&!anim.loop&&!anim.keepLastFrame)anim.finishFade=true;
+   return orders;
+  }
   if(task.kind==='handGesture')return this.handGestureOrders(handle,task.target,built);
   if(task.kind==='pickUpObject'){
    this.pickUpObject(handle,task);
@@ -5546,6 +5553,8 @@ export class ScmMission {
  private groupExits:{handle:number;vehicle:number;at:number}[]=[];
  /** When each follower was last sent to get in the leader's car (CTaskComplexFollowLeaderAnyMeans). */
  private groupBoarding=new Map<number,number>();
+ /** A script exit supersedes the group's boarding response to the current leader entry (SWEET1B). */
+ private readonly groupScriptExits=new Set<number>();
  /** Followers the leader's exit sent out: ComputeResponseLeaderExitedCar's CTaskComplexLeaveCar has bSensibleLeaveCar
   * off, so they do not wait for the car to slow (GroupEventHandler.cpp:344-349) and jump from one still moving. */
  private groupLeaving=new Set<number>();
@@ -5563,6 +5572,7 @@ export class ScmMission {
   };
   if(car!==this.groupCar){
    const left=this.groupCar;this.groupCar=car;
+   this.groupScriptExits.clear();
    if(left!==undefined&&left!==PLAYER_VEHICLE_HANDLE){
     let i=0;
     for(const handle of followers)if(this.peds.rideOf(handle)?.vehicle===left&&!this.taskRecords.has(handle))this.groupExits.push({handle,vehicle:left,at:nowMs+Math.max(0,this.random.next()/(RANDOM_SAMPLE_MAX+1)*500-250+i++*500)});
@@ -5578,7 +5588,7 @@ export class ScmMission {
   // still on foot, as the task starts over when its entry fails.
   if(car!==undefined&&car!==PLAYER_VEHICLE_HANDLE&&players.membersEnterLeadersVehicle&&players.followsLeader){
    for(const handle of followers){
-    if(this.peds.rideOf(handle)||this.taskRecords.has(handle)||this.runners.has(handle)||this.groupExits.some(exit=>exit.handle===handle))continue;
+    if(this.peds.rideOf(handle)||this.taskRecords.has(handle)||this.runners.has(handle)||this.groupScriptExits.has(handle)||this.groupExits.some(exit=>exit.handle===handle))continue;
     // Still on its way to the car (the entry is its order): left to finish.
     const entity=this.peds.entity(handle);if(entity!==undefined&&this.world.scriptPedHasOrder?.(entity)){this.groupBoarding.set(handle,nowMs);continue;}
     const last=this.groupBoarding.get(handle);if(last!==undefined&&nowMs-last<3000)continue;

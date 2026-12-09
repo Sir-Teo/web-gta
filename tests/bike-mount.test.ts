@@ -1,6 +1,35 @@
-import {expect,test} from 'vitest';
-import {bikeCanJumpOut,bikeCanStepOut} from '../src/simulation/BikeMount';
+import {beforeAll,expect,test} from 'vitest';
+import RAPIER from '@dimforge/rapier3d-compat';
+import {BikeMount,bikeCanJumpOut,bikeCanStepOut,bikeDoorApproachPoint} from '../src/simulation/BikeMount';
+import {Simulation} from '../src/simulation/Simulation';
+import type {VehicleAnimationLibrary} from '../src/assets/vehicleAnimations';
+import type {WorldBike} from '../src/simulation/WorldBike';
+beforeAll(async()=>RAPIER.init());
 const still={x:0,y:0,z:0};
+test('a leaning bike moves the mount approach sideways without swinging it down with the saddle',()=>{
+ const roll=Math.PI/6,rotation={x:0,y:0,z:Math.sin(roll/2),w:Math.cos(roll/2)};
+ const at=bikeDoorApproachPoint({x:10,y:20,z:30},rotation,{x:.8,y:.2,z:.6},{x:.3,y:1,z:.8});
+ expect(at.x).toBeCloseTo(10.55);
+ expect(at.y).toBeCloseTo(20.6);
+ expect(at.z).toBeCloseTo(29.8);
+});
+test('a scripted rider takes the farther side when the nearest side has a vehicle in the mount space',()=>{
+ const sim=new Simulation(),{world}=sim,seat={x:0,y:0,z:0};
+ const body=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,.8,0));
+ const bike={body,seat:()=>seat,assets:{},nativeBody:{boundsMax:{x:.3,y:1,z:.8}}} as WorldBike;
+ const mount=new BikeMount(sim,{} as VehicleAnimationLibrary);
+ const obstacle=world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(-1,1.35,0));
+ const vehicle=world.createCollider(RAPIER.ColliderDesc.ball(.25),obstacle);
+ const pick=()=>mount.scriptDriverDoor(bike,seat,{x:-3,z:0},c=>c.parent()?.isFixed()??true,c=>c.handle===vehicle.handle);
+ try{
+  world.createCollider(RAPIER.ColliderDesc.cuboid(5,.2,5).setTranslation(0,-.2,0));
+  world.step();
+  expect(pick()?.x).toBeCloseTo(1);
+  vehicle.setEnabled(false);
+  world.step();
+  expect(pick()?.x).toBeCloseTo(-1);
+ }finally{sim.dispose();}
+});
 test('bikes step off only when still, by the base CanPedStepOutCar limits in units per frame',()=>{
  expect(bikeCanStepOut(still,still)).toBe(true);
  expect(bikeCanStepOut({x:.49,y:0,z:0},still)).toBe(true);   // |v2D| 0.0098 units/frame
@@ -30,7 +59,6 @@ test('a tipped, just-crashed quad lets the rider roll off at any speed from 0.1 
  expect(bikeCanJumpOut(v(Math.sqrt(.6)),false,true,true)).toBe(true);
  expect(bikeCanJumpOut(v(Math.sqrt(.05)),false,true,true)).toBe(false);
 });
-import {BikeMount} from '../src/simulation/BikeMount';
 // CTaskSimpleBikeJacked: the ride group's BIKE_HIT plays on the saddle first; FinishAnimBikeHitCB then hands over to
 // the fall-off clip and the forced knock-off.
 test('a rider pulled off a bike takes the hit clip on the saddle before he falls',()=>{

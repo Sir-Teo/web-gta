@@ -47,7 +47,11 @@ test('CJ standing on a moving escalator is carried along its run',async({page})=
  // A step in the middle of the first flight, and where it is a moment later: the run's direction.
  const s=steps[5];
  await page.evaluate(([x,y,z])=>(window as any).__game.placePlayer(x,z+1.2,-y),s);
- await expect.poll(async()=>(await state()).player.grounded).toBe(true);
+ // placePlayer retains the previous grounded flag until physics has settled onto the ramp.
+ await expect.poll(async()=>{
+  const {player}=await state();
+  return player.grounded&&Math.abs(player.position.y-s[2])<.6;
+ }).toBe(true);
  const t0=await page.evaluate(()=>{const g=(window as any).__game.state();return {p:g.player.position,t:performance.now()};});
  await page.waitForTimeout(1500);
  const t1=await page.evaluate(()=>{const g=(window as any).__game.state();return {p:g.player.position,t:performance.now()};});
@@ -58,6 +62,6 @@ test('CJ standing on a moving escalator is carried along its run',async({page})=
  const stepZ=()=>page.evaluate(()=>{let z=0,i=0;(window as any).__game.render().scene.traverse((o:any)=>{if(o.parent?.name!=='Native escalators')return;if(i++===5)z=o.matrix.elements[14];});return z;});
  // A step wraps back to the start of its run now and then; the small moves between samples give the direction.
  let direction=0;for(let i=0,last=await stepZ();i<8;i++){await page.waitForTimeout(40);const z=await stepZ(),dz=z-last;last=z;if(Math.abs(dz)<.2)direction+=Math.sign(dz);}
- expect(Math.sign(rise)).toBe(Math.sign(direction));
+ expect(Math.sign(rise),JSON.stringify({s,t0,t1,direction})).toBe(Math.sign(direction));
  expect(errors).toEqual([]);
 });

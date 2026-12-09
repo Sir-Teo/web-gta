@@ -36,6 +36,38 @@ test('the script walks the player to a point and turns him',async({page})=>{
  expect(errors).toEqual([]);
 });
 
+test('CJ can jump and climb on script orders while player controls are disabled',async({page})=>{
+ test.setTimeout(150000);
+ const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:60000});
+ await endStoryMission(page);
+ const jump=0x05bc,climb=0x078f;
+ const status=(opcode:number)=>page.evaluate(opcode=>(window as any).__game.missionForProfiling().runtime.world.scriptTaskStatus(1,opcode),opcode);
+ await page.evaluate(opcode=>{
+  const m=(window as any).__game.missionForProfiling();
+  m.playerControl=false;
+  m.runtime.world.givePedScriptedTask(1,{kind:'jump',state:false},opcode);
+ },jump);
+ await page.waitForFunction(()=>{const s=(window as any).__game.sim;return s.jumpLaunched&&!s.player.grounded&&s.player.verticalSpeed>0;},undefined,{timeout:12000});
+ await expect.poll(()=>status(jump),{timeout:12000}).toBe(7);
+ await page.waitForFunction(()=>!!(window as any).__game.sim.climbDurations,undefined,{timeout:30000});
+ const before=await page.evaluate(opcode=>{
+  const g=(window as any).__game,s=g.sim,R=g.RAPIER,w=g.missionForProfiling().runtime.world;
+  const {x,y,z}=s.player.position;
+  const wall=s.world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(x,y+1.5,z+1.2));
+  s.world.createCollider(R.ColliderDesc.cuboid(2,1.5,.6),wall);
+  w.setCharHeading(1,180);
+  w.givePedScriptedTask(1,{kind:'climb',flag:true},opcode);
+  return s.climbsFinished;
+ },climb);
+ await page.waitForFunction(()=>(window as any).__game.sim.climb?.force===true,undefined,{timeout:12000});
+ await expect.poll(()=>status(climb),{timeout:12000}).toBe(7);
+ expect(await page.evaluate(()=>(window as any).__game.sim.climbsFinished)).toBe(before+1);
+ expect(errors).toEqual([]);
+});
+
 test('a scripted interaction aligns the player before reporting arrival',async({page},testInfo)=>{
  test.setTimeout(90000);
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));

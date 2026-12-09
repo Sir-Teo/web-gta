@@ -2,6 +2,40 @@ import {test,expect} from '@playwright/test';
 import {writeFileSync} from 'node:fs';
 import {endStoryMission} from './freeRoam';
 
+test('INTRO1 Voodoo switches between its passenger window and cross-roof pose',async({page})=>{
+ test.setTimeout(150000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>(window as any).__game?.driveby()?.snapshot().ready);
+ const car=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position;
+  return m.vehicles.create(412,{x:p.x+8,y:-p.z,z:p.y+.7},0);
+ });
+ await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),car);
+ const ped=await page.evaluate(h=>{
+  const m=(window as any).__game.missionForProfiling();
+  m.runtime.world.freezeVehiclePosition(h,true);
+  return m.peds.createInCar(7,'BALLAS1',h,0);
+ },car);
+ await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),ped);
+ await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.givePedWeapon(h,28,30000),ped);
+ for(const [x,clip] of [[-10,'gang_drivebytop_rhs'],[10,'gang_drivebyrhs']] as const){
+  await page.evaluate(({car,ped,x})=>{
+   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,b=m.vehicles.entity(car),p=b.worldPoint({x,y:0,z:.75});
+   w.clearPedTasks(ped);
+   w.givePedScriptedTask(ped,{kind:'driveBy',targetPed:-1,targetVehicle:-1,x:p.x,y:-p.z,z:p.y,
+    radius:100,type:4,rightHandCarSeat:true,fireRate:40},0x0713);
+  },{car,ped,x});
+  await expect.poll(()=>page.evaluate(ped=>{
+   const g=(window as any).__game,r=g.missionForProfiling().peds.entity(ped);
+   if(!r?.driveBy?.shots)return null;
+   const key=`script:${r.car.car.body.handle}:${r.seat}`;
+   return g.occupants().bonePoseOf(key,24)?.clip??null;
+  },ped),{timeout:15000}).toBe(clip);
+ }
+});
+
 test('real scripted drive-by foot contacts retain type and group gates with native impact ordering',async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);await page.waitForFunction(()=>{const g=(window as any).__game;return g?.state().player.grounded&&g.driveby()?.snapshot().ready&&g.weapons().fx?.effects;},undefined,{timeout:60000});
  const handles=await page.evaluate(()=>{const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position;g.sim.playerCanBeDamaged=false;return {car:m.vehicles.create(492,{x:p.x+20,y:-p.z,z:p.y+.7},0),victim:m.peds.create(7,'MALE01',{x:p.x+12,y:-p.z,z:p.y})};});

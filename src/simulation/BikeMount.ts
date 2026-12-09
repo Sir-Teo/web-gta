@@ -28,6 +28,14 @@ interface ClipUse{key:string;clip:NativeAnimation}
 export function bikeTooFastToBoard(bike:{body:{linvel():{x:number;y:number;z:number}}}){const v=bike.body.linvel();return Math.hypot(v.x,v.z)/50>.2;}
 /** Lying past 30° either way (|right.z| ≥ 0.5) or upside down (up.z ≤ 0), as TaskComplexEnterCar tests a bike. */
 export function bikeLying(bike:{body:{rotation():{x:number;y:number;z:number;w:number}}}){const q=bike.body.rotation();return Math.abs(rotate(q,{x:1,y:0,z:0}).y)>=.5||rotate(q,{x:0,y:1,z:0}).y<=0;}
+/** CBike::GetCorrectedWorldDoorPosition: the approach keeps pitch but uses an unrolled basis. */
+export function bikeDoorApproachPoint(position:V3,rotation:{x:number;y:number;z:number;w:number},local:V3,boundsMax:V3){
+ const forward=rotate(rotation,{x:0,y:0,z:-1});
+ const right=forward.clone().cross(new Vector3(0,1,0)),up=right.clone().cross(forward);
+ const lean=rotate(rotation,{x:0,y:1,z:0}).dot(right)*Math.max(0,boundsMax.z-boundsMax.x);
+ return new Vector3(position.x,position.y,position.z)
+  .addScaledVector(forward,local.y).addScaledVector(right,local.x+lean).addScaledVector(up,local.z);
+}
 export class BikeMount {
  bike?:WorldBike;phase?:BikeMountPhase;side:BikeSide='left';time=0;message?:string;
  private setOut=false;private jumpSpeed=0;
@@ -48,6 +56,29 @@ export class BikeMount {
  worldPoint(bike:WorldBike,local:V3){
   const q=bike.body.rotation(),p=bike.body.translation(),v=new Vector3(local.x,local.z,-local.y).applyQuaternion(q as unknown as import('three').Quaternion);
   return v.add(new Vector3(p.x,p.y,p.z));
+ }
+ /** GetNearestCarDoor tries the closer side first, but can use the other if it has no room. */
+ scriptDriverDoor(bike:WorldBike,seat:V3,from:{x:number;z:number},object:(c:RAPIER.Collider)=>boolean,vehicle:(c:RAPIER.Collider)=>boolean){
+  const body=bike.body,q=body.rotation(),p=body.translation();
+  const points=(['left','right'] as const).map(side=>{
+   const local=this.sidePoint(bike,side)??{...seat,x:seat.x+(side==='left'?-1:1)};
+   return {side,at:bikeDoorApproachPoint(p,q,local,bike.nativeBody.boundsMax)};
+  });
+  const distance=({at}:typeof points[number])=>(at.x-from.x)**2+(at.z-from.z)**2;
+  points.sort((a,b)=>distance(a)-distance(b));
+  const {world}=this.sim,flags=RAPIER.QueryFilterFlags.EXCLUDE_SENSORS;
+  const upsideDown=rotate(q,{x:0,y:1,z:0}).y<0?.5:0;
+  for(const {side,at} of points){
+   // IsRoomForPedToLeaveCar's bike branch: the line clears buildings/objects, then a sphere also checks vehicles.
+   const saddle=this.worldPoint(bike,{...seat,x:side==='left'?-seat.x:seat.x});
+   saddle.y+=upsideDown;
+   const line=at.clone().add(new Vector3(0,.2+upsideDown,0)).sub(saddle),length=line.length();
+   if(length>0&&world.castRay(new RAPIER.Ray(saddle,line.divideScalar(length)),length,true,flags,undefined,undefined,body,object))continue;
+   const probe=at.clone();probe.y+=.55+upsideDown;
+   if(world.intersectionWithShape(probe,{x:0,y:0,z:0,w:1},new RAPIER.Ball(.35),flags,undefined,undefined,body,c=>object(c)||vehicle(c)))continue;
+   if(world.castRay(new RAPIER.Ray(probe,{x:0,y:1,z:0}),.6,true,flags,undefined,undefined,body,object))continue;
+   if(world.castRay(new RAPIER.Ray(probe,{x:0,y:-1,z:0}),1000,true,flags,undefined,undefined,body,object))return at;
+  }
  }
  private ground(point:V3,bike:WorldBike){
   const hit=this.sim.world.castRay(new RAPIER.Ray({x:point.x,y:point.y+1.5,z:point.z},{x:0,y:-1,z:0}),6,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,bike.body);

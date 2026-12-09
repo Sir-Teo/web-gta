@@ -43,6 +43,7 @@ const NATIVE_GRAVITY = 0.008;
 export const NATIVE_PLAYER_DAMAGE_MULT = Math.fround(0.33);
 
 export interface Controls { x: number; y: number; sprint: boolean; walk?: boolean; jump: boolean;
+  forceClimb?: boolean;
   /** Preserve the pad independently of an animation's selected move state. */
   sprintInput?:boolean;sprintJustPressed?:boolean;
   /** Ground-task eligibility, separate from the controller's native player-data flag. */
@@ -799,6 +800,15 @@ export class Simulation {
     this.onFlushPlayerTasks?.(gettingUp);
   }
   onFlushPlayerTasks?: (gettingUp: boolean) => void;
+  cancelClimb() {
+    if (!this.climb) return;
+    const ped = this.nativePed();
+    this.climb.abort(ped);
+    this.climb = undefined;
+    this.player.verticalSpeed = ped.moveSpeed.z * 50;
+    this.jumpGlide = undefined;
+    this.playerInAir = true;
+  }
   private startClimb(launch: boolean, dt: number, controls: Controls) {
     const world = this.climbWorld, durations = this.climbDurations;
     // Both the launch and the in-air test need CGame::CanSeeOutSideFromCurrArea: no climbing inside interiors.
@@ -807,7 +817,7 @@ export class Simulation {
     // Only the in-air test records an edge without room to stand (heading −9999.9) against later tests.
     if (found === 'invalid') { if (!launch && this.jumpGlide) this.jumpGlide.invalidClimb = true; return false; }
     if (!found) return false;
-    this.climb = new NativeClimbTask(found.entity, found.hold, initialClimbHeight(found.hold.position, ped.position, !launch), false, durations);
+    this.climb = new NativeClimbTask(found.entity, found.hold, initialClimbHeight(found.hold.position, ped.position, !launch), !!controls.forceClimb, durations);
     // The climb replaces the in-air task, and a new one starts its fall afresh (TaskSimpleInAir's m_fMinZSpeed = 0).
     this.fall = { minVz: 0, falling: false };
     this.player.jumpMomentum = { x: 0, z: 0 }; this.player.verticalSpeed = 0; this.player.grounded = false;

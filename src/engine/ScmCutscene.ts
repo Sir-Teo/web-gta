@@ -38,10 +38,9 @@ export class ScmCutscene {
  /** What a host calls when the cutscene runs out, and the question the script waits on. */
  finish(){if(this.status===CUTSCENE_RUNNING)this.status=CUTSCENE_FINISHED;}
  get hasFinished(){return this.status===CUTSCENE_FINISHED;}
- /** CLEAR_CUTSCENE: everything goes. */
- clear(){this.name=undefined;this.status=CUTSCENE_NONE;this.wasSkipped=false;this.time=0;this.objects=[];}
- /** Whether this cutscene was skipped, which the script asks after it has finished. A clear forgets it along
-  * with everything else, so the question only answers for the cutscene just played. */
+ /** CLEAR_CUTSCENE deletes the scene data, but INTRO checks the skip result after clearing. */
+ clear(){this.name=undefined;this.status=CUTSCENE_NONE;this.time=0;this.objects=[];}
+ /** CCutsceneMgr::ms_wasCutsceneSkipped, reset when the next cutscene loads. */
  wasSkipped=false;
  /** SET_CUTSCENE_OFFSET and GET_CUTSCENE_OFFSET: where the cutscene is played. */
  readonly offset={x:0,y:0,z:0};

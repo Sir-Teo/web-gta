@@ -34,7 +34,7 @@ test('the sweep follows a mission marker that replaced a pre-existing map sprite
  const ordinary=radar.setShortRangeCoordBlip(BLIP_COORD,shop,BLIP_DISPLAY_BOTH);
  radar.setSprite(ordinary,63);
  const world={pedPosition:()=>here,pedVehicle:()=>123,givePedScriptedTask:drive,warpPedFromCarToCoord:leave};
- const mission={runtime:{world,game:{radar}},vehicles:{}};
+ const mission={runtime:{active:[],world,game:{radar}},vehicles:{}};
  vi.stubGlobal('window',{__game:{missionForProfiling:()=>mission}});
  try{
   expect(missionBotTick(.5)).toBeNull();
@@ -53,7 +53,7 @@ test('the SWEET4 sweep takes short park exit legs before driving to the respray 
  const radar=new ScmRadar(),shop={x:2067.4,y:-1831.2,z:13.5},drive=vi.fn();
  let here={x:1999.65,y:-1227.96,z:20.55},now=0;
  const world={pedPosition:()=>here,pedVehicle:()=>123,givePedScriptedTask:drive,groundZFor3DCoord:()=>22};
- const mission={runtime:{world,game:{radar}},vehicles:{}};
+ const mission={runtime:{active:[],world,game:{radar}},vehicles:{}};
  vi.stubGlobal('window',{__game:{missionForProfiling:()=>mission}});
  vi.stubGlobal('performance',{now:()=>now});
  try{
@@ -87,7 +87,7 @@ test('the SWEET4 sweep shortens the park leg after a ram while the respray blip 
  const radar=new ScmRadar(),shop={x:2067.4,y:-1831.2,z:13.5},drive=vi.fn();
  let here={x:2005.71,y:-1228.07,z:20.85};
  const world={pedPosition:()=>here,pedVehicle:()=>123,givePedScriptedTask:drive,groundZFor3DCoord:()=>22};
- const game={radar,freeResprays:true},mission={runtime:{world,game},vehicles:{}};
+ const game={radar,freeResprays:true},mission={runtime:{active:[],world,game},vehicles:{}};
  vi.stubGlobal('window',{__game:{missionForProfiling:()=>mission}});
  try{
   expect(missionBotTick(.5,true)).toBeNull();
@@ -117,7 +117,7 @@ test('the SWEET4 sweep drops a stale drive while the northern reentry lacks grou
  let here={x:2012.79,y:-1238.39,z:22.10},supported=true;
  const world={pedPosition:()=>here,pedVehicle:()=>123,givePedScriptedTask:drive,clearPedTasks:clear,
   groundZFor3DCoord:()=>supported?20:0};
- const mission={runtime:{world,game:{radar}},vehicles:{}};
+ const mission={runtime:{active:[],world,game:{radar}},vehicles:{}};
  vi.stubGlobal('window',{__game:{missionForProfiling:()=>mission}});
  try{
   missionBotTick(.5,true);
@@ -137,7 +137,7 @@ test('the SWEET4 sweep keeps its street approach when the original script swaps 
  const radar=new ScmRadar(),shop={x:2067.4,y:-1831.2,z:13.5},marker={x:2075.55,y:-1831.09,z:12.21},drive=vi.fn();
  let here={x:2110,y:-1670,z:13},now=0;
  const world={pedPosition:()=>here,pedVehicle:()=>123,givePedScriptedTask:drive,vehicleHeading:()=>180};
- const mission={runtime:{world,game:{radar}},vehicles:{}};
+ const mission={runtime:{active:[],world,game:{radar}},vehicles:{}};
  vi.stubGlobal('window',{__game:{missionForProfiling:()=>mission}});
  vi.stubGlobal('performance',{now:()=>now});
  try{
@@ -172,7 +172,7 @@ test('the SWEET4 sweep reverses through the open bay door before following the r
  const garage={name:'sprLAe',doorState:3,box:{base:[2056.6,-1835.9,12.54]}};
  let here={x:2066,y:-1831.43,z:13.33};
  const world={pedPosition:()=>here,pedVehicle:()=>123,givePedScriptedTask:drive};
- const mission={runtime:{world,game:{radar,garages:{garages:[garage]}}},vehicles:{}};
+ const mission={runtime:{active:[],world,game:{radar,garages:{garages:[garage]}}},vehicles:{}};
  vi.stubGlobal('window',{__game:{missionForProfiling:()=>mission}});
  try{
   radar.setCoordBlip(BLIP_COORD,home,BLIP_DISPLAY_BOTH);
@@ -193,7 +193,7 @@ test('the SWEET4 sweep brakes before handing a fast street approach to the turn 
  const radar=new ScmRadar(),drive=vi.fn();
  let here={x:2079.3,y:-1809.61,z:13.17},speed=14.9,now=0;
  const world={pedPosition:()=>here,pedVehicle:()=>123,vehicleSpeed:()=>speed,givePedScriptedTask:drive};
- const mission={runtime:{world,game:{radar}},vehicles:{}};
+ const mission={runtime:{active:[],world,game:{radar}},vehicles:{}};
  vi.stubGlobal('window',{__game:{missionForProfiling:()=>mission}});
  vi.stubGlobal('performance',{now:()=>now});
  try{
@@ -214,7 +214,7 @@ test('the crew stand-off route prefers a firing position the car can reach witho
  radar.setEntityBlip(BLIP_CHAR,3,BLIP_DISPLAY_BOTH);
  const world={pedPosition:(h:number)=>h===1?player:balla,pedVehicle:(h:number)=>h<=2?123:0,givePedScriptedTask:drive,
   groundZFor3DCoord:(x:number,y:number)=>((x===90&&y===100)||(x===110&&y===120))?20:undefined};
- const mission={runtime:{world,game:{radar}},peds:{handles:[2],isDead:()=>false},vehicles:{}};
+ const mission={runtime:{active:[],world,game:{radar}},peds:{handles:[2],isDead:()=>false},vehicles:{}};
  type Vector={x:number;y:number;z:number};
  class Ray{constructor(readonly origin:Vector,readonly dir:Vector){}}
  const castRay=(ray:Ray)=>ray.origin.x===100&&ray.dir.x<-.99?{}:null;
@@ -230,7 +230,7 @@ test('the crew can shoot downhill from a drivable position above the target floo
  radar.setEntityBlip(BLIP_CHAR,3,BLIP_DISPLAY_BOTH);
  const world={pedPosition:(h:number)=>h===1?player:balla,pedVehicle:(h:number)=>h<=2?123:0,givePedScriptedTask:drive,
   groundZFor3DCoord:(x:number,y:number,top:number)=>x<=111&&y>=99&&top>24?24:undefined};
- const mission={runtime:{world,game:{radar}},peds:{handles:[2],isDead:()=>false},vehicles:{}};
+ const mission={runtime:{active:[],world,game:{radar}},peds:{handles:[2],isDead:()=>false},vehicles:{}};
  type Vector={x:number;y:number;z:number};
  class Ray{constructor(readonly origin:Vector,readonly dir:Vector){}}
  const castRay=(ray:Ray)=>ray.origin.x===100&&ray.origin.z===-100&&ray.dir.y<-.3?{}:null;
@@ -249,7 +249,7 @@ test('the crew scans between its usual angles when a narrow opening leaves no ot
  radar.setEntityBlip(BLIP_CHAR,3,BLIP_DISPLAY_BOTH);
  const world={pedPosition:(h:number)=>h===1?player:balla,pedVehicle:(h:number)=>h<=2?123:0,givePedScriptedTask:drive,
   groundZFor3DCoord:(x:number,y:number)=>Math.hypot(x-opening.x,y-opening.y)<.01?20:undefined};
- const mission={runtime:{world,game:{radar}},peds:{handles:[2],isDead:()=>false},vehicles:{}};
+ const mission={runtime:{active:[],world,game:{radar}},peds:{handles:[2],isDead:()=>false},vehicles:{}};
  vi.stubGlobal('window',{__game:{missionForProfiling:()=>mission}});
  try{
   expect(missionBotTick(.5,true)).toEqual({action:'drive to a clear angle for the crew',target:3});
@@ -264,7 +264,7 @@ test('a stalled crew approach leaves the driving task intact, then chooses a dif
  radar.setEntityBlip(BLIP_CHAR,3,BLIP_DISPLAY_BOTH);
  const world={pedPosition:(h:number)=>h===1?player:balla,pedVehicle:(h:number)=>h<=2?123:0,givePedScriptedTask:drive,
   groundZFor3DCoord:(x:number,y:number)=>x===110&&[118,80].includes(y)?20:undefined};
- const mission={runtime:{world,game:{radar}},peds:{handles:[2],isDead:()=>false},vehicles:{}};
+ const mission={runtime:{active:[],world,game:{radar}},peds:{handles:[2],isDead:()=>false},vehicles:{}};
  type Vector={x:number;y:number;z:number};
  class Ray{constructor(readonly origin:Vector,readonly dir:Vector){}}
  const castRay=(ray:Ray)=>ray.origin.y>21&&ray.origin.z===-100?{}:null;

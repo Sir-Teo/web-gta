@@ -22,7 +22,14 @@ for(const model of [471,461])test(`${model===471?'a native automobile quad exclu
   await page.waitForFunction(handle=>!!(window as any).__game.missionForProfiling().vehicles.entity(handle),handle,{timeout:60000});
   await page.evaluate(handle=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(1,handle),handle);
   await page.waitForFunction(model=>(window as any).__game.fleet().occupiedBike?.modelId===model,model,{timeout:30000});
-  await page.keyboard.down('KeyW');await page.waitForFunction(()=>{const b=(window as any).__game.fleet().occupiedBike,v=b?.body.linvel();return v&&Math.hypot(v.x,v.z)>3;},undefined,{timeout:30000});await page.keyboard.up('KeyW');
+  await page.keyboard.down('KeyW');
+  await page.waitForFunction(()=>{const b=(window as any).__game.fleet().occupiedBike,v=b?.body.linvel();return v&&Math.hypot(v.x,v.z)>3;},undefined,{timeout:30000});
+  const movingAt=await page.evaluate(()=>(window as any).__game.gameTimeMs());
+  await page.waitForFunction(({model,movingAt})=>{
+   const w=window as any;
+   return model===461?w.__motorbikeTraining.seeded:w.__game.gameTimeMs()>=movingAt+200;
+  },{model,movingAt},{timeout:30000});
+  await page.keyboard.up('KeyW');
   result=await page.evaluate(()=>({rows:(window as any).__motorbikeTraining.rows,skill:(window as any).__game.missionForProfiling().runtime.game.stats.get(229)}));
   const native=reference.cases.find(r=>r.input.model===model&&r.input.velocity[0]>0)!;
   if(!native.calls.some(c=>c.name==='motorbike')){expect(result.rows).toEqual([]);expect(result.skill).toBe(0);}
@@ -36,6 +43,10 @@ for(const model of [471,461])test(`${model===471?'a native automobile quad exclu
  if(model===461){
   await page.reload();stored=await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')??'null'));expect(stored.bikeSkill).toBe(25);
   await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);
+  await page.waitForFunction(async()=>{
+   const path='/src/simulation/WorldBike.ts',{WorldBike}=await import(path);
+   return typeof WorldBike.ridingSkill==='function';
+  });
   restored=await page.evaluate(async()=>{const path='/src/simulation/WorldBike.ts',{WorldBike}=await import(path),g=(window as any).__game;return {skill:g.missionForProfiling().runtime.game.stats.get(229),ridingSkill:WorldBike.ridingSkill()};});
   expect(restored).toEqual({skill:25,ridingSkill:.025});
  }

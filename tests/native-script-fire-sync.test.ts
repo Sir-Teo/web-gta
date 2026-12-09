@@ -43,6 +43,18 @@ test('a script fire the world put out stays out and is reported, so the script s
  expect(fires.active.length).toBe(0);
 });
 
+test('a new lower-index script fire cannot revive a doused script fire',()=>{
+ const fires=new NativeFireManager();
+ const original={key:24,position:at(0),strength:1,generations:0};
+ const replacement={...original,key:7,position:at(5)};
+ fires.syncScriptFires([original]);
+ expect(fires.extinguishPointWithWater(original.position,.5,2,.6)).toBe(true);
+ expect(fires.syncScriptFires([replacement,original])).toEqual([original.key]);
+ expect(fires.active.map(f=>f.position)).toEqual([replacement.position]);
+ expect(fires.syncScriptFires([replacement])).toEqual([]);
+ expect(fires.active.map(f=>f.position)).toEqual([replacement.position]);
+});
+
 test('water weakens a script fire: the record’s strength is applied only when the script changes it',()=>{
  const fires=new NativeFireManager();
  fires.syncScriptFires([{key:2,position:at(5),strength:3,generations:2}]);

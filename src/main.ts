@@ -209,8 +209,7 @@ function scriptOccupantPoses(driveBy?:{clip:(name:string)=>import('./assets/ifp'
     clip:shuffle.key,animation:clip,seconds:shuffle.reverse?clip.duration-elapsed:elapsed});
    continue;
   }
-  // A drive-by rider plays GANG_DRIVEBYLHS/RHS on the window it fires from, the gun in its hand.
-  const d=rider.driveBy,clipName=d&&`gang_driveby${d.side==='left'?'lhs':'rhs'}`,clip=clipName?driveBy?.clip(clipName):undefined;
+  const d=rider.driveBy,clipName=d&&scriptDriveByCarClip(d),clip=clipName?driveBy?.clip(clipName):undefined;
   if(d&&clip&&clip.duration>0&&!rider.offset){
    add({key:`script:${rider.car.car.body.handle}:${rider.seat}`,car:rider.car,model:rider.model,...seatFrame,clip:clipName!,seconds:d.seconds%clip.duration,animation:clip,gun:rider.weapon?.asset});
    continue;
@@ -249,7 +248,7 @@ import {SirenLights} from './render/SirenLights';
 import {Skidmarks} from './render/Skidmarks';
 import {BoatWakes} from './render/BoatWakes';
 import {CarEntry,nativeRideAnims,nativeSteerOverlay,type PopulationScriptSeat} from './simulation/CarEntry';
-import {BikeMount,bikeTooFastToBoard} from './simulation/BikeMount';
+import {BikeMount,bikeDoorApproachPoint,bikeTooFastToBoard} from './simulation/BikeMount';
 import {MODEL_FLAG,sitClip} from './simulation/nativeDoor';
 import {nativeSeatedPedMatrix} from './simulation/nativeSeatedPedMatrix';
 import {STAT as PICKUP_STAT,WorldPickups} from './simulation/WorldPickups';
@@ -490,7 +489,7 @@ import {startPlaybackRecordedCar} from './engine/carRecordingPlayback';
 import {WorldTrain} from './simulation/WorldTrain';
 import {WorldBoat} from './simulation/WorldBoat';
 import {layoutMenu,menuItemAt} from './ui/nativeHudMenus';
-import {isPillionDriveByClip,newScriptDriveBy,pillionDriveByClip,stepScriptDriveBy,type DriveByEntityTarget,type ScriptDriveByWorld} from './simulation/scriptDriveBy';
+import {isPillionDriveByClip,newScriptDriveBy,pillionDriveByClip,scriptDriveByCarClip,stepScriptDriveBy,type DriveByEntityTarget,type ScriptDriveByWorld} from './simulation/scriptDriveBy';
 import {applyStoredSwitches,markRoadNodeAsDontWander,switchRoadsOffInArea,unmarkAllRoadNodesAsDontWander} from './simulation/nativePathSwitches';
 import {pathAreaLoaded,pathAreaMaps} from './assets/worldPaths';
 import {findCaboose,findCarriage,setTrainCruiseSpeed,setTrainSpeed} from './simulation/nativeTrain';
@@ -870,6 +869,14 @@ async function boot() {
     const {boundsMin,boundsMax}=bike.nativeBody;
     return {...pose,clip:pose.clip,boundsMin,boundsMax};
    },
+   carFirePose:(shooter,clip)=>{
+    const rider=asRider(shooter);
+    if(!rider||rider.offset||!isScriptCar(rider.car))return;
+    const pose=occupants.bonePoseOf(scriptRiderPoseKey(rider),24);
+    if(pose?.clip!==clip)return;
+    const {boundsMin,boundsMax}=rider.car.nativeBody;
+    return {matrix:pose.matrix,boundsMin,boundsMax};
+   },
    buildingSightClear:(from,to)=>{
     const direction=new Vector3(to.x-from.x,to.y-from.y,to.z-from.z),length=direction.length();
     return !length||!bulletLine(sim.world,from,direction.divideScalar(length),length,{
@@ -1198,6 +1205,12 @@ async function boot() {
    sim.knockdown=fall+lie+getUp;sim.knockdownLie=lie;sim.knockdownGetUp=playerGetUp=getUp;playerDive={elapsed:0,duration:fall};view.playReaction('ev_dive',fall+lie);return true;
   },
   diving:()=>sim.knockdown>0,
+  jumpState:()=>{
+   if(sim.player.swimming||sim.player.crouched)return 'unavailable';
+   if(sim.climbing||sim.playerInAir||(!sim.player.grounded&&sim.jumpLaunched)||sim.hitHead>0||render.nativeCharacter?.jumping)return 'jumping';
+   return sim.player.grounded&&!sim.playerFrozen&&!sim.playerHeld&&sim.knockdown<=0?'ready':'waiting';
+  },
+  cancelJump:()=>{render.nativeCharacter?.cancelJumpLaunch();sim.cancelClimb();},
   fallAndGetUp:(clip,lie)=>{
    const view=render.nativeCharacter;if(!view?.hasReaction(clip)||sim.player.health<=0)return undefined;
    startPlayerKnockdown(view,clip,lie);
@@ -3545,6 +3558,21 @@ async function boot() {
     const name=typeof model==='number'?scriptPickupModels?.byId.get(model)?.model:model;
     return name?(localObjectDefs??resolvedObjectDefs)?.get(name.toLowerCase())?.values:undefined;
   };
+  const forkObjectFor:NonNullable<ScriptCar['forkObjectFor']>=collider=>{
+    const handle=scriptObjectViews?.objectForCollider(collider.handle),objects=mission?.runtime.game.objects;
+    if(handle===undefined||!objects?.exists(handle))return;
+    const object=objects.at(handle),values=objectDefValues(object.model);
+    if(!values||!object.usesCollision||object.broken||object.dontApplySpeed||object.mass>=99998||
+      object.attachedTo||object.attachedToEntity||object.carriedByRope||object.heldBy||object.door||object.poolBall)return;
+    const mass=object.mass,turnMass=object.turnMass??values.turnMass??mass;
+    return {mass,turnMass,elasticity:values.elasticity??0,uprootLimit:values.uprootLimit??0,
+      uproot:(move,turn)=>{
+        objects.setDynamic(handle,true);
+        objects.setVelocity(handle,{x:move.x,y:-move.z,z:move.y});
+        objects.setTurnSpeed(handle,{x:turn.x,y:-turn.z,z:turn.y});
+        return true;
+      }};
+  };
   /** CWeapon::DoBulletImpact (and CBulletInfo::Update for the sniper) on a script object:
    * ObjectDamage with the gun-break damage for a breakable, and the sniper's 50 on anything. The push a lighter
    * object takes is not applied: the record holds the object where the script put it. */
@@ -3794,11 +3822,10 @@ async function boot() {
     if(victim.gang===1){stats.increment(240,1);stats.decrement(68,5);if(victim.recruit)stats.increment(163,1);}
     else if(victim.gang!==undefined){stats.increment(239,1);stats.increment(68,.75);}
   };
-  vehicleDestroyed.report=(kind,vehicle)=>{
+  vehicleDestroyed.report=(kind,vehicle,countVehicle=true)=>{
     const game=mission?.runtime.game;if(!game)return;
-    game.registerKill(vehicle.modelId);game.stats.increment(kind==='boat'?123:122,1);
-    if(!isScriptCar(vehicle)&&!(vehicle instanceof WorldBoat))return;
-    // CAutomobile and CBoat call KillPedsInVehicle at the wreck. It registers every ped still seated, including a corpse.
+    if(countVehicle){game.registerKill(vehicle.modelId);game.stats.increment(kind==='aircraft'?124:kind==='boat'?123:122,1);}
+    // KillPedsInVehicle registers every ped still seated at the wreck, including a corpse.
     for(const rider of scriptRiders){
       if(rider.car!==vehicle||rider.gone||rider.offset)continue;
       registerKillByPlayer({...scriptRiderKillInfo(rider),recruit:npcInPlayerGroup(rider)});
@@ -5310,6 +5337,7 @@ async function boot() {
         else if(onFoot&&playerTasks.active&&sim.player.health>0){
          const task=playerTasks.step(step,playerTaskBody());
          if(task?.kind==='move')controls={...controls,x:0,y:-1,cameraYaw:task.yaw,walk:task.walk,sprint:task.sprint,jump:false,facing:undefined};
+         else if(task?.kind==='jump')controls={...controls,x:0,y:0,walk:false,sprint:false,jump:task.launch||sim.climbing&&controls.jump,forceClimb:task.forceClimb,facing:undefined};
          else if(task){
           controls={...controls,x:0,y:0,walk:false,sprint:false,jump:false,facing:task.facing};
           if(task.kind==='slide')scriptedSlide=task;
@@ -5366,6 +5394,7 @@ async function boot() {
         // CTrain::ProcessControl: every carriage to its place on the rails, the bodies following in this step.
         fleet?.stepTrains(step*50,gameTimeMs,cityUnlocked());
         for(const car of fleet?.cars??[]){car.wetRoads=weatherStarted?weather.wetRoads:0;car.propFor??=scenePropFor;car.firstPersonCamera=!!render.firstPerson;car.widescreenOn=mission?.runtime.game.widescreenOn??false;
+          if(car.modelId===530)car.forkObjectFor??=forkObjectFor;
           const scriptDriver=car.scriptArrestedDriver;
           if(scriptDriver&&(!scriptDriver.arrested||scriptDriver.health<=0||scriptDriver.gone))car.scriptArrestedDriver=undefined;
           car.arrestedDriver=car.occupied&&law.arrested||!!car.scriptArrestedDriver;
@@ -7425,9 +7454,18 @@ async function boot() {
              alive:()=>m.vehicles.exists(handle)&&!bike.wrecked,
              entity:()=>m.vehicles.exists(handle)?scriptVehicleAttackTarget(bike):undefined,
              seatFor:seat=>seat==='driver'?(driverIsFree()?'driver':undefined):availablePassengerSeat(bike,seat,isScriptBike(bike)?bike.maximumPassengers:1),
-             doorPoint:(_seat,from)=>{
+             doorPoint:(rider,from)=>{
               const seat=bike.seat();if(!seat)return undefined;
-              const sides=(['left','right'] as const).map(side=>bikeMount.worldPoint(bike,bikeMount.sidePoint(bike,side)??{x:seat.x+(side==='left'?-1:1),y:seat.y,z:seat.z}));
+              if(rider==='driver'&&!bike.quad)return bikeMount.scriptDriverDoor(bike,seat,from,
+               c=>(c.parent()?.isFixed()??true)||scriptObjectViews?.objectForCollider(c.handle)!==undefined,
+               c=>{
+                const handle=c.parent()?.handle;
+                return handle!==undefined&&!!(fleet?.carByBody(handle)||fleet?.vehicleByBody(handle));
+               });
+              const sides=(['left','right'] as const).map(side=>{
+               const local=bikeMount.sidePoint(bike,side)??{x:seat.x+(side==='left'?-1:1),y:seat.y,z:seat.z};
+               return bike.quad?bike.worldPoint(local):bikeDoorApproachPoint(bike.body.translation(),bike.body.rotation(),local,bike.nativeBody.boundsMax);
+              });
               const w=sides.reduce((a,b)=>Math.hypot(a.x-from.x,a.z-from.z)<=Math.hypot(b.x-from.x,b.z-from.z)?a:b);
               return {x:w.x,y:w.y,z:w.z};
              },

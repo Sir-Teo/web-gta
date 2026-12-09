@@ -69,6 +69,14 @@ describe('the cutscene a script loads and runs',()=>{
   expect(run(game,{},instruction(op('HAS_CUTSCENE_LOADED'),[])).condition).toBe(true);
  });
 
+ test('INTRO can read a skip after clearing the cutscene, until the next load',()=>{
+  const game=new ScmGameState();
+  run(game,{},instruction(op('LOAD_CUTSCENE'),['PROLOG1']));
+  game.cutscene.loaded();game.cutscene.start();game.cutscene.skip();
+  expect(run(game,{},instruction(op('CLEAR_CUTSCENE'),[]),instruction(op('WAS_CUTSCENE_SKIPPED'),[])).condition).toBe(true);
+  expect(run(game,{},instruction(op('LOAD_CUTSCENE'),['PROLOG3']),instruction(op('WAS_CUTSCENE_SKIPPED'),[])).condition).toBe(false);
+ });
+
  test('the skip pair sets and clears the thread’s scene-skip label, and naming it skips nothing',()=>{
   const game=new ScmGameState();
   expect(run(game,{},instruction(op('SKIP_CUTSCENE_START_INTERNAL'),[int(1234)])).sceneSkipIp).toBe(1234);

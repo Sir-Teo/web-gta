@@ -20,22 +20,25 @@ test('landed fist blows report the unarmed impact hook once per strike',async({p
    const swung=crowd.punch();
    for(let i=0;i<30;i++)tick();
    const jabbed=crowd.snapshot().people[0].health;
-   // A fresh mark takes one staged bat swing: native 18 over the authored 35.
-   const second=crowd.snapshot().people[1];
-   sim.player.position={x:second.position.x,y:second.position.y,z:second.position.z-1.2};
-   sim.playerBody.setTranslation({x:second.position.x,y:second.position.y+.9,z:second.position.z-1.2},true);
-   sim.playerBody.setNextKinematicTranslation({x:second.position.x,y:second.position.y+.9,z:second.position.z-1.2});
+   // A wandering ped can leave the bat's reach before its contact frame.
+   crowd.removeAllRandomPeds();
+   const target=await crowd.spawnScripted('MALE01',{x:2490,y:12.5,z:1680},0);
+   if(!target)throw new Error('Could not spawn the standing bat target');
+   for(let i=0;i<12;i++)tick();
+   const {x,y,z}=target.actor.player.position;
+   sim.player.position={x,y,z:z-1.2};
+   sim.playerBody.setTranslation({x,y:y+.9,z:z-1.2},true);
+   sim.playerBody.setNextKinematicTranslation({x,y:y+.9,z:z-1.2});
    sim.player.heading=0;sim.world.step();
    weapons.inventory.give(5,1);weapons.inventory.select(5);
    const dir={x:0,y:0,z:1};
-   weapons.fire({origin:{...sim.player.position},direction:dir});
+   const batSwung=weapons.fire({origin:{...sim.player.position},direction:dir});
    // Bat_1's melee.dat hit frame is 11 of 30 fps: the blow lands 0.37 s into the swing.
    for(let i=0;i<30;i++)tick();
-   const batted=crowd.snapshot().people[1].health;
-   return {swung,hits,jabbed,batted};
+   return {swung,hits,jabbed,batSwung,batted:target.health};
   }finally{weapons.dispose();crowd.dispose();sim.dispose();}
  });
  expect(result.swung).toBe(true);expect(result.hits).toBe(1);expect(result.jabbed).toBeLessThan(100);
  // Staged bat damage survives where the authored flat 35 (×3 attack) would kill.
- expect(result.batted).toBeGreaterThan(0);expect(result.batted).toBeLessThan(100);
+ expect(result.batSwung).toBe(true);expect(result.batted).toBeGreaterThan(0);expect(result.batted).toBeLessThan(100);
 });

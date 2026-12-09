@@ -78,10 +78,14 @@ export class NativeFireManager {
   * went out are returned so the script's own record goes out too (IS_SCRIPT_FIRE_EXTINGUISHED). */
  syncScriptFires(records:readonly {key:number;position:V3;strength:number;generations:number;player?:boolean}[]){
   const wanted=new Map(records.map(record=>[record.key,record])),out:number[]=[];
-  for(const [key,fire] of this.scripted)if(!wanted.has(key)){fire.script=false;fire.extinguish();this.scripted.delete(key);this.scriptStrength.delete(key);}
+  // Drain old mappings before allocating; otherwise a new record can revive an extinguished slot.
+  for(const [key,fire] of this.scripted){
+   if(wanted.has(key)){if(fire.active)continue;out.push(key);wanted.delete(key);}
+   fire.script=false;fire.extinguish();this.scripted.delete(key);this.scriptStrength.delete(key);
+  }
   for(const record of records){
+   if(!wanted.has(record.key))continue;
    let fire=this.scripted.get(record.key);
-   if(fire&&!fire.active){this.scripted.delete(record.key);this.scriptStrength.delete(record.key);out.push(record.key);continue;}
    if(!fire){
     // A script fire on the player (START_CHAR_FIRE) is his fire: it takes the place of one he had, burns him and
     // follows him.

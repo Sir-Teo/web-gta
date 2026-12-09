@@ -129,7 +129,9 @@ test('cops who climbed out run back to their car and drive off when the suspect 
   let doorOpened=0;
   for(let i=0;i<60*12&&(officers.length||u.entering.length);i++){getaway.car.body.setLinvel({x:12,y:0,z:0},true);step(getaway);doorOpened=Math.max(doorOpened,car.doors[2].ratio);}
   for(let i=0;i<30;i++)step(getaway);
-  return {out,parked,events,phases:[...phases],seats:[...u.seats],mission:u.mission,driverOut:car.driverOut,autopilot:!!car.autopilot,doorOpened,doorClosed:car.doors[2].ratio,snapshot:police.snapshot().units[0]};
+  const returned={out,parked,events,phases:[...phases],seats:[...u.seats],mission:u.mission,driverOut:car.driverOut,autopilot:!!car.autopilot,doorOpened,doorClosed:car.doors[2].ratio,snapshot:police.snapshot().units[0]};
+  fleet.cars.delete(car);car.dispose();
+  return {...returned,unitsBeforePoliceTick:police.snapshot().units.length};
  });
  console.log(JSON.stringify(result));
  expect(result.out).toEqual({officers:2,seats:[false,false,false,false],driverOut:true});
@@ -138,7 +140,9 @@ test('cops who climbed out run back to their car and drive off when the suspect 
  expect(result.events.slice(0,2).sort()).toEqual(['out:0','out:1']);expect(result.events).toContain('in:0');
  expect(result.phases).toEqual(expect.arrayContaining(['0:align','0:getIn','0:closeInside']));
  expect(result.seats[0]).toBe(true);expect(result.driverOut).toBe(false);expect(result.autopilot).toBe(true);expect(['far','close']).toContain(result.mission);
- expect(result.doorOpened).toBeGreaterThan(.9);expect(result.doorClosed).toBe(0);expect(errors).toEqual([]);
+ expect(result.doorOpened).toBeGreaterThan(.9);expect(result.doorClosed).toBe(0);
+ expect(result.snapshot?.crew).toBeGreaterThan(0);
+ expect(result.unitsBeforePoliceTick).toBe(0);expect(errors).toEqual([]);
 });
 
 test('a chasing cop car goes back to cruising when the police back off, though the wanted level stays',async({page})=>{

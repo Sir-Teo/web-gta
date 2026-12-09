@@ -6006,8 +6006,10 @@ script's fires in the same array as everyone else's and will not reclaim a slot 
 So the browser keeps one fire for each of the script's, at the place its record says, and lets it go when the
 record does. A record that changes strength asks the effect to be rebuilt, as `CreateFxSysForStrength` would. A
 script fire burns until its record says otherwise rather than on a timer of the browser's own, which is what
-`START_SCRIPT_FIRE` means and `REMOVE_SCRIPT_FIRE` ends. And a fire the world put out — a water jet, most
-likely — is made again while the record still says it should burn, rather than leaving a hole in the mirror.
+`START_SCRIPT_FIRE` means and `REMOVE_SCRIPT_FIRE` ends. A fire the world puts out is reported back to SCM
+before a new record can reuse that native slot. This preserves the result of `IS_SCRIPT_FIRE_EXTINGUISHED`
+regardless of record order: the lower-index replacement cannot take the slot while it still represents the
+extinguished fire.
 
 That is four of these now: the objects, the radar, the camera and the fires. Each was a table the runtime kept
 faithfully and nothing looked at, and each took a small bridge rather than a port. Worth saying plainly,
@@ -7327,7 +7329,7 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
 - **Kill and wreck stats (CDarkel):**
   - A player kill also counts STAT_KILLS_SINCE_LAST_CHECKPOINT, which a save moves into STAT_TOTAL_LEGITIMATE_KILLS.
   - Everyone else's kills now run RegisterKillNotByPlayer: STAT_PEOPLE_WASTED_BY_OTHERS, a recruit of the player's group costing 2 respect and counting STAT_RECRUITED_GANG_MEMBERS_KILLED, and a gangster's friendly or enemy count.
-  - RegisterCarBlownUpByPlayer's STAT_ROAD_VEHICLES_DESTROYED and STAT_BOATS_DESTROYED count every car, motorbike and boat blow-up, whoever caused it. The plane's BlowUpCar is unreversed.
+  - RegisterCarBlownUpByPlayer counts road vehicles, boats and aircraft, whoever caused their destruction. A car wrecked with cutscene explosions disabled still registers seated occupants but not the hull. The pinned iOS bike, boat, plane and helicopter wreck routines all call the same occupant and hull registration routines; the PC plane and helicopter wrappers still defer to the executable.
   - **Not ported:** the headshot stat (the port has no headshot flag); the per-model kill table, whose script commands still give up (ZERO5 resets it); PedsKilledOfThisType; and the kill frenzy itself, which no SA script starts.
 
 ## Melee audit
@@ -8349,8 +8351,9 @@ the first ones now implemented:
 - The skip button is CCutsceneMgr::IsCutsceneSkipButtonBeingPressed: the left mouse button held, or Return or Space
   just pressed. IS_SKIP_CUTSCENE_BUTTON_PRESSED reads the same.
 - The port used to keep the label on the cutscene and to mark the cutscene skipped as soon as a skip was named.
-  WAS_CUTSCENE_SKIPPED is now CCutsceneMgr::ms_wasCutsceneSkipped: set only when a running cutscene is skipped, which
-  the port, finishing each cutscene as it starts, never does.
+  WAS_CUTSCENE_SKIPPED reads CCutsceneMgr::ms_wasCutsceneSkipped: set when a running cutscene is skipped, and reset
+  by LoadCutsceneData, not DeleteCutsceneData. INTRO checks it after clearing PROLOG1 and PROLOG3 (SCM offsets
+  275661 and 275892) to branch to the Jefferson BMX tutorial.
 
 ## Points obscured by mission entities and objects the script lets go of
 
@@ -8626,8 +8629,8 @@ Each is now answered:
 
 ## Models killed by the player, and switching an unused car generator
 
-- CDarkel::RegisteredKills (reversed) is kept in the engine for player 0. Every BlowUpCar, whoever caused it, counts
-  the vehicle's model (RegisterCarBlownUpByPlayer). GET_NUM_OF_MODELS_KILLED_BY_PLAYER reads the count and
+- CDarkel::RegisteredKills (reversed) is kept in the engine for player 0. RegisterCarBlownUpByPlayer counts
+  the exploded vehicle's model, regardless of the cause. GET_NUM_OF_MODELS_KILLED_BY_PLAYER reads the count and
   RESET_NUM_OF_MODELS_KILLED_BY_PLAYER clears it; both went to world hooks that nothing answered.
 - The bundled script queries model 459. Player weapon kills on foot and against script riders also register their
   native model index and ped type. Car and boat wrecks register seated script peds through KillPedsInVehicle,
@@ -9622,7 +9625,13 @@ Each is now answered:
 - Script followers board the player's car through the script's own passenger task, not the car entry's recruit
   seating, which removes a ped and makes it again inside and would lose its handle (see "The player's car has a
   handle" below).
+- In SWEET1B, `TASK_LEAVE_ANY_CAR` sends Ryder out 800 ms before it sends CJ out (SCM offsets 513370 and
+  513428). The port's boarding retry could seat Ryder again during that gap, leaving him behind at the dealer
+  handoff. `CPedGroupIntelligence::GetTaskMain` prefers script tasks, and the native boarding response comes
+  from the leader's entry event. A scripted exit now suppresses the port's boarding retry for that ride without
+  blocking a fresh boarding response the next time CJ gets in.
 - Verification: `tests/browser/script-group-follow.spec.ts`.
+  `tests/browser/script-sweet1b-flags.spec.ts` checks the original dealer handoff and the reboarding race.
 
 ## Getting off a script bike
 
@@ -12408,6 +12417,9 @@ Bugs and mission gaps closed one at a time against the iOS executable (Google61/
   CTaskSimpleClimb on the ped's own CLIMB_* clips. A vault ends the jump (CLIMB_FINISHED_V clears bIsInTheAir); an abort
   falls on through CTaskComplexInAirAndLand. A ped's fall now goes into FALL_FALL only with nothing within CTaskSimpleInAir's
   4-unit line under its centre, as the player's does, so a drop off a wall lands with FALL_LAND, not a collapse.
+- The same orders now run on CJ. `TASK_CLIMB` forces the existing ledge task without pad input, while `TASK_JUMP`
+  uses CJ's ordinary launch and landing. The native launch applies the player's 8.5 force irrespective of the
+  script's high-jump flag. Ryder3 no longer terminates at the climb opcode and reaches its train cargo challenge.
 - A script's Families member can be recruited: the group button's test is m_nPedType PED_TYPE_GANG2, which for a script
   ped is CREATE_CHAR's type (now carried on the ped) rather than its model's, and a never-targetted ped is passed by.
   The recruit then joins the script's record of the player's group too (MakeThisPedJoinOurGroup's AddFollower, out of
@@ -13639,8 +13651,9 @@ Missions 38 to 48 were swept with the bot for the first time (CAT3, which needs 
 - Browser checks pass for all four models, original-pose restoration, moved forklift contact surfaces, keyboard
   input, disabled controls and the contextual touch Lift stick/release. The full unit suite passes 3,317 tests
   (51 skipped), the production build and subsequent browser-test typecheck pass.
-- These two commands remain **authored/partial** in the census. Native moving-contact impulses, the four-slot
-  special-COL pool, Andromada hosting and special-truck drawing still need work. [Evidence and limits](research/MOVABLE_VEHICLE_PARTS.md).
+- These two commands remain **authored/partial** in the census. The focused forklift contact path now lifts a
+  settled Ryder2 crate while leaving a frozen crate stationary. General moving-contact impulses and the four-slot
+  special-COL pool still need work. [Evidence and limits](research/MOVABLE_VEHICLE_PARTS.md).
   Current census: 1,330 faithful, 20 authored, 39 skipped, one silent and one stopping; queue 61. This does not
   establish a complete loader mission pass.
 

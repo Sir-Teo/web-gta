@@ -39,3 +39,29 @@ test('a script ped in the player\'s group follows him, holds for a scripted task
  await expect.poll(gap,{timeout:30000}).toBeLessThan(5);
  expect(errors).toEqual([]);
 });
+
+test('a mission follower routes around the barrier on the SWEET1B dealer approach',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const ped=await page.evaluate(()=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  w.setPedCoordinatesDontWarpGang(1,2287,-1669,-100);
+  return m.peds.create(8,'RYDER',{x:2289,y:-1690,z:13.6});
+ });
+ await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),ped,{timeout:30000});
+ await page.evaluate(h=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.setGroupMember(w.getPlayerGroup(),h);
+ },ped);
+ await expect.poll(()=>page.evaluate(h=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  const a=w.pedPosition(h),b=w.pedPosition(1),p=m.peds.entity(h);
+  const collisions=Array.from({length:p.controller.numComputedCollisions()},(_,i)=>{
+   const hit=p.controller.computedCollision(i);
+   return {normal:hit?.normal1,model:g.terrainForProfiling()?.sources?.get(hit?.collider?.handle)?.modelName};
+  });
+  return Math.hypot(a.x-b.x,a.y-b.y)<5?'near':JSON.stringify({a,b,route:p.seekRoute?.points,collisions});
+ },ped),{timeout:45000}).toBe('near');
+});

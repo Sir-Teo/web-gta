@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stageGroveStreet} from './freeRoam';
 
 test('script-controlled loader parts move their original COL and visible frames without changing shared assets',async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
@@ -47,6 +47,102 @@ test('script-controlled loader parts move their original COL and visible frames 
  const high=await offset();await page.keyboard.down('Numpad8');await expect.poll(offset,{timeout:10000}).toBeLessThan(high-.1);await page.keyboard.up('Numpad8');
  await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPlayerControl(0,false));const held=await offset();
  await page.keyboard.down('Numpad2');await page.waitForTimeout(500);await page.keyboard.up('Numpad2');expect(await offset()).toBe(held);
+ expect(errors).toEqual([]);
+});
+
+for(const frozen of [false,true])test(`forklift tines ${frozen?'leave a frozen crate in place':'lift, carry and lower a settled Ryder2 crate'}`,async({page})=>{
+ test.setTimeout(180000);
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
+ await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
+ await endStoryMission(page);await stageGroveStreet(page);
+ const handles=await page.evaluate(frozen=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),p=m.runtime.world.pedPosition(1),objects=m.runtime.game.objects;
+  const at={x:p.x,y:p.y+10,z:p.z};
+  const car=m.vehicles.create(530,at);
+  const box=objects.create('CJ_CARDBRD_PICKUP',{...at,x:at.x+4},{external:false,missionCleanup:false}).handle;
+  objects.setMass(box,1000);objects.setTurnMass(box,1000);objects.freezePosition(box,frozen);objects.setDynamic(box,false);
+  return {car,box};
+ },frozen);
+ await page.waitForFunction(({car,box})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),loader=m.vehicles.entity(car),v=g.scriptObjectViews();
+  return loader?.wheelsOnGround===4&&v.bodyOf(box)&&v.modelBounds('CJ_CARDBRD_PICKUP');
+ },handles,{timeout:60000});
+ const start=await page.evaluate(async({car,box})=>{
+  const dependencies='/tests/fixtures/native-render-dependencies.ts',{THREE}=await import(/* @vite-ignore */ dependencies);
+  const g=(window as any).__game,m=g.missionForProfiling(),objects=m.runtime.game.objects,loader=m.vehicles.entity(car);
+  const mesh=loader.assets.collision.mesh,points:number[][]=[];
+  for(let t=0;t<mesh.materials.length;t++)if(mesh.materials[t]===65){
+   for(let j=0;j<3;j++){const i=mesh.indices[3*t+j]*3;points.push([...mesh.positions.slice(i,i+3)]);}
+  }
+  if(!points.length)throw new Error('Forklift has no surface-65 triangles');
+  const front=Math.max(...points.map(p=>p[1])),top=Math.max(...points.filter(p=>p[1]>front-.5).map(p=>p[2]));
+  const p=new THREE.Vector3(0,top,-(front-.48)).applyQuaternion(loader.body.rotation()).add(loader.body.translation());
+  const bounds=g.scriptObjectViews().modelBounds('CJ_CARDBRD_PICKUP');
+  const position={x:p.x,y:-p.z,z:p.y+.12-bounds.min.z};
+  objects.setPosition(box,position);
+  m.runtime.world.taskWarpCharIntoCarAsDriver(1,car);
+  return position;
+ },handles);
+ const sample=()=>page.evaluate(({box,car})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),object=m.runtime.game.objects.at(box);
+  const body=g.scriptObjectViews().bodyOf(box),loader=m.vehicles.entity(car);
+  let movingContacts=0;
+  for(let i=0;i<body.numColliders();i++)for(let j=0;j<loader.body.numColliders();j++){
+   const crate=body.collider(i),vehicle=loader.body.collider(j);
+   const source=loader.car.sources.get(vehicle.handle);
+   if(source?.kind!=='mesh')continue;
+   g.sim.world.contactPair(vehicle,crate,(manifold:import('@dimforge/rapier3d-compat').TempContactManifold,flipped:boolean)=>{
+    const face=flipped?manifold.subshape2():manifold.subshape1();
+    if(source.mesh.materials[face]===65)movingContacts+=manifold.numContacts();
+   });
+  }
+  const p=loader.body.translation(),{x,y,z}=object.position;
+  return {x,y,z,carX:p.x,carY:-p.z,static:object.isStatic,offset:loader.movingComponentOffset(),movingContacts};
+ },handles);
+ await expect.poll(async()=>(await sample()).z).toBeCloseTo(start.z,4);
+ expect(await sample()).toMatchObject({static:true,offset:0});
+ await page.keyboard.down('Space');
+ await page.keyboard.down('Numpad2');
+ try {
+  await expect.poll(async()=>(await sample()).movingContacts,{timeout:10000}).toBeGreaterThan(0);
+  await expect.poll(async()=>(await sample()).offset,{timeout:10000}).toBeGreaterThan(.65);
+  const raised=await sample();
+  if(frozen){
+   expect(raised.static).toBe(true);expect(raised.z).toBeCloseTo(start.z,4);
+  }else{
+   expect(raised.static).toBe(false);expect(raised.z-start.z).toBeGreaterThan(.25);
+   await page.keyboard.up('Numpad2');
+   await page.waitForTimeout(250);
+   const held=await sample();
+   expect(held.z-start.z).toBeGreaterThan(.25);
+   await page.keyboard.up('Space');
+   await page.keyboard.down('KeyW');
+   try {
+    await expect.poll(async()=>{
+     const {carX,carY}=await sample();
+     return Math.hypot(carX-held.carX,carY-held.carY);
+    },{timeout:5000}).toBeGreaterThan(.8);
+   } finally {
+    await page.keyboard.up('KeyW');
+    await page.keyboard.down('Space');
+   }
+   const carried=await sample();
+   expect(Math.hypot(carried.x-held.x,carried.y-held.y)).toBeGreaterThan(.4);
+   expect(carried.z-start.z).toBeGreaterThan(.25);
+   expect(Math.hypot(carried.x-carried.carX-(held.x-held.carX),carried.y-carried.carY-(held.y-held.carY))).toBeLessThan(.6);
+   await page.keyboard.down('Numpad8');
+   try {
+    await expect.poll(async()=>(await sample()).offset,{timeout:10000}).toBeLessThan(.1);
+    await expect.poll(async()=>(await sample()).z,{timeout:10000}).toBeLessThan(carried.z-.25);
+   } finally {
+    await page.keyboard.up('Numpad8');
+   }
+  }
+ } finally {
+  await page.keyboard.up('Numpad2');
+  await page.keyboard.up('Space');
+ }
  expect(errors).toEqual([]);
 });
 

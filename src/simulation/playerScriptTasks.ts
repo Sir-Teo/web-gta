@@ -27,6 +27,7 @@ type Running=
  |{kind:'standStill';remaining:number}
  |{kind:'dive';phase:'loading'|'turning'|'diving'|'done';yaw:number;lie:number}
  |{kind:'fall';task:PlayerFall}
+ |{kind:'jump';forceClimb:boolean;started:boolean}
  |{kind:'achieveHeading';heading:number}
  |{kind:'slideToCoord';x:number;z:number;heading:number;speed:number;remaining:number}
  |{kind:'goToPoint';x:number;z:number;y?:number;moveState:number;radius:number;moveStateRadius:number;remaining:number}
@@ -123,6 +124,8 @@ export interface PlayerTaskWorld{
  diving?():boolean;
  /** CTaskComplexFallAndGetUp: the clip and floor time supplied by the script. */
  fallAndGetUp?(clip:string,lieSeconds:number):PlayerFall|undefined;
+ jumpState?():'ready'|'jumping'|'waiting'|'unavailable';
+ cancelJump?():void;
  /** CTaskComplexDie: he dies. */
  die?():void;
  /** CTaskSimpleJetPack owns the task while its existing controller continues reading the player's pad. */
@@ -140,6 +143,7 @@ export interface PlayerTaskWorld{
 export type PlayerTaskControl=
  |{kind:'move';yaw:number;walk:boolean;sprint:boolean}
  |{kind:'hold';facing?:number}
+ |{kind:'jump';launch:boolean;forceClimb:boolean}
  |{kind:'slide';facing:number;shift:{x:number;z:number}};
 
 export class PlayerScriptTasks{
@@ -155,7 +159,7 @@ export class PlayerScriptTasks{
  /** The kinds the player can carry out; anything else the thread gives up on. */
  static runs(order:ScriptedPedOrder){return order.kind==='jetpack'||order.kind==='standStill'||order.kind==='achieveHeading'||order.kind==='slideToCoord'||order.kind==='goToPoint'||order.kind==='playAnim'||order.kind==='lookAt'||order.kind==='clearLookAt'||order.kind==='followRoute'||order.kind==='duck'&&order.seconds===undefined||
   order.kind==='enterCar'||order.kind==='leaveCar'||order.kind==='carTempAction'||order.kind==='carDriveToCoord'||
-  order.kind==='lookAtPoint'||order.kind==='die'||order.kind==='diveAndGetUp'||order.kind==='fallAndGetUp'||order.kind==='mobilePhone'||order.kind==='followNodeRoute'||order.kind==='gotoPed'||order.kind==='chat'||order.kind==='stayInSamePlace'||order.kind==='gunAt'&&(!!order.point||order.target!==undefined);}
+  order.kind==='lookAtPoint'||order.kind==='die'||order.kind==='diveAndGetUp'||order.kind==='fallAndGetUp'||order.kind==='jump'||order.kind==='mobilePhone'||order.kind==='followNodeRoute'||order.kind==='gotoPed'||order.kind==='chat'||order.kind==='stayInSamePlace'||order.kind==='gunAt'&&(!!order.point||order.target!==undefined);}
  get chat(){return this.running?.kind==='chat'?this.running:undefined;}
  /** Whether a task of the script's runs on the player (GET_SCRIPT_TASK_STATUS). */
  get active(){return !!(this.running||this.sequence);}
@@ -199,6 +203,7 @@ export class PlayerScriptTasks{
   this.endCarTask();
   this.endJetpackTask(true);
   if(this.running?.kind==='fall')this.running.task.abort();
+  if(this.running?.kind==='jump'&&this.running.started)this.world.cancelJump?.();
   this.running=undefined;this.sequence=undefined;this.held=undefined;this.generation++;
  }
  private next(body:PlayerTaskBody){
@@ -222,6 +227,7 @@ export class PlayerScriptTasks{
   this.endCarTask();
   this.endJetpackTask(true);
   if(this.running?.kind==='fall')this.running.task.abort();
+  if(this.running?.kind==='jump'&&this.running.started)this.world.cancelJump?.();
   if(this.running?.kind==='gunAt')this.world.aimAt?.(undefined);
   this.running=undefined;this.generation++;
   if(this.held!==undefined){if(body.view?.reactionName===this.held)body.view.clearReaction();this.held=undefined;}
@@ -234,6 +240,7 @@ export class PlayerScriptTasks{
     break;
    }
    case 'jetpack':if(this.world.startJetpack?.())this.running={kind:'jetpack'};break;
+   case 'jump':if(body.onFoot)this.running={kind:'jump',forceClimb:order.forceClimb,started:false};break;
    case 'standStill':this.running={kind:'standStill',remaining:order.seconds};break;
    case 'stayInSamePlace':this.stayInSamePlace=order.state;break;
    // The script's degrees clockwise from north are the renderer's yaw plus half a turn.
@@ -316,6 +323,13 @@ export class PlayerScriptTasks{
   const o=this.running;if(!o)return undefined;
   switch(o.kind){
    case 'jetpack':if(!this.world.jetpackRunning?.())this.next(body);return undefined;
+   case 'jump':{
+    const state=body.onFoot?this.world.jumpState?.():undefined;
+    if(o.started&&state==='jumping')return {kind:'jump',launch:false,forceClimb:o.forceClimb};
+    if(!o.started&&state==='ready'){o.started=true;return {kind:'jump',launch:true,forceClimb:o.forceClimb};}
+    if(!o.started&&(state==='waiting'||state==='jumping'))return {kind:'hold'};
+    this.running=undefined;this.next(body);return {kind:'hold'};
+   }
    case 'enterCar':{
     const state=this.world.carState?.()??'none';
     if(!o.started){
