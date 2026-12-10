@@ -76,3 +76,15 @@ test('SetUpPelletCol: eight pellets for the SPAS 12, fifteen for the other shotg
  expect([shotgunPelletCount(25),shotgunPelletCount(26),shotgunPelletCount(27)]).toEqual([15,15,8]);
  for(const r of [0,.25,.5,.999]){const o=shotgunPelletOffset(2,()=>r),d=Math.hypot(o.across,o.up);expect(d).toBeGreaterThanOrEqual(.4-1e-9);expect(d).toBeLessThanOrEqual(2+1e-9);}
 });
+test('crouched firing uses loop2 timing when weapon.dat sets WEAPON_FLAG.crouchFire',()=>{
+ const base=nativeWeaponInfo(data,31,1)!;
+ const info={...base,loop:{start:.2,end:.4,fire:.22},loop2:{start:.1,end:.7,fire:.55}};
+ const stand:NpcGunState={time:0,rounds:50,reload:0,active:false},crouch:NpcGunState={time:0,rounds:50,reload:0,active:false};
+ let standFire=-1,crouchFire=-1;
+ for(let i=0;i<120&&(standFire<0||crouchFire<0);i++){
+  if(standFire<0&&stepNpcGun(stand,info,1,1/60,true,undefined,false))standFire=(i+1)/60;
+  if(crouchFire<0&&stepNpcGun(crouch,info,1,1/60,true,undefined,true))crouchFire=(i+1)/60;
+ }
+ expect(standFire).toBeCloseTo(.22,1);
+ expect(crouchFire).toBeCloseTo(.55,1);
+});

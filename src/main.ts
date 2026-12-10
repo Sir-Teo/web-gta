@@ -1557,10 +1557,10 @@ async function boot() {
    return making;
   };
   const spawnPoliceOfficer=(seat:PopulationScriptSeat|undefined,model:string,weapon:number,position:{x:number;y:number;z:number},heading:number,
-   crew?:{unit:object;seat:number;roadblock?:boolean},accuracy?:number,lying?:Parameters<WorldPedestrians['spawnOfficer']>[7],vitals?:{health:number;armour:number})=>
+   crew?:{unit:object;seat:number;roadblock?:boolean;crouchWhenShooting?:boolean},accuracy?:number,lying?:Parameters<WorldPedestrians['spawnOfficer']>[7],vitals?:{health:number;armour:number})=>
    spawnPopulationFromSeat(seat,position,async()=>{
     let officer:Pedestrian|undefined;
-    await pedestrians?.spawnOfficer(model,weapon,position,heading,crew,accuracy,false,lying,vitals,ped=>{officer=ped;});
+    await pedestrians?.spawnOfficer(model,weapon,position,heading,crew,accuracy,!!crew?.roadblock,lying,vitals,ped=>{officer=ped;});
     return officer;
    });
   const spawnPopulationCorpse=(seat:PopulationScriptSeat|undefined,model:string,position:{x:number;y:number;z:number},heading:number,scorched:boolean,corpse?:{armour?:number;accounted?:boolean},gang?:number)=>{
@@ -7554,6 +7554,8 @@ async function boot() {
           pedestrians.onShot=(from,to,weapon,hit,shooter)=>{weapons.npcShot(from,to,weapon,hit);sound.combat('fire',weapon,from,'npc',shooter);};
           pedestrians.prepareBulletImpact=scriptDriveByWorld.prepareBulletImpact;
           pedestrians.onAreaShot=(weapon,from,at,shooter)=>{weapons.pedAreaShot(weapon,from,at,shooter);sound.combat('fire',weapon,from,'npc');};
+          pedestrians.onProjectileShot=(weapon,from,direction,ownerBody)=>{if(weapons.pedProjectileShot(weapon,from,direction,ownerBody))sound.combat('fire',weapon,from,'npc');};
+          pedestrians.noPoliceZone=()=>cullZones.noPolice;
           pedestrians.onCameraFlash=at=>worldFx.objectFx('camflash',[at.x,-at.z,at.y]);
           pedestrians.onMeleeHit=(position,byPlayer)=>sound.combat('impact',0,position,byPlayer?'player':'npc');
           // CPed::CreateDeadPedWeaponPickups: each gun lands at CreateDeadPedPickupCoors round the body, 0.3 higher.

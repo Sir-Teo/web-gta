@@ -41,6 +41,14 @@ export function choosePoliceCarModel(level:number,wanted:number,random:()=>numbe
  else{if(wanted===5)return 490;if(wanted===6)return random()<.5?432:433;}
  return DEFAULT_COP_CAR[Math.max(0,Math.min(3,level))];
 }
+/** CRoadBlocks::CreateRoadBlockBetween2Points (RoadBlocks.cpp:139-145): 6 stars Barracks, 5 stars FBI Rancher,
+ * 4 stars Enforcer, 1-3 stars the level's default cop car. */
+export function chooseRoadblockCarModel(level:number,wanted:number){
+ if(wanted>=6)return 433;
+ if(wanted>=5)return 490;
+ if(wanted>=4)return 427;
+ return DEFAULT_COP_CAR[Math.max(0,Math.min(3,level))];
+}
 /** CPopulation::AddPedInCar crews and CCopPed loadouts (weapon, model, shooting
  * accuracy) per law vehicle: street 60, SWAT 68, FBI 76, army 84. */
 export function policeCrew(modelId:number,level:number,wanted:number,random:()=>number){
@@ -182,7 +190,7 @@ export class WorldPolice {
  canSpawn:(point:V3,radius:number)=>boolean=()=>true;
  /** A unit the police stop tracking (its car taken, gone or culled): its crew on foot are ordinary peds from then on. */
  onUnitDropped?:(unit:object)=>void;
- spawnOfficer?:(model:string,weapon:number,position:V3,heading:number,crew?:{unit:object;seat:number;roadblock?:boolean},accuracy?:number,lying?:{key:string;clip:NativeAnimation},vitals?:PedVitals,scriptSeat?:PopulationScriptSeat)=>void;
+ spawnOfficer?:(model:string,weapon:number,position:V3,heading:number,crew?:{unit:object;seat:number;roadblock?:boolean;crouchWhenShooting?:boolean},accuracy?:number,lying?:{key:string;clip:NativeAnimation},vitals?:PedVitals,scriptSeat?:PopulationScriptSeat)=>void;
  /** The street population's cops on foot: list a unit's crew, send one toward a door point (undefined resumes the pursuit), or take one into the car. */
  crew?:{list:(unit:object)=>FootCrew[];goTo:(id:number,point?:{x:number;z:number},walk?:boolean)=>void;board:(id:number,scriptSeat:()=>PopulationScriptSeat)=>boolean};
  onCrewSeated?:(seat:PopulationScriptSeat)=>void;
@@ -412,14 +420,14 @@ export class WorldPolice {
      const t=(k+.5)/count,spot={x:a.x+dx*t,y:a.z+(b.z-a.z)*t,z:-(a.y+dy*t)};
      if(!this.canSpawn({x:spot.x,y:spot.y+1,z:spot.z},6))continue;
      if([...this.fleet.cars].some(c=>Math.hypot(c.car.body.translation().x-spot.x,c.car.body.translation().z-spot.z)<5))continue;
-     const level=this.level();let modelId=choosePoliceCarModel(level,this.law.level,this.random);
+     const level=this.level();let modelId=chooseRoadblockCarModel(level,this.law.level);
      const still=()=>!this.disposed&&roadblockAllowed(this.law.level)&&this.canSpawn({x:spot.x,y:spot.y+1,z:spot.z},6);
      let car=await this.fleet.spawnTrafficCar(modelId,spot,heading,still).catch(()=>undefined);
      if(!car&&modelId!==DEFAULT_COP_CAR[level]){modelId=DEFAULT_COP_CAR[level];car=await this.fleet.spawnTrafficCar(modelId,spot,heading,still).catch(()=>undefined);}
      if(!car)continue;if(this.disposed){this.fleet.removeTrafficCar(car);return;}
      const crew=policeCrew(modelId,level,this.law.level,this.random);
      car.autopilot={throttle:0,brake:1,steering:0,handbrake:true};void this.clips.load(car.animGroup).catch(()=>{});
-     const unit:Unit={car,wanted:this.law.level,member:crew.member,seats:Array.from({length:4},(_,i)=>i<(k?Math.min(2,crew.seats):crew.seats)),seatHealth:[100,100,100,100],seatArmour:Array(4).fill(copArmour(crew.member.model)),deadSeats:[false,false,false,false],mission:'roadblock',siren:true,cruise:0,slowTimer:0,pullTimer:0,leaving:[],entering:[],returning:new Map(),route:[],routeAt:-Infinity,seconds:0};
+     const unit:Unit={car,wanted:this.law.level,member:crew.member,seats:Array.from({length:4},(_,i)=>i<(k?Math.min(2,crew.seats):crew.seats)),seatHealth:[100,100,100,100],seatArmour:Array(4).fill(copArmour(crew.member.model)),deadSeats:[false,false,false,false],mission:'roadblock',siren:this.random()<.5,cruise:0,slowTimer:0,pullTimer:0,leaving:[],entering:[],returning:new Map(),route:[],routeAt:-Infinity,seconds:0};
      this.addUnit(unit);car.activeRadius=250;
      this.placeRoadblockCrew(unit,k?2:4);
     }
@@ -442,13 +450,17 @@ export class WorldPolice {
   const heading=Math.atan2(2*(q.w*q.y+q.x*q.z),1-2*(q.x*q.x+q.y*q.y)),right={x:Math.cos(heading),z:-Math.sin(heading)};
   const playerRight=(player.x-p.x)*right.x+(player.z-p.z)*right.z;
   const type:0|1|2=special?2:playerRight>0?0:1;
+  // CreateRoadBlockBetween2Points (RoadBlocks.cpp:270-277): across-parked cars open their front doors for cover.
+  if(type===2){car.openDoor(DOOR.leftFront,1);if(count>1)car.openDoor(DOOR.rightFront,1);}
+  // GenerateRoadBlockPedsForCar (RoadBlocks.cpp:362): bCrouchWhenShooting = !isSpecialCop || pedsPositionsType != 2.
+  const crouchWhenShooting=!special||type!==2;
   const spots=roadblockCrewPlacements(type,count,Math.max(.5,radius/DEFAULT_COP_CAR_RADIUS),special);
   spots.forEach((spot,seat)=>{
    if(!u.seats[seat])return;u.seats[seat]=false;
    // worldPoint takes native car space (x right, y forward, z up): the placement is on the car's ground plane.
    const world=car.worldPoint({x:spot.x,y:spot.y,z:0});
    const hit=this.sim.world.castRay(new RAPIER.Ray({x:world.x,y:world.y+1,z:world.z},{x:0,y:-1,z:0}),4,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
-   this.spawnOfficer?.(u.member.model,u.member.weapon,{x:world.x,y:(hit?world.y+1-hit.timeOfImpact:world.y-1)+.03,z:world.z},Math.atan2(player.x-world.x,player.z-world.z),{unit:u,seat,roadblock:true},u.member.accuracy,undefined,this.crewVitals(u,seat));
+   this.spawnOfficer?.(u.member.model,u.member.weapon,{x:world.x,y:(hit?world.y+1-hit.timeOfImpact:world.y-1)+.03,z:world.z},Math.atan2(player.x-world.x,player.z-world.z),{unit:u,seat,roadblock:true,crouchWhenShooting},u.member.accuracy,undefined,this.crewVitals(u,seat));
   });
  }
  private beginExit(u:Unit,seat:number,wait=0){
@@ -477,7 +489,10 @@ export class WorldPolice {
   const hit=this.sim.world.castRay(new RAPIER.Ray({x:world.x,y:world.y+1,z:world.z},{x:0,y:-1,z:0}),5,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,u.car.car.body);
   // Out of a car the player took, a cop is no longer the unit's: it is let go as soon as he is out.
   const rolled=rollout?this.clips.slot(u.car.animGroup,seat%2===0?VEHICLE_ANIM.rolloutLHS:VEHICLE_ANIM.rolloutRHS):undefined;
-  this.spawnOfficer?.(u.member.model,seat===u.shotgunSeat?25:u.member.weapon,{x:world.x,y:(hit?world.y+1-hit.timeOfImpact:world.y-1)+.03,z:world.z},u.car.heading(),u.taken?undefined:{unit:u,seat},u.member.accuracy,rolled&&{key:rolled.key,clip:rolled.clip},this.crewVitals(u,seat),this.takeScriptSeat(u,seat));
+  // CCopPed + CTaskComplexPolicePursuit::SetWeapon: city cops (pistol 22) draw the delayed shotgun if given one;
+  // Barracks Army soldiers already hold their active M4 (31), so SetWeapon keeps the M4.
+  const weapon=u.member.weapon===22&&seat===u.shotgunSeat?25:u.member.weapon;
+  this.spawnOfficer?.(u.member.model,weapon,{x:world.x,y:(hit?world.y+1-hit.timeOfImpact:world.y-1)+.03,z:world.z},u.car.heading(),u.taken?undefined:{unit:u,seat},u.member.accuracy,rolled&&{key:rolled.key,clip:rolled.clip},this.crewVitals(u,seat),this.takeScriptSeat(u,seat));
  }
  private entrySlot(seat:number,phase:Entering['phase']){
   const left=seat%2===0,rear=seat>=2;
@@ -932,14 +947,14 @@ export class WorldPolice {
   * was handed it), for the ped the player drags out or who leaves it. */
  driverOf(car:WorldCar){
   const u=this.units.find(u=>u.car===car);
-  return u&&{model:u.member.model,officer:{weapon:u.shotgunSeat===0?25:u.member.weapon,accuracy:u.member.accuracy,vitals:this.crewVitals(u,0)},dead:u.seatHealth[0]<=0,deathAccounted:!!u.deathAccounted?.[0],populationSeat:u.scriptSeats?.get(0)};
+  return u&&{model:u.member.model,officer:{weapon:u.member.weapon===22&&u.shotgunSeat===0?25:u.member.weapon,accuracy:u.member.accuracy,vitals:this.crewVitals(u,0)},dead:u.seatHealth[0]<=0,deathAccounted:!!u.deathAccounted?.[0],populationSeat:u.scriptSeats?.get(0)};
  }
  /** The cop in the front passenger seat of a unit's car (CCarEnterExit::ComputeSlowJackedPed for the right front
   * door, m_apPassengers[0]), alive or dead, unless he is getting in or out. */
  frontPassengerOf(car:WorldCar){
   const u=this.units.find(u=>u.car===car);
   if(!u||!u.seats[1]||u.leaving.some(l=>l.seat===1)||u.entering.some(e=>e.seat===1))return undefined;
-  return {model:u.member.model,officer:{weapon:u.shotgunSeat===1?25:u.member.weapon,accuracy:u.member.accuracy,vitals:this.crewVitals(u,1)},dead:u.deadSeats[1],deathAccounted:!!u.deathAccounted?.[1],populationSeat:u.scriptSeats?.get(1)};
+  return {model:u.member.model,officer:{weapon:u.member.weapon===22&&u.shotgunSeat===1?25:u.member.weapon,accuracy:u.member.accuracy,vitals:this.crewVitals(u,1)},dead:u.deadSeats[1],deathAccounted:!!u.deathAccounted?.[1],populationSeat:u.scriptSeats?.get(1)};
  }
  /** The player is dragging the front passenger out: the car entry draws him from now on. */
  dragPassenger(car:WorldCar){const u=this.units.find(u=>u.car===car);if(u){u.seats[1]=false;u.deadSeats[1]=false;this.takeScriptSeat(u,1);u.seatHealth[1]=100;}}

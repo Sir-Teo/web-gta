@@ -38,19 +38,20 @@ export type CharacterConvention = 'feet' | 'san-andreas-ped';
 export interface CharacterSource { playerBody?: boolean; convention?: CharacterConvention; model: DffModel; textures: ModelTexture[]; clip: NativeAnimation; track: number; idle?: CharacterClip; run?: CharacterClip; sprint?: CharacterClip; crouchIdle?: CharacterClip; crouchWalk?: CharacterClip; crouchWalkBack?: CharacterClip; crouchRollL?: CharacterClip; crouchRollR?: CharacterClip; airborne?: CharacterClip; fallGlide?: CharacterClip; landing?: CharacterClip; landingMoving?: CharacterClip; launch?: CharacterClip; launchRight?: CharacterClip; swim?: SwimRole;
   /** WALK_start, Run_stop and Run_stopR: with idle, walk, run and sprint they drive a player body through CPlayerPed::SetRealMoveAnim. */
   walkStart?: CharacterClip; runStop?: CharacterClip; runStopR?: CharacterClip;
-  /** Gun_stand and GunMove_FWD/BWD/L/R: CTaskSimpleUseGun's stance and strafes while a gun is aimed. */
-  gunStand?: CharacterClip; gunMoveFwd?: CharacterClip; gunMoveBwd?: CharacterClip; gunMoveL?: CharacterClip; gunMoveR?: CharacterClip;
+  /** Gun_stand, Gang_GunStand and GunMove_FWD/BWD/L/R: CTaskSimpleUseGun's stance and strafes while a gun is aimed. */
+  gunStand?: CharacterClip; gangGunStand?: CharacterClip; gunMoveFwd?: CharacterClip; gunMoveBwd?: CharacterClip; gunMoveL?: CharacterClip; gunMoveR?: CharacterClip;
   /** FIGHTIDLE and FightSH_FWD/BWD/Left/Right: CTaskSimpleFight's stance and shuffles while a melee weapon is targeted. */
   fightIdle?: CharacterClip; fightShFwd?: CharacterClip; fightShBwd?: CharacterClip; fightShL?: CharacterClip; fightShR?: CharacterClip }
-type Action = 'idle' | 'walk' | 'run' | 'sprint' | 'crouchIdle' | 'crouchWalk' | 'crouchWalkBack' | 'crouchRollL' | 'crouchRollR' | 'airborne' | 'fallGlide' | 'landing' | 'landingMoving' | 'launch' | 'launchRight' | SwimAction | 'walkStart' | 'runStop' | 'runStopR' | 'move' | 'gunStand' | 'gunMoveFwd' | 'gunMoveBwd' | 'gunMoveL' | 'gunMoveR' | 'gunMove' | 'fightIdle' | 'fightShFwd' | 'fightShBwd' | 'fightShL' | 'fightShR' | 'fightMove';
-/** CTaskSimpleUseGun's clips by association: the stance, the arm-aimed idle and the four strafes. */
-const GUN_ACTIONS: Record<GunMoveClip, Action> = { stand: 'gunStand', idle: 'idle', fwd: 'gunMoveFwd', bwd: 'gunMoveBwd', left: 'gunMoveL', right: 'gunMoveR' };
+type Action = 'idle' | 'walk' | 'run' | 'sprint' | 'crouchIdle' | 'crouchWalk' | 'crouchWalkBack' | 'crouchRollL' | 'crouchRollR' | 'airborne' | 'fallGlide' | 'landing' | 'landingMoving' | 'launch' | 'launchRight' | SwimAction | 'walkStart' | 'runStop' | 'runStopR' | 'move' | 'gunStand' | 'gangGunStand' | 'gunMoveFwd' | 'gunMoveBwd' | 'gunMoveL' | 'gunMoveR' | 'gunMove' | 'fightIdle' | 'fightShFwd' | 'fightShBwd' | 'fightShL' | 'fightShR' | 'fightMove';
+/** CTaskSimpleUseGun's clips by association: the stance, gang gunstand, arm-aimed idle and the four strafes. */
+const GUN_ACTIONS: Record<GunMoveClip, Action> = { stand: 'gunStand', gangStand: 'gangGunStand', idle: 'idle', fwd: 'gunMoveFwd', bwd: 'gunMoveBwd', left: 'gunMoveL', right: 'gunMoveR' };
+const REQUIRED_GUN_CLIPS: readonly (keyof typeof GUN_ACTIONS)[] = ['stand', 'idle', 'fwd', 'bwd', 'left', 'right'];
 /** CTaskSimpleFight's stance and shuffles by the same associations: the stance stands in for the idle, and the move of
  * the stick's dominant direction blends in (the gun task's aimed-with-arm rule). */
-const FIGHT_ACTIONS: Record<GunMoveClip, Action> = { stand: 'fightIdle', idle: 'fightIdle', fwd: 'fightShFwd', bwd: 'fightShBwd', left: 'fightShL', right: 'fightShR' };
+const FIGHT_ACTIONS: Record<GunMoveClip, Action> = { stand: 'fightIdle', gangStand: 'fightIdle', idle: 'fightIdle', fwd: 'fightShFwd', bwd: 'fightShBwd', left: 'fightShL', right: 'fightShR' };
 const MOVE_CLIPS = ['idle', 'walkStart', 'walk', 'run', 'sprint', 'runStop', 'runStopR'] as const;
 const LOOPED_MOVES = new Set<MoveClip>(['idle', 'walk', 'run', 'sprint']);
-const idleAction = (action: Action) => action === 'idle' || action === 'crouchIdle' || action === 'gunStand' || action === 'fightIdle' || action === 'swimTread' || action === 'swimGlide' || action === 'swimDive';
+const idleAction = (action: Action) => action === 'idle' || action === 'crouchIdle' || action === 'gunStand' || action === 'gangGunStand' || action === 'fightIdle' || action === 'swimTread' || action === 'swimGlide' || action === 'swimDive';
 const upperBodyBone = (id: number) => id >= 2 && id <= 5 || id >= 21 && id <= 36;
 const launchAction = (action: Action) => action === 'launch' || action === 'launchRight';
 const landingAction = (action: Action) => action === 'landing' || action === 'landingMoving';
@@ -527,13 +528,13 @@ export class NativeCharacter {
       if(source.playerBody)this.shoulders=bindPlayerShoulders(source.model,this.owner.root);
       const swim=source.swim;
       for (const [action, assignment] of Object.entries({ walk: { clip: source.clip, track: source.track }, idle: source.idle, run: source.run, sprint: source.sprint, crouchIdle: source.crouchIdle, crouchWalk: source.crouchWalk, crouchWalkBack: source.crouchWalkBack, crouchRollL: source.crouchRollL, crouchRollR: source.crouchRollR, airborne: source.airborne, fallGlide: source.fallGlide, landing: source.landing, landingMoving: source.landingMoving, launch: source.launch, launchRight: source.launchRight, walkStart: source.walkStart, runStop: source.runStop, runStopR: source.runStopR,
-        gunStand: source.gunStand, gunMoveFwd: source.gunMoveFwd, gunMoveBwd: source.gunMoveBwd, gunMoveL: source.gunMoveL, gunMoveR: source.gunMoveR,
+        gunStand: source.gunStand, gangGunStand: source.gangGunStand, gunMoveFwd: source.gunMoveFwd, gunMoveBwd: source.gunMoveBwd, gunMoveL: source.gunMoveL, gunMoveR: source.gunMoveR,
         fightIdle: source.fightIdle, fightShFwd: source.fightShFwd, fightShBwd: source.fightShBwd, fightShL: source.fightShL, fightShR: source.fightShR,
         swimTread: swim?.tread, swimBreast: swim?.breast, swimCrawl: swim?.crawl, swimUnder: swim?.under, swimGlide: swim?.glide, swimDive: swim?.dive })) {
         if (!assignment) continue;
         this.addClip(action as Action, assignment, action.startsWith('swim'));
       }
-      const tracks = [source.clip, source.idle?.clip, source.run?.clip, source.sprint?.clip, source.crouchIdle?.clip, source.crouchWalk?.clip, source.crouchWalkBack?.clip, source.crouchRollL?.clip, source.crouchRollR?.clip, source.airborne?.clip, source.fallGlide?.clip, source.landing?.clip, source.landingMoving?.clip, source.launch?.clip, source.launchRight?.clip, source.walkStart?.clip, source.runStop?.clip, source.runStopR?.clip, source.gunStand?.clip, source.gunMoveFwd?.clip, source.gunMoveBwd?.clip, source.gunMoveL?.clip, source.gunMoveR?.clip, source.fightIdle?.clip, source.fightShFwd?.clip, source.fightShBwd?.clip, source.fightShL?.clip, source.fightShR?.clip].flatMap(clip => clip?.tracks.filter(t => t.times.length) ?? []);
+      const tracks = [source.clip, source.idle?.clip, source.run?.clip, source.sprint?.clip, source.crouchIdle?.clip, source.crouchWalk?.clip, source.crouchWalkBack?.clip, source.crouchRollL?.clip, source.crouchRollR?.clip, source.airborne?.clip, source.fallGlide?.clip, source.landing?.clip, source.landingMoving?.clip, source.launch?.clip, source.launchRight?.clip, source.walkStart?.clip, source.runStop?.clip, source.runStopR?.clip, source.gunStand?.clip, source.gangGunStand?.clip, source.gunMoveFwd?.clip, source.gunMoveBwd?.clip, source.gunMoveL?.clip, source.gunMoveR?.clip, source.fightIdle?.clip, source.fightShFwd?.clip, source.fightShBwd?.clip, source.fightShL?.clip, source.fightShR?.clip].flatMap(clip => clip?.tracks.filter(t => t.times.length) ?? []);
       const animatedFrames = new Set(source.model.frames.flatMap((f,i) => tracks.some(t => t.boneId >= 0 ? t.boneId === f.hanim?.id : t.name.trim().toLowerCase() === f.name.trim().toLowerCase()) ? [i] : []));
       const targets: Object3D[] = []; this.owner.root.traverse(o => { if (animatedFrames.has(o.userData.nativeFrame)) targets.push(o); });
       this.transition = new PoseTransition(targets);
@@ -543,12 +544,14 @@ export class NativeCharacter {
         this.playerGroup = { walk: { clip: source.clip, track: source.track }, run: source.run!, sprint: source.sprint!, idle: source.idle!, walkStart: source.walkStart! };
         this.moveBlendPose = new PoseTransition(targets);
       }
-      if (source.playerBody && (Object.values(GUN_ACTIONS) as Action[]).every(action => this.clips[action])) {
-        this.gunAnims = new NativeGunMoveAnims(Object.fromEntries(Object.entries(GUN_ACTIONS).map(([clip, action]) => [clip, { duration: this.clips[action]!.duration }])) as Record<GunMoveClip, { duration: number }>);
+      if (REQUIRED_GUN_CLIPS.every(clip => this.clips[GUN_ACTIONS[clip]])) {
+        const gunDurations = Object.fromEntries((Object.entries(GUN_ACTIONS) as [GunMoveClip, Action][]).filter(([, action]) => !!this.clips[action]).map(([clip, action]) => [clip, { duration: this.clips[action]!.duration }])) as ConstructorParameters<typeof NativeGunMoveAnims>[0];
+        this.gunAnims = new NativeGunMoveAnims(gunDurations);
         this.moveBlendPose ??= new PoseTransition(targets);
       }
-      if (source.playerBody && (Object.values(FIGHT_ACTIONS) as Action[]).every(action => this.clips[action])) {
-        this.fightAnims = new NativeGunMoveAnims(Object.fromEntries(Object.entries(FIGHT_ACTIONS).map(([clip, action]) => [clip, { duration: this.clips[action]!.duration }])) as Record<GunMoveClip, { duration: number }>);
+      if (source.playerBody && REQUIRED_GUN_CLIPS.every(clip => this.clips[FIGHT_ACTIONS[clip]])) {
+        const fightDurations = Object.fromEntries((Object.entries(FIGHT_ACTIONS) as [GunMoveClip, Action][]).filter(([, action]) => !!this.clips[action]).map(([clip, action]) => [clip, { duration: this.clips[action]!.duration }])) as ConstructorParameters<typeof NativeGunMoveAnims>[0];
+        this.fightAnims = new NativeGunMoveAnims(fightDurations);
         this.moveBlendPose ??= new PoseTransition(targets);
       }
       this.root.add(this.owner.root); this.samplePose(0, TRANSITION_SECONDS);
@@ -686,7 +689,7 @@ export class NativeCharacter {
     const locomotion = selected === 'idle' || selected === 'walk' || selected === 'run' || selected === 'sprint';
     const action: Action = controls.fightMove && this.fightAnims && locomotion && sim.player.grounded ? 'fightMove' : controls.gunMove && this.gunAnims && locomotion && sim.player.grounded ? 'gunMove' : this.moveAnims && locomotion && !(controls.jetPack && !sim.player.grounded) ? 'move' : selected;
     // Aiming starts CTaskSimpleUseGun standing; putting the gun down leaves SetRealMoveAnim to rebuild the move clips.
-    if (action === 'gunMove' && this.action !== 'gunMove') { this.gunAnims!.start(controls.gunMove!.aimWithArm); this.gunPrevious.clear(); }
+    if (action === 'gunMove' && this.action !== 'gunMove') { this.gunAnims!.start(controls.gunMove!.aimWithArm, controls.gunMove!.gangStand); this.gunPrevious.clear(); }
     // Targeting with a melee weapon starts CTaskSimpleFight in its stance.
     if (action === 'fightMove' && this.action !== 'fightMove') { this.fightAnims!.start(true); this.gunPrevious.clear(); }
     // CTaskSimpleUseGun::RemoveStanceAnims: leaving the aim with the stick past 50 blends WALK in with a move blend

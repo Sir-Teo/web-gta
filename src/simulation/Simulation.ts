@@ -59,7 +59,7 @@ export interface Controls { x: number; y: number; sprint: boolean; walk?: boolea
   /** The RUN and SPRINT associations' blends at the jump (CTaskSimpleJump::Launch), from the character's move anims. */
   moveAssociations?: { run?: number; sprint?: number };
   /** An aimed gun's weapon.dat row: CTaskSimpleUseGun moves the ped on the GunMove clips at `moveSpeed`. */
-  gunMove?: { aimWithArm: boolean; moveAim: boolean; moveFire: boolean; firing: boolean; moveSpeed: number };
+  gunMove?: { aimWithArm: boolean; moveAim: boolean; moveFire: boolean; firing: boolean; moveSpeed: number; gangStand?: boolean };
   /** CTaskSimpleFight's stance: a melee weapon targeted on foot, shuffling on the FightSh clips. */
   fightMove?: boolean; cameraYaw: number; facing?:number; parachute?:boolean;
   /** CTaskSimpleFight's aiming rotation. CPed turns toward this heading at its normal rate. */

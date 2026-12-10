@@ -18,7 +18,9 @@ export function policePursuitWeapon(o:{current:CopWeapon;wantedLevel:number;
  /** CPed::m_standingOnEntity: the player stands on a vehicle or object. */
  playerOnEntity?:boolean;
  /** The cop is already in PEDSTATE_ARREST_PLAYER. */
- arresting?:boolean}):CopWeapon{
+ arresting?:boolean;
+ /** CCopPed: only city cops carry a nightstick (SWAT, FBI and Army do not: DoWeHaveWeaponAvailable(WEAPON_NIGHTSTICK) is false). */
+ hasNightstick?:boolean}):CopWeapon{
  if(o.wantedLevel<=0)return o.current;
  if(o.wantedLevel>1){
   // A weapon already in hand is kept, so a cop who drew the nightstick at one star keeps it.
@@ -26,6 +28,7 @@ export function policePursuitWeapon(o:{current:CopWeapon;wantedLevel:number;
   return 'pistol';
  }
  if(o.playerOnEntity||o.arresting)return o.current;
+ if(o.hasNightstick===false)return 'pistol';
  return o.playerHoldsGun?'pistol':'nightstick';
 }
 export const ARREST_REACH=3,ARREST_HEIGHT=2;

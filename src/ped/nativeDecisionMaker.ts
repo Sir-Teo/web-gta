@@ -73,6 +73,11 @@ export function makeDecision(dm:DecisionMaker|undefined,event:number,relationshi
  for(const c of choices){pick-=c.chances[relationship];if(pick<0)return c.task;}
  return choices[choices.length-1].task;
 }
+/** Whether a decision maker's row for `event` and `relationship` selects TASK_SIMPLE_INFORM_GROUP (1200),
+ * as GangMbr.ped does so the event reaches CGroupEventHandler (EventEditableResponse::InformGroup). */
+export function wantsInformGroup(dm:DecisionMaker|undefined,event:number,relationship:Relationship,inVehicle:boolean,random:()=>number):boolean{
+ return makeDecision(dm,event,relationship,inVehicle,random,[TASK.informRespectedFriends,TASK.lookAt])===TASK.informGroup;
+}
 /** CEventHandler::HandleEvents (0x4C3F10) for a new event against the one a ped answers (undefined for none):
  * - an event of the current event's type is dropped;
  * - otherwise it takes over by CEvent::TakesPriorityOver, which compares priorities;
@@ -103,14 +108,15 @@ export function readPedRelationships(text:string){
  }
  return out as ReadonlyMap<string,PedAcquaintances>;
 }
-/** CEventSource::ComputeEventSourceType (0x4ABAC0, a retail stub) as the decision maker documentation describes it:
- * the player column for the player; the friend column for a ped the observer respects or likes; the threat column for
- * one it hates or dislikes; the neutral column otherwise, and for events without a ped. */
+/** CEventSource::ComputeEventSourceType (0x4ABAC0, reversed in EventSource.cpp):
+ * threat first (IsThreatenedBy), then friend (IsFriendlyWith), then player (IsPlayer), else neutral. */
 export function sourceRelationship(acquaintances:ReadonlyMap<string,PedAcquaintances>|undefined,observer:string|undefined,source:string|'PLAYER'|undefined):Relationship{
- if(source==='PLAYER')return RELATIONSHIP.player;
  const a=observer?acquaintances?.get(observer):undefined;
- if(!a||!source)return RELATIONSHIP.neutral;
- if(a.respect.has(source)||a.like.has(source))return RELATIONSHIP.friend;
- if(a.hate.has(source)||a.dislike.has(source))return RELATIONSHIP.threat;
+ const target=source==='PLAYER'?'PLAYER1':source;
+ if(a&&target){
+  if(a.hate.has(target)||a.dislike.has(target))return RELATIONSHIP.threat;
+  if(a.respect.has(target)||a.like.has(target))return RELATIONSHIP.friend;
+ }
+ if(source==='PLAYER')return RELATIONSHIP.player;
  return RELATIONSHIP.neutral;
 }

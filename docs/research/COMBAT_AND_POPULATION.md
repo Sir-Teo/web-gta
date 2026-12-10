@@ -12,6 +12,8 @@
 
 After an asynchronous model load, ambient foot spawns recheck the distance band against the current player or vehicle focus, current camera visibility, and current ground support. This does not apply to scripted actors or vehicle occupants stepping out.
 
+Gang and dealer candidates use the same visible and hidden creation bands as other ambient pedestrians both before and after model loading. Previously their initial check rejected every visible position, even in the far visible band. `CPopulation::Update` supplies these bands upstream; `AddToPopulation` itself remains unreversed, so this is not a claim of exact category-specific placement.
+
 Stationary police and gang shooters turn toward the live target between shots, at their pedestrian heading rate. This follows `CTaskSimpleGunControl::ProcessPed`'s aiming rotation; weapon IK still controls where the hands and torso point. Scripted moving-fire tasks retain their travel heading. Sprint animation selection follows the requested gait, including scripted runs and follower sprints, rather than the flee timer alone.
 
 `CWanted::WorkOutPolicePresence` counts living cop-type pedestrians independently of their AI task. The browser now counts nearby scripted cops on foot or riding, even if they are not running ambient pursuit AI. A witnessed shot can raise the wanted floor to one star without hitting anyone; unobserved shots still do not raise it.

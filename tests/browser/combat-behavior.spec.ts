@@ -54,6 +54,35 @@ test('a pending gang spawn is discarded if the camera turns toward its nearby no
  expect(result).toEqual({visible:0,hidden:1});
 });
 
+test('gangs and dealers use the same visible and hidden creation bands as other street peds',async({page})=>{
+ await page.goto('/models.html');
+ const result=await page.evaluate(async()=>{
+  const [{WorldPedestrians},{Simulation},{GangPedRoster},{THREE,RAPIER}]=await Promise.all(['/src/simulation/WorldPedestrians.ts','/src/simulation/Simulation.ts','/src/simulation/nativePedRoster.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
+  await RAPIER.init();const sim=new Simulation();
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(100,.5,100).setTranslation(2490,12,1680));
+  sim.respawn={x:2490,y:12.55,z:1680};sim.resetPlayer();sim.world.step();
+  const crowd=new WorldPedestrians(sim,new THREE.Scene(),new URL('/play/world/',location.href).href,()=>undefined);
+  try{
+   for(let i=0;i<200&&!crowd.snapshot().ready;i++)await new Promise(r=>setTimeout(r,20));
+   if(!crowd.snapshot().ready)throw new Error('Pedestrian catalog did not load');
+   crowd.gangRoster=new GangPedRoster(crowd.catalog.gangs,()=>0);crowd.gangRoster.update(1,1);
+   const run=async(kind:'gang'|'dealer',distance:number,hidden:boolean)=>{
+    crowd.canSpawn=()=>hidden;
+    const node={address:{area:-1,node:0},position:[2490,-(1680+distance),12.5],kind:'pedestrian',linkCount:0};
+    const before=crowd.people.length;
+    if(kind==='gang')await crowd.spawnGangParty(0,1,node,sim.worldFocus);
+    else await crowd.spawnDealer(node,sim.worldFocus);
+    return crowd.people.length-before;
+   };
+   return {
+    gangNearVisible:await run('gang',20,false),gangFarVisible:await run('gang',46,false),gangNearHidden:await run('gang',20,true),
+    dealerNearVisible:await run('dealer',20,false),dealerFarVisible:await run('dealer',46,false),dealerNearHidden:await run('dealer',20,true),
+   };
+  }finally{crowd.dispose();sim.dispose();}
+ });
+ expect(result).toEqual({gangNearVisible:0,gangFarVisible:1,gangNearHidden:1,dealerNearVisible:0,dealerFarVisible:1,dealerNearHidden:1});
+});
+
 test('a scripted sprint uses a sprint clip and covers more ground than a run',async({page})=>{
  await page.goto('/models.html');
  const result=await page.evaluate(async()=>{

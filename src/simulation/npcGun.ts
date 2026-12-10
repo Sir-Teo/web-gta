@@ -19,7 +19,8 @@ export function npcBurstPause(projectile:boolean,shootingRate:number,random:()=>
 }
 /** Native weapon.dat fire marker and loop boundaries. With `burst` (a ped's CPed::m_nWeaponShootingRate, 40 unless set)
  * the gun fires in CTaskSimpleGunControl's bursts with a pause before each; without it, it fires every loop. */
-export function stepNpcGun(state:NpcGunState,info:NativeWeaponInfo,reloadSeconds:number,dt:number,engaged:boolean,burst?:{rate:number;random?:()=>number}){
+export function stepNpcGun(state:NpcGunState,info:NativeWeaponInfo,reloadSeconds:number,dt:number,engaged:boolean,burst?:{rate:number;random?:()=>number},crouched=false){
+ const loop=crouched&&(info.flags&WEAPON_FLAG.crouchFire)?info.loop2:info.loop;
  if(state.reload>0){state.reload=Math.max(0,state.reload-dt);state.active=false;state.time=0;if(!state.reload)state.rounds=info.clip;return false;}
  // A gun-control task starts with m_nextAtkTimeMs at 0, so each engagement opens with a burst at once.
  if(!engaged){state.time=0;state.active=false;state.pause=undefined;state.burstLeft=0;return false;}
@@ -30,10 +31,10 @@ export function stepNpcGun(state:NpcGunState,info:NativeWeaponInfo,reloadSeconds
  }
  state.active=true;
  const before=state.time;state.time+=dt;
- let fired=before<=info.loop.fire&&state.time>info.loop.fire;
- if(state.time>=info.loop.end){
-  state.time=info.loop.start+(state.time-info.loop.end);
-  fired ||= info.loop.fire>=info.loop.start&&state.time>info.loop.fire;
+ let fired=before<=loop.fire&&state.time>loop.fire;
+ if(state.time>=loop.end){
+  state.time=loop.start+(state.time-loop.end);
+  fired ||= loop.fire>=loop.start&&state.time>loop.fire;
  }
  // A continuous-fire weapon (bContinuosFire: the spray can, extinguisher and flamethrower) fires every game frame its
  // animation is past the fire point, as the player's does: Sweet's spray in SWEET1 fills the tag in the time the script
@@ -41,7 +42,7 @@ export function stepNpcGun(state:NpcGunState,info:NativeWeaponInfo,reloadSeconds
  if(info.flags&WEAPON_FLAG.continuousFire){
   state.frameClock=(state.frameClock??0)+dt;
   const frame=state.frameClock>=1/30;if(frame)state.frameClock%=1/30;
-  fired=frame&&state.time>=info.loop.fire;
+  fired=frame&&state.time>=loop.fire;
  }
  if(fired&&burst&&--state.burstLeft!<=0){state.burstLeft=0;state.pause=npcBurstPause(info.fire==='projectile',burst.rate,burst.random);state.active=false;state.time=0;}
  // A reload drops what is left of the burst: back in FIREBURST the last command was RELOAD, so the attack timer restarts

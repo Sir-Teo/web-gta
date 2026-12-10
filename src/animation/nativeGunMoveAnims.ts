@@ -13,19 +13,23 @@
  * - GUNMOVE clips are synchronised and extract velocity (L and R also along x), so the ped moves by their
  *   blend-weighted root travel, as in the clump update. */
 
-export type GunMoveClip='stand'|'idle'|'fwd'|'bwd'|'left'|'right';
+export type GunMoveClip='stand'|'gangStand'|'idle'|'fwd'|'bwd'|'left'|'right';
 export const GUN_MOVES=['fwd','bwd','left','right'] as const;
 const SYNCED=new Set<GunMoveClip>(GUN_MOVES);
 export interface GunMoveAssociation{clip:GunMoveClip;time:number;blend:number;delta:number;playing:boolean;speed:number;autoRemove:boolean}
 export interface GunMoveSegment{clip:GunMoveClip;from:number;to:number;wrapped:boolean;blend:number}
-export interface GunMoveOptions{aimWithArm:boolean;moveFire:boolean;firing:boolean;moveSpeed:number}
+export interface GunMoveOptions{aimWithArm:boolean;moveFire:boolean;firing:boolean;moveSpeed:number;/** CTaskSimpleUseGun::SetMoveAnim & CTaskSimpleGunControl: GANG_GUNSTAND for gangsters/cops with arm-aimed guns. */gangStand?:boolean}
 
 export class NativeGunMoveAnims{
  readonly assocs=new Map<GunMoveClip,GunMoveAssociation>();
  /** m_MoveCmd. */
  cmd={x:0,y:0};
- constructor(readonly clips:Readonly<Record<GunMoveClip,{duration:number}>>){}
- private duration(clip:GunMoveClip){return this.clips[clip].duration;}
+ constructor(readonly clips:Readonly<Partial<Record<GunMoveClip,{duration:number}>>>&Readonly<Record<'stand'|'idle'|'fwd'|'bwd'|'left'|'right',{duration:number}>>){}
+ private duration(clip:GunMoveClip){return (this.clips[clip]??this.clips.idle).duration;}
+ private standClip(aimWithArm:boolean,gangStand?:boolean):GunMoveClip{
+  if(!aimWithArm)return 'stand';
+  return gangStand&&this.clips.gangStand?'gangStand':'idle';
+ }
  /** CAnimManager::AddAnimation: a synchronised clip starts at the phase of the newest synchronised one on the ped. */
  private add(clip:GunMoveClip,blend:number){
   const a:GunMoveAssociation={clip,time:0,blend,delta:0,playing:true,speed:1,autoRemove:false};
@@ -49,7 +53,7 @@ export class NativeGunMoveAnims{
   return a;
  }
  /** Fresh: standing with the gun raised. */
- start(aimWithArm:boolean){this.assocs.clear();this.cmd={x:0,y:0};this.add(aimWithArm?'idle':'stand',1);}
+ start(aimWithArm:boolean,gangStand?:boolean){this.assocs.clear();this.cmd={x:0,y:0};this.add(this.standClip(aimWithArm,gangStand),1);}
  /** ControlGunMove: the stick (x right, y back, each −1..1, length at most 1). */
  controlGunMove(stick:{x:number;y:number},timeStep:number){
   const max=.07*timeStep;
@@ -62,7 +66,7 @@ export class NativeGunMoveAnims{
   if(absSum<.1){
    // Control lost to FIRE without bMoveFire: m_MoveCmd is cleared, so the stick has to build the move up again.
    if(!control)this.cmd={x:0,y:0};
-   const stand=this.blendAnimation(o.aimWithArm?'idle':'stand',8),reset=stand.blend>.95;
+   const stand=this.blendAnimation(this.standClip(o.aimWithArm,o.gangStand),o.aimWithArm&&o.gangStand?4:8),reset=stand.blend>.95;
    // The reversed loop walks {Bwd, L, R, Bwd}: GUNMOVE_FWD is never stopped or rewound and animates on as it fades.
    for(const clip of ['bwd','left','right','bwd'] as const){const a=this.assocs.get(clip);if(a){a.playing=false;if(reset)a.time=0;}}
    return;

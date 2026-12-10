@@ -18,6 +18,10 @@ describe('CTaskComplexPolicePursuit::SetWeapon',()=>{
   expect(policePursuitWeapon({current:'pistol',wantedLevel:1,playerHoldsGun:false,playerOnEntity:true})).toBe('pistol');
   expect(policePursuitWeapon({current:'unarmed',wantedLevel:0,playerHoldsGun:true})).toBe('unarmed');
  });
+ it('never switches SWAT/FBI/Army (no nightstick) to a nightstick at one star',()=>{
+  expect(policePursuitWeapon({current:'pistol',wantedLevel:1,playerHoldsGun:false,hasNightstick:false})).toBe('pistol');
+  expect(policePursuitWeapon({current:'unarmed',wantedLevel:1,playerHoldsGun:false,hasNightstick:false})).toBe('pistol');
+ });
 });
 
 describe('CTaskComplexArrestPed on foot',()=>{

@@ -1357,6 +1357,16 @@ export class WeaponSystem {
   const info=this.inventory.info(weapon);if(!info||info.fire!=='area')return;
   this.addAreaShot(weapon,info,origin,target,creator);this.fx?.areaEffect(weapon,origin,normalize(add(target,origin,-1)));
  }
+ /** CWeapon::FireProjectile for an NPC rocket launcher (e.g. CHEAT_EVERYONE_ARMED, CHEAT_ROCKET_MAYHEM, scripts). */
+ pedProjectileShot(weapon:number,origin:Vec3,direction:Vec3,ownerBody:number){
+  const w=weaponById(weapon);if(!w||this.projectiles.length>=MAX_PROJECTILES)return false;
+  const kind=w.kind==='guided'?'rocket':w.kind,forward=normalize(direction);
+  // CWeapon::FireProjectile checks a short 8-unit line of sight for NPC rockets so they do not detonate in their own face.
+  const clear=this.ray(origin,forward,8,this.sim.world.getRigidBody(ownerBody)??null,undefined,false);
+  if(clear&&clear.timeOfImpact<3)return false;
+  this.projectiles.push({id:this.serial++,weapon,position:{...origin},velocity:projectileVelocity(kind,forward),fuse:projectileFuse(kind,kind==='rocket'),stuck:false,kind,owner:ownerBody,forward,byPlayer:false});
+  return true;
+ }
  /** CShotInfo::AddShot. `creator` is the ped's collider for a ped's shot (none for the player's). */
  private addAreaShot(weapon:number,info:NativeWeaponInfo,origin:Vec3,target:Vec3,creator?:number){
   if(this.shots.length>=100)this.shots.shift();

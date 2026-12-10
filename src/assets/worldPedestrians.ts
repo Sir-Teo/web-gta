@@ -64,15 +64,25 @@ async function readCivilianCatalog(source:WorldSource){
  const animations=Object.fromEntries(pack.animations.map(clip=>{let resolved=clip;try{resolved=resolveTrackBones(clip,pack);}catch{/* left as is; binding it reports the bone */}return [clip.name.toLowerCase(),resolved];}));
  for(const name of ['fighta_1','ko_skid_front','getup_front'])if(!animations[name])throw new Error(`Missing native interaction animation: ${name}.`);
  /** CTaskSimpleDuck's ped.ifp clips, WEAPON_crouch standing and GunCrouchFwd moving, for a ped a script ducks. */
- const crouchWalk=animations['guncrouchfwd'],crouchTrack=crouchWalk?.tracks.findIndex(t=>t.boneId===0&&!!t.translations&&t.times.length>0)??-1;
+ const rootTrack=(clip:import('./ifp').NativeAnimation|undefined)=>clip?.tracks.findIndex(t=>t.boneId===0&&!!t.translations&&t.times.length>0)??-1;
+ const crouchWalk=animations['guncrouchfwd'],crouchTrack=rootTrack(crouchWalk);
  const crouch=animations['weapon_crouch']&&crouchWalk&&crouchTrack>=0?{crouchIdle:{clip:animations['weapon_crouch']},crouchWalk:{clip:crouchWalk,track:crouchTrack}}:{};
+ // CTaskSimpleUseGun::SetMoveAnim & CTaskSimpleGunControl: GUN_STAND, GANG_GUNSTAND and GunMove_FWD/BWD/L/R so armed
+ // NPCs adopt the native shooting stances (especially two-handed rifles/MP5s/shotguns/cop pistols whose partial fire
+ // clips are authored on top of GUN_STAND's rotated pelvis).
+ const gunFwd=animations['gunmove_fwd'],gunBwd=animations['gunmove_bwd'],gunL=animations['gunmove_l'],gunR=animations['gunmove_r'];
+ const gunTracks=[rootTrack(gunFwd),rootTrack(gunBwd),rootTrack(gunL),rootTrack(gunR)];
+ const gunStance=animations['gun_stand']&&gunFwd&&gunBwd&&gunL&&gunR&&gunTracks.every(t=>t>=0)?{
+  gunStand:{clip:animations['gun_stand']},...(animations['gang_gunstand']?{gangGunStand:{clip:animations['gang_gunstand']}}:{}),
+  gunMoveFwd:{clip:gunFwd,track:gunTracks[0]},gunMoveBwd:{clip:gunBwd,track:gunTracks[1]},gunMoveL:{clip:gunL,track:gunTracks[2]},gunMoveR:{clip:gunR,track:gunTracks[3]},
+ }:{};
  const hasModel=(name:string)=>!!source.entry(`${name}.dff`)&&!!source.entry(`${name}.txd`);
  const loadModel=async(name:string)=>{
   const entry=source.entry(`${name}.dff`),textureEntry=source.entry(`${name}.txd`);
   if(!entry||!textureEntry)throw new Error(`Missing civilian ${name}.`);
   const asset=await readModel({file:source.file,entry,textureEntry},cache);
   const loco=locomotionFor(name);
-  return {source:{model:asset.model,textures:asset.textures,convention:'san-andreas-ped',clip:loco.walk.clip,track:loco.walk.track!,idle:loco.idle,run:loco.run,sprint:loco.sprint,...crouch} as CharacterSource,speeds:loco.speeds,stats:statsFor(name)};
+  return {source:{model:asset.model,textures:asset.textures,convention:'san-andreas-ped',clip:loco.walk.clip,track:loco.walk.track!,idle:loco.idle,run:loco.run,sprint:loco.sprint,...crouch,...gunStance} as CharacterSource,speeds:loco.speeds,stats:statsFor(name)};
  };
  // Turf and age variety beyond the core trio; absent archive entries are
  // skipped so an incomplete pack still yields the required roster.
@@ -147,7 +157,7 @@ async function readPoliceAssets(base:string,loadCharacter:CivilianCatalog['loadC
  const loadArmed=async(id:number,cop=false,skill=1)=>{
   const row=(skill>=0&&skill<=2?skill:1) as 0|1|2;
   const info=(cop?nativeWeaponInfo(data,id,3):undefined)??nativeWeaponInfo(data,id,row)??nativeWeaponInfo(data,id,1)!;
-  return {...await weapons.load(id,info.animGroup),info,reloadSeconds:nativeWeaponReloadMs(data,info)/1000};
+  return {...await weapons.load(id,info.animGroup,info.baseCombo),info,reloadSeconds:nativeWeaponReloadMs(data,info)/1000};
  };
  const weapon=await loadArmed(22,true),nightstick=await weapons.load(3,undefined,'BBALLBAT');
  const armed=new Map<number,ReturnType<typeof loadArmed>>();
