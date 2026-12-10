@@ -7,7 +7,8 @@ import {readFileSync} from 'node:fs';
 import {readWeaponData} from '../src/weapons/weaponData';
 import {NativeDrivingTraining} from '../src/simulation/nativeDrivingTraining';
 import {readActionReactionStats} from '../src/simulation/nativeStatReactions';
-import {ScmGameState,STAT_CITY_UNLOCKED,STAT_FLYING_SKILL} from '../src/engine/ScmGameState';
+import {ScmGameState,STAT_CITY_UNLOCKED,STAT_FLYING_SKILL,STAT_MISSIONS_PASSED,STAT_PROGRESS_MADE,STAT_RESPECT_MISSION} from '../src/engine/ScmGameState';
+import {captureIntroCheckpoint,restoreIntroCheckpoint} from '../src/simulation/introCheckpoint';
 import {readFlightSchoolLayout,readFlightSchoolProgress,writeFlightSchoolProgress} from '../src/assets/scmFlightSchool';
 import {ScmRuntime} from '../src/engine/ScmRuntime';
 import {BLIP_CONTACT_POINT,BLIP_DISPLAY_BOTH} from '../src/engine/ScmRadar';
@@ -308,6 +309,151 @@ test('a rejected checkpoint leaves its previous location and atmosphere availabl
  }finally{sim.dispose();}
 });
 
+test('autosaves keep the confirmed story snapshot and bad story data does not invalidate the location',()=>{
+ const sim=new Simulation();let raw='';
+ const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};
+ const at={x:1,y:2,z:3,heading:0,timeMinutes:600},intro={tutorial:2 as const,passes:1,progress:1,respect:3};
+ try{
+  const p=new Progression(new WeaponInventory(),sim,storage);
+  expect(p.save({location:{...at,intro}})).toBe(true);
+  sim.money=15;p.tick(5);
+  expect(new Progression(new WeaponInventory(),sim,storage).savedLocation).toMatchObject({...at,intro});
+  const sweet={stage:3 as const,tutorial:3 as const,passes:3,progress:3,respect:9};
+  expect(p.save({location:{...at,intro:sweet}})).toBe(true);
+  expect(new Progression(new WeaponInventory(),sim,storage).savedLocation?.intro).toEqual(sweet);
+  const smoke={stage:6 as const,smoke:1 as const,tutorial:3 as const,passes:7,progress:7,respect:26};
+  expect(p.save({location:{...at,intro:smoke}})).toBe(true);
+  expect(p.checkpointSlots()?.[0].mission).toBe('OG Loc');
+  const ryder={stage:7 as const,ryder:1 as const,tutorial:3 as const,passes:8,progress:8,respect:30};
+  expect(p.save({location:{...at,intro:ryder}})).toBe(true);
+  expect(p.checkpointSlots()?.[0].mission).toBe('Home Invasion');
+  for(const invalid of [{...intro,tutorial:1},{...intro,stage:2},{...sweet,tutorial:2},{...sweet,progress:2},{...sweet,stage:10},
+   {...smoke,smoke:undefined,loc:1},{...sweet,stage:5,passes:5,progress:5,respect:15},{...ryder,stage:6},{...ryder,respect:29}]){
+   raw=JSON.stringify({version:1,savedLocation:{...at,intro:invalid}});
+   const restored=new Progression(new WeaponInventory(),sim,storage);
+   expect(restored.savedLocation).toMatchObject(at);
+   expect(restored.savedLocation?.intro).toBeUndefined();
+  }
+ }finally{sim.dispose();}
+});
+
+test('a Drive-Thru checkpoint captures the original campaign counters and restores its durable pass effects',()=>{
+ const file=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const {runtime}=ScmRuntime.load(file),globals=new DataView(runtime.scriptSpace.buffer);
+ for(const [id,value] of [[65,3],[448,2],[452,3]])globals.setInt32(id*4,value,true);
+ const stats=runtime.game.stats;
+ stats.set(STAT_MISSIONS_PASSED,5);stats.set(STAT_PROGRESS_MADE,5);stats.set(STAT_RESPECT_MISSION,17);
+ const checkpoint=captureIntroCheckpoint(runtime,true);
+ expect(checkpoint).toEqual({stage:5,tutorial:3,passes:5,progress:5,respect:17});
+ const {runtime:loaded}=ScmRuntime.load(file);
+ loaded.game.zones.load(['GAN1','GAN2']);
+ restoreIntroCheckpoint(loaded,checkpoint!);
+ expect(new DataView(loaded.scriptSpace.buffer).getInt32(452*4,true)).toBe(3);
+ expect(loaded.game.zones.gangStrength('GAN1',1)).toBe(40);
+ expect(loaded.game.zones.gangStrength('GAN2',1)).toBe(40);
+ expect(loaded.game.stats.get(302)).toBe(1);
+ globals.setInt32(452*4,4,true);
+ stats.set(STAT_MISSIONS_PASSED,6);stats.set(STAT_PROGRESS_MADE,6);stats.set(STAT_RESPECT_MISSION,21);
+ expect(captureIntroCheckpoint(runtime,true)?.stage).toBe(6);
+ globals.setInt32(454*4,1,true);
+ expect(captureIntroCheckpoint(runtime,true)).toBeUndefined();
+});
+
+test('an OG Loc checkpoint retains independent contact progress and rejects unsupported branches',()=>{
+ const file=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const {runtime}=ScmRuntime.load(file),globals=new DataView(runtime.scriptSpace.buffer);
+ for(const [id,value] of [[65,3],[448,2],[452,4],[454,1]])globals.setInt32(id*4,value,true);
+ const stats=runtime.game.stats;
+ stats.set(STAT_MISSIONS_PASSED,7);stats.set(STAT_PROGRESS_MADE,7);stats.set(STAT_RESPECT_MISSION,26);
+ const checkpoint=captureIntroCheckpoint(runtime,true);
+ expect(checkpoint).toEqual({stage:6,smoke:1,tutorial:3,passes:7,progress:7,respect:26});
+ const {runtime:loaded}=ScmRuntime.load(file);
+ restoreIntroCheckpoint(loaded,checkpoint!);
+ const restored=new DataView(loaded.scriptSpace.buffer);
+ expect([452,454,455].map(id=>restored.getInt32(id*4,true))).toEqual([4,1,0]);
+ for(const [id,value] of [[452,5],[454,2],[455,1]])globals.setInt32(id*4,value,true);
+ stats.set(STAT_MISSIONS_PASSED,10);stats.set(STAT_PROGRESS_MADE,10);stats.set(STAT_RESPECT_MISSION,38);
+ const branched=captureIntroCheckpoint(runtime,true);
+ expect(branched).toEqual({stage:7,smoke:2,loc:1,tutorial:3,passes:10,progress:10,respect:38});
+ const {runtime:branchLoad}=ScmRuntime.load(file);
+ restoreIntroCheckpoint(branchLoad,branched!);
+ const branchGlobals=new DataView(branchLoad.scriptSpace.buffer);
+ expect([452,453,454,455].map(id=>branchGlobals.getInt32(id*4,true))).toEqual([5,0,2,1]);
+ globals.setInt32(453*4,1,true);
+ expect(captureIntroCheckpoint(runtime,true)).toBeUndefined();
+ stats.set(STAT_MISSIONS_PASSED,11);stats.set(STAT_PROGRESS_MADE,11);stats.set(STAT_RESPECT_MISSION,41);
+ const afterBurglary=captureIntroCheckpoint(runtime,true);
+ expect(afterBurglary).toEqual({stage:7,ryder:1,smoke:2,loc:1,tutorial:3,passes:11,progress:11,respect:41});
+ const {runtime:burglaryLoad}=ScmRuntime.load(file);
+ restoreIntroCheckpoint(burglaryLoad,afterBurglary!);
+ const burglaryGlobals=new DataView(burglaryLoad.scriptSpace.buffer);
+ expect([452,453,454,455].map(id=>burglaryGlobals.getInt32(id*4,true))).toEqual([5,1,2,1]);
+ globals.setInt32(453*4,2,true);
+ stats.set(STAT_MISSIONS_PASSED,12);stats.set(STAT_PROGRESS_MADE,12);stats.set(STAT_RESPECT_MISSION,48);
+ expect(captureIntroCheckpoint(runtime,true)?.ryder).toBe(2);
+ globals.setInt32(453*4,3,true);
+ stats.set(STAT_MISSIONS_PASSED,13);stats.set(STAT_PROGRESS_MADE,13);stats.set(STAT_RESPECT_MISSION,53);
+ const afterFinale=captureIntroCheckpoint(runtime,true);
+ expect(afterFinale?.ryder).toBe(3);
+ const {runtime:finaleLoad}=ScmRuntime.load(file);
+ restoreIntroCheckpoint(finaleLoad,afterFinale!);
+ expect(new DataView(finaleLoad.scriptSpace.buffer).getInt32(453*4,true)).toBe(3);
+ expect(finaleLoad.game.stats.get(310)).toBe(1);
+ expect(finaleLoad.active.some(({thread})=>thread.ip===63122)).toBe(false);
+ globals.setInt32(453*4,4,true);
+ expect(captureIntroCheckpoint(runtime,true)).toBeUndefined();
+ globals.setInt32(453*4,0,true);
+ globals.setInt32(454*4,4,true);
+ stats.set(STAT_MISSIONS_PASSED,12);stats.set(STAT_PROGRESS_MADE,12);stats.set(STAT_RESPECT_MISSION,53);
+ const afterSmoke=captureIntroCheckpoint(runtime,true);
+ expect(afterSmoke).toEqual({stage:7,smoke:4,loc:1,tutorial:3,passes:12,progress:12,respect:53});
+ const {runtime:smokeLoad}=ScmRuntime.load(file);
+ restoreIntroCheckpoint(smokeLoad,afterSmoke!);
+ expect(smokeLoad.active.some(({thread})=>thread.ip===63471)).toBe(false);
+ expect(smokeLoad.active.some(({thread})=>thread.ip===63814)).toBe(true);
+ globals.setInt32(455*4,3,true);
+ stats.set(STAT_MISSIONS_PASSED,14);stats.set(STAT_PROGRESS_MADE,14);stats.set(STAT_RESPECT_MISSION,62);
+ const afterManagement=captureIntroCheckpoint(runtime,true);
+ expect(afterManagement?.loc).toBe(3);
+ const {runtime:locLoad}=ScmRuntime.load(file);
+ restoreIntroCheckpoint(locLoad,afterManagement!);
+ const locGlobals=new DataView(locLoad.scriptSpace.buffer);
+ expect(locGlobals.getInt32(455*4,true)).toBe(3);
+ expect(locLoad.game.stats.get(303)).toBe(1);
+ expect(locLoad.game.radar.traces[locLoad.game.radar.index(locGlobals.getInt32(450*4,true))]?.sprite).toBe(63);
+ globals.setInt32(455*4,4,true);
+ const afterSetup=captureIntroCheckpoint(runtime,true);
+ expect(afterSetup).toMatchObject({loc:4,passes:14,respect:62});
+ globals.setInt32(455*4,5,true);
+ stats.set(STAT_MISSIONS_PASSED,15);stats.set(STAT_PROGRESS_MADE,15);stats.set(STAT_RESPECT_MISSION,72);
+ const afterParty=captureIntroCheckpoint(runtime,true);
+ expect(afterParty?.loc).toBe(5);
+ const {runtime:partyLoad}=ScmRuntime.load(file);
+ restoreIntroCheckpoint(partyLoad,afterParty!);
+ expect(partyLoad.game.stats.get(337)).toBe(1);
+ expect(partyLoad.active.some(({thread})=>thread.ip===63814)).toBe(false);
+ globals.setInt32(454*4,5,true);
+ expect(captureIntroCheckpoint(runtime,true)).toBeUndefined();
+ globals.setInt32(454*4,4,true);
+ globals.setInt32(452*4,6,true);
+ stats.set(STAT_MISSIONS_PASSED,16);stats.set(STAT_PROGRESS_MADE,16);stats.set(STAT_RESPECT_MISSION,79);
+ const afterCesar=captureIntroCheckpoint(runtime,true);
+ expect(afterCesar).toMatchObject({stage:8,smoke:4,loc:5});
+ const {runtime:cesarLoad}=ScmRuntime.load(file);
+ restoreIntroCheckpoint(cesarLoad,afterCesar!);
+ const cesarGlobals=new DataView(cesarLoad.scriptSpace.buffer);
+ expect([452,7248].map(id=>cesarGlobals.getInt32(id*4,true))).toEqual([6,1]);
+ globals.setInt32(452*4,7,true);
+ stats.set(STAT_MISSIONS_PASSED,17);stats.set(STAT_PROGRESS_MADE,17);
+ const afterLowrider=captureIntroCheckpoint(runtime,true);
+ expect(afterLowrider).toMatchObject({stage:9,passes:17,respect:79});
+ const {runtime:lowriderLoad}=ScmRuntime.load(file);
+ restoreIntroCheckpoint(lowriderLoad,afterLowrider!);
+ const lowriderGlobals=new DataView(lowriderLoad.scriptSpace.buffer);
+ expect([452,195,435].map(id=>lowriderGlobals.getInt32(id*4,true))).toEqual([7,1,0]);
+ expect(lowriderLoad.game.radar.traces[lowriderLoad.game.radar.index(lowriderGlobals.getInt32(414*4,true))]?.sprite).toBe(27);
+});
+
 test('the explored map squares survive a reload',()=>{
  const sim=new Simulation();let raw='';const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};
  try{
@@ -353,11 +499,31 @@ test('a New Game whose save cannot be cleared says so, and a fresh start does no
 });
 test('an interior save keeps its area and door stack; bad ones are dropped',()=>{
  const sim=new Simulation();const at={x:2495.9,y:-1707.4,z:1013.3,heading:0,timeMinutes:600};
- let raw=JSON.stringify({version:1,savedLocation:{...at,area:3,enexStack:[12,-1,'x',400,7]}});const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};
+ let raw=JSON.stringify({version:1,savedLocation:{...at,area:3,enexStack:[12,-1,'x',400,7],enexLinks:[[12,45],[7,400],[12]]}});const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};
  try{
-  const p=new Progression(new WeaponInventory(),sim,storage);expect(p.savedLocation).toMatchObject({area:3,enexStack:[12,7]});
-  p.save();expect(new Progression(new WeaponInventory(),sim,storage).savedLocation).toMatchObject({area:3,enexStack:[12,7]});
+  const p=new Progression(new WeaponInventory(),sim,storage);expect(p.savedLocation).toMatchObject({area:3,enexStack:[12,7],enexLinks:[[12,45]]});
+  p.save();expect(new Progression(new WeaponInventory(),sim,storage).savedLocation).toMatchObject({area:3,enexStack:[12,7],enexLinks:[[12,45]]});
   for(const area of [0,19,2.5,'3']){raw=JSON.stringify({version:1,savedLocation:{...at,area,enexStack:[1]}});const q=new Progression(new WeaponInventory(),sim,storage);expect(q.savedLocation).toBeDefined();expect(q.savedLocation!.area).toBeUndefined();expect(q.savedLocation!.enexStack).toBeUndefined();}
+ }finally{sim.dispose();}
+});
+
+test('a new campaign leaves the old checkpoint intact until an explicit replacement or deletion',()=>{
+ const sim=new Simulation(),at={x:1,y:2,z:3,heading:0,timeMinutes:600};
+ const original=JSON.stringify({version:1,revision:12,money:1234,savedLocation:at});
+ let raw=original;
+ const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};
+ try{
+  const old=new Progression(new WeaponInventory(),sim,storage);
+  sim.money=0;
+  const fresh=new Progression(new WeaponInventory(),sim,storage,true,true);
+  expect(fresh.savedLocation).toBeUndefined();expect(sim.money).toBe(0);
+  expect(fresh.replacesCheckpoint).toBe(true);
+  fresh.tick(5);fresh.save();expect(raw).toBe(original);
+  sim.money=90;expect(fresh.save({location:{...at,x:10}})).toBe(true);
+  expect(old.deleteCheckpoint()).toBe(false);
+  expect(JSON.parse(raw)).toMatchObject({revision:13,money:90,savedLocation:{x:10}});
+  expect(fresh.deleteCheckpoint()).toBe(true);
+  expect(JSON.parse(raw)).toMatchObject({revision:14,reset:true});
  }finally{sim.dispose();}
 });
 test('the periodic save reports a failure once, and again only after a save has worked',()=>{
@@ -366,6 +532,33 @@ test('the periodic save reports a failure once, and again only after a save has 
   const p=new Progression(new WeaponInventory(),sim,storage);let told=0;p.onSaveFailed=()=>{told++;};
   p.tick(5,false,false);p.tick(5,false,false);expect(told).toBe(1);
   fail=false;p.tick(5,false,false);expect(raw).not.toBe('');fail=true;sim.money+=1;p.tick(5,false,false);expect(told).toBe(2);
+ }finally{sim.dispose();}
+});
+test('switching checkpoint slots keeps the legacy save separate and guards concurrent writes',()=>{
+ const sim=new Simulation(),at={x:1,y:2,z:3,heading:0,timeMinutes:600};
+ const legacy=JSON.stringify({version:1,money:123,savedLocation:at});
+ const records=new Map([['web-gta.progress.v1',legacy]]);
+ const storage={getItem:(key:string)=>records.get(key)??null,setItem:(key:string,value:string)=>{records.set(key,value);}};
+ try{
+  const p=new Progression(new WeaponInventory(),sim,storage,true,true);
+  const slots=p.checkpointSlots()!;
+  expect(slots.map(s=>s.occupied)).toEqual([true,false,false,false,false,false,false,false]);
+  expect(p.save()).toBe(false);
+  sim.money=98;
+  expect(p.save({location:{...at,x:10}},slots[1])).toBe(true);
+  expect(records.get('web-gta.progress.v1')).toBe(legacy);
+  expect(p.save({location:at},slots[1])).toBe(false);
+  const continued=new Progression(new WeaponInventory(),sim,storage,false,true,2);
+  expect(continued.savedLocation?.x).toBe(10);expect(sim.money).toBe(98);
+  const confirmed=records.get('web-gta.progress.v1.slot2');
+  sim.money=99;p.tick(5);continued.tick(5);expect(continued.save()).toBe(false);
+  expect(records.get('web-gta.progress.v1.slot2')).toBe(confirmed);
+  expect(continued.save({location:{...at,x:11}})).toBe(true);
+  expect(records.get('web-gta.progress.v1')).toBe(legacy);
+  expect(JSON.parse(records.get('web-gta.progress.v1.slot2')!)).toMatchObject({money:99,savedLocation:{x:11}});
+  const [legacySlot,newSlot]=continued.checkpointSlots()!;
+  expect(continued.deleteCheckpoint(legacySlot)).toBe(true);
+  expect(continued.checkpointSlots()?.find(s=>s.number===2)).toEqual(newSlot);
  }finally{sim.dispose();}
 });
 test('a tab does not save over newer progress another tab has saved since it loaded',()=>{

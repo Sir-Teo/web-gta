@@ -1,6 +1,6 @@
 import {MISSION_AUDIO_COUNT} from './ScmMissionAudio';
 import {requireAsset} from '../assets/binary';
-import {readScmHeader} from '../assets/scm';
+import {decodeScmInstructions,readScmHeader} from '../assets/scm';
 import {readProtectionPickupGlobals} from '../assets/scmPickups';
 import {ScmGameState} from './ScmGameState';
 import {ScmThread,type ScmWorldCommands} from './ScmThread';
@@ -43,6 +43,11 @@ export class ScmRuntime {
   return {runtime,header};
  }
  assetRevenueGlobals(){return this.missionSource&&readProtectionPickupGlobals(this.missionSource.file);}
+ readMissionInstructions(id:number,from:number,to:number){
+  const source=this.missionSource,start=source?.offsets[id],end=source?.offsets[id+1];
+  requireAsset(source&&start!==undefined&&end!==undefined&&from>=start&&to<=end,'Checkpoint script region is outside its mission.');
+  return decodeScmInstructions(source.file,from,to);
+ }
  /** Told when a thread meets a command whose world member the host lacks. Answering true skips the command and the
   * thread runs on (ScmThread's skip path); otherwise onUnsupported hears of it and the thread is retired. */
  onMissingAdapter?:(error:MissingWorldAdapter,thread:ScmThread)=>boolean;

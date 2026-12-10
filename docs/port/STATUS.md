@@ -9,7 +9,10 @@ On 2026-12-05, the browser connected both save-menu commands in MAIN to the
 checkpoint dialog. The pinned iOS executable opens the frontend at
 `0x1001dabbc` and checks both the queued and active screens at `0x1001da3fc`.
 The browser holds `PSAVE1` while the dialog is open. Confirming writes the
-browser's single checkpoint and applies the save effects after the write succeeds.
+selected production slot and applies the save effects after the write succeeds.
+Production has eight manual slots. Early story snapshots retain the supported
+Sweet, Smoke and Loc branch counters independently; unsupported later progress
+is explicitly marked as location-and-stats only.
 Closing the dialog releases the script to recreate the pickup and restore
 the player and camera. The current offline census found 41 queued commands and
 three skipped commands across 416,669 instruction sites.

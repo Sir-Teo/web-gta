@@ -25,9 +25,9 @@ test('a foot cop sees and shoots CJ on the bike he rides, and a wall still hides
    let canBeShot=true;crowd.seatedShot=(from:any,direction:any,range:number,own:any,_body:any,first:any)=>{const hit=playerBikeHit({body:bike,canBeShot,spheres:()=>[{center:{...target,y:target.y+1},radius:.3,piece:3}]},from,direction,first?.distance??range,own);return hit?{...hit,direct:true,victim:sim.player,hit:(damage:number,weapon:number)=>first.playerHit(damage,weapon,hit.piece)}:undefined;};
    // CWorld::bIncludeBikers: the cop's rounds strike CJ on the bike though his collider is off.
    cop.gunAccuracy=100;const before=sim.player.health,spot=crowd.spotTarget(cop,target,[]);
-   for(let i=0;i<120&&sim.player.health===before;i++)crowd.stepPedGun(cop,cop.weapon,spot.eye,spot.aim,spot.offset,[],1/30,true);
+   for(let i=0;i<120&&sim.player.health===before;i++)crowd.stepPedGun(cop,cop.weapon,spot.eye,spot.aim,[],1/30,true);
    const shot=before-sim.player.health;canBeShot=false;const protectedHealth=sim.player.health;
-   for(let i=0;i<120;i++)crowd.stepPedGun(cop,cop.weapon,spot.eye,spot.aim,spot.offset,[],1/30,true);
+   for(let i=0;i<120;i++)crowd.stepPedGun(cop,cop.weapon,spot.eye,spot.aim,[],1/30,true);
    return {unhooked,riding,walled,shot,protected:sim.player.health===protectedHealth};
   }finally{crowd.dispose?.();sim.dispose();}
  });

@@ -1,5 +1,6 @@
-import {test} from '@playwright/test';
+import {expect,test} from '@playwright/test';
 import {mkdirSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {endStoryMission} from './freeRoam';
 import {gameInvariantsCheck} from './gameInvariants';
 /* Gameplay fuzzing: random but plausible play, at places across Los Santos, with the game's invariants checked every
@@ -9,7 +10,7 @@ import {gameInvariantsCheck} from './gameInvariants';
  *   FUZZ=1 FUZZ_SEED=7 FUZZ_EPISODES=40 npx playwright test tests/browser/gameplay-fuzz.spec.ts --project=parallel
  *
  * The same seed replays the same actions (the world's own randomness, traffic and peds, still differs). Report:
- * artifacts/fuzz/report.json. */
+ * artifacts/fuzz/report.json (or the directory set by FUZZ_REPORT_DIR). */
 test.skip(!process.env.FUZZ,'set FUZZ to run the gameplay fuzzer');
 /** Native (x, y) points to play at: Grove Street, Ganton's main road, Idlewood, Verona Beach, downtown, a hillside,
  * the Santa Maria shore, the LS River channel. */
@@ -26,16 +27,16 @@ test('gameplay fuzz',async({page})=>{
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
  await endStoryMission(page);
- await page.evaluate(`window.__invariants=${gameInvariantsCheck.toString()}`);
- mkdirSync('artifacts/fuzz',{recursive:true});
+ const reportDir=process.env.FUZZ_REPORT_DIR??'artifacts/fuzz';
+ mkdirSync(reportDir,{recursive:true});
  const findings:{kind:string;detail:string;episode:number;place:number;actions:string[];shot?:string}[]=[],seen=new Set<string>();
  let pushing=false;
  const check=async(episode:number,place:number,actions:string[])=>{
-  const found:{kind:string;detail:string}[]=await page.evaluate(p=>(window as any).__invariants(p),pushing).catch(e=>[{kind:'check-failed',detail:String(e).slice(0,200)}]);
+  const found:{kind:string;detail:string}[]=await page.evaluate(gameInvariantsCheck,pushing).catch(e=>[{kind:'check-failed',detail:String(e).slice(0,200)}]);
   for(const f of found){
    const key=`${f.kind}:${f.detail.replace(/[-\d.]+/g,'#')}`;
    const record={...f,episode,place,actions:[...actions]};
-   if(!seen.has(key)){seen.add(key);const shot=`artifacts/fuzz/${findings.length}-${f.kind}.png`;await page.screenshot({path:shot}).catch(()=>{});findings.push({...record,shot});console.log('FINDING',JSON.stringify(record));}
+   if(!seen.has(key)){seen.add(key);const shot=join(reportDir,`${findings.length}-${f.kind}.png`);await page.screenshot({path:shot}).catch(()=>{});findings.push({...record,shot});console.log('FINDING',JSON.stringify(record));}
   }
  };
  const hold=async(keys:string[],ms:number,episode:number,place:number,actions:string[])=>{
@@ -92,6 +93,7 @@ test('gameplay fuzz',async({page})=>{
   await page.evaluate(()=>{const g=(window as any).__game;try{g.missionForProfiling().runtime.world.setPedHealth(1,100);}catch{}});
   log.push({episode,place,actions});
   console.log(`episode ${episode} at ${PLACES[place]}: ${actions.join(', ')}; findings ${findings.length}`);
-  writeFileSync('artifacts/fuzz/report.json',JSON.stringify({seed:process.env.FUZZ_SEED??1,episodes:log,findings,pageErrors:errors,subsystemFaults:[...new Set(faults)]},null,1));
+  writeFileSync(join(reportDir,'report.json'),JSON.stringify({seed:process.env.FUZZ_SEED??1,episodes:log,findings,pageErrors:errors,subsystemFaults:[...new Set(faults)]},null,1));
  }
+ expect({findings,pageErrors:errors,subsystemFaults:[...new Set(faults)]}).toEqual({findings:[],pageErrors:[],subsystemFaults:[]});
 });

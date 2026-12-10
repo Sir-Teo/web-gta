@@ -5,7 +5,8 @@ import type { ColModel, ColSurface, ColMesh } from '../assets/col';
 import type { IplInstance } from '../assets/ipl';
 import { placementMatrix } from '../assets/placement';
 import { WORLD_MESH_SOLVER_GROUPS } from './solverGroups';
-export type NativeCollisionSource = { kind: 'sphere' | 'box'; index: number; surface: ColSurface } | { kind: 'mesh'; mesh: ColMesh };
+export type NativeCollisionSource = { kind: 'sphere' | 'box'; index: number; surface: ColSurface } |
+ { kind: 'mesh'; mesh: ColMesh; component?: 'fixed' | 'moving' };
 /** World-space bounding spheres [x, y, z, radius] of installed native colliders, per physics world (an isolated query
  * world numbers its handles independently). A window's colliders are not in Rapier's broad phase until the next step,
  * so a query over them tests each one directly; these let it skip the far ones without crossing into WASM. */

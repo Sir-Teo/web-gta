@@ -72,6 +72,15 @@ test('a button still held after an overlay clears input is read on the next poll
   expect(input.consume('KeyW')).toBe(false);
  }finally{input.dispose();}
 });
+test('a controller steering backward does not press brake while its accelerator is held',()=>{
+ const {input,press,pad,gamepad}=setup();
+ try{
+  pad.axes=[.4,1,0,0];press('cross',true);gamepad.poll(1/30,'vehicle');
+  expect(input.axes()).toMatchObject({forward:true,back:false,y:1,touchStick:false});
+  press('square',true);gamepad.poll(1/30,'vehicle');
+  expect(input.axes()).toMatchObject({forward:true,back:true,y:0,touchStick:false});
+ }finally{input.dispose();}
+});
 test('disconnecting a pad releases its buttons and stick while a touch control stays held',()=>{
  const {input,pad,press,gamepad}=setup();
  try{

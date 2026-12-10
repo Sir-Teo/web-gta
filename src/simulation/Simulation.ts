@@ -206,8 +206,11 @@ export class Simulation {
   private readonly towBodyPairs=new Set<string>();
   /** The linked vehicles' mesh colliders, each with the number of links it is in (a baggage cart can be in two). */
   private readonly towMeshColliders=new Map<number,number>();
+  private readonly loweredForkFilters=new Map<number,(other:number)=>boolean>();
   readonly physicsHooks={
     filterContactPair:(c1:number,c2:number,b1:number,b2:number)=>{
+      if(this.loweredForkFilters.get(c1)?.(c2)||this.loweredForkFilters.get(c2)?.(c1))return null;
+      if(!this.ignoredBodyPairs.size&&!this.towBodyPairs.size)return RAPIER.SolverFlags.COMPUTE_IMPULSE;
       const key=b1<b2?`${b1}:${b2}`:`${b2}:${b1}`;
       if(this.ignoredBodyPairs.has(key))return null;
       if((this.towMeshColliders.has(c1)||this.towMeshColliders.has(c2))&&this.towBodyPairs.has(key))return null;
@@ -225,18 +228,26 @@ export class Simulation {
       if(source.kind!=='mesh')continue;
       const links=(this.towMeshColliders.get(handle)??0)+(linked?1:-1);
       if(links>0)this.towMeshColliders.set(handle,links);else this.towMeshColliders.delete(handle);
-      this.world.getCollider(handle)?.setActiveHooks(links>0?RAPIER.ActiveHooks.FILTER_CONTACT_PAIRS:RAPIER.ActiveHooks.NONE);
+      this.world.getCollider(handle)?.setActiveHooks(links>0||this.loweredForkFilters.has(handle)?RAPIER.ActiveHooks.FILTER_CONTACT_PAIRS:RAPIER.ActiveHooks.NONE);
     }
+  }
+  registerLoweredForkFilter(handle:number,ignoreObject:(other:number)=>boolean){
+    this.loweredForkFilters.set(handle,ignoreObject);
+    this.world.getCollider(handle)?.setActiveHooks(RAPIER.ActiveHooks.FILTER_CONTACT_PAIRS);
+    return ()=>{
+      if(this.loweredForkFilters.delete(handle)&&!this.towMeshColliders.has(handle))
+        this.world.getCollider(handle)?.setActiveHooks(RAPIER.ActiveHooks.NONE);
+    };
   }
   /** Rapier's JS World.step hands the hooks on only through stepWithEvents, which it takes when given an event queue. */
   private readonly hookEvents=new RAPIER.EventQueue(true);
-  /** One world step; with the hooks only while a pair is being ignored, so the usual step stays the plain one. */
   /** What the host does once the world has stepped, before anything reads the bodies (PositionAttachedEntity for the
    * vehicles a script attached to others). */
   afterWorldStep?:()=>void;
   beforeWorldStep?:()=>void;
+  /** Keep the usual physics step hook-free unless there is a registered contact filter. */
   private integrateWorld(){
-    if(this.ignoredBodyPairs.size||this.towBodyPairs.size)this.world.step(this.hookEvents,this.physicsHooks);
+    if(this.ignoredBodyPairs.size||this.towBodyPairs.size||this.loweredForkFilters.size)this.world.step(this.hookEvents,this.physicsHooks);
     else this.world.step();
   }
   stepWorld(){this.clearPlayerSweep();this.stepPhysics();}

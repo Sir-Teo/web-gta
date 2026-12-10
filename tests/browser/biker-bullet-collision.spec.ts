@@ -29,7 +29,7 @@ test('exposed native bike drivers and pillions take direct body/head hits with c
     const crowd=g.pedestrians(),id=await crowd.spawnOfficer('lapd1',22,{x:source.x,y:source.y-1.6,z:source.z},Math.PI/2),cop=crowd.people.find((p:any)=>p.id===id);
     if(!cop?.weapon)throw Error('Missing cop muzzle fixture');cop.mission=true;cop.gunAccuracy=100;
     const before=r.health,eye={...cop.actor.player.position,y:cop.actor.player.position.y+1.6},aim={...body.center},offset=new THREE.Vector3(aim.x-eye.x,aim.y-eye.y,aim.z-eye.z);
-    for(let i=0;i<180&&r.health===before;i++)crowd.stepPedGun(cop,cop.weapon,eye,aim,offset,[],1/30,true);
+    for(let i=0;i<180&&r.health===before;i++)crowd.stepPedGun(cop,cop.weapon,eye,aim,[],1/30,true);
     copHit=r.health<before;crowd.removeScripted(cop);
    }
    // The pillion's raised arms can shield a side-on head ray: choose an exposed surface of the actual head sphere.

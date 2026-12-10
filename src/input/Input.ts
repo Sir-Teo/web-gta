@@ -183,7 +183,8 @@ export class Input {
     // stick's own push, and the full throttle for the boats and bikes that read it from y.
     const {forward:gas,back:brake} = this.heldPedals(false);
     if (stick)
-      return { x: stick.x, y: gas && !brake ? 1 : brake && !gas ? -1 : stick.y, forward: gas || stick.y > .3, back: brake || stick.y < -.3, touchStick: !this.stickFromPad };
+      return { x: stick.x, y: gas || brake ? Number(gas) - Number(brake) : stick.y,
+        forward: gas || !brake && stick.y > .3, back: brake || !gas && stick.y < -.3, touchStick: !this.stickFromPad };
     // Tilt steering: the device turned like a wheel steers, and the pedals drive (a thumb on the stick takes over).
     if (this.tilt !== undefined) return { x: this.tilt, y: gas && !brake ? 1 : brake && !gas ? -1 : 0, forward: gas, back: brake };
     const {forward,back} = this.heldPedals(true);

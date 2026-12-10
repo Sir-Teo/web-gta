@@ -53,6 +53,52 @@ test('at one star a cop hits an unarmed suspect with the three-stage nightstick 
 test('unwitnessed gunfire adds no CWanted chaos in the playable world, as FIRE_WEAPON only matters when police are near',async({page})=>{
  test.setTimeout(120000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});const state=()=>page.evaluate(()=>(window as any).__game.state());await page.keyboard.press('Backquote');await page.locator('[data-weapon="22"]').click();await expect.poll(async()=>(await state()).weapons.ready).toBe(true);await expect.poll(async()=>(await state()).pedestrians.ready,{timeout:15000}).toBe(true);expect((await state()).pedestrians.people.filter((p:any)=>p.officer).length).toBe(0);await page.keyboard.press('ControlLeft');await expect.poll(async()=>(await state()).weapons.shots).toBeGreaterThan(0);await page.waitForTimeout(1500);expect((await state()).wanted.level).toBe(0);expect((await state()).wanted.chaos).toBe(0);await expect(page.locator('.wanted-status')).toBeHidden();await page.keyboard.press('Escape');const wanted=(await state()).wanted;await page.waitForTimeout(250);expect((await state()).wanted).toEqual(wanted);expect(errors).toEqual([]);
 });
+test('a player shot near a living scripted cop earns a star without hitting anyone',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>(window as any).__game.pedestrians()?.snapshot().ready);
+ const witness=await page.evaluate(async()=>{
+  const g=(window as any).__game,crowd=g.pedestrians(),p=g.sim.player.position,h=g.sim.player.heading;
+  const cop=await crowd.spawnScripted('lapd1',{x:p.x+6*Math.cos(h),y:p.y,z:p.z-6*Math.sin(h)},h,false,6);
+  if(!cop)throw new Error('Scripted cop did not load');
+  cop.frozen=true;
+  return {id:cop.id,health:cop.health};
+ });
+ await page.keyboard.press('Backquote');
+ await page.locator('[data-weapon="22"]').click();
+ await page.keyboard.press('ControlLeft');
+ await expect.poll(()=>page.evaluate(()=>(window as any).__game.state().wanted.level)).toBe(1);
+ expect(await page.evaluate(id=>(window as any).__game.state().pedestrians.people.find((p:any)=>p.id===id)?.health,witness.id)).toBe(witness.health);
+});
+test('a scripted cop riding in a civilian car witnesses player gunfire',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const witness=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position,h=g.sim.player.heading;
+  const car=m.vehicles.create(400,{x:p.x+6*Math.cos(h),y:-p.z+6*Math.sin(h),z:p.y},0);
+  return m.runtime.world.createCharInsideCar(car,6,'LAPD1','driver');
+ });
+ await page.waitForFunction(id=>!!(window as any).__game.missionForProfiling().peds.entity(id),witness,{timeout:45000});
+ const state=()=>page.evaluate(id=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),s=g.state(),p=g.sim.player.position,r=m.peds.entity(id),at=m.peds.positionOf(id);
+  return {level:s.wanted.level,ready:s.weapons.ready,shots:s.weapons.shots,pedType:r?.pedType,
+   distance:Math.hypot(p.x-at.x,p.y-at.z,p.z+at.y)};
+ },witness);
+ expect(await state()).toMatchObject({pedType:'COP',distance:expect.any(Number)});
+ expect((await state()).distance).toBeLessThan(14);
+ await page.keyboard.press('Backquote');
+ await page.locator('[data-weapon="22"]').click();
+ await expect.poll(async()=>(await state()).ready).toBe(true);
+ const {shots}=await state();
+ await page.keyboard.press('ControlLeft');
+ await expect.poll(async()=>(await state()).shots).toBeGreaterThan(shots);
+ await expect.poll(async()=>(await state()).level).toBe(1);
+ expect(await page.evaluate(id=>(window as any).__game.missionForProfiling().peds.healthOf(id),witness)).toBe(100);
+});
 test('two stars do not decay without police witnesses in Los Santos',async({page})=>{
  test.setTimeout(150000);
  await page.goto('/');

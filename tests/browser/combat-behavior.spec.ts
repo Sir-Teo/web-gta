@@ -25,6 +25,61 @@ test('peds only appear in view far out, bullets cause damage without universal k
  expect(result.hidden).toBe(0);expect(result.hurt.health).toBe(90);expect(result.hurt.state).toBe('flee');expect(result.oneStar).toBe(0);expect(result.shots).toBeGreaterThan(2);expect(result.error).toBeNull();
 });
 
+test('a pending gang spawn is discarded if the camera turns toward its nearby node',async({page})=>{
+ await page.goto('/models.html');
+ const result=await page.evaluate(async()=>{
+  const [{WorldPedestrians},{Simulation},{GangPedRoster},{THREE,RAPIER}]=await Promise.all(['/src/simulation/WorldPedestrians.ts','/src/simulation/Simulation.ts','/src/simulation/nativePedRoster.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
+  await RAPIER.init();const sim=new Simulation();
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(40,.5,40).setTranslation(2490,12,1680));
+  sim.respawn={x:2490,y:12.55,z:1680};sim.resetPlayer();sim.world.step();
+  const crowd=new WorldPedestrians(sim,new THREE.Scene(),new URL('/play/world/',location.href).href,()=>undefined);
+  try{
+   for(let i=0;i<200&&!crowd.snapshot().ready;i++)await new Promise(r=>setTimeout(r,20));
+   if(!crowd.snapshot().ready)throw new Error('Pedestrian catalog did not load');
+   const catalog=crowd.catalog,character=catalog.character.bind(catalog);
+   crowd.gangRoster=new GangPedRoster(catalog.gangs,()=>0);crowd.gangRoster.update(1,1);
+   const node={address:{area:-1,node:0},position:[2490,-1660,12.5],kind:'pedestrian',linkCount:0};
+   let hidden=true,loading=false,release!:()=>void;
+   const gate=new Promise<void>(resolve=>{release=resolve;});
+   crowd.canSpawn=()=>hidden;
+   catalog.character=async(model:string)=>{loading=true;await gate;return character(model);};
+   const pending=crowd.spawnGangParty(0,1,node,sim.worldFocus);
+   if(!loading){release();throw new Error('The candidate did not reach the model loader');}
+   hidden=false;release();await pending;
+   const visible=crowd.snapshot().people.length;
+   hidden=true;await crowd.spawnGangParty(0,1,node,sim.worldFocus);
+   return {visible,hidden:crowd.snapshot().people.length};
+  }finally{crowd.dispose();sim.dispose();}
+ });
+ expect(result).toEqual({visible:0,hidden:1});
+});
+
+test('a scripted sprint uses a sprint clip and covers more ground than a run',async({page})=>{
+ await page.goto('/models.html');
+ const result=await page.evaluate(async()=>{
+  const [{WorldPedestrians},{Simulation},{THREE,RAPIER}]=await Promise.all(['/src/simulation/WorldPedestrians.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
+  await RAPIER.init();const sim=new Simulation();
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(40,.5,40).setTranslation(2490,12,1680));
+  sim.respawn={x:2490,y:12.55,z:1670};sim.resetPlayer();sim.world.step();
+  const crowd=new WorldPedestrians(sim,new THREE.Scene(),new URL('/play/world/',location.href).href,()=>undefined);
+  try{
+   const peds=await Promise.all([2488,2492].map(x=>crowd.spawnScripted('MALE01',{x,y:12.55,z:1680},0)));
+   for(const [i,ped] of peds.entries()){
+    if(!ped)throw new Error('Scripted pedestrian did not load');
+    crowd.giveOrder(ped,{kind:'goToPoint',x:ped.actor.player.position.x,y:-1710,z:13.55,moveState:i?7:6,radius:.5,moveStateRadius:2,seconds:10});
+   }
+   const tick=()=>{crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();};
+   for(let i=0;i<60;i++)tick();
+   const start=peds.map(ped=>ped.actor.player.position.z);
+   for(let i=0;i<60;i++)tick();
+   return peds.map((ped,i)=>({action:ped.view.currentAction,metres:ped.actor.player.position.z-start[i]}));
+  }finally{crowd.dispose();sim.dispose();}
+ });
+ expect(result.map(p=>p.action)).toEqual(['run','sprint']);
+ expect(result[0].metres).toBeGreaterThan(3.5);
+ expect(result[1].metres).toBeGreaterThan(result[0].metres+1);
+});
+
 test('vehicle spawn revalidates authorization after model load and keeps distant low-detail cars visible',async({page})=>{
  test.setTimeout(90000);await page.goto('/models.html');const result=await page.evaluate(async()=>{
  const [{WorldFleet},{Simulation},{loadWorldRoadMaterials},{THREE,RAPIER}]=await Promise.all(['/src/simulation/WorldFleet.ts','/src/simulation/Simulation.ts','/src/assets/worldRoadMaterials.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));

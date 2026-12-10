@@ -16,8 +16,7 @@ export class NativeFollowFootsteps{
   this.nextSample-=dt;
   if(this.nextSight<=0){
    const visible=clearLine(from,target);
-   if(visible)this.lastSeen={...target};
-   else if(this.visible&&this.lastSeen){
+   if(!visible&&this.visible&&this.lastSeen){
     this.route=[this.lastSeen];
     this.nextSample=0;
    }
@@ -31,6 +30,7 @@ export class NativeFollowFootsteps{
    return {point:target,run:true,seek:true};
   }
   if(this.visible){
+   this.lastSeen={...target};
    this.route.length=0;
    if(gap<=KEEP_WITHIN**2)return undefined;
    this.route.push({...target});
@@ -54,8 +54,8 @@ export class NativeFollowFootsteps{
   }
   while(this.route.length>1&&distanceSquared(from,this.route[0])<=MIN_STEP**2)this.route.shift();
   const point=this.route[0];
-  if(!point||(this.route.length===1&&distanceSquared(from,point)<=KEEP_WITHIN**2))return undefined;
+  if(!point||(this.route.length===1&&distanceSquared(from,point)<=MIN_STEP**2))return undefined;
   const routeLength=this.route.slice(1).reduce((length,p)=>length+distanceSquared(point,p),gap);
-  return {point,run:routeLength>RUN_TO_CATCH_UP**2};
+  return {point,run:routeLength>RUN_TO_CATCH_UP**2,seek:!clearLine(from,point)};
  }
 }

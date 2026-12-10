@@ -418,6 +418,9 @@ story advance. A portal exit was not required for that branch.
 The original INTRO1 pass removes the old `INT` contact. Before Ryder's marker can launch INTRO2, `INTROST`
 requires CJ to enter the Johnson house (area 3), see the save tutorial, and return outside near Grove
 Street. It then recreates `INT` at offset 95186; going directly to Ryder's marker after the pass is not enough.
+An unskipped opening replay reached player control and the BMX handoff. A separate staged INTRO1 pass replay
+verified that control returns before the house tutorial and that Ryder starts only at the next on-foot contact,
+not as another automatically queued cutscene.
 `SWEEP_STAGED_INTRO1=1` checks this from the fresh-game retry: it places the riders at the two authored
 rendezvous, verifies `INTRO_1` and +3 respect, and uses the actual house doors to trigger the tutorial and
 Ryder's mission. At each rendezvous it first places only CJ and observes the original wait instruction
@@ -706,6 +709,8 @@ resumed Denise's follow task and advanced `196@` to 2. Denise stopped upstairs a
 `322@` stayed zero. This was not an escape or a `CRASH_1` pass.
 The source also starts a seek-entity subtask when the follower is separated on restart. The port
 now seeks around obstructions when the restarted task has no visible target or recorded route.
+When the current remembered waypoint is itself blocked, it now seeks that point through the
+pedestrian route planner instead of walking directly into the partition.
 The staged replay cleared the third waypoint and all three tracked fires (slots 23–25, 273
 water-particle overlaps). At `196@=3`, the next box at 716367 required Denise downstairs. The
 replay moved CJ onto the lower floor, but she remained roughly four units above him, and `322@`
@@ -787,6 +792,10 @@ with Denise near `BREAK_WALL_2B` and CJ at the west landing. The original
 buildings. The port's fixed-only ray missed kinematic script objects, so the follower
 could steer directly into one instead of following CJ's recorded turn. The follower now
 checks script-object colliders too, using the same obstacle filter as interior pathfinding.
+Once sight is lost, the follower continues toward its waypoint instead of applying the visible
+stand-still radius. As in the matching PC source, the waypoint follows the leader each frame
+while the last line-of-sight check was clear; the check itself runs less often. The task ends
+if the leader dies.
 An isolated kinematic-wall replay failed before this change and passed afterward; the
 original upstairs, stair-ramp, and lower-doorway fixtures still pass.
 The first post-fix mission replay descended the ramp, crossed the lower doorway, and
@@ -862,15 +871,13 @@ The dock replay initially mistook `34@=5,35@=7` for the getaway. In the original
 stage 5 still requires CJ seated in the forklift and six crates brought to the van's
 rear loading volume (825924–826062, 826926). Getting back into the original van at
 that stage does not start the getaway. The actual van handoff is in stage 6
-(828586–829218). The replay now keeps those stages separate. A focused replay put
-the original `CJ_CARDBRD_PICKUP` crate in lifting position with the mission's mass
-and collision settings. The tines contacted it on surface 65 but passed through
-while the crate stayed static. The forklift now uses the original tine velocity
-and uproot threshold at that contact. Real keyboard input lifted the settled
-crate more than 0.25 units and kept it supported after release; a frozen crate
-stayed in place. With the same staged fork approach, real driving input carried the
-raised crate on a short straight run and lower input brought it back down. Approaching
-the stacks, turning with a load, and depositing all six crates in the mission remain unverified.
+(828586–829218). The replay now keeps those stages separate. A focused replay used a
+`CJ_CARDBRD_PICKUP` fixture configured with the mission's mass and collision settings.
+The tines contact surface 65 and uproot the settled crate. The static-load response
+uses the shared native vehicle/object uproot calculation and threshold. The controlled
+fixture checks lift, short straight carry, and lowering; a frozen crate stays in place.
+Approaching the stacks, turning with a load, and
+depositing all six crates in the mission remain unverified.
 An isolated replay (`SWEEP=26 SWEEP_NATIVE_STATE=1 SWEEP_STAGE_RYDER2_DOCKS=1
 SWEEP_STAGE_RYDER2_CARGO=1`) supplies the original crates one at a time at the
 rear loading volume, without changing the cargo counter. The script accepted all
@@ -1151,6 +1158,14 @@ registration, the respect reward, and the return of player control outdoors.
 Output goes to `artifacts/port/intro2-replay.json`.
 The bot still uses assisted player movement and skips cutscenes; this is not a
 keyboard-only playthrough or a check of hairstyle rendering.
+Add `SWEEP_SAVE_INTRO2=1` to confirm a checkpoint at the Johnson house disc after
+Ryder's mission, reload and use the original house exit. The replay checks the
+saved balance and mission rewards, restored map icons and gang strength, and
+that Sweet's marker launches Tagging Up Turf from `MAIN.SCM` offset 62245.
+`SWEEP_VERIFY_EARLY_SWEET_CHAIN=1 SWEEP_SAVE_SWEET1=1` seeds the completed Big Smoke
+checkpoint state, plays Ryder and Tagging Up Turf through the original Sweet contact,
+then saves and reloads at the Johnson house. It verifies restored painted tags,
+the upstairs spray can, and launch of Cleaning the Hood at offset 62297.
 Add `SWEEP_INTRO2_LEAVE_BARBER=1` to back out without a purchase and stop after the
 original repeat prompt instead of requiring a mission pass.
 Use `SWEEP_INTRO2_THREAT_BARBER=1` instead to check the original failure inside the

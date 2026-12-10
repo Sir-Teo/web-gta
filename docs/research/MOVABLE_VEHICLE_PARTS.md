@@ -36,20 +36,35 @@ This is intentionally classified as **authored coverage** in the census: native 
 for these supported cars, while the complete vehicle family is unfinished. The cement drum and fire-ladder
 pitch/sway drawing are connected; see below and [ladder evidence](DOOR_ANGLE_AND_LADDER.md). Andromada is now supported (see below).
 Forklift contacts with script objects use `AddMovingCollisionSpeed`'s doubled up-axis velocity and the
-original uproot threshold. Where a contact has no Rapier solver response, the port applies the load's
-impact and resolves penetration above the tines. This is limited to forklift surface-65 contacts with
-movable script loads, not a general port of moving-contact impulses. The shared four-slot special-COL pool (GetSpecialColModel, iOS 0x100480370)
-is also not reproduced; supported browser vehicles already own separate collision copies. Full mission completion
-is unverified.
+original uproot threshold. Static-load response now reuses the shared native vehicle/object uproot
+calculation. Rapier sees the replacement tine mesh as stationary, so dynamic top contacts also transfer
+tangential motion using the source surface friction and a normal-load impulse bound. Level and controlled
+four-degree cross-slope `CJ_CARDBRD_PICKUP` fixtures verify lift, hold, short straight carry, and lowering;
+the browser tests require no tine contacts at rest and actual surface-65 contact once lifting begins. This is not a general port of
+moving-contact impulses, and cambered Grove Street remains unverified. The shared four-slot special-COL
+pool (GetSpecialColModel, iOS 0x100480370) is also not reproduced; supported browser vehicles already
+own separate collision copies. A staged RYDER2 replay also passes the keypad sequence, six-crate SCM
+loading, getaway, lockup, mission completion and rewards; it positions the original crates at the van and
+does not validate their physical forklift pickup.
 
 Unit checks cover script storage, gates, signed clamping, dead zones, asymmetric forklift rates, special-truck
 state, exact offset factors, marked/unmarked primitives, original-geometry restoration and adapter dispatch.
 Browser checks exercise all four supported models, immutable assets, visible frames and direct shape contacts at
 old/new forklift tine heights, plus keyboard raising/lowering and disabled controls. A touch check exercises the
-contextual Lift stick and release behavior. With a parked forklift and the authored Ryder2 crate in lifting
-position, keyboard input lifts an unfrozen settled crate, carries it over a short straight drive, and lowers it.
-A frozen crate stays stationary even with actual tine contact. Turning with a load and unloading all six crates
-into the mission van remain unverified.
+contextual Lift stick and release behavior. The frozen-crate fixture stays stationary. The
+movable crate uses Ryder2's scripted 1000 mass and 1000 turn mass (817296–817310); the live check verifies displacement,
+height and continued surface-65 contact after driving. Cambered street support and
+physically collecting and unloading all six crates remain unverified.
+
+The original dock crate at `(2780.851, -2392.737, 13.230)` exposed a separate approach issue:
+the lowered tine tip topped out around 12.85, above the crate's 12.66 COL base, and stopped
+at the crate face. PC `CAutomobile::ProcessEntityCollision` (0x6AD38A;
+[pinned reference](https://github.com/gta-reversed/gta-reversed/blob/0076f9017b4aeef7433957ac2bd8b6988e9df166/source/game_sa/Entity/Vehicle/Automobile.cpp#L1818-L1826))
+excludes surface-65 forklift contacts against objects only when both the current and previous
+fork angles are zero. The adapter separates the tine mesh to apply the exception without removing
+chassis, ground or building contacts. The streamed dock regression drives in and lifts the crate
+without repositioning it. The fixture does not run the mission's loading logic. A separate driving
+probe did not reliably retain the crate through a reverse turn; dock carry and delivery are still open.
 
 ## Cement mixer drawing
 

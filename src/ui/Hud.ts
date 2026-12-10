@@ -32,6 +32,7 @@ export class Hud {
   private messageUntil = 0;
   private messageText = '';
   private terrainNotice = '';
+  private loadingNotice = '';
   private prompt: HTMLElement;
   private bigMessageUntil = 0;
   private whiteMiddleUntil = 0;
@@ -55,7 +56,7 @@ export class Hud {
     radio.hidden=!inVehicle||paused||widescreen||this.radioLeftMs<=0;
     // CHud::Draw skips DrawAreaName and DrawVehicleName in widescreen, so their fades and timers wait (CSS hides them).
     if(paused||widescreen)return;
-    const out=this.names.update(dtMs,{...frame,message:!!this.prompt.textContent,bigMessage:this.element.classList.contains('white-middle')||this.missionTitleShowing});
+    const out=this.names.update(dtMs,{...frame,message:!!(this.terrainNotice||this.messageText),bigMessage:this.element.classList.contains('white-middle')||this.missionTitleShowing});
     for(const [key,el,name] of [['zone',els.zone,out.zone],['vehicle',els.vehicle,out.vehicle]] as const){
       if(el.hidden!==!name)el.hidden=!name;
       if(name){if(el.textContent!==name.text)el.textContent=name.text;this.put(`${key}.alpha`,String(name.alpha/255),v=>{el.style.opacity=v;});
@@ -91,10 +92,23 @@ export class Hud {
       <dialog class="checkpoint-menu menu" aria-labelledby="checkpoint-title">
         <h2 id="checkpoint-title">Save game</h2>
         <p class="checkpoint-description"></p>
+        <p data-checkpoint-story-limit hidden></p>
         <p class="checkpoint-error" role="alert" hidden></p>
+        <div class="checkpoint-slots menu-options" data-checkpoint-slots hidden></div>
         <div class="menu-options">
+          <button type="button" data-checkpoint-back hidden>Back</button>
           <button type="button" data-checkpoint-save>Save checkpoint</button>
           <button type="button" data-checkpoint-cancel>Cancel</button>
+        </div>
+      </dialog>
+      <dialog class="checkpoint-menu menu" aria-labelledby="campaign-slot-title">
+        <h2 id="campaign-slot-title"></h2>
+        <p data-campaign-slot-description></p>
+        <p class="checkpoint-error" data-campaign-slot-error role="alert" hidden></p>
+        <div class="checkpoint-slots menu-options" data-campaign-slots></div>
+        <div class="menu-options">
+          <button type="button" data-campaign-slot-back>Back</button>
+          <button type="button" data-campaign-slot-confirm hidden></button>
         </div>
       </dialog>
       <div class="hud-big mission-title" role="status" hidden></div>
@@ -215,8 +229,12 @@ export class Hud {
     this.terrainNotice = text;
     this.drawPrompt();
   }
+  setLoadingNotice(text: string) {
+    this.loadingNotice = text;
+    this.drawPrompt();
+  }
   private drawPrompt() {
-    const text = this.terrainNotice || this.messageText;
+    const text = this.terrainNotice || this.loadingNotice || this.messageText;
     if (this.prompt.textContent !== text) this.prompt.textContent = text;
   }
   /** CHud::SetHelpMessage: the top-left help box. DrawHelpText is not reversed; the box shows for `milliseconds`. */

@@ -44,7 +44,8 @@ import {STAT_CALORIES,STAT_CITY_UNLOCKED,STAT_COST_OF_PROPERTY_DAMAGED,STAT_KILL
 import {NativeShinyTexts} from './render/NativeShinyTexts';
 import {pedSignalQuad,type ShinyQuad} from './world/nativeShinyTexts';
 import {nativeWeaponMovement} from './weapons/nativeWeaponMovement';
-import {Progression} from './simulation/Progression';
+import {Progression,readCheckpointSlot,type CheckpointSlot} from './simulation/Progression';
+import {captureIntroCheckpoint,hasIntroStoryProgress,restoreIntroCheckpoint} from './simulation/introCheckpoint';
 import type {RoadTrafficHazards,WeavePed,WeaveTraffic,WeaveVehicle} from './vehicle/nativeCarCtrl';
 /** A script heading, degrees clockwise from north, as the yaw the browser turns bodies by. */
 const scriptYaw=(degrees:number)=>degrees*Math.PI/180+Math.PI;
@@ -1389,7 +1390,7 @@ async function boot() {
    * SET_AREA_VISIBLE took the player into, where he stays as the script put him. */
   type TerrainTransferRequest={requestId:number;timer?:ReturnType<typeof setTimeout>};
   type SavedTerrainLocation={
-    x:number;y:number;z:number;heading:number;quiet?:boolean;area?:number;enexStack?:number[];script?:boolean;cutscene?:typeof cutsceneFocus};
+    x:number;y:number;z:number;heading:number;quiet?:boolean;area?:number;enexStack?:number[];enexLinks?:[number,number][];script?:boolean;cutscene?:typeof cutsceneFocus};
   type LiveTerrainTransfer=TerrainTransferRequest&SavedTerrainLocation&{
     kind:'restart'|'script';failures:number;allowEmptyExterior?:boolean};
   type SavedTerrainTransfer=LiveTerrainTransfer|TerrainTransferRequest&SavedTerrainLocation&{kind:'checkpoint'|'cutscene'};
@@ -1821,11 +1822,13 @@ async function boot() {
   if (walkDemo) {
     try { progressStorage = localStorage; } catch { /* The game can run without browser storage. */ }
   }
-  // A New Game whose old save could not be cleared comes back with ?new-game: the old progress is not read, and the
-  // flag leaves the address so a later reload loads what the new game has saved since.
-  const freshGame=new URLSearchParams(location.search).has('new-game');
-  if(freshGame){const u=new URL(location.href);u.searchParams.delete('new-game');history.replaceState(history.state,'',u.href);}
-  const progression=new Progression(weapons.inventory,sim,progressStorage,freshGame);
+  // Start a fresh session without loading the existing checkpoint. The flag is only for this launch.
+  const launchUrl=new URL(location.href),freshGame=launchUrl.searchParams.has('new-game');
+  const loadSlot=!import.meta.env.DEV&&!freshGame?readCheckpointSlot(launchUrl.searchParams.get('load-slot')):undefined;
+  if(freshGame||loadSlot!==undefined){
+    launchUrl.searchParams.delete('new-game');launchUrl.searchParams.delete('load-slot');history.replaceState(history.state,'',launchUrl.href);
+  }
+  const progression=new Progression(weapons.inventory,sim,progressStorage,freshGame,!import.meta.env.DEV,loadSlot);
   function restorePropertyProgress(script?:NonNullable<typeof mission>){
     if(!progression.ownedProperties.size&&!progression.propertyOffers.size)return;
     const runtime=script?.runtime,space=runtime?.scriptSpace;
@@ -1883,25 +1886,43 @@ async function boot() {
    sens.oninput=()=>{Object.assign(mouseSettings,parseMouseSettings({...mouseSettings,accel:Number(sens.value)}));applyMouseSettings();saveMouseSettings(mouseSettings);};
    invert.onchange=()=>{mouseSettings.invertY=invert.checked;applyMouseSettings();saveMouseSettings(mouseSettings);};}
   progression.onSaveFailed=reason=>hud.message(reason==='conflict'?'The saved game changed in another tab. Reload to continue.':'Progress could not be saved: browser storage is full or blocked.',8000);
-  const saveProgress=()=>{if(started&&!loadingCheckpoint())progression.save();};
+  const saveProgress=()=>{if(started&&!loadingCheckpoint()&&progression.canAutosave)progression.save();};
   const saveDialog=hud.element.querySelector<HTMLDialogElement>('.checkpoint-menu')!;
   const saveButton=saveDialog.querySelector<HTMLButtonElement>('[data-checkpoint-save]')!;
   const cancelSaveButton=saveDialog.querySelector<HTMLButtonElement>('[data-checkpoint-cancel]')!;
+  const saveBack=saveDialog.querySelector<HTMLButtonElement>('[data-checkpoint-back]')!;
+  const saveSlots=saveDialog.querySelector<HTMLElement>('[data-checkpoint-slots]')!;
   const saveDescription=saveDialog.querySelector<HTMLElement>('.checkpoint-description')!;
+  const saveStoryLimit=saveDialog.querySelector<HTMLElement>('[data-checkpoint-story-limit]')!;
   const saveError=saveDialog.querySelector<HTMLElement>('.checkpoint-error')!;
-  function writeCheckpoint(point:ScmSavePoint|undefined,scripted:boolean){
+  function renderCheckpointSlots(list:HTMLElement,slots:readonly CheckpointSlot[],allowEmpty:boolean,select:(slot:CheckpointSlot)=>void){
+    list.replaceChildren(...slots.map(slot=>{
+      const button=document.createElement('button'),status=document.createElement('small');
+      const occupancy=slot.occupied?'Saved game':'Empty';
+      button.type='button';button.textContent=`Slot ${slot.number}`;status.textContent=slot.mission??occupancy;
+      button.setAttribute('aria-label',`Slot ${slot.number} ${occupancy}`);
+      if(slot.mission)button.setAttribute('aria-description',slot.mission);
+      button.append(status);button.disabled=!allowEmpty&&!slot.occupied;button.onclick=()=>select(slot);
+      return button;
+    }));
+  }
+  const storyCheckpointUnavailable=(runtime:NonNullable<typeof mission>['runtime']|undefined)=>
+    progression.savedLocation?.storyUnavailable===true||!!runtime&&hasIntroStoryProgress(runtime);
+  function writeCheckpoint(point:ScmSavePoint|undefined,scripted:boolean,slot?:CheckpointSlot){
     const effects=nativeSaveEffects({health:sim.player.health,maxHealth:mission?.runtime.game.playerInfo.maxHealth??100,timeMinutes:sim.timeMinutes,sprintCapacity:sim.playerSprintCapacity()});
     const {timeMinutes,weekDay}=sim.previewPassTime(effects.passedMinutes);
     const at=sim.player.position,[x,y,z]=point?.respawn??[at.x,-at.z,at.y];
     const heading=point?(point.heading*Math.PI/180+Math.PI)%(Math.PI*2):sim.player.heading;
     const area=render.lighting.area,enexStack=area>0&&entryExits?entryExits.stack.map(e=>entryExits!.pool.indexOf(e)).filter(i=>i>=0):undefined;
-    const location={x,y,z,heading,timeMinutes,weekDay,armour:sim.player.armour,...(area>0?{area,enexStack}:{}),
-      ...(walkDemo?{weather:weather.saveCheckpoint(gameTimeMs),extraColour:{...localLighting.extraColour}}:{})};
+    const runtime=mission?.runtime,intro=runtime&&captureIntroCheckpoint(runtime,scripted);
+    const location={x,y,z,heading,timeMinutes,weekDay,armour:sim.player.armour,...(area>0?{area,enexStack,enexLinks:entryExits?.saveStackLinks()}:{}),
+      ...(walkDemo?{weather:weather.saveCheckpoint(gameTimeMs),extraColour:{...localLighting.extraColour},
+        intro,storyUnavailable:!intro&&storyCheckpointUnavailable(runtime)?true as const:undefined}:{})};
     const garages=mission?.runtime.game.garages.prepareHideoutSave();
     const dataset=importedScene?.datasetIdentity;
     const mapVisibility=dataset?.startsWith('static-world:')?mapVisibilitySwaps.snapshot(dataset):undefined;
     const saved=progression.save({location,storedCars:garages?.storedCars,mapVisibility,
-      buildingSwaps:dataset?.startsWith('static-world:')?{datasetIdentity:dataset,rows:dataset===buildingSwapDataset?buildingSwaps.save(dataset).rows:[]}:undefined});
+      buildingSwaps:dataset?.startsWith('static-world:')?{datasetIdentity:dataset,rows:dataset===buildingSwapDataset?buildingSwaps.save(dataset).rows:[]}:undefined},slot);
     if(!saved)return false;
     garages?.commit();hunger.hoursDidntEat=0;
     // CGameLogic::PassTime hands CPickups::PassTime a second of timer for each game minute.
@@ -1916,12 +1937,33 @@ async function boot() {
     paused=true;sound.setPlaying(false);clock.reset();input.clear();
     sim.player.speed=0;sim.player.verticalSpeed=0;sim.player.jumpMomentum={x:0,z:0};
     releaseLockForOverlay();
-    saveDescription.textContent=progression.savedLocation?'This replaces your current checkpoint.':'Save your progress to this browser.';
-    saveError.hidden=true;
+    const chooseSlot=!import.meta.env.DEV&&walkDemo;
+    const runtime=mission?.runtime;
+    saveStoryLimit.hidden=!(chooseSlot&&storyCheckpointUnavailable(runtime)&&!(runtime&&captureIntroCheckpoint(runtime,scripted)));
+    saveStoryLimit.textContent='This checkpoint keeps your location and supported stats, but cannot resume this part of the story.';
+    let selected:CheckpointSlot|undefined;
+    const showSlots=(focus:boolean)=>{
+      const slots=progression.checkpointSlots();
+      selected=undefined;saveBack.hidden=true;saveButton.hidden=true;saveSlots.hidden=!slots;saveError.hidden=!!slots;
+      saveDescription.textContent='Select a slot for this checkpoint.';
+      if(!slots){saveError.textContent='Save slots are unavailable. Check browser storage and reopen the save menu.';return;}
+      renderCheckpointSlots(saveSlots,slots,true,slot=>{
+        selected=slot;saveSlots.hidden=true;saveBack.hidden=false;saveButton.hidden=false;saveError.hidden=true;
+        saveDescription.textContent=slot.occupied?`Replace the saved game in slot ${slot.number}?`:`Save your game to slot ${slot.number}?`;
+        saveBack.focus();
+      });
+      if(focus)saveSlots.querySelector('button')?.focus();
+    };
+    if(chooseSlot)showSlots(false);
+    else{
+      saveSlots.hidden=true;saveBack.hidden=true;saveButton.hidden=false;saveError.hidden=true;
+      saveDescription.textContent=progression.replacesCheckpoint?'This replaces your current checkpoint.':'Save your progress to this browser.';
+    }
+    saveBack.onclick=()=>showSlots(true);
     saveButton.onclick=()=>{
-      if(!saveDialog.open)return;
-      if(!writeCheckpoint(point,scripted)){
-        saveError.textContent='The game could not be saved.';
+      if(!saveDialog.open||(chooseSlot&&!selected))return;
+      if(!writeCheckpoint(point,scripted,selected)){
+        saveError.textContent=chooseSlot?'The game could not be saved. Go back and select a slot again.':'The game could not be saved.';
         saveError.hidden=false;
         return;
       }
@@ -2215,7 +2257,17 @@ async function boot() {
   };
   /** CPlayerInfo::AddHealth: up to the maximum, never lower. */
   const addPlayerHealth=(amount:number)=>{const max=mission?.runtime.game.playerInfo.maxHealth??100;sim.player.health=Math.max(sim.player.health,Math.min(max,sim.player.health+amount));};
-  law.position=()=>({...sim.player.position});law.presence=radius=>{const point={x:sim.player.position.x,y:sim.player.position.y+1,z:sim.player.position.z};return (pedestrians?.policePresence(point,radius)??0)+(police?.presence(point,radius)??0);};
+  law.position=()=>({...sim.player.position});
+  law.presence=radius=>{
+   const point={...sim.player.position,y:sim.player.position.y+PED_ORIGIN_HEIGHT};
+   let count=(pedestrians?.policePresence(point,radius)??0)+(police?.presence(point,radius)??0);
+   for(const rider of scriptRiders){
+    if(rider.gone||rider.health<=0||!pedTypeInfo(rider).officer)continue;
+    const p=riderPedOrigin(rider);
+    if(p&&Math.hypot(p.x-point.x,p.z-point.y,-p.y-point.z)<radius)count++;
+   }
+   return count;
+  };
   weapons.onStealth=seconds=>render.nativeCharacter?.playReaction('kill_knife_player',seconds,true);
   weapons.onStealthAborted=()=>{const view=render.nativeCharacter;if(view?.reactionName==='kill_knife_player')view.clearReaction();};
   law.onArrest=()=>{arrested=true;input.clear();};
@@ -3558,6 +3610,8 @@ async function boot() {
     const name=typeof model==='number'?scriptPickupModels?.byId.get(model)?.model:model;
     return name?(localObjectDefs??resolvedObjectDefs)?.get(name.toLowerCase())?.values:undefined;
   };
+  const isForkObjectCollider=(handle:number)=>scriptObjectViews?.objectForCollider(handle)!==undefined||
+    importedScene?.sources.get(handle)?.entityKind==='object';
   const forkObjectFor:NonNullable<ScriptCar['forkObjectFor']>=collider=>{
     const handle=scriptObjectViews?.objectForCollider(collider.handle),objects=mission?.runtime.game.objects;
     if(handle===undefined||!objects?.exists(handle))return;
@@ -3567,6 +3621,7 @@ async function boot() {
     const mass=object.mass,turnMass=object.turnMass??values.turnMass??mass;
     return {mass,turnMass,elasticity:values.elasticity??0,uprootLimit:values.uprootLimit??0,
       uproot:(move,turn)=>{
+        if(!object.isStatic)return false;
         objects.setDynamic(handle,true);
         objects.setVelocity(handle,{x:move.x,y:-move.z,z:move.y});
         objects.setTurnSpeed(handle,{x:turn.x,y:-turn.z,z:turn.y});
@@ -3940,14 +3995,78 @@ async function boot() {
   function updatePlayButton() {
     hud.button('play').disabled=menuLoading||playUnavailable||graphicsLost;
   }
+  const campaignActions=hud.element.querySelector<HTMLElement>('#campaign-actions')!;
+  const campaignLoad=hud.button('campaign-load'),campaignDelete=hud.button('campaign-delete');
+  const campaignDialog=hud.element.querySelector<HTMLDialogElement>('dialog[aria-labelledby="campaign-slot-title"]')!;
+  const campaignSlots=campaignDialog.querySelector<HTMLElement>('[data-campaign-slots]')!;
+  const campaignSlotTitle=campaignDialog.querySelector<HTMLElement>('#campaign-slot-title')!;
+  const campaignDescription=campaignDialog.querySelector<HTMLElement>('[data-campaign-slot-description]')!;
+  const campaignError=campaignDialog.querySelector<HTMLElement>('[data-campaign-slot-error]')!;
+  const campaignConfirm=campaignDialog.querySelector<HTMLButtonElement>('[data-campaign-slot-confirm]')!;
+  const campaignBack=campaignDialog.querySelector<HTMLButtonElement>('[data-campaign-slot-back]')!;
+  const launchFresh=()=>{const u=new URL(location.href);u.searchParams.set('new-game','1');location.replace(u.href);};
+  function updateCampaignSlots(){
+    const available=progression.checkpointSlots()?.some(slot=>slot.occupied)??false;
+    campaignLoad.disabled=campaignDelete.disabled=menuLoading||!available;
+  }
+  function openCampaignDialog(action:'new'|'load'|'delete'){
+    const title=action==='new'?'New Game':action==='load'?'Load Game':'Delete Game';
+    campaignSlotTitle.textContent=title;
+    const choose=(focus?:number)=>{
+      const slots=progression.checkpointSlots();
+      campaignSlots.hidden=!slots;campaignError.hidden=!!slots;campaignConfirm.hidden=true;campaignBack.textContent='Back';
+      campaignBack.onclick=()=>campaignDialog.close();
+      campaignDescription.textContent=action==='load'?'Select a saved game to load.':'Select a saved game to delete.';
+      if(!slots){campaignError.textContent='Save slots are unavailable. Check browser storage and try again.';campaignBack.focus();return;}
+      renderCheckpointSlots(campaignSlots,slots,false,slot=>{
+        campaignSlots.hidden=true;campaignConfirm.hidden=false;campaignBack.textContent='No';
+        campaignConfirm.textContent=action==='load'?'Load selected game':'Delete selected game';
+        campaignDescription.textContent=action==='load'?`Load the saved game in slot ${slot.number}?`:`Delete the saved game in slot ${slot.number}?`;
+        campaignBack.onclick=()=>choose(slot.number);
+        campaignConfirm.onclick=()=>{
+          if(action==='load'&&progression.checkpointSlots()?.find(s=>s.number===slot.number)?.record===slot.record){
+            const u=new URL(location.href);u.searchParams.set('load-slot',String(slot.number));location.replace(u.href);return;
+          }
+          if(action==='delete'&&progression.deleteCheckpoint(slot)){
+            campaignDialog.close();updateCampaignSlots();hud.menuMessage(`Slot ${slot.number} deleted.`);return;
+          }
+          campaignError.textContent='The slot could not be opened or changed. Go back and select it again.';campaignError.hidden=false;
+        };
+        campaignBack.focus();
+      });
+      const preferred=focus===undefined?undefined:campaignSlots.querySelectorAll('button')[focus-1];
+      (preferred&&!preferred.disabled?preferred:campaignSlots.querySelector<HTMLButtonElement>('button:enabled')??campaignBack).focus();
+    };
+    campaignDialog.showModal();
+    if(action==='new'){
+      campaignSlots.hidden=true;campaignError.hidden=true;campaignConfirm.hidden=false;
+      campaignDescription.textContent='Start a new game? Your saved games will be kept.';
+      campaignBack.textContent='No';campaignBack.onclick=()=>campaignDialog.close();
+      campaignConfirm.textContent='Start new game';campaignConfirm.onclick=launchFresh;
+      campaignBack.focus();
+    }else choose();
+  }
+  campaignDialog.addEventListener('close',()=>{
+    const trigger=campaignSlotTitle.textContent==='Load Game'?campaignLoad:campaignSlotTitle.textContent==='Delete Game'?campaignDelete:hud.button('campaign-new');
+    (trigger.disabled?hud.button('campaign-new'):trigger).focus({preventScroll:true});
+  });
+  function showCampaignActions(open:boolean){
+    campaignActions.hidden=!open;
+    if(open)updateCampaignSlots();
+    hud.button('play').setAttribute('aria-expanded',String(open));
+    (open?hud.button('campaign-new'):hud.button('play')).focus({preventScroll:true});
+  }
   function menuBusy(busy: boolean) {
     menuLoading=busy;
     hud.element.querySelectorAll<HTMLButtonElement>('.menu-actions button').forEach(button => button.disabled = busy);
+    if(!busy&&!campaignActions.hidden)updateCampaignSlots();
     updatePlayButton();
   }
   // Escape closes the map, leaves the pause menu as the original's does when the game can be resumed, and otherwise pauses.
   const input = new Input(canvas, () => {
     if(saveDialog.open){saveDialog.close();return;}
+    if(campaignDialog.open){campaignDialog.close();return;}
+    if(!started&&!campaignActions.hidden){showCampaignActions(false);return;}
     const resume=hud.button('play');
     if(navigation?.open)navigation.toggle(false);
     // The Escape that just let a locked pointer go (and paused) is not also a request to resume.
@@ -3985,7 +4104,7 @@ async function boot() {
   let namingPad:'playstation'|'xbox'|undefined,namingFlying=false,namingJetpack=false,namingMenu=false;
   /** The D-pad moves between the open menu's controls (the arsenal's, the map's, or the pause menu's) and cross presses. */
   const padMenu=(move:number,select:boolean)=>{
-   const root=saveDialog.open?saveDialog:arsenal.open?arsenal.element:navigation?.open?hud.element.querySelector<HTMLElement>('.world-map-panel'):hud.menu;if(!root)return;
+   const root=saveDialog.open?saveDialog:campaignDialog.open?campaignDialog:arsenal.open?arsenal.element:navigation?.open?hud.element.querySelector<HTMLElement>('.world-map-panel'):hud.menu;if(!root)return;
    const controls=[...root.querySelectorAll<HTMLElement>('button,select,input,a[href]')].filter(c=>c.offsetParent!==null&&!(c as HTMLButtonElement).disabled);
    if(!controls.length)return;
    const at=controls.indexOf(document.activeElement as HTMLElement);
@@ -4231,6 +4350,11 @@ async function boot() {
     terrainHold(false);
     if (!started) {
       started = true;
+      campaignActions.hidden=true;
+      const playButton=hud.button('play');
+      playButton.onclick=play;
+      playButton.removeAttribute('aria-expanded');
+      playButton.removeAttribute('aria-controls');
       // A new game opens on MAIN's DO_FADE 0 0, but the script is only built once the world is there, a few seconds
       // after the button: until then the screen is held black. A checkpoint's terrain and the initial script can
       // finish in either order, so keep its fade up until both have settled.
@@ -4872,10 +4996,6 @@ async function boot() {
         }
       }
       if(openingHoldAt!==undefined&&!mission&&performance.now()-openingHoldAt>45000){openingHoldAt=undefined;cameraFade.fade(1000,1,gameTimeMs);}
-      // The opening's black lasts until the story script and the place it opens in are down, which on a phone's
-      // connection can be many seconds: past a moment, it says so (the line goes half a second after the hold does).
-      if(checkpoint?.startedAt!==undefined&&now-checkpoint.startedAt>OPENING_LOADING_MS)hud.message('Loading your save point…',500);
-      else if(openingHoldAt!==undefined&&performance.now()-openingHoldAt>OPENING_LOADING_MS)hud.message(navigator.onLine===false?'No connection: San Andreas loads once the connection is back.':'Loading San Andreas…',500);
       if(input.consume('KeyT')&&!playerControlsDisabled()&&fleet?.controlledPlane)fleet.controlledPlane.toggleVtol();
       const gearKey=input.consume('KeyG'),gearPlane=fleet?.controlledPlane;
       if(gearPlane){
@@ -5394,7 +5514,7 @@ async function boot() {
         // CTrain::ProcessControl: every carriage to its place on the rails, the bodies following in this step.
         fleet?.stepTrains(step*50,gameTimeMs,cityUnlocked());
         for(const car of fleet?.cars??[]){car.wetRoads=weatherStarted?weather.wetRoads:0;car.propFor??=scenePropFor;car.firstPersonCamera=!!render.firstPerson;car.widescreenOn=mission?.runtime.game.widescreenOn??false;
-          if(car.modelId===530)car.forkObjectFor??=forkObjectFor;
+          if(car.modelId===530){car.forkObjectFor??=forkObjectFor;car.isForkObjectCollider??=isForkObjectCollider;}
           const scriptDriver=car.scriptArrestedDriver;
           if(scriptDriver&&(!scriptDriver.arrested||scriptDriver.health<=0||scriptDriver.gone))car.scriptArrestedDriver=undefined;
           car.arrestedDriver=car.occupied&&law.arrested||!!car.scriptArrestedDriver;
@@ -6126,6 +6246,13 @@ async function boot() {
         // a saved game holds it clear: left set, every trigger that asks whether CJ is on a mission (the story's
         // markers, the gyms, the shops, the camera's group photo) heard yes for the rest of the session.
         if(runtime.game.onAMissionFlag)new DataView(runtime.scriptSpace.buffer,runtime.scriptSpace.byteOffset,runtime.scriptSpace.byteLength).setUint32(runtime.game.onAMissionFlag,0,true);
+        if(checkpoint.location.intro){
+          try{restoreIntroCheckpoint(runtime,checkpoint.location.intro,gameTimeMs);}
+          catch(error){
+            console.error('Could not restore the story checkpoint',error);
+            storyStartupMessage='Your save location loaded, but the story checkpoint could not be restored.';
+          }
+        }
       }
       if(clock.hours!==set[0]||clock.minutes!==set[1]||clock.seconds!==set[2]||clock.currentDay!==set[3]){sim.timeMinutes=clock.hours*60+clock.minutes+clock.seconds/60;sim.weekDay=clock.currentDay;}
       // CCarCtrl::GenerateRandomCars reaches the train manager once per gameplay frame, after scripts and world processing.
@@ -6184,6 +6311,7 @@ async function boot() {
       cameraFade.alpha=255;cameraFade.value=255;cameraFade.fade(200,1,gameTimeMs);
       if(!checkpoint.terrain)hud.message('Your save point could not be loaded. You can explore from the starting street.');
       else if(storyStartupMessage)hud.message(storyStartupMessage,10000);
+      else if(checkpoint.location.storyUnavailable)hud.message('Your location and stats loaded, but this checkpoint cannot resume the story.',10000);
       else hud.message('');
     }
     sound.update(render.camera.position, render.viewYaw, render.viewPitch);
@@ -6275,6 +6403,9 @@ async function boot() {
     hud.names.setVehicleName(vehicleName);
     const hudGame=mission?.runtime.game,checkpointPending=loadingCheckpoint();
     const openingPending=openingHoldAt!==undefined;
+    // Loading feedback is not a CMessages brief and must not consume a neighborhood title.
+    hud.setLoadingNotice(checkpoint?.startedAt!==undefined&&now-checkpoint.startedAt>OPENING_LOADING_MS?'Loading your save point…':
+     openingHoldAt!==undefined&&now-openingHoldAt>OPENING_LOADING_MS?(navigator.onLine===false?'No connection: San Andreas loads once the connection is back.':'Loading San Andreas…'):'');
     if(checkpointTitlePending&&started&&!checkpointPending&&cameraFade.alpha<255)checkpointTitlePending=false;
     // CPlaceName samples the live player or vehicle (iOS 0x10026bcec). The initial world position is still
     // provisional during a checkpoint transfer. CHud::SetZoneName also rejects automatic updates indoors.
@@ -7226,11 +7357,10 @@ async function boot() {
       interiorCentre=target.area?{x:centre.x,y:centre.y}:undefined;
       // Inside, nothing follows (as after a door) and the way back out is the doors the save kept; a script's
       // teleport leaves the door stack as it was.
-      if(target.area){follower=undefined;pedestrians?.removeAllRandomPeds();if(entryExits&&!target.script){entryExits.clearStack();for(const i of target.enexStack??[]){const e=entryExits.pool[i];if(e)entryExits.stack.push(e);}
-        const door=entryExits.stack.at(-1);if(door){
+      if(target.area){follower=undefined;pedestrians?.removeAllRandomPeds();if(entryExits&&!target.script){
+        const door=entryExits.restoreStack(target.enexStack??[],target.enexLinks);if(door){
           // Older checkpoints take their lighting from the door that loaded the interior.
           if(!checkpointReply||!checkpoint?.location.extraColour)spawnPointSky(door);
-          entryExits.enteredBy=door.link??door;
         }}}
       else follower=createTerrainFollower(transferRegion(centre));
       if(checkpointReply&&checkpoint)checkpoint.terrain=true;
@@ -7379,12 +7509,23 @@ async function boot() {
         sim.world.step();
         sim.respawn = importedSpawn(sim.world, data.parts, new Set(importedScene.sources.keys()), sim.playerCollider, data.preferredSpawn); sim.resetPlayer();
         render.yaw = sim.player.heading + Math.PI; sound.reset(sim);
-        const hasProgress=!!(progression.savedLocation||progression.hadSave);
+        const hasCheckpoint=!!progression.savedLocation;
+        const hasProgress=hasCheckpoint||progression.hadSave;
         hud.button('play').hidden = false;
-        hud.button('play').textContent = import.meta.env.DEV?(walkDemo?`Explore ${WORLD_START.name}`:'Walk imported scene'):(hasProgress?'Continue':'Start Game');
-        // The front end's Start Game offers New Game beside the saved game: FESZ_QR asks first, and the page starts over.
-        const newGame=hud.button('new-game');newGame.hidden=!(walkDemo&&hasProgress);newGame.textContent=gxtText('FES_NGA','New Game');
-        newGame.onclick=()=>{if(!confirm(gxtText('FESZ_QR','Are you sure you want to start a new game? All current game progress will be lost. Proceed?')))return;if(progression.startNewGame())location.reload();else{const u=new URL(location.href);u.searchParams.set('new-game','1');location.replace(u.href);}};
+        const playButton=hud.button('play'),newGame=hud.button('new-game');
+        playButton.textContent=import.meta.env.DEV?(walkDemo?`Explore ${WORLD_START.name}`:'Walk imported scene'):'Start Game';
+        if(!import.meta.env.DEV&&walkDemo){
+          playButton.setAttribute('aria-controls','campaign-actions');
+          playButton.setAttribute('aria-expanded','false');
+          playButton.onclick=()=>showCampaignActions(campaignActions.hasAttribute('hidden'));
+          hud.button('campaign-new').onclick=()=>openCampaignDialog('new');
+          campaignLoad.onclick=()=>openCampaignDialog('load');
+          campaignDelete.onclick=()=>openCampaignDialog('delete');
+          hud.button('campaign-back').onclick=()=>showCampaignActions(false);
+        }else{
+          newGame.hidden=!(walkDemo&&hasProgress);newGame.textContent=gxtText('FES_NGA','New Game');
+          newGame.onclick=()=>{if(!confirm(gxtText('FESZ_QR','Start a new game and discard current progress?')))return;if(progression.startNewGame())location.reload();else launchFresh();};
+        }
         const environmentNotice=import.meta.env.DEV&&environmentWarnings.length?`Environment files unavailable: ${environmentWarnings.join(', ')}.`:'';
         const root=document.documentElement as HTMLElement & {webkitRequestFullscreen?:()=>void};
         const homeScreenTip=touch&&walkDemo&&!installedAtLaunch&&/iPhone|iPod/.test(navigator.userAgent)&&
@@ -10037,6 +10178,10 @@ async function boot() {
         sceneChannel?.postMessage({ type: 'installed' });
       } catch (error) { localLighting.setModifiers([]); importedScene?.dispose(); importedScene = undefined; hud.menuMessage(error instanceof Error ? error.message : 'Scene installation failed.'); }
       finally { installingScene = false; menuSettled(); }
+      if(!import.meta.env.DEV&&(freshGame||loadSlot!==undefined)&&walkDemo&&alive&&importedScene){
+        if(freshGame||checkpoint)play();
+        else hud.menuMessage('That saved game is unavailable. Select another slot.');
+      }
     };
     if (sceneToken) {
       hud.menuMessage('Waiting for the local imported scene…');

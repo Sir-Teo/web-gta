@@ -159,6 +159,29 @@ for(const scene of ['PROLOG1','PROLOG3',undefined] as const)test(`${scene?`skipp
     const m=(window as any).__game.missionForProfiling(),r=m.runtime;
     return m.playerControl&&r.globals.getInt32(65*4,true)===2;
    },undefined,{timeout:45000});
+   if(process.env.SWEEP_SAVE_INTRO1==='1'){
+    await page.evaluate(async()=>{
+     const path='/src/assets/scmSavePoints.ts',{readInitialSavePoints}=await import(path);
+     const bytes=new Uint8Array(await(await fetch('/play/world/files/scripts/main.scm')).arrayBuffer());
+     const point=readInitialSavePoints(bytes).find((point:import('../../src/assets/scmSavePoints').ScmSavePoint)=>point.slot===0);
+     if(!point)throw new Error('Johnson house save disc missing');
+     const [x,y,z]=point.pickup,g=(window as any).__game,floor=g.groundAt(x,-y,z+1);
+     if(floor===null)throw new Error('Johnson house save disc has no floor');
+     g.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,x,y,floor);
+    });
+    await page.getByRole('button',{name:'Save checkpoint',exact:true}).click({timeout:20000});
+    await expect(page.locator('.prompt')).toContainText('Game saved.');
+    expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation.intro))
+     .toEqual({passes:after.passes,progress:1,respect:after.respect,tutorial:2});
+    await page.reload();
+    await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
+    await settledArea(3);
+    await expect.poll(()=>page.evaluate(()=>{
+     const r=(window as any).__game.missionForProfiling().runtime;
+     return {cash:r.game.money,respect:r.game.stats.get(224),passes:r.game.stats.get(147),progress:r.globals.getInt32(448*4,true),
+      intro:r.active.some(({thread}:any)=>thread.name==='INTRO'),tutorial:r.globals.getInt32(65*4,true)};
+    }),{timeout:45000}).toEqual({...after,intro:false,tutorial:2});
+   }
    await page.evaluate(()=>{
     const g=(window as any).__game,p=g.state().player.position;
     g.placePlayer(2497.5,p.y,1694.5);
@@ -172,7 +195,9 @@ for(const scene of ['PROLOG1','PROLOG3',undefined] as const)test(`${scene?`skipp
    await settledArea(0);
    await page.waitForFunction(()=>{
     const r=(window as any).__game.missionForProfiling().runtime;
-    return r.active.some(({thread}:any)=>thread.name==='INT'&&thread.base===0);
+    const contact=r.game.radar.traces[r.game.radar.index(r.globals.getInt32(439*4,true))];
+    return r.active.some(({thread}:any)=>thread.name==='INT'&&thread.base===0)&&
+     contact?.sprite===r.globals.getInt32(443*4,true);
    },undefined,{timeout:30000});
    await page.evaluate(()=>{
     const r=(window as any).__game.missionForProfiling().runtime;

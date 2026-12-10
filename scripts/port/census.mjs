@@ -130,7 +130,7 @@ await withSources(async load=>{
  // Layer 1: the ScmWorldCommands adapter ScmMission hands the runtime (three-space members).
  const adapter=membersAt(missionText,3);
  // Layer 2: the ScmMissionWorld host main.ts gives ScmMission (members at any of its object indentations).
- const hostMembers=new Set([...mainText.matchAll(/^\s+([a-zA-Z_$][\w$]*)\s*(?::\s*(?:async\s*)?(?:\(|[a-zA-Z_$][\w$]*\s*=>)|\([^)]*\)\s*\{)/gm)].map(m=>m[1]));
+ const hostMembers=new Set([...mainText.matchAll(/^\s+([a-zA-Z_$][\w$]*)\s*(?::\s*(?:async\s*)?(?:\(|[a-zA-Z_$][\w$]*\s*(?:=>|,|;|$))|\([^)]*\)\s*\{)/gm)].map(m=>m[1]));
  const interfaceStart=missionText.indexOf('export interface ScmMissionWorld'),interfaceEnd=missionText.indexOf('\n}\n',interfaceStart);
  const hostInterface=missionText.slice(interfaceStart,interfaceEnd);
  const optionalHost=new Set([...hostInterface.matchAll(/^ ([a-zA-Z_$][\w$]*)\?\s*[(:]/gm)].map(m=>m[1]));

@@ -9,6 +9,17 @@ Target selected by the user on September 17, 2026: one-to-one original PC 1.0 be
 - Algorithm research: gta-reversed revision `0076f9017b4aeef7433957ac2bd8b6988e9df166`, verified against the local checkout. Routines still calling the retail executable are not available implementations.
 - Original-game input traces and matched captures: **not established by this audit**.
 
+## Interrupted controls and mixed pedals
+
+- The pinned `CPad::Clear` clears current and historical keyboard, mouse and pad
+  states; `GetAccelerate` and `GetBrake` read separate buttons in normal modes.
+  The browser now clears touch gesture ownership on focus loss or page hiding,
+  cancels unfinished radio and weapon-icon gestures when controls disappear, and
+  prevents an opposing stick deflection from pressing the other vehicle pedal.
+  Canceling a loader or hydraulics drag also clears unread keypad presses.
+- These are browser interruption and input-adapter fixes, not claims about
+  native mobile interruption behavior. Physical phone verification remains open.
+
 ## Vehicle bumper source precision (October 27, 2026)
 
 - Car, boat and bike bumper sources now use the captured float32 dummy,
@@ -1514,9 +1525,16 @@ available. Vehicle, boat, population and wanted work already draws on them.
 
 - Aiming an instant-hit weapon at a locked-on ped now raises the native
   `CEventGunAimedAt`. Street peds face CJ, raise their hands for 3 to 5 s and
-  walk off. Armed street peds turn on him, fleeing peds keep fleeing, and cops
-  report `CRIME_AIM_GUN`. Before this, aiming at a ped did nothing. See
+  walk off. Unfriendly game-created peds carrying guns can turn on him, fleeing
+  peds keep fleeing, and cops report `CRIME_AIM_GUN`. Before this, aiming at a ped did nothing. See
   [the combat notes](research/COMBAT_AND_POPULATION.md).
+- Against gta-reversed `0076f9017b4aeef7433957ac2bd8b6988e9df166`,
+  `CEventGunAimedAt::AffectsPed`, `CPedIntelligence::IsInSeeingRange` and
+  `CEventHandler::ComputeGunAimedAtResponse` also require the scripted seeing
+  range, group exclusion and two-way friendliness. Mission-created and
+  melee-only peds no longer get the automatic armed retaliation; supported
+  decision-maker kill and flee answers now take effect. Cop decision responses
+  and some native reactions, including duck and cower, remain incomplete.
 - With the decision-maker files loaded, every street maker (rand_norm,
   rand_tough, rand_weak) answers with the reaction. Without them, only
   rand_norm and rand_weak peds react. See
@@ -1537,6 +1555,8 @@ available. Vehicle, boat, population and wanted work already draws on them.
   any shooter, and a silenced pistol only reaches peds that face the muzzle
   with a clear line of sight. The previous build used an authored 35-unit
   radius, and 8 units for the silenced pistol whatever the ped faced.
+- Group exclusions use actual player and script group membership, not just
+  the street-follow flag. Cop gunshot handling remains incomplete.
 - Affected peds answer from their decision maker when its files are loaded
   (see [Decision makers](#decision-makers)); otherwise they flee.
 - Verification: a new browser test checks that a shot 50 units away is not
@@ -3718,7 +3738,9 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
   `fallenDuringGetUp`). Street peds remember their fall clip (`fallClip`, set by `hit`, which every car strike and
   water-cannon knockdown goes through); when the knockdown timer reaches the get-up clip's length the crowd tests the
   origin sphere against the fleet's car colliders (`carOver`) and either holds the fall pose with `stuckUnderCar`
-  (the timer parked at the clip length) or plays the get-up at its own pace. The player's fall sites record
+  (the timer parked at the clip length) or plays the get-up at its own pace. The browser's final standing
+  clearance probe keeps full head clearance but omits the controller's foot skin so floor contact cannot
+  trap a civilian in repeated get-up animations. The player's fall sites record
   `playerFallClip`, the get-up window is sized by the chosen clip, and `carOverPlayer` holds `sim.knockdown` while
   `damagePlayer` takes fifty a second. `state().stuckUnderCar` and the people snapshot's `stuckUnderCar` /
   `downSeconds` expose it. The `getup` clip joins the shared reaction set. A fallen ped's character controller
@@ -6320,6 +6342,9 @@ from Sanny Builder's zone list and checked against SA-MP's GXT-derived names; ev
 has an entry and a unit test holds that. Grove Street reads Ganton. Vehicle names are the same kind of text and stay
 browser names: no SA text dump was found, and the tables that exist (gta-reversed's spawner, SA-MP's) disambiguate
 names the game shows identically.
+
+`CHud::DrawAreaName` can discard a title when a game message is on screen. The web loading notice uses a separate
+HUD channel and is cleared when its loading hold ends, so it does not discard the first neighborhood title.
 
 ## Specs that had not run
 
@@ -10350,6 +10375,48 @@ A headless play-through of a new game and of INTRO1 turned up these, each now fi
   frame's colliders, and a tyre contact only when it meets the tyre side-on (a wall, a car). Spec: `bike-kerb`.
 - **Starting loadout.** Start Game clears the saved inventory before CJ is shown. Continue restores the saved
   loadout. INTRO's `REMOVE_ALL_CHAR_WEAPONS` leaves CJ unarmed. Specs `starting-loadout` and `progression` cover both paths.
+- **Stats-only autosaves were presented as Continue.** Routine saves can preserve inventory and stats without a
+  saved world position. In production, Start Game opens New Game, Load Game and Delete Game. The safehouse,
+  Load Game and Delete Game offer eight independent slots and confirm the selected action. Existing browser
+  saves occupy slot 1. New Game keeps all slots. Production checkpoints change only on a confirmed manual save;
+  periodic and page-exit saves cannot mix newer inventory or stats into an older story checkpoint.
+  The [PC frontend table](https://github.com/gta-reversed/gta-reversed/blob/0076f9017b4aeef7433957ac2bd8b6988e9df166/source/game_sa/Frontend/FrontendScreensPC.h)
+  defines the slot and confirmation flow. The browser still has a different menu presentation and artwork.
+- **Loading the Johnson house after Big Smoke lost the Ryder setup.** Skipping INTRO also skipped its exit
+  routine. An explicit save after INTRO1 and its save tutorial now stores the tutorial stage and earned mission
+  stats. After INITIAL runs, loading restores the Grove Street save icon and the original contact scripts without
+  saving script handles or replaying the mission rewards. `PSAVE1` holds `$409` while the save dialog is open;
+  that guard does not mean a story mission is in progress. Older saves still load their location without story
+  metadata. Checkpoints now keep the particular entrance link for interiors shared by multiple entrances.
+  An older save can infer the reverse link when only one entrance exists, as at the Johnson house. This
+  covers the early campaign through Cesar Vialpando and the independent Ryder, Smoke and Loc mission chains
+  through House Party, not arbitrary campaign progress. The game warns when saving
+  and loading a checkpoint that keeps location and supported stats but not the story.
+  The post-Ryder checkpoint also restores the shop entrances, map icons and zone gang strengths set by
+  `INTRO2`, without replaying its rewards. The desktop replay saves at the original disc after the mission;
+  the touch replays start from seeded checkpoints and trigger Sweet's missions. The post-Tagging Up Turf save
+  also restores the bedroom spray-can pickup and preserves painted tags. Cleaning the Hood restores the
+  `GAN1` and `GAN2` strengths from MAIN.SCM offsets 526805–526835; Drive-Thru restores stat 302 from
+  offset 542139. Sweet's original contact selects the next mission from `$452`. Nines and AKs restores
+  Smoke's contact, the clothing-shop entrances and map icons, and the pistol pickup from the SWEET2 pass.
+  OG Loc advances Smoke's separate `$454` counter and adds the Loc contact from offsets 874815–874852,
+  leaving Sweet and Loc's mission counters unchanged. Reloading keeps Smoke's next mission and Loc's
+  nighttime first mission available at their original markers.
+  Drive-By restores the relationship change and Ryder contact (592385–592480). Running Dog and
+  Life's a Beach advance only `$454` and `$455` respectively (895437–895490, 985305–985358).
+  Reloading with all three completed retains the original next mission at each of the four contacts.
+  Home Invasion advances `$453` and grants +3 respect (788610–788663); its cleanup reopens `BURHOUS`
+  (788732). With `$453=1`, Ryder's original marker now launches Catalyst (63360–63408) after reload.
+  Catalyst adds +7 respect and advances `$453` to 2 (807276–807318), making the marker launch
+  Robbing Uncle Sam (63412–63460). The finale adds +5 respect, leaves `$453=3`, removes the Ryder
+  marker, and upgrades Grove's weapons and stat 310 (850697–850795). The 100-tag loadout takes precedence.
+  Wrong Side of the Tracks advances only `$454` and grants +5 respect (916065–916113);
+  Just Business adds +10 respect and retires Smoke's contact (968867–968920), leaving the Loc contact active.
+  Madd Dogg's Rhymes closes the mansion exits (996285–996298). Management Issues sets stat 303 and
+  reissues the gym marker (1012023, 1012147–1012174). House Party's setup moves the Loc contact to Grove Street
+  without awarding a pass; the finale sets stat 337 and removes the contact (1039335–1039479).
+  Cesar Vialpando restores the two modification shop markers, garages, and Savanna generator,
+  and leaves the Sweet marker removed pending the original phone handoffs (645108–645273).
 - **Story characters were street civilians.** CREATE_CHAR's model id indexed the five-model civilian roster, so
   Tenpenny, Sweet, Smoke, Ryder and the Ballas came out as bmydj, wfyri and the rest. Ids from MODEL_SPECIAL01 (290)
   now name the special-character slot (`CStreaming::RequestSpecialChar`: script slot n is model 289 + n) and any
@@ -13651,8 +13718,9 @@ Missions 38 to 48 were swept with the bot for the first time (CAT3, which needs 
 - Browser checks pass for all four models, original-pose restoration, moved forklift contact surfaces, keyboard
   input, disabled controls and the contextual touch Lift stick/release. The full unit suite passes 3,317 tests
   (51 skipped), the production build and subsequent browser-test typecheck pass.
-- These two commands remain **authored/partial** in the census. The focused forklift contact path now lifts a
-  settled Ryder2 crate while leaving a frozen crate stationary. General moving-contact impulses and the four-slot
+- These two commands remain **authored/partial** in the census. Controlled fixtures now lift and lower a Ryder2
+  crate, and a separate regression drives under and lifts it at its original dock location. A staged SCM pass
+  does not establish physical delivery of all six crates. General moving-contact impulses and the four-slot
   special-COL pool still need work. [Evidence and limits](research/MOVABLE_VEHICLE_PARTS.md).
   Current census: 1,330 faithful, 20 authored, 39 skipped, one silent and one stopping; queue 61. This does not
   establish a complete loader mission pass.

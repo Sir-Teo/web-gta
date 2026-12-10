@@ -2,7 +2,8 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import type {NativeCollisionSource} from './nativeCollision';
 import type {ColModel} from '../assets/col';
 import type {DffModel} from '../assets/dff';
-const f=Math.fround,LIMIT=2500,MOVING=65;
+const f=Math.fround,LIMIT=2500;
+export const MOVING_COMPONENT_SURFACE=65;
 const MISC=new Set([406,443,486,524,530,592]);
 export function movingComponentSpec(model:number){
  switch(model){
@@ -56,13 +57,13 @@ export function movingComponentCollision(original:ColModel,model:number,offset:n
  };
  let minZ=1000,maxZ=-1000;
  const bounds=(z:number,r=0)=>{if(maxZ<z+r)maxZ=z+r;else if(minZ>z-r)minZ=z-r;};
- for(let t=0;t<out.mesh.materials.length;t++)if(out.mesh.materials[t]===MOVING){
+ for(let t=0;t<out.mesh.materials.length;t++)if(out.mesh.materials[t]===MOVING_COMPONENT_SURFACE){
   for(let v=0;v<3;v++){
    const i=out.mesh.indices[t*3+v]*3,p=transform(original.mesh.positions[i],original.mesh.positions[i+1],original.mesh.positions[i+2]);
    out.mesh.positions.set(p,i);bounds(p[2]);
   }
  }
- out.spheres.forEach((sphere,i)=>{if(sphere.surface.material!==MOVING)return;const p=original.spheres[i].center;sphere.center=transform(...p);bounds(sphere.center[2],sphere.radius);});
+ out.spheres.forEach((sphere,i)=>{if(sphere.surface.material!==MOVING_COMPONENT_SURFACE)return;const p=original.spheres[i].center;sphere.center=transform(...p);bounds(sphere.center[2],sphere.radius);});
  out.bounds.min[2]=Math.min(original.bounds.min[2],minZ);out.bounds.max[2]=Math.max(original.bounds.max[2],maxZ);
  return out;
 }
@@ -76,8 +77,8 @@ export function movingComponentPivot(model:DffModel,frame:string):[number,number
 export function applyMovingCollisionShapes(world:RAPIER.World,sources:ReadonlyMap<number,NativeCollisionSource>,collision:ColModel){
  for(const [handle,source] of sources){
   const collider=world.getCollider(handle);if(!collider)continue;
-  if(source.kind==='sphere'&&source.surface.material===MOVING){const p=collision.spheres[source.index].center;collider.setTranslationWrtParent({x:p[0],y:p[2],z:-p[1]});}
-  else if(source.kind==='mesh'){
+  if(source.kind==='sphere'&&source.surface.material===MOVING_COMPONENT_SURFACE){const p=collision.spheres[source.index].center;collider.setTranslationWrtParent({x:p[0],y:p[2],z:-p[1]});}
+  else if(source.kind==='mesh'&&source.component!=='fixed'){
    source.mesh.positions.set(collision.mesh.positions);const vertices=new Float32Array(source.mesh.positions.length);
    for(let i=0;i<vertices.length;i+=3){vertices[i]=source.mesh.positions[i];vertices[i+1]=source.mesh.positions[i+2];vertices[i+2]=-source.mesh.positions[i+1];}
    collider.setShape(new RAPIER.TriMesh(vertices,source.mesh.indices));

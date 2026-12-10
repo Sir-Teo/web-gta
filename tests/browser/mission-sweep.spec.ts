@@ -62,7 +62,9 @@ import {ryder3CargoAim} from './ryder3CargoAim';
  * script sends them by themselves, as they must for a player. Moving them along with CJ hides a homie who never
  * rides or drives to the point, which is what leaves a mission unfinishable in play. */
 const earlySweetChain=process.env.SWEEP_VERIFY_EARLY_SWEET_CHAIN==='1';
+const reloadSweet1=earlySweetChain&&process.env.SWEEP_SAVE_SWEET1==='1';
 const verifyIntro2=earlySweetChain||process.env.SWEEP_VERIFY_INTRO2==='1';
+const reloadIntro2=verifyIntro2&&!earlySweetChain&&process.env.SWEEP_SAVE_INTRO2==='1';
 const intro2LeaveBarber=!earlySweetChain&&verifyIntro2&&process.env.SWEEP_INTRO2_LEAVE_BARBER==='1';
 const intro2ThreatBarber=!earlySweetChain&&verifyIntro2&&process.env.SWEEP_INTRO2_THREAT_BARBER==='1';
 const verifySweet4=process.env.SWEEP_VERIFY_SWEET4==='1'&&!verifyIntro2;
@@ -208,6 +210,51 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
   expect(launch).toEqual({id,offset});
   return launch;
  };
+ const saveAndReloadAtJohnsonHouse=async(expected:{stage:number;passes:number;progress:number;respect:number})=>{
+  await page.evaluate(()=>{
+   const g=(window as any).__game,r=g.missionForProfiling().runtime;
+   if(r.world.pedVehicle(1)>0)r.world.warpPedFromCarToCoord(1,2495.7,-1689,13.5);
+   const floor=g.groundAt(2495.33,1690.75,16);
+   if(floor===null)throw new Error('Johnson house porch is not loaded');
+   g.placePlayer(2495.33,floor,1690.75);
+  });
+  await page.waitForFunction(()=>{
+   const s=(window as any).__game.state();
+   return s.lighting.area===3&&s.player.grounded&&!s.entryExits.loading&&s.fadeAlpha===0;
+  },undefined,{timeout:45000});
+  await page.evaluate(()=>{
+   const g=(window as any).__game,r=g.missionForProfiling().runtime;
+   const [x,y,z]=[886,904,922].map(i=>r.globals.getFloat32(i*4,true)),floor=g.groundAt(x,-y,z+1);
+   if(floor===null)throw new Error('Johnson house save disc has no floor');
+   r.world.setPedCoordinatesNoOffset(1,x,y,floor);
+  });
+  await page.getByRole('button',{name:'Save checkpoint',exact:true}).click({timeout:25000});
+  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation.intro)).toEqual({tutorial:3,...expected});
+  await page.reload();
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
+  await page.waitForFunction(()=>{
+   const g=(window as any).__game,s=g?.state(),r=g?.missionForProfiling()?.runtime;
+   return s?.lighting.area===3&&s.player.grounded&&!s.entryExits.loading&&s.fadeAlpha===0&&
+    r?.active.some(({thread}:any)=>thread.name==='SWEET');
+  },undefined,{timeout:90000});
+ };
+ const leaveJohnsonHouse=async()=>{
+  await page.evaluate(()=>{
+   const g=(window as any).__game,p=g.state().player.position;
+   g.placePlayer(2497.5,p.y,1694.5);
+  });
+  await page.waitForFunction(()=>(window as any).__game.state().entryExits.state===0);
+  await page.evaluate(()=>{
+   const g=(window as any).__game,floor=g.groundAt(2496.05,1692.73,1016);
+   if(floor===null)throw new Error('Johnson house exit floor is not loaded');
+   g.placePlayer(2496.05,floor,1692.73);
+   (window as any).__sweep={};
+  });
+  await page.waitForFunction(()=>{
+   const s=(window as any).__game.state();
+   return s.lighting.area===0&&s.player.grounded&&!s.entryExits.loading&&s.fadeAlpha===0;
+  },undefined,{timeout:45000});
+ };
  const viewport=page.viewportSize()??undefined;
  const firstPage=page;
  const results:unknown[]=[];
@@ -234,12 +281,18 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
    await endStoryMission(page);
   }
   await page.evaluate(`window.__sweepLiteralDestination=${sweepLiteralDestination.toString()};window.__sweepEntranceForDestination=${sweepEntranceForDestination.toString()};`);
-  await page.evaluate(async()=>{
+  await page.evaluate(async missionIds=>{
    const decoder='/src/assets/scm.ts',{readScmHeader,decodeScmInstructions}=await import(/* @vite-ignore */ decoder);
-   const bytes=new Uint8Array(await (await fetch('/play/world/files/scripts/main.scm')).arrayBuffer());
+   const response=await fetch('/play/world/files/scripts/main.scm');
+   if(!response.ok)throw new Error(`Could not load main.scm: HTTP ${response.status}`);
+   const bytes=new Uint8Array(await response.arrayBuffer());
    const header=readScmHeader(bytes);
-   (window as any).__sweep={missions:header.missions.map((m:any)=>({...m,instructions:decodeScmInstructions(bytes,m.start,m.end)}))};
-  });
+   (window as any).__sweep={missions:Object.fromEntries(missionIds.map(id=>{
+    const mission=header.missions[id];
+    if(!mission)throw new Error(`Mission ${id} is not in main.scm`);
+    return [id,{...mission,instructions:decodeScmInstructions(bytes,mission.start,mission.end)}];
+   }))};
+  },earlySweetChain?[id,13]:[id]);
   if(bot)await page.evaluate(`{
    const deniseLowerHall=${JSON.stringify(deniseLowerHall)},denisePortalApproach=${JSON.stringify(denisePortalApproach)};
    window.__missionBotTick=${missionBotTick.toString()};
@@ -261,10 +314,14 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
   }
   }
   // A direct launch skips INTRO's $350 and INTRO1's story-stage advance. Seed only those entry conditions.
-  if(verifyIntro2&&id===12)await page.evaluate(cash=>{
+  if(verifyIntro2&&id===12)await page.evaluate(({cash,reloadIntro2})=>{
    const r=(window as any).__game.missionForProfiling().runtime;
    r.game.money=cash;r.globals.setInt32(448*4,1,true);
-  },startCash??350);
+   if(reloadIntro2){
+    r.globals.setInt32(65*4,3,true);
+    r.game.stats.set(0,1);r.game.stats.set(147,1);r.game.stats.set(224,3);
+   }
+  },{cash:startCash??350,reloadIntro2:reloadIntro2||reloadSweet1});
   const intro2Before=verifyIntro2&&id===12?await intro2State():undefined;
   const sweet4Before=traceSweet4&&id===17?await sweet4State():undefined;
   const laterSweet=nativeState&&(id===18||id===19||id===20);
@@ -1559,6 +1616,9 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
   const name=await page.evaluate(id=>{const b=(window as any).__sweep.missions[id];const i=b.instructions.find((x:any)=>x.name==='SCRIPT_NAME');return i?.parameters[0]?.value??String(id);},id);
   // The commands the game skipped in this mission (no world member yet), with how often.
   const skipped=await page.evaluate(name=>(window as any).__game.missionForProfiling().snapshot().skipped.filter((e:any)=>e.thread===name).map((e:any)=>`${e.command}×${e.count}`),name);
+  // START_NEW_SCRIPT prepends the contact, but SCRIPT_NAME runs on its first scheduler pass.
+  if(intro2Before&&ended&&!intro2ThreatBarber&&!intro2LeaveBarber)
+   await expect.poll(async()=>(await intro2State()).sweetContact).toBe(true);
   const intro2After=intro2Before?await intro2State():undefined;
   const barberThreat=intro2ThreatBarber?await page.evaluate(()=>(window as any).__sweep.barberThreat):undefined;
   const sweet4After=sweet4Before?await sweet4State():undefined;
@@ -1711,6 +1771,17 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
    const haircutAllowance=intro2Before.cash<50?52:0;
    expect(intro2After.cash).toBe(intro2Before.cash+haircutAllowance-haircutCost-mealCost);
    if(!earlySweetChain)await test.step('the contact created by INTRO2 starts SWEET1',async()=>{
+    if(reloadIntro2){
+     await saveAndReloadAtJohnsonHouse({stage:2,passes:intro2After.passes,progress:2,respect:intro2After.respect});
+     expect(await intro2State()).toMatchObject({cash:intro2After.cash,storyStage:2,passes:intro2After.passes,respect:intro2After.respect});
+     expect(await page.evaluate(()=>{
+      const r=(window as any).__game.missionForProfiling().runtime;
+      const icon=(global:number)=>r.game.radar.traces[r.game.radar.index(r.globals.getInt32(global*4,true))]?.sprite;
+      return {sweet:icon(435)===r.globals.getInt32(442*4,true),barber:icon(1736),pizza:icon(1737),
+       gym:icon(449),gang:r.game.zones.gangStrength('IWD1',0),intro:r.active.some(({thread}:any)=>thread.name==='INTRO'||thread.name==='INT')};
+     })).toEqual({sweet:true,barber:7,pizza:29,gym:63,gang:20,intro:false});
+     await leaveJohnsonHouse();
+    }
     await enterSweetContact(13,62245,'SWEET1');
     expect(errors).toEqual([]);
    });
@@ -1753,6 +1824,18 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
     expect(sweet1Spray).toMatchObject({peakAlpha:255,end:{tagAfterCleanup:255,wanted:0,sprayAmmo:1000,
      sprayPickup:{model:365,type:15,ammo:1000,position:{x:2492.5,y:-1700.75,z:1017.75}}}});
     if(earlySweetChain){
+     if(reloadSweet1){
+      const tags=await page.evaluate(()=>(window as any).__game.state().progression.tags);
+      expect(tags.length).toBeGreaterThan(0);
+      await saveAndReloadAtJohnsonHouse({stage:3,passes:sweetAfter.passes,progress:3,respect:sweetAfter.respect});
+      expect(await sweetState()).toMatchObject({storyStage:1,cash:sweetAfter.cash,passes:sweetAfter.passes,respect:sweetAfter.respect});
+      expect(await page.evaluate(()=>{
+       const g=(window as any).__game,r=g.missionForProfiling().runtime;
+       const spray=r.game.pickups.at(r.globals.getInt32(6537*4,true));
+       return {tags:g.state().progression.tags,gang:r.game.zones.gangStrength('IWD1',0),spray};
+      })).toMatchObject({tags,gang:30,spray:{model:365,type:15,ammo:1000,position:{x:2492.5,y:-1700.75,z:1017.75}}});
+      await leaveJohnsonHouse();
+     }
      const sweet1bLaunch=await enterSweetContact(14,62297,'SWEET1B');
      Object.assign(result,{sweet1bLaunch});
      writeFileSync(reportPath,JSON.stringify({generated:new Date().toISOString(),seconds,results},null,1)+'\n');

@@ -16,7 +16,14 @@ import {readSavedMapVisibility,type SavedMapVisibility} from './nativeMapVisibil
 import {readSavedBuildingSwaps,type SavedBuildingSwaps} from './nativeBuildingSwap';
 import {readSavedWeather,type SavedWeather} from '../world/nativeWeather';
 import {readSavedExtraColour,type SavedExtraColour} from '../world/LocalTimecycle';
+import {INTRO_CHECKPOINT_MISSIONS,LOC_CHECKPOINT_MISSIONS,RYDER_CHECKPOINT_MISSIONS,SMOKE_CHECKPOINT_MISSIONS,readIntroCheckpoint,type IntroCheckpoint} from './introCheckpoint';
 const KEY='web-gta.progress.v1';
+export const CHECKPOINT_SLOT_COUNT=8;
+export interface CheckpointSlot {number:number;record:string|null;occupied:boolean;mission?:string}
+export function readCheckpointSlot(value:string|null){
+ return value&&/^[1-8]$/.test(value)?Number(value):undefined;
+}
+const checkpointKey=(slot:number)=>slot===1?KEY:`${KEY}.slot${slot}`;
 // The completion latch COPCAR reads before awarding the level 12 upgrade in the bundled MAIN.SCM.
 const VIGILANTE_COMPLETED=1488*4;
 const KILL_STATS=[['people',STAT_PEOPLE_YOUVE_WASTED],['pending',STAT_KILLS_SINCE_LAST_CHECKPOINT],['career',STAT_TOTAL_LEGITIMATE_KILLS]] as const;
@@ -61,7 +68,11 @@ function readScriptAssetRevenue(rows:unknown):ScriptAssetRevenue[]|undefined{
  }
  return assets;
 }
-interface SavedLocation {x:number;y:number;z:number;heading:number;timeMinutes:number;weekDay?:number;armour?:number;area?:number;enexStack?:number[];weather?:SavedWeather;extraColour?:SavedExtraColour}
+interface SavedLocation {x:number;y:number;z:number;heading:number;timeMinutes:number;weekDay?:number;armour?:number;area?:number;enexStack?:number[];enexLinks?:[number,number][];weather?:SavedWeather;extraColour?:SavedExtraColour;intro?:IntroCheckpoint;storyUnavailable?:true}
+const validEnexIndex=(i:unknown):i is number=>typeof i==='number'&&Number.isInteger(i)&&i>=0&&i<400;
+const validCheckpointLocation=(saved:SavedLocation|undefined|null):saved is SavedLocation=>!!saved&&
+ [saved.x,saved.y,saved.z,saved.heading,saved.timeMinutes].every(v=>typeof v==='number'&&Number.isFinite(v))&&
+ Math.abs(saved.x)<4000&&Math.abs(saved.y)<4000&&saved.z>-200&&saved.z<2000&&saved.timeMinutes>=0&&saved.timeMinutes<1440;
 /** The player's progress the game keeps between sessions, in a bounded, versioned local save: money, weapons and
  * their practice, vehicle/body/training stats, city unlocks, collected pickups, sprayed tags, stunt jumps, explored map squares, the cars in
  * the safehouse garages and the last save point. Saves from before the Activities were removed keep loading; their fields are ignored. */
@@ -127,11 +138,15 @@ export class Progression {
  private lastSavedState?:string;
  /** The saved game changed elsewhere, so this tab stopped overwriting it. */
  conflict=false;
- /** `fresh`: a New Game whose old save could not be cleared: what is stored is not read, and the next save replaces it. */
- constructor(private inventory:WeaponInventory,private sim:Simulation,private storage?:Pick<Storage,'getItem'|'setItem'>,fresh=false){
+ private preserveCheckpoint=false;
+ get replacesCheckpoint(){return !!this.savedLocation||this.preserveCheckpoint;}
+ get canAutosave(){return !this.manualSavesOnly;}
+ /** A fresh game skips loading the old record. Production slots change only on a confirmed save. */
+ constructor(private inventory:WeaponInventory,private sim:Simulation,private storage?:Pick<Storage,'getItem'|'setItem'>,fresh=false,private manualSavesOnly=false,private activeSlot=1){
   try{
-   this.lastStored=storage?.getItem(KEY);
+   this.lastStored=storage?.getItem(checkpointKey(activeSlot));
    const data=readSave(this.lastStored);this.revision=saveRevision(data?.revision);
+   this.preserveCheckpoint=fresh&&manualSavesOnly&&data?.reset!==true&&validCheckpointLocation(data?.savedLocation);
    if(!data||fresh||data.reset===true)return;
    this.hadSave=true;
    // CPlayerInfo::m_nMoney is signed: the HUD draws a debt as -$%07d.
@@ -178,9 +193,12 @@ export class Progression {
    this.zones.load(data.zonesVisited);
    if(Array.isArray(data.tags))this.tags=data.tags.slice(0,200).filter((t:unknown)=>Array.isArray(t)&&typeof t[0]==='string'&&t[0].length<=64&&finite(t[1],255)&&Number.isInteger(t[1]));
    const saved=data.savedLocation;
-   if(saved&&[saved.x,saved.y,saved.z,saved.heading,saved.timeMinutes].every(v=>typeof v==='number'&&Number.isFinite(v))&&Math.abs(saved.x)<4000&&Math.abs(saved.y)<4000&&saved.z>-200&&saved.z<2000&&saved.timeMinutes>=0&&saved.timeMinutes<1440)this.savedLocation={x:saved.x,y:saved.y,z:saved.z,heading:saved.heading,timeMinutes:saved.timeMinutes,weekDay:Number.isInteger(saved.weekDay)&&saved.weekDay>=1&&saved.weekDay<=7?saved.weekDay:undefined,
-    armour:finite(saved.armour,255)?saved.armour:undefined,weather:readSavedWeather(saved.weather),extraColour:readSavedExtraColour(saved.extraColour),
-    ...(Number.isInteger(saved.area)&&saved.area>0&&saved.area<=18?{area:saved.area,enexStack:Array.isArray(saved.enexStack)?saved.enexStack.slice(0,8).filter((i:unknown)=>Number.isInteger(i)&&(i as number)>=0&&(i as number)<400):[]}:{})};
+   if(validCheckpointLocation(saved))this.savedLocation={x:saved.x,y:saved.y,z:saved.z,heading:saved.heading,timeMinutes:saved.timeMinutes,weekDay:typeof saved.weekDay==='number'&&Number.isInteger(saved.weekDay)&&saved.weekDay>=1&&saved.weekDay<=7?saved.weekDay:undefined,
+    armour:finite(saved.armour,255)?saved.armour:undefined,weather:readSavedWeather(saved.weather),extraColour:readSavedExtraColour(saved.extraColour),intro:readIntroCheckpoint(saved.intro),
+    storyUnavailable:saved.storyUnavailable===true?true:undefined,
+    ...(typeof saved.area==='number'&&Number.isInteger(saved.area)&&saved.area>0&&saved.area<=18?{area:saved.area,
+     enexStack:Array.isArray(saved.enexStack)?saved.enexStack.slice(0,8).filter(validEnexIndex):[],
+     enexLinks:Array.isArray(saved.enexLinks)?saved.enexLinks.slice(0,8).filter((pair:unknown)=>Array.isArray(pair)&&pair.length===2&&pair.every(validEnexIndex)):undefined}:{})};
    // The opening starts unarmed. Only a valid checkpoint restores the active slot.
    if(this.savedLocation&&Number.isInteger(data.selected))inventory.select(data.selected);
    this.savedMapVisibility=readSavedMapVisibility(data.mapVisibility);
@@ -321,6 +339,7 @@ export class Progression {
  /** Periodic save. Driving skill belongs to the native action/reaction counter, not distance traveled.
   * Legacy ride arguments remain accepted while old callers migrate to the counter. */
  tick(dt:number,_driving?:boolean,_arrested?:boolean){
+  if(!this.canAutosave)return;
   this.saveTime+=dt;if(this.saveTime>=5){this.saveTime=0;this.autosave();}
  }
  snapshot(){return {practice:this.inventory.practice.get(skillStatWeapon(this.inventory.selected))??0,skill:this.inventory.snapshot().skill,drivingSkill:this.drivingSkill,tags:this.tags};}
@@ -332,9 +351,24 @@ export class Progression {
   if(!this.storage)return;
   const ok=this.save();if(!ok&&!this.saveFailing)this.onSaveFailed?.(this.conflict?'conflict':'storage');this.saveFailing=!ok;
  }
+ checkpointSlots():CheckpointSlot[]|undefined{
+  if(!this.storage)return;
+  const storage=this.storage;
+  try{
+   return Array.from({length:CHECKPOINT_SLOT_COUNT},(_,i)=>{
+    const number=i+1,record=storage.getItem(checkpointKey(number)),data=readSave(record);
+    const occupied=data?.reset!==true&&validCheckpointLocation(data?.savedLocation);
+    const intro=occupied?readIntroCheckpoint(data.savedLocation.intro):undefined;
+    const mission=intro?.ryder?RYDER_CHECKPOINT_MISSIONS[intro.ryder-1]:intro?.loc?LOC_CHECKPOINT_MISSIONS[intro.loc-1]:intro?.smoke?SMOKE_CHECKPOINT_MISSIONS[intro.smoke-1]:
+     intro?INTRO_CHECKPOINT_MISSIONS[(intro.stage??1)-1]:undefined;
+    return {number,record,occupied,mission};
+   });
+  }catch{return undefined;}
+ }
  /** Save local progress only while the record still matches the one this session observed. */
- save(checkpoint?:{location:SavedLocation;storedCars?:Progression['storedCars'];mapVisibility?:SavedMapVisibility;buildingSwaps?:SavedBuildingSwaps}){
-  if(!this.storage||this.conflict)return false;
+ save(checkpoint?:{location:SavedLocation;storedCars?:Progression['storedCars'];mapVisibility?:SavedMapVisibility;buildingSwaps?:SavedBuildingSwaps},slot?:CheckpointSlot){
+  if(!this.canAutosave&&!checkpoint)return false;
+  if(!this.storage||(slot&&!checkpoint)||(this.conflict&&!slot))return false;
   try{
    const mapVisibility=checkpoint?.mapVisibility??this.savedMapVisibility;
    const buildingSwaps=checkpoint?checkpoint.buildingSwaps:this.savedBuildingSwaps;
@@ -359,18 +393,35 @@ export class Progression {
     flightSchoolStory:this.readFlightSchoolStory?this.readFlightSchoolStory()??null:this.flightSchoolStory,
     tags:this.tags,zonesVisited:this.zones.save(),storedCars:checkpoint?.storedCars??this.storedCars,mapVisibility,buildingSwaps,
    });
-   const current=this.storage.getItem(KEY);
+   const number=slot?.number??this.activeSlot,key=checkpointKey(number);
+   const current=this.storage.getItem(key);
    if(this.lastStored===undefined&&current===null)this.lastStored=null;
-   if(current!==this.lastStored){this.conflict=true;return false;}
-   if(state!==this.lastSavedState){
-    const revision=nextRevision(this.revision);
+   if(current!==(slot?slot.record:this.lastStored)){if(number===this.activeSlot)this.conflict=true;return false;}
+   if(slot||state!==this.lastSavedState){
+    const revision=nextRevision(slot?saveRevision(readSave(current)?.revision):this.revision);
     // Comparing an unchanged state takes one serialization. Only a changed state needs the revision appended.
     const text=`${state.slice(0,-1)},"revision":${revision}}`;
     if(text.length>MAX_SAVE_LENGTH)return false;
-    this.storage.setItem(KEY,text);
+    this.storage.setItem(key,text);
+    this.activeSlot=number;this.conflict=false;
     this.lastStored=text;this.lastSavedState=state;this.revision=revision;
    }
-   if(checkpoint){this.savedLocation=checkpoint.location;this.savedMapVisibility=mapVisibility;this.savedBuildingSwaps=buildingSwaps;this.killStats=kills;}
+   if(checkpoint){this.preserveCheckpoint=false;this.savedLocation=checkpoint.location;this.savedMapVisibility=mapVisibility;this.savedBuildingSwaps=buildingSwaps;this.killStats=kills;}
+   return true;
+  }catch{return false;}
+ }
+ /** Delete Game must not remove a checkpoint replaced by another tab since the title loaded. */
+ deleteCheckpoint(slot?:CheckpointSlot){
+  const storage=this.storage;if(!storage||(slot?!slot.occupied:!this.savedLocation||this.conflict))return false;
+  try{
+   const number=slot?.number??this.activeSlot,key=checkpointKey(number),current=storage.getItem(key);
+   if(current!==(slot?slot.record:this.lastStored)){if(number===this.activeSlot)this.conflict=true;return false;}
+   const reset=JSON.stringify({version:1,revision:nextRevision(saveRevision(readSave(current)?.revision)),reset:true});
+   storage.setItem(key,reset);
+   if(number===this.activeSlot){
+    if(!slot)this.storage=undefined;
+    this.conflict=true;
+   }
    return true;
   }catch{return false;}
  }
@@ -381,10 +432,10 @@ export class Progression {
   if(!storage)return true;
   try{
    // Keep the revision advancing across a reset, including when the menu belongs to an older tab.
-   const revision=nextRevision(saveRevision(readSave(storage.getItem(KEY))?.revision));
+   const key=checkpointKey(this.activeSlot),revision=nextRevision(saveRevision(readSave(storage.getItem(key))?.revision));
    const reset=JSON.stringify({version:1,revision,reset:true});
-   storage.setItem(KEY,reset);
-   return storage.getItem(KEY)===reset;
+   storage.setItem(key,reset);
+   return storage.getItem(key)===reset;
   }catch{return false;}
  }
 }

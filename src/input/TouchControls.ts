@@ -305,6 +305,8 @@ export class TouchControls {
  /** Through a scope, the two fingers on the look side pinching the zoom, and how far apart they were last. */
  private pinch?:{a:number;b:number;spread:number};private lookFingers=new Map<number,{x:number;y:number}>();
  private held=new Map<number,{code:string;element:HTMLElement}>();
+ private swipeCancels=new Map<HTMLElement,()=>void>();
+ private cancelWeaponPress=()=>{};
  private context:{action:string;element:HTMLButtonElement}[]=[];
  private latched=new Set<string>();
  private buttons:{spec:ButtonSpec;element:HTMLButtonElement}[]=[];
@@ -419,7 +421,9 @@ export class TouchControls {
   const slot=parent.querySelector<HTMLElement>('.weapon-slot');
   const openArsenal=actions.arsenal;
   if(slot){let press:{id:number;x:number;at:number;timer?:number;held:boolean}|undefined;
+   this.cancelWeaponPress=()=>{if(!press)return;window.clearTimeout(press.timer);press=undefined;};
    slot.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();capture(slot,e.pointerId);
+    if(press)return;
     const p={id:e.pointerId,x:e.clientX,at:openArsenal?performance.now():0,held:false,timer:openArsenal?window.setTimeout(()=>{p.held=true;openArsenal();},ARSENAL_HOLD_MS):undefined};press=p;},options);
    slot.addEventListener('pointerup',e=>{if(press?.id!==e.pointerId)return;const p=press;press=undefined;window.clearTimeout(p.timer);
     // A hold whose timer a long frame kept waiting is still a hold.
@@ -471,6 +475,9 @@ export class TouchControls {
   this.setMode('foot');
   // The screen's shape picks the layout file, and a turn or the browser's bars change it.
   window.addEventListener('resize',()=>this.place(),options);
+  const interrupt=()=>{this.releaseButtonsAndStick();this.releaseLook();};
+  window.addEventListener('blur',interrupt,options);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)interrupt();},options);
   // Tilt steering reads the device's orientation (the port's accelerometer option).
   window.addEventListener('deviceorientation',e=>{this.orientation={beta:e.beta,gamma:e.gamma};this.steer();},options);
   // Gyro aiming reads the rate the device turns at, while aiming on foot or through a scope (gyroAim).
@@ -507,6 +514,7 @@ export class TouchControls {
  }
  private releaseElement(element:HTMLElement){
   for(const [id,held] of this.held)if(held.element===element)this.releaseButton(id,false);
+  this.swipeCancels.get(element)?.();
   element.classList.remove('on');
  }
  /** On foot, through a scope, swimming, at the wheel, flying or watching a scene: the other modes' buttons are hidden,
@@ -516,6 +524,7 @@ export class TouchControls {
   if(this.editing){this.editing.mode=mode;return;}
   if(mode===this.mode)return;
   this.mode=mode;this.element.dataset.mode=mode;
+  if(mode!=='foot'&&mode!=='scope')this.cancelWeaponPress();
   if(mode==='cutscene'){this.releaseStick();this.releaseLook();}
   else if(mode==='vehicle'&&this.settings.steering==='arrows')this.releaseStick();
   this.showButtons();this.steer();this.place();
@@ -530,25 +539,26 @@ export class TouchControls {
   * the turret actions from those). */
  private carGunButton(spec:ButtonSpec,button:HTMLButtonElement,options:AddEventListenerOptions){
   let finger:{id:number;x:number;y:number;moved:boolean}|undefined;const keys=['Numpad4','Numpad6','Numpad8','Numpad2'];
-  const stick=(x:number,y:number)=>{this.input.carGunStick=x||y?{x,y}:undefined;
+  const stick=(x:number,y:number,canceled=false)=>{this.input.carGunStick=x||y?{x,y}:undefined;
    const want=new Set([...x<-.5?['Numpad4']:[],...x>.5?['Numpad6']:[],...y<-.5?['Numpad8']:[],...y>.5?['Numpad2']:[]]);
-   for(const key of keys)if(want.has(key))this.input.hold(key);else this.input.release(key);};
+   for(const key of keys)if(want.has(key))this.input.hold(key);else if(canceled)this.input.cancel(key);else this.input.release(key);};
   button.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();capture(button,e.pointerId);
    if(this.editing||finger)return;finger={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false};button.classList.add('on');this.buzz();},options);
   button.addEventListener('pointermove',e=>{if(e.pointerId!==finger?.id)return;
    const dx=e.clientX-finger.x,dy=e.clientY-finger.y,reach=Math.max(24,button.getBoundingClientRect().width);
    if(!finger.moved&&Math.hypot(dx,dy)<8)return;finger.moved=true;
    const clamp=(v:number)=>Math.max(-1,Math.min(1,v/reach));stick(clamp(dx),clamp(dy));},options);
-  const up=(e:PointerEvent)=>{if(e.pointerId!==finger?.id)return;const tapped=!finger.moved&&e.type==='pointerup';finger=undefined;button.classList.remove('on');stick(0,0);
+  const up=(e:PointerEvent)=>{if(e.pointerId!==finger?.id)return;const canceled=e.type!=='pointerup',tapped=!finger.moved&&!canceled;finger=undefined;button.classList.remove('on');stick(0,0,canceled);
    if(tapped){this.input.hold(spec.code);this.input.releaseAfterFrame(spec.code);}};
   for(const type of POINTER_END)button.addEventListener(type,up,options);
-  this.dropCarGun=()=>{if(finger){finger=undefined;button.classList.remove('on');stick(0,0);}};
+  this.dropCarGun=()=>{if(finger){finger=undefined;button.classList.remove('on');stick(0,0,true);}};
  }
  private dropCarGun=()=>{};
  /** A button swiped either way (the Radio): a tap or a swipe to the right presses `code` for a frame, one to the left
   * past a third of the button's width `back`; decided as the finger lifts. Adjusting, it is dragged like the rest. */
  private swipeButton(spec:ButtonSpec,back:string,button:HTMLButtonElement,options:AddEventListenerOptions){
   const fingers=new Map<number,{x:number;y:number}>();
+  this.swipeCancels.set(button,()=>{fingers.clear();button.classList.remove('on');});
   button.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();capture(button,e.pointerId);
    if(this.editing){this.drag(e,spec,button);return;}
    fingers.set(e.pointerId,{x:e.clientX,y:e.clientY});button.classList.add('on');this.buzz();},options);
@@ -615,7 +625,7 @@ export class TouchControls {
   const asked=new Set(actions);
   // A script menu up (its arrows asked): the menu's own lines take taps, and its buttons move under the left thumb.
   const menu=asked.has('MENU_SELECT'),menuChanged=(this.element.dataset.menu==='on')!==menu;
-  if(menuChanged){if(menu){this.element.dataset.menu='on';this.releaseStick();this.releaseLook();}else delete this.element.dataset.menu;}
+  if(menuChanged){if(menu){this.element.dataset.menu='on';this.cancelWeaponPress();this.releaseStick();this.releaseLook();}else delete this.element.dataset.menu;}
   // A rhythm game's arrows stand where the pad's buttons do, which give way while they are up, as a menu's do.
   const rhythm=asked.has('RHYTHM_UP'),rhythmChanged=(this.element.dataset.rhythm==='on')!==rhythm;
   if(rhythmChanged){if(rhythm)this.element.dataset.rhythm='on';else delete this.element.dataset.rhythm;}
@@ -666,6 +676,8 @@ export class TouchControls {
  }
  private releaseButtonsAndStick(){
   this.dropCarGun();
+  this.cancelWeaponPress();
+  for(const cancel of this.swipeCancels.values())cancel();
   for(const {code,element} of this.held.values()){this.input.cancel(code);element.classList.remove('on');}
   for(const code of this.latched)this.input.cancel(code);
   this.held.clear();this.latched.clear();

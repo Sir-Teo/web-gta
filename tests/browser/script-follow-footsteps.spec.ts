@@ -14,6 +14,31 @@ async function walkTo(page:Page,point:{x:number;y:number;z:number},precision=fal
  },point),{timeout:15000,message:`Walk to ${point.x}, ${point.y}, ${point.z}`}).toBeLessThan(precision ? .25 : .8);
 }
 
+test('a scripted follower advances its sequence when the player dies',async({page})=>{
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const handle=await page.evaluate(()=>{
+  const m=(window as any).__game.missionForProfiling(),p=m.runtime.world.pedPosition(1);
+  return m.peds.create(5,195,{...p,x:p.x+3});
+ });
+ await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),handle);
+ await page.evaluate(h=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),crowd=g.pedestrians(),ped=m.peds.entity(h);
+  crowd.giveSequence(ped,[
+   {kind:'gotoPed',target:1,radius:1.4,seconds:Infinity,follow:true,footsteps:true},
+   {kind:'standStill',seconds:Infinity},
+  ],false);
+ },handle);
+ const progress=()=>page.evaluate(h=>{
+  const g=(window as any).__game;
+  return g.pedestrians().sequenceProgress(g.missionForProfiling().peds.entity(h));
+ },handle);
+ expect(await progress()).toBe(0);
+ await page.evaluate(()=>{(window as any).__game.sim.player.health=0;});
+ await expect.poll(progress,{timeout:2000}).toBe(1);
+});
+
 for(const obstacle of ['fixed wall','script object'] as const)test(`a scripted follower takes the leader’s route around a ${obstacle}`,async({page})=>{
  await page.goto('/models.html');
  const result=await page.evaluate(async obstacle=>{
@@ -29,7 +54,7 @@ for(const obstacle of ['fixed wall','script object'] as const)test(`a scripted f
   const sim=new Simulation(),scene=new THREE.Scene();
   const crowd=new WorldPedestrians(sim,scene,new URL('/play/world/',location.href).href,()=>undefined);
   try{
-   const x=2490,z=1680,feet=12.5;
+   const x=2490,z=1680,feet=12.55;
    sim.world.createCollider(RAPIER.ColliderDesc.cuboid(20,.5,20).setTranslation(x,12,z));
    const wall=RAPIER.ColliderDesc.cuboid(.2,1.5,2);
    if(obstacle==='script object'){
@@ -41,13 +66,15 @@ for(const obstacle of ['fixed wall','script object'] as const)test(`a scripted f
    const lead=(dx:number,dz:number)=>{sim.player.position={x:x+dx,y:feet,z:z+dz};};
    const follower=await crowd.spawnScripted('MALE01',{x,y:feet,z},0);
    if(!follower)throw new Error('Could not spawn the scripted follower');
+   follower.areaCode=5;
    crowd.resolveScriptPed=handle=>handle===1?'player':undefined;
    const next=scriptedPedOrder({kind:'followFootsteps',target:1},{self:()=>({x,y:-z,z:feet}),ped:()=>({x,y:-z,z:feet})});
    if(!next)throw new Error('Could not build TASK_FOLLOW_FOOTSTEPS');
    const step=(frames:number)=>{for(let i=0;i<frames;i++){crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();}};
-   lead(0,5);step(10);
-   crowd.giveOrder(follower,next);step(33);
-   lead(2,5);step(11);
+   lead(0,6);step(10);
+   crowd.giveOrder(follower,next);step(153);
+   // Give the follower a clear approach to the corner before sight of the leader is lost.
+   lead(2.5,6);step(2);
    lead(3,2.5);step(360);
    const at=follower.actor.player.position;
    return {x:at.x-x,z:at.z-z};

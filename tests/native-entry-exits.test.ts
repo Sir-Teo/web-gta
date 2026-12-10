@@ -108,6 +108,28 @@ test('TransitionStarted warps a far spawn point and links the interior back to t
  enex.finishStep(false);enex.finishStep(false);enex.arrived();expect(enex.stack).toEqual([]);
 });
 
+test('a Johnson house checkpoint restores the route out through the same door',()=>{
+ const enex=new EntryExitManager(worldRows(),()=>.9);
+ const outside=enex.pool.find(e=>e.name==='CARLS'&&e.area===0)!,inside=outside.link!;
+ expect(enex.restoreStack([enex.pool.indexOf(inside)])).toBe(inside);
+ expect(enex.enteredBy).toBe(outside);
+ expect(enex.update({position:entryExitPosition(inside),canStartMission:true},12)?.spawn).toBe(outside);
+ enex.arrived();
+ expect(enex.stack).toEqual([]);
+});
+
+test('a shared interior checkpoint restores the particular entrance used to get inside',()=>{
+ const rows=worldRows(),enex=new EntryExitManager(rows,()=>.9);
+ const entrances=enex.pool.filter(e=>e.name==='AMMUN1'&&e.area===0&&e.link);
+ const outside=entrances[1],inside=outside.link!;
+ expect(enex.update({position:entryExitPosition(outside),canStartMission:true},12)?.spawn).toBe(inside);
+ enex.arrived();
+ const restored=new EntryExitManager(rows,()=>.9);
+ const index=enex.pool.indexOf(outside),insideIndex=enex.pool.indexOf(inside);
+ expect(restored.restoreStack([insideIndex],[[insideIndex,index-1],...enex.saveStackLinks()])).toBe(restored.pool[insideIndex]);
+ expect(restored.update({position:entryExitPosition(inside),canStartMission:true},12)?.spawn).toBe(restored.pool[index]);
+});
+
 test('the atrium walk-in fades over 1 s behind a 4-unit door walk', () => {
  const enex=new EntryExitManager(worldRows(),()=>.9);
  const atrium=enex.pool.find(e=>e.name==='ATRIUMX'&&e.area===0)!;

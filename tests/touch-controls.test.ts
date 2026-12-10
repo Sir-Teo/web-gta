@@ -20,6 +20,10 @@ test('the touch stick reads as an analog stick, and held buttons read as their k
  input.stick={x:1,y:0};input.hold('KeyW');expect(input.axes()).toEqual({x:1,y:1,forward:true,back:false,touchStick:true});
  input.release('KeyW');input.hold('KeyS');expect(input.axes()).toEqual({x:1,y:-1,forward:false,back:true,touchStick:true});
  input.hold('KeyW');expect(input.axes()).toMatchObject({forward:true,back:true});expect(input.vehiclePedals()).toEqual({accelerate:1,reverse:1});input.release('KeyW');input.release('KeyS');
+ // A pedal overrides the stick's longitudinal direction instead of inadvertently pressing the opposite pedal.
+ input.stick={x:.4,y:-.8};input.hold('KeyW');expect(input.axes()).toMatchObject({x:.4,y:1,forward:true,back:false});
+ input.hold('KeyS');expect(input.axes()).toMatchObject({x:.4,y:0,forward:true,back:true});
+ input.release('KeyW');input.stick={x:.4,y:.8};expect(input.axes()).toMatchObject({x:.4,y:-1,forward:false,back:true});input.release('KeyS');
  input.stick=undefined;input.hold('KeyF');expect(input.down('KeyF')).toBe(true);expect(input.consume('KeyF')).toBe(true);expect(input.consume('KeyF')).toBe(false);
  input.release('KeyF');expect(input.down('KeyF')).toBe(false);
  input.tap('KeyM');expect(input.down('KeyM')).toBe(false);expect(input.consume('KeyM')).toBe(true);

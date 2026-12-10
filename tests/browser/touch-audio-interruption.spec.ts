@@ -60,6 +60,7 @@ test('later touches recover mission audio when the first resume attempts are blo
  for(const attempts of [1,2]){
   await page.touchscreen.tap(560,120);
   await expect.poll(state,{timeout:5000}).toMatchObject({context:'suspended',attempts,playable:true});
+  await page.waitForTimeout(10);
  }
  await page.touchscreen.tap(560,120);
  await expect.poll(state).toMatchObject({context:'running',attempts:3,playable:true});

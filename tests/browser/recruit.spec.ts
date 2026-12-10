@@ -17,7 +17,7 @@ test('Grove crew recruitment follows, fights and disbands',async({page})=>{
   const out:Record<string,unknown>={};
   try{
    for(let i=0;i<300&&!crowd.snapshot().people.some((p:any)=>p.gang===1);i++){crowd.update(i*1600);await new Promise(r=>setTimeout(r,20));}
-   const tick=()=>{crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();};
+   const tick=()=>{law.tick(1/60);crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();};
    for(let i=0;i<30;i++)tick();
    const mark=crowd.snapshot().people.find((p:any)=>p.gang===1);
    if(!mark)throw new Error('No Families member');
@@ -60,12 +60,15 @@ test('Grove crew recruitment follows, fights and disbands',async({page})=>{
    for(let i=0;i<600;i++)tick();
    const back=homie();
    out.cameBack=back?Math.hypot(back.position.x-sim.player.position.x,back.position.z-sim.player.position.z):null;
-   // A one-star officer wades in with the nightstick: the crew answers it.
-   law.setLevel(1);
-   for(let i=0;i<300&&!crowd.snapshot().people.some((p:any)=>p.officer);i++){crowd.update(200000+i*1600);await new Promise(r=>setTimeout(r,10));}
+    // Isolate the one-star nightstick encounter from random street traffic and long-range gunfire.
+    crowd.removeAllRandomPeds();crowd.meleeRandom=()=>.25;
+    law.setLevel(1);
+    const officer=await crowd.spawnOfficer('lapd1',22,{x:sim.player.position.x+4,y:sim.player.position.y,z:sim.player.position.z},-Math.PI/2);
+   if(officer===false)throw new Error('Could not create the pursuit officer');
    let bloodied=false;
    for(let i=0;i<1500&&!bloodied;i++){if(i%60===0)sim.player.health=100;tick();bloodied=crowd.snapshot().people.some((p:any)=>p.officer&&p.health<100);}
    out.brawl=bloodied;
+   out.nightstick=sim.damageEvents.some((hit:{weapon:number})=>hit.weapon===3);
    out.dismissed=crowd.disbandGroup();
    out.crewLeft=crowd.snapshot().people.filter((p:any)=>p.follow).length;
    return out;
@@ -78,6 +81,7 @@ test('Grove crew recruitment follows, fights and disbands',async({page})=>{
  expect(result.stayedMoved).toBeLessThan(1.5);
  expect(result.follow).toBe('follow');
  expect(result.cameBack).toBeLessThan(12);
+ expect(result.nightstick).toBe(true);
  expect(result.brawl).toBe(true);
  expect(result.dismissed).toBe(true);
  expect(result.crewLeft).toBe(0);

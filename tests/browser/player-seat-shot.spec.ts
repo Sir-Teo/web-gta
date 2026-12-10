@@ -35,9 +35,9 @@ test('NPC vehicle-head hits reach seated CJ, absorb armour and respect his scrip
     const id=await crowd.spawnOfficer('lapd1',22,{x:q.source.x,y:q.source.y-1.6,z:q.source.z},0),cop=crowd.people.find((p:any)=>p.id===id);if(!cop?.weapon)throw Error('Missing cop muzzle fixture');cop.mission=true;cop.gunAccuracy=100;
     const eye={...cop.actor.player.position,y:cop.actor.player.position.y+1.6},offset=new THREE.Vector3(q.aim.x-eye.x,q.aim.y-eye.y,q.aim.z-eye.z);
     sim.player.health=100;sim.player.armour=50;
-    let steps=0;for(;steps<180&&sim.player.armour===50;steps++)crowd.stepPedGun(cop,cop.weapon,eye,q.aim,offset,[v],1/30,true);
+    let steps=0;for(;steps<180&&sim.player.armour===50;steps++)crowd.stepPedGun(cop,cop.weapon,eye,q.aim,[v],1/30,true);
     const hitArmour=sim.player.armour,copPiece=sim.damageEvents.at(-1)?.piece;m.runtime.world.setPedCanBeShotInVehicle(1,false);sim.player.health=100;sim.player.armour=50;const carBefore=v.health;
-    for(let i=0;i<60;i++)crowd.stepPedGun(cop,cop.weapon,eye,q.aim,offset,[v],1/30,true);
+    for(let i=0;i<60;i++)crowd.stepPedGun(cop,cop.weapon,eye,q.aim,[v],1/30,true);
     realCop={steps,hitArmour,copPiece,protectedArmour:sim.player.armour,protectedHealth:sim.player.health,carBefore,carAfter:v.health};crowd.removeScripted(cop);
    }
    m.runtime.world.setPedCanBeShotInVehicle(1,true);

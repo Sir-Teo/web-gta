@@ -4,6 +4,8 @@ import type {Page} from '@playwright/test';
  * free roam, with the screen faded back in. */
 export async function endStoryMission(page:Page){
  await page.waitForFunction(()=>(window as any).__game?.missionForProfiling()?.runtime.active.some((a:any)=>a.thread.base>0&&a.thread.name==='INTRO'),undefined,{timeout:60000}).catch(()=>{});
+ // Let the host observe INTRO before this test-only termination, so its opening transition is released normally.
+ await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
  await page.evaluate(()=>{
   const r=(window as any).__game.missionForProfiling().runtime;
   for(const slot of [...r.active])if(slot.thread.base>0)r.terminateAllWithName(slot.thread.name);

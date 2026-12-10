@@ -109,8 +109,11 @@ const worldPackedOnly = (): Plugin => {
 export default defineConfig({
   base: process.env.BASE_PATH || '/',
   plugins: [localWorkshopLinks(), rapierWasmFile(), serviceWorker(), worldPackedOnly()],
-  // Playwright sets this only in its server process; avoid sharing optimizer state with the editor.
-  cacheDir: process.env.PLAYWRIGHT_TEST ? 'node_modules/.vite-browser-tests' : 'node_modules/.vite',
+  // Browser runs must not reload mid-scenario or share optimizer state with another server.
+  ...(process.env.PLAYWRIGHT_TEST ? {
+    cacheDir: `node_modules/.vite-browser-tests-${process.env.PLAYWRIGHT_TEST}`,
+    server: { watch: null, hmr: false },
+  } : {}),
   build: {
     target: 'es2022',
     rollupOptions: {

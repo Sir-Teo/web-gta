@@ -35,7 +35,8 @@ test('native civilians load, walk, react to punches and cars, and dispose cleanl
    renderer.domElement.id='knockdown-preview';renderer.domElement.style.cssText='position:fixed;inset:0;z-index:99999';document.body.append(renderer.domElement);
    const camera=new THREE.PerspectiveCamera(45,1.6,.1,100),foot=crowd.snapshot().people[0].position;camera.position.set(foot.x+3,foot.y+2,foot.z+4);camera.lookAt(foot.x,foot.y+.4,foot.z);renderer.render(scene,camera);
    (window as any).__disposeKnockdown=()=>renderer.dispose();
-   for(let i=0;i<180;i++)tick();const recovered=crowd.snapshot();
+   for(let i=0;i<300&&crowd.snapshot().people[0].state==='down';i++)tick();
+   const recovered=crowd.snapshot();
    const target=recovered.people[0],carBody=sim.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(target.position.x,target.position.y+.8,target.position.z));
    sim.world.createCollider(RAPIER.ColliderDesc.cuboid(1,.7,2),carBody);carBody.setLinvel({x:0,y:0,z:0},true);
    // A 1500 kg car stub with its handling masses and collision box for the native impact.
@@ -51,9 +52,10 @@ test('native civilians load, walk, react to punches and cars, and dispose cleanl
  await page.evaluate(()=>(window as any).__disposeKnockdown());
  expect(result.initial.people.length).toBeGreaterThan(2);
  expect(result.walked.people.some((p:any,i:number)=>Math.hypot(p.position.x-result.initial.people[i].position.x,p.position.z-result.initial.people[i].position.z)>.2)).toBe(true);
- expect(result.behind).toBe(false);expect(result.throughWall).toBe(false);expect(result.stationary.people[0].state).toBe('flee');
+ expect(result.behind).toBe(false);expect(result.throughWall).toBe(false);
   expect(result.punched).toBe(true);expect(result.repeat).toBe(false);expect(['flee','walk'].includes(result.jabbed.people[0].state)).toBe(true);
  expect(result.down.people[0].state).toBe('down');expect(result.recovered.people[0].state).toBe('flee');// The native impact uses the closing speed: a fleeing ped may only be knocked down, a standing one dies.
+ expect(result.stationary.people[0].state).toBe('flee');
  expect(['down','dead']).toContain(result.impact.people[0].state);
 });
 

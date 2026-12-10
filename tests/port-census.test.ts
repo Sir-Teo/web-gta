@@ -27,4 +27,6 @@ test('the census inventories every command of the original script and ranks the 
  // The mission-audio slots and the mission-passed tune have a host that plays them (the iOS port's SCRIPT and BEATS packs).
  for(const name of ['LOAD_MISSION_AUDIO','PLAY_MISSION_AUDIO','CLEAR_MISSION_AUDIO'])expect(census.queue.find((q:any)=>q.name===name)).toBeUndefined();
  expect(census.queue.find((q:any)=>q.name==='PLAY_MISSION_PASSED_TUNE')).toBeUndefined();
+ // The main host wires REQUEST_COLLISION by a named function reference, not an inline callback.
+ expect(census.queue.find((q:any)=>q.name==='REQUEST_COLLISION')).toBeUndefined();
 },130000);

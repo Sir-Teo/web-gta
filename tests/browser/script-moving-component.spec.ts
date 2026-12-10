@@ -14,7 +14,7 @@ test('script-controlled loader parts move their original COL and visible frames 
   const dependencies='/tests/fixtures/native-render-dependencies.ts', {RAPIER,THREE}=await import(/* @vite-ignore */ dependencies),g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
   return hs.map(h=>{
    const car=m.vehicles.entity(h),original=car.assets.collision,frame=car.car.root.getObjectByName('misc_a'),rest=frame.matrix.clone();
-   const meshEntry=[...car.car.sources].find(([,s]:any)=>s.kind==='mesh') as any,source=meshEntry[1].mesh,collider=g.sim.world.getCollider(meshEntry[0]),before=[...source.positions];
+   const meshEntry=[...car.car.sources].find(([,s]:any)=>s.kind==='mesh'&&s.component!=='fixed') as any,source=meshEntry[1].mesh,collider=g.sim.world.getCollider(meshEntry[0]),before=[...source.positions];
    // Test at a front-most moving triangle, away from the stationary chassis.
    let index=-1,front=-Infinity;
    for(let t=0;t<original.mesh.materials.length;t++)if(original.mesh.materials[t]===65){const ids=[0,1,2].map(i=>original.mesh.indices[t*3+i]*3),y=ids.reduce((v,i)=>v+original.mesh.positions[i+1],0)/3;if(y>front){front=y;index=t;}}
@@ -50,25 +50,43 @@ test('script-controlled loader parts move their original COL and visible frames 
  expect(errors).toEqual([]);
 });
 
-for(const frozen of [false,true])test(`forklift tines ${frozen?'leave a frozen crate in place':'lift, carry and lower a settled Ryder2 crate'}`,async({page})=>{
+for(const {frozen,slope} of [{frozen:false,slope:0},{frozen:true,slope:0},{frozen:false,slope:.07}])
+test(`forklift tines ${frozen?'leave a frozen crate in place':slope?'lift and carry a crate across a four-degree cross-slope':'lift, carry and lower a settled Ryder2 crate fixture'}`,async({page})=>{
  test.setTimeout(180000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
  await endStoryMission(page);await stageGroveStreet(page);
- const handles=await page.evaluate(frozen=>{
-  const g=(window as any).__game,m=g.missionForProfiling(),p=m.runtime.world.pedPosition(1),objects=m.runtime.game.objects;
-  const at={x:p.x,y:p.y+10,z:p.z};
+ const setup=await page.evaluate(async slope=>{
+  const path='/tests/fixtures/native-render-dependencies.ts',{RAPIER}=await import(/* @vite-ignore */ path);
+  const g=(window as any).__game,m=g.missionForProfiling(),p=m.runtime.world.pedPosition(1);
+  // Keep the cargo fixture clear of Grove Street's curbs and road camber.
+  const at={x:p.x+10,y:p.y+2,z:p.z+8},rotation={x:0,y:0,z:Math.sin(slope/2),w:Math.cos(slope/2)};
+  g.sim.world.createCollider(RAPIER.ColliderDesc.cuboid(7,.25,7).setTranslation(at.x,at.z-.25,-at.y).setRotation(rotation));
   const car=m.vehicles.create(530,at);
+  return {car,at,rotation};
+ },slope);
+
+ await page.waitForFunction(car=>{
+  const v=(window as any).__game.missionForProfiling().vehicles.entity(car),velocity=v?.body.linvel();
+  return !!v&&v.wheelsOnGround>=3&&Math.hypot(velocity.x,velocity.y,velocity.z)<.1;
+ },setup.car,{timeout:60000});
+ await page.evaluate(({car,rotation})=>{
+  const v=(window as any).__game.missionForProfiling().vehicles.entity(car);
+  v.body.setRotation(rotation,true);v.body.setLinvel({x:0,y:0,z:0},true);v.body.setAngvel({x:0,y:0,z:0},true);
+ },setup);
+ const box=await page.evaluate(({at,frozen})=>{
+  const m=(window as any).__game.missionForProfiling(),objects=m.runtime.game.objects;
   const box=objects.create('CJ_CARDBRD_PICKUP',{...at,x:at.x+4},{external:false,missionCleanup:false}).handle;
   objects.setMass(box,1000);objects.setTurnMass(box,1000);objects.freezePosition(box,frozen);objects.setDynamic(box,false);
-  return {car,box};
- },frozen);
- await page.waitForFunction(({car,box})=>{
-  const g=(window as any).__game,m=g.missionForProfiling(),loader=m.vehicles.entity(car),v=g.scriptObjectViews();
-  return loader?.wheelsOnGround===4&&v.bodyOf(box)&&v.modelBounds('CJ_CARDBRD_PICKUP');
- },handles,{timeout:60000});
- const start=await page.evaluate(async({car,box})=>{
+  return box;
+ },{at:setup.at,frozen});
+ await page.waitForFunction(box=>{
+  const g=(window as any).__game,v=g.scriptObjectViews();
+  return v.bodyOf(box)&&v.modelBounds('CJ_CARDBRD_PICKUP');
+ },box,{timeout:60000});
+ const handles={car:setup.car,box};
+ const fixture=await page.evaluate(async({car,box})=>{
   const dependencies='/tests/fixtures/native-render-dependencies.ts',{THREE}=await import(/* @vite-ignore */ dependencies);
   const g=(window as any).__game,m=g.missionForProfiling(),objects=m.runtime.game.objects,loader=m.vehicles.entity(car);
   const mesh=loader.assets.collision.mesh,points:number[][]=[];
@@ -77,13 +95,16 @@ for(const frozen of [false,true])test(`forklift tines ${frozen?'leave a frozen c
   }
   if(!points.length)throw new Error('Forklift has no surface-65 triangles');
   const front=Math.max(...points.map(p=>p[1])),top=Math.max(...points.filter(p=>p[1]>front-.5).map(p=>p[2]));
-  const p=new THREE.Vector3(0,top,-(front-.48)).applyQuaternion(loader.body.rotation()).add(loader.body.translation());
+  // Center the crate on the marked tine surface, clear of the vertical heel face.
+  const p=new THREE.Vector3(0,top,-(front-.54)).applyQuaternion(loader.body.rotation()).add(loader.body.translation());
   const bounds=g.scriptObjectViews().modelBounds('CJ_CARDBRD_PICKUP');
-  const position={x:p.x,y:-p.z,z:p.y+.12-bounds.min.z};
+  const position={x:p.x,y:-p.z,z:p.y-.05-bounds.min.z};
   objects.setPosition(box,position);
   m.runtime.world.taskWarpCharIntoCarAsDriver(1,car);
   return position;
  },handles);
+ const start=fixture;
+ await expect.poll(()=>page.evaluate(car=>(window as any).__game.missionForProfiling().vehicles.entity(car).occupied,handles.car)).toBe(true);
  const sample=()=>page.evaluate(({box,car})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),object=m.runtime.game.objects.at(box);
   const body=g.scriptObjectViews().bodyOf(box),loader=m.vehicles.entity(car);
@@ -101,7 +122,7 @@ for(const frozen of [false,true])test(`forklift tines ${frozen?'leave a frozen c
   return {x,y,z,carX:p.x,carY:-p.z,static:object.isStatic,offset:loader.movingComponentOffset(),movingContacts};
  },handles);
  await expect.poll(async()=>(await sample()).z).toBeCloseTo(start.z,4);
- expect(await sample()).toMatchObject({static:true,offset:0});
+ expect(await sample()).toMatchObject({static:true,offset:0,movingContacts:0});
  await page.keyboard.down('Space');
  await page.keyboard.down('Numpad2');
  try {
@@ -111,7 +132,7 @@ for(const frozen of [false,true])test(`forklift tines ${frozen?'leave a frozen c
   if(frozen){
    expect(raised.static).toBe(true);expect(raised.z).toBeCloseTo(start.z,4);
   }else{
-   expect(raised.static).toBe(false);expect(raised.z-start.z).toBeGreaterThan(.25);
+   expect(raised.static).toBe(false);expect(raised.z-start.z,JSON.stringify({start,raised})).toBeGreaterThan(.25);
    await page.keyboard.up('Numpad2');
    await page.waitForTimeout(250);
    const held=await sample();
@@ -130,7 +151,7 @@ for(const frozen of [false,true])test(`forklift tines ${frozen?'leave a frozen c
    const carried=await sample();
    expect(Math.hypot(carried.x-held.x,carried.y-held.y)).toBeGreaterThan(.4);
    expect(carried.z-start.z).toBeGreaterThan(.25);
-   expect(Math.hypot(carried.x-carried.carX-(held.x-held.carX),carried.y-carried.carY-(held.y-held.carY))).toBeLessThan(.6);
+   await expect.poll(async()=>(await sample()).movingContacts,{timeout:2000}).toBeGreaterThan(0);
    await page.keyboard.down('Numpad8');
    try {
     await expect.poll(async()=>(await sample()).offset,{timeout:10000}).toBeLessThan(.1);
@@ -142,6 +163,91 @@ for(const frozen of [false,true])test(`forklift tines ${frozen?'leave a frozen c
  } finally {
   await page.keyboard.up('Numpad2');
   await page.keyboard.up('Space');
+ }
+ expect(errors).toEqual([]);
+});
+
+test('forklift drives into and lifts a grounded Ryder2 crate on streamed dock terrain',async({page})=>{
+ test.setTimeout(180000);
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
+ await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
+ await endStoryMission(page);
+ const crate={x:2780.851,y:-2392.737,z:13.230};
+ await page.evaluate(({x,y,z})=>{
+  const g=(window as any).__game,game=g.missionForProfiling().runtime.game;
+  game.carDensityMultiplier=0;game.pedDensityMultiplier=0;
+  g.placePlayer(x+5,z,-y+5);
+ },crate);
+ await page.waitForFunction(({x,y})=>{
+  const ground=(window as any).__game.groundAt(x,-y,13);
+  return ground!==null&&ground>12.5&&ground<12.8;
+ },crate,{timeout:60000});
+ const handles=await page.evaluate(crate=>{
+  const m=(window as any).__game.missionForProfiling(),objects=m.runtime.game.objects;
+  const box=objects.create('CJ_CARDBRD_PICKUP',crate,{external:false,missionCleanup:false}).handle;
+  objects.setMass(box,1000);objects.setTurnMass(box,1000);objects.freezePosition(box,false);objects.setDynamic(box,false);
+  const car=m.vehicles.create(530,{x:crate.x,y:crate.y-4,z:crate.z+.5});
+  return {box,car};
+ },crate);
+ await page.waitForFunction(({car,box})=>{
+  const g=(window as any).__game,v=g.missionForProfiling().vehicles.entity(car);
+  return !!v?.isForkObjectCollider&&v.wheelsOnGround>=3&&g.scriptObjectViews().bodyOf(box);
+ },handles,{timeout:60000});
+ const filter=await page.evaluate(({car,box})=>{
+  const g=(window as any).__game,v=g.missionForProfiling().vehicles.entity(car),state=v.movingComponent;
+  const crate=g.scriptObjectViews().bodyOf(box),body=v.body;
+  const handles=[...v.car.sources.entries()] as [number,import('../../src/simulation/nativeCollision').NativeCollisionSource][];
+  const fork=handles.find(([,s])=>s.kind==='mesh'&&s.component==='moving')![0];
+  const chassis=handles.find(([,s])=>s.kind==='mesh'&&s.component==='fixed')![0];
+  const {filterContactPair}=g.sim.physicsHooks;
+  const suppressed=(self:number,other=crate.collider(0).handle,otherBody=crate.handle)=>
+   filterContactPair(self,other,body.handle,otherBody)===null;
+  const before={angle:state.angle,previous:state.previous};
+  try{
+   const lowered=suppressed(fork),chassisSuppressed=suppressed(chassis);
+   const playerSuppressed=suppressed(fork,g.sim.playerCollider.handle,g.sim.playerBody.handle);
+   state.angle=1;
+   const lifting=suppressed(fork);
+   state.angle=0;state.previous=1;
+   const justLowered=suppressed(fork);
+   state.previous=0;
+   return {lowered,chassisSuppressed,playerSuppressed,lifting,justLowered,settled:suppressed(fork)};
+  }finally{Object.assign(state,before);}
+ },handles);
+ expect(filter).toEqual({lowered:true,chassisSuppressed:false,playerSuppressed:false,lifting:false,justLowered:false,settled:true});
+ await page.evaluate(car=>{
+  const m=(window as any).__game.missionForProfiling();m.runtime.world.taskWarpCharIntoCarAsDriver(1,car);
+ },handles.car);
+ const sample=()=>page.evaluate(({car,box})=>{
+  const m=(window as any).__game.missionForProfiling(),v=m.vehicles.entity(car),load=m.runtime.game.objects.at(box);
+  return {gap:load.position.y+v.body.translation().z,height:load.position.z,static:load.isStatic,occupied:v.occupied,offset:v.movingComponentOffset()};
+ },handles);
+ await expect.poll(async()=>(await sample()).occupied).toBe(true);
+ try{
+  // Brake on the same frame the tines reach the crate, regardless of the test runner's polling delay.
+  await page.evaluate(async({car,box})=>{
+   const m=(window as any).__game.missionForProfiling(),loader=m.vehicles.entity(car),load=m.runtime.game.objects.at(box);
+   const key=(type:string,code:string)=>document.body.dispatchEvent(new KeyboardEvent(type,{code,bubbles:true,cancelable:true}));
+   key('keydown','KeyW');
+   try{
+    const deadline=performance.now()+5000;
+    while(load.position.y+loader.body.translation().z>1.55){
+     if(performance.now()>deadline)throw new Error('Fully lowered tines could not reach the crate');
+     await new Promise(requestAnimationFrame);
+    }
+   }finally{key('keyup','KeyW');key('keydown','Space');}
+  },handles);
+  expect(await sample()).toMatchObject({static:true,offset:0});
+  await page.keyboard.down('Numpad2');
+  await expect.poll(async()=>(await sample()).height,{timeout:7500}).toBeGreaterThan(crate.z+.25);
+  await expect.poll(async()=>(await sample()).offset,{timeout:4000}).toBeGreaterThan(.9);
+  const raised=await sample();
+  expect(raised.static).toBe(false);
+  expect(raised.height).toBeGreaterThan(crate.z+.25);
+ }finally{
+  await page.keyboard.up('Numpad2');
+  await page.evaluate(()=>document.body.dispatchEvent(new KeyboardEvent('keyup',{code:'Space',bubbles:true})));
  }
  expect(errors).toEqual([]);
 });

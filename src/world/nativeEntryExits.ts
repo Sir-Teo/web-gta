@@ -259,6 +259,26 @@ export class EntryExitManager {
  enteredBy?:EntryExit;
  /** RestorePlayerStuffDuringResurrection: ms_entryExitStackPosn = 0 and the ped's m_pEnex cleared. */
  clearStack(){this.stack.length=0;this.enteredBy=undefined;}
+ saveStackLinks():[number,number][]{
+  return this.stack.flatMap(door=>door.link?.link===door?[[this.pool.indexOf(door),this.pool.indexOf(door.link)]]:[]);
+ }
+ /** The native save also keeps door links. Old browser saves list only the interior side. */
+ restoreStack(indices:readonly number[],links:readonly [number,number][]=[]){
+  this.clearStack();
+  for(const i of indices){
+   const door=this.pool[i];if(!door)continue;
+   const saved=links.find(([inside,outside])=>inside===i&&this.pool[outside]?.link===door);
+   if(saved)door.link=this.pool[saved[1]];
+   else if(!door.link){
+    const incoming=this.pool.filter(candidate=>candidate.link===door);
+    if(incoming.length===1)door.link=incoming[0];
+   }
+   this.stack.push(door);
+  }
+  const door=this.stack.at(-1);
+  if(door)this.enteredBy=door.link??door;
+  return door;
+ }
  /** CEntryExitManager::AddEntryExitToStack (0x43E410). */
  private push(e:EntryExit){
   const top=e.link??e;

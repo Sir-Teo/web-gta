@@ -53,6 +53,15 @@ test('a phone drives with the stick at full lock and the Gas pedal',async({page}
  expect(await page.evaluate(()=>{const a=document.querySelector('.help-box')!.getBoundingClientRect(),b=document.querySelector('.radio-name')!.getBoundingClientRect();
   return a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top;})).toBe(false);
  await page.evaluate(()=>(window as any).__game.hud().help(''));
+ // A backward steering-stick deflection must not press the brake while the separate Gas pedal is held.
+ {const zone=(await page.locator('.touch-stick-zone').boundingBox())!,x=zone.x+zone.width/2,y=zone.y+zone.height/2;
+  const travel=Number(await page.locator('.touch-stick-zone').getAttribute('data-travel'));
+  await finger('.touch-stick-zone','pointerdown',x,y,21);await finger('.touch-stick-zone','pointermove',x,y+travel,21);
+  await press('.touch-button.gas:not([hidden])',22);
+  await expect.poll(()=>page.evaluate(()=>{const car=[...(window as any).__game.fleet().cars].find((c:any)=>c.occupied);return {accelerate:car.input.pedals.accelerate,brake:car.input.pedals.brake};}),{timeout:5000})
+   .toEqual({accelerate:255,brake:0});
+  await press('.touch-button.gas:not([hidden])',22,'pointerup');await finger('.touch-stick-zone','pointerup',x,y+travel,21);
+  await gameWait(.5);}
  const start=(await state()).nativeCar;
  // The car body's yaw, read from the car itself, so a bump into something later in the circle cannot hide the turn.
  const yaw=()=>page.evaluate(()=>{const q=[...(window as any).__game.fleet().cars].find((c:any)=>c.occupied).car.body.rotation();return Math.atan2(2*(q.w*q.y+q.x*q.z),1-2*(q.x*q.x+q.y*q.y));});

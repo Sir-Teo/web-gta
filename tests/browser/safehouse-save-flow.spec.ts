@@ -1,12 +1,13 @@
 import {test,expect,type Page} from '@playwright/test';
 import {writeFileSync} from 'node:fs';
 import {endStoryMission} from './freeRoam';
+import {ENEX} from '../../src/world/nativeEntryExits';
 
 const play=(page:Page)=>page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
 const saveMenu=(page:Page)=>page.getByRole('dialog',{name:'Save game'});
 const confirmSave=(page:Page)=>saveMenu(page).getByRole('button',{name:'Save checkpoint'}).click({timeout:15000});
-async function enterHouse(page:Page){
- await page.goto('/');await play(page);await endStoryMission(page);
+async function enterHouse(page:Page,url='/'){
+ await page.goto(url);await play(page);await endStoryMission(page);
  await page.waitForFunction(()=>{const s=(window as any).__game.state();return s.entryExits?.count===376&&s.player.grounded&&!s.terrainHold;},undefined,{timeout:60000});
  await page.evaluate(()=>{const g=(window as any).__game;g.placePlayer(2495.33,g.groundAt(2495.33,1690.75,16),1690.75);});
  await page.waitForFunction(()=>{const s=(window as any).__game.state();return s.lighting.area===3&&!s.entryExits.loading&&s.player.grounded&&s.fadeAlpha===0;},undefined,{timeout:120000});
@@ -47,6 +48,288 @@ test('a safehouse save waits for confirmation and cancellation releases the orig
  await expect(menu).toBeHidden();
  await expect.poll(read,{timeout:10000}).toMatchObject({health:25,paused:false,control:true,menuFinished:true,saved:false});
  expect(errors).toEqual([]);
+});
+
+test.describe('touch checkpoint',()=>{
+ test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
+ test('a confirmed branched save survives the page being hidden and reloads inside the safehouse',async({page})=>{
+  test.setTimeout(150000);
+  await page.addInitScript(()=>localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'stick',steeringChosen:true})));
+  const point=await enterHouse(page,'/?touch=1');
+  await page.evaluate(async([x,y,z]:number[])=>{
+   const path='/src/engine/ScmGameState.ts';
+   const {STAT_MISSIONS_PASSED,STAT_PROGRESS_MADE,STAT_RESPECT_MISSION}=await import(/* @vite-ignore */ path);
+   const game=(window as any).__game,floor=game.groundAt(x,-y,z+1);
+   if(floor===null)throw new Error('No safehouse floor beneath the save disc.');
+   game.sim.money=523;
+   const r=game.missionForProfiling().runtime;
+   for(const [id,value] of [[65,3],[448,2],[452,5],[453,1],[454,2],[455,1]])r.globals.setInt32(id*4,value,true);
+   for(const [stat,value] of [[STAT_MISSIONS_PASSED,11],[STAT_PROGRESS_MADE,11],[STAT_RESPECT_MISSION,41]])r.game.stats.set(stat,value);
+   r.world.setPedCoordinatesNoOffset(1,x,y,floor);
+  },point.pickup);
+  await saveMenu(page).getByRole('button',{name:'Save checkpoint'}).tap({timeout:15000});
+  await expect(saveMenu(page)).toBeHidden();
+  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation.intro))
+   .toEqual({stage:7,ryder:1,smoke:2,loc:1,tutorial:3,passes:11,progress:11,respect:41});
+  await page.evaluate(()=>{
+   Object.defineProperty(document,'hidden',{configurable:true,value:true});
+   document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.reload();
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:90000});
+  await page.waitForFunction(()=>{
+   const game=(window as any).__game,s=game?.state(),r=game?.missionForProfiling()?.runtime;
+   return s?.lighting.area===3&&s.player.grounded&&!s.terrainHold&&s.fadeAlpha===0&&game.sim.money===523&&
+    r&&r.globals.getInt32(452*4,true)===5&&r.globals.getInt32(453*4,true)===1&&r.globals.getInt32(454*4,true)===2&&r.globals.getInt32(455*4,true)===1&&
+    !r.active.some(({thread}:any)=>thread.name==='INTRO');
+  },undefined,{timeout:90000});
+  await page.evaluate(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   const [x,y,z]=[465,466,467].map(i=>r.globals.getFloat32(i*4,true));
+   r.world.setPedCoordinates(1,x,y,z);
+  });
+  await page.waitForFunction(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   return r.playerOnAMission()&&r.active.some(({thread}:any)=>thread.name==='RYDER3'&&thread.thisMustBeTheOnlyMissionRunning);
+  },undefined,{timeout:45000});
+ });
+
+ for(const ryder of [2,3] as const)
+ test(`${ryder===2?'Catalyst advances to Robbing Uncle Sam':'Robbing Uncle Sam retires the Ryder contact'} after touch reload`,async({page})=>{
+  test.setTimeout(150000);
+  await page.addInitScript(ryder=>{
+   localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'stick',steeringChosen:true}));
+   localStorage.setItem('web-gta.progress.v1',JSON.stringify({version:1,savedLocation:{
+    x:2495,y:-1680,z:13.3,heading:0,timeMinutes:600,
+    intro:{stage:7,ryder,tutorial:3,passes:7+ryder,progress:7+ryder,respect:ryder===2?37:42},
+   }}));
+  },ryder);
+  await page.goto('/?touch=1');
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:90000});
+  await page.waitForFunction(ryder=>{
+   const game=(window as any).__game,s=game?.state(),r=game?.missionForProfiling()?.runtime;
+   return s?.player.grounded&&s.fadeAlpha===0&&r?.globals.getInt32(453*4,true)===ryder;
+  },ryder,{timeout:90000});
+  if(ryder===3){
+   expect(await page.evaluate(async()=>{
+    const path='/src/simulation/nativeGangWeapons.ts',{gangWeapons}=await import(/* @vite-ignore */ path);
+    const r=(window as any).__game.missionForProfiling().runtime;
+    return {marker:r.globals.getInt32(436*4,true),upgraded:r.game.stats.get(310),weapons:gangWeapons(1),
+     active:r.active.some(({thread}:any)=>thread.name==='RYDER')};
+   })).toEqual({marker:0,upgraded:1,weapons:[22,32,0],active:false});
+   return;
+  }
+  await page.evaluate(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   const [x,y,z]=[465,466,467].map(i=>r.globals.getFloat32(i*4,true));
+   r.world.setPedCoordinates(1,x,y,z);
+  });
+  await page.waitForFunction(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   return r.playerOnAMission()&&r.active.some(({thread}:any)=>thread.name==='RYDER2'&&thread.thisMustBeTheOnlyMissionRunning);
+  },undefined,{timeout:45000});
+ });
+
+ test('a Wrong Side of the Tracks checkpoint launches Just Business on touch',async({page})=>{
+  test.setTimeout(150000);
+  await page.addInitScript(()=>{
+   localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'stick',steeringChosen:true}));
+   localStorage.setItem('web-gta.progress.v1',JSON.stringify({version:1,savedLocation:{
+    x:2495,y:-1680,z:13.3,heading:0,timeMinutes:900,
+    intro:{stage:6,smoke:3,tutorial:3,passes:9,progress:9,respect:34},
+   }}));
+  });
+  await page.goto('/?touch=1');
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:90000});
+  await page.waitForFunction(()=>{
+   const game=(window as any).__game,s=game?.state(),r=game?.missionForProfiling()?.runtime;
+   return s?.player.grounded&&s.fadeAlpha===0&&r?.globals.getInt32(454*4,true)===3;
+  },undefined,{timeout:90000});
+  await page.evaluate(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   const [x,y,z]=[468,469,470].map(i=>r.globals.getFloat32(i*4,true));
+   r.world.setPedCoordinates(1,x,y,z);
+  });
+  await page.waitForFunction(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   return r.playerOnAMission()&&r.active.some(({thread}:any)=>thread.name==='DRUGS1'&&thread.thisMustBeTheOnlyMissionRunning);
+  },undefined,{timeout:45000});
+ });
+
+ for(const loc of [3,4] as const)
+ test(`${loc===3?'Management Issues unlocks House Party':'House Party setup resumes at Grove Street'} after touch reload`,async({page})=>{
+  test.setTimeout(150000);
+  await page.addInitScript(loc=>{
+   localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'stick',steeringChosen:true}));
+   localStorage.setItem('web-gta.progress.v1',JSON.stringify({version:1,savedLocation:{
+    x:2495,y:-1680,z:13.3,heading:0,timeMinutes:loc===4?1380:900,
+    intro:{stage:6,smoke:1,loc,tutorial:3,passes:10,progress:10,respect:38},
+   }}));
+  },loc);
+  await page.goto('/?touch=1');
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:90000});
+  await page.waitForFunction(loc=>{
+   const game=(window as any).__game,s=game?.state(),r=game?.missionForProfiling()?.runtime;
+   return s?.player.grounded&&s.fadeAlpha===0&&r?.globals.getInt32(455*4,true)===loc&&
+    r.globals.getInt32(1939*4,true)===(loc===4?1:0);
+  },loc,{timeout:90000});
+  await page.evaluate(first=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   const [x,y,z]=[first,first+1,first+2].map(i=>r.globals.getFloat32(i*4,true));
+   r.world.setPedCoordinates(1,x,y,z);
+  },loc===4?474:471);
+  await page.waitForFunction(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   return r.playerOnAMission()&&r.active.some(({thread}:any)=>thread.name==='MUSIC5'&&thread.thisMustBeTheOnlyMissionRunning);
+  },undefined,{timeout:45000});
+ });
+
+ test('a Cesar Vialpando checkpoint keeps the lowrider garages and parked car on touch',async({page})=>{
+  test.setTimeout(150000);
+  await page.addInitScript(()=>{
+   localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'stick',steeringChosen:true}));
+   localStorage.setItem('web-gta.progress.v1',JSON.stringify({version:1,savedLocation:{
+    x:2495,y:-1680,z:13.3,heading:0,timeMinutes:600,
+    intro:{stage:9,tutorial:3,passes:9,progress:9,respect:34},
+   }}));
+  });
+  await page.goto('/?touch=1');
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:90000});
+  await page.waitForFunction(()=>{
+   const game=(window as any).__game,s=game?.state(),r=game?.missionForProfiling()?.runtime;
+   return s?.player.grounded&&s.fadeAlpha===0&&r?.globals.getInt32(452*4,true)===7;
+  },undefined,{timeout:90000});
+  expect(await page.evaluate(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   const global=(i:number)=>r.globals.getInt32(i*4,true);
+   const icon=(i:number)=>r.game.radar.traces[r.game.radar.index(global(i))]?.sprite;
+   const garage=(name:string)=>r.game.garages.garages[r.game.garages.numberByName(name)]?.inactive;
+   const generator=r.game.carGenerators.at(global(2789));
+   return {markers:[icon(414),icon(408)],garage:[garage('MODLAST'),garage('BODLAWN')],
+    sweet:global(435),lowrider:global(195),model:generator.modelId,generating:generator.generateCount>0};
+  })).toEqual({markers:[27,27],garage:[false,false],sweet:0,lowrider:1,model:567,generating:true});
+ });
+
+ test('loading after the save tutorial restores the Ryder contact on touch',async({page})=>{
+  test.setTimeout(150000);
+  await page.addInitScript(()=>{
+   localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'stick',steeringChosen:true}));
+   localStorage.setItem('web-gta.progress.v1',JSON.stringify({version:1,savedLocation:{
+    x:2495,y:-1680,z:13.3,heading:0,timeMinutes:600,intro:{tutorial:3,passes:1,progress:1,respect:3},
+   }}));
+  });
+  await page.goto('/?touch=1');
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:90000});
+  await page.waitForFunction(()=>{
+   const g=(window as any).__game,r=g?.missionForProfiling()?.runtime;
+   if(!r||!g.state().player.grounded||g.state().fadeAlpha!==0)return false;
+   const marker=r.game.radar.traces[r.game.radar.index(r.globals.getInt32(439*4,true))];
+   return r.globals.getInt32(65*4,true)===3&&marker?.display===3&&marker.sprite===r.globals.getInt32(443*4,true)
+    &&r.active.some(({thread}:any)=>thread.name==='INT');
+  },undefined,{timeout:90000});
+  await page.evaluate(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   const [x,y,z]=[465,466,467].map(i=>r.globals.getFloat32(i*4,true));
+   r.world.setPedCoordinates(1,x,y,z);
+  });
+  await page.waitForFunction(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   return r.playerOnAMission()&&r.active.some(({thread}:any)=>thread.name==='INTRO2'&&thread.thisMustBeTheOnlyMissionRunning);
+  },undefined,{timeout:45000});
+ });
+
+ test('a location-only campaign checkpoint explains that the story was not restored on touch',async({page})=>{
+  await page.addInitScript(()=>{
+   localStorage.setItem('web-gta.progress.v1',JSON.stringify({version:1,money:523,savedLocation:{
+    x:2495,y:-1680,z:13.3,heading:0,timeMinutes:600,storyUnavailable:true,
+   }}));
+  });
+  await page.goto('/?touch=1');
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:60000});
+  await expect(page.locator('.prompt')).toHaveText('Your location and stats loaded, but this checkpoint cannot resume the story.',{timeout:30000});
+  expect(await page.evaluate(()=>(window as any).__game.sim.money)).toBe(523);
+ });
+
+ for(const [stage,passed,next,respect] of [[2,'Ryder','SWEET1',6],[3,'Tagging Up Turf','SWEET1B',9],
+  [4,'Cleaning the Hood','SWEET3',12],[5,'Drive-Thru','SWEET2',17],[6,'Nines and AKs','TWAR7',21],
+  [8,"Sweet's Girl",'SWEET6',34]] as const)
+ test(`loading after ${passed} restores Sweet and the opened shops on touch`,async({page})=>{
+  test.setTimeout(150000);
+  await page.addInitScript(({stage,respect})=>{
+   localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'stick',steeringChosen:true}));
+   localStorage.setItem('web-gta.progress.v1',JSON.stringify({version:1,savedLocation:{
+    x:2495,y:-1680,z:13.3,heading:0,timeMinutes:600,intro:{stage,tutorial:3,passes:stage,progress:stage,respect},
+   }}));
+  },{stage,respect});
+  await page.goto('/?touch=1');
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:90000});
+  await page.waitForFunction(()=>{
+   const g=(window as any).__game,r=g?.missionForProfiling()?.runtime;
+   return g?.state().player.grounded&&g.state().fadeAlpha===0&&r?.active.some(({thread}:any)=>thread.name==='SWEET');
+  },undefined,{timeout:90000});
+  expect(await page.evaluate(access=>{
+   const g=(window as any).__game,r=g.missionForProfiling().runtime;
+   const global=(i:number)=>r.globals.getInt32(i*4,true);
+   const icon=(i:number)=>r.game.radar.traces[r.game.radar.index(global(i))]?.sprite;
+   const shops=['BARBERS','BARBER2','BARBER3','FDPIZA','FDCHICK','FDBURG','TATTOO'];
+   const doors=g.entryExits().pool as {name:string;flags:number}[];
+   return {intro:global(448),story:global(452),passes:r.game.stats.get(147),respect:r.game.stats.get(224),sweet:icon(435)===global(442),
+    barber:icon(1736),pizza:icon(1737),gym:icon(449),gang:r.game.zones.gangStrength('IWD1',0),
+    spray:r.game.pickups.at(global(6537))?.ammo,hood:r.game.zones.gangStrength('GAN1',1),driveThru:r.game.stats.get(302),
+    smoke:icon(434)===global(445),clothes:global(2656),pistol:r.game.pickups.at(global(32))?.ammo,
+    shopsOpen:shops.every(name=>doors.some(door=>door.name.toUpperCase()===name&&(door.flags&access)!==0))};
+  },ENEX.ENABLE_ACCESS)).toMatchObject({intro:2,story:stage-2,passes:stage,respect,sweet:true,barber:7,pizza:29,gym:63,
+   gang:stage===2?20:30,spray:stage>=3?1000:undefined,...(stage>=4?{hood:40}:{}),driveThru:stage>=5?1:0,
+   ...(stage===6?{smoke:true,clothes:1,pistol:16}:{}),shopsOpen:true});
+  await page.evaluate(stage=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   const [x,y,z]=(stage===6?[468,469,470]:[462,463,464]).map(i=>r.globals.getFloat32(i*4,true));
+   r.world.setPedCoordinates(1,x,y,z);
+  },stage);
+  await page.waitForFunction(name=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   return r.playerOnAMission()&&r.active.some(({thread}:any)=>thread.name===name&&thread.thisMustBeTheOnlyMissionRunning);
+  },next,{timeout:45000});
+ });
+
+ for(const [contact,coordinates,next,advanced] of [
+  ['Smoke',[468,469,470],'SMOKE2',false],['Loc',[471,472,473],'MUSIC1',false],
+  ['Sweet',[462,463,464],'HOODS5',true],['Ryder',[465,466,467],'GUNS1',true],
+  ['Smoke',[468,469,470],'SMOKE3',true],['Loc',[471,472,473],'MUSIC2',true],
+ ] as const)
+ test(`loading ${advanced?'a branched save':'after OG Loc'} restores the original ${contact} mission marker on touch`,async({page})=>{
+  test.setTimeout(150000);
+  await page.addInitScript(({advanced,timeMinutes})=>{
+   localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'stick',steeringChosen:true}));
+   const intro=advanced?{stage:7,smoke:2,loc:1,tutorial:3,passes:10,progress:10,respect:38}:
+    {stage:6,smoke:1,tutorial:3,passes:7,progress:7,respect:26};
+   localStorage.setItem('web-gta.progress.v1',JSON.stringify({version:1,savedLocation:{
+    x:2495,y:-1680,z:13.3,heading:0,timeMinutes,intro,
+   }}));
+  },{advanced,timeMinutes:contact==='Ryder'?900:1380});
+  await page.goto('/?touch=1');
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:90000});
+  await page.waitForFunction(()=>{
+   const g=(window as any).__game;
+   return g?.state().player.grounded&&g.state().fadeAlpha===0;
+  },undefined,{timeout:90000});
+  expect(await page.evaluate(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   const global=(i:number)=>r.globals.getInt32(i*4,true);
+   const icon=(i:number)=>r.game.radar.traces[r.game.radar.index(global(i))]?.sprite;
+   return {sweet:global(452),smoke:global(454),loc:global(455),locMarker:icon(437)===global(446),ryderMarker:icon(436)===global(443)};
+  })).toEqual(advanced?{sweet:5,smoke:2,loc:1,locMarker:true,ryderMarker:true}:
+   {sweet:4,smoke:1,loc:0,locMarker:true,ryderMarker:false});
+  await page.evaluate(coordinates=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   const [x,y,z]=coordinates.map(i=>r.globals.getFloat32(i*4,true));
+   r.world.setPedCoordinates(1,x,y,z);
+  },coordinates);
+  await page.waitForFunction(name=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   return r.playerOnAMission()&&r.active.some(({thread}:any)=>thread.name===name&&thread.thisMustBeTheOnlyMissionRunning);
+  },next,{timeout:45000});
+ });
 });
 
 test('the original save disc retains scripted rain and extra colours through checkpoint reload',async({page})=>{

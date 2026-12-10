@@ -80,6 +80,9 @@
 .checkpoint-menu p[hidden] { display: none; }
 .checkpoint-menu .checkpoint-error { color: #ffd3af; }
 .checkpoint-menu .menu-options button { min-height: 44px; }
+.checkpoint-menu .checkpoint-slots:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 12px; }
+.checkpoint-menu .checkpoint-slots button { display: grid; align-content: center; gap: 2px; }
+.checkpoint-menu .checkpoint-slots small { color: #c4d2bb; font-size: .8rem; }
 .checkpoint-menu [data-checkpoint-save] { color: var(--menu-accent); }
 .menu input:is([type="range"], [type="checkbox"]) { accent-color: var(--menu-accent); }
 .menu h1 {

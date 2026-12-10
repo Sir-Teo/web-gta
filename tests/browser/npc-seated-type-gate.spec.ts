@@ -21,7 +21,7 @@ test('real officer muzzles retain actual ped types through seated hits, while ve
    fx.blood=function(...args:any[]){blood.push({count:args[2],health:rider.health});return oldBlood.apply(this,args);};w.onPedBulletHit=(...args:any[])=>{audio.push(args);oldAudio?.(...args);};crowd.onShot=(...args:any[])=>{if(args[4]?.id===`ped:${cop.id}`)shots++;oldShot?.(...args);};crowd.seatedShot=(...args:any[])=>{const hit=oldSeat?.(...args);if(hit?.victim===rider)contacts.push({id:args[5]?.shooter?.id,type:args[5]?.shooter?.pedType});return hit;};
    try{
     const aim={...head,y:head.y+.1},eye={...cop.actor.player.position,y:cop.actor.player.position.y+1.6},offset=new THREE.Vector3(aim.x-eye.x,aim.y-eye.y,aim.z-eye.z),carBefore=car.health;
-    for(let i=0;i<180&&shots===0;i++)crowd.stepPedGun(cop,cop.weapon,eye,aim,offset,[car],1/30,true);
+    for(let i=0;i<180&&shots===0;i++)crowd.stepPedGun(cop,cop.weapon,eye,aim,[car],1/30,true);
     const row:any={...c,shots,contacts:[...contacts],blood:[...blood],audio:audio.length,health:rider.health,carDamage:carBefore-car.health,sourceId:cop.id,pedType:target.pedType};
     crowd.removeScripted(cop);removed=true;
     if(c.blocked){blood.length=0;audio.length=0;const before=rider.health;row.mounted={fired:fireNpcMountedAt(g,ray.source,ray.direction,RAPIER),before,after:rider.health,blood:[...blood],audio:audio.length,carDamage:carBefore-car.health};}

@@ -63,36 +63,114 @@ async function verifyFreshCampaign(){
   await expect(fresh.locator('.menu-workshop,#lighting,input[type=file],.arsenal')).toHaveCount(0);
   const start=fresh.getByRole('button',{name:'Start Game',exact:true});
   await expect(start).toBeEnabled({timeout:120000});
+  await start.tap();
+  await expect(fresh.getByRole('button',{name:'Load Game',exact:true})).toBeDisabled();
+  await expect(fresh.getByRole('button',{name:'Delete Game',exact:true})).toBeDisabled();
   const buttons=await fresh.getByRole('dialog',{name:'San Andreas'}).getByRole('button').all();
   for(const button of buttons)expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
-  await start.tap();
+  await fresh.getByRole('button',{name:'New Game',exact:true}).tap();
+  await fresh.getByRole('button',{name:'Start new game',exact:true}).tap();
   await expect(fresh.locator('.menu-backdrop')).toBeHidden();
   await expect(fresh.locator('.widescreen-border.top')).toBeVisible({timeout:90000});
   await expect(fresh.locator('.touch-controls')).toHaveAttribute('data-mode','cutscene');
+  const saved=JSON.stringify({version:1,money:1234,savedLocation:{x:2493,y:-1683,z:13.3,heading:0,timeMinutes:480}});
+  await fresh.evaluate(saved=>localStorage.setItem('web-gta.progress.v1',saved),saved);
+  await fresh.reload();
+  await start.tap({timeout:120000});
+  await fresh.getByRole('button',{name:'Load Game',exact:true}).tap();
+  const load=fresh.getByRole('dialog',{name:'Load Game',exact:true});
+  const slots=load.getByRole('button',{name:/^Slot \d/});
+  await expect(slots).toHaveCount(8);
+  for(const button of await slots.all())expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  await load.getByRole('button',{name:'Back',exact:true}).tap();
+  await fresh.getByRole('button',{name:'New Game',exact:true}).tap();
+  await fresh.getByRole('button',{name:'Start new game',exact:true}).tap();
+  await expect(fresh.locator('.menu-backdrop')).toBeHidden();
+  await expect(fresh.locator('.widescreen-border.top')).toBeVisible({timeout:90000});
+  await fresh.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+  expect(await fresh.evaluate(()=>localStorage.getItem('web-gta.progress.v1'))).toBe(saved);
   expect(errors).toEqual([]);
  }finally{await fresh.close();}
+}
+async function verifySafehouseSlots(){
+ const touch=await browser.newPage({viewport:{width:844,height:390},isMobile:true,hasTouch:true});
+ try{
+  await touch.addInitScript(()=>{
+   if(sessionStorage.getItem('verified-safehouse-seed'))return;
+   sessionStorage.setItem('verified-safehouse-seed','1');
+   localStorage.setItem('web-gta.progress.v1',JSON.stringify({version:1,money:456,savedLocation:{
+    x:2495.53,y:-1711.88,z:1013.26,heading:0,timeMinutes:600,area:3,intro:{tutorial:3,passes:1,progress:1,respect:3},
+   }}));
+  });
+  const launchUrl=new URL(url);launchUrl.searchParams.set('touch','1');
+  await touch.goto(launchUrl.href);
+  await touch.getByRole('button',{name:'Start Game',exact:true}).tap({timeout:120000});
+  await touch.getByRole('button',{name:'Load Game',exact:true}).tap();
+  const existing=touch.getByRole('button',{name:'Slot 1 Saved game',exact:true});
+  await expect(existing).toContainText('Big Smoke');
+  await existing.tap();
+  await touch.getByRole('button',{name:'Load selected game',exact:true}).tap();
+  const save=touch.getByRole('dialog',{name:'Save game',exact:true});
+  await expect(save).toBeVisible({timeout:90000});
+  const before=await touch.evaluate(()=>localStorage.getItem('web-gta.progress.v1'));
+  await save.getByRole('button',{name:'Slot 8 Empty',exact:true}).tap();
+  await save.getByRole('button',{name:'Back',exact:true}).tap();
+  await save.getByRole('button',{name:'Slot 8 Empty',exact:true}).tap();
+  await save.getByRole('button',{name:'Save checkpoint',exact:true}).tap();
+  await expect(save).toBeHidden();
+  expect(await touch.evaluate(()=>({
+   source:localStorage.getItem('web-gta.progress.v1'),destination:JSON.parse(localStorage.getItem('web-gta.progress.v1.slot8')),
+  }))).toMatchObject({source:before,destination:{money:456,savedLocation:{area:3,intro:{tutorial:3,passes:1}}}});
+ }finally{await touch.close();}
 }
 try{
  page=await browser.newPage({viewport:{width:1440,height:900}});const errors=[],failures=[];
  // Resume a valid checkpoint with an owned pistol to exercise input and inventory through the player UI.
- await page.addInitScript(()=>localStorage.setItem('web-gta.progress.v1',JSON.stringify({version:1,money:0,owned:[22],selected:22,ammo:[[22,8,24]],savedLocation:{x:2493,y:-1683,z:13.3,heading:Math.PI,timeMinutes:480}})));
+ await page.addInitScript(()=>{
+  if(!sessionStorage.getItem('verified-save-seed')){
+   sessionStorage.setItem('verified-save-seed','1');
+   const location={x:2493,y:-1683,z:13.3,heading:Math.PI,timeMinutes:480};
+   localStorage.setItem('web-gta.progress.v1',JSON.stringify({version:1,money:123,savedLocation:location}));
+   localStorage.setItem('web-gta.progress.v1.slot2',JSON.stringify({version:1,money:0,owned:[22],selected:22,ammo:[[22,8,24]],savedLocation:location}));
+  }
+  window.__productionOpeningReady=false;
+  document.addEventListener('DOMContentLoaded',()=>{
+   const hud=document.querySelector('.game-ui'),observer=new MutationObserver(records=>{
+    if(records.some(r=>(r.oldValue??'').split(' ').includes('screen-faded'))&&!hud.classList.contains('screen-faded')){window.__productionOpeningReady=true;observer.disconnect();}
+   });
+   if(hud)observer.observe(hud,{attributes:true,attributeFilter:['class'],attributeOldValue:true});
+  },{once:true});
+ });
  page.on('pageerror',e=>errors.push(e.message));page.on('response',r=>{if(r.status()>=400)failures.push(`${r.status()} ${r.url()}`);});
  await page.goto(url,{waitUntil:'domcontentloaded'});
- const play=page.getByRole('button',{name:'Continue',exact:true});await expect(play).toBeEnabled({timeout:120000});
+ const start=page.getByRole('button',{name:'Start Game',exact:true});await expect(start).toBeEnabled({timeout:120000});
+ await start.click();
+ await page.keyboard.press('Escape');
+ await expect(start).toBeFocused();
+ await start.click();
+ const play=page.getByRole('button',{name:'Load Game',exact:true});await expect(play).toBeEnabled();
+ const deleteGame=page.getByRole('button',{name:'Delete Game',exact:true}),deleteDialog=page.getByRole('dialog',{name:'Delete Game',exact:true});
+ await deleteGame.click();
+ await deleteDialog.getByRole('button',{name:'Slot 1 Saved game',exact:true}).click();
+ await deleteDialog.getByRole('button',{name:'No',exact:true}).click();
+ await expect(deleteDialog.getByRole('button',{name:'Slot 1 Saved game',exact:true})).toBeFocused();
+ await deleteDialog.getByRole('button',{name:'Slot 1 Saved game',exact:true}).click();
+ await deleteDialog.getByRole('button',{name:'Delete selected game',exact:true}).click();
+ expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')).reset)).toBe(true);
+ await expect(play).toBeEnabled();
  await expect(page.locator('#save, #continue, #import, #export, .radar-wrap')).toHaveCount(0);
  await expect(page.getByRole('button',{name:'New Game',exact:true})).toBeVisible();
  await expect(page.locator('.scene-choices,.menu-workshop,#character-workshop,#lighting,.arsenal,.map-fly,.map-aircraft')).toHaveCount(0);
  if(!remote){
   for(const workshop of ['assets.html','models.html']) await expect(access(new URL(`../dist/${workshop}`,import.meta.url))).rejects.toMatchObject({code:'ENOENT'});
  }
- await page.evaluate(()=>{
-  window.__productionOpeningReady=false;
-  const hud=document.querySelector('.game-ui'),observer=new MutationObserver(records=>{
-   if(records.some(r=>(r.oldValue??'').split(' ').includes('screen-faded'))&&!hud.classList.contains('screen-faded')){window.__productionOpeningReady=true;observer.disconnect();}
-  });
-  observer.observe(hud,{attributes:true,attributeFilter:['class'],attributeOldValue:true});
- });
- await play.click();await expect(page.locator('.menu-backdrop')).not.toBeVisible();
+ await play.click();
+ const loadDialog=page.getByRole('dialog',{name:'Load Game',exact:true});
+ await expect(loadDialog.getByRole('button',{name:'Slot 1 Empty',exact:true})).toBeDisabled();
+ await loadDialog.getByRole('button',{name:'Slot 2 Saved game',exact:true}).click();
+ const confirmedSlot=await page.evaluate(()=>localStorage.getItem('web-gta.progress.v1.slot2'));
+ await loadDialog.getByRole('button',{name:'Load selected game',exact:true}).click();
+ await expect(page.locator('.menu-backdrop')).not.toBeVisible({timeout:120000});
  await page.waitForFunction(()=>window.__productionOpeningReady,undefined,{timeout:120000});
  await expect(page.locator('.screen-fade')).toHaveCSS('opacity','0',{timeout:30000});
  await page.keyboard.press('KeyM');await expect(page.locator('.world-map-panel')).toBeVisible();await expect(page.locator('.map-status')).toContainText('North is up');await page.locator('.world-map-panel canvas').click({position:{x:100,y:100}});await expect(page.locator('.map-status')).toContainText('Waypoint');await page.keyboard.press('KeyM');
@@ -114,11 +192,14 @@ try{
  await page.mouse.move(750,420);await page.mouse.down({button:'right'});
  await expect(page.locator('.weapon-crosshair')).toBeVisible({timeout:10000});
  await page.mouse.up({button:'right'});
+ await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+ expect(await page.evaluate(()=>localStorage.getItem('web-gta.progress.v1.slot2'))).toBe(confirmedSlot);
  expect(errors).toEqual([]);expect(failures).toEqual([]);expect(await page.evaluate(()=>typeof window.__game)).toBe('undefined');
  await page.close();page=undefined;
  await verifyFreshCampaign();
+ await verifySafehouseSlots();
  if(!remote)await verifyOfflineShell();
- console.log(JSON.stringify({url,loaded:true,saveResume:true,walkingFramesChanged:true,nativeCarEntered:true,nativeMapWaypoint:true,pauseResume:true,cleanCampaignStart:true,weaponAim:true,offlineShell:remote?undefined:true,errors,failedRequests:failures}));
+ console.log(JSON.stringify({url,loaded:true,saveResume:true,walkingFramesChanged:true,nativeCarEntered:true,nativeMapWaypoint:true,pauseResume:true,cleanCampaignStart:true,eightSaveSlots:true,weaponAim:true,offlineShell:remote?undefined:true,errors,failedRequests:failures}));
 }catch(error){
  if(page){await mkdir('artifacts',{recursive:true});await page.screenshot({path:`artifacts/pages-${remote?'live':'production'}-failure.png`}).catch(()=>{});}
  throw error;

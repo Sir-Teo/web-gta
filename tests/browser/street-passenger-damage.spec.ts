@@ -37,7 +37,7 @@ test('street recruits retain wound health on exit and NPC bullets kill seated re
   let steps=0;
   for(;steps<180&&!rider.diedInSeat;steps++){
    // Hold the real muzzle-ray trial in motion so DieInCar keeps the passenger in his seat.
-   v.car.body.setLinvel({x:5,y:0,z:0},true);if(v.canStepOut())throw new Error('Moving passenger fixture is still stopped');crowd.stepPedGun(cop,cop.weapon,eye,aim,offset,[v],1/30,true);
+   v.car.body.setLinvel({x:5,y:0,z:0},true);if(v.canStepOut())throw new Error('Moving passenger fixture is still stopped');crowd.stepPedGun(cop,cop.weapon,eye,aim,[v],1/30,true);
   }
   v.car.body.setLinvel({x:0,y:0,z:0},true);m.runtime.world.freezeVehiclePosition(car,true);
   // The measured muzzle trial is over; prevent later autonomous rounds from changing the surviving recruit's wound.

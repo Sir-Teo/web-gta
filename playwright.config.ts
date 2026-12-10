@@ -40,5 +40,5 @@ export default defineConfig({
     { name: 'quiet', testMatch: LOAD_SENSITIVE, fullyParallel: false, workers: 1 },
   ],
   // Own the process: a reused editor server may have a queued HMR full-reload.
-  webServer: { command: `npm run dev -- --port ${port} --strictPort`, url: baseURL, reuseExistingServer: false, gracefulShutdown: { signal: 'SIGTERM', timeout: 1000 } },
+  webServer: { command: `npm run dev -- --port ${port} --strictPort`, env: { PLAYWRIGHT_TEST: String(port) }, url: baseURL, reuseExistingServer: false, gracefulShutdown: { signal: 'SIGTERM', timeout: 1000 } },
 });

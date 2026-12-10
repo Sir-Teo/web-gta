@@ -86,7 +86,7 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
   let componentStates:Record<string,number>={};
   const applyDamage=()=>{for(const part of parts.values())applyPartDamage(part);for(const [name,node] of damagedFrames){const base=name.replace(/_(ok|dam)$/,''),state=componentStates[base]??0,door=/^(door_|bonnet|boot)/.test(base),missing=state===4||!door&&state===3,damaged=door?state===2||state===3:state>0;node.visible=!missing&&(name.endsWith('_dam')?damaged:!damaged);}};
   const doorFrames:(import('three').Object3D|undefined)[]=[],doorPositions:Vector3[]=[];
-  const physical=installNativeVehicleBody(world,assets.collision,assets.handling,pose,contact),root=new Group();root.name=assets.vehicle.model;
+  const physical=installNativeVehicleBody(world,assets.collision,assets.handling,pose,contact,assets.vehicle.id===530),root=new Group();root.name=assets.vehicle.model;
   const ambient=nativePhysicalAmbientState(),reflection=new NativeCarReflection(),carEnv=reflection.state;let scorched=false;
   let lod:ReturnType<typeof bindNativeCarLod>|undefined;
   let hovercraftVisuals:ReturnType<typeof bindNativeHovercraftVisuals>|undefined;

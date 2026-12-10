@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 
-async function shootout(page:import('@playwright/test').Page,hate:boolean,lateDraw=false,bounty=false){
- await page.goto('/models.html');return page.evaluate(async({hate,lateDraw,bounty})=>{
+async function shootout(page:import('@playwright/test').Page,hate:boolean,lateDraw=false,bounty=false,trackAim=false){
+ await page.goto('/models.html');return page.evaluate(async({hate,lateDraw,bounty,trackAim})=>{
   const [{WorldPedestrians},{WantedSystem},{Simulation},{THREE,RAPIER}]=await Promise.all(['/src/simulation/WorldPedestrians.ts','/src/simulation/WantedSystem.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
   await RAPIER.init();const sim=new Simulation(),scene=new THREE.Scene(),base=new URL('/play/world/',location.href).href;
   sim.world.createCollider(RAPIER.ColliderDesc.cuboid(200,.5,200).setTranslation(2490,12,1680));
@@ -16,7 +16,10 @@ async function shootout(page:import('@playwright/test').Page,hate:boolean,lateDr
   // `lateDraw`: the group's draws miss for the first 4 s and hit after, so only a scanner that looks again (every 3 s
   // after an event, as iOS's does) sees an attack.
   let elapsed=0;crowd.turfRandom=()=>lateDraw&&elapsed<4?.9:0;
-  let shots=0;crowd.onShot=()=>{shots++;};
+  let shots=0,lastShooter:string|undefined;
+  const onShot:NonNullable<import('../../src/simulation/WorldPedestrians').WorldPedestrians['onShot']>=
+   (_from,_to,_weapon,_hit,source)=>{shots++;lastShooter=source?.id;};
+  crowd.onShot=onShot;
   try{
    // An escalated party's gun: a pistol, or the gang's Uzi.
    for(let i=0;i<300&&!crowd.snapshot().people.some((p:any)=>p.weapon!==undefined);i++){crowd.update(i*1600);await new Promise(r=>setTimeout(r,20));}
@@ -36,10 +39,22 @@ async function shootout(page:import('@playwright/test').Page,hate:boolean,lateDr
    if(lateDraw)for(let i=0;i<900&&shots===0;i++){if(i%15===0)inFront();tick();}
    else for(let i=0;i<(hate||bounty?600:60)&&(i<60||sim.player.health>=100);i++){if(i%15===0)inFront();tick();}
    const health=sim.player.health;
+   let tracking;
+   if(trackAim){
+    const firingPed=crowd.people.find((p:any)=>`ped:${p.id}`===lastShooter);
+    if(!firingPed)throw new Error('No firing pedestrian');
+    const p=firingPed.actor.player,h=p.heading,target=h+.65,count=shots;
+    sim.player.position={x:p.position.x+8*Math.sin(target),y:p.position.y,z:p.position.z+8*Math.cos(target)};
+    sim.playerBody.setTranslation({...sim.player.position,y:p.position.y+.9},true);
+    const error=()=>{const a=Math.atan2(sim.player.position.x-p.position.x,sim.player.position.z-p.position.z)-p.heading;return Math.abs(Math.atan2(Math.sin(a),Math.cos(a)));};
+    const before=error();
+    for(let i=0;i<8&&shots===count;i++)tick();
+    tracking={before,after:error(),shots:shots-count};
+   }
    const snap=crowd.snapshot();const resident=snap.gangs[0];const worn=[...new Set(snap.people.filter((p:any)=>p.gang===0).map((p:any)=>p.model))];
-   return {armed:armed.id,shots,health,resident,worn};
+   return {armed:armed.id,shots,health,resident,worn,tracking};
   }finally{crowd.dispose();sim.dispose();if(bounty)(await import('/src/simulation/nativeCheats.ts' as string)).CHEATS.disable('bounty');}
- },{hate,lateDraw,bounty});
+ },{hate,lateDraw,bounty,trackAim});
 }
 
 test('armed turf gangs stand and shoot an armed mark they hate',async({page})=>{
@@ -49,6 +64,13 @@ test('armed turf gangs stand and shoot an armed mark they hate',async({page})=>{
  // CStreaming keeps two of the gang's three models resident and every member wears one of them.
  expect(result.resident.length).toBe(2);
  for(const model of result.worn)expect(result.resident).toContain(model);
+});
+
+test('a stationary gang shooter turns toward a moving target between shots',async({page})=>{
+ const {tracking}=await shootout(page,true,true,false,true);
+ expect(tracking?.shots).toBe(0);
+ expect(tracking?.before).toBeCloseTo(.65,1);
+ expect(tracking?.after).toBeLessThan(.45);
 });
 
 test('a gang that only dislikes the player leaves an armed mark be',async({page})=>{

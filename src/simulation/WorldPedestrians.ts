@@ -122,6 +122,9 @@ const PED_VEHICLE_PROBE = new RAPIER.Capsule(.6,.42);
 /** CEventGunShot::AffectsPed's hearing range for game peds. */
 export {GUN_SHOT_SENSE_RANGE} from '../ped/nativeGunshotSense';
 const PED_STAND_PROBE = new RAPIER.Capsule(.6,.3);
+// Trim the feet by the controller's skin width without reducing head clearance.
+const PED_GET_UP_FOOT_CLEARANCE=.025;
+const PED_GET_UP_STAND_PROBE=new RAPIER.Capsule(.6-PED_GET_UP_FOOT_CLEARANCE/2,.3);
 const PED_FALLEN_PROBE = new RAPIER.Ball(.3);
 const INTERIOR_ROUTE_PROBE = new RAPIER.Capsule(.54,.36);
 const INTERIOR_ROUTE_ROTATION = {x:0,y:0,z:0,w:1};
@@ -1104,7 +1107,7 @@ export class WorldPedestrians {
   p.stagger=result.clip?p.view.reactionDuration(result.clip)??.5:.5;return false;
  }
  /** CWanted::WorkOutPolicePresence: living officers within `radius` of a point. */
- policePresence(point:{x:number;y:number;z:number},radius:number){return this.people.filter(p=>p.officer&&p.health>0&&Math.hypot(p.actor.player.position.x-point.x,p.actor.player.position.y+1-point.y,p.actor.player.position.z-point.z)<radius).length;}
+ policePresence(point:{x:number;y:number;z:number},radius:number){return this.people.filter(p=>pedTypeInfo(p).officer&&p.health>0&&Math.hypot(p.actor.player.position.x-point.x,p.actor.player.position.y+1-point.y,p.actor.player.position.z-point.z)<radius).length;}
   /** CEventGunShot's global range override, shared with the script and stable across population replacement. */
   gunshotSenseRangeForRiot2:()=>number=()=>-1;
   /** CEventGunShot::AffectsPed: street peds within 45 units of the shooter hear a shot, and a
@@ -1126,9 +1129,9 @@ export class WorldPedestrians {
    }
    for(const p of this.people){
     // Not the shooter itself, nor anyone in its group (the player's recruits when the player fires).
-    if(p.officer||p.health<=0||p.id===shooter||shooter===undefined&&p.follow)continue;
+    if(p.officer||p.health<=0||p.id===shooter||shooter===undefined&&playerGroupMember(this,p))continue;
     // CPedGroups::AreInSameGroup(ped, firedBy): a gang party's or the player's group's own shots go unheard by it.
-    if(source&&(source.party&&p.party===source.party||source.follow&&p.follow))continue;
+    if(source&&(source.party&&p.party===source.party||playerGroupMember(this,source)&&playerGroupMember(this,p)||this.sameScriptGroup?.(source,p)))continue;
     const q=p.actor.player.position,d={x:start.x-q.x,y:start.y-(q.y+1),z:start.z-q.z};
     const fov=p.ranges?.sense??(/^GANG(?:[1-9]|10)$/i.test(pedTypeName(p)??'')?40:15),range=gunshotSenseRange(!!p.mission,this.gunshotSenseRangeForRiot2(),fov);
     if(!gunshotWithinRange(origin,this.nativeOrigin(p),range))continue;
@@ -1398,8 +1401,7 @@ export class WorldPedestrians {
     // A node more than 25 m below the player would be culled the moment its ped stood up (the keep band above).
     if(node.position[2]<=center.y-25)continue;
     // Foot officers keep the browser's own rule (hidden, at least 35 units out); FindNewPedType's cops are refused.
-    if(officer){if(!this.canSpawn({x,y:node.position[2]+1,z},2))continue;}
-    else{const d=Math.hypot(x-center.x,z-center.z),band=this.canSpawn({x,y:node.position[2]+1,z},2)?off:on;if(d<band.min||d>band.max)continue;}
+    if(!this.populationSpawnInBand({x,y:node.position[2]+1,z},officer))continue;
     // CPopCycle::FindNewPedType: the type whose popcycle target exceeds its living count by the most (the fleet
     // provides the targets; without them the turf rolls below stand in). Cops come from the popcycle's cop column
     // less the living cops, refused during a gang war, under SET_CREATE_RANDOM_COPS off, or in a no-cops zone.
@@ -1416,7 +1418,8 @@ export class WorldPedestrians {
        const model=this.copModel?.();
        if(!model||!catalog.hasModel(model))continue;
        if(this.people.length<cap.total){const position=this.populationSpawnPosition(x,z,node.position[2]+3);
-        if(position&&!this.people.some(p=>Math.hypot(p.actor.player.position.x-x,p.actor.player.position.z-z)<5))await this.spawnOfficer(model,22,position,this.sim.player.heading);if(this.disposed)return;}
+        if(position&&!this.people.some(p=>Math.hypot(p.actor.player.position.x-x,p.actor.player.position.z-z)<5))await this.spawnOfficer(model,22,position,this.sim.player.heading,undefined,60,false,undefined,undefined,undefined,
+         ()=>this.populationSpawnInBand({x,y:position.y+1,z},false)&&!!this.populationSpawnPosition(x,z,node.position[2]+3));if(this.disposed)return;}
        produced=true;break;
       }
       if(type==='gang'){
@@ -1463,7 +1466,7 @@ export class WorldPedestrians {
      if(this.disposed)return;
     }
     const position=this.populationSpawnPosition(x,z,node.position[2]+3);
-    if(!position)continue;
+    if(!position||!this.populationSpawnInBand({x,y:position.y+1,z},officer))continue;
     const p=this.createPed({position,heading:this.sim.player.heading,source,officer,node,weapon:officer?catalog.weapon:undefined,speed:speeds.walk,speeds,stats,modelRef});
     this.armForCheats(p);this.chooseTarget(p);
     // CPopulation::Update: every successful AddToPopulation is followed by GeneratePedsAtAttractors for one ped.
@@ -1726,6 +1729,12 @@ export class WorldPedestrians {
    onlyCreateRandomGangMembers?:()=>boolean;
    /** Dealer corner strength (INITIAL SET_ZONE_DEALER_STRENGTH 0–255). */
    dealerTurf?:(x:number,z:number)=>number|undefined;
+  private populationSpawnInBand(point:{x:number;y:number;z:number},reinforcement:boolean){
+   const center=this.sim.worldFocus,d=Math.hypot(point.x-center.x,point.z-center.z),hidden=this.canSpawn(point,2),pcdm=this.pcdm();
+   if(reinforcement)return hidden&&d>=35&&d<onscreenSpawnBand(pcdm).max;
+   const band=hidden?offscreenSpawnBand(pcdm):onscreenSpawnBand(pcdm);
+   return d>=band.min&&d<=band.max&&point.y>center.y-25;
+  }
   /** Validate the support and standing space of a pedestrian spawn position. */
   private populationSpawnPosition(x:number,z:number,top:number,depth=6){
    const world=this.sim.world;
@@ -1754,7 +1763,7 @@ export class WorldPedestrians {
    catch{return;}
    if(this.disposed)return;
    const position=this.populationSpawnPosition(x,z,node.position[2]+3);
-   if(!position)return;
+   if(!position||!this.populationSpawnInBand({x,y:position.y+1,z},false))return;
    const p=this.createPed({position,heading:Math.random()*Math.PI*2,source:built.source,officer:false,node,weapon:undefined,speed:0,speeds:built.speeds,stats:built.stats,modelRef:model,loiter:true,dealer:true});
    p.target=node;p.previousNode=undefined;
   }
@@ -1785,7 +1794,7 @@ export class WorldPedestrians {
    if(id&&this.law){try{armed=await catalog.armedWith(id);}catch{armed=undefined;}}
    if(this.disposed)return;
    const position=this.populationSpawnPosition(x,z,node.position[2]+3);
-   if(!position)continue;
+   if(!position||!this.populationSpawnInBand({x,y:position.y+1,z},false))continue;
    const p=this.createPed({position,heading:this.sim.player.heading,source:built.source,officer:false,node,weapon:armed,speed:built.speeds.walk,speeds:built.speeds,stats:built.stats,gang,modelRef:model});
     if(leader){p.target=leader.target;p.previousNode=leader.previousNode;}
     else{this.chooseTarget(p);leader=p;}
@@ -2042,10 +2051,10 @@ export class WorldPedestrians {
  }
  /** A police crew member stepping out of a cop car (CCopPed type model and weapon); `lying`, one the player dragged
   * out, who lies on the jacked clip's last frame and gets up as any dragged-out driver does, an officer still. */
- async spawnOfficer(model:string,weapon:number,position:{x:number;y:number;z:number},heading:number,crew?:{unit:object;seat:number;roadblock?:boolean},accuracy=60,cullExtraFarAway=false,lying?:{key:string;clip:import('../assets/ifp').NativeAnimation},vitals?:PedVitals,onCreated?:(ped:Pedestrian)=>void){
+ async spawnOfficer(model:string,weapon:number,position:{x:number;y:number;z:number},heading:number,crew?:{unit:object;seat:number;roadblock?:boolean},accuracy=60,cullExtraFarAway=false,lying?:{key:string;clip:import('../assets/ifp').NativeAnimation},vitals?:PedVitals,onCreated?:(ped:Pedestrian)=>void,canCreate?:()=>boolean){
   const catalog=this.catalog;if(!catalog||this.disposed)return false;
   const [built,armed]=await Promise.all([catalog.character(model).then(async source=>({source,speeds:await catalog.characterSpeeds(model),stats:await catalog.characterStats(model)})),catalog.armedWith(weapon,true)]);
-  const node=this.nearestNode(position);if(!node||this.disposed)return false;
+  const node=this.nearestNode(position);if(!node||this.disposed||canCreate?.()===false)return false;
   const cop=this.createPed({position,heading,source:built.source,officer:true,node,weapon:armed,speeds:built.speeds,stats:built.stats,gunAccuracy:accuracy,modelRef:model});cop.crew=crew;
   if(vitals){cop.health=vitals.health;cop.armour=vitals.armour;}
   // CCopPed's constructor sets the shooting rate with the accuracy: 30/60 city, 70/68 SWAT, 60/76 FBI, 80/84 army.
@@ -3926,20 +3935,25 @@ export class WorldPedestrians {
   gunAimedAt(handle:number,aimer:{x:number;y:number;z:number}){
    const p=this.people.find(q=>q.collider.handle===handle);if(!p)return false;
    const state=p.actor.player,forward={x:Math.sin(state.heading),z:Math.cos(state.heading)};
-   if(!gunAimedAtAffects({ped:state.position,forward,aimer,alive:p.health>0&&p.down===0&&p.stealth===undefined,reacting:!!p.gunReact,sameGroup:p.follow,
-    // CPedIntelligence's constructor gives gang members 40 units of sight and hearing, everyone else 15.
-    seeingRange:p.gang!==undefined?GANG_SEEING_RANGE:undefined}))return false;
+   if(!gunAimedAtAffects({ped:state.position,forward,aimer,alive:p.health>0&&p.down===0&&p.stealth===undefined,reacting:!!p.gunReact,sameGroup:playerGroupMember(this,p),
+    // SET_SENSE_RANGE changes seeing as well as hearing; otherwise gang types see farther.
+    seeingRange:p.ranges?.sense??(/^GANG(?:[1-9]|10)$/i.test(pedTypeName(p)??'')?GANG_SEEING_RANGE:undefined)}))return false;
    // AffectsPed: a cop reports CRIME_AIM_GUN and answers from its own decision maker.
    if(pedTypeInfo(p).officer){this.law?.crime(CRIME.aimGun,`ped:${p.id}`);return true;}
    if(!this.takesPriority(p,EVENT.gunAimedAt))return false;
-   // IsFriendlyWith: the player's recruits, and the Families, whom the script sets to respect him.
-   const response=gunAimedAtResponse({fleeing:p.flee>0,createdByGame:true,inVehicle:false,holdsGun:!!p.weapon,friendly:p.follow||p.gang===1});
+   const relationship=this.relationshipTo(p);
+   const response=gunAimedAtResponse({fleeing:p.flee>0,createdByGame:!p.mission,inVehicle:false,holdsGun:this.holdsGun(p),friendly:this.friendlyWithPlayer(p)});
    if(response==='flee'){p.event={type:EVENT.gunAimedAt};this.fleeFromPlayer(p,60);return true;}
    if(response==='kill'){p.event={type:EVENT.gunAimedAt};this.killPedOnFoot(p);return true;}
-   const task=this.decide(p,EVENT.gunAimedAt,this.relationshipTo(p));
+   const task=this.decide(p,EVENT.gunAimedAt,relationship);
    // Without the decision files: street peds on the rand_norm and rand_weak makers react, rand_tough peds keep going.
    if(task===undefined?p.decisionMaker!==2&&p.decisionMaker!==4:task!==TASK.reactToGunAimedAt){
-    if(task===TASK.smartFleeEntity||task===TASK.fleeEntity||task===TASK.fleeAnyMeans){p.event={type:EVENT.gunAimedAt};this.fleeFromPlayer(p,60);return true;}
+    if(task===TASK.killPedOnFoot||task===TASK.killPedOnFootStealth||task===TASK.killCriminal){
+     p.event={type:EVENT.gunAimedAt};
+     if(task!==TASK.killPedOnFoot||isKillTaskAppropriate({createdByMission:!!p.mission,holdsGun:this.holdsGun(p),attackerHoldsGun:true}))this.killPedOnFoot(p);else this.fleeFromPlayer(p,60);
+     return true;
+    }
+    if(task===TASK.smartFleeEntity||task===TASK.fleeEntity||task===TASK.fleeAnyMeans||task===TASK.carDriveMissionFleeScene){p.event={type:EVENT.gunAimedAt};this.fleeFromPlayer(p,60);return true;}
     // COWER, HANDS_UP and DUCK come only from the mission and RANDOM.ped makers, which street peds do not use.
     return false;
    }
@@ -4330,7 +4344,7 @@ export class WorldPedestrians {
    target.damage(amount,collider.handle,false,undefined,{weapon,byPlayer:false,by:{ped:shooter}});return true;
   }
   /** Muzzle-ray firing sequence with reloads, flashes and dispersion. */
-  private stepPedGun(p:Pedestrian,weapon:NonNullable<Pedestrian['weapon']>,eye:{x:number;y:number;z:number},aim:{x:number;y:number;z:number},aimOffset:Vector3,cars:Iterable<WorldCar>,dt:number,engaged:boolean){
+  private stepPedGun(p:Pedestrian,weapon:NonNullable<Pedestrian['weapon']>,eye:{x:number;y:number;z:number},aim:{x:number;y:number;z:number},cars:Iterable<WorldCar>,dt:number,engaged:boolean){
    const state=p.actor.player,gun=p.gunState!;
    // A weapon a script handed over runs out: CWeapon::m_TotalAmmo falls a round at a time and an empty one
    // stops the ped firing. A ped the browser armed itself has no count and keeps going.
@@ -4345,8 +4359,6 @@ export class WorldPedestrians {
     // CWeapon::Fire counts a ped's rounds only under 25,000; a ped given more never runs out.
     if(weapon.info.fire!=='camera'&&p.totalAmmo!==undefined&&p.totalAmmo<25000)p.totalAmmo=Math.max(0,p.totalAmmo-1);
     if(p.gunFight)p.gunFight.lastAttack=this.clock;
-    // A ped shooting on the move (CTaskComplexGoToPointShooting) keeps walking its way and aims the gun alone.
-    if(p.order?.kind!=='goToPointShooting')state.heading=Math.atan2(aimOffset.x,aimOffset.z);
     p.view.update(p.actor,1);
     const muzzleNode=p.gun?.root.getObjectByName('gunflash')??p.view.hand(),muzzle=muzzleNode?p.view.nodePosition(muzzleNode):new Vector3(eye.x,eye.y,eye.z);
     // TakePhotograph plays the flash even outside the player's camera mode. The NPC photo does not fire a bullet.
@@ -4560,7 +4572,8 @@ export class WorldPedestrians {
        const body=collider.parent();
        return !body||!bikes.some(bike=>!bike.quad&&bike.body.handle===body.handle);
       };
-      if(this.sim.world.intersectionWithShape(standing,p.body.rotation(),PED_STAND_PROBE,undefined,undefined,p.collider,p.body,blocksStanding)){p.down=.8;p.view.playReaction('ko_skid_front',.8);}
+      const clearance={...standing,y:standing.y+PED_GET_UP_FOOT_CLEARANCE/2};
+      if(this.sim.world.intersectionWithShape(clearance,p.body.rotation(),PED_GET_UP_STAND_PROBE,undefined,undefined,p.collider,p.body,blocksStanding)){p.down=.8;p.view.playReaction('ko_skid_front',.8);}
      else {p.collider.setShape(PED_STAND_PROBE);p.body.setTranslation(standing,true);p.collider.setTranslation(standing);const stood=p.onStood;p.onStood=undefined;stood?.();}
     }
    }else p.flee=Math.max(0,p.flee-dt);
@@ -4852,7 +4865,7 @@ export class WorldPedestrians {
      // runs (-sin a, -cos a) here.
      const target=holder&&(o.offset?(()=>{const a=holder.heading-Math.PI+o.offset!.angle;return {x:holder.position.x-Math.sin(a)*o.offset!.radius,y:holder.position.y,z:holder.position.z-Math.cos(a)*o.offset!.radius};})():holder.position);
      if(o.remaining!==Number.POSITIVE_INFINITY)o.remaining-=dt;
-     if(!target||o.remaining<=0)this.startNextOrder(p);
+     if(!target||o.remaining<=0||(o.footsteps&&!o.target&&this.sim.player.health<=0))this.startNextOrder(p);
      else if(o.footsteps){
       const next=o.footsteps.update(dt,q,target,(from,to)=>{
        const dx=to.x-from.x,dy=to.y-from.y,dz=to.z-from.z,length=Math.hypot(dx,dy,dz);
@@ -5141,7 +5154,7 @@ export class WorldPedestrians {
     if(p.attackWave||p.warFoe||p.turfFoe){p.retaliate=Math.max(p.retaliate,2);p.flee=0;}
    }
    // Armed turf gangs stand and shoot instead of brawling (escalated pursuit).
-   let gunHold:number|undefined,gunEngaged=false;
+   let gunHold:number|undefined,gunEngaged=false,gunHeading:Vector3|undefined;
    let spot:ReturnType<WorldPedestrians['spotTarget']>|undefined;
    // CTaskComplexKillPedOnFoot aims at its threat (TaskAllocatorKillThreatsBasic hands a group member the leader's
    // attacker): a retaliating ped's live foe, otherwise the player. A follower never turns its gun on him.
@@ -5157,7 +5170,7 @@ export class WorldPedestrians {
    if(destroyCarTargetActive(carToShoot)&&p.weapon&&p.health>0&&p.down===0&&!p.officer){
     // CTaskSimpleGunControl on the car: face it and fire at its middle (spotTarget aims a unit above what it is given).
     const c=carToShoot.car.body.translation();spot=this.spotTarget(p,{x:c.x,y:c.y-1,z:c.z},cars,undefined,carToShoot.car.body);
-    state.heading=Math.atan2(spot.offset.x,spot.offset.z);
+    gunHeading=spot.offset;
     p.view.setWeaponPose('police_fire');this.aimGun(p,spot.offset,spot.aim);gunHold=0;
     gunEngaged=spot.distance<p.weapon.info.weaponRange;
    }else if(gunOrder&&p.weapon&&p.health>0&&p.down===0&&!p.officer){
@@ -5166,7 +5179,7 @@ export class WorldPedestrians {
     const at=point?{...point,y:point.y-1}:gunOrder.target?gunOrder.target.actor.player.position:this.sim.player.position;
     spot=this.spotTarget(p,at,cars,gunOrder.target);
     // Standing, the ped turns to what it aims at; on the move it keeps its heading and aims the gun.
-    if(gunOrder.kind==='gunAt'||gunOrder.kind==='seekAiming'&&gunOrder.phase==='stand')state.heading=Math.atan2(spot.offset.x,spot.offset.z);
+    if(gunOrder.kind==='gunAt'||gunOrder.kind==='seekAiming'&&gunOrder.phase==='stand')gunHeading=spot.offset;
     p.view.setWeaponPose('police_fire');this.aimGun(p,spot.offset,spot.aim);gunHold=0;
     const alive=gunOrder.target?gunOrder.target.health>0:gunOrder.kind==='gunAt'&&gunOrder.point?true:this.sim.player.health>0;
     // Aiming alone (CTaskComplexGoToPointAiming, CTaskComplexSeekEntityAiming) never fires.
@@ -5189,7 +5202,7 @@ export class WorldPedestrians {
      fight.shooting=d<=range/4||d<=range/2&&(this.clock-fight.lastAttack>=2||coming);
     }else if(d>=range||d>=range/2&&this.clock-fight.lastAttack>=2)fight.shooting=false;
     gunEngaged=fight.shooting&&d<p.weapon.info.weaponRange;
-    if(gunEngaged){p.view.setWeaponPose('police_fire');this.aimGun(p,spot.offset,spot.aim);gunHold=0;}
+    if(gunEngaged){p.view.setWeaponPose('police_fire');this.aimGun(p,spot.offset,spot.aim);gunHold=0;gunHeading=spot.offset;}
     // Out of shooting reach, TASK_COMPLEX_SEEK_ENTITY closes on the player, unless the ped keeps its place.
     else if(hostile&&spot.visible&&p.retaliate<=0&&!p.loiter){dx=this.sim.player.position.x-state.position.x;dz=this.sim.player.position.z-state.position.z;gunHold=p.runSpeed;}
    }
@@ -5312,13 +5325,16 @@ export class WorldPedestrians {
      // outside the pursuit he stands at his post rather than walking off.
      else if(p.crew?.roadblock&&policeSpeed===undefined)policeSpeed=0;
     }
-    if(p.weapon&&p.gunState)this.stepPedGun(p,p.weapon,eye,aim,offset,cars,dt,engaged);
+    if(engaged)gunHeading=offset;
+    if(gunHeading&&!p.view.gettingHit&&(gunHeading.x||gunHeading.z))state.heading=turnToward(state.heading,Math.atan2(gunHeading.x,gunHeading.z),dt,p.headingChange);
+    if(p.weapon&&p.gunState)this.stepPedGun(p,p.weapon,eye,aim,cars,dt,engaged);
     if(p.gun)p.gun.root.visible=p.copWeapon==='pistol'&&!p.weaponHidden;
     if(p.stick)p.stick.root.visible=p.copWeapon==='nightstick';
     if(p.gun)for(const binding of p.gun.materialBindings)if(binding.source.texture.toLowerCase().startsWith('muzzle'))binding.material.visible=p.flash>0;
    }else if(!p.officer&&p.weapon&&spot){
     p.flash=Math.max(0,p.flash-dt);
-    this.stepPedGun(p,p.weapon,spot.eye,spot.aim,spot.offset,cars,dt,gunEngaged);
+    if(gunHeading&&!p.view.gettingHit&&(gunHeading.x||gunHeading.z))state.heading=turnToward(state.heading,Math.atan2(gunHeading.x,gunHeading.z),dt,p.headingChange);
+    this.stepPedGun(p,p.weapon,spot.eye,spot.aim,cars,dt,gunEngaged);
     if(p.gun)for(const binding of p.gun.materialBindings)if(binding.source.texture.toLowerCase().startsWith('muzzle'))binding.material.visible=p.flash>0;
    }
     // CTaskComplexWalkRoundBuildingAttempt, while it runs, steers the ped round the wall it walked into.
@@ -5365,12 +5381,12 @@ export class WorldPedestrians {
      const x=at.x-state.position.x,z=at.z-state.position.z;
      if(x||z)state.heading=turnToward(previousHeading,Math.atan2(x,z),dt,p.headingChange);
     }
-   }else if(length>.01&&p.down===0&&(speed>.05||p.officer&&!!this.law?.level)){
+   }else if(!gunHeading&&length>.01&&p.down===0&&(speed>.05||p.officer&&!!this.law?.level)){
     let delta=Math.atan2(dx,dz)-state.heading;while(delta>Math.PI)delta-=2*Math.PI;while(delta<-Math.PI)delta+=2*Math.PI;
     const turn=p.headingChange*Math.PI/180*50*dt;state.heading+=Math.max(-turn,Math.min(turn,delta));
    }
    state.speed=speed;
-   const controls={x:0,y:speed>.05?-1:0,cameraYaw:state.heading,walk:speed<=p.walkSpeed,sprint:p.flee>0&&p.down===0,jump:false};
+   const controls={x:0,y:speed>.05?-1:0,cameraYaw:state.heading,walk:target<=p.walkSpeed,sprint:target>=(p.runSpeed+p.sprintSpeed)/2,jump:false};
    // CEntity::bIsVisible and m_nAreaCode: a ped a script hid stays hidden, and one that belongs to an area is
    // drawn only while the camera is in it.
    p.view.root.visible=!p.hidden&&(p.areaCode===undefined||p.areaCode===(this.visibleArea?.()??p.areaCode));

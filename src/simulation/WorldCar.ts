@@ -2,7 +2,7 @@ import {applyScriptVehicleForce,type ScriptVehicleForceBasis} from './nativeScri
 import {nativeSeatPosition,nativeCarSeatPose} from '../vehicle/nativeSeatPosition';
 import {NativeClumpAlpha} from './nativeClumpAlpha';
 import {createSwingingChassis,type NativeSwingingChassis} from './nativeSwingingChassis';
-import {NativeMovingComponent,movingComponentSpec,movingComponentCollision,movingComponentPivot,stepCementDrum,applyMovingCollisionShapes} from './nativeMovingComponent';
+import {NativeMovingComponent,movingComponentSpec,movingComponentCollision,movingComponentPivot,stepCementDrum,applyMovingCollisionShapes,MOVING_COMPONENT_SURFACE} from './nativeMovingComponent';
 import {crashShake} from '../engine/nativePadShakes';
 import {physicalCanBeDamaged} from '../combat/nativePhysicalProofs';
 import {blastBombTimerMs,firesExplodesOrShoots,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage} from './carDamageHost';
@@ -22,7 +22,7 @@ import {playCarHorn} from './nativeCarHorn';
 /** cHandlingDataMgr::Initialise's fWheelFriction: with no gas and no brake, ProcessWheel brakes each wheel by it over the
  * mass every step, so a car let off the throttle slows and stops. MODEL_RCBANDIT brakes at a fifth. */
 const WHEEL_FRICTION=.9,MODEL_RC_BANDIT=441;
-import {NATIVE_WHEELBASE_SURFACE,nativeSurfaceId} from '../assets/surfaceIds';
+import {NATIVE_WHEELBASE_SURFACE} from '../assets/surfaceIds';
 import {LAW_ENFORCEMENT_MODELS} from './nativeWanted';
 import {CHEATS} from './nativeCheats';
 import {initialCarCollisionLighting,nativeCarContactBrightness} from './nativeCarContactLighting';
@@ -90,7 +90,6 @@ export function tickAlarm(alarm:number,dt:number){return Math.max(0,alarm-Math.m
 /** handling.cfg `^ 0` (STDCARAMIMS) for cars loaded without their anim group rows. */
 export const DEFAULT_VEHICLE_ANIM_GROUP:VehicleAnimGroupData={id:0,first:0,second:0,flags:0,special:0,times:{getIn:.5,jumpOut:0,getOut:-.5,jackedOut:-.3,fallOut:.3},openOut:[.41,.8],closeIn:[.3,.45],openIn:[.06,.43],closeOut:[.2,.43]};
 type V3={x:number;y:number;z:number};
-const FORKLIFT_MOVING_SURFACE=nativeSurfaceId('CAR_MOVINGCOMPONENT');
 /** Browser (x, y up, z south) to native (x, y north, z up). */
 const native=(v:V3):Vec=>[v.x,-v.z,v.y];
 /** CVehicle::InflictDamage's chance, out of 128, that an AI ped's round on a car's body bursts a tyre (iOS jump table
@@ -101,6 +100,11 @@ export function aiTyreBurstChance(weapon:number,shooterOnBike=false){
  return shooterOnBike?Math.min(chance,1):chance;
 }
 const rotate=(q:{x:number;y:number;z:number;w:number},v:V3)=>new Vector3(v.x,v.y,v.z).applyQuaternion(q as never);
+const pointVelocity=(linear:V3,angular:V3,offset:V3):V3=>({
+ x:linear.x+angular.y*offset.z-angular.z*offset.y,
+ y:linear.y+angular.z*offset.x-angular.x*offset.z,
+ z:linear.z+angular.x*offset.y-angular.y*offset.x,
+});
 /** Native car lifecycle in the streamed world. Entry and exit sequencing lives in CarEntry; `interact` is the direct seat warp. */
 export type CarDamageKind='bullet'|'explosion'|'melee'|'fire';
 /** Whether a car takes nothing from a blow. CAutomobile::BlowUpCar_Impl leaves at once without
@@ -284,6 +288,7 @@ export class WorldCar {
   * a callback that removes the placement once it is smashed or broken. */
  propFor?:(other:RAPIER.Collider)=>VehicleProp|undefined;
  forkObjectFor?:(other:RAPIER.Collider)=>Pick<VehicleProp,'mass'|'turnMass'|'elasticity'|'uprootLimit'|'uproot'>|undefined;
+ isForkObjectCollider?:(handle:number)=>boolean;
  private lastForkOffset=0;
  private forkSpeed=0;
  /** Props destroyed by this car, for diagnostics. */
@@ -460,6 +465,12 @@ export class WorldCar {
     if(contact&&this.trailerLegs)this.wheelSurfaces.set(wheel,surface);
     return {ground:{status:status===2?'missing':burst?'burst':'normal',burstSample:burst?Math.floor(Math.random()*burstCompressionRandomUpper(forwardSpeed)):undefined,sandGroup:record?.adhesionGroup==='SAND',railTrack:material===178,rhino:this.modelId===432,wetRoads:this.wetRoads,rotation:0,wheelSpeed:0},suspension:this.suspensionTerms(wheel),surface,fallback:this.lastRoad.get(wheel)};
    }};
+  // PC 0x6AD38A: only tine contacts against objects are omitted, and only once both poses are fully lowered.
+  if(this.modelId===530)for(const [handle,source] of this.car.sources){
+   if(source.kind==='mesh'?source.component==='moving':source.surface.material===MOVING_COMPONENT_SURFACE)
+    this.disposers.push(sim.registerLoweredForkFilter(handle,other=>
+     this.movingComponent.angle===0&&this.movingComponent.previous===0&&!!this.isForkObjectCollider?.(other)));
+  }
  }
  /** Weapon damage: CVehicle::InflictDamage (unreversed in gta-reversed; iOS 0x1004781b4), the weapon's damage off the
   * health one for one (the player's own car takes 0.95 of it, 0.42 once progress reaches 100%), plus
@@ -1892,7 +1903,7 @@ export class WorldCar {
  }
  /** Rapier changes the tine mesh in place, so the solver does not see its velocity. Use the
   * surface-65 contact to wake a settled script object before it can be supported by the moving mesh. */
- private activateForkLoads(){
+ private activateForkLoads(seconds:number){
   const lookup=this.forkObjectFor,body=this.body;
   if(!lookup||this.wrecked)return;
   const pre=this.stepVelocity??body.linvel(),turn=this.stepTurn??body.angvel();
@@ -1907,37 +1918,53 @@ export class WorldCar {
    if(settled&&!this.forkSpeed)continue;
    const object=lookup(other);if(!object)continue;
    const at=load.worldCom(),velocity=load.linvel(),spin=load.angvel();
-   let best:{point:V3;offset:V3;impulse:V3;intensity:number;normal:V3;depth:number}|undefined;
+   let best:{point:V3;offset:V3;impulse:V3;intensity:number;normal:V3;depth:number;uprootIntensity:number}|undefined;
+   let support:{point:V3;normal:V3;normalImpulse:number}|undefined;
    this.sim.world.contactPair(collider,other,(manifold,flipped)=>{
     const material=source.kind==='mesh'?source.mesh.materials[flipped?manifold.subshape2():manifold.subshape1()]:source.surface.material;
-    if(material!==FORKLIFT_MOVING_SURFACE)return;
-    if(!settled&&manifold.numSolverContacts())return;
+    if(material!==MOVING_COMPONENT_SURFACE)return;
+    const solverContact=manifold.numSolverContacts()>0;
     const n=manifold.normal(),normal=flipped?n:{x:-n.x,y:-n.y,z:-n.z};
-    if(settled&&fork.dot(normal)>=0)return;
+    if(up.dot(normal)>(settled&&this.modelId===530?-.98:-.7))return;
     for(let i=0;i<manifold.numContacts();i++){
-     const depth=-manifold.contactDist(i);if(depth<0)continue;
+     const depth=-manifold.contactDist(i);if(depth<-.02)continue;
      const local=flipped?manifold.localContactPoint2(i):manifold.localContactPoint1(i);
      if(!local)continue;
      const point=rotate(collider.rotation(),local).add(collider.translation());
+     const normalImpulse=solverContact?manifold.contactImpulse(i):0;
+     if(this.modelId===530&&!settled&&up.dot(normal)<-.98&&(!support||normalImpulse>support.normalImpulse))support={point,normal,normalImpulse};
      const offset={x:point.x-com.x,y:point.y-com.y,z:point.z-com.z};
      const car={mass:this.mass,turnMass:this.turnMass,elasticity:VEHICLE_ELASTICITY,offset,moveSpeed,turnSpeed};
-     if(settled&&!vehicleHitsObject({...car,normal},newObjectState(),
-      {mass:object.mass,uprootLimit:object.uprootLimit,effect:0,colDamageMultiplier:1}).uprooted)continue;
+     const staticHit=settled?vehicleHitsObject({...car,normal},newObjectState(),
+      {mass:object.mass,uprootLimit:object.uprootLimit,effect:0,colDamageMultiplier:1}):undefined;
+     if(settled&&!staticHit?.uprooted)continue;
      const arm={x:point.x-at.x,y:point.y-at.y,z:point.z-at.z};
-     const hit=twoBodyCollision(car,{mass:object.mass,turnMass:object.turnMass,elasticity:object.elasticity,offset:arm,
-      moveSpeed:settled?zero:{x:velocity.x/50,y:velocity.y/50,z:velocity.z/50},
-      turnSpeed:settled?zero:{x:spin.x/50,y:spin.y/50,z:spin.z/50}},normal);
-     if(!settled&&(up.dot(normal)>-.7||up.dot({x:at.x-point.x,y:at.y-point.y,z:at.z-point.z})<=0))continue;
-     if(hit&&(!best||hit.intensityB>best.intensity))best={point,offset:arm,impulse:hit.entity,intensity:hit.intensityB,normal,depth};
+     const carrier=solverContact?{...car,moveSpeed:{x:fork.x/50,y:fork.y/50,z:fork.z/50},turnSpeed:zero}:car;
+     const hit=settled?undefined:twoBodyCollision(carrier,{mass:object.mass,turnMass:object.turnMass,elasticity:object.elasticity,offset:arm,
+      moveSpeed:{x:velocity.x/50,y:velocity.y/50,z:velocity.z/50},turnSpeed:{x:spin.x/50,y:spin.y/50,z:spin.z/50}},normal);
+     if(up.dot({x:at.x-point.x,y:at.y-point.y,z:at.z-point.z})<=0)continue;
+     const intensity=settled?staticHit?.intensity:hit?.intensityB??(solverContact?0:undefined);
+     if(intensity!==undefined&&(!best||intensity>best.intensity))best={point,offset,impulse:hit?.entity??zero,intensity,normal,depth,
+      uprootIntensity:staticHit?.intensity??0};
     }
    });
-   if(!best)continue;
+   if(!best&&!support)continue;
    handled.add(load.handle);
-   const {point,offset,impulse,normal,depth}=best;
-   if(settled){
-    const v=impulseVelocityChange(impulse,offset,object.mass,object.turnMass);
-    object.uproot({x:v.move.x*50,y:v.move.y*50,z:v.move.z*50},{x:v.turn.x*50,y:v.turn.y*50,z:v.turn.z*50});
-   }else {
+   if(best&&settled){
+    const {point,offset,normal}=best;
+    const toNative=(v:V3):V3=>({x:v.x,y:-v.z,z:v.y}),fromNative=(v:V3):V3=>({x:v.x,y:v.z,z:-v.y});
+    const position=body.translation(),objectAt=load.translation();
+    const result=vehicleUprootsObject(
+     {mass:this.mass,turnMass:this.turnMass,elasticity:VEHICLE_ELASTICITY,offset:toNative(offset),moveSpeed:toNative(moveSpeed),
+      turnSpeed:toNative(turnSpeed),player:this.occupied,armFromPosition:toNative({x:point.x-position.x,y:point.y-position.y,z:point.z-position.z}),
+      com:toNative({x:com.x-position.x,y:com.y-position.y,z:com.z-position.z})},
+     {mass:object.mass,turnMass:object.turnMass,elasticity:object.elasticity,
+      offset:toNative({x:point.x-objectAt.x,y:point.y-objectAt.y,z:point.z-objectAt.z}),moveSpeed:zero,turnSpeed:zero},
+     toNative(normal),best.uprootIntensity,object.uprootLimit);
+    const move=fromNative(result.object.move),turn=fromNative(result.object.turn);
+    object.uproot({x:move.x*50,y:move.y*50,z:move.z*50},{x:turn.x*50,y:turn.y*50,z:turn.z*50});
+   }else if(best){
+    const {point,impulse,depth,normal}=best;
     load.applyImpulseAtPoint({x:impulse.x*50,y:impulse.y*50,z:impulse.z*50},point,true);
     // The collider's replacement has no solver position correction. Resolve penetration only
     // for a load supported above the tines, never for a side scrape or an object below them.
@@ -1946,12 +1973,31 @@ export class WorldCar {
      load.setTranslation({x:p.x+up.x*shift,y:p.y+up.y*shift,z:p.z+up.z*shift},true);
     }
    }
+   if(!settled&&support&&seconds>0){
+    const {point,normal,normalImpulse}=support,loadCom=load.worldCom();
+    const objectOffset={x:point.x-loadCom.x,y:point.y-loadCom.y,z:point.z-loadCom.z};
+    const carOffset={x:point.x-com.x,y:point.y-com.y,z:point.z-com.z};
+    const carVelocity=pointVelocity({x:moveSpeed.x*50,y:moveSpeed.y*50,z:moveSpeed.z*50},
+     {x:turnSpeed.x*50,y:turnSpeed.y*50,z:turnSpeed.z*50},carOffset);
+    const objectVelocity=pointVelocity(load.linvel(),load.angvel(),objectOffset);
+    const relative={x:carVelocity.x-objectVelocity.x,y:carVelocity.y-objectVelocity.y,z:carVelocity.z-objectVelocity.z};
+    const along=relative.x*normal.x+relative.y*normal.y+relative.z*normal.z;
+    const tangent={x:relative.x-normal.x*along,y:relative.y-normal.y*along,z:relative.z-normal.z*along};
+    const speed=Math.hypot(tangent.x,tangent.y,tangent.z);
+    if(speed>1e-4){
+     // Rapier sees the replacement tine mesh as stationary; restore its missing tangential contact motion.
+     const friction=(collider.friction()+other.friction())*.5;
+     const normalLoad=Math.max(normalImpulse,object.mass*9.81*seconds*Math.abs(normal.y));
+     const impulse=Math.min(object.mass*speed,friction*normalLoad),scale=impulse/speed;
+     load.applyImpulseAtPoint({x:tangent.x*scale,y:tangent.y*scale,z:tangent.z*scale},point,true);
+    }
+   }
   }
  }
  afterStep(seconds=1/60){
   // CVehicle::UpdateClumpAlpha from CAutomobile::ProcessControl: 16 a frame, at the frame limiter's 30 fps.
   if(!this.disposed)this.clumpAlpha.step(seconds);
-  this.readStepPairs();this.activateForkLoads();this.collisionDamage(this.collisions(this.resolveProps()));this.upsideDownDamage(seconds);this.processComponents(seconds);this.stepSwingingChassis(seconds);this.stepCementDrumVisual(seconds);this.debris.step(seconds);this.debris.sync();
+  this.readStepPairs();this.activateForkLoads(seconds);this.collisionDamage(this.collisions(this.resolveProps()));this.upsideDownDamage(seconds);this.processComponents(seconds);this.stepSwingingChassis(seconds);this.stepCementDrumVisual(seconds);this.debris.step(seconds);this.debris.sync();
   // The player rides with the car, driving it or as a passenger.
   if(this.playersVehicle)this.syncSeatedPlayer(false);
  }
