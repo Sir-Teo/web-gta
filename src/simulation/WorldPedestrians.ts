@@ -817,6 +817,7 @@ export class WorldPedestrians {
  /** CPed::PlayFootSteps for a walking, running or sprinting pedestrian (browser position one unit above the feet, like the player's). */
  onFootstep?:(ped:object,position:{x:number;y:number;z:number},move:'walk'|'run'|'sprint',foot:'left'|'right')=>void;
  playerArmed:()=>boolean=()=>false;
+ playerEvasiveDive?:()=>boolean;
  playerHasNonMeleeWeapon?:()=>boolean;
  canSpawn:(point:{x:number;y:number;z:number},radius:number)=>boolean=()=>true;
  private catalog?:Catalog;
@@ -6169,13 +6170,17 @@ export class WorldPedestrians {
     return typeof step==='object'?step:idle;
    }
    if(order.door){clearArrestDoorClip(order.door);order.door=undefined;}
-   const falling=isPlayer?this.sim.knockdown>this.sim.knockdownGetUp:!!suspect&&this.fallRefusesDamage(suspect);
+   const falling=isPlayer?this.playerCanBeArrestedOnFoot():!!suspect&&this.fallRefusesDamage(suspect);
    if(falling){
     if(copCanArrest({cop:q,suspect:at,suspectFalling:true,up:'y'}))return arrest();
     stopCombat();return {...this.seekStep(p,at,dt),speed:p.runSpeed};
    }
    p.foe=suspect;p.retaliate=Math.max(p.retaliate,1);
    return idle;
+  }
+  /** The evasive-dive task shares the fall timer but is not FallAndGetUp. */
+  private playerCanBeArrestedOnFoot(){
+   return this.sim.knockdown>this.sim.knockdownGetUp&&!this.playerEvasiveDive?.();
   }
   /** LineOfSightClearForAttack toward the player or, given `foe`, toward that ped. */
   private spotTarget(p:Pedestrian,target:{x:number;y:number;z:number},cars:Iterable<WorldCar>,foe?:Pedestrian,vehicleBody?:RAPIER.RigidBody){
@@ -7563,9 +7568,9 @@ export class WorldPedestrians {
         else{({dx,dz}=this.seekStep(p,target,dt));policeSpeed=Math.hypot(dx,dz)>4?p.runSpeed:0;}
        }else if(doorArrest){
         ({dx,dz,speed:policeSpeed}=doorArrest);
-       }else if(!scriptedAttack&&onFoot&&visible&&copCanArrest({cop:state.position,suspect:target,suspectFalling:this.sim.knockdown>this.sim.knockdownGetUp,up:'y'})){
+       }else if(!scriptedAttack&&onFoot&&visible&&copCanArrest({cop:state.position,suspect:target,suspectFalling:this.playerCanBeArrestedOnFoot(),up:'y'})){
         policeSpeed=0;state.heading=Math.atan2(offset.x,offset.z);this.arrestPlayer(p);
-       }else if(!scriptedAttack&&onFoot&&visible&&this.sim.knockdown>this.sim.knockdownGetUp){
+       }else if(!scriptedAttack&&onFoot&&visible&&this.playerCanBeArrestedOnFoot()){
         // The suspect is falling but out of reach: ControlSubTask swaps the attack for
         // CTaskComplexSeekEntity, so the cop runs in to arrest rather than shoot.
         p.fight=undefined;({dx,dz}=this.seekStep(p,target,dt));policeSpeed=Math.hypot(dx,dz)>2?p.runSpeed:0;

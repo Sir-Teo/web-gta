@@ -1091,7 +1091,9 @@ export class WeaponSystem {
    // CCamera::Find3rdPersonCamTargetVector: the crosshair line starts where it passes the muzzle (the camera source moved
    // along it by the muzzle's projection), so nothing between the camera and CJ is the sight, and the range counts from there.
    const along=Math.max(0,(source.x-camera.origin.x)*direction.x+(source.y-camera.origin.y)*direction.y+(source.z-camera.origin.z)*direction.z);
-   const start=add(camera.origin,direction,along),sight=this.ray(start,direction,range,shotBody),target=add(start,direction,sight?.timeOfImpact??range);
+   const start=add(camera.origin,direction,along),sight=this.ray(start,direction,range,shotBody),reach=sight?.timeOfImpact??range;
+   const rider=info&&(w.kind==='bullet'||w.kind==='shotgun')?this.bikerHit(start,direction,reach,shotBody):undefined;
+   const target=add(start,direction,rider?.t??reach);
    direction=normalize(add(target,source,-1));
   }
   if(w.kind==='melee'){

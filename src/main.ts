@@ -8016,6 +8016,7 @@ async function boot() {
           pedestrians.cityUnlocked=cityUnlocked;
           pedestrians.totalRespect=()=>mission?.runtime.game.stats.get(STAT_TOTAL_RESPECT)??0;
           pedestrians.playerArmed=()=>{const fire=weapons.inventory.info()?.fire;return fire==='instant'||fire==='projectile';};
+          pedestrians.playerEvasiveDive=()=>!!playerDive;
           pedestrians.playerHasNonMeleeWeapon=()=>{const fire=weapons.inventory.info()?.fire;return fire!==undefined&&fire!=='melee';};
           pedestrians.canSpawn=(point,radius)=>populationOutsideView(render.camera,point,radius);
           pedestrians.ambientCreationBlocked=()=>cutscenes?.state==='loading'||cutscenes?.state==='loaded';

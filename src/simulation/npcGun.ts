@@ -1,7 +1,7 @@
 import {WEAPON_FLAG,type NativeWeaponInfo} from '../weapons/weaponData';
 export interface NpcGunState {time:number;rounds:number;reload:number;active:boolean;
  /** CTaskSimpleGunControl: the rounds left in the burst, and the seconds until the next one (m_nextAtkTimeMs). */
- burstLeft?:number;pause?:number;
+ burstLeft?:number;burstFired?:boolean;pause?:number;
  /** Seconds into the current 30 fps frame, for a continuous-fire weapon's shot a frame. */
  frameClock?:number}
 /** DEFAULT_GUN_ATTACK_PERIOD (0x8D2E78), a value in the executable the reference does not carry: 2000 ms in the iOS
@@ -22,8 +22,14 @@ export function npcBurstPause(projectile:boolean,shootingRate:number,random:()=>
 export function stepNpcGun(state:NpcGunState,info:NativeWeaponInfo,reloadSeconds:number,dt:number,engaged:boolean,burst?:{rate:number;random?:()=>number},crouched=false){
  const loop=crouched&&(info.flags&WEAPON_FLAG.crouchFire)?info.loop2:info.loop;
  if(state.reload>0){state.reload=Math.max(0,state.reload-dt);state.active=false;state.time=0;if(!state.reload)state.rounds=info.clip;return false;}
- // A gun-control task starts with m_nextAtkTimeMs at 0, so each engagement opens with a burst at once.
- if(!engaged){state.time=0;state.active=false;state.pause=undefined;state.burstLeft=0;return false;}
+ // The first engagement starts without a pending attack timer.
+ if(!engaged){
+  // Losing a firing line does not let the gun-control task skip its next-attack timer.
+  if(burst&&state.burstFired)state.pause=npcBurstPause(info.fire==='projectile',burst.rate,burst.random);
+  state.time=0;state.active=false;state.burstLeft=0;state.burstFired=false;
+  if(state.pause!==undefined)state.pause=Math.max(0,state.pause-dt)||undefined;
+  return false;
+ }
  if(burst){
   state.pause??=0;
   if(state.pause>0){state.pause=Math.max(0,state.pause-dt);state.active=false;state.time=0;return false;}
@@ -44,10 +50,13 @@ export function stepNpcGun(state:NpcGunState,info:NativeWeaponInfo,reloadSeconds
   const frame=state.frameClock>=1/30;if(frame)state.frameClock%=1/30;
   fired=frame&&state.time>=loop.fire;
  }
- if(fired&&burst&&--state.burstLeft!<=0){state.burstLeft=0;state.pause=npcBurstPause(info.fire==='projectile',burst.rate,burst.random);state.active=false;state.time=0;}
+ if(fired&&burst){
+  state.burstFired=true;
+  if(--state.burstLeft!<=0){state.burstLeft=0;state.burstFired=false;state.pause=npcBurstPause(info.fire==='projectile',burst.rate,burst.random);state.active=false;state.time=0;}
+ }
  // A reload drops what is left of the burst: back in FIREBURST the last command was RELOAD, so the attack timer restarts
  // and a fresh pause follows the reload.
- if(fired&&info.fire!=='camera'&&--state.rounds<=0){state.reload=reloadSeconds;state.active=false;state.time=0;if(burst){state.burstLeft=0;state.pause=npcBurstPause(info.fire==='projectile',burst.rate,burst.random);}return true;}
+ if(fired&&info.fire!=='camera'&&--state.rounds<=0){state.reload=reloadSeconds;state.active=false;state.time=0;if(burst){state.burstLeft=0;state.burstFired=false;state.pause=npcBurstPause(info.fire==='projectile',burst.rate,burst.random);}return true;}
  return fired;
 }
 /** CTaskSimpleUseGun's FIREBURST, separate from the rate-based GunControl bursts.

@@ -3,6 +3,43 @@ import {writeFileSync} from 'node:fs';
 import {endStoryMission,stageGroveStreet} from './freeRoam';
 import {TASK} from '../../src/ped/nativeDecisionMaker';
 
+test('a direct shot damages the officer riding an ambient police motorcycle',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await expect.poll(()=>page.evaluate(()=>(window as any).__game.police()?.defaultPoliceCar()),{timeout:30000}).toBe(596);
+ await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.police(),traffic=g.traffic(),game=g.missionForProfiling().runtime.game;
+  g.setWantedLevel(0);
+  game.disableCopBikes=true;p.streamResponseModels();
+  p.copBikeSwitchAt=p.seconds-1;
+  game.disableCopBikes=false;p.streamResponseModels();
+  p.fleet.patrolCarDue=()=>true;
+  for(const car of p.fleet.cars)if(car.trafficOrigin&&!car.occupied)p.fleet.removeTrafficCar(car);
+  traffic.nextCheck=0;
+ });
+ await expect.poll(()=>page.evaluate(()=>{
+  const g=(window as any).__game,bike=g.traffic().snapshot().motorcycles.find((b:any)=>b.modelId===523);
+  return bike&&g.occupants().headOf(`motorcyclist:${bike.handle}`)?bike.distance:0;
+ }),{timeout:30000}).toBeGreaterThan(1);
+ expect(await page.evaluate(()=>{
+  const g=(window as any).__game,w=g.weapons(),driver=g.traffic().motorcycleDrivers.find((d:any)=>d.bike.modelId===523&&d.bike.ambientRider);
+  if(!driver)throw Error('Missing ambient police rider');
+  const bike=driver.bike,key=`motorcyclist:${bike.body.handle}`,head=g.occupants().headOf(key);
+  const direction={x:0,y:-1,z:0},camera={x:head.x,y:head.y+3,z:head.z};
+  const source={...camera,x:camera.x+2.4};
+  g.sim.player.position={...source,y:source.y-1.3};
+  const ray=w.ray(camera,direction,20,g.sim.playerBody);
+  const direct=w.bikerHit(camera,direction,ray?.timeOfImpact??20,g.sim.playerBody)?.target.car===bike;
+  const before=driver.vitals.health;
+  w.inventory.give(22,10);w.inventory.select(22);w.inventory.cooldown=0;
+  w.aiming=true;w.muzzle=()=>source;w.aimSpread=(direction:unknown)=>direction;
+  const fired=w.fire({origin:camera,direction});
+  return {direct,fired,hit:driver.vitals.health<before};
+ })).toEqual({direct:true,fired:true,hit:true});
+});
+
 test('exposed native bike drivers and pillions take direct body/head hits with cover and proof flags respected',async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:60000});await endStoryMission(page);

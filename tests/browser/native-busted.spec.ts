@@ -1,6 +1,22 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 
+test('a scripted evasive dive is not an arrestable knockdown',async({page})=>{
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);
+ await page.waitForFunction(()=>(window as any).__game.state().player.grounded);
+ await page.evaluate(()=>{
+  const g=(window as any).__game;
+  g.missionForProfiling().runtime.world.givePedScriptedTask(1,{kind:'diveAndGetUp',x:0,y:1,time:1000},0);
+ });
+ await expect.poll(()=>page.evaluate(()=>{
+  const g=(window as any).__game,crowd=g.pedestrians();
+  if(!crowd||g.render().nativeCharacter?.reactionName!=='ev_dive')return undefined;
+  return {down:g.sim.knockdown>g.sim.knockdownGetUp,arrestable:crowd.playerCanBeArrestedOnFoot()};
+ })).toEqual({down:true,arrestable:false});
+});
+
 test('at one star a cop clubs unarmed CJ down with the nightstick and busts him where he falls',async({page})=>{
  test.setTimeout(180000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);

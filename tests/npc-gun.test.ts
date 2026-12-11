@@ -62,12 +62,20 @@ test('An engagement opens with a burst at once, and a reload drops the rest of t
  for(let i=0;i<120&&first<0;i++)if(stepNpcGun(state,info,1,1/60,true,{rate:40,random:()=>0}))first=(i+1)/60;
  // The first shot comes at the fire marker, with no pause before it.
  expect(first).toBeGreaterThan(0);expect(first).toBeLessThan(info.loop.fire+2/60);
- // Leaving and re-entering gun control opens with a burst again.
- stepNpcGun(state,info,1,1/60,false);expect(state.pause).toBeUndefined();
  // Two rounds left of a five-round burst: the second empties the clip, and after the reload a pause comes first.
  const low:NpcGunState={time:0,rounds:2,reload:0,active:false};
  for(let i=0;i<120&&!low.reload;i++)stepNpcGun(low,info,.5,1/60,true,{rate:40,random:()=>0});
  expect(low.burstLeft).toBe(0);expect(low.pause).toBeCloseTo(npcBurstPause(false,40,()=>0),6);
+});
+test.each([1,5])('briefly losing a line after %i shots does not let the NPC skip the burst pause',shotCount=>{
+ const info=nativeWeaponInfo(data,22,1)!,state:NpcGunState={time:0,rounds:17,reload:0,active:false};
+ const step=(engaged:boolean)=>stepNpcGun(state,info,1,1/60,engaged,{rate:40,random:()=>0});
+ for(let i=0;i<180&&17-state.rounds<shotCount;i++)step(true);
+ expect(state.rounds).toBe(17-shotCount);
+ for(let i=0;i<6;i++)expect(step(false)).toBe(false);
+ for(let i=0;i<45;i++)expect(step(true)).toBe(false);
+ for(let i=0;i<60&&state.rounds===17-shotCount;i++)step(true);
+ expect(state.rounds).toBe(16-shotCount);
 });
 test('FireInstantHit sends an AI round to the weapon\'s range, its end moved by (100 - accuracy) over the weapon\'s',()=>{
  const pistol=nativeWeaponInfo(data,22,1)!,from={x:0,y:1,z:0};

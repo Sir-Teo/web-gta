@@ -35,6 +35,16 @@ test.each([3,5,7,9])('an exposed rider piece %s is hit without a vehicle-body co
   expect(f.seated).toHaveBeenCalledExactlyOnceWith(f.target,piece===9?1000:base,22,piece,'ped',base);expect(f.damage).not.toHaveBeenCalled();
  }finally{f.dispose();}
 });
+test('third-person aim converges on the exposed rider instead of the background, without bypassing muzzle cover',()=>{
+ const f=fixture();try{
+  f.sim.player.position={x:1,y:.7,z:0};f.weapons.muzzle=()=>undefined;
+  const wall=f.sim.world.createCollider(RAPIER.ColliderDesc.cuboid(.2,.4,.1).setTranslation(.6,2,-2));f.sim.world.step();
+  expect(f.fire()).toBe(true);expect(f.seated).not.toHaveBeenCalled();
+  f.sim.world.removeCollider(wall,true);f.sim.world.step();
+  f.weapons.inventory.cooldown=0;
+  expect(f.fire()).toBe(true);expect(f.seated).toHaveBeenCalledOnce();
+ }finally{f.dispose();}
+});
 test('a flying sniper round hits the direct rider once and preserves ordinary body damage',()=>{
  const f=fixture(3,34);try{
   f.weapons.firstPerson='sniper';expect(f.fire()).toBe(true);f.weapons.tick(1/60);f.weapons.tick(1/60);
