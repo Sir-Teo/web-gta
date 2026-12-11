@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test, vi } from 'vitest';
 import { decodeScmInstruction, readScmHeader } from '../src/assets/scm';
 import { ScmMission, type ScmMissionWorld } from '../src/simulation/ScmMission';
-import { closestObjectInRange, type ObjectSearchPlacement } from '../src/simulation/nativeObjectSearch';
+import { closestObjectInRange, populationAttractorOwners, type ObjectSearchPlacement } from '../src/simulation/nativeObjectSearch';
 
 const point = { x: 100, y: 100, z: 0 };
 const row = (key: string, x: number, z: number, kind: ObjectSearchPlacement['kind'] = 'building'): ObjectSearchPlacement =>
@@ -30,6 +30,26 @@ test('only a visibility query with an empty regular scan considers LODs', () => 
   expect(closestObjectInRange([lod], point, 10, false)).toBeUndefined();
   expect(closestObjectInRange([lod], point, 10, true)).toBe(lod);
   expect(closestObjectInRange([lod, row('regular but too high', 100, 20)], point, 10, true)).toBeUndefined();
+});
+
+test('population admits the first 512 buildings and objects, not the first 512 effect owners', () => {
+  const scenery = Array.from({ length: 512 }, (_, i) => row(`scenery ${i}`, 99, 0));
+  const owner = row('attractor owner', 100, 0, 'object');
+  expect(populationAttractorOwners([owner, ...scenery], point, 10)).toEqual(scenery.map(p => p.key).reverse());
+  expect(populationAttractorOwners([owner, ...scenery.slice(1)], point, 10).at(-1)).toBe(owner.key);
+});
+
+test('population scans Y then X, buildings before objects, with an inclusive 3D limit', () => {
+  const candidates = [
+    row('too high', 100, 10.01),
+    row('object', 100, 10, 'object'),
+    row('building on radius', 110, 0),
+    row('dummy', 100, 0, 'dummy'),
+    row('LOD', 100, 0, 'lod'),
+    { ...row('previous Y', 100, 0, 'object'), position: { x: 100, y: 99, z: 0 } },
+    row('previous X', 99, 0),
+  ];
+  expect(populationAttractorOwners(candidates, point, 10)).toEqual(['previous Y', 'previous X', 'building on radius', 'object']);
 });
 
 test.each([['visibilityAndCollision', 0x363, 59482], ['collision', 0x88d, 1250565]] as const)(

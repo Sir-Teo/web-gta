@@ -384,8 +384,7 @@ export class ScmGameState {
  readonly shopping=new ScmShopping();
  /** CTheScripts::bDrawOddJobTitleBeforeFade. */
  drawOddJobTitleBeforeFade=true;
- /** CStreaming::m_bDisableCopBikes: StreamCopModels streams no bike cop while it is set. The browser's police do
-  * not ride bikes yet, so nothing reads it. */
+ /** CStreaming::m_bDisableCopBikes: StreamCopModels streams no bike cop while it is set. */
  disableCopBikes=false;
  /** CPlane's ambient plane generation (SWITCH_AMBIENT_PLANES); the browser generates none. */
  ambientPlanes=true;

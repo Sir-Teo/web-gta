@@ -56,6 +56,23 @@ export class NativeCheats {
 }
 /** The game's single CCheat state, read where the original reads CCheat::IsActive. */
 export const CHEATS=new NativeCheats();
+export const POPULATION_THEME_MODELS={
+ elvis:['vhmyelv','vbmyelv','vimyelv'],
+ gangMembers:['ballas1','ballas2','ballas3','fam1','fam2','lsv1','lsv2','lsv3'],
+ beachParty:['bmybe','hmybe','wfybe','bfybe','hfybe'],
+ countryTraffic:['cwfofr','cwfohb','cwfyfr1','cwfyhb','cwmofr','cwmohb1','cwmohb2','cwmyfr'],
+ funhouse:['wmybell','wfyburg','wmoice'],
+ ninja:['triada','triadb','triboss'],
+ loveConquersAll:['bmypimp','bfypro','hfypro','swfopro','sbfypro','vwfypro','vhfypro'],
+ villagePeople:['wmycon','cwmyfr','army','lapdm1','bikerb'],
+} as const;
+export type PopulationTheme=keyof typeof POPULATION_THEME_MODELS;
+export function isPopulationTheme(name:CheatName):name is PopulationTheme{return Object.hasOwn(POPULATION_THEME_MODELS,name);}
+/** Implemented CCheat::IsZoneStreamingAllowed population themes. */
+export function populationThemeActive(){
+ for(const cheat of CHEATS.active)if(isPopulationTheme(cheat))return true;
+ return false;
+}
 /** CPedDamageResponseCalculator::ComputeWillKillPed (iOS 0x10028a1b8): the player takes nothing from a weapon under 47
  * (WEAPON_LAST_WEAPON) while m_aCheatsActive[0x45] is on, a byte below CHEAT_MEGA_PUNCH's 0x4b; iOS indexes the cheats 8
  * above PC's enum, so that is CHEAT_INFINITE_HEALTH (61), BAGUVIX: explosions, cars, drowning and falls still hurt.

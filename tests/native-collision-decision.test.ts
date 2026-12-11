@@ -33,12 +33,14 @@ test('a tyre shot out (event 41): normal drivers flee the scene three times in f
  expect(weaponDamageResponse(0,RELATIONSHIP.player,()=>.5)).toBe('none');
  expect(weaponDamageResponse(1,RELATIONSHIP.neutral,()=>.5)).toBe('killCriminal');
 });
-test('a gunshot (event 15): normal and weak drivers flee the scene at even odds, tough ones always, gang and cop drivers never',()=>{
+test('a gunshot (event 15) uses the in-car decision and drops a kill response to the same ped type',()=>{
  expect(gunShotDriverResponse(2,RELATIONSHIP.player,()=>.3)).toBe('fleeScene');
  expect(gunShotDriverResponse(2,RELATIONSHIP.player,()=>.7)).toBe('none');
  expect(gunShotDriverResponse(4,RELATIONSHIP.player,()=>.3)).toBe('fleeScene');
  // The kill task is the tough driver's only choice, and without a gun he does not take it against a gunman.
  expect(gunShotDriverResponse(3,RELATIONSHIP.player,()=>.99)).toBe('fleeScene');
+ expect(gunShotDriverResponse(3,RELATIONSHIP.threat,()=>.99,true)).toBe('none');
+ expect(gunShotDriverResponse(2,RELATIONSHIP.threat,()=>.3,true)).toBe('fleeScene');
  expect(gunShotDriverResponse(2,RELATIONSHIP.neutral,()=>.3)).toBe('none');
  expect(gunShotDriverResponse(0,RELATIONSHIP.player,()=>.3)).toBe('none');
  expect(gunShotDriverResponse(1,RELATIONSHIP.player,()=>.3)).toBe('none');

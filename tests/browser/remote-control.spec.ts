@@ -28,6 +28,12 @@ test('GIVE creates a controllable RC Bandit without moving or seating CJ, and RE
  await expect.poll(async()=>{const p=(await at()).p;return Math.hypot(p.x-start.p.x,p.y-start.p.y);},{timeout:15000}).toBeGreaterThan(2);
  await page.keyboard.up('KeyW');
  const after=await player(page);expect(Math.hypot(after.x-before.x,after.y-before.y,after.z-before.z)).toBeLessThan(.05);
+ const focus=await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.sim.player.position,center=g.pedestrians().populationCenter(),stream=g.sim.worldFocus;
+  return {populationGap:Math.hypot(center.x-p.x,center.y-p.y,center.z-p.z),streamingGap:Math.hypot(stream.x-p.x,stream.y-p.y,stream.z-p.z)};
+ });
+ expect(focus.populationGap).toBeLessThan(.05);
+ expect(focus.streamingGap).toBeGreaterThan(3);
  await world(page,'removeRCBuggy');
  expect(await world(page,'isPlayerInRemoteMode',0)).toBe(true);
  expect(await world(page,'getRemoteControlledCar',0)).toBe(immediate.handle);

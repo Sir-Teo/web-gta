@@ -703,8 +703,14 @@ task (reversed): stand still 1000 ms, CTaskComplexGoToPointAndStandStill at a ru
 CTaskComplexSignalAtPed (a retail stub), CTaskSimpleRunAnim ROADCROSS saying CTX_GLOBAL_SHOCKED, then
 CTaskSimpleGoToPoint back to the start at a walk; the flee is CTaskComplexSmartFleeEntity from the body for good
 (100,000 units). The browser raises the event when the knife kill ends and runs the same phases (`investigate` per
-ped in the dev state, the head look pointed at the body through `lookAt`, the flee as a fixed point).
-Authored: the SHOCKED line (speech banks are not shipped); the signal-at-ped gesture is left out.
+ped in the dev state and the head look pointed at the body through `lookAt`). A witness who flees tracks the body
+as a 3D entity and drops the flee when the body is removed.
+An investigator approaches a point two units from the body along their 3D separation, retargets only after
+more than a unit of change, and walks instead of running for the final two horizontal units of approach.
+The head look is independent of the signal task. Ready investigators pause for up to two seconds;
+eligible on-screen gang members can then play a hand signal before `ROADCROSS`. Busy streaming or
+a player vehicle moving over 10 units/s skips the signal task. Separate hand props and the SHOCKED
+voice line are not represented.
 
 ## Drivers whose tyres are shot out
 
@@ -918,7 +924,8 @@ units. The dev state's `look` per ped and `playerLook` show the blends.
 Off-screen peds lived until 65 units away and on-screen ones for ever. CPopulation::ManagePed removes a ped whose
 removal distance (the planar distance, 30 less for gang members, over PedCreationDistMultiplier) reaches 54.5
 units (65 with bCullExtraFarAway) at once off screen and by fading on screen; within 25 units or on screen the ped
-is needed for another 4 s (10 s for a cop), and an off-screen ped past that time is removed, so the crowd behind
+is needed for another 4 s (10 s for a cop). A new ped has no grace period until it meets that test. An off-screen
+ped past its deadline is removed, so the crowd behind
 the player recycles quickly and the popcycle refills ahead. The browser's cull now follows that rule
 (`neededUntil` per ped, refreshed every frame; cops keep the 65 unit distance; CPed::CanBeDeleted keeps recruited
 crew and police car crews out of it). PedCreationDistMultiplier now reads the player's car speed (1 to 1.5 as
@@ -943,13 +950,25 @@ facing its use direction and using it at once (bUseAttractorInstantly). CTaskCom
 and pays 20 + 20 × [0, 50), waits for a bus, or stands 3 to 6 s at a shop window and 6 to 12 s at a pizza counter,
 and BroadcastDeparture frees the slot. The browser reads the attractor block, the installed scene lists placed
 attractors near a point (`attractorsNear`, also in the dev API), and the street spawner ports the spawn and the use
-tasks; a threat, a blow or a flee aborts the use. CPedAttractor's queues are ported too (`nativeAttractors.ts`):
-ATMs and bus stops hold five peds, everything else one, slot i stands a unit back along the queue direction with a
+tasks; a threat, a blow or a flee aborts the use. An active seat on a broken script object ends through its
+stand-up clip, and active pizza and look-at waits finish early. Streaming a placement out alone does not
+trigger this leisure abort. Ambient spawning and passing pedestrians both see live script-prop effects and
+adopted map objects. The port applies the population disabled-effect gate to both; the native passer-by
+scanner is unreversed. CPedAttractor's queues are ported too (`nativeAttractors.ts`):
+ATMs and bus stops hold five peds, most other effects one. Shelters hold five using shared, randomly scattered
+spots within two units and at least one unit apart. Occupants don't shuffle when a spot opens, but pedestrians
+still approaching are assigned the slot indexed by the new occupant count after an arrival or departure. Shelter approaches run at
+two units or more and slow to a walk inside that distance. At ordinary queues,
+slot i stands a unit back along the queue direction with a
 ±0.1 jitter behind the head, the head faces the use direction and the line the queue direction, a new ped only
 joins once the tail stands in its slot (HasQueueTailArrivedAtSlot), and when a ped leaves the others walk up a slot
-after 2 s per slot (BroadcastDeparture, CTaskComplexGoToAttractor). Not modelled: wandering peds being drawn to
-attractors (CAttractorScanner is a retail stub), buses (a stop is waited at for 20 to 60 s, authored) and the
-attractors anim block (Stepsit_in/loop/out, loaded from the shipped attractors.ifp since the step port below). Grove Street's porch steps and the shop windows
+after 2 s per slot (BroadcastDeparture, CTaskComplexGoToAttractor). Approaching peds switch to an idle slide
+inside half a unit and face the assigned heading before registering arrival, with a two-second slide timeout.
+Bus-stop users approach the right-front door
+of a nearby stopped bus with passenger space, then leave the simulated crowd. If CJ is aboard, five is added to
+his fare counter, not cash. With no eligible bus, the queue slot frees after the first scan rather than waiting
+on a timer. The browser does not follow the native null-vehicle entry path or play the ambient boarding clips.
+Grove Street's porch steps and the shop windows
 of the Ganton parade are the nearest attractors to the spawn.
 
 ## Gang models in the zone
@@ -972,10 +991,18 @@ car rather than any traffic model. `fleet.gangCars` in the dev state lists the r
 
 Every traffic car took a zone roster driver. CPopulation::FindSpecificDriverModelForCar_ToUse seats a fixed driver
 in some cars first: the Stretch's chauffeur (`wmych`), a cab driver in the Taxi and Cabbie (two per city,
-CStreaming::GetDefaultCabDriverModel keeps the last one while his model is loaded), the ice-cream man in Mr Whoopee,
+CStreaming::GetDefaultCabDriverModel keeps the last one while his model is loaded or requested, even across
+districts; the browser uses its shared character cache for that state), the ice-cream man in Mr Whoopee,
 a guard in the Securicar, the pizza rider, the BMX rider, and one of two bikers on the Freeway a third of the time
-each. The browser's driver picker takes that model when the archive has it (`nativeCarDrivers.ts`), then the gang
-or zone roster.
+each. The browser requests these alongside traffic vehicle assets (both candidate models for a Freeway), but
+uses a fixed driver only if that model has finished decoding at seat assignment. Otherwise it falls back to
+the gang or zone roster. A seated driver's identity does not change when the fixed model finishes loading.
+Scripted random civilian passengers now pick independently of the driver. `ChooseCivilianOccupationForVehicle`
+checks reference tiers 0–3, first excluding models already inside and then allowing repeats. Pending random
+passengers reserve their model while it loads, so two commands issued together see each other's selections.
+The law and emergency occupant cases now apply to scripted random seats too. A Streak carriage uses the
+pedestrian roster scan, not the road vehicle class filter. This changes model selection only; it does not
+add rendered train seats or ambient station boarding.
 
 No police car cruised the streets at zero stars. CPopCycle::UpdatePercentages gives cops their fraction of the
 zone's population (0.3 less the gang fraction where gangs reach 0.15, else the gang fraction, floored at 0.03 or
@@ -1626,9 +1653,9 @@ available. Vehicle, boat, population and wanted work already draws on them.
   - Unarmed peds of all three flee CJ's gunshots. Armed rand_tough peds attack
     him 60% of the time.
 - A fleeing ped raises `CEventSeenPanickedPed` (priority 13). Its handler
-  flees the source of the event the bystander is already answering, and only
-  events of priority 13 or lower (chat partners, attractors) give way to it.
-  None of those are modelled, so bystanders no longer flee a hurt ped.
+  can only replace a lower-priority, source-bearing event the bystander is
+  already answering. A selected flee task runs from that earlier event's
+  source, not from the panicked ped. It does not make idle bystanders flee.
 - Approximations:
   - Ducking, cowering and hands-up answers are not modelled. The street
     makers only list them for sources other than CJ.
@@ -2473,10 +2500,12 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
 ### Police pursuit of a suspect in a car
 
 - PC `CarAI.cpp` (`FindPoliceCarMissionForWantedLevel`, `UpdateCarAI`, and
-  `MellowOutChaseSpeed`): regular pursuers start in far blocking or ramming
-  missions. The ram share is 0 through one star, 1/4 at two, 1/2 at three, and
-  3/4 at four or above. The handbrake stop comes from reaching the blocking
-  intercept, not from the mission roll. At two stars, an active close mission's
+  `MellowOutChaseSpeed`), pinned at `7beed6d04dc4a113dcce06e096c1d432882896de`:
+  regular pursuers select far blocking or a handbrake stop, not random ramming.
+  The stop share is 0 through one star, 1/4 at two, 1/2 at three, and
+  3/4 at four or above. This corrects the older browser ram/block claim.
+  The existing blocking-steering adapter also enters the stop after reaching
+  its intercept and resumes when the suspect moves away. At two stars, an active close mission's
   cruise drops from 34 to 30 inside 20 units and to 27 inside 10, by 3D distance.
 - PC `CarCtrl.cpp` (`SteerAICarWithPhysics_OnlyMission`): the shared ram target
   uses relative 3D speed to decide when to turn in. A close police rammer that
@@ -2941,10 +2970,17 @@ ancestor (reVC), in `weapons/nativeFirstPerson.ts`.
     - `ClearSpaceForMissionEntity` is not ported.
     - Six handling IDs were added from gta-reversed's `eHandlingId` for
       these cars.
-- Cheats whose effect is not ported only toggle. These are the population
-  themes (beach, funhouse, country, ninja, Elvis, gangs), riots, peds
-  attacking each other, cars and boats flying, nitro, the bunny hop, infinite
-  health (its checks are unreversed) and never hungry.
+- Beach Party, Countryside Invasion, Elvis Everywhere and Gang Members
+  Everywhere write their civilian rosters and pause zone roster rotation.
+  Beach Party and Countryside Invasion replace one another. New civilian
+  traffic uses the native themed model groups; player outfits and native
+  resident-vehicle reclassification are not ported. Riot mode scales ambient targets.
+- The pinned Funhouse and Ninja handlers write their rosters on deactivation;
+  Love Conquers All writes on activation. Their player outfits and vehicle
+  reclassification are not ported.
+- Cheats whose effect is not ported only toggle. These include peds attacking
+  each other, cars and boats flying, nitro, the bunny hop, infinite health
+  (its checks are unreversed) and never hungry.
   - Since ported: recruit anyone (see "The group buttons"), the bounty on the
     player's head (see "Gangs attack the player only when they hate him"), and
     everyone armed: CPopulation::AddPed gives each civilian (CIVMALE or
@@ -5856,10 +5892,11 @@ handle zero and is always there.
 
 ## The middle of the list
 
-`CREATE_RANDOM_CHAR` asks the game to pick the model, and the game's answer is the zone roster's own: the same
-civilian the street would have produced there, chosen the way the population pass chooses. A zone that has not
-streamed a model yet cannot supply one, so that gives the thread up rather than reaching for a fallback the
-zone would never have used.
+`CREATE_RANDOM_CHAR` is not reversed in the pinned `CharacterCommands.cpp`. The browser tries the civilian
+roster first (including interior eligibility instead of the exterior race mask). If no slot qualifies, this
+explicit script command can use `MALE01`, the fallback from non-strict `CPopulation::ChooseCivilianOccupation`.
+That is a browser choice for commands such as the shooting-range opponent spawn, not a claim about the retail
+opcode's exact arguments. Ambient population still requires an eligible resident model.
 
 `FindGroundZFor3DCoord` looks down from the point itself rather than from a thousand above, which is the
 difference between it and the two-coordinate form already in. The freeze that also waits for collision is the
@@ -6522,7 +6559,8 @@ Left as they are, on purpose or for want of a reference:
 - **Low aircraft.** CAutomobile::DoHeliDustEffect raises CEventDanger (priority 20) every 20th frame while a
   helicopter with its rotor turning (or the Hydra hovering) is within 50 units of the camera and less than 20 units
   (30 for the Hydra) over the ground or water. Street peds within that radius across the ground smart-flee the
-  aircraft for good; gang members and cops have no answer in their files. CHeli::ProcessControl and the plane code
+  aircraft, including height changes of at least one unit on each one-second recheck; the task stops when the aircraft
+  is removed. Gang members and cops have no answer in their files. CHeli::ProcessControl and the plane code
   that call it are not reversed, so which planes besides the Hydra call it is not known.
 - **No duck from a sniper.** CEventGunShotWhizzedBy's only answer is a duck, and none of the default decision files
   has a row for it (event 49), so street peds do not answer it.
@@ -6531,7 +6569,8 @@ Left as they are, on purpose or for want of a reference:
 - **Attractors ask too.** CEventAttractor is made with no task of its own, so once AffectsPed's rolls pass, the ped's
   decision maker answers it (event 27, neutral column). R_Norm uses the effect or passes it by, half and half (its
   look answer is an avoided task). R_Weak uses it two times in three. Tough peds and gang members have no row and
-  never use one.
+  never use one. A rejected or failed offer does not blacklist the effect for the pedestrian's lifetime; a later scan
+  can offer it again. The browser's one-second ambient scan cadence remains an approximation.
 
 ## Audio zones and the script's conversations
 
@@ -6689,8 +6728,9 @@ Left as they are, on purpose or for want of a reference:
 - **Walking into a ped asks the decision maker.** CEventPotentialWalkIntoPed (event 13) now goes to the ped's
   decision maker: the avoid task or no response, drawn once for each ped met. A tough ped facing a neutral one
   sidesteps half the time, as R_Tough's row says.
-- **Not ported (unverifiable).** LookForChatPartners, LookForGangMembers, LookForSexyCars, the Partner tasks and
-  GangFollower are stubs upstream. The gang leader's cigarettes and beer, and the greet/deal group responses, sit
+- **Partial.** Standard wanderers check for groups along their route, then friendly chat partners, then high-value
+  vehicles. Partner chats use the timed gesture fallback, without conversation audio or the streaming-busy gate.
+  The gang leader's cigarettes and beer, and the greet/deal group responses, sit
   behind hooks gta-reversed ships disabled, or behind RANDOM.grp and a stubbed MakeDecision.
 
 ## Damage that should not land, and the push that should
@@ -7112,12 +7152,14 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
 ## Ped attractors audit
 
 - **The queue's facing:** CPedAttractor::ComputeAttractHeading's bQueue branch overwrites m_UseDir with the queue direction. Once a queued slot's heading has been computed, later heads face down the queue; the port now keeps that.
-- **Not ported, unreversed:**
-  - PARK attractors: the sunbather's CTaskComplexSunbathe.
-  - Scripted and trigger-script attractors: the script-brain attractors.
+- **Scripted versus trigger-script:** Script-created effects run an SCM sequence. For ambient named map triggers,
+  `CTaskComplexUseAttractor::CreateFirstSubTask` requires the brain to be loaded at arrival, otherwise the NPC
+  releases the slot. Explicit SCM handoffs still request a load through the browser's script adapter.
+- **Remaining gaps:**
+  - PARK attractors select `CTaskComplexSunbathe`; its first/next/control subtasks still delegate to retail.
   - The go-to-attractor time limits.
   - The shelter displacement.
-- **Unverifiable:** GeneratePedsAtAttractors' `break` only leaves the inner loop, which would allow up to 12 peds per call. The exe likely leaves both loops, so the port creates one. BroadcastDeparture's reversal erases from the wrong vector, so its old-index positions are not copied.
+- **Attractor sweeps:** GeneratePedsAtAttractors' `break` leaves only the inner loop at the pinned revision. The browser follows that rule and can place up to 12 outdoor attractor users per call, subject to population limits. BroadcastDeparture's reversal erases from the wrong vector, so its old-index positions are not copied.
 
 ## Buoyancy audit
 
@@ -7539,7 +7581,7 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
   - **Chewing gum:** CTaskComplexFacial, fully reversed. 30% of peds chew: FACGUM for 5 s, then a 5 s rest, with FACTALK during IDLE_CHAT. The port has no facial clips on its peds yet.
   - **Stuck counter:** the counter's collision requirement, which only counts within four frames of a collision.
   - **Unreversed wander:** the dead-end, all-blocked and invalid-node sequences inside CTaskComplexWander::CreateNextSubTask.
-- **Unverifiable:** the ambient partner chat (LookForChatPartners and CTaskComplexPartner are stubs), mobile phones (the task file is empty), sunbathing (CTaskComplexSunbathe is unreversed), and standing idles other than the group's IDLE clip, which is the only one street peds play.
+- **Unverifiable:** mobile phones (the task file is empty), sunbathing (CTaskComplexSunbathe is unreversed), and standing idles other than the group's IDLE clip, which is the only one street peds play.
 
 ## Player vehicle control extras
 
@@ -9576,8 +9618,9 @@ Each is now answered:
   - m_AnotherStaticCounter (a quarter unit for 30 frames, counted only while it is up against something:
     ProcessStaticCounter counts within 4 frames of a collision) stands it still; from 9 frames within 8 units of the
     player it aims at the point past him;
-  - CPedGroupMembership::Process lets a follower go past the separation range only in the leader's area, and the
-    player's group's range is 120 (set at every recruit; it was 60).
+  - Street recruits leave beyond the 3D separation range even while knocked down, independently of locomotion
+    (`CPedGroupMembership::Process`). The browser retains the iOS same-area exception and sets the range to 120
+    at each recruitment. SCM groups run their own membership pass.
 - Leaving the player's car (ComputeResponseLeaderExitedCar, iOS 0x10034d564) the follower in member slot k gets out
   after 250 + 500 × k ms and up to 500 more; the slot rides with it. It had been ±250 ms round 500 × its place among
   the riders, so the first was out at once.

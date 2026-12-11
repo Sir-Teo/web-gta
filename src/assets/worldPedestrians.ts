@@ -91,9 +91,9 @@ async function readCivilianCatalog(source:WorldSource){
  const resident=new Map<string,Awaited<ReturnType<typeof loadModel>>>(modelNames.map((name,index)=>[name,roster[index]]));
  const models=roster.map(model=>model.source),modelSpeeds=roster.map(model=>model.speeds),modelStats=roster.map(model=>model.stats);
  const characters=new Map<string,ReturnType<typeof loadModel>>();
- /** Any pedestrian model by name with its native walkcycle, such as the per-level cop models. */
- /** Decoded ped models by name, most recently used last; the zone rosters stream through dozens of models on a
-  * long drive, so the 32 least recently used are let go (living peds keep their own references). */
+ const pendingCharacters=new Set<ReturnType<typeof loadModel>>();
+ const decoded=new WeakMap<ReturnType<typeof loadModel>,Awaited<ReturnType<typeof loadModel>>>();
+ /** Decoded ped models by name, most recently used last; keep the 32 most recently used. */
  const CHARACTER_CACHE=32;
  const loadCharacter=async(name:string)=>{
   // CModelInfo matches model names without case, and a script's own names are upper case, so the archive
@@ -104,11 +104,25 @@ async function readCivilianCatalog(source:WorldSource){
   if(promise){characters.delete(key);characters.set(key,promise);return promise;}
   promise=loadModel(key);characters.set(key,promise);
   const pending=promise;
-  void pending.catch(()=>{if(characters.get(key)===pending)characters.delete(key);});
+  pendingCharacters.add(pending);
+  void pending.then(built=>{pendingCharacters.delete(pending);decoded.set(pending,built);},()=>{
+   pendingCharacters.delete(pending);
+   if(characters.get(key)===pending)characters.delete(key);
+  });
   while(characters.size>CHARACTER_CACHE)characters.delete(characters.keys().next().value!);
   return promise;
  };
+ const loadedCharacter=(name:string)=>{
+  const key=name.toLowerCase(),pending=characters.get(key);
+  return resident.get(key)??(pending&&decoded.get(pending));
+ };
+ const characterRequested=(name:string)=>{
+  const key=name.toLowerCase();
+  return resident.has(key)||characters.has(key);
+ };
  const character=(name:string)=>loadCharacter(name).then(built=>built.source);
+ const retainCharacter=async(name:string)=>{const key=name.toLowerCase();resident.set(key,await loadCharacter(key));characters.delete(key);};
+ const releaseCharacter=(name:string)=>{const key=name.toLowerCase();if(!modelNames.some(model=>model===key))resident.delete(key);};
  const characterSpeeds=(name:string)=>loadCharacter(name).then(built=>built.speeds);
  const characterStats=(name:string)=>loadCharacter(name).then(built=>built.stats);
  /** Native anim group for a model (peds.ide), defaulting to `man`. */
@@ -126,10 +140,15 @@ async function readCivilianCatalog(source:WorldSource){
  /** CPedModelInfo::m_nCarsCanDriveMask bit 0x1000: the model may be created on foot at attractors (ChooseCivilianOccupation's bOnlyOnFoots). */
  const onFoot=(name:string)=>(((pedIde.get(name.toLowerCase())?.drives??0)&0x1000)!==0);
  // The common partial clips for stealth kills, STEP attractors and gang conversations.
- const [knife,attractors,gangs]=await Promise.all(['knife','attractors','gangs'].map(block=>loadWorldAnimationBlock(source,block)));
+ const [knife,attractors,gangs,ghands]=await Promise.all(['knife','attractors','gangs','ghands'].map(block=>loadWorldAnimationBlock(source,block)));
  const stealth=Object.fromEntries((knife?.animations??[]).filter(clip=>/^kill_/i.test(clip.name)).map(clip=>[clip.name.toLowerCase(),clip]));
  const attractorClips=Object.fromEntries((attractors?.animations??[]).filter(clip=>/^stepsit_/i.test(clip.name)).map(clip=>[clip.name.toLowerCase(),clip]));
- const gangClips=Object.fromEntries((gangs?.animations??[]).filter(clip=>/^prtial_gngtlk/i.test(clip.name)).map(clip=>[clip.name.toLowerCase(),clip]));
+ const gangClips=Object.fromEntries([
+  ...(gangs?.animations??[]).filter(clip=>/^(prtial_gngtlk|lean(?:in|idle|out)$)/i.test(clip.name)),
+  ...(ghands?.animations??[]).filter(clip=>/^gsign[1-5](lh)?$/i.test(clip.name)).map(clip=>{
+   try{return resolveTrackBones(clip,pack);}catch{return clip;}
+  }),
+ ].map(clip=>[clip.name.toLowerCase(),clip]));
  /** A clip from an animation block a script asked for (REQUEST_ANIMATION, then TASK_PLAY_ANIM's file and name):
   * PED is ped.ifp itself, and any other block is its own .ifp in the archive, with name-only tracks resolved through
   * ped.ifp's skeleton. Nothing when the block or the clip is missing. */
@@ -143,7 +162,7 @@ async function readCivilianCatalog(source:WorldSource){
  };
  // CPopulation::IsSunbather: the BEACH_GUY and BEACH_GIRL pedstats.
  const sunbather=(name:string)=>/^STAT_BEACH_(GUY|GIRL)$/i.test(pedIde.get(name.toLowerCase())?.stat??'');
- const catalog={pedModelName,pedModelId,pedModelStats:statsFor,buysDrugs,sunbather,models,modelSpeeds,modelStats,character,characterSpeeds,characterStats,animGroupOf,walkcycles:animGroups,walkcycleLocomotion,modelNames,onFoot,gangs:pedGroups.gangs,dealers:pedGroups.dealers,popcycleGroups,hasModel,canDrive,decisionMakers,decisionMakerFile,acquaintances,animations,scriptAnimation,stealth,gangClips,attractorClips};
+ const catalog={pedModelName,pedModelId,pedModelStats:statsFor,buysDrugs,sunbather,models,modelSpeeds,modelStats,character,loadedCharacter,characterRequested,pendingCharacterModels:()=>pendingCharacters.size,retainCharacter,releaseCharacter,characterSpeeds,characterStats,animGroupOf,walkcycles:animGroups,walkcycleLocomotion,modelNames,onFoot,gangs:pedGroups.gangs,dealers:pedGroups.dealers,popcycleGroups,hasModel,canDrive,decisionMakers,decisionMakerFile,acquaintances,animations,scriptAnimation,stealth,gangClips,attractorClips};
  return {catalog,loadCharacter};
 }
 

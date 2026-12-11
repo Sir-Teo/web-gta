@@ -132,6 +132,10 @@ test('the Ganton gym bench takes CJ for a set',async({page})=>{
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await inside(page,'GYM1');
  await expect.poll(async()=>(await shop(page)).threads,{timeout:60000}).toContain('GYMBENC');
+ await expect.poll(()=>page.evaluate(()=>{
+  const g=(window as any).__game,area=g.state().lighting.area;
+  return g.pedestrians()?.people.filter((p:any)=>p.interiorWander&&!p.mission&&p.areaCode===area).length??0;
+ }),{timeout:30000}).toBeGreaterThan(0);
  // The script's own use point (its locals 5 to 7), a unit in front of the bench.
  const at=await page.evaluate(()=>{const t=(window as any).__game.missionForProfiling().runtime.active.find((a:any)=>a.thread.name==='GYMBENC').thread;return [t.locals.getFloat32(20,true),t.locals.getFloat32(24,true)];});
  await standAt(page,at[0],at[1]);

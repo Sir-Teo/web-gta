@@ -1,9 +1,15 @@
 import {readFileSync} from 'node:fs';
 import {expect,test} from 'vitest';
 import {readHandling} from '../src/assets/handling';
-import {VEHICLE_ANIM,nativeDoorAnimRatio,readVehicleAnimGroups,vehicleAnimation} from '../src/assets/vehicleAnimGroups';
+import {VEHICLE_ANIM,nativeDoorAnimRatio,readVehicleAnimGroups,rightDoorAlignSlot,vehicleAnimation} from '../src/assets/vehicleAnimGroups';
 import {nativeDoorPoint} from '../src/simulation/CarEntry';
 const groups=readVehicleAnimGroups(readHandling(readFileSync('public/play/world/files/vehicles/handling.cfg','latin1')).supplements);
+test('right-front entry chooses high alignment only above the native 4.4-unit threshold',()=>{
+ const standard=groups.get(0)!;
+ expect(vehicleAnimation(standard,rightDoorAlignSlot(-5))?.name).toBe('CAR_align_RHS');
+ expect(vehicleAnimation(standard,rightDoorAlignSlot(4.4))?.name).toBe('CAR_align_RHS');
+ expect(vehicleAnimation(standard,rightDoorAlignSlot(4.400001))?.name).toBe('CAR_alignHI_RHS');
+});
 test('handling.cfg ^ rows fill CVehicleAnimGroup with group selectors, blend times and door windows',()=>{
  expect(groups.size).toBe(30);
  expect(groups.get(0)).toEqual({id:0,first:0,second:0,flags:0,special:0,times:{getIn:.5,jumpOut:0,getOut:-.5,jackedOut:-.3,fallOut:.3},openOut:[.41,.8],closeIn:[.3,.45],openIn:[.06,.43],closeOut:[.2,.43]});

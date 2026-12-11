@@ -63,20 +63,25 @@ test('the player walks to the driver door and plays the native entry and exit se
  await page.evaluate(`(${harness.toString()})().then(h=>{window.__entry=h;})`);await page.waitForFunction(()=>!!(window as any).__entry,undefined,{timeout:120000});
  const run=await page.evaluate(()=>{
   const h=(window as any).__entry;h.reset(-4,1);h.entry.enter(h.car);
+  const sounds:number[]=[];h.entry.onPlayerDoorSound=(level:number)=>sounds.push(level);
   const phases:string[]=[],doors:{phase:string;ratio:number}[]=[];let closedDoor=Infinity;
   for(let i=0;i<60*12&&!h.entry.seated;i++){h.step();const phase=h.entry.phase;if(phases.at(-1)!==phase)phases.push(phase);doors.push({phase,ratio:h.car.doors[2].ratio});}
-  return {phases,maxOpen:Math.max(...doors.map((d:any)=>d.ratio)),closedAfter:doors.at(-1)?.ratio,occupied:h.car.occupied,collider:h.sim.playerCollider.isEnabled(),side:h.entry.side,closedDoor};
+  return {phases,maxOpen:Math.max(...doors.map((d:any)=>d.ratio)),closedAfter:doors.at(-1)?.ratio,occupied:h.car.occupied,collider:h.sim.playerCollider.isEnabled(),side:h.entry.side,closedDoor,sounds};
  });
  console.log(JSON.stringify(run));
  expect(run.phases).toEqual(['approach','align','open','getIn','closeInside','seated']);expect(run.maxOpen).toBe(1);expect(run.closedAfter).toBe(0);expect(run.occupied).toBe(true);expect(run.collider).toBe(false);
+ expect(run.sounds).toEqual([60,120]);
  // Mid-entry pose: rerun to the open phase and capture the door and the character.
  const exit=await page.evaluate(()=>{
   const h=(window as any).__entry;for(let i=0;i<30;i++)h.step();h.entry.exit();const phases:string[]=[];let doorOpened=0;
+  const sounds:number[]=[];h.entry.onPlayerDoorSound=(level:number)=>sounds.push(level);
   for(let i=0;i<60*4&&h.entry.active;i++){h.step();const phase=h.entry.phase??'none';if(phases.at(-1)!==phase)phases.push(phase);doorOpened=Math.max(doorOpened,h.car.doors[2].ratio);if(phase==='closeOutside'&&h.entry.time<.02)h.render([-5,2.2,2.5],[0,.8,0]);}
-  return {phases,doorOpened,door:h.car.doors[2].ratio,occupied:h.car.occupied,collider:h.sim.playerCollider.isEnabled(),position:{...h.sim.player.position}};
+  h.car.openDoor(2,1);h.car.openDoor(2,0); // No player task owns these adjustments.
+  return {phases,doorOpened,door:h.car.doors[2].ratio,occupied:h.car.occupied,collider:h.sim.playerCollider.isEnabled(),position:{...h.sim.player.position},sounds};
  });
  console.log(JSON.stringify(exit));
  expect(exit.phases).toEqual(['getOut','closeOutside','none']);expect(exit.doorOpened).toBe(1);expect(exit.door).toBe(0);expect(exit.occupied).toBe(false);expect(exit.collider).toBe(true);expect(exit.position.x).toBeLessThan(-1);
+ expect(exit.sounds).toEqual([60,120]);
  await page.locator('#entry-preview').screenshot({path:'artifacts/car-exit-close.png'});
  const poses=await page.evaluate(()=>{
   const h=(window as any).__entry;h.reset(-4,1);h.entry.enter(h.car);const shots:Record<string,number>={};

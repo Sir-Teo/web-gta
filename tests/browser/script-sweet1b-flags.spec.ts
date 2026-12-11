@@ -221,9 +221,10 @@ test('a scripted passenger exit is not undone while CJ stays in the Greenwood',a
  const state=await page.waitForFunction(({start,car,ryder})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
   const reboarding=m.peds.entity(ryder)?.order?.kind==='enterCar'||w.pedVehicle(ryder)===car;
-  if(reboarding||g.gameTimeMs()-start>=4500)return {reboarding,leader:w.pedVehicle(1)};
+  if(reboarding||g.gameTimeMs()-start>=4500)return {reboarding,leader:w.pedVehicle(1),
+   keepsLastVehicle:m.peds.entity(ryder)?.lastVehicle===m.vehicles.entity(car)};
  },{...ride,start});
- expect(await state.jsonValue()).toEqual({reboarding:false,leader:ride.car});
+ expect(await state.jsonValue()).toEqual({reboarding:false,leader:ride.car,keepsLastVehicle:true});
  await page.evaluate(car=>{
   const w=(window as any).__game.missionForProfiling().runtime.world,p=w.vehiclePosition(car);
   w.warpPedFromCarToCoord(1,p.x-3,p.y,-100);

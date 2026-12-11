@@ -61,22 +61,21 @@ export class NativeSetPieces {
     if(w.wanted<2||!w.inVehicle)return undefined;
     const cars=quick(piece.spawn1,piece.target1,'ramPlayerClose');return cars.length?{piece:i,together:false,kind:'cars',cars}:undefined;
    }
-   // gta-reversed skips the cop and two-quick-car pieces only when both conditions fail (`wanted < 1 && vehicle`), which
-   // would send police at a player with no stars; the one-car pieces' `||` is read for them too.
+   // Foot officers are only blocked by a clean player who is already in a vehicle.
    case SET_PIECE.onePed:
-    if(w.wanted<1||w.inVehicle)return undefined;
+    if(w.wanted<1&&w.inVehicle)return undefined;
     return {piece:i,together:false,kind:'cops',cops:[{spawn:piece.spawn1,target:piece.target1}]};
    case SET_PIECE.twoPeds:
-    if(w.wanted<1||w.inVehicle)return undefined;
+    if(w.wanted<1&&w.inVehicle)return undefined;
     return {piece:i,together:true,kind:'cops',cops:[{spawn:piece.spawn1,target:piece.target1},{spawn:piece.spawn2,target:piece.target2}]};
    // These two do not check that the first car generated.
    case SET_PIECE.twoCarsQuickBeforeHit:{
-    if(w.wanted<2||!w.inVehicle)return undefined;
+    if(w.wanted<2&&w.inVehicle)return undefined;
     const cars=[...quick(piece.spawn1,piece.target1,'blockPlayerForwardAndBack'),...quick(piece.spawn2,piece.target2,'blockPlayerForwardAndBack')];
     return cars.length?{piece:i,together:false,kind:'cars',cars}:undefined;
    }
    case SET_PIECE.twoCarsQuick:{
-    if(w.wanted<2||!w.inVehicle)return undefined;
+    if(w.wanted<2&&w.inVehicle)return undefined;
     const cars=[...quick(piece.spawn1,piece.target1,'ramPlayerClose'),...quick(piece.spawn2,piece.target2,'ramPlayerClose')];
     return cars.length?{piece:i,together:false,kind:'cars',cars}:undefined;
    }

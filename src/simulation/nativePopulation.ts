@@ -39,6 +39,11 @@ export function onscreenSpawnBand(pcdm: number, generationMult = 1): { min: numb
   return { min: pcdm * generationMult * 42.5, max: pcdm * generationMult * 50.5 };
 }
 
+/** GeneratePedsAtStartOfGame supplies the same band to visible and hidden creation. */
+export function initialSpawnBand(pcdm:number):{min:number;max:number}{
+ return {min:10,max:50.5*pcdm};
+}
+
 /** Offscreen 15-25 m band (50*0.5=25 minus the 10 range). */
 export function offscreenSpawnBand(pcdm: number): { min: number; max: number } {
   const max = pcdm * (NATIVE_MIN_CREATION_DIST + NATIVE_CREATION_RANGE) * NATIVE_OFFSCREEN_MULT;

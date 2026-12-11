@@ -50,6 +50,16 @@ export function stepNpcGun(state:NpcGunState,info:NativeWeaponInfo,reloadSeconds
  if(fired&&info.fire!=='camera'&&--state.rounds<=0){state.reload=reloadSeconds;state.active=false;state.time=0;if(burst){state.burstLeft=0;state.pause=npcBurstPause(info.fire==='projectile',burst.rate,burst.random);}return true;}
  return fired;
 }
+/** CTaskSimpleUseGun's FIREBURST, separate from the rate-based GunControl bursts.
+ * END_LEISURE stops queuing commands; an uninterrupted burst can finish. */
+export function stepNpcCommandBurst(state:NpcGunState,command:{shotsLeft:number},info:NativeWeaponInfo,reloadSeconds:number,
+ dt:number,canFire:boolean,requestsBurst:boolean,crouched=false){
+ if(!canFire||state.reload>0&&!requestsBurst)command.shotsLeft=0;
+ else if(!state.reload&&requestsBurst&&command.shotsLeft===0)command.shotsLeft=3;
+ const fired=stepNpcGun(state,info,reloadSeconds,dt,canFire&&command.shotsLeft>0,undefined,crouched);
+ if(fired)command.shotsLeft--;
+ return fired;
+}
 /** The shotguns, whose shot takes no random end point (their pellets spread instead). */
 export const SHOTGUN_TYPES:ReadonlySet<number>=new Set([25,26,27]);
 /** CWeapon::FireInstantHit's line for a ped that is not the player, aiming at a target (the iOS executable's, at

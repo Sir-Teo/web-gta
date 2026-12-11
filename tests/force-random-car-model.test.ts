@@ -4,6 +4,7 @@ import {Scene} from 'three';
 import {ScmRuntime} from '../src/engine/ScmRuntime';
 import {WorldFleet} from '../src/simulation/WorldFleet';
 import {Simulation} from '../src/simulation/Simulation';
+import {CHEATS} from '../src/simulation/nativeCheats';
 const int=(n:number)=>{const a=new Uint8Array(5);a[0]=1;new DataView(a.buffer).setInt32(1,n,true);return [...a];};
 const force=(model:number)=>[0xbf,9,...int(model)];
 beforeAll(async()=>{await RAPIER.init();});
@@ -31,4 +32,21 @@ test('the civilian override bypasses suppression and restores ordinary selection
   expect(fleet.civilianModelInMemory()).toBe(404);
   r.process(101,0);expect(fleet.trafficPick()).toEqual({modelId:551});
  }finally{fleet.dispose();sim.dispose();}
+});
+
+test('traffic theme selection uses native group precedence and never redraws from the zone on a miss',()=>{
+ const groups=Array.from({length:34},(_,index)=>({models:[100+index]}));
+ const suppressed=new Set<number>();
+ const fleet:WorldFleet=Object.assign(Object.create(WorldFleet.prototype),{
+  catalog:{carGroups:groups},currentZone:{},popRow:()=>undefined,suppressedModels:()=>suppressed,
+  isTrafficMotorcycle:()=>true,civilianModelInMemory:()=>492,forceRandomCarModel:()=>-1,
+ });
+ try{
+  CHEATS.enable('beachParty');expect(fleet.trafficModel()).toBe(104);
+  CHEATS.enable('ninja');expect(fleet.trafficModel()).toBe(132);
+  CHEATS.enable('funhouse');expect(fleet.trafficModel()).toBe(133);
+  suppressed.add(133);expect(fleet.trafficModel()).toBeUndefined();
+  fleet.forceRandomCarModel=()=>435;expect(fleet.trafficModel()).toBe(435);
+  expect(fleet.civilianModelInMemory()).toBe(492);
+ }finally{CHEATS.disable('beachParty');CHEATS.disable('ninja');CHEATS.disable('funhouse');}
 });

@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { applyGravityAndAirResistance, heliFlyingControl, type FlyingBody } from '../src/simulation/nativeFlyingControl';
 import { WorldPolice } from '../src/simulation/WorldPolice';
+import { NativeWanted } from '../src/simulation/nativeWanted';
 import { heliHeading, heliOrbitPoint, helisRequired, policeHeliInputs, rappelWindow, HELI_HOVER_HEIGHT, HELI_ORBIT_RADIUS } from '../src/simulation/policeHeli';
 
 test('heli backup follows the native star schedule', () => {
@@ -10,6 +11,23 @@ test('heli backup follows the native star schedule', () => {
   expect(helisRequired(3)).toBe(1);
   expect(helisRequired(4)).toBe(2);
   expect(helisRequired(6)).toBe(2);
+});
+
+test('news eligibility stays cleared through three to six stars and rearms when police back off',()=>{
+ const wanted=new NativeWanted();
+ wanted.update(1/50,false);
+ expect(wanted.useNewsHeli).toBe(true);
+ wanted.setWantedLevel(4);
+ wanted.useNewsHeli=false; // BlowUpCar on a VCN Maverick.
+ for(const stars of [3,4,5,6]){
+  wanted.setWantedLevel(stars);
+  wanted.update(1/50,false);
+  expect(wanted.useNewsHeli).toBe(false);
+ }
+ wanted.policeBackOff=true;
+ wanted.update(1/50,false);
+ expect(wanted.helisRequired).toBe(0);
+ expect(wanted.useNewsHeli).toBe(true);
 });
 
 test('rappel needs five stars, a fresh cooldown and a low airframe nearby', () => {
@@ -76,8 +94,8 @@ test('a police helicopter freed by a vehicle clear-out is never read again', asy
   await RAPIER.init();
   const sim = { player: { position: { x: 0, y: 0, z: 0 } }, world: { castRay: () => null }, playerCollider: {} } as any;
   // A freed Rapier body panics when read.
-  const freed = { disposed: true, health: 1000, occupied: false, body: { translation: () => { throw new Error('freed body'); } } } as any;
-  const fleet = { planes: new Set(), spawnPlane: async () => { throw new Error('no pad'); } } as any;
+  const freed = { modelId: 497, policeHeli: true, disposed: true, health: 1000, occupied: false, body: { isValid: () => { throw new Error('freed body'); } } } as any;
+  const fleet = { planes: new Set([freed]), cars: new Set(), bikes: new Set(), spawnPlane: async () => { throw new Error('no pad'); } } as any;
   const police = new WorldPolice(sim, fleet, { level: 4, native: { helisRequired: 2 } } as any, {} as any, 'http://invalid/', () => 0);
   police.helis.push(freed);
   expect(police.heliActive).toBe(false);

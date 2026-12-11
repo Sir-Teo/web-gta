@@ -8,19 +8,26 @@ const file=(name:string)=>readDecisionMaker(readFileSync(`public/play/world/file
 const makers=[file('GangMbr'),file('Cop'),file('R_Norm'),file('R_Tough'),file('R_Weak')];
 const proto=WorldPedestrians.prototype as any;
 const ped=(x:number,z:number,extra:object={})=>({actor:{player:{position:{x,y:0,z},heading:0}},health:100,down:0,flee:0,retaliate:0,decisionMaker:2,...extra} as any);
-const danger=(people:any[],at:{x:number;z:number},radius:number)=>proto.danger.call({people,takesPriority:proto.takesPriority,answering:proto.answering,relationshipTo:()=>3,
- decide:(p:any,event:number,relationship:any)=>makeDecision(makers[p.decisionMaker],event,relationship,false,()=>.5)},()=>at,radius,'player');
+const danger=(people:any[],at:()=>{x:number;y:number;z:number}|undefined,radius:number)=>Object.assign(Object.create(proto),{people,clock:0,relationshipTo:()=>3,
+ decide:(p:any,event:number,relationship:any)=>makeDecision(makers[p.decisionMaker],event,relationship,false,()=>.5)}).danger(at,radius,'player');
 
 test('the retail decision files answer CEventDanger with a smart flee for street peds and nothing for gang members and cops',()=>{
  expect(makers[2].get(EVENT.danger)?.map(c=>c.task)).toEqual([TASK.smartFleeEntity,TASK.carDriveMissionFleeScene]);
  const near=ped(19,0),far=ped(0,20.5),gang=ped(0,5,{decisionMaker:0,gang:3}),cop=ped(5,0,{decisionMaker:1,officer:true}),recruit=ped(1,1,{follow:true});
- danger([near,far,gang,cop,recruit],{x:0,z:0},20);
+ let aircraft:{x:number;y:number;z:number}|undefined={x:0,y:18,z:0};
+ const at=()=>aircraft;
+ danger([near,far,gang,cop,recruit],at,20);
  // AffectsPed measures across the ground; the flee's safe distance is 100000, from the aircraft as it moves.
- expect(near.flee).toBeGreaterThan(0);expect(near.fleePlayer.safe).toBe(100000);expect(near.fleePlayer.entity()).toEqual({x:0,z:0});expect(near.event.type).toBe(EVENT.danger);
+ const flee=near.fleePlayer,host={pendingPanic:new Set()},step=()=>proto.stepTrackedFlee.call(host,near,flee,flee.tracked,1);
+ expect(near.flee).toBeGreaterThan(0);expect(flee.safe).toBe(100000);expect(near.event.type).toBe(EVENT.danger);
+ aircraft.y=19;
+ step();expect(flee.tracked.origin).toEqual({x:0,y:19,z:0});
  expect(far.flee).toBe(0);expect(gang.flee).toBe(0);expect(cop.flee).toBe(0);expect(recruit.flee).toBe(0);
  // Priority 20 does not displace a ped answering an aimed gun (50).
  const aimedAt=ped(2,2,{event:{type:EVENT.gunAimedAt},gunReact:{phase:'x'}});
- danger([aimedAt],{x:0,z:0},20);expect(aimedAt.flee).toBe(0);
+ danger([aimedAt],at,20);expect(aimedAt.flee).toBe(0);
+ aircraft=undefined;
+ step();expect(near.flee).toBe(0);
 });
 test('DoHeliDustEffect gives the height it raises CEventDanger from only near the camera and under 30 units',()=>{
  const effects=Object.create(NativeFxEffects.prototype) as NativeFxEffects;(effects as any).fx={create:()=>undefined};

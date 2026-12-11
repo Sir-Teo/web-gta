@@ -50,6 +50,44 @@ test('script peds get into a script car as passenger and driver',async({page})=>
  expect(errors).toEqual([]);
 });
 
+for(const timed of [false,true])test(`script passenger ${timed?'warps on timeout despite':'waits at'} a busy door`,async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const made=await page.evaluate(()=>{
+  const game=(window as any).__game,m=game.missionForProfiling(),p=game.sim.player.position;
+  const at={x:p.x+10,y:-p.z,z:p.y};
+  return {car:m.vehicles.create(400,at,0),rider:m.peds.create(4,'MALE01',{...at,x:at.x+4})};
+ });
+ await page.waitForFunction(({car,rider})=>{
+  const m=(window as any).__game.missionForProfiling(),vehicle=m.vehicles.entity(car);
+  return vehicle&&!vehicle.waitingForCollision&&m.peds.entity(rider)?.actor;
+ },made,{timeout:45000});
+ const result=await page.evaluate(async({car,rider,timed})=>{
+  const game=(window as any).__game,m=game.missionForProfiling(),crowd=game.pedestrians(),entry=game.carEntry();
+  const vehicle=m.vehicles.entity(car),ped=m.peds.entity(rider),door=crowd.resolveScriptVehicle(car).doorPoint(0);
+  if(!door)throw new Error('Could not resolve the front passenger door');
+  crowd.placeOnGround(ped,door.x,door.z,door.y);
+  ped.collisionWait=undefined;
+  m.runtime.world.givePedScriptedTask(rider,{kind:'enterCarAsPassenger',vehicle:car,time:timed?1000:-1,seat:0},0x05ca);
+  const saved={car:entry.car,phase:entry.phase,side:entry.side};
+  try{
+   entry.car=vehicle;entry.phase='getOut';entry.side='right';
+   crowd.beforeStep(1/60,[]);
+   await Promise.resolve();
+   const order=ped.order;
+   const waits=order?.kind==='enterCar'&&order.waitingSeat===0&&!m.peds.rideOf(rider);
+   if(timed)order.remaining=.01;
+   else{order.seek=.01;entry.side='left';}
+   crowd.beforeStep(1/60,[]);
+   await Promise.resolve();
+   return {waits,ride:m.peds.rideOf(rider)};
+  }finally{Object.assign(entry,saved);}
+ },{...made,timed});
+ expect(result).toEqual({waits:true,ride:{vehicle:made.car,seat:0}});
+});
+
 test('a passenger can reach the door when a standing pedestrian is in the way',async({page})=>{
  test.setTimeout(95000);
  await page.goto('/');

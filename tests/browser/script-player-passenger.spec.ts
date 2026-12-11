@@ -76,12 +76,19 @@ test('the player rides a script car as a passenger and gets out beside it',async
  // The car moves on (set down from a little above, so ground there that rises is not inside it); the player goes with it.
  const target=await page.evaluate(c=>{const m=(window as any).__game.missionForProfiling(),at=m.vehicles.positionOf(c);m.runtime.world.setVehicleCoordinates(c,at.x+25,at.y,at.z+1.5);return {x:at.x+25,y:at.y};},car);
  await expect.poll(async()=>{const p=await page.evaluate(()=>(window as any).__game.state().player.position);return Math.hypot(p.x-target.x,-p.z-target.y);},{timeout:15000}).toBeLessThan(4);
+ const centerGap=await page.evaluate(c=>{
+  const g=(window as any).__game,body=g.missionForProfiling().vehicles.entity(c).car.body;
+  const at=body.translation(),center=g.pedestrians().populationCenter();
+  return Math.hypot(center.x-at.x,center.y-at.y,center.z-at.z);
+ },car);
+ expect(centerGap).toBeLessThan(.001);
  await page.waitForTimeout(800);
  // CTaskSimpleCarWaitToSlowDown: the passenger gets out once the car has settled enough to step out of.
  await page.keyboard.press('KeyF');
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1)??null),{timeout:20000}).toBeNull();
  const out=await page.evaluate(c=>{const g=(window as any).__game,p=g.state().player.position,at=g.missionForProfiling().vehicles.positionOf(c);return {d:Math.hypot(p.x-at.x,-p.z-at.y),grounded:g.state().player.grounded};},car);
  expect(out.d).toBeLessThan(5);expect(out.d).toBeGreaterThan(1);
+ expect(await page.evaluate(()=>{const g=(window as any).__game;return g.pedestrians().populationCenter()===g.sim.player.position;})).toBe(true);
  expect(errors).toEqual([]);
 });
 

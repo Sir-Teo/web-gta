@@ -1,6 +1,15 @@
 import {expect,test} from 'vitest';
 import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
-import {gunshotSenseRange,gunshotWithinRange} from '../src/ped/nativeGunshotSense';
+import {gunshotSenseRange,gunshotWhizzedBy,gunshotWithinRange} from '../src/ped/nativeGunshotSense';
+
+test('near misses use the native squared projection and strict planar radius',()=>{
+ const from={x:0,y:0,z:0},to={x:40,y:0,z:0};
+ expect(gunshotWhizzedBy(from,to,{x:20,y:1,z:0})).toBe(false);
+ expect(gunshotWhizzedBy(from,to,{x:1,y:1,z:20})).toBe(true);
+ expect(gunshotWhizzedBy(from,to,{x:1,y:2,z:0})).toBe(false);
+ expect(gunshotWhizzedBy(from,to,{x:-.5,y:0,z:0})).toBe(true);
+ expect(gunshotWhizzedBy(from,to,{x:0,y:1,z:0})).toBe(false);
+});
 import {EVENT} from '../src/ped/nativeDecisionMaker';
 
 test('only mission peds use the positive Riot2 override; zero/negative values restore their FOV range',()=>{
@@ -23,6 +32,16 @@ test('the real gunshot event applies mission/gang/sense ranges while ambient ped
 });
 
 test('an NPC source uses its own origin and still skips the source and its group',()=>{
- const source=ped(7,100,{party:{}}),near=ped(8,120,{mission:true,scriptPedType:8}),friend=ped(9,101,{party:source.party}),world=crowd([source,near,friend],()=>30);
+ const source=ped(7,100,{party:{},pedType:'CIVMALE',scriptPedType:9}),near=ped(8,120,{mission:true,scriptPedType:8}),friend=ped(9,101,{party:source.party}),world=crowd([source,near,friend],()=>30);
+ const forwarded:unknown[]=[];world.onGunShot=shot=>forwarded.push(shot);
  world.gunShot({x:0,y:1,z:0},false,7);expect(source.highestEvent).toBeUndefined();expect(near.highestEvent?.type).toBe(EVENT.shotFired);expect(friend.highestEvent).toBeUndefined();
+ expect(forwarded).toEqual([expect.objectContaining({byPlayer:false,sourcePedType:'GANG3',origin:{x:100,y:1,z:0}})]);
+});
+
+test('a missing NPC source is not heard as a nearby shot or attributed to CJ',()=>{
+ const witness=ped(1,1),world=crowd([witness],()=>-1);
+ const forwarded:unknown[]=[];world.onGunShot=shot=>forwarded.push(shot);
+ world.gunShot({x:0,y:1,z:0},false,99);expect(witness.highestEvent).toBeUndefined();expect(forwarded).toEqual([]);
+ world.gunShot({x:0,y:1,z:0},false);expect(witness.highestEvent?.type).toBe(EVENT.shotFired);
+ expect(forwarded).toEqual([{muzzle:{x:0,y:1,z:0},origin:{x:0,y:1,z:0},silent:false,byPlayer:true}]);
 });

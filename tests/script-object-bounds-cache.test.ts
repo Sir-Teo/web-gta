@@ -3,6 +3,8 @@ import {afterEach,expect,test,vi} from 'vitest';
 import {Scene} from 'three';
 import {ScriptObjectViews} from '../src/simulation/ScriptObjectViews';
 import {readCol} from '../src/assets/col';
+import {PED_ATTRACTOR} from '../src/assets/twoDEffect';
+import type {WorldAttractor} from '../src/simulation/nativeScene';
 import {ScmObjects} from '../src/engine/ScmObjects';
 const open=vi.hoisted(()=>vi.fn());vi.mock('../src/assets/staticWorldArchive',()=>({openStaticWorld:(...args:unknown[])=>open(...args)}));
 afterEach(()=>{vi.useRealTimers();open.mockReset();});
@@ -53,4 +55,36 @@ test('a prop that retires while its model loads leaves no late view',async()=>{
   views.update(objects.all);
   await vi.waitFor(()=>expect(views.groupFor(returned.handle)).toBeDefined());
  }finally{release();views.dispose();}
+});
+
+test('a loaded script prop contributes its transformed effect and current enable flag only in its area',async()=>{
+ const {views}=fixture(),objects=new ScmObjects(),object=objects.create(102,{x:15,y:2,z:3},{external:false,missionCleanup:false});
+ const scan=(height?:number)=>{const out:WorldAttractor[]=[];views.appendAttractors(objects.all,15,2,30,out,height);return out;};
+ try{
+  const part=await views.sceneModelPart(102);
+  part!.model.geometries[0].effects=[{type:3,position:[2,0,1],attractor:{
+   type:PED_ATTRACTOR.seat,queueDir:[1,0,0],useDir:[1,0,0],forwardDir:[1,0,0],
+   scriptName:'',probability:100,lookProbability:0,flags:1,
+  }}];
+  object.heading=Math.PI/2;object.areaCode=2;object.usesCollision=false;views.visibleArea=()=>2;
+  views.update(objects.all);
+  await vi.waitFor(()=>expect(views.groupFor(object.handle)).toBeDefined());
+  const [effect]=scan();
+  expect(effect.position.map(n=>Math.round(n))).toEqual([15,4,4]);
+  expect(effect.queueDir.map(n=>Math.round(n)+0)).toEqual([0,1,0]);
+  expect(effect.enableDisabledAttractors).toBeUndefined();
+  expect(scan(33)).toEqual([effect]);
+  expect(scan(33.01)).toEqual([]);
+  object.enableDisabledAttractors=true;
+  expect(scan()[0]).toMatchObject({key:effect.key,enableDisabledAttractors:true});
+  views.visibleArea=()=>0;
+  expect(scan()).toEqual([]);
+  expect(effect.objectOwner?.broken).toBe(false);
+  views.visibleArea=()=>2;
+  object.broken=true;
+  expect(effect.objectOwner?.broken).toBe(true);
+  expect(scan()).toEqual([]);
+  objects.remove(object.handle);
+  expect(scan()).toEqual([]);
+ }finally{views.dispose();}
 });

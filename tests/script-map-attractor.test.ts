@@ -22,6 +22,27 @@ test('reservations exclude occupied/current effects, register before arrival and
 test('arrival starts the registered original PCUSTOM brain and keeps occupancy across its own animation tasks',()=>{
  const {m,w,a,ha,tick}=setup();m.loadStreamedScripts(new Uint8Array(readFileSync('public/play/world/files/scripts/script.img')));m.runtime.game.scriptBrains.registerForCodeUse(42,'PCUSTOM',true);expect(w.useClosestMapAttractor!(ha,100,0,0,0,0,'PCUSTOM')).toBe(true);tick();expect(m.runtime.active).toHaveLength(0);a.position={x:2,y:0,z:0};a.progress=-1;tick();const brain=m.runtime.active[0].thread;expect(brain.isExternal).toBe(true);expect(brain.externalType).toBe(2);expect(brain.locals.getInt32(0,true)).toBe(ha);expect(brain.locals.getInt32(4,true)).toBe(0);expect(w.closestMapAttractorUser!(0,0,0,100,0,'PCUSTOM')).toBe(ha);m.runtime.currentThread=brain;try{w.givePedScriptedTask!(ha,{kind:'pause',time:100},0x5b9);}finally{m.runtime.currentThread=undefined;}tick();expect(w.pedUsesMapAttractor!(ha)).toBe(true);brain.terminated=true;tick();expect(w.pedUsesMapAttractor!(ha)).toBe(false);
 });
+test('a trigger whose brain unloads on approach releases the slot on arrival without starting it after reload',()=>{
+ const {m,w,a,ha,candidates,host,tick}=setup();
+ Object.assign(host,{mapAttractorExists:()=>true});
+ m.loadStreamedScripts(new Uint8Array(readFileSync('public/play/world/files/scripts/script.img')));
+ m.runtime.game.scriptBrains.registerForCodeUse(42,'PCUSTOM',true);
+ const index=m.runtime.game.streamedScripts.properIndexFromScriptIndex(42);
+ w.requestStreamedScript!(index);
+ const slot=m.runtime.game.streamedScripts.at(index),memory=slot.memory;
+ expect(memory).toBeDefined();
+ const trigger=candidates[0];
+ expect(m.noticeMapAttractor(a,trigger,{pedType:4,model:undefined,position:a.position,heading:0,health:a.health})).toBe(true);
+ slot.memory=undefined;
+ tick();
+ expect(w.pedUsesMapAttractor!(ha)).toBe(true);
+ a.progress=-1;
+ tick();
+ expect(m.mapAttractorOccupied('a')).toBe(false);
+ slot.memory=memory;
+ tick();
+ expect(m.runtime.active).toHaveLength(0);
+});
 test('all seven original streamed handoff instructions dispatch, find their named effect and return the real condition',async()=>{
  const {m,a,ha,candidates}=setup(),blob=new Blob([readFileSync('public/play/world/files/scripts/script.img')]),entries=await readImgIndex(blob),header=readScmHeader(script);let count=0;
  for(const block of header.streamed){const entry=entries.find(e=>e.name.toLowerCase()===`${block.name.toLowerCase()}.scm`);if(!entry)continue;const bytes=await readImgEntry(blob,entry);let ins;try{ins=decodeScmInstructions(bytes,0,block.size);}catch{continue;}

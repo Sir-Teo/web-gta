@@ -9,6 +9,7 @@ async function shootout(page:import('@playwright/test').Page,hate:boolean,lateDr
   // Zero-star law loads the weapon assets without adding foot officers.
   const crowd=new WorldPedestrians(sim,scene,base,()=>undefined,new WantedSystem());
   // Ballas turf everywhere with an armed mark: parties escalate to pistols.
+  crowd.pedZone=()=>({zoneType:0,city:0,groups:[100]});
   crowd.gangTurf=()=>({gang:0,strength:255});crowd.gangsNeeded=()=>1;crowd.playerArmed=()=>true;
   // The Ballas hate the player (SWEET4's SET_RELATIONSHIP), and their group's draw answers his sighting with an attack.
   // MAIN.SCM's start leaves the Ballas disliking him (3); SWEET4's pass makes it hate (4).
@@ -17,8 +18,9 @@ async function shootout(page:import('@playwright/test').Page,hate:boolean,lateDr
   // after an event, as iOS's does) sees an attack.
   let elapsed=0;crowd.turfRandom=()=>lateDraw&&elapsed<4?.9:0;
   let shots=0,lastShooter:string|undefined;
+  const shotsByPed=new Map<string,number>();
   const onShot:NonNullable<import('../../src/simulation/WorldPedestrians').WorldPedestrians['onShot']>=
-   (_from,_to,_weapon,_hit,source)=>{shots++;lastShooter=source?.id;};
+   (_from,_to,_weapon,_hit,source)=>{shots++;lastShooter=source?.id;if(lastShooter)shotsByPed.set(lastShooter,(shotsByPed.get(lastShooter)??0)+1);};
   crowd.onShot=onShot;
   try{
    // An escalated party's gun: a pistol, or the gang's Uzi.
@@ -43,13 +45,14 @@ async function shootout(page:import('@playwright/test').Page,hate:boolean,lateDr
    if(trackAim){
     const firingPed=crowd.people.find((p:any)=>`ped:${p.id}`===lastShooter);
     if(!firingPed)throw new Error('No firing pedestrian');
-    const p=firingPed.actor.player,h=p.heading,target=h+.65,count=shots;
+    const shooterShots=()=>shotsByPed.get(`ped:${firingPed.id}`)??0;
+    const p=firingPed.actor.player,h=p.heading,target=h+.65,count=shooterShots();
     sim.player.position={x:p.position.x+8*Math.sin(target),y:p.position.y,z:p.position.z+8*Math.cos(target)};
     sim.playerBody.setTranslation({...sim.player.position,y:p.position.y+.9},true);
     const error=()=>{const a=Math.atan2(sim.player.position.x-p.position.x,sim.player.position.z-p.position.z)-p.heading;return Math.abs(Math.atan2(Math.sin(a),Math.cos(a)));};
     const before=error();
-    for(let i=0;i<8&&shots===count;i++)tick();
-    tracking={before,after:error(),shots:shots-count};
+    for(let i=0;i<8&&shooterShots()===count;i++)tick();
+    tracking={before,after:error(),shots:shooterShots()-count};
    }
    const snap=crowd.snapshot();const resident=snap.gangs[0];const worn=[...new Set(snap.people.filter((p:any)=>p.gang===0).map((p:any)=>p.model))];
    return {armed:armed.id,shots,health,resident,worn,tracking};
@@ -92,6 +95,7 @@ test('while the player is wanted every Families member hates cops, and stops onc
   sim.respawn={x:2490,y:12.55,z:1680};sim.resetPlayer();sim.world.step();sim.player.grounded=true;
   const law=new WantedSystem(),crowd=new WorldPedestrians(sim,scene,base,()=>undefined,law);
   // Families turf (gangsNeeded is a mask of the gangs: bit 1 for the Families).
+  crowd.pedZone=()=>({zoneType:0,city:0,groups:[100]});
   crowd.gangTurf=()=>({gang:1,strength:255});crowd.gangsNeeded=()=>2;
   try{
    for(let i=0;i<300&&!crowd.people.some((p:any)=>p.gang===1);i++){crowd.update(i*1600);await new Promise(r=>setTimeout(r,20));}

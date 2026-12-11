@@ -30,8 +30,7 @@ export function gunAimedAtAffects(o:{ped:V2&{y:number};forward:V2;aimer:V2&{y:nu
 }
 
 export type GunAimedAtResponse='flee'|'kill'|'react'|'decisionMaker';
-/** ComputeGunAimedAtResponse. 'decisionMaker' means the answer lives in the decision-maker
- * data, which the browser does not have. */
+/** ComputeGunAimedAtResponse's checks before consulting the decision maker. */
 export function gunAimedAtResponse(o:{fleeing:boolean;createdByGame:boolean;inVehicle:boolean;holdsGun:boolean;friendly:boolean}):GunAimedAtResponse{
  if(o.fleeing)return 'flee';
  if(o.createdByGame&&!o.inVehicle&&o.holdsGun&&!o.friendly)return 'kill';

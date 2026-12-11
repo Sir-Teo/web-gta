@@ -1,4 +1,4 @@
-/** CPopulation::CreateWaitingCoppers (0x612F90), which CEntryExit::GenerateAmbientPeds runs on an exit to the outside
+/** CPopulation::CreateWaitingCoppers (0x6133F0), which CEntryExit::GenerateAmbientPeds runs on an exit to the outside
  * world: for the wanted level, this many cops on foot around the door and this many empty cop cars on the nearest
  * road nodes. */
 export const NUM_COPS_FOR_WANTED_LEVEL=[0,1,2,4,5,6,7] as const,NUM_CARS_FOR_WANTED_LEVEL=[0,0,0,1,1,2,2] as const;

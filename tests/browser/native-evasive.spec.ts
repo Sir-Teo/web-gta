@@ -78,7 +78,11 @@ test('a ped fighting CJ at the roadside still gets out of a car\'s way',async({p
  await expect.poll(async()=>(await state()).pedestrians.people.some((p:any)=>!p.officer&&p.health>0),{timeout:60000}).toBe(true);
  const id=await page.evaluate(()=>(window as any).__game.placePed(2491,12.55,1669));
  // CEventPotentialGetRunOver (51) outranks the hated sighting's kill task (26): the fight does not keep him in the lane.
- await page.evaluate(id=>{const p=(window as any).__game.pedestrians().people.find((q:any)=>q.id===id);p.retaliate=60;p.foe=undefined;p.event=undefined;},id);
+ await page.evaluate(async id=>{
+  const path='/src/ped/nativeDecisionMaker.ts', {EVENT}=await import(/* @vite-ignore */ path);
+  const p=(window as any).__game.pedestrians().people.find((q:any)=>q.id===id);
+  p.retaliate=60;p.foe=undefined;p.event={type:EVENT.acquaintancePedHate};
+ },id);
  await page.waitForTimeout(300);
  await page.evaluate(seatAndLaunch);
  const seen:string[]=[];

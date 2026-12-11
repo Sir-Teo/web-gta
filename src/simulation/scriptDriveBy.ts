@@ -8,6 +8,7 @@ import type {NativeWeaponInfo} from '../weapons/weaponData';
 import type {Vec3} from '../core/math';
 import type {Simulation} from './Simulation';
 import type {WorldCar} from './WorldCar';
+import type {WorldBike} from './WorldBike';
 /* CTaskSimpleGangDriveBy's range, direction, sight and burst timing. Renderer coordinates throughout. */
 export type DriveByEntityTarget={kind:'ped'|'vehicle';handle:number;offset:Vec3};
 type DriveByEntityState={position:Vec3;health:number;rayRangeMultiplier?:1|3;targetSpeed?:number};
@@ -63,6 +64,12 @@ export function pillionDriveByClip(bikeHeading:number,targetHeading:number):Pill
 }
 export function isPillionDriveByClip(clip:string):clip is PillionDriveByClip{
  return pillionClips.some(name=>name===clip);
+}
+const copBikeClips=['cop_dvby_ft','cop_dvby_l','cop_dvby_b','cop_dvby_r'] as const;
+/** The same four aim quadrants as the pillion, with the cop driver's animation bank. */
+export function copBikeDriveByClip(bikeHeading:number,targetHeading:number){
+ const pillion=pillionDriveByClip(bikeHeading,targetHeading);
+ return pillion&&copBikeClips[pillionClips.indexOf(pillion)];
 }
 /** FireGun (PC 0x627CC0) supplies FireInstantHit a separate ray origin from the animation's vehicle face. */
 function driveByRayOrigin(muzzle:Vector3,aim:Vec3,position:Vec3,rotation:{x:number;y:number;z:number;w:number},pose:DriveByFirePose,lateral:boolean,negative:boolean){
@@ -123,7 +130,7 @@ function stepDriveByBurst(gun:DriveByGun,clip:number,frequency:number,reloadSeco
  return true;
 }
 /** One frame of the drive-by from `car`. */
-export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar,info:NativeWeaponInfo,reloadSeconds:number,dt:number,world:ScriptDriveByWorld,shooter?:DriveByShooter,weapon?:{ammo:number}){
+export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar|WorldBike,info:NativeWeaponInfo,reloadSeconds:number,dt:number,world:ScriptDriveByWorld,shooter?:DriveByShooter,weapon?:{ammo:number}){
  d.seconds+=dt;
  d.shotThisStep=false;
  if(d.finished)return;

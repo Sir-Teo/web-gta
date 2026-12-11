@@ -40,7 +40,7 @@ export function weaponDamageResponse(decisionMaker:number|undefined,relationship
  }
 }
 /* CEventGunShot (event 15) as a driver hears it: the in-vehicle rows of the same files. Gang members and cops have
- * none; normal and weak drivers flee the scene or not at even odds, tough ones always take the kill task. */
+ * none; normal and weak drivers flee the scene or not at even odds against the player or a threat. */
 export const GUN_SHOT_EVENT=15;
 export const GUN_SHOT_DRIVER_ROWS:readonly (readonly DecisionChoice[])[]=[
  [],
@@ -50,12 +50,11 @@ export const GUN_SHOT_DRIVER_ROWS:readonly (readonly DecisionChoice[])[]=[
  [row(TASK.carDriveMissionFleeScene,[0,100,100,0]),row(TASK.none,[0,100,100,0])],
 ];
 const gunShotMakers:DecisionMaker[]=GUN_SHOT_DRIVER_ROWS.map(choices=>new Map([[GUN_SHOT_EVENT,choices]]));
-/** A driver's answer to a gunshot (CEventHandler::ComputeShotFiredResponse): the flee-scene drive, or the kill task,
- * which a driver without a gun against a gunman does not take (IsKillTaskAppropriate): he flees the scene instead. */
-export function gunShotDriverResponse(decisionMaker:number|undefined,relationship:Relationship,random:()=>number):'none'|'fleeScene'{
+/** Ambient drivers flee instead of taking an unsuitable kill task, but drop that task outright for their own ped type. */
+export function gunShotDriverResponse(decisionMaker:number|undefined,relationship:Relationship,random:()=>number,sameType=false):'none'|'fleeScene'{
  const dm=gunShotMakers[decisionMaker??2]??gunShotMakers[2];
  const task=makeDecision(dm,GUN_SHOT_EVENT,relationship,true,random);
- return task===TASK.carDriveMissionFleeScene||task===TASK.killPedOnFoot?'fleeScene':'none';
+ return task===TASK.carDriveMissionFleeScene||task===TASK.killPedOnFoot&&!sameType?'fleeScene':'none';
 }
 /* CEventDamage (event 9) on a driver shot by the player: the in-vehicle rows, answered by
  * ComputePersonalityResponseToDamage (CEventHandler 0x4BF9B0). */

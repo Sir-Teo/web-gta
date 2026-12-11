@@ -35,6 +35,7 @@ import {ModelReadCache,readModel} from '../assets/readModel';
 import {modelObject} from '../assets/ModelObjects';
 import type {IdeAssociation} from '../assets/ide';
 import type {ScenePart} from '../assets/scene';
+import type {WorldAttractor} from './nativeScene';
 import type {ScmObject} from '../engine/ScmObjects';
 import type {NativeAnimation} from '../assets/ifp';
 import {animationTime,sampleTrack,type TrackPose} from '../animation/sample';
@@ -223,6 +224,25 @@ export class ScriptObjectViews{
  baseOffset(handle:number){const b=this.views.get(handle)?.col?.bounds;return b?-b.min[2]:undefined;}
  /** The COL bounding sphere's radius, once the collision is in. */
  boundsRadius(handle:number){return this.views.get(handle)?.col?.bounds.radius;}
+ *roadblockObjectOrigins(objects:readonly ScmObject[]){
+  const area=this.visibleArea?.()??0;
+  for(const object of objects){
+   if(object.worldPlacement||object.areaCode!==area&&object.areaCode!==13)continue;
+   const view=this.views.get(object.handle);
+   if(view?.object!==object||view.model!==object.model||!view.col)continue;
+   const body=view.physical?.body,p=object.position;
+   const live=view.dyn&&body?.isValid()&&body.isEnabled()?body:undefined;
+   const position=live?.translation()??{x:p.x,y:p.z,z:-p.y};
+   const {radius,center:[x,y,z]}=view.col.bounds;
+   const orientation=live?POSE.copy(live.rotation()):ScriptObjectViews.orientation(object,POSE);
+   SEARCH_CENTRE.set(x,z,-y).applyQuaternion(orientation).add(position);
+   const cx=SEARCH_CENTRE.x,cy=-SEARCH_CENTRE.z;
+   yield {
+    key:`script:${object.handle}`,bodyHandle:body?.isValid()?body.handle:undefined,
+    position,radius,sectorBounds:{minX:cx-radius,minY:cy-radius,maxX:cx+radius,maxY:cy+radius},
+   };
+  }
+ }
  /** Transform the COL sphere using the live record, which may have moved since the view last updated. */
  boundingSphere(object:ScmObject,center:Vector3){
   const view=this.views.get(object.handle),bounds=view?.model===object.model?view.col?.bounds:undefined;
@@ -276,6 +296,31 @@ export class ScriptObjectViews{
    const position=t?{x:t.x,y:-t.z,z:t.y}:{...p},[x,y,z]=bounds.center;
    offset.set(x,z,-y).applyQuaternion(orientation);
    candidates.push({position,centre:{x:position.x+offset.x,y:position.y-offset.z,z:position.z+offset.y},radius:bounds.radius});
+  }
+ }
+ /** CPopulation scans live object entities as well as static placements, including props with collision disabled. */
+ appendAttractors(objects:readonly ScmObject[],x:number,y:number,radius:number,candidates:WorldAttractor[],ownerHeight?:number){
+  const radiusSq=radius*radius,area=this.visibleArea?.()??0,rotation=new Quaternion(),offset=new Vector3();
+  for(const object of objects){
+   if(object.worldPlacement||object.broken||object.areaCode!==area&&object.areaCode!==13)continue;
+   const view=this.views.get(object.handle);
+   if(view?.object!==object||view.model!==object.model)continue;
+   const p=object.position;
+   if((p.x-x)**2+(p.y-y)**2+(ownerHeight===undefined?0:(p.z-ownerHeight)**2)>radiusSq)continue;
+   const entityKey=`script-object:${object.handle}`;
+   const orientation=ScriptObjectViews.orientation(object,rotation);
+   const vector=([dx,dy,dz]:[number,number,number],point=false):[number,number,number]=>{
+    offset.set(dx,dz,-dy).multiplyScalar(point?object.scale:1).applyQuaternion(orientation);
+    return point?[p.x+offset.x,p.y-offset.z,p.z+offset.y]:[offset.x,-offset.z,offset.y];
+   };
+   let index=0;
+   for(const geometry of view.asset.model.geometries)for(const effect of geometry.effects??[]){
+    const a=effect.attractor;if(!a)continue;
+    candidates.push({...a,key:`${entityKey}:attractor:${index++}`,entityKey,entityOrigin:[p.x,p.y,p.z],objectHandle:object.handle,
+     objectOwner:object,enableDisabledAttractors:object.enableDisabledAttractors,model:String(object.model),
+     modelId:typeof object.model==='number'?object.model:undefined,position:vector(effect.position,true),
+     queueDir:vector(a.queueDir),useDir:vector(a.useDir),forwardDir:vector(a.forwardDir)});
+   }
   }
  }
  /** CPhysical::TestCollision(false): the script's current matrix, including a held or collision-disabled object.
@@ -340,6 +385,31 @@ export class ScriptObjectViews{
   const record=this.association(model);if(!record)return undefined;
   const [asset,collision]=await Promise.all([this.load(record),this.collision(record.model)]);if(!asset)return undefined;
   return {...asset,collision,collisionSource:undefined,name:record.model.toLowerCase(),definition:record,placements:[],dictionaryNames:[record.dictionary],notices:[]};
+ }
+ /** Temporary roadblock props share the script-object asset cache, not the mission's object handles. */
+ async roadblockProp(model:'dyn_roadbarrier_6'|'la_fuckcar1'){
+  const part=await this.sceneModelPart(model),world=this.world,col=part?.collision;
+  if(!part||!world||!col)throw new Error(`Roadblock prop ${model} model or collision is missing.`);
+  return {bounds:col.bounds,place:(position:{x:number;y:number;z:number},heading:number,roll=0)=>{
+   const orientation=new Matrix4().makeRotationY(heading).multiply(new Matrix4().makeRotationZ(roll));
+   const transform=orientation.clone().multiply(NATIVE_AXES).setPosition(position.x,position.y,position.z);
+   const built=modelObject(part.model,part.textures,undefined,undefined,{worldLighting:true,ambient:this.ambient});
+   try{
+    const physical=installNativeCollisionMatrix(world,col,transform);
+    const group=new Group();
+    group.position.set(position.x,position.y,position.z);group.quaternion.setFromRotationMatrix(orientation);
+    group.add(built.root);this.scene.add(group);
+    return {
+     bodyHandle:physical.body.handle,
+     isEnabled:()=>physical.body.isValid()&&physical.body.isEnabled(),
+     dispose:()=>{group.removeFromParent();built.dispose();physical.dispose();},
+     setEnabled:(enabled:boolean)=>{
+      group.visible=enabled;
+      if(physical.body.isEnabled()!==enabled)physical.body.setEnabled(enabled);
+     },
+    };
+   }catch(error){built.dispose();throw error;}
+  }};
  }
  /** The dff and txd names a script's model stands for, by id or by the name the script used. */
  private association(model:number|string){

@@ -4,6 +4,7 @@ import type {PlaneControls} from './nativeFlyingControl';
 type V3={x:number;y:number;z:number};
 /** Native police helicopter (POLMAV 497, CWanted::NumOfHelisRequired). */
 export const POLICE_HELI_MODEL = 497;
+export const NEWS_HELI_MODEL = 488;
 /** CWanted::NumOfHelisRequired: none at two stars, one at three, two above. */
 export function helisRequired(level:number){return level<=2?0:level===3?1:2;}
 /** Hover height above the suspect and the lateral pursuit offset. */
@@ -43,8 +44,8 @@ export function rappelWindow(o:{level:number;sinceRappel:number;lateral:number;a
  return o.level>=RAPPEL_MIN_STARS&&o.sinceRappel>RAPPEL_COOLDOWN&&o.lateral<RAPPEL_RADIUS&&o.altitude>RAPPEL_MIN_ALTITUDE&&o.altitude<RAPPEL_MAX_ALTITUDE;
 }
 /** Suspect-relative hover point: orbit offset ahead of the suspect's motion. */
-export function heliOrbitPoint(suspect:V3,seconds:number):V3{
- const angle=seconds*0.35;
+export function heliOrbitPoint(suspect:V3,seconds:number,phase=0):V3{
+ const angle=seconds*0.35+phase;
  return {x:suspect.x+Math.cos(angle)*HELI_ORBIT_RADIUS,y:suspect.y+HELI_HOVER_HEIGHT,z:suspect.z+Math.sin(angle)*HELI_ORBIT_RADIUS};
 }
 /** Helicopter searchlight: tracks the suspect within 120 m at night or 3+

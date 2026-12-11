@@ -1,9 +1,31 @@
 import {expect,test,vi} from 'vitest';
-import {AttractorQueue,NativeAttractorScanTimer,attractorParams,attractorHeading,scriptedAttractorDistance} from '../src/simulation/nativeAttractors';
+import {AttractorQueue,NativeAttractorScanTimer,attractorAllowsModel,attractorParams,attractorHeading,scriptedAttractorDistance} from '../src/simulation/nativeAttractors';
 import {PED_ATTRACTOR} from '../src/assets/twoDEffect';
 import {WorldPedestrians,type Pedestrian} from '../src/simulation/WorldPedestrians';
 
 const stop={key:'k',type:PED_ATTRACTOR.stop,position:[10,20,3] as const,queueDir:[0,1,0] as const,useDir:[-1,0,0] as const,forwardDir:[-1,0,0] as const};
+
+test('named police attractors admit officers but not pedestrians, and casino effects do the reverse',()=>{
+ for(const name of ['copsit','COPLOOK','BROWSE']){
+  expect(attractorAllowsModel(name,'lapd1','cop')).toBe(true);
+  expect(attractorAllowsModel(name,'bmyri','CIVMALE')).toBe(false);
+ }
+ expect(attractorAllowsModel('PEDCARD','lapd1','COP')).toBe(false);
+ expect(attractorAllowsModel('PEDCARD','sbmotr2','CIVMALE')).toBe(false);
+ expect(attractorAllowsModel('PEDCARD','bmyri','CIVMALE')).toBe(true);
+});
+
+test('dancers and strip-club effects have separate model and gender checks',()=>{
+ expect(attractorAllowsModel('DANCER','BMYRI','CIVMALE')).toBe(true);
+ expect(attractorAllowsModel('DANCER','sbfystr','CIVFEMALE')).toBe(false);
+ expect(attractorAllowsModel('STRIPW','sbfystr','CIVFEMALE')).toBe(true);
+ expect(attractorAllowsModel('STRIPM','bmyri','CIVMALE')).toBe(false);
+ expect(attractorAllowsModel('STRIPM','bfyri','CIVFEMALE')).toBe(true);
+ expect(attractorAllowsModel('CUSTOM','bfyri','CIVFEMALE')).toBe(false);
+ expect(attractorAllowsModel('','bfyri','CIVFEMALE')).toBe(true);
+ expect(attractorAllowsModel('none','bfyri','CIVFEMALE')).toBe(true);
+ expect(attractorAllowsModel('none','lapd1','COP')).toBe(false);
+});
 
 test('pedestrian scans keep independent phases and wait three seconds after the last effect-use update',()=>{
  const older=new NativeAttractorScanTimer(),younger=new NativeAttractorScanTimer();
@@ -52,12 +74,11 @@ test('ATMs and bus stops queue five peds, seats one; slots step back along the q
  expect(q.slotPosition(2)).toEqual([10.1,18.1,3]);
  expect(q.slotHeading(0)).toBeCloseTo(attractorHeading([-1,0,0]));
  expect(q.slotHeading(1)).toBeCloseTo(attractorHeading([0,1,0])+0.1);
- // ComputeAttractHeading overwrote m_UseDir with the queue direction: from now on the head faces down the queue.
- expect(q.slotHeading(0)).toBeCloseTo(attractorHeading([0,1,0]));
+ expect(q.slotHeading(0)).toBeCloseTo(attractorHeading([-1,0,0]));
 });
-test('peds register into successive slots until full and departures shuffle the rest up two seconds a slot',()=>{
+test('arrived peds move up with slot-specific delays when someone leaves',()=>{
  const q=new AttractorQueue(stop);
- expect([1,2,3,4,5].map(id=>q.register(id))).toEqual([0,1,2,3,4]);
+ expect([1,2,3,4,5].map(id=>{const slot=q.register(id);q.arrive(id);return slot;})).toEqual([0,1,2,3,4]);
  expect(q.register(6)).toBe(-1);expect(q.register(3)).toBe(-1);expect(q.hasEmptySlot).toBe(false);
  // BroadcastDeparture stands each 2 s for every place it had: ped 3 was at 2, so 4 s.
  expect(q.depart(2)).toEqual([{ped:3,slot:1,delaySeconds:4},{ped:4,slot:2,delaySeconds:6},{ped:5,slot:3,delaySeconds:8}]);
@@ -66,6 +87,17 @@ test('peds register into successive slots until full and departures shuffle the 
  expect(q.depart(99)).toEqual([]);
  const seat=new AttractorQueue({...stop,type:PED_ATTRACTOR.seat});
  expect(seat.register(1)).toBe(0);expect(seat.register(2)).toBe(-1);
+});
+
+test('the first to arrive gets the head; only the arrived line receives shuffle delays',()=>{
+ const q=new AttractorQueue(stop);
+ expect([1,2,3].map(id=>q.register(id))).toEqual([0,0,0]);
+ expect(q.arrive(2)).toEqual([{ped:1,slot:1,delaySeconds:0},{ped:3,slot:1,delaySeconds:0}]);
+ expect(q.arrive(3)).toEqual([{ped:1,slot:2,delaySeconds:0}]);
+ expect(q.peds).toEqual([2,3,1]);
+ expect(q.depart(2)).toEqual([{ped:3,slot:0,delaySeconds:2},{ped:1,slot:1,delaySeconds:0}]);
+ expect(q.depart(1)).toEqual([]);
+ expect(q.peds).toEqual([3]);
 });
 test('the browser heading of a native direction faces +z for native -y',()=>{
  expect(attractorHeading([0,-1,0])).toBeCloseTo(0);
@@ -80,4 +112,31 @@ test('a shelter takes five, all at the head of the queue and facing any way (CPe
  expect(q.params.arriveRange).toBe(.5);
  const headings=[q.slotHeading(0),q.slotHeading(2)];expect(headings[0]).not.toBeCloseTo(headings[1]);
  expect(new AttractorQueue(stop).atHead(1)).toBe(false);
+});
+
+test('shelter users share five separated spots, and an empty spot is reused without shuffling anyone',()=>{
+ const effect={...stop,type:PED_ATTRACTOR.shelter};
+ const q=new AttractorQueue(effect),other=new AttractorQueue({...effect,key:'other',position:[20,30,3]});
+ const spots=[1,2,3,4,5].map(id=>q.slotPosition(q.register(id)));
+ for(const [i,[x,y,z]] of spots.entries()){
+  expect(Math.hypot(x-10,y-20)).toBeLessThanOrEqual(2+1e-9);
+  const [ox,oy]=other.slotPosition(i);
+  expect(ox-x).toBeCloseTo(10);expect(oy-y).toBeCloseTo(10);
+  expect(z).toBe(3);
+  for(const [px,py] of spots.slice(0,i))expect(Math.hypot(x-px,y-py)).toBeGreaterThanOrEqual(1);
+ }
+ expect(q.depart(2)).toEqual([]);
+ expect(q.slotOf(3)).toBe(2);
+ expect(q.register(6)).toBe(1);
+ expect(q.slotPosition(q.slotOf(6))).toEqual(spots[1]);
+});
+
+test('a departing shelter user redirects only the approaching peds to the new arrived count',()=>{
+ const queue=new AttractorQueue({...stop,type:PED_ATTRACTOR.shelter});
+ for(const id of [1,2,3,4,5])queue.register(id);
+ const arrived=(id:number)=>id<=2;
+ expect(queue.depart(5,arrived)).toEqual([]);
+ expect(queue.depart(2,arrived)).toEqual([{ped:3,slot:1,delaySeconds:0},{ped:4,slot:1,delaySeconds:0}]);
+ expect(queue.slotOf(1)).toBe(0);
+ expect([queue.slotOf(3),queue.slotOf(4)]).toEqual([1,1]);
 });

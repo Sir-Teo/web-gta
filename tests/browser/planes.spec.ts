@@ -15,6 +15,7 @@ test('map hangar launches an original plane into the continuous world',async({pa
   return {directional:Math.abs(plane.ambient.directMultiplier.value-factor)<1e-6,
    reflection:Math.abs(plane.reflection.state.specIntensity.value-factor*1.85)<2e-6};
  })).toEqual({directional:true,reflection:true});
+ expect(await page.evaluate(()=>(window as any).__game.pedestrians().gangResidencyBlocked())).toBe(true);
  await page.screenshot({path:'artifacts/plane-runway.png'});
  const before=await page.evaluate(()=>(window as any).__game.state().aircraft);
  expect(Math.hypot(before.position.x-321.52,before.position.z+2502.31)).toBeLessThan(2);
@@ -29,6 +30,39 @@ test('map hangar launches an original plane into the continuous world',async({pa
  const after=await page.evaluate(()=>(window as any).__game.state().aircraft);console.log(JSON.stringify({before,after,state:await page.evaluate(()=>(window as any).__game.state().following)}));
  await page.screenshot({path:'artifacts/plane-flight.png'});
  expect(after.airspeed).toBeGreaterThan(15);expect(after.position.y-before.position.y).toBeGreaterThan(4);expect(after.grounded).toBe(false);
+ const zones=await page.evaluate(()=>{
+  const g=(window as any).__game,fleet=g.fleet(),sim=g.sim;
+  const original=sim.streamingFocus;
+  const sample=(x:number,y:number,z:number)=>{
+   sim.streamingFocus=()=>({x,y,z});fleet.updatePopulationZone();
+   const zone=fleet.snapshot().zone;
+   return {index:zone.zoneInfoIndex,type:zone.populationType,liveType:zone.livePopulationType,dealerStrength:zone.dealerStrength};
+  };
+  const runtimeZones=g.missionForProfiling().runtime.game.zones;
+  try{
+   const runway=sample(322,20,-2502),info=runtimeZones.at(runway.index);
+   const oldStrength=info.dealerStrength,oldType=info.popType,oldNoCops=info.noCops;
+   try{
+    info.popType=4;info.noCops=false;
+    const sampled=sample(322,20,-2502),before={caps:fleet.pedLimits(),cops:fleet.pedTargets().cops};
+    info.dealerStrength=111;info.popType=8;
+    const held=sample(2494,950,1678);
+    const liveGroups=fleet.popRow(8).groups;
+    const after={caps:fleet.pedLimits(),cops:fleet.pedTargets().cops,rosterType:fleet.pedZone().zoneType,
+     liveGroups:fleet.pedZone().groups===liveGroups};
+    // Stage the population event without changing the flight or spawning a combat encounter.
+    g.pedestrians().onKill({id:-1,officer:false,pedType:'DEALER',byPlayer:true});
+    const heldAfterLoss=info.dealerStrength;
+    const grove=sample(2494,14,1678);
+    return {sampled,held,heldAfterLoss,grove,before,after};
+   }finally{info.dealerStrength=oldStrength;info.popType=oldType;info.noCops=oldNoCops;}
+  }finally{sim.streamingFocus=original;fleet.updatePopulationZone();}
+ });
+ expect(zones.held).toEqual({...zones.sampled,liveType:8,dealerStrength:111});
+ expect(zones.before.cops).toBeGreaterThan(0);
+ expect(zones.after).toEqual({caps:zones.before.caps,cops:0,rosterType:8,liveGroups:true});
+ expect(zones.heldAfterLoss).toBe(110);
+ expect(zones.grove.index).not.toBe(zones.sampled.index);
  // CHud::DrawRadar: a plane shows the altimeter beside the radar, its mark above the bar's foot once airborne.
  await expect(page.locator('.radar-altimeter')).toBeVisible();await expect(page.locator('.radar-altimeter-mark')).toBeVisible();
  expect(Number(await page.locator('.radar-altimeter-mark').evaluate(e=>getComputedStyle(e).getPropertyValue('--height')))).toBeGreaterThan(0);
@@ -50,10 +84,52 @@ test('map hangar launches an original plane into the continuous world',async({pa
  }finally{if(pullingUp)await page.keyboard.up('ArrowDown');}
  expect(clearToExit).toBe(true);
  await page.keyboard.press('KeyF');await expect.poll(()=>page.evaluate(()=>(window as any).__game.state().aircraft)).toBeNull();
+ expect(await page.evaluate(()=>(window as any).__game.pedestrians().gangResidencyBlocked())).toBe(false);
  expect(await page.evaluate(()=>(window as any).__game.state().player.grounded)).toBe(false);await page.keyboard.up('KeyW');
  await page.keyboard.press('KeyM');await page.getByLabel('Map destination').selectOption('ls-airport');await expect(page.locator('.map-status')).toContainText('Waypoint');
  const paused=await page.evaluate(()=>(window as any).__game.state().player.position);await page.waitForTimeout(300);expect(await page.evaluate(()=>(window as any).__game.state().player.position)).toEqual(paused);
  expect(errors).toEqual([]);
+});
+
+test('a helicopter refreshes gang rosters while hovering but holds them in forward flight',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.keyboard.press('KeyM');await page.getByLabel('Aircraft',{exact:true}).selectOption('487');
+ await page.getByRole('button',{name:'Fly from Verdant Meadows',exact:true}).click();
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;return g.fleet()?.occupiedPlane?.helicopter&&g.fleet().occupiedPlane.grounded&&g.pedestrians()?.gangRoster;
+ });
+ await page.evaluate(()=>{
+  const g=(window as any).__game,crowd=g.pedestrians();
+  crowd.gangsNeeded=()=>1;
+ });
+ const read=()=>page.evaluate(()=>{
+  const g=(window as any).__game,heli=g.fleet().occupiedPlane,crowd=g.pedestrians(),v=heli.body.linvel();
+  return {grounded:heli.grounded,up:v.y,speed:Math.hypot(v.x,v.z),blocked:crowd.gangResidencyBlocked(),time:g.gameTimeMs(),
+   pedMask:crowd.gangRoster.loaded,carGangs:g.fleet().snapshot().gangCars.map(([gang]:[number,number])=>gang)};
+ });
+ await expect.poll(read).toMatchObject({grounded:true,blocked:false,pedMask:1,carGangs:[0]});
+ await page.keyboard.down('KeyW');
+ try{
+  await expect.poll(async()=>{
+   const s=await read();return !s.grounded&&s.up>5&&s.speed<=5&&s.blocked===false;
+  },{timeout:18000}).toBe(true);
+  await page.evaluate(()=>{(window as any).__game.pedestrians().gangsNeeded=()=>2;});
+  await expect.poll(read).toMatchObject({grounded:false,blocked:false,pedMask:2,carGangs:[1]});
+  await page.keyboard.down('ArrowUp');
+  try{
+   await expect.poll(async()=>{
+    const s=await read();return s.speed>5&&s.blocked===true&&s.pedMask===2&&s.carGangs.join()==='1';
+   },{timeout:12000}).toBe(true);
+   const switchedAt=await page.evaluate(()=>{
+    const g=(window as any).__game;g.pedestrians().gangsNeeded=()=>1;return g.gameTimeMs();
+   });
+   await expect.poll(async()=>(await read()).time).toBeGreaterThan(switchedAt+250);
+   expect(await page.evaluate(()=>typeof (window as any).__game.fleet().gangCarModel(0))).toBe('undefined');
+   expect(await read()).toMatchObject({blocked:true,pedMask:2,carGangs:[1]});
+  }finally{await page.keyboard.up('ArrowUp');}
+ }finally{await page.keyboard.up('KeyW');}
 });
 
 test('an ambient aircraft receives the changing three-axis wind in a sandstorm',async({page})=>{

@@ -67,7 +67,7 @@ export class NativeFireManager {
  startFire(position:V3,timeToBurnMs:number,generations:number,world:{nowMs:number;random:()=>number;underwater?:boolean},creator?:unknown){
   if(world.underwater)return undefined;
   const fire=this.free();if(!fire)return undefined;
-  Object.assign(fire,{active:true,script:false,beingExtinguished:false,firstGeneration:true,target:undefined,creator,generations:Math.min(MAX_FIRE_GENERATIONS,generations),strength:1,position:{...position}});
+  Object.assign(fire,{active:true,script:false,beingExtinguished:false,firstGeneration:true,target:undefined,creator,generations:Math.min(MAX_FIRE_GENERATIONS,generations),strength:1,removalDistance:60,position:{...position}});
   fire.timeToBurn=world.nowMs+Math.trunc((1+.3*world.random())*timeToBurnMs);fire.fxSerial++;
   return fire;
  }
@@ -93,7 +93,7 @@ export class NativeFireManager {
     if(target)this.fireOn(target.key)?.extinguish();
     const free=this.fires.find(f=>!f.active);if(!free)continue;
     Object.assign(free,{active:true,script:true,beingExtinguished:false,firstGeneration:true,target,
-     creator:undefined,timeToBurn:Number.POSITIVE_INFINITY});
+     creator:undefined,removalDistance:60,timeToBurn:Number.POSITIVE_INFINITY});
     free.fxSerial++;this.scripted.set(record.key,free);fire=free;
    }
    fire.position={...record.position};
@@ -114,7 +114,7 @@ export class NativeFireManager {
   if((target.kind==='ped'||target.kind==='player')&&options.inControl===false)return undefined;
   if(target.kind==='vehicle'&&options.engineDamaged)return undefined;
   const fire=this.free();if(!fire)return undefined;
-  Object.assign(fire,{active:true,script:false,beingExtinguished:false,firstGeneration:true,target,creator,generations:Math.min(MAX_FIRE_GENERATIONS,generations),strength:1,position:{...position}});
+  Object.assign(fire,{active:true,script:false,beingExtinguished:false,firstGeneration:true,target,creator,generations:Math.min(MAX_FIRE_GENERATIONS,generations),strength:1,removalDistance:60,position:{...position}});
   // Integer GetRandomNumberInRange(0, 1000) is [0, 999].
   const extra=Math.trunc(999*world.random());
   fire.timeToBurn=world.nowMs+(target.kind==='player'?2333:target.kind==='vehicle'?extra+3000:extra+lifetimeMs);

@@ -5,13 +5,23 @@ function fixture(stopped=false){
  const sim={world:{castRay:()=>null},playerCollider:{}},car={disposed:false,wrecked:false,modelFlags:0,maximumPassengers:3,animGroup:{},assets:{handling:{values:{seatOffset:.3}}},
   car:{body:{handle:10,translation:()=>({x:0,y:2,z:0}),linvel:()=>({x:0,y:0,z:stopped?0:5})},nativeFramePosition:(name:string)=>({x:.5,y:name==='ped_backseat'?-1:1,z:.2})},
   seat:()=>({x:.5,y:1,z:.2}),worldPoint:(p:any)=>({x:p.x,y:p.z,z:-p.y}),heading:()=>0,canStepOut:()=>stopped,speed2D:()=>0};
- const entry=new CarEntry(sim as any,{slot:()=>undefined} as any),spawnPassenger=vi.fn((..._args:unknown[])=>true),spawnDead=vi.fn(),killed=vi.fn();
- entry.crowd={followers:()=>[],boardPassenger:()=>undefined,spawnPassenger,spawnDead};entry.onPassengerKilled=killed;
+ const entry=new CarEntry(sim as any,{slot:()=>undefined} as any),spawnPassenger=vi.fn((..._args:unknown[])=>true),killed=vi.fn();
+ entry.crowd={followers:()=>[],boardPassenger:()=>undefined,spawnPassenger};entry.onPassengerKilled=killed;
  entry.car=car as any;entry.phase='seated';
  const weapon={info:{type:22}},rider={modelRef:'FAM1',seat:2 as const,follow:true,gang:1,keep:{health:75,weapon,slot:1,id:8},driveBy:{} as any,groupDriveBy:'threat'};
  entry.passengers.push(rider);entry.stepPassengers(0);
- return {entry,car:car as any,rider,weapon,spawnPassenger,spawnDead,killed};
+ return {entry,car:car as any,rider,weapon,spawnPassenger,killed};
 }
+
+test('a moving wreck interrupts a pending recruit exit and keeps the scorched body aboard',()=>{
+ const {entry,car,rider,spawnPassenger,killed}=fixture();
+ entry.phase=undefined;entry.car=undefined;entry.stepPassengers(0);
+ car.wrecked=true;
+ const register=vi.fn();entry.wreckPassengers(car,register);entry.stepPassengers(3);
+ expect(register).toHaveBeenCalledExactlyOnceWith(rider);
+ expect(entry.leavingPoses()).toMatchObject([{clip:'car_dead_rhs',scorched:true}]);
+ expect(spawnPassenger).not.toHaveBeenCalled();expect(killed).not.toHaveBeenCalled();
+});
 
 test('a seated recruit loses retained health and takes the same weapon and remaining health out of the car',()=>{
  const {entry,car,rider,weapon,spawnPassenger}=fixture();
@@ -38,11 +48,11 @@ test('a moving car keeps a dead recruit slumped, stops its drive-by and reports 
 });
 
 test('a shot passenger can step out of a stopped car as a corpse without receiving another kill event',()=>{
- const {entry,car,rider,killed,spawnPassenger,spawnDead}=fixture(true);
+ const {entry,car,rider,killed,spawnPassenger}=fixture(true);
  expect(entry.passengerShot(car,2,1000,true,true)).toBe('killed');
  expect(entry.passengers).toEqual([]);expect(entry.passengerTargets()).toEqual([]);expect(entry.ridingFollowers()).toBe(0);
  expect(spawnPassenger).toHaveBeenCalledOnce();expect(spawnPassenger.mock.calls[0][4]).toMatchObject({health:0});expect(spawnPassenger.mock.calls[0][5]).toBeUndefined();
- expect(spawnDead).not.toHaveBeenCalled();expect(killed).toHaveBeenCalledExactlyOnceWith(rider,true);
+ expect(killed).toHaveBeenCalledExactlyOnceWith(rider,true);
 });
 
 test('a recruit killed while waiting to exit a moving car stays in that seat instead of reviving outside',()=>{

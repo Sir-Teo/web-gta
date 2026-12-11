@@ -1,7 +1,7 @@
 import {expect,test} from 'vitest';
 import {MAX_ROADBLOCKS,readRoadblox} from '../src/assets/roadblox';
 import {readFileSync} from 'node:fs';
-import {NativeRoadBlocks,roadBlockNodeInfo,type RoadBlockPaths} from '../src/police/nativeRoadBlocks';
+import {NativeRoadBlocks,roadBlockNodeInfo,type RoadBlockPaths,type RoadblockRequest} from '../src/police/nativeRoadBlocks';
 import type {NavigationNode,PathNode} from '../src/assets/pathNodes';
 
 function synthetic(count:number){
@@ -50,11 +50,18 @@ test('a node rolls once as the driving, wanted player comes within 90 units, aga
   made.length=0;go(0,{x:200,y:0},0);go(0,{x:10,y:0},0);go(0,{x:200,y:0},12,false);expect(made).toEqual([]);expect(blocks.generateDynamic).toBe(false);
 });
 
-test('a script roadblock goes up as the player comes back within 90 units of it',()=>{
-  const blocks=new NativeRoadBlocks([]),made:any[]=[];
+test('a scripted block activates without a pursuit, invalidates on exit or clear, and rearms on return',()=>{
+  const blocks=new NativeRoadBlocks([]),made:RoadblockRequest[]=[];
   blocks.registerScript({x:0,y:0,z:0},{x:10,y:0,z:0},false);
-  const go=(x:number)=>{for(let f=0;f<16;f++)blocks.generate(f,0,false,{x,y:0,z:0},{node:()=>undefined,naviLink:()=>undefined},()=>0,()=>true,(a,b)=>made.push([a,b]));};
-  go(20);expect(made.length).toBe(1);go(20);expect(made.length).toBe(1);
-  go(200);go(20);expect(made.length).toBe(2);
-  blocks.clearScript();go(200);go(20);expect(made.length).toBe(2);
+  const go=(x:number)=>{for(let f=0;f<16;f++)blocks.generate(f,0,false,{x,y:0,z:0},{node:()=>undefined,naviLink:()=>undefined},()=>0,()=>true,(_a,_b,_gang,request)=>made.push(request));};
+  const near={x:20,y:0,z:0},edge={x:20,y:0,z:90};
+  go(20);go(20);expect(made).toHaveLength(1);
+  expect(made[0].scripted).toBe(true);
+  expect(made[0].isCurrent(near)).toBe(true);
+  expect(made[0].isCurrent(edge)).toBe(false);
+  go(200);go(20);expect(made).toHaveLength(2);
+  expect(made[0].isCurrent(near)).toBe(false);
+  expect(made[1].isCurrent(near)).toBe(true);
+  blocks.clearScript();go(200);go(20);expect(made).toHaveLength(2);
+  expect(made[1].isCurrent(near)).toBe(false);
 });

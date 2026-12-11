@@ -39,7 +39,7 @@ test('zone motorcycle models appear in moving traffic and can be taken over by t
   let seed=89107;Math.random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/0x100000000);
   try{
    // Select from the real BEACH roster using the civilian path and its normal eligibility filter.
-   fleet.currentZone={...zone,populationType:8};
+   fleet.currentZone={...zone,populationType:8,livePopulationType:8};
    return [...new Set(Array.from({length:2000},()=>fleet.civilianModelInMemory()).filter(id=>fleet.isTrafficMotorcycle(id)))];
   }finally{fleet.currentZone=zone;Math.random=random;}
  });
@@ -59,6 +59,24 @@ test('zone motorcycle models appear in moving traffic and can be taken over by t
   return pose&&Math.hypot(pose.x-row.position.x,pose.z-row.position.z)<1?row.handle:false;
  },undefined,{timeout:45000});
  const handle=await rider.jsonValue();
+ const flee=await page.evaluate(handle=>{
+  const g=(window as any).__game,traffic=g.traffic();
+  const bike=[...g.fleet().bikes].find((b:any)=>b.body.handle===handle) as any;
+  const read=()=>traffic.snapshot().motorcycles.find((d:any)=>d.handle===handle);
+  const shot=(distance:number,silent:boolean)=>{
+   const p=bike.worldPoint(bike.seat()),h=bike.heading();
+   const origin={x:p.x+distance*Math.sin(h),y:p.y,z:p.z+distance*Math.cos(h)};
+   traffic.gunShot({origin,muzzle:origin,silent,byPlayer:true});
+   return read().mission;
+  };
+  const maker=traffic.driverDecisionMaker;
+  traffic.driverDecisionMaker=(vehicle:any)=>vehicle===bike?3:maker?.(vehicle);
+  try{
+   const far=shot(46,false),behind=shot(-8,true),near=shot(8,false);
+   return {far,behind,near,cruiseSpeed:read().cruiseSpeed};
+  }finally{traffic.driverDecisionMaker=maker;}
+ },handle);
+ expect(flee).toEqual({far:'cruise',behind:'cruise',near:'fleeScene',cruiseSpeed:40});
  const shot=await page.evaluate(handle=>{
   const weapons=(window as any).__game.weapons(),target=weapons.seatedPeds(true,handle).find((seat:any)=>seat.kind==='motorcyclist');
   return target?.hitSpheres?.().length?weapons.onSeatedShot(target,1,22,3,'ped'):null;

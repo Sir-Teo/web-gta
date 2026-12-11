@@ -20,6 +20,11 @@ export function nativeDistanceFromPlanar(planar: number, aZ: number, bZ: number)
   return f(Math.sqrt(f(planar + f(dz * dz))));
 }
 
+export function nativeWithinObjectRange(position: Point, point: Point, radius: number) {
+  const dz = f(f(position.z) - f(point.z)), r = f(radius);
+  return f(nativePlanarDistanceSquared(position, point) + f(dz * dz)) <= f(r * r);
+}
+
 const listOrder = { building: 0, object: 1, dummy: 2, lod: 0 };
 const worldSector = (n: number) => Math.floor(f(f(n / 50) + 60));
 const lodSector = (n: number) => Math.trunc(f(f(n / 200) + 15));
@@ -27,13 +32,17 @@ const lodSector = (n: number) => Math.trunc(f(f(n / 200) + 15));
 /** CPhysical occupies all repeat-sector lists touched by its collision sphere. CWorld's
  * 120×120 scan reuses these lists every 16 sectors. */
 export function repeatObjectSectorSearch(point: Point, radius: number, last = false) {
-  const limits = (n: number) => {
-    const min = worldSector(f(f(n) - f(radius))), max = worldSector(f(f(n) + f(radius)));
-    // FindObjectToSteal clamps the rectangular scan to the world. FindObjectsInRange
-    // only clamps the regular sector pointer and still visits the wrapped object list.
-    return last ? [Math.max(0, min), Math.min(119, max)] : [min, max];
-  };
-  const [minX, maxX] = limits(point.x), [minY, maxY] = limits(point.y);
+  return repeatSectorSearch({
+    minX:f(f(point.x)-f(radius)),minY:f(f(point.y)-f(radius)),
+    maxX:f(f(point.x)+f(radius)),maxY:f(f(point.y)+f(radius)),
+  },last);
+}
+
+export function repeatSectorSearch(rect:ObjectSectorBounds,last=false){
+  // FindObjectToSteal clamps its scan, while other callers still visit the wrapped repeat lists.
+  const lower=(n:number)=>last?Math.max(0,worldSector(n)):worldSector(n);
+  const upper=(n:number)=>last?Math.min(119,worldSector(n)):worldSector(n);
+  const minX=lower(rect.minX),maxX=upper(rect.maxX),minY=lower(rect.minY),maxY=upper(rect.maxY);
   const sector = (min: number, max: number, from: number, to: number) => {
     if (last) {
       const distance = (to - max) & 15;
@@ -48,6 +57,30 @@ export function repeatObjectSectorSearch(point: Point, radius: number, last = fa
     if (x < minX || x > maxX || y < minY || y > maxY) return undefined;
     return { x, y };
   };
+}
+
+/** FindObjectsInRange for population: ordinary buildings and repeat-sector objects,
+ * inclusive in 3D, with non-attractor entities consuming the same 512 slots. */
+export function populationAttractorOwners(placements: Iterable<ObjectSearchPlacement>, point: Point, radius: number) {
+  const r = f(radius);
+  const minX = worldSector(f(f(point.x) - r)), maxX = worldSector(f(f(point.x) + r));
+  const minY = worldSector(f(f(point.y) - r)), maxY = worldSector(f(f(point.y) + r));
+  const objectSector = repeatObjectSectorSearch(point, r);
+  const matches: { key: string; x: number; y: number; kind: number; order: number }[] = [];
+  let order = 0;
+  for (const { key, kind, position, bounds } of placements) {
+    if (kind !== 'building' && kind !== 'object') continue;
+    if (!nativeWithinObjectRange(position, point, r)) continue;
+    const sector = kind === 'object' ? objectSector(position, bounds) : {
+      x: Math.max(minX, worldSector(f(bounds?.minX ?? position.x))),
+      y: Math.max(minY, worldSector(f(bounds?.minY ?? position.y))),
+    };
+    if (!sector || sector.x > maxX || sector.y > maxY || kind === 'building' &&
+      (worldSector(f(bounds?.maxX ?? position.x)) < minX || worldSector(f(bounds?.maxY ?? position.y)) < minY)) continue;
+    matches.push({ key, ...sector, kind: listOrder[kind], order: order++ });
+  }
+  matches.sort((a, b) => a.y - b.y || a.x - b.x || a.kind - b.kind || b.order - a.order);
+  return matches.slice(0, 512).map(match => match.key);
 }
 
 /** The command reads the first 16 matching entities collected in planar range, then

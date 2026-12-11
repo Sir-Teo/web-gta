@@ -37,6 +37,8 @@ export class VehicleOccupants {
   * was between his seat and the street (the frame his jacked clip ended) choose a new driver, so the man CJ pulled
   * out stood up as someone else. */
  private assigned=new WeakMap<WorldCar|WorldBike,number|string>();
+ assignedDriverModel(car:WorldCar|WorldBike){return this.assigned.get(car);}
+ setDriverModel(car:WorldCar,model:number|string){this.assigned.set(car,model);}
  /** The pedestrian model a car's driver uses, shared with the ped that leaves it: chosen from the zone roster when
   * the car first shows a driver, the packaged roster index by car model otherwise. */
  driverModel(car:WorldCar|WorldBike){
@@ -46,8 +48,8 @@ export class VehicleOccupants {
  }
  /** CAR_sit (CAR_Lsit in a low car) in the driver's seat of every NPC-driven car not handled elsewhere. */
  /** Drivers dead in their seats (CTaskSimpleDieInCar): CAR_dead_LHS held on its last frame. */
- private readonly deadInSeat=new WeakSet<WorldCar>();
- markDeadInSeat(car:WorldCar,dead=true){if(dead)this.deadInSeat.add(car);else this.deadInSeat.delete(car);}
+ private readonly deadInSeat=new WeakMap<WorldCar,boolean>();
+ markDeadInSeat(car:WorldCar,dead=true,scorched=false){if(dead)this.deadInSeat.set(car,scorched);else this.deadInSeat.delete(car);}
  /** A ped who changes seats keeps its skinned view and installed animation bindings. */
  changeKey(from:string,to:string){
   const entry=this.views.get(from);if(!entry||this.views.has(to))return;
@@ -55,10 +57,12 @@ export class VehicleOccupants {
  }
  drivers(cars:Iterable<WorldCar>,skip:(car:WorldCar)=>boolean=()=>false):OccupantPose[]{
   const dead=this.catalog?.animations.car_dead_lhs;
-  return [...cars].filter(c=>!!c.autopilot&&!c.occupied&&!c.wrecked&&!c.driverOut&&!skip(c)).flatMap(car=>{const seat=car.seat('left');if(!seat)return [];
-   if(this.deadInSeat.has(car)&&dead)return [{key:`driver:${car.car.body.handle}`,car,model:this.driverModel(car),local:seat,clip:'car_dead_lhs',seconds:dead.duration,animation:dead}];
+  return [...cars].filter(c=>!c.disposed&&!c.occupied&&!c.driverOut&&(c.wrecked?this.deadInSeat.has(c):!!c.autopilot)&&!skip(c)).flatMap(car=>{const seat=car.seat('left');if(!seat)return [];
+   const scorched=this.deadInSeat.get(car);
+   if(scorched!==undefined)return [{key:`driver:${car.car.body.handle}`,car,model:this.driverModel(car),local:seat,clip:'car_dead_lhs',seconds:dead?.duration??1e6,animation:dead,scorched}];
    return [{key:`driver:${car.car.body.handle}`,car,model:this.driverModel(car),local:seat,clip:sitClip(car.modelFlags,true),seconds:0}];});
  }
+ motorcycleAttackPose?:(bike:WorldBike)=>Pick<OccupantPose,'clip'|'seconds'|'animation'|'gun'>|undefined;
  motorcyclists(bikes:Iterable<WorldBike>,findClip:(block:string,name:string)=>NativeAnimation|undefined):OccupantPose[]{
   const poses:OccupantPose[]=[];
   for(const bike of bikes){
@@ -66,8 +70,9 @@ export class VehicleOccupants {
    const pose=bike.riderPose(),animation=pose.seat&&findClip(pose.block,pose.idle);
    if(!pose.seat||!animation)continue;
    const partials=pose.partials?.flatMap(layer=>{const clip=findClip(pose.block,layer.clip);return clip?[{...layer,animation:clip}]:[];});
-   poses.push({key:`motorcyclist:${bike.body.handle}`,car:bike,model:this.driverModel(bike),local:pose.seat,clip:pose.idle,
-    seconds:pose.baseTime??(animation.duration>0?pose.time%animation.duration:0),animation,partials});
+   const attack=this.motorcycleAttackPose?.(bike);
+   poses.push({key:`motorcyclist:${bike.body.handle}`,car:bike,model:this.driverModel(bike),local:pose.seat,
+    ...(attack??{clip:pose.idle,seconds:pose.baseTime??(animation.duration>0?pose.time%animation.duration:0),animation,partials})});
   }
   return poses;
  }

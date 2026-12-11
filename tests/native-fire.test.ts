@@ -39,6 +39,16 @@ describe('CFire::ProcessFire',()=>{
   const m=new NativeFireManager(),f=m.startFire({x:100,y:0,z:0},7000,0,clock(0,0))!;
   m.update(world(10));expect(f.active).toBe(false);
  });
+ it('does not inherit a roadblock fire’s extended distance when its slot is reused',()=>{
+  const m=new NativeFireManager(),position={x:80,y:0,z:0},target={kind:'object' as const,key:1};
+  const roadblock=m.startFireOn(target,position,60000,2,clock(0,0))!;
+  roadblock.removalDistance=92;
+  m.update(world(10,{targetPosition:()=>position}));expect(roadblock.active).toBe(true);
+  roadblock.extinguish();
+  const regular=m.startFire(position,7000,0,clock(10,0))!;
+  expect(regular).toBe(roadblock);
+  m.update(world(20));expect(regular.active).toBe(false);
+ });
  it('applies iOS object fire damage within three units on the one-in-four draw',()=>{
   const manager=new NativeFireManager(),at={x:1,y:2,z:3};
   const damage:[typeof at,number,number][]=[];

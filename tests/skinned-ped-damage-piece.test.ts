@@ -3,7 +3,7 @@ import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 
 function fixture(bulletProofVest=false){
  const ped={id:3,health:100,defendMult:1,bulletProofVest,pedType:'CIVMALE',collider:{handle:12},actor:{player:{position:{x:0,y:0,z:0},heading:0}},view:{}} as any;
- const host={people:[ped],hitPiece:()=>9,noteEvent:vi.fn(),damageReaction:vi.fn(()=>({})),applyReaction:()=>true,damageResponse:()=>true,onKill:vi.fn()} as any;
+ const host=Object.assign(Object.create(WorldPedestrians.prototype),{people:[ped],hitPiece:()=>9,noteEvent:vi.fn(),damageReaction:vi.fn(()=>({})),applyReaction:()=>true,damageResponse:()=>true,onKill:vi.fn()});
  const hit=(piece:number)=>WorldPedestrians.prototype.damageCollider.call(host,12,25,{x:0,z:1},'bullet',{weapon:22,piece,point:{x:0,y:1.6,z:0}});
  return {ped,host,hit};
 }

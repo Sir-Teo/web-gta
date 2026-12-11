@@ -75,7 +75,7 @@ import {DOOR,MODEL_FLAG,createCarDoors,type CarAxes,type Vec} from './nativeDoor
 import {NativeBouncingPanel} from './nativeBouncingPanel';
 import {FLYING,FlyingComponents} from './flyingComponents';
 import {applyNativeBuoyancy,nativeBuoyancySplashEdges,nativeSplashParticles,type NativeBuoyancyBody,type NativeVec} from './nativeBuoyancy';
-import type {VehicleAnimGroupData} from '../assets/vehicleAnimGroups';
+import {nativeDoorAnimRatio,type DoorAnimKind,type VehicleAnimGroupData} from '../assets/vehicleAnimGroups';
 import {BOMB,activateBomb,bombDriverEntered,carBombEvents,stepBombTimer} from '../vehicle/nativeCarBomb';
 export interface TrafficControls {throttle:number;brake:number;steering:number;handbrake:boolean;
  /** CCarCtrl::SteerAICarWithPhysics output, applied as the game applies it: steer angle in radians (positive
@@ -182,6 +182,8 @@ export class WorldCar {
   * the player leaves it alone, which in this browser is a ped's gunfire. */
  onlyDamagedByPlayer=false;
  burnTimer=0;
+ /** CAutomobile broadcasts EVENT_VEHICLE_ON_FIRE when its fire starts, independently of occupants. */
+ onIgnition?:(car:WorldCar)=>void;
  wrecked=false;
  /** m_autoPilot.m_vehicleRecordingId, and the pedals a playback without car AI sets (CAutomobile::ProcessAI does
   * nothing then, so they drive the car). */
@@ -250,6 +252,7 @@ export class WorldCar {
  readonly horn={counter:0,pattern:0};siren=false;
  /** bIsLawEnforcer, set when the car is assigned to a police unit. */
  lawEnforcer=false;
+ emergencyOnDuty=false;
  /** PlayCarHorn state (see nativeCarHorn.ts); the traffic controller raises the honk flags each step. */
  honkAtCar=false;honkAtPed=false;stoppedForLight=false;hornTimer=0;
  playCarHorn(){playCarHorn(this);}
@@ -398,10 +401,12 @@ export class WorldCar {
   /** CAutomobile::VehicleDamage's collision: the health loss before divisors and whether the player's car did it
    * (CEventVehicleDamageCollision needs over 5 from a driven car). */
   onCollisionDamage?:(rawLoss:number,byPlayer:boolean)=>void;
+  triggerArmedAlarm(){
+   if(this.alarmArmed){this.alarmArmed=false;this.alarm=ALARM_TRIGGER_SECONDS;}
+  }
   /** CPhysical::AddCollisionRecord for two vehicles: both armed alarms go off for 15 s. */
   private recordVehicleCollision(other:WorldCar){
-   if(this.alarmArmed){this.alarmArmed=false;this.alarm=ALARM_TRIGGER_SECONDS;}
-   if(other.alarmArmed){other.alarmArmed=false;other.alarm=ALARM_TRIGGER_SECONDS;}
+   this.triggerArmedAlarm();other.triggerArmedAlarm();
   }
  autopilot?:TrafficControls;
  static hovercraftWindDir?:()=>V3;
@@ -556,7 +561,7 @@ export class WorldCar {
   body.setAngvel({x:w.x+turn.x*k,y:w.y+turn.y*k,z:w.z+turn.z*k},true);
  }
  /** CAutomobile::SetBumperDamage/SetPanelDamage/SetDoorDamage visual responses to component state changes. */
- private applyComponents(changes:readonly (ComponentChange|true)[],weapon=false){
+ private applyComponents(changes:readonly (ComponentChange|true)[],weapon=false,spawnDebris=true){
   if(!changes.length)return;
   for(const change of changes){
    if(change===true)continue;
@@ -584,7 +589,7 @@ export class WorldCar {
      this.damageState.doors[change.index]=DAMSTATE.damaged;door.angle=door.prevAngle=door.angVel=0;this.car.setDoorAngle(change.index,door.axis,0);continue;
     }
     if(change.state===DAMSTATE.damaged&&door.prevAngle!==0){door.angle=door.prevAngle=door.angVel=0;this.car.setDoorAngle(change.index,door.axis,0);this.onDoorEvent?.('close',change.index);}
-    if(change.state===DAMSTATE.notPresent&&(this.visual[frame]??0)!==DAMSTATE.notPresent)this.spawnFlying(`${frame}_dummy`,change.index===DOOR.bonnet?FLYING.bonnet:change.index===DOOR.boot?FLYING.boot:FLYING.door);
+    if(spawnDebris&&change.state===DAMSTATE.notPresent&&(this.visual[frame]??0)!==DAMSTATE.notPresent)this.spawnFlying(`${frame}_dummy`,change.index===DOOR.bonnet?FLYING.bonnet:change.index===DOOR.boot?FLYING.boot:FLYING.door);
     if((change.state===DAMSTATE.opened||change.state===DAMSTATE.openedDamaged)&&change.index===DOOR.bonnet)door.angVel=.2;
    }
   }
@@ -639,6 +644,16 @@ export class WorldCar {
   if(this.wrecked||!this.canBeDamaged)return;
   this.cutsceneExplosion=o;this.blowUp();
  }
+ /** SetTotalDamage(true): age the visible bodywork without applying health damage or throwing debris. */
+ damageForGangRoadblock(random:()=>number){
+  DOOR_FRAMES.forEach((frame,i)=>{
+   if(this.car.hasFrame(`${frame}_dummy`)&&this.damageState.doors[i]===DAMSTATE.ok)this.damageState.doors[i]=random()<1/3?DAMSTATE.notPresent:DAMSTATE.damaged;
+  });
+  PANEL_FRAMES.forEach((frame,i)=>{
+   if(i!==2&&i!==3&&this.car.hasFrame(`${frame}_dummy`)&&this.damageState.panels[i]===DAMSTATE.ok)this.damageState.panels[i]=random()<1/3?DAMSTATE.openedDamaged:DAMSTATE.opened;
+  });
+  this.refreshVisuals(true);
+ }
  /** Set while blowUp runs for a cutscene: what BlowUpCarCutSceneNoExtras was asked for. */
  cutsceneExplosion?:{shake:boolean;bits:boolean;explosion:boolean;sound:boolean};
  /** CAutomobile::ProcessControl's bomb: the player's car-gun press in it arms it (ActivateBomb: GA_12), a driver
@@ -661,7 +676,12 @@ export class WorldCar {
  }
  /** CAutomobile::ProcessCarOnFireAndExplode. */
  private processCarOnFireAndExplode(seconds:number){
-  if(this.onFire){this.burnTimer+=seconds;if(this.burnTimer>CAR_BURN_SECONDS)this.blowUp();}else this.burnTimer=0;
+  if(this.onFire){
+   const ignited=this.burnTimer===0;
+   this.burnTimer+=seconds;
+   if(ignited)this.onIgnition?.(this);
+   if(this.burnTimer>CAR_BURN_SECONDS)this.blowUp();
+  }else this.burnTimer=0;
   this.processBomb(seconds);
  }
  blowUp(){
@@ -673,7 +693,7 @@ export class WorldCar {
   for(let i=0;i<this.damageState.doors.length;i++){if(this.damageState.doors[i]!==DAMSTATE.notPresent){this.damageState.doors[i]=DAMSTATE.notPresent;doors.push({kind:'door',index:i,state:DAMSTATE.notPresent});}}
   // FuckCarCompletely resets every panel status to OK afterwards, so bumper and panel atomics keep their earlier damage.
   for(let i=0;i<this.damageState.panels.length;i++)this.damageState.panels[i]=DAMSTATE.ok;
-  this.applyComponents(doors);
+  this.applyComponents(doors,false,cutscene?.bits??true);
   // CDamageManager::FuckCarCompletely detaches a random wheel (its corner drops), and BlowUpCar throws the left
   // front wheel off and stops drawing it.
   this.damageState.wheels[Math.floor(Math.random()*4)]=2;
@@ -773,9 +793,19 @@ export class WorldCar {
  openDoor(door:number,ratio:number){
   if(this.doorMissing(door)||!this.car.doorPosition(door))return;
   const d=this.doors[door],wasClosed=d.closed;d.open(ratio);
-  if(wasClosed&&!d.closed)this.onDoorEvent?.('open',door);
-  else if(!wasClosed&&ratio===0){this.setDoorClosed(door);this.onDoorEvent?.('close',door);}
+  const transition=wasClosed&&!d.closed?'open':!wasClosed&&ratio===0?'close':undefined;
+  if(transition==='close')this.setDoorClosed(door);
+  if(transition)this.onDoorEvent?.(transition,door);
   this.car.setDoorAngle(door,d.axis,d.angle);
+  return transition;
+ }
+ animatePedDoor(door:number,kind:DoorAnimKind,time:number,group:number,onSound?:(level:number)=>void){
+  if(this.doorMissing(door))return;
+  const ratio=nativeDoorAnimRatio(this.animGroup,kind,time,this.doors[door].ratio,group);
+  if(ratio===undefined)return;
+  const transition=this.openDoor(door,ratio);
+  // The pre-open reset is silent in ProcessOpenDoor.
+  if(transition&&(kind!=='open'||ratio!==0))onSound?.(transition==='open'?60:120);
  }
  /** CAutomobile::IsDoorFullyOpen / IsDoorClosed with missing doors counted as fully open. */
  doorFullyOpen(door:number){return this.doors[door].fullyOpen||this.doorMissing(door);}
@@ -835,6 +865,7 @@ export class WorldCar {
  setPedInAsDriver(){
   const freebie=setDriverFreebie(this);if(freebie)WorldCar.onFreebie?.(this,freebie);
   this.lawEnforcer=false;
+  this.emergencyOnDuty=false;
   this.engineRunning=!this.wrecked&&!this.engineBroken;this.autopilot=undefined;this.driverless=false;this.holdForEntry=false;this.sim.setCrouched(false);this.occupied=true;this.driverInput=true;this.exitHandbrake=false;this.sim.cameraExcludedBody=this.car.body;this.sim.playerCollider.setEnabled(false);this.sim.player.moveBlend=0;this.sim.player.speed=0;this.sim.player.jumpMomentum={x:0,z:0};
   // A script can board and check the car's readiness on the same frame.
   if(this.waitingForCollision&&!this.collisionWait.evenOccupied&&this.collisionArrived(0,true)){

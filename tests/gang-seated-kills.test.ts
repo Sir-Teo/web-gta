@@ -1,5 +1,6 @@
 import {expect,test,vi} from 'vitest';
 import {GangDriveBy} from '../src/simulation/GangDriveBy';
+import {EVENT} from '../src/ped/nativeDecisionMaker';
 
 function fixture(gang=0){
  const model=['BALLAS1','FAM1','LSV1'][gang],car:any={wrecked:false,occupied:false,driverOut:false};
@@ -9,9 +10,11 @@ function fixture(gang=0){
 }
 test.each([0,1,2])('gang %s occupants report their gang and creator once, including forced death above the old 1000 amount',gang=>{
  for(const creator of ['ped','vehicle','remote'])for(const seat of [0,1]){
-  const {car,unit,host,killed}=fixture(gang);expect(host.crewShot(car,seat,25,false,creator)).toBe('hit');expect(killed).not.toHaveBeenCalled();
+  const {car,unit,host,killed}=fixture(gang),ref={car,seat:0};unit.scriptDriver=ref;host.onSeatVehicleEvent=vi.fn();
+  expect(host.crewShot(car,seat,25,false,creator)).toBe('hit');expect(killed).not.toHaveBeenCalled();
   expect(host.crewShot(car,seat,25,true,creator)).toBe('killed');expect(killed).toHaveBeenCalledExactlyOnceWith(car,seat,gang,creator);
   host.crewShot(car,seat,1000,true,creator);host.crewShot(car,seat,1000,true,creator);expect(killed).toHaveBeenCalledOnce();
+  expect(host.onSeatVehicleEvent.mock.calls).toEqual(seat?[]:[[ref,EVENT.damage],[ref,EVENT.damage]]);
   expect(seat?host.frontPassengerOf(car):host.driverOf(car)).toMatchObject({dead:true,deathAccounted:true});
  }
 });

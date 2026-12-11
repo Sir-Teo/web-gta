@@ -2,6 +2,10 @@ import {requireAsset} from './binary';
 import type {HandlingSupplement} from './handling';
 /** Vehicle entry animation slots, in ANIM_ID_CAR_ALIGN_LHS order (aCarAnimDescs). */
 export const VEHICLE_ANIM={alignLHS:0,alignRHS:1,alignHiLHS:2,alignHiRHS:3,openLHS:4,openRHS:5,openRearLHS:6,openRearRHS:7,getinLHS:8,getinRHS:9,getinRearLHS:10,getinRearRHS:11,getinBike:12,pulloutLHS:13,pulloutRHS:14,closedoorLHS:16,closedoorRHS:17,closedoorRearLHS:18,closedoorRearRHS:19,shuffle:20,shuffleRear:21,getoutLHS:22,getoutRHS:23,getoutRearLHS:24,getoutRearRHS:25,jackedLHS:27,jackedRHS:28,closeLHS:29,closeRHS:30,closeRearLHS:31,closeRearRHS:32,rolloutLHS:33,rolloutRHS:34,rolldoor:35,falloutLHS:36,falloutRHS:37,doorlockedLHS:38,doorlockedRHS:39} as const;
+/** CTaskSimpleCarAlign::StartAnim: door height relative to the ped origin, not its feet. */
+export function rightDoorAlignSlot(heightAbovePed:number){
+ return Math.fround(heightAbovePed)>Math.fround(4.4)?VEHICLE_ANIM.alignHiRHS:VEHICLE_ANIM.alignRHS;
+}
 /** CVehicleAnimGroup::GetGroup: the second-group flag bit that selects each slot. */
 export function vehicleAnimFlagBit(slot:number){
  if(slot<=3)return 0;if(slot<=5)return 1;if(slot<=7)return 2;if(slot<=9||slot===12)return 3;if(slot<=11)return 4;if(slot<=15)return 5;

@@ -43,6 +43,13 @@ ownership is checked before the emergency death controller, so it cannot keep
 writing NPC brake controls after CJ takes the vehicle. The death and live-vitals
 hooks are installed inside the emergency manager's asynchronous construction.
 
+Dispatch duty is tracked independently of the crew. A generated response
+vehicle can still block another dispatch after CJ takes it and its crew
+record is dropped. Wrecking it or removing it from the fleet ends that duty,
+matching the flag cleanup in `CAutomobile` and `CVehicle`. The browser retains
+its existing policy of counting both ambient and script-generated responders;
+the native single-vehicle generator is unreversed.
+
 ## Foot transitions
 
 Normal medic and fireman exits pass their current seat vitals into spawnCrew.
@@ -50,6 +57,13 @@ The foot crew-state query exposes actual health/armour; a medic returning to a
 seat copies these values before entry and clears the old seat's death marker.
 Driver and fire-truck passenger descriptions use the shared live/dead
 [occupant handoff](OCCUPANT_EXIT_VITALS.md). Dead crew cannot begin a live exit.
+
+`CTaskSimpleGiveCPR::MakeAbortable` accepts ordinary damage at 10 HP or less,
+or once health has dropped by at least 40 from the start of CPR. Smaller hits
+still reduce health after armour without replacing the treatment animation.
+Fire, submersion and water-cannon reactions interrupt CPR without that HP
+gate. Interrupted treatment frees the unfinished accident without reviving
+it. Not every native abort event has an equivalent browser event.
 
 ## Checks and remaining scope
 
@@ -81,7 +95,15 @@ snapshots record enabled gates and successful services at 37.3/37.2 game seconds
 AddFiretruckOccupants (PC `0x41C600`) and
 CTaskComplexDriveFireTruck::CreateFirstSubTask (`0x65B140`) confirm that the
 driver owns the fire search/drive/cannon sequence; the passenger's initial
-subtask is CarDrive.
+subtask is CarDrive. A replacement fire updates the driver's task target
+without rejoining the road network when the active autopilot destination is
+within five units on both horizontal axes.
+The NPC cannon requires an enabled dynamic body, the browser's proxy for
+`STATUS_PHYSICS`. Losing that state or the fire ends the cannon task before
+the driver searches again.
+Once a scripted ambulance reaches its assigned point without a casualty, the
+medic switches the autopilot from coordinate driving to `MISSION_CRUISE` and
+turns off the siren.
 
 The final build and full unit suite pass: 5,769 tests, with 51 skipped.
 Production walking, driving, map, aircraft takeoff and gear checks also pass

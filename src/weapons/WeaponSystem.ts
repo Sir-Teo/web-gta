@@ -1171,11 +1171,11 @@ export class WeaponSystem {
   this.projectiles.push(projectile);return true;
  }
  /** CWeapon::FireSniper (0x73AAC0): a CBulletInfo bullet from the camera along its front at 16 units a frame with the
-  * STD row's damage, a FIRE_WEAPON crime and a gunshot event, with the pad's shake and CamShakeNoPos(0.2). */
+  * STD row's damage, a FIRE_WEAPON crime and gunshot/whizz events, with the pad's shake and CamShakeNoPos(0.2). */
  private fireSniper(w:WeaponDefinition,info:NativeWeaponInfo,camera:{origin:Vec3;direction:Vec3}){
   const source={...camera.origin},direction=normalize(camera.direction);
-  this.pedestrians()?.gunShot?.(source,false);
   this.onCrime?.(CRIME.fireWeapon,'player');
+  this.pedestrians()?.gunShot?.(source,false,undefined,add(source,direction,16*40));
   // CWeapon::FireSniper: CamShakeNoPos(0.2) with the pad's shake.
   this.onCamShake?.(.2);this.onPadShake?.(240,128,source);
   // CBulletInfo::AddBullet takes the first free slot; with none free the shot is lost.
@@ -1398,6 +1398,13 @@ export class WeaponSystem {
  private readonly toNative=(v:Vec3)=>({x:v.x,y:-v.z,z:v.y});
  private readonly fromNative=(v:Vec3)=>({x:v.x,y:v.z,z:-v.y});
  private fireClock(){return {nowMs:this.nowMs,random:Math.random};}
+ roadblockFire(position:Vec3,car?:import('../simulation/WorldCar').WorldCar){
+  const key=car??new Vector3(position.x,position.y,position.z);
+  const fire=this.fires.startFireOn({kind:car?'vehicle':'object',key},this.toNative(position),60000,2,this.fireClock(),undefined,{fireproof:car?.proofs?.fire,engineDamaged:car?.onFire});
+  // The native entity overload ignores size (2.8), and vehicles override the requested 60 s duration.
+  if(fire)fire.removalDistance=92;
+  return ()=>{if(fire?.target?.key===key)fire.extinguish();};
+ }
  /** CFireManager::StartFire on a ped (CShotInfo and CWorld::SetPedsOnFire): refused unless CPed::IsPedInControl, so a ped
   * in the air or landing never catches fire. */
  private ignitePed(handle:number,position:Vec3,generations:number,fireproof=false,inAir=false){if(this.fires.startFireOn({kind:'ped',key:handle},this.toNative(position),7000,generations,this.fireClock(),'player',{fireproof,inControl:!inAir}))this.reportFireCrime({kind:'ped',key:handle});}
@@ -1466,6 +1473,7 @@ export class WeaponSystem {
     if(t.kind==='player')return playerOnFoot&&!this.sim.player.swimming?this.toNative(this.sim.player.position):playerRide&&this.sim.player.health>0?this.toNative(playerRide.translation()):undefined;
     // A vehicle's fire ends only with its time to burn, ExtinguishCarFire or the vehicle's removal: a wreck burns on.
     if(t.kind==='vehicle'){const entry=this.burnableVehicles().find(e=>e.v===t.key);return entry?this.toNative(entry.body.translation()):undefined;}
+    if(t.kind==='object'&&t.key instanceof Vector3)return this.toNative(t.key);
     return undefined;
    },
    targetDead:(t:FireTarget)=>t.kind==='ped'&&!!this.pedestrians()?.pedPosition?.(t.key as number)?.dead,

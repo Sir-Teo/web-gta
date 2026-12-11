@@ -49,6 +49,52 @@ function coordinateMissions(setup?:(area:PathArea)=>void,random?:()=>number){
  return new ScriptCarMissions(()=>paths,random);
 }
 
+test('seated flight drives on the road until the occupant response ends or a script takes over',()=>{
+ const missions=coordinateMissions(),{car:c,raw}=car(0,-2);
+ let active=true;
+ missions.fleeByCar(c,()=>active);
+ missions.step(1/50);
+ expect((raw.autopilot as NonNullable<WorldCar['autopilot']>).native?.gas).toBeGreaterThan(0);
+ active=false;
+ missions.step(1/50);
+ expect(raw.autopilot).toBeUndefined();
+ active=true;
+ missions.wander(c,{cruise:17,style:1});
+ missions.clear(c);
+ missions.fleeByCar(c,()=>active);
+ active=false;
+ missions.step(1/50);
+ expect(missions.autopilotSettings(c)).toEqual({cruiseSpeed:17,drivingStyle:1});
+ active=true;
+ missions.fleeByCar(c,()=>active);
+ missions.gotoCoords(c,{x:50,y:0,z:0},{cruise:20,style:0,straight:true});
+ active=false;
+ missions.step(1/50);
+ expect(missions.mission(c)).toBe('gotoCoordsStraight');
+});
+
+test('seated retaliation steers at the live ped and follows the PC switch boundary',()=>{
+ const missions=new ScriptCarMissions(()=>undefined),{car:c,raw}=car(0,0);
+ let target:{x:number;y:number;z:number}|undefined={x:0,y:0,z:-25};
+ missions.pursuePedByCar(c,()=>true,()=>target,()=>30);
+ expect(missions.mission(c)).toBe('killPedFar');
+ missions.step(1/50);
+ expect(missions.mission(c)).toBe('killPedClose');
+ target={x:10,y:0,z:-10};
+ missions.step(1/50);
+ const steer=()=>(raw.autopilot as NonNullable<WorldCar['autopilot']>).native!.steerAngle;
+ const right=steer();
+ target.x=-10;
+ missions.step(1/50);
+ expect(right*steer()).toBeLessThan(0);
+ target={x:0,y:100,z:-25};
+ missions.step(1/50);
+ expect(missions.mission(c)).toBe('killPedFar');
+ target=undefined;
+ missions.step(1/50);
+ expect(raw.autopilot).toBeUndefined();
+});
+
 function signalMissions(links:Partial<NavigationNode>[],random?:()=>number){
  return coordinateMissions(area=>{
   const template=area.navigation[0];

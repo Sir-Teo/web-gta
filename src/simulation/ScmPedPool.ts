@@ -15,7 +15,7 @@ export interface ScriptPedPlacement extends ScriptGroundPosition{
 }
 export interface ScmPedPoolHost<Ped>{
  /** Build the ped the script asked for, or nothing when it cannot be made. */
- spawn(pedType:number,model:number|string,position:{x:number;y:number;z:number}):Promise<Ped|undefined>;
+ spawn(pedType:number,model:number|string,position:{x:number;y:number;z:number},leaving?:Ped):Promise<Ped|undefined>;
  /** CPopulation::AddPedInCar: the ped is made in a seat of a car rather than on the ground, so it never walks
   * and answers for where it is from the car it rides. */
  spawnInCar(pedType:number,model:number|string,vehicle:number,seat:number|'driver'):Promise<Ped|undefined>;
@@ -203,9 +203,10 @@ export class ScmPedPool<Ped>{
  /** DETACH_PED_FROM_CAR: the ped is back on the ground where the car had it, and walks again. */
  detachFromCar(handle:number,at:{x:number;y:number;z:number},then?:(ped:Ped)=>void,occupantModel?:number|string){
   const said=this.said.get(handle);if(!said||!said.ride)return;
+  const leaving=this.pool.entity(handle);
   said.model??=occupantModel;
   this.setRide(handle,said,undefined);said.position={...at};
-  this.rebuild(handle,said,()=>this.host.spawn(said.pedType,said.model??PED_TYPE_CIVMALE,{...at}),then);
+  this.rebuild(handle,said,()=>this.host.spawn(said.pedType,said.model??PED_TYPE_CIVMALE,{...at},leaving),then);
  }
  /** The car a ped rides in, or nothing while it is on foot. */
  rideOf(handle:number){return this.said.get(handle)?.ride;}

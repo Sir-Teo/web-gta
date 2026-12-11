@@ -1,7 +1,30 @@
 import {expect,test} from 'vitest';
-import {CRIME,NativeWanted} from '../src/simulation/nativeWanted';
+import {CRIME,NativeWanted,updatePursuitRoster} from '../src/simulation/nativeWanted';
 import {WEATHER_REGION,nativeWeatherRegion} from '../src/world/weatherRegion';
 const none=()=>0,cops=()=>1;
+test('foot pursuit replaces only a strictly farther officer outside the protected one-unit radius',()=>{
+ const roster=new Set(['incumbent','far']);
+ const distances=new Map([['far',25],['newcomer',9],['tie',9],['incumbent',.75],['closest',.25]]);
+ updatePursuitRoster(roster,distances,2,()=>true);
+ expect([...roster]).toEqual(['incumbent','closest']);
+ updatePursuitRoster(roster,new Map([['closest',.25],['tie',.25],['incumbent',.75]]),1,()=>true);
+ expect([...roster]).toEqual(['incumbent']);
+});
+test('existing pursuers bypass new-admission checks; a missing officer releases a slot',()=>{
+ const roster=new Set(['existing','dead']);
+ updatePursuitRoster(roster,new Map([['existing',25],['too fast',4],['eligible',9]]),2,cop=>cop==='eligible');
+ expect([...roster]).toEqual(['existing','eligible']);
+ updatePursuitRoster(roster,new Map([['existing',25],['eligible',9],['equal',25]]),2,()=>true);
+ expect([...roster]).toEqual(['existing','eligible']);
+});
+test('a full pursuit skips the speed gate for a cop that cannot displace anyone',()=>{
+ const roster=new Set(['near']),attempts:string[]=[],displaced:string[]=[];
+ const speedGate=(cop:string)=>{attempts.push(cop);return cop!=='fast';};
+ updatePursuitRoster(roster,new Map([['near',16],['far',25],['fast',9],['close',4]]),1,speedGate,cop=>displaced.push(cop));
+ expect(attempts).toEqual(['fast','close']);
+ expect(displaced).toEqual(['near']);
+ expect([...roster]).toEqual(['close']);
+});
 test('queued crimes report after 500 ms and add CWanted::ReportCrimeNow chaos',()=>{
  const w=new NativeWanted();w.reportCrime(CRIME.damageCar,'ped1',none);expect(w.chaos).toBe(0);
  w.update(.3,true);expect(w.chaos).toBe(0);w.update(.9,true);expect(w.chaos).toBe(30);expect(w.level).toBe(0);

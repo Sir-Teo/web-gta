@@ -22,6 +22,16 @@ test('a wounded seated cop retains both values on exit and in the drag-out descr
  expect(host.frontPassengerOf(car).officer.vitals).toEqual({health:75,armour:0});host.finishExit(unit,1);
  expect(host.spawnOfficer.mock.calls[0][7]).toEqual({health:75,armour:0});
 });
+test('a burning patrol orders only its living seated officers to leave and flee',()=>{
+ const {car,unit,host}=fixture();
+ unit.seats.push(true,true);unit.seatHealth=[100,75,0,100];unit.deadSeats=[false,false,true,false];
+ car.occupied=true;
+ host.vehicleOnFire(car);host.vehicleOnFire(car);
+ expect(unit.seats).toEqual([true,false,true,false]);
+ expect(host.spawnOfficer.mock.calls.map((call:unknown[])=>[call[7],call[10],call[11]])).toEqual([
+  [{health:75,armour:50},car,true],[{health:100,armour:50},car,true],
+ ]);
+});
 test('a cop returning to a different seat retains live health and armour before entering',()=>{
  const {car,unit,host}=fixture('army');unit.seats=[false,false];unit.deathAccounted=[true,true];unit.returning.set(9,{seat:0,time:0,best:1,stall:0});
  host.crew={list:()=>[{id:9,seat:1,health:63,armour:17,position:{x:0,y:0,z:0},down:false}],board:vi.fn(()=>true),goTo:vi.fn()};host.enterPhase=vi.fn();host.recallCrew(unit,.1);
@@ -29,6 +39,6 @@ test('a cop returning to a different seat retains live health and armour before 
 });
 test('the walking crew list exposes actual wounds before the body is removed on boarding',()=>{
  const unit={},ped:any={id:9,health:63,armour:17,crew:{unit,seat:1},actor:{player:{position:{x:0,y:0,z:0}}},down:0};
- const host:any=Object.assign(Object.create(WorldPedestrians.prototype),{people:[ped],remove:vi.fn()});
+ const host:any=Object.assign(Object.create(WorldPedestrians.prototype),{people:[ped],pursuers:new Set(),remove:vi.fn()});
  expect(host.footCrew(unit)[0]).toMatchObject({health:63,armour:17});expect(host.boardOfficer(9)).toBe(true);expect(host.people).toEqual([]);
 });

@@ -33,3 +33,8 @@ export function maximumPassengersFromDoors(m:PassengerModel){
  if(m.modelId===MODEL_COACH||m.modelId===MODEL_BUS)return 8;
  return doors-1;
 }
+
+/** TaskSimpleWaitForBus checks the full native velocity vector, including vertical motion. */
+export function isStoppedForBusBoarding(velocity:{x:number;y:number;z:number}){
+ return Math.hypot(velocity.x,velocity.y,velocity.z)<=.005*50;
+}

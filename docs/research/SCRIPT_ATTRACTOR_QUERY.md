@@ -24,6 +24,12 @@ position with a 0.5-unit radius and a 2-unit slowdown distance (`0x10040b554`). 
 The slide writes the animation displacement at `0x10040db00`. In this mode it has a two-second
 deadline (`0x10040d9c0`) and otherwise ends when position and heading meet their tolerances.
 
+Ambient pedestrians using a named map trigger now use the same walk and slide
+before handing control to the brain. In the walking phase, contact with a
+stationary pedestrian near the effect can cancel the approach and release the
+reservation, as in `CTaskComplexUseEffect::MakeAbortable`. The explicit SCM
+map-trigger command retains its separate approach.
+
 At `0x1001f0844`, character -1 tests whether the returned pointer is non-null. A specific character
 compares its resolved pointer with the result at `0x1001f0830`. The iOS invalid-character path at
 `0x1001f082c` supplies null, so an invalid character compares equal when a valid attractor is empty.
@@ -104,3 +110,40 @@ For placed attractors, `CTaskComplexUseEffect::MakeAbortable` (`0x1003c2ed0`) ma
 approach on a collision with a standing pedestrian or player when both are within 1.5 units of the
 slot. The browser checks character sweep contacts during the last 1.5 units of the approach. The
 bus-stop test exercises two pedestrians moving up to neighbouring slots after the head departs.
+
+Ambient spawning checks the building or object's origin against the outer 3D
+search radius before sampling its effects. The draw includes out-of-band
+siblings; only after the draw does the selected effect face its own spawn-band
+check. The first 512 buildings and objects within the 3D radius count toward
+the cap even when they have no effects. The query visits sectors Y then X,
+with buildings before objects; within each list, loaded placement order
+stands in for native insertion order. Only browser-published entities can
+participate in the query.
+`ChooseCivilianOccupation` ignores the effect's script name; the station's
+default-officer selection still checks it separately.
+Civilian models with beach-guy or beach-girl stats are ineligible once rain
+reaches 0.1, indoors as well as outdoors. The browser rechecks after loading
+the model so a weather change cannot publish a stale choice.
+Seated glances use the closest eligible pedestrian's head bone, or a random
+point in front at the sitter's native origin height rather than at floor level.
+
+`CTaskSimpleWaitForBus` reads the pedestrian's cached vehicle scan rather than
+searching anew. The browser shares the 16-entry, 17-tick scanner with other
+target scans and includes all supported fleet vehicle types in the candidate
+list. The bus flag, free passenger space and 3D stopped speed are checked live.
+On the way to the door, `CTaskComplexGoToCarDoorAndStandStill` ends the
+approach if the bus moves more than 50 units from the ped's origin in 3D.
+Equal-distance scan order still follows the browser's fleet order rather than
+native sector insertion. Boarding uses the vehicle animation group's right-front
+alignment, opening, entry and closing clips where available, positioned against
+the bus. The original bus plays `BUS_open_RHS` and `BUS_getin_RHS`; its
+`noCloseAfterIn` flag closes the door without a separate clip. The fare and
+queue departure happen on completion; losing the bus aborts without a fare.
+Like `CTaskComplexWaitForBus`, a locked-door attempt still counts as complete
+after the locked clip (where available) and the default stand-still task, even
+though the rider never seats.
+Multiple ambient passengers serialize at the right-front door even when they
+come from different stops. Successful boarding takes the first free passenger
+seat, disables collision, hides the rider, and trips a fitted alarm. The seat is freed when the
+browser removes the rider at the end of the update, corresponding to the
+original's deferred deletion by `CWorld::Process`.

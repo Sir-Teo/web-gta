@@ -33,7 +33,7 @@ test('IsKillTaskAppropriate: a ped with a gun, or one facing an attacker without
  expect(isKillTaskAppropriate({holdsGun:false,attackerHoldsGun:true})).toBe(false);
  expect(isKillTaskAppropriate({holdsGun:false,attackerHoldsGun:true,createdByMission:true})).toBe(true);
 });
-test('HandleEvents drops a repeat event type and lets damage beat an aimed gun beat a shot',()=>{
+test('HandleEvents limits repeat events and lets damage beat an aimed gun beat a shot',()=>{
  expect(takesPriorityOverCurrentEvent(undefined,EVENT.shotFired)).toBe(true);
  expect(takesPriorityOverCurrentEvent({type:EVENT.damage},EVENT.damage)).toBe(false);
  expect(takesPriorityOverCurrentEvent({type:EVENT.shotFired},EVENT.damage)).toBe(true);
@@ -41,6 +41,11 @@ test('HandleEvents drops a repeat event type and lets damage beat an aimed gun b
  expect(takesPriorityOverCurrentEvent({type:EVENT.gunAimedAt},EVENT.shotFired)).toBe(false);
  expect(takesPriorityOverCurrentEvent({type:EVENT.damage},EVENT.gunAimedAt)).toBe(false);
  expect(takesPriorityOverCurrentEvent({type:EVENT.damage,source:{}},EVENT.gunAimedAt)).toBe(true);
+ const npcShot={type:EVENT.shotFired,source:{}},playerShot={type:EVENT.shotFired};
+ expect(takesPriorityOverCurrentEvent(npcShot,EVENT.shotFired)).toBe(true);
+ expect(takesPriorityOverCurrentEvent(npcShot,EVENT.shotFired,{})).toBe(false);
+ expect(takesPriorityOverCurrentEvent(playerShot,EVENT.shotFired)).toBe(false);
+ expect(takesPriorityOverCurrentEvent(playerShot,EVENT.shotFired,{})).toBe(false);
  // CEventPotentialGetRunOver is 51: over an aimed gun's 50, under damage's 65, and dropped as a repeat.
  expect(takesPriorityOverCurrentEvent({type:EVENT.gunAimedAt},EVENT.potentialGetRunOver)).toBe(true);
  expect(takesPriorityOverCurrentEvent({type:EVENT.damage},EVENT.potentialGetRunOver)).toBe(false);

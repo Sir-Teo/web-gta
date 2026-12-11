@@ -1,6 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {writeFileSync} from 'node:fs';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stageGroveStreet} from './freeRoam';
+import {TASK} from '../../src/ped/nativeDecisionMaker';
 
 test('exposed native bike drivers and pillions take direct body/head hits with cover and proof flags respected',async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/');
@@ -46,4 +47,59 @@ test('exposed native bike drivers and pillions take direct body/head hits with c
  writeFileSync('artifacts/biker-bullet-collision.json',JSON.stringify({results,errors},null,2));
  for(const r of results){expect(r.spheres).toBe(12);expect(r.directPiece).toBeDefined();expect(r.directPiece).not.toBe(9);expect(r.firstBody).not.toBe(r.vehicleBody);expect(r.ownExcluded&&r.proof&&r.blocked).toBe(true);expect(r.fired&&r.once&&r.npcHit&&r.headHit&&r.copHit).toBe(true);expect(r.sniperHealth).toBe(362.5);expect(r.npcHealth).toBe(335);expect(r.headHealth).toBe(0);}
  expect(errors).toEqual([]);
+});
+
+test('a pillion flees after a live ambient motorcycle driver hit without taking damage',async({page})=>{
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);
+ await stageGroveStreet(page);
+ const bike=await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.sim.player.position;
+  return g.missionForProfiling().vehicles.create(461,{x:p.x,y:-p.z+8,z:p.y+1},0);
+ });
+ await page.waitForFunction(bike=>!!(window as any).__game.missionForProfiling().vehicles.entity(bike),bike);
+ const witness=await page.evaluate(bike=>{
+  const m=(window as any).__game.missionForProfiling();
+  m.runtime.world.freezeVehiclePosition(bike,true);
+  return m.peds.createInCar(4,'MALE01',bike,0);
+ },bike);
+ await page.waitForFunction(witness=>{
+  const g=(window as any).__game;
+  return !!g.traffic()&&!!g.pedestrians()&&!!g.missionForProfiling().peds.entity(witness);
+ },witness);
+ expect(await page.evaluate(({bike,witness,task})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),car=m.vehicles.entity(bike),other=m.peds.entity(witness);
+  const traffic=g.traffic(),w=g.weapons(),event=()=>m.runtime.world.getCharHighestPriorityEvent(witness);
+  const defaultDecision=m.decisionMaker.bind(m);
+  other.decisionMaker=99;other.armour=40;
+  m.runtime.world.setCharBulletproofVest(witness,true);
+  m.decisionMaker=(slot:number)=>slot===99?new Map([[9,[{task,chances:[100,100,100,100],inVehicle:true,onFoot:false}]]]):defaultDecision(slot);
+  const driver={bike:car,vitals:{health:100,invulnerable:false,proofs:{bullet:true}}};
+  car.ambientRider=true;traffic.motorcycleDrivers.push(driver);
+  try{
+   const target=w.seatedPeds(true,car.body.handle).find((seat:any)=>seat.kind==='motorcyclist');
+   if(!target)throw Error('Missing ambient motorcyclist seat');
+   const blocked=w.onSeatedShot(target,10,22,3),blockedEvent=event();
+   driver.vitals.proofs.bullet=false;
+   const driveBy=w.onSeatedShot({...target,activeDriveBy:true},10,22,3),driveByEvent=event();
+   const protectedTarget=w.seatedPeds(true,car.body.handle).find((seat:any)=>seat.rider===other);
+   if(!protectedTarget)throw Error('Missing pillion target');
+   const directVest=w.onSeatedShot(protectedTarget,10,22,3)??null;
+   const vestClone=w.onSeatedShot(target,10,22,3),vestEvent=event();
+   const accepted=w.onSeatedShot(target,10,22,5);
+   return {blocked:blocked??null,blockedEvent,driveBy,driveByEvent,directVest,vestClone,vestEvent,accepted,driverHealth:driver.vitals.health,
+    witness:{health:other.health,armour:other.armour,event:event()}};
+  }finally{
+   traffic.motorcycleDrivers.splice(traffic.motorcycleDrivers.indexOf(driver),1);car.ambientRider=false;
+  }
+ },{bike,witness,task:TASK.smartFleeEntity})).toEqual({blocked:null,blockedEvent:0,driveBy:'hit',driveByEvent:0,
+  directVest:null,vestClone:'hit',vestEvent:0,accepted:'hit',driverHealth:70,
+  witness:{health:100,armour:40,event:9}});
+ await expect.poll(()=>page.evaluate(witness=>{
+  const m=(window as any).__game.missionForProfiling(),ped=m.peds.entity(witness);
+  const tracked=ped?.fleePlayer?.tracked,at=ped?.actor?.player.position;
+  return !m.peds.rideOf(witness)&&tracked&&at?{safe:ped.fleePlayer.safe,health:ped.health,armour:ped.armour,vest:ped.bulletProofVest,
+   ran:Math.hypot(at.x-tracked.start.x,at.z-tracked.start.z)>1}:null;
+ },witness)).toEqual({safe:60,health:100,armour:40,vest:true,ran:true});
 });

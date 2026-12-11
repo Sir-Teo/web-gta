@@ -147,6 +147,7 @@ export class Simulation {
   clockRate() { return CHEATS.isActive('alwaysMidnight') || CHEATS.isActive('orangeSky') ? 0 : CHEATS.isActive('fasterClock') ? 30 : GAME_MINUTES_PER_SECOND; }
   /** CPlayerInfo::m_nMoney starts at 0: the new game's $350 is INTRO's ADD_SCORE. */
   money = 0;
+  busFaresCollected = 0;
   respawn = { ...SPAWN };
   /** CColStore::HasCollisionLoaded for a renderer point: whether the installed terrain window's collision covers it.
    * A host with streamed terrain answers; without one everything counts as loaded. */
@@ -467,6 +468,8 @@ export class Simulation {
   hitHead = 0;
   /** CTaskSimpleHitHead::ProcessPed: blends HIT_WALL (delta 8) on the player and returns its length in seconds. */
   onHitHead?: () => number | undefined;
+  /** Quiet movement events carry the native ped origin at the instant the task emits them. */
+  onPlayerMovementSound?: (level: number, position: Vec3) => void;
   /** Horizontal move speed a vehicle collision left on the player, in m/s. */
   collisionPush = { x: 0, z: 0 };
   /** CPed::bIsInTheAir for the player: set by a jump's launch or a drop with no ground near below, cleared on the ground. */
@@ -642,7 +645,10 @@ export class Simulation {
       if (this.startClimb(true, dt, controls)) return;
       const blocked = this.checkIfJumpBlocked();
       // A blocked jump runs CTaskSimpleHitHead instead of CTaskSimpleInAir.
-      if (blocked === 'blocked') this.hitHead = this.onHitHead?.() ?? 0;
+      if (blocked === 'blocked') {
+        this.onPlayerMovementSound?.(45, this.nativePed().position);
+        this.hitHead = this.onHitHead?.() ?? 0;
+      }
       else {
         launched = true;
         // CTaskSimpleJump::StartLaunchAnim: m_fAimingRotation = m_fCurrentRotation, so no turn carries on after landing.
@@ -857,6 +863,7 @@ export class Simulation {
     this.clearPlayerSweep();
     if (!done) return;
     this.climb = undefined;
+    if (task.heightForPos === CLIMB.FINISHED || task.heightForPos === CLIMB.FINISHED_V) this.onPlayerMovementSound?.(50, ped.position);
     // CTaskSimpleClimb::StartAnim's CLIMB_FINISHED / FINISHED_V: IDLE at 1000 wipes the move anims (the renderer resets
     // its own on this count), not an abort that drops back to the in-air task.
     if (task.heightForAnim === CLIMB.FINISHED || task.heightForAnim === CLIMB.FINISHED_V) this.climbsFinished++;

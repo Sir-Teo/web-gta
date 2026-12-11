@@ -20,10 +20,10 @@ export interface ModelLightEffect {
 /** ePedAttractorType. */
 export const PED_ATTRACTOR={atm:0,seat:1,stop:2,pizza:3,shelter:4,triggerScript:5,lookAt:6,scripted:7,park:8,step:9} as const;
 /** t2dEffectPedAttractorStreamData (C2dEffectPedAttractor): the queue, use and forward directions in model space,
- * the attractor type, the external script name and the ped-existing probability. */
+ * the attractor type, the external script name, the two chances and the effect flags. */
 export interface ModelAttractorEffect {
  type:number;queueDir:[number,number,number];useDir:[number,number,number];forwardDir:[number,number,number];
- scriptName:string;probability:number;
+ scriptName:string;probability:number;lookProbability:number;flags:number;
 }
 /** t2dEffectRoadsignStreamData (C2dEffectRoadsign): the sign's size, its rotation about Z, X then Y (degrees), the
  * CRoadsignAttrFlags bit pairs (lines, symbols per line, text colour) and the four 16-character text lines. */
@@ -75,9 +75,10 @@ export function readTwoDEffects(bytes:Uint8Array):Model2dEffect[]{
   else if(type===EFFECT.attractor){
    requireAsset(size===56,'2d effect ped attractor needs 56 bytes.');
    const attractorType=data.u32()|0,vec=():[number,number,number]=>[data.f32(),data.f32(),data.f32()];
-   const queueDir=vec(),useDir=vec(),forwardDir=vec(),scriptName=data.name(8),probability=data.u32()|0;
+   const queueDir=vec(),useDir=vec(),forwardDir=vec(),scriptName=data.name(8),probability=data.u32()&255;
+   const lookProbability=data.u8();data.u8();const flags=data.u8();
    requireAsset([...queueDir,...useDir,...forwardDir].every(Number.isFinite),'Invalid ped attractor directions.');
-   effect.attractor={type:attractorType,queueDir,useDir,forwardDir,scriptName,probability};
+   effect.attractor={type:attractorType,queueDir,useDir,forwardDir,scriptName,probability,lookProbability,flags};
   }
   // EFFECT_TRIGGER_POINT: the index CEntity::FindTriggerPointCoors looks a point up by (a gate's sensors, a
   // basketball hoop's shooting spots, a slot machine's wheels).

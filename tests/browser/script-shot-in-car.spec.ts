@@ -17,8 +17,18 @@ test('a shot through a script driver\'s head kills him in his seat; one into the
  const car=await w('createCar',412,p.x+3.5,p.y,p.z) as number;
  await page.waitForFunction((h:number)=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),car,{timeout:60000});
  await w('setCarHeading',car,0).catch(()=>{});
- const driver=await w('createCharInsideCar',car,25,103,'driver') as number;
+ const driver=await w('createCharInsideCar',car,8,103,'driver') as number;
  await page.waitForFunction((h:number)=>(window as any).__game.missionForProfiling().peds.entity(h)!==undefined,driver,{timeout:60000});
+ const census=()=>page.evaluate(h=>{
+  const g=(window as any).__game,rider=g.missionForProfiling().peds.entity(h),crowd=g.pedestrians();
+  // Census records contain role and model, not the rider reference. Isolate this rider's contribution
+  // within one frame so ambient peds of the same role/model cannot affect the assertion.
+  const count=()=>[...crowd.seatedPopulation()].filter(r=>r.pedType===rider.pedType&&r.modelRef===rider.model).length;
+  const included=count(),gone=rider.gone;
+  try{rider.gone=true;return {type:rider.pedType,count:included-count()};}
+  finally{rider.gone=gone;}
+ },driver);
+ expect(await census()).toEqual({type:'GANG2',count:1});
  await w('givePedWeapon',1,31,500);await w('setPedCurrentWeapon',1,31);
  await page.waitForTimeout(2500);
  const health=()=>w('pedHealth',driver) as Promise<number>;
@@ -40,5 +50,6 @@ test('a shot through a script driver\'s head kills him in his seat; one into the
  await w('setPedSuffersCriticalHits',driver,true);
  await expect.poll(async()=>{await fire((await aims())!.head);await page.waitForTimeout(250);return w('pedIsDeadForScript',driver);},{timeout:20000,intervals:[0]}).toBe(true);
  expect(await page.evaluate(h=>{const e=(window as any).__game.missionForProfiling().peds.entity(h);return {seat:e?.seat,inSeat:!!e?.diedInSeat};},driver)).toEqual({seat:'driver',inSeat:true});
+ expect(await census()).toEqual({type:'GANG2',count:1});
  expect(errors).toEqual([]);
 });

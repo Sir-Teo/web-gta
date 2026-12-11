@@ -23,7 +23,7 @@ test('a tyre shot out makes the driver flee the scene at 40, or a weak driver le
    const flee={burst,cruise:first.cruiseSpeed,avoid:first.avoidCars,fleeScene:!!first.fleeScene,fled:!!first.fled};
    // A weak driver's tyre (the draw at .9): CTaskComplexLeaveCarAndFlee, out at once and 60 units away for good.
    let evicted=0,firePoint={x:0,z:0};
-   traffic.onLeaveCarAndFlee=(c:any)=>{const at=c.car.body.translation();firePoint={x:at.x,z:at.z};evicted+=entry.evictDriver(c,(position:any,heading:number)=>crowd.spawnFleeing(0,position,heading,undefined,{from:{x:at.x,z:at.z},safe:60}))?1:0;};
+   traffic.onLeaveCarAndFlee=(c:any)=>{const at=c.worldPoint(c.seatPose('driver').local);firePoint={x:at.x,z:at.z};evicted+=entry.evictDriver(c,(position:any,heading:number)=>crowd.spawnFleeing(0,position,heading,undefined,{from:at,safe:60}))?1:0;};
    traffic.random=()=>.9;other.burstTyre(1,false,'player');
    const left={fled:!!second.fled,evicted,driverOut:other.driverOut,autopilot:!!other.autopilot,fleeScene:!!second.fleeScene};
    let exitFrames=0;for(let i=0;i<300;i++){tick();if(i%20===0)await new Promise(r=>setTimeout(r,40));if(entry.npcPoses().length)exitFrames++;if(exitFrames&&!entry.npcPoses().length&&i>30)break;}
@@ -32,11 +32,13 @@ test('a tyre shot out makes the driver flee the scene at 40, or a weak driver le
    // The player keeps up with him: CPopulation would remove a street ped left 25 units behind out of view.
    watched=runner;
    const runnerStart={flee:runner?.flee??null,safe:runner?.fleePlayer?.safe??null};
+   const start=runner?.fleePlayer?.tracked?.start;
    let ended=-1;for(let i=0;i<900;i++){tick();if(runner&&runner.flee<=0){ended=i;break;}}
    const dist=runner?Math.hypot(runner.actor.player.position.x-firePoint.x,runner.actor.player.position.z-firePoint.z):null;
+   const travel=runner&&start?Math.hypot(runner.actor.player.position.x-start.x,runner.actor.player.position.z-start.z):null;
    // A second shot on the same car changes nothing; a ped's bullet on the first car is a neutral-column draw.
    const again=other.burstTyre(2,false,'player');
-   return {before,flee,left,exitFrames,runnerStart,ended,dist,again,evicted};
+   return {before,flee,left,exitFrames,runnerStart,ended,dist,travel,again,evicted};
   }finally{crowd.dispose();traffic.dispose();fleet.dispose();sim.dispose();}
  });
  // A street car's cruise is GenerateOneRandomCar's 13 to 20 (21 at rand()'s top), under the flight's 40.
@@ -45,6 +47,6 @@ test('a tyre shot out makes the driver flee the scene at 40, or a weak driver le
  expect(result.left).toEqual({fled:true,evicted:1,driverOut:true,autopilot:false,fleeScene:false});
  expect(result.exitFrames).toBeGreaterThan(20);
  expect(result.runnerStart.flee).toBeGreaterThan(100);expect(result.runnerStart.safe).toBe(60);
- expect(result.ended).toBeGreaterThanOrEqual(0);expect(result.dist!).toBeGreaterThan(58);
+ expect(result.ended).toBeGreaterThanOrEqual(0);expect(result.dist!).toBeGreaterThan(59.9);expect(result.travel!).toBeGreaterThan(59.9);
  expect(result.again).toBe(true);expect(result.evicted).toBe(1);
 });

@@ -14,15 +14,17 @@ test('special cars take their own driver and the Freeway a biker on a third of t
  expect(new SpecificDrivers(()=>0.4).forCar('freeway',1)).toBe('bikerb');
  expect(new SpecificDrivers(()=>0.9).forCar('freeway',1)).toBeUndefined();
 });
-test('the cab driver is drawn per city and kept until the city changes',()=>{
- const drivers=new SpecificDrivers(()=>0.9);
+test('cab drivers are kept across regions while requested, and can redraw in the same city on eviction',()=>{
+ const rolls=[.9,.1,.9];
+ const requested=new Set<string>();
+ const drivers=new SpecificDrivers(()=>rolls.shift()!,model=>requested.has(model));
  expect(drivers.forCar('taxi',1)).toBe(CAB_DRIVER_MODELS[0][1]);
- expect(drivers.forCar('cabbie',1)).toBe(CAB_DRIVER_MODELS[0][1]);
- // The countryside keeps the last cab driver.
+ requested.add(CAB_DRIVER_MODELS[0][1]);
+ expect(drivers.forCar('cabbie',2)).toBe(CAB_DRIVER_MODELS[0][1]);
+ expect(rolls).toHaveLength(2);
+ requested.clear();
  expect(drivers.forCar('taxi',0)).toBe(CAB_DRIVER_MODELS[0][1]);
+ expect(drivers.forCar('taxi',2)).toBe(CAB_DRIVER_MODELS[1][0]);
  expect(drivers.forCar('taxi',2)).toBe(CAB_DRIVER_MODELS[1][1]);
- expect(drivers.forCar('taxi',3)).toBe(CAB_DRIVER_MODELS[2][1]);
- expect(drivers.forCar('taxi',3)).toBe(CAB_DRIVER_MODELS[2][1]);
- // Before any city the original's index 0 names the first Los Santos cab driver.
  expect(new SpecificDrivers(()=>0.9).forCar('cabbie',0)).toBe(CAB_DRIVER_MODELS[0][0]);
 });

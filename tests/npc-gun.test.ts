@@ -1,7 +1,7 @@
 import {expect,test} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {readWeaponData,nativeWeaponInfo,nativeWeaponReloadMs} from '../src/weapons/weaponData';
-import {stepNpcGun,npcBurstLength,npcBurstPause,npcShotEnd,shotgunPelletCount,shotgunPelletOffset,type NpcGunState} from '../src/simulation/npcGun';
+import {stepNpcCommandBurst,stepNpcGun,npcBurstLength,npcBurstPause,npcShotEnd,shotgunPelletCount,shotgunPelletOffset,type NpcGunState} from '../src/simulation/npcGun';
 const data=readWeaponData(readFileSync('public/play/world/files/data/weapon.dat','utf8'));
 test('NPC shots cross native fire markers, consume magazines and pause for reload',()=>{
  const info=nativeWeaponInfo(data,22,3)!,state:NpcGunState={time:0,rounds:2,reload:0,active:false};
@@ -23,6 +23,25 @@ test('loss of target cancels the fire marker; weapon loops retain different cade
  expect(count(28)).toBeGreaterThan(count(22));
  const info=nativeWeaponInfo(data,22,3)!,state={time:info.loop.fire-.01,rounds:17,reload:0,active:true};
  expect(stepNpcGun(state,info,1,.02,false)).toBe(false);expect(state.time).toBe(0);expect(state.rounds).toBe(17);
+});
+test('FIREBURST completes its three queued rounds after release, without starting a new burst',()=>{
+ const info=nativeWeaponInfo(data,22,3)!,state:NpcGunState={time:0,rounds:17,reload:0,active:false};
+ const command={shotsLeft:0};
+ const step=(request:boolean)=>stepNpcCommandBurst(state,command,info,1,1/60,true,request);
+ for(let i=0;i<120&&state.rounds===17;i++)step(true);
+ expect(state.rounds).toBe(16);expect(command.shotsLeft).toBe(2);
+ for(let i=0;i<180;i++)step(false);
+ expect(state.rounds).toBe(14);expect(command.shotsLeft).toBe(0);expect(state.active).toBe(false);
+ for(let i=0;i<120&&state.rounds===14;i++)step(true);
+ expect(state.rounds).toBe(13);expect(command.shotsLeft).toBe(2);
+});
+test('ending FIREBURST during reload discards rounds that cannot be fired',()=>{
+ const info=nativeWeaponInfo(data,22,3)!,state:NpcGunState={time:0,rounds:1,reload:0,active:false};
+ const command={shotsLeft:0};
+ for(let i=0;i<120&&!state.reload;i++)stepNpcCommandBurst(state,command,info,1,1/60,true,true);
+ expect(command.shotsLeft).toBe(2);
+ for(let i=0;i<180;i++)stepNpcCommandBurst(state,command,info,1,1/60,true,false);
+ expect(command.shotsLeft).toBe(0);expect(state.rounds).toBe(info.clip);
 });
 test('CTaskSimpleGunControl bursts: 4-5 rounds at the default rate 40, 3-4 for a city cop, paused in between',()=>{
  expect([npcBurstLength(17,40,()=>0),npcBurstLength(17,40,()=>.99)]).toEqual([5,4]);

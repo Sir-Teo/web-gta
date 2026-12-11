@@ -16,7 +16,9 @@ test('the chase creeps up on a suspect on foot at one and two stars',()=>{
  expect(mellowChaseSpeed(1,15,false,.01,25)).toBe(5);
  // Above two stars the cruise stands, but the standing-still clamp to 10 within 30 still applies.
  expect(mellowChaseSpeed(3,15,false,.01,60)).toBe(10);expect(mellowChaseSpeed(3,40,false,.01,60)).toBe(60);expect(mellowChaseSpeed(3,15,false,.2,60)).toBe(60);
- expect(mellowChaseSpeed(2,30,false,.01,34)).toBe(18);
+ expect(mellowChaseSpeed(2,30,false,.01,34)).toBe(10);
+ expect(mellowChaseSpeed(2,30.01,false,.01,34)).toBe(18);
+ expect(mellowChaseSpeed(2,30,false,.07,34)).toBe(18);
 });
 
 test('a suspect in a car lowers close cruise at the strict 10 and 20 unit boundaries',()=>{

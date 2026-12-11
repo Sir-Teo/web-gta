@@ -1,5 +1,6 @@
 type V3={x:number;y:number;z:number};
-export interface AttachedDiveVehicle {position:V3;right:V3;forward:V3;up:V3;moveSpeed:V3;bounds:{min:V3;max:V3}}
+interface VehicleFootprint {position:V3;right:V3;forward:V3;up:V3;bounds:{min:V3;max:V3}}
+export interface AttachedDiveVehicle extends VehicleFootprint {moveSpeed:V3}
 const f=Math.fround,add=(a:number,b:number)=>f(a+b),sub=(a:number,b:number)=>f(a-b),mul=(a:number,b:number)=>f(a*b);
 const dot=(a:V3,b:V3)=>add(add(mul(a.x,b.x),mul(a.y,b.y)),mul(a.z,b.z));
 const neg=(a:V3):V3=>({x:f(-a.x),y:f(-a.y),z:f(-a.z)});
@@ -8,7 +9,7 @@ const normal=(x:number,y:number):V3=>{const length=f(Math.sqrt(add(mul(x,x),mul(
 /** CPedGeometryAnalyser::ComputeEntityBoundingBoxCornersUncached, vehicle branch (iOS 0x10034541c).
  * The largest horizontally projected box axis supplies the rectangle's direction; the other axes expand it.
  * This is the native footprint fit, including tilted vehicles, rather than a world-axis box. */
-export function attachedDiveFootprint(v:AttachedDiveVehicle,z:number):V3[]{
+export function attachedDiveFootprint(v:VehicleFootprint,z:number):V3[]{
  const axes=[v.right,v.forward,v.up],lo=v.bounds.min,hi=v.bounds.max,keys=['x','y','z'] as const;
  const low=keys.map(k=>sub(lo[k],.35)),high=keys.map(k=>add(hi[k],.35));
  const half=low.map((n,i)=>mul(sub(high[i],n),.5)),center=low.map((n,i)=>mul(add(high[i],n),.5));
@@ -23,6 +24,17 @@ export function attachedDiveFootprint(v:AttachedDiveVehicle,z:number):V3[]{
   lx=f(-mul(dir.y,across)),ly=mul(dir.x,across);
  return [{x:add(px,lx),y:add(py,ly),z:f(z)},{x:add(mx,lx),y:add(my,ly),z:f(z)},
   {x:sub(mx,lx),y:sub(my,ly),z:f(z)},{x:sub(px,lx),y:sub(py,ly),z:f(z)}];
+}
+
+/** CPedGeometryAnalyser::IsEntityBlockingTarget, retaining the original PC radius comparison. */
+export function vehicleBlocksPedTarget(point:V3,vehicle:VehicleFootprint,boundRadius:number,targetRadius:number){
+ const {position}=vehicle;
+ if(Math.abs(point.z-position.z)>3||Math.hypot(point.x-position.x,point.y-position.y)>boundRadius**2+targetRadius**2)return false;
+ const corners=attachedDiveFootprint(vehicle,position.z);
+ return corners.every((end,i)=>{
+  const start=corners[(i+3)%4];
+  return (end.x-start.x)*(point.y-start.y)-(end.y-start.y)*(point.x-start.x)>=0;
+ });
 }
 
 /** ComputeEntityHitSide's diagonal sectors (0x1003451dc). Exact diagonal boundaries use the native scan order. */

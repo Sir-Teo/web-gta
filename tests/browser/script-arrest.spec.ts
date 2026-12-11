@@ -73,7 +73,13 @@ test('the TRUTH2 arrest instruction opens a driver door and arrests the NPC at t
   const m=(window as any).__game.missionForProfiling();return !!m.peds.entity(actor)&&!!m.peds.entity(driver);
  },{actor,driver},{timeout:30000});
  await page.evaluate(({actor,car,driver})=>{
-  const {world}=(window as any).__game.missionForProfiling().runtime;
+  const g=(window as any).__game,m=g.missionForProfiling(),{world}=m.runtime;
+  const crowd=g.pedestrians(),hear=crowd.hearSoundQuiet.bind(crowd),cop=m.peds.entity(actor);
+  g.__arrestDoorSounds=[];
+  crowd.hearSoundQuiet=(event:{source:unknown;level:number;position:{x:number;y:number;z:number}})=>{
+   if(event.source===cop)g.__arrestDoorSounds.push(event.level);
+   hear(event);
+  };
   world.givePedWeapon(actor,3,1);
   world.givePedScriptedTask(driver,{kind:'carTempAction',vehicle:car,actionId:6,time:2000000},0x0493);
  },{actor,car,driver});
@@ -89,12 +95,14 @@ test('the TRUTH2 arrest instruction opens a driver door and arrests the NPC at t
  try{
   await expect.poll(state,{timeout:15000}).toMatchObject({door:1,driving:true,npcArrested:true,playerArrested:false,actorClip:'arrestgun',arrestBrake:true,task:1});
  }finally{await test.info().attach('scripted arrest state',{body:JSON.stringify(await state()),contentType:'application/json'});}
+ expect(await page.evaluate(()=>(window as any).__game.__arrestDoorSounds)).toEqual([60]);
  await test.info().attach('scripted driver arrest',{body:await page.screenshot(),contentType:'image/png'});
  await page.evaluate(actor=>(window as any).__game.missionForProfiling().runtime.world.clearPedTasks(actor),actor);
  await expect.poll(state).toMatchObject({npcArrested:false,playerArrested:false,arrestBrake:false,task:7});
  // An open door allows the next arrest to proceed directly, and deleting its actor releases the driver too.
  expect(await runArrestInstruction(page,'TRUTH2',actor,driver)).toBe(0);
  await expect.poll(state).toMatchObject({npcArrested:true,arrestBrake:true});
+ expect(await page.evaluate(()=>(window as any).__game.__arrestDoorSounds)).toEqual([60]);
  await page.evaluate(actor=>(window as any).__game.missionForProfiling().runtime.world.deletePed(actor),actor);
  await expect.poll(state).toMatchObject({npcArrested:false,arrestBrake:false,task:7});
 });

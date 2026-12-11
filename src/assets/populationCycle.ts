@@ -51,15 +51,24 @@ export function populationCarModels(row:PopulationCycleRow,groups:readonly {inde
  return models;
 }
 
-/** CStreaming::LoadZoneVehicle and CCarCtrl::ChooseCarModelToLoad: the car groups the zone streams and spawns from are
- * drawn by their popcycle percentage (CPopCycle::PickARandomGroupOfOtherPeds), then a random model of that group,
- * sixteen tries for one the caller accepts (the original: one not already loaded). Undefined when nothing fits. */
+/** CPopCycle::PickARandomGroupOfOtherPeds uses inclusive buckets over an unscaled integer roll. */
+export function pickPopulationGroup(groups:readonly number[],random:()=>number){
+ let roll=Math.floor(Math.floor(random()*0x8000)*100/0x8000);
+ for(let i=0;i<groups.length;i++){if(groups[i]>=roll)return i;roll-=groups[i];}
+ // Truncated source weights can leave the last roll uncovered.
+ return -1;
+}
+
+/** LoadZoneVehicle picks one group; ChooseCarModelToLoad retries within that group up to sixteen times. */
 export function pickPopulationCarModel(row:PopulationCycleRow,groups:readonly {index:number;models:readonly number[]}[],random:()=>number,eligible:(model:number)=>boolean){
  requireAsset(row.groups.length===18&&groups.length>=18,'Incomplete population car groups.');
- const total=row.groups.reduce((a,b)=>a+b,0);if(total<=0)return undefined;
+ const group=pickPopulationGroup(row.groups,random);
+ return pickCarModelFromGroup(groups[group]?.models,random,eligible);
+}
+/** ChooseCarModelToLoad draws up to sixteen times from one group. */
+export function pickCarModelFromGroup(models:readonly number[]|undefined,random:()=>number,eligible:(model:number)=>boolean){
+ if(!models?.length)return undefined;
  for(let tries=0;tries<16;tries++){
-  let r=random()*total,group=17;for(let i=0;i<18;i++){r-=row.groups[i];if(r<0){group=i;break;}}
-  const models=groups[group].models;if(!models.length)continue;
   const model=models[Math.min(models.length-1,Math.floor(random()*models.length))];
   if(eligible(model))return model;
  }
@@ -119,6 +128,12 @@ export function populationTargets(row:PopulationCycleRow,zoneType:number,gangStr
  };
 }
 export type NewPedType='civilian'|'cop'|'dealer'|'gang';
+/** Dealer slot requested by CStreaming::StreamVehiclesAndPeds, in pedgrp.dat order. */
+export function dealerStreamingSlot(target:number,sanFierro:boolean,races?:number){
+ if(target<=.03)return undefined;
+ if(sanFierro)return 3;
+ return races===undefined?undefined:races&1?0:races&2?1:2;
+}
 /** CPopCycle::FindNewPedType: each type's chance is its target less its living count (a chance under two is scaled
  * by a random fraction; refused types get -10), and the types are tried from the highest chance down while one is
  * positive. Returns that order; the caller takes the first it can produce.
@@ -129,11 +144,14 @@ export function newPedTypeOrder(targets:PopulationTargets,living:{civilians:numb
  const chances:[NewPedType,number][]=[
   ['civilian',targets.other-living.civilians],
   ['cop',refuse.cops?-10:targets.cops-living.cops],
-  ['dealer',refuse.dealers?-10:targets.dealers-living.dealers],
+  ['dealer',targets.dealers-living.dealers],
   ['gang',refuse.gangs?-10:refuse.onlyGangs?50:targets.gangs-living.gangs],
  ];
  for(const entry of chances)if(entry[1]<2)entry[1]*=random();
- const order=chances.filter(([,chance])=>chance>0).sort((a,b)=>b[1]-a[1]).map(([type])=>type);
+ // FindNewPedType tests equal deficits in this order, independently of the random draw order above.
+ const priority:Record<NewPedType,number>={dealer:0,gang:1,cop:2,civilian:3};
+ // Indoors the dealer deficit is discarded after scaling, unlike the cop and gang refusals.
+ const order=chances.filter(([type,chance])=>chance>0&&(type!=='dealer'||!refuse.dealers)).sort((a,b)=>b[1]-a[1]||priority[a[0]]-priority[b[0]]).map(([type])=>type);
  const gang=order.indexOf('gang');
  return refuse.onlyGangs&&gang>=0?order.slice(0,gang+1):order;
 }

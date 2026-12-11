@@ -269,6 +269,7 @@ export class WorldFx implements WeaponFxHost {
   }
   /** Boat spray, stern spray, wake ribbon support and CBoat's owned fire system. */
   private boatDamage=new Map<WorldBoat,BoatFx>();
+  onBoatIgnition?:(boat:WorldBoat)=>void;
   private updateBoats(boats:Iterable<WorldBoat>){
    const effects=this.effects!;if(!effects)return;
    const camera=toNative(this.camera.position),live=new Set<WorldBoat>();
@@ -290,7 +291,9 @@ export class WorldFx implements WeaponFxHost {
      damage.propellers.forEach((slot,i)=>{const point=points?.[i];if(!point)return;slot.matrix.set(matrix);slot.matrix[9]=point.x;slot.matrix[10]=-point.z;slot.matrix[11]=point.y;slot.system=effects.boatPropeller(slot.system,slot.matrix,boat.submergedInWater,Math.sqrt(speedSq));});
     }
     const stern=boat.fireDummy?.()??{x:-1.5,y:-.5,z:Math.fround(1.2)},burn:FxVec=[stern.x,stern.y,stern.z];
-    damage.fire=effects.boatFire(damage.fire,boat.health,boat.wrecked,burn,damage.matrix);
+    const previous=damage.fire;
+    damage.fire=effects.boatFire(previous,boat.health,boat.wrecked,burn,damage.matrix);
+    if(damage.fire&&damage.fire!==previous)this.onBoatIgnition?.(boat);
    }
    for(const [boat,state] of this.boatDamage)if(!live.has(boat)){state.fire?.kill();for(const slot of state.propellers)slot.system?.kill();this.boatDamage.delete(boat);}
   }

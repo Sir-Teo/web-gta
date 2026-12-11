@@ -20,6 +20,7 @@ test('a hating gang\'s attack car cruises in with a posed drive-by crew',async({
    const unit=driveby.snapshot().units[0];
    if(!unit)throw new Error(JSON.stringify(driveby.snapshot()));
    const poses=driveby.poses();
+   const census=[...driveby.seatedPopulation()];
    for(let i=0;i<1200&&unit.mission!=='attack';i++){tick();if(i%50===0)await new Promise(r=>setTimeout(r,0));unit.mission=driveby.snapshot().units[0]?.mission;}
    const end=driveby.snapshot().units[0];
    // The attack run opens fire: tracers leave the window and the mark bleeds.
@@ -29,10 +30,11 @@ test('a hating gang\'s attack car cruises in with a posed drive-by crew',async({
    const hp=sim.player.health;
    // Crew views load asynchronously (cold caches take a while); give them their fetches before counting.
    for(let i=0;i<300&&occupants.snapshot().drivers<2;i++){tick();await new Promise(r=>setTimeout(r,20));}
-   return {gang:unit.gang,mission:end?.mission??unit.mission,speed:end?.speed??0,shots,hp,poses:poses.map((p:any)=>({key:p.key.split(':')[0],clip:p.clip,gun:!!p.gun,model:p.model})),views:occupants.snapshot().drivers,error:occupants.snapshot().error};
+   return {gang:unit.gang,census,mission:end?.mission??unit.mission,speed:end?.speed??0,shots,hp,poses:poses.map((p:any)=>({key:p.key.split(':')[0],clip:p.clip,gun:!!p.gun,model:p.model})),views:occupants.snapshot().drivers,error:occupants.snapshot().error};
   }finally{driveby.dispose();occupants.dispose();fleet.dispose();sim.dispose();}
 });
  expect(result.gang).toBe(0);
+ expect(result.census).toEqual(result.poses.map((p:{model:string})=>({gang:0,modelRef:p.model})));
  expect(result.mission).toBe('attack');
  expect(result.speed).toBeGreaterThan(3);
  expect(result.shots).toBeGreaterThan(0);

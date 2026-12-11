@@ -12,7 +12,8 @@ const type=(cheats:NativeCheats,text:string)=>{let found:CheatName|undefined;for
 test('CCheat::AddToCheatString finds the PC codes by their reversed-string hashes, inside other typing', () => {
  const cheats=new NativeCheats();
  const codes:[string,CheatName][]=[['HESOYAM','moneyArmourHealth'],['BAGUVIX','infiniteHealth'],['AEZAKMI','neverWanted'],['JUMPJET','hydra'],['OHDUDE','hunter'],
-  ['XJVSNAJ','alwaysMidnight'],['OFVIAC','orangeSky'],['ZEIIVG','greenLights'],['KANGAROO','megaJump'],['AIWPRTON','rhino'],['BIFBUZZ','gangLand'],['AGBDLCID','monsterTruck']];
+  ['XJVSNAJ','alwaysMidnight'],['OFVIAC','orangeSky'],['ZEIIVG','greenLights'],['KANGAROO','megaJump'],['AIWPRTON','rhino'],['BIFBUZZ','gangLand'],['MROEMZH','gangMembers'],['ASBHGRB','elvis'],['AGBDLCID','monsterTruck'],
+  ['BGLUAWML','villagePeople'],['ROCKETMAYHEM','rocketMayhem']];
  for(const [code,name] of codes){expect(nativeKey([...code].reverse().join(''))).toBe(CHEAT_HASHES[name]);expect(type(cheats,`WASD${code}`)).toBe(name);}
  // The Rancher's code hashes to 0, the value the table holds for it.
  expect(nativeKey('HMDTNQJ')).toBe(0);expect(type(cheats,'JQNTDMH')).toBe('rancher');

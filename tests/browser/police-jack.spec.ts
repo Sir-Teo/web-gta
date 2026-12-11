@@ -39,10 +39,11 @@ async function jack(page:Page,side:'left'|'right',deadPassenger=false,trackDrive
  for(let i=0;i<240;i++){
   const s=await page.evaluate(reference=>{const g=(window as any).__game,e=g.state().carEntry,car=(window as any).__copCar,handle=String(car.car.body.handle);
    const phase=e.phase as string|null,npc=(e.npc?.kind??null) as string|null;
+   const duty={lawEnforcer:car.lawEnforcer as boolean,dragComplete:!!e.npc?.done};
    const views=[...g.occupants().views].filter(([k]:any)=>k.includes(handle)).map(([k,v]:any)=>`${k.split(':')[0]}:${k.split(':').at(-1)}=${v.model}`);
-   if(!reference||phase!=='pullout'||npc!=='jacked')return {phase,npc,views,duringJack:null};
+   if(!reference||phase!=='pullout'||npc!=='jacked')return {phase,npc,views,duringJack:null,...duty};
    const {vehicle,driver}=reference,mission=g.missionForProfiling();
-   return {phase,npc,views,duringJack:{exists:mission.peds.exists(driver),carDriver:mission.runtime.world.vehicleDriver(vehicle)}};
+   return {phase,npc,views,duringJack:{exists:mission.peds.exists(driver),carDriver:mission.runtime.world.vehicleDriver(vehicle)},...duty};
   },reference);
   frames.push(s);if(s.phase==='seated'&&!s.npc)break;
   await page.waitForTimeout(50);
@@ -60,6 +61,9 @@ test('a cop dragged out of the driver\'s seat is drawn as the cop and gets up an
  expect(reference!.driver).toBeGreaterThan(1);
  const pulling=frames.filter(f=>f.phase==='pullout'&&f.npc==='jacked');
  expect(pulling.length).toBeGreaterThan(5);
+ expect(pulling.filter(f=>!f.dragComplete).every(f=>f.lawEnforcer)).toBe(true);
+ const climbingIn=frames.filter(f=>f.phase==='getIn'||f.phase==='closeInside');
+ expect(climbingIn.map(f=>f.lawEnforcer)).toContain(false);
  expect(pulling.every(frame=>frame.duringJack?.exists&&frame.duringJack.carDriver===-1)).toBe(true);
  // CTaskComplexCarSlowBeDraggedOut on the unit's own ped: the leaving view is the cop's model, never a civilian's,
  // and from the frame after the pull-out starts he is no longer drawn in the driver's seat as well.
@@ -92,6 +96,7 @@ test('at the passenger\'s door CJ drags the cop in that seat out with the right-
  // ComputeSlowJackedPed for the right front door: m_apPassengers[0], CAR_jackedRHS; CJ never sits in on him.
  const pulling=frames.filter(f=>f.phase==='pullout'&&f.npc==='jacked');
  expect(pulling.length).toBeGreaterThan(5);
+ expect(frames.filter(f=>f.npc==='jacked'&&f.phase!=='seated').every(f=>f.lawEnforcer)).toBe(true);
  expect(pulling.slice(1).every(f=>f.views.includes(`leaving:1=${model}`)&&!f.views.includes(`police:1=${model}`))).toBe(true);
  // The driver stays at the wheel while CJ gets in, then leaves by his own door as himself.
  expect(frames.filter(f=>f.phase==='getIn').every(f=>f.views.includes(`police:0=${model}`))).toBe(true);

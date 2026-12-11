@@ -15,8 +15,19 @@ test('everyone leaves a car, a rider leaves and flees a point, and a ped goes to
  const passenger=await page.evaluate(c=>(window as any).__game.missionForProfiling().peds.createInCar(7,'MALE01',c,0),car);
  await page.waitForFunction(([a,b])=>{const m=(window as any).__game.missionForProfiling();return !!m.peds.entity(a)&&!!m.peds.entity(b);},[driver,passenger],{timeout:60000});
  expect(await w('pedVehicle',driver)).toBe(car);expect(await w('pedVehicle',passenger)).toBe(car);
+ await page.evaluate(handles=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),crowd=g.pedestrians();
+  const riders=handles.map(handle=>m.peds.entity(handle)),hear=crowd.hearSoundQuiet.bind(crowd);
+  g.__riderDoorSounds=[[],[]];
+  crowd.hearSoundQuiet=(event:{source:unknown;level:number})=>{
+   const i=riders.indexOf(event.source);
+   if(i>=0)g.__riderDoorSounds[i].push(event.level);
+   hear(event);
+  };
+ },[driver,passenger]);
  await w('givePedScriptedTask',-1,{kind:'everyoneLeaveCar',vehicle:car},0x0822);
  await expect.poll(async()=>[await w('pedVehicle',driver),await w('pedVehicle',passenger)],{timeout:30000}).toEqual([undefined,undefined]);
+ expect(await page.evaluate(()=>(window as any).__game.__riderDoorSounds)).toEqual([[60],[60]]);
  // Back in, then out and away from a point beside the car: 60 units of safe distance.
  // A ped still being built on foot holds the command a frame, as the runtime would.
  await expect.poll(async()=>{try{await w('warpPedIntoCar',driver,car);return true;}catch{return false;}},{timeout:30000}).toBe(true);

@@ -113,7 +113,28 @@ export async function openStaticWorldVehicles(source:Awaited<ReturnType<typeof o
    /** CVehicleModelInfo::m_anRemapTxds of a vehicle model by name: its paintjobs' texture dictionaries. */
    remapsOf:(model:string)=>remaps.get(model.toLowerCase())??[]};
  })();
+ const pendingVehicleModels=new Map<number,number>();
+ const readVehicleModel=(vehicle:(typeof definitions)[number])=>{
+  const entry=entries.get(`${vehicle.model.toLowerCase()}.dff`),textureEntry=entries.get(`${vehicle.dictionary.toLowerCase()}.txd`);
+  requireAsset(entry&&textureEntry,`Missing vehicle model or dictionary: ${vehicle.model}`);
+  const id=vehicle.id;
+  pendingVehicleModels.set(id,(pendingVehicleModels.get(id)??0)+1);
+  return readModel({file:source.file,entry,textureEntry,parents:[[vehicle.dictionary.toLowerCase(),'vehicle']]},cache).finally(()=>{
+   const left=(pendingVehicleModels.get(id)??1)-1;
+   if(left)pendingVehicleModels.set(id,left);else pendingVehicleModels.delete(id);
+  });
+ };
+ const retainedModels=new Map<number,ReturnType<typeof readVehicleModel>>();
  return {definitions,handling,colors,flyingHandling,carGroups,colourRotation,lightsOnTexture,plateBackground,upgrades,rawPopulationCycle,populationCycle,populationCarModelsAt(zoneType:number,day:number,hour:number){return populationCarModels(populationCycleAt(populationCycle,zoneType,day,hour),carGroups);},
+ pendingVehicleModels:()=>pendingVehicleModels.size,
+ retainModel(modelId:number){
+  const cached=retainedModels.get(modelId);if(cached)return cached;
+  const vehicle=definitions.find(v=>v.id===modelId);requireAsset(vehicle,'Vehicle ID is missing.');
+  const pending=readVehicleModel(vehicle!);retainedModels.set(modelId,pending);
+  void pending.catch(()=>{if(retainedModels.get(modelId)===pending)retainedModels.delete(modelId);});
+  return pending;
+ },
+ releaseModel:(modelId:number)=>retainedModels.delete(modelId),
  setPlateText(asset:{plate?:{text:string;design:number};textures?:ModelTexture[]},text:string){
   if(!plateCharset||!asset.plate||!asset.textures||asset.plate.text===text)return;
   const texture=plateTextTexture(text,plateCharset);
@@ -123,8 +144,9 @@ export async function openStaticWorldVehicles(source:Awaited<ReturnType<typeof o
  async load(modelId:number,options:{plateRegion?:number}={}){
   const matches=definitions.filter(v=>v.id===modelId);requireAsset(matches.length===1,'Vehicle ID is missing or ambiguous.');const vehicle=matches[0];
   const flight=flyingHandling.get(vehicle.handling);if(vehicle.type==='plane'||vehicle.type==='heli')requireAsset(flight,`Unresolved flying handling: ${vehicle.handling}`);
-  const entry=entries.get(vehicle.model.toLowerCase()+'.dff'),textureEntry=entries.get(vehicle.dictionary.toLowerCase()+'.txd');requireAsset(entry&&textureEntry,`Missing vehicle model or dictionary: ${vehicle.model}`);
-  const asset=await readModel({file:source.file,entry,textureEntry,parents:[[vehicle.dictionary.toLowerCase(),'vehicle']]},cache);
+  const retained=retainedModels.get(modelId),original=await (retained??readVehicleModel(vehicle));
+  // Car setup mutates model geometry and plate textures; keep the streamed copy pristine.
+  const asset=retained?{...original,model:structuredClone(original.model)}:original;
   let plate:{text:string;design:number}|undefined;
   if(plateCharset&&asset.textures.some(t=>t.name.toLowerCase()==='carplate')){
    let standard=defaultPlates.get(modelId);

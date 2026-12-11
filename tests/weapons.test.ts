@@ -5,12 +5,13 @@ import {WeaponInventory} from '../src/weapons/Inventory';
 import {WeaponSystem,criminalEventCrime} from '../src/weapons/WeaponSystem';
 import {CRIME} from '../src/simulation/nativeWanted';
 import {Simulation} from '../src/simulation/Simulation';
+import type {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 import {PED_SOLVER_GROUPS} from '../src/simulation/solverGroups';
 import {EXPLOSION} from '../src/combat/nativeExplosion';
 beforeAll(async()=>{await RAPIER.init();});
 const camera={origin:{x:0,y:1.3,z:3},direction:{x:0,y:0,z:-1}};
-function setup(){const sim=new Simulation();sim.world.createCollider(RAPIER.ColliderDesc.cuboid(100,.5,100).setTranslation(0,-.5,0));const body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0,1,-10));const target=sim.world.createCollider(RAPIER.ColliderDesc.capsule(.6,.4),body);sim.world.step();let damage=0;
- const weapons=new WeaponSystem(sim,()=>({damageCollider:(handle,amount)=>{if(handle!==target.handle)return false;damage+=amount;return true;},targets:()=>[{handle:target.handle,id:1,fireProof:false,position:{...body.translation()},inAir:false,officer:false,armed:false,attacking:false,down:false,noCriticalHits:false,crew:false}],frighten:()=>{}}),()=>undefined);weapons.inventory.refill();
+function setup(gunShot?:WorldPedestrians['gunShot']){const sim=new Simulation();sim.world.createCollider(RAPIER.ColliderDesc.cuboid(100,.5,100).setTranslation(0,-.5,0));const body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0,1,-10));const target=sim.world.createCollider(RAPIER.ColliderDesc.capsule(.6,.4),body);sim.world.step();let damage=0;
+ const weapons=new WeaponSystem(sim,()=>({damageCollider:(handle,amount)=>{if(handle!==target.handle)return false;damage+=amount;return true;},targets:()=>[{handle:target.handle,id:1,fireProof:false,position:{...body.translation()},inAir:false,officer:false,armed:false,attacking:false,down:false,noCriticalHits:false,crew:false}],frighten:()=>{},gunShot}),()=>undefined);weapons.inventory.refill();
  return {sim,weapons,target,damage:()=>damage,tick:(seconds:number)=>{for(let t=0;t<seconds;t+=1/60){weapons.tick(1/60);sim.world.step();}},dispose:()=>{weapons.dispose();sim.dispose();}};
 }
 test('all 44 handheld IDs are selectable and ammo is isolated by weapon',()=>{
@@ -102,13 +103,14 @@ test('CShotInfo flames ignite targets for native burn damage and the extinguishe
  }finally{f.dispose();}
 });
 test('first-person weapons fire only in their camera mode; FireSniper sends a 400 m/s CBulletInfo bullet for a second',()=>{
- const f=setup();try{f.weapons.installNative(nativeData);f.weapons.aiming=true;
+ const gunShot=vi.fn(),f=setup(gunShot);try{f.weapons.installNative(nativeData);f.weapons.aiming=true;
   // A wall between the camera and the target: CBulletInfo::Update flies on through what it hits.
   f.sim.world.createCollider(RAPIER.ColliderDesc.cuboid(3,3,.1).setTranslation(0,1,-4));f.sim.world.step();
   f.weapons.inventory.select(34);
   expect(f.weapons.fire(camera)).toBe(false);expect(f.weapons.inventory.ammo.get(34)!.clip).toBe(1);
   f.weapons.firstPerson='sniper';
   expect(f.weapons.fire(camera)).toBe(true);expect(f.damage()).toBe(0);expect(f.weapons.snapshot().bullets).toBe(1);
+  expect(gunShot).toHaveBeenCalledExactlyOnceWith(camera.origin,false,undefined,{x:0,y:1.3,z:-637});
   // 6.7 a frame at 60 fps: the second frame's stretch meets the wall first, the third the target.
   f.weapons.tick(1/60);f.sim.world.step();expect(f.damage()).toBe(0);
   f.weapons.tick(1/60);f.sim.world.step();expect(f.damage()).toBe(0);

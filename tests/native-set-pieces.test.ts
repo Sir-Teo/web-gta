@@ -29,9 +29,14 @@ test('quick cars need two stars in a vehicle heading toward their spawn point', 
  const r=all(s(),world({wanted:2,inVehicle:true,playerSpeed:[-1,-1]}));
  expect(r[0].kind==='cars'&&r[0].cars[0]).toMatchObject({mission:'blockPlayerForwardAndBack',cruise:16,timeNeeded:10000,quick:true});
  expect(all(s(),world({wanted:1,inVehicle:true,playerSpeed:[-1,-1]}))).toEqual([]);
- // Cops on foot need a star and no vehicle.
- expect(all(new NativeSetPieces([piece(SET_PIECE.onePed)]),world({wanted:0}))).toEqual([]);
- expect(all(new NativeSetPieces([piece(SET_PIECE.onePed)]),world({wanted:1,inVehicle:true}))).toEqual([]);
+});
+
+test.each([SET_PIECE.onePed,SET_PIECE.twoPeds,SET_PIECE.twoCarsQuickBeforeHit,SET_PIECE.twoCarsQuick])('set piece %s only blocks below-threshold players inside a vehicle',type=>{
+ const run=(wanted:number,inVehicle:boolean)=>all(new NativeSetPieces([piece(type)]),world({wanted,inVehicle,playerSpeed:[-1,-1]}));
+ const threshold=type===SET_PIECE.onePed||type===SET_PIECE.twoPeds?1:2;
+ expect(run(0,true)).toEqual([]);
+ expect(run(0,false)).toHaveLength(1);
+ expect(run(threshold,true)).toHaveLength(1);
 });
 
 test('CSetPieces::Update checks an eighth of the pieces each frame', () => {

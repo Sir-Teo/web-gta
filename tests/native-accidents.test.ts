@@ -1,6 +1,7 @@
 import {describe,expect,test} from 'vitest';
 import {NativeAccidentManager,NUM_ACCIDENTS,type AccidentPed} from '../src/ped/nativeAccidents';
-import {ambulanceDue,emergencyDispatchOpen,emergencyDispatchTick,findNearestFire,fireTruckAim,fireTruckDue,medicCanTreat} from '../src/simulation/WorldEmergency';
+import {vehicleBlocksPedTarget} from '../src/ped/nativeAttachedDive';
+import {ambulanceDue,emergencyDispatchOpen,emergencyDispatchTick,findNearestFire,fireTruckAim,fireTruckAtTarget,fireTruckDue,medicCanTreat,medicShouldWalk} from '../src/simulation/WorldEmergency';
 
 const ped=(x:number,y:number,o:Partial<{mission:boolean;allowMedics:boolean;submerged:boolean;headless:boolean}>={}):AccidentPed=>({
  mission:!!o.mission,allowMedics:o.allowMedics??true,headless:!!o.headless,submerged:()=>!!o.submerged,position:()=>({x,y,z:0})});
@@ -37,6 +38,16 @@ describe('CAccidentManager',()=>{
   m.of(a)!.revived=true;m.report(a);expect(m.accidents.filter(x=>x.ped===a).length).toBe(1);
   m.forget(a);expect(m.of(a)).toBeUndefined();
  });
+ test('reusing a vacant index cannot redirect a pending claim to a new casualty',()=>{
+  const m=new NativeAccidentManager<AccidentPed>(),a=ped(0,0),b=ped(5,0);
+  m.report(a);
+  const claim=m.of(a)!;
+  claim.treated=true;
+  m.forget(a);m.report(b);
+  expect(claim.ped).toBeUndefined();
+  expect(m.accidents[0].ped).toBe(b);
+  expect(m.nearestFreeExcept({x:0,y:0,z:0},claim,true)?.ped).toBe(b);
+ });
 });
 
 describe('the emergency dispatch (iOS CCarCtrl::GenerateEmergencyServicesCar)',()=>{
@@ -67,9 +78,30 @@ describe('the emergency dispatch (iOS CCarCtrl::GenerateEmergencyServicesCar)',(
   expect(medicCanTreat({x:0,y:0,z:0},{x:1.1,y:0,z:0})).toBe(false);
   expect(medicCanTreat({x:0,y:0,z:0},{x:0,y:0,z:2.1})).toBe(false);
  });
+ test('the medic refreshes the target and begins walking only strictly inside five units in 3D',()=>{
+  const origin={x:0,y:0,z:0};
+  expect(medicShouldWalk(origin,{x:3,y:0,z:3.99})).toBe(true);
+  expect(medicShouldWalk(origin,{x:3,y:0,z:4})).toBe(false);
+  expect(medicShouldWalk(origin,{x:3,y:0,z:4.01})).toBe(false);
+ });
+ test('a rotated vehicle blocks a casualty inside its padded footprint, but not beside or below it',()=>{
+  const vehicle={
+   position:{x:1,y:2,z:4},right:{x:0,y:1,z:0},forward:{x:-1,y:0,z:0},up:{x:0,y:0,z:1},
+   bounds:{min:{x:-1,y:-3,z:-1},max:{x:1,y:3,z:1}},
+  };
+  expect(vehicleBlocksPedTarget({x:3.5,y:3.2,z:1},vehicle,4,.125)).toBe(true);
+  expect(vehicleBlocksPedTarget({x:3.5,y:3.4,z:1},vehicle,4,.125)).toBe(false);
+  expect(vehicleBlocksPedTarget({x:3.5,y:3.2,z:.99},vehicle,4,.125)).toBe(false);
+ });
 });
 
 describe('the fire engine (CTaskComplexDriveFireTruck, FireTruckControl)',()=>{
+ test('the cannon task starts only strictly inside 25 units in 3D',()=>{
+  const origin={x:0,y:0,z:0};
+  expect(fireTruckAtTarget(origin,{x:15,y:0,z:19.99})).toBe(true);
+  expect(fireTruckAtTarget(origin,{x:15,y:0,z:20})).toBe(false);
+  expect(fireTruckAtTarget(origin,{x:15,y:0,z:20.01})).toBe(false);
+ });
  test('FindNearestFire: active, not the script\'s, not being put out, not on a ped, nearest in 2D',()=>{
   const fire=(x:number,o:Partial<{active:boolean;script:boolean;beingExtinguished:boolean;target:{kind:string}}>={})=>({active:o.active??true,script:!!o.script,beingExtinguished:!!o.beingExtinguished,position:{x,y:0,z:x*10},target:o.target});
   const fires=[fire(1,{script:true}),fire(2,{beingExtinguished:true}),fire(3,{target:{kind:'ped'}}),fire(4,{active:false}),fire(9),fire(7)];

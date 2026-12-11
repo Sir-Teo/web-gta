@@ -13,7 +13,7 @@ export interface SkinnedPedBulletTarget {
 export type PedBulletIntersection=RAPIER.RayColliderIntersection&{pedPiece?:number};
 export type NpcBulletLine=(from:V,direction:V,range:number,excludeBody:RAPIER.RigidBody)=>PedBulletIntersection|null|undefined;
 /** A shot may carry a seat's pose and group flags while still naming the same damage source as on foot. */
-export type NpcBulletShooter=Acquainted&{follow?:boolean;damageSource?:object};
+export type NpcBulletShooter=Acquainted&{follow?:boolean;damageSource?:object;mountedPosition?:()=>V|undefined};
 /** Impact notifications/surface FX now, ped blood after the caller applies its damage result. */
 export type NpcBulletImpact=(hit:PedBulletIntersection,point:V,weapon:number,direction:V,shooter?:Acquainted)=>((accepted:boolean)=>void)|undefined;
 /** AnimatePedColModelSkinned (PC 0x4C6F70) centers its box on BONE_SPINE1, with 1.2 units on every local axis.

@@ -21,17 +21,20 @@ test('off-screen peds past 25 units go four seconds after they were last needed,
    const place=(p:any,dz:number)=>{p.actor.player.position={x:2490,y:12.55,z:1680+dz};p.body.setTranslation({x:2490,y:13.45,z:1680+dz},true);};
    // A frame while everyone stands within 25 units refreshes their needed-until clocks, as ManagePed does each frame.
    for(const p of [...civ,...gang])place(p,20);
-   crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();
+   const t0=now+100;crowd.busy=true;crowd.update(t0);
    // A civilian at 20 (needed), one at 40 (needed no more after 4 s), one at 60 (past 54.5 at once); gang members
    // count 30 units nearer: one at 50 stays needed, one at 90 is past 54.5.
+   // A rooftop observer still renews a nearby street ped's grace: ManagePed measures on the plane, not vertically.
+   const roof={...sim.worldFocus,y:sim.worldFocus.y+30};sim.streamingFocus=()=>roof;
    place(civ[0],20);place(civ[1],40);place(civ[2],60);place(gang[0],50);if(gang[1])place(gang[1],90);
    const ids={near:civ[0].id,mid:civ[1].id,far:civ[2].id,gang:gang[0].id,gangFar:gang[1]?.id??-1};
    const alive=()=>{const s=new Set(crowd.people.map((p:any)=>p.id));return {near:s.has(ids.near),mid:s.has(ids.mid),far:s.has(ids.far),gang:s.has(ids.gang),gangFar:ids.gangFar<0?false:s.has(ids.gangFar)};};
-   const t0=now+100;crowd.busy=false;crowd.nextCheck=0;crowd.update(t0);const first=alive();
+   crowd.busy=false;crowd.nextCheck=0;crowd.update(t0);const first=alive();
    crowd.busy=false;crowd.nextCheck=0;crowd.update(t0+2000);const two=alive();
    crowd.busy=false;crowd.nextCheck=0;crowd.update(t0+5000);const five=alive();
    // A far ped in view fades instead: 8 alpha a frame from 255, gone once it reaches 0.
    const seen=crowd.people.find((p:any)=>p.id===ids.near);
+   if(seen.neededUntil!==(t0+5000)/1000+4)throw new Error('Rooftop view did not renew the street pedestrian grace');
    // Long enough to finish fading in: 16 a 30 fps frame.
    for(let i=0;i<40;i++){crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();}
    place(seen,60);crowd.canSpawn=()=>false;

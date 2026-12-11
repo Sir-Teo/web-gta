@@ -10,10 +10,11 @@ import {carDrivingRideIds,CAR_DRIVING_CLIPS,type CarDriveByInput} from './native
 import {Vector3} from 'three';
 import type {NativeAnimation} from '../assets/ifp';
 import {rootMotion} from '../animation/rootMotion';
-import {ANIM_GROUP,VEHICLE_ANIM,VEHICLE_ANIM_SPECIAL,nativeDoorAnimRatio,type DoorAnimKind} from '../assets/vehicleAnimGroups';
+import {ANIM_GROUP,VEHICLE_ANIM,VEHICLE_ANIM_SPECIAL,type DoorAnimKind} from '../assets/vehicleAnimGroups';
 import type {VehicleAnimationLibrary} from '../assets/vehicleAnimations';
 import {DOOR,MODEL_FLAG,sitClip} from './nativeDoor';
 import {CAR_DOOR_SEEK_SECONDS,carDoorApproach,carDoorInRange} from './nativeScriptedPedTasks';
+import {LAW_ENFORCEMENT_MODELS} from './nativeWanted';
 import {PED_ORIGIN_HEIGHT} from './nativeSwim';
 import {CAR_MESH_SOLVER_GROUPS,CAR_SOLVER_GROUPS,PED_SOLVER_GROUPS} from './solverGroups';
 import type {Controls,Simulation} from './Simulation';
@@ -58,8 +59,8 @@ export interface PopulationScriptSeat extends PedVitals {
 }
 /** The ped in a car's driver's seat as he leaves it, which the host draws on his clip and sets on the street after: the
  * model he was drawn with in the seat, and an officer's gun (a unit's cop stays a cop, CCopPed, once out). */
-export interface LeavingDriver {model:number|string;vitals?:PedVitals;officer?:{weapon:number;accuracy:number;vitals?:PedVitals};dead?:boolean;deathAccounted?:boolean;cantBeDraggedOut?:boolean;
- populationSeat?:PopulationScriptSeat;
+export interface LeavingDriver {model:number|string;vitals?:PedVitals;officer?:{weapon:number;accuracy:number;vitals?:PedVitals};dead?:boolean;deathAccounted?:boolean;cantBeDraggedOut?:boolean;scorched?:boolean;
+ populationSeat?:PopulationScriptSeat;gang?:number;soundSource?:object;damageSource?:object;
  /** A script keeps the occupant's handle across the transition from the seat to the ground. */
  scriptExit?:{begin():void;place(position:V3,heading:number,lying:{key:string;clip:NativeAnimation}|undefined,release:()=>void):boolean};
 }
@@ -98,11 +99,11 @@ export interface PassengerCrowd {
   followers():readonly {id:number;position:{x:number;y:number;z:number};health:number;down:number;slot?:number}[];
   /** Sends a follower running to the door of the seat it was given (`point`), or lets it follow again. */
   sendToSeat?(id:number,point?:{x:number;z:number}):void;
+  busDoorInUse?(car:WorldCar):boolean;
+  escapeDriverDoorInUse?(car:WorldCar):boolean;
   /** `keep`: what the ped takes into the car and out again (his weapon, health and gang), opaque to the car. */
   boardPassenger(id:number):{modelRef:number|string;follow:boolean;gang?:number;keep?:unknown}|undefined;
-  spawnPassenger(modelRef:number|string,position:{x:number;y:number;z:number},heading:number,follow:boolean,keep?:unknown,rollout?:{velocity:{x:number;z:number};clip:'car_rollout_lhs'|'car_rollout_rhs'}):Promise<boolean>|boolean;
-  /** A rider of a car that blew up: CAutomobile::BlowUpCar's KillPedsInVehicle leaves him dead. */
-  spawnDead?(modelRef:number|string,position:{x:number;y:number;z:number},heading:number,gang?:number,recruit?:boolean):unknown;
+  spawnPassenger(modelRef:number|string,position:V3,heading:number,follow:boolean,keep?:unknown,rollout?:{velocity:{x:number;z:number};clip:'car_rollout_lhs'|'car_rollout_rhs'},onSpawn?:(position:()=>V3|undefined)=>void):Promise<boolean>|boolean;
 }
 /** CTaskSimpleCarGetOut's upside-down clip, ANIM_ID_DEFAULT_CAR_CRAWLOUTRHS_0 and _1. */
 const CRAWL_OUT='CAR_crawloutRHS';
@@ -120,7 +121,8 @@ export class CarEntry {
   /** Crew riding along: model refs with seats, ejected when the driver leaves. */
   passengers:{modelRef:number|string;seat:1|2|3;follow:boolean;gang?:number;keep?:unknown;
    /** The group's drive-by on a threat (CTaskAllocatorKillThreatsDriveby), and on whom. */
-   driveBy?:import('./scriptDriveBy').ScriptDriveBy;groupDriveBy?:string;diedInSeat?:boolean}[]=[];
+   driveBy?:import('./scriptDriveBy').ScriptDriveBy;groupDriveBy?:string;diedInSeat?:boolean;scorched?:boolean}[]=[];
+   private readonly passengerExitPositions=new WeakMap<CarEntry['passengers'][number],()=>V3|undefined>();
   /** Report a fatal shot once, while the recruit's identity and group membership are still available. */
   onPassengerKilled?:(rider:CarEntry['passengers'][number],byPlayer:boolean,creator?:ShotCreator)=>void;
   /** Street population for boarding and ejection (wired by the host). */
@@ -130,7 +132,7 @@ export class CarEntry {
   private doorCloses:{car:WorldCar;door:number;at:number}[]=[];
  private lineUp?:{local:V3;heading:number;time:number};
  private blendDelta=1000;
- private approachTime=0;private bestDistance=Infinity;private stall=0;
+ private approachTime=0;private bestDistance=Infinity;private stall=0;private waitingAtDoor=false;
  private entryClipLoad?:Promise<void>;
  /** Dev: why the last approach quit silently (CCarEnterExit::IsPlayerToQuitCarEnter terms). */
  cancelReason?:string;
@@ -177,6 +179,8 @@ export class CarEntry {
   /** CTaskComplexEnterCar after TASK_SIMPLE_CAR_GET_IN: CCarEnterExit::MakeUndraggedPassengerPedsLeaveCar, the crew
    * CJ did not drag out leaving the car he has climbed into. */
   onGotIn?:(car:WorldCar)=>void;
+  onPlayerDoorSound?:(level:number)=>void;
+  onNpcDoorSound?:(source:object,level:number,origin:V3)=>void;
   /** The player landed after CTaskComplexCarSlowBeDraggedOut, lying in the jacked clip's last frame. */
   onPlayerDraggedOut?:(clip:{key:string;clip:NativeAnimation})=>void;
  constructor(private sim:Simulation,readonly clips:VehicleAnimationLibrary){}
@@ -193,12 +197,36 @@ export class CarEntry {
  get pinned(){return this.phase!==undefined&&this.phase!=='approach'&&!(this.phase==='jumpOut'&&this.setOut)&&this.phase!=='getUp';}
  get rolling(){return this.phase==='jumpOut'&&this.setOut||this.phase==='getUp';}
  get seated(){return this.phase==='seated';}
+ /** Animated player entry/exit and NPC exits mark only the door they're using. */
+ isDoorInUse(car:WorldCar,door:number){
+  if(door===DOOR.rightFront&&this.crowd?.busDoorInUse?.(car))return true;
+  if(door===DOOR.leftFront&&this.crowd?.escapeDriverDoorInUse?.(car))return true;
+  if(this.car===car&&this.door===door){
+   switch(this.phase){
+    case 'align':case 'locked':case 'open':case 'pullout':case 'getIn':case 'closeInside':case 'shuffle':
+    case 'getOut':case 'closeOutside':case 'jumpOut':case 'draggedOut':case 'crawlOut':return true;
+   }
+  }
+  return this.npcs.some(n=>n.car===car&&!n.done&&(n.seat===0?DOOR.leftFront:PASSENGER_SEATS[n.seat-1].door)===door);
+ }
+ isSeatDoorInUse(car:WorldCar,seat:'driver'|number){
+  return this.isDoorInUse(car,seat==='driver'?DOOR.leftFront:seat===0?DOOR.rightFront:seat===1?DOOR.leftRear:DOOR.rightRear);
+ }
   snapshot(){return {cancelReason:this.cancelReason??null,phase:this.phase??null,side:this.side,time:this.time,clip:this.clipFor()?.key??null,car:this.car?.modelId??null,passengers:this.passengers.map(p=>({seat:p.seat,follow:p.follow})),npc:this.npc?{kind:this.npc.kind,time:this.npc.time,done:this.npc.done}:null,message:this.message??null};}
   /** Native seat local for a passenger seat (front-right plus mirrored rear bench). */
   passengerSeat(car:WorldCar,seat:1|2|3):V3|undefined{
    if(seat===1)return car.seat('right');
    const frame=car.car.nativeFramePosition('ped_backseat');if(!frame)return undefined;
    return {x:seat===2?-Math.abs(frame.x):Math.abs(frame.x),y:frame.y,z:frame.z};
+  }
+  livePassengerPosition(car:WorldCar,rider:CarEntry['passengers'][number]){
+   if(rider.diedInSeat)return;
+   const exit=this.passengerExitPositions.get(rider);
+   if(exit)return exit();
+   if(car.disposed||car.wrecked)return;
+   const riding=this.car===car&&this.passengers.includes(rider),leaving=this.leaving.some(p=>p.car===car&&p.rider===rider);
+   if(!riding&&!leaving)return;
+   const seat=this.passengerSeat(car,rider.seat);if(seat)return car.worldPoint(seat);
   }
   passengerFrame(car:WorldCar,seat:1|2|3){const local=this.passengerSeat(car,seat);return local&&nativeCarSeatPose(local,seat-1,car.animGroup.id);}
   /** Riding crew poses for the occupant renderer. */
@@ -209,12 +237,16 @@ export class CarEntry {
     const frame=this.passengerFrame(car,p.seat);if(!frame)continue;
     // A rider on the group's drive-by leans out with its clip and gun.
     const leaning=!p.diedInSeat&&p.driveBy?driveByPose?.(p.driveBy):undefined;
-    out.push({key:`passenger:${car.car.body.handle}:${p.seat}`,car,model:p.modelRef,...frame,clip:p.diedInSeat?'car_dead_rhs':sitClip(car.modelFlags,false),seconds:p.diedInSeat?1e6:0,...leaning});
+    out.push({key:`passenger:${car.car.body.handle}:${p.seat}`,car,model:p.modelRef,...frame,clip:p.diedInSeat?'car_dead_rhs':sitClip(car.modelFlags,false),seconds:p.diedInSeat?1e6:0,scorched:p.scorched,...leaning});
    }
    return out;
   }
   /** Riders waiting their turn to get out, still in their seats. */
   private leaving:{rider:CarEntry['passengers'][number];car:WorldCar;at:number}[]=[];
+  *populationPassengers(){
+   if(this.passengerCar&&!this.passengerCar.disposed)yield* this.passengers;
+   for(const {car,rider} of this.leaving)if(!car.disposed)yield rider;
+  }
   scriptPassengerSeatTaken?:(car:WorldCar,seat:number)=>boolean;
   /** The seat is one-based here. The SCM pool stores its passenger indices from zero. */
   passengerSeatTaken(car:WorldCar,seat:number){
@@ -226,7 +258,7 @@ export class CarEntry {
   recruitedPassengers(){return this.passengers.concat(this.leaving.map(({rider})=>rider)).filter(rider=>rider.follow&&!rider.diedInSeat);}
   leavingPoses():import('../render/VehicleOccupants').OccupantPose[]{
    const out:import('../render/VehicleOccupants').OccupantPose[]=[];
-   for(const {rider,car} of this.leaving){const frame=this.passengerFrame(car,rider.seat);if(frame&&!car.disposed)out.push({key:`passenger:${car.car.body.handle}:${rider.seat}`,car,model:rider.modelRef,...frame,clip:rider.diedInSeat?'car_dead_rhs':sitClip(car.modelFlags,false),seconds:rider.diedInSeat?1e6:0});}
+   for(const {rider,car} of this.leaving){const frame=this.passengerFrame(car,rider.seat);if(frame&&!car.disposed)out.push({key:`passenger:${car.car.body.handle}:${rider.seat}`,car,model:rider.modelRef,...frame,clip:rider.diedInSeat?'car_dead_rhs':sitClip(car.modelFlags,false),seconds:rider.diedInSeat?1e6:0,scorched:rider.scorched});}
    return out;
   }
   /** Living street recruits, including those still waiting in their seats after the leader stepped out. */
@@ -266,11 +298,30 @@ export class CarEntry {
    }else for(const leaving of this.leaving)if(leaving.rider===rider)leaving.at=Infinity;
    return 'killed';
   }
+  wreckPassengers(vehicle:object,register:(rider:CarEntry['passengers'][number])=>void){
+   const car=this.passengerCar;
+   if(car&&car===vehicle){
+    for(const rider of this.passengers.splice(0))this.leaving.push({rider,car,at:Infinity});
+    this.doorCloses=this.doorCloses.filter(pending=>pending.car!==car);
+   }
+   for(const leave of this.leaving){
+    if(leave.car!==vehicle)continue;
+    const {rider}=leave;
+    register(rider);
+    if(rider.diedInSeat)continue;
+    rider.keep={...(rider.keep as object|undefined),gang:rider.gang,health:0,scorched:true};
+    rider.diedInSeat=true;rider.scorched=true;rider.driveBy=undefined;rider.groupDriveBy=undefined;
+    leave.at=this.passengerClock;
+   }
+  }
   /** Board nearby followers and eject the crew when the driver leaves or wrecks. */
   stepPassengers(dt:number){
    this.passengerClock+=dt;
    const car=this.car;
-   for(let i=this.leaving.length-1;i>=0;i--){const l=this.leaving[i];if(l.car.disposed){this.leaving.splice(i,1);continue;}if(this.passengerClock>=l.at){this.leaving.splice(i,1);this.passengerOut(l.car,l.rider);}}
+   for(let i=this.leaving.length-1;i>=0;i--){const l=this.leaving[i];if(l.car.disposed){this.leaving.splice(i,1);continue;}if(this.passengerClock>=l.at){
+    if(l.rider.scorched&&!l.car.canStepOut()){l.at=Infinity;continue;}
+    this.leaving.splice(i,1);this.passengerOut(l.car,l.rider);
+   }}
    for(let i=this.doorCloses.length-1;i>=0;i--){
     const pending=this.doorCloses[i];
     if(this.passengerClock<pending.at||pending.car!==this.car)continue;
@@ -316,10 +367,7 @@ export class CarEntry {
    if(!car||!this.crowd)return;
    const riders=this.passengers.splice(0);
    this.doorCloses=this.doorCloses.filter(pending=>pending.car!==car);
-   // CVehicle::KillPedsInVehicle kills everyone aboard a car that blew up at once; only living riders leave one by one
-   // (ComputeResponseLeaderExitedCar, iOS 0x10034d564): the follower in member slot k after 250 + 500 × k ms and up to
-   // 500 more. A rider with no slot takes its place in the riders' order.
-   riders.forEach((rider,i)=>{const slot=(rider.keep as {slot?:number}|undefined)?.slot??i;this.leaving.push({rider,car,at:rider.diedInSeat?Infinity:this.passengerClock+(car.wrecked?0:(250+500*slot+Math.random()*500)/1000)});});
+   riders.forEach((rider,i)=>{const slot=(rider.keep as {slot?:number}|undefined)?.slot??i;this.leaving.push({rider,car,at:rider.diedInSeat?Infinity:this.passengerClock+(250+500*slot+Math.random()*500)/1000});});
   }
   private passengerOut(car:WorldCar,rider:CarEntry['passengers'][number]){
    if(!this.crowd||car.disposed)return;
@@ -329,13 +377,17 @@ export class CarEntry {
     const door=local?car.worldPoint(local):new Vector3(car.car.body.translation().x,car.car.body.translation().y,car.car.body.translation().z);
     const hit=this.sim.world.castRay(new RAPIER.Ray({x:door.x,y:door.y+1.5,z:door.z},{x:0,y:-1,z:0}),6,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,car.car.body);
     const spot={x:door.x,y:(hit?door.y+1.5-hit.timeOfImpact:door.y-1)+.03,z:door.z};
-    // A car that blew up killed everyone aboard (CVehicle::KillPedsInVehicle, CEventVehicleDied for each rider).
-    if(car.wrecked&&!rider.diedInSeat&&this.crowd.spawnDead){void Promise.resolve(this.crowd.spawnDead(rider.modelRef,spot,car.heading(),rider.gang,!!rider.follow)).catch(()=>{});return;}
     // ComputeResponseLeaderExitedCar gives followers CTaskComplexLeaveCar with bSensibleLeaveCar off: nobody waits for
     // the car to slow (GroupEventHandler.cpp:344-349). One still too fast to step out of is rolled out of
     // (CTaskSimpleCarJumpOut) with its move speed, by the seat's side.
     const v=car.car.body.linvel(),rollout=rider.diedInSeat||car.canStepOut()?undefined:{velocity:{x:v.x,z:v.z},clip:(rider.seat===2?'car_rollout_lhs':'car_rollout_rhs') as 'car_rollout_lhs'|'car_rollout_rhs'};
-    void Promise.resolve(this.crowd.spawnPassenger(rider.modelRef,spot,car.heading(),rider.follow,rider.keep,rollout)).catch(()=>{});
+    if(!rider.diedInSeat)this.passengerExitPositions.set(rider,()=>spot);
+    void Promise.resolve(this.crowd.spawnPassenger(rider.modelRef,spot,car.heading(),rider.follow,rider.keep,rollout,position=>{
+     if(!rider.diedInSeat)this.passengerExitPositions.set(rider,position);
+    })).then(spawned=>{if(!spawned)this.passengerExitPositions.delete(rider);},error=>{
+     this.passengerExitPositions.delete(rider);
+     this.error=`Passenger could not exit: ${String(error)}`;
+    });
    }
   }
   private passengerCar?:WorldCar;
@@ -422,7 +474,7 @@ export class CarEntry {
   // and the entry fails as "moving too fast". A driver nearly at rest is therefore held from the button press on
   // (authored); a car still going faster than that is left to drive on, as before.
   if(!car.occupied&&!car.driverOut&&car.autopilot&&car.speed2D()<=HOLD_FROM_PRESS_SPEED)car.holdForEntry=true;
-  this.phase='approach';this.time=this.approachTime=0;this.bestDistance=Infinity;this.stall=0;this.message=undefined;this.quitAfterDoor=false;return true;
+  this.phase='approach';this.time=this.approachTime=0;this.bestDistance=Infinity;this.stall=0;this.waitingAtDoor=false;this.message=undefined;this.quitAfterDoor=false;return true;
  }
  /** CTaskComplexLeaveCar for the seated player: step out, jump out, or hold the handbrake until one is possible. */
  exit(){
@@ -491,9 +543,8 @@ export class CarEntry {
   for(const name of [...RIDE_SETS.flat(),'DRIVEBY_L','DRIVEBY_R','DRIVEBYL_L','DRIVEBYL_R','CAR_LB','getup_front',CRAWL_OUT]){const clip=this.clips.ped(name);if(clip)out[name.toLowerCase()]=clip;}
   return out;
  }
- openDoor(car:WorldCar,door:number,kind:DoorAnimKind,time:number,group:number){
-  if(car.doorMissing(door))return;
-  const ratio=nativeDoorAnimRatio(car.animGroup,kind,time,car.doors[door].ratio,group);if(ratio!==undefined)car.openDoor(door,ratio);
+ private animatePlayerDoor(car:WorldCar,kind:DoorAnimKind,group:number){
+  car.animatePedDoor(this.door,kind,this.time,group,this.onPlayerDoorSound);
  }
  /** Controls that run the player to the chosen door (CTaskComplexGoToCarDoorAndStandStill: PEDMOVE_RUN, radius 0.5, 50 m, 30 s). */
  approach(dt:number,controls:Controls,input:{x:number;y:number;quit:boolean}):Controls{
@@ -510,9 +561,11 @@ export class CarEntry {
   // CCarEnterExit::IsPlayerToQuitCarEnter requires steering away from the door and the car.
   const c=Math.cos(controls.cameraYaw),s=Math.sin(controls.cameraYaw),inputX=input.x*c-input.y*s,inputZ=-input.x*s-input.y*c;
   const centre=car.car.body.translation(),awayFromCar=inputX*(centre.x-p.x)+inputZ*(centre.z-p.z)<0;
-  if(local)this.approachTime+=dt;
+  if(local&&!this.waitingAtDoor)this.approachTime+=dt;
   const timeExpired=this.approachTime>CAR_DOOR_SEEK_SECONDS,inRange=carDoorInRange(p,centre);
-  if(Math.hypot(inputX,inputZ)>.1&&inputX*dx+inputZ*dz<0&&awayFromCar||timeExpired||!inRange||car.wrecked){this.cancelReason=timeExpired?'time':!inRange?'far':car.wrecked?'wrecked':'steer';this.cancel();return controls;}
+  const steerAway=Math.hypot(inputX,inputZ)>.1&&inputX*dx+inputZ*dz<0&&awayFromCar;
+  const reason=car.wrecked?'wrecked':!this.waitingAtDoor&&timeExpired?'time':!this.waitingAtDoor&&!inRange?'far':steerAway?'steer':undefined;
+  if(reason){this.cancelReason=reason;this.cancel();return controls;}
   if(!local){
    // The door's stand point depends on the entry clip. Wait for the download before timing the approach.
    if(!this.entryClipLoad){this.message=this.error='The car animations could not load.';this.cancel();}
@@ -520,15 +573,18 @@ export class CarEntry {
   }
   // CTaskComplexEnterCar: a door another ped is using (a driver still climbing out) is waited for at the door
   // (TASK_SIMPLE_CAR_WAIT_FOR_DOOR_NOT_TO_BE_IN_USE). An NPC leaves by his own seat's door.
-  const doorBusy=this.npcs.some(n=>n.car===car&&!n.done&&(n.seat?'right':'left')===this.side);
+  const doorBusy=this.isDoorInUse(car,this.door);
   const heightGap=p.y+PED_ORIGIN_HEIGHT-target.y;
   const approach=carDoorApproach(distance,heightGap,this.sim.player.speed*dt);
-  if(approach==='reached'){if(!doorBusy)this.doorReached();return {...controls,x:0,y:0,jump:false,sprint:false};}
+  if(this.waitingAtDoor||approach==='reached'){
+   this.waitingAtDoor=doorBusy;if(!doorBusy)this.doorReached();
+   return {...controls,x:0,y:0,jump:false,sprint:false};
+  }
   // A door drifting away with its car (a hovercraft sliding on land) is chased, not counted as a blocked way.
   if(approach!=='missed'&&(distance<this.bestDistance-.05||car.speed2D()>.001)){this.bestDistance=distance;this.stall=0;}
   // The stall clock waits while CJ is off the ground: a press that came mid-jump, or a kerb on the way, is not a blocked door.
   else if(approach==='missed'||!doorBusy&&(this.stall=approachStall(this.stall,dt,this.sim.player.grounded))>1.2){
-   if(distance<1.2&&Math.abs(heightGap)<2)this.doorReached();
+   if(distance<1.2&&Math.abs(heightGap)<2){this.waitingAtDoor=doorBusy;if(!doorBusy)this.doorReached();}
    else{this.message='The way to the door is blocked.';this.cancelReason='blocked';this.cancel();}
    return {...controls,x:0,y:0,jump:false};
   }
@@ -696,7 +752,7 @@ export class CarEntry {
    const who=leaving??this.frontPassengerOf?.(car);if(kind==='jacked')this.onPassengerDragged?.(car);
    if(!onOut)who?.scriptExit?.begin();
    if(who?.populationSeat)this.onPopulationExit?.(who.populationSeat);
-   this.npcs.push({car,clip,time:0,kind,done:false,who,seat,wait});this.onJackStart?.(car,who);return true;
+   this.npcs.push({car,clip,time:0,kind,done:false,onOut,who,seat,wait});this.onJackStart?.(car,who);return true;
   }
   const who=leaving??this.driverOf?.(car);
   if(!onOut)who?.scriptExit?.begin();
@@ -707,9 +763,9 @@ export class CarEntry {
  }
  /** CTaskComplexLeaveAnyCar for an NPC driver (a CEventVehicleOnFire response): the car stops, the driver plays his
   * get-out clip and `onOut` places him at the door. False when the car has no exit clip. */
- evictDriver(car:WorldCar,onOut:(position:V3,heading:number)=>void){
+ evictDriver(car:WorldCar,onOut:(position:V3,heading:number)=>void,who?:LeavingDriver){
   if(car.driverOut||this.npcs.some(n=>n.car===car&&!n.done&&!n.seat))return false;
-  if(this.startNpc(car,'getOut',onOut))return true;
+  if(this.startNpc(car,'getOut',onOut,0,who))return true;
   // The car's exit clips have not been read yet (a van or bus group nobody has used): ask for them, and set the driver
   // out at his door now rather than leave him in a seat his decision (fire, road rage, flight) has already left.
   void this.clips.load(car.animGroup).catch(()=>{});
@@ -774,8 +830,15 @@ export class CarEntry {
  private endNpcMotion(npc:NonNullable<CarEntry['npc']>){
   npc.done=true;
   if(npc.scriptExit&&npc.seat!==0)return;
-  if(this.car!==npc.car||!this.phase)npc.car.holdForEntry=false;
+  if(this.car!==npc.car||!this.phase||(this.phase==='approach'&&npc.kind==='jacked'&&npc.onOut))npc.car.holdForEntry=false;
   if(npc.seat===0)npc.car.driverLeaving=false;
+ }
+ dragAmbientDriver(car:WorldCar,who:LeavingDriver,onOut:(at:V3,heading:number,clip:{key:string;clip:NativeAnimation})=>void){
+  if(car.disposed||car.wrecked||car.occupied||car.driverOut||who.cantBeDraggedOut||
+   this.npcs.some(n=>n.car===car&&!n.done&&n.seat===0))return;
+  const clip=this.slotFor(car,VEHICLE_ANIM.jackedLHS);if(!clip)return;
+  if(!this.startNpc(car,'jacked',(at,heading)=>onOut(at,heading,clip),0,who))return;
+  return ()=>this.npcs.some(n=>n.car===car&&n.kind==='jacked'&&!n.done&&n.who===who);
  }
  /** CTaskSimpleCarSetPedSlowDraggedOut: the victim lands at the jacked clip's end offset (2D) with its Z on the ground. */
  private stepNpc(dt:number){
@@ -795,11 +858,17 @@ export class CarEntry {
  private stepOneNpc(npc:NonNullable<CarEntry['npc']>,dt:number){
   npc.time+=dt;
   const door=npc.seat===0?DOOR.leftFront:PASSENGER_SEATS[npc.seat-1].door;
-  if(npc.kind==='jacked'&&!(this.car===npc.car&&this.phase==='pullout'))this.openDoor(npc.car,door,'jacked',npc.time,npc.clip.group);
-  if(npc.kind==='getOut')this.openDoor(npc.car,door,'getOut',npc.time,npc.clip.group);
+  if(npc.kind==='jacked'&&!(this.car===npc.car&&this.phase==='pullout'))npc.car.animatePedDoor(door,'jacked',npc.time,npc.clip.group);
+  const who=npc.who;
+  if(npc.kind==='getOut')npc.car.animatePedDoor(door,'getOut',npc.time,npc.clip.group,who&&this.onNpcDoorSound?level=>{
+   const local=this.npcDoorPoint(npc);
+   if(local)this.onNpcDoorSound?.(who.soundSource??who,level,npc.car.worldPoint(local));
+  }:undefined);
   if(npc.time<npc.clip.clip.duration)return;
   // The car stays held while the player who dragged the driver out is still climbing in.
   this.endNpcMotion(npc);
+  // CarSetPedSlowDraggedOut clears the duty flag when the officer leaves the driver's seat, not when CJ boards.
+  if(npc.kind==='jacked'&&npc.seat===0&&who?.officer&&LAW_ENFORCEMENT_MODELS.has(npc.car.modelId))npc.car.lawEnforcer=false;
   if(npc.scriptExit||npc.kind==='jacked'&&!npc.onOut)npc.held=HELD_SECONDS;
   const local=this.npcDoorPoint(npc);if(!local){npc.scriptExit?.cancel();npc.held=undefined;return;}
   const end=clipRootEnd(npc.clip.clip),base=npc.car.worldPoint(npc.kind==='jacked'?{x:local.x+end.x,y:local.y+end.y,z:local.z}:local),ground=this.ground(base,npc.car)??base.y-1;
@@ -811,6 +880,15 @@ export class CarEntry {
   else if(npc.seat===0||npc.seat===1)this.onDriverOut?.(npc.car,at,heading,npc.kind==='jacked'?{key:npc.clip.key,clip:npc.clip.clip}:undefined,npc.who,npc.seat);
  }
  npcPose():NpcPose|undefined{return this.npcPoses()[0]?.pose;}
+ *populationExits(){
+  for(const {car,done,who} of this.npcs)
+   if(!done&&!car.disposed&&who&&!who.scriptExit)yield {car,who};
+ }
+ exitingOccupantPosition(source:object){
+  const npc=this.npcs.find(n=>!n.done&&!n.car.disposed&&n.who?.damageSource===source);
+  const local=npc&&this.npcDoorPoint(npc);
+  if(npc&&local)return npc.car.worldPoint(local);
+ }
  /** Every NPC still leaving a car, with its clip. */
  npcPoses():{pose:NpcPose;clip:{key:string;clip:NativeAnimation}}[]{
   const out:{pose:NpcPose;clip:{key:string;clip:NativeAnimation}}[]=[];
@@ -840,10 +918,10 @@ export class CarEntry {
   switch(this.phase){
    case 'align':if(finished)this.afterAlign();break;
    case 'locked':if(finished){this.message='This car is locked.';this.cancel();}break;
-   case 'open':this.openDoor(car,this.door,'open',this.time,group);if(finished){car.openDoor(this.door,1);this.afterOpen();}break;
-   case 'pullout':this.openDoor(car,this.door,'pullout',this.time,group);if(finished){if(this.quitAfterDoor)this.quit();else this.beginGetIn();}break;
+   case 'open':this.animatePlayerDoor(car,'open',group);if(finished){car.openDoor(this.door,1);this.afterOpen();}break;
+   case 'pullout':this.animatePlayerDoor(car,'pullout',group);if(finished){if(this.quitAfterDoor)this.quit();else this.beginGetIn();}break;
    case 'getIn':if(finished)this.afterGetIn(input.pedal);break;
-   case 'closeInside':this.openDoor(car,this.door,'closeInside',this.time,group);if(finished){if(!car.doors[this.door].closed)car.openDoor(this.door,0);this.afterCloseInside();}break;
+   case 'closeInside':this.animatePlayerDoor(car,'closeInside',group);if(finished){if(!car.doors[this.door].closed)car.openDoor(this.door,0);this.afterCloseInside();}break;
    // CTaskComplexEnterCar orders the driver out and starts CTaskSimpleCarShuffle at once: CJ slides across while the
    // driver climbs out, holding the last frame only if he gets there first.
    case 'shuffle':if(finished){if(this.npcs.some(n=>!n.done&&n.kind==='getOut'&&n.car===car))this.time=previous;else this.setIn();}break;
@@ -852,13 +930,13 @@ export class CarEntry {
     // CTaskSimpleCarWaitToSlowDown ends once the car can be left; a get-out with no room then gives the car back
     // (a blocked car must not keep its driver pinned with the handbrake on and no controls).
     if(car.canStepOut()){if(!this.beginGetOut())this.backToSeat(car);}else if(car.canJumpOut(dt))this.beginJumpOut();break;
-   case 'getOut':if(this.doorExisted&&this.upright(car))this.openDoor(car,this.door,'getOut',this.time,group);if(finished)this.afterGetOut(input.moving);break;
+   case 'getOut':if(this.doorExisted&&this.upright(car))this.animatePlayerDoor(car,'getOut',group);if(finished)this.afterGetOut(input.moving);break;
    case 'closeOutside':
-    this.openDoor(car,this.door,'closeOutside',this.time,group);if(finished){if(!car.doors[this.door].closed)car.openDoor(this.door,0);this.finishOnFoot();}break;
+    this.animatePlayerDoor(car,'closeOutside',group);if(finished){if(!car.doors[this.door].closed)car.openDoor(this.door,0);this.finishOnFoot();}break;
    case 'jumpOut':{
     if(!this.setOut){
      // m_initialVehSpeed decays from the clip's start, while the ped is still in the car.
-     if(this.time<=JUMP_OUT_SET_OUT){this.jumpSpeed*=Math.pow(.96,(this.time-previous)*50);if(this.doorExisted)this.openDoor(car,this.door,'rollout',this.time,group);break;}
+     if(this.time<=JUMP_OUT_SET_OUT){this.jumpSpeed*=Math.pow(.96,(this.time-previous)*50);if(this.doorExisted)this.animatePlayerDoor(car,'rollout',group);break;}
      this.setOut=true;
      const world=car.worldPoint(this.doorPoint(car,this.side,1)!),ground=this.ground(world,car),heading=car.heading()+(this.upright(car)?0:Math.PI);
      car.setPedOut({x:world.x,y:Math.max(ground??world.y-1,world.y-1)+.03,z:world.z},heading);car.driverless=true;car.engineRunning=false;if(!car.doorMissing(this.door))car.setDoorOpen(this.door);
@@ -881,7 +959,7 @@ export class CarEntry {
    case 'getUp':if(finished){this.phase=undefined;this.car=undefined;}break;
    case 'crawlOut':if(finished){car.driverless=true;this.finishOnFoot();}break;
    case 'draggedOut':{
-    if(this.doorExisted&&this.upright(car))this.openDoor(car,this.door,'jacked',this.time,group);
+    if(this.doorExisted&&this.upright(car))this.animatePlayerDoor(car,'jacked',group);
     if(!finished||!clip)break;
     const local=this.doorPoint(car,'left',0);
     const end=clipRootEnd(clip.clip),base=local?car.worldPoint({x:local.x+end.x,y:local.y+end.y,z:local.z}):car.worldPoint({x:-1.4,y:0,z:0}),ground=this.ground(base,car)??base.y-1;

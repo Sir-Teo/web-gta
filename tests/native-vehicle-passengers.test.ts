@@ -1,5 +1,10 @@
 import {expect,test} from 'vitest';
-import {maximumPassengersFromDoors} from '../src/simulation/nativeVehiclePassengers';
+import {isStoppedForBusBoarding,maximumPassengersFromDoors} from '../src/simulation/nativeVehiclePassengers';
+
+test('a bus is not stopped for boarding if its full velocity exceeds a quarter unit per second',()=>{
+ expect(isStoppedForBusBoarding({x:.15,y:.2,z:0})).toBe(true);
+ expect(isStoppedForBusBoarding({x:.15,y:.201,z:0})).toBe(false);
+});
 import {getATanOfXY} from '../src/simulation/ScmMission';
 
 const car=(modelId:number,doors:number,extra:object={})=>({modelId,type:'car',doors,tandemSeats:false,rearSeat:false,...extra});

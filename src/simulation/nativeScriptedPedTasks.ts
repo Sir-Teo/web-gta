@@ -29,7 +29,7 @@ export type ScriptedPedOrder=
  /** CTaskComplexGoToPointAndStandStill, or its Timed form when `seconds` is finite: walk, run or sprint (eMoveState)
   * straight at a point in the script's coordinates until within `radius`, then stand. The timed form puts a ped that
   * has not arrived when its time runs out on the point. A `z` at or below MAP_Z_LOW_LIMIT means "on the ground". */
- |{kind:'goToPoint';x:number;y:number;z:number;moveState:number;radius:number;moveStateRadius:number;seconds:number}
+ |{kind:'goToPoint';x:number;y:number;z:number;moveState:number;radius:number;moveStateRadius:number;seconds:number;mapAttractor?:boolean}
  /** CTaskComplexKillPedOnFoot: attack a ped (a script handle, the player's included) until it is dead or gone, or for
   * `seconds`. */
  |{kind:'killPed';target:number;seconds:number}
@@ -39,6 +39,8 @@ export type ScriptedPedOrder=
   * or let go), for `seconds` when the script gives a time. */
  |{kind:'playAnim';file:string;name:string;loop:boolean;keepLastFrame:boolean;seconds:number;
   finishFade?:boolean;
+  giveCPR?:boolean;
+  onClipFinished?:()=>void;
   /** A held last frame is let go when the time runs out rather than kept (CTaskSimpleHandsUp). */
   release?:boolean;
   /** TASK_PLAY_ANIM_NON_INTERRUPTABLE: the clip's task refuses an abort short of an immediate one, so an event

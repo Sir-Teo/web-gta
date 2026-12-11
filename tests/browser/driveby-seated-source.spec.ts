@@ -1,30 +1,37 @@
 import {test,expect} from '@playwright/test';
 import {writeFileSync} from 'node:fs';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stageGroveStreet} from './freeRoam';
 
-test('a mounted NPC hit names its attacker after the damaged rider gets out',async({page})=>{
+for(const [response,title] of [
+ [911,'a mounted NPC hit names its attacker after the damaged rider gets out'],
+ [927,'a seated witness can make its driver flee by car'],
+ [726,'a seated witness with FleeScene pursues the attacker instead of cruising'],
+ [729,'a seated witness with KillPed pursues the attacker'],
+] as const)test(title,async({page})=>{
  const errors:string[]=[];
  page.on('pageerror',error=>errors.push(error.message));
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
  await endStoryMission(page);
+ await stageGroveStreet(page);
  const cars=await page.evaluate(()=>{
   const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position;
-  return [8,17].map(dx=>m.vehicles.create(492,{x:p.x+dx,y:-p.z,z:p.y+1},0));
+  return [8,17].map(dz=>m.vehicles.create(492,{x:p.x,y:-p.z+dz,z:p.y+1},0));
  });
  await page.waitForFunction(cars=>cars.every(car=>(window as any).__game.missionForProfiling().vehicles.entity(car)?.car.body.isEnabled()),cars);
  const peds=await page.evaluate(cars=>{
   const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
   for(const car of cars)w.freezeVehiclePosition(car,true);
-  return {victim:m.peds.createInCar(4,'MALE01',cars[0],'driver'),attacker:m.peds.createInCar(7,'MALE01',cars[1],0)};
+  return {victim:m.peds.createInCar(4,'MALE01',cars[0],'driver'),witness:m.peds.createInCar(4,'MALE01',cars[0],0),attacker:m.peds.createInCar(7,'MALE01',cars[1],0)};
  },cars);
  await page.waitForFunction(({victim,attacker})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),rider=m.peds.entity(victim);
   return !!rider&&!!m.peds.entity(attacker)&&g.weapons().seatedPeds().some((seat:any)=>seat.rider===rider&&seat.head);
  },peds);
- const result=await page.evaluate(async({peds,cars})=>{
+ const result=await page.evaluate(async({peds,cars,response})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),w=g.weapons(),world=m.runtime.world;
-  const {victim,attacker}=peds,rider=m.peds.entity(victim),shooter=m.peds.entity(attacker),own=m.vehicles.entity(cars[1]);
+  const {victim,witness,attacker}=peds,rider=m.peds.entity(victim),shooter=m.peds.entity(attacker),other=m.peds.entity(witness),own=m.vehicles.entity(cars[1]);
+  world.setPedSuffersCriticalHits(victim,false);
   const target=w.seatedPeds().find((seat:any)=>seat.rider===rider),head={...target.head,y:target.head.y+.1};
   const directions=Array.from({length:8},(_,i)=>({x:Math.cos(i*Math.PI/4),y:0,z:Math.sin(i*Math.PI/4)}));
   const contact=directions.map(direction=>{
@@ -33,22 +40,113 @@ test('a mounted NPC hit names its attacker after the damaged rider gets out',asy
    return g.pedestrians().seatedShot(from,direction,20,own,shot?.collider.parent(),{distance:shot?.timeOfImpact??20,tyre:false,shooter});
   }).find(hit=>hit?.victim===rider);
   if(!contact)throw Error('No clear hit on the mission driver.');
-  world.setPedSuffersCriticalHits(victim,false);
   const before=rider.health;
+  other.decisionMaker=4;other.armour=40;
+  const group=world.createGroup();world.setGroupLeader(group,attacker);world.setGroupMember(group,witness);
+  contact.hit(5,28);
+  const grouped=world.getCharHighestPriorityEvent(witness);
+  world.removeGroup(group);
   contact.hit(30,28);
-  const result={before,health:rider.health,source:world.pedLastDamagedBy(victim)?.ped,weapon:world.pedLastWeaponDamage(victim)};
+  const result={before,health:rider.health,source:world.pedLastDamagedBy(victim)?.ped,weapon:world.pedLastWeaponDamage(victim),
+   grouped,witness:{event:world.getCharHighestPriorityEvent(witness),health:other.health,armour:other.armour}};
+  const defaultDecision=m.decisionMaker.bind(m);
+  m.decisionMaker=(slot:number)=>slot===99?new Map([[9,[{task:response,chances:[100,100,100,100],inVehicle:true,onFoot:false}]]]):defaultDecision(slot);
+  other.decisionMaker=99;
+  contact.hit(5,28);
   const at=m.vehicles.positionOf(cars[0]);
-  world.warpPedFromCarToCoord(victim,at.x+3,at.y,at.z);
-  return result;
- },{peds,cars});
+  const drive=m.world.scriptVehicleAutopilotFields(other.car);
+  if(response===911)world.warpPedFromCarToCoord(victim,at.x+3,at.y,at.z);
+  return {...result,drive};
+ },{peds,cars,response});
  expect(result.health).toBeLessThan(result.before);
- expect(result).toMatchObject({source:peds.attacker,weapon:28});
+ expect(result).toMatchObject({source:peds.attacker,weapon:28,grouped:0,witness:{event:9,health:100,armour:40}});
+ if(response!==911){
+  expect(result.drive).toEqual({cruiseSpeed:40,drivingStyle:3});
+  if(response!==927){
+   const start=await page.evaluate(([car,source])=>{
+    const m=(window as any).__game.missionForProfiling(),at=m.vehicles.entity(car).car.body.translation();
+    const body=m.vehicles.entity(source).car.body,goal={x:at.x,y:at.y,z:at.z-30};
+    body.setTranslation(goal,true);
+    body.setNextKinematicTranslation(goal);
+    m.runtime.world.freezeVehiclePosition(car,false);
+    return {x:at.x,z:at.z};
+   },cars);
+   await expect.poll(()=>page.evaluate(({car,start})=>{
+    const m=(window as any).__game.missionForProfiling(),c=m.vehicles.entity(car),at=c.car.body.translation();
+    return Math.hypot(at.x-start.x,at.z-start.z);
+   },{car:cars[0],start})).toBeGreaterThan(.5);
+  }
+  await page.evaluate(({ped,car})=>{
+   const m=(window as any).__game.missionForProfiling(),at=m.vehicles.positionOf(car);
+   m.runtime.world.warpPedFromCarToCoord(ped,at.x+3,at.y,at.z);
+  },{ped:peds.witness,car:cars[0]});
+  await expect.poll(()=>page.evaluate(car=>{
+   const m=(window as any).__game.missionForProfiling();
+   return m.world.scriptVehicleAutopilotFields(m.vehicles.entity(car)).cruiseSpeed??null;
+  },cars[0])).not.toBe(40);
+  expect(errors).toEqual([]);
+  return;
+ }
  await expect.poll(()=>page.evaluate(({victim})=>{
   const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
   if(!m.peds.entity(victim)?.actor)return null;
   return {source:w.pedLastDamagedBy(victim)?.ped,weapon:w.pedLastWeaponDamage(victim)};
  },peds)).toEqual({source:peds.attacker,weapon:28});
+ await expect.poll(()=>page.evaluate(({witness,attacker})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),ped=m.peds.entity(witness);
+  if(!ped?.actor)return null;
+  const flee=ped.fleePlayer?.tracked,at=ped.actor.player.position;
+  const tracked=flee?.position(),source=m.peds.entity(attacker).car.body.translation();
+  return {safe:ped.fleePlayer?.safe,health:ped.health,armour:ped.armour,
+   tracking:!!tracked&&Math.hypot(tracked.x-source.x,tracked.z-source.z)<.01,
+   ran:flee!==undefined&&Math.hypot(at.x-flee.start.x,at.z-flee.start.z)>1};
+ },peds)).toEqual({safe:60,health:100,armour:40,tracking:true,ran:true});
  expect(errors).toEqual([]);
+});
+
+test('a passenger witnesses an accepted NPC hit on CJ without taking the wound',async({page})=>{
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);
+ const car=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position;
+  return m.vehicles.create(492,{x:p.x+8,y:-p.z,z:p.y+1},0);
+ });
+ await page.waitForFunction(car=>(window as any).__game.missionForProfiling().vehicles.entity(car)?.body.isEnabled(),car);
+ const witness=await page.evaluate(car=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),world=m.runtime.world;
+  world.freezeVehiclePosition(car,true);
+  world.warpPedIntoCar(1,car);
+  return m.peds.createInCar(4,'MALE01',car,0);
+ },car);
+ await page.waitForFunction(witness=>{
+  const g=(window as any).__game;
+  return !g.sim.playerCollider.isEnabled()&&!!g.missionForProfiling().peds.entity(witness);
+ },witness);
+ const result=await page.evaluate(({car,witness})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),world=m.runtime.world,w=g.weapons(),vehicle=m.vehicles.entity(car);
+  const other=m.peds.entity(witness);other.decisionMaker=4;other.armour=40;
+  // Sweep through the driver's head-height band; use the real seated collision and damage callback.
+  const p=g.sim.player.position;
+  let contact;
+  for(let y=p.y;y<=p.y+2&&!contact;y+=.05)for(let i=0;i<8&&!contact;i++){
+   const direction={x:Math.cos(i*Math.PI/4),y:0,z:Math.sin(i*Math.PI/4)};
+   const from={x:p.x-direction.x*6,y,z:p.z-direction.z*6};
+   const shot=w.npcBulletLine(from,direction,20);
+   const hit=g.pedestrians().seatedShot(from,direction,20,undefined,shot?.collider.parent(),
+    {distance:shot?.timeOfImpact??20,tyre:false,shooter:{pedType:'GANG1'}});
+   if(hit?.victim===g.sim.player)contact=hit;
+  }
+  if(!contact||!vehicle.occupied)throw Error('No mounted hit on CJ');
+  g.sim.playerCanBeDamaged=false;
+  contact.hit(5,28);
+  const rejected=world.getCharHighestPriorityEvent(witness);
+  g.sim.playerCanBeDamaged=true;
+  const before=g.sim.player.health;
+  const accepted=contact.hit(5,28);
+  return {rejected,accepted,playerHurt:g.sim.player.health<before,event:world.getCharHighestPriorityEvent(witness),health:other.health,armour:other.armour};
+ },{car,witness});
+ expect(result).toEqual({rejected:0,accepted:'hit',playerHurt:true,event:9,health:100,armour:40});
 });
 
 test('scripted drive-by keeps its ped type when hitting an ambient gang driver',async({page})=>{

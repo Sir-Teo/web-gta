@@ -219,7 +219,114 @@ test('CJ walks into his house and back out through the entry exits',async({page}
  expect(errors).toEqual([]);
 });
 
-test('police cars waiting outside a shop use the exit’s road paths',async({page})=>{
+test('the Los Santos bar loads its door roster during a live visit',async({page})=>{
+ test.skip(!interiorsPublished,'Requires published interiors.');test.setTimeout(90000);
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});await endStoryMission(page);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,1836,-1682,-100));
+ await page.waitForFunction(()=>{
+  const s=(window as any).__game.state();return s.player.grounded&&!s.terrainHold&&Math.abs(s.player.position.x-1836)<6;
+ },undefined,{timeout:30000});
+ await enterPublishedDoor(page,'BAR1');
+ await expect.poll(async()=>(await state(page)).lighting.area,{timeout:30000}).toBe(17);
+ await expect.poll(async()=>(await state(page)).pedestrians.roster).toEqual(['bfyri','ofyst','wfyst','wmyst','bmyri','bmyst','omost','omyst']);
+ await expect.poll(async()=>(await state(page)).fadeAlpha,{timeout:12000}).toBe(0);
+ const {player:{position:start}}=await state(page);
+ await page.keyboard.down('KeyW');
+ try{
+  await expect.poll(async()=>{
+   const {player:{position}}=await state(page);return Math.hypot(position.x-start.x,position.z-start.z);
+  }).toBeGreaterThan(.5);
+ }finally{await page.keyboard.up('KeyW');}
+ expect((await state(page)).lighting.area).toBe(17);
+});
+
+test('Ganton gym places an eligible civilian and clears interior pedestrians when CJ leaves',async({page})=>{
+ test.skip(!interiorsPublished,'Requires published interiors.');test.setTimeout(90000);
+ const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});await endStoryMission(page);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,2226,-1722,-100));
+ await page.waitForFunction(()=>{
+  const s=(window as any).__game.state();return s.player.grounded&&!s.terrainHold&&Math.abs(s.player.position.x-2226)<8&&s.pedestrians?.roster.length;
+ },undefined,{timeout:30000});
+ await page.evaluate(()=>{
+  const crowd=(window as any).__game.pedestrians(),refs=crowd.populationModelReferences();
+  // Hold one qualifying model in slot zero to isolate the gym transition from the exterior roster draw.
+  const model=['wmyjg','wmyst','bmyri'].find(name=>!refs.has(name));
+  if(!model)throw new Error('No unused gym fixture model');
+  crowd.roster.slots.fill(undefined);
+  crowd.roster.slots[0]=model;
+ });
+ await enterPublishedDoor(page,'GYM1');
+ await expect.poll(async()=>(await state(page)).lighting.area,{timeout:30000}).toBe(5);
+ const gymPeds=()=>page.evaluate(()=>(window as any).__game.pedestrians().people
+  .filter((ped:any)=>ped.areaCode===5&&!ped.mission).map((ped:any)=>({id:ped.id,maker:ped.decisionMaker,type:ped.pedType,height:ped.actor.player.position.y})));
+ await expect.poll(async()=>(await gymPeds()).length,{timeout:10000}).toBe(1);
+ const spawned=await gymPeds();
+ expect(spawned.every((p:any)=>p.maker===7&&/^CIV(MALE|FEMALE)$/.test(p.type)&&p.height>900)).toBe(true);
+ const jogger=await page.evaluate(async()=>{
+  const g=(window as any).__game,crowd=g.pedestrians(),model='wmyjg';
+  const choose=crowd.interiorCivilianModel;
+  const before=new Set(crowd.people.map((ped:any)=>ped.id));
+  crowd.interiorCivilianModel=()=>model;
+  try{
+   const added=await crowd.populateInterior(g.sim.player.position,5,1,false,()=>true);
+   const ped=crowd.people.find((p:any)=>p.modelRef===model&&!before.has(p.id));
+   return {added,model:ped?.modelRef,id:ped?.id,start:ped&&{...ped.actor.player.position},actual:ped&&[ped.walkSpeed,ped.runSpeed,ped.sprintSpeed],
+    expected:Object.values(crowd.catalog.walkcycleLocomotion('man').speeds)};
+  }finally{crowd.interiorCivilianModel=choose;}
+ });
+ expect(jogger).toMatchObject({added:1,model:'wmyjg'});
+ expect(jogger.actual).toEqual(jogger.expected);
+ await expect.poll(()=>page.evaluate(({id,start})=>{
+  const p=(window as any).__game.pedestrians().people.find((ped:any)=>ped.id===id);
+  const at=p?.actor.player.position;
+  return !!at&&Math.abs(at.y-start.y)<.3&&Math.hypot(at.x-start.x,at.z-start.z)>.6&&!p.target;
+ },{id:jogger.id,start:jogger.start}),{timeout:8000}).toBe(true);
+ const visitor=await page.evaluate(async start=>{
+  const {PED_ATTRACTOR}=await import('/src/assets/twoDEffect.ts' as string);
+  const g=(window as any).__game,crowd=g.pedestrians(),key='gym-visitor-look';
+  const query=crowd.spawnAttractorsNear;
+  const refs=crowd.populationModelReferences();
+  const model=['wmyst','bmyri','omyst'].find(name=>!refs.has(name)&&crowd.catalog.onFoot(name));
+  if(!model)throw new Error('No unused visitor fixture model');
+  crowd.roster.slots[0]=model;
+  // Stage an effect on the same grounded floor in the live gym.
+  crowd.spawnAttractorsNear=()=>[{key,objectHandle:0,type:PED_ATTRACTOR.lookAt,position:[start.x,-start.z,start.y],
+   forwardDir:[0,1,0],useDir:[0,1,0],queueDir:[1,0,0]}];
+  try{
+   const count=await crowd.spawnAttractorBatch(g.sim.player.position,1,{area:5,policeStation:false,canPublish:()=>true});
+   const ped=crowd.people.find((p:any)=>p.attract?.key===key);
+   if(count!==1||!ped)throw new Error('Gym visitor did not take the staged attractor');
+   return {id:ped.id,position:{...ped.actor.player.position}};
+  }finally{crowd.spawnAttractorsNear=query;}
+ },jogger.start);
+ await expect.poll(()=>page.evaluate(({id,position})=>{
+  const p=(window as any).__game.pedestrians().people.find((ped:any)=>ped.id===id);
+  const at=p?.actor.player.position;
+  return !!at&&!p.attract&&!p.target&&Math.abs(at.y-position.y)<.3&&Math.hypot(at.x-position.x,at.z-position.z)>.6;
+ },visitor),{timeout:12000}).toBe(true);
+ const dismountedCrew=await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.sim.player.position;
+  return g.pedestrians().spawnOfficer('lapd1',22,{...p,x:p.x+2},0,{unit:{},seat:1},60,false,undefined,undefined,
+   (cop:any)=>{cop.frozen=true;cop.areaCode=5;},undefined,true);
+ });
+ expect(typeof dismountedCrew).toBe('number');
+ const crewPresent=()=>page.evaluate(id=>(window as any).__game.pedestrians().people.some((ped:any)=>ped.id===id),dismountedCrew);
+ await expect.poll(async()=>(await state(page)).fadeAlpha,{timeout:12000}).toBe(0);
+ expect(await crewPresent()).toBe(true);
+ await page.evaluate(()=>{const g=(window as any).__game,p=g.sim.player.position;g.placePlayer(p.x,p.y,p.z-2.5);});
+ await expect.poll(async()=>(await state(page)).entryExits.state).toBe(0);
+ await page.evaluate(()=>{
+  const g=(window as any).__game,door=g.entryExits().pool.find((e:any)=>e.name==='GYM1'&&e.area===5),[x0,y0,x1,y1]=door.rect;
+  g.placePlayer((x0+x1)/2,door.entranceZ-.95,-(y0+y1)/2);
+ });
+ await expect.poll(async()=>(await state(page)).lighting.area,{timeout:30000}).toBe(0);
+ expect(await gymPeds()).toEqual([]);
+ expect(await crewPresent()).toBe(false);
+ expect(errors).toEqual([]);
+});
+
+test('police waiting outside a shop use the exit’s road paths and attack on foot',async({page})=>{
  test.skip(!interiorsPublished,'Requires published interiors.');test.setTimeout(90000);
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});await endStoryMission(page);
@@ -246,18 +353,31 @@ test('police cars waiting outside a shop use the exit’s road paths',async({pag
    if(car&&model===596&&Math.hypot(at.x-2074,at.z-1794)<30)w.waitingCars.push(car);
    return car;
   };
-  g.setWantedLevel(4);
+  g.sim.playerCanBeDamaged=false;g.setWantedLevel(4);
   return g.gameTimeMs() as number;
  });
  await page.waitForFunction(start=>(window as any).__game.gameTimeMs()-start>2600,dispatchStarted);
  expect(await page.evaluate(()=>(window as any).indoorDispatches)).toEqual([]);
  await page.evaluate(()=>{
   const g=(window as any).__game;
+  g.police().law.native.everybodyBackOff=true;
   const exit=g.entryExits().pool.find((e:any)=>e.name==='BARBERS'&&e.area===2),[x0,y0,x1,y1]=exit.rect;
   g.placePlayer((x0+x1)/2,exit.entranceZ-.95,-(y0+y1)/2);
  });
  await expect.poll(async()=>(await state(page)).lighting.area,{timeout:30000}).toBe(0);
  await expect.poll(()=>page.evaluate(()=>(window as any).waitingCars.some((car:{driverless:boolean})=>car.driverless)),{timeout:10000}).toBe(true);
+ const paused=await page.waitForFunction(()=>{
+  const crowd=(window as any).__game.pedestrians();
+  const cop=crowd.people.find((p:any)=>p.order?.exitAmbush&&p.order.safePauseUntil-crowd.clock<9);
+  return cop&&{id:cop.id,attacked:Number.isFinite(cop.gunFight?.lastAttack)};
+ },undefined,{timeout:15000});
+ const pausedCop=await paused.jsonValue();
+ expect(pausedCop.attacked).toBe(false);
+ await page.evaluate(()=>(window as any).__game.police().law.native.everybodyBackOff=false);
+ await expect.poll(()=>page.evaluate((id:number)=>{
+  const crowd=(window as any).__game.pedestrians();
+  return crowd.people.some((cop:any)=>cop.id===id&&cop.order?.exitAmbush&&cop.order.safePauseUntil===undefined&&cop.copWeapon==='pistol'&&!crowd.pursuers.has(cop)&&Number.isFinite(cop.gunFight?.lastAttack));
+ },pausedCop.id),{timeout:10000}).toBe(true);
  expect(errors).toEqual([]);
 });
 

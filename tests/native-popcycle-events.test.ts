@@ -1,14 +1,30 @@
-import {expect,test} from 'vitest';
-import {pedTypeAtLeastDealer,playerKilledADealer} from '../src/simulation/nativePopCycleEvents';
-import type {WorldZones,WorldZone} from '../src/assets/worldZones';
-const zone=(infoLabel:string,i:number,min:[number,number],max:[number,number]):WorldZone=>({infoLabel,textLabel:infoLabel,type:0,min:[min[0],min[1],-100],max:[max[0],max[1],500],level:0,line:0,source:'t',zoneInfoIndex:i});
-test('a player kill of a dealer (or any type from dealer up) takes one dealer strength off the zone he stands in',()=>{
+import {expect,test,vi} from 'vitest';
+import {pedTypeAtLeastDealer,playerKilledADealer,updateDealerStrengths} from '../src/simulation/nativePopCycleEvents';
+test('a player kill of a dealer (or any type from dealer up) reduces the current population zone strength',()=>{
  expect(pedTypeAtLeastDealer('DEALER')).toBe(true);expect(pedTypeAtLeastDealer('BUM')).toBe(true);expect(pedTypeAtLeastDealer('MISSION3')).toBe(true);
  expect(pedTypeAtLeastDealer('CIVMALE')).toBe(false);expect(pedTypeAtLeastDealer('GANG1')).toBe(false);expect(pedTypeAtLeastDealer(undefined)).toBe(false);
- const zones:WorldZones={navigation:[zone('SAN_AND',0,[-3000,-3000],[3000,3000]),zone('GAN',1,[2400,-1750],[2600,-1600])],map:[],infoLabels:['SAN_AND','GAN'],
-  population:[{popType:0,gangStrength:Array(10).fill(0),dealerStrength:0,races:15,noCops:false},{popType:0,gangStrength:Array(10).fill(0),dealerStrength:2,races:15,noCops:false}]};
- expect(playerKilledADealer(zones,{x:2500,y:-1700,z:10})).toBe(1);
- expect(playerKilledADealer(zones,{x:2500,y:-1700,z:10})).toBe(0);
- expect(playerKilledADealer(zones,{x:2500,y:-1700,z:10})).toBe(0);
- expect(playerKilledADealer(undefined,{x:0,y:0,z:0})).toBeUndefined();
+ const info={dealerStrength:2};
+ expect(playerKilledADealer(info)).toBe(1);
+ expect(playerKilledADealer(info)).toBe(0);
+ expect(playerKilledADealer(info)).toBe(0);
+ expect(playerKilledADealer(undefined)).toBeUndefined();
+});
+
+test('dealer recovery uses a raw zero draw only in eligible turf and skips the minute boundary',()=>{
+ const infos=[
+  {dealerStrength:0,gangStrength:[11,0,0]},
+  {dealerStrength:14,gangStrength:[0,0,11]},
+  {dealerStrength:3,gangStrength:[0,11,0]},
+  {dealerStrength:15,gangStrength:[11,0,0]},
+  {dealerStrength:1,gangStrength:[10,0,0,99]},
+ ];
+ const random=vi.fn(()=>0);
+ updateDealerStrengths(infos,true,true,60000,59999,random);
+ updateDealerStrengths(infos,true,false,60001,60000,random);
+ updateDealerStrengths(infos,false,true,60001,60000,random);
+ expect(random).not.toHaveBeenCalled();
+ random.mockReturnValueOnce(1/0x8000);
+ updateDealerStrengths(infos,true,true,60001,60000,random);
+ expect(random).toHaveBeenCalledTimes(3);
+ expect(infos.map(x=>x.dealerStrength)).toEqual([0,15,4,15,1]);
 });

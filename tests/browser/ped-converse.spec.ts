@@ -8,7 +8,8 @@ test('a ped answers the player\'s Y and N, and an insulted rival comes for him',
   sim.world.createCollider(RAPIER.ColliderDesc.cuboid(200,.5,200).setTranslation(2490,12,1680));
   sim.respawn={x:2490,y:12.55,z:1680};sim.resetPlayer();sim.world.step();sim.player.grounded=true;
   const crowd=new WorldPedestrians(sim,scene,base,()=>undefined,new WantedSystem()) as any;
-  const said:string[]=[];crowd.onGreet=()=>said.push('greet');crowd.onThreat=()=>said.push('threat');
+  let speaker:object|undefined;
+  const said:string[]=[];crowd.onGreet=(p:object)=>{if(p===speaker)said.push('greet');};crowd.onThreat=(p:object)=>{if(p===speaker)said.push('threat');};
   const tick=()=>{crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();for(const p of crowd.people)p.view.update(p.actor,1/60);};
   const standBeside=(p:any)=>{const q=p.actor.player.position;sim.player.position={x:q.x+2,y:q.y,z:q.z};sim.player.heading=-Math.PI/2;
    sim.playerBody.setTranslation({x:q.x+2,y:q.y+.9,z:q.z},true);sim.playerBody.setNextKinematicTranslation({x:q.x+2,y:q.y+.9,z:q.z});sim.world.step();};
@@ -22,7 +23,7 @@ test('a ped answers the player\'s Y and N, and an insulted rival comes for him',
    // Nobody within reach ahead: nothing is said.
    out.nobody=crowd.converse('yes',{range:.01});
    // A passer-by: one of the street's peds taken out of the gang and its party, with the normal decision maker.
-   const homie=await member(0);crowd.leaveParty(homie);homie.gang=undefined;homie.decisionMaker=2;for(let i=0;i<30;i++)tick();standBeside(homie);
+   const homie=await member(0);speaker=homie;crowd.leaveParty(homie);homie.gang=undefined;homie.decisionMaker=2;for(let i=0;i<30;i++)tick();standBeside(homie);
    out.yes=crowd.converse('yes',{range:4});
    const from={...homie.actor.player.position};let moved=0;
    for(let i=0;i<120;i++){tick();moved=Math.max(moved,Math.hypot(homie.actor.player.position.x-from.x,homie.actor.player.position.z-from.z));}
@@ -31,7 +32,7 @@ test('a ped answers the player\'s Y and N, and an insulted rival comes for him',
    standBeside(homie);out.no=crowd.converse('no',{range:4});
    let fist=false;for(let i=0;i<120;i++){tick();if(homie.view.reactionName==='fucku')fist=true;}
    out.noSaid=[...said];out.fist=fist;said.length=0;
-   const rival=await member(0);crowd.leaveParty(rival);for(let i=0;i<30;i++)tick();standBeside(rival);
+   const rival=await member(0);speaker=rival;crowd.leaveParty(rival);for(let i=0;i<30;i++)tick();standBeside(rival);
    out.insult=crowd.converse('no',{range:4});
    let came=false;for(let i=0;i<600&&!came;i++){tick();came=rival.retaliate>0;}
    out.came=came;out.rivalSaid=[...said];

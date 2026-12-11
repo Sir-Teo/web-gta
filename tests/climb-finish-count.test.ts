@@ -11,6 +11,8 @@ beforeAll(async()=>{await RAPIER.init();});
 const finish=(heightForAnim:number,standing:boolean)=>{
   const sim=new Simulation();
   try{
+    const sounds:number[]=[];
+    sim.onPlayerMovementSound=level=>sounds.push(level);
     sim.respawn={x:0,y:.03,z:0};sim.resetPlayer();
     sim.world.createCollider(RAPIER.ColliderDesc.cuboid(20,.5,20).setTranslation(0,-.5,0));sim.world.step();
     const c={x:0,y:0,cameraYaw:0,sprint:false,jump:false,handbrake:false} as any;
@@ -18,13 +20,14 @@ const finish=(heightForAnim:number,standing:boolean)=>{
     (sim as any).climbWorld={};
     (sim as any).climb={updateAnim(){},abort(){},process:()=>true,finished:true,standing,invalid:false,heightForAnim,heightForPos:heightForAnim};
     sim.step(1/60,c);
-    return {count:sim.climbsFinished,climbing:sim.climbing};
+    sim.step(1/60,c);
+    return {count:sim.climbsFinished,climbing:sim.climbing,sounds};
   }finally{sim.dispose();}
 };
 test('a climb that stands up or vaults counts as finished; an abort does not',()=>{
-  expect(finish(CLIMB.FINISHED,true)).toEqual({count:1,climbing:false});
-  expect(finish(CLIMB.FINISHED_V,false)).toEqual({count:1,climbing:false});
-  expect(finish(CLIMB.PULLUP,false)).toEqual({count:0,climbing:false});
+  expect(finish(CLIMB.FINISHED,true)).toEqual({count:1,climbing:false,sounds:[50]});
+  expect(finish(CLIMB.FINISHED_V,false)).toEqual({count:1,climbing:false,sounds:[50]});
+  expect(finish(CLIMB.PULLUP,false)).toEqual({count:0,climbing:false,sounds:[]});
 });
 
 test('a vault places CJ at the ledge without adding the snap to his speed',()=>{

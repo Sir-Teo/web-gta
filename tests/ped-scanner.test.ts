@@ -30,8 +30,25 @@ test('targeting uses the raised target point, inclusive 3D distance and a nonneg
 
 test('the world scan latches a finished death independently of removal age and corpse-hit animation restarts',()=>{
  const p=(x:number)=>({health:100,pedType:'CIVMALE',actor:{player:{position:{x,y:0,z:0},crouched:false}},view:{reactionPlayedOut:false}} as any),observer=p(0),target=p(2),player={health:100,position:{x:100,y:0,z:0}},world={people:[observer,target],sim:{player},playerPedScanner:new NativePedScanner()} as any;
- const step=()=> (WorldPedestrians.prototype as any).stepPedScanners.call(world),query=()=>WorldPedestrians.prototype.deadPedCandidates.call(world,observer);
+ const step=()=> (WorldPedestrians.prototype as any).stepPedScanners.call(world,[]),query=()=>WorldPedestrians.prototype.deadPedCandidates.call(world,observer);
  step();target.health=0;target.deadTime=100;step();expect(target.deathState).toBe('dying');expect(query()).toEqual([{position:{x:2,y:-0,z:1},ducking:false}]);
  target.view.reactionPlayedOut=true;step();expect(target.deathState).toBe('dead');target.view.reactionPlayedOut=false;target.deadTime=0;step();expect(target.deathState).toBe('dead');expect(query()).toHaveLength(1);
  for(let i=0;i<14;i++)step();expect(query()).toEqual([]);target.health=100;step();expect(target.deathState).toBeUndefined();expect(query()).toEqual([]);
+});
+
+test('the world vehicle scan uses the ped origin and includes non-car vehicles before the bus',()=>{
+ const observer={health:100,pedType:'CIVMALE',actor:{player:{position:{x:0,y:0,z:0}}}} as any;
+ const vehicle=(x:number,y:number)=>({car:{body:{translation:()=>({x,y,z:0})}}});
+ const blockers=Array.from({length:16},(_,i)=>vehicle(i/2,1)),bus=vehicle(8,1),edge=vehicle(0,16);
+ let pool=[bus,...blockers,edge];
+ const world={people:[observer],sim:{player:{health:100,position:{x:100,y:0,z:0}}},
+  playerPedScanner:new NativePedScanner(),scanVehicles:()=>pool};
+ const step=()=> (WorldPedestrians.prototype as any).stepPedScanners.call(world,[]);
+ step();
+ expect(observer.vehicleScanner.entities).toEqual(blockers);
+ pool=[bus,edge];
+ for(let i=0;i<16;i++)step();
+ expect(observer.vehicleScanner.entities).toEqual(blockers);
+ step();
+ expect(observer.vehicleScanner.entities).toEqual([bus]);
 });

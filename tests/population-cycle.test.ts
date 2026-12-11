@@ -34,9 +34,28 @@ test('pickPopulationCarModel draws a car group by its popcycle percentage and a 
  const seq=[0.1,0.9];expect(pickPopulationCarModel(row,groups,()=>seq.shift()??0,()=>true)).toBe(101);
  // r=0.8 crosses the first group's 75% into the second.
  const seq2=[0.8,0.3];expect(pickPopulationCarModel(row,groups,()=>seq2.shift()??0,()=>true)).toBe(200);
- // Nothing eligible after sixteen tries: undefined, and a weightless row never draws.
+ // Nothing eligible after sixteen tries; a nonzero roll misses all zero-weight buckets.
  expect(pickPopulationCarModel(row,groups,Math.random,()=>false)).toBeUndefined();
- expect(pickPopulationCarModel({...row,groups:Array(18).fill(0)},groups,Math.random,()=>true)).toBeUndefined();
+ expect(pickPopulationCarModel({...row,groups:Array(18).fill(0)},groups,()=>.5,()=>true)).toBeUndefined();
+});
+
+test('traffic uses inclusive integer buckets without renormalizing truncated weights',()=>{
+ const groups=Array.from({length:18},(_,index)=>({index,models:[100+index]}));
+ const row={line:1,zoneType:0,weekType:0 as const,timeIndex:0,maxPeds:5,maxCars:5,dealers:0,gangs:0,cops:0,other:100,groups:[0,40,55,...Array(15).fill(0)]};
+ expect(pickPopulationCarModel(row,groups,()=>0,()=>true)).toBe(100);
+ expect(pickPopulationCarModel(row,groups,()=>.405,()=>true)).toBe(101);
+ expect(pickPopulationCarModel(row,groups,()=>.415,()=>true)).toBe(102);
+ expect(pickPopulationCarModel(row,groups,()=>.995,()=>true)).toBeUndefined();
+});
+
+test('traffic retries sixteen models in only the chosen group',()=>{
+ const groups=Array.from({length:18},(_,index)=>({index,models:index===0?[100,101]:[200]}));
+ const row={line:1,zoneType:0,weekType:0 as const,timeIndex:0,maxPeds:5,maxCars:5,dealers:0,gangs:0,cops:0,other:100,groups:[50,50,...Array(16).fill(0)]};
+ let draws=0;
+ const seen:number[]=[];
+ expect(pickPopulationCarModel(row,groups,()=>draws++===0?.25:.75,model=>(seen.push(model),model===200))).toBeUndefined();
+ expect(draws).toBe(17);
+ expect(seen).toEqual(Array(16).fill(101));
 });
 
 test('the gang share of the zone cars is the popcycle gang column scaled by the summed gang strength, capped at a half',()=>{
@@ -75,12 +94,23 @@ test('popcycle ped targets follow Update: column times zone fraction, other damp
 });
 test('FindNewPedType orders the types by deficit, scaling chances under two by a random fraction, refusing types at -10',()=>{
  const targets={dealers:1,gangs:6,cops:2,other:8};
- expect(newPedTypeOrder(targets,{civilians:2,cops:0,dealers:0,gangs:0},()=>0.5)).toEqual(['civilian','gang','cop','dealer']);
+ expect(newPedTypeOrder(targets,{civilians:2,cops:0,dealers:0,gangs:0},()=>0.5)).toEqual(['gang','civilian','cop','dealer']);
  expect(newPedTypeOrder(targets,{civilians:8,cops:2,dealers:1,gangs:6},()=>0.5)).toEqual([]);
  expect(newPedTypeOrder(targets,{civilians:8,cops:0,dealers:0,gangs:6},()=>0.5,{cops:true})).toEqual(['dealer']);
  // A chance below two is scaled by the random fraction, so zero wipes it and the type drops out.
  expect(newPedTypeOrder(targets,{civilians:7,cops:0,dealers:0,gangs:0},()=>0)).toEqual(['gang','cop']);
- expect(newPedTypeOrder(targets,{civilians:7,cops:0,dealers:0,gangs:0},()=>1)).toEqual(['gang','cop','civilian','dealer']);
+ expect(newPedTypeOrder(targets,{civilians:7,cops:0,dealers:0,gangs:0},()=>1)).toEqual(['gang','cop','dealer','civilian']);
+});
+test('equal population deficits use the native dealer, gang, cop, civilian priority',()=>{
+ const living={civilians:0,cops:0,dealers:0,gangs:0};
+ expect(newPedTypeOrder({other:4,cops:4,gangs:4,dealers:4},living,()=>.5)).toEqual(['dealer','gang','cop','civilian']);
+ expect(newPedTypeOrder({other:4,cops:4,gangs:4,dealers:4},living,()=>.5,{gangs:true,cops:true})).toEqual(['dealer','civilian']);
+});
+test.each([[1,4],[4,3]])('indoor dealer suppression with deficit %i draws %i times',(dealers,expected)=>{
+ let draws=0;
+ const order=newPedTypeOrder({other:1,cops:0,gangs:0,dealers},{civilians:0,cops:0,gangs:0,dealers:0},()=>{draws++;return .5;},{dealers:true,cops:true,gangs:true});
+ expect(order).toEqual(['civilian']);
+ expect(draws).toBe(expected);
 });
 test('the gang to create members of is the one furthest below its share of the zone strength',()=>{
  expect(gangToCreateMembersOf([255,255,0],[0,0,0],4)).toBe(0);

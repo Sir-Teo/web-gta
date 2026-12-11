@@ -411,7 +411,7 @@ export interface ScmMissionWorld {
  territoryUnderControlPercentage():number;
  /* The peds a script creates. As with the cars, the browser cannot build one inside the command, so the host
   * is asked and the pool holds the handle until the model is loaded. */
- spawnScriptPed(pedType:number,model:number|string,position:{x:number;y:number;z:number}):Promise<unknown>;
+ spawnScriptPed(pedType:number,model:number|string,position:{x:number;y:number;z:number},leaving?:unknown):Promise<unknown>;
  /** CPopulation::AddPedInCar: the ped starts in a seat of a car the script already made, and rides there. */
  spawnScriptPedInCar(pedType:number,model:number|string,car:unknown,seat:number|'driver'):Promise<unknown>;
  /** The same with the occupation CPopulation::ChooseCivilianOccupationForVehicle would have picked for that car. */
@@ -467,7 +467,7 @@ export interface ScmMissionWorld {
  scriptPedArrested?(ped:unknown):boolean;
  /** CPedIntelligence's highest-priority event since the scripts last ran (0 for none), and the clearing of every
   * mission ped's once they have. */
- scriptPedHighestEvent?(ped:unknown):number;
+ scriptPedHighestEvent?(ped:unknown):{type:number;priority:number}|undefined;
  clearScriptPedEvents?():void;
  /** TASK_COMPLEX_ENTER_CAR_AS_DRIVER/_AS_PASSENGER or GO_TO_CAR_DOOR_AND_STAND_STILL active: a script ped's, or the player's
   * (undefined ped). */
@@ -515,6 +515,7 @@ export interface ScmMissionWorld {
  scriptPedWeapon(ped:unknown):{type:number;ammo:number}|undefined;
  setScriptPedAmmo(ped:unknown,ammo:number):void;
  setScriptPedFrozen(ped:unknown,frozen:boolean):void;
+ setScriptPedWantedByPolice?(ped:unknown,wanted:boolean):void;
  scriptPedInAir(ped:unknown):boolean;
  scriptPedArea(ped:unknown):number;
  /** CPhysical::m_pEntityIgnoredCollision of a script ped: a script object's, or a map object's by its placement key, or
@@ -1983,7 +1984,13 @@ export class ScmMission {
    // CEventGlobalGroup::GetSoundLevel (reversed) over the last frame's quiet sounds: every source's for -1, else the
    // ped's own (only CJ's footsteps are reported yet).
    // GET_CHAR_HIGHEST_PRIORITY_EVENT (iOS 0x1001fb880): the event type the ped's intelligence holds at +0x17d.
-   getCharHighestPriorityEvent:handle=>handle===PLAYER_PED_HANDLE?0:this.world.scriptPedHighestEvent?.(this.livePed(handle))??0,
+   getCharHighestPriorityEvent:handle=>{
+    if(handle===PLAYER_PED_HANDLE)return 0;
+    const seat=this.seatedPedEvents.get(handle);
+    if(seat&&!this.peds.entity(handle)&&this.peds.exists(handle)&&!this.peds.settledFor(handle))return seat.type;
+    const foot=this.world.scriptPedHighestEvent?.(this.livePed(handle));
+    return seat&&seat.priority>=(foot?.priority??0)?seat.type:foot?.type??0;
+   },
    getSoundLevelAtCoords:(handle,x,y,z)=>globalSoundLevel(this.soundEvents,handle===-1?undefined:handle===PLAYER_PED_HANDLE?'player':this.livePed(handle),{x,y,z}),
    pedIsHoldingObject:(handle,object)=>{if(handle!==PLAYER_PED_HANDLE)this.livePed(handle);return this.heldObjectOf(handle)?.handle===object||this.heldObjectOf(handle,true)?.handle===object;},
    // TASK_PICK_UP_SECOND_OBJECT and DROP_SECOND_OBJECT: CTaskSimpleHoldEntity on the ped's second partial slot, so a
@@ -2002,7 +2009,7 @@ export class ScmMission {
    // bHeadStuckInCollision's head loss: the browser never takes a ped's head, so none is missing.
    pedHeadIsMissing:handle=>{if(handle!==PLAYER_PED_HANDLE)this.livePed(handle);return false;},
    enableEntryExitPlayerGroupWarping:(x,y,radius,on)=>{this.world.setEntryExitGroupWarping?.(x,y,radius,on);},
-   // CInteriorManager_c::ActivatePeds: kept; the browser makes no interior peds of its own yet.
+   // CInteriorManager_c::ActivatePeds is separate from the one-shot entry/exit population fill.
    activateInteriorPeds:on=>{this.runtime.game.interiorPedsActive=on;},
    // CPed::Say: the speech banks and CAEPedSpeechAudioEntity's contexts are not ported, so nothing is said and the
    // sound comes back as -1.
@@ -2097,7 +2104,7 @@ export class ScmMission {
    // CWorld::FindGroundZFor3DCoord looks down from the point itself rather than from a thousand above, and answers
    // 0 where it meets nothing.
    groundZFor3DCoord:(x,y,z)=>this.world.groundLevel(x,y,z)??0,
-   // CREATE_RANDOM_CHAR: the game picks the model, which is the one the zone's own roster would have used.
+   // CREATE_RANDOM_CHAR asks the host for a civilian model, separately from ambient spawning.
    createRandomChar:(x,y,z)=>{
     const model=this.world.randomCivilianModel();
     if(model===undefined)throw new UnsupportedScmCommand(-1,0,'A_RANDOM_PED_THE_ZONE_CANNOT_YET_SUPPLY','');
@@ -2399,9 +2406,11 @@ export class ScmMission {
    // GET_NAME_OF_ZONE (the reference leaves it a todo): the text label of the smallest navigation zone at the point.
    getNameOfZone:(x,y,z)=>worldZoneAt(this.zones,[x,y,z],true).textLabel,
    getNameOfInfoZone:(x,y,z)=>worldZoneAt(this.zones,[x,y,z],false).infoLabel,
-   // bWantedByPolice and bDruggedUp are kept on the handle. AUTHORED: nothing reads them yet (the cops' kill-criminal
-   // task that would chase a ped wanted by the police is not the browser's).
-   setPedWantedByPolice:(handle,state)=>{this.pedFlag(handle).wantedByPolice=state;},
+   // CPed::bWantedByPolice is independent of CWanted's star level.
+   setPedWantedByPolice:(handle,state)=>{
+    if(handle===PLAYER_PED_HANDLE)this.pedFlag(handle).wantedByPolice=state;
+    else this.host('setScriptPedWantedByPolice','SET_CHAR_WANTED_BY_POLICE')(this.livePed(handle),state);
+   },
    // bIgnoreHeightDifferenceFollowingNodes (PedCommands.cpp, reversed): kept on the ped; the browser's route
    // following does not test the height difference it waives.
    setPedIgnoreHeightDifferenceFollowingNodes:(handle,ignore)=>{if(handle!==PLAYER_PED_HANDLE)this.pedFlag(handle).ignoreHeightDifferenceFollowingNodes=ignore;},
@@ -3313,9 +3322,9 @@ export class ScmMission {
   };
   // Script handles start clear of the player's own, which is 1 for him and for the car he drives.
   this.peds=new ScmPedPool<unknown>({
-   spawn:(pedType,model,position)=>{
+   spawn:(pedType,model,position,leaving)=>{
     const wait=this.nextPedWaitsForCollision;
-    return this.world.spawnScriptPed(pedType,this.pedModel(model),position).then(ped=>{if(ped&&wait)this.world.scriptPedWaitForCollision?.(ped);return ped;});
+    return this.world.spawnScriptPed(pedType,this.pedModel(model),position,leaving).then(ped=>{if(ped&&wait)this.world.scriptPedWaitForCollision?.(ped);return ped;});
    },
    // A ped made in a car the browser is still building waits for the car.
    spawnInCar:async(pedType,model,vehicle,seat)=>this.world.spawnScriptPedInCar(pedType,this.pedModel(model),await this.vehicleOrPlayer(vehicle),seat),
@@ -3815,8 +3824,47 @@ export class ScmMission {
    this.attractorArrivals.delete(ped);
   }
  }
- /** A native trigger-script effect registered by TASK_USE_CLOSEST_MAP_ATTRACTOR. */
- private readonly mapAttractorUses=new Map<number,{effect:WorldAttractor;record:object;arrived:boolean;brain?:ScmThread}>();
+ /** A native trigger-script effect registered by an attractor event or TASK_USE_CLOSEST_MAP_ATTRACTOR. */
+ private readonly mapAttractorUses=new Map<number,{effect:WorldAttractor;record?:object;arrived:boolean;instant?:boolean;brain?:ScmThread}>();
+ private mapAttractorOrders(effect:WorldAttractor):ScriptedPedOrder[]{
+  const [x,y,z]=effect.position,heading=Math.atan2(-effect.useDir[0],effect.useDir[1])*180/Math.PI;
+  return [{kind:'goToPoint',x,y,z,moveState:4,radius:.125,moveStateRadius:2,seconds:Infinity},{kind:'achieveHeading',degrees:heading}];
+ }
+ private approachMapAttractor(effect:WorldAttractor):ScriptedPedOrder[]{
+  const [x,y,z]=effect.position,heading=Math.atan2(-effect.useDir[0],effect.useDir[1])*180/Math.PI;
+  // GoToAttractor walks within half a unit, then slides and turns into place.
+  return [{kind:'goToPoint',x,y,z,moveState:4,radius:.5,moveStateRadius:2,seconds:Infinity,mapAttractor:true},
+   {kind:'slideToCoord',x,y,z,degrees:heading,speed:.5}];
+ }
+ private mapAttractorBrainIndex(effect:WorldAttractor){
+  const game=this.runtime.game;
+  const brain=game.scriptBrains.brains.find(b=>b.typeOfBrain===BRAIN_ATTRACTOR&&b.name?.toLowerCase()===effect.scriptName.toLowerCase());
+  return brain?game.streamedScripts.properIndexFromScriptIndex(brain.streamedScriptIndex):-1;
+ }
+ mapAttractorReady(effect:WorldAttractor){
+  if(this.stopped||!this.world.mapAttractorExists?.(effect.key)||effect.objectOwner&&!effect.enableDisabledAttractors)return false;
+  if(this.mapAttractorOccupied(effect.key))return false;
+  const index=this.mapAttractorBrainIndex(effect);
+  return index>=0&&!!this.runtime.game.streamedScripts.at(index).memory;
+ }
+ mapAttractorOccupied(key:string){
+  for(const use of this.mapAttractorUses.values())if(use.effect.key===key)return true;
+  return false;
+ }
+ noticeMapAttractor(entity:object,effect:WorldAttractor,candidate:ScriptedAttractorCandidate,instant=false){
+  if(!this.mapAttractorReady(effect))return false;
+  const known=this.peds.handleOf(entity);
+  if(known!==undefined&&(this.taskRecords.has(known)||this.mapAttractorUses.has(known)))return false;
+  const ped=known??this.referenceStreetPed(entity,candidate.pedType,candidate.model,candidate.position,candidate.heading,candidate.health);
+  if(this.runtime.active.some(s=>s.thread.isExternal&&[0,2,3,5].includes(s.thread.externalType)&&s.thread.locals.getInt32(0,true)===ped))return false;
+  if(!instant)this.world.giveScriptPedSequence(this.livePed(ped),this.approachMapAttractor(effect),false,0);
+  this.mapAttractorUses.set(ped,{effect,arrived:instant,instant});
+  return true;
+ }
+ cancelMapAttractorApproach(entity:unknown){
+  const ped=this.peds.handleOf(entity);
+  if(ped!==undefined&&this.mapAttractorUses.get(ped)?.arrived===false)this.clearTasks(ped,'MAP_ATTRACTOR_BLOCKED');
+ }
  private findMapAttractor(point:{x:number;y:number;z:number},radius:number,model:number|string,name:string,ped?:number){
   const effects=this.world.mapAttractorsNear?.(point.x,point.y,point.z,radius)??[];
   return closestMapAttractor(effects,point,model,name,ped===undefined?undefined:this.mapAttractorUses.get(ped)?.effect.key,effect=>ped===undefined||![...this.mapAttractorUses.values()].some(use=>use.effect.key===effect.key));
@@ -3826,7 +3874,7 @@ export class ScmMission {
   if(ped===-1)throw new UnsupportedScmCommand(-1,0x8a0,'TASK_USE_CLOSEST_MAP_ATTRACTOR','deferred sequence effect lifetime');
   const centre=ped===PLAYER_PED_HANDLE?this.world.playerPed().position:this.peds.positionOf(ped),effect=this.findMapAttractor(centre,radius,model,name,ped);
   if(!effect)return false;
-  const [x,y,z]=effect.position,heading=Math.atan2(-effect.useDir[0],effect.useDir[1])*180/Math.PI,orders:ScriptedPedOrder[]=[{kind:'goToPoint',x,y,z,moveState:4,radius:.125,moveStateRadius:2,seconds:Infinity},{kind:'achieveHeading',degrees:heading}];
+  const orders=this.mapAttractorOrders(effect);
   if(ped===PLAYER_PED_HANDLE)this.givePlayer(orders,false,0x8a0,true);else{this.world.giveScriptPedSequence(this.livePed(ped),orders,false,0);this.recordTask(ped,0x8a0,false);}
   this.mapAttractorUses.set(ped,{effect,record:this.taskRecords.get(ped)!,arrived:false});return true;
  }
@@ -3834,15 +3882,21 @@ export class ScmMission {
   for(const [ped,use]of this.mapAttractorUses){
    const alive=ped===PLAYER_PED_HANDLE?this.world.playerPed().health>0:this.peds.exists(ped)&&this.peds.healthOf(ped)>0;
    if(!alive||use.brain?.terminated||!use.arrived&&this.taskRecords.get(ped)!==use.record){this.mapAttractorUses.delete(ped);continue;}
-   if(this.world.mapAttractorExists&&!this.world.mapAttractorExists(use.effect.key)){this.clearTasks(ped,'MAP_ATTRACTOR_REMOVED');continue;}
+   if(use.effect.objectOwner?.broken||this.world.mapAttractorExists&&!this.world.mapAttractorExists(use.effect.key)){
+    this.clearTasks(ped,'MAP_ATTRACTOR_REMOVED');continue;
+   }
    if(!use.arrived){if(this.flatSequenceProgress(ped)!==-1)continue;use.arrived=true;}
    if(use.brain)continue;
-   const game=this.runtime.game,brain=game.scriptBrains.brains.find(b=>b.typeOfBrain===BRAIN_ATTRACTOR&&b.name?.toLowerCase()===use.effect.scriptName.toLowerCase());
-   if(!brain){this.mapAttractorUses.delete(ped);continue;}
+   const index=this.mapAttractorBrainIndex(use.effect);
+   if(index<0){this.mapAttractorUses.delete(ped);continue;}
+   // Ambient UseAttractor broadcasts departure if the trigger's brain isn't resident at arrival.
+   if(!use.record&&!this.runtime.game.streamedScripts.at(index).memory){
+    this.mapAttractorUses.delete(ped);continue;
+   }
    // A previous attractor brain can issue the handoff before terminating itself later in this script pass.
    if(this.runtime.active.some(s=>s.thread.isExternal&&[0,2,3,5].includes(s.thread.externalType)&&s.thread.locals.getInt32(0,true)===ped))continue;
-   const index=game.streamedScripts.properIndexFromScriptIndex(brain.streamedScriptIndex);if(index<0){this.mapAttractorUses.delete(ped);continue;}
-   this.adapterRef.requestStreamedScript?.(index);use.brain=this.runtime.startNewStreamedScript(index,[ped,0],2)?.thread;
+   if(use.record)this.adapterRef.requestStreamedScript?.(index);
+   use.brain=this.runtime.startNewStreamedScript(index,[ped,use.instant?1:0],BRAIN_ATTRACTOR)?.thread;
   }
  }
  /** Live map registrations for diagnostics, with arrival and brain state. */
@@ -3951,6 +4005,11 @@ export class ScmMission {
  beginScriptOccupantExit(handle:number,occupant:unknown){
   if(this.peds.entity(handle)!==occupant||!this.peds.rideOf(handle))return;
   this.clearTasks(handle,'script occupant exit');
+ }
+ /** The script observes the same ped's event if its body changes while leaving a seat. */
+ private readonly seatedPedEvents=new Map<number,{type:number;priority:number}>();
+ recordSeatedPedEvent(handle:number,type:number,priority:number){
+  if(priority>(this.seatedPedEvents.get(handle)?.priority??-1))this.seatedPedEvents.set(handle,{type,priority});
  }
  /** Parking replaces each seated driver's or passenger's task once the vehicle has stopped. */
  leaveParkedVehicle(car:unknown,modelOf:(ped:unknown)=>number|string|undefined){
@@ -5700,7 +5759,7 @@ export class ScmMission {
   {const pads=this.runtime.game.pads;if(pads.releaseControls[0]){pads.releaseControls[0]=false;pads.setPlayerSafe(0,false);this.playerControl=true;}}
   try{
    const previousFailures=this.gaveUp.length;
-   this.serviceCutscene();this.processScriptAttractorActions();this.runtime.process(Math.trunc(nowMs)>>>0,timeStepMs);this.world.clearScriptPedEvents?.();
+   this.serviceCutscene();this.processScriptAttractorActions();this.runtime.process(Math.trunc(nowMs)>>>0,timeStepMs);this.world.clearScriptPedEvents?.();this.seatedPedEvents.clear();
    if(this.handBackPending||this.gaveUp.length>previousFailures&&this.runtime.headName===undefined)this.handBack(nowMs);
    if(this.attractorArrivals.size)this.settleAttractorArrivals();if(this.mapAttractorUses.size)this.processMapAttractors();if(this.swatRopeRiders.size)this.settleSwatRopeRiders();this.processObjectBrains(nowMs);this.processSamSites(nowMs,timeStepMs);this.processPedBrains(nowMs);this.processGarageDoors(nowMs);this.liftCreatedObjects();this.updateConversations(nowMs);this.settlePutDown();if(this.brainObjects.size)this.takeMovedBrainObjects();this.runtime.game.objects.advanceAnims(timeStepMs/1000);this.runtime.game.objects.advanceFades(timeStepMs/1000);this.followAttachments();this.processGroups(nowMs);
    // CUserDisplay::Process, after CTheScripts::Process in CGame::Process: the mission clock moves its variable.

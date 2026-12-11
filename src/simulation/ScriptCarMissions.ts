@@ -52,6 +52,7 @@ export interface ScriptDrivable extends ScriptVehicleBody {
 export type ScriptCarMissionKind='gotoCoords'|'gotoCoordsStraight'|'gotoCoordsAccurate'|'gotoCoordsStraightAccurate'|'gotoCoordsRacing'|'parkPerpendicular'|'cruise'|'none'
  |'ramPlayerFar'|'ramPlayerClose'|'blockPlayerFar'|'blockPlayerClose'|'blockPlayerStop'
  |'ramCarFar'|'ramCarClose'|'blockCarFar'|'blockCarClose'|'blockCarStop'
+ |'killPedFar'|'killPedClose'
  |'emergencyStop'|'stopForever'|'escort'|'escortFar'|'driveByFar'|'driveByClose'|'followCarFar'|'followCarClose'|'recordedPath';
 /** eCarMission's numbers for TASK_CAR_MISSION, and the kind each starts as. */
 export const CAR_MISSION:Readonly<Record<number,ScriptCarMissionKind>>={0:'none',1:'cruise',2:'ramPlayerFar',3:'ramPlayerClose',4:'blockPlayerFar',
@@ -62,7 +63,7 @@ export const CAR_MISSION:Readonly<Record<number,ScriptCarMissionKind>>={0:'none'
 export type EscortSide='left'|'right'|'rear'|'front';
 export const escortSide=(mission:number):EscortSide|undefined=>(['left','right','rear','front'] as const)[mission>=65?mission-65:mission-29];
 /** The kinds that follow the road toward a goal (SteerAICarWithPhysicsFollowPath), a moving one for the FARAWAY missions. */
-const ROAD_KINDS:ReadonlySet<ScriptCarMissionKind>=new Set(['gotoCoords','gotoCoordsAccurate','gotoCoordsRacing','ramPlayerFar','blockPlayerFar','ramCarFar','blockCarFar','escortFar','driveByFar','followCarFar']);
+const ROAD_KINDS:ReadonlySet<ScriptCarMissionKind>=new Set(['gotoCoords','gotoCoordsAccurate','gotoCoordsRacing','ramPlayerFar','blockPlayerFar','ramCarFar','blockCarFar','escortFar','driveByFar','followCarFar','killPedFar']);
 const RACING_PATH_NODES=8;
 const RACING_LOOKAHEAD_LINKS=5;
 function racingLink(link:TrafficLink,navigation=link.navigation):RacingLink{
@@ -140,6 +141,8 @@ interface Mission{
  /** m_vecDestinationCoors, renderer space. */
  goal:{x:number;y:number;z:number};
  cruise:number;style:number;straightLineDistance:number;
+ /** The occupant's temporary event response, superseded by any new vehicle mission. */
+ occupantResponse?:{active:()=>boolean;previous?:Mission;pedTarget?:()=>Mission['goal']|undefined;policeSpeed?:()=>number};
  /** CAutoPilot's road speed code and smoothed multiplier, retained when a new mission takes over. */
  speedCode?:number;speedMult?:number;
  link?:TrafficLink;previousLink?:TrafficLink;lane:number;nextLane:number;route:TrafficLink[];cruiseNext?:TrafficLink;joinedAt:number;
@@ -248,6 +251,7 @@ export class ScriptCarMissions{
   * follow distance truncated into its byte. */
  followCar(car:ScriptDrivable,leader:ScriptVehicleTarget|undefined,distance:number){
   const m=this.missions.get(car)??this.idle(car);
+  m.occupantResponse=undefined;
   m.kind='followCarFar';m.target=leader??null;m.cruise=Math.max(m.cruise,6);m.followDistance=Math.trunc(distance)&255;
   this.activate(car,m);
   m.joinedAt=this.seconds;
@@ -258,12 +262,14 @@ export class ScriptCarMissions{
  /** CVehicleRecording assigns MISSION_FOLLOW_RECORDED_PATH to the car's autopilot. */
  followRecordedPath(car:ScriptDrivable,drive:RecordedPathSteering){
   const m=this.missions.get(car)??this.idle(car);
+  m.occupantResponse=undefined;
   m.kind='recordedPath';m.recordedPath=drive;
   this.activate(car,m);
  }
  /** The four SET_CAR_ESCORT_CAR commands write the target and mission, leaving the other autopilot fields alone. */
  escortCar(car:ScriptDrivable,leader:ScriptDrivable|undefined,side:EscortSide){
   const m=this.missions.get(car)??this.idle(car);
+  m.occupantResponse=undefined;
   m.kind='escort';m.target=leader??null;m.escort=side;
   this.activate(car,m);
  }
@@ -304,6 +310,34 @@ export class ScriptCarMissions{
   if(paths)m.link=joinCarWithRoadSystem(paths.areas,toNative(car.car.body.translation()),this.forward(car));
   return m;
  }
+ /** The seated first subtask of CTaskComplexFleeAnyMeans. */
+ fleeByCar(car:ScriptDrivable,responseActive:()=>boolean){
+  return this.occupantDrive(car,responseActive);
+ }
+ /** The unarmed driver's fallback when a KillPedOnFoot decision is unsuitable. */
+ fleeSceneByCar(car:ScriptDrivable,responseActive:()=>boolean){
+  return this.occupantDrive(car,responseActive,undefined,undefined,DRIVINGSTYLE.avoidCars);
+ }
+ /** CTaskComplexCarDriveMissionKillPed uses the actual ped, not the vehicle they may be riding. */
+ pursuePedByCar(car:ScriptDrivable,responseActive:()=>boolean,pedTarget:()=>Mission['goal']|undefined,policeSpeed:()=>number){
+  return this.occupantDrive(car,responseActive,pedTarget,policeSpeed);
+ }
+ private occupantDrive(car:ScriptDrivable,active:()=>boolean,pedTarget?:()=>Mission['goal']|undefined,policeSpeed?:()=>number,style:number=DRIVINGSTYLE.ploughThrough){
+  if(this.carTaskRunning(car))return false;
+  const goal=pedTarget?.();
+  if(pedTarget&&!goal)return false;
+  const previous=this.missions.get(car);
+  const m:Mission={...this.idle(car,previous?.straightLineDistance),
+   kind:goal?'killPedFar':'cruise',cruise:40,style,occupantResponse:{active,previous,pedTarget,policeSpeed}};
+  this.activate(car,m);
+  if(goal)this.routeToTarget(car,m,goal);
+  else {
+   const paths=this.paths();
+   if(paths)m.link=joinCarWithRoadSystem(paths.areas,toNative(car.car.body.translation()),this.forward(car));
+  }
+  car.engineRunning=!car.engineBroken;
+  return true;
+ }
  mission(car:ScriptDrivable){return this.missions.get(car)?.kind;}
  /** PossiblyRemoveVehicle keeps a convoy vehicle while its autopilot has a live target. */
  keepsConvoyVehicle(car:ScriptDrivable){
@@ -327,6 +361,15 @@ export class ScriptCarMissions{
   this.activate(car,m);
   if(m.jam)m.jam.timeToStartMission=this.gameTimeMs;
   return m;
+ }
+ /** GetCarToGoToCoors keeps the active route for destinations within five units on both horizontal axes. */
+ private keepsCoordinateRoute(m:Mission,goal:Mission['goal']){
+  return (m.kind==='gotoCoords'||m.kind==='gotoCoordsStraight')&&Math.abs(goal.x-m.goal.x)<=5&&Math.abs(goal.z-m.goal.z)<=5;
+ }
+ retargetOrdinaryDrive(car:ScriptDrivable,goal:Mission['goal'],o:{cruise:number;style:number}){
+  const m=this.missions.get(car);
+  if(m&&this.keepsCoordinateRoute(m,goal))return m;
+  return this.gotoCoords(car,goal,{...o,cruise:m?.cruise||o.cruise});
  }
  startCoordinateTask(car:ScriptDrivable,goal:Mission['goal'],o:CoordinateDriveTaskOptions):ScriptCarTaskHandle{
   this.finishCoordinateTask(car);
@@ -363,11 +406,10 @@ export class ScriptCarMissions{
   // The recurring Drive refills a zero byte even when the supplied speed was nonpositive at setup.
   m.cruise=(m.cruise&255)||task.cruiseByte;
   if(task.targetBlocked?.(goal)){this.finishCoordinateTask(car);return m;}
-  const ordinary=m.kind==='gotoCoords'||m.kind==='gotoCoordsStraight';
   const accurate=m.kind==='gotoCoordsAccurate'||m.kind==='gotoCoordsStraightAccurate';
   const straight=m.kind==='gotoCoordsStraight';
   const far=(threshold:number)=>Math.abs(goal.x-m.goal.x)>threshold||Math.abs(goal.z-m.goal.z)>threshold;
-  if(mode===0&&ordinary&&!far(5))return m;
+  if(mode===0&&this.keepsCoordinateRoute(m,goal))return m;
   if(mode===1&&accurate||mode===2&&straight||mode===3&&(straight||m.kind==='gotoCoordsRacing')){
    if(far(2))m.goal={...goal};
    return m;
@@ -378,7 +420,7 @@ export class ScriptCarMissions{
  /** SET_CAR_STRAIGHT_LINE_DISTANCE: m_nStraightLineDistance (a byte). */
  setStraightLineDistance(car:ScriptDrivable,distance:number){const m=this.missions.get(car);if(m)m.straightLineDistance=distance&255;else this.missions.set(car,this.idle(car,distance&255));}
  /** Only the autopilot mission clears here. A seated coordinate task can dispatch it again. */
- clear(car:ScriptDrivable){const m=this.missions.get(car);if(m){this.clearParking(car,m);m.kind='none';}}
+ clear(car:ScriptDrivable){const m=this.missions.get(car);if(m){this.clearParking(car,m);m.kind='none';m.occupantResponse=undefined;}}
  cancelCarTask(car:ScriptDrivable){if(!this.finishCoordinateTask(car))this.clear(car);}
  /** The restored autopilot can keep its fields without driving while CJ has the controls. */
  releasePlayerCar(car:ScriptDrivable){
@@ -522,6 +564,7 @@ export class ScriptCarMissions{
     return steerHeadingForTarget(state,ram.target,m.cruise,weave);
    }
    case 'ramCarClose':{const t=targetNative();return t?steerHeadingForTarget(state,t.at,m.cruise,weave):undefined;}
+   case 'killPedClose':return steerHeadingForTarget(state,toNative(m.goal),m.cruise,weave);
    case 'followCarClose':{
     const t=targetNative();if(!t||!m.target)return undefined;
     const a=state.position,b=t.at;
@@ -595,8 +638,19 @@ export class ScriptCarMissions{
   if(!this.missions.size)return;
   const paths=this.paths();
   this.loadPathNeighborhood(paths,around);
-  for(const [car,current] of this.missions){
+  for(let [car,current] of this.missions){
    if(car.disposed){this.forget(car);continue;}
+   const response=current.occupantResponse;
+   const pedTarget=response?.pedTarget?.();
+   if(response&&(!response.active()||response.pedTarget&&!pedTarget)){
+    if(!response.previous){
+     this.forget(car);
+     car.autopilot=undefined;
+     continue;
+    }
+    current=response.previous;
+    this.missions.set(car,current);
+   }
    if(car.needsGhostRoad)car.scriptGhostRoad=undefined;
    current.roadControl=undefined;
    if(current.parked&&!car.occupied&&!car.wrecked){car.autopilot=undefined;continue;}
@@ -610,7 +664,7 @@ export class ScriptCarMissions{
    }
    const p=car.car.body.translation();
    const assigned=this.updateCoordinateTask(car,current,p);
-   const m=this.switchTargetMission(car,assigned,p)??assigned;
+   const m=this.switchTargetMission(car,assigned,p,pedTarget)??assigned;
    if(m.kind==='cruise'||m.speedMult!==undefined&&m.speedMult!==1){
     m.speedMult=stepRoadSpeedMultiplier(m.speedMult??1,m.kind==='cruise'?m.speedCode??0:undefined,dt);
    }
@@ -646,7 +700,7 @@ export class ScriptCarMissions{
  }
  /** CCarAI::UpdateCarAI for the missions against a target (CarAI.cpp, reversed), with the moving goal kept up for the
   * FARAWAY ones: their route is worked out again every 3 s, or once the target has moved 20 units. */
- private switchTargetMission(car:ScriptDrivable,m:Mission,p:{x:number;y:number;z:number}){
+ private switchTargetMission(car:ScriptDrivable,m:Mission,p:Mission['goal'],pedTarget?:Mission['goal']){
   if(m.kind==='none'||m.kind==='cruise'||m.kind.startsWith('gotoCoords')||m.kind==='parkPerpendicular'||m.kind==='emergencyStop'||m.kind==='stopForever'||m.kind==='recordedPath')return;
   // A target car that is gone ends the mission (RAMCAR_CLOSE's ends in cruising instead).
   if(m.target===null||m.target?.disposed){
@@ -655,8 +709,10 @@ export class ScriptCarMissions{
    return;
   }
   const escort=m.kind==='escort'||m.kind==='escortFar';
-  const player=!m.target||escort?this.player?.():undefined;
-  const target=this.targetPosition(m,player);if(!target){m.kind='none';return;}
+  const player=!pedTarget&&(!m.target||escort)?this.player?.():undefined;
+  const response=m.occupantResponse;
+  const target=pedTarget??this.targetPosition(m,player);
+  if(!target){m.kind='none';return;}
   const reference=escort&&player?(player.vehicle?.car.body.translation()??player.position):target;
   const d2=(reference.x-p.x)**2+(reference.z-p.z)**2,close=m.straightLineDistance,far=car.lawEnforcer?50:close+5;
   let rejoin=false;
@@ -695,6 +751,15 @@ export class ScriptCarMissions{
    case 'driveByClose':if(d2>far**2){m.kind='driveByFar';rejoin=true;}break;
    case 'followCarFar':if(d2<close**2)m.kind='followCarClose';break;
    case 'followCarClose':if(d2>far**2){m.kind='followCarFar';rejoin=true;}break;
+   case 'killPedFar':case 'killPedClose':
+    if(car.lawEnforcer&&response?.policeSpeed)m.cruise=response.policeSpeed()&255;
+    m.goal=target;
+    // Both PC cases use >= FindSwitchDistanceFar, so outside the boundary they alternate on successive updates.
+    if(d2>=far**2){
+     rejoin=m.kind==='killPedClose';
+     m.kind=rejoin?'killPedFar':'killPedClose';
+    }
+    break;
   }
   if(ROAD_KINDS.has(m.kind)){
    m.goal=target;

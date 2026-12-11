@@ -20,6 +20,33 @@ export interface WantedDecayContext {
  /** The player's current ride is a law vehicle, plane or helicopter. */
  protectedRide?:boolean;
 }
+/** CWanted::ComputePursuitCopToDisplace: replace a strictly farther cop, but none within one unit. */
+export function updatePursuitRoster<T>(roster:Set<T>,candidates:ReadonlyMap<T,number>,capacity:number,canJoin:(cop:T,distanceSq:number)=>boolean,onDisplaced?:(cop:T)=>void){
+ for(const cop of roster)if(!candidates.has(cop))roster.delete(cop);
+ const farthestBeyond=(threshold:number)=>{
+  let match:{cop:T}|undefined;
+  for(const cop of roster){
+   const distanceSq=candidates.get(cop)!;
+   if(distanceSq>threshold){match={cop};threshold=distanceSq;}
+  }
+  return match;
+ };
+ while(roster.size>capacity){
+  // The native eviction loop has no candidate if everyone is within one unit.
+  // Still enforce the cap in that case, keeping the earliest admitted officers.
+  const match=farthestBeyond(1);
+  if(match){roster.delete(match.cop);onDisplaced?.(match.cop);}
+  else for(const cop of [...roster].slice(capacity)){roster.delete(cop);onDisplaced?.(cop);}
+ }
+ for(const [cop,distanceSq] of candidates){
+  if(roster.has(cop)||!capacity)continue;
+  const match=roster.size===capacity?farthestBeyond(Math.max(1,distanceSq)):undefined;
+  // WanderCop checks vacancy or displacement before it creates the speed-gated pursuit task.
+  if(roster.size===capacity&&!match||!canJoin(cop,distanceSq))continue;
+  if(match){roster.delete(match.cop);onDisplaced?.(match.cop);}
+  roster.add(cop);
+ }
+}
 /** CWanted and CCrime::ReportCrime. Time is in milliseconds of simulation time. */
 export class NativeWanted {
  chaos=0;level=0;maxCopsInPursuit=0;maxCopCarsInPursuit=0;chanceOnRoadBlock=0;multiplier=1;
@@ -28,6 +55,9 @@ export class NativeWanted {
   * helicopters are wanted, though crimes still count. */
  policeBackOff=false;policeBackOffGarage=false;everybodyBackOff=false;
  get backOff(){return this.policeBackOff||this.policeBackOffGarage||this.everybodyBackOff;}
+ forceSwat=false;forceFbi=false;forceArmy=false;
+ /** CWanted::UseNewsHeliInAdditionToPolice, armed between air responses and cleared when a VCN Maverick blows up. */
+ useNewsHeli=false;
  private storedBackOff=false;
  /** CWanted::MaximumWantedLevel and MaximumChaosLevel, the globals SET_MAX_WANTED_LEVEL sets (6 and 9200 at start). */
  maximumWantedLevel=6;maximumChaos=9200;lastLevelChange=0;
@@ -74,6 +104,8 @@ export class NativeWanted {
   * (the SET_MAX_WANTED_LEVEL globals stay). */
  reset(){
   this.policeBackOff=this.policeBackOffGarage=this.everybodyBackOff=false;this.storedBackOff=false;
+  this.forceSwat=this.forceFbi=this.forceArmy=false;
+  this.useNewsHeli=false;
   this.chaos=0;this.level=0;this.chaosBeforeParole=0;this.levelBeforeParole=0;this.timeOfParole=0;this.lastDecreased=0;this.lastLevelChange=0;
   this.maxCopsInPursuit=0;this.maxCopCarsInPursuit=0;this.chanceOnRoadBlock=0;this.multiplier=1;this.chase=undefined;this.crimes.fill(undefined);
  }
@@ -119,6 +151,7 @@ export class NativeWanted {
  update(dt:number,policeWithin18:boolean|(()=>boolean),{countryside=false,indoors=false,protectedRide=false}:WantedDecayContext={}){
   this.now+=dt*1000;
   if(this.storedBackOff!==this.backOff){this.storedBackOff=this.backOff;this.updateWantedLevel();}
+  if(this.helisRequired===0)this.useNewsHeli=true;
   // The chase at five stars or more is timed in whole seconds; below five the best and last times are stored separately.
   if(this.level<5){if(this.chase){this.stats?.setNewRecord(51,this.chase.seconds);this.stats?.set(52,this.chase.seconds);this.chase=undefined;}}
   else{this.chase??={seconds:0,counter:this.now};if(this.now-this.chase.counter>1000){this.chase.seconds++;this.chase.counter=this.now;}}

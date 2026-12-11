@@ -1,4 +1,41 @@
 import {test,expect} from '@playwright/test';
+import {endStoryMission,stageGroveStreet} from './freeRoam';
+
+test('gang-war evacuation makes an existing civilian sprint but not a late arrival',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await stageGroveStreet(page);
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,c=g.pedestrians();
+  return c.catalog&&c.nearestNode(g.sim.player.position);
+ });
+ const civilian=(offset:number)=>page.evaluate(async offset=>{
+  const g=(window as any).__game,c=g.pedestrians(),q=g.sim.player.position;
+  const roleModule='/src/ped/nativeAcquaintance.ts';
+  const {nativePedType}=await import(/* @vite-ignore */ roleModule);
+  const x=q.x+offset,y=g.groundAt(x,q.z,20);
+  if(y===null)throw Error('No ground for the evacuation fixture');
+  const p=await c.spawnScripted(0,{x,y:y+.025,z:q.z},0,false,nativePedType('CIVMALE'));
+  if(!p)throw Error('Could not spawn civilian');
+  c.giveOrder(p,{kind:'wander'});
+  return p.id;
+ },offset);
+ const existing=await civilian(5);
+ await page.waitForFunction(id=>{
+  const c=(window as any).__game.pedestrians(),p=c.people.find((p:any)=>p.id===id);
+  if(!p||!c.activeWanderer(p)||p.gait<p.walkSpeed*.5)return false;
+  c.clearTheStreets();
+  return true;
+ },existing);
+ const later=await civilian(-5);
+ await expect.poll(()=>page.evaluate(({existing,later})=>{
+  const c=(window as any).__game.pedestrians();
+  const before=c.people.find((p:any)=>p.id===existing),after=c.people.find((p:any)=>p.id===later);
+  return !!before&&!!after&&before.gait>before.runSpeed&&after.gait>after.walkSpeed*.5&&after.gait<=after.walkSpeed+.01;
+ },{existing,later})).toBe(true);
+});
 
 test('a gang-war wave skips a blocked slot and rechecks the ground after loading weapons',async({page})=>{
  await page.goto('/models.html');

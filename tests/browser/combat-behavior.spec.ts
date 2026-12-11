@@ -66,12 +66,17 @@ test('gangs and dealers use the same visible and hidden creation bands as other 
    for(let i=0;i<200&&!crowd.snapshot().ready;i++)await new Promise(r=>setTimeout(r,20));
    if(!crowd.snapshot().ready)throw new Error('Pedestrian catalog did not load');
    crowd.gangRoster=new GangPedRoster(crowd.catalog.gangs,()=>0);crowd.gangRoster.update(1,1);
+   const dealerModel=crowd.catalog.dealers.find((model:string)=>crowd.catalog.hasModel(model));
+   if(!dealerModel)throw new Error('No dealer model in the pedestrian catalog');
+   await crowd.catalog.retainCharacter(dealerModel);
+   const dealer=crowd.ambientDealerModel();
+   if(!dealer)throw new Error('Dealer model is not resident');
    const run=async(kind:'gang'|'dealer',distance:number,hidden:boolean)=>{
     crowd.canSpawn=()=>hidden;
     const node={address:{area:-1,node:0},position:[2490,-(1680+distance),12.5],kind:'pedestrian',linkCount:0};
     const before=crowd.people.length;
     if(kind==='gang')await crowd.spawnGangParty(0,1,node,sim.worldFocus);
-    else await crowd.spawnDealer(node,sim.worldFocus);
+    else crowd.spawnDealer(node,sim.worldFocus,dealer);
     return crowd.people.length-before;
    };
    return {

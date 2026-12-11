@@ -20,9 +20,10 @@ test('a ped records the highest-priority event it receives until the scripts hav
    crowd.hearSoundQuiet({source:'player',level:55,position:{x:q.x+1,y:-q.z,z:q.y+1}});out.footsteps=seen();
    // The hearing check measures from the shooter entity. A mission ped's hearing range here is 30 units.
    sim.player.position={x:q.x+20,y:q.y,z:q.z};p.ranges={sense:30};
-   // A shot aimed elsewhere is heard. Then one along a line passing a unit from him whizzes by.
+   // The far parallel shot is still only heard, but the native near-muzzle calculation admits a closer one.
    crowd.gunShot({x:q.x+20,y:q.y+1,z:q.z},false,undefined,{x:q.x+20,y:q.y+1,z:q.z+40});out.heard=seen();
-   crowd.gunShot({x:q.x+20,y:q.y+1,z:q.z+1},false,undefined,{x:q.x-20,y:q.y+1,z:q.z+1});out.whizzed=seen();
+   crowd.gunShot({x:q.x+20,y:q.y+1,z:q.z+1},false,undefined,{x:q.x-20,y:q.y+1,z:q.z+1});out.farParallel=seen();
+   crowd.gunShot({x:q.x+1,y:q.y+1,z:q.z+1},false,undefined,{x:q.x-39,y:q.y+1,z:q.z+1});out.whizzed=seen();
    // A quiet sound after it is lower and changes nothing.
    crowd.hearSoundQuiet({source:'player',level:55,position:{x:q.x+1,y:-q.z,z:q.y+1}});out.stillWhizzed=seen();
    crowd.damageCollider(p.collider.handle,1,{x:0,z:1},'bullet',{weapon:22});out.damaged=seen();
@@ -30,5 +31,5 @@ test('a ped records the highest-priority event it receives until the scripts hav
    return out;
   }finally{crowd.dispose();sim.dispose();}
  });
- expect(result).toEqual({footsteps:62,heard:15,whizzed:49,stillWhizzed:49,damaged:9,cleared:0});
+ expect(result).toEqual({footsteps:62,heard:15,farParallel:15,whizzed:49,stillWhizzed:49,damaged:9,cleared:0});
 });

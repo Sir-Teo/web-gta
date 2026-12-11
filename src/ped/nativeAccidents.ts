@@ -26,12 +26,14 @@ export class NativeAccidentManager<P extends AccidentPed> {
   * empty slot unless it holds one already. */
  report(ped:P){
   if(ped.mission||!ped.allowMedics)return;
-  let slot:Accident<P>|undefined;
-  for(const a of this.accidents){
+  let slot=-1;
+  for(let i=0;i<this.accidents.length;i++){
+   const a=this.accidents[i];
    if(a.ped===ped)return;
-   if(!a.ped&&!slot)slot=a;
+   if(!a.ped&&slot<0)slot=i;
   }
-  if(slot){slot.ped=ped;slot.treated=false;slot.revived=false;}
+  // Pending browser tasks keep their old, empty record when the index is reused.
+  if(slot>=0)this.accidents[slot]={ped,treated:false,revived:false};
  }
  /** CAccident::IsFree (0x56CE00). */
  isFree(a:Accident<P>):a is Accident<P>&{ped:P}{return !!a.ped&&!a.treated&&!a.revived&&!a.ped.submerged();}

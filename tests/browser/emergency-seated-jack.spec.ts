@@ -55,8 +55,19 @@ test('the medic driver keeps his script reference while out of the ambulance and
  },{driver,vehicle});
  const model=await page.evaluate(()=>(window as any).__game.__emergencyJack.model);
  await expect.poll(state,{timeout:15000}).toEqual({phase:'foot',driver:-1,vehicle:null,foot:true,handle:driver,health:74,armour:18,model});
- await page.evaluate(()=>{const g=(window as any).__game;g.emergency().crowd.crewState=g.__medicCrewState;});
+ await page.evaluate(()=>{
+  const g=(window as any).__game,e=g.emergency(),u=g.__emergencyJack,onDoorSound=e.onDoorSound;
+  // Start this return with a closed door so the medic has to open it himself.
+  u.car.openDoor(e.door(0),0);
+  g.__medicReturnSounds=[];
+  e.onDoorSound=(source:object,level:number,origin:{x:number;y:number;z:number})=>{
+   if(u.medics[0].state==='entering'&&source===(u.scriptDriver??e.vitals(u,0)))g.__medicReturnSounds.push(level);
+   onDoorSound?.(source,level,origin);
+  };
+  e.crowd.crewState=g.__medicCrewState;
+ });
  await expect.poll(state,{timeout:20000}).toEqual({phase:'seated',driver,vehicle,foot:false,handle:driver,health:74,armour:18,model});
+ expect(await page.evaluate(()=>(window as any).__game.__medicReturnSounds)).toEqual([60,120]);
  const removed=await page.evaluate(({driver,vehicle})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),world=m.runtime.world,u=g.__emergencyJack;
   world.deletePed(driver);

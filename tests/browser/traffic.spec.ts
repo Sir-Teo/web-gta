@@ -1,4 +1,128 @@
 import {test,expect} from '@playwright/test';
+import {endStoryMission} from './freeRoam';
+
+test('a pedestrian-light link stops a wandering NPC even without the road-crossing flag',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>(window as any).__game.state().pedestrians?.ready);
+ const result=await page.evaluate(async()=>{
+  const game=(window as any).__game,crowd=game.pedestrians();
+  const p=await crowd.spawnScripted('bmycr',{...game.sim.player.position},0);
+  if(!p)throw new Error('Could not spawn the crossing pedestrian');
+  const {x,z}=p.actor.player.position;
+  const copId=await crowd.spawnOfficer('lapd1',22,{...p.actor.player.position,x:x+2},0);
+  const cop=crowd.people.find((person:any)=>person.id===copId);
+  if(!cop)throw new Error('Could not spawn the crossing officer');
+  const area=0xffff,from={area,node:0},to={area,node:1};
+  const intersections=new Uint8Array([2]);
+  crowd.catalog.areas.set(area,{links:[to],intersections});
+  const lightClock=crowd.lightClock;
+  const {previousNode,target}=p;
+  try{
+   p.previousNode={address:from,baseLink:0,linkCount:1};
+   p.target={address:to,width:0,position:[x,-z-3,0]};
+   const unloaded={area:area-1,node:1};
+   crowd.catalog.areas.get(area).links[0]=unloaded;
+   p.target.address=unloaded;crowd.startCrossing(p);
+   const waitsForLoadedArea=!p.crossing;
+   crowd.catalog.areas.get(area).links[0]=to;p.target.address=to;
+   crowd.lightClock=()=>0;
+   crowd.startCrossing(p);
+   if(!p.crossing)return null;
+   crowd.stepCrossing(p,0);
+   const clip=p.view.reactionName;
+   const waits=crowd.stepCrossing(p,p.crossing.standFor)===0&&p.crossing.phase==='stand';
+   p.order=undefined;p.loiter=false;p.collisionWait=undefined;
+   p.gait=p.actor.player.speed=p.walkSpeed;
+   crowd.beforeStep(1/60,[]);
+   const stopsWithoutDrifting=p.actor.player.speed===0&&p.crossing?.phase==='stand';
+   crowd.stepPedScanners([]);
+   const closestPedIncludesPlayer=p.pedScanner?.entities[0]==='player'&&crowd.wanderNodeBlocked(p,{x,z});
+   crowd.lightClock=()=>24000;
+   const released=crowd.stepCrossing(p,0)===undefined&&!p.crossing;
+   intersections[0]=1;
+   crowd.lightClock=()=>0;
+   crowd.startCrossing(p);
+   crowd.stepCrossing(p,0);
+   const unsignaled=crowd.stepCrossing(p,p.crossing.standFor)===undefined&&!p.crossing;
+   intersections[0]=2;
+   const chooseTarget=crowd.chooseTarget,wanderNodeBlocked=crowd.wanderNodeBlocked;
+   let rerouted=false;
+   try{
+    crowd.chooseTarget=(ped:any,blocked:boolean)=>{
+     if(ped!==p||!blocked)return chooseTarget.call(crowd,ped,blocked);
+     rerouted=true;
+    };
+    crowd.wanderNodeBlocked=(ped:any,...args:any[])=>ped===p?!rerouted:wanderNodeBlocked.call(crowd,ped,...args);
+    p.allNodesBlocked=false;crowd.beforeStep(1/60,[]);
+   }finally{crowd.chooseTarget=chooseTarget;crowd.wanderNodeBlocked=wanderNodeBlocked;}
+   const rerouteDoesNotStartCrossing=rerouted&&!p.crossing;
+   p.allNodesBlocked=true;
+   const pos=p.actor.player.position;
+   p.target.position=[pos.x,-pos.z,pos.y+1];
+   crowd.beforeStep(1/60,[]);
+   const blockedArrivalScratches=p.scratch>0&&!p.allNodesBlocked&&!p.crossing;
+   p.target.position=[x,-z-3,0];
+   const law=crowd.law;
+   cop.chase=undefined;cop.criminalTarget=undefined;
+   cop.previousNode=p.previousNode;cop.target=p.target;
+   crowd.startCrossing(cop);cop.actor.player.heading=cop.crossing.heading;
+   const level=law.level,backOff=law.native.policeBackOff;
+   try{
+    law.native.policeBackOff=true;law.setLevel(1);
+    crowd.beforeStep(1/60,[]);
+    const patrolStillCrosses=law.level===1&&cop.crossing?.phase==='anim'&&cop.view.reactionName==='roadcross';
+    cop.goTo={x:x+5,z,walk:true};
+    crowd.beforeStep(1/60,[]);
+    const assignmentCancels=!cop.crossing&&cop.view.reactionName!=='roadcross';
+    return {clip,waits,stopsWithoutDrifting,closestPedIncludesPlayer,released,unsignaled,waitsForLoadedArea,rerouteDoesNotStartCrossing,blockedArrivalScratches,
+     patrolStillCrosses,assignmentCancels};
+   }finally{law.native.policeBackOff=backOff;law.setLevel(level);cop.target=undefined;cop.previousNode=undefined;}
+  }finally{
+   crowd.catalog.areas.delete(area);crowd.lightClock=lightClock;
+   p.previousNode=previousNode;p.target=target;p.crossing=undefined;
+  }
+ });
+ expect(result).toEqual({clip:'roadcross',waits:true,stopsWithoutDrifting:true,closestPedIncludesPlayer:true,released:true,unsignaled:true,
+  waitsForLoadedArea:true,rerouteDoesNotStartCrossing:true,blockedArrivalScratches:true,patrolStillCrosses:true,assignmentCancels:true});
+});
+
+test('a pedestrian at a dead end pauses, looks, scratches, then walks back despite a red signal',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,2494,-1678,-100));
+ await page.waitForFunction(()=>{
+  const s=(window as any).__game.state();return s.player.grounded&&!s.terrainHold&&Math.hypot(s.player.position.x-2494,s.player.position.z-1678)<2&&s.pedestrians?.ready;
+ });
+ const id=await page.evaluate(async()=>{
+  const g=(window as any).__game,c=g.pedestrians(),at=g.sim.player.position;
+  const q={x:at.x-5,y:at.y,z:at.z+3};
+  const p=await c.spawnScripted('bmycr',q,0);
+  if(!p)throw new Error('Could not spawn the turnback pedestrian');
+  const area=0xffff,back={area,node:0},end={area,node:1};
+  const base={kind:'pedestrian',width:0,linkCount:1,water:false,switchedOff:false,dontWander:false};
+  const a={...base,address:back,baseLink:0,position:[q.x+6,-q.z,q.y+1]};
+  const b={...base,address:end,baseLink:1,position:[q.x,-q.z,q.y+1]};
+  c.catalog.areas.set(area,{links:[end,back],nodes:[a,b],intersections:new Uint8Array([2,2])});
+  c.lightClock=()=>0;
+  p.order=undefined;p.loiter=false;p.previousNode=a;p.target=b;
+  return p.id;
+ });
+ const read=()=>page.evaluate(id=>{
+  const p=(window as any).__game.pedestrians().people.find((ped:any)=>ped.id===id);
+  return {phase:p?.crossing?.phase,clip:p?.view.reactionName,target:p?.target?.address.node,speed:p?.actor.player.speed};
+ },id);
+ await expect.poll(read,{intervals:[25]}).toMatchObject({phase:'reversePause',target:0,speed:0});
+ await expect.poll(read,{intervals:[25]}).toMatchObject({phase:'reverseAnim',clip:'roadcross',target:0,speed:0});
+ await expect.poll(read,{intervals:[25]}).toMatchObject({phase:'reverseScratch',clip:'xpressscratch',target:0,speed:0});
+ await expect.poll(async()=>{
+  const s=await read();return s.phase===undefined&&s.target===0&&s.speed>0;
+ }).toBe(true);
+});
 
 test('native traffic follows its lane, slows behind a car and for a pedestrian, and relinquishes control',async({page})=>{
  test.setTimeout(120000);await page.goto('/models.html');
@@ -67,6 +191,20 @@ test('ambient cars move in Grove Street and pause with the world',async({page})=
  const state=()=>page.evaluate(()=>(window as any).__game.state());
  await expect.poll(async()=>(await state()).traffic?.cars.length??0,{timeout:45000}).toBeGreaterThan(0);
  await expect.poll(async()=>Math.max(...(await state()).traffic.cars.map((c:any)=>c.distance)),{timeout:25000}).toBeGreaterThan(5);
+ const driverCensus=await page.evaluate(()=>{
+  const g=(window as any).__game,crowd=g.pedestrians(),withTraffic=crowd.populationCounts().counted;
+  const trafficPopulation=crowd.seatedPopulation;
+  const models=[...g.traffic().populationVehicles()].map(car=>crowd.modelNameForRef(g.occupants().driverModel(car))).filter((model):model is string=>typeof model==='string');
+  const references=crowd.populationModelReferences();
+  try{
+   crowd.seatedPopulation=undefined;
+   const onFoot=crowd.populationCounts().counted;
+   return {count:withTraffic.civilians+withTraffic.gangs-onFoot.civilians-onFoot.gangs,
+    referenced:models.filter(model=>references.has(model.toLowerCase())).length};
+  }finally{crowd.seatedPopulation=trafficPopulation;}
+ });
+ expect(driverCensus.count).toBeGreaterThan(0);
+ expect(driverCensus.referenced).toBeGreaterThan(0);
  await page.screenshot({path:'artifacts/traffic-grove.png'});
  await page.keyboard.press('Escape');const paused=(await state()).traffic.cars;
  await page.waitForTimeout(300);expect((await state()).traffic.cars).toEqual(paused);
@@ -87,6 +225,8 @@ test('packed road hazards stop ambient traffic and patrols but do not cap pursui
   sim.world.createCollider(RAPIER.ColliderDesc.cuboid(200,.5,200).setTranslation(2490,12,1680));sim.respawn={x:2495,y:12.55,z:1687};sim.resetPlayer();sim.world.step();
   const fleet=new WorldFleet(sim,scene,await loadWorldRoadMaterials(base),undefined,base),traffic=new WorldTraffic(sim,fleet,base);
   const law=new WantedSystem(),police=new WorldPolice(sim,fleet,law,new VehicleAnimationLibrary(base),base);
+  police.loadResponseOfficer=async()=>{};
+  police.beforeStep(1/60);
   const source=await openStaticWorld(base),resource=source.manifest.resources.find((r:{path:string})=>r.path==='ide/generic/dynamic2.ide');
   if(!resource)throw new Error('Barrier IDE not found in the packed world');
   const views=new ScriptObjectViews(scene,base,readIdeAssociations(await(await source.resource(resource)).text()),sim.world),objects=new ScmObjects();
@@ -149,6 +289,7 @@ test('packed road hazards stop ambient traffic and patrols but do not cap pursui
    peds=[{x:bodyPos.x+forward.x*gap,y:-bodyPos.z-forward.z*gap,z:bodyPos.y+forward.y*gap}];step();
    const pedHold={action:d.temp?.action,limit:d.railsLimit,speed:Math.hypot(b.linvel().x,b.linvel().z)};
    traffic.dispose();peds=[];
+   for(let i=0;i<200&&police.defaultPoliceCar()===undefined;i++)await new Promise(r=>setTimeout(r,20));
    const patrolCar=await police.spawnPatrol({x:p.x,y:p.z,z:-p.y},yaw),unit=police.units[0];
    if(!patrolCar||!unit)throw new Error('No cruising patrol car');
    Object.assign(police,{paths:pilot.paths,roadHazards:traffic.roadHazards});

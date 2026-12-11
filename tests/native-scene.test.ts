@@ -5,7 +5,9 @@ import { Scene, Group, Mesh, PerspectiveCamera, Vector3 } from 'three';
 import type * as THREE from 'three';
 import { readDff } from '../src/assets/dff';
 import { readCol, type ColModel } from '../src/assets/col';
+import { PED_ATTRACTOR } from '../src/assets/twoDEffect';
 import { installNativeScene } from '../src/simulation/nativeScene';
+import {populationAttractorOwners} from '../src/simulation/nativeObjectSearch';
 import {nativeSceneDestination,assertNativeSceneSupport,assertInstalledSceneSupport,assertInstalledPedClearance,assertInstalledBoatClearance} from '../src/simulation/nativeSceneDestination';
 import {assertNativeVehicleTerrainSupport} from '../src/simulation/nativeVehicleTerrainSupport';
 import type { ScenePart } from '../src/assets/scene';
@@ -28,6 +30,43 @@ const dayNightBalance = (mesh: any) => { const material = (Array.isArray(mesh.ma
 let world: RAPIER.World;
 beforeAll(async () => { await RAPIER.init(); });
 afterEach(() => {world?.free();world=undefined!;});
+test.each([true,false])('taking a map placement retires only its own attractor (collision: %s)',collision=>{
+ world=new RAPIER.World({x:0,y:-9.81,z:0});
+ const part=makePart();
+ if(!collision)part.collision=undefined;
+ part.model.geometries[0].effects=[{type:3,position:[0,0,0],attractor:{
+  type:PED_ATTRACTOR.seat,queueDir:[1,0,0],useDir:[1,0,0],forwardDir:[1,0,0],
+  scriptName:'',probability:100,lookProbability:0,flags:0,
+ }}];
+ const installed=installNativeScene(world,new Scene(),[part],{allowMissingCollision:!collision});
+ try{
+  const [first,second]=installed.attractorsNear(0,0,20);
+  const owner=installed.modelPlacementsNear(new Set([part.name]),0,0,1)[0].key;
+  expect(installed.setModelPlacementTaken(owner,true)).toBe(true);
+  expect(installed.attractorsNear(0,0,20).map(a=>a.key)).toEqual([second.key]);
+  expect(installed.mapAttractorExists(first.key)).toBe(false);
+  expect(installed.mapAttractorExists(second.key)).toBe(true);
+  expect(installed.setModelPlacementTaken(owner,false)).toBe(true);
+  expect(installed.attractorsNear(0,0,20).map(a=>a.key)).toEqual([first.key,second.key]);
+  expect(installed.mapAttractorExists(first.key)).toBe(true);
+ }finally{installed.dispose();}
+});
+
+test('the population range query includes published scenery without effects',()=>{
+ world=new RAPIER.World({x:0,y:-9.81,z:0});
+ const part=makePart();
+ const installed=installNativeScene(world,new Scene(),[part]);
+ try{
+  const point={x:0,y:0,z:0},radius=1;
+  expect(installed.mapAttractorsNear(0,0,0,radius)).toEqual([]);
+  const [near]=[...installed.objectSearchPlacements(part.name)];
+  const owners=()=>populationAttractorOwners(installed.objectSearchPlacements(undefined,{point,radius}),point,radius);
+  expect(owners()).toEqual([near.key]);
+  expect(installed.setModelPlacementTaken(near.key,true)).toBe(true);
+  expect(owners()).toEqual([]);
+ }finally{installed.dispose();}
+});
+
 test('a verified empty exterior retires the interior and can stream land afterward',()=>{
  world=new RAPIER.World({x:0,y:-9.81,z:0});
  const scene=new Scene(),cabin=referencedPart();
@@ -267,7 +306,9 @@ test('an uprooted prop receives shadows at its settled pose before and after a r
     const handle = [...installed.sources.keys()][0], body = world.getCollider(handle).parent()!;
     const center = { x: 20, y: 5, z: -3 }, footprint = { center, side: { x: 1, z: 0 }, front: { x: 0, z: 1 }, depth: 4 };
     const nearProp = () => [...installed.physicalObjectSearchPlacements({x:20,y:3},1)];
+    const roadblockProps = () => [...installed.uprootedObjectOrigins()];
     expect(nearProp()).toEqual([]);
+    expect(roadblockProps()).toEqual([]);
     const stationary = { x: 0, y: 0, z: 0 };
     const before = installed.shadowReceiverRevision;
     expect(installed.uprootPlacement(handle, { mass: 100, turnMass: 200, elasticity: .1, damping: 0, linvel: stationary, angvel: stationary })).toBe(true);
@@ -275,6 +316,7 @@ test('an uprooted prop receives shadows at its settled pose before and after a r
     body.setTranslation({ ...center, y: 4 }, true);
     body.setRotation({ x: 0, y: Math.sin(Math.PI / 8), z: 0, w: Math.cos(Math.PI / 8) }, true);
     expect(nearProp()).toEqual([expect.objectContaining({kind:'object',position:{x:20,y:3,z:4}})]);
+    expect(roadblockProps()).toMatchObject([{bodyHandle:body.handle,position:{x:20,y:4,z:-3},radius:part.collision.bounds.radius}]);
     for (let i = 0; i < 10; i++) expect(installed.settleMoving()).toEqual([]);
     expect(installed.settleMoving()).toEqual([handle]);
     expect(nearProp()).toHaveLength(1);
@@ -293,6 +335,7 @@ test('an uprooted prop receives shadows at its settled pose before and after a r
     expect(world.getCollider(handle).parent()!.isFixed()).toBe(true);
     expect(installed.placementInfo(handle)?.uprooted).toBe(true);
     expect(nearProp()).toHaveLength(1);
+    expect(roadblockProps()).toMatchObject([{bodyHandle:body.handle,position:{x:20,y:4,z:-3}}]);
     expect(installed.root.children[0].children[0].matrixWorld.equals(pose)).toBe(true);
     expect(installed.shadowReceivers(footprint)).toEqual(atSettledPose);
 
@@ -1015,8 +1058,12 @@ test('rejecting a prepared terrain swap releases the candidate collision and pre
 });
 
 test('map attractor identities survive placement reindexing and reject removed or disposed source entities',()=>{
- world=new RAPIER.World({x:0,y:-9.81,z:0});const part=makePart(),fx={position:[.25,0,0] as [number,number,number],type:3,attractor:{type:5,queueDir:[0,1,0] as [number,number,number],useDir:[0,1,0] as [number,number,number],forwardDir:[0,1,0] as [number,number,number],scriptName:'PCUSTOM',probability:100}};part.model.geometries[0].effects=[fx];part.sourceRefs=[10,11].map(index=>({namespace:'primary',index,format:'text',sourceName:'chairs.ipl'}));
+ world=new RAPIER.World({x:0,y:-9.81,z:0});const part=makePart(),fx={position:[.25,0,0] as [number,number,number],type:3,attractor:{type:5,queueDir:[0,1,0] as [number,number,number],useDir:[0,1,0] as [number,number,number],forwardDir:[0,1,0] as [number,number,number],scriptName:'PCUSTOM',probability:100,lookProbability:35,flags:1}};part.model.geometries[0].effects=[fx];part.sourceRefs=[10,11].map(index=>({namespace:'primary',index,format:'text',sourceName:'chairs.ipl'}));
  const installed=installNativeScene(world,new Scene(),[part],{datasetIdentity:'map-attractor-fixture'}),before=installed.mapAttractorsNear(0,0,0,50);expect(before).toHaveLength(2);expect(before.map(e=>installed.mapAttractorExists(e.key))).toEqual([true,true]);
+ expect(before[0]).toMatchObject({probability:100,lookProbability:35,flags:1});
+ const [x,y,z]=part.placements[0].position;
+ expect(installed.attractorsNear(x,y,.1)).toEqual([]);
+ expect(installed.mapAttractorsNear(x,y,z,.1)).toEqual([before[0]]);
  const nextPart=makePart();nextPart.model.geometries[0].effects=[fx];nextPart.placements=[{...part.placements[1]},{...part.placements[1],position:[20,0,0]}];nextPart.sourceRefs=[11,12].map(index=>({namespace:'primary',index,format:'text',sourceName:'chairs.ipl'}));const next=installed.replace([nextPart],undefined,'map-attractor-fixture'),after=next.mapAttractorsNear(0,0,0,50);
  expect(after[0].key).toBe(before[1].key);expect(after[0].key).not.toBe(before[0].key);expect(next.mapAttractorExists(before[0].key)).toBe(false);expect(installed.mapAttractorExists(before[1].key)).toBe(false);expect(installed.attractorsNear(0,0,50)).toEqual([]);next.dispose();expect(next.mapAttractorExists(after[0].key)).toBe(false);
 });

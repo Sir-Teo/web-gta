@@ -11,7 +11,7 @@ import {WorldPlane,PLAYABLE_PLANES} from './WorldPlane';
 import {aircraftBaseOffset} from './nativeAircraftBase';
 import {fixedGroundDistance,findGroundZForCoord,GROUND_Z_FALLBACK,resolveDeferredScriptGround,type DeferredScriptGround} from './fixedGround';
 import {WorldBoat,PLAYABLE_BOATS} from './WorldBoat';
-import {worldZoneAt,worldLevelAt,type WorldZones} from '../assets/worldZones';
+import {worldZoneAt,worldLevelAt,type WorldZone,type WorldZones} from '../assets/worldZones';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Quaternion,Vector3,type Scene} from 'three';
 import {rcBanditHitsCarWheels} from './nativeRcBandit';
@@ -29,7 +29,10 @@ import {loadFixedWorldBike} from '../assets/fixedWorldBike';
 import {WorldBike,PLAYABLE_BIKES} from './WorldBike';
 import {WEATHER_REGION,nativeWeatherRegion} from '../world/weatherRegion';
 import {rollDoorLock,rollAlarm,generatorFlags,parkedCarLimit,generatorInRange,GENERATOR_RANGE,GENERATE_EVEN_IF_CLOSE_FRAMES,GENERATOR_TAKEN_WAIT_MS,GENERATOR_PROCESS_MS} from '../assets/worldCarGenerators';
-import {populationCycleAt,pickPopulationCarModel,gangCarShare,dominantGang,copCarShare,populationTargets} from '../assets/populationCycle';
+import {populationCycleAt,pickPopulationCarModel,pickCarModelFromGroup,gangCarShare,dominantGang,copCarShare,dealerStreamingSlot,populationTargets} from '../assets/populationCycle';
+import {CHEATS} from './nativeCheats';
+// StreamOneNewCar checks these independently: the last enabled group wins.
+const TRAFFIC_THEME_GROUPS=[['funhouse',33],['ninja',32],['fastTraffic',31],['cheapTraffic',30],['countryTraffic',3],['beachParty',4]] as const;
 import {GangCarRoster} from './nativePedRoster';
 import { trafficDriverBudget, clampBudget } from '../world/popcycle';
 import type {WorldCarGenerator} from '../assets/worldCarGenerators';
@@ -51,8 +54,13 @@ import type {StoredCar} from '../engine/ScmGarages';
 import type {NativeCarAssets} from './installNativeCar';
 import {PED_SOLVER_GROUPS} from './solverGroups';
 import {PED_BOUND_RADIUS} from '../ped/nativePedScanner';
+import {repeatSectorSearch,type ObjectSectorBounds} from './nativeObjectSearch';
 
 type FleetVehicle=WorldCar|WorldBike|WorldBoat|WorldPlane|WorldTrain;
+export interface RoadblockClearance {
+ keepVehicle:(vehicle:FleetVehicle)=>boolean;
+ temporaryObjects?:()=>Iterable<{bodyHandle:number;position:RAPIER.Vector;radius:number;sectorBounds?:ObjectSectorBounds;remove:()=>void}>;
+}
 const MISSION_CLEAR_LIMIT=16;
 const CHEAT_ROAD_TURNS=[0,-Math.PI/4,Math.PI/4,-Math.PI/2,Math.PI/2,-3*Math.PI/4,3*Math.PI/4,Math.PI];
 const vehicleCollision=(vehicle:FleetVehicle)=>vehicle instanceof WorldTrain?vehicle.asset.collision:vehicle.assets.collision;
@@ -164,9 +172,13 @@ export class WorldFleet {
  private readonly trainOf=new Map<NativeTrainCarriage,WorldTrain>();
  private catalogReady:Promise<Awaited<ReturnType<typeof openStaticWorldVehicles>>>;
  private zones?:WorldZones;
- private currentZone?:{infoLabel:string;textLabel:string;zoneInfoIndex:number;level:number;populationType?:number;gangStrength?:readonly number[];dealerStrength?:number;noCops?:boolean;races?:number};
+ private populationZone?:WorldZone;
+ private currentZone?:{infoLabel:string;textLabel:string;zoneInfoIndex:number;level:number;populationType?:number;livePopulationType?:number;gangStrength?:readonly number[];dealerStrength?:number;noCops?:boolean;races?:number};
  private gangCars?:GangCarRoster;
- setZones(zones:WorldZones){this.zones=zones;}
+ setZones(zones:WorldZones){
+  if(this.zones!==zones){this.populationZone=undefined;this.currentZone=undefined;}
+  this.zones=zones;
+ }
   /** SUPPRESS_CAR_MODEL: the models CStreaming is told not to bring in for traffic, which the script sets and
    * clears. A suppressed model is passed over when a civilian car is drawn, as CStreaming would not have it
    * in memory to draw. */
@@ -175,39 +187,84 @@ export class WorldFleet {
    * the script's bytes before anything ran them, so it is a new game's profile and nothing later; this is the
    * live one, and it answers first wherever it has a record. */
   scriptZoneInfo?:(zoneInfoIndex:number)=>{popType:number;gangStrength:readonly number[];dealerStrength:number;noCops:boolean;popRaces:number}|undefined;
+  /** CPopCycle::Update keeps the zone pointer and sampled population type at 950 or higher. */
+  updatePopulationZone(){
+   if(!this.zones)return;
+   const p=this.sim.worldFocus,point:[number,number,number]=[p.x,-p.z,p.y];
+   const refresh=p.y<950||!this.populationZone;
+   const zone=this.populationZone=refresh?worldZoneAt(this.zones,point):this.populationZone!;
+   const live=this.scriptZoneInfo?.(zone.zoneInfoIndex),stored=this.zones.population?.[zone.zoneInfoIndex];
+   const livePopulationType=live?.popType??stored?.popType;
+   this.currentZone={infoLabel:zone.infoLabel,textLabel:zone.textLabel,zoneInfoIndex:zone.zoneInfoIndex,
+    level:worldLevelAt(this.zones,point),
+    populationType:refresh?livePopulationType:this.currentZone?.populationType,livePopulationType,
+    gangStrength:live?.gangStrength??stored?.gangStrength,
+    dealerStrength:live?.dealerStrength??stored?.dealerStrength,
+    noCops:live?.noCops??stored?.noCops,
+    races:live?.popRaces??stored?.races};
+  }
+  populationGangStrengths(){return this.currentZone?.gangStrength;}
+  populationZoneIndex(){return this.populationZone?.zoneInfoIndex;}
+  private livePopulationType(){return this.currentZone?.livePopulationType??this.currentZone?.populationType;}
   /** Native-coordinate WATER.DAT height query shared with spawned aircraft. */
   waterLevel?:(x:number,y:number,z?:number,touchingWater?:boolean,normal?:number[])=>number|undefined;
   /** Native popcycle traffic models for the current zone, weekday and clock (a car group drawn by its
    * popcycle percentage, then a random model of it); the fixed trio covers missing zones, calendars and
    * unloadable models. */
   trafficModel(){return this.trafficPick().modelId;}
-  /** CStreaming's resident gang car for a gang the current zone names (one random cargrp.dat model per gang). */
-  gangCarModel(gang:number){
-   const catalog=this.catalog;if(!catalog)return undefined;
+  pendingVehicleModels(){return this.catalog?.pendingVehicleModels()??0;}
+  /** The gang vehicle roster follows the same streaming pass as the gang ped mask. */
+  streamGangCars(needed:number){
+   const catalog=this.catalog;if(!catalog)return;
    this.gangCars??=new GangCarRoster(catalog.carGroups,Math.random,id=>isBuildableCar(catalog,catalog.definitions.find(v=>v.id===id)));
-   const strengths=this.currentZone?.gangStrength;
-   this.gangCars.update(strengths?strengths.reduce((mask,value,index)=>value>0?mask|(1<<index):mask,0):0);
-   return this.gangCars.model(gang);
+   this.gangCars.update(needed);
+  }
+  gangCarModel(gang:number){return this.gangCars?.model(gang);}
+  riotRoadblockFallback(){
+   const catalog=this.catalog;if(!catalog)return undefined;
+   const residents=[...new Set([...this.cars].filter(car=>car.trafficOrigin&&!car.lawEnforcer).map(car=>car.modelId))].reverse();
+   const type=this.livePopulationType();
+   const appropriate=new Set(type!==undefined&&type>=0&&type<20?catalog.populationCarModelsAt(type,this.sim.weekDay,Math.floor(this.sim.timeMinutes/60)%24):[]);
+   for(const inZone of [true,false]){
+    for(const id of residents){
+     const def=catalog.definitions.find(v=>v.id===id);
+     if(appropriate.has(id)===inZone&&isBuildableCar(catalog,def)&&!['big','moped','motorbike'].includes(def?.vehicleClass?.toLowerCase()??''))return id;
+    }
+   }
   }
   /** A traffic car: the popcycle's gang share of the zone's cars comes from the dominant gang's resident car with
    * gang drivers (CCarCtrl::ChooseModel is a retail stub; the share is the m_NumGangs_Cars ratio, drawn per car),
    * the rest from the civilian car groups. */
-  trafficPick():{modelId:number;gang?:number}{
+  trafficPick():{modelId:number|undefined;gang?:number}{
    const row=this.popRow(),strengths=this.currentZone?.gangStrength;
-   if(row&&strengths&&Math.random()<gangCarShare(row,strengths,this.currentZone?.populationType??-1,this.currentZone?.dealerStrength)){
+   if(row&&strengths&&Math.random()<gangCarShare(row,strengths,this.livePopulationType()??-1,this.currentZone?.dealerStrength)*this.populationCarTargetScale()){
     const gang=dominantGang(strengths),modelId=gang>=0?this.gangCarModel(gang):undefined;
     // A suppressed model is not in memory for the gang draw either, so that draw falls through to a civilian.
     if(modelId!==undefined&&!this.suppressedModels().has(modelId))return {modelId,gang};
    }
    const forced=this.forceRandomCarModel();
-   return {modelId:forced===-1?this.civilianModelInMemory():forced};
+   return {modelId:forced===-1?this.civilianTrafficModel():forced};
+  }
+  private civilianTrafficModel(){
+   const catalog=this.catalog;
+   if(catalog&&this.currentZone){
+    const theme=TRAFFIC_THEME_GROUPS.find(([cheat])=>CHEATS.isActive(cheat));
+    if(theme){
+     const suppressed=this.suppressedModels();
+     return pickCarModelFromGroup(catalog.carGroups[theme[1]]?.models,Math.random,id=>this.eligibleCivilianVehicle(catalog,id,suppressed));
+    }
+   }
+   return this.civilianModelInMemory();
+  }
+  private eligibleCivilianVehicle(catalog:NonNullable<WorldFleet['catalog']>,id:number,suppressed:ReadonlySet<number|string>){
+   return !suppressed.has(id)&&(this.isTrafficMotorcycle(id)||isBuildableCar(catalog,catalog.definitions.find(v=>v.id===id)));
   }
   /** Whether the next traffic car is a cruising patrol car: the popcycle's cop share of the zone's cars, drawn per
    * car (CCarCtrl::ChooseModel is a retail stub); never in a zone INITIAL marks no-cops. */
   patrolCarDue(){
-   const row=this.popRow(),zone=this.currentZone;
-   if(!row||!zone||zone.noCops||!Number.isInteger(zone.populationType))return false;
-   return Math.random()<copCarShare(row,zone.populationType!,zone.gangStrength,zone.dealerStrength);
+   const row=this.popRow(),zone=this.currentZone,type=this.livePopulationType();
+   if(!row||!zone||zone.noCops||type===undefined)return false;
+   return Math.random()<copCarShare(row,type,zone.gangStrength,zone.dealerStrength)*this.populationCarTargetScale();
   }
   /** CTheScripts::ForceRandomCarModel, shared by civilian ChooseModel only (iOS 0x100190410). */
   forceRandomCarModel:()=>number=()=>-1;
@@ -216,11 +273,11 @@ export class WorldFleet {
   }
   /** Existing resident/popcycle draw, also used by car parks; it does not read the traffic override. */
   civilianModelInMemory(){
-   const catalog=this.catalog,zone=this.currentZone;
+   const catalog=this.catalog;
    let models:number[]|undefined;
-   const popType=zone?.populationType;
+   const popType=this.livePopulationType();
    const suppressed=this.suppressedModels();
-   const drivable=(id:number)=>!suppressed.has(id)&&!!catalog&&(this.isTrafficMotorcycle(id)||isBuildableCar(catalog,catalog.definitions.find(v=>v.id===id)));
+   const drivable=(id:number)=>!!catalog&&this.eligibleCivilianVehicle(catalog,id,suppressed);
    if(catalog&&Number.isInteger(popType)&&popType!>=0&&popType!<20){
     // CStreaming::LoadZoneVehicle: a car group drawn by its popcycle percentage, then a random model of it.
     try{const row=populationCycleAt(catalog.populationCycle,popType!,this.sim.weekDay,Math.floor(this.sim.timeMinutes/60)%24);const weighted=pickPopulationCarModel(row,catalog.carGroups,Math.random,drivable);if(weighted!==undefined)return weighted;}catch{}
@@ -306,6 +363,11 @@ export class WorldFleet {
   }
   /** VEHICLES.IDE model name of a model id, once the catalog has loaded. */
   modelName(modelId:number){return this.catalog?.definitions.find(v=>v.id===modelId)?.model;}
+  async trafficCarBounds(modelId:number){
+   return (await (await this.catalogReady).load(modelId)).collision.bounds;
+  }
+  async retainPoliceVehicle(modelId:number){await (await this.catalogReady).retainModel(modelId);}
+  releasePoliceVehicle(modelId:number){this.catalog?.releaseModel(modelId);}
   /** CColModel::m_boundBox of a vehicle model (GET_MODEL_DIMENSIONS), native: read once from the loaded model and
    * kept; undefined while it loads (the first ask starts it), null for a model that is no vehicle. */
   private modelBoxes=new Map<number,{min:{x:number;y:number;z:number};max:{x:number;y:number;z:number}}|null|'loading'>();
@@ -334,8 +396,8 @@ export class WorldFleet {
   }
   /** The player's zone level: 0 countryside, 1 Los Santos, 2 San Fierro, 3 Las Venturas. */
   zoneLevel(){return this.currentZone?.level??0;}
-  private popRow(){
-   const catalog=this.catalog,popType=this.currentZone?.populationType;
+  private popRow(popType=this.currentZone?.populationType){
+   const catalog=this.catalog;
    if(!catalog||!Number.isInteger(popType)||popType!<0||popType!>=20)return undefined;
    try{return populationCycleAt(catalog.populationCycle,popType!,this.sim.weekDay,Math.floor(this.sim.timeMinutes/60)%24);}catch{return undefined;}
   }
@@ -349,18 +411,29 @@ export class WorldFleet {
   }
   /** CWeather::Rain for the popcycle's other-peds damping (main wires the weather). */
   rain?:()=>number;
+  /** CPopCycle::UpdatePercentages lowers type targets during a local riot. */
+  riotsHere?:()=>boolean;
+  private populationCarTargetScale(){return this.riotsHere?.()?0.75:1;}
   /** CCarCtrl::CarDensityMultiplier (SET_CAR_DENSITY_MULTIPLIER; main wires the script's). */
   carDensity?:()=>number;
   /** CPopCycle::Update's ped targets for the zone and clock, with the zone's gang strengths for the gang picker. */
   pedTargets(){
-   const row=this.popRow(),zone=this.currentZone;
-   if(!row||!zone||!Number.isInteger(zone.populationType))return undefined;
-   return {...populationTargets(row,zone.populationType!,zone.gangStrength,zone.dealerStrength,this.rain?.()??0),gangStrengths:zone.gangStrength,noCops:!!zone.noCops};
+   const row=this.popRow(),zone=this.currentZone,type=this.livePopulationType();
+   if(!row||!zone||type===undefined)return undefined;
+   const maxPeds=this.riotsHere?.()?Math.min(20,row.maxPeds):row.maxPeds;
+   return {...populationTargets(row,type,zone.gangStrength,zone.dealerStrength,this.rain?.()??0,maxPeds),gangStrengths:zone.gangStrength,noCops:!!zone.noCops};
+  }
+  dealerSlot(){
+   const targets=this.pedTargets(),zone=this.currentZone;
+   if(!targets||!zone||!this.outside())return undefined;
+   const p=this.sim.player.position;
+   return dealerStreamingSlot(targets.dealers,nativeWeatherRegion(p.x,-p.z)===WEATHER_REGION.sf,zone.races??0);
   }
   /** The popcycle zone type, city and group percentages for the civilian roster. CPopulation::CurrentWorldZone comes
    * from CWeather::WeatherRegion: San Fierro 1, Las Venturas 2, and Los Santos, the desert and the countryside 0. */
   pedZone(){
-   const row=this.popRow(),zone=this.currentZone;if(!row||!zone)return undefined;
+   const type=this.livePopulationType(),zone=this.currentZone;if(type===undefined||!zone)return undefined;
+   const row=this.popRow(type);if(!row)return undefined;
    const region=nativeWeatherRegion(this.sim.player.position.x,-this.sim.player.position.z);
    const city=(region===WEATHER_REGION.sf?1:region===WEATHER_REGION.lv?2:0) as 0|1|2;
    return {zoneType:row.zoneType,city,groups:row.groups,races:zone.races};
@@ -502,23 +575,36 @@ export class WorldFleet {
   const text=generatorText||pending;
   if(text!==undefined)this.catalog?.setPlateText(assets,text);
  }
- async spawnTrafficCar(modelId:number,position:{x:number;y:number;z:number},heading:number,canPublish:()=>boolean=()=>true){
+ prepareTrafficDriver?:(modelId:number)=>void;
+ async spawnTrafficCar(modelId:number,position:{x:number;y:number;z:number},heading:number,canPublish:()=>boolean=()=>true,roadblock?:RoadblockClearance){
   const catalog=await this.catalogReady;
+  if(!roadblock)this.prepareTrafficDriver?.(modelId);
   const assets=await loadFixedWorldCar(catalog,{modelId,primaryColor:-1,secondaryColor:-1,plateRegion:nativeWeatherRegion(this.sim.player.position.x,-this.sim.player.position.z),raining:this.raining?.()??false,playerColours:this.playerColours()});
   if(this.disposed)throw new Error('World fleet disposed.');
   if(!canPublish())return;
   // Asset loading can cross a terrain-streaming update; recheck support and
   // spawn clearance immediately before allocating physics and render resources.
   const top=position.y+3,hit=this.sim.world.castRayAndGetNormal(new RAPIER.Ray({...position,y:top},{x:0,y:-1,z:0}),6,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
-  if(!hit||hit.normal.y<.8)return;
+  if(!hit||(!roadblock&&hit.normal.y<.8))return;
   const ground=top-hit.timeOfImpact,rotation={x:0,y:Math.sin(heading/2),z:0,w:Math.cos(heading/2)};
-  if(this.sim.world.intersectionWithShape({...position,y:ground+1},rotation,new RAPIER.Cuboid(1,.8,2.5)))return;
+  const at={...position,y:ground-assets.collision.bounds.min[2]+.1};
+  if(roadblock?!this.clearRoadblockSpace(at,heading,assets.collision.bounds,roadblock):
+   this.sim.world.intersectionWithShape({...position,y:ground+1},rotation,new RAPIER.Cuboid(1,.8,2.5)))return;
    this.installCustomPlate(assets);
-   const car=new WorldCar(this.sim,this.scene,assets,{...position,y:ground-assets.collision.bounds.min[2]+.1},this.road,heading);car.fadeIn();car.otherCar=handle=>this.carByBody(handle);car.otherVehicle=handle=>this.vehicleByBody(handle);
+   const car=new WorldCar(this.sim,this.scene,assets,at,this.road,heading);
+   if(roadblock){
+    // CRoadBlocks tests the seated car's up vector, not the surface normal at its centre.
+    car.placeOnRoadProperly(this.isScriptGround);
+    const q=car.car.body.rotation();
+    if(1-2*(q.x*q.x+q.z*q.z)<=.94){car.dispose();return;}
+   }
+   car.fadeIn();car.otherCar=handle=>this.carByBody(handle);car.otherVehicle=handle=>this.vehicleByBody(handle);
    car.trafficOrigin=true;car.playerVehicle=()=>this.occupied;car.playerBikeBody=()=>this.occupiedBike?.body.handle;car.waterLevel=this.waterLevel;this.trackCar(car);return car;
  }
  async spawnTrafficMotorcycle(modelId:number,position:{x:number;y:number;z:number},heading:number,canPublish:()=>boolean){
-  const catalog=await this.catalogReady,assets=await loadFixedWorldBike(catalog,{modelId,primaryColor:-1,secondaryColor:-1});
+  const catalog=await this.catalogReady;
+  this.prepareTrafficDriver?.(modelId);
+  const assets=await loadFixedWorldBike(catalog,{modelId,primaryColor:-1,secondaryColor:-1});
   if(this.disposed||!canPublish())return undefined;
   const top=position.y+3,hit=this.sim.world.castRayAndGetNormal(new RAPIER.Ray({...position,y:top},{x:0,y:-1,z:0}),6,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
   if(!hit||hit.normal.y<.8)return undefined;
@@ -529,6 +615,9 @@ export class WorldFleet {
   bike.waterLevel=this.waterLevel;bike.ambientRider=true;bike.setClumpAlpha(0);this.bikes.add(bike);return bike;
  }
  isScriptGround?:(collider:RAPIER.Collider)=>boolean;
+ isRoadblockMapGeometry?:(collider:RAPIER.Collider)=>boolean;
+ roadblockPeds?:()=>Iterable<{handle:number;position:RAPIER.Vector}>;
+ roadblockObjects?:()=>Iterable<{key:string;bodyHandle?:number;position:RAPIER.Vector;radius:number;sectorBounds?:ObjectSectorBounds}>;
  scriptGroundReady?:(x:number,z:number)=>boolean;
  private scriptSpawnGroundReady(x:number,z:number){return this.scriptGroundReady?.(x,z)??this.sim.collisionLoaded?.(x,z)??true;}
  private scriptSpawnGround({x,y,z}:{x:number;y:number;z:number}){
@@ -869,6 +958,76 @@ export class WorldFleet {
  }
  /** Removes a street ped by its collider handle (CPopulation::RemovePed for ClearSpaceForMissionEntity). */
  clearPed?:(colliderHandle:number)=>boolean;
+ canClearPed?:(colliderHandle:number)=>boolean;
+ /** Roadblock clearance only reserves space for at most two existing entities.
+  * Query the placement's actual rotated bounds rather than the generic traffic footprint. */
+ clearRoadblockSpace(position:RAPIER.Vector,heading:number,bounds:ColModel['bounds'],options:RoadblockClearance,roll=0){
+  const {min,max}=bounds,rotation=new Quaternion().setFromAxisAngle(new Vector3(0,1,0),heading);
+  if(roll)rotation.multiply(new Quaternion().setFromAxisAngle(new Vector3(0,0,1),roll));
+  const center=new Vector3((min[0]+max[0])/2,(min[2]+max[2])/2,-(min[1]+max[1])/2).applyQuaternion(rotation).add(position);
+  const shape=new RAPIER.Cuboid((max[0]-min[0])/2,Math.max(.01,(max[2]-min[2])/2-.03),(max[1]-min[1])/2);
+  const inverse=rotation.clone().invert();
+  const cornerA=new Vector3(min[0],min[2],-min[1]).applyQuaternion(inverse).add(position);
+  const cornerB=new Vector3(max[0],max[2],-max[1]).applyQuaternion(inverse).add(position);
+  const inside=(p:RAPIER.Vector,r:number)=>p.x+r>=cornerA.x&&p.x-r<=cornerB.x&&p.y+r>=cornerA.y&&p.y-r<=cornerB.y&&p.z+r>=cornerB.z&&p.z-r<=cornerA.z;
+  const vehicles=new Set<number>();
+  const overlaps=new Map<string,{category:number;x:number;y:number;order:number;remove:(()=>void)|false|null}>();
+  const scan=repeatSectorSearch({minX:cornerA.x,minY:-cornerA.z,maxX:cornerB.x,maxY:-cornerB.z});
+  const add=(key:string,category:number,p:RAPIER.Vector,r:number,remove:(()=>void)|false|null,sectorBounds?:ObjectSectorBounds)=>{
+   const native={x:p.x,y:-p.z,z:p.y};
+   const sector=scan(native,sectorBounds??{minX:native.x-r,minY:native.y-r,maxX:native.x+r,maxY:native.y+r});
+   if(sector)overlaps.set(key,{...sector,category,order:overlaps.size,remove});
+  };
+  const boundCentre=new Vector3();
+  // FindObjectsIntersectingCube tests the COL radius about the entity origin, not its physical collision shapes.
+  for(const {vehicle} of this.nativeVehicles()){
+   const body=vehicle.car.body;
+   if(!body.isValid())continue;
+   const id=body.handle;vehicles.add(id);
+   const p=body.translation(),{radius,center:local}=vehicleCollision(vehicle).bounds;
+   if(!inside(p,radius))continue;
+   const [cx,cy,cz]=local;
+   boundCentre.set(cx,cz,-cy).applyQuaternion(new Quaternion().copy(body.rotation())).add(p);
+   const protectedVehicle=vehicle.missionCar||vehicle.occupied||'playersVehicle' in vehicle&&vehicle.playersVehicle
+    ||vehicle instanceof WorldPlane&&vehicle.entryBusy||this.vehicleClearanceProtected?.(vehicle);
+   add(`body:${id}`,0,boundCentre,radius,protectedVehicle?false:options.keepVehicle(vehicle)?null:()=>this.removeVehicle(vehicle));
+   if(overlaps.size>2)return false;
+  }
+  for(const {handle,position} of this.roadblockPeds?.()??[]){
+   if(!inside(position,PED_BOUND_RADIUS))continue;
+   add(`ped:${handle}`,1,position,PED_BOUND_RADIUS,handle!==this.sim.playerCollider.handle&&this.canClearPed?.(handle)?()=>this.clearPed?.(handle):false);
+   if(overlaps.size>2)return false;
+  }
+  const props=new Set<number>();
+  for(const {key,bodyHandle,position,radius,sectorBounds} of this.roadblockObjects?.()??[]){
+   if(bodyHandle!==undefined)props.add(bodyHandle);
+   if(!inside(position,radius))continue;
+   add(key,2,position,radius,false,sectorBounds);
+   if(overlaps.size>2)return false;
+  }
+  for(const {bodyHandle,position,radius,remove,sectorBounds} of options.temporaryObjects?.()??[]){
+   props.add(bodyHandle);
+   if(!inside(position,radius))continue;
+   add(`body:${bodyHandle}`,2,position,radius,remove,sectorBounds);
+   if(overlaps.size>2)return false;
+  }
+  this.sim.world.intersectionsWithShape(center,rotation,shape,collider=>{
+   // FindObjectsIntersectingCube scans vehicles, peds and objects, not buildings or dummies.
+   if(collider.solverGroups()===PED_SOLVER_GROUPS||this.isRoadblockMapGeometry?.(collider))return true;
+   const body=collider.parent(),id=body?.handle??collider.handle;
+   const key=`${body?'body':'collider'}:${id}`;
+   if(overlaps.has(key)||body&&(vehicles.has(id)||props.has(id)))return true;
+   add(key,2,collider.translation(),0,false);
+   return overlaps.size<=2;
+  },RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
+  if(overlaps.size>2)return false;
+  // Each repeat-sector list is visited newest-first; provider order stands in for native insertion.
+  for(const {remove} of [...overlaps.values()].sort((a,b)=>a.y-b.y||a.x-b.x||a.category-b.category||b.order-a.order)){
+   if(remove===false)return false;
+   remove?.();
+  }
+  return true;
+ }
  /** Dev: the last clearSpaceFor result. */
  lastClear?:{cars:number;peds:number;center:RAPIER.Vector;half:RAPIER.Vector};
  /** Seated mission peds and unfinished enter/leave tasks are tracked by the host. */
@@ -1094,17 +1253,6 @@ export class WorldFleet {
  update(now:number){
   if(this.disposed||now<this.nextCheck)return;this.nextCheck=now+GENERATOR_PROCESS_MS;
   const focus=this.sim.worldFocus,distanceToFocus=(vehicle:{car:{body:Pick<RAPIER.RigidBody,'translation'>}})=>{const p=vehicle.car.body.translation();return Math.hypot(p.x-focus.x,p.y-focus.y,p.z-focus.z);};
-  if(this.zones){
-   const p=this.sim.worldFocus,point:[number,number,number]=[p.x,-p.z,p.y],zone=worldZoneAt(this.zones,point);
-   const live=this.scriptZoneInfo?.(zone.zoneInfoIndex),stored=this.zones.population?.[zone.zoneInfoIndex];
-   this.currentZone={infoLabel:zone.infoLabel,textLabel:zone.textLabel,zoneInfoIndex:zone.zoneInfoIndex,
-    level:worldLevelAt(this.zones,point),
-    populationType:live?.popType??stored?.popType,
-    gangStrength:live?live.gangStrength as number[]:stored?.gangStrength,
-    dealerStrength:live?.dealerStrength??stored?.dealerStrength,
-    noCops:live?.noCops??stored?.noCops,
-    races:live?.popRaces??stored?.races};
-  }
   // Keep the occupied car and starter. Released native cars retire outside the
   // loaded neighborhood; a generator is used once per browser session.
   // A car park's car the player has not taken goes far off as a generator's does (one he has taken is his to keep a while).
