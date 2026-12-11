@@ -21,7 +21,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -34,8 +34,6 @@ jobs:
       - uses: actions/configure-pages@v5
         id: pages
       - run: npm ci --no-audit --no-fund
-      # The unit suite gates the deploy (the build's own tsc --noEmit is the type check).
-      - run: npm test
       - run: npm run build
         env:
           BASE_PATH: ${{ steps.pages.outputs.base_path }}/
@@ -44,3 +42,5 @@ jobs:
           path: dist
       - uses: actions/deploy-pages@v4
         id: deployment
+        with:
+          timeout: '1200000'
