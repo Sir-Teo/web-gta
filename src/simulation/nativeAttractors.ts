@@ -81,10 +81,12 @@ export class AttractorQueue {
  private readonly shelterSlots=new Map<number,number>();
  constructor(readonly effect:AttractorEffect,private random:()=>number=Math.random){this.params=attractorParams(effect.type);}
  get hasEmptySlot(){return this.peds.length<this.params.maxPeds;}
- get queueSize(){return this.effect.type===PED_ATTRACTOR.shelter?this.peds.length:this.arrivedCount;}
+ get queueSize(){return this.arrivedCount;}
  nextSlot(){
   if(this.effect.type!==PED_ATTRACTOR.shelter)return this.arrivedCount;
-  const used=new Set(this.shelterSlots.values());
+  // Approaches share a target until somebody arrives. Settled shelter users keep
+  // their physical spots when another leaves, so the first vacancy can be a gap.
+  const used=new Set(this.peds.slice(0,this.arrivedCount).map(id=>this.shelterSlots.get(id)));
   for(let slot=0;slot<this.params.maxPeds;slot++)if(!used.has(slot))return slot;
   return -1;
  }
@@ -124,7 +126,6 @@ export class AttractorQueue {
  }
  /** CPedAttractor::BroadcastArrival: the first to reach the slot gets it. */
  arrive(ped:number){
-  if(this.effect.type===PED_ATTRACTOR.shelter)return [];
   const index=this.peds.indexOf(ped);
   if(index<this.arrivedCount)return [];
   this.peds.splice(index,1);
@@ -132,24 +133,22 @@ export class AttractorQueue {
   return this.redirectApproaches();
  }
  private redirectApproaches(){
-  return this.peds.slice(this.arrivedCount).map(ped=>({ped,slot:this.arrivedCount,delaySeconds:0}));
- }
- /** BroadcastArrival and the shelter's BroadcastDeparture both redirect approaching peds to the arrived count. */
- redirectShelterApproaches(isSheltered:(ped:number)=>boolean){
-  const approaching=this.peds.filter(id=>!isSheltered(id)),slot=this.peds.length-approaching.length;
-  return approaching.map(ped=>{
-   this.shelterSlots.set(ped,slot);
+  const slot=this.nextSlot();
+  return this.peds.slice(this.arrivedCount).map(ped=>{
+   if(this.effect.type===PED_ATTRACTOR.shelter)this.shelterSlots.set(ped,slot);
    return {ped,slot,delaySeconds:0};
   });
  }
  /** CPedAttractor::BroadcastDeparture: the ped leaves and everyone behind moves up a slot, each standing 2 s for every
   * place it had (CTaskSimpleStandStill{2000 × i} for its old index i) before it walks up. */
- depart(ped:number,isSheltered?:(ped:number)=>boolean):{ped:number;slot:number;delaySeconds:number}[]{
+ depart(ped:number):{ped:number;slot:number;delaySeconds:number}[]{
   const idx=this.peds.indexOf(ped);if(idx<0)return [];
   this.peds.splice(idx,1);
   if(this.effect.type===PED_ATTRACTOR.shelter){
    this.shelterSlots.delete(ped);
-   return isSheltered?.(ped)?this.redirectShelterApproaches(isSheltered):[];
+   if(idx>=this.arrivedCount)return [];
+   this.arrivedCount--;
+   return this.redirectApproaches();
   }
   if(idx>=this.arrivedCount)return [];
   this.arrivedCount--;

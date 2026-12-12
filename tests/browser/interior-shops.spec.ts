@@ -1,6 +1,6 @@
 import {test,expect,type Page} from '@playwright/test';
 import {readFileSync} from 'node:fs';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,enterShop} from './freeRoam';
 
 /** The shops run from script.img's streamed scripts inside interiors, so they need MODELS\GTA_INT.IMG published. */
 const interiorsPublished=(JSON.parse(readFileSync('public/play/world/manifest.json','utf8')).archives??[]).some((a:{name:string})=>a.name==='gta_int.img');
@@ -11,17 +11,36 @@ const shop=(page:Page)=>page.evaluate(()=>{
   weapon:g.state().weapons?.id as number,menu:game.menus.inUse.some((used:boolean)=>used),miniGame:game.miniGameInProgress as boolean};
 });
 /** Free roam with money, CJ walked through the named door and standing inside. */
-async function inside(page:Page,door:string){
+async function inside(page:Page,door:string,reserveVisitor=false){
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
  await expect.poll(async()=>(await state(page)).entryExits?.count,{timeout:90000}).toBe(376);
  await endStoryMission(page);
  await expect.poll(async()=>(await state(page)).player.grounded,{timeout:60000}).toBe(true);
  await page.evaluate(()=>{(window as any).__game.sim.money=5000;});
- const at=await page.evaluate(name=>{const e=(window as any).__game.entryExits().pool.find((p:any)=>p.name===name&&p.area===0);return {x:(e.rect[0]+e.rect[2])/2,y:(e.rect[1]+e.rect[3])/2,z:e.entranceZ};},door);
- await page.evaluate(p=>(window as any).__game.placePlayer(p.x,p.z-1,-p.y),at);
- await expect.poll(async()=>(await state(page)).lighting.area,{timeout:120000}).not.toBe(0);
- await expect.poll(async()=>(await state(page)).entryExits.loading,{timeout:60000}).toBe(false);
- await expect.poll(async()=>(await state(page)).player.grounded,{timeout:30000}).toBe(true);
+ // Vehicle occupants share the population budget with the one-shot interior fill.
+ if(reserveVisitor){
+  await page.waitForFunction(()=>{
+   const g=(window as any).__game;
+   return g.fleet()&&g.pedestrians()?.roster?.loaded.length;
+  });
+  await page.evaluate(()=>{
+   const g=(window as any).__game,f=g.fleet();
+   g.missionForProfiling().runtime.game.carDensityMultiplier=0;
+   for(const car of f.cars)if(!car.missionCar&&!car.occupied)f.removeTrafficCar(car);
+   // Slot zero requires an unused civilian. Only reserve a model, leaving placement and cleanup to the game.
+   const c=g.pedestrians(),apply=c.applyEntryExitPedRoster.bind(c);
+   c.applyEntryExitPedRoster=(name:string,area:number)=>{
+    apply(name,area);
+    if(!area)return;
+    const refs=c.populationModelReferences();
+    const model=['bmyst','bmydj','bfyst','bmost'].find(m=>!refs.get(m)&&c.catalog.hasModel(m)&&
+     c.catalog.onFoot(m)&&/^CIV/i.test(c.catalog.pedModelStats(m).pedType??''));
+    if(!model)throw new Error('No available gym visitor model');
+    c.roster.slots[0]=model;
+   };
+  });
+ }
+ await enterShop(page,door);
 }
 /** Stand CJ on a native point of the interior, on its floor. */
 const standAt=(page:Page,x:number,y:number)=>page.evaluate(([x,y])=>{const g=(window as any).__game,p=g.state().player.position;g.placePlayer(x,g.groundAt(x,-y,p.y+1.5)??p.y,-y);},[x,y]);
@@ -132,10 +151,8 @@ test('the Ganton gym bench takes CJ for a set',async({page})=>{
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await inside(page,'GYM1');
  await expect.poll(async()=>(await shop(page)).threads,{timeout:60000}).toContain('GYMBENC');
- await expect.poll(()=>page.evaluate(()=>{
-  const g=(window as any).__game,area=g.state().lighting.area;
-  return g.pedestrians()?.people.filter((p:any)=>p.interiorWander&&!p.mission&&p.areaCode===area).length??0;
- }),{timeout:30000}).toBeGreaterThan(0);
+ // A normal roster can have no eligible interior model. The round-trip test below
+ // checks visitor creation and removal with an eligible slot on each visit.
  // The script's own use point (its locals 5 to 7), a unit in front of the bench.
  const at=await page.evaluate(()=>{const t=(window as any).__game.missionForProfiling().runtime.active.find((a:any)=>a.thread.name==='GYMBENC').thread;return [t.locals.getFloat32(20,true),t.locals.getFloat32(24,true)];});
  await standAt(page,at[0],at[1]);
@@ -171,5 +188,46 @@ test('the Ganton gym bench takes CJ for a set',async({page})=>{
   return {control:m.playerControl,counters:m.runtime.game.onscreenTimer.counters.some((c:any)=>c.enabled),collision:g.sim.playerCollider.isEnabled()};
  }),{timeout:18000}).toEqual({control:true,counters:false,collision:true});
  expect((await shop(page)).gaveUp).toEqual([]);
+ expect(errors).toEqual([]);
+});
+
+test('gym visitors leave with the interior and a return visit gets a fresh crowd',async({page})=>{
+ test.skip(!interiorsPublished,'Requires gta_int.img published with the world.');
+ test.setTimeout(240000);
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ await inside(page,'GYM1',true);
+ const visitors=()=>page.evaluate(()=>{
+  const g=(window as any).__game,c=g.pedestrians(),area=g.state().lighting.area;
+  return c.people.filter((p:any)=>!p.mission&&p.interiorWander&&p.areaCode===area).map((p:any)=>p.id);
+ });
+ const ready=()=>page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return g.entryExits().state===0&&g.state().fadeAlpha===0;
+ },undefined,{timeout:30000});
+ await ready();
+ await expect.poll(visitors,{timeout:30000}).not.toHaveLength(0);
+ const first=await visitors();
+ await page.evaluate(()=>{
+  const g=(window as any).__game,door=g.entryExits().enteredBy.link;
+  const [left,bottom,right,top]=door.rect;
+  g.missionForProfiling().runtime.world.setPedCoordinates(1,(left+right)/2,(bottom+top)/2,door.entranceZ);
+ });
+ await page.waitForFunction(()=>{
+  const s=(window as any).__game.state();
+  return s.lighting.area===0&&!s.entryExits.loading&&!s.entryExits.stack.length&&s.player.grounded;
+ },undefined,{timeout:60000});
+ // The exit can land inside the street marker. Walk clear to rearm the door.
+ await page.keyboard.down('KeyW');
+ try{await ready();}finally{await page.keyboard.up('KeyW');}
+ const leftovers=()=>page.evaluate(ids=>{
+  const c=(window as any).__game.pedestrians();
+  return {actors:c.people.filter((p:any)=>ids.includes(p.id)).length,
+   queues:c.snapshot().queues.filter((q:any)=>q.peds.some((id:number)=>ids.includes(id))).length};
+ },first);
+ expect(await leftovers()).toEqual({actors:0,queues:0});
+ await enterShop(page,'GYM1');
+ await ready();
+ await expect.poll(visitors,{timeout:30000}).not.toHaveLength(0);
+ expect(await leftovers()).toEqual({actors:0,queues:0});
  expect(errors).toEqual([]);
 });

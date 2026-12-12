@@ -422,6 +422,14 @@ export class NativeCharacter {
     const speed=(fitDuration&&duration?binding.duration/duration:1)*rate;
     this.reaction={name,time:startSeconds*speed,end:(duration??binding.duration)*speed,speed,loop};
   }
+  /** Follow one playback even if another clip with the same name replaces it. */
+  playTrackedReaction(name:string){
+    if(!this.hasReaction(name))return undefined;
+    this.playReaction(name);
+    const clip=this.reaction!;
+    return (): 'playing'|'finished'|'cancelled' =>
+      clip.time>=clip.end?'finished':this.reaction===clip?'playing':'cancelled';
+  }
   /** A forward swing blends its footwork with the standing pose or shuffle. */
   playMeleeReaction(name:string,ground=false,advances=!ground){
     const binding=this.reactions.get(name);

@@ -107,7 +107,7 @@ test('the browser heading of a native direction faces +z for native -y',()=>{
 
 test('a shelter takes five, all at the head of the queue and facing any way (CPedShelterAttractor)',()=>{
  let r=0;const q=new AttractorQueue({...stop,type:PED_ATTRACTOR.shelter},()=>(r=(r+.37)%1));
- expect([1,2,3,4,5,6].map(id=>q.register(id))).toEqual([0,1,2,3,4,-1]);
+ expect([1,2,3,4,5,6].map(id=>q.register(id))).toEqual([0,0,0,0,0,-1]);
  expect([0,3].map(slot=>q.atHead(slot))).toEqual([true,true]);
  expect(q.params.arriveRange).toBe(.5);
  const headings=[q.slotHeading(0),q.slotHeading(2)];expect(headings[0]).not.toBeCloseTo(headings[1]);
@@ -117,7 +117,11 @@ test('a shelter takes five, all at the head of the queue and facing any way (CPe
 test('shelter users share five separated spots, and an empty spot is reused without shuffling anyone',()=>{
  const effect={...stop,type:PED_ATTRACTOR.shelter};
  const q=new AttractorQueue(effect),other=new AttractorQueue({...effect,key:'other',position:[20,30,3]});
- const spots=[1,2,3,4,5].map(id=>q.slotPosition(q.register(id)));
+ const spots=[1,2,3,4,5].map(id=>{
+  const slot=q.register(id);
+  q.arrive(id);
+  return q.slotPosition(slot);
+ });
  for(const [i,[x,y,z]] of spots.entries()){
   expect(Math.hypot(x-10,y-20)).toBeLessThanOrEqual(2+1e-9);
   const [ox,oy]=other.slotPosition(i);
@@ -134,9 +138,41 @@ test('shelter users share five separated spots, and an empty spot is reused with
 test('a departing shelter user redirects only the approaching peds to the new arrived count',()=>{
  const queue=new AttractorQueue({...stop,type:PED_ATTRACTOR.shelter});
  for(const id of [1,2,3,4,5])queue.register(id);
- const arrived=(id:number)=>id<=2;
- expect(queue.depart(5,arrived)).toEqual([]);
- expect(queue.depart(2,arrived)).toEqual([{ped:3,slot:1,delaySeconds:0},{ped:4,slot:1,delaySeconds:0}]);
+ expect(queue.queueSize).toBe(0);
+ queue.arrive(1);queue.arrive(2);
+ expect(queue.queueSize).toBe(2);
+ expect(queue.depart(5)).toEqual([]);
+ expect(queue.depart(2)).toEqual([{ped:3,slot:1,delaySeconds:0},{ped:4,slot:1,delaySeconds:0}]);
+ expect(queue.queueSize).toBe(1);
  expect(queue.slotOf(1)).toBe(0);
  expect([queue.slotOf(3),queue.slotOf(4)]).toEqual([1,1]);
+});
+
+test('shelter arrivals are counted in arrival order and a cancelled approach releases only its reservation',()=>{
+ const q=new AttractorQueue({...stop,type:PED_ATTRACTOR.shelter});
+ for(const id of [11,12,13])q.register(id);
+ q.arrive(13);
+ expect(q.queueSize).toBe(1);
+ expect(q.peds).toEqual([13,11,12]);
+ q.depart(11);
+ expect(q.queueSize).toBe(1);
+ q.arrive(12);
+ expect(q.queueSize).toBe(2);
+ expect(q.peds).toEqual([13,12]);
+ expect(q.slotOf(13)).not.toBe(q.slotOf(12));
+ q.depart(13);
+ expect(q.queueSize).toBe(1);
+ expect(q.peds).toEqual([12]);
+});
+
+test('a shelter departure redirects visitors to the vacancy even when the arrived count names an occupied spot',()=>{
+ const q=new AttractorQueue({...stop,type:PED_ATTRACTOR.shelter});
+ for(const id of [1,2]){q.register(id);q.arrive(id);}
+ expect(q.register(3)).toBe(2);
+ expect(q.depart(1)).toEqual([{ped:3,slot:0,delaySeconds:0}]);
+ expect(q.slotOf(2)).toBe(1);
+ expect(q.register(4)).toBe(0);
+ expect(q.arrive(4)).toEqual([{ped:3,slot:2,delaySeconds:0}]);
+ q.arrive(3);
+ expect([2,3,4].map(id=>q.slotOf(id))).toEqual([1,2,0]);
 });

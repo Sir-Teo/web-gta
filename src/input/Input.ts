@@ -39,14 +39,19 @@ export class Input {
     const options = { signal: this.abort.signal };
     for (const type of ['keydown', 'keyup', 'mousedown', 'mouseup', 'mousemove', 'wheel'] as const) window.addEventListener(type, () => { this.touches++; }, { ...options, passive: true });
     window.addEventListener('keydown', e => {
-      // Escape works from the menu's buttons too (a clicked button keeps the focus); a text field or list keeps its own.
-      // A text field or an open list keeps its own Escape; a slider, checkbox or button does not use it.
-      if (e.code === 'Escape') { if (!e.repeat && !(e.target as HTMLElement).closest('input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=button]), select, textarea')) onPause(); return; }
-      if ((e.target as HTMLElement).closest('input, select, button')) return;
+      const target = e.target as HTMLElement | null;
+      if (e.isComposing || target?.isContentEditable) return;
+      // Text fields and lists own Escape. Buttons and sliders can still dismiss a menu.
+      if (e.code === 'Escape') {
+        if (!e.repeat && !target?.closest?.('input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=button]), select, textarea')) onPause();
+        return;
+      }
+      if (target?.closest?.('input, select, textarea, button')) return;
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'Home'].includes(e.code) || takesBrowserShortcut(e)) e.preventDefault();
       // CCheat::DoCheats feeds every standard key just pressed to the cheat string: a digit, the space or a punctuation
       // key breaks a code being typed (it can match nothing itself).
-      if (!this.physical.has(e.code)) {
+      // A key held across a focus change must be released before it can start a new action.
+      if (!e.repeat && !this.physical.has(e.code)) {
         this.holdPhysical(e.code);
         if (/^Key[A-Z]$/.test(e.code)) this.onLetter?.(e.code.slice(3)); else if (/^Digit[0-9]$/.test(e.code)) this.onLetter?.(e.code.slice(5)); else if (e.code === 'Space' || /^(Minus|Equal|Comma|Period|Slash|Semicolon|Quote|Backquote|BracketLeft|BracketRight|Backslash)$/.test(e.code)) this.onLetter?.(' ');
       }
@@ -54,9 +59,11 @@ export class Input {
     window.addEventListener('keyup', e => {
       this.physical.delete(e.code);
       // Releasing Alt alone shows or focuses the browser's menu bar.
-      if (isModifierButton(e.code) && !(e.target as HTMLElement).closest('input, select, textarea, button')) e.preventDefault();
+      const target = e.target as HTMLElement | null;
+      if (isModifierButton(e.code) && !e.isComposing && !target?.isContentEditable && !target?.closest?.('input, select, textarea, button')) e.preventDefault();
     }, options);
     window.addEventListener('blur', () => this.clear(), options);
+    window.addEventListener('pagehide', () => this.clear(), options);
     canvas.addEventListener('mousedown', e => {
       if(e.button===0){this.drag=true;this.holdPhysical('MouseFire');this.press={at:performance.now(),moved:0,fired:false};}
       if(e.button===2)this.holdPhysical('MouseAim');
@@ -198,6 +205,6 @@ export class Input {
   /** Forget presses nobody consumed (CPad's "just down" lasts one frame): a key pressed during a pause or menu does
    * not act when play resumes. Held keys stay held. */
   dropPresses() { this.pressed.clear(); }
-  clear() { this.physical.clear(); for (const held of Object.values(this.virtual)) held.clear(); this.pressed.clear(); this.lookX = this.lookY = 0; this.scriptMouseX=this.scriptMouseY=0;this.gyroYaw = this.gyroPitch = 0; this.pinch = 1; this.drag = false; this.press = undefined; this.stick = undefined; this.stickFromPad = false; this.carGunStick = undefined; }
+  clear() { this.physical.clear(); for (const held of Object.values(this.virtual)) held.clear(); this.pressed.clear(); this.lookX = this.lookY = 0; this.scriptMouseX=this.scriptMouseY=0;this.gyroYaw = this.gyroPitch = 0; this.pinch = 1; this.drag = false; this.press = undefined; this.tilt = undefined; this.stick = undefined; this.stickFromPad = false; this.carGunStick = undefined; }
   dispose() { this.abort.abort(); }
 }

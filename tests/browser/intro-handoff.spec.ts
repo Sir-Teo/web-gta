@@ -59,6 +59,8 @@ for(const scene of ['PROLOG1','PROLOG3',undefined] as const)test(`${scene?`skipp
     const g=(window as any).__game,r=g.missionForProfiling().runtime;
     g.intro1Attempt=r.active.find(({thread}:any)=>thread.name==='INTRO1'&&thread.thisMustBeTheOnlyMissionRunning).thread;
     if(!g.sim.damagePlayer(1000,true,{weapon:54})||g.sim.player.health!==0)throw new Error('INTRO1 damage did not make CJ wasted');
+    const m=g.missionForProfiling();
+    g.intro1Entities={people:[...m.cleanupPeds],vehicles:[...m.cleanupVehicles]};
     return {respect:r.game.stats.get(224),passes:r.game.stats.get(147)};
    });
    // The original death check takes INTRO1's failure and cleanup path without incrementing $448.
@@ -67,6 +69,17 @@ for(const scene of ['PROLOG1','PROLOG3',undefined] as const)test(`${scene?`skipp
     return !r.active.some(({thread}:any)=>thread===g.intro1Attempt)&&!r.playerOnAMission()&&
      !r.game.alreadyRunningAMissionScript&&r.world.isPlayerPlaying(0)&&m.playerControl&&g.sim.player.grounded;
    },undefined,{timeout:90000});
+   // Released actors can remain in the street pool. They must no longer be owned by this attempt.
+   const cleanup=await page.evaluate(()=>{
+    const g=(window as any).__game,m=g.missionForProfiling(),{people,vehicles}=g.intro1Entities;
+    return {people:people.length,vehicles:vehicles.length,
+     heldPeds:people.filter((h:number)=>m.cleanupPeds.has(h)),
+     heldVehicles:vehicles.filter((h:number)=>m.cleanupVehicles.has(h))};
+   });
+   expect(cleanup.people).toBeGreaterThan(0);
+   expect(cleanup.vehicles).toBeGreaterThan(0);
+   expect(cleanup.heldPeds).toEqual([]);
+   expect(cleanup.heldVehicles).toEqual([]);
    const after=await page.evaluate(()=>{
     const g=(window as any).__game,r=g.missionForProfiling().runtime;
     const state={respect:r.game.stats.get(224),passes:r.game.stats.get(147),

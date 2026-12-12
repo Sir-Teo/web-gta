@@ -328,7 +328,8 @@ const scratchLampForward=new Vector3(),scratchLampRight=new Vector3();
 const scriptVelocity = new Vector3(),scriptVehicleRotation = new Quaternion();
 import type {ScmSavePoint} from './assets/scmSavePoints';
 import type {FlightSchoolLayout} from './assets/scmFlightSchool';
-import {nativeSaveEffects} from './simulation/nativeSaveEffects';
+import {previewCalendar,restoreCalendar} from './simulation/checkpointClock';
+import {checkpointHealth,commitSaveTime,nativeSaveEffects} from './simulation/nativeSaveEffects';
 import {nativeVehicleAppearance} from './vehicle/nativeVehicleAppearance';
 import {AE_FRONTEND} from './audio/native/NativeFrontendAudio';
 import {VEHICLE_AUDIO_TYPE_FOR_NAME} from './audio/native/NativePoliceScanner';
@@ -1127,6 +1128,9 @@ async function boot() {
  // CTheScripts running the original MAIN.SCM, started once the world source hands over the script.
  let mission:import('./simulation/ScmMission').ScmMission|undefined;
  let missionStarting = false;
+ // MAKE_PLAYER_SAFE_FOR_CUTSCENE can precede the renderer loading the scene.
+ const cutsceneProcessing=()=>!!mission?.runtime.game.playerInfo.cutsceneProcessing||
+  cutscenes?.state==='loading'||cutscenes?.state==='loaded';
  // The script's tasks on CJ's own ped (TASK_GO_STRAIGHT_TO_COORD, TASK_PLAY_ANIM... on scplayer).
  /** The cutscene skip button this frame, and the keys it reads as they were last frame. */
  let cutsceneSkipNow=false,skipKeysLast={enter:false,space:false};
@@ -2210,12 +2214,13 @@ async function boot() {
     progression.savedLocation?.storyUnavailable===true||!!runtime&&hasIntroStoryProgress(runtime);
   function writeCheckpoint(point:ScmSavePoint|undefined,scripted:boolean,slot?:CheckpointSlot){
     const effects=nativeSaveEffects({health:sim.player.health,maxHealth:mission?.runtime.game.playerInfo.maxHealth??100,timeMinutes:sim.timeMinutes,sprintCapacity:sim.playerSprintCapacity()});
-    const {timeMinutes,weekDay}=sim.previewPassTime(effects.passedMinutes);
+    const next=sim.previewPassTime(effects.passedMinutes);
+    const {timeMinutes,weekDay}=next;
     const at=sim.player.position,[x,y,z]=point?.respawn??[at.x,-at.z,at.y];
     const heading=point?(point.heading*Math.PI/180+Math.PI)%(Math.PI*2):sim.player.heading;
     const area=render.lighting.area,enexStack=area>0&&entryExits?entryExits.stack.map(e=>entryExits!.pool.indexOf(e)).filter(i=>i>=0):undefined;
     const runtime=mission?.runtime,intro=runtime&&captureIntroCheckpoint(runtime,scripted);
-    const location={x,y,z,heading,timeMinutes,weekDay,armour:sim.player.armour,...(area>0?{area,enexStack,enexLinks:entryExits?.saveStackLinks()}:{}),
+    const location={x,y,z,heading,timeMinutes,weekDay,calendar:runtime?previewCalendar(runtime.game,next):undefined,armour:sim.player.armour,...(area>0?{area,enexStack,enexLinks:entryExits?.saveStackLinks()}:{}),
       ...(walkDemo?{weather:weather.saveCheckpoint(gameTimeMs),extraColour:{...localLighting.extraColour},
         intro,storyUnavailable:!intro&&storyCheckpointUnavailable(runtime)?true as const:undefined}:{})};
     const garages=mission?.runtime.game.garages.prepareHideoutSave();
@@ -2224,9 +2229,9 @@ async function boot() {
     const saved=progression.save({location,storedCars:garages?.storedCars,mapVisibility,
       buildingSwaps:dataset?.startsWith('static-world:')?{datasetIdentity:dataset,rows:dataset===buildingSwapDataset?buildingSwaps.save(dataset).rows:[]}:undefined},slot);
     if(!saved)return false;
-    garages?.commit();hunger.hoursDidntEat=0;
-    // CGameLogic::PassTime hands CPickups::PassTime a second of timer for each game minute.
-    sim.player.health=effects.health;sim.passTime(effects.passedMinutes);pickups.passTime(effects.passedMinutes);
+    garages?.commit();sim.player.health=effects.health;
+    commitSaveTime(gameLogicWorld,effects.passedMinutes);
+    hunger.hoursDidntEat=0;
     law.setLevel(effects.wanted);sim.player.stamina=effects.stamina;sim.player.sprintExhausted=false;
     // PSAVE1 places CJ and restores the camera after its menu closes.
     if(!scripted&&point)restoreSavedLocation(location,true);
@@ -5308,7 +5313,8 @@ async function boot() {
     exitJustDown=false;
     if (!paused&&!terrainPause&&!interiorTransfer&&!navigation?.open&&!arsenal.open) {
       const tPopulation=performance.now();
-      guard('traffic.update',()=>traffic?.update(now));guard('police.update',()=>police?.update(now));guard('driveby.update',()=>driveby?.update(now));
+      // Population deadlines share the simulation clock so loading time and menus cannot expire them.
+      guard('traffic.update',()=>traffic?.update(gameTimeMs));guard('police.update',()=>police?.update(gameTimeMs));guard('driveby.update',()=>driveby?.update(gameTimeMs));
       // CAutomobile::ProcessControl excludes STATUS_FORCED_STOP before an AI law-enforcement car scans for an alarm.
       guard('scanForCrimes',()=>{
        const own=playerRide();
@@ -5327,7 +5333,7 @@ async function boot() {
        const zones=mission?.runtime.game.zones;
        updateDealerStrengths(zones?.loaded?zones.all:worldZones?.population,!!worldZones?.map.length,gangWars?.active===true,gameTimeMs,previousGameTimeMs);
       });
-      guard('pedestrians.update',()=>pedestrians?.update(now,newGameFrames));
+      guard('pedestrians.update',()=>pedestrians?.update(gameTimeMs,newGameFrames));
       // CGameLogic::Update derives total respect before CGangWars' periodic territory refresh.
       {const g=mission?.runtime.game;
        for(let f=gameFrame-newGameFrames+1;f<=gameFrame;f++){
@@ -5335,7 +5341,7 @@ async function boot() {
         checkForbiddenTerritory(f);
         if((f&255)===56&&!g?.playerInfo.cutsceneProcessing&&!cutscenes?.running)gangWars?.updateTerritoryUnderControlPercentage();
        }}
-      guard('fleet.update',()=>{for(let f=gameFrame-newGameFrames+1;f<=gameFrame;f++)fleet?.tickFrame(f,gameTimeMs,playerPassenger?.car);fleet?.update(now);});
+      guard('fleet.update',()=>{for(let f=gameFrame-newGameFrames+1;f<=gameFrame;f++)fleet?.tickFrame(f,gameTimeMs,playerPassenger?.car);fleet?.update(gameTimeMs);});
       // CAudioZones::Update from Game.cpp's frame, with the camera's position.
       if(newGameFrames){const c=render.camera.position;mission?.runtime.game.audioZones.update(false,[c.x,-c.z,c.y],gameFrame);
        // CWaterLevel::PreRenderWater's FindNearestWaterAndItsFlow, every 32nd frame where the area can see water
@@ -5546,7 +5552,9 @@ async function boot() {
            }
           }
          }
-         if(game&&sim.player.health>0)hunger.update(Math.floor(sim.timeMinutes/60)%24,cheats.isActive('neverHungry'),playerControlsDisabled()||game.widescreenOn||!!navigation?.open||arsenal.open||game.cutscene.running||!!playerAttached,{
+         if(game&&sim.player.health>0)hunger.update(Math.floor(sim.timeMinutes/60)%24,cheats.isActive('neverHungry'),
+          playerControlsDisabled()||game.menus.numInUse>0||game.widescreenOn||!!navigation?.open||arsenal.open||
+          game.cutscene.running||!!fleet?.remoteVehicle||!!playerAttached,{
           fat:()=>game.stats.get(21),muscle:()=>game.stats.get(23),decrementFat:v=>{game.stats.decrement(21,v);displayStatUpdate(false,21,v);},decrementMuscle:v=>{game.stats.decrement(23,v);displayStatUpdate(false,23,v);},
           hurt:v=>{sim.player.health-=v;},rumble:()=>{game.pads.startShake(0,400,110,0,gameTimeMs);},helpMessage:()=>hud.help(gxtHudText(gxtText('NOTEAT',"You're hungry. Eat something to keep your strength up."))),
          });}
@@ -6746,6 +6754,10 @@ async function boot() {
       checkpoint.startedAt=undefined;
       if(checkpoint.terrain&&mission)mission.runtime.game.currentArea=checkpoint.location.area??0;
       restoreSavedLocation(checkpoint.location,checkpoint.terrain);
+      // MAIN starts with base health. The trained maximum is known only after binding the saved stats.
+      if(mission&&startupStatsBound)sim.player.health=checkpointHealth(mission.runtime.game.playerInfo.maxHealth);
+      const {calendar,weekDay,timeMinutes}=checkpoint.location;
+      if(mission&&calendar&&weekDay)restoreCalendar(mission.runtime.game,calendar,timeMinutes,weekDay,gameTimeMs);
       if(checkpoint.terrain){
         restoreCheckpointEnvironment(checkpoint.location);
         render.camDirectlyBehind=undefined;render.camDirectlyInFront=undefined;
@@ -7985,6 +7997,9 @@ async function boot() {
         if('followRegion' in data&&data.followRegion)follower=createTerrainFollower(data.followRegion as SceneRegion);
         if(population){
           pedestrians=new population.WorldPedestrians(sim,render.scene,new URL(`${import.meta.env.BASE_URL}play/world/`,location.href).href,()=>render.nativeCharacter,law);
+          // Install the target provider before the asynchronous vehicle load. An undefined target
+          // holds the initial spawn pass until the fleet has the neighborhood's population data.
+          pedestrians.pedTargets=()=>{const t=fleet?.pedTargets();return t&&scalePedTargets(t,(mission?.runtime.game.pedDensityMultiplier??1)*touchPopulation());};
           if(pendingCheatRoster){
             void pedestrians.applyPopulationTheme(pendingCheatRoster);
             pendingCheatRoster=undefined;
@@ -8019,7 +8034,7 @@ async function boot() {
           pedestrians.playerEvasiveDive=()=>!!playerDive;
           pedestrians.playerHasNonMeleeWeapon=()=>{const fire=weapons.inventory.info()?.fire;return fire!==undefined&&fire!=='melee';};
           pedestrians.canSpawn=(point,radius)=>populationOutsideView(render.camera,point,radius);
-          pedestrians.ambientCreationBlocked=()=>cutscenes?.state==='loading'||cutscenes?.state==='loaded';
+          pedestrians.ambientCreationBlocked=cutsceneProcessing;
           pedestrians.gangResidencyBlocked=()=>{
            const aircraft=playerAircraft();
            if(!aircraft)return false;
@@ -8315,6 +8330,7 @@ async function boot() {
              for(const rider of scriptRiders)if(rider.car===vehicle&&!rider.offset&&!rider.gone)return true;
              return false;
             };
+            fleet.generatorsSuspended=cutsceneProcessing;
             // CCarGenerator's hot-dog van brings its vendor, and his brain.
             fleet.onHotdogVan=car=>{try{mission?.hotdogVan(car);}catch(error){console.warn('Hot-dog vendor',error);}};
             fleet.takeCustomPlate=model=>{
@@ -8687,7 +8703,7 @@ async function boot() {
              // Reinforcements arrive with their car crews; do not synthesize extra nearby foot police.
              pedestrians.footOfficerLimit=()=>0;
              // Street peds only come outside. Door transitions run the separate one-shot interior fill.
-             pedestrians.limits=()=>render.lighting.area!==0?{civilians:0,total:0}:scalePedLimits(fewerPedsLimits(fleet?.pedLimits(),cullZones.fewerPeds),(mission?.runtime.game.pedDensityMultiplier??1)*touchPopulation());pedestrians.pedZone=()=>fleet?.pedZone();pedestrians.trains=()=>[...(fleet?.trains??[])].filter(t=>!t.disposed).map(t=>({body:t.body,nativeBody:t.nativeBody,occupied:false,boundRadius:t.boundRadius,train:true}));pedestrians.pedTargets=()=>{const t=fleet?.pedTargets();return t&&scalePedTargets(t,(mission?.runtime.game.pedDensityMultiplier??1)*touchPopulation());};pedestrians.dontCreateRandomCops=()=>!!mission?.runtime.game.population.dontCreateRandomCops;pedestrians.copModel=()=>police?.defaultOfficerModel();pedestrians.cameraKeepsPeds=()=>render.firstPerson==='sniper'||render.firstPerson==='camera'||render.glance!=='none';pedestrians.noCivilians=()=>gangWars?.dontCreateCivilians()??false;pedestrians.gangWarFighting=()=>!!gangWars?.gangWarFightingGoingOn();pedestrians.bikes=()=>fleet?.bikes??[];
+             pedestrians.limits=()=>render.lighting.area!==0?{civilians:0,total:0}:scalePedLimits(fewerPedsLimits(fleet?.pedLimits(),cullZones.fewerPeds),(mission?.runtime.game.pedDensityMultiplier??1)*touchPopulation());pedestrians.pedZone=()=>fleet?.pedZone();pedestrians.trains=()=>[...(fleet?.trains??[])].filter(t=>!t.disposed).map(t=>({body:t.body,nativeBody:t.nativeBody,occupied:false,boundRadius:t.boundRadius,train:true}));pedestrians.dontCreateRandomCops=()=>!!mission?.runtime.game.population.dontCreateRandomCops;pedestrians.copModel=()=>police?.defaultOfficerModel();pedestrians.cameraKeepsPeds=()=>render.firstPerson==='sniper'||render.firstPerson==='camera'||render.glance!=='none';pedestrians.noCivilians=()=>gangWars?.dontCreateCivilians()??false;pedestrians.gangWarFighting=()=>!!gangWars?.gangWarFightingGoingOn();pedestrians.bikes=()=>fleet?.bikes??[];
              pedestrians.playerVehicle=()=>{
               const ride=playerRide();
               if(!ride||ride.disposed)return undefined;

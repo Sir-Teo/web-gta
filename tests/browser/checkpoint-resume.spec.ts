@@ -80,3 +80,25 @@ test('a checkpoint loads if the story scheduler becomes empty before the opening
   expect(moving.to.position.z-moving.from.position.z).toBeGreaterThan(1);
   expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation)).toEqual(location);
 });
+
+test('a trained player resumes with full saved health, sprint energy and the saved calendar',async({page})=>{
+ test.setTimeout(100000);
+ await page.setViewportSize({width:800,height:500});
+ const record={version:1,trainingStats:{maxHealth:1000,stamina:800},savedLocation:{
+  ...location,armour:37,weekDay:1,calendar:{days:23,month:6,daysPassed:12,visits:4},
+ }};
+ await page.addInitScript(save=>localStorage.setItem('web-gta.progress.v1',save),JSON.stringify(record));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return g?.missionForProfiling()?.runtime.game.stats.get(136)===4;
+ },undefined,{timeout:40000});
+ await expect(page.locator('.screen-fade')).toHaveCSS('opacity','0',{timeout:20000});
+ const restored=await page.evaluate(()=>{
+  const g=(window as any).__game,{clock,stats}=g.missionForProfiling().runtime.game;
+  const {health,armour,stamina}=g.sim.player;
+  return {health,armour,stamina,weekDay:clock.currentDay,month:clock.month,days:clock.days,daysPassed:stats.get(134),visits:stats.get(136)};
+ });
+ expect(restored).toEqual({health:176,armour:37,stamina:2550,weekDay:1,month:6,days:23,daysPassed:12,visits:4});
+});

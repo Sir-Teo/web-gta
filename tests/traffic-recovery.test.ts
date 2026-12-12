@@ -65,3 +65,66 @@ test('a car inside a safehouse garage is left alone by the clear (CGarages::IsPo
     expect(kept.disposed).toBe(false);expect(gone.disposed).toBe(true);expect(fleet.cars.has(kept)).toBe(true);
   }finally{fleet.dispose();sim.dispose();}
 });
+
+test.each(['bikes','boats','planes'] as const)('taking parked %s detaches the generator once and keeps the vehicle',kind=>{
+ const sim=new Simulation(),fleet=new WorldFleet(sim,new Scene(),{} as never,undefined,'taken-test:');
+ const vehicle={occupied:true,disposed:false,dispose(){this.disposed=true;}} as any;
+ try{
+  const internals=fleet as any;
+  const links=kind==='planes'?internals.generatedPlanes:internals.generatedOther;
+  fleet[kind].add(vehicle);
+  links.set(vehicle,'spot');
+  internals.generatorSpawned({id:'spot'},1000);
+  internals.randomModels.set('spot',{model:522});
+  fleet.update(5000);
+  expect(links.has(vehicle)).toBe(false);
+  expect(internals.randomModels.has('spot')).toBe(false);
+  expect(internals.generatorState.get('spot')).toEqual({nextGen:61004,waitFar:true});
+  fleet.update(6000);
+  expect(internals.generatorState.get('spot').nextGen).toBe(61004);
+  expect(fleet[kind].has(vehicle)).toBe(true);
+  expect(vehicle.disposed).toBe(false);
+ }finally{fleet[kind].delete(vehicle);fleet.dispose();sim.dispose();}
+});
+
+test.each(['cutscene','switched off','cleared'] as const)('a plane still loading when its generator is %s never occupies the spot',async reason=>{
+ const sim=new Simulation(),fleet=new WorldFleet(sim,new Scene(),{} as never,undefined,'delayed-plane-test:');
+ try{
+  const internal=fleet as any;
+  internal.catalog={};
+  sim.player.position={x:0,y:1,z:0};
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(40,.5,40).setTranslation(0,-.5,0));
+  sim.world.step();
+  let active=true,held=false,spent=0;
+  fleet.generatorsSuspended=()=>held;
+  fleet.setGenerators([{id:'airport',modelId:511,position:[15,0,1],angle:0,flags:3,primaryColor:-1,secondaryColor:-1,
+   source:'test',sourceIndex:0,alarmChance:0,doorLockChance:0,minDelay:0,maxDelay:0,generateCount:()=>active?1:0,spent:()=>{spent++;}}]);
+  let finish!:(plane:any)=>void;
+  fleet.spawnPlane=()=>new Promise(resolve=>{finish=resolve;});
+  fleet.update(1000);
+  expect(internal.attempted.has('airport')).toBe(true);
+  if(reason==='cutscene')held=true;
+  if(reason==='switched off')active=false;
+  if(reason==='cleared')fleet.clearCarsInArea({x:15,z:0},5);
+  const plane={disposed:false,cancelEntry(){},dispose(){this.disposed=true;}} as any;
+  fleet.planes.add(plane);
+  finish(plane);
+  await new Promise(resolve=>setTimeout(resolve,0));
+  expect(plane.disposed).toBe(true);
+  expect(fleet.planes.size).toBe(0);
+  expect(internal.attempted.size).toBe(0);
+  expect(internal.cleared.size).toBe(0);
+  expect(spent).toBe(0);
+  if(held){
+   expect(internal.generatorState.has('airport')).toBe(false);
+   held=false;fleet.update(1200);
+   expect(internal.attempted.has('airport')).toBe(true);
+   const replacement={...plane,disposed:false};
+   fleet.planes.add(replacement);finish(replacement);
+   await new Promise(resolve=>setTimeout(resolve,0));
+   expect(internal.generatedPlanes.get(replacement)).toBe('airport');
+   expect(spent).toBe(1);
+   fleet.removePlane(replacement);
+  }
+ }finally{fleet.dispose();sim.dispose();}
+});

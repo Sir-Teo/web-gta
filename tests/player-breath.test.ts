@@ -65,13 +65,30 @@ test('vehicle drowning bypasses armour and seated death can finish without on-fo
  }finally{sim.dispose();}
 });
 
-import {handlePlayerBreath as breathStep} from '../src/simulation/playerBreath';
 test('HandlePlayerBreath drowns at (int32)(timeStep x 3) per 30 fps frame: 150 a second over 60 Hz steps',()=>{
  const p={breath:0,requireHandleBreath:true};let damage=0;
- // Ten seconds: 300 frames of 5, give or take the frame that lands on the last step's end.
- for(let i=0;i<600;i++)damage+=breathStep(p,true,1,50/60,100,false).damage;
- expect(damage).toBeGreaterThanOrEqual(1500);expect(damage).toBeLessThanOrEqual(1505);
+ // Ten seconds contain exactly 300 damage frames.
+ for(let i=0;i<600;i++)damage+=handlePlayerBreath(p,true,1,50/60,100,false).damage;
+ expect(damage).toBe(1500);
  // Surfacing resets the countdown, so the next dive's first frame hits at once.
- breathStep(p,false,1,50/60,100,false);p.breath=0;
- expect(breathStep(p,true,1,50/60,100,false).damage).toBe(5);
+ handlePlayerBreath(p,false,1,50/60,100,false);p.breath=0;
+ expect(handlePlayerBreath(p,true,1,50/60,100,false).damage).toBe(5);
+});
+
+test('the last air is consumed without damage even when a stroke overshoots zero',()=>{
+ for(const breath of [1, .1]){
+  const p={breath};
+  expect(handlePlayerBreath(p,true,2,.5,100,false)).toEqual({breath:0,damage:0});
+  expect(handlePlayerBreath(p,true,2,.5,100,false).damage).toBe(10);
+ }
+});
+
+test('a drowning hit belongs to the start of each frame, never both endpoints',()=>{
+ const p={breath:0};
+ const step=(frames:number)=>handlePlayerBreath(p,true,1,frames*(50/30),100,false).damage;
+ expect(step(0)).toBe(0);
+ expect(step(1)).toBe(5);
+ expect(step(.5)).toBe(5);
+ expect(step(.5)).toBe(0);
+ expect(step(2)).toBe(10);
 });

@@ -21,3 +21,27 @@ test('saving restores health, clears the wanted level and passes six hours',()=>
  // The native cap is 200 even for a raised maximum.
  expect(nativeSaveEffects({health:100,maxHealth:569,timeMinutes:0}).health).toBe(200);
 });
+
+test('a Sunday evening save previews Monday and commits the same whole minute through the world clock',async()=>{
+ const {commitSaveTime}=await import('../src/simulation/nativeSaveEffects');
+ const {Simulation}=await import('../src/simulation/Simulation');
+ const RAPIER=(await import('@dimforge/rapier3d-compat')).default;
+ await RAPIER.init();
+ const sim=new Simulation();
+ try{
+  sim.timeMinutes=23*60+59.75;sim.weekDay=7;
+  const effects=nativeSaveEffects({health:10,maxHealth:100,timeMinutes:sim.timeMinutes});
+  const preview=sim.previewPassTime(effects.passedMinutes);
+  expect(preview).toEqual({timeMinutes:359,weekDay:1,days:1});
+  expect(effects.timeMinutes).toBe(preview.timeMinutes);
+  expect([sim.timeMinutes,sim.weekDay]).toEqual([1439.75,7]);
+  const events:unknown[]=[];
+  commitSaveTime({
+   endGangWar:()=>events.push('end'),
+   incrementStat:(id,value)=>events.push([id,value]),
+   passTime:minutes=>events.push([minutes,sim.passTime(minutes)]),
+  },effects.passedMinutes);
+  expect(events).toEqual(['end',[136,1],[360,1]]);
+  expect([sim.timeMinutes,sim.weekDay]).toEqual([preview.timeMinutes,preview.weekDay]);
+ }finally{sim.dispose();}
+});

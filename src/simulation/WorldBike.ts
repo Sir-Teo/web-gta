@@ -233,6 +233,9 @@ export class WorldBike {
  set engineRunning(on:boolean){this.engineState=on;}
  get engineOn(){return !this.wrecked&&!this.engineBroken&&!this.parkingBrake&&this.engineRunning;}
  private readonly roadClearance:number;
+ /** Fixed wheel colliders can extend below the model box. Script moves need the same
+  * resting clearance as creation, while suspension rays do not enlarge the hull. */
+ get baseOffset(){return this.wheelColliders.size?this.roadClearance:-this.assets.collision.bounds.min[2];}
  private canUseGhostRoad(){
   return this.missionCar&&!this.playersVehicle&&!this.frozen&&!this.wrecked&&!this.carriedByRope&&this.recordingSlot<0&&this.body.isDynamic();
  }

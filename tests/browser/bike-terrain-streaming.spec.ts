@@ -29,11 +29,17 @@ test('the terrain follower checks an occupied motorcycle at its wheels',async({p
  const before=await read();
  await page.keyboard.down('KeyW');
  try{
+  // Stop accelerating at the target. Chasing an idle streamer at full throttle
+  // can keep requesting new sectors until the rider reaches the end of the road.
+  await page.waitForFunction(()=>(window as any).__game.fleet().occupiedBike?.body.translation().x>2000,undefined,{timeout:30000});
+ }finally{await page.keyboard.up('KeyW');}
+ await page.keyboard.down('Space');
+ try{
   await expect.poll(async()=>{
    const s=await read();
    return {moved:s.x>2000,streamed:s.region>before.region+40,ready:!s.hold&&s.pending===null};
   },{timeout:30000}).toEqual({moved:true,streamed:true,ready:true});
- }finally{await page.keyboard.up('KeyW');}
+ }finally{await page.keyboard.up('Space');}
  const after=await read();
  expect(after.requests).toBeGreaterThan(before.requests);
  expect(after.failures).toBe(before.failures);

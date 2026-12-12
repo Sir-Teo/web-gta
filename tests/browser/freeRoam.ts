@@ -1,4 +1,4 @@
-import type {Page} from '@playwright/test';
+import type {ConsoleMessage,Page} from '@playwright/test';
 /** The game opens on INITIAL (the world's setup) and then INTRO, which takes CJ into the police car a few seconds in.
  * A spec about something else waits for INTRO itself, so INITIAL finishes its setup, then ends it and plays on in
  * free roam, with the screen faded back in. */
@@ -33,4 +33,26 @@ export async function stageGroveStreet(page:Page){
   g.placePlayer(x,y+.025,z);
  });
  await page.waitForFunction(()=>(window as any).__game.sim.player.grounded);
+}
+
+/** Load exterior collision at a distant doorway before the normal entry transition runs. */
+export async function enterShop(page:Page,name:string){
+ const warnings:string[]=[];
+ const observe=(message:ConsoleMessage)=>{
+  if(message.text().includes('Terrain window installed without support confirmation'))warnings.push(message.text());
+ };
+ page.on('console',observe);
+ try{
+  await page.evaluate(name=>{
+   const g=(window as any).__game,door=g.entryExits().pool.find((e:any)=>e.name===name&&e.area===0);
+   if(!door)throw new Error(`Missing exterior entrance for ${name}`);
+   const [left,bottom,right,top]=door.rect;
+   g.missionForProfiling().runtime.world.setPedCoordinates(1,(left+right)/2,(bottom+top)/2,door.entranceZ);
+  },name);
+  await page.waitForFunction(()=>{
+   const s=(window as any).__game.state();
+   return s.lighting.area!==0&&!s.entryExits.loading&&s.player.grounded;
+  },undefined,{timeout:120000});
+  if(warnings.length)throw new Error(warnings.join('\n'));
+ }finally{page.off('console',observe);}
 }

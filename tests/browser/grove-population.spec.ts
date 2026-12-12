@@ -1,6 +1,34 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 
+test('street population waits for neighborhood targets while vehicle assets load',async({page})=>{
+ test.setTimeout(120000);
+ let release!:()=>void;
+ const gate=new Promise<void>(resolve=>{release=resolve;});
+ const manifest='**/play/vehicles/greenwood/manifest.json';
+ await page.route(manifest,async route=>{await gate;await route.continue();});
+ try{
+  await page.goto('/');
+  const requested=page.waitForRequest(manifest,{timeout:60000});
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+  await requested;
+  await page.waitForFunction(()=>{
+   const c=(window as any).__game?.pedestrians();
+   return c?.catalog&&c.clock>2;
+  },undefined,{timeout:30000});
+  const before=await page.evaluate(()=>{
+   const c=(window as any).__game.pedestrians();
+   return {pending:c.initialPopulationPending,configured:!!c.pedTargets,ambient:c.people.filter((p:any)=>!p.mission).length};
+  });
+  expect(before).toEqual({pending:true,configured:true,ambient:0});
+ }finally{release();}
+ await endStoryMission(page);
+ await page.waitForFunction(()=>{
+  const c=(window as any).__game.pedestrians();
+  return c.pedTargets()&&c.roster?.loaded.length&&!c.initialPopulationPending&&c.people.some((p:any)=>!p.mission);
+ },undefined,{timeout:60000});
+});
+
 test('Grove Street fills with popcycle-typed street peds and cars in the live world',async({page})=>{
  test.setTimeout(180000);
  await page.goto('/');
@@ -194,7 +222,7 @@ test('a stalled sidewalk detour waits and drops its target when that pedestrian 
   if(!walker||!blocker)throw new Error('Could not spawn the sidewalk fixtures');
   blocker.frozen=true;
   walker.target={address:{area:-1,node:0},position:[at.x,-at.z-8,at.y],width:0};
-  walker.scriptWanders=true;walker.order=undefined;walker.standardScanAt=Infinity;walker.attractScan=Infinity;
+  walker.scriptWanders=true;walker.order=undefined;walker.standardScanAt=Infinity;walker.attractorTimer={due:()=>false};
   walker.avoid={ped:blocker,detour:{x:at.x+2,z:at.z+2},time:0,stand:0};
   walker.stuck={x:at.x,z:at.z,seconds:1.1};
   return {walker:walker.id,blocker:blocker.id};

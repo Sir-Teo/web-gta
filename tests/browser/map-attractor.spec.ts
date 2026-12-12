@@ -1,9 +1,9 @@
 import {test,expect} from '@playwright/test';
 import {writeFileSync} from 'node:fs';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,enterShop} from './freeRoam';
 test('an original PCHAIR handoff walks a ped to a published shop effect and starts PCUSTOM',async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});await page.waitForFunction(()=>(window as any).__game?.state()?.entryExits?.count===376,undefined,{timeout:90000});await endStoryMission(page);await page.waitForFunction(()=>(window as any).__game.state().player.grounded===true);
- const door=await page.evaluate(()=>{const e=(window as any).__game.entryExits().pool.find((e:any)=>e.name==='FDCHICK'&&e.area===0);return{x:(e.rect[0]+e.rect[2])/2,y:(e.rect[1]+e.rect[3])/2,z:e.entranceZ};});await page.evaluate(p=>(window as any).__game.placePlayer(p.x,p.z-1,-p.y),door);await page.waitForFunction(()=>{const s=(window as any).__game.state();return s.lighting.area!==0&&!s.entryExits.loading&&s.player.grounded;},undefined,{timeout:120000});
+ await enterShop(page,'FDCHICK');
  await page.evaluate(()=>(window as any).__game.pedestrians().removeAllRandomPeds());
  const effects=await page.evaluate(()=>{const g=(window as any).__game,p=g.sim.player.position;return g.terrainForProfiling().mapAttractorsNear(p.x,-p.z,p.y,100).filter((e:any)=>e.type===5);});console.log('SHOP_EFFECTS',JSON.stringify(effects.map((e:any)=>({key:e.key,name:e.scriptName,position:e.position,queue:e.queueDir}))));expect(effects.some((e:any)=>e.scriptName==='PCUSTOM')).toBe(true);
  const handle=await page.evaluate(effects=>{const g=(window as any).__game,m=g.missionForProfiling(),e=effects.find((e:any)=>e.scriptName==='PCUSTOM'),[x,y,z]=e.position;return m.peds.create(4,'MALE01',{x:x+e.queueDir[0]*2,y:y+e.queueDir[1]*2,z:z+.5});},effects);await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),handle,{timeout:60000});

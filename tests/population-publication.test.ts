@@ -1748,3 +1748,25 @@ test('startup also fills attractors outside the normal hidden creation band',asy
  expect(await crowd.spawnAtAttractor({x:0,y:0,z:0})).toBe(true);
  expect(createPed).toHaveBeenCalledWith(expect.objectContaining({position:expect.objectContaining({x:35})}));
 });
+test('gym entry can have a civilian deficit but no matching occupation until a slot reference changes',async()=>{
+ const {crowd,createPed}=population();
+ const roster=new ZonePedRoster([]);
+ roster.slots.splice(0,4,'bmyst','bmotr1','sfypro','bfypro');
+ roster.applyDoor('GYM1',false);
+ const drivers=['bmyst','bmydj'];
+ Object.assign(crowd,{
+  roster,spawnAttractorBatch:async()=>0,
+  pedTargets:()=>({other:4.8,cops:0,dealers:0,gangs:0}),
+  seatedPopulation:()=>drivers.map(modelRef=>({modelRef,pedType:'CIVMALE'})),
+ });
+ crowd.catalog.pedModelStats=(name:string)=>({pedType:name.endsWith('pro')?'PROSTITUTE':'CIVMALE'});
+ crowd.catalog.animGroupOf=()=> 'man';
+ crowd.sim.world.castRay=()=>null;
+ const visit=()=>crowd.populateInterior({x:0,y:1000,z:0},1,1,false,()=>true);
+ // Slot zero is already in use and slot one needs one reference. Keep the total population constant.
+ expect(await visit()).toBe(0);
+ expect(createPed).not.toHaveBeenCalled();
+ drivers[1]='bmotr1';
+ expect(await visit()).toBe(1);
+ expect(createPed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({modelRef:'bmotr1'}));
+});

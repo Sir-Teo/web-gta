@@ -23,14 +23,18 @@ export function beginPlayerBreathFrame(player:PlayerBreathState,timeStep:number,
 /** Shared CPlayerPed::HandlePlayerBreath state mutation. Damage is returned
  * for the caller's damage-event adapter, never applied to armour here. */
 export function handlePlayerBreath(player:PlayerBreathState,decrease:boolean,multiplier:number,timeStep:number,lungCapacity=DEFAULT_LUNG_CAPACITY,infiniteOxygen=CHEATS.isActive('infiniteOxygen'),drownsInWater=true){
- const result=swimBreath(player.breath,decrease,multiplier,timeStep,lungCapacity,infiniteOxygen,drownsInWater);
+ // HandlePlayerBreath tests air before the stroke. Emptying the lungs ends this call.
+ const breathBefore=player.breath;
+ const result=swimBreath(breathBefore,decrease,multiplier,timeStep,lungCapacity,infiniteOxygen,drownsInWater);
  player.breath=result.breath;player.requireHandleBreath=false;
- const drowning=decrease&&!infiniteOxygen&&!(player.breath>0&&drownsInWater);
+ const drowning=decrease&&!infiniteOxygen&&!(breathBefore>0&&drownsInWater);
  if(!drowning){player.drownClock=0;return result;}
- // `drownClock` counts down to the next frame's hit: the first drowning frame hits at once.
- let damage=0;
- for(player.drownClock=(player.drownClock??0)-timeStep;player.drownClock<=0;player.drownClock+=50/30)damage+=Math.trunc(50/30*multiplier*3);
- return {...result,damage};
+ // Count hits in [start, end). A hit exactly at the end belongs to the next step.
+ const frame=50/30;
+ const elapsed=timeStep-(player.drownClock??0);
+ const hits=Math.max(0,Math.ceil(elapsed/frame));
+ player.drownClock=hits*frame-elapsed;
+ return {...result,damage:hits*Math.trunc(frame*multiplier*3)};
 }
 
 /** CVehicle::ProcessBoatControl's occupied-driver breath branch. Input is the

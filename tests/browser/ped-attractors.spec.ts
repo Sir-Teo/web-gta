@@ -10,7 +10,12 @@ test('an attractor spawn pass on the Grove Street porch steps plays and loops th
  await endStoryMission(page);
  await expect.poll(async()=>(await state()).pedestrians.people.some((p:any)=>!p.officer&&p.health>0),{timeout:60000}).toBe(true);
  // The visible position puts both the steps and the house's more distant origin within the spawn query.
- await page.evaluate(()=>{const g=(window as any).__game;g.placePlayer(2512,12.5,1694);g.turnPlayer(Math.PI);});
+ const baseline=await page.evaluate(()=>{
+  const g=(window as any).__game,x=2505,z=1693,y=g.groundAt(x,z,16);
+  if(y===null)throw new Error('Missing street floor');
+  g.placePlayer(x,y+.025,z);g.turnPlayer(Math.PI);
+  return g.state().following.supportOverrides;
+ });
  const isSeatedOnSteps=(p:any)=>p.attract?.type===9&&['sit','idle'].includes(p.attract.phase);
  await page.waitForFunction(()=>{
   const crowd=(window as any).__game.pedestrians(),focus=crowd.sim.worldFocus;
@@ -27,7 +32,7 @@ test('an attractor spawn pass on the Grove Street porch steps plays and loops th
   if(!model)throw new Error('No unused Grove Street civilian model for the step fixture');
   crowd.roster.slots.fill(undefined);
   crowd.roster.slots[0]=model;
-  crowd.nextCheck=performance.now()+1500;
+  crowd.nextCheck=game.gameTimeMs()+1500;
   const spawned=await crowd.spawnAtAttractor(crowd.sim.worldFocus);
   return {spawned,model,attempt:crowd.snapshot().attractorTry,near:game.attractorsNear(60)};
  });
@@ -57,6 +62,17 @@ test('an attractor spawn pass on the Grove Street porch steps plays and loops th
   crowd.trySeatLook(p,()=>rolls++===0?0:.99);
   const glanceHeight=p.lookAt.y-p.actor.player.position.y;
   const queue=crowd.attractorQueues.get(p.attract.key);
+  // Observe real updates so a quick return to the same steps cannot hide departure between polls.
+  const leave=crowd.leaveAttractor,notice=crowd.noticeAttractor;
+  const timing:{left:number|null;scan:number|null}=(window as any).seatTiming={left:null,scan:null};
+  crowd.leaveAttractor=function(q:any){
+   if(q===p&&q.attract&&timing.left===null)timing.left=Math.round(this.clock*1000);
+   return leave.call(this,q);
+  };
+  crowd.noticeAttractor=function(q:any){
+   if(q===p&&timing.left!==null&&timing.scan===null)timing.scan=Math.round(this.clock*1000);
+   return notice.call(this,q);
+  };
   queue.effect.objectOwner={broken:true};
   crowd.stepAttractor(p,0);
   return {phase:p.attract.phase,clip:p.view.reactionName,registered:queue.peds.includes(id),glanceHeight};
@@ -66,6 +82,10 @@ test('an attractor spawn pass on the Grove Street porch steps plays and loops th
   const crowd=(window as any).__game.pedestrians();
   return crowd.attractorQueues.get(key)?.peds.includes(id)??false;
  },{id:sitter.id,key:sitter.attract.key}),{timeout:10000}).toBe(false);
+ await page.waitForFunction(()=>(window as any).seatTiming.scan!==null,undefined,{timeout:20000});
+ const timing=await page.evaluate(()=>(window as any).seatTiming);
+ expect(timing.scan-timing.left).toBeGreaterThanOrEqual(3000);
+ expect((await state()).following.supportOverrides).toBe(baseline);
  expect(errors).toEqual([]);
 });
 
@@ -320,7 +340,8 @@ for(const [kind,type] of [['look',6],['shelter',4]] as const)test(`a passer-by u
   await page.waitForFunction(()=>(window as any).__game.state().pedestrians?.ready,undefined,{timeout:60000});
   const handle=await page.evaluate(()=>{
    const g=(window as any).__game,objects=g.missionForProfiling().runtime.game.objects;
-   const x=2488,z=1676,y=g.groundAt(x,z,40);
+   // Keep all five random shelter spots and their approaches clear of the parked car at (2491,1680).
+   const x=2488,z=1673,y=g.groundAt(x,z,40);
    const prop=objects.create('cardboardbox',{x,y:-z,z:y},{external:false,missionCleanup:false});
    prop.usesCollision=false;prop.isStatic=true;
    return prop.handle as number;
@@ -349,11 +370,11 @@ for(const [kind,type] of [['look',6],['shelter',4]] as const)test(`a passer-by u
   expect(fixture.selected).toBe(`script-object:${handle}:attractor:0`);
   await expect.poll(()=>page.evaluate(({id,goal,heading})=>{
    const p=(window as any).__game.pedestrians().people.find((p:any)=>p.id===id);
-   if(p?.attract?.phase!=='stand')return null;
+   if(p?.attract?.phase!=='stand')return {phase:p?.attract?.phase,pos:p?.actor.player.position,goal};
    const state=p.actor.player,delta=state.heading-heading;
-   return {positioned:Math.hypot(state.position.x-goal.x,state.position.z-goal.z)<.05,
+   return {speed:state.speed,positioned:Math.hypot(state.position.x-goal.x,state.position.z-goal.z)<.05,
     facing:Math.abs(Math.atan2(Math.sin(delta),Math.cos(delta)))<.1};
-  },fixture),{timeout:10000}).toEqual({positioned:true,facing:true});
+  },fixture),{timeout:10000}).toEqual({speed:0,positioned:true,facing:true});
   const result=await page.evaluate(async({handle,id,type})=>{
    const g=(window as any).__game,c=g.pedestrians(),p=c.people.find((p:any)=>p.id===id);
    g.missionForProfiling().runtime.game.objects.at(handle).broken=true;
@@ -364,4 +385,175 @@ for(const [kind,type] of [['look',6],['shelter',4]] as const)test(`a passer-by u
    return {sheltered,left:!p.attract};
   },{handle,id:fixture.id,type});
   expect(result).toEqual({sheltered:kind==='shelter',left:true});
+});
+
+test('ATM queue advances after two and four seconds with no walking during the delay',async({page})=>{
+ test.setTimeout(150000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>(window as any).__game.state().pedestrians?.ready,undefined,{timeout:60000});
+ const result=await page.evaluate(async()=>{
+  const g=(window as any).__game,c=g.pedestrians();
+  const {AttractorQueue}=await import(/* @vite-ignore */ '/src/simulation/nativeAttractors.ts' as string);
+  const x=2490,z=1673,y=g.groundAt(x,z,40),key='test-atm';
+  const q=new AttractorQueue({key,type:0,position:[x,-z,y],queueDir:[1,0,0],useDir:[1,0,0],forwardDir:[1,0,0]},()=>.5);
+  const line=[];
+  for(let i=0;i<3;i++){
+   const p=await c.spawnScripted('bmycr',{x:x-i,y:y+.05,z},Math.PI/2);
+   if(!p)throw new Error('Could not stage the ATM queue');
+   line.push(p);
+  }
+  c.attractorQueues.set(key,q);
+  for(const [i,p] of line.entries()){
+   c.placeOnGround(p,x-i,z,y);
+   p.order=undefined;p.collisionWait=undefined;
+   const slot=q.register(p.id);
+   q.arrive(p.id);
+   p.attract={key,type:0,phase:i?'wait':'use',slot,time:0,startAt:0,until:Infinity,heading:Math.PI/2};
+  }
+  const [head,second,third]=line;
+  c.removeScripted(head);
+  const delays=[second.attract.startAt,third.attract.startAt];
+  const peak=[0,0],steps=[0,0],drift=[0,0],began=g.gameTimeMs();
+  while(g.gameTimeMs()-began<8000){
+   await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
+   for(const [i,p] of [second,third].entries()){
+    const a=p.attract;
+    if(a?.phase==='go'&&a.time<a.startAt){
+     const pos=p.actor.player.position;
+     drift[i]=Math.max(drift[i],Math.hypot(pos.x-(x-i-1),pos.z-z));
+     peak[i]=Math.max(peak[i],p.actor.player.speed);
+     steps[i]++;
+    }
+   }
+   if(second.attract?.phase==='use'&&third.attract?.phase==='wait')break;
+  }
+  return {delays,peak,steps,drift,states:[second,third].map((p,i)=>({
+   phase:p.attract?.phase,slot:p.attract?.slot,
+   positioned:Math.hypot(p.actor.player.position.x-(x-i),p.actor.player.position.z-z)<.05,
+  }))};
+ });
+ expect(result.delays).toEqual([2,4]);
+ expect(result.steps.every(n=>n>0)).toBe(true);
+ expect(result.states).toEqual([{phase:'use',slot:0,positioned:true},{phase:'wait',slot:1,positioned:true}]);
+ expect(result.peak).toEqual([0,0]);
+ expect(Math.max(...result.drift)).toBeLessThan(.05);
+});
+
+test('ATM payment follows the animation even when paused, and a cancelled withdrawal pays nothing',async({page})=>{
+ test.setTimeout(150000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>(window as any).__game.state().pedestrians?.ready,undefined,{timeout:60000});
+ const result=await page.evaluate(async()=>{
+  const g=(window as any).__game,c=g.pedestrians();
+  const {AttractorQueue}=await import(/* @vite-ignore */ '/src/simulation/nativeAttractors.ts' as string);
+  const x=2490,z=1673,y=g.groundAt(x,z,40),key='withdrawal';
+  const q=new AttractorQueue({key,type:0,position:[x,-z,y],queueDir:[1,0,0],useDir:[1,0,0],forwardDir:[1,0,0]});
+  const p=await c.spawnScripted('bmycr',{x,y:y+.05,z},Math.PI/2);
+  if(!p)throw new Error('Could not stage the customer');
+  p.order=undefined;p.collisionWait=undefined;
+  const frame=()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
+  const start=()=>{
+   c.attractorQueues.set(key,q);q.register(p.id);q.arrive(p.id);
+   c.beginAttractor(p,key,0,Math.PI/2);
+   if(p.view.reactionName!=='atm')throw new Error('Missing ATM clip');
+  };
+  const initial=p.money;
+  start();
+  const duration=p.view.reactionDuration('atm')*1000;
+  p.view.reactionPaused=true;
+  const began=g.gameTimeMs();
+  while(g.gameTimeMs()-began<duration+250)await frame();
+  const paused={change:p.money-initial,registered:q.peds.includes(p.id),clip:p.view.reactionName};
+  p.view.reactionPaused=false;
+  while(p.attract?.key===key&&g.gameTimeMs()-began<2*duration+1500)await frame();
+  const paid=p.money-initial,free=!c.attractorQueues.has(key);
+  start();
+  p.view.clearReaction();
+  await frame();await frame();
+  return {paused,paid,free,cancelled:{change:p.money-initial-paid,registered:q.peds.includes(p.id)}};
+ });
+ expect(result.paused).toEqual({change:0,registered:true,clip:'atm'});
+ expect(result.free).toBe(true);
+ expect(result.paid).toBeGreaterThanOrEqual(20);
+ expect(result.paid).toBeLessThanOrEqual(1000);
+ expect(result.paid%20).toBe(0);
+ expect(result.cancelled).toEqual({change:0,registered:false});
+});
+
+test('shelter population checks the arrived tail without blocking a passer-by',async({page})=>{
+ test.setTimeout(150000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>(window as any).__game.state().pedestrians?.ready,undefined,{timeout:60000});
+ const result=await page.evaluate(async()=>{
+  const g=(window as any).__game,c=g.pedestrians(),x=2490,z=1673,y=g.groundAt(x,z,40);
+  const key='rain-test',effect={key,type:4,position:[x,-z,y],queueDir:[1,0,0],useDir:[1,0,0],forwardDir:[1,0,0],probability:100,lookProbability:0};
+  const original={spawnAttractorsNear:c.spawnAttractorsNear,mapAttractorExists:c.mapAttractorExists,
+   interiorCivilianModel:c.interiorCivilianModel,attractorsNear:c.attractorsNear,decide:c.decide};
+  c.rain=()=>.3;
+  try{
+   c.spawnAttractorsNear=()=>[effect];c.mapAttractorExists=()=>true;
+   c.interiorCivilianModel=()=>'bmycr';
+   // Run the interior population pass over a loaded patch of street to isolate the arrival rule.
+   const created=await c.spawnAttractorBatch({x,y,z},5,{area:0,policeStation:false,canPublish:()=>true});
+   const q=c.attractorQueues.get(key);
+   const arrivals=q?.queueSize;
+   // Start inside the 3D notice radius, clear of both existing customers.
+   const [sx,sy]=q.slotPosition(2);
+   const spots=[q.slotPosition(0),q.slotPosition(1)];
+   const candidates=Array.from({length:16},(_,i)=>({x:sx+.7*Math.cos(i*Math.PI/8),z:-sy+.7*Math.sin(i*Math.PI/8)}));
+   const start=candidates.find(point=>spots.every(([px,py])=>Math.hypot(point.x-px,point.z+py)>.9))!;
+   const p=await c.spawnScripted('bmyst',{...start,y:y+.05},Math.atan2(sx-start.x,-sy-start.z));
+   if(!p)throw new Error('Missing passer-by');
+   p.order=undefined;c.attractorsNear=()=>[effect];c.decide=()=>233;
+   c.noticeAttractor(p);
+   const before={created,arrivals,afterNotice:q.queueSize,registered:q.peds.length,approach:p.attract?.phase};
+   const began=g.gameTimeMs();
+   while(p.attract?.phase==='go'&&g.gameTimeMs()-began<5000)
+    await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
+   return {...before,afterArrival:q.queueSize,phase:p.attract?.phase};
+  }finally{Object.assign(c,original);}
+ });
+ expect(result).toEqual({created:2,arrivals:2,afterNotice:2,registered:3,approach:'go',afterArrival:3,phase:'stand'});
+});
+
+test('the faster shelter visitor takes the first spot and the slower one redirects',async({page})=>{
+ test.setTimeout(150000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>(window as any).__game.state().pedestrians?.ready,undefined,{timeout:60000});
+ const result=await page.evaluate(async()=>{
+  const g=(window as any).__game,c=g.pedestrians();
+  const {AttractorQueue}=await import(/* @vite-ignore */ '/src/simulation/nativeAttractors.ts' as string);
+  const x=2490,z=1673,y=g.groundAt(x,z,40),key='shelter-race';
+  const effect={key,type:4,position:[x,-z,y],queueDir:[1,0,0],useDir:[1,0,0],forwardDir:[1,0,0]};
+  const rolls=[0,0,0,.75,.25,.75,.5,.75,.75,.75];
+  const q=new AttractorQueue(effect,()=>rolls.shift()??.25);
+  const slow=await c.spawnScripted('bmyst',{x:x+2.5,y:y+.05,z},-Math.PI/2);
+  const fast=await c.spawnScripted('bmycr',{x,y:y+.05,z},Math.PI/2);
+  if(!fast||!slow)throw new Error('Missing shelter visitors');
+  c.attractorQueues.set(key,q);c.rain=()=>.3;
+  const initial=[slow,fast].map((p,i)=>{
+   const slot=q.register(p.id),[px,py]=q.slotPosition(slot);
+   const goal={x:px,z:-py};
+   c.placeOnGround(p,i?goal.x:x+2.5,i?goal.z:z,y);
+   p.order=undefined;p.collisionWait=undefined;
+   p.attract={key,type:4,phase:'go',goal,time:0,until:Infinity,heading:Math.PI/2,slot,startAt:0};
+   return slot;
+  });
+  const began=g.gameTimeMs();
+  while(q.queueSize<2&&g.gameTimeMs()-began<5500)
+   await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
+  return {initial,fastFirst:q.peds[0]===fast.id,arrived:q.queueSize,
+   slots:[q.slotOf(fast.id),q.slotOf(slow.id)],phases:[fast.attract?.phase,slow.attract?.phase],
+   distance:Math.hypot(fast.actor.player.position.x-slow.actor.player.position.x,fast.actor.player.position.z-slow.actor.player.position.z)};
+ });
+ expect(result).toMatchObject({initial:[0,0],fastFirst:true,arrived:2,slots:[0,1],phases:['stand','stand']});
+ expect(result.distance).toBeGreaterThan(.9);
 });

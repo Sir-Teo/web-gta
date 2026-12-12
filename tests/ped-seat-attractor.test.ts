@@ -1,4 +1,5 @@
 import {expect,test,vi} from 'vitest';
+import {NativeCharacter} from '../src/render/NativeCharacter';
 import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 import {PED_ATTRACTOR} from '../src/assets/twoDEffect';
 
@@ -112,4 +113,34 @@ test('a nearby standing pedestrian interrupts an approach only on actual contact
  expect(blocked(23)).toBe(true);
  player.speed=1;
  expect(blocked(23)).toBe(false);
+});
+
+function withdrawal(hasClip=true){
+ const view=Object.create(NativeCharacter.prototype);
+ view.reactions=new Map(hasClip?[['atm',{duration:2,restore:vi.fn()}]]:[]);
+ const p={id:1,actor:{player:{heading:0}},view,money:13,attract:undefined};
+ const self={attractorQueues:new Map(),departAttractor:vi.fn(),chooseTarget:vi.fn(),leaveAttractor:vi.fn(()=>proto.leaveAttractor.call(self,p))};
+ proto.beginAttractor.call(self,p,'cash',PED_ATTRACTOR.atm,0);
+ return {p,view,leave:self.leaveAttractor,step:(dt:number)=>{
+  view.stepReaction(dt);
+  if(p.attract)proto.stepAttractor.call(self,p,dt);
+ }};
+}
+test('a slowed ATM animation pays once on completion',()=>{
+ const {view,p,leave,step}=withdrawal();
+ view.setReactionSpeed('atm',.5);
+ step(3);expect(p.money).toBe(13);expect(leave).not.toHaveBeenCalled();
+ step(1);const paid=p.money-13;
+ expect(paid).toBeGreaterThan(0);expect(paid%20).toBe(0);
+ step(2);expect(p.money).toBe(13+paid);expect(leave).toHaveBeenCalledOnce();
+});
+test('replacing an ATM animation with another playback cancels the first withdrawal',()=>{
+ const {view,p,leave,step}=withdrawal();
+ step(.5);view.playReaction('atm');step(.1);
+ expect(leave).toHaveBeenCalledOnce();expect(p.money).toBe(13);expect(view.reactionName).toBe('atm');
+});
+test('a missing ATM clip keeps the four-second fallback',()=>{
+ const {p,leave,step}=withdrawal(false);
+ step(3.5);expect(leave).not.toHaveBeenCalled();
+ step(.5);expect(leave).toHaveBeenCalledOnce();expect(p.money).toBeGreaterThan(13);
 });

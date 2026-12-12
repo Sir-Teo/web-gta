@@ -194,8 +194,8 @@ export interface Pedestrian {
  /** CTaskComplexAvoidOtherPedWhileWandering: the ped in the way, the detour point, its time and any stand-still left. */
  avoid?:{ped:Pedestrian;detour:{x:number;z:number};time:number;stand:number};
  /** The attractor scan's countdown, the attractors already rolled, and whether the head-look is one. */
- attractScan:number;lookAtAttractor?:boolean;
- scriptedAttractorTimer?:NativeAttractorScanTimer;
+ lookAtAttractor?:boolean;
+ attractorTimer:NativeAttractorScanTimer;
  /** CTaskComplexWander::m_bAllNodesBlocked. */
  allNodesBlocked?:boolean;
  /** The eWeaponType a script gave the ped with GIVE_WEAPON_TO_CHAR, which it can ask after at once even while
@@ -554,6 +554,7 @@ export interface Pedestrian {
     /** CTaskComplexUseAttractor: the ped stands at a 2dfx ped attractor (ATM, seat, bus stop, shop window) and runs
    * its use task; `heading` faces the effect's use direction, `phase` is the sub task, `until` its end. */
   attract?:{key:string;type:number;phase:'go'|'wait'|'use'|'presit'|'sit'|'idle'|'up'|'stand';time:number;until:number;heading:number;idleSeconds?:number;instantSit?:boolean;/** A disturbance ends the sit: the stand-up plays out before the ped leaves (MakeAbortable below IMMEDIATE). */leaving?:boolean;
+   atmPlayback?:ReturnType<NativeCharacter['playTrackedReaction']>;
    /** CTaskComplexGoToAttractor: the slot's point (browser space) to walk to, after `startAt` seconds of standing. */
    goal?:{x:number;z:number};slot:number;startAt:number;slideTime?:number;bus?:{car:WorldCar;remaining:number;route?:CarDoorRoute;
     waitingForDoor?:boolean;boarding?:BusBoarding};};
@@ -636,7 +637,7 @@ export function npcDamageReaches(victim:{onlyDamagedByPlayer?:boolean;bulletProo
 export const pedProofedAgainst=(p:{proofs?:{bullet:boolean;fire:boolean;explosion:boolean;collision:boolean;melee:boolean}},kind:DamageKind)=>
  kind==='spray'?false:!!p.proofs?.[kind];
 /** CAttractorScanner stand-in (unreversed): how far and how often a wanderer looks for attractors. */
-const ATTRACTOR_SCAN_RANGE=3,ATTRACTOR_SCAN_SECONDS=1;
+const ATTRACTOR_SCAN_RANGE=3;
 /** CTaskComplexEnterCar's CTaskComplexGoToCarDoorAndStandStill: PEDMOVE_RUN, a 0.5 target radius, slowing to a walk
  * inside 4 units, and giving the door up after 30 s of seeking it. */
 const ENTER_CAR_DOOR_RADIUS=.5,ENTER_CAR_SLOW_DOWN_DISTANCE=4;
@@ -1952,6 +1953,7 @@ export class WorldPedestrians {
   }
   this.leaveParty(p);this.bodyHandles.delete(p.body.handle);if(p.attract)this.departAttractor(p);p.gun?.dispose();p.stick?.dispose();p.view.dispose();this.sim.world.removeCharacterController(p.controller);this.sim.world.removeRigidBody(p.body);
  }
+  /** Use gameplay milliseconds for removal grace, glances and spawn retries. Menus suspend all three. */
   update(now:number,gameFrames=1){
    if(this.disposed||!this.catalog)return;
    const player=this.populationCenter();
@@ -2401,7 +2403,7 @@ export class WorldPedestrians {
      else if(!officer){
       this.attractorQueues.set(a.key,queue);queue.register(p.id);this.moveAttractorQueue(queue,queue.arrive(p.id));
       if(!queue.atHead(slot))p.attract={key:a.key,type:a.type,phase:'wait',time:0,until:Infinity,heading,slot,startAt:0};
-      else this.useArrivedAttractor(p,queue,a.type,heading,slot);
+      else this.beginAttractor(p,a.key,a.type,heading,slot);
      }
      p.actor.player.heading=heading;
      this.attractorDebug.outcome=`spawned:${a.key}:${slot}`;
@@ -2420,7 +2422,7 @@ export class WorldPedestrians {
     if(tail===undefined)return true;
     const use=this.people.find(p=>p.id===tail)?.attract;
     if(!use||use.key!==key)return false;
-    return size===1||use.type===PED_ATTRACTOR.shelter?use.phase!=='go'&&use.phase!=='wait':use.phase==='wait'&&use.slot===size-1;
+    return size===1?use.phase!=='go'&&use.phase!=='wait':use.phase==='wait'&&use.slot===size-1;
    }
    private pedAtEffect([x,y,z]:WorldAttractor['position']){
     const near=(p:{x:number;y:number;z:number},lift=0)=>Math.hypot(p.x-x,p.y+lift-z,p.z+y)<=.015;
@@ -2442,8 +2444,8 @@ export class WorldPedestrians {
      const idleSeconds=Math.random()<.4?(15000+Math.floor(Math.random()*45000))/1000:DEFAULT_SEATED_TASK_SECONDS;
      p.attract={key,type,phase:'presit',time:0,until:.1,heading,slot:0,startAt:0,idleSeconds,instantSit:p.flags?.stayInSamePlace};
     }else if(type===PED_ATTRACTOR.atm){
-     p.attract={key,type,phase:'use',time:0,until:p.view.reactionDuration('atm')??4,heading,slot:0,startAt:0};
-     if(p.view.hasReaction('atm'))p.view.playReaction('atm');
+     const atmPlayback=p.view.playTrackedReaction('atm');
+     p.attract={key,type,phase:'use',time:0,until:atmPlayback?0:4,atmPlayback,heading,slot:0,startAt:0};
     }else{
      // CTaskComplexWaitForDryWeather stands still 1000 ms at a time while CWeather::Rain is 0.2 or more.
      const until=type===PED_ATTRACTOR.shelter?1:type===PED_ATTRACTOR.stop?0:type===PED_ATTRACTOR.pizza?seconds(6,12):seconds(3,6);
@@ -2458,13 +2460,8 @@ export class WorldPedestrians {
     if(queue.slotOf(p.id)<0){p.attract=undefined;this.chooseTarget(p);return;}
     this.moveAttractorQueue(queue,queue.arrive(p.id));
     const slot=queue.slotOf(p.id);
-    if(queue.atHead(slot))this.useArrivedAttractor(p,queue,a.type,a.heading,slot);
+    if(queue.atHead(slot))this.beginAttractor(p,a.key,a.type,a.heading,slot);
     else{a.phase='wait';a.goal=undefined;a.slot=slot;a.time=0;a.until=Infinity;}
-   }
-   private useArrivedAttractor(p:Pedestrian,queue:AttractorQueue,type:number,heading:number,slot:number){
-    const key=queue.effect.key;
-    this.beginAttractor(p,key,type,heading,slot);
-    if(type===PED_ATTRACTOR.shelter)this.moveAttractorQueue(queue,queue.redirectShelterApproaches(this.shelteredAt(key)));
    }
    /** CTaskComplexUseEffect::MakeAbortable (iOS 0x1003c2ed0): a collision with a still ped or player near the
     * destination can cancel the approach. Stationary pedestrians in neighbouring queue slots don't block it. */
@@ -2627,7 +2624,13 @@ export class WorldPedestrians {
       return;
      }
      case 'idle':this.standUpFromSeat(p);return;
-     case 'use':p.money+=20+20*Math.floor(Math.random()*50);this.leaveAttractor(p);return;
+     case 'use':{
+      // UseAtm completes with its animation. Only missing clips use the timed fallback.
+      const playback=a.atmPlayback?.();
+      if(playback==='playing')return;
+      if(playback!=='cancelled')p.money+=20+20*Math.floor(Math.random()*50);
+      this.leaveAttractor(p);return;
+     }
      case 'stand':if(a.type===PED_ATTRACTOR.shelter&&(this.rain?.()??0)>=.2){a.time=0;a.until=1;return;}
       // A pizza counter takes 10 from the customer when he is done (CTaskComplexUseAttractor::CreateNextSubTask).
       if(a.type===PED_ATTRACTOR.pizza)p.money=Math.max(0,p.money-10);
@@ -2678,20 +2681,17 @@ export class WorldPedestrians {
     * ped wanders on. */
    private leaveAttractor(p:Pedestrian){
     if(!p.attract)return;
+    const ownsATM=p.attract.atmPlayback?.()==='playing';
     this.departAttractor(p);p.attract=undefined;
-    if(p.view.reactionName&&/^(atm|seat_down|seat_idle|seat_up|stepsit_in|stepsit_loop|stepsit_out)$/.test(p.view.reactionName))p.view.clearReaction();
+    if(ownsATM||p.view.reactionName&&/^(seat_down|seat_idle|seat_up|stepsit_in|stepsit_loop|stepsit_out)$/.test(p.view.reactionName))p.view.clearReaction();
     this.chooseTarget(p);
    }
    private departAttractor(p:Pedestrian){
     const a=p.attract!,bus=a.bus?.car;
     if(bus&&this.busDoorUsers.get(bus)===p)this.busDoorUsers.delete(bus);
     const queue=this.attractorQueues.get(a.key);if(!queue)return;
-    this.moveAttractorQueue(queue,queue.depart(p.id,a.type===PED_ATTRACTOR.shelter?this.shelteredAt(a.key):undefined));
+    this.moveAttractorQueue(queue,queue.depart(p.id));
     if(!queue.peds.length)this.attractorQueues.delete(a.key);
-   }
-   private shelteredAt(key:string){
-    const sheltered=new Set(this.people.filter(p=>p.attract?.key===key&&p.attract.phase==='stand').map(p=>p.id));
-    return (id:number)=>sheltered.has(id);
    }
    private moveAttractorQueue(queue:AttractorQueue,moves:ReturnType<AttractorQueue['depart']>){
     for(const move of moves){
@@ -3142,7 +3142,7 @@ export class WorldPedestrians {
   // CPopCycle::FindNewPedType & CPopulation::AddPed override peds.ide pedType for dealers (PED_TYPE_DEALER, even for
   // BIKDRUG whose peds.ide row says CIVMALE), gang members (PED_TYPE_GANG1..10) and cops (PED_TYPE_COP).
   const resolvedPedType=o.officer?'COP':o.dealer?'DEALER':o.gang!==undefined?NATIVE_PED_TYPES[gangPedType(o.gang)]??o.stats?.pedType:o.stats?.pedType;
-  const p:Pedestrian={pedType:resolvedPedType,hasNightstick,attractScan:Math.random()*ATTRACTOR_SCAN_SECONDS,copScan:0,criminalsAt:0,wanderDir:Math.floor(Math.random()*8),seed:Math.floor(Math.random()*32768),scratch:0,money:pedMoneyCount(Math.random,!!o.stats?.rich),copWeapon:initialCopWeapon,stick,id:this.nextId++,weapon:o.weapon,gunState:o.weapon?{time:0,rounds:o.weapon.info.clip,reload:0,active:false}:undefined,flash:0,deadTime:0,officer:o.officer,arrest:0,gun,health:100,armour:o.officer?copArmour(String(o.modelRef)):0,actor:{player:{...this.sim.player,tilt:undefined,position:{...o.position},previous:{...o.position},heading:o.heading,health:100,stamina:100,crouched:false,grounded:true,speed:o.speed??0}},body,collider,controller,view,target:o.node,down:0,flee:o.flee??0,impulse:{x:0,z:0},blocked:0,retaliate:0,retaliateCooldown:0,meleeCooldown:0,walkSpeed:o.speeds?.walk??NATIVE_PED_WALK_SPEED,runSpeed:o.speeds?.run??NATIVE_PED_RUN_SPEED,sprintSpeed:o.speeds?.sprint??NATIVE_PED_SPRINT_SPEED,onFire:0,onFireSpeech:0,attackMult:o.stats?.attack??1,decisionMaker:o.stats?.decisionMaker??(o.officer?1:2),statFlags:o.stats?.flags??40,headingChange:o.stats?.headingChange??7.5,defendMult:o.stats?.defend??1,temper:o.stats?.temper??50,gunAccuracy:o.gunAccuracy??60,stagger:0,bumpCooldown:0,dropped:false,gait:o.speed??0,gang:o.gang,modelRef:o.modelRef,loiter:!!o.loiter,dealer:!!o.dealer,
+  const p:Pedestrian={pedType:resolvedPedType,hasNightstick,attractorTimer:new NativeAttractorScanTimer(),copScan:0,criminalsAt:0,wanderDir:Math.floor(Math.random()*8),seed:Math.floor(Math.random()*32768),scratch:0,money:pedMoneyCount(Math.random,!!o.stats?.rich),copWeapon:initialCopWeapon,stick,id:this.nextId++,weapon:o.weapon,gunState:o.weapon?{time:0,rounds:o.weapon.info.clip,reload:0,active:false}:undefined,flash:0,deadTime:0,officer:o.officer,arrest:0,gun,health:100,armour:o.officer?copArmour(String(o.modelRef)):0,actor:{player:{...this.sim.player,tilt:undefined,position:{...o.position},previous:{...o.position},heading:o.heading,health:100,stamina:100,crouched:false,grounded:true,speed:o.speed??0}},body,collider,controller,view,target:o.node,down:0,flee:o.flee??0,impulse:{x:0,z:0},blocked:0,retaliate:0,retaliateCooldown:0,meleeCooldown:0,walkSpeed:o.speeds?.walk??NATIVE_PED_WALK_SPEED,runSpeed:o.speeds?.run??NATIVE_PED_RUN_SPEED,sprintSpeed:o.speeds?.sprint??NATIVE_PED_SPRINT_SPEED,onFire:0,onFireSpeech:0,attackMult:o.stats?.attack??1,decisionMaker:o.stats?.decisionMaker??(o.officer?1:2),statFlags:o.stats?.flags??40,headingChange:o.stats?.headingChange??7.5,defendMult:o.stats?.defend??1,temper:o.stats?.temper??50,gunAccuracy:o.gunAccuracy??60,stagger:0,bumpCooldown:0,dropped:false,gait:o.speed??0,gang:o.gang,modelRef:o.modelRef,loiter:!!o.loiter,dealer:!!o.dealer,
    // CPed starts with no retention deadline; ManagePed grants one after a near or visible frame.
    neededUntil:0,alpha:0,fadeOut:false,follow:false,foe:undefined,fightStage:0};
   this.people.push(p);
@@ -6522,10 +6522,10 @@ export class WorldPedestrians {
       state.position.y=y-(p.down>0?.3:.9);state.previous.y=state.position.y;
      }
     }
-    if(p.health>0&&this.onScriptAttractorScan){
-     const usingEffect=!!p.attract||this.hasScriptTask(p)&&this.usingScriptAttractor?.(p)===true;
-     if((p.scriptedAttractorTimer??=new NativeAttractorScanTimer()).due(attractorClockMs,usingEffect))this.onScriptAttractorScan(p);
-    }
+    // One scanner per pedestrian. Using either kind of effect postpones both searches.
+    const usingEffect=!!p.attract||this.hasScriptTask(p)&&this.usingScriptAttractor?.(p)===true;
+    const scanAttractors=p.health>0&&p.attractorTimer.due(attractorClockMs,usingEffect);
+    if(scanAttractors)this.onScriptAttractorScan?.(p);
    // Crowd separation: standing bodies push apart before anything steers.
    // Scaled by the impulse decay so overlapping peds part at ~push speed.
    if(p.health>0&&p.down===0){
@@ -7034,8 +7034,8 @@ export class WorldPedestrians {
     dx=to.x-state.position.x;dz=to.z-state.position.z;
    }
    if(p.loiter&&p.flee<=0&&p.down===0&&p.retaliate<=0){dx=0;dz=0;}
-   if(!p.order&&!p.loiter&&!fleeing&&!p.attract&&!p.admiredVehicle&&!p.crossing&&!copAssigned&&!p.follow&&!p.party&&!p.investigate&&!p.disturbance&&!holdingEventPose&&p.health>0&&p.down===0){
-    p.attractScan-=dt;if(p.attractScan<=0){p.attractScan=ATTRACTOR_SCAN_SECONDS;this.noticeAttractor(p);}
+   if(scanAttractors&&!p.order&&!p.loiter&&!fleeing&&!p.attract&&!p.admiredVehicle&&!p.crossing&&!copAssigned&&!p.follow&&!p.party&&!p.investigate&&!p.disturbance&&!holdingEventPose&&p.health>0&&p.down===0){
+    this.noticeAttractor(p);
    }
    if(!p.order&&!p.loiter&&!fleeing&&!p.attract&&!p.crossing&&!p.admiredVehicle&&p.health>0&&p.down===0&&(p.avoid||dx||dz)){
     const step=this.avoidOtherPeds(p,dt,{x:dx,z:dz},to);if(step){dx=step.x;dz=step.z;}
@@ -7056,9 +7056,11 @@ export class WorldPedestrians {
      // GoToAttractor first goes within half a unit, then slides into position while turning to face the slot.
      a.time+=dt;
      const goal=p.attract.goal,gx=goal.x-state.position.x,gz=goal.z-state.position.z,distance=Math.hypot(gx,gz);
-     if(a.time<a.startAt){dx=0;dz=0;}
+     // A queue shuffle starts with StandStill for two seconds per previous slot.
+     if(a.time<a.startAt){dx=0;dz=0;orderSpeed=0;p.gait=0;}
      else if(a.slideTime!==undefined||distance<.5){
-      dx=0;dz=0;orderSpeed=0;
+      // SlideToCoord starts with StandStill. Only the alignment shift moves the feet now.
+      dx=0;dz=0;orderSpeed=0;p.gait=0;
       a.slideTime=(a.slideTime??0)+dt;
       state.heading=turnToward(state.heading,a.heading,dt,p.headingChange);
       const delta=state.heading-a.heading;
@@ -7075,7 +7077,7 @@ export class WorldPedestrians {
     else{
      const busStep=a.phase==='stand'&&a.type===PED_ATTRACTOR.stop?this.stepBusStop(p,dt,cars):undefined;
      if(busStep){dx=busStep.x;dz=busStep.z;busStanding=!dx&&!dz;orderSpeed=busStanding?0:p.runSpeed;}
-     else{dx=0;dz=0;state.heading=a.heading;if(a.phase!=='wait')this.stepAttractor(p,dt);}
+     else{dx=0;dz=0;orderSpeed=0;state.heading=a.heading;if(a.phase!=='wait')this.stepAttractor(p,dt);}
     }
    }
    // CTaskComplexInvestigateDeadPed: TASK_SIMPLE_STAND_STILL 1000 ms, CTaskComplexGoToPointAndStandStill at a run to

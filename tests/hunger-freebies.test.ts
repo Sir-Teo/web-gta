@@ -52,3 +52,15 @@ test('CVehicle::SetDriver pays each freebie once, and the police car\'s shotgun 
  expect(removeDriverFreebie(caddy)).toBeUndefined();setDriverFreebie(caddy);expect(removeDriverFreebie(caddy)).toEqual({weapon:2,ammo:1});
  const plain={modelId:400,freebies:true};expect(setDriverFreebie(plain)).toBeUndefined();expect(plain.freebies).toBe(false);
 });
+
+test('blocked hunger defers the hour change and resumes once without replaying missed hours',()=>{
+ const hunger=new NativeHunger(),{player,log}=body(50);
+ hours(hunger,0,50,player);
+ log.length=0;
+ hours(hunger,50,4,player,false,true);
+ expect(hunger.hoursDidntEat).toBe(49);
+ expect(log).toEqual([]);
+ hours(hunger,53,1,player);
+ expect(hunger.hoursDidntEat).toBe(50);
+ expect(log).toEqual(['rumble','fat']);
+});

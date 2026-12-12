@@ -1,5 +1,6 @@
+import {GENERATOR_PROCESS_MS} from '../../src/assets/worldCarGenerators';
 import {test,expect} from '@playwright/test';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stageGroveStreet} from './freeRoam';
 
 test('a pedestrian-light link stops a wandering NPC even without the road-crossing flag',async({page})=>{
  test.setTimeout(120000);
@@ -91,16 +92,14 @@ test('a pedestrian-light link stops a wandering NPC even without the road-crossi
 
 test('a pedestrian at a dead end pauses, looks, scratches, then walks back despite a red signal',async({page})=>{
  test.setTimeout(120000);
+ await page.setViewportSize({width:800,height:500});
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
  await endStoryMission(page);
- await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,2494,-1678,-100));
- await page.waitForFunction(()=>{
-  const s=(window as any).__game.state();return s.player.grounded&&!s.terrainHold&&Math.hypot(s.player.position.x-2494,s.player.position.z-1678)<2&&s.pedestrians?.ready;
- });
+ await stageGroveStreet(page);
  const id=await page.evaluate(async()=>{
   const g=(window as any).__game,c=g.pedestrians(),at=g.sim.player.position;
-  const q={x:at.x-5,y:at.y,z:at.z+3};
+  const q={x:at.x-5,y:g.groundAt(at.x-5,at.z+3,20)+.03,z:at.z+3};
   const p=await c.spawnScripted('bmycr',q,0);
   if(!p)throw new Error('Could not spawn the turnback pedestrian');
   const area=0xffff,back={area,node:0},end={area,node:1};
@@ -109,7 +108,7 @@ test('a pedestrian at a dead end pauses, looks, scratches, then walks back despi
   const b={...base,address:end,baseLink:1,position:[q.x,-q.z,q.y+1]};
   c.catalog.areas.set(area,{links:[end,back],nodes:[a,b],intersections:new Uint8Array([2,2])});
   c.lightClock=()=>0;
-  p.order=undefined;p.loiter=false;p.previousNode=a;p.target=b;
+  p.scriptWanders=true;p.order=undefined;p.loiter=false;p.previousNode=a;p.target=b;
   return p.id;
  });
  const read=()=>page.evaluate(id=>{
@@ -185,7 +184,7 @@ test('native traffic follows its lane, slows behind a car and for a pedestrian, 
  expect(result.takeover.occupied).toBe(true);expect(result.takeover.autopilot).toBeNull();
 });
 
-test('ambient cars move in Grove Street and pause with the world',async({page})=>{
+test('ambient cars move in Grove Street and pause with the world',async({page},info)=>{
  test.setTimeout(120000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
  const state=()=>page.evaluate(()=>(window as any).__game.state());
@@ -205,9 +204,29 @@ test('ambient cars move in Grove Street and pause with the world',async({page})=
  });
  expect(driverCensus.count).toBeGreaterThan(0);
  expect(driverCensus.referenced).toBeGreaterThan(0);
+ const deadlines=()=>page.evaluate(()=>{
+  const g=(window as any).__game;
+  return {time:g.gameTimeMs(),traffic:g.traffic().nextCheck,parked:g.fleet().nextCheck,
+   patrol:g.police()?.nextCheck,gang:g.driveby()?.nextCheck};
+ });
  await page.screenshot({path:'artifacts/traffic-grove.png'});
- await page.keyboard.press('Escape');const paused=(await state()).traffic.cars;
- await page.waitForTimeout(300);expect((await state()).traffic.cars).toEqual(paused);
+ await page.keyboard.press('Escape');
+ await expect.poll(async()=>(await state()).paused).toBe(true);
+ const paused=(await state()).traffic.cars,before=await deadlines();
+ await page.waitForTimeout(2200);
+ expect((await state()).traffic.cars).toEqual(paused);
+ expect(await deadlines()).toEqual(before);
+ await page.getByRole('button',{name:'Resume game',exact:true}).click();
+ await expect.poll(async()=>{
+  const cars=(await state()).traffic.cars;
+  return cars.some((c:any)=>paused.some((p:any)=>c.handle===p.handle&&c.distance>p.distance+1));
+ },{timeout:30000}).toBe(true);
+ const after=await deadlines();
+ await info.attach('vehicle clocks',{body:JSON.stringify({before,after}),contentType:'application/json'});
+ // A paused browser must not advance a spawn check beyond one interval of game time.
+ for(const [name,interval] of [['parked',GENERATOR_PROCESS_MS],['traffic',2000],['patrol',1000],['gang',1000]] as const){
+  expect.soft(after[name]-after.time,name).toBeLessThanOrEqual(interval+.001);
+ }
  expect((await state()).traffic.error).toBeNull();expect(errors).toEqual([]);
 });
 

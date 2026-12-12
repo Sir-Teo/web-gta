@@ -49,3 +49,34 @@ test('a car generator the script makes joins the world’s, and a suppressed mod
  expect(suppressed.stillDraws).toBe(true);
  expect(errors).toEqual([]);
 });
+
+test('cutscene processing holds a parked car and preserves the nearby spawn window',async({page},info)=>{
+ test.setTimeout(120000);
+ await page.setViewportSize({width:800,height:500});
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>(window as any).__game.state().player.grounded);
+ const setup=await page.evaluate(()=>{
+  const g=(window as any).__game,f=g.fleet(),game=g.missionForProfiling().runtime.game;
+  const x=2503,z=1678,y=g.groundAt(x,z,25);
+  g.placePlayer(x+8,y+.05,z);g.turnPlayer(-Math.PI/2);
+  game.playerInfo.cutsceneProcessing=true;
+  const slot=game.carGenerators.create({position:[x,-z,y],angle:0,modelId:411,
+   primaryColour:-1,secondaryColour:-1,forceSpawn:false,ignorePopulationLimit:true,
+   alarmChance:0,doorLockChance:0,minDelay:0,maxDelay:0},g.gameTimeMs());
+  game.carGenerators.switch(slot,101,g.gameTimeMs());
+  f.generateEvenIfClose();
+  return {id:'script:'+slot,frames:f.closeCounter,time:g.gameTimeMs()};
+ });
+ const read=()=>page.evaluate(id=>{
+  const g=(window as any).__game,f=g.fleet();
+  return {frames:f.closeCounter,loaded:f.records.some((r:any)=>r.id===id),car:f.carById(id)?.modelId};
+ },setup.id);
+ await page.waitForFunction(time=>(window as any).__game.gameTimeMs()>time+1200,setup.time);
+ expect(await read()).toEqual({frames:setup.frames,loaded:true,car:undefined});
+ await page.evaluate(()=>{(window as any).__game.missionForProfiling().runtime.game.playerInfo.cutsceneProcessing=false;});
+ await expect.poll(async()=>(await read()).car,{timeout:15000}).toBe(411);
+ await page.screenshot({path:info.outputPath('parked.png')});
+ await expect.poll(async()=>(await read()).frames).toBe(0);
+});
