@@ -1,6 +1,6 @@
 import {test,expect} from 'vitest';
 import {shouldPickNextRacingLink,steerRacingPath,type RacingLink} from '../src/vehicle/nativeRacingCarCtrl';
-import {LANE_WIDTH,PATH_DIRECTION,RoadTrafficStandoff,physicsSteerLimit,findPathDirection,findSpeedMultiplier,forcedCarRouteRandom,initialLaneChangeCountdown,isThisAnAppropriateNode,laneChangeCountdown,lanePoint,nextLaneOnLink,oneWayLaneOffset,pickNextNodeRandomly,
+import {LANE_WIDTH,PATH_DIRECTION,RoadTrafficStandoff,physicsSteerLimit,findPathDirection,forcedCarRouteRandom,initialLaneChangeCountdown,isThisAnAppropriateNode,laneChangeCountdown,lanePoint,nextLaneOnLink,oneWayLaneOffset,pickNextNodeRandomly,
  isRoadBarrierModel,ramPlayerCloseTarget,shouldPickNextNode,slowCarDownForBarriers,slowCarDownForCars,slowCarDownForOtherCar,slowCarDownForPeds,standoffApplies,steerFollowPath,steerHeadingForTarget,steerInEscort,weaveForTraffic,weaveObjectOffsets,testFrontBumperCrossing,testFrontCornersEnterRect,carAIJam,newCarAIJamState,tempActionPedals,makeWayForCarWithSiren,type NextCandidate,type TravelLink,type WeaveVehicle} from '../src/vehicle/nativeCarCtrl';
 
 // A road running north (+y) with its link at the origin.
@@ -127,11 +127,8 @@ test('lanes sit to the right of travel: half a lane on two-way roads, spread abo
  expect(lanePoint({...north(),forward:{x:0,y:-1}},0).x).toBeCloseTo(-LANE_WIDTH/2);
 });
 
-test('FindMaxSteerAngle, FindSpeedMultiplier and FindPathDirection',()=>{
+test('FindMaxSteerAngle and FindPathDirection',()=>{
  expect([0,.3,.8].map(v=>physicsSteerLimit(Math.fround(v)))).toEqual([Math.fround(.7),Math.fround(.9)-Math.fround(.3),Math.fround(.2)]);
- expect(findSpeedMultiplier(.3,.4,1.2,.4)).toBe(1);
- expect(findSpeedMultiplier(.8,.4,1.2,.4)).toBeCloseTo(.7);
- expect(findSpeedMultiplier(2,.4,1.2,.4)).toBe(.4);
  const prev={x:0,y:-10},cur={x:0,y:0};
  expect(findPathDirection(prev,cur,{x:0,y:10})).toBe(PATH_DIRECTION.STRAIGHT);
  expect(findPathDirection(prev,cur,{x:-10,y:0})).toBe(PATH_DIRECTION.LEFT);

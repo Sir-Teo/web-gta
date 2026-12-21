@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { stepMoveBlend, targetMoveBlend, blendToSpeed, playerTurnStep, NATIVE_BLEND_RUN, NATIVE_BLEND_SPRINT, NATIVE_BLEND_WALK } from '../src/simulation/nativePlayerLocomotion';
+import { stepMoveBlend, targetMoveBlend, blendToSpeed, playerTurnStep, NATIVE_BLEND_WALK } from '../src/simulation/nativePlayerLocomotion';
 import { NATIVE_RUN_SPEED, NATIVE_SPRINT_SPEED, NATIVE_WALK_SPEED } from '../src/simulation/Simulation';
 
 test('PlayerControlZelda targets the stick over 60, walk capped at 1, sprint no larger', () => {
@@ -9,8 +9,6 @@ test('PlayerControlZelda targets the stick over 60, walk capped at 1, sprint no 
   expect(targetMoveBlend(1, false, true)).toBeCloseTo(128 / 60, 6);
   expect(targetMoveBlend(.25, false, false)).toBeCloseTo(32 / 60, 6);
   expect(targetMoveBlend(.25, true, false)).toBeCloseTo(32 / 60, 6);
-  // The script's own stops stay where SetPlayerMoveBlendRatio has them.
-  expect([NATIVE_BLEND_RUN, NATIVE_BLEND_SPRINT]).toEqual([1.8, 2.5]);
 });
 
 test('blend slews at the native 0.07 per 1/50 s TimeStep', () => {

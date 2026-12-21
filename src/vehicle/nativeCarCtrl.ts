@@ -56,11 +56,6 @@ function physicsPlanarLength(x:number,y:number){
  const f=Math.fround;
  return f(Math.sqrt(f(f(x*x)+f(y*y))));
 }
-/** CCarCtrl::FindSpeedMultiplier. */
-export function findSpeedMultiplier(angleChange:number,minAngle:number,maxAngle:number,coef:number){
- const n=Math.max(0,Math.abs(limitRadianAngle(angleChange))-minAngle),d=maxAngle-minAngle;
- return n>d?coef:1-n/d*(1-coef);
-}
 /** CCarCtrl::FindPathDirection as the iOS executable has it (0x100197f74): straight while the turn's cosine is over
  * 0.4 (up to 66.4 degrees), else left or right by the cross product (a dead reverse counts as right). `out.sharp` is
  * set for a turn sharper than 107.5 degrees (cosine under −0.3). Vice City's had split at a sine of ±0.77. */

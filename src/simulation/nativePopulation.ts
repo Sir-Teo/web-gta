@@ -23,9 +23,6 @@
 export const NATIVE_MIN_CREATION_DIST = 40;
 export const NATIVE_CREATION_RANGE = 10;
 export const NATIVE_OFFSCREEN_MULT = 0.5;
-export const NATIVE_MANAGE_REMOVE = 54.5;
-export const NATIVE_MANAGE_REMOVE_FAR = 65;
-export const NATIVE_VISIBLE_SPAWN_GATE = 42.5;
 
 /** 1.0 on foot, up to 1.5 with vehicle speed (CPopulation::PedCreationDistMultiplier). */
 export function pedCreationDistMultiplier(vehicleSpeed2D: number): number {
@@ -50,10 +47,6 @@ export function offscreenSpawnBand(pcdm: number): { min: number; max: number } {
   return { min: max - NATIVE_CREATION_RANGE, max };
 }
 
-/** Visible spawns must lie beyond 42.5*PCDM (CanCameraSeeAPedHere gate). */
-export function visibleSpawnAllowed(distance2D: number, pcdm: number): boolean {
-  return distance2D >= pcdm * NATIVE_VISIBLE_SPAWN_GATE;
-}
 
 /** Gang party size from AddToPopulation: 50% reject, else 1-4 (7/17/11/15%). */
 export function gangPartySize(rand100: number): number {
@@ -92,12 +85,6 @@ export const ACQUAINTANCE_EYE_HEIGHT=.75;
 export function maxGroupMembers(totalRespect:number){
  return totalRespect<10?0:totalRespect<60?2:totalRespect<160?3:totalRespect<330?4:totalRespect<540?5:totalRespect<800?6:7;
 }
-/** Escalated turf parties (give-peds-weapons script flag): one pistol appears
- * once the mark is armed or wanted, and only on turf strong enough to be armed
- * (INITIAL strength 20+); weak corners stay unarmed. */
-export function gangPartyArmed(size:number,playerArmed:boolean,wanted:number,strength=255){
- return size>1&&strength>=20&&(playerArmed||wanted>0);
-}
 /** Soft body separation (crowd steering): overlap pushes peds apart so groups
  * and passersby stop clipping through each other. Native resolves full
  * ped-vs-ped collision; the browser steers a small impulse instead. */
@@ -114,17 +101,3 @@ export function separationPush(point:{x:number;z:number},others:readonly {x:numb
  return {x,z};
 }
 
-/** ManagePed removal decision. Returns 'keep' | 'fade' | 'remove'. */
-export function managePed(o: {
-  distance2D: number; pcdm: number; generationMult?: number; onScreen: boolean; farAwayCull: boolean;
-  graceExpires: number; now: number; sniperMode: boolean; lookingAside: boolean;
-}): 'keep' | 'fade' | 'remove' {
-  const gen = o.generationMult ?? 1;
-  const removal = o.distance2D / o.pcdm;
-  const limit = gen * (o.farAwayCull ? NATIVE_MANAGE_REMOVE_FAR : NATIVE_MANAGE_REMOVE);
-  if (limit <= removal) return o.onScreen ? 'fade' : 'remove';
-  if (removal <= 25 || o.onScreen) return 'keep';
-  if (o.now <= o.graceExpires) return 'keep';
-  if (o.sniperMode || o.lookingAside) return 'keep';
-  return 'remove';
-}

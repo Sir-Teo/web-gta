@@ -25,7 +25,3 @@ export function clampBudget(nativePeds: number, nativeCars: number): { peds: num
   };
 }
 
-/** Onscreen spawn band scales with PedCreationDistMultiplier (40–50 m on foot). */
-export function spawnBand(pcdm: number): { min: number; max: number } {
-  return { min: 40 * pcdm, max: 50 * pcdm };
-}

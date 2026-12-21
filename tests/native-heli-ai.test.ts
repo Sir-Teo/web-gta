@@ -86,14 +86,14 @@ test('a forced orientation: the nose held to it, and a slide to the target acros
  expect(heliForcedOrientation(0)).toBeCloseTo(Math.PI/2);expect(heliForcedOrientation(270)).toBeCloseTo(0);expect(heliForcedOrientation(-180)).toBeCloseTo(Math.PI*1.5);
  const ai=newHeliAI();ai.maxAltitude=50;
  // Facing north and told to face north; the target 100 east and 100 north: rolled right (negative), pitched forward.
- flyAIHeliToTargetFixedOrientation(ai,body(),pilot([100,100,50]),open,Math.PI/2,[100,100,50],true);
+ flyAIHeliToTargetFixedOrientation(ai,body(),open,Math.PI/2,[100,100,50],true);
  expect(ai.yaw).toBeCloseTo(0);expect(ai.roll).toBeCloseTo(-.75);expect(ai.pitch).toBeCloseTo(-.5);
  // 3 off to the right and drifting right: within 5 it pushes back against the drift (positive, rolling left).
  const drift={...body(),moveSpeed:[.01,0,0] as NativeVec};
- flyAIHeliToTargetFixedOrientation(ai,drift,pilot([3,0,50]),open,Math.PI/2,[-.7,0,50],true);
+ flyAIHeliToTargetFixedOrientation(ai,drift,open,Math.PI/2,[-.7,0,50],true);
  expect(ai.roll).toBeCloseTo(.01);
  // Told to face east while facing north: half the turn, to the right.
- flyAIHeliToTargetFixedOrientation(ai,body(),pilot([0,0,50]),open,0,[0,0,50],true);expect(ai.yaw).toBeCloseTo(Math.PI/4);
+ flyAIHeliToTargetFixedOrientation(ai,body(),open,0,[0,0,50],true);expect(ai.yaw).toBeCloseTo(Math.PI/4);
 });
 
 test('keeping an entity in view: side on to it at its distance, 15 over it; following it from further than twice that',()=>{

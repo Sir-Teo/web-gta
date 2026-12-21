@@ -47,7 +47,7 @@ export function heliProbeDue(nowMs:number,previousMs:number,seed:number){return 
 /** SteerAIHeliTowardsTargetCoors (iOS 0x10019c430): with no forced orientation, fly toward the destination along the
  * ground, `toTarget` set; with one, hold that heading and slide there (FlyAIHeliToTarget_FixedOrientation). */
 export function steerAIHeliTowardsTargetCoors(ai:HeliAI,body:HeliAIBody,pilot:HeliPilot,world:HeliAIWorld,probe:boolean,ts:number){
- if(pilot.forcedOrientation>=0){flyAIHeliToTargetFixedOrientation(ai,body,pilot,world,pilot.forcedOrientation,pilot.destination,probe);return;}
+ if(pilot.forcedOrientation>=0){flyAIHeliToTargetFixedOrientation(ai,body,world,pilot.forcedOrientation,pilot.destination,probe);return;}
  const dx=pilot.destination[0]-body.position[0],dy=pilot.destination[1]-body.position[1];
  flyAIHeliInCertainDirection(ai,body,pilot,world,atanOfXY(dx,dy),Math.hypot(dx,dy),true,probe,ts);
 }
@@ -60,7 +60,7 @@ export function heliForcedOrientation(degrees:number){let a=(degrees+90)*Math.PI
  * heading at half the turn left; and it slides to the target, by where the target will be 80 frames on across and
  * along it: rolled 0.02 and pitched 0.015 of that past 5 units, within it against its own speed that way, the roll
  * within ±0.75 and the pitch ±0.5. */
-export function flyAIHeliToTargetFixedOrientation(ai:HeliAI,body:HeliAIBody,pilot:HeliPilot,world:HeliAIWorld,orientation:number,target:NativeVec,probe:boolean){
+export function flyAIHeliToTargetFixedOrientation(ai:HeliAI,body:HeliAIBody,world:HeliAIWorld,orientation:number,target:NativeVec,probe:boolean){
  const pos=body.position,ms=body.moveSpeed,F=body.forward,R=body.right;
  if(probe){
   ai.holdHeight=ai.maxAltitude;
@@ -155,7 +155,7 @@ export function steerAIHeliToFollowEntity(ai:HeliAI,body:HeliAIBody,pilot:HeliPi
  pilot.destination=[target[0],target[1],target[2]];
  const dx=target[0]-body.position[0],dy=target[1]-body.position[1],along=Math.hypot(dx,dy),low=Math.max(target[2],6);
  ai.maxAltitude=along>50?Math.max(low,25):low;
- if(pilot.forcedOrientation>=0)flyAIHeliToTargetFixedOrientation(ai,body,pilot,world,pilot.forcedOrientation,target,probe);
+ if(pilot.forcedOrientation>=0)flyAIHeliToTargetFixedOrientation(ai,body,world,pilot.forcedOrientation,target,probe);
  else flyAIHeliInCertainDirection(ai,body,pilot,world,atanOfXY(dx,dy),along,true,probe,ts);
 }
 

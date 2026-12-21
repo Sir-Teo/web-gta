@@ -1,14 +1,8 @@
 import {expect,test} from 'vitest';
-import {calcCorrectedDist,calcCurvePoint,calcSpeedScaleFactor,calcSpeedVariationInBend,distForLineToCrossOtherLine,railCurveTangent} from '../src/vehicle/nativeCurves';
+import {calcCorrectedDist,calcCurvePoint,calcSpeedScaleFactor,calcSpeedVariationInBend,railCurveTangent} from '../src/vehicle/nativeCurves';
 
 // Expectations from CCurves::TestCurves in the reversed Curves.cpp.
 const o={x:0,y:0};
-test('DistForLineToCrossOtherLine',()=>{
- expect(distForLineToCrossOtherLine(0,0,1,1,1,0,-1,1)).toBeCloseTo(.5,2);
- expect(distForLineToCrossOtherLine(0,0,1,1,1,1,1,1)).toBe(-1);
- expect(distForLineToCrossOtherLine(0,0,2,2,0,4,2,-2)).toBeCloseTo(1,2);
- expect(distForLineToCrossOtherLine(2500.5,1500,3.5,2.5,3000,2000,-4,3)).toBeCloseTo(170.658539,2);
-});
 test('CalcSpeedVariationInBend',()=>{
  expect(calcSpeedVariationInBend(o,{x:1,y:0},1,0,-1,0)).toBeCloseTo(1/3,4);
  expect(calcSpeedVariationInBend(o,{x:1,y:0},1,0,.9,.1)).toBeCloseTo(.145296633,2);

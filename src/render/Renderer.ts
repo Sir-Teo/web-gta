@@ -123,7 +123,7 @@ export class GameRenderer {
   readonly nativeShadow=new NativeCharacterShadow();
   shadowReceivers?:ShadowReceiverQuery;
   terrainRoot?:THREE.Object3D;
-  private readonly terrainGroups=new TerrainGroups();
+  readonly terrainGroups:TerrainGroups;
   beforeRender?: (camera: THREE.PerspectiveCamera) => void;
   /** Runs right after the scene is drawn (CCamera's made-invisible entities come back). */
   afterRender?: () => void;
@@ -215,6 +215,7 @@ export class GameRenderer {
     // driver that stalls the frame each time streaming brings a new material variant (it was a sixth of the CPU in a
     // steady walk). A development build keeps the checks so a broken shader still says why.
     this.renderer.debug.checkShaderErrors = import.meta.env.DEV;
+    this.terrainGroups = new TerrainGroups(this.renderer);
     this.programWarmer = new ProgramWarmer(this.renderer, this.scene, this.camera);
     // SA's PC rasters are mostly DXT: sample them compressed, as the D3D9 device does, or as a phone's own format.
     setCompressedTextureSupport(this.renderer.extensions.has('WEBGL_compressed_texture_s3tc'),this.renderer.extensions.has('WEBGL_compressed_texture_astc'));
@@ -490,6 +491,7 @@ export class GameRenderer {
   dispose() {
     this.nativeCharacter?.dispose();
     this.nativeShadow.dispose();
+    this.terrainGroups.batches.dispose();
     this.observer.disconnect(); this.lighting.dispose();
     const geometries = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>(), textures = new Set<THREE.Texture>();
     this.scene.traverse(object => {

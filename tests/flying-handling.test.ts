@@ -3,7 +3,6 @@ import {test,expect} from 'vitest';
 import {readHandling} from '../src/assets/handling';
 import {readVehicleIde} from '../src/assets/vehicleIde';
 import {prepareFlyingHandling,indexFlyingHandling} from '../src/assets/flyingHandling';
-import {nativePlaneGear} from '../src/simulation/nativePlaneGear';
 const raw=readHandling(readFileSync('public/play/world/files/vehicles/handling.cfg','utf8'));
 const profiles=indexFlyingHandling(raw.supplements);
 test('every shipped aircraft associates with its native flight table entry',()=>{
@@ -27,12 +26,4 @@ test('malformed flight profiles never silently become partial or guessed data',(
  const extra=structuredClone(row);extra.tokens.push('1');expect(()=>prepareFlyingHandling(extra)).toThrow('21 fields');
  const badName=structuredClone(row);badName.tokens[0]='MADEUP';expect(()=>prepareFlyingHandling(badName)).toThrow('Unknown native');
  expect(()=>indexFlyingHandling([row,row])).toThrow('Duplicate');
-});
-test('native Rustler gear endpoints change drag and wheel availability; Dodo retains equal drag',()=>{
- const rustler=profiles.get('RUSTLER')!,dodo=profiles.get('DODO')!;
- const up=nativePlaneGear(true,2,rustler),down=nativePlaneGear(false,2,rustler);
- expect(up.landingGearStatus).toBe(1);expect(up.wheelStatus).toBe('missing');expect(down.landingGearStatus).toBe(0);expect(down.wheelStatus).toBe('ok');
- expect(up.airResistance/down.airResistance).toBeCloseTo(.2,7);
- expect(nativePlaneGear(true,2,dodo).airResistance).toBe(nativePlaneGear(false,2,dodo).airResistance);
- expect(()=>nativePlaneGear(true,NaN,rustler)).toThrow();
 });

@@ -50,8 +50,6 @@ export function meleeComboFor(baseCombo: string | undefined): NativeMeleeCombo |
 }
 export const NATIVE_UNARMED_RANGE = NATIVE_MELEE_COMBOS.UNARMED.range;
 export const NATIVE_UNARMED_STAGES: NativeMeleeStage[] = NATIVE_MELEE_COMBOS.UNARMED.stages;
-export const NATIVE_UNARMED_GROUND_DAMAGE = NATIVE_MELEE_COMBOS.UNARMED.ground.damage;
-export const NATIVE_UNARMED_MOVING_DAMAGE = NATIVE_MELEE_COMBOS.UNARMED.moving.damage;
 /** PISTOL_WHIP's first two rows share the same hit frame, radius, level and damage. */
 export const NATIVE_PISTOL_WHIP_STAGE = stage(7, 99, .5, 10, 'L');
 
@@ -130,10 +128,6 @@ export function npcMeleeOpener(combo:string,allowedAttackMoves:number,sample:num
 }
 /** IsComboSet uses FALL_1 through FALL_RUN for the three attacks, ground strike and running strike. */
 export function meleeAttackFalls(combo:string,move:number){return move>=0&&move<=4&&!!((MELEE_COMBO_FLAGS[combo]??0)&(0x10<<move));}
-/** eFightingStyle: STYLE_STANDARD (4), STYLE_BOXING (5), STYLE_KUNG_FU (6) and STYLE_KNEE_HEAD (7) are melee.dat's
- * UNARMED_1 to UNARMED_4 by combo index; CPlayerPed starts on STYLE_GRAB_KICK (15, KICK_STD's index) with every move
- * allowed (15). */
-export const FIGHTING_STYLE={standard:4,boxing:5,kungFu:6,kneeHead:7,grabKick:15,elbows:16} as const;
 /** The combo a ped's fists use for its fighting style. CTaskSimpleFight's choice is unreversed; what the game shows is
  * the three gym styles punching with their own combos and every other style (the player's grab-kick start included)
  * with the standard UNARMED_1. */

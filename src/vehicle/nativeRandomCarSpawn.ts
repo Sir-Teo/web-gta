@@ -73,9 +73,6 @@ export function stepRoadSpeedMultiplier(multiplier:number,code:number|undefined,
  * of its flags, or −1 at a node of behaviour type 8 or 9 (bits 21 to 23 = 4). GenerateOneRandomCar takes bits 12
  * and 13 alone (`reached` false). */
 export const nodeSpeedCode=(flags:number,reached=true)=>reached&&((flags>>>21)&7)===4?-1:(flags>>>12)&3;
-/** CAutoPilot::m_SpeedMult GenerateOneRandomCar gives a car starting towards a node: 0.65 on an ordinary road, 1 and
- * 2.3 and 1 for codes 1 to 3. */
-export const nodeSpeedMultiplier=(flags:number)=>speedMultiplierFromNodes(nodeSpeedCode(flags,false));
 /** The last test before the car goes in: its speed (units a frame) less the player's must not point away from the
  * centre, or the car would only be leaving. */
 export function approachesPlayer(carVelocity:V2,playerVelocity:V2,carPosition:V2,centre:V2){

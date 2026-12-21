@@ -82,8 +82,6 @@ export interface TrafficControls {throttle:number;brake:number;steering:number;h
  /** CCarCtrl::SteerAICarWithPhysics output, applied as the game applies it: steer angle in radians (positive
   * left), gas (negative reverses), brake and handbrake. Takes precedence over the pad-style fields. */
  native?:{steerAngle:number;gas:number;brake:number;handbrake:boolean;bmxPedalBurst?:10|15};}
-/** Authored break-in alarm length. */
-export const CAR_ALARM_SECONDS=8;
 /** m_nAlarmState set by AddCollisionRecord: 15000 ms. */
 export const ALARM_TRIGGER_SECONDS=15;
 /** Count an alarm down; the horn pulses while time remains. */
@@ -474,7 +472,7 @@ export class WorldCar extends DrivableVehicle {
   * health one for one (the player's own car takes 0.95 of it, 0.42 once progress reaches 100%), plus
   * CAutomobile::VehicleDamage's component progression for the hit COL piece. Returns true only when the car is
   * wrecked. */
- damage(amount:number,collider?:number,explosive=false,shotDir?:{x:number;y:number;z:number},options:{kind?:Exclude<CarDamageKind,'explosion'>;byPlayer?:boolean;weapon?:number;by?:CarDamager|null;point?:{x:number;y:number;z:number}}={}){
+ damage(amount:number,collider?:number,explosive=false,_shotDir?:{x:number;y:number;z:number},options:{kind?:Exclude<CarDamageKind,'explosion'>;byPlayer?:boolean;weapon?:number;by?:CarDamager|null;point?:{x:number;y:number;z:number}}={}){
   const kind:CarDamageKind=explosive?'explosion':options.kind??'bullet';
   if(this.wrecked||carRefusesDamage(this,kind)||options.weapon!==undefined&&!physicalCanBeDamaged(this.proofs,options.weapon))return false;
   // CVehicle::CanVehicleBeDamaged: a car only the player may damage (bInvulnerable) refuses anyone else's harm, and the

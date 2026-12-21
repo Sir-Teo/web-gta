@@ -20,12 +20,6 @@ export function railCurveTangent(forward:V2,navigationId:number,vehicleSeed:numb
  return {x:f(x*inverse),y:f(y*inverse)};
 }
 
-/** CCurves::DistForLineToCrossOtherLine. The distance along the first line, or −1 when parallel. */
-export function distForLineToCrossOtherLine(baseX:number,baseY:number,dirX:number,dirY:number,otherBaseX:number,otherBaseY:number,otherDirX:number,otherDirY:number){
- const dx=f(f(baseX)-f(otherBaseX)),dy=f(f(baseY)-f(otherBaseY));
- const determinant=cross(f(dirX),f(dirY),f(otherDirX),f(otherDirY));
- return determinant===0?-1:f(-cross(dx,dy,f(otherDirX),f(otherDirY))/determinant);
-}
 
 function bendVariation(dx:number,dy:number,distance:number,startDirX:number,startDirY:number,endDirX:number,endDirY:number){
  const alignment=dot(startDirX,startDirY,endDirX,endDirY);

@@ -9,7 +9,6 @@ export type WeaponFire='melee'|'instant'|'projectile'|'area'|'camera'|'use';
 /** CWeaponInfo::flags bit layout. */
 export const WEAPON_FLAG={canAim:0x1,aimWithArm:0x2,firstPerson:0x4,onlyFreeAim:0x8,moveAim:0x10,moveFire:0x20,throw:0x100,heavy:0x200,continuousFire:0x400,twinPistol:0x800,reload:0x1000,crouchFire:0x2000,reload2Start:0x4000,longReload:0x8000,slowdown:0x10000,randSpeed:0x20000,expands:0x40000} as const;
 export type WeaponSkill=0|1|2|3;
-export const WEAPON_SKILL={poor:0,std:1,pro:2,cop:3} as const;
 export interface NativeAnimLoop {start:number;end:number;fire:number}
 export interface NativeWeaponInfo {
  type:number;name:string;fire:WeaponFire;targetRange:number;weaponRange:number;models:[number,number];slot:number;flags:number;skill:WeaponSkill;
@@ -100,8 +99,6 @@ export function nativeWeaponRadiusOnScreen(info:NativeWeaponInfo,attackButtonCou
  const radius=f32((attackButtonCounter*.5+1)*Math.min(1,15/info.weaponRange)*accuracy);
  return ducking?Math.max(.2,radius/2):Math.max(.2,radius);
 }
-/** CWeaponInfo::GetTargetHeadRange. */
-export const nativeTargetHeadRange=(info:NativeWeaponInfo)=>(info.skill+2)*info.weaponRange/25;
 /** ms_aAnimAssocDefinitions weapon groups: IFP file and fire/crouch-fire/reload/crouch-reload names. */
 export const WEAPON_ANIM_GROUPS:Readonly<Record<string,{file:string;fire:string;crouchFire:string;reload?:string;crouchReload?:string}>>={
  python:{file:'python',fire:'python_fire',crouchFire:'python_crouchfire',reload:'python_reload',crouchReload:'python_crouchreload'},

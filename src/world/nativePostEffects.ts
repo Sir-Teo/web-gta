@@ -50,13 +50,6 @@ export function postFxPasses(pass1:PostFxColour,pass2:PostFxColour,options:{visi
  const goggles=options.vision??false,boost=colourMultFactor(options.extraMult??extraMultCap);
  return [gradePass(pass1,goggles,boost,f32(options.laRiotsLightMult??1)),gradePass(pass2,goggles,boost)];
 }
-/** ColourFilter's two additive passes as one multiplier of the screen: the screen gains pass colour x alpha x screen
- * per pass, so the frame becomes screen x (1 + a1 c1 + a2 c2) per channel (unit colours, the sum capped at 1 as a
- * byte render target clips it). */
-export function colourFilterFactor(pass1:PostFxColour,pass2:PostFxColour):[number,number,number]{
- const term=(c:number,a:number)=>c/255*(a/255);
- return [Math.min(1,term(pass1.r,pass1.a)+term(pass2.r,pass2.a)),Math.min(1,term(pass1.g,pass1.a)+term(pass2.g,pass2.a)),Math.min(1,term(pass1.b,pass1.a)+term(pass2.b,pass2.a))];
-}
 
 /* CPostEffects::NightVision and InfraredVision. Night vision: while off, m_fNightVisionSwitchOnFXCount sits at
  * m_fNightVisionSwitchOnFXTime (50). On the first lit frame the count is positive, so it becomes min(count - step, 0)

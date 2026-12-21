@@ -366,6 +366,8 @@ Verification: 411 unit tests across 83 files and build passed. Four new cases ve
 
 ## Vehicle-to-handling identity resolution
 
+*Removed in December 2026: the game never called `handlingIdentity.ts`. The world's handling IDs come from `fixedWorldCar.ts`; the module and its tests are in git history.*
+
 `handlingIdentity.ts` connects vehicle IDE handling names to explicit native table identities and prepared handling. The source's VehicleNames table is 210 entries of 14 bytes at the pinned executable address. `readNativeHandlingNames` reads caller-supplied table bytes with exact size and bounded nonempty ASCII/NUL-terminated names. No executable bytes or guessed enum-name table are bundled; obtaining verified names for the target executable remains an input requirement.
 
 The two source lookup semantics are intentionally distinct. Handling row loading calls FindExactWord, which compares only the table entry's length and accepts the first prefix match. Later rows replace the same table entry, with diagnostics for prefix selection, replacement or unmatched rows. VehicleModelInfo::SetHandlingId calls GetHandlingId, which uses exact case-sensitive matching. Missing exact identity or unloaded handling data rejects instead of falling back to an unrelated profile. The selected table index is passed to prepareHandling; the vehicle's model ID is never used for that index.

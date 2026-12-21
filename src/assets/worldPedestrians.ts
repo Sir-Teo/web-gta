@@ -15,7 +15,6 @@ import type {CharacterSource} from '../render/NativeCharacter';
  * parties through the gang roster, never in the civilian round-robin. */
 const CIVILIAN_ROSTER=['bmydj','wmybmx','wfyri'] as const;
 const EXTENDED_ROSTER=['omokung','wfost'] as const;
-export interface PedLocomotionSpeeds {walk:number;run:number;sprint:number}
 export interface PedDamageStats {attack:number;defend:number;temper:number;
  /** peds.ide ped type (CIVMALE, GANG1, DEALER, CRIMINAL...). */
  pedType?:string;

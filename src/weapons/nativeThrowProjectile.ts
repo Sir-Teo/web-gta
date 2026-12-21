@@ -8,16 +8,12 @@
  * throws with 0.3, or ((distance to the target − 10) / 10) clamped to 0.2..1 with a target point. The force's effect
  * on the flight is in CProjectileInfo::AddProjectile, a raw call in the reference, so it is exposed here and not yet
  * applied to the projectile's speed. */
-export const THROW_BUTTON_CAP_MS=533,THROW_COUNTER_DIVISOR=20,THROW_FORCE_PER_COUNTER=0.0375,THROW_CLOSE_RANGE=10,THROW_NPC_FORCE=0.3;
+export const THROW_BUTTON_CAP_MS=533,THROW_COUNTER_DIVISOR=20,THROW_FORCE_PER_COUNTER=0.0375,THROW_CLOSE_RANGE=10;
 export const THROW_START_BLEND=16,THROW_BLEND=1000;
 export const THROW_START_CLIP='weapon_start_throw',THROW_CLIP='weapon_throw',THROW_UP_CLIP='weapon_throwu';
 export type ThrowClip=typeof THROW_CLIP|typeof THROW_UP_CLIP;
 /** m_fAttackButtonCounter at the fire frame: held milliseconds capped at 533, over 20. */
 export function throwButtonCounter(heldMs:number){return Math.min(Math.max(0,heldMs),THROW_BUTTON_CAP_MS)/THROW_COUNTER_DIVISOR;}
-/** The player's projectile force (CWeapon::Fire): the counter × 0.0375, so a full hold is just under 1. */
-export function playerThrowForce(heldMs:number){return throwButtonCounter(heldMs)*THROW_FORCE_PER_COUNTER;}
-/** An NPC's force: 0.3 without a target point, else the distance past 10 units over 10, clamped to 0.2..1. */
-export function npcThrowForce(targetDistance?:number){return targetDistance===undefined?THROW_NPC_FORCE:Math.min(1,Math.max(.2,(targetDistance-THROW_CLOSE_RANGE)/THROW_CLOSE_RANGE));}
 export interface ThrowChoice {
  /** Distance to m_TargetEntity, undefined without one. */
  targetEntityDistance?:number;

@@ -1,11 +1,5 @@
 import {expect,test} from 'vitest';
-import {colourFilterFactor,colourMultFactor,lightingFromCol,postFxPasses,screenExtraMult,SCREEN_EXTRA_MULT_BASE_CAP,nightVisionFlash,infraredExpansions,NIGHT_VISION_TINT,INFRARED_COLOUR,INFRARED_TINT,NIGHT_VISION_GRAIN,INFRARED_GRAIN,waterGreen,underWaterColour,underWaterWave,underWaterXOffset} from '../src/world/nativePostEffects';
-test('the two post-effect passes add colour x alpha x screen each: one multiplier of the frame',()=>{
- expect(colourFilterFactor({r:255,g:0,b:0,a:255},{r:0,g:0,b:0,a:0})).toEqual([1,0,0]);
- const f=colourFilterFactor({r:128,g:64,b:32,a:128},{r:64,g:64,b:64,a:64});
- expect(f[0]).toBeCloseTo(128/255*128/255+64/255*64/255,9);expect(f[1]).toBeCloseTo(64/255*128/255+64/255*64/255,9);expect(f[2]).toBeCloseTo(32/255*128/255+64/255*64/255,9);
- expect(colourFilterFactor({r:255,g:255,b:255,a:255},{r:255,g:255,b:255,a:255})).toEqual([1,1,1]);
-});
+import {colourMultFactor,lightingFromCol,postFxPasses,screenExtraMult,SCREEN_EXTRA_MULT_BASE_CAP,nightVisionFlash,infraredExpansions,NIGHT_VISION_TINT,INFRARED_COLOUR,INFRARED_TINT,NIGHT_VISION_GRAIN,INFRARED_GRAIN,waterGreen,underWaterColour,underWaterWave,underWaterXOffset} from '../src/world/nativePostEffects';
 test('night vision and infrared grey both passes to 64; the riots multiplier scales pass 1; the extra multiplier both',()=>{
  const [p1,p2]=postFxPasses({r:200,g:100,b:50,a:90},{r:10,g:20,b:30,a:40},{vision:true});
  expect(p1).toEqual({r:64,g:64,b:64,a:90});expect(p2).toEqual({r:64,g:64,b:64,a:40});

@@ -37,6 +37,3 @@ export function wadingSurface(flags:SurfaceAudioFlags|undefined,depth:number|und
  if(depth===undefined||depth<=.05)return flags;
  return {...flags,concrete:false,grass:false,sand:false,gravel:false,wood:false,water:true,metal:false,longGrass:false,tile:false};
 }
-/** Only concrete/grass recordings are currently shipped. Preserve other categories
- * in the parsed table; use the generic recording until their banks are supported. */
-export function availableFootstepSurface(flags?:SurfaceAudioFlags):'concrete'|'grass'{return nativeFootstepCategory(flags)==='grass'?'grass':'concrete';}

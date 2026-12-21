@@ -44,8 +44,6 @@ export const ROPE_HOOK_FACTOR=.06,ROPE_LOAD_FACTOR_PER_MASS=.000108333,ROPE_LOAD
 export const MODEL_SECURICAR=428,MODEL_VORTEX=539,MODEL_DINGHY=473,MODEL_RCTIGER=564;
 /** The crane controls' winding: a full button a time step winds this much (or the touch button's 0.00255). */
 export const ROPE_WIND_PER_BUTTON=.00001,ROPE_WIND_TOUCH=.00255;
-/** CAudioEngine's mission audio event for the winch. */
-export const ROPE_WINCH_AUDIO_EVENT=104;
 
 /** CRopes::RegisterRope's rope length by type: the RC magnet 10, the dock crane 50, the wrecking ball, quarry and Las
  * Venturas cranes 68, the rest (the helicopters' winches, SWAT) 20. The nodes are a 31st of it apart. */

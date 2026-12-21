@@ -67,12 +67,6 @@ export const REPLACED_COMPONENT_FRAMES:Readonly<Record<number,string>>={1:'chass
 export const WHEEL_NODE=2;
 /** The eCarNodes id of the exhaust, which a double-exhaust model's (DOUBLE_EXHAUST) replacement gets twice. */
 export const EXHAUST_NODE=19;
-/** CLinkedUpgradeList::FindOtherUpgrade: the other half of a linked pair, or undefined. */
-export function otherLinkedUpgrade(mods:CarMods,name:string){
- const n=name.toLowerCase();
- for(const [a,b] of mods.links){if(a===n)return b;if(b===n)return a;}
- return undefined;
-}
 /** GET_VEHICLE_MOD_TYPE's answer (the iOS handler, 0x1001f21c0, absent from gta-reversed): eVehicleModSlot from an
  * upgrade's CarMod. A chassis part: bonnet 0, its halves the vents 1, spoiler 2, wings the side skirts 3, the bull bars
  * 4 and 5, lamps 6, roof 7, nitro 8, hydraulics 9, stereo 10. A dummy part: chassis 11, wheels 12, exhaust 13, the

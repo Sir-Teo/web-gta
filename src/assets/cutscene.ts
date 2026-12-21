@@ -98,7 +98,6 @@ export function readCutsceneFile(text: string): CutsceneDefinition {
  * value, in and out handles), the source and the target ten (time, point, in handle, out handle). Each array starts
  * with its key count, as the executable's does, so the key times sit at 1 + stride × key. */
 export interface CutsceneCameraPaths { fov: Float32Array; roll: Float32Array; position: Float32Array; target: Float32Array }
-export const PATH_STRIDES = { fov: 4, roll: 4, position: 10, target: 10 } as const;
 
 /** CCamera::LoadPathSplines (iOS 0x1002e62d8; gta-reversed leaves it to the executable). A line starting "#" is skipped.
  * A section starts with its key count (sscanf "%d"); the next count lines are read value by value (strtok ", \t",

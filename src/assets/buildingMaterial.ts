@@ -10,6 +10,15 @@ export { BUILDING_PIPELINE, BUILDING_DN_PIPELINE, isBuildingPipeline, isBuilding
 export const buildingLightingState = () => ({ night: { value: 0 }, ambient: { value: new Vector3() }, dualPass: { enabled: true, threshold: 128 } });
 export type BuildingLightingState = ReturnType<typeof buildingLightingState>;
 
+/** What a building material draws by besides its own properties. */
+export interface BuildingBatch { state: string; dayNight: boolean; surfaceAmbient: number; balance: { value: number } }
+/** By the compile hook, which every copy of the material keeps (placementFade). */
+const batches = new WeakMap<MeshBasicMaterial['onBeforeCompile'], BuildingBatch>(), states = new WeakMap<BuildingLightingState, string>();
+let stateCount = 0;
+/** The terms on which spans of this material can be drawn with others' (render/staticBatches), or none: a reflection is
+ * the material's own. */
+export const buildingBatch = (material: MeshBasicMaterial) => batches.get(material.onBeforeCompile);
+
 /** SkyGFX PS2 building base pass; environment/detail/UV-animation passes are separate. */
 export function buildingMaterial(source: MeshBasicMaterial, ambientCoefficient: number, state: BuildingLightingState, dayNight: boolean, vertexAlpha: boolean, dnBalance: { value: number } = state.night) {
   // copy() round-trips userData through JSON, which would serialise the env texture: it is carried over by hand.
@@ -46,5 +55,10 @@ export function buildingMaterial(source: MeshBasicMaterial, ambientCoefficient: 
   // The source's env texture reflects the building pipeline's way (the casino roofs' carfx1).
   if (env) nativeBuildingEnvMap(material, env);
   buildingAlpha(material, state.dualPass);
+  if (!env) {
+    let id = states.get(state);
+    if (!id) states.set(state, id = String(++stateCount));
+    batches.set(material.onBeforeCompile, { state: id, dayNight, surfaceAmbient: ambientCoefficient, balance: dnBalance });
+  }
   return material;
 }

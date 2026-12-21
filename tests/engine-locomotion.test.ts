@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { NATIVE_WALK_SPEED, NATIVE_RUN_SPEED, NATIVE_SPRINT_SPEED, stepStamina } from '../src/locomotion/player';
+import { NATIVE_WALK_SPEED, NATIVE_RUN_SPEED, NATIVE_SPRINT_SPEED } from '../src/simulation/Simulation';
+import { DEFAULT_SPRINT_CAPACITY, handleNativeSprintEnergy } from '../src/simulation/nativePlayerSprint';
 import { landingDamage } from '../src/simulation/health';
 
 test('locomotion speeds match ped.ifp root motion', () => {
@@ -9,8 +10,14 @@ test('locomotion speeds match ped.ifp root motion', () => {
 });
 
 test('stamina drains sprinting, regens idle', () => {
-  expect(stepStamina(100, true, true, 1)).toBeCloseTo(50, 6);
-  expect(stepStamina(0, false, false, 1)).toBeCloseTo(25, 6);
+  // A second is fifty native time steps.
+  const after = (energy: number, sprinting: boolean) => {
+    const state = { energy };
+    handleNativeSprintEnergy(state, sprinting, 1, 50, DEFAULT_SPRINT_CAPACITY);
+    return state.energy;
+  };
+  expect(after(100, true)).toBeCloseTo(50, 6);
+  expect(after(0, false)).toBeCloseTo(25, 6);
 });
 
 test('landing damage and armour order', () => {

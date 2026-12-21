@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { NATIVE_UNARMED_STAGES, NATIVE_UNARMED_GROUND_DAMAGE, NATIVE_UNARMED_MOVING_DAMAGE, NATIVE_MELEE_COMBOS, meleeComboFor, attackLineDistance, giveScriptMeleeAttack, npcMeleeOpener, playerMeleeMoves } from '../src/simulation/nativeMelee';
+import { NATIVE_UNARMED_STAGES, NATIVE_MELEE_COMBOS, meleeComboFor, attackLineDistance, giveScriptMeleeAttack, npcMeleeOpener, playerMeleeMoves } from '../src/simulation/nativeMelee';
 
 test('unarmed stages match melee.dat UNARMED_1 hit/chain/damage', () => {
   expect(NATIVE_UNARMED_STAGES).toHaveLength(3);
@@ -9,8 +9,8 @@ test('unarmed stages match melee.dat UNARMED_1 hit/chain/damage', () => {
   expect(NATIVE_UNARMED_STAGES[0].hit).toBeCloseTo(5 / 30, 6);
   expect(NATIVE_UNARMED_STAGES[0].chain).toBeCloseTo(10 / 30, 6);
   expect(NATIVE_UNARMED_STAGES[2].chain).toBeCloseTo(20 / 30, 6);
-  expect(NATIVE_UNARMED_GROUND_DAMAGE).toBe(25);
-  expect(NATIVE_UNARMED_MOVING_DAMAGE).toBe(5);
+  expect(NATIVE_MELEE_COMBOS.UNARMED.ground.damage).toBe(25);
+  expect(NATIVE_MELEE_COMBOS.UNARMED.moving.damage).toBe(5);
 });
 
 test('weapon combos resolve through the weapon.dat baseCombo rows', () => {

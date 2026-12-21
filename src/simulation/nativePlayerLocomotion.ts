@@ -1,5 +1,4 @@
 import { NATIVE_WALK_SPEED, NATIVE_RUN_SPEED, NATIVE_SPRINT_SPEED } from './Simulation';
-import {nativeJumpStatLaunch} from './nativePlayerJump';
 export {nativeJumpGroundSpeed} from './nativePlayerJump';
 
 /** Native on-foot blend model from the pinned gta-reversed sources.
@@ -21,17 +20,12 @@ export {nativeJumpGroundSpeed} from './nativePlayerJump';
  *   steep slopes or against a blocked forward direction.
  */
 export const NATIVE_BLEND_WALK = 1.0;
-/** SetPlayerMoveBlendRatio's RUN and SPRINT stops (scripted moves). */
-export const NATIVE_BLEND_RUN = 1.8;
-export const NATIVE_BLEND_SPRINT = 2.5;
 /** PlayerControlZelda: a full pad deflection of 128 over 60. */
 export const NATIVE_BLEND_FULL_STICK = 128 / 60;
 /** SetRealMoveAnim (reVC): RUN is fully in from ratio 2. */
 export const NATIVE_BLEND_RUN_FULL = 2;
 /** 0.07 blend units per 1/50 s TimeStep. */
 export const NATIVE_BLEND_SLEW_PER_SECOND = 0.07 * 50;
-/** CTaskSimpleJump::Launch: ApplyMoveForce(0, 0, 8.5) on the 70-unit ped mass, 0.121 units per frame, in m/s. */
-export const NATIVE_JUMP_VERTICAL_VELOCITY = nativeJumpStatLaunch({modifier:1}).upVelocity*50;
 /** CPhysical::ApplyGravity: 0.008 units per frame², in m/s². */
 export const NATIVE_JUMP_GRAVITY = 0.008 * 50 * 50;
 /** CPed's m_fAirResistance: CPhysical::ApplyAirResistance scales the move speed by (1 − |v| / 175)^TimeStep. */

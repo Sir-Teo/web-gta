@@ -1,4 +1,5 @@
-import {Box3,BufferGeometry,Camera,Frustum,Material,Matrix4,Mesh,Object3D,Vector3} from 'three';
+import {Box3,BufferGeometry,Camera,Frustum,Material,Matrix4,Mesh,Object3D,Vector3,type WebGLRenderer} from 'three';
+import {StaticBatches} from './staticBatches';
 
 // A single building or road can straddle the camera. Three tests its whole
 // sphere once and submits every material slot, even for distant walls behind
@@ -31,8 +32,11 @@ type Swap={mesh?:Mesh;original?:Material[];filtered:Material[]};
 export class TerrainGroups {
  private readonly view=new Matrix4();
  private readonly local=new Matrix4();
+ private readonly eye=new Vector3();
  private readonly frustum=new Frustum();
  private readonly swaps:Swap[]=[];
+ readonly batches:StaticBatches;
+ constructor(renderer?:WebGLRenderer){this.batches=new StaticBatches(renderer);}
  private used=0;
  private camera?:Camera;
 
@@ -44,9 +48,11 @@ export class TerrainGroups {
   const materials=object.material;
   const camera=this.camera!;
   this.frustum.setFromProjectionMatrix(this.local.multiplyMatrices(this.view,object.matrixWorld),camera.coordinateSystem,camera.reversedDepth);
-  let swap:Swap|undefined;
+  let swap:Swap|undefined,left=0;
   for(const {slot,box} of slotBounds(geometry)){
-   if(!materials[slot]?.visible||this.frustum.intersectsBox(box))continue;
+   const material=materials[slot];
+   if(!material?.visible)continue;
+   if(this.frustum.intersectsBox(box)&&!this.batches.take(object,slot,material)){left++;continue;}
    if(!swap){
     swap=this.swaps[this.used]??={filtered:[]};
     this.used++;
@@ -58,23 +64,27 @@ export class TerrainGroups {
    }
    swap.filtered[slot]=hidden;
   }
+  // With nothing left to draw, three.js need not look at the mesh, nor upload its buffers.
+  if(swap&&!left&&!object.children.length)object.visible=false;
  };
 
  draw(root:Object3D,camera:Camera,render:()=>void){
   this.camera=camera;
   this.view.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
   try{
+   this.batches.begin(this.eye.setFromMatrixPosition(camera.matrixWorld));
    root.traverseVisible(this.visit);
-   render();
+   this.batches.draw(root,render);
   }finally{
    // Fades, scorched copies and streamed replacements all own their
    // material arrays. Return them even if the graphics context fails.
    while(this.used){
     const swap=this.swaps[--this.used];
-    swap.mesh!.material=swap.original!;
+    swap.mesh!.material=swap.original!;swap.mesh!.visible=true;
     swap.mesh=swap.original=undefined;
     swap.filtered.fill(hidden);
    }
+   this.batches.reset();
    this.camera=undefined;
   }
  }

@@ -83,11 +83,6 @@ export function restoreInfoForCar(vehicle:CarRecordingVehicle,frame:CarRecording
  vehicle.setMoveSpeed(pause?[0,0,0]:frame.velocity);
  restoreRecordingControls(vehicle,frame,pause);
 }
-/** InterpolateInfoForCar 0x459B30: the matrix and move speed move `t` of the way from where they are to the frame. */
-export function interpolateInfoForCar(vehicle:CarRecordingVehicle,frame:CarRecordingFrame,t:number){
- vehicle.setMatrix(lerpMatrix(vehicle.getMatrix(),restoreInfoForMatrix(frame),t));
- vehicle.setMoveSpeed(lerp(vehicle.getMoveSpeed(),frame.velocity,t));
-}
 /** StopPlaybackWithIndex 0x459440: the car forgets its slot and gets its collision force back; the slot empties. */
 export function stopPlaybackWithIndex(host:CarRecordingPlaybackHost,slot:number){
  const playback=host.recordings.playbacks[slot];
