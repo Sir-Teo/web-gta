@@ -62,7 +62,7 @@ workshops and independent parser/physics fixtures remain development tools.
 
 ## Android title menu
 
-The shipped menu uses 26 textures from the supplied Android 2.11.311 package. The four title panels, nine portraits, background map, mask, logo and menu icons live in `public/play/menu/`. The production build includes these textures in the offline cache. To rebuild them from the same package, run `node scripts/content/menu-art.mjs "/path/to/your.apk"` before starting Vite. The importer reads only the menu index and DXT database.
+The shipped menu uses 26 textures from the supplied Android 2.11.311 package. The four title panels, nine portraits, background map, mask, logo and menu icons live in `public/play/menu/` as lossless WebP (`scripts/content/compress-art.py`). The production build includes these textures in the offline cache. To rebuild them from the same package, run `node scripts/content/menu-art.mjs "/path/to/your.apk"` before starting Vite. The importer reads only the menu index and DXT database. It writes PNG; run `python3 scripts/content/compress-art.py` (Pillow) afterwards for the WebP files the game loads.
 
 The browser chooses a cover once per visit and cycles the portraits on submenu entry. Resume opens the only occupied slot directly or asks which save to load if several are available. The art comes from the package. Layout, input handling and profile order are browser implementations.
 

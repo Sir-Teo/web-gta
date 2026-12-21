@@ -16458,3 +16458,29 @@ Missions 38 to 48 were swept with the bot for the first time (CAT3, which needs 
 - Weapon timing/ballistics, simultaneous external-hop cross-fades and full
   task/key-sampler parity remain separate. See
   [capture boundaries and evidence](research/BIKE_DRIVE_BY_POSES.md).
+
+## Download, phone textures, programs and weak desktops (December 21, 2026)
+
+Measured in headless Chromium on software GL (four cores), standing at the start in Ganton, so the counts and sizes carry
+over to a device and the times do not.
+
+- **Start package**: `encodeScenePack` stores a buffer that repeats byte for byte once. 9,459,895 to 7,779,803 bytes;
+  `scripts/content/repack-scene.mjs` compares the scene and all 35 files before it writes. Older readers open it too.
+- **Menu and map art**: lossless WebP, compared pixel by pixel (`scripts/content/compress-art.py`). 4,038,411 to
+  2,892,236 bytes.
+- **Start-up** with those two, on a phone's page at 20 Mbit/s and a quarter of this processor's speed: the play button is
+  ready at 9.3 s rather than 10.2 s (medians of three alternating loads), after 12.9 MB rather than 15.3 MB.
+- **Phones without S3TC**: an opaque DXT1 level is rewritten as ASTC 4x4 at upload (`src/assets/astc.ts`) rather than
+  unpacked to RGBA5551. It takes half the memory of the 5551 level and the worst channel is 2/255 off the S3TC picture,
+  as drawn by the GPU. The start area uploads 13.3 MB of texture data rather than 18.3 MB. DXT1 with
+  transparent texels, DXT3 and DXT5 keep their old paths.
+- **Building alpha**: the two passes differ by a uniform, not by a program. `useProgram` falls from 252 to 89 calls a frame
+  and `bindVertexArray` from 458 to 321, for 787 draws. The script's own time a frame is unchanged within the noise
+  (5.8 against 6.0 ms over alternating runs): what is saved is the driver's.
+- **Weak desktops and laptops**: the touch screens' adaptive resolution now steers a desktop too, from one pixel per CSS
+  pixel down to 0.6, with a switch in Display (on by default, and off under automation). At 1600x900 on software GL, 8.8
+  frames a second became 14.5.
+
+Tried and left out: the wheel and suspension maths rewritten in scalars. It matched the old code on 60,000 random car
+steps and on 300,000 hostile helper calls, and was no faster (17.7 to 19.6 against 17.0 to 17.5 microseconds a car step),
+because V8 already removes the short-lived vectors. No function of the script is now above 2% of a frame's time.

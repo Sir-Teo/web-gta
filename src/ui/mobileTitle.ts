@@ -5,7 +5,7 @@ export function mobileTitle(menu:HTMLElement, closePage:()=>void) {
   const button=(id:string)=>menu.querySelector<HTMLButtonElement>('#'+id)!;
   const options=button('title-options'), back=button('title-back');
   const base=new URL(import.meta.env.BASE_URL+'play/menu/',location.href);
-  const texture=(name:string)=>'url("'+new URL(name+'.png',base).href+'")';
+  const texture=(name:string)=>'url("'+new URL(name+'.webp',base).href+'")';
   for(const name of art.sprites)menu.style.setProperty('--'+name,texture(name));
   // Choose once per visit. Navigating back to the title keeps its original artwork.
   menu.style.setProperty('--cover',texture(art.covers[Math.floor(Math.random()*art.covers.length)]));

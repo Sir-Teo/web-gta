@@ -42,3 +42,21 @@ test('compressed rasters upload as S3TC when the context has it, and DXT1 decode
  const [rgba]=decodeNamedTextures(['calibration_grid'],txdFixture(textureFixture({width:2,height:2,format:21,mips:[new Uint8Array(16)]})),new TextureDecodeCache(true));
  expect(rgba.compressed).toBeUndefined();expect((nativeTexture(rgba) as THREE.DataTexture).isDataTexture).toBe(true);
 });
+
+test('without S3TC an opaque DXT1 raster uploads as ASTC where the context has it, and one with transparent texels as 5551',()=>{
+ setCompressedTextureSupport(false,true);
+ const [opaque]=decodeNamedTextures(['calibration_grid'],dictionary(),new TextureDecodeCache(true));
+ const texture=nativeTexture(opaque) as THREE.CompressedTexture;
+ expect(texture.isCompressedTexture).toBe(true);expect(texture.format).toBe(THREE.RGBA_ASTC_4x4_Format);
+ expect(texture.flipY).toBe(false);expect(texture.generateMipmaps).toBe(false);expect(texture.image).toMatchObject({width:4,height:4});
+ // Sixteen bytes a block, converted for the upload alone.
+ const [level]=texture.mipmaps as unknown as {data:Uint8Array;released:boolean}[];
+ expect(level.released).toBe(true);expect(level.data).toHaveLength(16);expect(level.released).toBe(false);
+ texture.onUpdate!(texture);expect(level.released).toBe(true);
+ const punched=txdFixture(textureFixture({width:4,height:4,format:0x31545844,mips:[new Uint8Array([224,7,0,248,255,80,80,80])]}));
+ const [holed]=decodeNamedTextures(['calibration_grid'],punched,new TextureDecodeCache(true));
+ expect(nativeTexture(holed)).toMatchObject({isDataTexture:true,type:THREE.UnsignedShort5551Type});
+ // S3TC, where there is any, is the raster as it is stored.
+ setCompressedTextureSupport(true,true);
+ expect((nativeTexture(opaque) as THREE.CompressedTexture).format).toBe(THREE.RGBA_S3TC_DXT1_Format);
+});

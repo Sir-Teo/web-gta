@@ -207,8 +207,8 @@ export class NativeMap {
   };
   this.image.onload=()=>{this.loaded=true;this.draw();};this.image.onerror=()=>{this.status.textContent='Map image could not load. Reload to retry.';};
   // The radar is first drawn when play starts: fetch it once the menu is ready. A low priority alone still shared a
-  // phone's connection with the start package the menu waits on (1.1 MB beside its 9.5).
-  this.image.fetchPriority='low';void after.then(()=>{this.image.src=`${import.meta.env.BASE_URL}play/navigation/san-andreas.png`;});
+  // phone's connection with the start package the menu waits on (0.7 MB beside its 7.8).
+  this.image.fetchPriority='low';void after.then(()=>{this.image.src=`${import.meta.env.BASE_URL}play/navigation/san-andreas.webp`;});
  }
  /** CHud's radar sprites from hud.txd (see loadHudSprites), as image URLs by raster name. */
  setRadarSprites(urls:Record<string,string>){

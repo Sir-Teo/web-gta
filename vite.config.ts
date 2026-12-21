@@ -6,7 +6,7 @@ import { useRapierWasmFile } from './scripts/rapierWasm.mjs';
 import { serviceWorkerSource, shellVersion } from './scripts/serviceWorker.mjs';
 
 /** The public files the game page loads itself: its manifest, icons, the menu's font and the touch buttons' widget art. */
-const menuArt = Object.values(titleArt).flat().map(name => 'play/menu/' + name + '.png');
+const menuArt = Object.values(titleArt).flat().map(name => 'play/menu/' + name + '.webp');
 const useMobileTitle = menuArt.every(file => existsSync(join('public', file)));
 const SHELL_PUBLIC = ['manifest.webmanifest', 'favicon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'fonts/UnifrakturCook-Bold.ttf', ...(useMobileTitle ? menuArt : ['title-street.jpg']), 'play/touch/widgets.png'];
 

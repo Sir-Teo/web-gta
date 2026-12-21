@@ -6,12 +6,15 @@ export const FRAME_LIMITER_FPS=30,MENU_FPS=10;
  * off, the scripts' subtitle lines (text marked ~z~) and the peds' conversation lines are not printed. */
 /** FrontEndMenuManager.m_nRadarMode, the PC's and the mobile ports' Radar Mode: MAP & BLIPS, BLIPS ONLY or OFF. */
 export type RadarMode='map'|'blips'|'off';
-export interface DisplaySettings {frameLimiter:boolean;subtitles:boolean;radarMode:RadarMode}
-export const DEFAULT_DISPLAY:DisplaySettings={frameLimiter:true,subtitles:true,radarMode:'map'};
+/** `dynamicResolution`: away from a touch screen, draw fewer pixels while the game falls behind (core/dynamicResolution).
+ * A phone keeps its own in the touch settings. */
+export interface DisplaySettings {frameLimiter:boolean;subtitles:boolean;radarMode:RadarMode;dynamicResolution:boolean}
+export const DEFAULT_DISPLAY:DisplaySettings={frameLimiter:true,subtitles:true,radarMode:'map',dynamicResolution:true};
 export function parseDisplaySettings(value:unknown):DisplaySettings{
  const data=value&&typeof value==='object'?value as Partial<DisplaySettings>:{};
  return {frameLimiter:typeof data.frameLimiter==='boolean'?data.frameLimiter:DEFAULT_DISPLAY.frameLimiter,subtitles:typeof data.subtitles==='boolean'?data.subtitles:DEFAULT_DISPLAY.subtitles,
-  radarMode:data.radarMode==='blips'||data.radarMode==='off'?data.radarMode:DEFAULT_DISPLAY.radarMode};
+  radarMode:data.radarMode==='blips'||data.radarMode==='off'?data.radarMode:DEFAULT_DISPLAY.radarMode,
+  dynamicResolution:typeof data.dynamicResolution==='boolean'?data.dynamicResolution:DEFAULT_DISPLAY.dynamicResolution};
 }
 export function readDisplaySettings():DisplaySettings{
  try{return parseDisplaySettings(JSON.parse(localStorage.getItem('grove-display-v1')??'null'));}catch{return {...DEFAULT_DISPLAY};}

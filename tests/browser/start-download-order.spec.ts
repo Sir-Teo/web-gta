@@ -69,14 +69,14 @@ test('startup loads the scene installers early, reuses the manifest, and defers 
  const started=new Map<string,number>(),finished=new Map<string,number>();const t0=Date.now();
  const key=(url:string)=>{
   const path=new URL(url).pathname;
-  return path===scriptPath?'script.img':/\/(world-start\.scene\.bin|san-andreas\.png|banks\.json|WorldPedestrians\.ts|ScmMission\.ts|nativeScene\.ts|importedSpawn\.ts|localPlayerCharacter\.ts)$/.exec(path)?.[1];
+  return path===scriptPath?'script.img':/\/(world-start\.scene\.bin|san-andreas\.webp|banks\.json|WorldPedestrians\.ts|ScmMission\.ts|nativeScene\.ts|importedSpawn\.ts|localPlayerCharacter\.ts)$/.exec(path)?.[1];
  };
  page.on('request',r=>{const k=key(r.url());if(k&&!started.has(k))started.set(k,Date.now()-t0);});
  page.on('requestfinished',r=>{const k=key(r.url());if(k&&!finished.has(k))finished.set(k,Date.now()-t0);});
  // A phone's connection: the start package takes a while.
  await page.route('**/world-start.scene.bin',async route=>{const response=await route.fetch();await new Promise(r=>setTimeout(r,4000));await route.fulfill({response});});
  await page.goto('/?touch=1');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).waitFor({timeout:120000});
- const deferred=['san-andreas.png','script.img','banks.json','ScmMission.ts'];
+ const deferred=['san-andreas.webp','script.img','banks.json','ScmMission.ts'];
  const early=['WorldPedestrians.ts','nativeScene.ts','importedSpawn.ts','localPlayerCharacter.ts'];
  await expect.poll(()=>[...deferred,...early].every(k=>started.has(k)),{timeout:30000}).toBe(true);
  const pack=finished.get('world-start.scene.bin')!;expect(pack).toBeGreaterThan(0);

@@ -1,4 +1,4 @@
-// Read the owner's local Android menu database. Only the top mip is used by the title UI.
+// Read the owner's local Android menu database. Only the top mip is used by the title UI. Run compress-art.py afterwards.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import titleArt from '../../src/ui/mobileTitleArt.json' with {type:'json'};

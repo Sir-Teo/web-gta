@@ -139,3 +139,18 @@ test('only successfully decoded full scenes seed the first refresh and storage f
  await download(new Response(gz,{headers:{'cache-control':'private, no-store'}}));
  expect(store).toHaveBeenCalledOnce();
 });
+
+test('alike buffers are stored once and still decode to buffers of their own',async()=>{
+ // Incompressible and too large for gzip to match a copy across its window.
+ const raster=(seed:number)=>{let state=seed;return Uint8Array.from({length:70_000},()=>(state=Math.imul(state,1664525)+1013904223>>>0)>>>24);};
+ const view=(buffer:number,length=70_000)=>({$native:'Uint8Array',buffer,offset:0,length});
+ const buffers=[raster(1),raster(2),raster(1),new Uint8Array(0),raster(3),new Uint8Array(0),raster(1)];
+ const source=encodeScenePack({views:buffers.map((b,i)=>view(i,b.length))},buffers);
+ expect(source.length).toBeLessThan(3*70_000+1000);
+ const {views}=await read(source) as {views:Uint8Array[]};
+ views.forEach((bytes,i)=>expect(Buffer.from(bytes).equals(buffers[i])).toBe(true));
+ expect(new Set(views.map(bytes=>bytes.buffer)).size).toBe(buffers.length);
+ expect(views.map(bytes=>bytes.buffer.byteLength)).toEqual(buffers.map(b=>b.length));
+ // One may be written or transferred without touching the others.
+ views[0].fill(0);expect(Buffer.from(views[2]).equals(buffers[2])).toBe(true);
+});

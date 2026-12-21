@@ -522,7 +522,7 @@ import {stickSteering} from './input/stickSteering';
 import {touchHaptic} from './input/haptics';
 import {roadShake,thunderShake} from './engine/nativePadShakes';
 import {TouchQuality,QUALITY_PRESETS,devicePreset,type QualityContext} from './core/autoQuality';
-import {scaledRatio} from './core/dynamicResolution';
+import {DynamicResolution,scaledRatio} from './core/dynamicResolution';
 /** The player's blob among the peds' (their ids are their own, from 0). */
 const PLAYER_SHADOW_ID=-1;
 import {fireGlow,missileGlow} from './combat/nativeFireGlow';
@@ -3630,8 +3630,14 @@ async function boot() {
   hud.bindAudio(sound.settings, settings => sound.setSettings(settings));
   // The PC original's frame limiter (on by default): display frames pace at 30 a second over the 60 Hz simulation.
   const display=readDisplaySettings(),pacer:FramePacer={lastDrawn:0};
+  // A weak laptop falls behind as a phone does. Its Adaptive resolution setting steers the same steps, from the one pixel
+  // per CSS pixel a desktop draws. A touch screen has the setting in its own panel, over the resolution chosen there.
+  const newDesktopResolution=()=>!touchScreen&&!navigator.webdriver&&display.dynamicResolution?new DynamicResolution():undefined;
+  let desktopResolution=newDesktopResolution();
+  hud.element.querySelector<HTMLElement>('#display-dynamic-resolution-row')!.hidden=touchScreen;
   // The Display settings' Radar (FrontEndMenuManager.m_nRadarMode) is the HUD radar's.
-  const displayChanged=(settings:DisplaySettings)=>{Object.assign(display,settings);saveDisplaySettings(display);navigation?.setRadarMode(display.radarMode);};
+  const displayChanged=(settings:DisplaySettings)=>{const adaptive=display.dynamicResolution;Object.assign(display,settings);
+   if(adaptive!==display.dynamicResolution&&!touchScreen){desktopResolution=newDesktopResolution();applyResolution();}saveDisplaySettings(display);navigation?.setRadarMode(display.radarMode);};
   hud.bindDisplay(display,displayChanged);navigation?.setRadarMode(display.radarMode);
   // Apply the same 60 ms catch-up limit to every touch session. Desktop retains the 100 ms default.
   const clock = new FixedClock(touchScreen?NATIVE_MAX_FRAME_SECONDS:undefined);
@@ -4739,7 +4745,7 @@ async function boot() {
   // The touch settings' Resolution: the screen's own density, up to twice the CSS pixel, when asked for; under it a
   // step of the adaptive resolution while the game falls behind (not under automation, whose pictures are compared).
   const quality=touch&&!navigator.webdriver?new TouchQuality(touchSettings):undefined;
-  function applyResolution(){if(touch)render.setPixelRatio(scaledRatio(resolutionRatio(touchSettings.resolution,devicePixelRatio),quality?.scale??1));}
+  function applyResolution(){render.setPixelRatio(touch?scaledRatio(resolutionRatio(touchSettings.resolution,devicePixelRatio),quality?.scale??1):scaledRatio(1,desktopResolution?.scale??1));}
   // A taken pad shake, felt: a played pad rumbles for its time at its strength; a touch screen vibrates for half of it,
   // as the iOS port halves StartShake's time for a phone (an iPhone ticks once).
   const touchShake=touch?touchHaptic():undefined;
@@ -4753,7 +4759,7 @@ async function boot() {
     // Check before resuming audio or giving focus back to the street.
     if(!open&&!paused)onUpright();
     last=performance.now();clock.reset();input.clear();padsAfterPause=true;
-    quality?.pause(last);
+    quality?.pause(last);desktopResolution?.frame(last,false);
     sound.setPlaying(!paused&&!streamingPaused()&&!navigation?.open&&!arsenal.open);
     if(open)releaseLockForOverlay();
   };
@@ -5838,10 +5844,10 @@ async function boot() {
       return;
     }
     // Measure play on foot, at the wheel and in the air separately. Held frames do not steer mobile quality.
-    if(quality?.active){const scene=!!mission&&(mission.runtime.game.cutscene.running||mission.runtime.game.widescreenOn);
+    if(quality?.active||desktopResolution){const scene=!!mission&&(mission.runtime.game.cutscene.running||mission.runtime.game.widescreenOn);
      const playing=started&&!menuHeld&&!streamingPaused()&&!interiorTransfer&&!scene&&document.visibilityState==='visible';
      const context:QualityContext=fleet?.occupiedPlane?'aircraft':fleet?.occupiedTrain||worldCar?.occupied||fleet?.occupied||fleet?.occupiedBike||fleet?.occupiedBoat||playerPassenger?'vehicle':'foot';
-     const change=quality.frame(now,playing,context,touchSettings);
+     const change=quality?quality.frame(now,playing,context,touchSettings):desktopResolution?.frame(now,playing)!==undefined?'resolution':undefined;
      if(change==='resolution')applyResolution();
      else if(change)applyMeasuredQuality(change);}
     // Pad shake requests expire during gameplay and follow the user's vibration setting.

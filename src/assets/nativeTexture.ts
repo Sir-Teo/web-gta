@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { decodeDxt, decodeDxt1To5551 } from './dxt';
+import { dxt1ToAstc, opaqueDxt1 } from './astc';
 import type { ModelTexture } from './modelTextures';
-let compressedUploads = false;
+let compressedUploads = false, astcUploads = false;
 /** Whether the context samples S3TC blocks (WEBGL_compressed_texture_s3tc). Without it, compressed rasters are decoded
  * here: a phone's GPU (Adreno, Mali, an iPhone's before the A14) has none, as the mobile ports' PVR and ETC databases
- * say. DXT1, most of the world's rasters, decodes to 16-bit 5551, half the RGBA's memory and bandwidth; DXT3 and DXT5
- * keep their alpha's eight bits. */
-export function setCompressedTextureSupport(supported: boolean) { compressedUploads = supported; }
+ * say. DXT1, most of the world's rasters, goes to ASTC 4×4 where the context samples that (WEBGL_compressed_texture_astc,
+ * nearly every phone in use): a quarter of the RGBA's memory and bandwidth (astc.ts). Without it, or with transparent
+ * texels, it decodes to 16-bit 5551, half of it; DXT3 and DXT5 keep their alpha's eight bits. */
+export function setCompressedTextureSupport(supported: boolean, astc = false) { compressedUploads = supported; astcUploads = astc; }
 // D3D9 reads a three-colour DXT1 block's fourth entry as transparent black, as the RGBA DXT1 format does.
 const dxtFormats = { DXT1: THREE.RGBA_S3TC_DXT1_Format, DXT3: THREE.RGBA_S3TC_DXT3_Format, DXT5: THREE.RGBA_S3TC_DXT5_Format } as const;
 // Dictionary textures retain their own sampler when resolved by name, as in librw Texture::streamRead.
@@ -16,11 +18,17 @@ export function nativeTexture(source: ModelTexture) {
   if (format && compressedUploads) texture = new THREE.CompressedTexture(source.mips as THREE.CompressedTextureMipmap[], first.width, first.height, dxtFormats[format]);
   else if (format) {
     const blocks = (m: ModelTexture['mips'][number]) => new Uint8Array(m.data.buffer, m.data.byteOffset, m.data.byteLength);
-    texture = format === 'DXT1'
-      ? decodedOnUpload(source, THREE.UnsignedShort5551Type, m => decodeDxt1To5551(blocks(m), m.width, m.height))
-      : decodedOnUpload(source, THREE.UnsignedByteType, m => decodeDxt(blocks(m), m.width, m.height, format));
-    // Two bytes a pixel: a one-texel-wide mip's rows are two bytes apart.
-    if (format === 'DXT1') texture.unpackAlignment = 2;
+    if (format === 'DXT1' && astcUploads && source.mips.every(m => opaqueDxt1(blocks(m), m.width, m.height))) {
+      const levels = levelsOnUpload(source, m => dxt1ToAstc(blocks(m), m.width, m.height));
+      texture = new THREE.CompressedTexture(levels as unknown as THREE.CompressedTextureMipmap[], first.width, first.height, THREE.RGBA_ASTC_4x4_Format);
+      texture.onUpdate = () => { for (const level of levels) level.release(); };
+    } else {
+      texture = format === 'DXT1'
+        ? decodedOnUpload(source, THREE.UnsignedShort5551Type, m => decodeDxt1To5551(blocks(m), m.width, m.height))
+        : decodedOnUpload(source, THREE.UnsignedByteType, m => decodeDxt(blocks(m), m.width, m.height, format));
+      // Two bytes a pixel: a one-texel-wide mip's rows are two bytes apart.
+      if (format === 'DXT1') texture.unpackAlignment = 2;
+    }
   } else { texture = new THREE.DataTexture(first.data, first.width, first.height, THREE.RGBAFormat); texture.mipmaps = source.mips; }
   texture.name = source.name; texture.flipY = false; texture.colorSpace = THREE.NoColorSpace;
   texture.generateMipmaps = false;
@@ -34,15 +42,18 @@ export function nativeTexture(source: ModelTexture) {
   texture.needsUpdate = true;
   return texture;
 }
-/** A DXT raster for a GPU without S3TC: each level decoded as the renderer uploads it and let go once uploaded (three.js
+/** A DXT raster for a GPU without S3TC: each level converted as the renderer uploads it and let go once uploaded (three.js
  * calls onUpdate then). The blocks stay with the source, which the texture pool keeps, so script memory holds no
  * second, larger copy of every texture on screen: on a phone's GPU, about 57 MB around Grove Street. A later upload
  * (a lost context restored, a clone sampled another way) decodes again. */
-function decodedOnUpload(source: ModelTexture, type: THREE.TextureDataType, decode: (mip: ModelTexture['mips'][number]) => ArrayBufferView) {
-  const levels = source.mips.map(mip => {
+function levelsOnUpload(source: ModelTexture, convert: (mip: ModelTexture['mips'][number]) => ArrayBufferView) {
+  return source.mips.map(mip => {
     let data: ArrayBufferView | undefined;
-    return { width: mip.width, height: mip.height, get data() { return data ??= decode(mip); }, get released() { return data === undefined; }, release() { data = undefined; } };
+    return { width: mip.width, height: mip.height, get data() { return data ??= convert(mip); }, get released() { return data === undefined; }, release() { data = undefined; } };
   });
+}
+function decodedOnUpload(source: ModelTexture, type: THREE.TextureDataType, decode: (mip: ModelTexture['mips'][number]) => ArrayBufferView) {
+  const levels = levelsOnUpload(source, decode);
   const texture = new THREE.DataTexture(null, levels[0].width, levels[0].height, THREE.RGBAFormat, type);
   texture.image = { width: levels[0].width, height: levels[0].height, get data() { return levels[0].data; } } as unknown as typeof texture.image;
   texture.mipmaps = levels as unknown as typeof texture.mipmaps;

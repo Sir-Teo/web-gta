@@ -1,4 +1,4 @@
-import { MeshBasicMaterial, type GeometryGroup } from 'three';
+import { MeshBasicMaterial, type GeometryGroup, type Material } from 'three';
 
 export interface BuildingAlphaPolicy { enabled: boolean; threshold: number }
 /** Whether buildings may draw their alpha in two passes (SkyGFX's PS2 dual pass: the texels at or over the threshold with
@@ -8,6 +8,15 @@ export interface BuildingAlphaPolicy { enabled: boolean; threshold: number }
 let dualPassAllowed = true;
 export function setBuildingDualPass(allowed: boolean) { dualPassAllowed = allowed; }
 
+/** The program a material draws with: the two passes' own, or at a threshold of zero an ordinary high pass, which keeps
+ * every texel, and a low one that keeps none. */
+function passVariant(material: Material) {
+  const { nativeDualActive, nativeDualHigh } = material.userData;
+  if (!nativeDualActive) return 'ordinary';
+  if (material.alphaTest > 0) return 'dual';
+  return nativeDualHigh ? 'ordinary' : 'low-zero';
+}
+
 /** Keep the two complementary draws adjacent within each native mesh's queue position. */
 export function buildingAlpha(material: MeshBasicMaterial, policy: BuildingAlphaPolicy) {
   material.userData.nativeDepthWrite = true;
@@ -15,17 +24,20 @@ export function buildingAlpha(material: MeshBasicMaterial, policy: BuildingAlpha
   const compile = material.onBeforeCompile, key = material.customProgramCacheKey;
   /** Per source material: its high pass, and the source version and userData it was last fully copied from. */
   const highPasses = new WeakMap<MeshBasicMaterial, {material:MeshBasicMaterial;version:number;userData?:Record<string,unknown>}>();
+  // Both passes run one program, told apart by a uniform: as two, every translucent draw switched programs twice, about
+  // 200 of a frame's 250 switches around Grove Street, and sent its matrices to both.
   material.onBeforeCompile = function(shader, renderer) {
     compile.call(this, shader, renderer);
-    if (this.userData.nativeDualActive && !this.userData.nativeDualHigh) {
-      shader.fragmentShader = shader.fragmentShader.replace('#include <alphatest_fragment>', this.alphaTest === 0
-        ? 'discard;'
-        : 'if (diffuseColor.a >= alphaTest) discard;');
-    }
+    const owner = this;
+    // Present whatever the program: three.js can return to an earlier program with the latest compile's uniforms.
+    shader.uniforms.nativeLowPass = { get value() { return owner.userData.nativeDualActive && !owner.userData.nativeDualHigh ? 1 : 0; } };
+    const variant = passVariant(this);
+    if (variant === 'dual') {
+      shader.fragmentShader = 'uniform bool nativeLowPass;\n' + shader.fragmentShader.replace('#include <alphatest_fragment>',
+        'if ((diffuseColor.a < alphaTest) != nativeLowPass) discard;');
+    } else if (variant === 'low-zero') shader.fragmentShader = shader.fragmentShader.replace('#include <alphatest_fragment>', 'discard;');
   };
-  material.customProgramCacheKey = function() {
-    return `${key.call(this)}-${this.userData.nativeDualActive && !this.userData.nativeDualHigh ? (this.alphaTest === 0 ? 'low-zero' : 'low') : 'ordinary'}`;
-  };
+  material.customProgramCacheKey = function() { return `${key.call(this)}-${passVariant(this)}`; };
   material.onBeforeRender = function(renderer, scene, camera, geometry, object, group) {
     const current = this as MeshBasicMaterial;
     if (!Number.isInteger(policy.threshold) || policy.threshold < 0 || policy.threshold > 255) throw new Error('Building alpha threshold must be a byte.');

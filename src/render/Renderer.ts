@@ -216,8 +216,8 @@ export class GameRenderer {
     // steady walk). A development build keeps the checks so a broken shader still says why.
     this.renderer.debug.checkShaderErrors = import.meta.env.DEV;
     this.programWarmer = new ProgramWarmer(this.renderer, this.scene, this.camera);
-    // SA's PC rasters are mostly DXT: sample them compressed, as the D3D9 device does.
-    setCompressedTextureSupport(this.renderer.extensions.has('WEBGL_compressed_texture_s3tc'));
+    // SA's PC rasters are mostly DXT: sample them compressed, as the D3D9 device does, or as a phone's own format.
+    setCompressedTextureSupport(this.renderer.extensions.has('WEBGL_compressed_texture_s3tc'),this.renderer.extensions.has('WEBGL_compressed_texture_astc'));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.shadowMap.enabled = false;

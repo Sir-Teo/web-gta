@@ -149,7 +149,7 @@ test('title arrows skip empty slots and Escape backs out of settings and campaig
 });
 
 test.describe('local Android title artwork',()=>{
- test.skip(!existsSync('public/play/menu/main4.png'),'Optional local menu textures');
+ test.skip(!existsSync('public/play/menu/main4.webp'),'Optional local menu textures');
  test('the original cover and all nine portraits decode and the cover persists across Back',async({page})=>{
   await page.goto('/?campaign&touch=1');
   const menu=page.locator('#game-menu'),start=page.getByRole('button',{name:'Start Game',exact:true});

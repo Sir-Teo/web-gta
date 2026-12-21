@@ -3,7 +3,7 @@
   "layout": "Radar.cpp TransformRealWorldToTexCoordSpace; 12x12 tiles, 500 world units per tile, north up",
   "width": 1536,
   "height": 1536,
-  "sha256": "476072720639db7fc75efe8c87f43f40d80f4b0e25cf9e847b6eed19225651ce",
+  "sha256": "b0dd679facf337227a6769fae858bcb64699f6cb74c465b5609b04036e1ed0fc",
   "tiles": [
     {
       "name": "radar00.txd",

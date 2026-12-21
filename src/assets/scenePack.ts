@@ -91,12 +91,28 @@ class ScenePackStream {
   }
 }
 
+/** The buffers written out, each distinct content once, and every buffer's range among them. Models carry their own
+ * copies of the rasters they share, too far apart for gzip's 32 KB window to notice: a sixth of the start package. */
+function packBuffers(buffers:readonly Uint8Array[]){
+ const table:[number,number][]=[],stored:Uint8Array[]=[],alike=new Map<string,{bytes:Uint8Array;range:[number,number]}[]>();let offset=0;
+ for(const bytes of buffers){
+  // FNV-1a narrows the candidates; the comparison decides.
+  let hash=0x811c9dc5;for(let i=0;i<bytes.length;i++)hash=Math.imul(hash^bytes[i],0x01000193);
+  const key=`${bytes.length}:${hash}`,candidates=alike.get(key)??[];
+  const same=bytes.length?candidates.find(c=>c.bytes.every((value,i)=>value===bytes[i])):undefined;
+  if(same){table.push([...same.range]);continue;}
+  const range:[number,number]=[offset,bytes.length];
+  table.push(range);stored.push(bytes);offset+=bytes.length;
+  candidates.push({bytes,range});alike.set(key,candidates);
+ }
+ return {table,stored,length:offset};
+}
 /** The uncompressed version 2 package: `scene` refers to `buffers` by index ({$native, buffer, ...}). */
 export function encodeScenePack(scene:unknown,buffers:readonly Uint8Array[]){
- const table:[number,number][]=[];let offset=0;for(const buffer of buffers){table.push([offset,buffer.length]);offset+=buffer.length;}
+ const {table,stored,length:offset}=packBuffers(buffers);
  const json=new TextEncoder().encode(JSON.stringify({version:2,buffers:table,scene}));
  const bytes=new Uint8Array(8+json.length+offset);bytes.set(MAGIC);new DataView(bytes.buffer).setUint32(4,json.length,true);bytes.set(json,8);
- let at=8+json.length;for(const buffer of buffers){bytes.set(buffer,at);at+=buffer.length;}
+ let at=8+json.length;for(const buffer of stored){bytes.set(buffer,at);at+=buffer.length;}
  return bytes;
 }
 async function decodeScenePack(reader: ReadableStreamDefaultReader<SceneBytes>): Promise<SceneData> {
@@ -116,12 +132,17 @@ async function decodeScenePack(reader: ReadableStreamDefaultReader<SceneBytes>):
   if (pack.version !== 2 || !Array.isArray(pack.buffers)) throw new Error('Unsupported scene package.');
 
   let contiguous = true, previousEnd = 0, bodyEnd = 0;
-  for (const range of pack.buffers) {
+  // A range given again (encodeScenePack writes alike buffers once) is copied from its first reading.
+  const firstAt = new Map<number, number>(), repeats = new Map<number, number>();
+  for (const [index, range] of pack.buffers.entries()) {
     if (!Array.isArray(range)) throw new Error('Invalid scene buffer.');
     const [offset, size] = range;
     if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(size) || offset < 0 || size < 0 || offset + size > bodyLimit) {
       throw new Error('Invalid scene buffer.');
     }
+    const first = firstAt.get(offset);
+    if (first !== undefined && size > 0 && pack.buffers[first][1] === size) { repeats.set(index, first); continue; }
+    if (size > 0 && first === undefined) firstAt.set(offset, index);
     if (offset !== previousEnd) contiguous = false;
     previousEnd = offset + size;
     bodyEnd = Math.max(bodyEnd, previousEnd);
@@ -131,7 +152,11 @@ async function decodeScenePack(reader: ReadableStreamDefaultReader<SceneBytes>):
   let buffers: SceneBytes[];
   if (contiguous) {
     buffers = [];
-    for (const [, size] of table) buffers.push(await stream.read(size, 'Invalid scene buffer.'));
+    for (const [index, [, size]] of table.entries()) {
+      const first = repeats.get(index);
+      // Every buffer keeps an ArrayBuffer of its own: one may be transferred to a worker.
+      buffers.push(first === undefined ? await stream.read(size, 'Invalid scene buffer.') : buffers[first].slice());
+    }
   } else {
     // Older readers also accepted gaps, reordered entries and overlapping
     // ranges. Preserve their separate ArrayBuffers and original index order.

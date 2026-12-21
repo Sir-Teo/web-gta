@@ -237,9 +237,9 @@ export class Hud {
   /** The frame limiter, subtitles and radar mode (FrontEndMenuManager.m_bPrefsFrameLimiter, m_bShowSubtitles and
    * m_nRadarMode). */
   bindDisplay(settings: DisplaySettings, update: (settings: DisplaySettings) => void) {
-    const limiter = this.element.querySelector<HTMLInputElement>('#display-frame-limiter')!, subtitles = this.element.querySelector<HTMLInputElement>('#display-subtitles')!, radar = this.element.querySelector<HTMLSelectElement>('#display-radar')!;
-    limiter.checked = settings.frameLimiter; subtitles.checked = settings.subtitles; radar.value = settings.radarMode;
-    limiter.onchange = subtitles.onchange = radar.onchange = () => update({ frameLimiter: limiter.checked, subtitles: subtitles.checked, radarMode: radar.value === 'blips' || radar.value === 'off' ? radar.value : 'map' });
+    const limiter = this.element.querySelector<HTMLInputElement>('#display-frame-limiter')!, subtitles = this.element.querySelector<HTMLInputElement>('#display-subtitles')!, radar = this.element.querySelector<HTMLSelectElement>('#display-radar')!, resolution = this.element.querySelector<HTMLInputElement>('#display-dynamic-resolution')!;
+    limiter.checked = settings.frameLimiter; subtitles.checked = settings.subtitles; radar.value = settings.radarMode; resolution.checked = settings.dynamicResolution;
+    limiter.onchange = subtitles.onchange = radar.onchange = resolution.onchange = () => update({ frameLimiter: limiter.checked, subtitles: subtitles.checked, radarMode: radar.value === 'blips' || radar.value === 'off' ? radar.value : 'map', dynamicResolution: resolution.checked });
   }
   audioStatus(state: { unavailable: boolean; failed: number; loaded: boolean }) {
     const text = state.unavailable ? 'Sound is unavailable in this browser.' : state.failed ? 'Some sounds could not load. Gameplay remains available.' : state.loaded ? '' : 'Sounds load when you begin playing.';

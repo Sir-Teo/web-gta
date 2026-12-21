@@ -61,3 +61,18 @@ test('high passes read the source userData live and copy the whole material only
   material.needsUpdate=true;render(a);expect(high.side).toBe(THREE.DoubleSide);
   serialised.mockRestore();env.map.dispose();material.dispose();geometry.dispose();
 });
+
+test('both passes run one program and differ by a uniform, except at a threshold of zero',()=>{
+  const {material,policy,geometry,a,draws,render}=fixture();
+  const compile=(m:THREE.Material)=>{const shader={uniforms:{},fragmentShader:'#include <alphatest_fragment>',vertexShader:''} as unknown as THREE.WebGLProgramParametersWithUniforms;m.onBeforeCompile(shader,undefined as never);return shader;};
+  const plain=compile(material);expect(material.customProgramCacheKey()).toContain('ordinary');expect(plain.fragmentShader).toBe('#include <alphatest_fragment>');
+  render(a);const high=draws[0].material;
+  expect(material.customProgramCacheKey()).toBe(high.customProgramCacheKey());
+  const low=compile(material),upper=compile(high);expect(low.fragmentShader).toBe(upper.fragmentShader);expect(low.fragmentShader).toContain('nativeLowPass');
+  expect(low.uniforms.nativeLowPass.value).toBe(1);expect(upper.uniforms.nativeLowPass.value).toBe(0);
+  // three.js keeps the latest compile's uniforms with an earlier program: an ordinary one's still follow the material.
+  expect(plain.uniforms.nativeLowPass.value).toBe(1);
+  policy.threshold=0;render(a);
+  expect(high.customProgramCacheKey()).toContain('ordinary');expect(material.customProgramCacheKey()).toContain('low-zero');expect(compile(material).fragmentShader).toBe('discard;');
+  material.dispose();geometry.dispose();
+});
