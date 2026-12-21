@@ -5214,6 +5214,9 @@ texture atlasing, not merging, and that is a change with real visual risk rather
 This is recorded rather than acted on. The cheap reading, that merging static placements would pay for itself,
 is wrong for this scene, and the next person to look should start from the signature count.
 
+*Acted on in December 2026.* Array textures take the place of an atlas: each picture keeps a layer of its own, with its
+own mip levels and wrapping, so nothing bleeds into a neighbour. See the last section.
+
 ## The conversations, and a nop record that was right where I was wrong
 
 CConversations' command layer is reversed, along with the routines behind all of it except
@@ -16484,3 +16487,34 @@ over to a device and the times do not.
 Tried and left out: the wheel and suspension maths rewritten in scalars. It matched the old code on 60,000 random car
 steps and on 300,000 hostile helper calls, and was no faster (17.7 to 19.6 against 17.0 to 17.5 microseconds a car step),
 because V8 already removes the short-lived vectors. No function of the script is now above 2% of a frame's time.
+
+## A street's building spans in a few calls, and code the game never ran (December 21, 2026)
+
+- **What is drawn together**: opaque building spans whose textures share a shape, format and sampler and whose materials
+  share a render state (`src/render/staticBatches.ts`, `src/render/textureLayers.ts`). A span is copied once, placed, into
+  its batch's buffers. A frame's visible spans go to the driver as one multi-draw, or as plain indexed draws without
+  `WEBGL_multi_draw`. What is visible, and when it fades, is still decided where it was; a span that fades, glows,
+  reflects, scrolls its texture or moves is drawn by its own mesh.
+- **Calls a frame**, standing in each city at 960x540, with the same triangle counts:
+
+  | Place | Own meshes | Together |
+  |---|---|---|
+  | Ganton | 771 | 347 |
+  | Los Santos | 577 | 283 |
+  | San Fierro | 688 | 402 |
+  | Las Venturas | 940 | 610 |
+
+- **Time**: on a drive through Los Santos, two alternating runs against the code before this section and the last, the render
+  took 6.8 rather than 8.4 ms a frame and 9.0 rather than 10.7. The worst frames were the same within the noise.
+- **Picture**: at most 319 of 518,400 pixels differ between the two ways of drawing. Moving the camera a hundredth of a
+  millimetre changes about 615.
+- **Memory**: about 2 MB of vertices and 6 to 15 MB of array textures, let go after 1,800 frames out of view.
+- **A batch follows the camera**: vertices kept relative to a point 3 km away lose enough of a float to make a paving's
+  texture crawl (44,523 pixels in Las Venturas), so a batch is copied afresh when the camera is 512 m from its origin.
+- **What is left** is mostly transparent spans (190 to 440 calls), which have to stay in depth order, and the gouraud
+  models.
+
+Removed, because only their own tests called them: the locomotion facade (`src/locomotion/player.ts`),
+`nativeLoadedCarChoice.ts`, `nativePlaneGear.ts`, `handlingIdentity.ts`, and two dozen exports, among them an older
+`managePed`, the turf-party pistol rule and `findSpeedMultiplier`. Helpers the tests use to reach code the game does run
+were kept.
