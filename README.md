@@ -13,6 +13,7 @@ A single-player browser game. Start the campaign or continue from a saved checkp
 | Camera, map, pause | V or Home, M, Escape |
 | Enter or exit a vehicle | F |
 | Drive | W/S for pedals, A/D to steer, Space for handbrake, H or Caps Lock for horn |
+| Ride a bicycle | Hold and release Left Ctrl to bunny hop; left mouse or Right Ctrl fires without hopping |
 | Recruit and command a crew | Aim at a Families member and press G or H. With a crew, G follows and H holds position. |
 
 Weapons reload automatically. Use the map to set a waypoint. In flight, W/S changes throttle, Arrow Up/Down controls pitch, A/D banks, Q/E steers the rudder, and G toggles retractable gear. Use T to switch the Hydra's flight mode.

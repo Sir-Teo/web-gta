@@ -109,7 +109,7 @@ const BROWSER_CONTROLS:Readonly<Record<string,string>>={VEHICLE_ENTER_EXIT:'F',P
  VEHICLE_RADIO_STATION_UP:'N',PED_FIREWEAPON:'LEFT MOUSE',PED_LOCK_TARGET:'RIGHT MOUSE',CAMERA_CHANGE_VIEW_ALL_SITUATIONS:'V',GROUP_CONTROL_FWD:'G',
  GROUP_CONTROL_BWD:'H',CONVERSATION_YES:'Y',CONVERSATION_NO:'N',TOGGLE_SUBMISSIONS:'2',GO_FORWARD:'W',GO_BACK:'S',GO_LEFT:'A',GO_RIGHT:'D',
  VEHICLE_ACCELERATE:'W',VEHICLE_BRAKE:'S',VEHICLE_STEERLEFT:'A',VEHICLE_STEERRIGHT:'D',VEHICLE_STEERUP:'UP',VEHICLE_STEERDOWN:'DOWN',
- VEHICLE_FIREWEAPON:'CTRL',VEHICLE_FIREWEAPON_ALT:'CTRL',VEHICLE_HANDBRAKE:'SPACE',VEHICLE_HORN:'H',VEHICLE_LOOKLEFT:'Q',VEHICLE_LOOKRIGHT:'E',PED_LOOKBEHIND:'MIDDLE MOUSE',
+ VEHICLE_FIREWEAPON:'CTRL',VEHICLE_FIREWEAPON_ALT:'LEFT CTRL',VEHICLE_HANDBRAKE:'SPACE',VEHICLE_HORN:'H',VEHICLE_LOOKLEFT:'Q',VEHICLE_LOOKRIGHT:'E',PED_LOOKBEHIND:'MIDDLE MOUSE',
  PED_SNIPER_ZOOM_IN:'PGUP',PED_SNIPER_ZOOM_OUT:'PGDN',PED_CYCLE_WEAPON_LEFT:'Q',PED_CYCLE_WEAPON_RIGHT:'E',
  VEHICLE_TURRETUP:'NUM 2',VEHICLE_TURRETDOWN:'NUM 8',VEHICLE_TURRETLEFT:'NUM 4',VEHICLE_TURRETRIGHT:'NUM 6',SNEAK_ABOUT:'ALT'};
 /** The same controls named by the touch controls' buttons (src/input/TouchControls.ts), the stick for the movement
@@ -150,12 +150,13 @@ const PAD_PLACES:Readonly<Record<string,string>>={PED_SPRINT:'cross',PED_JUMPING
  PED_SNIPER_ZOOM_IN:'square',PED_SNIPER_ZOOM_OUT:'cross',VEHICLE_ACCELERATE:'cross',VEHICLE_BRAKE:'square',VEHICLE_HANDBRAKE:'r1',
  VEHICLE_FIREWEAPON:'circle',VEHICLE_FIREWEAPON_ALT:'circle',VEHICLE_LOOKLEFT:'l2',VEHICLE_LOOKRIGHT:'r2',VEHICLE_HORN:'l1',TOGGLE_SUBMISSIONS:'r3',
  VEHICLE_RADIO_STATION_UP:'up',VEHICLE_RADIO_STATION_DOWN:'down'};
-const PAD_FLYING_PLACES:Readonly<Record<string,string>>={VEHICLE_FIREWEAPON_ALT:'l1',VEHICLE_HORN:'l3'};
+/** Flying and on a bicycle L1 is the alternate fire (the guns, the hop), and the horn is on L3 alone. */
+const PAD_ALT_FIRE_PLACES:Readonly<Record<string,string>>={VEHICLE_FIREWEAPON_ALT:'l1',VEHICLE_HORN:'l3'};
 const PAD_STICKS:Readonly<Record<string,string>>={GO_FORWARD:'LEFT STICK UP',GO_BACK:'LEFT STICK DOWN',GO_LEFT:'LEFT STICK LEFT',GO_RIGHT:'LEFT STICK RIGHT',
  VEHICLE_STEERLEFT:'LEFT STICK LEFT',VEHICLE_STEERRIGHT:'LEFT STICK RIGHT',VEHICLE_STEERUP:'LEFT STICK UP',VEHICLE_STEERDOWN:'LEFT STICK DOWN',SNEAK_ABOUT:'LEFT STICK'};
-function padControlNames(family:'playstation'|'xbox',flying:boolean){
+function padControlNames(family:'playstation'|'xbox',altFire:boolean){
  const out:Record<string,string>={...PAD_STICKS},column=family==='playstation'?0:1;
- for(const [action,place] of Object.entries({...PAD_PLACES,...flying?PAD_FLYING_PLACES:{}}))out[action]=PAD_BUTTON_NAMES[place][column];
+ for(const [action,place] of Object.entries({...PAD_PLACES,...altFire?PAD_ALT_FIRE_PLACES:{}}))out[action]=PAD_BUTTON_NAMES[place][column];
  return out;
 }
 /** A script menu up on a touch screen: its pills (▲ ▼ ◀ ▶, Select and Back) stand where the stick and the buttons were,
@@ -170,7 +171,7 @@ let naming:ControlNaming={touch:false,steering:'stick',flying:false},controlName
 function rebuildControlNames(){
  const touch=naming.touch&&!naming.keys;
  touchNames=touch||!!naming.pad;
- controlNames=naming.pad?{...BROWSER_CONTROLS,...padControlNames(naming.pad,naming.flying)}
+ controlNames=naming.pad?{...BROWSER_CONTROLS,...padControlNames(naming.pad,naming.flying||!!naming.bicycle)}
   :touch?{...BROWSER_CONTROLS,...TOUCH_CONTROLS,...TOUCH_STEERING[naming.steering],...naming.flying?TOUCH_FLYING:{},
    ...naming.bicycle&&!naming.flying?{VEHICLE_FIREWEAPON_ALT:'BUNNY HOP'}:{},...naming.vehicle?{VEHICLE_ENTER_EXIT:'EXIT'}:{},...naming.menu?TOUCH_MENU:{}}:BROWSER_CONTROLS;
 }

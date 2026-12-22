@@ -202,7 +202,7 @@ const BUTTONS:ButtonSpec[]=[
  // Fire held on foot or through a scope also aims: a finger that slides from it turns the camera as the look drag does
  // (the port's SHOOT_LOOK region round its attack button), so one thumb shoots and aims.
  {label:'Fire',code:'ControlLeft',className:'fire',modes:['foot','scope','vehicle','aircraft'],givesWayTo:'hop',looksIn:['foot','scope'],art:'punch'},
- // On a bicycle the car's weapon button is the bunny hop (CBmx::ProcessBunnyHop reads it): the port's BUNNY_HOP widget,
+ // On a bicycle the vehicle's alternate fire is the bunny hop (CBmx::ProcessBunnyHop reads it): the port's BUNNY_HOP widget,
  // at the fire button's place.
  {label:'Bunny hop',code:'ControlLeft',className:'hop',modes:['vehicle'],contextual:true,icon:'jump',driver:true,slot:'fire'},
  {label:'Aim',code:'MouseAim',className:'aim',toggle:true,modes:['foot','scope'],icon:'target',art:'hud_lockon'},

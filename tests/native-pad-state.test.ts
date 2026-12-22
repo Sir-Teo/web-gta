@@ -37,6 +37,17 @@ test('the PC defaults the script reads: H for the group, Y and N for answers, th
  expect(wheel('Digit2').rightShock).toBe(255);expect(wheel('NumpadAdd').rightShock).toBe(255);
  expect(wheel('ArrowUp').leftStickY).toBe(-128);expect(wheel('ArrowDown').leftStickY).toBe(128);
 });
+test('Left Ctrl is also the alternate fire at the wheel, the L1 that snatches a package in DRIV2',()=>{
+ const wheel=(code:string)=>padStateFromActions(heldPadActions(c=>c===code),'driving');
+ expect(wheel('ControlLeft')).toMatchObject({circle:255,leftShoulder1:255});
+ for(const fire of ['ControlRight','MouseFire'])expect(wheel(fire)).toMatchObject({circle:255,leftShoulder1:0});
+ // On foot L1 stays the action button, on Tab.
+ const foot=(code:string)=>padStateFromActions(heldPadActions(c=>c===code),'thirdPerson');
+ expect(foot('ControlLeft')).toMatchObject({circle:255,leftShoulder1:0});expect(foot('Tab').leftShoulder1).toBe(255);
+ const pads=new ScmPads();
+ updateScriptPad(pads,{scriptDown:key=>key==='ControlLeft',scriptMouseMovement:{x:0,y:0},tilt:undefined,stick:undefined,bicycleLean:0},'driving',false,false,false);
+ expect(pads.isPressed(0,BUTTON.leftShoulder1)).toBe(true);
+});
 test('bicycle weight shifts do not press the script accelerator or brake',()=>{
  const bike=(...keys:string[])=>padStateFromActions(heldPadActions(code=>keys.includes(code),true),'driving');
  expect(bike('ArrowUp')).toMatchObject({leftStickY:-128,cross:0,square:0});

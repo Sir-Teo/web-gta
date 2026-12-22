@@ -16532,3 +16532,17 @@ were kept.
   the fleet's catalogue), left out something the game always supplies (the ped zone, whether the player holds a gun), or
   gave a slow renderer too little of the game's clock. They now wait for or supply it. Two read a punch by polling once a
   frame, which a slow frame can hide; they note it as it happens.
+
+## The alternate fire, for the BMX's hop and DRIV2's snatch (December 22, 2026)
+
+- **The bug**: the port had one fire button at the wheel. The original has two, VEHICLE_FIREWEAPON (circle) and
+  VEHICLE_FIREWEAPON_ALT (L1), and INTRO1's help gives the bunny hop to the second: "You can do a bunny hop by holding
+  down ~k~~VEHICLE_FIREWEAPON_ALT~ then releasing it." So every shot from a bicycle charged a hop. The scripts never saw
+  L1 at the wheel either, and DRIV2 snatches its packages from a motorbike with that button and no other.
+- **Now**: Left Ctrl is the alternate fire as well as fire, so it hops a bicycle and snatches. The left mouse button and
+  Right Ctrl only fire. On a bicycle a pad's circle fires, L1 hops and L3 is the horn; in other vehicles its buttons are
+  as they were, circle holding both fires and L1 the horn. A phone's Bunny hop button is unchanged. The help names LEFT
+  CTRL, and L1 on a bicycle.
+- **Not known**: whether the original also shoots while the hop is held with a drive-by weapon in hand. Left Ctrl, L1 and
+  the phone's button still do, as before.
+- `bmx-hop-controls.spec.ts` had expected every fire input to hop. It recorded the port's behaviour and cited no source.

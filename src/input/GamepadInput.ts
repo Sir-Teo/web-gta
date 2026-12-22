@@ -24,9 +24,11 @@ const SCOPE:Readonly<Partial<Record<PadButton,string>>>={...FOOT,square:'KeyX',c
 /** Flying, circle fires the rockets and L1 the guns (the help's PED_FIREWEAPON and VEHICLE_FIREWEAPON_ALT), L2 and R2
  * are the rudder, and L3 the horn. */
 const AIRCRAFT:Readonly<Partial<Record<PadButton,string>>>={...VEHICLE,circle:'KeyB',l1:'ControlLeft',up:undefined,down:undefined};
-/** What the pad plays: on foot, through a scope, at the wheel, flying, or a menu. */
-export type PadContext='foot'|'scope'|'vehicle'|'aircraft'|'menu';
-const MAPS:Readonly<Record<Exclude<PadContext,'menu'>,Readonly<Partial<Record<PadButton,string>>>>>={foot:FOOT,scope:SCOPE,vehicle:VEHICLE,aircraft:AIRCRAFT};
+/** On a BMX, Chopper or Mountain Bike circle fires and L1 is the alternate fire that charges the hop, leaving L3 the horn. */
+const BICYCLE:Readonly<Partial<Record<PadButton,string>>>={...VEHICLE,circle:'ControlRight',l1:'ControlLeft'};
+/** What the pad plays: on foot, through a scope, at the wheel, on a bicycle, flying, or a menu. */
+export type PadContext='foot'|'scope'|'vehicle'|'bicycle'|'aircraft'|'menu';
+const MAPS:Readonly<Record<Exclude<PadContext,'menu'>,Readonly<Partial<Record<PadButton,string>>>>>={foot:FOOT,scope:SCOPE,vehicle:VEHICLE,bicycle:BICYCLE,aircraft:AIRCRAFT};
 /** Map holds and new presses together. The button history survives a menu
  * or a change of controls even when the corresponding key changes. */
 function mapButtons(pressed:readonly boolean[],context:PadContext,held:Set<string>,previous?:readonly boolean[],fresh?:Set<string>){

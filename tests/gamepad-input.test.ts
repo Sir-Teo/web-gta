@@ -21,6 +21,13 @@ test('the PS2 layout holds the keys the PC binds to the same actions, on foot an
  // A scope's zoom on square and cross; flying, circle the rockets and L1 the guns.
  expect([...padCodes(pressed('square','cross'),'scope')].sort()).toEqual(['KeyX','KeyZ']);
  expect([...padCodes(pressed('circle','l1','l2'),'aircraft')].sort()).toEqual(['ControlLeft','KeyB','KeyQ']);
+ // On a bicycle circle only fires, L1 is the alternate fire that hops, and L3 the horn; the rest is a car's.
+ expect([...padCodes(pressed('circle'),'bicycle')]).toEqual(['ControlRight']);
+ expect([...padCodes(pressed('l1'),'bicycle')]).toEqual(['ControlLeft']);
+ expect([...padCodes(pressed('l3'),'bicycle')]).toEqual(['KeyH']);
+ expect([...padCodes(pressed('circle'),'vehicle')]).toEqual(['ControlLeft']);expect([...padCodes(pressed('l1'),'vehicle')]).toEqual(['KeyH']);
+ const rest=pressed('cross','square','triangle','r1','l2','r2','r3','select','up','down','right');
+ expect(padCodes(rest,'bicycle')).toEqual(padCodes(rest,'vehicle'));
 });
 test('only a fresh Cross press skips a scene, even if a held brake becomes jump',()=>{
  const {input,press,gamepad}=setup();

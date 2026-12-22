@@ -5815,14 +5815,14 @@ async function boot() {
     const frameBaseline=last;
     let dt=Math.max(0,Math.min((now-frameBaseline)/1000,0.1));
     {const vehicle=remoteMode()||!!(worldCar?.occupied||fleet?.occupied||fleet?.occupiedBike||fleet?.occupiedBoat||fleet?.occupiedPlane||playerPassenger);
-     const pad=gamepad.poll(dt,sceneDialog.open||paused||navigation?.open||arsenal.open?'menu':fleet?.controlledPlane?'aircraft':vehicle?'vehicle':render.firstPerson?'scope':'foot',now);
+     const pad=gamepad.poll(dt,sceneDialog.open||paused||navigation?.open||arsenal.open?'menu':fleet?.controlledPlane?'aircraft':offersBunnyHop()?'bicycle':vehicle?'vehicle':render.firstPerson?'scope':'foot',now);
      const padNames=gamepad.lastUsed>Math.max(lastTouchAt,lastKeyAt)?gamepad.family:undefined,flying=!!fleet?.controlledPlane,jetpack=!!sim.jetPack;
      // A keyboard played on a touch screen: the help names its keys, a help up reads again with them, and the buttons step aside.
      // A phone left untouched mid-game lets its screen go dark on its own time, and a touch keeps it on again.
      if(screenAwake&&started&&!paused){const scene=!!mission&&(mission.runtime.game.cutscene.running||mission.runtime.game.widescreenOn);
       const idle=screenIdle({fingers:fingersDown,lastActivity:Math.max(lastTouchActivityAt,lastKeyAt,gamepad.lastUsed),now,scene,idleMs:screenIdleMs});
       if(idle!==screenIdled){screenIdled=idle;void screenAwake.hold(!idle);}}
-     const keys=!!touch&&lastKeyboardAt>Math.max(lastTouchAt,gamepad.lastUsed),bicycle=!!touch&&offersBunnyHop();
+     const keys=!!touch&&lastKeyboardAt>Math.max(lastTouchAt,gamepad.lastUsed),bicycle=offersBunnyHop();
      if(padNames!==namingPad||flying!==namingFlying||bicycle!==namingBicycle||vehicle!==namingVehicle||jetpack!==namingJetpack||keys!==keysPlayed){
       if(keys!==keysPlayed)touch?.setKeyboard(keys);
       namingPad=padNames;namingFlying=flying;namingBicycle=bicycle;namingVehicle=vehicle;namingJetpack=jetpack;keysPlayed=keys;
@@ -6591,8 +6591,9 @@ async function boot() {
          // Cross and touch Gas which both emit KeyW. Shift remains an alternate way to pedal on a keyboard.
          const pedalHeld=!bike.motorbike&&input.down('KeyW');
          const pedalPressed=!bike.motorbike&&acceleratePressed;
+         // The hop is VEHICLE_FIREWEAPON_ALT, Left Ctrl (CBmx::ProcessBunnyHop reads LeftShoulder1): the mouse and Right Ctrl only fire.
          bike.beforeStep(step,held?{throttle:0,steer:0,brake:true,disabled:!canDriveBoatOrBike,driveBy:bikeDriveBy}
-          :{...boatOrBikeInput,leanForward:cycling?.lean,hop:carPad.carGun,sprint:controls.sprint||pedalHeld,sprintJustPressed:controls.sprintJustPressed||pedalPressed,sprintDisabled:controls.playerSprintDisabled,driveBy:bikeDriveBy},importedScene?.sources);
+          :{...boatOrBikeInput,leanForward:cycling?.lean,hop:input.down('ControlLeft'),sprint:controls.sprint||pedalHeld,sprintJustPressed:controls.sprintJustPressed||pedalPressed,sprintDisabled:controls.playerSprintDisabled,driveBy:bikeDriveBy},importedScene?.sources);
         }
         // CBmx::ProcessAI calls cycling immediately after its player pedal/boost decision. Preserve that frame's
         // gas and pre-integration velocity, and native 30-Hz counter scheduling shared by other training tasks.

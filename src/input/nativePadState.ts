@@ -94,7 +94,8 @@ const BINDINGS:readonly (readonly [PadAction,readonly string[]])[]=[
  // The PC defaults for CONVERSATION_YES and CONVERSATION_NO (the D-pad pair): a script's yes-or-no questions, wagers and
  // the treadmill's level, and the trip skip SKIP_1 names. N also tunes the radio in the port's vehicles.
  ['CONVERSATION_YES',['KeyY']],['CONVERSATION_NO',['KeyN']],
- ['VEHICLE_FIRE_WEAPON',['MouseFire','ControlLeft','ControlRight']],['VEHICLE_LOOKBEHIND',['MouseMiddle']],
+ // The alternate fire is Left Ctrl alone: DRIV2 snatches its packages from a motorbike with L1 and nothing else.
+ ['VEHICLE_FIRE_WEAPON',['MouseFire','ControlLeft','ControlRight']],['VEHICLE_FIRE_WEAPON_ALT',['ControlLeft']],['VEHICLE_LOOKBEHIND',['MouseMiddle']],
  ['VEHICLE_LOOKLEFT',['KeyQ']],['VEHICLE_LOOKRIGHT',['KeyE']],['VEHICLE_HORN',['CapsLock','KeyH']],['VEHICLE_HANDBRAKE',['Space']],
  ['VEHICLE_ACCELERATE',['KeyW','ArrowUp']],['VEHICLE_BRAKE',['KeyS','ArrowDown']],
  ['VEHICLE_STEERLEFT',['KeyA','ArrowLeft']],['VEHICLE_STEERRIGHT',['KeyD','ArrowRight']],

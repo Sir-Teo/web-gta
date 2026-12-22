@@ -58,10 +58,15 @@ test('looking and firing are named by the buttons that do them, at the wheel and
  expect(gxtHudText(action)).toBe('BUNNY HOP');
  expect(controlsNamedIn('BUNNY HOP')).toEqual(['VEHICLE_FIREWEAPON_ALT']);
  setControlNaming({keys:true});
- expect(gxtHudText(action)).toBe('CTRL');
+ expect(gxtHudText(action)).toBe('LEFT CTRL');
+ // On a bicycle a pad hops with L1, which leaves the horn L3; in a car the alternate fire is still the fire button.
  setControlNaming({keys:false,pad:'xbox'});
- expect(gxtHudText(action)).toBe('B');
- setControlNaming({pad:undefined,bicycle:false});
+ expect(gxtHudText(action)).toBe('LB');expect(gxtHudText('~k~~VEHICLE_HORN~')).toBe('LS');expect(gxtHudText('~k~~VEHICLE_FIREWEAPON~')).toBe('B');
+ setControlNaming({pad:'playstation'});
+ expect(gxtHudText('You can do a bunny hop by holding down ~k~~VEHICLE_FIREWEAPON_ALT~ then releasing it.')).toBe('You can do a bunny hop by holding down L1 then releasing it.');
+ setControlNaming({bicycle:false});
+ expect(gxtHudText(action)).toBe('CIRCLE');expect(gxtHudText('~k~~VEHICLE_HORN~')).toBe('L1');
+ setControlNaming({pad:undefined});
  expect(gxtHudText(action)).toBe('FIRE');
  // One button for both: named once.
  expect(gxtHudText('Use ~k~~VEHICLE_RADIO_STATION_UP~ and ~k~~VEHICLE_RADIO_STATION_DOWN~ to change radio station.')).toBe('Use RADIO to change radio station.');
