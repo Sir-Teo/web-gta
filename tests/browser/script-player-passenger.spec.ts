@@ -80,21 +80,26 @@ test('jumping from a moving passenger seat keeps the door height and the car’s
   const expected=(ambient[0]+ambient[1]+ambient[2])/3*.95+Math.fround(.203)*.95+.05;
   return {brightness,shadeApplied:Math.abs(render.nativeCharacter.ambientInput.contact-expected)<1e-6};
  })).toEqual({brightness:Math.fround(.203),shadeApplied:true});
- const before=await page.evaluate(handle=>{
-  const game=(window as any).__game,car=game.missionForProfiling().vehicles.entity(handle),body=car.car.body;
-  const position=body.translation(),floor=game.groundAt(position.x,position.z,300),time=game.gameTimeMs();
-  body.setTranslation({...position,y:position.y+3},true);
-  body.setLinvel({x:22,y:5,z:0},true);
-  return {floor,time};
+ // The car leaps as the key goes down, and the player is read on the first frame he is out of it, so the time between
+ // is the game's own and not the test's round trips.
+ await page.evaluate(handle=>{
+  const game=(window as any).__game,mission=game.missionForProfiling(),car=mission.vehicles.entity(handle),body=car.car.body;
+  addEventListener('keydown',()=>{
+   const position=body.translation(),before={floor:game.groundAt(position.x,position.z,300),time:game.gameTimeMs()};
+   body.setTranslation({...position,y:position.y+3},true);
+   body.setLinvel({x:22,y:5,z:0},true);
+   const look=()=>{
+    if(mission.runtime.world.pedVehicle(1)!=null){requestAnimationFrame(look);return;}
+    const player=game.sim.player,render=game.render();
+    (window as any).__jump={before,out:{time:game.gameTimeMs(),height:player.position.y,carHeight:body.translation().y,
+     grounded:player.grounded,upwardSpeed:player.verticalSpeed,sidewaysSpeed:player.jumpMomentum.x,
+     brightness:render.contactSurfaceBrightness,vehicleLight:!!render.contactVehicle}};
+   };
+   requestAnimationFrame(look);
+  },{once:true,capture:true});
  },handle);
  await page.keyboard.press('KeyF');
- await page.waitForFunction(()=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1)==null);
- const out=await page.evaluate(handle=>{
-  const game=(window as any).__game,car=game.missionForProfiling().vehicles.entity(handle),player=game.sim.player,render=game.render();
-  return {time:game.gameTimeMs(),height:player.position.y,carHeight:car.car.body.translation().y,
-   grounded:player.grounded,upwardSpeed:player.verticalSpeed,sidewaysSpeed:player.jumpMomentum.x,
-   brightness:render.contactSurfaceBrightness,vehicleLight:!!render.contactVehicle};
- },handle);
+ const {before,out}=await (await page.waitForFunction(()=>(window as any).__jump)).jsonValue();
  expect(out.time-before.time).toBeLessThan(220);
  expect(out.height-before.floor).toBeGreaterThan(2.5);
  expect(Math.abs(out.height-out.carHeight)).toBeLessThan(1);

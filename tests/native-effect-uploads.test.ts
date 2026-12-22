@@ -64,7 +64,7 @@ test('rain and vision grain hold a single greyscale byte per texel in the origin
   weather.grainStrength=16;
   weather.update(new THREE.PerspectiveCamera(),{rain:0,wind:0,windDir:{x:0,y:0,z:0},rainbow:0,noRain:false},undefined,false,{width:844,height:390});
   expect(calls).toBe(256*256);
-  post.update(undefined,undefined,{vision:'nightvision',drawingBufferWidth:844,drawingBufferHeight:390});
+  post.update(undefined,undefined,{vision:'nightvision',screenWidth:844,screenHeight:390});
   expect(calls).toBe(2*256*256);
   const rain=mesh(scene,'Native rain grain').material.uniforms.raster.value as THREE.DataTexture;
   const night=mesh(scene,'Native night vision grain').material.uniforms.grain.value as THREE.DataTexture;

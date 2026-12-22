@@ -90,6 +90,7 @@ export class NativeFireManager {
    if(!wanted.has(record.key))continue;
    let fire=this.scripted.get(record.key);
    const target:FireTarget|undefined=record.player?{kind:'player',key:'player'}:record.target;
+   const placed=fire?.target?.key;
    if(!fire){
     if(target)this.fireOn(target.key)?.extinguish();
     // The script table has already resolved conflicts between script handles.
@@ -105,7 +106,9 @@ export class NativeFireManager {
     if(target)this.fireOn(target.key)?.extinguish();
     fire.target=target;
    }
-   fire.position={...record.position};
+   // ProcessFire keeps a fire on its entity (a car's burns at its front light), so only one on the ground, or one it has
+   // yet to place, stands where the record says. Moving it back each step would put it where no water finds it.
+   if(!target||placed!==target.key)fire.position={...record.position};
    // The strength follows the record only when the script's changes: water weakens the fire in between.
    if(this.scriptStrength.get(record.key)!==record.strength){
     if(Math.trunc(fire.strength)!==Math.trunc(record.strength))fire.fxSerial++;

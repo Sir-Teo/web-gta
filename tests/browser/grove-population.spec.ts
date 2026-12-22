@@ -82,7 +82,7 @@ test('Grove Street fills with popcycle-typed street peds and cars in the live wo
 });
 
 test('a walking civilian watches an Infernus only after a movable prop clears the view',async({page})=>{
-  test.setTimeout(90000);
+  test.setTimeout(90000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto('/');
   await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
   await endStoryMission(page);
@@ -90,20 +90,34 @@ test('a walking civilian watches an Infernus only after a movable prop clears th
   await page.waitForFunction(()=>{
    const s=(window as any).__game.state();return s.player.grounded&&!s.terrainHold&&Math.abs(s.player.position.x-2494)<2&&s.pedestrians?.ready;
   });
-  const setup=await page.evaluate(async()=>{
-   const g=(window as any).__game,crowd=g.pedestrians(),p=g.sim.player.position;
-   const position={x:p.x+4,y:p.y,z:p.z};
+  await page.evaluate(async()=>{
+   const g=(window as any).__game,p=g.sim.player.position,position={x:p.x+4,y:p.y,z:p.z};
    const car=await g.fleet().spawnScriptCar(411,{...position,z:position.z+4},0);
    if(!car||car.assets.handling.values.monetaryValue<=40000)throw new Error('Expected a high-value Infernus');
-   car.canBeDamaged=false;
-   const ped=await crowd.spawnScripted('wmyri',position,0);
+   car.canBeDamaged=false;(window as any).__watch={car,position};
+  });
+  // It can slide as it lands: the box and the civilian are placed by where it comes to rest.
+  await page.waitForFunction(()=>{
+   const w=(window as any).__watch,v=w.car.car.body.linvel(),t=w.car.car.body.translation(),tick=(window as any).__game.gameTimeMs();
+   if(Math.hypot(v.x,v.y,v.z)>.05||!w.at||Math.hypot(t.x-w.at.x,t.y-w.at.y,t.z-w.at.z)>.01){w.at={...t};w.since=tick;}
+   return tick-w.since>500;
+  });
+  const prop=await page.evaluate(()=>{
+   const g=(window as any).__game,{car,position}=(window as any).__watch,t=car.car.body.translation(),part=1.35/(t.z-position.z);
+   const from={x:position.x,y:position.y+1,z:position.z},on=(a:number,b:number)=>a+(b-a)*part;
+   return g.missionForProfiling().runtime.game.objects.create('cardboardbox',{x:on(from.x,t.x),y:-on(from.z,t.z),z:on(from.y,t.y)},{external:false,missionCleanup:false}).handle;
+  });
+  await page.waitForFunction(prop=>(window as any).__game.scriptObjectViews().bodyOf(prop)?.isKinematic()===true,prop);
+  const setup=await page.evaluate(async prop=>{
+   const {position}=(window as any).__watch,ped=await (window as any).__game.pedestrians().spawnScripted('wmyri',position,0);
    if(!ped)throw new Error('Could not spawn the civilian fixture');
    ped.target={address:{area:-1,node:0},position:[position.x,-position.z-18,position.y],width:0};
    const walkSpeed=ped.walkSpeed;ped.walkSpeed=0;
-   const prop=g.missionForProfiling().runtime.game.objects.create('cardboardbox',{x:position.x,y:-position.z-1.35,z:position.y+.75},{external:false,missionCleanup:false});
-   return {id:ped.id,prop:prop.handle,walkSpeed};
-  });
-  await page.waitForFunction(prop=>(window as any).__game.scriptObjectViews().bodyOf(prop)?.isKinematic()===true,setup.prop);
+   // Held here by the test, not pressed against something: half a second of that would have him scratch his head
+   // and turn away instead of looking about.
+   Object.defineProperty(ped,'stuck',{configurable:true,get:()=>undefined,set:()=>{}});
+   return {id:ped.id,prop,walkSpeed};
+  },prop);
   const scanAt=await page.evaluate(id=>{
    const crowd=(window as any).__game.pedestrians(),ped=crowd.people.find((p:any)=>p.id===id);
    const q=ped.actor.player.position;
@@ -127,13 +141,15 @@ test('a walking civilian watches an Infernus only after a movable prop clears th
   await page.evaluate(prop=>(window as any).__game.missionForProfiling().runtime.game.objects.remove(prop),setup.prop);
   await expect.poll(watcher).toMatchObject({car:411,clear:true,lookingAtCar:true});
   await page.evaluate(({id,walkSpeed})=>{
-   (window as any).__game.pedestrians().people.find((p:any)=>p.id===id).walkSpeed=walkSpeed;
+   const ped=(window as any).__game.pedestrians().people.find((p:any)=>p.id===id);
+   ped.walkSpeed=walkSpeed;delete ped.stuck;
   },setup);
   await expect.poll(async()=>(await watcher())?.blend).toBeGreaterThan(.25);
   await expect.poll(async()=>(await watcher())?.gait).toBeLessThan(.1);
   const stopped=await watcher();
   await expect.poll(async()=>(await watcher())?.car,{timeout:12000}).toBeNull();
   await expect.poll(async()=>Math.abs((await watcher()).z-stopped.z)).toBeGreaterThan(.5);
+  expect(errors).toEqual([]);
 });
 
 test('a wanderer avoids the player group near its next path point',async({page})=>{

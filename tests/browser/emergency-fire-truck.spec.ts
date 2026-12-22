@@ -13,6 +13,8 @@ for(const model of [407,416])for(const mode of ['ignition','moving wreck','stopp
  await page.evaluate(model=>{
   const g=(window as any).__game,e=g.emergency();
   const x=2480,z=1668,y=g.groundAt(x,z,50)+.55,placement=e.emergencyPlacement;
+  // Near enough that the bodies stay: past 25 m the game drops people the camera does not see.
+  g.placePlayer(x+10,g.groundAt(x+10,z+10,50)+.025,z+10);
   e.emergencyPlacement=()=>({position:{x,y,z},heading:0});
   e.scriptGenerate(model,{x:x+30,y:-z,z:y});
   g.__terminalEmergency={placement,x,y,z,exits:[],event:0};

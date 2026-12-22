@@ -14,6 +14,8 @@ test('the frame limiter draws 30 frames a second over the 60 Hz simulation, idle
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);
  await expect.poll(async()=>(await state()).player.grounded).toBe(true);
  await page.waitForTimeout(1500);
+ // The pacing alone: what a picture costs this machine to draw is not what the limiter decides.
+ await page.evaluate(()=>{(window as any).__game.render().renderer.render=()=>{};});
  expect((await state()).frameLimiter).toBe(true);
  const a=await state();await page.waitForTimeout(3000);const b=await state();
  const fps=(b.frameProfile.frames-a.frameProfile.frames)/3,ticks=(b.tick-a.tick)/3;
@@ -26,6 +28,6 @@ test('the frame limiter draws 30 frames a second over the 60 Hz simulation, idle
  const free=(d.frameProfile.frames-c.frameProfile.frames)/3;
  console.log('FREE '+JSON.stringify({free,ticks:(d.tick-c.tick)/3}));
  expect(free).toBeGreaterThan(fps*1.3);
- expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('grove-display-v1')!))).toEqual({frameLimiter:false,subtitles:true,radarMode:'map'});
+ expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('grove-display-v1')!))).toEqual({frameLimiter:false,resolution:'high',dynamicResolution:true,subtitles:true,radarMode:'map'});
  expect(errors).toEqual([]);
 });

@@ -4,11 +4,12 @@ import {test,expect} from '@playwright/test';
  * cop car's back seat, SET_PLAYER_CONTROL off, and the game stood still for good. Any mission thread that gives up
  * now hands the player his controls back. The thread is made to fail here directly, mid-ride. */
 test('a mission thread that gives up hands the player back his controls',async({page})=>{
- test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ test.setTimeout(300000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
- // The ride: INTRO has taken the controls away.
+ // The ride: INTRO has taken the controls away. It comes 110 seconds of game time in, after two scenes; skipping either
+ // would skip the ride as well.
  await expect.poll(()=>page.evaluate(()=>{const m=(window as any).__game?.missionForProfiling();
-  return !!m&&m.runtime.active.some((a:any)=>a.thread.name==='INTRO')&&m.snapshot().playerControl===false;}),{timeout:120000}).toBe(true);
+  return !!m&&m.runtime.active.some((a:any)=>a.thread.name==='INTRO')&&m.snapshot().playerControl===false;}),{timeout:200000}).toBe(true);
  await page.evaluate(()=>{const r=(window as any).__game.missionForProfiling().runtime;const slot=r.active.find((a:any)=>a.thread.name==='INTRO');
   slot.thread.run=()=>{throw new Error('a command this test makes fail');};});
  await expect.poll(()=>page.evaluate(()=>{const m=(window as any).__game.missionForProfiling();

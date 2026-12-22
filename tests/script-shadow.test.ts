@@ -9,8 +9,8 @@ test('STUNT’s actual local-array operands produce its black ped blob for one f
  const mission=new ScmMission(script,{infoLabels:['TEST'],population:[]} as any,{} as any),code=new Uint8Array(site.end-site.offset+2);code.set(script.subarray(site.offset,site.end));code.set([0x4e,0],site.end-site.offset);
  const slot=mission.runtime.start(0,[],{space:code,mission:true});slot.thread.usesMissionCleanup=false;slot.thread.locals.setInt32(56*4,3,true);
  for(const [base,value] of [[127,10],[147,20],[167,30]])slot.thread.locals.setFloat32((base+3)*4,value,true);
- slot.thread.run(1000,100,1);expect(mission.takeScriptShadows()).toEqual([{id:0,textureType:2,position:[10,20,30],size:0,front:[-0,1],side:[1,0],intensity:150,color:[0,0,0],maxHeight:15,maxDistance:Infinity}]);
- expect(mission.takeScriptShadows()).toEqual([]);expect(mission.snapshot().skipped).toEqual([]);expect(mission.snapshot().gaveUp).toEqual([]);
+ slot.thread.run(1000,100,1);expect(mission.scriptShadows).toEqual([{id:0,textureType:2,position:[10,20,30],size:0,front:[-0,1],side:[1,0],intensity:150,color:[0,0,0],maxHeight:15,maxDistance:Infinity}]);
+ expect(mission.snapshot().skipped).toEqual([]);expect(mission.snapshot().gaveUp).toEqual([]);
 });
 
 test('script shadow geometry uses radians and float32 products with native parameter narrowing',()=>{
@@ -19,10 +19,11 @@ test('script shadow geometry uses radians and float32 products with native param
  for(const type of [0,7,255])expect(scriptShadow(type,0,0,0,0,1,255,0,0,0)).toBeUndefined();
 });
 
-test('stored script shadows stop at 48 and release every slot after rendering',()=>{
+test('stored script shadows stop at 48 and release every slot for the next frame',()=>{
  const queue=new NativeScriptShadowQueue(),shadow=scriptShadow(2,0,0,10,0,1,150,0,0,0)!;
- for(let n=0;n<50;n++)queue.store({...shadow,position:[n,0,10]});const frame=queue.take();expect(frame).toHaveLength(48);expect(frame[47]).toMatchObject({id:47,position:[47,0,10]});expect(queue.take()).toEqual([]);
- queue.store(shadow);expect(queue.take()[0].id).toBe(0);
+ for(let n=0;n<50;n++)queue.store({...shadow,position:[n,0,10]});const frame=queue.shadows;expect(frame).toHaveLength(48);expect(frame[47]).toMatchObject({id:47,position:[47,0,10]});
+ queue.clear();expect(queue.shadows).toEqual([]);expect(frame).toHaveLength(48);
+ queue.store(shadow);expect(queue.shadows[0].id).toBe(0);
 });
 
 test('script, ped and extra car shadows fill a single ordered frame budget',()=>{

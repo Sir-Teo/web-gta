@@ -28,8 +28,10 @@ this capture. Fixture: tests/fixtures/native-mission-fade-cleanup.json.
 
 The runtime now tracks scriptHasFadedOut and its current script clock. Cleanup
 requests the captured 500 ms fade, clears the pad's player-safe flag and updates
-the host control mirror. This does not call MakePlayerSafe or rewrite proof,
-damage or unrelated pad flags. ScmThread records ownership using the requested
+the host control mirror. That prefix does not call MakePlayerSafe or rewrite proof,
+damage or unrelated pad flags. The rest of cleanup now does (December 22, 2026),
+fade or no fade: see "Missions that left the player standing" in the
+[fidelity audit](../FIDELITY_AUDIT.md). ScmThread records ownership using the requested
 DO_FADE direction, before any host-specific cutscene override changes rendering.
 
 All 36 capture cases match. A further encoded-script regression uses the real

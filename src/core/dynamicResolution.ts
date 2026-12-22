@@ -8,17 +8,39 @@
 export const RESOLUTION_STEPS=[1,.85,.72,.6] as const;
 /** The fewest pixels drawn, per CSS pixel, whatever the step and the chosen resolution. */
 export const RESOLUTION_FLOOR=.5;
+/** The most pixels a sharp picture may take, 4K's: a 5K or 6K screen draws a little under its own density. */
+export const SHARP_PIXELS=3840*2160;
+/** The renderer's ratio for a screen of `density` device pixels per CSS pixel and a view of `width` × `height` CSS pixels:
+ * the screen's own up to twice, never under one. */
+export function sharpRatio(density:number,width:number,height:number){
+ const most=Math.sqrt(SHARP_PIXELS/Math.max(1,width*height));
+ return Math.max(1,Math.min(2,density||1,most));
+}
+/** The ratios a desktop steps through, from the sharp one, through one pixel per CSS pixel, to the steps under it. */
+export function desktopSteps(sharp:number):readonly number[]{
+ return [...(sharp>1?[sharp,...[1.5,1.25].filter(r=>r<sharp*.92)]:[]),...RESOLUTION_STEPS];
+}
+/** A frame slower than this is behind for a player who has turned the frame limiter off, while the picture is drawn
+ * sharper than one pixel per CSS pixel: about 60 a second, so sharpness is not paid for in frames they asked for. */
+export const SHARP_UNLIMITED_MS=1000/55;
 export class DynamicResolution {
  private level=0;private last?:number;private played=0;private intervals:number[]=[];
  /** How long the game has kept up since the last change, and how long it must before a step up is tried. */
  private keptUp=0;private upAfter:number;
  /** The step just taken and the median before it, judged by the next window; and play left before stepping down again. */
- private trying?:{down:boolean;before:number};private holdDown=0;private holdFor:number;
- constructor(private readonly windowMs=3000,private readonly slowMs=1000/26,upAfterMs=30000,holdDownMs=60000,private readonly stallMs=1000,private readonly gain=.92){
+ private trying?:{down:boolean;before:number;from:number};private holdDown=0;private holdFor:number;
+ /** `steps`: the scales, sharpest first. `start`: the scale the last session settled at, taken up again but never under
+  * one. `unlimited`: whether the frame limiter is off now. */
+ constructor(private readonly steps:readonly number[]=RESOLUTION_STEPS,start=Infinity,private readonly unlimited:()=>boolean=()=>false,
+  private readonly windowMs=3000,private readonly slowMs=1000/26,upAfterMs=30000,holdDownMs=60000,private readonly stallMs=1000,private readonly gain=.92){
   this.upAfter=upAfterMs;this.holdFor=holdDownMs;
+  const from=Math.max(1,start),level=steps.findIndex(step=>step<=from+1e-6);
+  if(level>0)this.level=level;
  }
  /** The share of the chosen resolution drawn now. */
- get scale(){return RESOLUTION_STEPS[this.level];}
+ get scale(){return this.steps[this.level];}
+ /** The median frame past which the game is behind at a step. */
+ private slowAt(level:number){return this.steps[level]>1&&this.unlimited()?SHARP_UNLIMITED_MS:this.slowMs;}
  /** A drawn frame at `now` (ms). Only frames in play count, and a stall (a load's hitch, over a second) is left out: a
   * quarter-second frame is a slow one, which a phone crawling in a car draws every time. The new scale when a window
   * changes it. */
@@ -33,11 +55,11 @@ export class DynamicResolution {
   return this.judge(median,windowMs);
  }
  private judge(median:number,windowMs:number):number|undefined{
-  const slow=median>this.slowMs,trying=this.trying;this.trying=undefined;
+  const slow=median>this.slowAt(this.level),trying=this.trying;this.trying=undefined;
   if(trying?.down&&slow&&median>trying.before*this.gain){
    // Fewer pixels did not quicken a game still behind: they are not what holds it back. Back up, and leave the
    // resolution be for a while, longer each time.
-   this.level--;this.holdDown=this.holdFor;this.holdFor*=2;this.keptUp=0;return this.scale;
+   this.level=trying.from;this.holdDown=this.holdFor;this.holdFor*=2;this.keptUp=0;return this.scale;
   }
   if(trying&&!trying.down&&slow){
    // The step up was too much: back down, and wait twice as long before the next.
@@ -45,11 +67,15 @@ export class DynamicResolution {
   }
   if(slow){
    this.keptUp=0;
-   if(this.level>=RESOLUTION_STEPS.length-1||this.holdDown>0)return;
-   this.trying={down:true,before:median};this.level++;return this.scale;
+   if(this.level>=this.steps.length-1||this.holdDown>0)return;
+   this.trying={down:true,before:median,from:this.level};
+   // Far behind while drawing sharp: straight to one pixel per CSS pixel, not a slow window at each step on the way.
+   const one=this.steps.indexOf(1);
+   this.level=median>2*this.slowAt(this.level)&&this.level<one?one:this.level+1;return this.scale;
   }
   this.keptUp+=windowMs;
-  if(this.level>0&&this.keptUp>=this.upAfter){this.trying={down:false,before:median};this.level--;this.keptUp=0;return this.scale;}
+  // A step up has to be able to keep its own pace: a game between the two paces would only go up and come back down.
+  if(this.level>0&&this.keptUp>=this.upAfter&&median<=this.slowAt(this.level-1)){this.trying={down:false,before:median,from:this.level};this.level--;this.keptUp=0;return this.scale;}
   return;
  }
 }

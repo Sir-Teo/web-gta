@@ -21,6 +21,11 @@ const LOAD_SENSITIVE = ['**/driveby-attack.spec.ts', '**/native-jetpack.spec.ts'
   '**/rotorcraft.spec.ts', '**/street-life.spec.ts', '**/cheat-monster-truck.spec.ts', '**/rhino-tank.spec.ts', '**/traffic-on-rails.spec.ts'];
 const baseURL = `http://127.0.0.1:${port}`;
 
+// PW_VIEWPORT=480x300 draws a smaller picture, for a machine that renders in software. At full size one of those runs
+// the game slower than real time, and specs that wait for something to happen in it fail for that alone. Specs that
+// compare pixels or place things on the screen are written for the full size.
+const [width, height] = (process.env.PW_VIEWPORT ?? '1440x900').split('x').map(Number);
+
 export default defineConfig({
   testDir: './tests/browser',
   timeout: 45000,
@@ -34,7 +39,7 @@ export default defineConfig({
   // A few interaction specs time their key presses against game time and can miss under four-page load; one retry
   // reruns them (reported as flaky, not hidden).
   retries: 1,
-  use: { baseURL, viewport: { width: 1440, height: 900 }, ...browser, screenshot: 'only-on-failure' },
+  use: { baseURL, viewport: { width, height }, ...browser, screenshot: 'only-on-failure' },
   // Specs that time key presses against game time (walking into a pickup, an idle after 20 s, a crew's fight) miss
   // under four-page load; `npm run test:browser` (scripts/test-browser.mjs) runs them after the rest, with the
   // machine to themselves. They are not a dependency of the parallel project: Playwright skips a dependent project

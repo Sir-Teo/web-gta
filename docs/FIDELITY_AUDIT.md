@@ -16546,3 +16546,46 @@ were kept.
 - **Not known**: whether the original also shoots while the hop is held with a drive-by weapon in hand. Left Ctrl, L1 and
   the phone's button still do, as before.
 - `bmx-hop-controls.spec.ts` had expected every fire input to hop. It recorded the port's behaviour and cited no source.
+
+## Missions that left the player standing (December 22, 2026)
+
+- **The bug**: MUSIC5's first visit ended with the player unable to move, for good. The script takes the controls and
+  ends without giving them back. Most of the mission scripts do: of 135 bodies, 15 turn the controls on in their own
+  cleanup, so the rest rely on the engine to.
+- **Now**: mission cleanup makes the player unsafe again (controls on, damage on) when the mission left him safe,
+  unless he is being restarted after death or arrest, which has a release of its own. MISSION_HAS_FINISHED had a special
+  case for one flying-school mission, which this replaces.
+- **Not known**: this is read from what the scripts depend on, and from the cleanup of the game before this one. The
+  original executable has not been checked.
+
+## A script's fire on a car, and what a script draws (December 22, 2026)
+
+- **Fire**: a fire a script started on a car was moved to the car's middle on every step. It now stays at the front
+  light, where the flames are drawn, which is where the fire-engine job's cannon has to reach.
+- **Shadows, lights and coronas** that a script asks for last until its next frame, 30 times a second. The browser took
+  them once per picture: over 30 pictures a second they flickered, and under 30 they were drawn on top of each other. They
+  are now held for every picture until the script's next frame.
+
+## Sharp pictures on dense screens (December 22, 2026)
+
+- **Desktop**: the game drew one pixel per CSS pixel, which a high-density screen shows blurred. It now draws the
+  screen's own density, up to twice and up to 4K's pixel count. **Display → Resolution** (shown on such screens) goes back
+  to the old picture.
+- **Its cost**: Adaptive resolution starts from the sharp picture. It steps down when the game falls behind 26 frames a
+  second, or 55 with the frame limiter off while the picture is sharper than one pixel per CSS pixel, and a game far
+  behind goes straight to one. Where it settles is remembered, so a slow machine does not start each session slow.
+- **Effects sized in pixels**: the underwater ripple, the film grain, the infrared glow and the sun's flares were sized by
+  the drawn picture, so a lower resolution made them larger. They are now sized by the screen.
+
+## The map and the mouse (December 22, 2026)
+
+- **The bug**: a browser grants the mouse capture (L) some time after it is asked. When the map had opened by then, the
+  mouse was held behind it, and closing or losing the capture put up the pause menu in its place. The cheat BGLUAWML, which has
+  an M and then an L in it, did this now and then. A capture granted over an open map, arsenal or menu is now let go.
+
+## What the failing browser tests were (December 22, 2026)
+
+Tests that failed on a machine drawing in software were each traced. Some only needed the game to keep up: they pass in
+a smaller window (`PW_VIEWPORT=480x300`). Others found the bugs above. The rest were faults of the tests: a car placed on
+the player, a mouse aimed at a fixed point outside the window, a civilian held still until the game took him to be stuck,
+a value read before the game had set it.

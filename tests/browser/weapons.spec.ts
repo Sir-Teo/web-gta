@@ -5,9 +5,6 @@ import {endStoryMission} from './freeRoam';
 
 test('a held weapon becomes usable after its interrupted download recovers',async({page})=>{
  test.setTimeout(90000);
- await page.goto('/');
- await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
- await endStoryMission(page);
  const base='public/play/world/';
  const manifest=JSON.parse(readFileSync(base+'manifest.json','utf8')) as StaticWorldManifest;
  const directory=readFileSync(base+manifest.archive.directory.file);
@@ -17,7 +14,11 @@ test('a held weapon becomes usable after its interrupted download recovers',asyn
  const range=manifest.ranges.find(range=>range.offset===animationOffset);
  expect(range).toBeDefined();
  const route=`**/play/world/${manifest.chunks[range!.chunk].file}`;
+ // Refused from the start: the chunk holds other files, so by free roam the game may already have it in memory.
  await page.route(route,request=>request.fulfill({status:503,body:'Temporarily unavailable'}));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
  const weapon=()=>page.evaluate(()=>(window as any).__game.state().weapons);
  await page.evaluate(()=>{
   const world=(window as any).__game.missionForProfiling().runtime.world;

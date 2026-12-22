@@ -2276,7 +2276,7 @@ export class ScmMission {
     this.coronaQueue.push({id,position:[x,y,z],size,color:[r&255,g&255,b&255],coronaType:coronaType&255,flareType:flareType&255,range:150,pullTowardsCamera:Math.fround(.2)});
    },
    // CShadows::StoreShadowToBeRendered reserves script slots before the dynamic ped and car submissions.
-   drawShadow:(type,x,y,z,angle,length,intensity,r,g,b)=>{const shadow=scriptShadow(type,x,y,z,angle,length,intensity,r,g,b);if(shadow)this.scriptShadows.store(shadow);},
+   drawShadow:(type,x,y,z,angle,length,intensity,r,g,b)=>{const shadow=scriptShadow(type,x,y,z,angle,length,intensity,r,g,b);if(shadow)this.shadowQueue.store(shadow);},
    addSmokeParticle:(x,y,z,vx,vy,vz,r,g,b,a,size,life)=>{this.host('addScriptSmokeParticle','ADD_SMOKE_PARTICLE')([x,y,z],[vx,vy,vz],r,g,b,a,size,life);},
    setGunshotSenseRangeForRiot2:range=>{this.runtime.game.gunshotSenseRangeForRiot2=Math.fround(range);},
    getCarBlockingCar:handle=>{const blocker=this.host('scriptVehicleBlockingCar','GET_CAR_BLOCKING_CAR')(this.liveVehicle(handle));return blocker?this.vehicles.handleOf(blocker.entity)??this.vehicles.handleFor(blocker.entity,blocker.model):-1;},
@@ -3141,6 +3141,13 @@ export class ScmMission {
     this.playerGroup.forceOrder(true,false);this.playerGroup.forceOrder(false,false);
     this.playerGroup.separationRange=120;
     this.world.playerGroupMissionCleanup?.();
+    // CPlayerInfo::MakePlayerSafe(false): the player gets his controls back however the mission left them. Few mission
+    // scripts do it themselves, and some end just after taking them (MUSIC5's first visit, DESERT5, DES10). Dying or being
+    // arrested has its own release (restoreAfterResurrection).
+    const game=this.runtime.game;
+    if((!this.playerControl||game.pads.playerSafe[0]||!game.playerInfo.canBeDamaged)&&!this.runtime.world?.isPlayerRestarting?.()){
+     this.releasePlayerControl();this.world.makePlayerSafe(false,10);
+    }
    },
    // The player's own car (not one the script made) answers from the host.
    vehicleModel:handle=>handle===PLAYER_VEHICLE_HANDLE?this.playerVehicle(handle).model:this.vehicles.modelOf(handle),
@@ -4893,15 +4900,23 @@ export class ScmMission {
   }
   if(best?.key!==undefined)this.world.setWorldObjectFlag?.(best.key,flag,state);
  }
- /** DRAW_CORONA's registrations since the host last took them: the host registers each with CCoronas that frame. */
+ /* What the scripts ask to be drawn for one frame. The original draws once per frame its scripts run; here a slow machine
+  * runs several script frames for one picture and a fast one draws several pictures for one, so each script frame's
+  * replaces the last's and every picture until the next shows it. */
+ /** DRAW_CORONA's registrations: the host registers each with CCoronas in every picture. */
  private coronaQueue:{id:number;position:[number,number,number];size:number;color:[number,number,number];coronaType:number;flareType:number;range?:number;pullTowardsCamera?:number}[]=[];
- takeScriptCoronas(){const out=this.coronaQueue;this.coronaQueue=[];return out;}
- private scriptShadows=new NativeScriptShadowQueue();
+ get scriptCoronas():ReadonlyArray<(typeof this.coronaQueue)[number]>{return this.coronaQueue;}
+ private shadowQueue=new NativeScriptShadowQueue();
+ get scriptShadows(){return this.shadowQueue.shadows;}
  private parkingNodes=new NativeParkingNodeSearch();
- takeScriptShadows(){return this.scriptShadows.take();}
- /** The point lights DRAW_LIGHT_WITH_RANGE asked for since the last frame took them. */
+ /** The point lights DRAW_LIGHT_WITH_RANGE asked for. */
  private lightQueue:{position:[number,number,number];radius:number;color:[number,number,number]}[]=[];
- takeScriptLights(){const out=this.lightQueue;this.lightQueue=[];return out;}
+ get scriptLights():ReadonlyArray<(typeof this.lightQueue)[number]>{return this.lightQueue;}
+ private clearFrameDrawing(){
+  this.shadowQueue.clear();
+  if(this.coronaQueue.length)this.coronaQueue=[];
+  if(this.lightQueue.length)this.lightQueue=[];
+ }
  private vehicleUpgradeId(model:number|string){
   return typeof model==='number'?model:this.world.vehicleUpgradeTables?.()?.upgradeId(model);
  }
@@ -6155,6 +6170,7 @@ export class ScmMission {
  }
  step(nowMs:number,timeStepMs:number){
   const previousMs=this.clockMs;this.clockMs=nowMs;if(timeStepMs>0)this.frameMs=timeStepMs;
+  this.clearFrameDrawing();
   if(this.stopped)return;
   if(this.pedsOnObjects.size)this.positionPedsOnObjects();
   this.highlights.clear();

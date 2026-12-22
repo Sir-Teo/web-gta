@@ -11,7 +11,7 @@ const fragmentShader=`uniform sampler2D raster;varying vec2 vUv;varying vec3 vTi
 void main(){vec3 c=texture2D(raster,vUv).rgb*vTint;c=mix(pow((c+.055)/1.055,vec3(2.4)),c/12.92,step(c,vec3(.04045)));gl_FragColor=vec4(c,0.);
  #include <colorspace_fragment>
 }`;
-/** The flare sprites of CCoronas::Render: 2D `coronastar` quads sized in raster pixels, additive and drawn without
+/** The flare sprites of CCoronas::Render: 2D `coronastar` quads sized in pixels of the screen, additive and drawn without
  * depth, right after the coronas. */
 export class NativeCoronaFlaresMesh {
  private mesh:THREE.Mesh<THREE.BufferGeometry,THREE.ShaderMaterial>;

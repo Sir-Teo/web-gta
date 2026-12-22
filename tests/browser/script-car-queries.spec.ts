@@ -19,10 +19,13 @@ test('a script car turns to face a point and reports its seats',async({page})=>{
  expect(await w('vehicleHeading',car)).toBeCloseTo(90,-1);
  const before=await w('vehiclePosition',car);
  // A point due north (script +y) is a heading of nothing; due east is 270.
- await w('turnVehicleToFaceCoord',car,before.x,before.y+20);
- const north=await w('vehicleHeading',car);expect(Math.min(north,360-north)).toBeLessThan(.5);
- await w('turnVehicleToFaceCoord',car,before.x+20,before.y);
- expect(await w('vehicleHeading',car)).toBeCloseTo(270,0);
+ // Read in the same instant: the springs turn the car a little as it settles.
+ const turn=(x:number,y:number)=>page.evaluate(({car,x,y})=>{
+  const world=(window as any).__game.missionForProfiling().runtime.world;
+  world.turnVehicleToFaceCoord(car,x,y);return world.vehicleHeading(car) as number;
+ },{car,x,y});
+ const north=await turn(before.x,before.y+20);expect(Math.min(north,360-north)).toBeLessThan(.5);
+ expect(await turn(before.x+20,before.y)).toBeCloseTo(270,0);
  const after=await w('vehiclePosition',car);
  expect(Math.hypot(after.x-before.x,after.y-before.y)).toBeLessThan(.5);
  // SET_CAR_COORDINATES to a ground-level point: the car stands on it, lifted by its model's base offset, keeping its

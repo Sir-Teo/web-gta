@@ -171,3 +171,21 @@ test('mission fire handles resolve to world entities before and during release',
  expect(live.fireOn(19)?.script).toBe(false);
  expect(live.fireOn(car)?.script).toBe(false);
 });
+
+test('a script fire on a car stays at the car’s flames between steps, where water can reach it',()=>{
+ const fires=new NativeFireManager(),target={kind:'vehicle' as const,key:'car'};
+ const record={key:3,position:at(10),strength:1,generations:5,target};
+ const world={nowMs:0,timeStep:1,random:()=>.9,cameraPosition:at(10),targetPosition:()=>at(10),vehicleFirePosition:()=>at(13)};
+ fires.syncScriptFires([record]);
+ expect(fires.active[0].position).toEqual(at(10));
+ fires.update(world);
+ // The next step's records name the car's middle; the flames are at its front light.
+ fires.syncScriptFires([record]);
+ expect(fires.active[0].position).toEqual(at(13));
+ expect(fires.extinguishPointWithWater(at(13.5),2,200,1/30)).toBe(true);
+ expect(fires.syncScriptFires([record])).toEqual([3]);
+ // Put on another car, it goes there at once.
+ fires.syncScriptFires([{...record,key:9}]);fires.update(world);
+ fires.syncScriptFires([{...record,key:9,position:at(40),target:{kind:'vehicle',key:'other'}}]);
+ expect(fires.active[0].position).toEqual(at(40));
+});

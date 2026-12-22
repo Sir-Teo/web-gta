@@ -1432,15 +1432,7 @@ const handlers:Record<string,ScmCommandHandler>={
  LOAD_SPECIAL_CHARACTER:(t,p,i)=>{game(t,i).specialCharacters.load(t.readInt(p[0]),t.text(p[1]),t);},
  UNLOAD_SPECIAL_CHARACTER:(t,p,i)=>{game(t,i).specialCharacters.unload(t.readInt(p[0]),t);},
  // The mission's own two reports, and the counters and timers it clears by number.
- MISSION_HAS_FINISHED:(t,_p,i)=>{
-  const g=game(t,i);g.missionFinished=true;
-  // These results fade in before cleanup, so cleanup's fade-out branch never releases the safe pad.
-  // Hand back controls once the mission has registered the pass and finished its results sequence.
-  const name=t.name.toUpperCase();
-  const hasResult=(name==='DESERT5'&&t.registeredMissionPass==='DESERT5')||(name==='DES10'&&t.registeredMissionPass==='DESER10');
-  if(t.usesMissionCleanup&&hasResult&&
-    g.pads.playerSafe[0]&&!t.doneDeathArrest&&!t.host?.world?.isPlayerRestarting?.())setPlayerControl(t,i,0,true);
- },
+ MISSION_HAS_FINISHED:(t,_p,i)=>{game(t,i).missionFinished=true;},
  // The mission-passed report keeps the key it names; the stat behind it is CStats::IncrementStat, which the
  // progress commands already reach, so this only records the key rather than guessing which stat it moves.
  // CStats::LastMissionPassedName, then the pass itself (reVC's REGISTER_MISSION_PASSED: MissionsPassed, which SA keeps as

@@ -139,13 +139,14 @@ export class NativePostEffects {
   positions.needsUpdate=true;uvs.needsUpdate=true;
  }
  /** One frame: the timecycle post-effect colours (bytes), the goggles, the extra multiplier, the frame's native steps,
-  * the game time and the camera's water state. */
- update(pass1:PostFxColour|undefined,pass2:PostFxColour|undefined,options:{vision?:VisionMode;laRiotsLightMult?:number;extraMult?:number;timeStep?:number;timeMs?:number;underwaterness?:number;waterDepth?:number;drawingBufferWidth?:number;drawingBufferHeight?:number}={}){
+  * the game time and the camera's water state. The ripple, the grain and the infrared growth are sized in pixels of the
+  * screen (`screenWidth` × `screenHeight`), so they look the same whatever `pixelRatio` the picture is drawn at. */
+ update(pass1:PostFxColour|undefined,pass2:PostFxColour|undefined,options:{vision?:VisionMode;laRiotsLightMult?:number;extraMult?:number;timeStep?:number;timeMs?:number;underwaterness?:number;waterDepth?:number;screenWidth?:number;screenHeight?:number;pixelRatio?:number}={}){
   const vision=options.vision??null;this.vision=vision;
   // iOS multiplies the grade coefficients by the darkness transmission before the framebuffer clamps them.
   const transmission=this.darknessFilter&&!vision?(255-this.darknessAlpha)/255:1;
   this.darknessTransmission=transmission;
-  const width=Math.max(1,options.drawingBufferWidth??this.size.width),height=Math.max(1,options.drawingBufferHeight??this.size.height);
+  const width=Math.max(1,options.screenWidth??this.size.width),height=Math.max(1,options.screenHeight??this.size.height),ratio=options.pixelRatio??1;
   this.updateUnderWater(options.underwaterness??0,options.waterDepth??0,options.timeMs??0,options.timeStep??1,width,height);
   let inPlace=false;
   if(this.colourFilterEnabled&&pass1&&pass2){
@@ -176,7 +177,7 @@ export class NativePostEffects {
    this.setQuad(this.nightTint,true,NIGHT_VISION_TINT);this.setGrain(this.nightGrain,NIGHT_VISION_GRAIN,width,height);
   }else{this.flashCount=NIGHT_VISION_SWITCH_ON_FX_TIME;this.flashDraws=0;this.flash.visible=false;this.nightTint.visible=false;this.nightGrain.visible=false;}
   if(vision==='infrared'){
-   for(const [i,quad] of this.infraredPasses.entries())this.setQuad(quad,true,INFRARED_COLOUR,1,infraredExpansions()[i]);
+   for(const [i,quad] of this.infraredPasses.entries())this.setQuad(quad,true,INFRARED_COLOUR,1,infraredExpansions()[i]*ratio);
    this.setQuad(this.infraredTint,true,INFRARED_TINT);this.setQuad(this.infraredMain,true,INFRARED_MAIN_COLOUR,100/255);
    this.setGrain(this.infraredGrain,INFRARED_GRAIN,width,height);
   }else{for(const quad of this.infraredPasses)quad.visible=false;this.infraredTint.visible=false;this.infraredMain.visible=false;this.infraredGrain.visible=false;}

@@ -9,7 +9,8 @@ test('the SWEET4 replay driver starts repositioning rather than idling above a G
  await endStoryMission(page);
  await page.evaluate(`window.__missionBotTick=${missionBotTick.toString()}`);
  const upper={x:1977,y:-1222},lower={x:1986.54,y:-1233.03};
- await page.evaluate(({x,y})=>(window as any).__game.placePlayer(x,25,-y),upper);
+ // Beside the car's place, not in it: a car made on top of him runs him over before he can be seated.
+ await page.evaluate(({x,y})=>(window as any).__game.placePlayer(x-4,25,-y),upper);
  await page.waitForFunction(({upper,lower})=>{
   const g=(window as any).__game,a=g.groundAt(upper.x,-upper.y,27),b=g.groundAt(lower.x,-lower.y,21);
   return a!==null&&b!==null&&a-b>3;

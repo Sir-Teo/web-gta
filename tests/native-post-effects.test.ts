@@ -59,7 +59,7 @@ test('an underwater redraw at the same game time keeps the last tint and ripple 
  const fx=new NativePostEffects();
  const ripple=fx.group.getObjectByName('Native underwater ripple') as import('three').Mesh<import('three').BufferGeometry,import('three').ShaderMaterial>;
  const uvVersion=()=>(ripple.geometry.getAttribute('uv') as import('three').BufferAttribute).version;
- const options={underwaterness:1,timeMs:100,drawingBufferWidth:640,drawingBufferHeight:448};
+ const options={underwaterness:1,timeMs:100,screenWidth:640,screenHeight:448};
  try{
   fx.update(undefined,undefined,{...options,timeStep:3});
   const tint=ripple.material.uniforms.colour.value.toArray();
@@ -68,7 +68,7 @@ test('an underwater redraw at the same game time keeps the last tint and ripple 
   fx.update(undefined,undefined,{...options,timeStep:0});
   expect(ripple.material.uniforms.colour.value.toArray()).toEqual(tint);
   expect(uvVersion()).toBe(version);
-  fx.update(undefined,undefined,{...options,timeStep:0,drawingBufferWidth:960,drawingBufferHeight:720});
+  fx.update(undefined,undefined,{...options,timeStep:0,screenWidth:960,screenHeight:720});
   expect(ripple.material.uniforms.colour.value.toArray()).toEqual(tint);
   expect(fx.snapshot().underwater.rows).toBe(20);
   expect(uvVersion()).toBeGreaterThan(version);
@@ -92,4 +92,22 @@ test('the colour filter scales the frame in place, with no copy of it, unless th
  // The goggles read the copied frame: the native passes over it, then.
  fx.update({r:128,g:64,b:32,a:128},{r:64,g:64,b:64,a:64},{vision:'nightvision'});
  expect(quads()).toMatchObject({'Native colour filter pass 1':true,'Native colour filter pass 2':true,'Native colour filter scale 1':false,'Native colour filter scale 2':false});
+});
+
+test('the vision and water effects cover the same share of the screen however many pixels it is drawn with',async()=>{
+ const {NativePostEffects}=await import('../src/render/NativePostEffects');
+ const look=(pixelRatio:number)=>{
+  const fx=new NativePostEffects(undefined,()=>.5),options={timeMs:100,screenWidth:1280,screenHeight:720,pixelRatio};
+  const named=(name:string)=>fx.group.getObjectByName(name) as import('three').Mesh<import('three').BufferGeometry,import('three').ShaderMaterial>;
+  try{
+   fx.update(undefined,undefined,{...options,vision:'infrared'});
+   // The growth is in the picture's own pixels, so its share of the screen is that over the ratio.
+   const growth=[1,2,3,4].map(i=>+(named(`Native infrared pass ${i}`).material.uniforms.expand.value/pixelRatio).toFixed(6));
+   const grain=named('Native infrared grain').material.uniforms.uvScale.value.toArray();
+   fx.update(undefined,undefined,{...options,underwaterness:1,timeStep:24});
+   return {growth,grain,ripple:[...named('Native underwater ripple').geometry.getAttribute('uv').array]};
+  }finally{fx.dispose();}
+ };
+ const one=look(1);expect(one.growth).toEqual([.3,.6,.9,1.2]);
+ expect(look(2)).toEqual(one);expect(look(.6)).toEqual(one);
 });

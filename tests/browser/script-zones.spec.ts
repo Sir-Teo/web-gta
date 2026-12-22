@@ -258,6 +258,8 @@ test('Village People holds the existing roster while active and writes its own r
  await page.keyboard.type('BGLUAWML',{delay:30});
  await expect.poll(read).toMatchObject({active:expect.arrayContaining(['villagePeople','bounty']),slots:start.slots});
  expect((await read()).active).not.toContain('everyoneArmed');
+ // The code's own M opened the map.
+ await expect(page.getByRole('region',{name:'San Andreas map',exact:true})).toBeVisible();
  await page.keyboard.press('KeyM');
  await expect(page.getByRole('region',{name:'San Andreas map',exact:true})).toBeHidden();
  await page.keyboard.type('ASBHGRB',{delay:30});
@@ -273,6 +275,7 @@ test('Village People holds the existing roster while active and writes its own r
  expect(active.hostile.length).toBeGreaterThan(start.hostile.length);
  await page.keyboard.type('BGLUAWML',{delay:30});
  await expect.poll(read).toMatchObject({active:['everyoneArmed'],slots:['wmycon','cwmyfr','army','lapdm1','bikerb',undefined,undefined,undefined]});
+ await expect(page.getByRole('region',{name:'San Andreas map',exact:true})).toBeVisible();
  await page.keyboard.press('KeyM');
  await expect.poll(async()=>(await read()).clock).not.toBe(start.clock);
 });

@@ -318,7 +318,7 @@ import {GangWars,GANG_COLOURS,attackBlipSprite,attackWaveComposition} from './si
 import {HeadlightBeams} from './render/HeadlightBeams';
 import {SearchlightBeams} from './render/SearchlightBeams';
 import {SPARK} from './simulation/fx/nativeFxEffects';
-import {FRAME_LIMITER_FPS,MENU_FPS,frameDue,readDisplaySettings,saveDisplaySettings,type DisplaySettings,type FramePacer} from './core/frameLimiter';
+import {FRAME_LIMITER_FPS,MENU_FPS,frameDue,readDisplaySettings,readSettledResolution,saveDisplaySettings,saveSettledResolution,type DisplaySettings,type FramePacer} from './core/frameLimiter';
 import {getUpClip,getUpBlockedBy,isFrontClip,stuckUnderCarDamage,GET_UP_CLEAR_RADIUS} from './ped/nativeGetUp';
 import {WaterCannon,initialCannonAim,stepFireTruckAim,cannonDirection,cannonEmission,CANNON_MODELS,CANNON_DEFAULT_NOZZLE,type CannonAim} from './simulation/nativeWaterCannon';
 import {initialTankTurret,stepTankTurret,stepTankTurretPad,tankShotDirection,tankDefaultMuzzle,TANK_FIRE_INTERVAL_MS,TANK_SHOT_RANGE,TANK_RECOIL,type TankTurret} from './simulation/nativeTankControl';
@@ -355,7 +355,7 @@ import {decodeNamedTextures} from './assets/modelTextures';
 import {NativeMovingFog} from './render/NativeMovingFog';
 import {playHornIfNecessary} from './simulation/nativeCarHorn';
 import {ACQUAINTANCE_EYE_HEIGHT,maxGroupMembers} from './simulation/nativePopulation';
-import {Frustum,Matrix4,Object3D,Quaternion,Sphere,Vector2,Vector3} from 'three';
+import {Frustum,Matrix4,Object3D,Quaternion,Sphere,Vector3} from 'three';
 import {StuntJumps} from './simulation/StuntJumps';
 /** Reused aim-direction scratch: WeaponSystem.tick copies it, fire/driveby read it synchronously. */
 const scratchAim = new Vector3();
@@ -522,7 +522,7 @@ import {stickSteering} from './input/stickSteering';
 import {touchHaptic} from './input/haptics';
 import {roadShake,thunderShake} from './engine/nativePadShakes';
 import {TouchQuality,QUALITY_PRESETS,devicePreset,type QualityContext} from './core/autoQuality';
-import {DynamicResolution,scaledRatio} from './core/dynamicResolution';
+import {DynamicResolution,desktopSteps,scaledRatio,sharpRatio} from './core/dynamicResolution';
 /** The player's blob among the peds' (their ids are their own, from 0). */
 const PLAYER_SHADOW_ID=-1;
 import {fireGlow,missileGlow} from './combat/nativeFireGlow';
@@ -2550,7 +2550,6 @@ async function boot() {
    }
   };
   const scriptShadows=new NativeScriptShadows(render.scene);
-  let scriptShadowFrameAt=-1,scriptShadowFrame:import('./render/nativeScriptShadow').ScriptShadow[]=[];
   worldFx.collisionSources=()=>importedScene?.sources;weapons.fires.onSteam=(p,rise)=>worldFx.fireSteam([p.x,p.y,p.z],rise);weapons.fires.waterMultiplier=()=>iosWaterExtinguishMultiplier(mission?.runtime.headName,mission?.runtime.secondName);weapons.fires.frameCounter=()=>gameFrameCounter;worldFx.waterLevel=(x,y)=>render.lighting.water.levels?.level(x,y);
   weapons.waterLevel=(x,y,z,touchingWater)=>render.lighting.water.levels?.level(x,y,z,touchingWater);
   void afterStartPackage.then(()=>worldFx.load(new URL(`${import.meta.env.BASE_URL}play/world/`,location.href).href)).then(()=>{if(alive&&worldFx.ready)weapons.fx=worldFx;}).catch(error=>{worldFx.error=String(error);});
@@ -3151,8 +3150,8 @@ async function boot() {
      colourFilterState.extraMult=screenExtraMult(colourFilterState.extraMult,light,timeStep);
      const {underwaterness,depth:waterDepth}=render.lighting.cameraWater;
      weather.underwaterness=underwaterness;render.lighting.skyWeather.cloudCoverage=weatherStarted?weather.cloudCoverage:0;
-     const gl=render.renderer.getContext();
-     postEffects.update(postFx?.pass1,postFx?.pass2,{vision:(weapons.vision??null) as VisionMode,extraMult:colourFilterState.extraMult,timeStep,timeMs:gameTimeMs,underwaterness,waterDepth,drawingBufferWidth:gl.drawingBufferWidth,drawingBufferHeight:gl.drawingBufferHeight});}
+     const screen=render.screenSize;
+     postEffects.update(postFx?.pass1,postFx?.pass2,{vision:(weapons.vision??null) as VisionMode,extraMult:colourFilterState.extraMult,timeStep,timeMs:gameTimeMs,underwaterness,waterDepth,screenWidth:screen.width,screenHeight:screen.height,pixelRatio:render.renderer.getPixelRatio()});}
     // CTimeCycle::m_FogReduction, stepped once a frame with the colours.
     // It moves by one per CTimeCycle::CalcColoursForPoint, once a 30 fps game frame.
     {const frame=gameFrameCounter,steps=Math.min(6,Math.max(0,frame-lastFogFrame));lastFogFrame=frame;
@@ -3295,14 +3294,14 @@ async function boot() {
       pools.push({id:0x5c1000+i,position:[sp.x,sp.y,sp.z+5],size:0,color:[Math.trunc(k*200),Math.trunc(k*200),Math.trunc(k*255)],intensity:Math.trunc(k*128),maxHeight:15,front,side,maxDistance:25});
      });
      const scene=importedScene;searchlightPools.frame(pools,cam,scene?footprint=>scene.shadowReceivers(footprint):undefined,render.lighting.sunTexture.poolTexture);}
-        // DRAW_LIGHT_WITH_RANGE's lights, for this frame.
-        const scriptLights=mission?.takeScriptLights()??[];
+        // DRAW_LIGHT_WITH_RANGE's lights.
+        const scriptLights=mission?.scriptLights??[];
         localLights.addLights(scriptLights,cam);
         localLights.addLights(pointLights,cam);
         pointLights.push(...scriptLights);
         // Script coronas are reflected in wet roads without an obstacle check. The weapon-shop variant
         // supplies its own native range and camera pull.
-        for(const c of mission?.takeScriptCoronas()??[])coronas.register({id:c.id,color:c.color,intensity:255,position:c.position,size:c.size,range:c.range??450,flareType:c.flareType,reflection:true,coronaType:c.coronaType,pullTowardsCamera:c.pullTowardsCamera},cam);
+        for(const c of mission?.scriptCoronas??[])coronas.register({id:c.id,color:c.color,intensity:255,position:c.position,size:c.size,range:c.range??450,flareType:c.flareType,reflection:true,coronaType:c.coronaType,pullTowardsCamera:c.pullTowardsCamera},cam);
         const scene=importedScene;lightPools.frame([...pools,...glow.pools],cam,footprint=>scene.shadowReceivers(footprint),render.lighting.sunTexture.poolTexture);
         // DoVehicleLights submits directional sources for entities and separate reflection pools for the road.
         const twinPools:import('./world/nativeEntityLights').LightPool[]=[],singlePools:import('./world/nativeEntityLights').LightPool[]=[];
@@ -3349,7 +3348,7 @@ async function boot() {
           const at:[number,number,number]=[t.x,-t.z,t.y];
           carPools.push(...extraPlayerShadows({position:at,forward:[f.x,-f.z],right:[rt.x,-rt.z],upZ:up.y,boundsMin:bounds.min as [number,number,number],boundsMax:bounds.max as [number,number,number]},at,pointLights,strength));
         }
-        if(scriptShadowFrameAt!==gameTimeMs){scriptShadowFrameAt=gameTimeMs;scriptShadowFrame=mission?.takeScriptShadows()??[];}
+        const scriptShadowFrame=mission?.scriptShadows??[];
         limitStoredShadows(scriptShadowFrame,pedPools,carPools);
         pedShadows.frame(pedPools,cam,footprint=>scene.shadowReceivers(footprint),render.lighting.sunTexture.extraTexture('shad_ped'));
         extraCarShadows.frame(carPools,cam,footprint=>scene.shadowReceivers(footprint),render.lighting.sunTexture.extraTexture('shad_car'));
@@ -3388,7 +3387,7 @@ async function boot() {
           if(!screen||screen.depth>=c.farClip||blocked(position))continue;
           const flare=coronaFlares(c.flareType,[screen.x*2-1,1-screen.y*2],c.color,c.faded);worldFlareSprites+=flare.length;sprites.push(...flare);
         }
-        coronaFlaresMesh.frame(sprites,render.renderer.getDrawingBufferSize(flareRaster),render.lighting.sunTexture.texture);
+        coronaFlaresMesh.frame(sprites,render.screenSize,render.lighting.sunTexture.texture);
       }
       // CTaskSimpleJetPack::RenderJetPack: the pack follows the ped's arm bone, and DoJetPackEffect keeps a `jetpack`
       // flame on each jet ball, at the thrust's key time.
@@ -3578,7 +3577,7 @@ async function boot() {
     return {position:[cam.position.x,-cam.position.z,cam.position.y],view:q=>{const x=q[0],y=q[2],z=-q[1];return {x:m[0]*x+m[4]*y+m[8]*z+m[12],y:m[1]*x+m[5]*y+m[9]*z+m[13],z:-(m[2]*x+m[6]*y+m[10]*z+m[14])};},tanHalfWidth:1/p[0],tanHalfHeight:1/p[5],width:Math.max(1,elementSize(canvas).width),height:Math.max(1,elementSize(canvas).height),fov:render.fov};},movingFog=new NativeMovingFog(render.scene),birdsMesh=new NativeBirdsMesh(render.scene);
   /** CCoronas for the world's 2d effect lights, and the frame clock their flashing reads. */
   const coronaReflections=new NativeCoronaReflections(render.scene);let coronaReflectionCandidates=0;
-  const coronaFlaresMesh=new NativeCoronaFlaresMesh(render.scene),flareRaster=new Vector2(),flareRay=new Vector3();let flareSun:[number,number]|null=null,worldFlareSprites=0;
+  const coronaFlaresMesh=new NativeCoronaFlaresMesh(render.scene),flareRay=new Vector3();let flareSun:[number,number]|null=null,worldFlareSprites=0;
   const coronas=new NativeCoronas(),worldCoronas=new NativeWorldCoronas(render.scene),lightPools=new NativeLightPools(render.scene);let coronaFrame=0,coronaElapsed=0,volumetricCloudElapsed=0,escalatorElapsed=0,escalatorVersion=-1,escalatorScene:unknown,poolScene:unknown,poolCollisionRevision=-1;
   /** C3dMarkers and its diamond_3 instances; `debugMarkers` are cones a test places every frame. */
   const markers3d=new Native3dMarkers(),markersMesh=new Native3dMarkersMesh(render.scene),debugMarkers:[number,number,number][]=[];
@@ -3630,14 +3629,25 @@ async function boot() {
   hud.bindAudio(sound.settings, settings => sound.setSettings(settings));
   // The PC original's frame limiter (on by default): display frames pace at 30 a second over the 60 Hz simulation.
   const display=readDisplaySettings(),pacer:FramePacer={lastDrawn:0};
-  // A weak laptop falls behind as a phone does. Its Adaptive resolution setting steers the same steps, from the one pixel
-  // per CSS pixel a desktop draws. A touch screen has the setting in its own panel, over the resolution chosen there.
-  const newDesktopResolution=()=>!touchScreen&&!navigator.webdriver&&display.dynamicResolution?new DynamicResolution():undefined;
+  // A desktop draws its screen's own density, or one pixel per CSS pixel with the Resolution setting at Standard, and its
+  // Adaptive resolution setting steps down from there while the game falls behind, as a phone's does. A touch screen has
+  // both settings in its own panel.
+  const desktopRatio=()=>display.resolution==='high'?sharpRatio(devicePixelRatio,render.screenSize.width,render.screenSize.height):1;
+  let desktopSharp=desktopRatio();
+  const newDesktopResolution=()=>!touchScreen&&!navigator.webdriver&&display.dynamicResolution?new DynamicResolution(desktopSteps(desktopSharp),readSettledResolution(),()=>!display.frameLimiter):undefined;
   let desktopResolution=newDesktopResolution();
-  hud.element.querySelector<HTMLElement>('#display-dynamic-resolution-row')!.hidden=touchScreen;
+  const showDesktopResolution=()=>{hud.element.querySelector<HTMLElement>('#display-dynamic-resolution-row')!.hidden=touchScreen;
+   hud.element.querySelector<HTMLElement>('#display-resolution-row')!.hidden=touchScreen||devicePixelRatio<=1;};
+  showDesktopResolution();
+  /** A change of setting, of window size or of the screen's density (a zoom, or the window dragged to another screen). */
+  const desktopResolutionChanged=()=>{desktopSharp=desktopRatio();desktopResolution=newDesktopResolution();applyResolution();};
   // The Display settings' Radar (FrontEndMenuManager.m_nRadarMode) is the HUD radar's.
-  const displayChanged=(settings:DisplaySettings)=>{const adaptive=display.dynamicResolution;Object.assign(display,settings);
-   if(adaptive!==display.dynamicResolution&&!touchScreen){desktopResolution=newDesktopResolution();applyResolution();}saveDisplaySettings(display);navigation?.setRadarMode(display.radarMode);};
+  const displayChanged=(settings:DisplaySettings)=>{const {dynamicResolution,resolution}=display;Object.assign(display,settings);
+   if(!touchScreen&&(dynamicResolution!==display.dynamicResolution||resolution!==display.resolution)){
+    // A change of resolution is the player's: what the last one settled at no longer counts.
+    if(resolution!==display.resolution)saveSettledResolution(undefined);
+    desktopResolutionChanged();}
+   saveDisplaySettings(display);navigation?.setRadarMode(display.radarMode);};
   hud.bindDisplay(display,displayChanged);navigation?.setRadarMode(display.radarMode);
   // Apply the same 60 ms catch-up limit to every touch session. Desktop retains the 100 ms default.
   const clock = new FixedClock(touchScreen?NATIVE_MAX_FRAME_SECONDS:undefined);
@@ -4745,7 +4755,7 @@ async function boot() {
   // The touch settings' Resolution: the screen's own density, up to twice the CSS pixel, when asked for; under it a
   // step of the adaptive resolution while the game falls behind (not under automation, whose pictures are compared).
   const quality=touch&&!navigator.webdriver?new TouchQuality(touchSettings):undefined;
-  function applyResolution(){render.setPixelRatio(touch?scaledRatio(resolutionRatio(touchSettings.resolution,devicePixelRatio),quality?.scale??1):scaledRatio(1,desktopResolution?.scale??1));}
+  function applyResolution(){render.setPixelRatio(touch?scaledRatio(resolutionRatio(touchSettings.resolution,devicePixelRatio),quality?.scale??1):desktopResolution?.scale??desktopSharp);}
   // A taken pad shake, felt: a played pad rumbles for its time at its strength; a touch screen vibrates for half of it,
   // as the iOS port halves StartShake's time for a phone (an iPhone ticks once).
   const touchShake=touch?touchHaptic():undefined;
@@ -4792,7 +4802,8 @@ async function boot() {
   // A touch screen's help is the iOS port's wording of it ("Tap ENTER to use this machine"), its own chunk, fetched beside
   // the touch controls.
   if(touch)void import('./assets/touchGxtText').then(({TOUCH_GXT_TEXT})=>{setTouchText(TOUCH_GXT_TEXT);hud.refreshHelp();}).catch(error=>console.warn('Touch help text unavailable.',error));
-  if(touch){document.documentElement.classList.add('touch');useTouchControlNames(true,touchSettings.steering);applyResolution();
+  applyResolution();
+  if(touch){document.documentElement.classList.add('touch');useTouchControlNames(true,touchSettings.steering);
    // The pause menu's Controls panel holds the touch settings.
    // Adjust controls leaves the menu for the buttons themselves, the game still held, and comes back to it on Done.
    // A script menu's line takes a tap on a touch screen, as the port's menus do: a tap lights it, and a tap on the lit
@@ -5085,9 +5096,11 @@ async function boot() {
   if(touch){window.addEventListener('popstate',onPopState);document.addEventListener('fullscreenchange',onFullscreenChange);upright!.addEventListener('change',onUpright);}
   // Losing the pointer lock pauses the game, except when an overlay let it go so its controls can be clicked.
   const onLockChange = () => {
-    if (document.pointerLockElement) { overlayReleasedLock = false; return; }
+    const overlay = !!navigation?.open || arsenal.open;
+    // The browser grants a lock some time after it is asked for: the map can have opened since, and needs the pointer.
+    if (document.pointerLockElement) { overlayReleasedLock = false; if (overlay || paused) releaseLockForOverlay(); return; }
     if (!started) return;
-    if (overlayReleasedLock) { overlayReleasedLock = false; return; }
+    if (overlayReleasedLock || overlay) { overlayReleasedLock = false; return; }
     lockLostAt = performance.now(); pause();
   };
   document.addEventListener('pointerlockchange', onLockChange);
@@ -5843,12 +5856,13 @@ async function boot() {
       input.dropPresses();
       return;
     }
+    if(!touchScreen&&desktopSharp!==desktopRatio()){showDesktopResolution();desktopResolutionChanged();}
     // Measure play on foot, at the wheel and in the air separately. Held frames do not steer mobile quality.
     if(quality?.active||desktopResolution){const scene=!!mission&&(mission.runtime.game.cutscene.running||mission.runtime.game.widescreenOn);
      const playing=started&&!menuHeld&&!streamingPaused()&&!interiorTransfer&&!scene&&document.visibilityState==='visible';
      const context:QualityContext=fleet?.occupiedPlane?'aircraft':fleet?.occupiedTrain||worldCar?.occupied||fleet?.occupied||fleet?.occupiedBike||fleet?.occupiedBoat||playerPassenger?'vehicle':'foot';
      const change=quality?quality.frame(now,playing,context,touchSettings):desktopResolution?.frame(now,playing)!==undefined?'resolution':undefined;
-     if(change==='resolution')applyResolution();
+     if(change==='resolution'){applyResolution();if(desktopResolution)saveSettledResolution(desktopResolution.scale);}
      else if(change)applyMeasuredQuality(change);}
     // Pad shake requests expire during gameplay and follow the user's vibration setting.
     {const pads=mission?.runtime.game.pads;if(pads){pads.useVibration=touch?touchSettings.vibration:true;pads.cutsceneRunning=!!mission?.runtime.game.cutscene.running;

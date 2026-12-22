@@ -341,9 +341,10 @@ test('the fire truck job names a burning car and pays when the cannon puts it ou
  await expect.poll(fire,{timeout:60000}).not.toBeNull();
  const burning=(await fire())!;expect(burning.fires).toBeGreaterThan(0);
  const before=await mission(page);
+ // The flames sit at the car's front light, metres from its middle when it stands across the road.
  // The reported car may be uphill. Keep the truck parked and aim above the fire to allow for the water's drop.
  const aim=()=>page.evaluate(car=>{
-  const g=(window as any).__game,m=g.missionForProfiling(),fire=m.scriptFires()[0]?.position;
+  const g=(window as any).__game,m=g.missionForProfiling(),fire=g.weapons().fires.fires.find((f:any)=>f.active&&f.script)?.position;
   const nozzle=m.vehicles.entity(car)?.car.frameWorldPosition('misc_a');
   if(!fire||!nozzle)return;
   const view=g.render(),distance=Math.hypot(nozzle.x-fire.x,nozzle.z+fire.y);

@@ -206,9 +206,7 @@ export class GameRenderer {
     // Native PS2-era presentation uses blob shadows (NativeCharacterShadow), not
     // real-time shadow maps. Shadow maps over thousands of streamed placements
     // are the dominant frame cost; keep them off for both fidelity and speed.
-    // Pixel ratio is capped at 1: native raster output is low-res upscaled, and
-    // 1.5x on retina multiplies fragment work without matching reference detail.
-    // A phone's touch settings may ask for more (setPixelRatio).
+    // One pixel per CSS pixel until the host has read the screen and the player's settings (setPixelRatio).
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(1);
     // three.js reads every new program's link status and info logs back when it compiles it, a synchronous wait on the
@@ -238,13 +236,14 @@ export class GameRenderer {
     saveCameraSettings(this.cameraSettings);
     return this.cameraSettings[key];
   }
-  /** Draws at `ratio` device pixels per CSS pixel (the touch settings' Resolution). */
+  /** Draws at `ratio` device pixels per CSS pixel. */
   setPixelRatio(ratio: number) {
     if (this.renderer.getPixelRatio() === ratio) return;
     this.renderer.setPixelRatio(ratio); this.resize();
   }
-  /** The size resize() last gave the renderer (CSS pixels), which a change of field of view projects with. */
   private readonly drawSize = new THREE.Vector2();
+  /** The size resize() last gave the renderer, in CSS pixels. */
+  get screenSize() { return this.renderer.getSize(this.drawSize); }
   resize() {
     const w = Math.max(1, this.canvas.clientWidth), h = Math.max(1, this.canvas.clientHeight);
     this.renderer.setSize(w, h, false); applyWindowedCameraProjection(this.camera,w,h,this.sourceFov);
@@ -439,7 +438,7 @@ export class GameRenderer {
     this.zoomInput.notch=0;input.pinch=1;
     // Process_Rocket's near clip plane is 0.15.
     const near=this.scriptNearClip??bumperNear??(fp&&isRocketMode(fp)?.15:.08);
-    if(fov!==this.sourceFov||near!==this.camera.near){this.sourceFov=fov;this.camera.near=near;applyWindowedCameraProjection(this.camera,Math.max(1,this.renderer.getSize(this.drawSize).x),Math.max(1,this.drawSize.y),fov);}
+    if(fov!==this.sourceFov||near!==this.camera.near){this.sourceFov=fov;this.camera.near=near;const {width,height}=this.screenSize;applyWindowedCameraProjection(this.camera,Math.max(1,width),Math.max(1,height),fov);}
     // Aim unprojects the crosshair before WebGLRenderer can update the camera's world matrix.
     this.camera.updateMatrixWorld();
     this.renderedFirstPerson=this.fixedCamera||this.bumperView?undefined:fp;

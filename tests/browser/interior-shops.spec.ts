@@ -42,9 +42,15 @@ test('CJ buys a pistol over the Ammu-Nation counter',async({page})=>{
  await expect.poll(async()=>(await shop(page)).menu,{timeout:30000}).toBe(true);
  expect((await shop(page)).miniGame).toBe(true);
  // CMenuSystem's highlight sound: a move down the menu plays FRONTEND_MENU's pair (slot 1), and a move back up.
- const menuSounds=()=>page.evaluate(()=>(window as any).__game.state().audio.native?.slots[1]??0);
+ // Counted as they start: the pair lasts about 160 ms, which a look at the playing sounds can miss.
+ await page.evaluate(async()=>{
+  const path='/src/audio/native/NativeSoundManager.ts',{NativeSoundManager}=await import(path),proto=NativeSoundManager.prototype,play=proto.playSound;
+  (window as any).__menuSounds=0;
+  proto.playSound=function(p:any){const sound=play.call(this,p);if(sound&&p.slot===1)(window as any).__menuSounds++;return sound;};
+ });
+ const menuSounds=()=>page.evaluate(()=>(window as any).__menuSounds);
  await tap(page,'KeyS');
- await expect.poll(menuSounds,{timeout:3000,intervals:[25]}).toBeGreaterThan(0);
+ await expect.poll(menuSounds,{timeout:3000}).toBeGreaterThan(0);
  await page.waitForTimeout(600);await tap(page,'KeyW');await page.waitForTimeout(600);
  // Sprint is the script's cross button: Pistols, then the 9mm, then buy it.
  for(let presses=0;presses<6&&(await shop(page)).money===5000;presses++){await tap(page,'ShiftLeft');await page.waitForTimeout(1500);}
@@ -230,7 +236,7 @@ test('the Ganton gym bench takes CJ for a set',async({page})=>{
   const counters=(window as any).__game.missionForProfiling().runtime.game.onscreenTimer.counters;
   return Number(counters.find((c:any)=>c.enabled&&c.textKey==='GYM1_2')?.displayed??0);
  });
- await page.mouse.move(750,450);
+ {const {width,height}=page.viewportSize()!;await page.mouse.move(width/2,height/2);}
  for(let i=0;i<18&&await reps()<2;i++){
   await page.keyboard.press('ShiftLeft',{delay:90});
   await page.waitForTimeout(35);

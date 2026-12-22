@@ -224,7 +224,7 @@ async function fightNearbyEscorts(page:Page){
    }
    if(battle.aim!==firing){
     firing=battle.aim;
-    if(firing){await page.mouse.move(750,420);await page.mouse.down({button:'right'});await page.keyboard.down('ControlLeft');}
+    if(firing){const {width,height}=page.viewportSize()!;await page.mouse.move(width/2,height/2);await page.mouse.down({button:'right'});await page.keyboard.down('ControlLeft');}
     else{await page.keyboard.up('ControlLeft');await page.mouse.up({button:'right'});}
    }
    await page.waitForTimeout(270);

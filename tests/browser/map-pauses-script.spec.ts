@@ -69,3 +69,31 @@ test.describe('mobile overlay timing',()=>{
   expect(errors).toEqual([]);
  });
 });
+
+test('a map opened while the browser is still capturing the mouse stays open with the mouse free',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ // L asks for the mouse. The browser may take a while to grant it; here it does so only once the map is up.
+ await page.evaluate(()=>{
+  const canvas=document.querySelector<HTMLCanvasElement>('canvas.world')!,ask=canvas.requestPointerLock.bind(canvas);
+  canvas.requestPointerLock=(async(...args:any[])=>{
+   while(!(window as any).__mapUp)await new Promise(resolve=>setTimeout(resolve,20));
+   (window as any).__granted=true;return (ask as any)(...args);
+  }) as typeof canvas.requestPointerLock;
+ });
+ const map=page.getByRole('region',{name:'San Andreas map',exact:true});
+ await page.keyboard.press('KeyL');await page.keyboard.press('KeyM');
+ await expect(map).toBeVisible();
+ await page.evaluate(()=>{
+  (window as any).__locks=[];
+  // On its way down, before the game's own listener can let the mouse go again.
+  addEventListener('pointerlockchange',()=>(window as any).__locks.push(!!document.pointerLockElement),true);
+  (window as any).__mapUp=true;
+ });
+ await expect.poll(()=>page.evaluate(()=>(window as any).__locks)).toEqual([true,false]);
+ await expect(map).toBeVisible();
+ await page.keyboard.press('KeyM');await expect(map).toBeHidden();
+ expect(await page.evaluate(()=>(window as any).__game.state().paused)).toBe(false);
+});

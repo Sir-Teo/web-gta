@@ -335,18 +335,22 @@ test('a mission actor that opts out of loading collision stays put when the road
    return {x,y,z,health:p.health,loaded:g.sim.collisionLoaded(x,z),waiting:!!p.collisionWait};
   })};
  },handles);
- const before=await read();
+ // Standing still, their feet at rest on the road.
+ let before=await read();
+ await expect.poll(async()=>{const last=before;before=await read();return before.time>last.time&&JSON.stringify(before.rows)===JSON.stringify(last.rows);},{timeout:20000,intervals:[1500]}).toBe(true);
  await page.evaluate(h=>{
   const w=(window as any).__game.missionForProfiling().runtime.world;
   w.setPedLoadsCollision(h,false);w.setPedCoordinates(1,321.52,2502.31,17.5);
  },handles[0]);
- await expect.poll(async()=>(await read()).rows[0].loaded,{timeout:30000}).toBe(false);
+ await expect.poll(async()=>(await read()).rows.every(p=>p.waiting&&!p.loaded),{timeout:30000}).toBe(true);
  const unloaded=await read();
  await expect.poll(async()=>(await read()).time,{timeout:20000}).toBeGreaterThan(unloaded.time+3000);
  const after=await read();
 
  for(let i=0;i<handles.length;i++){
-  expect(after.rows[i]).toEqual({...before.rows[i],waiting:true,loaded:false});
+  // Not moved at all while the road is out, nor more than the last of their settling before it went.
+  expect(after.rows[i]).toEqual(unloaded.rows[i]);
+  expect(after.rows[i]).toEqual({...before.rows[i],y:expect.closeTo(before.rows[i].y,2),waiting:true,loaded:false});
  }
  await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,2510,-1680,13.5));
  await expect.poll(async()=>(await read()).rows.every(p=>p.loaded&&!p.waiting),{timeout:30000}).toBe(true);

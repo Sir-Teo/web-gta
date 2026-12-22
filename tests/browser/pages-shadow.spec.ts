@@ -10,7 +10,7 @@ for(const [area,name] of [['grove-street','Grove Street']]){
   await page.goto(`/?area=${area}`);await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
   const state=()=>page.evaluate(()=>(window as any).__game.state());
   const pixels=()=>page.evaluate(()=>(window as any).__game.shadowPixelProbe());
-   await expect.poll(async()=>{const s=await state();return s.player.grounded&&!s.terrainHold&&s.fadeAlpha===0;}).toBe(true);
+   await expect.poll(async()=>{const s=await state();return s.player.grounded&&!s.terrainHold&&s.fadeAlpha===0;},{timeout:30000}).toBe(true);
   await expect.poll(async()=>(await state()).nativeShadow.intensity).toBe(100);
   const start=await state();const first=await pixels();
   expect(first.changed).toBeGreaterThan(100);expect(first.brightened).toBe(0);expect(first.maxDarkening).toBeGreaterThan(0);

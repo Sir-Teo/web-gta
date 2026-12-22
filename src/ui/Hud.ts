@@ -235,11 +235,11 @@ export class Hud {
     mute.checked = values.muted; mute.onchange = () => { values.muted = mute.checked; update({ ...values }); };
   }
   /** The frame limiter, subtitles and radar mode (FrontEndMenuManager.m_bPrefsFrameLimiter, m_bShowSubtitles and
-   * m_nRadarMode). */
+   * m_nRadarMode), and the browser's own resolution settings. */
   bindDisplay(settings: DisplaySettings, update: (settings: DisplaySettings) => void) {
-    const limiter = this.element.querySelector<HTMLInputElement>('#display-frame-limiter')!, subtitles = this.element.querySelector<HTMLInputElement>('#display-subtitles')!, radar = this.element.querySelector<HTMLSelectElement>('#display-radar')!, resolution = this.element.querySelector<HTMLInputElement>('#display-dynamic-resolution')!;
-    limiter.checked = settings.frameLimiter; subtitles.checked = settings.subtitles; radar.value = settings.radarMode; resolution.checked = settings.dynamicResolution;
-    limiter.onchange = subtitles.onchange = radar.onchange = resolution.onchange = () => update({ frameLimiter: limiter.checked, subtitles: subtitles.checked, radarMode: radar.value === 'blips' || radar.value === 'off' ? radar.value : 'map', dynamicResolution: resolution.checked });
+    const limiter = this.element.querySelector<HTMLInputElement>('#display-frame-limiter')!, subtitles = this.element.querySelector<HTMLInputElement>('#display-subtitles')!, radar = this.element.querySelector<HTMLSelectElement>('#display-radar')!, adaptive = this.element.querySelector<HTMLInputElement>('#display-dynamic-resolution')!, resolution = this.element.querySelector<HTMLSelectElement>('#display-resolution')!;
+    limiter.checked = settings.frameLimiter; subtitles.checked = settings.subtitles; radar.value = settings.radarMode; adaptive.checked = settings.dynamicResolution; resolution.value = settings.resolution;
+    limiter.onchange = subtitles.onchange = radar.onchange = adaptive.onchange = resolution.onchange = () => update({ frameLimiter: limiter.checked, subtitles: subtitles.checked, radarMode: radar.value === 'blips' || radar.value === 'off' ? radar.value : 'map', resolution: resolution.value === 'standard' ? 'standard' : 'high', dynamicResolution: adaptive.checked });
   }
   audioStatus(state: { unavailable: boolean; failed: number; loaded: boolean }) {
     const text = state.unavailable ? 'Sound is unavailable in this browser.' : state.failed ? 'Some sounds could not load. Gameplay remains available.' : state.loaded ? '' : 'Sounds load when you begin playing.';

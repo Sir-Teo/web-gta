@@ -37,6 +37,17 @@ test('the sun draws its lens flare when it is on screen',async({page})=>{
  // The sprite is warm: it adds far more red than blue.
  expect(lit[0]-dark[0]).toBeGreaterThan(10);
  expect(lit[0]-dark[0]).toBeGreaterThan(lit[2]-dark[2]);
+ // Drawn with more pixels or fewer, each sprite covers the same share of the screen.
+ const widths=await page.evaluate(async()=>{
+  const game=(window as any).__game,r=game.render(),extent=()=>[...r.scene.getObjectByName('Native corona flares').geometry.getAttribute('extent').array.slice(0,26*8)] as number[],out:number[][]=[];
+  for(const ratio of [1,2,.6]){
+   r.setPixelRatio(ratio);const from=r.renderer.info.render.frame;
+   for(let i=0;i<600&&r.renderer.info.render.frame<from+3;i++)await new Promise(done=>requestAnimationFrame(done));
+   out.push(extent());
+  }
+  r.setPixelRatio(1);return out;
+ });
+ expect(widths[0].some(v=>v>0)).toBe(true);expect(widths[1]).toEqual(widths[0]);expect(widths[2]).toEqual(widths[0]);
  await page.screenshot({path:'artifacts/native-corona-flares.png'});
  // Facing away from the sun leaves none.
  await page.evaluate(h=>(window as any).__game.turnPlayer(h),found*Math.PI/6+Math.PI);

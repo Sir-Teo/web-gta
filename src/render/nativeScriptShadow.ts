@@ -20,8 +20,11 @@ export function limitStoredShadows(scripts:readonly ScriptShadow[],peds:LightPoo
  if(cars.length>available-peds.length)cars.length=available-peds.length;
 }
 
+/** The shadows of the game frame's scripts, held for every picture drawn until the next one's. */
 export class NativeScriptShadowQueue {
- private shadows:ScriptShadow[]=[];
- store(shadow:ScriptShadow){if(this.shadows.length<MAX_STORED_SHADOWS)this.shadows.push({...shadow,id:this.shadows.length});}
- take(){const shadows=this.shadows;this.shadows=[];return shadows;}
+ private stored:ScriptShadow[]=[];
+ get shadows():readonly ScriptShadow[]{return this.stored;}
+ store(shadow:ScriptShadow){if(this.stored.length<MAX_STORED_SHADOWS)this.stored.push({...shadow,id:this.stored.length});}
+ /** A new array: a picture still being drawn keeps the one it read. */
+ clear(){if(this.stored.length)this.stored=[];}
 }
