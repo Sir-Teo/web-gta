@@ -27,6 +27,8 @@ test('quick set-piece cars launch in their assigned mission and blockers wait fo
   const g=(window as any).__game,police=g.police(),fleet=g.fleet();
   g.missionForProfiling().runtime.game.wanted.setMaximumWantedLevel(2);
   if(g.setWantedLevel(2)!==2)throw new Error('Blocking set-piece fixture requires two stars');
+  // At a few frames a second the ramming car may not have left its spot yet.
+  for(const u of [...police.units])police.removeSetPieceCar(u.car);
   const suspect=await fleet.spawnTrafficCar(492,{x:2490,y:g.groundAt(2490,1666,60),z:1666},0);
   const blocker=await police.spawnSetPieceCar({spawn:[2478,-1666],target:[2490,-1666],mission:'blockPlayerForwardAndBack',cruise:16,timeNeeded:10000,quick:true});
   if(!suspect||!blocker)throw new Error('Blocking set-piece cars could not spawn');

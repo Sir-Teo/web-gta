@@ -33,7 +33,7 @@ test('zone motorcycle models appear in moving traffic and can be taken over by t
  await page.addInitScript(()=>localStorage.setItem('web-gta.progress.v1',JSON.stringify({version:1,savedLocation:{x:2510,y:-1680,z:13.2,heading:1,timeMinutes:720}})));
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
- await page.waitForFunction(()=>{const g=(window as any).__game;return g?.traffic()?.snapshot().ready&&g.fleet()?.snapshot().zone&&g.sim.player.grounded;},undefined,{timeout:60000});
+ await page.waitForFunction(()=>{const g=(window as any).__game;return g?.traffic()?.snapshot().ready&&g.fleet()?.catalog&&g.fleet().snapshot().zone&&g.sim.player.grounded;},undefined,{timeout:60000});
  const catalogModels=await page.evaluate(()=>{
   const g=(window as any).__game,fleet=g.fleet(),zone=fleet.currentZone,random=Math.random;
   let seed=89107;Math.random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/0x100000000);

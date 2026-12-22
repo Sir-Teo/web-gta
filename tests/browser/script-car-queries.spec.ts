@@ -114,7 +114,7 @@ test('a patrol driver keeps his script handle through exiting and returning to t
  await endStoryMission(page);
  await page.waitForFunction(()=>{
   const g=(window as any).__game;
-  return g?.police()?.paths&&g.pedestrians()?.catalog&&g.state().player.grounded;
+  return g?.police()?.paths&&g.police().defaultPoliceCar()&&g.pedestrians()?.catalog&&g.state().player.grounded;
  },undefined,{timeout:45000});
  const driver=await page.evaluate(async()=>{
   const g=(window as any).__game,police=g.police(),mission=g.missionForProfiling(),world=mission.runtime.world;

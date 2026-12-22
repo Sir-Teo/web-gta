@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {PED_CAR_KILL_INTENSITY,pedVehicleImpact,carHitsPed,killPedWithCarTask,playerVehicleCollision,type KillPedWithCarInput,type PlayerCarCollision} from '../src/combat/nativeCarPedHit';
+import {PED_CAR_KILL_INTENSITY,pedVehicleImpact,vehicleKillsPeds,carHitsPed,killPedWithCarTask,playerVehicleCollision,type KillPedWithCarInput,type PlayerCarCollision} from '../src/combat/nativeCarPedHit';
 import {PED_PIECE,WEAPON} from '../src/combat/nativeDamageAnim';
 
 const zero={x:0,y:0,z:0};
@@ -19,6 +19,12 @@ describe('CPed::KillPedWithCar intensity thresholds',()=>{
   expect(pedVehicleImpact(3.01,-.8)).toBe('push');
   expect(pedVehicleImpact(3.01,-.81)).toBe('rammed');
   expect(pedVehicleImpact(4,.9)).toBe('push');
+ });
+ it('leaves a ped who runs into a parked or creeping vehicle unhurt',()=>{
+  // 2.5 m/s is 0.05 units a frame.
+  expect(vehicleKillsPeds(0)).toBe(false);
+  expect(vehicleKillsPeds((2.4/50)**2)).toBe(false);
+  expect(vehicleKillsPeds((2.6/50)**2)).toBe(true);
  });
  it('keeps the player on the lower damage branch even for a severe hit',()=>{
   expect(pedVehicleImpact(10,0,true)).toBe('push');

@@ -16506,8 +16506,10 @@ because V8 already removes the short-lived vectors. No function of the script is
 
 - **Time**: on a drive through Los Santos, two alternating runs against the code before this section and the last, the render
   took 6.8 rather than 8.4 ms a frame and 9.0 rather than 10.7. The worst frames were the same within the noise.
-- **Picture**: at most 319 of 518,400 pixels differ between the two ways of drawing. Moving the camera a hundredth of a
-  millimetre changes about 615.
+- **Picture**: at most 319 of 518,400 pixels differ between the two ways of drawing in those four places. Moving the
+  camera a hundredth of a millimetre changes about 615. The opening alley, turned through 24 views at 320x180, does worse:
+  up to 4,887 of 57,600 pixels in one view. Of all that differed there, 97% did so by one level of 255, and 34 pixels in
+  1,382,400 by more than eight.
 - **Memory**: about 2 MB of vertices and 6 to 15 MB of array textures, let go after 1,800 frames out of view.
 - **A batch follows the camera**: vertices kept relative to a point 3 km away lose enough of a float to make a paving's
   texture crawl (44,523 pixels in Las Venturas), so a batch is copied afresh when the camera is 512 m from its origin.
@@ -16518,3 +16520,15 @@ Removed, because only their own tests called them: the locomotion facade (`src/l
 `nativeLoadedCarChoice.ts`, `nativePlaneGear.ts`, `handlingIdentity.ts`, and two dozen exports, among them an older
 `managePed`, the turf-party pistol rule and `findSpeedMultiplier`. Helpers the tests use to reach code the game does run
 were kept.
+
+## A parked car that hurt whoever ran into it (December 22, 2026)
+
+- **The bug**: a driver pulled from his car, and going back for it at a run, lost 30 health to his own parked car, was
+  knocked down and fled it. The impact is worked out from the closing speed, and a ped's run alone is past the 6 that
+  counts as being hit. A vehicle now has to move faster than 2.5 m/s to hurt a street ped; below that it only stops him.
+  The figure is the one `CPhysical::ProcessCollisionSectorList` uses for the player (0.05 units a frame). That the
+  original applies it to street peds as well has not been checked. Trains keep their own rule.
+- **Tests that failed without a bug behind them**. Most asked for something before it had streamed in (police models,
+  the fleet's catalogue), left out something the game always supplies (the ped zone, whether the player holds a gun), or
+  gave a slow renderer too little of the game's clock. They now wait for or supply it. Two read a punch by polling once a
+  frame, which a slow frame can hide; they note it as it happens.

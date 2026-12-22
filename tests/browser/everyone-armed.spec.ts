@@ -36,8 +36,10 @@ test('under the ninja theme every GANG7 member carries the katana',async({page})
   sim.respawn={x:2490,y:12.55,z:1680};sim.resetPlayer();sim.world.step();sim.player.grounded=true;
   CHEATS.enable('ninja');
   const crowd=new WorldPedestrians(sim,scene,base,()=>undefined,new WantedSystem());
+  // As the game does when the cheat goes on.
+  void crowd.applyPopulationTheme('ninja');
   // GANG7's turf everywhere (gangsNeeded is a mask of the gangs: bit 6).
-  crowd.gangTurf=()=>({gang:6,strength:255});crowd.gangsNeeded=()=>1<<6;
+  crowd.pedZone=()=>({zoneType:0,city:0,groups:[100]});crowd.gangTurf=()=>({gang:6,strength:255});crowd.gangsNeeded=()=>1<<6;
   try{
    const members=()=>crowd.people.filter((p:any)=>p.gang===6);
    for(let i=0;i<300&&members().length<2;i++){crowd.update(i*1600);await new Promise(r=>setTimeout(r,20));}

@@ -34,6 +34,11 @@ export function pedVehicleImpact(intensity:number,normalZ:number,player=false){
  return 'push';
 }
 
+/** The vehicle must move faster than 0.05 units a frame (2.5 m/s) to run anyone over. `speedSq` is in units a frame,
+ * squared. CPhysical::ProcessCollisionSectorList has this gate for the player. Street peds take the same one here by
+ * choice, not from a reading of their branch: a ped's own run into a parked car is past the 6 of an ordinary hit. */
+export const vehicleKillsPeds=(speedSq:number)=>speedSq>.0025;
+
 export interface VehicleAtContact {mass:number;turnMass:number;elasticity:number;
  /** Contact point relative to the vehicle's centre of mass. */
  offset:V3;moveSpeed:V3;turnSpeed:V3;hitWall?:boolean}
@@ -154,7 +159,7 @@ export type PlayerCarResponse={killWithCar?:number;
  event:{kind:'hit';intensity:number}|{kind:'look'}|{kind:'shakeFist'}|{kind:'annoy'}|{kind:'none'}};
 export function playerVehicleCollision(o:PlayerCarCollision):PlayerCarResponse{
  const out:PlayerCarResponse={event:{kind:'none'}};
- if(o.stuck&&o.carSpeedSq>.0025)out.killWithCar=o.intensity;
+ if(o.stuck&&vehicleKillsPeds(o.carSpeedSq))out.killWithCar=o.intensity;
  if(o.carSpeedSq>=.5*.5){
   let intensity=o.intensity;
   if(o.standing&&o.forwardImpactDot<0)intensity=Math.max(0,o.forwardImpactDot*(o.pedMass??PED_MASS)+intensity);

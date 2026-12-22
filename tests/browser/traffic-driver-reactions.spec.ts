@@ -133,7 +133,7 @@ for(const mode of ['empty','locked','occupied','lockedPullout','reclaim','pullAw
  mode==='reclaim'?'an ejected driver can steal their stopped car back from an NPC':
  mode==='occupied'?'an ambient criminal drags a stopped traffic driver out and drives away without wanted stars for CJ':
  'an ambient criminal reaches an empty driver door, takes the seat once, and drives away',async({page})=>{
- test.setTimeout(120000);
+ test.setTimeout(mode==='reclaim'?180000:120000);
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
  await endStoryMission(page);
@@ -286,7 +286,8 @@ for(const mode of ['empty','locked','occupied','lockedPullout','reclaim','pullAw
     return {reclaimed:seat?.id===victimId&&seat?.health===58&&seat?.armour===9,
      thiefOut:thief?.health===73&&thief?.armour===11&&thief?.wantedByPolice===true,
      droveAway:Math.hypot(q.x-at.x,q.z-at.z)>3,starsUnchanged:g.state().wanted.level===wanted};
-   },staged),{timeout:15000}).toEqual({reclaimed:true,thiefOut:true,droveAway:true,starsUnchanged:true});
+   // Eleven seconds of the game's clock, which a slow renderer stretches: 26 were measured at four frames a second.
+   },staged),{timeout:50000}).toEqual({reclaimed:true,thiefOut:true,droveAway:true,starsUnchanged:true});
    return;
   }
  await expect.poll(()=>page.evaluate(({id,handle})=>{

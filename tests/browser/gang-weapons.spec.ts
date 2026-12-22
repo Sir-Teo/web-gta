@@ -8,7 +8,7 @@ test('a third of a spawned gang party draws one of the gang\'s weapons: a Ballas
   sim.respawn={x:2490,y:12.55,z:1680};sim.resetPlayer();sim.world.step();sim.player.grounded=true;
   const crowd=new WorldPedestrians(sim,scene,base,()=>undefined,new WantedSystem()) as any;
   const strengths=Array(10).fill(0);strengths[0]=255;
-  crowd.canSpawn=()=>true;crowd.gangTurf=()=>({gang:0,strength:255});crowd.gangsNeeded=()=>1;crowd.pedTargets=()=>({dealers:0,gangs:6,cops:0,other:0,gangStrengths:strengths});
+  crowd.canSpawn=()=>true;crowd.pedZone=()=>({zoneType:0,city:0,groups:[100]});crowd.gangTurf=()=>({gang:0,strength:255});crowd.gangsNeeded=()=>1;crowd.pedTargets=()=>({dealers:0,gangs:6,cops:0,other:0,gangStrengths:strengths});
   // Member draws: armed (.1) with the second choice (.9), unarmed (.5), armed with the first (.1,.1), then unarmed.
   const seq=[.1,.9,.5,.1,.1,.5,.5,.5,.5,.5,.5,.5];let k=0;crowd.gangWeaponRandom=()=>seq[k++]??.5;
   try{

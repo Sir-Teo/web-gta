@@ -101,7 +101,8 @@ test('nearby rectangles use wave lighting and fade their swell near the camera-r
  const samples=await page.evaluate(async()=>{
   const tp='/node_modules/three/build/three.module.js',wp='/src/render/LocalWater.ts';
   const T=await import(tp),{LocalWater}=await import(wp),scene=new T.Scene(),water=new LocalWater(scene);
-  const camera=new T.PerspectiveCamera(40,1,.1,300),renderer=new T.WebGLRenderer();renderer.setSize(1,1);
+  // The centre of a picture, not a picture of one pixel: a software rasteriser places an edge to a sixteenth of a pixel.
+  const camera=new T.PerspectiveCamera(40,1,.1,300),renderer=new T.WebGLRenderer();renderer.setSize(65,65);
   const texture=new T.DataTexture(new Uint8Array([255,255,255,255]),1,1);texture.needsUpdate=true;
   const v=(x:number,y:number)=>`${x} ${y} 3 0 0 1 0`;
   const color=new T.Color().setRGB(1,192/255,128/255).convertSRGBToLinear().toArray();
@@ -111,7 +112,7 @@ test('nearby rectangles use wave lighting and fade their swell near the camera-r
    water.wavyness=.9;water.update(0,source,texture,0,camera.position);
    renderer.render(scene,camera);
    const gl=renderer.getContext(),pixel=new Uint8Array(4);
-   gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);return Array.from(pixel.slice(0,3));
+   gl.readPixels(32,32,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);return Array.from(pixel.slice(0,3));
   };
   water.load(`${v(-4,160)} ${v(8,160)} ${v(-4,172)} ${v(8,172)} 1`,'rectangle.dat');
   const near=sample(0,2.179978370666504),fade=sample(42,2.589989185333252);
@@ -179,14 +180,14 @@ test('the offshore seabed joins the world edge and writes depth beneath the wate
  const samples=await page.evaluate(async()=>{
   const tp='/node_modules/three/build/three.module.js',wp='/src/render/LocalWater.ts';
   const T=await import(tp),{LocalWater}=await import(wp),scene=new T.Scene(),water=new LocalWater(scene);
-  const camera=new T.PerspectiveCamera(60,1,.1,400),renderer=new T.WebGLRenderer();renderer.setSize(1,1);
+  const camera=new T.PerspectiveCamera(60,1,.1,400),renderer=new T.WebGLRenderer();renderer.setSize(65,65);
   const texture=new T.DataTexture(new Uint8Array([160,96,32,255]),1,1);texture.needsUpdate=true;
   water.load('0 0 0 0 0 0 0 20 0 0 0 0 0 0 0 20 0 0 0 0 0 20 20 0 0 0 0 0 1','water.dat');
   const shot=(x:number,z:number,{area=0,height=50,opacity=0,raster=true,light=true}={})=>{
    camera.position.set(x,height,z);camera.lookAt(x,-70,z);
    water.update(area,light?{color:[1,1,1],opacity}:undefined,undefined,0,camera.position,600,raster?texture:undefined);
    renderer.render(scene,camera);const gl=renderer.getContext(),pixel=new Uint8Array(4);
-   gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);return Array.from(pixel.slice(0,3));
+   gl.readPixels(32,32,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);return Array.from(pixel.slice(0,3));
   };
   const result={inside:shot(2979,0),west:shot(-2981,0),east:shot(2981,0),north:shot(0,-2981),south:shot(0,2981),
    corner:shot(2990,-2990),aroundCorner:shot(2979,-2981),offshore:shot(4350,-3170),under:shot(4350,-3170,{height:-90}),

@@ -10,7 +10,7 @@ test('peds only appear in view far out, bullets cause damage without universal k
    crowd.update(0);await new Promise(r=>setTimeout(r,200));const p0=sim.player.position,hidden=crowd.snapshot().people.filter((p:any)=>Math.hypot(p.position.x-p0.x,p.position.z-p0.z)<42).length;
    crowd.canSpawn=()=>true;
    for(let i=1;i<200&&!crowd.targets().length;i++){crowd.update(i*1600);await new Promise(r=>setTimeout(r,20));}
-   const target=crowd.targets()[0];crowd.damageCollider(target.handle,10,{x:0,z:1},'bullet');const hurt=crowd.snapshot().people.find((p:any)=>p.id===0);
+   const target=crowd.targets()[0];/* Shot by an armed player, who is fled from; an unarmed one can be fought. */crowd.playerHasNonMeleeWeapon=()=>true;crowd.damageCollider(target.handle,10,{x:0,z:1},'bullet');crowd.playerHasNonMeleeWeapon=()=>false;const hurt=crowd.snapshot().people.find((p:any)=>p.id===0);
    law.setLevel(2);for(let i=300;i<500&&!crowd.snapshot().people.some((p:any)=>p.officer);i++){crowd.update(i*1600);await new Promise(r=>setTimeout(r,20));}
    let shots=0;crowd.onShot=()=>shots++;law.setLevel(1);
    for(let i=0;i<180;i++){crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();}const oneStar=shots;

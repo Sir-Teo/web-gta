@@ -58,8 +58,12 @@ for(const hz of [20,30,60,120])test('opening BMX accelerates and brakes at '+hz+
    series.push(read());
    // Both edges land between draws. Apply one steering step even when
    // the first draw has zero (120 Hz) or three (20 Hz) physics steps.
-   key('ArrowRight',true);
-   key('ArrowRight',false);
+   // They carry this clock's time: on the page's own, a slow machine puts them after the draws that should see them.
+   for(const type of ['keydown','keyup']){
+    const event=new KeyboardEvent(type,{code:'ArrowRight',key:'ArrowRight',bubbles:true});
+    Object.defineProperty(event,'timeStamp',{value:time});
+    document.body.dispatchEvent(event);
+   }
    for(let i=0;i<hz/10;i++)draw(1000/hz);
    series.push(read());
    // A 50 ms correction straddles redraws. At 20 Hz the key first goes

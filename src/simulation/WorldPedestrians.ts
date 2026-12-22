@@ -67,7 +67,7 @@ import {PED_ORIGIN_HEIGHT,SWIM,SWIM_STOP_TIME,aiSwimStroke,pedFloatDepth,swimSub
 import type {BulletLineOptions} from '../weapons/bulletLine';
 import {skinnedPedBulletLine,type SkinnedPedBulletTarget,type NpcBulletImpact,type NpcBulletShooter} from '../weapons/skinnedPedBulletLine';
 import {WEAPON_FLAG,hasWeaponFlag} from '../weapons/weaponData';
-import {pedVehicleImpact,PED_MASS,killPedWithCarTask} from '../combat/nativeCarPedHit';
+import {pedVehicleImpact,vehicleKillsPeds,PED_MASS,killPedWithCarTask} from '../combat/nativeCarPedHit';
 import {vehiclePedContact} from './vehiclePedContact';
 import {PED_SOLVER_GROUPS} from './solverGroups';
 import {getUpClip,getUpBlockedBy,isFrontClip,GET_UP_CLEAR_RADIUS} from '../ped/nativeGetUp';
@@ -5768,7 +5768,7 @@ export class WorldPedestrians {
    const trainMove=moveSpeed,impactVelocity={x:impact.pedForce.x/PED_MASS,y:impact.pedForce.y/PED_MASS,z:impact.pedForce.z/PED_MASS};
    const trainKills=!!striker.train&&(trainMove.x*impactVelocity.x+trainMove.y*impactVelocity.y+trainMove.z*impactVelocity.z>.2||p.down>0&&trainMove.x**2+trainMove.y**2+trainMove.z**2>.0005);
    // The pedestrian's SetDamagedPieceRecord uses the opposite normal from the vehicle.
-   const kind=pedVehicleImpact(impact.pedIntensity*(trainKills?2:1),-normal.y);
+   const kind=trainKills||vehicleKillsPeds(moveSpeed.x**2+moveSpeed.y**2+moveSpeed.z**2)?pedVehicleImpact(impact.pedIntensity*(trainKills?2:1),-normal.y):'push';
    // CEventDamage::GetSourceEntity resolves a vehicle to its driver. A passenger does not count.
    if(kind==='push'||(p.onlyDamagedByPlayer&&!striker.occupied)||p.proofs?.collision){
     addCarForce(impact.vehicleForce);

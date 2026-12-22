@@ -48,7 +48,8 @@ test('a gang-war wave skips a blocked slot and rechecks the ground after loading
   const block=(x:number)=>sim.world.createCollider(RAPIER.ColliderDesc.cuboid(.7,1,.7).setTranslation(x,14.55,center.z));
   sim.world.createCollider(RAPIER.ColliderDesc.cuboid(300,.5,300).setTranslation(center.x,12,center.z));
   block(center.x+2.4);
-  sim.respawn=center;sim.resetPlayer();sim.world.step();
+  // Clear of the wave's own spots: a spawn is refused where the player stands.
+  sim.respawn={...center,z:center.z+10};sim.resetPlayer();sim.world.step();
   crowd.pedTargets=()=>({dealers:0,gangs:0,cops:0,other:0,gangStrengths:Array(10).fill(0)});
   const random=Math.random;
   try{

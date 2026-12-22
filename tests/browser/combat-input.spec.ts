@@ -139,7 +139,9 @@ for (const interruption of ['teleport', 'immediate task clear'] as const) test(`
       swing?.(weapon, move, combo);
       record.moves.push(move.stage);
       if (record.moves.length !== 1) return;
+      // On a slow frame the first press is still held here, and another keydown would not be a second press.
       queueMicrotask(() => {
+        document.body.dispatchEvent(new KeyboardEvent('keyup', { code: 'ControlLeft', bubbles: true }));
         document.body.dispatchEvent(new KeyboardEvent('keydown', { code: 'ControlLeft', bubbles: true }));
         document.body.dispatchEvent(new KeyboardEvent('keyup', { code: 'ControlLeft', bubbles: true }));
       });
@@ -250,7 +252,13 @@ for (const { name, phase, lead, rounds } of [
     const p = g.missionForProfiling().peds.entity(trainer), view = g.render().nativeCharacter;
     const fireTime = w.inventory.info().loop2.fire, ammo = w.inventory.ammo.get(16), tick = w.tick, launch = w.launchThrown;
     const trigger = phase === 'weapon_throw' ? fireTime - lead : .04;
-    const result = g.throwUnderHit = { damage: 0, lead: 0, launches: 0, releaseClip: '', handError: null as number | null, ammo: ammo.clip + ammo.reserve };
+    const result = g.throwUnderHit = { damage: 0, lead: 0, launches: 0, hitClip: '', releaseClip: '', handError: null as number | null, ammo: ammo.clip + ammo.reserve };
+    // Note the reaction as it starts: the throw can take over again before a slow frame is drawn.
+    const play = view.playReaction;
+    view.playReaction = function (name: string, ...rest: unknown[]) {
+      if (result.damage) result.hitClip ||= name;
+      return play.call(this, name, ...rest);
+    };
     w.tick = function (...args: unknown[]) {
       tick.apply(this, args);
       const s = w.throwState;
@@ -281,7 +289,7 @@ for (const { name, phase, lead, rounds } of [
     };
   }, { trainer, phase, lead });
   await page.keyboard.press('ControlLeft');
-  await page.waitForFunction(() => (window as any).__game.render().nativeCharacter.reactionName === 'hitb_1');
+  await page.waitForFunction(() => (window as any).__game.throwUnderHit.hitClip === 'hitb_1');
   await page.screenshot({ path: testInfo.outputPath('boxing-hit-during-throw.png') });
   await page.waitForFunction(() => (window as any).__game.weapons().throwing === null);
   const result = await page.evaluate(() => {
@@ -502,12 +510,16 @@ for (const { walk, weapon, clip, damage } of [
       const sim = (window as any).__game.sim;
       return walk ? sim.player.speed > .8 && sim.footMove === 'still' : sim.footMove === 'run';
     }, walk);
-    await page.keyboard.press('ControlLeft');
-    await page.waitForFunction(() => (window as any).__game.weapons().strike);
-    const swing = await page.evaluate(() => {
-      const g = (window as any).__game, { strike } = g.weapons();
-      return { clip: g.render().nativeCharacter.reactionName, weapon: strike.weapon, damage: strike.damage };
+    // Note the strike as it lands: a slow frame can start and finish it between two looks from here.
+    await page.evaluate(() => {
+      const g = (window as any).__game, w = g.weapons(), resolve = w.resolveStrike;
+      w.resolveStrike = function (strike: any, ...rest: unknown[]) {
+        g.motionPunch ??= { clip: g.render().nativeCharacter.reactionName, weapon: strike.weapon, damage: strike.damage };
+        return resolve.call(this, strike, ...rest);
+      };
     });
+    await page.keyboard.press('ControlLeft');
+    const swing = await (await page.waitForFunction(() => (window as any).__game.motionPunch)).jsonValue();
     await page.screenshot({ path: testInfo.outputPath('melee-in-motion.png') });
     expect(swing).toEqual({ clip, weapon, damage });
   } finally {

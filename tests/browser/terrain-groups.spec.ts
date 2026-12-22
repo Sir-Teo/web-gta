@@ -1,7 +1,7 @@
 import {expect,test} from '@playwright/test';
 import {skipPrologueScene} from './introTutorial';
 
-test('a full turn in the opening alley skips terrain draws without changing pixels',async({page})=>{
+test('a full turn in the opening alley skips terrain draws without changing pixels, and batching them moves no more than edge rounding',async({page})=>{
  test.setTimeout(150000);
  const errors:string[]=[];
  page.on('pageerror',e=>errors.push(e.message));
@@ -22,14 +22,15 @@ test('a full turn in the opening alley skips terrain draws without changing pixe
   const actual=new Uint8Array(320*180*4),expected=actual.slice();
   const draw=()=>renderer.render(world.root,camera);
   const read=(pixels:Uint8Array)=>renderer.readRenderTargetPixels(target,0,0,320,180,pixels);
-  let submitted=0,reference=0,changed=0,empty=0;
+  let submitted=0,reference=0,batched=0,changed=0,empty=0,off=0,far=0;
   const street={plants:0,misplaced:0};
   const times={filtered:0,unfiltered:0};
-  const measure=(filter:boolean)=>{
+  const measure=(filter:boolean,batch=false)=>{
    const start=performance.now();
+   view.terrainGroups.batches.enabled=batch;
    if(filter)view.terrainGroups.draw(world.root,camera,draw);
    else draw();
-   times[filter?'filtered':'unfiltered']+=performance.now()-start;
+   if(!batch)times[filter?'filtered':'unfiltered']+=performance.now()-start;
    read(filter?actual:expected);
    return renderer.info.render.calls;
   };
@@ -47,6 +48,13 @@ test('a full turn in the opening alley skips terrain draws without changing pixe
     if(!(i%2))reference+=measure(false);
     if(actual.some((value,j)=>expected[j]!==value))changed++;
     if(!actual.some((value,j)=>value!==actual[j%4]))empty++;
+    // The same view with its building spans batched, once their copies are made.
+    for(let k=0;k<12;k++)view.terrainGroups.draw(world.root,camera,draw);
+    batched+=measure(true,true);
+    for(let p=0;p<actual.length;p+=4){
+     const step=Math.max(Math.abs(actual[p]-expected[p]),Math.abs(actual[p+1]-expected[p+1]),Math.abs(actual[p+2]-expected[p+2]));
+     if(step>1)off++;if(step>8)far++;
+    }
    }
    // Move only the camera to the first street. Batches created here
    // join an existing world with no automatic scene matrix recomputation.
@@ -70,13 +78,18 @@ test('a full turn in the opening alley skips terrain draws without changing pixe
     });
    }
   }finally{
+   view.terrainGroups.batches.enabled=true;
    renderer.setRenderTarget(before);target.dispose();
    world.updateView(view.camera);
   }
-  return {submitted,reference,changed,empty,times,street};
+  return {submitted,reference,batched,changed,empty,off,far,times,street};
  });
  console.log('Opening terrain camera sweep',result);
  expect(errors).toEqual([]);
+ // Measured 6,860 calls against 13,685. Of 1,382,400 pixels 490 moved by more than one level of 255 and 34 by more than eight.
+ expect(result.batched).toBeLessThan(result.submitted*.7);
+ expect(result.off).toBeLessThan(1400);
+ expect(result.far).toBeLessThan(140);
  expect(result).toMatchObject({changed:0,empty:0,street:{misplaced:0}});
  expect(result.street.plants).toBeGreaterThan(0);
  expect(result.submitted).toBeGreaterThan(0);
