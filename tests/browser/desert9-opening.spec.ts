@@ -187,7 +187,7 @@ test('Stowaway runs the convoy, cargo bay, and parachute escape',async({page})=>
   if(!position||health===undefined)throw new Error('The guard carrying the parachute is missing.');
   return {x:position.x,z:-position.y,health};
  });
- for(let attempt=0;attempt<12;attempt++){
+ for(let attempt=0;attempt<24;attempt++){
   const target=await guard();
   if(target.health<=0)break;
   await walkTo(target.x,target.z,1.08,true);
@@ -199,6 +199,17 @@ test('Stowaway runs the convoy, cargo bay, and parachute escape',async({page})=>
   await page.waitForTimeout(360);
  }
  expect((await guard()).health).toBe(0);
+ // His parachute lies where he let go of it, which need not be underfoot; a pickup reaches 1.34 m.
+ await expect.poll(async()=>{
+  const chute=await page.evaluate(()=>{
+   const g=(window as any).__game;
+   if(g.weapons().inventory.selected===46)return 'taken';
+   const at=g.state().drops.find((drop:any)=>drop.weapon===46)?.position;
+   return at?{x:at.x,z:at.z}:undefined;
+  });
+  if(chute&&chute!=='taken')await walkTo(chute.x,chute.z,1.2);
+  return chute;
+ },{timeout:20000}).toBe('taken');
  await page.waitForFunction(()=>{
   const g=(window as any).__game,m=g.missionForProfiling();
   return m.runtime.missionLocals.getInt32(173*4,true)===2&&g.weapons().inventory.selected===46;
@@ -206,8 +217,7 @@ test('Stowaway runs the convoy, cargo bay, and parachute escape',async({page})=>
 
  // A guard can land a hit during the full fight. Check the escape
  // against the health CJ actually has when he picks up the parachute.
- const escapeHealth=process.env.SWEEP_SCENARIO_DIR
-  ?await page.evaluate(()=>(window as any).__game.sim.player.health):100;
+ const escapeHealth=await page.evaluate(()=>(window as any).__game.sim.player.health);
  expect(escapeHealth).toBeGreaterThan(0);
  // Return through the center aisle and down the rear ramp to trigger the script's detonation.
  await walkTo(318,-983.6);

@@ -40,14 +40,16 @@ for(const start of arrivals)test(`MUSIC3 repairs the convoy car arriving at Sant
   game.radar.setSprite(marker,63);
   return {marker,resprays:game.stats.get(138),paint:[...entity.assets.colourIndices]};
  },car);
- const sample=(leaving=false)=>page.evaluate(({car,leaving})=>{
+ // The driver steers four times a second of this machine's clock, so the game has to keep up with it.
+ await page.evaluate(()=>{(window as any).__game.render().renderer.render=()=>{};});
+ const sample=()=>page.evaluate(car=>{
   const w=window as any,m=w.__game.missionForProfiling(),{game,world}=m.runtime;
   const garage=game.garages.garages.find((g:any)=>g.name==='spLAw2'),entity=m.vehicles.entity(car);
-  const action=leaving||garage.doorState===1?w.__missionBotTick(.25)?.action:undefined;
+  const action=!garage.usedRespray&&garage.doorState===1?w.__missionBotTick(.25)?.action:undefined;
   return {used:garage.usedRespray,door:garage.doorState,health:entity.health,paint:[...entity.assets.colourIndices],
    money:game.money,resprays:game.stats.get(138),at:world.vehiclePosition(car),heading:world.vehicleHeading(car),
    speed:world.vehicleSpeed(car),action,goal:w.__game.scriptCars().missions.get(entity)?.goal};
- },{car,leaving});
+ },car);
  try{
   await expect.poll(async()=>(await sample()).door,{timeout:60000,intervals:[250]}).not.toBe(1);
   await expect.poll(sample,{timeout:15000,intervals:[250]}).toMatchObject({
@@ -55,12 +57,15 @@ for(const start of arrivals)test(`MUSIC3 repairs the convoy car arriving at Sant
   });
  }catch(error){console.log('Final respray state',await sample());throw error;}
  await page.evaluate(marker=>{
-  const radar=(window as any).__game.missionForProfiling().runtime.game.radar;
-  radar.clearBlip(marker);
-  radar.setCoordBlip(4,{x:1306.4,y:-1137.5,z:22.5},3);
+  const {game,world}=(window as any).__game.missionForProfiling().runtime;
+  game.radar.clearBlip(marker);
+  world.clearPedTasks(1);
  },before.marker);
- await expect.poll(async()=>{
-  const s=await sample(true);
-  return {returnedToStreet:s.at.y>-1731,door:s.door,health:s.health};
- },{timeout:25000,intervals:[250]}).toEqual({returnedToStreet:true,door:1,health:1000});
+ // The car stands nose to the back wall. The road AI only ever steers on into it; a player backs out.
+ await page.keyboard.down('KeyS');
+ try{
+  await expect.poll(async()=>(await sample()).at.y,{timeout:25000,intervals:[100]}).toBeGreaterThan(-1726);
+ }finally{await page.keyboard.up('KeyS');}
+ await expect.poll(async()=>{const s=await sample();return {door:s.door,health:s.health};},{timeout:25000,intervals:[250]})
+  .toEqual({door:1,health:1000});
 });

@@ -17,6 +17,9 @@ test('tapping Accelerate boosts a bicycle with the keyboard and controller',asyn
  await page.waitForFunction(h=>(window as any).__game.missionForProfiling().vehicles.entity(h)?.body.isEnabled(),handle);
  await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(1,h),handle);
  await page.waitForFunction(()=>(window as any).__game.fleet().occupiedBike?.modelId===481);
+ // A tap lasts a frame here. Leave out what a picture costs this machine to draw, or a slow one holds the button for
+ // several steps at a time, which is not tapping.
+ await page.evaluate(()=>{(window as any).__game.render().renderer.render=()=>{};});
  const results=await page.evaluate(async()=>{
   const g=(window as any).__game,p=g.sim.player,pad=navigator.getGamepads()[0]!,canvas=document.querySelector('canvas.world')!;
   const gameStep=async()=>{

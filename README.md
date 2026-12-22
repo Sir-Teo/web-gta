@@ -51,4 +51,4 @@ npm run test:browser
 npm run test:production
 ```
 
-Browser tests use an owned development server on port 5189 by default. Set `PW_PORT` for a separate checkout, `PW_WORKERS=1` for serial runs, or `PW_CHROMIUM_EXECUTABLE` to use another Chromium installation. On a machine without a graphics card, `PW_VIEWPORT=480x300` keeps the game at full speed, but specs that compare pixels need the normal size. The production smoke test checks the built game under `/web-gta/`. Test screenshots go to the ignored `artifacts/` directory.
+Browser tests use an owned development server on port 5189 by default. Set `PW_PORT` for a separate checkout, `PW_WORKERS=1` for serial runs, or `PW_CHROMIUM_EXECUTABLE` to use another Chromium installation. On a machine without a graphics card, `PW_VIEWPORT=800x500` keeps the game close to full speed; much smaller and specs that click fixed points miss the window. Specs that compare pixels need the normal size. The production smoke test checks the built game under `/web-gta/`. Test screenshots go to the ignored `artifacts/` directory.

@@ -16586,6 +16586,14 @@ were kept.
 ## What the failing browser tests were (December 22, 2026)
 
 Tests that failed on a machine drawing in software were each traced. Some only needed the game to keep up: they pass in
-a smaller window (`PW_VIEWPORT=480x300`). Others found the bugs above. The rest were faults of the tests: a car placed on
+a smaller window (`PW_VIEWPORT=800x500`). Others found the bugs above. The rest were faults of the tests: a car placed on
 the player, a mouse aimed at a fixed point outside the window, a civilian held still until the game took him to be stuck,
-a value read before the game had set it.
+a value read before the game had set it, a car the road AI had to back out of a garage.
+
+## A car held while the player's controls are taken (December 22, 2026)
+
+`CAutomobile::ProcessControlInputs` holds the player's car on its brakes, gas at 0, while a script has his controls. The
+port pressed the pad's brake to do that, and a brake pressed on the pad at a standstill is the reverse gear: the car backed
+away at about 0.3 m/s for as long as the scene lasted. In CASINO5's closing scene the ambulance the player had been put in
+pushed a man off his mark, and the scene waited for him. The car is now held by the same automatic handbrake that holds it
+while its driver gets out; bikes and quads already were. `tests/browser/car-controls-taken.spec.ts` covers it.

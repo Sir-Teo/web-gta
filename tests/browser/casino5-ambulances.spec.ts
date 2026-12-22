@@ -96,6 +96,14 @@ test('CASINO5 reveals the hostage, runs its closing scene and registers the miss
  });
  await damage(20);
  await expect.poll(chase,{timeout:20000}).toMatchObject({started:true});
+ // The player keeps up with the ambulance, as he has to in order to hit it: a car left far behind stands still, with its
+ // crew never getting out.
+ await page.evaluate(({vehicle,rescuedAmbulance})=>{
+  const {world}=(window as any).__game.missionForProfiling().runtime,at=world.vehiclePosition(rescuedAmbulance),heading=world.vehicleHeading(rescuedAmbulance);
+  const angle=heading*Math.PI/180;
+  world.setVehicleCoordinates(vehicle,at.x+Math.sin(angle)*25,at.y-Math.cos(angle)*25,at.z);
+  world.setVehicleHeading(vehicle,heading);
+ },{vehicle,rescuedAmbulance});
  // Each of the four scripted vehicle hits contributes 50 to the mission's recovery threshold.
  for(let threshold=50;threshold<=200;threshold+=50){
   await damage(1000);

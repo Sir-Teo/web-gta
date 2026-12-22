@@ -36,9 +36,14 @@ for(const mode of ['zero health','wrecked status','actual blast'] as const)test(
   c.onIgnition=(vehicle:unknown)=>{
    ignite(vehicle);
    g.__driverAtIgnition={health:m.peds.entity(driver).health,event:a.getCharHighestPriorityEvent(driver)};
-   if(mode==='wrecked status')c.wrecked=true;
    if(mode==='actual blast')c.blowUp();
   };
+  // The step hands the fire to those around the car before its crew. Wrecked by then, but no sooner: the script's frame,
+  // every other step, can come between the fire starting and that.
+  if(mode==='wrecked status'){
+   const crowd=g.pedestrians(),hear=crowd.vehicleOnFire;
+   crowd.vehicleOnFire=function(...args:unknown[]){if(g.__driverAtIgnition)c.wrecked=true;return hear.apply(this,args);};
+  }
   c.holdForEntry=true;
   a.setVehicleHealth(car,mode==='zero health'?0:249);
  },{...handles,mode});
