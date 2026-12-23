@@ -116,6 +116,8 @@ test('binding and removing a local TXD changes model pixels without retaining ol
   const { textureFixture, txdFixture } = await import('../fixtures/native-assets');
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  // Exact pixels are compared: in a small window the page scrolls to another fraction of a pixel between the two pictures.
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/models.html'); await page.getByLabel('Open a .dff model').setInputFiles('tests/fixtures/dragonff-model.dff');
   await expect(page.locator('#summary')).toContainText('0 textures bound');
   const canvas = page.getByLabel('Model preview'), plain = await canvas.screenshot();

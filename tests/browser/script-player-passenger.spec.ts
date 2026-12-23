@@ -104,7 +104,9 @@ test('jumping from a moving passenger seat keeps the door height and the car’s
  expect(out.height-before.floor).toBeGreaterThan(2.5);
  expect(Math.abs(out.height-out.carHeight)).toBeLessThan(1);
  expect(out.grounded).toBe(false);
- expect(out.upwardSpeed).toBeGreaterThan(1);
+ // The car's 5 m/s upward, less gravity's 20 m/s² for the time that has passed (up to two slow frames).
+ const lift=5-20*(out.time-before.time)/1000;
+ expect(out.upwardSpeed).toBeGreaterThan(lift-.3);expect(out.upwardSpeed).toBeLessThan(lift+.8);
  expect(out.sidewaysSpeed).toBeGreaterThan(16);
  expect(out.brightness).toBe(Math.fround(.203));expect(out.vehicleLight).toBe(false);
  await page.waitForFunction(()=>{
