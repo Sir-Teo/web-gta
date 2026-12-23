@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stopDrawing,resumeDrawing} from './freeRoam';
 import type {Collider} from '@dimforge/rapier3d-compat';
 
 /** CBike rides on suspension lines, which never raise a collision: only the bike's collision model (frame and
@@ -282,9 +282,10 @@ test('the BMX can reverse and turn away from the fence on the last street home',
    return {x,z,speed:b.speed()};
   });
  };
+ // Each step is timed, and a slow picture stretches it.
+ await stopDrawing(page);
  await page.keyboard.down('KeyW');
  const blocked=await measure(1800);
- await page.screenshot({path:info.outputPath('fence.png')});
  expect(blocked.x).toBeCloseTo(2294.53,0);
  expect(Math.abs(blocked.speed)).toBeLessThan(.3);
  await page.keyboard.up('KeyW');
@@ -298,7 +299,7 @@ test('the BMX can reverse and turn away from the fence on the last street home',
  await page.keyboard.down('KeyW');
  const clear=await measure(1800);
  await page.keyboard.up('KeyW');
- await page.screenshot({path:info.outputPath('clear.png')});
+ await resumeDrawing(page);await page.waitForTimeout(300);await page.screenshot({path:info.outputPath('clear.png')});
  expect(clear.z).toBeLessThan(1672);
  expect(clear.x).toBeLessThan(blocked.x);
  expect(clear.speed).toBeGreaterThan(3);

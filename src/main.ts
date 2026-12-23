@@ -2710,7 +2710,9 @@ async function boot() {
   };
   const cityUnlocked=()=>mission?.runtime.game.stats.get(STAT_CITY_UNLOCKED)??0;
   const checkForbiddenTerritory=(frame?:number)=>{
-   if(!mission||!shouldCheckForbiddenTerritory(frame))return;
+   // Until a save's progress is in, the scripts' new-game defaults say that only Los Santos is open: four stars for
+   // loading a game anywhere else.
+   if(!mission||!startupStatsBound||!shouldCheckForbiddenTerritory(frame))return;
    if(!isForbiddenTerritory(nativePlayerOrRidePosition(),sim.player.swimming,law.level,cityUnlocked()))return;
    law.setLevel(4);
    if(frame===undefined)law.native.lastLevelChange=0;

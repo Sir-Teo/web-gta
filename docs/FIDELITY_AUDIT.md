@@ -16631,3 +16631,10 @@ now collected beforehand.
 
 The desktop's new resolution setting had the same accessible name as the phone's, so assistive technology and four touch
 tests could not tell them apart. It is now "Screen resolution".
+
+## Four stars for loading a game outside Los Santos (December 23, 2026)
+
+`SetPlayerWantedLevelForForbiddenTerritories` runs every 32 frames. While a save loads, MAIN first sets its new-game stats
+(no city unlocked) and the save's own are put back once INTRO starts, with CJ already standing where he saved. A check in
+between gave him four stars in a region he had opened; in Angel Pine that also kept Catalina's call from coming, since the
+script does not ring a wanted man. It happened in 6 of 15 loads there. The check now waits for the saved progress.

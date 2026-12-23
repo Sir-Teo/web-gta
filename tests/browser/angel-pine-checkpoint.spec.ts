@@ -89,7 +89,7 @@ test('Badlands keeps the pending phone call, then restores the answered Catalina
   return {ms:g.gameTimeMs(),passes:stats.get(147),title:r.game.missionPassedKey,unlocked:stats.get(319),
    stage:at(1972),introduced:at(5424),contact:active('CAT'),phone:active('MOB_CAT'),badlands:active('BCRASH'),
    call:at(5648),marker:marker?.position,sprite:marker?.sprite,help:r.game.help.message,
-   disc:r.game.pickups.at(at(3512))?.position,skipped:[...m.skipped.values()],faults:g.state().subsystemFaults,abandoned:m.gaveUp};
+   wanted:g.state().wanted.level,disc:r.game.pickups.at(at(3512))?.position,skipped:[...m.skipped.values()],faults:g.state().subsystemFaults,abandoned:m.gaveUp};
  });
  await expect.poll(read).toMatchObject({badlands:1,passes:27,stage:0});
  await page.evaluate(async()=>{
@@ -107,7 +107,9 @@ test('Badlands keeps the pending phone call, then restores the answered Catalina
   await expect.poll(read).toMatchObject({badlands:0,passes:28,stage:1,unlocked:1,title:'BCRASH1',phone:1,skipped:[],faults:[],abandoned:[]});
  };
  await reload();
- expect(await read()).toMatchObject({introduced:0,contact:0});
+ // Angel Pine is open in this save: no stars for standing in it. The territory check comes round every 32 frames.
+ await page.waitForTimeout(1500);
+ expect(await read()).toMatchObject({introduced:0,contact:0,wanted:0});
  const answer=page.getByRole('button',{name:'Action',exact:true});
  await expect(answer).toBeVisible({timeout:40000});
  console.log('Badlands call',JSON.stringify(await read()));

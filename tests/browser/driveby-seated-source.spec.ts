@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {writeFileSync} from 'node:fs';
-import {endStoryMission,stageGroveStreet} from './freeRoam';
+import {endStoryMission,stageGroveStreet,stopDrawing} from './freeRoam';
 
 for(const [response,title] of [
  [911,'a mounted NPC hit names its attacker after the damaged rider gets out'],
@@ -160,11 +160,13 @@ test('scripted drive-by keeps its ped type when hitting an ambient gang driver',
   const ray=Array.from({length:8},(_,i)=>({x:Math.cos(i*Math.PI/4),y:0,z:Math.sin(i*Math.PI/4)})).map(d=>({d,from:{x:head.x-d.x*6,y:head.y,z:head.z-d.z*6}})).find(r=>{const hit=w.npcBulletLine(r.from,r.d,20,source.car.body),seat=w.seatedHit(r.from,r.d,20,hit?.collider.parent(),source);return seat?.target.car===car&&seat.target.seat===0;});if(!ray)throw Error('No gang driver head ray');
   g.placeFleetCar(`handle:${source.car.body.handle}`,ray.from.x-1,ray.from.y-.75,ray.from.z,0);const unit=g.driveby().units.find((u:any)=>u.car===car);unit.driverHealth=5000;g.__drivebySource={head,car,unit,shooter:m.peds.entity(shooter),events:[],traces:[]};const oldLine=w.npcBulletLine;g.__drivebySource.oldLine=oldLine;w.npcBulletLine=function(...args:any[]){const hit=oldLine.apply(this,args);if(args[3]?.handle===source.car.body.handle){Math.random=g.__drivebySource.random;const seat=w.seatedHit(args[0],args[1],args[2],hit?.collider.parent(),source);g.__drivebySource.traces.push({from:{...args[0]},direction:{...args[1]},body:hit?.collider.parent()?.handle,expected:car.car.body.handle,seat:seat&&{kind:seat.target.kind,seat:seat.target.seat},head:w.seatedPeds().find((t:any)=>t.car===car&&t.seat===0)?.head});}return hit;};const old=w.onPedBulletHit;g.__drivebySource.oldAudio=old;w.onPedBulletHit=(...args:any[])=>{g.__drivebySource.events.push({health:unit.driverHealth});old?.(...args);};
  },{handles,shooter});
+ // One round a pass: at full speed, and looked at every frame, the task ends before the next one.
+ await stopDrawing(page);
  const results:any[]=[];
  // Center native dispersion draws for each tested round; the trace hook restores randomness immediately.
  for(const pedType of ['GANG1','GANG2']){
   await page.evaluate(pedType=>{const g=(window as any).__game,m=g.missionForProfiling(),s=g.__drivebySource;s.shooter.pedType=pedType;s.events.length=0;s.traces.length=0;s.random=Math.random;Math.random=()=>.5;m.runtime.world.givePedScriptedTask(m.peds.handleOf(s.shooter),{kind:'driveBy',targetPed:-1,targetVehicle:-1,x:s.head.x,y:-s.head.z,z:s.head.y,radius:100,type:8,rightHandCarSeat:true,fireRate:100},0x0713);},pedType);
-  await page.waitForFunction(()=>{const g=(window as any).__game,s=g.__drivebySource;if(!s.shooter.driveBy?.shots)return false;s.lastShots=s.shooter.driveBy.shots;s.shooter.driveBy=undefined;return true;},undefined,{timeout:15000,polling:50});
+  await page.waitForFunction(()=>{const g=(window as any).__game,s=g.__drivebySource;if(!s.shooter.driveBy?.shots)return false;s.lastShots=s.shooter.driveBy.shots;s.shooter.driveBy=undefined;return true;},undefined,{timeout:15000});
   results.push(await page.evaluate(()=>{const s=(window as any).__game.__drivebySource;return {type:s.shooter.pedType,health:s.unit.driverHealth,shots:s.lastShots,events:[...s.events],traces:[...s.traces]};}));
  }
  await page.evaluate(({handles,shooter})=>{const g=(window as any).__game,m=g.missionForProfiling();Math.random=g.__drivebySource.random;g.weapons().onPedBulletHit=g.__drivebySource.oldAudio;g.weapons().npcBulletLine=g.__drivebySource.oldLine;m.runtime.world.deletePed(shooter);handles.forEach(h=>m.runtime.world.deleteVehicle(h));},{handles,shooter});

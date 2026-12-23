@@ -1,6 +1,6 @@
 import {test,expect,type Page} from '@playwright/test';
 import {writeFileSync} from 'node:fs';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stopDrawing} from './freeRoam';
 
 test('passenger animation blocks cover the action loop in the published world',async({page})=>{
  await page.goto('/models.html');
@@ -116,6 +116,8 @@ test('real scripted drive-by foot contacts retain type and group gates with nati
  await page.evaluate(({handles,shooter})=>{const g=(window as any).__game,m=g.missionForProfiling(),w=g.weapons(),car=m.vehicles.entity(handles.car),victim=m.peds.entity(handles.victim),rider=m.peds.entity(shooter),group=m.adapterRef.createGroup(0),fx=w.fx.effects,s={car,victim,rider,group,events:[] as any[],traces:[] as any[],oldLine:w.npcBulletLine,oldAudio:w.onBulletHit,oldBlood:fx.blood,random:Math.random};g.__drivebyFoot=s;m.adapterRef.setGroupLeader(group,shooter);
   w.npcBulletLine=function(...args:any[]){const hit=s.oldLine.apply(this,args);if(args[3]?.handle===car.car.body.handle){Math.random=s.random;s.traces.push({collider:hit?.collider.handle,piece:hit?.pedPiece});}return hit;};w.onBulletHit=(...args:any[])=>{if(args[0].collider.handle===victim.collider.handle)s.events.push({kind:'audio',health:victim.health});s.oldAudio?.(...args);};fx.blood=function(...args:any[]){s.events.push({kind:'blood',count:args[2],health:victim.health});return s.oldBlood.apply(this,args);};
  },{handles,shooter});
+ // One round a pass: at full speed, and looked at every frame, the task ends before the next one.
+ await stopDrawing(page);
  const results:any[]=[];
  for(const mode of ['same type','grouped','separated']){
   await page.waitForTimeout(100);
@@ -125,7 +127,7 @@ test('real scripted drive-by foot contacts retain type and group gates with nati
    // Center only the native dispersion draws for the tested round; the first actual source ray restores them.
    Math.random=()=>.5;m.runtime.world.givePedScriptedTask(shooter,{kind:'driveBy',targetPed:-1,targetVehicle:-1,x:head.x,y:-head.z,z:head.y,radius:100,type:8,rightHandCarSeat:true,fireRate:100},0x0713);
   },{mode,handles,shooter});
-  await page.waitForFunction(()=>{const s=(window as any).__game.__drivebyFoot;if(!s.rider.driveBy?.shots)return false;s.shots=s.rider.driveBy.shots;s.rider.driveBy=undefined;return true;},undefined,{timeout:15000,polling:50});
+  await page.waitForFunction(()=>{const s=(window as any).__game.__drivebyFoot;if(!s.rider.driveBy?.shots)return false;s.shots=s.rider.driveBy.shots;s.rider.driveBy=undefined;return true;},undefined,{timeout:15000});
   results.push(await page.evaluate(({mode,victim})=>{const g=(window as any).__game,s=g.__drivebyFoot,m=g.missionForProfiling();return {mode,before:s.before,health:s.victim.health,damage:g.driveby().gun.info.damage*s.victim.defendMult,grouped:g.pedestrians().sameScriptGroup(s.rider,s.victim),shots:s.shots,collider:s.victim.collider.handle,traces:[...s.traces],events:[...s.events],source:m.runtime.world.pedLastDamagedBy(victim)?.ped??null};},{mode,victim:handles.victim}));
  }
  expect(results.map(result=>result.source)).toEqual([null,null,shooter]);
