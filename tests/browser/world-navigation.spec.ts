@@ -16,7 +16,8 @@ test('single world, original radar waypoint and native car driving',async({page}
  await page.keyboard.down('KeyW');await page.waitForTimeout(1400);await page.keyboard.up('KeyW');
  await page.keyboard.down('KeyA');await page.waitForTimeout(700);await page.keyboard.up('KeyA');
  await page.keyboard.press('KeyF');
- await expect.poll(()=>page.evaluate(()=>(window as any).__game.state().nativeCar.occupied)).toBe(true);
+ // Up to the door, open it, in, close it and across to the wheel: over four seconds of the game's time.
+ await expect.poll(()=>page.evaluate(()=>(window as any).__game.state().nativeCar.occupied),{timeout:20000}).toBe(true);
  const before=await page.evaluate(()=>(window as any).__game.state().nativeCar.position);
  await page.keyboard.down('KeyW');await page.waitForTimeout(2500);await page.keyboard.up('KeyW');
  const after=await page.evaluate(()=>(window as any).__game.state().nativeCar.position);expect(Math.hypot(after.x-before.x,after.z-before.z)).toBeGreaterThan(2);

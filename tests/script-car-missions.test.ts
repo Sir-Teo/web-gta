@@ -307,6 +307,31 @@ test('a failed route search keeps the known road height while path areas are str
  expect(ghost.scriptGhostRoad).toBe(0);
 });
 
+// ZERO2's courier rode San Fierro 46 units above the street, at the height of a road in the hills over Los Santos: only
+// the areas round the player had been read when the mission set it off.
+test.each(['wander','flee','pursuit'] as const)('a %s order waits for the roads where the car is instead of joining one across the map',kind=>{
+ let here=false;
+ const own=signalMissions([{}, {}, {}]).pathAreas()!.get(0)!,distant=signalMissions([{}, {}, {}]).pathAreas()!.get(0)!;
+ for(const node of distant.nodes){node.position[0]+=3500;node.position[2]=79;}
+ for(const node of distant.navigation)node.position[0]+=3500;
+ const areas=new Map<number,PathArea>([[0,distant]]);
+ const missions=new ScriptCarMissions(()=>({areas,hasArea:()=>here,loadAround:async()=>{}}));
+ const driver=signalDriver(),ghost=Object.assign(driver.car,{needsGhostRoad:()=>true});
+ driver.at.z=1;
+ missions.player=()=>({position:{x:200,y:0,z:-40},velocity:{x:0,y:0,z:0}});
+ if(kind==='wander')missions.wander(ghost,{cruise:12,style:0});
+ else if(kind==='flee')missions.fleeByCar(ghost,()=>true);
+ else missions.carMission(ghost,{mission:4,cruise:20,style:0});
+ for(let i=0;i<10;i++)missions.step(1/50);
+ expect(missions.routeNodes(ghost)).toBeUndefined();
+ expect(ghost.scriptGhostRoad).toBeUndefined();
+ areas.set(0,own);here=true;
+ // A pursuit works its route out again every three seconds, the others at once.
+ for(let i=0;i<160;i++)missions.step(1/50);
+ expect(missions.routeNodes(ghost)?.current.position[0]).toBe(0);
+ expect(ghost.scriptGhostRoad).toBe(0);
+});
+
 test('a road pursuit takes the continuation towards its target once the route is exhausted',()=>{
  const missions=signalMissions([{}, {}, {}]);
  const driver=signalDriver();

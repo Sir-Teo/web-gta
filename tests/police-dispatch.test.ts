@@ -168,3 +168,28 @@ test('cop-bike selection waits for both models and cycles only in eligible distr
  police.copBikesDisabled=()=>false;police.streamResponseModels();
  await vi.waitFor(()=>expect(police.patrolMotorcycle()).toBe(523));
 });
+
+test('a patrol asks for the roads where it is before joining one',()=>{
+ const {police,loadAround}=dispatch(),forward={x:1,y:0},here={x:3000,y:0,z:0};
+ let loaded=false;
+ const nodes:PathNode[]=[80,0].map((x,id)=>({
+  address:{area:0,node:id},position:[x,0,0],kind:'vehicle',baseLink:id,linkCount:1,
+  width:5,floodFill:0,flags:0,deadEnd:false,switchedOff:false,switchedOffOriginal:false,
+  water:false,dontWander:false,spawnProbability:15,behaviour:0,
+ }));
+ const area:PathArea={area:0,nodes,vehicleCount:2,pedestrianCount:0,linkCount:2,
+  navigation:[{position:[40,0],attachedTo:nodes[1].address,direction:[-1,0],width:5,
+   sameLanes:1,oppositeLanes:1,trafficLightDirection:false,trafficLightState:0,bridgeLights:false,flags:0}],
+  links:[nodes[1].address,nodes[0].address],navigationLinks:[{area:0,node:0},{area:0,node:0}],
+  lengths:new Uint8Array([80,80]),intersections:new Uint8Array(2),bytesRead:0};
+ Object.assign(police,{seconds:10,patrolAreasAt:-Infinity});
+ Object.assign(police.paths,{areas:new Map([[0,area]]),hasArea:()=>loaded});
+ expect(police.joinRoad(police.paths,here,forward)).toBeUndefined();
+ police.seconds=11;
+ expect(police.joinRoad(police.paths,here,forward)).toBeUndefined();
+ expect(loadAround).toHaveBeenCalledOnce();
+ expect(loadAround).toHaveBeenCalledWith(3000,0);
+ loaded=true;
+ expect(police.joinRoad(police.paths,here,forward)?.to).toBe(nodes[0]);
+ expect(loadAround).toHaveBeenCalledOnce();
+});

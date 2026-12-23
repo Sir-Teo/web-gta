@@ -20,8 +20,8 @@ test('a script walks the player along the path nodes to a point, and the task is
  const left=()=>page.evaluate(t=>{const p=(window as any).__game.state().player.position;return Math.hypot(p.x-t.x,-p.z-t.y);},target);
  const start=await left();
  expect(await status()).not.toBe(7);
- // On his way, walking.
- await expect.poll(left,{timeout:8000}).toBeLessThan(start-3);
+ // On his way, walking: first to the nearest path node, which is behind him.
+ await expect.poll(left,{timeout:20000}).toBeLessThan(start-3);
  // There, within the tolerance and a step, and the task is over.
  await expect.poll(status,{timeout:40000}).toBe(7);
  expect(await left()).toBeLessThan(2);

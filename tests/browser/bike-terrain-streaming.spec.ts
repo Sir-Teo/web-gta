@@ -28,12 +28,16 @@ test('the terrain follower checks an occupied motorcycle at its wheels',async({p
  });
  const before=await read();
  await page.keyboard.down('KeyW');
+ try{await expect.poll(async()=>(await read()).x,{timeout:30000}).toBeGreaterThan(2000);}
+ finally{await page.keyboard.up('KeyW');}
+ // The road ends at a wall 190 on, which throws him off.
+ await page.keyboard.down('Space');
  try{
   await expect.poll(async()=>{
    const s=await read();
-   return {moved:s.x>2000,streamed:s.region>before.region+40,ready:!s.hold&&s.pending===null};
-  },{timeout:30000}).toEqual({moved:true,streamed:true,ready:true});
- }finally{await page.keyboard.up('KeyW');}
+   return {riding:s.x!==undefined,streamed:s.region>before.region+40,ready:!s.hold&&s.pending===null};
+  },{timeout:30000}).toEqual({riding:true,streamed:true,ready:true});
+ }finally{await page.keyboard.up('Space');}
  const after=await read();
  expect(after.requests).toBeGreaterThan(before.requests);
  expect(after.failures).toBe(before.failures);

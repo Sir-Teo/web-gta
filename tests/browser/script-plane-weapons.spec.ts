@@ -22,8 +22,11 @@ test('a script dogfight plane fires guns and enemy heat-seekers at the player ai
   const g=(window as any).__game,s=g.sceneForProfiling(),f=g.state().following?.region;
   return f&&Math.hypot(f.x-370,f.y+2300)<f.radius*.7&&!s.terrainPause&&!s.pendingFollowing&&!s.pendingPrebuild&&!s.installingScene;
  },undefined,{timeout:90000});
- const enemy=await page.evaluate(()=>(window as any).__game.missionForProfiling().vehicles.create(520,{x:370,y:-2440,z:120},0) as number);
+ const enemy=await page.evaluate(()=>(window as any).__game.missionForProfiling().vehicles.create(520,{x:370,y:-2380,z:120},0) as number);
  await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),enemy,{timeout:60000});
+ // A heat-seeker leaves as the weapons' clock passes each two seconds, if the plane then has the target ahead. Its random
+ // break to come round again is off here, so the attack starts just before one: later in the run it can fly past and circle.
+ await page.waitForFunction(()=>{const ms=(window as any).__game.weapons().nowMs%2000;return ms>1500&&ms<1800;},undefined,{timeout:30000});
  await page.evaluate(({target,enemy,fixed})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),v=m.vehicles.entity(enemy),t=m.vehicles.entity(target);
   // Keep the target alive while verifying a real flight's guns and missiles. No steering or weapon calls by the spec.

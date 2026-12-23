@@ -16,7 +16,6 @@ test('a script ped swims to a point at the surface, faster on the crawl once its
  // Made on the dock, then put in the water with his task in the same script frame, as SYN5 does it.
  const ped=await page.evaluate(()=>(window as any).__game.missionForProfiling().peds.create(4,'MALE01',{x:-1612,y:1402.9,z:6.2}));
  await page.waitForFunction((h:number)=>!!(window as any).__game.missionForProfiling().peds.entity(h),ped,{timeout:45000});
- const water=await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.waterHeightAtCoords(-1543.9,1401.6,false));
  const target={x:-1570,y:1425,z:0};
  await page.evaluate(({ped,target,opcode})=>{const w=(window as any).__game.missionForProfiling().runtime.world;
   w.setPedFlag(ped,'drownsInWater',false);w.setPedCoordinates(ped,-1543.9,1401.6,0);w.givePedScriptedTask(ped,{kind:'swimToCoord',...target},opcode);},{ped,target,opcode:SWIM_TO_COORD});
@@ -29,7 +28,10 @@ test('a script ped swims to a point at the surface, faster on the crawl once its
  await page.waitForTimeout(3000);
  const slow=start-await left();
  expect(slow).toBeGreaterThan(2);
- const p=await at();expect(Math.abs(p.z-(water-.4))).toBeLessThan(.5);
+ // Against the water where he is now, waves and all: the swell lifts him with it.
+ const depth=await page.evaluate(h=>{const w=(window as any).__game.missionForProfiling().runtime.world,p=w.pedPosition(h);return w.waterHeightAtCoords(p.x,p.y,true)-p.z;},ped);
+ console.log("Swimming "+depth.toFixed(3)+" under");
+ expect(Math.abs(depth-.4)).toBeLessThan(.25);
  expect(await status()).not.toBe(7);
  // SET_SWIM_SPEED 2.3: the crawl, much faster.
  await page.evaluate(ped=>(window as any).__game.missionForProfiling().runtime.world.setPedSwimSpeed(ped,2.3),ped);

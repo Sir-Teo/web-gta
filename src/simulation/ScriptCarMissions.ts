@@ -355,7 +355,7 @@ export class ScriptCarMissions{
   const existing=this.missions.get(car),m:Mission={...this.idle(car,existing?.straightLineDistance),kind:'cruise',cruise:o.cruise,style:o.style};
   this.startDrivingMission(car,m);
   const paths=this.paths();
-  if(paths)m.link=joinCarWithRoadSystem(paths.areas,toNative(car.car.body.translation()),this.forward(car));
+  if(paths)m.link=this.joinRoad(paths,car);
   return m;
  }
  /** The seated first subtask of CTaskComplexFleeAnyMeans. */
@@ -381,7 +381,7 @@ export class ScriptCarMissions{
   if(goal)this.routeToTarget(car,m,goal);
   else {
    const paths=this.paths();
-   if(paths)m.link=joinCarWithRoadSystem(paths.areas,toNative(car.car.body.translation()),this.forward(car));
+   if(paths)m.link=this.joinRoad(paths,car);
   }
   car.engineRunning=!car.engineBroken;
   return true;
@@ -523,6 +523,13 @@ export class ScriptCarMissions{
   const cruise=(car.autopilotFields?.cruiseSpeed??(car.missionCar?CREATED_CRUISE_SPEED:10))&255;
   return {kind:'none',goal:{x:0,y:0,z:0},cruise,style:car.autopilotFields?.drivingStyle??0,straightLineDistance,lane:0,nextLane:0,route:[],joinedAt:-Infinity};
  }
+ /** CCarCtrl::JoinCarWithRoadSystem once the car's own path area is in memory. The search takes the closest node of any
+  * loaded area, so before that it finds a road in another part of the map, and ZERO2's courier rode San Fierro at the
+  * height of one in Los Santos. Without a link the car waits, and asks again. */
+ private joinRoad(paths:ScriptCarPaths,car:ScriptDrivable,position:Mission['goal']=car.car.body.translation()){
+  if(paths.hasArea?.(position.x,position.z)===false)return undefined;
+  return joinCarWithRoadSystem(paths.areas,toNative(position),this.forward(car));
+ }
  private coordinateRoad(car:ScriptDrivable,goal:Mission['goal'],fallback?:TrafficLink,racing=false):{found:boolean;link?:TrafficLink;route:TrafficLink[]}{
   const paths=this.paths();if(!paths)return {found:false,link:fallback,route:[]};
   const at=car.car.body.translation();
@@ -571,7 +578,7 @@ export class ScriptCarMissions{
    const {link,route}=this.coordinateRoad(car,m.goal,undefined,m.kind==='gotoCoordsRacing');
    m.link=link;m.route=route;return;
   }
-  m.link=joinCarWithRoadSystem(paths.areas,toNative(position??car.car.body.translation()),this.forward(car));
+  m.link=this.joinRoad(paths,car,position);
   m.route=m.link&&m.target!==null?findTrafficRoute(paths.areas,m.link.to,m.goal)??[]:[];
  }
  private nextRoadLink(m:Mission,areas:Paths['areas'],link:TrafficLink,position:FollowPathCar['position'],goal:FollowPathCar['position']){
@@ -760,8 +767,8 @@ export class ScriptCarMissions{
    }
    const remote=m.kind!=='none'&&m.kind!=='recordedPath'&&car.needsGhostRoad?.()===true;
    // A straight drive may be within its switch distance before its spawn area finishes loading.
-   if(remote&&!m.link&&(m.kind==='gotoCoordsStraight'||m.kind==='gotoCoordsStraightAccurate')&&paths&&paths.hasArea?.(p.x,p.z)!==false){
-    m.link=joinCarWithRoadSystem(paths.areas,toNative(p),this.forward(car));
+   if(remote&&!m.link&&(m.kind==='gotoCoordsStraight'||m.kind==='gotoCoordsStraightAccurate')&&paths){
+    m.link=this.joinRoad(paths,car);
    }
    const ghost=remote&&!!m.link;
    car.autopilot=this.drive(car,m,p,dt,signalMs,previousMs,ghost);
@@ -1071,7 +1078,7 @@ export class ScriptCarMissions{
   let pedals:Pedals|undefined;
   if(m.kind==='cruise'){
    if(!paths)return native(HOLD);
-   if(!m.link){m.previousLink=undefined;m.link=joinCarWithRoadSystem(paths.areas,state.position,f);}
+   if(!m.link){m.previousLink=undefined;m.link=this.joinRoad(paths,car);}
    const link=m.link;if(!link)return native(HOLD);
    // CCarCtrl::PickNextNodeRandomly, one continuation per node change, as the traffic controller runs it, for a
    // mission car cruising (kept off don't-wander roads it is not on). Switched-off and don't-wander roads are among

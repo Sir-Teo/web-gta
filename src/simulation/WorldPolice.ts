@@ -1011,6 +1011,13 @@ export class WorldPolice {
  }
  /** When a patrol last asked for the path areas round it. */
  private patrolAreasAt=-Infinity;
+ /** CCarCtrl::JoinCarWithRoadSystem once the unit's own path area is in memory: the search takes the closest node of any
+  * loaded area, wherever on the map that is. Until then the area is asked for, every 2 s. */
+ private joinRoad(paths:NonNullable<WorldPolice['paths']>,p:{x:number;y:number;z:number},forward:{x:number;y:number}){
+  const joined=paths.hasArea(p.x,p.z)?joinCarWithRoadSystem(paths.areas,{x:p.x,y:-p.z,z:p.y},forward):undefined;
+  if(!joined&&this.seconds-this.patrolAreasAt>2){this.patrolAreasAt=this.seconds;void paths.loadAround(p.x,p.z).catch(e=>{this.error=String(e);});}
+  return joined;
+ }
  /** CCullZones::NoPolice for the player's position (the host's cull zones). */
  noPoliceZone?:()=>boolean;
  playerCloseInZone?:()=>boolean;
@@ -1251,9 +1258,8 @@ export class WorldPolice {
    // SWEET1's Greenwood at the tags and pinned it).
    // The path areas are loaded round the player only when a dispatch runs (wanted), so a patrol asks for its own.
    if(this.paths&&!u.link){
-    const joined=joinCarWithRoadSystem(this.paths.areas,{x:p.x,y:-p.z,z:p.y},state.forward);
+    const joined=this.joinRoad(this.paths,p,state.forward);
     if(joined){u.link=joined;u.previousLink=undefined;u.lane=u.nextLane=0;u.route=[];u.routeAt=-Infinity;}
-    else if(this.seconds-this.patrolAreasAt>2){this.patrolAreasAt=this.seconds;void this.paths.loadAround(p.x,p.z).catch(e=>{this.error=String(e);});}
    }
    // A cruising unit with no road to follow yet waits where it is (full brake and the handbrake: the brake pedal alone
    // reverses a car at a standstill) rather than drive at the player.
@@ -1304,7 +1310,7 @@ export class WorldPolice {
     const roadZ=(link.from.position[2]+link.to.position[2])/2;
     const offRoute=Math.abs((state.position.x-here.x)*t.forward.y-(state.position.y-here.y)*t.forward.x)>12||Math.abs(p.y-roadZ)>3;
     if(offRoute&&this.seconds-(u.joinedAt??-Infinity)>2){
-     const joined=joinCarWithRoadSystem(this.paths.areas,{x:p.x,y:-p.z,z:p.y},state.forward);
+     const joined=this.joinRoad(this.paths,p,state.forward);
      if(joined){u.joinedAt=this.seconds;u.link=link=joined;u.previousLink=undefined;u.lane=u.nextLane=0;u.routeAt=-Infinity;u.route=[];next=continuation(link);here=lanePoint(travel(link),0);t=travel(link);}
     }
     // With no road left toward the player, drive straight at him; a cruising unit at a dead end drives to its end.

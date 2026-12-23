@@ -590,7 +590,9 @@ test('clearing a skipped prologue retires its active subtitle before the alley f
  });
  console.log('Skipped subtitle',before,after);
  expect(after.key).toBeUndefined();
- expect(after.text).toBe('');
+ // The alley may still be loading, which has a notice of its own in the same place.
+ expect(['','Loading nearby terrain…']).toContain(after.text);
+ await expect.poll(()=>page.locator('.prompt').textContent(),{timeout:30000}).not.toBe('Loading nearby terrain…');
  await tutorial(page);
 });
 

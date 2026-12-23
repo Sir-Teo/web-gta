@@ -16654,3 +16654,16 @@ A taxi fare could walk up to the cab and stand there for good. Three causes, all
 
 At the worst spot (Grove Street's south kerb, four bags by the rear left door) 8 of 16 starting points got in before and
 16 of 16 after.
+
+## Vehicles joining a road across the map (December 23, 2026)
+
+`JoinCarWithRoadSystem` takes the closest node of the path areas in memory. A mission can set a car off before the areas
+round it have been read, and the closest node was then in whatever part of the map had been: ZERO2's first courier, in
+San Fierro, joined a road in the hills above Los Santos, 3,700 units away. Off screen a car is kept at its road's height,
+so he rode 46 units above the street. No ground was found under him when the player arrived, his collision stayed off, and
+he could not be shot; it happened in 10 of 12 starts in one run.
+
+- Cruising, fleeing and pursuing cars now join a road only once their own area is in memory, as the drives to a point
+  already did. Until then the car waits, and asks again.
+- A patrol asked for the areas round it only when no road was found at all, so one from another area would do. It now asks
+  whenever its own is missing.
