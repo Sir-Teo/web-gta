@@ -96,11 +96,14 @@ export function routeRoundObject(from:V2,to:V2,box:BoxFootprint,pad:number,block
 export interface CarDoorRoute{door:V2;points:V2[];at:number}
 
 /** GoToCarDoorAndStandStill uses a point route when the car blocks its door. Keep the corner order while the vehicle
- * stays put. Choosing the next corner from scratch on every step can send a turning ped back to the corner it left. */
-export function stepCarDoorRoute(from:V2,door:V2,box:CarFootprint,route?:CarDoorRoute,blocked?:BlockedLeg):CarDoorRoute|undefined{
+ * stays put. Choosing the next corner from scratch on every step can send a turning ped back to the corner it left.
+ * The first test in `blocked` that leaves a way round decides it. With none, the ped goes round regardless: something
+ * in the way may give, and the car it would otherwise walk into will not. */
+export function stepCarDoorRoute(from:V2,door:V2,box:CarFootprint,route?:CarDoorRoute,blocked:readonly BlockedLeg[]=[]):CarDoorRoute|undefined{
  if(!segmentCrosses(local(box,from),local(box,door),box.halfLength,box.halfWidth))return undefined;
  if(!route||(door.x-route.door.x)**2+(door.z-route.door.z)**2>=.01){
-  const points=routeRoundObject(from,door,box,WALK_ROUND_PAD,blocked);
+  let points:V2[]|undefined;
+  for(const test of [...blocked,undefined])if(points=routeRoundObject(from,door,box,WALK_ROUND_PAD,test))break;
   if(!points)return undefined;
   route={door:{x:door.x,z:door.z},points,at:0};
  }

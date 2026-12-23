@@ -302,6 +302,11 @@ test('the sub-mission key starts the taxi job: a fare boards, is driven to his s
  test.setTimeout(420000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  const car=await atTheWheel(page,420);
+ // People in passing cars fill the zone's quota of civilians too: enough of them and no one walks the street for a fare.
+ await page.evaluate(()=>{
+  const g=(window as any).__game,fleet=g.fleet();g.missionForProfiling().runtime.game.carDensityMultiplier=0;
+  for(const c of [...fleet.cars])if(!c.missionCar&&!c.occupied)fleet.removeTrafficCar(c);
+ });
  await page.keyboard.down('Digit2');await page.waitForTimeout(600);await page.keyboard.up('Digit2');
  await expect.poll(async()=>(await mission(page)).threads,{timeout:30000}).toContain('TAXIODD');
  // The mission blip names the actual fare. Other scripts may already have pedestrians in the pool.
@@ -313,7 +318,17 @@ test('the sub-mission key starts the taxi job: a fare boards, is driven to his s
  const before=await mission(page);
  const handle=(await fare())!;
  const fareAt=await page.evaluate(h=>(window as any).__game.missionForProfiling().peds.positionOf(h),handle);
- await moveCar(page,car,{x:fareAt.x+3,y:fareAt.y,z:fareAt.z});
+ // Pulled up on the nearest level, open ground by the fare: on a front step the car can pin the fare to the wall.
+ const spot=await page.evaluate(({car,at})=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world,ground=w.groundZForCoord(at.x,at.y);
+  for(let r=3;r<=15;r+=.5)for(let a=0;a<16;a++){
+   const x=at.x+r*Math.cos(a*Math.PI/8),y=at.y+r*Math.sin(a*Math.PI/8);const z=w.groundZForCoord(x,y);let level=Math.abs(z-ground)<1.5;
+   // The car stands north to south; the margins leave room to walk round it.
+   for(let u=-4;u<=4&&level;u++)for(let v=-2.5;v<=2.5&&level;v+=.5)level=Math.abs(w.groundZForCoord(x+v,y+u)-z)<.35;
+   if(level){w.setVehicleHeading(car,0);w.setVehicleCoordinates(car,x,y,z);return {x,y,z};}
+  }
+ },{car,at:fareAt});
+ expect(spot).toBeTruthy();
  await expect.poll(()=>page.evaluate(({handle,car})=>(window as any).__game.missionForProfiling().peds.rideOf(handle)?.vehicle===car,{handle,car}),{timeout:60000}).toBe(true);
  // The destination is the mission's own coordinate blip (no sprite, long range).
  const dest=await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.radar.traces.find((t:any)=>t.tracking&&t.position&&!(t.entityHandle>0)&&!t.sprite&&!t.shortRange)?.position);

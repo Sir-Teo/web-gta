@@ -16638,3 +16638,19 @@ tests could not tell them apart. It is now "Screen resolution".
 (no city unlocked) and the save's own are put back once INTRO starts, with CJ already standing where he saved. A check in
 between gave him four stars in a region he had opened; in Angel Pine that also kept Catalina's call from coming, since the
 script does not ring a wanted man. It happened in 6 of 15 loads there. The check now waits for the saved progress.
+
+## Passengers held up at the car door (December 23, 2026)
+
+A taxi fare could walk up to the cab and stand there for good. Three causes, all beside kerbs and walls:
+
+- Only CJ knocked loose props over. For everyone else a rubbish bag was a wall, though the ped branch of
+  `CPhysical::ApplyCollision` is the same for them. A walker something holds up now does the same as CJ. The property
+  damage stat stays CJ's.
+- A loose prop behind a kerb's edge left no room to step up, and the walker touched only the kerb. The held-up walker
+  (CJ too) now also pushes a loose prop within 0.25 units ahead.
+- The way round the car was tested with a line at knee height, so it could pass where a body does not fit. It is tested
+  with the standing ped's width first and with the line second. With both sides shut the ped goes round regardless; it
+  used to walk into the car.
+
+At the worst spot (Grove Street's south kerb, four bags by the rear left door) 8 of 16 starting points got in before and
+16 of 16 after.

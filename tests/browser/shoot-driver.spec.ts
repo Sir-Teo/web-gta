@@ -34,7 +34,9 @@ test('a pistol shot through the window into the driver\'s head kills him; the ca
  const dying=await driver();expect(dying.dying||dying.dead).toBe(true);expect(dying.cruiseSpeed).toBe(0);
  // Two seconds on: dead, out of the door (a dead ped by the car) or in the seat while still rolling.
  await expect.poll(async()=>(await driver())?.dead,{timeout:6000}).toBe(true);
- await page.waitForTimeout(3500);
+ // Game time: a busy machine runs less of it in the same seconds, and the car is then still rolling.
+ const from=await page.evaluate(()=>(window as any).__game.gameTimeMs());
+ await page.waitForFunction(from=>(window as any).__game.gameTimeMs()>=from+3500,from,{timeout:60000});
  const s=await state(),car=s.traffic.cars.find((c:any)=>c.dead);
  const body=s.pedestrians.people.find((p:any)=>p.health<=0&&Math.hypot(p.position.x-car.position.x,p.position.z-car.position.z)<6);
  expect(!!body||car.deadInSeat).toBe(true);

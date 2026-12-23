@@ -153,6 +153,8 @@ const PED_GET_UP_FOOT_CLEARANCE=.025;
 const PED_GET_UP_STAND_PROBE=new RAPIER.Capsule(.6-PED_GET_UP_FOOT_CLEARANCE/2,.3);
 const PED_FALLEN_PROBE = new RAPIER.Ball(.3);
 const INTERIOR_ROUTE_PROBE = new RAPIER.Capsule(.54,.36);
+/** The standing ped's capsule less the 30 cm it steps up. */
+const CAR_ROUTE_PROBE = new RAPIER.Capsule(.38,.3);
 const INTERIOR_ROUTE_ROTATION = {x:0,y:0,z:0,w:1};
 /** CPedPlacement::IsPositionClearOfCars: the sphere at the ped's origin a car must be clear of before the get-up. */
 const GET_UP_PROBE=new RAPIER.Ball(GET_UP_CLEAR_RADIUS),NO_ROTATION={x:0,y:0,z:0,w:1};
@@ -397,6 +399,8 @@ export interface Pedestrian {
  walkRound?:WalkRound;
  /** Temporary CTaskComplexWalkRoundObject, while the original go-to order is suspended. */
  walkRoundObject?:WalkRoundObject;
+ /** Something held up the last walked step: the next one records what it touches. */
+ impeded?:boolean;
  /** CTaskComplexSmartFleeEntity from the player (or `from`, another ped): the safe distance and the seconds to the next
   * position check. */
  /** CTaskComplexSmartFleeEntity: `from` a ped, `point` a stopped car, else the player; `safe` ends the flight. */
@@ -845,6 +849,8 @@ export class WorldPedestrians {
   private lastPunchAt=-10;
   private pendingStrikes:{target:number;heading:number;damage:number;delay:number;ground:boolean;combo:number}[]=[];
   private hits=0;
+ /** What each held-up walker ran into this step, for the host's CPhysical::ApplyCollision against loose props. */
+ readonly walkedInto:{position:V2&{y:number};velocity:V2;hits:ReadonlySet<number>}[]=[];
  /** CGeneral samples for the damage re-pick. A private stream: the engine-wide CRT stream is not shared yet. */
  private damageRandom=new WindowsCrtRandom(1);
  private meleeRandom:()=>number=Math.random;
@@ -4335,7 +4341,13 @@ export class WorldPedestrians {
  }
  carDoorRoute(car:WorldCar,from:{x:number;y:number;z:number},door:V2,route?:CarDoorRoute){
   const footprint=this.carFootprint(car);
-  return footprint&&stepCarDoorRoute(from,door,footprint,route,(a,b)=>this.fixedBetween(a,b,from.y+.5));
+  return footprint&&stepCarDoorRoute(from,door,footprint,route,
+   [(a,b)=>this.fixedAcrossWalk(a,b,from.y),(a,b)=>this.fixedBetween(a,b,from.y+.5)]);
+ }
+ /** Whether fixed geometry is in the way of a standing ped's body, above the height it steps up. */
+ private fixedAcrossWalk(from:V2,to:V2,feet:number){
+  return !!this.sim.world.castShape({x:from.x,y:feet+1,z:from.z},INTERIOR_ROUTE_ROTATION,{x:to.x-from.x,y:0,z:to.z-from.z},
+   CAR_ROUTE_PROBE,0,1,false,RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
  }
  /** Whether the world's fixed geometry lies across a line at height `y` (a ped's knees): a wall or a kerb face. */
  private fixedBetween(from:{x:number;z:number},to:{x:number;z:number},y:number){
@@ -8127,9 +8139,12 @@ export class WorldPedestrians {
     y:vertical,
     z:(held||gettingHit?0:along.z*stride+stopZ)+p.impulse.z*dt+(p.air?.h?.z??0)*dt+(shift?.z??0),
    };
+   const walking=!held&&!gettingHit&&!p.frozen&&p.health>0&&p.down===0&&speed>.05,impeded=walking&&!!p.impeded;
    const sweep=p.frozen&&water===undefined?{movement:{x:0,y:0,z:0},grounded:true,hits:undefined}:characterMovement(p.controller,p.collider,desired,
-    filter,!!(p.areaCode??this.visibleArea?.())||pushesDoorBlockers||attractorCollisionGoal!==undefined||canWalkRoundObject===true||!!leanApproach||trackPursuitCollision);
+    filter,!!(p.areaCode??this.visibleArea?.())||pushesDoorBlockers||attractorCollisionGoal!==undefined||canWalkRoundObject===true||!!leanApproach||trackPursuitCollision||impeded);
    const {movement,hits}=sweep;
+   p.impeded=walking&&movement.x*along.x+movement.z*along.z<speed*dt*.9;
+   if(impeded&&p.impeded&&hits?.size)this.walkedInto.push({position:{...state.position},velocity:{x:along.x*speed,z:along.z*speed},hits});
    if(trackPursuitCollision&&hits?.size&&Math.hypot(desired.x-movement.x,desired.z-movement.z)>.001)p.pursuitHitObstacle=true;
    if(leanApproach&&this.frameDue){
     // The native go-to counter counts contact frames without a quarter unit of travel.

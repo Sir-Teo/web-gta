@@ -77,3 +77,14 @@ test('a car moving the door far enough replaces the route during approach',()=>{
  const moved={...car,center:{x:.2,z:0}};
  expect(stepCarDoorRoute(from,{...door,x:door.x+.2},moved,route)?.points[0]).toEqual({x:L+.2,z:-W});
 });
+
+test('the door route takes the first test that leaves a way round, and goes round the car even when none does',()=>{
+ const from={x:1,z:-4},door={x:.5,z:1.4};
+ const right=stepCarDoorRoute(from,door,car)!.points;
+ expect(right.every(p=>p.x>0)).toBe(true);
+ const noRight=(_:{x:number},b:{x:number})=>b.x>2,all=()=>true;
+ const left=stepCarDoorRoute(from,door,car,undefined,[noRight])!.points;
+ expect(left.every(p=>p.x<0)).toBe(true);
+ expect(stepCarDoorRoute(from,door,car,undefined,[all,noRight])!.points).toEqual(left);
+ expect(stepCarDoorRoute(from,door,car,undefined,[all,all])!.points).toEqual(right);
+});

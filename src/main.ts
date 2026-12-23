@@ -4431,12 +4431,15 @@ async function boot() {
    const p=sim.player.position;recordPlayerSound(level,{x:p.x,y:-p.z,z:p.y+PED_ORIGIN_HEIGHT});
   };
   carEntry.onNpcDoorSound=recordNpcDoorSound;
-  /** CPhysical::ApplyCollision for CJ walking into OBJECT.DAT props: loose props (uproot limit
+  /** CPhysical::ApplyCollision for a ped walking into OBJECT.DAT props: loose props (uproot limit
    * below 70 x the closing speed) unfreeze, and moving ones are pushed at the ten-times-mass common speed. */
-  const kickSweptProps=()=>{
-    const {hits,velocity}=sim.lastMove;if(!hits.length)return;
-    const p=sim.player.position,seen=new Set<number>();
-    for(const handle of hits){
+  const stepUpProbe=new RAPIER.Capsule(.38,.3);
+  const kickProps=(p:{x:number;y:number;z:number},velocity:{x:number;z:number},hits:readonly number[],impeded:boolean,player:boolean)=>{
+    const seen=new Set<number>(),speed=Math.hypot(velocity.x,velocity.z);
+    // A loose prop behind a kerb's edge leaves no room to step up, and the sweep then reports only the kerb.
+    const ahead=impeded&&speed>.05?sim.world.castShape({x:p.x,y:p.y+1,z:p.z},{x:0,y:0,z:0,w:1},{x:velocity.x/speed,y:0,z:velocity.z/speed},
+      stepUpProbe,0,.25,false,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,undefined,c=>{const prop=scenePropFor(c);return !!prop&&!prop.state.destroyed&&prop.uprootLimit<=0;}):null;
+    for(const handle of ahead?[...hits,ahead.collider.handle]:hits){
       const collider=sim.world.getCollider(handle),body=collider?.parent();if(!collider||!body||seen.has(body.handle))continue;
       seen.add(body.handle);
       const prop=scenePropFor(collider);if(!prop||prop.state.destroyed)continue;
@@ -4445,9 +4448,19 @@ async function boot() {
       const ov=body.linvel(),out=pedHitsObject({closing:(velocity.x*n.x+velocity.z*n.z)/50,objectSpeed:body.isDynamic()?(ov.x*n.x+ov.z*n.z)/50:0,mass:prop.mass,elasticity:prop.elasticity,uprootLimit:prop.uprootLimit,isStatic:!body.isDynamic()});
       if(out.unfreeze&&!prop.uproot({x:0,y:0,z:0},{x:0,y:0,z:0}))continue;
       // ApplyCollision's ped branch: an unfrozen prop adds 30 to 60 to STAT_COST_OF_PROPERTY_DAMAGED.
-      if(out.unfreeze)mission?.runtime.game.stats.increment(STAT_COST_OF_PROPERTY_DAMAGED,30+Math.floor(Math.random()*31));
+      if(out.unfreeze&&player)mission?.runtime.game.stats.increment(STAT_COST_OF_PROPERTY_DAMAGED,30+Math.floor(Math.random()*31));
       if(out.push&&body.isDynamic()){const dv=out.push*50,v=body.linvel();body.setLinvel({x:v.x-n.x*dv,y:v.y,z:v.z-n.z*dv},true);}
     }
+  };
+  const kickSweptProps=()=>{
+    const {hits,velocity}=sim.lastMove;
+    if(hits.length){
+      const made=sim.playerVelocity();
+      kickProps(sim.player.position,velocity,hits,made.x*velocity.x+made.z*velocity.z<(velocity.x**2+velocity.z**2)*.9,true);
+    }
+    const walkers=pedestrians?.walkedInto;if(!walkers?.length)return;
+    for(const w of walkers)kickProps(w.position,w.velocity,[...w.hits],true,false);
+    walkers.length=0;
   };
   /** CWorld::TriggerExplosionSectorList's object pass over OBJECT.DAT props: TryToExplode,
    * unfreezing when the blast force beats the uproot limit, ObjectDamage and the push. */
