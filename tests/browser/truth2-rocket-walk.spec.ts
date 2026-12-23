@@ -31,8 +31,9 @@ test('TRUTH2 completes its rocket, camper and Doherty handoffs',async({page},inf
   return {stage:thread?.locals.getInt32(88*4,true),control:mission.playerControl,
    ammo:runtime.world.pedWeaponAmmo(1,35),position:game.state().player.position};
  });
+ // The helicopter is already on its way when the launcher is handed over: no drawing, and no screenshot, until it is down.
+ await stopDrawing(page);
  await expect.poll(handoff,{timeout:35000}).toMatchObject({stage:5,control:true,ammo:10});
- await info.attach('Rocket launcher scripted handoff',{body:await page.screenshot(),contentType:'image/png'});
  await page.evaluate(`window.__missionBotTick=${missionBotTick.toString()}`);
  const handles=await page.evaluate(()=>{
   const {runtime}=(window as any).__game.missionForProfiling();
@@ -40,8 +41,6 @@ test('TRUTH2 completes its rocket, camper and Doherty handoffs',async({page},inf
   runtime.world.setPedCurrentWeapon(1,35);
   return {camper:thread.locals.getInt32(34*4,true),helicopter:thread.locals.getInt32(35*4,true),truth:thread.globals.getInt32(146*4,true)};
  });
- // The aim is taken on a timer: on a slow machine the helicopter is nearly overhead before the rocket leaves.
- await stopDrawing(page);
  await page.locator('canvas').first().hover();
  await page.mouse.down({button:'right'});
  try{
@@ -49,12 +48,22 @@ test('TRUTH2 completes its rocket, camper and Doherty handoffs',async({page},inf
    const weapons=(window as any).__game.weapons();
    return weapons.firstPerson==='rocket'&&weapons.ready;
   });
+  // It passes 20 metres over Truth, whom a wreck blown up within 25 hurts. Send it in again from where the script sets it
+  // out, and aim from inside the page, so that the machine's speed does not decide where it is hit.
+  await page.evaluate(helicopter=>{
+   const {runtime}=(window as any).__game.missionForProfiling();
+   runtime.world.setVehicleCoordinates(helicopter,-918.5,-1751.1,97.3);
+   const aim=setInterval(()=>{
+    const thread=runtime.active.find(({thread}:any)=>thread.name==='TRUTH2')?.thread;
+    if(!thread||thread.locals.getInt32(87*4,true)>1||runtime.world.vehicleHealth(helicopter)<=0)clearInterval(aim);
+    else if(thread.locals.getInt32(87*4,true)===1)(window as any).__missionBotTick(.05);
+   },50);
+  },handles.helicopter);
   await expect.poll(()=>page.evaluate(({camper,helicopter,truth})=>{
    const {runtime}=(window as any).__game.missionForProfiling();
    const thread=runtime.active.find(({thread}:any)=>thread.name==='TRUTH2')?.thread;
    if(!thread)return null;
    const stage=thread.locals.getInt32(87*4,true),helicopterHealth=runtime.world.vehicleHealth(helicopter);
-   if(stage===1&&helicopterHealth>0)(window as any).__missionBotTick(.15);
    return {stage,truthVehicle:runtime.world.pedVehicle(truth),
     playerAlive:runtime.world.pedHealth(1)>0,truthHealth:runtime.world.pedHealth(truth),
     camperDriveable:runtime.world.vehicleHealth(camper)>0,helicopterHealth};

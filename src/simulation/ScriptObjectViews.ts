@@ -98,10 +98,13 @@ export class ScriptObjectViews{
  onDoorMovement?:(position:{x:number;y:number;z:number})=>void;
  poolTable?:()=>PoolTable|undefined;
  onPoolCushion?:(position:PoolPoint)=>void;
+ /** A pool ball is on the move, so the resting ones have to answer to it. */
+ private poolRolling=false;
  private readonly poolSteps=new Map<ScmObject,{position:PoolPoint;seconds:number}>();
  /** Snapshot each pool ball immediately before Rapier contacts. Scripts may have written a shot since rendering. */
  beforePhysics(objects:readonly ScmObject[],seconds:number){
   this.poolSteps.clear();if(this.disposed||seconds<=0)return;
+  this.poolRolling=false;for(const object of objects)if(object.poolBall&&!object.isStatic&&ScriptObjectViews.moves(object)){this.poolRolling=true;break;}
   for(const object of objects){
    if(!object.poolBall)continue;
    const view=this.views.get(object.handle);if(!view?.physical)continue;
@@ -113,6 +116,9 @@ export class ScriptObjectViews{
    if(!this.syncBodyArea(object,view))continue;
    this.syncMoving(object,view,0);
    const body=view.physical.body,p=body.translation();
+   // Awake before it is hit, a resting ball takes the blow in the same step. A rolling one stops by the native settling
+   // or by the script, not by the physics engine's sleep, which would take it from up to .4 metres a second to none.
+   if(this.poolRolling)body.wakeUp();
    body.setGravityScale(object.poolBall.applyGravity?1:0,false);
    body.setEnabledTranslations(true,object.poolBall.applyGravity||object.velocity.z!==0,true,false);
    if(!body.isSleeping()&&!object.isStatic){
@@ -149,7 +155,7 @@ export class ScriptObjectViews{
     }
     if(pool.applyGravity!==result.applyGravity){pool.applyGravity=result.applyGravity;this.poolCollision(view,pool.applyGravity);body.setGravityScale(pool.applyGravity?1:0,true);body.setEnabledTranslations(true,true,true,true);}
    }
-   this.syncMoving(object,view,0);
+   this.syncMoving(object,view,step.seconds);
   }
   this.poolSteps.clear();
  }
@@ -535,7 +541,7 @@ export class ScriptObjectViews{
      const wanted=ScriptObjectViews.moves(object);
      if(wanted&&!view.dyn)this.startMoving(object,view);
      else if(!wanted&&view.dyn)this.stopMoving(object,view);
-     if(this.syncBodyArea(object,view)&&view.dyn)this.syncMoving(object,view,seconds);
+     if(this.syncBodyArea(object,view)&&view.dyn)this.syncMoving(object,view,object.poolBall?0:seconds);
     }
     // Most of a script's objects never move again after it puts them down, so the transform is rebuilt only
     // when the record says something about it has changed.
@@ -667,8 +673,11 @@ export class ScriptObjectViews{
    // SET_OBJECT_DYNAMIC(false) may precede SET_OBJECT_VELOCITY by many frames (POOL2's cue setup).
    // A sleeping body retains the script's stored speed until explicitly activated, or woken by contact.
    const lv=body.linvel(),av=body.angvel(),unmoved=lv.x===0&&lv.y===0&&lv.z===0&&av.x===0&&av.y===0&&av.z===0;
-   if(object.isStatic&&(!d.isStatic||d.staticRevision!==object.staticRevision||body.isSleeping()||unmoved)){
-    body.setTranslation({x:p.x,y:p.z,z:-p.y},false);body.setRotation(ScriptObjectViews.orientation(object,POSE),false);body.sleep();
+   const restarted=!d.isStatic||d.staticRevision!==object.staticRevision;
+   if(object.isStatic&&(restarted||body.isSleeping()||unmoved)){
+    body.setTranslation({x:p.x,y:p.z,z:-p.y},false);body.setRotation(ScriptObjectViews.orientation(object,POSE),false);
+    // A ball woken by its neighbour has still to be moved: asleep again, it would stand like a wall and the rack never break.
+    if(restarted||!this.poolRolling)body.sleep();
     d.pos={...p};d.vel={...v};d.turn={...object.turnSpeed};d.heading=object.heading;d.rot={...r};d.matrix=object.matrix;d.isStatic=true;d.staticRevision=object.staticRevision;return;
    }
    if(!object.isStatic&&d.isStatic){body.wakeUp();body.setLinvel({x:v.x*50,y:v.z*50,z:-v.y*50},true);const w=object.turnSpeed;body.setAngvel({x:w.x*50,y:w.z*50,z:-w.y*50},true);}
@@ -691,7 +700,7 @@ export class ScriptObjectViews{
    }
   }
   if(object.poolBall)object.isStatic=body.isSleeping();
-  d.clock+=object.door||object.poolBall?0:seconds;
+  d.clock+=object.door?0:seconds;
   for(;d.clock>=1/30;d.clock-=1/30){
    const lv=body.linvel(),av=body.angvel(),limit=50/30*.003;
    d.force={x:(d.force.x+lv.x/50)/2,y:(d.force.y+lv.y/50)/2,z:(d.force.z+lv.z/50)/2};
@@ -702,6 +711,7 @@ export class ScriptObjectViews{
    d.still=still&&!object.attachedToEntity?d.still+1:0;
    if(d.still>10){object.isStatic=true;break;}
   }
+  if(object.poolBall&&object.isStatic&&!body.isSleeping()){body.setLinvel({x:0,y:0,z:0},false);body.setAngvel({x:0,y:0,z:0},false);body.sleep();}
   const t=body.translation(),q=body.rotation(),lv=body.linvel(),av=body.angvel();
   object.position={x:t.x,y:-t.z,z:t.y};
   object.velocity=object.isStatic?{x:0,y:0,z:0}:{x:lv.x/50,y:-lv.z/50,z:lv.y/50};

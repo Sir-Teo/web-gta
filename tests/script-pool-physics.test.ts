@@ -26,6 +26,20 @@ test('a struck resting ball wakes and receives horizontal velocity without falli
  const {objects,create,tick}=fixture(),a=create(-.3,.2),b=create(0,.2);tick();objects.setVelocity(a.object.handle,{x:2.5,y:0,z:0});objects.setDynamic(a.object.handle,true);tick(12);
  expect(b.object.position.x).toBeGreaterThan(.02);expect(b.object.velocity.x).toBeGreaterThan(0);expect(b.object.isStatic).toBe(false);expect(b.object.position.z).toBe(1);expect(b.body.isDynamic()).toBe(true);
 });
+test('the break scatters the rack',()=>{
+ // The layout POOL2 sets, from the cue ball: each ball touches the ones behind it.
+ const {objects,create,tick}=fixture(),rack=[[-.028,-.691],[-.065,-.883],[.009,-.755],[.046,-.947],[.083,-.883],[-.176,-.947],[-.102,-.819],[-.028,-.819],[-.065,-.755],[.046,-.819],[-.139,-.883],[-.102,-.947],[-.028,-.947],[.12,-.947],[.009,-.883]];
+ const cue=create(.7,.02),balls=rack.map(([x,y])=>create(.7+y,.02+x)),start=balls.map(b=>({...b.object.position}));tick(60);
+ expect(balls.every((b,i)=>b.object.isStatic&&b.object.position.x===start[i].x&&b.object.position.y===start[i].y)).toBe(true);
+ objects.setVelocity(cue.object.handle,{x:-2.4,y:-.09,z:0});objects.setDynamic(cue.object.handle,true);
+ let fastest=0;for(let i=0;i<90;i++){tick();for(const b of balls)fastest=Math.max(fastest,Math.hypot(b.object.velocity.x,b.object.velocity.y)*50);}
+ const travel=balls.map((b,i)=>Math.hypot(b.object.position.x-start[i].x,b.object.position.y-start[i].y));
+ expect(travel.filter(d=>d>.02).length).toBeGreaterThan(9);expect(balls.every(b=>b.object.position.z<=1)).toBe(true);
+ // Nothing is thrown harder than it was struck, and no two balls end up inside each other.
+ expect(fastest).toBeLessThan(2.5);const all=[cue,...balls].filter(b=>!b.object.poolBall!.applyGravity);
+ for(const a of all)for(const b of all)if(a!==b)expect(Math.hypot(a.object.position.x-b.object.position.x,a.object.position.y-b.object.position.y)).toBeGreaterThan(.07);
+ tick(900);expect([cue,...balls].every(b=>b.object.isStatic)).toBe(true);
+});
 test('a side pocket enables gravity, clamps outward travel and stops at the script catch height',()=>{
  const {objects,create,tick,hits}=fixture(),{object,body}=create(0,.48);tick();objects.setVelocity(object.handle,{x:0,y:5,z:0});objects.setDynamic(object.handle,true);tick();expect(object.poolBall!.applyGravity).toBe(true);expect(body.gravityScale()).toBe(1);expect(object.velocity.y).toBeLessThanOrEqual(.036001);expect(hits.length).toBe(1);tick(50);
  expect(object.position.z).toBeCloseTo(.7,6);expect(object.velocity).toEqual({x:0,y:0,z:0});expect(object.turnSpeed).toEqual({x:0,y:0,z:0});expect(body.isSleeping()).toBe(true);

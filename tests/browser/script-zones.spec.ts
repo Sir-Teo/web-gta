@@ -211,7 +211,7 @@ test('Funhouse and Ninja write rosters on deactivation, and Love Conquers All wr
  const read=()=>page.evaluate(()=>{
   const g=(window as any).__game,c=g.pedestrians();
   return {active:g.state().cheats.active,slots:[...c.roster.slots],clock:c.roster.timer,p:g.sim.player.position,
-   visible:c.snapshot().people.some((p:any)=>p.visible&&p.model==='bmypimp')};
+   people:c.snapshot().people.filter((p:any)=>p.visible).map((p:any)=>({id:p.id,model:p.model})) as {id:number;model:string}[]};
  });
  await page.keyboard.type('ASBHGRB',{delay:30});
  const elvis=await read();
@@ -227,14 +227,17 @@ test('Funhouse and Ninja write rosters on deactivation, and Love Conquers All wr
  await page.keyboard.type('BEKKNQV',{delay:30});
  await expect.poll(read).toMatchObject({active:expect.arrayContaining(['loveConquersAll']),slots:['bmypimp','bfypro','hfypro','swfopro','sbfypro','vwfypro','vhfypro',undefined]});
  await page.keyboard.type('ASBHGRB',{delay:30});
- const start=await read();
+ const start=await read(),written=new Set(start.slots),before=new Set(start.people.map(p=>p.id));
  await page.keyboard.down('KeyW');
  try{
   await expect.poll(async()=>{
    const {p}=await read();return Math.hypot(p.x-start.p.x,p.z-start.p.z);
   }).toBeGreaterThan(3);
  }finally{await page.keyboard.up('KeyW');}
- await expect.poll(read,{timeout:30000}).toMatchObject({clock:elvis.clock,visible:true});
+ // The street is full and those on it stay in range. Clear it, and the next arrivals come from the written roster;
+ // which of its models is a draw.
+ await page.evaluate(()=>(window as any).__game.pedestrians().removeAllRandomPeds());
+ await expect.poll(async()=>{const s=await read();return {clock:s.clock,arrived:s.people.some(p=>!before.has(p.id)&&written.has(p.model))};},{timeout:30000}).toEqual({clock:elvis.clock,arrived:true});
 });
 
 test('Village People holds the existing roster while active and writes its own roster on deactivation',async({page})=>{

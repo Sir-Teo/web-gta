@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stageGroveStreet} from './freeRoam';
 /** SET_VEHICLE_IS_CONSIDERED_BY_PLAYER (RYDER2, MAF4, QUARRY): CVehicle::bConsideredByPlayer, which the player's
  * search for a vehicle to enter passes over while it is clear. */
 test('the player cannot pick a car the script took out of his consideration',async({page})=>{
@@ -8,6 +8,8 @@ test('the player cannot pick a car the script took out of his consideration',asy
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling()?.snapshot()?.started??false),{timeout:60000}).toBe(true);
  await endStoryMission(page);
+ // In the yard he starts in, the car can land across the street furniture with both doors against it.
+ await stageGroveStreet(page);
  const car=await page.evaluate(()=>{const g=(window as any).__game,p=g.state().player.position,h=g.state().player.heading;
   const fleet=g.fleet();fleet.carDensity=()=>0;fleet.canChangePopulation=()=>false;
   return g.missionForProfiling().vehicles.create(429,{x:p.x+Math.sin(h)*3.5,y:-(p.z+Math.cos(h)*3.5),z:-100},0);});
