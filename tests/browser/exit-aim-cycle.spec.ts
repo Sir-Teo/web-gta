@@ -37,7 +37,7 @@ test('car exits, aim-walking and entry spam leave the player state clean',async(
   // A passer-by standing against CJ blocks the strafe; the walk distances need an empty pavement.
   await page.evaluate(()=>(window as any).__game.pedestrians()?.removeAllRandomPeds());
   await page.keyboard.press('Backquote');await page.locator(`[data-weapon="${weapon}"]`).click();await expect.poll(async()=>(await state()).weapons.ready,{timeout:30000}).toBe(true);
-  await page.mouse.move(720,450);await page.mouse.down({button:'right'});await gameWait(.4);
+  const {width,height}=page.viewportSize()!;await page.mouse.move(width/2,height/2);await page.mouse.down({button:'right'});await gameWait(.4);
   const aimed=await probe();expect(aimed.action,tag).toBe('gunMove');
   await page.keyboard.down('KeyW');await gameWait(1);const fwd=await probe();await page.keyboard.up('KeyW');
   expect(fwd.action,tag).toBe('gunMove');expect(dist(fwd,aimed),tag).toBeGreaterThan(.8);
@@ -47,7 +47,7 @@ test('car exits, aim-walking and entry spam leave the player state clean',async(
   await page.keyboard.down('KeyS');await gameWait(.8);const back=await probe();await page.keyboard.up('KeyS');
   expect(back.action,tag).toBe('gunMove');expect(dist(back,left),tag).toBeGreaterThan(.5);
   // The camera turned while aiming: CJ faces it.
-  await page.mouse.move(1100,450,{steps:8});await gameWait(.5);const turned=await probe();
+  await page.mouse.move(width/2+380,height/2,{steps:8});await gameWait(.5);const turned=await probe();
   expect(Math.abs(Math.atan2(Math.sin(turned.heading-(turned.yaw+Math.PI)),Math.cos(turned.heading-(turned.yaw+Math.PI)))),tag).toBeLessThan(.35);
   await page.mouse.up({button:'right'});await clean(tag+' released');
  };

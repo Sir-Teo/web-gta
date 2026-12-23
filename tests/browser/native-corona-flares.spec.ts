@@ -11,7 +11,7 @@ test('the sun draws its lens flare when it is on screen',async({page})=>{
  await scriptClockSettled(page);await endStoryMission(page);
  await page.evaluate(()=>(window as any).__game.setTime(8*60));
  // The corona fades in only while it is on screen, so look up at the low morning sun in the east.
- await page.mouse.move(700,600);await page.mouse.down();await page.mouse.move(700,150,{steps:10});await page.mouse.up();
+ const {width,height}=page.viewportSize()!;await page.mouse.move(width/2,height-20);await page.mouse.down();await page.mouse.move(width/2,height-470,{steps:10});await page.mouse.up();
  let found=-1,centred=2;
  for(let i=0;i<12;i++){
   await page.evaluate(h=>(window as any).__game.turnPlayer(h),i*Math.PI/6);

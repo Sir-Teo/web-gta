@@ -16597,3 +16597,37 @@ port pressed the pad's brake to do that, and a brake pressed on the pad at a sta
 away at about 0.3 m/s for as long as the scene lasted. In CASINO5's closing scene the ambulance the player had been put in
 pushed a man off his mark, and the scene waited for him. The car is now held by the same automatic handbrake that holds it
 while its driver gets out; bikes and quads already were. `tests/browser/car-controls-taken.spec.ts` covers it.
+
+## Pool: the rack breaks (December 23, 2026)
+
+A resting ball is a sleeping body. When its neighbour was struck the physics engine woke it, and `syncMoving` put it back
+to sleep on the next step because it had not moved yet. A sleeping body does not give way, so the rack stood like a wall:
+the ball the cue reached bounced off the ones behind it and the other fourteen never moved. The existing test struck a
+lone ball, and the browser test had accepted two moving balls as the whole of a break. While any ball rolls, the resting
+ones now stay awake and answer in the same step.
+
+Rolling balls also stop by `CObject::ProcessControl`'s settling, as other script objects do, and by POOL2, which watches
+each ball's speed and spin and damps it from two seconds on. The physics engine's sleep did it before, and could take a
+ball from .4 metres a second to none.
+
+## People freezing against each other (December 23, 2026)
+
+Rapier's character sweep can spend a whole step at time zero without moving. Two cases were visible:
+
+- CJ, running at someone, could stop some 5 cm short and stay there for as long as the key was held. Beside another
+  person the sweep reported the floor alone, and the existing retry (2 mm up) did not clear a ped standing 7 mm inside
+  the floor margin; it also ran only when the movement was exactly zero. It now tries 12 mm as well.
+- A shoved ped could stand where he was, with the one who shoved him inside the 25 mm gap. The step is swept again
+  without the upright people he is moving away from. Everything ahead of him stays in the sweep.
+
+In `tests/browser/shove.spec.ts`'s situation 7 of 48 runs stalled before the last change and none of 96 after it.
+`tests/character-separation.test.ts` holds the exact poses.
+
+The filter for a pillion thrown off a crashing bike read `solverGroups()` during the sweep. Rapier throws on any such read
+inside `computeColliderMovement`, takes the throw as a hit, and can no longer free the world. The colliders to pass are
+now collected beforehand.
+
+## Resolution settings (December 23, 2026)
+
+The desktop's new resolution setting had the same accessible name as the phone's, so assistive technology and four touch
+tests could not tell them apart. It is now "Screen resolution".

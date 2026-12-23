@@ -68,12 +68,13 @@ test(title,async({page},testInfo)=>{
  },{timeout:5000}).toEqual({enabled:true,failures:0,offshore:true});
  await page.evaluate(handle=>(window as any).__game.missionForProfiling().runtime.world.setVehicleCoordinates(handle,1465,4950,212),plane);
  await expect.poll(async()=>(await inspect()).ring).toBeGreaterThan(0);
- const {ringX,ringY,ringZ}=await inspect();
- await page.evaluate(({plane,x,y,z})=>{
-  const {world}=(window as any).__game.missionForProfiling().runtime;
-  world.setVehicleCoordinates(plane,x,y,z-3);
+ // The ring moves on with the jet: read it and put the plane there in one go.
+ await page.evaluate(plane=>{
+  const {runtime}=(window as any).__game.missionForProfiling(),{world}=runtime;
+  const locals=runtime.active.find(({thread}:any)=>thread.name==='CASINO9').thread.locals,at=(i:number)=>locals.getFloat32(i*4,true);
+  world.setVehicleCoordinates(plane,at(59),at(60),at(61)-3);
   world.setVehicleHeading(plane,180);
- },{plane,x:ringX,y:ringY,z:ringZ});
+ },plane);
  await expect.poll(inspect,{timeout:15000}).toMatchObject({boarding:true,control:false,audio:16200,paused:false,gaveUp:[]});
  const boarding=await inspect();
  if(skipBoarding){

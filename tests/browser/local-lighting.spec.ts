@@ -8,7 +8,7 @@ test('local timecycle changes visible sky, selects weather, rejects bad replacem
   await page.goto('/');await expect(page.getByRole('button',{name:'Explore San Andreas',exact:true})).toBeEnabled();
   // Look upward so native terrain cannot occlude the sampled sky pixel.
   await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();await endStoryMission(page);
-  await page.mouse.move(700,600);await page.mouse.down();await page.mouse.move(700,100,{steps:10});await page.mouse.up();
+  const {width,height}=page.viewportSize()!;await page.mouse.move(width/2,height-10);await page.mouse.down();await page.mouse.move(width/2,Math.max(5,height-510),{steps:10});await page.mouse.up();
   await expect.poll(()=>page.evaluate(()=>(window as any).__game.state().camera.pitch)).toBeLessThan(-.15);
   await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'Lighting',exact:true}).click();

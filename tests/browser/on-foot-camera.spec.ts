@@ -41,9 +41,10 @@ test('keyboard movement stays aligned with the camera heading on foot',async({pa
   expect(before.position.x-after.position.x).toBeGreaterThan(2);
   expect(Math.abs(after.position.z-before.position.z)).toBeLessThan(1.5);
 
-  await page.mouse.move(720,470);
+  const {width,height}=page.viewportSize()!;
+  await page.mouse.move(width/2,height/2);
   await page.mouse.down();
-  try{await page.mouse.move(870,470,{steps:6});}finally{await page.mouse.up();}
+  try{await page.mouse.move(width/2+150,height/2,{steps:6});}finally{await page.mouse.up();}
   await expect.poll(async()=>Math.abs((await state(page)).yaw-after.yaw)).toBeGreaterThan(.2);
 });
 
