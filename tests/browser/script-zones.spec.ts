@@ -168,6 +168,22 @@ test('Beach Party and Countryside Invasion swap the models used for new pedestri
   return {active:g.state().cheats.active,slots:[...c.roster.slots],clock:c.roster.timer,p:g.sim.player.position,
    people:c.snapshot().people as {id:number;model:string;visible:boolean}[]};
  });
+ // Along the street, where the people already about are left behind and make room for new ones. Asked again while a stumble
+ // or another task of CJ's puts him back.
+ const along=(x:number,z:number)=>expect.poll(()=>page.evaluate(({x,z})=>{
+  const g=(window as any).__game,p=g.sim.player.position,there=Math.hypot(p.x-x,p.z-z)<15;
+  if(!there){const floor=g.groundAt(x,z,300);if(floor!==null)g.placePlayer(x,floor+.05,z);}
+  return there;
+ },{x,z}),{intervals:[400]}).toBe(true);
+ // Up and down the street until one of these people turns up.
+ const meets=async(models:string[])=>{
+  const seen=async()=>(await read()).people.some(p=>p.visible&&models.includes(String(p.model).toLowerCase()));
+  for(let leg=0;leg<6;leg++){
+   await along(leg%2?2493:2415,leg%2?1675:1660);
+   for(let i=0;i<16;i++){if(await seen())return;await page.waitForTimeout(500);}
+  }
+  throw new Error(`Nobody of ${models} in ${JSON.stringify((await read()).people)}`);
+ };
  const beach=['bmybe','hmybe','wfybe','bfybe','hfybe'];
  const country=['cwfofr','cwfohb','cwfyfr1','cwfyhb','cwmofr','cwmohb1','cwmohb2','cwmyfr'];
  await page.keyboard.type('CIKGCGX',{delay:30});
@@ -179,7 +195,7 @@ test('Beach Party and Countryside Invasion swap the models used for new pedestri
    const {p}=await read();return Math.hypot(p.x-start.p.x,p.z-start.p.z);
   }).toBeGreaterThan(3);
  }finally{await page.keyboard.up('KeyW');}
- await expect.poll(async()=>(await read()).people.some(p=>p.visible&&beach.includes(String(p.model).toLowerCase())),{timeout:30000}).toBe(true);
+ await meets(beach);
  await page.keyboard.type('FVTMNBZ',{delay:30});
  const next=await read();
  expect(next.active).toContain('countryTraffic');
@@ -190,10 +206,7 @@ test('Beach Party and Countryside Invasion swap the models used for new pedestri
  await expect(map).toBeVisible();
  await page.keyboard.press('KeyM');
  await expect(map).toBeHidden();
- await page.keyboard.down('KeyS');
- try{
-  await expect.poll(async()=>(await read()).people.some(p=>p.visible&&country.includes(String(p.model).toLowerCase())),{timeout:30000}).toBe(true);
- }finally{await page.keyboard.up('KeyS');}
+ await meets(country);
  expect((await read()).clock).toBe(start.clock);
  await page.keyboard.type('CIKGCGX',{delay:30});
  await expect.poll(async()=>(await read()).active).not.toContain('countryTraffic');

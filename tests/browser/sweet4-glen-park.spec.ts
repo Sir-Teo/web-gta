@@ -156,8 +156,9 @@ test('the SWEET4 replay driver exits Glen Park before turning toward Pay ’n’
   return {x,y,surface:g.surfaceAt(x,-y,z+.5)?.model,bot,health:e?.health,wheels:e?.wheelsOnGround,
    aboard:[1,...crew].every(h=>world.pedVehicle(h)===car),drowned:!!e?.drowning};
  },{car,crew},{timeout:20000,polling:500});
+ // The road's next piece starts near x 2057, which he can pass between two looks half a second apart.
  expect(await road.jsonValue()).toMatchObject({
-  bot:{action:'drive to the respray street'},surface:'laeroad05',health,wheels:4,aboard:true,drowned:false,
+  bot:{action:'drive to the respray street'},surface:expect.stringMatching(/^laeroad0[56]$/),health,wheels:4,aboard:true,drowned:false,
  });
  const join=await page.waitForFunction(car=>{
   const g=(window as any).__game,e=g.missionForProfiling().vehicles.entity(car),pilot=g.scriptCars().missions.get(e);

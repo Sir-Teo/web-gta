@@ -119,12 +119,13 @@ test('an armed homie shoots at the one attacking CJ, not at CJ',async({page})=>{
    out.armed=!!homie.weapon;
    const shots:{to:{x:number;y:number;z:number};id?:string}[]=[];
    crowd.onShot=(_from:any,to:any,_w:any,_hit:any,shooter:any)=>{shots.push({to:{...to},id:shooter?.id});};
-   // A street ped twelve units off to the side is the one hitting CJ (defendPlayer makes it the homie's foe).
+   // A street ped twelve units off is the one hitting CJ (defendPlayer makes it the homie's foe). CJ stands well clear of
+   // the line between them: a shot past his shoulder can stop at him, as the original's does, without hurting him.
    const street=()=>(crowd as any).people.find((p:any)=>!p.follow&&!p.officer&&p.health>0);
    for(let i=0;i<300&&!street();i++){crowd.update(100000+i*1600);await new Promise(r=>setTimeout(r,20));}
    const foe=street();
    if(!foe)throw new Error('No street ped');
-   const h=homie.actor.player.position,at={x:h.x+12,y:h.y,z:h.z+4};
+   const h=homie.actor.player.position,at={x:h.x+4,y:h.y,z:h.z+12};
    let o=foe.body.translation();foe.body.setTranslation({x:at.x,y:o.y-foe.actor.player.position.y+at.y,z:at.z},true);foe.actor.player.position={...at};
    for(let i=0;i<900&&!shots.some(s=>s.id===`ped:${homie.id}`);i++){
     homie.foe=foe;homie.retaliate=4;foe.retaliate=0;foe.flee=0;
