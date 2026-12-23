@@ -128,9 +128,10 @@ test('a scripted cop riding in a civilian car witnesses a shot fired above it',a
  await page.keyboard.press('Backquote');
  await page.locator('[data-weapon="22"]').click();
  await expect.poll(async()=>(await state()).ready).toBe(true);
- await page.mouse.move(700,600);
+ const {width,height}=page.viewportSize()!;
+ await page.mouse.move(width/2,height-10);
  await page.mouse.down({button:'right'});
- await page.mouse.move(700,100,{steps:10});
+ await page.mouse.move(width/2,10,{steps:10});
  await expect.poll(async()=>(await state()).pitch).toBeLessThan(-.5);
  const {shots,health}=await state();
  expect(health).toBe(100);

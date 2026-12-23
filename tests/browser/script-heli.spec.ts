@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stopDrawing} from './freeRoam';
 
 /** HELI_GOTO_COORDS: CAutomobile::TellHeliToGoToCoors, then SteerAIHeliTowardsTargetCoors and
  * FlyAIHeliInCertainDirection (iOS 0x10019c430, 0x10019fcf4) flying it through FlyingControl. The port had no world
@@ -70,6 +70,7 @@ test('a script helicopter told to land comes down on the spot and rests there',a
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling()?.snapshot()?.started??false),{timeout:60000}).toBe(true);
  await endStoryMission(page);
+ await stopDrawing(page);
  const p=await page.evaluate(()=>{const s=(window as any).__game.state().player.position;return {x:s.x,y:-s.z,z:s.y};});
  const heli=await page.evaluate(([x,y,z])=>(window as any).__game.missionForProfiling().runtime.world.createCar(487,x+20,y+60,z+30),[p.x,p.y,p.z] as const);
  await page.waitForFunction(b=>!!(window as any).__game.missionForProfiling().vehicles.entity(b),heli,{timeout:60000});

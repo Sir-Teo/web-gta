@@ -1,5 +1,5 @@
 import {expect,test} from '@playwright/test';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stopDrawing} from './freeRoam';
 import {missionBotTick} from './missionBot';
 
 const arrivals=[{x:488.7,y:-1733.7,z:10.25,heading:90},{x:515,y:-1729,z:11.5,heading:90}];
@@ -41,7 +41,7 @@ for(const start of arrivals)test(`MUSIC3 repairs the convoy car arriving at Sant
   return {marker,resprays:game.stats.get(138),paint:[...entity.assets.colourIndices]};
  },car);
  // The driver steers four times a second of this machine's clock, so the game has to keep up with it.
- await page.evaluate(()=>{(window as any).__game.render().renderer.render=()=>{};});
+ await stopDrawing(page);
  const sample=()=>page.evaluate(car=>{
   const w=window as any,m=w.__game.missionForProfiling(),{game,world}=m.runtime;
   const garage=game.garages.garages.find((g:any)=>g.name==='spLAw2'),entity=m.vehicles.entity(car);

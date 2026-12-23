@@ -28,8 +28,9 @@ test('driving through several windows keeps streaming without stopping or strand
    x-=speed*dtMs/1000;const g=game.groundAt(x,z,300);if(g!==null)game.placePlayer(x,g+.05,z);(window as any).__drive.steps++;
   },dtMs);
  });
- // 60 s at 15 m/s: about 900 m, a dozen window requests.
+ // 15 m/s for about 900 m, a dozen window requests: 60 s, longer where the machine misses the timer's ticks.
  await page.waitForTimeout(60000);
+ await page.waitForFunction(x=>(window as any).__game.sim.player.position.x<x,before.player.position.x-600,{timeout:60000});
  const result=await page.evaluate(()=>{clearInterval((window as any).__driveTimer);const s=(window as any).__game.state();return {drive:(window as any).__drive,following:s.following,paused:s.paused,position:s.player.position,perf:(window as any).__perf,modelBuild:s.modelBuild,pooledModels:s.pooledModels,frameProfile:s.frameProfile};});
  const percentiles=(values:number[])=>{const sorted=[...values].sort((a,b)=>a-b),at=(q:number)=>+(sorted[Math.min(sorted.length-1,Math.floor(q*sorted.length))]??0).toFixed(1);return {n:sorted.length,p50:at(.5),p90:at(.9),p99:at(.99),max:+(sorted.at(-1)??0).toFixed(1)};};
  // Frame work is the animate callback (simulation, population, render submission); period is the frame spacing.

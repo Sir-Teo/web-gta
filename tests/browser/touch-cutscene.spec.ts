@@ -19,8 +19,10 @@ test('a phone skips a cutscene with the Skip button',async({page})=>{
  // The script has the camera: the camera-view button goes too.
  await expect(page.getByRole('button',{name:'Camera view',exact:true})).toBeHidden();
  // Watch the skip button the script reads, each frame, while Skip is tapped.
- const seen=page.evaluate(()=>new Promise<boolean>(done=>{const world=(window as any).__game.missionForProfiling().world;let frames=0;
-  const look=()=>{if(world.cutsceneSkipPressed?.())return done(true);if(++frames>240)return done(false);requestAnimationFrame(look);};look();}));
+ const seen=page.evaluate(()=>new Promise<boolean>(done=>{const {world,runtime}=(window as any).__game.missionForProfiling();
+  // Read where the script reads it: a slow frame runs several script frames, and the press lasts for one of them.
+  const step=runtime.process;runtime.process=function(...args:unknown[]){if(world.cutsceneSkipPressed?.()){runtime.process=step;done(true);}return step.apply(this,args);};
+  setTimeout(()=>done(false),20000);}));
  const box=(await skip.boundingBox())!;
  for(const type of ['pointerdown','pointerup'])await page.evaluate(({type,x,y})=>document.querySelector('.touch-button.skip')!.dispatchEvent(new PointerEvent(type,{pointerId:71,pointerType:'touch',clientX:x,clientY:y,bubbles:true,cancelable:true})),{type,x:box.x+box.width/2,y:box.y+box.height/2});
  expect(await seen).toBe(true);

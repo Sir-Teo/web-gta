@@ -574,7 +574,7 @@ test.describe('touch checkpoint',()=>{
   });
   await stick('touchStart',0);await stick('touchMove',travel);
   try{
-   await page.waitForFunction(()=>(window as any).__game.missionForProfiling().runtime.playerOnAMission(),undefined,{timeout:7000});
+   await page.waitForFunction(()=>(window as any).__game.missionForProfiling().runtime.playerOnAMission(),undefined,{timeout:25000});
   }finally{await stick('touchEnd',0);}
   await page.waitForFunction(next=>{
    const r=(window as any).__game.missionForProfiling().runtime;

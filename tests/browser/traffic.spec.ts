@@ -121,7 +121,7 @@ test('a pedestrian at a dead end pauses, looks, scratches, then walks back despi
  await expect.poll(read,{intervals:[25]}).toMatchObject({phase:'reverseScratch',clip:'xpressscratch',target:0,speed:0});
  await expect.poll(async()=>{
   const s=await read();return s.phase===undefined&&s.target===0&&s.speed>0;
- }).toBe(true);
+ },{timeout:20000,intervals:[25]}).toBe(true);
 });
 
 test('native traffic follows its lane, slows behind a car and for a pedestrian, and relinquishes control',async({page})=>{

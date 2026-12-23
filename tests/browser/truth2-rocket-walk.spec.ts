@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,resumeDrawing,stopDrawing} from './freeRoam';
 import {missionBotTick} from './missionBot';
 
 test('TRUTH2 completes its rocket, camper and Doherty handoffs',async({page},info)=>{
@@ -40,6 +40,8 @@ test('TRUTH2 completes its rocket, camper and Doherty handoffs',async({page},inf
   runtime.world.setPedCurrentWeapon(1,35);
   return {camper:thread.locals.getInt32(34*4,true),helicopter:thread.locals.getInt32(35*4,true),truth:thread.globals.getInt32(146*4,true)};
  });
+ // The aim is taken on a timer: on a slow machine the helicopter is nearly overhead before the rocket leaves.
+ await stopDrawing(page);
  await page.locator('canvas').first().hover();
  await page.mouse.down({button:'right'});
  try{
@@ -59,6 +61,7 @@ test('TRUTH2 completes its rocket, camper and Doherty handoffs',async({page},inf
   },handles),{timeout:16000,intervals:[150]}).toEqual({stage:2,truthVehicle:handles.camper,
    playerAlive:true,truthHealth:100,camperDriveable:true,helicopterHealth:0});
  }finally{await page.mouse.up({button:'right'});}
+ await resumeDrawing(page);await page.waitForTimeout(300);
  await info.attach('Camper handoff after the helicopter crash',{body:await page.screenshot(),contentType:'image/png'});
 
  await page.evaluate(camper=>{

@@ -1,6 +1,6 @@
 import {expect,type Page} from '@playwright/test';
 import {test,recordScenario,scenarioTimeout} from './recordScenario';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stopDrawing} from './freeRoam';
 import {missionBotTick} from './missionBot';
 
 for(const escortsNearby of [false,true]){
@@ -12,6 +12,7 @@ for(const escortsNearby of [false,true]){
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
  await endStoryMission(page);
+ if(!process.env.SWEEP_SCENARIO_DIR)await stopDrawing(page);
  if(!escortsNearby)await recordScenario(page,33,'Staged parking, convoy and pier positions with scripted driver, passenger and pursuit tasks');
  await page.evaluate(`window.__missionBotTick=${missionBotTick.toString()}`);
  await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.loadAndLaunchMission(33));

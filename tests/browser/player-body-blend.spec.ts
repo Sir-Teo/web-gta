@@ -13,7 +13,7 @@ test("BUILD_PLAYER_MODEL refreshes CJ's body and motion group without replacing 
  await endStoryMission(page);
  // Thin and weak: the normal body alone.
  await page.evaluate(()=>{const g=(window as any).__game,s=g.missionForProfiling().runtime.game.stats;s.set(21,0);s.set(23,0);g.rebuildPlayerIfNeeded();});
- await expect.poll(async()=>(await body()).ratios,{timeout:30000}).toEqual({normal:1,fat:0,ripped:0});
+ await expect.poll(body,{timeout:30000}).toMatchObject({installed:true,ratios:{normal:1,fat:0,ripped:0}});
  await page.waitForTimeout(500);
  const slim=(await body()).extent as number,swaps=(await state()).nativeCharacter.bodySwaps as number;
  await page.screenshot({path:'artifacts/player-body-slim.png'});
@@ -25,7 +25,7 @@ test("BUILD_PLAYER_MODEL refreshes CJ's body and motion group without replacing 
   const thread=new ScmThread(new Uint8Array([0x0d,0x07,0x04,0,0x4e,0]),0,0,undefined,{startScript(){},game:runtime.game,world:runtime.world});
   thread.run(0,8);
  });
- await expect.poll(async()=>(await body()).ratios,{timeout:30000}).toEqual({normal:0,fat:1,ripped:0});
+ await expect.poll(body,{timeout:30000}).toMatchObject({installed:true,ratios:{normal:0,fat:1,ripped:0}});
  await expect.poll(async()=>(await state()).nativeCharacter.bodySwaps,{timeout:30000}).toBe(swaps+1);
  const fat=(await body()).extent as number;
  expect(fat).toBeGreaterThan(slim*1.05);

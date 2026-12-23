@@ -46,7 +46,7 @@ test.describe('a dense desktop screen',()=>{
   await density(2);await expect.poll(drawn).toEqual([2,1280,720]);
   if(!await page.locator('#display').isVisible())await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'Display',exact:true}).click();
-  const resolution=page.getByLabel('Resolution',{exact:true});
+  const resolution=page.getByLabel('Screen resolution',{exact:true});
   await expect(resolution).toHaveValue('high');await resolution.selectOption('standard');
   await expect.poll(drawn).toEqual([1,640,360]);
   await page.reload();await expect(start).toBeEnabled({timeout:60000});

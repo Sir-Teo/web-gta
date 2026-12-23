@@ -1,7 +1,7 @@
 import {expect} from '@playwright/test';
 import {test,recordScenario,scenarioTimeout} from './recordScenario';
 import {STAT_CITY_UNLOCKED,STAT_FLYING_SKILL,STAT_PROGRESS_MADE,STAT_RESPECT_MISSION} from '../../src/engine/ScmGameState';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stopDrawing} from './freeRoam';
 
 for(const skipBoarding of [false,true]){
 const title=skipBoarding?'CASINO9 restores cabin controls after skipping the boarding scenes'
@@ -13,6 +13,7 @@ test(title,async({page},testInfo)=>{
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
  await endStoryMission(page);
  const statIds={city:STAT_CITY_UNLOCKED,flying:STAT_FLYING_SKILL,progress:STAT_PROGRESS_MADE,respect:STAT_RESPECT_MISSION};
+ if(skipBoarding)await stopDrawing(page);
  if(!skipBoarding)await recordScenario(page,91,'Staged flight positions and cabin kills via killPed with original boarding and return triggers');
  const initial=await page.evaluate(({city,flying,progress,respect})=>{
   const game=(window as any).__game,{runtime}=game.missionForProfiling();

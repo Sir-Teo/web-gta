@@ -5365,7 +5365,7 @@ async function boot() {
     /** CClothes::RebuildPlayerIfNeeded, as a restart or an entry-exit transfer runs it. */
     rebuildPlayerIfNeeded:()=>rebuildPlayerIfNeeded(),
     /** The ratios CJ's body was last built with, and its bind-pose half width. */
-    playerBody:()=>({ratios:playerBody?{...playerBody.requested.ratios}:null,extent:render.nativeCharacter?.bodyExtent()??null}),
+    playerBody:()=>({ratios:playerBody?{...playerBody.requested.ratios}:null,installed:!!playerBody?.installed,extent:render.nativeCharacter?.bodyExtent()??null}),
     /** One pixel of a freshly drawn frame at fractions of the drawing buffer (GL origin bottom-left): the frame
      * limiter skips presenting on most animation frames, so a read from a spec's own callback sees a cleared buffer. */
     readPixel:(xFraction:number,yFraction:number)=>{

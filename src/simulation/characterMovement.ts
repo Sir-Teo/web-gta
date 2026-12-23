@@ -114,6 +114,8 @@ function sweptColliders(controller: RAPIER.KinematicCharacterController, into: S
   }
 }
 const NO_HITS: ReadonlySet<number> = new Set();
+/** Asked during a controller sweep, when Rapier will not read a collider (solverGroups, translation and the like throw,
+ * are taken for "collide", and leave the world impossible to free): only its handle, parent and shape are to hand. */
 type ColliderFilter = (collider: RAPIER.Collider) => boolean;
 // At large coordinates a standing capsule can be a fraction of a millimetre
 // inside the controller margin. Rapier repeatedly reports the same flat floor
@@ -121,22 +123,47 @@ type ColliderFilter = (collider: RAPIER.Collider) => boolean;
 // above that contact, using the same collision filter and snap-to-ground.
 function retryFloorContact(controller:RAPIER.KinematicCharacterController,collider:RAPIER.Collider,
   desired:RAPIER.Vector3,hits:Set<number>|undefined,filter?:ColliderFilter){
-  const count=controller.numComputedCollisions();
-  if(count<2)return;
-  for(let i=0;i<count;i++){
-    const c=controller.computedCollision(i);
-    if(!c||c.toi!==0||c.normal1.y<.999)return;
-  }
-  const start=collider.translation(),lift=.002;
+  const floor=(c:RAPIER.CharacterCollision|null)=>!!c&&c.toi<=.0005&&c.normal1.y>=.999;
+  if(!floor(controller.computedCollision(0)))return;
+  for(let i=1,count=controller.numComputedCollisions();i<count;i++)if(!floor(controller.computedCollision(i)))return;
+  const start=collider.translation();
   try{
-    collider.setTranslation({...start,y:start.y+lift});
-    const rise=collider.translation().y-start.y;
-    controller.computeColliderMovement(collider,{x:desired.x,y:0,z:desired.z},undefined,undefined,filter);
-    const step=controller.computedMovement();
-    if(!controller.computedGrounded()||step.x*desired.x+step.z*desired.z<=0||Math.abs(step.y+rise)>lift)return;
-    sweptColliders(controller,hits,desired);
-    return {x:step.x,y:step.y+rise,z:step.z};
+    // The second lift clears a ped placed deeper in the margin, whom two millimetres leave where he was.
+    for(const lift of [.002,.012]){
+      collider.setTranslation({...start,y:start.y+lift});
+      const rise=collider.translation().y-start.y;
+      controller.computeColliderMovement(collider,{x:desired.x,y:0,z:desired.z},undefined,undefined,filter);
+      const step=controller.computedMovement(),gain=step.x*desired.x+step.z*desired.z;
+      if(!controller.computedGrounded()||gain<=0||lift>.002&&gain<.1*(desired.x*desired.x+desired.z*desired.z)||Math.abs(step.y+rise)>lift+.0002)continue;
+      sweptColliders(controller,hits,desired);
+      return {x:step.x,y:step.y+rise,z:step.z};
+    }
   }finally{collider.setTranslation(start);}
+}
+/** With another person inside the gap the controller keeps, a sweep can spend itself at time zero on him, or on the
+ * floor, whichever way it goes: a shoved ped stood where he was. Someone upright who is moved away from only gets
+ * further off, so he can be left out of a second sweep; everyone and everything ahead stays in it. */
+function retryLeaving(controller:RAPIER.KinematicCharacterController,collider:RAPIER.Collider,
+  desired:RAPIER.Vector3,hits:Set<number>|undefined,filter?:ColliderFilter){
+  const first=controller.computedCollision(0);
+  if(!first||first.normal1.y<.9&&!(first.collider?.shape instanceof RAPIER.Capsule))return;
+  // Rapier refuses to read a collider while the controller's query runs, so gather first and ask after.
+  const people:RAPIER.Collider[]=[];
+  controller.computeColliderMovement(collider,{x:desired.x,y:0,z:desired.z},undefined,undefined,other=>{
+    if(filter&&!filter(other))return false;
+    if(other.shape instanceof RAPIER.Capsule)people.push(other);
+    return true;
+  });
+  const at=collider.translation(),behind=new Set<number>();
+  for(const other of people){
+    const q=other.translation();
+    if((at.x-q.x)*desired.x+(at.z-q.z)*desired.z>0)behind.add(other.handle);
+  }
+  if(!behind.size)return;
+  controller.computeColliderMovement(collider,{x:desired.x,y:0,z:desired.z},undefined,undefined,
+    other=>!behind.has(other.handle)&&(filter?.(other)??true));
+  sweptColliders(controller,hits,desired);
+  return controller.computedMovement();
 }
 function moveOnce(controller: RAPIER.KinematicCharacterController, collider: RAPIER.Collider, desired: RAPIER.Vector3, hits: Set<number> | undefined, filter?: ColliderFilter) {
   if (desired.y >= 0 || (desired.x === 0 && desired.z === 0)) {
@@ -159,13 +186,14 @@ function moveOnce(controller: RAPIER.KinematicCharacterController, collider: RAP
     return { movement, grounded: controller.computedGrounded(), hits: hits ?? NO_HITS };
   }
   controller.computeColliderMovement(collider, { x: desired.x, y: 0, z: desired.z }, undefined, undefined, filter);sweptColliders(controller, hits, desired);
-  const lateral = controller.computedMovement();
+  let lateral = controller.computedMovement();
+  const grounded = controller.computedGrounded();
+  const stalled = lateral.x * desired.x + lateral.z * desired.z < .5 * (desired.x * desired.x + desired.z * desired.z);
+  if (stalled) lateral = (grounded ? retryFloorContact(controller, collider, desired, hits, filter) : undefined)
+    ?? retryLeaving(controller, collider, desired, hits, filter) ?? lateral;
   // Grounded after the lateral sweep (snap-to-ground keeps a walker on the floor), a downward sweep cannot
   // move the capsule further: skip it. This halves the controller work of every walking ped.
-  if (controller.computedGrounded()) {
-    const retry=lateral.x===0&&lateral.z===0?retryFloorContact(controller,collider,desired,hits,filter):undefined;
-    return { movement: retry??lateral, grounded: true, hits: hits ?? NO_HITS };
-  }
+  if (grounded) return { movement: lateral, grounded: true, hits: hits ?? NO_HITS };
   // Query only: restore the world-space collider pose before the body is integrated.
   const start = collider.translation();
   try {

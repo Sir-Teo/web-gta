@@ -23,6 +23,8 @@ type Body=Awaited<ReturnType<typeof readPlayerFiles>>;
 export class PlayerAppearance {
  requested=playerAppearance(0,0);
  private applied=this.requested;
+ /** Whether the body asked for is the one on screen. */
+ get installed(){return this.requested===this.applied;}
  private base?:{key:string;load:Promise<Body>};
  constructor(readonly files:File[],readonly character:object){}
 

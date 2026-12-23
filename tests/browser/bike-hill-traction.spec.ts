@@ -1,5 +1,5 @@
 import {expect,test} from '@playwright/test';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stopDrawing} from './freeRoam';
 import type {CarRecordingFrame} from '../../src/assets/carRecordings';
 
 test('a motorcycle accelerates across the sloped collision mesh from TWAR7’s launch point',async({page})=>{
@@ -70,7 +70,7 @@ for(const jump of canalJumps)test(jump.name,async({page})=>{
  const handle=await page.evaluate(({x,z,spawnHeight})=>(window as any).__game.missionForProfiling().vehicles.create(461,{x,y:-z,z:spawnHeight},180),jump);
  await page.waitForFunction(handle=>!!(window as any).__game.missionForProfiling().vehicles.entity(handle),handle);
  // The rider steers once a frame: leave out what a picture costs this machine to draw.
- await page.evaluate(()=>{(window as any).__game.render().renderer.render=()=>{};});
+ await stopDrawing(page);
  const result=await page.evaluate(async ({handle,jump})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),bike=m.vehicles.entity(handle),world=m.runtime.world;
   const [{findRecording,readCarRecordingIndex,readCarRecording},{rotationFromNativeRows}]=await Promise.all([

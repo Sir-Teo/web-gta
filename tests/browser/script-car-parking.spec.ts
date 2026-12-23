@@ -73,7 +73,7 @@ test('a scripted coordinate drive parks at the routed bay and releases its occup
    status:m.runtime.world.scriptTaskStatus(driver,opcode)};
  },{...handles,goal,opcode});
  await expect.poll(status,{timeout:18000}).toMatchObject({kind:'parkPerpendicular',bay:188,parkingActive:true,driverSeated:true,passengerSeated:true,status:1});
- await expect.poll(status,{timeout:35000}).toMatchObject({kind:'stopForever',parkingActive:false,driverSeated:true,passengerSeated:true,exiting:[0,1,2]});
+ await expect.poll(status,{timeout:35000,intervals:[50]}).toMatchObject({kind:'stopForever',parkingActive:false,driverSeated:true,passengerSeated:true,exiting:[0,1,2]});
  const open=await page.waitForFunction(({car,reassigned})=>{
   const g=(window as any).__game,r=g.render(),m=g.missionForProfiling(),c=m.vehicles.entity(car);
   if(c.doors[2].ratio<.1||c.doors[3].ratio<.1||c.doors[4].ratio<.1)return;

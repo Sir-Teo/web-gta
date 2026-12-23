@@ -8113,11 +8113,12 @@ export class WorldPedestrians {
     requestedPace>0&&!!this.scriptObjectWalkRoundFootprint;
    // The rider and pillion can be thrown into the same space. Their character sweeps must still reach the ground.
    const bikeEjection=!!p.air?.fromBike;
+   const thrownThrough=bikeEjection?new Set([this.sim.playerCollider.handle,...this.people.map(other=>other.collider.handle)]):undefined;
    const leanApproach=p.gangLean?.phase==='approach'?p.gangLean:undefined;
    const leanBody=p.gangLean&&!leanApproach&&p.gangLean.phase!=='face'?p.gangLean.car.car.body.handle:undefined;
    const filter=p.ignoredColliders||crashBike||bikeEjection||leanBody!==undefined?(c:RAPIER.Collider)=>!p.ignoredColliders?.has(c.handle)
     &&(leanBody===undefined||c.parent()?.handle!==leanBody)
-    &&!crashBike?.colliders.has(c.handle)&&(!bikeEjection||c.handle!==this.sim.playerCollider.handle&&c.solverGroups()!==PED_SOLVER_GROUPS)
+    &&!crashBike?.colliders.has(c.handle)&&!thrownThrough?.has(c.handle)
     &&(p.down<=0||notCarCollider(c))
     :p.down>0?notCarCollider:undefined;
    const trackPursuitCollision=this.activePursuitArrest(p)&&!p.crew?.roadblock;

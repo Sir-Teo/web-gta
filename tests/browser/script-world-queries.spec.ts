@@ -70,12 +70,16 @@ test('a script reads a passenger seat, a line of sight, a group, a car engine, c
  // once the script stops asking for it each frame.
  const registered=await page.evaluate(async()=>{
   const g=(window as any).__game,world=g.missionForProfiling().runtime.world,me=world.pedPosition(1);
-  for(let i=0;i<30;i++){
-   world.drawCorona(me.x+3,me.y,me.z+1,.5,0,0,255,10,20,4242);
+  // Asked for from inside the script's own frame, whose drawing lasts until the next one.
+  const mission=g.missionForProfiling(),run=mission.runtime.process.bind(mission.runtime);
+  let asking=true;
+  mission.runtime.process=(...args:unknown[])=>{const out=run(...args);if(asking)world.drawCorona(me.x+3,me.y,me.z+1,.5,0,0,255,10,20,4242);return out;};
+  for(let i=0;i<120;i++){
    await new Promise<number>(resolve=>requestAnimationFrame(resolve));
    const corona=g.coronaSlots().find((c:any)=>c.id===4242);
-   if(corona)return corona;
+   if(corona){asking=false;return corona;}
   }
+  asking=false;
   return null;
  });
  const slot=()=>page.evaluate(()=>(window as any).__game.coronaSlots().find((c:any)=>c.id===4242)??null);

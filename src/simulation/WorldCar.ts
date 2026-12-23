@@ -1046,10 +1046,10 @@ export class WorldCar extends DrivableVehicle {
   // exemption and the perfect-handling grip all tell the player's car from the rest.
   this.input.steeringControl.playerStatus=this.occupied;this.input.tires.playerControlled=this.controlled;this.input.tires.vehicleGrip.isPlayerVehicle=this.occupied;this.input.tires.vehicleGrip.extraPerfectHandling=this.useCarCheats;
   // ProcessControlInputs (0x6ADDCC): with the player's controls taken, the car is held on the handbrake and brake,
-  // its gas cut and its speed capped at 0.28 units a frame. The brake itself, not the pad's: held on the pad, that one
-  // backs the car away once it has stopped.
+  // its gas cut and its speed capped at 0.28 units a frame. The automatic handbrake as well as the
+  // pad's brake: that one alone backs the car away once it has stopped.
   if(this.controlled&&this.controlsDisabled&&!this.arrestedDriver){
-   this.input.pedals.automaticallyHandbrake=true;this.input.pedals.handbrake=true;
+   this.input.pedals.accelerate=0;this.input.pedals.brake=255;this.input.pedals.automaticallyHandbrake=this.input.pedals.handbrake=true;
    const v=this.car.body.linvel(),speed=Math.hypot(v.x,v.y,v.z)/50;
    if(speed>=.28){const k=.28/speed;this.car.body.setLinvel({x:v.x*k,y:v.y*k,z:v.z*k},true);}
   }

@@ -20,6 +20,15 @@ export async function endStoryMission(page:Page){
  });
 }
 
+/** Leave the picture undrawn, so a machine without a graphics card plays at full speed. For specs that look only at the
+ * game's state: screenshots come out blank until resumeDrawing. */
+export async function stopDrawing(page:Page){
+ await page.evaluate(()=>{const {renderer}=(window as any).__game.render();renderer.drawFrame??=renderer.render;renderer.render=()=>{};});
+}
+export async function resumeDrawing(page:Page){
+ await page.evaluate(()=>{const {renderer}=(window as any).__game.render();if(renderer.drawFrame)renderer.render=renderer.drawFrame;});
+}
+
 /** An open part of Grove Street for tests that need room around the actors or car. */
 export async function stageGroveStreet(page:Page){
  await page.waitForFunction(()=>(window as any).__game?.fleet());
