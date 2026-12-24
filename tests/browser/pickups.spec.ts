@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {writeFileSync} from 'node:fs';
-test('native SCM pickups spin, grant armour, ammo and bribes, regenerate after 36 s away, and pay for collectables and snapshots',async({page})=>{
+test('native SCM pickups spin, grant armour, ammo and bribes, regenerate bribes after 300 s and other slow pickups after 360 s, and pay for collectables and snapshots',async({page})=>{
  test.setTimeout(180000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/models.html');
  const result=await page.evaluate(async()=>{
   const [{WorldPickups},{Simulation},{THREE,RAPIER}]=await Promise.all(['/src/simulation/WorldPickups.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
@@ -29,19 +29,21 @@ test('native SCM pickups spin, grant armour, ammo and bribes, regenerate after 3
   at(0);pickups.step(1/60);const armour=state.armour;
   at(3);pickups.step(1/60);at(6);pickups.step(1/60);at(9);pickups.step(1/60);
   const afterCollect={...pickups.snapshot(),wanted:state.wanted,given:state.given,money:sim.money};
-  // Regeneration: 36 s for ON_STREET_SLOW, and only once the player is more than 10 units away.
-  at(3);for(let i=0;i<60*40;i++)pickups.step(1/60);const stayed=pickups.snapshot().active;
+  at(40);pickups.step(40);const early=pickups.snapshot().active;
+  pickups.step(261);const bribeOnly=pickups.snapshot().active;
+  at(3);pickups.step(60);const stayed=pickups.snapshot().active;
   at(40);pickups.step(1/60);const regenerated=pickups.snapshot().active;
   // CPickups::PictureTaken with the snapshot pickup on screen. Only the last photo earns the set bonus.
   camera.lookAt(12,1,0);camera.updateMatrixWorld();const photo=pickups.pictureTaken(camera);
   const firstPhotoMoney=sim.money;
   camera.position.x=30;camera.lookAt(30,1,0);camera.updateMatrixWorld();const lastPhoto=pickups.pictureTaken(camera);
   const final={...pickups.snapshot(),money:sim.money};pickups.dispose();sim.dispose();renderer.dispose();
-  return {spawned:afterCollect.spawned,shot,normalShot,viewfinderShot,normalView,viewfinder,afterLowering,spin:[spin0,spin1],armour,afterCollect,stayed,regenerated,photo,firstPhotoMoney,lastPhoto,final};
+  return {spawned:afterCollect.spawned,shot,normalShot,viewfinderShot,normalView,viewfinder,afterLowering,spin:[spin0,spin1],armour,afterCollect,early,bribeOnly,stayed,regenerated,photo,firstPhotoMoney,lastPhoto,final};
  });
  const {shot,normalShot,viewfinderShot,...summary}=result;console.log(JSON.stringify(summary));
  expect(result.armour).toBe(100);expect(result.afterCollect.wanted).toBe(1);expect(result.afterCollect.given).toEqual([[22,30]]);expect(result.afterCollect.money).toBe(100);expect(result.afterCollect.counts.horseshoe).toBe(1);
- expect(result.spin[1]).not.toBe(result.spin[0]);expect(result.stayed).toBe(3);expect(result.regenerated).toBe(6);
+ expect(result.spin[1]).not.toBe(result.spin[0]);expect(result.early).toBe(3);
+ expect(result.bribeOnly).toBe(4);expect(result.stayed).toBe(4);expect(result.regenerated).toBe(6);
  expect(result.normalView).toBe(false);expect(result.viewfinder.visible).toBe(true);expect(result.viewfinder.angle).toBeCloseTo(512*.0030566407);expect(result.afterLowering).toBe(false);
  expect(normalShot).not.toBe(viewfinderShot);
  expect(result.photo).toBe(true);expect(result.firstPhotoMoney).toBe(200);expect(result.lastPhoto).toBe(true);expect(result.final.counts.snapshot).toBe(2);expect(result.final.money).toBe(100300);

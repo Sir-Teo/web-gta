@@ -2,13 +2,15 @@ import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {mkdirSync,readFileSync,readdirSync,writeFileSync,existsSync} from 'node:fs';
 import {join,resolve} from 'node:path';
+import {readStreams} from '../port/streamed-scripts.mjs';
 import {withSources} from '../port/ts.mjs';
-import {androidCommands,compareOrders,orders,observeOrders,replaySummary,npcSettings,compareSettings,remainingMissions,retryProgress} from './android-mission-orders.mjs';
+import {androidCommands,androidReplaySites,androidReplayReport,compareOrders,orders,observeOrders,replaySummary,npcSettings,compareSettings,remainingMissions,retryProgress} from './android-mission-orders.mjs';
 
 const [apk,dir='artifacts/port/apk-replays',retryPrefix]=process.argv.slice(2);
 if(!apk)throw Error('Pass the local APK path and optionally the replay directory');
 const member='assets/data/script/mainv1.scm';
-const mobile=new Uint8Array(execFileSync('unzip',['-p',resolve(apk),member],{maxBuffer:16*1024*1024}));
+const readMember=name=>new Uint8Array(execFileSync('unzip',['-p',resolve(apk),name],{maxBuffer:16*1024*1024}));
+const mobile=readMember(member);
 const web=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
 const digest=data=>createHash('sha256').update(data).digest('hex');
 const read=path=>JSON.parse(readFileSync(path,'utf8'));
@@ -36,8 +38,9 @@ await withSources(async load=>{
  const gxt=readGxt(new Uint8Array(readFileSync('public/play/world/files/text/american.gxt')));
  const {SCM_COMMANDS}=await load('/src/assets/scmCommands.ts');
  const {readScmHeader,decodeScmInstructions}=await load('/src/assets/scm.ts');
- const {missionReferences,checkAlignment}=await load('/tests/missionAlignment.ts');
+ const {missionReferences,checkAlignment,tournamentKeys}=await load('/tests/missionAlignment.ts');
  const {androidMissionOrders}=await load('/src/engine/androidMissionOrders.ts');
+ const mobileCommands=androidCommands(SCM_COMMANDS);
  function scan(bytes,commands){
   return readScmHeader(bytes).missions.map(({start,end},id)=>{
    const ops=decodeScmInstructions(bytes,start,end,commands);
@@ -46,10 +49,34 @@ await withSources(async load=>{
    const sites=orders(ops).map(op=>({...op,offset:op.offset-start,end:op.end-start}));
    const settings=npcSettings(ops).map(op=>({...op,offset:op.offset-start,end:op.end-start}));
    const labels=[...new Set(ops.filter(op=>op.name==='LOAD_MISSION_TEXT').map(op=>op.parameters[0].value))];
-   return {id,name,start,end,sites,settings,labels,refs:missionReferences(ops)};
+   const replaySites=commands===mobileCommands?androidReplaySites(ops):[];
+   const tournament=name==='CPRACE'?tournamentKeys(ops,start):undefined;
+   return {id,name,start,end,sites,settings,labels,replaySites,tournament,refs:missionReferences(ops)};
   });
  }
- const android=scan(mobile,androidCommands(SCM_COMMANDS)),browser=scan(web,SCM_COMMANDS);
+ const android=scan(mobile,mobileCommands),browser=scan(web,SCM_COMMANDS);
+ // Compare the exact length from MAIN, excluding archive sector padding. Match files by name.
+ async function inventory(bytes,img,commands){
+  const header=readScmHeader(bytes),{scripts,version}=await readStreams(load,header,img,commands);
+  const main=decodeScmInstructions(bytes,header.entry,header.mainSize,commands);
+  const replaySites=commands===mobileCommands?[
+   ...androidReplaySites(main).map(site=>({id:'MAIN',name:'MAIN',...site})),
+   ...scripts.flatMap(({name:id,instructions})=>{
+    const name=instructions.find(op=>op.name==='SCRIPT_NAME')?.parameters[0].value;
+    return androidReplaySites(instructions).map(site=>({id,name,...site}));
+   }),
+  ]:[];
+  return {version,mainInstructions:main.length,replaySites,files:new Map(scripts.map(s=>[s.name,{
+   index:s.index,bytes:s.bytes.length,sha256:digest(s.bytes),instructions:s.instructions.length,
+  }]))};
+ }
+ const pc=await inventory(web,readFileSync('public/play/world/files/scripts/script.img'),SCM_COMMANDS);
+ const apkStreams=await inventory(mobile,readMember('assets/data/script/scriptv1.img'),mobileCommands);
+ const files=[...new Set([...pc.files.keys(),...apkStreams.files.keys()])].sort().map(name=>{
+  const web=pc.files.get(name),apk=apkStreams.files.get(name);
+  return {name,web,apk,identical:!!web&&!!apk&&web.sha256===apk.sha256};
+ });
+ const streams={webVersion:pc.version,apkVersion:apkStreams.version,webMain:pc.mainInstructions,apkMain:apkStreams.mainInstructions,files};
  const blocks=browser.map(block=>{
   const {id,name,sites}=block,reference=android[id];
   if(!name||!reference||reference.name!==(aliases[name]??name))throw Error('Unmatched block '+id+' '+name+' / '+reference?.name);
@@ -98,6 +125,17 @@ await withSources(async load=>{
     row.count++;checked.set(e.offset,row);
    }
    const observations=observeOrders(trace.events,name,mapped);
+   // Indexed registrations are distinct from the fixed-key census. Only
+   // accept a tournament recording at its declared course in both builds.
+   let race;
+   if(trace.raceIndex!==undefined){
+    const index=trace.raceIndex,web=block.tournament?.[index],apk=reference.tournament?.[index];
+    if(!Number.isInteger(index)||!web||!apk||web.key!==apk.key||result?.raceIndex!==index||
+       result.passed!==web.key||trace.passed!==web.key||!trace.ended||!result.ended||
+       trace.passDelta!==1||result.alignment.passDelta!==1||unmapped.size||issues.length)
+     issues.push('unverified tournament result');
+    else race={index,key:web.key,web,apk};
+   }
    const passed=!!result?.passed&&trace.ended&&result.ended&&result.alignment.passDelta===1&&reference.refs.passes.includes(result.passed)&&!issues.length;
    const alignment=result?.alignment;
    const apkAlignment=trace.setup==='startup'||!alignment?undefined:checkAlignment(reference.refs,{
@@ -120,6 +158,8 @@ await withSources(async load=>{
    if(trace.visits?.length>1)assists.push('visits '+trace.visits.join(' → '));
    if(trace.race)assists.push('race '+(trace.race.pass??'unfinished')+' (+'+trace.race.delta+')');
    if(result?.ryder2Docks?.cargo?.length)assists.push('staged crates');
+   if(result?.sweet3Attackers?.attackers?.length)assists.push('staged attacker deaths');
+   if(result?.sweet3Dropoffs?.length)assists.push('staged drop-offs × '+result.sweet3Dropoffs.length);
    if(result?.sweet5Rescue?.pickup?.car)assists.push('pickup car');
    if(trace.visits?.length>1&&id===34)assists.push('clock');
    const checkpoints=trace.travel?.filter(t=>t.checkpoint).length??0;
@@ -132,8 +172,8 @@ await withSources(async load=>{
       result?.sweet5Rescue?.placement||result?.lateSweetPlacement||result?.ryder2Docks||result?.intro1FirstPlacement)assists.push('staged approach');
    const lastDecision=result?.lastDecision??result?.timeline?.at(-1)?.decision;
    const lastAction=lastDecision?JSON.parse(lastDecision).action:undefined;
-   return {file,completedScenes,assists,lastAction,lastMessages,lastCue,scenesChecked,floorChanges:result?.guns1Crates?.floorChanges,setup:trace.setup,npcMapped,npcCommands:commands.filter(e=>e.actor!==1).length,aligned,apkAlignment,ended:trace.ended,stalled:result?.stalled,waitingAt:result?.waitingAt,loop:result?.loop,pass:result?.passed,passed,
-    nativeState:trace.nativeState,playerOnly:trace.playerOnly,teleports:trace.teleports,observations,alignment:trace.alignment.issues,ms:trace.durationMs,
+   return {file,race,completedScenes,assists,lastAction,lastMessages,lastCue,scenesChecked,floorChanges:result?.guns1Crates?.floorChanges,setup:trace.setup,npcMapped,npcCommands:commands.filter(e=>e.actor!==1).length,aligned,apkAlignment,ended:trace.ended,stalled:result?.stalled,waitingAt:result?.waitingAt,loop:result?.loop,pass:result?.passed,passed,
+    scenario:trace.scenario,nativeState:trace.nativeState,playerOnly:trace.playerOnly,teleports:trace.teleports,observations,alignment:trace.alignment.issues,ms:trace.durationMs,
     issues,gaveUp:trace.gaveUp,skipped:trace.skipped,pageErrors:trace.pageErrors,commands:commands.length,checked:[...checked.values()],unmapped:[...unmapped]};
   });
   return {id,name,apkName:reference.name,passKeys:reference.refs.passes,webSites:sites.length,apkSites:reference.sites.length,
@@ -149,6 +189,7 @@ await withSources(async load=>{
   recordings:runs.length,commands:runs.reduce((n,r)=>n+r.commands,0),unmappedSites:runs.reduce((n,r)=>n+r.unmapped.length,0),
   observed:observations.filter(o=>o.outcome==='observed').length,checks:observations.length,
   targetDifferences:observations.filter(o=>o.outcome==='target differs').length,
+  retainedSeats:observations.filter(o=>o.outcome==='observed'&&o.priorSeat!==undefined).length,
   creationSeats:observations.filter(o=>o.outcome==='seat differs'&&o.creation?.seat===o.seat).length,
   seatDifferences:observations.filter(o=>o.outcome==='seat differs').length,
   blocksWithPassKeys:sum(b=>+(b.passKeys.length>0)),
@@ -158,7 +199,9 @@ await withSources(async load=>{
   aligned:blocks.filter(b=>b.runs.some(r=>r.aligned)).map(b=>b.id),
   attempted:sum(b=>+(b.runs.length>0)),passed:blocks.filter(b=>b.runs.some(r=>r.passed)).map(b=>b.id)};
  const apkOnly=android.slice(browser.length).map(({id,name,sites})=>({id,name,sites:sites.length}));
- const report={member,apkScriptSHA256:digest(mobile),webScriptSHA256:digest(web),totals,apkOnly,blocks};
+ const replaySites=[...apkStreams.replaySites,...android.flatMap(({id,name,replaySites})=>replaySites.map(site=>({id,name,webName:browser[id]?.name,...site})))];
+ const report={member,streams,apkScriptSHA256:digest(mobile),webScriptSHA256:digest(web),totals,apkOnly,blocks,replaySites};
+ writeFileSync(join(dir,'android-replay.md'),androidReplayReport(replaySites));
  writeFileSync(join(dir,'comparison.json'),JSON.stringify(report,null,2)+'\n');
  writeFileSync(join(dir,'summary.md'),replaySummary(report));
  writeFileSync(join(dir,'remaining.md'),remainingMissions(report));

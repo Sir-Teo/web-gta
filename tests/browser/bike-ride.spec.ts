@@ -35,10 +35,10 @@ test('a BMX pedals, steers with lean, poses the rider and knocks off on impact',
    // A wall stop at speed knocks the rider off through the force formula.
    sim.world.createCollider(RAPIER.ColliderDesc.cuboid(5,3,.5).setTranslation(0,3,-40));
    // A rider the script keeps on (SET_CHAR_CAN_BE_KNOCKED_OFF_BIKE) rides the same crash out.
-   WorldBike.riderStaysOn=()=>true;
+   WorldBike.playerKnockOffMode=()=>1;
    bike.body.setTranslation({x:0,y:1.5,z:-20},true);bike.body.setRotation({x:0,y:0,z:0,w:1},true);bike.body.setLinvel({x:0,y:0,z:-30},true);
    for(let i=0;i<120&&bike.snapshot().occupied;i++)tick({throttle:0,steer:0,brake:false});
-   out.keptOn=bike.snapshot().occupied;WorldBike.riderStaysOn=undefined;WorldBike.onKnockedOff=(clip:string)=>{out.clip=clip;out.thrown=Math.hypot(sim.collisionPush.x,sim.collisionPush.z);out.rising=sim.player.verticalSpeed;out.airborne=!sim.player.grounded;};
+   out.keptOn=bike.snapshot().occupied;WorldBike.playerKnockOffMode=undefined;WorldBike.onKnockedOff=(clip:string)=>{out.clip=clip;out.thrown=Math.hypot(sim.collisionPush.x,sim.collisionPush.z);out.rising=sim.player.verticalSpeed;out.airborne=!sim.player.grounded;};
    bike.body.setTranslation({x:0,y:1.5,z:-20},true);bike.body.setRotation({x:0,y:0,z:0,w:1},true);bike.body.setLinvel({x:0,y:0,z:-30},true);bike.body.setAngvel({x:0,y:0,z:0},true);
    for(let i=0;i<120&&bike.snapshot().occupied;i++)tick({throttle:0,steer:0,brake:false});
    out.knocked=!bike.snapshot().occupied;
@@ -84,16 +84,22 @@ test('a quad keeps its body level and leans only the rider into the turn',async(
   try{
    const tick=(input?:{throttle:number;steer:number;brake:boolean})=>{quad.beforeStep(1/60,input);sim.world.step();quad.afterStep();quad.update(1);};
    for(let i=0;i<30;i++)tick();quad.interact();
-   for(let i=0;i<60;i++)tick({throttle:1,steer:0,brake:false});
-   for(let i=0;i<60;i++)tick({throttle:.5,steer:1,brake:false});
-   const fullLean=quad.assets.bike.fullAnimLean*Math.PI/180;
-   // At this speed the quad's steering lock is reduced. Full stick does not imply the full rider blend.
-   const expectedBlend=1+(quad.assets.bike.speedSteer-1)*Math.min(1,Math.abs(quad.speed())/15);
-   return {lean:quad.snapshot().lean,rider:quad.riderLean,fullLean,expectedBlend,overlay:quad.riderPose().overlay};
+   for(let i=0;i<120;i++)tick({throttle:1,steer:0,brake:false});
+   // ProcessAI consumes the squared pad input before ProcessControl
+   // reduces wheel lock. Integrate the reference lean over the turn.
+   const fullLean=quad.assets.bike.fullAnimLean*Math.PI/180,decay=quad.assets.bike.desLean**(50/60);
+   let raw=0,expectedBlend=0,largestLimit=0;
+   for(let i=0;i<60;i++){
+    tick({throttle:.5,steer:1,brake:false});
+    raw+=(1-raw)/6;expectedBlend=decay*expectedBlend+(1-decay)*raw*raw;
+    largestLimit=Math.max(largestLimit,raw*raw-quad.steer);
+   }
+   return {lean:quad.snapshot().lean,rider:quad.riderLean,fullLean,expectedBlend,largestLimit,overlay:quad.riderPose().overlay};
   }finally{quad.dispose();sim.dispose();}
  });
  expect(result.lean).toBe(0);
- expect(result.rider/result.fullLean).toBeCloseTo(result.expectedBlend,2);
+ expect(result.largestLimit).toBeGreaterThan(.05);
+ expect(result.rider/result.fullLean).toBeCloseTo(result.expectedBlend,5);
  expect(result.overlay?.clip).toBe('quad_right');expect(result.overlay?.amount).toBeCloseTo(result.expectedBlend,2);
  expect(errors).toEqual([]);
 });

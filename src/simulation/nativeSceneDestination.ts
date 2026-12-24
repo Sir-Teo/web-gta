@@ -7,7 +7,7 @@ import {installNativeCollision,colliderReach,canQueryTerrainSupport} from './nat
 import {importedSpawn} from './importedSpawn';
 import {requireAsset} from '../assets/binary';
 import {swimEntry} from './nativeSwim';
-import {CHARACTER_LIFT_LIMIT,findLiftedCharacterHeight,characterPlacementShift,RESTING_CONTACT_DEPTH,type PedPlacement} from './characterMovement';
+import {CHARACTER_LIFT_LIMIT,findLiftedCharacterHeight,characterPlacementShift,RESTING_CONTACT_DEPTH,WALL_NORMAL_Y_LIMIT,type PedPlacement} from './characterMovement';
 /** Call after scene installation preflight, before retiring the old owner.
  * An isolated query world avoids stepping the live player or testing clearance
  * against the previous region's overlapping terrain. */
@@ -100,7 +100,13 @@ export function assertInstalledSceneSupport(world:RAPIER.World,handles:Iterable<
    if(!options?.allowRestingGroundContact)return true;
    // A streamed road mesh can overlap a standing capsule by the controller's contact allowance.
    const contact=collider.contactShape(shape,position,UPRIGHT,0);
-   if(!contact||contact.normal1.y<WALKABLE_NORMAL_Y)return true;
+   if(!contact)return true;
+   // characterWallShift leaves a shallow brush against a wall alone. At the same
+   // pose a fixed wall retained by both windows adds no obstruction. A new wall,
+   // a disabled collider coming back, or a second check after a lift stays strict.
+   if(position===center&&contact.distance>=-RESTING_CONTACT_DEPTH&&Math.abs(contact.normal1.y)<=WALL_NORMAL_Y_LIMIT&&
+    options.previousSources?.has(collider.handle)&&collider.isEnabled()&&!collider.isSensor()&&collider.parent()?.isFixed()!==false)return false;
+   if(contact.normal1.y<WALKABLE_NORMAL_Y)return true;
    if(contact.distance>=-RESTING_CONTACT_DEPTH)return false;
    // Only resolve penetration into the incoming floor under the feet. The normal
    // projects penetration depth onto the vertical axis, including sloping ground.
@@ -148,7 +154,7 @@ export function assertInstalledPedClearance(world:RAPIER.World,handles:Iterable<
 type Bounds=Pick<ColModel['bounds'],'min'|'max'>;
 const boundingBoxReach=(bounds:Bounds)=>Math.hypot(...bounds.max.map((max,i)=>Math.max(Math.abs(max),Math.abs(bounds.min[i]))));
 
-/** A scripted vehicle placement may be above the ground until its suspension or hull settles. */
+/** An airborne bike or a scripted arrival needs room for the hull until its wheels touch down. */
 export function assertInstalledVehicleClearance(world:RAPIER.World,handles:Iterable<number>,body:RAPIER.RigidBody,bounds:Bounds){
  assertInstalledBodyClearance(world,handles,body,boundingBoxReach(bounds),'The new terrain obstructs the occupied vehicle.');
 }

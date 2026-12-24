@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {writeFileSync} from 'node:fs';
 
-test('native bike and quad wheel frames roll with travel without moving their centers',async({page})=>{
+test('native bike and quad wheel frames roll with travel and follow their suspension',async({page})=>{
  test.setTimeout(180000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/models.html');
  const result=await page.evaluate(async()=>{
   const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldBike},{WorldBike},{Simulation},{THREE,RAPIER},{VehicleAnimationLibrary}]=await Promise.all(['/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldBike.ts','/src/simulation/WorldBike.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts','/src/assets/vehicleAnimations.ts'].map(p=>import(p)));
@@ -28,8 +28,13 @@ test('native bike and quad wheel frames roll with travel without moving their ce
  for(const r of result){
   expect(r.clips.idleExists,`${r.id} native idle clip ${r.clips.idle}`).toBe(true);expect(r.clips.movingExists,`${r.id} native moving clip ${r.clips.moving}`).toBe(true);expect(r.clips.passengerExists,`${r.id} native passenger slot ${r.clips.passenger}`).toBe(true);expect(r.clips.leftExists&&r.clips.rightExists,`${r.id} native lean clips`).toBe(true);
   expect(r.speed).toBeGreaterThan(2);expect(r.position.z).toBeLessThan(r.start.z-2);expect(r.repeated).toEqual(r.interpolated);expect(r.frozenStart).toEqual(r.frozenEnd);
-  r.rolling.forEach((m:number[],i:number)=>{expect(m.slice(0,12),`${r.id} wheel ${i} rotates`).not.toEqual(r.before[i].slice(0,12));expect(m.slice(12,15)).toEqual(r.before[i].slice(12,15));});
-  r.brakeEnd.forEach((m:number[],i:number)=>{if(i<r.front)expect(m.slice(0,12),`${r.id} front rolls under rear brake`).not.toEqual(r.brakeStart[i].slice(0,12));else expect(m).toEqual(r.brakeStart[i]);});
+  r.rolling.forEach((m:number[],i:number)=>{expect(m.slice(0,12),`${r.id} wheel ${i} rotates`).not.toEqual(r.before[i].slice(0,12));expect(m.slice(12,14)).toEqual(r.before[i].slice(12,14));
+   if(r.id===471){
+    // The four quad springs have 0.15 m of travel either side of the dummy.
+    expect(Math.abs(m[14]-r.frames[i].base[14])).toBeLessThanOrEqual(.151);
+    expect(m[14]).not.toBeCloseTo(r.before[i][14],4);
+   }else expect(m[14]).toEqual(r.before[i][14]);});
+  r.brakeEnd.forEach((m:number[],i:number)=>{if(i<r.front)expect(m.slice(0,12),`${r.id} front rolls under rear brake`).not.toEqual(r.brakeStart[i].slice(0,12));else expect(m.slice(0,14)).toEqual(r.brakeStart[i].slice(0,14));});
  }
  expect(errors).toEqual([]);
 });

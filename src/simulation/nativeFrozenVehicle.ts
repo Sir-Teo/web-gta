@@ -2,6 +2,21 @@ import RAPIER from '@dimforge/rapier3d-compat';
 /** FREEZE_CAR_POSITION holds motion without removing the vehicle from world collision. Rapier's kinematic body
  * represents that physical constraint; the prior body mode is restored when the script releases it. */
 const held=new WeakMap<RAPIER.RigidBody,{type:RAPIER.RigidBodyType;linear?:RAPIER.Vector;angular?:RAPIER.Vector}>();
+// CPhysical::PositionAttachedEntity supplies the parent's velocity at the
+// child's position and its angular velocity. A kinematic body moved directly
+// after the physics step cannot recover those from its own Rapier velocity.
+const attachment=new WeakMap<object,{linear:RAPIER.Vector;angular:RAPIER.Vector}>();
+export function updateAttachedMotion(child:RAPIER.RigidBody,parent?:RAPIER.RigidBody){
+ if(!parent){attachment.delete(child);return;}
+ attachment.set(child,{linear:parent.velocityAtPoint(child.translation()),angular:parent.angvel()});
+}
+export function hasAttachedMotion(body:RAPIER.RigidBody){return attachment.has(body);}
+export function vehicleLinearVelocity(body:Pick<RAPIER.RigidBody,'linvel'>){
+ return attachment.get(body)?.linear??body.linvel();
+}
+export function vehicleAngularVelocity(body:RAPIER.RigidBody){
+ return attachment.get(body)?.angular??body.angvel();
+}
 const atRest={x:0,y:0,z:0};
 const floatVelocity=(v:RAPIER.Vector):RAPIER.Vector=>({x:Math.fround(v.x),y:Math.fround(v.y),z:Math.fround(v.z)});
 
@@ -12,7 +27,7 @@ export function setScriptVehicleLinearVelocity(body:RAPIER.RigidBody,velocity:RA
  else body.setLinvel(velocity,true);
 }
 export function frozenVehicleLinearVelocity(body:RAPIER.RigidBody):Readonly<RAPIER.Vector>{
- return held.get(body)?.linear??atRest;
+ return held.get(body)?.linear??attachment.get(body)?.linear??atRest;
 }
 
 /** Keep a scripted turn-rate write through a same-frame release, as with linear velocity. */

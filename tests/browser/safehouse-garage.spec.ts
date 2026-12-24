@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 
-test('a failed vehicle download leaves the saved car in its garage until a retry succeeds',async({page})=>{
+test('a failed vehicle download keeps both cars in a closed garage save until the retry succeeds',async({page})=>{
  test.setTimeout(120000);
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
  await page.goto('/');
@@ -26,7 +26,8 @@ test('a failed vehicle download leaves the saved car in its garage until a retry
   };
   const x=2505.5,z=1695.2,ground=g.groundAt(x,z,15);
   if(ground===null)throw new Error('Missing garage floor.');
-  garages.storedCars[0][0]={model:543,position:[x,-z,ground+1.2],forward:[0,100,0],colours:[1,3,0,0],flags:0,nitroBoosts:0};
+  garages.storedCars[0][0]={model:543,position:[x-1.4,-z,ground+1.2],forward:[0,100,0],colours:[1,3,0,0],flags:0,nitroBoosts:0};
+  garages.storedCars[0][1]={model:402,position:[x+1.4,-z,ground+1.2],forward:[0,100,0],colours:[11,3,0,0],flags:0,nitroBoosts:0};
   const doorZ=1702.36;g.placePlayer(x,g.groundAt(x,doorZ,20)+.05,doorZ);
  });
  await page.waitForFunction(()=>{
@@ -37,19 +38,20 @@ test('a failed vehicle download leaves the saved car in its garage until a retry
   const g=(window as any).__game,garages=g.missionForProfiling().runtime.game.garages,probe=(window as any).__garageRestoreProbe;
   const cars=[...g.fleet().cars].filter((car:any)=>{
    const p=car.car.body.translation();
-   return car.modelId===543&&Math.hypot(p.x-2505.5,p.z-1695.2)<3;
+   return !car.disposed&&Math.hypot(p.x-2505.5,p.z-1695.2)<3;
   });
   return {state:garages.garages.find((x:any)=>x.name==='cjsafe').doorState,stored:garages.storedCars[0][0]?.model??null,
-   attempts:probe.attempts,cars:cars.length,colours:cars[0]?.assets.colourIndices};
+   other:cars.filter((c:any)=>c.modelId===402).length,otherSlot:garages.storedCars[0][1]?.model??null,
+   attempts:probe.attempts,cars:cars.filter((c:any)=>c.modelId===543).length,colours:cars.find((c:any)=>c.modelId===543)?.assets.colourIndices};
  });
- expect(await garage()).toMatchObject({state:0,stored:543,cars:0});
+ await expect.poll(garage,{timeout:15000}).toMatchObject({state:0,stored:543,cars:0,other:1,attempts:2});
  await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
- const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')??'{}').storedCars?.[0]?.[0]?.model);
- expect(saved).toBe(543);
- await expect.poll(async()=>(await garage()).attempts).toBe(2);
- expect(await garage()).toMatchObject({state:0,stored:543,cars:0});
+ const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')??'{}').storedCars?.[0]?.map((v:any)=>v?.model??null));
+ console.log('save during retry',JSON.stringify(saved));
+ expect(saved).toEqual([543,402,null,null]);
+ await expect.poll(garage,{timeout:15000}).toMatchObject({state:0,stored:543,cars:0,other:1,attempts:2});
  await page.evaluate(()=>(window as any).__garageRestoreProbe.release());
- await expect.poll(garage).toMatchObject({state:1,stored:null,cars:1,attempts:2,colours:[1,3,0,0]});
+ await expect.poll(garage).toMatchObject({state:1,stored:null,cars:1,other:1,otherSlot:null,attempts:2,colours:[1,3,0,0]});
  expect(errors).toEqual([]);
 });
 
@@ -64,6 +66,9 @@ test('the Johnson house garage opens for CJ on foot and shuts when he walks off'
  await endStoryMission(page);
  const garage=()=>page.evaluate(()=>{const g=(window as any).__game.missionForProfiling().runtime.game.garages.garages.find((x:any)=>x.name==='cjsafe');return g&&{state:g.doorState,position:+g.doorPosition.toFixed(3)};});
  await expect.poll(garage,{timeout:30000}).toMatchObject({state:0,position:0});
+ // The standing capsule brushes a fixed wall by 8 mm here. Streaming a
+ // window with the same wall should leave the player's pose undisturbed.
+ const before=(await state()).following.supportOverrides;
  // The garage's box runs from native y -1699.36 north; CJ stands 3 units south of its door (browser z = -native y).
  const stand=(southOfDoor:number)=>page.evaluate(d=>{const g=(window as any).__game,z=1699.36+d;g.placePlayer(2505.5,g.groundAt(2505.5,z,20)+.05,z);},southOfDoor);
  await stand(3);
@@ -73,6 +78,7 @@ test('the Johnson house garage opens for CJ on foot and shuts when he walks off'
  await stand(15);
  await expect.poll(async()=>(await garage())?.state,{timeout:30000}).toBe(0);
  expect((await garage())?.position).toBe(0);
+ expect((await state()).following.supportOverrides).toBe(before);
  expect(errors).toEqual([]);
 });
 // CStoredCar: a car left in the Johnson house garage is kept when the door comes down (taken out of the world and

@@ -7,9 +7,9 @@ import {NativeFireManager} from '../src/combat/nativeFire';
 const system=(modelId:number)=>{
   const fires=new NativeFireManager();fires.random=()=>.5;
   const car={modelId,health:900,wrecked:false,damage:()=>false,get onFire(){return this.health<250;},playersVehicle:true,car:{body:{handle:3,translation:()=>({x:10,y:1,z:5})}}};
-  const self=Object.assign(Object.create(WeaponSystem.prototype),{nowMs:0,fires,molotovs:[],aircraftExplosions:[],fireFrameClock:0,
+  const self=Object.assign(Object.create(WeaponSystem.prototype),{nowMs:0,fires,fireFrameClock:0,
     toNative:(v:any)=>({x:v.x,y:-v.z,z:v.y}),onCrime(){},damage(){},
-    sim:{playerBody:{isEnabled:()=>false},playerCollider:{isEnabled:()=>false},player:{health:100,swimming:false,position:{x:10,y:1,z:5}},damagePlayer(){}},
+    sim:{world:{castRay:()=>null},playerBody:{isEnabled:()=>false},playerCollider:{isEnabled:()=>false},player:{health:100,swimming:false,position:{x:10,y:1,z:5}},damagePlayer(){}},
     pedestrians:()=>({targets:()=>[]}),fleet:()=>({cars:[car],bikes:[],boats:[]})});
   fires.startFireOn({kind:'player',key:'player'},{x:10,y:-5,z:1},7000,2,{nowMs:0,random:()=>.5},'player');
   return {self,car,fires};

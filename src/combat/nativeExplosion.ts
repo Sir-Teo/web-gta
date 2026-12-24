@@ -5,6 +5,8 @@
  * source calls m_fVisibleDistance is the blast force. Native units: mass, units per
  * 1/50 s frame, Z up. */
 
+import {nativeDistanceSquared} from '../core/nativeDistance';
+
 type V3={x:number;y:number;z:number};
 const dot=(a:V3,b:V3)=>a.x*b.x+a.y*b.y+a.z*b.z;
 
@@ -45,15 +47,27 @@ export const EXPLOSION_UNDEFINED=-1;
  * CExplosion::Update. Positions are native. */
 export class NativeExplosionSlots {
  static readonly SIZE=16;
- private readonly active:{type:number;position:{x:number;y:number;z:number};expireMs:number}[]=[];
+ private readonly active:{type:number;position:V3;expireMs:number;update?:(dt:number)=>void}[]=[];
+ clear(){this.active.length=0;}
+ /** RemoveAllExplosionsInArea measures a strict 3D sphere around the original explosion. */
+ removeInArea(center:V3,radius:number){
+  const r=Math.fround(radius),limit=Math.fround(r*r);
+  for(let i=this.active.length-1;i>=0;i--)if(nativeDistanceSquared(this.active[i].position,center)<limit)this.active.splice(i,1);
+ }
+ /** Keep the ongoing effects on their own slots. A removed or expired explosion
+  * cannot reignite the cleared area. New explosions start updating next frame. */
+ update(nowMs:number,dt:number){
+  this.expire(nowMs);
+  this.active.forEach(slot=>slot.update?.(dt));
+ }
  get count(){return this.active.length;}
  /** Update's expiry, for a time `nowMs`. */
  expire(nowMs:number){for(let i=this.active.length-1;i>=0;i--)if(nowMs>=this.active[i].expireMs)this.active.splice(i,1);}
  /** AddExplosion's slot: false when none is free, and the explosion is not made. */
- add(type:number,position:{x:number;y:number;z:number},nowMs:number,lifetimeMs=0){
+ add(type:number,position:V3,nowMs:number,lifetimeMs=0,update?:(dt:number)=>void){
   this.expire(nowMs);
   if(this.active.length>=NativeExplosionSlots.SIZE)return false;
-  this.active.push({type,position:{...position},expireMs:nowMs+lifetimeMs+explosionParams(type).durationMs});
+  this.active.push({type,position:{...position},expireMs:nowMs+lifetimeMs+explosionParams(type).durationMs,update});
   return true;
  }
  /** TestForExplosionInArea: an active explosion of the type (or of any, for EXPLOSION_UNDEFINED) at a point within the

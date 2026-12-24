@@ -1,0 +1,319 @@
+# Vertical Bird from boarding to delivery
+
+The early MANSIO2 recording stopped in the main loop at relative byte 1460. CJ and Toreno walked towards opposite doors of the Washington. When the conversation began, both stopped and neither ten-second entry deadline put them in the car. The waiting instruction alone did not identify the problem.
+
+A browser trace showed the script issuing two looks during the approach. Toreno's primary order changed from entering the car to standing still. CJ's passenger task disappeared on the next update. A timed entry needs a live task to take effect at the deadline.
+
+## Reference and correction
+
+In the PC matching code, [script8.cpp](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/script8.cpp#L725-L793) and [script9.cpp](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/script9.cpp#L2232-L2267) send a direct look to the inverse kinematics manager. A look recorded into a sequence becomes a trigger at its place in that sequence. [The script constants](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/script.h#L145-L148) distinguish a 20-second default from the longer times selected by the individual commands.
+
+The web interpreter now leaves the active task record and movement intact when a direct look begins. The existing handling for a passenger getting out still defers the look until the actor is on foot. The script task status for a direct head turn with no primary record is finished even while the head is turning. The [behavior harness](../../scripts/research/verify-mission-behavior.mjs) checks that a look starts and that the primary task and its status survive.
+
+| Event | PC main.scm | Android mainv1.scm |
+| --- | --- | --- |
+| Driver, then passenger in seat zero | 2473686, 2473701 | 2525449, 2525464 |
+| Check both occupants | 2474102, 2474110 | 2525865, 2525873 |
+| Start car recording 208 | 2474125 | 2525888 |
+| Look at one another during dialogue | 2475261, 2475393 | 2527035, 2527167 |
+| CJ exits and walks to the dock | 2476565, 2476573 | 2528339, 2528347 |
+| Restore control | 2476825 | 2528599 |
+
+## What passed
+
+The [browser check](../../tests/browser/mansion2-boarding.spec.ts) launches the mission with city access. Both the short run and a run with the full BHILL2 scene reached stage three under script control. CJ occupied passenger seat zero and Toreno drove before any fallback placement. The car moved away from the mansion, arrived at the harbour, and CJ got out near the scripted dock position.
+
+The old car transition warned that the vehicle intersected the road.
+[Road placement after streaming](SCRIPT_ROAD_PLACEMENT.md) resolved the
+warning. The boarding test now checks for missed terrain support.
+
+## Carrier, combat and delivery
+
+The next failure was a pilot leaving a Hydra. At PC byte 2501347 the script checks whether a guard is in a plane. At 2501363 it issues `TASK_LEAVE_ANY_CAR`. The interpreter stopped with `A_SEAT_WITHOUT_A_DOOR: driver` because the browser resolved ordinary vehicle doors but had no exit for a scripted aircraft rider.
+
+A seated pilot now uses the aircraft's clear disembark position. With no clear ground nearby, the pilot exits at the hatch and can fall onto the deck. An early attempt used a long ground probe here and put the pilot on the seabed. In the corrected carrier replay the pilot exited at about 13.4 m, settled around 11.2 m and remained alive.
+
+| Event | PC main.scm | Android mainv1.scm |
+| --- | --- | --- |
+| Guard plane check and exit | 2501347, 2501363 | 2553174, 2553190 |
+| Disable the SAM site at the panel | 2484749 | 2536567 |
+| Check takeoff | 2487343 | 2539181 |
+| Require both target groups | 2491319, 2491326 | 2543157, 2543164 |
+| Check destroyed boats and jets | 2491394, 2491762 | 2543232, 2543600 |
+| Stop on the runway and in the hangar | 2493804, 2494124 | 2545631, 2545951 |
+| Award $50,000 and register MAN_2 | 2523976, 2523995 | 2575803, 2575822 |
+
+The two scripts agree on these checkpoints. Their local indices and byte positions differ. The Android package is a modified 2.11.311 build. Its script and arm64 library were inspected statically. The browser runs the PC script.
+
+## Hydra and Hunter weapons
+
+The previous launcher emitted both rockets from one point. It also had a single timer shared across aircraft and no Hydra targeting mode. The Hunter and Hydra now launch an unguided pair from opposite pods. The Hydra can fire one guided rocket at a time, alternating sides. The intervals are independent per vehicle and firing mode, with 500 ms for the pair and 1,000 ms for a guided shot.
+
+The Hydra scans along its nose while Aim is held. It prefers aircraft and the previous target. A clear target must stay selected for more than 1,500 ms before the marker turns red. Releasing Aim, losing sight or changing aircraft clears the lock. A vehicle with zero health stops qualifying immediately, including during the delay before an explosion. The flight marker uses the local particle dictionary. Its projection and styling approximate the native effect.
+
+| Behavior | PC reference | Android libGame.so arm64 |
+| --- | --- | --- |
+| Firing decision and lock duration | [Vehicle.cpp, GetPlaneWeaponFiringStatus](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Vehicles/Vehicle.cpp#L6586-L6665) | 0x6e6a50, 0x6e6ca8, 0x6e6d64 |
+| Mirrored pair, sight check and alternating single | [Vehicle.cpp, missile firing](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Vehicles/Vehicle.cpp#L6846-L6991) | 0x6e7808, 0x6e7f88, 0x6e751c |
+| Firing intervals and pod offsets | [CVehicle](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Entity/Vehicle/Vehicle.cpp#L2834-L2879) | 0x6e7cd0, 0x6e7d68 |
+| Targetable flag and positive health | [CWeapon](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Weapon.cpp#L1330-L1351) | 0x700254–0x700260 |
+| Target marker | [CWeaponEffects](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/WeaponEffects.cpp#L177-L211) | Target scan at 0x6e7e6c |
+
+The [full replay](../../tests/browser/mansion2-flight.spec.ts) starts the mission directly with city access and lets BHILL2 play. It assists CJ's movement, vehicle entry, flight, aim and parking. The game handles pilot orders, the SAM switch, damage, objective completion and rewards. The [crew test](../../tests/browser/script-aircraft-crew.spec.ts) also orders a Maverick pilot out after CJ dismounts.
+
+## Carrier approach and the SAM panel
+
+The previous test put the speedboat 30 cm into the seawall of
+`roadsSFSE13` (IPL 10858). It also subtracted 96 cm from the panel's
+deck height, dropping CJ into the floor. Both contacts came from
+assisted placements. The replay now starts the boat in open water at
+(−1295, 695) and uses forward input to enter the carrier area. CJ walks
+the last four metres toward the panel. The script takes over inside the
+one-metre trigger. Both tests fail on terrain support warnings.
+
+| Action | PC script byte | APK script byte |
+| --- | ---: | ---: |
+| Transfer the occupied car | 2474560 | 2526323 |
+| Check the carrier approach | 2479426 | 2531222 |
+| Supply the panel height of 10.203 m | 2480546 | 2532342 |
+| Check the on-foot trigger | 2485303 | 2537139 |
+| Position CJ at the panel | 2484247 | 2536065 |
+| Start the first enemy jet in flight | 2490005 | 2541843 |
+| Begin the dogfight | 2491170 | 2543008 |
+
+## Forklift mechanics
+
+In the first four assisted flights, the script removed both mechanics
+before the recorder saw them board. Waiting near the ship separated two
+problems. The lower mechanic could finish. The upper mechanic repeatedly
+walked back into a barrier and stopped after 30 seconds.
+
+| Action | PC main.scm | Android mainv1.scm |
+| --- | ---: | ---: |
+| Lower mechanic walks to vehicle 154 on PC, 162 on Android | 2512130, 2512134 | 2563957, 2563961 |
+| Upper mechanic walks to vehicle 155 on PC, 163 on Android | 2512171, 2512175 | 2563998, 2564002 |
+| Upper forklift drives toward the next deck position | 2517060 | 2568887 |
+
+Both scripts request move state 4 and time −2. In the matching PC source
+(`7703484ad`, `Control/script8.cpp` around line 961), this means walking
+with no boarding deadline. `Task/TaskCarAccessories.cpp` starts a 30 s timer.
+Its `ControlSubTask` at line 308 checks range and the live door without
+expiring the walk. The same checks appear in gta-reversed (`7beed6d04`,
+`TaskComplexGoToCarDoorAndStandStill.cpp` lines 172–237) and in the supplied
+Android arm64 library at `0x643118`. A finite script deadline can still put
+the actor in the seat. On long, obstructed approaches, the port uses its
+existing floor and capsule checks to find intermediate points, then follows
+the moving vehicle's door. This detour is a browser approximation.
+
+Once boarded, the upper forklift dropped from 10.96 m to 0.74 m on the first
+drive command. Beyond 100 m the port took the height of a nearby road even
+with the deck loaded. The matching PC `Control/carctrl.cpp` at line 4724 and
+Android `CCarCtrl::SwitchBetweenPhysicsAndGhost` at `0x3d3934` check collision
+availability in both directions. The corresponding function in gta-reversed
+calls into the executable. Mission cars under autopilot now keep their wheel
+physics on loaded surfaces. The [browser regression](../../tests/browser/script-enter-car.spec.ts)
+puts CJ on the far side of the ship and verifies that the mechanic walks,
+boards without a deadline and drives more than two metres on the upper deck.
+
+### The last three metres
+
+The [deck crossing test](../../tests/browser/mansion2-forklift.spec.ts)
+also caught a second fall, at the end of the drive. The forklift stopped
+at X −1302.95 and Z 10.96, aiming for (−1300, 506, 10.195). The planar
+distance was under three units. The 3D distance was still over three.
+The car dropped to 0.74 m when its extra terrain disappeared. Keeping
+terrain alone preserved height but left the driver stuck at the boundary.
+
+The PC [driver task](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Task/TaskCar.cpp#L4012-L4050)
+can reissue its drive after the [planar stop](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/CarAI.cpp#L303-L324).
+Android checks the driver distance at 0x63e3c4–0x63e414 and collision
+availability at 0x3d399c and 0x3d3a2c. The browser keeps the deck while
+the driver task is pending. When that task renews a straight drive on
+loaded terrain, the wheels get the steering and pedal command even if
+the planar check stops the autopilot again in the same update. This is a
+browser scheduling correction. Three repeated runs kept the deck and
+released it after arrival.
+
+## Patrol boat and remote walks
+
+The first guard was supposed to leave a patrol boat, talk to a mechanic and
+walk to the ramp. He passed the first bend in an isolated walk. In the live
+mission the hull of vehicle 153 intersected his second waypoint.
+
+The PC script clears the driver's tasks immediately at 2498740 and sets his
+coordinates at 2498749. The APK uses 2550567 and 2550576. In the matching PC
+source (`7703484ad`) see `Control/script10.cpp:2017`,
+`Peds/PedIntelligence.cpp:3134`, `Task/TaskCar.cpp:3024` and
+`Control/script.cpp:1535`. The Android arm64 `CTaskSimpleCarDrive::MakeAbortable`
+checks priority 2 at `0x63bd08` and calls the set-out task at `0x63bd74`.
+The gta-reversed function at PC `0x63c670` delegates to the executable.
+
+The port kept a seated NPC in the boat, so the following coordinate command
+moved the boat 23.17 m onto the deck. An immediate clear now releases the
+seat before the next instruction, even as the on-foot model loads. Ordinary
+task cancellation keeps the seat. An attached actor still uses the separate
+detach command. The [patrol boat test](../../tests/browser/script-boat-driver.spec.ts)
+and [seat and health checks](../../tests/browser/script-leave-car-tasks.spec.ts)
+exercise these transitions.
+
+| First walk | PC main.scm | Android mainv1.scm | Destination deck height |
+| --- | ---: | ---: | ---: |
+| Former patrol boat driver | 2499236 | 2551063 | 10.195 m |
+| Guard climbing the second ramp | 2499282 | 2551109 | 17.227 m |
+| Guard crossing to the far end | 2499328 | 2551155 | 10.203 m |
+| Guard patrolling the flight deck | 2499398 | 2551225 | 17.227 m |
+
+After the hull was cleared, the long crossing still stopped at (−1302.65,
+491.46), 13.14 m short. The actor was waiting for collision outside CJ's
+loaded scene. gta-reversed (`7beed6d04`) visits living mission cleanup
+actors in `Collision/ColStore.cpp:306–317` and `IplStore.cpp:508–524`.
+Android `CColStore::LoadCollision` starts at `0x3c2340`. The flag test
+at `0x3c2540` precedes the spatial query at `0x3c2580`.
+
+The port has two supplemental mission collision windows. Placement and
+airborne actors are listed first, followed by scripted walks and drives. Actors
+outside the current area, frozen actors and actors with loading disabled
+do not request terrain. The [runway test](../../tests/browser/script-request-collision.spec.ts)
+checks the opt-out, resumption on the original route and release after arrival.
+The [flight test](../../tests/browser/mansion2-flight.spec.ts) records horizontal
+arrival within 1.5 m and the distance of the feet from the assigned deck,
+which must be under 1 m. These checks apply to the four first walks only.
+
+## Alert posts
+
+The patrol boat driver later sits down. His script changes from the seated
+sequence to a run when the alarm sounds. The browser used to keep playing
+`seat_idle` during the run. A second problem left him shuffling near
+(−1345.15, 493.94) on his way to the first node at (−1345.25, 499).
+Small sideways steps reset the single-frame movement check.
+
+| Command | PC main.scm | Android mainv1.scm |
+| --- | ---: | ---: |
+| Sit down in the sequence | 2500324 | 2552151 |
+| Run to the first alert post | 2502486 | 2554313 |
+| Check the first post and turn | 2502885, 2502933 | 2554712, 2554760 |
+| Run to the second post | 2502716 | 2554543 |
+| Check the second post and turn | 2503360, 2503408 | 2555187, 2555235 |
+
+The [sitting task](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Task/TaskBasic.cpp#L1160-L1209)
+sets the duration to zero on ordinary interruption. At immediate priority it
+delegates to the current subtask. The Android branches are at `0x628b88`
+and `0x628ba0`. An ordinary clear posts a stand-still task on foot
+(`Peds/PedIntelligence.cpp:3082`). The browser now lets the seated actor
+finish standing up before starting the latest queued order. Immediate
+clears discard the pose and queue together.
+
+The [PC movement counter](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Peds/PedIntelligence.cpp#L3440-L3496)
+and Android `0x5b20d0–0x5b20f8` check displacement squared against 0.0625.
+The browser uses impeded character sweeps as the contact signal, allows
+four missed contact frames and checks progress on the 30 Hz pedestrian
+tick. After 30 contact frames without a quarter metre of travel it retries
+a short route. The browser's local search tries to rejoin the obstructed
+node before searching to the final target. It preserves the later nodes,
+the task timeout and the original destination. This detour search approximates
+native collision response.
+
+The [isolated test](../../tests/browser/mansion2-alert.spec.ts) checks both
+clear modes, animation order and arrival without a timeout warp. The
+[flight replay](../../tests/browser/mansion2-flight.spec.ts) uses the script's
+two-metre limit on each axis and guard states 21 or 22 after the turn order.
+The general recorder uses a 1.5 m horizontal radius and samples movement
+every half second. A valid turn can precede that threshold.
+
+### Parked forklift
+
+The mechanic sometimes leaves forklift 155 at (−1326.49, 507.77) facing
+234.29°. A guard taking the shortest next step around it repeatedly hit
+the adjacent fixed obstacle at (−1328.13, 508.15). The same start without
+the truck reached the post. The parked vehicle is now part of the
+[alert test](../../tests/browser/mansion2-alert.spec.ts).
+
+[TaskCollisionResponse.cpp](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Task/TaskCollisionResponse.cpp#L905-L1018)
+keeps a point route and compares the vehicle's position and its forward
+and right vectors. Android sets a 20-second walking timer and a 15-second
+running timer at `0x6527d8` and `0x6527e8`. The movement and orientation
+comparisons start at `0x652c0c` and `0x652c40`. The browser checks each
+leg against fixed collision and keeps the corners for the current mission
+node. It discards them if the vehicle moves over 0.25 m, either axis dot
+product drops below 0.9, the order advances, the vehicle disappears, or
+the attempt stalls or expires. The browser still approximates corner choice
+with a padded footprint. See the PC geometry routine in
+`Peds/PedGeometryAnalyser.cpp:269` and Android `0x59ac48`.
+
+### Driving across the scene boundary
+
+The mechanic in the upper forklift can take several routes. PC bytes
+2517015–2517195 and Android bytes 2568842–2569022 target deck heights
+of 10.195 or 10.203 m. The forklift body was at 10.96 m with CJ on the dock.
+It dropped to 0.74 m in one update when the centre left the scene's
+collision boundary. The fallback drove on a road at zero height.
+
+[PC collision streaming](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Collision/ColStore.cpp#L297-L318)
+continues checking mission vehicles after placement. The Android flag
+and query are described [above](#patrol-boat-and-remote-walks).
+The browser requests supplemental terrain 12 m before a scripted car
+leaves the scene. This margin is a browser prefetch choice. It shares
+the two existing mission windows and respects the car's loading flag.
+The player, recorded paths, frozen and wrecked cars are excluded from
+these additional requests. Existing windows can still be busy, and
+the browser still uses road heights where collision is unavailable.
+
+The [forklift regression](../../tests/browser/mansion2-forklift.spec.ts)
+creates a mission car through SCM. It shifts CJ five metres along the dock
+to put the boundary on a straight stretch before the obstruction. It checks
+that the floor starts outside the scene, the forklift crosses on the deck
+under physics, and the extra coverage ends when the drive finishes.
+
+## Pursuit and takeoff
+
+The [PC pursuit code](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/carctrl.cpp#L8084-L8129)
+predicts the target one second ahead. [FindPlayerSpeed](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Core/player.cpp#L346-L369)
+uses the vehicle's current velocity when CJ is aboard. Android calls
+FindPlayerCoors and FindPlayerSpeed at `0x3d89e8` and `0x3d89fc`. The
+dogfight selects the vehicle or ped at `0x3d9db8`. Estimating speed from
+CJ's last two positions missed a same-frame change in vertical speed by
+6 m/s in the regression case. Attack pilots now read the live vehicle
+body. On foot they aim at the ped origin.
+
+[IsAlreadyFlying](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Entity/Vehicle/Plane.cpp#L288-L290)
+and the Android implementation at `0x6cf220` set the last ground time
+20 seconds in the past. This clears takeoff steering and allows immediate
+gear retraction when a grounded AI plane is placed in flight.
+
+[FlyAIPlaneInCertainDirection](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/carctrl.cpp#L7696-L7776)
+searches twice. The first pass saves an alternate path toward the nose.
+The second starts on the requested course and can replace the first
+result. Android stores the first result at `0x3dbac8` and `0x3dbacc`,
+then starts the second search at `0x3dbad0`. Returning early selected
+a heading 16.5 degrees off a clear westward route. Turns under 30 degrees
+also need a zero search angle. [Steering tests](../../tests/plane-ai.test.ts)
+and [browser checks](../../tests/browser/script-plane-goto.spec.ts)
+cover these cases.
+
+### Reservoir pursuit
+
+The pilot's rays started outside the loaded map. A Hydra flying at 75 m/s
+toward a stationary target passed through the ridge and lost all health
+about five seconds into the test. The [PC height probe](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/carctrl.cpp#L7648-L7689)
+and Android `0x3db610–0x3db718` start one second ahead, then cast 200 m.
+The browser now requests collision at the projected origin for a moving
+mission plane. The lead is capped at the 110 m reach of the supplemental
+window. The same area, cleanup and collision flags apply as for cars.
+
+The [flight regression](../../tests/browser/script-plane-pursuit.spec.ts) holds the
+target still and checks for a ridge over 80 m, a climb order above 120 m,
+positive clearance of the body centre and survival. The [request test](../../tests/browser/script-request-collision.spec.ts)
+checks that a late terrain reply is discarded if the script disables requests.
+These windows cannot guarantee coverage of every ray. One timing variation
+still damaged the jet. Its centre stayed above ground. The earlier dive
+below sea level remains unreproduced. Campaign entry, unassisted flight
+and live Android behavior remain open.
+
+[N.O.E.](AIRCRAFT_DOGFIGHT.md#close-passes-in-noe) uses a separate command
+with close-range maneuvers.
+
+## Countermeasures
+
+The [Hydra firing branch](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Entity/Vehicle/Vehicle.cpp#L5977-L5992) checks the gun timer before deploying a flare. On Android, the firing gate and creation call are at 0x6e6be0 and 0x6e6c50. The flare starts at rest, uses a projectile slot and expires after ten seconds (0x6f73e4–0x6f7478). A blocked path stops it at the previous position (0x6f8740–0x6f8788). It expires without a blast.
+
+Guided missiles compare the best positive flare rating with their current target every frame (0x6f85ac–0x6f8978). The comparison uses the larger rating, unlike the initial vehicle selection. The temporary diversion leaves the original target handle intact. The [weapon tests](../../tests/weapons.test.ts) exercise the timer, expiration and return to the original target. The [input checks](../../tests/browser/hydra-controls.spec.ts) use keyboard and emulated touch. The flare uses an approximate glow. Live interception on a physical device remains unverified.

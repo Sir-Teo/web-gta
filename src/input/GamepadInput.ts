@@ -22,13 +22,16 @@ const VEHICLE:Readonly<Partial<Record<PadButton,string>>>={cross:'KeyW',square:'
 /** Through a scope square and cross zoom in and out (the PC's X and Z), as the PS2's did. */
 const SCOPE:Readonly<Partial<Record<PadButton,string>>>={...FOOT,square:'KeyX',cross:'KeyZ'};
 /** Flying, circle fires the rockets and L1 the guns (the help's PED_FIREWEAPON and VEHICLE_FIREWEAPON_ALT), L2 and R2
- * are the rudder, and L3 the horn. */
-const AIRCRAFT:Readonly<Partial<Record<PadButton,string>>>={...VEHICLE,circle:'KeyB',l1:'ControlLeft',up:undefined,down:undefined};
+ * are the rudder, and L3 the horn. In the Hydra, D-pad up toggles VTOL while left holds the target and down drops a flare. */
+const AIRCRAFT:Readonly<Partial<Record<PadButton,string>>>={...VEHICLE,circle:'KeyB',l1:'ControlLeft',left:'MouseAim',up:'KeyT',down:'KeyU'};
+/** The winch takes the turret axis and Circle. Use the spare D-pad directions
+ * so the right stick can still look down at the hook. */
+const WINCH:typeof AIRCRAFT={...AIRCRAFT,left:undefined,up:'Numpad8',down:'Numpad2',circle:'ControlRight'};
 /** On a BMX, Chopper or Mountain Bike circle fires and L1 is the alternate fire that charges the hop, leaving L3 the horn. */
 const BICYCLE:Readonly<Partial<Record<PadButton,string>>>={...VEHICLE,circle:'ControlRight',l1:'ControlLeft'};
 /** What the pad plays: on foot, through a scope, at the wheel, on a bicycle, flying, or a menu. */
-export type PadContext='foot'|'scope'|'vehicle'|'bicycle'|'aircraft'|'menu';
-const MAPS:Readonly<Record<Exclude<PadContext,'menu'>,Readonly<Partial<Record<PadButton,string>>>>>={foot:FOOT,scope:SCOPE,vehicle:VEHICLE,bicycle:BICYCLE,aircraft:AIRCRAFT};
+export type PadContext='foot'|'scope'|'vehicle'|'loader'|'bicycle'|'aircraft'|'winch'|'menu';
+const MAPS:Readonly<Record<Exclude<PadContext,'menu'>,Readonly<Partial<Record<PadButton,string>>>>>={foot:FOOT,scope:SCOPE,vehicle:VEHICLE,loader:VEHICLE,bicycle:BICYCLE,aircraft:AIRCRAFT,winch:WINCH};
 /** Map holds and new presses together. The button history survives a menu
  * or a change of controls even when the corresponding key changes. */
 function mapButtons(pressed:readonly boolean[],context:PadContext,held:Set<string>,previous?:readonly boolean[],fresh?:Set<string>){
@@ -72,6 +75,7 @@ export class GamepadInput {
  }
  /** One frame: `context` is what the pad plays, the menu while the game is held. */
  poll(dt:number,context:PadContext,now=performance.now()):PadFrame{
+  this.input.loaderAxis=undefined;
   const pads=this.pads(),slot=pads.findIndex(p=>!!p&&p.connected&&p.mapping==='standard');
   const pad=pads[slot];
   if(!pad){
@@ -96,6 +100,9 @@ export class GamepadInput {
   // The game's keys: the buttons held now, the ones let go released once the frame has seen them.
   const codes=this.mapped;
   mapButtons(pressed,context,codes,previous,this.fresh);
+  // CPad::GetCarGunUpDown reads RightStickY. Preserve partial travel so
+  // the driver can position the forks slowly without pitching the camera.
+  if(context==='loader'&&Math.abs(ry)>=STICK_DEAD_ZONE)this.input.loaderAxis=Math.round(Math.max(-1,Math.min(1,ry))*128);
   for(const code of this.held)if(!codes.has(code)){this.held.delete(code);this.input.releaseAfterFrame(code,'gamepad');}
   for(const code of codes){
    const wasHeld=this.held.has(code);
@@ -110,7 +117,8 @@ export class GamepadInput {
    if(length<.55)this.input.hold('AltLeft','gamepad');else this.input.release('AltLeft','gamepad');
   }else this.releaseStick();
   // The right stick turns the camera as a mouse would.
-  if(context!=='menu'&&!dead(rx,ry)){this.input.lookX+=rx*LOOK_PIXELS_PER_SECOND*dt;this.input.lookY+=ry*LOOK_PIXELS_PER_SECOND*dt;this.input.touches++;}
+  const lookY=context==='loader'?0:ry;
+  if(context!=='menu'&&!dead(rx,lookY)){this.input.lookX+=rx*LOOK_PIXELS_PER_SECOND*dt;this.input.lookY+=lookY*LOOK_PIXELS_PER_SECOND*dt;this.input.touches++;}
   return frame;
  }
  private releaseStick(){

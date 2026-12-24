@@ -24,6 +24,16 @@ the PC widths: Gothic A, for example, advances 25 rather than 26 units at X scal
 
 ## Renderer and limits
 
+Each new script line starts in `FONT_SUBTITLES` (style 1). This includes the next
+line after a `SET_TEXT_FONT` override and the first line after a frame reset.
+The PC references are gta-reversed `7beed6d0`, `Scripts/TheScripts.h` (`tScriptText`),
+`FontSpecifiers.h` and `CFont::SetFontStyle`. In the supplied Android 2.11.311
+arm64 library, `CTheScripts::Process` sets W24 to 1 at `0x412518` and stores it at
+line offset `0x28` at `0x4125b0`. The DANCE script displays `DNC_H2` and `DNC_H1`
+at offsets 9544 and 9597 with no font selection. The browser test compares a
+default line against font1 pixels and a 22-unit A advance. The layout fixtures
+explicitly select the Gothic style used during their capture.
+
 The two DXT3 atlases contain white RGB pixels with glyph masks in alpha. Font2 supplies Gothic
 and menu; font1 supplies subtitles and Pricedown, matching reversed CFont::SetFontStyle
 (`0x719490`). Their observed cells are 32 by 40 pixels in sixteen columns, with a final

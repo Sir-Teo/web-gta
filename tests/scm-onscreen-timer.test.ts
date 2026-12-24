@@ -22,6 +22,7 @@ function run(game:ScmGameState,space:Uint8Array,...instructions:number[][]){
  const host:ScmThreadHost={startScript(){},game,world:{fade(){}} as unknown as ScmWorldCommands};
  const thread=new ScmThread(space,0,0,undefined,host);
  try{thread.run(0,16);}catch(error){if(!String(error).includes('watchdog'))throw error;}
+ return thread;
 }
 
 test('the timer commands name the global itself, and the clock counts it down a game frame at a time',()=>{
@@ -67,4 +68,29 @@ test('an unknown timer direction leaves the script variable and beep state alone
  let beeps=0;
  timer.process(globals,20,false,()=>beeps++);
  expect([globals.getInt32(4,true),beeps]).toEqual([100,0]);
+});
+
+test('interrupting a script releases its own HUD slots and leaves other scripts running',()=>{
+ const game=new ScmGameState(),timer=game.onscreenTimer,space=new Uint8Array(4096);
+ const job=run(game,space,
+  instruction(op('DISPLAY_ONSCREEN_TIMER'),[global(1024),int(TIMER_DECREASE)]),
+  instruction(op('DISPLAY_NTH_ONSCREEN_COUNTER_WITH_STRING'),[global(1028),int(COUNTER_LINE),int(1),'SYN2_63']));
+ const other=run(game,space,
+  instruction(op('DISPLAY_ONSCREEN_COUNTER_WITH_STRING'),[global(1032),int(COUNTER_LINE),'OTHER']),
+  instruction(op('DISPLAY_NTH_ONSCREEN_COUNTER_WITH_STRING'),[global(1028),int(COUNTER_LINE),int(2),'OTHER']));
+ const view=new DataView(space.buffer);
+ timer.processForDisplay(view);
+ expect(timer.counters[0].textKey).toBe('SYN2_63');
+ timer.interrupt(job);
+ timer.processForDisplay(view);
+ expect(timer.clock.varId).toBe(0);
+ expect(timer.counters[0]).toMatchObject({varId:0,textKey:'',enabled:false});
+ expect(timer.counters[1]).toMatchObject({varId:1028,textKey:'OTHER',enabled:true});
+ const next=run(game,space,instruction(op('DISPLAY_ONSCREEN_COUNTER_WITH_STRING'),[global(1032),int(COUNTER_LINE),'NEXT']));
+ timer.interrupt(job);
+ expect(timer.counters[0].textKey).toBe('NEXT');
+ timer.interrupt(other);
+ timer.interrupt(next);
+ timer.processForDisplay(view);
+ expect(timer.display).toBe(false);
 });

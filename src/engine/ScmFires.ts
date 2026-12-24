@@ -1,4 +1,4 @@
-import {inFireArea,inFireRange,type FireQueries,type ScriptFireRecord} from '../combat/fireQueries';
+import {fireGenerations,MAX_FIRE_GENERATIONS,inFireArea,inFireRange,type FireQueries,type ScriptFireRecord} from '../combat/fireQueries';
 import {scriptThingHandle} from './scriptThingHandle';
 import {requireAsset} from '../assets/binary';
 export {scriptThingHandle};
@@ -9,7 +9,7 @@ export {scriptThingHandle};
 /** CFireManager::MAX_NUM_FIRES. */
 export const MAX_NUM_FIRES=60;
 /** CFireManager::Init leaves the generation cap one short of a million. */
-export const MAX_FIRE_GENERATIONS=999999;
+export {MAX_FIRE_GENERATIONS};
 /** CFire::Initialise defaults. */
 export const FIRE_REMOVAL_DISTANCE=60,FIRE_DEFAULT_GENERATIONS=100;
 export interface ScmFire {
@@ -38,6 +38,10 @@ export class ScmFires {
  readonly fires:ScmFire[]=Array.from({length:MAX_NUM_FIRES},()=>initialised());
  /** SET_MAX_FIRE_GENERATIONS, which CFireManager::Init starts at 999,999. */
  maxGenerations=MAX_FIRE_GENERATIONS;
+ setMaxGenerations(limit:number,live?:FireQueries){
+  this.maxGenerations=limit;
+  if(live)live.maxGenerations=limit;
+ }
  /** The slot a handle names: its low half. */
  static indexOf(handle:number){return handle&0xffff;}
  /** The high word distinguishes a replacement from the previous occupant. */
@@ -86,7 +90,7 @@ export class ScmFires {
   const fire=this.nextFree(true);
   if(!fire)return -1;
   fire.active=true;fire.createdByScript=true;fire.makesNoise=true;fire.beingExtinguished=false;fire.firstGeneration=true;
-  fire.generationsAllowed=Math.min(this.maxGenerations&255,generations&255);
+  fire.generationsAllowed=fireGenerations(generations,this.maxGenerations);
   fire.strength=strength;fire.position={...position};fire.ped=ped;fire.vehicle=vehicle;
   const {handle,referenceIndex}=scriptThingHandle(this.fires.indexOf(fire),fire.referenceIndex);
   fire.referenceIndex=referenceIndex;

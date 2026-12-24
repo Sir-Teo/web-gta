@@ -22,15 +22,16 @@ for(const knockdown of [false,true])test("Smoke boards his parked BMX on INTRO1'
   const m=(window as any).__game.missionForProfiling(),b=m.vehicles.entity(bike);
   return b?.body.isEnabled()&&!!m.peds.entity(ped);
  },made,{timeout:30000});
- await page.evaluate(({ped,bike})=>{
+ const started=await page.evaluate(({ped,bike})=>{
   const w=(window as any).__game.missionForProfiling().runtime.world;
   w.givePedScriptedTask(ped,{kind:'enterCarAsDriver',vehicle:bike,time:-1},0x05cb);
+  return (window as any).__game.gameTimeMs();
  },made);
  if(knockdown){
-  await page.waitForFunction(({ped})=>{
+  await page.waitForFunction(({ped,started})=>{
    const m=(window as any).__game.missionForProfiling(),p=m.peds.entity(ped);
-   return p?.order?.kind==='enterCar'&&p.order.seek<29.7&&p.down===0;
-  },made,{timeout:10000});
+   return p?.order?.kind==='enterCar'&&p.order.approach&&(window as any).__game.gameTimeMs()-started>300&&p.down===0;
+  },{...made,started},{timeout:10000});
   await page.evaluate(({ped})=>{
    const g=(window as any).__game,p=g.missionForProfiling().peds.entity(ped);
    g.pedestrians().hit(p,-1,1,2,'ko_skid_front',1000);
@@ -216,6 +217,9 @@ test('an on-foot companion finds a free bike and resumes an unnamed drive task',
  },actors,{timeout:20000});
  const start=await page.evaluate(({player,bike,ped})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  // Automatic searches consider world vehicles. Release both before checking seat occupancy.
+  w.markVehicleNoLongerNeeded(player);
+  w.markVehicleNoLongerNeeded(bike);
   w.warpPedIntoCar(1,player);
   const start=w.vehiclePosition(bike);
   w.givePedScriptedTask(ped,{kind:'carDriveToCoord',vehicle:-1,x:start.x-45,y:start.y,z:start.z,speed:10,driveStyle:0,model:-1,drivingStyle:2},0x05d1);
@@ -248,6 +252,7 @@ for(const occupied of [false,true])test(occupied?'an unnamed drive with no free 
  },actors);
  const target=await page.evaluate(({ped,bike,occupied})=>{
   const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  w.markVehicleNoLongerNeeded(bike);
   if(occupied)w.warpPedIntoCar(1,bike);
   w.givePedScriptedTask(ped,{kind:'carDriveToCoord',vehicle:-1,x:2501,y:-1673,z:13,speed:10,driveStyle:0,model:-1,drivingStyle:2},0x05d1);
   const chosen=m.peds.entity(ped).order?.vehicle;

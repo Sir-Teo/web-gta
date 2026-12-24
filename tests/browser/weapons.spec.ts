@@ -5,6 +5,8 @@ import {endStoryMission} from './freeRoam';
 
 test('a held weapon becomes usable after its interrupted download recovers',async({page})=>{
  test.setTimeout(90000);
+ // The street population can request a different animation from the same chunk
+ // during startup. Intercept it before the archive can cache that successful read.
  const base='public/play/world/';
  const manifest=JSON.parse(readFileSync(base+'manifest.json','utf8')) as StaticWorldManifest;
  const directory=readFileSync(base+manifest.archive.directory.file);
@@ -14,8 +16,8 @@ test('a held weapon becomes usable after its interrupted download recovers',asyn
  const range=manifest.ranges.find(range=>range.offset===animationOffset);
  expect(range).toBeDefined();
  const route=`**/play/world/${manifest.chunks[range!.chunk].file}`;
- // Refused from the start: the chunk holds other files, so by free roam the game may already have it in memory.
- await page.route(route,request=>request.fulfill({status:503,body:'Temporarily unavailable'}));
+ let failures=0;
+ await page.route(route,request=>{failures++;return request.fulfill({status:503,body:'Temporarily unavailable'});});
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
  await endStoryMission(page);
@@ -26,6 +28,7 @@ test('a held weapon becomes usable after its interrupted download recovers',asyn
   world.setPedCurrentWeapon(1,16);
  });
  await expect.poll(async()=>(await weapon()).error,{timeout:15000}).toContain('World content download failed');
+ expect(failures).toBeGreaterThan(0);
  expect(await weapon()).toMatchObject({id:16,ready:false});
  await page.unroute(route);
  await expect.poll(async()=>(await weapon()).ready,{timeout:12000}).toBe(true);

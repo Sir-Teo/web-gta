@@ -288,3 +288,41 @@ test('vehicle coordinate opcodes settle at the loaded floor and apply the model 
  expect(retained.floor).toBeGreaterThan(25);
  expect(retained.height).toBeCloseTo(20,4);
 });
+
+test('Home Coming sets CJ’s occupied car on both axles before releasing each terrain hold',async({page})=>{
+ test.setTimeout(180000);
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:60000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>{const s=(window as any).__game.state();return s.player.grounded&&!s.terrainHold&&!s.following?.pending;});
+ const car=await page.evaluate(async()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position,w=m.runtime.world;
+  const h=w.createCar(540,p.x+5,-p.z,p.y);await m.vehicles.whenSettled(h);w.warpPedIntoCar(1,h);
+  return h;
+ });
+ // The second trip returns to a previously streamed sector and turns onto a slope.
+ for(const [x,y,z,heading] of [[1521.194,-1671.913,13.15,0],[2514.461,-1674.104,13.25,90]]){
+  const result=await page.evaluate(async({car,x,y,z,heading})=>{
+   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,c=m.vehicles.entity(car),body=c.car.body;
+   const before=g.state().following.supportOverrides;
+   w.setCarCoordinatesNoOffset(car,x,y,z);w.setVehicleHeading(car,heading);w.setVehicleForwardSpeed(car,0);
+   const waiting=g.state().terrainHold&&!body.isEnabled();
+   while(g.state().terrainHold)await new Promise(requestAnimationFrame);
+   const {frontY,rearY,frontHeight,rearHeight}=c.car.roadPose,angle=heading*Math.PI/180;
+   const axle=(distance:number)=>g.groundAt(x-distance*Math.sin(angle),-y-distance*Math.cos(angle),20);
+   const expected=((axle(frontY)+frontHeight)*rearY+(axle(-rearY)+rearHeight)*frontY)/(frontY+rearY);
+   const released=body.translation().y;
+   for(let frame=0;frame<15;frame++)await new Promise(requestAnimationFrame);
+   return {waiting,expected,released,enabled:body.isEnabled(),height:body.translation().y,vertical:body.linvel().y,
+    overrides:g.state().following.supportOverrides-before,ride:w.pedVehicle(1)};
+  },{car,x,y,z,heading});
+  expect(result.waiting).toBe(true);expect(result.enabled).toBe(true);expect(result.ride).toBe(car);
+  expect(result.overrides).toBe(0);
+  expect(Math.abs(result.released-result.expected)).toBeLessThan(.01);
+  expect(Math.abs(result.height-result.expected)).toBeLessThan(.04);
+  expect(Math.abs(result.vertical)).toBeLessThan(.25);
+ }
+ expect(errors).toEqual([]);
+});

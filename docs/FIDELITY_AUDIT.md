@@ -9,6 +9,43 @@ Target selected by the user on September 17, 2026: one-to-one original PC 1.0 be
 - Algorithm research: gta-reversed revision `0076f9017b4aeef7433957ac2bd8b6988e9df166`, verified against the local checkout. Routines still calling the retail executable are not available implementations.
 - Original-game input traces and matched captures: **not established by this audit**.
 
+## Gameplay and APK comparison (December 24, 2026)
+
+Base revision `7126fbc3` with local changes. The modified Android 2.11.311
+APK was inspected statically. The 30 registered revisions were checked
+against the project inventory. For [motorcycle tyre hits](research/MOTORCYCLE_TYRES.md),
+the sources used were gta-reversed `7beed6d04`, gtasa-pc-matching
+`7703484ad` and the APK's arm64 library.
+
+- Reprocessing 565 saved browser recordings covered all 135 web blocks.
+  All 98 with fixed pass keys had a pass, including assisted and historical
+  runs. Five still need race selection or scene checks in the same pass.
+  The other 37 need activity-specific checks. Prioritize the finale
+  transitions, Catalina choices, retries and persistence after reloading.
+- Of 116 Android replay instructions, 42 request saves and 74 bypass saving.
+  Test interruption and recovery on a phone before claiming equivalence.
+  The 16 additional Android script slots still need a verified launch path.
+- All 26,138 sampled NPC commands mapped to Android instructions.
+  Only 2,460 of 7,527 sampled orders had a visible outcome. Recheck six
+  seat differences in earlier SWEET3 and TWAR7 recordings.
+- Across 108 map files, all 36 field changes affect draw distance.
+  All 426 vehicle recordings matched after padding removal. Clothing,
+  mobile prompts and speech triggers need direct in-game checks.
+- A blocked shot now leaves a motorcycle tyre intact and an exposed shot
+  punctures the selected wheel. The STEAL5 strip test registers two
+  punctures on a moving PCJ-600. [Quad suspension and braking](research/QUAD_HANDLING.md)
+  now use four independent contacts. Live comparison at speed is still open.
+- The [bike and quad tests](research/BIKE_KNOCK_OFF.md) distinguish slow
+  rolls from high spin and exercise all four 08C6 rider settings. The web
+  game retains the PC player collision multiplier of 0.75. The supplied
+  Android build uses 0.42.
+
+## Campaign reloads and mission comparisons (December 22, 2026)
+
+- A saved city unlock must be available before the first forbidden-area check. The [Angel Pine reloads](../tests/browser/angel-pine-checkpoint.spec.ts) reach Catalina's call with zero stars. A staged later slot restores 376 entrance records and the Grove tag reward. Older version-one slots can recover the two scripted gang loadouts from their globals. They lack the complete door history.
+- The [ladder chase](research/DOOR_ANGLE_AND_LADDER.md) uses the active component for placement, rendering and visibility. The [ped pool tests](../tests/scm-ped-pool.test.ts) check [CPed's attachment weapon](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Entity/Ped/Ped.cpp#L3135-L3167), ammo transfer, reattachment and release. NPCs still have a single carried weapon plus the saved selection. Free aiming within the attachment limit needs more work.
+- The [APK checks](port/README.md#npc-and-mission-behavior) use local 2.11.311 mobile data. They compare command sites, recorded browser outcomes and decision tables. Native Android gameplay and matched PC captures remain unverified.
+
 ## Interrupted controls and mixed pedals
 
 - The pinned `CPad::Clear` clears current and historical keyboard, mouse and pad
@@ -4279,8 +4316,8 @@ takes it.
 - Port: `src/engine/ScmObjects.ts` stands in for the object pool, holding what a script can read back, and
   `ScmGameState` owns one. CREATE_OBJECT needs two world lookups, the ground level and the model's base offset,
   and says so when the host has neither; CREATE_OBJECT_NO_OFFSET, whose own handler is unreversed, is the same
-  command without them. Four more unreversed handlers set the field their reversed siblings name:
-  SET_OBJECT_COLLISION_DAMAGE_EFFECT the collision damage effect, FREEZE_OBJECT_POSITION the
+  command without them. [SET_OBJECT_COLLISION_DAMAGE_EFFECT](research/OBJECT_DATA.md#scripted-atms-in-small-town-bank)
+  saves and restores the original effect byte. The other three handlers map FREEZE_OBJECT_POSITION to the
   bDontApplySpeed flag that FREEZE_CHAR_POSITION sets for a ped, SET_OBJECT_DYNAMIC the static flag inverted,
   and SET_OBJECT_PROOFS the five physical proofs SET_CAR_PROOFS and SET_CHAR_PROOFS set.
 - Verification: `tests/scm-objects.test.ts` runs the real INITIAL commands, checks the ground drop and base lift
@@ -6282,11 +6319,9 @@ was the real gap in that command, stays.
 
 ## Seeing, and the fields a car keeps for later
 
-`CPed::OurPedCanSeeThisEntity` splits cleanly into a part that needs no world and a part that needs nothing
-else. In front of the ped and inside forty units is arithmetic, and a test pins it: behind is out however
-close, exactly abreast is not behind, and forty units is itself out because the routine's comparison is strict.
-What is left is the line of sight, cast against the world's own fixed collision, at a point a unit above the
-other ped — its head, which is the raise the routine makes for a ped and not for anything else.
+[Guard sight](research/CASINO3.md) uses the seated or on-foot matrix for each character, including CJ.
+Both ends of the ray are one unit above the ped origins. Only the front command checks facing and the
+strict forty-unit limit. The targeting form includes objects and honours shoot-through materials.
 
 `CStreaming`'s random vehicle model in memory is the model the browser's own traffic draw would produce, with
 the class it belongs to; a model with no class has none to give and the thread gives up rather than inventing
@@ -6307,9 +6342,8 @@ reversed, so that reading is written down as a reading. `EXTEND_PATROL_ROUTE` bu
 `CTaskComplexFollowPatrolRoute` walks, and since that task is not one this browser runs, the points are kept in
 the order the script gave them and nothing walks them yet.
 
-`SLIDE_OBJECT` was looked at and left. Neither source says how the slide steps — whether the speeds are a
-frame's or a second's, and whether it stops at the point or passes it — and a motion invented from the operand
-names would look right and be wrong.
+The initial review left `SLIDE_OBJECT` open. The [Fender Ketchup investigation](research/FENDER_KETCHUP.md)
+later established its movement increment and stopping behavior from the Android handler.
 
 One thing worth recording about the browser suite, since this run measured it several times over: with retries
 off it fails between six and thirteen specs, and the set moves between runs. The same range appears on an
@@ -6425,8 +6459,10 @@ differs. Every finding was checked against the reference before anything changed
   from any impact; the crashed windscreen flies off rather than shattering; a wreck drops a wheel; a torn-off bonnet
   launches as ProcessOpenDoor sends it.
 
-The reference's photograph test for objects is inverted against the peds' (a refactor's, most likely), so both use
-the peds' reading. The formerly omitted forbidden-territory stars now use the live story unlock stat
+The [Android camera checks](research/CAMERA_AND_BADLANDS.md#how-a-subject-qualifies)
+confirm the same limit for objects and pedestrians. Both must be closer than 125 metres.
+Vehicles and other solid obstructions can block a subject. The shutter still increments stat 166.
+The formerly omitted forbidden-territory stars now use the live story unlock stat
 ([CWanted audit](#cwanted-audit)).
 
 Alongside, two rendering mistakes of the kind that look implemented but never show: a ped first drawn solid could
@@ -6843,7 +6879,9 @@ A dropped shadow fades at the real-time shadow's ±3 steps per frame; it used to
 - **Authored:** AddPermanentShadow and UpdatePermanentShadows are not reversed. The port holds each mark at full strength for three quarters of its life, then fades it out.
 - **Not yet:** CObject::ObjectFireDamage's smaller scorch (half-size 3) under props burnt to their damaged model. Fire damage to props is not ported.
 
-**Script shadows.** DRAW_SHADOW (016F) is ported in ScmGameCommands, but, like DRAW_CORONA and DRAW_SPHERE, no host draws it yet. It belongs to the mission-command gap.
+**Script shadows.** DRAW_SHADOW (016F), DRAW_LIGHT_WITH_RANGE and DRAW_CORONA retain the latest script frame's
+draw requests across successive renders. A new script frame replaces them, including a frame with no requests.
+See [frame drawing tests](../tests/script-frame-drawing.test.ts).
 
 **Fire glow.** The tail of CFireManager::Update is ported:
 - **Grouping:** fires are grouped around the strongest one not yet visited. Any fire within 6 units (2D) joins its group.
@@ -7119,7 +7157,8 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
 - **First-person look (Process_Rocket):** pitch now turns at 0.8 of the yaw rate at any FOV (4 × 0.0015 against 3 × 0.0025). It was 0.56. The absolute rate is still the port's own.
 - **Camera behind / in front:** SET_CAMERA_BEHIND_PLAYER and _IN_FRONT_OF_PLAYER keep the ped's heading from when the command ran (m_fPedOrientForBehindOrInFront), not the next render's.
 - **Fades:** see "The intro's opening".
-- **Camera shake:** the camera never moves with CamShake, because the code that applies m_fCamShakeForce is unreversed. The positional CamShake callers are therefore not wired either.
+- **Camera shake** uses the distance from the blast to the rendered camera, with a cutoff at 100 world units.
+  The renderer applies the remaining force each frame. Exact per-frame motion still needs a reference capture.
 
 ## Car generators audit
 
@@ -7886,11 +7925,11 @@ the first ones now implemented:
   reads bIsInWater. SA's handler is unreversed.
 - **GET_POSITION_OF_ANALOGUE_STICKS** (15 missions, MAIN): CPad::NewState's four stick axes, read straight from the
   script's pad state (−128 to 128). It no longer needs the host.
-- **SLIDE_OBJECT** (73 uses, 14 missions, MAIN): Vice City's handler, since SA's is unreversed.
-  - Each axis moves toward the target by its speed × the frame's timestep, stopping at the target.
-  - The compare flag is set once all three axes have arrived.
-  - With the collision check, a move the host reports blocked is not made. The browser host does not report
-    collisions for script objects yet, so they slide through.
+- **SLIDE_OBJECT** has 73 calls across MAIN and 13 missions in the PC and Android scripts.
+  - The [Android handler and garage replay](research/FENDER_KETCHUP.md) corrected the earlier timing estimate. Each
+    axis moves by the supplied increment per call and stops at the target.
+  - The flag is set once all three axes arrive. When collision checking is requested, a blocking vehicle or
+    pedestrian stops the move and sets the flag.
 - **LOAD_TEXTURE_DICTIONARY and REMOVE_TEXTURE_DICTIONARY** (13 missions, MAIN): the script's texture slot. The
   loaded name is the script's own state, like LOAD_SPRITE's names. Drawing CTheScripts::IntroRectangles is not
   done: the host draws none of the script's sprites and rectangles yet.
@@ -7978,8 +8017,9 @@ the first ones now implemented:
     CTaskSimplePlayerOnFoot the same way.
   - GET_SCRIPT_TASK_STATUS and CLEAR_CHAR_TASKS work for the player.
   - The player's own handle can be a task's self as well as its target.
-- **TASK_LOOK_AT_CHAR** (164 uses, 43 missions; 27 on the player): CTaskSimpleTriggerLookAt, which starts
-  g_ikChainMan's look and is over at once, so a sequence goes straight on. A script ped's head follows the ped (or
+- **TASK_LOOK_AT_CHAR** appears 164 times in 43 missions. A [direct look](research/VERTICAL_BIRD.md)
+  goes to the IK manager and preserves movement. A recorded sequence runs CTaskSimpleTriggerLookAt
+  and continues immediately. A script ped's head follows the ped (or
   the player) through the port's CTaskSimpleIKChain blend for the task's time. The player's own look uses his
   existing glance chain.
 - **TASK_ENTER_CAR_AS_DRIVER and TASK_ENTER_CAR_AS_PASSENGER** (44 and 39 missions), on a car the script made:
@@ -8070,7 +8110,8 @@ the first ones now implemented:
   - SET_CHAR_HEADING (117 missions) now turns him on foot, through CPed::SetHeading's current and aiming rotation.
     Before, it was a no-op kept from when the script never moved the player. MAIN's own SET_CHAR_HEADING 262 after
     CREATE_PLAYER now faces him as the original does at the start.
-  - SET_CHAR_AMMO and ADD_AMMO_TO_CHAR are CPed::SetAmmo and GrantAmmo on the weapons he holds.
+  - SET_CHAR_AMMO and ADD_AMMO_TO_CHAR address the [weapon slot](research/CAMERA_AND_BADLANDS.md#scripted-ammunition-changes).
+    Raising the total preserves the loaded rounds. Reducing it caps the clip at the new total.
   - HIDE_CHAR_WEAPON_FOR_SCRIPTED_CUTSCENE (34 missions) hides his held weapon.
   - FREEZE_CHAR_POSITION (17 missions) holds him still on the pad.
   - IS_CHAR_IN_WATER, IS_CHAR_IN_AIR and IS_CHAR_PLAYING_ANIM answer for him.
@@ -8110,8 +8151,11 @@ the first ones now implemented:
 - These now keep their state rather than giving the thread up, though nothing in the browser reads it yet:
   - SET_PLAYER_GROUP_TO_FOLLOW_ALWAYS (15 missions; CPlayerPed::ForceGroupToAlwaysFollow);
   - SET_CHAR_IS_TARGET_PRIORITY (13) and SET_CHAR_CAN_BE_KNOCKED_OFF_BIKE (14), as the ped's flags;
-  - SET_HELI_BLADES_FULL_SPEED (15), SET_CAR_STATUS (10) and SET_CAR_TRACTION (9) on the car. CAutomobile's
-    m_fCarTraction is only read for STATUS_PHYSICS cars, and gta-reversed's reading of that line is doubtful.
+  - SET_HELI_BLADES_FULL_SPEED (15) on the helicopter.
+- SET_CAR_STATUS (10 missions) now transfers CJ's car to the script at status 3 and releases
+  that takeover at status 0. The simple and abandoned vehicle transitions still need work.
+- SET_CAR_TRACTION (9 missions) now reaches the automobile wheel solver under AI control.
+  See [scripted automobile traction](research/HANDLING.md#scripted-automobile-traction) for the PC and Android checks.
 - **TASK_USE_MOBILE_PHONE** (56 uses, 23 missions and MAIN; 17 of them on the player): CTaskComplexUseMobilePhone,
   a secondary task, so it takes neither the primary task nor the task record. The task is unreversed, so this is
   what it shows:
@@ -8129,7 +8173,7 @@ the first ones now implemented:
   and it clears 500 units round Grove Street. Acting on it emptied the street the browser had already populated
   (a fleeing ped vanished mid-run), which is the same ordering difference as MAIN's own opening sweep.
 - **The setter tasks**, each of which sets something on the ped and is over at once, so a sequence goes straight on:
-  - TASK_LOOK_AT_COORD (11 missions): CTaskSimpleTriggerLookAt at a point.
+  - TASK_LOOK_AT_COORD looks at a point, directly or as a sequence trigger, in 11 missions.
   - TASK_TOGGLE_PED_THREAT_SCANNER (11): its three switches are kept on the ped; the threat scan itself is not
     modelled.
   - TASK_SET_CHAR_DECISION_MAKER (9): the decision maker's actual index, as SET_CHAR_DECISION_MAKER gives it.
@@ -8359,8 +8403,7 @@ the first ones now implemented:
 
 ### TASK_LOOK_AT_COORD and TASK_DIE on the player
 
-- TASK_LOOK_AT_COORD on the player starts his head look at the point (g_ikChainMan.LookAt through the trigger task)
-  for its time, and the task is over at once.
+- TASK_LOOK_AT_COORD turns the player's head toward a point while his current task continues.
 - TASK_DIE on the player kills him whatever proofs he wears: CTaskComplexDie is not damage.
 
 ### Camera near clip, the HUD switch, and a batch of car and ped commands
@@ -8513,9 +8556,9 @@ the first ones now implemented:
   - Its AddCarToCheck has no break, filling every free slot, and its UpdateTimers leaves a vanished car's slot at 0,
     which AddCarToCheck never takes again. Vice City's handling (first free slot, -1 when the car has gone), which
     reVC keeps, is followed.
-  - Its IsCarUpsideDown tests only while CanPedStepOutCar(false) fails, that is while the car still moves. A car at
-    rest on its roof would then never count. The geometric test alone (up.z < 0.3 with fewer than four wheels down,
-    or up.z < 0) is used, shared with the crawl-out in CarEntry.
+  - The [Android car check](research/MIKE_TORENO.md) at 0x40F078 requires CanPedStepOutCar(false)
+    to succeed after the geometry test. The web car shares that gate with the player and scripted NPC exits.
+    The PC reversal has the motion test inverted. Event 45 respects the group and script opt-outs.
 
 ## The weapon that last hurt a ped
 
@@ -9168,8 +9211,9 @@ Each is now answered:
   the expected world-axis turn rate. The same pair appears at `1219398` in the iOS script with the same
   rotation operands. [Pinned iOS mission script](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/mainV1.scm)
 - SET_PETROL_TANK_WEAKPOINT keeps vehicleFlags.bPetrolTankIsWeakPoint; the shot that reads it is not ported.
-- ADD_EXPLOSION_NO_SOUND leaves out the blast's sound only. ADD_EXPLOSION_VARIABLE_SHAKE is a plain explosion until
-  explosion camera shake is modelled.
+- ADD_EXPLOSION_NO_SOUND leaves out the blast's sound only. ADD_EXPLOSION_VARIABLE_SHAKE passes the script strength
+  to CCamera::CamShake. A value of −1 uses 0.2 for a Molotov and 0.6 for other blasts. Zero suppresses new shake.
+  The [browser test](../tests/browser/script-explosion-shake.spec.ts) covers CASINO2, CASINO3 and FINALEB strengths.
 - Verification: `tests/browser/script-car-components.spec.ts`.
 
 ## The player warped onto a bike, boat or aircraft
@@ -9258,7 +9302,7 @@ Each is now answered:
   - A script ped runs the evasive dive the peds already make from cars, with the lie added.
   - The player goes through his knockdown with the clip's extracted root motion, an initial heading task and
     the post-pause quarter turn. Association/event integration remains partial (October 22 update below).
-- TASK_LOOK_AT_VEHICLE starts CTaskSimpleTriggerLookAt at where the car is.
+- TASK_LOOK_AT_VEHICLE starts a head look at the car's position.
 - TASK_DRIVE_BY on a rider is CTaskSimpleGangDriveBy. The port still uses the
   gang drive-by's approximate window poses and burst timing:
   - The rider uses its held instant-hit weapon's data, model and ammunition.
@@ -9291,9 +9335,10 @@ Each is now answered:
 - TASK_LOOK_AT_OBJECT (SWEET2) starts the look at the object where it is.
 - TASK_DIE_NAMED_ANIM (SWEET1B) kills the ped with the script's clip, held on its last frame, once the clip has
   loaded.
-- TASK_FLEE_POINT, TASK_FLEE_CHAR and TASK_FLEE_CHAR_ANY_MEANS run as the smart flee the port already had, away from
-  where the threat is as the task starts. The plain CTaskComplexFleePoint and FleeEntity keep off the path nodes, and
-  the any-means form would take a car; neither is modelled apart.
+- TASK_FLEE_POINT and TASK_FLEE_CHAR use smart flight. The PC plain tasks keep off the path nodes.
+- [TASK_FLEE_CHAR_ANY_MEANS](research/SYND4_VALIDATION.md) keeps drivers at the wheel and starts armed flight
+  after an explicit exit. The script controls the burst, recovery and vehicle warning distance. Scripted car
+  theft and the unarmed sprint wander are still incomplete.
 - TASK_SHUFFLE_TO_NEXT_CAR_SEAT plays the car group's shuffle clip (iOS animation 372 at `0x1003dfc78`). The ped
   keeps their original seat through playback and takes the opposite seat if it is free at the finish. A following
   driving task starts after that handoff. The browser aligns the clip to both seat dummies and reverses playback
@@ -11218,8 +11263,9 @@ that did anything.
   ground first.
 - **Flags and small effects.** `SET_CAR_ALWAYS_CREATE_SKIDS` (reversed) keeps `bAlwaysSkidMarks`, which in the game only
   keeps an off-screen car pre-rendered, and so laying marks, further out; the browser lays every stepped car's marks on
-  or off screen. `IGNORE_HEIGHT_DIFFERENCE_FOLLOWING_NODES` (reversed) and `VEHICLE_DOES_PROVIDE_COVER` are kept on the
-  handle. `SET_CAMERA_IN_FRONT_OF_CHAR` (reversed) turns the follow camera to face the ped from in front.
+  or off screen. `VEHICLE_DOES_PROVIDE_COVER` stays on the handle. The route planner now reads
+  `IGNORE_HEIGHT_DIFFERENCE_FOLLOWING_NODES` after checking the pedestrian's distance threshold.
+  `SET_CAMERA_IN_FRONT_OF_CHAR` (reversed) turns the follow camera to face the ped from in front.
   `SET_PLAYER_DISPLAY_VITAL_STATS_BUTTON` now controls the [held stats display](research/gameplay-audit/hood-rechecks.md#opening-controls). `ADD_BLOOD` is `Fx_c::AddBlood`.
 
 ## Waiting for collision, and frozen peds
@@ -11379,8 +11425,7 @@ Found driving the paramedic job and INTRO2 past the pizza shop.
 - **`SLIDE_OBJECT`'s collision check** follows the iOS handler (SA's is unreversed in gta-reversed; the port first took
   Vice City's). The object's collision at the next point is tested with FindObjectsIntersectingAngledCollisionBox. That
   asks only vehicles and peds, CJ among them, and not other objects or buildings. A blocked step is not taken, and the
-  command reports it true, as if the object had arrived. MAIN's gates and 15 missions' sliding doors stop at CJ rather
-  than pass through him. The test poses each collider from its body and its own offset, because a collider's world
+  command reports it true, as if the object had arrived. Gates with this check enabled stop at CJ. The test poses each collider from its body and its own offset, because a collider's world
   pose only catches up with its body at the next physics step.
 
 ## The taxi's roof light
@@ -11542,10 +11587,12 @@ Found driving the paramedic job and INTRO2 past the pizza shop.
   - A source in a script ped group of its own gives the riders that group's nearest living member
     (ComputeClosestPeds, 0x1003a4294).
   - The tasks are handed out again every 5000 ms.
-  - Still AUTHORED: which events become a drive-by. On iOS these are the car shot or rammed, and hated or disliked
-    peds seen, answered from MISSION.grp, which is not published. They stand as the nearest ped within 60 attacking CJ
-    or a member: a kill task or a retaliation on them, a gun fired at them, TASK_DESTROY_CAR on CJ's car as SWEET4's
-    Ballas do, or a rider's drive-by at them or at CJ's car. This is looked for twice a second.
+  - When a driver or passenger spots a hated actor, group response 1516 assigns armed passengers a 60-unit drive-by.
+    The [PC allocator](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Tasks/Allocators/TaskAllocatorKillThreatsDriveby.cpp#L30-L60) excludes drivers from shooting.
+    Response 1510 delegates to the passenger's own decision maker. [Rider tests](../tests/browser/rider-threat-drive-by.spec.ts)
+    exercise CAT2 and TWAR7 settings. A group target is chosen from the scanner's available candidates.
+  - Vehicle damage, ramming and dislike events still need separate checks. The player group also scans twice a second for
+    attacks on CJ, other members and their car, including SWEET4's TASK_DESTROY_CAR.
   - A drive-by the script gave is left alone. The crew recruited off the street rides along the same way when it carries a gun. SWEET3 teaches it
   ("Gang members in your car will open fire on threats if you're close enough").
 
@@ -13931,8 +13978,8 @@ Missions 38 to 48 were swept with the bot for the first time (CAT3, which needs 
   handle. Script-car, civilian and police steering retain this reference and reset it before the next physics
   steering frame; disposed targets return -1. [Evidence and engine limits](research/CAR_BLOCKING_QUERY.md).
 - The actual SCRASH3 query returns a car in a real script driver's traffic scan, then -1 after it moves away.
-  The existing script-driving, temporary-action, wandering and chase regression passes. Full SCRASH3 and valet
-  completion remain unverified.
+  The existing script-driving, temporary-action, wandering and chase regression passes. A later assisted
+  [SCRASH3 replay](research/555_WE_TIP.md) passed. The separate valet side job remains open.
 - All 3,359 unit tests pass (51 skipped), with a passing build. The census has 1,340 faithful commands, 22 authored,
   27 skipped and 51 queued.
 
@@ -13942,8 +13989,8 @@ Missions 38 to 48 were swept with the bot for the first time (CAT3, which needs 
   using native area/index order and a shared cycling cursor. It returns the node's original coordinates or the
   origin, with no nearest-node, occupancy or switched-off filter. [Evidence](research/PARKING_NODE_QUERY.md).
 - SCRASH3's actual instruction cycles through the ten real San Fierro nodes in its box and wraps to the first
-  two. Unit checks also cover changed boxes, strict float32 boundaries and unloaded data. Full SCRASH3 or valet
-  completion remains unverified.
+  two. Unit checks also cover changed boxes, strict float32 boundaries and unloaded data. See the later
+  [SCRASH3 replay](research/555_WE_TIP.md) for mission completion. The valet side job needs its own run.
 - All 3,364 unit tests pass (51 skipped), and the build passes. The census has 1,341 faithful commands, 22 authored,
   26 skipped and 50 queued.
 
@@ -13990,7 +14037,11 @@ Missions 38 to 48 were swept with the bot for the first time (CAT3, which needs 
 - SET_GROUP_SEQUENCE now resolves a sequence handle into the native stored group slot, accepting -1 and stale
   handles as -1 and resetting on flush. The inspected native group-update routine migrates existing task pairs
   without issuing the recorded sequence from this field. [Trace and scope](research/GROUP_SEQUENCE.md).
-- TWAR7's original instruction and group lifetime checks pass. Full TWAR7 completion remains unverified.
+- TWAR7's original instruction and group lifetime checks pass. The later
+  [assisted replay](../tests/browser/twar7-pursuit.spec.ts) finishes both scenes and the pursuit,
+  waits for Loc to board a replacement vehicle and registers `SMOKE_1`. Travel, aim and remounts
+  remain assisted. See [vehicle cleanup](research/OBJECT_DATA.md#releasing-vehicles-and-clearing-an-area)
+  and [motorcycle terrain checks](research/HANDLING.md#motorcycle-support-when-terrain-streams-in).
 - All 3,382 unit tests pass (51 skipped), and the build passes. The census has 1,343 faithful commands, 24 authored,
   22 skipped and 48 queued.
 

@@ -8,7 +8,7 @@ export const pathAreaMaps=new Set<Map<number,PathArea>>();
 /** LoadPathFindData's end, which the host sets: the stored switches onto an area just loaded. */
 export const pathAreaLoaded:{hook?:(areas:ReadonlyMap<number,PathArea>,areaId:number)=>void}={};
 type PathFocus={x:number;z:number};
-const gridIndex=(coordinate:number)=>Math.floor((coordinate+3000)/750);
+export const pathGridIndex=(coordinate:number)=>Math.floor((coordinate+3000)/750);
 const MISSION_PATH_RADIUS=300;
 /** The path rectangle tested before physics steering rejoins after losing a navigation record (iOS 0x10019863c). */
 export function roadRecoveryAreasLoaded(areas:ReadonlyMap<number,PathArea>,x:number,z:number){
@@ -42,20 +42,20 @@ export function worldPaths(source:Pick<Awaited<ReturnType<typeof openStaticWorld
  };
  let latest:Set<number>|undefined;
  return {areas,hasArea(x:number,z:number){
-  const column=gridIndex(x),row=gridIndex(-z);
+  const column=pathGridIndex(x),row=pathGridIndex(-z);
   return column>=0&&column<8&&row>=0&&row<8&&areas.has(row*8+column);
  },async readAreasNear(x:number,z:number,radius:number){
   // A placement query can target a street outside the current traffic neighbourhood during a doorway transfer.
   const needed=new Set<number>();
-  markAreas(needed,gridIndex(x-radius),gridIndex(-z-radius),gridIndex(x+radius),gridIndex(-z+radius));
+  markAreas(needed,pathGridIndex(x-radius),pathGridIndex(-z-radius),pathGridIndex(x+radius),pathGridIndex(-z+radius));
   const results=await Promise.all([...needed].map(readArea));
   return results.filter((area):area is PathArea=>area!==undefined);
  },async loadAround(x:number,z:number,missionVehicles:readonly PathFocus[]=[]){
-  const needed=new Set<number>(),column=gridIndex(x),row=gridIndex(-z);
+  const needed=new Set<number>(),column=pathGridIndex(x),row=pathGridIndex(-z);
   markAreas(needed,column-1,row-1,column+1,row+1);
   // CPathFind::UpdateStreaming marks a 300-unit rectangle around each ground-based mission vehicle.
-  for(const {x,z} of missionVehicles)markAreas(needed,gridIndex(x-MISSION_PATH_RADIUS),gridIndex(-z-MISSION_PATH_RADIUS),
-   gridIndex(x+MISSION_PATH_RADIUS),gridIndex(-z+MISSION_PATH_RADIUS));
+  for(const {x,z} of missionVehicles)markAreas(needed,pathGridIndex(x-MISSION_PATH_RADIUS),pathGridIndex(-z-MISSION_PATH_RADIUS),
+   pathGridIndex(x+MISSION_PATH_RADIUS),pathGridIndex(-z+MISSION_PATH_RADIUS));
   latest=needed;
   for(const id of needed){
    if(areas.has(id))continue;

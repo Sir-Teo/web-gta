@@ -1,7 +1,9 @@
 # Porting pipeline
 
-The game already runs the original `main.scm`: every one of its 1,455 commands dispatches. What is left is
-making each command *behave* like the original, and building the engine systems those commands reach. This
+The [script census](CENSUS.md) covers 1,570 distinct commands at 416,669 instruction sites across MAIN,
+135 missions and 78 streamed scripts. All decoded commands have handlers. The remaining archive entry,
+`aaa.scm`, stores two 32-bit values. The census verifies the global space size and build against MAIN.
+Gameplay checks still need to verify each handler and its effects. This
 pipeline takes stock of all of it at once, runs the missions headless, and ranks what to port next. It is how the
 rest of the game is ported without waiting for a bug report per mission.
 
@@ -56,13 +58,39 @@ SWEEP=blocks SWEEP_PLAYER_ONLY=1 SWEEP_FULL_CUTSCENES=1 SWEEP_BEHAVIOR_DIR=$root
   npx playwright test tests/browser/mission-sweep.spec.ts --project=parallel --workers=3 --retries=0
 
 npm run compare:apk -- /path/to/local.apk "$root"
+node scripts/research/compare-apk-decisions.mjs /path/to/local.apk
 ```
+
+The comparator also writes `android-replay.md` and the `replaySites` array in `comparison.json`.
+In the supplied Android 2.11.311 script, 38 sites across 29 missions and four sites in MAIN
+request a checkpoint save. The other 74 uses of `0A6F` pass 99 and bypass the save.
+Side-job requests and resume checks have separate handlers. These static counts cannot tell us
+which checkpoints a player reached or which state a reload restored.
+
+The [mission adjustments](../../src/engine/androidMissionOrders.ts) also reproduce five
+Android healing instructions. At these points Android reads stat 24 immediately before
+`SET_CHAR_HEALTH`. The PC script uses a literal 100. The normal player cap applies in
+both cases. The [regression checks](../../tests/android-mission-orders.test.ts) cover
+caps of 100, 132 and 176. Offsets below are in bytes from the start of each mission.
+
+| Block | Web / Android | Web health write | Android health write |
+|---|---|---|---|
+| 2 | INTRO | 9080 | 9126 |
+| 37 | DRUGS4 / LA1FIN1 | 19168, 22870, 31894 | 19186, 22903, 31942 |
+| 57 | WUZI5 / WUZI4 | 16032 | 16050 |
+
+The [decision check](../../scripts/research/compare-apk-decisions.mjs) compares the four mission pedestrian
+profiles and the mission group profile to the local package. It checks the task IDs, weights and vehicle
+flags before sampling 100 rolls per relationship and vehicle state. Both sides use the browser's chooser.
+The check does not run the Android AI or compare its random number sequence.
 
 The broad replay launches blocks independently. It moves CJ to locate checks, restores health and resets wanted levels. The optional stall timeout measures wall time without a new script location, area or message and pauses during cutscenes. A long drive or a missing input can trigger it. Use focused objective bots for such missions. The two startup blocks execute from MAIN. A completed Playwright test only establishes that the recording checks ran.
 
-The [comparator](../../scripts/research/compare-apk-missions.mjs) reads `assets/data/script/mainv1.scm` from the supplied 2.11.311 money-mod APK with `unzip -p`. It decodes each script independently, using [Sanny Builder mobile opcode definitions](https://raw.githubusercontent.com/sannybuilder/library/master/sa_mobile/sa_mobile.json) and extra operand widths from this build. The game still runs the web archive. The comparison pairs blocks by index and checked names or aliases, then aligns `TASK_*` and sequence-dispatch sites in order by command, literals and variable storage. Consistent renumbering of actor slots is allowed. The 16 additional APK blocks have no corresponding web replay.
+The [comparator](../../scripts/research/compare-apk-missions.mjs) reads `assets/data/script/mainv1.scm` and its companion `scriptv1.img` from the supplied 2.11.311 money-mod APK with `unzip -p`. It decodes each script independently, using [Sanny Builder mobile opcode definitions](https://raw.githubusercontent.com/sannybuilder/library/871aaf55ce3fe2cdaa8ed25029270bdefe5186e4/sa_mobile/sa_mobile.json) and extra operand widths from this build. The game still runs the web archive. The comparison pairs blocks by index and checked names or aliases, then aligns `TASK_*` and sequence-dispatch sites in order by command, literals and variable storage. Consistent renumbering of actor slots is allowed. The 16 additional APK blocks have no corresponding web replay.
 
 The [runtime adjustments](../../src/engine/androidMissionOrders.ts) are enabled only for known web block fingerprints. They cover CPRACE, SYN2 and ZERO2 cruise speeds, HEIST3 driving styles, BCRASH1 surviving guards, CASINO9 timed fire and BLOOD crew selection. The comparison also scans selected NPC settings and rope deployments. The other changes cover SWEET4 passenger health, TWAR7 and SHRANGE accuracy, SMOKE3 and casino health, CASINO4 water behavior and DES3 pilot targeting and rope deployments. SWEET4's checkpoint-only decision-maker reset needs a live resume trace. The archive still contains both the desktop keyboard debug path in HOODS5 and the separate controller branches in PIMP. The raw site comparison preserves those differences.
+
+The `streams` section in `comparison.json` matches files by name and reports each script index, length, instruction count and SHA-256 without archive padding. A byte difference alone cannot establish a gameplay difference. Both builds validate their own version records before comparison.
 
 Read `summary.md` and `comparison.json` together. The `remaining.md` list groups blocks with an APK pass key by outcome and links to the browser traces. The last cue comes from the local web `american.gxt` when its text table can be identified. It may be dialogue or a message from a concurrent thread. Every attempt is retained. Check pass registration, the pass counter, completed scenes and runtime errors separately from command coverage. The observer samples direct NPC boarding, exits, animations, point arrivals, drive-by fire and selected orders targeting CJ. Replacements, actor removal and recording limits can leave the result unknown. The script cannot establish which conditional path Android took, the values stored in variables, or whether the actor actually completed a task. Verify route timing, targets, seats, shooting, damage, animations and mission outcomes with live Android recordings from the same build and starting state.
 
@@ -79,7 +107,7 @@ SWEEP=blocks SWEEP_VERIFY_BEHAVIOR=1 SWEEP_FULL_CUTSCENES=1 \
     --workers=2 --retries=0 --grep 'behavior block (35|48|51|75)$'
 
 SWEEP_SCENARIO_DIR=$root/retry-scenarios \
-  npx playwright test tests/browser/{casino4-factory,casino5-ambulances,syn6-rpg,zero1-combat}.spec.ts \
+  npx playwright test tests/browser/{casino4-factory,casino5-ambulances,driv2-packages,syn6-rpg,zero1-combat}.spec.ts \
     --project=parallel --workers=1 --retries=0
 npm run compare:apk -- /path/to/local.apk "$root" retry-
 ```
@@ -90,7 +118,636 @@ Set `SWEEP_OBJECTIVES=1` to log recent location checks, control state and the ta
 
 Assisted travel also covers the warehouse ramp, mountain rendezvous, aircraft jump point, police-bike carrier, upper alley drop-off and return runway. CASIN10 uses scripted guard handles when only the boss has a radar marker. The driver can move between floors and aim from a clear position. Some missions stage a catch, an approach to a meeting on another floor, or a firing position beside a fleeing vehicle. New traces include the reason for these moves in `travel`. Only the mission script can accept the vehicle, count the delivery or award the pass. The DESERT5 graduation scenario starts with the first nine lessons completed and verifies the final jump, next contact and saved result.
 
-The focused scenarios run the opening and closing movies with extra wall time. CASINO4 stages player travel and pursuit damage. CASINO5 simulates ambulance hits and waits for the driver to leave before boarding. SYN6 stages firing positions and ZERO1 automates aim. Staged tests check the script transitions they reach. Use ordinary playthroughs to validate driving, combat balance and any movement or damage that was supplied by a fixture.
+The focused scenarios run the opening and closing movies with extra wall time. Set `DRIV2_TOUCH=1` for the four courier pickups with the on-screen Grab button. Choose a second recording directory to keep the keyboard and touch runs together under the same replay root. CASINO4 stages player travel and pursuit damage. CASINO5 simulates ambulance hits and waits for the driver to leave before boarding. SYN6 stages firing positions and ZERO1 automates aim. Staged tests check the script transitions they reach. Use ordinary playthroughs to validate driving, combat balance and any movement or damage that was supplied by a fixture.
+
+### Check the casino entrance and disguise
+
+```sh
+npx playwright test tests/browser/heist9-entry.spec.ts tests/browser/player-uniform.spec.ts tests/browser/player-hair.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [HEIST9 checks](../research/CASINO_ENTRY.md) cover the disguise,
+timer, staff floor, vent and a round trip on the vault stairs. The bay
+replay uses keyboard inputs for the cards and tear gas and a gamepad
+for the forklift. The full replay also checks the vault, rooftop exit,
+airstrip and reward. Both unlock the city and stage travel and parking.
+The full test equips armour and assists aim and weapon selection.
+Set SWEEP_SCENARIO_DIR to a fresh directory to record the opening and
+the mission trace.
+
+```sh
+npx playwright test tests/browser/script-projectile-box.spec.ts --workers=1 --retries=0
+SWEEP_VERIFY_HEIST9=bay npx playwright test tests/browser/heist9-bank.spec.ts --workers=1 --retries=0
+SWEEP_VERIFY_HEIST9=1 SWEEP_SCENARIO_DIR=artifacts/heist9 npx playwright test tests/browser/heist9-bank.spec.ts --workers=1 --retries=0
+```
+
+### Replay Up, Up and Away!
+
+```sh
+npx playwright test tests/browser/heist5-gate.spec.ts tests/browser/script-entry-exit-history.spec.ts tests/browser/script-player-on-object.spec.ts tests/browser/script-pilot-exit.spec.ts tests/browser/touch-winch.spec.ts --project=parallel --workers=1 --retries=0
+SWEEP_VERIFY_HEIST5=1 SWEEP_SCENARIO_DIR=$root/retry-fuel \
+  npx playwright test tests/browser/heist5-fuel.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [mission replay](../research/UP_UP_AND_AWAY.md) plays the opening and
+assists travel, aiming, flight and landing. The gate test separately
+checks the departing jeep and an on-foot crossing.
+
+### Replay Cop Wheels
+
+```sh
+npx playwright test tests/browser/script-remote-carrier.spec.ts tests/browser/script-request-collision.spec.ts tests/browser/script-car-attach.spec.ts --project=parallel --workers=1 --retries=0
+SWEEP_VERIFY_HEIST4=1 SWEEP_SCENARIO_DIR=$root/retry-carrier \
+  npx playwright test tests/browser/heist4-carrier.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [Cop Wheels test](../research/COP_WHEELS.md) assists travel and
+lines the bike up 11 metres behind the truck. Keyboard inputs handle
+boarding, throttle and dismounts. The original script decides whether
+each bike qualifies, attaches the load and grants the award.
+
+### Replay A Home in the Hills
+
+```sh
+npx playwright test tests/browser/mansion1-roof.spec.ts tests/browser/mission-ped-tasks.spec.ts tests/browser/script-request-collision.spec.ts --project=parallel --workers=1 --retries=0
+SWEEP_VERIFY_MANSION1=roof npx playwright test tests/browser/mansion1-roof.spec.ts --project=parallel --workers=1 --retries=0
+SWEEP_VERIFY_MANSION1=full SWEEP_SCENARIO_DIR=$root/retry-hills \
+  npx playwright test tests/browser/mansion1-roof.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [mission replay](../research/MANSION_ROOF.md) uses keyboard parachute
+controls. Roof mode skips the opening and stops after seven Triads land
+and the script opens the entrance. The recorded full run plays the
+opening, checks the door transition, clears 12 room stages and follows
+the getaway through the award. It supplies weapons and assists movement
+and aim after landing.
+
+### Replay Cut Throat Business
+
+```sh
+npx playwright test tests/browser/mansion5-chase.spec.ts tests/browser/script-enter-car.spec.ts --project=parallel --workers=1 --retries=0
+SWEEP_VERIFY_MANSION5=full SWEEP_SCENARIO_DIR=$root/retry-loc \
+  npx playwright test tests/browser/mansion5-chase.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [beach handoff](../research/CUT_THROAT_BUSINESS.md) checks the
+three hovercraft drivers and the first chase. Full mode follows Loc
+through the pier transfer and kart chase. The test assists vehicle
+travel and leaves the boarding sequences to the mission.
+
+### Continue one save after Tanker Commander
+
+Use the [connected replay commands](../research/COUNTRYSIDE_RETURN.md#reproducing-the-connected-save)
+to pass the generated save between tests. The route follows Body Harvest,
+King in Exile, the three remaining cabin jobs and the race contact. The
+[combine tests](../../tests/browser/truth2-crops.spec.ts) cover moving
+blades and fire on the first marked crop in a separate mission start.
+Continue from the race save with the [Doherty replay](../research/DOHERTY.md#connected-replay)
+to clear the field and pick up the garage crew. Use the [San Fierro commands](../research/SAN_FIERRO_CALLS.md#connected-replay)
+for the valet, construction site and interrupted call from Zero.
+Use the resulting school save for the [Photo Opportunity replay](../research/PHOTO_OPPORTUNITY.md#connected-replay).
+The [Jizzy replay](../research/JIZZY.md#connected-replay) covers the second
+visit, both timed failures, the convoy and entry to T-Bone Mendez.
+The [next two saves](../research/T_BONE_MENDEZ.md#connected-replay)
+test the courier chase, airport rescue and first Outrider objective.
+Continue with the [escort](../research/OUTRIDER.md#connected-replay),
+[Snail Trail](../research/SNAIL_TRAIL.md#connected-replay) and the
+[night visit](../research/SYND4_VALIDATION.md#connected-replay) at Doherty.
+The [pier, flight and phone sequence](../research/PIER_69.md#connected-replay)
+runs from the 48-pass save through the first Chinatown job marker.
+[Mountain Cloud Boys](../research/MOUNTAIN_CLOUD_BOYS.md#connected-replay)
+checks passenger gunfire and the 51-pass save at Doherty.
+[Continue through Ran Fa Li and Lure](../research/RAN_FA_LI_AND_LURE.md#connected-replay)
+to check the next two saves and the swimming requirement at Woozie's marker.
+[Amphibious Assault](../research/AMPHIBIOUS_ASSAULT.md#connected-replay) continues
+from the trained night save through the flight in The Da Nang Thang.
+The [rescue, depot and call tests](../research/DA_NANG_THANG.md#connected-replay)
+pick up from the ship save and reach Monster after reloading at the ranch.
+The [Monster replay](../research/MONSTER.md#connected-replay) then checks the
+course markers, recovery timer and next call through entry to Highjack.
+The [ranch replay](../research/HIGHJACK.md#connected-replay) follows the
+bike transfer through a Doherty reload and the call for Interdiction.
+The [launcher replay](../research/INTERDICTION.md#connected-replay) carries
+the ranch slot to 59 passes. The [airstrip replay](../research/VERDANT_MEADOWS.md)
+checks payment and opens flight school after reloading with 60 passes.
+The [flight-school replay](../research/FLIGHT_SCHOOL.md#connected-replay)
+includes all ten grades, both circuit starts, a failed takeoff, retry and
+airport gate checks before and after the pilot’s licence. The ranch saves
+also cover graduation, an assisted N.O.E. pass and the [airstrip campaign](../research/STOWAWAY.md#campaign-replays)
+through Green Goo and the [Four Dragons handoff](../research/FENDER_KETCHUP.md).
+
+### Replay Tanker Commander and Against All Odds
+
+The [four first-choice replays](../research/COUNTRYSIDE_SAVES.md) follow
+separate campaigns from Angel Pine through Catalina, the robbery or
+delivery, two more calls and entry to Body Harvest. The bank run includes
+the Badlands photograph. The others stage its reward. The vehicle tests
+check reward availability, respawn timing and police reports.
+
+```sh
+SWEEP_VERIFY_CAT1=campaign npx playwright test cat1-quad.spec.ts --workers=1
+SWEEP_BADLANDS=1 npx playwright test cat2-bank.spec.ts --workers=1
+SWEEP_VERIFY_CAT3=campaign npx playwright test cat3-tanker.spec.ts --workers=1
+SWEEP_VERIFY_CAT4=campaign npx playwright test cat4-betting.spec.ts --workers=1
+npx playwright test parked-rewards.spec.ts generator-lifetime.spec.ts wanted.spec.ts --workers=1
+```
+
+```sh
+npx playwright test tests/browser/trailer-tow.spec.ts tests/browser/satchel-attachment.spec.ts --project=parallel --workers=1 --retries=0
+SWEEP_VERIFY_CAT3=full SWEEP_SCENARIO_DIR=$root/retry-tanker \
+  npx playwright test tests/browser/cat3-tanker.spec.ts --project=parallel --workers=1 --retries=0
+SWEEP_VERIFY_CAT4=full SWEEP_SCENARIO_DIR=$root/retry-betting \
+  npx playwright test tests/browser/cat4-betting.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [tanker replay](../research/TANKER_COMMANDER.md) uses keyboard
+input to hitch and deliver the trailer. It checks the frozen cab,
+departure, payout and trucking contact. The [betting shop replay](../research/AGAINST_ALL_ODDS.md)
+checks the door and safe separately, pays for a respray and returns
+to the cabin. Both runs assist travel and positioning.
+
+### Check the factory lookouts and machines
+
+```sh
+for route in quiet spotted
+do
+  SWEEP_VERIFY_CASINO3=$route SWEEP_SCENARIO_DIR="$root/retry-casino3-$route" \
+    npx playwright test tests/browser/casino3-factory.spec.ts --project=parallel --workers=1 --retries=0
+done
+```
+
+The [factory test](../research/CASINO3.md) starts with a full opening scene.
+It assists travel, equipment and aim. The two approaches must differ on
+detection and agree on all nine machines, the handoff and rewards.
+
+### Check the Los Santos territory missions
+
+```sh
+SWEEP_VERIFY_MANSIO3=full SWEEP_VERIFY_GROVE1=full SWEEP_VERIFY_GROVE2=full \
+  SWEEP_SCENARIO_DIR="$root/retry-territory" \
+  npx playwright test tests/browser/story-territory.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+Each variable enables one direct launch. The [territory tests](../research/STORY_TERRITORY.md)
+assist CJ's movement, equipment and aim, play the scenes and check the
+waves, mission result, progress, respect, territory count and cleanup.
+Patrol placement varies. A failed attempt needs inspection before being
+classified as a gameplay defect.
+
+### Check alternate openings and the second César race
+
+```sh
+SWEEP_VERIFY_ALTERNATES=1 SWEEP_SCENARIO_DIR="$root/alternate" \
+  npx playwright test tests/browser/mission-alternate-intros.spec.ts --workers=1 --retries=0
+SWEEP=48 SWEEP_SECOND_CESAR_RACE=1 SWEEP_FULL_CUTSCENES=1 SWEEP_ASSIST_TRAVEL=1 \
+  SWEEP_SECONDS=330 SWEEP_BEHAVIOR_DIR="$root/second-race" \
+  npx playwright test tests/browser/mission-sweep.spec.ts --workers=1 --retries=0
+```
+
+The [branch checks](../research/MISSION_BRANCHES.md) expect three early
+exits without rewards and a separate pass for each half of the race.
+The race fixture starts at story stage four and visit five.
+
+### Check tournament courses and touch controls
+
+```sh
+root=artifacts/port/tournament
+npx playwright test race-touch.spec.ts --workers=1 --retries=0
+SWEEP_TOURNAMENT=1 SWEEP_SCENARIO_DIR="$root" npx playwright test race-tournament.spec.ts --workers=4 --retries=0
+npm run compare:apk -- "$APK" "$root"
+```
+
+The [course checks](../research/MISSION_BRANCHES.md#tournament-controls-and-return)
+stage the unlock and assist travel. They leave the vehicle choice, gates,
+results, prize and exit to the game. The replay check seeds 24 prior wins.
+Each first win has its own RACE00–RACE24 directory. The comparison resolves
+the final switch in both builds and reports these indices separately from
+literal pass keys. The touch check exercises the picker in mobile Chromium.
+
+### Check race starts and saved records
+
+```sh
+root=artifacts/port/race-saves
+SWEEP_CESAR1=1 SWEEP_SCENARIO_DIR="$root/contact" npx playwright test race-save.spec.ts shared-car-placement.spec.ts --workers=3 --retries=0
+npm run compare:apk -- "$APK" "$root"
+```
+
+The [story check](../research/MISSION_BRANCHES.md#lowrider-grid-and-race-records)
+seeds stage 11 and supplies a lowrider. César drives his route. The test
+moves CJ behind him, checks the countdown grid and assists CJ through
+the gates. Only the contact is recorded for APK comparison. Expect zero
+passes in block 36. The test checks the pass in block 35, then saves
+and reloads at Ganton. The tournament test stages the unlock and checks
+RACE01 after an Angel Pine reload. Omit SWEEP_CESAR1 for the shorter pair.
+
+### Check the camera and the Badlands route
+
+```sh
+npx playwright test native-photograph.spec.ts camera-group-photo.spec.ts --workers=2 --retries=0
+root=artifacts/port/badlands
+SWEEP_BADLANDS=1 SWEEP_SCENARIO_DIR="$root/campaign" npx playwright test cat2-bank.spec.ts --workers=1 --retries=0
+npm run compare:apk -- "$APK" "$root"
+```
+
+The [campaign test](../research/CAMERA_AND_BADLANDS.md) starts at a seeded
+stage 13 Angel Pine save. The driver assists travel and combat, uses the
+issued camera, then hands in the proof. It saves before and after answering
+the call, reaches Catalina's first contact and provides a car. Catalina
+boards and shows the four choices. The test moves the car to the bank,
+assists with the robbery and motorcycle rescue, then checks the Angel
+Pine disc and reload. To stop at the first Catalina contact, substitute
+`angel-pine-checkpoint.spec.ts -g 'Badlands keeps'` for `cat2-bank.spec.ts`.
+
+### Check parked vehicles and garage streaming
+
+```sh
+npx vitest run tests/campaign-checkpoint.test.ts tests/native-scene.test.ts tests/scm-garages.test.ts tests/stored-vehicles.test.ts tests/progression.test.ts
+npx playwright test garage-doorway.spec.ts pay-n-spray.spec.ts vehicle-damage-flags.spec.ts tuning-garage.spec.ts bomb-shop.spec.ts --workers=1 --retries=0
+npx playwright test garage-upgrades.spec.ts vehicle-paintjob.spec.ts vehicle-upgrades.spec.ts script-vehicle-upgrades.spec.ts --workers=1 --retries=0
+npx playwright test campaign-vehicles.spec.ts safehouse-garage.spec.ts script-player-vehicle-teleport.spec.ts --workers=1 --retries=0
+```
+
+The [vehicle checks](../research/CAMPAIGN_VEHICLES.md) cover the full
+campaign save path at an early story stage, ownership changes, two
+reloads, retained wall contact and occupied vehicle placement.
+The [garage and damage tests](../research/VEHICLE_UPGRADE_RESTORE.md) check
+remaining nitro, colour after a paintjob, interrupted downloads, two cars
+in one garage and damage to a locked car after a campaign reload.
+[Garage service](../research/GARAGE_SERVICE.md) covers background saves
+with the door open, a motorcycle across the threshold, repair commands and
+a crowded respray bay. [Motorcycle tyres](../research/MOTORCYCLE_TYRES.md)
+covers bullet impacts and the STEAL5 strip. Run both browser checks with
+`npx playwright test motorcycle-tyres.spec.ts motorcycle-stinger.spec.ts --workers=1 --retries=0`.
+
+### Check Easter Basin trade and campaign objects
+
+```sh
+npx vitest run tests/campaign-checkpoint.test.ts
+npx playwright test import-board.spec.ts import-crane.spec.ts crane-magnet-impact.spec.ts --workers=1 --retries=0
+npx playwright test exports.spec.ts export-passenger.spec.ts script-random-car.spec.ts script-car-queries.spec.ts --workers=1 --retries=0
+```
+
+The [import test](../research/EASTER_BASIN_IMPORTS.md) stages the unlock,
+orders by touch and returns to the board after loading a current and a
+legacy campaign save. The [crane tests](../research/CRANE_VEHICLE_DAMAGE.md)
+check the same Club from the ship to the dock and isolate roof contact
+with a stationary car. The [export tests](../research/EASTER_BASIN_EXPORTS.md)
+cover a protected passenger, patrol cars, all 30 staged deliveries, three
+reloads and the 42 import prices across seven days.
+
+### Check vehicle placement and the bridge jump
+
+```sh
+npx playwright test script-road-spawn.spec.ts script-vehicle-turn-speed.spec.ts bike-fleet.spec.ts bike-terrain-streaming.spec.ts bike-bridge-jump.spec.ts --workers=1 --retries=0
+root=artifacts/port/bikes
+SWEEP_VERIFY_CAT2_END=1 SWEEP_SCENARIO_DIR="$root/bank" npx playwright test cat2-bank.spec.ts --workers=1 --retries=0
+SWEEP_VERIFY_TWAR7=1 SWEEP_SCENARIO_DIR="$root/loc" npx playwright test twar7-pursuit.spec.ts --workers=1 --retries=0
+npm run compare:apk -- "$APK" "$root"
+```
+
+The [vehicle checks](../research/VEHICLE_HEADING_AND_JUMPS.md) cover
+road height, changes of heading while moving, a parked bike on a
+slope and a throttle-only bridge crossing. The two longer tests
+launch missions directly and assist travel and combat.
+
+### Check close passes and remote flight
+
+```sh
+npx playwright test script-plane-pursuit.spec.ts script-request-collision.spec.ts --workers=1 --retries=0
+npx playwright test desert6-flight.spec.ts zero1-combat.spec.ts --workers=1 --retries=0
+```
+
+The [pursuit cases](../research/AIRCRAFT_DOGFIGHT.md#close-passes-in-noe)
+cover aircraft appearance, heading and terrain under desktop and emulated
+phone settings. Air Raid checks [both rooftop placements](../research/DRIVING_SCHOOL.md#air-raid-rooftop)
+before the automated minigun defense.
+
+### Check Vertical Bird
+
+```sh
+npx playwright test tests/browser/mansion2-alert.spec.ts tests/browser/mansion2-forklift.spec.ts --project=parallel --workers=1 --retries=0
+SWEEP_VERIFY_MANSIO2=flight SWEEP_SCENARIO_DIR="$root/retry-vertical-bird" \
+  npx playwright test tests/browser/mansion2-flight.spec.ts --project=parallel --workers=1 --retries=0
+SWEEP_VERIFY_MANSIO2=scene npx playwright test tests/browser/mansion2-boarding.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The short tests cover the guard getting up and passing a parked forklift,
+then a driver crossing the edge of loaded terrain with collision requests
+disabled and re-enabled before the crossing.
+
+The [flight test](../research/VERTICAL_BIRD.md) runs the opening, carrier, combat
+and delivery. It assists CJ's movement, entry, flight, aim and parking. It checks
+the patrol boat, the four guards' first walks, two alert posts, both forklift drivers, the
+pilot exit, SAM switch, takeoff, visible lock, guided missile, both target
+groups, runway stop and $50,000 reward. CJ waits near the carrier for the
+crew before approaching the panel. The boarding test ends at the docks.
+Omit the variable to skip BHILL2 and test the same boarding and driving sequence.
+
+### Check the Fender Ketchup garage and handoff
+
+```sh
+SWEEP_VERIFY_CASINO1=full SWEEP_SCENARIO_DIR=$root/retry-casino1 \
+  npx playwright test tests/browser/casino1-garage.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [garage replay](../research/FENDER_KETCHUP.md) leaves the opening
+walk, car entry and departure under script control. It then assists
+player travel and starting speed for keyboard handbrake turns. It checks
+the scare meter, handoff, progress, money and respect.
+
+To check the saved campaign, use a Green Goo ranch save. The connected
+test checks both the restored door and the first casino mission, with
+keyboard acceleration from rest on the runway.
+
+```sh
+SWEEP_DRAGONS_FROM=/path/to/goo.json npx playwright test las-venturas-call.spec.ts --workers=1
+```
+
+### Check the Customs Fast Track crane and delivery
+
+```sh
+SWEEP_VERIFY_STEAL4=full SWEEP_SCENARIO_DIR=$root/retry-steal4 \
+  npx playwright test tests/browser/steal4-crane.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [crane replay](../research/CUSTOMS_FAST_TRACK.md) takes about five
+minutes. It uses keyboard crane controls and assists player travel, car
+entry, equipment and aim. It checks three separate lifts, both car
+reveals, Cesar boarding, the garage handoff and the health-based reward.
+
+### Check the Puncture Wounds strip and garage
+
+```sh
+SWEEP_VERIFY_STEAL5=full SWEEP_SCENARIO_DIR=$root/retry-steal5 \
+  npx playwright test tests/browser/steal5-stingers.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [stinger replay](../research/PUNCTURE_WOUNDS.md) takes about two
+minutes. It assists travel and uses keyboard input to deploy the strip.
+It checks the four punctures, the driver fleeing, all four repairs,
+the garage transition and the dealership revenue terms.
+
+### Check both Ice Cold Killa getaways
+
+```sh
+npx playwright test tests/browser/script-flee-any-means.spec.ts tests/browser/synd4-skylight.spec.ts --workers=1 --retries=0
+SWEEP_VERIFY_SYND4=full SWEEP_SCENARIO_DIR=$root/retry-synd4 \
+  npx playwright test tests/browser/synd4-escape.spec.ts --project=parallel --workers=1 --retries=0
+SWEEP_VERIFY_SYND4=scooter SWEEP_SCENARIO_DIR=$root/retry-synd4-bike \
+  npx playwright test tests/browser/synd4-escape.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+Each [full replay](../research/SYND4_VALIDATION.md) takes about three
+minutes. Travel and aim are assisted. The second run destroys the parked
+Broadway to trigger the alternate getaway. Each checks the armed escape,
+phone pickup, pass key, money, respect and restored control.
+
+### Check the Outrider phone and pickups
+
+```sh
+npx playwright test tests/browser/script-ped-phone-anim.spec.ts tests/browser/script-pickups.spec.ts tests/browser/script-pickup-coords.spec.ts --workers=1 --retries=0
+```
+
+The [Outrider check](../research/OUTRIDER.md) tests the call status,
+the conditional hang-up and launcher collection. It also checks that a
+separate NPC task keeps its status when the call ends.
+
+### Replay Snail Trail
+
+```sh
+npx playwright test tests/browser/script-mission-train.spec.ts --workers=1 --retries=0
+SWEEP_VERIFY_SCRASH2=full SWEEP_SCENARIO_DIR=$root/retry-scrash2 \
+  npx playwright test tests/browser/scrash2-trail.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+Allow about ten minutes for the [full journey](../research/SNAIL_TRAIL.md).
+The replay assists CJ's travel and aim. It checks the rifle pickup,
+departure and stop, the reporter on the platform and at street level,
+the occupied taxi, the meeting, mission progress and cleanup.
+
+### Replay 555 We Tip
+
+```sh
+npx playwright test tests/browser/car-entry.spec.ts --workers=1 --retries=0
+SWEEP_VERIFY_SCRASH3=full SWEEP_SCENARIO_DIR=$root/retry-scrash3 \
+  npx playwright test tests/browser/scrash3-valet.spec.ts --project=parallel --workers=1 --retries=0
+SWEEP_VERIFY_SCRASH3=repair SWEEP_SCENARIO_DIR=$root/retry-scrash3-repair \
+  npx playwright test tests/browser/scrash3-valet.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [valet replay](../research/555_WE_TIP.md) follows the first driver,
+collects the uniform and checks both blue Merits, the PC timer, parking
+and the arrest. It assists travel and aim. The flat-pad tests check
+both door approaches without mission traffic. The repair variant dents
+a door on the return trip and checks a second garage stop on the same timer.
+
+### Replay Deconstruction
+
+```sh
+npx playwright test tests/browser/dozer-object.spec.ts tests/browser/building-swap.spec.ts --workers=1 --retries=0
+SWEEP_VERIFY_DECON=full SWEEP_SCENARIO_DIR=$root/retry-decon \
+  npx playwright test tests/browser/decon-demolition.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [construction site replay](../research/DECONSTRUCTION.md) starts
+outside San Fierro. It checks the open pit, all six cabins, the physical
+push, the cement mixer and the filled terrain. It assists positioning and
+approach speed and can line up the settled load outside the pit for a
+second impact.
+
+### Replay Architectural Espionage
+
+```sh
+npx playwright test tests/browser/heist1-plans.spec.ts --project=parallel --workers=1 --retries=0
+SWEEP_VERIFY_HEIST1=1 SWEEP_SCENARIO_DIR=$root/retry-plans \
+  npx playwright test tests/browser/heist1-plans.spec.ts --project=parallel --workers=1 --retries=0
+SWEEP_VERIFY_HEIST1=tourist SWEEP_SCENARIO_DIR=$root/retry-tourist \
+  npx playwright test tests/browser/heist1-plans.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [short check](../research/ARCHITECTURAL_ESPIONAGE.md) requires an
+open office when CJ starts with a camera. The full runs cover both
+camera routes and two conversations. Travel and aiming are assisted.
+The script controls the alarm, the photograph check and the award.
+
+### Replay Dam and Blast and Key to Her Heart
+
+```sh
+npx playwright test tests/browser/heist3-door.spec.ts tests/browser/script-entry-exit-history.spec.ts tests/browser/script-player-passenger.spec.ts --project=parallel --workers=1 --retries=0
+SWEEP_VERIFY_HEIST2=1 SWEEP_SCENARIO_DIR=$root/retry-dam \
+  npx playwright test tests/browser/heist2-dam.spec.ts --project=parallel --workers=1 --retries=0
+SWEEP_VERIFY_HEIST3=1 SWEEP_SCENARIO_DIR=$root/retry-tail \
+  npx playwright test tests/browser/heist3-tail.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [heist checks](../research/HEIST_APPROACHES.md) watch the full opening
+scenes and assist travel. They test aircraft exit timing, all five generator
+sequences, both driving routes, the porch walk and mission awards. These runs
+cannot measure unaided flight, landing or pursuit difficulty.
+
+### Replay driving school
+
+```sh
+npx playwright test tests/browser/driving-school-intro.spec.ts --project=parallel --workers=1 --retries=0
+SWEEP_VERIFY_DSKOOL=1 SWEEP_SCENARIO_DIR=$root/retry-dskool \
+  npx playwright test tests/browser/driving-school-final.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [two-visit test](../research/DRIVING_SCHOOL.md) checks the yard floor
+while the lesson menu is open. The graduation test stages the earlier
+scores and moves the car to both markers. Use it to check grading and
+progression. The assisted elapsed time cannot measure driving difficulty.
+
+### Replay Interdiction
+
+```sh
+npx playwright test tests/browser/des3-placement.spec.ts --project=parallel --workers=1 --retries=0
+SWEEP_VERIFY_DES3=1 SWEEP_SCENARIO_DIR=$root/retry-interdiction \
+  npx playwright test tests/browser/des3-interdiction.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [station test](../research/INTERDICTION.md) checks placement and the walk
+on streamed terrain. The longer test unlocks the city and equips CJ with
+body armour and an M4 with 600 rounds before launch. It assists travel,
+target selection, firing and pickup. The game handles passenger playback,
+damage, the five attackers, the timed drop, the return marker and the award.
+Set `SWEEP_SCENARIO_DIR` to include the full DESERT3 opening.
+
+For the campaign route supply the save after call 43. The second command
+uses the ranch save produced by the first. This route uses the issued
+launcher and spare rockets, then buys the airstrip with Action.
+
+```sh
+SWEEP_DES3_FROM=/path/to/interdiction.json npx playwright test des3-interdiction.spec.ts --workers=1
+SWEEP_VERDANT_FROM=/path/to/des3.json npx playwright test verdant-meadows.spec.ts --workers=1
+```
+
+### Replay Highjack
+
+```sh
+SWEEP_VERIFY_TORENO2=1 SWEEP_SCENARIO_DIR=$root/retry-highjack \
+  npx playwright test tests/browser/toreno2-highjack.spec.ts --project=parallel --workers=1 --retries=0
+npx playwright test tests/browser/trailer-tow.spec.ts tests/browser/script-player-passenger.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [Highjack replay](../research/HIGHJACK.md) assists the bike approach,
+boarding and delivery. It checks the hold timer, passenger transfer,
+driver change, trailer connection, final drive and $7,000 reward.
+Set `SWEEP_SCENARIO_DIR` to include the full DESERT2 opening.
+
+### Replay Zeroing In
+
+```sh
+SWEEP_VERIFY_STEAL1=1 SWEEP_SCENARIO_DIR=$root/retry-steal1 \
+  npx playwright test tests/browser/steal1-pursuit.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [pursuit replay](../research/ZEROING_IN.md) assists CJ’s approach,
+camera, boarding and delivery. It checks the collision, the driver’s exit,
+parking path, reward and garage access after a save and reload. Keep
+`SWEEP_SCENARIO_DIR` set to include the full opening. For the independent
+property checks run `npx playwright test tests/browser/angel-pine-checkpoint.spec.ts`.
+
+### Replay Mike Toreno
+
+```sh
+SWEEP_VERIFY_DRIV3=1 SWEEP_SCENARIO_DIR=$root/retry-toreno \
+  npx playwright test tests/browser/driv3-rescue.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [airport replay](../research/MIKE_TORENO.md) assists travel, camera and aim.
+It checks the rescue, the respray charge, the wanted level, the club reward and
+story progression. For a separate four-seat rollover check run
+`npx playwright test tests/browser/overturned-occupants.spec.ts`.
+
+### Replay Local Liquor Store
+
+```sh
+SWEEP_VERIFY_CAT1=1 SWEEP_SCENARIO_DIR=$root/retry-quad \
+  npx playwright test tests/browser/cat1-quad.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [quad replay](../../tests/browser/cat1-quad.spec.ts) stages CJ’s travel while Catalina
+chooses and fires at the three couriers. It checks each briefcase, the return scene, the
+1,000-dollar reward, `CAT_1`, story state and restored control. The [reference notes](../research/QUAD_CHASE.md)
+cover the target selection, direct body hits, wheel contacts and paint. The
+[short tests](../../tests/browser/quad-fire.spec.ts) run without the scenario flag.
+
+### Replay Reuniting the Families
+
+```sh
+SWEEP_VERIFY_DRUGS4=1 SWEEP_SCENARIO_DIR=$root/retry-motel \
+  npx playwright test tests/browser/drugs4-motel.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [motel replay](../../tests/browser/drugs4-motel.spec.ts) stages travel and aims at the
+hall guards, helicopter and pursuing vehicles. The rooftop fight can end in failure if Sweet
+dies. The script sets his health to 500 and sends the helicopter away below 1,250 health.
+The replay checks the gunner models and return fire, rifle shots during the getaway, `LA1FIN1`,
+15 respect, mission and progress counters, the story variable and restored control.
+Omitting `SWEEP_SCENARIO_DIR` enables the cutscene skip for a shorter diagnostic run.
+
+The [aircraft crew test](../../tests/browser/script-aircraft-crew.spec.ts) isolates the
+scanner and a timed attack. An attached gunner uses the on-foot decision table, weapon
+animation and burst timing. A seated passenger uses the drive-by table. See the
+[gunner and shotgun checks](../research/MOTEL_COMBAT.md) for the reference differences.
+
+### Replay Explosive Situation
+
+```sh
+SWEEP_VERIFY_CASINO2=1 SWEEP_SCENARIO_DIR=$root/retry-quarry \
+  npx playwright test tests/browser/casino2-quarry.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+The [quarry replay](../../tests/browser/casino2-quarry.spec.ts) launches block 85, stages travel,
+vehicle entry, parking and dismount, and takes CJ to the terrain surface at each pickup.
+The mission must register damage to the forklift, all four broken crates and all four pickups.
+The [detached dynamite](../research/OBJECT_DATA.md#detached-dynamite-in-explosive-situation)
+must remain in reach. The test then stages travel through the six bike checkpoints and delivery.
+It checks `CASEEN2`, the $7,000 handoff reward, 15 respect, the mission and progress counters,
+the casino flag and control after cleanup. The opening, timer, health and mission state run normally.
+
+The connected variant uses the previous casino save to enter through
+the Four Dragons contact and saves again at the ranch after delivery.
+
+```sh
+SWEEP_QUARRY_FROM=/path/to/fender.json npx playwright test casino2-quarry.spec.ts -g 'ranch reload'
+```
+
+### Continue the Las Venturas casino campaign
+
+Use the indicated JSON attachment from the preceding test. Keep the
+[assistance and contact conditions](../research/CASINO_PROGRESSION.md)
+in mind when interpreting the results.
+
+```sh
+SWEEP_CHIPS_FROM=/path/to/quarry.json npx playwright test casino3-factory.spec.ts -g 'quarry save'
+SWEEP_DON_FROM=/path/to/chips.json npx playwright test casino4-factory.spec.ts -g 'factory save starts'
+SWEEP_DON_CONTINUOUS=1 SWEEP_DON_FROM=/path/to/chips.json npx playwright test casino4-factory.spec.ts -g 'factory save starts'
+SWEEP_DON_CALL=/path/to/outside.json npx playwright test casino4-factory.spec.ts -g 'call 47 from'
+SWEEP_INTENSIVE_FROM=/path/to/don.json npx playwright test casino5-ambulances.spec.ts -g 'call 47 leads'
+SWEEP_MEAT_FROM=/path/to/intensive.json npx playwright test casino6-escort.spec.ts -g 'ambulance save'
+SWEEP_FISH_FROM=/path/to/meat.json npx playwright test casino7-partners.spec.ts
+```
+
+### Replay the first two OG Loc missions
+
+```sh
+SWEEP_VERIFY_MUSIC1=1 SWEEP_VERIFY_MUSIC2=1 SWEEP_SCENARIO_DIR=$root/retry-loc \
+  npx playwright test tests/browser/{music1-beach,music2-mansion}.spec.ts \
+    --project=parallel --workers=1 --retries=0
+```
+
+Both tests launch the mission directly, play the opening scene, stage travel
+and verify the pass key, progress, respect and return of control. MUSIC1 answers
+the DJ and sends arrow keys on the audio clock. CJ enters the van by script.
+The test crosses the beach boundary and lets the DJ get out before moving the
+van to the garage. Moving directly there with the DJ still aboard produced a
+rollover in one assisted replay. A separate `music1-garage.spec.ts` test starts
+at the delivery subroutine and checks the scripted drive, exit and door closure.
+MUSIC2 follows the mansion entry and exit markers through the interior and
+checks that the entrance stack is empty on return. These tests leave ordinary
+driving, stealth and combat routes for playtesting.
 
 ### Replay findings
 
@@ -99,16 +756,22 @@ The focused scenarios run the opening and closing movies with extra wall time. C
 - CASIN10 reads the taxi's initial collision wait before the first script `WAIT`. Streaming a second car in the browser must preserve that observation. Later checks read the live flag. Its failure path also asks whether the outbound aircraft is in water after deleting it. A missing aircraft returns false, while a pending one still waits for the model.
 - HEIST4 releases a pedestrian before issuing a flee order. The pedestrian stays addressable until the world removes him.
 
-- TWAR7 issues seat-specific boarding orders immediately before automatic warps. The automatic reservation honors a free requested seat and assigns other passengers to remaining seats. Verify the exact seat order on a device.
+- [Passenger placement](../research/PASSENGER_WARPS.md) follows the immediate warp that replaces a pending boarding request. At TWAR7's second pickup the car takes Smoke, Sweet and Loc in the first free slots, 0, 1 and 2. The observer keeps both requested and reserved seats. Compare the next loaded actor state before crediting a seat.
+- A tanker leg can start inside a fixed shape during Highjack. [Trailer support tests](../../tests/browser/trailer-rest.spec.ts) check both a crossed face and a fully enclosed line. Neither should deliver a zero normal to the suspension spring.
+- The [OG Loc replay](../../tests/browser/twar7-pursuit.spec.ts) follows Freddy through the ambush, waits for Loc to board a replacement car and reaches Burger Shot. It checks `SMOKE_1`, mission progress, respect and the Smoke story counter. Travel, aim, remounts and the replacement car are assisted. Run `SWEEP_VERIFY_TWAR7=1 npx playwright test tests/browser/twar7-pursuit.spec.ts --workers=1 --retries=0` for the long scenario.
 - VCRASH1 sends the target to a Maverick. The aircraft approach uses the seat dummy and carrier transform. The replay now reaches the escape route without invoking bike mount geometry.
 - CRASH1 checks a three-unit radius around the downstairs doorway against the original house fires after the four escort fires. The bot now handles both sets before Denise leaves.
 - SCRASH3 returns a random driver to the population before the parking sequence. The browser now keeps a reference until the world removes him. The verifier checks for a sampled vehicle exit when the APK performs an immediately preceding, uninterrupted sequence with a leave-car step.
 - SYN6's helicopter gunners receive timed attacks while attached to the aircraft. They now use the rider weapon system at the attachment position. Compare muzzle placement, animation, shot timing and damage with Android footage.
 
 - At Unity Station in SMOKE3, the passenger received a head-look request 100 ms after the exit order. The seat transition now finishes before the on-foot look. The focused run continued through the train chase and registered `SMOKE_3`.
-- In CAT1, the script sequence record now clears on the same tick as death while the fall clip remains visible.
-- DRIV2 uses `-1` for either an unspecified holder or an unspecified held object. HEIST9 asks who damaged CJ. The corresponding reruns reached the package chase and swipecard door without abandoning the script.
-- SWEET3 creates its rear passengers in seats 2 and 1 at Android offsets 5343 and 5461 and requests seats 1 and 2 at offsets 5385 and 5502. Both browser runs retained the original seats. Check those seats and the SWEET4 checkpoint resume on Android before assuming parity.
+- CAT2 uses [three hidden ATM colliders](../research/OBJECT_DATA.md#scripted-atms-in-small-town-bank). The assisted replay reaches the alley with all three cash pickups collected and 41 of 48 shells remaining. The extended replay reaches the roadblock with the released officers still addressable, rescues Catalina, returns to the cabin and registers `CAT_2`. Aim, travel and remounting are assisted.
+- In CAT1, the script sequence record now clears on the same tick as death while the fall clip remains visible. Use `SWEEP_WATCH=g147` to capture Catalina's last damage write even if cleanup removes the actor within a frame. If the quad circles a fixed walking waypoint for eight seconds without gaining a metre, the objective driver resumes pursuit and seeks a clear angle inside Catalina's 15 m range. Recording a sweep without script errors does not establish that the mission passed.
+- DRIV2 uses `-1` for either an unspecified holder or an unspecified held object. HEIST9 asks who damaged CJ. The [DRIV2 replay](../../tests/browser/driv2-packages.spec.ts) stages travel and uses Left Ctrl or touch Grab beside each moving courier. On foot use Tab or Grab. The script removes four packages, registers `FAR_2`, awards $5,000, adds 20 respect and returns control. Wait for HJ to finish measuring the landing before moving to the delivery point. HEIST9 reached the swipecard door.
+- SWEET3 creates its rear passengers in seats 2 and 1 at Android offsets 5343 and 5461 and requests seats 1 and 2 at offsets 5385 and 5502. The observer records the previous seat and car at command time. Both passengers were already in the requested car in two fresh runs. Retaining their seats agrees with [the PC task](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Tasks/TaskTypes/TaskComplexEnterCar.cpp#L535-L539). The report preserves both requested and observed seats. Earlier recordings without this evidence keep their flags. Verify seating and the SWEET4 checkpoint resume on Android.
+
+- FINALEC uses the [ladder frame](../research/DOOR_ANGLE_AND_LADDER.md) for Sweet and an officer. The assisted replay catches Sweet, uses passenger fire for both chase legs, plays all three ending scenes and runs the credits. The script registers `RIOT_4`, awards 150 respect and restores control. Ordinary campaign entry and a post-credits save still need checking.
+- A separate [Angel Pine checkpoint test](../../tests/browser/angel-pine-checkpoint.spec.ts) runs the packaged reward instructions for Badlands, CAT2 and FINALEC on a staged save. It saves at the disc after each of the last two rewards and reloads the page. Both reloads keep the mission key, counters, cash, robbery flag, city access and respect. This isolates persistence from the intervening story and the credits.
 
 ### Compare repeat runs
 
@@ -141,6 +804,18 @@ The route benchmark includes task assignment and execution against a fixed plann
 
 The reference for patrol entry, animation sequencing and reversal is [FollowPatrolRoute](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Tasks/TaskTypes/TaskComplexFollowPatrolRoute.cpp).
 [FollowNodeRoute](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Tasks/TaskTypes/TaskComplexFollowNodeRoute.cpp) distinguishes intermediate nodes from the final approach.
+
+TWAR7 sets `IGNORE_HEIGHT_DIFFERENCE_FOLLOWING_NODES` and a 50-unit follow threshold on Loc
+at web script offsets 869319 and 869326 while he is seated. Android SMOKE1 has the same
+two operations at 928386 and 928393. The settings survive dismounting
+and apply to direct routes, shortcuts and later route plans. The normal threshold is 30.
+In the supplied ARM64 library, `CanGoStraightThere` at 0x66c550 measures three-dimensional
+distance first. Bit 7 then bypasses the path-clear test. Equality passes the distance
+check in that build. The PC reconstruction uses a strict comparison. The web version
+keeps the mobile boundary until the original PC executable can be checked.
+See the [route tests](../../tests/native-follow-node-route.test.ts) and
+[seated script test](../../tests/browser/script-ped-keeps-relationships.spec.ts).
+
 [CutsceneMgr](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/CutsceneMgr.cpp) distinguishes a skip from normal completion. These PC references help interpret the mobile data.
 
 ### Pedestrian combat, pursuit and placement
@@ -1185,7 +1860,7 @@ objective from the direct launch's Grove Street start. None registered a pass.
 
 The next 55-second direct-launch batch covered Catalina's blocks 40–45. `CATALIN` began
 its opening dialogue and remained active; `CATCUT` ended without a pass, as its source has
-no pass instruction. `CAT1` reached the boat pursuit, `CAT3` reached vehicle boarding,
+no pass instruction. `CAT1` reached the quad-bike pursuit, `CAT3` reached vehicle boarding,
 and `CAT4` reached the explosive-charge checks. A repeat of `CAT2` traced `M_FAIL` to
 1245301, following `HAS_DEATHARREST_BEEN_EXECUTED` at 1245292. CJ died at the bank
 with three wanted stars and Catalina still at 100 health; her death branch did not fire.

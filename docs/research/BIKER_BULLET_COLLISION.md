@@ -1,6 +1,6 @@
 # Direct animated collision for script bike riders
 
-Script motorcycle and bicycle riders now take bullets against their animated
+Script motorcycle, bicycle and quad riders take bullets against their animated
 pedestrian collision model even when the ray misses the vehicle entirely.
 Previously the host required a vehicle-body hit before testing its seated
 occupants, so a horizontal shot through an exposed rider could pass through.
@@ -34,7 +34,7 @@ Instant-hit blood reads the damage result before choosing the native head
 scale; CBulletInfo sniper impacts keep their fixed eight-particle rule.
 
 The expensive skeleton query is lazy: aim-target enumeration never requests the
-twelve spheres. Bullet traces request a bike-only roster, avoiding unrelated
+twelve spheres. Bullet traces request eligible riders only, avoiding unrelated
 traffic/police/passenger head queries on every sniper flight step. Script bike
 corpses use the native CAR_dead_LHS/RHS association instead of continuing their
 live rider pose, matching the seated task selected by moving non-automobiles.
@@ -55,17 +55,17 @@ Units compare the host table with captured records and exercise body/limb/head
 damage, a ray missing the vehicle, cover, shot protection, own-vehicle exclusion,
 ordinary-car exclusion, nearer tyres, shotgun accumulation and once-per-sniper
 damage. NPC adapter checks cover lines with and without a physical body hit.
-The live regression loads the original BMX and PCJ-600 driver/pillion models,
+The live regression loads the original BMX, PCJ-600 and quad rider models,
 checks all twelve rendered spheres, fires an actual sniper body shot, exercises
 a real cop muzzle, checks cover/protection and fires at an exposed head surface.
 It also checks the resulting dead-seat clips. A side-on pillion head shot can
 correctly hit the raised arm first; the test preserves that nearest-piece result.
 
-Remaining scope: the native writer of bTestForShotInVehicle is still unidentified.
-The host enables this path for its existing motorcycle/bicycle rider class and
-preserves SET_CHAR_CAN_BE_SHOT_IN_VEHICLE protection. Quad eligibility is left
-on the existing vehicle-occupant path. CJ's bike capsule has since been replaced
-by the [same animated sphere query](PLAYER_VEHICLE_SHOTS.md). The later
+The supplied [Android driving and drive-by tasks](QUAD_CHASE.md) identify two
+writers of `bTestForShotInVehicle`. Direct collision now includes quad and tractor
+riders and active NPC drive-by shooters. The host preserves
+`SET_CHAR_CAN_BE_SHOT_IN_VEHICLE` protection. CJ uses the
+[same animated sphere query](PLAYER_VEHICLE_SHOTS.md). The later
 [on-foot trace](SKINNED_PED_BULLETS.md) extends native pieces to ordinary peds and
 CJ. Full stationary
 leave-and-die tasks, biker knock-off/death transitions, weapon-event/stat/crime

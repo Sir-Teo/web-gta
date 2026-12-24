@@ -91,3 +91,79 @@ test('an actor from another area cannot block a walk through the same coordinate
  await area(0);
  await expect.poll(state).toEqual({area:0,visible:true,blocks:false});
 });
+
+test('recording the casino entrance on the street preserves outdoor lighting',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>{
+  const s=(window as any).__game.state();
+  return s.player.grounded&&!s.terrainHold&&s.lighting.area===0&&s.fadeAlpha===0;
+ });
+ const result=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  const light=()=>g.state().lighting.extraColour;
+  const before=light();
+  // Both HEIST2 and HEIST3 issue this after SET_AREA_VISIBLE 0.
+  w.setPedHasUsedEntryExit(1,2016.422,1017.102,10);
+  const stack=g.entryExits().stack;
+  return {before,after:light(),area:m.runtime.game.currentArea,door:w.getNameOfEntryExitCharUsed(1),
+   recorded:stack.at(-1)?.name,sky:stack.at(-1)?.skyColor};
+ });
+ expect(result.area).toBe(0);
+ expect(result.sky).toBe(16);
+ expect(result.door).toBeTruthy();
+ expect(result.door).toBe(result.recorded);
+ expect(result.after).toEqual(result.before);
+});
+
+test('casino staff keep their interior when the script records the door from the street',async({page})=>{
+ test.setTimeout(95000);
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:70000});
+ await endStoryMission(page);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,2030.108,1007.929,9.852));
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return !g.state().terrainHold&&g.sim.player.grounded&&g.sim.player.position.x>2020;
+ });
+ await page.evaluate(()=>{
+  const g=(window as any).__game,w=g.missionForProfiling().runtime.world;
+  // HEIST5 restores the exterior before recording the Four Dragons entrance.
+  w.setPedHasUsedEntryExit(1,2016.422,1017.102,10);
+ });
+ const read=()=>page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,w=r.world;
+  const actors=m.peds.handles.flatMap((h:number)=>{
+   const p=m.peds.entity(h);
+   if(!p||![263,163,164].includes(m.peds.modelOf(h)))return [];
+   const q=w.pedPosition(h);
+   return [{model:m.peds.modelOf(h),z:q.z,area:w.pedAreaCode(h),outside:p.outsideArea,active:p.body?.isEnabled()}];
+  });
+  return {actors,visible:r.game.currentArea,door:w.getNameOfEntryExitCharUsed(1),area:w.pedAreaCode(1),faults:g.state().subsystemFaults};
+ });
+ await expect.poll(async()=>(await read()).actors.length,{timeout:9000}).toBe(5);
+ const start=await page.evaluate(()=>(window as any).__game.gameTimeMs());
+ await page.waitForFunction(t=>(window as any).__game.gameTimeMs()-t>2100,start);
+ const state=await read();
+ expect(state).toMatchObject({visible:0,area:10,door:'TRICAS',faults:[]});
+ expect(state.actors).toHaveLength(5);
+ for(const actor of state.actors){
+  expect(actor).toMatchObject({area:10,outside:true,active:false});
+  expect(actor.z).toBeGreaterThan(991);
+ }
+ // A nearby outdoor placement shares the same door history and still needs street collision.
+ const street=await page.evaluate(()=>{
+  const r=(window as any).__game.missionForProfiling().runtime,w=r.world;
+  const sequence=r.game.sequences.open();
+  r.game.sequences.addTaskToActiveSequence({kind:'standStill',time:2000});r.game.sequences.close(sequence);
+  const point=w.addAttractor(2034,1007.929,9.852,0,0,sequence);
+  return w.createCharAtAttractor(4,'MALE01',point,0x643) as number;
+ });
+ await expect.poll(()=>page.evaluate(h=>{
+  const m=(window as any).__game.missionForProfiling(),p=m.peds.entity(h);
+  return p&&{area:m.runtime.world.pedAreaCode(h),active:p.body.isEnabled()};
+ },street)).toEqual({area:0,active:true});
+ expect(errors).toEqual([]);
+});

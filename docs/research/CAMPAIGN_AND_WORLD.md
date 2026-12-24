@@ -1,6 +1,6 @@
 # Campaign and world regression notes
 
-The reference for this pass was gta-reversed `7beed6d04d`. The [command census](../port/CENSUS.md) counts dispatch coverage. Its categories cannot measure agreement with gameplay. The decoder still excludes `aaa.scm`.
+The reference for this pass was gta-reversed `7beed6d04d`. The [command census](../port/CENSUS.md) counts dispatch coverage. Its categories cannot measure agreement with gameplay. The census checks `aaa.scm` separately as an eight-byte version record.
 
 ## Checkpoints
 

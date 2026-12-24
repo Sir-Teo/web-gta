@@ -3,7 +3,7 @@ import {readCarGroups,resolveCarGroups} from './carGroups';
 import {indexFlyingHandling} from './flyingHandling';
 import type {openStaticWorld} from './staticWorldArchive';
 import {readVehicleIde} from './vehicleIde';
-import {readHandling} from './handling';
+import {handlingForWorldVehicle,readHandling} from './handling';
 import {readCarColors} from './carColors';
 import {readModel,ModelReadCache} from './readModel';
 import {boxCollisionFallback,type ColModel} from './col';
@@ -98,7 +98,7 @@ export async function openStaticWorldVehicles(source:Awaited<ReturnType<typeof o
      found=entry?cache.dictionary(entry).then(bytes=>{
       const natives=cache.decode.dictionaries.get(bytes)??readTxd(bytes);cache.decode.dictionaries.set(bytes,natives);
       const first=firstTextureOf(natives);return first?decodeNamedTextures([first.name],bytes,cache.decode,[key])[0]:undefined;
-     }):Promise.resolve(undefined);
+     }).catch(error=>{remapTextures.delete(key);throw error;}):Promise.resolve(undefined);
      remapTextures.set(key,found);
     }
     return found;
@@ -193,6 +193,7 @@ export async function openStaticWorldVehicles(source:Awaited<ReturnType<typeof o
   const repaired=asset.collision?[]:[`Synthesized box collision for corrupt ${vehicle.model} collision data.`];
   // CPlane::ProcessFlyingCarStuff flies the Hydra's hover on the Hunter's flying handling (iOS 0x100469e9c).
   const vtolFlyingHandling=modelId===520?flyingHandling.get('HUNTER'):undefined;
-  return {...asset,plate,collision,repaired,vehicle,handling:records[0],flyingHandling:flight,vtolFlyingHandling,animGroup:readVehicleAnimGroups(handling.supplements).get(records[0].values.animationGroup),supplements:handling.supplements.filter(row=>row.tokens[0]===vehicle.handling),missingTextures};
+  const resolved=handlingForWorldVehicle(records[0]);
+  return {...asset,plate,collision,repaired,vehicle,handling:resolved,flyingHandling:flight,vtolFlyingHandling,animGroup:readVehicleAnimGroups(handling.supplements).get(resolved.values.animationGroup),supplements:handling.supplements.filter(row=>row.tokens[0]===vehicle.handling),missingTextures};
  }};
 }

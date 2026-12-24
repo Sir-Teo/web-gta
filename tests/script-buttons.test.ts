@@ -1,6 +1,7 @@
+import {ScmIntroRectangles,ScmIntroText} from '../src/engine/ScmMessages';
 import {expect,test} from 'vitest';
 import {BUTTON} from '../src/engine/ScmPads';
-import {ScriptButtonReads,touchActionsForReads,touchMenuActions} from '../src/input/scriptButtons';
+import {flightSchoolPicker,ScriptButtonReads,touchActionsForReads,touchMenuActions} from '../src/input/scriptButtons';
 
 test('a button counts as wanted while a script reads it, and for half a second after',()=>{
  const reads=new ScriptButtonReads(),counts=new Array(20).fill(0);
@@ -67,4 +68,76 @@ test('a paid preview cannot advertise stale Back or Select through the eating an
  expect(touchMenuActions(preview,sample(200),true)).toEqual([]);
  counts[BUTTON.triangle]++;
  expect(touchMenuActions(preview,sample(250),true)).toEqual(['MENU_BACK']);
+});
+
+test('only a live race picker with its pad reads owns the tournament controls',()=>{
+ const draws=new ScmIntroRectangles();
+ const buttons=new Set<number>([BUTTON.leftStickX,BUTTON.leftStickY,BUTTON.dpadLeft,BUTTON.dpadRight,BUTTON.cross,BUTTON.triangle]);
+ const reads=new ScriptButtonReads();
+ const actions=()=>touchMenuActions(undefined,buttons,true,reads.syncPicker(draws));
+ draws.drawWindow(53,130,597,410,'RACES_0',3);
+ expect(actions()).toEqual(['MENU_LEFT','MENU_RIGHT','MENU_BACK','MENU_SELECT']);
+ expect(touchMenuActions(undefined,buttons,false,'race')).toEqual([]);
+ const count=(i:number)=>buttons.has(i)||i===BUTTON.leftShoulder1?1:0;
+ reads.update(count,100);
+ draws.count=0;
+ expect(actions()).toEqual([]);
+ expect([...reads.update(count,120)]).toEqual([BUTTON.leftShoulder1]);
+ draws.drawWindow(53,130,597,410,'OTHER',3);
+ expect(actions()).toEqual([]);
+ draws.drawWindow(53,130,597,410,'RACES_0',3);
+ buttons.delete(BUTTON.cross);
+ expect(actions()).toEqual([]);
+});
+
+test('the package chase offers Grab on foot or a bike only while DRIV2 polls L1',()=>{
+ const foot={inVehicle:false,menu:false,asked:[],packageChase:true};
+ const car={...foot,inVehicle:true},bike={...car,onBike:true};
+ const read=new Set([BUTTON.leftShoulder1]);
+ for(const context of [foot,bike]){
+  expect(touchActionsForReads(read,context)).toEqual(['GRAB']);
+  expect(touchActionsForReads(new Set(),context)).toEqual([]);
+  expect(touchActionsForReads(read,{...context,held:true})).toEqual([]);
+  expect(touchActionsForReads(read,{...context,menu:true})).toEqual([]);
+ }
+ expect(touchActionsForReads(read,car)).toEqual([]);
+ expect(touchActionsForReads(read,{...foot,packageChase:false})).toEqual(['PED_ANSWER_PHONE']);
+});
+
+test('flight school only offers directions on the lesson screen and lets go for flight',()=>{
+ const reads=new ScriptButtonReads(),buttons=new Set<number>([BUTTON.cross,BUTTON.triangle]);
+ const show=(time:number,school:boolean,held:boolean)=>{
+  const picker=reads.syncPicker(undefined,school?'school':undefined);
+  return touchMenuActions(undefined,reads.update(i=>buttons.has(i)?1:0,time),held,picker);
+ };
+ expect(show(0,false,true)).toEqual([]);
+ expect(show(20,true,true)).toEqual(['MENU_BACK','MENU_SELECT']);
+ buttons.add(BUTTON.dpadLeft);buttons.add(BUTTON.dpadRight);
+ expect(show(50,true,true)).toEqual(['MENU_LEFT','MENU_RIGHT','MENU_BACK','MENU_SELECT']);
+ expect(show(60,true,false)).toEqual([]);
+ expect(show(80,false,false)).toEqual([]);
+ expect(show(100,true,true)).toEqual([]);
+});
+
+test('the drawn circuit direction choice suppresses the previous Select and Back reads',()=>{
+ const text=new ScmIntroText();
+ text.lines[0].key='DES5_MC';text.lines[1].key='DES5_FH';text.count=2;
+ const stale=new Set<number>([BUTTON.cross,BUTTON.triangle]);
+ expect(touchMenuActions(undefined,stale,true,flightSchoolPicker(text))).toEqual(['MENU_LEFT','MENU_RIGHT']);
+ text.count=1;
+ expect(flightSchoolPicker(text)).toBe('school');
+});
+
+test('the closing lesson tick cannot leak fresh arrows or an Enter prompt into free roam',()=>{
+ const reads=new ScriptButtonReads();
+ const picker=new Set<number>([BUTTON.leftStickX,BUTTON.dpadLeft,BUTTON.dpadRight,BUTTON.cross,BUTTON.triangle]);
+ reads.syncPicker(undefined,'school');
+ reads.update(i=>picker.has(i)?1:0,0);
+ // Back is read on the very tick on which the thread retires. The phone's
+ // Action prompt belongs to a separate script and must still be shown.
+ reads.syncPicker();
+ const final=(i:number)=>picker.has(i)?2:i===BUTTON.leftShoulder1?1:0;
+ expect([...reads.update(final,20)]).toEqual([BUTTON.leftShoulder1]);
+ expect([...reads.update(final,50)]).toEqual([BUTTON.leftShoulder1]);
+ expect(reads.update(i=>i===BUTTON.triangle?3:final(i),80)).toContain(BUTTON.triangle);
 });

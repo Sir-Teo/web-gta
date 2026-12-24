@@ -19,7 +19,7 @@ SET_CHAR_CAN_BE_SHOT_IN_VEHICLE (054A) now stores CJ's flag directly. Previously
 the adapter attempted to resolve him in the script-NPC pool. The PC
 [CharacterCommands.cpp](https://github.com/gta-reversed/gta-reversed/blob/4281f82d8af83e14935ac84a69dfd1ceebb9f256/source/game_sa/Scripts/Commands/CharacterCommands.cpp)
 handler assigns the same CPed flag for either player or NPC. The incoming bike
-bike collision path also respects it.
+collision path also respects it.
 
 Hits use the existing Simulation.damagePlayer rules: proofs, MakePlayerSafe,
 native float32 0.33 player damage scaling, armour, friendly damage and death.
@@ -45,9 +45,8 @@ ped collision wins before any vehicle/head transfer, as it does in CWorld's
 line trace. The nearest sphere supplies the body-piece ID to damagePlayer;
 the NPC critical-head rule is not substituted for the player's damage rules.
 
-The eligibility class is the host's existing motorcycle/bicycle rider class;
-the native writer of bTestForShotInVehicle remains unidentified. Quads use the
-vehicle/head handoff, as they do for script NPCs. The original sphere table,
+The [Android driving task](QUAD_CHASE.md) enables this check on motorcycles,
+bicycles, quads and tractors. The original sphere table,
 both executable slices and the PC transform consumer are documented in
 [BIKER_BULLET_COLLISION.md](BIKER_BULLET_COLLISION.md).
 

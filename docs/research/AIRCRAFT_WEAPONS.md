@@ -34,8 +34,9 @@ The instructions below were disassembled with Capstone 5.0.7. These are static a
 `nativePlaneWeapons.ts` implements those geometric and clock checks. `WeaponSystem` evaluates them for live,
 unoccupied, unfrozen fixed-wing aircraft in missions 35, 59 and 63. Each aircraft has its own gun timestamp,
 shared by AI, pilot controls and script fire. Guns reuse the supported models' rates and weapon.dat
-damage/range. The shared gun path still uses the port's single fixed forward trace; native per-model muzzle
-positions, multiple gun barrels and gun spread have not been added by this change. The RC Baron's single M4 nose gun was subsequently connected by the remote-control work (REMOTE_CONTROL.md).
+damage/range. The shared gun path uses [model-specific origins and paired shots](PLANE_GUN_POSITIONS.md#paired-shots-and-aim).
+Player and remote aircraft apply the model's aim angle before each trace. Enemy aircraft retain their forward fire.
+Dispersion still needs reference testing. The RC Baron's single M4 nose gun was subsequently connected by the remote-control work (REMOTE_CONTROL.md).
 
 Missiles inherit the launcher's speed and use the existing native projectile flight, homing, fuse, collision and
 blast code. The target resolver now also accepts CJ's body for dogfight missiles aimed at him on foot. Enemy rounds

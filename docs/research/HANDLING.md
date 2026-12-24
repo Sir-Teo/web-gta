@@ -6,6 +6,23 @@ Pinned reference: gta-reversed commit `0076f9017b4aeef7433957ac2bd8b6988e9df166`
 
 `readHandling` reads the base vehicle records from HANDLING.CFG into raw named values. It preserves ordered duplicate definitions, original numeric precision, source line numbers and exact handling names. It does not convert values to Rapier settings. Existing playable cars still use authored handling.
 
+## Motorcycle support when terrain streams in
+
+The [PC reconstruction](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Entity/Vehicle/Bike.cpp#L638)
+forwards `CBike::SetupSuspensionLines` to the original function. In the supplied ARM64
+build the function starts at 0x6b5494. The four wheel offsets at 0x6b55dc–0x6b563c
+use one quarter of the wheel size forward and backward. These are the same paired
+lines used in [the web suspension](../../src/vehicle/nativeBikeWheels.ts).
+
+When replacing terrain, the browser checks the new colliders before the first physics
+step. A motorcycle uses its four suspension lines. A bicycle retains solid tyres and
+also checks its paired lines. A quad uses its solid wheel centres. The existing vertical
+tolerance is unchanged. A bike in the air can still trigger a retry.
+
+The [ledge cases](../../tests/bike-terrain-support.test.ts) put a strip under one
+line at a time. The [riding check](../../tests/browser/bike-terrain-streaming.spec.ts)
+accelerates across a streaming boundary and checks the failure and override counters.
+
 ## Base record layout
 
 Each base row contains a name followed by 35 values. The source `tHandlingData::InitFromData` expects 35 successful conversions after skipping the name.
@@ -282,6 +299,41 @@ Restored the earlier San Andreas operation order in `nativeVehicleGrip`: ordinar
 
 Verification: 380 unit tests across 76 files and build passed. Updated the earlier physics example and added independent proportional/zero-grip checks. The resolved tire-frame regression verifies constructor-default physics traction produces the same parameters and tire responses as ordinary traction, rather than amplifying grip by 62,500. Browser/production suites were not repeated because playable driving remains unchanged. This finding reinforces that pinned reversed source is evidence to scrutinize, not proof of original behavior.
 
+## Scripted automobile traction
+
+The packaged script and Android 2.11.311 both set traction at 13 sites across
+nine mission blocks. Eleven set it to 2 and two set it to 1.5. In the Android
+arm64 build, command `0x0423` enters at `0x42473c` and stores the automobile
+float at offset `0xabc` at `0x4252f0`. `CAutomobile::ProcessControl` tests for
+status 3 at `0x6a88f8` and reads this field at `0x6a890c`. The multiplication
+also agrees with gta-reversed `7beed6d0`, `Entity/Vehicle/Automobile.cpp`
+lines 334 and 763–766. The field starts at 1.
+
+`WorldCar` passes the stored value to the tire solver when an NPC autopilot
+drives a live car under physics or a scripted driving task takes over CJ's car.
+Ordinary player input uses the base grip. The [driver test](../../tests/browser/script-car-drive.spec.ts)
+checks the NPC case. The [garage test](../../tests/browser/music1-garage.spec.ts)
+checks both sides of the handoff in MUSIC1. This covers automobile wheel grip.
+Bike traction needs separate verification.
+
+## Transferring an occupied car to the script
+
+`SET_CAR_STATUS` (0x03A2) occurs 46 times in each script. In CASINO2 the game
+stores CJ's current car, changes it to `STATUS_PHYSICS` and orders a right
+handbrake turn for 1,500 ms. Both command pairs appear in the web script at
+2091372 and 2094744 and in Android at 2143307 and 2146679. The Android arm64
+handler at 0x41dbf4 writes five status bits at 0x41ee30–0x41ee38. The PC enum
+in `Enums/eEntityStatus.h` names status 3 as physics and 0 as player.
+
+Previously the driving loop discarded the temporary action because CJ was
+seated without a ped driving task. An explicit takeover now allows the car
+to follow that order. Status 0, mission cleanup and leaving the driver's seat
+release this takeover. The [browser regression](../../tests/browser/car-controls-taken.spec.ts)
+checks the steering response, expiry and return of the accelerator. TRUTH2
+also uses statuses 3 and 0, but starts its brake command with The Truth at the
+wheel. It needs its own passenger handoff check. Changes to an unoccupied
+car, including the full simple-to-physics transition, remain unverified.
+
 ## Prepared surface grip bridge and historical limits
 
 Checked older source revisions for unresolved constants/conversions: Physical.cpp at 781260f3cbf5 still references executable damping addresses without values; SurfaceInfos_c.cpp at the original loader-reversal commit 9dbc8a421eb2a768dda769c0b745308cf9e5aa6b already contains the unsigned-cast/negative-wet-grip warning. That history does not resolve either question. No runtime default or file conversion is inferred from it.
@@ -312,7 +364,7 @@ Verification: 391 unit tests across 78 files and build passed. Three additional 
 
 `stepNativeSteeringInput` follows the steering subset of the pinned Automobile.cpp `ProcessControlInputs`: native pad axis is negated/scaled by 128, approaches the previous raw angle by one fifth times timestep, and is clamped to ±1. Mouse mode applies horizontal delta ×0.0035 unless vehicle mouse-look requests decay by 0.975^timestep. Keyboard-axis activity can take control back when mouse movement is zero; mouse mode otherwise retains its state. The final wheel angle is steering-lock radians times the sign-preserving square of raw input.
 
-Rear-handbrake-steering updates the secondary angle toward negative primary angle with weight 0.9 while the handbrake is on; otherwise it decays by 0.9. Without that handling mode, previous secondary angle is retained. Pause must skip this function: direct mouse displacement and secondary-angle decay are per-call and are not disabled by timestep zero. Initial raw-angle/input-device ownership remains separate from the earlier mechanical constructor factory; this helper does not claim unverified defaults for those fields.
+[Rear steering on the Monster and Rhino](MONSTER.md) retains 90% of the previous angle per game frame. The remaining 10% comes from the opposite front angle while the handbrake is held and zero after release. The game scales retention for partial frames. Without this handling mode the secondary angle stays unchanged. Pause must skip this function because mouse motion is per call. The constructor’s initial raw angle and input device remain unverified.
 
 This covers angle generation, not the full input routine. Automatic handbrake eligibility, gas/brake direction switching, burnout, drive-by controls, comedy controls and other special branches remain outside it. The application still supplies normalized controls to its authored controller; a future adapter must map those to native pad units and preserve separate raw, primary and secondary state.
 
@@ -539,7 +591,17 @@ Verification: 469 unit tests across 95 files, build and whitespace check passed.
 
 The hash-verified public handling file includes TORNADO model flags `400220000` (17,182,097,408), which previously rejected the entire import. Raw parsing now preserves exactly representable unsigned hexadecimal integers up to JavaScript's safe-integer limit, with a bounded 14-digit token length. Values above `0xffffffff` receive a record issue. Invalid syntax and inexact integers still reject. No modulo, saturation or truncation is applied to imported values.
 
-This follows the existing separation between raw metadata and physics preparation. `prepareHandling` still requires an unsigned 32-bit flag value, so the oversized TORNADO record cannot silently enter simulation. Other vehicle records can now be selected from the complete file. The [pinned reverse-engineered loader](https://github.com/gta-reversed/gta-reversed/blob/0076f9017b4aeef7433957ac2bd8b6988e9df166/source/game_sa/cHandlingDataMgr.cpp) uses `%x` fields, but that format alone does not establish the original executable/runtime's overflow result. This change is lossless import support, not a claim of native overflow emulation; that remains unfinished.
+The world vehicle loader makes one explicit conversion for the shipped TORNADO row.
+The web and Android 2.11.311 files both contain `400220000 2010000`. The [reverse-engineered loader](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/cHandlingDataMgr.cpp) scans the two fields using `%x`.
+A local C scan into two 32-bit unsigned fields gave `00220000 02010000` on both rows.
+Loading model 576 now uses the first field's low 32 bits, which select solid front and rear axles.
+This is a compatibility choice. The original PC runtime's overflow behavior has not been measured.
+The raw catalog keeps its warning, `prepareHandling` still rejects the unconverted row, and other
+out-of-range fields retain their errors.
+
+Before the conversion, FINALEC's first Tornado failed to materialize at 2693982. SET_CAR_HEALTH
+at 2694015 then failed on the missing vehicle. The [browser check](../../tests/browser/finalec-vehicles.spec.ts)
+runs the packaged creation, heading and health commands for both police cars and four Tornados.
 
 The actual dataset yields 210 base records and 79 preserved specialized rows; TORNADO is the only base record with an issue. Tests check both flag fields, values immediately above 32 bits, the native source value, maximum exact integer, inexact rejection and rejection at the physics boundary. The native resource audit selects GREENWOO from the complete parsed file rather than extracting its line first.
 

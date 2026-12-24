@@ -45,6 +45,7 @@ function pool(options:{currentArea?:()=>number;fails?:boolean;scriptDriverChange
   setAnimGroup:(ped,group)=>{ped.animGroup=group;return true;},
   giveWeapon:(ped,type,ammo)=>{ped.weapon={type,ammo};},
   weaponOf:ped=>ped.weapon,
+  weaponSlot:type=>type===28||type===29||type===32?4:type===30||type===31?5:undefined,
   carried:ped=>ped.kept,
   carry:(ped,kept)=>{ped.kept=kept;},
   setProofs:(ped,proofs)=>{ped.proofs=Object.entries(proofs).filter(([,on])=>on).map(([name])=>name);},
@@ -69,6 +70,33 @@ describe('the peds a script creates before the browser can load them',()=>{
   expect(seats).toEqual([[9,true],[9,false],[10,true],[10,false]]);
   await settle(true);
   expect(seats).toEqual([[9,true],[9,false],[10,true],[10,false]]);
+ });
+ test.each(['driver',0] as const)('a released mission occupant in seat %s stays addressable until the body disappears',async seat=>{
+  const {pool:peds,settle}=pool();
+  const handle=peds.createInCar(24,283,9,seat);
+  expect(peds.protectedOccupant(9)).toBe(true);
+  expect(peds.protectedOccupant(10)).toBe(false);
+  await settle();
+  const body=peds.entity(handle)!;
+  expect(peds.releaseToPopulation(handle)).toBe(true);
+  expect(peds.releaseToPopulation(handle)).toBe(true);
+  expect(peds.protectedOccupant(9)).toBe(false);
+  expect(peds.protectedOccupant(9,h=>h===handle)).toBe(seat!=='driver');
+  expect(peds.rideOf(handle)).toEqual({vehicle:9,seat});
+  expect(body.scripted).toBe(false);
+  expect(peds.entity(handle)).toBe(body);
+  body.alive=false;
+  expect(peds.forgetIfGone(handle)).toBe(true);
+  expect(peds.handleOf(body)).toBeUndefined();
+  expect(peds.count).toBe(0);
+ });
+ test('a borrowed street driver does not make the car a mission vehicle',()=>{
+  const {pool:peds}=pool();
+  const driver:FakePed={id:21,position:{x:0,y:0,z:0},heading:0,health:100,accuracy:60,invulnerable:false,
+   proofs:[],alive:true,scripted:false};
+  const handle=peds.borrowDriver(driver,4,7,9);
+  expect(peds.driverOf(9)).toBe(handle);
+  expect(peds.protectedOccupant(9)).toBe(false);
  });
  test('a released random driver can receive the parking sequence and leave the car before reclamation',async()=>{
   const {pool:peds,settle}=pool(),driver=peds.createRandomInCar(9,'driver');
@@ -367,6 +395,40 @@ describe('the peds a script creates before the browser can load them',()=>{
   expect(peds.entity(h)?.weapon).toEqual({type:32,ammo:4});
  });
 
+ test('the first attachment saves live ammunition and later attachments retain that original selection',async()=>{
+  const {pool:peds,settle}=pool(),h=peds.create(4,'MALE01',{x:0,y:0,z:0}),offset={x:0,y:0,z:1};
+  await settle();
+  peds.setWeapon(h,29,50);
+  peds.entity(h)!.weapon={type:29,ammo:11};
+  peds.attachToCar(h,1024,offset,0,28);await settle();
+  expect(peds.entity(h)?.weapon).toEqual({type:28,ammo:30011});
+  peds.entity(h)!.weapon!.ammo=5;
+  peds.attachToCar(h,1024,offset,2,30);await settle();
+  expect(peds.entity(h)?.weapon).toEqual({type:30,ammo:30000});
+  peds.detachFromCar(h,offset);await settle();
+  expect(peds.entity(h)?.weapon).toEqual({type:29,ammo:11});
+ });
+
+ test('unarmed, holstered and pending weapon changes survive attachment and release',async()=>{
+  const {pool:peds,settle}=pool(),h=peds.create(4,'MALE01',{x:0,y:0,z:0}),offset={x:0,y:0,z:1};
+  await settle();
+  peds.attachToCar(h,1024,offset,0,29);await settle();
+  expect(peds.entity(h)?.weapon).toEqual({type:29,ammo:30000});
+  peds.detachFromCar(h,offset);await settle();
+  expect(peds.entity(h)?.weapon).toBeUndefined();
+  peds.setWeapon(h,30,8,true);
+  peds.attachToCar(h,1024,offset,0,29);peds.detachFromCar(h,offset);await settle(true);
+  expect(peds.weaponOf(h)).toEqual({type:30,ammo:8,holstered:true});
+  expect(peds.entity(h)?.weapon).toBeUndefined();
+  peds.setWeapon(h,29,81000);peds.entity(h)!.weapon={type:29,ammo:81000};
+  peds.attachToCar(h,1024,offset,0,29);await settle();
+  expect(peds.entity(h)?.weapon).toEqual({type:29,ammo:99999});
+  peds.attachToCar(h,1024,offset,0,0);await settle();
+  expect(peds.entity(h)?.weapon).toBeUndefined();
+  peds.detachFromCar(h,offset);await settle();
+  expect(peds.entity(h)?.weapon).toEqual({type:29,ammo:81000});
+ });
+
  test('a ped attached to a car hangs from it, and letting go puts it back on the ground',async()=>{
   const {pool:peds,settle,spawned}=pool();
   const handle=peds.create(4,'MALE01',{x:1,y:2,z:3});
@@ -485,4 +547,17 @@ test('what else of CPed the body holds goes with the ped into a car and out of i
  spawned[1].kept={decisionMaker:148,hates:24};
  peds.detachFromCar(handle,{x:5,y:5,z:0});await settle();
  expect(spawned[2].kept).toEqual({decisionMaker:148,hates:24});
+});
+
+test('bike knock-off settings follow a mission ped across seat and model changes',async()=>{
+ const {pool:peds,settle}=pool(),h=peds.create(4,'MALE01',{x:1,y:2,z:3});
+ expect(peds.bikeKnockOffMode(h)).toBe(0);
+ peds.setBikeKnockOffMode(h,2);await settle();
+ peds.warpIntoCar(h,9,'driver');await settle();
+ expect(peds.isMissionRider(h)).toBe(true);expect(peds.bikeKnockOffMode(h)).toBe(2);
+ peds.setBikeKnockOffMode(h,3);
+ peds.detachFromCar(h,{x:3,y:2,z:1});await settle();
+ expect(peds.bikeKnockOffMode(h)).toBe(3);
+ peds.warpIntoCar(h,10,0);await settle();
+ expect(peds.bikeKnockOffMode(h)).toBe(3);
 });

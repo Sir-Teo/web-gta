@@ -26,7 +26,8 @@ to the script gets an adopted handle which stays stable on repeated queries; it 
 
 The query uses the existing scan's order, bounds, steering scheduling and vehicle coverage. Those engine paths
 retain their documented approximations; native sector-list ordering is not reproduced. This change does not
-establish a full valet or SCRASH3 mission pass.
+establish a full valet or SCRASH3 mission pass. A later [555 We Tip replay](555_WE_TIP.md)
+completed SCRASH3 with assisted travel and aim.
 
 Unit checks execute SCRASH3's original instruction and verify stable adoption and the -1 output. Controller
 checks use two candidate vehicles to distinguish last accepted from nearest, retain the stored reference before

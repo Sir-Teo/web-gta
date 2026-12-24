@@ -43,7 +43,7 @@ test('canceling an animated parking exit releases the car without placing the ol
  const entry=new CarEntry(new Simulation(),{loaded:()=>true} as any) as any;
  entry.seatDoorPoint=()=>({x:0,y:0,z:0});
  entry.slotFor=()=>({key:'exit',clip:{duration:1}});
- const car={disposed:false,wrecked:false,holdForEntry:false,driverLeaving:false};
+ const car={disposed:false,wrecked:false,upsideDownForCheck:()=>false,holdForEntry:false,driverLeaving:false};
  const transition={begin:vi.fn(),place:vi.fn()};
  let seated=true;
  const request={stillSeated:()=>seated,cancel:vi.fn()};

@@ -38,6 +38,17 @@ describe('automobile collision damage record',()=>{
   return {body,car,collider,wall,tick,impulses};
  }
 
+ test('only-player damage records a wall impact without deducting health',()=>{
+  const world=new RAPIER.World({x:0,y:0,z:0});
+  try{
+   const {body,car,tick}=fixture(world,true);
+   car.onlyDamagedByPlayer=true;
+   body.setLinvel({x:20,y:0,z:0},true);tick();
+   expect(car.collisionIntensity).toBeGreaterThan(25);
+   expect(car.health).toBe(1000);
+  }finally{world.free();}
+ });
+
  test('a hard wall hit does not inherit the weaker car contact or add up the entire manifold',()=>{
   const world=new RAPIER.World({x:0,y:0,z:0});
   try{

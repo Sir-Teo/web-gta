@@ -11,10 +11,12 @@ export type ActorState=BehaviorFlags&BehaviorSettings&{
  weapon?:number; ammo?:number; task?:number; status?:number; order?:string; phase?:string;
  sequence?:number; target?:number; targetVehicle?:number; animation?:string; reaction?:string; secondary?:string; shooting?:boolean;
 };
+type EntryOrder={vehicle:number;fromVehicle?:number;fromSeat?:number|'driver'};
 export type BehaviorEvent={ms:number} & (
  | {kind:'actor';state:ActorState}
  | {kind:'removed';actor:number}
- | {kind:'command';actor:number;opcode:number;tasks:string[];thread?:string;offset?:number}
+ | {kind:'passengerWarp';actor:number;vehicle:number;requested:number;reserved?:number;thread?:string;offset?:number}
+ | {kind:'command';actor:number;opcode:number;tasks:string[];thread?:string;offset?:number;entry?:EntryOrder}
  | {kind:'mission';messages:string[];control:boolean;area:number;wanted:number;passes:number;scene?:string;audio?:number[]}
 );
 export type BehaviorIssue={ms:number;reason:string;actor?:number;task?:number;detail?:string};
@@ -88,13 +90,30 @@ export function observeBehavior(m:ScmMission,limit=40000){
   const key=JSON.stringify({...i,ms:0});
   if(!seen.has(key)){seen.add(key);trace.issues.push(i);}
  }
- function command(actor:number,opcode:number,tasks:string[]){
+ function command(actor:number,opcode:number,tasks:string[],entry?:EntryOrder){
   const t=r.currentThread;
-  emit({kind:'command',ms:time(),actor,opcode,tasks,thread:t?.name,offset:t&&t.currentInstruction.offset-t.base});
+  emit({kind:'command',ms:time(),actor,opcode,tasks,entry,thread:t?.name,offset:t&&t.currentInstruction.offset-t.base});
  }
+ // A direct warp replaces an earlier boarding task between samples. Record
+ // only executed commands, never a streaming retry that threw before arrival.
+ const warp=world.warpPedIntoCarAsPassenger;
+ if(warp)world.warpPedIntoCarAsPassenger=function(actor,vehicle,requested){
+  warp.call(this,actor,vehicle,requested);
+  const t=r.currentThread,ride=m.peds.rideOf(actor);
+  if(actor===1||!t)return;
+  const reserved=ride?.vehicle===vehicle&&!ride.offset&&typeof ride.seat==='number'?ride.seat:undefined;
+  emit({kind:'passengerWarp',ms:time(),actor,vehicle,requested,reserved,thread:t.name,offset:t.currentInstruction.offset-t.base});
+ };
  world.givePedScriptedTask=function(actor,task,opcode){
+  // SWEET3 can create a passenger and order re-entry before the first actor sample.
+  let entry:EntryOrder|undefined;
+  if(actor!==1&&(task.kind==='enterCarAsPassenger'||task.kind==='enterCarAsDriver')){
+   const ride=m.peds.rideOf(actor);
+   entry={vehicle:task.vehicle};
+   if(ride&&!ride.offset){entry.fromVehicle=ride.vehicle;entry.fromSeat=ride.seat;}
+  }
   give.call(this,actor,task,opcode);
-  command(actor,opcode,[task.kind]);
+  command(actor,opcode,[task.kind],entry);
  };
  world.givePedSequence=function(actor,tasks,repeat,opcode,from){
   sequence.call(this,actor,tasks,repeat,opcode,from);
@@ -126,7 +145,7 @@ export function observeBehavior(m:ScmMission,limit=40000){
   try{sample();}catch(error){issue({ms:time(),reason:'observer error',detail:String(error)});}
  };
  return ()=>{
-  m.step=step;world.givePedScriptedTask=give;world.givePedSequence=sequence;
+  m.step=step;world.warpPedIntoCarAsPassenger=warp;world.givePedScriptedTask=give;world.givePedSequence=sequence;
   trace.actors=actors.size;
   if(!trace.frames)issue({ms:0,reason:'no frames'});
   if(trace.dropped)issue({ms:time(),reason:'trace truncated'});

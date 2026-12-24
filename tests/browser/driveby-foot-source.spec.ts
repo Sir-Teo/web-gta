@@ -75,9 +75,20 @@ test('the waiting INTRO1 passenger holds one pose without replacing the seated c
     radius:100,type:4,rightHandCarSeat:true,fireRate:0},0x0713);
    await until(2400);
    const attached=!!prop?.parent;
+   const lights:boolean[]=[];
+   prop?.traverse((node:any)=>{
+    if(!node.isMesh)return;
+    for(const mat of [node.material].flat()){
+     const shader:any={uniforms:{},vertexShader:'',fragmentShader:''};
+     mat.onBeforeCompile(shader);
+     const u=shader.uniforms;
+     lights.push(u.nativeAmbientColor===original.ambient.color&&u.nativeContactMultiplier===original.ambient.directMultiplier&&
+      u.nativeExtraLightCount===original.ambient.extraLights.count);
+    }
+   });
    w.clearPedTasks(ped);
    await until(2650);
-   return {same,entry,attached,detached:prop?.parent===null,frames:times.length,min:Math.min(...times),max:Math.max(...times)};
+   return {same,entry,attached,lit:lights.length>0&&lights.every(Boolean),detached:prop?.parent===null,frames:times.length,min:Math.min(...times),max:Math.max(...times)};
   }finally{seats.update=update;}
  },{car,ped});
  console.log('waiting passenger',JSON.stringify(result));
@@ -85,7 +96,7 @@ test('the waiting INTRO1 passenger holds one pose without replacing the seated c
  expect(result.entry).toBeLessThan(.2667);
  expect.soft(result.min).toBeCloseTo(.2667,3);
  expect.soft(result.max).toBeCloseTo(.2667,3);
- expect(result).toMatchObject({same:true,attached:true,detached:true});
+ expect(result).toMatchObject({same:true,attached:true,lit:true,detached:true});
 });
 
 test('INTRO1 Voodoo switches between its passenger window and cross-roof pose',async({page})=>{

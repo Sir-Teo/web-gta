@@ -109,3 +109,91 @@ test('lowrider help names the hydraulic stick and gives a timing cue for the dra
  useTouchControlNames(false);
  expect(hints()).toEqual(keyboard);
 });
+
+test('WINCH_V names the gestures and buttons that actually wind and release the magnet',()=>{
+ const text=new NativeText(pc),help=()=>gxtHudText(text.get('WINCH_V'));
+ setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);
+ setControlNaming({flying:true,winch:true});
+ expect(help()).toBe('Drag WINCH up or down to move the magnet close to a vehicle. Tap WINCH to release.');
+ setControlNaming({pad:'playstation'});
+ expect(help()).toMatch(/D-PAD DOWN and D-PAD UP.*\nPress CIRCLE to release/);
+ setControlNaming({pad:'xbox'});
+ expect(help()).toContain('Press B to release');
+ setControlNaming({pad:undefined,keys:true});
+ expect(help()).toMatch(/NUM 2 and NUM 8/);
+ setControlNaming({keys:false,winch:false});
+ expect(gxtHudText('~k~~PED_FIREWEAPON~')).toBe('ROCKET');
+});
+
+test('the roller door names the positive forklift axis on each input device',()=>{
+ const text=new NativeText(pc),help=()=>gxtHudText(text.get('HM9_53'));
+ text.loadMissionText('HEIST9');
+ setTouchText(TOUCH_GXT_TEXT);
+ expect(help()).toContain('NUM 2');
+ useTouchControlNames(true);
+ expect(help()).toContain('LIFT down');
+ setControlNaming({pad:'xbox',loader:true});
+ expect(help()).toContain('RIGHT STICK DOWN');
+ text.loadMissionText('RYDER2');
+ expect(gxtHudText(text.get('RY2_68'))).toMatch(/RIGHT STICK DOWN.*RIGHT STICK UP/);
+});
+
+test('Vertical Bird explains the browser nozzle switch and the guided trigger on each input',()=>{
+ const text=new NativeText(pc),help=()=>gxtHudText(text.get('MAN2_71'));
+ text.loadMissionText('MAN_2');setTouchText(TOUCH_GXT_TEXT);
+ setControlNaming({flying:true});
+ for(const key of ['MAN2_70','HYDHLP1'])expect(text.get(key)).toContain('Press T to switch');
+ for(const key of ['MAN2_71','HYDHLP2','HYDHLP3'])expect(text.get(key)).toMatch(/right mouse.*press B/);
+ expect(text.get('MAN2_98')).toContain('Press U');
+ expect(text.get('MAN2_72')).toContain('Press G');
+ useTouchControlNames(true);
+ expect(text.get('MAN2_70')).toContain('Tap VTOL');
+ expect(help()).toMatch(/AIM.*ROCKET/);
+ expect(text.get('MAN2_98')).toContain('Tap FLARE');
+ expect(text.get('MAN2_99')).toContain('Tap GEAR');
+ setControlNaming({pad:'xbox'});
+ expect(text.get('MAN2_70')).toContain('D-pad up');
+ expect(text.get('MAN2_98')).toContain('D-pad down');
+ expect(help()).toMatch(/D-pad left.*press B/);
+ setControlNaming({flying:false});
+});
+
+test('race help names the controls available on each device',()=>{
+ const text=new NativeText(pc),help=()=>gxtHudText(text.get('RACES33'));
+ text.loadMissionText('RACETOR');
+ setTouchText(TOUCH_GXT_TEXT);
+ const keys=help();
+ expect(keys).toMatch(/select race/i);
+ useTouchControlNames(true);
+ expect(help()).toMatch(/arrows.*check mark.*X to leave/);
+ useTouchControlNames(false);
+ expect(help()).toBe(keys);
+});
+
+test('both package prompts follow the active control on foot and on a bike',()=>{
+ const text=new NativeText(pc);
+ text.loadMissionText('FARLIE2');
+ setTouchText(TOUCH_GXT_TEXT);
+ for(const vehicle of [true,false]){
+  for(const key of ['DRV3_H','DRV3_3']){
+   useTouchControlNames(false);setControlNaming({vehicle});
+   expect(gxtHudText(text.get(key))).toContain(vehicle?'LEFT CTRL':'TAB');
+   setControlNaming({pad:'xbox'});
+   expect(gxtHudText(text.get(key))).toContain(vehicle?'B':'LB');
+   setControlNaming({pad:undefined});useTouchControlNames(true);
+   expect(gxtHudText(text.get(key))).toMatch(/[Tt]ap GRAB/);
+  }
+ }
+});
+
+test('the circuit prompt names both touch arrows and leaves the keyboard bindings intact',()=>{
+ const text=new NativeText(pc);
+ text.loadMissionText('DSERT5');
+ const left=text.get('DES5_FI'),right=text.get('DES5_FJ');
+ expect(left).toContain('~k~~GO_LEFT~');expect(right).toContain('~k~~GO_RIGHT~');
+ setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);
+ expect(text.get('DES5_FI')).toMatch(/^Left\s+Counterclockwise$/);
+ expect(text.get('DES5_FJ')).toMatch(/^Right\s+Clockwise$/);
+ setControlNaming({keys:true});
+ expect([text.get('DES5_FI'),text.get('DES5_FJ')]).toEqual([left,right]);
+});

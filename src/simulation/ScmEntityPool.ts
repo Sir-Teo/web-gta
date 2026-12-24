@@ -28,6 +28,12 @@ export class ScmEntityPool<Entity>{
   * the script addresses by the same commands. */
  constructor(private readonly host:ScmEntityPoolHost<Entity>,first=1){this.next=first;}
  get count(){return this.records.size;}
+ get nextHandle(){return this.next;}
+ /** Preserve gaps when loading a sparse pool. A released reference may still be in MAIN. */
+ advanceTo(handle:number){
+  requireAsset(Number.isInteger(handle)&&handle>=this.next&&handle<=0x7fffffff,'Invalid script pool handle.');
+  this.next=handle;
+ }
  get handles():readonly number[]{return [...this.records.keys()];}
  /** A handle now, and the entity when the browser has it. */
  create(spawn:()=>Promise<Entity|undefined>){

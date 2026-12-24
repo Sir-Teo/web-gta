@@ -1,6 +1,6 @@
 import {expect,test} from 'vitest';
 import {stepBikeLean,bikeRoadRight,bikeLeanDrop,bikeRiderLean,quadRiderLean} from '../src/simulation/nativeBikeLean';
-import {knockOffForce,knocksOffRider} from '../src/simulation/nativeBikeKnockOff';
+import {knockOffForce,knocksOffRider,riderLosesBalance} from '../src/simulation/nativeBikeKnockOff';
 
 import reference from './fixtures/bike-lean.json';
 
@@ -63,4 +63,36 @@ test('a head-on impact coming steeply from above weights the forward axis by its
  expect(knockOffForce({...steep,worldZ:.95})).toBeCloseTo(96*(.95*(7*.95*.95+.6)+.3*.05),6);
  expect(knocksOffRider(knockOffForce(steep))).toBe(false);
  expect(knocksOffRider(knockOffForce({...steep,worldZ:.95}))).toBe(true);
+});
+
+test('spin uses all three components and scales with skill even in midair',()=>{
+ const air={turn:{x:.3,y:0,z:0},skill:0,forwardSpeed:0,maxReverseVelocity:-.1,upZ:-1,
+  collisionAge:Infinity,quad:true,contactWheels:0,driveBy:false};
+ expect(riderLosesBalance(air)).toBe(false);
+ expect(riderLosesBalance({...air,turn:{x:.2,y:.2,z:.2}})).toBe(true);
+ expect(riderLosesBalance({...air,turn:{x:.2,y:.2,z:.2},skill:1})).toBe(false);
+});
+test('fast reverse requires contact or a recent upside-down impact, with twice the limit on quads',()=>{
+ const reversing={turn:{x:0,y:0,z:0},skill:0,forwardSpeed:-.36,maxReverseVelocity:-.1,upZ:1,
+  collisionAge:Infinity,quad:false,contactWheels:1,driveBy:false};
+ expect(riderLosesBalance(reversing)).toBe(true);
+ expect(riderLosesBalance({...reversing,skill:1})).toBe(false);
+ expect(riderLosesBalance({...reversing,quad:true})).toBe(false);
+ expect(riderLosesBalance({...reversing,quad:true,forwardSpeed:-.71})).toBe(true);
+ const air={...reversing,contactWheels:0,upZ:-.51,collisionAge:.099};
+ expect(riderLosesBalance(air)).toBe(true);
+ expect(riderLosesBalance({...air,collisionAge:.1})).toBe(false);
+ expect(riderLosesBalance({...air,upZ:-.5})).toBe(false);
+ expect(riderLosesBalance({...air,forwardSpeed:1})).toBe(false);
+});
+test('only NEVER protects the rider and EASY uses a strict lower threshold',()=>{
+ const hit={intensity:24,mass:100,player:false,skill:1,dir:{fwd:-1,up:0,right:0},upZ:1,sanchez:false,quad:false};
+ expect(knockOffForce(hit)).toBeCloseTo(46.08);
+ expect(knockOffForce({...hit,mode:2})).toBeCloseTo(115.2);
+ expect(knockOffForce({...hit,mode:2,player:true})).toEqual(knockOffForce({...hit,player:true}));
+ expect(knocksOffRider(100,1)).toBe(false);
+ expect(knocksOffRider(75,2)).toBe(false);
+ expect(knocksOffRider(76,2)).toBe(true);
+ expect(knocksOffRider(20,3)).toBe(false);
+ expect(knocksOffRider(21,3)).toBe(true);
 });

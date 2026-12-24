@@ -8,14 +8,14 @@ type Bounds={min:readonly number[];max:readonly number[]};
 
 /** CTaskComplexWalkRoundObject::ControlSubTask aborts once its obstacle moves a quarter unit or
  * the dot product of either cached basis axis with its current direction drops below 0.9. */
-export function walkRoundObjectPoseChanged(from:Position,rotation:Rotation,to:Position,current:Rotation){
+export function walkRoundObjectPoseChanged(from:Position,rotation:Rotation,to:Position,current:Rotation,axes:'object'|'car'='object'){
  if((to.x-from.x)**2+(to.y-from.y)**2+(to.z-from.z)**2>.0625)return true;
- // Vector part of the relative rotation. The original compares the forward and up axes.
+ // Vector part of the relative rotation. Both check forward. Cars also check right, objects check up.
  const {x,y,z,w}=rotation;
  const dx=w*current.x-x*current.w-y*current.z+z*current.y;
  const dy=w*current.y-y*current.w-z*current.x+x*current.z;
  const dz=w*current.z-z*current.w-x*current.y+y*current.x;
- return Math.fround(1-2*(dx*dx+dy*dy))<Math.fround(.9)||Math.fround(1-2*(dx*dx+dz*dz))<Math.fround(.9);
+ return Math.fround(1-2*(dx*dx+dy*dy))<Math.fround(.9)||Math.fround(1-2*((axes==='car'?dy*dy:dx*dx)+dz*dz))<Math.fround(.9);
 }
 
 /** CPedGeometryAnalyser projects the COL bounds along their dominant horizontal axis. For tall objects it

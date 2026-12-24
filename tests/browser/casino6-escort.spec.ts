@@ -1,5 +1,7 @@
-import {expect} from '@playwright/test';
-import {test,recordScenario,scenarioTimeout} from './recordScenario';
+import {campaign,checkpoint,loadCountryside} from './countryside';
+import {casino,visitCaligulas} from './fourDragons';
+import {expect,type Page,type TestInfo} from '@playwright/test';
+import {test,finishScenario,recordScenario,scenarioTimeout} from './recordScenario';
 import {endStoryMission} from './freeRoam';
 
 test('CASINO6 escorts Rosenberg through the abattoir and registers the mission pass',async({page},testInfo)=>{
@@ -15,9 +17,38 @@ test('CASINO6 escorts Rosenberg through the abattoir and registers the mission p
   return scene.area===0&&!scene.terrainPause&&!scene.savedTransfer&&!scene.installingScene&&(!scene.cutscene||scene.cutscene==='none');
  },undefined,{timeout:45000,polling:100});
  await recordScenario(page,90,'Staged CJ and Rosenberg at travel endpoints and cleared hostile actors via killPed. Interior escort tasks run in the script');
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.loadAndLaunchMission(90));
+ await escort(page,testInfo,false);
+ expect(errors).toEqual([]);
+});
+
+test.describe('Caligula’s after Intensive Care',()=>{
+ test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
+ test('the ambulance save leads to the freezer switch and Madd Dogg',async({page},info)=>{
+  const slot=process.env.SWEEP_MEAT_FROM;
+  test.skip(!slot,'Supply the ranch save after Intensive Care');
+  test.setTimeout(360000);
+  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+  const before=await loadCountryside(page,slot!);
+  expect(before.pass).toBe('CASINO5');
+  await visitCaligulas(page,90,'Intensive Care save. Travel, player placement, scene skips and hostile deaths staged. Scripted escort and touch freezer switch.');
+  await escort(page,info,true);
+  await finishScenario(page);
+  await checkpoint(page,info,'meat',(await casino(page)).ranch);
+  expect(await campaign(page)).toMatchObject({pass:'CASINO6',passes:before.passes+1,progress:before.progress+1,respect:before.respect+25,cash:before.cash+8000});
+  expect(await casino(page)).toMatchObject({stage:6,marker:44,threads:[1,1]});
+  const doc=await page.evaluate(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   return {threads:r.active.filter(({thread}:any)=>thread.name==='DOC').length,unlocked:r.game.stats.get(328)};
+  });
+  expect(doc).toEqual({threads:1,unlocked:1});
+  expect(errors).toEqual([]);
+ });
+});
+
+async function escort(page:Page,testInfo:TestInfo,touch:boolean){
  await page.evaluate(()=>{
   const game=(window as any).__game,mission=game.missionForProfiling();
-  mission.runtime.loadAndLaunchMission(90);
   (window as any).__casinoEscort=()=>{
    const {runtime}=mission,thread=runtime.active.find(({thread}:any)=>thread.name==='CASINO6')?.thread;
    const local=(index:number)=>thread?.locals.getInt32(index*4,true);
@@ -73,10 +104,11 @@ test('CASINO6 escorts Rosenberg through the abattoir and registers the mission p
  },{timeout:15000,intervals:[150,250,400]}).toBe('at the freezer');
  await standAt(950.9,2115.2);
  // The open and close branches both read the held button. Release once the opening command sees it.
- await page.keyboard.down('f');
+ if(touch)await page.getByRole('button',{name:'Enter',exact:true}).tap({timeout:8000});
+ else await page.keyboard.down('f');
  try{
   await page.waitForFunction(()=>[1,2].includes((window as any).__casinoEscort().local(204)),undefined,{timeout:3000});
- }finally{await page.keyboard.up('f');}
+ }finally{if(!touch)await page.keyboard.up('f');}
  // Give him space to approach the reader once the switch has been used.
  await standAt(947.5,2116.2);
  await expect.poll(async()=>{
@@ -142,5 +174,4 @@ test('CASINO6 escorts Rosenberg through the abattoir and registers the mission p
    skippedAttractor:skipped.some((entry:{command:string})=>entry.command==='ADD_PEDTYPE_AS_ATTRACTOR_USER')};
  }),{timeout:45000,intervals:[200,300,450]}).toEqual({passed:'CASINO6',active:false,control:true,gaveUp:[],skippedAttractor:false});
  await page.screenshot({path:testInfo.outputPath('casino6-mission-passed.png')});
- expect(errors).toEqual([]);
-});
+}

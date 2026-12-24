@@ -181,6 +181,20 @@ describe('the tasks a script gives a ped',()=>{
   expect(goToPointCircled({targetSides:0},0,-1,0)).toBe(false);
  });
 
+ test('a turning pedestrian cannot complete a covered target by crossing behind the car',()=>{
+  const task:{targetSides:number;carRoute?:object}={targetSides:0};
+  expect(goToPointCircled(task,1.78,-2.26,0)).toBe(false);
+  task.carRoute={};
+  // A turn briefly overshoots the front of the car. The route then leads around the rear.
+  expect(goToPointCircled(task,1.43,.27,0)).toBe(false);
+  expect(goToPointCircled(task,-.04,-5.18,0)).toBe(false);
+  expect(task.targetSides).toBe(9);
+  expect(goToPointCircled(task,-1.95,.04,0)).toBe(true);
+  task.carRoute=undefined;
+  expect(goToPointCircled(task,-.7,-.6,0)).toBe(false);
+  expect(task.targetSides).toBe(11);
+ });
+
  test('killing a ped on foot needs the target to exist, and lasts until it dies or for the timed form’s time',()=>{
   const task=(target:number,time:number):ScmScriptedTask=>({kind:'killPedOnFoot',target,time,flags:0,actionDelay:0,actionChance:0,mustBeOnFoot:true});
   expect(scriptedPedOrder(task(3,-1),world({3:{x:1,y:1,z:0}}))).toEqual({kind:'killPed',target:3,seconds:Infinity});
@@ -305,4 +319,13 @@ test('CTaskSimpleSlideToCoord closes its speed share of the gap each 30 fps fram
  expect(slideToCoordStep({x:0,z:0},{x:0,z:-2},.1,1).shift.z).toBeCloseTo(-2*(1-.9**30),6);
  expect(slideToCoordStep({x:0,z:0},{x:.049,z:0},.1,1/30)).toEqual({shift:{x:0,z:0},reached:true});
  expect(slideToCoordStep({x:0,z:0},{x:.051,z:0},.1,1/30).reached).toBe(false);
+});
+
+test('script looks distinguish the twenty-second default and the per-command indefinite time',()=>{
+ const p={x:1,y:2,z:3},w={...world({3:p}),vehiclePosition:()=>p,objectPosition:()=>p};
+ expect(scriptedPedOrder({kind:'lookAtPed',target:3,time:-1},w)).toEqual({kind:'lookAt',target:3,seconds:20});
+ expect(scriptedPedOrder({kind:'lookAtPed',target:3,time:-2},w)).toMatchObject({seconds:Infinity});
+ expect(scriptedPedOrder({kind:'lookAtCoord',...p,time:-2},w)).toMatchObject({seconds:999.999});
+ expect(scriptedPedOrder({kind:'lookAtVehicle',vehicle:5,time:-2},w)).toMatchObject({seconds:0x7fffffff/1000});
+ expect(scriptedPedOrder({kind:'lookAtObject',object:7,time:-2},w)).toMatchObject({seconds:0x7fffffff/1000});
 });

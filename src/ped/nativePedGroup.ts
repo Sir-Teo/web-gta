@@ -74,7 +74,7 @@ export class NativePedGroup{
   return enable&&this.orderFollowers(follow);
  }
  get orderedToStay(){return this.followOrder===false;}
- /** The group decision maker SET_GROUP_DECISION_MAKER gives it (SetGroupDecisionMakerType), -1 for none. */
+ /** The group decision maker SET_GROUP_DECISION_MAKER gives it (SetGroupDecisionMakerType), -1 for the default. */
  decisionMaker=-1;
  /** Whether the default task has the followers keep with their leader: the two follow allocators. */
  get followsLeader(){return this.followOrder??(this.allocator===GROUP_ALLOCATOR.followAnyMeans||this.allocator===GROUP_ALLOCATOR.followLimited);}

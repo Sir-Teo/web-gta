@@ -8,7 +8,7 @@ The browser arsenal exposes all 44 native handheld IDs: 0–18 and 22–46. IDs 
 - Right mouse aims, left mouse while aiming or Ctrl fires/uses, R reloads or swings a melee weapon, and the wheel cycles weapons. Automatic weapons continue while fire is held. Reload clips come from each weapon's native animation group (see below); the pose follows the reload timer, freezes on pause and cancels when switching weapons.
 - Pistols, automatic weapons and rifles cast collision rays; shotguns emit separate pellets. Camera aim chooses the target, then a muzzle ray checks nearby obstructions. Shots do not penetrate walls.
 - Melee sweeps a short volume in front of the player. Civilians lose health, fall, recover when alive, and remain down when killed. Nearby civilians flee gunfire and explosions.
-- Rockets explode on impact. The heat-seeking launcher acquires a car in the aim cone and turns toward it. Grenades bounce with a fuse; Molotovs create fire; tear gas creates a lingering cloud. Satchels remain until the detonator is used.
+- Rockets explode on impact. The heat-seeking launcher acquires a car in the aim cone and turns toward it. Grenades bounce with a fuse; Molotovs create fire; tear gas creates a lingering cloud. [Satchels](AGAINST_ALL_ODDS.md) follow the hit body as it moves and turns until the detonator is used.
 - Cars lose health and become disabled, darkened wrecks at zero health, with an explosion that can damage nearby cars. Destroyed cars cannot be entered. Blasts and hazards can also damage the on-foot player; fixed geometry blocks radial damage.
 - Flamethrower and spray can apply short-range damage. The extinguisher removes nearby fire. Camera use downloads the rendered frame as PNG. Night vision changes the view filter; thermal mode highlights civilians. An airborne parachute slows descent to 3 m/s and uses the native canopy and hanging pose.
 
@@ -45,13 +45,17 @@ At hitman skill the PRO rows for pistol, sawn-off, micro SMG and Tec-9 carry TWI
 
 ## Area weapons
 
-The flamethrower, spray can and extinguisher now emit `CShotInfo` particles: speed per native 50 Hz step, lifespan in milliseconds, `ms_afRandTable` spread, SLOWDOWN (0.96 per step) and RANDSPEED, with the original squared-distance-versus-range test preserved. Flames set civilians on fire for 7 s (`CTaskComplexOnFire` 0.5 damage per step) and have a one-in-three chance per shot to start creeping fire ahead (`FireAreaEffect`); cars within 4 m burn at 1.2 health per step. Spray damages once per shot. The extinguisher removes nearby fires and burning civilians. Molotov and creeping fires ignite civilians instead of applying blast damage.
+The flamethrower, spray can and extinguisher now emit `CShotInfo` particles: speed per native 50 Hz step, lifespan in milliseconds, `ms_afRandTable` spread, SLOWDOWN (0.96 per step) and RANDSPEED, with the original squared-distance-versus-range test preserved. Flames set civilians on fire for 7 s (`CTaskComplexOnFire` 0.5 damage per step) and have a [one-in-four chance](FINALE_ESCAPE.md) per shot to attempt ground ignition ahead; cars within 4 m burn at 1.2 health per step. Spray damages once per shot. The extinguisher removes nearby fires and burning civilians. Molotov and creeping fires ignite civilians instead of applying blast damage.
 
 ## Stealth kills
 
 The knife's melee row names the `stealth_kn` group. While aiming with the knife at a standing, unhurried civilian within 2.5 m whose facing points away (`CPedIntelligence::TestForStealthKill`), CJ blends `KILL_Partial`; attacking after a 1/16 s blend (`m_BlendAmount > 0.5` at blend delta 8) starts `CTaskSimpleStealthKill`. CJ plays `KILL_Knife_Player` and closes to one metre at up to 0.05 m per native step; the victim turns away, plays `KILL_Knife_Ped_Damage`, then dies with `KILL_Knife_Ped_Die`. Input is locked for the kill clip. The damage-response calculator and stealth-kill sound are not reversed/mapped.
 
 ## Drive-by firing
+
+[Script weapon selection](STOWAWAY.md#what-the-weapon-command-changes)
+now follows the driver's entry and exit path. Only a drive-by gun swap
+creates a saved weapon. The Stowaway tests cover both starting inventories.
 
 Scripted riders use the held instant-hit weapon's data, model and ammunition.
 The [native PC task](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Tasks/TaskTypes/TaskSimpleGangDriveBy.cpp#L741-L813)
@@ -69,8 +73,8 @@ the task. A dead target also ends it; a deleted target leaves the original
 coordinates as a world point. The initially blocked sight check samples
 building collision after a randomized delay under a second, ignores
 see-through surfaces, and caches the result for roughly two seconds.
-Point targets skip the ray; group and ambient drive-bys keep their prior
-targeting behavior.
+Point targets skip the ray. [Automatic reactions](QUAD_CHASE.md) retain an
+available pedestrian handle. An ambient target without a handle uses a moving point.
 
 For an actual instant-hit round, the native task passes an explicit world
 point only when the script supplied a nonzero offset. With a zero-offset

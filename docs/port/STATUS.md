@@ -1,10 +1,304 @@
 # Port status
 
-The 2026-12-19 [static census](CENSUS.md) against gta-reversed `7beed6d04d` covers 1,570 commands at 416,669 sites.
-It flags 27 authored commands, zero silent commands, zero skipped commands and zero stops.
-The decoder excluded `aaa.scm` after an unknown opcode at offset zero.
-The [engine scan](ENGINE_CENSUS.md) counts 1,759 cited functions among 8,143 reversed hooks.
+[Motorcycle tyre hits](../research/MOTORCYCLE_TYRES.md) now respect cover
+and puncture protection. Crossing the STEAL5 strip on a PCJ-600 bursts
+each tyre once. [Quad handling](../research/QUAD_HANDLING.md) now uses
+each wheel's contact, surface and damage for braking and steering.
+[Bike and quad riders](../research/BIKE_KNOCK_OFF.md) can recover from
+a slow airborne roll. Scripted drivers use all four crash settings.
+
+[Garage doors and repairs](../research/GARAGE_SERVICE.md) now account for
+motorcycles. An open garage retains parked vehicles in a background save.
+The repair command restores full health and Pay ’n’ Spray repaints bikes.
+After [leaving a suspended import](../research/CRANE_VEHICLE_DAMAGE.md)
+and saving at Angel Pine, CJ can place a second order on his return.
+
+[Garage storage](../research/VEHICLE_UPGRADE_RESTORE.md) retains both cars
+while one is downloading and preserves upgrades, remaining nitro and paint.
+A parked mission car keeps its damaged components after a campaign reload.
+
+[Campaign vehicle saves](../research/CAMPAIGN_VEHICLES.md) keep parked
+script vehicles and their original handles across two Angel Pine reloads.
+The Johnson garage approach no longer triggers terrain retries for a
+shallow brush against the same wall.
+
+The [export checks](../research/EASTER_BASIN_EXPORTS.md) cover all 30
+staged deliveries, three campaign reloads and 42 import slots. The ship
+ignores unattended cars with mission occupants. Campaign saves retain an
+outstanding import still owned by the script on the ship and drop stale
+references to released vehicles.
+
+The [dock crane](../research/CRANE_VEHICLE_DAMAGE.md) can lower an imported
+Club onto the dock without crushing it on release. A touch test follows
+the order through pickup, unloading, driver entry and a short drive.
+
+The [Easter Basin import board](../research/EASTER_BASIN_IMPORTS.md)
+survives campaign reloads. Older saves with an active import manager
+recover its board without losing the vehicle list. Touch tests cover
+insufficient funds, a single purchase and returning from Angel Pine.
+
+The 2026-12-24 [vehicle checks](../research/VEHICLE_HEADING_AND_JUMPS.md)
+cover moving vehicles that lost speed when a script turned them,
+the PCJ-600 parked on a slope and the dock's vehicle placement.
+The police bike crossed the gap at Palomino Creek under throttle
+and landed without a terrain warning. The full bank pursuit still
+uses assisted travel.
+
+The 2026-12-24 [camera and Badlands checks](../research/CAMERA_AND_BADLANDS.md)
+cover witness photos, vehicle obstructions, shutter counts across
+reloads and scripted ammunition changes. Photo Opportunity passed
+with assisted travel and aim. The Badlands test starts at a seeded
+Angel Pine save and follows the first Catalina call through the
+robbery choices. The bank payout of $10,000, one photograph and
+29 passes survived the third reload. Physical Android play and an
+unaided campaign run remain open.
+
+The 2026-12-23 [static census](CENSUS.md) against gta-reversed `7beed6d04d` covers 1,570 commands at 416,669 sites.
+It flags 25 authored commands, zero silent commands, zero skipped commands and zero stops.
+All 78 streamed programs decode. The eight bytes in `aaa.scm` match MAIN's global space size and build.
+The [engine scan](ENGINE_CENSUS.md) counts 1,773 cited functions among 8,143 reversed hooks.
 [Script state](../research/SCRIPT_STATE.md), [campaign and world tests](../research/CAMPAIGN_AND_WORLD.md) and [pedestrian event history](../research/PED_EVENT_HISTORY.md) describe the scope of the fixes.
+
+On 2026-12-23 [Up, Up and Away!](../research/UP_UP_AND_AWAY.md)
+passed five assisted browser runs. The last two also kept all five
+casino staff in the correct area. The depot gun has a first-person sight,
+touch and controllers can operate the magnet, and the pilot exits at
+the handoff. [Architectural Espionage](../research/ARCHITECTURAL_ESPIONAGE.md)
+passed with both a camera brought along and one picked up during the mission.
+
+[A Home in the Hills](../research/MANSION_ROOF.md) passed the mansion
+entrance, all 12 room stages and the getaway, then awarded 40 respect.
+[Cut Throat Business](../research/CUT_THROAT_BUSINESS.md) passed the hovercraft
+and kart chases and awarded 50 respect. Both replays used direct
+launch and assisted travel. The mansion replay also assisted aim.
+
+[All four first choices at Catalina’s contact](../research/COUNTRYSIDE_SAVES.md)
+passed separate assisted runs. Each retained its reward through a save,
+answered calls 24 and 15, saved again and entered Body Harvest after
+reload. The [tanker continuation](../research/COUNTRYSIDE_RETURN.md)
+passed Body Harvest, King in Exile, the other three jobs and both races
+with assisted travel. After call 16 the save reopened TRUTH2. The
+[Doherty continuation](../research/DOHERTY.md) cleared the field, reached
+San Fierro and passed Wear Flowers in Your Hair. The reload kept 39 passes
+and 37 progress points. The [next two jobs](../research/SAN_FIERRO_CALLS.md)
+and calls 29 and 31 bring the campaign to Photo Opportunity with 41 passes.
+The test recovers from a mid-call reload. The [rooftop replay](../research/PHOTO_OPPORTUNITY.md)
+keeps one zoom setting through all four close-ups. The disc save reopens
+with 42 passes and 40 progress points. The [Jizzy replay](../research/JIZZY.md)
+saves between the two visits and reloads after the convoy with 43 passes
+and 41 progress points. The timer and rescue failures restart at the club.
+The [courier chase](../research/T_BONE_MENDEZ.md) and [airport rescue](../research/MIKE_TORENO.md#connected-replay)
+reload at 44 and 45 passes. Touch Grab works on foot and on a bike.
+The [garage escort](../research/OUTRIDER.md#connected-replay) and
+[Snail Trail](../research/SNAIL_TRAIL.md#connected-replay) reload at 46 and 47 passes.
+The next contact waits until night to start [Ice Cold Killa](../research/SYND4_VALIDATION.md#connected-replay).
+The save at 48 passes starts [Pier 69](../research/PIER_69.md).
+Ryder boards the Speeder, the boat changes waypoints and the next
+save restores 49 passes. The helipad launcher brings down the
+helicopter in Toreno’s Last Flight. At 50 passes call 34 opens
+Woozie's marker, which starts [Mountain Cloud Boys](../research/MOUNTAIN_CLOUD_BOYS.md).
+The passenger fires on the pursuers and the next save restores 51 passes.
+[Ran Fa Li and Lure](../research/RAN_FA_LI_AND_LURE.md) restore 52 and 53 passes.
+Swimming raised lung capacity to 100 and the night save opened Amphibious Assault.
+The [ship and helicopter replays](../research/AMPHIBIOUS_ASSAULT.md)
+check submerged and surface detection, planting the bug on touch, the
+54-pass reload and the crash that leaves CJ swimming with a knife.
+The [rescue and factory replays](../research/DA_NANG_THANG.md) reach
+56 passes and launch Monster after the ranch save. Touch aim releases
+targets behind solid mission objects and recognizes the target’s own colliders.
+[Monster](../research/MONSTER.md) now builds opposite rear steering gradually.
+The assisted course, timeout and restart tests cover mission 75. The next
+ranch call unlocks Highjack and survives a reload with 57 passes.
+The [Highjack campaign replay](../research/HIGHJACK.md#connected-replay)
+continues through the $7,000 reward and call 43. Mission bikes now settle
+on streamed roads before mounting. The ranch save opens Interdiction.
+The [launcher replay](../research/INTERDICTION.md#connected-replay) uses
+the mission pickups and reloads with 59 passes. The [airstrip purchase](../research/VERDANT_MEADOWS.md)
+now waits for Action or Tab. The 60-pass slot opens flight school after reload.
+[Learning to Fly](../research/FLIGHT_SCHOOL.md) now accepts touch menu
+input and restores the HUD on exit. The ranch slot retains all ten
+grades and 600 flying skill. After an assisted N.O.E. flight, the next
+reload retained its $15,000 reward and launched [Stowaway](../research/STOWAWAY.md).
+The connected route now includes the full runway pursuit, landing after
+the escape, the Las Venturas call, the Black Project jetpack flight to
+the canyon and the Green Goo payout. The ranch save retains two
+permanent jetpack pickups and the airstrip business. Both circuit starts follow the direction
+selected on touch. The left course passed both circuit lessons. The Los
+Santos airport gate opened at 180 skill and stayed closed at 120 on entry.
+Street bribes remove one star per visit
+and slow pickups use the original five or six minute delays. Vehicle steering and camera movement now respond
+to the field effect. The combine now cuts a marked crop and the script
+removes its marker. Alternate orders remain open. Other checks cover a taken vehicle’s respawn timer and the first
+player entry into an unowned vehicle.
+
+[Tanker Commander](../research/TANKER_COMMANDER.md) now freezes the
+cab at delivery while the trailer stays attached. Both assisted runs
+paid $5,000 and started the trucking contact. Four runs of
+[Against All Odds](../research/AGAINST_ALL_ODDS.md) opened the door and
+safe separately, cleared four stars at the respray garage and paid
+$2,000 at the cabin. A separate vehicle test confirmed that charges
+follow a moving surface and explode at its new location.
+
+[Deconstruction](../research/DECONSTRUCTION.md) passed two assisted
+browser replays from outside San Fierro. The bulldozer can now move a
+script-created portable toilet, and the pit opens even when its terrain
+has yet to load. Both replays stage the second push on solid ground, then verify the filled model and mission progress.
+
+[555 We Tip](../research/555_WE_TIP.md) passed three assisted runs,
+including a return to the garage after damage. Both front doors of the
+Merit now have direct approaches on a clear pad. The PC timer starts
+when CJ takes the car. The Android script starts it after the garage.
+
+[Snail Trail](../research/SNAIL_TRAIL.md) passed after the reporter
+could leave carriage two at Market and cleanup could release unused
+train slots. The run assisted CJ's travel and aim. The scheduled train,
+reporter, taxi and mission timers ran under script control.
+
+[Outrider](../research/OUTRIDER.md) passed with the driver and van
+under script control. The phone task now reports the live call, so CJ
+can hang up and collect the mission weapons. Distant drivers can coast
+into their final approach when the road collision has unloaded. The
+garage marker waits for CJ to lower his gun before launching a mission.
+
+[Ice Cold Killa](../research/SYND4_VALIDATION.md) passed with both
+the original car and the alternate delivery scooter. Drivers can flee at
+the wheel. After a scripted exit, armed runners can fire while moving.
+The scooter no longer strikes its own rider during the exit.
+
+[Puncture Wounds](../research/PUNCTURE_WOUNDS.md) passed using keyboard
+stinger input and assisted travel. The driver abandoned the disabled
+target. The script repaired the tyres and created the Wang Cars income
+pickup after delivery.
+
+[Customs Fast Track](../research/CUSTOMS_FAST_TRACK.md) passed three
+assisted runs. The magnet now swings back when the crane stops. Both
+cars placed directly inside open containers kept all 1,000 health
+on reveal in the final run. The Jester earned $10,000 at delivery.
+
+[Fender Ketchup](../research/FENDER_KETCHUP.md) now lets CJ drive
+out under script control. The door advances once per command. The
+assisted handbrake turns filled the scare meter and the handoff paid
+$5,000 and ten respect. A connected replay from Green Goo also
+confirmed the 66-pass ranch save. Loading near a garage previously
+let its temporary doors delete unrelated objects when CJ left the
+area. The browser now resets those handles and recovers the missing
+casino door and poster in affected saves. The next
+[quarry replay](../research/OBJECT_DATA.md#detached-dynamite-in-explosive-situation)
+retained 67 passes and the heist and quarry scripts after saving again.
+
+[You've Had Your Chips](../research/CASINO3.md) passed twice on each
+entry route. The guards now see CJ. Both routes broke nine machines
+and paid $10,000 and 20 respect.
+
+The [connected casino route](../research/CASINO_PROGRESSION.md) reached
+72 passes through Fish in a Barrel and call 48. Slot machines could fill
+all 96 scripts on reentry after Intensive Care. The browser now batches
+distant starts. Two assisted replays completed The Meat Business with
+the touch freezer switch. The [palace wall](../research/PALACE_WALL.md)
+also checks the attacking vehicle, and [the carrier forklift](../research/VERTICAL_BIRD.md#the-last-three-metres)
+keeps deck support until its driver reaches the destination.
+
+[Vertical Bird](../research/VERTICAL_BIRD.md)
+passed three assisted replays through hangar delivery. Scripted pilots
+can dismount, and the Hydra can lock on and fire guided missiles.
+Each run earned $50,000. The flight tests assisted travel and aim.
+Four follow-up runs of the [carrier approach](../research/VERTICAL_BIRD.md#carrier-approach-and-the-sam-panel)
+passed without terrain warnings. All 80 monitored orders mapped to the
+APK script. Of 32 sampled actions, eight were observed before actor removal.
+A later assisted replay waited for both [forklift mechanics](../research/VERTICAL_BIRD.md#forklift-mechanics)
+and verified that the upper forklift drove on the loaded deck. All 23 NPC
+commands mapped and four of eight sampled actions were observed in
+the trace. A [follow-up with the patrol boat fix](../research/VERTICAL_BIRD.md#patrol-boat-and-remote-walks)
+confirmed all four first guard destinations on their assigned decks. The flight
+passed with the opening intact and all 41 monitored commands mapped.
+In the next [alert test](../research/VERTICAL_BIRD.md#alert-posts) both
+guards reached their posts and received the turn orders after the SAM
+sequence. All 49 NPC commands mapped. A [separate test](../research/VERTICAL_BIRD.md#driving-across-the-scene-boundary)
+verified the upper forklift stayed on deck across the streaming boundary.
+Enemy planes use the current vehicle
+velocity to predict their target and run both terrain searches. The [reservoir test](../research/VERTICAL_BIRD.md#reservoir-pursuit)
+now keeps the remote pilot above the ridge. A low pass can still cause
+damage. [N.O.E. pilots](../research/AIRCRAFT_DOGFIGHT.md#close-passes-in-noe)
+can make all four short maneuvers when CJ is flying behind them.
+
+[Territory wars](../research/STORY_TERRITORY.md) now count qualifying
+kills across the script's zone list, exclude the Families from enemy
+strength and preserve the delay before a defensive attack. Assisted
+replays passed Home Coming, Beat Down on B Dup and Grove 4 Life.
+Two of the Grove 4 Life runs completed all six waves.
+[Scripted car placement](../research/SCRIPT_ROAD_PLACEMENT.md) now
+checks both axles after streaming. Home Coming’s police station and
+Ganton transfers passed without terrain overrides in the browser test.
+
+The 561-recording comparison includes passes for 98 of 98
+fixed-key blocks. Of those, 93 cleared scene and order checks. These
+counts combine direct launches, assisted play and older recordings.
+Live Android timing remains unverified. Four [additional recordings](../research/MISSION_BRANCHES.md)
+cover the five missing scene names separately. César's second race earned
+RACE08 and BCES4_2. The WUZI2, MAF4 and DES10 alternates returned control
+without a pass. These branches leave the single-run count unchanged.
+
+| Evidence still needed | Blocks from the comparison |
+| --- | --- |
+| Repeat the territory missions from campaign saves | 104 MANSIO3, 106 GROVE1, 107 GROVE2 |
+| Repeat tournament progression from a normal save with unassisted travel | 35 CPRACE. All [25 assisted wins](../research/MISSION_BRANCHES.md#tournament-controls-and-return) passed. The final prize and replay check seeded the other 24 flags. |
+| Repeat the second César race from normal campaign entry | 48 BCESAR4 |
+
+[César’s first race](../research/MISSION_BRANCHES.md#lowrider-grid-and-race-records)
+now has a separate contact-to-save check. The seeded stage 11 run reached
+all six starting positions, registered CESAR_1 in block 35 and kept the
+record at Ganton. RACE01 also survived a later campaign reload with
+all four contacts. Both runs assisted travel and the latter staged the unlock.
+
+A stall may come from the driver or from the game. The other 37 web
+blocks have no literal pass key. Their success conditions need individual
+checks. The Android package is a modified build. Its scripts and arm64
+library provide static references. The recordings show browser behavior.
+
+[Breaking the Bank](../research/CASINO_ENTRY.md) completed HEIST9
+and awarded $100,000 and 100 respect. The browser replay activates
+both readers, throws the gas canister, raises the roller door with a
+gamepad, detonates a charge and collects the rooftop parachute. Two
+runs waited for all four crew members at the van. Travel,
+aim and parking are assisted. The rooftop jumps and flight remain open.
+
+[Cop Wheels](../research/COP_WHEELS.md) finished HEIST4 with four
+distinct police motorcycles aboard. The Packer starts driving offscreen
+and loaded bikes inherit its motion during dismounts.
+
+On 2026-12-23 the [heist checks](../research/HEIST_APPROACHES.md) finished
+Dam and Blast and Key to Her Heart with assisted travel. The Nevada now
+holds CJ until the jump cue. The script observes his jump before he leaves
+the seat, plays recording 805 and completes cleanup. Recording a casino
+door preserves the outdoor sky. The target's last porch walk took 2.53
+seconds on the repeat, down from 50.43 seconds.
+
+On 2026-12-23 the assisted [Interdiction replay](../research/INTERDICTION.md)
+finished DESERT3, defended the transport, picked up the drop on foot and
+verified the $1,000 award. The station walk stays on the floor. Vehicle
+impacts now respect collision protection and the source of damage.
+The [driving school checks](../research/DRIVING_SCHOOL.md) cover first-visit
+dialogue, second-visit lesson selection and the yard floor. Two assisted
+graduations registered FAR_1 with earlier lessons and travel staged.
+
+On 2026-12-23 the assisted [Highjack replay](../research/HIGHJACK.md)
+finished DESERT2, confirmed Cesar drove the connected tanker after CJ
+stepped out and checked the $7,000 payout. Separate regressions cover
+trailer streaming, replacing and removing tow links, and CJ's FINALEC
+seat-switch animation on the first frame of a ride.
+
+On 2026-12-23 three assisted [Zeroing In replays](../research/ZEROING_IN.md)
+registered `STEAL_1`. Two also verified the $5,000 payout and Wheel Arch
+Angels unlock after a save and reload. Campaign saves now preserve garage
+access, door state and respray settings.
+
+On 2026-12-23 the assisted [Mike Toreno replay](../research/MIKE_TORENO.md)
+finished both scenes, rescued both passengers and registered `FAR_3`. It checks
+the respray, reward, respect and story progress. The historical sweep is unchanged.
+
+On 2026-12-23 three assisted [Local Liquor Store replays](../research/QUAD_CHASE.md)
+registered `CAT_1`. The last two checked the reward and Catalina’s three targets.
+All three used direct launch and staged travel. The older sweep remains below.
 
 The gameplay sweep ran on 2026-10-11 with 480 seconds per mission.
 INTRO2 and SWEET4 were refreshed on 2026-12-03 with the [assisted replays](README.md).
@@ -259,5 +553,5 @@ Per mission: what the static census flags, and what the headless sweep saw. **Re
 
 The [static queue](CENSUS.md) has no remaining commands with reversed handlers.
 Exercise real late-game saves with persistent entity references, additional
-population object classes and train passengers. Check the remaining 27 authored
+population object classes and train passengers. Check the remaining 25 authored
 handlers against executable evidence as it becomes available.

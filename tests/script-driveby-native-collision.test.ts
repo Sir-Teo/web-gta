@@ -391,3 +391,24 @@ test('a timed attached gunner fires from the attachment and stops when the scrip
   expect(gun.ammo).toBe(left);
  }finally{sim.dispose();}
 });
+
+test('an attached gunner fires on the weapon marker and uses the on-foot burst size',()=>{
+ const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+ const car={car:{body}} as any,gun=nativeWeaponInfo(data,29,1)!;
+ const world:ScriptDriveByWorld={...pointOnly,sim,cars:()=>[],hitPed:()=>false,random:()=>0,
+  riderPosition:()=>({x:3,y:4,z:5}),entityTarget:()=>({position:{x:13,y:4,z:5},health:100}),
+  bulletLine:()=>null};
+ try{
+  for(const rate of [40,70]){
+   const attack=newScriptDriveBy({kind:'ped',handle:1,offset:{x:0,y:0,z:0}},Infinity,rate,false);
+   attack.attachedSeconds=Infinity;
+   attack.sight={checkAfterMs:10000,clear:true};
+   const step=(dt:number)=>stepScriptDriveBy(attack,car,gun,1,dt,world);
+   step(gun.loop.fire);
+   expect(attack.shotThisStep).toBe(false);
+   step(.001);
+   expect(attack.shotThisStep).toBe(true);
+   expect(attack.gun.burstLeft).toBe(Math.trunc(4*rate/30)-1);
+  }
+ }finally{sim.dispose();}
+});

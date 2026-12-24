@@ -1,3 +1,4 @@
+import {ScmRuntime} from '../src/engine/ScmRuntime';
 import {readFileSync} from 'node:fs';
 import {expect,test,vi} from 'vitest';
 import {ScmCameraFade} from '../src/engine/ScmCameraFade';
@@ -43,4 +44,20 @@ test('dying or being arrested keeps its own release',()=>{
 test('a script that is no mission leaves the controls as it set them',()=>{
  const {m}=run([...control(0),...wait,...end],{mission:false});
  expect(state(m)).toMatchObject({control:false,safe:true});
+});
+
+test('leaving a mission restores the HUD even without a pending fade, leaving other script exits alone',()=>{
+ const hidden={displayHud:false,displayRadar:false,displayAreaName:false,displayVehicleName:false,
+  hudItemToFlash:3,forceBigMessageAndCounter:true,radarZoom:45,radarShowBlipOnAllLevels:true,hideAllFrontEndMapBlips:true};
+ const restored={displayHud:true,displayRadar:true,displayAreaName:true,displayVehicleName:true,
+  hudItemToFlash:-1,forceBigMessageAndCounter:false,radarZoom:0,radarShowBlipOnAllLevels:false,hideAllFrontEndMapBlips:false};
+ for(const mission of [false,true]){
+  const runtime=new ScmRuntime(script.slice()),game=runtime.game;
+  runtime.start(0,[],{space:new Uint8Array([...wait,...end]),mission});
+  runtime.process(100,20);
+  Object.assign(game,hidden);game.onscreenTimer.paused=true;
+  runtime.process(120,20);
+  expect(game).toMatchObject(mission?restored:hidden);
+  expect(game.onscreenTimer.paused).toBe(!mission);
+ }
 });

@@ -26,6 +26,8 @@ export const SWIM_STOP_TIME=15;
 /** CPed::GetPosition is the ped's origin: the COL bounds run from z −1 to 0.95, so it sits a unit above the feet
  * the simulation tracks. Every native water depth compares against this origin. */
 export const PED_ORIGIN_HEIGHT=1;
+/** CTaskSimpleSwim::ProcessSwimmingResistance, PC 0x68A1D0 and Android 0x68E20C. */
+export const MIN_SWIM_ORIGIN_Z=-69;
 /** Where a ped's origin settles in water without the swim servo (CPed::ProcessBuoyancy against CPhysical gravity
  * 0.008 a step): buoyancy immersion × 1.1 × mass/125 (1.8 dead) balances mass × 0.008 at immersion 1/1.1 (1/1.8),
  * and cBuoyancy's ped immersion is (water − origin + 1)/1.9, so the origin floats 0.727 under alive and 0.056 dead. */
@@ -95,10 +97,12 @@ export function swimRotationTowardSurface(pitch:number,changer:number,origin:num
   const min=.05*.5;
   if(changer>min)changer*=Math.pow(.95,timeStep);
   if(changer<min)changer=Math.min(min,changer+seconds/10);
-  return {pitch:pitch+timeStep*changer,changer};
+  pitch+=timeStep*changer;
+  // The upward turn sets the depth used by the same speed correction as the surface strokes.
+  return {pitch,changer,submergeZ:.2+(.55-.2)*(pitch*4/Math.PI)*.75};
  }
- if(origin-Math.sin(pitch)+.65<=water)return {pitch,changer:decay()};
- changer=Math.min(changer+seconds/10,.05);
+ if(origin-Math.sin(pitch)+.65<=water)changer=decay();
+ else changer=Math.min(changer+seconds/10,.05);
  return {pitch:pitch+timeStep*changer,changer};
 }
 

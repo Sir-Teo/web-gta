@@ -63,7 +63,8 @@ than the native root-motion corrections and 0.99–1.01 distance gate. The nativ
 limit is represented at the browser's thirty-Hz AI cadence. Slopes, collision interruptions,
 every animation interaction and exact peer timing remain unverified. Hand-signal/finger
 model steps and speech are not integrated here; SYN5's mission ped types have no gang hand
-signal. Full SYN5 completion and retail pose/timing parity remain unverified.
+signal. The [connected replay](PIER_69.md) covers SYN5 completion.
+Retail pose and timing parity remain unverified.
 
 ## Checks
 

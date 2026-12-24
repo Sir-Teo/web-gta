@@ -2,11 +2,20 @@ import type {FireTarget} from './nativeFire';
 import type {Vec3} from '../core/math';
 import {nativeDistanceSquared2D} from '../core/nativeDistance';
 
+export const MAX_FIRE_GENERATIONS=999999,MISSION_CLEANUP_FIRE_GENERATIONS=99999;
+// CFireManager compares the signed byte request with the full Int32 limit,
+// then stores the result in CFire's signed byte (Android arm64 0x4943e8).
+export function fireGenerations(requested:number,limit:number){
+ return Math.min(requested<<24>>24,limit)<<24>>24;
+}
+
 /** The interpreter and live fire pool both expose CFireManager's non-script queries. */
 export interface ScriptFireRecord {
  key:number;position:Vec3;strength:number;generations:number;player?:boolean;target?:FireTarget;
 }
 export interface FireQueries {
+ maxGenerations?:number;
+ removeAllScriptFires?():void;
  releaseScriptFires?(records:readonly ScriptFireRecord[]):void;
  numFiresInRange(point:Pick<Vec3,'x'|'y'>,radius:number):number;
  numFiresInArea(min:Vec3,max:Vec3):number;

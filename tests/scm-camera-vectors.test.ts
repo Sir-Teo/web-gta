@@ -89,11 +89,12 @@ describe('the offset from a ped, and what one ped can see',()=>{
  });
 
  test('spotting another ped is asked of the pair the command names',()=>{
-  const asked:number[][]=[];
-  const world={pedCanSeePed:(handle:number,other:number)=>{asked.push([handle,other]);return handle===1;}};
+  const asked:[number,number,string][]=[];
+  const world={pedCanSeePed:(handle:number,other:number,mode:string)=>{asked.push([handle,other,mode]);return handle===1;}};
   expect(run(new ScmGameState(),world,0,instruction(scmOpcode('HAS_CHAR_SPOTTED_CHAR'),[int(1),int(2)])).condition).toBe(true);
   expect(run(new ScmGameState(),world,0,instruction(scmOpcode('HAS_CHAR_SPOTTED_CHAR'),[int(3),int(2)])).condition).toBe(false);
-  expect(asked).toEqual([[1,2],[3,2]]);
+  expect(run(new ScmGameState(),world,0,instruction(scmOpcode('HAS_CHAR_SPOTTED_CHAR_IN_FRONT'),[int(1),int(3)])).condition).toBe(true);
+  expect(asked).toEqual([[1,2,'targeting'],[3,2,'targeting'],[1,3,'inFront']]);
  });
 });
 

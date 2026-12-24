@@ -1,8 +1,11 @@
-import {expect} from '@playwright/test';
-import {test,recordScenario,scenarioTimeout} from './recordScenario';
+import {casino,visitCaligulas} from './fourDragons';
+import {campaign,checkpoint,loadCountryside} from './countryside';
+import {expect,type Page,type TestInfo} from '@playwright/test';
+import {test,finishScenario,recordScenario,scenarioTimeout} from './recordScenario';
 import {STAT_CITY_UNLOCKED,STAT_FLYING_SKILL,STAT_PROGRESS_MADE,STAT_RESPECT_MISSION} from '../../src/engine/ScmGameState';
 import {endStoryMission,stopDrawing} from './freeRoam';
 
+const statIds={city:STAT_CITY_UNLOCKED,flying:STAT_FLYING_SKILL,progress:STAT_PROGRESS_MADE,respect:STAT_RESPECT_MISSION};
 for(const skipBoarding of [false,true]){
 const title=skipBoarding?'CASINO9 restores cabin controls after skipping the boarding scenes'
  :'CASINO9 runs the offshore boarding, cabin and return flight through mission pass';
@@ -12,7 +15,6 @@ test(title,async({page},testInfo)=>{
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
  await endStoryMission(page);
- const statIds={city:STAT_CITY_UNLOCKED,flying:STAT_FLYING_SKILL,progress:STAT_PROGRESS_MADE,respect:STAT_RESPECT_MISSION};
  if(skipBoarding)await stopDrawing(page);
  if(!skipBoarding)await recordScenario(page,91,'Staged flight positions and cabin kills via killPed with original boarding and return triggers');
  const initial=await page.evaluate(({city,flying,progress,respect})=>{
@@ -24,6 +26,31 @@ test(title,async({page},testInfo)=>{
   return rewards;
  },statIds);
 
+ await freefall(page,testInfo,initial,skipBoarding,false);
+ expect(errors).toEqual([]);
+});
+}
+
+test.describe('Caligula’s after call 48',()=>{
+ test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
+ test('the signed partnership leads to Freefall and the saved jet reward',async({page},info)=>{
+  const slot=process.env.SWEEP_FREEFALL_FROM;
+  test.skip(!slot,'Supply the ranch save after Fish in a Barrel and call 48');
+  test.setTimeout(350000);
+  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+  const before=await loadCountryside(page,slot!);
+  expect(before.pass).toBe('CASINO7');
+  await visitCaligulas(page,91,'Call 48 save. Assisted travel, plane boarding, interception, aim, landing and opening scene skip.');
+  await freefall(page,info,{...before,money:before.cash},false,true);
+  await finishScenario(page);
+  await checkpoint(page,info,'freefall',(await casino(page)).ranch);
+  expect(await campaign(page)).toMatchObject({pass:'CASINO9',passes:before.passes+1,progress:before.progress+1,respect:before.respect+30,cash:before.cash+15000});
+  expect(await casino(page)).toMatchObject({stage:8,marker:0,threads:[1,1]});
+  expect(errors).toEqual([]);
+ });
+});
+
+async function freefall(page:Page,testInfo:TestInfo,initial:{progress:number;respect:number;money:number},skipBoarding:boolean,connected:boolean){
  const inspect=()=>page.evaluate(()=>{
   const game=(window as any).__game,mission=game.missionForProfiling(),{runtime}=mission;
   if(!(window as any).__recordScenario&&runtime.game.cutscene.running)game.skipCutscene();
@@ -68,13 +95,28 @@ test(title,async({page},testInfo)=>{
  },{timeout:5000}).toEqual({enabled:true,failures:0,offshore:true});
  await page.evaluate(handle=>(window as any).__game.missionForProfiling().runtime.world.setVehicleCoordinates(handle,1465,4950,212),plane);
  await expect.poll(async()=>(await inspect()).ring).toBeGreaterThan(0);
- // The ring moves on with the jet: read it and put the plane there in one go.
- await page.evaluate(plane=>{
-  const {runtime}=(window as any).__game.missionForProfiling(),{world}=runtime;
-  const locals=runtime.active.find(({thread}:any)=>thread.name==='CASINO9').thread.locals,at=(i:number)=>locals.getFloat32(i*4,true);
-  world.setVehicleCoordinates(plane,at(59),at(60),at(61)-3);
-  world.setVehicleHeading(plane,180);
- },plane);
+ // Follow the moving target for one script update at the wrong heading
+ // and one with the right heading outside the PC four-unit tolerance.
+ const lineUp=(dx:number,dy:number,heading:number,speed:number)=>page.evaluate(({plane,dx,dy,heading,speed})=>{
+  const g=(window as any).__game,{runtime:r}=g.missionForProfiling(),w=r.world;
+  const locals=r.active.find(({thread}:any)=>thread.name==='CASINO9').thread.locals,at=(i:number)=>locals.getFloat32(i*4,true);
+  w.setVehicleCoordinates(plane,at(59)+dx,at(60)+dy,at(61)-3);
+  w.setVehicleHeading(plane,heading);
+  w.setVehicleForwardSpeed(plane,speed);
+  return {ringY:at(60),position:w.vehiclePosition(plane),heading:w.vehicleHeading(plane)};
+ },{plane,dx,dy,heading,speed});
+ if(connected){
+  for(const [dx,heading] of [[0,0],[12,180]]){
+   const attempt=await lineUp(dx,0,heading,0);
+   console.log('Miss',attempt);
+   await expect.poll(async()=>{const s=await inspect();return s.boarding||s.ringY<attempt.ringY;},{intervals:[40]}).toBe(true);
+   expect(await inspect()).toMatchObject({boarding:false,control:true,vehicle:plane});
+  }
+  // Start ahead of the marker and let the faster jet close the gap.
+  const approach=await lineUp(0,-13,180,22);
+  expect(approach.ringY-approach.position.y).toBeGreaterThan(10);
+  console.log('Approach',approach);
+ }else await lineUp(0,0,180,0);
  await expect.poll(inspect,{timeout:15000}).toMatchObject({boarding:true,control:false,audio:16200,paused:false,gaveUp:[]});
  const boarding=await inspect();
  if(skipBoarding){
@@ -95,15 +137,50 @@ test(title,async({page},testInfo)=>{
  },{timeout:50000}).toEqual({ready:true,cabinActors:4,onFoot:true,sceneArea:1,paused:false,gaveUp:[],skipped:[]});
  if(skipBoarding){
   expect((await inspect()).clock-attached.clock).toBeLessThan(6000);
-  expect(errors).toEqual([]);return;
+  return;
  }
 
- // The script has issued the four cabin actors' first orders. Stage the fight outcomes from here.
+ // Direct starts isolate the transfer. The campaign uses the pistol provided by the script.
  const {cabinActors}=await inspect();
- const defeat=(handles:number[])=>page.evaluate(handles=>{
-  const mission=(window as any).__game.missionForProfiling();
-  for(const handle of handles)if(mission.peds.exists(handle)&&!mission.peds.isDead(handle))mission.runtime.world.killPed(handle);
- },handles);
+ const defeat=async(handles:number[])=>{
+  if(connected){
+   await page.screenshot({path:testInfo.outputPath(handles.length>1?'cabin.png':'pilot.png')});
+   let last=0,taps=0;
+   await expect.poll(async()=>{
+    const shot=await page.evaluate(handles=>{
+     const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+     const alive=handles.filter(h=>m.peds.exists(h)&&!m.peds.isDead(h));
+     if(!alive.length)return;
+     const gun=g.weapons(),view=g.render(),eye=view.camera.position;
+     const targets=alive.map(h=>m.peds.entity(h));
+     const state={time:g.gameTimeMs(),hp:g.sim.player.health,weapon:w.pedActiveWeapon(1)?.type,mode:gun.firstPerson,
+      ammo:w.pedWeaponAmmo(1,22),enemies:targets.map(t=>t.health),aim:false};
+     if(state.mode!=='heliCannon'||state.weapon!==22)return state;
+     // Aim only at visible body parts. Cover can block the pistol until a guard stands up.
+     for(const t of targets){
+      for(const {center} of t.view.hitSpheres()){
+       const dx=center.x-eye.x,dy=center.y-eye.y,dz=center.z-eye.z,l=Math.hypot(dx,dy,dz);
+       const hit=gun.ray(eye,{x:dx/l,y:dy/l,z:dz/l},l+.1);
+       if(hit?.collider.handle!==t.collider.handle)continue;
+       view.yaw=Math.atan2(-dx,-dz);
+       view.pitch=Math.atan2(-dy,Math.hypot(dx,dz));
+       return {...state,aim:true};
+      }
+     }
+     return state;
+    },handles);
+    if(shot&&shot.time>last+1200){last=shot.time;console.log('Cabin',JSON.stringify(shot));}
+    if(shot?.aim){await page.getByRole('button',{name:'Fire',exact:true}).tap({timeout:2500});taps++;}
+    return shot;
+   },{timeout:55000,intervals:[100]}).toBeUndefined();
+   expect(taps).toBeGreaterThan(0);
+   return;
+  }
+  await page.evaluate(handles=>{
+   const mission=(window as any).__game.missionForProfiling();
+   for(const handle of handles)if(mission.peds.exists(handle)&&!mission.peds.isDead(handle))mission.runtime.world.killPed(handle);
+  },handles);
+ };
  await defeat(cabinActors);
  await expect.poll(async()=>{
   const state=await inspect();
@@ -133,6 +210,4 @@ test(title,async({page},testInfo)=>{
   passed:'CASINO9',active:false,control:true,progress:initial.progress+1,respect:initial.respect+30,money:initial.money+15000,gaveUp:[],skipped:[],
  });
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.groundAt(1476.219,-1463.623,25)??0),{timeout:15000}).toBeGreaterThan(7);
- expect(errors).toEqual([]);
-});
 }

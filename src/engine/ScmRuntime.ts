@@ -1,3 +1,4 @@
+import {MISSION_CLEANUP_FIRE_GENERATIONS} from '../combat/fireQueries';
 import {androidMissionOrders} from './androidMissionOrders';
 import {wholeFrameMs} from '../core/nativeTimeStep';
 import {MISSION_AUDIO_COUNT} from './ScmMissionAudio';
@@ -197,9 +198,8 @@ export class ScmRuntime {
  }
  /** The thread running its commands now, which the world's commands can ask about (whether it is a mission's). */
  currentThread?:ScmThread;
- /** CMissionCleanup::Process, run as a mission script ends. SA's is unreversed; Vice City's (reVC) is followed for
-  * the state this port keeps, with SA's own lists: the sequences and decision makers a mission made. The host lets
-  * go of the mission's peds, cars and objects and puts the camera back. */
+ /** CMissionCleanup::Process runs on retirement of a mission thread. The host releases
+  * the mission's peds, cars and objects and restores the camera. */
  private missionCleanUp(){
   const g=this.game;
   // CMissionCleanup::Process prefix (iOS 0x1001ca0bc): consume a mission's outstanding fade-out.
@@ -217,10 +217,21 @@ export class ScmRuntime {
   g.widescreenOn=false;
   // CMissionCleanup::Process, iOS 0x1001ca3c4: civilian traffic returns to ordinary model selection.
   g.forceRandomCarModel=-1;
+  // PC Control/script.cpp:302–324 and Android 0x40E3D8–0x40E484. A mission
+  // can end directly from a menu without issuing DISPLAY_HUD 1 (DESERT5).
+  g.hudItemToFlash=-1;
+  g.displayRadar=true;g.displayVehicleName=true;g.displayAreaName=true;
+  g.forceBigMessageAndCounter=false;
+  g.radarZoom=0;g.radarShowBlipOnAllLevels=false;g.hideAllFrontEndMapBlips=false;
+  g.displayHud=true;g.onscreenTimer.paused=false;
   for(let slot=1;slot<=MISSION_AUDIO_COUNT;slot++)g.missionAudio.clear(slot);
   g.releaseWeather();
+  g.fires.setMaxGenerations(MISSION_CLEANUP_FIRE_GENERATIONS,this.world?.worldFires);
   g.playerInfo.policeBackOff=false;g.playerInfo.everybodyBackOff=false;g.playerInfo.canDoDriveBy=true;
   g.pads.resetMissionButtons();
+  // CMissionCleanup::Process, Android 0x40e6a0. Transfer any fires that the
+  // script did not explicitly remove so they can decay under world control.
+  g.fires.clearAllScriptFireFlags(this.world?.worldFires,this.world?.getPlayerChar?.(0));
   g.upsideDownCars.init();g.stuckCars.init();
   g.sequences.cleanUpMissionSequences();g.decisionMakers.cleanUpMissionMakers();
   if(g.introRectangles.missionDictionary)g.introRectangles.removeDictionary();

@@ -36,7 +36,8 @@ import {CHEATS} from './nativeCheats';
 const TRAFFIC_THEME_GROUPS=[['funhouse',33],['ninja',32],['fastTraffic',31],['cheapTraffic',30],['countryTraffic',3],['beachParty',4]] as const;
 import {GangCarRoster} from './nativePedRoster';
 import { trafficDriverBudget, clampBudget } from '../world/popcycle';
-import type {WorldCarGenerator} from '../assets/worldCarGenerators';
+import {ScmCarGenerators} from '../engine/ScmCarGenerators';
+import type {GeneratorTiming,WorldCarGenerator} from '../assets/worldCarGenerators';
 import {WorldTrain,trainCarriageModel} from './WorldTrain';
 import {TRAIN_TYPES,TRAIN_TRACK_FILES,readTrainTrack,stationDistances,type TrainTrack} from './nativeTrainTracks';
 import {trainCurveDerails,type TrainControls,createAmbientTrain,createMissionTrain,nextStation,setTrainCruiseSpeed,setTrainSpeed,skipTrainToAllowedStation,trainStationControl,type NativeTrainCarriage,type TrainLighting} from './nativeTrain';
@@ -47,7 +48,7 @@ import type {loadWorldRoadMaterials} from '../assets/worldRoadMaterials';
 import {detonateStickyBomb} from '../vehicle/nativeCarBomb';
 import {VehiclesOfInterest} from '../vehicle/vehiclesOfInterest';
 import {damagedPositionFrame,EXHAUST_NODE,isValidModForVehicle,REPLACED_COMPONENT_FRAMES,upgradePositionFrame,vehicleModSlot,WHEEL_NODE} from '../vehicle/nativeVehicleUpgrades';
-import {isRemapMaterial,remapColours,remapName} from '../vehicle/nativeVehicleRemap';
+import {isRemapMaterial,remapColours,remapName,unpackStoredPaintjob} from '../vehicle/nativeVehicleRemap';
 import {TexturePool} from '../assets/TexturePool';
 import {MODEL_FLAG} from './nativeDoor';
 import type {ModelTexture} from '../assets/modelTextures';
@@ -179,6 +180,32 @@ export class WorldFleet {
    }
   }
   return false;
+ }
+ /** Physical checks for an unassigned driver (CCarEnterExit::IsVehicleStealable).
+  * CVehicle::CanBeDriven needs a front seat and excludes trailers and RC models. */
+ canTakeVehicle(car:WorldCar|WorldBike){
+  if(car.health<=600||car.onFire||car.upsideDownForCheck())return false;
+  if(car instanceof WorldCar&&(car.isTrailer||car.remoteControlled||car.modelId===441||car.modelId===564))return false;
+  const seat=car instanceof WorldCar?car.seat('left'):car.seat();
+  if(!seat||!(seat.x||seat.y||seat.z))return false;
+  const q=car.car.body.rotation(),up=1-2*(q.x*q.x+q.z*q.z),right=2*(q.x*q.y+q.w*q.z);
+  return up>-.9&&Math.abs(right)<.8;
+ }
+ /** CCarEnterExit::IsClearToDriveAway traces back from 1.5 m ahead of the nose.
+  * Stop at the first hit on the candidate so a wall behind it cannot block entry. */
+ clearToDriveAway(car:WorldCar|WorldBike,buildingBlocks:(ray:RAPIER.Ray,length:number)=>boolean){
+  const {boundsMin,boundsMax}=car.nativeBody,length=(boundsMax.y-boundsMin.y)*.5+1.5;
+  const start=car.worldPoint({x:0,y:length,z:0}),end=car.car.body.translation();
+  const ray=new RAPIER.Ray(start,{x:(end.x-start.x)/length,y:(end.y-start.y)/length,z:(end.z-start.z)/length});
+  let limit=length,blocked=false;
+  this.anyVehicleCollider(start,length,c=>{
+   const t=c.castRay(ray,limit,true);
+   if(t>=0&&t<=limit){
+    limit=t;blocked=c.parent()?.handle!==car.car.body.handle;
+   }
+   return false;
+  });
+  return !blocked&&!buildingBlocks(ray,limit);
  }
  vehicleBlocksRay(ray:RAPIER.Ray,length:number){
   return this.anyVehicleCollider(ray.origin,length,c=>c.intersectsRay(ray,length));
@@ -422,7 +449,7 @@ export class WorldFleet {
    const vehicle=await this.spawnScriptVehicle(model,position,heading).catch(()=>undefined);
    if(!vehicle||!(vehicle instanceof WorldCar||vehicle instanceof WorldBike))return undefined;
    vehicle.missionCar=false;if(vehicle instanceof WorldCar)vehicle.driverless=true;
-   this.carParkCars.add(vehicle);return vehicle;
+   this.carParkCars.add(vehicle);this.markUnowned(vehicle);return vehicle;
   }
   /** VEHICLES.IDE model name of a model id, once the catalog has loaded. */
   modelName(modelId:number){return this.catalog?.definitions.find(v=>v.id===modelId)?.model;}
@@ -564,6 +591,17 @@ export class WorldFleet {
  private pendingGenerators=new Map<string,{record:WorldCarGenerator;cleared:boolean}>();
  /** A live vehicle occupies one parking slot and owns its generator until taken or removed. */
  private generated=new Map<WorldCar|WorldBike|WorldBoat|WorldPlane,string>();
+ // CreateCarForScript supplies an owned vehicle. Traffic, car parks and
+ // generators supply unowned vehicles unless the generator says otherwise.
+ private markUnowned(vehicle:WorldCar|WorldBike|WorldBoat|WorldPlane){
+  vehicle.onFirstPlayerEntry=()=>this.onVehicleTaken?.(vehicle.car.body.handle);
+ }
+ onVehicleTaken?:(handle:number)=>void;
+ private registerGenerated(vehicle:WorldCar|WorldBike|WorldBoat|WorldPlane,record:WorldCarGenerator,now:number){
+  this.generated.set(vehicle,record.id);
+  if(!record.alreadyOwned?.())this.markUnowned(vehicle);
+  this.timing(record.id).nextGenTime=ScmCarGenerators.calcNextGen(now);
+ }
  /** The cars the player has driven (not the traffic's), with the last time he sat in it: the culling's side of CCarCtrl's
   * vehicles of interest, kept from removal for three minutes (PruneVehiclesOfInterest) and then an ordinary abandoned
   * car, removed far off. */
@@ -580,7 +618,20 @@ export class WorldFleet {
  onImpound?:(vehicle:WorldCar|WorldBike)=>void;
  private impoundIfInteresting(vehicle:WorldCar|WorldBike){if(this.isVehicleOfInterest(vehicle))this.onImpound?.(vehicle);this.vehiclesOfInterest.remove(vehicle);}
  /** CCarGenerator's m_nNextGenTime and bWaitUntilFarFromPlayer per record. */
- private generatorState=new Map<string,{nextGen:number;waitFar:boolean}>();
+ private generatorState=new Map<string,GeneratorTiming>();
+ private timing(id:string){
+  let state=this.generatorState.get(id);
+  if(!state){
+   state={nextGenTime:0,waitUntilFarFromPlayer:false};
+   this.generatorState.set(id,state);
+  }
+  return state;
+ }
+ private deferGenerator(id:string,delay:number){
+  const state=this.timing(id);
+  state.nextGenTime=(state.nextGenTime+delay)>>>0;
+  state.waitUntilFarFromPlayer=true;
+ }
  /** CTheCarGenerators::GenerateEvenIfPlayerIsCloseCounter: the start window lets nearby generators fill at once. */
  private closeCounter=GENERATE_EVEN_IF_CLOSE_FRAMES;
  /** Vehicle interest persists through a film. CTheCarGenerators::Process
@@ -689,7 +740,7 @@ export class WorldFleet {
     if(1-2*(q.x*q.x+q.z*q.z)<=.94){car.dispose();return;}
    }
    car.fadeIn();car.otherCar=handle=>this.carByBody(handle);car.otherVehicle=handle=>this.vehicleByBody(handle);
-   car.trafficOrigin=true;car.playerVehicle=()=>this.occupied;car.playerBikeBody=()=>this.occupiedBike?.body.handle;car.waterLevel=this.waterLevel;this.trackCar(car);return car;
+   this.markUnowned(car);car.trafficOrigin=true;car.playerVehicle=()=>this.occupied;car.playerBikeBody=()=>this.occupiedBike?.body.handle;car.waterLevel=this.waterLevel;this.trackCar(car);return car;
  }
  async spawnTrafficMotorcycle(modelId:number,position:{x:number;y:number;z:number},heading:number,canPublish:()=>boolean){
   const catalog=await this.catalogReady;
@@ -702,7 +753,7 @@ export class WorldFleet {
   if(this.blocked([position.x,-position.z,y],bounds))return undefined;
   this.installCustomPlate(assets);
   const bike=new WorldBike(this.sim,this.scene,assets,{...position,y},heading,this.road);
-  bike.waterLevel=this.waterLevel;bike.ambientRider=true;bike.setClumpAlpha(0);this.bikes.add(bike);return bike;
+  bike.waterLevel=this.waterLevel;this.markUnowned(bike);bike.ambientRider=true;bike.setClumpAlpha(0);this.bikes.add(bike);return bike;
  }
  isScriptGround?:(collider:RAPIER.Collider)=>boolean;
  isRoadblockMapGeometry?:(collider:RAPIER.Collider)=>boolean;
@@ -716,14 +767,14 @@ export class WorldFleet {
   return {height:ready?findGroundZForCoord(this.sim.world,x,z,this.isScriptGround):GROUND_Z_FALLBACK,deferred:!ready};
  }
  /** The browser can return a handle before the destination terrain enters the physics world. */
- private clearScriptSpawnSpace(vehicle:WorldCar|WorldBike|WorldBoat|WorldPlane,deferred:boolean,offset:number){
-  if(!deferred){this.clearSpaceFor(vehicle);return;}
-  this.deferScriptVehicleGround(vehicle,offset);
+ private clearScriptSpawnSpace(vehicle:WorldCar|WorldBike|WorldBoat|WorldPlane,deferred:boolean,offset:number,placeOnRoad=false){
+  if(deferred){this.deferScriptVehicleGround(vehicle,offset,undefined,{placeOnRoad});return;}
+  if(placeOnRoad&&(vehicle instanceof WorldCar||vehicle instanceof WorldBike))this.placeScriptVehicleOnRoad(vehicle);
+  this.clearSpaceFor(vehicle);
  }
  /** Keep the vehicle static until the destination is in the physics world. A later move supersedes this one. */
- deferScriptVehicleGround(vehicle:WorldCar|WorldBike|WorldBoat|WorldPlane,offset:number,destination?:DeferredScriptGround,onSettled?:()=>void){
+ private deferScriptPlacement(vehicle:WorldCar|WorldBike|WorldBoat|WorldPlane,place:(at:{x:number;y:number;z:number})=>void){
   const body=vehicle.car.body,start=body.translation();
-  if(destination&&vehicle instanceof WorldCar)vehicle.waitingForCollision=false;
   body.setEnabled(false);
   vehicle.settleSpawnGround=()=>{
    const at=body.translation();
@@ -731,27 +782,50 @@ export class WorldFleet {
    if(stillAtSpawn&&!this.scriptSpawnGroundReady(at.x,at.z))return false;
    vehicle.settleSpawnGround=undefined;
    // A warp or recording can take ownership of the pose before the terrain arrives.
-   if(stillAtSpawn){
-    const ground=destination?(resolveDeferredScriptGround(this.sim.world,destination)??GROUND_Z_FALLBACK):
-     findGroundZForCoord(this.sim.world,at.x,at.z,this.isScriptGround);
-    const pose={x:at.x,y:ground+offset,z:at.z};
-    body.setTranslation(pose,true);
-    if(body.isKinematic())body.setNextKinematicTranslation(pose);
-    this.clearSpaceFor(vehicle);
-    onSettled?.();
-   }
+   if(stillAtSpawn)place(at);
    return true;
   };
+ }
+ /** CCarCtrl::SetCoordsOfScriptCar runs the wheel probes after the teleport.
+  * Only query the destination once its colliders are in the broad phase. */
+ placeScriptVehicleOnRoad(vehicle:WorldCar|WorldBike,afterStream?:()=>void){
+  const p=vehicle.car.body.translation();
+  if(vehicle.frozen||vehicle.recordingSlot>=0)return;
+  // Only a player transfer guarantees a new terrain window. An offscreen AI
+  // car must rejoin its route even if no collision will ever stream here.
+  if(!afterStream){
+   if(this.scriptSpawnGroundReady(p.x,p.z))vehicle.placeOnRoadProperly(this.isScriptGround);
+   return;
+  }
+  if(vehicle instanceof WorldCar)vehicle.waitingForCollision=false;
+  this.deferScriptPlacement(vehicle,()=>{
+   if(!vehicle.frozen&&vehicle.recordingSlot<0)vehicle.placeOnRoadProperly(this.isScriptGround);
+   this.clearSpaceFor(vehicle);
+   afterStream();
+  });
+ }
+ deferScriptVehicleGround(vehicle:WorldCar|WorldBike|WorldBoat|WorldPlane,offset:number,destination?:DeferredScriptGround,placement?:{placeOnRoad?:boolean;onSettled?:()=>void}){
+  if(destination&&vehicle instanceof WorldCar)vehicle.waitingForCollision=false;
+  this.deferScriptPlacement(vehicle,at=>{
+   const ground=destination?(resolveDeferredScriptGround(this.sim.world,destination)??GROUND_Z_FALLBACK):
+    findGroundZForCoord(this.sim.world,at.x,at.z,this.isScriptGround);
+   const pose={x:at.x,y:ground+offset,z:at.z},body=vehicle.car.body;
+   body.setTranslation(pose,true);
+   if(body.isKinematic())body.setNextKinematicTranslation(pose);
+   if(placement?.placeOnRoad&&(vehicle instanceof WorldCar||vehicle instanceof WorldBike))this.placeScriptVehicleOnRoad(vehicle);
+   this.clearSpaceFor(vehicle);
+   placement?.onSettled?.();
+  });
  }
  /** CCarCtrl::CreateCarForScript (0x431F80): the model loaded and the car set down where the script says, with
   * a z at or below the map's low limit dropped to the ground first, lifted off the base of its model, kept from
   * removal, engine off and abandoned. Unlike the traffic spawn it does not refuse a spot that is taken: the original
   * clears the space with CTheScripts::ClearSpaceForMissionEntity rather than declining to make the car. */
- async spawnScriptCar(modelId:number,position:{x:number;y:number;z:number},heading:number,takeComponents?:TakeVehicleExtraSlots,takePlate?:(()=>string|undefined)|null){
+ async spawnScriptCar(modelId:number,position:{x:number;y:number;z:number},heading:number,takeComponents?:TakeVehicleExtraSlots,takePlate?:(()=>string|undefined)|null,placeOnRoad=false,permit?:()=>boolean){
   // Capture the retained read before a same-tick MARK_MODEL_AS_NO_LONGER_NEEDED.
   const catalog=this.catalog??await this.catalogReady;
   const assets=await loadFixedWorldCar(catalog,{modelId,primaryColor:-1,secondaryColor:-1,plateRegion:nativeWeatherRegion(this.sim.player.position.x,-this.sim.player.position.z),raining:this.raining?.()??false,playerColours:this.playerColours()});
-  if(this.disposed)return undefined;
+  if(this.disposed||permit&&!permit())return undefined;
   const ground=this.scriptSpawnGround(position),offset=-assets.collision.bounds.min[2];
   const at={...position,y:ground.height+offset};
   // CreateCarForScript's CTheScripts::ClearSpaceForMissionEntity: SWEET1 makes Sweet's Greenwood where his switched-off
@@ -767,18 +841,20 @@ export class WorldFleet {
   // it. Its doors (m_nDoorLock) are left as they are, CARLOCK_UNLOCKED, for LOCK_CAR_DOORS to change.
   car.missionCar=true;
   if(position.y>MAP_Z_LOW_LIMIT)car.waitForCollision(false);
-  this.clearScriptSpawnSpace(car,ground.deferred,offset);
+  const occupied=this.occupied;
+  if(occupied&&!ground.deferred)car.protectOccupiedSpawn(occupied);
+  this.clearScriptSpawnSpace(car,ground.deferred,offset,placeOnRoad);
   this.trackCar(car);return car;
  }
  /** CCarCtrl::CreateCarForScript for any vehicle the script names: a bike, boat, plane or helicopter goes through
   * its own class, set down the same way as a car (a point at or below the map's low limit dropped to the ground,
   * then lifted off the base of its model) and kept as the mission's. Other kinds (trains are made by
   * CREATE_MISSION_TRAIN) are not built. */
- async spawnScriptVehicle(modelId:number,position:{x:number;y:number;z:number},heading:number,takeComponents?:TakeVehicleExtraSlots,takePlate?:(()=>string|undefined)|null){
+ async spawnScriptVehicle(modelId:number,position:{x:number;y:number;z:number;missionCleanup?:true},heading:number,takeComponents?:TakeVehicleExtraSlots,takePlate?:(()=>string|undefined)|null,placeOnRoad=false,permit?:()=>boolean){
   const catalog=this.catalog??await this.catalogReady,definition=catalog.definitions.find(v=>v.id===modelId);
-  if(!definition||!(PLAYABLE_BIKES[modelId]||PLAYABLE_BOATS[modelId]||PLAYABLE_PLANES[modelId]))return this.spawnScriptCar(modelId,position,heading,takeComponents,takePlate);
+  if(!definition||!(PLAYABLE_BIKES[modelId]||PLAYABLE_BOATS[modelId]||PLAYABLE_PLANES[modelId]))return this.spawnScriptCar(modelId,position,heading,takeComponents,takePlate,placeOnRoad,permit);
   const assets=PLAYABLE_BIKES[modelId]?await loadFixedWorldBike(catalog,{modelId,primaryColor:-1,secondaryColor:-1}):await catalog.load(modelId);
-  if(this.disposed)return undefined;
+  if(this.disposed||permit&&!permit())return undefined;
   const bounds=assets.collision?.bounds;if(!bounds)return undefined;
   const ground=this.scriptSpawnGround(position);
   // CreateCarForScript: ClearSpaceForMissionEntity for a bike, boat or aircraft too.
@@ -789,7 +865,16 @@ export class WorldFleet {
    const offset=-bikeRestBottom(b.model,b.wheelFrames,bounds.min[2],b.vehicle.frontWheelSize,b.vehicle.rearWheelSize);
    const bike=new WorldBike(this.sim,this.scene,b,{...position,y:ground.height+offset},heading,this.road);
    bike.missionCar=true;bike.waterLevel=this.waterLevel;
-   this.clearScriptSpawnSpace(bike,ground.deferred,offset);this.bikes.add(bike);return bike;
+   // CMissionCleanup::CheckIfCollisionHasLoadedForMissionObjects (PC 0x4652D0,
+   // Android 0x40DED4) settles a bike after CREATE_CAR and SET_CAR_HEADING.
+   // Otherwise a parked bike can sleep inside the road until a rider wakes it.
+   if(position.missionCleanup&&bike.isBike){
+    this.clearScriptSpawnSpace(bike,ground.deferred,offset,ground.deferred);
+    if(!ground.deferred)this.deferScriptPlacement(bike,()=>{
+     if(!bike.frozen&&bike.recordingSlot<0&&!bike.body.isKinematic())bike.placeOnRoadProperly(this.isScriptGround);
+    });
+   }else this.clearScriptSpawnSpace(bike,ground.deferred,offset,placeOnRoad);
+   this.bikes.add(bike);return bike;
   }
   const colours=rotatedColours(catalog,assets.vehicle.model);
   if(PLAYABLE_BOATS[modelId]){
@@ -807,13 +892,13 @@ export class WorldFleet {
  paintGrid(){return this.catalog?carPaintGrid(this.catalog.colors.palette):[];}
  paintColour(index:number){return this.catalog&&carPaintRgb(this.catalog.colors.palette,index);}
  /** CHANGE_CAR_COLOUR and SET_EXTRA_CAR_COLOURS each write one pair. */
- recolourCar(car:WorldCar,primary:number,secondary:number,first:0|2=0){
+ recolourCar(car:WorldCar|WorldBike,primary:number,secondary:number,first:0|2=0){
   return this.paintCar(car,[primary,secondary],first);
  }
  /** A Pay 'n' Spray's new paint (CGarage::Update's respray, iOS 0x1001b4c30): ChooseVehicleColour once, and the car
   * takes the colours when any of its four differs. (re3's III and VC case asked again up to ten times for new main
   * colours; SA does not.) True when they changed. */
- resprayCar(car:WorldCar){
+ resprayCar(car:WorldCar|WorldBike){
   const catalog=this.catalog;if(!catalog)return false;
   const model=car.assets.vehicle.model,count=carColorVariationCount(catalog.colors,model),before=car.assets.colourIndices;
   const variation=count?catalog.colourRotation.choose(model,count):0,chosen=chooseVehicleColors(catalog.colors,model,variation);
@@ -825,10 +910,11 @@ export class WorldFleet {
  /** CStoredCar::RestoreCar (iOS 0x1001b7f20): a hideout's kept car or bike made again where it stood, at its stored
   * place and turn, with no ClearSpaceForMissionEntity (it is not a script's), RANDOM_VEHICLE and abandoned, its paint
   * back. Undefined once the fleet is gone or for a boat or aircraft (no hideout keeps one). */
- async restoreStoredVehicle(stored:Pick<StoredCar,'model'|'colours'|'components'>,at:{x:number;y:number;z:number},rotation:{x:number;y:number;z:number;w:number},placeOnRoad=false){
+ async restoreStoredVehicle(stored:Pick<StoredCar,'model'|'colours'|'components'|'mods'|'paintjob'>,at:{x:number;y:number;z:number},rotation:{x:number;y:number;z:number;w:number},placeOnRoad=false){
   const {model:modelId,colours,components}=stored;
   const catalog=await this.catalogReady;
-  if(PLAYABLE_BOATS[modelId]||PLAYABLE_PLANES[modelId]||!catalog.definitions.some(v=>v.id===modelId))return undefined;
+  const definition=catalog.definitions.find(v=>v.id===modelId);
+  if(!definition||PLAYABLE_BOATS[modelId]||PLAYABLE_PLANES[modelId])return undefined;
   let vehicle:WorldCar|WorldBike;
   if(PLAYABLE_BIKES[modelId]){
    const paint=colours[0]>=0&&colours[1]>=0&&catalog.colors.palette[colours[0]]&&catalog.colors.palette[colours[1]];
@@ -837,7 +923,17 @@ export class WorldFleet {
    this.installCustomPlate(assets);
    const bike=new WorldBike(this.sim,this.scene,assets,at,0,this.road);bike.waterLevel=this.waterLevel;this.bikes.add(bike);vehicle=bike;
   }else{
-   const assets=await loadFixedWorldCar(catalog,{modelId,primaryColor:-1,secondaryColor:-1,plateRegion:nativeWeatherRegion(at.x,-at.z),raining:this.raining?.()??false,playerColours:this.playerColours()});
+   // A failed download must leave the stored slot available for retry. Wait before publishing a live car.
+   const {upgrades}=catalog,parts=new Set(stored.mods);
+   for(const id of stored.mods??[]){
+    const linked=upgrades.linkedPart(id);if(linked!==undefined)parts.add(linked);
+   }
+   const name=remapName(upgrades.remapsOf(definition.model),unpackStoredPaintjob(stored.paintjob??255));
+   const [assets]=await Promise.all([
+    loadFixedWorldCar(catalog,{modelId,primaryColor:-1,secondaryColor:-1,plateRegion:nativeWeatherRegion(at.x,-at.z),raining:this.raining?.()??false,playerColours:this.playerColours()}),
+    name?upgrades.remapTexture(name):undefined,
+    ...Array.from(parts,id=>upgrades.partAsset(id))
+   ]);
    if(this.disposed)return undefined;
    assets.componentsToUse=components;
    this.installCustomPlate(assets);
@@ -864,9 +960,9 @@ export class WorldFleet {
  private readonly remapOriginals=new WeakMap<object,unknown>();
  /** CVehicle::SetRemap (iOS 0x1004763c4) and CVehicle::PreRender's remap: the model's paintjob `index` (-1, or one
   * past its remaps, takes it off), its dictionary read and its texture put on every remappable material
-  * (SetEditableMaterialsCB), the primary colour then white unless bDontSetColourWhenRemapping (not kept here).
+  * (SetEditableMaterialsCB), the primary colour then white unless bDontSetColourWhenRemapping protects a garage restore.
   * GetRemapIndex answers the new index at once rather than once the dictionary has loaded. */
- setRemap(car:WorldCar,index:number){
+ setRemap(car:WorldCar,index:number,keepColours=false){
   const catalog=this.catalog;if(!catalog)return;
   const name=remapName(catalog.upgrades.remapsOf(car.assets.vehicle.model),index);
   car.paintjob=name?index:-1;
@@ -874,7 +970,7 @@ export class WorldFleet {
   void catalog.upgrades.remapTexture(name).then(texture=>{
    if(car.disposed||car.paintjob!==index||!texture)return;
    this.applyRemap(car,texture);
-   const indices=car.assets.colourIndices;if(indices)this.paintCar(car,remapColours(indices));
+   const indices=car.assets.colourIndices;if(indices&&!keepColours)this.paintCar(car,remapColours(indices));
   }).catch(()=>{});
  }
  private applyRemap(car:WorldCar,texture:ModelTexture|undefined){
@@ -962,7 +1058,7 @@ export class WorldFleet {
  }
  /** Keep the script indices and displayed paint in sync. Missing or invalid
   * entries leave the old colour intact, including during a partial repaint. */
- paintCar(car:WorldCar,indices:readonly number[],first:0|2=0){
+ paintCar(car:WorldCar|WorldBike,indices:readonly number[],first:0|2=0){
   const palette=this.catalog?.colors.palette,colors=car.assets.colors;if(!palette||!colors)return false;
   const rows:[...typeof colors]=[...colors];
   const before=car.assets.colourIndices,kept=before&&[...before] as [number,number,number,number];
@@ -1121,7 +1217,15 @@ export class WorldFleet {
  /** Dev: the last clearSpaceFor result. */
  lastClear?:{cars:number;peds:number;center:RAPIER.Vector;half:RAPIER.Vector};
  /** Seated mission peds and unfinished enter/leave tasks are tracked by the host. */
- vehicleClearanceProtected?:(vehicle:FleetVehicle)=>boolean;
+ vehicleClearanceProtected?:(vehicle:FleetVehicle,clear?:'area'|'box'|'query')=>boolean;
+ /** The random-car commands test CVehicle::CanBeDeleted before handing
+  * a vehicle to another script. NO_SAVE changes ownership handling only.
+  * A released car can still have mission occupants or a seat in transition. */
+ scriptCarCandidate(v:WorldCar|WorldBike,model:number,includeLaw:boolean){
+  if(v.disposed||v.missionCar||v.playersVehicle||model>=0&&v.modelId!==model)return false;
+  if(!includeLaw&&(v instanceof WorldCar?v.lawEnforcer:v.modelId===523&&v.ambientRider))return false;
+  return !this.vehicleClearanceProtected?.(v,'query');
+ }
  /** CTheScripts::ClearSpaceForMissionEntity (iOS 0x1001dfb5c) gathers candidates around the requested point,
   * then tests the entities' current collision models with suspension lines disabled. */
  clearSpaceFor(entity:FleetVehicle|RAPIER.RigidBody,point?:RAPIER.Vector){
@@ -1187,14 +1291,15 @@ export class WorldFleet {
  }
  /** CWorld::ClearExcitingStuffFromArea preserves cars in safehouse garages. */
  clearCarsInArea(point:{x:number;z:number},radius:number){
-  return this.clearVehiclesMatching(at=>Math.hypot(at.x-point.x,at.z-point.z)<radius,true);
+  // The garage test is by position, including motorcycles and pending generator placements.
+  return this.clearVehiclesMatching('area',at=>Math.hypot(at.x-point.x,at.z-point.z)<radius&&!this.insideHideOutGarage?.(at));
  }
  /** CWorld::ClearCarsFromArea (CLEAR_AREA_OF_CARS), in renderer coordinates. */
  clearCarsInBox(a:{x:number;y:number;z:number},b:{x:number;y:number;z:number}){
   const lo={x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),z:Math.min(a.z,b.z)},hi={x:Math.max(a.x,b.x),y:Math.max(a.y,b.y),z:Math.max(a.z,b.z)};
-  return this.clearVehiclesMatching(at=>at.x>=lo.x&&at.x<=hi.x&&at.y>=lo.y&&at.y<=hi.y&&at.z>=lo.z&&at.z<=hi.z,false);
+  return this.clearVehiclesMatching('box',at=>at.x>=lo.x&&at.x<=hi.x&&at.y>=lo.y&&at.y<=hi.y&&at.z>=lo.z&&at.z<=hi.z);
  }
- private clearVehiclesMatching(contains:(at:{x:number;y:number;z:number})=>boolean,keepGarages:boolean){
+ private clearVehiclesMatching(clear:'area'|'box',contains:(at:{x:number;y:number;z:number})=>boolean){
   this.clearPendingGenerators(contains);
   let removed=0;
   for(const pool of [this.cars,this.bikes,this.boats,this.planes]){
@@ -1203,7 +1308,10 @@ export class WorldFleet {
     if(vehicle instanceof WorldPlane&&vehicle.entryBusy)continue;
     const at=vehicle.car.body.translation();
     if(!contains(at))continue;
-    if(vehicle instanceof WorldCar&&(vehicle.locked||keepGarages&&this.insideHideOutGarage?.(at)))continue;
+    if(vehicle instanceof WorldCar&&vehicle.locked)continue;
+    if('playersVehicle' in vehicle&&vehicle.playersVehicle||this.vehicleClearanceProtected?.(vehicle,clear))continue;
+    // Both native area clears skip a boat in contact with the player, even away from the helm.
+    if(vehicle instanceof WorldBoat&&vehicle.playerAboardOrTouching())continue;
     if(vehicle instanceof WorldCar||vehicle instanceof WorldBike)this.impoundIfInteresting(vehicle);
     this.removeVehicle(vehicle);
     removed++;
@@ -1214,7 +1322,28 @@ export class WorldFleet {
  /** A generator whose own model is the hot-dog van made one (CCarGenerator::DoInternalProcessing adds its vendor). */
  onHotdogVan?:(car:WorldCar)=>void;
  removeTrafficCar(car:WorldCar){if(car.trafficOrigin&&this.cars.delete(car))car.dispose();}
- setGenerators(records:readonly WorldCarGenerator[]){this.records=records;}
+ setGenerators(records:readonly WorldCarGenerator[]){
+  // A restored script can remove or replace slots while their assets load.
+  // Keep IPL timers and rebind the live script records by identity.
+  const previous=this.records;
+  this.records=records;
+  for(const old of previous)if(old.timing)this.generatorState.delete(old.id);
+  for(const record of records)if(record.timing)this.generatorState.set(record.id,record.timing);
+  const replaced=new Set<string>();
+  for(const old of previous){
+   if(!old.timing||old.timing===this.generatorState.get(old.id))continue;
+   replaced.add(old.id);
+   this.randomModels.delete(old.id);
+   this.failures.delete(old.id);
+  }
+  if(!replaced.size)return;
+  for(const [vehicle,id] of this.generated){
+   if(!replaced.has(id))continue;
+   this.generated.delete(vehicle);
+   const riding=vehicle instanceof WorldBoat?vehicle.occupied:vehicle.playersVehicle;
+   if(!riding&&!vehicle.missionCar&&vehicle!==this.remoteVehicle)this.removeVehicle(vehicle);
+  }
+ }
   get entryPlane(){for(const plane of this.planes)if(plane.entryBusy)return plane;return undefined;}
   get occupiedPlane(){return this.planePool.occupied;}
   /** The nearest plane; `forEntry` passes over one a script took out of the player's consideration. */
@@ -1281,7 +1410,7 @@ export class WorldFleet {
   const [x,nativeY,nativeZ]=record.position,z=-nativeY;
   if(!inGeneratorRange(this.sim.worldFocus,x,nativeZ,z,boat&&!!this.sphereVisible?.(x,nativeZ,z)))return;
   const bounds=assets.collision?.bounds;if(!bounds)throw new Error('Generated vehicle has no collision bounds.');
-  if(this.blocked(record.position,bounds)){const state=this.generatorState.get(record.id)??{nextGen:0,waitFar:false};this.generatorState.set(record.id,{nextGen:state.nextGen+4,waitFar:true});return;}
+  if(this.blocked(record.position,bounds)){this.deferGenerator(record.id,4);return;}
   const angle=Math.trunc(record.angle*256/(Math.PI*2))*Math.PI*2/256;
   let base:number;
   if(boat&&nativeZ>-100)base=nativeZ;
@@ -1292,7 +1421,7 @@ export class WorldFleet {
   this.installCustomPlate(assets,undefined,record.plateText?.());
   const vehicle=boat?new WorldBoat(this.sim,this.scene,assets as ConstructorParameters<typeof WorldBoat>[2],at,angle,rotatedColours(catalog,assets.vehicle.model)):new WorldBike(this.sim,this.scene,assets as Awaited<ReturnType<typeof loadFixedWorldBike>>,at,angle,this.road);
   vehicle.waterLevel=this.waterLevel;if(vehicle instanceof WorldBoat)this.boats.add(vehicle);else this.bikes.add(vehicle);
-  this.generated.set(vehicle,record.id);
+  this.registerGenerated(vehicle,record,now);
  }
  /** Place a bike at a supplied point, on the surface near its reference height. */
  async spawnBike(modelId:number,x:number,z:number,heading:number,height?:number){
@@ -1345,7 +1474,11 @@ export class WorldFleet {
   }
   for(const [car,id] of this.generated){
    // CCarGenerator::Process: the player took the car, so the generator waits a minute and until he is far away.
-   if(car.occupied||car.disposed){this.generated.delete(car);if(car.occupied){this.generatorState.set(id,{nextGen:(this.generatorState.get(id)?.nextGen??now)+GENERATOR_TAKEN_WAIT_MS,waitFar:true});this.randomModels.delete(id);}continue;}
+   if(car.occupied||car.disposed){
+    this.generated.delete(car);
+    if(car.occupied){this.deferGenerator(id,GENERATOR_TAKEN_WAIT_MS);this.randomModels.delete(id);}
+    continue;
+   }
    if(!(car instanceof WorldCar))continue;
    const at=car.car.body.translation();
    if(!inGeneratorRange(focus,at.x,at.y,at.z)&&!this.keepConvoyVehicle?.(car)&&this.canChangePopulation(at,6))this.removeVehicle(car);
@@ -1390,14 +1523,14 @@ export class WorldFleet {
    if((record.position[2]<950)!==outside)return false;
    // A script generator runs only while its count is not 0 (off until SWITCH_CAR_GENERATOR turns it on).
    if(record.generateCount&&record.generateCount()===0)return false;
-   const state=this.generatorState.get(record.id)??{nextGen:0,waitFar:false};
+   const state=this.generatorState.get(record.id);
    // The start window lets a generator spawn whatever its timer says.
-   if(state.nextGen>now&&this.closeCounter===0)return false;
+   if(state&&state.nextGenTime>now&&this.closeCounter===0)return false;
    const flags=generatorFlags(record.flags);
    // A boat generator the camera sees is in range out to 240 units (CheckIfWithinRangeOfAnyPlayers' bVisible).
    const boatVisible=!!PLAYABLE_BOATS[record.modelId]&&!!this.sphereVisible?.(record.position[0],record.position[2],-record.position[1]);
-   const range=generatorInRange({x:p.x-record.position[0],y:-p.z-record.position[1]},p.y-record.position[2],speed,state.waitFar,flags.forceSpawn,this.closeCounter,1,boatVisible);
-   if(range.waitFar!==state.waitFar)this.generatorState.set(record.id,{...state,waitFar:range.waitFar});
+   const range=generatorInRange({x:p.x-record.position[0],y:-p.z-record.position[1]},p.y-record.position[2],speed,state?.waitUntilFarFromPlayer??false,flags.forceSpawn,this.closeCounter,1,boatVisible);
+   if(state)state.waitUntilFarFromPlayer=range.waitFar;
    return range.eligible;
   }).sort((a,b)=>Math.hypot(a.position[0]-p.x,-a.position[1]-p.z)-Math.hypot(b.position[0]-p.x,-b.position[1]-p.z));
   const groundAt=(record:WorldCarGenerator)=>{
@@ -1423,9 +1556,13 @@ export class WorldFleet {
  // INTRO2 switches a generator off and clears the driveway before creating
  // its mission car. A pending model must respect both operations.
  private canPublishGenerator(record:WorldCarGenerator,now:number){
-  if(this.disposed)return false;
-  if(!this.pendingGenerators.get(record.id)?.cleared&&record.generateCount?.()!==0)return true;
-  this.generatorState.set(record.id,{nextGen:now+GENERATOR_TAKEN_WAIT_MS,waitFar:true});
+  if(this.disposed||record.timing&&record.timing!==this.generatorState.get(record.id))return false;
+  // SwitchOff only clears the count. An explicit clear also holds the
+  // driveway vacant while the mission places its own vehicle.
+  if(!this.pendingGenerators.get(record.id)?.cleared)return record.generateCount?.()!==0;
+  const state=this.timing(record.id);
+  state.nextGenTime=now+GENERATOR_TAKEN_WAIT_MS;
+  state.waitUntilFarFromPlayer=true;
   return false;
  }
  private async generateVehicle(chosen:WorldCarGenerator,groundAt:(record:WorldCarGenerator)=>RAPIER.RayColliderHit|null,now:number){
@@ -1437,7 +1574,7 @@ export class WorldFleet {
     const assets=await catalog.load(model);
     if(!this.canPublishGenerator(chosen,now)||!inGeneratorRange(this.sim.worldFocus,x,nativeZ,z))return;
     const plane=this.installPlane(catalog,assets,x,z,chosen.angle,chosen.plateText?.());
-    this.generated.set(plane,chosen.id);
+    this.registerGenerated(plane,chosen,now);
    }else if(PLAYABLE_BIKES[model]||PLAYABLE_BOATS[model]){
     await this.generateBikeOrBoat(chosen,groundAt,now);
    }else{
@@ -1452,7 +1589,7 @@ export class WorldFleet {
     const y=top-hit.timeOfImpact-assets.collision.bounds.min[2];
     if(!inGeneratorRange(this.sim.worldFocus,x,y,z))return;
     // Something stands where the car would go: try again 4 ms on, once the player has been far away.
-    if(this.blocked(chosen.position,assets.collision.bounds)){const state=this.generatorState.get(chosen.id)??{nextGen:0,waitFar:false};this.generatorState.set(chosen.id,{nextGen:state.nextGen+4,waitFar:true});return;}
+    if(this.blocked(chosen.position,assets.collision.bounds)){this.deferGenerator(chosen.id,4);return;}
     const angle=Math.trunc(chosen.angle*256/(Math.PI*2))*Math.PI*2/256;
     this.installCustomPlate(assets,undefined,chosen.plateText?.());
     const car=new WorldCar(this.sim,this.scene,assets,{x,y,z},this.road,angle);car.fadeIn();car.otherCar=handle=>this.carByBody(handle);car.otherVehicle=handle=>this.vehicleByBody(handle);
@@ -1460,14 +1597,17 @@ export class WorldFleet {
     car.waterLevel=this.waterLevel;car.locked=rollDoorLock(chosen.doorLockChance);car.alarmArmed=rollAlarm(chosen.alarmChance);
     const colours=assets.colourIndices;
     if(random&&!random.colours&&colours)random.colours=[colours[0],colours[1]];
-    this.trackCar(car);this.generated.set(car,chosen.id);
-    this.generatorState.set(chosen.id,{nextGen:now+4,waitFar:this.generatorState.get(chosen.id)?.waitFar??false});
+    this.trackCar(car);this.registerGenerated(car,chosen,now);
     if(model===588&&car.modelId===588)this.onHotdogVan?.(car);
    }
   }catch(error){
    if(this.disposed)return;
    this.failures.set(chosen.id,error instanceof Error?error.message:String(error));
-   if(PLAYABLE_PLANES[model])this.generatorState.set(chosen.id,{nextGen:now+GENERATOR_TAKEN_WAIT_MS,waitFar:false});
+   if(PLAYABLE_PLANES[model]){
+    const state=this.timing(chosen.id);
+    state.nextGenTime=now+GENERATOR_TAKEN_WAIT_MS;
+    state.waitUntilFarFromPlayer=false;
+   }
   }finally{
    this.pendingGenerators.delete(chosen.id);
   }
@@ -1509,7 +1649,12 @@ export class WorldFleet {
   if(this.disposed)return undefined;
   const carriages=createMissionTrain(tracks,point,clockwise,type,id=>trainCarriageModel(assets.models.get(id)!));
   const lighting=this.beginTrainLightingStep();
-  for(const c of carriages)c.processControl(tracks,1,nowMs,0,undefined,lighting);
+  for(const c of carriages){
+   c.processControl(tracks,1,nowMs,0,undefined,lighting);
+   // This first projection establishes the pose. SetNewTrainPosition would
+   // otherwise inherit the displacement from the spawn point as motion.
+   c.moveSpeed=[0,0,0];
+  }
   return this.installTrain(carriages,tracks,assets);
  }
  /** CTrain::DoTrainGenerationAndRemoval: cull before the disable gate; creation waits for the selected models. */
@@ -1610,8 +1755,7 @@ export class WorldFleet {
  }
  leaveTrain(at?:{x:number;y:number;z:number}){
   const train=this.occupiedTrain;if(!train)return;
-  const pos=train.body.translation(),right=train.carriage.right,offset=train.nativeBody.boundsMax.x+1;
-  const foot=at??{x:pos.x+right[0]*offset,y:pos.y+train.nativeBody.boundsMin.z+.3,z:pos.z-right[1]*offset};
+  const foot=at??train.exitFoot(this.sim.world);
   this.occupiedTrain=undefined;train.occupied=false;
   this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);
   const p=this.sim.player;p.position={...foot};p.previous={...foot};p.speed=p.verticalSpeed=0;p.grounded=false;

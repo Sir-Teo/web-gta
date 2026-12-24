@@ -18,14 +18,14 @@ test('CPed::SetAmmo and GrantAmmo on the weapons the player holds',()=>{
  const inventory=new WeaponInventory();inventory.strip();
  inventory.give(22,50);
  const magazine=inventory.magazine(22);
- expect(inventory.setTotalAmmo(22,100)).toBe(true);
+ expect(inventory.setScriptAmmo(22,100)).toBe(true);
  expect(inventory.ammo.get(22)).toEqual({clip:magazine,reserve:100-magazine});
  expect(inventory.grantAmmo(22,5)).toBe(true);
  const a=inventory.ammo.get(22)!;expect(a.clip+a.reserve).toBe(105);
  // Less than a clip: all of it loaded.
- inventory.setTotalAmmo(22,3);expect(inventory.ammo.get(22)).toEqual({clip:3,reserve:0});
+ inventory.setScriptAmmo(22,3);expect(inventory.ammo.get(22)).toEqual({clip:3,reserve:0});
  // A weapon he does not have, and fists, are left alone.
- expect(inventory.setTotalAmmo(31,100)).toBe(false);expect(inventory.grantAmmo(31,10)).toBe(false);expect(inventory.setTotalAmmo(0,5)).toBe(false);
+ expect(inventory.setScriptAmmo(31,100)).toBe(false);expect(inventory.grantAmmo(31,10)).toBe(false);expect(inventory.setScriptAmmo(0,5)).toBe(false);
 });
 
 test('a fresh weapon has no shot delay inherited from a removed one',()=>{
@@ -34,4 +34,19 @@ test('a fresh weapon has no shot delay inherited from a removed one',()=>{
  expect(inv.fire()).toBe(true);
  inv.clearWeapon(22);inv.give(22,10);
  expect(inv.fire()).toBe(true);
+});
+
+test('SET_CHAR_AMMO caps the loaded rounds without replacing an empty or partly spent magazine',()=>{
+ const inventory=new WeaponInventory();inventory.strip();inventory.give(22,4);
+ expect(inventory.fire()).toBe(true);
+ inventory.setScriptAmmo(22,250000);
+ expect(inventory.ammo.get(22)).toEqual({clip:3,reserve:99996});
+ inventory.setScriptAmmo(22,1);
+ expect(inventory.ammo.get(22)).toEqual({clip:1,reserve:0});
+ inventory.setScriptAmmo(22,0);inventory.setScriptAmmo(22,20);
+ expect(inventory.ammo.get(22)).toEqual({clip:0,reserve:20});
+ inventory.tick(1);
+ expect(inventory.fire()).toBe(true);
+ const {clip,reserve}=inventory.ammo.get(22)!;
+ expect(clip+reserve).toBe(19);
 });

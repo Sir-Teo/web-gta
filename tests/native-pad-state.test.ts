@@ -68,3 +68,13 @@ test('mission steering follows the phone tilt while driving and preserves a sepa
  expect(sample(-1,undefined,['KeyD'])).toMatchObject({leftStickX:128});
  expect(sample(1,undefined,[],false)).toMatchObject({leftStickX:0,leftStickY:0});
 });
+
+test('Grab presses only the script shoulder button in both package collection modes',()=>{
+ const pads=new ScmPads();
+ for(const mode of ['driving','thirdPerson'] as const){
+  for(const key of ['Grab','','ControlRight']){
+   updateScriptPad(pads,{scriptDown:code=>code===key,scriptMouseMovement:{x:0,y:0},tilt:undefined,stick:undefined,bicycleLean:0},mode,false,false,false);
+   expect(pads.pads[0]).toMatchObject({leftShoulder1:key==='Grab'?255:0,circle:key==='ControlRight'?255:0});
+  }
+ }
+});

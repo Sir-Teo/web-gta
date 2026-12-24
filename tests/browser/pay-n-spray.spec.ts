@@ -99,3 +99,59 @@ test('the SWEET4 respray bay fixes a wanted Greenwood for free and puts CJ on pa
  })).toBe(2);
  expect(errors).toEqual([]);
 });
+
+for(const bike of [false,true]){
+ test(bike?'Idlewood repairs a PCJ-600 and changes its paint':'Idlewood washes a car with a second vehicle at the edge of the bay',async({page})=>{
+  test.setTimeout(80000);
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+  await endStoryMission(page);
+  await page.evaluate(({x,z})=>(window as any).__game.placePlayer(x,14,z+14),bay);
+  await page.waitForFunction(({x,z})=>{
+   const g=(window as any).__game;return !g.state().terrainHold&&g.groundAt(x,z,15.5)!==null;
+  },bay);
+  const id=await page.evaluate(async({bay:{x,z},bike})=>{
+   const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,w=r.world;
+   if(!bike){
+    const other=w.createCar(400,2057.5,-z,13.25);
+    await m.vehicles.whenSettled(other);w.freezeVehiclePosition(other,true);
+   }
+   const id=w.createCar(bike?461:402,x,-z,13.25);
+   await m.vehicles.whenSettled(id);
+   const v=m.vehicles.entity(id);
+   w.changeVehicleColour(id,111,112);w.setVehicleHealth(id,610);
+   if(bike){
+    const tyres=()=>[0,1,2,3,4].map(wheel=>w.vehicleTyreIsBurst(id,wheel));
+    const check=(want:boolean[])=>{if(String(tyres())!==String(want))throw Error('Unexpected motorcycle tyre status '+tyres());};
+    w.setVehicleCanBurstTyres(id,false);w.burstVehicleTyre(id,2);
+    check([false,false,false,false,false]);
+    w.setVehicleCanBurstTyres(id,true);w.burstVehicleTyre(id,2);
+    check([true,false,true,false,true]);
+    w.fixCar(id);check([false,false,false,false,false]);
+    w.burstVehicleTyre(id,3);check([false,true,false,true,true]);
+    w.burstVehicleTyre(id,0);check([true,true,true,true,true]);
+    w.setVehicleHealth(id,610);
+    // Let the bike stop before the respray check.
+    v.body.setLinvel({x:0,y:0,z:0},true);v.body.setAngvel({x:0,y:0,z:0},true);
+   }else v.dirtLevel=14;
+   w.warpPedIntoCar(1,id);
+   r.game.freeResprays=false;r.game.money=1000;
+   return id;
+  },{bay,bike});
+  const read=()=>page.evaluate(id=>{
+   const m=(window as any).__game.missionForProfiling(),r=m.runtime,v=m.vehicles.entity(id);
+   const garage=r.game.garages.garages.find((a:any)=>a.name==='sprLAe'&&a.box.base[0]>2000);
+   return {state:garage.doorState,money:r.game.money,used:garage.usedRespray,health:v?.health,dirt:v?.dirtLevel,
+    paint:v?.assets.colourIndices,tyres:v?.audio?.burst,other:r.game.garages.doors.anyOtherCarTouching(garage,'player'),
+    driving:r.world.pedVehicle(1)===id};
+  },id);
+  await page.waitForTimeout(1300);
+  console.log('bay',await read());
+  await expect.poll(read,{timeout:8000}).toMatchObject({state:4,used:true,health:1000,money:900,driving:true});
+  const after=await read();console.log('serviced',after);
+  expect(after.paint.slice(0,2)).not.toEqual([111,112]);
+  if(bike)expect(after.tyres).toEqual([false,false]);
+  else expect(after).toMatchObject({other:true,dirt:0});
+  expect(errors).toEqual([]);
+ });
+}

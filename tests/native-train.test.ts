@@ -285,12 +285,14 @@ test('a roof over even the last carriage prevents the entire train from derailin
 
 test('side boarding excludes moving and distant engines and restores collision on exit',async()=>{
  const {WorldFleet}=await import('../src/simulation/WorldFleet');
+ const {WorldTrain}=await import('../src/simulation/WorldTrain');
  const [carriage]=createMissionTrain(tracks,{x:1725.55,y:-1953.278,z:12.5},true,10,model);
  Object.assign(carriage,{position:[10,20,3],right:[1,0,0],forward:[0,1,0],speed:.05});
  const train={carriage,recordingSlot:-1,occupied:false,nativeBody:{boundsMax:{x:1.5},boundsMin:{z:-1}},
-  body:{translation:()=>({x:10,y:3,z:-20})},heading:()=>0};
+  body:{translation:()=>({x:10,y:3,z:-20})},heading:()=>0,
+  asset:{model:{frames:[]}},exitFoot:WorldTrain.prototype.exitFoot};
  const enabled:boolean[]=[];
- const sim={player:{position:{x:12,y:2,z:-20}},setCrouched(){},playerCollider:{setEnabled:(on:boolean)=>enabled.push(on)},
+ const sim={world:{castRay:()=>null},player:{position:{x:12,y:2,z:-20}},setCrouched(){},playerCollider:{setEnabled:(on:boolean)=>enabled.push(on)},
   playerBody:{setTranslation(){},setNextKinematicTranslation(){}}};
  const fleet=Object.assign(Object.create(WorldFleet.prototype),{sim,trains:new Set([train])});
  expect(fleet.boardTrain()).toBe(false);
@@ -302,8 +304,31 @@ test('side boarding excludes moving and distant engines and restores collision o
  expect(train.occupied).toBe(true);
  fleet.leaveTrain();
  expect(train.occupied).toBe(false);
- expect(sim.player.position.x).toBe(12.5);
+ expect(sim.player.position).toEqual({x:12.5,y:2.3,z:-20});
  expect(enabled).toEqual([false,true]);
+ expect(fleet.boardTrain()).toBe(true);
+ fleet.leaveTrain({x:8,y:3,z:-19});
+ expect(sim.player.position).toEqual({x:8,y:3,z:-19});
+});
+
+test.each([true,false])('station exit uses the door and level ground beyond the rail bed, clockwise %s',async clockwise=>{
+ const RAPIER=(await import('@dimforge/rapier3d-compat')).default;await RAPIER.init();
+ const {WorldTrain}=await import('../src/simulation/WorldTrain');
+ const frame=(side:string,along:number)=>({name:'door_'+side+'_dummy',matrix:{13:along,14:-1}});
+ const train={carriage:{clockwise,right:[1,0,0],forward:[0,1,0]},
+  nativeBody:{boundsMin:{x:-1.5,z:-2},boundsMax:{x:1.5}},
+  asset:{model:{frames:[frame('lf',3),frame('rf',4)]}},
+  body:{translation:()=>({x:815,y:0,z:1366})},exitFoot:WorldTrain.prototype.exitFoot};
+ const world=new RAPIER.World({x:0,y:-9.81,z:0});
+ try{
+  world.createCollider(RAPIER.ColliderDesc.cuboid(8,.5,8).setTranslation(815,-3.5,1366));
+  for(const side of [-1,1]){
+   world.createCollider(RAPIER.ColliderDesc.cuboid(.25,.5,8).setTranslation(815+side*3.5,-2,1366));
+   world.createCollider(RAPIER.ColliderDesc.cuboid(2,.5,8).setTranslation(815+side*5.75,-1.5,1366));
+  }
+  world.step();
+  expect(train.exitFoot(world)).toEqual({x:clockwise?819.5:810.5,y:-1,z:clockwise?1362:1363});
+ }finally{world.free();}
 });
 
 test('derailed carriages fall while retaining their velocity along the tracks',async()=>{

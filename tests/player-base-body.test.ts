@@ -69,3 +69,27 @@ test('the cutscene player: CJ\'s clothes on csplay\'s skeleton, with cs_head and
  expect(body.model.frames[body.model.frames[ids.indexOf(301)].parent].hanim?.id).toBe(22);
  expect(body.textures.map(t=>t.name)).toEqual(['torso','face','legs','foot']);
 });
+
+test('the valet and croupier uniforms replace torso, trousers and shoes on both player skeletons',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {uniformFiles}=await import('../src/assets/readPlayerBaseBody');
+ const files=new Map<string,Uint8Array>();
+ for(const name of [...PLAYER_CLASSIC_FILES,'cs_head.dff','cs_hands.dff'])files.set(name,new Uint8Array(await readFile('public/play/world/files/player/'+name)));
+ files.set('csplay.dff',await publishedArchiveEntry('csplay.dff'));
+ for(const name of new Set([...uniformFiles('croupier'),...uniformFiles('valet')]))files.set(name,new Uint8Array(await readFile('public/play/uniforms/'+name)));
+ for(const scene of [false,true]){
+  const ratios={normal:.4,fat:.3,ripped:.3};
+  const read=(uniform:'croupier'|'valet')=>readPlayerBaseBody(files,ratios,'classic',scene,undefined,uniform);
+  const dealer=read('croupier'),valet=read('valet');
+  expect(dealer.model.geometries.map(g=>g.materials[0].texture)).toEqual(['special','face','torso','legs','foot']);
+  for(const g of dealer.model.geometries){
+   expect(g.skin?.boneCount).toBe(scene?61:32);
+   expect(g.positions.every(Number.isFinite)).toBe(true);
+   expect(g.indices.every(i=>3*i<g.positions.length)).toBe(true);
+  }
+  const pixels=(body:typeof dealer,index:number)=>Buffer.from(body.textures[index].mips[0].data);
+  expect(pixels(dealer,4).equals(pixels(valet,4))).toBe(false);
+  expect(pixels(dealer,0).equals(pixels(valet,0))).toBe(true);
+  expect(dealer.textures.map(t=>t.mips[0].width)).toEqual([256,128,128,64,256]);
+ }
+});

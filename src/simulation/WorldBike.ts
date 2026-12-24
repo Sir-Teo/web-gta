@@ -1,3 +1,5 @@
+import {BIKE_KNOCK_OFF,type BikeKnockOffMode} from '../engine/bikeKnockOffMode';
+import {burstTyreImpulse} from './burstTyreImpulse';
 import {DrivableVehicle} from './VehiclePool';
 import {setVehicleRenderRange} from './vehicleVisibility';
 import {BMX_MODELS} from '../vehicle/nativeVehicleAppearance';
@@ -5,7 +7,7 @@ import {applyScriptVehicleForce,type ScriptVehicleForceBasis} from './nativeScri
 import {NativeClumpAlpha} from './nativeClumpAlpha';
 import {bindClumpAlpha} from '../render/nativeClumpAlpha';
 import {CHEATS} from './nativeCheats';
-import {collisionHealthLoss} from './nativeCarDamage';
+import {collisionDamageShare,collisionHealthLoss} from './nativeCarDamage';
 import {bindNativeCarDirt} from '../render/nativeCarDirt';
 import {NativeCarReflection} from '../assets/nativeCarEnvMap';
 import {fixedImpactFrame,strongestFixedImpact,readVehiclePairs,resolveVehicleProps,type VehicleContactImpact,type VehicleProp} from './vehiclePropContacts';
@@ -18,7 +20,17 @@ import {stepNativeBikeContactTimer,stepNativeBikeContactTimers,stepNativeBikeSus
 import {motorcycleWheelBasis,motorcycleWheelSpeed,stepMotorcycleTyre,type MotorcycleMotion,type MotorcycleTyreState} from './nativeMotorcycleTires';
 import {bicycleHeadingRate,bicycleOverPivot,bicycleRoadDirection,bicycleWheelieYaw,bicycleMassShift,bicycleLeanImpulse,bicycleBalanceImpulse} from './nativeBicycleBalance';
 import {dampMotorcycleTurn} from './nativeMotorcycleTurnDamping';
-import {nativeWetGripByte,nativeWetMultiplier} from './nativeSurfaceGrip';
+import {initialNativeVehicleState} from './nativeVehicleState';
+import {sampleNativeChassis} from './nativeChassis';
+import {NATIVE_CAR_WHEELS,type CarWheel} from './nativeDriveContacts';
+import {nativeGroundCompression,burstCompressionRandomUpper} from './nativeGroundCompression';
+import {stepNativeSuspendedWheelFrame} from './nativeSuspendedWheelFrame';
+import {sampleNativeWheelFallbacks} from './nativeWheelFallback';
+import type {NativeSuspensionFrameInput} from './nativeSuspensionFrame';
+import type {WheelSurfaceInput} from './nativeWheelParameters';
+import {applyNativeWheelDeltas} from './nativeWheelMotion';
+import {nativeCoastBrake} from './nativeWheelResponse';
+import {nativeSurfaceGrip,nativeWetGripByte,nativeWetMultiplier} from './nativeSurfaceGrip';
 import {nativeVehicleSuspension} from './nativeVehicleSuspension';
 import {nativeCollisionSurface} from './nativeWheelSurface';
 import {DEFAULT_COLLISION_LIGHT} from '../assets/collisionLighting';
@@ -30,7 +42,10 @@ import {surfaceAdhesiveLimit} from '../assets/surfaceAdhesion';
 import {NATIVE_WHEELBASE_SURFACE} from '../assets/surfaceIds';
 import {placeAutomobileOnRoad} from './nativeAutomobileRoadPlacement';
 import {assertNativeVehicleTerrainSupport} from './nativeVehicleTerrainSupport';
-import {bindBikeWheelRoll} from '../render/bikeWheelRoll';
+import {resolveCarWheelFrames} from '../assets/carWheelFrames';
+import {prepareCarModel} from '../assets/prepareCarModel';
+import {bindNativeCarPaint,type NativeCarColors} from '../render/nativeCarPaint';
+import {bindBikeWheelRoll,bindQuadWheelRoll} from '../render/bikeWheelRoll';
 import {bindBikeSteering} from '../render/bikeSteering';
 import {bindBicyclePedals} from '../render/bicyclePedals';
 import {bmxPedalPoseBlocksPower,bmxPedalVelocityDelta,bmxPlayerPedalPower,stepBmxDriverPedals,stepBmxPlayerPedals} from './nativeBmxPedalControl';
@@ -44,7 +59,7 @@ import {stepBikeWheelRoll,type BikeWheelRoll} from './bikeWheelRoll';
 import {stepWheelAnimation} from './nativeWheelAnimation';
 import {bindNativeCarLod} from '../render/nativeCarLod';
 import RAPIER from '@dimforge/rapier3d-compat';
-import {syncFrozenVehicle} from './nativeFrozenVehicle';
+import {syncFrozenVehicle,vehicleLinearVelocity,vehicleAngularVelocity} from './nativeFrozenVehicle';
 import {usesRecordingMotion} from './recordingBody';
 import {AdditiveBlending,CanvasTexture,Euler,Group,Quaternion,Sprite,SpriteMaterial,Vector3,type Scene} from 'three';
 import type {Simulation} from './Simulation';
@@ -58,9 +73,9 @@ import {bikeLeanDrop,bikeRiderLean,quadRiderLean,bikeRoadRight,stepBikeLean} fro
 import {nativePedals} from './nativePedals';
 import {splitThrottle,type VehiclePedals} from '../input/vehiclePedals';
 import {stepNativeBikeTransmission,stepNativeTransmission} from './nativeTransmission';
-import {controlsOffSpeedScale,rawSteerTowards,steerFraction} from './nativeQuadSteer';
+import {controlsOffSpeedScale,dampQuadTurn,rawSteerTowards,steerFraction} from './nativeQuadSteer';
 import {bikePedals,bikeSteerFraction,bikeSteeringAngle} from './nativeBikeControls';
-import {knockOffForce,knocksOffRider} from './nativeBikeKnockOff';
+import {knockOffForce,knocksOffRider,riderLosesBalance} from './nativeBikeKnockOff';
 import {browserLocalDirection} from '../combat/nativeDamageAnim';
 import {PED_SOLVER_GROUPS,VEHICLE_COLLISION_GROUPS,configureVehicleCollider} from './solverGroups';
 import {bikeTooFastToBoard} from './BikeMount';
@@ -68,7 +83,7 @@ import {applyNativeBikeBuoyancy,type NativeBuoyancyBody,type NativeVec} from './
 import {NATIVE_GRAVITY_MS2} from './nativeGravity';
 import {cullAirResistance,nativeAirResistance,nativeCarAirResistance} from './nativeAirResistance';
 import type {PhysicalProofs} from '../combat/nativePhysicalProofs';
-import {blastBombTimerMs,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,vehicleRefusesWeaponDamage,type VehicleDamager} from './carDamageHost';
+import {carDamageHost,blastBombTimerMs,refusesCollisionDamage,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,vehicleRefusesWeaponDamage,type VehicleDamager} from './carDamageHost';
 import {stepBombTimer} from '../vehicle/nativeCarBomb';
 import type {NativeBikeAssets} from '../assets/fixedWorldBike';
 /** Rideable bike/quad models by ID with HUD names. */
@@ -117,9 +132,11 @@ export class WorldBike extends DrivableVehicle {
  get alpha(){return this.clumpAlpha.value;}
  setClumpAlpha(value:number){this.clumpAlpha.set(value);}
  /** CPed::GetBikeRidingSkill for the player: STAT_BIKE_SKILL / 1000 (the host reads the stat). */
+ static vehicleByBody?:(handle:number)=>{modelId:number}|undefined;
  static ridingSkill?:()=>number;
  /** The player's CantBeKnockedOffBike, which the script sets (the host reads it). */
- static riderStaysOn?:()=>boolean;
+ static playerKnockOffMode?:()=>BikeKnockOffMode;
+ static scriptDriver?:(bike:WorldBike)=>{skill:number;mode:BikeKnockOffMode;gangDriveBy:boolean}|undefined;
  /** CCullZones::CamStairsForPlayer and FindZoneWithStairsAttributeForPlayer: the player stands in a stairs zone. */
  static playerOnStairs?:()=>boolean;
  /** Whether a ped of the script's sits on the bike's saddle: such a bike is not abandoned, so it never rests. */
@@ -133,7 +150,7 @@ export class WorldBike extends DrivableVehicle {
  static onKnockedOff?:(clip:string)=>void;
  /** A protected pillion suppresses the crash event for both riders. */
  static scriptPassengerStaysOn?:(bike:WorldBike)=>boolean;
- static onScriptPassengerKnockedOff?:(bike:WorldBike,clip:string,velocity:{x:number;y:number;z:number})=>void;
+ static onScriptRiderKnockedOff?:(bike:WorldBike,seat:0|'driver',clip:string,velocity:{x:number;y:number;z:number})=>void;
  private nativeBodyCache?:{mass:number;turnMass:number;boundsMin:{x:number;y:number;z:number};boundsMax:{x:number;y:number;z:number}};
  /** Handling mass and turn mass with the collision model's bounds (native units), as WorldCar gives them: the ped
   * strike pass reads all of it, the driving AI the width. */
@@ -159,15 +176,42 @@ export class WorldBike extends DrivableVehicle {
   return bicycleOverPivot(forwardY,1-2*(q.x*q.x+q.z*q.z),wheel.y-h.centerOfMassY,wheel.z-h.centerOfMassZ)
    &&this.wheelsDown(front?1:-1)&&!this.wheelsDown(front?-1:1);
  }
- /** Per-line compression sampled before the last chassis step. The fallback represents the sphere-supported bikes. */
+ // CQuadBike::SetupSuspensionLines uses automobile geometry.
+ private quadLines?:ReturnType<typeof nativeVehicleSuspension>;
+ private quadSuspension(){
+  const {vehicle,handling,model}=this.assets;
+  return this.quadLines??=nativeVehicleSuspension(vehicle,handling,model);
+ }
+ private quadProbes(fixedOnly=false){
+  const {body,sim}=this,p=body.translation(),q=body.rotation(),down=rotate(q,{x:0,y:-1,z:0});
+  const lines=this.quadSuspension(),flags=RAPIER.QueryFilterFlags.EXCLUDE_SENSORS|(fixedOnly?RAPIER.QueryFilterFlags.ONLY_FIXED:0);
+  return (wheel:CarWheel)=>{
+   const {start,lineLength}=lines[wheel];
+   const o=rotate(q,{x:start.x,y:start.z,z:-start.y}),origin={x:p.x+o.x,y:p.y+o.y,z:p.z+o.z};
+   const hit=sim.world.castRayAndGetNormal(new RAPIER.Ray(origin,down),lineLength,false,flags,
+    VEHICLE_COLLISION_GROUPS,sim.playerCollider,body,bikeGround);
+   if(!hit||hit.timeOfImpact>=lineLength)return;
+   const d=hit.timeOfImpact;
+   return {hit,point:{x:o.x+down.x*d,y:o.y+down.y*d,z:o.z+down.z*d}};
+  };
+ }
+ /** The two front lines followed by the rear pair, left before right on the quad. */
  get wheelSuspensionRatios():Readonly<BikeSuspensionLines>{
   if(this.bikeContactFrame)return this.bikeContactFrame.ratios;
+  if(this.quad&&!this.onGhostRoad){
+   const lines=this.quadSuspension(),probe=this.quadProbes();
+   const sample=(wheel:CarWheel)=>{
+    const {lineLength,springLength}=lines[wheel],contact=probe(wheel);
+    return contact?nativeSuspensionCompression(contact.hit.timeOfImpact/lineLength,springLength,lineLength):1;
+   };
+   return [sample('frontLeft'),sample('frontRight'),sample('rearLeft'),sample('rearRight')];
+  }
   const {front,rear}=this.wheelContacts(),f=front?0:1,r=rear?0:1;
   return [f,f,r,r];
  }
  get wheelContactPoints(){
   if(this.bikeContactFrame)return this.bikeContactFrame.front+this.bikeContactFrame.rear;
-  const {front,rear}=this.wheelContacts();return 2*(Number(front)+Number(rear));
+  return this.wheelSuspensionRatios.filter(ratio=>ratio<1).length;
  }
  /** CPhysical::m_nNumEntitiesCollided this step: the bodies it touches, or the ground its wheels rest on. */
  entitiesCollided(){
@@ -225,7 +269,7 @@ export class WorldBike extends DrivableVehicle {
  get playersVehicle(){return this.occupied||this.playerPassengerSeat>0;}
  get maximumPassengers(){return this.backSeat()?1:0;}
  setPlayerInAsPassenger(seat:number){
-  this.playerPassengerSeat=seat;this.sim.setCrouched(false);this.sim.cameraExcludedBody=this.body;this.sim.playerCollider.setEnabled(false);
+  this.playerPassengerSeat=seat;this.claimByPlayer();this.sim.setCrouched(false);this.sim.cameraExcludedBody=this.body;this.sim.playerCollider.setEnabled(false);
   this.sim.player.moveBlend=0;this.sim.player.speed=0;this.sim.player.jumpMomentum={x:0,z:0};this.syncPlayer();
  }
  setPlayerOutAsPassenger(foot:{x:number;y:number;z:number},heading=this.sim.player.heading){
@@ -235,10 +279,15 @@ export class WorldBike extends DrivableVehicle {
   const centre={...foot,y:foot.y+.9};this.sim.playerBody.setTranslation(centre,true);this.sim.playerBody.setNextKinematicTranslation(centre);
  }
  worldPoint(local:{x:number;y:number;z:number}){return new Vector3(local.x,local.z,-local.y).applyQuaternion(new Quaternion().copy(this.body.rotation())).add(this.body.translation());}
- canStepOut(){const v=this.body.linvel(),w=this.body.angvel(),s=1/50;return Math.hypot(v.x,v.z)*s<=.01&&Math.abs(v.y)*s<=.05&&(w.x*w.x+w.y*w.y+w.z*w.z)*s*s<=.0004;}
+ /** CUpsideDownCarCheck uses two possible contacts on a bike, four on the quad. */
+ upsideDownForCheck(){
+  const q=this.body.rotation(),up=1-2*(q.x*q.x+q.z*q.z);
+  return (up<0||up<.3&&(!this.quad||!this.quadWheels.counts.every(n=>n>0)))&&this.canStepOut();
+ }
+ canStepOut(){const v=vehicleLinearVelocity(this.body),w=vehicleAngularVelocity(this.body),s=1/50;return Math.hypot(v.x,v.z)*s<=.01&&Math.abs(v.y)*s<=.05&&(w.x*w.x+w.y*w.y+w.z*w.z)*s*s<=.0004;}
  /** CVehicle::CanPedJumpOutCar (0x6D2030): a pillion may jump at v2D squared >= 0.07; the quad is an automobile. */
  canJumpOut(seconds=1/50){
-  const v=this.body.linvel(),s=1/50,v2=(v.x*v.x+v.z*v.z)*s*s;
+  const v=vehicleLinearVelocity(this.body),s=1/50,v2=(v.x*v.x+v.z*v.z)*s*s;
   if(!this.quad)return v2>=.07;
   const up=rotate(this.body.rotation(),{x:0,y:1,z:0});
   if(!(up.y<.3&&this.lastCollisionSeconds<=1))return v2>=.1&&v2<=.5;
@@ -370,7 +419,8 @@ export class WorldBike extends DrivableVehicle {
  private stepVelocity?:{x:number;y:number;z:number};
  /** The wheel support spheres used by the bicycle and quad adapters. */
  private readonly solidWheels:RAPIER.Collider[]=[];
- isTyreCollider(handle:number){
+ isTyreCollider(handle:number,statusIndex?:number){
+  if(statusIndex!==undefined)return this.quad&&this.solidWheels[(statusIndex%2)*2+Math.floor(statusIndex/2)]?.handle===handle;
   for(const wheel of this.solidWheels)if(wheel.handle===handle)return true;
   return false;
  }
@@ -400,9 +450,11 @@ export class WorldBike extends DrivableVehicle {
  /** Props destroyed or knocked loose by this bike, for diagnostics. */
  propsSmashed=0;propsUprooted=0;
  private previous:{x:number;y:number;z:number};private previousRotation:RAPIER.Rotation;
- private wheelRoll?:ReturnType<typeof bindBikeWheelRoll>;
+ private wheelRoll?:ReturnType<typeof bindBikeWheelRoll|typeof bindQuadWheelRoll>;
+ private paint?:ReturnType<typeof bindNativeCarPaint>;
  private forkSteering?:ReturnType<typeof bindBikeSteering>;private previousSteer=0;
  private pedals?:ReturnType<typeof bindBicyclePedals>;private crankAngle=0;private previousCrankAngle=0;
+ private quadHeights:number[]=[];private previousQuadHeights:number[]=[];
  private wheelPoses:BikeWheelRoll[]=[];private previousWheelAngles:number[]=[];private wheelStepSeconds=0;
  /** CVehicleModelInfo's detail switch: chassis_vlo stands in for the full model only past the LOD distance. */
  private lod?:ReturnType<typeof bindNativeCarLod>;
@@ -424,7 +476,7 @@ export class WorldBike extends DrivableVehicle {
    // beforeStep sets the bike's ground velocity itself each step (the handling's acceleration, braking and coasting), so
    // contact friction is only drag. The BMX support spheres are fixed to the body and slide, and against the
    // ground's own friction they cost a hundred-kilo BMX about as much as its full pedalling.
-   {friction:0,restitution:.05,frictionCombineRule:RAPIER.CoefficientCombineRule.Min});this.body=this.physical.body;this.car={body:this.body,root:this.root};
+   {friction:0,restitution:.05,frictionCombineRule:RAPIER.CoefficientCombineRule.Min});this.body=this.physical.body;this.car={body:this.body,root:this.root,setColors:colors=>this.paint?.setColors(colors)};
   this.wheelSupports=bikeWheelSupports(assets.model,assets.wheelFrames,assets.vehicle.frontWheelSize,assets.vehicle.rearWheelSize);
   const {suspensionUpperLimit,suspensionLowerLimit}=assets.handling.values;
   this.suspensionTravel=Math.fround(Math.fround(suspensionUpperLimit)-Math.fround(suspensionLowerLimit));
@@ -432,7 +484,7 @@ export class WorldBike extends DrivableVehicle {
    const {x,z,forward,backward,length}=bikeWheelSuspensionRays(wheel,suspensionUpperLimit,suspensionLowerLimit);
    return [{x,y:forward,z,length},{x,y:backward,z,length}];
   }):[];
-  if(this.suspensionLines.length||!this.motorbike)this.bikeAirResistance=nativeCarAirResistance(assets.handling.values.dragMultiplier);
+  this.bikeAirResistance=nativeCarAirResistance(assets.handling.values.dragMultiplier);
   this.bicycleRays=this.motorbike?[]:this.wheelSupports.map(w=>bikeWheelSuspensionRays(w,suspensionUpperLimit,suspensionLowerLimit));
   this.roadClearance=-bikeSupportBottom(this.wheelSupports,assets.collision.bounds.min[2]);
   if(!this.suspensionLines.length)for(const w of this.wheelSupports){
@@ -443,10 +495,16 @@ export class WorldBike extends DrivableVehicle {
   // pass (CPhysical::ApplyCollision between the two) settles a bike meeting a ped instead of the solver.
   for(let i=0;i<this.body.numColliders();i++){const c=this.body.collider(i);configureVehicleCollider(c);}
   if(assets.model&&assets.textures){
-   try{this.visual=modelObject(assets.model,assets.textures,undefined,undefined,{worldLighting:true,ambient:this.ambient,carEnv:this.reflection.state});bindNativeCarDirt(this.visual.materialBindings).setLevel(randomSeed()%15);try{this.lod=bindNativeCarLod(this.visual.root,assets.model,[...assets.wheelFrames.front,...assets.wheelFrames.rear]);}catch{this.lod=undefined;}this.root.add(this.visual.root);}catch{this.visual=undefined;}
-  }
-  if(this.visual){
-   this.wheelRoll=bindBikeWheelRoll(this.visual.root,assets.wheelFrames);
+   // CVehicleModelInfo::PreprocessHierarchy mounts the shared wheel mesh at all four quad dummies.
+   const wheels=this.quad?resolveCarWheelFrames(assets.model):undefined;
+   const model=wheels?prepareCarModel(assets.model,wheels):assets.model;
+   this.visual=modelObject(model,assets.textures,undefined,undefined,{worldLighting:true,ambient:this.ambient,carEnv:this.reflection.state});
+   this.paint=bindNativeCarPaint(this.visual.materialBindings,assets.lightTexture);
+   if(assets.colors)this.paint.setColors(assets.colors);
+   bindNativeCarDirt(this.visual.materialBindings).setLevel(randomSeed()%15);
+   this.lod=bindNativeCarLod(this.visual.root,model,wheels??[...assets.wheelFrames.front,...assets.wheelFrames.rear]);
+   this.root.add(this.visual.root);
+   this.wheelRoll=wheels?bindQuadWheelRoll(this.visual.root,wheels,assets.vehicle):bindBikeWheelRoll(this.visual.root,assets.wheelFrames);
    if(!this.quad)this.forkSteering=bindBikeSteering(this.visual.root,assets.model,assets.vehicle.misc??-1);
    if(BMX_MODELS.has(this.modelId))this.pedals=bindBicyclePedals(this.visual.root,assets.model);
    this.wheelPoses=[...assets.wheelFrames.front,...assets.wheelFrames.rear].map(()=>({rotation:0,speed:0}));this.previousWheelAngles=this.wheelPoses.map(()=>0);
@@ -473,14 +531,44 @@ export class WorldBike extends DrivableVehicle {
  backSeat(){const frame=this.assets.model.frames.find(f=>f.name.toLowerCase()==='ped_backseat');return frame?{x:frame.matrix[12],y:frame.matrix[13],z:frame.matrix[14]}:undefined;}
  heading(){const q=this.body.rotation();return Math.atan2(-2*(q.x*q.z+q.w*q.y),-(1-2*(q.x*q.x+q.y*q.y)));}
  distance(){const p=this.sim.player.position,b=this.body.translation();return Math.hypot(p.x-b.x,p.y-b.y,p.z-b.z);}
- speed(){const v=this.body.linvel(),q=this.body.rotation(),f=rotate(q,{x:0,y:0,z:-1});return v.x*f.x+v.y*f.y+v.z*f.z;}
+ speed(){const v=vehicleLinearVelocity(this.body),q=this.body.rotation(),f=rotate(q,{x:0,y:0,z:-1});return v.x*f.x+v.y*f.y+v.z*f.z;}
  /** The coefficient a script wrote through SET_VEHICLE_AIR_RESISTANCE_MULTIPLIER (iOS 0x1001fe5f8). */
  private scriptAirResistance?:number;
  setAirResistanceMultiplier(multiplier:number){
   requireAsset(Number.isFinite(multiplier)&&multiplier>=0,'Invalid air resistance multiplier.');
   this.scriptAirResistance=Math.fround(nativeCarAirResistance(this.assets.handling.values.dragMultiplier)*Math.fround(multiplier));
  }
- canBeDamaged=true;onlyDamagedByPlayer=false;proofs?:PhysicalProofs;
+ canBeDamaged=true;takeLessDamage=false;onlyDamagedByPlayer=false;proofs?:PhysicalProofs;
+ tyresDontBurst=false;
+ /** CBike::SetUpWheelColModel (Android 0x6bbd74). Wheel dummy positions are
+  * in model space, with half of each axle's IDE diameter as the radius.
+  * A quad stores LF, RF, LR, RR supports but uses LF, LR, RF, RR statuses. */
+ wheelSpheres(){
+  if(!this.motorbike)return [];
+  return this.wheelSupports.map(({center,radius},i)=>({
+   center:this.worldPoint(this.quad?{...center,z:center.z+(this.quadHeights[i]??0)}:center),radius,wheel:this.quad?(i%2)*2+Math.floor(i/2):i
+  }));
+ }
+ onTyreBurst?:()=>void;
+ // BURST_CAR_TYRE and IS_CAR_TYRE_BURST fold a motorcycle's right-hand wheels
+ // onto the front/rear pair. A quad has the four wheel statuses of an automobile.
+ tyreBurst(wheel:number){
+  const burst=this.quad?this.quadWheels.burst:this.audio.burst;
+  if(wheel===4)return burst.some(Boolean);
+  return Number.isInteger(wheel)&&wheel>=0&&wheel<4&&burst[this.quad?wheel:wheel%2];
+ }
+ burstTyre(wheel:number,physicalEffect=true){
+  if(!this.motorbike||this.wrecked||this.tyresDontBurst||!Number.isInteger(wheel)||wheel<0||wheel>3||this.tyreBurst(wheel))return false;
+  if(this.quad)this.quadWheels.burst[wheel]=true;
+  else this.audio.burst[wheel%2]=true;
+  this.onTyreBurst?.();
+  if(physicalEffect)burstTyreImpulse(this.body,this.quad ? .03 : .02);
+  return true;
+ }
+ // CBike::Fix (Android 0x6bc67c) clears the two wheel statuses and fire.
+ repairBike(){
+  this.burnTimer=0;this.audio.burst.fill(false);this.quadWheels.burst.fill(false);
+ }
  lastWeaponDamage=-1;lastDamagedBy?:VehicleDamager;
  /** CVehicle::InflictDamage (iOS 0x1004781b4) for a bike (a BMX too, though CBmx's BlowUpCar does nothing), with WorldCar.damage's arguments:
   * - the player's own one, once burning under 250, refuses blasts, rounds and the molotov (CanVehicleBeDamaged), and
@@ -518,7 +606,7 @@ export class WorldBike extends DrivableVehicle {
  placeOnRoadProperly(building?:(collider:RAPIER.Collider)=>boolean){
   const {body,assets}=this,{world}=this.sim,{suspensionUpperLimit,suspensionLowerLimit,suspensionForce}=assets.handling.values;
   if(this.quad){
-   const lines=nativeVehicleSuspension(assets.vehicle,assets.handling,assets.model);
+   const lines=this.quadSuspension();
    placeAutomobileOnRoad(world,body,{
     frontY:lines.frontLeft.start.y,rearY:-lines.rearRight.start.y,
     frontHeight:nativeSuspensionRestHeight(lines.frontLeft,suspensionForce),
@@ -534,9 +622,11 @@ export class WorldBike extends DrivableVehicle {
     const top=position.y+5;
     const hit=world.castRay(new RAPIER.Ray({x:position.x+fx*offset,y:top,z:position.z+fz*offset},{x:0,y:-1,z:0}),10,true,
      RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,undefined,building);
-    return hit?top-hit.timeOfImpact:position.y;
+    return hit?top-hit.timeOfImpact:undefined;
    };
-   const frontGround=ground(front),rearGround=ground(rear);
+   const frontHit=ground(front),rearHit=ground(rear);
+   if(frontHit===undefined&&rearHit===undefined)return;
+   const frontGround=frontHit??position.y,rearGround=rearHit??position.y;
    const wheel=frameModelPosition(assets.model,assets.wheelFrames.front[0]);
    const line=nativeSuspensionLine(wheel,suspensionUpperLimit,suspensionLowerLimit,assets.vehicle.frontWheelSize??assets.vehicle.rearWheelSize??.6);
    const height=nativeSuspensionRestHeight(line,suspensionForce);
@@ -631,7 +721,10 @@ export class WorldBike extends DrivableVehicle {
   this.previousCrankAngle=this.crankAngle;
   // A departed driver's association belongs to that ped, never the next rider of this vehicle.
   if(!this.occupied){this.hopState=undefined;this.controlJump=0;this.hopLaunch=undefined;}
-  if(this.wheelRoll)this.previousWheelAngles=this.wheelPoses.map(p=>p.rotation);
+  if(this.wheelRoll){
+   this.previousWheelAngles=this.wheelPoses.map(p=>p.rotation);
+   if(this.quad)this.previousQuadHeights=this.quadHeights.slice();
+  }
   this.clumpAlpha.step(dt);
   // ProcessDelayedExplosion, which CBike::ProcessControl runs too, whether or not the body is in the world: a blast's
   // victim carried out of range still goes up on time.
@@ -651,6 +744,7 @@ export class WorldBike extends DrivableVehicle {
    this.setRiderForward(rawSteerTowards(this.riderForward,input.leanForward??0,dt));
   }else if(this.riderForward)this.setRiderForward(0);
   if(!active||frozen||!this.occupied||input.disabled)this.hopFront=this.hopRear=0;
+  if(!active||frozen)this.quadDrive=undefined;
   if(!active&&(this.bikeContactFrame||this.tyreStates?.some(Boolean)))this.clearSuspensionContacts();
   if(!active||frozen||recorded||!hasDriver)this.kerbTravel=0;
   this.previousKerbTravel=this.kerbTravel;
@@ -704,8 +798,12 @@ export class WorldBike extends DrivableVehicle {
   let verticalSpeed=ghostRoad===undefined?v.y-NATIVE_GRAVITY_MS2*dt:0,airTurn:WorldPoint|undefined;
   if(airCoefficient!==undefined){
    // CPhysical applies drag after gravity in native 50 Hz units.
-   const w=this.body.angvel(),air=nativeAirResistance({x:v.x/50,y:-v.z/50,z:verticalSpeed/50},
-    {x:w.x/50,y:-w.z/50,z:w.y/50},dt*50,airCoefficient,cullAirResistance.multiplier);
+   const w=this.body.angvel(),turn={x:w.x/50,y:-w.z/50,z:w.y/50};
+   const damped=this.quadDrive&&this.occupied&&!this.scriptDriven
+    ?dampQuadTurn(turn,nativeBikeVector(rotate(q,{x:1,y:0,z:0})),nativeBikeVector(rotate(q,{x:0,y:0,z:-1})),dt*50,
+      this.quadDrive.compression,this.quadDrive.wheelFrame.drivetrain.contacts,this.pitchTargets)
+    :turn;
+   const air=nativeAirResistance({x:v.x/50,y:-v.z/50,z:verticalSpeed/50},damped,dt*50,airCoefficient,cullAirResistance.multiplier);
    v.x=air.linear.x*50;v.z=-air.linear.y*50;v.y=verticalSpeed=air.linear.z*50;airTurn=browserBikeSpeed(air.angular);
   }
   const forward=rotate(q,{x:0,y:0,z:-1});
@@ -804,18 +902,19 @@ export class WorldBike extends DrivableVehicle {
   // CBmx delegates to CBike::ProcessControl. Feed the shifted drive
   // increment to the rear contact, separately from the pedal impulse.
   const bikeTransmission=!!tyres||!!motorcycleContacts;
+  const quadPhysics=this.quad&&!this.onGhostRoad&&this.body.isDynamic()&&dt*50<=3;
   if(bikeTransmission){
    const transmission=stepNativeBikeTransmission(this.assets.handling,this.gear,{velocity:speed/50,throttle:this.gasPedal,timeStep:dt*50,
     cheat:CHEATS.isActive('perfectHandling')?'perfect':'none'});
    this.gear=transmission.state.gear;thrust=transmission.acceleration;
-  }else if((this.occupied||this.autopilot)&&dt*50<=3){
-   // Quads and off-screen vehicles on a synthetic road use the simple
+  }else if(!quadPhysics&&(this.occupied||this.autopilot)&&dt*50<=3){
+   // Off-screen vehicles on a synthetic road use the simple
    // speed controller below, but still need a gear for audio and poses.
    this.gear=stepNativeTransmission(this.assets.handling,{gear:this.gear},{
     velocity:speed/50,throttle:this.gasPedal,timeStep:dt*50,hasDriveWheelContact:false,
    }).state.gear;
   }
-  if(!tyres&&!motorcycleAirborne&&!drivenMotorcycle){
+  if(!quadPhysics&&!tyres&&!motorcycleAirborne&&!drivenMotorcycle){
    // CQuadBike delegates power to CAutomobile's engine gate. CBike still calculates drive from the pedals.
    if((!this.quad||engineOn)&&(motorcycleContacts?gas!==0:Math.abs(gas)>.05)){
     if(motorcycleContacts){if(motorcycleContacts.rear>0)want+=thrust*50;}
@@ -856,11 +955,11 @@ export class WorldBike extends DrivableVehicle {
     rearLoose:player&&frontContact&&speed>.5&&(rearGroup==='LOOSE'||rearGroup==='SAND'),
     traction:h.tractionMultiplier,speedSteer:this.assets.bike.speedSteer,slipSteer:this.assets.bike.slipSteer});
    this.steer=lock>0?wheelAngle/lock:0;
-  }else{
+  }else if(!quadPhysics){
    wheelAngle*=1+(this.assets.bike.speedSteer-1)*Math.min(1,Math.abs(speed)/15);
   }
   const steerAngle=-wheelAngle;
-  const freeTurn=motorcycleContacts?motorcycleContacts.front===0:bicycle?bicycleAirborne:!this.wheelsDown()&&!this.wheelsDown(.5)&&!this.wheelsDown(-.5);
+  const freeTurn=quadPhysics||(motorcycleContacts?motorcycleContacts.front===0:bicycle?bicycleAirborne:!this.wheelsDown()&&!this.wheelsDown(.5)&&!this.wheelsDown(-.5));
   // collisionKnockOff records a solver impulse after the previous step.
   // Only that step has a pre-impact turn to separate from the new spin.
   let yaw=tyres?bicycleHeadingRate(forward,airTurn??this.body.angvel(),this.lastCollisionSeconds===0?this.stepTurn:undefined)
@@ -873,7 +972,7 @@ export class WorldBike extends DrivableVehicle {
     if(spin<BMX_AIR_SPIN_CAP&&x<0||spin>-BMX_AIR_SPIN_CAP&&x>0)yaw-=BMX_AIR_SPIN_RATE*x*dt*50*50;
    }
   }
-  const preserveMomentum=drivenMotorcycle||motorcycleAirborne||bicycleAirborne;
+  const preserveMomentum=quadPhysics||drivenMotorcycle||motorcycleAirborne||bicycleAirborne;
   const linear={x:v.x,y:verticalSpeed,z:v.z};
   if(tyres){
    // CBmx adds its pedal impulse before the wheels. CBike then applies
@@ -912,7 +1011,7 @@ export class WorldBike extends DrivableVehicle {
    }else if(this.stepUp(forward,Math.max(0,speed)*dt)&&bicycle)linear.y=Math.max(0,linear.y);
   }
   const roll=!this.quad&&!this.wrecked&&(this.occupied||this.autopilot)?uprightRollRate(q,forward):0;
-  const angular={x:forward.x*roll,y:yaw+forward.y*roll,z:forward.z*roll};
+  const angular=quadPhysics?{...(airTurn??this.body.angvel())}:{x:forward.x*roll,y:yaw+forward.y*roll,z:forward.z*roll};
   // A neutral rider still has pitch momentum in flight. The support
   // rays can touch for a step or two after the release callback fires.
   const hop=this.hopState?.animation;
@@ -960,6 +1059,11 @@ export class WorldBike extends DrivableVehicle {
   }
   this.body.setLinvel(linear,!this.onGhostRoad);
   this.body.setAngvel(angular,!this.onGhostRoad);
+  if(quadPhysics){
+   const wheelSteer=this.driveQuad(dt,steerAngle,player,this.brake||!!input.disabled||this.parkingBrake,burnout,sources);
+   this.steer=lock>0?-wheelSteer/lock:0;
+   want=this.speed();
+  }
   // CPhysical::ApplySpeed: an abandoned bike lying on its side (|up.z| < 0.707) that is all but still (move speed
   // under 0.05, turn speed under 0.01 a frame) has its move speed halved every frame.
   if(!this.occupied&&!this.quad){const up=rotate(q,{x:0,y:1,z:0}),m=this.body.linvel(),w=this.body.angvel();
@@ -990,7 +1094,8 @@ export class WorldBike extends DrivableVehicle {
     this.visibleLean=f(this.filteredLean+f(f(f(dt*50)*f(-.1))*f(steerAngle)));
    }
   }
-  // CQuadBike::ProcessAI leaves this vehicle-owned lean untouched for NPC/empty quads.
+  // CQuadBike::ProcessAI reads pad steering before CAutomobile limits
+  // the actual front wheel angle at speed. Only the player updates lean.
   if(this.quad&&this.occupied){const f=Math.fround,full=f(f(this.assets.bike.fullAnimLean)*f(Math.PI/180));this.riderLean=quadRiderLean(this.riderLean,steerAngle,h.steeringLock,full,this.assets.bike.desLean,f(dt*50));}
   if(ghostRoad!==undefined&&ghostYaw!==undefined){
    // ApplySpeed on the synthetic road. Rapier handles the integration again once terrain collision is available.
@@ -1037,6 +1142,63 @@ export class WorldBike extends DrivableVehicle {
   }
   return pitch;
  }
+ // CQuadBike::ProcessControl delegates to CAutomobile. Keep the same
+ // FL, RL, FR, RR order as the damage manager throughout the tyre pass.
+ private quadDrive?:ReturnType<typeof initialNativeVehicleState>;
+ private driveQuad(dt:number,steer:number,player:boolean,handbrake:boolean,burnout:boolean,sources?:ReadonlyMap<number,InstalledCollisionSource>){
+  const {body,assets:{handling},road,wetRoads}=this,h=handling.values,timeStep=dt*50;
+  const state=this.quadDrive??=initialNativeVehicleState(),chassis=sampleNativeChassis(body);
+  const p=body.translation(),lines=this.quadSuspension(),probe=this.quadProbes();
+  const wheels={} as NativeSuspensionFrameInput['wheels'],surfaces={} as Record<CarWheel,WheelSurfaceInput>;
+  const fallbackRoad:Parameters<typeof sampleNativeWheelFallbacks>[2]={};
+  for(const [i,wheel] of NATIVE_CAR_WHEELS.entries()){
+   const {lineLength,springLength,radius}=lines[wheel],front=wheel.startsWith('front');
+   const contact=probe(wheel),hit=contact?.hit;
+   const source=hit&&sources?.get(hit.collider.handle)?.source;
+   const surface=source&&hit?nativeCollisionSurface(source,hit):undefined;
+   if(surface)this.collisionLighting[i]=surface.light;
+   const material=surface?.material??0,record=road?.records.get(material),burst=this.quadWheels.burst[i];
+   const damage={burst,burstNoise:burst?(Math.random()*2-1)*.13:undefined};
+   surfaces[wheel]=road&&record?nativeSurfaceGrip(material,road.records,road.rows,nativeWetGripByte(record.wetGrip),wetRoads,damage):
+    {adhesiveLimit:this.tarmacAdhesion,wetMultiplier:1,offRoad:false,...damage};
+   const forwardSpeed=chassis.forwardSpeed;
+   const fraction=nativeGroundCompression({compression:hit?Math.min(1,hit.timeOfImpact/lineLength):1,springLength,lineLength,wheelRadius:radius,
+    status:burst?'burst':'normal',burstSample:burst?Math.floor(Math.random()*burstCompressionRandomUpper(forwardSpeed)):undefined,
+    sandGroup:record?.adhesionGroup==='SAND',railTrack:material===178,rhino:false,forwardSpeed,wetRoads,handlingFlags:h.handlingFlags,
+    rotation:state.rotation[wheel],wheelSpeed:state.wheelSpeed[wheel],timeStep});
+   const compression=state.compression[wheel]=nativeSuspensionCompression(fraction,springLength,lineLength);
+   if(!contact||!hit||compression>=1){
+    // Fallback contacts last at most four native time units. A wheel's
+    // current line end follows the chassis even when it has left the road.
+    fallbackRoad[wheel]={normal:{x:0,y:0,z:1},groundSpeed:{x:0,y:0,z:0}};
+    continue;
+   }
+   const {point}=contact;
+   const ground=hit.collider.parent()?.velocityAtPoint({x:p.x+point.x,y:p.y+point.y,z:p.z+point.z});
+   wheels[wheel]={compression,point:nativeBikeVector(point),normal:nativeBikeVector(hit.normal),
+    groundSpeed:ground?nativeBikeSpeed(ground):{x:0,y:0,z:0},forceLevel:h.suspensionForce,
+    bias:front?h.suspensionBias:1-h.suspensionBias,damping:h.suspensionDamping};
+  }
+  state.wheelFrame.drivetrain.transmission.gear=this.gear;
+  const result=stepNativeSuspendedWheelFrame(handling,state.wheelFrame,{
+   suspension:{...chassis,mass:h.mass,turnMass:h.turnMass,timeStep,mode:'normal',makeMassTwiceAsBig:false,frameLimit:1,springLimitMultiplier:2,wheels},
+   forward:chassis.forward,fallback:sampleNativeWheelFallbacks(body,lines,fallbackRoad,chassis),
+   steeringControl:{angle:steer,secondAngle:0,right:chassis.right,playerStatus:player,tarmacAdhesion:this.tarmacAdhesion},
+   tires:{compression:state.compression,engineEnabled:this.engineOn,timeStep,throttle:this.gasPedal,velocityFrequency:state.velocityFrequency,playerControlled:player,
+    vehicleGrip:{physicsStatus:!player,carTraction:state.carTraction,perfectHandling:CHEATS.isActive('perfectHandling'),extraPerfectHandling:false,
+     extraHandlingNitros:false,isPlayerVehicle:player,vortex:false,vortexAccelerationBrakeStatus:0},
+    wheelParameters:{surfaces,brakePedal:this.brakePedal,coastBrake:nativeCoastBrake(.9,h.mass,'car'),handbrake,burnout,
+     tireTemperature:state.tireTemperature,wheelDamageEffect:.5,playerCollisions:player}}
+  },false);
+  applyNativeWheelDeltas(body,result.motions);
+  state.wheelFrame=result.state;state.tireTemperature=result.tires.tireTemperature;
+  this.gear=result.state.drivetrain.transmission.gear;
+  for(const [i,wheel] of NATIVE_CAR_WHEELS.entries()){
+   this.quadWheels.counts[i]=result.state.drivetrain.contacts[wheel];
+   this.quadWheels.states[i]=result.state.wheels[wheel];
+  }
+  return result.steering!.frontLeft;
+ }
  private stepWheelState(dt:number,speed:number,gas:number,braking:number,burnout:boolean,bikeTransmission:boolean,
   tyres?:{front:WorldPoint|undefined;rear:WorldPoint|undefined}){
   const a=this.audio,front=Number(tyres?!!tyres.front:this.wheelsDown(.5)),rear=Number(tyres?!!tyres.rear:this.wheelsDown(-.5));
@@ -1046,12 +1208,12 @@ export class WorldBike extends DrivableVehicle {
    // CAutomobile::ProcessControl's rate over four wheels: a driven wheel off the ground under more than half gas races.
    const q=this.quadWheels,drive=this.assets.handling.values.driveType;rate=0;a.driveOnGround=0;
    for(let i=0;i<4;i++){
-    const isFront=i===0||i===2,down=isFront?front:rear,driven=drive==='4'||isFront&&drive==='F'||!isFront&&drive==='R';
-    q.counts[i]=down;q.states[i]=down&&driven&&burnout?'spinning':!isFront&&locked?'fixed':'normal';
+    const isFront=i===0||i===2,down=this.quadDrive?q.counts[i]:isFront?front:rear,driven=drive==='4'||isFront&&drive==='F'||!isFront&&drive==='R';
+    if(!this.quadDrive){q.counts[i]=down;q.states[i]=down&&driven&&burnout?'spinning':!isFront&&locked?'fixed':'normal';}
     if(down&&driven)a.driveOnGround++;
     if(driven&&(!down&&Math.abs(gas)>.5||q.states[i]==='spinning'))rate+=10;
    }
-   rate*=drive==='4'?.25:.5;a.contactWheels=2*(front+rear);
+   rate*=drive==='4'?.25:.5;a.contactWheels=q.counts.filter(Boolean).length;
   }else{
    a.counts[0]=front;a.counts[1]=rear;
    a.states[0]=bikeTransmission?MOTORCYCLE_WHEEL_STATES[this.tyreStates[0]]:'normal';
@@ -1106,6 +1268,9 @@ export class WorldBike extends DrivableVehicle {
   const v=this.body.linvel();g.seconds=Math.hypot(v.x,v.z)>1?.1:.5;
   const p=this.body.translation();
   g.loaded=!!this.sim.world.castRay(new RAPIER.Ray({x:p.x,y:p.y+2,z:p.z},{x:0,y:-1,z:0}),this.occupied?500:40,true,RAPIER.QueryFilterFlags.ONLY_FIXED)||this.waterLevel?.(p.x,-p.z)!==undefined;
+  // A quad can straddle a gap with the centre ray over empty space.
+  // Only a real fixed support may stand in for the terrain check.
+  if(!g.loaded&&this.quad)g.loaded=NATIVE_CAR_WHEELS.some(this.quadProbes(true));
   return g.loaded;
  }
  /** Use the same four line results for suspension, wheel contact time and per-line compression. */
@@ -1136,6 +1301,7 @@ export class WorldBike extends DrivableVehicle {
   return contacts;
  }
  private clearSuspensionContacts(){
+  this.quadDrive=undefined;
   this.hopFront=this.hopRear=0;
   // Pedal bikes use wheel rays without a motorcycle suspension frame.
   // Placement must discard the last contact's lock and grip on either chassis.
@@ -1313,10 +1479,14 @@ export class WorldBike extends DrivableVehicle {
  /** physicalFlags.bCarriedByRope: a crane's hook holds it. */
  carriedByRope=false;
  private get abandoned(){return !(this.occupied||this.autopilot||this.scriptDriven||this.mountTimer>0||WorldBike.hasDriverPed?.(this)||this.inWater);}
- /** CPlaceable::SetHeading or SetPosn on a bike at rest (SET_CAR_HEADING turning a script's bike where it stands): the
-  * new matrix is all there is to it, as its physics stay skipped, though a wheel the turn sinks a little into a slope
-  * would have the solver throw a woken body out of it. TWAR7's PCJ-600, turned in the yard behind the Ballas' house,
-  * was thrown up and rolled away so. A bike someone rides or drives is placed and goes on. */
+ /** Turning an abandoned bike changes where the tyres meet a slope.
+  * Renew its rest if it was asleep, without braking a moving bike. */
+ turnInPlace(rotation:RAPIER.Rotation){
+  const resting=this.abandoned&&this.body.isSleeping()&&!this.carriedByRope;
+  this.body.setRotation(rotation,false);
+  if(resting)this.settleAfterPlacement();
+ }
+ /** CBike::Teleport clears motion and suspension. */
  place(position:{x:number;y:number;z:number},rotation:{x:number;y:number;z:number;w:number}){
   const body=this.body;
   this.clearSuspensionContacts();
@@ -1324,6 +1494,10 @@ export class WorldBike extends DrivableVehicle {
   this.groundCheck.seconds=0;
   this.stepTurn=undefined;// Do not reuse a pre-impact turn after relocation.
   body.setTranslation(position,false);body.setRotation(rotation,false);body.setLinvel({x:0,y:0,z:0},false);body.setAngvel({x:0,y:0,z:0},false);
+  this.settleAfterPlacement();
+ }
+ private settleAfterPlacement(){
+  const body=this.body;
   // Idle needs a wheel on the ground (the suspension not at full stretch): one set down in the air comes down first.
   if(this.abandoned&&!this.wrecked&&this.tyreOnGround()){this.fakeFrames=10;this.stepVelocity={x:0,y:0,z:0};this.stepTurn={x:0,y:0,z:0};body.sleep();}
   else{this.fakeFrames=0;body.wakeUp();}
@@ -1392,6 +1566,12 @@ export class WorldBike extends DrivableVehicle {
   if(this.onGhostRoad)return true;
   const contacts=this.bikeContactFrame;
   if(contacts)return along>0?contacts.front>0:along<0?contacts.rear>0:contacts.front+contacts.rear>0;
+  if(this.quad){
+   const c=this.quadDrive?.compression;
+   if(c)return along>=0&&(c.frontLeft<1||c.frontRight<1)||along<=0&&(c.rearLeft<1||c.rearRight<1);
+   const probe=this.quadProbes();
+   return NATIVE_CAR_WHEELS.some(w=>(along===0||w.startsWith('front')===(along>0))&&probe(w));
+  }
   if(!this.motorbike&&this.wheelSupports.length)return this.tyreOnGround(along);
   const p=this.body.translation(),f=rotate(this.body.rotation(),{x:0,y:0,z:-1});
   const hit=this.sim.world.castRay(new RAPIER.Ray({x:p.x+f.x*along,y:p.y+.2+f.y*along,z:p.z+f.z*along},{x:0,y:-1,z:0}),1.4,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,VEHICLE_COLLISION_GROUPS,this.sim.playerCollider,this.body,bikeGround);
@@ -1450,8 +1630,15 @@ export class WorldBike extends DrivableVehicle {
   if(hit&&hit.normal.y>BANK_SUPPORT_Y)return {ray,hit};
  }
  assertTerrainSupport(handles:Iterable<number>){
-  return assertNativeVehicleTerrainSupport(this.sim.world,handles,this.body,
-   this.wheelSupports.map(wheel=>({start:wheel.center,lineLength:wheel.radius})));
+  // A motorcycle runs on two suspension lines per axle, with no solid wheel
+  // at the centre. Bicycles use the lines as well as the solid tyres.
+  const lines=this.suspensionLines.length
+   ?this.suspensionLines.map(line=>({start:line,lineLength:line.length}))
+   :this.wheelSupports.map(wheel=>({start:wheel.center,lineLength:wheel.radius}));
+  for(const {x,z,forward,backward,length} of this.bicycleRays){
+   lines.push({start:{x,y:forward,z},lineLength:length},{start:{x,y:backward,z},lineLength:length});
+  }
+  return assertNativeVehicleTerrainSupport(this.sim.world,handles,this.body,lines);
  }
  /** Pin the embarked player to the bike; knock-offs eject through the reversed force formula. */
  afterStep(){
@@ -1494,11 +1681,20 @@ export class WorldBike extends DrivableVehicle {
    this.propsSmashed+=out.smashed;this.propsUprooted+=out.uprooted;
    impactOverrides=out.impactOverrides;
   }
-  this.collisionKnockOff(impactOverrides);
+  const thrown=this.collisionKnockOff(impactOverrides);
   if(this.pendingExplosion){this.pendingExplosion=false;return true;}
+  // ProcessRiderAnims runs on the driver. A crash can already have
+  // ejected both riders above. Script playback owns its own poses.
+  if(active&&!thrown&&!this.onGhostRoad&&!usesRecordingMotion(this.body,this.recordingSlot)){
+   const npc=!this.occupied&&this.inRenderRange?WorldBike.scriptDriver?.(this):undefined;
+   if((this.occupied||npc)&&riderLosesBalance({
+    turn:nativeBikeSpeed(this.body.angvel()),skill:npc?.skill??WorldBike.ridingSkill?.()??0,forwardSpeed:this.speed()/50,
+    maxReverseVelocity:this.assets.handling.maxReverseVelocity,quad:this.quad,contactWheels:this.audio.contactWheels,
+    upZ:rotate(this.body.rotation(),{x:0,y:1,z:0}).y,collisionAge:this.lastCollisionSeconds,driveBy:this.riderDriveByActive,
+   }))this.spinFall(npc?.mode??WorldBike.playerKnockOffMode?.()??0);
+  }
   if(!this.playersVehicle)return false;
-  const up=rotate(this.body.rotation(),{x:0,y:1,z:0});
-  if(up.y<0||this.overBalanced()){
+  if(this.overBalanced()){
    this.finishExit();
    if(!this.playersVehicle){this.message='The bike tipped over.';return false;}
   }
@@ -1509,11 +1705,17 @@ export class WorldBike extends DrivableVehicle {
   const driven=!!(this.occupied||this.autopilot);
   this.wheelPoses=this.wheelPoses.map((p,i)=>{
    const isFront=i<frontCount,contact=isFront?front:rear,radius=(isFront?this.assets.vehicle.frontWheelSize??this.assets.vehicle.rearWheelSize??.6:this.assets.vehicle.rearWheelSize??this.assets.vehicle.frontWheelSize??.6)/2;
-   const state=!driven?'normal':this.quad?this.quadWheels.states[isFront?0:1]:this.audio.states[isFront?0:1];
+   const index=(i%2)*2+Math.floor(i/2),wheel=NATIVE_CAR_WHEELS[index];
+   const state=!driven&&!this.quadDrive?'normal':this.quad?this.quadWheels.states[index]:this.audio.states[isFront?0:1];
    if(!this.quad)return stepBikeWheelRoll(p,state,speed,radius,contact,dt*50);
    const drive=this.assets.handling.values.driveType,powered=drive==='4'||(isFront?drive==='F':drive==='R');
-   // The quad shares the automobile's wheel update, including its driven airborne branch. Suspension remains the bike controller's axle probes.
-   return stepWheelAnimation({...p,steering:0,height:0},{timeStep:dt*50,state,forwardSpeed:speed,radius,contactCount:contact?1:0,driven:powered,acceleration:driven?this.gasPedal:0,steering:0,startHeight:0,springLength:1,compression:0});
+   const contactCount=this.quadDrive?this.quadWheels.counts[index]:Number(contact);
+   const line=this.quadSuspension()[wheel],compression=this.quadDrive?.compression[wheel];
+   const pose=stepWheelAnimation({...p,steering:0,height:0},{timeStep:dt*50,state,forwardSpeed:speed,radius,contactCount,driven:powered,acceleration:driven?this.gasPedal:0,steering:0,
+    startHeight:this.assets.handling.values.suspensionUpperLimit,springLength:line.springLength,compression:compression??0});
+   if(compression!==undefined)this.quadHeights[i]=pose.height;
+   if(this.quadDrive){this.quadDrive.rotation[wheel]=pose.rotation;this.quadDrive.wheelSpeed[wheel]=pose.speed;}
+   return pose;
   });
  }
  private syncPlayer(){
@@ -1636,28 +1838,58 @@ export class WorldBike extends DrivableVehicle {
    }
   }
   this.lastCollisionSeconds=0;
+  // CQuadBike uses CAutomobile::VehicleDamage. The collision proof is
+  // checked before DamageKnockOffRider, the damager after it.
+  if(this.canBeDamaged===false||this.quad&&this.proofs?.collision)return;
   const hit=this.strongestCollision(impactOverrides,before);
-  // CBike::VehicleDamage (iOS 0x100450e04): a collision of 1 or more, which ScalePlayerVehicleDamage leaves as it is for
-  // any bike but the player's own, knocks the bike off its side stand past 20, and it goes over.
-  if(hit&&this.onSideStand&&hit.intensity>=1&&(this.occupied?playerVehicleDamage(hit.intensity):hit.intensity)>20)this.onSideStand=false;
+  if(!hit||!this.quad&&hit.intensity<1)return;
+  // Android CVehicle::ReduceVehicleDamage scales the stand and health checks.
+  // DamageKnockOffRider still receives the original solver impulse.
+  const intensity=this.occupied?playerVehicleDamage(hit.intensity):hit.intensity;
+  if(this.onSideStand&&intensity>20)this.onSideStand=false;
   // CBike::DamageKnockOffRider: a rider the script keeps on (CANT_BE_KNOCKED_OFF_NEVER) is never thrown, and the
   // force is zeroed for the player on stairs (CamStairsForPlayer and a stairs zone holding him).
   const mass=this.assets.handling.values.mass;let knocked=false;
-  if(hit&&this.playersVehicle&&!WorldBike.riderStaysOn?.()&&!WorldBike.playerOnStairs?.()){
+  const driver=!this.occupied&&!this.onGhostRoad&&!usesRecordingMotion(this.body,this.recordingSlot)?WorldBike.scriptDriver?.(this):undefined;
+  const mode=driver?.mode??WorldBike.playerKnockOffMode?.()??0;
+  if((this.occupied||driver)&&!driver?.gangDriveBy&&!this.passengerStaysOn()&&!(this.occupied&&WorldBike.playerOnStairs?.())){
    const q=this.body.rotation(),right=rotate(q,{x:1,y:0,z:0}),forward=rotate(q,{x:0,y:0,z:-1}),up=rotate(q,{x:0,y:1,z:0}),n=hit.normal;
    const dir={fwd:n.x*forward.x+n.y*forward.y+n.z*forward.z,up:n.x*up.x+n.y*up.y+n.z*up.z,right:n.x*right.x+n.y*right.y+n.z*right.z};
-   const force=knockOffForce({intensity:hit.intensity,mass,player:true,skill:WorldBike.ridingSkill?.()??0,dir,worldZ:n.y,upZ:up.y,sanchez:this.modelId===468,quad:this.quad});
-   knocked=knocksOffRider(force)&&(!this.occupied||!WorldBike.scriptPassengerStaysOn?.(this));
+   const force=knockOffForce({intensity:hit.intensity,mass,player:this.occupied,skill:driver?.skill??WorldBike.ridingSkill?.()??0,mode,dir,worldZ:n.y,upZ:up.y,sanchez:this.modelId===468,quad:this.quad});
+   knocked=knocksOffRider(force,mode);
   }
-  // CQuadBike is a CAutomobile: CAutomobile::VehicleDamage returns as soon as DamageKnockOffRider throws the rider,
-  // before the health loss; otherwise the collision comes out of its health, ridden or not (half of it with CJ
-  // aboard, a quarter otherwise), and the hit that would empty it leaves 1.
-  if(hit&&this.quad&&!this.wrecked&&!knocked){
-   // The player's own quad: iOS ScalePlayerVehicleDamage on the intensity, as for a car.
-   const h=this.assets.handling.values,loss=collisionHealthLoss({intensity:this.occupied?playerVehicleDamage(hit.intensity):hit.intensity,mass:h.mass,collisionDamageMultiplier:h.collisionDamageMultiplier,playerVehicle:this.occupied,hitByPlayerVehicle:false,modelId:this.modelId});
-   if(loss>0){const previous=this.health;this.health-=loss;if(this.health<=0&&previous>0)this.health=1;}
-  }
+  // CAutomobile stops on ejection. CBike still processes the crash.
+  if(!this.quad||!knocked)this.applyCrashDamage(hit,intensity);
   if(knocked)this.knockOff(v,{x:dx,y:dy,z:dz},change);
+  return knocked;
+ }
+ /** CBike::VehicleDamage (PC 0x6B8EC0, Android arm64 0x6B5F5C). */
+ private applyCrashDamage({other,normal}:Pick<VehicleContactImpact,'other'|'normal'>,intensity:number){
+  const body=other?.parent(),handle=body?.handle;
+  const hitByPlayerVehicle=handle!==undefined&&handle===carDamageHost.playerVehicleBody();
+  if(this.quad&&refusesCollisionDamage(this,handle,hitByPlayerVehicle))return;
+  const rammer=handle===undefined?undefined:WorldBike.vehicleByBody?.(handle);
+  if(rammer){this.lastWeaponDamage=49;this.lastDamagedBy={car:rammer};}
+  if(this.wrecked||this.proofs?.collision)return;
+  const {mass,collisionDamageMultiplier}=this.assets.handling.values;
+  const share={playerVehicle:this.occupied,hitByPlayerVehicle,takeLessDamage:this.takeLessDamage};
+  let loss:number;
+  if(this.quad){
+   loss=collisionHealthLoss({...share,intensity,mass,collisionDamageMultiplier,modelId:this.modelId,damagerModelId:rammer?.modelId});
+  }else{
+   if(intensity<=25)return;
+   // The building filter is relative to the bike, including when banked.
+   if(other&&(!body||body.isFixed?.())&&!this.propFor?.(other)){
+    const up=rotate(this.body.rotation(),{x:0,y:1,z:0});
+    if(normal.x*up.x+normal.y*up.y+normal.z*up.z>.6)return;
+   }
+   loss=collisionDamageShare((intensity-25)*collisionDamageMultiplier,share);
+  }
+  if(loss>0){
+   const previous=this.health;
+   this.health=Math.max(0,previous-loss);
+   if(this.quad?this.health<=0&&previous>0:this.health<=1&&previous>1)this.health=1;
+  }
  }
  /** The strongest contact supplies both the damage intensity and impact direction.
   * Fixed surfaces use point speed, moving bodies use the solved impulse. CBike's wheels are suspension lines, which raise no collision, so a tyre ball's contact
@@ -1712,12 +1944,33 @@ export class WorldBike extends DrivableVehicle {
   * reversed impact: KO_SKID_BACK in front, KD_RIGHT left, KO_SKID_FRONT behind, KD_LEFT right). A rider with nowhere
   * clear to go (SetPedSafePosition fails) stays on. */
  private knockOff(velocity:{x:number;y:number;z:number},impact:{x:number;y:number;z:number},change:number){
-  const spot=this.knockOffSpot(),driver=this.occupied;
-  const player=this.sim.player,factor=this.motorbike?-.3:-.2;
+  const factor=this.motorbike?-.3:-.2;
   const up=(3+Math.random()*((this.motorbike?5:6)-3))/70*50;
   const launch={x:velocity.x+factor*impact.x,y:velocity.y+up,z:velocity.z+factor*impact.z};
-  const direction=change>0?browserLocalDirection(player.heading,-impact.x,-impact.z):0;
+  const direction=change>0?browserLocalDirection(this.occupied?this.sim.player.heading:this.heading(),-impact.x,-impact.z):0;
   const clip=(['ko_skid_back','kd_right','ko_skid_front','kd_left'] as const)[direction];
+  // Each seat checks for a safe exit independently.
+  this.ejectRider('driver',clip,launch);
+  this.ejectRider(0,clip,launch);
+ }
+ private passengerStaysOn(){
+  return this.playerPassengerSeat?WorldBike.playerKnockOffMode?.()===BIKE_KNOCK_OFF.never:WorldBike.scriptPassengerStaysOn?.(this);
+ }
+ /** WEAPONTYPE_FALL, direction 2. The event carries zero damage impulse.
+  * Each rider keeps the original velocity and gets an independent upward push.
+  * A protected rider rejects their own event without shielding the other seat. */
+ private spinFall(mode:BikeKnockOffMode){
+  const v=this.body.linvel(),launch=()=>({x:v.x,y:v.y+(3+2*Math.random())*50/70,z:v.z});
+  if(mode!==BIKE_KNOCK_OFF.never)this.ejectRider('driver','bike_fallr',launch());
+  if(!this.passengerStaysOn())this.ejectRider(0,'bike_fallr',launch());
+ }
+ private ejectRider(seat:'driver'|0,clip:string,launch:WorldPoint){
+  const playerSeated=seat==='driver'?this.occupied:this.playerPassengerSeat>0;
+  if(!playerSeated){
+   WorldBike.onScriptRiderKnockedOff?.(this,seat,clip,launch);
+   return;
+  }
+  const spot=this.playerPassengerSeat?this.passengerKnockOffSpot():this.knockOffSpot(),player=this.sim.player;
   if(spot){
    this.leave(spot);
    this.sim.collisionPush={x:launch.x,z:launch.z};
@@ -1726,8 +1979,6 @@ export class WorldBike extends DrivableVehicle {
    WorldBike.onKnockedOff?.(clip);
    this.message='Knocked off the bike!';
   }
-  // DamageKnockOffRider sends the same impact to the pillion. Each seat checks for a safe exit independently.
-  if(driver)WorldBike.onScriptPassengerKnockedOff?.(this,clip,launch);
  }
  /** CTaskSimpleBikeJacked on the rider, after its BIKE_HIT (BikeMount.jacked): BIKE_FALL_OFF (the jacker is at a
   * front door) and a forced CEventKnockOffBike of type 55 (KNOCK_OFF_TYPE_NONE_1): he leaves with the bike's move
@@ -1747,7 +1998,7 @@ export class WorldBike extends DrivableVehicle {
   * bike and 5 up it over his 70 kg (ApplyMoveForce); faster, he keeps the ride's speed. It is not forced, so a rider
   * the script keeps on stays on. Returns whether he came off. */
  explosionKnockOff(){
-  if(!this.playersVehicle||WorldBike.riderStaysOn?.())return false;
+  if(!this.playersVehicle||WorldBike.playerKnockOffMode?.()===BIKE_KNOCK_OFF.never)return false;
   const spot=this.knockOffSpot();if(!spot)return false;
   const v={...this.body.linvel()};this.leave(spot);
   if(Math.hypot(v.x,v.y,v.z)/50<.3){
@@ -1768,7 +2019,7 @@ export class WorldBike extends DrivableVehicle {
   const seat=this.backSeat();
   return seat&&this.knockOffSpot(this.worldPoint(seat));
  }
- private knockOffSpot(seat=this.body.translation()){
+ knockOffSpot(seat=this.body.translation()){
   const p=this.body.translation();
   const clear=(foot:{x:number;y:number;z:number})=>{
    const center={x:foot.x,y:foot.y+.9,z:foot.z};
@@ -1788,8 +2039,9 @@ export class WorldBike extends DrivableVehicle {
  }
  update(alpha:number){
   // Match the physics wheel angle, which negates the right-positive rider input.
-  this.forkSteering?.update(-(this.previousSteer+(this.steer-this.previousSteer)*alpha)*this.assets.handling.values.steeringLock*Math.PI/180);
-  this.wheelRoll?.update(this.previousWheelAngles,this.wheelPoses.map(p=>p.rotation),alpha);
+  const steering=-(this.previousSteer+(this.steer-this.previousSteer)*alpha)*this.assets.handling.values.steeringLock*Math.PI/180;
+  this.forkSteering?.update(steering);
+  this.wheelRoll?.update(this.previousWheelAngles,this.wheelPoses.map(p=>p.rotation),alpha,steering,this.previousQuadHeights,this.quadHeights);
   this.pedals?.update(this.previousCrankAngle,this.crankAngle,alpha);
   interpolateVehicleTransform(this.root,{body:this.body,previous:this.previous,previousRotation:this.previousRotation},alpha);
   this.root.position.y-=this.previousKerbTravel+(this.kerbTravel-this.previousKerbTravel)*alpha;
@@ -1837,7 +2089,7 @@ export class WorldBike extends DrivableVehicle {
  snapshot(){return {modelId:this.modelId,name:this.name,health:this.health,wrecked:this.wrecked,onFire:this.onFire,occupied:this.occupied,lean:+this.lean.toFixed(3),speed:+this.speed().toFixed(2),heading:+this.heading().toFixed(3),position:{...this.body.translation()},velocity:{...this.body.linvel()}};}
  /** What the script's vehicle host reads of any vehicle: the body under `car`, and whether it has gone (heading() is
   * the bike's own). */
- readonly car:{body:RAPIER.RigidBody;root:Group};disposed=false;
+ readonly car:{body:RAPIER.RigidBody;root:Group;setColors:(colors:NativeCarColors)=>void};disposed=false;
  /** A script's vehicle (CVehicle's MISSION_VEHICLE creation): the population never removes it; the script lets it go. */
  missionCar=false;
  partOfConvoy?:boolean;

@@ -42,6 +42,8 @@ test('the detour accepts translations through a quarter unit and checks both ori
   return axis==='x'?{x:s,y:c,z:-s,w:c}:axis==='y'?{x:0,y:c+s,z:0,w:c-s}:{x:s,y:c,z:s,w:c};
  };
  for(const axis of ['x','y','z'] as const){
+  expect(walkRoundObjectPoseChanged(position,rotation,position,turn(axis,25),'car')).toBe(false);
+  expect(walkRoundObjectPoseChanged(position,rotation,position,turn(axis,27),'car')).toBe(true);
   expect(walkRoundObjectPoseChanged(position,rotation,position,turn(axis,25))).toBe(false);
   expect(walkRoundObjectPoseChanged(position,rotation,position,turn(axis,27))).toBe(true);
  }

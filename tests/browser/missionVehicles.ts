@@ -13,6 +13,99 @@ export function assistMissionVehicles(w:any,blips:Marker[],vehicle:number){
   mem.travel.push({ms:now,vehicle:ride,x,y,z,remaining:0,reason});
  };
  if(vehicle&&world.vehicleDriver(vehicle)!==1)return;
+ // TORENO2 marks a live truck in red. Its driver needs to survive until
+ // the passenger can jump across. Keep the bike in the script's angled
+ // area and let the original hold timer, transfer and struggle run.
+ if(t.name==='TORENO2'&&local(41)>=1){
+  const stage=local(41),step=local(42),cab=local(34),bike=local(36),trailer=local(37);
+  const passenger=r.globals.getInt32(133*4,true),bot=mem.highjack??={next:0};
+  const wait={action:'wait for the transfer'};
+  if(g.state().terrainHold||now<bot.next)return wait;
+  if(stage===1&&!vehicle&&m.vehicles.entity(bike)){
+   world.warpPedIntoCar(1,bike);bot.next=now+500;
+   return {action:'ride'};
+  }
+  if(!m.vehicles.entity(cab)||!m.vehicles.entity(trailer)||!m.peds.exists(passenger))return wait;
+  const p=world.vehiclePosition(cab),seat=world.pedVehicle(passenger);
+  if(stage===2&&vehicle===bike&&seat===bike){
+   if(!bot.bridge){
+    // The approach coordinates from the mission's own bridge shortcut.
+    world.setVehicleCoordinates(bike,-1641,586.5,38.5);world.setVehicleHeading(bike,136.9);
+    log(-1641,586.5,38.5,'bridge approach');bot.bridge=true;bot.next=now+750;
+    return {action:'bridge'};
+   }
+   const speed=world.vehicleSpeed(cab);
+   if(step<1||p.y>=485||speed<=1||m.vehicles.entity(cab).waitingForCollision)return wait;
+   const fx=world.vehicleForwardX(cab),fy=world.vehicleForwardY(cab);
+   const x=p.x+fx*2.4-fy*2.56,y=p.y+fy*2.4+fx*2.56,z=p.z-1.08;
+   const cj=world.pedPosition(1);
+   if(Math.hypot(x-cj.x,y-cj.y)>.24||Math.abs(world.vehicleSpeed(bike)-speed)>.9){
+    world.setCarCoordinatesNoOffset(bike,x,y,z);world.setVehicleHeading(bike,world.vehicleHeading(cab));
+    world.setVehicleForwardSpeed(bike,speed);bot.next=now+70;
+    log(x,y,z,'match cab speed');return {action:'alongside'};
+   }
+  }
+  if(stage===4&&seat===cab&&vehicle!==cab&&world.vehicleDriver(cab)===-1){
+   if(vehicle)world.warpPedFromCarToCoord(1,p.x-3,p.y,p.z);
+   world.warpPedIntoCar(1,cab);bot.next=now+750;
+   return {action:'take'};
+  }
+  if(stage===4&&vehicle===cab&&!bot.home&&world.trailerIsAttachedToCab(trailer,cab)){
+   // Move the linked rig as a pair. Do not reattach a lost trailer.
+   const x=-2016.5,y=157.7,z=26.7;
+   world.setVehicleCoordinates(cab,x,y,z);world.setVehicleHeading(cab,180);
+   world.setVehicleCoordinates(trailer,x,y+10.36,z);world.setVehicleHeading(trailer,180);
+   log(x,y,z,'deliver the tanker');bot.home=true;
+   return {action:'home'};
+  }
+  return wait;
+ }
+ // STEAL1's phone blip is a previous road position. The usual straight
+ // approach can land on the roof a block away. Follow the actual road
+ // and let the cars collide at the rear quarter. Only CJ's car is staged.
+ if(t.name==='STEAL1'&&local(34)>=2){
+  const stage=local(34),signal=local(40),delivery=local(50),target=local(435),driver=local(443);
+  const drive=mem.stealDrive??={after:0,hits:0};
+  if(!m.vehicles.entity(target)||g.state().terrainHold||now<drive.after)return {action:'wait for pursuit'};
+  const at=world.vehiclePosition(target),p=world.pedPosition(1);
+  const distance=(q:Marker['position'])=>Math.hypot(p.x-q.x,p.y-q.y,p.z-q.z);
+  if(stage===2&&vehicle&&vehicle===local(449)&&world.pedVehicle(driver)===target){
+   if(signal===3)return {action:'wait for the driver to stop'};
+   const range=distance(at),speed=world.vehicleSpeed(target);
+   const hit=signal===2&&range<45&&speed>12;
+   if(!hit&&range<=23)return {action:'follow the signal'};
+   const fx=world.vehicleForwardX(target),fy=world.vehicleForwardY(target);
+   const back=hit?3.4:12,across=hit?-3.5:0;
+   const x=at.x-back*fx+across*fy,y=at.y-back*fy-across*fx,z=at.z+.12;
+   const heading=Math.atan2(-fx,fy)*180/Math.PI-(hit?42:0);
+   world.setCarCoordinatesNoOffset(vehicle,x,y,z);
+   world.setVehicleHeading(vehicle,heading);world.setVehicleForwardSpeed(vehicle,hit?30:speed);
+   r.game.camera.setCamPositionForFixedMode({x:at.x-10*fx-6*fy,y:at.y-10*fy+6*fx,z:at.z+9},{x:0,y:0,z:0});
+   world.pointCameraAtVehicle(target,15,2);
+   drive.after=now+(hit?1800:450);
+   if(hit)drive.hits++;
+   log(x,y,z,hit?'rear quarter approach':'follow the marked car');
+   return {action:hit?'hit':'trail',target};
+  }
+  if(stage===3&&delivery===1&&vehicle!==target&&m.peds.exists(driver)&&!world.pedIsDeadForScript(driver)){
+   const d=world.pedPosition(driver);
+   if(world.pedVehicle(driver)||Math.hypot(d.x-at.x,d.y-at.y)<=4)return {action:'let the driver flee'};
+   r.game.camera.restoreWithJumpCut(world.playerCameraState());
+   if(vehicle)world.warpPedFromCarToCoord(1,at.x-2,at.y,at.z);
+   world.warpPedIntoCar(1,target);drive.after=now+500;
+   log(at.x,at.y,at.z,'enter the empty car',target);
+   return {action:'take',target};
+  }
+  if(stage===3&&delivery===2&&vehicle===target){
+   const f=(i:number)=>t.locals.getFloat32(i*4,true);
+   const x=f(352),y=f(353),z=f(354);
+   if(distance({x,y,z})<=5)return {action:'wait for the garage'};
+   world.setVehicleCoordinates(target,x,y,z);world.setVehicleHeading(target,90);world.setVehicleForwardSpeed(target,0);
+   drive.after=now+800;
+   log(x,y,z,'stop outside the garage');
+   return {action:'garage',target};
+  }
+ }
  if(t.name==='SYN7'&&vehicle&&vehicle===local(38)&&marker(-2184.06,-263.42)&&!mem.warehouse){
   // Inside the compound the marker moves 54 metres down the ramp.
   // Wait until the script starts checking the actual parking box.

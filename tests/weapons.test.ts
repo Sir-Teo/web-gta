@@ -76,7 +76,11 @@ test('native WEAPON.DAT skill levels select clips, fire loops, twin pistols and 
 test('native instant hits apply WEAPON.DAT damage, point-blank shots and accumulated shotgun pellets',()=>{
  const f=setup();try{f.weapons.installNative(nativeData);f.weapons.inventory.practice.set(30,500);f.weapons.inventory.select(30);f.weapons.aiming=true;
   expect(f.weapons.fire(camera)).toBe(true);expect(f.damage()).toBe(30);
-  f.tick(1);f.weapons.inventory.select(25);f.weapons.inventory.practice.set(25,500);const before=f.damage();f.weapons.fire(camera);const pellets=f.damage()-before;expect(pellets%10).toBe(0);expect(pellets).toBeGreaterThanOrEqual(30);
+  f.tick(1);f.weapons.inventory.select(25);f.weapons.inventory.practice.set(25,500);const before=f.damage();
+  // Keep the whole pattern on the capsule to test damage without a random miss.
+  const random=vi.spyOn(Math,'random').mockReturnValue(.25);
+  try{f.weapons.fire(camera);}finally{random.mockRestore();}
+  expect(f.damage()-before).toBe(15*10);
   f.tick(2);f.sim.playerBody.setTranslation({x:0,y:1,z:-9.3},true);f.sim.player.position={x:0,y:.1,z:-9.3};f.sim.world.step();f.weapons.inventory.select(24);const close=f.damage();
   // Turned 45° away the victim is outside RequirePistolWhip's 30° cone, so the shot goes off point-blank.
   f.sim.player.heading=Math.PI*1.25;f.weapons.fire({origin:{x:0,y:1.3,z:-8.2},direction:{x:0,y:0,z:-1}});expect(f.damage()-close).toBe(150);
@@ -124,9 +128,13 @@ test('first-person weapons fire only in their camera mode; FireSniper sends a 40
   f.weapons.firstPerson='rocket';expect(f.weapons.fire(camera)).toBe(true);
   const rocket=f.weapons.projectiles[0],p=f.sim.player.position;
   expect(rocket.position.z).toBeCloseTo(p.z-1,6);expect(rocket.velocity.z).toBeLessThan(0);expect(Math.abs(rocket.velocity.x)).toBeLessThan(1e-9);
+  const onPhotograph=vi.fn();f.weapons.onPhotograph=onPhotograph;
   f.weapons.firstPerson=undefined;f.weapons.inventory.select(43);
   expect(f.weapons.fire(camera)).toBe(false);expect(f.weapons.photoRequested).toBe(false);
+  expect(onPhotograph).not.toHaveBeenCalled();
   f.weapons.firstPerson='camera';expect(f.weapons.fire(camera)).toBe(true);expect(f.weapons.photoRequested).toBe(true);
+  expect(f.weapons.fire(camera)).toBe(false); // shutter cooldown
+  expect(onPhotograph).toHaveBeenCalledTimes(1);
  }finally{f.dispose();}
 });
 test('the knife offers a stealth kill only below move blend 1.9, not sprinting and between attacks, aimed through the crosshair',()=>{
@@ -271,14 +279,28 @@ test('switching to a weapon loads its clip from the total (CPlayerPed::MakeChang
  inv.loadClipForNewWeapon(30);const size=inv.magazine(30);expect(inv.ammo.get(30)).toEqual({clip:Math.min(size,60),reserve:60-Math.min(size,60)});
  inv.ammo.set(30,{clip:3,reserve:2});inv.loadClipForNewWeapon(30);expect(inv.ammo.get(30)).toEqual({clip:5,reserve:0});
 });
+test.each([25,26,27])('shotgun %i keeps one central pellet even at minimum random spread',id=>{
+ const f=setup(),random=vi.spyOn(Math,'random').mockReturnValue(0);
+ try{
+  f.weapons.installNative(nativeData);
+  f.weapons.inventory.select(id);
+  // A thin strip at ten metres. Even at minimum radius the lateral pellets
+  // at -pi land outside it. Only the centre line passes through the strip.
+  f.target.setShape(new RAPIER.Cuboid(.04,1,.1));
+  f.sim.world.step();
+  expect(f.weapons.fire(camera)).toBe(true);
+  expect(f.damage()).toBe(nativeWeaponInfo(nativeData,id,0)!.damage);
+ }finally{random.mockRestore();f.dispose();}
+});
+
 test('FireInstantHit fires 15 pellets from a shotgun and 8 from the SPAS-12 (iOS 0x100654480)',()=>{
  const f=setup();try{f.weapons.installNative(nativeData);
-  // Only the first eight pellets draw a tracer; the damage counts every pellet that lands on the capsule.
+  // Catch the whole pattern. Tracers cap at eight while damage counts every impact.
+  f.target.setShape(new RAPIER.Cuboid(3,3,.1));f.sim.world.step();
   f.weapons.inventory.select(25);const s0=f.damage();f.weapons.fire(camera);const shotgun=f.weapons.effects.filter(e=>e.kind==='tracer').length,shotgunHits=(f.damage()-s0)/nativeWeaponInfo(nativeData,25,0)!.damage;
   f.tick(2);f.weapons.effects.length=0;f.weapons.inventory.select(27);const p0=f.damage();f.weapons.fire(camera);const spas=f.weapons.effects.filter(e=>e.kind==='tracer').length,spasHits=(f.damage()-p0)/nativeWeaponInfo(nativeData,27,0)!.damage;
-  // Only the first eight pellets draw a tracer, so both draw eight.
   expect(shotgun).toBe(8);expect(spas).toBe(8);
-  expect(shotgunHits).toBeGreaterThan(4);expect(shotgunHits).toBeLessThanOrEqual(15);expect(spasHits).toBeGreaterThanOrEqual(1);expect(spasHits).toBeLessThanOrEqual(8);
+  expect(shotgunHits).toBe(15);expect(spasHits).toBe(8);
  }finally{f.dispose();}
 });
 
@@ -296,7 +318,7 @@ function aircraftSetup(modelId:number){
  weapons.tick(1);
  return {sim,plane,weapons,dispose:()=>{weapons.dispose();sim.dispose();}};
 }
-test('an aircraft\'s guns never run dry and a rocket press launches two rockets from the ordnance pod',()=>{
+test('an aircraft\'s guns never run dry and a rocket press launches a rocket from each pod',()=>{
  const f=aircraftSetup(520);
  try{
   for(let i=0;i<2500;i++){expect(f.weapons.fireAircraft(f.plane)).toBe(true);f.weapons.tick(.02);}
@@ -304,12 +326,74 @@ test('an aircraft\'s guns never run dry and a rocket press launches two rockets 
   const rockets=f.weapons.projectiles.filter(p=>p.weapon===35);expect(rockets).toHaveLength(2);
   // The Hydra's first pod is 3.7 right, 0.98 forward, 1.02 below its centre; the origin moves ahead by the frame's travel (20 m/s over a 50 Hz step is 0.4).
   const p=f.plane.body.translation();
-  for(const r of rockets){expect(r.position.x-p.x).toBeCloseTo(3.7,5);expect(r.position.y-p.y).toBeCloseTo(-1.02,5);expect(r.position.z-p.z).toBeCloseTo(-.98-.4,5);}
+  for(const [i,r] of rockets.entries()){expect(r.position.x-p.x).toBeCloseTo(i===0?3.7:-3.7,5);expect(r.position.y-p.y).toBeCloseTo(-1.02,5);expect(r.position.z-p.z).toBeCloseTo(-.98-.4,5);}
   // GetPlaneOrdnanceRateOfFire holds the next press for 500 ms.
   expect(f.weapons.fireAircraft(f.plane,true)).toBe(false);
   for(let i=0;i<30;i++)f.weapons.tick(.02);
   expect(f.weapons.fireAircraft(f.plane,true)).toBe(true);
  }finally{f.dispose();}
+});
+test('a Hydra must keep the same unobscured target for over 1500 ms, including the firing frame',()=>{
+ const sim=new Simulation(),plane=aircraft(sim,520);
+ const makeBoat=(z:number)=>{
+  const body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,30,z));
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(2,2,2),body);
+  return {body,health:500,wrecked:false,hsTargetable:true};
+ };
+ const boat=makeBoat(-100),other=makeBoat(-130);
+ const fleet={cars:[],boats:[boat,other],planes:[plane]};
+ const testWeapons=new WeaponSystem(sim,()=>undefined,()=>fleet as any);
+ const aim=(dt:number)=>{testWeapons.tick(dt);testWeapons.updateAircraftLock(plane);return testWeapons.aircraftLock;};
+ try{
+  sim.world.step();
+  expect(aim(2)).toMatchObject({target:boat.body.handle,locked:false});
+  expect(aim(1.5)?.locked).toBe(false);
+  expect(aim(.001)?.locked).toBe(true);
+  const wall=sim.world.createCollider(RAPIER.ColliderDesc.cuboid(6,5,1).setTranslation(0,30,-50));
+  sim.world.step();
+  expect(aim(.02)).toBeUndefined();
+  expect(testWeapons.fireAircraft(plane,true)).toBe(true);
+  expect(testWeapons.projectiles.map(p=>p.weapon)).toEqual([35,35]);
+  testWeapons.projectiles.length=0;
+  sim.world.removeCollider(wall,true);sim.world.step();
+  expect(aim(.02)?.locked).toBe(false);
+  // A vehicle excluded by the script can still block the target behind it.
+  boat.hsTargetable=false;
+  expect(aim(2)).toBeUndefined();
+  boat.body.setTranslation({x:100,y:30,z:100},true);sim.world.step();
+  expect(aim(.02)).toMatchObject({target:other.body.handle,locked:false});
+  expect(aim(1.51)?.locked).toBe(true);
+  testWeapons.updateAircraftLock();
+  expect(testWeapons.aircraftLock).toBeUndefined();
+  expect(aim(.02)?.locked).toBe(false);
+  other.health=0;expect(aim(.02)).toBeUndefined();
+ }finally{testWeapons.dispose();sim.dispose();}
+});
+test('Hydra guidance alternates single pods and keeps independent firing times for each plane and firing mode',()=>{
+ const sim=new Simulation(),plane=aircraft(sim,520),other=aircraft(sim,520);
+ other.body.setTranslation({x:100,y:30,z:0},true);
+ const boat={body:sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,30,-100)),health:500,wrecked:false};
+ const weapons=new WeaponSystem(sim,()=>undefined,()=>({cars:[],boats:[boat],planes:[plane,other]}) as any);
+ const aim=(dt:number)=>{weapons.tick(dt);weapons.updateAircraftLock(plane);};
+ try{
+  sim.world.step();aim(1);aim(1.5);
+  expect(weapons.fireAircraft(plane,true)).toBe(true);
+  expect(weapons.projectiles.map(p=>p.weapon)).toEqual([35,35]);
+  expect(weapons.fireAircraft(other,true)).toBe(true);
+  weapons.projectiles.length=0;aim(.02);
+  expect(weapons.fireAircraft(plane,true)).toBe(true);
+  expect(weapons.projectiles).toHaveLength(1);
+  const first=weapons.projectiles[0];
+  expect(first).toMatchObject({target:boat.body.handle,owner:plane.body.handle,byPlayer:true,weapon:36});
+  expect(first.position.x).toBeCloseTo(3.7);
+  expect(first.velocity.z).toBeCloseTo(-30);
+  weapons.projectiles.length=0;aim(1);
+  expect(weapons.fireAircraft(plane,true)).toBe(false);
+  aim(.02);expect(weapons.fireAircraft(plane,true)).toBe(true);
+  expect(weapons.projectiles).toHaveLength(1);
+  expect(weapons.projectiles[0].position.x).toBeCloseTo(-3.7);
+  weapons.updateAircraftLock(other);expect(weapons.aircraftLock?.locked).not.toBe(true);
+ }finally{weapons.dispose();sim.dispose();}
 });
 test('the Seasparrow fires its gun; only the Hunter and the Hydra launch rockets',()=>{
  const sparrow=aircraftSetup(447);
@@ -320,4 +404,127 @@ test('the Seasparrow fires its gun; only the Hunter and the Hydra launch rockets
  try{expect(hunter.weapons.fireAircraft(hunter.plane,true)).toBe(true);expect(hunter.weapons.projectiles.filter(p=>p.weapon===35)).toHaveLength(2);}finally{hunter.dispose();}
  const maverick=aircraftSetup(487);
  try{expect(maverick.weapons.fireAircraft(maverick.plane)).toBe(false);}finally{maverick.dispose();}
+});
+
+test('Hydra flares share the gun clock, use a projectile slot and expire without an explosion',()=>{
+ const f=aircraftSetup(520),{weapons,plane,sim}=f;
+ try{
+  const hunter=aircraft(sim,425);
+  weapons.tick(1.1);
+  expect(weapons.fireAircraftFlare(hunter)).toBe(false);
+  expect(weapons.fireAircraft(plane)).toBe(true);
+  weapons.tick(2);expect(weapons.fireAircraftFlare(plane)).toBe(false);
+  weapons.tick(.02);expect(weapons.fireAircraftFlare(plane)).toBe(true);
+  expect(weapons.fireAircraftFlare(plane)).toBe(false);
+  const flare=weapons.projectiles[0],at=plane.body.translation();
+  expect(flare).toMatchObject({weapon:58,fuse:10,owner:plane.body.handle,velocity:{x:0,y:0,z:0}});
+  expect(flare.position.z-at.z).toBeCloseTo(2.5);
+  expect(flare.position.y-at.y).toBeCloseTo(-1);
+  expect(weapons.projectilesInBox({x:-10,y:-10,z:0},{x:10,y:10,z:100},true)).toBe(false);
+  weapons.tick(.02);
+  expect(flare.position.y).toBeLessThan(at.y-1);
+  expect(weapons.projectiles).toHaveLength(1);
+  weapons.tick(9.99);
+  expect(weapons.projectiles).toHaveLength(0);
+  expect(weapons.explosions).toBe(0);
+ }finally{f.dispose();}
+});
+
+test('incoming guided fire can follow a flare temporarily without forgetting the Hydra',()=>{
+ const sim=new Simulation(),plane=aircraft(sim,520);
+ const weapons=new WeaponSystem(sim,()=>undefined,()=>({cars:[],boats:[],planes:[plane]}) as any);
+ try{
+  sim.world.step();plane.body.setLinvel({x:0,y:0,z:0},true);weapons.tick(2.1);
+  const at=plane.body.translation();
+  expect(weapons.fireAircraftFlare(plane)).toBe(true);
+  expect(weapons.launchHeatSeeker({x:at.x,y:at.y,z:60},{x:0,y:0,z:-1},plane.body.handle)).toBe(true);
+  const [flare,missile]=weapons.projectiles;
+  weapons.tick(.02);
+  const towardFlare=missile.velocity.y;
+  expect(towardFlare).toBeLessThan(0);
+  flare.position={x:0,y:at.y,z:80};
+  weapons.tick(.02);
+  expect(missile.target).toBe(plane.body.handle);
+  expect(missile.velocity.y).toBeGreaterThan(towardFlare);
+  weapons.removeAllProjectiles();expect(weapons.projectiles).toHaveLength(0);
+ }finally{weapons.dispose();sim.dispose();}
+});
+
+test('explosion cleanup stops molotov reignition and aircraft rockets at their original positions',()=>{
+ const f=setup(),rng=vi.spyOn(Math,'random').mockReturnValue(.5);
+ try{
+  const {weapons:w}=f;
+  const p={x:20,y:.2,z:-8},center={x:20,y:8,z:.2};
+  w.debugExplosion(p,EXPLOSION.molotov);f.tick(.1);
+  expect(w.fires.numFiresInRange(center,3)).toBeGreaterThan(0);
+  w.fires.extinguishPoint(center,10);f.tick(.1);
+  expect(w.fires.numFiresInRange(center,3)).toBeGreaterThan(0);
+  w.vehicleExplosion(p,'aircraft',()=>({x:40,y:10,z:-8}));
+  w.explosionSlots.removeInArea(center,5);w.fires.extinguishPoint(center,10);
+  const before=w.explosions;
+  rng.mockReturnValue(0);f.tick(1);
+  expect(w.explosions).toBe(before);expect(w.fires.numFiresInRange(center,3)).toBe(0);
+ }finally{rng.mockRestore();f.dispose();}
+});
+
+test('full explosion pools cannot start aircraft follow-ups',()=>{
+ const f=setup(),rng=vi.spyOn(Math,'random').mockReturnValue(0);
+ try{
+  const {weapons:w}=f,p={x:10,y:5,z:-20};
+  for(let i=0;i<16;i++)w.explosionSlots.add(EXPLOSION.grenade,p,0);
+  w.vehicleExplosion(p,'aircraft',()=>p);
+  f.tick(1);expect(w.explosionSlots.count).toBe(0);expect(w.explosions).toBe(0);
+ }finally{rng.mockRestore();f.dispose();}
+});
+
+test('wreck fires sample the live vehicle position and stop when the vehicle leaves the pool',()=>{
+ const f=setup(),rng=vi.spyOn(Math,'random').mockReturnValue(0);
+ try{
+  const {weapons:w}=f;
+  let p:{x:number;y:number;z:number}|undefined={x:23,y:1,z:-25};
+  w.vehicleExplosion({x:40,y:1,z:-25},'boat',()=>p);
+  f.tick(.05);
+  expect(w.fires.active).toHaveLength(1);
+  const fire=w.fires.active[0];
+  expect(fire).toMatchObject({firstGeneration:false,script:false,generations:0});
+  expect(Math.hypot(fire.position.x-23,fire.position.y-25)).toBeCloseTo(1);
+  expect(fire.position.z).toBeCloseTo(0);
+  p=undefined;w.fires.clear();f.tick(.2);expect(w.fires.active).toHaveLength(0);
+ }finally{rng.mockRestore();f.dispose();}
+});
+
+test('ground fire reaches the player by distance to the ped origin, not the feet',()=>{
+ const f=setup();
+ try{
+  const {sim,weapons:w}=f;
+  sim.player.position={x:0,y:.025,z:0};sim.player.grounded=true;
+  const ignite=(x:number)=>w.fires.startFire({x,y:0,z:0},20000,0,{nowMs:0,random:()=>0});
+  const before=sim.player.health;
+  ignite(.75);f.tick(.1);
+  expect(w.fires.fireOn('player')).toBeUndefined();expect(sim.player.health).toBe(before);
+  ignite(.1);f.tick(.1);
+  expect(w.fires.fireOn('player')?.position.z).toBeCloseTo(1.025,5);
+  expect(sim.player.health).toBeLessThan(before);
+ }finally{f.dispose();}
+});
+
+test('a mounted pistol fires over low cover on the sightline, with no third-person muzzle correction',()=>{
+ const f=setup(),muzzle=vi.fn(()=>({x:0,y:1.1,z:0}));
+ try{
+  const {weapons,sim}=f;
+  weapons.installNative(nativeData);weapons.inventory.select(22);weapons.aiming=true;
+  weapons.muzzle=muzzle;
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(1,.8,.1).setTranslation(0,.8,-1));
+  sim.world.step();
+  const sight={origin:{x:0,y:1.75,z:0},direction:{x:0,y:0,z:-1}};
+  expect(weapons.fire(sight)).toBe(true);
+  expect(f.damage()).toBe(0);
+  muzzle.mockClear();f.tick(1);weapons.firstPerson='heliCannon';
+  expect(weapons.fire(sight)).toBe(true);
+  expect(f.damage()).toBe(25);
+  expect(muzzle).not.toHaveBeenCalled();
+  f.tick(1);
+  expect(weapons.fire({...sight,origin:{...sight.origin,y:1.4}})).toBe(true);
+  expect(f.damage()).toBe(25);
+ }finally{f.dispose();}
 });

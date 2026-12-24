@@ -5,10 +5,10 @@ const clock=(nowMs:number,r=.5)=>({nowMs,random:()=>r});
 const world=(nowMs:number,extra:Partial<FireWorld>={}):FireWorld=>({nowMs,timeStep:1,random:()=>.99,targetPosition:()=>undefined,cameraPosition:{x:0,y:0,z:0},...extra});
 
 describe('CFireManager::StartFire',()=>{
- it('burns a world fire for 1 to 1.3 times its time and caps generations at a byte of 999999',()=>{
+ it('burns a world fire for 1 to 1.3 times its time and compares generations to the full manager limit',()=>{
   const m=new NativeFireManager();
   const f=m.startFire({x:1,y:2,z:3},7000,100,clock(1000,.5))!;
-  expect(f.timeToBurn).toBe(1000+Math.trunc(1.15*7000));expect(f.generations).toBe(Math.min(MAX_FIRE_GENERATIONS,100));expect(MAX_FIRE_GENERATIONS).toBe(63);
+  expect(f.timeToBurn).toBe(1000+Math.trunc(1.15*7000));expect(f.generations).toBe(100);expect(MAX_FIRE_GENERATIONS).toBe(999999);
   expect(f.fxName).toBe('fire');
   expect(m.startFire({x:0,y:0,z:0},7000,1,{...clock(0),underwater:true})).toBeUndefined();
  });
@@ -88,12 +88,11 @@ describe('CFire::ProcessFire',()=>{
  });
  it('merges a weak neighbour within 3.5 units into a stronger fire',()=>{
   const m=new NativeFireManager();
-  const a=m.startFire({x:0,y:0,z:0},7000,5,clock(0,0))!,b=m.startFire({x:2,y:0,z:0},7000,5,clock(0,0))!;
+  const a=m.startFire({x:0,y:0,z:0},7000,2,clock(0,0))!,b=m.startFire({x:2,y:0,z:0},7000,5,clock(0,0))!;
   // random() 0: every roll passes and GetRandomFire picks slot 0, so the second fire absorbs the first.
   m.update(world(10,{random:()=>0}));
   expect(a.active).toBe(false);expect(b.strength).toBe(2);expect(b.fxName).toBe('fire_med');expect(b.timeToBurn).toBe(7010);
-  // The absorbed fire first moves 70 percent of the way to the stronger one.
-  expect(a.position.x).toBeCloseTo(1.4,9);
+  expect(b.position.x).toBeCloseTo(1.4,9);expect(b.generations).toBe(2);
  });
 });
 
@@ -149,4 +148,63 @@ it('the fixed player burn duration leaves the next random draw for a vehicle',()
  pool.startFireOn({kind:'player',key:1},at,1000,1,clock);
  const car=pool.startFireOn({kind:'vehicle',key:2},at,1000,1,clock);
  expect([draws,car?.timeToBurn]).toEqual([1,3249]);
+});
+
+describe('CCreepingFire',()=>{
+ it('tests the floor and water, wraps negative coordinates and cools one cell every 1024 frames',()=>{
+  const m=new NativeFireManager(),point={x:-1.8,y:34.9,z:12};
+  const dry={...clock(10,0),groundBelow:()=>10,waterLevel:()=>9};
+  const ignite=()=>m.tryCreepingFire(point,10,1,false,dry);
+  expect(m.tryCreepingFire(point,10,1,false,clock(10))).toBeUndefined();
+  expect(m.tryCreepingFire(point,10,1,false,{...dry,waterLevel:()=>11})).toBeUndefined();
+  expect(ignite()).toBeUndefined();
+  const cell=31+32*2;
+  for(const frame of [cell-1,cell,cell+1024]){
+   m.frameCounter=()=>frame;m.update(world(10));expect(ignite()).toBeUndefined();
+  }
+  m.frameCounter=()=>cell+2048;m.update(world(10));
+  expect(ignite()).toMatchObject({position:{...point,z:10},timeToBurn:20010,firstGeneration:false,script:false});
+  expect(m.tryCreepingFire({x:31,y:2,z:2},10,1,false,dry)).toBeUndefined();
+  m.clear();expect(ignite()).toBeDefined();
+ });
+ it('spreads from a script fire on a floor, with one fewer generation and inherited ownership',()=>{
+  const m=new NativeFireManager(),record={key:1,position:{x:10,y:20,z:30},strength:1,generations:1};
+  m.syncScriptFires([record]);
+  const rolls=[.5,0,.75,.5,.5,0],casts:unknown[]=[];
+  m.update(world(50,{random:()=>rolls.shift()??.5,groundBelow:(p,d)=>{casts.push([p,d]);return 29;}}));
+  expect(casts).toEqual([[{x:12.5,y:20,z:32},10]]);
+  expect(m.active[1]).toMatchObject({script:true,firstGeneration:false,generations:0,position:{x:12.5,y:20,z:29}});
+  m.syncScriptFires([]);
+  expect(m.active).toHaveLength(1);
+  expect(m.numFiresInRange(record.position,5)).toBe(0);
+  m.releaseScriptFires([]);expect(m.numFiresInRange(record.position,5)).toBe(1);
+  m.tryCreepingFire({x:3,y:0,z:1},10,0,true,{...clock(50),groundBelow:()=>0});
+  m.removeAllScriptFires();
+  expect(m.active).toHaveLength(1);expect(m.active[0].script).toBe(false);
+ });
+ it('stops spreading at 25 fires, reserves six inactive slots, and honors a zero mission limit',()=>{
+  const m=new NativeFireManager(),p={x:0,y:0,z:0};
+  let casts=0;
+  const w=world(10,{random:()=>0,groundBelow:()=>{casts++;return 0;}});
+  m.maxGenerations=0;
+  m.startFire(p,5000,10,w);m.update(w);expect(casts).toBe(0);
+  m.maxGenerations=5;
+  for(let i=1;i<25;i++)m.startFire({...p,x:i+4},5000,3,w);
+  m.update(w);expect(casts).toBe(0);
+  m.clear();
+  for(let i=0;i<54;i++)m.startFire(p,5000,0,w);
+  expect(m.tryCreepingFire(p,10,0,false,w)).toBeDefined();
+  expect(m.tryCreepingFire({...p,x:1},10,0,false,w)).toBeUndefined();
+  expect(casts).toBe(1);
+ });
+ it('uses horizontal removal distance and keeps merged positions and generation counts across SCM sync',()=>{
+  const m=new NativeFireManager(),point={x:0,y:0,z:100};
+  m.startFire(point,5000,1,clock(0));
+  const record={key:7,position:{...point,x:2},strength:1,generations:3};
+  m.syncScriptFires([record]);
+  m.update(world(10,{random:()=>0}));
+  m.syncScriptFires([record]);
+  expect(m.active).toHaveLength(1);
+  expect(m.active[0]).toMatchObject({strength:2,generations:1,position:{x:1.4,y:0,z:100}});
+ });
 });

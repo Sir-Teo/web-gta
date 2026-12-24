@@ -1,5 +1,7 @@
-import {expect} from '@playwright/test';
-import {test,recordScenario,scenarioTimeout} from './recordScenario';
+import {expect,type Page} from '@playwright/test';
+import {campaign,checkpoint,loadCountryside,visit,walk} from './countryside';
+import {graduationState} from './flySkydive';
+import {test,finishScenario,recordScenario,scenarioTimeout} from './recordScenario';
 
 test('Black Project opens the bunker, flies the mission jetpack, and completes the delivery',async({page})=>{
  test.setTimeout(process.env.SWEEP_SCENARIO_DIR?390000:120000);
@@ -26,6 +28,50 @@ test('Black Project opens the bunker, flies the mission jetpack, and completes t
   if(floor===null)throw new Error('The airstrip contact has no supporting ground.');
   world.setPedCoordinatesNoOffset(1,x,y,floor);
  });
+ await completeProject(page);
+ expect(errors).toEqual([]);
+});
+
+test.describe('Connected campaign',()=>{
+ test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
+ test('Black Project from the Stowaway save checks the time gate and returns by jetpack',async({page},info)=>{
+  const path=process.env.SWEEP_BLACK_FROM;
+  test.skip(!path,'Supply the Stowaway campaign save');
+  test.setTimeout(scenarioTimeout(440000));
+  const initial=await loadCountryside(page,path!);
+  expect(initial.pass).toBe('DESERT9');
+  const state=await graduationState(page);
+  expect(state.stage).toBe(7);
+  const point={...state.story.position,z:state.story.position.z+4};
+  const disc=await page.evaluate(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   return r.game.pickups.at(r.globals.getInt32(3524,true)).position;
+  });
+  const night=async()=>{
+   const minute=await page.evaluate(()=>(window as any).__game.sim.timeMinutes);
+   console.log('Clock',minute);
+   return minute>=20*60||minute<6*60;
+  };
+  if(!await night()){
+   await walk(page,point);
+   await page.waitForFunction(()=>(window as any).__game.missionForProfiling().runtime.game.messages.briefs[0]?.key==='MTIME1',undefined,{timeout:15000});
+   expect((await campaign(page)).busy).toBe(false);
+   for(let i=1;i<=3;i++){
+    await checkpoint(page,info,'wait'+i,disc);
+    if(await night())break;
+   }
+  }
+  expect(await night()).toBe(true);
+  await visit(page,'MAF4',point,81,'Connected Stowaway save. Assisted ground travel to the contact and between objectives. Jetpack flight to the canyon.');
+  await completeProject(page,initial.cash);
+  await finishScenario(page);
+  await checkpoint(page,info,'project',disc);
+  expect(await campaign(page)).toMatchObject({pass:'DESERT8',cash:initial.cash,progress:initial.progress+1,passes:initial.passes+1});
+  expect(await projectState(page)).toMatchObject({story:8,completed:1,pack:{model:370,type:15,collected:false}});
+ });
+});
+
+async function completeProject(page:Page,cash?:number){
  await page.waitForFunction(()=>{
   const {active,game}=(window as any).__game.missionForProfiling().runtime;
   return game.cutscene.running&&active.some(({thread}:any)=>thread.name==='MAF4');
@@ -119,29 +165,78 @@ test('Black Project opens the bunker, flies the mission jetpack, and completes t
  await page.keyboard.down('KeyW');
  try{await waitForLocal(184,10);}finally{await page.keyboard.up('KeyW');}
 
- // Stage the canyon leg after flying clear of the base. The original drop-off trigger runs its own cutscene.
- const drop={x:-791.14,y:2425.33,z:155.7};
- await page.evaluate(({x,y,z})=>{
-  (window as any).__game.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,x+8,y,z);
- },drop);
- await page.waitForFunction(({x,y})=>{
-  const g=(window as any).__game,s=g.state(),region=s.following?.region,m=g.missionForProfiling();
-  return !s.terrainHold&&region&&Math.abs(region.x-x)<30&&g.groundAt(x,-y,161)!==null&&m.runtime.missionLocals.getInt32(190*4,true)>=2;
- },drop,{timeout:15000});
- await page.evaluate(({x,y,z})=>{
-  const m=(window as any).__game.missionForProfiling(),{missionLocals,world}=m.runtime;
-  if(missionLocals.getInt32(190*4,true)===2&&m.playerControl)world.setPedCoordinatesNoOffset(1,x,y,z);
- },drop);
- const result=await page.waitForFunction(()=>{
+ if(cash!==undefined)await flyToCanyon(page);
+ else{
+  // Stage the canyon leg after flying clear of the base. The original drop-off trigger runs its own cutscene.
+  const drop={x:-791.14,y:2425.33,z:155.7};
+  await page.evaluate(({x,y,z})=>{
+   (window as any).__game.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,x+8,y,z);
+  },drop);
+  await page.waitForFunction(({x,y})=>{
+   const g=(window as any).__game,s=g.state(),region=s.following?.region,m=g.missionForProfiling();
+   return !s.terrainHold&&region&&Math.abs(region.x-x)<30&&g.groundAt(x,-y,161)!==null&&m.runtime.missionLocals.getInt32(190*4,true)>=2;
+  },drop,{timeout:15000});
+  await page.evaluate(({x,y,z})=>{
+   const m=(window as any).__game.missionForProfiling(),{missionLocals,world}=m.runtime;
+   if(missionLocals.getInt32(190*4,true)===2&&m.playerControl)world.setPedCoordinatesNoOffset(1,x,y,z);
+  },drop);
+ }
+ await page.waitForFunction(()=>{
   const g=(window as any).__game,m=g.missionForProfiling(),{game,globals}=m.runtime;
-  if(game.missionPassedKey!=='DESERT8'||m.playerOnAMission()||!m.playerControl)return false;
+  return game.missionPassedKey==='DESERT8'&&!m.playerOnAMission()&&m.playerControl;
+ },undefined,{timeout:30000});
+ const result=await projectState(page);
+ console.log('Project',JSON.stringify(result));
+ expect(result).toEqual({alive:true,story:8,completed:1,jetpack:false,widescreen:false,samEnabled:true,money:cash??0,
+  pack:{model:370,type:15,collected:false},failed:[],skipped:[]});
+}
+
+function projectState(page:Page){
+ return page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),{game,globals}=m.runtime;
   const pack=game.pickups.at(globals.getInt32(3243*4,true));
   return {alive:g.sim.player.health>0,story:globals.getInt32(593*4,true),completed:game.stats.get(332),
    jetpack:!!g.sim.jetPack,widescreen:game.widescreenOn,samEnabled:game.area51SamSite,money:g.sim.money,
    pack:pack&&{model:pack.model,type:pack.type,collected:pack.collected},
    failed:m.gaveUp,skipped:[...m.skipped.values()].filter((entry:any)=>entry.thread==='MAF4')};
- },undefined,{timeout:30000}).then(handle=>handle.jsonValue());
- expect(result).toEqual({alive:true,story:8,completed:1,jetpack:false,widescreen:false,samEnabled:true,money:0,
-  pack:{model:370,type:15,collected:false},failed:[],skipped:[]});
- expect(errors).toEqual([]);
-});
+ });
+}
+
+async function flyToCanyon(page:Page){
+ const keys=new Set<string>();
+ const hold=async(k:string,on:boolean)=>{
+  if(on===keys.has(k))return;
+  if(on){await page.keyboard.down(k);keys.add(k);}
+  else{await page.keyboard.up(k);keys.delete(k);}
+ };
+ const deadline=Date.now()+175000;
+ let last=-1000;
+ try{
+  while(Date.now()<deadline){
+   const s=await page.evaluate(()=>{
+    const g=(window as any).__game,m=g.missionForProfiling(),l=m.runtime.missionLocals;
+    const p=g.sim.player.position,v=g.sim.jetVelocity,x=p.x,y=-p.z,z=p.y;
+    const dx=-791.14-x,dy=2425.33-y,dist=Math.hypot(dx,dy);
+    const speed=Math.min(19,.75*dist),vx=v.x*50,vy=v.y*50;
+    const ax=dx*speed/Math.max(.1,dist)-vx,ay=dy*speed/Math.max(.1,dist)-vy;
+    if(m.playerControl&&g.sim.jetPack)g.turnPlayer(Math.atan2(ax,-ay));
+    const ground=g.groundAt(x,-y,z)??0;
+    return {time:g.gameTimeMs(),x,y,z,vx,vy,vz:v.z*50,dist,ground,correction:Math.hypot(ax,ay),pack:!!g.sim.jetPack,
+     step:l.getInt32(190*4,true),hp:g.sim.player.health,control:m.playerControl};
+   });
+   if(process.env.SWEEP_PACK_TRACE&&s.time-last>1200){console.log('JET',JSON.stringify(s));last=s.time;}
+   if(s.step>=3)return;
+   if(!s.pack||s.hp<=0)throw new Error('Lost jetpack on return '+JSON.stringify(s));
+   // Pulse forward to maintain altitude. Brake against the current velocity on approach.
+   const cruise=Math.min(205,s.ground+115);
+   const altitude=s.dist>150?cruise:Math.min(205,155.5+Math.max(0,s.dist-12)*.45);
+   const error=altitude-s.z-1.2*s.vz;
+   const forward=s.correction>1&&error<7;
+   await hold('KeyW',forward);
+   await hold('Space',error>0);
+   await hold('ShiftLeft',error< -7&&!forward);
+   await page.waitForTimeout(90);
+  }
+  throw new Error('Jetpack flight timed out');
+ }finally{for(const key of keys)await hold(key,false);}
+}

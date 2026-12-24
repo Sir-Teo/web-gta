@@ -1,5 +1,6 @@
 import {Group,Matrix4,Mesh,MeshBasicMaterial,SphereGeometry,Vector3} from 'three';
 import type {Scene} from 'three';
+import {WEAPON_FLARE} from './nativeProjectile';
 import {bindAnimation} from '../animation/bind';
 import {modelObject} from '../assets/ModelObjects';
 import {WorldDownloadError} from '../assets/binary';
@@ -117,17 +118,16 @@ export class WeaponView {
    for(const clip of [assets.throwStart,assets.throwUp])if(clip)this.owner.installReactions({[clip.name.toLowerCase()]:clip},true);
    // The combo's swings (the style's own block for the fists): each attack, the ground and the moving one.
    for(const melee of [assets.melee,assets.standardMelee])if(melee)for(const clip of [...melee.attacks,melee.ground,melee.moving])if(clip)this.owner.installReactions({[clip.name.toLowerCase()]:clip});
-   const attach=(held:ReturnType<typeof modelObject>)=>{held.root.rotation.set(0,0,0);held.root.traverse(o=>{const index=o.userData.nativeFrame;if(index!==undefined&&assets!.asset!.model.frames[index].parent<0){o.matrix.identity();o.matrixWorldNeedsUpdate=true;}delete o.userData.nativeFrame;});};
    if(assets.asset){
     const parachute=w.kind==='parachute',bone=this.owner.hand(parachute?PARACHUTE_PACK_BONE:undefined);
     if(!bone)throw new Error(parachute?'Character has no spine for the parachute pack.':'Character has no right-hand weapon attachment.');
-    this.held=modelObject(assets.asset.model,assets.asset.textures);attach(this.held);
+    this.held=this.owner.createHeldWeapon(assets.asset.model,assets.asset.textures);
     if(parachute){
      const pivot=this.heldPivot=new Group();pivot.name='Parachute pack';pivot.matrixAutoUpdate=false;pivot.matrix.copy(PARACHUTE_PACK);
      pivot.add(this.held.root);bone.add(pivot);
     }else bone.add(this.held.root);
     this.held.root.visible=this.showHeld(w);
-    if(twin){const left=this.owner.hand(34);if(!left)throw new Error('Character has no left-hand weapon attachment.');this.leftHeld=modelObject(assets.asset.model,assets.asset.textures);attach(this.leftHeld);const pivot=new Group();pivot.matrixAutoUpdate=false;pivot.matrix.copy(LEFT_WEAPON);pivot.add(this.leftHeld.root);left.add(pivot);this.leftHeld.root.userData.pivot=pivot;}
+    if(twin){const left=this.owner.hand(34);if(!left)throw new Error('Character has no left-hand weapon attachment.');this.leftHeld=this.owner.createHeldWeapon(assets.asset.model,assets.asset.textures);const pivot=new Group();pivot.matrixAutoUpdate=false;pivot.matrix.copy(LEFT_WEAPON);pivot.add(this.leftHeld.root);left.add(pivot);this.leftHeld.root.userData.pivot=pivot;}
    }
    if(id===46&&!this.canopy){const asset=await (await this.loadCatalog()).canopy();if(this.disposed||generation!==this.serial)return;this.canopy=modelObject(asset.model,asset.textures);this.canopyBinding=bindAnimation(asset.model,this.canopy.root,asset.clip);this.canopyBinding.sample(0);this.canopyPlayerClip=asset.playerClip;this.scene.add(this.canopy.root);this.canopy.root.visible=false;}
    if(this.canopyPlayerClip)this.owner?.installReactions({para_float:this.canopyPlayerClip});
@@ -185,7 +185,14 @@ export class WeaponView {
   this.updateGoggles(owner);if(this.goggles?.object)this.goggles.object.root.visible=this.visible();
   if(this.leftHeld)this.leftHeld.root.visible=this.visible(true);
   const active=new Set(this.weapons.projectiles.map(p=>p.id));for(const [id,view] of this.projectileViews)if(!active.has(id)){view.dispose();this.projectileViews.delete(id);}
-  for(const p of this.weapons.projectiles){let view=this.projectileViews.get(p.id);const loaded=[...this.assets.entries()].find(([k])=>k.startsWith(`${p.weapon}/`))?.[1],asset=loaded?.projectileAsset??loaded?.asset;if(!asset&&!this.projectileLoads.has(p.weapon)){this.projectileLoads.add(p.weapon);void this.loadCatalog().then(c=>c.load(p.weapon)).then(a=>{if(!this.disposed)this.assets.set(this.key(p.weapon),a);}).catch(e=>{if(!this.disposed)this.error=String(e);});}if(!view&&asset){view=modelObject(asset.model,asset.textures);this.scene.add(view.root);this.projectileViews.set(p.id,view);}if(view){view.root.position.set(p.position.x,p.position.y,p.position.z);if(p.weapon===35||p.weapon===36)view.root.quaternion.setFromUnitVectors(new Vector3(0,1,0),new Vector3(p.velocity.x,p.velocity.y,p.velocity.z).normalize());}}
+  for(const p of this.weapons.projectiles){
+   if(p.weapon===WEAPON_FLARE)continue; // Drawn with the projectile coronas, no inventory model.
+   let view=this.projectileViews.get(p.id);const loaded=[...this.assets.entries()].find(([k])=>k.startsWith(`${p.weapon}/`))?.[1],asset=loaded?.projectileAsset??loaded?.asset;if(!asset&&!this.projectileLoads.has(p.weapon)){this.projectileLoads.add(p.weapon);void this.loadCatalog().then(c=>c.load(p.weapon)).then(a=>{if(!this.disposed)this.assets.set(this.key(p.weapon),a);}).catch(e=>{if(!this.disposed)this.error=String(e);});}if(!view&&asset){view=modelObject(asset.model,asset.textures);this.scene.add(view.root);this.projectileViews.set(p.id,view);}if(view){
+    view.root.position.set(p.position.x,p.position.y,p.position.z);
+    if(p.rotation)view.root.quaternion.copy(p.rotation);
+    else if(p.weapon===35||p.weapon===36)view.root.quaternion.setFromUnitVectors(new Vector3(0,1,0),new Vector3(p.velocity.x,p.velocity.y,p.velocity.z).normalize());
+   }
+  }
   let particle=0;for(const effect of this.weapons.effects){
    // Bullet lines draw as CBulletTraces streaks (NativeBulletTracesMesh).
    if(effect.kind==='tracer')continue;

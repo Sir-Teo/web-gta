@@ -11,7 +11,7 @@ test('a script plane told to fly to a point turns toward it and keeps its height
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling()?.snapshot()?.started??false),{timeout:60000}).toBe(true);
  await endStoryMission(page);
  // Santa Maria Beach, the sea to the south.
- await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,370,-1880,6));
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,370,-1880,-1000));
  await page.waitForFunction(()=>{const s=(window as any).__game.state();return s.player.grounded&&!s.terrainHold;},undefined,{timeout:90000});
  const w=(fn:string,...args:unknown[])=>page.evaluate(({fn,args})=>(window as any).__game.missionForProfiling().runtime.world[fn](...args),{fn,args});
  // A Rustler made in the air over the sea, facing north at speed.
@@ -57,7 +57,7 @@ test('a script plane told to follow the player comes round toward him',async({pa
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling()?.snapshot()?.started??false),{timeout:60000}).toBe(true);
  await endStoryMission(page);
- await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,370,-1880,6));
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,370,-1880,-1000));
  await page.waitForFunction(()=>{const s=(window as any).__game.state();return s.player.grounded&&!s.terrainHold;},undefined,{timeout:90000});
  const w=(fn:string,...args:unknown[])=>page.evaluate(({fn,args})=>(window as any).__game.missionForProfiling().runtime.world[fn](...args),{fn,args});
  // Facing east (heading 270) over the sea, 500 south of the player.
@@ -79,7 +79,7 @@ for(const command of ['planeAttackPlayer','planeAttackPlayerUsingDogFight'])test
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling()?.snapshot()?.started??false),{timeout:60000}).toBe(true);
  await endStoryMission(page);
- await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,370,-1880,6));
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,370,-1880,-1000));
  await page.waitForFunction(()=>{const s=(window as any).__game.state();return s.player.grounded&&!s.terrainHold;},undefined,{timeout:90000});
  const w=(fn:string,...args:unknown[])=>page.evaluate(({fn,args})=>(window as any).__game.missionForProfiling().runtime.world[fn](...args),{fn,args});
  // Facing east (heading 270) over the sea, 500 south of the player.
@@ -130,4 +130,73 @@ test('running and jumping on foot never apply throttle or brakes to script aircr
   }),plane);
   expect(received).toEqual({throttle:0,pitch:0,roll:0,rudder:0,brake:false});
  }finally{await page.keyboard.up('Space');await page.keyboard.up('KeyW');}
+});
+
+test('attacking planes lead the current vehicle immediately after boarding or changing speed',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true);
+ await endStoryMission(page);
+ const samples=await page.evaluate(async()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,p=w.pedPosition(1);
+  const jet=m.vehicles.create(520,{x:p.x,y:p.y-150,z:p.z+100},0);
+  const car=m.vehicles.create(411,{x:p.x+12,y:p.y,z:p.z},270);
+  await Promise.all([jet,car].map(h=>m.vehicles.whenSettled(h)));
+  const pursuer=m.vehicles.entity(jet),target=m.vehicles.entity(car).car.body;
+  w.planeStartsInAir(jet);
+  pursuer.random=()=>0; // Keep the dogfight on its pursuit leg.
+  const samples=[];
+  // Observe steering before the physics step updates the interpolated player pose.
+  for(const command of ['planeAttackPlayer','planeAttackPlayerUsingDogFight']){
+   w[command](jet,0,30);
+   pursuer.steerAIPlane(1/60);
+   const foot=pursuer.planePilot.ai.maxAltitude,footLead=w.pedPosition(1).z+g.sim.playerVelocity().y;
+   w.warpPedIntoCar(1,car);
+   const from=pursuer.body.translation();
+   for(const velocity of [{x:35,y:6,z:-12},{x:-20,y:-3,z:17}]){
+    target.setLinvel(velocity,true);
+    const at=target.translation();
+    pursuer.steerAIPlane(1/60);
+    const {heading,maxAltitude}=pursuer.planePilot.ai;
+    samples.push({command,foot,footLead,heading,maxAltitude,expectedHeight:at.y+velocity.y,
+     expectedHeading:Math.atan2(from.z-at.z-velocity.z,at.x+velocity.x-from.x)});
+   }
+   w.warpPedFromCarToCoord(1,p.x,p.y,p.z-1);
+  }
+  return samples;
+ });
+ for(const s of samples){
+  expect(s.maxAltitude,s.command).toBeCloseTo(s.expectedHeight,3);
+  expect(s.heading,s.command).toBeCloseTo(s.expectedHeading,3);
+  expect(s.foot,s.command).toBeCloseTo(s.footLead,3);
+ }
+});
+
+test('PLANE_STARTS_IN_AIR clears the takeoff delay of a previously grounded AI plane',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true);
+ await endStoryMission(page);
+ const plane=await page.evaluate(async()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,p=w.pedPosition(1);
+  const x=p.x+12,y=p.y+6,ground=g.groundAt(x,-y,20);
+  const h=m.vehicles.create(476,{x,y,z:ground},0);
+  await m.vehicles.whenSettled(h);
+  w.planeAttackPlayer(h,0,30);
+  return h;
+ });
+ await page.waitForFunction(h=>{
+  const v=(window as any).__game.missionForProfiling().vehicles.entity(h);
+  return v.grounded&&v.planePilot.ai.startedFlyingTime>0;
+ },plane,{timeout:10000});
+ const before=await page.evaluate(h=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world,v=m.vehicles.entity(h);
+  w.setPlaneUndercarriageUp(h,false);const gear=v.gearStatus;
+  w.setCarCoordinatesNoOffset(h,2495,-1710,120);w.setVehicleForwardSpeed(h,45);
+  w.planeStartsInAir(h);
+  return gear;
+ },plane);
+ expect(before).toBe(0);
+ await page.waitForFunction(h=>!(window as any).__game.missionForProfiling().vehicles.entity(h).grounded,plane);
+ expect(await page.evaluate(h=>(window as any).__game.missionForProfiling().vehicles.entity(h).gearStatus,plane)).toBe(1);
 });

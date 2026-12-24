@@ -62,7 +62,8 @@ contacts, release to dynamic motion, repeated toggles, playback/attachment owner
 collision disabling and explicit teleports. The browser executes SYN1's original 0519 instruction
 at SCM 1551265 (local 386, true) against a car, bike, boat and helicopter. Their collisions remain
 queryable and their poses remain held; unfreezing restores dynamic physics and the original
-forward-speed command moves all four. Full SYN1 completion remains unverified.
+forward-speed command moves all four. The [connected SYN1 replay](PHOTO_OPPORTUNITY.md) follows the
+invisible bicycle through all four photos and the mission pass.
 The release fixture explicitly clears the boat's independent anchor before
 applying forward speed. Without that step the hull correctly becomes dynamic
 but its constructor's anchor cancels horizontal movement. Per-model held and
@@ -72,7 +73,7 @@ movement threshold remains unchanged.
 A separate 120-second player-only probe of each DECON and SYN6 opening after this change
 reported no skipped commands, script failures or page errors. DECON reached its construction
 objective (27.4% instruction-offset coverage); SYN6 completed its phone sequence and reached
-the travel objective (17.2%). Neither mission completed. The saved result is
+the travel objective (17.2%). Neither opening probe completed its mission. A later [assisted DECON replay](DECONSTRUCTION.md) reached the mixer and registered GAR_2. The saved result is
 `artifacts/port/frozen-vehicle-mission-openings-oct22.json`; the historical sweep was restored.
 
 ## Burning frozen boats

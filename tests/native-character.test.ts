@@ -581,3 +581,22 @@ test('pedestrian skin bounds follow animated bones across camera cuts without sa
  character.update(sim,.5);
  check();
 });
+
+test('script animation flags extract Y first, then X, respecting speed, pause and the next association',()=>{
+ setup();
+ const name='scripted';
+ character.installReactions({[name]:source().clip});
+ // Give the test rig an unambiguous lateral and forward displacement per second.
+ const binding=(character as any).reactions.get(name);
+ binding.rootMotion={delta:(from:number,to:number)=>new Vector3(2*(to-from),3*(to-from),0)};
+ for(const lockX of [false,true])for(const lockY of [false,true]){
+  character.playReaction(name,Infinity,false,0,false,1,{lockX,lockY});
+  character.setReactionSpeed(name,.5);
+  expect(character.scriptedReactionMotion(.5)).toEqual(lockX?{x:lockY?.5:0,y:.75}:undefined);
+  character.setReactionPlaying(name,false);
+  expect(character.scriptedReactionMotion(.5)).toBeUndefined();
+ }
+ character.playReaction(name);
+ expect(character.scriptedReactionMotion(.5)).toBeUndefined();
+ expect(character.scriptedReactionMotion(.5,['y'])).toEqual({x:0,y:1.5});
+});

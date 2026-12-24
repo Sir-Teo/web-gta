@@ -67,8 +67,11 @@ test('a late BMX respects the driveway clear and every parked vehicle uses one s
   try{
    await fleet.catalogReady;
    let remaining=1;
+   const timing={nextGenTime:104,waitUntilFarFromPlayer:false};
+   const oldSlot={...record(481,36),timing:{...timing}};
+   const restored={...oldSlot,timing:{...timing,nextGenTime:8550}};
    fleet.setGenerators([record(481,12),{...record(481,18),position:[18,22,0]},
-    {...record(481,24),generateCount:()=>remaining}]);
+    {...record(481,24),generateCount:()=>remaining,timing},oldSlot]);
    fleet.update(200);
    const pending=fleet.busy;
    fleet.clearCarsInArea({x:12,z:0},5);
@@ -76,6 +79,8 @@ test('a late BMX respects the driveway clear and every parked vehicle uses one s
    // while the same model is in flight.
    fleet.clearCarsInBox({x:20,y:3,z:-20},{x:16,y:-2,z:-24});
    remaining=0;
+   // A restore replaces the record while a model for its previous occupant loads.
+   fleet.setGenerators([...fleet.records.slice(0,3),restored]);
    await settle();
    const afterClear=fleet.bikes.size;
    // A visible boat can be generated out to 240 m.
@@ -94,8 +99,61 @@ test('a late BMX respects the driveway clear and every parked vehicle uses one s
    if(!bike)throw Error('Missing parked bike');
    // Take the bike after the close-spawn window. The high priority spot remains eligible.
    fleet.closeCounter=0;bike.occupied=true;fleet.update(800);await settle();
-   return {pending,afterClear,loaded,cars,afterMount:fleet.cars.size,bikes:fleet.bikes.size};
+   return {pending,afterClear,timing,restored:restored.timing.nextGenTime,loaded,cars,afterMount:fleet.cars.size,bikes:fleet.bikes.size};
   }finally{fleet.dispose();sim.dispose();}
  });
- expect(result).toEqual({pending:true,afterClear:0,loaded:{boats:1,planes:1,bikes:1,busy:false},cars:2,afterMount:3,bikes:1});
+ expect(result).toEqual({pending:true,afterClear:0,timing:{nextGenTime:104,waitUntilFarFromPlayer:false},restored:8550,
+  loaded:{boats:1,planes:1,bikes:1,busy:false},cars:2,afterMount:3,bikes:1});
+});
+
+test('taking a script car carries its delay and distance check through a save and a fresh fleet binding',async({page})=>{
+ await page.goto('/models.html');
+ const result=await page.evaluate(async()=>{
+  const [{WorldFleet},{Simulation},{loadWorldRoadMaterials},{THREE,RAPIER},{ScmCarGenerators},{ScmMission},saves]=await Promise.all([
+   '/src/simulation/WorldFleet.ts','/src/simulation/Simulation.ts','/src/assets/worldRoadMaterials.ts','/tests/fixtures/native-render-dependencies.ts',
+   '/src/engine/ScmCarGenerators.ts','/src/simulation/ScmMission.ts','/src/simulation/parkedCarCheckpoint.ts'
+  ].map(path=>import(/* @vite-ignore */ path)));
+  await RAPIER.init();
+  const sim=new Simulation(),base=new URL('/play/world/',location.href).href;
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(300,.5,300).setTranslation(0,-.5,0));
+  sim.respawn={x:0,y:.05,z:0};sim.resetPlayer();sim.world.step();
+  const fleet=new WorldFleet(sim,new THREE.Scene(),await loadWorldRoadMaterials(base),undefined,base);
+  const pool=new ScmCarGenerators();
+  const slot=pool.create({modelId:549,position:[150,0,0],angle:0,primaryColour:-1,secondaryColour:-1,
+   forceSpawn:false,alarmChance:0,doorLockChance:0,minDelay:0,maxDelay:0},0);
+  const bind=()=>fleet.setGenerators(ScmMission.prototype.scriptCarGenerators.call({runtime:{game:{carGenerators:pool}}}));
+  const step=async(now:number,x=0)=>{
+   sim.player.position.x=x;sim.player.previous.x=x;
+   fleet.update(now);
+   while(fleet.busy)await new Promise(resolve=>setTimeout(resolve,5));
+   return fleet.carById('script:'+slot);
+  };
+  try{
+   await fleet.catalogReady;
+   pool.switch(slot,101,0);bind();fleet.closeCounter=0;
+   const car=await step(200);
+   if(!car)throw Error('No initial script vehicle');
+   car.occupied=true;await step(700);
+   car.occupied=false;fleet.removeVehicle(car);
+   const taken=pool.at(slot).nextGenTime;
+   const saved=saves.captureParkedCars(pool,1200);
+   saves.prepareParkedCars(JSON.parse(JSON.stringify(saved)))(pool,2000);bind();
+   const restored=pool.at(slot);
+   // A far visit while the timer still runs cannot clear the distance check.
+   const early=!!await step(60000,-20);
+   const waiting=restored.waitUntilFarFromPlayer;
+   const nearby=!!await step(61004);
+   await step(61200,-20);
+   const cleared=!restored.waitUntilFarFromPlayer;
+   const replacement=await step(61400);
+   bind();
+   const unchanged=fleet.carById('script:'+slot)===replacement;
+   // Reloading a different table can also leave a fully spawned car in the bay.
+   pool.switch(slot,0,61500);
+   saves.prepareParkedCars(saves.captureParkedCars(pool,61500))(pool,62000);bind();
+   const stale=!!fleet.carById('script:'+slot);
+   return {taken,remaining:saved.rows[0][17],early,waiting,nearby,cleared,model:replacement?.modelId,next:restored.nextGenTime,unchanged,stale};
+  }finally{fleet.dispose();sim.dispose();}
+ });
+ expect(result).toEqual({taken:60204,remaining:59004,early:false,waiting:true,nearby:false,cleared:true,model:549,next:61404,unchanged:true,stale:false});
 });

@@ -7,7 +7,7 @@ test('script text uses the packaged PC glyph masks, native advances and both fad
   const [fontsModule,layerModule,messages,txd]=await Promise.all(paths.map(p=>import(/* @vite-ignore */ p)));
   const fonts=await fontsModule.loadNativeScriptFonts(new URL('/play/world/',location.href).href),host=document.createElement('div'),fade=document.createElement('div');document.body.append(host);host.append(fade);
   const layer=new layerModule.ScriptTextLayer(fade,fade);layer.setFonts(fonts);
-  const line=new messages.ScmIntroText().pending;Object.assign(line,{key:'TEST',scale:{x:1,y:2},position:{x:100,y:40},fontStyle:0,colour:[255,0,0,255],dropShadow:0,textEdge:0,drawBeforeFade:false,wrapX:640,background:false});
+  const line=new messages.ScmIntroText().pending;Object.assign(line,{key:'TEST',scale:{x:1,y:2},position:{x:100,y:40},colour:[255,0,0,255],dropShadow:0,textEdge:0,drawBeforeFade:false,wrapX:640,background:false});
   const after=host.querySelector('canvas.after-fade') as HTMLCanvasElement,before=host.querySelector('canvas.before-fade') as HTMLCanvasElement;
   const draw=(text:string)=>layer.draw({lines:[{...line}],count:1,rectangles:[],rectangleCount:0},()=>text,640,448,1);
   // An independent crop from the locked raw atlas detects accidental fallback to a browser typeface.
@@ -18,6 +18,8 @@ test('script text uses the packaged PC glyph masks, native advances and both fad
   const measure=CanvasRenderingContext2D.prototype.measureText;CanvasRenderingContext2D.prototype.measureText=function(){throw Error('Native script text called browser font metrics');};
   const checks:boolean[]=[];
   try{
+   // DISPLAY_TEXT without SET_TEXT_FONT, as in DANCE. Compare against FONT1.
+   draw('AA');renderReference(1,100,22,2);checks.push(equal());
    for(const [font,width] of [[0,25],[1,22],[2,29],[3,19]]){line.fontStyle=font;line.centred=false;line.rightJustify=false;draw('AA');renderReference(font,100,width,2);checks.push(equal());}
    line.fontStyle=0;line.centred=true;draw('AA');renderReference(0,75,25,2);checks.push(equal());
    line.centred=false;line.rightJustify=true;draw('AA');renderReference(0,50,25,2);checks.push(equal());
@@ -39,5 +41,5 @@ test('script text uses the packaged PC glyph masks, native advances and both fad
   const h=document.createElement('div'),f=document.createElement('div');document.body.append(h);h.append(f);const delayed=new layerModule.ScriptTextLayer(f,f);line.drawBeforeFade=false;delayed.draw({lines:[line],count:1,rectangles:[],rectangleCount:0},()=> 'A',640,448,1);delayed.setFonts(await fontsModule.loadNativeScriptFonts(new URL('/play/world/',location.href).href));delayed.draw(undefined,()=>'',640,448,1);const delayedCleared=Array.from(h.querySelectorAll('canvas')).every(c=>c.hidden);delayed.dispose();h.remove();
   return {checks,red,blue,outlineBlue,fadePass,cleared,disposed,delayedCleared};
  });
- expect(result.checks).toEqual(Array(12).fill(true));expect(result.red).toBeGreaterThan(0);expect(result.blue).toBeGreaterThan(0);expect(result.outlineBlue).toBeGreaterThan(result.blue);expect(result.fadePass).toBe(true);expect(result.cleared).toBe(true);expect(result.disposed).toBe(true);expect(result.delayedCleared).toBe(true);
+ expect(result.checks).toEqual(Array(13).fill(true));expect(result.red).toBeGreaterThan(0);expect(result.blue).toBeGreaterThan(0);expect(result.outlineBlue).toBeGreaterThan(result.blue);expect(result.fadePass).toBe(true);expect(result.cleared).toBe(true);expect(result.disposed).toBe(true);expect(result.delayedCleared).toBe(true);
 });

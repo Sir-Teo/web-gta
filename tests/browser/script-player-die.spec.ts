@@ -15,8 +15,9 @@ test('the script turns the player’s head to a point, then kills him',async({pa
   const g=(window as any).__game,w=g.missionForProfiling().runtime.world,p=g.state().player.position;
   w.givePedScriptedTask(1,{kind:'lookAtCoord',x:p.x+5,y:-p.z,z:p.y+1,time:2000},opcode);return w.scriptTaskStatus(1,opcode);
  },LOOK);
- expect(look).toBe(0);
- await expect.poll(()=>page.evaluate(opcode=>(window as any).__game.missionForProfiling().runtime.world.scriptTaskStatus(1,opcode),LOOK),{timeout:5000}).toBe(7);
+ // Direct looks go to the IK manager without creating a script task record.
+ expect(look).toBe(7);
+ await expect.poll(()=>page.evaluate(()=>(window as any).__game.pedestrians().playerLookBlend),{timeout:5000}).toBeGreaterThan(0);
  // Proof against everything (SET_CHAR_PROOFS), and still the task kills him.
  await page.evaluate(opcode=>{const w=(window as any).__game.missionForProfiling().runtime.world;
   w.setPedProofs(1,{bullet:true,fire:true,explosion:true,collision:true,melee:true});w.givePedScriptedTask(1,{kind:'die'},opcode);},DIE);

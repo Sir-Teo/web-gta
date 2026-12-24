@@ -1,7 +1,7 @@
 // SCM positions are Z-up. Route execution uses renderer axes and actor feet.
 // Keep planning at leg boundaries. The movement tick returns a scalar and allocates nothing.
 import {PED_ORIGIN_HEIGHT} from './nativeSwim';
-import {goToPointArrived,goToPointMoveState,patrolRouteStart,type ScriptedPedOrder} from './nativeScriptedPedTasks';
+import {goToPointArrived,goToPointCircled,goToPointMoveState,patrolRouteStart,type ScriptedPedOrder} from './nativeScriptedPedTasks';
 import {FOLLOW_NODE_POINT_RADIUS,FOLLOW_NODE_SLOW_DOWN_DISTANCE,FOLLOW_NODE_TARGET_TOLERANCE} from './nativeFollowNodeRoute';
 
 type Point={x:number;y:number;z:number};
@@ -12,7 +12,7 @@ export const MAP_Z_LOW_LIMIT=-100;
 export function pointRoute(order:PointOrder,feet:Point){
  const at=order.patrol?patrolRouteStart(order.points,{x:feet.x,y:-feet.z,z:feet.y+PED_ORIGIN_HEIGHT}):0;
  return {kind:'followRoute' as const,points:order.points.map(p=>({x:p.x,y:p.z,z:-p.y})),at,
-  mode:order.mode,traversals:0,moveState:order.moveState,anims:order.anims?.slice()};
+  mode:order.mode,targetSides:0,traversals:0,moveState:order.moveState,anims:order.anims?.slice()};
 }
 export type PointRoute=ReturnType<typeof pointRoute>;
 
@@ -25,7 +25,7 @@ export interface RoutePlan<N>{
  points:Point[];nodes:readonly N[];resumeAt:number;lastIsTarget:boolean;pointRadius?:number;
 }
 export function nodeRoute<N>(order:NodeOrder,target:Point,plan:RoutePlan<N>){
- return {kind:'followNodeRoute' as const,target,moveState:order.moveState,remaining:order.seconds,
+ return {kind:'followNodeRoute' as const,target,targetSides:0,moveState:order.moveState,remaining:order.seconds,
   tolerance:order.tolerance??FOLLOW_NODE_TARGET_TOLERANCE,keepNodesHeadingAway:order.keepNodesHeadingAway??true,
   points:plan.points,nodes:plan.nodes,at:plan.resumeAt,lastIsTarget:plan.lastIsTarget,
   pointRadius:plan.pointRadius??FOLLOW_NODE_POINT_RADIUS};
@@ -33,7 +33,7 @@ export function nodeRoute<N>(order:NodeOrder,target:Point,plan:RoutePlan<N>){
 export type NodeRoute<N>=ReturnType<typeof nodeRoute<N>>;
 export function installRoutePlan<N>(route:NodeRoute<N>,plan:RoutePlan<N>|undefined){
  if(!plan?.points[plan.resumeAt])return false;
- route.points=plan.points;route.nodes=plan.nodes;route.at=plan.resumeAt;
+ route.targetSides=0;route.points=plan.points;route.nodes=plan.nodes;route.at=plan.resumeAt;
  route.lastIsTarget=plan.lastIsTarget;route.pointRadius=plan.pointRadius??FOLLOW_NODE_POINT_RADIUS;
  return true;
 }
@@ -46,17 +46,21 @@ function horizontalDistance(a:Point,b:Point){
 
 export function reachedWaypoint(route:PointRoute,feet:Point,step:number){
  const point=route.points[route.at];
- return goToPointArrived(horizontalDistance(point,feet),
-  point.y>MAP_Z_LOW_LIMIT?feet.y+PED_ORIGIN_HEIGHT-point.y:undefined,.5,step);
+ const height=point.y>MAP_Z_LOW_LIMIT?feet.y+PED_ORIGIN_HEIGHT-point.y:undefined;
+ // Each CTaskSimpleGoToPoint or GoToPointFine owns its own HasCircledTarget flags.
+ if(!goToPointCircled(route,feet.x-point.x,feet.z-point.z,height)&&!goToPointArrived(horizontalDistance(point,feet),height,.5,step))return false;
+ route.targetSides=0;
+ return true;
 }
 
 // Reaching an intermediate node and reaching the actual target have different
 // semantics. The end of an eight-node chunk is never a mission completion.
 export function nodeLeg(route:NodeRoute<unknown>,feet:Point,step:number){
  const point=route.points[route.at],last=route.lastIsTarget&&route.at===route.points.length-1;
- const distance=horizontalDistance(point,feet);
- if(!goToPointArrived(distance,feet.y+PED_ORIGIN_HEIGHT-point.y,last?route.tolerance:route.pointRadius,step))
+ const distance=horizontalDistance(point,feet),height=feet.y+PED_ORIGIN_HEIGHT-point.y;
+ if(!goToPointCircled(route,feet.x-point.x,feet.z-point.z,height)&&!goToPointArrived(distance,height,last?route.tolerance:route.pointRadius,step))
   return last?goToPointMoveState(route.moveState,distance,FOLLOW_NODE_SLOW_DOWN_DISTANCE):route.moveState;
+ route.targetSides=0;
  if(last)return 'arrived';
  return ++route.at===route.points.length?'replan':'advance';
 }

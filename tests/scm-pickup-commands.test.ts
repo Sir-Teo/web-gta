@@ -121,7 +121,24 @@ test('pickup history wraps after 20 reports, consumes repeated handles and ignor
  pool.restoreCollected(saved);
  expect(pool.at(saved)?.collected).toBe(true);
  expect(pool.hasBeenCollected(saved)).toBe(false);
+});
+
+test('HEIST1 with a camera queries a zero collection report before the photographer drops a pickup',()=>{
+ const pool=new ScmGameState().pickups;
+ expect(pool.exists(0)).toBe(false);
+ expect(pool.hasBeenCollected(-1)).toBe(false);
+ // CPickups::Init clears all 20 reports. A match clears the slot to zero again.
+ expect(pool.hasBeenCollected(0)).toBe(true);
+ expect(pool.hasBeenCollected(0)).toBe(true);
+ const handles=Array.from({length:20},(_,x)=>pool.createPickup(1242,PICKUP_TYPE.onStreet,{x,y:0,z:0}));
+ for(const handle of handles)pool.collect(handle);
  expect(pool.hasBeenCollected(0)).toBe(false);
+ expect(pool.hasBeenCollected(handles[0])).toBe(true);
+ expect(pool.hasBeenCollected(0)).toBe(true);
+ expect(pool.hasBeenCollected(handles[0])).toBe(false);
+ pool.collect(handles[0]);
+ expect(pool.hasBeenCollected(0)).toBe(false);
+ expect(pool.hasBeenCollected(handles[0])).toBe(true);
 });
 
 test('area cleanup removes only temporary items, including pending handles at the boundary',()=>{

@@ -8,7 +8,8 @@ import {AttractorQueue} from '../src/simulation/nativeAttractors';
 import {ZonePedRoster,GangPedRoster,PED_STREAM_INTERVAL_FRAMES} from '../src/simulation/nativePedRoster';
 import {ACQUAINTANCE_LIKE,NativeAcquaintance,nativePedType} from '../src/ped/nativeAcquaintance';
 import {startLookAt} from '../src/simulation/nativeIkLookAt';
-import {DEFAULT_DECISION_MAKER_FILES,EVENT,readDecisionMaker,TASK} from '../src/ped/nativeDecisionMaker';
+import {missionDecisionTemplate} from '../src/ped/missionDecisions';
+import {DEFAULT_DECISION_MAKER_FILES,EVENT,readDecisionMaker,RELATIONSHIP,TASK} from '../src/ped/nativeDecisionMaker';
 import {readFileSync} from 'node:fs';
 
 function population(){
@@ -16,7 +17,7 @@ function population(){
  const createPed=vi.fn((_config:{dealer?:boolean})=>({id:1,actor:{player:{position,heading:0}}}));
  const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{
   people:[],disposed:false,clock:0,pendingPanic:new Set(),dealerRetryAt:new Map(),sim:{player:{position:{x:0,y:0,z:0},heading:0},timeMinutes:600,world:{castRay:()=>({timeOfImpact:2})}},
-  catalog:{dealers:[],gangs:[['gang']],onFoot:()=>true,hasModel:()=>true,
+  catalog:{loadAround:async()=>{},dealers:[],gangs:[['gang']],onFoot:()=>true,hasModel:()=>true,
    character:async()=>({}),characterSpeeds:async()=>({walk:1}),characterStats:async()=>({}),loadedCharacter:()=>undefined,characterRequested:()=>false,animGroupOf:()=> 'man'},
   limits:()=>({civilians:3,total:5}),noCivilians:()=>false,pcdm:()=>1,canSpawn:()=>true,
   populationSpawnPosition:()=>position,nearestNode:()=>({}),createPed,armForCheats:vi.fn(),
@@ -126,6 +127,9 @@ test('panic witnesses receive a deferred event only inside the 3D radius and do 
  step();crowd.deliverSeenPanickedPeds();
  expect(near.highestEvent).toBeUndefined();
  crowd.sim.player.position.z=6;
+ step();crowd.deliverSeenPanickedPeds();
+ expect(near.highestEvent).toBeUndefined();
+ crowd.sim.player.position.z=6.01;
  step();
  expect(near.highestEvent).toBeUndefined();
  crowd.deliverSeenPanickedPeds();
@@ -134,7 +138,7 @@ test('panic witnesses receive a deferred event only inside the 3D radius and do 
  expect(runner.highestEvent).toBeUndefined();
  expect(busy).toMatchObject({flee:2,event:{type:EVENT.damage}});
  near.highestEvent=undefined;runner.event={type:EVENT.vehicleOnFire};
- crowd.sim.player.position.z++;
+ crowd.sim.player.position.z+=1.01;
  step();crowd.deliverSeenPanickedPeds();
  expect(near.highestEvent).toBeUndefined();
 });
@@ -170,7 +174,12 @@ test('quiet sound starts an investigation only with a live source and a configur
  crowd.hearSoundQuiet(sound);
  expect(listener).toMatchObject({highestEvent:{type:EVENT.soundQuiet,priority:8}});
  expect(Reflect.get(listener,'event')).toBeUndefined();
- crowd.decide=()=>TASK.investigateDisturbance;
+ // Stealth guards investigate a hostile source, but ignore the neutral player.
+ crowd.scriptDecisionMaker=()=>missionDecisionTemplate('m_steal.ped');
+ crowd.damageRandom={next:()=>0};
+ crowd.hearSoundQuiet(sound);
+ expect(Reflect.get(listener,'disturbance')).toBeUndefined();
+ crowd.relationshipTo=()=>RELATIONSHIP.threat;
  crowd.hearSoundQuiet({...sound,source:null});
  expect(Reflect.get(listener,'disturbance')).toBeUndefined();
  crowd.hearSoundQuiet(sound);
@@ -217,7 +226,7 @@ test.each([true,false])('aircraft flight notifies panic witnesses only while the
  crowd.relationshipTo=()=>3;crowd.damageRandom={next:()=>0};
  crowd.catalog.decisionMakers=DEFAULT_DECISION_MAKER_FILES.map(file=>readDecisionMaker(readFileSync(`public/play/world/files/data/decision/allowed/${file}`,'utf8')));
  crowd.danger(position,1,undefined);
- plane.x=1;
+ plane.x=1.01;
  const flee=Reflect.get(runner,'fleePlayer');
  crowd.stepTrackedFlee(runner,flee,flee.tracked,1);
  present=stillPresent;
@@ -316,7 +325,7 @@ test('tracked smart flee samples an eight-way heading only at the start and on a
  expect(tracked.direction).toBe(0); // Browser -Z is native +Y.
  position.x=5;
  threat={...threat,z:4.5};
- crowd.stepTrackedFlee(ped,flee,tracked,1);
+ crowd.stepTrackedFlee(ped,flee,tracked,.4);
  expect(tracked.direction).toBe(0);
  threat={...threat,y:2};
  crowd.stepTrackedFlee(ped,flee,tracked,.5);
@@ -405,7 +414,7 @@ test('a burning car admits on-foot responses at the inclusive 3D range but does 
  expect(fighting.retaliate).toBe(1);
 });
 
-test('a fire response tracks the previous vehicle each second and requires leaving both origins',()=>{
+test('a fire response retargets after more than one metre and requires leaving both origins',()=>{
  const {crowd}=population();
  let car:{x:number;y:number;z:number}|undefined={x:0,y:1,z:0};
  const ped={health:100,flee:0,decisionMaker:1,lastVehicle:{get disposed(){return !car;},body:{translation:()=>car}},
@@ -417,7 +426,9 @@ test('a fire response tracks the previous vehicle each second and requires leavi
  expect(step(1)).toBe(0);
  car.x=-1;
  expect(step(.5)).toBe(0);
- expect(step(.5)).toBe(-1);
+ expect(step(.5)).toBe(0);
+ car.x=-1.01;
+ expect(step(.01)).toBe(-1.01);
  ped.actor.player.position.x=21;
  step(.1);expect(ped.flee).toBeGreaterThan(0);
  ped.actor.player.position.x=21.01;
@@ -490,7 +501,8 @@ test('startup keeps retiring distant pedestrians while waiting for the fifth gam
  expect(crowd.remove).toHaveBeenCalledExactlyOnceWith(far);
  crowd.update(70,0);
  crowd.update(140,2);
- expect(loadAround).not.toHaveBeenCalled();
+ expect(loadAround).toHaveBeenCalledOnce();
+ expect(crowd.spawnAtAttractor).not.toHaveBeenCalled();
  crowd.update(170,1);
  await vi.waitFor(()=>expect(crowd.spawnAtAttractor).toHaveBeenCalledOnce());
  expect(loadAround).toHaveBeenCalledOnce();
@@ -948,7 +960,7 @@ test('dealer choice scans loaded slots in reverse independently of the requested
 });
 
 test('dealer streaming follows frames instead of the pedestrian creation timer',()=>{
- const {crowd}=population(),load=vi.fn(),request=vi.fn();
+ const {crowd}=population(),load=vi.fn(async()=>{}),request=vi.fn();
  Object.assign(crowd.catalog,{loadAround:load});
  Object.assign(crowd,{nextCheck:Infinity,requestAmbientDealer:request});
  crowd.populationStreamingBlocked=()=>true;
@@ -959,7 +971,7 @@ test('dealer streaming follows frames instead of the pedestrian creation timer',
  expect(request).not.toHaveBeenCalled();
  crowd.update(80,1);
  expect(request).toHaveBeenCalledOnce();
- expect(load).not.toHaveBeenCalled();
+ expect(load).toHaveBeenCalledOnce();
 });
 
 test('a full civilian allowance does not prevent an ambient cop from filling its own allowance',async()=>{
@@ -1803,4 +1815,38 @@ test('an officer in another area cannot occupy the only active pursuit slot or s
  crowd.stepCopCriminalTask(inside);
  expect(inside).not.toHaveProperty('criminalTarget',street);
  expect((inside as any).gunFight).toBeUndefined();
+});
+
+test('mission paths follow the active sector while civilian creation is blocked and the population is busy',async()=>{
+ const {crowd,createPed}=population();
+ const load=vi.fn(async()=>{});
+ const focus={x:2490,y:12,z:1680};
+ crowd.populationVehicleCenter=()=>focus;
+ crowd.catalog.loadAround=load;
+ crowd.busy=true;
+ crowd.ambientCreationBlocked=()=>true;
+ crowd.update(1000);
+ focus.x-=60;crowd.update(1034);
+ expect(load.mock.calls).toEqual([[2490,1680]]);
+ focus.x=2320;focus.z=-11;
+ crowd.update(1050,0);
+ expect(load).toHaveBeenCalledOnce();
+ crowd.update(1067);
+ expect(load.mock.calls).toEqual([[2490,1680],[2320,-11]]);
+ crowd.busy=false;crowd.update(1100);
+ await Promise.resolve();
+ expect(load).toHaveBeenCalledTimes(2);
+ expect(createPed).not.toHaveBeenCalled();
+});
+
+test('a failed neighbourhood read can retry without leaving the current sector',async()=>{
+ const {crowd}=population();
+ const load=vi.fn(async()=>{}).mockRejectedValueOnce(new Error('path read failed'));
+ crowd.catalog.loadAround=load;
+ crowd.ambientCreationBlocked=()=>true;
+ crowd.update(1000);
+ await Promise.resolve();
+ expect(crowd.error).toContain('path read failed');
+ crowd.update(1100);crowd.update(1150);
+ expect(load).toHaveBeenCalledTimes(2);
 });

@@ -260,8 +260,10 @@ export class ScriptCarMissions{
  }
 
  private missions=new Map<ScriptDrivable,Mission>();
+ private seatTasks=new WeakMap<ScriptDrivable,ScriptCarTaskHandle>();
  private coordinateTasks=new WeakMap<ScriptDrivable,CoordinateDriveTask>();
  private playerHandoffs=new WeakSet<ScriptDrivable>();
+ private statusDriver?:ScriptDrivable;
  private seconds=0;private gameTimeMs=0;private frame=0;private lastLoad=-Infinity;
  /** The player, for the missions against him; with none, those missions hold the car still. */
  player?:()=>ScriptCarPlayer;
@@ -292,6 +294,41 @@ export class ScriptCarMissions{
   this.startDrivingMission(car,m);
   if(ROAD_KINDS.has(kind)){const goal=this.targetPosition(m);if(goal)this.routeToTarget(car,m,goal);}
   return true;
+ }
+ /** A drive belongs to the issuing occupant. Only the current owner may stop
+  * it or hand control back to CJ. SET_CAR_STATUS can hold the wheel separately. */
+ private ownDrive(car:ScriptDrivable,task:ScriptCarTaskHandle):ScriptCarTaskHandle{
+  const handBack=car.occupied&&!car.scriptDriven;
+  if(handBack)car.scriptDriven=true;
+  const end=()=>{
+   if(this.seatTasks.get(car)!==owner)return;
+   this.seatTasks.delete(car);
+   if(handBack&&this.statusDriver!==car&&!car.disposed)this.releasePlayerCar(car);
+  };
+  const owner:ScriptCarTaskHandle={
+   running:()=>{
+    if(this.seatTasks.get(car)!==owner)return false;
+    if(task.running())return true;
+    end();return false;
+   },
+   cancel:()=>{
+    if(this.seatTasks.get(car)!==owner)return;
+    task.cancel();end();
+   },
+  };
+  this.seatTasks.set(car,owner);
+  return owner;
+ }
+ /** FARLIE4 gives a passenger the escort task. As for a coordinate drive,
+  * CTaskComplexCarDrive restores the three autopilot fields on cancellation. */
+ startMissionTask(car:ScriptDrivable,o:{mission:number;target?:ScriptDrivable;cruise:number;style:number}):ScriptCarTaskHandle|undefined{
+  this.seatTasks.get(car)?.cancel();
+  const previous=this.missions.get(car)??this.idle(car);
+  const original={kind:previous.kind,cruise:previous.cruise,style:previous.style};
+  if(!this.carMission(car,o))return;
+  const assigned=this.missions.get(car)!;
+  const running=()=>!car.disposed&&!car.wrecked&&this.missions.get(car)===assigned&&assigned.kind!=='none';
+  return this.ownDrive(car,{running,cancel:()=>{if(running())Object.assign(assigned,original);}});
  }
  /** SET_CAR_FOLLOW_CAR (iOS 0x1001fbf90): CCarAI::TellCarToFollowOtherCar (0x10018c710) makes the leader the target,
   * joins the road system, sets MISSION_FOLLOWCAR_FARAWAY, the engine (the host's), a cruise speed of at least 6 and the
@@ -336,6 +373,13 @@ export class ScriptCarMissions{
  }
  /** Whether the car's autopilot has a mission, independent of the driver task. */
  driving(car:ScriptDrivable){const m=this.missions.get(car);return !!m&&m.kind!=='none';}
+ /** Keep the streamed driving surface through the gap between the planar
+  * autopilot stop and the driver's 3D arrival. Otherwise the next frame
+  * can switch to a road underneath a bridge or the carrier deck. */
+ needsRoadSupport(car:ScriptDrivable){
+  const kind=this.mission(car);
+  return kind!==undefined&&kind!=='recordedPath'&&(kind!=='none'||this.coordinateTasks.has(car));
+ }
  hasActiveParking(){
   for(const [car,m] of this.missions)if(m.kind==='parkPerpendicular'&&!car.disposed)return true;
   return false;
@@ -419,7 +463,7 @@ export class ScriptCarMissions{
   return this.gotoCoords(car,goal,{...o,cruise:m?.cruise||o.cruise});
  }
  startCoordinateTask(car:ScriptDrivable,goal:Mission['goal'],o:CoordinateDriveTaskOptions):ScriptCarTaskHandle{
-  this.finishCoordinateTask(car);
+  this.seatTasks.get(car)?.cancel();
   const m=this.missions.get(car)??this.idle(car),cruiseByte=o.cruise&255;
   // Parking switched the engine off. A new driving task can move the parked car again.
   if(m.parked&&car.engineRunning===false&&!car.engineBroken&&!car.wrecked)car.engineRunning=true;
@@ -430,7 +474,7 @@ export class ScriptCarMissions{
   this.activate(car,m);
   this.coordinateTasks.set(car,task);
   const running=()=>this.coordinateTasks.get(car)===task;
-  return {running,cancel:()=>{if(running())this.finishCoordinateTask(car);}};
+  return this.ownDrive(car,{running,cancel:()=>{if(running())this.finishCoordinateTask(car);}});
  }
  /** CTaskComplexCarDrive restores the three saved fields, not the current destination or route. */
  private finishCoordinateTask(car:ScriptDrivable){
@@ -469,8 +513,27 @@ export class ScriptCarMissions{
  /** Only the autopilot mission clears here. A seated coordinate task can dispatch it again. */
  clear(car:ScriptDrivable){const m=this.missions.get(car);if(m){this.clearParking(car,m);m.kind='none';m.occupantResponse=undefined;}}
  cancelCarTask(car:ScriptDrivable){if(!this.finishCoordinateTask(car))this.clear(car);}
+ /** SET_CAR_STATUS can transfer the wheel independently of a ped task.
+  * CASINO2 sets STATUS_PHYSICS before SET_CAR_TEMP_ACTION on CJ's car. */
+ setPlayerCarStatus(car:ScriptDrivable,status:number){
+  if(!car.occupied||car.wrecked||car.disposed)return;
+  if(status===3){
+   if(this.statusDriver!==car)this.releasePlayerStatus();
+   this.playerHandoffs.delete(car);
+   this.statusDriver=car;
+   car.scriptDriven=true;
+  }else if(status===0&&this.statusDriver===car)this.releasePlayerStatus();
+ }
+ /** A status takeover has no ped task to cancel when CJ exits or the mission ends. */
+ releasePlayerStatus(){
+  const car=this.statusDriver;
+  if(!car)return;
+  const m=this.missions.get(car);if(m)m.temp=undefined;
+  this.releasePlayerCar(car);
+ }
  /** The restored autopilot can keep its fields without driving while CJ has the controls. */
  releasePlayerCar(car:ScriptDrivable){
+  if(this.statusDriver===car)this.statusDriver=undefined;
   car.scriptDriven=false;
   car.autopilot=undefined;
   if(car.honkAtPed!==undefined)car.honkAtPed=false;
@@ -479,7 +542,7 @@ export class ScriptCarMissions{
   const m=this.missions.get(car);if(m){this.clearParking(car,m);m.roadControl=undefined;}
   this.playerHandoffs.add(car);
  }
- forget(car:ScriptDrivable){const m=this.missions.get(car);if(m)this.clearParking(car,m);this.coordinateTasks.delete(car);this.playerHandoffs.delete(car);this.missions.delete(car);if(car.needsGhostRoad)car.scriptGhostRoad=undefined;}
+ forget(car:ScriptDrivable){const m=this.missions.get(car);if(m)this.clearParking(car,m);this.coordinateTasks.delete(car);this.seatTasks.delete(car);this.playerHandoffs.delete(car);this.missions.delete(car);if(car.needsGhostRoad)car.scriptGhostRoad=undefined;}
  /** CTaskComplexCarDriveMission and CTaskComplexCarDriveWander both set the
   * cruise byte, restart the engine and reset the short wait on assignment.
   * Keep the separate time since switching to physics for the 30 s check. */
@@ -711,6 +774,8 @@ export class ScriptCarMissions{
  }
  /** One frame for every car a script is driving: UpdateCarAI's mission switching, then the steering. */
  step(dt:number,around?:{x:number;z:number},gameTimeMs?:number){
+  const driver=this.statusDriver;
+  if(driver&&(!driver.occupied||driver.disposed||driver.wrecked))this.releasePlayerStatus();
   this.seconds+=dt;this.frame++;
   this.trafficSample=undefined;
   const previousMs=this.gameTimeMs,signalMs=this.gameTimeMs=(gameTimeMs??Math.floor(this.seconds*1000))>>>0;
@@ -734,7 +799,7 @@ export class ScriptCarMissions{
    current.roadControl=undefined;
    if(current.parked&&!car.occupied&&!car.wrecked){car.autopilot=undefined;continue;}
    if(!car.wrecked&&this.playerHandoffs.has(car))continue;
-   // The player's own car drives on its mission only while a script's driving task has it (scriptDriven).
+   // A driving task or SET_CAR_STATUS can give the autopilot the player's car.
    if(car.wrecked||car.occupied&&!car.scriptDriven){
     this.finishCoordinateTask(car);
     this.clearParking(car,current);
@@ -742,6 +807,7 @@ export class ScriptCarMissions{
     continue;
    }
    const p=car.car.body.translation();
+   const retrying=current.kind==='none'&&this.coordinateTasks.has(car);
    const assigned=this.updateCoordinateTask(car,current,p);
    const m=this.switchTargetMission(car,assigned,p,pedTarget)??assigned;
    if(m.kind!=='escort'||m.temp){m.bicycleEscort=undefined;}
@@ -765,13 +831,22 @@ export class ScriptCarMissions{
      break;
     }
    }
-   const remote=m.kind!=='none'&&m.kind!=='recordedPath'&&car.needsGhostRoad?.()===true;
+   // UpdateCarAI can clear the XY mission before DriveToPoint reaches its
+   // 3D target. STATUS_GHOST still applies speed under braking here. Dropping
+   // the road freezes the disabled body just outside the driver's radius.
+   const approaching=m.kind==='none'&&this.coordinateTasks.has(car);
+   const remote=this.needsRoadSupport(car)&&car.needsGhostRoad?.()===true;
    // A straight drive may be within its switch distance before its spawn area finishes loading.
-   if(remote&&!m.link&&(m.kind==='gotoCoordsStraight'||m.kind==='gotoCoordsStraightAccurate')&&paths){
+   if(remote&&!m.link&&(approaching||m.kind==='gotoCoordsStraight'||m.kind==='gotoCoordsStraightAccurate')&&paths){
     m.link=this.joinRoad(paths,car);
    }
    const ghost=remote&&!!m.link;
-   car.autopilot=this.drive(car,m,p,dt,signalMs,previousMs,ghost);
+   // DriveToPoint reissues the target if the planar stop left the driver
+   // outside its 3D radius. In our combined tick UpdateCarAI would erase
+   // every retry before the wheels saw it. Let the renewed straight drive
+   // steer on loaded ground without changing the script's mission status.
+   const retry=retrying&&approaching&&!remote&&distSq>0&&Math.abs(m.goal.y-p.y)<3;
+   car.autopilot=this.drive(car,m,p,dt,signalMs,previousMs,ghost,retry);
    const parking=m.parking;
    if(parking&&!car.waitingForCollision&&car.needsGhostRoad?.()!==true){
     if(parking.phase==='stopping')this.finishParking(car,m);
@@ -946,7 +1021,7 @@ export class ScriptCarMissions{
   m.temp={action:TEMPACT[recovery.action],until:this.seconds+recovery.ms/1000,recoveryMode:clock.recoveryMode};
   if(recovery.horn)car.playCarHorn?.();
  }
- private drive(car:ScriptDrivable,m:Mission,p:Mission['goal'],dt:number,signalMs:number,previousMs:number,ghost:boolean):WorldCar['autopilot']{
+ private drive(car:ScriptDrivable,m:Mission,p:Mission['goal'],dt:number,signalMs:number,previousMs:number,ghost:boolean,retry:boolean):WorldCar['autopilot']{
   // SteerAICarWithPhysics clears the old reference before dispatching the mission (iOS 0x100198534).
   car.obstructingEntity=undefined;
   if(car.honkAtPed!==undefined)car.honkAtPed=false;
@@ -998,7 +1073,7 @@ export class ScriptCarMissions{
   }
   // MISSION_NONE: no gas, half brake and the handbrake, as the car's own pedals (the pad's brake at a standstill
   // would put it in reverse).
-  if(m.kind==='none')return native(HOLD);
+  if(m.kind==='none'&&!retry)return native(HOLD);
   // EMERGENCYVEHICLE_STOP and STOP_FOREVER: half brake with the handbrake on.
   if(m.kind==='emergencyStop'||m.kind==='stopForever')return native({swerve:0,accel:0,brake:.5,handbrake:true});
   if(m.kind==='recordedPath'){

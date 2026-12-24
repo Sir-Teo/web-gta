@@ -1,3 +1,4 @@
+import {vehicleLinearVelocity,vehicleAngularVelocity} from './nativeFrozenVehicle';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Vector3} from 'three';
 import type {NativeAnimation} from '../assets/ifp';
@@ -25,7 +26,7 @@ interface ClipUse{key:string;clip:NativeAnimation}
  * get-off-back tumble. Like the car clips, jump-on starts at its origin (the side point) and ends at the seat, and
  * get-off runs the other way, so the entity is pinned at the side point while the clip's root carries the body. */
 /** TaskComplexEnterCar's give-up speed for the player: the vehicle's 2D move speed over 0.2 units a frame. */
-export function bikeTooFastToBoard(bike:{body:{linvel():{x:number;y:number;z:number}}}){const v=bike.body.linvel();return Math.hypot(v.x,v.z)/50>.2;}
+export function bikeTooFastToBoard(bike:{body:{linvel():{x:number;y:number;z:number}}}){const v=vehicleLinearVelocity(bike.body);return Math.hypot(v.x,v.z)/50>.2;}
 /** Lying past 30° either way (|right.z| ≥ 0.5) or upside down (up.z ≤ 0), as TaskComplexEnterCar tests a bike. */
 export function bikeLying(bike:{body:{rotation():{x:number;y:number;z:number;w:number}};overBalanced?:()=>boolean}){
  const q=bike.body.rotation();
@@ -136,7 +137,7 @@ export class BikeMount {
  dismount(bike:WorldBike){
   if(this.phase||this.sim.player.health<=0||!bike.occupied||!this.ready(bike))return false;
   this.bike=bike;
-  const v=bike.body.linvel(),w=bike.body.angvel();
+  const v=vehicleLinearVelocity(bike.body),w=vehicleAngularVelocity(bike.body);
   if(bikeCanStepOut(v,w))return this.beginGetOff(bike);
   if(bikeCanJumpOut(v,!!bike.pillion,bike.quad,bike.tippedAfterCrash))return this.beginJumpOff(bike);
   this.begin('waitSlow');return true;
@@ -153,7 +154,7 @@ export class BikeMount {
  }
  private beginJumpOff(bike:WorldBike){
   if(!this.slot(bike,VEHICLE_ANIM.rolloutLHS))return this.beginGetOff(bike);
-  const v=bike.body.linvel();this.jumpSpeed=Math.hypot(v.x,v.y,v.z)/50;this.side='left';this.begin('jumpOff');return true;
+  const v=vehicleLinearVelocity(bike.body);this.jumpSpeed=Math.hypot(v.x,v.y,v.z)/50;this.side='left';this.begin('jumpOff');return true;
  }
  private finish(){this.phase=undefined;this.bike=undefined;this.time=0;this.setOut=false;this.pickUpClipUse=undefined;}
  /** Cancels whatever is running (a death, an arrest): the rider stays wherever the sequence left him. */
@@ -221,7 +222,7 @@ export class BikeMount {
    }
    case 'waitSlow':{
     bike.brake=true;bike.throttle=0;
-    const v=bike.body.linvel(),w=bike.body.angvel();
+    const v=vehicleLinearVelocity(bike.body),w=vehicleAngularVelocity(bike.body);
     if(bikeCanStepOut(v,w))this.beginGetOff(bike);else if(bikeCanJumpOut(v,!!bike.pillion,bike.quad,bike.tippedAfterCrash))this.beginJumpOff(bike);
     return;
    }
@@ -237,7 +238,7 @@ export class BikeMount {
      this.jumpSpeed*=Math.pow(.96,(Math.min(this.time,BIKE_JUMP_SET_OUT)-previous)*50);
      if(this.time<BIKE_JUMP_SET_OUT)return;
      this.setOut=true;
-     const seat=bike.seat(),w=seat?this.worldPoint(bike,seat):new Vector3().copy(bike.body.translation() as V3),ground=this.ground(w,bike),v=bike.body.linvel();
+     const seat=bike.seat(),w=seat?this.worldPoint(bike,seat):new Vector3().copy(bike.body.translation() as V3),ground=this.ground(w,bike),v=vehicleLinearVelocity(bike.body);
      bike.finishExit({x:w.x,y:Math.max(ground??w.y-1,w.y-1),z:w.z});
      this.sim.player.heading=bike.heading();this.sim.inheritVehicleExitVelocity(v);
      // CTaskSimpleCarJumpOut::ProcessPed: m_pEntityIgnoredCollision = the vehicle, as he leaves from its saddle.

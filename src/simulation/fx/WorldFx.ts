@@ -41,6 +41,7 @@ export interface FxHit {point:Vec3;normal:Vec3;collider:number;featureType?:numb
 export interface WeaponFxHost {
  readonly ready:boolean;
  isShootThrough?(hit:Pick<RAPIER.RayColliderIntersection,'collider'|'featureType'|'featureId'>):boolean;
+ isSeeThrough?(hit:Pick<RAPIER.RayColliderIntersection,'collider'|'featureType'|'featureId'>):boolean;
  explosion(type:number,position:Vec3):void;
  gunshot(origin:Vec3,direction:Vec3,weapon:number,flash:boolean,options?:{shell:{direction:[number,number];size:number;creator:{position:Vec3;center:Vec3;radius:number}}}):void;
  bulletHit(hit:FxHit,amount:number):void;

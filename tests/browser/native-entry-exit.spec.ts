@@ -64,6 +64,35 @@ test('a slow touch frame stops stepping when an entrance requests its interior',
  }finally{await page.close();}
 });
 
+test('a physical door exposes the destination before moving CJ and rolls back a failed transfer',async({page})=>{
+ test.skip(!interiorsPublished,'Requires published interiors.');test.setTimeout(120000);
+ await installTerrainReplyGate(page,{interiors:[5]});
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:80000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>(window as any).__game.sim.player.grounded);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,1255.6,-785.3,91.042));
+ const read=()=>page.evaluate(()=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime,s=g.state();
+  return {scene:g.terrainForProfiling().area,visible:r.game.currentArea,ped:r.world.pedAreaCode(1),
+   x:r.world.pedPosition(1).x,fade:s.fadeAlpha,grounded:s.player.grounded,door:s.entryExits,
+   pending:(window as any).terrainReplyGate.replies.length};
+ });
+ await expect.poll(async()=>{
+  const s=await read();return s.grounded&&Math.abs(s.x-1255.6)<1&&s.fade===0;
+ },{timeout:30000}).toBe(true);
+ await enterPublishedDoor(page,'MADDOGS');
+ await expect.poll(read,{timeout:15000,intervals:[50]}).toMatchObject({
+  visible:5,ped:0,scene:0,door:{active:'MADDOGS',loading:false,state:2},
+ });
+ // Block 102 checks the street marker first and only then waits for CJ's area code.
+ expect(Math.abs((await read()).x-1257.995)).toBeLessThan(5);
+ await expect.poll(read,{timeout:30000}).toMatchObject({visible:5,ped:0,scene:0,pending:1,door:{loading:true}});
+ await page.evaluate(()=>(window as any).terrainReplyGate.release('Simulated interior load failure'));
+ await expect.poll(read,{timeout:15000}).toMatchObject({
+  visible:0,ped:0,scene:0,grounded:true,fade:0,door:{loading:false,active:null,stack:[]},
+ });
+});
+
 test('an expired entrance reply cannot complete a different entrance or change door history',async({page},testInfo)=>{
  test.skip(!interiorsPublished,'Requires published interiors.');test.setTimeout(120000);
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
@@ -75,6 +104,7 @@ test('an expired entrance reply cannot complete a different entrance or change d
  const read=()=>page.evaluate(()=>{
   const g=(window as any).__game,s=g.state(),scene=g.sceneForProfiling();
   return {door:s.entryExits,area:scene.area,scriptArea:g.missionForProfiling()?.runtime.game.currentArea,
+   pedArea:g.missionForProfiling()?.runtime.world.pedAreaCode(1),
    grounded:s.player.grounded,position:s.player.position,fade:s.fadeAlpha,holding:s.terrainHold,pending:s.following?.pending,
    replies:(window as any).terrainReplyGate.replies.map((r:{id:number})=>r.id) as number[]};
  });
@@ -107,7 +137,8 @@ test('an expired entrance reply cannot complete a different entrance or change d
   let frames=0;const tick=()=>{if(++frames===12)resolve();else requestAnimationFrame(tick);};requestAnimationFrame(tick);
  }));
  const waiting=await read();
- expect(waiting).toMatchObject({area:0,scriptArea:0,door:{active:'BARBERS',loading:true,stack:[]},replies:[current]});
+ // The active barber door has revealed area 2. The expired house reply must leave CJ outside.
+ expect(waiting).toMatchObject({area:0,pedArea:0,scriptArea:2,door:{active:'BARBERS',loading:true,stack:[]},replies:[current]});
  await release();
  await expect.poll(async()=>{
   const s=await read();return {area:s.area,scriptArea:s.scriptArea,stack:s.door.stack,loading:s.door.loading,grounded:s.grounded};
@@ -564,4 +595,33 @@ for(const door of ['CARLS','BARBERS','FDPIZA'])test(`the pause map puts the play
  expect(Math.abs(toGrove-expected.distance)).toBeLessThanOrEqual(1);
  expect(centre).toBeLessThan(10);
  expect(warnings).toEqual([]);
+});
+
+test('a doorway waits for a gun task, then opens when the script removes the weapon',async({page})=>{
+ test.skip(!interiorsPublished,'Requires published interiors.');
+ test.setTimeout(160000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await expect.poll(async()=>(await state(page)).entryExits?.count,{timeout:60000}).toBe(376);
+ await endStoryMission(page);
+ await page.evaluate(()=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.setPlayerControl(undefined,true);
+  w.givePedWeapon(1,35,10);w.setPedCurrentWeapon(1,35);
+ });
+ await page.mouse.down({button:'right'});
+ await page.waitForFunction(()=>(window as any).__game.weapons().firstPerson==='rocket');
+ const now=await page.evaluate(()=>{
+  const g=(window as any).__game;
+  g.placePlayer(2495.33,g.groundAt(2495.33,1690.75,16),1690.75);
+  return g.gameTimeMs();
+ });
+ await page.waitForFunction(now=>(window as any).__game.gameTimeMs()>now+700,now,{timeout:4000});
+ expect((await state(page)).entryExits.active).toBeFalsy();
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.removeWeaponFromPed(1,35));
+ await expect.poll(async()=>{
+  const g=await state(page);
+  return !!g.entryExits.active||g.lighting.area===3;
+ },{timeout:5000}).toBe(true);
+ await page.mouse.up({button:'right'});
 });

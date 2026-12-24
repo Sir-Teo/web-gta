@@ -117,3 +117,27 @@ test('CalcGoToTaskType slows a jog, run or sprint into a corner sharper than 45Â
  // A jog's base ratio is 0, so in a corner it moves at 1.75.
  expect(cornerMoveRatio(cornerSlowing(5,square.prev,square.at,square.right)!,0,5)).toBe(1.75);
 });
+
+describe('scripted follow-node limits',()=>{
+ const areas=area([[0,0,0],[20,0,0],[40,0,0],[-20,0,0]],{extra:[[0,3]]});
+ const ped={x:0,y:0,z:1},target={x:40,y:0,z:1};
+ test('a larger threshold allows a direct route, while a smaller one delays the shortcut from a node',()=>{
+  const options={keepNodesHeadingAway:true};
+  const plan=(thresholdDistance:number)=>planFollowNodeRoute(world(areas),ped,target,{...options,thresholdDistance});
+  expect(plan(50).nodes).toHaveLength(0);
+  expect(plan(20).nodes.map(n=>n.address.node)).toEqual([0,1]);
+  expect(plan(5).nodes.map(n=>n.address.node)).toEqual([0,1,2]);
+  expect(planFollowNodeRoute(world(areas),ped,target).nodes.map(n=>n.address.node)).toEqual([0,1]);
+ });
+ test('the distance test is three-dimensional and precedes the height override, including on a route node',()=>{
+  let probes=0;
+  const blocked=world(areas,()=>{probes++;return false;});
+  const uphill={...target,z:31};
+  const options={keepNodesHeadingAway:true,ignoreHeightDifference:true,thresholdDistance:50};
+  expect(planFollowNodeRoute(blocked,ped,uphill,options).nodes).toHaveLength(0);
+  expect(planFollowNodeRoute(blocked,ped,uphill,{...options,thresholdDistance:49}).nodes.map(n=>n.address.node)).toEqual([0,1]);
+  expect(probes).toBe(0);
+  expect(planFollowNodeRoute(blocked,ped,uphill,{...options,ignoreHeightDifference:false}).nodes).not.toHaveLength(0);
+  expect(probes).toBeGreaterThan(0);
+ });
+});

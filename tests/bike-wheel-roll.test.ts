@@ -1,7 +1,7 @@
 import {expect,test} from 'vitest';
 import {Group,Vector3} from 'three';
 import {stepBikeWheelRoll} from '../src/simulation/bikeWheelRoll';
-import {bindBikeWheelRoll} from '../src/render/bikeWheelRoll';
+import {bindBikeWheelRoll,bindQuadWheelRoll} from '../src/render/bikeWheelRoll';
 
 test('native bike contact rotation follows wheel radius, reverse, rear lock and wheelspin',()=>{
  const zero={rotation:0,speed:0};
@@ -25,4 +25,20 @@ test.each([1,2])('native wheel frames retain their centers, scale and parents wi
  frames.forEach((frame,i)=>{expect(frame.parent).toBe(parents[i]);expect(frame.matrix.elements.slice(12,15)).toEqual(bases[i].elements.slice(12,15));const scale=new Vector3().setFromMatrixScale(frame.matrix);expect(scale.x).toBeCloseTo(1);expect(scale.y).toBeCloseTo(2);expect(scale.z).toBeCloseTo(3);});
  expect(()=>binding.update(frames.map(()=>0),frames.map((_,i)=>i===0?NaN:0),.5)).toThrow();expect(frames.map(f=>[...f.matrix.elements])).toEqual(first);
  binding.update(frames.map(()=>0),frames.map(()=>0),1);expect(frames.map(f=>f.matrix.equals(bases[frames.indexOf(f)]))).toEqual(frames.map(()=>true));
+});
+
+test('quad wheels face out, steer the front pair and scale the rear pair by the IDE size ratio',()=>{
+ const root=new Group(),wheels=Array.from({length:4},(_,index)=>{
+  const node=new Group();node.matrixAutoUpdate=false;node.userData.nativeFrame=index;
+  node.matrix.makeTranslation(index,1,2);root.add(node);return node;
+ });
+ const roll=bindQuadWheelRoll(root,{frontLeft:0,frontRight:1,rearLeft:2,rearRight:3},
+  {id:471,type:'quad',frontWheelSize:.5,rearWheelSize:.625,misc:-1});
+ roll.update([0,0,0,0],[1,1,1,1],.5,.2);
+ const [fl,fr,rl,rr]=wheels.map(w=>w.matrix.elements);
+ expect(fl[0]).toBeLessThan(0);expect(fr[0]).toBeGreaterThan(0);
+ expect(fl[1]).toBeCloseTo(-Math.sin(.2));expect(fr[1]).toBeCloseTo(Math.sin(.12));
+ expect(rl[0]).toBeCloseTo(-1.25);expect(rr[0]).toBeCloseTo(1.25);
+ expect(rl[6]).toBeCloseTo(-1.25*Math.sin(.5));expect(rr[6]).toBeCloseTo(1.25*Math.sin(.5));
+ wheels.forEach((wheel,i)=>expect(wheel.matrix.elements.slice(12,15)).toEqual([i,1,2]));
 });

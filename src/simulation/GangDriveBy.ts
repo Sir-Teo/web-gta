@@ -390,7 +390,7 @@ export class GangDriveBy {
     const direction=new Vector3(endPoint.x,endPoint.y,endPoint.z).sub(muzzle),lineLength=direction.length();direction.divideScalar(lineLength||1);
     const shot:import('../weapons/skinnedPedBulletLine').PedBulletIntersection|null|undefined=this.bulletLine?this.bulletLine(muzzle,direction,lineLength,car.car.body):this.sim.world.castRayAndGetNormal(new RAPIER.Ray(muzzle,direction),lineLength,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,car.car.body);
     // FireInstantHit includes car tyres for every shooter, the gang car's own excepted.
-    const reach=shot?.timeOfImpact??lineLength,tyre=bulletTyreHit([...this.fleet.cars].filter(c=>c!==car),muzzle,direction,reach);
+    const reach=shot?.timeOfImpact??lineLength,tyre=bulletTyreHit(this.fleet.cars,muzzle,direction,reach,{bikes:this.fleet.bikes,excludeBody:car.car.body.handle,hitCollider:shot?.collider.handle});
     const shooter={pedType:`GANG${u.gang+1}`,damageSource:s,mountedPosition:()=>{
      if(u.shooterDead||u.shooterHealth<=0)return;
      if(u.shooterGone)return this.exitedShooterPosition?.(s);

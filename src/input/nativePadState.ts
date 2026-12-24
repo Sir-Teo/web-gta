@@ -119,7 +119,7 @@ export function heldPadActions(down:(code:string)=>boolean,cycling=false):PadAct
  * to the next pass only, even when several passes share a redraw. */
 export function updateScriptPad(
  pads:import('../engine/ScmPads').ScmPads,
- input:Pick<import('./Input').Input,'scriptDown'|'scriptMouseMovement'|'stick'|'bicycleLean'|'tilt'>,
+ input:Pick<import('./Input').Input,'scriptDown'|'scriptMouseMovement'|'stick'|'bicycleLean'|'tilt'|'loaderAxis'>,
  controls:PadControls,cycling:boolean,invertY:boolean,afterPause:boolean,
 ){
  const {x,y}=input.scriptMouseMovement;
@@ -137,7 +137,10 @@ export function updateScriptPad(
  if(active){
   if(!pad.leftStickY)pad.leftStickY=Math.max(-128,Math.min(127,Math.round(-stick.y*128)));
  }
+ if(controls==='driving'&&!pad.rightStickY&&input.loaderAxis)pad.rightStickY=input.loaderAxis;
  if(cycling&&input.bicycleLean&&!pad.leftStickY)pad.leftStickY=Math.min(127,Math.round(-input.bicycleLean*128));
+ // A package grab has no gun, aim or drive-by side effect.
+ if(input.scriptDown('Grab'))pad.leftShoulder1=255;
  if(input.scriptDown('MenuUp'))pad.dpadUp=255;
  if(input.scriptDown('MenuDown'))pad.dpadDown=255;
  if(input.scriptDown('MenuLeft'))pad.dpadLeft=255;

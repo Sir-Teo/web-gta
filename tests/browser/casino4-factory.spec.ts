@@ -1,5 +1,7 @@
-import {test,recordScenario,scenarioTimeout} from './recordScenario';
-import {expect} from '@playwright/test';
+import {casino} from './fourDragons';
+import {campaign,checkpoint,loadCountryside,visit} from './countryside';
+import {test,finishScenario,recordScenario,scenarioTimeout} from './recordScenario';
+import {expect,type Page,type TestInfo} from '@playwright/test';
 import {STAT_CITY_UNLOCKED,STAT_PROGRESS_MADE,STAT_RESPECT_MISSION} from '../../src/engine/ScmGameState';
 import {endStoryMission} from './freeRoam';
 
@@ -22,6 +24,61 @@ test('CASINO4 boards both passengers, starts the chase and registers the mission
   runtime.loadAndLaunchMission(88);
   return result;
  },{city:STAT_CITY_UNLOCKED,respect:STAT_RESPECT_MISSION,progress:STAT_PROGRESS_MADE});
+ await findPassengers(page,info,initial,false);
+ expect(errors).toEqual([]);
+});
+
+test.describe('casino progression after the chip factory',()=>{
+ test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
+ test('the factory save starts Don Peyote outside and opens the next casino by phone',async({page},info)=>{
+  const slot=process.env.SWEEP_DON_FROM;
+  test.skip(!slot,'Supply the chip factory ranch save');
+  test.setTimeout(460000);
+  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+  const before=await loadCountryside(page,slot!);
+  expect(before.pass).toBe('CASINO3');
+  expect(await casino(page)).toMatchObject({stage:3,marker:44,threads:[1,1]});
+  const marker=await page.evaluate(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   return r.game.radar.traces[r.game.radar.index(r.globals.getUint32(2328,true))];
+  });
+  expect(marker.entryExit).toBeNull();
+  console.log('Contact',JSON.stringify(marker));
+  await visit(page,'CASINO4',marker.position,88,'Loaded chip factory save. Assisted travel, car creation, positioning, aim and scene skips.');
+  await findPassengers(page,info,before,true);
+  await finishScenario(page);
+  console.log('Passed',JSON.stringify(await casino(page)));
+  const after=await campaign(page);
+  expect(after).toMatchObject({pass:'CASINO4',passes:before.passes+1,progress:before.progress+1,respect:before.respect+5,cash:before.cash});
+  // The farm chase used Space. Touch the view to bring back the mobile controls.
+  await page.touchscreen.tap(421,157);
+  if(!process.env.SWEEP_DON_CONTINUOUS)await checkpoint(page,info,'outside',(await casino(page)).ranch);
+  await answerCall(page,info,after);
+  expect(errors).toEqual([]);
+ });
+ test('call 47 from an interrupted ranch save',async({page},info)=>{
+  const slot=process.env.SWEEP_DON_CALL;
+  test.skip(!slot,'Supply the post-mission ranch save');
+  test.setTimeout(145000);
+  const saved=await loadCountryside(page,slot!);
+  expect(saved.pass).toBe('CASINO4');
+  await answerCall(page,info,saved);
+ });
+});
+
+async function answerCall(page:Page,info:TestInfo,before:{progress:number;passes:number;cash:number;respect:number}){
+  const answer=page.getByRole('button',{name:'Action',exact:true});
+  await expect(answer).toBeVisible({timeout:61000});
+  console.log('Ring',JSON.stringify(await casino(page)));
+  expect(await casino(page)).toMatchObject({stage:4,call:47,busy:true,answered:0});
+  await answer.tap();
+  await expect.poll(()=>casino(page),{timeout:85000}).toMatchObject({marker:25,busy:false,stage:4});
+  await checkpoint(page,info,'don',(await casino(page)).ranch);
+  expect(await campaign(page)).toMatchObject({pass:'CASINO4',passes:before.passes,progress:before.progress,respect:before.respect,cash:before.cash});
+  expect(await casino(page)).toMatchObject({marker:25,busy:false,stage:4,threads:[1,1]});
+}
+
+async function findPassengers(page:Page,info:TestInfo,initial:{respect:number;progress:number},connected:boolean){
  await page.waitForFunction(()=>{
   const game=(window as any).__game,mission=game.missionForProfiling(),{runtime}=mission;
   if(!(window as any).__recordScenario&&runtime.game.cutscene.running)game.skipCutscene();
@@ -78,6 +135,7 @@ test('CASINO4 boards both passengers, starts the chase and registers the mission
  await expect.poll(boarded,{timeout:16000,intervals:[200,400]}).toMatchObject({
   player:pickup.car,aboard:true,seats:[1,2],ready:[1,1],dropoff:1,gaveUp:[],skipped:[],
  });
+ console.log('Riders',JSON.stringify(await boarded()));
  await page.screenshot({path:info.outputPath('casino4-passengers-aboard.png')});
 
  // Stage the drive to the next shipped checkpoint with the group still in the car. The mission moves the actors,
@@ -136,6 +194,7 @@ test('CASINO4 boards both passengers, starts the chase and registers the mission
   await expect.poll(chase,{timeout:25000,intervals:[200,400]}).toMatchObject({fromPassengerSeat:true,gaveUp:[],skipped:[]});
   await expect.poll(async()=>(await boarded()).aboard,{timeout:scenarioTimeout(30000),intervals:[200,400]}).toBe(true);
  }finally{await page.keyboard.up('Space');}
+ console.log('Chase',JSON.stringify(await chase()));
  await page.screenshot({path:info.outputPath('casino4-snake-farm-chase.png')});
 
  await page.evaluate(car=>{
@@ -145,12 +204,21 @@ test('CASINO4 boards both passengers, starts the chase and registers the mission
   const game=(window as any).__game,mission=game.missionForProfiling(),{runtime}=mission;
   const thread=runtime.active.find(({thread}:any)=>thread.name==='CASINO4')?.thread;
   // If the pursuers survived the chase, the arrival starts a firefight. Wait for their attack orders and
-  // stage their defeat through the damage command so the script can register the kills and run its closing movie.
+  // use the shotgun kept from the previous mission on the campaign route.
   if(thread&&mission.playerControl){
    const allies=[71,72].map(slot=>mission.peds.entity(thread.locals.getInt32(slot*4,true)));
    for(const slot of [113,114,115,116]){
     const handle=thread.locals.getInt32(slot*4,true),ped=mission.peds.entity(handle);
-    if(ped?.health>0&&ped.order?.kind==='killPed'&&ped.order.foe&&allies.includes(ped.order.foe))runtime.world.damagePed(handle,1000,true);
+    if(ped?.health>0&&ped.order?.kind==='killPed'&&ped.order.foe&&allies.includes(ped.order.foe)){
+     if(!stats.connected){runtime.world.damagePed(handle,1000,true);continue;}
+     const w=runtime.world;
+     if(w.pedActiveWeapon(1)?.type!==27)w.setPedCurrentWeapon(1,27);
+     else{
+      const p=w.pedPosition(handle);
+      game.fireAt(p.x,p.z+.25,-p.y);
+     }
+     break;
+    }
    }
   }
   // Use the normal skip for the closing movie, as for the opening one.
@@ -158,9 +226,8 @@ test('CASINO4 boards both passengers, starts the chase and registers the mission
   return {passed:runtime.game.missionPassedKey,active:!!thread,
    respect:runtime.game.stats.get(stats.respect),progress:runtime.game.stats.get(stats.progress),control:mission.playerControl,
    gaveUp:mission.snapshot().gaveUp,skipped:mission.snapshot().skipped};
- },{respect:STAT_RESPECT_MISSION,progress:STAT_PROGRESS_MADE}),{timeout:process.env.SWEEP_SCENARIO_DIR?300000:75000,intervals:[300,500]}).toEqual({
+ },{connected,respect:STAT_RESPECT_MISSION,progress:STAT_PROGRESS_MADE}),{timeout:process.env.SWEEP_SCENARIO_DIR?300000:75000,intervals:[300,500]}).toEqual({
   passed:'CASINO4',active:false,respect:initial.respect+5,progress:initial.progress+1,control:true,gaveUp:[],skipped:[],
  });
- expect(errors).toEqual([]);
  await page.screenshot({path:info.outputPath('casino4-mission-passed.png')});
-});
+}

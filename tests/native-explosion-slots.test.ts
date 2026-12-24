@@ -36,3 +36,23 @@ test('the camera and music settings are the engine’s own',()=>{
  expect(game.camera.scriptTimeForInterpolation).toBe(2000);
  expect(game.camera.ignoreFadingStuffForMusic).toBe(true);
 });
+
+test('area cleanup removes only slots strictly inside the 3D sphere and cancels their effects',()=>{
+ const slots=new NativeExplosionSlots(),calls:number[]=[];
+ for(const z of [3.99,4,4.01]){
+  slots.add(EXPLOSION.molotov,{x:3,y:0,z},0,0,()=>calls.push(z));
+ }
+ slots.removeInArea({x:0,y:0,z:0},5);
+ expect(slots.count).toBe(2);
+ slots.update(2999,1/30);slots.update(3000,1/30);
+ expect(calls).toEqual([4,4.01]);expect(slots.count).toBe(0);
+});
+
+test('a secondary explosion starts updating on the next tick and clearing releases every slot',()=>{
+ const slots=new NativeExplosionSlots(),position={x:0,y:0,z:0};
+ let childTicks=0;
+ slots.add(EXPLOSION.aircraft,position,0,0,()=>slots.add(EXPLOSION.rocket,position,1,0,()=>childTicks++));
+ slots.update(1,.001);expect(childTicks).toBe(0);
+ slots.update(2,.001);expect(childTicks).toBe(1);
+ slots.clear();slots.update(3,.001);expect(slots.count).toBe(0);expect(childTicks).toBe(1);
+});

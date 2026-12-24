@@ -1,0 +1,77 @@
+# Driving school
+
+The [introduction test](../../tests/browser/driving-school-intro.spec.ts)
+launches block 71 twice in the same session. The first visit ends after
+the instructor finishes speaking. The next opens The 360. The test waits
+at the menu to check the yard underneath CJ, then presses F and verifies
+the return to interior 3 without graduation credit.
+
+## Yard placement
+
+Leaving the interior puts CJ at the scripted foot height of 33.2 m.
+The walkable surface is 34.167 m high, 33 mm below the native ped
+origin. The old controller missed this surface while the menu hid the
+player. The browser recorded a fall to −90 m and an automatic reset
+about 38 m away. The visible menu still worked.
+
+The [placement correction](../../src/simulation/characterMovement.ts)
+allows the controller gap below a standing ped's origin in addition to
+the contact tolerance. The incoming terrain preview and live controller
+agree on the same floor. In the regression CJ stays at the scripted
+horizontal coordinates, grounded with feet at 34.192 m. At
+[the Interdiction station](INTERDICTION.md) the floor is exactly at
+the ped origin. Neither case changes the walking step height.
+
+## Air Raid rooftop
+
+Air Raid places CJ's feet inside the roof on two occasions. The opening
+uses a height of 56.422 m over a surface at 56.908 m (PC 1857547, Android
+1914651). The second uses 56.598 m over 56.906 m (PC 1860925, Android
+1918036). Both depths exceeded the normal step height and fell outside
+the short check near the character origin.
+
+[CPed::ProcessEntityCollision](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Peds/Ped.cpp#L2028-L2036)
+tests from the origin down one metre. On Android the line ends at −1
+at `0x58b964` and the collision query runs at `0x58ba0c`. The browser
+now covers the full leg for a standing scripted placement. It retains
+the short probe for shallow contacts and crouching, then checks headroom
+before applying the shift. The [rooftop test](../../tests/browser/zero1-combat.spec.ts)
+checks the height and both terrain transitions before the defense starts.
+
+## Graduation
+
+The separate [final lesson test](../../tests/browser/driving-school-final.spec.ts)
+stages the introduction flag, access to lesson 16 and eleven bronze
+scores before launch. The final score and graduation flags start at zero.
+The test selects City Slicking, accelerates with W, moves the Super GT
+to the outbound and return markers and stops. The script grades the
+attempt, registers FAR_1, unlocks the first reward car and returns CJ to
+the school. The test checks both the mission counter and story progress.
+
+The assisted journey takes about three seconds and produces an inflated
+score. This verifies the two marker checks and the graduation branch.
+The full route, normal damage and timing, earlier lessons, campaign
+entry and persistence after reload remain open.
+
+## Reference points
+
+Absolute decimal offsets from PC `main.scm` and the supplied modified
+Android 2.11.311 `mainv1.scm`. Android evidence is static.
+
+| Event | PC | Android |
+| --- | ---: | ---: |
+| Check the introduction flag | 1810765 | 1869335 |
+| Record the visit and exit | 1811236–1811274 | 1869806–1869844 |
+| Place CJ in the yard | 1811497 | 1870067 |
+| Advance after lesson 11 | 1826601, to 13 | 1885817, to 14 |
+| Create car 506 | 1832672 | 1892077 |
+| Check outbound and return markers | 1833144, 1833265 | 1892606, 1892727 |
+| Check for stop | 1833321 | 1892783 |
+| Update best final score | 1833827–1833850 | 1893289–1893312 |
+| Require first graduation, lesson 16 and score above 69 | 1834010–1834046 | 1893470–1893506 |
+| Register FAR_1 and mark graduation | 1834464–1834479 | 1893928–1893943 |
+| Check scores of at least 70 and enable the first reward car | 1834510–1834722 | 1893974–1894168 |
+
+The PC reward branch checks 12 scores. The APK checks 11 and omits the
+counterpart of PC global 92. Both scripts retain a scoring branch for
+lesson 13. The web game keeps the PC sequence.

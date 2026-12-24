@@ -9,7 +9,7 @@ test('a script dogfight plane fires guns and enemy heat-seekers at the player ai
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
  await endStoryMission(page);
  const w=(fn:string,...args:unknown[])=>page.evaluate(({fn,args})=>(window as any).__game.missionForProfiling().runtime.world[fn](...args),{fn,args});
- await w('setPedCoordinates',1,370,-1880,6);
+ await w('setPedCoordinates',1,370,-1880,-1000);
  await page.waitForFunction(()=>{
   const g=(window as any).__game,s=g.sceneForProfiling(),f=g.state().following?.region;
   return g.state().player.grounded&&f&&Math.hypot(f.x-370,f.y+1880)<f.radius*.7

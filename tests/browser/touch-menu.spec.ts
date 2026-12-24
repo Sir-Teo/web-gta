@@ -76,8 +76,14 @@ test('a mission\'s timer on a short phone hangs under the money and health, clea
  await page.goto('/?touch=1');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
  await endStoryMission(page);
- await page.evaluate(()=>{const t=(window as any).__game.missionForProfiling().runtime.game.onscreenTimer;t.addClock(9000,'BB_19',125000);t.addCounter(9004,0,'KILLS',0);});
+ await page.evaluate(()=>{
+  const r=(window as any).__game.missionForProfiling().runtime,t=r.game.onscreenTimer;
+  r.globals.setInt32(29204,120000,true);
+  t.addClock(29204,undefined,1);t.addCounter(29208,0,'KILLS',0);
+ });
  const timers=page.locator('.mission-timers');await expect(timers).toBeVisible();
+ await expect(timers.locator('.timer-label').first()).toHaveText('Time');
+ await expect(timers.locator('.timer-value').first()).toHaveText(/^01:5[0-9]$/);
  const placed=await page.evaluate(()=>{const t=document.querySelector('.mission-timers')!.getBoundingClientRect(),status=document.querySelector('.status')!.getBoundingClientRect();
   const buttons=[...document.querySelectorAll('.touch-controls .touch-button:not([hidden])')].map(b=>b.getBoundingClientRect()).filter(r=>r.width);
   return {top:t.top,bottom:t.bottom,statusBottom:status.bottom,height:innerHeight,overlaps:buttons.filter(b=>b.left<t.right&&b.right>t.left&&b.top<t.bottom&&b.bottom>t.top).length,font:parseFloat(getComputedStyle(document.querySelector('.mission-timers')!).fontSize)};});
@@ -85,6 +91,12 @@ test('a mission\'s timer on a short phone hangs under the money and health, clea
  // by the screen's height, and over no button.
  expect(placed.top).toBeGreaterThanOrEqual(placed.statusBottom);expect(placed.bottom).toBeLessThan(placed.height/2);
  expect(placed.overlaps).toBe(0);expect(placed.font).toBeLessThan(24);
+ // A script's own localized label takes precedence over the phone fallback.
+ await page.evaluate(()=>{
+  const t=(window as any).__game.missionForProfiling().runtime.game.onscreenTimer;
+  t.clearClock(29204);t.addClock(29204,'SYND_2',0);
+ });
+ await expect(timers.locator('.timer-label').first()).toHaveText('Jizzy');
 });
 
 test('MISSION FAILED! at the top of a short phone stands under the money and health, not over them',async({page})=>{

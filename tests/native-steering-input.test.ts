@@ -20,10 +20,27 @@ test('mouse-look decays raw steering and rear handbrake steering updates once pe
   const i={...input(),steeringAxis:0,mouseThirdPerson:true,mouseSteeringEnabled:true,vehicleMouseLook:true,timeStep:2,rearHandbrakeSteering:true,handbrake:true};
   const r=stepNativeSteeringInput(previous,i);expect(r.state.raw).toBeCloseTo(.5*.975**2,7);
   // One 30 fps game frame (a timestep of 50/30) is one lerp; a timestep of 2 is 1.2 frames.
-  const frame=stepNativeSteeringInput(previous,{...i,timeStep:50/30});expect(frame.state.secondAngle).toBeCloseTo(.2*.1-frame.angle*.9,6);
-  expect(r.state.secondAngle).toBeCloseTo(-r.angle+(.2+r.angle)*.1**1.2,6);
+  const frame=stepNativeSteeringInput(previous,{...i,timeStep:50/30});expect(frame.state.secondAngle).toBeCloseTo(.2*.9-frame.angle*.1,6);
+  expect(r.state.secondAngle).toBeCloseTo(-r.angle+(.2+r.angle)*.9**1.2,6);
   expect(stepNativeSteeringInput(previous,{...i,handbrake:false,timeStep:50/30}).state.secondAngle).toBeCloseTo(.18,6);
   expect(stepNativeSteeringInput(previous,{...i,rearHandbrakeSteering:false}).state.secondAngle).toBeCloseTo(.2,7);
+});
+test('Monster rear wheels build opposite lock gradually, then return at the same rate',()=>{
+  const drive=(fps:number)=>{
+    const i={...input(),timeStep:50/fps,rearHandbrakeSteering:true,handbrake:true};
+    let s={...state(),raw:1};
+    const at=(held:boolean)=>{
+      for(let j=0;j<fps/3;j++)s=stepNativeSteeringInput(s,{...i,handbrake:held}).state;
+      return s.secondAngle;
+    };
+    return [at(true),at(false)];
+  };
+  const lock=35*Math.PI/180,held=-lock*(1-.9**10);
+  for(const fps of [30,60,120]){
+    const [on,off]=drive(fps);
+    expect(on).toBeCloseTo(held,6);
+    expect(off).toBeCloseTo(held*.9**10,6);
+  }
 });
 test('invalid input rejects without changing prior steering state',()=>{
   const previous=state(),before=structuredClone(previous);stepNativeSteeringInput(previous,input());expect(previous).toEqual(before);

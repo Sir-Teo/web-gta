@@ -149,3 +149,10 @@ test('a remote cutscene request and the current street have independent collisio
  expect(f.covers(scene)).toBe(true);
  expect(f.covers(player)).toBe(false);
 });
+test('a drive can prefetch collision before crossing the player scene safety boundary',()=>{
+ const f=new SceneRegionFollower({x:100,y:200,radius:100});
+ expect(f.covers({x:172.9,z:-200},12)).toBe(true);
+ expect(f.covers({x:173,z:-200},12)).toBe(false);
+ expect(f.covers({x:173,z:-200})).toBe(true);
+ expect(f.covers({x:100,z:-285})).toBe(false);
+});

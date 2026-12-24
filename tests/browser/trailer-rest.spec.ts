@@ -32,3 +32,40 @@ test('parked trailers are made and stand level on their wheels and legs',async({
  expect(settled[3].drawn).toBeNull();
  expect(errors).toEqual([]);
 });
+
+test('a tanker support starting inside fixed geometry uses the crossed face for suspension',async({page})=>{
+ await page.goto('/models.html');
+ const results=await page.evaluate(async()=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldCar},{loadWorldRoadMaterials},
+   {WorldCar},{Simulation},{THREE,RAPIER}]=await Promise.all([
+    '/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldCar.ts',
+    '/src/assets/worldRoadMaterials.ts','/src/simulation/WorldCar.ts','/src/simulation/Simulation.ts',
+    '/tests/fixtures/native-render-dependencies.ts',
+   ].map(path=>import(path)));
+  await RAPIER.init();
+  const url=new URL('/play/world/',location.href).href,catalog=await openStaticWorldVehicles(await openStaticWorld(url));
+  const assets=await loadFixedWorldCar(catalog,{modelId:584,primaryColor:1,secondaryColor:1}),roads=await loadWorldRoadMaterials(url);
+  return [.25,12].map(halfHeight=>{
+   const sim=new Simulation(),trailer=new WorldCar(sim,new THREE.Scene(),assets,{x:0,y:10,z:0},roads,0);
+   try{
+    const body=trailer.car.body,p=body.translation(),r=body.rotation(),legs=trailer.trailerLegs;
+    legs.extension=1;
+    const top=trailer.worldPoint(legs.lines[0].start);
+    sim.world.createCollider(RAPIER.ColliderDesc.cuboid(.1,halfHeight,.1).setTranslation(top.x,top.y,top.z));
+    // Populate the query pipeline, then isolate one support step at the original pose.
+    sim.world.step();
+    body.setTranslation(p,true);body.setRotation(r,true);
+    body.setLinvel({x:0,y:0,z:0},true);body.setAngvel({x:0,y:0,z:0},true);
+    const ray=new RAPIER.Ray(top,{x:0,y:-1,z:0});
+    const hit=sim.world.castRayAndGetNormal(ray,5,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
+    const state={drivetrain:{contacts:{frontLeft:0,rearLeft:0}},wheels:{frontLeft:'normal',rearLeft:'normal'}};
+    trailer.stepTrailerLegs(1/60,{state,tires:{contactCount:0}});
+    return {solid:hit?.timeOfImpact,normal:hit&&Math.hypot(hit.normal.x,hit.normal.y,hit.normal.z),lift:body.linvel().y};
+   }finally{trailer.dispose();sim.dispose();}
+  });
+ });
+ console.log('support probes',results);
+ expect(results[0]).toMatchObject({solid:0,normal:0});
+ expect(results[0].lift).toBeGreaterThan(0);
+ expect(results[1].lift).toBe(0);
+});

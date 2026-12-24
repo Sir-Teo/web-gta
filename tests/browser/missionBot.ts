@@ -174,6 +174,7 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
   }
  }
  if(sweet5Stage===3)return {action:'wait for the original rescue pickup call'};
+ const driv3=r.active.find(({thread}:any)=>thread.base>0&&thread.name==='DRIV3')?.thread;
  const ryderDocks=r.active.find(({thread}:any)=>thread.base>0&&thread.name==='RYDER2')?.thread;
  const ryderStage=ryderDocks?.locals.getInt32(34*4,true);
  const ryderForklift=ryderDocks?.locals.getInt32(99*4,true);
@@ -368,7 +369,10 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
    const gap=Math.min(32,Math.max(stopAt+4,vehicle?18:7)),f=gap/d;
    const x=to.x+(me.x-to.x)*f,y=to.y+(me.y-to.y)*f;
    const floor=world.groundZFor3DCoord?.(x,y,Math.max(50,to.z+10));
-   const z=typeof floor==='number'&&floor!==0&&floor>-50?floor+.3:to.z<-50?-100:to.z;
+   // DRIV3 repeats the dock's Y in its 2D clue blip's Z (PC 1721306, mobile 1780094).
+   // A cold sector returns zero. Defer placement to streamed ground rather than dropping the crew from 152 m.
+   const dockClue=driv3&&to.x===-1772&&to.y===152&&to.z===152;
+   const z=typeof floor==='number'&&floor!==0&&floor>-50?floor+.3:to.z<-50||dockClue?-100:to.z;
    if(vehicle){world.clearPedTasks(1);mem.drive=undefined;world.setVehicleCoordinates(vehicle,x,y,z);}
    else world.setPedCoordinates(1,x,y,z);
    mem.travel.push({ms:g.gameTimeMs(),vehicle,x,y,z,remaining:gap});
@@ -675,11 +679,11 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
   return best;
  };
  // Check the approach at chassis height, along its grade rather than a level ray through a hill.
- const crewVantage=(to:Point,rejected:readonly Point[])=>{
+ const crewVantage=(to:Point,rejected:readonly Point[],radii:readonly number[])=>{
   let best:{point:Point;route:'direct'|'road'}|undefined,bestCost=Infinity;
   // An alley can fit between two bearings. Only scan the intermediate bearings if the first pass finds nothing.
   for(const step of [0,.5]){
-   for(const radius of [18,20,24,28])for(let k=0;k<16;k++){
+   for(const radius of radii)for(let k=0;k<16;k++){
     const a=(k+step)*Math.PI/8,x=to.x+Math.cos(a)*radius,y=to.y+Math.sin(a)*radius;
     if(rejected.some(p=>Math.hypot(p.x-x,p.y-y)<4))continue;
     const floor=world.groundZFor3DCoord?.(x,y,Math.max(me.z,to.z)+1.5);
@@ -1220,7 +1224,21 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
   // The six seconds run from when he takes the target on, closing in or firing (one held twelve units off behind a
   // tomb, SWEET7, was never fired at, so the clock never ran).
   mem.shootFor+=dtSeconds;
-  if(crewAboard&&(crewStandoff||crewOnly)){
+  // Preserve the initial intercept that puts Catalina within firing range.
+  // If the quad keeps circling a walking waypoint, movement alone is not
+  // progress. Recover after eight seconds without gaining a metre on it.
+  if(crewAboard&&mem.vantage&&r.active.some(({thread}:any)=>thread.base>0&&thread.name==='CAT1')){
+   const d=distance(mem.vantage);
+   if(mem.quadApproach?.goal!==mem.vantage||d<mem.quadApproach.best-1){
+    mem.quadApproach={goal:mem.vantage,best:d,stalled:0};
+   }else if((mem.quadApproach.stalled+=dtSeconds)>=8){
+    mem.quadRecovery=e.handle;
+    mem.vantage=mem.vantageAt=mem.quadApproach=undefined;
+   }
+  }
+  if(!crewAboard||mem.quadRecovery!==e.handle)mem.quadRecovery=undefined;
+  const quadPursuit=mem.quadRecovery===e.handle&&crewAboard;
+  if(crewAboard&&(crewStandoff||crewOnly||quadPursuit)){
    // SWEET4: give the passengers a shot without pulling up next to the Ballas' cars (a car blast reaches 9 units).
    type CrewApproach={
     target:number;at:Point;rejected:Point[];scanIn:number;best:number;stalled:number;vantage?:ReturnType<typeof crewVantage>;
@@ -1229,8 +1247,11 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
    const approach:CrewApproach=plan&&plan.target===e.handle&&Math.hypot(e.position.x-plan.at.x,e.position.y-plan.at.y)<4
     ?plan:{target:e.handle,at:{...e.position},rejected:[],scanIn:0,best:Infinity,stalled:0};
    mem.crewPlan=approach;
-   if(d>=15&&d<=31&&Math.abs(me.z-e.position.z)<8&&crewShot(me,e.position)){
-    glide(e.position,31);approach.vantage=undefined;
+   // Catalina (ped type 23) scans within 15 m. The gang's longer
+   // stand-off leaves the quad passenger outside her acquisition range.
+   const near=quadPursuit?9:15,far=quadPursuit?13:31;
+   if(d>=near&&d<=far&&Math.abs(me.z-e.position.z)<8&&crewShot(me,e.position)){
+    glide(e.position,far);approach.vantage=undefined;
     return {action:'leave room for the crew',target:e.handle};
    }
    if(crewOnly)return {action:'wait for a crew firing position',target:e.handle};
@@ -1239,6 +1260,13 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
    if(crewStandoff&&me.x>2090&&me.x<2200&&me.y>-1350&&me.y<-1220&&
     Math.hypot(e.position.x-1987,e.position.y+1240)<40&&glide({x:2072,y:-1283,z:24},8))
     return {action:'approach Glen Park along the southern street',target:e.handle};
+   // Keep updating the intercept as the quad moves. A fixed firing
+   // position is only useful once the passenger has caught up.
+   if(quadPursuit&&d>far){
+    mem.crewPlan=undefined;
+    glide(e.position,11,true);
+    return {action:'pursue the quad',target:e.handle};
+   }
    if(d>45&&glide(e.position,26))return {action:'drive into crew range',target:e.handle};
    const previous=approach.vantage;
    if(previous){
@@ -1251,7 +1279,7 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
     }
    }
    if(!approach.vantage&&(approach.scanIn-=dtSeconds)<=0){
-    approach.vantage=crewVantage(e.position,approach.rejected);
+    approach.vantage=crewVantage(e.position,approach.rejected,quadPursuit?[10,11,12]:[18,20,24,28]);
     approach.best=approach.vantage?distance(approach.vantage.point):Infinity;approach.stalled=0;approach.scanIn=2;
    }
    if(approach.vantage&&glide(approach.vantage.point,3,false,false,approach.vantage.route))return {action:'drive to a clear angle for the crew',target:e.handle};
@@ -2079,6 +2107,11 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
    return {action:'wait at the convoy car',target:toTake.handle};
   }
   const c=nearest(chases);
+  // The marked Burrito is carrying Toreno until the rescue scene has finished.
+  if(driv3&&driv3.locals.getInt32(35*4,true)===c.handle&&!driv3.locals.getInt32(99*4,true)){
+   glide(c.position,21,true);
+   return {action:'follow the kidnappers without firing on the van',target:c.handle};
+  }
   if(crewOnly){
     // Keep rolling behind the fleeing car instead of braking every time it enters firing range.
     const d=distance(c.position),velocity=world.getCarSpeedVector?.(c.handle);

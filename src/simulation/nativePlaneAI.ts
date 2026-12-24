@@ -5,7 +5,8 @@ import type {NativeVec} from './nativeFlyingControl';
  * CPlane::ProcessControl flies through FlyingControl as it flies the player's (nativeFlyingControl.ts).
  *
  * Once a second (staggered by the plane's random seed) it looks for a heading to take: the desired one, or one 15
- * degrees at a time either side of it, toward the way it faces first, the first whose ground ahead lies under 150 (rays
+ * degrees at a time either side of it. It keeps a fallback toward the nose and then tests the direct course and
+ * remaining offsets. Each pass takes the first whose ground ahead lies under 150 (rays
  * from where it will be 50 frames on, 200 long, at 3, 0, -20, -40 and -60 degrees; one at 6 degrees that strikes
  * anything blocks the heading), and holds the minimum height over that ground or its maximum altitude, whichever is
  * higher. None clear, it turns back. Every frame: on its wheels (and for 4 seconds after) it keeps its creation heading
@@ -38,13 +39,17 @@ export function newPlaneAI(creationHeading:number):PlaneAI{
 export interface PlanePilot {mission:number;destination:NativeVec;tempAction:number;rc:boolean;
  /** CAutoPilot::m_bPlaneDogfightSomething (+0x561 on iOS): flying to its breakaway point. */
  dogfightBreakaway?:boolean;
+ /** Absolute pilot clock time, in milliseconds, for a temporary flight maneuver. */
+ tempActionFinish?:number;
 }
 /** The plane: its place, speed and rows, and whether a wheel touches (CAutomobile's suspension compression under 1). */
 export interface PlaneAIBody {position:NativeVec;moveSpeed:NativeVec;right:NativeVec;forward:NativeVec;up:NativeVec;onGround:boolean}
 export interface PlaneAIWorld {
  /** CWorld::ProcessLineOfSight against buildings alone: the point it hits, or nothing. */
  lineOfSight(from:NativeVec,to:NativeVec):NativeVec|undefined;
- /** iOS rand(): an integer from 0 through 2^31-1, used for the dogfight's breakaway. */
+ /** Current pose for close passes. Steering uses the independently predicted point. */
+ playerPlane?:{position:Readonly<NativeVec>;forward:Readonly<NativeVec>};
+ /** rand(): an integer from 0 through 2^31-1. */
  rand?():number;
 }
 
@@ -108,14 +113,20 @@ function searchHeading(ai:PlaneAI,body:PlaneAIBody,pilot:PlanePilot,world:PlaneA
  const facing=atanOfXY(body.forward[0],body.forward[1]),desired=ai.heading;
  const base=pilot.tempAction===18?facing+2:pilot.tempAction===17?facing-2:pilot.tempAction===16?facing:desired;
  ai.altitude=NO_WAY_HEIGHT;ai.headingPrev=desired+Math.PI;
- const d=wrap(facing-base),limit=Math.abs(d)<Math.PI/6?Math.abs(d):d*1.5;
+ const d=wrap(facing-base),limit=Math.abs(d)<Math.PI/6?0:d*1.5;
  const offset=(i:number)=>(i>>1)*(i&1?SEARCH_STEP:-SEARCH_STEP);
- // Between the desired heading and the way it faces first, then the rest (the desired heading itself among them).
+ // PC carctrl.cpp 7742-7775 and arm64 0x3dbaa0-0x3dbb70. A hit ends
+ // only the inner loop. The second pass starts on the requested heading
+ // and can replace both the fallback heading and its terrain height.
  const toward=(o:number)=>o<0&&o>limit||o>0&&o<limit;
  for(const first of [true,false])for(let i=1;i<20;i++){
   const o=offset(i);if(toward(o)!==first)continue;
   const ground=planeGroundAhead(body,world,base+o);
-  if(ground<CLEAR_GROUND){ai.headingPrev=desired+o*SEARCH_OVERSHOOT;ai.altitude=Math.max(ground+ai.minAltitude,ai.maxAltitude);return;}
+  if(ground<CLEAR_GROUND){
+   ai.headingPrev=desired+o*SEARCH_OVERSHOOT;
+   ai.altitude=Math.max(ground+ai.minAltitude,ai.maxAltitude);
+   break;
+  }
  }
 }
 
@@ -157,7 +168,26 @@ export function flyAIPlaneInCertainDirection(ai:PlaneAI,body:PlaneAIBody,pilot:P
  }
  ai.pitch=clamp(pitch,-1,1);
  ai.accel=ai.accelPrev;
- if(pilot.tempAction===15){ai.pitch=1;if(speed<20)pilot.tempAction=0;}
+ if(pilot.tempAction===15){ai.pitch=1;if(speed<20){pilot.tempAction=0;pilot.tempActionFinish=undefined;}}
+}
+
+/** CCarCtrl::TriggerDogFightMoves (Android 0x3dc008). The target's nose
+ * determines whether the attacker is in front of it. The action starts
+ * after steering this frame and affects later turns or pitch. */
+function triggerDogFightMoves(pilot:PlanePilot,body:PlaneAIBody,world:PlaneAIWorld,nowMs:number){
+ const target=world.playerPlane;
+ if(!target||pilot.tempAction!==0)return;
+ const x=body.position[0]-target.position[0],y=body.position[1]-target.position[1],z=body.position[2]-target.position[2];
+ const distance=Math.hypot(x,y,z);
+ if(distance>=70||Math.abs(z)>=15)return;
+ const f=target.forward,dot=distance>0?(x*f[0]+y*f[1]+z*f[2])/distance:f[0];
+ const rand=world.rand??(()=>Math.floor(Math.random()*0x80000000));
+ const move=rand()&255;
+ if(move<12||move>15||dot<=(move===15?.7:0))return;
+ // 12 flies straight, 13 and 14 turn left and right, 15 pulls up.
+ pilot.tempAction=move===15?15:move+4;
+ const duration=move===15?3000+(rand()&2047):move===12?1500+(rand()&1023):700+(rand()&511);
+ pilot.tempActionFinish=nowMs+duration;
 }
 
 /** SteerAICarWithPhysics for a plane's mission (iOS 0x100198e04): flying to coordinates sets the heading there first
@@ -167,6 +197,10 @@ export function flyAIPlaneInCertainDirection(ai:PlaneAI,body:PlaneAIBody,pilot:P
  * entity that has gone. The attack/dogfight weapon checks after flying (iOS 0x10019fa50 and 0x10019fb60) run through
  * nativePlaneWeapons.ts and WeaponSystem; helicopter AI weapons remain unfinished. */
 export function steerAIPlane(ai:PlaneAI,body:PlaneAIBody,pilot:PlanePilot,world:PlaneAIWorld,nowMs:number,searchDue:boolean,ts:number,target?:NativeVec){
+ // SteerAICarWithPhysics expires the action before dispatching the mission.
+ if(pilot.tempActionFinish!==undefined&&nowMs>pilot.tempActionFinish){
+  pilot.tempAction=0;pilot.tempActionFinish=undefined;
+ }
  if(pilot.mission===MISSION_PLANE_FLYTOCOORS)ai.heading=atanOfXY(pilot.destination[0]-body.position[0],pilot.destination[1]-body.position[1]);
  else if(pilot.mission===MISSION_PLANE_ATTACK_PLAYER||pilot.mission===MISSION_PLANE_ATTACK_PLAYER_POLICE){
   if(!target)return false;
@@ -182,5 +216,7 @@ export function steerAIPlane(ai:PlaneAI,body:PlaneAIBody,pilot:PlanePilot,world:
  }
  else if(pilot.mission!==MISSION_PLANE_FLYINDIRECTION)return false;
  flyAIPlaneInCertainDirection(ai,body,pilot,world,nowMs,searchDue,ts);
+ if(pilot.mission===MISSION_PLANE_ATTACK_PLAYER||pilot.mission===MISSION_PLANE_ATTACK_PLAYER_POLICE)
+  triggerDogFightMoves(pilot,body,world,nowMs);
  return true;
 }

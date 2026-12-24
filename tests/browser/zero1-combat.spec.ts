@@ -5,9 +5,22 @@ import {endStoryMission} from './freeRoam';
 test('ZERO1 original minigun defence reaches its reward and cleanup',async({page})=>{
  test.setTimeout(scenarioTimeout(480000));const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:scenarioTimeout(120000)});await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:scenarioTimeout(90000)});await endStoryMission(page);
  await recordScenario(page,72,'automated minigun aim');
+ const supportWarnings:string[]=[];
+ page.on('console',msg=>{
+  if(msg.type()==='warning'&&msg.text().includes('Terrain window installed without support confirmation'))supportWarnings.push(msg.text());
+ });
  const before=await page.evaluate(()=>{const g=(window as any).__game,m=g.missionForProfiling(),money=g.sim.money;m.runtime.loadAndLaunchMission(72);(window as any).__zero1Skip=setInterval(()=>{if(!(window as any).__recordScenario&&m.runtime.game.cutscene.running)g.skipCutscene?.();},250);return{money};});
  await page.waitForFunction(()=>{const g=(window as any).__game,m=g.missionForProfiling(),p=m.runtime.world.pedPosition(1);return m.runtime.active.some((s:any)=>s.thread.name==='ZERO1')&&m.playerControl&&g.weapons().inventory.weapon.id===38&&p.x<-2000;},undefined,{timeout:scenarioTimeout(150000)});
- await page.evaluate(()=>clearInterval((window as any).__zero1Skip));await page.screenshot({path:'artifacts/zero1-minigun-handoff.png'});
+ await page.evaluate(()=>clearInterval((window as any).__zero1Skip));
+ const roof=await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.sim.player.position;
+  const floor=g.groundAt(p.x,p.z,p.y+2);
+  return floor==null?null:p.y-floor;
+ });
+ expect(supportWarnings).toEqual([]);
+ expect(roof).toBeGreaterThanOrEqual(0);
+ expect(roof).toBeLessThan(.1);
+ await page.screenshot({path:'artifacts/zero1-minigun-handoff.png'});
  const timeline:any[]=[];let final:any,passedShot=false;
  for(let tick=0;tick<3000;tick++){
   const state=await page.evaluate(()=>{const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,w=r.world,t=r.active.find((s:any)=>s.thread.name==='ZERO1')?.thread;if(!t)return{ended:true,passed:r.game.missionPassedKey,money:g.sim.money,control:m.playerControl,frozen:g.sim.playerFrozen,collision:g.sim.playerCollider.isEnabled(),skipped:m.snapshot().skipped,gaveUp:m.snapshot().gaveUp};

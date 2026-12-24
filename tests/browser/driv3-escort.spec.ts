@@ -50,8 +50,8 @@ test('DRIV3 sends both ridden motorcycles alongside the moving convoy van',async
  // Bring CJ into range and frame the van from above, clear of the walls at all three convoy spawns.
  await page.evaluate(({car,lead,at})=>{
   const {world,game}=(window as any).__game.missionForProfiling().runtime;
-  world.setVehicleCoordinates(car,at.x-8,at.y-20,at.z);
-  world.setVehicleHeading(car,337);
+  world.setCarCoordinatesNoOffset(car,at.x-2,at.y-21,at.z);
+  world.setVehicleHeading(car,355);
   game.camera.setCamPositionForFixedMode({x:at.x-10,y:at.y-12,z:at.z+12},{x:0,y:0,z:0});
   world.pointCameraAtVehicle(lead,15,2);
  },{car:start.contact!.handle,lead:ready.lead!.handle,at:ready.lead!.at});

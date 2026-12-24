@@ -5,6 +5,7 @@ import {NativeCharacter,type CharacterSource} from '../src/render/NativeCharacte
 import {readDff} from '../src/assets/dff';
 import {readIfp} from '../src/assets/ifp';
 import {Simulation} from '../src/simulation/Simulation';
+import {updatePlayerSwim} from '../src/simulation/playerSwim';
 
 beforeAll(async()=>{await RAPIER.init();});
 const source=():CharacterSource=>({model:readDff(new Uint8Array(readFileSync('tests/fixtures/dragonff-skin.dff'))),textures:[],clip:readIfp(new Uint8Array(readFileSync('tests/fixtures/animation-rig.ifp'))).animations[0],track:0});
@@ -112,4 +113,65 @@ test('a swimmer turns toward where the camera looks (mouse-mode m_fAimingRotatio
   const target=Math.atan2(-Math.sin(Math.PI/2),-Math.cos(Math.PI/2));
   expect(Math.abs(Math.atan2(Math.sin(sim.player.heading-target),Math.cos(sim.player.heading-target)))).toBeLessThan(.05);
  }finally{sim.dispose();}
+});
+
+function submergedPlayer(origin:number,pitch:number,verticalStep=0){
+ const sim=new Simulation();
+ sim.respawn={x:200,y:origin-1,z:200};
+ sim.resetPlayer();
+ Object.assign(sim.player,{swimming:true,swimState:4,swimPitch:pitch,swimVelY:verticalStep});
+ return sim;
+}
+const glide=(sim:Simulation,dt=1/50)=>sim.step(dt,{...controls,y:0,cameraPitch:sim.player.swimPitch,
+ swimWater:0,animationMotion:{x:0,z:0},animationMotionSpace:'world'});
+
+test('a submerged swimmer stops sinking at origin -69 and can immediately swim up',()=>{
+ const sim=submergedPlayer(-71,-.8,-.05);
+ try{
+  glide(sim);
+  expect(sim.player.position.y+1).toBeCloseTo(-69,4);
+  expect(sim.player.verticalSpeed).toBe(0);
+  expect(sim.player.swimVelY).toBe(0);
+  glide(sim);
+  expect(sim.player.position.y+1).toBeGreaterThan(-69);
+ }finally{sim.dispose();}
+});
+
+test('the swim depth limit preserves upward momentum and does not act above the limit',()=>{
+ for(const [origin,step] of [[-70,.04],[-68,-.04]]){
+  const sim=submergedPlayer(origin,0,step);
+  try{
+   glide(sim);
+   expect(sim.player.position.y+1).toBeCloseTo(Math.max(-69,origin)+.9*step+.001,4);
+  }finally{sim.dispose();}
+ }
+});
+
+test('underwater glide uses the pitch-dependent depth on approach to the surface',()=>{
+ for(const dt of [1/50,1/60]){
+  const sim=submergedPlayer(-.25,.4);
+  try{
+   glide(sim,dt);
+   // With a 0.4-radian pitch the target is about 0.334 below the water.
+   // The native speed correction is limited to one second-step per frame.
+   expect(sim.player.swimVelY).toBeCloseTo(.01*dt*50*(1-.9**(dt*50))-dt*dt*50,6);
+   expect(sim.player.verticalSpeed).toBeLessThan(0);
+   expect(sim.player.position.y+1).toBeLessThan(-.25);
+  }finally{sim.dispose();}
+ }
+});
+
+test('returning to the surface hands control back to tread without launching the swimmer',()=>{
+ for(const dt of [1/30,1/60]){
+  const sim=submergedPlayer(-.5,0);
+  try{
+   for(let tick=0;tick<2/dt&&sim.player.swimState===4;tick++){
+    updatePlayerSwim(sim.player,{moveMag:0,sprint:false,jump:false,dive:false},0,dt,undefined);
+    glide(sim,dt);
+    expect(sim.player.position.y+1).toBeLessThan(0);
+   }
+   expect(sim.player.swimState).toBe(0);
+   expect(sim.player.position.y+1).toBeGreaterThan(-.65);
+  }finally{sim.dispose();}
+ }
 });

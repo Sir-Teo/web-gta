@@ -145,6 +145,17 @@ test('intro text lines carry tScriptText defaults, reset each frame and need USE
  text.useTextCommands=1;text.beginFrame();expect(text.useTextCommands).toBe(USE_TEXT_DISABLED);
 });
 
+test('a script line defaults to subtitles, including after a Gothic line and on the next frame',()=>{
+ const {game}=run([op('USE_TEXT_COMMANDS',int(1)),
+  op('SET_TEXT_FONT',int(0)),op('DISPLAY_TEXT',float(8),float(16),key('TITLE')),
+  op('DISPLAY_TEXT',float(32),float(32),key('DNC_H1'))]);
+ const text=game.introText;
+ expect(text.lines[0]).toMatchObject({fontStyle:0,key:'TITLE'});
+ expect(text.lines[1]).toMatchObject({fontStyle:1,key:'DNC_H1'});
+ text.beginFrame();
+ expect(text.pending.fontStyle).toBe(1);
+});
+
 test('print commands route through the queues with the previous-brief flag consumed once',()=>{
  const {game}=run([op('ADD_NEXT_MESSAGE_TO_PREVIOUS_BRIEFS',int(0)),op('PRINT_NOW',key('FIRST'),int(3000),int(1)),op('PRINT',key('SECOND'),int(2000),int(0)),
   op('PRINT_WITH_2_NUMBERS_BIG',key('BIG'),int(5),int(6),int(4000),int(2)),op('PRINT_WITH_2_NUMBERS_NOW',key('N3'),int(1),int(2),int(100),int(0)),

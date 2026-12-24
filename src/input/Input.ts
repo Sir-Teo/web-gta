@@ -2,6 +2,8 @@ import {splitThrottle} from './vehiclePedals';
 import {stickSteering} from './stickSteering';
 
 const isModifierButton = (code: string) => code.startsWith('Alt') || code.startsWith('Control');
+// A keyboard event can also be dispatched directly to Window or Document.
+const keyTarget = (e: KeyboardEvent) => e.target && 'closest' in e.target ? e.target as Element : undefined;
 /** SA's PC controls hold Alt to walk and Ctrl to fire, as plain buttons. The browser reads them as modifiers: Alt alone
  * focuses its menu, and with the keys played beside them they go back a page (Alt+←), focus the address bar (Alt+D),
  * open the find bar (Ctrl+F), save or bookmark the page (Ctrl+S, Ctrl+D) or reload it (Ctrl+R), each taking the
@@ -50,10 +52,10 @@ export class Input {
     const options = { signal: this.abort.signal };
     for (const type of ['keydown', 'keyup', 'mousedown', 'mouseup', 'mousemove', 'wheel'] as const) window.addEventListener(type, () => { this.touches++; }, { ...options, passive: true });
     window.addEventListener('keydown', e => {
-      // Escape works from the menu's buttons too (a clicked button keeps the focus); a text field or list keeps its own.
+      const target = keyTarget(e);
       // A text field or an open list keeps its own Escape; a slider, checkbox or button does not use it.
-      if (e.code === 'Escape') { if (!e.repeat && !(e.target as HTMLElement).closest('input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=button]), select, textarea')) onPause(); return; }
-      if ((e.target as HTMLElement).closest('input, select, button')) return;
+      if (e.code === 'Escape') { if (!e.repeat && !target?.closest('input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=button]), select, textarea')) onPause(); return; }
+      if (target?.closest('input, select, textarea, button')) return;
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'Home'].includes(e.code) || takesBrowserShortcut(e)) e.preventDefault();
       // Pause and overlays clear the input state. Auto-repeat can restore
       // a continuous action, but cannot press Enter Vehicle a second time.
@@ -74,7 +76,7 @@ export class Input {
       if (MOVEMENT_KEYS.has(e.code)) this.releaseAfterFrame(e.code, 'physical', undefined, e.timeStamp);
       else this.buttons.physical.delete(e.code);
       // Releasing Alt alone shows or focuses the browser's menu bar.
-      if (isModifierButton(e.code) && !(e.target as HTMLElement).closest('input, select, textarea, button')) e.preventDefault();
+      if (isModifierButton(e.code) && !keyTarget(e)?.closest('input, select, textarea, button')) e.preventDefault();
     }, options);
     window.addEventListener('blur', () => this.clear(), options);
     // During a cutscene the touch look layer is hidden. A tap on the bare
@@ -136,6 +138,8 @@ export class Input {
   /** The car-gun stick (CPad::GetCarGunLeftRight / UpDown) from the touch screen's Hydraulics button, x right and y down
    * in -1..1; undefined while no finger drags it. */
   carGunStick?: { x: number; y: number };
+  /** A loader's gamepad RightStickY in pad units, positive down. */
+  loaderAxis?: number;
   // One pending edge per action. Repeated taps move to their latest
   // position so the consumer can resolve actions within the same frame.
   private queuePress(code: string) {
@@ -348,6 +352,6 @@ export class Input {
     for (const turn of this.turns) if (turn.end !== Infinity) this.turns.delete(turn);
     this.finishScriptFrame();
   }
-  clear() { this.dropPresses(); this.turns.clear(); this.stepSteer = 0; for (const held of this.sources) held.clear(); this.lookX = this.lookY = 0; this.gyroYaw = this.gyroPitch = 0; this.pinch = 1; this.drag = false; this.press = undefined; this.bicycleLean = 0; this.stick = undefined; this.stickFromPad = false; this.carGunStick = undefined; }
+  clear() { this.dropPresses(); this.turns.clear(); this.stepSteer = 0; for (const held of this.sources) held.clear(); this.lookX = this.lookY = 0; this.gyroYaw = this.gyroPitch = 0; this.pinch = 1; this.drag = false; this.press = undefined; this.bicycleLean = 0; this.stick = undefined; this.stickFromPad = false; this.carGunStick = undefined; this.loaderAxis = undefined; }
   dispose() { this.abort.abort(); }
 }

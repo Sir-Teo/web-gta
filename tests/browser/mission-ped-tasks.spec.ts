@@ -71,3 +71,26 @@ test('a non-interruptible animation keeps its pose while the pedestrian falls an
  },ped);
  expect({airborne,landed}).toEqual({airborne:true,landed:true});
 });
+
+test('the mansion pool only submerges a pedestrian at the pool elevation',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);await stageGroveStreet(page);
+ const h=await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.sim.player.position;
+  return g.missionForProfiling().peds.create(4,'MALE01',{x:p.x+4,y:-p.z-3,z:p.y});
+ });
+ await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),h);
+ const result=await page.evaluate(h=>{
+  const g=(window as any).__game,w=g.missionForProfiling().runtime.world;
+  // The same XY as a Triad on the exterior roof after PARA_LAND.
+  const x=1278.81,y=-779.68,level=g.render().lighting.water.levels.level(x,y);
+  w.setPedCoordinates(h,x,y,95);
+  const dry=!w.pedIsInWater(h);
+  w.setPedCoordinates(h,x,y,level-2);
+  return {level,dry,wet:w.pedIsInWater(h)};
+ },h);
+ expect(result.level).toBeCloseTo(1082.73,1);
+ expect(result.dry).toBe(true);
+ expect(result.wet).toBe(true);
+});

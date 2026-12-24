@@ -85,7 +85,8 @@ test('a script ped stands until told, walks straight to a point, and a timed go-
  expect(errors).toEqual([]);
 });
 
-test('a script ped finishes a walk after circling the waypoint outside the arrival radius',async({page})=>{
+for(const [order,task] of [[0x05d3,'straight walk'],[0x05d8,'point route'],[0x05f5,'node route']] as const)
+test('a script ped finishes a '+task+' after circling the waypoint outside the arrival radius',async({page})=>{
  test.setTimeout(90000);
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
@@ -95,11 +96,13 @@ test('a script ped finishes a walk after circling the waypoint outside the arriv
   return mission.peds.create(4,'MALE01',{x:p.x+8,y:-p.z,z:p.y});
  });
  await page.waitForFunction(ped=>!!(window as any).__game.missionForProfiling().peds.entity(ped)?.actor,ped,{timeout:45000});
- const order=0x05d3;
  const target=await page.evaluate(({ped,order})=>{
   const m=(window as any).__game.missionForProfiling(),q=m.peds.entity(ped).actor.player.position;
   const target={x:q.x+2,y:-q.z,z:q.y};
-  m.runtime.world.givePedScriptedTask(ped,{kind:'goStraightToCoord',...target,z:-100,speed:4,time:-1},order);
+  const point={...target,z:-100};
+  const instruction=order===0x05d8?{kind:'followPointRoute',route:[point],mode:0,speed:4}
+   :{kind:order===0x05f5?'followPathNodesToCoord':'goStraightToCoord',...point,speed:4,time:-2};
+  m.runtime.world.givePedScriptedTask(ped,instruction,order);
   return target;
  },{ped,order});
  const status=()=>page.evaluate(({ped,order})=>(window as any).__game.missionForProfiling().runtime.world.scriptTaskStatus(ped,order),{ped,order});

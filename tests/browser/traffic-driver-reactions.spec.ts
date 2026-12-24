@@ -127,7 +127,8 @@ test('a fleeing NPC runs toward the car’s original position and resumes flight
  expect(result.identity).toBe(true);
 });
 
-for(const mode of ['empty','locked','occupied','lockedPullout','reclaim','pullAway'] as const)test(mode==='locked'?'locking a car during escape entry releases the door without seating the NPC':
+for(const mode of ['empty','locked','occupied','lockedPullout','reclaim','pullAway','leaving'] as const)test(mode==='locked'?'locking a car during escape entry releases the door without seating the NPC':
+ mode==='leaving'?'a fleeing NPC waits for a driver who starts getting out after the warning':
  mode==='lockedPullout'?'locking a car during NPC pullout releases the door and leaves the ejected driver on foot':
  mode==='pullAway'?'a moving car knocks an NPC off the left door after opening it':
  mode==='reclaim'?'an ejected driver can steal their stopped car back from an NPC':
@@ -158,7 +159,7 @@ for(const mode of ['empty','locked','occupied','lockedPullout','reclaim','pullAw
   if(y===undefined)throw new Error('Escape approach ground is unavailable');
   const p=await crowd.spawnScripted('MALE01',{x,y,z},Math.atan2(at.x-x,at.z-z));
   if(!p)throw new Error('Criminal model could not be staged');
-  const occupied=mode==='occupied'||mode==='lockedPullout'||mode==='reclaim';
+  const occupied=mode==='occupied'||mode==='lockedPullout'||mode==='reclaim'||mode==='leaving';
   const old=occupied?await crowd.spawnScripted('MALE01',{x,y,z},0):undefined;
   // Load both actors before releasing the first into the population. The
   // car can still be settling onto its suspension during the asset loads.
@@ -186,7 +187,7 @@ for(const mode of ['empty','locked','occupied','lockedPullout','reclaim','pullAw
    if(!old)throw new Error('Traffic victim model could not be staged');
    Object.assign(old,{health:58,armour:9});
    if(!traffic.takeEscapeDriver(car,crowd.keepEscapeDriver(old)))throw new Error('Traffic victim could not be seated');
-   probe.victimId=old.id;
+   if(mode!=='leaving')probe.victimId=old.id;
    crowd.removeScripted(old);
    if(mode==='occupied'||mode==='reclaim'){
     const decide=crowd.decide.bind(crowd);
@@ -195,6 +196,13 @@ for(const mode of ['empty','locked','occupied','lockedPullout','reclaim','pullAw
     crowd.jackedRandom=()=>mode==='reclaim' ? .2 : .75;
    }
    const victim=traffic.drivers.find((d:any)=>d.car===car);
+   // Braking alone does not stop a driver from choosing to get out when
+   // threatened. Exercise that exit separately from the forced pullout.
+   if(mode==='leaving'){
+    crowd.onFleeVehicleThreat=(vehicle:any)=>{
+     if(vehicle===car){traffic.onLeaveCarAndFlee(car);g.sawDriverExit=car.driverLeaving;}
+    };
+   }else victim.occupantDriving=()=>true;
    const step=traffic.beforeStep.bind(traffic);
    traffic.beforeStep=(...args:any[])=>{
     step(...args);
@@ -221,17 +229,20 @@ for(const mode of ['empty','locked','occupied','lockedPullout','reclaim','pullAw
  },mode);
  expect(staged.locked).toBe(false);
  expect(staged.moving).toBe(false);
+ if(mode==='leaving')await page.waitForFunction(()=>(window as any).__game.sawDriverExit,undefined,{timeout:3000});
  await page.waitForFunction(()=>(window as any).__game.escapeProbe.waited,undefined,{timeout:12000});
  expect(await page.evaluate(()=>{
   const g=(window as any).__game,{car,p,victimId}=g.escapeProbe;
   return g.pedestrians().people.includes(p)&&g.traffic().hasDriver(car)===(victimId!==undefined);
  })).toBe(true);
  await page.evaluate(()=>{(window as any).__game.escapeProbe.doorBusy=false;});
- await page.waitForFunction(()=>{
+ await page.waitForFunction(leaving=>{
   const g=(window as any).__game,{p,car,victimId}=g.escapeProbe;
-  return p.escapeBoarding?.phase==='open'&&p.view.inVehiclePose&&
+  const phase=p.escapeBoarding?.phase;
+  // A driver fleeing voluntarily can leave the door fully open.
+  return (phase==='open'||leaving&&phase==='getIn'&&car.doorFullyOpen(2))&&p.view.inVehiclePose&&
    g.carEntry().isSeatDoorInUse(car,'driver')&&g.traffic().hasDriver(car)===(victimId!==undefined);
- },undefined,{timeout:8000});
+ },mode==='leaving',{timeout:8000});
  if(mode==='pullAway'){
   await page.evaluate(()=>{
    const g=(window as any).__game,{car,p}=g.escapeProbe,body=car.car.body,crowd=g.pedestrians();
@@ -333,14 +344,25 @@ test('a rammed driver who draws the kill task drives at CJ, and flees the scene 
     t.playerOnMission=()=>false;t.collisionEvent(driver,20,true);
     const at=car.car.body.translation(),goal={x:at.x+25,y:at.y,z:at.z};
     const step=()=>{sim.player.position={...goal};t.beforeStep(1/60);for(const c of fleet.cars)c.beforeStep(1/60,{x:0,y:0},false);sim.world.step();for(const c of fleet.cars)c.afterStep?.(1/60);};
-    const d0=Math.hypot(at.x-goal.x,at.z-goal.z);for(let i=0;i<180;i++)step();
-    const q=car.car.body.translation();
-    return {onMission,chase:!!driver.chase,closed:d0-Math.hypot(q.x-goal.x,q.z-goal.z)};
+    // Traffic can start in either lane. A fast car can pass CJ and be
+    // farther away at the three-second sample. A car driving away must
+    // turn around first. Require forward progress by then in both cases.
+    const turning=car.car.body.linvel().x < -1;
+    const d0=Math.hypot(at.x-goal.x,at.z-goal.z);
+    let closed=0,early=0;
+    for(let i=0;i<(turning?300:180);i++){
+     step();
+     const q=car.car.body.translation();
+     closed=Math.max(closed,d0-Math.hypot(q.x-goal.x,q.z-goal.z));
+     if(i===179)early=closed;
+    }
+    return {onMission,chase:!!driver.chase,early,closed};
    }finally{traffic.dispose();fleet.dispose();sim.dispose();}})()`);
   return run();
  },setup);
  expect(result.onMission).toEqual({chase:false,flee:true});
  expect(result.chase).toBe(true);
+ expect(result.early).toBeGreaterThan(0);
  expect(result.closed).toBeGreaterThan(5);
 });
 

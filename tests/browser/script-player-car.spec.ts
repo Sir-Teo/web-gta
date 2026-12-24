@@ -35,7 +35,9 @@ test('the script puts the player in its car, moves him, and takes him out',async
  // The same driver transfer can leave an aircraft directly for a road car.
  const plane=await page.evaluate(async (car:number)=>{
   const mission=(window as any).__game.missionForProfiling(),at=mission.vehicles.positionOf(car);
-  const handle=mission.vehicles.create(593,{...at,x:at.x+12},0);
+  // CJ later walks seven metres east of the car. Leave room for the
+  // Dodo's wing along that path while the aircraft settles.
+  const handle=mission.vehicles.create(593,{...at,x:at.x+12,y:at.y+18},0);
   if(!await mission.vehicles.whenSettled(handle))throw Error('The Dodo did not spawn');
   return handle;
  },car);

@@ -1,5 +1,9 @@
 {
- "generated": "2026-12-19T02:27:44.288Z",
+ "streamVersion": {
+  "globalBytes": 43800,
+  "build": 569
+ },
+ "generated": "2026-12-23T14:19:46.563Z",
  "reference": {
   "path": "gta-reversed",
   "commit": "7beed6d04dc4a113dcce06e096c1d432882896de"
@@ -10,8 +14,8 @@
   "byStatus": {
    "core": 153,
    "nop": 26,
-   "faithful": 1364,
-   "authored": 27,
+   "faithful": 1366,
+   "authored": 25,
    "silent": 0,
    "skipped": 0,
    "stops": 0
@@ -214,19 +218,13 @@
    "byStatus": {
     "core": 117,
     "nop": 0,
-    "faithful": 83,
-    "authored": 1,
+    "faithful": 84,
+    "authored": 0,
     "silent": 0,
     "skipped": 0,
     "stops": 0
    },
-   "gaps": [
-    {
-     "name": "TASK_PLAY_ANIM_SECONDARY",
-     "status": "authored",
-     "sites": 1
-    }
-   ]
+   "gaps": []
   },
   {
    "id": "food_vendor.scm",
@@ -237,19 +235,13 @@
    "byStatus": {
     "core": 101,
     "nop": 0,
-    "faithful": 43,
-    "authored": 1,
+    "faithful": 44,
+    "authored": 0,
     "silent": 0,
     "skipped": 0,
     "stops": 0
    },
-   "gaps": [
-    {
-     "name": "TASK_PLAY_ANIM_SECONDARY",
-     "status": "authored",
-     "sites": 1
-    }
-   ]
+   "gaps": []
   },
   {
    "id": "gates_script.scm",
@@ -1518,19 +1510,13 @@
    "byStatus": {
     "core": 57,
     "nop": 0,
-    "faithful": 29,
-    "authored": 1,
+    "faithful": 30,
+    "authored": 0,
     "silent": 0,
     "skipped": 0,
     "stops": 0
    },
-   "gaps": [
-    {
-     "name": "TASK_PLAY_ANIM_SECONDARY",
-     "status": "authored",
-     "sites": 1
-    }
-   ]
+   "gaps": []
   },
   {
    "id": 0,
@@ -3361,8 +3347,8 @@
    "byStatus": {
     "core": 1254,
     "nop": 12,
-    "faithful": 1054,
-    "authored": 9,
+    "faithful": 1055,
+    "authored": 8,
     "silent": 0,
     "skipped": 0,
     "stops": 0
@@ -3387,11 +3373,6 @@
      "name": "CONTROL_MOVABLE_VEHICLE_PART",
      "status": "authored",
      "sites": 1
-    },
-    {
-     "name": "ADD_EXPLOSION_VARIABLE_SHAKE",
-     "status": "authored",
-     "sites": 1
     }
    ]
   },
@@ -3404,8 +3385,8 @@
    "byStatus": {
     "core": 979,
     "nop": 2,
-    "faithful": 826,
-    "authored": 3,
+    "faithful": 827,
+    "authored": 2,
     "silent": 0,
     "skipped": 0,
     "stops": 0
@@ -3415,11 +3396,6 @@
      "name": "FREEZE_CAR_POSITION",
      "status": "authored",
      "sites": 2
-    },
-    {
-     "name": "ADD_EXPLOSION_VARIABLE_SHAKE",
-     "status": "authored",
-     "sites": 1
     }
    ]
   },
@@ -3948,19 +3924,13 @@
    "byStatus": {
     "core": 1066,
     "nop": 1,
-    "faithful": 962,
-    "authored": 31,
+    "faithful": 993,
+    "authored": 0,
     "silent": 0,
     "skipped": 0,
     "stops": 0
    },
-   "gaps": [
-    {
-     "name": "ADD_EXPLOSION_VARIABLE_SHAKE",
-     "status": "authored",
-     "sites": 31
-    }
-   ]
+   "gaps": []
   },
   {
    "id": 112,
@@ -4163,19 +4133,13 @@
    "byStatus": {
     "core": 1685,
     "nop": 40,
-    "faithful": 390,
-    "authored": 3,
+    "faithful": 393,
+    "authored": 0,
     "silent": 0,
     "skipped": 0,
     "stops": 0
    },
-   "gaps": [
-    {
-     "name": "TASK_PLAY_ANIM_SECONDARY",
-     "status": "authored",
-     "sites": 3
-    }
-   ]
+   "gaps": []
   },
   {
    "id": 122,
@@ -4425,11 +4389,11 @@
    "notes": [
     "adapter comments name an authored stand-in (freezeVehiclePosition)"
    ],
-   "handlerLine": 721,
+   "handlerLine": 731,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Locks the vehicle's position",
    "sites": 277,
    "missions": 63,
    "firstMission": "MAIN",
@@ -4442,11 +4406,11 @@
    "notes": [
     "handler comments name an authored stand-in"
    ],
-   "handlerLine": 3248,
+   "handlerLine": 3250,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Rotates the object from one angle to another, optionally accounting for a collision during the rotation",
    "sites": 41,
    "missions": 7,
    "firstMission": "MAIN",
@@ -4459,11 +4423,11 @@
    "notes": [
     "adapter comments name an authored stand-in (measurementsAreInMetres)"
    ],
-   "handlerLine": 2276,
+   "handlerLine": 2278,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Returns true if the game uses metric measurements (meters instead of feet)",
    "sites": 6,
    "missions": 2,
    "firstMission": "MAIN",
@@ -4476,31 +4440,14 @@
    "notes": [
     "handler comments name an authored stand-in"
    ],
-   "handlerLine": 3334,
+   "handlerLine": 3335,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Returns the character using a map attractor with the specified model in the specified area",
    "sites": 11,
    "missions": 5,
    "firstMission": "slot_machine.scm",
-   "portable": false
-  },
-  {
-   "name": "TASK_PLAY_ANIM_SECONDARY",
-   "opcode": "0a1a",
-   "status": "authored",
-   "notes": [
-    "adapter comments name an authored stand-in (taskPlayAnimSecondary)"
-   ],
-   "handlerLine": 2582,
-   "ref": {
-    "kind": "absent"
-   },
-   "doc": "",
-   "sites": 6,
-   "missions": 4,
-   "firstMission": "vending_machine.scm",
    "portable": false
   },
   {
@@ -4510,11 +4457,11 @@
    "notes": [
     "adapter comments name an authored stand-in (lockDoor)"
    ],
-   "handlerLine": 2844,
+   "handlerLine": 2846,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Sets whether the door object is locked at its current rotation and allows it to be pushed open by entities once",
    "sites": 3,
    "missions": 2,
    "firstMission": "gf_date.scm",
@@ -4527,14 +4474,14 @@
    "notes": [
     "handler comments name an authored stand-in"
    ],
-   "handlerLine": 3338,
+   "handlerLine": 3339,
    "ref": {
     "kind": "handler-disabled",
     "fn": "GetRandomCharInSphereNoBrain",
     "where": "CharacterCommands.cpp:4298",
     "stub": false
    },
-   "doc": "",
+   "doc": "Finds the nearest character to the specified point, in the specified radius",
    "sites": 6,
    "missions": 6,
    "firstMission": "casino_ambience.scm",
@@ -4547,11 +4494,11 @@
    "notes": [
     "handler comments name an authored stand-in"
    ],
-   "handlerLine": 3333,
+   "handlerLine": 3334,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Makes the character use the closest map attractor of the given model within the radius, looking from the given position and matching the given name",
    "sites": 7,
    "missions": 7,
    "firstMission": "pchair.scm",
@@ -4564,11 +4511,11 @@
    "notes": [
     "adapter comments name an authored stand-in (getStringWidth)"
    ],
-   "handlerLine": 2533,
+   "handlerLine": 2535,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Gets the width of the GXT entry string",
    "sites": 3,
    "missions": 1,
    "firstMission": "OTB",
@@ -4581,11 +4528,11 @@
    "notes": [
     "adapter comments name an authored stand-in (setPoolTableCoords)"
    ],
-   "handlerLine": 2630,
+   "handlerLine": 2632,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Creates a pool collision object",
    "sites": 2,
    "missions": 1,
    "firstMission": "POOL2",
@@ -4598,11 +4545,11 @@
    "notes": [
     "adapter comments name an authored stand-in (setObjectDrawLast)"
    ],
-   "handlerLine": 2631,
+   "handlerLine": 2633,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Sets the specified object to always draw on top of other objects",
    "sites": 2,
    "missions": 1,
    "firstMission": "POOL2",
@@ -4615,11 +4562,11 @@
    "notes": [
     "adapter comments name an authored stand-in (getStringWidthWithNumber)"
    ],
-   "handlerLine": 2748,
+   "handlerLine": 2750,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Gets the width of the GXT entry string with the specified number",
    "sites": 1,
    "missions": 1,
    "firstMission": "POOL2",
@@ -4632,11 +4579,11 @@
    "notes": [
     "adapter comments name an authored stand-in (givePedScriptedTask)"
    ],
-   "handlerLine": 2025,
+   "handlerLine": 2027,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Makes all passengers of the car leave it",
    "sites": 10,
    "missions": 6,
    "firstMission": "RYDER3",
@@ -4649,11 +4596,11 @@
    "notes": [
     "adapter comments name an authored stand-in (setVehicleIsConsideredByPlayer)"
    ],
-   "handlerLine": 2310,
+   "handlerLine": 2312,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Makes player character ignore the car when enter vehicle key is used",
    "sites": 6,
    "missions": 4,
    "firstMission": "RYDER2",
@@ -4666,11 +4613,11 @@
    "notes": [
     "adapter comments name an authored stand-in (controlMovableVehiclePart)"
    ],
-   "handlerLine": 2344,
+   "handlerLine": 2346,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Sets the angle of a vehicle's extra",
    "sites": 6,
    "missions": 4,
    "firstMission": "DECON",
@@ -4683,11 +4630,11 @@
    "notes": [
     "adapter comments name an authored stand-in (swapNearestBuildingModel)"
    ],
-   "handlerLine": 2562,
+   "handlerLine": 2564,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Swaps a map model with another map model nearest to the center of the search area",
    "sites": 3,
    "missions": 1,
    "firstMission": "DECON",
@@ -4700,11 +4647,11 @@
    "notes": [
     "adapter comments name an authored stand-in (setVehicleQuaternion)"
    ],
-   "handlerLine": 2789,
+   "handlerLine": 2791,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Sets the rotation of a vehicle using quaternion values",
    "sites": 1,
    "missions": 1,
    "firstMission": "DECON",
@@ -4717,11 +4664,11 @@
    "notes": [
     "adapter comments name an authored stand-in (setVehicleCanBeTargetted)"
    ],
-   "handlerLine": 2804,
+   "handlerLine": 2806,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Sets whether the vehicle can be targeted",
    "sites": 1,
    "missions": 1,
    "firstMission": "SYN6",
@@ -4734,11 +4681,11 @@
    "notes": [
     "adapter comments name an authored stand-in (taskGreetPartner)"
    ],
-   "handlerLine": 2806,
+   "handlerLine": 2808,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Makes a character greet another character with a handshake",
    "sites": 1,
    "missions": 1,
    "firstMission": "SYN5",
@@ -4751,11 +4698,11 @@
    "notes": [
     "adapter comments name an authored stand-in (attachTrailerToCab)"
    ],
-   "handlerLine": 2456,
+   "handlerLine": 2458,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Attaches the trailer to the cab vehicle",
    "sites": 5,
    "missions": 2,
    "firstMission": "TORENO2",
@@ -4768,11 +4715,11 @@
    "notes": [
     "handler comments name an authored stand-in"
    ],
-   "handlerLine": 2568,
+   "handlerLine": 2570,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Makes character walk to the object and pick it up",
    "sites": 3,
    "missions": 2,
    "firstMission": "DESERT9",
@@ -4785,11 +4732,11 @@
    "notes": [
     "handler comments name an authored stand-in"
    ],
-   "handlerLine": 2693,
+   "handlerLine": 2695,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Makes the character start using a jetpack",
    "sites": 2,
    "missions": 2,
    "firstMission": "MAF4",
@@ -4802,31 +4749,14 @@
    "notes": [
     "handler comments name an authored stand-in"
    ],
-   "handlerLine": 2838,
+   "handlerLine": 2840,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Makes character detach from host, perform dive then get up",
    "sites": 1,
    "missions": 1,
    "firstMission": "CASINO1",
-   "portable": false
-  },
-  {
-   "name": "ADD_EXPLOSION_VARIABLE_SHAKE",
-   "opcode": "0948",
-   "status": "authored",
-   "notes": [
-    "adapter comments name an authored stand-in (addExplosionVariableShake)"
-   ],
-   "handlerLine": 1768,
-   "ref": {
-    "kind": "absent"
-   },
-   "doc": "",
-   "sites": 33,
-   "missions": 3,
-   "firstMission": "CASINO2",
    "portable": false
   },
   {
@@ -4836,11 +4766,11 @@
    "notes": [
     "handler comments name an authored stand-in"
    ],
-   "handlerLine": 2849,
+   "handlerLine": 2851,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Makes a character use an ATM machine",
    "sites": 1,
    "missions": 1,
    "firstMission": "HEIST2",
@@ -4853,11 +4783,11 @@
    "notes": [
     "adapter comments name an authored stand-in (getCarMovingComponentOffset)"
    ],
-   "handlerLine": 2529,
+   "handlerLine": 2531,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Sets the angle of a vehicle's extra",
    "sites": 4,
    "missions": 2,
    "firstMission": "HEIST9",
@@ -4870,11 +4800,11 @@
    "notes": [
     "adapter comments name an authored stand-in (setCarAvoidLevelTransitions)"
    ],
-   "handlerLine": 2587,
+   "handlerLine": 2589,
    "ref": {
     "kind": "absent"
    },
-   "doc": "",
+   "doc": "Sets whether the vehicle will avoid paths between levels (0426)",
    "sites": 3,
    "missions": 1,
    "firstMission": "COPCAR",

@@ -14,17 +14,18 @@ test('the script takes a street car in an area as its own, and the no-save form 
   const none=a.getRandomCarOfTypeInArea(x+5000,y+5000,x+5100,y+5100,-1);
   const wrongModel=a.getRandomCarOfTypeInArea(x-300,y-300,x+300,y+300,9999);
   const borrowed=a.getRandomCarOfTypeInAreaNoSave(x+300,y+300,x-300,y-300,-1);
-  const borrowedCar=m.vehicles.entity(borrowed),borrowedMission=!!borrowedCar?.missionCar;
+  const borrowedCar=m.vehicles.entity(borrowed),borrowedMission=!!borrowedCar?.missionCar,borrowedOwned=m.vehicles.scriptOwned(borrowed);
   // The newest street car is the one both searches find first; the borrowed one is still deletable, so it can be taken.
   const taken=a.getRandomCarOfTypeInArea(x-300,y-300,x+300,y+300,-1);
   const takenCar=m.vehicles.entity(taken);
-  return {none,wrongModel,borrowed,borrowedMission,taken,takenMission:!!takenCar?.missionCar,
+  return {none,wrongModel,borrowed,borrowedMission,borrowedOwned,taken,takenOwned:m.vehicles.scriptOwned(taken),takenMission:!!takenCar?.missionCar,
    takenAgain:a.getRandomCarOfTypeInArea(x-300,y-300,x+300,y+300,takenCar?.modelId??-1)===taken};
  });
  expect(result.none).toBe(-1);expect(result.wrongModel).toBe(-1);
  expect(result.borrowed).toBeGreaterThan(0);expect(result.borrowedMission).toBe(false);
  expect(result.taken).toBeGreaterThan(0);expect(result.takenMission).toBe(true);
  // A mission car cannot be deleted, so the same car is not handed over twice.
+ expect(result.borrowedOwned).toBe(false);expect(result.takenOwned).toBe(true);
  expect(result.takenAgain).toBe(false);
  expect(errors).toEqual([]);
 });
@@ -46,4 +47,35 @@ test('the script borrows a street car in an angled area, none outside it',async(
  });
  expect(result.borrowed).toBeGreaterThan(0);expect(result.mission).toBe(false);expect(result.none).toBe(-1);
  expect(errors).toEqual([]);
+});
+
+test('random car searches distinguish a working patrol from a released police car',async({page})=>{
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);
+ const result=await page.evaluate(async()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,p=w.pedPosition(1);
+  const x=p.x+8,y=p.y,z=p.z+2;
+  const id=w.createCar(596,x,y,z);
+  await m.vehicles.whenSettled(id);
+  w.markVehicleNoLongerNeeded(id);
+  const car=m.vehicles.entity(id);
+  const query=()=>[
+   w.getRandomCarOfTypeInAreaNoSave(x-2,y-2,x+2,y+2,596),
+   w.getRandomCarOfTypeInAngledAreaNoSave(x-2,y-2,x+2,y-2,4,596),
+   w.getRandomCarInSphereNoSave(x,y,z,3,596),
+   w.getRandomCarOfTypeInArea(x-2,y-2,x+2,y+2,596)
+  ];
+  car.lawEnforcer=true;
+  const patrol=query();
+  car.lawEnforcer=false;
+  const released=query(),claimed=car.missionCar,again=query();
+  return {id,patrol,released,claimed,again};
+ });
+ const {id}=result;
+ expect(id).toBeGreaterThan(0);
+ expect(result.patrol).toEqual([id,id,-1,-1]);
+ expect(result.released).toEqual([id,id,id,id]);
+ expect(result.claimed).toBe(true);
+ expect(result.again).toEqual([-1,-1,-1,-1]);
 });

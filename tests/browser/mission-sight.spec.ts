@@ -1,8 +1,9 @@
 import {test,expect} from '@playwright/test';
 
-test('mission sentries see hostile types only when idle, in view and scanning',async({page})=>{
+for(const [profile,type] of [['normal',1],['tough',2],['weak',3],['stealth',4]] as const)
+test(`a ${profile} mission sentry reacts to the nearest visible enemy only when idle and scanning`,async({page})=>{
  await page.goto('/models.html');
- const seen=await page.evaluate(async()=>{
+ const seen=await page.evaluate(async type=>{
   const [{WorldPedestrians},{Simulation},{THREE,RAPIER},{ScmMission}]=await Promise.all(['/src/simulation/WorldPedestrians.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts','/src/simulation/ScmMission.ts'].map(p=>import(p)));
   await RAPIER.init();
   const sim=new Simulation(),base=new URL('/play/world/',location.href).href;
@@ -12,13 +13,13 @@ test('mission sentries see hostile types only when idle, in view and scanning',a
   const mission=new ScmMission(bytes,{infoLabels:['TEST'],population:[]},{});
   const crowd=new WorldPedestrians(sim,new THREE.Scene(),base,()=>undefined);
   const dm=mission.runtime.game.decisionMakers;
-  crowd.scriptDecisionFallback=(...args:number[])=>mission.scriptDecisionFallback(...args);
+  crowd.scriptDecisionMaker=(slot:number)=>mission.decisionMaker(slot);
   crowd.setPedTypeRelationship(4,25,0,true);
   crowd.setPedTypeRelationship(4,25,24,true);
   const p=await crowd.spawnScripted('MALE01',{x:2490,y:12.55,z:1680},0,false,25);
   const other=await crowd.spawnScripted('MALE01',{x:2491,y:12.55,z:1685},0,false,24);
-  p.decisionMaker=dm.actualIndex(dm.load(2,true));
-  const step=()=>{for(let i=0;i<45;i++){crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();}return p.retaliate>0;};
+  p.decisionMaker=dm.actualIndex(dm.load(type,true));
+  const step=()=>{for(let i=0;i<45;i++){crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();}return p.retaliate>0||p.flee>0;};
   p.threatScanner={onFoot:false,inCar:false,duringScriptTask:false};
   const disabled=step();
   p.threatScanner=undefined;
@@ -30,7 +31,10 @@ test('mission sentries see hostile types only when idle, in view and scanning',a
   const behind=step();
   p.actor.player.heading=0;
   const active=step();
-  return {disabled,busy,behind,active,nearest:p.foe===other};
- });
- expect(seen).toEqual({disabled:false,busy:false,behind:false,active:true,nearest:true});
+  const nearest=(p.flee>0?p.event?.source:p.foe)===other;
+  const result={disabled,busy,behind,active,nearest,fights:p.retaliate>0,flees:p.flee>0};
+  crowd.dispose();sim.dispose();
+  return result;
+ },type);
+ expect(seen).toEqual({disabled:false,busy:false,behind:false,active:true,nearest:true,fights:type!==3,flees:type===3});
 });

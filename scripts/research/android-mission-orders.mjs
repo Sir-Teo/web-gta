@@ -1,23 +1,59 @@
 // Read the Android SCM as data only. Keep its opcode widths out of the web VM.
 // Typed operand counts from Sanny Builder Library sa_mobile 0.518, default
-// extension. https://github.com/sannybuilder/library/blob/master/sa_mobile/sa_mobile.json
-// 0A66/0A6E have fixed 128-byte strings. The three additional 2.11.311
+// extension. https://github.com/sannybuilder/library/blob/871aaf55ce3fe2cdaa8ed25029270bdefe5186e4/sa_mobile/sa_mobile.json
+// 0A66–0A68 and 0A6E have fixed 128-byte strings. The three additional 2.11.311
 // opcodes have 0, 8 and 9 operands respectively in the supplied script.
 export function androidCommands(web){
  const commands={...web};
  for(const [count,ops] of [
-  [0,[0xa64,0xa91]],[1,[0xa51,0xa52,0xa53,0xa6f,0xa74,0xa76,0xa77,0xa8d]],
-  [2,[0x242,0xa5e,0xa60,0xa61,0xa6d,0xa78,0xa79,0xa7a,0xa7b,0xa7c,0xa7d,0xa7e,0xa7f,0xa80,0xa82,0xa83,0xa84,0xa85]],
-  [3,[0xa5b,0xa89]],[4,[0xa70,0xa73]],[5,[0xa71]],[7,[0xa8b]],[8,[0xa8a,0xa92]],[9,[0xa93]]
+  [0,[0xa64,0xa65,0xa91]],[1,[0xa51,0xa52,0xa53,0xa54,0xa58,0xa59,0xa69,0xa6b,0xa6f,0xa74,0xa76,0xa77,0xa8d]],
+  [2,[0x242,0xa57,0xa5a,0xa5e,0xa60,0xa61,0xa62,0xa63,0xa6a,0xa6c,0xa6d,0xa75,0xa78,0xa79,0xa7a,0xa7b,0xa7c,0xa7d,0xa7e,0xa7f,0xa80,0xa82,0xa83,0xa84,0xa85,0xa86,0xa87]],
+  [3,[0xa5b,0xa5c,0xa89]],[4,[0xa70,0xa73]],[5,[0xa5d,0xa71]],[7,[0xa8b]],[8,[0xa8a,0xa92]],[9,[0xa93]]
  ]){
   for(const op of ops)commands[op]={name:web[op]?.name??'ANDROID_'+op.toString(16),parameters:Array(count).fill('value')};
  }
  commands[0xa66]={name:'WRITE_LOG',parameters:['raw128']};
+ commands[0xa67]={name:'WRITE_LOG_INT',parameters:['value','value','value','raw128']};
+ commands[0xa68]={name:'WRITE_LOG_FLOAT',parameters:['value','value','value','raw128']};
  commands[0xa6e]={name:'SET_WIDGET_TEXTURE',parameters:['value','raw128']};
  return commands;
 }
 
 const variables=new Set([2,3,7,8,10,11,12,13,16,17,18,19]);
+// Android 2.11.311 arm64. Keep a variable's storage offset out of the
+// mode comparison. The handler at 0x449984 bypasses integer 99.
+export function androidReplaySites(ops){
+ const sites=[];
+ for(const op of ops){
+  const opcode=op.opcode&0x7fff;
+  if(opcode!==0xa6f&&opcode!==0xa74&&opcode!==0xa77)continue;
+  const p=op.parameters[0],mode=[1,4,5].includes(p.type)?p.value:null;
+  const action=opcode===0xa74?'resume check':opcode===0xa77?'side job':
+   mode===null?'unknown':mode===99?'skip':'save';
+  sites.push({offset:op.offset,opcode,mode,action});
+ }
+ return sites;
+}
+
+export function androidReplayReport(sites){
+ const counts=action=>sites.filter(s=>s.action===action).length;
+ const missions=sites.filter(s=>s.opcode===0xa6f&&typeof s.id==='number');
+ return [
+  '# Android replay and resume instructions','',
+  'The APK contains '+missions.length+' uses of `0A6F` in '+new Set(missions.map(s=>s.id)).size+' mission blocks and '+
+  sites.filter(s=>s.opcode===0xa6f&&s.id==='MAIN').length+' in MAIN.',
+  'Across all scripts, '+counts('save')+' request a save, '+counts('skip')+' bypass the save and '+counts('unknown')+' require runtime values.',
+  'The APK also has '+counts('side job')+' side-job sites and '+counts('resume check')+' resume checks.','',
+  'In 2.11.311 arm64, the handler at `0x449984` bypasses mode 99. Otherwise it sets `missionReplaySetting` to 1 and calls `SaveGameForPause` at `0x44a02c`.',
+  'Side jobs (`0A77`, `0x449d34`) instead clear that flag, store the operand in `IsOddJob` and request save type 4. The `crane2` path skips this during a mission. '+
+  'Resume checks (`0A74`, `0x449a80`) call `IsGameResuming` with the operand converted to a boolean.','',
+  'Offsets count bytes from the start of `mainv1.scm` or the named streamed file. Conditional sites may never execute. The PC script uses a different save flow. These counts do not affect web pass results.','',
+  '| Block or file | APK thread | Web mission | Offset | Opcode | Operand | Action if reached |',
+  '| --- | --- | --- | ---: | --- | ---: | --- |',
+  ...sites.map(s=>'| '+[s.id,s.name,s.webName??'—',s.offset,s.opcode.toString(16).toUpperCase().padStart(4,'0'),s.mode??'unknown',s.action].join(' | ')+' |'),'',
+ ].join('\n');
+}
+
 const signature=site=>JSON.stringify([site.name,...site.parameters.map(p=>variables.has(p.type)?{storage:p.type}:p.value)]);
 export function orders(ops){
  const sites=[];
@@ -133,6 +169,14 @@ export function observeOrders(events,thread,sites){
  };
  for(const e of events){
   if(e.kind==='removed'){finish(e.actor,'removed');last.delete(e.actor);continue;}
+  if(e.kind==='passengerWarp'){
+   // A reservation belongs to the new warp. Keep the original request and
+   // never credit its boarding task for a seat observed after replacement.
+   const row=active.get(e.actor);
+   if(row)row.warp={thread:e.thread,offset:e.offset,vehicle:e.vehicle,requested:e.requested,reserved:e.reserved,ms:e.ms};
+   finish(e.actor,'replaced');
+   continue;
+  }
   if(e.kind==='command'){
    if(e.actor===1)continue;
    const site=e.thread===thread&&sites.get(e.offset);
@@ -166,9 +210,16 @@ export function observeOrders(events,thread,sites){
      break;
    }
    if(!expected)continue;
-   // A matching pose held over from an earlier order isn't a new boarding.
-   if(expected.seat!==undefined&&before?.vehicle!==undefined)continue;
+   // Preserve historical treatment when a recording lacks the command-time seat.
+   if(expected.seat!==undefined&&!e.entry&&before?.vehicle!==undefined)continue;
    const row={actor:e.actor,web:e.offset,apk:site.offset,ms:e.ms,name:site.name,expected,outcome:'window ended'};
+   if(expected.seat!==undefined&&e.entry?.vehicle>=0){
+    row.vehicle=e.entry.vehicle;
+    // CTaskComplexEnterCar::CreateFirstSubTask keeps a passenger already in the requested car in place.
+    // Require command-time evidence. A nearby creation instruction alone cannot establish seat retention.
+    if(e.entry.fromVehicle===row.vehicle&&e.entry.fromSeat!==undefined)row.priorSeat=e.entry.fromSeat;
+    else if(e.entry.fromVehicle!==row.vehicle&&e.entry.fromVehicle!==undefined)row.fromVehicle=e.entry.fromVehicle;
+   }
    if(site.creation)row.creation={apk:site.offset-site.creation.bytesBefore,seat:site.creation.seat};
    observations.push(row);active.set(e.actor,row);
   }else if(e.kind==='actor'){
@@ -178,10 +229,13 @@ export function observeOrders(events,thread,sites){
    if(s.health<=0){finish(actor,'dead');continue;}
    const goal=row.expected;
    if(goal.seat!==undefined){
-    if(s.order==='enterCar'&&s.targetVehicle!==undefined)row.vehicle=s.targetVehicle;
+    if(row.vehicle===undefined&&s.order==='enterCar'&&s.targetVehicle!==undefined)row.vehicle=s.targetVehicle;
     if(s.vehicle===undefined||s.seat===undefined||s.seat==='attached')continue;
+    // A transfer can spend several frames leaving the previous car.
+    if(s.vehicle===row.fromVehicle)continue;
     row.seat=s.seat;row.boarded=s.vehicle;
-    if((row.vehicle!==undefined&&row.vehicle!==s.vehicle)||(goal.seat===-1?s.seat==='driver':s.seat!==goal.seat)){
+    const seat=row.priorSeat??goal.seat;
+    if((row.vehicle!==undefined&&row.vehicle!==s.vehicle)||(seat===-1?s.seat==='driver':s.seat!==seat)){
      finish(actor,'seat differs');continue;
     }
    }else if(goal.exit!==undefined){
@@ -206,22 +260,32 @@ export function observeOrders(events,thread,sites){
 }
 
 // Include every attempt so a later recording cannot hide an earlier failure.
-export function replaySummary({totals:t,blocks,apkOnly,apkScriptSHA256,webScriptSHA256}){
+export function replaySummary({totals:t,blocks,apkOnly,apkScriptSHA256,webScriptSHA256,streams,replaySites}){
+ const races=new Set(blocks.flatMap(b=>b.runs.filter(r=>r.race).map(r=>r.race.index)));
  const lines=[
   '# Browser replays and Android mission orders','',
   'Compared with the supplied APK script. No live Android observations are included.','',
   '- APK mainv1.scm SHA-256 `'+apkScriptSHA256+'`',
   '- Web main.scm SHA-256 `'+webScriptSHA256+'`',
+  ...(replaySites?['- [Android replay saves and resume checks](android-replay.md) include each opcode, operand and location.']:[]),
+  ...(streams?[
+   '- MAIN contains '+streams.webMain+' executable instructions on web and '+streams.apkMain+' in the APK.',
+   '- '+streams.files.filter(f=>f.web&&f.apk).length+' streamed scripts paired by filename. The number of byte-identical pairs is '+streams.files.filter(f=>f.identical).length+'. Sizes and hashes exclude sector padding.',
+   ...(streams.webVersion&&streams.apkVersion?['- Both aaa.scm records match their own MAIN header. These eight-byte records contain the global space size and build number.']:[]),
+  ]:[]),
   '- '+t.attempted+' of '+t.webBlocks+' web blocks recorded. '+t.blocksWithNpcCommands+' issued non-player commands through the monitored methods.',
-  '- '+t.passed.length+' of '+t.blocksWithPassKeys+' blocks with APK pass keys registered a pass. '+t.blocksWithScenesChecked+' also cleared the scene checks.',
+  ...(races.size?['- '+races.size+' of 25 tournament indices have a recorded win with the same indexed key in both scripts. These are counted separately from literal keys.']:[]),
+  '- '+t.passed.length+' of '+t.blocksWithPassKeys+' blocks with literal APK pass keys registered a pass. '+t.blocksWithScenesChecked+' also cleared the scene checks.',
   '- '+t.unfinished.length+' blocks with pass keys still need a successful run. See [remaining missions](remaining.md).',
   '- '+t.matching+' of '+t.webSites+' original task and sequence sites match by order, command, literals and variable storage. '+t.literalFixes+' literal overrides checked separately.',
   '- '+t.settingsMatching+' of '+t.settingsSites+' original NPC settings and spawn sites match. '+t.settingsVerified+' changed literal values checked against the APK.',
   '- '+t.npcMapped+' of '+t.npcCommands+' non-player command events mapped to APK sites. This includes repeats. Mapping does not verify runtime variable values.',
   '- '+t.observed+' of '+t.checks+' sampled orders had visible outcomes. Replacement, removal and incomplete recordings can interrupt observations.',
-  '- '+t.seatDifferences+' differences from requested seats or vehicles. In '+t.creationSeats+' of those cases the actor kept the APK creation seat. '+t.targetDifferences+' target discrepancies. See comparison.json for individual observations.','',
+  '- '+(t.retainedSeats??0)+' verified same-car seat retentions under the PC entry rule. The requested seat stays in each observation for comparison.',
+  '- '+t.seatDifferences+' unexplained seat or vehicle differences. In '+t.creationSeats+' of those cases the actor kept the APK creation seat. '+t.targetDifferences+' target discrepancies. See comparison.json for individual observations.','',
   'A pass requires a clean, ended run with a matching pass key and counter increment. A checked pass also requires complete scene playback, mapped command sites and no flagged seat or target differences. The objective bot assists player movement. The broader assisted sweep can also reset health and wanted levels.','',
-  '## Registered passes','',blocks.filter(b=>b.runs.some(r=>r.passed)).map(b=>b.id+' '+b.name).join(', ')||'None','',
+  ...(races.size?['## Indexed tournament wins','',[...races].sort((a,b)=>a-b).map(i=>'RACE'+String(i).padStart(2,'0')).join(', '),'']:[]),
+  races.size?'## Registered literal passes':'## Registered passes','',blocks.filter(b=>b.runs.some(r=>r.passed)).map(b=>b.id+' '+b.name).join(', ')||'None','',
   '## Attempts','',
   '| Block | Thread | Browser result | Last wait | Last message | NPC mapped / issued | Observed / sampled | Trace |',
   '| ---: | --- | --- | ---: | --- | ---: | ---: | --- |'
@@ -230,7 +294,7 @@ export function replaySummary({totals:t,blocks,apkOnly,apkScriptSHA256,webScript
   if(!b.runs.length)lines.push('| '+b.id+' | '+b.name+' | No recording | | | | | |');
   for(const r of b.runs){
    const status=r.issues.length?'Recording error':r.setup==='startup'&&r.ended?'Startup finished':
-    r.passed?r.pass+(r.aligned?' (checked)':' (review)'):r.ended?(b.passKeys.length?'Ended without pass':'Ended, no pass key'):r.stalled?'Stalled':'Time limit';
+    r.race?r.race.key+' (indexed win)':r.passed?r.pass+(r.aligned?' (checked)':' (review)'):r.ended?(b.passKeys.length?'Ended without pass':'Ended, no pass key'):openRunStatus(r);
    const observed=r.observations.filter(o=>o.outcome==='observed').length;
    lines.push('| '+[b.id,b.name,status,r.waitingAt??'',r.lastMessages?.join(', ')??'',r.npcMapped+' / '+r.npcCommands,observed+' / '+r.observations.length,
     '['+(r.nativeState?'Objective bot':r.setup==='startup'?'Startup':'Assisted')+']('+encodeURI(r.file)+')'+(r.assists?.length?' · '+r.assists.join(', '):'')].join(' | ')+' |');
@@ -254,16 +318,29 @@ export function replaySummary({totals:t,blocks,apkOnly,apkScriptSHA256,webScript
  return lines.join('\n');
 }
 
+// Browser scenarios may deliberately end at a checkpoint. Only the sweep
+// bot implies a time limit when the mission is still running.
+function openRunStatus(run){
+ return run.stalled?'Stalled':run.scenario?'Partial scenario':'Time limit';
+}
+
 export function remainingMissions({totals,blocks}){
  const pending=blocks.filter(b=>totals.unfinished.includes(b.id));
  const groups=[
   ['No usable recording',b=>!b.runs.some(r=>!r.issues.length)],
   ['Ended without a pass',b=>b.runs.some(r=>r.ended&&!r.issues.length)],
   ['Stalled',b=>b.runs.some(r=>r.stalled&&!r.issues.length)],
-  ['Time limit',()=>true]
+  ['Time limit',b=>b.runs.some(r=>!r.scenario&&!r.issues.length)],
+  ['Partial scenario',()=>true]
  ];
  const lines=['# Missions still awaiting a pass','',
   'Each block appears once. An ended attempt takes precedence over a stall or timeout. The last cue comes from the web text file and may precede the blocker. Wait offsets are relative to the web mission block. See [all attempts](summary.md) for repeat runs.',''];
+ if(!pending.length){
+  const count=blocks.filter(b=>b.passKeys.length).length;
+  lines.splice(0,lines.length,'# Mission pass coverage','',count
+   ?'All '+count+' blocks with a fixed pass key have a recorded pass. See [all attempts](summary.md) for setup and assists.'
+   :'No blocks with a fixed pass key in this comparison.','');
+ }
  const assigned=new Set();
  for(const [label,match] of groups){
   const rows=pending.filter(b=>!assigned.has(b.id)&&match(b));
@@ -274,11 +351,33 @@ export function remainingMissions({totals,blocks}){
   for(const b of rows){
    assigned.add(b.id);
    const run=b.runs.filter(r=>!r.issues.length).sort((a,b)=>Number(b.ended)-Number(a.ended)||
-    Number(b.stalled)-Number(a.stalled)||b.ms-a.ms)[0];
+    Number(!!b.stalled)-Number(!!a.stalled)||Number(!!a.scenario)-Number(!!b.scenario)||b.ms-a.ms)[0];
    const cue=run?.lastCue;
    const text=cue?.text?.replace(/[|<>]/g,' ').replace(/\s+/g,' ').trim();
    const link=run?'['+b.name+']('+encodeURI(run.file)+')':b.name;
    lines.push('| '+[b.id,link,run?.waitingAt??'',text||cue?.key||'',run?.npcCommands??''].join(' | ')+' |');
+  }
+  lines.push('');
+ }
+ // Keep successful missions with outstanding reference checks visible even
+ // after the last fixed-key block has passed. Show evidence from one run,
+ // without splicing together scenes from incompatible branches.
+ const review=blocks.filter(b=>b.passKeys.length&&b.runs.some(r=>r.passed)&&!b.runs.some(r=>r.aligned));
+ if(review.length){
+  lines.push('## Recorded passes with checks outstanding ('+review.length+')','',
+   '| Block | Passing recording | Scenes absent from this pass | Dynamic APK references | Playback in separate recordings |',
+   '| ---: | --- | --- | ---: | --- |');
+  for(const b of review){
+   const run=b.runs.find(r=>r.passed),apk=run.apkAlignment;
+   // Some branches return before the mission can register a pass. Link the
+   // finished playback by name without changing either run's alignment.
+   const separate=[];
+   for(const scene of new Set(apk?.unseen??[])){
+    const other=b.runs.find(r=>r!==run&&r.ended&&!r.issues.length&&r.completedScenes?.includes(scene));
+    if(other)separate.push('['+scene+']('+encodeURI(other.file)+') '+(other.passed?'(pass)':'(no pass)'));
+   }
+   lines.push('| '+[b.id,'['+b.name+']('+encodeURI(run.file)+')',apk?.unseen?.join(', ')||'—',apk?.refs?.dynamic?.length??'—',
+    separate.join(', ')||'—'].join(' | ')+' |');
   }
   lines.push('');
  }
@@ -319,7 +418,7 @@ export function retryProgress({blocks},prefix){
    }
   }
   const status=!best?'Missing':best.issues.length?'Recording error':best.passed?best.pass+(best.aligned?' (checked)':' (review)'):
-   best.ended?'Ended without pass':best.stalled?'Stalled':'Time limit';
+   best.ended?'Ended without pass':openRunStatus(best);
   const link=best?'['+b.name+']('+encodeURI(best.file)+')':b.name;
   rows.push({id:b.id,best,status,line:'| '+[b.id,link,status,best?.waitingAt??'',clean(best?.lastCue?.text||best?.lastCue?.key),
    clean(best?.lastAction),best?.assists?.join(', ')??'',best?best.npcMapped+' / '+best.npcCommands:'',runs.length].join(' | ')+' |'});
@@ -338,7 +437,7 @@ export function retryProgress({blocks},prefix){
   observed.filter(o=>o.outcome.endsWith(' differs')).length+' seat or target discrepancies.','',
   ...(interruptions.length?[interruptions.length+' sampled orders ended before confirmation. See [interrupted observations](#interrupted-observations).','']:[]),
   ...reviews,...(reviews.length?['']:[]),
-  'Each row links to a checked pass, other pass, ended run, stall or timeout in that order. Ties favor fewer discrepancies, more observed outcomes and longer recordings. See [all attempts](summary.md) for earlier failures and the checks behind a pass.',
+  'Each row links to a checked pass, other pass, ended run, stall or open recording in that order. A partial scenario stops while the mission is still running. Ties favor fewer discrepancies, more observed outcomes and longer recordings. See [all attempts](summary.md) for earlier failures and the checks behind a pass.',
   'All runs use automated player input. Health and wanted resets, player travel, staged starts and repeat visits are listed separately. A checkpoint assist places the player vehicle at the ring. The bot may supply weapons and automate aim. The script evaluates each arrival and awards any pass.',
   'The last cue and last recorded bot action are diagnostic hints. They can precede the stop. Web waits are relative to each script block.',
   'Live Android recordings are still required to compare routes, timing, targeting, boarding, combat, damage and conditional scenes. Assisted runs also need ordinary playthroughs to validate player travel and difficulty.','',

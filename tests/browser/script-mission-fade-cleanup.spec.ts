@@ -70,7 +70,7 @@ test('terminating a mission with an outstanding fade-out restores the shared cam
  expect(black.control).toBe(false);expect(black.safe).toBe(true);
  await page.waitForFunction(id=>{const m=(window as any).__game.missionForProfiling();return !m.runtime.active.some((s:any)=>s.id===id)&&m.fade.value===0&&!m.fade.fading&&m.playerControl;},id,{timeout:15000});
  const final=await page.evaluate(()=>{const m=(window as any).__game.missionForProfiling();return{fade:m.snapshot().fade,control:m.playerControl,safe:m.runtime.game.pads.playerSafe[0],flag:m.runtime.game.scriptHasFadedOut,skipped:m.snapshot().skipped,gaveUp:m.snapshot().gaveUp};});
- writeFileSync('artifacts/script-mission-fade-cleanup.json',JSON.stringify({black,final,errors},null,2));
+ writeFileSync(test.info().outputPath('script-mission-fade-cleanup.json'),JSON.stringify({black,final,errors},null,2));
  expect(final.safe).toBe(false);expect(final.flag).toBe(false);expect(final.skipped).toEqual([]);expect(final.gaveUp).toEqual([]);expect(errors).toEqual([]);
 });
 

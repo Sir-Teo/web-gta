@@ -1,3 +1,4 @@
+import type {BikeKnockOffMode} from './bikeKnockOffMode';
 import type {MissionOrderRules} from './androidMissionOrders';
 import {createScmDecodeBuffer,decodeScmInstructionInto,type ScmInstruction,type ScmParameter} from '../assets/scm';
 import {requireAsset} from '../assets/binary';
@@ -123,7 +124,7 @@ export type ScmScriptedTask=
  |{kind:'goToObject';object:number;time:number;radius:number}
  |{kind:'followFootsteps';target:number}
  |{kind:'walkAlongsidePed';target:number}
- |{kind:'fleePedAnyMeans';threat:number;radius:number;time:number;flag:boolean;unknown1:number;unknown2:number;unknown3:number}
+ |{kind:'fleePedAnyMeans';threat:number;radius:number;time:number;shootWhileFleeing:boolean;shootTime:number;shootRecoverTime:number;stealCarDistance:number}
  |{kind:'swimToCoord';x:number;y:number;z:number}
  |{kind:'leaveCarAndFlee';vehicle:number;x:number;y:number;z:number}
  |{kind:'gotoCar';vehicle:number;time:number;radius:number}
@@ -211,7 +212,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  /* The vehicles a script holds, by the handle the vehicle pool gave them. As with the peds, a host owns them. */
  /** CCarCtrl::CreateCarForScript (0x431F80) through the host: a point at or below the map's low limit is
   * dropped to the ground and the car is lifted off the base of its model, locked, engine off and abandoned. */
- createCar?(model:number|string,x:number,y:number,z:number):number;
+ createCar?(model:number|string,x:number,y:number,z:number,placeOnRoad?:boolean):number;
  deleteVehicle?(handle:number):void;
  vehicleExists?(handle:number):boolean;
  /** Wait (ScmEntityPending) while the car behind a handle is still being built. */
@@ -575,7 +576,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  setVehicleVisible?(handle:number,state:boolean):void;
  setTrainSpeed?(handle:number,speed:number):void;
  /** The peds and objects this batch reaches. */
- setPedCanBeKnockedOffBike?(handle:number,stayOnBike:boolean):void;
+ setPedCanBeKnockedOffBike?(handle:number,mode:BikeKnockOffMode):void;
  pedIsHoldingObject?(handle:number,object:number):boolean;
  clearAllPedRelationships?(handle:number,relationshipType:number):void;
  objectIsAttached?(handle:number):boolean;
@@ -1078,8 +1079,8 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  randomDrugsBuyerInSphere?(x:number,y:number,z:number,radius:number):number;
  /** The ped's own matrix, whose rows the offset command transforms through. */
  pedMatrix?(handle:number):{right:{x:number;y:number;z:number};forward:{x:number;y:number;z:number};up:{x:number;y:number;z:number};position:{x:number;y:number;z:number}};
- /** CPed::OurPedCanSeeThisEntity with the flag that counts a ped behind this one. */
- pedCanSeePed?(handle:number,other:number):boolean;
+ /** CPed::OurPedCanSeeThisEntity. Only the front check applies the facing and range gates. */
+ pedCanSeePed?(handle:number,other:number,mode:'targeting'|'inFront'):boolean;
  /** CCamera::TakeControl over a vehicle, in a camera mode and with a switch type. */
  pointCameraAtVehicle?(handle:number,mode:number,switchType:number):void;
  /** CEntity::GetAreaCode of a ped: the interior it is in, zero being the normal world. */

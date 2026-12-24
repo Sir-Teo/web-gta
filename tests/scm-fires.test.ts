@@ -154,10 +154,15 @@ test('script range and area queries include ordinary world fires exactly once',a
  expect(query('GET_NUMBER_OF_FIRES_IN_AREA',[-1,-1,-1,1,1,1])).toBe(1);
 });
 
-test('the generation limit and requested spread count are bytes before comparison',()=>{
+test('the signed byte spread count is compared to the full 32-bit limit',()=>{
  const fires=new ScmFires();
  const h=fires.startScriptFire({x:0,y:0,z:0},1,100);
- expect(fires.fires[ScmFires.indexOf(h)].generationsAllowed).toBe(63);
+ expect(fires.fires[ScmFires.indexOf(h)].generationsAllowed).toBe(100);
+ fires.maxGenerations=256;
+ for(const [n,expected] of [[127,127],[128,-128],[255,-1],[256,0]]){
+  const key=fires.startScriptFire({x:n,y:0,z:0},1,n);
+  expect(fires.fires[ScmFires.indexOf(key)].generationsAllowed).toBe(expected);
+ }
 });
 
 test('clearing ownership transfers a weakened fire to the world until it burns out',async()=>{
@@ -176,5 +181,43 @@ test('clearing ownership transfers a weakened fire to the world until it burns o
  expect(game.fires.nonScript).toBe(0);
  expect(worldFires.active[0].strength).toBe(1);
  worldFires.update({nowMs:100,timeStep:1,random:()=>.9,cameraPosition:point,targetPosition:()=>undefined});
+ expect(worldFires.active).toHaveLength(0);
+});
+
+test('mission limits reach ground and entity fires immediately and reset on cleanup',async()=>{
+ const {NativeFireManager}=await import('../src/combat/nativeFire');
+ const {ScmRuntime}=await import('../src/engine/ScmRuntime');
+ const {scmOpcode}=await import('../src/engine/scmOpcodes');
+ const worldFires=new NativeFireManager(),op=scmOpcode('SET_MAX_FIRE_GENERATIONS');
+ const code=new Uint8Array([op&255,op>>8,4,3,1,0,4,100]);
+ const runtime=new ScmRuntime(code,{fade(){},worldFires});
+ runtime.start(0,[],{mission:true});runtime.process(100,20);
+ const p={x:0,y:0,z:0},clock={nowMs:100,random:()=>0};
+ const ground=worldFires.startFire(p,1000,100,clock)!;
+ expect(ground.generations).toBe(3);
+ expect(runtime.game.fires.maxGenerations).toBe(3);
+ expect(worldFires.startFireOn({kind:'ped',key:7},p,1000,100,clock)?.generations).toBe(3);
+ runtime.terminateAllWithName('noname');
+ expect(runtime.game.fires.maxGenerations).toBe(99999);
+ expect(worldFires.maxGenerations).toBe(99999);
+ expect(ground.generations).toBe(3);
+ expect(worldFires.startFire(p,1000,100,clock)?.generations).toBe(100);
+});
+
+test('mission cleanup gives remaining script fires to the world for normal decay',async()=>{
+ const {NativeFireManager}=await import('../src/combat/nativeFire');
+ const {ScmRuntime}=await import('../src/engine/ScmRuntime');
+ const worldFires=new NativeFireManager(),p={x:0,y:0,z:0};
+ const runtime=new ScmRuntime(new Uint8Array([1,0,4,100]),{fade(){},worldFires});
+ runtime.start(0,[],{mission:true});runtime.process(100,20);
+ const key=runtime.game.fires.startScriptFire(p,1,0);
+ worldFires.syncScriptFires([{key,position:p,strength:1,generations:0}]);
+ const flame=worldFires.active[0];
+ flame.strength=.4;
+ runtime.terminateAllWithName('noname');
+ expect(runtime.game.fires.exists(key)).toBe(false);
+ expect(worldFires.active[0]).toBe(flame);
+ expect(flame).toMatchObject({script:false,strength:.4});
+ worldFires.update({nowMs:130,timeStep:1,random:()=>.9,cameraPosition:p,targetPosition:()=>undefined});
  expect(worldFires.active).toHaveLength(0);
 });

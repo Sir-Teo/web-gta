@@ -33,7 +33,8 @@ const objects=new Set(['TASK_PICK_UP_OBJECT','TASK_LOOK_AT_OBJECT','TASK_GO_TO_O
 const settings=new Set(['decisionMaker','threatScanner','ignoreWeaponRange','kindaStayInSamePlace']);
 const walkingRoutes=new Set(['TASK_FOLLOW_POINT_ROUTE','TASK_FOLLOW_PATROL_ROUTE']);
 const drivingRoutes=new Set(['TASK_DRIVE_POINT_ROUTE','TASK_DRIVE_POINT_ROUTE_ADVANCED']);
-const secondary=new Set(['TASK_PLAY_ANIM_SECONDARY','TASK_STAY_IN_SAME_PLACE','TASK_USE_MOBILE_PHONE']);
+const secondary=new Set(['TASK_PLAY_ANIM_SECONDARY','TASK_STAY_IN_SAME_PLACE','TASK_USE_MOBILE_PHONE',
+ 'TASK_LOOK_AT_CHAR','TASK_LOOK_AT_COORD','TASK_LOOK_AT_VEHICLE','TASK_LOOK_AT_OBJECT']);
 const supported=new Map(Object.entries({
  TASK_SAY:'say',TASK_PLAY_ANIM_SECONDARY:'secondaryAnim',TASK_LEAVE_CAR_AND_FLEE:'leaveCar',
  TASK_FOLLOW_POINT_ROUTE:'followRoute',TASK_FOLLOW_PATROL_ROUTE:'followRoute',TASK_DRIVE_POINT_ROUTE:'carDriveToCoord',
@@ -74,6 +75,8 @@ await withSources(async load=>{
  const {WorldPedestrians}=await load('/src/simulation/WorldPedestrians.ts');
  // Exercise the live order interpreter for instant settings and route construction.
  const crowd=Object.create(WorldPedestrians.prototype);
+ crowd.clock=0;
+ crowd.resolveScriptPed=handle=>m.pedByHandle(handle);
  const foot={health:100,mission:true,actor:{player:{position}}},rider={health:100};
  const points=[{x:12,y:6,z:3},{x:20,y:7,z:3}];
  const patrol=points.map((p,i)=>({...p,animationFile:'PED',animationName:i?'IDLE_HBHB':''}));
@@ -93,10 +96,21 @@ await withSources(async load=>{
   spawnScriptPedInCar:async(_type,_model,car,seat)=>({car,seat}),
   sayPedContext:(phrase,_at,ped)=>{speech.push({phrase,ped});return -1;},
   playSecondaryAnimation:(p,clip)=>{p.effect='secondaryAnim';p.gesture=clip;},
+  triggerScriptLook:(p,look)=>{
+   const previous=p.look;
+   crowd.triggerScriptLook(p,look);
+   if(p.look&&p.look!==previous)p.effect=look.kind;
+  },
   playerPed:()=>({position}),reseatScriptOccupant:()=>true,scriptVehicleMaximumPassengers:()=>3,
   animateScriptOccupantShuffle:()=>vehicleTask('shuffle'),
-  scriptVehicleCarMission:(c,options)=>{rider.order={kind:'carMission',car:c,...options};rider.active=true;return true;},
-  scriptVehicleWander:(c,options)=>{rider.order={kind:'carDriveWander',car:c,...options};rider.active=true;},
+  startScriptVehicleMissionTask:(c,options)=>{
+   // TASK_CAR_MISSION can also request cruise, including with no target car.
+   const {kind}=options;
+   if(kind==='carDriveWander'&&options.mission!==1)throw Error('wander must use cruise');
+   const task=vehicleTask(kind);
+   Object.assign(rider.order,{car:c,...options});
+   return task;
+  },
   stopScriptVehicle:()=>{rider.active=false;},
   setScriptPedDecisionMaker:(p,index)=>p.decisionMaker=index,
   scriptVehiclePosition:()=>position,scriptVehicleHeading:()=>0,scriptVehicleAlive:()=>true,groundLevel:()=>0,
@@ -149,6 +163,7 @@ await withSources(async load=>{
   const actor=riding?inCar:onFoot,p=riding?rider:foot;
   p.flags={};p.decisionMaker=p.threatScanner=undefined;p.active=false;
   m.peds.seatPopulationPed(inCar,vehicle,'driver');
+  if(riding&&(m.peds.entity(actor)!==rider||m.peds.driverOf(vehicle)!==actor))throw Error('Missing driver fixture for '+site.name);
   speech.length=legs.length=0;
   const {game}=m.runtime;
   game.route=points.map(p=>({...p}));game.patrolRoute=patrol.map(p=>({...p}));
@@ -185,6 +200,7 @@ await withSources(async load=>{
    if(effect){
     tick();
     if(p.effect!==supported.get(site.name))return 'missing side effect';
+    if(site.name.startsWith('TASK_LOOK_AT_')&&(status()!==7||p.order?.kind!=='standStill'))return 'look took primary task';
     if(p.effect==='secondaryAnim'){
      const clip=p.gesture,args=site.parameters;
      if(clip.name!==thread.text(args[1])||clip.file!==thread.text(args[2])||clip.hold!==!!thread.readInt(args[7])||
@@ -267,7 +283,9 @@ await withSources(async load=>{
   }finally{
    if(recorded){sequences.close(slot);sequences.clear(slot);}
    if(object.heldBy)m.dropHeldObject(actor,true);
-   p.health=100;world.clearPedTasksImmediately(actor);
+   // The next probe reuses this body. An immediate clear removes the
+   // occupant and starts constructing a different body on foot.
+   p.health=100;world.clearPedTasks(actor);
   }
  }
  const missions=[];

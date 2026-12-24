@@ -79,3 +79,37 @@ test('a seated driver can collect a script bribe without taking an on-foot picku
  expect(status).toEqual({seated:true,bribe:true,armour:false,vest:0});
  expect(errors).toEqual([]);
 });
+
+test('the INITIAL street bribe removes one star even when a live script also supplies it',async({page})=>{
+ test.setTimeout(110000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ // MAIN.SCM 251493. Allow both the read-ahead and live placements to stream.
+ const setup=await page.evaluate(()=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime;
+  const p={x:2296,y:-1696,z:14};
+  const site=r.game.pickups.all.find((item:any)=>item.type===15&&item.position.x===p.x&&item.position.y===p.y&&item.position.z===p.z);
+  if(!site)throw Error('Expected the live INITIAL bribe at PC 251493');
+  r.world.setPedCoordinates(1,p.x+4,p.y,p.z-1);
+  return {id:site.handle,bribes:r.game.stats.get(182)};
+ });
+ console.log('street bribe',setup);
+ await page.waitForFunction(id=>{
+  const g=(window as any).__game;
+  return g.sim.player.grounded&&!g.state().terrainHold&&g.state().pickups.scripted.some((p:any)=>p.id==='script:'+id&&p.drawn);
+ },setup.id,{timeout:30000});
+ const start=await page.evaluate(()=>{
+  const g=(window as any).__game;
+  g.setWantedLevel(2);
+  g.missionForProfiling().runtime.world.setPedCoordinates(1,2296,-1696,13);
+  return g.gameTimeMs();
+ });
+ await page.waitForFunction(start=>(window as any).__game.gameTimeMs()>start+1700,start);
+ const result=await page.evaluate(id=>{
+  const g=(window as any).__game,{pickups,stats,wanted}=g.missionForProfiling().runtime.game;
+  return {level:wanted.level,bribes:stats.get(182),reported:pickups.hasBeenCollected(id),again:pickups.hasBeenCollected(id)};
+ },setup.id);
+ console.log('bribe result',result);
+ expect(result).toEqual({level:1,bribes:setup.bribes+1,reported:true,again:false});
+});

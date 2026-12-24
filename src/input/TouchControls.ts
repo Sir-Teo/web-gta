@@ -45,7 +45,7 @@ export function offerInstall(button:HTMLButtonElement,target:EventTarget=window)
 /** The touch buttons' glyphs by the name help text gives them (gxt's touch naming): the mobile ports draw a widget's own
  * symbol in the help text where the PC prints its key. Fire shows the weapon in hand, so it keeps its word alone. */
 const HELP_ICONS:Readonly<Record<string,TouchIcon>>={ENTER:'car',SPRINT:'run',JUMP:'jump','BUNNY HOP':'jump',CROUCH:'crouch',AIM:'target',GAS:'up',BRAKE:'down',
- 'H-BRAKE':'parking',HORN:'horn',RADIO:'music','LOOK BACK':'eye',CAMERA:'camera','ZOOM +':'zoomIn','ZOOM −':'zoomOut',ROCKET:'rocket',
+ 'H-BRAKE':'parking',HORN:'horn',RADIO:'music','LOOK BACK':'eye',CAMERA:'camera','ZOOM +':'zoomIn','ZOOM −':'zoomOut',ROCKET:'rocket',WINCH:'winch',
  '◀ YAW':'left','YAW ▶':'right','◀ LOOK':'shootLeft','LOOK ▶':'shootRight','LEFT ARROW':'left','RIGHT ARROW':'right',YES:'thumbUp',NO:'thumbDown',SELECT:'check',BACK:'close',
  // The stick, one direction or the whole of it (a run of its directions is "the STICK").
  STICK:'stick','STICK UP':'stick','STICK DOWN':'stick','STICK LEFT':'stick','STICK RIGHT':'stick'};
@@ -248,7 +248,9 @@ const BUTTONS:ButtonSpec[]=[
  {label:'Brake',code:'Space',className:'jump',modes:['aircraft'],icon:'parking',art:'handbrake',slide:true},
  {label:'◀ Yaw',code:'KeyQ',className:'yaw-left',modes:['aircraft'],icon:'left',slide:true},
  {label:'Yaw ▶',code:'KeyE',className:'yaw-right',modes:['aircraft'],icon:'right',slide:true},
- {label:'Rocket',code:'KeyB',className:'rocket',modes:['aircraft'],icon:'rocket',art:'hud_rockets'},
+ {label:'Rocket',code:'KeyB',className:'rocket',modes:['aircraft'],icon:'rocket',art:'hud_rockets',givesWayTo:'winch'},
+ // An equipped helicopter uses the turret stick to wind and Fire to release.
+ {label:'Winch',code:'ControlLeft',className:'winch',modes:['aircraft'],icon:'winch',slot:'rocket',carGun:true,contextual:true,driver:true},
 ];
 /** Controls the game asks for only now and then, by the pad action the help text names: a button for each shows above
  * the others while the help box or prompt asks for it (a yes-or-no question, collecting a pickup, a crew order). */
@@ -256,6 +258,7 @@ const CONTEXT:readonly {action:string;label:string;code:string;name?:string;widg
  // A yes or a no (a question, a word to a ped): the port's POSITIVE and NEGATIVE widgets, a thumb each, at their places
  // (low in the middle on a phone, high on an iPad's 4:3).
  {action:'CONVERSATION_YES',label:'Yes',code:'KeyY',widget:{className:'reply-yes',icon:'thumbUp',art:'Yes'}},{action:'CONVERSATION_NO',label:'No',code:'KeyN',widget:{className:'reply-no',icon:'thumbDown',art:'No'}},
+ {action:'GRAB',label:'Grab',code:'Grab'},
  {action:'PED_ANSWER_PHONE',label:'Action',code:'Tab'},{action:'TOGGLE_SUBMISSIONS',label:'Mission',code:'Digit2'},
  {action:'GROUP_CONTROL_FWD',label:'Follow',code:'KeyG'},{action:'GROUP_CONTROL_BWD',label:'Stay',code:'KeyH'},
  // Targeting a Families member who would join: the port's GANG_RECRUIT (the same button as Follow).
@@ -267,6 +270,7 @@ const CONTEXT:readonly {action:string;label:string;code:string;name?:string;widg
  {action:'PED_LOOKBEHIND',label:'Look back',code:'MouseMiddle'},
  // Flying: the landing gear of a plane that retracts it, once in the air, and the Hydra's vertical lift (the PC's G and T).
  {action:'AIRCRAFT_GEAR',label:'Gear',code:'KeyG'},{action:'AIRCRAFT_VTOL',label:'VTOL',code:'KeyT'},
+ {action:'AIRCRAFT_TARGET',label:'Aim',code:'MouseAim'},{action:'AIRCRAFT_FLARE',label:'Flare',code:'KeyU'},
  // A script menu (a shop's, the barber's, a garage's colours): the mobile ports' arrow widgets, Select and Back, which
  // the host writes straight to the pad's d-pad, cross and triangle.
  // The arrows are the pad's d-pad, which a minigame reads too (scriptButtons).
@@ -353,7 +357,10 @@ export class TouchControls {
    button.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();capture(button,e.pointerId);
     if(this.editing){this.drag(e,spec,button);return;}
     this.buzz();if(spec.toggle){if(this.latched.has(spec.code)){this.latched.delete(spec.code);input.release(spec.code);button.classList.remove('on');}else{this.latched.add(spec.code);input.hold(spec.code);button.classList.add('on');}return;}
-    this.holdButton(e.pointerId,button,spec.code,e.timeStamp);},options);
+    // During the chase Fire keeps the gun input only. Left Ctrl on the
+    // driving pad also presses L1, which belongs to Grab on touch.
+    const code=this.grabOffered&&spec.className==='fire'?'ControlRight':spec.code;
+    this.holdButton(e.pointerId,button,code,e.timeStamp);},options);
    if(spec.slide)button.addEventListener('pointermove',e=>{if(!this.editing)this.slide(e);},options);
    if(spec.looksIn){const last=new Map<number,{x:number;y:number}>();
     button.addEventListener('pointerdown',e=>{if(!this.editing)last.set(e.pointerId,{x:e.clientX,y:e.clientY});},options);
@@ -408,7 +415,13 @@ export class TouchControls {
    const button=document.createElement('button');button.type='button';button.dataset.code=code;button.hidden=true;
    if(widget){button.className=`touch-button ${widget.className} art`;button.innerHTML=touchWidgetArtHtml(widget.art);button.setAttribute('aria-label',label);}
    else{button.textContent=label;button.className='touch-button small';if(name)button.setAttribute('aria-label',name);}
-   button.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();capture(button,e.pointerId);this.holdButton(e.pointerId,button,code);this.buzz();},options);
+   button.addEventListener('pointerdown',e=>{
+    e.preventDefault();e.stopPropagation();capture(button,e.pointerId);
+    // DESERT5 swaps the two course branches between PC and Android. On touch,
+    // left must take the southerly first turn (counterclockwise) as the prompt says.
+    const press=this.courseChoice&&code==='MenuLeft'?'MenuRight':this.courseChoice&&code==='MenuRight'?'MenuLeft':code;
+    this.holdButton(e.pointerId,button,press);this.buzz();
+   },options);
    for(const type of POINTER_END)button.addEventListener(type,e=>this.releaseButton(e.pointerId,type==='pointerup'),options);
    (widget?pad:context).append(button);this.context.push({action,element:button});
   }
@@ -613,9 +626,9 @@ export class TouchControls {
   const up=(e:PointerEvent)=>{if(e.pointerId!==finger?.id)return;const canceled=e.type!=='pointerup',tapped=!finger.moved&&!canceled;finger=undefined;button.classList.remove('on');stick(0,0,canceled);
    if(tapped){this.input.hold(spec.code);this.input.releaseAfterFrame(spec.code,'touch',button);}};
   for(const type of POINTER_END)button.addEventListener(type,up,options);
-  this.dropCarGun=()=>{if(finger){finger=undefined;button.classList.remove('on');stick(0,0,true);}};
+  this.cancelSticks.set(button,()=>{if(finger){finger=undefined;button.classList.remove('on');stick(0,0,true);}});
  }
- private dropCarGun=()=>{};
+ private readonly cancelSticks=new Map<HTMLButtonElement,()=>void>();
  /** A button swiped either way (the Radio): a tap or a swipe to the right presses `code` for a frame, one to the left
   * past a third of the button's width `back`; decided as the finger lifts. Adjusting, it is dragged like the rest. */
  private swipeButton(spec:ButtonSpec,back:string,button:HTMLButtonElement,options:AddEventListenerOptions){
@@ -680,7 +693,7 @@ export class TouchControls {
   for(const b of this.buttons)if(b.spec.className==='fire'){const span=b.element.querySelector<HTMLElement>('.widget-art');if(span)setTouchWidgetArt(span,art);}
  }
  /** The car-gun stick also operates a loader's movable part. */
- setCarGunLabel(label:string){for(const {spec,element} of this.buttons)if(spec.carGun&&element.getAttribute('aria-label')!==label)element.setAttribute('aria-label',label);}
+ setCarGunLabel(label:string){for(const {spec,element} of this.buttons)if(spec.className==='hydraulics'&&element.getAttribute('aria-label')!==label)element.setAttribute('aria-label',label);}
  /** The contextual buttons (by class) the game offers now: Enter beside a vehicle, in one, or when a prompt asks. */
  setOffered(classNames:Iterable<string>){
   const next=new Set(classNames);
@@ -688,6 +701,8 @@ export class TouchControls {
   const swapped=next.has('hydraulics')!==this.offered.has('hydraulics');
   this.offered=next;this.showButtons();if(swapped)this.place();
  }
+ private grabOffered=false;
+ private courseChoice=false;
  private showButtons(){
   const mode=this.mode??'foot';
   const activity=mode==='vehicle'?this.element.dataset.activity:undefined;
@@ -713,17 +728,19 @@ export class TouchControls {
     scriptButtons||(spec.modes?!spec.modes.includes(mode):mode==='cutscene')||!!spec.contextual&&!this.offered.has(spec.className)||!!spec.steering&&spec.steering!==this.settings.steering||!!spec.driver&&this.passenger||!!spec.givesWayTo&&this.offered.has(spec.givesWayTo);
    if(element.hidden===hidden)continue;element.hidden=hidden;
    if(hidden){
-    if(spec.carGun)this.dropCarGun();
+    if(spec.carGun)this.cancelSticks.get(element)?.();
     if(spec.toggle&&this.latched.delete(spec.code))this.input.cancel(spec.code);
     this.releaseElement(element);
    }
   }
  }
  /** The pad actions the help box and prompt name now: their context buttons show, the rest hide (let go if held). */
- setPrompts(actions:Iterable<string>,activity?:'wager'|'lowrider'){
+ setPrompts(actions:Iterable<string>,activity?:'wager'|'lowrider',directionMenu=false){
   const asked=new Set(actions);
+  this.courseChoice=directionMenu;
+  this.grabOffered=asked.has('GRAB')&&!activity;
   // A script menu up (its arrows asked): the menu's own lines take taps, and its buttons move under the left thumb.
-  const menu=asked.has('MENU_SELECT')||asked.has('MENU_BACK'),menuChanged=(this.element.dataset.menu==='on')!==menu;
+  const menu=directionMenu||asked.has('MENU_SELECT')||asked.has('MENU_BACK'),menuChanged=(this.element.dataset.menu==='on')!==menu;
   if(menuChanged){if(menu){this.element.dataset.menu='on';this.cancelWeaponPress();this.releaseStick();this.releaseLook();}else delete this.element.dataset.menu;}
   // A rhythm game's arrows stand where the pad's buttons do, which give way while they are up, as a menu's do.
   const rhythm=asked.has('RHYTHM_UP'),rhythmChanged=(this.element.dataset.rhythm==='on')!==rhythm;
@@ -791,7 +808,7 @@ export class TouchControls {
  private releaseButtonsAndStick(){
   this.steeringPress=undefined;this.input.tilt=undefined;
   this.input.cancelTouchTaps();
-  this.dropCarGun();
+  for(const cancel of this.cancelSticks.values())cancel();
   this.cancelWeaponPress();
   for(const cancel of this.swipeCancels.values())cancel();
   for(const {code,element} of this.held.values()){this.input.cancel(code);element.classList.remove('on');}

@@ -105,3 +105,26 @@ test('DECON’s building swaps change the excavation and survive streaming and a
  expect(first.signature).toBe(filled.signature);expect(surfaceProfile(first)).toEqual(surfaceProfile(filled));
  expect(errors).toEqual([]);
 });
+
+test('DECON opens the excavation while the player is still in Los Santos',async({page})=>{
+ test.setTimeout(150000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>(window as any).__game.sim.player.grounded);
+ expect(await snapshot(page)).toBeNull();
+ await executeDeconSwap(page,1384334);
+ await expect.poll(()=>page.evaluate(()=>(window as any).__game.buildingSwaps().tracked),{timeout:30000})
+  .toEqual([{key:'["sfse.ipl","text",420]',original:'hubhole1_sfse',current:'hubhole2_sfse'}]);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,-2073,250,38));
+ const ref={sourceName:'SFSe.ipl',index:420,format:'text'};
+ await waitForModel(page,ref,'hubhole2_sfse');
+ const height=()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.groundZFor3DCoord(-2049,250,65));
+ await expect.poll(height,{timeout:30000}).toBeGreaterThan(31);
+ const open=await height();
+ expect(open).toBeGreaterThan(31);expect(open).toBeLessThan(32);
+ await executeDeconSwap(page,1402873);
+ await waitForModel(page,ref,'hubhole1_sfse');
+ await expect.poll(height,{timeout:30000}).toBeGreaterThan(open+2.8);
+ expect(await page.evaluate(()=>(window as any).__game.buildingSwaps().tracked)).toEqual([]);
+});

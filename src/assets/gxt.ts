@@ -68,6 +68,20 @@ export class NativeText {
  get(key:string){
   if(!key||key[0]===' ')return '';
   const hash=gxtKeyHash(key),touch=touchText&&controlNaming()==='touch'?touchText:undefined;
+  if(touch&&naming.winch&&key==='WINCH_V')return 'Drag ~k~~PED_FIREWEAPON~ up or down to move the magnet close to a vehicle. Tap ~k~~PED_FIREWEAPON~ to release.';
+  // Android uses widget_grab. On PC the same script button (L1)
+  // comes from alternate fire while riding and the action key on foot.
+  if(this.mission?.name==='FARLIE2'&&(key==='DRV3_H'||key==='DRV3_3')){
+   const hint=touch?.FARLIE2?.[hash]??this.mission.table.get(hash)??'';
+   const action=controlNaming()==='touch'?'GRAB':naming.vehicle?'~k~~VEHICLE_FIREWEAPON_ALT~':'~k~~PED_ANSWER_PHONE~';
+   return hint.replace('~k~~VEHICLE_FIREWEAPON_ALT~',action);
+  }
+  // The script font has no triangle glyphs for the touch menu's left and right arrows.
+  if(touch&&this.mission?.name==='DSERT5'){
+   if(key==='DES5_FI')return 'Left     Counterclockwise';
+   if(key==='DES5_FJ')return 'Right   Clockwise';
+  }
+  if(touch&&this.mission?.name==='RACETOR'&&key==='RACES33')return 'Tap the arrows to choose a race. Tap the check mark to start or X to leave.';
   // A finger held on Fire also steers the spray in both axes.
   if(touch&&this.mission?.name==='SWEET1'&&key==='SWE1_D')return 'Face the tag. Hold ~k~~PED_FIREWEAPON~ and slide your finger to aim.';
   // Touch Aim latches. Swiping the camera releases the current lock, while the weapon icon changes guns.
@@ -81,8 +95,30 @@ export class NativeText {
    if(key==='S6_41')return 'Tap HYDRAULICS to raise or lower the car.';
    if(key==='S6_39')return 'When an arrow reaches the circle, drag HYDRAULICS in that direction.';
   }
+  // The Hydra has a two-position nozzle switch. The original help describes a continuous turret axis.
+  if(this.mission?.name==='MAN_2'){
+   const device=controlNaming(),phone=device==='touch',keys=device==='keys';
+   if(key==='MAN2_70'||key==='HYDHLP1'){
+    const mode=phone?'Tap VTOL':keys?'Press T':'Press D-pad up';
+    return mode+' to switch between hover and forward flight.';
+   }
+   if(key==='MAN2_71'||key==='HYDHLP2'||key==='HYDHLP3'){
+    const aim=phone?'AIM':keys?'the right mouse button':'D-pad left';
+    const fire=phone?'tap ROCKET':keys?'press B':'press ~k~~PED_FIREWEAPON~';
+    return 'Hold '+aim+' until the target turns red, then '+fire+'.';
+   }
+   if(key==='MAN2_98'){
+    const flare=phone?'Tap FLARE':keys?'Press U':'Press D-pad down';
+    return flare+' to drop a flare and distract incoming missiles.';
+   }
+   if(key==='MAN2_72'||key==='MAN2_99'){
+    const gear=phone?'Tap GEAR':keys?'Press G':'Press ~k~~TOGGLE_SUBMISSIONS~';
+    return gear+(key==='MAN2_72'?' to lower the landing gear.':' to raise or lower the landing gear.');
+   }
+  }
   // The browser forklift uses vertical travel on the Lift widget.
   // Its pad axis is positive down, which raises the forks.
+  if(this.mission?.name==='HEIST9'&&key==='HM9_53')return touch?'Drag LIFT down to lift the door.':'Hold ~k~~VEHICLE_TURRETUP~ to lift the door.';
   if(touch&&this.mission?.name==='RYDER2'&&key==='RY2_68')return 'Drag LIFT down to raise the forks or up to lower them.';
   return touch?.MAIN?.[hash]??this.gxt.main.get(hash)??(this.mission&&touch?.[this.mission.name]?.[hash])??this.mission?.table.get(hash)??'';
  }
@@ -166,13 +202,15 @@ const TOUCH_MENU:Readonly<Record<string,string>>={GO_FORWARD:'▲',GO_BACK:'▼'
 /** How the HUD's text names controls: by the keys, the touch buttons (the steering as the settings give it, a script
  * menu's own while one is up), or a game controller's buttons while one is played; flying, by an aircraft's buttons.
  * A touch screen whose keyboard is being played (`keys`, a tablet's) names the keys. */
-interface ControlNaming{touch:boolean;steering:'stick'|'arrows'|'tilt';flying:boolean;bicycle?:boolean;vehicle?:boolean;jetpack?:boolean;menu?:boolean;pad?:'playstation'|'xbox';keys?:boolean}
+interface ControlNaming{touch:boolean;steering:'stick'|'arrows'|'tilt';flying:boolean;winch?:boolean;loader?:boolean;bicycle?:boolean;vehicle?:boolean;jetpack?:boolean;menu?:boolean;pad?:'playstation'|'xbox';keys?:boolean}
 let naming:ControlNaming={touch:false,steering:'stick',flying:false},controlNames=BROWSER_CONTROLS,touchNames=false;
 function rebuildControlNames(){
  const touch=naming.touch&&!naming.keys;
  touchNames=touch||!!naming.pad;
- controlNames=naming.pad?{...BROWSER_CONTROLS,...padControlNames(naming.pad,naming.flying||!!naming.bicycle)}
-  :touch?{...BROWSER_CONTROLS,...TOUCH_CONTROLS,...TOUCH_STEERING[naming.steering],...naming.flying?TOUCH_FLYING:{},
+ controlNames=naming.pad?{...BROWSER_CONTROLS,...padControlNames(naming.pad,naming.flying||!!naming.bicycle),
+   ...naming.loader?{VEHICLE_TURRETUP:'RIGHT STICK DOWN',VEHICLE_TURRETDOWN:'RIGHT STICK UP'}:{},
+   ...naming.winch?{VEHICLE_TURRETUP:'D-PAD DOWN',VEHICLE_TURRETDOWN:'D-PAD UP'}:{}}
+  :touch?{...BROWSER_CONTROLS,...TOUCH_CONTROLS,...TOUCH_STEERING[naming.steering],...naming.flying?TOUCH_FLYING:{},...naming.winch?{PED_FIREWEAPON:'WINCH'}:{},
    ...naming.bicycle&&!naming.flying?{VEHICLE_FIREWEAPON_ALT:'BUNNY HOP'}:{},...naming.vehicle?{VEHICLE_ENTER_EXIT:'EXIT'}:{},...naming.menu?TOUCH_MENU:{}}:BROWSER_CONTROLS;
 }
 /** Name the controls in HUD text by the touch buttons rather than the keys: the steering as the settings give it, and

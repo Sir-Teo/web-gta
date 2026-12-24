@@ -14,17 +14,17 @@ import {WEAPON_FLAG} from './weaponData';
  * Cameras:
  * - Rockets: CCam::Process_Rocket (0x511B50): FOV 70, the head bone plus 0.1 up, ClipAlpha's −85.5° to 60°, and a
  *   0.15 near clip plane.
- * - Sniper rifle and camera: SA's Process_M16_1stPerson (0x5105C0) is a stub, so they follow the Vice City
- *   CCam::Process_Sniper. The head plus 0.1 up, 0.19 behind it (ducked, 0.5 behind and 0.18 left); −89.5° to 60°.
+ * - Sniper rifle and camera: CCam::Process_M16_1stPerson (PC 0x5105C0).
+ *   On foot the camera sits 0.1 up and 0.3 behind the head (ducked, 0.5 behind and 0.18 left).
  *   The zoom starts at DefaultFOV 70:
- *   - A wheel notch sets the target 10 from the current FOV, eased by WellBufferMe(0.5, 0.25) while more than 0.5 off.
+ *   - A wheel notch scales the pending zoom target by 1.084, eased by WellBufferMe(0.5, 0.25) while more than 0.5 off.
  *   - A held zoom key scales the FOV by (255 × TimeStep + 10000) / 10000 per frame.
  *   - The FOV stays between 15 (3 for the camera) and 70.
  * - Mouse look turns by 3 × m_fMouseAccelHorzntl and 4 × m_fMouseAccelVertical per count, times FOV / 80. The Vice City
  *   third-person mouse camera turns by 2.5 and 4 at FOV 70 (SA's Process_FollowPedWithMouse is a stub). So first person
  *   runs at 1.2 × FOV / 70 and FOV / 70 of the browser's third-person rates. */
 
-export type FirstPersonMode='sniper'|'rocket'|'rocketHs'|'camera'|'m16';
+export type FirstPersonMode='sniper'|'rocket'|'rocketHs'|'camera'|'m16'|'heliCannon';
 export const FIRST_PERSON_DEFAULT_FOV=70;
 const DEG=Math.PI/180;
 
@@ -37,14 +37,37 @@ export const isRocketMode=(mode:FirstPersonMode)=>mode==='rocket'||mode==='rocke
 export const hasZoom=(mode:FirstPersonMode)=>mode==='sniper'||mode==='camera';
 
 /** The camera source relative to the head bone, in the ped's frame: up, forward and right. */
-export function firstPersonSourceOffset(mode:FirstPersonMode,ducked:boolean){
+export function firstPersonSourceOffset(mode:FirstPersonMode,ducked:boolean,bikeMount=false){
  if(isRocketMode(mode))return {up:.1,forward:0,right:0};
- return ducked?{up:.1,forward:-.5,right:-.18}:{up:.1,forward:-.19,right:0};
+ if(bikeMount)return {up:0,forward:0,right:0};
+ return ducked?{up:.1,forward:-.5,right:-.18}:{up:.1,forward:-.3,right:0};
 }
 /** The camera's vertical angle range (radians, up positive). */
 export function firstPersonAlphaRange(mode:FirstPersonMode){
- return isRocketMode(mode)?{min:-85.5*DEG,max:60*DEG}:{min:-89.5*DEG,max:60*DEG};
+ return isRocketMode(mode)?{min:-85.5*DEG,max:60*DEG}:{min:-1.2,max:60*DEG};
 }
+
+export interface AttachedAim {yaw:number;pitch:number;limit:number;verticalLimit?:number}
+
+/** CCam::Process_M16_1stPerson. The outer quarter of each arc eases
+ * back toward its centre. A large input still stops at the hard edge. */
+function softLimit(delta:number,limit:number,timeStep:number){
+ const excess=Math.abs(delta)-.75*limit;
+ if(excess<=0)return delta;
+ const correction=Math.max(excess*.05*timeStep,Math.abs(delta)-limit);
+ return delta-Math.sign(delta)*correction;
+}
+
+export function limitAttachedAim(view:{yaw:number;pitch:number},mount:AttachedAim,timeStep:number){
+ const d=view.yaw-mount.yaw;
+ const yaw=Math.atan2(Math.sin(d),Math.cos(d));
+ view.yaw+=softLimit(yaw,mount.limit,timeStep)-yaw;
+ const pitch=view.pitch-mount.pitch;
+ const arc=mount.verticalLimit??(pitch<0?60:85.5)*DEG;
+ const corrected=mount.pitch+softLimit(pitch,arc,timeStep);
+ view.pitch=Math.max(-1.2,Math.min(1.2,corrected));
+}
+
 /** Mouse look per count as multiples of the third-person yaw (0.003) and pitch (0.002) rates. The absolute speed is the
  * port's own; CCam::Process_Rocket fixes the proportion: yaw 3 × 0.0025 and pitch 4 × 0.0015 per count, both × FOV / 80,
  * so the vertical turns at 0.8 of the horizontal rate at any FOV (1.44 × 0.002 = 0.8 × 1.2 × 0.003). */
@@ -57,7 +80,7 @@ export function wellBufferMe(target:number,value:{current:number;speed:number},m
  value.current+=value.speed*Math.min(10,timeStep);
 }
 
-/** Process_Sniper's FOV, TargetFOV and FOVSpeed. */
+/** Process_M16_1stPerson's FOV, TargetFOV and FOVSpeed. */
 export class FirstPersonZoom{
  fov=FIRST_PERSON_DEFAULT_FOV;target=FIRST_PERSON_DEFAULT_FOV;speed=0;
  reset(){this.fov=this.target=FIRST_PERSON_DEFAULT_FOV;this.speed=0;}
@@ -70,7 +93,12 @@ export class FirstPersonZoom{
    const fov=Math.atan(Math.tan(this.fov*Math.PI/360)/pinch)*360/Math.PI;
    this.fov=this.target=Math.max(mode==='camera'?3:15,Math.min(FIRST_PERSON_DEFAULT_FOV,fov));this.speed=0;
   }
-  if(notch)this.target=this.fov-10*Math.sign(notch);
+  // PC DirectInput reports 120 counts per wheel detent. Successive
+  // notches adjust the target even while the lens is still moving.
+  if(notch){
+   const scale=1+Math.abs(notch)*120*7/10000;
+   this.target=notch>0?this.target/scale:this.target*scale;
+  }
   else if(held){
    const scale=(255*timeStep+10000)/10000;
    this.fov=held<0?this.fov*scale:this.fov/scale;this.target=this.fov;this.speed=0;
@@ -79,7 +107,9 @@ export class FirstPersonZoom{
    if(Math.abs(this.target-this.fov)>.5){const v={current:this.fov,speed:this.speed};wellBufferMe(this.target,v,.5,.25,timeStep);this.fov=v.current;this.speed=v.speed;}
    else this.speed=0;
   }
-  this.fov=Math.max(mode==='camera'?3:15,Math.min(FIRST_PERSON_DEFAULT_FOV,this.fov));
+  const min=mode==='camera'?3:15;
+  this.target=Math.max(min,Math.min(FIRST_PERSON_DEFAULT_FOV,this.target));
+  this.fov=Math.max(min,Math.min(FIRST_PERSON_DEFAULT_FOV,this.fov));
   return this.fov;
  }
 }

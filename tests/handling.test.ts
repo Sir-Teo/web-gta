@@ -1,5 +1,6 @@
+import {readFileSync} from 'node:fs';
 import {expect,test} from 'vitest';
-import {readHandling,indexHandling} from '../src/assets/handling';
+import {handlingForWorldVehicle,readHandling,indexHandling} from '../src/assets/handling';
 import {prepareHandling} from '../src/simulation/nativeHandling';
 // Independent synthetic base record: name + 35 source-ordered values.
 const row='DIAGNOSTIC 1200 2400 2.5 0.1 -0.2 -0.3 75 0.8 0.9 0.52 5 180 24 10 R P 8 0.6 0 35 1.2 0.15 0.02 0.3 -0.2 0.55 0.1 0.25 0.7 12345 80000001 FFFFFFFF 1 2 3';
@@ -42,7 +43,21 @@ test('oversized hexadecimal flags remain exact raw data with an explicit issue a
   const tokens=row.split(' ');tokens[column]=token;const record=readHandling(tokens.join(' ')).records[0];
   const field=column===31?'modelFlags':'handlingFlags';expect(record.values[field]).toBe(value);
   expect(record.issues).toEqual([`${field} exceeds native unsigned 32-bit range; conversion is unresolved.`]);
+  expect(handlingForWorldVehicle(record)).toBe(record);
   expect(()=>prepareHandling(record,0)).toThrow(/integer range/);
  }
  const tokens=row.split(' ');tokens[31]='0x00000000FFFFFFFF';expect(()=>readHandling(tokens.join(' '))).toThrow();
+});
+
+test('the shipped Tornado loads both solid axles without changing its source row or masking another issue',()=>{
+ const rows=readHandling(readFileSync('public/play/world/files/vehicles/handling.cfg','utf8')).records;
+ const raw=rows.find(r=>r.name==='TORNADO')!,resolved=handlingForWorldVehicle(raw);
+ expect(raw.values.modelFlags).toBe(0x400220000);
+ expect(raw.issues).toHaveLength(1);
+ expect(resolved.issues).toEqual([]);
+ expect(prepareHandling(resolved,rows.indexOf(raw)).values).toMatchObject({modelFlags:0x220000,handlingFlags:0x2010000});
+ expect(rows.flatMap(r=>handlingForWorldVehicle(r).issues)).toEqual([]);
+ const other={...raw,values:{...raw.values,modelFlags:0x400220001}};
+ expect(handlingForWorldVehicle(other)).toBe(other);
+ expect(handlingForWorldVehicle({...raw,issues:[...raw.issues,'unrelated']}).issues).toEqual(['unrelated']);
 });

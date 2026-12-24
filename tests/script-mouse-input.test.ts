@@ -3,7 +3,6 @@ import {Input} from '../src/input/Input';
 afterEach(()=>vi.unstubAllGlobals());
 function setup(locked=true){
  const canvas=Object.assign(new EventTarget(),{nodeType:1,focus(){},contains(target:unknown){if(target&&!(typeof target==='object'&&'nodeType'in target))throw new TypeError('Expected a Node');return target===this;}}),target=new EventTarget(),document={pointerLockElement:locked?canvas:null};vi.stubGlobal('window',target);vi.stubGlobal('document',document);const input=new Input(canvas as any,()=>{});
- Object.assign(target,{closest:()=>null});
  const move=(x:number,y:number)=>{const event=Object.assign(new Event('mousemove'),{movementX:x,movementY:y});target.dispatchEvent(event);};return{input,move,target,canvas};
 }
 test.each(['Space','Enter','NumpadEnter'])('%s queues one scene press independent of gameplay and key repeat',code=>{

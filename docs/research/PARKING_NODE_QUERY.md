@@ -37,4 +37,5 @@ that San Fierro neighborhood and executes the original instruction twelve times,
 and the wrap to the first two. The final fixture lends a separately loaded neighborhood to the adapter during
 the synchronous batch, leaving CJ's physical world in Grove Street. An earlier cross-city teleport exercised
 terrain-support warnings; the final check makes no claim about cross-city collision placement or path-loader
-scheduling. Full SCRASH3 or valet mission completion remains unverified.
+scheduling. The later assisted [555 We Tip replay](555_WE_TIP.md) completed SCRASH3.
+The separate valet side job remains unverified.

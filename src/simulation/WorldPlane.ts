@@ -9,6 +9,7 @@ import {NativeMovingComponent,movingComponentSpec,movingComponentPivot,movingCom
 import {bindNativeCarDirt} from '../render/nativeCarDirt';
 import {NativeCarReflection} from '../assets/nativeCarEnvMap';
 import {randomSeed} from './nativeVehicleLights';
+import {PED_ORIGIN_HEIGHT} from './nativeSwim';
 import {bindNativeCarPaint,type NativeCarColors} from '../render/nativeCarPaint';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {syncFrozenVehicle} from './nativeFrozenVehicle';
@@ -32,7 +33,7 @@ import {interpolateVehiclePose} from '../render/vehiclePose';
 import {FLIGHT_MODEL,applyGravityAndAirResistance,heightAboveCeiling as nativeHeightAboveCeiling,planeFlyingControl,smoothPlaneInput,stepPropSpeed,HELI_FLIGHT_MODEL,HELI_ROTOR_FLY,HELI_ROTOR_FULL,HYDRA_NOZZLE_MAX,HYDRA_NOZZLE_RATE,HYDRA_VTOL_NOZZLE,heliFlyingControl,heliHoverInputs,hydraThrustAxis,stepHeliRotor,type FlyingBody,type NativeVec as NV,type PlaneControls} from './nativeFlyingControl';
 import {requireAsset} from '../assets/binary';
 import {MISSION_HELI_ATTACK_PLAYER,MISSION_HELI_ATTACK_PLAYER_FLY_AWAY,MISSION_HELI_CRASH_AND_BURN,MISSION_HELI_FLYTOCOORS,MISSION_HELI_FLY_AWAY_FROM_PLAYER,MISSION_HELI_FOLLOW_ENTITY,MISSION_HELI_KEEP_ENTITY_IN_VIEW,MISSION_HELI_POLICE_BEHAVIOUR,MISSION_HELI_LAND,MISSION_HELI_LAND_TOUCHING_DOWN,heliCrashYaw,heliForcedOrientation,heliProbeDue,newHeliAI,steerAIHeliAsPoliceHeli,steerAIHeliToAttackPlayer,steerAIHeliFlyingAwayFromPlayer,steerAIHeliToCrashAndBurn,steerAIHeliToFollowEntity,steerAIHeliToKeepEntityInView,steerAIHeliToLand,steerAIHeliTowardsTargetCoors,type HeliAI,type HeliPilot} from './nativeHeliAI';
-import {blastBombTimerMs,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,vehicleRefusesWeaponDamage,type VehicleDamager} from './carDamageHost';
+import {blastBombTimerMs,refusesCollisionDamage,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,vehicleRefusesWeaponDamage,type VehicleDamager} from './carDamageHost';
 import type {PhysicalProofs} from '../combat/nativePhysicalProofs';
 import {stepBombTimer} from '../vehicle/nativeCarBomb';
 import {stepPlaneWheelRoll,type PlaneWheelRoll} from './planeWheelRoll';
@@ -184,7 +185,7 @@ export class WorldPlane extends DrivableVehicle {
    tandemSeats:!!(this.modelFlags&MODEL_FLAG.tandemSeats),rearSeat:frames.includes('ped_backseat')});
  }
  setPlayerInAsPassenger(seat:number){
-  this.playerPassengerSeat=seat;this.sim.setCrouched(false);this.sim.cameraExcludedBody=this.body;this.sim.playerCollider.setEnabled(false);
+  this.playerPassengerSeat=seat;this.claimByPlayer();this.sim.setCrouched(false);this.sim.cameraExcludedBody=this.body;this.sim.playerCollider.setEnabled(false);
   this.sim.player.moveBlend=0;this.sim.player.speed=0;this.sim.player.jumpMomentum={x:0,z:0};this.afterStep();
  }
  setPlayerOutAsPassenger(foot:{x:number;y:number;z:number},heading=this.sim.player.heading){
@@ -313,11 +314,22 @@ export class WorldPlane extends DrivableVehicle {
    const t=hit.timeOfImpact/l;return [from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t,from[2]+(to[2]-from[2])*t];
   };
   const body={position:b.position,moveSpeed:b.moveSpeed,right:b.right,forward:b.forward,up:b.up,onGround:this.grounded};
-  // The attack's target: FindPlayerCoors plus 50 frames of FindPlayerSpeed.
+  // CCarCtrl::GetAIPlaneToAttackPlayer and GetAIPlaneToDoDogFight predict
+  // one second ahead (50 native frames). The vehicle can change speed before
+  // the player's next pose update. On foot the target is the ped origin.
   const attack=pilot.mission===MISSION_PLANE_ATTACK_PLAYER||pilot.mission===MISSION_PLANE_ATTACK_PLAYER_POLICE||pilot.mission===MISSION_PLANE_DOG_FIGHT_PLAYER;
-  const me=this.sim.player.position,v=attack?this.sim.playerVelocity():undefined;
-  const target=pilot.mission===MISSION_PLANE_FOLLOW_ENTITY?pilot.target?.():v?[me.x+v.x,-me.z-v.z,me.y+v.y] as NV:undefined;
-  if(!steerAIPlane(pilot.ai,body,pilot,{lineOfSight,rand:()=>Math.floor(this.random()*0x80000000)},this.planeClockMs,planeSearchDue(this.planeClockMs,previous,this.heliSeed),dt*50,target))return;
+  let target:NV|undefined,playerPlane:{position:NV;forward:NV}|undefined;
+  if(pilot.mission===MISSION_PLANE_FOLLOW_ENTITY)target=pilot.target?.();
+  else if(attack){
+   const ride=this.sim.playerVehicleBody?.(),p=ride?.translation()??this.sim.player.position;
+   const v=ride?.linvel()??this.sim.playerVelocity();
+   target=[p.x+v.x,-p.z-v.z,p.y+v.y+(ride?0:PED_ORIGIN_HEIGHT)];
+   if(ride&&pilot.mission!==MISSION_PLANE_DOG_FIGHT_PLAYER&&this.sim.playerVehicleIsPlane?.()){
+    const f=new Vector3(0,0,-1).applyQuaternion(new Quaternion().copy(ride.rotation()));
+    playerPlane={position:[p.x,-p.z,p.y],forward:[f.x,-f.z,f.y]};
+   }
+  }
+  if(!steerAIPlane(pilot.ai,body,pilot,{lineOfSight,playerPlane,rand:()=>Math.floor(this.random()*0x80000000)},this.planeClockMs,planeSearchDue(this.planeClockMs,previous,this.heliSeed),dt*50,target))return;
   const ai=pilot.ai;this.autopilot={throttle:ai.accel,pitch:ai.pitch,roll:ai.roll,rudder:ai.rudder,brake:false};
   if(ai.retractGear&&this.gearStatus!==1)this.setGear(true);
  }
@@ -602,10 +614,13 @@ export class WorldPlane extends DrivableVehicle {
   g.loaded=!!this.sim.world.castRay(new RAPIER.Ray({x:p.x,y:p.y+2,z:p.z},{x:0,y:-1,z:0}),40,true,RAPIER.QueryFilterFlags.ONLY_FIXED)||this.waterLevel?.(p.x,-p.z)!==undefined;
   return g.loaded;
  }
- /** PLANE_STARTS_IN_AIR (iOS 0x1001f701c): CPlane::IsAlreadyFlying puts m_nStartedFlyingTime 20 s back, which only the
-  * AI pilot reads (gear up after 4 s off the ground, iOS 0x10019f490; not ported, as no AI plane flies here), and a
-  * Hydra's nozzle is set level. */
- startsInAir(){this.startedInAir=true;if(this.modelId===520)this.nozzle=0;}
+ /** CPlane::IsAlreadyFlying (PC 0x6CAB90, Android arm64 0x6cf220).
+  * A plane that just left the ground must skip the four-second takeoff controls. */
+ startsInAir(){
+  this.startedInAir=true;
+  if(this.planePilot)this.planePilot.ai.startedFlyingTime=this.planeClockMs-20000;
+  if(this.modelId===520)this.nozzle=0;
+ }
  /** Made flying (PLANE_STARTS_IN_AIR): never held for the ground under it. */
  private startedInAir=false;
  /** FREEZE_CAR_POSITION (bIsFrozen): hold motion while retaining loaded collision. */
@@ -851,7 +866,7 @@ export class WorldPlane extends DrivableVehicle {
   if(!this.occupied)this.exitPending=false;
   else if(this.exitPending&&this.leaveMode()==='wait')this.slowForExit(this.stepDt);
   const change=new Vector3().copy(this.body.linvel()).sub(this.impactVelocity).length();
-  if(this.health>0&&change>12&&this.touchingFixed())destroyed=this.damage((change-10)*45);
+  if(this.health>0&&change>12&&!refusesCollisionDamage(this)&&this.touchingFixed())destroyed=this.damage((change-10)*45);
   // CAutomobile::ProcessControl's crash-and-burn: a helicopter told to come down (MISSION_HELI_CRASH_AND_BURN), or the
   // player's plane or helicopter burning whose fire started in the air (m_fireParticleCounter 2), blows up at once,
   // burning (under 250 health), when it strikes something rising or is down, unless it is still sinking.

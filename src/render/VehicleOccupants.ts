@@ -1,4 +1,4 @@
-import {Vector3,type Scene} from 'three';
+import {Vector3,type Scene,type Quaternion} from 'three';
 import {sitClip} from '../simulation/nativeDoor';
 import {openWorldPedestrians} from '../assets/worldPedestrians';
 import type {NativeAnimation} from '../assets/ifp';
@@ -16,13 +16,15 @@ export interface OccupantVehicle extends VehicleContactLighting {car:{root:impor
 export interface OccupantPose {carAim?:{x:number;y:number;z:number};key:string;car:OccupantVehicle;model:number|string;local:{x:number;y:number;z:number};clip:string;seconds:number;animation?:NativeAnimation;
  /** Seated motion beneath an upper-body script animation. */
  base?:{clip:string;seconds:number;animation?:NativeAnimation};
+ /** The crawl-out clip stands up on the pavement, independent of the car's rotation. */
+ crawl?:{position:{x:number;y:number;z:number};heading:number};
  /** Entry/exit and attached peds draw independently of the seated vehicle pass. */
  renderWithVehicle?:boolean;
  /** bInVehicle stays set during an exit until SetPedOut commits. Attachments leave it clear. */
  insideVehicle?:boolean;
  partials?:readonly {clip:string;amount:number;seconds:number;animation:NativeAnimation}[];
  /** A turn about the vertical off the vehicle's own heading (an attached ped facing its side). */
- headingOffset?:number;scorched?:boolean;shotAge?:number;gun?:{model:Parameters<typeof modelObject>[0];textures:Parameters<typeof modelObject>[1]}}
+ localRotation?:Quaternion;headingOffset?:number;scorched?:boolean;shotAge?:number;gun?:{model:Parameters<typeof modelObject>[0];textures:Parameters<typeof modelObject>[1]}}
 type SeatMotion=Pick<OccupantPose,'clip'|'animation'|'seconds'|'partials'>;
 type FindRideClip=(block:string,name:string)=>NativeAnimation|undefined;
 
@@ -125,8 +127,7 @@ export class VehicleOccupants {
    // bindings. The prop owns its model and detaches itself on disposal.
    if(entry.gun&&entry.gun.model!==pose.gun?.model){entry.gun.dispose();entry.gun=undefined;}
    if(pose.gun&&!entry.gun){
-    const gun=modelObject(pose.gun.model,pose.gun.textures);gun.root.rotation.set(0,0,0);
-    gun.root.traverse(obj=>{const i=obj.userData.nativeFrame;if(i!==undefined&&pose.gun!.model.frames[i].parent<0)obj.matrix.identity();delete obj.userData.nativeFrame;});
+    const gun=view.createHeldWeapon(pose.gun.model,pose.gun.textures);
     const flashes=gun.materialBindings.filter(b=>b.source.texture.toLowerCase().startsWith('muzzle')).map(b=>b.material);
     view.hand()?.add(gun.root);entry.gun={model:pose.gun.model,root:gun.root,flashes,dispose:()=>gun.dispose()};
    }
@@ -134,7 +135,12 @@ export class VehicleOccupants {
    // even when several simulation steps ran between rendered frames.
    if(entry.gun)for(const material of entry.gun.flashes)material.visible=pose.shotAge!==undefined&&pose.shotAge<.06;
    if(pose.partials)view.installVehicleClips(Object.fromEntries(pose.partials.map(layer=>[layer.clip,layer.animation])));
-   view.updateVehicle({vehicle:pose.car.car.root,local:pose.local,headingOffset:pose.headingOffset,renderWithVehicle:pose.renderWithVehicle},{clip:pose.clip,seconds:pose.seconds,base:pose.base,partials:pose.partials,carAim:pose.carAim});
+   // As in the player's world-space crawl pose, the animation origin sits a
+   // metre above the feet. Keep the set-out point itself on the pavement.
+   const foot=pose.crawl?.position;
+   const frame=foot?{position:{x:foot.x,y:foot.y+1,z:foot.z},heading:pose.crawl!.heading}:
+    {vehicle:pose.car.car.root,local:pose.local,localRotation:pose.localRotation,headingOffset:pose.headingOffset,renderWithVehicle:pose.renderWithVehicle};
+   view.updateVehicle(frame,{clip:pose.clip,seconds:pose.seconds,base:pose.base,partials:pose.partials,carAim:pose.carAim});
   }
  }
  setLighting(worldAmbient:readonly number[]|undefined,objectAmbient:readonly number[]|undefined,sunMultiplier:number,night:number,lights:NativePointLights){

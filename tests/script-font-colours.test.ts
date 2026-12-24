@@ -14,7 +14,7 @@ test('highlights compound with truncated saturated RGB and normal tags select li
 });
 
 test('formatting has no glyph advance and color changes survive explicit and wrapped line breaks',()=>{
- const l=new ScmIntroText().pending;l.scale={x:1,y:2};l.textEdge=0;expect(scriptRasterWidth('A~r~A',l)).toBe(50);expect(scriptRasterRows('~r~AA ~h~AA~n~~g~A',l,111)).toEqual(['AA ','AA','A']);
+ const l=new ScmIntroText().pending;l.fontStyle=0;l.scale={x:1,y:2};l.textEdge=0;expect(scriptRasterWidth('A~r~A',l)).toBe(50);expect(scriptRasterRows('~r~AA ~h~AA~n~~g~A',l,111)).toEqual(['AA ','AA','A']);
  const g=scriptTextGlyphs('~r~A~N~B',[0,0,0,1]);expect(g.map(g=>g.character)).toEqual(['A','\n','B']);expect(g.every(g=>g.colour.join(',')==='180,25,29,1')).toBe(true);
 });
 

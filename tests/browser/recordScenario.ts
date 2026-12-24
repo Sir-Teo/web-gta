@@ -23,7 +23,7 @@ export async function finishScenario(page:Page){
  await finish?.();
 }
 
-export async function recordScenario(page:Page,id:number,setup:string){
+export async function recordScenario(page:Page,id:number,setup:string,tournament?:{raceIndex:number}){
  if(!dir)return;
  const bytes=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
  const {start,end}=readScmHeader(bytes).missions[id],ops=decodeScmInstructions(bytes,start,end);
@@ -32,7 +32,7 @@ export async function recordScenario(page:Page,id:number,setup:string){
  const pageErrors:string[]=[];
  captureSubsystemFaults(page,pageErrors);
  page.on('pageerror',e=>pageErrors.push(e.message));
- await page.evaluate(async id=>{
+ await page.evaluate(async ({id,tournament})=>{
   const w=window as any,m=w.__game.missionForProfiling(),r=m.runtime,game=r.game;
   const path='/tests/missionBehavior.ts';
   const {observeBehavior}=await import(/* @vite-ignore */ path);
@@ -50,7 +50,9 @@ export async function recordScenario(page:Page,id:number,setup:string){
   let thread:any;
   r.loadAndLaunchMission=function(block:number){
    const result=launch.call(this,block);
-   if(block===id)thread=this.active.find(({thread:t}:any)=>t.base>0&&t.thisMustBeTheOnlyMissionRunning)?.thread;
+   // A tournament win immediately reopens the selector. Keep the winning thread
+   // when recording the subsequent Back action that returns CJ to free roam.
+   if(block===id&&!(tournament&&thread?.registeredMissionPass))thread=this.active.find(({thread:t}:any)=>t.base>0&&t.thisMustBeTheOnlyMissionRunning)?.thread;
    return result;
   };
   game.cutscene.onPlayback=(scene:unknown)=>scenes.push(scene);
@@ -62,17 +64,18 @@ export async function recordScenario(page:Page,id:number,setup:string){
    gaveUp:m.gaveUp.slice(failed),skipped:[...m.skipped].filter(([k,v])=>v.count>(skipped.get(k)??0)).map(([,v])=>v.command),
    trace:stop()
   });
- },id);
+ },{id,tournament});
  recordings.set(page,async()=>{
   const {trace,...sample}=await page.evaluate(()=>(window as any).__finishScenario());
   const evidence={...sample,pageErrors};
   const {passDelta,scenes,pending,skipInput}=sample;
   const alignment={...checkAlignment(missionReferences(ops),evidence),passDelta,scenes,pending,skipInput};
-  const result={id,name,setup,...evidence,alignment};
-  const file=join(dir,id+'.json'),{events,...summary}=trace;
-  mkdirSync(dir,{recursive:true});
+  const result={id,name,setup,...tournament,...evidence,alignment};
+  const folder=tournament?join(dir,'RACE'+String(tournament.raceIndex).padStart(2,'0')):dir;
+  const file=join(folder,id+'.json'),{events,...summary}=trace;
+  mkdirSync(folder,{recursive:true});
   writeFileSync(file,JSON.stringify({...result,...trace,scenario:true})+'\n');
-  writeFileSync(join(dir,id+'.report.json'),JSON.stringify({results:[{...result,behavior:{...summary,file,events:events.length}}]})+'\n');
+  writeFileSync(join(folder,id+'.report.json'),JSON.stringify({results:[{...result,behavior:{...summary,file,events:events.length}}]})+'\n');
   expect([...trace.issues,...sample.gaveUp,...sample.skipped,...pageErrors]).toEqual([]);
   expect(trace.dropped).toBeFalsy();
  });

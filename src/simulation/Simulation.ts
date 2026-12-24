@@ -7,7 +7,7 @@ import { currentShapeCast } from './currentShapeCast';
 import { SimulationWorld } from './SimulationWorld';
 import { landingDamage, DEATH_RECOVERY_SECONDS } from './health';
 import { GAME_MINUTES_PER_SECOND, wrapMinutes } from '../world/timecycle';
-import { PED_ORIGIN_HEIGHT, pedFloatDepth, swimResistance, swimRotationTowardSurface, swimSubmergeVelocity, swimSubmergeZ } from './nativeSwim';
+import { MIN_SWIM_ORIGIN_Z, PED_ORIGIN_HEIGHT, pedFloatDepth, swimResistance, swimRotationTowardSurface, swimSubmergeVelocity, swimSubmergeZ } from './nativeSwim';
 import { NativeJetPack } from './nativeJetPack';
 import {beginPlayerBreathFrame,handlePlayerBreath} from './playerBreath';
 import {DEFAULT_LUNG_CAPACITY} from './nativeLungCapacity';
@@ -96,6 +96,9 @@ export class Simulation {
   }
   readonly character: RAPIER.KinematicCharacterController;
   cameraExcludedBody?:RAPIER.RigidBody;
+  /** The physical vehicle CJ occupies, including a passenger seat. */
+  playerVehicleBody?:()=>RAPIER.RigidBody|undefined;
+  playerVehicleIsPlane?:()=>boolean;
   sunCollisionEligible?: (handle:number)=>boolean;
   player = { position: { ...SPAWN }, previous: { ...SPAWN }, heading: Math.PI, speed: 0, verticalSpeed: 0, grounded: false, stamina: DEFAULT_SPRINT_CAPACITY, sprintButtonSpeed:0,sprintInputHeld:false,sprintExhausted: false, phase: 0, crouched: false, health: 100, armour: 0,
     /** CPlayerPedData::m_bAdrenaline: seconds left of an adrenaline pill (m_nAdrenalineEndTime), 0 when none. */
@@ -370,13 +373,16 @@ export class Simulation {
   }
   /** Commit a verified floor correction without turning it into a jump or a velocity spike. */
   alignToStreamedFloor(footY:number) {
+    this.correctPlayerHeight(footY);
+    this.player.verticalSpeed=0;
+  }
+  private correctPlayerHeight(footY:number) {
     const pose = {...this.playerBody.translation(), y:footY+this.playerCenterHeight};
     this.playerBody.setTranslation(pose,true);
     this.playerBody.setNextKinematicTranslation(pose);
     this.playerCollider.setTranslation(pose);
     this.player.previous.y+=footY-this.player.position.y;
     this.player.position.y=footY;
-    this.player.verticalSpeed=0;
   }
   private recoverPlayerFromWorld() {
     const center = this.playerBody.translation(), lifted = liftedCharacterCenter(this.world, this.playerCollider, center);
@@ -639,7 +645,7 @@ export class Simulation {
   /** What the player's legs did on foot this step, for CStats::UpdateStatsWhenSprinting and UpdateStatsWhenRunning. */
   footMove: 'still' | 'run' | 'sprint' = 'still';
   private moveCharacter(dt: number, controls: Controls) {
-    // Clear shallow floor and wall contacts before walking. Origin placements can also straddle deeper floors.
+    // Clear walkable floors and shallow wall contacts before walking. Origin placements can also straddle deeper floors.
     if (this.pendingPedPlacement && this.playerCollider.isEnabled()) {
       const origin=this.pendingPedPlacement==='origin';
       this.pendingPedPlacement = undefined;
@@ -1043,6 +1049,7 @@ export class Simulation {
     // radian a second, drifts up by a thousandth a frame and stays within 80 degrees; the stroke's forward shift is
     // split along it, with 0.01 units a frame of rise, all through the same 0.9 resistance. Elsewhere the pitch decays.
     const underwater = this.player.swimState === 4;
+    let surfacingDepth:number|undefined;
     if (underwater) {
       // The camera turns the pitch only while m_fStateChanger is 0, or upward.
       const turn = clamp(((controls.cameraPitch ?? 0) - this.player.swimPitch) * 10, -1, 1);
@@ -1050,6 +1057,7 @@ export class Simulation {
       const pitch = clamp(this.player.swimPitch + steered + timeStep / 1000, -80 * Math.PI / 180, 80 * Math.PI / 180);
       // ProcessSwimmingResistance: near the surface the swimmer tips up on his own until he treads.
       const surfacing = swimRotationTowardSurface(pitch, this.player.swimStateChanger, this.player.position.y + PED_ORIGIN_HEIGHT, controls.swimWater, timeStep, dt);
+      surfacingDepth = surfacing.submergeZ;
       this.player.swimPitch = clamp(surfacing.pitch, -80 * Math.PI / 180, 80 * Math.PI / 180); this.player.swimStateChanger = surfacing.changer;
     } else { this.player.swimPitch = Math.abs(this.player.swimPitch) > .01 ? this.player.swimPitch * Math.pow(.95, timeStep) : 0; this.player.swimStateChanger = 0; }
     // ProcessSwimmingResistance takes the stroke's shift over a 30 fps frame as a move speed in units per 1/50 s, so at
@@ -1077,6 +1085,11 @@ export class Simulation {
       // SWIM_DIVE_UNDERWATER: the descent follows clip progress, not root motion.
       this.player.verticalSpeed = -Math.min(this.player.swimDiveTime / Math.max(this.player.swimDiveDuration, .01), 1) * .1 * 50;
     } else if (underwater && dt > 0) {
+      if (surfacingDepth !== undefined && water !== undefined) {
+        // swimVelY stores a displacement per physics step. Native velocity is per 1/50 second.
+        this.player.swimVelY = swimSubmergeVelocity(this.player.position.y + PED_ORIGIN_HEIGHT, water,
+          surfacingDepth, this.player.swimVelY / timeStep, timeStep, dt) * timeStep;
+      }
       this.player.verticalSpeed = this.player.swimVelY / dt;
     } else if (this.player.swimState === 5) {
       // Ballistic: the jump-out's own rise and fall.
@@ -1084,6 +1097,13 @@ export class Simulation {
       this.player.verticalSpeed = controls.animationMotionY / dt;
     } else if (surface) {
       this.player.verticalSpeed = 0;
+    }
+    // The swim task clamps the ped origin before integrating movement. Keep any ascent
+    // and clear downward momentum in both the collision step and next stroke.
+    if (this.player.position.y + PED_ORIGIN_HEIGHT < MIN_SWIM_ORIGIN_Z) {
+      this.correctPlayerHeight(MIN_SWIM_ORIGIN_Z - PED_ORIGIN_HEIGHT);
+      this.player.verticalSpeed = Math.max(0, this.player.verticalSpeed);
+      this.player.swimVelY = Math.max(0, this.player.swimVelY);
     }
     const resolved = characterMovement(this.character, this.playerCollider, { x: requested.x, y: this.player.verticalSpeed * dt, z: requested.z });
     this.lastMove = { hits: [...resolved.hits], velocity: { x: dt > 0 ? requested.x / dt : 0, z: dt > 0 ? requested.z / dt : 0 } };

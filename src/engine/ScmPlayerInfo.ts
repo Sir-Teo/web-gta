@@ -1,3 +1,4 @@
+import type {BikeKnockOffMode} from './bikeKnockOffMode';
 import {requireAsset} from '../assets/binary';
 /* The CPlayerInfo fields a script sets, with the CWanted back-off flags, the two-player statics of CGameLogic
  * and the crane CRopes hands the player. Pinned gta-reversed ead3051: every command below is reversed in
@@ -11,7 +12,7 @@ export class ScmPlayerInfo {
  /** The player ped's CantBeKnockedOffBike, which SET_CHAR_CAN_BE_KNOCKED_OFF_BIKE sets: the ped keeps it through
   * death and arrest (only CGameLogic::Remove2ndPlayerIfPresent clears it), so it lives here with the player's other
   * script switches. */
- stayOnBike=false;
+ bikeKnockOffMode:BikeKnockOffMode=0;
  /** m_bCanDoDriveBy, which a clear leaves on. */
  canDoDriveBy=true;
  /** m_nMaxHealth and m_nMaxArmour, a hundred each. */

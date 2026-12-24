@@ -1,9 +1,12 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 
-for(const kind of ['car','motorcycle'])test(`a mission ${kind} keeps driving beyond the collision range and rejoins physics`,async({page})=>{
+const remoteDrives=[{kind:'car',hz:60},{kind:'motorcycle',hz:60},...[30,60,120].map(hz=>({kind:'van',hz}))];
+for(const {kind,hz} of remoteDrives)test(kind==='van'
+ ?`a remote van coasts into the 3D route point at ${hz} Hz`
+ :`a mission ${kind} keeps driving beyond the collision range and rejoins physics`,async({page})=>{
  await page.goto('/models.html');
- const result=await page.evaluate(async kind=>{
+ const result=await page.evaluate(async ({kind,hz})=>{
   const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldCar},{loadWorldRoadMaterials},{WorldCar},{Simulation},{ScriptCarMissions},{THREE,RAPIER},
    {loadFixedWorldBike},{WorldBike},{bikeRestBottom}]=await Promise.all([
    '/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldCar.ts','/src/assets/worldRoadMaterials.ts',
@@ -13,13 +16,13 @@ for(const kind of ['car','motorcycle'])test(`a mission ${kind} keeps driving bey
   await RAPIER.init();
   const base=new URL('/play/world/',location.href).href;
   const catalog=await openStaticWorldVehicles(await openStaticWorld(base)),road=await loadWorldRoadMaterials(base);
-  const sim=new Simulation(),scene=new THREE.Scene(),dt=1/60;
+  const sim=new Simulation(),scene=new THREE.Scene(),dt=1/hz;
   let focus={x:600,y:5,z:0},collisionLoaded=false;
   sim.streamingFocus=()=>focus;
   sim.collisionLoaded=()=>collisionLoaded;
   sim.world.timestep=dt;
   const position={x:0,y:4.8,z:0},colors={primaryColor:-1,secondaryColor:-1};
-  const car=kind==='car'?new WorldCar(sim,scene,await loadFixedWorldCar(catalog,{modelId:507,...colors}),position,road,0)
+  const car=kind!=='motorcycle'?new WorldCar(sim,scene,await loadFixedWorldCar(catalog,{modelId:kind==='van'?440:507,...colors}),position,road,0)
    :new WorldBike(sim,scene,await loadFixedWorldBike(catalog,{modelId:468,...colors}),position,0);
   car.missionCar=true;
   if(car instanceof WorldCar)car.engineRunning=true;
@@ -29,7 +32,7 @@ for(const kind of ['car','motorcycle'])test(`a mission ${kind} keeps driving bey
   car.car.body.setTranslation({x:0,y:4+rideHeight,z:0},true);
   car.car.body.setRotation({x:0,y:0,z:0,w:1},true);
   const coordinates=[0,20,60,120,195,270];
-  const nodes=coordinates.map((y,node)=>({address:{area:0,node},position:[0,y,4+y/16],kind:'vehicle',
+  const nodes=coordinates.map((y,node)=>({address:{area:0,node},position:[0,y,kind==='van'?4:4+y/16],kind:'vehicle',
    baseLink:Math.max(0,node*2-1),linkCount:node===0||node===coordinates.length-1?1:2,width:5,floodFill:0,flags:0,deadEnd:node===0||node===coordinates.length-1,
    switchedOff:false,switchedOffOriginal:false,water:false,dontWander:false,spawnProbability:15,behaviour:0}));
   const navigation=coordinates.slice(1).map((y,i)=>({position:[0,(coordinates[i]+y)/2],attachedTo:nodes[i+1].address,direction:[0,1],
@@ -40,7 +43,7 @@ for(const kind of ['car','motorcycle'])test(`a mission ${kind} keeps driving bey
    lengths:new Uint8Array(navigation.flatMap((_,i)=>Array(2).fill(coordinates[i+1]-coordinates[i]))),intersections:new Uint8Array(linkCount),bytesRead:0}]]);
   const missions=new ScriptCarMissions(()=>({areas,loadAround:async()=>{}}));
   missions.player=()=>({position:{x:0,y:20,z:-250},velocity:{x:0,y:0,z:0}});
-  missions.carMission(car,{mission:4,cruise:20,style:2});
+  if(kind!=='van')missions.carMission(car,{mission:4,cruise:20,style:2});
   const sources=new Map();
   const step=()=>{
    missions.step(dt);
@@ -49,6 +52,20 @@ for(const kind of ['car','motorcycle'])test(`a mission ${kind} keeps driving bey
   };
   const state=()=>({at:car.car.body.translation(),speed:-car.car.body.linvel().z,enabled:car.car.body.isEnabled(),route:missions.routeNodes(car)?.current.address.node});
   try{
+   if(kind==='van'){
+    // Outrider. The van reaches the horizontal 3 m stop at 7.4 m/s
+    // with the route point still 1.19 m below its origin.
+    const goal={x:0,y:4+rideHeight-1.19,z:-20};
+    car.car.body.setTranslation({x:0,y:4+rideHeight,z:-16.92},true);
+    car.car.body.setLinvel({x:0,y:0,z:-7.4},true);
+    const drive=missions.startCoordinateTask(car,goal,{mode:2,cruise:9.5,style:2,throughPoint:true});
+    let stop;
+    for(let i=0;i<hz&&drive.running();i++){
+     step();
+     if(!stop&&missions.mission(car)==='none')stop={...state(),pending:drive.running(),height:car.scriptGhostRoad};
+    }
+    return {stop,goal,end:state(),pending:drive.running(),recovery:missions.unstuck};
+   }
    for(let i=0;i<360;i++)step();
    const ghost=state();
    car.frozen=true;
@@ -66,7 +83,15 @@ for(const kind of ['car','motorcycle'])test(`a mission ${kind} keeps driving bey
    sources.set(floor.handle,ground(2));step();
    return {ghost,frozen,near,recovery:missions.unstuck,rideHeight,initialMaterials,updatedMaterials:materials()};
   }finally{car.dispose();sim.dispose();}
- },kind);
+ },{kind,hz});
+ if(result.end){
+  expect(result.stop,JSON.stringify(result)).toMatchObject({enabled:false,pending:true,height:4});
+  expect(result.pending,JSON.stringify(result)).toBe(false);
+  const {at}=result.end;
+  expect(Math.hypot(at.x-result.goal.x,at.y-result.goal.y,at.z-result.goal.z)).toBeLessThan(3);
+  expect(result.recovery).toBe(0);
+  return;
+ }
  expect(result.ghost.enabled).toBe(false);
  expect(result.ghost.at.z).toBeLessThan(-25);
  expect(Math.abs(result.ghost.at.y-(4-result.ghost.at.z/16+result.rideHeight))).toBeLessThan(.4);
@@ -465,6 +490,7 @@ test('a script driver takes its car to a point',async({page})=>{
  const goal=await page.evaluate(({car,driver,opcode})=>{
   const m=(window as any).__game.missionForProfiling(),c=m.vehicles.positionOf(car),goal={x:c.x-12,y:c.y,z:c.z};
   m.runtime.world.setVehicleCruiseSpeed(car,10);
+  m.runtime.world.setVehicleTraction(car,1.25);
   m.runtime.world.setVehicleDrivingStyle(car,4);
   m.runtime.world.setVehicleMission(car,11);
   m.runtime.world.givePedScriptedTask(driver,{kind:'carDriveToCoord',vehicle:car,...goal,speed:0,driveStyle:0,model:-1,drivingStyle:2},opcode);
@@ -472,6 +498,10 @@ test('a script driver takes its car to a point',async({page})=>{
  },{...made,opcode:DRIVE});
  const status=()=>page.evaluate(({driver,opcode})=>(window as any).__game.missionForProfiling().runtime.world.scriptTaskStatus(driver,opcode),{driver:made.driver,opcode:DRIVE});
  await expect.poll(status,{timeout:5000}).toBe(1);
+ await page.waitForFunction(car=>{
+  const grip=(window as any).__game.missionForProfiling().vehicles.entity(car).input.tires.vehicleGrip;
+  return grip.physicsStatus&&grip.carTraction===1.25;
+ },made.car,{timeout:3000});
  expect(await page.evaluate(car=>{
   const g=(window as any).__game,c=g.missionForProfiling().vehicles.entity(car);
   return g.scriptCars().missions.get(c)?.cruise;

@@ -1,6 +1,6 @@
 # Building model swaps
 
-SWAP_NEAREST_BUILDING_MODEL (03B6) now replaces one loaded building's visible model and collision.
+SWAP_NEAREST_BUILDING_MODEL (03B6) now replaces a building's visible model and collision.
 DECON uses it at three sites to open the excavation, restore it on failure and fill it on success.
 This is authored coverage: the native selection arithmetic and ledger are reproduced, while the
 browser's placement streaming and resource lifetime remain different.
@@ -39,7 +39,9 @@ in the other October 22 research notes: Google61/gta3sa.app `67f70cb7`, SHA-256
 ## Integration and limits
 
 The selector includes loaded placement rows even when they lack a collision handle or are
-currently hidden. OBJECT.DAT determines building versus dummy classification. Replacement
+currently hidden. It also searches the permanent text IPL index for buildings outside the current
+window. It updates the model and bounds immediately, then applies the mesh and COL when the
+building streams in. A loaded row takes precedence over its index entry. OBJECT.DAT determines building versus dummy classification. Replacement
 splits out the selected row with the new DFF, TXD and COL, retaining its source reference,
 transform, area and LOD reference. A CBuilding stays a building even when its new model has
 an OBJECT.DAT row. The existing transactional scene replacement retains unchanged physical
@@ -59,7 +61,7 @@ its transformed collision bounds. The first checkpoint terrain window receives t
 and COL together before MAIN runs. Ordinary progress writes preserve the last manual checkpoint's
 swap table. Legacy browser saves can omit the table. Binary IPL swaps are session-only.
 
-Candidate order is loaded placement order rather than native sector/pointer-list order. Native
+The selector searches loaded placements followed by unstreamed permanent buildings. Native sector ordering remains unverified. Native
 big-building list coverage, render-object creation timing, per-entity render flags, exact model
 reference counts/removal and TXD parent loading for newly requested models remain unverified or
 incomplete. The browser holds model data for restoration and
@@ -89,8 +91,8 @@ failed checkpoint writes and preservation through autosaves. The live browser ch
 different installed mesh data and ground heights, restores the original and streams away and back
 to the filled replacement. It saves at the original safehouse disc and verifies the filled excavation's
 source row, mesh and collision after reloading. A second reload places the same saved ledger beside
-the excavation and checks the replacement in the first installed terrain window. Full DECON
-completion remains unverified.
+the excavation and checks the replacement in the first installed terrain window. The [assisted mission replay](DECONSTRUCTION.md) also completed the opening,
+demolition, push and pour, then verified the filled model and GAR_2.
 
 A separate 120-second player-only mission probe on October 22 ran DECON through the garage
 opening and to the construction site with zero skipped commands, thread failures or page errors.

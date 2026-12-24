@@ -184,6 +184,17 @@ test('IsCarSprayable: not police, not the BMX class, not a bus, coach, trailer, 
  expect(ScmGarages.sphereTouching(spray,[2054,-1831,14],1)).toBe(false);
 });
 
+test('a vehicle blocks a garage with one sphere touching and another fully outside',()=>{
+ const garage=sprayGarage().garages[0];
+ const inside={p:[2064,-1831,14] as const,r:1},edge={p:[2056,-1831,14] as const,r:1},away={p:[2054,-1831,14] as const,r:1};
+ expect(ScmGarages.blocksDoor(garage,[])).toBe(false);
+ expect(ScmGarages.blocksDoor(garage,[edge])).toBe(false);
+ expect(ScmGarages.blocksDoor(garage,[inside,edge])).toBe(false);
+ expect(ScmGarages.blocksDoor(garage,[away,away])).toBe(false);
+ expect(ScmGarages.blocksDoor(garage,[inside,edge,away])).toBe(true);
+ expect(ScmGarages.blocksDoor(garage,[away,edge])).toBe(true);
+});
+
 test('the slides report to the garage door audio: opening each step, opened once, and likewise down; hangars slower (SlideDoorOpen/Closed, iOS)',()=>{
  const g=new ScmGarages();g.load([{name:'misn',type:1},{name:'hangar',type:44}]);
  const heard:string[]=[];g.onDoorSound=(garage,event)=>heard.push(`${garage.name} ${event}`);
@@ -281,6 +292,25 @@ test('a stored car from a save is checked whole',()=>{
  const car={model:400,position:[1,2,3],forward:[0,100,0],colours:[1,2,3,4],flags:129,nitroBoosts:5};
  expect(readStoredCar(car)).toEqual(car);expect(readStoredCar(JSON.parse(JSON.stringify(car)))).not.toBe(car);
  for(const bad of [null,1,{...car,model:0},{...car,position:[1,2]},{...car,forward:[0,1.5,0]},{...car,colours:[1,2,3]},{...car,flags:'x'}])expect(readStoredCar(bad)).toBeUndefined();
+});
+test('a closed garage save retains the full row while another car streams and never restores a ready car twice',()=>{
+ const g=new ScmGarages();
+ g.load([{name:'safe',type:16,corner:[0,0,0],front:[10,0],far:[0,10,5],flags:0}]);
+ const calls:number[]=[];
+ let ready=false;
+ g.hideouts={playerCentre:()=>[5,-2,1],playerVehicle:()=>undefined,playerOutside:()=>true,carsInside:()=>0,carBlockingDoor:()=>false,
+  restoreCar:car=>{calls.push(car.model);return car.model===402||ready;}};
+ for(const [i,model] of [543,402].entries()){
+  g.storedCars[0][i]={model,position:[3+i*4,5,1],forward:[0,100,0],colours:[11,3,0,0],flags:0,nitroBoosts:0};
+ }
+ g.update(20);g.update(20);
+ expect(g.garages[0].doorState).toBe(GARAGE_DOOR_CLOSED);
+ const save=g.prepareHideoutSave();
+ expect(save.storedCars[0].map(car=>car?.model??null)).toEqual([543,402,null,null]);
+ save.commit();ready=true;g.update(20);
+ expect(calls).toEqual([543,402,543,543]);
+ expect(g.garages[0].doorState).toBe(GARAGE_DOOR_OPENING);
+ expect(g.storedCount(g.garages[0])).toBe(0);
 });
 test('before a save every safehouse garage not shut is shut on the spot, its cars kept and its doorway cleared (CloseHideOutGaragesBeforeSave, iOS)',()=>{
  const g=new ScmGarages();
@@ -416,6 +446,17 @@ const doorWorld=(o:{vehicle?:{position:[number,number,number];handlingFlags:numb
 };
 const doorGarage=(type:number)=>{const g=new ScmGarages();g.load([{name:'g',type,corner:[0,0,0],front:[10,0],far:[0,10,5],flags:0}]);return g;};
 const frames=(g:ScmGarages,w:{nowMs:number;frameCounter:number},n:number)=>{for(let i=0;i<n;i++){w.nowMs+=20;w.frameCounter++;g.update(20);}};
+
+test('Pay n Spray cleans on acceptance and pushes other vehicles clear while closing',()=>{
+ const g=sprayGarage(),world=sprayWorld(),doors=doorWorld({vehicle:{position:[2064,-1831,14],handlingFlags:0}});
+ let washes=0;
+ g.respray={...world,cleanPlayerCar:()=>{washes++;}};g.doors=doors;
+ g.update(20);expect(washes).toBe(1);
+ expect(g.garages[0].doorState).toBe(GARAGE_DOOR_CLOSING);
+ frames(g,doors,2);expect(doors.log).toEqual(['throw','throw']);
+ doors.state.vehicle=undefined;frames(g,doors,2);
+ expect(doors.log).toEqual(['throw','throw']);expect(washes).toBe(1);
+});
 
 test('a tuning shop opens within 8 units for its kind of car only, and shuts once the player is 30 off and nothing is in its way',()=>{
  const LOW_RIDER=0x2000000,STREET_RACER=0x4000000;

@@ -1,3 +1,5 @@
+import {stepCombine,insideCombineBlades} from '../vehicle/nativeCombine';
+import {burstTyreImpulse} from './burstTyreImpulse';
 import {DrivableVehicle} from './VehiclePool';
 import {applyScriptVehicleForce,type ScriptVehicleForceBasis} from './nativeScriptVehicleForce';
 import {nativeSeatPosition,nativeCarSeatPose} from '../vehicle/nativeSeatPosition';
@@ -6,7 +8,7 @@ import {createSwingingChassis,type NativeSwingingChassis} from './nativeSwinging
 import {NativeMovingComponent,movingComponentSpec,movingComponentCollision,movingComponentPivot,stepCementDrum,applyMovingCollisionShapes,MOVING_COMPONENT_SURFACE} from './nativeMovingComponent';
 import {crashShake} from '../engine/nativePadShakes';
 import {physicalCanBeDamaged} from '../combat/nativePhysicalProofs';
-import {blastBombTimerMs,firesExplodesOrShoots,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage} from './carDamageHost';
+import {blastBombTimerMs,refusesCollisionDamage,firesExplodesOrShoots,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage} from './carDamageHost';
 import {padSteeringAxis} from './nativeSteeringInput';
 import {cullAirResistance} from './nativeAirResistance';
 import {requireAsset} from '../assets/binary';
@@ -70,7 +72,7 @@ import type {TakeVehicleExtraSlots} from '../vehicle/nativeVehicleExtras';
 import type {NativeRaycastPlayerInput} from './NativeRaycastVehicle';
 import type {NativeCollisionSource} from './nativeCollision';
 import {CAR_DOOR_FRAMES,maximumPassengersFromDoors} from './nativeVehiclePassengers';
-import {CAR_BURN_SECONDS,CAR_FIRE_HEALTH,COLLISION_COMPONENT,DAMSTATE,DOOR_FRAMES,PANEL_FRAMES,applyCollisionComponents,collisionHealthLoss,collisionHealthLossRaw,createCarDamage,type ComponentChange} from './nativeCarDamage';
+import {CAR_BURN_SECONDS,CAR_FIRE_HEALTH,COLLISION_COMPONENT,DAMSTATE,DOOR_FRAMES,PANEL_FRAMES,applyCollisionComponents,collisionHealthLoss,collisionHealthLossRaw,createCarDamage,type ComponentChange,type NativeCarDamage} from './nativeCarDamage';
 import {carWindscreenFrame,findGlassTriangles} from './nativeGlass';
 import {DOOR,MODEL_FLAG,createCarDoors,type CarAxes,type Vec} from './nativeDoor';
 import {NativeBouncingPanel} from './nativeBouncingPanel';
@@ -268,6 +270,8 @@ export class WorldCar extends DrivableVehicle {
  /** A driving task a script gave the player (CTaskSimpleCarDrive as STATUS_PHYSICS): the car's autopilot drives with
   * him at the wheel, and his pad has no say until it is over. */
  scriptDriven=false;
+ /** CAutomobile::m_fCarTraction, set per instance by SET_CAR_TRACTION. */
+ carTraction=1;
  /** vehicleFlags.bTakeLessDamage (SET_CAR_STRONG). */
  takeLessDamage=false;
  /** CAutomobile::m_nNumContactWheels: the wheels whose suspension line touched something last step. */
@@ -375,13 +379,11 @@ export class WorldCar extends DrivableVehicle {
  get scriptPassengerCapacity(){
   return this.knownScriptPassengerCapacity??=Math.min(this.maximumPassengers,this.car.nativeFramePosition('ped_backseat')?3:1);
  }
- /** CUpsideDownCarCheck::IsCarUpsideDown (0x463830)'s test of the car: up.z below 0.3 with fewer than four wheels on
-  * the ground, or below zero. gta-reversed's reading makes the test only while CanPedStepOutCar(false) fails, while the
-  * car still moves, which would leave a car at rest on its roof never counted and nobody crawling out of one; that
-  * gate is left out. */
+ /** Android CUpsideDownCarCheck::IsCarUpsideDown (0x40f078) requires CanPedStepOutCar(false)
+  * to succeed. The PC reversal at 0x463830 has the opposite polarity. */
  upsideDownForCheck(){
   const q=this.car.body.rotation(),upY=1-2*(q.x*q.x+q.z*q.z);
-  return upY<.3&&this.wheelGround.filter(Boolean).length<4||upY<0;
+  return (upY<0||upY<.3&&this.wheelGround.filter(Boolean).length<4)&&this.canStepOut();
  }
  /** CVehicle::m_pLastDamageEntity: whoever last hurt the car, which CLEAR_CAR_LAST_DAMAGE_ENTITY forgets. */
  lastDamagedBy?:CarDamager;
@@ -590,6 +592,16 @@ export class WorldCar extends DrivableVehicle {
   * shows its damaged atomic (SetPanelDamage at opened or damaged, SetBumperDamage at opened, SetDoorDamage at damaged),
   * and CAutomobile::Fix clears it. */
  visiblyDamaged=false;
+ /** CAutomobile::Load restores a snapshot. A new impact here would eject parts again and
+  * could close a missing door on a vehicle that was locked after it took damage. */
+ restoreDamage(saved:NativeCarDamage,visible:boolean){
+  const d=this.damageState;
+  d.doors=saved.doors.slice();d.panels=saved.panels.slice();
+  d.lights=saved.lights.slice();d.wheels=saved.wheels.slice();
+  for(const wheel of Object.keys(CAR_WHEEL_INDEX) as CarWheel[])this.car.setWheelHidden(wheel,d.wheels[CAR_WHEEL_INDEX[wheel]]===2);
+  this.visiblyDamaged=visible;
+  this.refreshVisuals(true);
+ }
  private refreshVisuals(all=false){
   const p=this.damageState.panels;
   if(p.some((s,i)=>PANEL_FRAMES[i].startsWith('bump_')?s===DAMSTATE.opened:s===DAMSTATE.opened||s===DAMSTATE.damaged)||this.damageState.doors.some(s=>s===DAMSTATE.damaged))this.visiblyDamaged=true;
@@ -705,7 +717,8 @@ export class WorldCar extends DrivableVehicle {
  /** CAutomobile::Fix (0x6A3440): every damage status back to OK, damaged atomics hidden, doors shut and bouncing panels
   * reset. The cheat that calls it sets health to 1000 and the burn timer to 0. */
  fix(){
-  const d=this.damageState;d.panels.fill(DAMSTATE.ok);d.doors.fill(DAMSTATE.ok);d.lights.fill(false);d.wheels.fill(0);this.car.setWheelHidden('frontLeft',false);
+  const d=this.damageState;d.panels.fill(DAMSTATE.ok);d.doors.fill(DAMSTATE.ok);d.lights.fill(false);d.wheels.fill(0);
+  for(const wheel of Object.keys(CAR_WHEEL_INDEX) as CarWheel[])this.car.setWheelHidden(wheel,false);
   // A model without doors gets its side doors back as not present, as it was built.
   if(this.modelFlags&MODEL_FLAG.noDoors)for(const door of [DOOR.leftFront,DOOR.rightFront,DOOR.leftRear,DOOR.rightRear])d.doors[door]=DAMSTATE.notPresent;
   this.panels.length=0;
@@ -873,7 +886,7 @@ export class WorldCar extends DrivableVehicle {
  get playersVehicle(){return this.occupied||this.playerPassengerSeat>0;}
  /** CTaskSimpleCarSetPedInAsPassenger for the player: he takes the seat and loses his on-foot collision. */
  setPlayerInAsPassenger(seat:number){
-  this.sim.setCrouched(false);this.playerPassengerSeat=seat;this.sim.cameraExcludedBody=this.car.body;this.sim.playerCollider.setEnabled(false);
+  this.sim.setCrouched(false);this.playerPassengerSeat=seat;this.claimByPlayer();this.sim.cameraExcludedBody=this.car.body;this.sim.playerCollider.setEnabled(false);
   this.sim.player.moveBlend=0;
   // Another command can query or remove the passenger before the next physics step.
   this.syncSeatedPlayer(true);
@@ -905,6 +918,33 @@ export class WorldCar extends DrivableVehicle {
   this.sim.player.moveBlend=0;this.sim.player.speed=0;this.sim.player.jumpMomentum={x:0,z:0};
   const center={...foot,y:foot.y+.9};this.sim.player.position={...foot};this.sim.player.previous={...foot};this.sim.player.heading=heading;
   this.sim.playerBody.setTranslation(center,true);this.sim.playerBody.setNextKinematicTranslation(center);this.sim.player.speed=0;this.sim.player.verticalSpeed=0;this.sim.player.grounded=true;
+ }
+ private combinePose?:ReturnType<typeof stepCombine>;
+ /** One 30 Hz vehicle frame. The chassis levels itself unless CJ is entering or exiting. */
+ stepCombineVisual(changingSeats:boolean){
+  const pivot=this.car.nativeFramePosition('misc_a');
+  if(!pivot)return;
+  const {front,leftZ,rightZ}=this.car.combineSuspension();
+  const right=this.worldOffset({x:1,y:0,z:0}),up=this.worldOffset({x:0,y:0,z:1});
+  const state=this.combinePose=stepCombine(this.combinePose??{roll:0,reel:0},this.forwardSpeedUnits(),50/30,
+   front,leftZ,rightZ,pivot.y,right.y,up.y>0,changingSeats);
+  const c=Math.cos(state.reel),s=Math.sin(state.reel);
+  this.car.setFrameBasis('misc_b',[[0,0,1],[0,1,0],[0,2,0],[1,0,0],[1,1,c],[1,2,s],[2,0,0],[2,1,-s],[2,2,c]]);
+  // SetRotateXOnly then RotateY, keeping each frame's local pivot.
+  const cp=Math.cos(state.pitch),sp=Math.sin(state.pitch),ct=Math.cos(state.tilt),st=Math.sin(state.tilt);
+  this.car.setFrameBasis('misc_a',[[0,0,ct],[0,1,0],[0,2,-st],[1,0,st*sp],[1,1,cp],[1,2,ct*sp],[2,0,st*cp],[2,1,-sp],[2,2,ct*cp]]);
+  const cr=Math.cos(state.roll),sr=Math.sin(state.roll);
+  this.car.setFrameBasis('chassis',[[0,0,cr],[0,1,0],[0,2,-sr],[1,0,0],[1,1,1],[1,2,0],[2,0,sr],[2,1,0],[2,2,cr]]);
+ }
+ combineBlades(){
+  const body=this.car.body,v=body.linvel();
+  if(!this.occupied||v.x*v.x+v.z*v.z<=.25)return;
+  const p=body.translation(),right=this.worldOffset({x:1,y:0,z:0}),forward=this.worldOffset({x:0,y:1,z:0}),up=this.worldOffset({x:0,y:0,z:1});
+  const rel=new Vector3();
+  return {x:p.x,y:-p.z,contains:(x:number,y:number,z:number)=>{
+   rel.set(x-p.x,z-p.y,-y-p.z);
+   return insideCombineBlades(forward.dot(rel),right.dot(rel),up.dot(rel));
+  }};
  }
  private stepCementDrumVisual(seconds:number){
   if(this.modelId!==524||this.wrecked||!this.car.body.isEnabled())return;
@@ -955,7 +995,7 @@ export class WorldCar extends DrivableVehicle {
    // Both participants need the incoming motion until the last car has processed contacts.
    this.stepVelocity=this.stepTurn=undefined;
    const settlingGround=this.settleSpawnGround;
-   const awaitingGround=settlingGround?.()===false;
+   const awaitingPlacement=settlingGround?.()===false||this.spawnStillOccupied();
    this.controlMovingComponent(-1,seconds*50);
    if(this.modelId===530){
     const offset=this.movingComponentOffset();
@@ -969,7 +1009,10 @@ export class WorldCar extends DrivableVehicle {
    if(this.alarm>0)this.alarm=tickAlarm(this.alarm,seconds);
    // FREEZE_CAR_POSITION holds motion while keeping the collision body in the world.
    const body=this.car.body,frozen=syncFrozenVehicle(body,this.frozen);
-   const nearby=this.inActiveRange();
+   // A rig must cross the physics boundary together. The trailer has no
+   // route of its own and can be a full vehicle length behind the cab.
+   const nearby=(this.towingVehicle??this).inActiveRange();
+   this.onGhostRoad=false;
    if(usesRecordingMotion(body,this.recordingSlot)){
     // CVehicleRecording owns the pose and pedals, even when a mission's camera is far from CJ.
     this.wasNearby=nearby;
@@ -995,9 +1038,11 @@ export class WorldCar extends DrivableVehicle {
    if(nearby&&!this.wasNearby&&!this.controlled&&!settlingGround)this.waitForCollision(false);
    this.wasNearby=nearby;
    if(this.waitingForCollision&&(this.controlled&&!this.collisionWait.evenOccupied||this.collisionArrived(seconds)))this.waitingForCollision=false;
-   const ghostRoad=!awaitingGround&&!this.waitingForCollision&&!frozen&&!this.controlled&&!this.holdForEntry?this.scriptGhostRoad:undefined;
-   body.setEnabled(ghostRoad===undefined&&nearby&&!awaitingGround&&!this.waitingForCollision);
-   if(ghostRoad===undefined&&(!nearby||awaitingGround||this.waitingForCollision||frozen)){
+   const road=(this.towingVehicle??this).scriptGhostRoad;
+   const ghostRoad=!awaitingPlacement&&!this.waitingForCollision&&!frozen&&!this.controlled&&!this.holdForEntry?road:undefined;
+   this.onGhostRoad=ghostRoad!==undefined;
+   body.setEnabled(ghostRoad===undefined&&nearby&&!awaitingPlacement&&!this.waitingForCollision);
+   if(ghostRoad===undefined&&(!nearby||awaitingPlacement||this.waitingForCollision||frozen)){
     // The traffic step may already have captured the previous pose before moving this car along its rails.
     this.processDelayedExplosion(seconds);this.car.markStepStart(true);
     if(this.hovercraftDrive)this.stepHovercraftVisuals(Math.fround(seconds*50),0,this.engineOn);
@@ -1044,7 +1089,14 @@ export class WorldCar extends DrivableVehicle {
   this.input.pedals.drowning=this.drowning;
   // STATUS_PLAYER only for the car the player drives: the speed-sensitive steering lock, the neutral-handling
   // exemption and the perfect-handling grip all tell the player's car from the rest.
-  this.input.steeringControl.playerStatus=this.occupied;this.input.tires.playerControlled=this.controlled;this.input.tires.vehicleGrip.isPlayerVehicle=this.occupied;this.input.tires.vehicleGrip.extraPerfectHandling=this.useCarCheats;
+  this.input.steeringControl.playerStatus=this.occupied;this.input.tires.playerControlled=this.controlled;
+  const grip=this.input.tires.vehicleGrip;
+  grip.isPlayerVehicle=this.occupied;grip.extraPerfectHandling=this.useCarCheats;
+  // CAutomobile::ProcessControl reads the per-car factor only in STATUS_PHYSICS.
+  // A script can have the autopilot drive while CJ is still in the driver's seat.
+  grip.physicsStatus=ghostRoad===undefined&&!this.wrecked&&!this.arrestedDriver&&
+   (this.scriptDriven||(!this.controlled&&!this.abandoned&&!!this.autopilot));
+  grip.carTraction=this.carTraction;
   // ProcessControlInputs (0x6ADDCC): with the player's controls taken, the car is held on the handbrake and brake,
   // its gas cut and its speed capped at 0.28 units a frame. The automatic handbrake as well as the
   // pad's brake: that one alone backs the car away once it has stopped.
@@ -1081,7 +1133,15 @@ export class WorldCar extends DrivableVehicle {
    body.setLinvel({x:v.x,y:0,z:v.z},false);body.setAngvel({x:0,y:w.y,z:0},false);
   }
   {const v=body.linvel();this.prevSpeed=Math.hypot(v.x,v.y,v.z)/50;}
-  const result=this.car.stepPlayer(seconds,this.input,this.latch,{sources:this.sources,filter:c=>c.handle!==this.sim.playerCollider.handle,hover,ghostRoadHeight:ghostRoad});this.latch=result.alreadySkidding;
+  // CVehicle::SpecialEntityPreCollisionStuff checks the ignored pair before testing the
+  // suspension lines. Rapier's contact hooks don't apply to the wheel ray queries.
+  const result=this.car.stepPlayer(seconds,this.input,this.latch,{sources:this.sources,hover,ghostRoadHeight:ghostRoad,filter:c=>{
+   if(c.handle===this.sim.playerCollider.handle)return false;
+   const pairs=this.sim.ignoredBodyPairs;
+   if(!pairs.size)return true;
+   const a=this.car.body.handle,b=c.parent()?.handle;
+   return b===undefined||!pairs.has(a<b?`${a}:${b}`:`${b}:${a}`);
+  }});this.latch=result.alreadySkidding;
   if(ghostRoad===undefined){
    this.stepTrailerLegs(seconds,result);
    const previous=this.lastCompression;this.lastCompression=result.sampled.compression;if(this.occupied&&previous)this.roadShake(previous,result.sampled.compression,seconds*50);
@@ -1160,6 +1220,13 @@ export class WorldCar extends DrivableVehicle {
   private fakeForce={x:0,y:0,z:0};private fakeTorque={x:0,y:0,z:0};private fakeFrames=0;
   /** physicalFlags.bCarriedByRope: a crane's hook holds it. */
   carriedByRope=false;
+  /** Time at rest at the old position or on a carrier cannot put the car
+   * to sleep before gravity acts at its new position. */
+  resetRestAfterMove(){
+   this.fakeFrames=0;
+   this.fakeForce={x:0,y:0,z:0};this.fakeTorque={x:0,y:0,z:0};
+   this.car.body.wakeUp();
+  }
   private skipPhysics(seconds:number){
    const body=this.car.body;
    // Parked and vacated cars are STATUS_ABANDONED; a car the game or the player drives never skips, nor one a script's
@@ -1374,12 +1441,15 @@ export class WorldCar extends DrivableVehicle {
   parkingManeuver=false;
   /** The parking AI has shut down the engine and is waiting for the car to stop so its driver can get out. */
   parkingBrake=false;
-  /** Native STATUS_GHOST uses the active autopilot link's road height while the car is outside the physics window. */
+  /** STATUS_GHOST uses the active autopilot link's road height when world collision is unavailable. */
   scriptGhostRoad?:number;
+  private onGhostRoad=false;
   needsGhostRoad(){
    if(!this.missionCar||this.controlled||this.frozen||this.wrecked||this.waitingForCollision||this.settleSpawnGround||this.holdForEntry||this.driverOut||this.driverDead||!this.car.body.isDynamic())return false;
    const p=this.car.body.translation();
-   return !this.inActiveRange()||this.sim.collisionLoaded?.(p.x,p.z)===false;
+   // SwitchBetweenPhysicsAndGhost (ARM64 0x3d3934) tests collision coverage.
+   // The closest road can be on a different level, e.g. below a carrier deck.
+   return !(this.sim.collisionLoaded?.(p.x,p.z)??this.inActiveRange());
   }
   trainCollisionActive?:(car:WorldCar,position:{x:number;z:number})=>boolean;
   private beyondRange=false;
@@ -1391,7 +1461,9 @@ export class WorldCar extends DrivableVehicle {
    if(this.sim.playerHeld&&this.sim.holdVehicleForScene?.(b,this.playersVehicle))return false;
    const d=Math.hypot(p.x-b.x,p.y-b.y,p.z-b.z);
    if(this.beyondRange){if(d<this.activeRadius-5)this.beyondRange=false;}else if(d>=this.activeRadius)this.beyondRange=true;
-   return this.controlled||!this.beyondRange||(this.parkingManeuver&&(this.sim.collisionLoaded?.(b.x,b.z)??true))||this.trainCollisionActive?.(this,b)===true;
+   return this.controlled||!this.beyondRange||
+    (this.missionCar&&!!this.autopilot&&this.sim.collisionLoaded?.(b.x,b.z)===true)||
+    (this.parkingManeuver&&(this.sim.collisionLoaded?.(b.x,b.z)??true))||this.trainCollisionActive?.(this,b)===true;
   }
   /** ProcessSuspension for the Vortex: the spring force level grows by a quarter of the throttle (CPlane's
    * m_fAccelerationBreakStatus); every other car keeps its handling value. */
@@ -1435,6 +1507,35 @@ export class WorldCar extends DrivableVehicle {
  /** APPLY_FORCE_TO_CAR uses the effective mass at the COM-relative application point. */
  applyScriptForce(force:{x:number;y:number;z:number},offset:{x:number;y:number;z:number},basis?:ScriptVehicleForceBasis){
   applyScriptVehicleForce(this.car.body,this.mass,this.turnMass,force,offset,basis);
+ }
+ // CPRACE creates a temporary car at the player car's origin to measure
+ // grid offsets. Asynchronous model reads can leave both there for several
+ // physics steps. Keep the new body out of the solver until clear, without
+ // masking the separate IS_CAR_WAITING_FOR_WORLD_COLLISION ground check.
+ private spawnOccupant?:WorldCar;
+ protectOccupiedSpawn(other:WorldCar){
+  const a=this.car.body.translation(),b=other.car.body.translation();
+  // Allow for a step of suspension travel between placement and CREATE_CAR.
+  if(Math.hypot(a.x-b.x,a.z-b.z)>.25||Math.abs(a.y-b.y)>1)return;
+  this.spawnOccupant=other;
+  this.car.body.setEnabled(false);
+ }
+ private spawnStillOccupied(){
+  const other=this.spawnOccupant;
+  if(!other)return false;
+  if(!other.disposed&&!this.controlled&&!this.autopilot&&!WorldCar.hasDriverPed?.(this)){
+   const a=this.car.body,b=other.car.body;
+   for(let i=0;i<a.numColliders();i++){
+    const part=a.collider(i);
+    if(part.isSensor())continue;
+    for(let j=0;j<b.numColliders();j++){
+     const peer=b.collider(j);
+     if(!peer.isSensor()&&peer.intersectsShape(part.shape,part.translation(),part.rotation()))return true;
+    }
+   }
+  }
+  this.spawnOccupant=undefined;
+  return false;
  }
  /** m_bIsStaticWaitingForCollision: CreateCarForScript sets it on a mission car, which stands static until
   * CColStore::HasCollisionLoaded for its spot; here, until fixed ground (or water) is under it, asked twice a second.
@@ -1511,6 +1612,7 @@ export class WorldCar extends DrivableVehicle {
    const forward=rotate(q,{x:0,y:0,z:-1});
    if(Math.fround(forward.dot(direction))<Math.fround(-.4))this.onHeadOnCollision();
   }
+  if(refusesCollisionDamage(this,handle,rammedByPlayer))return;
   // A crash with another vehicle leaves it as the damager, by WEAPON_RAMMEDBYCAR (49).
   const rammer=damager??(rammedByPlayer?player:undefined);
   if(rammer){this.lastWeaponDamage=49;this.lastDamagedBy={car:rammer};}
@@ -1631,15 +1733,7 @@ export class WorldCar extends DrivableVehicle {
   if(this.modelId===432||this.wrecked||this.tyresDontBurst)return false;
   if(this.damageState.wheels[wheel])return false;
   this.damageState.wheels[wheel]=1;this.onTyreBurst?.();if(shotBy)this.onTyreShot?.(shotBy);
-  if(physicalEffect){
-   // ApplyMoveForce(right x rand(-0.03, 0.03) x mass), ApplyTurnForce(right x rand(-0.03, 0.03) x turnMass, forward).
-   const body=this.car.body,r=body.rotation(),q=new Quaternion(r.x,r.y,r.z,r.w);
-   const right=new Vector3(1,0,0).applyQuaternion(q),forward=new Vector3(0,0,-1).applyQuaternion(q);
-   const move=(Math.random()*2-1)*.03,turn=(Math.random()*2-1)*.03;
-   const v=body.linvel(),w=body.angvel(),spin=new Vector3().crossVectors(forward,right.clone().multiplyScalar(turn));
-   body.setLinvel({x:v.x+right.x*move*50,y:v.y+right.y*move*50,z:v.z+right.z*move*50},true);
-   body.setAngvel({x:w.x+spin.x*50,y:w.y+spin.y*50,z:w.z+spin.z*50},true);
-  }
+  if(physicalEffect)burstTyreImpulse(this.car.body,.03);
   return true;
  }
  /** Speed along the car's forward axis in native units per frame. */
@@ -1672,10 +1766,16 @@ export class WorldCar extends DrivableVehicle {
   const contacts=legs.lines.map(line=>{
    const a=world(line.start),b=world(line.end),length=a.distanceTo(b);if(!(length>0))return undefined;
    const d=b.clone().sub(a).divideScalar(length);
-   const hit=this.sim.world.castRayAndGetNormal(new RAPIER.Ray(a,d),length,true,RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
+   // CCollision::ProcessLineBox needs a crossed face. With a solid ray an
+   // origin inside a fixed shape yields time zero and a zero normal, which
+   // cannot drive a spring. A surface ray finds the exit if the leg reaches it.
+   const hit=this.sim.world.castRayAndGetNormal(new RAPIER.Ray(a,d),length,false,RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
    if(!hit)return undefined;
+   const normal=new Vector3(hit.normal.x,hit.normal.y,hit.normal.z);
+   const size=normal.length();
+   if(!Number.isFinite(size)||size===0)return undefined;
    const at=a.clone().addScaledVector(d,hit.timeOfImpact);
-   return {share:hit.timeOfImpact/length,point:native({x:at.x-p.x,y:at.y-p.y,z:at.z-p.z}),normal:native(hit.normal)};
+   return {share:hit.timeOfImpact/length,point:native({x:at.x-p.x,y:at.y-p.y,z:at.z-p.z}),normal:native(normal.divideScalar(size))};
   });
   const reach=trailerLegReach(legs.extension,towed);
   applyNativeWheelDeltas(body,stepTrailerSupport({linear:chassis.linear,angular:chassis.angular,centerOfMass:chassis.centerOfMass,mass:this.mass,turnMass:this.turnMass,
@@ -1739,7 +1839,7 @@ export class WorldCar extends DrivableVehicle {
  towBarPos(checkModelInfo:boolean,other?:WorldCar){const p=towBarPoint(this.towModel,checkModelInfo,other?.towModel);return p&&this.nativeWorldPoint(p);}
  /** The body as the tow link reads it (native axes and speeds). */
  private towBody():TowBody{
-  const body=this.car.body,c=sampleNativeChassis(body),p=body.translation();
+  const body=this.car.body,c=sampleNativeChassis(body,'tow'),p=body.translation();
   return {position:{x:p.x,y:-p.z,z:p.y},forward:c.forward,up:{x:-c.direction.x,y:-c.direction.y,z:-c.direction.z},linear:c.linear,angular:c.angular,centerOfMass:c.centerOfMass,mass:this.mass,turnMass:this.turnMass};
  }
  /** CTrailer::SetTowLink (iOS 0x100470334): the trailer is linked to `tractor`. Hitched where it stands, the tractor
@@ -1748,7 +1848,10 @@ export class WorldCar extends DrivableVehicle {
   * tractor's heading, moved so its hitch is on the bar, given the tractor's speed and set on the road. */
  setTowLink(tractor:WorldCar,setMyPosToTowBar:boolean){
   if(!this.isTrailer||tractor===this||this.wrecked||this.disposed||tractor.disposed)return false;
-  if(this.towingVehicle&&this.towingVehicle.towedVehicle===this)this.towingVehicle.towedVehicle=undefined;
+  // RegisterReference protects both directions in CTrailer::SetTowLink
+  // (Android 0x6D2D80 / 0x6D2D90). Release the previous contact filter too.
+  if(this.towingVehicle&&this.towingVehicle!==tractor)this.breakTowLink();
+  if(tractor.towedVehicle&&tractor.towedVehicle!==this)tractor.towedVehicle.breakTowLink();
   this.towingVehicle=tractor;tractor.towedVehicle=this;this.sim.setTowPair(this.car,tractor.car,true);
   if(!setMyPosToTowBar){
    const pair=this.towPair();
@@ -1758,7 +1861,8 @@ export class WorldCar extends DrivableVehicle {
   if(this.trailerLegs)this.trailerLegs.extension=0;
   const body=this.car.body,f=tractor.worldOffset({x:0,y:1,z:0}),yaw=Math.atan2(-f.x,-f.z);
   body.setRotation({x:0,y:Math.sin(yaw/2),z:0,w:Math.cos(yaw/2)},true);
-  const hitch=this.towHitchPos(true,this),bar=tractor.towBarPos(true,this);if(!hitch||!bar)return false;
+  const hitch=this.towHitchPos(true,this),bar=tractor.towBarPos(true,this);
+  if(!hitch||!bar){this.breakTowLink();return false;}
   const p=body.translation();
   body.setTranslation({x:bar.x-(hitch.x-p.x),y:bar.z-(hitch.z-p.y),z:-(bar.y-(hitch.y+p.z))},true);
   body.setLinvel(tractor.car.body.linvel(),true);
@@ -1785,7 +1889,10 @@ export class WorldCar extends DrivableVehicle {
   const tractor=this.towingVehicle;if(!tractor)return;
   if(this.wrecked||this.disposed||tractor.disposed){this.breakTowLink();return;}
   const body=this.car.body,cab=tractor.car.body;
-  if(!body.isEnabled()||!cab.isEnabled()||!body.isDynamic())return;
+  // STATUS_GHOST advances the bodies outside Rapier. Both vehicles
+  // still exchange the native tow impulses and test for a broken link.
+  const active=body.isEnabled()&&cab.isEnabled()||this.onGhostRoad&&tractor.onGhostRoad;
+  if(!active||!body.isDynamic())return;
   const hitch=this.towHitchPos(true,tractor),bar=tractor.towBarPos(true,this);
   if(!hitch||!bar){this.breakTowLink();return;}
   const timeStep=seconds*50,pair=()=>({...this.towPair({hitch,bar})!,timeStep});
@@ -2058,5 +2165,11 @@ export class WorldCar extends DrivableVehicle {
  private readonly disposers:(()=>void)[]=[];
  /** Something held for this car (a paintjob's texture) let go with it. */
  whenDisposed(release:()=>void){if(this.disposed)release();else this.disposers.push(release);}
- dispose(){if(this.disposed)return;this.disposed=true;this.debris.dispose();this.car.dispose();for(const release of this.disposers.splice(0))release();}
+ dispose(){
+  if(this.disposed)return;
+  // setTowPair needs both physics bodies to remove its contact hooks.
+  this.breakTowLink();this.towedVehicle?.breakTowLink();
+  this.disposed=true;this.debris.dispose();this.car.dispose();
+  for(const release of this.disposers.splice(0))release();
+ }
 }

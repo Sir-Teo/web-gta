@@ -19,14 +19,15 @@ export async function loadFixedWorldBike(catalog:Awaited<ReturnType<typeof openS
  requireAsset(!asset.vehicle.issues.length&&!asset.handling.issues.length&&!asset.missingTextures.length&&asset.collision,'Unresolved native bike resources.');
  const wheelFrames=resolveBikeWheelFrames(asset.model);
  // Browser session policy: first native paint variant for unspecified colors.
- const colors=chooseVehicleColors(catalog.colors,asset.vehicle.model,0).colors.map(rgb=>[...rgb]) as [[number,number,number],[number,number,number],[number,number,number],[number,number,number]];
+ const {colors:chosen,indices}=chooseVehicleColors(catalog.colors,asset.vehicle.model,0);
+ const colors=chosen.map(rgb=>[...rgb]) as [[number,number,number],[number,number,number],[number,number,number],[number,number,number]];
  if(generator.primaryColor!==-1&&generator.secondaryColor!==-1)for(const [slot,index] of [generator.primaryColor,generator.secondaryColor].entries()){
-  const rgb=catalog.colors.palette[index]?.rgb;requireAsset(rgb,`Unresolved generator paint index ${index}.`);colors[slot]=[...rgb!];
+  const rgb=catalog.colors.palette[index]?.rgb;requireAsset(rgb,`Unresolved generator paint index ${index}.`);colors[slot]=[...rgb!];indices[slot]=index;
  }
  // Bike TXDs carry no vehiclelights128 texture; the lamp pass mounts glow sprites at the hull ends.
  const lightTexture=asset.textures.find(t=>t.name.toLowerCase()==='vehiclelights128');
  const handling=prepareHandling(asset.handling,id);
  const bike=readBikeHandling(catalog.handling.supplements).get(asset.vehicle.handling);
  requireAsset(bike,`Unresolved bike handling supplement: ${asset.vehicle.handling}.`);
- return {vehicle:asset.vehicle,handling,model:asset.model,collision:asset.collision!,textures:asset.textures,plate:asset.plate,wheelFrames,colors,lightTexture,bike:bike!,animGroup:readVehicleAnimGroups(catalog.handling.supplements).get(handling.values.animationGroup)};
+ return {vehicle:asset.vehicle,handling,model:asset.model,collision:asset.collision!,textures:asset.textures,plate:asset.plate,wheelFrames,colors,colourIndices:indices,lightTexture,bike:bike!,animGroup:readVehicleAnimGroups(catalog.handling.supplements).get(handling.values.animationGroup)};
 }

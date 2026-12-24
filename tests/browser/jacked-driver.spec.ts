@@ -21,7 +21,7 @@ test('a jacked driver draws his decision: a kill answer becomes the steal-the-ca
     for(let i=0;i<20&&crowd.people.length===before;i++){tick();await new Promise(r=>setTimeout(r,30));}
     const p=crowd.people[crowd.people.length-1];if(crowd.people.length===before)throw new Error('no ped');return p;};
    const run=(p:any,frames:number)=>{const phases:string[]=[];let fist=false;for(let i=0;i<frames;i++){tick();const ph=p.stealBack?.phase??'done';if(phases[phases.length-1]!==ph)phases.push(ph);if(p.view.reactionName==='fucku')fist=true;if(ph==='done'&&phases.length>1)break;}
-    const c=carPos();return {phases,fist,dist:Math.hypot(p.actor.player.position.x-c.x,p.actor.player.position.z-c.z),flee:p.flee,safe:p.fleePlayer?.safe??null};};
+    const c=carPos();return {health:p.health,phases,fist,dist:Math.hypot(p.actor.player.position.x-c.x,p.actor.player.position.z-c.z),flee:p.flee,safe:p.fleePlayer?.safe??null};};
    // A kill draw (.05) with the coin at .7: face the jacker, shake a fist, then run at the car.
    const fist=await spawn([.05,.7]);const fistRun=run(fist,900);
    // A kill draw with the coin at .2: a pause of 0.5 to 1.5 s, then the run.
@@ -35,6 +35,9 @@ test('a jacked driver draws his decision: a kill answer becomes the steal-the-ca
    return {fistRun,pauseRun,noTask,armed};
   }finally{crowd.dispose();fleet.dispose();sim.dispose();}
  });
+ // The runner supplies the closing speed. The parked car must not knock him down or injure him.
+ expect(result.fistRun.health).toBe(100);
+ expect(result.pauseRun.health).toBe(100);
  expect(result.fistRun.phases).toEqual(['face','shake','go','done']);expect(result.fistRun.fist).toBe(true);
  expect(result.fistRun.dist).toBeLessThan(4.5);expect(result.fistRun.flee).toBe(0);
  expect(result.pauseRun.phases).toEqual(['pause','go','done']);expect(result.pauseRun.fist).toBe(false);expect(result.pauseRun.dist).toBeLessThan(4.5);

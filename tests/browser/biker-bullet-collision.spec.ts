@@ -44,7 +44,7 @@ test('exposed native bike drivers and pillions take direct body/head hits with c
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:60000});await endStoryMission(page);
  const results:any[]=[];
- for(const c of [{model:481,seat:'driver'},{model:461,seat:'driver'},{model:461,seat:0}]){
+ for(const c of [{model:481,seat:'driver'},{model:461,seat:'driver'},{model:461,seat:0},{model:471,seat:'driver'},{model:471,seat:0}]){
   const vehicle=await page.evaluate(model=>{const g=(window as any).__game,p=g.sim.player.position;return g.missionForProfiling().vehicles.create(model,{x:p.x+8,y:-p.z,z:p.y+3},35);},c.model);
   await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),vehicle,{timeout:45000});
   const rider=await page.evaluate(({vehicle,c})=>{const m=(window as any).__game.missionForProfiling(),v=m.vehicles.entity(vehicle);m.runtime.world.freezeVehiclePosition(vehicle,true);v.lean=.3;return m.peds.createInCar(4,'MALE01',vehicle,c.seat);},{vehicle,c});

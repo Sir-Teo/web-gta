@@ -55,3 +55,158 @@ Known differences:
 - Break pieces are drawn without fog and without the draw-last pass split. Other props and people on foot do not damage props yet.
 
 Verification: unit tests cover ObjectDamage thresholds and effects, the impact, response and two-body maths against retail OBJECT.DAT rows, the effect rule, the destruction sounds, the breakable plugin reader against the retail `lamppost3.dff`, and the break-piece simulation. Browser tests drive the Grove Street car north into a bag, a cardboard box and `lamppost3`, and separately into a fire hydrant. The car keeps going past the kerb, the lamppost throws three pieces that land and fade, and no smashed prop returns after the streaming window is replaced. The hydrant is uprooted, the car keeps more than 80 percent of its speed, and the hydrant stays dynamic and displaced after a window replacement. The start package `world-start.scene.bin` was rebuilt so its models carry the breakable plugin; apart from that field and its old warning, it matches the previous build. No retail capture was compared.
+
+## Detached dynamite in Explosive Situation
+
+In CASINO2, damaging the forklift with the quarry truck releases the last bundle.
+The PC script disables collision on the dynamite at byte 2099716, detaches it at
+2099723 and places it relative to the forklift at 2099745. Android 2.11.311 uses
+the same sequence at 2151591, 2151598 and 2151620. Both place the object at
+`(0, 1.8, -0.4)` in the vehicle's local frame.
+
+For finite mass, `CPhysical::ApplyGravity` checks the collision flag before changing
+vertical speed (PC `0x542FE0`, Android arm64 `0x4A23E8`). A detached bundle used
+to keep accelerating through the quarry floor. The browser now turns off gravity
+while collision is disabled and preserves the object's velocity. Re-enabling
+collision restores gravity subject to the object's own gravity setting.
+
+`CPhysical::PlacePhysicalRelativeToOtherPhysical` (PC `0x546DB0`, Android arm64
+`0x4AA79C`) copies the parent's orientation and velocity. It transforms the offset
+and advances the result by the parent's velocity times 0.9 of the current step.
+The [command test](../../tests/scm-world-routines.test.ts) checks that transform.
+The [physics test](../../tests/browser/script-object-collision.spec.ts) checks coasting
+and falling after collision returns. The [mission replay](../../tests/browser/casino2-quarry.spec.ts)
+places CJ on the floor independently of the bundle's height so it cannot follow a
+falling object through the ground.
+
+The connected replay starts at the Four Dragons after reloading Fender
+Ketchup. The same four bundles register before the six bike checkpoints.
+PC 2106377–2106484 and Android 2158240–2158347 start HEIST and QUARRYS,
+register CASEEN2 and award $7,000, 15 respect and one progress point.
+The ranch save retained both scripts and both casino markers. Vehicle
+entry and travel between objectives are assisted.
+
+## Scripted ATMs in Small Town Bank
+
+In CAT2 the visible cabinets have collision disabled. The script checks the hidden KMB_ATM3
+objects at 1258665 and 1259013. Health below 500 breaks the first shell. Zero releases cash,
+and all three HAS_PICKUP_BEEN_COLLECTED checks have to succeed before stage 28. These are file
+offsets in the packaged PC main.scm.
+
+Two independent behaviors matter here. Addresses below are ARM64 virtual addresses in the
+supplied Android 2.11.311 libGame.so.
+
+- 07F7 takes a switch. ProcessCommands2000To2099 at 0x43f578 saves the nonzero effect from
+  object offset 0x1a8 to 0x1a9, then clears it. At 0x43f2fc it restores the saved value and
+  clears the saved byte. Repeated commands preserve the original effect. KMB_ATM3 uses
+  effect 20 and multiplier 1. The first cabinet can still lose health with its effect off.
+- DoBulletImpact at 0x6ff8f8 takes the fixed-object branch to 0x6ffaf0 and supplies 50
+  damage to ObjectDamage at 0x6ffbe8. The [PC reconstruction](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Weapon.cpp)
+  omits this default damage for ordinary objects. The first ATM stayed at 1000 with that
+  behavior. Applying 50 only once per blast exhausted the mission's shells on the third ATM.
+  FireInstantHit calls DoBulletImpact inside the pellet loop at 0x6fb020. Each intersecting
+  pellet needs a separate damage call because [ObjectDamage](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Entity/Object/Object.cpp)
+  checks a 150-point threshold per impact after subtracting health.
+
+The change applies to scripted objects hit by the existing shot calculation. It retains the
+separate sniper and gun-break rules. It does not add impulses to light scripted objects or
+resolve pellets against secondary targets outside the first collider.
+
+[Command tests](../../tests/scm-objects.test.ts) use CAT2's switch instructions.
+[Short browser tests](../../tests/browser/script-break-object.spec.ts) check the two blasts
+and existing breakables. The longer [bank replay](../../tests/browser/cat2-bank.spec.ts)
+assists aim and positions CJ by the machines and pickups. The mission supplies the weapon
+and ammunition, handles the guard, changes the objects and checks collection. In the measured
+run one shell hit the guard and two hit each cabinet, leaving 41 of 48.
+
+```sh
+SWEEP_VERIFY_CAT2_BANK=1 npx playwright test tests/browser/cat2-bank.spec.ts --workers=1 --retries=0
+```
+
+### From bank to alley
+
+A second failure occurred after the window and the first alley encounter. In an isolated
+reproduction a walk of about 11 units started at a path node over 1,100 units away. While
+civilian creation was blocked, the pedestrian loader still held Los Santos areas 6, 7, 14,
+15, 22 and 23. Now it requests areas 30, 31, 38, 39, 46 and 47 around the bank even when
+the population limit prevents adding anyone. The
+[PC implementation](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/PathFind.cpp#L774)
+updates the player's path regions independently of civilian creation. The browser retains its
+existing sector window and shares its load with any pending population work.
+
+The first local waypoint can also lie across a wall from an actor leaving cover. The task at
+1266357 has no timeout. For blocked outdoor mission walks under 30 units the browser tries
+a bounded search of up to 160 cells. It tests the actor's own capsule for the first step away
+from a wall, restores the normal margin for subsequent steps, and checks the last leg up to
+the task's arrival radius. The original task still checks arrival. This obstacle recovery is
+a browser adaptation. [Two alley starts](../../tests/browser/cat2-path.spec.ts) exercise the
+route in the original area with a neutral actor and ambient spawning disabled.
+
+Both [FollowNodeRoute](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Tasks/TaskTypes/TaskComplexFollowNodeRoute.cpp#L197)
+and [FollowPointRoute](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Tasks/TaskTypes/TaskComplexFollowPointRoute.cpp#L122)
+create a new go-to task on each leg. The simple and fine versions each test
+[HasCircledTarget](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Tasks/TaskTypes/TaskSimpleGoToPointFine.cpp#L51).
+Both route types now remember each side of the waypoint visited at the right height and
+clear that history on arrival or replacement. [Unit tests](../../tests/script-route.test.ts)
+and [browser checks](../../tests/browser/script-go-to-point.spec.ts) cover the transitions.
+
+### Fallen officer in the alley
+
+On the eighth leg, CAT2 asks Catalina to go to (2318.622, 45.029, 25.476) at file
+offset 1267157. One successful replay spent over two minutes near (2318.52, 40.18)
+beside the dead officer at (2319.14, 40.19). Other replays cleared this stretch
+quickly. Checking only for arrival missed the repeated contacts.
+
+The [controller regression](../../tests/browser/cat2-path.spec.ts) uses model 294,
+the `WOMAN` walkcycle from 1245695 and officer 283. The standing officer blocks
+the approach. On the same route after his death, the controller previously reported
+885 contacts in one run. It now reports zero and the officer's collider is still
+enabled. The [player controller](../../src/simulation/Simulation.ts) already steps
+over the low ball that represents fallen pedestrians. Other walkers now exclude
+those same shapes from their movement queries. Standing capsules, airborne movement,
+the low body's own car filter, and non-movement queries keep their existing rules.
+This is a browser physics adaptation. The PC reconstruction delegates
+[pedestrian pre-collision handling](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Entity/Ped/Ped.cpp#L3734)
+to the original executable. The Android pre-collision routine at 0x58fd04 does
+not establish an equivalent rule for the browser's low ball.
+
+### Roadblock cleanup
+
+After the motorcycle pursuit, CAT2 clears the tasks of eight officers, releases each officer
+at 1270837 and sets two relationships at 1270846 and 1270859. The first edit stopped the
+mission when the officer was still seated. The [command](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Scripts/Commands/CharacterCommands.cpp)
+calls [CleanUpThisPed](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Scripts/TheScripts.cpp)
+and releases mission ownership. The ped can still exist in the world. Script-spawned drivers
+and passengers now retain the same reference as other released characters until the host
+removes the actor. [The browser regression](../../tests/browser/script-ped-keeps-relationships.spec.ts)
+runs two iterations of the packaged loop on a sheriff's vehicle and checks both relationship
+bits on each occupant. [Pool tests](../../tests/scm-ped-pool.test.ts) also cover reclamation.
+
+The extended [bank replay](../../tests/browser/cat2-bank.spec.ts) follows both riders
+through the pursuit and checks that Catalina joins CJ on his motorcycle. The test assists
+CJ with aim, travel, spacing from the other bikes and remounts after falls. The mission
+controls Catalina and the roadblock. After the return to the cabin the test checks for
+the `CAT_2` pass, one additional mission and progress point, stat 315 set to 1, a cash
+increase of at least $10,000 and control returned to the player. It starts the mission
+directly and does not exercise saving or reloading.
+
+```sh
+SWEEP_VERIFY_CAT2_END=1 npx playwright test tests/browser/cat2-bank.spec.ts --workers=1 --retries=0
+```
+
+## Releasing vehicles and clearing an area
+
+TWAR7 releases the two chase bikes at 871062 and 871067. It then clears a 20-unit radius
+around the alley at 871129. Android SMOKE1 does the same at 930129, 930134 and 930196.
+Release alone permits later removal. The area clear can then remove the empty bikes.
+
+Both [ClearCarsFromArea](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/World.cpp#L1567)
+and [ClearExcitingStuffFromArea](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/World.cpp#L2783)
+keep a boat in contact with CJ. [CanBeDeleted](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Entity/Vehicle/Vehicle.cpp#L1268)
+also checks the occupants. A released car can still have a mission passenger. A handle
+retained for a pedestrian released to the population no longer conveys mission ownership.
+The radius clear additionally checks the player's followers in passenger seats and
+safehouse garage bounds for all vehicle types. The box clear omits those two tests.
+The browser uses the same deck and hull contact query as boat boarding.
+See [vehicle placement tests](../../tests/traffic-recovery.test.ts) and
+[passenger scenarios](../../tests/browser/area-occupants.spec.ts).

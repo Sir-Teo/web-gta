@@ -3,7 +3,7 @@ import {ScmIntroText} from '../src/engine/ScmMessages';
 import {scriptFontGlyph,nativeScriptTextWidth} from '../src/ui/nativeScriptTextWidth';
 import {scriptGlyphCell,scriptRasterRows,scriptRasterWidth} from '../src/ui/NativeScriptFonts';
 import {scriptFontLineHeight,scriptFontBackgroundBounds} from '../src/ui/nativeScriptFontLayout';
-const line=()=>{const out=new ScmIntroText().pending;out.scale={x:1,y:2};out.textEdge=0;return out;};
+const line=()=>{const out=new ScmIntroText().pending;out.fontStyle=0;out.scale={x:1,y:2};out.textEdge=0;return out;};
 
 test('the four script styles select the PC atlas cells containing their native glyphs',()=>{
  const glyphs=[0,1,2,3].map(font=>scriptFontGlyph('A',font));expect(glyphs.map(g=>[g.texture,g.index,g.width])).toEqual([[0,33,25],[1,33,22],[0,155,29],[1,155,19]]);

@@ -1,11 +1,28 @@
 import {describe,expect,test} from 'vitest';
-import {WALK_ROUND_PAD,routeRoundObject,stepCarDoorRoute,walkRoundCar,type CarFootprint} from '../src/ped/nativeWalkRoundCar';
+import {WALK_ROUND_PAD,routePastCoveredPoint,routeRoundObject,stepCarDoorRoute,walkRoundCar,type CarFootprint} from '../src/ped/nativeWalkRoundCar';
 
 /** A car at the origin facing +x: 2.5 half length, 1 half width. */
 const car:CarFootprint={center:{x:0,z:0},forward:{x:1,z:0},halfLength:2.5,halfWidth:1};
 const L=2.5+WALK_ROUND_PAD,W=1+WALK_ROUND_PAD;
 
 describe('CTaskComplexWalkRoundCar’s way round',()=>{
+ test('a point under the bonnet sends a pedestrian past the nose without changing the target',()=>{
+  const point={x:1.8,z:0},route=routePastCoveredPoint({x:0,z:-2},point,car)!;
+  expect(route[0]).toEqual({x:L,z:-W});
+  expect(route.at(-1)!.x).toBeCloseTo(L);
+  expect(route.at(-1)!.z).toBeGreaterThan(0);
+  expect(point).toEqual({x:1.8,z:0});
+ });
+ test('a covered point across a rotated car can be reached around its unblocked end',()=>{
+  const box={...car,forward:{x:0,z:1}};
+  const route=routePastCoveredPoint({x:-3,z:0},{x:0,z:0},box,(_,b)=>b.z>0)!;
+  expect(route[0]).toEqual({x:-W,z:-L});
+  expect(route.at(-1)).toEqual({x:W,z:0});
+ });
+ test('a door in the padding and a coincident point need no extended route',()=>{
+  expect(routePastCoveredPoint({x:0,z:-4},{x:0,z:-1.2},car)).toBeUndefined();
+  expect(routePastCoveredPoint(car.center,car.center,car)).toBeUndefined();
+ });
  test('a clear way is walked straight',()=>{
   expect(walkRoundCar({x:-6,z:4},{x:6,z:4},car)).toBeUndefined();
  });

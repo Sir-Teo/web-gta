@@ -28,6 +28,29 @@ test('the player hangs from a script object at an offset, follows it, and is let
  await w('detachPedFromCar',1);
  const back=await page.evaluate(()=>{const inv=(window as any).__game.weapons().inventory,a=inv.ammo.get(22),m4=inv.ammo.get(31);return {selected:inv.selected,pistol:a.clip+a.reserve,m4:m4.clip+m4.reserve};});
  expect(back).toEqual({selected:22,pistol,m4:0});
+ // HEIST5's gun emplacement enters the mounted first-person view without
+ // holding aim. Its exit action still needs the script's triangle button.
+ await w('attachPedToObject',1,box,{x:0,y:0,z:2},1,2*Math.PI,38);
+ const mounted=()=>page.evaluate(()=>{
+  const g=(window as any).__game,r=g.render(),inv=g.weapons().inventory,ammo=inv.ammo.get(38);
+  return {mode:r.firstPerson,ready:r.firstPersonReady,visible:r.nativeCharacter?.root.visible,selected:inv.selected,
+   ammo:(ammo?.clip??0)+(ammo?.reserve??0),exit:g.missionForProfiling().runtime.game.pads.isPressed(0,15)};
+ });
+ await expect.poll(mounted).toMatchObject({mode:'heliCannon',ready:true,visible:false,selected:38});
+ const site=page.locator('.weapon-crosshair');
+ await expect(site).toBeVisible();
+ const center=await site.evaluate(el=>{const r=el.getBoundingClientRect();return [r.left+r.width/2-innerWidth/2,r.top+r.height/2-innerHeight/2];});
+ for(const d of center)expect(Math.abs(d)).toBeLessThan(1);
+ const ammo=(await mounted()).ammo;
+ await page.keyboard.down('ControlLeft');
+ try{await expect.poll(async()=>(await mounted()).ammo).toBeLessThan(ammo);}
+ finally{await page.keyboard.up('ControlLeft');}
+ await page.keyboard.down('KeyF');
+ try{await expect.poll(async()=>(await mounted()).exit).toBe(true);}
+ finally{await page.keyboard.up('KeyF');}
+ await w('detachPedFromCar',1);
+ await expect.poll(mounted).toMatchObject({ready:false,selected:22,ammo:0});
+ await expect(site).toBeHidden();
  // A script ped is held at its offset in the object's frame the same way.
  const ped=await page.evaluate(()=>{const g=(window as any).__game,p=g.state().player.position;return g.missionForProfiling().peds.create(4,'MALE01',{x:p.x+4,y:-p.z-3,z:p.y});});
  await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),ped,{timeout:60000});

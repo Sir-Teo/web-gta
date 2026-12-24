@@ -242,3 +242,49 @@ for(const city of [
  },{...city,at:unlockedAt}),{timeout:15000}).toEqual({elapsed:true,wanted:0,stillInCity:true});
  expect(errors).toEqual([]);
 });
+
+test('theft is reported on the first player seat, with a witness check and the generator ownership exemption',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>(window as any).__game.sim.player.grounded);
+ const slots=await page.evaluate(async()=>{
+  const dependencies='/tests/fixtures/native-render-dependencies.ts';
+  const {RAPIER}=await import(/* @vite-ignore */ dependencies);
+  const g=(window as any).__game,sim=g.sim,p=sim.player.position,pool=g.missionForProfiling().runtime.game.carGenerators;
+  // Leave space above the street for three independent bays, clear of ambient traffic.
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(25,.5,10).setTranslation(p.x,p.y+19.5,p.z));
+  return [-12,0,12].map(dx=>{
+   const slot=pool.create({modelId:549,position:[p.x+dx,-p.z,p.y+20],angle:0,primaryColour:-1,secondaryColour:-1,
+    forceSpawn:true,ignorePopulationLimit:true,alarmChance:0,doorLockChance:0,minDelay:0,maxDelay:0},g.gameTimeMs());
+   pool.setHasBeenOwned(slot,dx===0);pool.switch(slot,101,g.gameTimeMs());
+   return slot;
+  });
+ });
+ await page.waitForFunction(slots=>{
+  const f=(window as any).__game.fleet();
+  return slots.every(slot=>!!f.carById('script:'+slot));
+ },slots,{timeout:30000});
+ const result=await page.evaluate(slots=>{
+  const g=(window as any).__game,f=g.fleet(),law=g.police().law,foot={...g.sim.player.position};
+  const [first,owned,last]=slots.map(slot=>f.carById('script:'+slot));
+  const radii:number[]=[],seen=law.presence;
+  // Board and leave synchronously. No fleet tick occurs between these seat changes.
+  try{
+   law.setLevel(0);
+   law.presence=(radius:number)=>{radii.push(radius);return 0;};
+   owned.setPedInAsDriver();owned.setPedOut(foot);
+   const exempt=law.native.snapshot().queued;
+   first.setPlayerInAsPassenger(1);first.setPlayerOutAsPassenger(foot);
+   const queued=law.native.snapshot().queued;
+   law.setLevel(0);
+   law.presence=(radius:number)=>{radii.push(radius);return 1;};
+   first.setPedInAsDriver();first.setPedOut(foot);
+   const repeat=law.level;
+   last.setPedInAsDriver();
+   return {exempt,queued,repeat,witnessed:law.level,radii};
+  }finally{law.presence=seen;}
+ },slots);
+ expect(result).toEqual({exempt:0,queued:1,repeat:0,witnessed:1,radii:[14,14]});
+});

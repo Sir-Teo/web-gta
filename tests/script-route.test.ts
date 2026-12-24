@@ -29,3 +29,29 @@ test('return trips reverse clips with waypoints and leave the script data intact
  expect(nextRoutePoint(route)).toBe(true);
  expect(nextRoutePoint(route)).toBe(false);
 });
+
+test('circling a node advances just that leg, and replacing the plan discards the old approach',()=>{
+ const order={kind:'followNodeRoute' as const,x:0,y:0,z:4,moveState:6,seconds:Infinity};
+ const point={x:0,y:4,z:0};
+ const plan={points:[point,point],nodes:[1],lastIsTarget:true,resumeAt:0};
+ const route=nodeRoute(order,point,plan);
+ const walk=(x:number,z:number,y=4-PED_ORIGIN_HEIGHT)=>nodeLeg(route,{x,y,z},0);
+ expect(walk(2,2)).toBe(6);
+ expect(walk(-2,-2,7)).toBe(6);
+ expect(walk(-2,2)).toBe(6);
+ expect(walk(-2,-2)).toBe('advance');
+ expect(walk(2,2)).toBe(4);
+ expect(installRoutePlan(route,{...plan,resumeAt:1})).toBe(true);
+ expect(walk(-2,-2)).toBe(4);
+ expect(walk(2,2)).toBe('arrived');
+});
+
+test('a return route starts a fresh approach after circling the previous point',()=>{
+ const route=pointRoute({kind:'followRoute',mode:1,moveState:4,points:[{x:0,y:0,z:-101},{x:1,y:0,z:-101}]},feet);
+ const walk=(x:number,z:number)=>reachedWaypoint(route,{...feet,x,z},0);
+ expect(walk(-2,2)).toBe(false);
+ expect(walk(2,-2)).toBe(true);
+ expect(nextRoutePoint(route)).toBe(true);
+ expect(walk(-2,2)).toBe(false);
+ expect(walk(2,-2)).toBe(true);
+});

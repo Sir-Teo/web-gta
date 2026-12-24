@@ -134,12 +134,14 @@ describe('the objects, vehicles and world of this batch',()=>{
   const {world,tasks}=recording();
   run(world,
    instruction(op('TASK_FLEE_CHAR'),[int(PED),int(8),float(40),int(5000)]),
+   instruction(op('TASK_FLEE_CHAR_ANY_MEANS'),[int(PED),int(8),float(200),int(9999999),int(1),int(3000),int(1000),float(10)]),
    instruction(op('TASK_FLEE_POINT'),[int(PED),float(1),float(2),float(3),float(30),int(4000)]),
    instruction(op('TASK_HANDS_UP'),[int(PED),int(2000)]),
    instruction(op('TASK_JUMP'),[int(PED),int(1)]),
    instruction(op('TASK_SIT_DOWN'),[int(PED),int(3000)]));
   expect(tasks).toEqual([
    {kind:'fleePed',threat:8,radius:40,time:5000},
+   {kind:'fleePedAnyMeans',threat:8,radius:200,time:9999999,shootWhileFleeing:true,shootTime:3000,shootRecoverTime:1000,stealCarDistance:10},
    {kind:'fleePoint',x:1,y:2,z:3,radius:30,time:4000},
    {kind:'handsUp',time:2000},
    {kind:'jump',state:true},

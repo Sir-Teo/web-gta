@@ -11,7 +11,7 @@ export const REGION_PREFETCH_FRACTION=.3,REGION_PAUSE_FRACTION=.85;
  * car is airborne) must not strand the player at the edge of the loaded world. */
 export const REGION_RETRY_MS=[500,2000,5000],REGION_FAILURE_LIMIT=REGION_RETRY_MS.length;
 const clock=()=>typeof performance!=='undefined'?performance.now():0;
-const regionCovers=(region:SceneRegion,position:{x:number;z:number})=>Math.hypot(position.x-region.x,-position.z-region.y)<region.radius*REGION_PAUSE_FRACTION;
+const regionCovers=(region:SceneRegion,position:{x:number;z:number},margin=0)=>Math.hypot(position.x-region.x,-position.z-region.y)+margin<region.radius*REGION_PAUSE_FRACTION;
 export class SceneRegionFollower {
  private region:SceneRegion;
  private pending:{id:number;region:SceneRegion;primed:boolean}|undefined;
@@ -76,7 +76,7 @@ export class SceneRegionFollower {
   return this.enabled&&(!!this.pending||this.failures>0)&&!this.covers(position);
  }
  /** Inside the installed window's safety boundary. */
- covers(position:{x:number;z:number}){return regionCovers(this.region,position);}
+ covers(position:{x:number;z:number},margin=0){return regionCovers(this.region,position,margin);}
  /** Whether the full circle lies in the detailed window already installed. */
  coversArea(position:{x:number;z:number},radius:number){return Math.hypot(position.x-this.region.x,-position.z-this.region.y)+radius<=this.region.radius;}
  finish(id:number,success:boolean,now=clock()){

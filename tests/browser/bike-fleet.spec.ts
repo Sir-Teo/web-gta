@@ -71,10 +71,29 @@ test('a script bike made on a slope stays where it was made',async({page})=>{
  const at=()=>page.evaluate(b=>(window as any).__game.missionForProfiling().runtime.world.vehiclePosition(b),bike);
  const first=await at();await page.waitForTimeout(6000);const later=await at();
  expect(Math.hypot(later.x-first.x,later.y-first.y)).toBeLessThan(.3);
- // SET_CAR_COORDINATES a metre above where it rests: a bike set down in the air is not idle (no tyre on the ground), so
- // it comes down rather than sleeping where it was put.
- await page.evaluate(([b,p])=>(window as any).__game.missionForProfiling().runtime.world.setVehicleCoordinates(b,p.x,p.y,p.z+1),[bike,later] as const);
- await page.waitForTimeout(3000);const landed=await at();
- expect(landed.z).toBeLessThan(later.z+.3);
+ // A mission spawn uses the supplied height plus the model base. A later
+ // SET_CAR_COORDINATES probes both ends of the bike within five metres.
+ const placed=await page.evaluate(({bike,p})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  const {min,max}=m.vehicles.entity(bike).assets.collision.bounds;
+  const yaw=w.vehicleHeading(bike)*Math.PI/180;
+  const floor=(d:number)=>g.groundAt(p.x-Math.sin(yaw)*d,-p.y-Math.cos(yaw)*d,p.z+5);
+  const front=floor(max[1]),rear=floor(min[1]);
+  w.setVehicleCoordinates(bike,p.x,p.y,p.z+1);
+  return {front,rear,position:w.vehiclePosition(bike),slope:w.vehicleMatrix(bike).forward.z};
+ },{bike,p:later});
+ expect(placed.front).toBeGreaterThan(placed.rear+.4);
+ // The PCJ-600's front suspension puts the origin 0.583 m above the road.
+ expect(placed.position.z).toBeCloseTo((placed.front+placed.rear)/2+.583,2);
+ expect(placed.slope).toBeGreaterThan(.2);
+ // Above both probes the bike really is airborne. It must fall instead of
+ // keeping its parked state at the new height.
+ const high=await page.evaluate(({bike,p})=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.setVehicleCoordinates(bike,p.x,p.y,p.z+7);
+  return w.vehiclePosition(bike);
+ },{bike,p:later});
+ expect(high.z).toBeGreaterThan(later.z+6);
+ await expect.poll(async()=>(await at()).z,{timeout:6000}).toBeLessThan(placed.position.z+.3);
  expect(errors).toEqual([]);
 });

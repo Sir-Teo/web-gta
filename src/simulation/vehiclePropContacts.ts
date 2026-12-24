@@ -1,6 +1,6 @@
 import {fixedCarImpactIntensity} from './nativeCarDamage';
 import type RAPIER from '@dimforge/rapier3d-compat';
-import {OBJECT_DAMAGE_GATE,VEHICLE_ELASTICITY,impulseVelocityChange,objectDamage,vehicleHitsObject,vehicleUprootsObject,type NativeObjectState,type ObjectDamageResult} from './nativeObjectDamage';
+import {OBJECT_DAMAGE_GATE,VEHICLE_ELASTICITY,impulseVelocityChange,vehicleObjectDamage,type VehicleDamageTarget,vehicleHitsObject,vehicleUprootsObject,twoBodyCollision,type NativeObjectState,type ObjectDamageResult} from './nativeObjectDamage';
 type ContactPair=readonly [RAPIER.Collider,RAPIER.Collider];
 
 /** Rapier invokes each visitor synchronously. Read the collider count
@@ -24,9 +24,12 @@ export function readVehiclePairs(world:RAPIER.World,body:RAPIER.RigidBody,pairs:
  if(body.isEnabled())visitVehiclePairs(world,body,(collider,other)=>pairs.push([collider,other]));
 }
 
+// Before Rapier resolves overlaps. Renderer axes, seconds.
+export interface PropMotion {move:V3;turn:V3}
 export interface VehicleContactImpact {collider:RAPIER.Collider;other:RAPIER.Collider;point:V3;normal:V3;intensity:number}
 /** An OBJECT.DAT prop a vehicle can damage: the prop's data and live state, and the owner's callbacks. */
-export type VehicleProp={effect:number;colDamageMultiplier:number;uprootLimit:number;mass:number;state:NativeObjectState;
+export type VehicleProp=VehicleDamageTarget&{uprootLimit:number;mass:number;state:NativeObjectState;
+  motion?:PropMotion;
   /** Called for every ObjectDamage the car deals; the owner removes the prop when `result.removed`. Point and normal are world (y-up). */
   damaged:(hit:{result:ObjectDamageResult;damage:number;point:{x:number;y:number;z:number};normal:{x:number;y:number;z:number}})=>void;
   /** OBJECT.DAT turn mass and elasticity for the two-body response after an uproot. */
@@ -141,7 +144,7 @@ export function resolveVehicleProps(o:VehiclePropContacts){
   const crush=(prop:VehicleProp,owner:RAPIER.RigidBody,point:{x:number;y:number;z:number},normal:V)=>{
    if(prop.effect<COL_DAMAGE_EFFECT_SMASH_COMPLETELY||!prop.boundsSize||prop.state.destroyed)return;
    if(!vehicleOverPoint(position,rotation,propSizePoint(owner.translation(),owner.rotation(),prop.boundsSize)))return;
-   prop.damaged({result:objectDamage(prop.state,50,prop.effect,prop.colDamageMultiplier),damage:50,point:{x:point.x,y:point.y,z:point.z},normal});
+   prop.damaged({result:vehicleObjectDamage(prop.state,50,prop),damage:50,point:{x:point.x,y:point.y,z:point.z},normal});
   };
   for(let i=first;i<pairs.length;i++){
    const [collider,other]=pairs[i];
@@ -150,9 +153,48 @@ export function resolveVehicleProps(o:VehiclePropContacts){
    if(!owner||owner.handle===body.handle||handled.has(owner.handle))continue;
    const prop=i===first?firstProp:o.propFor(other);
    if(!prop)continue;
+   // CPhysical::ApplyCollision uses closing speed at the point of contact.
+   // The solver can spend a large impulse separating overlapping shapes
+   // (e.g. a newly released magnet on a roof) even with no incoming speed.
+   // Keep its motion response but use the strongest native hit for damage.
+   const motion=prop.motion;
+   if(motion&&owner.isDynamic()){
+    const impacts=out.impactOverrides??=new Map<number,VehicleContactImpact|null>();
+    const center=owner.worldCom();
+    o.world.contactPair(collider,other,(manifold,flipped)=>{
+     const n=manifold.normal(),normal=flipped?n:{x:-n.x,y:-n.y,z:-n.z};
+     for(let j=0;j<manifold.numSolverContacts();j++){
+      const point=manifold.solverContactPoint(j);if(!point)continue;
+      if(!impacts.has(owner.handle))impacts.set(owner.handle,null);
+      const hit=twoBodyCollision(
+       {mass:o.mass,turnMass:o.turnMass,elasticity:VEHICLE_ELASTICITY,offset:{x:point.x-com.x,y:point.y-com.y,z:point.z-com.z},moveSpeed:move,turnSpeed:turn},
+       {mass:prop.mass,turnMass:prop.turnMass,elasticity:prop.elasticity,offset:{x:point.x-center.x,y:point.y-center.y,z:point.z-center.z},
+        moveSpeed:{x:motion.move.x/50,y:motion.move.y/50,z:motion.move.z/50},turnSpeed:{x:motion.turn.x/50,y:motion.turn.y/50,z:motion.turn.z/50}},normal);
+      if(!hit)continue;
+      otherImpact=true;
+      if(hit.intensityA>(impacts.get(owner.handle)?.intensity??0))impacts.set(owner.handle,{collider,other,point,normal,intensity:hit.intensityA});
+     }
+    });
+    continue;
+   }
    o.world.contactPair(collider,other,(manifold,flipped)=>{
-    if(!manifold.numSolverContacts())return;
-    const n=manifold.normal(),normal=flipped?{x:n.x,y:n.y,z:n.z}:{x:-n.x,y:-n.y,z:-n.z},point=manifold.solverContactPoint(0);
+    let point:V|null|undefined;
+    if(manifold.numSolverContacts())point=manifold.solverContactPoint(0);
+    // A kinematic script body can retain a manifold with no solver points after a
+    // CCD step. Read the vehicle-side contact in world coordinates, while respecting
+    // disabled solver pairs (especially mesh against mesh and attached targets).
+    else if(owner.isKinematic()&&manifold.numContacts()){
+     const a=collider.solverGroups(),b=other.solverGroups();
+     if(!((a>>>16)&b)||!((b>>>16)&a))return;
+     let nearest=0;
+     for(let j=1;j<manifold.numContacts();j++)if(manifold.contactDist(j)<manifold.contactDist(nearest))nearest=j;
+     const local=flipped?manifold.localContactPoint2(nearest):manifold.localContactPoint1(nearest);
+     if(!local||manifold.contactDist(nearest)>.02)return;
+     point=rotateV(collider.rotation(),local);
+     const position=collider.translation();
+     point.x+=position.x;point.y+=position.y;point.z+=position.z;
+    }
+    const n=manifold.normal(),normal=flipped?{x:n.x,y:n.y,z:n.z}:{x:-n.x,y:-n.y,z:-n.z};
     if(!point)return;
     const closing=pre.x*normal.x+pre.y*normal.y+pre.z*normal.z<-1;
     // One ApplyCollision per prop, even when several car colliders touch it.
@@ -164,7 +206,7 @@ export function resolveVehicleProps(o:VehiclePropContacts){
     const contactDamage=(intensity:number)=>{
      if(!prop.effect||prop.state.destroyed)return;
      if(intensity>OBJECT_DAMAGE_GATE)
-      prop.damaged({result:objectDamage(prop.state,intensity,prop.effect,prop.colDamageMultiplier),damage:intensity,point:{x:point.x,y:point.y,z:point.z},normal});
+      prop.damaged({result:vehicleObjectDamage(prop.state,intensity,prop),damage:intensity,point:{x:point.x,y:point.y,z:point.z},normal});
      else crush(prop,owner,point,normal);
     };
     if(owner.isDynamic()){

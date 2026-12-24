@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { parseSync } from 'rolldown/utils';
+import { readStreams } from '../port/streamed-scripts.mjs';
 import { withSources } from '../port/ts.mjs';
 
 const output = process.argv[2] ?? 'artifacts/gameplay-audit';
@@ -76,12 +77,10 @@ write('source', inventory);
 
 await withSources(async (load) => {
   const { readScmHeader, decodeScmInstructions } = await load('/src/assets/scm.ts');
-  const { readImgIndex, readImgEntry } = await load('/src/assets/img.ts');
   const dir = 'public/play/world/files/scripts/';
   const bytes = new Uint8Array(readFileSync(dir + 'main.scm')),
     header = readScmHeader(bytes);
-  const img = new Blob([readFileSync(dir + 'script.img')]),
-    idx = await readImgIndex(img);
+  const { scripts } = await readStreams(load, header, readFileSync(dir + 'script.img'));
   const index = [['script', 'command', 'review', 'census', 'sites', 'decimal_byte_offsets']];
   const requests = [['script', 'offset', 'kind', 'operand']];
   const { scriptSpeechSound, scriptBankOfSample, SCRIPT_SLOT_USE_CUSTOM } = await load('/src/audio/scriptAudioEvents.ts');
@@ -138,17 +137,8 @@ await withSources(async (load) => {
       instructions,
     );
   }
-  const streamed = header.streamed.map((s) => [s.name.toLowerCase() + '.scm', s.size]);
-  for (const [name, size] of streamed.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    const entry = idx.find((e) => e.name.toLowerCase() === name);
-    if (!entry) throw Error('Missing ' + name);
-    const buffer = await readImgEntry(img, entry);
-    try {
-      block(name, decodeScmInstructions(buffer, 0, size));
-    } catch (error) {
-      if (name !== 'aaa.scm' || size !== 8) throw error;
-      console.warn('Excluded', name, size, error.message);
-    }
+  for (const { name, instructions } of scripts.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    block(name, instructions);
   }
   if (decoded !== census.totals.instructions) throw Error('Instruction total differs from the supplied census');
   // Validate the prose table against the same traversal order as the published script index.

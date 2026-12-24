@@ -113,7 +113,16 @@ test('a phone steers by tilting with the Tilt setting',async({page})=>{
   // Sensor readings use the device axes, which rotate with respect to the screen in mobile emulation.
   const screenAngle=screen.orientation?.angle??window.orientation??0;
   const w=(wheel-screenAngle)*Math.PI/180,a=Math.SQRT1_2,c=Math.SQRT1_2;
-  window.dispatchEvent(new DeviceOrientationEvent('deviceorientation',{alpha:0,beta:Math.asin(a*Math.cos(w))*180/Math.PI,gamma:Math.atan2(a*Math.sin(w),c)*180/Math.PI}));},wheel);
+  const sample={alpha:0,beta:Math.asin(a*Math.cos(w))*180/Math.PI,gamma:Math.atan2(a*Math.sin(w),c)*180/Math.PI};
+  // WebKit exposes DeviceOrientationEvent but rejects the constructor. Supply the same sensor readings.
+  let reading:Event;
+  try{reading=new DeviceOrientationEvent('deviceorientation',sample);}
+  catch(error){
+   if(!(error instanceof TypeError))throw error;
+   reading=Object.assign(new Event('deviceorientation'),sample);
+  }
+  window.dispatchEvent(reading);
+ },wheel);
  await tilt(30);await finger('.touch-button.gas:not([hidden])','pointerdown',11);await gameWait(1.2);
  const scriptSteering=()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.pads.pads[0].leftStickX);
  expect.soft(await scriptSteering()).toBe(127);

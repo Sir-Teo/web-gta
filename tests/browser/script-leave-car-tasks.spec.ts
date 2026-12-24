@@ -108,3 +108,36 @@ test('a sensible exit waits for its own car and canceling get-out releases the s
  },handles);
  expect(immediate).toEqual({step:'settle',seated:false});
 });
+
+test('an immediate task clear frees only the named NPC seat and preserves the occupant',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>(window as any).__game.sim.player.grounded);
+ const ids=await page.evaluate(async()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position;
+  const car=m.vehicles.create(596,{x:p.x+10,y:-p.z,z:-100},0);
+  await m.vehicles.whenSettled(car);
+  return {car,driver:m.peds.createInCar(7,'MALE01',car,'driver'),passenger:m.peds.createInCar(7,'MALE01',car,0)};
+ });
+ await page.waitForFunction(({driver,passenger})=>{
+  const m=(window as any).__game.missionForProfiling();
+  return !!m.peds.entity(driver)&&!!m.peds.entity(passenger);
+ },ids);
+ const seat=await page.evaluate(({car,driver,passenger})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  w.setPedHealth(passenger,78);w.addArmourToPed(passenger,23);
+  w.clearPedTasks(passenger);
+  const stayed=w.pedVehicle(passenger)===car;
+  w.clearPedTasksImmediately(passenger);
+  return {stayed,vacant:!m.peds.seatTaken(car,0)&&w.pedVehicle(passenger)===undefined,driving:w.vehicleDriver(car)===driver};
+ },ids);
+ expect(seat).toEqual({stayed:true,vacant:true,driving:true});
+ await page.waitForFunction(({passenger})=>!!(window as any).__game.missionForProfiling().peds.entity(passenger)?.actor,ids);
+ expect(await page.evaluate(({car,driver,passenger})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  w.clearPedTasksImmediately(driver);
+  return {health:w.pedHealth(passenger),armour:w.pedArmour(passenger),free:!m.peds.seatTaken(car,'driver')};
+ },ids)).toEqual({health:78,armour:23,free:true});
+});

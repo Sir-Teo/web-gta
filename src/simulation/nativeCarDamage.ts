@@ -121,6 +121,10 @@ export function collisionHealthLoss(input:{intensity:number;mass:number;collisio
  /** vehicleFlags.bTakeLessDamage (SET_CAR_STRONG): a sixth for the player's car, a twelfth for any other. */
  takeLessDamage?:boolean}){
  const loss=collisionHealthLossRaw({...input,damagerIsPlayer:input.hitByPlayerVehicle});if(loss<=0)return 0;
+ return collisionDamageShare(loss,input);
+}
+/** CBike and CAutomobile divide the loss identically after their separate thresholds. */
+export function collisionDamageShare(loss:number,input:{playerVehicle:boolean;hitByPlayerVehicle:boolean;takeLessDamage?:boolean}){
  if(input.playerVehicle)return input.takeLessDamage?loss/6:loss/2;
  if(input.takeLessDamage)return loss/12;
  return input.hitByPlayerVehicle?loss/1.5:loss/4;

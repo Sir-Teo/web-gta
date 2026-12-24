@@ -89,6 +89,17 @@ describe('the tasks a script hands its peds',()=>{
    speed:25,driveStyle:4,model:411,drivingStyle:2});
  });
 
+ test.each([[0,-1],[1,415],[481,481],[-1,-1]])('driving commands decode desired model %i before dispatch and sequencing',(raw,model)=>{
+  const drive=(ped:number)=>instruction(op('TASK_CAR_DRIVE_TO_COORD'),
+   [int(ped),int(-1),float(100),float(200),float(10),float(25),int(1),int(raw),int(2)]);
+  const route=(ped:number)=>instruction(op('TASK_DRIVE_POINT_ROUTE_ADVANCED'),
+   [int(ped),int(-1),float(20),int(3),int(raw),int(2)]);
+  const {tasks,game}=given(drive(PED),route(PED),instruction(op('OPEN_SEQUENCE_TASK'),[[3,0]]),drive(-1),route(-1));
+  const expected=[{kind:'carDriveToCoord',model},{kind:'drivePointRouteAdvanced',model}];
+  expect(tasks.map(t=>t.task)).toMatchObject(expected);
+  expect(game.sequences.at(0).tasks).toMatchObject(expected);
+ });
+
  test('a coordinate drive resolves the destination ground before assigning or recording the task',()=>{
   const drive=(ped:number,x:number,z:number)=>instruction(op('TASK_CAR_DRIVE_TO_COORD'),
    [int(ped),int(CAR),float(x),float(200),float(z),float(10),int(0),int(411),int(2)]);

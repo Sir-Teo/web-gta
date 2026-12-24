@@ -8,19 +8,21 @@ export interface StorableVehicle {
  car:{body:{translation():{x:number;y:number;z:number};rotation():{x:number;y:number;z:number;w:number}};nitro?:{installed:boolean;boosts:number};components?:readonly [number,number]};
  assets:{colourIndices?:readonly number[]};
  proofs?:PhysicalProofs;bombOnBoard?:number;
+ upgradedStereo?:boolean;hydraulics?:unknown;
  /** CVehicle::GetRemapIndex and m_anUpgrades, for an automobile. */
  paintjob?:number;upgrades?:ReadonlyMap<number,number>;
 }
 /** CStoredCar::StoreCar (iOS 0x1001b7d00) for the parts the port's vehicles carry: the model, the position (native
  * axes), the forward times 100 cut to whole numbers, the four colours (-1 for a vehicle that keeps none), the proofs
- * and nitro as m_nStoredCarFlags, the nitro boosts, the bomb, both extras, the upgrades (m_awCarMods) and the paintjob
+ * and equipment as m_nStoredCarFlags, the nitro boosts, the bomb, both extras, the upgrades (m_awCarMods) and the paintjob
  * (GetRemapIndex, byte 0x3a). */
 export function storeVehicle(v:StorableVehicle):StoredCar{
  const body=v.car.body,t=body.translation(),q=body.rotation();
  // The model's forward (native +y, the renderer's -z) turned by the body, in native axes.
  const fx=-2*(q.x*q.z+q.w*q.y),fy=-2*(q.y*q.z-q.w*q.x),fz=-(1-2*(q.x*q.x+q.y*q.y));
  const p=v.proofs,nitro=v.car.nitro;
- const flags=(p?.bullet?STORED_CAR.bulletProof:0)|(p?.fire?STORED_CAR.fireProof:0)|(p?.explosion?STORED_CAR.explosionProof:0)|(p?.collision?STORED_CAR.collisionProof:0)|(p?.melee?STORED_CAR.meleeProof:0)|(nitro?.installed?STORED_CAR.nitro:0);
+ const flags=(p?.bullet?STORED_CAR.bulletProof:0)|(p?.fire?STORED_CAR.fireProof:0)|(p?.explosion?STORED_CAR.explosionProof:0)|(p?.collision?STORED_CAR.collisionProof:0)|(p?.melee?STORED_CAR.meleeProof:0)|
+  (v.upgradedStereo?STORED_CAR.stereo:0)|(v.hydraulics?STORED_CAR.hydraulics:0)|(nitro?.installed?STORED_CAR.nitro:0);
  const colours=v.assets.colourIndices??[-1,-1,-1,-1],bomb=v.bombOnBoard??0;
  // An int8 (no negative zero).
  const pack=(f:number)=>Math.trunc(f*100)||0;
@@ -39,10 +41,15 @@ export function storedPlacement(stored:StoredCar){
 }
 /** The rest of RestoreCar on the made vehicle: its proofs (when any is stored), its nitro with the boosts and its
  * bomb. */
-export function restoreStoredParts(v:{proofs?:PhysicalProofs;bombOnBoard?:number;car:object},stored:StoredCar){
+export function restoreStoredParts(v:{proofs?:PhysicalProofs;bombOnBoard?:number;upgradedStereo?:boolean;fitHydraulics?():void;removeHydraulics?():void;car:object},stored:StoredCar){
  const flag=(bit:number)=>(stored.flags&bit)!==0,automobile='bombOnBoard' in v;
  if(stored.flags&31&&automobile)v.proofs={bullet:flag(STORED_CAR.bulletProof),fire:flag(STORED_CAR.fireProof),explosion:flag(STORED_CAR.explosionProof),collision:flag(STORED_CAR.collisionProof),melee:flag(STORED_CAR.meleeProof)};
- const car=v.car as {nitrousControl?:(boost:number,timeStep:number,gas:number,pad:undefined,physics:boolean)=>void};
- if(flag(STORED_CAR.nitro)&&stored.nitroBoosts>0&&car.nitrousControl)car.nitrousControl(stored.nitroBoosts,0,0,undefined,false);
+ if(automobile)v.upgradedStereo=flag(STORED_CAR.stereo)||!!stored.mods?.includes(1086);
+ if(flag(STORED_CAR.hydraulics))v.fitHydraulics?.();
+ else if(!stored.mods?.includes(1087))v.removeHydraulics?.(); // Undo a fresh random fit. Older saves only recorded the kit.
+ const car=v.car as {nitro?:{installed:boolean};nitrousControl?:(boost:number,timeStep:number,gas:number,pad:undefined,physics:boolean)=>void};
+ // SetupUpgradesAfterLoad can fit a full bottle even when the saved one was spent.
+ if(flag(STORED_CAR.nitro)&&stored.nitroBoosts>0)car.nitrousControl?.(stored.nitroBoosts,0,0,undefined,false);
+ else if(car.nitro?.installed)car.nitrousControl?.(-1,0,0,undefined,false);
  if(stored.bomb&&automobile)v.bombOnBoard=stored.bomb;
 }

@@ -16,8 +16,7 @@ test('a call waiting on the phone\'s button puts up Action, which answers it',as
  await page.evaluate(()=>{const w=window as any,pads=w.__game.missionForProfiling().runtime.game.pads;w.__answered=false;w.__ringing=true;
   const poll=()=>{if(!w.__ringing)return;if(pads.isPressed(0,4))w.__answered=true;requestAnimationFrame(poll);};poll();});
  await expect(action).toBeVisible({timeout:5000});
- const b=(await action.boundingBox())!;
- for(const type of ['pointerdown','pointerup'])await page.evaluate(({type,x,y})=>document.querySelector('.touch-context button[data-code=Tab]')!.dispatchEvent(new PointerEvent(type,{pointerId:41,pointerType:'touch',clientX:x,clientY:y,bubbles:true,cancelable:true})),{type,x:b.x+5,y:b.y+5});
+ await action.tap();
  await expect.poll(()=>page.evaluate(()=>(window as any).__answered),{timeout:5000}).toBe(true);
  // Answered, the script stops reading: Action goes.
  await page.evaluate(()=>{(window as any).__ringing=false;});

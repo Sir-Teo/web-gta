@@ -29,27 +29,83 @@ function run(game:ScmGameState,missionCleanup:boolean,...instructions:number[][]
 }
 
 describe('the decision makers a script loads',()=>{
- test('only missing mission tables use the on-foot threat fallback, up to a script edit or release',()=>{
+ test('script edits retain other responses, stay private and cannot reach a reused slot',()=>{
   const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
   const mission=new ScmMission(script,{infoLabels:['TEST'],population:[]} as any,{} as any);
-  const {game,world}=mission.runtime;
-  const dm=game.decisionMakers;
-  const tough=dm.load(2,true),slot=dm.actualIndex(tough);
-  expect(mission.scriptDecisionFallback(slot,EVENT.acquaintancePedHate,RELATIONSHIP.threat)).toBe(TASK.killPedOnFoot);
-  expect(mission.scriptDecisionFallback(slot,EVENT.shotFired,RELATIONSHIP.threat)).toBe(TASK.killPedOnFoot);
-  expect(mission.scriptDecisionFallback(slot,EVENT.shotFired,RELATIONSHIP.friend)).toBe(TASK.none);
-  expect(mission.scriptDecisionFallback(slot,EVENT.vehicleDied,RELATIONSHIP.threat)).toBeUndefined();
-  world!.addPedDecisionMakerEventResponse!(tough,EVENT.shotFired,TASK.smartFleeEntity,{respect:100,hate:100,like:100,dislike:100},false,true);
-  expect(mission.scriptDecisionFallback(slot,EVENT.shotFired,RELATIONSHIP.threat)).toBeUndefined();
-  dm.remove(tough);
-  expect(dm.actualIndex(dm.load(3,true))).toBe(slot);
-  expect(mission.scriptDecisionFallback(slot,EVENT.acquaintancePedHate,RELATIONSHIP.threat)).toBeUndefined();
+  const {game,world}=mission.runtime,dm=game.decisionMakers;
+  const first=dm.load(2,true),second=dm.load(2,true),slot=dm.actualIndex(first);
+  const decide=(handle:number,event:number)=>makeDecision(mission.decisionMaker(dm.actualIndex(handle)),event,RELATIONSHIP.threat,false,()=>0);
+  const flee=(handle:number)=>world!.addPedDecisionMakerEventResponse!(handle,EVENT.shotFired,TASK.smartFleeEntity,
+   {respect:100,hate:100,like:100,dislike:100},false,true);
+  world!.clearPedDecisionMakerEventResponse!(first,EVENT.shotFired);
+  expect(decide(first,EVENT.shotFired)).toBe(TASK.none);
+  flee(first);
+  expect(decide(first,EVENT.shotFired)).toBe(TASK.smartFleeEntity);
+  expect(decide(first,EVENT.damage)).toBe(TASK.killPedOnFoot);
+  expect(decide(second,EVENT.shotFired)).toBe(TASK.killPedOnFoot);
+  const copy=dm.copy(first,true);
+  world!.seedDecisionMaker!(copy.handle,copy.from);
+  world!.clearPedDecisionMakerEventResponse!(first,EVENT.shotFired);
+  expect(decide(copy.handle,EVENT.shotFired)).toBe(TASK.smartFleeEntity);
+  dm.remove(first);
+  const third=dm.load(3,true);
+  expect(dm.actualIndex(third)).toBe(slot);
+  const stale=dm.copy(first,true);
+  expect(stale.from).toBe(-1);
+  world!.seedDecisionMaker!(stale.handle,stale.from);
+  expect(decide(stale.handle,EVENT.damage)).toBe(TASK.none);
+  world!.clearPedDecisionMakerEventResponse!(first,EVENT.damage);
+  flee(first);
+  expect(decide(third,EVENT.damage)).toBe(TASK.fleeEntity);
+  expect(mission.decisionMaker(slot)?.get(EVENT.shotFired)).toHaveLength(3);
+  dm.cleanUpMissionMakers();
+  expect(mission.decisionMaker(slot)).toBeUndefined();
+ });
+ test('mission actor tables distinguish the attacker, the selected personality and the vehicle seat',()=>{
+  const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+  const mission=new ScmMission(script,{infoLabels:['TEST'],population:[]} as any,{} as any);
+  const dm=mission.runtime.game.decisionMakers;
+  const load=(type:number,group=false)=>mission.decisionMaker(dm.actualIndex(dm.load(type,true,group)));
+  const normal=load(1),tough=load(2),weak=load(3),stealth=load(4);
+  const {player,threat,friend}=RELATIONSHIP;
+  expect(makeDecision(normal,EVENT.damage,player,false,()=>.49)).toBe(TASK.killPedOnFoot);
+  expect(makeDecision(normal,EVENT.damage,player,false,()=>.5)).toBe(TASK.duck);
+  expect(makeDecision(normal,EVENT.damage,player,false,()=>.75)).toBe(TASK.none);
+  expect(makeDecision(tough,EVENT.shotFired,friend,false,()=>0)).toBe(TASK.none);
+  expect(makeDecision(tough,EVENT.shotFired,threat,false,()=>0)).toBe(TASK.killPedOnFoot);
+  expect(makeDecision(tough,EVENT.shotFired,threat,true,()=>0)).toBe(TASK.none);
+  expect(makeDecision(weak,EVENT.gunAimedAt,player,false,()=>.4)).toBe(TASK.handsUp);
+  expect(makeDecision(weak,EVENT.gunAimedAt,player,false,()=>.5)).toBe(TASK.fleeEntity);
+  expect(makeDecision(weak,EVENT.gunAimedAt,player,false,()=>.9)).toBe(TASK.cower);
+  expect(makeDecision(stealth,EVENT.shotFired,player,false,()=>0)).toBe(TASK.killPedOnFootStealth);
+  expect(makeDecision(stealth,EVENT.vehicleOnFire,friend,true,()=>0)).toBe(TASK.leaveCarAndFlee);
+  const group=load(0,true);
+  expect(makeDecision(group,EVENT.acquaintancePedHate,threat,true,()=>0)).toBe(1516);
+  expect(makeDecision(group,EVENT.acquaintancePedHate,threat,false,()=>0)).toBe(1502);
+ });
+ test('the player and mission groups use MISSION.grp by default and respect explicit overrides',()=>{
+  const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+  const mission=new ScmMission(script,{infoLabels:['TEST'],population:[]} as any,{} as any);
+  const {game,world}=mission.runtime,dm=game.decisionMakers;
+  const id=world!.createGroup!(2),custom=dm.load(0,true,true);
+  const response=(group:number)=>makeDecision(mission.groupDecisionMaker(mission.groups.get(group)!),
+   EVENT.acquaintancePedHate,RELATIONSHIP.threat,true,()=>0);
+  expect(response(0)).toBe(TASK.groupDriveBy);
+  expect(response(id)).toBe(TASK.groupDriveBy);
+  world!.setGroupDecisionMaker!(id,custom);
+  world!.clearGroupDecisionMakerEventResponse!(custom,EVENT.acquaintancePedHate);
+  expect(response(id)).toBe(TASK.none);
+  expect(response(0)).toBe(TASK.groupDriveBy);
+  dm.remove(custom);
+  expect(response(id)).toBe(TASK.none);
+  world!.setGroupDecisionMaker!(id,-1);
+  expect(response(id)).toBe(TASK.groupDriveBy);
  });
  test('loaded mission decisions use the matching file and give each loaded slot its own edits',()=>{
   const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
   const empty=readDecisionMaker(readFileSync('public/play/world/files/data/decision/allowed/m_empty.ped','utf8'));
   const mission=new ScmMission(script,{infoLabels:['TEST'],population:[]} as any,{
-   decisionMakerFile:(name:string)=>name==='m_empty.ped'?empty:undefined,
+   decisionMakerFile:(name:string)=>name==='m_empty.ped'||name==='m_norm.ped'?empty:undefined,
   } as any);
   const {game,world}=mission.runtime;
   const load=(type:number)=>run(game,true,instruction(scmOpcode('LOAD_CHAR_DECISION_MAKER'),[int(type),gvar(40)])).global(40);
@@ -61,7 +117,8 @@ describe('the decision makers a script loads',()=>{
   expect(mission.decisionMaker(game.decisionMakers.actualIndex(second))).toBe(empty);
   game.decisionMakers.remove(first);
   expect(game.decisionMakers.actualIndex(load(1))).toBe(slot);
-  expect(mission.decisionMaker(slot)).toBeUndefined();
+  // A supplied table wins over the built-in mission responses.
+  expect(mission.decisionMaker(slot)).toBe(empty);
  });
 
  test('a load takes the first slot after the built-in ones and reads that type’s own file',()=>{

@@ -86,3 +86,44 @@ test('shake duration and intensity use the signed short and unsigned byte fields
  pads.startShakeDistance(0,32768,128,0);
  expect(pads.shake[0].duration).toBe(0);
 });
+
+describe('TRUTH2 steering history',()=>{
+ test('the original field checks add one frame below each threshold and clear on cleanup',()=>{
+  const bytes=file(),{start}=readScmHeader(bytes).missions[47],game=new ScmGameState();
+  const host:ScmThreadHost={startScript(){throw Error('unexpected');},game,
+   world:{setDrunkInputDelay:(pad:number,n:number)=>game.pads.setDrunkInputDelay(pad,n)} as ScmWorldCommands};
+  const t=new ScmThread(bytes,start+14665,start,new DataView(new ArrayBuffer(1024*4)),host);
+  const globals=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  globals.setInt32(8,0,true);
+  for(const [remaining,delay] of [[44,0],[40,0],[39,1],[30,1],[29,2],[20,2],[19,3],[10,3],[9,4],[1,4]]){
+   globals.setInt32(28044,remaining,true);
+   t.ip=start+14665;
+   for(let i=0;i<40&&t.ip<start+14873;i++)runOne(t);
+   expect(t.ip).toBe(start+14873);
+   expect(game.pads.drunkInputDelay[0]).toBe(delay);
+  }
+  t.ip=start+12169;runOne(t);
+  expect(game.pads.drunkInputDelay[0]).toBe(0);
+ });
+
+ test('four frames of lag ignore repeat reads and leave raw pad values and the other controller alone',()=>{
+  const pads=new ScmPads();
+  pads.set(0,'leftStickX',64);
+  pads.setDrunkInputDelay(0,4);
+  for(const value of [.5,-.3,.85,1]){
+   pads.advanceSteering();
+   expect(pads.steeringLeftRight(0,0)).toBe(0);
+   expect(pads.steeringLeftRight(0,value)).toBe(0);
+   expect(pads.steeringLeftRight(1,value)).toBe(value);
+   expect(pads.state(0,BUTTON.leftStickX)).toBe(64);
+  }
+  pads.advanceSteering();
+  expect(pads.steeringLeftRight(0,0)).toBe(.5);
+  pads.setDrunkInputDelay(0,2);
+  expect(pads.steeringLeftRight(0,0)).toBe(.85);
+  pads.resetMissionButtons();
+  expect(pads.steeringLeftRight(0,-1)).toBe(-1);
+  pads.clear(0);pads.setDrunkInputDelay(0,1);pads.advanceSteering();
+  expect(pads.steeringLeftRight(0,1)).toBe(0);
+ });
+});

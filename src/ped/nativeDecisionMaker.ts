@@ -17,19 +17,22 @@
 export const EVENT={draggedOutCar:7,knockOffBike:8,damage:9,deadPed:11,potentialGetRunOver:12,potentialWalkIntoPed:13,shotFired:15,
  pedEnteredMyVehicle:17,chatPartner:19,sexyPed:20,sexyVehicle:21,pedToChase:25,pedToFlee:26,attractor:27,vehicleThreat:30,gunAimedAt:31,vehicleDied:35,
  acquaintancePedHate:36,acquaintancePedDislike:37,acquaintancePedLike:38,acquaintancePedRespect:39,vehicleDamageWeapon:41,gotKnockedOverByCar:43,
- scriptedAttractor:48,shotFiredWhizzedBy:49,lowAngerAtPlayer:50,highAngerAtPlayer:51,
- soundQuiet:62,seenPanickedPed:65,seenCop:72,vehicleDamageCollision:73,danger:75,vehicleOnFire:79} as const;
+ potentialWalkIntoObject:44,carUpsideDown:45,potentialWalkIntoFire:46,scriptedAttractor:48,shotFiredWhizzedBy:49,lowAngerAtPlayer:50,highAngerAtPlayer:51,
+ leaderEnteredCarAsDriver:54,leaderExitedCarAsDriver:55,potentialWalkIntoVehicle:56,
+ soundQuiet:62,acquaintancePedHateBadlyLit:63,seenPanickedPed:65,playerCommandToGroup:71,seenCop:72,vehicleDamageCollision:73,danger:75,vehicleOnFire:79} as const;
 /** CEvent::GetEventPriority of those events (Events/*.h). */
-export const EVENT_PRIORITY:Readonly<Record<number,number>>={[EVENT.damage]:65,[EVENT.shotFiredWhizzedBy]:36,
+export const EVENT_PRIORITY:Readonly<Record<number,number>>={[EVENT.knockOffBike]:70,[EVENT.damage]:65,[EVENT.shotFiredWhizzedBy]:36,
  [EVENT.chatPartner]:5,[EVENT.sexyVehicle]:3,[EVENT.pedToFlee]:2,[EVENT.pedToChase]:1,[EVENT.potentialWalkIntoPed]:28,
  [EVENT.potentialGetRunOver]:51,[EVENT.gunAimedAt]:50,[EVENT.shotFired]:35,
  [EVENT.acquaintancePedHate]:26,[EVENT.acquaintancePedDislike]:24,[EVENT.acquaintancePedRespect]:23,[EVENT.acquaintancePedLike]:22,
- [EVENT.soundQuiet]:8,[EVENT.seenPanickedPed]:13,[EVENT.danger]:20,[EVENT.deadPed]:15,[EVENT.vehicleOnFire]:54,[EVENT.vehicleDied]:72,
+ [EVENT.soundQuiet]:8,[EVENT.seenPanickedPed]:13,[EVENT.danger]:20,[EVENT.deadPed]:15,[EVENT.carUpsideDown]:18,[EVENT.vehicleOnFire]:54,[EVENT.vehicleDied]:72,
  [EVENT.vehicleDamageCollision]:49,[EVENT.vehicleDamageWeapon]:49};
-export type SeatedVehicleEvent=typeof EVENT.vehicleOnFire|typeof EVENT.vehicleDied|typeof EVENT.damage|typeof EVENT.vehicleDamageCollision|typeof EVENT.vehicleDamageWeapon;
+export type SeatedVehicleEvent=typeof EVENT.carUpsideDown|typeof EVENT.vehicleOnFire|typeof EVENT.vehicleDied|typeof EVENT.damage|typeof EVENT.vehicleDamageCollision|typeof EVENT.vehicleDamageWeapon;
 /** eTaskType values the responses use (Enums/eTaskType.h). */
 export const TASK={invalid:-1,none:200,standStill:203,useEffect:233,lookAt:300,cower:412,handsUp:413,duck:415,duckForever:427,beDamaged:251,
- investigateDeadPed:600,reactToGunAimedAt:601,getOutOfWayOfCar:603,fleeEntity:909,smartFleeEntity:911,turnToFaceEntity:920,fleeAnyMeans:927,investigateDisturbance:934,
+ walkRoundCar:508,walkRoundObject:510,walkRoundFire:514,enterCarAsPassenger:700,
+ investigateDeadPed:600,reactToGunAimedAt:601,getOutOfWayOfCar:603,fleeEntity:909,smartFleeEntity:911,avoidOtherPed:917,turnToFaceEntity:920,fleeAnyMeans:927,investigateDisturbance:935,
+ groupKillThreatsBasic:1502,groupUseMemberDecision:1510,groupExitCar:1511,groupEnterCar:1512,groupRespondToLeaderCommand:1514,groupDriveBy:1516,
  killPedOnFoot:1000,killPedOnFootStealth:1028,killCriminal:1105,informGroup:1200,informRespectedFriends:1700,
  carDriveMissionFleeScene:726,carDriveMissionKillPed:729,gangHasslePed:1212,leaveCarAndFlee:706,roadRage:1031,stealCar:702} as const;
 /** The chance columns, in file order. */

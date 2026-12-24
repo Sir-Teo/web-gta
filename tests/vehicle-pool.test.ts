@@ -58,3 +58,20 @@ test('a newly available ride signals once after joining the pool, including on r
  pool.add(car);
  expect(events).toEqual([car,car]);
 });
+
+test('the first player entry claims an unowned vehicle before any reentrant seat changes',()=>{
+ const car=new Ride(),pool=new VehiclePool<Ride>();
+ pool.add(car);
+ const report=vi.fn(()=>{
+  expect(pool.occupied).toBe(car);
+  car.occupied=false;
+  car.occupied=true;
+ });
+ car.onFirstPlayerEntry=report;
+ car.occupied=false;
+ expect(report).not.toHaveBeenCalled();
+ car.occupied=true;
+ car.occupied=false;
+ car.occupied=true;
+ expect(report).toHaveBeenCalledOnce();
+});

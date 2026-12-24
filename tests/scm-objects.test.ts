@@ -106,14 +106,31 @@ describe('script objects',()=>{
   const handle=game.objects.handles[0],object=game.objects.at(handle);
   expect(object.isStatic).toBe(true);
   expect(object.colDamageEffect).toBe(0);
-  game.objects.setColDamageEffect(handle,COL_DAMAGE_EFFECT_SMASH_COMPLETELY);
-  expect(object.colDamageEffect).toBe(4);
+  game.objects.setCollisionDamageEnabled(handle,true);
+  expect(object.colDamageEffect).toBe(0);
   game.objects.freezePosition(handle,true);
   expect(object.dontApplySpeed).toBe(true);
   game.objects.setDynamic(handle,true);
   expect(object.isStatic).toBe(false);
   game.objects.setProofs(handle,{bullet:true,fire:false,explosion:true,collision:false,melee:true});
   expect(object.proofs).toEqual({bullet:true,fire:false,explosion:true,collision:false,melee:true});
+ });
+
+ test('CAT2 disables and restores the original object effect, including repeated calls',()=>{
+  const game=new ScmGameState(),bytes=file(),locals=new DataView(new ArrayBuffer(4096));
+  const atm=game.objects.create('KMB_ATM3',{x:0,y:0,z:0},{external:false,missionCleanup:false});
+  atm.colDamageEffect=COL_DAMAGE_EFFECT_SMASH_COMPLETELY;
+  locals.setInt32(77*4,atm.handle,true);
+  const command=(at:number)=>runOne(threadAt(bytes,at,game,undefined,locals).thread);
+  command(1249141);command(1249141);
+  expect(atm.colDamageEffect).toBe(0);
+  expect(game.objects.damage(atm.handle,50,25,'player').destroyed).toBe(false);
+  expect(atm.health).toBe(950);
+  command(1258501);command(1258501);
+  expect(atm.colDamageEffect).toBe(20);
+  expect(atm.savedColDamageEffect).toBeUndefined();
+  expect(game.objects.damage(atm.handle,950,25,'player').destroyed).toBe(true);
+  expect(atm.usesCollision).toBe(false);
  });
 
  test('the INITIAL block runs on through its objects without meeting an unported command',()=>{

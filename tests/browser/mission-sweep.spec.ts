@@ -1,3 +1,4 @@
+import {prepareCesarRace,enterCesarRace,checkCesarResult} from './cesarRaceSave';
 import {missionReferences,checkAlignment} from '../missionAlignment';
 import {missionArrival} from './missionArrival';
 import {assistMissionVehicles} from './missionVehicles';
@@ -327,6 +328,8 @@ test(block!==undefined?'behavior block '+block:earlySweetChain?'INTRO2 and SWEET
  const results:unknown[]=[];
  try{
  for(const [index,id] of ids.entries()){
+  const secondCesarRace=id===48&&assistTravel&&process.env.SWEEP_SECOND_CESAR_RACE==='1';
+  const cesarSave=id===48&&assistTravel&&!!behaviorDir&&process.env.SWEEP_CESAR_SAVE==='1';
   const contactLaunch=earlySweetChain&&id===13;
   // Direct launches are independent, not a campaign. Terminating a prior thread leaves its pickups and blips behind.
   if(index&&!contactLaunch){await page.close();page=await browser.newPage({baseURL,viewport});}
@@ -336,6 +339,7 @@ test(block!==undefined?'behavior block '+block:earlySweetChain?'INTRO2 and SWEET
   if(behaviorDir)captureSubsystemFaults(page,errors);
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',m=>{
+   if(watch.length&&m.type()==='log'&&m.text().startsWith('sweep fatal hit '))console.log(m.text());
    if(m.type()!=='warning')return;
    const message=m.text().slice(0,300);
    if(message.startsWith('Removed Rapier'))errors.push(message);
@@ -354,6 +358,7 @@ test(block!==undefined?'behavior block '+block:earlySweetChain?'INTRO2 and SWEET
    await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling()?.snapshot()?.started??false),{timeout:60000}).toBe(true);
    await endStoryMission(page);
   }
+  if(cesarSave)await prepareCesarRace(page,secondCesarRace);
   await page.evaluate(`window.__sweepLiteralDestination=${sweepLiteralDestination.toString()};window.__sweepEntranceForDestination=${sweepEntranceForDestination.toString()};`);
   await page.evaluate(async missionIds=>{
    const decoder='/src/assets/scm.ts',{readScmHeader,decodeScmInstructions}=await import(/* @vite-ignore */ decoder);
@@ -464,7 +469,20 @@ test(block!==undefined?'behavior block '+block:earlySweetChain?'INTRO2 and SWEET
    };
    game.cutscene.onPlayback=(scene:unknown)=>s.scenes.push(scene);
   });
-  const setup=behaviorDir?await stageBehaviorVehicle(page,id,assistTravel):undefined;
+  let setup=behaviorDir?await stageBehaviorVehicle(page,id,assistTravel):undefined;
+  if(cesarSave){
+   await page.evaluate(()=>{(window as any).__sweep.cesarContact=true;});
+   setup=[setup,'BCESAR from a staged campaign save via the '+(secondCesarRace?'second':'first')+' marker'].filter(Boolean).join(', ');
+  }else if(secondCesarRace){
+   // PC 1356074, Android 1414562. PC MAIN 67162 requires story stage 4. MAIN's BCESAR
+   // contact, CPRACE and the result visit must advance the rest themselves.
+   await page.evaluate(()=>{
+    const {globals}=(window as any).__game.missionForProfiling().runtime;
+    globals.setInt32(256,4,true);
+    globals.setInt32(1968,5,true);
+   });
+   setup=[setup,'second Cesar race at story stage 4, visit 5'].filter(Boolean).join(', ');
+  }
   if(behaviorDir)await page.evaluate(async()=>{
    const path='/tests/missionBehavior.ts',w=window as any;
    const {observeBehavior}=await import(/* @vite-ignore */ path);
@@ -537,7 +555,7 @@ test(block!==undefined?'behavior block '+block:earlySweetChain?'INTRO2 and SWEET
    sweep.ryderExit=undefined;
    sweep.ryderDoor=undefined;
    sweep.ryderRegroup=undefined;
-   if(!freshIntro1&&!contactLaunch)r.loadAndLaunchMission(id);
+   if(!freshIntro1&&!contactLaunch&&!sweep.cesarContact)r.loadAndLaunchMission(id);
    sweep.thread=contactLaunch?undefined:r.active.find(({thread}:any)=>thread.base>0&&thread.thisMustBeTheOnlyMissionRunning&&(!freshIntro1||thread.name==='INTRO1'))?.thread;
    if(id===13&&watchSweet1Spray){
     const weapons=g.weapons(),fireAt=g.fireAt,update=weapons.updateAreaShots,damage=weapons.damage,paint=weapons.onSprayPaint;
@@ -611,7 +629,7 @@ test(block!==undefined?'behavior block '+block:earlySweetChain?'INTRO2 and SWEET
      if(block!==35&&block!==48)return launched;
      if(block===35)sweep.raceStart=this.game.stats.get(147);
      if(from===35&&block===48){
-      // Race 7 registers RACE07 independently. Keep its counter delta
+      // Races 7 and 8 register independently. Keep their counter deltas
       // separate from the subsequent BCESAR4 result.
       sweep.race={pass:previous.registeredMissionPass,delta:this.game.stats.get(147)-sweep.raceStart};
      }
@@ -623,7 +641,7 @@ test(block!==undefined?'behavior block '+block:earlySweetChain?'INTRO2 and SWEET
    }
   },[id,sampleMs] as const);
   const sweetContactLaunch=contactLaunch?await enterSweetContact(13,62245,'SWEET1'):undefined;
-  const start=contactLaunch?await page.evaluate(()=>{
+  const start=cesarSave?await enterCesarRace(page,secondCesarRace):contactLaunch?await page.evaluate(()=>{
    const w=window as any,r=w.__game.missionForProfiling().runtime;
    w.__sweep.thread=r.active.find(({thread}:any)=>thread.name==='SWEET1'&&thread.thisMustBeTheOnlyMissionRunning)?.thread;
    return !!w.__sweep.thread;
@@ -1788,7 +1806,13 @@ test(block!==undefined?'behavior block '+block:earlySweetChain?'INTRO2 and SWEET
      const entity=m.peds.entity(handle);
      if(entity&&!entity.__healthWatched){
       let value=entity.health;entity.__healthWatched=true;
-      Object.defineProperty(entity,'health',{configurable:true,get:()=>value,set:(v:number)=>{if(v<value)entity.__healthDrop=`${value}->${v} at ${(new Error().stack??'').split('\n').slice(2,6).map((l:string)=>l.trim().replace(/https?:\/\/[^/]+\//,'').replace(/\?[^:]*/,'')).join(' < ')}`;value=v;}});
+      Object.defineProperty(entity,'health',{configurable:true,get:()=>value,set:(v:number)=>{
+       if(v<value)entity.__healthDrop=`${value}->${v} at ${(new Error().stack??'').split('\n').slice(2,6).map((l:string)=>l.trim().replace(/https?:\/\/[^/]+\//,'').replace(/\?[^:]*/,'')).join(' < ')}`;
+       // The script can remove this actor before the next sample. Keep the
+       // fatal write and the damage call site even when cleanup is immediate.
+       if(value>0&&v<=0)console.log('sweep fatal hit '+local+' actor '+handle+' '+entity.__healthDrop);
+       value=v;
+      }});
      }
      if(hp[local]!==undefined&&health<hp[local]){
       const by=m.peds.entity(handle)?.lastDamagedBy,car=by?.car,ped=by?.ped;
@@ -1886,7 +1910,7 @@ test(block!==undefined?'behavior block '+block:earlySweetChain?'INTRO2 and SWEET
    game.cutscene.onPlayback=undefined;
    m.runtime.world.isCutsceneSkipButtonBeingPressed=s.readSkip;
    return {size:b.end-b.start,name,sites,skipped,gaveUp:m.gaveUp.slice(s.failureStart),
-    race:s.race,passDelta:game.stats.get(147)-s.passStart-(id===48&&s.race?.pass==='RACE07'&&s.race.delta===1?1:0),skipInput:s.skipInput,scenes:s.scenes,pending:game.cutscene.hasFinished?undefined:game.cutscene.name};
+    race:s.race,passDelta:game.stats.get(147)-s.passStart-(id===48&&['RACE07','RACE08'].includes(s.race?.pass)&&s.race.delta===1?1:0),skipInput:s.skipInput,scenes:s.scenes,pending:game.cutscene.hasFinished?undefined:game.cutscene.name};
   },id);
   // START_NEW_SCRIPT prepends the contact, but SCRIPT_NAME runs on its first scheduler pass.
   if(intro2Before&&ended&&!intro2ThreatBarber&&!intro2LeaveBarber)
@@ -1975,6 +1999,18 @@ test(block!==undefined?'behavior block '+block:earlySweetChain?'INTRO2 and SWEET
   const report=earlySweetChain?'early-sweet-chain':intro2ThreatBarber?'intro2-threat-barber':intro2LeaveBarber?'intro2-leave-barber':verifyIntro2?'intro2-replay':verifySweet2?'sweet2-replay':verifySweet1?'sweet1-replay':verifySweet3?'sweet3-replay':verifySmoke3?'smoke3-replay':traceSweet4?sweet4Standoff?'sweet4-standoff-trace':'sweet4-trace':nativeState?'native-state-sweep':'sweep';
   const reportPath=block!==undefined?join(behaviorDir!,block+'.report.json'):process.env.SWEEP_REPORT_PATH??(behaviorDir?join(behaviorDir,'report.json'):`artifacts/port/${report}.json`);
   mkdirSync(dirname(reportPath),{recursive:true});writeFileSync(reportPath,JSON.stringify({generated:new Date().toISOString(),seconds,results},null,1)+'\n');
+  if(cesarSave){
+   expect(result).toMatchObject({started:true,ended:true,passed:secondCesarRace?'BCES4_2':'BCESAR4',gaveUp:[],skipped:[],pageErrors:[]});
+   expect(race).toEqual({pass:secondCesarRace?'RACE08':'RACE07',delta:1});
+   expect(passDelta).toBe(1);
+   expect(scenes).toMatchObject((secondCesarRace?['BCESAR5','BCESA5W']:['BCESAR4','BCESA4W']).map(name=>({name,outcome:'finished'})));
+   await checkCesarResult(page,secondCesarRace);
+  }else if(secondCesarRace){
+   expect(result).toMatchObject({started:true,ended:true,passed:'BCES4_2',gaveUp:[],skipped:[],pageErrors:[]});
+   expect(race).toEqual({pass:'RACE08',delta:1});
+   expect(passDelta).toBe(1);
+   expect(scenes).toMatchObject([{name:'BCESAR5',outcome:'finished'},{name:'BCESA5W',outcome:'finished'}]);
+  }
   if(verifyAlignment)expect(alignment.issues,JSON.stringify(result.alignment)).toEqual([]);
   if(guns1Before&&guns1After&&process.env.SWEEP_REQUIRE_RYDER1_PASS==='1'){
    expect(result).toMatchObject({started:true,ended:true,passed:'RYDER_1',gaveUp:[],skipped:[],pageErrors:[]});

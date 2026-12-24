@@ -229,6 +229,9 @@ test('a scripted street location and its initial placement share one cooldown',(
   expect(armour).toBe(0);expect(reports).toEqual(['script:8']);
   sim.player.position={x:50,y:5,z:-20};pickups.step(37);
   sim.player.position=at(site);pickups.step(1/60);
+  expect(armour).toBe(0);expect(reports).toEqual(['script:8']);
+  sim.player.position={x:50,y:5,z:-20};pickups.step(322);
+  sim.player.position=at(site);pickups.step(1/60);
   expect(armour).toBe(100);expect(reports).toEqual(['script:8','script:8']);
   expect(pickups.collected.size).toBe(0);
  }finally{pickups.dispose();sim.dispose();}
@@ -243,12 +246,82 @@ test.each([2,15])('the map and live script give one weapon per street cooldown (
   sim.player.position=at(site);
   for(let i=0;i<12;i++)pickups.step(1/30);
   expect(given).toEqual([[22,35]]);
-  sim.player.position={x:2515,y:14,z:1630};pickups.step(37);
+  sim.player.position={x:2515,y:14,z:1630};pickups.step(type===2?31:361);
   sim.player.position=at(site);pickups.step(1/30);
   expect(given).toEqual([[22,35],[22,35]]);
   pickups.removeGenerated('script:231');
-  sim.player.position={x:2515,y:14,z:1630};pickups.step(37);
+  sim.player.position={x:2515,y:14,z:1630};pickups.step(type===2?31:361);
   sim.player.position=at(site);pickups.step(1/30);
   expect(given).toHaveLength(2);
+ }finally{pickups.dispose();sim.dispose();}
+});
+
+
+test.each([
+ {type:2,category:'weapon',seconds:30},
+ {type:2,category:'bribe',seconds:30},
+ {type:15,category:'bribe',seconds:300},
+ {type:15,category:'weapon',seconds:360},
+] as const)('street $category (type $type) waits strictly past $seconds seconds and ten horizontal units',({type,category,seconds})=>{
+ const sim=new Simulation();let wanted=2;
+ const reports:string[]=[];
+ const pickups=new WorldPickups(sim,new Scene(),'street:',{
+  weaponForModel:()=>22,giveWeapon:()=>true,wantedLevel:()=>wanted,setWantedLevel(level){wanted=level;},
+  armour:()=>0,setArmour(){},onCollect:item=>reports.push(item.id),
+ });
+ const site=gun({id:'street',type,category,...(category==='bribe'?{modelId:1247,model:'bribe'}:{})});
+ try{
+  pickups.setPickups([site]);
+  sim.player.position=at(site);pickups.step(0);
+  expect(reports).toEqual(['street']);
+  sim.player.position={x:21,y:5,z:-20};
+  pickups.step(seconds-1);expect(pickups.snapshot().active).toBe(0);
+  pickups.step(1);expect(pickups.snapshot().active).toBe(0);
+  // Another floor at the same coordinates, then exactly ten units away.
+  sim.player.position={x:10,y:25,z:-20};pickups.step(1/30);
+  expect(pickups.snapshot().active).toBe(0);
+  sim.player.position={x:16,y:5,z:-28};pickups.step(1/30);
+  expect(pickups.snapshot().active).toBe(0);
+  sim.player.position={x:16,y:5,z:-28.01};pickups.step(1/30);
+  expect(pickups.snapshot().active).toBe(1);
+  sim.player.position=at(site);pickups.step(1/30);
+  expect(reports).toEqual(['street','street']);
+  expect(wanted).toBe(category==='bribe'?0:2);
+ }finally{pickups.dispose();sim.dispose();}
+});
+
+test('a six-hour save advances a slow weapon timer but still requires leaving the area',()=>{
+ const {sim,pickups,given}=setup({weapon:0,ammo:0});
+ const site=gun({type:15,ammo:35});
+ try{
+  pickups.setPickups([site]);
+  sim.player.position=at(site);pickups.step(1/30);
+  pickups.passTime(6*60);pickups.step(1/30);
+  expect(given).toEqual([[22,35]]);
+  sim.player.position={x:21,y:5,z:-20};pickups.step(1/30);
+  sim.player.position=at(site);pickups.step(1/30);
+  expect(given).toEqual([[22,35],[22,35]]);
+ }finally{pickups.dispose();sim.dispose();}
+});
+
+test('a late script handle inherits the street bribe timer without removing a second star',()=>{
+ const sim=new Simulation(),reports:string[]=[];let wanted=2;
+ const pickups=new WorldPickups(sim,new Scene(),'bribe:',{
+  weaponForModel:()=>undefined,giveWeapon:()=>false,wantedLevel:()=>wanted,setWantedLevel(level){wanted=level;},
+  armour:()=>0,setArmour(){},onCollect:item=>reports.push(item.id),
+ });
+ const site=gun({id:'bribe',type:15,category:'bribe',modelId:1247,model:'bribe'});
+ try{
+  pickups.setPickups([site]);sim.player.position=at(site);pickups.step(0);
+  expect(wanted).toBe(1);
+  pickups.generate({...site,id:'script:8',section:'script'},Infinity);
+  pickups.step(1);
+  expect(wanted).toBe(1);
+  expect(pickups.snapshot()).toMatchObject({pickups:1,active:0});
+  sim.player.position={x:33,y:5,z:-20};pickups.step(299);
+  expect(pickups.snapshot().active).toBe(0);
+  pickups.step(1/30);sim.player.position=at(site);pickups.step(1/30);
+  expect(wanted).toBe(0);
+  expect(reports).toEqual(['bribe','script:8']);
  }finally{pickups.dispose();sim.dispose();}
 });

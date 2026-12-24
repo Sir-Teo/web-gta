@@ -1,4 +1,5 @@
-import {inFireArea,inFireRange,type ScriptFireRecord} from './fireQueries';
+import {nativeDistanceSquared} from '../core/nativeDistance';
+import {fireGenerations,MAX_FIRE_GENERATIONS,inFireArea,inFireRange,type ScriptFireRecord} from './fireQueries';
 /* CFire and CFireManager, pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166
  * (Fire.cpp, FireManager.cpp). A pool of 60 fires, each either at a world position or
  * attached to a ped, the player, a vehicle or an object. Fires set the player alight
@@ -8,8 +9,7 @@ import {inFireArea,inFireRange,type ScriptFireRecord} from './fireQueries';
 
 type V3={x:number;y:number;z:number};
 export const MAX_NUM_FIRES=60;
-/** (uint8)m_nMaxFireGenerationsAllowed: 999'999 truncated to a byte. */
-export const MAX_FIRE_GENERATIONS=999999&0xff;
+export {MAX_FIRE_GENERATIONS};
 
 export type FireTarget={kind:'ped'|'vehicle'|'object';key:unknown}|{kind:'player';key:unknown};
 export class NativeFire {
@@ -25,10 +25,13 @@ export class NativeFire {
 }
 
 /** What CFire::ProcessFire reads from and does to the world. */
-export interface FireWorld {
- nowMs:number;timeStep:number;
- /** CGeneral::GetRandomNumber() / RAND_MAX in [0, 1). */
- random:()=>number;
+interface FireSurface {
+ nowMs:number;random:()=>number;
+ groundBelow?:(point:V3,depth:number)=>number|undefined;
+ waterLevel?:(x:number,y:number)=>number|undefined;
+}
+export interface FireWorld extends FireSurface {
+ timeStep:number;
  /** A burning target's position, or undefined once it no longer exists. */
  targetPosition:(target:FireTarget)=>V3|undefined;
  /** Peds: dead or dying (the fire sits a unit lower). */
@@ -56,6 +59,7 @@ export interface FireWorld {
 }
 
 export class NativeFireManager {
+ maxGenerations=MAX_FIRE_GENERATIONS;
  readonly fires=Array.from({length:MAX_NUM_FIRES},()=>new NativeFire());
  /** CFire::ExtinguishWithWater's two prt_smokeII_3_expand puffs (native position and upward speed). */
  onSteam?:(position:V3,rise:number)=>void;
@@ -68,7 +72,7 @@ export class NativeFireManager {
  startFire(position:V3,timeToBurnMs:number,generations:number,world:{nowMs:number;random:()=>number;underwater?:boolean},creator?:unknown){
   if(world.underwater)return undefined;
   const fire=this.free();if(!fire)return undefined;
-  Object.assign(fire,{active:true,script:false,beingExtinguished:false,firstGeneration:true,target:undefined,creator,generations:Math.min(MAX_FIRE_GENERATIONS,generations),strength:1,removalDistance:60,position:{...position}});
+  Object.assign(fire,{active:true,script:false,beingExtinguished:false,firstGeneration:true,target:undefined,creator,generations:fireGenerations(generations,this.maxGenerations),strength:1,removalDistance:60,position:{...position}});
   fire.timeToBurn=world.nowMs+Math.trunc((1+.3*world.random())*timeToBurnMs);fire.fxSerial++;
   return fire;
  }
@@ -84,7 +88,7 @@ export class NativeFireManager {
    if(wanted.has(key)){if(fire.script&&fire.active)continue;out.push(key);wanted.delete(key);}
    // ExtinguishPoint can already have released this slot to an ordinary fire.
    if(fire.script){fire.script=false;fire.extinguish();}
-   this.scripted.delete(key);this.scriptStrength.delete(key);
+   this.scripted.delete(key);this.scriptState.delete(key);
   }
   for(const record of records){
    if(!wanted.has(record.key))continue;
@@ -98,7 +102,7 @@ export class NativeFireManager {
     if(!free){out.push(record.key);continue;}
     free.extinguish();
     Object.assign(free,{active:true,script:true,beingExtinguished:false,firstGeneration:true,target,
-     creator:undefined,removalDistance:60,timeToBurn:0});
+     creator:undefined,removalDistance:60,timeToBurn:0,generations:record.generations,position:{...record.position}});
     free.fxSerial++;this.scripted.set(record.key,free);fire=free;
    }
    // An entity may finish streaming after the first sync.
@@ -106,15 +110,16 @@ export class NativeFireManager {
     if(target)this.fireOn(target.key)?.extinguish();
     fire.target=target;
    }
-   // ProcessFire keeps a fire on its entity (a car's burns at its front light), so only one on the ground, or one it has
-   // yet to place, stands where the record says. Moving it back each step would put it where no water finds it.
-   if(!target||placed!==target.key)fire.position={...record.position};
-   // The strength follows the record only when the script's changes: water weakens the fire in between.
-   if(this.scriptStrength.get(record.key)!==record.strength){
+   // Only replay changes from the script. Merges move the survivor and lower its generation
+   // count, attached fires follow their targets and water weakens the live flame.
+   const previous=this.scriptState.get(record.key);
+   if(target?placed!==target.key:!previous||dist2(previous.position,record.position)!==0)fire.position={...record.position};
+   if(previous?.generations!==record.generations)fire.generations=record.generations;
+   if(previous?.strength!==record.strength){
     if(Math.trunc(fire.strength)!==Math.trunc(record.strength))fire.fxSerial++;
-    fire.strength=record.strength;this.scriptStrength.set(record.key,record.strength);
+    fire.strength=record.strength;
    }
-   fire.generations=record.generations;
+   this.scriptState.set(record.key,record);
   }
   return out;
  }
@@ -122,20 +127,23 @@ export class NativeFireManager {
   * Script ignition starts with a zero burn timer. ProcessFire now owns decay. */
  releaseScriptFires(records:readonly ScriptFireRecord[]){
   this.syncScriptFires(records);
-  for(const fire of this.scripted.values()){
-   fire.script=false;
-  }
-  this.scripted.clear();this.scriptStrength.clear();
+  for(const fire of this.fires)fire.script=false;
+  this.scripted.clear();this.scriptState.clear();
+ }
+ removeAllScriptFires(){
+  // Descendants inherit script ownership but have no SCM handle of their own.
+  for(const fire of this.fires)if(fire.script){fire.script=false;fire.extinguish();}
+  this.scripted.clear();this.scriptState.clear();
  }
  private readonly scripted=new Map<number,NativeFire>();
- private readonly scriptStrength=new Map<number,number>();
+ private readonly scriptState=new Map<number,ScriptFireRecord>();
  /** CFireManager::StartFire on an entity (0x53A050). */
  startFireOn(target:FireTarget,position:V3,lifetimeMs:number,generations:number,world:{nowMs:number;random:()=>number},creator?:unknown,options:{fireproof?:boolean;inControl?:boolean;engineDamaged?:boolean}={}){
   if(this.fireOn(target.key)||options.fireproof)return undefined;
   if((target.kind==='ped'||target.kind==='player')&&options.inControl===false)return undefined;
   if(target.kind==='vehicle'&&options.engineDamaged)return undefined;
   const fire=this.free();if(!fire)return undefined;
-  Object.assign(fire,{active:true,script:false,beingExtinguished:false,firstGeneration:true,target,creator,generations:Math.min(MAX_FIRE_GENERATIONS,generations),strength:1,removalDistance:60,position:{...position}});
+  Object.assign(fire,{active:true,script:false,beingExtinguished:false,firstGeneration:true,target,creator,generations:fireGenerations(generations,this.maxGenerations),strength:1,removalDistance:60,position:{...position}});
   // Integer GetRandomNumberInRange(0, 1000) is [0, 999].
   const extra=target.kind==='player'?0:Math.trunc(999*world.random());
   fire.timeToBurn=world.nowMs+(target.kind==='player'?2333:target.kind==='vehicle'?extra+3000:extra+lifetimeMs);
@@ -174,8 +182,29 @@ export class NativeFireManager {
   }
   return any;
  }
+ // CCreepingFire uses a wrapped 32 x 32 grid. Zero is ready to burn.
+ private readonly burnt=new Uint8Array(32*32);
+ tryCreepingFire(point:V3,depth:number,generations:number,script:boolean,world:FireSurface){
+  const index=(point.x&31)*32+(point.y&31);
+  if(this.burnt[index]||!world.groundBelow)return;
+  let free=0;
+  for(const fire of this.fires)if(!fire.active&&++free===6)break;
+  if(free<6)return;
+  const z=world.groundBelow(point,depth);
+  if(z===undefined)return;
+  // The cell is marked on contact, even if StartFire then rejects a submerged spot.
+  this.burnt[index]=6;
+  const water=world.waterLevel?.(point.x,point.y);
+  if(water!==undefined&&z<water)return;
+  const fire=this.startFire({...point,z},20000,generations,world);
+  if(fire){fire.firstGeneration=false;fire.script=script;}
+  return fire;
+ }
  /** CFireManager::Update: CFire::ProcessFire for every active fire. Returns the targets newly set alight. */
  update(world:FireWorld){
+  const frame=this.frameCounter(),index=(frame&31)*32+((frame>>5)&31);
+  const status=this.burnt[index];
+  if(status)this.burnt[index]=status===4?0:status-1;
   const ignited:{target:FireTarget;creator?:unknown}[]=[];
   for(const fire of this.fires)if(fire.active)this.process(fire,world,ignited);
   return ignited;
@@ -199,7 +228,7 @@ export class NativeFireManager {
   }
   if(!target||target.kind!=='vehicle'){
    const player=world.ignitablePlayer?.();
-   if(player&&dist2(player.position,fire.position)<1.2){
+   if(player&&nativeDistanceSquared(player.position,fire.position)<Math.fround(1.2)){
     const lit=this.startFireOn({kind:'player',key:player.key},player.position,7000,100,world,fire.creator);
     if(lit)ignited.push({target:{kind:'player',key:player.key},creator:fire.creator});
    }
@@ -218,21 +247,26 @@ export class NativeFireManager {
    }
   }
   if(world.damageObjects&&Math.trunc(world.random()*32768)%4===0)world.damageObjects(fire.position,3,world.timeStep*24);
-  // CCreepingFire::TryToStartFireAtCoors never starts a fire: its status table starts at zero.
+  if(world.groundBelow&&fire.generations>0&&Math.trunc(world.random()*128)===0&&this.active.length<25){
+   const x=world.random()*2-1,y=world.random()*2-1,length=Math.hypot(x,y),distance=2+world.random();
+   const p=fire.position;
+   this.tryCreepingFire({x:p.x+distance*(length?x/length:1),y:p.y+distance*(length?y/length:0),z:p.z+2},
+    10,fire.generations-1,fire.script,world);
+  }
   if(fire.strength<=2&&fire.generations&&Math.trunc(world.random()*16)===0){
    const nearby=this.fires[Math.trunc(world.random()*MAX_NUM_FIRES)];
    if(nearby!==fire&&nearby.active&&!nearby.script&&nearby.strength<=1&&Math.sqrt(dist2(nearby.position,fire.position))<3.5){
-    nearby.position={x:nearby.position.x*.3+fire.position.x*.7,y:nearby.position.y*.3+fire.position.y*.7,z:nearby.position.z*.3+fire.position.z*.7};
+    fire.position={x:nearby.position.x*.3+fire.position.x*.7,y:nearby.position.y*.3+fire.position.y*.7,z:nearby.position.z*.3+fire.position.z*.7};
     fire.strength+=1;fire.timeToBurn=Math.max(fire.timeToBurn,world.nowMs+7000);fire.fxSerial++;
-    fire.generations=Math.max(fire.generations,nearby.generations);nearby.extinguish();
+    fire.generations=Math.min(fire.generations,nearby.generations);nearby.extinguish();
    }
   }
-  const burning=world.nowMs<fire.timeToBurn&&Math.sqrt(dist2(world.cameraPosition,fire.position))<fire.removalDistance;
+  const burning=world.nowMs<fire.timeToBurn&&Math.hypot(world.cameraPosition.x-fire.position.x,world.cameraPosition.y-fire.position.y)<fire.removalDistance;
   if(fire.script||burning)return;
   if(fire.strength<=1)fire.extinguish();
   else{fire.strength-=1;fire.timeToBurn=world.nowMs+7000;fire.fxSerial++;}
  }
- clear(){this.scripted.clear();this.scriptStrength.clear();for(const f of this.fires){f.extinguish();f.script=false;}}
+ clear(){this.burnt.fill(0);this.scripted.clear();this.scriptState.clear();for(const f of this.fires){f.extinguish();f.script=false;}}
 }
 const dist2=(a:V3,b:V3)=>(a.x-b.x)**2+(a.y-b.y)**2+(a.z-b.z)**2;
 

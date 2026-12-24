@@ -32,15 +32,34 @@ test('asset revenue links to its nearest for-sale property',()=>{
  expect(linkRevenue(revenue,[disc({position:[900,0,0],price:1})])).toBeUndefined();
 });
 
+test('an airstrip offer waits for an active collect input before spending cash',()=>{
+ const sale=disc({position:[426.375,2530.625,16],price:80000,text:'PROP_3'});
+ const {sim,pickups,messages}=setup();
+ try{
+  pickups.setPickups([sale]);sim.money=175492;sim.player.health=100;
+  sim.player.position={x:0,y:0,z:0};
+  pickups.collectJustDown();
+  for(let frame=0;frame<6;frame++)pickups.step(1/30);
+  sim.player.position=at(sale);
+  for(let frame=0;frame<12;frame++)pickups.step(1/30);
+  expect(sim.money).toBe(175492);
+  expect(pickups.collected.has(sale.id)).toBe(false);
+  expect(messages).toHaveLength(1);expect(messages[0]).toContain('80000');
+  pickups.collectJustDown();pickups.step(1/30);pickups.step(1/30);
+  expect(sim.money).toBe(95492);
+  expect(pickups.collected.has(sale.id)).toBe(true);
+ }finally{pickups.dispose();sim.dispose();}
+});
+
 test('properties buy with cash, refuse without, and persist as owned',()=>{
  const sale=disc({position:[10,20,5],price:30000});
  const {sim,pickups,messages}=setup();
  try{
   pickups.setPickups([sale]);
   sim.money=1000;sim.player.position=at(sale);sim.player.health=100;
-  pickups.step(1/60);
+  pickups.collectJustDown();pickups.step(1/60);
   expect(sim.money).toBe(1000);expect(messages).toEqual(['Not enough cash · $30000']);
-  sim.money=50000;pickups.step(1/60);
+  sim.money=50000;pickups.collectJustDown();pickups.step(1/60);
   expect(sim.money).toBe(20000);expect(messages.at(-1)).toBe('Property purchased · -$30000');
   expect(pickups.snapshot().active).toBe(0);
   // Owned properties stay collected across sessions.
@@ -61,10 +80,10 @@ test('a property is not for sale during a mission',()=>{
  try{
   pickups.setPickups([sale]);
   sim.money=50000;sim.player.position=at(sale);sim.player.health=100;
-  pickups.step(1/60);
+  pickups.collectJustDown();pickups.step(1/60);
   expect(sim.money).toBe(50000);expect(messages).toHaveLength(1);expect(messages[0]).not.toContain('purchased');
   expect(pickups.snapshot().active).toBe(1);
-  onMission=false;pickups.passTime(4);pickups.step(1/60);
+  onMission=false;pickups.passTime(4);pickups.collectJustDown();pickups.step(1/60);
   expect(sim.money).toBe(20000);
  }finally{pickups.dispose();sim.dispose();}
 });
@@ -79,7 +98,7 @@ test('revenue accrues only for owned assets and pays out on touch',()=>{
   sim.timeMinutes=600;pickups.step(1/60);pickups.step(1/60);
   expect(messages).toEqual([]);
   // Buying starts the accrual clock without backpay.
-  sim.money=50000;sim.player.position=at(sale);pickups.step(1/60);
+  sim.money=50000;sim.player.position=at(sale);pickups.collectJustDown();pickups.step(1/60);
   expect(pickups.collected.has('test:prop')).toBe(true);
   // CPickup::Update: a day's takings (100) every 1,440,000 ms of play, only while the player is over 10 units off.
   sim.player.position={x:sim.player.position.x+40,y:sim.player.position.y,z:sim.player.position.z};pickups.step(720);

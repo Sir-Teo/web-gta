@@ -9,7 +9,7 @@ export function playerSeatHeadHit(target:{body:{handle:number};head:V3;canBeShot
  return occupantHeadHit(from,direction,[{x:target.head.x,y:target.head.y+OCCUPANT_HEAD_LIFT,z:target.head.z}],range);
 }
 /** CWorld's direct biker collision reaches CJ's current animated body before the first world/tyre hit. The host
- * supplies this model only for its existing motorcycle/bicycle rider class; ordinary cars need the head handoff. */
+ * supplies the current pose on bikes, quads and tractors. Ordinary cars use the head handoff. */
 export function playerBikeHit(target:{body:{handle:number};canBeShot:boolean;spheres:()=>readonly PedHitSphere[]}|undefined,from:V3,direction:V3,range:number,own:unknown){
  if(!target||!target.canBeShot||ownBody(own)===target.body.handle)return undefined;
  return pedSphereHit(from,direction,range,target.spheres());

@@ -1,5 +1,5 @@
 import {expect,test} from 'vitest';
-import {controlsOffSpeedScale,rawSteerTowards,steerFraction} from '../src/simulation/nativeQuadSteer';
+import {controlsOffSpeedScale,dampQuadTurn,rawSteerTowards,steerFraction} from '../src/simulation/nativeQuadSteer';
 import {nativePedals} from '../src/simulation/nativePedals';
 
 // CAutomobile::ProcessControlInputs, which the quad shares with cars.
@@ -19,4 +19,15 @@ test('the reverse button brakes a quad rolling forward and reverses one that has
 });
 test('CAutomobile::ProcessControl holds the player\'s quad to 0.28 units a frame with the controls off',()=>{
  expect(controlsOffSpeedScale(10)).toBe(1);expect(controlsOffSpeedScale(28)).toBeCloseTo(.5,6);
+});
+
+test('quad damping follows local pitch and roll while leaving yaw alone',()=>{
+ const contact={frontLeft:.5,rearLeft:.5,frontRight:.5,rearRight:.5},targets={wheelie:.7,stoppie:-.57};
+ const turn={x:.2,y:-.1,z:.3},right={x:0,y:1,z:0},forward={x:-1,y:0,z:0};
+ const out=dampQuadTurn(turn,right,forward,1,contact,contact,targets);
+ expect(out.y).toBeCloseTo(-.1*.995/1.005,9);expect(out.x).toBeCloseTo(.2*.995/1.04,9);
+ expect(out.z).toBe(.3);
+ const raised={...contact,frontLeft:1,frontRight:1},uphill={x:-.8,y:0,z:.6};
+ const wheelie=dampQuadTurn(turn,right,uphill,1,raised,contact,targets);
+ expect(wheelie.y).toBeCloseTo(-.1*.97/1.00995,9);
 });

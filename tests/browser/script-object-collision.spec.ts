@@ -1,5 +1,41 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
+
+test('detached dynamite coasts with collision off and falls again when it is enabled',async({page})=>{
+ test.setTimeout(90000);
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>(window as any).__game.sim.player.grounded);
+ const handle=await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.missionForProfiling().runtime.world.pedPosition(1);
+  return g.missionForProfiling().runtime.game.objects.create('dynamite',{x:p.x+3,y:p.y,z:p.z+9},{external:false,missionCleanup:false}).handle;
+ });
+ await page.waitForFunction(h=>(window as any).__game.scriptObjectViews().bodyOf(h)?.numColliders()>0,handle);
+ const start=await page.evaluate(h=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime,objects=r.game.objects;
+  const p=objects.at(h).position,box=objects.create('dyno_box_b',{...p},{external:false,missionCleanup:false});
+  const zero={x:0,y:0,z:0};
+  objects.setVelocity(box.handle,{x:2,y:0,z:0});
+  objects.attach(h,'object',box.handle,zero,zero);
+  objects.setUsesCollision(h,false);
+  r.world.detachObject(h,0,0,0,false);
+  return {...p,at:g.gameTimeMs()};
+ },handle);
+ const read=()=>page.evaluate(h=>{
+  const g=(window as any).__game,o=g.missionForProfiling().runtime.game.objects.at(h);
+  return {...o.position,velocity:o.velocity,at:g.gameTimeMs()};
+ },handle);
+ await expect.poll(async()=>(await read()).at).toBeGreaterThan(start.at+600);
+ const moved=await read();
+ expect(moved.x).toBeGreaterThan(start.x+.4);
+ expect(moved.z).toBeCloseTo(start.z,3);
+ expect(moved.velocity.z).toBe(0);
+ await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.game.objects.setUsesCollision(h,true),handle);
+ await expect.poll(async()=>(await read()).z).toBeLessThan(start.z-1);
+ expect(errors).toEqual([]);
+});
+
 /** A script object is a CPhysical the world collides with: its model's COL stands where the record puts it, moves
  * with the record, goes when the script turns its collision off, and a blast ObjectDamages it (a cardboard box,
  * OBJECT.DAT effect 20, smashes: hidden, collision off, HAS_OBJECT_BEEN_DAMAGED). */

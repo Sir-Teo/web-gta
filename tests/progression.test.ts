@@ -1,5 +1,6 @@
 import {beforeAll,expect,test} from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
+import {GARAGE_DOOR_OPEN,GARAGE_DOOR_CLOSING,GARAGE_DOOR_OPENING} from '../src/engine/ScmGarages';
 import {Progression} from '../src/simulation/Progression';
 import {Simulation} from '../src/simulation/Simulation';
 import {WeaponInventory} from '../src/weapons/Inventory';
@@ -605,6 +606,37 @@ test("the safehouse garages' kept cars (CGarages::aCarsInSafeHouse) go into the 
  expect(new Progression(new WeaponInventory(),sim,storage).storedCars[0]).toEqual([null,null,null,null]);
 }finally{sim.dispose();}});
 
+test('background saves read parked cars without closing the garage, clearing blockers or changing a checkpoint',()=>{
+ const sim=new Simulation();
+ try{
+  let raw:string|null=null,reject=false,removed=0;
+  const storage={getItem:()=>raw,setItem:(_:string,value:string)=>{if(reject)throw Error('quota');raw=value;}};
+  const p=new Progression(new WeaponInventory(),sim,storage),runtime=new ScmRuntime(new Uint8Array(8192));
+  const garages=runtime.game.garages;
+  garages.load([{name:'safe',type:16,corner:[0,0,0],front:[10,0],far:[0,10,5],flags:0}]);
+  garages.storedCars=p.storedCars;
+  p.bindScriptProgress(runtime);
+  let model=560;
+  garages.hideouts={playerCentre:()=>[5,-2,1],playerVehicle:()=>undefined,playerOutside:()=>true,carsInside:()=>1,carBlockingDoor:()=>true,
+   planCarStorage:()=>({kept:[{model,position:[4,5,1],forward:[0,100,0],colours:[11,3,6,7],flags:128,nitroBoosts:9}],remove:()=>{removed++;}})};
+  const garage=garages.garages[0],load=()=>new Progression(new WeaponInventory(),sim,storage);
+  for(const state of [GARAGE_DOOR_OPENING,GARAGE_DOOR_OPEN,GARAGE_DOOR_CLOSING]){
+   garage.doorState=state;
+   expect(p.save()).toBe(true);
+   expect(load().storedCars[0][0]?.model).toBe(model++);
+   expect(garage.doorState).toBe(state);expect(garages.storedCount(garage)).toBe(0);
+  }
+  reject=true;expect(p.save()).toBe(false);
+  expect(load().storedCars[0][0]?.model).toBe(562);
+  reject=false;
+  const prepared=garages.prepareHideoutSave();model=400;
+  expect(p.save({location:{x:1,y:2,z:3,heading:0,timeMinutes:600},storedCars:prepared.storedCars})).toBe(true);
+  expect(load().storedCars[0][0]?.model).toBe(563);
+  expect(removed).toBe(0);
+  prepared.commit();expect(removed).toBe(1);
+ }finally{sim.dispose();}
+});
+
 test('only permanent rewards survive save, early autosave and a new script runtime',()=>{
  const sim=new Simulation();
  try{
@@ -1005,4 +1037,31 @@ test('restoring the first safehouse retains INTRO shop closures and reopens the 
  expect(doors.get('CARLS')).toBe(true);
  expect(doors.get('AMMUN1')).toBe(false);
  expect(doors.get('BARBERS')).toBe(false);
+});
+
+test('photograph history survives save binding independently of collectible snapshots',()=>{
+ const sim=new Simulation();
+ try{
+  let raw=JSON.stringify({version:1});
+  const storage={getItem:()=>raw,setItem:(_:string,value:string)=>{raw=value;}};
+  const first=new Progression(new WeaponInventory(),sim,storage),game=new ScmGameState();
+  game.stats.set(166,7); // already restored from a campaign
+  game.stats.set(231,3);
+  first.bindHistoryStats(game.stats);
+  game.stats.increment(166,1);
+  first.bindHistoryStats(game.stats);
+  expect(game.stats.get(166)).toBe(8);
+  expect(game.stats.get(231)).toBe(3);
+  expect(first.save()).toBe(true);
+  const reload=()=>{
+   const progress=new Progression(new WeaponInventory(),sim,storage),next=new ScmGameState();
+   progress.bindHistoryStats(next.stats);
+   return next.stats.get(166);
+  };
+  expect(reload()).toBe(8);
+  for(const photographsTaken of [undefined,-1,1.5,'12',2147483648]){
+   raw=JSON.stringify({version:1,photographsTaken});
+   expect(reload()).toBe(0);
+  }
+ }finally{sim.dispose();}
 });

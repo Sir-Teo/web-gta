@@ -170,7 +170,7 @@ export class WorldBoat extends DrivableVehicle {
   if(!this.playerAboardOrTouching())return `Get onto the ${this.name} first.`;
   return '';
  }
- private playerAboardOrTouching(){
+ playerAboardOrTouching(){
   const p=this.sim.player.position,handle=this.body.handle;
   const under=this.sim.world.castRay(new RAPIER.Ray({x:p.x,y:p.y+.3,z:p.z},{x:0,y:-1,z:0}),.8,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,this.sim.playerBody);
   if(under?.collider.parent()?.handle===handle)return true;

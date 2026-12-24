@@ -1,7 +1,7 @@
 import {expect,test} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {readWeaponData,nativeWeaponInfo,nativeWeaponReloadMs} from '../src/weapons/weaponData';
-import {stepNpcCommandBurst,stepNpcGun,npcBurstLength,npcBurstPause,npcShotEnd,shotgunPelletCount,shotgunPelletOffset,type NpcGunState} from '../src/simulation/npcGun';
+import {stepNpcCommandBurst,stepNpcGun,npcBurstLength,npcBurstPause,npcShotEnd,shotgunPelletCount,shotgunPelletOffset,shotgunPelletFrame,type NpcGunState} from '../src/simulation/npcGun';
 const data=readWeaponData(readFileSync('public/play/world/files/data/weapon.dat','utf8'));
 test('NPC shots cross native fire markers, consume magazines and pause for reload',()=>{
  const info=nativeWeaponInfo(data,22,3)!,state:NpcGunState={time:0,rounds:2,reload:0,active:false};
@@ -99,6 +99,17 @@ test('FireInstantHit sends an AI round to the weapon\'s range, its end moved by 
  const shotgun=nativeWeaponInfo(data,25,1)!;
  expect(npcShotEnd(from,{x:0,y:1,z:-10},shotgun,60,{},edge).x).toBeCloseTo(0,6);
 });
+test('steep shotgun patterns stay perpendicular to the shot and rotate with the shooter',()=>{
+ const dot=(a:{x:number;y:number;z:number},b:typeof a)=>a.x*b.x+a.y*b.y+a.z*b.z;
+ for(const direction of [{x:0,y:1,z:0},{x:0,y:-1,z:0},{x:.2,y:Math.sqrt(.95),z:.1},{x:0,y:0,z:-1}]){
+  const {right,up}=shotgunPelletFrame(direction,.78);
+  expect(dot(right,right)).toBeCloseTo(1);expect(dot(up,up)).toBeCloseTo(1);
+  expect(dot(direction,right)).toBeCloseTo(0);expect(dot(direction,up)).toBeCloseTo(0);expect(dot(right,up)).toBeCloseTo(0);
+ }
+ const vertical={x:0,y:1,z:0};
+ expect(dot(shotgunPelletFrame(vertical,0).right,shotgunPelletFrame(vertical,Math.PI/2).right)).toBeCloseTo(0);
+});
+
 test('SetUpPelletCol: eight pellets for the SPAS 12, fifteen for the other shotguns, between a fifth and the whole depth off',()=>{
  expect([shotgunPelletCount(25),shotgunPelletCount(26),shotgunPelletCount(27)]).toEqual([15,15,8]);
  for(const r of [0,.25,.5,.999]){const o=shotgunPelletOffset(2,()=>r),d=Math.hypot(o.across,o.up);expect(d).toBeGreaterThanOrEqual(.4-1e-9);expect(d).toBeLessThanOrEqual(2+1e-9);}

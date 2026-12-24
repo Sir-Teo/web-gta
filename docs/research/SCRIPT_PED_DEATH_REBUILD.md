@@ -36,7 +36,7 @@ Six added unit checks cover world-killed and script-killed rebuilds, pending dea
 revival, retained rider allocation, held/stale/missing death clips and corpse pose/collider restoration.
 The browser executes CASINO1's original die-and-detach pair, verifies a seated scripted death stays
 allocated, and transfers an actual vehicle-explosion corpse onto the street with zero health,
-scorched uniforms and a visible held pose. Full CASINO1 completion remains unverified.
+scorched uniforms and a visible held pose. A later [assisted CASINO1 replay](FENDER_KETCHUP.md) completed the success branch.
 
 ## Direct on-foot script death (October 26, 2026)
 

@@ -39,14 +39,47 @@ Constants read directly from the executable: `0x1005908a0` = 50, `0x10058c95c` =
 `0x10058fdc4` = 600, `0x100592e0c` = -300. The probability uses iOS's 31-bit `rand`, not the 15-bit random helper
 some other routines use. `nativePlaneAI.ts` exposes this random input for deterministic tests.
 
+## Close passes in N.O.E.
+
+The two player pursuit commands have different steering rules. The PC and
+Android mission scripts each contain a single use of each command.
+
+| Mission | PC offset | Android offset | Pilot behavior |
+| --- | ---: | ---: | --- |
+| DESERT6 | 1976596 | 2028753 | Attack the player, with temporary maneuvers against planes |
+| MANSIO2 | 2491170 | 2543008 | Dogfight with a possible diversion to a saved point |
+
+[PC attack dispatch](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/carctrl.cpp#L8084-L8103)
+and Android `0x3d8a58–0x3d8a98` steer toward the predicted target, then
+check the current vehicle's appearance. Only appearance 5 can trigger
+a maneuver. The [move selection](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/carctrl.cpp#L7956-L8025)
+at `0x3dc008` uses current separation, strictly under 70 m in 3D and
+15 m vertically. The attack plane must be ahead of the target's nose.
+For a pull-up the dot product must exceed 0.7. An active maneuver prevents
+another draw. The Android branch samples once per eligible update.
+
+| Low byte | Action | Base time | Added random milliseconds |
+| ---: | --- | ---: | ---: |
+| 12 | Straight | 1500 ms | 0–1023 |
+| 13 | Sharp left | 700 ms | 0–511 |
+| 14 | Sharp right | 700 ms | 0–511 |
+| 15 | Pull up | 3000 ms | 0–2047 |
+
+The steering change starts on the next update. The steering loop clears
+the action after the deadline (PC lines 5355–5364). A pull-up ends early
+below 20 on the native forward speed scale. The [pilot tests](../../tests/plane-ai.test.ts)
+check every branch. The [browser test](../../tests/browser/script-plane-pursuit.spec.ts)
+forces the climb draw with a moving target. It checks the car, helicopter,
+opposite heading and dogfight exclusions.
+
 ## Verification and remaining work
 
 - `tests/plane-ai.test.ts` covers pursuit, the breakaway destination, holding it while the target moves,
   clearing within 50 regardless of height, next-frame transition, missing targets and the exact random mark.
 - `tests/browser/script-plane-goto.spec.ts` checks command-to-engine wiring, crash-mission preservation and a live
   plane turning toward the player. The browser pursuit leg fixes the random input; the unit tests exercise breakaway.
-- This does not establish that MANSIO2 passes. AI plane guns and missiles were subsequently integrated ([source and limits](AIRCRAFT_WEAPONS.md)); combat
-  choreography and a complete mission play-through remain to be verified.
+- A later [assisted flight](VERTICAL_BIRD.md#pursuit-and-takeoff) finished MANSIO2 with the opening intact.
+  See [aircraft weapons](AIRCRAFT_WEAPONS.md) for combat coverage. Unassisted pursuit is still open.
 
 Validation on October 21: `npm run build` passed; `npm test -- --maxWorkers=4 --testTimeout=30000 --reporter=dot`
 passed 3,257 tests (51 skipped). The unchanged cutscene-data corpus test exceeds its default five-second timeout

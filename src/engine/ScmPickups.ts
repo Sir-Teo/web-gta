@@ -82,7 +82,9 @@ export class ScmPickups {
  private readonly reports=new Int32Array(20);
  private nextReport=0;
  hasBeenCollected(handle:number){
-  if(handle<=0)return false;
+  // IsPickUpPickedUp (PC 0x454B40, Android arm64 0x405324) compares all
+  // 20 slots, including zeros. HEIST1 checks an unset reference when CJ
+  // brings a camera. It matches an empty slot until the buffer fills.
   const slot=this.reports.indexOf(handle);
   if(slot<0)return false;
   this.reports[slot]=0;

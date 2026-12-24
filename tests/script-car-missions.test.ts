@@ -859,6 +859,25 @@ test('a straight drive rejoins strictly past the far distance on the eighth fram
  expect(missions.inTempAction(c)).toBe(false);
 });
 
+test('an out-of-range driver still needs road support between the XY stop and 3D arrival',()=>{
+ const missions=signalMissions([{}, {}, {}]),{car:c,at}=signalDriver();
+ c.needsGhostRoad=()=>true;
+ const goal={x:at.x,y:-1.19,z:at.z+2.95};
+ // No prior road link. Start in the narrow band where only the XY test succeeds.
+ const drive=missions.startCoordinateTask(c,goal,{mode:2,cruise:9.5,style:2,throughPoint:true});
+ missions.step(1/60);
+ expect(missions.mission(c)).toBe('none');
+ expect(drive.running()).toBe(true);
+ expect(missions.needsRoadSupport(c)).toBe(true);
+ expect(c.scriptGhostRoad).toBe(0);
+ // Finishing releases the synthetic road even though a link was acquired.
+ at.z+=.4;
+ missions.step(1/60);
+ expect(drive.running()).toBe(false);
+ expect(missions.needsRoadSupport(c)).toBe(false);
+ expect(c.scriptGhostRoad).toBeUndefined();
+});
+
 test('a seated coordinate task only finishes inside 3 units in 3D after the autopilot clears',()=>{
  const missions=new ScriptCarMissions(()=>undefined),{car:c,at}=car(0,0);
  missions.startCoordinateTask(c,{x:0,y:3,z:-12},{mode:0,cruise:10,style:2});
@@ -1026,6 +1045,26 @@ test.each(['occupied','wrecked','released'] as const)('road telemetry does not s
  if(state==='released')missions.releasePlayerCar(c);
  else{raw[state]=true;missions.step(1/50,undefined,12020);}
  expect(drive.roadControl).toBeUndefined();
+});
+
+test.each(['exit','cleanup','return','wreck','dispose'])('a vehicle status takeover releases the player on %s',reason=>{
+ const missions=new ScriptCarMissions(()=>undefined),{car:c,raw}=car(0,0);
+ missions.setPlayerCarStatus(c,3);
+ expect(c.scriptDriven).toBeFalsy();
+ raw.occupied=true;
+ missions.setPlayerCarStatus(c,3);
+ missions.tempAction(c,5,1.5);
+ missions.step(.05);
+ expect(raw.autopilot).toMatchObject({native:{steerAngle:-1,gas:0,handbrake:true}});
+ if(reason==='exit')raw.occupied=false;
+ if(reason==='cleanup')missions.releasePlayerStatus();
+ if(reason==='return')missions.setPlayerCarStatus(c,0);
+ if(reason==='wreck')raw.wrecked=true;
+ if(reason==='dispose')raw.disposed=true;
+ missions.step(.05);
+ expect(c.scriptDriven).toBe(false);
+ expect(raw.autopilot).toBeUndefined();
+ expect(missions.inTempAction(c)).toBe(false);
 });
 
 test('a temporary action runs for its time over the mission, then the mission (or the brakes) comes back',()=>{
@@ -1879,4 +1918,68 @@ test('yielding to a bicycle drifting across the lane ends an old reverse maneuve
  ai.step(.02);
  expect(car.autopilot!.native!.gas).toBeGreaterThan(0);
  expect(rear).not.toHaveBeenCalled();
+});
+
+test('FARLIE4 escort cancellation restores mission, driving style and cruise speed only once',()=>{
+ const missions=new ScriptCarMissions(()=>undefined),{car:c}=car(0,0),{car:target}=car(4,8);
+ missions.carMission(c,{mission:5,cruise:13,style:2});
+ const escort=missions.startMissionTask(c,{mission:29,target,cruise:100,style:1})!;
+ expect(escort.running()).toBe(true);
+ expect(missions.mission(c)).toBe('escort');
+ expect(missions.autopilotSettings(c)).toEqual({drivingStyle:1,cruiseSpeed:100});
+ escort.cancel();
+ expect(escort.running()).toBe(false);
+ expect(missions.mission(c)).toBe('blockPlayerClose');
+ expect(missions.autopilotSettings(c)).toEqual({drivingStyle:2,cruiseSpeed:13});
+ missions.setAutopilotField(c,'cruise',27);
+ escort.cancel();
+ expect(missions.autopilotSettings(c)?.cruiseSpeed).toBe(27);
+});
+
+test('replacing a coordinate order with an escort retires the old handle and its target',()=>{
+ const missions=new ScriptCarMissions(()=>undefined),{car:c}=car(0,0),{car:target}=car(4,8);
+ const first=missions.startCoordinateTask(c,{x:0,y:0,z:80},{cruise:18,style:3,mode:2});
+ missions.step(.05);
+ const next=missions.startMissionTask(c,{mission:29,target,cruise:100,style:2})!;
+ expect(first.running()).toBe(false);
+ first.cancel();
+ missions.step(.05);
+ expect(next.running()).toBe(true);
+ expect(missions.mission(c)).toBe('escort');
+ expect(missions.autopilotSettings(c)?.cruiseSpeed).toBe(100);
+});
+
+test('an explicit car status takeover outlives a passenger order',()=>{
+ const missions=new ScriptCarMissions(()=>undefined),{car:c,raw}=car(0,0);
+ raw.occupied=true;
+ const drive=missions.startMissionTask(c,{mission:1,cruise:12,style:2})!;
+ expect(c.scriptDriven).toBe(true);
+ missions.setPlayerCarStatus(c,3);
+ drive.cancel();
+ expect(c.scriptDriven).toBe(true);
+ missions.setPlayerCarStatus(c,0);
+ expect(c.scriptDriven).toBe(false);
+});
+
+test('a loaded straight drive retries the final few centimetres without releasing the deck',()=>{
+ const missions=new ScriptCarMissions(()=>undefined),{car:c,at,raw}=car(0,1);
+ raw.car.body.linvel=()=>({x:0,y:0,z:0});
+ c.needsGhostRoad=()=>false;
+ const task=missions.startCoordinateTask(c,{x:0,y:-.764,z:-2.95},{mode:2,cruise:2,style:2});
+ missions.step(1/60);
+ expect(missions.driving(c)).toBe(true);
+ at.z=0;
+ missions.step(1/60);
+ expect(missions.driving(c)).toBe(false);
+ expect(raw.autopilot).toMatchObject({native:{handbrake:true}});
+ missions.step(1/60);
+ expect(missions.needsRoadSupport(c)).toBe(true);
+ expect(missions.mission(c)).toBe('none');
+ expect(raw.autopilot).toMatchObject({native:{handbrake:false}});
+ expect((raw.autopilot as {native:{gas:number}}).native.gas).toBeGreaterThan(0);
+ at.z=-.1;
+ missions.step(1/60);
+ expect(task.running()).toBe(false);
+ expect(missions.needsRoadSupport(c)).toBe(false);
+ expect(raw.autopilot).toMatchObject({native:{handbrake:true}});
 });

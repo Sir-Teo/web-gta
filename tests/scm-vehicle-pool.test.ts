@@ -177,3 +177,16 @@ describe('turning or moving a car that has driven off',()=>{
   expect(spawned[0].position).toEqual({x:7,y:8,z:1});expect(spawned[0].heading).toBe(45);
  });
 });
+
+test('a pending car keeps only the latest road placement through a heading change',async()=>{
+ const {pool:cars,settle,spawned}=pool();
+ const point={x:5,y:6,z:2};
+ const car=cars.create(411,point,0),superseded=cars.create(411,point,0);
+ cars.setPosition(car,{...point,placeOnRoad:true},()=>.8);cars.setHeading(car,90);
+ cars.setPosition(superseded,{...point,placeOnRoad:true},()=>.8);
+ cars.setPosition(superseded,{...point,x:8});
+ await settle();
+ expect(spawned[0].position).toEqual({...point,z:2.8,placeOnRoad:true});
+ expect(spawned[0].heading).toBe(90);
+ expect(spawned[1].position).toEqual({...point,x:8});
+});

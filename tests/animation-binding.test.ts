@@ -118,3 +118,15 @@ test('prop aliases only resolve missing names and never override explicit or amb
   duplicate.frames.push(duplicate.frames.find(f=>f.name==='Tip')!);
   expect(withoutForeignTracks(duplicate,source,aliases).tracks).toHaveLength(1);
 });
+
+test('a script can keep root displacement in the pose without changing the next association',()=>{
+ const data=model(),object=modelObject(data),source=clip();
+ const raw=bindAnimation(data,object.root,source),motion=bindAnimation(data,object.root,source,{track:0,axes:['x','y']});
+ const position=()=>new Vector3().setFromMatrixPosition(motion.poseTargets[0].matrix);
+ raw.sample(0,false);const first=position();
+ raw.sample(1,false);const last=position();
+ expect(last.distanceTo(first)).toBeGreaterThan(.1);
+ motion.sample(1,false,true,undefined,[]);expect(position()).toEqual(last);
+ motion.sample(1,false,true,undefined,['y']);expect(position()).toEqual(new Vector3(last.x,first.y,last.z));
+ motion.sample(1,false);expect(position()).toEqual(new Vector3(first.x,first.y,last.z));
+});

@@ -3,7 +3,9 @@
 The original imported wheels no longer stay static while the bike moves. Wheel
 frames roll about native X, retain their original local positions, scale and
 parents, and interpolate physics angles without accumulating matrix drift.
-Bikes have one wheel per axle and the quad has two.
+Bikes have one wheel per axle and the quad has two. The [quad loader](QUAD_CHASE.md)
+mounts the authored wheel mesh at each of the four dummies, faces the left pair
+outward and steers the front pair. It applies the IDE ratio to the rear wheels.
 
 The shared scalar is CVehicle::ProcessWheelRotation, PC 0x6D1230: NORMAL and
 SKIDDING return negative projected velocity divided by radius; SPINNING returns
@@ -35,7 +37,8 @@ vehicles use their body's movement without acquiring player controls.
 
 This is a wheel-rendering integration, not complete native suspension or
 contact simulation. Body velocity stands in for the original per-contact point
-velocity, and the quad shares an axle probe between its left and right wheels.
+velocity, and the quad shares one probe per axle for spin. The all-wheels script
+check and stunt statistics sample the four suspension lines individually.
 Handlebar task placement, pedal cranks, burst wobble and suspension articulation
 remain separate work. Fork steering has since gained its native rake transform
 ([source and scope](BIKE_STEERING.md)). The existing authored bike dynamics remain unchanged.

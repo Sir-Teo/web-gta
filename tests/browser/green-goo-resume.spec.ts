@@ -1,4 +1,6 @@
-import {expect} from '@playwright/test';
+import {expect,type Page} from '@playwright/test';
+import {campaign,checkpoint,loadCountryside,visit} from './countryside';
+import {graduationState} from './flySkydive';
 import {test,finishScenario,recordScenario,scenarioTimeout} from './recordScenario';
 
 test('Green Goo restores the phone call and completes the train delivery after a reload',async({page})=>{
@@ -23,22 +25,7 @@ test('Green Goo restores the phone call and completes the train delivery after a
  };
  await page.goto('/?area=verdant-meadows');
  await enterWorld();
- const contact=()=>page.evaluate(()=>{
-  const m=(window as any).__game.missionForProfiling(),{globals,game}=m.runtime;
-  return {answered:globals.getInt32(1389*4,true),marker:game.radar.index(globals.getUint32(581*4,true))>=0};
- });
- const waitForPhone=(call:number)=>page.waitForFunction(call=>{
-  const globals=(window as any).__game?.missionForProfiling()?.runtime.globals;
-  return globals?.getInt32(1412*4,true)===call&&globals.getInt32(15*4,true)===1&&globals.getInt32(1409*4,true)>0;
- },call,{timeout:42000}).catch(async error=>{
-  const phone=await page.evaluate(()=>{
-   const m=(window as any).__game.missionForProfiling(),r=m.runtime;
-   const thread=r.active.find(({thread}:any)=>thread.name==='MOB_VEG')?.thread;
-   return {ip:thread?.ip,failed:m.gaveUp,gates:r.world.playerMissionGates(0),wanted:r.game.wanted.level,player:(window as any).__game.state().player.position,globals:Object.fromEntries(
-    [15,39,43,1513,390,184,186,409,593,597,598,599,1378,1380,1381,1382,1389,1409,1412,1413,1414,1420].map(n=>[n,r.globals.getInt32(n*4,true)]))};
-  });
-  throw new Error('Phone call '+call+' timed out '+JSON.stringify(phone),{cause:error});
- });
+ const {contact,waitForPhone}=phone(page);
  expect(await contact()).toEqual({answered:0,marker:false});
  await waitForPhone(17);
  await page.keyboard.press('Tab',{delay:180});
@@ -59,6 +46,83 @@ test('Green Goo restores the phone call and completes the train delivery after a
   if(floor===null)throw new Error('The Green Goo contact has no supporting ground.');
   world.setPedCoordinatesNoOffset(1,x,y,floor);
  });
+ await deliver(page,0);
+ await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+ await page.reload();
+ await enterWorld(false);
+ const restored=await airstrip(page);
+ expect(restored).toEqual({stage:9,completed:1,money:20000,pack:15,revenue:10000});
+
+ // Meet the other story prerequisites so the original phone thread can offer the later casino mission.
+ await page.evaluate(()=>{
+  const {globals}=((window as any).__game).missionForProfiling().runtime;
+  globals.setInt32(597*4,8,true);
+  globals.setInt32(598*4,2,true);
+  globals.setInt32(599*4,1,true);
+  for(const answered of [1378,1380,1381])globals.setInt32(answered*4,1,true);
+ });
+ await waitForPhone(49);
+ await page.keyboard.press('Tab',{delay:180});
+ await expect.poll(()=>page.evaluate(()=>{
+  const {globals,game}=((window as any).__game).missionForProfiling().runtime;
+  return {answered:globals.getInt32(1382*4,true),casinoMarker:game.radar.index(globals.getUint32(582*4,true))>=0};
+ }),{timeout:28000}).toEqual({answered:1,casinoMarker:true});
+ expect(await contact()).toEqual({answered:1,marker:false});
+ expect(errors).toEqual([]);
+});
+
+test.describe('Connected campaign',()=>{
+ test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
+ test('Green Goo from Black Project saves the call and airstrip assets',async({page},info)=>{
+  const slot=process.env.SWEEP_GOO_FROM;
+  test.skip(!slot,'Supply the connected Black Project save');
+  test.setTimeout(275000);
+  const before=await loadCountryside(page,slot!);
+  expect(before.pass).toBe('DESERT8');
+  const ranch=await page.evaluate(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   return r.game.pickups.at(r.globals.getInt32(3524,true)).position;
+  });
+  const {contact,waitForPhone}=phone(page);
+  expect(await contact()).toEqual({answered:0,marker:false});
+  await waitForPhone(17);
+  await page.getByRole('button',{name:'Action',exact:true}).tap();
+  const unlocked={answered:1,marker:true};
+  await expect.poll(contact,{timeout:40000}).toEqual(unlocked);
+  await expect.poll(async()=>(await campaign(page)).busy).toBe(false);
+  await checkpoint(page,info,'truth',ranch);
+  expect(await contact()).toEqual(unlocked);
+  const p=(await graduationState(page)).story.position;
+  await visit(page,'DES10',{...p,z:p.z+4},82,'Ranch reload after call 17. Assisted flight to the train, crate targeting and return travel.');
+  await deliver(page,before.cash);
+  await checkpoint(page,info,'goo',ranch);
+  expect(await campaign(page)).toMatchObject({passes:before.passes+1,progress:before.progress+1,pass:'DESER10',cash:before.cash+20000});
+  expect(await airstrip(page)).toEqual({stage:9,completed:1,money:before.cash+20000,pack:15,revenue:10000});
+  expect(await contact()).toEqual({answered:1,marker:false});
+ });
+});
+
+function phone(page:Page){
+ const contact=()=>page.evaluate(()=>{
+  const m=(window as any).__game.missionForProfiling(),{globals,game}=m.runtime;
+  return {answered:globals.getInt32(1389*4,true),marker:game.radar.index(globals.getUint32(581*4,true))>=0};
+ });
+ const waitForPhone=(call:number)=>page.waitForFunction(call=>{
+  const globals=(window as any).__game?.missionForProfiling()?.runtime.globals;
+  return globals?.getInt32(1412*4,true)===call&&globals.getInt32(15*4,true)===1&&globals.getInt32(1409*4,true)>0;
+ },call,{timeout:42000}).catch(async error=>{
+  const phone=await page.evaluate(()=>{
+   const m=(window as any).__game.missionForProfiling(),r=m.runtime;
+   const thread=r.active.find(({thread}:any)=>thread.name==='MOB_VEG')?.thread;
+   return {ip:thread?.ip,failed:m.gaveUp,gates:r.world.playerMissionGates(0),wanted:r.game.wanted.level,player:(window as any).__game.state().player.position,globals:Object.fromEntries(
+    [15,39,43,1513,390,184,186,409,593,597,598,599,1378,1380,1381,1382,1389,1409,1412,1413,1414,1420].map(n=>[n,r.globals.getInt32(n*4,true)]))};
+  });
+  throw new Error('Phone call '+call+' timed out '+JSON.stringify(phone),{cause:error});
+ });
+ return {contact,waitForPhone};
+}
+
+async function deliver(page:Page,baseCash:number){
  await page.waitForFunction(()=>{
   const {active,game}=(window as any).__game.missionForProfiling().runtime;
   return game.cutscene.running&&active.some(({thread}:any)=>thread.name==='DES10');
@@ -146,34 +210,16 @@ test('Green Goo restores the phone call and completes the train delivery after a
    revenue:revenue&&{model:revenue.model,limit:revenue.price,rate:revenue.moneyPerDay},failed:m.gaveUp,
    skipped:[...m.skipped.values()].filter((entry:any)=>['DES10','MOB_VEG'].includes(entry.thread))};
  });
- expect(result).toEqual({stage:9,completed:1,money:20000,canEnterCar:true,widescreen:false,pack:{model:370,type:15,collected:false},
+ expect(result).toEqual({stage:9,completed:1,money:baseCash+20000,canEnterCar:true,widescreen:false,pack:{model:370,type:15,collected:false},
   revenue:{model:'bigdollar',limit:10000,rate:10000},failed:[],skipped:[]});
- await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
- await page.reload();
- await enterWorld(false);
- const restored=await page.evaluate(()=>{
+}
+
+function airstrip(page:Page){
+ return page.evaluate(()=>{
   const g=(window as any).__game,{globals,game}=g.missionForProfiling().runtime;
   const pack=game.pickups.all.find((p:any)=>p.model===370&&p.position.x===431);
   const revenue=game.pickups.at(globals.getInt32(7512*4,true));
   return {stage:globals.getInt32(593*4,true),completed:game.stats.get(333),money:g.sim.money,
    pack:pack?.type,revenue:revenue?.price};
  });
- expect(restored).toEqual({stage:9,completed:1,money:20000,pack:15,revenue:10000});
-
- // Meet the other story prerequisites so the original phone thread can offer the later casino mission.
- await page.evaluate(()=>{
-  const {globals}=((window as any).__game).missionForProfiling().runtime;
-  globals.setInt32(597*4,8,true);
-  globals.setInt32(598*4,2,true);
-  globals.setInt32(599*4,1,true);
-  for(const answered of [1378,1380,1381])globals.setInt32(answered*4,1,true);
- });
- await waitForPhone(49);
- await page.keyboard.press('Tab',{delay:180});
- await expect.poll(()=>page.evaluate(()=>{
-  const {globals,game}=((window as any).__game).missionForProfiling().runtime;
-  return {answered:globals.getInt32(1382*4,true),casinoMarker:game.radar.index(globals.getUint32(582*4,true))>=0};
- }),{timeout:28000}).toEqual({answered:1,casinoMarker:true});
- expect(await contact()).toEqual({answered:1,marker:false});
- expect(errors).toEqual([]);
-});
+}

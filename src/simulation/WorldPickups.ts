@@ -1,4 +1,4 @@
-import {gxtHudText,gxtText} from '../assets/gxt';
+import {gxtHudText,gxtText,insertNumbers} from '../assets/gxt';
 import {Group,Object3D,PerspectiveCamera,Sphere,Frustum,Matrix4,Vector3,type Scene} from 'three';
 import {nativeAmbientState} from '../assets/nativeMaterial';
 import {openStaticWorld} from '../assets/staticWorldArchive';
@@ -13,8 +13,13 @@ export const AMMO_ON_STREET=[0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,8,8,8,8,4,4,30,10,1
 /** CPickup::Update pickup radius on foot: |dz| < 2 and 2D distance < √1.8; bribes also touch a vehicle within 2 units. */
 export const PICKUP_REACH={height:2,radius:Math.sqrt(1.8),bribeVehicle:2};
 const pickupTouchingPlayer=(world:Vector3,p:{x:number;y:number;z:number})=>Math.abs(p.y+1-world.y)<PICKUP_REACH.height&&Math.hypot(world.x-p.x,world.z-p.z)<PICKUP_REACH.radius;
-/** CPickup::Update regeneration: ON_STREET 30 s, ON_STREET_SLOW 36 s (bribes 30 s), then only once the player is 10 units away. */
-export function regenerationSeconds(type:number,category:string){return type===PICKUP_TYPE.onStreet?30:type===PICKUP_TYPE.onStreetSlow?category==='bribe'?30:36:undefined;}
+// CPickup::Update (PC Control/pickups.cpp 807–818, Android 0x404C14).
+// The slow timers are 300,000 and 360,000 milliseconds.
+export function regenerationSeconds(type:number,category:string){
+ if(type===PICKUP_TYPE.onStreet)return 30;
+ if(type===PICKUP_TYPE.onStreetSlow)return category==='bribe'?300:360;
+ return undefined;
+}
 export interface PickupHost {
  /** eWeaponType for a weapon model ID, when the weapon is supported. */
  weaponForModel(model:string,modelId:number):number|undefined;
@@ -210,17 +215,17 @@ export class WorldPickups {
   * script handle for an already collected location. */
  generate(pickup:ScmPickup,timeoutSeconds=300){
   const {category}=pickup;
-  // Street weapons can appear in both the startup scan and the live script.
+  // Street pickups can appear in both the startup scan and the live script.
   // Link only regenerating locations. Temporary drops still get their own slots.
-  const streetWeapon=category==='weapon'&&regenerationSeconds(pickup.type,category)!==undefined;
-  if(pickup.section==='script'&&(streetWeapon||category==='snapshot'||category==='horseshoe'||category==='oyster'||category==='info'||category==='armour')){
+  const street=regenerationSeconds(pickup.type,category)!==undefined;
+  if(pickup.section==='script'&&(street||category==='snapshot'||category==='horseshoe'||category==='oyster'||category==='info'||category==='armour')){
    const initial=this.states.find(({pickup:site})=>site.section!=='script'&&site.category===category&&
     site.type===pickup.type&&site.modelId===pickup.modelId&&site.position.every((coordinate,axis)=>coordinate===pickup.position[axis]));
    if(initial&&!initial.scriptPlacement){
     if(this.collected.has(initial.pickup.id))return false;
     initial.scriptPlacement=pickup;
     // The live handle may arrive after the first collection. Keep that cooldown.
-    if(!streetWeapon||initial.regenerateAt===Infinity){initial.disabled=false;initial.regenerateAt=0;}
+    if(!street||initial.regenerateAt===Infinity){initial.disabled=false;initial.regenerateAt=0;}
     return;
    }
   }
@@ -311,6 +316,8 @@ export class WorldPickups {
   private collectBuffer=0;private collectFrame?:number;private armedThisFrame=false;
   /** CPickups::PlayerOnWeaponPickup: frames left of standing on a weapon pickup he cannot simply take. */
   playerOnWeaponPickup=0;
+  /** The collection pass checks each slot once in six frames. Keep Action visible between checks. */
+  playerOnPropertyPickup=0;
  private saveContact?:Vector3;
   step(dt:number,vehicle?:(point:Vector3,radius:number)=>boolean,frame?:number,canUpdate=true){
    this.seconds+=dt;this.playedMilliseconds+=dt*1000;
@@ -318,7 +325,13 @@ export class WorldPickups {
    if(this.saveContact&&!pickupTouchingPlayer(this.saveContact,p))this.saveContact=undefined;
    // CPickups::Update once a game frame: the collect buffer and the weapon-pickup counter run down, and aiming
    // (GetTarget) empties the buffer.
-   if(frame===undefined||frame!==this.collectFrame){this.collectFrame=frame;if(this.collectBuffer>0&&!this.armedThisFrame)this.collectBuffer--;this.armedThisFrame=false;if(this.playerOnWeaponPickup>0)this.playerOnWeaponPickup--;}
+   if(frame===undefined||frame!==this.collectFrame){
+    this.collectFrame=frame;
+    if(this.collectBuffer>0&&!this.armedThisFrame)this.collectBuffer--;
+    this.armedThisFrame=false;
+    if(this.playerOnWeaponPickup>0)this.playerOnWeaponPickup--;
+    if(this.playerOnPropertyPickup>0)this.playerOnPropertyPickup--;
+   }
    if(this.host.targeting?.())this.collectBuffer=0;
   if(frame===undefined){this.frameGated=false;if(canUpdate)this.updatePickups(vehicle,this.states.slice());return;}
   this.frameGated=true;
@@ -358,14 +371,16 @@ export class WorldPickups {
    if(pickup.category==='revenue')this.updateRevenue(state,world,p,now);
    if(state.disabled){
     if(this.collected.has(pickup.id))continue;
-    // Regenerating, CPickup::Update gives it its object at once.
-    if(this.seconds>state.regenerateAt&&Math.hypot(world.x-p.x,world.y-(p.y+1),world.z-p.z)>10){
+    // Regeneration uses the ground plane. Changing floors cannot reset a pickup.
+    const dx=world.x-p.x,dz=world.z-p.z;
+    if(this.seconds>state.regenerateAt&&dx*dx+dz*dz>100){
      state.disabled=false;if(this.frameGated)this.spawn(state);
     }else continue;
    }
    if(pickup.category==='snapshot'||player.health<=0)continue;
    const touched=pickup.category==='bribe'&&vehicle?.(world,PICKUP_REACH.bribeVehicle)||!vehicle&&pickupTouchingPlayer(world,p);
    if(touched)this.collect(state);
+   else if(pickup.category==='propertyForSale')state.helpShown=false;
   }
  }
  private collect(state:State){
@@ -401,6 +416,18 @@ export class WorldPickups {
      const site=propertySite(pickup)!;
      if(this.collected.has(pickup.id)||this.ownedProperties.has(site))return;
      const price=pickup.price??0;
+     // CPickup::Update, PICKUP_PROPERTY_FORSALE. On Android the purchase widget
+     // also counts as a press (0x404684–0x4046A8). Touch Action maps to Tab here.
+     this.playerOnPropertyPickup=6;
+     if(!this.collectBuffer){
+      if(!state.helpShown&&!host.targeting?.()){
+       state.helpShown=true;
+       const text=gxtText(pickup.text||'PROP_3','Press ~k~~PED_ANSWER_PHONE~ to buy this property.');
+       host.onNotice?.(pickup,gxtHudText(text.includes('~1~')?insertNumbers(text,price):text+' $'+price));
+      }
+      return;
+     }
+     this.collectBuffer=0;
      // CPickup::Update: PROP_2 while the player is on a mission, PROP_1 when he is short of the price.
      if(host.onMission?.()){
       if(this.seconds>=(state.quietUntil??-Infinity)){state.quietUntil=this.seconds+3;host.onNotice?.(pickup,gxtHudText(gxtText('PROP_2',"You can't buy property while on a mission.")));}
@@ -410,6 +437,7 @@ export class WorldPickups {
       if(this.seconds>=(state.quietUntil??-Infinity)){state.quietUntil=this.seconds+3;host.onNotice?.(pickup,gxtHudText(gxtText('PROP_1',`Not enough cash · $${price}`)));}
       return;
      }
+     this.playerOnPropertyPickup=0;
      this.sim.money-=price;this.ownedProperties.set(site,price);this.take(state);this.despawn(state);
      for(const other of this.states)if(other!==state&&propertySite(other.pickup)===site){other.disabled=true;other.regenerateAt=Infinity;this.despawn(other);}
      for(const [key,{property}] of this.assetRevenueLinks()){

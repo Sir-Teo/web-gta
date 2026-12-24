@@ -1,5 +1,6 @@
 import type {IplEntryExit} from '../assets/iplEntryExit';
 import type {ScmEntryExitSwitch} from '../assets/scmEntryExits';
+import {requireAsset} from '../assets/binary';
 
 /** CEntryExit::eFlags. */
 export const ENEX={
@@ -100,17 +101,31 @@ export interface EntryExitPed {
  /** CPlayerPed::CanPlayerStartMission. */
  canStartMission:boolean;
 }
-/** A started transition: `warping` is ms_bWarping; `walk` is the CTaskComplexGotoDoorAndOpen target for the short walk-in
- * (no door objects stream, so FindNearestDoor finds none). */
+type Position=readonly [number,number,number];
+export type DoorApproach=(centre:Position,ped:Position,radius:number)=>[number,number,number]|undefined;
+/** A long transfer can still start with CTaskComplexGotoDoorAndOpen at a physical door. */
 export interface EntryExitTransition {enex:EntryExit;spawn:EntryExit;warping:boolean;walk?:[number,number,number];
+ /** Approach tolerance for a placed door. The generic walk-in uses 0.5. */
+ walkRadius?:number;
  /** False for the first far use of a door (the UNKNOWN_PAIRING early return): TransitionStarted never reaches
   * bPlayerOnInteriorTransition or CTaskSimpleUninterruptable, so the player keeps moving through the fade. */
  freeze?:boolean}
+
+export interface EntryExitCheckpoint {
+ layout:number;
+ flags:number[];
+ links:number[];
+ disabled:boolean;
+ burglaryHousesEnabled:boolean;
+}
 
 /** CEntryExitManager (EntryExitManager.cpp): the pool, links, script switches, marker choice and the transition
  * start. TransitionFinished (0x4404A0, unreversed) is sequenced by the caller through `finishStep`. */
 export class EntryExitManager {
  readonly pool:EntryExit[]=[];
+ private readonly defaultReturns:(EntryExit|undefined)[]=[];
+ private readonly layout:number;
+ private readonly destinations:(number|undefined)[];
  /** ms_exitEnterState: 0 idle, 1 walking in, 2 fading, 3 arrived, 4 arrived and left the arrival marker. */
  state=0;
  /** mp_Active and CEntryExit::ms_spawnPoint. */
@@ -125,18 +140,31 @@ export class EntryExitManager {
  /** Whether an area's placements can stream: interiors need MODELS\GTA_INT.IMG, which may be unpublished. Doors into
   * an area that cannot load neither show a marker nor start. */
  areaAvailable:(area:number)=>boolean;
- constructor(rows:readonly IplEntryExit[],random:()=>number=Math.random,areaAvailable:(area:number)=>boolean=()=>true){
+ constructor(rows:readonly IplEntryExit[],random:()=>number=Math.random,areaAvailable:(area:number)=>boolean=()=>true,private readonly doorApproach?:DoorApproach){
   this.areaAvailable=areaAvailable;
   if(rows.length>400)throw new Error('Entry exits exceed the 400-slot pool.');
   rows.forEach((row,i)=>this.pool.push(createEntryExit(row,i,this.burglaryHousesEnabled,random)));
   // AddOne's LinkEntryExit then PostEntryExitsCreation: every pair links to the first same-named non-pair record.
   for(const e of this.pool)if(has(e,ENEX.CREATE_LINKED_PAIR)&&!e.link)this.link(e);
+  this.destinations=this.pool.map(e=>e.link?.index);
+  // Several exterior doors can have the same name and share a single interior.
+  // Tie the slot numbers to the original ordered IPL records, before script switches.
+  let hash=2166136261;
+  for(const row of rows){
+   const identity=JSON.stringify([row.name,row.area,row.position,row.exit,row.angle,row.exitAngle,row.size,row.flags]);
+   for(let i=0;i<identity.length;i++)hash=Math.imul(hash^identity.charCodeAt(i),16777619);
+  }
+  this.layout=hash>>>0;
  }
  /** CEntryExitManager::LinkEntryExit (0x43F050). */
  private link(e:EntryExit){
   const i=this.index(e.name,0,ENEX.CREATE_LINKED_PAIR);if(i<0)return;
   const linked=this.pool[i];e.link=linked;
-  if(linked.link)linked.link=e;
+  // Android 2.11.311 arm64 0x3e9a64 and 0x3e9c04 keep the first matching
+  // return. Use it for markers and travel (e.g. leaving by the HEIST9 roof).
+  // Keep PC door history separate: SET_CHAR_HAS_USED_ENTRY_EXIT can name
+  // the interior end while CJ is outside, before he has ever used the door.
+  this.defaultReturns[linked.index]??=e;
   linked.timeOn=0;linked.timeOff=24;
  }
  /** CEntryExitManager::GetEntryExitIndex (0x43EFD0): flags compared on their low byte, names on 8 characters without case. */
@@ -207,7 +235,8 @@ export class EntryExitManager {
   const qx=camera[0]+forward[0]*30,qy=camera[1]+forward[1]*30,query=quadCells(qx-30,qy-30,qx+30,qy+30);
   for(const e of this.pool){
    if(!cellsMeet(e.cells,query)||!has(e,ENEX.ENABLE_ACCESS))continue;
-   if(!(e.link&&e.area===area||!e.link&&e.area!==area)||!this.areaAvailable((e.link??e).area))continue;
+   const link=e.link??this.defaultReturns[e.index];
+   if(!(link&&e.area===area||!link&&e.area!==area)||!this.areaAvailable((link??e).area))continue;
    const p=entryExitPosition(e);
    if(!visible(p)||!isTimeInRange(hour,e.timeOn,e.timeOff))continue;
    if((p[0]-camera[0])**2+(p[1]-camera[1])**2+(p[2]-camera[2])**2>=40*40)continue;
@@ -230,14 +259,14 @@ export class EntryExitManager {
  }
  /** CEntryExit::TransitionStarted (0x43FFD0). */
  private start(e:EntryExit,ped:EntryExitPed,hour:number):EntryExitTransition|undefined{
-  if(!has(e,ENEX.ENABLE_ACCESS)||this.state!==0||!isTimeInRange(hour,e.timeOn,e.timeOff)||!this.areaAvailable((e.link??e).area))return undefined;
+  const spawn=e.link??this.defaultReturns[e.index]??e;
+  if(!has(e,ENEX.ENABLE_ACCESS)||this.state!==0||!isTimeInRange(hour,e.timeOn,e.timeOff)||!this.areaAvailable(spawn.area))return undefined;
   if(ped.vehicle){
    if(ped.vehicle.big)return undefined;
    if(ped.vehicle.type==='automobile'){if(!has(e,ENEX.CARS_AND_AIRCRAFT))return undefined;}
    else if(ped.vehicle.type==='bike'){if(!has(e,ENEX.BIKES_AND_MOTORCYCLES))return undefined;}
    else return undefined;
   }else if(has(e,ENEX.DISABLE_EXIT))return undefined;
-  const spawn=e.link??e;
   const previousExitLink=spawn.link;
   if(spawn!==e)spawn.link=e;
   const p=entryExitPosition(e),d=[spawn.exit[0]-p[0],spawn.exit[1]-p[1],spawn.exit[2]-p[2]],far=d[0]**2+d[1]**2+d[2]**2>10*10;
@@ -246,7 +275,8 @@ export class EntryExitManager {
   this.entryFlagsBeforeTransition=e.flags;
   set(e,ENEX.ENTERED_WITHOUT_EXIT,true);
   if(has(e,ENEX.UNKNOWN_PAIRING)||has(e,ENEX.FOOD_DATE)||ped.vehicle)return {enex:e,spawn,warping:far};
-  // No swing or lock door objects: FindNearestDoor(*this, 10) finds none.
+  const walk=this.doorApproach?.(p,ped.position,10);
+  if(walk)return {enex:e,spawn,warping:far,walk,walkRadius:.35};
   if(far){set(e,ENEX.UNKNOWN_PAIRING,true);return {enex:e,spawn,warping:true,freeze:false};}
   const length=Math.hypot(...d)||1;
   return {enex:e,spawn,warping:false,walk:[p[0]+d[0]/length*4,p[1]+d[1]/length*4,p[2]+d[2]/length*4]};
@@ -265,6 +295,8 @@ export class EntryExitManager {
  /** TransitionFinished's arrival: AddEntryExitToStack, the spawn point's entered-without-exit clear and DELETE_ENEX. */
  arrived(){
   const t=this.active;if(!t)return;
+  // Commit an inferred return only after streaming succeeded.
+  if(t.enex!==t.spawn)t.enex.link=t.spawn;
   this.push(t.enex);this.enteredBy=t.spawn.area?t.enex:undefined;
   set(t.spawn,ENEX.ENTERED_WITHOUT_EXIT,false);
   if(has(t.spawn,ENEX.DELETE_ENEX))set(t.spawn,ENEX.ENABLE_ACCESS,false);
@@ -302,6 +334,32 @@ export class EntryExitManager {
  enteredBy?:EntryExit;
  /** RestorePlayerStuffDuringResurrection: ms_entryExitStackPosn = 0 and the ped's m_pEnex cleared. */
  clearStack(){this.stack.length=0;this.enteredBy=undefined;}
+ /** CEntryExitManager::Save keeps all pool flags and door links, even when the stack is empty. */
+ checkpoint():EntryExitCheckpoint{
+  return {layout:this.layout,flags:this.pool.map(e=>e.flags),links:this.pool.map(e=>e.link?.index??-1),
+   disabled:this.disabled,burglaryHousesEnabled:this.burglaryHousesEnabled};
+ }
+ /** Validate the entire pool before the campaign replaces any of its running threads. */
+ prepareRestore(saved:EntryExitCheckpoint){
+  const {layout,flags,links,disabled,burglaryHousesEnabled}=saved;
+  requireAsset(layout===this.layout&&Array.isArray(flags)&&flags.length===this.pool.length&&
+   Array.isArray(links)&&links.length===this.pool.length&&typeof disabled==='boolean'&&
+   typeof burglaryHousesEnabled==='boolean','Incompatible entrance checkpoint.');
+  for(let i=0;i<this.pool.length;i++){
+   const to=links[i],destination=this.destinations[i];
+   // The interior's return link can only point to a door that leads here.
+   requireAsset(Number.isInteger(flags[i])&&flags[i]>=0&&flags[i]<=0xffff&&Number.isInteger(to)&&
+    (destination===undefined?to===-1||this.destinations[to]===i:to===destination),'Invalid entrance state.');
+  }
+  return ()=>{
+   this.disabled=disabled;this.burglaryHousesEnabled=burglaryHousesEnabled;
+   for(const e of this.pool){
+    e.flags=flags[e.index];e.link=this.pool[links[e.index]];
+   }
+   const inside=this.stack.at(-1);
+   if(inside)this.enteredBy=inside.link??inside;
+  };
+ }
  saveStackLinks():[number,number][]{
   return this.stack.flatMap(door=>door.link?.link===door?[[this.pool.indexOf(door),this.pool.indexOf(door.link)]]:[]);
  }

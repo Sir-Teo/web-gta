@@ -39,3 +39,24 @@ test('a quad crash that throws the rider costs the quad no health; one that keep
  const thrown=quadCrash(-30);expect(thrown.knocked).toBe(1);expect(thrown.health).toBe(1000);expect(thrown.since).toBe(0);
  const kept=quadCrash(-1.2);expect(kept.knocked).toBe(0);expect(kept.health).toBeLessThan(1000);
 });
+
+test('a scripted driver uses the gang drive-by exemption and a protected player passenger shields both seats',()=>{
+ const bike=Object.assign(Object.create(WorldBike.prototype),{occupied:false,playerPassengerSeat:1,modelId:461,
+  recordingSlot:-1,body:{isEnabled:()=>true,linvel:()=>({x:0,y:0,z:0}),rotation:()=>({x:0,y:0,z:0,w:1})},
+  assets:{handling:{values:{mass:500}},vehicle:{type:'bike'}},
+  strongestCollision:()=>({intensity:180,normal:{x:0,y:0,z:1}})});
+ let hits=0;
+ bike.knockOff=()=>hits++;
+ const impact=()=>{bike.stepVelocity={x:0,y:0,z:-18};bike.collisionKnockOff();};
+ try{
+  WorldBike.scriptDriver=()=>({mode:2,skill:1,gangDriveBy:true});
+  impact();expect(hits).toBe(0);
+  WorldBike.scriptDriver=()=>({mode:2,skill:1,gangDriveBy:false});
+  WorldBike.playerKnockOffMode=()=>1;
+  impact();expect(hits).toBe(0);
+  WorldBike.playerKnockOffMode=()=>0;
+  impact();expect(hits).toBe(1);
+ }finally{
+  WorldBike.scriptDriver=undefined;WorldBike.playerKnockOffMode=undefined;
+ }
+});

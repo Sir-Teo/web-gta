@@ -28,7 +28,8 @@ export type ScriptedPedOrder=
  |{kind:'die';file?:string;name?:string}
  /** CTaskComplexSmartFleePoint and CTaskComplexSmartFleeEntity: run from a place until `safe` units away, or
   * for `seconds`. The point is in the script's coordinates. */
- |{kind:'smartFlee';threat?:number;from:{x:number;y:number};safe:number;seconds:number}
+ |{kind:'smartFlee';threat?:number;sprintWander?:boolean;from:{x:number;y:number};safe:number;seconds:number;
+   shooting?:{burstSeconds:number;recoverSeconds:number;stealCarDistance:number}}
  /** CTaskComplexGoToPointAndStandStill, or its Timed form when `seconds` is finite: walk, run or sprint (eMoveState)
   * straight at a point in the script's coordinates until within `radius`, then stand. The timed form puts a ped that
   * has not arrived when its time runs out on the point. A `z` at or below MAP_Z_LOW_LIMIT means "on the ground". */
@@ -57,7 +58,7 @@ export type ScriptedPedOrder=
  |{kind:'clearLookAt'}
  /** CTaskComplexEnterCarAsDriverTimed and CTaskComplexEnterCarAsPassengerTimed: run to the seat's door and get in,
   * or be set in the seat when `seconds` run out. A passenger seat of -1 is any free one. */
- |{kind:'enterCar';vehicle:number;seat:'driver'|number;seconds:number;
+ |{kind:'enterCar';vehicle:number;seat:'driver'|number;seconds:number;automatic?:boolean;
   /** The eMoveState to the door (SET_NEXT_DESIRED_MOVE_STATE); a run without one. */
   moveState?:number}
  /** CTaskComplexFollowPointRoute: the points in order at eMoveState, each arrived at inside 0.5, then per its mode
@@ -172,6 +173,11 @@ export const GO_STRAIGHT_TARGET_RADIUS=.5,GO_STRAIGHT_MOVE_STATE_RADIUS=2;
 /** An enter-car task's move state when the script set one other than the run it defaults to. */
 const moveStateOf=(task:{moveState?:number})=>task.moveState!==undefined&&task.moveState!==6?{moveState:task.moveState}:{};
 /** A task time in milliseconds as seconds; the original's -1 means for ever. */
+export type ScriptedLook=Extract<ScriptedPedOrder,{kind:'lookAt'|'lookAtPoint'}>;
+/** PC script.h and the four direct and sequenced look commands in script8/9.cpp. */
+function lookSeconds(time:number,foreverMs:number){
+ return time===-1?20:time===-2?foreverMs/1000:time/1000;
+}
 const seconds=(milliseconds:number)=>milliseconds<0?Number.POSITIVE_INFINITY:milliseconds/1000;
 /** The direct seek radius used when the player receives TASK_FOLLOW_FOOTSTEPS. */
 const FOLLOW_FOOTSTEPS_RADIUS=1.5;
@@ -196,7 +202,7 @@ export function scriptedPedOrder(task:ScmScriptedTask,world:ScriptedTaskWorld):S
    if(task.time===0&&world.isPlayer)return {kind:'standStill',seconds:Infinity,untilControl:true};
    return {kind:'standStill',seconds:task.time?seconds(task.time):Infinity};
   // CTaskSimpleTriggerLookAt at the car: the head turns to where it is as the task starts.
-  case 'lookAtVehicle':{const at=world.vehiclePosition?.(task.vehicle);return at&&{kind:'lookAtPoint',...at,seconds:seconds(task.time)};}
+  case 'lookAtVehicle':{const at=world.vehiclePosition?.(task.vehicle);return at&&{kind:'lookAtPoint',...at,seconds:lookSeconds(task.time,0x7fffffff)};}
   case 'diveAndGetUp':return {kind:'diveAndGetUp',x:task.x,y:task.y,seconds:seconds(Math.max(0,task.time))};
   // CTaskSimplePause only waits out its interval. A ped with nothing else to do waits it out standing, which
   // for a ped a script has just made is the whole of what it does.
@@ -218,13 +224,19 @@ export function scriptedPedOrder(task:ScmScriptedTask,world:ScriptedTaskWorld):S
   case 'dieNamedAnim':return {kind:'die',file:task.animationFile,name:task.animationName};
   // CTaskSimpleLookAbout: CTaskSimpleRunTimedAnim of IDLE_HBHB for the script's time.
   case 'lookAbout':return {kind:'playAnim',file:'ped',name:'IDLE_HBHB',loop:true,keepLastFrame:false,seconds:seconds(task.time)};
-  case 'lookAtObject':{const at=world.objectPosition?.(task.object);return at&&{kind:'lookAtPoint',...at,seconds:seconds(task.time)};}
-  // CTaskComplexFleePoint and CTaskComplexFleeEntity (and the any-means form on foot) are taken as their smart forms:
-  // away from where the threat is as the task starts.
+  case 'lookAtObject':{const at=world.objectPosition?.(task.object);return at&&{kind:'lookAtPoint',...at,seconds:lookSeconds(task.time,0x7fffffff)};}
+  // CTaskComplexFleeShooting uses the smart flee movement and a separate gun task.
+  // Resolve the live threat again when a queued order actually starts.
   case 'fleePoint':return {kind:'smartFlee',from:{x:task.x,y:task.y},safe:task.radius,seconds:seconds(task.time)};
   case 'fleePed':case 'fleePedAnyMeans':{
    const threat=world.ped(task.threat);if(!threat)return undefined;
-   return {kind:'smartFlee',threat:task.threat,from:{x:threat.x,y:threat.y},safe:task.radius,seconds:seconds(task.time)};
+   // WanderFlee receives a movement state and direction only. The
+   // distance and timer belong to FleeShooting's SmartFlee child.
+   if(task.kind==='fleePedAnyMeans'&&!task.shootWhileFleeing)
+    return {kind:'smartFlee',threat:task.threat,from:{x:threat.x,y:threat.y},safe:Infinity,seconds:Infinity,sprintWander:true};
+   const shooting=task.kind==='fleePedAnyMeans'?
+    {burstSeconds:seconds(task.shootTime),recoverSeconds:seconds(task.shootRecoverTime),stealCarDistance:task.stealCarDistance}:undefined;
+   return {kind:'smartFlee',threat:task.threat,from:{x:threat.x,y:threat.y},safe:task.radius,seconds:seconds(task.time),shooting};
   }
   // TASK_DEAD (unreversed; CTaskSimpleDead's ProcessPed is not reversed either) kills the ped as TASK_DIE does. MAIN
   // uses it for the bodies it lays out at scenes.
@@ -235,12 +247,11 @@ export function scriptedPedOrder(task:ScmScriptedTask,world:ScriptedTaskWorld):S
   // fights with the browser's own armed and melee combat.
   case 'killPedOnFoot':return world.ped(task.target)?{kind:'killPed',target:task.target,seconds:seconds(task.time)}:undefined;
   case 'arrestPed':return {...task};
-  // The blend delta and the X and Y root locks are not modelled: the clip replaces the pose at once and the ped stays
-  // where it stands. The interruptable bit is kept for the player, whose fall it holds off.
+  // Keep both extraction flags for the association. Blend-in still takes effect at once.
   case 'playAnim':return {kind:'playAnim',file:task.animationFile,name:task.animationName,loop:task.loop,keepLastFrame:task.keepLastFrame,
    ...(task.lockX&&{lockX:true}),...(task.lockY&&{lockY:true}),
    seconds:task.time>0?task.time/1000:Number.POSITIVE_INFINITY,...task.interruptable?{}:{uninterruptable:true}};
-  case 'lookAtPed':return world.ped(task.target)?{kind:'lookAt',target:task.target,seconds:seconds(task.time)}:undefined;
+  case 'lookAtPed':return world.ped(task.target)?{kind:'lookAt',target:task.target,seconds:lookSeconds(task.time,Infinity)}:undefined;
   case 'clearLookAt':return {kind:'clearLookAt'};
   case 'enterCarAsDriver':return world.vehicle?.(task.vehicle)?{kind:'enterCar',vehicle:task.vehicle,seat:'driver',seconds:seconds(task.time),...moveStateOf(task)}:undefined;
   case 'enterCarAsPassenger':return world.vehicle?.(task.vehicle)?{kind:'enterCar',vehicle:task.vehicle,seat:task.seat,seconds:seconds(task.time),...moveStateOf(task)}:undefined;
@@ -308,7 +319,7 @@ export function scriptedPedOrder(task:ScmScriptedTask,world:ScriptedTaskWorld):S
   case 'aimGunAtCoord':return {kind:'gunAt',point:{x:task.x,y:task.y,z:task.z},fire:false,seconds:seconds(task.time)};
   case 'shootAtPed':return world.ped(task.target)?{kind:'gunAt',target:task.target,fire:true,seconds:seconds(task.time)}:undefined;
   case 'aimGunAtPed':return world.ped(task.target)?{kind:'gunAt',target:task.target,fire:false,seconds:seconds(task.time)}:undefined;
-  case 'lookAtCoord':return {kind:'lookAtPoint',x:task.x,y:task.y,z:task.z,seconds:seconds(task.time)};
+  case 'lookAtCoord':return {kind:'lookAtPoint',x:task.x,y:task.y,z:task.z,seconds:lookSeconds(task.time,999999)};
   case 'togglePedThreatScanner':return {kind:'threatScanner',onFoot:task.onFoot,inCar:task.inCar,duringScriptTask:task.duringScriptTask};
   case 'setDecisionMaker':{const index=world.decisionMaker?.(task.decisionMaker);return index===undefined?undefined:{kind:'decisionMaker',index};}
   case 'kindaStayInSamePlace':return {kind:'kindaStayInSamePlace',state:task.state};
@@ -365,13 +376,17 @@ export function carDoorInRange(feet:{x:number;y:number;z:number},centre:{x:numbe
 }
 /** CTaskSimpleGoTo::HasCircledTarget (0x667A10). The task remembers which sides of both horizontal axes the ped
  * has reached at the target's height. Detouring can complete the walk outside the regular arrival radius. */
-export function goToPointCircled(task:{targetSides:number},xGap:number,zGap:number,heightGap:number|undefined){
+export function goToPointCircled(task:{targetSides:number;carRoute?:unknown},xGap:number,zGap:number,heightGap:number|undefined){
  if(heightGap!==undefined&&Math.abs(heightGap)>=2)return false;
- if(xGap>0)task.targetSides|=1;
- else if(xGap<0)task.targetSides|=2;
- if(zGap>0)task.targetSides|=4;
- else if(zGap<0)task.targetSides|=8;
- return task.targetSides===15;
+ let sides=task.targetSides;
+ if(xGap>0)sides|=1;
+ else if(xGap<0)sides|=2;
+ if(zGap>0)sides|=4;
+ else if(zGap<0)sides|=8;
+ // WalkRoundCar temporarily follows its own points. Compare the current position with
+ // the original approach, without accumulating crossings at unrelated corners.
+ if(!task.carRoute)task.targetSides=sides;
+ return sides===15;
 }
 /** CTaskComplexFollowPointRoute::GetSubTaskType once a point is reached: the next index, or the route's turn at its
  * end by mode (reversing the points for RETURN's first pass and BACK_AND_FORTH), or nothing when it is over. */

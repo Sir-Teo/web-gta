@@ -1,10 +1,11 @@
 import {MAP_Z_LOW_LIMIT,pointRoute,nodeRoute,nodeTarget,nodeLeg,reachedWaypoint,installRoutePlan,type PointRoute,type NodeRoute,type RoutePlan} from './scriptRoute';
 import type {NodeRouteOptions} from './nativeFollowNodeRoute';
 import type {PathNode} from '../assets/pathNodes';
+import {pedReactionMotion} from '../animation/pedReactionMotion';
 import type {NativeAnimation} from '../assets/ifp';
 import type {CarDoorRoute,V2} from '../ped/nativeWalkRoundCar';
 import {PED_ORIGIN_HEIGHT} from './nativeSwim';
-import {CAR_DOOR_SEEK_SECONDS,achieveHeadingStep,carDoorApproach,goToPointArrived,goToPointMoveState,nextRoutePoint,slideToCoordStep,SLIDE_DURATION,SLIDE_HEADING_TOLERANCE,type ScriptedPedOrder} from './nativeScriptedPedTasks';
+import {achieveHeadingStep,carDoorApproach,goToPointArrived,goToPointMoveState,nextRoutePoint,slideToCoordStep,SLIDE_DURATION,SLIDE_HEADING_TOLERANCE,type ScriptedPedOrder} from './nativeScriptedPedTasks';
 import {NATIVE_PLAYER_HEADING_CHANGE_RATE} from './nativePlayerLocomotion';
 import {npcBurstLength,npcBurstPause} from './npcGun';
 import {createPartnerChat,stepPartnerChat,type PartnerChatState,type ChatPoint} from './nativePartnerChat';
@@ -31,7 +32,7 @@ type Running=
  |{kind:'achieveHeading';heading:number}
  |{kind:'slideToCoord';x:number;z:number;heading:number;speed:number;remaining:number}
  |{kind:'goToPoint';x:number;z:number;y?:number;moveState:number;radius:number;moveStateRadius:number;remaining:number}
- |{kind:'playAnim';resume?:PointRoute;startedOnFoot:boolean;clip:string;loop:boolean;hold:boolean;release:boolean;remaining:number;phase:'loading'|'ready'|'playing';elapsed:number;uninterruptable:boolean}
+ |{kind:'playAnim';resume?:PointRoute;startedOnFoot:boolean;lockX?:boolean;lockY?:boolean;clip:string;loop:boolean;hold:boolean;release:boolean;remaining:number;phase:'loading'|'ready'|'playing';elapsed:number;uninterruptable:boolean}
  |PointRoute
  |{kind:'enterCar';vehicle:number;remaining:number;started:boolean}
  |{kind:'leaveCar';vehicle?:number;immediately:boolean;started:boolean}
@@ -44,7 +45,7 @@ type Running=
  /** CTaskComplexSeekEntity on a script ped (TASK_GOTO_CHAR and its kin), as a script ped's gotoPed runs. */
  |{kind:'gotoPed';target:number;radius:number;remaining:number;offset?:{radius:number;angle:number};follow?:boolean;sprint?:boolean;giveUp?:number}
  /** CTaskComplexEnterCarAsPassenger: to the seat's door, then set in. */
- |{kind:'enterPassenger';vehicle:number;seat:number;remaining:number;seek:number;doorRoute?:CarDoorRoute}
+ |{kind:'enterPassenger';vehicle:number;seat:number;remaining:number;doorRoute?:CarDoorRoute}
  /** CTaskComplexUseMobilePhone as his primary task: on the call until TASK_USE_MOBILE_PHONE stops it. */
  |{kind:'mobilePhone'};
 
@@ -58,7 +59,8 @@ export interface PlayerTaskBody{
  view?:{
   hasReaction(name:string):boolean;
   installReactions(clips:Record<string,NativeAnimation>):void;
-  playReaction(name:string,duration?:number,fitDuration?:boolean,startSeconds?:number,loop?:boolean):void;
+  playReaction(name:string,duration?:number,fitDuration?:boolean,startSeconds?:number,loop?:boolean,rate?:number,script?:{lockX?:boolean;lockY?:boolean}):void;
+  scriptedReactionMotion?(dt:number):{x:number;y:number}|undefined;
   clearReaction():void;
   readonly reactionName:string|undefined;
   reactionDuration(name:string):number|undefined;
@@ -174,6 +176,12 @@ export class PlayerScriptTasks{
  get nonDrivePrimary(){return this.active&&this.running?.kind!=='carTask';}
  /** The named association the script owns, including a pose held after its task ends. */
  get animation(){return this.running?.kind==='playAnim'?this.running.clip:this.held??this.finishedAnimation;}
+ /** A warp and a seated TASK_PLAY_ANIM can precede the same physics step (FINALEC). */
+ beginRide(view:PlayerTaskBody['view']){
+  const task=this.running;
+  if(task?.kind==='playAnim'&&!task.startedOnFoot&&task.phase==='playing'&&task.clip===view?.reactionName)return;
+  view?.clearReaction();
+ }
  releaseFinishedAnimation(view:PlayerTaskBody['view']){
   const clip=this.finishedAnimation;
   if(clip===undefined)return;
@@ -276,7 +284,7 @@ export class PlayerScriptTasks{
    case 'goToPoint':this.running={kind:'goToPoint',x:order.x,z:-order.y,y:order.z>MAP_Z_LOW_LIMIT?order.z:undefined,moveState:order.moveState,
     radius:order.radius,moveStateRadius:order.moveStateRadius,remaining:order.seconds};break;
    case 'playAnim':{
-    const clip=order.name.toLowerCase(),own:Running={kind:'playAnim',startedOnFoot:body.onFoot,clip,loop:order.loop,hold:order.keepLastFrame,release:!!order.release,remaining:order.seconds,phase:'loading',elapsed:0,uninterruptable:!!order.uninterruptable};
+    const clip=order.name.toLowerCase(),own:Running={kind:'playAnim',startedOnFoot:body.onFoot,clip,loop:order.loop,lockX:order.lockX,lockY:order.lockY,hold:order.keepLastFrame,release:!!order.release,remaining:order.seconds,phase:'loading',elapsed:0,uninterruptable:!!order.uninterruptable};
     this.running=own;
     const generation=this.generation;
     if(order.file.toLowerCase()==='ped'&&body.view?.hasReaction(clip)){own.phase='ready';break;}
@@ -305,7 +313,7 @@ export class PlayerScriptTasks{
    case 'enterCar':
     // TASK_ENTER_CAR_AS_PASSENGER (WUZI5 walks CJ round to Woozie's passenger door): the walk to the seat's door and
     // the set-in, as a script ped boards. Resolve a free passenger seat before starting the approach.
-    if(order.seat!=='driver'){this.running={kind:'enterPassenger',vehicle:order.vehicle,seat:order.seat,remaining:order.seconds,seek:CAR_DOOR_SEEK_SECONDS};break;}
+    if(order.seat!=='driver'){this.running={kind:'enterPassenger',vehicle:order.vehicle,seat:order.seat,remaining:order.seconds};break;}
     this.running={kind:'enterCar',vehicle:order.vehicle,remaining:order.seconds,started:false};break;
    case 'leaveCar':this.running={kind:'leaveCar',vehicle:order.vehicle,immediately:order.immediately,started:false};break;
    case 'carTempAction':case 'carDriveToCoord':this.running={kind:'carTask',order,started:false};break;
@@ -433,12 +441,11 @@ export class PlayerScriptTasks{
     const door=seat===undefined?undefined:this.world.passengerDoor?.(o.vehicle,seat);
     if(seat===undefined||!door){this.next(body);return {kind:'hold'};}
     if(o.remaining!==Number.POSITIVE_INFINITY)o.remaining-=dt;
-    o.seek-=dt;
     const gx=door.x-q.x,gz=door.z-q.z,distance=Math.hypot(gx,gz);
     const approach=carDoorApproach(distance,q.y+PED_ORIGIN_HEIGHT-door.y,body.speed*dt);
     // At the door, or out of time (the timed task sets him in): CTaskSimpleCarSetPedInAsPassenger.
     if(o.remaining<=0||approach==='reached'){if(!this.world.warpIntoCarAsPassenger?.(o.vehicle,seat))this.next(body);return {kind:'hold'};}
-    if(o.seek<=0||approach==='missed'){this.next(body);return {kind:'hold'};}
+    if(approach==='missed'){this.next(body);return {kind:'hold'};}
     // Round the car first when it stands between him and the door, as a script ped goes.
     const route=o.doorRoute=this.world.carDoorRoute?.(o.vehicle,q,door,o.doorRoute);
     const via=route?.points[route.at]??door;
@@ -548,17 +555,18 @@ export class PlayerScriptTasks{
      return undefined;
     }
     if(o.phase==='loading')return {kind:'hold'};
-    if(o.phase==='ready'&&view){
+    const starting=o.phase==='ready'&&view;
+    if(starting){
      this.releaseFinishedAnimation(view);
      // Let the task observe the last frame, even when several physics slices run before SCM.
-     view.playReaction(o.clip,Number.POSITIVE_INFINITY,false,0,o.loop);
+     view.playReaction(o.clip,Number.POSITIVE_INFINITY,false,0,o.loop,1,o.startedOnFoot?o:undefined);
      o.phase='playing';o.elapsed=0;
-     return {kind:'hold'};
+    }else{
+     o.elapsed+=dt;o.remaining-=dt;
     }
-    o.elapsed+=dt;o.remaining-=dt;
     // The clip ends when its own time does, which a script can stop or move; the task's time is the clock's.
     const replaced=view?.reactionName!==o.clip,ended=!o.loop&&!(o.hold&&o.release)&&(view?.reactionProgress??1)>=1;
-    if(o.remaining<=0||replaced||ended){
+    if(!starting&&(o.remaining<=0||replaced||ended)){
      if(!replaced&&view){
       if(o.hold&&!o.release)this.held=o.clip;
       else if(ended)this.finishedAnimation=o.clip;
@@ -566,6 +574,9 @@ export class PlayerScriptTasks{
      }
      if(o.resume&&nextRoutePoint(o.resume))this.running=o.resume;
      else this.next(body);
+    }else if(body.onFoot&&o.startedOnFoot&&o.lockX){
+     const motion=view?.scriptedReactionMotion?.(dt);
+     if(motion)return {kind:'slide',facing:body.heading,shift:pedReactionMotion(motion,body.heading)};
     }
     return {kind:'hold'};
    }

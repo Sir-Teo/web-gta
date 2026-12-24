@@ -1,5 +1,7 @@
-import {test,recordScenario,scenarioTimeout} from './recordScenario';
-import {expect} from '@playwright/test';
+import {casino,visitCaligulas} from './fourDragons';
+import {campaign,checkpoint,loadCountryside} from './countryside';
+import {test,recordScenario,finishScenario,scenarioTimeout} from './recordScenario';
+import {expect,type Page} from '@playwright/test';
 import {STAT_CITY_UNLOCKED,STAT_PROGRESS_MADE,STAT_RESPECT_MISSION} from '../../src/engine/ScmGameState';
 import {endStoryMission} from './freeRoam';
 
@@ -22,6 +24,30 @@ test('CASINO5 reveals the hostage, runs its closing scene and registers the miss
   return initial;
  },{city:STAT_CITY_UNLOCKED,progress:STAT_PROGRESS_MADE,respect:STAT_RESPECT_MISSION});
 
+ await rescue(page,initial,false);
+ expect(errors).toEqual([]);
+});
+
+test.describe('Caligula’s after Don Peyote',()=>{
+ test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
+ test('call 47 leads to Intensive Care and the saved ambulance reward',async({page},info)=>{
+  const slot=process.env.SWEEP_INTENSIVE_FROM;
+  test.skip(!slot,'Supply the ranch save after call 47');
+  test.setTimeout(360000);
+  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+  const before=await loadCountryside(page,slot!);
+  expect(before.pass).toBe('CASINO4');
+  await visitCaligulas(page,89,'Don Peyote slot after call 47. Assisted travel, car entry, aiming and ambulance pursuit. Opening scene skip.');
+  await rescue(page,before,true);
+  await finishScenario(page);
+  await checkpoint(page,info,'intensive',(await casino(page)).ranch);
+  expect(await campaign(page)).toMatchObject({pass:'CASINO5',passes:before.passes+1,progress:before.progress+1,respect:before.respect+5,cash:before.cash+5000});
+  expect(await casino(page)).toMatchObject({stage:5,marker:25,threads:[1,1]});
+  expect(errors).toEqual([]);
+ });
+});
+
+async function rescue(page:Page,initial:{progress:number;respect:number},connected:boolean){
  const opening=()=>page.evaluate(()=>{
   const game=(window as any).__game,mission=game.missionForProfiling(),{runtime}=mission;
   if(!(window as any).__recordScenario&&runtime.game.cutscene.running)game.skipCutscene();
@@ -61,7 +87,31 @@ test('CASINO5 reveals the hostage, runs its closing scene and registers the miss
   const thread=runtime.active.find(({thread}:any)=>thread.name==='CASINO5')?.thread;
   return !!thread&&thread.ip-thread.base>=3077&&thread.locals.getInt32(74*4,true)===-1;
  });
- await page.evaluate(()=>{
+ const fire=async(slot:number)=>page.evaluate(slot=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,w=r.world;
+  const i=(n:number)=>r.missionLocals.getInt32(4*n,true);
+  const id=i(slot),car=m.vehicles.entity(id);
+  if(!car||!m.playerControl||g.state().terrainHold)return;
+  const q=w.vehiclePosition(id),p=w.pedPosition(1);
+  const dist=Math.hypot(p.x-q.x,p.y-q.y,p.z-q.z),heading=w.vehicleHeading(id)*Math.PI/180;
+  if(w.pedVehicle(1)||dist>18||dist<4){
+   const x=q.x+Math.sin(heading)*7,y=q.y-Math.cos(heading)*7,z=g.groundAt(x,-y,q.z+3)??q.z;
+   if(w.pedVehicle(1))w.warpPedFromCarToCoord(1,x,y,z);
+   else w.setPedCoordinates(1,x,y,z);
+   return;
+  }
+  if(!g.sim.player.grounded)return;
+  if(w.pedActiveWeapon(1)?.type!==28){w.setPedCurrentWeapon(1,28);return;}
+  const fired=g.fireAt(q.x,q.z+.2,-q.y);
+  return {fired,selected:i(74),chase:i(80),damage:i(92),ammo:w.pedWeaponAmmo(1,28),dist,health:car.health,speed:Math.hypot(car.body.linvel().x,car.body.linvel().z)};
+ },slot);
+ if(connected){
+  await expect.poll(async()=>{
+   const shot=await fire(57);
+   if(shot?.fired)console.log('Decoy',JSON.stringify(shot));
+   return shot?.selected??-1;
+  },{timeout:28000,intervals:[140]}).toBeGreaterThan(0);
+ }else await page.evaluate(()=>{
   const mission=(window as any).__game.missionForProfiling();
   const {thread}=mission.runtime.active.find(({thread}:any)=>thread.name==='CASINO5');
   const decoy=mission.vehicles.entity(thread.locals.getInt32(57*4,true));
@@ -94,20 +144,33 @@ test('CASINO5 reveals the hostage, runs its closing scene and registers the miss
   const thread=runtime.active.find(({thread}:any)=>thread.name==='CASINO5')?.thread;
   return {started:thread?.locals.getInt32(80*4,true)===1,damage:thread?.locals.getInt32(92*4,true)??0};
  });
- await damage(20);
- await expect.poll(chase,{timeout:20000}).toMatchObject({started:true});
- // The player keeps up with the ambulance, as he has to in order to hit it: a car left far behind stands still, with its
- // crew never getting out.
- await page.evaluate(({vehicle,rescuedAmbulance})=>{
-  const {world}=(window as any).__game.missionForProfiling().runtime,at=world.vehiclePosition(rescuedAmbulance),heading=world.vehicleHeading(rescuedAmbulance);
-  const angle=heading*Math.PI/180;
-  world.setVehicleCoordinates(vehicle,at.x+Math.sin(angle)*25,at.y-Math.cos(angle)*25,at.z);
-  world.setVehicleHeading(vehicle,heading);
- },{vehicle,rescuedAmbulance});
- // Each of the four scripted vehicle hits contributes 50 to the mission's recovery threshold.
- for(let threshold=50;threshold<=200;threshold+=50){
-  await damage(1000);
-  await expect.poll(async()=>(await chase()).damage).toBeGreaterThanOrEqual(threshold);
+ if(connected){
+  const slot=await page.evaluate(()=>57+(window as any).__game.missionForProfiling().runtime.missionLocals.getInt32(74*4,true));
+  let last=-1;
+  await expect.poll(async()=>{
+   const state=await chase();
+   if(state.damage>=200)return true;
+   const shot=await fire(slot);
+   if(shot?.fired&&(state.damage>=last+10||last===-1)){console.log('Ambulance',JSON.stringify(shot));last=state.damage;}
+   return false;
+  },{timeout:85000,intervals:[96]}).toBe(true);
+  expect((await chase()).started).toBe(true);
+ }else{
+  await damage(20);
+  await expect.poll(chase,{timeout:20000}).toMatchObject({started:true});
+  // The player keeps up with the ambulance, as he has to in order to hit it: a car left far behind stands still, with its
+  // crew never getting out.
+  await page.evaluate(({vehicle,rescuedAmbulance})=>{
+   const {world}=(window as any).__game.missionForProfiling().runtime,at=world.vehiclePosition(rescuedAmbulance),heading=world.vehicleHeading(rescuedAmbulance);
+   const angle=heading*Math.PI/180;
+   world.setVehicleCoordinates(vehicle,at.x+Math.sin(angle)*25,at.y-Math.cos(angle)*25,at.z);
+   world.setVehicleHeading(vehicle,heading);
+  },{vehicle,rescuedAmbulance});
+  // Each of the four scripted vehicle hits contributes 50 to the mission's recovery threshold.
+  for(let threshold=50;threshold<=200;threshold+=50){
+   await damage(1000);
+   await expect.poll(async()=>(await chase()).damage).toBeGreaterThanOrEqual(threshold);
+  }
  }
  // The recovery loop starts while the driver is still getting out.
  // Wait for the seat before boarding or the closing scene can create
@@ -132,5 +195,4 @@ test('CASINO5 reveals the hostage, runs its closing scene and registers the miss
  },{progress:STAT_PROGRESS_MADE,respect:STAT_RESPECT_MISSION}),{timeout:scenarioTimeout(75000)}).toEqual({
   passed:'CASINO5',active:false,control:true,progress:initial.progress+1,respect:initial.respect+5,gaveUp:[],skipped:[],
  });
- expect(errors).toEqual([]);
-});
+}

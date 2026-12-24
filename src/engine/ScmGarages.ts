@@ -47,8 +47,9 @@ export const AE_FRONTEND_CAR_NO_CASH=14,AE_FRONTEND_CAR_IS_HOT=15,AE_FRONTEND_CA
 /** What CGarage::Update's PAYNSPRAY case reaches in the world (FindPlayerVehicle, CWorld::Players, the wanted level). */
 export interface GarageResprayWorld {
  nowMs:number;
- /** IsStaticPlayerCarEntirelyInside and not IsAnyOtherCarTouchingGarage: the player's vehicle, at rest, wholly in the
-  * garage's box, and no other car touching it. */
+ /** Android 0x3f393c clears vehicle dirt once service is accepted. */
+ cleanPlayerCar?():void;
+ /** IsStaticPlayerCarEntirelyInside tests the player's vehicle, at rest and wholly in the box. */
  playerCarParkedInside(garage:ScmGarage):boolean;
  /** Why the garage turns the player's vehicle away: 'bmx' for a BMX-class bike (GA_1B); 'unsprayable' for one under
   * 250 health or one CGarages::IsCarSprayable refuses (GA_1); nothing for one it takes. */
@@ -149,8 +150,8 @@ export interface StoredCar {
  colours:[number,number,number,number];
  /** The two m_anExtras bytes (iOS save offsets 0x37–0x38), with −1 for an empty slot. */
  components?:readonly [number,number];
- /** m_nStoredCarFlags: 1 bullet proof, 2 fire proof, 4 explosion proof, 8 collision proof, 16 melee proof, 128 nitro
-  * fitted. */
+ /** m_nStoredCarFlags: 1 bullet proof, 2 fire proof, 4 explosion proof, 8 collision proof, 16 melee proof,
+  * 32 upgraded stereo, 64 hydraulics, 128 nitro fitted. */
  flags:number;
  /** m_nNitroBoosts. */
  nitroBoosts:number;
@@ -162,7 +163,7 @@ export interface StoredCar {
  /** m_nPaintjob: GetRemapIndex as a byte, 255 for none (absent in a car stored before paintjobs were kept). */
  paintjob?:number;
 }
-export const STORED_CAR={bulletProof:1,fireProof:2,explosionProof:4,collisionProof:8,meleeProof:16,nitro:128} as const;
+export const STORED_CAR={bulletProof:1,fireProof:2,explosionProof:4,collisionProof:8,meleeProof:16,stereo:32,hydraulics:64,nitro:128} as const;
 /** NUM_GARAGE_STORED_CARS, and the twenty slots of CGarages::aCarsInSafeHouse. */
 export const STORED_CARS_PER_GARAGE=4,HIDEOUT_SLOT_COUNT=20;
 /** aCarsInSafeHouse's slot for a garage type (the iOS table at 0x100593290): the safehouses (16 to 18, 24 to 32, 39 to
@@ -309,6 +310,17 @@ export class ScmGarages {
   const dx=p[0]-b.base[0],dy=p[1]-b.base[1],a=dx*b.dirA[0]+dy*b.dirA[1],d=dx*b.dirB[0]+dy*b.dirB[1];
   return a>=-r&&a<=b.width+r&&d>=-r&&d<=b.depth+r;
  }
+ /** CGarage::IsAnyCarBlockingDoor (Android 0x3f59ac) needs one sphere touching the
+  * garage and another entirely clear of it. A slight overhang alone does not block. */
+ static blocksDoor(garage:ScmGarage,spheres:readonly {p:readonly [number,number,number];r:number}[]){
+  if(spheres.length<2)return false;
+  const first=spheres[0],touching=ScmGarages.sphereTouching(garage,first.p,first.r);
+  for(let i=1;i<spheres.length;i++){
+   const s=spheres[i];
+   if(ScmGarages.sphereTouching(garage,s.p,s.r)!==touching)return true;
+  }
+  return false;
+ }
  /** CGarages::IsPointWithinHideOutGarage: a point inside a safehouse garage. CWorld::ClearExcitingStuffFromArea
   * leaves the vehicles there alone; in the game CloseHideOutGaragesBeforeSave has already stored them for the
   * door's next opening (CStoredCar, unreversed), so what the player sees is his cars still in his garage. */
@@ -368,10 +380,11 @@ export class ScmGarages {
     const refusal=world.playerCarRefusal();
     if(refusal){world.message(refusal==='bmx'?'GA_1B':'GA_1');world.sound(AE_FRONTEND_CAR_IS_HOT);garage.doorState=GARAGE_DOOR_WAITING_PLAYER_TO_EXIT;break;}
     if(world.money()<RESPRAY_PRICE&&!this.freeResprays){world.message('GA_3');world.sound(AE_FRONTEND_CAR_NO_CASH);garage.doorState=GARAGE_DOOR_WAITING_PLAYER_TO_EXIT;break;}
-    garage.doorState=GARAGE_DOOR_CLOSING;world.holdPlayer(true);
+    garage.doorState=GARAGE_DOOR_CLOSING;world.holdPlayer(true);world.cleanPlayerCar?.();
     break;
    }
    case GARAGE_DOOR_CLOSING:
+    if(this.doors?.playerVehicle())this.doors.throwCarsNearDoorOut(garage,'player',step);
     if(this.slideDoorClosed(garage,step)){
      garage.doorState=GARAGE_DOOR_CLOSED;world.sound(AE_FRONTEND_CAR_RESPRAY);garage.timeToOpen=world.nowMs+TIME_TO_RESPRAY;
      world.stats.increment(STAT_TOTAL_LEGITIMATE_KILLS,world.stats.get(STAT_KILLS_SINCE_LAST_CHECKPOINT));world.stats.set(STAT_KILLS_SINCE_LAST_CHECKPOINT,0);
@@ -409,7 +422,7 @@ export class ScmGarages {
     break;
    }
    case GARAGE_DOOR_CLOSING:
-    // (The cars near the door are not thrown out of the way, as at the Pay 'n' Spray.)
+    if(this.doors?.playerVehicle())this.doors.throwCarsNearDoorOut(garage,'player',step);
     if(this.slideDoorClosed(garage,step)){garage.doorState=GARAGE_DOOR_CLOSED;garage.timeToOpen=world.nowMs+TIME_TO_FIT_BOMB;}
     break;
    case GARAGE_DOOR_CLOSED:{
@@ -574,12 +587,22 @@ export class ScmGarages {
   }
   return {storedCars,commit:()=>{for(const update of updates.splice(0))update();}};
  }
- /** RestoreCarsForThisHideOut (iOS 0x1001b6efc): each stored car put back (RestoreCar), its place cleared once it
-  * stands; true when the slot is empty. */
+ // RestoreCarsForThisHideOut (iOS 0x1001b6efc) waits for every car before opening.
+ // A web save can run between downloads. Keep the closed garage's full row until it opens,
+ // and skip cars that already stand inside while a neighbour is loading or retrying.
+ private readonly restoredInside=new WeakSet<StoredCar>();
  private restoreCarsForThisHideOut(garage:ScmGarage,world:GarageHideoutWorld){
   const slot=this.storedCars[hideOutSlot(garage.type)];if(!slot)return true;
-  for(let i=0;i<STORED_CARS_PER_GARAGE;i++){const car=slot[i];if(car&&(world.restoreCar?.(car)??true))slot[i]=null;}
-  return slot.every(car=>!car);
+  let ready=true;
+  for(const car of slot){
+   if(!car||this.restoredInside.has(car))continue;
+   if(world.restoreCar?.(car)??true)this.restoredInside.add(car);
+   else ready=false;
+  }
+  if(!ready)return false;
+  for(const car of slot)if(car)this.restoredInside.delete(car);
+  slot.fill(null);
+  return true;
  }
  /** CGarages::HasResprayHappened (0x447E10): the flag is read and cleared. */
  hasResprayHappened(name:string){const garage=this.at(name);if(!garage)return false;const used=garage.usedRespray;garage.usedRespray=false;return used;}

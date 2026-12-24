@@ -50,7 +50,8 @@ export class ScmDecisionMakers {
   * allocated as a load's is, and the host fills it with the source's decisions. */
  copy(source:number,forMission:boolean){
   requireAsset(Number.isInteger(source),'Invalid decision maker source.');
-  const from=source===-1?-1:ScmDecisionMakers.indexOf(source);
+  // Resolve the generation before allocation so a stale handle cannot copy a new owner of the same slot.
+  const from=this.actualIndex(source);
   return {handle:this.allocate({type:-1,file:'',forMission,group:false,loaded:true,copiedFrom:from}),from};
  }
  /** COPY_SHARED_CHAR_DECISION_MAKER (unreversed in gta-reversed; the iOS handler, 0x100203cec): when the variable the

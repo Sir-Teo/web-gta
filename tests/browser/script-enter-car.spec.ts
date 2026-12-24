@@ -87,7 +87,7 @@ for(const scenario of ['wait','timeout','unloaded'] as const)test(`script passen
     await Promise.resolve();
     if(m.peds.rideOf(rider))throw Error('Boarded before the deadline');
    }else if(timed)order.remaining=.01;
-   else{order.seek=.01;entry.side='left';}
+   else entry.side='left';
    crowd.beforeStep(1/60,[]);
    await Promise.resolve();
    return {waits,ride:m.peds.rideOf(rider)};
@@ -316,7 +316,7 @@ test('timed passenger tasks respect CJ’s seat and claim an empty seat only onc
  expect(errors).toEqual([]);
 });
 
-test('automatic passenger warps reserve distinct seats and honor pending boarding requests',async({page})=>{
+test('automatic passenger warps replace pending requests and reserve the first available seat',async({page})=>{
  test.setTimeout(170000);
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
@@ -337,5 +337,84 @@ test('automatic passenger warps reserve distinct seats and honor pending boardin
   }
   return riders.map(h=>m.peds.rideOf(h)?.seat??null);
  },made);
- expect(seats).toEqual([0,2,1,null]);
+ expect(seats).toEqual([0,1,2,null]);
+});
+
+test('a scripted Vortex driver can board before the player requests the vehicle animations',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,-16,-1136,7.066));
+ await page.waitForFunction(()=>{
+  const p=(window as any).__game.sim.player;
+  return p.grounded&&Math.abs(p.position.x+16)<1;
+ },null,{timeout:30000});
+ // MANSON5's untimed 05CB must reach the door, even with CJ standing still.
+ const made=await page.evaluate(()=>{
+  const m=(window as any).__game.missionForProfiling();
+  return {car:m.vehicles.create(539,{x:-7.031,y:-1111.909,z:6.726},269.4),
+   driver:m.peds.create(4,'MALE01',{x:-6.499,y:-1109.111,z:6.544})};
+ });
+ await page.waitForFunction(({car,driver})=>{
+  const m=(window as any).__game.missionForProfiling(),v=m.vehicles.entity(car);
+  return v&&!v.waitingForCollision&&m.peds.entity(driver)?.actor;
+ },made,{timeout:30000});
+ const start=await page.evaluate(({car,driver})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),entry=g.carEntry();
+  const initial=entry.seatDoorPoint(m.vehicles.entity(car),'driver').x;
+  m.runtime.world.givePedScriptedTask(driver,{kind:'enterCarAsDriver',vehicle:car,time:-2},0x05cb);
+  return initial;
+ },made);
+ expect(start).toBeCloseTo(-.65,3);
+ await expect.poll(()=>page.evaluate(driver=>(window as any).__game.missionForProfiling().peds.rideOf(driver),made.driver),
+  {timeout:15000}).toEqual({vehicle:made.car,seat:'driver'});
+ const end=await page.evaluate(car=>{
+  const g=(window as any).__game,v=g.missionForProfiling().vehicles.entity(car);
+  return {point:g.carEntry().seatDoorPoint(v,'driver').x,active:g.carEntry().active};
+ },made.car);
+ expect(end.point).toBeCloseTo(-1.5875,3);
+ expect(end.active).toBe(false);
+});
+
+test('Vertical Bird’s mechanic walks around the barrier and drives on the upper deck beyond 100 m',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true);
+ await endStoryMission(page);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,-1450,501,1.732));
+ await page.waitForFunction(()=>{
+  const s=(window as any).__game.state();
+  return Math.abs(s.player.position.x+1450)<2&&s.player.grounded&&!s.terrainHold;
+ });
+ // PC 2498405, 2498499 and 2512175. The -2 task has no deadline or warp.
+ const pair=await page.evaluate(()=>{
+  const m=(window as any).__game.missionForProfiling();
+  const car=m.vehicles.create(530,{x:-1312.890,y:503.502,z:10.195},265.629);
+  const ped=m.peds.create(24,'WMYMECH',{x:-1346.219,y:497.955,z:10.195});
+  return {car,ped};
+ });
+ await page.waitForFunction(({car,ped})=>{
+  const m=(window as any).__game.missionForProfiling();
+  return !!m.vehicles.entity(car)&&!!m.peds.entity(ped);
+ },pair);
+ const start=await page.evaluate(({car,ped})=>{
+  const g=(window as any).__game,w=g.missionForProfiling().runtime.world;
+  w.givePedScriptedTask(ped,{kind:'enterCarAsDriver',vehicle:car,time:-2,moveState:4},0x05cb);
+  return g.gameTimeMs();
+ },pair);
+ await page.waitForFunction(({car,ped})=>(window as any).__game.missionForProfiling().runtime.world.vehicleDriver(car)===ped,
+  pair,{timeout:60000});
+ expect(await page.evaluate(()=>(window as any).__game.gameTimeMs())-start).toBeGreaterThan(20000);
+ // The next destination is on the same deck (PC 2517060). A road node at
+ // sea level used to take over on the first frame of driving.
+ await page.evaluate(({car,ped})=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.givePedScriptedTask(ped,{kind:'carDriveToCoord',vehicle:car,x:-1305.444,y:497.433,z:10.203,speed:2,driveStyle:2,model:0,drivingStyle:2},0x05d1);
+ },pair);
+ await expect.poll(()=>page.evaluate(({car})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world,p=w.vehiclePosition(car);
+  return {driver:w.vehicleDriver(car),onDeck:p.z>10&&p.z<12,moved:Math.hypot(p.x+1312.89,p.y-503.502)>2};
+ },pair),{timeout:12000}).toEqual({driver:pair.ped,onDeck:true,moved:true});
 });

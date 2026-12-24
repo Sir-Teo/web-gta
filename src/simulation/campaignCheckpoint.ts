@@ -1,10 +1,16 @@
 import {requireAsset} from '../assets/binary';
+import {captureParkedCars,prepareParkedCars,restoreLegacyCombines} from './parkedCarCheckpoint';
+import {captureVehicles,prepareVehicles} from './campaignVehicles';
+import type {ScmVehiclePool} from './ScmVehiclePool';
+import {STAT_CITY_UNLOCKED} from '../engine/ScmGameState';
 import type {ScmRuntime} from '../engine/ScmRuntime';
+import {MAX_SCRIPT_OBJECTS} from '../engine/ScmObjects';
 import {NUM_SCRIPT_BRAINS} from '../engine/ScmScriptBrains';
 import {ZONE_GANG_COUNT} from '../engine/ScmZones';
+import type {EntryExitManager} from '../world/nativeEntryExits';
+import {DEFAULT_GANG_WEAPONS,gangWeapons,resetGangWeapons,setGangWeapons} from './nativeGangWeapons';
+import {pendingPhoneAge,phoneTimerRunning,restorePhoneTimer} from './phoneCheckpoint';
 
-// MAIN records the start of the pending phone delay in game milliseconds.
-const PHONE_START=736,PHONE_PENDING=5652;
 function encode(bytes:Uint8Array){
  let binary='';
  for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
@@ -16,14 +22,24 @@ function decode(text:string,size:number){
  requireAsset(data.length===size,'Incomplete script checkpoint.');
  return Uint8Array.from(data,c=>c.charCodeAt(0));
 }
-function snapshot(runtime:ScmRuntime,now:number,gangWars:boolean,nextAttackMs?:number){
+// MAIN 126640 stores the paid import in $4472. Leaving the area resets the
+// menu at 121322, so its state alone cannot tell us whether the car remains.
+const IMPORT_CAR=4472,IMPORT_LIST=4304;
+function onShip(p:{x:number;y:number;z:number}){
+ // LOCATE_CAR_3D at 127228.
+ return Math.abs(p.x+1572.1682)<=30&&Math.abs(p.y-63.2853)<=30&&Math.abs(p.z-16.3281)<=5;
+}
+// Early v1 checkpoints kept only the current import, without its handle.
+interface LegacyDelivery {
+ model:number;position:{x:number;y:number;z:number};heading:number;health:number;primary:number;secondary:number;
+}
+function snapshot(runtime:ScmRuntime,now:number,gangWars:boolean,nextAttackMs?:number,entryExits?:EntryExitManager,vehicles?:ScmVehiclePool<unknown>){
  const game=runtime.game,archive=runtime.checkpointLayout();
  const bytes=runtime.scriptSpace.slice(8,8+archive.size);
  // PSAVE1 temporarily owns ONMISSION while the save menu is open.
  if(game.onAMissionFlag)new DataView(bytes.buffer).setInt32(game.onAMissionFlag-8,0,true);
- const g=new DataView(bytes.buffer);
- const phoneTimerAge=bytes.length>=PHONE_PENDING-4&&g.getInt32(PHONE_PENDING-8,true)
-  ?(Math.floor(now)-g.getInt32(PHONE_START-8,true))>>>0:undefined;
+ const globals=new DataView(runtime.scriptSpace.buffer,runtime.scriptSpace.byteOffset,8+archive.size);
+ const phoneTimerAge=pendingPhoneAge(globals,now);
  const threads=runtime.active.reverse().filter(({thread:t})=>!t.isExternal&&t.externalType===-1).map(({id,thread:t})=>{
   requireAsset(!t.base&&t.scriptSpace===runtime.scriptSpace&&!t.terminated&&!t.thisMustBeTheOnlyMissionRunning,'Cannot save a mission thread.');
   return {id,ip:t.ip,name:t.name,stack:t.stack,locals:encode(new Uint8Array(t.locals.buffer,t.locals.byteOffset,t.locals.byteLength)),
@@ -33,9 +49,15 @@ function snapshot(runtime:ScmRuntime,now:number,gangWars:boolean,nextAttackMs?:n
  return {version:1,phoneTimerAge,maximumWantedLevel:game.maximumWantedLevel,archive:archive.id,globals:encode(bytes),threads,flag:game.onAMissionFlag,
   passed:game.missionPassedKey,age:game.missionPassedAge(now),
   floats:Array.from(game.stats.floats),ints:Array.from(game.stats.ints),brains:game.scriptBrains.brains,
-  pickups:game.pickups.checkpoint(),radar:game.radar.traces,zones:game.zones.all,gangWars,nextAttackMs};
+  iplGroups:[...game.iplGroups].filter(([,group])=>group.requested).map(([name])=>name).sort(),
+  parked:captureParkedCars(game.carGenerators,now),vehicles:vehicles&&captureVehicles(runtime,vehicles),
+  objects:game.objects.checkpoint(),pickups:game.pickups.checkpoint(),radar:game.radar.traces,zones:game.zones.all,gangWars,nextAttackMs,
+  entrances:entryExits?.checkpoint(),gangWeapons:DEFAULT_GANG_WEAPONS.map((_,i)=>gangWeapons(i))};
 }
-export type CampaignCheckpoint=ReturnType<typeof snapshot>;
+type Snapshot=ReturnType<typeof snapshot>;
+// Original v1 slots predate the entrance, gang and object tables.
+type LaterTables='parked'|'entrances'|'gangWeapons'|'objects'|'vehicles'|'iplGroups';
+export type CampaignCheckpoint=Omit<Snapshot,LaterTables>&Partial<Pick<Snapshot,LaterTables>>&{delivery?:LegacyDelivery};
 const int=(n:number,max=0x7fffffff,min=0)=>Number.isInteger(n)&&n>=min&&n<=max;
 const word=(n:number)=>int(n,0x7fffffff,-0x80000000);
 const byte=(n:number)=>int(n,255);
@@ -44,10 +66,15 @@ const label=(s:string)=>typeof s==='string'&&s.length<=32;
 const model=(v:number|string)=>typeof v==='string'?label(v):word(v);
 const position=(v:{x:number;y:number;z:number})=>[v.x,v.y,v.z].every(finite);
 function check(ok:unknown):asserts ok{requireAsset(ok,'Invalid campaign checkpoint.');}
-function validate(runtime:ScmRuntime,data:CampaignCheckpoint){
+function validate(runtime:ScmRuntime,data:CampaignCheckpoint,restoring:boolean,entryExits?:EntryExitManager,vehicles?:ScmVehiclePool<unknown>){
  const archive=runtime.checkpointLayout(),game=runtime.game;
  check(data.phoneTimerAge===undefined||int(data.phoneTimerAge,0xffffffff));
  check(data.maximumWantedLevel===undefined||int(data.maximumWantedLevel,6));
+ if(data.iplGroups!==undefined){
+  const names=data.iplGroups;
+  check(Array.isArray(names)&&names.length<=256&&new Set(names).size===names.length);
+  check(names.every(name=>label(name)&&/^[a-z0-9_-]+$/.test(name)));
+ }
  check(data.version===1&&data.archive===archive.id&&data.flag===game.onAMissionFlag);
  check(data.flag===0||int(data.flag,archive.size+4,8)&&data.flag%4===0);
  const globals=decode(data.globals,archive.size);
@@ -88,21 +115,67 @@ function validate(runtime:ScmRuntime,data:CampaignCheckpoint){
  for(const z of data.zones)check(Array.isArray(z.gangStrength)&&z.gangStrength.length===ZONE_GANG_COUNT&&z.gangStrength.every(byte)&&
   byte(z.dealerStrength)&&byte(z.popType)&&byte(z.radarMode)&&byte(z.races)&&typeof z.noCops==='boolean'&&
   Array.isArray(z.colour)&&z.colour.length===4&&z.colour.every(byte));
- return {globals,locals};
+ if(data.gangWeapons!==undefined){
+  check(Array.isArray(data.gangWeapons)&&data.gangWeapons.length===DEFAULT_GANG_WEAPONS.length);
+  for(const row of data.gangWeapons)check(Array.isArray(row)&&row.length===3&&
+   int(row[0],46)&&int(row[1],46)&&int(row[2],46));
+ }
+ if(data.entrances!==undefined)check(entryExits&&data.entrances);
+ const restoreEntrances=data.entrances&&entryExits?.prepareRestore(data.entrances);
+ if(data.vehicles!==undefined)check(data.vehicles&&vehicles&&data.delivery===undefined);
+ const restoreVehicles=data.vehicles&&vehicles&&prepareVehicles(runtime,vehicles,data.vehicles,restoring);
+ const delivery=data.delivery;
+ if(delivery!==undefined){
+  check(delivery&&vehicles&&data.threads.some(t=>t.name==='IMPEXPM')&&globals.length>=IMPORT_CAR-4);
+  const g=new DataView(globals.buffer);
+  check(int(g.getInt32(IMPORT_CAR-8,true),0x7fffffff,1)&&int(delivery.model,611,400));
+  check(Array.from({length:42},(_,i)=>g.getInt32(IMPORT_LIST-8+4*i,true)).includes(delivery.model));
+  check(delivery.position&&position(delivery.position)&&onShip(delivery.position)&&finite(delivery.heading)&&finite(delivery.health)&&delivery.health>0&&
+   byte(delivery.primary)&&byte(delivery.secondary));
+ }
+ // Older builds let a streamed garage delete unrelated objects after loading
+ // at Doherty. INITIAL keeps these props between missions (PC 212401/212438,
+ // Android 280525/280562). Use the current script's own templates, but the
+ // saved globals' handles. WUZI_1 deliberately deletes its gate, so never
+ // merge the whole startup pool.
+ if(restoring&&data.objects){
+  const {rows,next}=data.objects,saved=new DataView(globals.buffer);
+  const boot=new DataView(runtime.scriptSpace.buffer,runtime.scriptSpace.byteOffset,runtime.scriptSpace.byteLength);
+  for(const template of game.objects.checkpoint().rows){
+   const offsets=template.model==='TRDCSGRGDOOR_LVS'?[10632,16180]:template.model==='MD_POSTER'?[10636,16184]:[];
+   const offset=offsets.find(at=>at+4<=globals.length+8&&boot.getInt32(at,true)===template.handle);
+   if(offset===undefined)continue;
+   const handle=saved.getInt32(offset-8,true);
+   if(handle<=0||handle>=next||rows.length>=MAX_SCRIPT_OBJECTS||rows.some(o=>o.handle===handle||o.model===template.model))continue;
+   rows.push({...template,handle});
+  }
+ }
+ const restoreObjects=data.objects===undefined?undefined:game.objects.prepareRestore(data.objects);
+ const restoreParked=data.parked===undefined?undefined:prepareParkedCars(data.parked);
+ return {globals,locals,restoreEntrances,restoreObjects,restoreVehicles,restoreParked};
 }
-export function captureCampaign(runtime:ScmRuntime,now:number,scripted:boolean,gangWars=false,nextAttackMs?:number){
+export function captureCampaign(runtime:ScmRuntime,now:number,scripted:boolean,gangWars=false,nextAttackMs?:number,entryExits?:EntryExitManager,vehicles?:ScmVehiclePool<unknown>){
  if(!runtime.scriptArchive||runtime.game.alreadyRunningAMissionScript||runtime.missionRunning||(!scripted&&runtime.playerOnAMission()))return;
- const data=structuredClone(snapshot(runtime,now,gangWars,nextAttackMs));
- validate(runtime,data);
+ const data=structuredClone(snapshot(runtime,now,gangWars,nextAttackMs,entryExits,vehicles));
+ validate(runtime,data,false,entryExits,vehicles);
  return data;
 }
-export function restoreCampaign(runtime:ScmRuntime,saved:CampaignCheckpoint,now:number){
- const data=structuredClone(saved),{globals,locals}=validate(runtime,data),game=runtime.game;
+export function restoreCampaign(runtime:ScmRuntime,saved:CampaignCheckpoint,now:number,entryExits?:EntryExitManager,vehicles?:ScmVehiclePool<unknown>){
+ const data=structuredClone(saved),{globals,locals,restoreEntrances,restoreObjects,restoreVehicles,restoreParked}=validate(runtime,data,true,entryExits,vehicles),game=runtime.game;
  const threads=runtime.replaceMainThreads(data.threads);
  runtime.scriptSpace.set(globals,8);
+ // CIplStore::Load reinstates the script's active placements, including removals
+ // relative to the current session. Missions that follow may rely on their collision.
+ if(data.iplGroups!==undefined){
+  const requested=new Set(data.iplGroups);
+  for(const [name,state] of game.iplGroups)if(state.requested&&!requested.has(name))game.setIplGroup(name,false);
+  for(const name of requested)game.setIplGroup(name,true);
+ }
  const g=new DataView(runtime.scriptSpace.buffer,runtime.scriptSpace.byteOffset);
  // Old saves have no session clock. Restart an outstanding delay on this clock.
- if(g.getInt32(PHONE_PENDING,true))g.setInt32(PHONE_START,Math.floor(now)-(data.phoneTimerAge??0),true);
+ if(phoneTimerRunning(g))restorePhoneTimer(g,now,data.phoneTimerAge??0);
+ if(restoreParked)restoreParked(game.carGenerators,now);
+ else restoreLegacyCombines(game.carGenerators,g,now);
  if(data.maximumWantedLevel!==undefined)game.setMaximumWantedLevel(data.maximumWantedLevel);
  else if(g.getInt32(5644,true)&&game.maximumWantedLevel<5)game.setMaximumWantedLevel(5);
  threads.forEach((t,i)=>{
@@ -113,12 +186,61 @@ export function restoreCampaign(runtime:ScmRuntime,saved:CampaignCheckpoint,now:
   new Uint8Array(t.locals.buffer,t.locals.byteOffset,t.locals.byteLength).set(locals[i]);
  });
  game.stats.floats.set(data.floats);game.stats.ints.set(data.ints);
+ if(data.iplGroups===undefined){
+  // Old slots boot with INITIAL's placements. Recover the permanent changes from
+  // LA1FIN2, SYND_7 and FINALEA. RIOT retries B/C without requesting CARTER again.
+  const city=game.stats.get(STAT_CITY_UNLOCKED),riot=g.getInt32(2516,true);
+  if(city>=1)game.setIplGroup('barriers1',false);
+  if(city>=2){game.setIplGroup('barriers2',false);game.setIplGroup('crack',false);}
+  if(riot>=3&&riot<=5)game.setIplGroup('carter',true);
+ }
  game.missionPassedKey=data.passed;game.restoreMissionPassedAge(now,data.age);
  game.scriptBrains.brains.splice(0,Infinity,...data.brains);
+ if(restoreObjects)restoreObjects();
+ else if(g.getInt32(4724,true)===99&&g.getInt32(7636,true)===1){
+  // Older slots saved IMPEXPM after its one-time setup. Recreate only the
+  // fixed board (PC MAIN 120586..120632). Restarting the thread would clear
+  // the unlocked imports. Its sole reference is local 27, possibly now reused.
+  const boardThread=threads.find(t=>t.name==='IMPEXPM');
+  if(boardThread&&game.objects.count<MAX_SCRIPT_OBJECTS){
+   const board=game.objects.create('NF_BLACKBOARD',{x:-1573.8812255859375,y:135.38450622558594,z:2.5350000858306885},
+    {external:false,missionCleanup:false});
+   game.objects.setHeading(board.handle,180);
+   board.dontApplySpeed=true;
+   boardThread.locals.setInt32(27*4,board.handle,true);
+  }
+ }
+ restoreVehicles?.();
+ const delivery=data.delivery;
+ if(delivery&&vehicles){
+  const {model,position,heading,health,primary,secondary}=delivery;
+  const id=vehicles.create(model,position,heading);
+  g.setInt32(IMPORT_CAR,id,true);
+  // The saved coordinates already include the vehicle's height above its base.
+  vehicles.setPosition(id,position);
+  vehicles.apply(id,()=>{
+   const w=runtime.world;
+   w?.changeVehicleColour?.(id,primary,secondary);
+   w?.setVehicleHealth?.(id,health);
+   w?.setVehicleDirtLevel?.(id,0);
+  });
+ }else if(threads.some(t=>t.name==='IMPEXPM')&&g.getInt32(IMPORT_CAR,true)>0&&
+  !data.vehicles?.rows.some(row=>row.handle===g.getInt32(IMPORT_CAR,true))){
+  // Legacy saves have no car. Let MAIN release the berth without touching an unrelated vehicle.
+  g.setInt32(IMPORT_CAR,-1,true);
+ }
  game.pickups.restoreCheckpoint(data.pickups);
  game.radar.traces.splice(0,Infinity,...data.radar);
  data.zones.forEach(({gangStrength,dealerStrength,popType,radarMode,noCops,races,colour},i)=>{
   Object.assign(game.zones.all[i],{gangStrength,dealerStrength,popType,radarMode,noCops,races,colour});
  });
+ if(data.gangWeapons)data.gangWeapons.forEach((weapons,i)=>setGangWeapons(i,...weapons));
+ else{
+  // Only MAIN's 100-tag reward and RYDER2 change the original script's gang table.
+  resetGangWeapons();
+  if(g.getInt32(1519*4,true)===1)setGangWeapons(1,24,29,4);
+  else if(g.getInt32(453*4,true)===3)setGangWeapons(1,22,32,0);
+ }
+ restoreEntrances?.();
  runtime.world?.setGangWarsActive?.(data.gangWars);
 }

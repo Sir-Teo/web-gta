@@ -1,9 +1,10 @@
 import type {ScenePart} from '../assets/scene';
 import {placedEntityKind,type ObjectDataRecord} from '../assets/objectData';
 import {nativeDistanceFromPlanar,nativePlanarDistanceSquared} from './nativeObjectSearch';
-import {readTextPlacementRow} from './nativeMapVisibility';
+import type {ObjectSearchPlacement} from './nativeObjectSearch';
+import {permanentTextPlacement,readTextPlacementRow} from './nativeMapVisibility';
 type Point={x:number;y:number;z:number};
-export interface BuildingSwapCandidate {key:string;model:string;modelId:number;position:Point;format:'text'|'binary'}
+export interface BuildingSwapCandidate {key:string;model:string;modelId:number;position:Point;format:'text'|'binary';unloadedRow?:readonly [string,number]}
 const MAX_TRACKED_BUILDING_SWAPS=25;
 type SavedBuildingRow=readonly [sourceName:string,row:number,original:string,current:string];
 export interface SavedBuildingSwaps {datasetIdentity:string;rows:readonly SavedBuildingRow[]}
@@ -46,6 +47,18 @@ export function sceneBuildings(parts:readonly ScenePart[],definitions?:ReadonlyM
   part.placements.forEach((p,i)=>{const key=buildingPlacementKey(part,i),ref=part.sourceRefs?.[i];if(key&&ref)out.push({key,model:part.name,modelId:p.modelId,position:{x:p.position[0],y:p.position[1],z:p.position[2]},format:ref.format});});
  }
  return out;
+}
+/** Text IPL buildings remain in CWorld even before their district streams in. A loaded
+ * row wins over its index entry and consumes only one of the native sixteen slots. */
+export function* includePermanentBuildings(loaded:BuildingSwapCandidate[],indexed:Iterable<ObjectSearchPlacement>,modelId:number,model:string):Iterable<BuildingSwapCandidate>{
+ yield* loaded;
+ const seen=new Set(loaded.map(c=>c.key));
+ for(const placement of indexed){
+  if(placement.kind!=='building')continue;
+  const row=permanentTextPlacement(placement.key)?.row;if(!row)continue;
+  const key=placementKey(row[0],'text',row[1]);if(seen.has(key))continue;
+  yield {key,model,modelId,position:placement.position,format:'text',unloadedRow:row};
+ }
 }
 /** Split out each changed placement while preserving source/LOD identity and the modelling matrix.
  * Geometry and collision come from the replacement model; the entity remains a CBuilding. */

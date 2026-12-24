@@ -53,3 +53,27 @@ test('a blocked outdoor follower stops searching once it has a clear leg to the 
  expect(probes).toBeLessThan(20);
  expect(path?.every((point,i)=>world.clear(path[i-1]??from,point))).toBe(true);
 });
+
+test('a stair can return under the starting landing on a different floor',()=>{
+ // Walk round three sides of the stairwell to reach the landing directly below.
+ const start={x:0,y:5,z:0},target={x:0,y:1,z:0};
+ const floor=(x:number,z:number,nearY:number)=>{
+  if(x<-.01||x>3.61||z<-.01||z>3.61)return undefined;
+  if(x<.01&&z<.01)return nearY>3?5:1;
+  if(z<.01)return 5;
+  if(x>3.59)return 5-z/1.8;
+  if(z>3.59)return 3;
+  if(x<.01)return 1+z/1.8;
+ };
+ const clear=(a:typeof start,b:typeof target)=>{
+  if(a.x!==b.x&&a.z!==b.z)return false;
+  const mid=floor((a.x+b.x)/2,(a.z+b.z)/2,a.y);
+  return mid!==undefined&&Math.abs((a.y+b.y)/2-mid)<.01;
+ };
+ for(const [from,to] of [[start,target],[target,start]]){
+  const path=planInteriorPedRoute({floor,clear},from,to);
+  expect(path?.at(-1)).toEqual(to);
+  expect(path?.some(p=>p.x>=3)).toBe(true);
+  expect(path?.every((point,i)=>clear(path[i-1]??from,point))).toBe(true);
+ }
+});

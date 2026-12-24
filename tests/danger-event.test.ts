@@ -21,7 +21,9 @@ test('the retail decision files answer CEventDanger with a smart flee for street
  const flee=near.fleePlayer,host={pendingPanic:new Set()},step=()=>proto.stepTrackedFlee.call(host,near,flee,flee.tracked,1);
  expect(near.flee).toBeGreaterThan(0);expect(flee.safe).toBe(100000);expect(near.event.type).toBe(EVENT.danger);
  aircraft.y=19;
- step();expect(flee.tracked.origin).toEqual({x:0,y:19,z:0});
+ step();expect(flee.tracked.origin).toEqual({x:0,y:18,z:0});
+ aircraft.y=19.01;
+ step();expect(flee.tracked.origin).toEqual({x:0,y:19.01,z:0});
  expect(far.flee).toBe(0);expect(gang.flee).toBe(0);expect(cop.flee).toBe(0);expect(recruit.flee).toBe(0);
  // Priority 20 does not displace a ped answering an aimed gun (50).
  const aimedAt=ped(2,2,{event:{type:EVENT.gunAimedAt},gunReact:{phase:'x'}});

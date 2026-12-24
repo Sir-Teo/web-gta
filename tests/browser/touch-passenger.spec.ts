@@ -37,10 +37,25 @@ test('a phone passenger has no pedals, wheel or horn, and gets out with Exit',as
  expect(await page.evaluate(()=>(window as any).__game.sim.player.crouched)).toBe(false);
  await page.touchscreen.tap(20,200);
  await expect(shown('Exit')).toBeVisible();
+ // FINALEC gives a passenger the controls for an untargeted drive-by. Use the mission's actual instruction.
+ const ammo=()=>page.evaluate(()=>{const a=(window as any).__game.weapons().inventory.ammo.get(28);return a.clip+a.reserve;});
+ await page.evaluate(async()=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime,inv=g.weapons().inventory;
+  inv.give(28,300);inv.select(28);
+  const bytes=new Uint8Array(await(await fetch('/play/world/files/scripts/main.scm')).arrayBuffer());
+  const code=new Uint8Array([...bytes.slice(2691584,2691619),0x4e,0]);
+  const t=r.start(0,[],{space:code,mission:true}).thread;
+  t.usesMissionCleanup=false;t.run(g.gameTimeMs(),100,1);
+ });
+ await expect(page.locator('.weapon-crosshair')).toBeVisible();
+ const before=await ammo();
+ await shown('Fire').tap();
+ await expect.poll(ammo).toBeLessThan(before);
  // Exit gets the passenger out, and on foot the controls are the walker's again.
  const enter=(await shown('Exit').boundingBox())!;
  for(const type of ['pointerdown','pointerup'])await page.evaluate(({type,x,y})=>document.querySelector('.touch-button.enter:not([hidden])')!.dispatchEvent(new PointerEvent(type,{pointerId:31,pointerType:'touch',clientX:x,clientY:y,bubbles:true,cancelable:true})),{type,x:enter.x+enter.width/2,y:enter.y+enter.height/2});
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1)??null),{timeout:20000}).toBeNull();
  await expect(controls).toHaveAttribute('data-mode','foot');await expect(shown('Jump')).toHaveCount(1);
+ await expect(page.locator('.weapon-crosshair')).toBeHidden();
  expect(errors).toEqual([]);
 });

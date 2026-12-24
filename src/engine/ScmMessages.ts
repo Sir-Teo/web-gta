@@ -211,8 +211,10 @@ export class ScmIntroText {
   this.lines=Array.from({length:MAX_NUM_INTRO_TEXT_LINES},()=>this.defaults());
  }
  defaults():ScmIntroTextLine{
+  // tScriptText starts in FONT_SUBTITLES. Android CTheScripts::Process
+  // also resets the font field to 1 on every line (arm64 0x4125b0).
   return {scale:{x:0.48,y:1.12},colour:[225,225,225,255],justify:false,centred:false,background:false,backgroundTextOnly:false,wrapX:this.screenHeight,centreSize:this.screenWidth,
-   backgroundColour:[128,128,128,128],proportional:true,dropShadowColour:[0,0,0,255],dropShadow:2,textEdge:0,drawBeforeFade:false,rightJustify:false,fontStyle:0,position:{x:0,y:0},key:'',number1:-1,number2:-1};
+   backgroundColour:[128,128,128,128],proportional:true,dropShadowColour:[0,0,0,255],dropShadow:2,textEdge:0,drawBeforeFade:false,rightJustify:false,fontStyle:1,position:{x:0,y:0},key:'',number1:-1,number2:-1};
  }
  /** The SET_TEXT_* commands mutate the line that the next DISPLAY_TEXT claims. */
  get pending(){requireAsset(this.count<MAX_NUM_INTRO_TEXT_LINES,'Intro text lines exhausted for this frame.');return this.lines[this.count];}

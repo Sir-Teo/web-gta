@@ -16,6 +16,11 @@ test('a script rider fires its Tec-9 at a car-relative point, spends its ammo, a
  const DRIVE_BY=0x0713;
  const health=()=>page.evaluate(t=>(window as any).__game.missionForProfiling().vehicles.entity(t).health,made.target);
  const before=await health();
+ const exposed=()=>page.evaluate(h=>{
+  const g=(window as any).__game,r=g.missionForProfiling().peds.entity(h);
+  return g.weapons().seatedPeds(true).find((t:any)=>t.rider===r)?.hitSpheres?.()?.length??0;
+ },rider);
+ expect(await exposed()).toBe(0);
  const arm=await page.evaluate(({h,c,t,op})=>{
   const m=(window as any).__game.missionForProfiling(),{world:w}=m.runtime;
   w.freezeVehiclePosition(c,true);w.freezeVehiclePosition(t,true);
@@ -29,6 +34,7 @@ test('a script rider fires its Tec-9 at a car-relative point, spends its ammo, a
  expect(arm).toMatchObject({status:0,type:32,ammo:3});
  const taskStatus=()=>page.evaluate(([h,op])=>(window as any).__game.missionForProfiling().runtime.world.scriptTaskStatus(h,op),[rider,DRIVE_BY]);
  await expect.poll(taskStatus).toBe(1);
+ await expect.poll(exposed).toBe(12);
  const armedAt=await page.evaluate(()=>(window as any).__game.gameTimeMs() as number);
  await page.waitForFunction(start=>(window as any).__game.gameTimeMs()-start>1000,armedAt);
  expect(await page.evaluate(h=>(window as any).__game.missionForProfiling().peds.entity(h).driveBy.shots,rider)).toBe(0);
@@ -106,7 +112,10 @@ test('a zero-offset drive-by traces through the live target spine, not its scrip
  });
  await page.waitForFunction(({car,target})=>{
   const m=(window as any).__game.missionForProfiling(),p=m.peds.entity(target);
-  return m.vehicles.entity(car)?.car.body.isEnabled()&&p?.view.hasHitSpheres&&!p.collisionWait;
+  // The skeleton can load during the landing animation. Wait for a
+  // standing pose so the spine and the script origin are distinct targets.
+  return m.vehicles.entity(car)?.car.body.isEnabled()&&p?.view.hasHitSpheres&&!p.collisionWait
+   &&p.view.bonePosition(3)?.y>m.runtime.world.pedPosition(target).z+.2;
  },made,{timeout:30000});
  const rider=await page.evaluate(car=>(window as any).__game.missionForProfiling().peds.createInCar(8,'MALE01',car,0),made.car);
  await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),rider,{timeout:20000});

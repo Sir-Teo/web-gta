@@ -1,4 +1,4 @@
-import {makeDecision,RELATIONSHIP,type DecisionMaker} from '../ped/nativeDecisionMaker';
+import {EVENT,TASK,makeDecision,RELATIONSHIP,type DecisionMaker} from '../ped/nativeDecisionMaker';
 /* A script's ped riding in a car sees a ped it hates, and its own decision maker answers with a drive-by.
  *
  * CPedAcquaintanceScanner (iOS 0x1003564f4) runs for a mission ped unless a script turned it off: the scanner's
@@ -13,12 +13,31 @@ import {makeDecision,RELATIONSHIP,type DecisionMaker} from '../ped/nativeDecisio
  * TASK_SIMPLE_GANG_DRIVEBY (case 1022, 0x1002a15d8) only for a PASSENGER on CTaskSimpleCarDrive holding an instant-hit
  * gun (gta-reversed has the driver test the wrong way round), with the threat nearer than
  * r = max(its target range, max(seeing, hearing) + 5): CTaskSimpleGangDriveBy(threat, none, r, 90, AI_ALL_DIRN). */
-export const EVENT_ACQUAINTANCE_PED_HATE=36,TASK_SIMPLE_GANG_DRIVEBY=1022,TASK_GROUP_USE_MEMBER_DECISION=1510;
+export const EVENT_ACQUAINTANCE_PED_HATE=EVENT.acquaintancePedHate,TASK_SIMPLE_GANG_DRIVEBY=1022,TASK_GROUP_USE_MEMBER_DECISION=TASK.groupUseMemberDecision;
 export const ACQUAINTANCE_SCAN_SECONDS=.5,ACQUAINTANCE_RAISED_SECONDS=3;
 export interface PedThreatScanSettings {onFoot:boolean;inCar:boolean;duringScriptTask:boolean}
 /** CPedAcquaintanceScanner's mission-ped gate (iOS 0x1003565f0). The first switch permits scanning anywhere. */
 export function allowsScriptThreatScan(settings:PedThreatScanSettings|undefined,inCar:boolean,hasScriptTask:boolean){
  return !settings||settings.onFoot||settings.inCar&&inCar||settings.duringScriptTask&&hasScriptTask;
+}
+/**
+ * CPed::PositionAttachedPed limits a gunner's heading about the turret side.
+ * The matrix forward vector is in native axes. The target displacement is
+ * in renderer axes, where +z is south. A full half-turn permits either side.
+ * The scanner separately requires a target on foot to be in front on first sight.
+ */
+function turretTurn(forward:{x:number;y:number},dx:number,dz:number){
+ if(dx===0&&dz===0)return 0;
+ return Math.atan2(-dx*forward.y-dz*forward.x,dx*forward.x-dz*forward.y);
+}
+export function inTurretArc(forward:{x:number;y:number},dx:number,dz:number,limit:number,requireFront=false){
+ if(requireFront&&dx*forward.x-dz*forward.y<=0)return false;
+ return limit>=Math.PI||Math.abs(turretTurn(forward,dx,dz))<=limit;
+}
+/** Rotate from the original turret side, even when tracking across the rear of the vehicle. */
+export function turretHeading(side:number,limit:number,frame:{position:{x:number;y:number};forward:{x:number;y:number}},aim:{x:number;z:number}){
+ const turn=turretTurn(frame.forward,aim.x-frame.position.x,aim.z+frame.position.y);
+ return side+Math.max(-limit,Math.min(limit,turn));
 }
 /** The front test's and line of sight's cap in CPed::OurPedCanSeeThisOne. */
 export const ACQUAINTANCE_SIGHT_RANGE=40;
@@ -46,9 +65,13 @@ export function closestHated<C extends HateCandidate>(from:{x:number;y:number;z:
  }
  return undefined;
 }
-/** Whether the hate is answered with the drive-by: the group's decision maker (`group` undefined for a ped in no group)
- * passing it to the ped's own, which picks TASK_SIMPLE_GANG_DRIVEBY in a vehicle. */
-export function answersHateWithDriveBy(group:{decisionMaker:DecisionMaker|undefined}|undefined,own:DecisionMaker|undefined,random:()=>number){
- if(group&&makeDecision(group.decisionMaker,EVENT_ACQUAINTANCE_PED_HATE,RELATIONSHIP.threat,true,random)!==TASK_GROUP_USE_MEMBER_DECISION)return false;
- return makeDecision(own,EVENT_ACQUAINTANCE_PED_HATE,RELATIONSHIP.threat,true,random)===TASK_SIMPLE_GANG_DRIVEBY;
+/** ComputeResponsePedThreat sends TASK_GROUP_DRIVEBY to CTaskAllocatorKillThreatsDriveby (0x69CC30).
+ * Only TASK_GROUP_USE_MEMBER_DECISION consults the passenger's own table. */
+export function hateDriveByResponse(group:{decisionMaker:DecisionMaker|undefined}|undefined,own:DecisionMaker|undefined,random:()=>number){
+ if(group){
+  const response=makeDecision(group.decisionMaker,EVENT_ACQUAINTANCE_PED_HATE,RELATIONSHIP.threat,true,random);
+  if(response===TASK.groupDriveBy)return 'group';
+  if(response!==TASK_GROUP_USE_MEMBER_DECISION)return;
+ }
+ if(makeDecision(own,EVENT_ACQUAINTANCE_PED_HATE,RELATIONSHIP.threat,true,random)===TASK_SIMPLE_GANG_DRIVEBY)return 'member';
 }

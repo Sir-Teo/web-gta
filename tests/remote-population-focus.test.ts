@@ -31,7 +31,7 @@ for(const[index,row]of fixture.cases.entries()){
   const center=vehicleCenter??sim.player.position;
   const pedAt=(at:typeof center)=>({health:100,actor:{player:{position:at}},alpha:255,neededUntil:0});
   const near=pedAt({...center,x:center.x+10}),far=pedAt({...center,x:center.x+70}),remove=vi.fn();
-  const owner=Object.assign(Object.create(WorldPedestrians.prototype),{sim,populationVehicleCenter:()=>vehicleCenter,disposed:false,catalog:{gangs:[]},pcdm:()=>1,clock:0,people:[near,far],busy:true,canSpawn:()=>true,remove});
+  const owner=Object.assign(Object.create(WorldPedestrians.prototype),{sim,populationVehicleCenter:()=>vehicleCenter,disposed:false,catalog:{gangs:[],loadAround:async()=>{}},pcdm:()=>1,clock:0,people:[near,far],busy:true,canSpawn:()=>true,remove});
   owner.update(200000);expect(remove).toHaveBeenCalledExactlyOnceWith(far);expect(owner.people).toEqual([near]);
  });
 }

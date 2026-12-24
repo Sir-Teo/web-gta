@@ -51,10 +51,10 @@ test('native fixed spawn becomes a drivable car on its original streamed terrain
    blocker.car.body.setEnabled(false);
    const blockedRecord={...record,id:record.id+':blocked'};
    fleet.setGenerators([blockedRecord]);
-   for(let i=0;i<200&&fleet.cars.size===1&&!fleet.generatorState.get(blockedRecord.id)?.waitFar;i++){
+   for(let i=0;i<200&&fleet.cars.size===1&&!fleet.generatorState.get(blockedRecord.id)?.waitUntilFarFromPlayer;i++){
     fleet.update(i*501);await new Promise(resolve=>setTimeout(resolve,25));
    }
-   const waitingCarBlocks=fleet.cars.size===1&&fleet.generatorState.get(blockedRecord.id)?.waitFar===true;
+   const waitingCarBlocks=fleet.cars.size===1&&fleet.generatorState.get(blockedRecord.id)?.waitUntilFarFromPlayer===true;
    fleet.removeVehicle(blocker);
    fleet.setGenerators([{...record,id:record.id+':missing-floor',position:[record.position[0]+1,record.position[1],-50]},record]);
    for(let i=0;i<200&&!fleet.cars.size;i++){fleet.update(i*501);await new Promise(resolve=>setTimeout(resolve,25));}

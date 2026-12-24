@@ -94,6 +94,8 @@ test('a street recruit takes and saves CJ’s picture while keeping his group me
  const picture=await download;
  expect(picture.suggestedFilename()).toMatch(/^San-Andreas-.*\.png$/);
  expect(await picture.failure()).toBeNull();
+ // camera.scm uses TAKE_PHOTO to export the frame. CJ never fired his camera.
+ expect(await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.stats.get(166))).toBe(0);
  await expect.poll(photoState,{timeout:10000}).toMatchObject({effect:false,hasCamera:true,frozen:false,hidden:false,film:36});
  const dismissed=await page.evaluate(()=>{
   const g=(window as any).__game,m=g.missionForProfiling(),world=m.adapterRef,group=world.getPlayerGroup(0);

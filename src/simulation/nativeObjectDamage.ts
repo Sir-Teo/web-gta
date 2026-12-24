@@ -102,9 +102,18 @@ export interface VehicleObjectOutcome {
  uprooted:boolean;
 }
 
+export interface VehicleDamageTarget {
+ effect:number;colDamageMultiplier:number;
+ /** Script objects own their health, proofs and last weapon damage in the SCM pool. */
+ applyDamage?:(damage:number)=>ObjectDamageResult;
+}
+export function vehicleObjectDamage(state:NativeObjectState,damage:number,target:VehicleDamageTarget){
+ return target.applyDamage?.(damage)??objectDamage(state,damage,target.effect,target.colDamageMultiplier);
+}
+
 /** The static-object branch of CPhysical::ApplyCollision for a vehicle hitting
  * an OBJECT.DAT prop. */
-export function vehicleHitsObject(impact:VehicleObjectImpact,state:NativeObjectState,object:{effect:number;colDamageMultiplier:number;uprootLimit:number;mass?:number}):VehicleObjectOutcome{
+export function vehicleHitsObject(impact:VehicleObjectImpact,state:NativeObjectState,object:VehicleDamageTarget&{uprootLimit:number;mass?:number}):VehicleObjectOutcome{
  const {mass,turnMass,offset,normal,moveSpeed,turnSpeed}=impact;
  requireAsset(mass>0&&turnMass>0,'Vehicle mass and turn mass must be positive.');
  const pointSpeed={x:moveSpeed.x+turnSpeed.y*offset.z-turnSpeed.z*offset.y,y:moveSpeed.y+turnSpeed.z*offset.x-turnSpeed.x*offset.z,z:moveSpeed.z+turnSpeed.x*offset.y-turnSpeed.y*offset.x};
@@ -115,7 +124,7 @@ export function vehicleHitsObject(impact:VehicleObjectImpact,state:NativeObjectS
  const damageMultiplier=impact.bike?3:1,objectHit=damageMultiplier*intensity;
  let damaged=false,damage:ObjectDamageResult|undefined;
  if(object.effect&&objectHit>OBJECT_DAMAGE_GATE){
-  damaged=true;damage=objectDamage(state,objectHit,object.effect,object.colDamageMultiplier);
+  damaged=true;damage=vehicleObjectDamage(state,objectHit,object);
   if(damage.removed){
    // ApplyForce(normal * intensity / (2 * multiplier)) replaces the collision response.
    const share=intensity/(2*object.colDamageMultiplier);

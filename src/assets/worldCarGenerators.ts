@@ -3,9 +3,14 @@ import {readImgEntry} from './img';
 import {readIpl,type IplOccluder} from './ipl';
 import type {IplCarGenerator} from './iplCarGenerator';
 import {requireAsset} from './binary';
+export interface GeneratorTiming {nextGenTime:number;waitUntilFarFromPlayer:boolean}
 export interface WorldCarGenerator extends IplCarGenerator {id:string;source:string;sourceIndex:number;
  /** A script generator's live m_nGenerateCount (0 off, 0xFFFF endless). */
  generateCount?:()=>number;
+ /** Script slots share their live timer and distance latch with saves and SWITCH_CAR_GENERATOR. */
+ timing?:GeneratorTiming;
+ /** SET_HAS_BEEN_OWNED_FOR_CAR_GENERATOR applies to the next vehicle produced. */
+ alreadyOwned?:()=>boolean;
  /** A script generator's special plate text, if one was given. */
  plateText?:()=>string|undefined}
 /** Index the one native world's generators. External IPLs override equal archive

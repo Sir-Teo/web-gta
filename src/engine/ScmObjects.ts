@@ -14,11 +14,11 @@ export const isMissionObjectType=(type:number)=>type===OBJECT_MISSION||type===OB
 /** CPools' object pool holds this many; the script never comes close. */
 export const MAX_SCRIPT_OBJECTS=350;
 /** eObjectColDamageEffect: nothing happens on a collision, the default a new object takes. */
-export const COL_DAMAGE_EFFECT_NONE=0,COL_DAMAGE_EFFECT_SMASH_COMPLETELY=4;
+export const COL_DAMAGE_EFFECT_NONE=0,COL_DAMAGE_EFFECT_SMASH_COMPLETELY=20;
 /** CObject::Init's m_fHealth. */
 export const DEFAULT_OBJECT_HEALTH=1000;
 /** eObjectColDamageEffect's values ObjectDamage acts on (OBJECT.DAT's column 9). */
-const EFFECT_CHANGE_MODEL=1,EFFECT_SMASH_COMPLETELY=20,EFFECT_CHANGE_THEN_SMASH=21,EFFECT_BREAKABLE=200,EFFECT_BREAKABLE_REMOVED=202;
+const EFFECT_CHANGE_MODEL=1,EFFECT_CHANGE_THEN_SMASH=21,EFFECT_BREAKABLE=200,EFFECT_BREAKABLE_REMOVED=202;
 /** What CObjectData::SetObjectData copies from a model's OBJECT.DAT row; a model without one gets the default
  * object info (a multiplier of one, no effect) and 99999 of mass. */
 export interface ScmObjectInfo {colDamageEffect:number;colDamageMultiplier:number;smashMultiplier:number;mass:number;specialCollisionResponse?:number}
@@ -95,13 +95,14 @@ export interface ScmObject {
  areaCode:number;
  /** CEntity::m_pLod, the object this one is the detailed version of, as a handle. */
  lod?:number;
- /** CObject::m_nColDamageEffect: what a collision does to the object; smashing starts at four. */
+ /** CObject::m_nColDamageEffect: what a collision does to the object; smashing starts at twenty. */
  colDamageEffect:number;
+ savedColDamageEffect?:number;
  /** CPhysical::physicalFlags.bDontApplySpeed, which FREEZE_CHAR_POSITION sets for a ped. */
  dontApplySpeed:boolean;
  /** CEntity::m_bIsStatic, the inverse of what SET_OBJECT_DYNAMIC asks for. */
  isStatic:boolean;
- /** CPhysical's temporary ignored parent after DETACH_OBJECT, until the collision bounds part. */
+ /** CPhysical's ignored entity after DETACH_OBJECT or while SORT_OUT waits for a body. */
  ignoredAttachment?:{kind:'vehicle'|'ped'|'object';handle:number};
  centreOfMass?:DetachVector;
  /** CPhysical::physicalFlags.bAttachedToEntity: a rope's hook, or what hangs on one. CObject::ProcessControl never lets
@@ -145,6 +146,19 @@ export function fixAngleDegrees(degrees:number){
  return degrees;
 }
 const DEG=Math.PI/180;
+// These names are part of the checkpoint format. Preserve explicit false for
+// optional flags whose model defaults may be true (magnets and locked doors).
+const requiredFlags=['usesCollision','isStatic','dontApplySpeed','visible','renderDamaged','broken','targetable',
+ 'onlyDamagedByPlayer','damaged'] as const;
+const savedFlags=[...requiredFlags,'photographed','drawLast','enableDisabledAttractors','doorLocked','magnetic','stealable',
+ 'recordsCollisions','renderScorched'] as const;
+const proofNames=['bullet','fire','explosion','collision','melee'] as const;
+function savedObject(o:ScmObject){
+ const {handle,model,position,rotation,heading,matrix,scale,areaCode,colDamageEffect,health,lod,pendingBaseLift}=o;
+ return {handle,model,position,rotation,heading,matrix,scale,areaCode,colDamageEffect,health,lod,pendingBaseLift,
+  flags:savedFlags.map(key=>o[key]??null),proofs:proofNames.map(key=>o.proofs[key])};
+}
+type ObjectCheckpoint={next:number;rows:ReturnType<typeof savedObject>[]};
 /** The script's objects. Handles are never reused while an object lives, as a pool handle carries a slot and a
  * reuse counter; a deleted object's handle stops existing, which is what DOES_OBJECT_EXIST reports. */
 export class ScmObjects {
@@ -159,6 +173,8 @@ export class ScmObjects {
  /** Whether the model is a clump (the IDE's anim and hier sections) rather than a single atomic: only a clump takes
   * an animation. Unset, every model does. */
  clumpModel?:(model:number|string)=>boolean;
+ /** Release streamed placements before saved objects can reuse their handles. */
+ beforeRestore?:()=>void;
  private readonly objects=new Map<number,ScmObject>();
  /** The objects waiting on their CREATE_OBJECT base lift (ScmObject.pendingBaseLift). */
  readonly pendingBaseLifts=new Set<ScmObject>();
@@ -172,6 +188,51 @@ export class ScmObjects {
  get all():readonly ScmObject[]{return [...this.objects.values()];}
  /** The records without a copy, for a host that walks them every frame. */
  values(){return this.objects.values();}
+ /** CPools::SaveObjectPool (Android 0x567214) selects OBJECT_MISSION only.
+  * Retain the allocator cursor even when the last handles were deleted. */
+ checkpoint():ObjectCheckpoint{
+  return {next:this.nextHandle,rows:this.all.filter(o=>o.objectType===OBJECT_MISSION&&o.fadeAlpha===undefined).map(savedObject)};
+ }
+ /** Build from model defaults like CObjectSaveStructure::Extract. MAIN keeps exact
+  * handles in locals and globals. Never reattach to a previous session's bodies. */
+ prepareRestore({next,rows}:ObjectCheckpoint){
+  function check(ok:unknown):asserts ok{requireAsset(ok,'Invalid script object checkpoint.');}
+  const integer=(n:number)=>Number.isInteger(n)&&n>0&&n<=0x7fffffff;
+  const finite=(n:number)=>Number.isFinite(n)&&Number.isFinite(Math.fround(n));
+  const vector=(v:ScmObject['position'])=>v&&[v.x,v.y,v.z].every(finite);
+  check(integer(next)&&Array.isArray(rows)&&rows.length<=MAX_SCRIPT_OBJECTS);
+  const pool=new ScmObjects();
+  pool.objectInfo=this.objectInfo;
+  for(const row of rows){
+   const {handle,model,position,rotation,heading,matrix,scale,areaCode,colDamageEffect,health,lod,pendingBaseLift,flags,proofs}=row;
+   check(integer(handle)&&handle<next&&!pool.exists(handle));
+   check(typeof model==='string'?model.length>0&&model.length<=32:Number.isInteger(model)&&model>=0&&model<=0x7fffffff);
+   check(vector(position)&&vector(rotation)&&[heading,scale,health].every(finite));
+   check([areaCode,colDamageEffect].every(n=>Number.isInteger(n)&&n>=0&&n<=255));
+   check(lod===undefined||integer(lod)&&lod<next);
+   check(pendingBaseLift===undefined||vector(pendingBaseLift));
+   check(matrix===undefined||matrix&&[matrix.right,matrix.forward,matrix.up].every(vector));
+   check(Array.isArray(flags)&&flags.length===savedFlags.length&&Array.isArray(proofs)&&proofs.length===proofNames.length);
+   pool.nextHandle=handle;
+   const o=pool.create(model,position,{external:false,missionCleanup:false});
+   Object.assign(o,{rotation,heading,matrix,scale,areaCode,colDamageEffect,health,lod,pendingBaseLift});
+   savedFlags.forEach((key,i)=>{
+    const value=flags[i];
+    if(value===null){check(i>=requiredFlags.length);return;}
+    check(typeof value==='boolean');o[key]=value;
+   });
+   proofNames.forEach((key,i)=>{check(typeof proofs[i]==='boolean');o.proofs[key]=proofs[i];});
+  }
+  return ()=>{
+   this.beforeRestore?.();
+   this.objects.clear();this.fading.clear();this.broken.length=0;this.pendingBaseLifts.clear();
+   this.nextHandle=next;
+   for(const o of pool.values()){
+    this.objects.set(o.handle,o);
+    if(o.pendingBaseLift)this.pendingBaseLifts.add(o);
+   }
+  };
+ }
  /** CreateObject: the script's object at a position. CREATE_OBJECT drops the point to the ground and lifts the
   * object by the distance from its centre of mass to the base of its model; CREATE_OBJECT_NO_OFFSET does
   * neither, so the host's ground and base-offset lookups are only needed by the first. */
@@ -220,10 +281,9 @@ export class ScmObjects {
   if(health<object.health)object.damaged=true;
   object.health=Math.max(0,health);
  }
- /** CObject::ObjectDamage (0x5A0D90, reversed) on a script object. Not here: the crack palace wall's SWAT van
-  * rule and the forklift's exemption (a host passes neither), and what the destruction sets off (TryToExplode,
-  * the sound, the FX), which the host runs from the result. */
- damage(handle:number,damage:number,weaponType:number,damager:ScmObjectDamager):ScmObjectDamageResult{
+ /** CObject::ObjectDamage (PC 0x5A0D90, Android 0x53a4f4). For a ped the
+  * vehicle is their current ride, for a collision it is the striking vehicle. */
+ damage(handle:number,damage:number,weaponType:number,damager:ScmObjectDamager,vehicleModel?:number):ScmObjectDamageResult{
   const object=this.at(handle),out:ScmObjectDamageResult={destroyed:false,removed:false,changedModel:false};
   requireAsset(Number.isFinite(damage)&&Number.isInteger(weaponType),'Invalid object damage.');
   if(!object.usesCollision)return out;
@@ -233,12 +293,17 @@ export class ScmObjects {
   object.health=Math.max(0,object.health-scaled);
   if(scaled>0)object.damaged=true;
   if(!object.colDamageEffect||object.onlyDamagedByPlayer&&damager!=='player'&&damager!=='playerVehicle')return out;
+  // Android 0x53a5d4..0x53a640. Health is already reduced, even on a
+  // rejected impact. Only a SWAT van can trigger FINALEA's wall break.
+  const wall=object.model===3059||typeof object.model==='string'&&object.model.toLowerCase()==='imy_shash_wall';
+  if(wall&&vehicleModel!==601)return out;
+  if(vehicleModel===530&&(damager==='vehicle'||damager==='playerVehicle'))return out;
   object.lastWeaponDamage=weaponType;
   if(!(scaled>150||object.health===0))return out;
-  const smash=()=>{object.usesCollision=false;object.visible=false;object.isStatic=true;object.proofs.explosion=true;object.turnSpeed={x:0,y:0,z:0};object.velocity={x:0,y:0,z:0};object.turnSpeed={x:0,y:0,z:0};out.removed=true;out.destroyed=true;};
+  const smash=()=>{object.usesCollision=false;object.visible=false;object.isStatic=true;object.proofs.explosion=true;object.turnSpeed={x:0,y:0,z:0};object.velocity={x:0,y:0,z:0};out.removed=true;out.destroyed=true;};
   switch(object.colDamageEffect){
    case EFFECT_CHANGE_MODEL:if(!object.renderDamaged){out.destroyed=true;out.changedModel=true;}object.renderDamaged=true;break;
-   case EFFECT_SMASH_COMPLETELY:smash();break;
+   case COL_DAMAGE_EFFECT_SMASH_COMPLETELY:smash();break;
    case EFFECT_CHANGE_THEN_SMASH:if(object.renderDamaged)smash();else{object.renderDamaged=true;out.changedModel=true;}break;
    case EFFECT_BREAKABLE:case EFFECT_BREAKABLE_REMOVED:
     out.broken={justFaces:scaled>object.smashMultiplier*150};smash();object.broken=true;this.broken.push({handle,justFaces:out.broken.justFaces});break;
@@ -380,10 +445,17 @@ export class ScmObjects {
  setAreaVisible(handle:number,area:number){this.at(handle).areaCode=area;}
  setUsesCollision(handle:number,enabled:boolean){this.at(handle).usesCollision=enabled;}
  hasModel(handle:number,model:number|string){return this.at(handle).model===model;}
- /** SET_OBJECT_COLLISION_DAMAGE_EFFECT: CObject::m_nColDamageEffect, a byte. */
- setColDamageEffect(handle:number,effect:number){
-  requireAsset(Number.isInteger(effect)&&effect>=0&&effect<=255,'Invalid collision damage effect.');
-  this.at(handle).colDamageEffect=effect;
+ /** 07F7 saves and restores the effect byte. Repeating either state is a no-op
+  * (Android 2.11.311, ProcessCommands2000To2099 at 0x43f2fc and 0x43f578). */
+ setCollisionDamageEnabled(handle:number,enabled:boolean){
+  const object=this.at(handle);
+  if(!enabled&&object.colDamageEffect){
+   object.savedColDamageEffect=object.colDamageEffect;
+   object.colDamageEffect=COL_DAMAGE_EFFECT_NONE;
+  }else if(enabled&&object.savedColDamageEffect){
+   object.colDamageEffect=object.savedColDamageEffect;
+   object.savedColDamageEffect=undefined;
+  }
  }
  /** FREEZE_OBJECT_POSITION: bDontApplySpeed, as the reversed FREEZE_CHAR_POSITION sets it for a ped. */
  freezePosition(handle:number,frozen:boolean){this.at(handle).dontApplySpeed=frozen;}

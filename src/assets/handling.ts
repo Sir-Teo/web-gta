@@ -19,6 +19,16 @@ export interface HandlingSupplement {
 const byteFields=new Set<Field>(['percentSubmerged','gears','abs','frontLights','rearLights','animationGroup']);
 const floatToken=/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 const kinds={'!':'bike','$':'flying','%':'boat','^':'animation'} as const;
+const wideFlagIssue=(field:'modelFlags'|'handlingFlags')=>`${field} exceeds native unsigned 32-bit range; conversion is unresolved.`;
+
+/** The shipped TORNADO row has nine hex digits. InitFromData loads the field
+ * into a uint32, leaving the two solid-axle flags. Keep the source record
+ * intact for inspection and leave unrelated bad flags and byte values visible. */
+export function handlingForWorldVehicle(record:HandlingRecord):HandlingRecord{
+  if(record.name!=='TORNADO'||record.values.modelFlags!==0x400220000)return record;
+  return {...record,values:{...record.values,modelFlags:record.values.modelFlags>>>0},
+    issues:record.issues.filter(issue=>issue!==wideFlagIssue('modelFlags'))};
+}
 
 /** Read the 35-field base vehicle records. Specialized rows remain explicit raw
  * supplements until their separate schemas and conversions are implemented. */
@@ -50,7 +60,7 @@ export function readHandling(text:string){
           const value=parseInt(token.replace(/^0x/i,''),16);
           requireAsset(Number.isSafeInteger(value),`${label}: ${field} exceeds exact integer precision.`);
           values[field]=value;
-          if(value>0xffffffff)issues.push(`${field} exceeds native unsigned 32-bit range; conversion is unresolved.`);
+          if(value>0xffffffff)issues.push(wideFlagIssue(field));
           continue;
         }
         const value=Number(token),integer=byteFields.has(field)||field==='monetaryValue';

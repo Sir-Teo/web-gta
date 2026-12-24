@@ -122,14 +122,16 @@ export function bindAnimation(model: DffModel, root: Object3D, clip: NativeAnima
       mesh.frustumCulled = animated ? false : culled;
     }
   };
-  const visitPose=(seconds:number,loop:boolean,visit:LocalPoseVisitor,include?:(target:Object3D)=>boolean)=>{
+  // An association can override extraction without modifying the shared clip.
+  // An empty list keeps the original root translation entirely in the pose.
+  const visitPose=(seconds:number,loop:boolean,visit:LocalPoseVisitor,include?:(target:Object3D)=>boolean,extract?:RootMotionPolicy['axes'])=>{
     const time=animationTime(clip,seconds,loop);
     for(const b of bindings){
       if(include&&!include(b.target))continue;
       sampleTrack(b.track,time,b.pose);
       if(motion&&b.track===motionTrack&&b.pose.translation){
         motion.anchor(b.position,anchor);
-        for(const axis of motion.axes)b.pose.translation[axis]=anchor[axis];
+        for(const axis of extract??motion.axes)b.pose.translation[axis]=anchor[axis];
       }
       visit(b.target,b.pose.rotation,b.pose.translation,b.position,b.scale);
     }
@@ -144,13 +146,13 @@ export function bindAnimation(model: DffModel, root: Object3D, clip: NativeAnima
     visitPose,
     markAnimated(){refresh(true,false);},
     /** `updateWorld` false leaves world matrices to the caller, which layers several clips and updates once. */
-    sample(seconds: number, loop = true, updateWorld = true, include?: (target: Object3D) => boolean) {
+    sample(seconds:number,loop=true,updateWorld=true,include?:(target:Object3D)=>boolean,extract?:RootMotionPolicy['axes']) {
       const time=visitPose(seconds,loop,(target,rotation,translation,position,scale)=>{
         // Native quaternion-to-matrix conventions match Three in source space.
         // Source translation is absolute local position; rotation-only tracks retain rest translation.
         target.matrix.compose(translation??position,rotation,scale);
         target.matrixWorldNeedsUpdate=true;
-      }, include);
+      }, include,extract);
       refresh(true, updateWorld); return time;
     },
     updateBounds() { for (const { mesh } of meshes) { mesh.boundingSphere = null!; mesh.computeBoundingBox(); mesh.computeBoundingSphere(); } },

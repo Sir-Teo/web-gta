@@ -19,8 +19,7 @@ test('a small phone\'s small buttons take a touch just outside their edge',async
  for(const h of hits){expect(h,JSON.stringify(h)).toMatchObject({drawn:true,left:true,right:true,above:true,below:true,far:false});expect(h.size).toBeLessThan(44);}
  // A real touch 3 pixels right of the pause button's edge pauses the game.
  const pause=(await page.getByRole('button',{name:'Pause',exact:true}).boundingBox())!;
- const cdp=await page.context().newCDPSession(page);const x=pause.x+pause.width+3,y=pause.y+pause.height/2;
- await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:4}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+ await page.touchscreen.tap(pause.x+pause.width+3,pause.y+pause.height/2);
  await expect(page.getByRole('button',{name:'Resume game',exact:true})).toBeVisible({timeout:10000});
  expect(errors).toEqual([]);
 });

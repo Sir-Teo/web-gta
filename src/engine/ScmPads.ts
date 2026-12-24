@@ -90,11 +90,19 @@ export class ScmPads {
  /** iOS pad byte 0x124 (iosPrintReleasesPlayerControls): the next pad update clears DisablePlayerControls. */
  readonly releaseControls=[false,false];
  setPlayerSafe(padIndex:number,safe:boolean){this.pad(padIndex);this.playerSafe[padIndex]=safe;}
- /** CPad::DrunkDrivingBufferUsed, which SET_DRUNK_INPUT_DELAY sets (iOS 0x1001e107c, CPad +0x78). On PC
-  * GetSteeringLeftRight answers the stick that many frames back; the iOS executable stores it and never reads it again
-  * (no pad code loads CPad +0x78), so the steering here is not delayed either. */
+ /** PC CPad::Update shifts one slot per game frame. GetSteeringLeftRight
+  * writes slot zero on each read, including while the delay is zero. */
+ private readonly steeringHistory=[new Float64Array(10),new Float64Array(10)];
  readonly drunkInputDelay=[0,0];
  setDrunkInputDelay(padIndex:number,delay:number){this.pad(padIndex);this.drunkInputDelay[padIndex]=delay;}
+ advanceSteering(){
+  for(const history of this.steeringHistory)history.copyWithin(1,0,history.length-1);
+ }
+ steeringLeftRight(padIndex:number,current:number){
+  const history=this.steeringHistory[padIndex];
+  history[0]=current;
+  return history[this.drunkInputDelay[padIndex]]??current;
+ }
  /** bApplyBrakes and bPlayerSafeForCutscene. */
  readonly applyBrakes=[false,false];readonly safeForCutscene=[false,false];
  /** CPad::GetHorn, which a host writes while the player sounds one. */
@@ -115,5 +123,9 @@ export class ScmPads {
   requireAsset(Number.isFinite(value),'Invalid pad value.');
   this.pad(padIndex)[button]=value;
  }
- clear(padIndex:number){this.pads[padIndex]=emptyPadState();}
+ clear(padIndex:number){
+  this.pads[padIndex]=emptyPadState();
+  this.steeringHistory[padIndex].fill(0);
+  this.drunkInputDelay[padIndex]=0;
+ }
 }

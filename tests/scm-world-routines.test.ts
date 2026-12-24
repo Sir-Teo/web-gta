@@ -10,14 +10,15 @@ function host(){
   clearExcitingStuffFromArea:(point,radius,removeProjectilesAndShadows)=>{seen.cleared={point:{...point},radius,removeProjectilesAndShadows};},
   // A car turned a quarter turn: its right points north and its forward points west.
   vehicleMatrix:()=>({right:{x:0,y:1,z:0},forward:{x:-1,y:0,z:0},up:{x:0,y:0,z:1},position:{x:10,y:20,z:2}}),
+  getCarSpeedVector:()=>({x:0,y:0,z:0}),
   scriptTaskStatus:(_ped,opcode)=>opcode===1506?7:-1,
  };
  return {seen,world};
 }
-function run(bytes:Uint8Array,world:ScmWorldCommands,game=new ScmGameState()){
+function run(bytes:Uint8Array,world:ScmWorldCommands,game=new ScmGameState(),timeStep=1){
  const threadHost:ScmThreadHost={startScript(){},game,world};
  const thread=new ScmThread(bytes,0,0,new DataView(new ArrayBuffer(1024*4)),threadHost);
- try{thread.run(0,1);}catch(error){if(!String(error).includes('watchdog'))throw error;}
+ try{thread.run(0,1,timeStep);}catch(error){if(!String(error).includes('watchdog'))throw error;}
  return {thread,game};
 }
 function build(opcode:number,parts:{type:number;value:number}[]){
@@ -62,6 +63,24 @@ describe('commands over reversed engine routines',()=>{
   const object=game.objects.create(1234,{x:0,y:0,z:0},{external:false,missionCleanup:false});
   run(build(scmOpcode('PLACE_OBJECT_RELATIVE_TO_CAR'),[int(object.handle),int(1),flt(0),flt(0),flt(5)]),h.world,game);
   expect(object.position).toEqual({x:10,y:20,z:7});
+ });
+
+ test('relative placement copies the vehicle axes and speed and leads its motion by 0.9 timesteps',()=>{
+  const h=host(),game=new ScmGameState();
+  h.world.getCarSpeedVector=()=>({x:-10,y:5,z:2});
+  const o=game.objects.create('dynamite',{x:0,y:0,z:0},{external:false,missionCleanup:false});
+  game.objects.setRotation(o.handle,20,30,45);
+  game.objects.setUsesCollision(o.handle,false);
+  game.objects.setDynamic(o.handle,true);
+  run(build(scmOpcode('PLACE_OBJECT_RELATIVE_TO_CAR'),[int(o.handle),int(1),flt(1),flt(2),flt(-.4)]),h.world,game,2);
+  expect(o.position.x).toBeCloseTo(8-.36,5);
+  expect(o.position.y).toBeCloseTo(21+.18,5);
+  expect(o.position.z).toBeCloseTo(1.6+.072,5);
+  expect(o.velocity).toEqual({x:-.2,y:.1,z:.04});
+  expect(game.objects.matrix(o.handle)).toMatchObject({right:{x:0,y:1,z:0},forward:{x:-1,y:0,z:0},up:{x:0,y:0,z:1}});
+  expect(game.objects.getHeading(o.handle)).toBeCloseTo(90,4);
+  expect(o.usesCollision).toBe(false);
+  expect(o.isStatic).toBe(false);
  });
 
  test('the task status answers for the command the script names',()=>{

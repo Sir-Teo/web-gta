@@ -1,13 +1,15 @@
 import {readFileSync} from 'node:fs';
 import {expect,test,vi} from 'vitest';
-import {decodeScmInstruction,readScmHeader} from '../src/assets/scm';
+import {decodeScmInstruction,decodeScmInstructions,readScmHeader} from '../src/assets/scm';
 import {ScmRuntime} from '../src/engine/ScmRuntime';
+import {ScmMission,PLAYER_PED_HANDLE} from '../src/simulation/ScmMission';
+import {STAT_MAX_HEALTH} from '../src/engine/ScmGameState';
 import {androidMissionOrders} from '../src/engine/androidMissionOrders';
 import {scmOpcode} from '../src/engine/scmOpcodes';
 import {ScmEntityPending,type ScmWorldCommands} from '../src/engine/ScmThread';
 
 // @ts-expect-error The offline comparison script runs directly in Node.
-import {compareOrders,observeOrders,orders,retryProgress} from '../scripts/research/android-mission-orders.mjs';
+import {androidCommands,androidReplaySites,androidReplayReport,compareOrders,observeOrders,orders,remainingMissions,retryProgress} from '../scripts/research/android-mission-orders.mjs';
 
 const file=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
 const header=readScmHeader(file);
@@ -35,6 +37,56 @@ function fixture(id:number,host:Partial<ScmWorldCommands>={}){
  };
  return {run,t,give,task};
 }
+
+test('mobile widget, shop and log operands end at the next opcode in streamed scripts',()=>{
+ const mobile=androidCommands({}),integer=[4,1];
+ const bytes=new Uint8Array([
+  0x54,10,...integer,0x6a,10,...integer,...integer,
+  0x5d,10,...Array(5).fill(integer).flat(),
+  0x67,10,...integer,...integer,...integer,...new Array(128).fill(1),
+  0x65,10,
+ ]);
+ const ops=decodeScmInstructions(bytes,0,bytes.length,mobile);
+ expect(ops.map(o=>[o.opcode,o.parameters.length])).toEqual([[0xa54,1],[0xa6a,2],[0xa5d,5],[0xa67,4],[0xa65,0]]);
+ expect(ops.at(-1)?.end).toBe(bytes.length);
+});
+
+test('Android replay saves distinguish mode 99 from a variable stored at byte 99',()=>{
+ const bytes=new Uint8Array([
+  0x65,10,0x6f,10,4,1,0x6f,10,5,99,0,0x6f,10,2,99,0,0x6f,10,1,0,0,0,0,
+  0x77,10,4,99,0x74,0x8a,4,0,
+ ]);
+ const sites=androidReplaySites(decodeScmInstructions(bytes,0,bytes.length,androidCommands({})));
+ expect(sites).toEqual([
+  {offset:2,opcode:0xa6f,mode:1,action:'save'},{offset:6,opcode:0xa6f,mode:99,action:'skip'},
+  {offset:11,opcode:0xa6f,mode:null,action:'unknown'},{offset:16,opcode:0xa6f,mode:0,action:'save'},
+  {offset:23,opcode:0xa77,mode:99,action:'side job'},{offset:27,opcode:0xa74,mode:0,action:'resume check'},
+ ]);
+ const report=androidReplayReport(sites.map((site:object)=>({id:85,name:'CASINO2',webName:'CASINO2',...site})));
+ expect(report).toContain('4 uses of `0A6F` in 1 mission block');
+ expect(report).toContain('| 85 | CASINO2 | CASINO2 | 16 | 0A6F | 0 | save |');
+});
+
+test.each([[2,9080],[37,19168],[37,22870],[37,31894],[57,16032]])(
+ 'mission %i at +%i restores earned health through the normal player cap',(id,at)=>{
+  const setPlayerHealth=vi.fn();
+  const m=new ScmMission(file,{infoLabels:['TEST'],population:[]} as any,{setPlayerHealth,clearScriptSkip(){}} as any);
+  const r=m.runtime;
+  r.loadAndLaunchMission(id);
+  const t=r.active[0].thread;
+  t.writeInt({type:2,value:12},PLAYER_PED_HANDLE);
+  const ip=t.base+at,op=decodeScmInstruction(r.scriptSpace,ip);
+  expect(op.name).toBe('SET_CHAR_HEALTH');
+  expect(op.parameters.map(p=>p.value)).toEqual([12,100]);
+  r.scriptSpace.set([1,0,4,0],op.end);
+  for(const [stat,expected] of [[569,100],[1000,176],[750,132]]){
+   r.game.stats.set(STAT_MAX_HEALTH,stat);
+   r.game.playerInfo.updateMaxHealth(stat);
+   t.ip=ip;t.run(0,2);
+   expect(setPlayerHealth).toHaveBeenLastCalledWith(expected);
+   expect(t.ip).toBe(op.end+4);
+  }
+ });
 
 test('CPRACE, SYN2 and ZERO2 use the six Android cruise speeds on direct and recorded orders',()=>{
  for(const [id,sites] of [[35,[[18023,35],[18115,35]]],[59,[[15994,30],[23164,42],[23585,42]]],[73,[[6079,10]]]] as const){
@@ -134,6 +186,20 @@ test('observations require the correct opcode, actor, target car and seat before
  expect(outcomes(command,entering,{kind:'removed',actor:22},boarded)[0].outcome).toBe('removed');
  expect(outcomes({...command,opcode:999},boarded)).toEqual([]);
  expect(outcomes(boarded,command,boarded)).toEqual([]);
+ const reenter={...command,entry:{vehicle:10,fromVehicle:10,fromSeat:2}};
+ const kept={...boarded,state:{...boarded.state,seat:2}};
+ expect(outcomes(reenter,kept)[0]).toMatchObject({expected:{seat:1},priorSeat:2,boarded:10,seat:2,outcome:'observed'});
+ expect(outcomes(reenter,boarded)[0].outcome).toBe('seat differs');
+ const warp={kind:'passengerWarp',actor:22,vehicle:10,requested:-1,reserved:2,offset:15,thread:'T',ms:12};
+ expect(outcomes(command,entering,warp,kept)[0]).toMatchObject({expected:{seat:1},outcome:'replaced',warp:{requested:-1,reserved:2}});
+ expect(outcomes(command,entering,{...warp,actor:23},kept)[0].outcome).toBe('seat differs');
+ expect(outcomes(command,entering,kept,warp)[0].outcome).toBe('seat differs');
+ expect(outcomes(reenter,{...kept,state:{...kept.state,vehicle:11}})[0].outcome).toBe('seat differs');
+ const transfer={...command,entry:{vehicle:10,fromVehicle:11,fromSeat:2}};
+ expect(outcomes(transfer,kept)[0].outcome).toBe('seat differs');
+ const leaving={...kept,state:{...kept.state,vehicle:11}};
+ expect(outcomes(transfer,leaving)[0].outcome).toBe('window ended');
+ expect(outcomes(transfer,leaving,boarded)[0].outcome).toBe('observed');
 });
 
 test('additional Android actor settings use the intended web actor and do not consume the next command',()=>{
@@ -242,6 +308,32 @@ test('retry report keeps the baseline cohort and distinguishes passes from inter
  expect(report).not.toContain('[FIRST](retry-2/1.json) | 3100');
 });
 
+test('after the final pass, the remaining report keeps incomplete references separate from missing passes',()=>{
+ const run={file:'retry/1.json',passed:true,aligned:false,apkAlignment:{unseen:['alt'],refs:{dynamic:['REGISTER_MISSION_PASSED']}}};
+ const blocks=[
+  {id:1,name:'RACE',passKeys:['WIN'],runs:[run]},
+  {id:2,name:'DONE',passKeys:['WIN'],runs:[run,{...run,aligned:true}]},
+  {id:3,name:'SIDE',passKeys:[],runs:[]}
+ ];
+ const report=remainingMissions({totals:{unfinished:[]},blocks});
+ expect(report).toContain('All 2 blocks with a fixed pass key have a recorded pass');
+ expect(report).toContain('checks outstanding (1)');
+ expect(report).toContain('[RACE](retry/1.json) | alt | 1');
+ expect(report).not.toMatch(/awaiting a pass|DONE|SIDE/);
+});
+
+test('stopping a browser scenario at the driver change leaves the mission open without claiming a timeout',()=>{
+ const run={file:'retry/112.json',scenario:true,ended:false,issues:[],observations:[],npcMapped:1,npcCommands:1};
+ const blocks=[{id:112,name:'FINALEC',passKeys:['WIN'],runs:[run]}];
+ const totals={unfinished:[112]};
+ expect(remainingMissions({totals,blocks})).toContain('## Partial scenario (1)');
+ blocks[0].runs.push({...run,file:'sweep/112.json',scenario:false});
+ expect(remainingMissions({totals,blocks})).toContain('[FINALEC](sweep/112.json)');
+ const report=retryProgress({blocks},'retry');
+ expect(report).toContain('[FINALEC](retry/112.json) | Partial scenario');
+ expect(report).not.toContain('Time limit');
+});
+
 test('alternate scene evidence stays separate from the pass and ignores faulty replays',()=>{
  const run={file:'first/1.json',issues:[],observations:[],npcMapped:0,npcCommands:0};
  const passed={...run,file:'retry/1.json',passed:true,aligned:false,pass:'WIN',apkAlignment:{unseen:['alt','other']}};
@@ -253,4 +345,18 @@ test('alternate scene evidence stays separate from the pass and ignores faulty r
  expect(report).toContain('(retry-alt/1.json) that ended without a pass');
  expect(report).toContain('passed without playing `other`. Playback still needs verification.');
  expect(report).not.toContain('(retry-bad/1.json)');
+});
+
+test('a separate early exit or second win documents a scene without changing the passing recording',()=>{
+ const run={file:'first/48.json',ended:true,passed:true,aligned:false,issues:[],apkAlignment:{unseen:['second','alt','lost','invalid']}};
+ const runs=[run,
+  {...run,file:'second/48.json',completedScenes:['second']},
+  {...run,file:'early/48.json',passed:false,completedScenes:['alt']},
+  {...run,file:'lost/48.json',ended:false,passed:false,completedScenes:['lost']},
+  {...run,file:'invalid/48.json',issues:['invalid recording'],completedScenes:['invalid']}];
+ const report=remainingMissions({totals:{unfinished:[]},blocks:[{id:48,name:'TEST',passKeys:['WIN'],runs}]});
+ expect(report).toContain('[TEST](first/48.json) | second, alt, lost, invalid');
+ expect(report).toContain('[second](second/48.json) (pass), [alt](early/48.json) (no pass)');
+ expect(report).not.toMatch(/lost\/48|invalid\/48/);
+ expect(run.aligned).toBe(false);
 });

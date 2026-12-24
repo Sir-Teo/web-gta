@@ -24,7 +24,18 @@ export function recordVehicleDamage(vehicle:VehicleDamageState,weapon:number,byP
  * - the name of the head of CTheScripts::pActiveScripts (STRAP3 quarters it again);
  * - STAT_COST_OF_PROPERTY_DAMAGED, which the player's harm adds to.
  * The host sets them. */
-export const carDamageHost={fullCompletion:():boolean=>false,headScriptName:():string|undefined=>undefined,addPropertyDamage:(_dollars:number)=>{}};
+export const carDamageHost={playerVehicleBody:():number|undefined=>undefined,fullCompletion:():boolean=>false,headScriptName:():string|undefined=>undefined,addPropertyDamage:(_dollars:number)=>{}};
+/**
+ * CAutomobile::VehicleDamage (PC 0x6A792B, Android 0x6A483C and 0x6A4964–0x6A49A4).
+ * Collision proof applies to the driver too. For everyone else's vehicle,
+ * SET_CAR_ONLY_DAMAGED_BY_PLAYER still allows a hit by the player's ride.
+ * Fixed scenery cannot be the player. Script health writes and fire use separate paths.
+ */
+export function refusesCollisionDamage(vehicle:VehicleDamageState,otherBody?:number,rammedByPlayer=false){
+ if(vehicle.canBeDamaged===false||vehicle.proofs?.collision)return true;
+ return !!vehicle.onlyDamagedByPlayer&&!vehicle.occupied&&!rammedByPlayer&&
+  (otherBody===undefined||otherBody!==carDamageHost.playerVehicleBody());
+}
 /** CVehicle::InflictDamage's share for the player's own vehicle (STATUS_PLAYER): a quarter first while strap3 heads
  * pActiveScripts (an iOS-only hack: strcmp with "strap3"), then 0.95, or 0.42 once progress reaches 100%. */
 export function playerVehicleDamage(amount:number){

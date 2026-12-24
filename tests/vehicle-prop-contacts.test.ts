@@ -169,3 +169,30 @@ test.each([10,100])('a %i kg prop that comes loose uses its own two-body intensi
   expect(lookups).toBe(1);
  }finally{world.free();}
 });
+
+test('a moving prop damages the vehicle according to closing speed, independent of overlap correction',()=>{
+ const world=new RAPIER.World({x:0,y:0,z:0});
+ try{
+  const car=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic());
+  world.createCollider(RAPIER.ColliderDesc.ball(1).setMass(1500),car);
+  const magnet=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0,1.46,0));
+  const face=world.createCollider(RAPIER.ColliderDesc.ball(.5).setMass(100),magnet);
+  world.step();
+  const zero={x:0,y:0,z:0};
+  const measure=(carY:number,magnetY:number)=>{
+   const prop={effect:0,colDamageMultiplier:1,uprootLimit:0,mass:100,turnMass:100,elasticity:.05,
+    state:newObjectState(),damaged:vi.fn(),uproot:vi.fn(),motion:{move:{x:0,y:magnetY,z:0},turn:zero}};
+   const result=resolveVehicleProps({world,body:car,playerColliderHandle:-1,pre:{x:0,y:carY,z:0},preTurn:zero,
+    mass:1500,turnMass:3000,occupied:false,wrecked:false,propFor:c=>c.handle===face.handle?prop:undefined});
+   expect(prop.uproot).not.toHaveBeenCalled();
+   return result.impactOverrides?.get(magnet.handle);
+  };
+  expect(measure(0,0)).toBeNull();
+  expect(measure(-4,-4)).toBeNull();
+  expect(measure(0,4)).toBeNull();
+  const hit=measure(0,-20);
+  expect(hit?.intensity).toBeGreaterThan(25);
+  expect(measure(-4,-24)?.intensity).toBeCloseTo(hit!.intensity,6);
+  expect(measure(0,-10)?.intensity).toBeCloseTo(hit!.intensity/2,6);
+ }finally{world.free();}
+});

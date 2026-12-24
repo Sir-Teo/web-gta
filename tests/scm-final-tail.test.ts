@@ -110,7 +110,7 @@ describe('the last of the tail',()=>{
    instruction(op('FLUSH_ROUTE'),[]));
   const route=[{x:1,y:2,z:3},{x:4,y:5,z:6}];
   expect(tasks).toEqual([
-   {kind:'drivePointRouteAdvanced',vehicle:CAR,speed:20,driveMode:1,model:0,drivingStyle:2,route},
+   {kind:'drivePointRouteAdvanced',vehicle:CAR,speed:20,driveMode:1,model:-1,drivingStyle:2,route},
    {kind:'drivePointRouteAdvanced',vehicle:CAR,speed:10,driveMode:2,model:-1,drivingStyle:0,route},
   ]);
  });

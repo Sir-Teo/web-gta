@@ -186,6 +186,12 @@ test.each([
  const defs=indexObjectData(readObjectData('diagnostic_col3 5 5 .98 .1 50 0 1 0 '+response+' 1 0 0'));
  installed.setObjectData(defs);
  expect(body.isDynamic()).toBe(swing);
+ const approach=installed.doorApproach;
+ if(response===6||response===7){
+  expect(approach([1,0,0],[1,2,0],10)).toEqual([.75,.5,0]);
+  expect(approach([9,0,0],[9,-2,0],10)).toEqual([10.75,-.5,0]);
+  expect(approach([1,0,11],[1,2,11],10)).toBeUndefined();
+ }else expect(approach([1,0,0],[1,2,0],10)).toBeUndefined();
  if(swing){
   const pivot=body.translation();
   expect(body.isSleeping()).toBe(true);
@@ -800,6 +806,27 @@ test('automatic walking windows accept shallow floor contact and still reject wa
  }
 });
 
+test('a retained garage wall within the walking contact allowance does not invalidate the same pose',()=>{
+ world=new RAPIER.World({x:0,y:-9.81,z:0});
+ const floor=world.createCollider(RAPIER.ColliderDesc.cuboid(4,.1,4).setTranslation(0,-.1,0));
+ const wall=(x:number)=>world!.createCollider(RAPIER.ColliderDesc.cuboid(.25,2,4).setTranslation(x,1,0));
+ const original=wall(.542),other=wall(.542),deep=wall(.515);
+ const ceiling=world.createCollider(RAPIER.ColliderDesc.cuboid(4,.25,4).setTranslation(0,2.07,0));
+ const options={allowRestingGroundContact:true,previousSources:new Set([original.handle,deep.handle,ceiling.handle,floor.handle])};
+ const center={x:0,y:.925,z:0};
+ const check=(handle:number)=>assertInstalledSceneSupport(world!,[floor.handle,handle],center,false,options);
+ expect(check(original.handle).y).toBeCloseTo(.025);
+ for(const blocker of [other,deep,ceiling])expect(()=>check(blocker.handle)).toThrow('obstructs');
+ // An uprooted prop can retain its handle while moving into the player.
+ const prop=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(.542,1,0));
+ const moving=world.createCollider(RAPIER.ColliderDesc.cuboid(.25,2,4),prop);
+ options.previousSources.add(moving.handle);
+ expect(()=>check(moving.handle)).toThrow('obstructs');
+ // A disabled, unprepared collider is absent from the candidate altogether.
+ deep.setEnabled(false);
+ expect(check(deep.handle).y).toBeCloseTo(.025);
+});
+
 test('a following window keeps a sliding player on the same steep collider and checks new geometry',()=>{
  world=new RAPIER.World({x:0,y:-9.81,z:0});
  const makeSlope=()=>world.createCollider(RAPIER.ColliderDesc.trimesh(
@@ -834,9 +861,17 @@ test('a scripted ped origin can use the controller lift through the floor of the
  const center={x:0,y:-.1,z:0},candidate=[floor.handle];
  expect(()=>assertInstalledPedClearance(world,candidate,center,false)).toThrow('obstructs');
  expect(assertInstalledPedClearance(world,candidate,center,false,'origin').y).toBeCloseTo(-1);
+ expect(assertInstalledPedClearance(world,candidate,center,false,'feet').y).toBeCloseTo(-1);
+ // ZERO1 uses two different foot coordinates inside the rooftop.
+ for(const depth of [.486,.30775]){
+  expect(assertInstalledPedClearance(world,candidate,{...center,y:.9-depth},false,'feet').y).toBeCloseTo(-depth);
+ }
+ // DSKOOL places the origin 33 mm above the yard surface when leaving interior 3.
+ expect(assertInstalledPedClearance(world,candidate,{...center,y:-.067},false,'feet').y).toBeCloseTo(-.967);
  // Include the headroom at the maximum recovery height, even though it is above the authored capsule.
  const ceiling=world.createCollider(RAPIER.ColliderDesc.cuboid(4,2,4).setTranslation(0,3.6,0));
  expect(()=>assertInstalledPedClearance(world,[floor.handle,ceiling.handle],center,false,'origin')).toThrow('obstructs');
+ expect(()=>assertInstalledPedClearance(world,[floor.handle,ceiling.handle],center,false,'feet')).toThrow('obstructs');
  ceiling.setSensor(true);
  expect(assertInstalledPedClearance(world,[floor.handle,ceiling.handle],center,false,'origin').y).toBeCloseTo(-1);
 });
@@ -1146,5 +1181,6 @@ test('a scripted destination can resolve a shallow floor and wall on release wit
  const center={x:0,y:.853,z:0},handles=[floor.handle,wall.handle];
  expect(assertInstalledPedClearance(world,handles,center,false,'feet').y).toBeCloseTo(-.047);
  expect(()=>assertInstalledPedClearance(world,[...handles,ceiling.handle],center,false,'feet')).toThrow('obstructs');
- expect(()=>assertInstalledPedClearance(world,[floor.handle],{...center,y:.55},false,'feet')).toThrow('obstructs');
+ expect(assertInstalledPedClearance(world,[floor.handle],{...center,y:.55},false,'feet').y).toBeCloseTo(-.35);
+ expect(()=>assertInstalledPedClearance(world,[floor.handle],{...center,y:-.14},false,'feet')).toThrow('obstructs');
 });

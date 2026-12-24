@@ -16,13 +16,18 @@ test('original armed aircraft use their gun dummy or captured hard point with fr
      if(index>=0){const frame=assets.model.frames[index],p=new THREE.Vector3(frame.matrix[12],frame.matrix[13],frame.matrix[14]);let at=frame.parent;while(at>=0&&assets.model.frames[at].parent>=0){p.applyMatrix4(new THREE.Matrix4().fromArray(assets.model.frames[at].matrix));at=assets.model.frames[at].parent;}expectedDummy=[p.x,p.y,p.z];}
      const expectedLocal=expectedDummy?.some((v:number)=>v!==0)?expectedDummy:capture.records.find((r:any)=>r.model===model).offset,velocity={x:6,y:3,z:-9};weapons.tick(1);plane.body.setLinvel(velocity,true);weapons.tick(.02);
      const fired=weapons.fireAircraft(plane),from=calls[0]?.[0],rotation=plane.body.rotation(),expected=new THREE.Vector3(expectedLocal[0],expectedLocal[2],-expectedLocal[1]).applyQuaternion(new THREE.Quaternion(rotation.x,rotation.y,rotation.z,rotation.w)).add(new THREE.Vector3(position.x,position.y,position.z)).addScaledVector(new THREE.Vector3(velocity.x,velocity.y,velocity.z),.02);
-     out.push({model,fired,from,expected,local:plane.gunPosition(model===476?1:0),expectedLocal,dummy:plane.gunDummy??null,expectedDummy:expectedDummy??null});
+     const opposite=expected.clone().add(new THREE.Vector3(-2*expectedLocal[0],0,0).applyQuaternion(new THREE.Quaternion(rotation.x,rotation.y,rotation.z,rotation.w)));
+     out.push({model,fired,from,expected,origins:calls.map(c=>c[0]),opposite,local:plane.gunPosition(model===476?1:0),expectedLocal,dummy:plane.gunDummy??null,expectedDummy:expectedDummy??null});
     }finally{weapons.dispose();plane.dispose();}
    }
   }finally{sim.dispose();}
   return out;
  });
  writeFileSync('artifacts/plane-gun-position.json',JSON.stringify({results,errors},null,2));
- expect(results).toHaveLength(5);for(const r of results){expect(r.fired).toBe(true);for(const axis of ['x','y','z'])expect(r.from[axis]).toBeCloseTo(r.expected[axis],4);for(let i=0;i<3;i++){expect(r.local[i]).toBeCloseTo(r.expectedLocal[i],5);if(r.expectedDummy)expect(r.dummy[i]).toBeCloseTo(r.expectedDummy[i],5);}}
+ expect(results).toHaveLength(5);for(const r of results){expect(r.fired).toBe(true);
+  const paired=r.model===476||r.model===520;
+  expect(r.origins).toHaveLength(paired?2:1);
+  if(paired)for(const axis of ['x','y','z'])expect(r.origins[1][axis]).toBeCloseTo(r.opposite[axis],4);
+  for(const axis of ['x','y','z'])expect(r.from[axis]).toBeCloseTo(r.expected[axis],4);for(let i=0;i<3;i++){expect(r.local[i]).toBeCloseTo(r.expectedLocal[i],5);if(r.expectedDummy)expect(r.dummy[i]).toBeCloseTo(r.expectedDummy[i],5);}}
  expect(errors).toEqual([]);
 });

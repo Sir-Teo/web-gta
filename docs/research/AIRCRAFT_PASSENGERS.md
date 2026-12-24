@@ -52,8 +52,9 @@ reboarding followed by deletion restores collision and leaves CJ unfrozen.
 Skipped commands, give-ups and page errors are empty. Trace:
 `artifacts/script-heli-passenger.json`.
 
-This validates immediate seating and controlled transport mechanics. The full
-Interdiction defence, cargo retrieval and result remain unverified. Walking
+This validates immediate seating and controlled transport mechanics. The
+[Interdiction replay](INTERDICTION.md) also checks the defence, cargo
+retrieval and result with assisted travel and aim. Walking
 through aircraft doors, full native boarding/exit choreography and complete
 passenger combat/rendering parity remain separate work.
 

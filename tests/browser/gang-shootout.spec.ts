@@ -134,3 +134,33 @@ test('everyone-ignore prevents a street gang acquiring CJ and interrupts an acti
  expect(result.shots).toBeGreaterThan(0);
  expect(result.afterProtection).toBe(0);
 });
+
+test('Families police hostility uses assigned types on foot and in seats on game frames 6 and 38',async({page})=>{
+ test.setTimeout(180000);
+ await page.goto('/models.html');const result=await page.evaluate(async()=>{
+  const [{WorldPedestrians},{WantedSystem},{Simulation},{THREE,RAPIER}]=await Promise.all(['/src/simulation/WorldPedestrians.ts','/src/simulation/WantedSystem.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
+  await RAPIER.init();const sim=new Simulation(),scene=new THREE.Scene(),base=new URL('/play/world/',location.href).href;
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(200,.5,200).setTranslation(2490,12,1680));
+  sim.respawn={x:2490,y:12.55,z:1680};sim.resetPlayer();sim.world.step();sim.player.grounded=true;
+  const law=new WantedSystem(),crowd=new WorldPedestrians(sim,scene,base,()=>undefined,law);
+  try{
+   const member=await crowd.spawnScripted(0,{x:2494,y:12.5,z:1680},0,false,8);
+   const other=await crowd.spawnScripted(0,{x:2498,y:12.5,z:1680},0,false,24);
+   member.pedType='CIVMALE';other.pedType='GANG2';
+   const seat={pedType:'GANG2'};
+   crowd.seatedPeds=()=>[seat];
+   const states=()=>[member,other,seat].map(p=>crowd.acquaintanceOf(p).idFor(6)===4);
+   const advance=(steps:number)=>{
+    for(let i=0;i<steps;i++){crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();}
+    return states();
+   };
+   law.setLevelNoDrop(1);
+   const early=advance(11),wanted=advance(1);
+   law.clear();
+   const held=advance(63),cleared=advance(1);
+   return {early,wanted,held,cleared};
+  }finally{crowd.dispose();sim.dispose();}
+ });
+ const off=[false,false,false],on=[true,false,true];
+ expect(result).toEqual({early:off,wanted:on,held:on,cleared:off});
+});

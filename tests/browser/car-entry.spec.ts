@@ -1,10 +1,10 @@
 import {test,expect} from '@playwright/test';
-/** Harness: a Greenwood on a flat pad with the native entry sequence driven by fixed 1/60 s steps. */
-const harness=async(loadClips=true)=>{
+/** Flat pad with the native entry sequence driven by fixed 1/60 s steps. Defaults to a Greenwood. */
+const harness=async(loadClips=true,modelId=492)=>{
  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldCar},{loadWorldRoadMaterials},{WorldCar},{Simulation},{CarEntry},{VehicleAnimationLibrary},{openWorldPedestrians},{NativeCharacter},{THREE,RAPIER}]=await Promise.all(['/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldCar.ts','/src/assets/worldRoadMaterials.ts','/src/simulation/WorldCar.ts','/src/simulation/Simulation.ts','/src/simulation/CarEntry.ts','/src/assets/vehicleAnimations.ts','/src/assets/worldPedestrians.ts','/src/render/NativeCharacter.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
  await RAPIER.init();const base=new URL('/play/world/',location.href).href,catalog=await openStaticWorldVehicles(await openStaticWorld(base)),road=await loadWorldRoadMaterials(base),peds=await openWorldPedestrians(base);
  const sim=new Simulation(),scene=new THREE.Scene();sim.world.createCollider(RAPIER.ColliderDesc.cuboid(200,.5,200).setTranslation(0,-.5,0));sim.world.step();
- const assets=await loadFixedWorldCar(catalog,{modelId:492,primaryColor:53,secondaryColor:0}),car=new WorldCar(sim,scene,assets,{x:0,y:1.2,z:0},road);car.setLighting([1,1,1],[1,1,1],1,0);
+ const assets=await loadFixedWorldCar(catalog,{modelId,primaryColor:53,secondaryColor:0}),car=new WorldCar(sim,scene,assets,{x:0,y:1.2,z:0},road);car.setLighting([1,1,1],[1,1,1],1,0);
  const player=new NativeCharacter(peds.models[0]);player.setAmbient([1,1,1]);scene.add(player.root);
  const entry=new CarEntry(sim,new VehicleAnimationLibrary(base));if(loadClips)await entry.clips.load(car.animGroup);
  const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(900,650);renderer.setClearColor(0x717b80);renderer.domElement.id='entry-preview';renderer.domElement.style.cssText='position:fixed;inset:0;z-index:9999';document.body.append(renderer.domElement);
@@ -385,3 +385,33 @@ test('a scripted driver blocked on the way to a clear seat keeps the original te
  expect(result.seatedAt).toBeLessThanOrEqual(601);
  expect(result).toMatchObject({seated:true,occupied:true,active:false});
 });
+
+for(const side of ['left','right']){
+ test(`Merit door approach from the ${side} side`,async({page})=>{
+  await page.goto('/models.html');
+  await page.evaluate(`(${harness.toString()})(true,551).then(h=>{window.__entry=h;})`);
+  const result=await page.evaluate(side=>{
+   const {car,entry,reset,step,sim}=(window as any).__entry;
+   for(let i=0;i<100;i++)step();
+   const local=entry.doorPoint(car,side),door=car.worldPoint(local),position=car.worldPoint({x:side==='left'?-2.35:2.35,y:0,z:0});
+   reset(position.x,position.z);
+   const started=entry.enter(car),approachSide=entry.side;
+   let approachFrames=0,maxGap=0;
+   for(let i=0;i<480&&entry.active&&!entry.seated;i++){
+    step();
+    if(entry.phase==='approach'){
+     approachFrames++;
+     const p=sim.player.position;
+     maxGap=Math.max(maxGap,Math.hypot(p.x-door.x,p.z-door.z));
+    }
+   }
+   const result={started,approachSide,seated:entry.seated,approachFrames,maxGap};
+   (window as any).__entry.dispose();
+   return result;
+  },side);
+  expect(result).toMatchObject({started:true,approachSide:side,seated:true});
+  // Both doors start 80 cm away. A detour around the bonnet can still end in a successful entry.
+  expect(result.maxGap).toBeLessThan(1);
+  expect(result.approachFrames).toBeLessThan(60);
+ });
+}

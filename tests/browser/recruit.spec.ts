@@ -37,6 +37,8 @@ test('Grove crew recruitment follows, fights and disbands',async({page})=>{
    out.joined=crowd.groupControl('forward',{range:10});
    const homie=()=>crowd.snapshot().people.find((p:any)=>p.follow);
    if(!homie())throw new Error('Nobody joined');
+   // Keep the route and the later nightstick encounter clear of the rest of the spawn party.
+   crowd.removeAllRandomPeds();
    // March north: the crew shadows the mark.
    const from={...homie()!.position};
    sim.player.position={x:from.x,y:from.y,z:from.z-25};
@@ -60,8 +62,7 @@ test('Grove crew recruitment follows, fights and disbands',async({page})=>{
    for(let i=0;i<600;i++)tick();
    const back=homie();
    out.cameBack=back?Math.hypot(back.position.x-sim.player.position.x,back.position.z-sim.player.position.z):null;
-    // Isolate the one-star nightstick encounter from random street traffic and long-range gunfire.
-    crowd.removeAllRandomPeds();crowd.meleeRandom=()=>.25;
+   crowd.meleeRandom=()=>.25;
     law.setLevel(1);
     const officer=await crowd.spawnOfficer('lapd1',22,{x:sim.player.position.x+4,y:sim.player.position.y,z:sim.player.position.z},-Math.PI/2);
    if(officer===false)throw new Error('Could not create the pursuit officer');
@@ -119,19 +120,15 @@ test('an armed homie shoots at the one attacking CJ, not at CJ',async({page})=>{
    out.armed=!!homie.weapon;
    const shots:{to:{x:number;y:number;z:number};id?:string}[]=[];
    crowd.onShot=(_from:any,to:any,_w:any,_hit:any,shooter:any)=>{shots.push({to:{...to},id:shooter?.id});};
-   // A street ped twelve units off is the one hitting CJ (defendPlayer makes it the homie's foe). CJ stands well clear of
-   // the line between them: a shot past his shoulder can stop at him, as the original's does, without hurting him.
-   const street=()=>(crowd as any).people.find((p:any)=>!p.follow&&!p.officer&&p.health>0);
-   for(let i=0;i<300&&!street();i++){crowd.update(100000+i*1600);await new Promise(r=>setTimeout(r,20));}
-   const foe=street();
-   if(!foe)throw new Error('No street ped');
-   const h=homie.actor.player.position,at={x:h.x+4,y:h.y,z:h.z+12};
-   let o=foe.body.translation();foe.body.setTranslation({x:at.x,y:o.y-foe.actor.player.position.y+at.y,z:at.z},true);foe.actor.player.position={...at};
-   for(let i=0;i<900&&!shots.some(s=>s.id===`ped:${homie.id}`);i++){
-    homie.foe=foe;homie.retaliate=4;foe.retaliate=0;foe.flee=0;
-    o=foe.body.translation();foe.body.setTranslation({x:at.x,y:o.y,z:at.z},true);foe.actor.player.position={...at,y:foe.actor.player.position.y};
-    tick();
-   }
+   // A shot reports its first impact. Keep CJ and the random party out of the line of fire.
+   crowd.removeAllRandomPeds();
+   const h=homie.actor.player.position,at={x:h.x+12,y:h.y,z:h.z+4};
+   place(h.x,h.y,h.z-4);
+   const foe=await crowd.spawnScripted('MALE01',at,0,false,4);
+   if(!foe)throw new Error('No attacker');
+   (crowd as any).defendPlayer(foe);
+   out.assigned=homie.foe===foe;
+   for(let i=0;i<900&&!shots.some(s=>s.id===`ped:${homie.id}`);i++)tick();
    const mine=shots.filter(s=>s.id===`ped:${homie.id}`);
    out.shots=mine.length;
    if(mine.length){
@@ -144,6 +141,7 @@ test('an armed homie shoots at the one attacking CJ, not at CJ',async({page})=>{
  });
  expect(result.joined).toBe('joined');
  expect(result.armed).toBe(true);
+ expect(result.assigned).toBe(true);
  expect(result.shots).toBeGreaterThan(0);
  expect(result.towardFoe).toBe(true);
 });

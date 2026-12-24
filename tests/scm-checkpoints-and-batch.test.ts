@@ -26,10 +26,18 @@ function run(world:Partial<ScmWorldCommands>,game=new ScmGameState(),...instruct
  const thread=new ScmThread(space,CODE,0,undefined,host);
  try{thread.run(0,32);}catch(error){if(!String(error).includes('watchdog'))throw error;}
  const view=new DataView(space.buffer);
- return {thread,game,readInt:(offset:number)=>view.getInt32(offset,true)};
+ return {thread,game,readFloat:(offset:number)=>view.getFloat32(offset,true),readInt:(offset:number)=>view.getInt32(offset,true)};
 }
 const PED=7,CAR=9;
 const op=scmOpcode;
+
+test.each([[-10,350],[-170,190],[0,0],[25,25],[180,180]])('GET_CAR_PITCH wraps %s degrees for scripts and GET_CAR_ROLL stays signed',(tilt,pitch)=>{
+ const {readFloat}=run({getCarPitch:()=>tilt,vehicleRoll:()=>tilt},undefined,
+  instruction(op('GET_CAR_PITCH'),[int(CAR),gvar(40)]),
+  instruction(op('GET_CAR_ROLL'),[int(CAR),gvar(44)]));
+ expect(readFloat(40)).toBe(pitch);
+ expect(readFloat(44)).toBe(tilt);
+});
 
 describe('the checkpoints a script places',()=>{
  test('a checkpoint keeps its type, both its points and its radius',()=>{
@@ -112,7 +120,7 @@ describe('the vehicle, ped and object commands of this batch',()=>{
   expect(chances.dislike).toBeCloseTo(0.4,6);
  });
 
- test('an object slides toward its target a timestep at a time, stopping there, and says when it has arrived',()=>{
+ test('SLIDE_OBJECT advances once per invocation, even when the physics timestep differs',()=>{
   const game=new ScmGameState(),handle=game.objects.create(1337,{x:0,y:0,z:0},{external:false,missionCleanup:false}).handle;
   const slide=(timeStep:number,world:Partial<ScmWorldCommands>={})=>{
    const space=new Uint8Array(2048),view=new DataView(space.buffer);view.setInt32(40,0,true);
@@ -122,12 +130,20 @@ describe('the vehicle, ped and object commands of this batch',()=>{
    try{thread.run(0,4,timeStep);}catch(error){if(!String(error).match(/watchdog|opcode|Unknown/))throw error;}
    return view.getInt32(40,true)===1;
   };
-  // 0.25 and 0.5 units a frame at a timestep of 1: a quarter of the way along x, and half way along y.
-  expect(slide(1)).toBe(false);expect(game.objects.at(handle).position).toEqual({x:0.25,y:-0.5,z:0});
-  // A blocked move is not made, and the iOS handler then sets the flag as if the object had arrived.
+  // CASINO1's garage door runs on the 30 Hz script clock. A 50/30 timestep
+  // must not turn a 0.05-unit movement into a 0.083-unit movement.
+  expect(slide(50/30)).toBe(false);expect(game.objects.at(handle).position).toEqual({x:0.25,y:-0.5,z:0});
+  // A blocked move reports arrival without changing the position.
   expect(slide(1,{objectBlockedAt:()=>true})).toBe(true);expect(game.objects.at(handle).position).toEqual({x:0.25,y:-0.5,z:0});
-  // It stops at the target on each axis, and says so once all three are there.
-  expect(slide(10)).toBe(true);expect(game.objects.at(handle).position).toEqual({x:1,y:-2,z:0});
+  expect(slide(.5)).toBe(false);expect(game.objects.at(handle).position).toEqual({x:.5,y:-1,z:0});
+  expect(slide(10)).toBe(false);expect(game.objects.at(handle).position).toEqual({x:.75,y:-1.5,z:0});
+  expect(slide(1)).toBe(true);expect(game.objects.at(handle).position).toEqual({x:1,y:-2,z:0});
+  // A panel already at its stop succeeds without probing the road or moving again.
+  const rest=game.objects.at(handle).position;
+  let probes=0;
+  expect(slide(1,{objectBlockedAt:()=>{probes++;return false;}})).toBe(true);
+  expect(probes).toBe(0);
+  expect(game.objects.at(handle).position).toBe(rest);
  });
 
  test('SET_OBJECT_COORDINATES_AND_VELOCITY puts the object at the point with the speed that took it there this frame',()=>{

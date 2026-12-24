@@ -7,6 +7,8 @@ import {NATIVE_GRAVITY_MS2} from '../simulation/nativeGravity';
 export interface ProjectileTuning {gravity:number;drag:number;bounce:number;fuse:number;speed:number;up:number}
 /** The game's frames a second: CTimer's timestep is 1 at 50. */
 const FPS=50;
+/** eWeaponType::WEAPON_FLARE is a projectile, outside the inventory weapon table. */
+export const WEAPON_FLARE=58;
 /** CProjectile's air resistance a frame. */
 const AIR_RESISTANCE=.99999;
 export function projectileTuning(kind:string):ProjectileTuning{
@@ -18,6 +20,8 @@ export function projectileTuning(kind:string):ProjectileTuning{
   // The thrown ones fall (the tail sets bApplyGravity: CPhysical's 0.008 a frame squared). A grenade's destroy time is
   // 2 s on and its elasticity 0.5; a satchel's 2 s too, but Update clears it while the player holds the detonator, so
   // it waits; its elasticity is 0.03. Tear gas lives 20 s at 0.5; a molotov 2 s at CProjectile's 0.75.
+  // CProjectileInfo::AddProjectile (arm64 0x6f73e4) starts a falling flare at rest.
+  case 'flare':return {gravity:NATIVE_GRAVITY_MS2,drag:0,fuse:10,speed:0,bounce:0,up:0};
   case 'satchel':return {gravity:NATIVE_GRAVITY_MS2,drag:0,fuse:Infinity,speed:.075*FPS,bounce:.03,up:.03*FPS};
   case 'molotov':return {gravity:NATIVE_GRAVITY_MS2,drag:0,fuse:2,speed:.2*FPS,bounce:.75,up:.08*FPS};
   case 'gas':return {gravity:NATIVE_GRAVITY_MS2,drag:0,fuse:20,speed:.15*FPS,bounce:.5,up:.06*FPS};

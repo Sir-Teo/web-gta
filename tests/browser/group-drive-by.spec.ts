@@ -13,17 +13,20 @@ test('a homie riding in CJ\'s car shoots at the ped attacking CJ',async({page})=
  // On Grove Street's road: CJ at the wheel of a Greenwood, a Grove member in his group beside him.
  const setup=await page.evaluate(()=>{const g=(window as any).__game,m=g.missionForProfiling(),a=m.adapterRef;
   a.setPedCoordinates(1,2470,-1660,-100);
-  const car=a.createCar(492,2470,-1664,-100),homie=m.peds.create(7,'FAM1',{x:2468,y:-1664,z:-100}),foe=m.peds.create(8,'BALLAS1',{x:2470,y:-1648,z:-100});
+  const car=a.createCar(492,2470,-1664,-100),homie=m.peds.create(8,'FAM1',{x:2468,y:-1664,z:-100}),foe=m.peds.create(7,'BALLAS1',{x:2470,y:-1648,z:-100});
   return {car,homie,foe};});
  await page.waitForFunction(s=>{const m=(window as any).__game.missionForProfiling();return !!m.vehicles.entity(s.car)?.car?.body&&!!m.peds.entity(s.homie)&&!!m.peds.entity(s.foe);},setup,{timeout:60000});
  await page.waitForTimeout(1500);
  await page.evaluate(s=>{const g=(window as any).__game,m=g.missionForProfiling(),a=m.adapterRef;
+  // Isolate the response to an attack. A Families passenger can independently spot the Balla
+  // and fire before the attack starts, covered by rider-threat-drive-by.spec.ts.
+  m.runtime.world.givePedScriptedTask(s.homie,{kind:'togglePedThreatScanner',onFoot:false,inCar:false,duringScriptTask:false},0x688);
   a.givePedWeapon(s.homie,32,30000);a.warpPedIntoCar(1,s.car);a.setGroupMember(a.getPlayerGroup(0),s.homie);a.warpPedIntoCarAsPassenger(s.homie,s.car,0);},setup);
  await expect.poll(()=>page.evaluate(s=>{const m=(window as any).__game.missionForProfiling();return m.adapterRef.pedVehicle?.(s.homie)??0;},setup),{timeout:15000}).toBeGreaterThan(0);
  // Nobody threatens yet: the homie rides with his hands in.
  await page.waitForTimeout(1500);
  const rider=()=>page.evaluate(s=>{const e=(window as any).__game.missionForProfiling().peds.entity(s.homie);return {group:e?.groupDriveBy??null,shots:e?.driveBy?.shots??0};},setup);
- expect((await rider()).group).toBeNull();
+ expect(await rider()).toMatchObject({group:null,shots:0});
  // The Balla goes for CJ.
  await page.evaluate(s=>{(window as any).__game.missionForProfiling().runtime.world.givePedScriptedTask(s.foe,{kind:'killPedOnFoot',target:1,time:-1,flags:0,actionDelay:0,actionChance:0,mustBeOnFoot:true},0x05e2);},setup);
  await expect.poll(async()=>(await rider()).group,{timeout:10000}).not.toBeNull();
@@ -38,10 +41,10 @@ test('a homie riding in CJ\'s car shoots at the ped attacking CJ',async({page})=
  await expect.poll(async()=>(await rider()).group,{timeout:10000}).toBeNull();
  await expect.poll(async()=>(await crew()).group,{timeout:10000}).toBeNull();
  // SWEET4's Ballas go for the car instead (TASK_DESTROY_CAR): that is a threat too.
- const wrecker=await page.evaluate(()=>(window as any).__game.missionForProfiling().peds.create(8,'BALLAS1',{x:2470,y:-1648,z:-100}));
+ const wrecker=await page.evaluate(()=>(window as any).__game.missionForProfiling().peds.create(7,'BALLAS1',{x:2470,y:-1648,z:-100}));
  await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),wrecker,{timeout:60000});
  await page.waitForTimeout(1500);
- expect((await rider()).group).toBeNull();
+ expect(await rider()).toMatchObject({group:null,shots:0});
  await page.evaluate(({wrecker,car})=>{(window as any).__game.missionForProfiling().runtime.world.givePedScriptedTask(wrecker,{kind:'destroyCar',vehicle:car},0x0672);},{wrecker,car:setup.car});
  await expect.poll(async()=>(await rider()).group,{timeout:10000}).toBe(`ped:${wrecker}`);
  expect(errors).toEqual([]);

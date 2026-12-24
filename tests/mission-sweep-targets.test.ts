@@ -209,19 +209,37 @@ test('the SWEET4 sweep brakes before handing a fast street approach to the turn 
  }finally{vi.unstubAllGlobals();}
 });
 
-test('the crew stand-off route prefers a firing position the car can reach without hitting a wall',()=>{
- const radar=new ScmRadar(),drive=vi.fn(),player={x:100,y:100,z:21},balla={x:110,y:100,z:21};
+test.each(['SWEET4','CAT1'])('%s selects a firing position the vehicle can reach with a passenger aboard',name=>{
+ const quad=name==='CAT1',goalY=quad?111:120;
+ const radar=new ScmRadar(),drive=vi.fn(),player={x:quad?92:100,y:100,z:21},enemy={x:110,y:100,z:21};
  radar.setEntityBlip(BLIP_CHAR,3,BLIP_DISPLAY_BOTH);
- const world={pedPosition:(h:number)=>h===1?player:balla,pedVehicle:(h:number)=>h<=2?123:0,givePedScriptedTask:drive,
-  groundZFor3DCoord:(x:number,y:number)=>((x===90&&y===100)||(x===110&&y===120))?20:undefined};
- const mission={runtime:{active:[],world,game:{radar}},peds:{handles:[2],isDead:()=>false},vehicles:{}};
+ const world={pedPosition:(h:number)=>h===1?player:enemy,pedVehicle:(h:number)=>h<=2?123:0,givePedScriptedTask:drive,
+  groundZFor3DCoord:(x:number,y:number)=>((x===90&&y===100)||(x===110&&y===goalY))?20:undefined};
+ const mission={runtime:{active:[{thread:{name,base:1}}],world,game:{radar}},peds:{handles:[2],isDead:()=>false},vehicles:{}};
  type Vector={x:number;y:number;z:number};
  class Ray{constructor(readonly origin:Vector,readonly dir:Vector){}}
  const castRay=(ray:Ray)=>ray.origin.x===100&&ray.dir.x<-.99?{}:null;
  vi.stubGlobal('window',{__game:{missionForProfiling:()=>mission,RAPIER:{Ray,QueryFilterFlags:{ONLY_FIXED:1}},sim:{world:{castRay}}}});
  try{
-  expect(missionBotTick(.5,true)).toEqual({action:'drive to a clear angle for the crew',target:3});
-  expect(drive).toHaveBeenCalledExactlyOnceWith(1,expect.objectContaining({kind:'carDriveToCoord',vehicle:123,x:110,y:120,driveStyle:2}),0x05d1);
+  if(quad){
+   // Keep the normal intercept until the quad circles a fixed walking waypoint.
+   (window as any).__missionBot={shootTarget:3,shootFor:7,vantage:{x:110,y:105,z:21}};
+   expect(missionBotTick(.5)?.action).toBe('go round to enemy');
+   for(let i=0;i<15;i++){
+    player.x=i%2?92:91;
+    expect(missionBotTick(.5)?.action).toBe('go round to enemy');
+   }
+   drive.mockClear();
+   expect(missionBotTick(.5)).toEqual({action:'pursue the quad',target:3});
+   expect(drive).toHaveBeenCalledWith(1,expect.objectContaining({vehicle:123,speed:30,drivingStyle:2}),0x05d1);
+   player.x=105;drive.mockClear();
+  }
+  expect(missionBotTick(.5,name==='SWEET4')).toEqual({action:'drive to a clear angle for the crew',target:3});
+  expect(drive).toHaveBeenCalledExactlyOnceWith(1,expect.objectContaining({kind:'carDriveToCoord',vehicle:123,x:110,y:goalY,driveStyle:2}),0x05d1);
+  if(quad){
+   player.x=110;player.y=goalY;
+   expect(missionBotTick(.5)).toEqual({action:'leave room for the crew',target:3});
+  }
  }finally{vi.unstubAllGlobals();}
 });
 

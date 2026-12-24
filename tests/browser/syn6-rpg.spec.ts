@@ -1,4 +1,5 @@
-import {test,recordScenario,scenarioTimeout} from './recordScenario';
+import {test,recordScenario,scenarioTimeout,finishScenario} from './recordScenario';
+import {campaign,checkpoint,loadCountryside,visit} from './countryside';
 import {expect} from '@playwright/test';
 import {writeFileSync} from 'node:fs';
 import {endStoryMission} from './freeRoam';
@@ -93,4 +94,88 @@ test('SYN6 original RPG combat reaches mission passed, rewards and cleanup',asyn
  writeFileSync('artifacts/syn6-rpg.json',JSON.stringify({before,setup,timeline,finish,final},null,2));await page.screenshot({path:'artifacts/syn6-rpg-result.png'});
  // Stage 99 is the authored crash command. The next pass can remove the aircraft in the same tick it is wrecked.
  expect(finish.some(s=>s.stage===99&&s.health<260)).toBe(true);expect(final,'the original mission reaches its result').toBeDefined();expect(final.passed).toBe('SYND_6');expect(final.money).toBe(before.money+18000);expect(final.respect).toBe(before.respect+50);expect(final.rocketAmmo).toBe(0);expect(final.control).toBe(true);expect(final.frozen).toBe(false);expect(final.skipped).toEqual([]);expect(final.gaveUp).toEqual([]);expect(errors).toEqual([]);
+});
+
+test.describe('Toreno’s Last Flight',()=>{
+ test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
+ test('bring down the helicopter with the helipad launcher from the Pier 69 save',async({page},info)=>{
+  const resume=process.env.SWEEP_FLIGHT_FROM;
+  test.skip(!resume,'Supply the Pier 69 save');
+  test.setTimeout(scenarioTimeout(340000));
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  const start=await loadCountryside(page,resume!);
+  expect(start).toMatchObject({pass:'SYND_5',passes:49,syndStage:8,garageMarker:{sprite:43}});
+  await page.evaluate(`window.__syn6FiringCheckpoint=${firingCheckpoint.toString()}`);
+  await visit(page,'SYN6',start.garageMarker!.position,62,'Pier 69 save. Assisted travel to the stairs, pickup and clear firing positions. Assisted aim.');
+  let last='',next=0;
+  const seen=new Set<string>();
+  await expect.poll(async()=>{
+   const s=await page.evaluate(()=>{
+    const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,w=r.world,h=g.flightReplay??={};
+    const t=r.active.find(({thread}:any)=>thread.name==='SYN6')?.thread;
+    const i=(n:number)=>r.missionLocals.getInt32(n*4,true),now=g.gameTimeMs();
+    const state=g.state(),p=w.pedPosition(1),stage=i(60),pickup=i(65),id=i(149);
+    const ready=!!t&&m.playerControl&&!state.terrainHold&&state.fadeAlpha===0;
+    const vehicle=id>1&&m.vehicles.exists(id)&&m.vehicles.entity(id);
+    const heli=vehicle&&{id,...w.vehiclePosition(id),hp:w.vehicleHealth(id),speed:w.getCarSpeedVector(id),
+     model:vehicle.modelId,player:w.vehicleWasDamagedByPed(id,1),weapon:w.vehicleLastWeaponDamage(id)};
+    const gun=w.pedActiveWeapon(1)?.type,ammo=w.pedWeaponAmmo(1,35),aiming=g.weapons().aiming;
+    let action='',aim=false;
+    const move=(key:string,x:number,y:number,z:number)=>{
+     w.setPedCoordinatesDontWarpGang(1,x,y,z);h[key]=now;action=key;
+    };
+    const launched=g.weapons().projectiles.some((q:any)=>q.weapon===35&&q.byPlayer);
+    if(ready&&i(84)===-13&&!h.street){
+     w.loadScene(-1704.324,637.513,23.896);
+     move('street',-1704.324,637.513,23.896);
+    }else if(ready&&h.street&&stage===0&&!h.stairs)move('stairs',-1683.820,686.513,23.969);
+    else if(ready&&stage===8&&!h.pad)move('pad',-1688.860,695.308,29.345);
+    else if(ready&&h.pad&&pickup===2&&heli&&stage!==99&&heli.hp>=260&&ammo>0){
+     if(gun!==35)w.setPedCurrentWeapon(1,35);
+     else if(!aiming)aim=true;
+     else if(!launched&&(!h.position||now-h.position>3600)){
+      const q=(window as any).__syn6FiringCheckpoint(id,[25,30,35,45]);
+      if(q)move('position',q.x,q.y,q.z);
+     }else if(!launched&&g.sim.player.grounded&&g.weapons().firstPerson==='rocket'&&g.weapons().ready){
+      // Lead the recorded helicopter using the same rocket flight estimate as the mission sweep.
+      const v=heli.speed,eye=g.sim.player.position;
+      let x=heli.x,y=heli.y,z=heli.z,flight=0;
+      for(let j=0;j<6;j++){
+       flight=(Math.sqrt(400+40*Math.hypot(x-eye.x,y+eye.z,z-eye.y-1.3))-20)/20;
+       x=heli.x+v.x*flight;y=heli.y+v.y*flight;z=heli.z+v.z*flight;
+      }
+      if(flight<2.8&&g.fireAt(x,z,-y))action='fire';
+     }
+    }
+    return {now,active:!!t,ip:t&&t.ip-t.base,ready,stage,step:i(84),pickup,action,aim,heli,p,gun,ammo,aiming,launched,
+     hp:g.sim.player.health,wanted:r.game.wanted.level,cue:r.game.messages.briefs[0]?.key,pass:r.game.missionPassedKey,
+     faults:[...m.snapshot().gaveUp,...m.snapshot().skipped,...state.subsystemFaults]};
+   });
+   const key=[s.ready,s.stage,s.step,s.pickup,s.heli?.hp,s.gun,s.aiming,s.launched,s.cue].join('/');
+   if(!s.active||s.action||s.aim||key!==last||s.now>next){console.log('FLIGHT',JSON.stringify(s));last=key;next=s.now+3000;}
+   expect(s.faults).toEqual([]);
+   expect(s.hp).toBeGreaterThan(0);
+   if(s.aim)await page.getByRole('button',{name:'Aim',exact:true}).tap();
+   if(s.ammo===60)seen.add('rockets');
+   if(s.launched)seen.add('launched');
+   if(s.heli?.player&&s.heli.weapon===51&&s.heli.hp<=700)seen.add('blast');
+   if(s.stage===99)seen.add('crash');
+   if(s.action&&!seen.has(s.action)){
+    seen.add(s.action);
+    await page.screenshot({path:info.outputPath(s.action+'.png')});
+   }
+   return !s.active;
+  },{timeout:scenarioTimeout(270000),intervals:[100]}).toBe(true);
+  await finishScenario(page);
+  expect([...seen]).toEqual(expect.arrayContaining(['street','stairs','pad','rockets','position','fire','launched','blast','crash']));
+  const after=await campaign(page);
+  expect(after).toMatchObject({pass:'SYND_6',syndStage:9,passes:50,progress:start.progress+1,cash:start.cash+18000,
+   respect:start.respect+50,control:true,errors:[],skips:[],faults:[]});
+  // SYN6 removes the launcher. The disc should work without manually
+  // turning off the touch aim that was used to fire the last rocket.
+  expect(await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.pedWeaponAmmo(1,35))).toBe(0);
+  await checkpoint(page,info,'flight',after.doherty!);
+  expect(await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.pedWeaponAmmo(1,35))).toBe(0);
+  expect(errors).toEqual([]);
+ });
 });

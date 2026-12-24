@@ -15,7 +15,7 @@ export interface NativeSteeringControl {
   timeStep:number;steeringLockDegrees:number;rearHandbrakeSteering:boolean;handbrake:boolean;
 }
 /** ProcessControlInputs steering subset. Input axis uses native pad units; angles
- * use radians. Pause must skip this call, since mouse and rear smoothing are per-call. */
+ * use radians. Pause must skip this call, since mouse movement is per-call. */
 export function stepNativeSteeringInput(previous:NativeSteeringState,input:NativeSteeringControl){
   let raw=f(previous.raw),lastInput=previous.lastInput;const second=f(previous.secondAngle),axis=f(input.steeringAxis),mouse=f(input.mouseDeltaX),dt=f(input.timeStep),lock=f(input.steeringLockDegrees);
   requireAsset(raw>=-1&&raw<=1&&axis>=-128&&axis<=128&&Number.isInteger(axis)&&dt>=0&&dt<=3&&lock>0&&lock<=180,'Invalid steering input range.');
@@ -29,8 +29,10 @@ export function stepNativeSteeringInput(previous:NativeSteeringState,input:Nativ
   raw=Math.max(-1,Math.min(1,raw));
   const square=f(raw*raw),signed=raw<0||Object.is(raw,-0)?-square:square;
   const angle=f(f(lock*signed)*f(Math.PI/180));
-  // The rear-wheel lerp and decay are applied once per game frame (30 fps), unscaled: `frames` of them this call.
-  const frames=dt*30/50;
-  const secondAngle=input.rearHandbrakeSteering?(input.handbrake?f(-angle+(second+angle)*Math.pow(.1,frames)):f(second*Math.pow(.9,frames))):second;
+  // ProcessControlInputs (PC 0x6ADD28, Android 0x6B0A48) retains 90% of the
+  // previous rear angle each frame both while turning and when straightening.
+  // Preserve the port's 30 Hz response when a physics step spans a partial frame.
+  const target=input.handbrake?-angle:0;
+  const secondAngle=input.rearHandbrakeSteering?f(target+(second-target)*Math.pow(.9,dt*30/50)):second;
   return {state:{raw,secondAngle,lastInput},angle};
 }

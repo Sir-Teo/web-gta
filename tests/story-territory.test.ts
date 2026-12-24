@@ -180,3 +180,92 @@ test('the Badlands pass closes the retry and later story changes cannot roll bac
   put(at,previous);
  }
 });
+
+test.each([[11,3,113],[12,1,86]])('stage %i keeps the Lowrider Race menu and player records without changing the award',(stage,position,seconds)=>{
+ const {r,put}=staged(stage);
+ put(7384,1);put(8840,position);put(8960,seconds);
+ r.game.stats.registerLowest(258,position);r.game.stats.registerLowest(259,seconds);
+ const saved=readIntroCheckpoint(JSON.parse(JSON.stringify(captureIntroCheckpoint(r,true))))!;
+ expect(saved.lowriderRace).toEqual({position,seconds});
+ const {r:next,get}=session();
+ restoreIntroCheckpoint(next,saved);
+ expect([get(8840),get(8960)]).toEqual([position,seconds]);
+ expect([258,259].map(n=>next.game.stats.get(n))).toEqual([position,seconds]);
+ expect([get(1828),get(9200),get(9320)]).toEqual(Array(3).fill(Number(position===1)));
+ expect(next.game.stats.get(STAT_MISSIONS_PASSED)).toBe(saved.passes);
+ expect(next.game.stats.get(STAT_PROGRESS_MADE)).toBe(saved.progress);
+});
+
+test('invalid race records do not corrupt an older checkpoint or unlock a win',()=>{
+ const won=captureIntroCheckpoint(staged(12).r,true)!;
+ expect(won.lowriderRace).toBeUndefined();
+ for(const [position,seconds] of [[1,-1],[1,5.5],[1,999999999],[1,'60'],[0,12],[2,91],[7,42]])
+  expect(readIntroCheckpoint({...won,lowriderRace:{position,seconds}})).toEqual(won);
+ const open=captureIntroCheckpoint(staged(11).r,true)!;
+ expect(readIntroCheckpoint({...open,lowriderRace:{position:1,seconds:78}})).toEqual(open);
+});
+
+test('Angel Pine keeps a pending call across two game clocks and rings only after the remaining delay',()=>{
+ const {r,put}=angelPine();
+ put(1972,1);put(5652,1);put(736,3600000);
+ r.game.stats.set(STAT_MISSIONS_PASSED,28);r.game.stats.set(STAT_PROGRESS_MADE,28);
+ const save=readIntroCheckpoint(JSON.parse(JSON.stringify(captureIntroCheckpoint(r,true,undefined,3609000))))!;
+ const first=session();
+ restoreIntroCheckpoint(first.r,save,100);
+ expect(first.get(5652)).toBe(1);
+ expect(first.get(736)).toBe(-8900);
+ expect(first.get(5680)).toBe(15000);
+ const again=captureIntroCheckpoint(first.r,true,undefined,1100)!;
+ const next=session();
+ restoreIntroCheckpoint(next.r,again,25);
+ const due=(now:number)=>{
+  // MAIN calculates elapsed game time, then MOB_CAT makes its strict comparison.
+  const space=Uint8Array.from([...file.slice(99673,99694),...file.slice(181980,181992),0x4e,0]);
+  const {thread}=next.r.start(0,[],{space});
+  thread.run(now,16);
+  return thread.condition;
+ };
+ expect(due(5025)).toBe(false);
+ expect(due(5026)).toBe(true);
+});
+
+test('a compact save keeps the remaining post-mission mood and ignores missing or damaged clock values',()=>{
+ const {r,put}=staged(12);
+ r.game.restoreMissionPassedAge(1000,90000);
+ put(5652,1);put(736,1500);
+ const saved=captureIntroCheckpoint(r,true,undefined,2000)!;
+ const next=session();
+ restoreIntroCheckpoint(next.r,readIntroCheckpoint(JSON.parse(JSON.stringify(saved)))!,200);
+ expect(next.r.game.currentCJMood(89199)).toBe(9);
+ expect(next.r.game.currentCJMood(89200)).toBe(5);
+ put(5652,0);
+ expect(captureIntroCheckpoint(r,true,undefined,2000)?.phoneTimerAge).toBeUndefined();
+ for(const age of [undefined,-1,1.1,0x100000000,'500']){
+  const copy=readIntroCheckpoint({...saved,phoneTimerAge:age,missionPassedAge:age})!;
+  const legacy=session();
+  restoreIntroCheckpoint(legacy.r,copy,100);
+  expect(legacy.get(5652)).toBe(0);
+  expect(legacy.r.game.currentCJMood(100)).toBe(5);
+ }
+});
+
+test('a taken car keeps the time left and the distance check in a compact story save',()=>{
+ const {r}=staged(12),pool=r.game.carGenerators;
+ const spec={modelId:600,position:[12,-34,56] as const,angle:270,primaryColour:84,secondaryColour:-1,
+  forceSpawn:true,alarmChance:12,doorLockChance:33,minDelay:100,maxDelay:1200};
+ const slot=pool.create(spec,50);
+ pool.switch(slot,101,100);
+ pool.at(slot).waitUntilFarFromPlayer=true;
+ pool.at(slot).nextGenTime+=60000;
+ const save=captureIntroCheckpoint(r,true,undefined,5000)!;
+ expect(save.parked).toEqual([[slot,600,65535,false,true,55104]]);
+ const next=session().r;
+ next.game.carGenerators.create(spec,10);
+ restoreIntroCheckpoint(next,readIntroCheckpoint(JSON.parse(JSON.stringify(save)))!,200);
+ expect(next.game.carGenerators.at(slot)).toMatchObject({waitUntilFarFromPlayer:true,nextGenTime:55304,generateCount:65535});
+ const old=[slot,600,0,true];
+ expect(readIntroCheckpoint({...save,parked:[old]})?.parked).toEqual([old]);
+ for(const tail of [[true],[1,40],[false,-1],[true,1.25],[true,2**32]]){
+  expect(readIntroCheckpoint({...save,parked:[[...old,...tail]]})?.parked).toBeUndefined();
+ }
+});

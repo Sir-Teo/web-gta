@@ -108,3 +108,6 @@ mission restores control with ten rockets. It brings down the helicopter
 with the issued launcher, observes Truth entering the camper, and stages the
 end of the drive. The original closing sequence registers `TRUTH_2` and
 restores player control at Doherty.
+
+The [connected continuation](DOHERTY.md#connected-replay) also clears
+the field, saves at Doherty and checks the garage crew after the pickups.

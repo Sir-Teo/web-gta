@@ -18,5 +18,27 @@ test('the player is set on a bike at an offset with the camera',async({page})=>{
  expect(await page.evaluate(()=>(window as any).__game.weapons().inventory.selected)).toBe(43);
  const b=await w('vehiclePosition',bike) as {x:number;y:number;z:number},p=await w('pedPosition',1) as {x:number;y:number;z:number};
  expect(Math.hypot(p.x-(b.x-.2),p.y-(b.y+.5))).toBeLessThan(.3);
+ // An attached scope uses the script's limits relative to the bike.
+ await page.waitForFunction(()=>(window as any).__game.render().firstPersonReady,undefined,{timeout:4500});
+ const probe=async(yaw:number,pitch:number)=>page.evaluate(async({yaw,pitch})=>{
+  const g=(window as any).__game,r=g.render(),start=g.gameTimeMs();
+  r.yaw=yaw;r.pitch=pitch;
+  while(g.gameTimeMs()<start+130)await new Promise<number>(resolve=>requestAnimationFrame(resolve));
+  const diff=r.yaw-Math.PI/2;
+  return {relative:Math.atan2(Math.sin(diff),Math.cos(diff)),pitch:r.pitch,mode:r.firstPerson};
+ },{yaw,pitch});
+ const outer=await probe(Math.PI/2+2.75,1.5);
+ console.log('outer',outer);
+ expect(outer.mode).toBe('camera');
+ expect(outer.relative).toBeGreaterThan(1.4);
+ expect(outer.relative).toBeLessThanOrEqual(110*Math.PI/180+.01);
+ expect(outer.pitch).toBeLessThanOrEqual(1.2);
+ expect(outer.pitch).toBeGreaterThan(.85);
+ const inner=await probe(Math.PI/2+.25,-.3);
+ expect(inner.relative).toBeCloseTo(.25,4);
+ expect(inner.pitch).toBeCloseTo(-.3,4);
+ await w('detachPedFromCar',1);
+ expect(await w('isCharAttachedToAnyCar',1)).toBe(false);
+ await expect.poll(()=>page.evaluate(()=>(window as any).__game.render().firstPerson)).toBeFalsy();
  expect(errors).toEqual([]);
 });

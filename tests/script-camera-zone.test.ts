@@ -44,3 +44,34 @@ test('MANAGE_ALL_POPULATION refreshes distant SAM dummies immediately with a str
  focus.z=-1;manage();expect(calls).toEqual([true]);
  site.heldBy=undefined;manage();expect(calls).toEqual([true,false]);
 });
+
+test('restoring mission objects drops streamed garage and SAM handles before they can move or remove saved props',()=>{
+ const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const player={position:{x:2,y:2,z:0}},taken=new Set<string>();
+ const host={playerPed:()=>player,garageDoorModels:()=>new Set(['garage']),
+  worldObjectsNear:(models:Set<string>)=>['mil_samsite','garage'].filter(m=>models.has(m)).map(model=>({model,key:model,position:[2,2,0],heading:0})),
+  objectModelBounds:()=>({min:{z:0},max:{z:4}}),
+  takeWorldObject:(key:string,take:boolean)=>{if(take)taken.add(key);else taken.delete(key);return true;}};
+ const m=new ScmMission(script,{infoLabels:['TEST'],population:[]} as any,host as any);
+ const {objects,garages}=m.runtime.game,manage=m.runtime.world!.manageAllPopulation!;
+ garages.load([{name:'TEST',type:1,corner:[0,0,0],front:[4,0],far:[4,4,4]}]);
+ garages.garages[0].doorPosition=1;
+ const empty=objects.checkpoint();
+ for(const model of ['TRDCSGRGDOOR_LVS','MD_POSTER'])objects.create(model,{x:100,y:100,z:11},{external:false,missionCleanup:false});
+ const saved=objects.checkpoint();
+ objects.prepareRestore(empty)();
+ manage();
+ expect(taken).toEqual(new Set(['garage','mil_samsite']));
+ expect(objects.handles).toEqual([1,2]);
+ const commit=objects.prepareRestore(saved);
+ expect(taken.size).toBe(2);
+ commit();
+ expect(taken.size).toBe(0);
+ expect(m.garageDoorsSnapshot()).toEqual([]);
+ manage();
+ expect(objects.count).toBe(4);
+ player.position.x=2000;
+ manage();
+ expect(taken.size).toBe(0);
+ expect(objects.checkpoint().rows).toEqual(saved.rows);
+});

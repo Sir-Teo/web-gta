@@ -264,6 +264,14 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
     setWheelScale(wheelScale:number){wheelScales=wheelScalesFor(wheelScale);if(wheelAnimation?.update(wheelPrevious,wheelCurrent,1))root.partsChanged=true;},
     /** RwFrameGetLTM(frame)->pos: the named frame's world position, renderer space. */
     frameWorldPosition(name:string){const frame=frames.named.get(name);if(!frame)return undefined;frame.updateWorldMatrix(true,false);return new Vector3().setFromMatrixPosition(frame.matrixWorld);},
+    /** A live component in the vehicle's native axes. Skip the visual root's axis conversion and
+     * render interpolation so physics queries can compose this with the current vehicle body. */
+    nativeFrameMatrix(name:string){
+     const frame=frames.named.get(name);if(!frame)return;
+     const matrix=frame.matrix.clone();
+     for(let parent=frame.parent;parent&&parent!==visual!.root;parent=parent.parent)matrix.premultiply(parent.matrix);
+     return matrix;
+    },
     /** RwFrameGetMatrix(frame)->pos: the named frame's position relative to its parent, in native units. */
     nativeFramePosition(name:string){const index=frames.named.get(name)?.userData.nativeFrame;return Number.isInteger(index)?vectorFromNative(new Vector3(),assets.model.frames[index].matrix,12):undefined;},
     /** Detached copy of a component's currently visible atomics in native frame space, for flying components. */
@@ -322,6 +330,10 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
     restoreSuspensionLines(){for(const wheel of NATIVE_CAR_WHEELS){const r=restLines[wheel];this.setSuspensionLine(wheel,r.startZ,r.spring,r.lineLength);}},
     fitEndlessNitro(){requireAsset(!disposed,'Native car is disposed.');controller!.fitEndlessNitro();},
     wheelSnapshot(){return structuredClone(wheelCurrent);},
+    combineSuspension(){
+     const {x,y}=lines.frontRight.start;
+     return {front:{x,y,z:restWheelZ.frontRight},leftZ:wheelCurrent.frontLeft.height,rightZ:wheelCurrent.frontRight.height};
+    },
     /** The pose the render interpolates from, taken now: a step that moves the car by other means than stepPlayer (a
      * recording, which holds the body kinematic) must still mark where the step began, or the car is drawn part way
      * back to wherever it last stepped. */

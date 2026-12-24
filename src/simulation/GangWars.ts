@@ -42,6 +42,8 @@ export interface GangWarHost {
  /** The player's native position. */
  player():{x:number;y:number;z:number};
  playerOnMission():boolean;
+ cutsceneProcessing?():boolean;
+ inInterior?():boolean;
  /** CGangWars::bCanTriggerGangWarWhenOnAMission. */
  canTriggerGangWarWhenOnAMission?():boolean;
  playerInAircraft():boolean;
@@ -67,6 +69,7 @@ export interface GangWarHost {
  canStartHere?(zoneInfoIndex:number):boolean;
  /** CGangWars::bTrainingMission: no defensive attack counts down meanwhile. */
  trainingMission?():boolean;
+ specificZones?():readonly number[];
  /** STAT_TERRITORIES_TAKEN_OVER / _LOST (+1), and STAT_TERRITORIES_HELD with its record. */
  territoryStat?(kind:'taken'|'lost'|'held',value:number):void;
  /** The defensive war's coord blip. */
@@ -88,12 +91,20 @@ export class GangWars {
   * (gone with the car), cleared as an offensive war starts. */
  driveByCar?:unknown;
  private radarBlip=false;
+ private wasOnMission=false;
  constructor(private host:GangWarHost){this.timeTillNextAttack=this.calculateTimeTillNextAttack();}
  /** CGangWars::AddKillToProvocation: a Ballas or Vagos kill by the player on foot. */
  addKillToProvocation(gang:number|undefined){
   if(!this.active)return;
   if(!this.host.canTriggerGangWarWhenOnAMission?.()&&this.host.playerOnMission())return;
   if(gang!==GANG.ballas&&gang!==GANG.vagos)return;
+  // AddKillToProvocation checks the victim's gang across the entire script list.
+  // CanPlayerStartAGangWarHere checks the player's zone separately at the threshold.
+  const specific=this.host.specificZones?.();
+  if(specific?.length){
+   const population=this.host.zones()?.population;
+   if(!specific.some(index=>(population?.[index]?.gangStrength[gang]??0)>0))return;
+  }
   this.provocation+=1;
  }
  calculateTimeTillNextAttack(){return 648000+this.host.random()*(1620000-648000);}
@@ -123,11 +134,11 @@ export class GangWars {
  makePlayerGainInfluenceInZone(removeMult:number){
   const info=this.zoneInfoToFightOver;if(!info)return true;
   const controlledBefore=this.doesPlayerControlThisZone(info);
-  // GangStrength is a uint8 array and totalEnemyDensity a uint8: both wrap.
+  // Individual strengths are bytes. The remaining enemy total is a full integer.
   let enemy=0;
   for(const gang of [0,2,3,4,5,6,7,8,9]){
    const before=info.gangStrength[gang];let density=Math.trunc((1-removeMult)*before)&255;if(density<4)density=0;
-   info.gangStrength[gang]=density;info.gangStrength[GANG.grove]=info.gangStrength[GANG.grove]+before-density&255;enemy=enemy+density&255;
+   info.gangStrength[gang]=density;info.gangStrength[GANG.grove]=info.gangStrength[GANG.grove]+before-density&255;enemy+=density;
   }
   if(!controlledBefore&&this.doesPlayerControlThisZone(info))this.host.territoryStat?.('taken',1);
   return enemy===0;
@@ -135,8 +146,9 @@ export class GangWars {
  makeEnemyGainInfluenceInZone(gang:number,density:number){
   const info=this.zoneInfoToFightOver;if(!info)return;
   if(!(info.gangStrength[GANG.ballas]+info.gangStrength[GANG.grove]+info.gangStrength[GANG.vagos]))return;
+  const controlledBefore=this.doesPlayerControlThisZone(info);
   info.gangStrength[gang]=info.gangStrength[gang]+density&255;
-  if(!this.doesPlayerControlThisZone(info))this.host.territoryStat?.('lost',1);
+  if(controlledBefore&&!this.doesPlayerControlThisZone(info))this.host.territoryStat?.('lost',1);
  }
  strengthenPlayerInfluenceInZone(density:number){
   const info=this.zoneInfoToFightOver;if(!info)return;
@@ -198,11 +210,14 @@ export class GangWars {
   this.provocation=0;
   if(!zone||!info)return;
   if(this.host.canStartHere&&!this.host.canStartHere(zone.zoneInfoIndex))return;
-  let gang1=0,gang2=0;info.gangStrength.forEach((v,i)=>{if(v>info.gangStrength[gang1])gang1=i;});
-  info.gangStrength.forEach((v,i)=>{if(i!==gang1&&v>(gang2===gang1?-1:info.gangStrength[gang2]))gang2=i;});
-  if(gang2===gang1)gang2=info.gangStrength.findIndex((_,i)=>i!==gang1);
+  let gang1=0,gang2=0,highest=0,second=0,sum=0;
+  for(const [gang,strength] of info.gangStrength.entries()){
+   if(gang===GANG.grove)continue;
+   sum+=strength;
+   if(strength>highest){gang2=gang1;second=highest;gang1=gang;highest=strength;}
+   else if(strength>second){gang2=gang;second=strength;}
+  }
   this.gang1=gang1;this.gang2=gang2;
-  const sum=info.gangStrength.reduce((a,b)=>a+b,0);
   if(sum&&(gang1===GANG.ballas||gang1===GANG.vagos)){
    if(this.state2!==ATTACK_STATE.none)return;
    this.host.message(gangWarText('GW_PROV'));
@@ -210,8 +225,8 @@ export class GangWars {
    this.host.clearTheStreets();
    // The reference's override of this from the territory share sits behind STAT_CITY_UNLOCKED < 0, which never holds.
    this.warFerocity=Math.min(Math.trunc(sum/15),2);
-   if(this.host.playerOnMission())this.warFerocity=0;
-   if(info.gangStrength[gang1]>info.gangStrength[gang2]/3)this.gang2=gang1;
+   if(this.host.trainingMission?.())this.warFerocity=0;
+   if(highest>second/3)this.gang2=gang1;
    this.host.tellGangMembersTo(false);
    this.zoneColours(zone);
    this.driveByCar=undefined;
@@ -220,7 +235,7 @@ export class GangWars {
  /** CGangWars::EndGangWar. */
  endGangWar(end:boolean){
   this.state=WAR_STATE.notInWar;
-  if(this.state2===ATTACK_STATE.notified){
+  if(this.state2!==ATTACK_STATE.none){
    this.state2=ATTACK_STATE.none;this.timeTillNextAttack=this.calculateTimeTillNextAttack();
    const released=this.host.releasePedsInAttackWave(true,false);this.makeEnemyGainInfluenceInZone(this.gang1,3*released);
   }
@@ -232,20 +247,24 @@ export class GangWars {
   this.host.releasePedsInAttackWave(true,false);this.host.releaseCarsInAttackWave();
   this.state=WAR_STATE.notInWar;this.host.message(gangWarText('GW_YRS'));this.provocation=0;
   this.host.tellGangMembersTo(true);this.host.respect(45);this.zoneColours(undefined);
-  this.timeTillNextAttack=Math.min(this.timeTillNextAttack-240000,30000);
+  this.timeTillNextAttack=Math.max(this.timeTillNextAttack-240000,30000);
  }
  setActive(active:boolean){
   if(active!==this.active){this.zoneColours(undefined);this.timeTillNextAttack=this.calculateTimeTillNextAttack();if(!active)this.endGangWar(false);}
   this.active=active;
  }
- gangWarGoingOn(){return this.state!==WAR_STATE.notInWar||this.state2===ATTACK_STATE.notified;}
+ gangWarGoingOn(){return this.state!==WAR_STATE.notInWar||this.state2!==ATTACK_STATE.none;}
  gangWarFightingGoingOn(){return this.state!==WAR_STATE.notInWar||this.state2===ATTACK_STATE.playerCame;}
  /** CGangWars::DontCreateCivilians. */
  dontCreateCivilians(){return this.state!==WAR_STATE.notInWar;}
  /** CGangWars::Update, once a frame; `dtMs` the frame's milliseconds (CTimer::GetTimeStepInMS). */
  update(dtMs:number){
   const now=this.host.nowMs(),previous=this.previousNow;this.previousNow=now;
-  if(!this.active)return;
+  const onMission=this.host.playerOnMission();
+  // A new mission cancels a free-roam fight, unless its script already selected war zones.
+  if(onMission&&!this.wasOnMission&&!this.host.specificZones?.().length&&this.active)this.endGangWar(true);
+  this.wasOnMission=onMission;
+  if(!this.active||this.host.cutsceneProcessing?.())return;
   // Provocation fades by 1/2000 a native time step (a fiftieth of a second).
   this.provocation=Math.max(this.provocation-(dtMs/20)/2000,0);
   const player=this.host.player();
@@ -269,13 +288,13 @@ export class GangWars {
   if(victorious)this.doStuffWhenPlayerVictorious();
   // The war's area: 50 units past the zone; 30 s outside it loses the war, a warning at 10 s.
   if(this.state!==WAR_STATE.notInWar&&this.zoneToFightOver){
-   if(this.inside(this.zoneToFightOver,player.x,player.y,50))this.lastTimeInArea=now;
+   if(this.host.inInterior?.()||this.inside(this.zoneToFightOver,player.x,player.y,50))this.lastTimeInArea=now;
    else if(now-this.lastTimeInArea>30000){
     this.state=WAR_STATE.notInWar;this.provocation=0;this.host.releasePedsInAttackWave(true,false);this.host.releaseCarsInAttackWave();this.zoneColours(undefined);
     this.host.message(gangWarText('GW_FLEE'));
    }else if(now-this.lastTimeInArea>10000&&previous-this.lastTimeInArea<=10000)this.host.message(gangWarText('GW_WARN'));
   }
-  if(this.state!==WAR_STATE.notInWar||this.host.playerOnMission()||player.z>950)this.timeTillNextAttack=Math.min(this.timeTillNextAttack,30000);
+  if(this.state!==WAR_STATE.notInWar||onMission||player.z>950)this.timeTillNextAttack=Math.max(this.timeTillNextAttack,30000);
   if(this.state2!==ATTACK_STATE.none){
    const distance=Math.hypot(this.pointOfAttack.x-player.x,this.pointOfAttack.y-player.y);
    if(this.state2===ATTACK_STATE.notified){
@@ -299,8 +318,8 @@ export class GangWars {
      }
     }
    }
-  }else if(!this.host.playerOnMission()&&!this.host.trainingMission?.()&&!this.host.playerInAircraft()){
-   if(this.state===WAR_STATE.notInWar)this.timeTillNextAttack-=this.host.weatherLA()?dtMs:dtMs*.6;
+  }else if(!onMission&&!this.host.trainingMission?.()&&!this.host.playerInAircraft()){
+   if(this.state===WAR_STATE.notInWar)this.timeTillNextAttack-=this.host.weatherLA()?dtMs:dtMs*.06;
    if(this.timeTillNextAttack<0)this.startDefensiveGangWar();
   }
   if(this.radarBlip){

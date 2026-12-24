@@ -27,6 +27,24 @@ test('IPL enex rows keep CFileLoader::LoadEntryExit fields', () => {
  expect(()=>readIpl(new TextEncoder().encode('enex\n1, 2, 3\nend'))).toThrow('18 fields');
 });
 
+test('a far linked entrance uses the nearby lock door without caching a warp',()=>{
+ const enex=new EntryExitManager(worldRows(),()=>.9,()=>true,(centre,ped,radius)=>{
+  expect(centre).toEqual(ped);expect(radius).toBe(10);
+  return [1259.55,-784.63,91.02];
+ });
+ const outside=enex.pool.find(e=>e.name==='MADDOGS'&&e.area===0)!;
+ const t=enex.update({position:entryExitPosition(outside),canStartMission:true},12);
+ expect(t).toMatchObject({warping:true,walk:[1259.55,-784.63,91.02],walkRadius:.35,spawn:{area:5}});
+ expect(outside.flags&ENEX.UNKNOWN_PAIRING).toBe(0);
+ expect(enex.finishStep(false)).toBeUndefined();
+ expect(enex.state).toBe(1);
+ expect(enex.finishStep(false)).toEqual({fade:1});
+ expect(enex.finishStep(true)).toBeUndefined();
+ expect(enex.finishStep(false)).toBe('teleport');
+ enex.arrived();
+ expect(enex.stack).toEqual([outside.link]);
+});
+
 test('the world has 376 entry exits and pairs link to the first same-named record without the pair flag', () => {
  const rows=worldRows();expect(rows).toHaveLength(376);
  const enex=new EntryExitManager(rows,()=>.9);
@@ -36,7 +54,7 @@ test('the world has 376 entry exits and pairs link to the first same-named recor
  expect(pairs.filter(e=>!e.link).map(e=>e.name).sort()).toEqual(['DESHOUS','DESHOUS','STUDRAN']);
  const motel=pairs.find(e=>e.name==='MOTEL1')!;
  expect(motel.link!.area).toBe(15);expect(motel.link!.flags&ENEX.CREATE_LINKED_PAIR).toBe(0);
- // LinkEntryExit leaves the interior side unlinked until it is used, and opens it all day.
+ // The default return is available for travel without recording a previous visit.
  expect(motel.link!.link).toBeUndefined();expect([motel.link!.timeOn,motel.link!.timeOff]).toEqual([0,24]);
  // Every Ammu-Nation door leads into the first AMMUN1 interior.
  const ammo=pairs.filter(e=>e.name==='AMMUN1');expect(ammo.length).toBeGreaterThan(1);expect(new Set(ammo.map(e=>e.link)).size).toBe(1);
@@ -122,6 +140,7 @@ test('a shared interior checkpoint restores the particular entrance used to get 
  const rows=worldRows(),enex=new EntryExitManager(rows,()=>.9);
  const entrances=enex.pool.filter(e=>e.name==='AMMUN1'&&e.area===0&&e.link);
  const outside=entrances[1],inside=outside.link!;
+ expect(inside.link).toBeUndefined();
  expect(enex.update({position:entryExitPosition(outside),canStartMission:true},12)?.spawn).toBe(inside);
  enex.arrived();
  const restored=new EntryExitManager(rows,()=>.9);
@@ -287,4 +306,50 @@ test('the map follows the whole return path while a restart uses only the last e
  expect(enex.positionRelativeToOutsideWorld([500,300,1200])).toEqual([102,98,1000]);
  expect(enex.mapOffset()).toEqual({x:1502,y:-2102,z:-1190});
  enex.clearStack();expect(enex.mapOffset()).toEqual({x:0,y:0,z:0});
+});
+
+test('a separate casino exit can lead to the roof on its first use without losing the main entrance on cancel',()=>{
+ const enex=new EntryExitManager(worldRows(),()=>.9);
+ const outside=enex.pool.find(e=>e.name==='JUMP1'&&e.area===0)!,inside=outside.link!;
+ const main=enex.pool.find(e=>e.name==='MAFCAS'&&e.area===0)!;
+ const position=entryExitPosition(inside),ped={position,canStartMission:true};
+ enex.restoreStack([main.link!.index],[[main.link!.index,main.index]]);
+ expect(inside.link).toBeUndefined();
+ enex.switchAccess('JUMP1',false);
+ expect(enex.update(ped,12)).toBeUndefined();
+ enex.switchAccess('JUMP1',true);
+ expect(enex.markers(position,[1,0],1,12,()=>true).some(m=>m.enex===inside)).toBe(true);
+ expect(enex.update(ped,12)?.spawn).toBe(outside);
+ enex.cancel();
+ expect(inside.link).toBeUndefined();expect(enex.enteredBy).toBe(main);
+ const away={position:[0,0,0] as const,canStartMission:true};
+ enex.update(away,12);enex.update(away,12);
+ expect(enex.update(ped,12)?.spawn).toBe(outside);
+ enex.arrived();
+ expect(inside.link).toBe(outside);expect(enex.stack).toEqual([]);expect(enex.enteredBy).toBeUndefined();
+});
+
+test('checkpoint restore accepts changed shared returns and fills previously unvisited exits in older saves',()=>{
+ const rows=worldRows(),enex=new EntryExitManager(rows,()=>.9),restored=new EntryExitManager(rows,()=>.9);
+ const shop=enex.pool.filter(e=>e.name==='AMMUN1'&&e.area===0&&e.link)[1];
+ const roof=enex.pool.find(e=>e.name==='JUMP1'&&e.area===1)!;
+ enex.update({position:entryExitPosition(shop),canStartMission:true},12);enex.arrived();
+ const saved=enex.checkpoint();
+ saved.links[roof.index]=-1;
+ restored.prepareRestore(saved)();
+ expect(restored.pool[shop.link!.index].link).toBe(restored.pool[shop.index]);
+ const exit=restored.update({position:entryExitPosition(roof),canStartMission:true},12);
+ expect(exit?.spawn).toBe(restored.pool.find(e=>e.name==='JUMP1'&&e.area===0));
+ saved.links[roof.index]=shop.index;
+ expect(()=>restored.prepareRestore(saved)).toThrow('Invalid entrance state');
+});
+
+test('a default travel destination is not a visit to the street entrance',()=>{
+ const enex=new EntryExitManager(worldRows(),()=>.9);
+ const {door,destination}=enex.assignDoor(2016.422,1017.102,10,true);
+ expect(door?.name).toBe('TRICAS');expect(destination?.area).toBe(10);
+ expect(enex.enteredBy).toBe(door);
+ const fromShop=enex.pool.filter(e=>e.name==='AMMUN1'&&e.area===0&&e.link);
+ const travel=enex.update({position:entryExitPosition(fromShop[0].link!),canStartMission:true},12);
+ expect(travel?.spawn).toBe(fromShop[0]);
 });

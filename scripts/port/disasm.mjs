@@ -3,6 +3,7 @@
 // A streamed script of script.img prints by its file name: `node scripts/port/disasm.mjs barber.scm`.
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {streamVersion} from './streamed-scripts.mjs';
 import {withSources} from './ts.mjs';
 const want=process.argv[2]??'MAIN';
 await withSources(async load=>{
@@ -18,7 +19,9 @@ await withSources(async load=>{
   const img=new Blob([readFileSync(join(process.cwd(),'public/play/world/files/scripts/script.img'))]),entries=await readImgIndex(img);
   const s=header.streamed.find(s=>`${s.name.toLowerCase()}.scm`===want.toLowerCase()),entry=entries.find(e=>e.name.toLowerCase()===want.toLowerCase());
   if(!s||!entry){console.error('no streamed script',want);return;}
-  blocks.length=0;blocks.push({id:want,start:0,end:s.size,bytes:await readImgEntry(img,entry)});
+  const file=await readImgEntry(img,entry),version=streamVersion(header,s,file);
+  if(version){console.log('Stream version',version);return;}
+  blocks.length=0;blocks.push({id:want,start:0,end:s.size,bytes:file});
  }
  for(const b of blocks){
   const ins=decodeScmInstructions(b.bytes??bytes,b.start,b.end);

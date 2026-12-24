@@ -1,9 +1,13 @@
 import {WEAPONS} from './catalog';
+import {Vector3,type Camera} from 'three';
 import type {WeaponSystem} from './WeaponSystem';
 export class Arsenal {
  readonly element=document.createElement('section');
  readonly readout=document.createElement('div');
  readonly crosshair=document.createElement('div');
+ private readonly flightTarget=document.createElement('div');
+ private readonly projected=new Vector3();
+ flightSprites:Record<string,string>={};
  open=false;
  onToggle?:(open:boolean)=>void;
  onSelect?:(id:number)=>void;
@@ -12,7 +16,8 @@ export class Arsenal {
   // CHud::DrawCrossHairs draws a first-person crosshair raster four times, mirrored into each quarter.
   for(let i=0;i<4;i++)this.crosshair.append(document.createElement('i'));
   // CHud::Draw draws the crosshairs before the rest of the HUD, which covers them.
-  container.prepend(this.crosshair);container.append(this.readout);
+  this.flightTarget.className='flight-target';this.flightTarget.hidden=true;
+  container.prepend(this.crosshair,this.flightTarget);container.append(this.readout);
   if(import.meta.env.DEV)this.mountMenu(container);
  }
  private mountMenu(container:HTMLElement){
@@ -57,9 +62,25 @@ export class Arsenal {
  /** `scope` is the held weapon's CROSSHAIR raster as an image URL. */
  /** hud.txd's siteM16 and siterocket as image URLs, once loaded. */
  hudSprites:Record<string,string>={};
+ /** CWeaponEffects::MarkTarget in flight follows the chosen vehicle in screen space. */
+ updateFlightTarget(camera:Camera){
+  const el=this.flightTarget,mark=this.weapons.aircraftLock;
+  if(!mark||this.open){el.hidden=true;return;}
+  const p=this.projected.copy(mark.point).project(camera);
+  el.hidden=Math.abs(p.x)>1||Math.abs(p.y)>1||Math.abs(p.z)>1;
+  if(el.hidden)return;
+  el.style.left=(p.x+1)*50+'%';el.style.top=(1-p.y)*50+'%';
+  el.classList.toggle('locked',mark.locked);
+  const {lockon,lockonFire}=this.flightSprites;
+  if(lockon&&lockonFire&&!el.classList.contains('textured')){
+   el.style.setProperty('--frame',`url("${lockon}")`);
+   el.style.setProperty('--sight',`url("${lockonFire}")`);
+   el.classList.add('textured');
+  }
+ }
  /** What update() last wrote, so a frame that changes nothing writes nothing to the document. */
  private pressedId?:number;private shownRadius?:number;
- update(error?:string,scope?:string){
+ update(error?:string,scope?:string,passengerAim=false){
   // Read only what the HUD shows: the full weapon snapshot (projectiles, shots, fires) is for the dev API, not every frame.
   const w=this.weapons.inventory.weapon;
   // The original HUD has no weapon name, skill or state line; CHud::DrawAmmo draws the ammo under the icon.
@@ -75,11 +96,14 @@ export class Arsenal {
   // without a model (the fists, once camera.scm has taken the camera away).
   const photo=this.weapons.photoCameraEffect&&!!scope;
   const forced=this.weapons.forceCrosshair,mode=photo?'camera':this.weapons.firstPerson,circle=!mode&&(forced||w.id>=22&&w.id<=33||w.id===37||w.id===38);
-  const image=mode==='sniper'||mode==='camera'?scope:mode==='rocket'||mode==='rocketHs'?this.hudSprites.siterocket:circle?this.hudSprites.siteM16:undefined;
-  this.crosshair.toggleAttribute('hidden',!(this.weapons.aiming||forced||photo)||this.open||!mode&&!circle);
-  const scoped=(mode==='sniper'||mode==='camera')&&!!image,rocket=!!mode&&!scoped&&mode!=='sniper'&&mode!=='camera'&&!!image;
+  // CHud::DrawCrossHairs draws a centered 64 x 64 siteM16 for a mounted gun.
+  const mounted=mode==='heliCannon';
+  const image=mode==='sniper'||mode==='camera'?scope:mode==='rocket'||mode==='rocketHs'?this.hudSprites.siterocket:circle||mounted?this.hudSprites.siteM16:undefined;
+  this.crosshair.toggleAttribute('hidden',!(this.weapons.aiming||passengerAim||forced||photo)||this.open||!mode&&!circle);
+  const scoped=(mode==='sniper'||mode==='camera')&&!!image,rocket=!!mode&&!mounted&&!scoped&&mode!=='sniper'&&mode!=='camera'&&!!image;
   this.crosshair.classList.toggle('native-scope',scoped);this.crosshair.classList.toggle('camera',scoped&&mode==='camera');
-  this.crosshair.classList.toggle('native-rocket',rocket);this.crosshair.classList.toggle('native-site',circle&&!!image);
+  this.crosshair.classList.toggle('native-rocket',rocket);this.crosshair.classList.toggle('native-site',(circle||mounted)&&!!image);
+  this.crosshair.classList.toggle('mounted-site',mounted);
   this.crosshair.classList.toggle('scope',mode==='sniper'&&!image);this.crosshair.classList.toggle('site',!!mode&&!image&&mode!=='sniper');
   if(image&&this.crosshair.dataset.image!==image){this.crosshair.dataset.image=image;this.crosshair.style.setProperty('--scope-image',`url("${image}")`);}
   const radius=this.weapons.crosshairRadius;if(radius!==this.shownRadius){this.shownRadius=radius;this.crosshair.style.setProperty('--crosshair-radius',String(radius));}this.crosshair.classList.toggle('dot',radius<=.2&&circle);

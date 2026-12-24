@@ -28,7 +28,7 @@ This remains **authored/partial integration** in the census. Rapier requires a r
 that reorthogonalized orientation immediately. Non-rigid collision, drawing and ApplySpeed behavior between native
 SetMatrix and Reorthogonalise are not reproduced. Queries in the command's frame see the raw axes, while physical
 rotation uses the rigid result. The cache clears at the next fixed pass, including for frozen bodies; exact native
-frozen-body timing is unverified. A complete DECON mission pass is not established.
+frozen-body timing is unverified. The [assisted DECON replay](DECONSTRUCTION.md) now reaches the mixer scene and registers GAR_2.
 
 Unit checks cover raw non-unit/zero quaternion expansion, native cross-product orthogonalization, axis conversion,
 DECON's exact operand values, pending bodies and the player alias. The live test runs actual 07C6 bytecode, checks

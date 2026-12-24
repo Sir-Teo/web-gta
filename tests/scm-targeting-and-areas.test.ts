@@ -47,6 +47,19 @@ describe('what the player is aiming at',()=>{
 });
 
 describe('the boxes a script tests',()=>{
+ test('projectile queries order each axis independently and preserve the negated condition',()=>{
+  const asked:unknown[]=[];
+  const world={projectileIsInArea:(...args:unknown[])=>{asked.push(args);return true;}};
+  const opcode=scmOpcode('IS_PROJECTILE_IN_AREA');
+  for(let mask=0;mask<8;mask++){
+   const a=[10,20,30].map((v,k)=>float(mask&(1<<k)?-v:v));
+   const b=[10,20,30].map((v,k)=>float(mask&(1<<k)?v:-v));
+   const negated=!!(mask&1);
+   expect(run(world,instruction(opcode|(negated?0x8000:0),[...a,...b])).thread.condition).toBe(!negated);
+   expect(asked.pop()).toEqual([{x:-10,y:-20,z:-30},{x:10,y:20,z:30}]);
+  }
+ });
+
  test('an explosion box is sorted before it is tested, whichever way the corners come',()=>{
   const asked:unknown[]=[];
   const world={explosionInArea:(...args:unknown[])=>{asked.push(args);return true;}};

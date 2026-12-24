@@ -94,3 +94,12 @@ test('a ped the game drives treads within a unit of its point, else swims the br
  expect(aiSwimStroke(1.5,2.3).state).toBe(SWIM.sprint);
  expect(aiSwimStroke(10,4).rate).toBe(1.5);
 });
+
+test('only the upward, near-surface turn sets a pitch-dependent depth',()=>{
+ const up=swimRotationTowardSurface(.4,.02,-.64,0,1,1/50);
+ expect(up.submergeZ).toBeCloseTo(.2+.35*.75*.422*4/Math.PI,8);
+ expect(swimRotationTowardSurface(.4,.02,-.65,0,1,1/50).submergeZ).toBeUndefined();
+ const down=swimRotationTowardSurface(-.4,.02,-5,0,1,1/50);
+ expect(down.pitch).toBeCloseTo(-.4+.02*.95,8);
+ expect(down.submergeZ).toBeUndefined();
+});

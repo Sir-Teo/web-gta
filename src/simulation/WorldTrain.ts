@@ -14,7 +14,7 @@ import {syncFrozenVehicle} from './nativeFrozenVehicle';
 import {recordingVehicle,rotationFromNativeRows,usesRecordingMotion,type RecordedVehicle} from './recordingBody';
 import type {CarRecordingVehicle} from '../engine/carRecordingPlayback';
 import {NativeTrainCarriage,type TrainCarriageModel} from './nativeTrain';
-import type {TrainTrack} from './nativeTrainTracks';
+import {TRAIN_STATIONS,type TrainTrack} from './nativeTrainTracks';
 import type {openStaticWorldVehicles} from '../assets/staticWorldVehicles';
 /* A train carriage in the browser: its model, drawn where CTrain::ProcessControl puts it, and a kinematic body.
  * ProcessControl sets a carriage's matrix outright each frame and CPhysical's collision code moves nothing on the
@@ -62,6 +62,35 @@ export class WorldTrain {
  /** Handling mass and turn mass with the collision model's bounds (native units), as WorldCar gives the strike rules. */
  get nativeBody(){if(!this.nativeBodyCache){const b=this.asset.collision!.bounds,h=this.asset.handling.values;this.nativeBodyCache={mass:h.mass,turnMass:h.turnMass,boundsMin:{x:b.min[0],y:b.min[1],z:b.min[2]},boundsMax:{x:b.max[0],y:b.max[1],z:b.max[2]}};}return this.nativeBodyCache;}
  get modelFlags(){return this.asset.handling.values.modelFlags??0;}
+ /** CTrain::FindSideStationIsOn (0x6F5EF0) selects by direction. The final
+  * CTaskSimpleCarSetPedOut placement is unreversed. In the browser, a second
+  * track can separate the open door from the walkable platform. */
+ exitFoot(world:RAPIER.World){
+  const b=this.nativeBody,c=this.carriage,p=this.body.translation();
+  const station=!c.notOnARailRoad&&TRAIN_STATIONS.some(([x,y,z])=>Math.hypot(x-p.x,y+p.z,z-p.y)<60);
+  const side=station&&!c.clockwise?-1:1;
+  const frame=this.asset.model.frames.find(f=>f.name.toLowerCase()===(side>0?'door_rf_dummy':'door_lf_dummy'));
+  const along=frame?.matrix[13]??0,edge=side>0?b.boundsMax.x:-b.boundsMin.x;
+  const point=(offset:number)=>{
+   const x=p.x+c.forward[0]*along+c.right[0]*side*offset,z=p.z-c.forward[1]*along-c.right[1]*side*offset;
+   const ray=new RAPIER.Ray({x,y:p.y+1,z},{x:0,y:-1,z:0});
+   const hit=world.castRay(ray,5,true,RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
+   return {x,y:hit?p.y+1-hit.timeOfImpact:undefined,z};
+  };
+  const near=point(edge+1);
+  if(station&&frame){
+   const sill=p.y+frame.matrix[14],end=edge+2*(b.boundsMax.x-b.boundsMin.x);
+   // Require two level samples near the sill height, past the rails and sloped lip.
+   let last=near;
+   for(let d=edge+1.5;d<=end;d+=.5){
+    const next=point(d);
+    if(last.y!==undefined&&next.y!==undefined&&next.y>=sill-.8&&next.y<=sill+.35&&Math.abs(next.y-last.y)<.1)
+     return {x:next.x,y:next.y,z:next.z};
+    last=next;
+   }
+  }
+  return {x:near.x,y:near.y??p.y+b.boundsMin.z+.3,z:near.z};
+ }
  get boundRadius(){const b=this.asset.collision!.bounds;return Math.hypot(Math.max(-b.min[0],b.max[0]),Math.max(-b.min[1],b.max[1]),Math.max(-b.min[2],b.max[2]));}
  heading(){const q=this.body.rotation();return Math.atan2(-2*(q.x*q.z+q.w*q.y),-(1-2*(q.x*q.x+q.y*q.y)));}
  /** `colors`: CVehicleModelInfo::ChooseVehicleColour's paint for the carriage's colour-coded materials (the engine's

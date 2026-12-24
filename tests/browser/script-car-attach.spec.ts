@@ -29,3 +29,37 @@ test('a script car attached to another rides on it, and comes off when detached'
  const dropped=await where();expect(dropped.b.z).toBeLessThan(moved.b.z);
  expect(errors).toEqual([]);
 });
+
+test('an attached motorcycle inherits motion at its deck position, even when frozen',async({page})=>{
+ test.setTimeout(100000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const pair=await page.evaluate(()=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world,p=w.pedPosition(1);
+  return [w.createCar(443,p.x+8,p.y+6,p.z),w.createCar(523,p.x+14,p.y+6,p.z)];
+ });
+ await page.waitForFunction(ids=>ids.every(h=>!!(window as any).__game.missionForProfiling().vehicles.entity(h)),pair);
+ const observed=await page.evaluate(([truck,h])=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  const parent=m.vehicles.entity(truck).car.body,bike=m.vehicles.entity(h);
+  w.setVehicleForwardSpeed(truck,22);
+  parent.setAngvel({x:0,y:.7,z:0},true);
+  w.attachVehicleToVehicle(h,truck,{x:-.6,y:-2.5,z:1.2},{x:16,y:0,z:0});
+  w.freezeVehiclePosition(h,true);
+  const at=parent.velocityAtPoint(bike.body.translation()),speed=w.getCarSpeedVector(h);
+  const held={speed,canStep:bike.canStepOut(),canJump:bike.canJumpOut(),stopped:w.vehicleIsStopped(h)};
+  w.freezeVehiclePosition(h,false);
+  const free=w.getCarSpeedVector(h);
+  w.detachVehicle(h,0,0,0,false);
+  w.setVehicleForwardSpeed(truck,0);
+  return {expected:{x:at.x,y:-at.z,z:at.y},held,free,attached:w.isVehicleAttached(h),after:w.vehicleSpeed(h)};
+ },pair);
+ expect(observed.held.speed).toEqual(observed.expected);
+ expect(observed.held.canStep).toBe(false);
+ expect(observed.held.canJump).toBe(true);
+ expect(observed.held.stopped).toBe(false);
+ expect(observed.free).toEqual(observed.expected);
+ expect(observed.attached).toBe(false);
+ expect(observed.after).toBeGreaterThan(18);
+});

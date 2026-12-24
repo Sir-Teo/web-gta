@@ -265,3 +265,21 @@ test('the occlusion test uses the current box corners of an uprooted prop', () =
   visibility.update(camera);
   expect(visibility.count).toBe(1);
 });
+
+test('gameplay visibility follows script removals and disabled parts independently of camera culling',()=>{
+  const {camera,visibility}=fixture([100,100],[-1,-1]);
+  camera.position.x=400;
+  visibility.update(camera);
+  expect(visibility.count).toBe(0);
+  expect(visibility.isHidden(0,0)).toBe(false);
+  expect(visibility.setHidden(1,0,true)).toBe(true);
+  expect(visibility.isHidden(1,0)).toBe(true);
+  expect(visibility.isHidden(0,0)).toBe(false);
+  expect(visibility.isHidden(0,1)).toBe(false);
+  visibility.setPartEnabled(1,false);
+  visibility.setHidden(1,0,false);
+  expect(visibility.isHidden(1,0)).toBe(true);
+  visibility.setPartEnabled(1,true);
+  expect(visibility.isHidden(1,0)).toBe(false);
+  visibility.dispose();
+});

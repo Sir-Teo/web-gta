@@ -1,5 +1,8 @@
 # Command review
 
+The [explosion regression](../../../tests/browser/script-explosion-shake.spec.ts) supersedes the baseline
+ADD_EXPLOSION_VARIABLE_SHAKE finding below. The adapter now carries the requested strength through to the camera.
+
 [Character and animation loading](character-loads.md) updates HAS_MODEL_LOADED, REQUEST_MODEL and the blocking load findings. The browser now checks vehicle and character availability and waits for explicit animation reads. [Object checks](scene-loading.md) cover the used-object table, script-created models and variable shop requests.
 
 [Loading the first chase](blocking-loads.md) updates the baseline LOAD_ALL_MODELS_NOW finding. The animation and vehicle recording queues now hold the simulation while requested files are pending. General mesh readiness remains partial.

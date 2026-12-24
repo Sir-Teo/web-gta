@@ -1,5 +1,7 @@
 import {expect,test} from 'vitest';
 import {GamepadInput,LOOK_PIXELS_PER_SECOND,PAD,padCodes,padFamily} from '../src/input/GamepadInput';
+import {ScmPads} from '../src/engine/ScmPads';
+import {updateScriptPad} from '../src/input/nativePadState';
 import {Input} from '../src/input/Input';
 /** A standard-mapping pad whose buttons and sticks the test sets. */
 function fakePad(){
@@ -20,6 +22,9 @@ test('the PS2 layout holds the keys the PC binds to the same actions, on foot an
  expect([...padCodes(pressed('left','right'),'foot')].sort()).toEqual(['KeyN','KeyY']);
  // A scope's zoom on square and cross; flying, circle the rockets and L1 the guns.
  expect([...padCodes(pressed('square','cross'),'scope')].sort()).toEqual(['KeyX','KeyZ']);
+ expect([...padCodes(pressed('down'),'aircraft')]).toEqual(['KeyU']);
+ expect([...padCodes(pressed('up'),'aircraft')]).toEqual(['KeyT']);
+ expect([...padCodes(pressed('circle','left'),'aircraft')].sort()).toEqual(['KeyB','MouseAim']);
  expect([...padCodes(pressed('circle','l1','l2'),'aircraft')].sort()).toEqual(['ControlLeft','KeyB','KeyQ']);
  // On a bicycle circle only fires, L1 is the alternate fire that hops, and L3 the horn; the rest is a car's.
  expect([...padCodes(pressed('circle'),'bicycle')]).toEqual(['ControlRight']);
@@ -28,6 +33,23 @@ test('the PS2 layout holds the keys the PC binds to the same actions, on foot an
  expect([...padCodes(pressed('circle'),'vehicle')]).toEqual(['ControlLeft']);expect([...padCodes(pressed('l1'),'vehicle')]).toEqual(['KeyH']);
  const rest=pressed('cross','square','triangle','r1','l2','r2','r3','select','up','down','right');
  expect(padCodes(rest,'bicycle')).toEqual(padCodes(rest,'vehicle'));
+});
+test('a winch lets the D-pad wind the cable and Circle release it, leaving other aircraft alone',()=>{
+ const {input,press,gamepad}=setup(),pads=new ScmPads();
+ const poll=(context:'aircraft'|'winch')=>{
+  input.frameStart();gamepad.poll(1/60,context);
+  updateScriptPad(pads,input,'driving',false,false,false);
+  input.finishScriptFrame();
+  return {axis:pads.pads[0].rightStickY,drop:pads.pads[0].circle};
+ };
+ press('down',true);
+ expect(poll('aircraft')).toEqual({axis:0,drop:0});
+ expect(poll('winch')).toEqual({axis:128,drop:0});
+ press('down',false);press('up',true);
+ expect(poll('winch')).toEqual({axis:-128,drop:0});
+ press('circle',true);
+ expect(poll('winch')).toEqual({axis:-128,drop:255});
+ expect(poll('aircraft')).toEqual({axis:0,drop:0});
 });
 test('only a fresh Cross press skips a scene, even if a held brake becomes jump',()=>{
  const {input,press,gamepad}=setup();
@@ -178,4 +200,31 @@ test('a held button survives resume and remapping without another press',()=>{
   press('triangle',false);frame('foot');
   press('triangle',true);frame('foot');expect(input.consume('KeyF')).toBe(true);
  }finally{input.dispose();}
+});
+
+test('a loader uses vertical right stick travel for the implement and keeps camera pan and radio',()=>{
+ const {input,pad,press,gamepad}=setup(),pads=new ScmPads();
+ const poll=(context:'loader'|'vehicle'|'menu')=>{
+  input.frameStart();gamepad.poll(1/60,context);
+  updateScriptPad(pads,input,'driving',false,false,false);
+  input.finishScriptFrame();
+  return pads.pads[0].rightStickY;
+ };
+ pad.axes[2]=.7;pad.axes[3]=1;press('up',true);
+ expect(poll('loader')).toBe(128);
+ expect(input.lookX).toBeGreaterThan(0);expect(input.lookY).toBe(0);
+ expect(input.down('KeyN')).toBe(true);
+ pad.axes[3]=.375;
+ expect(poll('loader')).toBe(48);
+ pad.axes[3]=.05;
+ expect(poll('loader')).toBe(0);
+ pad.axes[3]=-1;
+ expect(poll('loader')).toBe(-128);
+ expect(poll('menu')).toBe(0);
+ expect(poll('vehicle')).toBe(0);
+ expect(input.lookY).toBeLessThan(0);
+ pad.axes[3]=-.625;
+ expect(poll('loader')).toBe(-80);
+ pad.connected=false;
+ expect(poll('loader')).toBe(0);
 });

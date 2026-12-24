@@ -1,8 +1,10 @@
+import {PED_ORIGIN_HEIGHT} from './nativeSwim';
 import {pushSwingDoor} from './doorHinge';
 import RAPIER from '@dimforge/rapier3d-compat';
 
 export type PedPlacement = 'origin' | 'feet';
 export const RESTING_CONTACT_DEPTH = .02;
+export const WALL_NORMAL_Y_LIMIT = .1;
 export const CHARACTER_LIFT_LIMIT = 3;
 
 /** Find the same vertical escape pose with either live or candidate terrain. */
@@ -36,7 +38,7 @@ export function characterWallShift(
     const hit = collider.contactShape(shape, center, rotation, 0);
     if (!hit || hit.distance >= -RESTING_CONTACT_DEPTH) continue;
     // Allow for contact rounding at the 30 cm radius of the standing and crouching capsules.
-    if (Math.abs(hit.normal1.y) > .1 || hit.distance < -.3001) return undefined;
+    if (Math.abs(hit.normal1.y) > WALL_NORMAL_Y_LIMIT || hit.distance < -.3001) return undefined;
     x += hit.normal1.x;
     z += hit.normal1.z;
     depth = Math.max(depth, -hit.distance);
@@ -47,13 +49,13 @@ export function characterWallShift(
   return { x: center.x + x * scale, y: center.y, z: center.z + z * scale };
 }
 
-// A foot coordinate can be just below the road mesh. Match the controller's
+// A foot coordinate can be below the road mesh. Match the controller's
 // 25 mm gap so it starts outside the floor, including on a walkable incline.
 const PED_GAP = .025;
-function clearShallowFloor(center: RAPIER.Vector3, shape: RAPIER.Shape, fixed: readonly RAPIER.Collider[]) {
+function clearPlacementFloor(center: RAPIER.Vector3, shape: RAPIER.Shape, fixed: readonly RAPIER.Collider[]) {
   if (!(shape instanceof RAPIER.Capsule)) return center;
   const { halfHeight, radius } = shape;
-  // Stay within both controllers' step heights (30 cm standing, 10 crouched).
+  // Keep the short probe for resting contacts and crouched clearance.
   const limit = halfHeight < .5 ? .1 : .3;
   const probe = limit + PED_GAP;
   const feet = center.y - halfHeight - radius;
@@ -65,6 +67,19 @@ function clearShallowFloor(center: RAPIER.Vector3, shape: RAPIER.Shape, fixed: r
     const lift = probe - hit.timeOfImpact + (radius + PED_GAP) / hit.normal.y - radius;
     if (lift <= limit + PED_GAP + .0001) rise = Math.max(rise, lift);
   }
+  // CPed::ProcessEntityCollision (PC Ped.cpp 1991, Android 0x58b964)
+  // casts from the ped origin to the feet. Check the rest of that metre
+  // for standing placements, including both rooftop positions in ZERO1.
+  if (!rise && halfHeight >= .5) {
+    const origin = feet + PED_ORIGIN_HEIGHT;
+    const down = new RAPIER.Ray({ ...center, y: origin + PED_GAP }, { x: 0, y: -1, z: 0 });
+    for (const collider of fixed) {
+      const hit = collider.castRayAndGetNormal(down, PED_ORIGIN_HEIGHT + PED_GAP - limit, true);
+      if (!hit || hit.normal.y < Math.SQRT1_2 || hit.timeOfImpact < PED_GAP - RESTING_CONTACT_DEPTH) continue;
+      const lift = PED_ORIGIN_HEIGHT + PED_GAP - hit.timeOfImpact + (radius + PED_GAP) / hit.normal.y - radius;
+      rise = Math.max(rise, lift);
+    }
+  }
   return rise ? { ...center, y: center.y + rise } : center;
 }
 
@@ -73,7 +88,7 @@ function clearShallowFloor(center: RAPIER.Vector3, shape: RAPIER.Shape, fixed: r
 export function characterPlacementShift(
   center: RAPIER.Vector3, shape: RAPIER.Shape, rotation: RAPIER.Rotation, fixed: readonly RAPIER.Collider[],
 ) {
-  const raised = clearShallowFloor(center, shape, fixed);
+  const raised = clearPlacementFloor(center, shape, fixed);
   const pose = characterWallShift(raised, shape, rotation, fixed) ?? raised;
   return pose === center ? undefined : pose;
 }
@@ -84,8 +99,8 @@ export function shiftedCharacterCenter(
 ) {
   const shape = collider.shape, rotation = collider.rotation();
   const fixed: RAPIER.Collider[] = [];
-  // Cover the capsule, its lateral shift (up to 54 cm) and a shallow rise.
-  world.collidersWithAabbIntersectingAabb(center, { x: 1, y: 1.25, z: 1 }, candidate => {
+  // Cover the capsule, its lateral shift (up to 54 cm) and the headroom above a full origin-height rise.
+  world.collidersWithAabbIntersectingAabb(center, { x: 1, y: 2.1, z: 1 }, candidate => {
     const parent = candidate.parent();
     if (!candidate.isSensor() && candidate.isEnabled() && parent?.isFixed() !== false && parent?.isEnabled() !== false &&
         candidate.handle !== collider.handle && !ignored?.has(candidate.handle)) fixed.push(candidate);
@@ -165,6 +180,42 @@ function retryLeaving(controller:RAPIER.KinematicCharacterController,collider:RA
   sweptColliders(controller,hits,desired);
   return controller.computedMovement();
 }
+/** A capsule can spend a whole stride sliding back down a stair nosing.
+ * Retry only at a fixed, walkable tread within this controller's step limits.
+ * Sweep up first for headroom, then take the original stride and let the
+ * controller snap back onto the edge. Never integrate the temporary pose. */
+function retryStair(controller:RAPIER.KinematicCharacterController,collider:RAPIER.Collider,
+  desired:RAPIER.Vector3,hits:Set<number>|undefined,filter?:ColliderFilter){
+  // At a settled foot the floor contact may precede the stair face.
+  let hit=controller.computedCollision(0);
+  for(let i=1;hit&&hit.normal1.y>=.999&&i<controller.numComputedCollisions();i++)hit=controller.computedCollision(i);
+  const face=hit?.collider;
+  if(!hit||!face||hit.normal1.y<.05||hit.normal1.y>=.7||
+    hit.normal1.x*desired.x+hit.normal1.z*desired.z>=0)return;
+  const height=controller.autostepMaxHeight(),width=controller.autostepMinWidth();
+  if(!height||!width||face.parent()?.isFixed()===false)return;
+  const shape=collider.shape;
+  if(!(shape instanceof RAPIER.Capsule))return;
+  const start=collider.translation(),floor=start.y-shape.halfHeight-shape.radius-controller.offset();
+  const edge=hit.witness1,rise=edge.y-floor;
+  if(rise<=.01||rise>height)return;
+  const reach=width/Math.hypot(hit.normal1.x,hit.normal1.z);
+  const ray=new RAPIER.Ray({x:edge.x-hit.normal1.x*reach,y:floor+height+.01,z:edge.z-hit.normal1.z*reach},{x:0,y:-1,z:0});
+  const tread=face.castRayAndGetNormal(ray,height,false);
+  if(!tread||tread.normal.y<.99||Math.abs(ray.origin.y-tread.timeOfImpact-edge.y)>.005)return;
+  const lift=Math.min(rise,controller.snapToGroundDistance()??0,.1);
+  if(!lift)return;
+  controller.computeColliderMovement(collider,{x:0,y:lift,z:0},undefined,undefined,filter);
+  if(controller.computedMovement().y<lift-.001)return;
+  try{
+    collider.setTranslation({...start,y:start.y+lift});
+    controller.computeColliderMovement(collider,{x:desired.x,y:0,z:desired.z},undefined,undefined,filter);
+    const step=controller.computedMovement();
+    if(!controller.computedGrounded()||step.y+lift>height||step.x*desired.x+step.z*desired.z<.5*(desired.x**2+desired.z**2))return;
+    sweptColliders(controller,hits,desired);
+    return {x:step.x,y:step.y+lift,z:step.z};
+  }finally{collider.setTranslation(start);}
+}
 function moveOnce(controller: RAPIER.KinematicCharacterController, collider: RAPIER.Collider, desired: RAPIER.Vector3, hits: Set<number> | undefined, filter?: ColliderFilter) {
   if (desired.y >= 0 || (desired.x === 0 && desired.z === 0)) {
     controller.computeColliderMovement(collider, desired, undefined, undefined, filter);sweptColliders(controller, hits, desired);
@@ -189,7 +240,8 @@ function moveOnce(controller: RAPIER.KinematicCharacterController, collider: RAP
   let lateral = controller.computedMovement();
   const grounded = controller.computedGrounded();
   const stalled = lateral.x * desired.x + lateral.z * desired.z < .5 * (desired.x * desired.x + desired.z * desired.z);
-  if (stalled) lateral = (grounded ? retryFloorContact(controller, collider, desired, hits, filter) : undefined)
+  if (stalled) lateral = (grounded ? retryFloorContact(controller, collider, desired, hits, filter)
+    ?? retryStair(controller, collider, desired, hits, filter) : undefined)
     ?? retryLeaving(controller, collider, desired, hits, filter) ?? lateral;
   // Grounded after the lateral sweep (snap-to-ground keeps a walker on the floor), a downward sweep cannot
   // move the capsule further: skip it. This halves the controller work of every walking ped.

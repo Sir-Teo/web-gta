@@ -150,3 +150,9 @@ describe('the helicopters, vehicles and world switches',()=>{
   expect(thread.condition).toBe(true);
  });
 });
+
+test('08C6 writes the low two bits of the rider mode',()=>{
+ const {world,calls}=recording();
+ run(world,undefined,...[0,1,2,3,4,-1].map(mode=>instruction(op('SET_CHAR_CAN_BE_KNOCKED_OFF_BIKE'),[int(PED),int(mode)])));
+ expect(calls).toEqual([0,1,2,3,0,3].map(mode=>['bike',PED,mode]));
+});

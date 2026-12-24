@@ -21,3 +21,39 @@ test('touch aim releases a pedestrian behind a car but preserves the seat and wa
   expect(aimVisible(world,origin,seated,vehicle)).toBe(false);
  }finally{world.free();}
 });
+
+test('the first surface of a targetable object counts as a sighting even on a different collider',async()=>{
+ await RAPIER.init();
+ const world=new RAPIER.World({x:0,y:0,z:0});
+ try{
+  const prop=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,1,6));
+  const first=world.createCollider(RAPIER.ColliderDesc.cuboid(.3,.3,.3).setTranslation(1,0,0),prop);
+  world.createCollider(RAPIER.ColliderDesc.cuboid(1,1,.6).setTranslation(0,0,-1),prop);
+  const target={handle:first.handle,objectBody:prop.handle,position:{x:0,y:1,z:6}};
+  const visible=()=>aimVisible(world,{x:0,y:1,z:0},target,()=>false);
+  // A wall behind the target's front face must not occlude that face.
+  world.createCollider(RAPIER.ColliderDesc.cuboid(1,1,.1).setTranslation(0,1,5.5));
+  world.step();
+  expect(visible()).toBe(true);
+  world.createCollider(RAPIER.ColliderDesc.cuboid(1,1,.1).setTranslation(0,1,3));
+  world.step();
+  expect(visible()).toBe(false);
+ }finally{world.free();}
+});
+
+test('a moving script prop blocks line of sight while a sensor or unrelated kinematic body does not',async()=>{
+ await RAPIER.init();
+ const world=new RAPIER.World({x:0,y:0,z:0});
+ try{
+  const cover=world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0,1,5));
+  const panel=world.createCollider(RAPIER.ColliderDesc.cuboid(1,1,.25),cover);
+  const target={handle:99,position:{x:0,y:1,z:9}};
+  const visible=(scripted:boolean)=>aimVisible(world,{x:0,y:1,z:0},target,()=>false,c=>scripted&&c===panel.handle);
+  world.step();
+  expect(visible(false)).toBe(true);
+  expect(visible(true)).toBe(false);
+  panel.setSensor(true);
+  world.step();
+  expect(visible(true)).toBe(true);
+ }finally{world.free();}
+});

@@ -91,7 +91,7 @@ export function npcShotEnd(start:{x:number;y:number;z:number},target:{x:number;y
  if(spread>0){end.x+=spread*(random()*.4-.2);end.z-=spread*(random()*.4-.2);end.y+=spread*(random()*.2-.1);}
  return end;
 }
-/** SetUpPelletCol (iOS 0x100499000): a shotgun's pellets (eight for the SPAS 12, fifteen otherwise), the first down the
+/** SetUpPelletCol (iOS 0x100499000, Android arm64 0x6FED58): a shotgun's pellets (eight for the SPAS 12, fifteen otherwise), the first down the
  * line and each other at a random angle and a distance from it of U(0.2, 1) × the depth, |hit − start| × 1.3 × the
  * spread rate (0.05 over the weapon's accuracy). */
 export const shotgunPelletCount=(type:number)=>type===27?8:15;
@@ -101,6 +101,18 @@ export function shotgunPelletOffset(depth:number,random:()=>number=Math.random){
 }
 
 type Position={x:number;y:number;z:number};
+/** SetUpPelletCol (PC 0x73CA4C). For steep shots use the shooter's
+ * horizontal forward vector instead of world up. Otherwise a shot straight
+ * up or down collapses every pellet onto the same point. Browser axes. */
+export function shotgunPelletFrame(direction:Position,heading:number){
+ const {x,y,z}=direction;
+ const steep=Math.abs(y)>.9;
+ const ax=steep?Math.sin(heading):0,ay=steep?0:1,az=steep?Math.cos(heading):0;
+ const rx=ay*z-az*y,ry=az*x-ax*z,rz=ax*y-ay*x,len=Math.hypot(rx,ry,rz)||1;
+ const right={x:rx/len,y:ry/len,z:rz/len};
+ return {right,up:{x:right.y*z-right.z*y,y:right.z*x-right.x*z,z:right.x*y-right.y*x}};
+}
+
 export type ShotTarget='player'|'bike'|'vehicle'|'ped'|'point';
 /** CWeapon::TargetWeaponRangeMultiplier and FireInstantHit. Only a player target
  * receives player movement spread. A nearby pedestrian or coordinate never does. */

@@ -13,17 +13,15 @@ test('a minigame\'s buttons come up while its script reads them, and press them 
  await endStoryMission(page);
  const left=page.getByRole('button',{name:'Left',exact:true}),right=page.getByRole('button',{name:'Right',exact:true}),enter=page.locator('.touch-button.enter');
  await page.waitForTimeout(1000);await expect(left).toBeHidden();await expect(right).toBeHidden();
- const tap=async(selector:string,id:number)=>{for(const type of ['pointerdown','pointerup'])await page.evaluate(({selector,type,id})=>{const b=document.querySelector(selector)!,r=b.getBoundingClientRect();
-  b.dispatchEvent(new PointerEvent(type,{pointerId:id,pointerType:'touch',clientX:r.x+r.width/2,clientY:r.y+r.height/2,bubbles:true,cancelable:true}));},{selector,type,id});};
  // A gym bike holds the player and reads Sprint to pedal and left and right for the level, every frame.
  await page.evaluate(()=>{const w=window as any,m=w.__game.missionForProfiling(),pads=m.runtime.game.pads;m.playerControl=false;w.__pressed=[];w.__machine=true;
   const poll=()=>{if(!w.__machine)return;for(const b of [10,11,16])if(pads.isPressed(0,b)&&!w.__pressed.includes(b))w.__pressed.push(b);requestAnimationFrame(poll);};poll();});
  await expect(left).toBeVisible({timeout:5000});await expect(right).toBeVisible();
  // Sprint is on screen already: no second one. The arrows press the d-pad for the script.
  await expect(page.getByRole('button',{name:'Up',exact:true})).toBeHidden();
- await tap('.touch-context button[data-code=MenuRight]',51);
+ await right.tap();
  await expect.poll(()=>page.evaluate(()=>(window as any).__pressed),{timeout:5000}).toEqual([11]);
- await tap('.touch-context button[data-code=MenuLeft]',52);
+ await left.tap();
  await expect.poll(()=>page.evaluate(()=>(window as any).__pressed),{timeout:5000}).toEqual([11,10]);
  // Off the machine the script stops reading, and the arrows go.
  await page.evaluate(()=>{const w=window as any;w.__machine=false;w.__game.missionForProfiling().playerControl=true;});
@@ -38,7 +36,7 @@ test('a minigame\'s buttons come up while its script reads them, and press them 
  await page.evaluate(()=>{const w=window as any,pads=w.__game.missionForProfiling().runtime.game.pads;w.__bought=false;w.__vending=true;
   const poll=()=>{if(!w.__vending)return;if(pads.isPressed(0,15))w.__bought=true;requestAnimationFrame(poll);};poll();});
  await expect(enter).toBeVisible({timeout:5000});
- await tap('.touch-button.enter',53);
+ await enter.tap();
  await expect.poll(()=>page.evaluate(()=>(window as any).__bought),{timeout:5000}).toBe(true);
  await page.evaluate(()=>{(window as any).__vending=false;});
  await expect(enter).toBeHidden({timeout:5000});

@@ -1,8 +1,6 @@
 /* CTaskComplexWalkRoundCar for a ped walking to a point with a car in the way. CTaskSimpleGoToPoint hands the ped this
- * task on EVENT_POTENTIAL_WALK_INTO_VEHICLE. Its route (ComputeRouteRoundSmallCar / BigCar, over
- * CPedGeometryAnalyser::ComputeRouteRoundEntityBoundingBox) is unreversed. What is kept here is what those names say:
- * the ped keeps to the car's bounding box, padded by its own radius, and goes round it by the box's corners on the
- * shorter side. Plane points are renderer x and z. */
+ * task on EVENT_POTENTIAL_WALK_INTO_VEHICLE. As in CPedGeometryAnalyser::ComputeRouteRoundEntityBoundingBox,
+ * keep to the car's padded corners and prefer the shorter clear side. Plane points are renderer x and z. */
 
 export interface V2{x:number;z:number}
 /** A collision box projected onto the walking plane. */
@@ -40,7 +38,9 @@ type BlockedLeg=(from:V2,to:V2)=>boolean;
  * an object response commits a point route and checks each leg, including the way back to the original target. */
 function roundBoxRoute(from:V2,to:V2,box:BoxFootprint,pad:number,blocked:BlockedLeg|undefined,checkEntireRoute:boolean){
  const L=box.halfLength+pad,W=box.halfWidth+pad,a=local(box,from),b=local(box,to);
- const goalInside=Math.abs(b.u)<L&&Math.abs(b.v)<W;
+ // A projected exit point may land a few ulps inside after converting back to world coordinates.
+ // Keep it on the padded edge so the route cannot cut across the car's corners.
+ const goalInside=Math.abs(b.u)<L-1e-9&&Math.abs(b.v)<W-1e-9;
  if(Math.abs(a.u)<L-EDGE&&Math.abs(a.v)<W-EDGE&&!goalInside){
   const longSide=world(box,a.u,Math.sign(a.v||1)*(W+.05));
   const shortSide=world(box,Math.sign(a.u||1)*(L+.05),a.v);
@@ -91,6 +91,20 @@ export function routeRoundObject(from:V2,to:V2,box:BoxFootprint,pad:number,block
  const route=roundBoxRoute(from,to,box,pad,blocked,true);
  route?.pop();
  return route?.length?route:undefined;
+}
+
+/** A car can roll over a go-to point after its driver gets out. The native geometry analyser extends
+ * the approach ray through the box to identify the exit face. Trace to that face with pedestrian
+ * clearance. HasCircledTarget still tests the original point as the ped rounds the car. */
+export function routePastCoveredPoint(from:V2,to:V2,box:CarFootprint,blocked?:BlockedLeg){
+ const b=local(box,to);
+ if(Math.abs(b.u)>=box.halfLength||Math.abs(b.v)>=box.halfWidth)return undefined;
+ const a=local(box,from),du=b.u-a.u,dv=b.v-a.v;
+ const exit=(at:number,d:number,extent:number)=>d===0?Infinity:((extent+WALK_ROUND_PAD)*Math.sign(d)-at)/d;
+ const t=Math.min(exit(b.u,du,box.halfLength),exit(b.v,dv,box.halfWidth));
+ if(!Number.isFinite(t))return undefined;
+ const beyond=world(box,b.u+t*du,b.v+t*dv);
+ return roundBoxRoute(from,beyond,box,WALK_ROUND_PAD,blocked,true);
 }
 
 export interface CarDoorRoute{door:V2;points:V2[];at:number}

@@ -30,6 +30,11 @@ test('a script reads a passenger seat, a line of sight, a group, a car engine, c
  await w('setVehicleEngineOn',made.car,true);
  expect(await page.evaluate(car=>(window as any).__game.missionForProfiling().vehicles.entity(car).engineRunning,made.car)).toBe(true);
  // A car standing level facing north (heading 0): forward (0, 1), no pitch or roll, and no speed.
+ // The streamed car can still be falling onto its suspension when the passenger loads.
+ await expect.poll(async()=>{
+  const v=await w('getCarSpeedVector',made.car);
+  return Math.hypot(v.x,v.y,v.z);
+ }).toBeLessThan(1);
  const pose=await page.evaluate(car=>{const w=(window as any).__game.missionForProfiling().runtime.world;w.setVehicleHeading(car,0);
   return {fx:w.vehicleForwardX(car),fy:w.vehicleForwardY(car),pitch:w.getCarPitch(car),roll:w.vehicleRoll(car),v:w.getCarSpeedVector(car)};},made.car);
  expect(Math.abs(pose.fx)).toBeLessThan(.05);expect(pose.fy).toBeGreaterThan(.99);

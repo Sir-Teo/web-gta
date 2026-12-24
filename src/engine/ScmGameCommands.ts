@@ -1,3 +1,4 @@
+import {bikeKnockOffMode} from './bikeKnockOffMode';
 import {iosPrintReleasesPlayerControls} from './iosMissionHacks';
 import type {ScmInstruction,ScmParameter} from '../assets/scm';
 import {nativeScriptLineIntersection} from './nativeScriptLineIntersection';
@@ -280,6 +281,14 @@ function scriptedTask(thread:ScmThread,i:ScmInstruction,pedHandle:number,task:Sc
  world(thread,i,'givePedScriptedTask')(pedHandle,task,i.opcode&0x7fff);
 }
 const vec=(t:ScmThread,p:ScmParameter[],at:number)=>({x:t.readFloat(p[at]),y:t.readFloat(p[at+1]),z:t.readFloat(p[at+2])});
+// Explosion and projectile queries accept opposite corners in any order.
+function orderedBox(t:ScmThread,p:ScmParameter[],at:number){
+ const a=vec(t,p,at),b=vec(t,p,at+3);
+ return {
+  min:{x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),z:Math.min(a.z,b.z)},
+  max:{x:Math.max(a.x,b.x),y:Math.max(a.y,b.y),z:Math.max(a.z,b.z)},
+ };
+}
 /** CPed::GetDistanceFromCentreOfMassToBaseOfModel for a standing ped: a script point given without the offset is the
  * ped's centre, a unit above the feet the adapters place. */
 const PED_CENTRE_ABOVE_FEET=1;
@@ -321,6 +330,9 @@ function model(t:ScmThread,i:ScmInstruction,p:ScmParameter){
  if(!names)throw new UnsupportedScmCommand(i.offset,i.opcode&0x7fff,i.name,'no used-object table');
  requireAsset(-id<names.length,'Script model id outside the used-object table.');return names[-id];
 }
+/** The drive commands read a desired vehicle, not a used-object index.
+ * PC script8.cpp and script11.cpp map 0 to any vehicle and 1 to the Cheetah. */
+function desiredCarModel(id:number){return id===0?-1:id===1?415:id;}
 /** The move state SET_NEXT_DESIRED_MOVE_STATE left for an enter-car task, which takes it; the next is a run again. */
 function takeNextDesiredMoveState(t:ScmThread,i:ScmInstruction){const g=game(t,i),state=g.nextDesiredMoveState;g.nextDesiredMoveState=6;return state;}
 /** Both iOS TASK_ENTER_CAR handlers use their 20-second default for -1 and disable the timer for -2. */
@@ -704,8 +716,17 @@ const handlers:Record<string,ScmCommandHandler>={
   t.writeFloat(p[4],world3.x);t.writeFloat(p[5],world3.y);t.writeFloat(p[6],world3.z);
  },
  PLACE_OBJECT_RELATIVE_TO_CAR:(t,p,i)=>{
-  const world3=transformFromObjectSpace(world(t,i,'vehicleMatrix')(t.readInt(p[1])),vec(t,p,2));
-  game(t,i).objects.setPosition(t.readInt(p[0]),world3);
+  // CPhysical::PlacePhysicalRelativeToOtherPhysical copies the car's basis
+  // and native speed, and advances the offset point by 90% of this step.
+  if(t.timeStep===undefined)throw new UnsupportedScmCommand(i.offset,i.opcode&0x7fff,i.name,'no timestep');
+  const objects=game(t,i).objects,handle=t.readInt(p[0]),car=t.readInt(p[1]);
+  const matrix=world(t,i,'vehicleMatrix')(car),point=transformFromObjectSpace(matrix,vec(t,p,2));
+  objects.setVelocity(handle,world(t,i,'getCarSpeedVector')(car));
+  const o=objects.at(handle),v=o.velocity,f=Math.fround,lead=f(f(.9)*f(t.timeStep));
+  o.position={x:f(f(point.x)+f(lead*v.x)),y:f(f(point.y)+f(lead*v.y)),z:f(f(point.z)+f(lead*v.z))};
+  o.matrix={right:{...matrix.right},forward:{...matrix.forward},up:{...matrix.up}};
+  o.heading=Math.atan2(-matrix.forward.x,matrix.forward.y);
+  o.rotation={x:0,y:0,z:0};
  },
  // The record answers for the command the script names, and none at all when it holds nothing for that ped.
  GET_SCRIPT_TASK_STATUS:(t,p,i)=>{t.writeInt(p[2],world(t,i,'scriptTaskStatus')(t.readInt(p[0]),t.readInt(p[1])));},
@@ -1020,7 +1041,7 @@ const handlers:Record<string,ScmCommandHandler>={
  },
  // CPed::OurPedCanSeeThisEntity, asked of another ped and counting the one behind it.
  HAS_CHAR_SPOTTED_CHAR:(t,p,i)=>{
-  t.updateCompareFlag(world(t,i,'pedCanSeePed')(t.readInt(p[0]),t.readInt(p[1])),negated(i));
+  t.updateCompareFlag(world(t,i,'pedCanSeePed')(t.readInt(p[0]),t.readInt(p[1]),'targeting'),negated(i));
  },
  /* --- More of the ped, each following its own reversed body. */
  IS_CHAR_IN_WATER:(t,p,i)=>{t.updateCompareFlag(world(t,i,'pedIsInWater')(t.readInt(p[0])),negated(i));},
@@ -1107,9 +1128,7 @@ const handlers:Record<string,ScmCommandHandler>={
  },
  // The box is given by two opposite corners in either order, which the source sorts before it tests.
  IS_EXPLOSION_IN_AREA:(t,p,i)=>{
-  const a=vec(t,p,1),b=vec(t,p,4);
-  const min={x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),z:Math.min(a.z,b.z)};
-  const max={x:Math.max(a.x,b.x),y:Math.max(a.y,b.y),z:Math.max(a.z,b.z)};
+  const {min,max}=orderedBox(t,p,1);
   t.updateCompareFlag(world(t,i,'explosionInArea')(t.readInt(p[0]),min,max),negated(i));
  },
  // The plain stuck-car check leaves the warp off and its four switches at nothing.
@@ -1179,7 +1198,7 @@ const handlers:Record<string,ScmCommandHandler>={
   t.writeInt(p[2],slot.type);t.writeInt(p[3],slot.ammo);t.writeInt(p[4],slot.model);
  },
  HAS_CHAR_SPOTTED_CHAR_IN_FRONT:(t,p,i)=>{
-  t.updateCompareFlag(world(t,i,'pedCanSeePed')(t.readInt(p[0]),t.readInt(p[1])),negated(i));
+  t.updateCompareFlag(world(t,i,'pedCanSeePed')(t.readInt(p[0]),t.readInt(p[1]),'inFront'),negated(i));
  },
  // Where a dead ped's weapon pickup goes, which is not the ped's own position.
  GET_DEAD_CHAR_PICKUP_COORDS:(t,p,i)=>{
@@ -1558,15 +1577,19 @@ const handlers:Record<string,ScmCommandHandler>={
    bool(t,p[7]),bool(t,p[8]));
  },
  // The object commands: a slide to a point at its own speed, and the health it carries.
- /* SLIDE_OBJECT's handler is unreversed in gta-reversed; the iOS one (0x1001d7790's case) is followed. Each axis moves
-  * toward the target by its speed times the timestep, stopping at the target, and the flag is set once all three have
-  * arrived. With the collision check (FindObjectsIntersectingAngledCollisionBox over vehicles and peds only), a move
-  * the host finds blocked is not made, and the flag is set as if it had arrived. */
+ /* Android 2.11.311 arm64 0x41BF4C, 0x41CA04 and 0x41CF80–0x41D008. The three distances are per
+  * invocation. Scaling them by the physics timestep closes CASINO1's door across the departing car.
+  * The optional collision check reports success without moving if a vehicle or ped blocks the step. */
  SLIDE_OBJECT:(t,p,i)=>{
   const objects=game(t,i).objects,handle=t.readInt(p[0]),target=vec(t,p,1),speed=vec(t,p,4),check=bool(t,p[7]);
-  if(t.timeStep===undefined)throw new UnsupportedScmCommand(i.offset,i.opcode&0x7fff,i.name,'no timestep');
-  const from=objects.at(handle).position,step=Math.fround(t.timeStep);
-  const axis=(at:number,to:number,rate:number)=>{const f=Math.fround;if(to<at){const n=f(at-f(rate*step));return n<to?to:n;}const n=f(at+f(rate*step));return n>to?to:n;};
+  const from=objects.at(handle).position;
+  // PC script4.cpp, COMMAND_SLIDE_OBJECT. At the stop there is no proposed move to test or apply.
+  if(from.x===target.x&&from.y===target.y&&from.z===target.z){t.updateCompareFlag(true,negated(i));return;}
+  const axis=(at:number,to:number,distance:number)=>{
+   const remaining=Math.fround(to-at);
+   if(Math.abs(remaining)<=distance)return to;
+   return Math.fround(remaining<0?at-distance:at+distance);
+  };
   const next={x:axis(from.x,target.x,speed.x),y:axis(from.y,target.y,speed.y),z:axis(from.z,target.z,speed.z)};
   if(check&&t.host?.world?.objectBlockedAt?.(handle,next)){t.updateCompareFlag(true,negated(i));return;}
   objects.setPosition(handle,next);
@@ -1687,7 +1710,7 @@ const handlers:Record<string,ScmCommandHandler>={
  SET_RADAR_ZOOM:(t,p,i)=>{game(t,i).radarZoom=t.readInt(p[0]);},
  SET_NEAR_CLIP:(t,p,i)=>{game(t,i).camera.setNearClipScript(t.readFloat(p[0]));},
  SET_TIME_SCALE:(t,p,i)=>{world(t,i,'setTimeScale')(t.readFloat(p[0]));},
- DISPLAY_ONSCREEN_COUNTER_WITH_STRING:(t,p,i)=>{game(t,i).onscreenTimer.addCounter(t.globalOffset(p[0]),t.readInt(p[1]),t.text(p[2]),0);},
+ DISPLAY_ONSCREEN_COUNTER_WITH_STRING:(t,p,i)=>{game(t,i).onscreenTimer.addCounter(t.globalOffset(p[0]),t.readInt(p[1]),t.text(p[2]),0,t);},
  /* --- More tasks, the helicopters, and the world switches. */
  TASK_TOGGLE_PED_THREAT_SCANNER:(t,p,i)=>{
   scriptedTask(t,i,t.readInt(p[0]),{kind:'togglePedThreatScanner',onFoot:bool(t,p[1]),inCar:bool(t,p[2]),duringScriptTask:bool(t,p[3])});
@@ -1732,7 +1755,7 @@ const handlers:Record<string,ScmCommandHandler>={
  // The box a car must be inside (carInArea).
  IS_CAR_IN_AREA_2D:carInArea(false,false),
  // The peds and objects.
- SET_CHAR_CAN_BE_KNOCKED_OFF_BIKE:(t,p,i)=>{world(t,i,'setPedCanBeKnockedOffBike')(t.readInt(p[0]),bool(t,p[1]));},
+ SET_CHAR_CAN_BE_KNOCKED_OFF_BIKE:(t,p,i)=>{world(t,i,'setPedCanBeKnockedOffBike')(t.readInt(p[0]),bikeKnockOffMode(t.readInt(p[1])));},
  IS_CHAR_HOLDING_OBJECT:(t,p,i)=>{
   t.updateCompareFlag(world(t,i,'pedIsHoldingObject')(t.readInt(p[0]),t.readInt(p[1])),negated(i));
  },
@@ -1757,7 +1780,7 @@ const handlers:Record<string,ScmCommandHandler>={
  FREEZE_ONSCREEN_TIMER:(t,p,i)=>{game(t,i).onscreenTimer.paused=bool(t,p[0]);},
  // The Nth counter is one-based: the plain counter is the first (slot 0), and the missions that show both start
  // the Nth ones at 2.
- DISPLAY_NTH_ONSCREEN_COUNTER_WITH_STRING:(t,p,i)=>{game(t,i).onscreenTimer.addCounter(t.globalOffset(p[0]),t.readInt(p[1]),t.text(p[3]),t.readInt(p[2])-1);},
+ DISPLAY_NTH_ONSCREEN_COUNTER_WITH_STRING:(t,p,i)=>{game(t,i).onscreenTimer.addCounter(t.globalOffset(p[0]),t.readInt(p[1]),t.text(p[3]),t.readInt(p[2])-1,t);},
  ADD_EXPLOSION_VARIABLE_SHAKE:(t,p,i)=>{
   const point=vec(t,p,0);
   world(t,i,'addExplosionVariableShake')(point.x,point.y,point.z,t.readInt(p[3]),t.readFloat(p[4]));
@@ -2013,7 +2036,7 @@ const handlers:Record<string,ScmCommandHandler>={
  /* --- The last of the tasks. */
  TASK_DRIVE_POINT_ROUTE_ADVANCED:(t,p,i)=>{
   scriptedTask(t,i,t.readInt(p[0]),{kind:'drivePointRouteAdvanced',vehicle:t.readInt(p[1]),
-   speed:t.readFloat(p[2]),driveMode:t.readInt(p[3]),model:model(t,i,p[4]),drivingStyle:t.readInt(p[5]),route:game(t,i).route.map(point=>({...point}))});
+   speed:t.readFloat(p[2]),driveMode:t.readInt(p[3]),model:desiredCarModel(t.readInt(p[4])),drivingStyle:t.readInt(p[5]),route:game(t,i).route.map(point=>({...point}))});
  },
  TASK_EVERYONE_LEAVE_CAR:(t,p,i)=>{
   // This one names a car rather than a ped: everyone in it leaves, so it is given to no ped in particular.
@@ -2160,7 +2183,7 @@ const handlers:Record<string,ScmCommandHandler>={
  TASK_WALK_ALONGSIDE_CHAR:(t,p,i)=>{scriptedTask(t,i,t.readInt(p[0]),{kind:'walkAlongsidePed',target:t.readInt(p[1])});},
  TASK_FLEE_CHAR_ANY_MEANS:(t,p,i)=>{
   scriptedTask(t,i,t.readInt(p[0]),{kind:'fleePedAnyMeans',threat:t.readInt(p[1]),radius:t.readFloat(p[2]),
-   time:t.readInt(p[3]),flag:bool(t,p[4]),unknown1:t.readInt(p[5]),unknown2:t.readInt(p[6]),unknown3:t.readFloat(p[7])});
+   time:t.readInt(p[3]),shootWhileFleeing:bool(t,p[4]),shootTime:t.readInt(p[5]),shootRecoverTime:t.readInt(p[6]),stealCarDistance:t.readFloat(p[7])});
  },
  TASK_SWIM_TO_COORD:(t,p,i)=>{scriptedTask(t,i,t.readInt(p[0]),{kind:'swimToCoord',...vec(t,p,1)});},
  /* --- The last of the vehicles and the aircraft. */
@@ -2367,7 +2390,10 @@ const handlers:Record<string,ScmCommandHandler>={
   t.writeInt(p[1],size.leader);t.writeInt(p[2],size.members);
  },
  IS_PROJECTILE_IN_AREA:(t,p,i)=>{
-  t.updateCompareFlag(world(t,i,'projectileIsInArea')(vec(t,p,0),vec(t,p,3)),negated(i));
+  // Script operands are opposite corners. HEIST9's vent reverses X and Z.
+  // CProjectileInfo::IsProjectileInRange expects ordered CBox bounds.
+  const {min,max}=orderedBox(t,p,0);
+  t.updateCompareFlag(world(t,i,'projectileIsInArea')(min,max),negated(i));
  },
  CREATE_EMERGENCY_SERVICES_CAR:(t,p,i)=>{
   const point=vec(t,p,1);
@@ -2563,7 +2589,12 @@ const handlers:Record<string,ScmCommandHandler>={
  },
  IS_LAST_BUILDING_MODEL_SHOT_BY_PLAYER:(t,p,i)=>{t.updateCompareFlag(world(t,i,'isLastBuildingModelShotByPlayer')(t.readInt(p[0]),model(t,i,p[1])),negated(i));},
  FORCE_DEATH_RESTART:(t,p,i)=>{world(t,i,'forceDeathRestart')();},
- GET_CAR_PITCH:(t,p,i)=>{t.writeFloat(p[1],world(t,i,'getCarPitch')(t.readInt(p[0])));},
+ // script10.cpp and Android 0x43c3ec–0x43c434 wrap negative pitch after
+ // conversion to degrees. GET_CAR_ROLL keeps the signed angle.
+ GET_CAR_PITCH:(t,p,i)=>{
+  const degrees=Math.fround(world(t,i,'getCarPitch')(t.readInt(p[0])));
+  t.writeFloat(p[1],degrees<0?degrees+360:degrees);
+ },
  GET_PLANE_UNDERCARRIAGE_POSITION:(t,p,i)=>{t.writeFloat(p[1],world(t,i,'getPlaneUndercarriagePosition')(t.readInt(p[0])));},
  SET_UP_SKIP_AFTER_MISSION:(t,p,i)=>{world(t,i,'setUpSkipAfterMission')(t.readFloat(p[0]),t.readFloat(p[1]),t.readFloat(p[2]),t.readFloat(p[3]));},
  IS_CHAR_IN_AREA_ON_FOOT_3D:charInArea(true,'foot'),
@@ -2971,7 +3002,7 @@ const handlers:Record<string,ScmCommandHandler>={
   const point=vec(t,p,2);
   if(point.z<=ScmCamera.MAP_Z_LOW_LIMIT)point.z=world(t,i,'groundZForCoord')(point.x,point.y);
   scriptedTask(t,i,t.readInt(p[0]),{kind:'carDriveToCoord',vehicle:t.readInt(p[1]),...point,
-   speed:t.readFloat(p[5]),driveStyle:t.readInt(p[6]),model:model(t,i,p[7]),drivingStyle:t.readInt(p[8])});
+   speed:t.readFloat(p[5]),driveStyle:t.readInt(p[6]),model:desiredCarModel(t.readInt(p[7])),drivingStyle:t.readInt(p[8])});
  },
  TASK_DRIVE_BY:(t,p,i)=>{
   const point=vec(t,p,3);
@@ -2987,7 +3018,7 @@ const handlers:Record<string,ScmCommandHandler>={
  // CCarCtrl::CreateCarForScript, which is). A host owns them and answers by handle.
  CREATE_CAR:(t,p,i)=>{
   const position=vec(t,p,1);
-  t.writeInt(p[4],world(t,i,'createCar')(model(t,i,p[0]),position.x,position.y,position.z));
+  t.writeInt(p[4],world(t,i,'createCar')(model(t,i,p[0]),position.x,position.y,position.z,!t.usesMissionCleanup));
  },
  DELETE_CAR:(t,p,i)=>{world(t,i,'deleteVehicle')(t.readInt(p[0]));},
  IS_CAR_DEAD:(t,p,i)=>{
@@ -3110,9 +3141,9 @@ const handlers:Record<string,ScmCommandHandler>={
  IS_SCRIPT_FIRE_EXTINGUISHED:(t,p,i)=>{t.updateCompareFlag(game(t,i).fires.isExtinguished(t.readInt(p[0])),negated(i));},
  DOES_SCRIPT_FIRE_EXIST:(t,p,i)=>{t.updateCompareFlag(game(t,i).fires.exists(t.readInt(p[0])),negated(i));},
  REMOVE_SCRIPT_FIRE:(t,p,i)=>{game(t,i).fires.removeScriptFire(t.readInt(p[0]));},
- REMOVE_ALL_SCRIPT_FIRES:(t,_p,i)=>{game(t,i).fires.removeAllScriptFires();},
+ REMOVE_ALL_SCRIPT_FIRES:(t,_p,i)=>{game(t,i).fires.removeAllScriptFires();t.host?.world?.worldFires?.removeAllScriptFires?.();},
  CLEAR_ALL_SCRIPT_FIRE_FLAGS:(t,_p,i)=>{game(t,i).fires.clearAllScriptFireFlags(t.host?.world?.worldFires,t.host?.world?.getPlayerChar?.(0));},
- SET_MAX_FIRE_GENERATIONS:(t,p,i)=>{game(t,i).fires.maxGenerations=t.readInt(p[0]);},
+ SET_MAX_FIRE_GENERATIONS:(t,p,i)=>{game(t,i).fires.setMaxGenerations(t.readInt(p[0]),t.host?.world?.worldFires);},
  GET_SCRIPT_FIRE_COORDS:(t,p,i)=>{
   const position=game(t,i).fires.coords(t.readInt(p[0]));if(!position)return;
   t.writeFloat(p[1],position.x);t.writeFloat(p[2],position.y);t.writeFloat(p[3],position.z);
@@ -3261,8 +3292,7 @@ const handlers:Record<string,ScmCommandHandler>={
  CONNECT_LODS:(t,p,i)=>{game(t,i).objects.connectLods(t.readInt(p[0]),t.readInt(p[1]));},
  // SET_OBJECT_AREA_VISIBLE: CEntity::SetAreaCode, which the reversed char command sets for a ped.
  SET_OBJECT_AREA_VISIBLE:(t,p,i)=>{game(t,i).objects.setAreaVisible(t.readInt(p[0]),t.readInt(p[1]));},
- // The next four command handlers are unreversed; each sets the field its name and its reversed siblings name.
- SET_OBJECT_COLLISION_DAMAGE_EFFECT:(t,p,i)=>{game(t,i).objects.setColDamageEffect(t.readInt(p[0]),t.readInt(p[1]));},
+ SET_OBJECT_COLLISION_DAMAGE_EFFECT:(t,p,i)=>{game(t,i).objects.setCollisionDamageEnabled(t.readInt(p[0]),bool(t,p[1]));},
  FREEZE_OBJECT_POSITION:(t,p,i)=>{game(t,i).objects.freezePosition(t.readInt(p[0]),bool(t,p[1]));},
  SET_OBJECT_DYNAMIC:(t,p,i)=>{game(t,i).objects.setDynamic(t.readInt(p[0]),bool(t,p[1]));},
  // Attractor::EnableDisabledAttractorOnObject (ObjectCommands.cpp:150): objectFlags.bEnableDisabledAttractors.

@@ -75,9 +75,31 @@ two rockets and two enemy aircraft-damage calls. Its first recorded tracer meets
 the target's fuselage. All 21 supported aircraft also pass original-model
 construction and disposal after the new dummy cache is installed.
 
-Remaining scope: the host still emits one ray per gun activation. The reversed
-PC FirePlaneGuns implementation repeats one precomputed point in its two-shot
-loop, whereas the pinned mobile routine recalculates and mirrors the second
-barrel's X. That difference needs retail PC evidence before claiming complete
-barrel parity. Attached flash positions, casing flags/size, spread, vehicle
-weapon availability and matched retail traces remain open.
+## Paired shots and aim
+
+Rustler and Hydra fire two rounds per accepted trigger. The second uses the
+same hard point with its local X reversed before the transform. Each round
+gets a separate trace. The firing timestamp, controller feedback and
+Rustler cycle advance once per trigger. Hunter, Seasparrow and RC Baron
+remain single shots.
+
+The [matching PC implementation](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Vehicles/Vehicle.cpp#L6788-L6824)
+agrees with Android arm64. The first shot at 0x6e70f0 precedes a fresh
+lookup at 0x6e7124, X negation at 0x6e7128 and firing at 0x6e718c.
+The [other PC reconstruction](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Entity/Vehicle/Vehicle.cpp#L3020-L3056)
+reuses a point. The browser follows the two sources that agree.
+
+Android FireInstantHit selects the driver or remote player at 0x6fa710–0x6fa774
+and 0x6fa8d8, then calls DoDriveByAutoAiming at 0x6fa8f0. The aircraft
+branch considers up to 16 nearby peds and 16 vehicles independently.
+It divides distance from the shot line by the greater of five units and
+distance from the aircraft (0x6fe538–0x6fe544). The [PC model angles](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Vehicles/Vehicle.cpp#L6300-L6327)
+gate the correction. The first collision along the resulting ray still
+determines impact. Missiles use their own targeting.
+
+The [unit checks](../../tests/plane-gun-position.test.ts) include independent
+targets on opposite sides, model angle limits and remote control. The
+[browser checks](../../tests/browser/plane-gun-position.spec.ts) cover all
+five gun models. Candidate order comes from browser entity pools. Crowded
+sectors, dispersion, attached flashes, casing details and retail PC firing
+traces remain open.

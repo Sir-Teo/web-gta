@@ -36,3 +36,20 @@ test('a burst tyre, a Rhino and a car whose tyres do not burst are passed by',()
  const rhino=car(10,spheres);(rhino.car as any).modelId=432;expect(bulletTyreHit([rhino.car],source,direction,50)).toBeUndefined();
  const solid=car(10,spheres);(solid.car as any).tyresDontBurst=true;expect(bulletTyreHit([solid.car],source,direction,50)).toBeUndefined();
 });
+
+test('shots compare motorcycles with cars, skip the shooter and stop at cover',()=>{
+ const source={x:0,y:0,z:0},direction={x:1,y:0,z:0};
+ const far=car(12,[{x:12,y:0,z:0,radius:.35,wheel:1}]).car;
+ const near=car(6,[{x:6,y:0,z:0,radius:.35,wheel:0}]).car;
+ Object.assign(near.car.body,{handle:2});
+ let burst=false;
+ const bike=Object.assign(near,{motorbike:true,tyreBurst:()=>burst,isTyreCollider:(handle:number,index:number)=>handle===42&&index===0}) as unknown as import('../src/simulation/WorldBike').WorldBike;
+ const trace=(reach:number,hitCollider?:number,excludeBody?:number)=>bulletTyreHit([far],source,direction,reach,{bikes:[bike],hitCollider,excludeBody});
+ expect(trace(20)?.car).toBe(bike);
+ expect(trace(20,undefined,2)?.car).toBe(far);
+ expect(trace(5)).toBeUndefined();
+ expect(trace(5.6498,41)).toBeUndefined();
+ expect(trace(5.6498,42)?.t).toBe(5.6498);
+ burst=true;
+ expect(trace(20)?.car).toBe(far);
+});

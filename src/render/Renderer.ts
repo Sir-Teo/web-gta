@@ -2,6 +2,7 @@ import {TerrainGroups} from './terrainGroups';
 import {nativeDayNightBalance} from '../world/nativeDayNight';
 import {NativePointLights} from '../world/nativePointLights';
 import {withHiddenVehicle} from './vehicleRenderOwnership';
+import {NativeDrunkCamera} from './nativeDrunkCamera';
 import {nativeBumperGround} from './nativeBumperGround';
 import { retainPrograms } from './retainPrograms';
 import { ProgramWarmer } from './programWarmer';
@@ -18,7 +19,7 @@ import { WorldLighting } from './WorldLighting';
 import type { Simulation } from '../simulation/Simulation';
 import type { Input } from '../input/Input';
 import { angleDelta, clamp, damp } from '../core/math';
-import {FirstPersonZoom,firstPersonAlphaRange,firstPersonSourceOffset,isRocketMode,type FirstPersonMode} from '../weapons/nativeFirstPerson';
+import {FirstPersonZoom,firstPersonAlphaRange,firstPersonSourceOffset,isRocketMode,limitAttachedAim,type AttachedAim,type FirstPersonMode} from '../weapons/nativeFirstPerson';
 import {MOUSE_ACCEL_DEFAULT} from '../input/mouseSettings';
 import {AIM_ASSIST_SETTLE as LOOK_SETTLE,aimAssistTurn} from '../input/aimAssist';
 
@@ -43,6 +44,7 @@ export class GameRenderer {
   private assistPoint=new THREE.Vector3();
   /** The camera's first-person weapon mode (see nativeFirstPerson), or undefined for the follow camera. */
   firstPerson?:FirstPersonMode;
+  attachedAim?:AttachedAim;
   get scoped(){return !!this.firstPerson;}
   get firstPersonReady(){return !!this.firstPerson&&this.renderedFirstPerson===this.firstPerson&&!this.fixedCamera&&!this.bumperView;}
   /** Process_Sniper's zoom, and this frame's zoom input: `notch` +1 for a wheel notch in and −1 out, `held` +1 while
@@ -93,6 +95,7 @@ export class GameRenderer {
   private bumperGroundLift=0;
   private wasBumper=false;
   get bumperView(){return this.vehicleView&&this.cameraSettings.vehicle==='bumper'&&!!this.bumper&&this.bumperAllowed;}
+  readonly drunkCamera=new NativeDrunkCamera();
   /** CCamera::m_fCamShakeForce left this frame, for the shake below. */
   shake?:()=>number;
   scriptShake?:()=>{pitch:number;yaw:number;roll:number}|undefined;
@@ -261,12 +264,13 @@ export class GameRenderer {
     const p = this.sim.player;this.lastElapsed=elapsed;
     this.crouchAmount = damp(this.crouchAmount, p.crouched ? 1 : 0, 14, dt);
     const fp=this.firstPerson;
+    const mount=fp&&!isRocketMode(fp)?this.attachedAim:undefined;
     // CCamera::SetCameraDirectlyBehindForFollowPed_CamOnAString records the ped's facing and the camera takes
     // it on the next update. The camera sits along its own direction from the ped, so behind him is his facing
     // turned half round, which is the same angle the first-person and vehicle views already use.
     if(this.camDirectlyBehind!==undefined){this.yaw=this.camDirectlyBehind+Math.PI;this.camDirectlyBehind=undefined;this.lastLook=elapsed;}
     if(this.camDirectlyInFront!==undefined){this.yaw=this.camDirectlyInFront;this.camDirectlyInFront=undefined;this.lastLook=elapsed;}
-    // CCamera::StartTransition into a first-person weapon mode: the ped's heading, level, and Process_Sniper's reset zoom.
+    // CCamera::StartTransition into a first-person weapon mode: the ped's heading, level, and a fresh zoom target.
     if(fp&&fp!==this.renderedFirstPerson){this.yaw=p.heading+Math.PI;this.pitch=0;this.zoom.reset();}
     else if(!fp&&this.renderedFirstPerson)this.pitch=clamp(this.pitch,this.aiming?-1.1:-.18,1.05);
     // Leaving the aimed view puts the follow camera back within its own pitch range, as leaving first person does.
@@ -291,7 +295,8 @@ export class GameRenderer {
         // m_fMouseAccelVertical (0.0015). The browser pitch is minus the camera's vertical angle.
         const fovScale=this.zoom.fov/80,range=firstPersonAlphaRange(fp);
         this.yaw -= input.lookX * 3 * fovScale * MOUSE_ACCEL_DEFAULT * this.mouseYawScale;
-        this.pitch = clamp(this.pitch + input.lookY * this.mouseYSign * 4 * fovScale * .0015, -range.max, -range.min);
+        const pitch=this.pitch+input.lookY*this.mouseYSign*4*fovScale*.0015;
+        this.pitch=mount?pitch:clamp(pitch,-range.max,-range.min);
       }else{
         this.yaw -= input.lookX * .003 * this.mouseYawScale;
         this.pitch = clamp(this.pitch + input.lookY * this.mouseYSign * .002, this.aiming?-1.1:-.18, 1.05);
@@ -303,12 +308,13 @@ export class GameRenderer {
     // zoom as the mouse's is; past the tremor it is a look as a drag is, and the aim assist waits for it to settle.
     if (input.gyroYaw || input.gyroPitch) {
       if (!paused && this.glance === 'none') {
-        if (fp) { const scale = this.zoom.fov / 80, range = firstPersonAlphaRange(fp); this.yaw += input.gyroYaw * scale; this.pitch = clamp(this.pitch - input.gyroPitch * scale, -range.max, -range.min); }
+        if (fp) { const scale = this.zoom.fov / 80, range = firstPersonAlphaRange(fp); this.yaw += input.gyroYaw * scale; const pitch=this.pitch-input.gyroPitch*scale;this.pitch=mount?pitch:clamp(pitch,-range.max,-range.min); }
         else { this.yaw += input.gyroYaw; this.pitch = clamp(this.pitch - input.gyroPitch, this.aiming ? -1.1 : -.18, 1.05); }
         this.lastLook = elapsed;
       }
       input.gyroYaw = input.gyroPitch = 0;
     }
+    if(mount&&!paused)limitAttachedAim(this,mount,dt*50);
     // The touch aim assist turns the aimed camera toward its target (a fifth of a second to settle), but not while a
     // finger is dragging the view or for a moment after.
     if(this.aimAssist&&this.aiming&&!fp&&this.glance==='none'&&elapsed-this.lastLook>LOOK_SETTLE&&this.cameraReady){
@@ -412,12 +418,13 @@ export class GameRenderer {
       else{this.camera.position.set(b.source.x,b.source.y,b.source.z);this.camera.quaternion.set(b.quaternion.x,b.quaternion.y,b.quaternion.z,b.quaternion.w);}
     }
     else if(fp){
-      // Process_Rocket and the Vice City Process_Sniper: the head bone plus the mode's offset, looking along the angles.
+      // Process_Rocket and Process_M16_1stPerson: the head bone plus the mode's offset, looking along the angles.
       const head=this.nativeCharacter?.headPosition(this.head)??this.head.set(p.position.x,p.position.y+1.6-.5*this.crouchAmount,p.position.z);
-      const o=firstPersonSourceOffset(fp,p.crouched),sin=Math.sin(p.heading),cos=Math.cos(p.heading);
+      const o=firstPersonSourceOffset(fp,p.crouched,mount?.verticalLimit!==undefined),sin=Math.sin(p.heading),cos=Math.cos(p.heading);
       this.camera.position.set(head.x+sin*o.forward-cos*o.right,head.y+o.up,head.z+cos*o.forward+sin*o.right);
       this.camera.lookAt(this.camera.position.x-direction.x,this.camera.position.y-direction.y,this.camera.position.z-direction.z);
     }
+    this.drunkCamera.apply(this.camera);
     // Apply the scripted rotation once on top of this frame's authored view,
     // preserving fly-by roll and leaving the player's control angles alone.
     const rotation=this.scriptShake?.();
@@ -433,7 +440,7 @@ export class GameRenderer {
     // The aimed third-person camera's 52 is authored (Process_AimWeapon and Process_FollowPedWithMouse are stubs).
     // CCam::Process_Fixed sets FOV 70 whatever mode the player was in.
     // Process_1stPerson in a vehicle sets FOV 60.
-    const requested=this.fixedCamera?this.fixedCamera.fov??70:this.bumperView?60:fp?this.zoom.update(fp,dt*50,this.zoomInput.notch,this.zoomInput.held,input.pinch):this.aiming?52:GAME_CAMERA_FOV;
+    const requested=this.fixedCamera?this.fixedCamera.fov??70:this.bumperView?60:fp?(paused?this.zoom.fov:this.zoom.update(fp,dt*50,this.zoomInput.notch,this.zoomInput.held,input.pinch)):this.aiming?52:GAME_CAMERA_FOV;
     const fov=this.fixedCamera?.letterboxed?letterboxedCameraFov(requested,this.camera.aspect):requested;
     this.zoomInput.notch=0;input.pinch=1;
     // Process_Rocket's near clip plane is 0.15.

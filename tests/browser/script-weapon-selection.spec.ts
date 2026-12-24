@@ -36,3 +36,31 @@ test('MUSIC1 dancers stow their weapon before it loads and can draw it later',as
  },h);
  expect(after).toEqual([29,37,0,false,false]);
 });
+
+test('script ammo writes preserve the magazine and address the held weapon in the requested slot',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);
+ const h=await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.sim.player.position;
+  return g.missionForProfiling().peds.create(24,22,{x:p.x+5,y:-p.z,z:p.y});
+ });
+ await page.waitForFunction(h=>(window as any).__game.missionForProfiling().peds.entity(h)?.view!==undefined,h);
+ const result=await page.evaluate(h=>{
+  const g=(window as any).__game,w=g.missionForProfiling().runtime.world,inv=g.weapons().inventory;
+  inv.strip();inv.give(24,3);
+  const read=()=>({...inv.ammo.get(24)});
+  w.setPedAmmo(1,24,40);const partial=read();
+  w.setPedAmmo(1,22,20);w.addAmmoToPed(1,23,5);
+  w.setPedAmmo(1,31,17);const shared=read();
+  w.setPedAmmo(1,24,1);const reduced=read();
+  w.givePedWeapon(h,29,33);w.setPedCurrentWeapon(h,0);
+  w.setPedAmmo(h,28,20);w.addAmmoToPed(h,32,4);
+  const stowed=w.pedWeaponAmmo(h,29);
+  w.setPedCurrentWeapon(h,29);w.setPedAmmo(h,28,99998);w.addAmmoToPed(h,32,4);
+  return {partial,shared,reduced,stowed,drawn:w.pedWeaponAmmo(h,29),other:w.pedWeaponAmmo(1,22),active:inv.selected};
+ },h);
+ expect(result).toEqual({partial:{clip:3,reserve:37},shared:{clip:3,reserve:22},reduced:{clip:1,reserve:0},
+  stowed:24,drawn:99999,other:0,active:24});
+});

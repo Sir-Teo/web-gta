@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {scmOpcode} from '../../src/engine/scmOpcodes';
 import {endStoryMission} from './freeRoam';
 
 test('mission train creation recovers after a track download outage', async ({page, context}) => {
@@ -64,6 +65,94 @@ test('a mission train runs along its track at its cruise speed',async({page})=>{
  expect(Math.abs(gapLater-gap)).toBeLessThan(3);
  await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.deleteMissionTrain(h),train);
  expect(await page.evaluate(h=>(window as any).__game.missionForProfiling().vehicles.exists(h),train)).toBe(false);
+ expect(errors).toEqual([]);
+});
+
+test('SCRASH2 releases optional trains even when other slots are empty',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);
+ const result=await page.evaluate(async()=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  const engine=w.createMissionTrain(11,851.782,-1400.67,-2.597,false);
+  await m.vehicles.whenSettled(engine);
+  const train=m.vehicles.entity(engine).carriage;
+  const flags=()=>[train,train.next,train.next.next].map(c=>c.missionTrain);
+  const before=flags();
+  // The loop at PC 1443393 visits three slots regardless of which trains spawned.
+  for(const handle of [0,engine,0])w.markMissionTrainAsNoLongerNeeded(handle);
+  return {before,after:flags(),exists:m.vehicles.exists(engine)};
+ });
+ expect(result).toEqual({before:[true,true,true],after:[false,false,false],exists:true});
+});
+
+test('a train repositioned in its creation frame stays stopped',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);
+ const state=await page.evaluate(async()=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  // A track 0 node close to Market Station. Move the engine before another physics frame.
+  const h=w.createMissionTrain(11,851.782,-1400.67,-2.597,false);
+  await m.vehicles.whenSettled(h);
+  const engine=m.vehicles.entity(h).carriage;
+  const initial=[engine,engine.next,engine.next.next].map(c=>Math.hypot(...c.moveSpeed));
+  w.setMissionTrainCoordinates(h,858.788,-1407.465,-.153);
+  return {h,initial,speed:Math.abs(engine.speed),track:engine.trackId};
+ });
+ expect(state).toMatchObject({initial:[0,0,0],speed:0,track:0});
+ await page.waitForFunction(h=>{
+  const m=(window as any).__game.missionForProfiling();
+  return m.vehicles.entity(h).carriage.position[2]!==Math.fround(-.153);
+ },state.h);
+ const at=await page.evaluate(h=>(window as any).__game.missionForProfiling().vehicles.positionOf(h),state.h);
+ expect(Math.hypot(at.x-858.788,at.y+1407.465)).toBeLessThan(.1);
+});
+
+test('SCRASH2 reporter exits carriage two onto the Market platform and walks to the first marker',async({page})=>{
+ test.setTimeout(120000);
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,815.045,-1323.097,12.504));
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return !g.state().terrainHold&&g.sim.player.grounded&&Math.abs(g.sim.player.position.x-815)<4;
+ });
+ const {reporter,carriage}=await page.evaluate(async()=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  // Select the main line, then reproduce the engine stop measured in the full mission.
+  const engine=w.createMissionTrain(11,851.782,-1400.67,-2.597,false);
+  await m.vehicles.whenSettled(engine);
+  w.setMissionTrainCoordinates(engine,858.788,-1407.465,-.153);w.setTrainSpeed(engine,0);
+  const carriage=w.trainCarriage(engine,2);
+  const reporter=w.createCharInsideCar(carriage,4,147,'driver');
+  return {reporter,carriage};
+ });
+ await page.waitForFunction(({reporter,carriage})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  return !!m.peds.entity(reporter)&&w.pedVehicle(reporter)===carriage&&w.vehicleIsStopped(carriage)&&
+   Math.abs(w.vehiclePosition(carriage).x-830.175)<.1;
+ },{reporter,carriage});
+ const leave=scmOpcode('TASK_LEAVE_CAR'),walk=scmOpcode('TASK_GO_STRAIGHT_TO_COORD');
+ await page.evaluate(({reporter,carriage,leave})=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.givePedScriptedTask(reporter,{kind:'leaveCar',vehicle:carriage},leave);
+ },{reporter,carriage,leave});
+ const read=(opcode:number)=>page.evaluate(({reporter,opcode})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  return {vehicle:w.pedVehicle(reporter),p:w.pedPosition(reporter),feet:m.peds.entity(reporter)?.actor?.player.position.y,
+   grounded:m.peds.entity(reporter)?.actor?.player.grounded,status:w.scriptTaskStatus(reporter,opcode),
+   errors:[...m.snapshot().skipped,...m.snapshot().gaveUp,...g.state().subsystemFaults]};
+ },{reporter,opcode});
+ await expect.poll(()=>read(leave)).toMatchObject({vehicle:undefined,grounded:true,status:7,errors:[]});
+ const exit=await read(leave);
+ expect(exit.feet).toBeCloseTo(-1.508,1);
+ expect(exit.p.y).toBeLessThan(-1376);
+ await page.evaluate(({reporter,walk})=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.givePedScriptedTask(reporter,{kind:'goStraightToCoord',x:833.449,y:-1374.261,z:-1.508,speed:4,time:-1},walk);
+ },{reporter,walk});
+ await expect.poll(()=>read(walk),{timeout:15000}).toMatchObject({grounded:true,status:7,errors:[]});
+ const {p}=await read(walk);
+ expect(Math.hypot(p.x-833.449,p.y+1374.261)).toBeLessThan(1.2);
  expect(errors).toEqual([]);
 });
 

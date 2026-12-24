@@ -88,13 +88,18 @@ export function computePedNodeRoute(areas:ReadonlyMap<number,PathArea>,from:Nati
  return route;
 }
 
-/** CTaskComplexFollowNodeRoute::CanGoStraightThere without bIgnoreHeightDifferenceFollowingNodes: within the threshold
- * in 3D (equal counts), and a clear wander path. */
-function canGoStraightThere(world:NodeRouteWorld,from:NativePoint,to:NativePoint){
- return (from.x-to.x)**2+(from.y-to.y)**2+(from.z-to.z)**2<=FOLLOW_NODE_THRESHOLD_DISTANCE**2&&world.clear(from,to,FOLLOW_NODE_HEIGHT_CHANGE);
+/** CTaskComplexFollowNodeRoute::CanGoStraightThere (PC 0x66ef20, Android arm64 0x66c550). Test the full three-dimensional
+ * distance first. At or inside the limit the flag skips IsWanderPathClear. */
+function canGoStraightThere(world:NodeRouteWorld,from:NativePoint,to:NativePoint,options:NodeRouteOptions){
+ const limit=options.thresholdDistance??FOLLOW_NODE_THRESHOLD_DISTANCE;
+ return limit>=0&&(from.x-to.x)**2+(from.y-to.y)**2+(from.z-to.z)**2<=limit*limit&&
+  (options.ignoreHeightDifference===true||world.clear(from,to,FOLLOW_NODE_HEIGHT_CHANGE));
 }
 
 export interface NodeRouteOptions{
+ /** CPedIntelligence::m_FollowNodeThresholdDistance and CPed::bIgnoreHeightDifferenceFollowingNodes. */
+ thresholdDistance?:number;
+ ignoreHeightDifference?:boolean;
  /** m_bKeepNodesHeadingAwayFromTarget: set by TASK_FOLLOW_PATH_NODES_TO_COORD (and _WITH_RADIUS), which never drop a
   * route; clear for CTaskComplexSeekEntity. */
  keepNodesHeadingAway?:boolean;
@@ -105,7 +110,7 @@ export interface NodeRouteOptions{
  * origin) walking to `target` (already put a unit above the ground under it). `nodes` are the route's nodes, the start
  * of `points`, and `resumeAt` is m_CurrPtIdx. */
 export function planFollowNodeRoute(world:NodeRouteWorld,ped:NativePoint,target:NativePoint,options:NodeRouteOptions={}):NodeRoutePlan&{nodes:PathNode[];resumeAt:number}{
- let nodes=canGoStraightThere(world,ped,target)?[]:computePedNodeRoute(world.areas,ped,target);
+ let nodes=canGoStraightThere(world,ped,target,options)?[]:computePedNodeRoute(world.areas,ped,target);
  // Unless the task keeps them, a route whose first node lies farther from the target than the ped does, by 3 (50 when
  // the heights differ by the threshold), is dropped for the straight walk.
  if(nodes.length&&!options.keepNodesHeadingAway){
@@ -115,7 +120,7 @@ export function planFollowNodeRoute(world:NodeRouteWorld,ped:NativePoint,target:
  // The route is cut at the first node (raised a unit) from which the target can be walked straight at.
  for(let i=0;i<nodes.length;i++){
   const from=at(nodes[i]);from.z+=1;
-  if(canGoStraightThere(world,from,target)){nodes=nodes.slice(0,i+1);break;}
+  if(canGoStraightThere(world,from,target,options)){nodes=nodes.slice(0,i+1);break;}
  }
  const points=nodes.map(at),lastIsTarget=points.length<NODE_ROUTE_SIZE;
  if(lastIsTarget)points.push({...target});

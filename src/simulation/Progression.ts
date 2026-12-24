@@ -1,11 +1,12 @@
 import {captureGymCheckpoint,readGymCheckpoint,restoreGymCheckpoint,type GymCheckpoint} from './gymCheckpoint';
 import {readSavedCalendar,type SavedCalendar} from '../engine/ScmClock';
 import {STAT_DAYS_PASSED_IN_GAME,STAT_NUMBER_OF_HOSPITAL_VISITS,STAT_TIMES_BUSTED} from './nativeGameLogic';
+import {readGarageCheckpoint,type GarageCheckpoint} from './garageCheckpoint';
 import {readShoppingCheckpoint,type ShoppingCheckpoint} from './shoppingCheckpoint';
 import {WEAPONS} from '../weapons/catalog';
 import {skillStatWeapon,type WeaponInventory} from '../weapons/Inventory';
 import type {Simulation} from './Simulation';
-import {STAT_CITY_UNLOCKED,STAT_CRIMINALS_KILLED_ON_VIGILANTE_MISSION,STAT_FLYING_SKILL,STAT_HIGHEST_VIGILANTE_MISSION_LEVEL,STAT_KILLS_SINCE_LAST_CHECKPOINT,STAT_PEOPLE_YOUVE_WASTED,STAT_TOTAL_LEGITIMATE_KILLS,type ScmStats} from '../engine/ScmGameState';
+import {STAT_CITY_UNLOCKED,STAT_CRIMINALS_KILLED_ON_VIGILANTE_MISSION,STAT_FLYING_SKILL,STAT_HIGHEST_VIGILANTE_MISSION_LEVEL,STAT_KILLS_SINCE_LAST_CHECKPOINT,STAT_PEOPLE_YOUVE_WASTED,STAT_PHOTOGRAPHS_TAKEN,STAT_TOTAL_LEGITIMATE_KILLS,type ScmStats} from '../engine/ScmGameState';
 import {parseFlightSchoolProgress,readFlightSchoolProgress,writeFlightSchoolProgress,type FlightSchoolProgress} from '../assets/flightSchoolProgress';
 import type {FlightSchoolLayout} from '../assets/scmFlightSchool';
 import {CHEAT_ALL_TAXIS_NITRO,CHEAT_PROSTITUTES_PAY_YOU} from '../engine/ScmCheats';
@@ -96,7 +97,7 @@ function readScriptAssetRevenue(rows:unknown):ScriptAssetRevenue[]|undefined{
  }
  return assets;
 }
-interface SavedLocation {x:number;y:number;z:number;heading:number;timeMinutes:number;weekDay?:number;calendar?:SavedCalendar;armour?:number;area?:number;enexStack?:number[];enexLinks?:[number,number][];weather?:SavedWeather;extraColour?:SavedExtraColour;intro?:IntroCheckpoint;campaign?:CampaignCheckpoint;shopping?:ShoppingCheckpoint;storyUnavailable?:true}
+interface SavedLocation {x:number;y:number;z:number;heading:number;timeMinutes:number;weekDay?:number;calendar?:SavedCalendar;armour?:number;area?:number;enexStack?:number[];enexLinks?:[number,number][];weather?:SavedWeather;extraColour?:SavedExtraColour;intro?:IntroCheckpoint;campaign?:CampaignCheckpoint;garages?:GarageCheckpoint;shopping?:ShoppingCheckpoint;storyUnavailable?:true}
 const validEnexIndex=(i:unknown):i is number=>typeof i==='number'&&Number.isInteger(i)&&i>=0&&i<400;
 const validCheckpointLocation=(saved:SavedLocation|undefined|null):saved is SavedLocation=>!!saved&&
  [saved.x,saved.y,saved.z,saved.heading,saved.timeMinutes].every(v=>typeof v==='number'&&Number.isFinite(v))&&
@@ -125,6 +126,7 @@ export class Progression {
  private gym?:GymCheckpoint;
  private scriptBinding?:{game:ScmRuntime['game'];globals:DataView};
  private readonly vehicleStats:Record<number,number>={};
+ private photographsTaken?:number;
  private visits={arrests:0,days:0,hospital:0,safehouse:0};
  private killStats={people:0,pending:0,career:0};
  private killsByPedType=new Int32Array(32);
@@ -201,6 +203,7 @@ export class Progression {
    this.vigilanteCompleted=data.vigilanteCompleted===true;
    if(Number.isInteger(data.vigilanteKills)&&finite(data.vigilanteKills,0x7fffffff))this.vigilanteKills=data.vigilanteKills;
    if(Number.isInteger(data.highestVigilanteLevel)&&finite(data.highestVigilanteLevel,0x7fffffff))this.highestVigilanteLevel=data.highestVigilanteLevel;
+   if(int32(data.photographsTaken)&&data.photographsTaken>=0)this.photographsTaken=data.photographsTaken;
    for(const [key] of VISIT_STATS){
     const value=data.visits?.[key];
     if(int32(value)&&value>=0)this.visits[key]=value;
@@ -244,7 +247,7 @@ export class Progression {
     // Validate the archive-dependent payload in restoreCampaign before changing the scheduler.
     const campaign=!intro&&saved.campaign?.version===1?saved.campaign:undefined;
     this.savedLocation={x:saved.x,y:saved.y,z:saved.z,heading:saved.heading,timeMinutes:saved.timeMinutes,weekDay:typeof saved.weekDay==='number'&&Number.isInteger(saved.weekDay)&&saved.weekDay>=1&&saved.weekDay<=7?saved.weekDay:undefined,
-    calendar:readSavedCalendar(saved.calendar),armour:finite(saved.armour,255)?saved.armour:undefined,weather:readSavedWeather(saved.weather),extraColour:readSavedExtraColour(saved.extraColour),intro,campaign,shopping:readShoppingCheckpoint(saved.shopping),
+    calendar:readSavedCalendar(saved.calendar),armour:finite(saved.armour,255)?saved.armour:undefined,weather:readSavedWeather(saved.weather),extraColour:readSavedExtraColour(saved.extraColour),intro,campaign,garages:readGarageCheckpoint(saved.garages),shopping:readShoppingCheckpoint(saved.shopping),
     storyUnavailable:!intro&&!campaign&&(saved.storyUnavailable===true||saved.intro!=null||saved.campaign!=null)?true:undefined,
     ...(typeof saved.area==='number'&&Number.isInteger(saved.area)&&saved.area>0&&saved.area<=18?{area:saved.area,
      enexStack:Array.isArray(saved.enexStack)?saved.enexStack.slice(0,8).filter(validEnexIndex):[],
@@ -295,6 +298,10 @@ export class Progression {
  }
  /** CStats::Save persists recovery history alongside kill totals and counts by pedestrian type. */
  bindHistoryStats(stats:ScmStats){
+  // A full campaign can already have a count. Snapshot collectibles (231)
+  // survive separately and cannot tell us how many photos CJ has taken.
+  this.photographsTaken??=stats.get(STAT_PHOTOGRAPHS_TAKEN);
+  stats.bind(STAT_PHOTOGRAPHS_TAKEN,{get:()=>this.photographsTaken??0,set:value=>{this.photographsTaken=value;}});
   // GET_WHEELIE_STATS consumes the last run. Only the permanent records
   // in CStats survive a save, so loading cannot announce the stunt again.
   for(const id of VEHICLE_STATS){
@@ -440,6 +447,11 @@ export class Progression {
    const mapVisibility=checkpoint?.mapVisibility??this.savedMapVisibility;
    const buildingSwaps=checkpoint?checkpoint.buildingSwaps:this.savedBuildingSwaps;
    const script=this.scriptBinding;
+   // Open hideouts have empty slots while their cars stand in the world. A periodic or
+   // page-hide save needs the same snapshot as a save disc, without committing its removals.
+   const garages=script?.game.garages;
+   const storedCars=checkpoint?.storedCars??(garages?.storedCars===this.storedCars
+    ?garages.prepareHideoutSave().storedCars:this.storedCars);
    // Only a confirmed checkpoint commits pending kills. Save the projected totals before changing them in play.
    // Prepare the post-save counters without recording a visit on a refused or failed write.
    const visits=checkpoint?{...this.visits,safehouse:this.visits.safehouse+1,days:this.visits.days+(checkpoint.daysPassed??0)}:this.visits;
@@ -459,10 +471,11 @@ export class Progression {
     maxArmour:script?.game.playerInfo.maxArmour??this.maxArmour,
     vigilanteCompleted:(script?script.globals.getInt32(VIGILANTE_COMPLETED,true)===1:this.vigilanteCompleted)||undefined,
     vigilanteKills:this.vigilanteKills||undefined,highestVigilanteLevel:this.highestVigilanteLevel||undefined,
+    photographsTaken:this.photographsTaken||undefined,
     vehicleStats:this.vehicleStats,visits,killStats:kills.people||kills.pending||kills.career||byType?{...kills,byType}:undefined,
     flyingSkill:this.flyingSkill,flightSchool:this.savedFlightSchool(),
     flightSchoolStory:this.readFlightSchoolStory?this.readFlightSchoolStory()??null:this.flightSchoolStory,
-    tags:this.tags,zonesVisited:this.zones.save(),storedCars:checkpoint?.storedCars??this.storedCars,mapVisibility,buildingSwaps,
+    tags:this.tags,zonesVisited:this.zones.save(),storedCars,mapVisibility,buildingSwaps,
    });
    const number=slot?.number??this.activeSlot,key=checkpointKey(number);
    const current=this.storage.getItem(key);

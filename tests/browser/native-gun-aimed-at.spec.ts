@@ -349,7 +349,10 @@ test('gun aim honors scripted sight, creation type, weapon and decision response
    const flee=p.fleePlayer,origin=flee?.tracked?.origin;
    sim.player.position.y+=1;
    if(flee?.tracked)crowd.stepTrackedFlee(p,flee,flee.tracked,1);
-   const retargetedUp=!!origin&&flee.tracked.origin.y===origin.y+1;
+   const heldAtOne=!!origin&&flee.tracked.origin.y===origin.y;
+   sim.player.position.y+=.25;
+   if(flee?.tracked)crowd.stepTrackedFlee(p,flee,flee.tracked,.01);
+   const retargetedUp=!!origin&&flee.tracked.origin.y===origin.y+1.25;
    const originalPosition={...q};
    q.z-=60;
    if(flee?.tracked)crowd.stepTrackedFlee(p,flee,flee.tracked,0);
@@ -358,7 +361,7 @@ test('gun aim honors scripted sight, creation type, weapon and decision response
    if(flee?.tracked)crowd.stepTrackedFlee(p,flee,flee.tracked,0);
    const stoppedBeyondBoundary=p.flee===0;
    Object.assign(q,originalPosition);
-   const cowerFlight={threatened,cower,screams,safe:flee?.safe,retargetedUp,fleeingAtBoundary,stoppedBeyondBoundary};
+   const cowerFlight={threatened,cower,screams,safe:flee?.safe,heldAtOne,retargetedUp,fleeingAtBoundary,stoppedBeyondBoundary};
    reset();p.actor.player.heading=0;
    crowd.startTrackedPlayerFlee(p,100);
    const switchedThreat=aim(6)&&p.fleePlayer?.safe===60&&!p.gunReact&&screams===0;
@@ -378,7 +381,7 @@ test('gun aim honors scripted sight, creation type, weapon and decision response
   preservesLook:true,
   directFlight:{waitsForSample:true,ignoresSubUnitMotion:true,retargetsVertically:true,nativeTarget:true,ignoresThreatRadius:true,takesAnotherHop:true,looksAround:true,getsTired:true,rests:true,done:true},
   friendlyArmed:{fight:false,flee:false,event:null},groupedAim:false,groupedShot:0,ungroupedShot:15,scriptGroupShot:0,unrelatedShot:15,
-  cowerFlight:{threatened:true,cower:'handscower',screams:0,safe:60,retargetedUp:true,fleeingAtBoundary:true,stoppedBeyondBoundary:true},
+  cowerFlight:{threatened:true,cower:'handscower',screams:0,safe:60,heldAtOne:true,retargetedUp:true,fleeingAtBoundary:true,stoppedBeyondBoundary:true},
   switchedThreat:true,shortScareDoesNotSwitch:true,
  });
 });

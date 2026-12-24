@@ -22,6 +22,10 @@ export interface ScmVehiclePoolHost<Car>{
 }
 export interface ScriptVehiclePlacement{
  x:number;y:number;z:number;
+ /** CCarCtrl::SetCoordsOfScriptCar also positions the wheels on the road. */
+ placeOnRoad?:true;
+ /** CREATE_CAR in a mission waits for collision before road placement. */
+ missionCleanup?:true;
  ground?:{lookup:DeferredScriptGround;baseOffset:number;rejoinRoads:boolean};
 }
 /** What the script said about a car, which answers for it until the browser has built one. */
@@ -33,8 +37,10 @@ export class ScmVehiclePool<Car>{
  private readonly said=new Map<number,ScriptCar<Car>>();
  /** Cars the world may reclaim, including street cars and cars released from mission ownership. */
  private readonly worldOwned=new Set<number>();
- constructor(private readonly host:ScmVehiclePoolHost<Car>,first=1){this.pool=new ScmEntityPool(host,first);}
+ constructor(private readonly host:ScmVehiclePoolHost<Car>,readonly firstHandle=1){this.pool=new ScmEntityPool(host,firstHandle);}
  get count(){return this.pool.count;}
+ get nextHandle(){return this.pool.nextHandle;}
+ advanceTo(handle:number){this.pool.advanceTo(handle);}
  /** The handles the script holds, in the order it was given them. */
  get handles(){return this.pool.handles;}
  /** CREATE_CAR: the handle comes back at once and the car follows. */
@@ -64,6 +70,9 @@ export class ScmVehiclePool<Car>{
  private word(handle:number){const said=this.said.get(handle);requireAsset(said,'Script car handle names nothing.');return said!;}
  /** DOES_VEHICLE_EXIST: a handle the script still holds whose car has not failed and has not gone. */
  exists(handle:number){return this.pool.exists(handle);}
+ /** A released handle may still resolve until the car streams out. */
+ claim(handle:number){this.worldOwned.delete(handle);}
+ scriptOwned(handle:number){return !this.worldOwned.has(handle)&&this.exists(handle);}
  /** The car once its making has settled (CREATE_CHAR_INSIDE_CAR on a car still being built waits for it). */
  async whenSettled(handle:number){await this.pool.whenSettled(handle);return this.entity(handle);}
  /** The browser's own car, once it has built one. */
@@ -111,6 +120,7 @@ export class ScmVehiclePool<Car>{
    const {x,y,z,ground}=said.position,up=said.lift?.(car)??0;
    said.lift=undefined;
    const at:ScriptVehiclePlacement={x,y,z:z+up};
+   if(said.position.placeOnRoad)at.placeOnRoad=true;
    if(ground)at.ground={...ground,baseOffset:ground.baseOffset+up};
    this.host.place(car,at,said.heading);
   });

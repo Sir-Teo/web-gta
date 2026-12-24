@@ -1,3 +1,4 @@
+import {decodeDxt} from './dxt';
 import {readDff} from './dff';
 import {assemblePlayerBody,PLAYER_BODY_PARTS,type PlayerBodyPart} from './assemblePlayerBody';
 import {decodeNamedTextures} from './modelTextures';
@@ -11,11 +12,13 @@ export const PLAYER_CLASSIC_FILES=[...PLAYER_BASE_FILES,'vest.dff','vest.txd','j
 /** The cutscene player's own parts (CClothes::RebuildCutscenePlayer, ConstructPedModel with bCutscenePlayer): PLAYER.IMG's
  * cs_head and cs_hands, skinned to the face's and thumbs' bones, on csplay's 61-bone skeleton (gta3.img). */
 export const PLAYER_CUTSCENE_FILES=['csplay.dff','cs_head.dff','cs_hands.dff'] as const;
+export type PlayerUniform='valet'|'croupier';
+export const uniformFiles=(uniform:PlayerUniform)=>['valet.dff','suit1tr.dff','shoe.dff',uniform+'.dxt1','suit1trblk.dxt1','shoedressblk.dxt1'];
 export type PlayerBodyVariant='normal'|'fat'|'ripped';
 /** Read native body variants with acquired vest, jeans and sneaker options: one of the three bodies whole, or the
  * three blended by CClothesBuilder's ratios (`blendPlayerBody.ts`), skin textures and all. Other clothing slots remain
  * a separate step. */
-export function readPlayerBaseBody(files:ReadonlyMap<string,Uint8Array>,variant:PlayerBodyVariant|PlayerBodyRatios='normal',outfit:'bare'|'vest'|'classic'='bare',cutscene=false,tank?:'black'){
+export function readPlayerBaseBody(files:ReadonlyMap<string,Uint8Array>,variant:PlayerBodyVariant|PlayerBodyRatios='normal',outfit:'bare'|'vest'|'classic'='bare',cutscene=false,tank?:'black',uniform?:PlayerUniform){
  const ratios=typeof variant==='object'?variant:undefined;
  requireAsset(!ratios||[ratios.normal,ratios.fat,ratios.ripped].every(r=>Number.isFinite(r)&&r>=0&&r<=1),'Invalid player body ratios.');
  const clump=ratios?2:{normal:2,fat:1,ripped:0}[variant as PlayerBodyVariant];
@@ -34,11 +37,16 @@ export function readPlayerBaseBody(files:ReadonlyMap<string,Uint8Array>,variant:
  // The cutscene player's head and hands are their cs_ models (CClothesBuilder::PreprocessClothesDesc with bCutscenePlayer).
  const partFile=(name:PlayerBodyPart)=>cutscene&&(name==='head'||name==='hands')?`cs_${name}.dff`:`${name}.dff`;
  const parts=Object.fromEntries(PLAYER_BODY_PARTS.map(name=>[name,read(partFile(name))])) as Record<PlayerBodyPart,ReturnType<typeof readDff>>;
- if(outfit!=='bare')parts.torso=read('vest.dff');
- if(outfit==='classic'){parts.legs=read('jeans.dff');parts.feet=read('sneaker.dff');}
+ // clothes.dat hides the torso under the valet model and overrides the trousers and shoes.
+ if(uniform){
+  parts.torso=read('valet.dff');parts.legs=read('suit1tr.dff');parts.feet=read('shoe.dff');
+ }else{
+  if(outfit!=='bare')parts.torso=read('vest.dff');
+  if(outfit==='classic'){parts.legs=read('jeans.dff');parts.feet=read('sneaker.dff');}
+ }
  const suffix=ratios||variant==='normal'?'':`_${variant}`;
  const bindings={torso:`torso${suffix}`,head:'face',hands:`torso${suffix}`,legs:`legs${suffix}`,feet:'foot'};
- const model=assemblePlayerBody(readDff(bytes(cutscene?'csplay.dff':'player.dff')),parts,bindings);
+ const model=assemblePlayerBody(readDff(bytes(cutscene?'csplay.dff':'player.dff')),parts,uniform?{...bindings,torso:'special'}:bindings);
  if(!ratios)model.warnings.push('One body whole: stat blending is not applied.');
  const slots=[['player_torso.txd',bindings.torso],['player_face.txd',bindings.head],
   ['player_legs.txd',bindings.legs],['player_feet.txd',bindings.feet]];
@@ -52,6 +60,19 @@ export function readPlayerBaseBody(files:ReadonlyMap<string,Uint8Array>,variant:
   const by=(name:string)=>decoded.find(t=>t.name.toLowerCase()===name)!;
   return [blendPlayerTextures(by(raster),by(`${raster}_fat`),by(`${raster}_ripped`),ratios)];
  });
+ if(uniform){
+  // Keep the hands on the blended torso skin. The jacket has its own UV space.
+  const garment=(name:string,file:string,width:number,height:number)=>{
+   const data=decodeDxt(bytes(file+'.dxt1'),width,height,'DXT1');
+   // The Android dictionary uses RGB DXT1, including opaque black in three-colour blocks.
+   for(let i=3;i<data.length;i+=4)data[i]=255;
+   return {name,filter:2,addressU:1,addressV:1,hasAlpha:false,mips:[{width,height,data}]};
+  };
+  textures.push(garment('special',uniform,256,256));
+  textures[2]=garment(bindings.legs,'suit1trblk',128,256);
+  textures[3]=garment(bindings.feet,'shoedressblk',64,64);
+  return {model,textures,variant,playerBody:true as const};
+ }
  const garments: [number,string,string][]=[];
  if(outfit!=='bare')garments.push([0,'vest.txd','vest']);
  if(outfit==='classic')garments.push([2,'jeansdenim.txd','legs'],[3,'sneakerbincblk.txd','sneakerbincblk']);

@@ -144,7 +144,7 @@ test('a clip plays once and the task ends with it; clearing drops it',async()=>{
  const tasks=new PlayerScriptTasks(world),b={...body(),view};
  const step=(dt:number)=>{time+=dt*speed;tasks.step(dt,b);};
  tasks.give({kind:'playAnim',file:'PED',name:'IDLE_chat',loop:false,keepLastFrame:false,seconds:Infinity},b);
- tasks.step(1/30,b);expect(played).toEqual([['idle_chat',Infinity,false,0,false]]);
+ tasks.step(1/30,b);expect(played).toEqual([['idle_chat',Infinity,false,0,false,1,expect.objectContaining({clip:'idle_chat'})]]);
  step(.05);expect(tasks.active).toBe(true);
  // Stopped by SET_CHAR_ANIM_SPEED, the clip holds the task past its length.
  speed=0;step(.2);expect(tasks.active).toBe(true);
@@ -154,9 +154,14 @@ test('a clip plays once and the task ends with it; clearing drops it',async()=>{
  tasks.give({kind:'playAnim',file:'PED',name:'IDLE_chat',loop:true,keepLastFrame:false,seconds:Infinity},b);
  tasks.step(1/30,b);expect(reaction).toBe('idle_chat');
  tasks.clear(b);expect(reaction).toBeUndefined();expect(tasks.active).toBe(false);
- // The seat animation must also leave the view when it has already started.
+ // A reaction carried in from the foot task clears on boarding.
+ tasks.give({kind:'playAnim',file:'PED',name:'IDLE_chat',loop:true,keepLastFrame:false,seconds:Infinity},b);
+ tasks.step(1/30,b);expect(reaction).toBe('idle_chat');
+ tasks.beginRide(view);expect(reaction).toBeUndefined();
+ tasks.step(1/30,{...b,onFoot:false});expect(tasks.active).toBe(false);
+ // A seated clip started during the first riding step survives boarding, then clears on exit.
  tasks.give({kind:'playAnim',file:'PED',name:'SIT_RELAXED',loop:true,keepLastFrame:true,seconds:Infinity},{...b,onFoot:false});
- tasks.step(1/30,{...b,onFoot:false});expect(reaction).toBe('sit_relaxed');
+ tasks.step(1/30,{...b,onFoot:false});tasks.beginRide(view);expect(reaction).toBe('sit_relaxed');
  expect(tasks.step(1/30,b)).toBeUndefined();
  expect(reaction).toBeUndefined();expect(tasks.active).toBe(false);
  // A looped clip goes when the script gives him his next task (CTaskSimpleAnim::MakeAbortable on the command event).
@@ -369,11 +374,14 @@ test('TASK_ENTER_CAR_AS_PASSENGER on the player walks him to the seat\'s door an
  expect(tasks.step(.1,below)).toEqual({kind:'move',yaw:Math.PI/2,walk:true,sprint:false});
  expect(warps).toEqual([0]);
  tasks.step(.5,below);expect(warps).toEqual([0,0]);
- // The normal seek ends after 30 seconds if CJ is still trying to reach the door.
+ // ControlSubTask keeps an in-range seat active past the nominal 30 s seek
+ // timer. Only the timed wrapper can board CJ without reaching the door.
  seated=false;tasks.give({kind:'enterCar',vehicle:3,seat:0,seconds:Number.POSITIVE_INFINITY},body());
  expect(tasks.step(29,body())?.kind).toBe('move');
- expect(tasks.step(1,body())?.kind).toBe('hold');
- expect(tasks.active).toBe(false);expect(warps).toEqual([0,0]);
+ expect(tasks.step(2,body())?.kind).toBe('move');
+ expect(tasks.active).toBe(true);expect(warps).toEqual([0,0]);
+ expect(tasks.step(.1,body(5.8,0))).toEqual({kind:'hold'});
+ expect(warps).toEqual([0,0,0]);
 });
 
 test('player partner-chat math uses the ped origin above his feet and clearing drops the reciprocal state',()=>{
@@ -501,4 +509,22 @@ test('a player patrol starts beside its nearest leg, plays the waypoint clip and
  tasks.step(.1,at(10,-10));
  expect(tasks.active).toBe(true);
  tasks.step(1.1,at(10,-10));expect(tasks.active).toBe(false);
+});
+
+test('scripted root motion reaches collision movement in actor space only on foot',()=>{
+ let reaction:string|undefined;
+ const view={hasReaction:()=>true,installReactions:()=>{},playReaction:(name:string)=>{reaction=name;},
+  clearReaction:()=>{reaction=undefined;},get reactionName(){return reaction;},reactionDuration:()=>1,
+  reactionProgress:0,scriptedReactionMotion:()=>({x:.25,y:.5})};
+ for(const onFoot of [false,true])for(const lockX of [false,true]){
+  const tasks=new PlayerScriptTasks(world),b={...body(0,0,Math.PI/2),view,onFoot};
+  tasks.give({kind:'playAnim',file:'PED',name:'WALK',loop:false,keepLastFrame:false,seconds:Infinity,lockX,lockY:true},b);
+  const action=tasks.step(1/30,b);
+  if(onFoot&&lockX){
+   expect(action?.kind).toBe('slide');
+   if(action?.kind==='slide'){
+    expect(action.shift.x).toBeCloseTo(.5);expect(action.shift.z).toBeCloseTo(.25);
+   }
+  }else expect(action?.kind).toBe('hold');
+ }
 });

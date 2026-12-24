@@ -43,7 +43,7 @@ DETACH_CHAR_FROM_CAR also preserves that origin and heading during the rebuild a
 ped that is not attached. Rendering, normal task-event arbitration, saved-weapon restoration,
 the full native attachment/turret system and general asynchronous entity identity remain partial.
 The dive inherits the [existing animation integration limits](SCRIPT_DIVE_MOTION.md).
-These changes do not establish full CASINO1 completion or native attachment parity.
+A later [assisted CASINO1 replay](FENDER_KETCHUP.md) passed. Native attachment parity remains unverified.
 
 Eight new unit checks cover padded/tilted footprints, native side and velocity selection,
 the original CASINO1 instruction, turn-before-detach, exact rebuild placement, task status,

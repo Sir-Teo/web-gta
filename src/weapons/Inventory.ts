@@ -193,17 +193,32 @@ export class WeaponInventory {
   if(this.selected===id)this.select(0);
   this.releaseWeapon(id);return true;
  }
- /** CPed::SetAmmo (SET_CHAR_AMMO) on a weapon the player holds: the total becomes `total` (a clip's worth loaded, the
-  * rest in reserve). Nothing for a weapon he does not have. */
+ /** CPed::SetAmmo and GrantAmmo address the weapon slot. Use the
+  * named weapon when a debug loadout holds several in one slot. */
+ private ammoWeapon(id:number){
+  return this.owned.has(id)?id:this.inSlot(this.slotOf(id));
+ }
+ /** SET_CHAR_AMMO (Android arm64 0x58de1c). Raising the total cannot
+  * refill a partially spent clip. Lowering it caps the loaded rounds. */
+ setScriptAmmo(weapon:number,total:number){
+  const id=this.ammoWeapon(weapon);
+  if(!id)return false;
+  const a=this.ammo.get(id)!;
+  const count=Math.max(0,Math.min(99999,Math.trunc(total)));
+  a.clip=Math.min(a.clip,count);a.reserve=count-a.clip;
+  return true;
+ }
+ /** Explicit restocks and loadout setup also load the magazine. */
  setTotalAmmo(id:number,total:number){
   if(!this.owned.has(id)||id===0)return false;
   const t=Math.max(0,Math.min(99999,Math.trunc(total))),clip=Math.min(this.magazine(id),t);
   this.ammo.set(id,{clip,reserve:t-clip});return true;
  }
  /** CPed::GrantAmmo (ADD_AMMO_TO_CHAR) on a weapon the player holds: the total goes up by `amount`. */
- grantAmmo(id:number,amount:number){
+ grantAmmo(weapon:number,amount:number){
+  const id=this.ammoWeapon(weapon);if(!id)return false;
   // Only m_TotalAmmo grows (to 99999): the rounds go to the reserve and the clip is left as it is.
-  const a=this.ammo.get(id);if(!a||!this.owned.has(id)||id===0)return false;
+  const a=this.ammo.get(id)!;
   if(!this.magazine(id))return this.setTotalAmmo(id,a.clip+a.reserve+amount);
   a.reserve=Math.max(0,Math.min(99999-a.clip,a.reserve+Math.trunc(amount)));return true;
  }

@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stageGroveStreet} from './freeRoam';
 /** BREAK_OBJECT (SWEET2's bottles, DECON's portakabins, WUZI5's padlock): the object goes to g_breakMan in pieces from its model's
  * breakable plugin and is hidden without collision, so HAS_OBJECT_BEEN_DAMAGED holds. The pieces come from any
  * break of a script object, which used to only hide it. */
@@ -101,4 +101,36 @@ test('Gray Imports keypad can be hit at the original warehouse',async({page})=>{
   if(!objects.hasBeenDamaged(handle)&&sight?.scriptObject===handle)g.fireAt(point.x,point.y,point.z);
   return {damage:objects.hasBeenDamaged(handle),sight,p};
  },keypad),{timeout:12000}).toMatchObject({damage:true});
+});
+
+test('one shotgun blast damages the CAT2 ATM per pellet without smashing it in a single impact',async({page})=>{
+ test.setTimeout(150000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await stageGroveStreet(page);
+ const atm=await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.state().player.position,r=g.missionForProfiling().runtime;
+  const point={x:p.x,y:p.y+.78,z:p.z-3.4};
+  const o=r.game.objects.create('KMB_ATM3',{x:point.x,y:-point.z,z:point.y-.12},{external:false,missionCleanup:false});
+  r.world.givePedWeapon(1,25,2);r.world.setPedCurrentWeapon(1,25);
+  return {point,handle:o.handle,effect:o.colDamageEffect,health:o.health};
+ });
+ expect(atm).toMatchObject({effect:20,health:1000});
+ await expect.poll(()=>page.evaluate(({point})=>{
+  const g=(window as any).__game,p=g.state().player.position;
+  return g.rayBetween({...p,y:p.y+1.3},{...point,z:point.z-1})?.scriptObject;
+ },atm),{timeout:30000}).toBe(atm.handle);
+ const blast=async()=>{
+  await expect.poll(()=>page.evaluate(({point})=>(window as any).__game.fireAt(point.x,point.y,point.z),atm),{timeout:6000}).toBe(true);
+  return page.evaluate(({handle})=>{
+   const o=(window as any).__game.missionForProfiling().runtime.game.objects.at(handle);
+   return {health:o.health,visible:o.visible,collision:o.usesCollision,weapon:o.lastWeaponDamage};
+  },atm);
+ };
+ const first=await blast();
+ expect(first).toMatchObject({visible:true,collision:true,weapon:25});
+ expect(first.health).toBeGreaterThan(0);expect(first.health).toBeLessThan(850);
+ expect((1000-first.health)%50).toBe(0);
+ expect(await blast()).toMatchObject({health:0,visible:false,collision:false,weapon:25});
 });

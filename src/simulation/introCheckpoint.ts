@@ -2,11 +2,17 @@ import {STAT_CITY_UNLOCKED,STAT_MISSION_ATTEMPTS,STAT_MISSIONS_PASSED,STAT_PROGR
 import {BLIP_CONTACT_POINT,BLIP_COORD,BLIP_DISPLAY_BLIPONLY,BLIP_DISPLAY_BOTH} from '../engine/ScmRadar';
 import type {ScmRuntime} from '../engine/ScmRuntime';
 import {requireAsset} from '../assets/binary';
+import {parkedSwitches,readParkedSwitches} from './parkedCarCheckpoint';
+import {pendingPhoneAge,restorePhoneTimer} from './phoneCheckpoint';
 import {captureTerritory,readTerritory,restoreTerritory,restoreTerritoryIncome,type TerritoryCheckpoint} from './territoryCheckpoint';
 
 // MAIN's one-time calls and mission conditions are independent of the main pass counter.
 // Only named flags can reach the runtime. Never interpret a save field as a script address.
 const OG_LOC_DRIVE=10816;
+// CPRACE case zero is the only course available before the countryside.
+// Its selector reads script globals and its records also appear in CStats.
+const LOWRIDER_POSITION=8840,LOWRIDER_TIME=8960;
+const STAT_LOW_RIDER_POSITION=258,STAT_LOW_RIDER_TIME=259;
 const OPENING_FLAGS={
  ryderFailed:6056,dobermanIntro:9652,dobermanTurf:9656,homeInvasionTutorial:11520,
  ogLocSkipHelp:10820,grayImportsDrive:26812,maddDoggDrive:27608,greenSabreDrive:21152,
@@ -26,9 +32,13 @@ export interface IntroCheckpoint {
  flags?:OpeningFlag[];
  swimmingLesson?:number;
  ogLocDrive?:1|2;
+ lowriderRace?:{position:number;seconds:number};
  stage?:1|2|3|4|5|6|7|8|9|10|11|12|13|14;
  attempts?:number;
  lastPassed?:string;
+ parked?:ReturnType<typeof parkedSwitches>;
+ phoneTimerAge?:number;
+ missionPassedAge?:number;
  territory?:TerritoryCheckpoint;
  streetRespect?:number;
  ryder?:1|2|3;
@@ -100,7 +110,7 @@ export function hasIntroStoryProgress(runtime:ScmRuntime){
 
 export function readIntroCheckpoint(value:unknown):IntroCheckpoint|undefined{
  if(!value||typeof value!=='object')return;
- const {stage,ryder,smoke,loc,crash,attempts,lastPassed,ogLocDrive:drive,tutorial,passes,progress,respect,flags,swimmingLesson,streetRespect,territory}=value as Partial<IntroCheckpoint>;
+ const {stage,ryder,smoke,loc,crash,attempts,lastPassed,ogLocDrive:drive,lowriderRace,tutorial,passes,progress,respect,flags,swimmingLesson,streetRespect,territory}=value as Partial<IntroCheckpoint>;
  const completed=stage===undefined?1:stage;
  const turf=completed>=10?readTerritory(territory):undefined;
  if(completed>=10&&(!crash||!turf))return;
@@ -151,6 +161,21 @@ export function readIntroCheckpoint(value:unknown):IntroCheckpoint|undefined{
   ...(kept.length?{flags:kept}:{}),
   ...(ryder?{ryder}:{}),...(smoke?{smoke}:{}),...(loc?{loc}:{}),...(crash?{crash}:{}),
  };
+ const parked=readParkedSwitches((value as Partial<IntroCheckpoint>).parked);
+ if(parked)saved.parked=parked;
+ // Legacy slots lack both ages. A bad optional timer must not discard story progress.
+ for(const name of ['phoneTimerAge','missionPassedAge'] as const){
+  const age=(value as Partial<IntroCheckpoint>)[name];
+  if(typeof age==='number'&&Number.isInteger(age)&&age>=0&&age<=0xffffffff)saved[name]=age;
+ }
+ // Older checkpoints kept the win flag alone. Never infer a record from
+ // that flag or grant a win from a record. This course has six entrants.
+ if(completed>=9&&lowriderRace){
+  const {position,seconds}=lowriderRace;
+  if(Number.isInteger(position)&&position>=1&&position<=6&&(position===1)===kept.includes('raceWon')&&
+     Number.isInteger(seconds)&&seconds>=0&&seconds<=Math.floor(0x7fffffff/1000))
+   saved.lowriderRace={position,seconds};
+ }
  // MAIN 92937–93462 advances the swimming lesson after each card, from zero through seven.
  if(typeof swimmingLesson==='number'&&Number.isInteger(swimmingLesson)&&swimmingLesson>=1&&swimmingLesson<=7)saved.swimmingLesson=swimmingLesson;
  if(typeof attempts==='number'&&Number.isInteger(attempts)&&attempts>0&&attempts<=0x7fffffff)saved.attempts=attempts;
@@ -159,7 +184,7 @@ export function readIntroCheckpoint(value:unknown):IntroCheckpoint|undefined{
 }
 
 /** Capture the opening mission milestones, not live threads or entity handles. */
-export function captureIntroCheckpoint(runtime:ScmRuntime,scriptedSave:boolean,nextAttackMs?:number){
+export function captureIntroCheckpoint(runtime:ScmRuntime,scriptedSave:boolean,nextAttackMs?:number,nowMs?:number){
  const g=scriptGlobals(runtime);
  // PSAVE1 temporarily sets ONMISSION while its save menu is open.
  if(runtime.game.alreadyRunningAMissionScript||(!scriptedSave&&runtime.playerOnAMission()))return;
@@ -168,6 +193,9 @@ export function captureIntroCheckpoint(runtime:ScmRuntime,scriptedSave:boolean,n
  const crash=g.getInt32(456*4,true);
  const race=g.getInt32(457*4,true),finale=g.getInt32(458*4,true);
  const badlands=g.getInt32(1972,true);
+ // The short format cannot represent Wang Cars progression or the
+ // modification shop unlock. Keep those in the full campaign snapshot.
+ if(g.getInt32(544*4,true)>0||g.getInt32(1499*4,true)===1)return;
  // Sweet's counter stops at nine. The two finale missions and the
  // Angel Pine contact have separate counters. Never roll a later save
  // back to the first Catalina contact.
@@ -181,7 +209,11 @@ export function captureIntroCheckpoint(runtime:ScmRuntime,scriptedSave:boolean,n
  const flags:OpeningFlag[]=flagNames.filter(key=>g.getInt32(OPENING_FLAGS[key],true)===1);
  // CRASH_1 sets one pending event bit. Other events share this word.
  if(g.getUint32(1624,true)&1)flags.push('denisePending');
- return readIntroCheckpoint({flags,swimmingLesson:g.getInt32(248*4,true),attempts:stats.get(STAT_MISSION_ATTEMPTS),lastPassed:runtime.game.missionPassedKey,
+ return readIntroCheckpoint({flags,parked:parkedSwitches(runtime.game.carGenerators,nowMs),
+  phoneTimerAge:nowMs===undefined?undefined:pendingPhoneAge(g,nowMs),
+  missionPassedAge:nowMs===undefined?undefined:runtime.game.missionPassedAge(nowMs),
+  swimmingLesson:g.getInt32(248*4,true),attempts:stats.get(STAT_MISSION_ATTEMPTS),lastPassed:runtime.game.missionPassedKey,
+  lowriderRace:{position:g.getInt32(LOWRIDER_POSITION,true),seconds:g.getInt32(LOWRIDER_TIME,true)},
   ogLocDrive:g.getInt32(OG_LOC_DRIVE,true),crash:crash||undefined,streetRespect:stats.get(68),
   territory:stage>=10?captureTerritory(runtime,nextAttackMs):undefined,stage:stage===1?undefined:stage,ryder:ryder||undefined,smoke:smoke||undefined,loc:loc||undefined,
   tutorial:g.getInt32(65*4,true),passes:stats.get(STAT_MISSIONS_PASSED),
@@ -193,6 +225,9 @@ function checkpointUnlocks(runtime:ScmRuntime,mission:number|'MAIN',source:reado
  return source.flatMap(([from,to])=>runtime.readMissionInstructions(mission,from,to).flatMap(({name,parameters:p})=>{
   const [a,b,c,d,e]=p;
   if(name==='REMOVE_BLIP'&&a.type===2&&typeof a.value==='number')return [];
+  if(name==='DEACTIVATE_GARAGE'&&typeof a.value==='string'){
+   const name=a.value;return [()=>runtime.game.garages.deactivate(name)];
+  }
   if(name==='SWITCH_ENTRY_EXIT'&&typeof a.value==='string'&&(b.value===1||b.value===0)){
    const door=a.value,enabled=b.value===1;return [()=>runtime.world?.switchEntryExit?.(door,enabled)];
   }
@@ -246,7 +281,7 @@ function checkpointUnlocks(runtime:ScmRuntime,mission:number|'MAIN',source:reado
  * owned by the opening tail (284911–285055), then apply INTRO1's permanent changes (473504–473574). */
 export function restoreIntroCheckpoint(runtime:ScmRuntime,saved:IntroCheckpoint,nowMs=0){
  const stage=saved.stage??1;
- const openingDoors=checkpointUnlocks(runtime,2,[[283524,283927]]);
+ const openingDoors=checkpointUnlocks(runtime,2,[[283524,283993]]);
  const unlocks=stage>=2?checkpointUnlocks(runtime,12,[[491662,491807],[491829,492687],[492863,492885],[492899,492989]]):undefined;
  const sweetUnlocks=stage>=3?checkpointUnlocks(runtime,13,[[509396,509424],[509618,509798]]):undefined;
  const hoodUnlocks=stage>=4?checkpointUnlocks(runtime,14,[[526805,526835]]):undefined;
@@ -292,6 +327,8 @@ export function restoreIntroCheckpoint(runtime:ScmRuntime,saved:IntroCheckpoint,
  put(65,saved.tutorial);put(448,Math.min(stage,2));put(452,Math.min(9,Math.max(0,stage-2)));put(458,Math.min(2,Math.max(0,stage-11)));
  if(saved.attempts!==undefined)stats.set(STAT_MISSION_ATTEMPTS,saved.attempts);
  runtime.game.missionPassedKey=saved.lastPassed;
+ if(saved.missionPassedAge!==undefined)runtime.game.restoreMissionPassedAge(nowMs,saved.missionPassedAge);
+ if(saved.phoneTimerAge!==undefined)restorePhoneTimer(g,nowMs,saved.phoneTimerAge);
  stats.set(STAT_MISSIONS_PASSED,saved.passes);
  stats.set(STAT_PROGRESS_MADE,saved.progress);
  stats.set(STAT_RESPECT_MISSION,saved.respect);
@@ -314,6 +351,13 @@ export function restoreIntroCheckpoint(runtime:ScmRuntime,saved:IntroCheckpoint,
  for(const unlock of mainUnlocks)unlock();
  if(saved.crash===2){clear(438);put(438,0);}
  else if(flags.has('crashContact'))contact(62883,438,477,444);
+ if(saved.lowriderRace){
+  const {position,seconds}=saved.lowriderRace;
+  g.setInt32(LOWRIDER_POSITION,position,true);
+  g.setInt32(LOWRIDER_TIME,seconds,true);
+  stats.set(STAT_LOW_RIDER_POSITION,position);
+  stats.set(STAT_LOW_RIDER_TIME,seconds);
+ }
  if(flags.has('raceWon')){
   // The Los Santos story race is CPRACE case 0. Its first win also
   // consumes the one-time progress award and counts toward the race total.
@@ -403,4 +447,14 @@ export function restoreIntroCheckpoint(runtime:ScmRuntime,saved:IntroCheckpoint,
   }
  }else if(saved.tutorial===2)runtime.start(94414); // INTROST recreates INT once CJ goes outside.
  else contact(61770,439,465,443);
+ for(const [slot,model,count,owned,waitFar,remaining] of saved.parked??[]){
+  const generator=runtime.game.carGenerators.generators[slot];
+  if(!generator?.used||generator.iplId||generator.modelId!==model)continue;
+  generator.generateCount=count;
+  generator.playerHasAlreadyOwnedCar=owned;
+  if(remaining!==undefined){
+   generator.nextGenTime=(nowMs+remaining)>>>0;
+   generator.waitUntilFarFromPlayer=!!waitFar;
+  }
+ }
 }

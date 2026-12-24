@@ -17,3 +17,18 @@ test('rotated chassis axes and COM remain world-aligned rather than body-local',
   const s=sampleNativeChassis(body);expect(s.right.z).toBeCloseTo(1,6);expect(s.direction.x).toBeCloseTo(1,6);expect(s.centerOfMass.z).toBeCloseTo(.5,5);
   body.setLinvel({x:50,y:0,z:0},true);expect(s.linear.x).toBe(0);
 });
+
+test('only the tow link can sample a kinematic chassis held by a script',()=>{
+  world=new RAPIER.World({x:0,y:0,z:0});
+  const rotation=new Quaternion().setFromAxisAngle(new Vector3(0,1,0),Math.PI/2);
+  const cab=world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setRotation(rotation));
+  world.createCollider(RAPIER.ColliderDesc.cuboid(1,1,2).setMass(2000),cab);world.step();
+  expect(()=>sampleNativeChassis(cab)).toThrow(/dynamic body/);
+  const held=sampleNativeChassis(cab,'tow');
+  expect(held.forward.x).toBeCloseTo(-1);expect(held.forwardSpeed).toBeCloseTo(0);
+  expect(held.direction.z).toBeCloseTo(-1);expect(cab.isKinematic()).toBe(true);
+  const wall=world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+  expect(()=>sampleNativeChassis(wall,'tow')).toThrow(/dynamic body/);
+  cab.setBodyType(RAPIER.RigidBodyType.Dynamic,true);
+  expect(sampleNativeChassis(cab).forward).toEqual(held.forward);
+});

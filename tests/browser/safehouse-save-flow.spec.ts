@@ -870,11 +870,22 @@ test('DESERT4 opens the Verdant Meadows offer and ownership survives through the
   g.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,x,y,floor);
  },salePosition);
  await standAtSale();
+ const arrivalTime=await page.evaluate(()=>(window as any).__game.gameTimeMs());
+ // Stay through more than one six-frame collection cycle before accepting the price.
+ await page.waitForFunction(t=>(window as any).__game.gameTimeMs()>t+500,arrivalTime);
+ expect(await purchaseState()).toEqual({cash:180000,locked:true,spent:0,sale:true,school:0});
+ await page.keyboard.press('Tab');
+ const unlockedGarages=()=>page.evaluate(()=>{
+  const {garages}=(window as any).__game.missionForProfiling().runtime.game.garages;
+  return ['CN2GAR2','DHANGAR'].filter(name=>garages.some((garage:any)=>garage.name.toUpperCase()===name&&!garage.inactive));
+ });
  const owned={cash:100000,locked:false,spent:80000,sale:false,school:1};
  await expect.poll(purchaseState,{timeout:15000}).toEqual(owned);
+ expect(await unlockedGarages()).toEqual(['CN2GAR2','DHANGAR']);
  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).ownedProperties)).toEqual([['3411,20245',80000]]);
  await page.reload();await play(page);await atAirstrip();
  expect(await purchaseState()).toEqual(owned);
+ expect(await unlockedGarages()).toEqual(['CN2GAR2','DHANGAR']);
  expect(await storyStage()).toBe(4);
  expect(await offerBlips()).toEqual([]);
  await startOffer();
@@ -922,6 +933,7 @@ test('DESERT4 opens the Verdant Meadows offer and ownership survives through the
  expect([saved.location.x,saved.location.y,saved.location.z]).toEqual(point.respawn);
 
  await page.reload();await play(page);await inSafehouse();
+ expect(await unlockedGarages()).toEqual(['CN2GAR2','DHANGAR']);
  const position=await page.evaluate(()=>(window as any).__game.state().player.position);
  expect(Math.hypot(position.x-point.respawn[0],position.z+point.respawn[1])).toBeLessThan(.35);
  expect(position.y).toBeCloseTo(9,1);

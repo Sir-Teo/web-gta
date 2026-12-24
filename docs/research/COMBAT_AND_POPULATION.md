@@ -231,6 +231,18 @@ At one star an unarmed player draws nightstick pursuit rather than gunfire, incl
 
 Surviving ordinary bullet hits use a native hit reaction without forcing a knockdown. Explosions, melee and lethal hits retain knockdown/death behavior. Gun damage uses weapon damage without the unsupported universal ×3 multiplier; the existing melee multiplier remains. Civilians flee the remembered incident location. Punches now reduce health using the existing browser unarmed damage value (15), which remains approximate.
 
+### Held weapon lighting and visibility
+
+[CVisibilityPlugins::RenderWeaponPedsForPC](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/VisibilityPlugins.cpp#L1005-L1054)
+sets up each pedestrian's lighting before drawing the weapon clump. The browser previously
+drew the weapon without lighting. The player's hands, standing pedestrians and seated shooters
+now use the owner's ambient light, contact shading and nearby lights on the held model.
+The web renderer also applies the owner's scorch and fade values when equipping or changing
+weapons. This prevents a fully visible weapon appearing before a streaming pedestrian fades
+in. The fade is a browser adaptation. The exact PC draw order and brightness still need a
+frame comparison. [On-foot checks](../../tests/browser/held-weapon-lighting.spec.ts) and
+[passenger checks](../../tests/browser/driveby-foot-source.spec.ts) inspect the materials.
+
 ## References and limits
 
 Pinned gta-reversed revision `0076f9017b4aeef7433957ac2bd8b6988e9df166`:
@@ -782,7 +794,7 @@ Explosions used authored radii and damage (7 to 12 units, 140 to 220 health) wit
 - **Vehicles.** 1100 damage at full strength, so a car inside half a grenade's radius is destroyed and can set off its neighbours. The push is only a turn force at the nearest point of the vehicle's bounding box, scaled by min(1, mass / 3000); the exploding vehicle itself takes a fifth.
 - **Props.** A static prop unfreezes when the force exceeds its uproot limit; otherwise it takes a token ObjectDamage of the falloff. Moving props are pushed and spun about half their bounding radius above their centre, and take ObjectDamage of 300 x falloff. Causes-explosion props such as petrol pumps set off an object explosion of their own.
 
-Known differences: the pedestrian push slides the kinematic ped rather than launching it, and the player is not pushed. `CVehicle::InflictDamage` is a stub, so vehicles take the damage through the existing damage path. Radius growth, point lights, creeping fires and the bomb timer are not reproduced. Hydrant and glass responses are not wired.
+Known differences: the pedestrian push slides the kinematic ped. An unprotected player receives blast force. [Explosion protection](FINALE_ESCAPE.md) blocks both the impulse and the damage. `CVehicle::InflictDamage` is a stub, so vehicles take the damage through the existing damage path. Radius growth, point lights and the bomb timer are not reproduced. Hydrant and glass responses are not wired.
 
 Verification: unit tests cover the parameters, falloff, and the ped, object and vehicle responses. A browser test sets off a grenade beside the Greenwood: the car is wrecked, a civilian three metres away dies, and a black bag by the house is thrown loose and smashed. The weapon, aircraft, FX, combat audio and vehicle life browser tests pass.
 
@@ -790,7 +802,7 @@ Verification: unit tests cover the parameters, falloff, and the ped, object and 
 
 Flame hazards were authored: a fixed radius that dealt 12 health every half second to anything inside, with a separate seven-second burn list. Fires now follow the reversed `CFire` and `CFireManager` (`combat/nativeFire.ts`).
 
-- **Pool and lifetime.** Up to 60 fires, each at a world position or on a ped, the player, or a vehicle. World fires burn their time times 1 to 1.3; peds burn 7 to 8 seconds, the player 2.333 seconds and vehicles 3 to 4. When the time runs out a fire loses one strength step and gains 7 more seconds, going out at strength 1. Fires beyond 60 units of the camera go out.
+- **Pool and lifetime.** Up to 60 fires, each at a world position or on a ped, the player, or a vehicle. World fires burn their time times 1 to 1.3; peds burn 7 to 8 seconds, the player 2.333 seconds and vehicles 3 to 4. When the time runs out a fire loses one strength step and gains 7 more seconds, going out at strength 1. Ordinary fires begin to die down at 60 horizontal units from the player by default.
 - **Farm objects.** The iOS `CFire::ProcessFire` path at `0x10023ca30` rolls once in four updates, then applies `24 × timeStep` damage within three units. `CObject::ObjectFireDamage` at `0x1002d9820` handles grass plants and greenhouses. TRUTH2 requests `TRUTHSFARM.ipl`, and the game streams the original 44 plants. At zero health the plant shows its damaged atomic, which the mission reads to remove its radar marker. Plant damage follows the placement across streamed windows and clears when the farm is unloaded.
 - **Spread.** A fire sets the player alight within the square root of 1.2 units, and one frame in 32 it lights vehicles within 2 units. A fire at strength 2 or less absorbs a random weak fire within 3.5 units, gaining a strength step. Effects follow strength: `fire`, `fire_med` and `fire_large`, and move with a burning target.
 - **Damage.** Burning peds and the player lose 0.5 health per native frame (`CTaskComplexOnFire::ComputeFireDamage`); burning vehicles take 1.2 per frame. A ped that burns to death keeps its fire, a unit lower, until the fire burns out or the body is removed.
@@ -818,7 +830,9 @@ A responding fire engine reroutes when its target is being extinguished, not
 when it has already gone out. It reaches the old drive target, skips spraying,
 then looks for another active fire.
 
-Known differences: `CCreepingFire` is not ported because its status table starts at zero, so it never starts a fire; the flamethrower's one-in-three creeping attempt therefore does nothing, as natively. A water shot that reaches a burning ped puts its fire out, standing in for the retail damage response. Fire shadows, coronas and point lights are not reproduced. The removal distance uses the player as the camera.
+[Ground fire spread](FINALE_ESCAPE.md) uses the wrapped cooldown grid, placement checks and mission limits. The survivor of a merge moves toward the absorbed fire and takes the lower generation count.
+
+A water shot that reaches a burning ped puts its fire out, standing in for the retail damage response. Fire shadows, coronas and point lights are not reproduced. The removal distance uses the player as the camera.
 
 Verification: unit tests cover start times, the pool limit, burn-out and strength steps, player and vehicle ignition, merging, water and the blast fire count. A browser test sets off a molotov at CJ's feet: world fires start, a civilian four metres away burns, and CJ loses health standing in the fire. The weapon, FX, combat audio, explosion and vehicle life browser tests pass.
 

@@ -3,6 +3,7 @@
 import type {ScmInstruction} from '../assets/scm';
 import type {ScmThread} from './ScmThread';
 import {requireScmWorldAdapter as world,SCM_GAME_COMMANDS} from './ScmGameCommands';
+import {STAT_MAX_HEALTH} from './ScmGameState';
 import {scmOpcode} from './scmOpcodes';
 
 type Adjustment=(thread:ScmThread,op:ScmInstruction)=>void;
@@ -11,8 +12,8 @@ export type MissionOrderRules=ReadonlyMap<number,Adjustment>;
 // Only enable relative offsets for the exact source block they were compared
 // against. This is the same FNV-1a fingerprint used for the save layout.
 const fingerprints=new Map([
- [17,695818304],[27,1486268816],[29,66724934],
- [35,3668635553],[39,1920043739],[59,1118325555],[73,3888883815],
+ [2,605088348],[17,695818304],[27,1486268816],[29,66724934],
+ [35,3668635553],[37,160741538],[39,1920043739],[57,289747072],[59,1118325555],[73,3888883815],
  [77,3024653884],[84,1541361324],[88,2126791197],
  [91,227493157],[92,1172417057],[97,36374605],[113,3855014807],[128,1857047247]
 ]);
@@ -38,6 +39,17 @@ export function androidMissionOrders(id:number,block:Uint8Array):MissionOrderRul
   });
  }
  switch(id){
+  // INTRO, the two motel recoveries and roof in LA1FIN1, and WUZI4's
+  // closing recovery. Android reads stat 24 immediately before healing CJ.
+  // Keep SET_CHAR_HEALTH's player cap and leave unrelated health writes alone.
+  case 2:case 37:case 57:
+   for(const at of id===2?[9080]:id===37?[19168,22870,31894]:[16032]){
+    rules.set(at,(t,i)=>{
+     if(i.name!=='SET_CHAR_HEALTH'||!t.host?.game)return;
+     i.parameters[1]={type:1,value:Math.trunc(t.host.game.stats.get(STAT_MAX_HEALTH))};
+    });
+   }
+   break;
   case 17: // SWEET4 crew. The separate mobile decision-maker reset is checkpoint-only.
    before(298,'RETURN','SET_CHAR_HEALTH',394,200);
    before(443,'RETURN','SET_CHAR_HEALTH',401,200);

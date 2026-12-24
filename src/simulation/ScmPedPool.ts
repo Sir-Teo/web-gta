@@ -1,3 +1,4 @@
+import type {BikeKnockOffMode} from '../engine/bikeKnockOffMode';
 import type {EntryExit} from '../world/nativeEntryExits';
 import {requireAsset} from '../assets/binary';
 import type {ScriptGroundPosition} from './fixedGround';
@@ -30,7 +31,7 @@ export interface ScmPedPoolHost<Ped>{
  /** The same, with the occupation the game would have chosen for that car, which is what the random forms ask. */
  spawnRandomInCar(vehicle:number,seat:number|'driver'):Promise<Ped|undefined>;
  /** CPed::AttachPedToEntity: the ped rides on the car at an offset in the car's own axes rather than in a seat. */
- spawnOnCar(pedType:number,model:number|string,vehicle:number,offset:{x:number;y:number;z:number},turret?:number):Promise<Ped|undefined>;
+ spawnOnCar(pedType:number,model:number|string,vehicle:number,offset:{x:number;y:number;z:number},turret?:number,angleLimit?:number):Promise<Ped|undefined>;
  /** Place the ped's feet, with any pending ground lookup kept across model loading. */
  place(ped:Ped,position:ScriptPedPlacement):void;
  setHeading(ped:Ped,degrees:number):void;
@@ -52,6 +53,7 @@ export interface ScmPedPoolHost<Ped>{
  /** CPed::GiveWeapon on a body built again (in or out of a car): the weapon the ped held. */
  giveWeapon?(ped:Ped,weaponType:number,ammo:number):void;
  weaponOf?(ped:Ped):{type:number;ammo:number}|undefined;
+ weaponSlot?(type:number):number|undefined;
  /** The rest of CPed the browser holds on the body, read off the old one and handed to the one built again: its
   * m_acquaintance (SET_CHAR_RELATIONSHIP's edits) and its decision maker. */
  carried?(ped:Ped):unknown;
@@ -66,6 +68,7 @@ export interface ScmPedPoolHost<Ped>{
 interface ScriptPed{pedType:number;model?:number|string;position:{x:number;y:number;z:number};heading:number;health:number;maxHealth:number;dead:boolean;
  /** The handle outlives both the walking model and its replacement in a vehicle. */
  area?:number;
+ bikeKnockOffMode?:BikeKnockOffMode;
  door?:EntryExit;
  /** The car the ped rides in, once a script has put it in one. */
  ride?:{vehicle:number;seat:number|'driver';offset?:{x:number;y:number;z:number}};
@@ -75,13 +78,14 @@ interface ScriptPed{pedType:number;model?:number|string;position:{x:number;y:num
  animGroup?:string;
  /** CPed::bKeepTasksAfterCleanUp (SET_CHAR_KEEP_TASK). */
  keepTask?:boolean;
- randomDriver?:boolean;
  populationOwned?:boolean;
  /** What the script set on the ped that the browser keeps on its body, so that the body built when the ped gets in or
   * out of a car carries it on: CPed is one object in SA, in its car or out of it. */
  accuracy?:number;shootingRate?:number;invulnerable?:boolean;proofs?:ScmPedProofs;
  /** The weapon GIVE_WEAPON_TO_CHAR gave it (a browser ped carries one), which it still holds out of the car. */
  weapon?:{type:number;ammo:number;holstered?:boolean};
+ /** An empty record also remembers an unarmed ped. Reattaching does not overwrite this selection. */
+ beforeAttachment?:{weapon?:ScriptPed['weapon']};
  /** Body state waiting for the latest seat or foot model to arrive. */
  carried?:unknown;
 }
@@ -99,11 +103,10 @@ export class ScmPedPool<Ped>{
  /** The handles the script holds, in the order it was given them. */
  get handles(){return this.pool.handles;}
  /** CREATE_CHAR and its random forms: the handle comes back at once and the ped follows. */
- create(pedType:number,model:number|string,position:{x:number;y:number;z:number}){
+ create(pedType:number,model:number|string,position:{x:number;y:number;z:number},area=this.host.currentArea?.()??0){
   requireAsset([position.x,position.y,position.z].every(Number.isFinite),'Invalid script ped placement.');
   // CREATE_CHAR in a shop (e.g. JFUD) relies on the current interior. Snapshot
   // it now, before model streaming or a later SET_AREA_VISIBLE changes it.
-  const area=this.host.currentArea?.()??0;
   const handle=this.pool.create(()=>this.host.spawn(pedType,model,{...position}));
   this.said.set(handle,{pedType,model,position:{...position},heading:0,health:DEFAULT_PED_HEALTH,maxHealth:DEFAULT_PED_HEALTH,dead:false});
   if(area!==0)this.setArea(handle,area);
@@ -137,7 +140,7 @@ export class ScmPedPool<Ped>{
   const said=this.said.get(handle);
   if(!this.borrowed.has(handle)||!said)return false;
   said.ride=undefined;said.position={...at};
-  this.rebuild(handle,said,spawn,undefined,false);
+  this.rebuild(handle,said,spawn,undefined,{restoreVitals:false});
   return true;
  }
  /** A population occupant has left the seat while the exit animation still owns his body. */
@@ -149,7 +152,7 @@ export class ScmPedPool<Ped>{
  beginPopulationEntry(handle:number,occupant:Ped){
   const said=this.said.get(handle);if(!said)return;
   this.borrowed.add(handle);
-  this.rebuild(handle,said,()=>Promise.resolve(occupant),undefined,false);
+  this.rebuild(handle,said,()=>Promise.resolve(occupant),undefined,{restoreVitals:false});
  }
  /** The entry animation finishes and the vehicle's seat takes this occupant. */
  seatPopulationPed(handle:number,vehicle:number,seat:number|'driver'){
@@ -191,7 +194,6 @@ export class ScmPedPool<Ped>{
  createRandomInCar(vehicle:number,seat:number|'driver'){
   const handle=this.pool.create(()=>this.host.spawnRandomInCar(vehicle,seat));
   const said:ScriptPed={pedType:PED_TYPE_CIVMALE,position:{x:0,y:0,z:0},heading:0,health:DEFAULT_PED_HEALTH,maxHealth:DEFAULT_PED_HEALTH,dead:false};
-  said.randomDriver=seat==='driver';
   this.said.set(handle,said);this.setRide(handle,said,{vehicle,seat});
   return handle;
  }
@@ -222,20 +224,27 @@ export class ScmPedPool<Ped>{
   else if(moved===undefined)this.warpIntoCar(handle,ride.vehicle,seat);
  }
  /** ATTACH_PED_TO_CAR: the ped leaves the ground and rides on the car at the offset the script names. */
- attachToCar(handle:number,vehicle:number,offset:{x:number;y:number;z:number}){
+ attachToCar(handle:number,vehicle:number,offset:{x:number;y:number;z:number},turret?:number,weapon?:number,angleLimit?:number){
   const said=this.said.get(handle);if(!said)return;
   requireAsset([offset.x,offset.y,offset.z].every(Number.isFinite),'Invalid script ped attachment.');
   this.setRide(handle,said,{vehicle,seat:0,offset:{...offset}});
-  this.rebuild(handle,said,()=>this.host.spawnOnCar(said.pedType,said.model??PED_TYPE_CIVMALE,vehicle,{...offset}));
+  this.rebuild(handle,said,()=>this.host.spawnOnCar(said.pedType,said.model??PED_TYPE_CIVMALE,vehicle,{...offset},turret,angleLimit),undefined,{attachmentWeapon:weapon});
  }
  /** DETACH_PED_FROM_CAR: the ped is back on the ground where the car had it, and walks again. */
- detachFromCar(handle:number,at:{x:number;y:number;z:number},then?:(ped:Ped)=>void,occupantModel?:number|string){
+ detachFromCar(handle:number,at:{x:number;y:number;z:number},then?:(ped:Ped)=>void,occupantModel?:number|string,originHeight=0){
   const said=this.said.get(handle);if(!said||!said.ride)return;
   const leaving=this.pool.entity(handle);
   said.model??=occupantModel;
-  this.setRide(handle,said,undefined);said.position={...at};
-  this.rebuild(handle,said,()=>this.host.spawn(said.pedType,said.model??PED_TYPE_CIVMALE,{...at},leaving),then);
+  this.setRide(handle,said,undefined);
+  // As in setPosition, coordinate queries read the origin while the host places the feet.
+  const feet={...at};
+  said.position={...feet,z:feet.z+originHeight};
+  this.rebuild(handle,said,()=>this.host.spawn(said.pedType,said.model??PED_TYPE_CIVMALE,feet,leaving),then);
  }
+ /** Like armour, the rider setting belongs to the handle through a seat change. */
+ setBikeKnockOffMode(handle:number,mode:BikeKnockOffMode){this.word(handle).bikeKnockOffMode=mode;}
+ bikeKnockOffMode(handle:number){return this.word(handle).bikeKnockOffMode??0;}
+ isMissionRider(handle:number){return !this.borrowed.has(handle)&&!this.word(handle).populationOwned;}
  /** The car a ped rides in, or nothing while it is on foot. */
  rideOf(handle:number){return this.said.get(handle)?.ride;}
  /** Whether a live script ped sits in a car's seat (a number, or the driver's). */
@@ -255,6 +264,17 @@ export class ScmPedPool<Ped>{
   const riders:number[]=[];
   for(const [handle,said] of this.said)if(said.ride&&!said.ride.offset&&said.ride.vehicle===vehicle&&this.pool.exists(handle)&&!said.dead)riders.push(handle);
   return riders;
+ }
+ /** CVehicle::CanBeDeleted checks mission ownership even after the car itself is released.
+  * A street driver borrowed by GET_DRIVER_OF_CAR and a released ped can still have valid handles. */
+ protectedOccupant(vehicle:number,keepPassenger?:(handle:number)=>boolean){
+  for(const [handle,said] of this.said){
+   const seat=said.ride;
+   if(!seat||seat.offset||seat.vehicle!==vehicle||!this.pool.exists(handle))continue;
+   if(!this.borrowed.has(handle)&&!said.populationOwned)return true;
+   if(seat.seat!=='driver'&&keepPassenger?.(handle))return true;
+  }
+  return false;
  }
  /** The live script peds in a car's passenger seats. */
  passengersOf(vehicle:number){
@@ -340,7 +360,8 @@ export class ScmPedPool<Ped>{
  }
  /** The ped's body built again (into a car, onto one, or out on foot), with the health it has now and what the
   * script set on it. */
- private rebuild(handle:number,said:ScriptPed,spawn:()=>Promise<Ped|undefined>,then?:(ped:Ped)=>void,restoreVitals=true){
+ private rebuild(handle:number,said:ScriptPed,spawn:()=>Promise<Ped|undefined>,then?:(ped:Ped)=>void,
+  {restoreVitals=true,attachmentWeapon}:{restoreVitals?:boolean;attachmentWeapon?:number}={}){
   const previous=this.pool.entity(handle);
   if(previous&&typeof previous==='object')this.retiredBodies.set(previous,handle);
   if(previous!==undefined)said.carried=this.host.carried?.(previous);
@@ -350,6 +371,23 @@ export class ScmPedPool<Ped>{
   said.armour=this.armourOf(handle);
   said.area=this.storedArea(handle);
   if(this.host.weaponOf&&!said.weapon?.holstered)said.weapon=this.pool.read(handle,this.host.weaponOf,()=>said.weapon);
+  // CPed::AttachPedToEntity saves the current weapon once, then gives the indicated weapon
+  // 30,000 rounds. Snapshot scalars only. A live rider's weapon can also own a loaded model.
+  if(attachmentWeapon!==undefined){
+   const held=said.weapon;
+   said.beforeAttachment??={weapon:held&&{type:held.type,ammo:held.ammo,...(held.holstered?{holstered:true}:{})}};
+   if(attachmentWeapon===0)said.weapon=held&&{type:held.type,ammo:held.ammo,holstered:true};
+   else{
+    // CPed::GiveWeapon also carries rounds across a replacement in shotgun, SMG and rifle slots.
+    const slot=this.host.weaponSlot?.(attachmentWeapon);
+    const carry=held&&(held.type===attachmentWeapon||slot!==undefined&&slot>=3&&slot<=5&&this.host.weaponSlot?.(held.type)===slot);
+    said.weapon={type:attachmentWeapon,ammo:Math.min(99999,30000+(carry?held.ammo:0))};
+   }
+  }else if(said.beforeAttachment){
+   // CPed::DettachPedFromEntity leaves the weapon alone for a dead ped.
+   if(!said.dead)said.weapon=said.beforeAttachment.weapon;
+   said.beforeAttachment=undefined;
+  }
   this.pool.replace(handle,spawn);
   this.pool.apply(handle,ped=>{
    if(said.area!==undefined)this.host.setArea?.(ped,said.area);
@@ -397,10 +435,12 @@ export class ScmPedPool<Ped>{
  }
  /** SCRASH3 gives a released driver a parking sequence. HEIST4
   * tells a pedestrian to flee immediately after releasing him.
-  * Keep the reference until the world actually removes the actor. */
+  * CAT2 (1270837) releases the roadblock officers before changing their relationships,
+  * including drivers and passengers who are still seated. Cleanup gives up ownership.
+  * GetAtRef continues to resolve the same actor until the world removes it. */
  releaseToPopulation(handle:number){
   const said=this.said.get(handle);
-  if(!said||said.ride&&!said.randomDriver||this.forgetIfGone(handle))return false;
+  if(!said||this.forgetIfGone(handle))return false;
   if(!said.populationOwned){
    said.populationOwned=true;
    this.pool.apply(handle,ped=>this.host.release(ped,!!said.keepTask));

@@ -77,5 +77,6 @@ artifacts/heli-plane-weapons-settled-browser.log.
 
 This covers helicopter attack requests and the existing host weapon paths.
 Native per-model muzzle positions, multiple barrels, spread and complete
-FireInstantHit behavior remain partial. Police-helicopter-specific weapons and
-complete DES3/MANSIO2 combat play-throughs are not established by these checks.
+FireInstantHit behavior remain partial. A separate [DES3 replay](INTERDICTION.md)
+checks the mission outcome with assisted M4 aim. Police-helicopter-specific
+weapons, the launcher-only defence and MANSIO2 combat still need verification.

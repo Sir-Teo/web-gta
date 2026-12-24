@@ -1,3 +1,4 @@
+import {nativeTexture} from '../assets/nativeTexture';
 import {PLAYER_BODY_PARTS} from '../assets/assemblePlayerBody';
 import {characterShadowBounds} from './characterShadowBounds';
 import {setVehicleRenderOwner} from './vehicleRenderOwnership';
@@ -75,7 +76,7 @@ const FORWARD_HIT_CLIPS=new Set(['hit_front','hit_walk','hit_gun_butt',
 /** aWeaponDescs4/5 give forward extraction to FIGHT_1..3. Only the kung fu group uses it on FIGHT_M. */
 const FORWARD_SWING_CLIPS=new Set(['gun_butt','gun_butt_crouch','fightc_m',
   ...Object.values(MELEE_SWING_CLIPS).flatMap(combo=>combo.attacks.map(name=>name.toLowerCase()))]);
-type ReactionPose={name:string;time:number;loop:boolean;keepMovingLegs?:boolean};
+type ReactionPose={name:string;time:number;loop:boolean;keepMovingLegs?:boolean;extract?:readonly ('x'|'y')[]};
 type CharacterPoseState=Pick<Simulation,'player'>&Partial<Pick<Simulation,'knockdown'>>;
 /** Session-local native locomotion. The simulation owns time and physical position. */
 export class NativeCharacter {
@@ -302,10 +303,13 @@ export class NativeCharacter {
     if(enabled&&this.heatOriginals.size===0)this.owner.root.traverse(o=>{if(o instanceof Mesh){this.heatOriginals.set(o,o.material);o.material=this.heatMaterial;}});
     if(!enabled&&this.heatOriginals.size){for(const [mesh,material] of this.heatOriginals)mesh.material=material;this.heatOriginals.clear();}
   }
+  // The base tank and hands share a texture. Keep that map owned by the clump when
+  // a uniform gives the jacket its own UV layout.
+  private jacket?:{map:import('three').Texture;skin:import('three').Texture};
   /** CClothes::RebuildPlayer's new body on the old skeleton (it hands the rebuilt clump its running animations back):
    * each skinned atomic takes the new model's vertices and influences, and each of its maps the new texture of its
-   * name. A haircut may append vertices to the head. All other atomics
-   * keep their original vertex counts. */
+   * name. A haircut may append vertices to the head. Garments can replace
+   * one single-material mesh while keeping the same bone palette. */
   replaceBody(model:import('../assets/dff').DffModel,textures:readonly import('../assets/modelTextures').ModelTexture[],headOnly=false){
     if(!this.source.playerBody)return false;
     const meshes:SkinnedMesh[]=[];this.owner.root.traverse(o=>{if((o as SkinnedMesh).isSkinnedMesh&&Number.isInteger(o.userData.nativeAtomic))meshes.push(o as SkinnedMesh);});
@@ -313,21 +317,27 @@ export class NativeCharacter {
     const head=PLAYER_BODY_PARTS.indexOf('head');
     const selected=headOnly?meshes.filter(m=>m.userData.nativeAtomic===head):meshes;
     const parts=selected.map(mesh=>({mesh,source:model.geometries[model.atomics[mesh.userData.nativeAtomic]?.geometry??-1]}));
+    const garment=(mesh:SkinnedMesh)=>['torso','legs','feet'].includes(PLAYER_BODY_PARTS[mesh.userData.nativeAtomic]);
     if(!parts.length||parts.some(({mesh,source})=>{
       if(!source?.skin||!source.normals||!source.uvs[0])return true;
-      if(mesh.geometry.getAttribute('position').count*3===source.positions.length)return false;
-      if(mesh.userData.nativeAtomic!==head||!mesh.geometry.groups.length||!mesh.geometry.index)return true;
-      // Resizing is only valid for a layer appended to the original
-      // topology. No other material boundary or triangle may move.
-      const original=this.source.model.geometries[this.source.model.atomics[head].geometry];
       const count=source.positions.length/3;
+      if(source.normals.length!==count*3||source.uvs[0].length!==count*2||source.skin.weights.length!==count*4||
+        source.skin.indices.length!==count*4||source.indices.some(v=>v>=count))return true;
+      if(garment(mesh))return !mesh.geometry.index||mesh.geometry.groups.length!==1||source.materials.length!==1||
+        source.skin.boneCount!==mesh.skeleton.bones.length||source.indices.length%3!==0;
+      if(mesh.geometry.getAttribute('position').count===count)return false;
+      if(mesh.userData.nativeAtomic!==head||!mesh.geometry.groups.length||!mesh.geometry.index)return true;
+      // Only the appended scalp layer may resize the head.
+      const original=this.source.model.geometries[this.source.model.atomics[head].geometry];
       return source.positions.length<original.positions.length||source.indices.length<original.indices.length||
-        source.normals.length!==count*3||source.uvs[0].length!==count*2||source.skin.weights.length!==count*4||
-        source.skin.indices.length!==count*4||source.indices.some((v,i)=>v>=count||i<original.indices.length&&v!==original.indices[i]);
+        original.indices.some((v,i)=>source.indices[i]!==v);
     }))return false;
+    const special=!headOnly&&textures.find(t=>t.name==='special');
     for(const {mesh,source} of parts){
       const g=mesh.geometry;
-      if(g.getAttribute('position').count*3!==source.positions.length){
+      // Two garments can share a vertex count but have different triangles.
+      if(g.getAttribute('position').count*3!==source.positions.length||
+         garment(mesh)&&(g.index!.count!==source.indices.length||source.indices.some((v,i)=>v!==g.index!.array[i]))){
         // WebGL buffers cannot be resized. Release the old buffers while
         // preserving the geometry owner, its material bindings and skeleton.
         g.dispose();
@@ -348,7 +358,17 @@ export class NativeCharacter {
       g.computeBoundingSphere();
       const materials=this.heatOriginals.get(mesh)??mesh.material;
       for(const material of Array.isArray(materials)?materials:[materials]){
-        const map=(material as MeshBasicMaterial).map as DataTexture|null|undefined,next=map&&textures.find(t=>t.name.toLowerCase()===map.name.toLowerCase());
+        const surface=material as MeshBasicMaterial;
+        if(PLAYER_BODY_PARTS[mesh.userData.nativeAtomic]==='torso'&&surface.map){
+          if(special){
+            this.jacket??={map:nativeTexture(special),skin:surface.map};
+            surface.map=this.jacket.map;
+          }else if(this.jacket){
+            surface.map=this.jacket.skin;
+            this.jacket.map.dispose();this.jacket=undefined;
+          }
+        }
+        const map=surface.map as DataTexture|null|undefined,next=map&&textures.find(t=>t.name.toLowerCase()===map.name.toLowerCase());
         if(!map?.isDataTexture||!next)continue;
         // A new image, not the old one written over: the old pixels may be a dictionary's decoded raster.
         const level=next.mips[0];map.image={data:level.data,width:level.width,height:level.height};map.mipmaps=[];map.needsUpdate=true;
@@ -487,13 +507,13 @@ export class NativeCharacter {
   reactionClipMotion(name:string,from:number,to:number){const motion=this.reactions.get(name)?.rootMotion;return motion?motion.delta(from,to,false,new Vector3()):new Vector3();}
   /** Read the same interval stepReaction will advance. A held pose,
    * pause or script seek must not accumulate distance of its own. */
-  scriptedReactionMotion(dt:number,lockX:boolean,lockY:boolean){
+  scriptedReactionMotion(dt:number,axes=this.reaction?.extract){
     const r=this.reaction;
-    if(!r||r.stopped||this.reactionPaused)return;
+    if(!r||!axes?.length||r.stopped||this.reactionPaused)return;
     const motion=this.reactions.get(r.name)?.rootMotion;
     if(!motion)return;
     const delta=motion.delta(r.time,Math.min(r.end,r.time+dt*r.speed),r.loop,new Vector3());
-    return {x:lockX?delta.x:0,y:lockY?delta.y:0};
+    return {x:axes.includes('x')?delta.x:0,y:delta.y};
   }
   /** RpAnimBlend updates the association's blend first, then extracts its weighted forward velocity. */
   private forwardReactionStep(dt:number){
@@ -511,11 +531,14 @@ export class NativeCharacter {
     return this.boneMatrix(bone);
   }
   /** `loop` wraps the clip (an ANIMATION_LOOPED association); otherwise it stops on its last frame. */
-  playReaction(name:string,duration?:number,fitDuration=false,startSeconds=0,loop=false,rate=1) {
+  playReaction(name:string,duration?:number,fitDuration=false,startSeconds=0,loop=false,rate=1,script?:{lockX?:boolean;lockY?:boolean}) {
     const binding=this.reactions.get(name);if(!binding)return;
     // `rate` is the association's m_Speed (CTaskSimpleSitIdle plays its clip at 0.9 to 1.5).
     const speed=(fitDuration&&duration?binding.duration/duration:1)*rate;
     this.reaction={name,time:startSeconds*speed,end:(duration??binding.duration)*speed,speed,loop};
+    // PlayAnimScriptCommand calls the operands lockX/lockY. The first enables
+    // velocity extraction (forward Y), the second additionally extracts X.
+    if(script)this.reaction.extract=script.lockX?(script.lockY?['x','y']:['y']):[];
   }
   /** A forward swing blends its footwork with the standing pose or shuffle. */
   playMeleeReaction(name:string,ground=false,advances=!ground){
@@ -779,9 +802,7 @@ export class NativeCharacter {
     this.jumpLaunchCancelled=false;
     const launchFinished = canLaunch && continuingLaunch && this.seconds >= this.active.duration;
     const launch = canLaunch && !!this.clips.launch && !launchFinished && (controls.jump || continuingLaunch);
-    // The current locomotion role supplies phase; original association weights are not yet available.
-    const launchPhase = this.seconds / this.active.duration % 1 + .367;
-    const rightFoot = !!this.clips.launchRight && (this.action === 'move' ? this.launchPhase() >= .5 : (this.action === 'walk' || this.action === 'run' || this.action === 'sprint') && (launchPhase > 1 ? launchPhase - 1 : launchPhase) >= .5);
+    const rightFoot = !!this.clips.launchRight && this.jumpRightFoot;
     const selectedLaunch = continuingLaunch ? this.action : rightFoot ? 'launchRight' : 'launch';
     // CTaskSimpleJetPack::ProcessAnims blends the idle animation while the pack carries the ped.
     const selected: Action = !this.supported(sim) ? 'idle' : controls.jetPack && !sim.player.grounded ? 'idle' : sim.player.grounded && landing ? selectedLanding : launch ? selectedLaunch : this.clips.airborne && (inAir || (controls.jump || launchFinished) && !sim.player.crouched) ? (this.clips.fallGlide && inAir && !controls.jump && !launchFinished && !((sim as Partial<Pick<Simulation,'jumpLaunched'>>).jumpLaunched ?? true) ? 'fallGlide' : 'airborne') : sim.player.crouched ? this.duckAction(controls, moving) : !moving ? 'idle' : controls.sprint && runnable ? this.clips.sprint ? 'sprint' : 'run' : this.clips.sprint && !controls.walk ? 'run' : 'walk';
@@ -896,6 +917,13 @@ export class NativeCharacter {
     return { ...controls, sprint: false, sprintDisabled:true, jump: false, animationMotionSpace: this.motionSpace, animationMotion: { x, z } };
   }
   /** The RUN and SPRINT associations CTaskSimpleJump::Launch reads. */
+  /** CTaskSimpleJump::StartLaunchAnim picks the leading foot before the launch replaces locomotion. */
+  get jumpRightFoot(){
+    if(this.action==='move')return this.launchPhase()>=.5;
+    if(this.action!=='walk'&&this.action!=='run'&&this.action!=='sprint')return false;
+    const phase=this.seconds/this.active.duration%1+.367;
+    return (phase>1?phase-1:phase)>=.5;
+  }
   private launchAssociations(): { run?: number; sprint?: number } | undefined {
     const anims = this.moveAnims;if (!anims) return undefined;
     const sprint = anims.assocs.get('sprint'), run = anims.assocs.get('run');
@@ -1022,13 +1050,19 @@ export class NativeCharacter {
   /** Samples a vehicle clip with the entity pinned in car space (`vehicle` + native-space `local`) or standing in the world.
    * `blend` fades from the previously rendered pose (BlendAnimation delta × time); `overlay` weights a partial clip's final
    * frame, `overlays` layer sequentially, and `partials` sum simultaneous track-aware associations. */
-  updateVehicle(frame:{vehicle?:Object3D;local?:{x:number;y:number;z:number};headingOffset?:number;position?:{x:number;y:number;z:number};heading?:number;renderWithVehicle?:boolean},pose:{carAim?:{x:number;y:number;z:number};clip:string;seconds:number;base?:{clip:string;seconds:number};blend?:number;overlay?:{clip:string;amount:number};overlays?:readonly {clip:string;amount:number;seconds:number}[];partials?:readonly {clip:string;amount:number;seconds:number}[];scriptAnimation?:string}){
+  updateVehicle(frame:{vehicle?:Object3D;local?:{x:number;y:number;z:number};localRotation?:Quaternion;headingOffset?:number;position?:{x:number;y:number;z:number};heading?:number;renderWithVehicle?:boolean},pose:{carAim?:{x:number;y:number;z:number};clip:string;seconds:number;base?:{clip:string;seconds:number};blend?:number;overlay?:{clip:string;amount:number};overlays?:readonly {clip:string;amount:number;seconds:number}[];partials?:readonly {clip:string;amount:number;seconds:number}[];scriptAnimation?:string}){
     this.restoreJaw();
     setVehicleRenderOwner(this.root,frame.renderWithVehicle===false?undefined:frame.vehicle);
     const action=this.vehicleBindings.get(pose.clip),base=pose.base??pose;
     const binding=pose.base?this.vehicleBindings.get(base.clip):action;
     if(!binding||!action){this.root.visible=false;return false;}
-    if(frame.vehicle&&frame.local){this.root.position.copy(frame.vehicle.localToWorld(new Vector3(frame.local.x,frame.local.z,-frame.local.y)));this.root.quaternion.copy(frame.vehicle.getWorldQuaternion(new Quaternion()));if(frame.headingOffset)this.root.quaternion.multiply(new Quaternion().setFromAxisAngle(new Vector3(0,1,0),frame.headingOffset));this.root.visible=frame.vehicle.visible;this.worldPoseReady=true;}
+    if(frame.vehicle&&frame.local){
+      this.root.position.copy(frame.vehicle.localToWorld(new Vector3(frame.local.x,frame.local.z,-frame.local.y)));
+      this.root.quaternion.copy(frame.vehicle.getWorldQuaternion(new Quaternion()));
+      if(frame.localRotation)this.root.quaternion.multiply(frame.localRotation);
+      if(frame.headingOffset)this.root.quaternion.multiply(new Quaternion().setFromAxisAngle(new Vector3(0,1,0),frame.headingOffset));
+      this.root.visible=frame.vehicle.visible;this.worldPoseReady=true;
+    }
     else if(frame.position){this.root.position.set(frame.position.x,frame.position.y,frame.position.z);this.root.rotation.set(0,(frame.heading??0)+this.headingOffset,0);this.root.visible=true;this.worldPoseReady=true;}
     if(pose.clip!==this.vehicleClip){
       this.transition.capture();
@@ -1119,7 +1153,7 @@ export class NativeCharacter {
       const base=blend!==undefined&&blend<1?(this.reactionBlendPose??=new PoseTransition(this.transitionTargets())):undefined;
       base?.capture();
       this.reactions.get(reaction.name)?.sample(reaction.time,reaction.loop,false,
-        blend===undefined&&reaction.keepMovingLegs&&this.source.playerBody&&this.movingOnFoot?this.isUpperBodyTarget:undefined);
+        blend===undefined&&reaction.keepMovingLegs&&this.source.playerBody&&this.movingOnFoot?this.isUpperBodyTarget:undefined,reaction.extract);
       if(blend!==undefined)base?.apply(blend);
       if(fade&&outgoing)this.outgoingThrowPose?.apply(1-fade.remaining);
     }
@@ -1165,10 +1199,30 @@ export class NativeCharacter {
   }
   setNight(amount: number) { this.owner.setNight(amount); }
   private renderScorched=false;
+  private heldWeapons?:Set<ReturnType<typeof modelObject>>;
+  /** RenderWeaponPedsForPC sets up lighting on the wielder before rendering
+   * the weapon clump. Keep the ped's live uniforms through changes of light
+   * and suppress the DFF root frame when the hand supplies its transform. */
+  createHeldWeapon(model:DffModel,textures:ModelTexture[]=[]){
+    const held=modelObject(model,textures,undefined,undefined,{worldLighting:true,ambient:this.ambient});
+    held.root.rotation.set(0,0,0);
+    held.root.traverse(o=>{
+      const i=o.userData.nativeFrame;
+      if(i!==undefined&&model.frames[i].parent<0){o.matrix.identity();o.matrixWorldNeedsUpdate=true;}
+      delete o.userData.nativeFrame;
+    });
+    if(this.renderScorched)for(const {material} of held.materialBindings)setNativeScorched(material,true);
+    if(this.alphaApplied!==1)this.applyClumpAlpha(held,this.alphaApplied);
+    const weapons=this.heldWeapons??=new Set(),dispose=held.dispose;
+    weapons.add(held);
+    held.dispose=()=>{weapons.delete(held);dispose();};
+    return held;
+  }
   /** CPed::SetupLighting -> CRenderer::SetupLightingForEntity: scorched peds use .18 grey ambient and no normal lights. */
   setScorched(state:boolean){
     if(state===this.renderScorched)return;this.renderScorched=state;
     for(const {material} of this.owner.materialBindings)setNativeScorched(material,state);
+    if(this.heldWeapons)for(const weapon of this.heldWeapons)for(const {material} of weapon.materialBindings)setNativeScorched(material,state);
   }
   /** A look-at from the ped's own tasks (LookAtInterestingEntities, scripts): the world target and the blend. */
   private externalLook?:{target:Vector3;blend:number};
@@ -1210,11 +1264,15 @@ export class NativeCharacter {
   /** The head effector's world direction, for probes. */
   headForward(){const head=this.bone(5);if(!head)return undefined;return new Vector3(...HEAD_EFFECTOR_OFFSET).transformDirection(this.worldOf(head));}
   private alphaApplied=1;
-  private baseByMaterial=new Map<object,{opaque:boolean;opacity:number}>();
+  private baseByMaterial=new WeakMap<object,{opaque:boolean;opacity:number}>();
   /** CVisibilityPlugins::SetClumpAlpha for the whole clump: scales every material's own alpha by `alpha` (0 to 1). */
   setAlpha(alpha:number){
     const a=Math.max(0,Math.min(1,alpha));if(a===this.alphaApplied)return;this.alphaApplied=a;
-    for(const b of this.owner.materialBindings){
+    this.applyClumpAlpha(this.owner,a);
+    if(this.heldWeapons)for(const weapon of this.heldWeapons)this.applyClumpAlpha(weapon,a);
+  }
+  private applyClumpAlpha(clump:ReturnType<typeof modelObject>,a:number){
+    for(const b of clump.materialBindings){
       let base=this.baseByMaterial.get(b.material);if(!base){base={opaque:!b.material.transparent,opacity:Number.isFinite(b.material.opacity)?b.material.opacity:1};this.baseByMaterial.set(b.material,base);}
       b.material.opacity=base.opacity*a;const transparent=a<1||!base.opaque;
       // three compiles an opaque material with alpha forced to 1 and does not recompile when this flag flips.
@@ -1238,5 +1296,5 @@ export class NativeCharacter {
   snapshot() { return { motionGroup:this.playerMotionGroup,vehicleClip:this.vehicleClip??null,reload:this.weaponReload??null,reaction:this.reaction?.name??null, gun:this.gunAnims?{cmd:{...this.gunAnims.cmd},lowered:this.gunAimLowered,poses:this.gunAnims.poses().map(a=>({clip:a.clip,blend:+a.blend.toFixed(3),playing:a.playing,speed:+a.speed.toFixed(3)}))}:null, playbackSpeed:landingAction(this.action)?this.landingSpeed:launchAction(this.action)?this.launchSpeed:1, moveBlend:this.moveBlend, playerBody:!!this.shoulders, bodySwaps:this.bodySwaps, transition: this.transitionTime / this.transitionDuration, action: this.action === 'move' ? this.moveAction() : this.action, moves: this.moveAnims ? [...this.moveAnims.assocs.values()].map(a => ({ clip: a.clip, blend: a.blend, time: a.time, speed:a.speed })) : null, seconds: this.seconds, visible: this.root.visible }; }
   /** The gait the movement associations show, by name. */
   private moveAction(): Action { const a = this.moveAnims!; if (this.stoppingRun) return 'runStop'; if (a.assocs.has('walkStart')) return 'walkStart'; const w = (c: MoveClip) => a.assocs.get(c)?.blend ?? 0; return w('sprint') > .5 ? 'sprint' : w('run') > w('walk') && w('run') > w('idle') ? 'run' : w('walk') > w('idle') ? 'walk' : 'idle'; }
-  dispose() { setVehicleRenderOwner(this.root);this.setThermal(false);this.heatMaterial.dispose();this.root.removeFromParent(); this.owner.dispose(); }
+  dispose() { setVehicleRenderOwner(this.root);this.setThermal(false);this.jacket?.map.dispose();this.heatMaterial.dispose();this.root.removeFromParent(); this.owner.dispose(); }
 }

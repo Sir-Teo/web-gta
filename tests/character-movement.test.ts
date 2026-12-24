@@ -332,7 +332,7 @@ test('scripted sideways recovery respects solid exits, ignored pairs, sensors an
 });
 
 for(const floor of ['box','mesh','heightfield'] as const)for(const wall of [false,true])for(const mode of ['feet','origin'] as const){
- test.each([0,.002,.015,.021,.047,.12,.19,.3])(`a scripted ${mode} placement on ${floor} with wall=${wall} clears %s m of floor overlap on release`,depth=>{
+ test.each([0,.002,.015,.021,.047,.12,.19,.3,.30775,.486,.94,.967,1])(`a scripted ${mode} placement on ${floor} with wall=${wall} clears %s m of floor overlap on release`,depth=>{
   setup(floor);
   if(wall)sim.world.createCollider(RAPIER.ColliderDesc.cuboid(.5,2,3).setTranslation(.6,1,0));
   sim.world.step();
@@ -426,4 +426,54 @@ test('a jump against the closed Ocean Docks gate falls back to the pavement', ()
   expect(sim.player.position.x).toBeLessThan(x+.005);
   advance(30,-.04,0);
   expect(sim.player.position.x).toBeLessThan(x-1);
+});
+
+test('a standing script placement leaves a deeper floor alone and needs headroom at the recovered height',()=>{
+ setup('mesh');
+ const at=(feet:number)=>{
+  sim.placePlayerFeet(0,feet,0);
+  return shiftedCharacterCenter(sim.world,sim.playerCollider,sim.playerBody.translation());
+ };
+ expect(at(-1.1)).toBeUndefined();
+ expect(at(-1.033)).toBeUndefined();
+ expect(at(-.94)?.y).toBeCloseTo(.925,4);
+ expect(at(-1)?.y).toBeCloseTo(.925,4);
+ // The underside is outside the original capsule and intersects its raised pose.
+ sim.world.createCollider(RAPIER.ColliderDesc.cuboid(2,.05,2).setTranslation(0,1.7,0));
+ sim.world.step();
+ expect(at(-1)).toBeUndefined();
+});
+
+// A frame from the HEIST3 walk. The top step is .244 m high. The door
+// just beyond it limits the room Rapier has for a normal autostep.
+test.each(['tread','ceiling','high','crouched','moving','thin'])('a stalled foot at a porch edge respects %s clearance',kind=>{
+ sim=new Simulation();
+ const world=sim.world,k=sim.character,c=sim.playerCollider;
+ const x=2037.4153,z=-2722.0471,ground=10.29893,edge=-2721.7322;
+ const rise=kind==='high'?.43:.244,width=kind==='thin'?.07:.45;
+ const box=(y:number,z:number,height:number,depth:number,body?:RAPIER.RigidBody)=>
+  world.createCollider(RAPIER.ColliderDesc.cuboid(1,height/2,depth/2).setTranslation(x,y,z),body);
+ box(ground-.5,z,1,4);
+ const step=box(ground+rise/2,edge+width/2,rise,width,
+  kind==='moving'?world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()):undefined);
+ box(ground+1,edge+.5,2,.1);
+ if(kind==='ceiling')box(ground+1.92,z,.1,4);
+ sim.placePlayerFeet(x,ground+.025,z);
+ k.enableAutostep(kind==='crouched'?.1:.3,.2,false);
+ k.enableSnapToGround(.25);
+ world.step();
+ const start=c.translation(),body=sim.playerBody.translation();
+ const result=characterMovement(k,c,{x:0,y:-.08,z:.023});
+ if(kind!=='moving')expect(result.hits.has(step.handle)).toBe(true);
+ expect(c.translation()).toEqual(start);
+ expect(sim.playerBody.translation()).toEqual(body);
+ expect(result.grounded).toBe(true);
+ if(kind==='tread'){
+  expect(result.movement.z).toBeCloseTo(.023,3);
+  expect(result.movement.y).toBeGreaterThan(0);
+  expect(result.movement.y).toBeLessThanOrEqual(.1);
+ }else{
+  expect(result.movement.z).toBeLessThan(.0115);
+  expect(result.movement.y).toBeLessThan(.02);
+ }
 });

@@ -2,7 +2,7 @@ import {afterEach,beforeAll,expect,test} from 'vitest';
 import {readFileSync} from 'node:fs';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Scene} from 'three';
-import {NativeBuildingSwaps,buildingPlacementKey,closestBuildingForSwap,readSavedBuildingSwaps,replaceSceneBuildingModels,sceneBuildings,type BuildingSwapCandidate} from '../src/simulation/nativeBuildingSwap';
+import {NativeBuildingSwaps,buildingPlacementKey,closestBuildingForSwap,includePermanentBuildings,readSavedBuildingSwaps,replaceSceneBuildingModels,sceneBuildings,type BuildingSwapCandidate} from '../src/simulation/nativeBuildingSwap';
 import {installNativeScene} from '../src/simulation/nativeScene';
 import {readDff} from '../src/assets/dff';
 import {readCol} from '../src/assets/col';
@@ -83,6 +83,23 @@ test('invalid or ambiguous checkpoint building rows cannot select a world placem
   expect(readSavedBuildingSwaps({datasetIdentity,rows})).toBeUndefined();
  }
  expect(readSavedBuildingSwaps({datasetIdentity,rows:[['TEST.IPL',0,'OLD','OPEN']]})).toEqual({datasetIdentity,rows:[row]});
+});
+
+test('a distant permanent building participates in the same nearest search without duplicating loaded rows',()=>{
+ const records=new Float32Array([
+  1,0,8,2,5,0,0,0,0,0,0,0,1,
+  1,0,3,2,5,0,0,0,0,0,0,0,1,
+  1,1,1,2,5,0,0,0,0,0,0,0,1,
+  1,2,0,2,5,0,0,0,0,0,0,0,1,
+ ]);
+ const index=new PermanentObjectPlacements('static-world:fixture',[{name:'Test.ipl',records}]);
+ const near=candidate('["test.ipl","text",0]',8,2,5),point={x:0,y:2,z:5};
+ const all=[...includePermanentBuildings([near],index.candidates(1),1,'old')];
+ expect(all).toHaveLength(2);expect(all[0]).toBe(near);
+ const picked=closestBuildingForSwap(all,point,10,'OLD')!;
+ expect(picked.unloadedRow).toEqual(['test.ipl',1]);
+ expect(index.restoreBuilding(...picked.unloadedRow!,1,part('open',2))).toBe(true);
+ expect(closestBuildingForSwap(includePermanentBuildings([],index.candidates(2),2,'open'),point,10,2)?.key).toBe(picked.key);
 });
 
 test('a restored building updates the permanent search index and rotates the replacement bounds',()=>{

@@ -1,3 +1,4 @@
+import type {PropMotion} from './vehiclePropContacts';
 import type {AimCandidate} from '../input/aimAssist';
 import type {ResidentModel} from '../assets/residentModels';
 import type {ScriptModel} from '../engine/ScmModelRequests';
@@ -101,12 +102,20 @@ export class ScriptObjectViews{
  /** A pool ball is on the move, so the resting ones have to answer to it. */
  private poolRolling=false;
  private readonly poolSteps=new Map<ScmObject,{position:PoolPoint;seconds:number}>();
- /** Snapshot each pool ball immediately before Rapier contacts. Scripts may have written a shot since rendering. */
+ private readonly propMotions=new Map<ScmObject,PropMotion>();
+ incomingMotion(object:ScmObject){return this.propMotions.get(object);}
+ /** Snapshot moving script props and pool balls immediately before Rapier contacts. Scripts may have written a shot since rendering. */
  beforePhysics(objects:readonly ScmObject[],seconds:number){
-  this.poolSteps.clear();if(this.disposed||seconds<=0)return;
+  this.propMotions.clear();this.poolSteps.clear();if(this.disposed||seconds<=0)return;
   this.poolRolling=false;for(const object of objects)if(object.poolBall&&!object.isStatic&&ScriptObjectViews.moves(object)){this.poolRolling=true;break;}
   for(const object of objects){
-   if(!object.poolBall)continue;
+   if(!object.poolBall){
+    if(!object.isStatic&&object.usesCollision&&!object.colDamageEffect&&!object.carriedByRope&&!object.door&&ScriptObjectViews.moves(object)){
+     const body=this.views.get(object.handle)?.physical?.body;
+     if(body?.isEnabled()&&body.isDynamic())this.propMotions.set(object,{move:body.linvel(),turn:body.angvel()});
+    }
+    continue;
+   }
    const view=this.views.get(object.handle);if(!view?.physical)continue;
    this.poolCollision(view,object.poolBall.applyGravity);
    this.updateCollision(object,view);
@@ -119,7 +128,7 @@ export class ScriptObjectViews{
    // Awake before it is hit, a resting ball takes the blow in the same step. A rolling one stops by the native settling
    // or by the script, not by the physics engine's sleep, which would take it from up to .4 metres a second to none.
    if(this.poolRolling)body.wakeUp();
-   body.setGravityScale(object.poolBall.applyGravity?1:0,false);
+   body.setGravityScale(object.usesCollision&&object.poolBall.applyGravity?1:0,false);
    body.setEnabledTranslations(true,object.poolBall.applyGravity||object.velocity.z!==0,true,false);
    if(!body.isSleeping()&&!object.isStatic){
     const info=this.physicsOf?.(object.model),mass=Math.min(object.mass,99999),turn=object.turnMass??info?.turnMass??mass;
@@ -153,7 +162,7 @@ export class ScriptObjectViews{
      body.setTranslation({x:result.position.x,y:result.position.z,z:-result.position.y},false);
      body.setLinvel({x:0,y:0,z:0},false);body.setAngvel({x:0,y:0,z:0},false);body.sleep();
     }
-    if(pool.applyGravity!==result.applyGravity){pool.applyGravity=result.applyGravity;this.poolCollision(view,pool.applyGravity);body.setGravityScale(pool.applyGravity?1:0,true);body.setEnabledTranslations(true,true,true,true);}
+    if(pool.applyGravity!==result.applyGravity){pool.applyGravity=result.applyGravity;this.poolCollision(view,pool.applyGravity);body.setGravityScale(object.usesCollision&&pool.applyGravity?1:0,true);body.setEnabledTranslations(true,true,true,true);}
    }
    this.syncMoving(object,view,step.seconds);
   }
@@ -307,7 +316,7 @@ export class ScriptObjectViews{
    if(!body?.isEnabled()||!body.numColliders())continue;
    const collider=body.collider(0),position=new Vector3();
    if(collider.isEnabled()&&this.boundingSphere(object,position)!==undefined)
-    targets.push({handle:collider.handle,position});
+    targets.push({handle:collider.handle,objectBody:body.handle,position});
   }
  }
  appendRoadBarriers(objects:readonly ScmObject[],candidates:RoadBarrier[]){
@@ -525,6 +534,18 @@ export class ScriptObjectViews{
   }
   return promise;
  }
+ /** CRope::Update reads the weight's current position and speed before constraining them.
+  * A taut rope can otherwise put the weight back at the previous frame's position on every
+  * correction. Apply pending script writes too, leaving the settling clock to update(). */
+ syncRopeBodies(){
+  if(this.disposed)return;
+  for(const view of this.views.values()){
+   const {object,physical}=view;
+   if(object.attachedToEntity&&view.dyn&&physical?.body.isEnabled()&&ScriptObjectViews.moves(object)){
+    this.syncMoving(object,view,0);
+   }
+  }
+ }
  /** Put the script's objects where it says they are, and take away the ones it has deleted. */
  update(objects:readonly ScmObject[],seconds=0){
   if(this.disposed)return;
@@ -647,7 +668,8 @@ export class ScriptObjectViews{
   body.setLinearDamping(info?.damping??0);body.setAngularDamping(info?.damping??0);
   // Door model origins are hinges. Native bDisableMoveForce retains translation and only turns about Z.
   body.lockTranslations(!!object.door,true);body.setEnabledRotations(!object.door,true,!object.door,true);
-  if(object.poolBall){body.setGravityScale(object.poolBall.applyGravity?1:0,true);body.setEnabledTranslations(true,object.poolBall.applyGravity||object.velocity.z!==0,true,true);body.enableCcd(true);}
+  body.setGravityScale(object.usesCollision&&object.poolBall?.applyGravity!==false?1:0,true);
+  if(object.poolBall){body.setEnabledTranslations(true,object.poolBall.applyGravity||object.velocity.z!==0,true,true);body.enableCcd(true);}
   const v=object.velocity,w=object.turnSpeed;body.setLinvel({x:v.x*50,y:v.z*50,z:-v.y*50},true);body.setAngvel({x:w.x*50,y:w.z*50,z:-w.y*50},true);
   view.dyn={pos:{...object.position},vel:{...v},turn:{...w},heading:object.heading,rot:{...object.rotation},force:{x:0,y:0,z:0},torque:{x:0,y:0,z:0},still:0,clock:0,isStatic:object.isStatic,staticRevision:object.staticRevision};
   if((object.door||object.poolBall)&&object.isStatic)body.sleep();
@@ -762,6 +784,9 @@ export class ScriptObjectViews{
   return object.targetable?'attached-target':'off';
  }
  private static applyCollision(body:RAPIER.RigidBody,collision:ObjectCollision,poolGravity?:boolean){
+  // CPhysical::ApplyGravity checks bUsesCollision for finite mass. Leave
+  // velocity intact so a detached object can coast while collision is off.
+  body.setGravityScale(collision!=='off'&&poolGravity!==false?1:0,true);
   for(let i=0;i<body.numColliders();i++){
    const collider=body.collider(i);
    const groups=collision==='attached-target'?0:poolGravity===true?POOL_BALL_FALLING_SOLVER_GROUPS:

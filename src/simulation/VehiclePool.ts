@@ -3,12 +3,21 @@
 export abstract class DrivableVehicle {
  private playerDriving=false;
  onDriverChange?:()=>void;
+ /** Unowned vehicles report the first successful player entry in either seat.
+  * A script can remove CJ again before the next fleet update. */
+ onFirstPlayerEntry?:()=>void;
+ protected claimByPlayer(){
+  const report=this.onFirstPlayerEntry;
+  this.onFirstPlayerEntry=undefined;
+  report?.();
+ }
 
  get occupied(){return this.playerDriving;}
  set occupied(value:boolean){
   if(this.playerDriving===value)return;
   this.playerDriving=value;
   this.onDriverChange?.();
+  if(value)this.claimByPlayer();
  }
 }
 

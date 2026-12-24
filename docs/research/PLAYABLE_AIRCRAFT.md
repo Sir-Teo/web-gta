@@ -18,11 +18,17 @@ The aircraft follows the player camera and minimap, hides the on-foot character 
 
 W/S controls throttle and braking, down/up arrows raise/lower the nose, A/D banks, and Q/E operates the rudder and ground steering. Use 2, numpad plus, or G to toggle supported gear. Space brakes on the ground, F enters/exits, and M opens the map. Flight telemetry reports local forward airspeed, height above the raycast ground, throttle, gear and low-speed stall warning.
 
-Helicopters fly `FlyingControl`'s heli branch (`heliFlyingControl`): the collective comes from the throttle, the rotor must spin up before it lifts, and holding Space brakes the drift as `CHeli`'s hover button does (`heliHoverInputs`). T swings the Hydra's nozzle; past the VTOL angle the Hydra flies the heli model on the Hunter's flying handling (`hydraThrustAxis`). Native rotor frames rotate. Rustler, Hunter and Hydra have mounted guns (Ctrl); Hunter and Hydra have rockets (B), with bounded ammunition and self-collision exclusion. Weapon hits and hard impacts reduce aircraft health; destruction releases occupancy and damages the player.
+Helicopters fly `FlyingControl`'s heli branch (`heliFlyingControl`): the collective comes from the throttle, the rotor must spin up before it lifts, and holding Space brakes the drift as `CHeli`'s hover button does (`heliHoverInputs`). T switches the Hydra's nozzle direction. Past the VTOL angle the Hydra flies the heli model on the Hunter's flying handling (`hydraThrustAxis`). Native rotor frames rotate. Ctrl fires the mounted guns. B fires rockets on the Hunter and Hydra. Each unguided volley launches from both pods and ignores its own aircraft. The guns and rockets have independent firing intervals and unlimited ammunition.
+
+For a guided shot in the Hydra, hold the right mouse button until the marker turns red, then press B. On a controller hold D-pad left and press Circle (B on Xbox). D-pad up toggles VTOL. On touch hold Aim and tap Rocket. Tap VTOL to switch flight modes. To drop a flare press U, press D-pad down or tap Flare. Wait more than two seconds after firing the guns or deploying a flare. See [Vertical Bird](VERTICAL_BIRD.md) for the lock conditions and replay checks.
+
+Weapon hits and hard impacts reduce aircraft health; destruction releases occupancy and damages the player.
 
 Missions, autopilot and exact flight dynamics remain unfinished. Source aircraft carry no `_dam` visual variants (audited Rustler/Maverick against Greenwood), so damage reads through the smoke/fire bands and stopped rotors. The project remains a recreation in progress.
 
 ### Flying school
+
+The [campaign replay](FLIGHT_SCHOOL.md) now covers the touch lesson menu, a failed takeoff, retry, all ten grades, graduation and the next two mission starts, both circuit starts and airport access before and after the licence. Leaving the menu restores the HUD.
 
 `DESERT5` checks `IS_CAR_IN_AIR_PROPER` once the Rustler climbs above 25 units in the takeoff lesson. Both the mission vehicle handle and the player vehicle alias now account for aircraft wheel support and solid building or vehicle contacts. The mission's keyboard gear instruction uses 2. [Pinned iOS script](https://github.com/Google61/gta3sa.app/blob/67f70cb72eb207aeca650ea9e8c10b0e7dda166a/mainV1.scm) · [Native collision check](https://github.com/gta-reversed/gta-reversed/blob/4281f82d8af83e14935ac84a69dfd1ceebb9f256/source/game_sa/Scripts/Commands/VehicleCommands.cpp#L86-L93)
 

@@ -912,3 +912,12 @@ kbd{font:inherit}
   #game-menu[data-mobile-title=options]:has(.menu-pages > :not([hidden])) .menu-actions { margin-top:0; }
   #game-menu[data-mobile-title=options]:has(.menu-pages > :not([hidden])) h1 { display:none; }
 }
+
+.weapon-crosshair.mounted-site{left:50%;top:50%;width:calc(64 * 100vw / 640);height:calc(64 * var(--screen-h) / 448)}
+.flight-target{position:absolute;width:clamp(34px,calc(.07 * var(--screen-h)),82px);aspect-ratio:1;transform:translate(-50%,-50%);pointer-events:none;color:white;filter:drop-shadow(0 0 1px black) drop-shadow(0 1px 1px black)}
+.flight-target.locked{color:#ff2020}
+.flight-target::before,.flight-target::after{content:"";position:absolute;inset:0;border:2px solid;border-radius:50%}
+.flight-target::after{inset:22%;border-radius:0;transform:rotate(45deg)}
+.flight-target.textured::before,.flight-target.textured::after{border:none;border-radius:0;background:currentColor;mask:var(--frame) center/contain no-repeat}
+.flight-target.textured::after{mask-image:var(--sight);transform:none}
+:is(.widescreen,.paused,.script-hud-off) .flight-target{visibility:hidden}

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, rmSync } from 'node:fs';
 import titleArt from './src/ui/mobileTitleArt.json' with {type:'json'};
 import { basename, dirname, join, resolve } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
@@ -103,7 +103,23 @@ const worldPackedOnly = (): Plugin => {
     name: 'world-packed-only',
     apply: 'build',
     configResolved(config) { publicDir = config.publicDir; outDir = resolve(config.root, config.build.outDir); },
-    closeBundle() {
+    // Finder can rewrite .DS_Store while Vite empties the old 1 GB game tree.
+    // Limit retries to the default generated folder Vite is about to remove.
+    renderStart: {
+      order: 'pre',
+      handler(output) {
+        const { root, build } = this.environment.config;
+        if (!build.write || build.emptyOutDir === false || outDir !== resolve(root, 'dist') ||
+            !output.dir || resolve(root, output.dir) !== outDir) return;
+        const play = join(outDir, 'play');
+        if (existsSync(join(play, '.DS_Store')) && lstatSync(outDir).isDirectory() && lstatSync(play).isDirectory()) {
+          rmSync(play, { recursive: true, force: true, maxRetries: 3, retryDelay: 80 });
+        }
+      },
+    },
+    // closeBundle also runs on failed builds, when a missing output file
+    // would hide the original error. Only prune after a successful write.
+    writeBundle() {
       const manifest = JSON.parse(readFileSync(join(publicDir, 'play/world/manifest.json'), 'utf8')) as { resources: { path: string; packed?: { file: string } }[] };
       for (const resource of manifest.resources) {
         if (!resource.packed) continue;

@@ -256,16 +256,16 @@ for(const mode of ['normal','locked','interrupted','contended','outOfRange','pul
    const bus=first.attract.bus.car,stop='second-browser-bus-stop';
    const entry=game.carEntry(),player=game.sim.player,anchor=entry.doorPoint(bus,'right');
    if(!anchor)throw new Error('Could not resolve the player door');
-   const saved={car:entry.car,phase:entry.phase,side:entry.side,waitingAtDoor:entry.waitingAtDoor,approachTime:entry.approachTime};
+   const saved={car:entry.car,phase:entry.phase,side:entry.side,waitingAtDoor:entry.waitingAtDoor};
    const position=player.position,point=bus.worldPoint(anchor);
    let playerWaits=false;
    try{
-    entry.car=bus;entry.phase='approach';entry.side='right';entry.waitingAtDoor=false;entry.approachTime=0;
+    entry.car=bus;entry.phase='approach';entry.side='right';entry.waitingAtDoor=false;
     player.position={x:point.x,y:point.y-1,z:point.z};
     const controls={x:0,y:0,cameraYaw:0,jump:false,sprint:false},input={x:0,y:0,quit:false};
     entry.approach(1/60,controls,input);
     entry.approach(31,controls,input);
-    playerWaits=entry.phase==='approach'&&entry.waitingAtDoor&&entry.approachTime===1/60;
+    playerWaits=entry.phase==='approach'&&entry.waitingAtDoor;
    }finally{Object.assign(entry,saved);player.position=position;}
    const queue=new AttractorQueue({key:stop,type:2,position:[door.x,-door.z,door.y],queueDir:[1,0,0],useDir:[1,0,0],forwardDir:[1,0,0]});
    queue.register(other.id);crowd.attractorQueues.set(stop,queue);

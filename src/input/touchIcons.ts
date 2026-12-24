@@ -32,6 +32,8 @@ const GLYPHS={...MATERIAL,
  // The port's Positive and Negative talk (REPLY_YES and _NO): Material's thumbs.
  thumbUp:'M1 21h4V9H1v12zm22-11c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.59 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2z',
  thumbDown:'M15 3H6c-.83 0-1.54.5-1.84 1.22l-3.02 7.05c-.09.23-.14.47-.14.73v2c0 1.1.9 2 2 2h6.31l-.95 4.57-.03.32c0 .41.17.79.44 1.06L9.83 23l6.59-6.59c.36-.36.58-.86.58-1.41V5c0-1.1-.9-2-2-2zm4 0v12h4V3h-4z',
+ // Cable, hook and a pair of arrows for the vertical drag.
+ winch:'M6 2h12v3h-5v5c0 2-1 3-2.5 4C7.5 16 9 20 12 20c2 0 3.5-1.5 3.5-3.5l-2 1 1.5-5 3 3h-1c0 4-2 6.5-5 6.5-5.7 0-7.2-6.9-2.6-9.7 1-.7 1.6-1.3 1.6-2.3V5H6zM2 10l3-4 3 4H6v3H4v-3zm14 0h2V7h2v3h2l-3 4z',
  // A lowrider's hydraulics: the car on its rams.
  hydraulics:'M7.5 3h9l2 4h-13zM3 7h18v5H3zM5 13h3v1.5H5zM5 15.5h3V17H5zM16 13h3v1.5h-3zM16 15.5h3V17h-3zM3 18.5h18V21H3z',
  // The drive-by's sides, as the port's leftshoot and shoot widgets draw them: a pistol pointing that way.

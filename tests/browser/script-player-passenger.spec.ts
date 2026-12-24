@@ -241,3 +241,118 @@ test('the player bails out of a fast car from a passenger seat',async({page})=>{
  expect(out.knockdown).toBeGreaterThan(0);
  expect(errors).toEqual([]);
 });
+
+test('the FINALEC drive-by task gives the passenger a gun without taking the wheel',async({page})=>{
+ test.setTimeout(90000);
+ const car=await enterAsPassenger(page);
+ const ammo=()=>page.evaluate(()=>{
+  const a=(window as any).__game.weapons().inventory.ammo.get(28);
+  return a.clip+a.reserve;
+ });
+ await page.evaluate(()=>{
+  const g=(window as any).__game,inv=g.weapons().inventory;
+  inv.give(28,300);inv.select(28);
+ });
+ const start=await ammo();
+ await page.keyboard.down('ControlLeft');
+ await page.waitForTimeout(320);
+ expect(await ammo()).toBe(start);
+ // FINALEC at 2691584 and 2707988. FREE_AIM, no target, CJ in the right front seat.
+ await page.evaluate(()=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.setPlayerControl(0,false);
+  w.givePedScriptedTask(1,{kind:'driveBy',targetPed:-1,targetVehicle:-1,x:0,y:0,z:0,radius:300,type:8,rightHandCarSeat:true,fireRate:100},0x0713);
+ });
+ await page.waitForTimeout(320);
+ expect(await ammo()).toBe(start);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPlayerControl(0,true));
+ await expect.poll(ammo,{timeout:4000}).toBeLessThan(start-1);
+ const after=await page.evaluate(()=>{
+  const g=(window as any).__game,w=g.missionForProfiling().runtime.world;
+  w.clearPedTasks(1);
+  const a=g.weapons().inventory.ammo.get(28);
+  return {ammo:a.clip+a.reserve,ride:w.pedVehicle(1),driver:w.vehicleDriver(w.pedVehicle(1))};
+ });
+ expect(after.ride).toBe(car);expect(after.driver).not.toBe(1);
+ await page.waitForTimeout(400);
+ expect(await ammo()).toBe(after.ammo);
+ await page.keyboard.up('ControlLeft');
+});
+
+test('FINALEC can freeze and resume both seat-switch clips without losing the driver',async({page})=>{
+ test.setTimeout(90000);
+ const car=await enterAsPassenger(page);
+ const driver=await page.evaluate(()=>{
+  const m=(window as any).__game.missionForProfiling(),p=m.runtime.world.pedPosition(1);
+  return m.peds.create(24,280,{x:p.x+3,y:p.y,z:p.z});
+ });
+ await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),driver);
+ await page.evaluate(({car,driver})=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.setPlayerControl(0,false);w.warpPedIntoCar(driver,car);
+ },{car,driver});
+ await page.waitForFunction(({driver,car})=>(window as any).__game.missionForProfiling().runtime.world.vehicleDriver(car)===driver,{driver,car});
+ await page.evaluate(async driver=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime;
+  const bytes=new Uint8Array(await(await fetch('/play/world/files/scripts/main.scm')).arrayBuffer());
+  // Both original TASK_PLAY_ANIM_NON_INTERRUPTABLE instructions, followed by TERMINATE_THIS_SCRIPT.
+  const code=new Uint8Array([...bytes.slice(2690516,2690602),0x4e,0]);
+  const t=r.start(0,[],{space:code,mission:true}).thread;
+  t.usesMissionCleanup=false;
+  const old=r.globals.getInt32(131*4,true);
+  r.globals.setInt32(131*4,driver,true);
+  try{t.run(g.gameTimeMs(),100,1);}finally{r.globals.setInt32(131*4,old,true);}
+ },driver);
+ const progress=()=>page.evaluate(h=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  return [w.pedAnimProgress(h,'FIN_SWITCH_S'),w.pedAnimProgress(1,'FIN_SWITCH_P')];
+ },driver);
+ await expect.poll(async()=>{
+  const v=await progress();
+  return v.every(p=>p>0);
+ },{intervals:[100],timeout:2400}).toBe(true);
+ const speed=(rate:number)=>page.evaluate(({h,rate})=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.setPedAnimSpeed(h,'fin_switch_s',rate);w.setPedAnimSpeed(1,'fin_switch_p',rate);
+ },{h:driver,rate});
+ await speed(0);
+ const frozen=await progress();
+ await page.waitForTimeout(500);
+ expect(await progress()).toEqual(frozen);
+ await page.evaluate(h=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.setPedAnimPlayingFlag(h,'FIN_SWITCH_S',false);
+  w.setPedAnimProgress(h,'FIN_SWITCH_S',.25);
+  w.setPedAnimSpeed(h,'OTHER',1);
+ },driver);
+ await speed(1);
+ await page.waitForTimeout(150);
+ const [still,player]=await progress();
+ expect(still).toBeCloseTo(.25,5);expect(player).toBeGreaterThan(frozen[1]);
+ await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.setPedAnimPlayingFlag(h,'FIN_SWITCH_S',true),driver);
+ await expect.poll(async()=>(await progress())[0]).toBeGreaterThan(.25);
+});
+
+test('locking the player inside discards an exit press and cleanup can unlock a removed car',async({page})=>{
+ test.setTimeout(120000);
+ const h=await enterAsPassenger(page);
+ const lock=(mode:number)=>page.evaluate(({h,mode})=>{
+  const g=(window as any).__game;
+  g.missionForProfiling().runtime.world.setVehicleDoorLock(h,mode);
+  return g.gameTimeMs();
+ },{h,mode});
+ const ride=()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1));
+ await lock(4);
+ await page.keyboard.press('KeyF');
+ const until=async(start:number)=>page.waitForFunction(ms=>(window as any).__game.gameTimeMs()>ms+500,start);
+ await until(await page.evaluate(()=>(window as any).__game.gameTimeMs()));
+ expect(await ride()).toBe(h);
+ // A lock denying entry does not trap an occupant. The stale press must not fire on unlock.
+ await until(await lock(2));
+ expect(await ride()).toBe(h);
+ await page.keyboard.press('KeyF');
+ await expect.poll(ride,{timeout:8000}).toBeUndefined();
+ await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.deleteVehicle(h),h);
+ await lock(1);
+ await expect(lock(4)).rejects.toThrow(/vehicle/);
+});

@@ -177,7 +177,7 @@ test('three fires in Grove Street bring a fire engine whose cannon puts them out
  expect(await page.evaluate(()=>(window as any).__game.weapons().fires.active.length)).toBeGreaterThanOrEqual(3);
  // The 35-second native cooldown uses game time, which can advance slower than wall time under headless rendering.
  await page.waitForFunction(()=>{const e=(window as any).__game.emergency();return e.trucks.length>0||e.seconds*1000>e.lastFireTruckMs+35000;},undefined,{timeout:120000});
- await expect.poll(async()=>{const s=await page.evaluate(()=>{const g=(window as any).__game,e=g.emergency();return {trucks:e.trucks.length,seconds:e.seconds,enabled:e.enabled(),wanted:e.wanted(),outside:e.outside(),busy:e.gameLogicBusy(),level:e.level(),cars:g.fleet().cars.size,fires:g.weapons().fires.fires.filter((f:any)=>f.active&&!f.script).length,error:e.error??null};});writeFileSync('artifacts/emergency-fire-truck-dispatch.json',JSON.stringify(s,null,2));return s.trucks;},{timeout:60000}).toBeGreaterThan(0);
+ await expect.poll(async()=>{const s=await page.evaluate(()=>{const g=(window as any).__game,e=g.emergency();return {trucks:e.trucks.length,seconds:e.seconds,enabled:e.enabled(),wanted:e.wanted(),outside:e.outside(),busy:e.gameLogicBusy(),level:e.level(),cars:g.fleet().cars.size,fires:g.weapons().fires.fires.filter((f:any)=>f.active&&!f.script).length,error:e.error??null};});writeFileSync(test.info().outputPath('emergency-fire-truck-dispatch.json'),JSON.stringify(s,null,2));return s.trucks;},{timeout:60000}).toBeGreaterThan(0);
  expect((await emergency(page)).trucks[0].siren).toBe(true);
  // The truck reaches its 25 units and turns its cannon on.
  const cannon=await page.waitForFunction(()=>{

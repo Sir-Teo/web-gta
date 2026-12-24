@@ -28,11 +28,14 @@ this capture. Fixture: tests/fixtures/native-mission-fade-cleanup.json.
 
 The runtime now tracks scriptHasFadedOut and its current script clock. Cleanup
 requests the captured 500 ms fade, clears the pad's player-safe flag and updates
-the host control mirror. That prefix does not call MakePlayerSafe or rewrite proof,
-damage or unrelated pad flags. The rest of cleanup now does (December 22, 2026),
-fade or no fade: see "Missions that left the player standing" in the
-[fidelity audit](../FIDELITY_AUDIT.md). ScmThread records ownership using the requested
-DO_FADE direction, before any host-specific cutscene override changes rendering.
+the host control mirror. ScmThread records the requested DO_FADE direction
+before any host-specific cutscene override changes rendering.
+
+Separately, mission cleanup releases any remaining control lock and calls
+MakePlayerSafe(false) even when the script already faded in. Death and arrest
+retain their own restart sequence. The [control handback tests](../../tests/script-mission-control-handback.test.ts)
+also check that normal threads and missions that already restored control
+leave the player's state alone. See [the fidelity audit](../FIDELITY_AUDIT.md) for the cases that left CJ unable to move.
 
 All 36 capture cases match. A further encoded-script regression uses the real
 camera-fade class to reach full black, terminate and clear the overlay through

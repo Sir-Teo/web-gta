@@ -67,9 +67,47 @@ test('three Ballas kills on foot provoke an offensive war in the player\'s zone;
  state.overcome=true;run(g,state,200);
  expect(g.state).toBe(WAR_STATE.notInWar);expect(zones.population![1].gangStrength[GANG.ballas]).toBe(0);expect(zones.population![1].gangStrength[GANG.grove]).toBe(70);
  expect(state.respect).toBe(45);expect(state.gangWar).toBe(false);expect(state.log).toContain(`msg:${GANG_WAR_TEXT.GW_YRS}`);
- // The defensive timer, capped at 30 s through the war, drops by 240 s on victory: the enemy tries a counter-attack at
- // once (a zone is picked, or the timer is rolled afresh when the drawn enemy zone has no Families neighbour).
- expect(g.state2===ATTACK_STATE.notified||g.timeTillNextAttack>600000).toBe(true);
+ expect(g.state2).toBe(ATTACK_STATE.none);
+ expect(g.timeTillNextAttack).toBeGreaterThan(890000);
+ expect(g.timeTillNextAttack).toBeLessThanOrEqual(894000);
+});
+
+test('defensive attacks retain at least 30 seconds during a mission, a war and after victory',()=>{
+ const {h}=host(world()),g=unlocked(h);
+ h.playerOnMission=()=>true;g.timeTillNextAttack=90;g.update(20);
+ expect(g.timeTillNextAttack).toBe(30000);
+ h.playerOnMission=()=>false;g.timeTillNextAttack=90;g.provocation=3;g.update(20);
+ expect(g.timeTillNextAttack).toBe(30000);
+ g.doStuffWhenPlayerVictorious();
+ expect(g.timeTillNextAttack).toBe(30000);
+ g.update(20);expect(g.timeTillNextAttack).toBe(29980);expect(g.state2).toBe(ATTACK_STATE.none);
+});
+
+test('specific zones count each kill once if the victim’s gang still holds influence in any listed zone',()=>{
+ const zones=world(),{h,state}=host(zones),g=unlocked(h);
+ state.player={x:1100,y:-1900,z:10}; // In Vagos territory outside the list.
+ const allowed=[3,1];h.specificZones=()=>allowed;
+ h.playerOnMission=()=>true;g.addKillToProvocation(GANG.ballas);expect(g.provocation).toBe(0);
+ h.canTriggerGangWarWhenOnAMission=()=>true;
+ g.addKillToProvocation(GANG.vagos);expect(g.provocation).toBe(0);
+ g.addKillToProvocation(GANG.ballas);expect(g.provocation).toBe(1);
+ zones.population![3].gangStrength[GANG.ballas]=20;
+ g.addKillToProvocation(GANG.ballas);expect(g.provocation).toBe(2);
+ for(const index of allowed)zones.population![index].gangStrength[GANG.ballas]=0;
+ g.addKillToProvocation(GANG.ballas);expect(g.provocation).toBe(2);
+ allowed.length=0;g.addKillToProvocation(GANG.vagos);expect(g.provocation).toBe(3);
+});
+
+test('Families strength neither blocks a contested zone nor raises its difficulty, and only training forces the easiest waves',()=>{
+ const zones=world(),{h}=host(zones),g=unlocked(h);
+ h.playerOnMission=()=>true;
+ zones.population![1].gangStrength.splice(0,3,14,80,6);
+ g.startOffensiveGangWar();
+ expect(g.state).toBe(WAR_STATE.preFirstWave);expect(g.gang1).toBe(GANG.ballas);expect(g.warFerocity).toBe(1);
+ g.endGangWar(false);h.trainingMission=()=>true;g.startOffensiveGangWar();
+ expect(g.warFerocity).toBe(0);
+ g.endGangWar(false);zones.population![1].gangStrength.splice(0,3,0,100,0);
+ g.startOffensiveGangWar();expect(g.state).toBe(WAR_STATE.notInWar);
 });
 test('leaving the war zone for 30 s loses the war after a warning at 10 s',()=>{
  const zones=world(),{h,state}=host(zones),g=unlocked(h);
@@ -96,6 +134,36 @@ test('a defensive war picks a Families zone by enemy turf, times out with lost s
  expect(g.state2).toBe(ATTACK_STATE.playerCame);expect(g.fightTimer).toBeGreaterThan(before+29000);expect(state.log.some(l=>l.startsWith('defend:0:'))).toBe(true);
  state.overcome=true;run(g,state,200);
  expect(g.state2).toBe(ATTACK_STATE.none);expect(zones.population![4].gangStrength[GANG.grove]).toBe(40);expect(state.log).toContain(`msg:${GANG_WAR_TEXT.GW_WON}`);
+});
+test('defensive countdown pauses in cutscenes and runs at six percent outside LA',()=>{
+ const {h}=host(world()),g=unlocked(h);
+ h.weatherLA=()=>false;g.timeTillNextAttack=60000;
+ h.cutsceneProcessing=()=>true;g.update(1000);expect(g.timeTillNextAttack).toBe(60000);
+ h.cutsceneProcessing=()=>false;g.update(1000);expect(g.timeTillNextAttack).toBe(59940);
+});
+test('an active defense counts as a war until mission entry releases the surviving attackers once',()=>{
+ const zones=world(),{h,state}=host(zones),g=unlocked(h);
+ state.player={x:3000,y:-1000,z:10};g.timeTillNextAttack=0;g.update(20);
+ expect(g.gangWarGoingOn()).toBe(true);expect(g.gangWarFightingGoingOn()).toBe(false);
+ state.player={x:2200,y:-1550,z:10};g.update(20);
+ expect(g.gangWarGoingOn()).toBe(true);expect(g.gangWarFightingGoingOn()).toBe(true);
+ state.released=2;h.playerOnMission=()=>true;g.update(20);g.update(20);
+ expect(g.gangWarGoingOn()).toBe(false);expect(g.gangWarFightingGoingOn()).toBe(false);
+ expect(zones.population![4].gangStrength[GANG.ballas]).toBe(6);
+ expect(state.log.filter(s=>s==='release:true:true')).toHaveLength(1);
+ expect(state.blip).toBeUndefined();
+});
+test('entering a mission with a specific zone preserves the war and interior travel does not count as fleeing',()=>{
+ const {h,state}=host(world()),g=unlocked(h);
+ g.provocation=3;g.update(20);h.specificZones=()=>[1];h.playerOnMission=()=>true;
+ state.player={x:0,y:0,z:1020};h.inInterior=()=>true;run(g,state,32000);
+ expect(g.state).toBe(WAR_STATE.firstWave);expect(state.log).not.toContain(`msg:${GANG_WAR_TEXT.GW_WARN}`);
+});
+test('256 enemy points across multiple gangs cannot end a wave early',()=>{
+ const zones=world(),{h}=host(zones),g=unlocked(h);
+ zones.population![1].gangStrength.splice(0,3,184,0,183);
+ g.startOffensiveGangWar();expect(g.makePlayerGainInfluenceInZone(.3)).toBe(false);
+ expect(zones.population![1].gangStrength.slice(0,3)).toEqual([128,111,128]);
 });
 test('the radar overlay colours each gang zone by its strength-weighted gang colours and pulses the contested zone red',()=>{
  const zones=world(),{h,state}=host(zones),g=unlocked(h);
@@ -128,6 +196,7 @@ test('a war starts only where CanPlayerStartAGangWarHere allows, and takeovers a
  g.makePlayerGainInfluenceInZone(.3);expect(stats).toEqual([]);
  g.makePlayerGainInfluenceInZone(1);expect(stats).toEqual(['taken:1']);
  g.makeEnemyGainInfluenceInZone(GANG.ballas,200);expect(stats).toEqual(['taken:1','lost:1']);
+ g.makeEnemyGainInfluenceInZone(GANG.ballas,10);expect(stats).toEqual(['taken:1','lost:1']);
  g.updateTerritoryUnderControlPercentage();expect(stats.at(-1)).toMatch(/^held:/);
  void state;
 });

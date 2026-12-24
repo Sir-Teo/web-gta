@@ -1,4 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
+import {crawlOutSide} from '../vehicle/nativeCarUpsideDown';
 import {physicalCanBeDamaged} from '../combat/nativePhysicalProofs';
 import {bulletProofVestStops,type BulletDamageProtection} from '../ped/bulletProofs';
 import {healthAfterFloat32,pedDamageFactor,spendPedArmourFloat32} from '../ped/damage';
@@ -13,7 +14,7 @@ import {rootMotion} from '../animation/rootMotion';
 import {ANIM_GROUP,VEHICLE_ANIM,VEHICLE_ANIM_SPECIAL,type DoorAnimKind} from '../assets/vehicleAnimGroups';
 import type {VehicleAnimationLibrary} from '../assets/vehicleAnimations';
 import {DOOR,MODEL_FLAG,sitClip} from './nativeDoor';
-import {CAR_DOOR_SEEK_SECONDS,carDoorApproach,carDoorInRange} from './nativeScriptedPedTasks';
+import {carDoorApproach,carDoorInRange} from './nativeScriptedPedTasks';
 import {LAW_ENFORCEMENT_MODELS} from './nativeWanted';
 import {PED_ORIGIN_HEIGHT} from './nativeSwim';
 import {CAR_MESH_SOLVER_GROUPS,CAR_SOLVER_GROUPS,PED_SOLVER_GROUPS} from './solverGroups';
@@ -46,7 +47,8 @@ export interface EntryPose {car?:WorldCar;local?:V3;headingOffset?:number;world?
  /** Partial clips laid over the idle in turn, each at its own time (the steering and look-back). */
  overlays?:{clip:string;amount:number;seconds:number}[];partials?:{clip:string;amount:number;seconds:number}[]}
 type NpcSeat=0|1|2|3;
-export interface NpcPose {car:WorldCar;seat:NpcSeat;local:V3;clip:string;seconds:number;who?:LeavingDriver;insideVehicle:boolean}
+interface CrawlAnchor {position:V3;heading:number}
+export interface NpcPose {crawl?:CrawlAnchor;car:WorldCar;seat:NpcSeat;local:V3;clip:string;seconds:number;who?:LeavingDriver;insideVehicle:boolean}
 /** An occupant whose seat and vitals belong to a population system. Scripts can borrow its reference. */
 export interface PopulationScriptSeat extends PedVitals {
  readonly car:WorldCar;readonly seat:number;readonly model:string;readonly pedType:string;
@@ -129,7 +131,7 @@ export class CarEntry {
  private lineUp?:{local:V3;heading:number;time:number};
  private blendDelta=1000;
  private entryElapsed=0;
- private approachTime=0;private bestDistance=Infinity;private stall=0;private waitingAtDoor=false;
+ private bestDistance=Infinity;private stall=0;private waitingAtDoor=false;
  private entryClipLoad?:Promise<void>;
  /** Dev: why the last approach quit silently (CCarEnterExit::IsPlayerToQuitCarEnter terms). */
  cancelReason?:string;
@@ -138,6 +140,7 @@ export class CarEntry {
  private npcs:{car:WorldCar;clip:ClipUse;time:number;kind:'jacked'|'getOut';done:boolean;onOut?:(position:V3,heading:number)=>void;who?:LeavingDriver;
   /** The driver (0) or one of the three passenger doors, in seat order. */
   seat:NpcSeat;
+  crawl?:CrawlAnchor;
   scriptExit?:ScriptExitRequest&{complete():void};
   /** Seconds he sits on before his get-out starts (ComputePedEnteredVehicleResponse's wait), on the clip's first
    * frame with the door shut. */
@@ -483,7 +486,7 @@ export class CarEntry {
   // (authored); a car still going faster than that is left to drive on, as before.
   if(!car.occupied&&!car.driverOut&&car.autopilot&&car.speed2D()<=HOLD_FROM_PRESS_SPEED)car.holdForEntry=true;
   this.cancelReason=undefined;
-  this.phase='approach';this.time=this.entryElapsed=this.approachTime=0;this.bestDistance=Infinity;this.stall=0;this.waitingAtDoor=false;this.message=undefined;this.quitAfterDoor=false;return true;
+  this.phase='approach';this.time=this.entryElapsed=0;this.bestDistance=Infinity;this.stall=0;this.waitingAtDoor=false;this.message=undefined;this.quitAfterDoor=false;return true;
  }
  /** CTaskComplexLeaveCar for the seated player: step out, jump out, or hold the handbrake until one is possible. */
  exit(){
@@ -561,7 +564,7 @@ export class CarEntry {
  private animatePlayerDoor(car:WorldCar,kind:DoorAnimKind,group:number){
   car.animatePedDoor(this.door,kind,this.time,group,this.onPlayerDoorSound);
  }
- /** Controls that run the player to the chosen door (CTaskComplexGoToCarDoorAndStandStill: PEDMOVE_RUN, radius 0.5, 50 m, 30 s). */
+ /** Controls that run the player to the chosen door (CTaskComplexGoToCarDoorAndStandStill: PEDMOVE_RUN, radius 0.5, 50 m). */
  approach(dt:number,controls:Controls,input:{x:number;y:number;quit:boolean}):Controls{
   const car=this.car;if(this.phase!=='approach'||!car)return controls;
   if(car.disposed){this.cancel();return controls;}
@@ -573,13 +576,12 @@ export class CarEntry {
   // The input grace period runs even while waiting on the animation stream.
   this.entryElapsed+=dt;
   const p=this.sim.player.position,centre=car.car.body.translation();
-  if(local&&!this.waitingAtDoor)this.approachTime+=dt;
-  const timeExpired=this.approachTime>CAR_DOOR_SEEK_SECONDS,inRange=carDoorInRange(p,centre);
+  const inRange=carDoorInRange(p,centre);
   const steerAway=steeringQuitsEntry(input.x,input.y,controls.cameraYaw,this.sim.player.heading,this.entryElapsed);
-  const reason=car.wrecked?'wrecked':!this.waitingAtDoor&&timeExpired?'time':!this.waitingAtDoor&&!inRange?'far':steerAway?'steer':undefined;
+  const reason=car.wrecked?'wrecked':!this.waitingAtDoor&&!inRange?'far':steerAway?'steer':undefined;
   if(reason){this.cancelReason=reason;this.cancel();return controls;}
   if(!local){
-   // The door's stand point depends on the entry clip. Wait for the download before timing the approach.
+   // The door's stand point depends on the entry clip. Wait for the download before steering.
    if(!this.entryClipLoad){this.message=this.error='The car animations could not load.';this.cancel();}
    return {...controls,x:0,y:0,jump:false};
   }
@@ -602,10 +604,15 @@ export class CarEntry {
   const from=toLocal(p.x,p.z),to=toLocal(target.x,target.z),m=.45,minX=b.min[0]-m,maxX=b.max[0]+m,minY=b.min[1]-m,maxY=b.max[1]+m;
   const inside=(q:{x:number;y:number})=>q.x>minX&&q.x<maxX&&q.y>minY&&q.y<maxY;
   let remaining=distance;
+  // CPedGeometryAnalyser::ComputeRouteRoundEntityBoundingBox (0x5F3E95) checks the
+  // same face with a .175 m radius. A door can lie inside our wider corner margin.
+  const r=.175;
+  const sameFace=Math.max(from.x,to.x)<b.min[0]-r||Math.min(from.x,to.x)>b.max[0]+r||
+                 Math.max(from.y,to.y)<b.min[1]-r||Math.min(from.y,to.y)>b.max[1]+r;
   // On the opposite side, aiming straight at the far corner runs into the body.
   // Follow both corners of the shorter end route, even from inside the clearance margin.
   const opposite=from.x*to.x<0&&from.y>minY&&from.y<maxY;
-  if(opposite||!inside(from)&&Array.from({length:9},(_,i)=>(i+1)/10).some(u=>inside({x:from.x+(to.x-from.x)*u,y:from.y+(to.y-from.y)*u}))){
+  if(!sameFace&&(opposite||!inside(from)&&Array.from({length:9},(_,i)=>(i+1)/10).some(u=>inside({x:from.x+(to.x-from.x)*u,y:from.y+(to.y-from.y)*u})))){
    const farX=to.x<0?minX:maxX,nearX=to.x<0?maxX:minX;
    const route=(y:number)=>{
     const near=opposite&&Math.abs(y-from.y)>.15;
@@ -715,25 +722,24 @@ export class CarEntry {
  private setIn(){const car=this.car!;car.holdForEntry=false;car.setPedInAsDriver();this.side='left';this.lineUp=undefined;this.begin('seated',4);}
  private backToSeat(car:WorldCar){car.exitHandbrake=false;car.driverInput=true;this.phase='seated';this.time=0;}
  private quitOutside(){this.message='The car is moving too fast.';this.cancel();}
- /** CUpsideDownCarCheck::IsCarUpsideDown (0x463830): up.z below 0.3 with fewer than four wheels on the ground, or
-  * below zero. (The leave task that sets CTaskSimpleCarGetOut's flag is not reversed; the geometric test is.) */
- private upsideDown(car:WorldCar){return car.upsideDownForCheck();}
+ // The crawl ends upright at the door, facing along the ground with the car on the ped's left.
+ private crawlAnchor(car:WorldCar,door:V3):CrawlAnchor{
+  const world=car.worldPoint(door),ground=this.ground(world,car)??world.y-1,c=car.car.body.translation();
+  return {position:{x:world.x,y:ground+.03,z:world.z},heading:Math.atan2(world.z-c.z,c.x-world.x)};
+ }
  /** CTaskSimpleCarGetOut::ComputeAnimID's upside-down doors: the driver's while right.z ≥ −0.5, the passenger's
   * while right.z ≤ 0.5, and CAR_crawloutRHS for either (ped.ifp carries only the one clip). */
  private beginCrawlOut(car:WorldCar){
   const q=car.car.body.rotation(),rightY=2*(q.x*q.y+q.w*q.z);
-  const sides=(['left','right'] as Side[]).filter(side=>(side==='left'?rightY>=-.5:rightY<=.5)&&this.room(car,side));
+  const sides=(['left','right'] as Side[]).filter(side=>crawlOutSide(rightY,side==='left')&&this.room(car,side));
   const side=sides[0],clip=this.clips.ped(CRAWL_OUT);if(!side||!clip)return false;
-  // The clip ends standing at its origin and starts 1.27 m to the ped's left, lying in the car: pin him upright at the
-  // door point on the ground, turned so the car is on his left.
-  const world=car.worldPoint(this.doorPoint(car,side,1)!),ground=this.ground(world,car)??world.y-1,c=car.car.body.translation();
-  const toCar={x:c.x-world.x,z:c.z-world.z},l=Math.hypot(toCar.x,toCar.z)||1,heading=Math.atan2(-toCar.z/l,toCar.x/l);
+  const {position,heading}=this.crawlAnchor(car,this.doorPoint(car,side,1)!);
   this.side=side;car.driverInput=false;car.exitHandbrake=false;
-  car.setPedOut({x:world.x,y:ground+.03,z:world.z},heading);this.sim.playerCollider.setEnabled(false);
+  car.setPedOut(position,heading);this.sim.playerCollider.setEnabled(false);
   this.begin('crawlOut',1000);return true;
  }
  private beginGetOut(){
-  if(this.upsideDown(this.car!)&&this.beginCrawlOut(this.car!))return true;
+  if(this.car!.upsideDownForCheck()&&this.beginCrawlOut(this.car!))return true;
   const car=this.car!,side:Side|undefined=this.room(car,'left')?'left':this.room(car,'right')?'right':undefined;
   if(!side){
    // No ground at either door because the car floats or has sunk: out into the water, where swimming takes over
@@ -814,6 +820,11 @@ export class CarEntry {
   const base=car.worldPoint(local??{x:Math.max(Math.abs(bounds.min[0]),Math.abs(bounds.max[0]))+.6,y:0,z:0}),ground=this.ground(base,car)??base.y-1;
   onOut({x:base.x,y:ground+.03,z:base.z},car.heading());return true;
  }
+ private scriptCrawlClip(car:WorldCar,seat:NpcSeat){
+  if(!car.upsideDownForCheck())return;
+  const q=car.car.body.rotation(),rightY=2*(q.x*q.y+q.w*q.z);
+  if(crawlOutSide(rightY,seat===0||seat===2))return this.clips.ped(CRAWL_OUT);
+ }
  /** Plays a script occupant out through his own door and retains the task until set-out or cancellation. */
  exitScriptOccupant(car:WorldCar,seat:'driver'|number,who:LeavingDriver,request:ScriptExitRequest):ScriptCarTaskHandle|undefined{
   const index=seat==='driver'?0:seat===0?1:seat===1?2:seat===2?3:undefined;
@@ -830,7 +841,9 @@ export class CarEntry {
   const start=()=>{
    if(!running)return;
    if(car.disposed||car.wrecked||!request.stillSeated()||this.npcs.some(exit=>exit.car===car&&exit.seat===index&&!exit.done)){cancel();return;}
-   const clip=this.slotFor(car,NPC_EXIT_SLOTS[index]);
+   const crawlClip=this.scriptCrawlClip(car,index);
+   const crawl=crawlClip?this.crawlAnchor(car,this.seatDoorPoint(car,seat)!):undefined;
+   const clip=crawlClip?{key:CRAWL_OUT.toLowerCase(),clip:crawlClip,group:0}:this.slotFor(car,NPC_EXIT_SLOTS[index]);
    if(index===0){car.driverOut=true;car.autopilot=undefined;}
    if(!clip){
     const local=this.seatDoorPoint(car,seat);
@@ -843,7 +856,7 @@ export class CarEntry {
    }
    transition.begin();
    if(index===0){car.holdForEntry=true;car.driverLeaving=true;}
-   npc={car,clip,time:0,kind:'getOut',done:false,who,seat:index,scriptExit};
+   npc={car,clip,crawl,time:0,kind:'getOut',done:false,who,seat:index,scriptExit};
    this.npcs.push(npc);
   };
   if(this.clips.loaded(car.animGroup))start();
@@ -888,7 +901,7 @@ export class CarEntry {
   const door=npc.seat===0?DOOR.leftFront:PASSENGER_SEATS[npc.seat-1].door;
   if(npc.kind==='jacked'&&!(this.car===npc.car&&this.phase==='pullout'))npc.car.animatePedDoor(door,'jacked',npc.time,npc.clip.group);
   const who=npc.who;
-  if(npc.kind==='getOut')npc.car.animatePedDoor(door,'getOut',npc.time,npc.clip.group,who&&this.onNpcDoorSound?level=>{
+  if(npc.kind==='getOut'&&!npc.crawl)npc.car.animatePedDoor(door,'getOut',npc.time,npc.clip.group,who&&this.onNpcDoorSound?level=>{
    const local=this.npcDoorPoint(npc);
    if(local)this.onNpcDoorSound?.(who.soundSource??who,level,npc.car.worldPoint(local));
   }:undefined);
@@ -900,7 +913,7 @@ export class CarEntry {
   if(npc.scriptExit||npc.kind==='jacked'&&!npc.onOut)npc.held=HELD_SECONDS;
   const local=this.npcDoorPoint(npc);if(!local){npc.scriptExit?.cancel();npc.held=undefined;return;}
   const end=clipRootEnd(npc.clip.clip),base=npc.car.worldPoint(npc.kind==='jacked'?{x:local.x+end.x,y:local.y+end.y,z:local.z}:local),ground=this.ground(base,npc.car)??base.y-1;
-  const at={x:base.x,y:ground+.03,z:base.z},heading=npc.car.heading();
+  const at=npc.crawl?.position??{x:base.x,y:ground+.03,z:base.z},heading=npc.crawl?.heading??npc.car.heading();
   if(npc.scriptExit){
    try{if(!npc.who?.scriptExit?.place(at,heading,undefined,()=>{npc.held=undefined;}))npc.held=undefined;}
    finally{npc.scriptExit.complete();}
@@ -920,7 +933,7 @@ export class CarEntry {
  /** Every NPC still leaving a car, with its clip. */
  npcPoses():{pose:NpcPose;clip:{key:string;clip:NativeAnimation}}[]{
   const out:{pose:NpcPose;clip:{key:string;clip:NativeAnimation}}[]=[];
-  for(const npc of this.npcs){if(npc.done&&npc.held===undefined)continue;const local=this.npcDoorPoint(npc);if(local)out.push({pose:{car:npc.car,seat:npc.seat,local,clip:npc.clip.key,seconds:Math.min(npc.time,npc.clip.clip.duration),who:npc.who,insideVehicle:!npc.done},clip:{key:npc.clip.key,clip:npc.clip.clip}});}
+  for(const npc of this.npcs){if(npc.done&&npc.held===undefined)continue;const local=this.npcDoorPoint(npc);if(local)out.push({pose:{car:npc.car,seat:npc.seat,local,crawl:npc.crawl,clip:npc.clip.key,seconds:Math.min(npc.time,npc.clip.clip.duration),who:npc.who,insideVehicle:!npc.done},clip:{key:npc.clip.key,clip:npc.clip.clip}});}
   return out;
  }
  get npcClip(){return this.npcPoses()[0]?.clip;}

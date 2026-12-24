@@ -34,3 +34,19 @@ test('RestoreCar gives an automobile its proofs, nitro and bomb back; a bike non
  const bike={car:{}} as {car:object;proofs?:unknown};restoreStoredParts(bike as never,{model:581,position:[0,0,0],forward:[0,100,0],colours:[0,0,0,0],flags:STORED_CAR.bulletProof,nitroBoosts:0,bomb:1});
  expect(bike.proofs).toBeUndefined();expect('bombOnBoard' in bike).toBe(false);
 });
+test('equipment flags survive without a drawable kit, with no new charges from refitting a spent bottle',()=>{
+ const saved=storeVehicle(vehicle(0,{upgradedStereo:true,hydraulics:{}}));
+ expect(saved.flags&96).toBe(96);
+ const calls:number[]=[];
+ const v={bombOnBoard:0,upgradedStereo:false,hydraulics:false,
+  fitHydraulics(){this.hydraulics=true;},removeHydraulics(){this.hydraulics=false;},
+  car:{nitro:{installed:true},nitrousControl:(boost:number)=>calls.push(boost)}};
+ restoreStoredParts(v,{...saved,nitroBoosts:101});
+ expect(v.upgradedStereo&&v.hydraulics).toBe(true);
+ restoreStoredParts(v,{...saved,flags:0,nitroBoosts:0,mods:[1010]});
+ expect(v.hydraulics).toBe(false);
+ expect(calls).toEqual([101,-1]);
+ v.hydraulics=true;
+ restoreStoredParts(v,{...saved,flags:0,nitroBoosts:0,mods:[1087]});
+ expect(v.hydraulics).toBe(true);
+});

@@ -7,7 +7,7 @@ type Point={x:number;y:number;z:number};
 /** Where the third-person aimed crosshair sits on the screen in normalised device coordinates (53% across, 40% down:
  * the .weapon-crosshair placement); the gun's ray goes through it. */
 export const AIM_CROSSHAIR_NDC={x:.06,y:.2};
-export interface AimCandidate {handle:number;position:Point;crew?:boolean;down?:boolean;attacking?:boolean;vehicleBody?:number}
+export interface AimCandidate {handle:number;position:Point;crew?:boolean;down?:boolean;attacking?:boolean;vehicleBody?:number;objectBody?:number}
 /** The angle from the aim ray within which a ped is taken, and within which the one already taken is kept. */
 export const AIM_ASSIST_TAKE=.3,AIM_ASSIST_KEEP=.55;
 /** How long after a finger last turned the camera the assist waits before turning it again, in seconds. */

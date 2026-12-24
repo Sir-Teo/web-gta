@@ -13,6 +13,10 @@ test('the player rides on a car at an offset with a given gun, and is let go wit
  await page.waitForFunction((h:number)=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),car,{timeout:60000});
  const w=(fn:string,...args:unknown[])=>page.evaluate(({fn,args})=>(window as any).__game.missionForProfiling().runtime.world[fn](...args),{fn,args});
  const pistol=await page.evaluate(()=>{const a=(window as any).__game.weapons().inventory.ammo.get(22);return a.clip+a.reserve;});
+ // The bed supports CJ above the road. Streaming the next terrain window
+ // must not require a separate static floor under his feet.
+ const supportMisses=()=>page.evaluate(()=>(window as any).__game.state().following.supportOverrides);
+ const initialMisses=await supportMisses();
  // On the bed of the pickup, facing back, with an AK.
  await w('attachPedToCar',1,car,{x:0,y:-1.5,z:1.2},2,Math.PI*2,30);
  expect(await w('isCharAttachedToAnyCar',1)).toBe(true);
@@ -37,11 +41,13 @@ test('the player rides on a car at an offset with a given gun, and is let go wit
  expect(await heading()).toBeLessThan(91);
  await expect.poll(()=>w('isAttachedPlayerHeadingAchieved',0),{timeout:5000}).toBe(true);
  // SET_HEADING_LIMIT_FOR_ATTACHED_CHAR 0, 60 (DRUGS4's): facing the car's front, 60 degrees either way.
- // His 90 is turned back to 60 from the pickup's own heading.
+ // His 90 is limited to 60, then eases back to 75% of that range.
  await w('setHeadingLimitForAttachedPed',1,0,Math.PI/3);
  const offFront=async()=>{const h=await heading(),c=await w('vehicleHeading',car) as number,d=((h-c)%360+540)%360-180;return Math.abs(d);};
  await expect.poll(offFront,{timeout:5000}).toBeLessThan(61);
- expect(await offFront()).toBeGreaterThan(59);
+ await expect.poll(offFront,{timeout:5000}).toBeCloseTo(45,0);
+ // Give the bump room so the attachment does not correct the shake.
+ await w('setHeadingLimitForAttachedPed',1,0,Math.PI);
  // DO_CAMERA_BUMP (DRUGS4's -2.2, 1.7): the attached camera shakes for 600 ms, then stays.
  const yaw=()=>page.evaluate(()=>(window as any).__game.render().yaw as number);
  const before=await yaw();await w('doCameraBump',-2.2,1.7);await page.waitForTimeout(250);
@@ -51,11 +57,13 @@ test('the player rides on a car at an offset with a given gun, and is let go wit
  // ADD_BIG_GUN_FLASH: a flash and a light at the gun, toward its target.
  const c=await w('vehiclePosition',car) as {x:number;y:number;z:number};
  await w('addBigGunFlash',c.x,c.y,c.z+2,c.x+10,c.y,c.z+2);
+ expect(await supportMisses()).toBe(initialMisses);
  await w('detachPedFromCar',1);
  expect(await w('isCharAttachedToAnyCar',1)).toBe(false);
  const back=await page.evaluate(()=>{const inv=(window as any).__game.weapons().inventory,a=inv.ammo.get(22),ak=inv.ammo.get(30);return {selected:inv.selected,pistol:a.clip+a.reserve,ak:ak.clip+ak.reserve};});
  expect(back).toEqual({selected:22,pistol,ak:0});
  // Detaching a player who hangs from nothing does nothing.
+ expect(await supportMisses()).toBe(initialMisses);
  await w('detachPedFromCar',1);
  expect(errors).toEqual([]);
 });

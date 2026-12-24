@@ -24,3 +24,33 @@ test('script damage flags and attacker queries reach live car, bike, boat and ai
  }
  await page.evaluate(()=>{(window as any).__game.missionForProfiling().runtime.world.freezePedPosition(1,false);});expect(errors).toEqual([]);
 });
+
+test('FIX_CAR restores health and tyre status on cars, motorcycles and quads',async({page})=>{
+ test.setTimeout(70000);
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);
+ const rows=await page.evaluate(async()=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world,p=w.pedPosition(1),rows=[];
+  for(const model of [400,461,471,481]){
+   const id=w.createCar(model,p.x+8,p.y,p.z+5);
+   await m.vehicles.whenSettled(id);
+   w.freezeVehiclePosition(id,true);
+   const read=()=>({health:w.vehicleHealth(id),tyres:[0,1,2,3,4].map(i=>w.vehicleTyreIsBurst(id,i))});
+   w.setVehicleHealth(id,410);
+   w.burstVehicleTyre(id,3);
+   const damaged=read();
+   w.fixCar(id);
+   rows.push({model,damaged,repaired:read()});
+   w.deleteVehicle(id);
+  }
+  return rows;
+ });
+ console.log('repairs',JSON.stringify(rows));
+ expect(rows.map(row=>row.damaged.tyres)).toEqual([
+  [false,false,false,true,true],[false,true,false,true,true],
+  [false,false,false,true,true],[false,false,false,false,false]
+ ]);
+ for(const row of rows)expect(row.repaired).toEqual({health:1000,tyres:[false,false,false,false,false]});
+ expect(errors).toEqual([]);
+});

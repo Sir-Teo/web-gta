@@ -20,6 +20,7 @@ const key = (gxt?: string) => (gxt ?? '').slice(0, 9);
 
 export class ScmOnscreenTimer {
   private clockOwner?: object;
+  private readonly counterOwners = new Map<OnscreenCounter, object>();
   clock = clockInit();
   readonly counters = [counterInit(), counterInit(), counterInit(), counterInit()];
   /** m_bDisplay, set by ProcessForDisplay when anything is to be drawn. */
@@ -27,7 +28,7 @@ export class ScmOnscreenTimer {
   /** m_bPaused (FREEZE_ONSCREEN_TIMER). */
   paused = false;
   /** COnscreenTimer::Init (0x44CBC0). */
-  init() { this.clockOwner = undefined; this.clock = clockInit(); this.counters.forEach((_, i) => { this.counters[i] = counterInit(); }); this.paused = false; }
+  init() { this.clockOwner = undefined; this.counterOwners.clear(); this.clock = clockInit(); this.counters.forEach((_, i) => { this.counters[i] = counterInit(); }); this.paused = false; }
   /** AddClock (0x44CD50): only while no clock is running. */
   addClock(varId: number, gxt: string | undefined, direction: number, owner?: object) {
     if (this.clock.varId !== 0) return;
@@ -35,9 +36,15 @@ export class ScmOnscreenTimer {
     this.clock.varId = varId; this.clock.direction = direction; this.clock.textKey = key(gxt);
   }
   interrupt(owner: object) {
-    if (this.clockOwner !== owner) return;
-    this.clearClock(this.clock.varId);
-    this.paused = false;
+    if (this.clockOwner === owner) {
+      this.clearClock(this.clock.varId);
+      this.paused = false;
+    }
+    // A failed script cannot run its cleanup. Another script may display
+    // the same variable in a different slot, so release only this owner's rows.
+    for (const counter of this.counters) {
+      if (this.counterOwners.get(counter) === owner) this.releaseCounter(counter);
+    }
   }
   /** ClearClock (0x44CE60): only the clock on that variable. The beep countdown is kept. */
   clearClock(varId: number) {
@@ -48,15 +55,21 @@ export class ScmOnscreenTimer {
   /** SetClockBeepCountdownSecs (0x44CEE0). */
   setClockBeepCountdownSecs(varId: number, seconds: number) { if (this.clock.varId === varId) this.clock.beepCountdownSecs = seconds >>> 0; }
   /** AddCounter (0x44CDA0): into its slot if that slot is free, light blue and flashing when first displayed. */
-  addCounter(varId: number, type: number, gxt: string | undefined, index: number) {
+  addCounter(varId: number, type: number, gxt: string | undefined, index: number, owner?: object) {
     const counter = this.counters[index];
     if (!counter || counter.varId !== 0) return;
+    if (owner) this.counterOwners.set(counter, owner);
     counter.varId = varId; counter.textKey = key(gxt); counter.maxVarValue = 0; counter.type = type;
     counter.flashWhenFirstDisplayed = true; counter.colourId = HUD_COLOUR_LIGHT_BLUE;
   }
   /** ClearCounter (0x44CE80) and COnscreenCounterEntry::Clear: every slot on that variable. */
   clearCounter(varId: number) {
-    for (const counter of this.counters) if (counter.varId === varId) { counter.varId = 0; counter.maxVarValue = 0; counter.type = COUNTER_SIMPLE; counter.enabled = false; counter.textKey = ''; }
+    for (const counter of this.counters) if (counter.varId === varId) this.releaseCounter(counter);
+  }
+  private releaseCounter(counter: OnscreenCounter) {
+    this.counterOwners.delete(counter);
+    counter.varId = 0; counter.maxVarValue = 0; counter.type = COUNTER_SIMPLE;
+    counter.enabled = false; counter.textKey = '';
   }
   /** SetCounterFlashWhenFirstDisplayed (0x44CEB0). */
   setCounterFlashWhenFirstDisplayed(varId: number, flash: boolean) { for (const counter of this.counters) if (counter.varId === varId) counter.flashWhenFirstDisplayed = flash; }

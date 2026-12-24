@@ -1,5 +1,7 @@
 import {expect,type Page} from '@playwright/test';
-import {test,recordScenario,scenarioTimeout} from './recordScenario';
+import {campaign,checkpoint,loadCountryside,visit} from './countryside';
+import {graduationState} from './flySkydive';
+import {test,finishScenario,recordScenario,scenarioTimeout} from './recordScenario';
 import type {ScmCheckpoint} from '../../src/engine/ScmCheckpoints';
 import type {WorldPlane} from '../../src/simulation/WorldPlane';
 
@@ -27,6 +29,10 @@ async function boardRustler(page:Page,complete=false){
   if(z===null)throw new Error('The mission marker has no supporting ground.');
   g.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,x,y,z);
  });
+ await enterRustler(page,complete);
+}
+
+async function enterRustler(page:Page,complete:boolean){
  await page.waitForFunction(()=>(window as any).__game.missionForProfiling().runtime.game.cutscene.running);
  if(!complete||!process.env.SWEEP_SCENARIO_DIR)await page.keyboard.press('Enter',{delay:150});
  await page.waitForFunction(()=>{
@@ -109,6 +115,42 @@ test('N.O.E. releases its cargo and pays once the Rustler stops on the home runw
  test.setTimeout(scenarioTimeout(150000));
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
  await boardRustler(page,true);
+ await deliverCargo(page,15000);
+ await page.waitForFunction(key=>{
+  const saved=JSON.parse(localStorage.getItem(key)??'null');
+  return saved?.flightSchoolStory?.stage===6&&saved.money===15000;
+ },progressKey,{timeout:15000});
+ expect(errors).toEqual([]);
+});
+
+test.describe('Connected campaign',()=>{
+ test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
+ test('N.O.E. after flight school saves its payout and opens the next contact',async({page},info)=>{
+  const slot=process.env.SWEEP_NOE_FROM;
+  test.skip(!slot,'Supply the campaign save after graduation');
+  test.setTimeout(scenarioTimeout(210000));
+  const initial=await loadCountryside(page,slot!);
+  const school=await graduationState(page);
+  expect(initial.pass).toBe('DESERT5');
+  expect(school).toMatchObject({stage:5,completed:1,stat:1});
+  await visit(page,'DESERT6',{...school.story.position,z:school.story.position.z+4},79,
+   'Ranch graduation save. Assisted travel to the contact, cargo approach and landing approach.');
+  await enterRustler(page,true);
+  await deliverCargo(page,initial.cash+15000);
+  await finishScenario(page);
+  const disc=await page.evaluate(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   return r.game.pickups.at(r.globals.getInt32(3524,true)).position;
+  });
+  await checkpoint(page,info,'noe',disc);
+  expect(await campaign(page)).toMatchObject({passes:initial.passes+1,progress:initial.progress+1,pass:'DESERT6',cash:initial.cash+15000});
+  const next=await graduationState(page);
+  expect(next).toMatchObject({stage:6,completed:1,stat:1,score:school.score,story:{sprite:5}});
+  await visit(page,'DESERT9',{...next.story.position,z:next.story.position.z+4},80,'N.O.E. ranch reload and assisted travel to the airstrip.');
+ });
+});
+
+async function deliverCargo(page:Page,money:number){
  const initial=await flight(page),gate=initial.checkpoint?.position;
  expect(initial.checkpoint).toMatchObject({type:3,radius:25});
  expect(initial.timer).toBeGreaterThan(590000);
@@ -184,10 +226,5 @@ test('N.O.E. releases its cargo and pays once the Rustler stops on the home runw
   return {stage:globals.getInt32(593*4,true),money:g.sim.money,ambientPlanes:game.ambientPlanes,militaryZonesDisabled:game.militaryZonesDisabled,
    clockEnabled:game.onscreenTimer.clock.enabled,failed:m.gaveUp,skipped:[...m.skipped.values()].filter((entry:any)=>entry.thread==='DESERT6')};
  });
- expect(outcome).toEqual({stage:6,money:15000,ambientPlanes:true,militaryZonesDisabled:false,clockEnabled:false,failed:[],skipped:[]});
- await page.waitForFunction(key=>{
-  const saved=JSON.parse(localStorage.getItem(key)??'null');
-  return saved?.flightSchoolStory?.stage===6&&saved.money===15000;
- },progressKey,{timeout:15000});
- expect(errors).toEqual([]);
-});
+ expect(outcome).toEqual({stage:6,money,ambientPlanes:true,militaryZonesDisabled:false,clockEnabled:false,failed:[],skipped:[]});
+}

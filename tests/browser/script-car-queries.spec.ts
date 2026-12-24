@@ -28,15 +28,22 @@ test('a script car turns to face a point and reports its seats',async({page})=>{
  expect(await turn(before.x+20,before.y)).toBeCloseTo(270,0);
  const after=await w('vehiclePosition',car);
  expect(Math.hypot(after.x-before.x,after.y-before.y)).toBeLessThan(.5);
- // SET_CAR_COORDINATES to a ground-level point: the car stands on it, lifted by its model's base offset, keeping its
- // heading; ClearSpaceForMissionEntity takes no ped a mission made.
+ // SetCoordsOfScriptCar lifts by the model base before PlaceOnRoadProperly
+ // sets the final height from both axles. Mission peds survive the clearance.
  const offset=await page.evaluate(car=>-(window as any).__game.missionForProfiling().vehicles.entity(car).assets.collision.bounds.min[2],car);
  const bystander=await page.evaluate(({x,y,z})=>(window as any).__game.missionForProfiling().peds.create(4,'male01',{x:x+4,y,z}),after);
  await page.waitForFunction(ped=>!!(window as any).__game.missionForProfiling().peds.entity(ped),bystander,{timeout:45000});
  const ground=after.z-offset;
- await w('setVehicleCoordinates',car,after.x+4,after.y,ground);
- const moved=await w('vehiclePosition',car);
- expect(moved.x).toBeCloseTo(after.x+4,1);expect(Math.abs(moved.z-(ground+offset))).toBeLessThan(.25);
+ const {moved,roadZ}=await page.evaluate(({car,after,ground})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  w.setVehicleCoordinates(car,after.x+4,after.y,ground);
+  const moved=w.vehiclePosition(car),{frontY,rearY,frontHeight,rearHeight}=m.vehicles.entity(car).car.roadPose;
+  const heading=w.vehicleHeading(car)*Math.PI/180;
+  const axle=(distance:number)=>g.groundAt(moved.x-distance*Math.sin(heading),-moved.y-distance*Math.cos(heading),20);
+  const roadZ=((axle(frontY)+frontHeight)*rearY+(axle(-rearY)+rearHeight)*frontY)/(frontY+rearY);
+  return {moved,roadZ};
+ },{car,after,ground});
+ expect(moved.x).toBeCloseTo(after.x+4,1);expect(moved.z).toBeCloseTo(roadZ,2);
  // The heading it had (settled a little off 270 on the springs) goes with it.
  expect(Math.abs(await w('vehicleHeading',car)-270)).toBeLessThan(5);
  expect(await page.evaluate(ped=>(window as any).__game.missionForProfiling().peds.exists(ped),bystander)).toBe(true);

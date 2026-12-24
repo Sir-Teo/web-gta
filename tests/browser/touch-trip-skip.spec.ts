@@ -1,10 +1,10 @@
 import {test,expect,devices} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 /** A trip skip on a phone: the skip icon (CHud::DrawTripSkip) is the button, pressed by a finger through the browser's own
- * touch handling (CDP touch events), and takes the car to the point the script set up, as Y does on the PC. */
+ * touch handling, and takes the car to the point the script set up, as Y does on the PC. */
 const {defaultBrowserType,...phone}=devices['Pixel 7 landscape'];
 test.use({...phone});
-test('a phone takes a trip skip by pressing its icon',async({page,context})=>{
+test('a phone takes a trip skip by pressing its icon',async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'stick'})));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
@@ -27,10 +27,8 @@ test('a phone takes a trip skip by pressing its icon',async({page,context})=>{
  await overlay(true,true);await expect(icon).toBeHidden({timeout:1500});
  await overlay(false,false);await expect(icon).toBeHidden({timeout:1500});
  await overlay(false,true);await expect(icon).toBeVisible();
- // A finger on the icon, held a while (the headless page runs few frames a second), then lifted.
- const b=(await icon.boundingBox())!,cdp=await context.newCDPSession(page);
- await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:b.x+b.width/2,y:b.y+b.height/2,id:1}]});
- await page.waitForTimeout(1500);await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+ // A single tap must reach the script even if it starts and ends between game frames.
+ await icon.tap();
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.messages.big[1][0]?.key??null),{timeout:10000}).toBe('SKIP');
  await expect.poll(()=>page.evaluate(({car,target})=>{const q=(window as any).__game.missionForProfiling().vehicles.positionOf(car);return Math.hypot(q.x-target.x,q.y-target.y);},{car,target}),{timeout:30000}).toBeLessThan(6);
  await expect(icon).toBeHidden();

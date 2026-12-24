@@ -24,7 +24,7 @@ test('a hard motorcycle crash throws the scripted pillion clear and he can reboa
   w.warpPedIntoCar(1,bike);
   w.setGroupMember(0,smoke);w.setGroupFollowStatus(0,true);
   w.setPedHealth(smoke,135);m.peds.setArmour(smoke,25);w.givePedWeapon(smoke,32,90);
-  w.setPedCanBeKnockedOffBike(smoke,true);
+  w.setPedCanBeKnockedOffBike(smoke,1);
  },{bike,smoke});
  const crash=(keepUpright=false)=>page.evaluate(({bike,start,keepUpright})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),ride=m.vehicles.entity(bike);
@@ -46,7 +46,7 @@ test('a hard motorcycle crash throws the scripted pillion clear and he can reboa
  await expect.poll(async()=>{const s=await read();return s.x>start.x+3&&s.speed<2;}).toBe(true);
  expect(await read()).toMatchObject({player:bike,smoke:bike});
 
- await page.evaluate(smoke=>(window as any).__game.missionForProfiling().runtime.world.setPedCanBeKnockedOffBike(smoke,false),smoke);
+ await page.evaluate(smoke=>(window as any).__game.missionForProfiling().runtime.world.setPedCanBeKnockedOffBike(smoke,2),smoke);
  await crash();
  await expect.poll(read).toMatchObject({player:null,smoke:null,exists:true,group:true,health:135,armour:25,weapon:32});
  const thrown=await read();expect(thrown.down).toBeGreaterThan(0);

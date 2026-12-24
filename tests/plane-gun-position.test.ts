@@ -27,22 +27,67 @@ test('gun dummy preprocessing includes nested parent transforms and excludes the
 });
 function fixture(model=476,dummy?:[number,number,number]){
  const sim=new Simulation(),rotation=new Quaternion().setFromAxisAngle(new Vector3(0,1,0),.6),position={x:20,y:50,z:70},body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(position.x,position.y,position.z).setRotation(rotation));
- const plane={body,modelId:model,occupied:true,health:1000,armed:true,gunPosition:(cycle:number)=>planeGunPosition(model,cycle,dummy),assets:{collision:{bounds:{radius:6}}}} as unknown as WorldPlane;
- const weapons=new WeaponSystem(sim,()=>undefined,()=>({cars:[],planes:[plane]} as any)),gunshot=vi.fn();weapons.fx={ready:true,gunshot,bulletHit:vi.fn(),areaEffect:vi.fn(),explosion:vi.fn()};
+ const plane={body,modelId:model,occupied:true,health:1000,armed:true,helicopter:model===425||model===447,gunPosition:(cycle:number)=>planeGunPosition(model,cycle,dummy),assets:{collision:{bounds:{radius:6}}}} as unknown as WorldPlane;
+ const boats:{body:RAPIER.RigidBody}[]=[];
+ const weapons=new WeaponSystem(sim,()=>undefined,()=>({cars:[],boats,planes:new Set([plane])} as any)),gunshot=vi.fn();weapons.fx={ready:true,gunshot,bulletHit:vi.fn(),areaEffect:vi.fn(),explosion:vi.fn()};
  (weapons as any).nowMs=1000;
- return {sim,weapons,plane,body,gunshot,position,rotation,dispose(){weapons.dispose();sim.dispose();}};
+ return {sim,weapons,plane,body,boats,gunshot,position,rotation,dispose(){weapons.dispose();sim.dispose();}};
 }
 test('Rustler cycles advance on accepted shots, persist across cooldowns, and remain local to each aircraft',()=>{
  const f=fixture();try{
-  const actual:number[]=[];for(let i=0;i<4;i++){expect(f.weapons.fireAircraft(f.plane)).toBe(true);const from=f.gunshot.mock.calls.at(-1)![0],local=new Vector3(from.x-f.position.x,from.y-f.position.y,from.z-f.position.z).applyQuaternion(f.rotation.clone().invert());actual.push(local.x);expect(f.weapons.fireAircraft(f.plane)).toBe(false);f.weapons.tick(.081);}
+  const actual:number[]=[];for(let i=0;i<4;i++){expect(f.weapons.fireAircraft(f.plane)).toBe(true);const from=f.gunshot.mock.calls.at(-2)![0],local=new Vector3(from.x-f.position.x,from.y-f.position.y,from.z-f.position.z).applyQuaternion(f.rotation.clone().invert());actual.push(local.x);expect(f.weapons.fireAircraft(f.plane)).toBe(false);f.weapons.tick(.081);}
   for(const [i,cycle]of [1,2,0,1].entries())expect(actual[i]).toBeCloseTo(planeGunPosition(476,cycle)[0],5);
-  const another={...f.plane} as WorldPlane;expect(f.weapons.fireAircraft(another)).toBe(true);const from=f.gunshot.mock.calls.at(-1)![0],local=new Vector3(from.x-f.position.x,from.y-f.position.y,from.z-f.position.z).applyQuaternion(f.rotation.clone().invert());expect(local.x).toBeCloseTo(Math.fround(2.19),5);
+  const another={...f.plane} as WorldPlane;expect(f.weapons.fireAircraft(another)).toBe(true);const from=f.gunshot.mock.calls.at(-2)![0],local=new Vector3(from.x-f.position.x,from.y-f.position.y,from.z-f.position.z).applyQuaternion(f.rotation.clone().invert());expect(local.x).toBeCloseTo(Math.fround(2.19),5);
  }finally{f.dispose();}
 });
 test.each([425,447,464,476,520])('model %s uses the transformed native muzzle and a full frame of creator velocity',model=>{
  const f=fixture(model);try{
   const velocity={x:6,y:3,z:-9};f.body.setLinvel(velocity,true);f.weapons.tick(.02);expect(f.weapons.fireAircraft(f.plane)).toBe(true);
   const [x,y,z]=planeGunPosition(model,model===476?1:0),expected=new Vector3(x,z,-y).applyQuaternion(f.rotation).add(new Vector3(f.position.x,f.position.y,f.position.z)).addScaledVector(new Vector3(velocity.x,velocity.y,velocity.z),.02),from=f.gunshot.mock.calls[0][0];
+  const paired=model===476||model===520;
+  expect(f.gunshot).toHaveBeenCalledTimes(paired?2:1);
+  expect(f.weapons.aircraftShots).toBe(1);
   for(const axis of ['x','y','z'] as const)expect(from[axis]).toBeCloseTo(expected[axis],5);
+  if(paired){
+   const opposite=expected.clone().add(new Vector3(-2*x,0,0).applyQuaternion(f.rotation));
+   const second=f.gunshot.mock.calls[1][0];
+   expect(second.distanceTo(opposite)).toBeLessThan(.00001);
+  }
+ }finally{f.dispose();}
+});
+
+test.each([
+ {model:425,offset:30,aim:true},
+ {model:425,offset:60,aim:false},
+ {model:447,offset:30,aim:false},
+ {model:464,offset:30,aim:true},
+])('player aircraft $model applies its own aim angle to a vehicle $offset units off axis',({model,offset,aim})=>{
+ const f=fixture(model,[0,0,0]);
+ try{
+  const local=new Vector3(offset,0,-100),target=local.clone().applyQuaternion(f.rotation).add(f.position);
+  const body=f.sim.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(target.x,target.y,target.z));
+  f.boats.push({body});
+  if(model===464){f.plane.occupied=false;f.plane.remoteControlled=true;}
+  expect(f.weapons.fireAircraft(f.plane)).toBe(true);
+  const [from,direction]=f.gunshot.mock.calls[0];
+  const expected=aim?target.sub(from).normalize():new Vector3(0,0,-1).applyQuaternion(f.rotation);
+  expect(direction.distanceTo(expected)).toBeLessThan(.00001);
+ }finally{f.dispose();}
+});
+
+test('a pair of Hydra rounds chooses a target independently from each muzzle',()=>{
+ const f=fixture(520,[2,1,0]);
+ try{
+  for(const side of [-1,1]){
+   const p=new Vector3(5*side,0,-50).applyQuaternion(f.rotation).add(f.position);
+   f.boats.push({body:f.sim.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(p.x,p.y,p.z))});
+  }
+  expect(f.weapons.fireAircraft(f.plane)).toBe(true);
+  expect(f.gunshot).toHaveBeenCalledTimes(2);
+  for(const [i,side] of [1,-1].entries()){
+   const [from,direction]=f.gunshot.mock.calls[i];
+   const hit=new Vector3(5*side,0,-50).applyQuaternion(f.rotation).add(f.position);
+   expect(direction.distanceTo(hit.sub(from).normalize())).toBeLessThan(.00001);
+  }
  }finally{f.dispose();}
 });
