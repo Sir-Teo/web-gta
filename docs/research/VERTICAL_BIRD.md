@@ -61,6 +61,40 @@ The Hydra scans along its nose while Aim is held. It prefers aircraft and the pr
 
 The [full replay](../../tests/browser/mansion2-flight.spec.ts) starts the mission directly with city access and lets BHILL2 play. It assists CJ's movement, vehicle entry, flight, aim and parking. The game handles pilot orders, the SAM switch, damage, objective completion and rewards. The [crew test](../../tests/browser/script-aircraft-crew.spec.ts) also orders a Maverick pilot out after CJ dismounts.
 
+## Taking off and firing from a distance
+
+The parked Hydra displayed vertical lift but started with its nozzles pointing forward. Applying full throttle immediately moved the jet 55 m across the ground in three seconds in the [keyboard regression](../../tests/browser/hydra-controls.spec.ts). The [PC plane constructor](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Vehicles/Planes.cpp#L179-L180) initializes the Hydra at the vertical limit. Starting there lets the pilot climb clear of the deck with W and use T to switch to forward flight. The scripted airborne start still points the nozzles forward. Space applies the wheel brake on a Hydra. The hover control applies to helicopters.
+
+An anchored mission boat could draw a red lock while its collision body was disabled. A guided missile passed within a metre of the hull centre at a range of 350 m without exploding. Frozen mission boats now keep their collision bodies active beyond visual range. The [guided missile regression](../../tests/browser/frozen-boat-fire.spec.ts) checks lock, impact, destruction and return to normal streaming when the boat is released.
+
+A separate browser run staged the mission up to boarding the deck Hydra. From there the pilot used keyboard and mouse input with read-only telemetry. The Hydra climbed vertically to 54 m, destroyed three pursuing jets and four boats, then returned to Verdant Meadows. The pilot switched back to vertical lift for landing and used forward thrust to taxi north into the hangar. The script registered `MAN_2` at (290.28, 2532.59, 17.61), with 2,000 aircraft health and no script errors or skipped commands. This run covers the flight and delivery from a staged start.
+
+## The second carrier lift
+
+The upper-deck Hydra (local 144) leaves on recording 209 when CJ
+reaches the deck door, touches the second lift or boards another Hydra
+(PC bytes 2485645–2485851). In a separate staged run, CJ used F beside
+the nose of the lower Hydra (143) at (−1412.93, 515.80, 10.20).
+Boarding raises lift 158 by 5 cm per script tick, from 9.648 to
+16.688 m. Allow about five seconds before applying throttle. The jet
+settled at 19.035 m. Holding W to lift and Q to turn north advanced the
+mission to stage 6. Surviving guards can still hit the jet as it rises.
+
+The aircraft height and dismount rays only checked fixed scenery.
+On the lift, the instruments reported 60.4 m to the seabed. A brief
+loss of wheel contact could also trigger automatic gear retraction.
+Both rays now include solid scripted platforms. The
+[lift test](../../tests/browser/carrier-lift.spec.ts) uses the carrier's
+existing platform, runs the slide instruction from PC byte 2486009
+and checks the deck reading of about 1.8 m and the gear during takeoff.
+
+The returning pilot (134) stays unarmed in Hydra 142 during recording
+211. Once playback finished, the pilot left the aircraft, reached the
+lower deck at about 11.2 m, received weapon 31 and entered the same
+attack loop as other guards. PC bytes 2518510–2518721 create the
+aircraft and activate the pilot, 2498986–2499149 arm the guard,
+2501363 orders the exit and 2504435 orders an attack on foot.
+
 ## Carrier approach and the SAM panel
 
 The previous test put the speedboat 30 cm into the seawall of
@@ -317,3 +351,78 @@ with close-range maneuvers.
 The [Hydra firing branch](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Entity/Vehicle/Vehicle.cpp#L5977-L5992) checks the gun timer before deploying a flare. On Android, the firing gate and creation call are at 0x6e6be0 and 0x6e6c50. The flare starts at rest, uses a projectile slot and expires after ten seconds (0x6f73e4–0x6f7478). A blocked path stops it at the previous position (0x6f8740–0x6f8788). It expires without a blast.
 
 Guided missiles compare the best positive flare rating with their current target every frame (0x6f85ac–0x6f8978). The comparison uses the larger rating, unlike the initial vehicle selection. The temporary diversion leaves the original target handle intact. The [weapon tests](../../tests/weapons.test.ts) exercise the timer, expiration and return to the original target. The [input checks](../../tests/browser/hydra-controls.spec.ts) use keyboard and emulated touch. The flare uses an approximate glow. Live interception on a physical device remains unverified.
+
+## Boarding from the water
+
+The connected run reloaded the [78-pass mansion save](MANSION_ROOF.md#from-the-roof-to-the-driveway).
+After the opening drive, CJ swam out from the Panopticon beach to the
+Speeder. Jumping at the side of the hull brought him back down in the
+water. The climb scan rejected every vehicle.
+
+PC TaskJumpFall.cpp (ScanToGrabSectorList, lines 2684–2735) permits a
+swimmer to grab a boat and ignores the boat's collision spheres for that
+scan. The browser now tests the hull mesh and checks for room to stand.
+The handhold follows the moving hull, including its rotation. A first
+test reached the wheel but capsized the boat. During the pull-up, the
+player's kinematic collider pushed against the hull. ProcessPed sets
+m_pNOCollisionVehicle for this case. The browser now filters that
+contact pair until the climb ends.
+
+At 16 m/s, CJ could grab the Speeder but lost his grip as the hull
+outran his 10 m/s approach speed. PC TaskJumpFall.cpp (lines 2128–2175)
+adds the hull's velocity at the target after limiting CJ's approach.
+The browser now carries him with the boat during each pull-up step.
+The [climb test](../../tests/native-climb.test.ts) checks how turning
+the hull changes the speed at the offset target.
+
+The [boarding regression](../../tests/browser/boat-boarding.spec.ts)
+uses the Speeder's collision model at 1 and 16 m/s. It checks the
+pull-up, driver entry and angular velocity. On the repeat campaign run,
+holding Space at the hull and pressing F on deck put CJ at the wheel
+with 1,000 vehicle health. The boat stayed upright and reached 21 m/s.
+
+## Connected campaign from the mansion
+
+The 78-pass mansion save started Vertical Bird from the driveway.
+Playwright drove the keyboard and mouse using position, objective,
+camera and aircraft telemetry. The run used the game's scene skip
+and ordinary reloads. It used no direct mission launch, character
+placement, damage overrides, inventory changes or script edits.
+
+CJ took the Speeder around the north end of the airport runway, left
+the boat west of the carrier, swam through the stern door and climbed
+the ledge near (−1434, 507). Earlier attempts missed the timed door
+or ended in the stairwell firefight. On the successful run he disabled
+the air defences at (−1288, 491) and stopped the last pilot on the
+way back through the hangar. CJ had 18.5 health and no armour left.
+
+Boarding the jet at (−1416, 518) and holding the brake brought it to
+deck height. After a vertical takeoff CJ flew north, cleared the three
+pursuers and all four boats, switched back to vertical lift for landing
+and taxied into the Verdant Meadows hangar. The Hydra retained 2,000
+health. MAN_2 raised passes and progress to 79, with $220,492 cash
+after the $50,000 award. The airstrip save reloaded at 79 passes.
+The game reported no skipped commands, abandoned threads or subsystem
+faults. The connected run preceded the platform altimeter correction.
+
+## Finding the reward after reloading
+
+PC byte 2524140 enables generator `$5197`, a Hydra at (292, 2542, 16).
+The 79-pass save retained that setting. The trailer exit puts CJ only
+137 m away, too close for a normal 140–160 m approach. The browser
+used up its 20-frame startup window inside the trailer. Walking east
+to (433.71, 2531.94) triggered the generator, but the jet then appeared
+on the roof, a separate [aircraft placement problem](PLAYABLE_AIRCRAFT.md).
+
+[CCarCtrl::ReInit](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/carctrl.cpp#L198-L214)
+starts a second timer. [GenerateRandomCars](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/carctrl.cpp#L531-L570)
+waits for two eligible exterior frames before enabling nearby generators
+for 20 frames. The [parking regression](../../tests/browser/generator-lifetime.spec.ts)
+checks both the first exit and an ordinary return through the door.
+Reloading the same save opened the window on frame 136, one frame
+after CJ emerged. Both the Hydra and Rustler appeared on the hangar
+floors while CJ stood at the trailer. Walking to (294.4, 2538) and
+pressing F put CJ in the Hydra with 1,000 aircraft health. Switching to
+forward thrust with T let the jet taxi clear of the hangar. After a
+stop on the runway, switching back to vertical lift and holding W
+raised the jet from 17.28 to 26.54 m with its health unchanged.

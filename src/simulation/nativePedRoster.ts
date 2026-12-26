@@ -7,7 +7,7 @@ import {POPULATION_THEME_MODELS,type PopulationTheme} from './nativeCheats';
  * cycled round-robin (`ms_NextPedToLoadFromGroup`), a model never loaded twice; the roster is rebuilt when the zone
  * type changes (at least four models). A timed load fills an empty slot until
  * all eight are occupied, then replaces the first unreferenced model.
- * `CPopulation::ChooseCivilianOccupation` then checks each eligible model's reference count against its slot index. */
+ * `CPopulation::ChooseCivilianOccupation` prefers the least used eligible model in slot order. */
 export interface PedZoneGroups {
  /** Popcycle zone type (0-19) and the player's city (0 Los Santos, 1 San Fierro, 2 Las Venturas). */
  zoneType:number;city:0|1|2;
@@ -41,6 +41,7 @@ const interiorOnlyModels=new Set([...interiorDoorModels.get('strip2')!,...interi
 export class ZonePedRoster {
  readonly slots:(string|undefined)[]=Array(TOTAL_LOADED_PEDS).fill(undefined);
  private zoneType=-1;private timer=0;private races:number|undefined;
+ private maxUsage=3;
  private nextPedToLoad:number[];
  /** `groupModels[group][city]` lists the model names of a popcycle group for a city (pedgrp.dat). */
  constructor(private groupModels:readonly (readonly (readonly string[])[])[],private random:()=>number=Math.random){this.nextPedToLoad=groupModels.map(()=>0);}
@@ -90,20 +91,27 @@ export class ZonePedRoster {
    for(let i=0;i<TOTAL_LOADED_PEDS;i++)this.slots[i]=models[i];
  }
  /** CEntryExit::RequestAmbientPeds: unlisted and trailing slots stay unchanged; only club models are removed on exit. */
- applyDoor(name:string,outside:boolean){
+ applyDoor(name:string,outside:boolean,pedCount=0){
+  // Population.cpp:1583–1585 uses the linked door's full occupancy,
+  // before PopulateInterior reserves a share for attractors.
+  this.maxUsage=!outside&&pedCount>20?5:3;
   if(outside){
    for(let i=0;i<this.slots.length;i++)if(interiorOnlyModels.has(this.slots[i]??''))this.slots[i]=undefined;
    return;
   }
   interiorDoorModels.get(name.toLowerCase())?.forEach((model,i)=>{this.slots[i]=model;});
  }
- /** Street, interior fallback and attractor calls all check seven slots without a fallback. */
+ /** PC Population.cpp, ChooseCivilianOccupation. Street calls scan all eight
+  * slots for usage 0, then 1, then 2. Track the best eligible slot in one pass. */
  choose(inUse:(name:string)=>number,skip?:(name:string)=>boolean,checkRace=true){
-  for(let i=0;i<TOTAL_LOADED_PEDS*7/8;i++){
-   const name=this.slots[i];
-   if(name&&(!checkRace||this.acceptable(name))&&!skip?.(name)&&inUse(name)===i)return name;
+  let best:string|undefined,fewest=this.maxUsage;
+  for(const name of this.slots){
+   if(!name||checkRace&&!this.acceptable(name)||skip?.(name))continue;
+   const count=inUse(name);
+   if(count===0)return name;
+   if(count<fewest){best=name;fewest=count;}
   }
-  return undefined;
+  return best;
  }
 }
 

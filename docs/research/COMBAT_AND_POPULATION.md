@@ -33,9 +33,10 @@ The civilian streaming roster starts at four models where available, fills
 empty slots before replacing any model, and only replaces an unused model
 once all eight slots are occupied. Live seated occupants, pending exits and
 corpses still present in the world hold their model references.
-Street, interior fallback and attractor placement check the first seven roster slots
-in order. An eligible model's retained reference count must equal its
-zero-based slot index; if no slot matches, no civilian is placed.
+Street placement checks all eight roster slots in [the PC game's order](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Peds/Population.cpp#L1572-L1603).
+It chooses an unused eligible model first, then one with one reference, then
+one with two. Slot order breaks ties. This lets the civilian count reach its
+target so that the next ambient spawn can be a gang party.
 Police-station attractors can select an officer model, but selection does not
 make the officer a queue user: `CEventAttractor::AffectsPed` admits cops only
 to matching script triggers, and only when CJ has no wanted level.
@@ -105,9 +106,14 @@ against thresholds below one and skips frames crossing the minute boundary.
 At gang-war provocation, `CGangWars::ClearTheStreets` sets the active wander
 task to sprint for existing `CIVMALE` and `CIVFEMALE` peds only. It does not
 change later arrivals or reset those wander tasks when the war ends.
-During a riot, popcycle uses at most 20 as the base for pedestrian type
-targets. The ambient gang-car and patrol draws use the native 0.75 vehicle
-target multiplier; this does not reduce the wanted-response caps.
+During a riot, the [matching PC code](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Peds/PopCycle.cpp#L310-L312)
+uses at least 20 as the base for pedestrian type targets. East Los Santos
+normally uses eight. With Ballas strength 30, its target rises from 2.4
+to six during the riots. [AddToPopulation](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Peds/Population.cpp#L817-L837)
+uses the resulting targets to budget street spawns. The browser applies
+the floor to the street budget too, preserving its 36/44 device limits.
+Ambient gang-car and patrol draws use the native 0.75 vehicle multiplier.
+Wanted-response caps stay the same.
 Gang Members Everywhere instead replaces the eight civilian slots on activation
 and bypasses the outdoor race filter. It pauses ordinary civilian streaming
 and periodic gang-pair rotation, but not updates to which gangs are needed.

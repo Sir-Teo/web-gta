@@ -28,3 +28,71 @@ test('a script deletes the car the player is driving and he is left standing whe
  expect(s.faults).toEqual([]);expect(s.onFoot).toBe(false);
  expect(errors).toEqual([]);
 });
+
+test('a mission can still turn and place its passenger after deleting the return car',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await page.waitForFunction(()=>(window as any).__game?.state().player.grounded);
+ await endStoryMission(page);
+ const car=await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.sim.player.position;
+  return g.missionForProfiling().vehicles.create(492,{x:p.x+6,y:-p.z,z:-100},0);
+ });
+ await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),car);
+ const rider=await page.evaluate(h=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  w.warpPedIntoCar(1,h);
+  return m.peds.createInCar(4,'MALE01',h,0);
+ },car);
+ await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),rider);
+ const result=await page.evaluate(({car,rider})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world,p=w.vehiclePosition(car);
+  m.peds.setHealth(rider,77);
+  // GROVE2, PC offsets 2572226–2572375. The player leaves first.
+  w.warpPedFromCarToCoord(1,p.x-6,p.y,p.z);
+  w.deleteVehicle(car);
+  w.givePedScriptedTask(1,{kind:'turnToFaceEntity',target:rider},0);
+  w.setPedCoordinates(rider,p.x-4,p.y,p.z);
+  w.setCharHeading(rider,74);
+  return {x:p.x-4,seat:w.pedVehicle(rider),alive:m.peds.exists(rider),car:m.vehicles.exists(car)};
+ },{car,rider});
+ expect(result).toMatchObject({alive:true,car:false});
+ expect(result.seat).toBeUndefined();
+ await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),rider);
+ const end=await page.evaluate(h=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  w.givePedScriptedTask(h,{kind:'turnToFaceEntity',target:1},0);
+  return {x:w.pedPosition(h).x,hp:m.peds.healthOf(h),faults:g.state().subsystemFaults};
+ },rider);
+ expect(end.x).toBeCloseTo(result.x,1);
+ expect(end.hp).toBe(77);
+ expect(end.faults).toEqual([]);
+});
+
+test('deleting a pursuit vehicle retires its unclaimed driver and passenger after the script tick',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await page.waitForFunction(()=>(window as any).__game?.state().player.grounded);
+ await endStoryMission(page);
+ const car=await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.sim.player.position;
+  return g.missionForProfiling().vehicles.create(492,{x:p.x+6,y:-p.z,z:-100},0);
+ });
+ await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),car);
+ const riders=await page.evaluate(h=>{
+  const m=(window as any).__game.missionForProfiling();
+  return [m.peds.createInCar(4,'MALE01',h,'driver'),m.peds.createInCar(4,'MALE01',h,0)];
+ },car);
+ await page.waitForFunction(ids=>ids.every(h=>!!(window as any).__game.missionForProfiling().peds.entity(h)),riders);
+ const detached=await page.evaluate(({car,riders})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  // FARLIE4 deletes seven pursuit vehicles without placing their occupants.
+  w.deleteVehicle(car);
+  return riders.map(h=>w.pedExists(h)&&w.pedVehicle(h)===undefined&&Number.isFinite(w.pedPosition(h).x));
+ },{car,riders});
+ expect(detached).toEqual([true,true]);
+ await page.waitForFunction(ids=>ids.every(h=>!(window as any).__game.missionForProfiling().peds.exists(h)),riders);
+ expect(await page.evaluate(()=>(window as any).__game.state().subsystemFaults)).toEqual([]);
+});

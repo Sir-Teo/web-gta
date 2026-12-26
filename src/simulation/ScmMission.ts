@@ -1533,6 +1533,7 @@ export class ScmMission {
    // the streaming. With every node kept there is nothing to give back.
    releasePathNodes:()=>{},
    setLaRiots:active=>{this.laRiots=active;this.world.setLaRiots(active);},
+   laRiotsActive:()=>this.laRiots,
    groundLevel:(x,y,z)=>this.world.groundLevel(x,y,z),
    // CEntity::GetDistanceFromCentreOfMassToBaseOfModel: minus the lowest z of the model's COL box, which CREATE_OBJECT
    // lifts the object by. The browser reads the COL on the first request; until then this is undefined and the
@@ -1664,6 +1665,7 @@ export class ScmMission {
      return;
     }
     // Flush the full sequence even when the actor is already approaching a vehicle on foot.
+    this.deletedCarRiders.delete(handle);
     this.clearTasks(handle,'WARP_CHAR_FROM_CAR_TO_COORD');
     const at={x,y,z:z<=-100?this.findGroundZForCoord(x,y):z};
     if(this.peds.rideOf(handle)){
@@ -1686,9 +1688,15 @@ export class ScmMission {
     this.stopDriving(handle);
     this.peds.detachFromCar(handle,{x,y,z:z-PED_ORIGIN_HEIGHT},undefined,undefined,PED_ORIGIN_HEIGHT);
    },
-   // CTheScripts' elegant removal: a mission ped on foot is handed back to the game rather than taken out of
-   // the world. A browser ped a script made is never in a vehicle, so that is the whole of it.
-   removePedElegantly:handle=>{this.peds.markNoLongerNeeded(handle);},
+   // REMOVE_CHAR_ELEGANTLY removes mission occupants. Attached bodies have
+   // no population fade-out here, so retire them too, or a failed rescue
+   // leaves a permanent passenger on the player's vehicle.
+   removePedElegantly:handle=>{
+    this.cleanupPeds.delete(handle);
+    if(!this.peds.exists(handle)||!this.peds.isMissionRider(handle))return;
+    if(this.peds.rideOf(handle)||this.deletedCarRiders.has(handle))adapter.deletePed!(handle);
+    else this.peds.markNoLongerNeeded(handle);
+   },
    // IS_CHAR_IN_ZONE is CTheZones::FindZone of ZONE_TYPE_NAVI: any navigation zone with that text label, so every
    // part of a zone split in several. It used to take the first zone named so, which missed the parts.
    pedIsInNaviZone:(handle,zoneName)=>{const at=handle===PLAYER_PED_HANDLE?this.world.playerPed().position:this.ridingIn(handle)??this.peds.positionOf(handle);return findZone(this.zones,[at.x,at.y,at.z],zoneName,'navi');},
@@ -2969,6 +2977,7 @@ export class ScmMission {
    setPedInvulnerable:(handle,enabled)=>{this.peds.setInvulnerable(handle,enabled);},
    setPedProofs:(handle,proofs)=>{if(handle===PLAYER_PED_HANDLE)this.host('setPlayerProofs','SET_CHAR_PROOFS')(proofs);else this.peds.setProofs(handle,proofs);},
    deletePed:handle=>{
+    this.deletedCarRiders.delete(handle);
     this.regularMute.delete(handle);this.scriptedMute.delete(handle);this.facialTalk.delete(handle);this.cleanupPeds.delete(handle);
     // CTheScripts::RemoveThisPed abandons the vehicle only for its driver.
     // End the task before clearing the car, as cancellation can restore an older mission.
@@ -2987,6 +2996,7 @@ export class ScmMission {
     this.peds.delete(handle);
    },
    markPedNoLongerNeeded:handle=>{
+    if(this.deletedCarRiders.has(handle)){adapter.deletePed!(handle);return;}
     this.cleanupPeds.delete(handle);
     if(this.peds.releaseToPopulation(handle))this.referencedStreetPeds.add(handle);
     else this.peds.markNoLongerNeeded(handle);
@@ -3015,6 +3025,7 @@ export class ScmMission {
    // CPedIntelligence's task, through the ped the browser built. A task with no browser behaviour yet turns
    // into nothing, and the thread gives up rather than leaving the ped standing as though it had obeyed.
    givePedScriptedTask:(handle,task,opcode)=>{
+    this.deletedCarRiders.delete(handle);
     if(task.kind==='say'){this.sayContext(handle,task.phrase);return;}
     // TASK_STAY_IN_SAME_PLACE with a direct handle processes its flag immediately (0x492975).
     if(task.kind==='stayInSamePlace'){adapter.setPedStayInSamePlace!(handle,task.state);return;}
@@ -3134,6 +3145,7 @@ export class ScmMission {
    // CTaskComplexSequence: every task in the sequence has to be one the browser runs, because a sequence with
    // a hole in it is not the sequence the script asked for.
    givePedSequence:(handle,sequenceTasks,repeat,opcode,from)=>{
+    this.deletedCarRiders.delete(handle);
     const {tasks,steps,start}=this.expandSequence(sequenceTasks,from);
     this.awaitTaskVehicles(tasks);
     if(steps)this.sequenceSteps.set(handle,steps);else this.sequenceSteps.delete(handle);
@@ -3216,11 +3228,23 @@ export class ScmMission {
     if(handle===PLAYER_VEHICLE_HANDLE)this.world.placeScriptVehicle(this.liveVehicle(handle),this.playerPose(handle).position,degrees,true);
     else this.vehicles.setHeading(handle,degrees);
    },
-   deleteVehicle:handle=>{this.cleanupVehicles.delete(handle);this.vehicles.delete(handle);},
+   deleteVehicle:handle=>{
+    // DELETE_CAR can be followed in the same script tick by a turn and a
+    // placement of a mission passenger (GROVE2). Release the seat while
+    // its transform and the rider's health are still readable. Borrowed
+    // street occupants stay with the vehicle's population cleanup.
+    for(const rider of this.peds.ridersOf(handle)){
+     if(!this.peds.isMissionRider(rider)||this.peds.isDead(rider))continue;
+     adapter.removePedFromCarMaintainPosition!(rider,handle);
+     this.deletedCarRiders.add(rider);
+    }
+    this.cleanupVehicles.delete(handle);this.vehicles.delete(handle);
+   },
    markVehicleNoLongerNeeded:handle=>{this.cleanupVehicles.delete(handle);this.vehicles.markNoLongerNeeded(handle);},
    // CMissionCleanup::Process: what the mission made and still holds is let go, and the camera put back behind the
    // player (TheCamera.Restore).
    missionCleanUp:()=>{
+    this.removeUnclaimedCarRiders();
     this.world.releasePlayerVehicleStatus?.();
     if(this.globalMute==='mission')this.globalMute=undefined;
     for(const gate of [this.regularMute,this.scriptedMute]){
@@ -4346,6 +4370,17 @@ export class ScmMission {
  /** CMissionCleanup's list: the peds and cars a mission script made (AddEntityToList), until the script deletes one,
   * lets it go, or says not to remove it. */
  private readonly cleanupPeds=new Set<number>();private readonly cleanupVehicles=new Set<number>();
+ // CVehicle::~CVehicle flags its occupants for removal at the next world
+ // update. Keep them addressable until scripts have finished this tick.
+ // A new placement or task claims the handle even if loading the new body
+ // suspends the command. A query or a task targeting the ped does not.
+ private readonly deletedCarRiders=new Set<number>();
+ private removeUnclaimedCarRiders(){
+  for(const rider of this.deletedCarRiders){
+   if(!this.peds.rideOf(rider))this.adapterRef.deletePed!(rider);
+  }
+  this.deletedCarRiders.clear();
+ }
  // bDontLoadCollision belongs to the vehicle, independent of its current driving task or script handle.
  private readonly noCollisionRequests=new WeakSet<object>();
  /** CColStore::LoadCollision checks the cleanup list even after initial placement.
@@ -5131,6 +5166,7 @@ export class ScmMission {
   }else if(vehicle!==undefined){
    this.setScriptCarCoords(vehicle,at,true,'seated-character');
   }else{
+   this.deletedCarRiders.delete(handle);
    this.peds.setPosition(handle,at,PED_ORIGIN_HEIGHT);
   }
 
@@ -6063,10 +6099,12 @@ export class ScmMission {
   else this.warpIntoCarAsPassenger(handle,vehicle,seat,command);
  }
  private warpIntoCar(handle:number,vehicle:number,command:string){
+  this.deletedCarRiders.delete(handle);
   if(handle===PLAYER_PED_HANDLE){this.clearTasks(handle,command);if(!this.host('warpPlayerIntoCar',command)(this.liveVehicle(vehicle)))throw new UnsupportedScmCommand(-1,0,command,'a player already riding, or a vehicle he cannot be seated in');return;}
   this.clearTasks(handle,command);this.peds.warpIntoCar(handle,vehicle,'driver');
  }
  private warpIntoCarAsPassenger(handle:number,vehicle:number,seat:number,command:string){
+  this.deletedCarRiders.delete(handle);
   const car=this.liveVehicle(vehicle),player=handle===PLAYER_PED_HANDLE;
   const current=player?undefined:this.peds.rideOf(handle);
   const seated=current?.vehicle===vehicle&&!current.offset&&current.seat!=='driver'?current.seat:undefined;
@@ -6610,7 +6648,9 @@ export class ScmMission {
   {const pads=this.runtime.game.pads;if(pads.releaseControls[0]){pads.releaseControls[0]=false;pads.setPlayerSafe(0,false);this.playerControl=true;}}
   try{
    const previousFailures=this.gaveUp.length;
-   this.serviceCutscene();this.processScriptAttractorActions();this.runtime.process(Math.trunc(nowMs)>>>0,timeStepMs);this.world.clearScriptPedEvents?.();this.seatedPedEvents.clear();
+   this.serviceCutscene();this.processScriptAttractorActions();this.runtime.process(Math.trunc(nowMs)>>>0,timeStepMs);
+   this.removeUnclaimedCarRiders();
+   this.world.clearScriptPedEvents?.();this.seatedPedEvents.clear();
    if(this.handBackPending||this.gaveUp.length>previousFailures&&this.runtime.headName===undefined)this.handBack(nowMs);
    if(this.attractorArrivals.size)this.settleAttractorArrivals();if(this.mapAttractorUses.size)this.processMapAttractors();if(this.swatRopeRiders.size)this.settleSwatRopeRiders();this.processObjectBrains(nowMs);this.processSamSites(nowMs,timeStepMs);this.processPedBrains();this.processGarageDoors(nowMs);this.liftCreatedObjects();this.updateConversations(nowMs);this.settlePutDown();if(this.brainObjects.size)this.takeMovedBrainObjects();this.runtime.game.objects.advanceAnims(timeStepMs/1000);this.runtime.game.objects.advanceFades(timeStepMs/1000);this.followAttachments();this.processGroups(nowMs);
    // CUserDisplay::Process, after CTheScripts::Process in CGame::Process: the mission clock moves its variable.

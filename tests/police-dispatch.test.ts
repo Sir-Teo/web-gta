@@ -1,5 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import {choosePoliceCarModel,chooseRoadblockCarModel,WorldPolice} from '../src/simulation/WorldPolice';
+import {WorldTraffic} from '../src/simulation/WorldTraffic';
+import {newCarCreationCache} from '../src/simulation/nativeCarCreationCoors';
 import {NativeWanted} from '../src/simulation/nativeWanted';
 import type {PathArea,PathNode} from '../src/assets/pathNodes';
 
@@ -8,14 +10,16 @@ function dispatch(){
  const police=Object.assign(Object.create(WorldPolice.prototype),{
   disposed:false,busy:false,nextCheck:0,units:[],sim:{player:{position:{x:0,y:0,z:0}}},
   paths:{loadAround},fleet:{outside:()=>true,cars:new Set()},camera,
-  law:{level:3,native:{chanceOnRoadBlock:0,maxCopCarsInPursuit:2,backOff:false}},
+  law:{level:3,native:{chanceOnRoadBlock:0,maxCopCarsInPursuit:2,backOff:false,gangWarFighting:()=>false}},
  });
  return {police,loadAround,camera};
 }
 
-test('no-police zones suppress dispatch before any paths or vehicles are requested',()=>{
+test.each(['no-police zone','one star','gang war'] as const)('%s suppresses dispatch before any paths or vehicles are requested',reason=>{
  const {police,loadAround}=dispatch();
- police.noPoliceZone=()=>true;
+ if(reason==='no-police zone')police.noPoliceZone=()=>true;
+ if(reason==='one star')police.law.level=1;
+ if(reason==='gang war')police.law.native.gangWarFighting=()=>true;
  police.update(1000);
  expect(loadAround).not.toHaveBeenCalled();
 });
@@ -30,21 +34,23 @@ test.each([12,20])('a street with %i ambient cars still admits wanted reinforcem
  expect(police.error).toBeUndefined();
 });
 
-test.each(['backOff','zone','wanted','interior','capacity'] as const)('dispatch rechecks %s after path streaming',async change=>{
+test.each(['backOff','zone','wanted','one star','gang war','interior','capacity'] as const)('dispatch rechecks %s after path streaming',async change=>{
  const {police,loadAround,camera}=dispatch();
  police.update(1000);
  expect(loadAround).toHaveBeenCalledOnce();
  if(change==='backOff')police.law.native.backOff=true;
  if(change==='zone')police.noPoliceZone=()=>true;
  if(change==='wanted')police.law.level=0;
+ if(change==='one star')police.law.level=1;
+ if(change==='gang war')police.law.native.gangWarFighting=()=>true;
  if(change==='interior')police.fleet.outside=()=>false;
  if(change==='capacity')police.law.native.maxCopCarsInPursuit=0;
  await vi.waitFor(()=>expect(police.busy).toBe(false));
+ expect(police.error).toBeUndefined();
  expect(camera).not.toHaveBeenCalled();
 });
 
-test.each(['backOff','zone','capacity','bike patrol','stars','force flag','city'] as const)('a police vehicle still loading cannot publish after %s changes',async change=>{
- const {police,camera}=dispatch();
+function patrolRoad(){
  const nodes:PathNode[]=[80,0].map((x,id)=>({
   address:{area:0,node:id},position:[x,0,0],kind:'vehicle',baseLink:id,linkCount:1,
   width:5,floodFill:0,flags:0,deadEnd:false,switchedOff:false,switchedOffOriginal:false,
@@ -55,7 +61,12 @@ test.each(['backOff','zone','capacity','bike patrol','stars','force flag','city'
    sameLanes:1,oppositeLanes:1,trafficLightDirection:false,trafficLightState:0,bridgeLights:false,flags:0}],
   links:[nodes[1].address,nodes[0].address],navigationLinks:[{area:0,node:0},{area:0,node:0}],
   lengths:new Uint8Array([80,80]),intersections:new Uint8Array(2),bytesRead:0};
- police.paths.areas=new Map([[0,area]]);
+ return area;
+}
+
+test.each(['backOff','zone','capacity','bike patrol','stars','one star','gang war','force flag','city'] as const)('a police vehicle still loading cannot publish after %s changes',async change=>{
+ const {police,camera}=dispatch();
+ police.paths.areas=new Map([[0,patrolRoad()]]);
  camera.mockReturnValue({position:{x:0,z:0},forward:{x:1,z:0}});
  police.law.level=5;
  police.responseResident=()=>true;
@@ -67,6 +78,8 @@ test.each(['backOff','zone','capacity','bike patrol','stars','force flag','city'
   if(change==='capacity')police.law.native.maxCopCarsInPursuit=0;
   if(change==='bike patrol')police.activePoliceBikes=()=>police.law.native.maxCopCarsInPursuit;
   if(change==='stars')police.law.level=2;
+  if(change==='one star')police.law.level=1;
+  if(change==='gang war')police.law.native.gangWarFighting=()=>true;
   if(change==='force flag')police.law.native.forceSwat=true;
   if(change==='city')police.level=()=>1;
   expect(canPublish()).toBe(false);
@@ -122,6 +135,48 @@ test('default police cars need a loaded pair, unlike the standalone foot officer
  expect(police.defaultPoliceCar()).toBe(598);
 });
 
+test.each([596,523])('random patrol %i requires zero stars at selection and after streaming',async model=>{
+ let wanted=1;
+ const here={x:0,y:0,z:0},draw=vi.fn(()=>true),geometry={min:[-1,-2,-1],max:[1,2,1]};
+ const bounds=vi.fn(async()=>geometry);
+ const spawn=vi.fn(async(_a:unknown,_b:unknown,_c:unknown,publish:()=>boolean)=>{
+  expect(publish()).toBe(true);
+  wanted=1;
+  expect(publish()).toBe(false);
+  return undefined;
+ });
+ const traffic=Object.assign(Object.create(WorldTraffic.prototype),{
+  sim:{player:{position:here},worldFocus:here,world:{castRayAndGetNormal:()=>({normal:{y:1},timeOfImpact:3})}},
+  paths:{areas:new Map([[0,patrolRoad()]]),loadAround:async()=>{}},creation:newCarCreationCache(),
+  creationView:()=>({cameraForwardZ:0,cameraFront:{x:1,y:0}}),playerVelocity:()=>({x:0,y:0}),
+  drivers:[],motorcycleDrivers:[],elapsed:0,frameCounter:0,noSpawn:()=>false,wantedLevel:()=>wanted,
+  fleet:{cars:new Set(),bikes:new Set(),outside:()=>true,trafficDrivers:()=>3,canChangePopulation:()=>true,
+   trafficPick:()=>({modelId:492}),patrolCarDue:draw,trafficCarBounds:bounds,trafficSpaceBlocked:()=>false,
+   isTrafficMotorcycle:(id:number)=>id===523,spawnTrafficMotorcycle:spawn},
+  spawnPatrol:spawn,patrolMotorcycle:()=>model===523?523:undefined,patrolCarModel:()=>596,
+ });
+ const update=async(now:number)=>{
+  traffic.update(now);
+  await vi.waitFor(()=>expect(traffic.busy).toBe(false));
+  expect(traffic.error).toBeUndefined();
+ };
+ // Start at the near node and reverse the link so the car approaches the player.
+ const random=vi.spyOn(Math,'random').mockReturnValue(1/0x80000000);
+ try{
+  await update(0);
+  expect(draw).toHaveBeenCalled();
+  expect(bounds).not.toHaveBeenCalled();
+  wanted=0;
+  bounds.mockImplementationOnce(async()=>{wanted=1;return geometry;});
+  await update(2000);
+  expect(bounds).toHaveBeenCalledExactlyOnceWith(model);
+  expect(spawn).not.toHaveBeenCalled();
+  wanted=0;
+  await update(4000);
+  expect(spawn).toHaveBeenCalledOnce();
+ }finally{random.mockRestore();}
+});
+
 test('an ambient patrol cannot publish after the traffic spawner closes',async()=>{
  const {police}=dispatch();
  let open=true;
@@ -172,16 +227,7 @@ test('cop-bike selection waits for both models and cycles only in eligible distr
 test('a patrol asks for the roads where it is before joining one',()=>{
  const {police,loadAround}=dispatch(),forward={x:1,y:0},here={x:3000,y:0,z:0};
  let loaded=false;
- const nodes:PathNode[]=[80,0].map((x,id)=>({
-  address:{area:0,node:id},position:[x,0,0],kind:'vehicle',baseLink:id,linkCount:1,
-  width:5,floodFill:0,flags:0,deadEnd:false,switchedOff:false,switchedOffOriginal:false,
-  water:false,dontWander:false,spawnProbability:15,behaviour:0,
- }));
- const area:PathArea={area:0,nodes,vehicleCount:2,pedestrianCount:0,linkCount:2,
-  navigation:[{position:[40,0],attachedTo:nodes[1].address,direction:[-1,0],width:5,
-   sameLanes:1,oppositeLanes:1,trafficLightDirection:false,trafficLightState:0,bridgeLights:false,flags:0}],
-  links:[nodes[1].address,nodes[0].address],navigationLinks:[{area:0,node:0},{area:0,node:0}],
-  lengths:new Uint8Array([80,80]),intersections:new Uint8Array(2),bytesRead:0};
+ const area=patrolRoad();
  Object.assign(police,{seconds:10,patrolAreasAt:-Infinity});
  Object.assign(police.paths,{areas:new Map([[0,area]]),hasArea:()=>loaded});
  expect(police.joinRoad(police.paths,here,forward)).toBeUndefined();
@@ -190,6 +236,6 @@ test('a patrol asks for the roads where it is before joining one',()=>{
  expect(loadAround).toHaveBeenCalledOnce();
  expect(loadAround).toHaveBeenCalledWith(3000,0);
  loaded=true;
- expect(police.joinRoad(police.paths,here,forward)?.to).toBe(nodes[0]);
+ expect(police.joinRoad(police.paths,here,forward)?.to).toBe(area.nodes[0]);
  expect(loadAround).toHaveBeenCalledOnce();
 });

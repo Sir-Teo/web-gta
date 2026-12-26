@@ -122,6 +122,45 @@ other side. It checks 12 room stages, the exit, the driver on recording
 pass, one progress point and one to global 626. Control returns with
 zero wanted stars. See the [replay commands](../port/README.md#replay-a-home-in-the-hills).
 
-The replay assists room traversal, keeps CJ near the moving target and
-aims a supplied minigun. Campaign entry, unassisted combat, pursuit by
-car and Android device behavior still need verification.
+The staged replay assists room traversal, keeps CJ near the moving
+target and aims a supplied minigun.
+
+## Approaching from the casino save
+
+The connected run loaded the [77-pass Four Dragons save](SAINT_MARKS_BISTRO.md#leaving-the-airport)
+and walked through the casino to the contact. Skipping the opening
+cutscene left MANSIO1 at relative byte 266, waiting for
+`LOAD_SCENE_IN_DIRECTION` at Las Venturas airport. The replacement
+terrain follower covered CJ and had no pending request. It never asked
+for the separate camera view, and the terrain hold stopped the clock.
+
+The terrain loop now checks an outstanding script request against the
+installed view and primes the active follower when the view is missing
+and it has no request in flight. The
+[campaign test](../../tests/browser/mansion1-campaign.spec.ts) runs
+with `CAMPAIGN_BISTRO` set to the path of the saved slot. It checks the
+transfer from the casino to the aircraft. Both the test and the keyboard
+run reached the Andromada after the fix.
+
+## From the roof to the driveway
+
+I used Playwright keyboard and mouse input, with position, camera and
+script telemetry to guide movement and fire. I deployed the parachute,
+held back as the roof approached, landed near (1280, −781) and defended
+the Triads. From the west parapet I dropped to the side entrance.
+
+The hallway ambush starts behind CJ. I turned back at the end of the
+hall, then took the stairs and ran through the lower corridor. In the
+locker room I collected the body armour near (1268, −804). The walkway
+along the west and south edges of the pool leads to the exit. All 12
+room stages advanced and the front door opened. The first pursuit on
+foot ended with MAN1_24 when the car got away, leaving 77 passes.
+
+On the retry, I selected the rocket launcher before going outside.
+After control returned I fired toward the bend as Big Poppa drove
+past. The blast destroyed both cars. CJ survived with 46.55 health
+and 1 armour. MAN1_30 played, MAN_1 raised both passes and progress
+to 78, and respect rose from 724 to 764. Global 626 advanced to 1.
+The game reported no abandoned threads, skipped commands or subsystem
+faults. This route does not verify a sustained pursuit by car or play
+on an Android device.

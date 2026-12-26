@@ -196,9 +196,12 @@ async function readPoliceAssets(base:string,loadCharacter:CivilianCatalog['loadC
  const [officer,weapons]=await Promise.all([loadCharacter('lapd1'),openWeaponAssets(base)]);
  const data=await weapons.weaponData();
  // CPed::GetWeaponSkill: a cop's pistol takes the COP row of weapon.dat; every other ped uses its skill row.
- const loadArmed=async(id:number,cop=false,skill=1)=>{
+ const weaponInfo=(id:number,cop=false,skill=1)=>{
   const row=(skill>=0&&skill<=2?skill:1) as 0|1|2;
-  const info=(cop?nativeWeaponInfo(data,id,3):undefined)??nativeWeaponInfo(data,id,row)??nativeWeaponInfo(data,id,1)!;
+  return (cop?nativeWeaponInfo(data,id,3):undefined)??nativeWeaponInfo(data,id,row)??nativeWeaponInfo(data,id,1);
+ };
+ const loadArmed=async(id:number,cop=false,skill=1)=>{
+  const info=weaponInfo(id,cop,skill)!;
   return {...await weapons.load(id,info.animGroup,info.baseCombo),info,reloadSeconds:nativeWeaponReloadMs(data,info)/1000};
  };
  const weapon=await loadArmed(22,true),nightstick=await weapons.load(3,undefined,'BBALLBAT');
@@ -209,7 +212,7 @@ async function readPoliceAssets(base:string,loadCharacter:CivilianCatalog['loadC
   if(!pending){pending=loadArmed(id,cop,skill);armed.set(key,pending);}
   return pending;
  };
- return {officer:officer.source,officerSpeeds:officer.speeds,officerStats:officer.stats,weapon,nightstick,armedWith};
+ return {officer:officer.source,officerSpeeds:officer.speeds,officerStats:officer.stats,weapon,nightstick,weaponInfo,armedWith};
 }
 
 /** The models and clips can be used by both pedestrians and occupants. Each caller has its own path neighborhood. */
@@ -226,7 +229,7 @@ export async function openWorldPedestrians(base:string,includePolice=false){
  const police=includePolice?await readPoliceAssets(base,loadCharacter):undefined;
  return {
   ...catalog,officer:police?.officer,officerSpeeds:police?.officerSpeeds,officerStats:police?.officerStats,
-  weapon:police?.weapon,nightstick:police?.nightstick,
+  weapon:police?.weapon,nightstick:police?.nightstick,weaponInfo:police?.weaponInfo,
   armedWith:police?.armedWith??(()=>{throw new Error('Police weapons are unavailable.');}),
   ...worldPaths(source),
  };

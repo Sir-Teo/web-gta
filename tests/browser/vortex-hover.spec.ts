@@ -61,6 +61,9 @@ test('the Vortex rides its suspension across open water and onto the beach',asyn
  const settled=(await state()).nativeCar;
  expect(settled.position.y).toBeGreaterThan(-1.2);expect(settled.position.y).toBeLessThan(1.5);
  expect(settled.wrecked).toBe(false);
+ // The Vortex uses a car body in the browser and the aircraft altimeter in CHud::DrawRadar.
+ await expect(page.locator('.radar-altimeter')).toBeVisible();
+ await expect(page.locator('.radar-altimeter-mark')).toBeVisible();
  const wheelMaterials=()=>page.evaluate(()=>(window as any).__game.fleet().occupied.wheelGround.map((g:any)=>g?.material??null));
  await expect.poll(wheelMaterials).toEqual([39,39,39,39]);
  // Use four simulated seconds so terrain streaming and frame cadence do not shorten the run.

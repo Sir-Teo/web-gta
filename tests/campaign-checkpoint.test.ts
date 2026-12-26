@@ -434,3 +434,37 @@ test('recover missing INITIAL props at the saved handles without resetting moved
  expect(again.game.objects.at(2).model).toBe('OTHER');
  expect(again.game.objects.handles).toEqual([1,2]);
 });
+
+test('Los Santos riots and territory survive a disc save, including a cleared riot flag at the finale',()=>{
+ let active=true;
+ const {r,g}=setup({fade(){},laRiotsActive:()=>active});
+ g.setInt32(629*4,2,true);
+ r.game.zones.at(0).gangStrength[1]=40;
+ r.game.stats.set(236,19);
+ const saved=JSON.parse(JSON.stringify(captureCampaign(r,500,true,true,42000)));
+ let riots=false,wars=false;
+ const next=setup({fade(){},setLaRiots:on=>{riots=on;},setGangWarsActive:on=>{wars=on;}});
+ restoreCampaign(next.r,saved,3000);
+ expect(riots).toBe(true);expect(wars).toBe(true);
+ expect(next.r.game.zones.at(0).gangStrength[1]).toBe(40);
+ expect(next.r.game.stats.get(236)).toBe(19);
+ expect(saved.nextAttackMs).toBe(42000);
+ // FINALEC clears the switch before advancing the story counter.
+ active=false;g.setInt32(629*4,4,true);
+ const cleared=captureCampaign(r,900,true,true)!;
+ restoreCampaign(next.r,cleared,4000);
+ expect(riots).toBe(false);
+ expect(()=>restoreCampaign(next.r,{...cleared,laRiots:1} as any,4000)).toThrow();
+});
+
+test('legacy saves recover Los Santos riots between RIOT1 and the end of FINALEC',()=>{
+ const {r,g}=setup();
+ let riots:boolean|undefined;
+ const next=setup({fade(){},setLaRiots:on=>{riots=on;}});
+ for(const stage of [0,1,2,3,4,5]){
+  g.setInt32(629*4,stage,true);
+  const {laRiots,...legacy}=captureCampaign(r,100,true)!;
+  restoreCampaign(next.r,legacy,200);
+  expect(riots).toBe(stage>=1&&stage<=4);
+ }
+});

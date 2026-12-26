@@ -23,3 +23,41 @@ test.each(['player','NPC'])('native coordinate/heading commands use the vehicle,
  const thread=m.runtime.start(0,[],{space:code,mission:true}).thread;thread.usesMissionCleanup=false;thread.run(1000,100,1);
  expect([0,1,2,3,4,5,6].map(i=>thread.locals.getFloat32(i*4,true))).toEqual([100,200,300,0,104.25,200.5,307.75]);
 });
+
+test('a delayed body load cannot bring back a deleted car’s unclaimed occupants',async()=>{
+ type Body={model:number;health:number;position:typeof seatMatrix.position;gone:boolean};
+ const feet:Body[]=[];
+ let finish!:()=>void;
+ const loading=new Promise<void>(resolve=>finish=resolve);
+ const host={
+  playerPed:()=>({health:100,position:{x:0,y:0,z:0}}),
+  spawnScriptVehicle:async()=>({}),scriptVehicleAlive:()=>true,removeScriptVehicle:()=>{},
+  spawnScriptPedInCar:async(_type:number,model:number)=>({model,position:seatMatrix.position,health:77,gone:false}),
+  spawnScriptPed:async(_type:number,model:number,position:Body['position'])=>{
+   await loading;
+   const p={model,position,health:100,gone:false};
+   feet.push(p);return p;
+  },
+  scriptPedAlive:(p:Body)=>!p.gone,removeScriptPed:(p:Body)=>{p.gone=true;},
+  scriptPedMatrix:()=>seatMatrix,scriptPedArea:()=>0,setScriptPedArea:()=>{},
+  scriptPedHealth:(p:Body)=>p.health,setScriptPedHealth:(p:Body,h:number)=>{p.health=h;},
+  placeScriptPed:(p:Body,at:Body['position'])=>{p.position=at;},
+ };
+ const mission=new ScmMission(bytes,{infoLabels:['TEST'],population:[]} as any,host as any),w=mission.runtime.world!;
+ const car=mission.vehicles.create(492,seatMatrix.position);
+ await mission.vehicles.whenSettled(car);
+ const driver=mission.peds.createInCar(4,121,car,'driver'),passenger=mission.peds.createInCar(4,122,car,0);
+ await flush();
+ (mission as any).started=true;
+ mission.runtime.process=()=>{
+  w.deleteVehicle!(car);
+  w.pedPosition!(driver);
+  w.setPedCoordinates!(passenger,10,20,30);
+ };
+ mission.step(33,33);
+ expect(mission.stopped).toBeFalsy();
+ expect(w.pedExists!(driver)).toBe(false);
+ expect(w.pedExists!(passenger)).toBe(true);
+ finish();await flush();
+ expect(feet.filter(p=>!p.gone)).toEqual([{model:122,position:{x:10,y:20,z:30},health:77,gone:false}]);
+});

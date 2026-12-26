@@ -11,7 +11,7 @@ test('a street ped off the ground falls under gravity, glides then falls, and la
   try{
    for(let i=0;i<300&&crowd.snapshot().people.length<2;i++){crowd.update(i*1600);await new Promise(r=>setTimeout(r,20));}
    const [p,q]=crowd.people.filter((p:any)=>!p.officer&&p.health>0);if(!p||!q)throw new Error('no peds');
-   const tick=()=>{crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();p.view.update(p.actor,1);q.view.update(q.actor,1);};
+   const tick=(defer=false)=>{crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep(0,defer);p.view.update(p.actor,1);q.view.update(q.actor,1);};
    for(let i=0;i<10;i++)tick();
    const drop=(height:number,p:any)=>{
     const t=p.body.translation(),at={x:t.x,y:12.55+.9+height,z:t.z};
@@ -31,7 +31,22 @@ test('a street ped off the ground falls under gravity, glides then falls, and la
    const high=drop(12,p);
    // A second ped for the five metres, so its injury does not colour the first one's falls.
    const five=drop(5,q);
-   return {low,mid,five,high,rest};
+   // The rescue script sees the landed body before accepting or missing the
+   // catch. An attachment retires the old pedestrian, leaving a new rider.
+   const impact=(ped:any,attach:boolean)=>{
+    const at={...ped.body.translation(),y:12.55+.9+.22};
+    ped.body.setTranslation(at,true);ped.body.setNextKinematicTranslation(at);ped.collider.setTranslation(at);
+    ped.actor.player.position={...at,y:at.y-.9};
+    ped.health=1;
+    ped.air={vz:-21,minVz:-21,seconds:1,clip:'fall_fall'};
+    tick(true);
+    const contact={height:ped.actor.player.position.y,health:ped.health,down:ped.down,landed:!ped.air};
+    if(attach)crowd.removeCollider(ped.collider.handle);
+    crowd.resolveLandingImpacts();
+    return {contact,health:ped.health,down:ped.down};
+   };
+   const missed=impact(p,false),caught=impact(q,true);
+   return {low,mid,five,high,rest,missed,caught};
   }finally{crowd.dispose();sim.dispose();}
  });
  // Half a metre: a glide under 0.1 units a frame, a soft FALL_land, no damage; the fall's speed is gravity's.
@@ -57,4 +72,10 @@ test('a street ped off the ground falls under gravity, glides then falls, and la
  const hit=(-0.25-result.high.peakFall/50)*400;
  // (The peak sampled here misses the last step before touchdown, a few tenths faster.)
  expect(Math.abs(result.high.health-(100-hit))).toBeLessThan(4);expect(result.high.health).toBeGreaterThan(0);
+ for(const row of [result.missed,result.caught]){
+  expect(row.contact).toMatchObject({landed:true,health:1,down:0});
+  expect(Math.abs(row.contact.height-result.rest)).toBeLessThan(.05);
+ }
+ expect(result.missed.health).toBe(0);
+ expect(result.caught).toMatchObject({health:1,down:0});
 });

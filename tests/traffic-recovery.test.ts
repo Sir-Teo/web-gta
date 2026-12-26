@@ -32,6 +32,46 @@ test('traffic models cycle the fixed trio without zones or catalog',()=>{
   }finally{fleet.dispose();sim.dispose();}
 });
 
+test('defending cars release to parked cleanup or stay with CJ when taken',async()=>{
+  const sim=new Simulation(),fleet=new WorldFleet(sim,new Scene(),{} as never,undefined,'defending-car-test:');
+  try{
+    const point={x:sim.worldFocus.x+200,y:0,z:sim.worldFocus.z};
+    const cars:WorldCar[]=[];
+    fleet.spawnTrafficCar=async()=>{
+      const car=Object.assign(Object.create(WorldCar.prototype),{trafficOrigin:true,occupied:false,disposed:false,
+        car:{body:{translation:()=>point}},dispose(){this.disposed=true;}});
+      cars.push(car);fleet.cars.add(car);return car;
+    };
+    for(let i=0;i<3;i++)await fleet.spawnDefendingCar(492,point,0,()=>true);
+    const [parked,taken,removed]=cars;
+    expect(parked).toMatchObject({driverless:true,missionCar:true,trafficOrigin:false});
+    fleet.update(1000);
+    expect(fleet.cars.size).toBe(3);
+    expect(fleet.numRandomCars).toBe(0);
+    taken.occupied=true;
+    fleet.removeVehicle(removed);
+    fleet.releaseDefendingCars();
+    expect(fleet.numRandomCars).toBe(2);
+    expect(taken.missionCar).toBe(false);
+    fleet.canChangePopulation=()=>false;fleet.update(2000);
+    expect(fleet.cars.size).toBe(2);
+    expect(fleet.numRandomCars).toBe(1);
+    fleet.canChangePopulation=()=>true;fleet.update(3000);
+    expect(parked.disposed).toBe(true);
+    expect(fleet.occupied).toBe(taken);
+    expect(fleet.numRandomCars).toBe(0);
+    taken.occupied=false;fleet.update(4000);
+    expect(taken.disposed).toBe(false);
+    fleet.update(184000);
+    expect(fleet.cars.size).toBe(0);
+    // The war can end after the underlying spawn resolves but before the fleet adopts the car.
+    let active=true;
+    const pending=fleet.spawnDefendingCar(492,point,0,()=>active);
+    active=false;await pending;
+    expect(fleet.cars.size).toBe(0);
+  }finally{fleet.dispose();sim.dispose();}
+});
+
 test('an aircraft cleared out of the world frees its generator to make another',()=>{
   const sim=new Simulation(),scene=new Scene();
   const fleet=new WorldFleet(sim,scene,{} as never,undefined,'plane-generator-test:');

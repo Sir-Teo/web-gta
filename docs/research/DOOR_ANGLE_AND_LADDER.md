@@ -72,6 +72,18 @@ lean and hand placement. [Short checks](../../tests/browser/script-player-passen
 the two animations, control lock and task clearing. The [touch check](../../tests/browser/touch-passenger.spec.ts)
 runs the first drive-by instruction from the packaged script and checks ammunition and exit.
 
+The passenger task takes over the camera even when the player normally uses bumper view.
+The [PC drive-by task](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Tasks/TaskTypes/TaskSimpleGangDriveBy.cpp#L80-L103)
+requests `MODE_AIMWEAPON_FROMCAR`. The
+[camera settings](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Core/Camera.cpp#L411-L429)
+allow 35 degrees up and 70 down. The [passenger](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Core/Camera.cpp#L11727-L11754)
+keeps the aim direction while idle. Two taps of
+Target less than 500 game milliseconds apart turn the view 180 degrees when the mouse
+is still. The browser maps Target to the right mouse button. With the previous follow
+camera, a stationary side shot drifted by 1.04 radians over three game seconds. The
+[regression](../../tests/browser/script-player-passenger.spec.ts) checks that the view
+stays put, a double tap reverses it and clearing the task restores bumper view.
+
 The [long check](../../tests/browser/finalec-ladder.spec.ts) lets the mission run its opening, car
 recordings, grip counter and driver change. It assists the Feltzer's approach and checks for a burst
 from CJ's passenger seat. The [six-car check](../../tests/browser/finalec-vehicles.spec.ts) covers
@@ -89,6 +101,57 @@ After 386 seconds of credits, the mission returned control on Grove Street, regi
 incremented the pass and progress counters by one, unlocked city level 4 and awarded 150 mission
 respect. The run used no cutscene skip and logged no skipped script commands. Direct launch
 leaves ordinary campaign entry and post-credits save restoration untested.
+
+### Catch from the campaign save
+
+The [timed escape](FINALE_ESCAPE.md#timed-escape-from-the-85-pass-campaign)
+continued into the chase with 100 health and 64.11 armour. A Playwright
+controller read the truck’s path, steered with WASD and switched to
+following Sweet’s position on the last straight. The script registered
+the catch near (2853, −1749) with one second on the grip timer. The
+horizontal gap was 0.36 m and the Feltzer still had 2,000 health.
+
+Sweet took the wheel. The controller aimed with mouse drags and fired
+with Ctrl. Both passenger sections ended with 68% on the meter. When
+the script took over for the crash, CJ still had 100 health and 64.11
+armour. The game ran the epilogue and started the credits.
+
+After the credits, RIOT_4 raised the mission count from 85 to 86,
+progress from 86 to 87, respect from 994 to 1,144 and cash from
+$220,643 to $470,643. The city unlock stat reached 4. RIOT reached
+stage 5 and the riot ended. Control returned near (2494.48, −1684.64)
+with no skipped commands, script failures or subsystem faults.
+
+The Johnson house save restored those values and 19 held districts.
+The [reload check](../../tests/browser/finale-campaign.spec.ts) walks
+out of the house and back through the old contact. It checks that
+neither the finale nor the riot starts again. Run it with a Slot 1
+export saved at the house immediately after the credits.
+
+```sh
+CAMPAIGN_AFTER_CREDITS=/path/to/slot.json npx playwright test finale-campaign.spec.ts --workers=1 --retries=0
+```
+
+### Separate input replay
+
+A separate browser run started mission 112 directly with the city and CARTER set
+up. A Playwright controller read the live truck position, followed its past route
+using WASD and aimed with mouse drags at vehicles firing on the Feltzer. Ctrl
+fired the SMG. The mission retained control of vehicle positions, bullet rays,
+damage, the catch and the driver change.
+
+Two consecutive approaches caught Sweet with five and six seconds left. Accelerate
+when the officer climbs, slow for the two bends near the docks, then accelerate
+under the ladder on the straight. The second run reached the seat change with
+2,000 vehicle health, finished the first passenger leg at 67% on the new meter
+and reached the final crash at 57%. CJ had 93.4 health. The earlier approach
+that slowed throughout the grip countdown missed the ladder by about six metres.
+
+Enter skipped RIOT4E1, which makes the script omit RIOT4E2 at PC offset
+2716779, and skipped EPILOG. The credits only install their skip handler at
+2727920, roughly 254 seconds into this replay's credits. Once accepted, the
+skip returned control on Grove Street with RIOT_4 registered, city level 4,
+one pass and no skipped opcodes or script faults.
 
 ```sh
 SWEEP_VERIFY_FINALEC_CATCH=1 npx playwright test tests/browser/finalec-ladder.spec.ts --workers=1 --retries=0

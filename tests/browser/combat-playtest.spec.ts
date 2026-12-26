@@ -1,6 +1,35 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 
+test('fresh pursuit cars require two stars and wait for gang fighting to end',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>{const g=(window as any).__game;return g.police()?.paths&&g.gangWars();});
+ const result=await page.evaluate(async()=>{
+  const path='/src/simulation/GangWars.ts';
+  const {WAR_STATE,ATTACK_STATE}=await import(/* @vite-ignore */ path);
+  const g=(window as any).__game,police=g.police(),war=g.gangWars();
+  // An open dispatch slot is not enough. During GROVE2 a dismounted
+  // officer at one star left the slot open for another cruiser.
+  g.setWantedLevel(1);
+  const one=police.canDispatch();
+  g.setWantedLevel(2);
+  const two=police.canDispatch();
+  war.state=WAR_STATE.secondWave;
+  const attacking=police.canDispatch();
+  war.state=WAR_STATE.notInWar;
+  war.state2=ATTACK_STATE.notified;
+  const notified=police.canDispatch();
+  war.state2=ATTACK_STATE.playerCame;
+  const defending=police.canDispatch();
+  war.state2=ATTACK_STATE.none;
+  return {one,two,attacking,notified,defending,after:police.canDispatch()};
+ });
+ expect(result).toEqual({one:false,two:true,attacking:false,notified:true,defending:false,after:true});
+});
+
 for(const force of [
  {stars:3,models:[596],helis:1},
  {stars:4,models:[596,427],helis:2},

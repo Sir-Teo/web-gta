@@ -205,8 +205,8 @@ export interface PolicePose {car:WorldCar;seat:number;model:string;local:V3;head
 type RoadblockPropAsset=Awaited<ReturnType<ScriptObjectViews['roadblockProp']>>;
 type RoadblockProp=ReturnType<RoadblockPropAsset['place']>&{position:V3;radius:number;expires:number};
 type RoadblockBarrier=RoadblockProp&{hazard:RoadTrafficHazards['barriers'][number]};
-/** Law vehicles in pursuit: CCarAI police missions, speeds and switch distances, crew exits and recovery. Spawning comes from the
- * unreversed CCarCtrl::GenerateOneRandomCar. The browser uses car path nodes 60–110 units away,
+/** Law vehicles in pursuit: CCarAI police missions, speeds and switch distances, crew exits and recovery.
+ * The browser uses car path nodes 60–110 units away,
  * with a strict visibility guard checked again after asset loading. */
 export class WorldPolice {
   readonly units:Unit[]=[];
@@ -538,7 +538,7 @@ export class WorldPolice {
    const camera=this.camera(),p=this.sim.player.position;
    const links=[...paths.areas.values()].flatMap(a=>a.nodes).filter(n=>{const d=Math.hypot(n.position[0]-p.x,-n.position[1]-p.z);return d>60&&d<110;}).flatMap(n=>trafficLinks(paths.areas,n));
    const scored=links.map(link=>{const dx=link.start.x-camera.position.x,dz=link.start.z-camera.position.z,l=Math.hypot(dx,dz)||1,ahead=(dx*camera.forward.x+dz*camera.forward.z)/l,toward=((p.x-link.start.x)*link.dx+(p.z-link.start.z)*link.dz)/Math.max(1,Math.hypot(p.x-link.start.x,p.z-link.start.z));return {link,score:(ahead>.3?1:0)-toward*.5+this.random()*.2};}).sort((a,b)=>a.score-b.score);
-   // Browser policy (the unreversed generator picks its node by other means): of the spawnable links, those the car can
+   // Browser policy: of the spawnable links, those the car can
    // reach the suspect from by a road route under twice and a half their straight distance (and 40) go first. A car put
    // 55 units from a cul-de-sac's only entrance by road but 450 by the route there drove off round the block at the
    // one-star cruise, and was gone before it came back.
@@ -569,7 +569,9 @@ export class WorldPolice {
   }
   activePoliceBikes?:()=>number;
   private canDispatch(){
-   if(this.disposed||!this.law.level||this.law.native.backOff||this.noPoliceZone?.()||!this.fleet.outside())return false;
+   // CCarCtrl::GenerateOneRandomCar (PC carctrl.cpp:664–685). An existing patrol
+   // can still pursue at one star. Check again after streaming before spawning.
+   if(this.disposed||this.law.level<=1||this.law.native.gangWarFighting()||this.law.native.backOff||this.noPoliceZone?.()||!this.fleet.outside())return false;
    const active=this.units.filter(u=>!u.car.wrecked&&u.seats[0]&&!u.deadSeats[0]&&u.mission!=='cruise').length;
    return active+(this.activePoliceBikes?.()??0)<this.law.native.maxCopCarsInPursuit;
   }

@@ -1,4 +1,6 @@
 import {describe,expect,test} from 'vitest';
+import RAPIER from '@dimforge/rapier3d-compat';
+import {rapierClimbWorld} from '../src/simulation/climbProbe';
 import {CLIMB,CLIMB_OFFSETS,NativeClimbTask,climbOffset3D,initialClimbHeight,scanToGrab,testForClimb,type ClimbClip,type ClimbEntity,type ClimbWorld,type V3} from '../src/ped/nativeClimb';
 
 /** Axis-aligned boxes as buildings: ProcessSphereBox's closest point, a centre inside a box counting as a hit. */
@@ -54,10 +56,19 @@ describe('CTaskSimpleClimb::TestForClimb',()=>{
   expect(scanToGrab(boxWorld([wall]),ped,'grab',true,hold)).toBe(wall);
   expect(scanToGrab(boxWorld([wall]),ped,'grab',false,{position:ped.position,heading:0})).toBeUndefined();
  });
- test('vehicles only take part in the stand-up and vault tests',()=>{
+ test('cars block clearance but cannot be grabbed, even while swimming',()=>{
   const car=box({x:-3,y:.6,z:0},{x:3,y:1.6,z:2},0,'vehicle');
   expect(testForClimb(boxWorld([car]),ped,true)).toBeUndefined();
+  expect(testForClimb(boxWorld([car]),{...ped,swimming:true},true)).toBeUndefined();
   expect(scanToGrab(boxWorld([car]),ped,'standUp',false,{position:ped.position,heading:0},{x:0,y:.2,z:1})).toBe(car);
+ });
+ test('a boat offers a handhold only to a swimmer, with room to stand',()=>{
+  const boat=box({x:-3,y:.6,z:0},{x:3,y:1.6,z:2},0,'boat');
+  const swimmer={...ped,swimming:true};
+  expect(testForClimb(boxWorld([boat]),ped,true)).toBeUndefined();
+  expect(testForClimb(boxWorld([boat]),swimmer,true)).toMatchObject({entity:boat});
+  const rail=box({x:-3,y:.8,z:2.8},{x:3,y:1,z:2.9},99);
+  expect(testForClimb(boxWorld([boat,rail]),swimmer,true)).toBe('invalid');
  });
  test('GetClimbOffset3D runs along the heading',()=>{
   const o=climbOffset3D(CLIMB_OFFSETS.hanging,Math.PI/2);
@@ -79,6 +90,29 @@ function run(world:ClimbWorld<Box>,task:NativeClimbTask<Box>,state:{position:V3;
  return {clips,t,ped:moved};
 }
 describe('CTaskSimpleClimb::ProcessPed',()=>{
+ test('a turning boat carries the offset climb target in addition to the capped correction',async()=>{
+  await RAPIER.init();
+  const physics=new RAPIER.World({x:0,y:0,z:0});
+  try{
+   const hull=physics.createRigidBody(RAPIER.RigidBodyDesc.dynamic());
+   physics.createCollider(RAPIER.ColliderDesc.cuboid(1,1,2),hull);
+   physics.step();
+   const world=rapierClimbWorld(physics,{kind:()=>'boat',source:()=>undefined,climbable:()=>undefined});
+   const [boat]=world.entities({x:0,y:0,z:0},3);
+   hull.setLinvel({x:20,y:1,z:-3},true);
+   hull.setAngvel({x:0,y:2,z:0},true);
+   // Hanging 0.4 m back and 1.1 m below the hold puts the target at (1,0,-1.6)
+   // in Rapier. Rotation adds (-3.2,0,-2) m/s at that point.
+   for(const gap of [0,5]){
+    const task=new NativeClimbTask(boat,{position:{x:1,y:2,z:1.1},heading:0},CLIMB.GRAB,false,DURATIONS);
+    const swimmer={position:{x:1-gap,y:1.6,z:0},heading:0,isPlayer:true,moveSpeed:{x:0,y:0,z:0}};
+    task.process(swimmer,undefined,world,50/60);
+    expect(swimmer.moveSpeed.x).toBeCloseTo(16.8/50+(gap ? .2 : 0),6);
+    expect(swimmer.moveSpeed.y).toBeCloseTo(5/50,6);
+    expect(swimmer.moveSpeed.z).toBeCloseTo(1/50,6);
+   }
+  }finally{physics.free();}
+ });
  test('holding jump grabs, pulls up and stands on a three-unit wall',()=>{
   const wall=box({x:-3,y:.6,z:0},{x:3,y:1.6,z:3}),world=boxWorld([wall]);
   const found=testForClimb(world,ped,true);if(!found||found==='invalid')throw new Error('no hold');

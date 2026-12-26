@@ -33,12 +33,13 @@ test('script visibility survives physics and shared props agree with scene queri
    const g=(window as any).__game,m=g.missionForProfiling(),views=g.scriptObjectViews();
    const object=m.runtime.game.objects.at(prop);
    return {car:m.vehicles.entity(car).car.root.visible,bike:m.vehicles.entity(bike).root.visible,
+    bodies:[car,bike].map(h=>m.vehicles.entity(h).car.body.isEnabled()),
     prop:views.views.get(prop).group.visible,
     area:object.areaCode,active:views.bodyOf(prop).isEnabled(),queried:[...views.roadblockObjectOrigins([object])].length===1};
   },ids);
  };
- expect.soft(await sample(null,false)).toEqual({car:false,bike:false,prop:false,area:13,active:true,queried:true});
- expect.soft(await sample(5,true)).toEqual({car:false,bike:false,prop:false,area:5,active:false,queried:false});
- expect.soft(await sample(13,true)).toEqual({car:true,bike:true,prop:true,area:13,active:true,queried:true});
- expect(await sample(0,true)).toEqual({car:true,bike:true,prop:true,area:0,active:true,queried:true});
+ expect.soft(await sample(null,false)).toEqual({car:false,bike:false,prop:false,area:13,bodies:[true,true],active:true,queried:true});
+ expect.soft(await sample(5,true)).toEqual({car:false,bike:false,prop:false,area:5,bodies:[false,false],active:false,queried:false});
+ expect.soft(await sample(13,true)).toEqual({car:true,bike:true,prop:true,area:13,bodies:[true,true],active:true,queried:true});
+ expect(await sample(0,true)).toEqual({car:true,bike:true,prop:true,area:0,bodies:[true,true],active:true,queried:true});
 });

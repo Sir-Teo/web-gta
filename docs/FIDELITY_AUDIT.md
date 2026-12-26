@@ -804,8 +804,8 @@ messages' words (the GXT is not shipped), and gang wars on from the start (the s
 Doberman; there is no campaign here). The radar and map carry CRadar::DrawRadarGangOverlay's territories: every
 navigation zone with Ballas, Families or Vagos strength filled with the strength-weighted gang colours at alpha 3 ×
 the sum (55 to 120), and the contested zone red at 160 pulsing on a 1,024 ms sine (CTheZones::FillZonesWithGangColours,
-RadarMode 1 and 2); `overlays` and `contested` sit in the dev state. The defending group's three gang cars stand on the
-nearest car nodes within 100 units of the point (none within 25 of the player), facing away from the defenders' node, and
+RadarMode 1 and 2); `overlays` and `contested` sit in the dev state. The defending group's cars use the second through
+fourth nearest nodes within 100 units (excluding nodes within 25 of the player). They face across the approach, and
 the attacking gang's models stream in within 150 units of the point (TellStreamingWhichGangsAreNeeded).
 
 ## Standing still after leaving a car
@@ -7112,8 +7112,8 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
 ## Gang wars, riots and busted audit
 
 - **Defending group:** CreateDefendingGroup gathers at the car node nearest PointOfAttack (within 400). It refuses while the player is within 40 of that node.
-  - Each ped stands at the node plus (sin, cos)(angle) × a random 0 to 3, plus 2 on both axes.
-  - The gang cars face away from that node.
+  - The [PC defending group](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/gangwars.cpp#L995-L1045) draws a distance from 2 to 5 independently on each axis before multiplying by the sine or cosine of the heading. Each defender receives 5,000 rounds.
+  - The gang cars face across the approach. The [PC node search](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/pathfind.cpp#L1342-L1393) skips the gathering node.
   - The pickup lands within 2 units of the node, 0.75 above the ground. It is health one time in two (GetRandomNumberInRange(0, 2) == 1), armour otherwise; the port had health one time in three.
 - **Byte arithmetic:** GangStrength and MakePlayerGainInfluenceInZone's enemy total are uint8s and wrap, as does FillZonesWithGangColours' `clamp<uint8>(sum * 3, 55, 120)`.
 - **Radar overlay:** it draws the contested zone only where a war can start.

@@ -359,6 +359,7 @@ export class WorldTraffic {
   creationPeds?:()=>V3[];
   weaveTraffic?:()=>WeaveTraffic;
   roadStandoff=new RoadTrafficStandoff();
+  wantedLevel:()=>number=()=>0;
   /** A cruising patrol car for the police system to own (CCarAI MISSION_CRUISE law enforcer); undefined when none spawned. */
    spawnPatrol?:(position:V3,heading:number,speedCode:number,canPublish:()=>boolean)=>Promise<WorldCar|undefined>;
    patrolMotorcycle?:()=>number|undefined;
@@ -421,6 +422,9 @@ export class WorldTraffic {
     const pick=this.fleet.trafficPick(),laneCount=lanes(link).lanes;
     if(pick.modelId===undefined)continue;
     const patrolDue=!!this.spawnPatrol&&this.fleet.patrolCarDue();
+    // GenerateOneRandomCar rejects a random cop draw from one star up (PC carctrl.cpp:678–685).
+    const eligible=()=>!patrolDue||this.wantedLevel()===0;
+    if(!eligible())continue;
     const patrolBike=patrolDue?this.patrolMotorcycle?.():undefined;
     const patrolCar=patrolDue&&patrolBike===undefined?this.patrolCarModel?.():undefined;
     const modelId=patrolBike??patrolCar??pick.modelId,isBike=this.fleet.isTrafficMotorcycle(modelId);
@@ -429,6 +433,7 @@ export class WorldTraffic {
     // be used for the approach test, the lane inset and the published driver.
     const bounds=await this.fleet.trafficCarBounds(modelId);
     if(!hasRoom())return;
+    if(!eligible())continue;
     const lane=rand()%laneCount,from=hit.node1.position,to=hit.node2.position,nodeDistance=Math.hypot(to[0]-from[0],to[1]-from[1]);
     const {t,cruise}=trafficPlacement(modelId,bounds,hit.t,nodeDistance,rand()),route=travel(link);
     const along=lanePoint({...route,position:{x:from[0]+(to[0]-from[0])*t,y:from[1]+(to[1]-from[1])*t}},lane),x=along.x,z=-along.y;
@@ -445,7 +450,7 @@ export class WorldTraffic {
     const foot=top-hit2.timeOfImpact,position={x,y:foot,z};
     if(this.fleet.trafficSpaceBlocked(position,heading,bounds))continue;
     // Check the final lane position, since the original search point precedes the lane inset.
-    const canPublish=()=>hasRoom()&&this.fleet.canChangePopulation({x,y:foot+1,z},6)&&
+    const canPublish=()=>hasRoom()&&eligible()&&this.fleet.canChangePopulation({x,y:foot+1,z},6)&&
      Math.hypot(x-this.sim.worldFocus.x,z-this.sim.worldFocus.z)<=100&&!this.kindaColliding({x,y:-z},RANDOM_CAR_CLEARANCE);
     if(patrolDue&&patrolBike===undefined){
      const patrol=await this.spawnPatrol?.(position,heading,speedCode,()=>canPublish()&&this.patrolCarModel?.()===patrolCar);

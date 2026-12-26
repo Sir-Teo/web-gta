@@ -89,6 +89,15 @@ async function freefall(page:Page,testInfo:TestInfo,initial:{progress:number;res
   world.setVehicleHeading(handle,180);
  },plane);
  await expect.poll(inspect,{timeout:30000}).toMatchObject({vehicle:plane,approach:2,jet:519,paused:false,gaveUp:[]});
+ const instruments=page.locator('.flight-instruments');
+ if(!skipBoarding){
+  await expect(instruments).toBeVisible();
+  const initial=page.viewportSize();
+  await page.setViewportSize({width:980,height:570});
+  const panel=await instruments.boundingBox(),cash=await page.locator('.status .cash').boundingBox();
+  expect(panel&&cash&&panel.x+panel.width<=cash.x).toBe(true);
+  if(initial)await page.setViewportSize(initial);
+ }
  await expect.poll(async()=>{
   const {following}=await inspect();
   return following&&{enabled:following.enabled,failures:following.failures,offshore:following.y>4000};
@@ -119,6 +128,7 @@ async function freefall(page:Page,testInfo:TestInfo,initial:{progress:number;res
  }else await lineUp(0,0,180,0);
  await expect.poll(inspect,{timeout:15000}).toMatchObject({boarding:true,control:false,audio:16200,paused:false,gaveUp:[]});
  const boarding=await inspect();
+ if(!skipBoarding)await expect(page.locator('.widescreen .flight-instruments')).toHaveCSS('visibility','hidden',{timeout:2000});
  if(skipBoarding){
   expect(boarding.boardingPhase).toBe(0);
   await page.keyboard.press('Enter',{delay:250});
@@ -194,6 +204,7 @@ async function freefall(page:Page,testInfo:TestInfo,initial:{progress:number;res
   return {aboard:current>0&&current!==plane,area,sceneArea,control,jet,brief,paused,gaveUp};
  },{timeout:35000}).toEqual({aboard:true,area:0,sceneArea:0,control:true,jet:519,brief:'CAS9_41',paused:false,gaveUp:[]});
  await page.screenshot({path:testInfo.outputPath('casino9-offshore-return.png')});
+ await expect(instruments).toBeVisible();
  const {vehicle}=await inspect();
  // Stage the last approach with the jet stopped inside the script's landing box.
  await page.evaluate(handle=>{

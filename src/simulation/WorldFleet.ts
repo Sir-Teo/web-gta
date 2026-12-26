@@ -105,6 +105,16 @@ function inGeneratorRange(focus:{x:number;y:number;z:number},x:number,y:number,z
  return Math.abs(y-focus.y)<=GENERATOR_HEIGHT+5&&Math.hypot(x-focus.x,z-focus.z)<radius+5;
 }
 
+/** CCarGenerator::DoInternalProcessing uses the surface below the recorded
+ * elevation, even under a hangar. The two amphibious helicopters use the
+ * boat rule and keep their authored water level. */
+function aircraftGeneratorBase(record:WorldCarGenerator,groundAt:(record:WorldCarGenerator)=>RAPIER.RayColliderHit|null){
+ const z=record.position[2];
+ if((record.modelId===417||record.modelId===447)&&z>MAP_Z_LOW_LIMIT)return z;
+ const hit=groundAt(record);
+ if(hit)return (z>MAP_Z_LOW_LIMIT?z+1:1000)-hit.timeOfImpact;
+}
+
 /** Native parked cars: fixed-model records plus random-model generators resolved through the popcycle car
  * membership, scheduled as CCarGenerator::Process does (the 140 to 160 unit approach band, the start window, the
  * day and night parked limits, a minute's wait after the player takes the car, regeneration once the car is gone)
@@ -429,8 +439,25 @@ export class WorldFleet {
    const linked=upgrades.linkedPart(id);
    return linked===undefined||!!upgrades.loadedPart(linked);
   }
-  /** The cars a car park's script made (bIsCarParkVehicle, RANDOM_VEHICLE): removed far off as the parked ones are. */
+  /** Uncrewed random vehicles, including car parks and cars left after a defensive gang war. */
   private carParkCars=new Set<WorldCar|WorldBike>();
+  private readonly defendingCars=new Set<WorldCar>();
+  /** CreateDefendingGroup leaves these cars empty and mission-owned until the fight ends. */
+  async spawnDefendingCar(modelId:number,position:RAPIER.Vector,heading:number,canPublish:()=>boolean){
+   const car=await this.spawnTrafficCar(modelId,position,heading,canPublish);
+   if(!car||car.disposed)return;
+   if(!canPublish()){this.removeTrafficCar(car);return;}
+   car.trafficOrigin=false;car.driverless=true;car.missionCar=true;
+   this.defendingCars.add(car);
+  }
+  releaseDefendingCars(){
+   for(const car of this.defendingCars){
+    if(car.disposed)continue;
+    car.missionCar=false;
+    this.carParkCars.add(car);
+   }
+   this.defendingCars.clear();
+  }
   /** CCarCtrl::NumRandomCars: the traffic and the car parks' cars (the generators' are NumParkedCars). */
   get numRandomCars(){let n=this.carParkCars.size;for(const car of this.cars)if(car.trafficOrigin&&!car.disposed)n++;for(const bike of this.bikes)if(bike.ambientRider&&!bike.disposed)n++;return n;}
   /** CREATE_RANDOM_CAR_FOR_CAR_PARK (the iOS executable's, 0x1001d95ac): with 44 random cars or fewer about, a car
@@ -512,17 +539,22 @@ export class WorldFleet {
    if(!catalog||!Number.isInteger(popType)||popType!<0||popType!>=20)return undefined;
    try{return populationCycleAt(catalog.populationCycle,popType!,this.sim.weekDay,Math.floor(this.sim.timeMinutes/60)%24);}catch{return undefined;}
   }
+  /** PC PopCycle.cpp applies the riot floor before calculating the population
+   * targets. AddToPopulation budgets against those targets. Using the smaller
+   * district row here could fill the street before a gang party gets a turn. */
+  private populationPedBudget(maxPeds:number){return this.riotsHere?.()?Math.max(20,maxPeds):maxPeds;}
   /** Popcycle density caps for the current zone and clock (native maxPeds/maxCars
    * ratios with a 36/44 device clamp; denser native peaks thin by distance band). */
   pedLimits(){
    const row=this.popRow();
    if(!row)return undefined;
-   const { peds } = clampBudget(row.maxPeds, row.maxPeds + 8);
+   const maxPeds=this.populationPedBudget(row.maxPeds);
+   const { peds } = clampBudget(maxPeds, maxPeds + 8);
    return {civilians: peds,total: Math.min(44,peds+8)};
   }
   /** CWeather::Rain for the popcycle's other-peds damping (main wires the weather). */
   rain?:()=>number;
-  /** CPopCycle::UpdatePercentages lowers type targets during a local riot. */
+  /** CPopCycle::UpdatePercentages changes population targets during a local riot. */
   riotsHere?:()=>boolean;
   private populationCarTargetScale(){return this.riotsHere?.()?0.75:1;}
   /** CCarCtrl::CarDensityMultiplier (SET_CAR_DENSITY_MULTIPLIER; main wires the script's). */
@@ -531,7 +563,7 @@ export class WorldFleet {
   pedTargets(){
    const row=this.popRow(),zone=this.currentZone,type=this.livePopulationType();
    if(!row||!zone||type===undefined)return undefined;
-   const maxPeds=this.riotsHere?.()?Math.min(20,row.maxPeds):row.maxPeds;
+   const maxPeds=this.populationPedBudget(row.maxPeds);
    return {...populationTargets(row,type,zone.gangStrength,zone.dealerStrength,this.rain?.()??0,maxPeds),gangStrengths:zone.gangStrength,noCops:!!zone.noCops};
   }
   dealerSlot(){
@@ -634,14 +666,24 @@ export class WorldFleet {
  }
  /** CTheCarGenerators::GenerateEvenIfPlayerIsCloseCounter: the start window lets nearby generators fill at once. */
  private closeCounter=GENERATE_EVEN_IF_CLOSE_FRAMES;
+ /** CCarCtrl::ReInit sets CountDownToCarsAtStart separately. A save
+  * loaded indoors waits for two eligible outdoor frames before nearby
+  * street parking can fill, even if the initial window has expired. */
+ private carsAtStart=2;
  /** Vehicle interest persists through a film. CTheCarGenerators::Process
   * skips the film and counts down the nearby window only after processing. */
- tickFrame(frame=0,timeMs=0,passengerOf?:WorldCar|WorldPlane|WorldBike,cutscene=false){
+ tickFrame(frame=0,timeMs=0,passengerOf?:WorldCar|WorldPlane|WorldBike,cutscene=false,trafficPaused=false){
   const ridden=this.occupied??this.occupiedBike??this.occupiedBoat??this.occupiedPlane??passengerOf;
   if(ridden)this.vehiclesOfInterest.register(ridden,timeMs);
   this.vehiclesOfInterest.prune(timeMs,frame,this.sim.player.position.y);
   this.update(timeMs,cutscene);
   if(!cutscene&&this.closeCounter>0)this.closeCounter--;
+  // CCarCtrl::GenerateRandomCars runs after CTheCarGenerators::Process.
+  if(cutscene)this.carsAtStart=2;
+  else if(this.carsAtStart>0&&!trafficPaused&&this.outside()&&this.numRandomCars<45){
+   this.carsAtStart--;
+   if(this.carsAtStart===0)this.generateEvenIfClose();
+  }
  }
  /** The model a random-model generator picked (saved as -actualModelId), kept until the player takes its car, and the
   * colours its first car got (m_nPrimaryColor and m_nSecondaryColor, from -1). */
@@ -1359,13 +1401,19 @@ export class WorldFleet {
    const catalog=await this.catalogReady,assets=await catalog.load(modelId);if(this.disposed)throw new Error('World fleet disposed.');
    return this.installPlane(catalog,assets,x,z,heading,plateText);
   }
- private installPlane(catalog:Awaited<typeof this.catalogReady>,assets:Awaited<ReturnType<typeof catalog.load>>,x:number,z:number,heading:number,plateText?:string){
-   // Direct collider queries also see terrain installed while the simulation is paused.
-   const groundDistance=fixedGroundDistance(this.sim.world,x,z);
-  if(groundDistance===undefined)throw new Error('No runway terrain beneath the plane.');
+ private installPlane(catalog:Awaited<typeof this.catalogReady>,assets:Awaited<ReturnType<typeof catalog.load>>,x:number,z:number,heading:number,plateText?:string,generatorBase?:number){
   if(!assets.collision)throw new Error('Missing plane collision.');
+  let y:number;
+  if(generatorBase===undefined){
+   // Direct spawns have no authored height and can occur while paused.
+   const groundDistance=fixedGroundDistance(this.sim.world,x,z);
+   if(groundDistance===undefined)throw new Error('No runway terrain beneath the plane.');
+   y=1000-groundDistance-assets.collision.bounds.min[2]+1;
+  }else{
+   y=generatorBase+aircraftBaseOffset(assets.model.frames,assets.collision.bounds.min[2],assets.handling.values.suspensionLowerLimit,assets.vehicle.frontWheelSize,assets.vehicle.type==='plane');
+  }
   this.installCustomPlate(assets,undefined,plateText);
-  const plane=new WorldPlane(this.sim,this.scene,assets,{x,y:1000-groundDistance-assets.collision.bounds.min[2]+1,z},heading,rotatedColours(catalog,assets.vehicle.model));plane.waterLevel=this.waterLevel;this.planes.add(plane);return plane;
+  const plane=new WorldPlane(this.sim,this.scene,assets,{x,y,z},heading,rotatedColours(catalog,assets.vehicle.model));plane.waterLevel=this.waterLevel;this.planes.add(plane);return plane;
  }
   get occupied(){return this.carPool.occupied;}
   /** The car a snapshot id names ('starter', a generator id or `traffic:<handle>`). */
@@ -1545,7 +1593,7 @@ export class WorldFleet {
    if(!chosen)continue;
    const model=chosen.modelId;
    if(PLAYABLE_PLANES[model]){
-    if(!groundAt(chosen))continue;
+    if(aircraftGeneratorBase(chosen,groundAt)===undefined)continue;
    }else if(!PLAYABLE_BIKES[model]&&!PLAYABLE_BOATS[model]&&candidate.modelId!==-1){
     if(!isBuildableCar(catalog,catalog.definitions.find(v=>v.id===model))||!groundAt(chosen))continue;
    }
@@ -1573,7 +1621,9 @@ export class WorldFleet {
    if(PLAYABLE_PLANES[model]){
     const assets=await catalog.load(model);
     if(!this.canPublishGenerator(chosen,now)||!inGeneratorRange(this.sim.worldFocus,x,nativeZ,z))return;
-    const plane=this.installPlane(catalog,assets,x,z,chosen.angle,chosen.plateText?.());
+    // Streaming may have replaced the collision window while the model loaded.
+    const base=aircraftGeneratorBase(chosen,groundAt);if(base===undefined)return;
+    const plane=this.installPlane(catalog,assets,x,z,chosen.angle,chosen.plateText?.(),base);
     this.registerGenerated(plane,chosen,now);
    }else if(PLAYABLE_BIKES[model]||PLAYABLE_BOATS[model]){
     await this.generateBikeOrBoat(chosen,groundAt,now);

@@ -65,6 +65,9 @@ export class GameRenderer {
   cameraFocus?:{x:number;y:number;z:number};
   vehiclePose?:{frame:Parameters<NativeCharacter['updateVehicle']>[0];pose:Parameters<NativeCharacter['updateVehicle']>[1]};
   vehicleView=false;
+  passengerAim=false;
+  private targetDown=false;
+  private passengerTargetTap=-Infinity;
   bikeView=false;
   mountHeading?:number;
   /** Where the follow camera itself sat last frame, before any fixed or first-person camera took the view. */
@@ -94,7 +97,7 @@ export class GameRenderer {
   bumperAllowed=true;
   private bumperGroundLift=0;
   private wasBumper=false;
-  get bumperView(){return this.vehicleView&&this.cameraSettings.vehicle==='bumper'&&!!this.bumper&&this.bumperAllowed;}
+  get bumperView(){return this.vehicleView&&!this.passengerAim&&this.cameraSettings.vehicle==='bumper'&&!!this.bumper&&this.bumperAllowed;}
   readonly drunkCamera=new NativeDrunkCamera();
   /** CCamera::m_fCamShakeForce left this frame, for the shake below. */
   shake?:()=>number;
@@ -274,8 +277,12 @@ export class GameRenderer {
     if(fp&&fp!==this.renderedFirstPerson){this.yaw=p.heading+Math.PI;this.pitch=0;this.zoom.reset();}
     else if(!fp&&this.renderedFirstPerson)this.pitch=clamp(this.pitch,this.aiming?-1.1:-.18,1.05);
     // Leaving the aimed view puts the follow camera back within its own pitch range, as leaving first person does.
-    else if(!fp&&!this.aiming&&this.wasAiming)this.pitch=clamp(this.pitch,-.18,1.05);
-    this.wasAiming=this.aiming;
+    else if(!fp&&!this.aiming&&!this.passengerAim&&this.wasAiming)this.pitch=clamp(this.pitch,-.18,1.05);
+    this.wasAiming=this.aiming||this.passengerAim;
+    // CCam::Process_AimWeapon, AIMWEAPON_SETTINGS[INCAR]. Pitch has
+    // the opposite sign to the original camera's vertical angle.
+    const pitchMin=this.passengerAim?-35*Math.PI/180:this.aiming?-1.1:-.18;
+    const pitchMax=this.passengerAim?70*Math.PI/180:1.05;
     const previousGlance = this.glance;
     // Looking behind is a third-person control (AffectControllerStateOn_ButtonDown_ThirdPersonOnly).
     // In a road vehicle Q and E look left and right and both together look behind (m_bLookingLeft/Right).
@@ -284,6 +291,15 @@ export class GameRenderer {
     if (!paused) this.glance = cameraGlance(carLooks, !fp&&input.down('KeyQ'), !fp&&input.down('KeyE'),
       !fp&&(input.down('MouseMiddle') || !this.vehicleView&&input.down('Numpad1')));
     if (this.glance !== 'none' || previousGlance !== 'none') this.lastLook = elapsed;
+    // A passenger can turn to cover the other end of the car by tapping
+    // Target twice. A moving mouse takes precedence over the tap.
+    const targetDown=input.down('MouseAim');
+    if(!this.passengerAim)this.passengerTargetTap=-Infinity;
+    else if(!paused&&this.glance==='none'&&targetDown&&!this.targetDown&&!input.lookX&&!input.lookY){
+      if(elapsed-this.passengerTargetTap<.5)this.yaw+=Math.PI;
+      else this.passengerTargetTap=elapsed;
+    }
+    this.targetDown=targetDown;
     if (paused) {
       input.lookX = input.lookY = 0;
     } else if (this.glance !== 'none') {
@@ -299,7 +315,7 @@ export class GameRenderer {
         this.pitch=mount?pitch:clamp(pitch,-range.max,-range.min);
       }else{
         this.yaw -= input.lookX * .003 * this.mouseYawScale;
-        this.pitch = clamp(this.pitch + input.lookY * this.mouseYSign * .002, this.aiming?-1.1:-.18, 1.05);
+        this.pitch = clamp(this.pitch + input.lookY * this.mouseYSign * .002, pitchMin, pitchMax);
       }
       this.lastLook = elapsed;
       input.lookX = input.lookY = 0;
@@ -309,7 +325,7 @@ export class GameRenderer {
     if (input.gyroYaw || input.gyroPitch) {
       if (!paused && this.glance === 'none') {
         if (fp) { const scale = this.zoom.fov / 80, range = firstPersonAlphaRange(fp); this.yaw += input.gyroYaw * scale; const pitch=this.pitch-input.gyroPitch*scale;this.pitch=mount?pitch:clamp(pitch,-range.max,-range.min); }
-        else { this.yaw += input.gyroYaw; this.pitch = clamp(this.pitch - input.gyroPitch, this.aiming ? -1.1 : -.18, 1.05); }
+        else { this.yaw += input.gyroYaw; this.pitch = clamp(this.pitch - input.gyroPitch, pitchMin, pitchMax); }
         this.lastLook = elapsed;
       }
       input.gyroYaw = input.gyroPitch = 0;
@@ -338,7 +354,9 @@ export class GameRenderer {
     if(mounting&&!paused&&!fp&&!this.fixedCamera&&!this.cameraFocus&&!this.aiming&&this.glance==='none'&&elapsed-this.lastLook>2){
       this.yaw+=angleDelta(this.yaw,mountHeading-Math.PI)*(1-Math.exp(-3*dt));
     }
-    else if(this.vehicleView&&elapsed-this.lastLook>2)this.yaw+=angleDelta(this.yaw,p.heading-Math.PI)*(1-Math.exp(-2*dt));
+    // A passenger's TASK_DRIVE_BY uses MODE_AIMWEAPON_FROMCAR. Turning
+    // back behind the driver here would move the crosshair off its target.
+    else if(this.vehicleView&&!this.passengerAim&&elapsed-this.lastLook>2)this.yaw+=angleDelta(this.yaw,p.heading-Math.PI)*(1-Math.exp(-2*dt));
     // A touch or controller stick lets the camera trail the player's movement. Keyboard directions use the
     // current view as a fixed reference so a held sideways key does not steer itself into a turn.
     else if(!paused&&input.activeStick&&!this.vehicleView&&!fp&&!this.aiming&&!this.targetHeld&&this.glance==='none'&&elapsed-this.lastLook>1&&p.speed>.5&&this.cameraReady){
@@ -354,7 +372,7 @@ export class GameRenderer {
     if (!this.cameraReady || this.target.distanceTo(desired) > 25) { this.target.copy(desired); this.cameraReady = true; }
     this.previousTarget.copy(this.target);
     this.target.lerp(desired, 1 - Math.exp(-12 * dt));
-    const nominal = this.aiming?2.4:this.vehicleView?vehicleCameraDistance(this.vehicleDistance,this.cameraSettings.vehicle,this.scriptCarZoom):cameraNominalDistance(this.distanceMode,this.scriptPedZoom);
+    const nominal = this.passengerAim?6+.7*Math.cos(this.viewPitch):this.aiming?2.4:this.vehicleView?vehicleCameraDistance(this.vehicleDistance,this.cameraSettings.vehicle,this.scriptCarZoom):cameraNominalDistance(this.distanceMode,this.scriptPedZoom);
     const followBike=this.bikeView && carLooks && !paused && !fp && !this.fixedCamera && !this.cameraFocus &&
       !this.aiming && !this.bumperView && this.glance==='none' && elapsed-this.lastLook>2;
     // The walking camera starts too close to see the rear wheel on wide screens.

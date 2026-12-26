@@ -279,6 +279,54 @@ test('the FINALEC drive-by task gives the passenger a gun without taking the whe
  await page.keyboard.up('ControlLeft');
 });
 
+test('passenger free aim holds a side shot until the drive-by task ends',async({page})=>{
+ test.setTimeout(90000);
+ await enterAsPassenger(page);
+ await page.evaluate(()=>(window as any).__game.render().cameraSettings.vehicle='bumper');
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return g.render().bumperView&&Math.cos(g.render().yaw-g.sim.player.heading)<-.999;
+ });
+ await page.evaluate(()=>{
+  const g=(window as any).__game,w=g.missionForProfiling().runtime.world;
+  g.weapons().inventory.give(28,300);g.weapons().inventory.select(28);
+  w.givePedScriptedTask(1,{kind:'driveBy',targetPed:-1,targetVehicle:-1,x:0,y:0,z:0,radius:300,type:8,rightHandCarSeat:true,fireRate:100},0x0713);
+ });
+ const view=()=>page.evaluate(()=>{
+  const g=(window as any).__game;
+  return {yaw:g.render().yaw,pitch:g.render().pitch,t:g.gameTimeMs(),bumper:g.render().bumperView};
+ });
+ await expect.poll(async()=>(await view()).bumper).toBe(false);
+ const start=await view();
+ await page.mouse.move(200,530);
+ await page.mouse.down({button:'right'});
+ await page.mouse.move(680,50,{steps:6});
+ await page.mouse.up({button:'right'});
+ await expect.poll(async()=>Math.abs((await view()).yaw-start.yaw)).toBeGreaterThan(1);
+ await expect.poll(async()=>(await view()).pitch).toBeCloseTo(-35*Math.PI/180,3);
+ const aimed=await view();
+ await page.waitForFunction(t=>(window as any).__game.gameTimeMs()>t+3000,aimed.t);
+ expect((await view()).yaw).toBeCloseTo(aimed.yaw,2);
+ // TargetJustDown twice within 500 game milliseconds reverses the view.
+ const frame=async()=>page.waitForFunction(t=>(window as any).__game.gameTimeMs()>t,(await view()).t);
+ const tap=async()=>{
+  await page.mouse.down({button:'right'});await frame();
+  await page.mouse.up({button:'right'});await frame();
+ };
+ await tap();
+ expect((await view()).yaw).toBeCloseTo(aimed.yaw,2);
+ await tap();
+ await expect.poll(async()=>Math.cos((await view()).yaw-aimed.yaw)).toBeCloseTo(-1,3);
+ expect((await view()).pitch).toBeCloseTo(aimed.pitch,2);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.clearPedTasks(1));
+ await expect.poll(async()=>(await view()).bumper).toBe(true);
+ expect((await view()).pitch).toBeCloseTo(-.18,3);
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return Math.cos(g.render().yaw-g.sim.player.heading)<-.999;
+ });
+});
+
 test('FINALEC can freeze and resume both seat-switch clips without losing the driver',async({page})=>{
  test.setTimeout(90000);
  const car=await enterAsPassenger(page);

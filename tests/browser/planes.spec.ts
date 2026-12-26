@@ -205,19 +205,19 @@ test('aircraft retain the native packed wheel lighting through missing contact a
     };
     sim.world.step();plane.body.setTranslation(position,true);
     plane.beforeStep(1/60,input,lightAt);
-    const ground=samples(),brightness=[0,.25,1].map(night=>plane.contactBrightness(night));
+    const ground=samples(),brightness=[0,.25,1].map(night=>plane.contactBrightness(night)),retracted=plane.grounded;
     plane.body.setTranslation({...position,y:position.y+5},true);
     plane.beforeStep(1/60,input,lightAt);
     const miss=samples();
     patch(lines[1],.50,0x10,vehicle);sim.world.step();plane.body.setTranslation(position,true);
     plane.beforeStep(1/60,input,lightAt);
-    results.push({initial,ground,brightness,miss,vehicle:samples(),vehicleBrightness:plane.contactBrightness(.25)});
+    results.push({initial,ground,brightness,retracted,miss,vehicle:samples(),vehicleBrightness:plane.contactBrightness(.25)});
    }finally{plane.dispose();sim.dispose();}
   }
   return results;
  });
  const captured={initial:0.2666666805744171,ground:[44,72,96,255],brightness:[0.2916666865348816,0.27500003576278687,0.22500000894069672],
-  miss:[44,72,96,255],vehicle:[44,7,96,255],vehicleBrightness:0.2604166865348816};
+  retracted:false,miss:[44,72,96,255],vehicle:[44,7,96,255],vehicleBrightness:0.2604166865348816};
  expect(results).toEqual([captured,captured]);
 });
 

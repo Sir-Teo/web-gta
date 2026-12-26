@@ -52,11 +52,12 @@ function snapshot(runtime:ScmRuntime,now:number,gangWars:boolean,nextAttackMs?:n
   iplGroups:[...game.iplGroups].filter(([,group])=>group.requested).map(([name])=>name).sort(),
   parked:captureParkedCars(game.carGenerators,now),vehicles:vehicles&&captureVehicles(runtime,vehicles),
   objects:game.objects.checkpoint(),pickups:game.pickups.checkpoint(),radar:game.radar.traces,zones:game.zones.all,gangWars,nextAttackMs,
+  laRiots:runtime.world?.laRiotsActive?.(),
   entrances:entryExits?.checkpoint(),gangWeapons:DEFAULT_GANG_WEAPONS.map((_,i)=>gangWeapons(i))};
 }
 type Snapshot=ReturnType<typeof snapshot>;
 // Original v1 slots predate the entrance, gang and object tables.
-type LaterTables='parked'|'entrances'|'gangWeapons'|'objects'|'vehicles'|'iplGroups';
+type LaterTables='parked'|'entrances'|'gangWeapons'|'objects'|'vehicles'|'iplGroups'|'laRiots';
 export type CampaignCheckpoint=Omit<Snapshot,LaterTables>&Partial<Pick<Snapshot,LaterTables>>&{delivery?:LegacyDelivery};
 const int=(n:number,max=0x7fffffff,min=0)=>Number.isInteger(n)&&n>=min&&n<=max;
 const word=(n:number)=>int(n,0x7fffffff,-0x80000000);
@@ -111,6 +112,7 @@ function validate(runtime:ScmRuntime,data:CampaignCheckpoint,restoring:boolean,e
   [r.entityHandle,r.colour,r.sprite,r.blipSize,r.display,r.coordAppearance,r.appearance,r.sphereRadius].every(finite)&&
   (r.entryExit===null||word(r.entryExit))&&[r.bright,r.tracking,r.shortRange,r.friendly,r.remain,r.fade].every(v=>typeof v==='boolean'));
  check(typeof data.gangWars==='boolean'&&(data.nextAttackMs===undefined||finite(data.nextAttackMs)));
+ check(data.laRiots===undefined||typeof data.laRiots==='boolean');
  check(Array.isArray(data.zones)&&data.zones.length===game.zones.all.length);
  for(const z of data.zones)check(Array.isArray(z.gangStrength)&&z.gangStrength.length===ZONE_GANG_COUNT&&z.gangStrength.every(byte)&&
   byte(z.dealerStrength)&&byte(z.popType)&&byte(z.radarMode)&&byte(z.races)&&typeof z.noCops==='boolean'&&
@@ -186,10 +188,14 @@ export function restoreCampaign(runtime:ScmRuntime,saved:CampaignCheckpoint,now:
   new Uint8Array(t.locals.buffer,t.locals.byteOffset,t.locals.byteLength).set(locals[i]);
  });
  game.stats.floats.set(data.floats);game.stats.ints.set(data.ints);
+ // RIOT1 enables the riots and FINALEC clears them. Older slots only
+ // have the mission counter ($629), which advances at each pass.
+ const riot=g.getInt32(629*4,true);
+ runtime.world?.setLaRiots?.(data.laRiots??(riot>=1&&riot<=4));
  if(data.iplGroups===undefined){
   // Old slots boot with INITIAL's placements. Recover the permanent changes from
   // LA1FIN2, SYND_7 and FINALEA. RIOT retries B/C without requesting CARTER again.
-  const city=game.stats.get(STAT_CITY_UNLOCKED),riot=g.getInt32(2516,true);
+  const city=game.stats.get(STAT_CITY_UNLOCKED);
   if(city>=1)game.setIplGroup('barriers1',false);
   if(city>=2){game.setIplGroup('barriers2',false);game.setIplGroup('crack',false);}
   if(riot>=3&&riot<=5)game.setIplGroup('carter',true);

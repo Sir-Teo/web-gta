@@ -24,7 +24,7 @@ import {nativePhysicalAmbientState,setNativePhysicalLighting} from '../assets/na
 import {DEFAULT_COLLISION_LIGHT} from '../assets/collisionLighting';
 import type {NativePointLights} from '../world/nativePointLights';
 import {installNativeVehicleBody} from './nativeVehicleBody';
-import {CAR_MESH_SOLVER_GROUPS,PED_SOLVER_GROUPS} from './solverGroups';
+import {CAR_MESH_SOLVER_GROUPS,PED_SOLVER_GROUPS,SCRIPT_OBJECT_SOLVER_GROUPS,SCRIPT_OBJECT_MESH_SOLVER_GROUPS} from './solverGroups';
 import {aircraftBaseOffset,aircraftSuspensionProbes} from './nativeAircraftBase';
 import {nativeWheelContactBrightness} from './nativeCarContactLighting';
 import {nativeContactLightMultiplier} from './nativeContactLighting';
@@ -78,6 +78,15 @@ export function advancePlaneEntry(entry:PlaneEntry,dt:number){
 type Assets=Awaited<ReturnType<Awaited<ReturnType<typeof openStaticWorldVehicles>>['load']>>;
 export type AircraftWheelLight=(hit:RAPIER.RayColliderIntersection,wheel:number)=>number|undefined;
 const aircraftWheelGround=(collider:RAPIER.Collider)=>collider.solverGroups()!==PED_SOLVER_GROUPS;
+// Solid scripted platforms such as the carrier lifts are kinematic. A
+// fixed-only ray measures to the seabed and can retract the gear during
+// a momentary loss of wheel contact. Ignore riders and recorded vehicles.
+const aircraftSurfaceFlags=RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS;
+const aircraftSurface=(collider:RAPIER.Collider)=>{
+ if(!collider.parent()?.isKinematic())return true;
+ const groups=collider.solverGroups();
+ return groups===SCRIPT_OBJECT_SOLVER_GROUPS||groups===SCRIPT_OBJECT_MESH_SOLVER_GROUPS;
+};
 /** CVehicle::InflictDamage (iOS 0x1004781b4, mask 0x0008000000190000 and 0x3ECCCCCD): a heli or plane takes 0.4 of a
  * weapon's damage, except a grenade's, a rocket's (ROCKET, ROCKET_HS) and a blast's (WEAPON_EXPLOSION), which it takes
  * in full. The RC Baron, RC Raider and RC Goblin (bIsRCVehicle) take everything in full. */
@@ -409,6 +418,9 @@ export class WorldPlane extends DrivableVehicle {
   requireAsset(PLAYABLE_PLANES[assets.vehicle.id]&&assets.collision&&assets.flyingHandling&&!assets.missingTextures.length,'Unresolved aircraft resources.');
   this.movingComponent=new NativeMovingComponent(assets.vehicle.id);
   this.modelId=assets.vehicle.id;this.name=PLAYABLE_PLANES[this.modelId];
+  // CPlane's constructor points the Hydra nozzles down. Starting at zero
+  // sends a parked jet forward while its vertical controls spool up.
+  if(this.modelId===520)this.nozzle=HYDRA_NOZZLE_MAX;
   this.gunDummy=aircraftGunDummy(assets.model.frames);
   this.handling=prepareHandling(assets.handling,assets.flyingHandling!.handlingId);this.water.buoyancy=this.handling.buoyancy;
   const {suspensionUpperLimit,suspensionLowerLimit}=this.handling.values;
@@ -525,7 +537,7 @@ export class WorldPlane extends DrivableVehicle {
    const p=this.body.translation(),q=new Quaternion().copy(this.body.rotation());
    for(const side of [-1,1]){
     const out=new Vector3(side*(this.assets.collision!.bounds.max[0]+1.5),2,0).applyQuaternion(q).add(new Vector3().copy(p));
-    const hit=this.sim.world.castRay(new RAPIER.Ray(out,{x:0,y:-1,z:0}),12,true,RAPIER.QueryFilterFlags.ONLY_FIXED);if(!hit)continue;
+    const hit=this.sim.world.castRay(new RAPIER.Ray(out,{x:0,y:-1,z:0}),12,true,aircraftSurfaceFlags,undefined,this.sim.playerCollider,this.body,aircraftSurface);if(!hit)continue;
     const foot={x:out.x,y:out.y-hit.timeOfImpact+.04,z:out.z},center={...foot,y:foot.y+.9};
     if(this.sim.world.intersectionWithShape(center,{x:0,y:0,z:0,w:1},new RAPIER.Capsule(.6,.3),undefined,undefined,this.sim.playerCollider,this.body))continue;
     return foot;
@@ -609,8 +621,11 @@ export class WorldPlane extends DrivableVehicle {
  }
  private collisionLoaded(dt:number){
   const v=this.body.linvel();if(Math.hypot(v.x,v.y,v.z)>1)return true;
-  const g=this.groundCheck;g.seconds-=dt;if(g.seconds>0)return g.loaded;g.seconds=.5;
-  const p=this.body.translation();
+  const g=this.groundCheck,p=this.body.translation();
+  // A terrain swap can remove the runway before the cached ray expires.
+  // Even a short fall would then trip the moving-aircraft exemption above.
+  if(this.sim.collisionLoaded?.(p.x,p.z)===false){g.seconds=0;return false;}
+  g.seconds-=dt;if(g.seconds>0)return g.loaded;g.seconds=.5;
   g.loaded=!!this.sim.world.castRay(new RAPIER.Ray({x:p.x,y:p.y+2,z:p.z},{x:0,y:-1,z:0}),40,true,RAPIER.QueryFilterFlags.ONLY_FIXED)||this.waterLevel?.(p.x,-p.z)!==undefined;
   return g.loaded;
  }
@@ -621,7 +636,7 @@ export class WorldPlane extends DrivableVehicle {
   if(this.planePilot)this.planePilot.ai.startedFlyingTime=this.planeClockMs-20000;
   if(this.modelId===520)this.nozzle=0;
  }
- /** Made flying (PLANE_STARTS_IN_AIR): never held for the ground under it. */
+ /** PLANE_STARTS_IN_AIR skips the ground check until the aircraft lands. */
  private startedInAir=false;
  /** FREEZE_CAR_POSITION (bIsFrozen): hold motion while retaining loaded collision. */
  frozen=false;
@@ -645,13 +660,19 @@ export class WorldPlane extends DrivableVehicle {
  get collisionBounds(){return this.movingBounds??this.assets.collision!.bounds;}
  /** The aircraft inherit CAutomobile::ProcessEntityCollision, which stores the closest hit on each line
   * before missing or retracted wheels are excluded from the suspension forces. */
- private sampleWheelLighting(lightAt:AircraftWheelLight){
+ private sampleWheelContacts(lightAt?:AircraftWheelLight){
   const {world,playerCollider}=this.sim,position=this.previous,rotation=this.previousRotation;
+  // The Shamal's extended wheels reach below the fuselage COL. Use the suspension
+  // rays for ground controls too, allowing for separation at a resting ball contact.
+  const checkGear=!this.grounded&&!this.gearUp&&!this.helicopter;
+  if(!checkGear&&!lightAt)return;
   this.wheelLightDirection.set(0,-1,0).applyQuaternion(rotation);
   for(const {start,lineLength,wheels} of this.suspensionProbes){
    this.wheelLightPosition.set(start.x,start.z,-start.y).applyQuaternion(rotation).add(position);
-   const hit=world.castRayAndGetNormal(this.wheelLightRay,lineLength,false,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,playerCollider,this.body,aircraftWheelGround);
-   if(!hit||hit.timeOfImpact>=lineLength)continue;
+   const hit=world.castRayAndGetNormal(this.wheelLightRay,lineLength+(checkGear?.05:0),false,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,playerCollider,this.body,aircraftWheelGround);
+   if(!hit)continue;
+   if(checkGear&&hit.normal.y>.5)this.grounded=true;
+   if(!lightAt||hit.timeOfImpact>=lineLength)continue;
    for(const wheel of wheels){
     const light=lightAt(hit,wheel);
     if(light!==undefined)this.collisionLighting[wheel]=light;
@@ -667,13 +688,14 @@ export class WorldPlane extends DrivableVehicle {
   const awaitingGround=this.settleSpawnGround?.()===false;
   const focus=this.sim.worldFocus,at=this.body.translation(),hasPlayer=this.playersVehicle;
   const frozen=syncFrozenVehicle(this.body,this.frozen),nearby=hasPlayer||this.controlled||Math.hypot(focus.x-at.x,focus.y-at.y,focus.z-at.z)<250;
-  const enabled=recorded||!awaitingGround&&(nearby||piloted)&&(hasPlayer||this.controlled||!!this.autopilot||this.startedInAir||this.collisionLoaded(dt))&&this.remoteGroundLoaded();
+  const held=this.sim.holdVehicleForScene?.(at,hasPlayer,this);
+  const enabled=recorded||!held&&!awaitingGround&&(nearby||piloted)&&(hasPlayer||this.controlled||!!this.autopilot||this.startedInAir||this.collisionLoaded(dt))&&this.remoteGroundLoaded();
   this.body.setEnabled(enabled);setVehicleRenderRange(this,nearby||recorded);if(!enabled)return;
   this.previous={...this.body.translation()};this.previousRotation={...this.body.rotation()};this.stepDt=dt;
   const attached=this.body.bodyType()===RAPIER.RigidBodyType.KinematicPositionBased;
   // The player's exit and parachute need the aircraft's height during recordings and scripted holds too.
   if(hasPlayer||!frozen&&!attached&&!recorded){
-   const hit=this.sim.world.castRay(new RAPIER.Ray(this.previous,{x:0,y:-1,z:0}),3000,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
+   const hit=this.sim.world.castRay(new RAPIER.Ray(this.previous,{x:0,y:-1,z:0}),3000,true,aircraftSurfaceFlags,undefined,this.sim.playerCollider,this.body,aircraftSurface);
    this.altitude=hit?hit.timeOfImpact:Math.max(0,this.previous.y);
    const clearance=Math.max(1.5,-this.collisionBounds.min[2]+.8);
    this.grounded=!!hit&&hit.timeOfImpact<clearance;
@@ -688,7 +710,8 @@ export class WorldPlane extends DrivableVehicle {
   // A playback without car AI moves the body itself (a kinematic body on the recording's speeds); a helicopter's rotor
   // runs at speed meanwhile, as one made already flying.
   if(recorded){if(this.helicopter)this.stepRotor(dt,false,true);this.advancePropeller(dt);return;}
-  if(wheelLight)this.sampleWheelLighting(wheelLight);
+  this.sampleWheelContacts(wheelLight);
+  if(this.grounded)this.startedInAir=false;
    if(this.helicopter)this.steerAIHeli(dt);else this.steerAIPlane(dt);
    const auto=!this.controlled&&this.health>0?this.autopilot:undefined;
    if(auto)this.throttle=Math.max(0,Math.min(1,auto.throttle));

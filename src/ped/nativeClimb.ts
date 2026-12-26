@@ -16,7 +16,7 @@
  * - ProcessPed eases toward the next hold by a quarter of the gap per frame; the browser steps at 60 Hz, so the quarter
  *   is applied at the PC frame limiter's 30 fps rate.
  * - Entities are scanned in the collision query's order rather than the sector lists' order. Physical climb entities
- *   (moving objects, boats while swimming, stopped trains) are not grabbed. */
+ *   other than boats (moving objects, stopped trains) are not grabbed. */
 
 export type V3={x:number;y:number;z:number};
 /** eClimbHeights. */
@@ -49,7 +49,16 @@ const add=(a:V3,b:V3):V3=>({x:a.x+b.x,y:a.y+b.y,z:a.z+b.z});
 
 /** The col point ProcessColModels leaves in m_aTempColPts[0]. */
 export interface ClimbContact{piece:number;point:V3;normal:V3;surface?:number}
-export interface ClimbEntity{kind:'building'|'object'|'vehicle'}
+interface MovingClimbHold{
+ /** Refresh the world-space hold and heading, or return false if the body has gone. */
+ update():boolean;
+ /** CPhysical::GetSpeed at the ped's current target, in native units per 1/50 s. */
+ speedAt(target:V3):V3;
+}
+export interface ClimbEntity{
+ kind:'building'|'object'|'vehicle'|'boat';
+ trackHold?:(hold:ClimbHold)=>MovingClimbHold;
+}
 export interface ClimbSphere{center:V3;radius:number}
 export interface ClimbWorld<E extends ClimbEntity=ClimbEntity>{
  /** Buildings, objects and vehicles (never peds) whose collision may reach the world bound sphere. */
@@ -59,7 +68,7 @@ export interface ClimbWorld<E extends ClimbEntity=ClimbEntity>{
  /** SurfaceInfos_c::CanClimb. */
  canClimb(surface:number|undefined):boolean;
 }
-export interface ClimbPed{position:V3;heading:number}
+export interface ClimbPed{position:V3;heading:number;swimming?:boolean}
 export interface ClimbHold{position:V3;heading:number;surface?:number}
 type Mode='grab'|'standUp'|'vault';
 
@@ -82,8 +91,8 @@ export function scanToGrab<E extends ClimbEntity>(world:ClimbWorld<E>,ped:ClimbP
   return n.x*forward.x+n.y*forward.y>.3?Math.atan2(-n.x,n.y):undefined;
  };
  for(const entity of world.entities({x:position.x+forward.x*bound.y,y:position.y+forward.y*bound.y,z:position.z+bound.z},bound.r)){
-  // Grabbing a vehicle needs a boat while swimming or a stopped train, neither of which the browser has.
-  if(entity.kind==='vehicle'&&mode==='grab')continue;
+  // CTaskSimpleClimb::ScanToGrabSectorList lets a swimmer pull up onto a boat.
+  if(mode==='grab'&&(entity.kind==='vehicle'||entity.kind==='boat'&&!ped.swimming))continue;
   const hit=world.contact(entity,scan);if(!hit)continue;
   if(mode!=='grab')return entity;
   const piece=hit.piece;
@@ -125,11 +134,11 @@ export function initialClimbHeight(hold:V3,ped:V3,inAir:boolean):ClimbHeight{
 /** CAnimBlendAssociation for one partial CLIMB_* clip. */
 export interface ClimbAssociation{clip:ClimbClip;time:number;step:number;blend:number;delta:number;playing:boolean;speed:number}
 const LOOPED=new Set<ClimbClip>(['CLIMB_idle']),FINISH_AUTO_REMOVE=new Set<ClimbClip>(['CLIMB_Stand_finish','CLIMB_jump2fall']);
-export interface ClimbPedState{position:V3;heading:number;moveSpeed:V3;isPlayer:boolean}
+export interface ClimbPedState extends ClimbPed{moveSpeed:V3;isPlayer:boolean}
 /** `autoClimb`: the mobile ports' Auto Climb (MOB_ATC), the stick pushed forward past half, which climbs on as the jump
  * button held does (the iOS port's CTaskSimpleClimb asks GetJump() || its AutoClimb check where the PC asks GetJump()). */
 export interface ClimbPad{jump:boolean;jumpJustDown:boolean;exitVehicle:boolean;autoClimb?:boolean}
-/** CTaskSimpleClimb on a static entity: the hold stays in world space. */
+/** CTaskSimpleClimb uses the current world-space handhold throughout the animation. */
 export class NativeClimbTask<E extends ClimbEntity=ClimbEntity>{
  finished=false;invalid=false;
  heightForAnim:ClimbHeight;heightForPos:ClimbHeight=CLIMB.NOT_READY;
@@ -139,7 +148,11 @@ export class NativeClimbTask<E extends ClimbEntity=ClimbEntity>{
  standing=false;
  /** GetFatAndMuscleModifier(STAT_MOD_1). */
  animSpeed=1;
- constructor(readonly entity:E,readonly hold:ClimbHold,height:ClimbHeight,readonly force=false,readonly durations:Readonly<Record<ClimbClip,number>>){this.heightForAnim=height;}
+ private readonly movingHold?:MovingClimbHold;
+ constructor(readonly entity:E,readonly hold:ClimbHold,height:ClimbHeight,readonly force=false,readonly durations:Readonly<Record<ClimbClip,number>>){
+  this.heightForAnim=height;
+  this.movingHold=entity.trackHold?.(hold);
+ }
  private blend(clip:ClimbClip,delta:number){
   const a=this.anim;
   if(a?.clip===clip){a.delta=(1-a.blend)*delta;if(a.time===this.durations[clip]){a.time=0;a.playing=true;}return a;}
@@ -192,7 +205,7 @@ export class NativeClimbTask<E extends ClimbEntity=ClimbEntity>{
  }
  testForVault(world:ClimbWorld<E>,ped:ClimbPed){
   const at=add(this.hold.position,climbOffset3D(CLIMB_OFFSETS.atEdge,this.hold.heading));
-  return this.entity.kind!=='vehicle'&&!scanToGrab(world,ped,'vault',false,{position:at,heading:0},at);
+  return this.entity.kind!=='vehicle'&&this.entity.kind!=='boat'&&!scanToGrab(world,ped,'vault',false,{position:at,heading:0},at);
  }
  private offset():Offset{
   switch(this.heightForPos){
@@ -205,6 +218,7 @@ export class NativeClimbTask<E extends ClimbEntity=ClimbEntity>{
  /** ProcessPed for one frame of `timeStep` native units; sets the ped's move speed and heading. Returns true when done. */
  process(ped:ClimbPedState,pad:ClimbPad|undefined,world:ClimbWorld<E>,timeStep:number):boolean{
   if(this.finished)return true;
+  if(this.movingHold&&!this.movingHold.update()){this.abort(ped);return true;}
   if(!this.anim||this.changeAnimation)this.startAnim();
   const hand=this.hold.position,angle=this.hold.heading;
   const newHeightForPos=this.changePosition&&this.anim?.blend===1;
@@ -245,6 +259,9 @@ export class NativeClimbTask<E extends ClimbEntity=ClimbEntity>{
      else a.playing=true;
     }
    }
+   // TaskJumpFall.cpp:2128–2175 caps only the correction relative to the hull.
+   // The hold describes its current pose. Carry the ped with it for the coming step.
+   if(this.movingHold&&!this.finished)ped.moveSpeed=add(ped.moveSpeed,this.movingHold.speedAt(target));
   }
   if(newHeightForPos&&(this.heightForPos===CLIMB.FINISHED||this.heightForPos===CLIMB.FINISHED_V)){
    this.finished=true;

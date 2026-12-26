@@ -1,8 +1,23 @@
 import {visitCatalina} from './badlands';
-import {expect,test} from '@playwright/test';
-import {play,saveAtDisc,startAtPine} from './angelPine';
+import {expect,test,type Page} from '@playwright/test';
+import {pineTerritory,play,saveAtDisc,startAtPine} from './angelPine';
 
 test.use({isMobile:true,hasTouch:true,viewport:{width:844,height:390}});
+
+// Compare both fresh fixtures with the district state reached by actually
+// running the LA1FIN2 pass routine below. Dealer strength evolves over time.
+async function expectPostSabreTerritory(page:Page){
+ const expected=pineTerritory(13).zones.map(([name,,...gangs])=>({name,gangs}));
+ const actual=await page.evaluate(names=>{
+  const g=(window as any).__game,war=g.gangWars(),zones=g.missionForProfiling().runtime.game.zones;
+  const rows=names.map(name=>({name,gangs:zones.all[zones.findZoneByLabel(name)].gangStrength}));
+  const active=zones.all.filter(({gangStrength:[b,g,v]}:any)=>b||g||v);
+  return {rows,active:active.length,owned:active.filter((z:any)=>war.doesPlayerControlThisZone(z)).length,wars:war.active};
+ },expected.map(row=>row.name));
+ expect(expected).toHaveLength(58);
+ expect(actual).toEqual({rows:expected,active:53,owned:0,wars:false});
+}
+
 test('The Green Sabre enables the Angel Pine disc and the saved game launches Badlands once',async({page})=>{
  test.setTimeout(125000);
  const errors:string[]=[];
@@ -29,6 +44,7 @@ test('The Green Sabre enables the Angel Pine disc and the saved game launches Ba
    faults:g.state().subsystemFaults,abandoned:m.gaveUp,skipped:[...m.skipped.values()]};
  });
  await expect.poll(state,{timeout:12000}).toMatchObject({counter:2,discCount:14,passes:27,save:35,title:'LA1FIN2'});
+ await expectPostSabreTerritory(page);
  const before=await state();
  console.log('Angel Pine pass',JSON.stringify(before));
  await saveAtDisc(page,before.disc);
@@ -59,6 +75,7 @@ test('a later disc save restores the Angel Pine thread, entrance switches and ga
  test.setTimeout(120000);
  page.on('console',msg=>{if(msg.type()==='error')console.log(msg.text().slice(0,550));});
  await startAtPine(page,13,true);
+ await expectPostSabreTerritory(page);
  const world=()=>page.evaluate(async()=>{
   const g=(window as any).__game,mod='/src/simulation/nativeGangWeapons.ts';
   const {gangWeapons}=await import(mod);
@@ -256,6 +273,7 @@ test('older saves with Verdant Meadows ownership retain access to both garages w
 test('a disc save partway through the Catalina call delay keeps elapsed game time',async({page})=>{
  test.setTimeout(90000);
  await startAtPine(page,14);
+ await expectPostSabreTerritory(page);
  const read=()=>page.evaluate(()=>{
   const g=(window as any).__game,r=g.missionForProfiling().runtime,at=(i:number)=>r.globals.getInt32(i,true);
   return {ms:g.gameTimeMs(),start:at(736),pending:at(5652),delay:at(5680),elapsed:at(744),call:at(5648),

@@ -198,8 +198,83 @@ the touch freezer switch. The [palace wall](../research/PALACE_WALL.md)
 also checks the attacking vehicle, and [the carrier forklift](../research/VERTICAL_BIRD.md#the-last-three-metres)
 keeps deck support until its driver reaches the destination.
 
+[Freefall and Madd Dogg](../research/MADD_DOGG.md) reached 74 passes
+from the 72-pass save with keyboard and mouse input. The jumper now reaches the script's
+catch check before taking fall damage, stays down in the pickup and leaves
+the vehicle when a failed rescue removes him. The hospital delivery
+awarded one progress point and 10 respect.
+
+[Misappropriation](../research/MISAPPROPRIATION.md) now lets a guard
+recover the briefcase and fly away. When the script switches weapons and
+assigns a movement task together, the guard uses the new aiming rules
+even while the replacement model loads. A second approach recovered the
+case and reached the airstrip save with 75 passes. Entering the airstrip
+interior now suspends vehicles outside until their terrain is present.
+[High Noon](../research/MISAPPROPRIATION.md#high-noon) brought the
+connected run to 76 passes. Call 49 opened
+[Saint Mark’s Bistro](../research/SAINT_MARKS_BISTRO.md). Forelli
+retreated through the kitchen and the Shamal stopped in the runway
+marker for pass 77.
+
+The [mansion run](../research/MANSION_ROOF.md#from-the-roof-to-the-driveway)
+used the same campaign save. After the casino scene, the new terrain
+follower now requests the outstanding airport view. CJ landed on
+the roof and reached the front door through all 12 room stages.
+A rocket destroyed the getaway car. The mansion save restored 78
+passes, 78 progress and 764 respect.
+
+The [connected Vertical Bird run](../research/VERTICAL_BIRD.md#connected-campaign-from-the-mansion)
+reached 79 passes. CJ swam to the carrier, disabled its defences,
+rode the jet lift and cleared all seven targets. Delivering the Hydra
+paid $50,000. The airstrip save restored 79 passes.
+The [reward aircraft](../research/PLAYABLE_AIRCRAFT.md) spawned on
+the hangar floors on reload.
+
+[Home Coming](../research/STORY_TERRITORY.md#home-coming-from-the-mansion-save)
+reached 80 passes and 804 respect. The player took the Vincent to
+the station and returned to Ganton with Sweet. The territory capture
+preceded the final two dealers. The hospital return during the next
+mission kept all 80 passes. CJ saved at Toreno’s ranch.
+
+[Cut Throat Business](../research/CUT_THROAT_BUSINESS.md#connected-campaign-after-home-coming)
+reached 81 passes after the drive to the beach, the Vortex chase and
+the kart pursuit. The $10,000 Jefferson safehouse added one progress
+point. Its save restored 81 passes, 82 progress, full health and
+armour, and 2,500 minigun rounds.
+
+[Beat Down on B Dup](../research/STORY_TERRITORY.md#beat-down-on-b-dup-from-jefferson)
+reached 82 passes after the three Glen Park waves and eight guards.
+The Jefferson slot reloaded at 82 passes with 2,411 rounds and
+80.2 armour.
+
+[Grove 4 Life](../research/STORY_TERRITORY.md#the-greenwood-on-the-return-to-grove-street)
+reached 83 passes and 934 respect. Sweet now remains available
+for the closing scene when the script deletes the Greenwood.
+The Johnson house restored both Idlewood districts.
+
+[Riot and Los Desperados](../research/STORY_TERRITORY.md#riot-and-los-desperados-from-the-mansion-save)
+reloaded at 84 and 85 passes with the riot active. Two calls unlocked
+End of the Line. This run won five additional districts in free play.
+The original save already had nine extra districts from an older
+checkpoint, so the full territory grind from a fresh game remains open.
+
+The 85-pass reload started End of the Line at Sweet’s marker. After
+retries, one run completed [the palace](../research/PALACE_WALL.md#campaign-entry-after-los-desperados),
+[the timed escape](../research/FINALE_ESCAPE.md#timed-escape-from-the-85-pass-campaign)
+and [the final chase](../research/DOOR_ANGLE_AND_LADDER.md#catch-from-the-campaign-save)
+without restarting between them. RIOT_4 registered after the credits.
+The [Johnson house reload](../../tests/browser/finale-campaign.spec.ts)
+kept all 86 passes, city level 4 and the end of the riot. Walking back
+to Sweet’s marker left CJ in free roam.
+
+The route from Freefall used automated keyboard and mouse input.
+Read-only game state guided driving, flight and aiming. It included
+ordinary pauses, scene skips, deaths and reloads. This verifies the
+route from that save. Manual controls, other mission orders and a
+fresh campaign still need their own runs.
+
 [Vertical Bird](../research/VERTICAL_BIRD.md)
-passed three assisted replays through hangar delivery. Scripted pilots
+also passed three assisted replays through hangar delivery. Scripted pilots
 can dismount, and the Hydra can lock on and fire guided missiles.
 Each run earned $50,000. The flight tests assisted travel and aim.
 Four follow-up runs of the [carrier approach](../research/VERTICAL_BIRD.md#carrier-approach-and-the-sam-panel)
@@ -240,7 +315,7 @@ without a pass. These branches leave the single-run count unchanged.
 
 | Evidence still needed | Blocks from the comparison |
 | --- | --- |
-| Repeat the territory missions from campaign saves | 104 MANSIO3, 106 GROVE1, 107 GROVE2 |
+| Repeat with the corrected post-Sabre territory count | 104 MANSIO3, 106 GROVE1, 107 GROVE2 and the 35% gate after 109 RIOT2 |
 | Repeat tournament progression from a normal save with unassisted travel | 35 CPRACE. All [25 assisted wins](../research/MISSION_BRANCHES.md#tournament-controls-and-return) passed. The final prize and replay check seeded the other 24 flags. |
 | Repeat the second César race from normal campaign entry | 48 BCESAR4 |
 

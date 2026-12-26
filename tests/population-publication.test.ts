@@ -579,11 +579,13 @@ test('street occupation uses retained model references rather than just living f
  crowd.catalog.modelNames=['second'];
  crowd.seatedPopulation=vi.fn(()=>[{modelRef:0},{modelRef:'fourth'},{modelRef:'fourth'}]);
  const release=crowd.holdVehiclePedInCensus({modelRef:'fourth'});
- expect(crowd.rosterCivilian()).toBe('second');
- crowd.rainSkip=()=>((name:string)=>name==='second');
- expect(crowd.rosterCivilian()).toBe('fourth');
- release();
+ expect(crowd.rosterCivilian()).toBe('unused');
+ crowd.rainSkip=()=>((name:string)=>name==='unused');
+ expect(crowd.rosterCivilian()).toBe('first');
+ crowd.rainSkip=()=>((name:string)=>name!=='fourth');
  expect(crowd.rosterCivilian()).toBeUndefined();
+ release();
+ expect(crowd.rosterCivilian()).toBe('fourth');
 });
 
 test('civilian queries indoors ignore the exterior race mask but still reject ineligible models',()=>{
@@ -1182,6 +1184,23 @@ test('mission peds and retained corpses count by native type, while bums do not 
  await vi.waitFor(()=>expect(crowd.busy).toBe(false));
  expect(crowd.spawnOfficer).not.toHaveBeenCalled();
  expect(createPed).toHaveBeenCalledOnce();
+});
+
+test('an offensive turf war stops ambient street creation without interrupting model streaming',async()=>{
+ const {crowd}=startupPopulation(true,20);
+ let war=true;
+ crowd.noCivilians=()=>war;
+ const allowed=()=>['civilian','gang','cop','dealer'].map(type=>crowd.populationAllows(type));
+ // Includes a party or patrol whose model finished loading during the war.
+ expect(allowed()).toEqual([false,false,false,false]);
+ expect(crowd.canStreamPopulationModels()).toBe(true);
+ crowd.update(1000);
+ await vi.waitFor(()=>expect(crowd.busy).toBe(false));
+ expect(crowd.spawnAtAttractor).not.toHaveBeenCalled();
+ war=false;
+ expect(allowed()).toEqual([true,true,true,true]);
+ crowd.update(2000);
+ await vi.waitFor(()=>expect(crowd.spawnAtAttractor).toHaveBeenCalledOnce());
 });
 
 test('seated police, civilian and gang occupants reduce the corresponding spawn deficits',async()=>{

@@ -27,3 +27,27 @@ test('a rejected old load cannot resume the remaining attackers',async()=>{
 test('the same release barrier cancels delayed defenders',async()=>{
  const {host,catalog,defaults,createPed,spawn}=fixture(),held=deferred();catalog.armedWith.mockImplementationOnce(()=>held.promise);const pending=spawn(3,true);await vi.waitFor(()=>expect(catalog.armedWith).toHaveBeenCalled());host.releaseAttackWave(false);held.resolve(defaults.armedWith);expect(await pending).toBe(0);expect(createPed).not.toHaveBeenCalled();
 });
+
+test.each([false,true])('street scripts cannot adopt active wave peds (defense: %s)',async defenders=>{
+ const {host,people,spawn,catalog}=fixture();
+ catalog.armedWith.mockResolvedValue({info:{type:22}});
+ expect(await spawn(2,defenders)).toBe(2);
+ const [fallen,survivor]=people;
+ const bystander={health:100,down:0,gang:0};
+ people.push(bystander);
+ for(const ped of [fallen,survivor])Object.assign(ped,{down:0,actor:{player:{position:{x:0,z:0}}}});
+ host.sim.player={position:{x:0,z:0}};
+ host.newStreetPeds=new Set(people);
+ host.modelIdOf=()=>102;
+ const seen:unknown[]=[];
+ host.visitNewStreetPeds((ped:unknown)=>seen.push(ped));
+ expect(seen).toEqual([bystander]);
+ // DEALER takes buyers from this pool. It must never keep a wave casualty alive as a script-owned actor.
+ expect(host.scriptCandidates()).toEqual([bystander]);
+ fallen.health=0;
+ expect(host.attackWaveOvercome()).toBe(false);
+ expect(host.canDeleteWorldPed(fallen)).toBe(true);
+ expect(host.canDeleteWorldPed(survivor)).toBe(false);
+ expect(host.releaseAttackWave(true)).toBe(1);
+ expect(host.scriptCandidates()).toEqual([survivor,bystander]);
+});

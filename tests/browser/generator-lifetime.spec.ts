@@ -1,5 +1,43 @@
 import {test,expect} from '@playwright/test';
 
+test('loading indoors keeps the initial nearby parking window for the first exterior',async({page})=>{
+ await page.goto('/models.html');
+ const result=await page.evaluate(async()=>{
+  const [{WorldFleet},{Simulation},{loadWorldRoadMaterials},{THREE,RAPIER}]=await Promise.all([
+   '/src/simulation/WorldFleet.ts','/src/simulation/Simulation.ts','/src/assets/worldRoadMaterials.ts','/tests/fixtures/native-render-dependencies.ts'
+  ].map(path=>import(/* @vite-ignore */ path)));
+  await RAPIER.init();
+  const sim=new Simulation(),base=new URL('/play/world/',location.href).href;
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(200,.5,50).setTranslation(350,15,-2540));
+  sim.respawn={x:429.157,y:15.55,z:-2535.52};sim.resetPlayer();sim.world.step();
+  const fleet=new WorldFleet(sim,new THREE.Scene(),await loadWorldRoadMaterials(base),undefined,base);
+  // The Verdant Meadows door is 137 m from the reward, too close
+  // for the normal 140–160 m approach band.
+  const spot={id:'hangar',source:'script',sourceIndex:129,position:[292,2542,16],angle:-Math.PI,modelId:520,
+   primaryColor:-1,secondaryColor:-1,flags:0,alarmChance:0,doorLockChance:0,minDelay:0,maxDelay:10000};
+  let outside=false,frame=0;
+  fleet.outside=()=>outside;
+  const run=(frames:number)=>{for(let i=0;i<frames;i++)fleet.tickFrame(++frame,Math.floor(frame*1000/30));};
+  try{
+   await fleet.catalogReady;
+   fleet.setGenerators([spot]);
+   run(60);
+   const inside=fleet.planes.size;
+   outside=true;run(1);
+   const first=fleet.closeCounter;
+   run(1);
+   const second=fleet.closeCounter;
+   run(24);
+   while(fleet.busy)await new Promise(r=>setTimeout(r,5));
+   const models=Array.from(fleet.planes,(p:any)=>p.modelId);
+   // Walking through the door a second time must not reset the timer.
+   outside=false;run(10);outside=true;run(5);
+   return {inside,first,second,models,reentry:fleet.closeCounter};
+  }finally{fleet.dispose();sim.dispose();}
+ });
+ expect(result).toEqual({inside:0,first:0,second:20,models:[520],reentry:0});
+});
+
 test('a parked car survives the opening alley approach band, then retires off screen',async({page})=>{
  await page.goto('/models.html');
  const result=await page.evaluate(async()=>{

@@ -25,7 +25,7 @@ import {bindNativeCarDirt} from '../render/nativeCarDirt';
 import {requireAsset} from '../assets/binary';
 import {interpolateVehiclePose} from '../render/vehiclePose';
 import {nativeVehicleSuspension} from './nativeVehicleSuspension';
-import {nativeSuspensionRestPose} from './nativeSuspensionRestPose';
+import {nativeSuspensionRestPose,suspensionClearance} from './nativeSuspensionRestPose';
 import {applyNativeWheelRestPose} from '../render/nativeWheelRestPose';
 import {bindNativeCarLod} from '../render/nativeCarLod';
 import {bindNativeHovercraftVisuals} from '../render/nativeHovercraftVisuals';
@@ -104,7 +104,8 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
   let componentStates:Record<string,number>={};
   const applyDamage=()=>{for(const part of parts.values())applyPartDamage(part);for(const [name,node] of damagedFrames){const base=name.replace(/_(ok|dam)$/,''),state=componentStates[base]??0,door=/^(door_|bonnet|boot)/.test(base),missing=state===4||!door&&state===3,damaged=door?state===2||state===3:state>0;node.visible=!missing&&(name.endsWith('_dam')?damaged:!damaged);}};
   const doorFrames:(import('three').Object3D|undefined)[]=[],doorPositions:Vector3[]=[];
-  const physical=installNativeVehicleBody(world,assets.collision,assets.handling,pose,contact,assets.vehicle.id===530),root=new CarRoot();root.name=assets.vehicle.model;
+  const collision=suspensionClearance(assets.collision,assets.handling.values.modelFlags,assets.vehicle.id,wheelPose.frontHeight);
+  const physical=installNativeVehicleBody(world,collision,assets.handling,pose,contact,assets.vehicle.id===530),root=new CarRoot();root.name=assets.vehicle.model;
   const ambient=nativePhysicalAmbientState(),reflection=new NativeCarReflection(),carEnv=reflection.state;let scorched=false;
   let lod:ReturnType<typeof bindNativeCarLod>|undefined;
   let hovercraftVisuals:ReturnType<typeof bindNativeHovercraftVisuals>|undefined;
@@ -317,7 +318,7 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
     /** HydraulicControl's inputs: the collision's lowest sphere bottom (0 at most), each wheel's rest height (the
      * frame the line hangs from) and the front wheel's radius, which every hydraulic line takes. */
     hydraulicBasis(){
-     const spheres=assets.collision.spheres;let lowest=0;for(const s of spheres)lowest=Math.min(lowest,s.center[2]-s.radius);
+     const spheres=collision.spheres;let lowest=0;for(const s of spheres)lowest=Math.min(lowest,s.center[2]-s.radius);
      return {lowestSphereZ:lowest,wheelZ:{...restWheelZ},frontRadius:lines.frontLeft.radius};
     },
     /** A suspension line set `upper` over its wheel with `spring` of travel, in the physics and the drawn wheel. */

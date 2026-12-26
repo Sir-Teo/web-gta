@@ -172,18 +172,20 @@ export class GangWars {
   const zones=this.host.zones();if(!zones)return false;
   const order=[...zones.navigation];
   for(let i=order.length-1;i>0;i--){const j=Math.floor(this.host.random()*(i+1));[order[i],order[j]]=[order[j],order[i]];}
-  let enemyZone:WorldZone|undefined;
-  for(const zone of order){const info=zones.population?.[zone.zoneInfoIndex];if(info&&info.gangStrength[GANG.ballas]+info.gangStrength[GANG.vagos]>=20){enemyZone=zone;break;}}
-  if(!enemyZone)return false;
-  const enemyInfo=zones.population![enemyZone.zoneInfoIndex],player=this.host.player();
-  for(const zone of order){
-   const info=zones.population?.[zone.zoneInfoIndex];if(!info)continue;
-   if(this.inside(zone,GROVE_HOME.x,GROVE_HOME.y))continue;
-   if(info.gangStrength[GANG.grove]<=15)continue;
-   if(GangWars.zoneDistance(enemyZone,zone)<10){
+  // PC PickZoneToAttack shuffles only the attackers. Each gets a full
+  // search in navigation order before the next gang tries its neighbours.
+  const player=this.host.player();
+  for(const enemyZone of order){
+   if(!enemyZone.zoneInfoIndex)continue;
+   const enemy=zones.population?.[enemyZone.zoneInfoIndex]?.gangStrength;
+   if(!enemy||enemy[GANG.ballas]+enemy[GANG.vagos]<20)continue;
+   for(const zone of zones.navigation){
+    if(!zone.zoneInfoIndex||this.inside(zone,GROVE_HOME.x,GROVE_HOME.y))continue;
+    const info=zones.population?.[zone.zoneInfoIndex];
+    if(!info||info.gangStrength[GANG.grove]<=15||GangWars.zoneDistance(enemyZone,zone)>=10)continue;
     this.zoneToFightOver=zone;this.zoneInfoToFightOver=info;
     this.pointOfAttack={x:(zone.min[0]+zone.max[0])/2,y:(zone.min[1]+zone.max[1])/2,z:10};
-    this.gang1=enemyInfo.gangStrength[GANG.ballas]>enemyInfo.gangStrength[GANG.vagos]?GANG.ballas:GANG.vagos;
+    this.gang1=enemy[GANG.ballas]>enemy[GANG.vagos]?GANG.ballas:GANG.vagos;
     if(Math.hypot(player.x-this.pointOfAttack.x,player.y-this.pointOfAttack.y)>60)return true;
    }
   }
@@ -309,11 +311,13 @@ export class GangWars {
     if(this.host.attackWaveOvercome()){
      this.host.message(gangWarText('GW_WON'));this.state2=ATTACK_STATE.none;this.strengthenPlayerInfluenceInZone(10);
      this.zoneColours(undefined);this.timeTillNextAttack=this.calculateTimeTillNextAttack();this.host.releasePedsInAttackWave(true,false);
+     this.host.releaseCarsInAttackWave();
     }else{
      this.fightTimer-=dtMs;
      if(this.fightTimer<0){
       this.host.message(gangWarText('GW_SLOW'));this.state2=ATTACK_STATE.none;
       this.makeEnemyGainInfluenceInZone(this.gang1,3*this.host.releasePedsInAttackWave(true,false));
+      this.host.releaseCarsInAttackWave();
       this.zoneColours(undefined);this.timeTillNextAttack=this.calculateTimeTillNextAttack();this.host.respect(-30);
      }
     }

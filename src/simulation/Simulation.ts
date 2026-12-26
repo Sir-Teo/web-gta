@@ -110,7 +110,7 @@ export class Simulation {
    tilt: undefined as { x: number; y: number } | undefined };
   deathRemaining = 0;
   /** ScanToGrab's view of the world and the CLIMB_* clip lengths; climbing needs both. */
-  climbWorld?: ClimbWorld<ClimbEntity>;
+  climbWorld?: ClimbWorld<ClimbEntity & { body?: RAPIER.RigidBody }>;
   climbDurations?: Readonly<Record<ClimbClip, number>>;
   /** The player's CTaskSimpleClimb. */
   climb?: NativeClimbTask<ClimbEntity>;
@@ -159,9 +159,9 @@ export class Simulation {
   /** CColStore::HasCollisionLoaded for a renderer point: whether the installed terrain window's collision covers it.
    * A host with streamed terrain answers; without one everything counts as loaded. */
   collisionLoaded?:(x:number,z:number)=>boolean;
-  /** A cutscene can replace the street under a seated player. The vehicle
-   * waits for its own area and collision, even when it is still occupied. */
-  holdVehicleForScene?:(at:Vec3,playersVehicle:boolean)=>boolean;
+  /** Interiors and cutscenes can replace the ground under a vehicle even
+   * when the player stays within its ordinary physics range. */
+  holdVehicleForScene?:(at:Vec3,playersVehicle:boolean,vehicle:import('./vehicleVisibility').VehicleVisibility)=>boolean;
   readonly imported = true;
   constructor() {
     this.world.timestep = 1 / 60;
@@ -339,6 +339,7 @@ export class Simulation {
     else if (this.climb) { this.collisionPush = { x: 0, z: 0 }; this.collisionShift = { x: 0, z: 0 }; this.stepClimb(dt, controls); }
     else this.moveCharacter(dt, controls);
     this.stepPhysics(dt);
+    if (this.exitIgnored?.climbing && !this.climb) this.releaseExitIgnored(true);
     const center = this.playerBody.translation();
     this.player.position = { x: center.x, y: center.y - this.playerCenterHeight, z: center.z };
     // Fallen out of the world: only far below the lowest ground (the sea floor is above -50). The earlier rule,
@@ -551,11 +552,14 @@ export class Simulation {
   pushingBodies = new Set<number>();
   /** CPed::m_pEntityIgnoredCollision on the player: the vehicle he just jumped or was knocked off, which neither his
    * sweep nor the solver meets until his capsule is clear of it. */
-  private exitIgnored?: { body: RAPIER.RigidBody; key: string };
+  private exitIgnored?: { body: RAPIER.RigidBody; key: string; climbing:boolean };
   ignoreVehicleOnExit(body: RAPIER.RigidBody) {
+    this.ignorePlayerVehicleContact(body,false);
+  }
+  private ignorePlayerVehicleContact(body: RAPIER.RigidBody, climbing:boolean) {
     this.releaseExitIgnored(true);
     const a = this.playerBody.handle, b = body.handle, key = a < b ? `${a}:${b}` : `${b}:${a}`;
-    const had = this.ignoredBodyPairs.has(key);this.ignoredBodyPairs.add(key);this.exitIgnored = { body, key: had ? '' : key };
+    const had = this.ignoredBodyPairs.has(key);this.ignoredBodyPairs.add(key);this.exitIgnored = { body, key: had ? '' : key, climbing };
     // The contact filter runs only for colliders that ask for it.
     this.playerCollider.setActiveHooks(RAPIER.ActiveHooks.FILTER_CONTACT_PAIRS);
   }
@@ -885,7 +889,7 @@ export class Simulation {
   /** The player as a native ped: the collision centre one unit above the feet, and a heading whose forward is (−sin, cos). */
   private nativePed(): ClimbPedState {
     const p = this.player.position;
-    return { position: { x: p.x, y: -p.z, z: p.y + 1 }, heading: this.player.heading - Math.PI, moveSpeed: { x: 0, y: 0, z: 0 }, isPlayer: true };
+    return { position: { x: p.x, y: -p.z, z: p.y + 1 }, heading: this.player.heading - Math.PI, moveSpeed: { x: 0, y: 0, z: 0 }, isPlayer: true, swimming: this.player.swimming };
   }
   /** CTaskSimpleClimb::TestForClimb from CTaskSimpleJump::ProcessPed (the launch) or CTaskSimpleInAir::ProcessPed, then
    * the climb CTaskComplexJump or CTaskComplexInAirAndLand::ControlSubTask starts on the hold. */
@@ -922,6 +926,9 @@ export class Simulation {
     // Only the in-air test records an edge without room to stand (heading −9999.9) against later tests.
     if (found === 'invalid') { if (!launch && this.jumpGlide) this.jumpGlide.invalidClimb = true; return false; }
     if (!found) return false;
+    // CTaskSimpleClimb::ProcessPed sets m_pNOCollisionVehicle until the climb finishes.
+    // Without the contact filter the kinematic pull-up can capsize a lightweight hull.
+    if (found.entity.kind === 'boat' && found.entity.body) this.ignorePlayerVehicleContact(found.entity.body,true);
     this.climb = new NativeClimbTask(found.entity, found.hold, initialClimbHeight(found.hold.position, ped.position, !launch), !!controls.forceClimb, durations);
     // The climb replaces the in-air task, and a new one starts its fall afresh (TaskSimpleInAir's m_fMinZSpeed = 0).
     this.fall = { minVz: 0, falling: false };

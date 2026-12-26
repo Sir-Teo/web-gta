@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import type {ClimbContact,ClimbEntity,ClimbSphere,ClimbWorld,V3} from '../ped/nativeClimb';
+import {Quaternion,Vector3} from 'three';
+import type {ClimbContact,ClimbEntity,ClimbHold,ClimbSphere,ClimbWorld,V3} from '../ped/nativeClimb';
 import type {NativeCollisionSource} from './nativeCollision';
 import {nativeCollisionSurface} from './nativeWheelSurface';
 
@@ -16,6 +17,29 @@ export interface ClimbProbeOptions{
 const IDENTITY={x:0,y:0,z:0,w:1};
 const toBrowser=(v:V3)=>({x:v.x,y:v.z,z:-v.y});
 const toNative=(v:{x:number;y:number;z:number}):V3=>({x:v.x,y:-v.z,z:v.y});
+
+/** TaskJumpFall.cpp stores a physical handhold and heading relative to the entity. */
+function boatHold(body:RAPIER.RigidBody,hold:ClimbHold){
+ const q=new Quaternion().copy(body.rotation());
+ const yaw=()=>Math.atan2(2*(q.x*q.z+q.w*q.y),1-2*(q.x*q.x+q.y*q.y));
+ const angle=hold.heading-yaw();
+ const local=new Vector3().copy(toBrowser(hold.position)).sub(body.translation()).applyQuaternion(q.invert());
+ const at=new Vector3();
+ return {
+  update(){
+   if(!body.isValid()||!body.isEnabled())return false;
+   q.copy(body.rotation());
+   hold.position=toNative(at.copy(local).applyQuaternion(q).add(body.translation()));
+   hold.heading=angle+yaw();
+   return true;
+  },
+  speedAt(target:V3){
+   // Rapier includes angular velocity about the hull's centre of mass.
+   const v=body.velocityAtPoint(toBrowser(target));
+   return {x:v.x/50,y:-v.z/50,z:v.y/50};
+  },
+ };
+}
 
 /** ClimbWorld over Rapier. A contact is the deepest penetration of a model sphere into any of the body's colliders,
  * which is CCollision::ProcessSphereTriangle's closest point; the triangle's surface comes from a ray toward that point. */
@@ -36,13 +60,19 @@ export function rapierClimbWorld(world:RAPIER.World,options:ClimbProbeOptions):C
    world.intersectionsWithShape(toBrowser(center),IDENTITY,ball(radius),collider=>{hits.push(collider);return true;});
    for(const collider of hits){
     const body=collider.parent();if(!body||bodies.has(body.handle)||collider.isSensor())continue;
-    const kind=options.kind(collider);if(kind)bodies.set(body.handle,{kind,body});
+    const kind=options.kind(collider);
+    if(kind)bodies.set(body.handle,{kind,body,trackHold:kind==='boat'?hold=>boatHold(body,hold):undefined});
    }
    return bodies.values();
   },
   contact(entity,spheres:readonly ClimbSphere[]):ClimbContact|undefined{
    const colliders:RAPIER.Collider[]=[];
-   for(let i=0;i<entity.body.numColliders();i++){const c=entity.body.collider(i);if(c.isEnabled()&&!c.isSensor())colliders.push(c);}
+   for(let i=0;i<entity.body.numColliders();i++){
+    const c=entity.body.collider(i);
+    // ScanToGrabSectorList ignores a boat's collision spheres during both grab and clearance tests.
+    if(entity.kind==='boat'&&c.shapeType()===RAPIER.ShapeType.Ball)continue;
+    if(c.isEnabled()&&!c.isSensor())colliders.push(c);
+   }
    for(let piece=0;piece<spheres.length;piece++){
     const sphere=spheres[piece],center=toBrowser(sphere.center),shape=ball(sphere.radius);
     let best:{collider:RAPIER.Collider;contact:RAPIER.ShapeContact}|undefined;

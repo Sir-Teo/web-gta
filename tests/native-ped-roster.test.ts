@@ -61,17 +61,33 @@ test('a timed load that misses all ten draws retries on the next frame in the sa
  roster.update(zone,PED_STREAM_INTERVAL_FRAMES+3,()=>0);
  expect(roster.slots[4]).toBe('a5');
 });
-test('street occupation matches the original slot index and never checks the eighth slot',()=>{
+test('street occupation checks all slots in order of increasing usage, including unused models after the first',()=>{
  const roster=new ZonePedRoster(groups);
- roster.slots.splice(0,8,'first',undefined,'unused','matched',undefined,undefined,'late','outside');
- const counts:Record<string,number>={first:0,matched:3,late:6,outside:7};
+ roster.slots.splice(0,8,'first',undefined,'unused','matched',undefined,undefined,'late','last');
+ const counts:Record<string,number>={first:0,matched:3,late:2,last:0};
  const references=(name:string)=>counts[name]??0;
  expect(roster.choose(references)).toBe('first');
  counts.first++;
- expect(roster.choose(references)).toBe('matched');
- expect(roster.choose(references,name=>name==='matched')).toBe('late');
+ expect(roster.choose(references)).toBe('unused');
+ expect(roster.choose(references,name=>name==='unused')).toBe('last');
+ counts.unused=counts.last=3;
+ expect(roster.choose(references)).toBe('first');
+ counts.first=3;
+ expect(roster.choose(references)).toBe('late');
  counts.late++;
- expect(roster.choose(references,name=>name==='matched')).toBeUndefined();
+ expect(roster.choose(references)).toBeUndefined();
+});
+test.each([['MAFCAS',25],['TRICAS',22]] as const)('%s allows five uses of each resident model only for an interior requesting over twenty people',(door,count)=>{
+ const roster=new ZonePedRoster([]);
+ roster.applyDoor(door,false,count);
+ expect(roster.loaded).toHaveLength(8);
+ expect(roster.choose(()=>4)).toBe(roster.loaded[0]);
+ expect(roster.choose(()=>5)).toBeUndefined();
+ roster.applyDoor(door,false,20);
+ expect(roster.choose(()=>3)).toBeUndefined();
+ roster.applyDoor(door,false,count);
+ roster.applyDoor(door,true,count);
+ expect(roster.choose(()=>3)).toBeUndefined();
 });
 test('entry doors preserve trailing slots, ignore the exterior mask inside and clear club models outside',()=>{
  const roster=new ZonePedRoster(groups,()=>0);

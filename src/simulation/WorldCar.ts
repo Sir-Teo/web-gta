@@ -1458,7 +1458,7 @@ export class WorldCar extends DrivableVehicle {
   /** The player's physics range with 5 units of hysteresis, or a train's loaded collision neighbourhood. */
   inActiveRange(){
    const p=this.sim.worldFocus,b=this.car.body.translation();
-   if(this.sim.playerHeld&&this.sim.holdVehicleForScene?.(b,this.playersVehicle))return false;
+   if(this.sim.holdVehicleForScene?.(b,this.playersVehicle,this))return false;
    const d=Math.hypot(p.x-b.x,p.y-b.y,p.z-b.z);
    if(this.beyondRange){if(d<this.activeRadius-5)this.beyondRange=false;}else if(d>=this.activeRadius)this.beyondRange=true;
    return this.controlled||!this.beyondRange||

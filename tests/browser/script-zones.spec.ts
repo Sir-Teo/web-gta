@@ -1,4 +1,4 @@
-import {test,expect} from '@playwright/test';
+import {test,expect,type Page} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 /** CTheZones' info records are the script's. The browser read a copy out of the script's bytes before anything
  * ran them, which is a new game's profile and nothing later; it now reads the live table, so what the script
@@ -124,6 +124,14 @@ test('Gang Members Everywhere changes resident civilian models without holding t
  await expect.poll(async()=>(await read()).gangClock).not.toBe(start.gangClock);
 });
 
+// Turning on a theme leaves existing pedestrians alone. Move beyond their
+// removal distance to give the new roster a free spot on the street.
+const alongGroveStreet=(page:Page,x:number,z:number)=>expect.poll(()=>page.evaluate(({x,z})=>{
+ const g=(window as any).__game,p=g.sim.player.position,there=Math.hypot(p.x-x,p.z-z)<15;
+ if(!there){const floor=g.groundAt(x,z,300);if(floor!==null)g.placePlayer(x,floor+.05,z);}
+ return there;
+},{x,z}),{intervals:[400]}).toBe(true);
+
 test('Elvis Everywhere replaces civilian models and holds the roster until toggled off',async({page})=>{
  test.setTimeout(120000);
  await page.goto('/');
@@ -148,6 +156,7 @@ test('Elvis Everywhere replaces civilian models and holds the roster until toggl
    const {p}=await read();return Math.hypot(p.x-start.p.x,p.z-start.p.z);
   }).toBeGreaterThan(3);
  }finally{await page.keyboard.up('KeyW');}
+ if(!(await read()).visible)await alongGroveStreet(page,2415,1660);
  await expect.poll(read,{timeout:30000}).toMatchObject({slots,clock:start.clock,visible:true});
  await page.keyboard.type('ASBHGRB',{delay:30});
  await expect.poll(async()=>(await read()).active).not.toContain('elvis');
@@ -168,18 +177,11 @@ test('Beach Party and Countryside Invasion swap the models used for new pedestri
   return {active:g.state().cheats.active,slots:[...c.roster.slots],clock:c.roster.timer,p:g.sim.player.position,
    people:c.snapshot().people as {id:number;model:string;visible:boolean}[]};
  });
- // Along the street, where the people already about are left behind and make room for new ones. Asked again while a stumble
- // or another task of CJ's puts him back.
- const along=(x:number,z:number)=>expect.poll(()=>page.evaluate(({x,z})=>{
-  const g=(window as any).__game,p=g.sim.player.position,there=Math.hypot(p.x-x,p.z-z)<15;
-  if(!there){const floor=g.groundAt(x,z,300);if(floor!==null)g.placePlayer(x,floor+.05,z);}
-  return there;
- },{x,z}),{intervals:[400]}).toBe(true);
  // Up and down the street until one of these people turns up.
  const meets=async(models:string[])=>{
   const seen=async()=>(await read()).people.some(p=>p.visible&&models.includes(String(p.model).toLowerCase()));
   for(let leg=0;leg<6;leg++){
-   await along(leg%2?2493:2415,leg%2?1675:1660);
+   await alongGroveStreet(page,leg%2?2493:2415,leg%2?1675:1660);
    for(let i=0;i<16;i++){if(await seen())return;await page.waitForTimeout(500);}
   }
   throw new Error(`Nobody of ${models} in ${JSON.stringify((await read()).people)}`);
@@ -325,7 +327,7 @@ test('Fast Traffic changes new civilian vehicles without replacing existing driv
  await expect.poll(async()=>(await sample()).drivers.some(d=>enabled.fast.includes(d.model)&&!start.drivers.some(previous=>previous.id===d.id)),{timeout:30000}).toBe(true);
 });
 
-test('riot mode changes ambient population targets without changing the hard limits',async({page})=>{
+test('riot mode raises sparse street budgets and targets while preserving the device limits',async({page})=>{
  test.setTimeout(120000);
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
@@ -347,12 +349,19 @@ test('riot mode changes ambient population targets without changing the hard lim
    const patrol=fleet.patrolCarDue();
    Math.random=()=>0.4;
    const gangCarPicked=fleet.trafficPick().gang===1;
-   fleet.popRow=()=>({...row,maxPeds:10,dealers:100});
-   return {targets,limits,patrol,gangCarPicked,low:fleet.pedTargets().dealers};
+   // East Los Santos has 8 peds, a 100% gang column and Ballas strength 30.
+   fleet.popRow=()=>({...row,maxPeds:8,gangs:100});
+   fleet.currentZone.gangStrength=[30,0];
+   return {targets,limits,patrol,gangCarPicked,low:fleet.pedTargets().gangs,lowLimits:fleet.pedLimits()};
   }finally{fleet.popRow=original;fleet.currentZone=zone;fleet.gangCarModel=gangCar;Math.random=random;}
  });
  const before=await sample();
- expect(before).toMatchObject({patrol:true,gangCarPicked:true,low:1});
+ expect(before).toMatchObject({patrol:true,gangCarPicked:true,low:2.4,lowLimits:{civilians:8,total:16}});
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setLaRiots(true));
+ const riot={limits:before.limits,low:6,targets:before.targets,lowLimits:{civilians:20,total:28}};
+ expect(await sample()).toMatchObject(riot);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setLaRiots(false));
+ expect(await sample()).toEqual(before);
  await page.keyboard.type('IOJUFZN',{delay:30});
  await page.waitForFunction(()=>(window as any).__game.state().cheats.active.includes('riot'));
  const start=await page.evaluate(()=>(window as any).__game.state().player.position);
@@ -364,6 +373,5 @@ test('riot mode changes ambient population targets without changing the hard lim
   },start);
  }finally{await page.keyboard.up('KeyW');}
  const during=await sample();
- expect(during).toMatchObject({patrol:false,gangCarPicked:false,limits:before.limits,low:before.low});
- for(const type of ['dealers','gangs','cops','other'])expect(during.targets[type]).toBeCloseTo(before.targets[type]/2,6);
+ expect(during).toMatchObject({patrol:false,gangCarPicked:false,...riot});
 });

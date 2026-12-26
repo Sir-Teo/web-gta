@@ -8,6 +8,24 @@ Police units (`src/simulation/WorldPolice.ts`) chase the player with the CCarAI 
 
 ## Behaviour
 
+The PC `CCarCtrl::GenerateOneRandomCar` has separate checks for random
+traffic and pursuit dispatch (`Control/carctrl.cpp` lines 664–685).
+Random traffic can add a patrol car or motorcycle only at zero stars.
+At one star, nearby patrols can pursue CJ. Dispatch can send a new
+pursuit car from two stars up, except during an offensive gang war or
+a defense once CJ joins it. A notification alone leaves dispatch available.
+The browser [rechecks both paths](../../tests/police-dispatch.test.ts)
+after loading so a change in wanted level or the start of fighting can
+cancel a pending spawn.
+
+During Grove 4 Life, CJ could end up surrounded by several cruisers at
+one star despite `SET_ZONE_NO_COPS` in Idlewood. The zone flag restricted
+ambient patrols, while a pursuit driver leaving the car opened a slot
+for another dispatch. The [pursuit regression](../../tests/browser/combat-playtest.spec.ts)
+checks both wanted levels and both types of gang fighting. The
+[patrol test](../../tests/browser/patrol-car.spec.ts) covers the response
+of a cruiser already in the street.
+
 Ambient patrols use their sampled clean-wanted cruise speed (12–15)
 before road-link and traffic limits, rather than all driving at 12.
 In `CCarAI::UpdateCarAI`, close RAM/BLOCK missions keep their wanted-level

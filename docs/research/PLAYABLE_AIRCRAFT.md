@@ -126,3 +126,47 @@ The map shortcut now starts the Rustler on the westbound lesson heading. Product
 smoke checks a settled start, builds to 112 km/h, and eases off the elevator once
 the aircraft has gained at least three metres or drops below 100 km/h. It
 still verifies climb and gear retraction using the visible HUD and keyboard.
+
+## Parking after the CASIN10 return flight
+
+A landed Shamal could fall through the unloaded runway while CJ walked
+towards the Las Venturas airport gate. The runway could leave the collision
+window before the plane left the 250 m physics radius. The return flight’s
+airborne-start flag also persisted after landing.
+
+The [parking regression](../../tests/browser/aircraft-parking.spec.ts)
+settles two Shamals on the runway, one with the airborne start and one
+parked normally. It moves CJ to the gate, waits for the runway collision
+to disappear, then brings him back. Before the fix both planes fell about
+25.5 m in 1.6 seconds. A landing now clears the startup flag. An unattended
+parked aircraft waits for collision to return and resumes within 10 cm of
+its original height. This test isolates the landing and streaming sequence
+and does not run the mission.
+
+## Verdant Meadows hangar floors
+
+[CCarGenerator::DoInternalProcessing](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/CarGenerator.cpp#L172-L261)
+starts its vertical probe one unit above the generator elevation, using
+the full column only for a missing elevation. The browser checked the
+correct floor before loading the aircraft model, then probed again from
+1,000 units high during installation. That second query picked the roof.
+
+[WorldFleet](../../src/simulation/WorldFleet.ts) now rechecks the generator
+surface after the model loads. The aircraft starts above that surface by
+the distance from its origin to its base, including the suspension. The
+Leviathan and Seasparrow use the supplied water height when present. The
+[generator test](../../tests/browser/aircraft-parking.spec.ts) checks the
+Rustler and Hydra under a roof, a Maverick deliberately on the roof, and
+a Seasparrow over water.
+
+An independent campaign check loaded an unchanged copy of a 79-pass
+save inside the airstrip trailer. Walking out and a few metres east
+reproduced the misplaced planes. With the placement and
+[startup scheduling](VERTICAL_BIRD.md) fixes, both aircraft were already
+standing inside their hangars when the exterior appeared. The values
+below are native vertical coordinates after settling.
+
+| Aircraft | Floor | Roof | Centre before | Centre after |
+|---|---:|---:|---:|---:|
+| Rustler | 15.804 | 24.508 | 26.015 | 17.469 |
+| Hydra | 15.819 | 24.370 | 26.074 | 17.611 |

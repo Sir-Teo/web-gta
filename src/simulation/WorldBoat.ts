@@ -267,7 +267,10 @@ export class WorldBoat extends DrivableVehicle {
   const recorded=usesRecordingMotion(this.body,this.recordingSlot);
   const controlled=!this.wrecked&&(this.occupied||this.physicsControlled);
   // BOAT_STOP retains physics status even with no route and its engine stopped.
-  const steps=recorded||!awaitingGround&&(nearby||controlled);
+  const held=this.sim.holdVehicleForScene?.(at,this.occupied,this);
+  // MANSIO2's anchored targets can be locked and hit before their hulls
+  // enter draw range. Frozen mission boats need no streamed ground support.
+  const steps=recorded||!held&&!awaitingGround&&(nearby||controlled||this.missionCar&&this.frozen);
   const frozen=syncFrozenVehicle(this.body,this.frozen);
   // Clear old momentum if the focus jumps past the streaming range in one step.
   const leavingRange=!steps&&!awaitingGround&&!frozen&&this.body.isEnabled();

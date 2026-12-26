@@ -28,10 +28,35 @@ for(const touch of [false,true])test.describe(touch?'Touch':'Keyboard',()=>{
    await expect(button('Aim')).toBeVisible();
    await button('VTOL').tap();await button('Flare').tap();await button('Flare').tap();
   }else{
+   await expect(page.locator('.flight-instruments')).toContainText('Space brake');
    await page.keyboard.press('KeyT');await page.keyboard.press('KeyU');await page.keyboard.press('KeyU');
   }
   await expect.poll(read).toMatchObject({active:true,vtol:!initial.vtol,flares:1,hp:initial.hp});
   await page.screenshot({path:info.outputPath('flare.png')});
   expect(errors).toEqual([]);
  });
+});
+
+test('a parked Hydra lifts vertically under immediate throttle',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded);
+ await endStoryMission(page);
+ await page.keyboard.press('KeyM');
+ await page.getByLabel('Aircraft',{exact:true}).selectOption('520');
+ await page.getByRole('button',{name:'Fly from Verdant Meadows',exact:true}).click();
+ await page.waitForFunction(()=>(window as any).__game.fleet()?.occupiedPlane?.modelId===520,undefined,{timeout:30000});
+ const sample=()=>page.evaluate(()=>{
+  const g=(window as any).__game,p=g.fleet().occupiedPlane;
+  return {...p.body.translation(),time:g.gameTimeMs(),nozzle:p.nozzle,vtol:p.vtol,ground:p.grounded};
+ });
+ const start=await sample();
+ await page.keyboard.down('KeyW');
+ try{await page.waitForFunction(time=>(window as any).__game.gameTimeMs()>time+3000,start.time);}
+ finally{await page.keyboard.up('KeyW');}
+ const lifted=await sample();
+ expect(Math.hypot(lifted.x-start.x,lifted.z-start.z)).toBeLessThan(3);
+ expect(lifted.y-start.y).toBeGreaterThan(1);
+ expect(lifted).toMatchObject({ground:false,vtol:true,nozzle:5000});
 });

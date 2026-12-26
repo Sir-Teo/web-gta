@@ -148,6 +148,8 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  setCharHeading?(ped:number,degrees:number):void;
  setRelationship?(relationship:number,pedType:number,otherPedType:number):void;
  setLaRiots?(enabled:boolean):void;
+ /** Persistent story switch before the location and cheat checks. */
+ laRiotsActive?():boolean;
  /** CPlayerInfo::MakePlayerSafe(!state, 10.0). */
  setPlayerControl?(playerId:number,enabled:boolean):void;
  /** CCamera::GetFading (0x50ADE0). */

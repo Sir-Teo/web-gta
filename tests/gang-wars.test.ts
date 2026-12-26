@@ -117,6 +117,18 @@ test('leaving the war zone for 30 s loses the war after a warning at 10 s',()=>{
  run(g,state,10500);expect(state.log).toContain(`msg:${GANG_WAR_TEXT.GW_WARN}`);expect(g.state).toBe(WAR_STATE.firstWave);
  run(g,state,20000);expect(g.state).toBe(WAR_STATE.notInWar);expect(state.log).toContain(`msg:${GANG_WAR_TEXT.GW_FLEE}`);expect(state.log).toContain('release:true:false');
 });
+test('an isolated enemy district does not cancel an attack from another district',()=>{
+ const zones=world(),{h,state}=host(zones),g=unlocked(h);
+ // Put the isolated Vagos district before Idlewood and keep the shuffled order stable.
+ const nav=zones.navigation;
+ [nav[2],nav[3]]=[nav[3],nav[2]];
+ h.random=()=>.999;
+ state.player={x:3000,y:-1000,z:10};
+ g.timeTillNextAttack=100;run(g,state,200);
+ expect(g.state2).toBe(ATTACK_STATE.notified);
+ expect(g.zoneToFightOver?.infoLabel).toBe('JEF');
+ expect(g.gang1).toBe(GANG.ballas);
+});
 test('a defensive war picks a Families zone by enemy turf, times out with lost strength and respect, or is won on the spot',()=>{
  const zones=world(),{h,state}=host(zones),g=unlocked(h);g.updateTerritoryUnderControlPercentage();
  state.player={x:3000,y:-1000,z:10};
@@ -134,6 +146,21 @@ test('a defensive war picks a Families zone by enemy turf, times out with lost s
  expect(g.state2).toBe(ATTACK_STATE.playerCame);expect(g.fightTimer).toBeGreaterThan(before+29000);expect(state.log.some(l=>l.startsWith('defend:0:'))).toBe(true);
  state.overcome=true;run(g,state,200);
  expect(g.state2).toBe(ATTACK_STATE.none);expect(zones.population![4].gangStrength[GANG.grove]).toBe(40);expect(state.log).toContain(`msg:${GANG_WAR_TEXT.GW_WON}`);
+});
+test.each(['victory','timeout','mission'] as const)('a defensive %s releases the cars once',outcome=>{
+ const {h,state}=host(world()),g=unlocked(h);
+ let releases=0;
+ h.releaseCarsInAttackWave=()=>{releases++;};
+ state.player={x:3000,y:-1000,z:10};g.timeTillNextAttack=0;g.update(20);
+ state.player={x:2200,y:-1550,z:10};g.update(20);
+ expect(g.state2).toBe(ATTACK_STATE.playerCame);
+ expect(releases).toBe(0);
+ if(outcome==='victory')state.overcome=true;
+ if(outcome==='timeout')g.fightTimer=1;
+ if(outcome==='mission')h.playerOnMission=()=>true;
+ g.update(20);g.update(20);
+ expect(g.state2).toBe(ATTACK_STATE.none);
+ expect(releases).toBe(1);
 });
 test('defensive countdown pauses in cutscenes and runs at six percent outside LA',()=>{
  const {h}=host(world()),g=unlocked(h);

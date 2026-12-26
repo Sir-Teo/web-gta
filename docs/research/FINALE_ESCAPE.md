@@ -35,6 +35,55 @@ Older slots predate this table. The fallback uses city unlock stat 181 to remove
 
 Run the [assisted escape](../../tests/browser/finale-transition.spec.ts) with `SWEEP_VERIFY_FINALEB=1 npx playwright test finale-transition.spec.ts --workers=1 --retries=0`. It stages the post-A flags, opens the script save menu and reloads the page. The legacy case removes the placement list from that save before loading it. Both paths require city unlock 3 on resume. Loading just the script checkpoint misses the host-owned city stat. It skips the opening cutscene and moves CJ to escape objectives. The game owns the countdown, doors, protection, explosions, cleanup and launch of the chase. The shorter test stops when control returns in C. The connected test below can continue to the epilogue. A continuous playthrough from A through C and an Android interruption test remain open.
 
+The same [suite](../../tests/browser/finale-transition.spec.ts) also starts FINALEB
+directly, stages travel to the factory pickup and sets the camera angle. It switches
+from night vision to the extinguisher with the wheel and holds Aim and Fire. The
+script must report the near flame out and the more distant one still burning.
+For a manual check, stand about two metres from the flame, aim at its base and
+hold Ctrl for a few seconds. A brief burst can leave a weakened fire burning.
+
+## Playing through the palace and escape
+
+The [palace runs](PALACE_WALL.md) reached the factory office in sections.
+For the next retry, the test driver staged travel and earlier guard deaths
+up to that office, and restored health, armour and ammunition. From the
+office through the return of driving control in FINALEC, the driver used
+keyboard and mouse inputs, paused between actions and skipped eligible
+scenes with Enter. It read position, target and fire data to guide the
+inputs. The scripts handled all transitions and the countdown.
+
+| Section | What worked |
+|---|---|
+| FINALEA | Clear the guard at the filing cabinets. Take the office stairs. In the lounge, cut south through the doorway, then east and back north. The side rooms near the last staircase hold health and armour. In the penthouse, use the M4 on Smoke above the vest. The armour pickup is on the west side. |
+| Start of FINALEB | RIOT advanced to stage 3. CJ had 54.8 health, 100 armour and just under seven minutes. Switch back to the rifle for the first two flights. The south bedroom still has a heart. |
+| Factory catwalk | The office pickup topped up an extinguisher left in the inventory by an earlier test. Use the wheel to select it. With right mouse held, aim at the bases and hold Ctrl. Seven flames went out along the catwalk. Follow the cage east, north and west to the stair. |
+| Factory floor | Switch back to a firearm before the descent. The two riflemen near the bottom can kill CJ while he has the extinguisher out. Cross east between the tables. Use the extinguisher again on the last approach and the burning doorway. |
+| Lower floors | The armour at the factory stairs and in the first-floor booth replenished CJ. Take the stairs down from the foyer. The interior exit was reached with 191 seconds left. Outside, go west around the wall and then north past the guards. |
+| Window and chase | The jump sequence began with 167.9 seconds remaining, 100 health and 51.05 armour. RIOT advanced to stage 4 and returned driving control in the Feltzer (model 533, message `RM4_41`). There were no recorded script failures, skipped opcodes or subsystem faults. |
+
+The [first ladder and chase run](DOOR_ANGLE_AND_LADDER.md#separate-input-replay)
+was separate.
+
+## Timed escape from the 85-pass campaign
+
+The [campaign entry](PALACE_WALL.md#campaign-entry-after-los-desperados)
+continued from the penthouse to the Feltzer without a restart. The
+controller read game state and sent keyboard and mouse input, including
+aiming, scene skips and pauses. The script advanced from stage 3 to 4.
+
+| Point reached | Time remaining | What happened |
+| --- | ---: | --- |
+| Penthouse | 7:00 | CJ had 100 health, 93.4 armour, night vision and no extinguisher. |
+| Office | 6:19 | After collecting armour on the stairs, CJ picked up the factory extinguisher and selected it with the wheel. |
+| Catwalk | 5:42 | All seven fires along the route went out. CJ switched back to the minigun before descending. |
+| Factory | 5:02 | Spraying the table fire and burning doorway cleared the return route. The vest by the stairs restored full armour. |
+| CARTER exit | 3:59 | The booth vest worked again. Crossing the last burning corridor cost 19.25 armour. |
+| Window | 3:43 | Contact with fire just before the jump left 100 health and 64.11 armour. |
+
+The cutscene placed CJ in the driver's seat at (2515.86, −1269.42).
+The Feltzer had 2,000 health and the script showed RM4_41. The
+fire truck was moving and Sweet was already on the ladder.
+
 ## Fire contact and handoff to the chase
 
 - [CWorld::ClearExcitingStuffFromArea](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Core/World.cpp#L3803-L3816) extinguishes ground and vehicle fires and removes explosions even when projectiles stay. The [explosion search](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Explosion.cpp#L103-L112) uses a strict sphere. Android confirms that comparison at 0x6f70a8–0x6f70f8. [Player protection](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Core/player.cpp#L606-L636) has separate fire and explosion radii. Android loads 4,000 at 0x4b0808 before removing explosions. The protection command also clears projectiles.

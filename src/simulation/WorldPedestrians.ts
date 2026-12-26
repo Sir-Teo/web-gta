@@ -299,7 +299,7 @@ export interface Pedestrian {
   |{kind:'killPed';foe?:Pedestrian;remaining:number;exitAmbush?:boolean;roadblockGuard?:boolean;safePauseUntil?:number}
   |ScriptArrestOrder
   /** CTaskSimpleRunNamedAnim: the clip (by its lower-case name) once its block has loaded, and how long it has run. */
-  |{kind:'playAnim';clip:string;loop:boolean;hold:boolean;uninterruptable?:boolean;release:boolean;finishFade:boolean;remaining:number;started:boolean;elapsed:number;onClipFinished?:()=>void;cprInitialHealth?:number;
+  |{kind:'playAnim';file:string;clip:string;loop:boolean;hold:boolean;uninterruptable?:boolean;release:boolean;finishFade:boolean;remaining:number;started:boolean;elapsed:number;onClipFinished?:()=>void;cprInitialHealth?:number;
    lockX?:boolean;lockY?:boolean;
    /** A patrol's clip at a point: the route goes on from the next point when it is over. */
    resume?:Extract<NonNullable<Pedestrian['order']>,{kind:'followRoute'}>}
@@ -2194,7 +2194,7 @@ export class WorldPedestrians {
    }
    // Native Update makes one regular AddToPopulation call per frame. Serialize browser asset work
    // and back off only when no placement fits, to avoid repeatedly scanning the same empty band.
-   if(gameFrames<=0||!this.pathWindow||this.busy||now<this.nextCheck||creationBlocked)return;
+   if(gameFrames<=0||!this.pathWindow||this.busy||now<this.nextCheck||creationBlocked||this.noCivilians())return;
    if(!this.initialPopulationPending&&this.people.length>=(this.limits?.()?.total??26))return;
    this.busy=true;
    let filled=false;
@@ -2205,7 +2205,7 @@ export class WorldPedestrians {
    const paths=this.pathWindow;
    void paths.ready.then(async()=>{
     if(paths!==this.pathWindow)return;
-    if(this.disposed||hold||this.ambientCreationBlocked?.())return;
+    if(this.disposed||hold||this.ambientCreationBlocked?.()||this.noCivilians())return;
     const center=this.populationCenter();
     const initial=this.initialPopulationPending;
     const followUpAttractor=async(created:boolean)=>{
@@ -2274,7 +2274,7 @@ export class WorldPedestrians {
        await followUpAttractor(this.spawnDealer(node,center,dealer));
        produced=true;break;
       }
-      if(type==='civilian'){if(this.noCivilians())continue;break;}
+      if(type==='civilian')break;
      }
      if(this.disposed)return;
      if(filled&&!initial)break;
@@ -2427,11 +2427,11 @@ export class WorldPedestrians {
    }
    /** The last GeneratePedsAtAttractors attempt, for the dev state. */
    private attractorDebug:{near:number;candidates:number;outcome:string}={near:0,candidates:0,outcome:'untried'};
-   applyEntryExitPedRoster(door:string,area:number){
+   applyEntryExitPedRoster(door:string,area:number,pedCount:number){
     const catalog=this.catalog;
     if(!catalog)return;
     this.roster??=new ZonePedRoster(catalog.popcycleGroups);
-    this.roster.applyDoor(door,area===0);
+    this.roster.applyDoor(door,area===0,pedCount);
    }
    async applyPopulationTheme(theme:PopulationTheme){
     const catalog=this.catalog??await this.catalogLoad;
@@ -2963,7 +2963,8 @@ export class WorldPedestrians {
     p.evacuating=true;
    }
   }
-  /** CGangWars::DontCreateCivilians: no civilian spawns while a war runs. */
+  /** CPopulation::AddToPopulation returns before choosing any ambient type
+   * while CGangWars::DontCreateCivilians is set. Attack waves spawn separately. */
   noCivilians:()=>boolean=()=>false;
   /** CPopulation::Update still manages existing peds during cutscene processing, but does not generate more. */
   ambientCreationBlocked?:()=>boolean;
@@ -2978,13 +2979,13 @@ export class WorldPedestrians {
   gangResidencyBlocked?:()=>boolean;
   private populationAllows(type:'civilian'|'cop'|'dealer'|'gang'){
    const targets=this.pedTargets?.();
-   if(this.disposed||this.ambientCreationBlocked?.()||this.pedTargets&&!targets)return false;
+   if(this.disposed||this.ambientCreationBlocked?.()||this.noCivilians()||this.pedTargets&&!targets)return false;
    const cap=this.limits?.()??{civilians:18,total:26};
    if(this.people.length>=cap.total)return false;
    if(type==='cop')return !this.dontCreateRandomCops?.()&&!this.gangWarFighting?.()&&!this.noPoliceZone?.()&&!targets?.noCops;
    if(this.people.filter(p=>!p.officer&&!p.mission).length>=cap.civilians)return false;
    if(type==='gang')return !this.dontCreateRandomGangMembers?.();
-   return type!=='civilian'||!this.noCivilians();
+   return true;
   }
   /** CPopulation::AddPed's gang weapon draws (RandomBool(33) and CGangInfo::GetRandomWeapon), overridable by probes. */
   gangWeaponRandom:()=>number=Math.random;
@@ -3421,9 +3422,8 @@ export class WorldPedestrians {
   * `gang` in a ring 2 to 5 units round the path node nearest `center` (browser space), each on a kill task at the
   * player with a pistol, Micro SMG, shotgun or MP5 in turn and `accuracy` (90 − difficulty × 60), flagged
   * bPartOfAttackWave. Resolves to how many stood. */
- /** A gang war's attackers or defenders. CreateAttackWave (unreversed) is stood in for by a ring 2 to 5 units round the
-  * nearest ped node. With `defenders`, `center` is CreateDefendingGroup's car node: each ped stands at the node plus
-  * (sin, cos)(angle) × a random 0 to 3, plus 2 on both axes, on the ground found from 2 above the node. */
+ /** PC CreateDefendingGroup (Control/gangwars.cpp:1000–1045) surrounds the car node with defenders.
+  * Each axis gets an independent distance from 2 to 5 before scaling by the sine or cosine of the heading. */
  /** `make`: an attack wave's arms and health (attackWaveComposition), each attacker taking weapon A or B by
   * attackWaveWeapon; without it (the defenders) the four guns go round in turn. `line`: CreateAttackWave's
   * formation (iOS 0x1001b112c), the group across its way in from `center` to the player (browser x, z): attacker i
@@ -3439,7 +3439,7 @@ export class WorldPedestrians {
    if(this.disposed||generation!==this.attackWaveGeneration)return spawned;
    const model=this.gangRoster?.choose(gang)??members[Math.floor(Math.random()*members.length)];
    const angle=i*2*Math.PI/count;let x:number,z:number,top:number;
-   if(defenders){x=center.x+Math.sin(angle)*Math.random()*3+2;z=-(-center.z+Math.cos(angle)*Math.random()*3+2);top=center.y+2;}
+   if(defenders){x=center.x+Math.sin(angle)*(2+Math.random()*3);z=center.z-Math.cos(angle)*(2+Math.random()*3);top=center.y+2;}
    else if(line){
     // Native: the perpendicular (player.y − point.y, point.x − player.x), normalised and 1.2 long.
     const px=-line.player.z-(-center.z),py=center.x-line.player.x,l=Math.hypot(px,py)||1,along=(i-Math.trunc(count/2))*2;
@@ -3461,6 +3461,7 @@ export class WorldPedestrians {
    const p=this.createPed({position,heading:angle,source:built.source,officer:false,node,weapon,speed:built.speeds.walk,speeds:built.speeds,stats:built.stats,gang,modelRef:model,gunAccuracy:accuracy});
    p.attackWave=true;p.retaliate=KILL_PED_ON_FOOT_SECONDS;p.flee=0;this.chooseTarget(p);spawned++;
    if(make){p.health=make.health;p.weaponType=type;p.totalAmmo=make.ammo;}
+   else if(defenders&&weapon){p.weaponType=weapon.info.type;p.totalAmmo=5000;}
   }
   return spawned;
  }
@@ -4138,7 +4139,7 @@ export class WorldPedestrians {
     ped.retaliate=0;ped.foe=undefined;ped.fight=undefined;ped.walkRound=undefined;ped.seekRoute=undefined;
     break;
    case 'playAnim':{
-    const clip=order.name.toLowerCase(),own={kind:'playAnim' as const,clip,loop:order.loop,hold:order.keepLastFrame,uninterruptable:order.uninterruptable,release:!!order.release,
+    const clip=order.name.toLowerCase(),own={kind:'playAnim' as const,file:order.file,clip,loop:order.loop,hold:order.keepLastFrame,uninterruptable:order.uninterruptable,release:!!order.release,
      lockX:order.lockX,lockY:order.lockY,finishFade:!!order.finishFade,remaining:order.seconds,started:false,elapsed:0,onClipFinished:order.onClipFinished,
      cprInitialHealth:order.giveCPR?Math.fround(ped.health):undefined};
     ped.order=own;ped.flee=0;ped.loiter=false;
@@ -4198,7 +4199,7 @@ export class WorldPedestrians {
     // CTaskComplexGoToPointAiming::CreateFirstSubTask: a weapon aimed with the arm walks with CTaskSimpleUseGun aiming;
     // one that can aim and fires instantly or over an area aims with CTaskSimpleGunControl (NONE, 600000 ms); anything
     // else (unarmed, melee, a thrown weapon, the camera) only walks.
-    const info=ped.weapon?.info;
+    const info=this.aimingWeaponInfo(ped);
     const aimBranch=order.gunControlRadius===undefined?undefined:!info?'walk':hasWeaponFlag(info,WEAPON_FLAG.aimWithArm)?'arm'
      :hasWeaponFlag(info,WEAPON_FLAG.canAim)&&(info.fire==='instant'||info.fire==='area')?'gunControl':'walk';
     ped.order={kind:'goToPointShooting',x:order.x,z:-order.y,y:order.z>MAP_Z_LOW_LIMIT?order.z:undefined,moveState:order.moveState,
@@ -4323,6 +4324,14 @@ export class WorldPedestrians {
   return out;
  }
  loadHeldWeapon(type:number){return this.catalog?.armedWith(type);}
+ // A task can start in the same script tick as GIVE_WEAPON_TO_CHAR. The previous
+ // model may still be in the hand, but its aiming flags and range no longer apply.
+ private aimingWeaponInfo(ped:Pedestrian){
+  const type=ped.weaponType,skill=ped.weaponSkill,held=ped.weapon?.info;
+  // SET_CHAR_WEAPON_SKILL can change the range without changing the model.
+  if(type===undefined||type===held?.type&&(skill===undefined||skill===held.skill))return held;
+  return this.catalog?.weaponInfo?.(type,false,skill??1);
+ }
  /** CPed::SetWeaponSkill (SET_CHAR_WEAPON_SKILL): the ped's weapon takes that skill's weapon.dat row. */
  setWeaponSkill(ped:Pedestrian,skill:number){
   if(ped.weaponSkill===skill)return;ped.weaponSkill=skill;
@@ -5002,9 +5011,9 @@ export class WorldPedestrians {
  }
  /** Explicit script creation can use the native occupation fallback without relaxing the ambient census. */
  scriptCivilianModel(){return this.rosterCivilian()??(this.catalog?.hasModel('male01')?'male01':undefined);}
- /** The street peds GET_RANDOM_CHAR_IN_ZONE's pool walk may take (CharacterCommands.cpp:1784): made by the game
-  * rather than a script, alive, on foot, not fading out and in no group. */
- private scriptCandidate(p:Pedestrian){return !p.mission&&!p.officer&&p.health>0&&p.down===0&&!p.fadeOut&&!p.party&&!p.follow;}
+ /** Random street scripts require RANDOM_CHAR (script12.cpp:257). Both attack and defense waves hold
+  * MISSION_CHAR until death or release (gangwars.cpp:840,1017,1124–1125,1147–1148). */
+ private scriptCandidate(p:Pedestrian){return !p.mission&&!p.attackWave&&!p.officer&&p.health>0&&p.down===0&&!p.fadeOut&&!p.party&&!p.follow;}
  scriptCandidates(){return this.people.filter(this.scriptCandidate);}
  /** Check new actors in creation order, without retaining removed pedestrians
   * or preparing positions and roof queries for unrelated models. */
@@ -6856,7 +6865,10 @@ export class WorldPedestrians {
     if(weapon.info.fire==='area'){p.flash=.06;this.onAreaShot?.(weapon.info.type,{x:muzzle.x,y:muzzle.y,z:muzzle.z},{x:aim.x,y:aim.y,z:aim.z},p.collider.handle);}
     // CWeapon::FireProjectile for NPC rocket launchers (CHEAT_EVERYONE_ARMED, CHEAT_ROCKET_MAYHEM, scripts).
     else if(weapon.info.fire==='projectile'){
-     const endPoint=npcShotEnd(muzzle,aim,weapon.info,p.gunAccuracy,this.shotOptions(shotTarget));
+     // FireProjectile uses the launcher aim. Applying FireInstantHit's random
+     // spread here can send a scripted shot into cover beside the shooter's allies.
+     const launcher=weapon.info.type===WEAPON.rocketLauncher||weapon.info.type===WEAPON.rocketLauncherHs;
+     const endPoint=launcher?aim:npcShotEnd(muzzle,aim,weapon.info,p.gunAccuracy,this.shotOptions(shotTarget));
      const direction=new Vector3(endPoint.x,endPoint.y,endPoint.z).sub(muzzle).normalize();
      p.flash=.06;
      this.onProjectileShot?.(weapon.info.type,{x:muzzle.x,y:muzzle.y,z:muzzle.z},{x:direction.x,y:direction.y,z:direction.z},p.body.handle);
@@ -7353,7 +7365,7 @@ export class WorldPedestrians {
      o.remaining=(o.remaining??GUN_CONTROL_AIM_SECONDS)-dt;
      const aimAt=o.target?o.target.actor.player.position:o.player?this.sim.player.position:undefined;
      // bIgnoreWeaponRange (TASK_SET_IGNORE_WEAPON_RANGE_FLAG) keeps it aiming past the range.
-     const range=p.weapon?.info.weaponRange??0,outOfRange=!p.flags?.ignoreWeaponRange&&!!aimAt&&Math.hypot(aimAt.x-q.x,aimAt.y-q.y,aimAt.z-q.z)>range;
+     const range=this.aimingWeaponInfo(p)?.weaponRange??0,outOfRange=!p.flags?.ignoreWeaponRange&&!!aimAt&&Math.hypot(aimAt.x-q.x,aimAt.y-q.y,aimAt.z-q.z)>range;
      if(o.remaining<=0||outOfRange)this.startNextOrder(p);
      else if(distance>o.radius){({x:dx,z:dz}=this.roundCars(p,o,cars));orderSpeed=p.walkSpeed;}
     }else if(p.order.kind==='goToPointShooting'){
@@ -8344,7 +8356,9 @@ export class WorldPedestrians {
      const length=Math.hypot(dx,dz),target=p.down>0||p.stagger>0||p.scratch>0||p.taunt!==undefined||p.drowning||p.landing!==undefined||p.air||p.rage||p.chat||p.loiter&&!p.partyCover&&p.flee<=0&&p.retaliate<=0?0:walkRoundSpeed??reactionHold??coverSpeed??(fleeing||retaliating?undefined:orderSpeed)??policeSpeed??gunHold??followSpeed??reactSpeed??investigateSpeed??stealSpeed??hangoutSpeed??fleeEntry?.speed??fleeDriveUp?.speed??(retaliating?(retaliateDist>MELEE_SEEK_REACH&&!p.fight&&!p.flags?.stayInSamePlace?p.runSpeed:0):(p.flee>0?p.sprintSpeed:wanderSpeed));
     // Eased gait: peds burst from their current pace instead of teleporting
     // to full sprint, so hit-frame strikes still connect mid-exchange.
-    if((reactionHold===0||coverSpeed===0||crossingSpeed===0||busStanding)&&target===0)p.gait=0;
+    // TASK_STAY_IN_SAME_PLACE can interrupt a route and turn a guard in
+    // one tick. Do not carry the previous stride along the new aim heading.
+    if((reactionHold===0||coverSpeed===0||crossingSpeed===0||busStanding||p.flags?.stayInSamePlace)&&target===0)p.gait=0;
     else p.gait+=(target-p.gait)*(1-Math.exp(-8*dt));
     const speed=p.gait;
     // The plain wander's CTaskSimpleGoToPoint at a walk or faster, the only go-to ProcessStaticCounter counts here.
@@ -8504,11 +8518,9 @@ export class WorldPedestrians {
      const minVz=p.air.minVz,fell=p.air.clip==='fall_fall';p.air=undefined;
      const damage=landingDamage(minVz,{fallFall:fell});
      if(!scriptPose&&p.view.reactionName&&/^fall_/.test(p.view.reactionName))p.view.clearReaction();
-     if(fell&&minVz<-0.4*50){this.hit(p,Math.sin(state.heading),Math.cos(state.heading),0,'ko_skid_back',1000);}
-     else if(!scriptPose){const clip=fell?'fall_collapse':'fall_land';const duration=p.view.reactionDuration(clip)??(fell?1.5:0.6);if(p.view.hasReaction(clip))p.view.playReaction(clip,duration);p.landing=duration;}
-     if(damage>0){this.damageCollider(p.collider.handle,damage,{x:Math.sin(state.heading),z:Math.cos(state.heading)},'bullet',{weapon:WEAPON.fall,noSource:true});
-      // CTaskComplexDie::SayDeathSample for WEAPON_FALL (with blood on): AE_PED_CRUNCH on the ped.
-      if(p.health<=0)this.onCrunch?.(p,{...state.position});}
+     const knockdown=fell&&minVz<-0.4*50;
+     if(!knockdown&&!scriptPose){const clip=fell?'fall_collapse':'fall_land';const duration=p.view.reactionDuration(clip)??(fell?1.5:0.6);if(p.view.hasReaction(clip))p.view.playReaction(clip,duration);p.landing=duration;}
+     if(knockdown||damage>0)this.landingImpacts.push({ped:p,heading:state.heading,damage,knockdown});
     }else if(p.air){
      // FALL_glide until the fall passes 0.1 units a frame with nothing under it: CTaskSimpleInAir's vertical line from
      // the ped's centre down 4 units (buildings, vehicles and objects, no peds) hitting finds the ground near enough
@@ -8555,7 +8567,25 @@ export class WorldPedestrians {
    p.impulse.x*=Math.exp(-5*dt);p.impulse.z*=Math.exp(-5*dt);
   }
  }
- afterStep(night=0){
+ // A 60 Hz sweep can cross the entire landing tolerance between two 30 Hz script ticks.
+ // Publish the standing capsule's contact pose before handling the fall event. Switching
+ // to the low collider here would also reinterpret the pending translation 0.6 m higher.
+ private readonly landingImpacts:{ped:Pedestrian;heading:number;damage:number;knockdown:boolean}[]=[];
+ resolveLandingImpacts(){
+  if(!this.landingImpacts.length)return;
+  for(const {ped,heading,damage,knockdown} of this.landingImpacts.splice(0)){
+   // A script can attach a falling actor to a vehicle at contact. The same handle
+   // then names a rider, and the old on-foot body no longer owns a landing.
+   if(!this.people.includes(ped)||ped.health<=0)continue;
+   const x=Math.sin(heading),z=Math.cos(heading);
+   if(knockdown)this.hit(ped,x,z,0,'ko_skid_back',1000);
+   if(damage>0){
+    this.damageCollider(ped.collider.handle,damage,{x,z},'bullet',{weapon:WEAPON.fall,noSource:true});
+    if(ped.health<=0)this.onCrunch?.(ped,{...ped.actor.player.position});
+   }
+  }
+ }
+ afterStep(night=0,deferLandingImpacts=false){
   // Sample once per native frame, at the position committed by the movement controller.
   const sample=this.frameDue?this.sampleGroundBrightness:undefined;
   for(const p of this.people){
@@ -8566,6 +8596,7 @@ export class WorldPedestrians {
     p.contactBrightness=sample(foot,p.collider,night)??p.contactBrightness;
    }
   }
+  if(!deferLandingImpacts)this.resolveLandingImpacts();
  }
  /** CCollision::CheckCameraCollisionPeds (0x415320): a drawn ped whose bound centre is within 1 unit (2D) of the camera
   * and whose hit spheres reach the near clip (GetNearestDistanceOfPedSphereToCameraNearClip <= 0) is made invisible for

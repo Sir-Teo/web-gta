@@ -733,7 +733,7 @@ export class WorldBike extends DrivableVehicle {
   const at=this.body.translation(),focus=this.sim.worldFocus??this.sim.player.position;
   const frozen=syncFrozenVehicle(this.body,this.frozen),nearby=withinBikePhysicsRange(at,focus);
   const recorded=usesRecordingMotion(this.body,this.recordingSlot);
-  const held=this.sim.playerHeld&&this.sim.holdVehicleForScene?.(at,this.playersVehicle);
+  const held=this.sim.holdVehicleForScene?.(at,this.playersVehicle,this);
   const active=recorded||!held&&!awaitingGround&&(nearby||this.parkingManeuver)&&this.collisionLoaded(dt),road=this.scriptGhostRoad;
   const ghostRoad=road!==undefined&&!active&&this.canUseGhostRoad()?road:undefined;
   this.onGhostRoad=ghostRoad!==undefined;

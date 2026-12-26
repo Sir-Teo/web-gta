@@ -123,3 +123,37 @@ test('a script ped finishes a '+task+' after circling the waypoint outside the a
  },{ped,target});
  expect(gap).toBeGreaterThan(1);
 });
+
+test('a guard ordered to hold position while turning to attack stops on the triggering spot',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded);
+ await endStoryMission(page);
+ const guard=await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.sim.player.position;
+  return g.missionForProfiling().peds.create(4,'MALE01',{x:p.x+4,y:-p.z,z:p.y});
+ });
+ await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),guard);
+ await page.evaluate(h=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world,q=w.pedPosition(h);
+  w.givePedWeapon(h,28,100);
+  w.givePedScriptedTask(h,{kind:'followPathNodesToCoord',x:q.x+5,y:q.y,z:q.z,speed:4,time:-1},0x05f5);
+ },guard);
+ await page.waitForFunction(h=>{
+  const p=(window as any).__game.missionForProfiling().peds.entity(h);
+  return p.gait>1.2&&p.weapon?.info.type===28;
+ },guard);
+ // CASIN10 sets a new heading and switches tasks in one tick. Its next
+ // trigger keeps checking the same half-metre box as the actor turns.
+ const at=await page.evaluate(h=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world,q=w.pedPosition(h);
+  m.peds.setHeading(h,90);
+  w.givePedScriptedTask(h,{kind:'stayInSamePlace',state:true},0x0638);
+  w.givePedScriptedTask(h,{kind:'killPedOnFoot',target:1,time:-1,flags:0,actionDelay:0,actionChance:0,mustBeOnFoot:true},0x05e2);
+  return {x:q.x,y:q.y,t:(window as any).__game.gameTimeMs()};
+ },guard);
+ await page.waitForFunction(t=>(window as any).__game.gameTimeMs()>t+650,at.t);
+ const end=await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.pedPosition(h),guard);
+ expect(Math.hypot(end.x-at.x,end.y-at.y)).toBeLessThan(.02);
+});

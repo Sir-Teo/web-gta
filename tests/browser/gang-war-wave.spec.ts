@@ -100,7 +100,19 @@ test('a gang war attack wave stands round a path node, armed and hostile, counts
    const last=wave[0];const far={x:2490,y:13.45,z:1780};last.actor.player.position={x:far.x,y:12.55,z:far.z};last.body.setTranslation(far,true);last.body.setNextKinematicTranslation(far);last.collider.setTranslation(far);
    const midway={living:wave.filter((p:any)=>p.health>0).length,overcome:crowd.attackWaveOvercome(),flags:wave.filter((p:any)=>p.attackWave).length};
    const released=crowd.releaseAttackWave(true);
-   return {first,midway,released,after:{flags:crowd.people.filter((p:any)=>p.attackWave).length,retaliate:last.retaliate}};
+   const after={flags:crowd.people.filter((p:any)=>p.attackWave).length,retaliate:last.retaliate};
+   // Defence uses the car node itself. With four members and a midpoint
+   // radius roll each cardinal direction should be exactly 3.5 m away.
+   const center={x:2500,y:12.55,z:1650},random=Math.random;
+   try{
+    Math.random=()=>.5;
+    await crowd.spawnAttackWave(0,4,center,60,true);
+   }finally{Math.random=random;}
+   const defence=crowd.people.filter((p:any)=>p.attackWave).map((p:any)=>{
+    const pos=p.actor.player.position;
+    return [pos.x-center.x,pos.z-center.z,p.weaponType,p.totalAmmo];
+   });
+   return {first,midway,released,after,defence};
   }finally{crowd.dispose();sim.dispose();}
  });
  expect(result.first.spawned).toBe(6);expect(result.first.count).toBe(6);expect(result.first.gangs).toEqual([0]);
@@ -108,4 +120,5 @@ test('a gang war attack wave stands round a path node, armed and hostile, counts
  expect(result.first.spread).toBeLessThan(12);expect(result.first.overcome).toBe(false);
  expect(result.midway.living).toBe(1);expect(result.midway.overcome).toBe(true);expect(result.midway.flags).toBe(1);
  expect(result.released).toBe(1);expect(result.after.flags).toBe(0);expect(result.after.retaliate).toBe(0);
+ expect(result.defence).toEqual([[0,-3.5,22,5000],[3.5,0,28,5000],[0,3.5,25,5000],[-3.5,0,29,5000]]);
 });

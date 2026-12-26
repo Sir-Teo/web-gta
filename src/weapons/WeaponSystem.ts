@@ -648,6 +648,9 @@ export class WeaponSystem {
   const toNative=(v:Vec3)=>({x:v.x,y:-v.z,z:v.y}),fromNative=(v:Vec3)=>({x:v.x,y:v.z,z:-v.y}),point=toNative(position);
   for(const person of this.pedestrians()?.targets(true)??[]){
    const falloff=explosionFalloff(params.radius,distance(position,person.position));if(!falloff)continue;
+   // TriggerExplosionSectorList skips entities without collision. SET_CHAR_COLLISION
+   // can disable the ped's collider while leaving the body and its animation live.
+   if(!this.sim.world.getCollider(person.handle)?.isEnabled())continue;
    const dir=explosionDirection(point,toNative(person.position));
    const hit=explosionOnPed({falloff,force:params.force,direction:dir,moveSpeed:{x:0,y:0,z:0},standing:!person.down});
    // ApplyMoveForce on a 70 kg ped: the horizontal velocity change in m/s.
