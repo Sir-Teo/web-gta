@@ -123,8 +123,10 @@ describe('the fire engine (CTaskComplexDriveFireTruck, FireTruckControl)',()=>{
   expect(aim.yaw).toBeCloseTo(.1,6);
   expect(aim.pitch).toBeCloseTo(.15,6);
   for(let i=0;i<1000;i++)aim=fireTruckAim(aim,{fire:{x:-10,y:0},car:{x:0,y:0},heading:0,timeStep:1,timeMs:0});
-  expect(Math.abs(aim.yaw-Math.PI/2)).toBeLessThan(.01);
+  expect(aim.yaw).toBeCloseTo(Math.PI/2,7);
   expect(aim.pitch).toBe(0);
+  const last=fireTruckAim(aim,{fire:{x:-10,y:0},car:{x:0,y:0},heading:0,timeStep:1,timeMs:4095.9});
+  expect(last.pitch).toBeCloseTo(Math.sin(4095*6.28/4096)*.15,6);
  });
 });
 

@@ -1056,7 +1056,10 @@ export class Simulation {
     // it until gravity cancels the rise.
     else if (this.player.verticalSpeed > 0 && dt > 0 && movement.y < this.player.verticalSpeed * dt * .5) this.player.verticalSpeed = Math.max(0, movement.y / dt);
     this.playerBody.setNextKinematicTranslation({ x: position.x + movement.x, y: position.y + movement.y, z: position.z + movement.z });
-    this.player.grounded = resolved.grounded;
+    // Rapier can still report the floor touched at the start of a rising sweep. Treating that
+    // contact as a landing immediately discards the horizontal momentum of a jump or impulse.
+    const liftingOff=(!wasGrounded||launched)&&this.player.verticalSpeed>0&&movement.y>0;
+    this.player.grounded = resolved.grounded&&!liftingOff;
     // CTaskSimpleInAir: m_fMinZSpeed keeps the fastest fall; past 0.1 units a frame down with nothing within 4 units
     // below, the ped goes into FALL_FALL. CTaskComplexInAirAndLand then lands a FALL_FALL with FALL_COLLAPSE, or, if the
     // fall ever passed 0.4 units a frame, knocks the ped flat (CTaskSimpleFall, KO_SKID_BACK, 700 ms).

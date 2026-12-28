@@ -125,7 +125,7 @@ export function findNearestFire(fires:readonly EmergencyFire[],point:{x:number;y
  }
  return best;
 }
-/** CAutomobile::FireTruckControl's branch for a truck the player is not driving (0x729B60, reversed): the nozzle's yaw
+/** CAutomobile::FireTruckControl's branch for a truck the player is not driving (Android 0x5fa460): the nozzle's yaw
  * (m_fDoomVerticalRotation) turns at a hundredth of a time step toward the fire's bearing less the heading, both kept
  * within half a turn, and its pitch (m_fDoomHorizontalRotation) sways ±0.15 over 4096 ms. GetHeading is
  * atan2(−forward.x, forward.y). Native x, y. */
@@ -134,9 +134,10 @@ export function fireTruckAim(aim:{yaw:number;pitch:number},o:{fire:{x:number;y:n
  if(shoot>o.heading+Math.PI)shoot-=2*Math.PI;else if(shoot<o.heading-Math.PI)shoot+=2*Math.PI;
  let target=shoot-o.heading;
  if(target>aim.yaw+Math.PI)target-=2*Math.PI;else if(target<aim.yaw-Math.PI)target+=2*Math.PI;
- const diff=target-aim.yaw,step=o.timeStep/100;let yaw=aim.yaw;
- if(Math.abs(diff)>=step)yaw+=diff<=0?-step:step;
- return {yaw,pitch:Math.sin((o.timeMs%4096)*2*Math.PI/4096)*.15};
+ // 0x5fa638 retains the target itself inside one step. 0x5fa808 masks CTimer to 12 bits and uses 6.28f.
+ const step=o.timeStep/100,yaw=Math.min(aim.yaw+step,Math.max(aim.yaw-step,target));
+ const phase=Math.fround((o.timeMs&4095)*Math.fround(6.28))/4096;
+ return {yaw,pitch:Math.fround(Math.sin(phase)*Math.fround(.15))};
 }
 interface EmergencySeat extends PedVitals {dead?:boolean;accounted?:boolean;scorched?:boolean}
 interface EmergencyVehicle {crewVitals?:EmergencySeat[];driverDying?:{at:number};driverDead?:boolean;scriptDriver?:PopulationScriptSeat;
@@ -456,13 +457,13 @@ export class WorldEmergency {
  /** bFadeOut on an accident's body. */
  private fading(c:Casualty){return !!this.deadNow.get(c.id)?.fading;}
  private treatmentPoint(c:Casualty){return this.deadNow.get(c.id)?.treatmentPoint??toRenderer(c.position());}
- update(dt:number){
+ update(dt:number,gameTimeMs?:number){
   if(this.disposed)return;
   const previousMs=this.seconds*1000;this.seconds+=dt;
   for(let i=this.units.length-1;i>=0;i--){const u=this.units[i];if(u.car.disposed||!u.car.car.body.isValid()){this.drop(i);continue;}}
   this.refreshAccidents();
   for(const u of this.units)this.stepUnit(u,dt);
-  for(let i=this.trucks.length-1;i>=0;i--){const t=this.trucks[i];if(t.car.disposed||!t.car.car.body.isValid()){this.dropTruck(i);continue;}this.stepTruck(t,dt);}
+  for(let i=this.trucks.length-1;i>=0;i--){const t=this.trucks[i];if(t.car.disposed||!t.car.car.body.isValid()){this.dropTruck(i);continue;}this.stepTruck(t,dt,gameTimeMs);}
   this.cull();
   if(emergencyDispatchTick(previousMs,this.seconds*1000))this.generate();
  }
@@ -536,7 +537,7 @@ export class WorldEmergency {
   t.fire=fire;t.mission='toFire';t.goal=toRenderer(fire.position);
   this.driving.gotoCoords(t.car,t.goal,{cruise:FIRETRUCK_CRUISE,style:DRIVINGSTYLE.avoidCars});
  }
- private stepTruck(t:Truck,dt:number){
+ private stepTruck(t:Truck,dt:number,gameTimeMs=this.seconds*1000){
   const car=t.car;
   if(car.wrecked){
    car.siren=false;
@@ -575,7 +576,7 @@ export class WorldEmergency {
   if(!fire)return;
   // CTaskComplexUseWaterCannon: FireTruckControl every frame while the fire burns and the truck is under physics.
   const q=car.car.body.rotation(),fx=-2*(q.x*q.z+q.y*q.w),fz=-(1-2*(q.x*q.x+q.y*q.y)),forward={x:fx,y:-fz};
-  t.aim=fireTruckAim(t.aim,{fire:fire.position,car:c,heading:Math.atan2(-forward.x,forward.y),timeStep:dt*50,timeMs:this.seconds*1000});
+  t.aim=fireTruckAim(t.aim,{fire:fire.position,car:c,heading:Math.atan2(-forward.x,forward.y),timeStep:dt*50,timeMs:gameTimeMs});
  }
  /** An enabled physics body stands in for STATUS_PHYSICS; rail-only traffic cannot operate a cannon. */
  private canUseCannon(t:Truck){

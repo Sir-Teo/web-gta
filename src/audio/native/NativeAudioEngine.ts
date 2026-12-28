@@ -3,7 +3,7 @@ import {NativeScriptAudio} from './NativeScriptAudio';
 import {NativeAudioEnvironment,SOUND,type NativeCamera,type NativePhysicalEntity,type NativeSound,type NativeVec} from './NativeSound';
 import {gxtText} from '../../assets/gxt';
 import {RADIO_ID,RADIO_TYPE,vehicleRadioSettings} from './vehicleRadio';
-import {NativeWaterCannonAudio} from './NativeWaterCannonAudio';
+import {NativeWaterCannonAudioPool} from './NativeWaterCannonAudio';
 import {AE_WEAPON,NativeExplosionAudio,NativeGlobalWeaponAudio,NativeWeaponAudio,type NativeAmbientInput} from './NativeWeaponAudio';
 import {AE_PED,NativePedAudio,nativeFootstepLevel} from './NativePedAudio';
 import {NativeCollisionAudio} from './NativeCollisionAudio';
@@ -99,7 +99,7 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
  /** CWanted::m_PoliceScannerAudioEntity of the player, which plays the report of a crime that raised his level. */
  readonly policeScanner:NativePoliceScanner;
  /** CAEWaterCannonAudioEntity: the fire truck cannon's jet and splash voices. */
- readonly waterCannon:NativeWaterCannonAudio;
+ readonly waterCannons:NativeWaterCannonAudioPool;
  /** CAERadioTrackManager, which plays the emergency channel in an emergency vehicle (NativeRadioTrackManager.ts), on
   * the track stream the audio system attaches (attachRadioStream). */
  readonly radioTracks:NativeRadioTrackManager;
@@ -139,7 +139,7 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
    if(player)this.playerPed?.crunch(position);else this.pedCrunch(physical,position);
   };
   this.policeScanner=new NativePoliceScanner(this.manager,bank,this.frontend,e=>this.defaultVolume(e),()=>this.playerInVehicle,random);
-  this.waterCannon=new NativeWaterCannonAudio(this.manager,bank);
+  this.waterCannons=new NativeWaterCannonAudioPool(this.manager,bank);
   this.radioTracks=new NativeRadioTrackManager(random);
   // Android StaticInitialise calls Reset and then fills the table again
   // (0x558060–98). Keep both passes for the shared audio random stream.
@@ -725,7 +725,7 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
   return frames;
  }
   /** Stop everything (CAESoundManager::Reset). */
-  reset(){this.clearPedSpeech();this.doors.reset();for(const e of this.entities.values())e.terminate();this.entities.clear();for(const e of this.fires.values())e.audio.terminate();this.fires.clear();for(const e of this.hydrants.values())e.terminate();this.hydrants.clear();this.policeScanner.reset();this.radioTracks.reset();this.manager.reset();}
+  reset(){this.clearPedSpeech();this.doors.reset();for(const e of this.entities.values())e.terminate();this.entities.clear();for(const e of this.fires.values())e.audio.terminate();this.fires.clear();for(const e of this.hydrants.values())e.terminate();this.hydrants.clear();this.waterCannons.terminate();this.policeScanner.reset();this.radioTracks.reset();this.manager.reset();}
   snapshot(){
    const slots:Record<number,number>={},voices=new Map<NativeFireAudio,number>();
    for(const sound of this.manager.sounds)if(sound.inUse){
@@ -733,5 +733,5 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
     if(sound.entity instanceof NativeFireAudio)voices.set(sound.entity,(voices.get(sound.entity)??0)+1);
    }
    const fireSources=Array.from(this.fires.values(),({event,position,audio})=>({event,position,voices:voices.get(audio)??0}));
-   return {entryDoors:{started:this.doors.movingSoundsStarted},waterCannon:this.waterCannon.snapshot(),...this.manager.snapshot(),slots,footsteps:this.playerPed?.footstepsPlayed??0,painCries:this.painCries,shopComments:this.shopComments,gangComments:this.gangComments,passengerComments:this.passengerComments,druggedComments:this.druggedComments,swatComments:this.swatComments,casinoComments:this.casinoComments,conversationComments:this.conversationComments,groupComments:this.groupComments,armedComments:this.armedComments,clerkComments:this.clerkComments,dealerComments:this.dealerComments,scanner:this.policeScanner.snapshot(),script:this.scriptAudio.snapshot(),garageDoors:Object.fromEntries([...this.garageDoors].map(([name,door])=>[name,Object.fromEntries(door.told)])),radio:{...this.radioTracks.snapshot(),stream:this.radioStream?.snapshot?.()??null},banks:this.bank.snapshot(),vehicles:[...this.entities.values()].map(e=>e.snapshot()),fires:this.fires.size,fireSources,hydrants:{systems:this.hydrants.size,voices:[...this.hydrants.values()].reduce((sum,e)=>sum+e.hydrantVoices,0)},weather:this.weather.snapshot()};}
+   return {entryDoors:{started:this.doors.movingSoundsStarted},waterCannon:this.waterCannons.snapshot(),...this.manager.snapshot(),slots,footsteps:this.playerPed?.footstepsPlayed??0,painCries:this.painCries,shopComments:this.shopComments,gangComments:this.gangComments,passengerComments:this.passengerComments,druggedComments:this.druggedComments,swatComments:this.swatComments,casinoComments:this.casinoComments,conversationComments:this.conversationComments,groupComments:this.groupComments,armedComments:this.armedComments,clerkComments:this.clerkComments,dealerComments:this.dealerComments,scanner:this.policeScanner.snapshot(),script:this.scriptAudio.snapshot(),garageDoors:Object.fromEntries([...this.garageDoors].map(([name,door])=>[name,Object.fromEntries(door.told)])),radio:{...this.radioTracks.snapshot(),stream:this.radioStream?.snapshot?.()??null},banks:this.bank.snapshot(),vehicles:[...this.entities.values()].map(e=>e.snapshot()),fires:this.fires.size,fireSources,hydrants:{systems:this.hydrants.size,voices:[...this.hydrants.values()].reduce((sum,e)=>sum+e.hydrantVoices,0)},weather:this.weather.snapshot()};}
 }

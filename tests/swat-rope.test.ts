@@ -8,8 +8,8 @@ function fixture(){
  const pool=new ScmRopes(new ScmObjects(),{}),top={x:2,y:7,z:25};
  const view={hasReaction:()=>true,playReaction:vi.fn(),clearReaction:vi.fn()};
  const ped={mission:true,order:undefined as any,view,health:100,down:0,impulse:{x:0,z:0},
-  actor:{player:{position:{x:2,y:24,z:-7},heading:0,speed:0}},body:{setTranslation:vi.fn(),setNextKinematicTranslation:vi.fn()},
-  collider:{setTranslation:vi.fn(),setEnabled:vi.fn()}};
+  actor:{player:{position:{x:2,y:24,z:-7},heading:0,speed:0}},body:{isEnabled:()=>true,setTranslation:vi.fn(),setNextKinematicTranslation:vi.fn()},
+  collider:{isEnabled:()=>true,setTranslation:vi.fn(),setEnabled:vi.fn()}};
  const groundUnder=vi.fn(():number|undefined=>0),say=vi.fn();
  const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{frameDue:true,groundUnder,onRappelSpeech:say});
  const attach=()=>crowd.applyOrder(ped,{kind:'abseil',line:scriptSwatLine(pool,top,0)});
@@ -111,15 +111,28 @@ test('damage leaves a 20 HP rider on the rope and starts a fall below 20 HP',()=
  expect(ped).toMatchObject({air:{vz:0}});
 });
 
+const stream=[{point:{x:1,y:6,z:24},speed:{x:.1,y:0,z:0}},{point:{x:3,y:8,z:26},speed:{x:0,y:.5,z:0}}];
 test.each(['fire','water cannon'])('%s interrupts a healthy rider and leaves gravity in control',event=>{
  const {crowd,ped,attach}=fixture();
  attach();
  if(event==='fire')crowd.burn(ped,1,false);
  else{
   crowd.people=[ped];crowd.hit=vi.fn();
-  crowd.waterCannonPush([{point:{x:2,y:7,z:25},speed:{x:.1,y:0,z:0}}]);
+  crowd.waterCannonPush(stream);
   expect(crowd.hit).toHaveBeenCalled();
  }
  expect(ped.order.isDefault).toBe(true);
  expect(ped).toMatchObject({air:{vz:0}});
+});
+
+test('a water jet misses a collision-disabled rider and a rider on the boundary of the stream',()=>{
+ const {crowd,ped,attach}=fixture();
+ attach();crowd.people=[ped];crowd.hit=vi.fn();
+ ped.collider.isEnabled=()=>false;
+ crowd.waterCannonPush(stream);
+ ped.collider.isEnabled=()=>true;
+ ped.actor.player.position.y=23; // origin z=24, exactly the lower limit
+ crowd.waterCannonPush(stream);
+ expect(crowd.hit).not.toHaveBeenCalled();
+ expect(ped.order.kind).toBe('abseil');
 });

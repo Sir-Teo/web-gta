@@ -171,8 +171,18 @@ export class WorldFx implements WeaponFxHost {
  }
  /** CWaterCannon: the splash where a section's line of sight is blocked and the smoke around a pushed ped. */
  readonly waterCannon={
-  splash:(position:FxVec,normal:FxVec,timeStepMs:number,random:()=>number)=>{const s=this.effects?.statics.prt_watersplash;if(!s)return;const k=3*(.2+random()*1.6),v:FxVec=[normal[0]*k,normal[1]*k,normal[2]*k];
-   for(let n=0;n<2;n++){const t=n/timeStepMs;s.addParticle(position,v,t,fxPrtMult(1,1,1,.15,.75,1,.2));s.addParticle(position,[v[0]*.6,v[1]*.6,v[2]*.6],t,fxPrtMult(1,1,1,.15,.75,1,.2));}},
+  splash:(position:FxVec,normal:FxVec,timeStepMs:number,random:()=>number)=>{
+   const fx=this.effects?.statics;if(!fx)return;
+   // CWaterCannon::Render 0x5f9e44–fe0 jitters each component separately. The slower pair is mist.
+   const jitter=()=>3*(.2+random()*1.6);
+   const v:FxVec=[normal[0]*jitter(),normal[1]*jitter(),normal[2]*jitter()];
+   const mist:FxVec=[v[0]*.6,v[1]*.6,v[2]*.6],mult=fxPrtMult(1,1,1,.15,.75,1,.2);
+   for(let n=0;n<2;n++){
+    const t=n/Math.max(1,Math.trunc(timeStepMs));
+    fx.prt_watersplash?.addParticle(position,v,t,mult);
+    fx.prt_smokeII_3_expand?.addParticle(position,mist,t,mult);
+   }
+  },
   pedSmoke:(position:FxVec,velocity:FxVec)=>{this.effects?.statics.prt_smokeII_3_expand?.addParticle(position,velocity,0,fxPrtMult(1,1,1,.6,.75,0,.2));},
  };
  /** CFire::ExtinguishWithWater's steam over a fire being hosed. */

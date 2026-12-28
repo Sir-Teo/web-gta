@@ -442,7 +442,8 @@ import {SPARK} from './simulation/fx/nativeFxEffects';
 import {FRAME_LIMITER_FPS,MENU_FPS,frameDue,readDisplaySettings,readSettledResolution,saveDisplaySettings,saveSettledResolution,type DisplaySettings,type FramePacer} from './core/frameLimiter';
 import {getUpClip,isFrontClip,stuckUnderCarDamage,GET_UP_CLEAR_RADIUS} from './ped/nativeGetUp';
 import {getUpObstruction,getUpSupport} from './simulation/getUpVehicles';
-import {WaterCannon,initialCannonAim,stepFireTruckAim,cannonDirection,cannonEmission,CANNON_MODELS,CANNON_DEFAULT_NOZZLE,type CannonAim} from './simulation/nativeWaterCannon';
+import {initialCannonAim,stepFireTruckAim,CANNON_MODELS,CANNON_SECTIONS,type CannonAim,type V3 as CannonPoint} from './simulation/nativeWaterCannon';
+import {WorldWaterCannons,fireTruckEmission,pushPlayerWithWater} from './simulation/WorldWaterCannons';
 import {initialTankTurret,stepTankTurret,stepTankTurretPad,tankShotDirection,tankDefaultMuzzle,TANK_FIRE_INTERVAL_MS,TANK_SHOT_RANGE,TANK_RECOIL,type TankTurret} from './simulation/nativeTankControl';
 import {carLightPools} from './render/carLightPools';
 import {pedTypeAtLeastDealer,playerKilledADealer,updateDealerStrengths} from './simulation/nativePopCycleEvents';
@@ -2157,9 +2158,9 @@ async function boot() {
   // m_fDoomHorizontalRotation / m_fDoomVerticalRotation are each CAutomobile's own: every Rhino, fire truck and S.W.A.T.
   // van keeps its turret or nozzle where it was left.
   const turretAims=new WeakMap<object,TankTurret>(),cannonAims=new WeakMap<object,CannonAim>();
-  let cannonAim:CannonAim=initialCannonAim(),cannonFrame=0,cannonClock=0,cannonFiring=false;const waterCannon=new WaterCannon();
-  /** CWaterCannons' other slots: one cannon for each fire engine answering a fire. */
-  const npcCannons=new Map<import('./simulation/WorldCar').WorldCar,WaterCannon>();
+  let cannonAim:CannonAim=initialCannonAim(),lastCannonRender=-1;
+  const waterCannons=new WorldWaterCannons();
+
   let gangWars:GangWars|undefined,gangWarBlip:{position:{x:number;y:number;z:number};gang:number;visible:boolean}|undefined;
   let worldGenerators:import('./assets/worldCarGenerators').WorldCarGenerator[]=[];
   let stuntJumps:StuntJumps|undefined,savePoints:ScmSavePoint[]=[],scriptSaveDiscs=false;
@@ -3876,6 +3877,7 @@ async function boot() {
   };
   weapons.playerMove=()=>{const view=render.nativeCharacter;return view&&{blendRatio:view.moveBlendRatio,sprinting:view.sprinting};};
   const worldFx=new WorldFx(render.scene,sim,render.camera);
+  const waterCannonSmoke=(p:CannonPoint,v:CannonPoint)=>worldFx.waterCannon.pedSmoke([p.x,p.y,p.z],[v.x,v.y,v.z]);
   const rotorEffects=new NativeRotorEffects();
   // BladeColSectorList ignores temporary objects and model 345 (missile).
   // Walkers use their posed spheres in WorldPedestrians, never their capsules.
@@ -4929,29 +4931,30 @@ async function boot() {
     scriptObjectViews?.setLighting(nativeWorldAmbient,nativeObjectAmbient,sunLightMultiplier,night,localLights);
     for(const bike of fleet?.bikes??[])bike.setViewDistance(bike.root.position.distanceToSquared(camera.position),1);
     for(const car of renderCars){car.car.setViewDistance(car.car.root.position.distanceToSquared(camera.position),1);car.setLighting(nativeWorldAmbient,nativeObjectAmbient,sunLightMultiplier,night,localLights);}
-    // CWaterCannons::Render: the crossed quads of the live sections, and the splash where the jet meets a surface.
-    {const f=camera.getWorldDirection(new Vector3());
-     const g=waterCannon.renderGeometry({cameraForward:{x:f.x,y:-f.z,z:f.y},random:Math.random,lineOfSight:(a,b)=>{
-      const A={x:a.x,y:a.z,z:-a.y},d={x:b.x-a.x,y:b.z-a.z,z:-(b.y-a.y)},len=Math.hypot(d.x,d.y,d.z);if(len<1e-6)return undefined;
-      const hit=sim.world.castRayAndGetNormal(new RAPIER.Ray(A,{x:d.x/len,y:d.y/len,z:d.z/len}),len,true,RAPIER.QueryFilterFlags.EXCLUDE_KINEMATIC|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
-      if(!hit)return undefined;const t=hit.timeOfImpact,P={x:A.x+d.x/len*t,y:A.y+d.y/len*t,z:A.z+d.z/len*t};
-      return {point:{x:P.x,y:-P.z,z:P.y},normal:{x:hit.normal.x,y:-hit.normal.z,z:hit.normal.y}};}});
-     const positions:number[]=[];for(let i=0;i<g.positions.length;i+=3)positions.push(g.positions[i],g.positions[i+2],-g.positions[i+1]);
-     waterCannonMesh.frame({positions,colors:g.colors});
-     if(g.splash)worldFx.waterCannon.splash([g.splash.point.x,g.splash.point.y,g.splash.point.z],[g.splash.normal.x,g.splash.normal.y,g.splash.normal.z],1000/60,Math.random);
-     // The fire engines' cannons, drawn the same way.
-     const npcPositions:number[]=[],npcColors:number[]=[];
-     for(const cannon of npcCannons.values()){
-      const n=cannon.renderGeometry({cameraForward:{x:f.x,y:-f.z,z:f.y},random:Math.random,lineOfSight:(a,b)=>{
-       const A={x:a.x,y:a.z,z:-a.y},d={x:b.x-a.x,y:b.z-a.z,z:-(b.y-a.y)},len=Math.hypot(d.x,d.y,d.z);if(len<1e-6)return undefined;
-       const hit=sim.world.castRayAndGetNormal(new RAPIER.Ray(A,{x:d.x/len,y:d.y/len,z:d.z/len}),len,true,RAPIER.QueryFilterFlags.EXCLUDE_KINEMATIC|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
-       if(!hit)return undefined;const t=hit.timeOfImpact,P={x:A.x+d.x/len*t,y:A.y+d.y/len*t,z:A.z+d.z/len*t};
-       return {point:{x:P.x,y:-P.z,z:P.y},normal:{x:hit.normal.x,y:-hit.normal.z,z:hit.normal.y}};}});
-      for(let i=0;i<n.positions.length;i+=3)npcPositions.push(n.positions[i],n.positions[i+2],-n.positions[i+1]);
-      npcColors.push(...n.colors);
-      if(n.splash)worldFx.waterCannon.splash([n.splash.point.x,n.splash.point.y,n.splash.point.z],[n.splash.normal.x,n.splash.normal.y,n.splash.normal.z],1000/60,Math.random);
-     }
-     npcCannonMesh.frame({positions:npcPositions,colors:npcColors});}
+    // Render the same three rings serviced by physics. Paused/repeated draws retain the mesh without extra particles.
+    if(lastCannonRender!==gameFrameCounter){
+     lastCannonRender=gameFrameCounter;
+     const f=camera.getWorldDirection(scratchAim);
+     waterCannons.render({cameraForward:{x:f.x,y:-f.z,z:f.y},random:Math.random,lineOfSight:(a,b)=>{
+      const origin={x:a.x,y:a.z,z:-a.y},dir={x:b.x-a.x,y:b.z-a.z,z:a.y-b.y};
+      if(Math.hypot(dir.x,dir.y,dir.z)<1e-6)return;
+      // ProcessLineOfSight checks buildings and vehicles, including frozen vehicles with kinematic bodies.
+      const ray=new RAPIER.Ray(origin,dir);
+      const hit=sim.world.castRayAndGetNormal(ray,1,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+       undefined,undefined,undefined,c=>scriptGroundSurfaceKind(c)==='building'||isVehicleCollisionPart(c));
+      if(!hit)return;
+      const p=ray.pointAt(hit.timeOfImpact),n=hit.normal;
+      return {point:{x:p.x,y:-p.z,z:p.y},normal:{x:n.x,y:-n.z,z:n.y}};
+     }},sound.nativeEngine?.waterCannons,(i,g)=>{
+      const positions:number[]=[];
+      for(let j=0;j<g.positions.length;j+=3)positions.push(g.positions[j],g.positions[j+2],-g.positions[j+1]);
+      waterCannonMeshes[i].frame({positions,colors:g.colors});
+      if(g.splash){
+       const {point:p,normal:n}=g.splash;
+       worldFx.waterCannon.splash([p.x,p.y,p.z],[n.x,n.y,n.z],1000/30,Math.random);
+      }
+     });
+    }
     // CVehicle::DoHeadLightBeam: the lit headlights' fans, for the cars whose lights are on.
     searchlightBeamsMesh.frame(searchlightBeams,{x:camera.position.x,y:-camera.position.z,z:camera.position.y},night);
     pedestrians?.setLighting(nativeWorldAmbient,nativeObjectAmbient,sunLightMultiplier,night,localLights);
@@ -5586,8 +5589,8 @@ async function boot() {
   bulletTraces.clock=()=>gameTimeMs;
   /** CMotionBlurStreaks behind thrown grenades and molotovs; fogged with the sky's bottom colour. */
   const streaks=new NativeMotionBlurStreaks(),streaksMesh=new NativeImmediateTriangles(render.scene,4*12,'Native motion blur streaks',6.25,true);
-  const waterCannonMesh=new NativeImmediateTriangles(render.scene,31*18,'Native water cannon',6.28,true);
-  const npcCannonMesh=new NativeImmediateTriangles(render.scene,2*31*18,'Native fire engine water cannons',6.28,true);
+  const waterCannonMeshes=waterCannons.slots.map((_,i)=>new NativeImmediateTriangles(render.scene,(CANNON_SECTIONS-1)*18,`Native water cannon ${i}`,6.28,true));
+
   // CShinyTexts: the pedestrian walk / don't-walk signs on traffic light poles.
   // MAX_SHINYTEXTS: 32 a frame; further registrations are dropped.
   const shinyTexts=new NativeShinyTexts(render.scene,32);
@@ -7116,7 +7119,7 @@ async function boot() {
     gangWars:()=>gangWars,
     police:()=>police,driveby:()=>driveby,
     emergency:()=>emergency,
-    state: () => ({ nativeScriptSprites:{ready:scriptText.spritesReady,initializationError:nativeScriptSpriteError??null,...scriptText.spriteState},nativeScriptFonts:{ready:scriptText.nativeFontsReady,...scriptText.fontState},frameLimiter:display.frameLimiter, escalators:escalators.snapshot(), volumetricClouds:volumetricClouds.snapshot(), roadsigns:roadsigns.snapshot(), colourFilter:{...postEffects.snapshot().colourFilter,extraMult:+colourFilterState.extraMult.toFixed(4)}, postEffects:postEffects.snapshot(), occlusion:{...occlusion.snapshot(),culled:importedScene?.occludedCount()??0}, shinyTexts:shinyTexts.drawn, waterCannon:{id:waterCannon.id,sections:waterCannon.sections().length,points:waterCannon.sections().map(s=>[+s.point.x.toFixed(1),+s.point.y.toFixed(1),+s.point.z.toFixed(1)]),drawn:waterCannonMesh.drawn,yaw:+cannonAim.yaw.toFixed(3),pitch:+cannonAim.pitch.toFixed(3)}, gangWars:gangWars?.snapshot()??null, headlightBeams:headlightBeams.drawn,searchlightBeams:searchlightBeamsMesh.drawn,searchlightPools:searchlightPools.drawn,tank:fleet?.occupied?.modelId===432?{yaw:+tankTurret.yaw.toFixed(3),pitch:+tankTurret.pitch.toFixed(3)}:null,carLightPools:carLightPoolsTwin.drawn+carLightPoolsSingle.drawn, jetPack:sim.jetPack?{worn:jetPackView.worn,balls:jetPackView.ballAngles(),error:jetPackView.error??null,flames:jetFlames.filter(f=>f&&!f.destroyed).length,thrustFwd:sim.jetPack.thrustFwd,strafe:+sim.jetPack.thrustStrafe.toFixed(3),angle:+sim.jetPack.thrustAngle.toFixed(3),fx:+sim.jetPack.fxKeyTime.toFixed(2),legs:[+sim.jetPack.legSwingFwd.toFixed(3),+sim.jetPack.legSwingSide.toFixed(3)]}:null, coronaFlares:{drawn:coronaFlaresMesh.drawn,sun:flareSun,world:worldFlareSprites}, coronaReflections:{drawn:coronaReflections.drawn,candidates:coronaReflectionCandidates}, setPieces:setPieces?{count:setPieces.pieces.length,generated:setPieces.lastGeneration.filter(t=>t>0).length,attempts:setPieceAttempts,error:setPieceError}:null, tags:tagManager?{total:tagManager.numTags,tagged:tagManager.numTagged,sprayed:tagManager.saved().length}:null, planeTrails:trailsMesh.drawn, bulletTraces:bulletTracesMesh.drawn/12, streaks:streaksMesh.drawn/6, money:sim.money, cheats:{times:cheats.timesCheated,active:[...cheats.active],timeScale:gameplayTimeScale}, brightLights:{vertices:brightMesh.drawn,center:brightMesh.firstCenter}, sunReflection:sunReflectionMesh.visible, markers3d:{drawn:markersMesh.drawn,arrows:markersMesh.arrowsDrawn,active:markers3d.numActiveMarkers,error:markersMesh.error??null,center:markersMesh.firstCenter,first:(m=>m?{position:[...m.position],size:m.size}:null)(markers3d.markers.find(m=>m.hasAtomic)),list:markers3d.markers.filter(m=>m.hasAtomic&&m.type>=0).map(m=>({id:m.id,type:m.type,position:m.position.map(v=>+v.toFixed(2)),size:+m.size.toFixed(2),colour:[...m.color]}))}, scriptShadows:{drawn:scriptShadows.drawn,types:scriptShadows.types},coronas:{sceneFx:sceneFx.length,pools:lightPools.drawn,firstPool:lightPools.first,count:coronas.count,drawn:worldCoronas.drawn,types:worldCoronas.drawnTypes,lit:importedScene?.litPlacements().length??0,first:worldCoronas.firstCenter}, lastBulletLine:lastBulletLine??null, birds:{count:birds.count,drawn:birdsMesh.drawnBirds,shot:birds.shot??null,positions:birds.birds.filter(b=>b.created).map(b=>[...b.position])}, duck:{x:duck.x,y:duck.y,rolling:duck.rolling}, entryExits:entryExits?{state:entryExits.state,active:entryExits.active?.enex.name??null,loading:!!interiorTransfer,stack:entryExits.stack.map(e=>e.name),count:entryExits.pool.length}:null, skidmarks:skids.snapshot(), weather:{...weather.snapshot(gameTimeMs),effects:weatherEffects.snapshot(),movingFog:movingFog.snapshot()},fx:worldFx.snapshot(),police:police?.snapshot()??null,emergency:emergency?.snapshot()??null,driveby:driveby?.snapshot()??null,pickups:pickups.snapshot(),drops:drops.snapshot(),carEntry:carEntry.snapshot(),progression:progression.snapshot(),stuntJumps:stuntJumps?.snapshot()??null,occupants:occupants.snapshot(),wanted:law.snapshot(),weapons:{...weapons.snapshot(),error:weaponView.error??null,arsenal:arsenal.open,gunSpin:+weaponView.gunSpinSpeed.toFixed(3)}, traffic:traffic?.snapshot()??null, pedestrians:pedestrians?.snapshot()??null, aircraft:fleet?.occupiedPlane?.snapshot()??null, fleet:fleet?.snapshot()??null, nativeCar:worldCar&&!worldCar.disposed?{occupied:worldCar.occupied,colours:worldCar.assets.colourIndices??null,touchingSand:worldCar.touchingSand,boggedDown:worldCar.boggedDownInSand,wheelMaterials:worldCar.wheelGround.map(g=>g?.material??null),gas:worldCar.gasPedal,health:worldCar.health,wrecked:worldCar.wrecked,upsideDown:worldCar.upsideDownCounter,doors:worldCar.doors.map((door,i)=>({angle:door.angle,ratio:door.ratio,status:worldCar!.damageState.doors[i]})),debris:worldCar.debris.count,propsSmashed:worldCar.propsSmashed,propsUprooted:worldCar.propsUprooted,tyres:[...worldCar.damageState.wheels],wheels:worldCar.car.wheelSnapshot(),position:{...worldCar.car.body.translation()},velocity:{...worldCar.car.body.linvel()},spin:{...worldCar.car.body.angvel()}}:null, breakObjects:{active:breakManager.activeCount,drawn:breakPieces.count,groups:breakManager.objects.filter(o=>o.active).map(o=>o.groups.map(g=>({z:+g.matrix[11].toFixed(2),frames:g.framesToLive,stopped:g.stoppedMoving})))},proceduralCollisionSources:[...(importedScene?.sources.values()??[])].filter(source=>source.procedural).length, nativeVegetation:importedScene?.vegetation()??null, radar:navigation?.snapshot()??null,following:follower?{...follower.snapshot(),supportOverrides,lastSupportMiss:lastSupportMiss??null,lastSwap:lastSwap??null,holds:{...terrainHolds},latencyEma:Math.round(latencyEma),leadSeconds:follower.leadSeconds}:null,objectKinds: [...(importedScene?.sources.values()??[])].map(source=>source.entityKind), imported: sim.imported, importedInstances: importedScene?.instanceCount ?? 0, importedReusedColliders:importedScene?.reusedColliderCount??0,importedReusedPlacements:importedScene?.reusedPlacementCount??0, physics:{colliders:sim.world.colliders.len(),bodies:sim.world.bodies.len()},pooledModels:importedScene?.pooledModelCount??0, retiredModels:importedScene?.retiredModelCount??0, retiredModelMB:+(importedScene?.retiredModelMB??0).toFixed(1), frameProfile:{...frameProfile,renderSections:{...render.profile}}, uvAnimators:importedScene?.uvAnimatorCount??0, modelBuild:{...modelBuildStats}, subsystemFaults:[...subsystemFaults].map(([message,count])=>({message,count})), visibleImportedInstances: importedScene?.visibleInstanceCount ?? 0, visibleImportedModels: importedScene?.visibleModels() ?? [], paused, terrainHold:terrainPause, nativeShadow: render.nativeShadow.snapshot(), nativeContactLighting: render.contactLighting ?? null, nativeCharacter: render.nativeCharacter?.snapshot() ?? null, deathRemaining: sim.deathRemaining, knockdown: sim.knockdown, stuckUnderCar:playerStuckUnderCar, playerCarHits:{...playerCarHits,push:{...sim.collisionPush},stuck:sim.playerStuck}, gameLogicState: gameLogic.state, fadeAlpha: cameraFade.value, restartPoints: {hospitals:nativeRestart.hospitals.length,police:nativeRestart.police.length}, player: { ...sim.player, position: { ...sim.player.position } },moneyDrops:moneyDrops.snapshot(),climb:sim.climb?{clip:sim.climb.anim?.clip??null,time:sim.climb.anim?.time??0,blend:sim.climb.anim?.blend??0,heightForAnim:sim.climb.heightForAnim,heightForPos:sim.climb.heightForPos,hold:{...sim.climb.hold}}:null,climbReady:!!sim.climbDurations,
+    state: () => ({ nativeScriptSprites:{ready:scriptText.spritesReady,initializationError:nativeScriptSpriteError??null,...scriptText.spriteState},nativeScriptFonts:{ready:scriptText.nativeFontsReady,...scriptText.fontState},frameLimiter:display.frameLimiter, escalators:escalators.snapshot(), volumetricClouds:volumetricClouds.snapshot(), roadsigns:roadsigns.snapshot(), colourFilter:{...postEffects.snapshot().colourFilter,extraMult:+colourFilterState.extraMult.toFixed(4)}, postEffects:postEffects.snapshot(), occlusion:{...occlusion.snapshot(),culled:importedScene?.occludedCount()??0}, shinyTexts:shinyTexts.drawn, waterCannon:{...waterCannons.snapshot(),yaw:+cannonAim.yaw.toFixed(3),pitch:+cannonAim.pitch.toFixed(3)}, gangWars:gangWars?.snapshot()??null, headlightBeams:headlightBeams.drawn,searchlightBeams:searchlightBeamsMesh.drawn,searchlightPools:searchlightPools.drawn,tank:fleet?.occupied?.modelId===432?{yaw:+tankTurret.yaw.toFixed(3),pitch:+tankTurret.pitch.toFixed(3)}:null,carLightPools:carLightPoolsTwin.drawn+carLightPoolsSingle.drawn, jetPack:sim.jetPack?{worn:jetPackView.worn,balls:jetPackView.ballAngles(),error:jetPackView.error??null,flames:jetFlames.filter(f=>f&&!f.destroyed).length,thrustFwd:sim.jetPack.thrustFwd,strafe:+sim.jetPack.thrustStrafe.toFixed(3),angle:+sim.jetPack.thrustAngle.toFixed(3),fx:+sim.jetPack.fxKeyTime.toFixed(2),legs:[+sim.jetPack.legSwingFwd.toFixed(3),+sim.jetPack.legSwingSide.toFixed(3)]}:null, coronaFlares:{drawn:coronaFlaresMesh.drawn,sun:flareSun,world:worldFlareSprites}, coronaReflections:{drawn:coronaReflections.drawn,candidates:coronaReflectionCandidates}, setPieces:setPieces?{count:setPieces.pieces.length,generated:setPieces.lastGeneration.filter(t=>t>0).length,attempts:setPieceAttempts,error:setPieceError}:null, tags:tagManager?{total:tagManager.numTags,tagged:tagManager.numTagged,sprayed:tagManager.saved().length}:null, planeTrails:trailsMesh.drawn, bulletTraces:bulletTracesMesh.drawn/12, streaks:streaksMesh.drawn/6, money:sim.money, cheats:{times:cheats.timesCheated,active:[...cheats.active],timeScale:gameplayTimeScale}, brightLights:{vertices:brightMesh.drawn,center:brightMesh.firstCenter}, sunReflection:sunReflectionMesh.visible, markers3d:{drawn:markersMesh.drawn,arrows:markersMesh.arrowsDrawn,active:markers3d.numActiveMarkers,error:markersMesh.error??null,center:markersMesh.firstCenter,first:(m=>m?{position:[...m.position],size:m.size}:null)(markers3d.markers.find(m=>m.hasAtomic)),list:markers3d.markers.filter(m=>m.hasAtomic&&m.type>=0).map(m=>({id:m.id,type:m.type,position:m.position.map(v=>+v.toFixed(2)),size:+m.size.toFixed(2),colour:[...m.color]}))}, scriptShadows:{drawn:scriptShadows.drawn,types:scriptShadows.types},coronas:{sceneFx:sceneFx.length,pools:lightPools.drawn,firstPool:lightPools.first,count:coronas.count,drawn:worldCoronas.drawn,types:worldCoronas.drawnTypes,lit:importedScene?.litPlacements().length??0,first:worldCoronas.firstCenter}, lastBulletLine:lastBulletLine??null, birds:{count:birds.count,drawn:birdsMesh.drawnBirds,shot:birds.shot??null,positions:birds.birds.filter(b=>b.created).map(b=>[...b.position])}, duck:{x:duck.x,y:duck.y,rolling:duck.rolling}, entryExits:entryExits?{state:entryExits.state,active:entryExits.active?.enex.name??null,loading:!!interiorTransfer,stack:entryExits.stack.map(e=>e.name),count:entryExits.pool.length}:null, skidmarks:skids.snapshot(), weather:{...weather.snapshot(gameTimeMs),effects:weatherEffects.snapshot(),movingFog:movingFog.snapshot()},fx:worldFx.snapshot(),police:police?.snapshot()??null,emergency:emergency?.snapshot()??null,driveby:driveby?.snapshot()??null,pickups:pickups.snapshot(),drops:drops.snapshot(),carEntry:carEntry.snapshot(),progression:progression.snapshot(),stuntJumps:stuntJumps?.snapshot()??null,occupants:occupants.snapshot(),wanted:law.snapshot(),weapons:{...weapons.snapshot(),error:weaponView.error??null,arsenal:arsenal.open,gunSpin:+weaponView.gunSpinSpeed.toFixed(3)}, traffic:traffic?.snapshot()??null, pedestrians:pedestrians?.snapshot()??null, aircraft:fleet?.occupiedPlane?.snapshot()??null, fleet:fleet?.snapshot()??null, nativeCar:worldCar&&!worldCar.disposed?{occupied:worldCar.occupied,colours:worldCar.assets.colourIndices??null,touchingSand:worldCar.touchingSand,boggedDown:worldCar.boggedDownInSand,wheelMaterials:worldCar.wheelGround.map(g=>g?.material??null),gas:worldCar.gasPedal,health:worldCar.health,wrecked:worldCar.wrecked,upsideDown:worldCar.upsideDownCounter,doors:worldCar.doors.map((door,i)=>({angle:door.angle,ratio:door.ratio,status:worldCar!.damageState.doors[i]})),debris:worldCar.debris.count,propsSmashed:worldCar.propsSmashed,propsUprooted:worldCar.propsUprooted,tyres:[...worldCar.damageState.wheels],wheels:worldCar.car.wheelSnapshot(),position:{...worldCar.car.body.translation()},velocity:{...worldCar.car.body.linvel()},spin:{...worldCar.car.body.angvel()}}:null, breakObjects:{active:breakManager.activeCount,drawn:breakPieces.count,groups:breakManager.objects.filter(o=>o.active).map(o=>o.groups.map(g=>({z:+g.matrix[11].toFixed(2),frames:g.framesToLive,stopped:g.stoppedMoving})))},proceduralCollisionSources:[...(importedScene?.sources.values()??[])].filter(source=>source.procedural).length, nativeVegetation:importedScene?.vegetation()??null, radar:navigation?.snapshot()??null,following:follower?{...follower.snapshot(),supportOverrides,lastSupportMiss:lastSupportMiss??null,lastSwap:lastSwap??null,holds:{...terrainHolds},latencyEma:Math.round(latencyEma),leadSeconds:follower.leadSeconds}:null,objectKinds: [...(importedScene?.sources.values()??[])].map(source=>source.entityKind), imported: sim.imported, importedInstances: importedScene?.instanceCount ?? 0, importedReusedColliders:importedScene?.reusedColliderCount??0,importedReusedPlacements:importedScene?.reusedPlacementCount??0, physics:{colliders:sim.world.colliders.len(),bodies:sim.world.bodies.len()},pooledModels:importedScene?.pooledModelCount??0, retiredModels:importedScene?.retiredModelCount??0, retiredModelMB:+(importedScene?.retiredModelMB??0).toFixed(1), frameProfile:{...frameProfile,renderSections:{...render.profile}}, uvAnimators:importedScene?.uvAnimatorCount??0, modelBuild:{...modelBuildStats}, subsystemFaults:[...subsystemFaults].map(([message,count])=>({message,count})), visibleImportedInstances: importedScene?.visibleInstanceCount ?? 0, visibleImportedModels: importedScene?.visibleModels() ?? [], paused, terrainHold:terrainPause, nativeShadow: render.nativeShadow.snapshot(), nativeContactLighting: render.contactLighting ?? null, nativeCharacter: render.nativeCharacter?.snapshot() ?? null, deathRemaining: sim.deathRemaining, knockdown: sim.knockdown, stuckUnderCar:playerStuckUnderCar, playerCarHits:{...playerCarHits,push:{...sim.collisionPush},stuck:sim.playerStuck}, gameLogicState: gameLogic.state, fadeAlpha: cameraFade.value, restartPoints: {hospitals:nativeRestart.hospitals.length,police:nativeRestart.police.length}, player: { ...sim.player, position: { ...sim.player.position } },moneyDrops:moneyDrops.snapshot(),climb:sim.climb?{clip:sim.climb.anim?.clip??null,time:sim.climb.anim?.time??0,blend:sim.climb.anim?.blend??0,heightForAnim:sim.climb.heightForAnim,heightForPos:sim.climb.heightForPos,hold:{...sim.climb.hold}}:null,climbReady:!!sim.climbDurations,
       camera: { mode: render.distanceMode, distance: render.followDistance, far: render.camera.far, fog: render.scene.fog?.toJSON(), yaw: render.yaw, viewYaw: render.viewYaw, pitch: render.viewPitch, glance: render.glance, position: render.camera.position.toArray(), firstPerson: render.firstPerson??null, fov: render.fov, verticalFov: render.camera.fov, near: render.camera.near },
       movementSurfaceDefinitions:surfaceSprint?.size??0,surfaceSprintBlocked,
       audio: {...sound.state(),surfaceDefinitions:surfaceAudio?.byId.size??0,ambience:{track:ambience.trackId,status:ambience.status,volume:+ambience.volume.toFixed(2),zones:mission?.runtime.game.audioZones.activeIds??[]}}, timeMinutes: sim.timeMinutes, lighting: { area: render.lighting.area, sunMultiplier: render.lighting.sunLightMultiplier, night: render.lighting.night, imported: localLighting.name, weather: localLighting.weather, extraColour:{...localLighting.extraColour}, regionalModifiers:localLighting.modifierCount, native: localLighting.sample(sim.timeMinutes,render.camera.position) },
@@ -8124,64 +8127,33 @@ async function boot() {
           tank.car.body.applyImpulseAtPoint({x:-dir.x*TANK_RECOIL*50*mass,y:-dir.y*TANK_RECOIL*50*mass,z:-dir.z*TANK_RECOIL*50*mass},muzzle,true);
          }
         }
-        // CAutomobile::FireTruckControl for the Fire Truck and the S.W.A.T. tank under the player; the cannon's sections
-        // live on (CWaterCannons::Update) after the gun is released or the truck left.
-        cannonClock+=step;const cannonFrameDue=cannonClock>=1/30;if(cannonFrameDue)cannonClock-=1/30;
-        const cannonCar=fleet?.occupied&&CANNON_MODELS.has(fleet.occupied.modelId)?fleet.occupied:undefined;
-        if(cannonCar&&!law.arrested){
-         const swat=cannonCar.modelId===601,q=cannonCar.car.body.rotation(),cq=new Quaternion(q.x,q.y,q.z,q.w),front=render.camera.getWorldDirection(scratchAim).clone().applyQuaternion(cq.clone().invert());
-         cannonAim=stepFireTruckAim(cannonAims.get(cannonCar)??initialCannonAim(),{x:front.x,y:-front.z,z:front.y},step*50,swat);cannonAims.set(cannonCar,cannonAim);
-         cannonCar.setCannon(cannonAim.yaw);
-         cannonFiring=!carGunOff&&(input.down('ControlLeft')||input.down('ControlRight')||input.down('MouseFire'));
-         if(cannonFiring&&cannonFrameDue){
-          const local=cannonDirection(cannonAim),dir=new Vector3(local.x,local.z,-local.y).applyQuaternion(cq);
-          const node=cannonCar.car.frameWorldPosition('misc_a'),p=cannonCar.car.body.translation();
-          const nozzle=node??new Vector3(CANNON_DEFAULT_NOZZLE.x,CANNON_DEFAULT_NOZZLE.z,-CANNON_DEFAULT_NOZZLE.y).applyQuaternion(cq).add(new Vector3(p.x,p.y,p.z));
-          const v=cannonCar.car.body.linvel(),w=cannonCar.car.body.angvel();
-          const e=cannonEmission({direction:{x:dir.x,y:-dir.z,z:dir.y},nozzle:{x:nozzle.x,y:-nozzle.z,z:nozzle.y},fromNode:!!node,carPosition:{x:p.x,y:-p.z,z:p.y},moveSpeed:{x:v.x/50,y:-v.z/50,z:v.y/50},turnSpeed:{x:w.x/50,y:-w.z/50,z:w.y/50},timeStep:50/30,swat,randomInt:Math.floor(Math.random()*65536)});
-          waterCannon.newInput(cannonCar.car.body.handle+1,elapsed*1000,e.start,e.end);
+        // FireTruckControl writes the nozzle before CWaterCannons::Update services audio and advances each ring.
+        if(gameFrameDue){
+         const car=fleet?.occupied;
+         if(car&&CANNON_MODELS.has(car.modelId)&&!law.arrested){
+          const inverse=new Quaternion().copy(car.car.body.rotation()).invert();
+          const front=render.camera.getWorldDirection(scratchAim).applyQuaternion(inverse);
+          cannonAim=stepFireTruckAim(cannonAims.get(car)??initialCannonAim(),{x:front.x,y:-front.z,z:front.y},50/30,car.modelId===601);
+          cannonAims.set(car,cannonAim);car.setCannon(cannonAim.yaw);
+          if(!carGunOff&&(input.down('ControlLeft')||input.down('ControlRight')||input.down('MouseFire'))){
+           waterCannons.input(car,gameTimeMs,fireTruckEmission(car,cannonAim,Math.floor(Math.random()*65536)),true);
+          }
          }
+         for(const {car,aim} of emergency?.cannons()??[]){
+          car.setCannon(aim.yaw);
+          waterCannons.input(car,gameTimeMs,fireTruckEmission(car,aim,Math.floor(Math.random()*65536)));
+         }
+         waterCannons.update(gameTimeMs,gameFrameCounter,sound.nativeEngine?.waterCannons,
+          point=>weapons.fires.extinguishPointWithWater(point,2,.5,1/30),sections=>{
+           pedestrians?.waterCannonPush(sections);
+           if(!onFoot)return;
+           const clip=pushPlayerWithWater(sim,sections,waterCannonSmoke),view=render.nativeCharacter;
+           if(clip&&view?.hasReaction(clip)){
+            abortPlayerAttack();
+            startPlayerKnockdown(view,clip,0);
+           }
+          });
         }
-        // CWaterCannon::Update_OncePerFrame and FireTruckControl's new section run once per game frame at the frame
-        // limiter's 30 fps with CTimer's 50/30 step: each of the 32 sections lives ~1 s, as native.
-        if(waterCannon.id&&cannonFrameDue){
-         const push=waterCannon.update(elapsed*1000,50/30,cannonFrame,0,point=>weapons.fires.extinguishPointWithWater(point,2,.5,1/30));
-         if(push)pedestrians?.waterCannonPush(waterCannon.sections());
-        }
-        // FireTruckControl for the fire engines answering fires: the AI's aim, and the cannon on every frame (only the
-        // player's waits for the car gun).
-        for(const {car,aim} of emergency?.cannons()??[]){
-         car.setCannon(aim.yaw);
-         if(!cannonFrameDue)continue;
-         let cannon=npcCannons.get(car);if(!cannon){cannon=new WaterCannon();npcCannons.set(car,cannon);}
-         const q=car.car.body.rotation(),cq=new Quaternion(q.x,q.y,q.z,q.w),local=cannonDirection(aim),dir=new Vector3(local.x,local.z,-local.y).applyQuaternion(cq);
-         const node=car.car.frameWorldPosition('misc_a'),p=car.car.body.translation();
-         const nozzle=node??new Vector3(CANNON_DEFAULT_NOZZLE.x,CANNON_DEFAULT_NOZZLE.z,-CANNON_DEFAULT_NOZZLE.y).applyQuaternion(cq).add(new Vector3(p.x,p.y,p.z));
-         const v=car.car.body.linvel(),w=car.car.body.angvel();
-         const e=cannonEmission({direction:{x:dir.x,y:-dir.z,z:dir.y},nozzle:{x:nozzle.x,y:-nozzle.z,z:nozzle.y},fromNode:!!node,carPosition:{x:p.x,y:-p.z,z:p.y},moveSpeed:{x:v.x/50,y:-v.z/50,z:v.y/50},turnSpeed:{x:w.x/50,y:-w.z/50,z:w.y/50},timeStep:50/30,swat:false,randomInt:Math.floor(Math.random()*65536)});
-         cannon.newInput(car.car.body.handle+1,elapsed*1000,e.start,e.end);
-        }
-        {let index=1;for(const [car,cannon] of npcCannons){
-         if(cannonFrameDue&&cannon.id){const push=cannon.update(elapsed*1000,50/30,cannonFrame,index,point=>weapons.fires.extinguishPointWithWater(point,2,.5,1/30));if(push)pedestrians?.waterCannonPush(cannon.sections());}
-         if(!cannon.id&&(car.disposed||!emergency?.covers(car)))npcCannons.delete(car);
-         index++;
-        }}
-        if(cannonFrameDue)cannonFrame++;
-        // CAEWaterCannonAudioEntity::Service: the jet's voices ride its last section, the splash pair the point the
-        // jet last landed on (CWaterCannon::Update's SetSplashInfo).
-        {const cannonAudio=sound.nativeEngine?.waterCannon;
-         if(cannonAudio){
-          const live=waterCannon.id?waterCannon.sections():[];
-          const tip=live.length?live[live.length-1]:undefined;
-          if(tip){
-           // CWaterCannon::Update splashes where the jet's line first hits the world; the tip's own drop onto the
-           // ground under it stands in for that test, which the browser's cannon does not run.
-           const ray=sim.world.castRay(new RAPIER.Ray({x:tip.point.x,y:tip.point.z+2,z:-tip.point.y},{x:0,y:-1,z:0}),6,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
-           if(ray)cannonAudio.setSplash({x:tip.point.x,y:tip.point.y,z:tip.point.z+2-ray.timeOfImpact},Math.hypot(tip.speed.x,tip.speed.y,tip.speed.z));
-           else cannonAudio.clearSplash();}
-          else cannonAudio.clearSplash();
-          cannonAudio.service(tip?{x:tip.point.x,y:tip.point.y,z:tip.point.z}:undefined);
-         }}
         if(fleet?.occupiedBoat)weapons.fireBoatFixedGuns(fleet.occupiedBoat,input.down('ControlLeft')||input.down('ControlRight')||input.down('MouseFire'),render.glance==='none',carGunOff);
         // SET_PLAYER_CAN_DO_DRIVE_BY off leaves the boat's helmsman no drive-by weapon, as it does a car's driver.
         if(fleet?.occupiedBoat&&driveByAllowed&&!carGunOff&&!law.arrested&&!weapons.stealth){
@@ -8218,7 +8190,7 @@ async function boot() {
         guard('vehicleIgnition',deliverVehicleIgnitions);
         guard('traffic.beforeStep',()=>traffic?.beforeStep(step,gameTimeMs,gameFrameCounter));
         guard('scriptCars.step',()=>{if(gameFrameDue)stepDriveScans();scriptCars.step(step,sim.player.position,gameTimeMs);if(mission)scriptCars.pathAreas(sim.player.position);});
-        guard('police.beforeStep',()=>police?.beforeStep(step,worldCar?.occupied&&!worldCar.disposed?worldCar:undefined,gameTimeMs,playerPassenger?.car,gameFrameDue));guard('emergency.update',()=>emergency?.update(step));guard('driveby.beforeStep',()=>driveby?.beforeStep(step,worldCar?.occupied?worldCar:undefined));
+        guard('police.beforeStep',()=>police?.beforeStep(step,worldCar?.occupied&&!worldCar.disposed?worldCar:undefined,gameTimeMs,playerPassenger?.car,gameFrameDue));guard('emergency.update',()=>emergency?.update(step,gameTimeMs));guard('driveby.beforeStep',()=>driveby?.beforeStep(step,worldCar?.occupied?worldCar:undefined));
         guard('groupDriveBys',()=>groupThreatDriveBys(step));
         guard('riderThreats',riderThreatDriveBys);
         guard('scriptDriveBys',()=>{
@@ -11140,7 +11112,7 @@ async function boot() {
           pedestrians.onCarPedCollision=(car,handle,point,normal,carImpulse,pedImpulse)=>{const c=sound.nativeEngine?.collisions;if(!c)return;
            const pos={x:point.x,y:-point.z,z:point.y},n={x:normal.x,y:-normal.z,z:normal.y},ped={key:handle,surface:SURFACE.ped};
            c.reportCollision(carCollider(car),ped,pos,n,carImpulse,1);c.reportCollision(ped,carCollider(car),pos,{x:-n.x,y:-n.y,z:-n.z},pedImpulse,1);};
-          pedestrians.onWaterCannonSmoke=(p,v)=>worldFx.waterCannon.pedSmoke([p.x,p.y,p.z],[v.x,v.y,v.z]);
+          pedestrians.onWaterCannonSmoke=waterCannonSmoke;
           pedestrians.isShootThrough=hit=>worldFx.isShootThrough(hit);
           pedestrians.isSeeThrough=hit=>worldFx.isSeeThrough(hit);
           worldFx.onDanger=(plane,radius)=>{const at=()=>!plane.disposed&&fleet?.planes.has(plane)?plane.body.translation():undefined;pedestrians?.danger(at,radius,plane.occupied?'player':plane.policeHeli&&plane.modelId===POLICE_HELI_MODEL?'cop':undefined);};

@@ -1202,15 +1202,21 @@ Flame hazards were authored: a fixed radius that dealt 12 health every half seco
 - **Molotovs.** Android `0x6f64bc–0x6f65e4` cancels the explosion when the ground is below the wave-free water level. Dry bursts attempt up to three ground fires, the first directly below the impact. Each game frame for three seconds, including the last, `0x6f6d0c` checks people and vehicles around the impact and then checks buildings and physical objects, including moving props, with a 0.1 m sphere. Vehicles must be strictly within six metres on each horizontal axis and five vertically. A nearby world fire suppresses another within two metres. The [browser checks](../../tests/browser/molotov-vehicle-fire.spec.ts) exercise both thrown and scripted bursts.
 - **Other sources.** Rocket and object explosions share the Molotov ground placement rules. The first of up to three attempts falls directly below the blast. Later attempts scatter up to four metres on each horizontal axis. Each spot checks water independently before a fire starts. Flamethrower shots light the peds they reach, set cars within 4 units alight every fourth frame, and start world fires where they touch geometry. Extinguisher shots remove 2 strength per second from fires within their radius.
 
-A responding fire engine reroutes when its target is being extinguished, not
-when it has already gone out. It reaches the old drive target, skips spraying,
-then looks for another active fire.
+A responding fire engine reroutes when its target is being extinguished. If the fire has already gone out, the engine reaches the old drive target, skips spraying and looks for another active fire.
 
 [Ground fire spread](FINALE_ESCAPE.md) uses the wrapped cooldown grid, placement checks and mission limits. The survivor of a merge moves toward the absorbed fire and takes the lower generation count.
 
-A water shot that reaches a burning ped puts its fire out, standing in for the retail damage response. Fire shadows, coronas and point lights are not reproduced. The removal distance uses the player as the camera.
+A water shot that reaches a burning ped puts its fire out, standing in for the retail damage response. Fire shadows, coronas and point lights are not reproduced. The removal distance uses the active camera’s horizontal position.
 
 Verification: unit tests cover start times, the pool limit, burn-out and strength steps, player and vehicle ignition, merging, water and the blast fire count. A browser test sets off a molotov at CJ's feet: world fires start, a civilian four metres away burns, and CJ loses health standing in the fire. The weapon, FX, combat audio, explosion and vehicle life browser tests pass.
+
+## Water cannons
+
+Android 2.11.311 uses three shared cannon slots (`CWaterCannons::UpdateOne`, `0x5fa1d8`). The player’s Fire Truck or S.W.A.T. tank and responding engines keep their slots while their streams drain. Changing drivers preserves the stream. A fourth vehicle must wait for a free slot. Each game frame the engine services each slot’s audio before advancing its sections. This keeps the two jet voices at the nozzle while the gun is firing.
+
+The renderer tests up to 31 consecutive pairs of sections, starting at the write index. It draws the first pair that hits a building or vehicle, emits two water particles and two slower mist particles there, and stops drawing. The pair of impact sounds follows this same contact point. The physical sections continue to move and extinguish fires beyond the visible cutoff. See [cannon rendering and motion](../../tests/native-water-cannon.test.ts), [audio and touch controls](../../tests/browser/native-water-cannon-audio.spec.ts) and [responding fire engines](../../tests/browser/emergency-fire-truck.spec.ts).
+
+Every fourth game frame, staggered by slot, the cannon checks collidable pedestrians including CJ. The ped’s origin must be strictly inside the live stream’s bounds on all three axes. The first section in storage order with squared distance below five supplies the push. A fresh hit lifts the victim into a directional fall and get-up without adding a damage event. Further hits during recovery apply only the direct push. The web simulation handles these contacts immediately and approximates competing task priorities. [CJ’s recovery test](../../tests/browser/water-cannon-player.spec.ts) checks movement, health, armour and getting back up after the spray stops.
 
 ## Player damage reactions
 

@@ -90,7 +90,7 @@ import {ANIM_ID,NATIVE_DAMAGE_CLIPS,PED_PIECE,PEDMOVE,WEAPON,browserLocalDirecti
 import {pedPieceAt} from '../combat/nativePedHitSpheres';
 export {pedPieceAt} from '../combat/nativePedHitSpheres';
 export {setCharacterAnim} from '../animation/pedReactionMotion';
-import {CANNON_PUSH_RANGE2,waterCannonPedSpeed} from './nativeWaterCannon';
+import {type CannonSection,waterCannonContact,waterCannonResponse} from './nativeWaterCannon';
 import {PED_ORIGIN_HEIGHT,SWIM,SWIM_STOP_TIME,aiSwimStroke,pedFloatDepth,swimSubmergeZ,type SwimState} from './nativeSwim';
 import {bulletLine,type BulletLineOptions} from '../weapons/bulletLine';
 import {attackSight} from './npcAttackSight';
@@ -1088,26 +1088,29 @@ export class WorldPedestrians {
  rain?:()=>number;
  /** The prt_smokeII_3_expand puffs CWaterCannon::PushPeds adds around a pushed ped (native position and speed). */
  onWaterCannonSmoke?:(position:{x:number;y:number;z:number},velocity:{x:number;y:number;z:number})=>void;
- /** CWaterCannon::PushPeds and CEventHandler::ComputeWaterCannonResponse: a ped within √5 units of a live section is
-  * pushed toward 0.6 of the water's speed (capped at 0.2 a step) and falls (CTaskComplexFallAndGetUp by hit side). */
- waterCannonPush(sections:readonly {point:{x:number;y:number;z:number};speed:{x:number;y:number;z:number}}[]){
-  if(!sections.length)return;
+ /** PushPeds applies a small impulse immediately. Only a fresh event adds a fall and a second impulse. */
+ waterCannonPush(sections:readonly CannonSection[],timeStep=50/30){
+  if(sections.length<2)return;
+  const contact=waterCannonContact(sections);
   for(const p of this.people){
-   if(p.health<=0||p.down>0)continue;
-   // CPed::GetPosition is the ped's origin at pelvis height, a unit above the actor's feet.
-   const q=p.actor.player.position,pos={x:q.x,y:-q.z,z:q.y+1};
-   for(const s of sections){
-    const dx=pos.x-s.point.x,dy=pos.y-s.point.y,dz=pos.z-s.point.z;
-    if(dx*dx+dy*dy+dz*dz>=CANNON_PUSH_RANGE2)continue;
-    if(p.order?.kind==='abseil')this.interruptAbseil(p);
-    const h=p.actor.player.heading,sp=p.actor.player.speed;
-    const v=waterCannonPedSpeed({x:(Math.sin(h)*sp+p.impulse.x)/50,y:-(Math.cos(h)*sp+p.impulse.z)/50},s.speed);
-    const vx=v.x*50,vz=-v.y*50;
-    const clip=(['ko_skid_front','ko_spin_r','ko_skid_back','ko_spin_l'] as const)[browserLocalDirection(h,-s.speed.x,s.speed.y) as 0|1|2|3];
+   if(p.health<=0||!p.collider.isEnabled()||!p.body.isEnabled())continue;
+   const {heading:h,speed:sp}=p.actor.player,pos=this.nativeOrigin(p);
+   const s=contact(pos);if(!s)continue;
+   const speed={x:(Math.sin(h)*sp+p.impulse.x+(p.air?.h?.x??0))/50,y:-(Math.cos(h)*sp+p.impulse.z+(p.air?.h?.z??0))/50,z:(p.air?.vz??0)/50};
+   const {velocity:v,clip,mist}=waterCannonResponse(speed,s.speed,h,timeStep,p.down<=0);
+   for(const velocity of mist)this.onWaterCannonSmoke?.(pos,velocity);
+   if(!clip){
+    p.impulse.x+=(v.x-speed.x)*50;p.impulse.z-=(v.y-speed.y)*50;
+   }else{
     this.abortCPR(p);
-    this.hit(p,vx||1e-6,vz,Math.hypot(vx,vz),clip);
-    this.onWaterCannonSmoke?.(pos,{x:v.x*.3,y:v.y*.3,z:0});this.onWaterCannonSmoke?.(pos,{x:-v.x*.3,y:-v.y*.3,z:.5});
-    break;
+    this.hit(p,v.x*50,-v.y*50,Math.hypot(v.x,v.y)*50,clip,0);
+    if(p.air)p.air.h=undefined; // the response already includes the horizontal speed
+   }
+   // The two ApplyMoveForce calls add timeStep and twice timeStep respectively.
+   if(p.order?.kind==='abseil'){this.interruptAbseil(p);continue;} // abort clears velocity
+   if(!p.frozen){
+    const air=p.air??={vz:0,minVz:0,seconds:0};
+    air.vz=v.z*50;
    }
   }
  }

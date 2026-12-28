@@ -1,6 +1,6 @@
 import {test,expect,type Page} from '@playwright/test';
 import {writeFileSync} from 'node:fs';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stageGroveStreet} from './freeRoam';
 
 const emergency=(page:Page)=>page.evaluate(()=>(window as any).__game.state().emergency);
 
@@ -159,6 +159,39 @@ test('a fire engine finishes driving to a burned-out fire before taking the next
   return {enRoute,arrival,next:truck.fire===next&&driving.missions.get(car)?.goal.x===80};
  });
  expect(result).toEqual({enRoute:true,arrival:{mission:'cannon',spraying:0},next:true});
+});
+
+test('a responding fire engine has its own audible jet while CJ is on foot',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);await stageGroveStreet(page);
+ await expect.poll(async()=>(await emergency(page))?.ready,{timeout:30000}).toBe(true);
+ await page.evaluate(()=>{
+  const g=(window as any).__game,e=g.emergency(),w=g.weapons();
+  // Keep the crew within earshot. Only the initial road placement is staged.
+  const x=2480,z=1668,y=g.groundAt(x,z,50)+.65;
+  g.placePlayer(x+8,g.groundAt(x+8,z+5,50)+.025,z+5);
+  const fire={x:x+15,y:-z,z:g.groundAt(x+15,z,50)+.25};
+  w.fires.startFire(fire,120000,0,{nowMs:w.nowMs,random:Math.random});
+  const placement=e.emergencyPlacement;
+  e.emergencyPlacement=()=>{e.emergencyPlacement=placement;return {position:{x,y,z},heading:0};};
+  e.scriptGenerate(407,fire);
+ });
+ const spray=await page.waitForFunction(()=>{
+  const g=(window as any).__game,truck=g.emergency().cannons()[0]?.car;
+  if(!truck)return;
+  const s=g.state(),slots=s.waterCannon.slots,i=slots.findIndex((slot:any)=>slot.drawn>0&&slot.sections>8);
+  const audio=s.audio.native.waterCannon.slots[i];
+  if(!audio?.jetPosition||audio.playing<2)return;
+  const node=truck.car.frameWorldPosition('misc_a'),p=audio.jetPosition;
+  return {occupied:!!g.fleet().occupied,model:truck.modelId,playing:audio.playing,vertices:slots[i].drawn,
+   offset:Math.hypot(p.x-node.x,p.y+node.z,p.z-node.y)};
+ },undefined,{timeout:30000});
+ const sample=(await spray.jsonValue())!;
+ expect(sample).toMatchObject({occupied:false,model:407});
+ expect(sample.offset).toBeCloseTo(1.2,1);
+ console.log('Responding engine',JSON.stringify(sample));
 });
 
 // GenerateEmergencyServicesCar's fire engine (iOS dispatch trace): three ambient fires bring one with
