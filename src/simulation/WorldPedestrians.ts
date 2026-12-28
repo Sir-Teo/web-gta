@@ -69,6 +69,7 @@ import {LEFT_WEAPON} from '../weapons/leftWeapon';
 import {GUN_FLASH_START,gunFlashAlpha,stepGunFlash} from '../weapons/nativeGunFlash';
 import {armedAttack,npcTargetOptions,type ShotTarget,npcShotEnd,shotgunPelletCount,shotgunPelletFrame,shotgunPelletOffset,SHOTGUN_TYPES} from './npcGun';
 import type {DamageKind,ShotCreator} from '../weapons/WeaponSystem';
+import type {PedShotPose} from '../weapons/nativeGunshell';
 import {WALK_ROUND_PAD,routePastCoveredPoint,routeRoundObject,stepCarDoorRoute,walkRoundCar,walkRoundFootprint,type BoxFootprint,type CarDoorRoute,type V2} from '../ped/nativeWalkRoundCar';
 import {walkRoundObjectPoseChanged} from '../ped/nativeWalkRoundObject';
 import {WalkRoundBuildingRoute,buildingCollisionFacing,type V3 as NativeV3} from '../ped/nativeWalkRoundBuilding';
@@ -1012,7 +1013,7 @@ export class WorldPedestrians {
   }
  }
   /** `shooter` is the ped's id and live position (renderer frame), for the ped's own CAEPedWeaponAudioEntity. */
-  onShot?:(from:{x:number;y:number;z:number},to:{x:number;y:number;z:number},weapon:number,hit:boolean,shooter?:{id:string;position:()=>{x:number;y:number;z:number}|undefined})=>void;
+  onShot?:(from:{x:number;y:number;z:number},to:{x:number;y:number;z:number},weapon:number,hit:boolean,shooter:{id:string;position:()=>{x:number;y:number;z:number}|undefined;pose:PedShotPose})=>void;
   /** NPC instant-hit fire shares the seated-head transfer with player and script drive-by fire. */
   seatedShot?:import('../vehicle/nativeDieInCar').SeatedShot;
   /** A ped's area-effect shot (CWeapon::FireAreaEffect): the weapon, the muzzle and the point aimed at (renderer axes), and
@@ -9122,7 +9123,11 @@ export class WorldPedestrians {
      }
     }
     const shotDamage=weapon.info.damage*pellets;
-    this.onShot?.(muzzle,end,weapon.info.type,!!shot||!!tyre||!!seated,{id:`ped:${p.id}`,position:()=>p.health>0||this.people.includes(p)?{...p.actor.player.position,y:p.actor.player.position.y+1}:undefined});
+    this.onShot?.(muzzle,end,weapon.info.type,!!shot||!!tyre||!!seated,{
+     id:`ped:${p.id}`,position:()=>p.health>0||this.people.includes(p)?{...p.actor.player.position,y:p.actor.player.position.y+PED_ORIGIN_HEIGHT}:undefined,
+     pose:{origin:{...state.position,y:state.position.y+PED_ORIGIN_HEIGHT},right:{x:-Math.cos(state.heading),y:0,z:Math.sin(state.heading)},start,aim,
+      parent:()=>p.body.isValid()?{origin:{...state.position,y:state.position.y+PED_ORIGIN_HEIGHT},heading:state.heading}:undefined},
+    });
     const finish=shot&&!tyre&&!seated?this.prepareBulletImpact?.(shot,end,weapon.info.type,direction,p):undefined;let accepted=false;
     if(seated)seated.hit(seated.direct?shotDamage:weapon.info.damage,weapon.info.type);
     else if(tyre)tyre.car.burstTyre(tyre.wheel,true,'ped');

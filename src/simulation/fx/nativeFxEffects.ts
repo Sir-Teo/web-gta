@@ -73,16 +73,34 @@ export class NativeFxEffects {
   const system=this.fx.create(name,[0,0,0],matrix);if(!system)return undefined;
   system.copyParentMatrix();system.play();system.setMustCreatePrts(true);system.setConstTime(true,1);return system;
  }
+ /** CVehicle::DoPlaneGunFireFX (0x6e8364–84b0): create at the clump,
+  * reposition and restart per barrel. Plane shell ejection defaults off. */
+ planeGunFlash(current:NativeFxSystem|undefined,offset:readonly number[],matrix:FxMatrix){
+  const system=current&&!current.destroyed?current:this.fx.create('gunflash',[0,0,0],matrix);
+  if(!system)return;
+  system.setOffsetPos(offset[0],offset[1],offset[2]);
+  return system.play();
+ }
  /** CWeapon::AddGunshell: within 10 m of the camera; shotgun shells are red. */
  gunshell(position:FxVec,direction:[number,number],size:number,shotgun=false,creatorPosition:FxVec=position){
   if(!this.withinCamera(creatorPosition,100))return;
   this.statics.prt_gunshell?.addParticle(position,[direction[0],direction[1],this.random(.4,1.6)],0,shotgun?fxPrtMult(.6,.1,.1,1,size,1,1):fxPrtMult(.5,.5,.5,1,size,1,1));
  }
- /** Fx_c::TriggerGunshot (reconstructed): muzzle flash and smoke along the shot. */
- gunshot(origin:FxVec,direction:FxVec,flash:boolean){
-  const matrix=fxMatFromVec(origin,direction);
-  if(flash)this.fx.create('gunflash',matrix)?.playAndKill();
-  this.fx.create('gunsmoke',matrix)?.playAndKill();
+ /** Fx_c::TriggerGunshot (Android 0x4d7990–4d79dc) tests the muzzle against TheCamera before creating either system. */
+ gunshot(origin:FxVec,direction:FxVec,flash:boolean,parent?:FxMatrix){
+  const camera=this.camera(),dx=f(f(camera[0])-f(origin[0])),dy=f(f(camera[1])-f(origin[1])),dz=f(f(camera[2])-f(origin[2]));
+  if(f(dz*dz+f(dx*dx+f(dy*dy)))>625)return;
+  // 0x4d79e4–4d7b14: with a creator, only the emitter follows the clump.
+  // Use its inverse basis for the offset. Already emitted particles stay in world space.
+  let local:FxVec|FxMatrix;
+  if(parent){
+   const x=origin[0]-parent[9],y=origin[1]-parent[10],z=origin[2]-parent[11];
+   const dot=(i:number)=>x*parent[i]+y*parent[i+1]+z*parent[i+2];
+   local=[dot(0),dot(3),dot(6)];
+  }else local=fxMatFromVec(origin,direction);
+  const light=flash?this.fx.create('gunflash',local,parent)?.playAndKill():undefined;
+  const smoke=this.fx.create('gunsmoke',local,parent)?.playAndKill();
+  if(parent&&(light||smoke))return [light,smoke];
  }
  /** A velocity drawn from a static blueprint's own emission cone and speed, aimed along `direction`. */
  private coneVelocity(system:NativeFxSystem|undefined,direction:FxVec,speedScale=1):FxVec{

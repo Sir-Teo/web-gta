@@ -28,6 +28,19 @@ test('a side-window drive-by only shoots when the target is alongside',()=>{
  }finally{sim.dispose();}
 });
 
+test('a live street shooter resolves the seat only at the firing marker and keeps the window as the start',()=>{
+ const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+ const task=newScriptDriveBy({kind:'live',position:()=>({x:12,y:0,z:0})},40,100,true,4);
+ const riderPosition=vi.fn(()=>undefined),mountedPosition=vi.fn(()=>({x:.4,y:.2,z:-.1}));
+ const onShot=vi.fn<NonNullable<ScriptDriveByWorld['onShot']>>();
+ const world={...pointOnly,sim,cars:()=>[],hitPed:()=>false,bulletLine:()=>null,random:()=>.5,riderPosition,onShot};
+ try{
+  for(let i=0;i<120&&!task.shots;i++)stepScriptDriveBy(task,{car:{body}} as any,info,1,1/30,world,{mountedPosition});
+  expect(riderPosition).toHaveBeenCalledOnce();expect(mountedPosition).toHaveBeenCalledOnce();
+  expect(onShot.mock.calls[0][4]).toMatchObject({origin:{x:.4,y:.2,z:-.1},start:{x:1,y:.75,z:0},aim:{x:12,y:1,z:0}});
+ }finally{sim.dispose();}
+});
+
 test('a low-frequency drive-by leaves a pause between bursts before it needs a reload',()=>{
  const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed()),car={car:{body}} as any;
  const task=newScriptDriveBy({kind:'point',x:12,y:.5,z:0},40,40,true,4),weapon={...info,clip:10};
@@ -106,7 +119,8 @@ test.each([0,.75])('ped aim keeps the script matrix for sight but only an explic
  const task=newScriptDriveBy({kind:'ped',handle:42,offset:{x:offset,y:0,z:0}},40,100,true);
  const pedShotPosition=vi.fn(()=>spine),buildingSightClear=vi.fn(()=>true);
  const bulletLine=vi.fn<NonNullable<ScriptDriveByWorld['bulletLine']>>(()=>null);
- const world={sim,cars:()=>[],entityTarget:()=>({position,health:100}),pedShotPosition,buildingSightClear,hitPed:()=>false,bulletLine,random:()=>.5};
+ const onShot=vi.fn<NonNullable<ScriptDriveByWorld['onShot']>>();
+ const world={sim,cars:()=>[],entityTarget:()=>({position,health:100}),pedShotPosition,buildingSightClear,hitPed:()=>false,bulletLine,onShot,random:()=>.5};
  try{
   for(let i=0;i<60&&!task.shots;i++)stepScriptDriveBy(task,car,info,1,1/30,world,{accuracy:100});
   expect(task.shots).toBe(1);
@@ -115,6 +129,7 @@ test.each([0,.75])('ped aim keeps the script matrix for sight but only an explic
   if(offset)expect(pedShotPosition).not.toHaveBeenCalled();
   else expect(pedShotPosition).toHaveBeenCalledExactlyOnceWith(42);
   const [from,direction]=bulletLine.mock.calls[0],expected=offset?position:spine,t=(expected.z-from.z)/direction.z;
+  expect(onShot.mock.calls[0][4]).toMatchObject({start:from,aim:expected});
   expect(from.x+t*direction.x).toBeCloseTo(expected.x,6);
   expect(from.y+t*direction.y).toBeCloseTo(expected.y,6);
  }finally{sim.dispose();}
@@ -184,13 +199,15 @@ test.each([
  const bulletLine=vi.fn<NonNullable<ScriptDriveByWorld['bulletLine']>>(()=>null);
  const hit=vi.fn(),seatedShot=vi.fn<NonNullable<ScriptDriveByWorld['seatedShot']>>(()=>({t:5,victim:'rider',hit}));
  const onShot=vi.fn<NonNullable<ScriptDriveByWorld['onShot']>>();
- const world:ScriptDriveByWorld={...pointOnly,sim,cars:()=>[],hitPed:()=>false,bulletLine,seatedShot,onShot,random:()=>.5,
+ const rider={x:10.1,y:2.2,z:20};
+ const world:ScriptDriveByWorld={...pointOnly,sim,cars:()=>[],hitPed:()=>false,bulletLine,seatedShot,onShot,random:()=>.5,riderPosition:()=>rider,
   pillionFirePose:()=>({clip,matrix,boundsMin:{x:-.5,y:-1.6,z:-.6},boundsMax:{x:.5,y:1.8,z:.5}})};
  try{
   for(let i=0;i<60&&!task.shots;i++)stepScriptDriveBy(task,car,weapon,1,1/30,world,{accuracy:100});
   expect(bulletLine).toHaveBeenCalledOnce();
   const [from,direction]=bulletLine.mock.calls[0];
-  const [flash,impact]=onShot.mock.calls[0];
+  const [flash,impact,,,pose]=onShot.mock.calls[0];
+  expect(pose).toMatchObject({origin:rider,right:{x:expect.closeTo(0,6),y:0,z:expect.closeTo(-1,6)},start:from,aim});
   expect(flash.toArray()).toEqual([11,3,20]);
   [from.x,from.y,from.z].forEach((value,i)=>expect(value).toBeCloseTo(start[i],6));
   expect(seatedShot.mock.calls[0].slice(0,2)).toEqual([from,direction]);

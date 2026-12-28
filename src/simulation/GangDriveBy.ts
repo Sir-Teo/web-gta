@@ -3,6 +3,7 @@ import {healthAfter,spendPedArmour} from '../ped/damage';
 import {EVENT,TASK,type SeatedVehicleEvent} from '../ped/nativeDecisionMaker';
 import type {PopulationScriptSeat} from './CarEntry';
 import type {ShotCreator} from '../weapons/WeaponSystem';
+import type {PedShotPose} from '../weapons/nativeGunshell';
 import {sitClip} from './nativeDoor';
 import {DIE_IN_CAR_OFFSET_MS} from '../vehicle/nativeDieInCar';
 import {Quaternion,Vector3} from 'three';
@@ -57,7 +58,7 @@ export class GangDriveBy {
   private gunCache?:{asset:{model:DffModel;textures:ModelTexture[]};info:NativeWeaponInfo;reloadSeconds:number};
   private busy=false;private nextCheck=0;private disposed=false;private seconds=0;
   private lastAttack=-Infinity;
-  onShot?:(from:{x:number;y:number;z:number},to:{x:number;y:number;z:number},weapon:number,hit:boolean)=>void;
+  onShot?:(from:{x:number;y:number;z:number},to:{x:number;y:number;z:number},weapon:number,hit:boolean,pose:PedShotPose)=>void;
   seatedShot?:import('../vehicle/nativeDieInCar').SeatedShot;
   bulletLine?:import('../weapons/skinnedPedBulletLine').NpcBulletLine;
   hitPed?:import('./scriptDriveBy').ScriptDriveByWorld['hitPed'];
@@ -450,7 +451,9 @@ export class GangDriveBy {
     }};
     const seated=this.seatedShot?.(muzzle,direction,lineLength,car,shot?.collider.parent(),{distance:tyre?.t??reach,tyre:!!tyre,shooter});
     const end=muzzle.clone().addScaledVector(direction,seated?.t??tyre?.t??reach);s.shots++;s.lastShot=this.seconds;
-    this.onShot?.(muzzle,end,info.type,!!shot||!!tyre||!!seated);
+    this.onShot?.(muzzle,end,info.type,!!shot||!!tyre||!!seated,{
+     parent:car.car.body,origin:car.worldPoint(car.seatPosition(0)),right:new Vector3(1,0,0).applyQuaternion(new Quaternion().copy(q)),start:muzzle,aim,
+    });
     const finish=shot&&!tyre&&!seated?this.prepareBulletImpact?.(shot,end,info.type,direction,shooter):undefined;let accepted=false;
     if(seated)seated.hit(info.damage,info.type);
     else if(tyre)tyre.car.burstTyre(tyre.wheel,true,'ped');

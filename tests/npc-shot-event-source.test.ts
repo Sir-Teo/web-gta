@@ -17,7 +17,7 @@ function shooter(type:number,skill:1|2=1){
  const info=nativeWeaponInfo(data,type,skill)!;
  const weapon={info,reloadSeconds:nativeWeaponReloadMs(data,info)/1000};
  const view={hand:()=>hand,nodePosition:(node:Vector3)=>node.clone(),hasReaction:()=>false,playReaction:vi.fn(),update:vi.fn()};
- const ped={id:7,view,weapon,body:{handle:123},collider:{handle:456},gun:{root:{getObjectByName:()=>flash}},
+ const ped={id:7,health:100,view,weapon,body:{handle:123,isValid:()=>true},collider:{handle:456},gun:{root:{getObjectByName:()=>flash}},
   actor:{player:{position:at,heading:Math.PI/2,crouched:false}},totalAmmo:99,firingWeapon:false,shootingRate:100,
   gunAccuracy:90,gunState:{time:0,active:false,reload:0,rounds:info.clip}};
  const gunShot=vi.fn(),onShot=vi.fn(),onCameraFlash=vi.fn(),onAreaShot=vi.fn(),onProjectileShot=vi.fn();
@@ -61,7 +61,14 @@ test.each([[22,1],[23,1],[25,15],[26,15],[27,8]])('NPC %i reports one full hand-
  expect(gunShot).toHaveBeenCalledExactlyOnceWith(start,type===23,ped.id,end);
  expect(gunShot.mock.invocationCallOrder[0]).toBeLessThan(bulletLine.mock.invocationCallOrder[0]);
  expect(bulletLine).toHaveBeenCalledTimes(rays);
- expect(onShot).toHaveBeenCalledExactlyOnceWith(flash,expect.any(Vector3),type,true,expect.anything());
+ expect(onShot).toHaveBeenCalledExactlyOnceWith(flash,expect.any(Vector3),type,true,{
+  id:'ped:7',position:expect.any(Function),pose:{parent:expect.any(Function),origin:{x:10,y:3,z:30},right:{x:expect.closeTo(0,6),y:0,z:1},start,aim:{x:10,y:3,z:18}},
+ });
+ // The sound follows the shooter, but the pose stays at the firing marker.
+ ped.actor.player.position={...at,x:11};
+ expect(onShot.mock.calls[0][4].position()).toEqual({x:11,y:3,z:30});
+ expect(onShot.mock.calls[0][4].pose.origin.x).toBe(10);
+ expect(onShot.mock.calls[0][4].pose.parent()).toEqual({origin:{x:11,y:3,z:30},heading:Math.PI/2});
  expect(onShot.mock.calls[0][1].distanceTo(flash)).toBeCloseTo(2);
 });
 

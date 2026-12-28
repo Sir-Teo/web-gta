@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import {Vector3} from 'three';
+import {Quaternion,Vector3} from 'three';
 import {canLeanOut,driveByRayOrigin,pillionClips,pillionDriveByClip,scriptDriveByCarClip,type DriveByFace,type DriveByFirePose,type DriveBySide,type PillionDriveByClip} from './passengerDriveBy';
 export {pillionDriveByClip,isPillionDriveByClip,scriptDriveByCarClip} from './passengerDriveBy';
 import {npcShotEnd,stepMountedNpcGun,type NpcGunState} from './npcGun';
@@ -8,6 +8,7 @@ import {killPedDeadlineMs} from './nativeScriptedPedTasks';
 import {bulletTyreHit,pushShotVehicle} from '../weapons/bulletVehicle';
 import type {SeatedShot} from '../vehicle/nativeDieInCar';
 import type {NpcBulletShooter} from '../weapons/skinnedPedBulletLine';
+import type {PedShotPose} from '../weapons/nativeGunshell';
 import type {NativeWeaponInfo} from '../weapons/weaponData';
 import type {Vec3} from '../core/math';
 import type {Simulation} from './Simulation';
@@ -65,7 +66,7 @@ export interface ScriptDriveByWorld {
  friendlyWithPlayer?:(shooter:NonNullable<Parameters<SeatedShot>[5]>['shooter'])=>boolean;
  bulletLine?:import('../weapons/skinnedPedBulletLine').NpcBulletLine;
  prepareBulletImpact?:import('../weapons/skinnedPedBulletLine').NpcBulletImpact;
- onShot?:(from:Vector3,to:Vector3,weapon:number,hit:boolean)=>void;
+ onShot?:(from:Vector3,to:Vector3,weapon:number,hit:boolean,pose:PedShotPose)=>void;
  /** CheckForShootingVehicleOccupant for a line whose first hit is `hitBody`: the occupant of that car whose head sphere
   * the line enters within `range`, how far along, and the hit to apply to it. `own` is the shooter's car. */
  seatedShot?:SeatedShot;
@@ -184,7 +185,7 @@ export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar|WorldBike,info:Na
  const heading=Math.atan2(2*(q.w*q.y+q.x*q.z),1-2*(q.x*q.x+q.y*q.y));
  const right={x:Math.cos(heading),z:-Math.sin(heading)},side=d.side==='right'?1:-1;
  const window=new Vector3(p.x+right.x*side,p.y+.75,p.z+right.z*side);
- const live=d.target.kind==='live',origin=live?window:world.riderPosition?.(shooter)??p;
+ const live=d.target.kind==='live',rider=live?undefined:world.riderPosition?.(shooter),origin=live?window:rider??p;
  const f=Math.fround,dx=aim.x-origin.x,dy=aim.y-origin.y,dz=aim.z-origin.z;
  const dist=live?Math.hypot(dx,dy,dz):f(Math.hypot(f(dx),f(dy),f(dz)));
  let clear=true;
@@ -268,6 +269,9 @@ export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar|WorldBike,info:Na
   const source=pillion?driveByRayOrigin(muzzle,aim,p,q,pillion,pillion.clip==='pass_driveby_lhs'||pillion.clip==='pass_driveby_rhs',
    pillion.clip==='pass_driveby_lhs'||pillion.clip==='pass_driveby_bwd')
    :carPose?driveByRayOrigin(muzzle,aim,p,q,carPose,lateral,d.aimSide==='left'||d.aimSide==='back'):muzzle;
+  // Live targets use the window for range. The shell still belongs to the seated shooter.
+  const shotPose:PedShotPose={parent:body,origin:(live?world.riderPosition?.(shooter):rider)??shooter?.mountedPosition?.()??p,
+   right:new Vector3(1,0,0).applyQuaternion(new Quaternion().copy(q)),start:source,aim:shotAim};
   const targetSpeed=entity?.targetSpeed;
   const endPoint=npcShotEnd(source,shotAim,info,shooter?.accuracy??60,{
    rangeMultiplier:entity?.rayRangeMultiplier,targetIsPlayer:targetSpeed!==undefined,targetSpeed,
@@ -279,11 +283,11 @@ export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar|WorldBike,info:Na
   // A line whose first hit is a car may hand the hit on to one of its occupants, along the whole line.
   const seated=world.seatedShot?.(source,direction,lineLength,car,shot?.collider.parent(),{distance:tyre?.t??reach,tyre:!!tyre,shooter});
   if(seated&&seated.t<=lineLength){
-   const at=source.clone().addScaledVector(direction,seated.t);d.shots++;world.onShot?.(muzzle,at,info.type,true);seated.hit(info.damage,info.type);
+   const at=source.clone().addScaledVector(direction,seated.t);d.shots++;world.onShot?.(muzzle,at,info.type,true,shotPose);seated.hit(info.damage,info.type);
    return;
   }
   const end=source.clone().addScaledVector(direction,tyre?tyre.t:reach);d.shots++;
-  world.onShot?.(muzzle,end,info.type,!!shot||!!tyre);
+  world.onShot?.(muzzle,end,info.type,!!shot||!!tyre,shotPose);
   const finish=shot&&!tyre?world.prepareBulletImpact?.(shot,end,info.type,direction,shooter):undefined;let accepted=false;
   if(tyre)tyre.car.burstTyre(tyre.wheel,true,'ped');
   else if(shot?.collider.handle===world.sim.playerCollider.handle)accepted=world.canDamagePlayer?.(shooter,info.type)!==false&&world.sim.damagePlayer(info.damage,false,{weapon:info.type,from:{x:muzzle.x,z:muzzle.z},piece:shot.pedPiece,friendly:world.friendlyWithPlayer?.(shooter)},shooter&&{ped:shooter.damageSource??shooter});

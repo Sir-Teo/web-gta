@@ -98,6 +98,8 @@ import {firstPersonMode,firstPersonHitWithinRange,isRocketMode,usesTargetingButt
 import {gameFrameUseGun,stepNativeUseGun,stepNativeUseGunAim} from './nativeUseGunStep';
 import {areaWeaponAim,type AreaAimOptions} from './nativeAreaAim';
 import {GUN_FLASH_START,stepGunFlash} from './nativeGunFlash';
+import {NativeMuzzleLights} from './nativeMuzzleLights';
+import type {PedShotPose} from './nativeGunshell';
 /** How far the player's aimed rounds carry. AUTHORED: weapon.dat's range (30 to 45 units for the pistols and SMGs)
  * ended the crosshair's line and the round short of a target across a street, so a man plainly under the crosshair
  * could not be hit, and the line from the muzzle was drawn to the crosshair's point at that range rather than to the
@@ -325,6 +327,9 @@ export class WeaponSystem {
  lastHand:'right'|'left'='right';
  get leftHand(){return this.lastHand==='left';}
  readonly gunFlash={right:0,left:0};
+ private readonly muzzleLights=new NativeMuzzleLights();
+ get pointLights(){return this.muzzleLights.pointLights;}
+ clearMuzzleLights(){this.muzzleLights.clear();}
  private gunFrameElapsed=0;
  clearGunFlash(){this.gunFlash.right=this.gunFlash.left=0;}
  private gunTask?:{info:NativeWeaponInfo;crouched:boolean;time:number;shot?:ShotCamera;settling?:boolean;alreadyFired?:boolean};
@@ -580,6 +585,7 @@ export class WeaponSystem {
  /** FireOneInstantHitRound: anonymous WEAPON_UZI_DRIVEBY damage to living peds, MICRO_UZI to vehicles.
   * No held-weapon ammo, player crime/skill credit, gunshot particles or DoBulletImpact blood. */
  fireInstantHitRound(from:Vec3,to:Vec3,intensity:number){
+  this.muzzleLights.round(from);
   const direction=new Vector3(to.x-from.x,to.y-from.y,to.z-from.z),range=direction.length();if(!(range>0&&Number.isFinite(range)))return;
   // Android FireOneInstantHitRound (0x7013b4–0x7013ec) checks see-through surfaces.
   // Ordinary weapon traces use the separate shoot-through flag.
@@ -603,7 +609,14 @@ export class WeaponSystem {
    else{const dot=direction.x*hit.normal.x+direction.y*hit.normal.y+direction.z*hit.normal.z;if(dot<0)this.onBulletHit?.(hit,end,Math.asin(Math.max(-1,Math.min(1,-dot)))*180/Math.PI,vehicle);}
   }
  }
- npcShot(from:Vec3,to:Vec3,weapon=22,hit=true){this.tracer(from,to,'ped',.09);if(hit)this.effect('impact',to);this.fx?.gunshot(from,normalize(add(to,from,-1)),weapon,false);}
+ npcShot(from:Vec3,to:Vec3,weapon=22,hit=true,pose?:PedShotPose){
+  const loop=this.native&&nativeWeaponInfo(this.native,weapon,1)?.loop;
+  if(this.muzzleLights.instantHit(weapon,from,loop)&&this.fx){
+   const direction=normalize(add(pose?.aim??to,pose?.start??from,-1));
+   this.fx.gunshot(from,direction,weapon,false,pose?{ped:pose}:undefined);
+  }
+  this.tracer(from,to,'ped',.09);if(hit)this.effect('impact',to);
+ }
  /** Native FX (effects.fxp); the sphere effects remain as the fallback while it loads or when it is unavailable. */
  fx?:WeaponFxHost;
   constructor(readonly sim:Simulation,private pedestrians:()=>({damageCollider(handle:number,damage:number,direction:{x:number;z:number},kind?:DamageKind,hit?:{weapon?:number;point?:Vec3;piece?:number;noSource?:boolean;byPlayer?:boolean;sourcePed?:Pedestrian;aimed?:boolean}):boolean|PedestrianVictim}&Pick<WorldPedestrians,'targets'|'frighten'>&Partial<Pick<WorldPedestrians,'stealthTarget'|'stealthKill'|'gunShot'|'pedPosition'|'scanPeds'|'projectilePedSource'|'projectilePedOrigin'|'bulletLine'|'bulletImpact'|'bodyHandles'|'trainsSkill'|'instantHitRound'|'driveByAimCandidates'|'groundMeleeTarget'|'standingMeleeHeading'|'canPistolWhip'|'meleePedContacts'>>)|undefined,private fleet:()=>(Pick<WorldFleet,'cars'|'boats'>&Partial<Pick<WorldFleet,'planes'|'bikes'|'trains'|'useDetonator'|'vehicleSlot'>>)|undefined){}
@@ -1020,7 +1033,8 @@ export class WeaponSystem {
    this.pedestrians()?.gunShot?.(source,false);
    this.onCrime?.(CRIME.fireWeapon,'player');
    if(info&&(w.kind==='bullet'||w.kind==='shotgun'))
-    return this.fireInstantHit(w,info,source,resolved,vehicle.body,info.weaponRange);
+    return this.fireInstantHit(w,info,source,resolved,vehicle.body,info.weaponRange,'driveBy');
+  this.muzzleLights.round(source);
   const hit=this.ray(source,resolved,range,vehicle.body),end=add(source,resolved,hit?.timeOfImpact??range);
   this.tracer(source,end,'player',.065);
   if(hit){this.effect('impact',end);if(this.damage(hit.collider.handle,w.damage,resolved,false,'bullet',{weapon:w.id,point:end})&&this.hitTrains)this.onHit?.(w.id);}
@@ -1236,7 +1250,9 @@ export class WeaponSystem {
    const [x,y,z]=plane.gunPosition?.(cycle)??planeGunPosition(plane.modelId,cycle),velocity=plane.body.linvel();
    const from=new Vector3(i===0?x:-x,z,-y).applyQuaternion(q).add(position).addScaledVector(new Vector3(velocity.x,velocity.y,velocity.z),this.planeGunStepSeconds);
    const direction=new Vector3(0,0,-1).applyQuaternion(q);
-   this.fireMountedGun(plane.body,from,direction,weapon,byPlayer,undefined,plane.occupied,plane);
+   this.muzzleLights.aircraft(from);
+   const barrel=cycle*2+i;
+   this.fireMountedGun(plane.body,from,direction,weapon,byPlayer,{aircraft:{plane,barrel,offset:[i===0?x:-x,y,z]}},plane.occupied,plane);
   }
  }
  /** Player-status Predator guns; independent of the driver's drive-by permission and inventory. */
@@ -1299,7 +1315,13 @@ export class WeaponSystem {
   const c=bounds?.center??[0,0,0],center={x:matrix.position.x+matrix.right.x*c[0]+matrix.forward.x*c[1]+matrix.up.x*c[2],y:matrix.position.z+matrix.right.z*c[0]+matrix.forward.z*c[1]+matrix.up.z*c[2],z:-(matrix.position.y+matrix.right.y*c[0]+matrix.forward.y*c[1]+matrix.up.y*c[2])};
   const aircraft=byPlayer&&'modelId' in vehicle&&typeof vehicle.modelId==='number'&&'helicopter' in vehicle&&typeof vehicle.helicopter==='boolean'
    ?{modelId:vehicle.modelId,helicopter:vehicle.helicopter}:undefined;
-  this.fireMountedGun(body,from,direction,38,byPlayer,{shell:{direction:[0,Math.fround(.1)],size:Math.fround(.025),creator:{position:{x:matrix.position.x,y:matrix.position.z,z:-matrix.position.y},center,radius:bounds?.radius??0}}},byPlayer&&(vehicle as {occupied?:boolean}).occupied===true,aircraft);
+  // 0541 fires an ordinary minigun round and independently ejects a small shell.
+  const flash=this.muzzleLights.instantHit(38,from,this.inventory.info(38)?.loop);
+  const creator={position:{x:matrix.position.x,y:matrix.position.z,z:-matrix.position.y},center,radius:bounds?.radius??0};
+  this.fireMountedGun(body,from,direction,38,byPlayer,{
+   hunter:{body,flash,forward:matrix.forward,right:matrix.right},
+   shell:{direction:[0,Math.fround(.1)],size:Math.fround(.025),creator},
+  },byPlayer&&(vehicle as {occupied?:boolean}).occupied===true,aircraft);
   this.vehicleGunTimes.set(vehicle,nowMs>>>0);this.aircraftShots++;this.onSound?.('fire',38,from,'aircraft');return true;
  }
 
@@ -1637,8 +1659,10 @@ export class WeaponSystem {
    return fired;
   }
   if(['bullet','shotgun'].includes(w.kind)){
-   if(!this.cameraRound(w.id)&&!(this.firstPerson==='m16'&&w.kind==='bullet'))
+   if(!this.cameraRound(w.id)&&!(this.firstPerson==='m16'&&w.kind==='bullet')){
+    this.muzzleLights.instantHit(w.id,source);
     this.pedestrians()?.gunShot?.(source,w.id===23,undefined,add(source,direction,range));
+   }
    const right=normalize({x:-direction.z,y:0,z:direction.x}),up=normalize({x:-direction.y*direction.x,y:direction.x**2+direction.z**2,z:-direction.y*direction.z});
    for(let i=0;i<w.pellets;i++){const angle=i*2.399963+(this.inventory.shots%11)*.3,r=w.spread*(1-this.inventory.proficiency*.25)*(w.pellets>1?Math.sqrt((i+.5)/w.pellets):this.aiming?.2:1),dir=normalize(add(add(direction,right,Math.cos(angle)*r),up,Math.sin(angle)*r));const hit=this.ray(source,dir,w.range,shotBody),end=add(source,dir,hit?.timeOfImpact??w.range);this.tracer(source,end,'player',.065);if(hit){this.effect('impact',end);if(this.damage(hit.collider.handle,w.damage,dir,false,'bullet',{weapon:w.id,point:end})&&this.hitTrains)this.onHit?.(w.id);}}
    return true;
@@ -1808,11 +1832,22 @@ export class WeaponSystem {
   * point-blank player shot and SetUpPelletCol pellets counted against the first victim. */
  private fireInstantHit(w:WeaponDefinition,info:NativeWeaponInfo,source:Vec3,aim:Vec3,exclude?:RAPIER.RigidBody,reach=info.weaponRange,path:'onFoot'|'driveBy'|'mounted'|'passenger'='onFoot',event?:PlayerShotLine){
   const muzzle=event?.muzzle??source;
+  // The FX direction precedes the free-aim spread applied to the hearing ray.
+  const fxDirection=event&&this.fx?normalize(add(event.end,event.start,-1)):aim;
   // The player's shot shakes his pad (StartShake_Distance at the player, 240 ms at 128).
   if(path!=='mounted')this.onPadShake?.(240,128,source);
   const shotgun=w.id===25||w.id===26||w.id===27,direction=path==='onFoot'?this.aimSpread(aim,info,event):aim,hit=this.ray(source,direction,reach,exclude),end=add(source,direction,hit?.timeOfImpact??reach);
   // One hearing/whizz pair per round (0x6faaa4 and 0x6faad8), before impacts and pellets.
   if(event)this.pedestrians()?.gunShot?.(event.start,w.id===23,undefined,event.end);
+  // FireInstantHitFromCar2 supplies its own light. FireM16_1stPerson skips both effects.
+  if(path==='driveBy')this.muzzleLights.round(muzzle);
+  else if(path!=='mounted'&&this.muzzleLights.instantHit(w.id,muzzle,info.loop)&&this.fx){
+   const heading=this.sim.player.heading;
+   const right=path==='passenger'&&exclude?new Vector3(1,0,0).applyQuaternion(new Quaternion().copy(exclude.rotation())):
+    {x:-Math.cos(heading),y:0,z:Math.sin(heading)};
+   const parent=path==='passenger'?exclude:this.playerGunParent;
+   this.fx.gunshot(muzzle,fxDirection,w.id,false,{ped:{origin:this.playerOrigin(),right,parent}});
+  }
   const direct=this.onSeatedShot||this.onAttachedShot?this.directRiderHit(source,direction,hit?.timeOfImpact??reach,exclude):undefined;
   const tyre=this.tyreHit(source,direction,direct?.t??hit?.timeOfImpact??reach,exclude,direct?undefined:hit?.collider.handle);
   const seated=!tyre&&!direct&&this.onSeatedShot&&hit?this.seatedHit(source,direction,reach,hit.collider.parent(),exclude):undefined;
@@ -1826,12 +1861,12 @@ export class WeaponSystem {
     this.nonBikeVehicle(target?.target.car.car.body.handle??hit?.collider.parent()?.handle,target?.target);
    if(!firstPersonHitWithinRange(path==='mounted'?this.firstPerson:undefined,info.weaponRange,source,at,vehicle)){
     this.tracer(muzzle,add(source,direction,reach),'player',.065);
-    this.fx?.gunshot(muzzle,direction,w.id,false);return true;
+    return true;
    }
   }
   if(tyre){
    // DoBulletImpact on a wheel piece: BurstTyre instead of vehicle damage.
-   const at=add(source,direction,tyre.t);this.tracer(muzzle,at,'player',.065);this.fx?.gunshot(muzzle,direction,w.id,false);this.effect('impact',at);
+   const at=add(source,direction,tyre.t);this.tracer(muzzle,at,'player',.065);this.effect('impact',at);
    const trains=vehicleTrainsSkill(tyre.car);
    const burst=tyre.car.burstTyre(tyre.wheel,true,'player');
    if(lockTraining??(burst&&trains))this.onHit?.(w.id);
@@ -1857,7 +1892,7 @@ export class WeaponSystem {
      return !tyre&&!!ped&&this.seatKey(ped.target)===this.seatKey(direct.target);
     });
    }else this.tracer(muzzle,at,'player',.065);
-   this.fx?.gunshot(muzzle,direction,w.id,false);this.effect('impact',at);
+   this.effect('impact',at);
    if(pellets){
     const damage=pointBlankDamage(w.id,muzzle,direct.target,pellets*info.damage);
     this.reportPedBulletHit(at,direct.normal,direction);
@@ -1869,7 +1904,7 @@ export class WeaponSystem {
   // A line whose first hit is a car may hand the hit on to one of its occupants (CheckForShootingVehicleOccupant): the
   // nearest head sphere along the whole line, whatever bodywork lies before it.
   if(seated){
-   const at=add(source,direction,seated.t);this.tracer(muzzle,at,'player',.065);this.fx?.gunshot(muzzle,direction,w.id,false);this.effect('impact',at);
+   const at=add(source,direction,seated.t);this.tracer(muzzle,at,'player',.065);this.effect('impact',at);
    const head=seatedHeadPoint(seated.target),center={x:head.x,y:head.y+OCCUPANT_HEAD_LIFT,z:head.z},normal=normalize(add(at,center,-1));
    // Occupant transfer precedes SetUpPelletCol (0x6fb514–530, 0x6faf2c–58). Count only contacts on
    // that occupant, approximating its shape with the transfer sphere if no skinned spheres are available.
@@ -1884,7 +1919,7 @@ export class WeaponSystem {
    return true;
   }
   if(!shotgun){
-   this.tracer(muzzle,end,'player',.065);this.fx?.gunshot(muzzle,direction,w.id,false);if(!hit)return true;this.effect('impact',end);
+   this.tracer(muzzle,end,'player',.065);if(!hit)return true;this.effect('impact',end);
    const target=this.pedestrians()?.targets(true,'origin').find(t=>t.handle===hit.collider.handle);
    const blood=this.hitFx(hit,end,8,w.id,direction,{lockTraining});this.pushShotVehicle(hit,end,w.id);
    const accepted=this.damage(hit.collider.handle,pointBlankDamage(w.id,muzzle,target,info.damage),direction,false,'bullet',{weapon:w.id,point:end,piece:hit.pedPiece});blood?.(accepted);
@@ -1895,7 +1930,6 @@ export class WeaponSystem {
    if(i<8)this.tracer(muzzle,stop,'player',.065);
    return !!pellet&&!!hit&&pellet.collider.handle===hit.collider.handle;
   });
-  this.fx?.gunshot(muzzle,direction,w.id,false);
   // Only the sawn-off can receive the point-blank bonus among shotguns.
   const victim=w.id===26&&hit?this.pedestrians()?.targets(true,'origin').find(t=>t.handle===hit.collider.handle):undefined;
   if(hit){
@@ -1999,6 +2033,7 @@ export class WeaponSystem {
  readonly fires=new NativeFireManager();
  /** Milliseconds of simulated time, for fire burn times. */
  private nowMs=0;
+ private readonly playerGunParent=()=>({origin:this.playerOrigin(),heading:this.sim.player.heading});
  /** CProjectileInfo::m_pCreator's position: the player's, or the thrower's body. */
  private playerOrigin():Vec3{
   const p=this.sim.player.position;
@@ -2392,6 +2427,7 @@ export class WeaponSystem {
   this.lock=vehicle?{handle:vehicle.collider(0).handle,position:{...vehicle.translation()}}:undefined;
  }
   tick(dt:number,camera?:ShotCamera,driveByTimeMs?:number,gameFrameDue=true,canFireOnFoot=true,gameFrame=0){
+   this.muzzleLights.advance(dt);
    const gunFrameDt=this.gunFrameElapsed+dt;
    this.gunFrameElapsed=gameFrameDue?0:gunFrameDt;
    if(gameFrameDue){
@@ -2543,5 +2579,5 @@ export class WeaponSystem {
    kind==='molotov'?EXPLOSION_TYPE.molotov:EXPLOSION_TYPE.grenade;
   this.explode(p.position,type,undefined,this.projectileCreator(p.byPlayer,p.owner));
  }
- dispose(){this.bullets=[];this.projectiles=[];this.effects=[];this.shots=[];this.fires.clear();this.explosionSlots.clear();}
+ dispose(){this.clearMuzzleLights();this.bullets=[];this.projectiles=[];this.effects=[];this.shots=[];this.fires.clear();this.explosionSlots.clear();}
 }

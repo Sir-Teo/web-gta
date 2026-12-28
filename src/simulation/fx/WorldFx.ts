@@ -6,6 +6,8 @@ import {decodeNamedTextures} from '../../assets/modelTextures';
 import {nativeTexture} from '../../assets/nativeTexture';
 import type {SurfaceInfoRecord} from '../../assets/surfaceInfo';
 import type {Vec3} from '../../core/math';
+import {nativeGunshell,type PedShotPose} from '../../weapons/nativeGunshell';
+import {PED_BOUND_RADIUS} from '../../ped/nativePedScanner';
 import type {NativeWeather} from '../../world/nativeWeather';
 import {NativeFxRenderer} from '../../render/NativeFxRenderer';
 import type {Simulation} from '../Simulation';
@@ -41,13 +43,18 @@ export function waterEntrySplash(wasWet:boolean,grounded:boolean,depth:number|un
 }
 /** A weapon/world hit the FX layer turns into CWeapon::DoBulletImpact particles. */
 export interface FxHit {point:Vec3;normal:Vec3;collider:number;featureType?:number;featureId?:number;ped?:{head:boolean;dead:boolean;light?:number};vehicle?:boolean}
+/** Aircraft hard points and the scripted Hunter's basis use native axes. */
+type GunshotFxOptions={ped:Pick<PedShotPose,'origin'|'right'|'parent'>}|{aircraft:{plane:WorldPlane;barrel:number;offset:readonly number[]}}|{
+ shell:{direction:[number,number];size:number;creator:{position:Vec3;center:Vec3;radius:number}};
+ hunter?:{body:RAPIER.RigidBody;flash:boolean;forward:Vec3;right:Vec3};
+};
 /** The WeaponSystem's view of the native FX layer (browser coordinates). */
 export interface WeaponFxHost {
  readonly ready:boolean;
  isShootThrough?(hit:Pick<RAPIER.RayColliderIntersection,'collider'|'featureType'|'featureId'>):boolean;
  isSeeThrough?(hit:Pick<RAPIER.RayColliderIntersection,'collider'|'featureType'|'featureId'>):boolean;
  explosion(type:number,position:Vec3):boolean|void;
- gunshot(origin:Vec3,direction:Vec3,weapon:number,flash:boolean,options?:{shell:{direction:[number,number];size:number;creator:{position:Vec3;center:Vec3;radius:number}}}):void;
+ gunshot(origin:Vec3,direction:Vec3,weapon:number,flash:boolean,options?:GunshotFxOptions):void;
  bulletHit(hit:FxHit,amount:number):void;
  areaEffect(weapon:number,origin:Vec3,direction:Vec3):void;
 }
@@ -59,6 +66,17 @@ function vehicleMatrix(out:FxMatrix,body:RAPIER.RigidBody,p=body.translation()){
  const m=nativeMatrixOf(body.rotation(),p);
  out.set(m.right);out.set(m.forward,3);out.set(m.up,6);out.set(m.position,9);
 }
+type ShotParent=NonNullable<PedShotPose['parent']>;
+function shotMatrix(out:FxMatrix,parent:ShotParent){
+ if(typeof parent!=='function'){
+  if(!parent.isValid())return false;
+  vehicleMatrix(out,parent);return true;
+ }
+ const pose=parent();if(!pose)return false;
+ const {origin,heading}=pose,c=Math.cos(heading),s=Math.sin(heading);
+ out.set([-c,-s,0,s,-c,0,0,0,1,origin.x,-origin.z,origin.y]);
+ return true;
+}
 // FxSystem_c::DoFxAudio (Android 0x4e19a0–0x4e1c9c), keyed by the loaded system name.
 const fireEvents=new Map<string,FireAudioEvent>([
  ['fire',130],['fire_med',131],['fire_large',132],['fire_car',133],['fire_bike',134],['Flame',135],['molotov_flame',136],
@@ -69,8 +87,8 @@ function audioSource(system:NativeFxSystem){
  return {position:{x:m[9],y:m[10],z:m[11]},state} as const;
 }
 interface BoatFx {fire?:NativeFxSystem;matrix:Float64Array;propellers:{system?:NativeFxSystem;matrix:Float64Array}[]}
-/** Per-ejector damage systems for one airframe. */
-interface PlaneDamage {matrix:Float64Array;systems:{overheat?:NativeFxSystem;fire?:NativeFxSystem}[]}
+/** Damage ejectors and reusable barrel flashes share the airframe's transform. */
+interface PlaneFx {matrix:Float64Array;systems:{overheat?:NativeFxSystem;fire?:NativeFxSystem}[];flashes?:(NativeFxSystem|undefined)[]}
 interface FuelBurst {bursts:ReturnType<NativeFxEffects['fuelBursts']>;timer:number}
 /** Damaged-aircraft smoke bands (per-engine ejectors): smoke below 65% health,
  * fire at or below 25%, in the car's 250–650 overheat window. */
@@ -194,16 +212,57 @@ export class WorldFx implements WeaponFxHost {
   smoke:(position:FxVec,velocity:FxVec)=>{this.effects?.statics.prt_smokeII_3_expand?.addParticle(position,velocity,0,fxPrtMult(1,1,1,.1,.3,0,.15));},
   sparks:(position:FxVec,amount:number)=>{this.effects?.sparks(position,[0,0,1],2,amount,[0,0,0],SPARK.spark,.4,1);},
  };
- gunshot(origin:Vec3,direction:Vec3,weapon:number,flash:boolean,options?:Parameters<WeaponFxHost['gunshot']>[4]){
-  const effects=this.effects;if(!effects)return;const d=toNative(direction);
-  effects.gunshot(toNative(origin),d,flash);
-  // CWeapon::AddGunshell: the casing leaves to the right of the shot.
-  if(options?.shell){
-   const shell=options.shell,c=shell.creator;
-   if(this.visible(c.center.x,c.center.y,c.center.z,c.radius))effects.gunshell(toNative(origin),shell.direction,shell.size,false,toNative(c.position));return;
+ private shotParents=new Map<ShotParent,{matrix:FxMatrix;systems:Set<NativeFxSystem>}>();
+ private triggerGunshot(muzzle:FxVec,direction:FxVec,flash:boolean,parent?:ShotParent){
+  const effects=this.effects!;
+  if(!parent){effects.gunshot(muzzle,direction,flash);return;}
+  let entry=this.shotParents.get(parent);
+  const matrix=entry?.matrix??new Float64Array(12);
+  if(!shotMatrix(matrix,parent))return;
+  const systems=effects.gunshot(muzzle,direction,flash,matrix);
+  if(!systems)return;
+  if(!entry){entry={matrix,systems:new Set()};this.shotParents.set(parent,entry);}
+  for(const s of systems)if(s)entry.systems.add(s);
+ }
+ private updateShotParents(){
+  for(const [parent,{matrix,systems}] of this.shotParents){
+   for(const s of systems)if(s.destroyed||s.playStatus===FX_PLAY.stopped)systems.delete(s);
+   if(!systems.size||!shotMatrix(matrix,parent)){
+    // Stop new births if the creator is gone. Existing particles drain normally.
+    for(const s of systems)s.kill();
+    this.shotParents.delete(parent);
+   }
   }
-  const side=Math.hypot(d[0],d[1])>1e-4?[d[1]/Math.hypot(d[0],d[1]),-d[0]/Math.hypot(d[0],d[1])]:[1,0];
-  if(weapon>=22&&weapon<=34||weapon===38)effects.gunshell(toNative(origin),[side[0]*.6,side[1]*.6],weapon===38?.5:.1,weapon>=25&&weapon<=27);
+ }
+ gunshot(origin:Vec3,direction:Vec3,weapon:number,flash:boolean,options?:GunshotFxOptions){
+  const effects=this.effects;if(!effects)return;
+  if(options&&'aircraft' in options){
+   const {plane,barrel,offset}=options.aircraft,state=this.aircraftFx(plane),flashes=state.flashes??=[];
+   vehicleMatrix(state.matrix,plane.body);
+   flashes[barrel]=effects.planeGunFlash(flashes[barrel],offset,state.matrix);
+   return;
+  }
+  const muzzle=toNative(origin),d=toNative(direction);
+  if(options&&'shell' in options){
+   const {shell,hunter}=options,c=shell.creator;
+   if(!hunter||hunter.flash)this.triggerGunshot(muzzle,d,flash,hunter?.body);
+   if(!this.visible(c.center.x,c.center.y,c.center.z,c.radius))return;
+   const creator=toNative(c.position);
+   // 0541: FireInstantHit's alternate minigun shell precedes the explicit
+   // small shell at 0x429274, which also ejects on the dark shot.
+   if(hunter?.flash){
+    const {forward,right}=hunter,casing=nativeGunshell(weapon,muzzle,[forward.x,forward.y,forward.z]);
+    effects.gunshell(casing.position,[right.x,right.y],casing.size,casing.red,creator);
+   }
+   effects.gunshell(muzzle,shell.direction,shell.size,false,creator);
+   return;
+  }
+  this.triggerGunshot(muzzle,d,flash,options?.ped.parent);
+  // AddGunshell checks the creator's visibility and distance, independently of smoke.
+  const ped=options?.ped,p=ped?.origin??origin;
+  if(!this.visible(p.x,p.y,p.z,PED_BOUND_RADIUS))return;
+  const right=ped?.right??{x:-direction.z,z:direction.x},casing=nativeGunshell(weapon,muzzle,d);
+  effects.gunshell(casing.position,[right.x,-right.z],casing.size,casing.red,toNative(p));
  }
  /** SurfaceInfos_c::IsShootThrough for a ray hit's collision face: CWorld::ProcessLineOfSight with doShootThroughCheck,
   * as every bullet line test passes it, skips such faces (chain-link fences, scaffold poles, see-through cloth). */
@@ -323,7 +382,12 @@ export class WorldFx implements WeaponFxHost {
   }
  }
   private dust=new Map<WorldPlane,{system?:NativeFxSystem;timeConst:number}>();
-  private planeDamage=new Map<WorldPlane,PlaneDamage>();
+ private planes=new Map<WorldPlane,PlaneFx>();
+ private aircraftFx(plane:WorldPlane){
+  let state=this.planes.get(plane);
+  if(!state){state={matrix:new Float64Array(12),systems:[]};this.planes.set(plane,state);}
+  return state;
+ }
  /** Helicopters (and the Hydra hovering) run DoHeliDustEffect; rotor speed follows the browser throttle. */
  private updateAircraft(planes:Iterable<WorldPlane>){
   const effects=this.effects!,live=new Set<WorldPlane>();
@@ -347,11 +411,8 @@ export class WorldFx implements WeaponFxHost {
      effects.statics.prt_smoke_huge?.addParticle([p.x+r(-w,w),-p.z+r(-w,w),p.y],[r(-s,s),r(-s,s),r(0,rc?.4:1)],0,rc?fxPrtMult(0,0,.15,.4,.3,1,.3):fxPrtMult(0,0,0,.4,1,1,.3));
     }
     // Damaged-aircraft smoke from the engine ejectors (one system per ejector).
-    let damage=this.planeDamage.get(plane);if(!damage){damage={matrix:new Float64Array(12),systems:[]};this.planeDamage.set(plane,damage);}
-    const body=plane.body,bp=body.translation(),bq=new THREE.Quaternion(body.rotation().x,body.rotation().y,body.rotation().z,body.rotation().w);
-    const baxis=(x:number,y:number,z:number)=>new THREE.Vector3(x,z,-y).applyQuaternion(bq);
-    const br=baxis(1,0,0),bf=baxis(0,1,0),bu=baxis(0,0,1);
-    damage.matrix.set([br.x,-br.z,br.y,bf.x,-bf.z,bf.y,bu.x,-bu.z,bu.y,bp.x,-bp.z,bp.y]);
+    const damage=this.aircraftFx(plane),body=plane.body;
+    vehicleMatrix(damage.matrix,body,p);
     const bv=body.linvel(),bvel:FxVec=[bv.x,-bv.z,bv.y],ejectors=plane.engineEjectors?.()??[{x:0,y:0,z:0}];
     while(damage.systems.length<ejectors.length)damage.systems.push({});
     damage.systems.length=ejectors.length;
@@ -363,7 +424,11 @@ export class WorldFx implements WeaponFxHost {
     });
    }
    for(const [plane,state] of this.dust)if(!live.has(plane)){state.system?.kill();this.dust.delete(plane);}
-   for(const [plane,state] of this.planeDamage)if(!live.has(plane)){for(const s of state.systems){s.overheat?.kill();s.fire?.kill();}this.planeDamage.delete(plane);}
+   for(const [plane,state] of this.planes)if(!live.has(plane)){
+    for(const s of state.systems){s.overheat?.kill();s.fire?.kill();}
+    state.flashes?.forEach(flash=>flash?.kill());
+    this.planes.delete(plane);
+   }
   }
   /** Boat spray, stern spray, wake ribbon support and CBoat's owned fire system. */
   private boatDamage=new Map<WorldBoat,BoatFx>();
@@ -407,7 +472,7 @@ export class WorldFx implements WeaponFxHost {
   /** Fx_c::Update once per draw with the game time completed since the previous draw. */
   step(dt:number,cars:Iterable<WorldCar>,hazards:readonly GasCanister[],planes:Iterable<WorldPlane>=[],walkers:readonly WadeWalker[]=[],boats:Iterable<WorldBoat>=[],bikes:Iterable<WorldBike>=[]){
    const manager=this.manager;if(!manager||!(dt>0))return;
-   this.frame++;this.syncHazards(hazards);this.updateCars(cars,dt);this.updateBikes(bikes);this.updateAircraft(planes);this.updateBoats(boats);this.updateWade(walkers,dt);
+   this.frame++;this.updateShotParents();this.syncHazards(hazards);this.updateCars(cars,dt);this.updateBikes(bikes);this.updateAircraft(planes);this.updateBoats(boats);this.updateWade(walkers,dt);
   if(this.area){this.area.seconds+=dt;if(this.area.seconds>.2){this.area.system.kill();this.area=undefined;}}
   for(const burst of this.fuel){burst.timer+=dt*1000;if(burst.timer<=200)for(const b of burst.bursts)this.effects!.stepFuelBurst(b,burst.timer);}
   this.fuel=this.fuel.filter(b=>b.timer<=200);
@@ -441,5 +506,5 @@ export class WorldFx implements WeaponFxHost {
   /** Fx_c::Render after the camera is placed; `dayNightBalance` is 1 at night. */
  draw(dayNightBalance:number){this.dayNight=dayNightBalance;this.renderer?.update(this.camera,dayNightBalance);}
  snapshot(){return this.manager?{...this.manager.snapshot(),...this.renderer!.snapshot(),cars:[...this.cars.values()].filter(c=>c.overheat||c.fire).length,hazards:[...this.hazards.values()].filter(Boolean).length,area:this.area?.system.name??null}:{error:this.error??null,loading:true};}
- dispose(){this.disposed=true;this.renderer?.dispose();this.manager?.clear();this.cars.clear();this.bikes.clear();this.hazards.clear();this.fireSystems.clear();for(const state of this.boatDamage.values()){state.fire?.kill();for(const slot of state.propellers)slot.system?.kill();}this.boatDamage.clear();}
+ dispose(){this.disposed=true;this.renderer?.dispose();this.manager?.clear();this.shotParents.clear();this.cars.clear();this.bikes.clear();this.planes.clear();this.dust.clear();this.hazards.clear();this.fireSystems.clear();for(const state of this.boatDamage.values()){state.fire?.kill();for(const slot of state.propellers)slot.system?.kill();}this.boatDamage.clear();}
 }

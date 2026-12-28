@@ -1336,7 +1336,7 @@ async function boot() {
      return hitStreetPassenger(target,damage,weapon,piece,forceDeath,shooter??'remote');
     })};
    },
-   onShot:(from,to,weapon,hit)=>{weapons.npcShot(from,to,weapon,hit);sound.combat('fire',weapon,from,'npc');}};
+   onShot:(from,to,weapon,hit,pose)=>{weapons.npcShot(from,to,weapon,hit,pose);sound.combat('fire',weapon,from,'npc');}};
   /** CTaskAllocatorKillThreatsDriveby (reversed) for CJ's group while he drives: every member riding his car (not
    * driving it) gets CTaskSimpleGangDriveBy on the threat, abort range 60, frequency 90, all directions.
    * CPedGroupIntelligence, unreversed in gta-reversed, follows the iOS executable where it is known:
@@ -4759,6 +4759,7 @@ async function boot() {
         // Fires do not request extra car shadows. Explosions do.
         localLights.addLights(weapons.fires.pointLights,cam);
         localLights.addLights(weapons.explosionSlots.pointLights,cam);
+        localLights.addLights(weapons.pointLights,cam);
         localLights.addLights(pointLights,cam);
         // Script coronas are reflected in wet roads without an obstacle check. The weapon-shop variant
         // supplies its own native range and camera pull.
@@ -6437,7 +6438,7 @@ async function boot() {
     last=performance.now();clock.reset();input.clear();padsAfterPause=true;
     quality?.pause(last);desktopResolution?.frame(last,false);
     sound.setPlaying(!paused&&!streamingPaused()&&!navigation?.open&&!arsenal.open);
-    if(open)releaseLockForOverlay();
+    if(open){weapons.clearMuzzleLights();releaseLockForOverlay();}
   };
   arsenal.onToggle=onOverlayToggle;
   if(navigation)navigation.onToggle=open=>{
@@ -6663,6 +6664,7 @@ async function boot() {
     if (!started) return;
     // One overlay at a time: the pause menu closes the map and the arsenal rather than opening over them.
     paused = true;
+    weapons.clearMuzzleLights();
     if (navigation?.open) navigation.toggle(false);
     if (arsenal.open) arsenal.toggle(false);
     sound.setPlaying(false); clock.reset(); input.clear(); hud.setMenu(true);
@@ -7857,6 +7859,7 @@ async function boot() {
       if(!scriptAim)aimCameraPrepared=render.prepareAimCamera(dt,input,elapsed);
       stepSnapShot(dt);
       const scale=savedTransfer||savedTransferInstalling||scriptAreaHold?0:timeScale();
+      if(!scale)weapons.clearMuzzleLights();
       alpha = clock.advance(dt*scale, (step,endMs,endFrame,remaining) => {
         // DOM events and animation timestamps share a clock. Convert the
         // remaining simulated time back to wall time before sampling.
@@ -8785,7 +8788,9 @@ async function boot() {
      hintPlayMs+=simulatedMs;
      if(hintPlayMs>=20000)hud.element.classList.add('playing-long');
     }
-    if(paused||streamingPaused()||interiorTransfer||navigation?.open||arsenal.open)input.dropPresses();
+    if(paused||streamingPaused()||interiorTransfer||navigation?.open||arsenal.open){
+     input.dropPresses();weapons.clearMuzzleLights();
+    }
     render.lighting.lightningFlash=weatherStarted&&weather.lightningFlash;
     const tBetween=performance.now();
     if(!paused&&!navigation?.open&&!arsenal.open){stepPrebuild();if(!loadingCheckpoint()){scriptSceneTransfer();requestFollowingTerrain();}}
@@ -10826,7 +10831,7 @@ async function boot() {
            return c.y-populationCameraGround>=50;
           };
           pedestrians.playerCorpseLookBlocked=()=>!!render.firstPerson||weapons.fightStance||weapons.aiming&&weapons.inventory.weapon.kind==='melee';
-          pedestrians.onShot=(from,to,weapon,hit,shooter)=>{weapons.npcShot(from,to,weapon,hit);sound.combat('fire',weapon,from,'npc',shooter);};
+          pedestrians.onShot=(from,to,weapon,hit,shooter)=>{weapons.npcShot(from,to,weapon,hit,shooter.pose);sound.combat('fire',weapon,from,'npc',shooter);};
           pedestrians.prepareBulletImpact=scriptDriveByWorld.prepareBulletImpact;
           pedestrians.onAreaShot=(weapon,from,at,shooter)=>{weapons.pedAreaShot(weapon,from,at,shooter);sound.combat('fire',weapon,from,'npc');};
           pedestrians.buildingCover=player=>importedScene?.buildingCoverForPlayer(player.x,player.y,player.z)??[];
@@ -11853,7 +11858,7 @@ async function boot() {
              driveby.ignorePlayer=()=>law.native.everybodyBackOff||render.lighting.area!==0;
              driveby.ambientCreationBlocked=()=>!!pedestrians?.ambientCreationBlocked?.()||!!pedestrians?.dontCreateRandomGangMembers?.();
              driveby.gangTurf=turfAt;driveby.gangResident=gang=>pedestrians?.gangResident(gang)??[];driveby.carMissions=scriptCars;driveby.gangHatesPlayer=gang=>!!pedestrians?.gangHatesPlayer(gang);driveby.canSpawn=(point,radius)=>populationOutsideView(render.camera,point,radius);
-             driveby.onShot=(from,to,weapon,hit)=>{weapons.npcShot(from,to,weapon,hit);sound.combat('fire',weapon,from,'npc');};
+             driveby.onShot=(from,to,weapon,hit,pose)=>{weapons.npcShot(from,to,weapon,hit,pose);sound.combat('fire',weapon,from,'npc');};
             }).catch(error=>{if(alive)hud.message(`Drive-by pursuit could not load: ${error instanceof Error?error.message:String(error)}`);});
            if(pedestrians){
              // Reinforcements arrive with their car crews; do not synthesize extra nearby foot police.

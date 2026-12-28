@@ -15,7 +15,7 @@ test('0541 fires the Hunter offset through the live vehicle host, shares its tim
   g.sim.world.step();body.setTranslation(p,true);body.setLinvel({x:0,y:0,z:0},true);body.setAngvel({x:0,y:0,z:0},true);body.setRotation({x:0,y:0,z:0,w:1},true);
   const hits:any[]=[],flashes:any[]=[],oldHit=weapons.onObjectShot,oldFlash=weapons.fx.gunshot.bind(weapons.fx),ammo=JSON.stringify([...weapons.inventory.ammo]);
   weapons.onObjectShot=(hit:any,point:any,incremental:boolean,sniper:boolean,weapon:number,byPlayer:boolean)=>{if(hit.collider.handle===target.handle)hits.push({weapon,byPlayer,point});else oldHit?.(hit,point,incremental,sniper,weapon,byPlayer);};
-  weapons.fx.gunshot=(origin:any,direction:any,weapon:number,flash:boolean,options:any)=>{flashes.push({origin:{...origin},direction:{...direction},weapon,options});oldFlash(origin,direction,weapon,flash,options);};
+  weapons.fx.gunshot=(origin:any,direction:any,weapon:number,flash:boolean,options:any)=>{flashes.push({origin:{...origin},direction:{...direction},weapon,options:{shell:options.shell,source:options.hunter?.body===body}});oldFlash(origin,direction,weapon,flash,options);};
   const shots=weapons.aircraftShots,code=new Uint8Array([0x41,5,1,0,0,0,0,0x4e,0]);new DataView(code.buffer).setInt32(3,h,true);
   for(let i=0;i<2;i++)m.runtime.start(0,[],{space:code}).thread.run(g.gameTimeMs(),1000,1);
   weapons.onObjectShot=oldHit;weapons.fx.gunshot=oldFlash;g.sim.world.removeCollider(target,true);
@@ -23,5 +23,5 @@ test('0541 fires the Hunter offset through the live vehicle host, shares its tim
  },h);
  expect(result.shots).toBe(1);expect(result.hits).toHaveLength(1);expect(result.hits[0]).toMatchObject({weapon:38,byPlayer:false});expect(result.flashes).toHaveLength(1);
  const flash=result.flashes[0];expect(flash.origin.x).toBeCloseTo(result.p.x,3);expect(flash.origin.y).toBeCloseTo(result.p.y-1.3,3);expect(flash.origin.z).toBeCloseTo(result.p.z-4.8,3);expect(flash.direction).toEqual({x:0,y:0,z:-1});
- expect(flash.options.shell).toMatchObject({direction:[0,Math.fround(.1)],size:Math.fround(.025)});expect(result.ammoUnchanged).toBe(true);expect(result.skipped).toEqual([]);expect(result.gaveUp).toEqual([]);expect(errors).toEqual([]);
+ expect(flash.options.source).toBe(true);expect(flash.options.shell).toMatchObject({direction:[0,Math.fround(.1)],size:Math.fround(.025)});expect(result.ammoUnchanged).toBe(true);expect(result.skipped).toEqual([]);expect(result.gaveUp).toEqual([]);expect(errors).toEqual([]);
 });

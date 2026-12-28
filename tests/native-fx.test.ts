@@ -222,6 +222,18 @@ test('static AddParticle systems keep the supplied velocity and fall under the b
  effects.blood([0,0,1],[1,0,0],8,1);
  expect(fx.prims.find(p=>p.system.name==='prt_blood')!.particles.length).toBe(9);
 });
+test('TriggerGunshot admits both systems through 25 m in 3D and only the smoke when flash is disabled',async()=>{
+ const fx=new NativeFxManager(await blueprints(),{random:seeded(24)}),effects=new NativeFxEffects(fx,()=>[17,-10,6]);
+ const start=fx.systems.length,systems=()=>fx.systems.slice(start).map(s=>s.name);
+ effects.gunshot([17,5,26.001],[0,1,0],true);
+ effects.gunshot([17,5,26.001],[0,1,0],false);
+ expect(systems()).toEqual([]);
+ effects.gunshot([17,5,26],[0,1,0],true);
+ expect(systems()).toEqual(['gunflash','gunsmoke']);
+ // Stored native coordinates round to the same float at the boundary.
+ effects.gunshot([17,5,26.0000001],[0,1,0],false);
+ expect(systems()).toEqual(['gunflash','gunsmoke','gunsmoke']);
+});
 test('mounted gun shells use the creator position for the native ten metre camera gate',async()=>{
  const fx=new NativeFxManager(await blueprints(),{random:seeded(21)}),effects=new NativeFxEffects(fx,()=>[0,0,0]);
  const shells=()=>fx.prims.find(p=>p.system.name==='prt_gunshell')!.particles;
