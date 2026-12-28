@@ -7,6 +7,9 @@ import type {Acquainted} from '../ped/nativeAcquaintance';
 type V={x:number;y:number;z:number};
 export interface SkinnedPedBulletTarget {
  collider:RAPIER.Collider;body:RAPIER.RigidBody;
+ /** AttachPedToEntity disables physical collision. Android 4cac04–24
+  * still tests the animated body when a ped has an attachment parent. */
+ attached?:boolean;
  bounds():{center:V;rotation:{x:number;y:number;z:number;w:number}}|undefined;
  hitSpheres():readonly PedHitSphere[];
 }
@@ -31,7 +34,9 @@ export function pedBulletBoxHit(from:V,direction:V,range:number,bounds:NonNullab
 /** CWorld's animated ped collision alongside the physical world. Replace eligible movement capsules only for this
  * bullet trace, then choose the closest native body piece before any opaque world surface. */
 export function skinnedPedBulletLine(world:RAPIER.World,from:V,direction:V,range:number,o:BulletLineOptions,targets:Iterable<SkinnedPedBulletTarget>):PedBulletIntersection|null|undefined{
- const peds=[...targets].filter(p=>p.body.isEnabled()&&p.collider.isEnabled()&&!p.collider.isSensor()&&p.collider.handle!==o.excludeCollider?.handle&&p.body.handle!==o.excludeBody?.handle&&(!o.filter||o.filter(p.collider))),handles=new Set(peds.map(p=>p.collider.handle));
+ const peds=[...targets].filter(p=>p.body.isEnabled()&&(p.attached||p.collider.isEnabled())&&!p.collider.isSensor()
+  &&p.collider.handle!==o.excludeCollider?.handle&&p.body.handle!==o.excludeBody?.handle&&(!o.filter||o.filter(p.collider)));
+ const handles=new Set(peds.map(p=>p.collider.handle));
  let nearest:PedBulletIntersection|null|undefined=bulletLine(world,from,direction,range,{...o,filter:c=>!handles.has(c.handle)&&(!o.filter||o.filter(c))});
  for(const ped of peds){
   const limit=nearest?.timeOfImpact??range,bounds=ped.bounds();if(!bounds||!pedBulletBoxHit(from,direction,limit,bounds))continue;

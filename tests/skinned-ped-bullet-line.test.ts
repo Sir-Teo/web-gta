@@ -28,6 +28,27 @@ test.each(['body','collider','filter'])('the shooting actor and passed actors ar
 test.each(['sensor','disabled body','disabled collider'])('native targets retain the physical trace exclusion for %s',kind=>{
  const f=fixture();try{if(kind==='sensor')f.collider.setSensor(true);else if(kind==='disabled body')f.body.setEnabled(false);else f.collider.setEnabled(false);f.world.step();expect(f.trace()).toBeNull();expect(f.spheres).not.toHaveBeenCalled();}finally{f.dispose();}
 });
+test('a mounted player can be shot while the movement capsule is off, but remains behind cover',()=>{
+ const f=fixture();
+ try{
+  f.collider.setEnabled(false);
+  f.target.attached=true;
+  f.world.step();
+  expect(f.trace()).toMatchObject({collider:f.collider,pedPiece:3,timeOfImpact:expect.closeTo(4.8)});
+  expect(f.trace({excludeBody:f.body})).toBeNull();
+  expect(f.trace({excludeCollider:f.collider})).toBeNull();
+  expect(f.trace({filter:()=>false})).toBeNull();
+  expect(f.trace({},{x:0,y:1.4,z:0})).toBeNull();
+  const wall=f.world.createCollider(RAPIER.ColliderDesc.cuboid(2,2,.1).setTranslation(0,1,-2));
+  f.world.step();
+  expect(f.trace()?.collider.handle).toBe(wall.handle);
+  const through={isShootThrough:()=>true};
+  expect(f.trace(through)?.pedPiece).toBe(3);
+  f.target.attached=false;
+  expect(f.trace(through)).toBeNull();
+  expect(f.collider.isEnabled()).toBe(false);
+ }finally{f.dispose();}
+});
 test.each([false,true])('opaque cover stops native pieces; shoot-through surfaces preserve them (through=%s)',through=>{
  const f=fixture();try{const wall=f.world.createCollider(RAPIER.ColliderDesc.cuboid(2,2,.1).setTranslation(0,1,-2));f.world.step();const hit=f.trace({isShootThrough:h=>through&&h.collider.handle===wall.handle})!;expect(hit.collider.handle).toBe(through?f.collider.handle:wall.handle);expect(f.spheres).toHaveBeenCalledTimes(through?1:0);}finally{f.dispose();}
 });

@@ -34,9 +34,36 @@ test('the player hangs from a script object at an offset, follows it, and is let
  const mounted=()=>page.evaluate(()=>{
   const g=(window as any).__game,r=g.render(),inv=g.weapons().inventory,ammo=inv.ammo.get(38);
   return {mode:r.firstPerson,ready:r.firstPersonReady,visible:r.nativeCharacter?.root.visible,selected:inv.selected,
+   flinch:r.nativeCharacter.gettingHit,clip:r.nativeCharacter.reactionName,
    ammo:(ammo?.clip??0)+(ammo?.reserve??0),exit:g.missionForProfiling().runtime.game.pads.isPressed(0,15)};
  });
  await expect.poll(mounted).toMatchObject({mode:'heliCannon',ready:true,visible:false,selected:38});
+ // CASINO9 uses this attachment in the cabin. The hidden character still
+ // has a targetable body, even though the movement collider stays off.
+ const contact=await page.evaluate(async()=>{
+  const dep='/tests/fixtures/native-render-dependencies.ts',probe='/tests/fixtures/fireNpcMountedAt.ts';
+  const {RAPIER}=await import(/* @vite-ignore */ dep),{fireNpcMountedAt}=await import(/* @vite-ignore */ probe);
+  const g=(window as any).__game,{sim}=g,gun=g.weapons(),view=g.render().nativeCharacter;
+  const chest=view.hitSpheres().find((s:any)=>s.piece===3).center;
+  const direction={x:1,y:0,z:0},from={x:chest.x-3,y:chest.y,z:chest.z};
+  const self=gun.ray(from,direction,4)?.collider.handle===sim.playerCollider.handle;
+  const shot=()=>{
+   const before=sim.player.health+sim.player.armour;
+   if(!fireNpcMountedAt(g,from,direction,RAPIER))throw Error('Mounted shot did not fire');
+   return before-(sim.player.health+sim.player.armour);
+  };
+  const proofs=sim.playerProofs;
+  try{
+   sim.playerProofs={...proofs,bullet:true};
+   const blocked=shot();
+   sim.playerProofs={...proofs,bullet:false};
+   return {self,blocked,loss:shot(),physical:sim.playerCollider.isEnabled()};
+  }finally{sim.playerProofs=proofs;}
+ });
+ expect(contact).toMatchObject({self:false,blocked:0,physical:false});
+ expect(contact.loss).toBeGreaterThan(0);
+ await expect.poll(mounted).toMatchObject({flinch:true});
+ await expect.poll(mounted).toMatchObject({flinch:false,mode:'heliCannon',ready:true});
  const site=page.locator('.weapon-crosshair');
  await expect(site).toBeVisible();
  await expect(page.locator('.weapon-crosshair.native-site.mounted-site > i:visible')).toHaveCount(4);

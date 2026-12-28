@@ -6102,7 +6102,7 @@ async function boot() {
       // toward the victim (CWorld::TriggerExplosionSectorList's impactVelocity).
       const p=sim.player.position,away=event.weapon===WEAPON.explosion?-1:1,direction=event.from?browserLocalDirection(sim.player.heading,(event.from.x-p.x)*away,(event.from.z-p.z)*away):0;
       const moveState=sim.player.speed<.1?PEDMOVE.still:sim.player.speed<3?PEDMOVE.walk:sim.player.speed<7?PEDMOVE.run:PEDMOVE.sprint;
-      const victim={player:true,inVehicle:false,moveState,fallingOrGettingUp:sim.knockdown>0,standing:sim.player.grounded,submerged:sim.player.swimming,hitAnimDelayUntil:playerHitAnimDelay,driving:false};
+      const victim={player:true,inVehicle:false,attached:!!playerAttached,moveState,fallingOrGettingUp:sim.knockdown>0,standing:sim.player.grounded,submerged:sim.player.swimming,hitAnimDelayUntil:playerHitAnimDelay,driving:false};
       const fight=damageSourceFight(event.fight),comboHit=direction===0?event.fight?.hits?.[event.fight.move]:undefined;
       const bindComboHit=()=>{
         if(!comboHit)return;
@@ -8791,7 +8791,9 @@ async function boot() {
         if(wasRiding!==riding){wasRiding=riding;sim.player.moveBlend=0;if(riding||!sim.exitCarriesSpeed){sim.player.speed=0;sim.player.jumpMomentum={x:0,z:0};sim.player.verticalSpeed=0;}sim.exitCarriesSpeed=false;if(!riding)sim.checkInAirAfterRide();sim.fall={minVz:0,falling:false};render.nativeCharacter?.resetLocomotion();if(riding&&!playerAttached&&sim.player.health>0)playerTasks.beginRide(render.nativeCharacter);}
         if(riding){
           const view=render.nativeCharacter,animation=playerTasks.animation;
-          if(view&&animation!==undefined&&view.reactionName===animation)view.stepReaction(step);
+          // A mount skips the on-foot animation step. Its gunshot reactions
+          // still need to finish before CJ can aim and fire again.
+          if(view&&(playerAttached||animation!==undefined&&view.reactionName===animation))view.stepReaction(step);
           sim.stepRiding(step,BMX_MODELS.has(fleet?.occupiedBike?.modelId??-1),releaseRideForRecovery);
           if(fleet?.occupiedTrain)fleet.syncTrainDriver();
           else if(fleet?.entryTrain)fleet.syncTrainEntry();
@@ -12160,6 +12162,7 @@ async function boot() {
              pedestrians.footOfficerLimit=()=>0;
              // Street peds only come outside. Door transitions run the separate one-shot interior fill.
              pedestrians.limits=()=>render.lighting.area!==0?{civilians:0,total:0}:scalePedLimits(fewerPedsLimits(fleet?.pedLimits(),cullZones.fewerPeds),(mission?.runtime.game.pedDensityMultiplier??1)*touchPopulation());pedestrians.pedZone=()=>fleet?.pedZone();pedestrians.boats=()=>fleet?.boats??[];pedestrians.planes=()=>fleet?.planes??[];pedestrians.trains=()=>[...(fleet?.trains??[])].filter(t=>!t.disposed).map(t=>({body:t.body,nativeBody:t.nativeBody,occupied:false,boundRadius:t.boundRadius,train:true,trainVehicle:t}));pedestrians.pedTargets=()=>{const t=fleet?.pedTargets();return t&&scalePedTargets(t,(mission?.runtime.game.pedDensityMultiplier??1)*touchPopulation());};pedestrians.dontCreateRandomCops=()=>!!mission?.runtime.game.population.dontCreateRandomCops;pedestrians.copModel=()=>police?.defaultOfficerModel();pedestrians.cameraKeepsPeds=()=>render.firstPerson==='sniper'||render.firstPerson==='camera'||render.glance!=='none';pedestrians.noCivilians=()=>gangWars?.dontCreateCivilians()??false;pedestrians.gangWarFighting=()=>!!gangWars?.gangWarFightingGoingOn();pedestrians.bikes=()=>fleet?.bikes??[];
+             pedestrians.playerAttached=()=>!!playerAttached;
              pedestrians.playerVehicle=()=>{
               const ride=playerRide();
               if(!ride||ride.disposed)return undefined;

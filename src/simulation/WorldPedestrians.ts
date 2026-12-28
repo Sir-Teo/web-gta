@@ -2824,11 +2824,14 @@ export class WorldPedestrians {
   pedPosition(handle:number){const p=this.people.find(q=>q.collider.handle===handle);return p&&{position:{...p.body.translation()},dead:p.health<=0,submerged:this.submerged(p)};}
   /** DoBulletImpact samples the struck piece and the victim's health after GenerateDamageEvent for its blood FX. */
   bulletImpact(handle:number,point?:{x:number;y:number;z:number},piece?:number){const p=this.people.find(p=>p.collider.handle===handle);return p&&{head:(piece??this.hitPiece(p,point))===PED_PIECE.head,dead:p.health<=0,pedType:pedTypeName(p)};}
+  /** Script attachments to a vehicle or object are distinct from riding in a seat. */
+  playerAttached?:()=>boolean;
   /** Bullet-only native skinned collision. Movement and other physical queries retain their controller shapes. */
   bulletLine(from:{x:number;y:number;z:number},direction:{x:number;y:number;z:number},range:number,options:BulletLineOptions){
    const targets:SkinnedPedBulletTarget[]=this.people.filter(p=>p.body.isEnabled()&&p.collider.isEnabled()&&p.view.hasHitSpheres).map(p=>({body:p.body,collider:p.collider,bounds:()=>p.view.hitBounds(),hitSpheres:()=>p.view.hitSpheres()}));
    const player=this.playerView();
-   if(this.sim.playerBody.isEnabled()&&this.sim.playerCollider.isEnabled()&&player?.hasHitSpheres)targets.push({body:this.sim.playerBody,collider:this.sim.playerCollider,bounds:()=>player.hitBounds(),hitSpheres:()=>player.hitSpheres()});
+   if(player?.hasHitSpheres)targets.push({body:this.sim.playerBody,collider:this.sim.playerCollider,
+    attached:this.playerAttached?.(),bounds:()=>player.hitBounds(),hitSpheres:()=>player.hitSpheres()});
    return skinnedPedBulletLine(this.sim.world,from,direction,range,options,targets);
   }
  /** FightStrike checks nearby peds against a single move's contact spheres at the impact frame. */
