@@ -1093,6 +1093,8 @@ export class WorldCar extends DrivableVehicle {
    if((nearby&&!this.wasNearby||leavingGhost)&&!this.controlled&&!settlingGround&&!this.waitingForCollision){
     this.waitForCollision(false);
     this.collisionWait.fromGhost=wasGhost;
+    if(wasGhost&&this.scriptGhostApproach!==undefined)
+     this.collisionWait.approachHeight=this.scriptGhostApproach+this.car.roadPose.frontHeight;
    }
    this.wasNearby=nearby;
    if(this.waitingForCollision&&(this.controlled&&!this.collisionWait.evenOccupied||this.collisionArrived(seconds)))this.waitingForCollision=false;
@@ -1595,6 +1597,8 @@ export class WorldCar extends DrivableVehicle {
   parkingBrake=false;
   /** STATUS_GHOST uses the active autopilot link's road height when world collision is unavailable. */
   scriptGhostRoad?:number;
+  /** Last incoming road elevation, kept through a delayed collision load. */
+  scriptGhostApproach?:number;
   private onGhostRoad=false;
   needsGhostRoad(){
    if(this.scriptStatus===2||!(this.missionCar||this.sim.scriptDriverActive?.(this))||this.controlled||this.frozen||this.wrecked||this.waitingForCollision||this.settleSpawnGround||this.holdForEntry||this.driverOut||this.driverDead||!this.car.body.isDynamic())return false;
@@ -1715,7 +1719,7 @@ export class WorldCar extends DrivableVehicle {
   * `from` starts that search at a specified height. A deferred CREATE_CAR uses its own full-column lookup. */
  waitingForCollision=false;
  settleSpawnGround?:()=>boolean;
- private collisionWait:{seconds:number;reground:boolean;evenOccupied:boolean;from?:number;fromGhost?:boolean}={seconds:0,reground:false,evenOccupied:false};
+ private collisionWait:{seconds:number;reground:boolean;evenOccupied:boolean;from?:number;fromGhost?:boolean;approachHeight?:number}={seconds:0,reground:false,evenOccupied:false};
  /** `evenOccupied`: the car waits with the player in it too (a script moved it); otherwise the player taking the
   * wheel ends the wait. */
  waitForCollision(reground:boolean,evenOccupied=false,from?:number){this.waitingForCollision=true;this.collisionWait={seconds:0,reground,evenOccupied,from};}
@@ -1727,7 +1731,7 @@ export class WorldCar extends DrivableVehicle {
   if(!(this.sim.collisionLoaded?.(p.x,p.z)??true))return false;
   // SwitchBetweenPhysicsAndGhost (3d3a2c–78) runs PlaceOnRoadProperly.
   // A path link may lie below the street, beyond the normal curb probe.
-  if(w.fromGhost&&this.placeOnRoadProperly(this.sim.isScriptGround))return true;
+  if(w.fromGhost&&this.placeOnRoadProperly(this.sim.isScriptGround,w.approachHeight))return true;
   const hit=this.sim.world.castRay(new RAPIER.Ray({x:p.x,y:top,z:p.z},{x:0,y:-1,z:0}),w.reground&&w.from===undefined?2000:500,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
   const water=this.waterLevel?.(p.x,-p.z);
   if(!hit&&water===undefined)return false;
@@ -2141,9 +2145,9 @@ export class WorldCar extends DrivableVehicle {
  }
  /** CAutomobile::PlaceOnRoadProperly (0x6AF420): the ground under the front and rear wheel lines (the nearer of what
   * lies within five units above and below each), the car stood on it at its heights above the road, its heading kept. */
- placeOnRoadProperly(building?:(collider:RAPIER.Collider)=>boolean){
+ placeOnRoadProperly(building?:(collider:RAPIER.Collider)=>boolean,approachHeight?:number){
   const pose=this.car.roadPose,height=this.trailerHeightAboveRoad;
-  return placeAutomobileOnRoad(this.sim.world,this.car.body,height===undefined?pose:{...pose,frontHeight:height,rearHeight:height},building);
+  return placeAutomobileOnRoad(this.sim.world,this.car.body,height===undefined?pose:{...pose,frontHeight:height,rearHeight:height},building,approachHeight);
  }
  /** Car colliders skip solver contact with pedestrians, whose impacts are native. */
  private groupedColliders=0;

@@ -35,9 +35,36 @@ support below it.
 [Road return tests](../../tests/ghost-road-return.test.ts) use the van's
 measured heights and actual vehicle models. They cover a delayed
 collision window, an overpass, the Sanchez, Mountain Bike and a quad.
-The [combat test](../../tests/browser/zero2-combat.spec.ts) keeps its
-original arrival and weapon checks. Replays can follow different routes,
+The [combat test](../../tests/browser/zero2-combat.spec.ts) checks collision
+availability and real weapon hits. Replays can follow different routes,
 so the fixed geometry test separately exercises the exact failed height.
+
+### Steep streets when a driver advances to the next link
+
+A second failure occurred on the hill east of the junction in area 41.
+Replaying the route advanced the van from 371→370 to 370→369 while its wheel
+lines were still over the incoming road. At native XY (−1664.625, 837.55)
+this places model 459's centre at 13.192 m, 7.434 m below the published
+`road05_sfe` surface. Both five-metre probes missed. Farther along at
+X = −1660, only the front probe hit. The unsupported rear axle left the
+centre 1.949 m below the street.
+
+Android arm64 `FindGhostRoadHeight` (0x3d3a7c) weights the two node
+heights by opposite planar distances. The steering controller can
+advance its node before reaching it (0x3d6020–609c). The browser keeps
+these rules. It adds a fallback when switching back to streamed physics.
+If the car is still over the preceding segment and the normal placement
+lacks one or both contacts, the car retries from the incoming height.
+Both axles must then have a surface, and any original contact must
+agree within 1 cm. A complete initial result wins even under a bridge.
+This extra probe is specific to browser streaming.
+
+The regression uses the published area 41 nodes and the van's actual
+wheel positions on a sloped test surface. A separate replay using
+the published mesh gave 1.057 m of centre clearance at both positions
+with and without an extra deck. The controlled browser test now enters
+the area from higher up and targets the same vehicle origin as aircraft
+auto-aim. A van's first collision sphere can lie nearly under the street.
 
 ## Original sequence exercised
 
@@ -46,7 +73,8 @@ so the fixed geometry test separately exercises the exact failed height.
   control and a completed fade-in before firing.
 - The Baron uses its real fire key, single nose M4 and weapon-system ray/damage
   path. Original targets are a Sanchez (468), Mountain Bike (510) and three
-  Berkley's RC Vans (459). Each vehicle records player-attributed weapon 31.
+  Berkley's RC Vans (459). On a vehicle hit, the damage record identifies the Baron and weapon 31.
+  The test also accepts a direct M4 hit on the rider.
 - Driver handles occupy locals 36–40; vehicles occupy 46–50. Original first-hit
   flags at 103–107 trigger reactions. The bicycle driver leaves its seat, then
   receives ordinary gunfire on foot; its zero-health bicycle does not explode.
@@ -62,10 +90,10 @@ so the fixed geometry test separately exercises the exact failed height.
 
 The permanent `tests/browser/zero2-combat.spec.ts` completes in about 1.4 minutes without page errors,
 skipped commands or give-ups. Its inspected screenshot shows the original
-Mission Passed $5000 message and updated cash. It checks player-attributed M4
-damage on every vehicle, all five driver deaths and original counter updates,
+Mission Passed $5000 message and updated cash. It checks M4 hits on each
+courier or vehicle, all five driver deaths and original counter updates,
 CJ's unchanged position/occupancy during combat, the reward and delayed cleanup.
-The build passes; the latest full suite has 4,624 passing unit tests (51 skipped).
+The build and 23,764 unit tests passed for the steep street update (51 skipped).
 Trace: `artifacts/zero2-combat.json`; screenshots:
 `artifacts/zero2-combat-passed.png` and `artifacts/zero2-combat-result.png`.
 The separate historical sweep report is preserved byte-for-byte.

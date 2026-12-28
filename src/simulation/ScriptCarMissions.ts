@@ -13,7 +13,7 @@ import {nodeSpeedCode,stepRoadSpeedMultiplier} from '../vehicle/nativeRandomCarS
 import {shouldPickNextRacingLink,steerRacingPath,type RacingLink} from '../vehicle/nativeRacingCarCtrl';
 import {parkingStep} from '../vehicle/nativeParking';
 import {canPedStepOutCar} from '../vehicle/nativeDieInCar';
-import {chaseRoadContinuation,findCoordinateTrafficJoin,findRuralChaseRoute,findTrafficRoute,findTrafficRouteFromPosition,ghostRoadHeight,joinCarWithRoadSystem,resolveTrafficNavigation,trafficApproachLink,trafficJunctionLinks,trafficLinks,trafficSignalApproach,travelLink as travel,type TrafficLink} from './trafficRoute';
+import {chaseRoadContinuation,findCoordinateTrafficJoin,findRuralChaseRoute,findTrafficRoute,findTrafficRouteFromPosition,ghostRoadHeight,ghostRoadApproach,joinCarWithRoadSystem,resolveTrafficNavigation,trafficApproachLink,trafficJunctionLinks,trafficLinks,trafficSignalApproach,travelLink as travel,type TrafficLink} from './trafficRoute';
 import type {WorldCar} from './WorldCar';
 import type {ScriptRailDriver,WorldTraffic} from './WorldTraffic';
 import {NATIVE_SIREN_MODELS} from '../audio/native/nativeHornInput';
@@ -35,6 +35,7 @@ export interface ScriptDrivable extends ScriptVehicleBody {
  siren?:boolean;
  needsGhostRoad?():boolean;
  scriptGhostRoad?:number;
+ scriptGhostApproach?:number;
  parkingManeuver?:boolean;parkingBrake?:boolean;readonly waitingForCollision?:boolean;
  engineRunning?:boolean;readonly engineBroken?:boolean;lightsFlag?:boolean;lightsOn?:boolean;
  autopilot?:WorldCar['autopilot'];
@@ -937,7 +938,10 @@ export class ScriptCarMissions{
    const parking=m.parking;
    if(parking&&!car.waitingForCollision&&car.needsGhostRoad?.()!==true){
     if(parking.phase==='stopping')this.finishParking(car,m);
-   }else if(ghost&&m.link)car.scriptGhostRoad=ghostRoadHeight(m.link,p);
+   }else if(ghost&&m.link){
+    car.scriptGhostRoad=ghostRoadHeight(m.link,p);
+    car.scriptGhostApproach=ghostRoadApproach(m.link,m.previousLink,p);
+   }
   }
  }
  /** CCarAI::UpdateCarAI for the missions against a target (CarAI.cpp, reversed), with the moving goal kept up for the

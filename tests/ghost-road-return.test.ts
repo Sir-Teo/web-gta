@@ -9,6 +9,9 @@ import {readHandling} from '../src/assets/handling';
 import {prepareHandling} from '../src/simulation/nativeHandling';
 import {Simulation} from '../src/simulation/Simulation';
 import {WorldBike} from '../src/simulation/WorldBike';
+import {readPathNodes} from '../src/assets/pathNodes';
+import {publishedArchiveEntry} from './publishedArchiveEntry';
+import {ghostRoadHeight,ghostRoadApproach,trafficLinks} from '../src/simulation/trafficRoute';
 import {parkedCarEntry} from './carEntryFixture';
 import {aircraftAssets} from './impactAircraft';
 
@@ -99,6 +102,61 @@ test('valid local support keeps a returning ghost below the overpass',async()=>{
  expect(car.waitingForCollision).toBe(false);
  expect(body.isEnabled()).toBe(true);
  expect(body.translation().y).toBeCloseTo(ghostY,4);
+});
+
+// San Fierro lane 0 eastbound. The navigation point changes before the
+// van reaches node 370. Its new route height can be below both axle probes.
+async function slope(x:number){
+ const area=readPathNodes(await publishedArchiveEntry('nodes41.dat'),41),areas=new Map([[41,area]]);
+ const link=(a:number,b:number)=>trafficLinks(areas,area.nodes[a],true).find(l=>l.to===area.nodes[b])!;
+ const incoming=link(371,370),next=link(370,369),p={x,y:0,z:-837.55};
+ const {sim,car}=await parkedCarEntry(459,0),body=car.body;
+ const y=ghostRoadHeight(next,p)+car.car.roadPose.frontHeight;
+ const seed=ghostRoadApproach(next,incoming,p);
+ expect(seed).toBeCloseTo(ghostRoadHeight(incoming,p),5);
+ expect(ghostRoadApproach(next,incoming,{...p,x:-1648})).toBeUndefined();
+ expect(ghostRoadApproach(next,link(372,371),p)).toBeUndefined();
+ body.setBodyType(RAPIER.RigidBodyType.Dynamic,true);
+ body.setTranslation({x:0,y,z:0},true);
+ car.missionCar=true;car.setScriptDriverPresent(true);
+ let loaded=false,near=false;
+ sim.collisionLoaded=()=>loaded;
+ sim.streamingFocus=()=>({x:near?0:900,y:26,z:22});
+ const tick=()=>car.beforeStep(dt,{x:0,y:0},false);
+ car.scriptGhostRoad=ghostRoadHeight(next,p);
+ car.scriptGhostApproach=seed;
+ tick();
+ expect(body.translation().y).toBeCloseTo(y,4);
+ expect(body.isEnabled()).toBe(false);
+ car.scriptGhostRoad=undefined;near=true;tick();
+ expect(car.waitingForCollision).toBe(true);
+ const load=(height:number,grade:number,other?:number)=>{
+  // The parked fixture faces -Z. Positive Z runs uphill, behind the van.
+  const rise=10*grade;
+  sim.world.createCollider(RAPIER.ColliderDesc.trimesh(
+   new Float32Array([-10,-rise,-10,-10,rise,10,10,-rise,-10,10,rise,10]),new Uint32Array([0,1,2,2,1,3]),
+  ).setTranslation(0,height,0));
+  if(other===undefined)sim.world.step();else streamRoads(sim,other);
+  loaded=true;
+  for(let i=0;i<40&&car.waitingForCollision;i++)tick();
+ };
+ return {load,car,body,y};
+}
+
+test.each([[-1664.625,20.627],[-1660,18.73]])('van returns to a steep street after an early route advance at x=%f',async(x,height)=>{
+ const {load,body,car}=await slope(x);
+ load(height,.41);
+ expect(car.waitingForCollision).toBe(false);
+ expect(body.isEnabled()).toBe(true);
+ expect(body.translation().y).toBeCloseTo(height+car.car.roadPose.frontHeight,3);
+ expect(body.rotation().x).toBeLessThan(-.15);
+});
+
+test('a complete lower road takes priority over the incoming segment on an overpass',async()=>{
+ const {load,body,car,y}=await slope(-1664.625);
+ load(20.627,.41,y-car.car.roadPose.frontHeight);
+ expect(body.isEnabled()).toBe(true);
+ expect(body.translation().y).toBeCloseTo(y,4);
 });
 
 const bikes=readBikeHandling(readHandling(readFileSync('public/play/world/files/vehicles/handling.cfg','utf8')).supplements);

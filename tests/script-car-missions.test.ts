@@ -1,7 +1,8 @@
 import {expect,test,vi} from 'vitest';
 import {ScriptCarMissions,scriptTempActionPedals,TEMPACT} from '../src/simulation/ScriptCarMissions';
 import type {WorldCar} from '../src/simulation/WorldCar';
-import type {NavigationNode,PathArea,PathNode} from '../src/assets/pathNodes';
+import {readPathNodes,type NavigationNode,type PathArea,type PathNode} from '../src/assets/pathNodes';
+import {publishedArchiveEntry} from './publishedArchiveEntry';
 import type {WeaveVehicle} from '../src/vehicle/nativeCarCtrl';
 import {WEATHER_REGION} from '../src/world/weatherRegion';
 import * as trafficRoute from '../src/simulation/trafficRoute';
@@ -108,6 +109,24 @@ function signalDriver(){
  driver.raw.car.body.linvel=()=>({x:0,y:0,z:5});
  return driver;
 }
+
+test('a cruising mission van keeps its incoming road for placement until it crosses node 370',async()=>{
+ const area=readPathNodes(await publishedArchiveEntry('nodes41.dat'),41),areas=new Map([[41,area]]);
+ const missions=new ScriptCarMissions(()=>({areas,loadAround:async()=>{}}),()=>.5);
+ const {car:van,at,raw}=sized(-1678,-837.55,{x:5,y:0,z:0});
+ at.y=23;
+ raw.car.body.rotation=()=>({x:0,y:-Math.SQRT1_2,z:0,w:Math.SQRT1_2});
+ Object.assign(van,{modelId:459,scriptStatus:3,needsGhostRoad:()=>true});
+ const drive=missions.wander(van,{cruise:20,style:0});
+ for(const x of [-1678,-1674,-1666,-1664.625]){at.x=x;missions.step(.02);}
+ expect(drive.previousLink?.from).toBe(area.nodes[371]);
+ expect(drive.link?.from).toBe(area.nodes[370]);
+ expect(drive.link?.to).toBe(area.nodes[369]);
+ expect(van.scriptGhostRoad).toBeCloseTo(12.135505,5);
+ expect(van.scriptGhostApproach).toBeCloseTo(19.794744,5);
+ at.x=-1648;missions.step(.02);
+ expect(van.scriptGhostApproach).toBeUndefined();
+});
 
 test('a scripted cruiser uses each reached road speed code starting on the following step',()=>{
  const missions=signalMissions([],()=>.5),{car:c,at}=signalDriver(),areas=missions.pathAreas()!;

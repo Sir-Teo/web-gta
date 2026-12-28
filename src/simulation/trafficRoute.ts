@@ -141,6 +141,15 @@ export function ghostRoadHeight(link:TrafficLink,position:{x:number;y:number;z:n
  const from=Math.hypot(position.x-ax,position.z+ay),to=Math.hypot(position.x-bx,position.z+by);
  return (az*to+bz*from)/(from+to);
 }
+/** The steering target can advance while the wheels are still on the
+ * incoming segment. Keep its height only as a second placement seed. */
+export function ghostRoadApproach(link:TrafficLink,previous:TrafficLink|undefined,position:{x:number;y:number;z:number}){
+ if(!previous||previous.to!==link.from)return;
+ const x=position.x-link.from.position[0],z=position.z+link.from.position[1];
+ const along=x*previous.dx+z*previous.dz;
+ if(along>=0||along< -previous.length||x*link.dx+z*link.dz>=0)return;
+ return ghostRoadHeight(previous,position);
+}
 /** DoPathSearch keeps a loaded origin hint. Without one it resolves the start from the vehicle's position. */
 export function findTrafficRouteFromPosition(areas:ReadonlyMap<number,PathArea>,position:{x:number;y:number;z:number},goal:{x:number;y:number;z:number},maxLinks=Infinity,origin?:PathNode,sameLaneOnly=false){
  const options={kind:'vehicle',maxDistance:999999.875} as const;
