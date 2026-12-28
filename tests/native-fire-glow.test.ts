@@ -1,28 +1,51 @@
 import {expect,test} from 'vitest';
-import {fireGlow,FIRE_CORONA_ID_BASE} from '../src/combat/nativeFireGlow';
+import {fireGlow,projectileGlow,MISSILE_CORONA_ID_BASE} from '../src/combat/nativeFireGlow';
 
-const fire=(x:number,strength:number,active=true)=>({active,strength,position:{x,y:0,z:10}});
-test('CFireManager::Update groups fires within 6 units around the strongest and lights the ground over a group stronger than 4',()=>{
- // 3 + 2 near each other make one group of 5; the lone fire at 50 (strength 3) stays dark.
- const {pools,coronas}=fireGlow([fire(0,2),fire(4,3),fire(50,3),fire(9,3,false)],[0,-30,12],{x:1,y:0},()=>.5);
+const fire=(x:number,strength:number,active=true,z=10)=>({active,strength,position:{x,y:0,z}});
+const camera={x:0,y:0,z:30};
+
+test('the strongest fire centres an additive pool above a group with strength over four',()=>{
+ const pools=fireGlow([fire(0,2,true,50),fire(4,3),fire(25,3),fire(9,3,false)],camera,()=>.5);
+ const half=Math.fround(2*1.2);
+ expect(pools).toEqual([{id:-2,position:[4,0,15],color:[51,40,25],intensity:0,size:0,
+  maxHeight:10,front:[half,0],side:[0,-half],maxDistance:40}]);
+});
+test('slot order breaks ties and excludes a fire exactly six metres from the centre',()=>{
+ expect(fireGlow([fire(0,3),fire(5,1),fire(6,3)],camera)).toEqual([]);
+ // Float additions inside the group round to four even if the input differs by an ulp at one.
+ expect(fireGlow([fire(0,3),fire(5,1+2**-23)],camera)).toEqual([]);
+ const two=fireGlow([fire(0,3),fire(5,2),fire(6,3),fire(9,2)],camera,()=>0);
+ expect(two.map(p=>p.id)).toEqual([-1,-3]);
+});
+test('strong groups cap the footprint and submit one ground glow without headlight sprites',()=>{
+ const pools=fireGlow([fire(0,3),fire(1,3),fire(2,3),fire(3,3)],camera,()=>0);
  expect(pools).toHaveLength(1);
- const dir=Math.min(7,5-3);
- expect(pools[0]).toMatchObject({id:-2,position:[4,0,15],color:[32,25,16],maxHeight:10,front:[dir*-1.2,0],side:[0,dir*1.2],maxDistance:40});
- expect(coronas).toEqual([]);
+ expect(pools[0].front).toEqual([Math.fround(Math.fround(1.2)*7),0]);
+ expect(pools[0].color).toEqual([38,30,19]);
 });
-test('a group stronger than 6 registers four headlight coronas in a ⊥ turned to the camera',()=>{
- const {pools,coronas}=fireGlow([fire(0,3),fire(1,3),fire(2,2)],[0,-30,12.6],{x:1,y:0},()=>0);
- expect(pools[0].front).toEqual([-5*1.2,0]);
- expect(coronas.map(c=>c.id)).toEqual([0,1,2,3].map(k=>FIRE_CORONA_ID_BASE+k));
- const [a,b,c,d]=coronas;
- expect(a.flareType).toBe(2);expect(a.position[1]).toBeCloseTo(-3.5,9);expect(a.position[2]).toBeCloseTo(12.6,9);
- expect(b.position[2]).toBeCloseTo(14.6,9);expect(c.position[0]).toBeCloseTo(2,9);expect(d.position[0]).toBeCloseTo(-2,9);
- expect(a).toMatchObject({color:[19,15,9],size:2.5,range:70,intensity:255,pullTowardsCamera:1.5,fadeSpeed:15});
+test('the last ten horizontal metres fade the integer shadow colours even at high elevations',()=>{
+ const at=(x:number)=>fireGlow([fire(0,3),fire(1,3)],{x,y:0,z:200},()=>.5);
+ expect(at(30)[0].color).toEqual([51,40,25]);
+ expect(at(35)[0].color).toEqual([25,20,12]);
+ expect(at(40)).toEqual([]);
 });
 
-import {missileGlow,MISSILE_CORONA_ID_BASE} from '../src/combat/nativeFireGlow';
-test('a missile in flight flickers an additive pool under it and a shinystar corona',()=>{
- const {pool,corona}=missileGlow(7,[1,2,3],()=>.5);
+test('missile pool, corona and point light share one flicker draw at the rocket origin',()=>{
+ let draws=0;
+ const {pool,corona,pointLight}=projectileGlow(7,[1,2,3],'missile',()=>{draws++;return .5;});
+ expect(draws).toBe(1);
  expect(pool).toMatchObject({position:[1,2,3],color:[100,80,60],maxHeight:20,front:[8,0],side:[0,-8]});
  expect(corona).toMatchObject({id:MISSILE_CORONA_ID_BASE+7,color:[127,110,95],size:3,range:300,reflection:true});
+ expect(pointLight).toEqual({position:[1,2,3],radius:8,color:[.5,Math.fround(.4),Math.fround(.3)]});
+});
+
+test('a Hydra countermeasure stays white and at least half bright even on the lowest roll',()=>{
+ const {pointLight,corona,pool}=projectileGlow(1,[2,-5,9],'flare',()=>0);
+ expect(pointLight).toEqual({position:[2,-5,9],radius:32,color:[.5,.5,.5]});
+ expect(corona).toMatchObject({position:[2,-5,9],color:[127,127,127],size:3,intensity:255,range:300,reflection:true});
+ expect(pool).toMatchObject({position:[2,-5,9],color:[100,100,100],maxHeight:20});
+ const bright=projectileGlow(1,[2,-5,9],'flare',()=>.99);
+ expect(bright.pointLight.color).toEqual([15/16,15/16,15/16]);
+ expect(bright.pool.color).toEqual([187,187,187]);
+ expect(bright.corona.color).toEqual([239,239,239]);
 });

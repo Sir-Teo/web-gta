@@ -4686,7 +4686,19 @@ export class WorldPedestrians {
   p.view.playReaction(p.fallClip,Infinity);
  }
  private spawnFromCar(modelRef:number|string,position:{x:number;y:number;z:number},heading:number,gang:number|undefined,flee:number,after:(p:Pedestrian)=>void,vitals?:PedVitals,onSettled?:(ped:Pedestrian|undefined)=>void,continuedRider=false){
-  const catalog=this.catalog;if(!catalog||this.disposed)return false;
+  if(this.disposed)return false;
+  const catalog=this.catalog;
+  if(!catalog){
+   // The seat has already been released. Preserve the exit point and keep
+   // counting the occupant until the initial roster hands off to model loading.
+   const feet={...position},release=this.holdVehiclePedInCensus({gang,modelRef});
+   void this.catalogLoad.then(loaded=>{
+    release();
+    if(!loaded||!this.spawnFromCar(modelRef,feet,heading,gang,flee,after,vitals,onSettled,continuedRider))
+     onSettled?.(undefined);
+   });
+   return true;
+  }
   // The ped who leaves a car is the one who sat in it, whichever roster his model came from: a packaged-roster driver
   // (the occupants' fallback before the zone roster streamed) swapped for a zone resident here turned the man CJ
   // dragged out into somebody else as he landed.
@@ -4870,7 +4882,8 @@ export class WorldPedestrians {
  /** A police crew member stepping out of a cop car (CCopPed type model and weapon); `lying`, one the player dragged
   * out, who lies on the jacked clip's last frame and gets up as any dragged-out driver does, an officer still. */
  async spawnOfficer(model:string,weapon:number,position:{x:number;y:number;z:number},heading:number,crew?:{unit:object;seat:number;roadblock?:boolean;crouchWhenShooting?:boolean},accuracy?:number,cullExtraFarAway=false,lying?:{key:string;clip:import('../assets/ifp').NativeAnimation},vitals?:PedVitals,onCreated?:(ped:Pedestrian)=>void,canCreate?:()=>boolean,placement:'path'|'interior'|'ambush'|'vehicleExit'|'rappel'='path'){
-  const catalog=this.catalog;if(!catalog||this.disposed)return false;
+  const catalog=this.catalog??(placement==='vehicleExit'?await this.catalogLoad:undefined);
+  if(!catalog||this.disposed)return false;
   // CCopPed always carries the pistol alongside the nightstick (weapon === 3 from waiting coppers still loads pistol).
   const gunId=weapon===WEAPON.nightstick?WEAPON.pistol:weapon;
   const [built,armed]=await Promise.all([catalog.character(model).then(async source=>({source,speeds:await catalog.characterSpeeds(model),stats:await catalog.characterStats(model)})),catalog.armedWith(gunId,true)]);
@@ -4947,7 +4960,8 @@ export class WorldPedestrians {
  /** An ambulance or fire truck crew member stepping out (CEmergencyPed from CPopulation::AddPedInCar): unarmed, and
   * kept from the population manager while his unit holds him. */
  async spawnCrew(model:string,position:{x:number;y:number;z:number},heading:number,crew:{unit:object;seat:number;car:WorldCar;fleeFire?:boolean},vitals?:PedVitals,onCreated?:(ped:Pedestrian)=>void){
-  const catalog=this.catalog;if(!catalog||this.disposed)return false;
+  const catalog=this.catalog??await this.catalogLoad;
+  if(!catalog||this.disposed)return false;
   let built;
   try{built=await Promise.all([catalog.character(model),catalog.characterSpeeds(model),catalog.characterStats(model)]);}
   catch(error){if(!this.disposed)this.error=`Emergency crew pedestrian ${model}: ${String(error)}`;return false;}

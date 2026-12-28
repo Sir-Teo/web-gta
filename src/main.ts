@@ -664,7 +664,7 @@ import {TouchQuality,QUALITY_PRESETS,devicePreset,type QualityContext} from './c
 import {DynamicResolution,desktopSteps,scaledRatio,sharpRatio} from './core/dynamicResolution';
 /** The player's blob among the peds' (their ids are their own, from 0). */
 const PLAYER_SHADOW_ID=-1;
-import {fireGlow,missileGlow,MISSILE_CORONA_ID_BASE} from './combat/nativeFireGlow';
+import {projectileGlow} from './combat/nativeFireGlow';
 import {NativePermanentShadows,explosionScorch} from './render/nativePermanentShadows';
 import {limitStoredShadows} from './render/nativeScriptShadow';
 import {NativeScriptShadows} from './render/NativeScriptShadows';
@@ -4716,19 +4716,14 @@ async function boot() {
           for(const system of sceneFx)system.kill();sceneFx.length=0;fxScene=importedScene;fxVersion=importedScene.effectsVersion;
           for(const p of importedScene.particlePlacements()){const system=worldFx.entityFx(p.name,p.position,Float64Array.from(p.matrix));if(system)sceneFx.push(system);}
         }
-        // CFireManager::Update's glow: an additive shad_exp pool over each group of fires, and coronas over strong ones.
-        const e=camera.matrixWorld.elements,glow=fireGlow(weapons.fires.fires,cam,{x:e[0],y:-e[2]});
+        // The fire manager has already grouped the fires for this game frame.
+        pools.push(...weapons.fires.lightPools);
         for(const projectile of weapons.projectiles){
-          const p=projectile.position;
-          if(projectile.weapon===WEAPON_FLARE){
-            // Small visible decoy. The wide ground light belongs to powered rockets.
-            glow.coronas.push({id:MISSILE_CORONA_ID_BASE+projectile.id,position:[p.x,-p.z,p.y],color:[255,212,132],
-             intensity:Math.round(255*Math.min(1,projectile.fuse)),size:1.1,range:300,reflection:true,pullTowardsCamera:.2,fadeSpeed:15});
-          }else if(projectile.weapon===35||projectile.weapon===36){
-            const missile=missileGlow(projectile.id,[p.x,-p.z,p.y]);glow.pools.push(missile.pool);glow.coronas.push(missile.corona);
-          }
+          const flare=projectile.weapon===WEAPON_FLARE;
+          if(!flare&&projectile.weapon!==35&&projectile.weapon!==36)continue;
+          const p=projectile.position,glow=projectileGlow(projectile.id,[p.x,-p.z,p.y],flare?'flare':'missile');
+          pools.push(glow.pool);coronas.register(glow.corona,cam);pointLights.push(glow.pointLight);
         }
-        for(const corona of glow.coronas)coronas.register(corona,cam);
         // CAutomobile::PreRender's siren lights: the bars' coronas, and a point light over each car (which the extra
         // player shadows below take up).
         const siren=sirens.update(fleet?.cars??[],{timeMs:gameTimeMs,spriteBrightness:render.lighting.nativeSpriteBrightness??3,lodMultiplier:lodDistMultiplier(),
@@ -4760,12 +4755,15 @@ async function boot() {
         // DRAW_LIGHT_WITH_RANGE's lights.
         const scriptLights=mission?.scriptLights??[];
         localLights.addLights(scriptLights,cam);
+        // CGame::Process submits script, fire and weapon lights before the scene lights.
+        // Fires do not request extra car shadows. Explosions do.
+        localLights.addLights(weapons.fires.pointLights,cam);
+        localLights.addLights(weapons.explosionSlots.pointLights,cam);
         localLights.addLights(pointLights,cam);
-        pointLights.push(...scriptLights);
         // Script coronas are reflected in wet roads without an obstacle check. The weapon-shop variant
         // supplies its own native range and camera pull.
         for(const c of mission?.scriptCoronas??[])coronas.register({id:c.id,color:c.color,intensity:255,position:c.position,size:c.size,range:c.range??450,flareType:c.flareType,reflection:true,coronaType:c.coronaType,pullTowardsCamera:c.pullTowardsCamera},cam);
-        const scene=importedScene;lightPools.frame([...pools,...glow.pools],cam,footprint=>scene.shadowReceivers(footprint),render.lighting.sunTexture.poolTexture);
+        const scene=importedScene;lightPools.frame(pools,cam,footprint=>scene.shadowReceivers(footprint),render.lighting.sunTexture.poolTexture);
         // DoVehicleLights submits directional sources for entities and separate reflection pools for the road.
         const twinPools:import('./world/nativeEntityLights').LightPool[]=[],singlePools:import('./world/nativeEntityLights').LightPool[]=[];
         const front=camera.getWorldDirection(scratchPoolFront),cameraFront={x:cam[0],y:cam[1],front:{x:front.x,y:-front.z}};
@@ -4809,7 +4807,7 @@ async function boot() {
         if(strength&&worldCar?.occupied&&worldCar.modelId!==441){
           const b=worldCar.car.body,t=b.translation(),r=b.rotation(),q=new Quaternion(r.x,r.y,r.z,r.w),f=new Vector3(0,0,-1).applyQuaternion(q),rt=new Vector3(1,0,0).applyQuaternion(q),up=new Vector3(0,1,0).applyQuaternion(q),bounds=worldCar.assets.collision.bounds;
           const at:[number,number,number]=[t.x,-t.z,t.y];
-          carPools.push(...extraPlayerShadows({position:at,forward:[f.x,-f.z],right:[rt.x,-rt.z],upZ:up.y,boundsMin:bounds.min as [number,number,number],boundsMax:bounds.max as [number,number,number]},at,pointLights,strength));
+          carPools.push(...extraPlayerShadows({position:at,forward:[f.x,-f.z],right:[rt.x,-rt.z],upZ:up.y,boundsMin:bounds.min as [number,number,number],boundsMax:bounds.max as [number,number,number]},at,localLights.shadowCasters,strength));
         }
         const scriptShadowFrame=mission?.scriptShadows??[];
         limitStoredShadows(scriptShadowFrame,pedPools,carPools);
@@ -7970,7 +7968,7 @@ async function boot() {
         const openingScope=!!render.firstPerson&&!render.firstPersonReady;
         weapons.fireHeld=onFoot&&!fireDisabled&&sim.knockdown===0&&sim.player.health>0&&((mouseFires||input.mouseFireClaimed)&&input.down('MouseFire')||input.down('ControlLeft')||input.down('ControlRight'));
         weapons.tick(step,weapons.aiming||weapons.gunFiring?{origin:{...render.camera.position},direction:aimDirection()}:undefined,
-         (fleet?.occupiedBike||worldCar?.occupied&&carEntry.phase==='seated'&&worldCar.modelId!==432&&worldCar.modelId!==601)&&mission?.runtime.game.playerInfo.canDoDriveBy!==false?gameTimeMs:undefined,gameFrameDue,!openingScope&&canUseFootWeapon());
+         (fleet?.occupiedBike||worldCar?.occupied&&carEntry.phase==='seated'&&worldCar.modelId!==432&&worldCar.modelId!==601)&&mission?.runtime.game.playerInfo.canDoDriveBy!==false?gameTimeMs:undefined,gameFrameDue,!openingScope&&canUseFootWeapon(),gameFrameCounter);
         applyPlayerDamageEvents();
         // A camera swipe can switch the touch lock. Free mouse aiming keeps the crosshair ray.
         {const w=weapons.inventory.weapon,info=weapons.inventory.info();

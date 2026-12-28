@@ -85,3 +85,44 @@ test.each([[true,false],[true,true],[false,true]])('passenger keeps the native p
  if(success&&retained)expect(host.transferPedSpeech).toHaveBeenCalledWith(speaker,ped);
  else expect(host.transferPedSpeech).not.toHaveBeenCalled();
 });
+
+function coldExit(){
+ const f=fixture(),{host}=f,catalog=host.catalog;
+ host.people=[];host.catalog=undefined;
+ let finish!:(loaded:boolean)=>void;
+ host.catalogLoad=new Promise(resolve=>{finish=loaded=>{host.catalog=loaded?catalog:undefined;resolve(host.catalog);};});
+ return {...f,finish};
+}
+
+test.each([0,'fireman'])('a terminal exit with model %s survives a late pedestrian catalog',async model=>{
+ const {host,ped,finish}=coldExit(),settled=vi.fn(),at={x:1,y:2,z:3};
+ host.restoreDeadScriptPed=vi.fn(p=>{p.health=0;});
+ expect(host.spawnDead(model,at,.4,undefined,false,true,{accounted:true,armour:12},settled)).toBe(true);
+ at.x=10;
+ expect(host.createPed).not.toHaveBeenCalled();expect(settled).not.toHaveBeenCalled();
+ expect(host.populationCounts().counted.civilians).toBe(1);
+ finish(true);
+ await vi.waitFor(()=>expect(settled).toHaveBeenCalledExactlyOnceWith(ped));
+ expect(host.createPed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({position:{x:1,y:2,z:3},heading:.4,modelRef:model}));
+ expect(ped).toMatchObject({health:0,armour:12,money:0,renderScorched:true});
+ expect(host.restoreDeadScriptPed).toHaveBeenCalledOnce();
+ expect(host.pendingVehiclePeds.size).toBe(0);
+});
+
+test.each(['failed','disposed'])('a %s pedestrian catalog releases the pending vehicle exit once',async status=>{
+ const {host,finish}=coldExit(),settled=vi.fn();
+ expect(host.spawnParkedDriver('MALE01',{x:0,y:0,z:0},0,undefined,undefined,settled)).toBe(true);
+ host.disposed=status==='disposed';finish(status!=='failed');
+ await host.catalogLoad;
+ expect(settled).toHaveBeenCalledExactlyOnceWith(undefined);
+ expect(host.createPed).not.toHaveBeenCalled();expect(host.pendingVehiclePeds.size).toBe(0);
+});
+
+test('a surviving ambulance passenger can step out before the pedestrian catalog loads',async()=>{
+ const {host,ped,finish}=coldExit(),crew={unit:{},car:{},seat:2};
+ ped.id=107;
+ const exit=host.spawnCrew('laemt1',{x:1,y:2,z:3},.5,crew,{health:71,armour:10});
+ expect(host.createPed).not.toHaveBeenCalled();finish(true);
+ await expect(exit).resolves.toBe(107);
+ expect(ped).toMatchObject({crew,health:71,armour:10,lastVehicle:crew.car});
+});

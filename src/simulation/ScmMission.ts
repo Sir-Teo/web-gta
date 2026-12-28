@@ -3636,7 +3636,7 @@ export class ScmMission {
    // ADD_BIG_GUN_FLASH (iOS 0x1001e6684): CPointLights::AddLight at the first point for the frame (radius 5, red 1,
    // green 0.8, blue 0) and Fx_c::TriggerGunshot from it toward the second, flash and smoke.
    addBigGunFlash:(fromX,fromY,fromZ,toX,toY,toZ)=>{
-    this.lightQueue.push({position:[fromX,fromY,fromZ],radius:5,color:[1,.8,0]});
+    this.lightQueue.push({position:[fromX,fromY,fromZ],radius:5,color:[1,.8,0],castExtraShadows:false});
     const dx=toX-fromX,dy=toY-fromY,dz=toZ-fromZ,l=Math.hypot(dx,dy,dz);
     this.world.triggerGunshot?.({x:fromX,y:fromY,z:fromZ},l>0?{x:dx/l,y:dy/l,z:dz/l}:{x:0,y:0,z:0});
    },
@@ -6036,7 +6036,7 @@ export class ScmMission {
  get scriptShadows(){return this.shadowQueue.shadows;}
  private parkingNodes=new NativeParkingNodeSearch();
  /** The point lights DRAW_LIGHT_WITH_RANGE asked for. */
- private lightQueue:{position:[number,number,number];radius:number;color:[number,number,number]}[]=[];
+ private lightQueue:import('../world/nativeEntityLights').EntityPointLight[]=[];
  get scriptLights():ReadonlyArray<(typeof this.lightQueue)[number]>{return this.lightQueue;}
  private clearFrameDrawing(){
   this.shadowQueue.clear();

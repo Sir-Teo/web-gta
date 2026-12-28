@@ -6,6 +6,7 @@
  * 1/50 s frame, Z up. */
 
 import {nativeDistanceSquared} from '../core/nativeDistance';
+import type {EntityPointLight} from '../world/nativeEntityLights';
 
 type V3={x:number;y:number;z:number};
 const dot=(a:V3,b:V3)=>a.x*b.x+a.y*b.y+a.z*b.z;
@@ -42,6 +43,15 @@ export function explosionParams(type:number):ExplosionParams{
 
 /** eExplosionType's EXPLOSION_UNDEFINED, which TestForExplosionInArea takes for any type. */
 export const EXPLOSION_UNDEFINED=-1;
+/** Android CExplosion::Update (0x6f6af8–b6c and 0x6f6be8–d04). Both point
+ * sources stay at the original blast, even for a moving wreck. */
+function explosionPointLight(type:number,at:V3):EntityPointLight|undefined{
+ if(type<0||type>9)return;
+ const bit=1<<type;
+ if(bit&0x38d)return {position:[at.x,at.y,at.z],radius:20,color:[1,1,.5]};
+ if(bit&0x70)return {position:[at.x,at.y,at.z],radius:15,color:[1,Math.fround(.7),.5]};
+}
+type ExplosionSlot={type:number;position:V3;expireMs:number;delayUntil?:number;update?:(dt:number)=>void;light?:EntityPointLight};
 // CTimer's integer milliseconds, allowing for accumulated fractional physics steps.
 const gameMs=(now:number)=>Math.floor(now+1e-6);
 /** CExplosion::aExplosions: sixteen slots. AddExplosion takes the first inactive one (GetFree) and makes nothing when
@@ -49,26 +59,38 @@ const gameMs=(now:number)=>Math.floor(now+1e-6);
  * CExplosion::Update. Positions are native. */
 export class NativeExplosionSlots {
  static readonly SIZE=16;
- private readonly active:{type:number;position:V3;expireMs:number;delayUntil?:number;update?:(dt:number)=>void}[]=[];
- clear(){this.active.length=0;}
+ private readonly active:ExplosionSlot[]=[];
+ readonly pointLights:EntityPointLight[]=[];
+ // Expiry can release a gameplay slot between game frames. Carry just its
+ // final flash forward without running another effect or occupying a slot.
+ private readonly finalLights:{position:V3;light:EntityPointLight}[]=[];
+ clear(){this.active.length=0;this.finalLights.length=0;this.pointLights.length=0;}
  /** RemoveAllExplosionsInArea measures a strict 3D sphere around the original explosion. */
  removeInArea(center:V3,radius:number){
   const r=Math.fround(radius),limit=Math.fround(r*r);
-  for(let i=this.active.length-1;i>=0;i--)if(nativeDistanceSquared(this.active[i].position,center)<limit)this.active.splice(i,1);
+  for(const slots of [this.active,this.finalLights]){
+   for(let i=slots.length-1;i>=0;i--)if(nativeDistanceSquared(slots[i].position,center)<limit)slots.splice(i,1);
+  }
  }
  /** CExplosion::Update (Android 0x6f6a74–d0, 0x6f6d0c–e14) sweeps a Molotov
   * once per game frame, then tests its deadline. Other effects keep their own cadence. */
- update(nowMs:number,dt:number,gameFrameDue=true){
+ update(nowMs:number,dt:number,gameFrameDue=true,frame=0){
   this.expire(nowMs,false);
+  if(gameFrameDue){
+   this.pointLights.length=0;
+   if(frame&1)for(let i=this.finalLights.length-1;i>=0;i--)this.pointLights.push(this.finalLights[i].light);
+   this.finalLights.length=0;
+  }
   // A secondary explosion added by a callback starts updating next tick.
   for(let i=0,end=this.active.length;i<end&&i<this.active.length;i++){
    const slot=this.active[i];
-   if(slot.type!==EXPLOSION.molotov){slot.update?.(dt);continue;}
-   if(!gameFrameDue)continue;
    if(slot.delayUntil!==undefined){
-    if(gameMs(nowMs)>slot.delayUntil)slot.delayUntil=undefined;
+    if(gameFrameDue&&gameMs(nowMs)>slot.delayUntil)slot.delayUntil=undefined;
     continue;
    }
+   if(gameFrameDue&&(frame&1)&&slot.light)this.pointLights.push(slot.light);
+   if(slot.type!==EXPLOSION.molotov){slot.update?.(dt);continue;}
+   if(!gameFrameDue)continue;
    slot.update?.(dt);
    if(Math.fround(gameMs(nowMs))>=slot.expireMs&&this.active[i]===slot){
     this.active.splice(i--,1);end--;
@@ -78,10 +100,15 @@ export class NativeExplosionSlots {
  get count(){return this.active.length;}
  /** Before a sweep, keep its slot reserved even if the deadline has passed. */
  expire(nowMs:number,includePending=true){
+  const now=Math.fround(gameMs(nowMs));
   for(let i=this.active.length-1;i>=0;i--){
    const slot=this.active[i],molotov=slot.type===EXPLOSION.molotov;
    if(molotov&&!includePending&&slot.update)continue;
-   if((molotov?Math.fround(gameMs(nowMs)):nowMs)>=slot.expireMs)this.active.splice(i,1);
+   if(now>=slot.expireMs){
+    if(!includePending&&slot.light&&slot.delayUntil===undefined&&this.finalLights.length<NativeExplosionSlots.SIZE)
+     this.finalLights.push({position:slot.position,light:slot.light});
+    this.active.splice(i,1);
+   }
   }
  }
  hasCapacity(nowMs:number){
@@ -91,10 +118,9 @@ export class NativeExplosionSlots {
  /** AddExplosion's slot: false when none is free, and the explosion is not made. */
  add(type:number,position:V3,nowMs:number,lifetimeMs=0,update?:(dt:number)=>void){
   if(!this.hasCapacity(nowMs))return false;
-  const molotov=type===EXPLOSION.molotov;
-  const start=(molotov?gameMs(nowMs):nowMs)+lifetimeMs;
+  const start=gameMs(nowMs)+lifetimeMs;
   const deadline=start+explosionParams(type).durationMs;
-  this.active.push({type,position:{...position},expireMs:molotov?Math.fround(deadline):deadline,delayUntil:molotov&&lifetimeMs>0?start:undefined,update});
+  this.active.push({type,position:{...position},expireMs:Math.fround(deadline),delayUntil:lifetimeMs>0?start:undefined,update,light:explosionPointLight(type,position)});
   return true;
  }
  /** TestForExplosionInArea: an active explosion of the type (or of any, for EXPLOSION_UNDEFINED) at a point within the

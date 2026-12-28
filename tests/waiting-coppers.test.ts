@@ -29,12 +29,13 @@ test('a valid ambush spot does not depend on a streamed pedestrian path node',as
  expect(officer).toMatchObject({order:{kind:'killPed',exitAmbush:true},copWeapon:'pistol'});
 });
 
-test('a dismounting officer uses the vehicle exit position without a streamed pedestrian path',async()=>{
+test.each([false,true])('a dismounting officer uses the vehicle exit position without a pedestrian path (delayed catalog %s)',async delayed=>{
  const officer={id:17},createPed=vi.fn(()=>officer),at={x:12,y:0,z:3},crew={unit:{},seat:1};
  const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{
   catalog:{character:async()=>({}),characterSpeeds:async()=>({}),characterStats:async()=>({}),armedWith:async()=>undefined},
   nearestNode:()=>undefined,createPed,
  });
+ if(delayed){crowd.catalogLoad=Promise.resolve(crowd.catalog);crowd.catalog=undefined;}
  await expect(crowd.spawnOfficer('lapd1',22,at,0,crew,60,false,undefined,{health:75,armour:8},undefined,undefined,'vehicleExit')).resolves.toBe(17);
  expect(createPed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({position:at,node:undefined}));
  expect(officer).toMatchObject({crew,health:75,armour:8});

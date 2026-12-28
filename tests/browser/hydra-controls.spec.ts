@@ -16,7 +16,10 @@ for(const touch of [false,true])test.describe(touch?'Touch':'Keyboard',()=>{
   const read=()=>page.evaluate(()=>{
    const g=(window as any).__game,p=g.fleet()?.occupiedPlane;
    const flares=g.weapons().projectiles.filter((f:any)=>f.weapon===58&&f.owner===p?.body.handle);
-   return {active:p?.modelId===520,vtol:p?.vtol,flares:flares.length,now:g.gameTimeMs(),hp:p?.health};
+   const at=flares[0]?.position;
+   const light=at&&g.render().pointLights.lights.find((l:any)=>l.radius===32&&
+    Math.hypot(l.position[0]-at.x,l.position[1]+at.z,l.position[2]-at.y)<.001);
+   return {active:p?.modelId===520,vtol:p?.vtol,flares:flares.length,now:g.gameTimeMs(),hp:p?.health,light:light?.color};
   });
   await expect.poll(async()=>(await read()).active,{timeout:30000}).toBe(true);
   await expect.poll(async()=>(await read()).now).toBeGreaterThan(2100);
@@ -32,6 +35,10 @@ for(const touch of [false,true])test.describe(touch?'Touch':'Keyboard',()=>{
    await page.keyboard.press('KeyT');await page.keyboard.press('KeyU');await page.keyboard.press('KeyU');
   }
   await expect.poll(read).toMatchObject({active:true,vtol:!initial.vtol,flares:1,hp:initial.hp});
+  await expect.poll(async()=>(await read()).light).toBeDefined();
+  const {light}=await read();
+  expect(light).toEqual([light[0],light[0],light[0]]);
+  expect(light[0]).toBeGreaterThanOrEqual(.5);expect(light[0]).toBeLessThan(1);
   await page.screenshot({path:info.outputPath('flare.png')});
   expect(errors).toEqual([]);
  });

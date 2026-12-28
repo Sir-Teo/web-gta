@@ -2391,7 +2391,7 @@ export class WeaponSystem {
   const vehicle=[...this.fleet()?.cars??[]].map(c=>c.car.body).concat([...this.fleet()?.boats??[]].map(b=>b.body),[...this.fleet()?.planes??[]].map(p=>p.body)).find(b=>b.handle===body?.handle);
   this.lock=vehicle?{handle:vehicle.collider(0).handle,position:{...vehicle.translation()}}:undefined;
  }
-  tick(dt:number,camera?:ShotCamera,driveByTimeMs?:number,gameFrameDue=true,canFireOnFoot=true){
+  tick(dt:number,camera?:ShotCamera,driveByTimeMs?:number,gameFrameDue=true,canFireOnFoot=true,gameFrame=0){
    const gunFrameDt=this.gunFrameElapsed+dt;
    this.gunFrameElapsed=gameFrameDue?0:gunFrameDt;
    if(gameFrameDue){
@@ -2440,7 +2440,8 @@ export class WeaponSystem {
    const {position:p,heading}=this.sim.player;
    this.fire({origin:{...p,y:p.y+1.3},direction:{x:Math.sin(heading),y:0,z:Math.cos(heading)}});
   }
-  this.updateAreaShots(dt);this.updateBullets(dt);const previousMs=this.nowMs;this.nowMs+=dt*1000;this.updateAIPlaneWeapons(previousMs);this.updateAIHelicopterWeapons(previousMs);this.explosionSlots.update(this.nowMs,dt,gameFrameDue);this.updateFires(dt);this.releaseExplosions();
+  this.updateAreaShots(dt);this.updateBullets(dt);const previousMs=this.nowMs;this.nowMs+=dt*1000;this.updateAIPlaneWeapons(previousMs);this.updateAIHelicopterWeapons(previousMs);
+  this.explosionSlots.update(this.nowMs,dt,gameFrameDue,gameFrame);this.updateFires(dt);this.releaseExplosions();
   // CTimer deadlines are in whole milliseconds. Take the delta of the clock readings so
   // fractional steps (e.g. 60 Hz) neither shorten the fuse nor accumulate a rounding error.
   const elapsedMs=Math.floor(this.nowMs+1e-6)-Math.floor(previousMs+1e-6);

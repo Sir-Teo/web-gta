@@ -31,6 +31,32 @@ describe('CFireManager::StartFire',()=>{
 });
 
 describe('CFire::ProcessFire',()=>{
+ it('holds each light until the next game frame, skipping a strength step and retiring expired fires',()=>{
+  const m=new NativeFireManager(),pos={x:1,y:2,z:0};
+  let draws=0;m.random=()=>draws++?15/16:0;
+  const fire=m.startFire(pos,100,0,clock(0,0))!;fire.strength=2;
+  m.update(world(99));
+  expect(m.pointLights).toEqual([{position:[1,2,0],radius:8,castExtraShadows:false,color:[.125,.125,0]}]);
+  expect(draws).toBe(1);
+  m.update(world(100));
+  expect(fire.active).toBe(true);expect(m.pointLights).toHaveLength(0);expect(draws).toBe(1);
+  m.update(world(133));
+  expect(m.pointLights[0].color).toEqual([79/512,79/512,0]);
+  // Fractional growth leaves one last level below one after the second step.
+  m.update(world(7100));expect(fire.active).toBe(true);expect(m.pointLights).toHaveLength(0);
+  m.update(world(14100));
+  expect(fire.active).toBe(false);expect(m.pointLights).toHaveLength(0);
+ });
+ it('script fires ignore burn deadlines and removal distance and lose both light requests on reset',()=>{
+  const m=new NativeFireManager();m.random=()=>0;
+  for(let x=0;x<3;x++){
+   const fire=m.startFire({x,y:0,z:0},0,0,clock(0))!;
+   fire.script=true;fire.strength=2;fire.removalDistance=0;
+  }
+  m.update(world(10));
+  expect(m.pointLights).toHaveLength(3);expect(m.lightPools).toHaveLength(1);
+  m.clear();expect(m.pointLights).toHaveLength(0);expect(m.lightPools).toHaveLength(0);
+ });
  it.each([['vehicle',3500,10500],['ped',7500,14500],['player',2333,9333]] as const)('grows a %s flame within its level and loses one level at each deadline', (kind,first,end)=>{
   // Pool lifetime only. The player's task can put it out sooner.
   const m=new NativeFireManager(),pos={x:0,y:0,z:0};
@@ -214,6 +240,7 @@ describe('a burning vehicle\'s effect',()=>{
   m.update(world(10,{targetPosition:()=>({x:5,y:5,z:0}),vehicleFirePosition:()=>({x:7,y:5,z:.15}),targetMoveSpeed:()=>({x:.5,y:0,z:0}),timeStep:1.5}));
   expect(fire.position).toEqual({x:7,y:5,z:.15});
   expect(fire.fxPosition).toEqual({x:8.5,y:5,z:.15});
+  expect(m.pointLights[0].position).toEqual([7,5,.15]);
   // Nothing moving: the effect sits on the fire.
   m.update(world(20,{targetPosition:()=>({x:5,y:5,z:0})}));
   expect(fire.position).toEqual({x:5,y:5,z:0});expect(fire.fxPosition).toBeUndefined();

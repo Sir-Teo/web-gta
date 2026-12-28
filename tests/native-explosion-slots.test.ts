@@ -103,3 +103,55 @@ test('a secondary explosion starts updating on the next tick and clearing releas
  slots.update(2,.001);expect(childTicks).toBe(1);
  slots.clear();slots.update(3,.001);expect(slots.count).toBe(0);expect(childTicks).toBe(1);
 });
+
+test('only odd game frames light the two Android blast groups at the original coordinates',()=>{
+ const slots=new NativeExplosionSlots();
+ const position={x:0,y:-20,z:8};
+ for(const type of Object.values(EXPLOSION)){
+  position.x=type;slots.add(type,position,0);
+ }
+ slots.update(33,1/60,true,1);
+ const white=[0,2,3,7,8,9],orange=[4,5,6];
+ const expected=[...white,...orange].sort((a,b)=>a-b).map(x=>({
+  position:[x,-20,8],radius:white.includes(x)?20:15,color:white.includes(x)?[1,1,.5]:[1,Math.fround(.7),.5],
+ }));
+ expect(slots.pointLights).toEqual(expected);
+ slots.update(50,1/60,false,2);
+ expect(slots.pointLights).toEqual(expected);
+ slots.update(66,1/60,true,2);
+ expect(slots.pointLights).toEqual([]);
+ slots.update(100,1/60,true,3);
+ expect(slots.pointLights).toEqual(expected);
+ slots.clear();expect(slots.pointLights).toEqual([]);
+});
+
+test('a delayed rocket lights only after its strict arming frame, through its final game frame',()=>{
+ const slots=new NativeExplosionSlots(),point={x:0,y:1,z:2};
+ slots.add(EXPLOSION.rocket,point,25,100);
+ slots.update(125,1/30,true,1);
+ slots.update(141,1/60,false,1);
+ slots.update(158,1/60,true,3);
+ expect(slots.pointLights).toHaveLength(0);
+ slots.update(225,1/30,true,5);
+ expect(slots.pointLights).toHaveLength(1);
+ slots.update(874,1/30,true,24);
+ expect(slots.count).toBe(1);expect(slots.pointLights).toHaveLength(0);
+ slots.update(875,1/30,true,25);
+ expect(slots.count).toBe(0);expect(slots.pointLights).toHaveLength(1);
+ slots.update(940,1/30,true,27);
+ expect(slots.pointLights).toHaveLength(0);
+});
+
+test('expiry between game frames holds just the uncancelled flash, without another effect tick',()=>{
+ const slots=new NativeExplosionSlots(),calls:number[]=[];
+ for(const x of [1,2])slots.add(EXPLOSION.grenade,{x,y:0,z:0},0,0,()=>calls.push(x));
+ slots.update(733,1/60,true,22);
+ slots.update(750,1/60,false,22);
+ expect(slots.count).toBe(0);expect(slots.pointLights).toHaveLength(0);
+ slots.removeInArea({x:1,y:0,z:0},.5);
+ slots.update(766,1/60,true,23);
+ expect(slots.pointLights.map(light=>light.position)).toEqual([[2,0,0]]);
+ expect(calls).toEqual([1,2]);
+ slots.update(800,1/60,true,24);
+ expect(slots.pointLights).toHaveLength(0);
+});

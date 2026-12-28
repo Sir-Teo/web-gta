@@ -43,7 +43,7 @@ const transform=(m:readonly number[],p:readonly number[]):[number,number,number]
  * corona each registers. Returns the light pools to store. */
 const EFFECT_SUN_GLARE=4;
 /** A CPointLights source in native world axes. The directional source's owner bypasses its cone. */
-export type EntityPointLight={position:[number,number,number];radius:number;color:[number,number,number]}&
+export type EntityPointLight={position:[number,number,number];radius:number;color:[number,number,number];castExtraShadows?:boolean}&
  ({kind?:'point'|'dark'}|{kind:'spot';direction:[number,number,number];owner?:object});
 /** Append the entity's lights to the frame's collections. */
 export function processLightsForEntity(entity:LitEntity,frame:EntityLightFrame,coronas:NativeCoronas,pointLights?:EntityPointLight[],pools:LightPool[]=[]):LightPool[]{

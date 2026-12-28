@@ -86,3 +86,15 @@ test('overlapping dark sources multiply normal lighting without occupying a dire
  expect(lights.sample({x:2,y:0,z:0},extra)).toBe(1);
  expect(extra.count.value).toBe(0);
 });
+
+test('car shadows use only admitted point sources with the shadow flag',()=>{
+ const lights=new NativePointLights(),lamp=light([1,2,3]);
+ lights.addLights([{...lamp,castExtraShadows:false},{...lamp,kind:'dark'},
+  {...lamp,kind:'spot',direction:[0,1,0]},light([20,0,0]),lamp],camera);
+ expect(lights.count).toBe(4);
+ expect(lights.shadowCasters).toEqual([lamp]);
+ lights.addLights(Array(28).fill({...lamp,castExtraShadows:false}),camera);
+ lights.addLight(light([3,2,1]),camera);
+ expect(lights.count).toBe(32);expect(lights.shadowCasters).toEqual([lamp]);
+ lights.reset(0);expect(lights.shadowCasters).toEqual([]);
+});

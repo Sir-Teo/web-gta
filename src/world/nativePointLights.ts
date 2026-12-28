@@ -33,6 +33,12 @@ export class NativePointLights{
  get count(){return this.lights.length;}
  get area(){return this.currentArea;}
 
+ /** Android RenderExtraPlayerShadows (5ebfdc–5ec0c0) walks the admitted sources
+  * only. Spotlights, dark sources and point lights without the shadow flag are skipped. */
+ get shadowCasters(){
+  return this.lights.filter(l=>(!l.kind||l.kind==='point')&&l.castExtraShadows!==false);
+ }
+
  reset(area:number){
   this.lights.length=0;
   this.currentArea=area;

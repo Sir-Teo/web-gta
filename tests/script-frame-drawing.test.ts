@@ -41,3 +41,10 @@ test('they go with the script that drew them, and when the mission stops',()=>{
  other.mission.stopped={command:'error',offset:-1,detail:''};other.mission.step(66,33);
  expect(other.drawn()).toEqual([[],[],[]]);
 });
+
+test('a big gun flash lights the player without adding the extra vehicle shadow of DRAW_LIGHT_WITH_RANGE',()=>{
+ const {mission}=drawingMission();
+ mission.step(33,33);
+ mission.runtime.world!.addBigGunFlash!(2,3,4,5,6,7);
+ expect(mission.scriptLights.map(l=>l.castExtraShadows!==false)).toEqual([true,false]);
+});

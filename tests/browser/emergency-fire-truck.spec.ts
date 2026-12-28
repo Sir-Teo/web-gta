@@ -4,8 +4,23 @@ import {endStoryMission,stageGroveStreet} from './freeRoam';
 
 const emergency=(page:Page)=>page.evaluate(()=>(window as any).__game.state().emergency);
 
-for(const model of [407,416])for(const mode of ['ignition','moving wreck','stopped wreck','wrecked warning'] as const)test(`${model===407?'fire engine':'ambulance'}: ${mode} crew death`,async({page})=>{
+const deathModes=['ignition','moving wreck','stopped wreck','wrecked warning'] as const;
+for(const model of [407,416])for(const scenario of model===407?[...deathModes,'cold ignition' as const]:deathModes)test(`${model===407?'fire engine':'ambulance'}: ${scenario} crew death`,async({page})=>{
  test.setTimeout(120000);
+ const mode=scenario==='cold ignition'?'ignition':scenario;
+ let releaseStats:(()=>void)|undefined,held=false;
+ if(scenario==='cold ignition'){
+  // Keep the pedestrian catalog pending until the passenger has actually left the cab.
+  const manifest=await (await page.request.get('/play/world/manifest.json')).json() as {resources:{path:string;packed?:{file:string}}[]};
+  const stats=manifest.resources.find(r=>r.path==='data/pedstats.dat')!;
+  const gate=new Promise<void>(resolve=>{releaseStats=resolve;});
+  await page.route(`**/play/world/${stats.packed?.file??'files/'+stats.path}`,async route=>{
+   held=true;
+   await gate;
+   if(!page.isClosed())await route.continue();
+  });
+  page.once('close',()=>releaseStats?.());
+ }
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
  await endStoryMission(page);
@@ -35,12 +50,12 @@ for(const model of [407,416])for(const mode of ['ignition','moving wreck','stopp
   if(model===407||mode==='moving wreck')a.setCharForceDieInCar(driver,true);
   const release=e.onSeatDiesAfterExit,dispatch=e.vehicleOnFire.bind(e);
   e.onSeatDiesAfterExit=(source:unknown,...args:[unknown,{x:number;y:number;z:number},unknown,unknown])=>{
-   if(source===car)s.exits.push(args[1]);
+   if(source===car){s.exits.push(args[1]);s.exitMs=g.gameTimeMs()-s.fireMs;}
    release(source,...args);
   };
   e.vehicleOnFire=(source:unknown)=>{
    dispatch(source);
-   if(source===car&&s.event===0)s.event=a.getCharHighestPriorityEvent(driver);
+   if(source===car&&s.event===0){s.fireMs=g.gameTimeMs();s.event=a.getCharHighestPriorityEvent(driver);}
   };
   g.placeFleetCar(`handle:${car.body.handle}`,s.x,s.y,s.z,0);
   car.holdForEntry=true;
@@ -60,6 +75,20 @@ for(const model of [407,416])for(const mode of ['ignition','moving wreck','stopp
   }
   else car.health=0;
  },{model,mode});
+ if(scenario==='cold ignition'){
+  try{
+   const exit=await page.waitForFunction(()=>{
+    const g=(window as any).__game,s=g.__terminalEmergency;
+    if(s.exits.length)return {ready:g.state().pedestrians.ready,elapsed:s.exitMs,count:s.exits.length,event:s.event,wrecked:s.crew.car.wrecked};
+   },undefined,{timeout:8000});
+   const result=(await exit.jsonValue())!;
+   expect(held).toBe(true);
+   expect(result).toMatchObject({ready:false,count:1,event:79,wrecked:false});
+   // truck_getout_rhs lasts 0.8 s. The exit finishes on the following physics tick.
+   expect(result.elapsed).toBeGreaterThanOrEqual(800);
+   expect(result.elapsed).toBeLessThanOrEqual(834);
+  }finally{releaseStats?.();}
+ }
  if(mode==='moving wreck'||mode==='stopped wreck'){
   expect(await page.evaluate(()=>(window as any).__game.__terminalEmergency.credits)).toBe(2);
  }

@@ -1,3 +1,5 @@
+import type {EntityPointLight,LightPool} from '../world/nativeEntityLights';
+import {fireGlow,firePointLight} from './nativeFireGlow';
 import {nativeDistanceSquared,nativeDistanceSquared2D} from '../core/nativeDistance';
 import {fireGenerations,MAX_FIRE_GENERATIONS,inFireArea,inFireRange,type ScriptFireRecord} from './fireQueries';
 /* CFire and CFireManager, pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166
@@ -66,6 +68,9 @@ export interface FireWorld extends FireSurface {
 
 export class NativeFireManager {
  maxGenerations=MAX_FIRE_GENERATIONS;
+ /** One set of light requests per game frame, held between physics and display updates. */
+ readonly pointLights:EntityPointLight[]=[];
+ lightPools:LightPool[]=[];
  readonly fires=Array.from({length:MAX_NUM_FIRES},()=>new NativeFire());
  /** CFire::ExtinguishWithWater's two prt_smokeII_3_expand puffs (native position and upward speed). */
  onSteam?:(position:V3,rise:number)=>void;
@@ -218,7 +223,14 @@ export class NativeFireManager {
   const status=this.burnt[index];
   if(status)this.burnt[index]=status===4?0:status-1;
   const ignited:{target:FireTarget;creator?:unknown}[]=[];
-  for(const fire of this.fires)if(fire.active)this.process(fire,world,ignited);
+  this.pointLights.length=0;
+  let processed=false;
+  for(const fire of this.fires)if(fire.active){
+   processed=true;
+   this.process(fire,world,ignited);
+  }
+  if(processed)this.lightPools=fireGlow(this.fires,world.cameraPosition,this.random);
+  else this.lightPools.length=0;
   return ignited;
  }
  /** CFire::ProcessFire (Android arm64 0x493794). */
@@ -282,11 +294,15 @@ export class NativeFireManager {
   const remaining=(fire.timeToBurn-now)>>>0;
   fire.fxTime=Math.min(fire.strength-Math.trunc(fire.strength),Math.fround(Math.fround(remaining)/3500));
   const burning=now<fire.timeToBurn&&Math.fround(Math.sqrt(nativeDistanceSquared2D(world.cameraPosition,fire.position)))<fire.removalDistance;
-  if(fire.script||burning)return;
+  if(fire.script||burning){
+   // 493e10–ef4. A strength step or retirement skips the point light for this frame.
+   this.pointLights.push(firePointLight(fire.position,Math.trunc(this.random()*16)));
+   return;
+  }
   if(fire.strength<=1)fire.extinguish();
   else{fire.strength=Math.fround(fire.strength-1);fire.timeToBurn=now+7000;fire.restartFx();}
  }
- clear(){this.burnt.fill(0);this.scripted.clear();this.scriptState.clear();for(const f of this.fires){f.extinguish();f.script=false;}}
+ clear(){this.pointLights.length=0;this.lightPools.length=0;this.burnt.fill(0);this.scripted.clear();this.scriptState.clear();for(const f of this.fires){f.extinguish();f.script=false;}}
 }
 const dist2=(a:V3,b:V3)=>(a.x-b.x)**2+(a.y-b.y)**2+(a.z-b.z)**2;
 

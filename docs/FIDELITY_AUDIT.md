@@ -6763,8 +6763,8 @@ Left as they are, on purpose or for want of a reference:
   gas loop** stops while the player swims.
 - **Checked:** the camera shutter's flag 0x10 is m_IsUnpausable in CAESound's bitfield even though the enum names it
   SOUND_IS_PAUSABLE, so the port's "unpausable" matches.
-- **Not portable:** the vehicle head, tail, brake and reverse coronas (CAutomobile::PreRender, DoHeadLightEffect,
-  DoTailLightEffect) and every point light are unreversed.
+- The vehicle head, tail, brake and reverse coronas are handled separately by `CAutomobile::PreRender`, `DoHeadLightEffect` and `DoTailLightEffect`.
+- The [point light implementation](../src/world/nativePointLights.ts) applies the camera fade and selects directional lighting for nearby entities.
 - **Corona textures.** The world coronas draw with coronastar and pool with shad_exp rather than reading each
   effect's own names. A survey of the lights in four regions (Ganton, downtown LS, SF, LV; 4,264 placements) found
   only coronastar with shad_exp, so the two agree.
@@ -6923,24 +6923,18 @@ A dropped shadow fades at the real-time shadow's ±3 steps per frame; it used to
 draw requests across successive renders. A new script frame replaces them, including a frame with no requests.
 See [frame drawing tests](../tests/script-frame-drawing.test.ts).
 
-**Fire glow.** The tail of CFireManager::Update is ported:
-- **Grouping:** fires are grouped around the strongest one not yet visited. Any fire within 6 units (2D) joins its group.
-- **Ground glow (group strength above 4):** an additive `shad_exp` static shadow 5 units above the strongest fire.
-  - Colour is (40, 32, 20) × a random 0.6 to 1, redrawn every frame, so it flickers.
-  - Half-size is 1.2 × min(7, strength − 3); zDistance 10; visible to 40 units.
-- **Coronas (group strength above 6):** four headlight coronas in a ⊥ shape, 70 units range. The reversed source computes their position from `point` inside `point`'s own initialiser. The port starts 2.6 units above the fire and pulls 3.5 units toward the camera.
+**Fire lighting.** Android 2.11.311 has two separate paths, both sampled once per game frame.
 
-**Missile glow.** CEntity::PreRender gives a missile in flight (rockets and heat-seekers):
-- a flickering additive `shad_exp` pool (half-size 8, zDistance 20);
-- a shinystar corona out to 300 units.
+- `CFire::ProcessFire` (`0x493eb0`) submits a yellow point light at the flame’s actual position. Red and green share a random value from 64/512 through 79/512. The radius is eight metres. A script fire continues to light its surroundings after its nominal deadline. An ordinary flame skips the submission on a strength step or retirement.
+- `CFireManager::Update` (`0x4934c0–0x4936ac`) groups the remaining fires around the strongest unvisited slot. Membership requires a horizontal distance strictly below six metres. Each group above strength four gets a single additive `shad_exp` projection from five metres above its centre. The half-size is 1.2 × min(7, strength − 3) and the projection reaches ten metres down. The base RGB of (64, 50, 32) flickers between 60% and full strength. The projected colour fades between 30 and 40 horizontal metres from the camera. Android registers no headlight coronas here.
 
-Its CPointLights light is not ported, as with every other point light.
+**Missiles and flares.** `CEntity::PreRender` (`0x48c59c–0x48c8f8`) uses one flicker value for a travelling point light, a ground projection and a reflected `coronastar` sprite. A rocket or heat-seeker casts a warm light within eight metres. The Hydra’s decoy is white, stays at least half bright and reaches 32 metres. Both projections have a half-size of eight metres and reach 20 metres down. See the [colour and distance checks](../tests/native-fire-glow.test.ts) and [Hydra control checks](../tests/browser/hydra-controls.spec.ts).
 
 **Pickup effects, corrected attribution.** DoCollectableEffects runs only for MI_COLLECTABLE1. That model is `package1`, which SA never places. The collectables' 4096 ms turn therefore comes from the unreversed DoPickUpEffects, and is marked authored.
 - **Not drawn:** the briefcase's DoMineEffects red torus corona and glow. The torus sprite (`coronaringb`) needs a second corona texture.
 
 **The player's car under street lamps.** CShadows::RenderExtraPlayerShadows is ported:
-- **Source:** every shadow-casting point light the player's car is inside. These are the PLTYPE_POINTLIGHTs that ProcessLightsForEntity adds for lit 2d effects with a range; the port now collects them, though it still does not light the world with them.
+- Android `0x5ebfdc–0x5ec0c0` considers point lights admitted to the 32-source camera pool that have the extra shadow flag. Explosions, missiles, decoys and street lamps can cast car shadows. Flames, gun flashes, spotlights and dark sources are excluded.
 - **Shadow:** a black `shad_car` cast away from the light, half the bounding box in size, zDistance 4.5.
 - **Strength:** CalculateShadowStrength(distance, radius, 5/8 of the timecycle's).
 - **Excluded:** the RC Bandit. Bikes, boats and planes never reach it.
@@ -12687,9 +12681,8 @@ Bugs and mission gaps closed one at a time against the iOS executable (Google61/
   hidden radar tint and pedestrian visibility (MAF4 and MANSIO2). Shading and post effects read separate inputs.
   LOCK_DOOR (0x100201c64, CObject::LockDoor and UnlockDoor on a swinging door) waits on the door objects.
 - **A script's point light.** DRAW_LIGHT_WITH_RANGE (iOS 0x10020531c) is CPointLights::AddLight for the frame: a point
-  light of the range, its colour over 255, casting extra shadows, on no entity (MUSIC3 and photo.scm). The port's
-  point lights do not light the world; they feed RenderExtraPlayerShadows, which now takes the script's too. It was
-  skipped.
+  light of the requested range, with colour divided by 255 and no attached entity (MUSIC3 and photo.scm).
+  It lights nearby entities and casts an extra shadow under the player's car.
 - **A seat shuffle inside a sequence.** TASK_SHUFFLE_TO_NEXT_CAR_SEAT ran on its own (CTaskComplexShuffleSeats, an
   instant move across the car) but not as a step of a sequence: the sequence was refused and the mission thread gave
   up. SWEET4 (Sweet's Girl) gives the girl "shuffle to the wheel, then drive off" when CJ leaves her car, and stopped
