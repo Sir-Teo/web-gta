@@ -2,6 +2,20 @@ import {expect,test} from 'vitest';
 import * as THREE from 'three';
 import {NativeLightPools} from '../src/render/NativeLightPools';
 
+test('a missing shadow receiver is reported only when projection was attempted',()=>{
+ const pools=new NativeLightPools(new THREE.Scene(),{blend:'alpha'}),raster=new THREE.Texture();
+ const missed:number[]=[];
+ const draw=(x:number,texture?:THREE.Texture)=>pools.frame([
+  {id:4,position:[x,0,2],size:.25,color:[200,0,0],intensity:255,maxHeight:4},
+ ],[0,0,0],()=>({chunks:[]}),texture,id=>missed.push(id));
+ draw(1);draw(40,raster);
+ expect(missed).toEqual([]);
+ draw(1,raster);
+ expect(missed).toEqual([4]);
+ expect(pools.drawn).toBe(0);
+ pools.dispose();raster.dispose();
+});
+
 test('a moving headlight pool keeps one cache entry, reusing its margin cut until it leaves it',()=>{
  const pools=new NativeLightPools(new THREE.Scene());let queries=0;
  const receivers=()=>{queries++;return {chunks:[{geometry:{positions:new Float32Array(9),uvs:new Float32Array(6)}}]};};

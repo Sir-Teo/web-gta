@@ -91,7 +91,7 @@ function scriptVehicleSpeed(entity:unknown){
  return Math.hypot(v.x,v.y,v.z);
 }
 const riderFlags=['getOutUpsideDownCar','canBeShotInVehicle','cantBeDraggedOut','stayInSamePlace','kindaStayInSamePlace','ignoreWeaponRange','ignoreHeightDifferenceFollowingNodes',
- 'doesntDropWeaponsWhenDead','deathPickupsPersist','neverLeavesGroup','signalAfterKill','druggedUp','targetPriority'] as const;
+ 'doesntDropWeaponsWhenDead','deathPickupsPersist','neverLeavesGroup','signalAfterKill','druggedUp','targetPriority','bleeding'] as const;
 type RiderFlags=Pick<NonNullable<Pedestrian['flags']>,typeof riderFlags[number]>;
 function isRiderFlag(flag:string):flag is keyof RiderFlags{return riderFlags.some(key=>key===flag);}
 /** A ped a script made inside a car. It never walks: it rides where the car goes, and the occupant renderer
@@ -671,7 +671,7 @@ import {DynamicResolution,desktopSteps,scaledRatio,sharpRatio} from './core/dyna
 /** The player's blob among the peds' (their ids are their own, from 0). */
 const PLAYER_SHADOW_ID=-1;
 import {projectileGlow} from './combat/nativeFireGlow';
-import {NativePermanentShadows,explosionScorch} from './render/nativePermanentShadows';
+import {NativePermanentShadows,explosionScorch,pedBloodPool} from './render/nativePermanentShadows';
 import {limitStoredShadows} from './render/nativeScriptShadow';
 import {NativeScriptShadows} from './render/NativeScriptShadows';
 import {NativeCullZones,fewerPedsLimits,ZONE as CULL_ZONE} from './world/nativeCullZones';
@@ -4755,7 +4755,7 @@ async function boot() {
         }
         shinyTexts.frame(shinyQuads,render.lighting.sunTexture.extraTexture('handman'));
         if(poolScene!==importedScene||poolCollisionRevision!==importedScene.shadowReceiverRevision){
-          lightPools.clear();carLightPoolsTwin.clear();carLightPoolsSingle.clear();pedShadows.clear();scorchShadows.clear();extraCarShadows.clear();scriptShadows.clear();searchlightPools.clear();
+          lightPools.clear();carLightPoolsTwin.clear();carLightPoolsSingle.clear();pedShadows.clear();scorchShadows.clear();bloodPools.clear();extraCarShadows.clear();scriptShadows.clear();searchlightPools.clear();
           poolScene=importedScene;poolCollisionRevision=importedScene.shadowReceiverRevision;
         }
         // CEntity::CreateEffects / DestroyEffects: the installed scene's particle effects run while it is loaded.
@@ -4861,7 +4861,11 @@ async function boot() {
         limitStoredShadows(scriptShadowFrame,pedPools,carPools);
         pedShadows.frame(pedPools,cam,footprint=>scene.shadowReceivers(footprint),render.lighting.sunTexture.extraTexture('shad_ped'));
         extraCarShadows.frame(carPools,cam,footprint=>scene.shadowReceivers(footprint),render.lighting.sunTexture.extraTexture('shad_car'));
-        scorchShadows.frame(scorches.pools(gameTimeMs),cam,footprint=>scene.shadowReceivers(footprint),render.lighting.sunTexture.extraTexture('shad_heli'));
+        const marks=permanentShadows.pools(gameTimeMs,cam);
+        for(const [texture,renderer] of permanentShadowLayers){
+         renderer.frame(marks.filter(mark=>mark.texture===texture),cam,footprint=>scene.shadowReceivers(footprint),
+          render.lighting.sunTexture.extraTexture(texture),id=>permanentShadows.remove(id));
+        }
         scriptShadows.frame(scriptShadowFrame,cam,footprint=>scene.shadowReceivers(footprint),name=>name==='shad_exp'?render.lighting.sunTexture.poolTexture:render.lighting.sunTexture.extraTexture(name));
       }
       worldCoronas.frame(camera,coronas,render.lighting.sunTexture.texture,weatherStarted?weather.foggyness:0,GAME_CAMERA_FOV,type=>render.lighting.sunTexture.extraTexture(CORONA_TEXTURE_NAMES[type]??''));
@@ -5742,7 +5746,7 @@ async function boot() {
   /** CBulletTraces, and the whizz of a bullet passing near the camera (PlayFrontEndSoundForTrace). */
   // TheCamera.GetMatrix().GetRight() is CrossProduct(up, front), which points to the screen's left.
   const bulletTraces=new NativeBulletTraces(()=>{const m=render.camera.matrixWorld.elements;return {position:{x:m[12],y:m[13],z:m[14]},right:{x:-m[0],y:-m[1],z:-m[2]},up:{x:m[4],y:m[5],z:m[6]},forward:{x:-m[8],y:-m[9],z:-m[10]}};},
-    (event,volume)=>sound.frontend(event,volume)),bulletTracesMesh=new NativeImmediateTriangles(render.scene,16*12,'Native bullet traces',6.3,false),headlightBeams=new HeadlightBeams(render.scene),searchlightBeamsMesh=new SearchlightBeams(render.scene),searchlightPools=new NativeLightPools(render.scene),carLightPoolsTwin=new NativeLightPools(render.scene),pedShadows=new NativeLightPools(render.scene,{blend:'alpha',name:'Native ped shadows',renderOrder:5.1}),scorchShadows=new NativeLightPools(render.scene,{blend:'alpha',name:'Native scorch marks',renderOrder:5.05}),scorches=new NativePermanentShadows(),extraCarShadows=new NativeLightPools(render.scene,{blend:'alpha',name:'Native extra player shadows',renderOrder:5.1}),carLightPoolsSingle=new NativeLightPools(render.scene);
+    (event,volume)=>sound.frontend(event,volume)),bulletTracesMesh=new NativeImmediateTriangles(render.scene,16*12,'Native bullet traces',6.3,false),headlightBeams=new HeadlightBeams(render.scene),searchlightBeamsMesh=new SearchlightBeams(render.scene),searchlightPools=new NativeLightPools(render.scene),carLightPoolsTwin=new NativeLightPools(render.scene),pedShadows=new NativeLightPools(render.scene,{blend:'alpha',name:'Native ped shadows',renderOrder:5.1}),scorchShadows=new NativeLightPools(render.scene,{blend:'alpha',name:'Native scorch marks',renderOrder:5.05}),extraCarShadows=new NativeLightPools(render.scene,{blend:'alpha',name:'Native extra player shadows',renderOrder:5.1}),carLightPoolsSingle=new NativeLightPools(render.scene);
   bulletTraces.clock=()=>gameTimeMs;
   /** CMotionBlurStreaks behind thrown grenades and molotovs; fogged with the sky's bottom colour. */
   const streaks=new NativeMotionBlurStreaks(),streaksMesh=new NativeImmediateTriangles(render.scene,4*12,'Native motion blur streaks',6.25,true);
@@ -6329,7 +6333,10 @@ async function boot() {
   };
   /** CWorld::TriggerExplosionSectorList's object pass over OBJECT.DAT props: TryToExplode,
    * unfreezing when the blast force beats the uproot limit, ObjectDamage and the push. */
-  weapons.onScorch=point=>{scorches.add(explosionScorch([point.x,-point.z,point.y]),gameTimeMs);};
+  const permanentShadows=new NativePermanentShadows();
+  const bloodPools=new NativeLightPools(render.scene,{blend:'alpha',name:'Native blood pools',renderOrder:5.05});
+  const permanentShadowLayers=[['shad_heli',scorchShadows],['bloodpool_64',bloodPools]] as const;
+  weapons.onScorch=point=>{permanentShadows.add(explosionScorch([point.x,-point.z,point.y]),gameTimeMs);};
   // CPad::StartShake_Distance from an explosion or the player's shot: the distance to the camera decides.
   weapons.onPadShake=(time,frequency,from)=>{const c=render.camera.position;mission?.runtime.game.pads.startShakeDistance(0,time,frequency,Math.hypot(from.x-c.x,from.y-c.y,from.z-c.z));};
   weapons.onPadShakeDirect=(time,frequency)=>{mission?.runtime.game.pads.startShake(0,time,frequency,0,gameTimeMs);};
@@ -7523,6 +7530,25 @@ async function boot() {
     // place on its first tick, after the loading screen hands back control.
     return !paused&&!checkpointDriver&&!streamingPaused()&&!interiorTransfer&&!scriptAreaHold&&!savedTransfer&&!savedTransferInstalling&&!checkpointBuildings&&!navigation?.open&&!arsenal.open;
   }
+  // CPed::ProcessControl (58ae44). A vehicle attachment like DOC2's
+  // pickup bed is exposed. A passenger sitting in a seat leaves no marks.
+  function stepPedBleeding(){
+    const c=render.camera.position,camera=[c.x,-c.z,c.y] as const;
+    const mark=(origin:{x:number;y:number;z:number})=>{
+      const pool=pedBloodPool(origin,camera,()=>Math.floor(Math.random()*32768));
+      if(pool)permanentShadows.add(pool,gameTimeMs);
+    };
+    for(const ped of pedestrians?.scanPeds??[]){
+      if(!ped.flags?.bleeding||ped.outsideArea||ped.collisionWait)continue;
+      const p=ped.actor.player.position;
+      mark({x:p.x,y:-p.z,z:p.y+PED_ORIGIN_HEIGHT});
+    }
+    for(const rider of scriptRiders){
+      if(!rider.bleeding||!rider.offset||rider.gone||rider.car.disposed||!vehicleInArea(rider.car))continue;
+      const origin=riderPedOrigin(rider);
+      if(origin)mark(origin);
+    }
+  }
   // Run after the physics tick that completes each 30 Hz gameplay frame.
   /** After the script tick, run each world system against this frame's
    * player position and time. Replaying old frame numbers at the end of
@@ -7554,6 +7580,7 @@ async function boot() {
       updateDealerStrengths(zones?.loaded?zones.all:worldZones?.population,!!worldZones?.map.length,gangWars?.active===true,now,previousGameTimeMs);
     });
     guard('pedestrians.update',()=>pedestrians?.update(now,1));
+    if((frame&3)===0)guard('pedestrians.bleeding',stepPedBleeding);
     // CGameLogic::Update derives total respect before CGangWars' periodic territory refresh.
     const game=mission?.runtime.game;
     game?.stats.updateRespect(game.money,gangWars?.territoryUnderControlPercentage??0,tagManager?.percentageTagged()??0,cheats.isActive('maxRespect'));
@@ -13849,7 +13876,7 @@ async function boot() {
                    return false;
                   });
                  },
-                 removeScriptOilPuddles:(minX,maxX,minY,maxY)=>{scorches.removeOilInArea(minX,maxX,minY,maxY);},
+                 removeScriptOilPuddles:(minX,maxX,minY,maxY)=>{permanentShadows.removeOilInArea(minX,maxX,minY,maxY);},
                  // An object's own records: anything within a hair of its collision (the world, a car, a ped).
                  scriptObjectTouchingAnything:handle=>{
                   const body=scriptObjectViews?.bodyOf(handle),radius=scriptObjectViews?.boundsRadius(handle);if(!body||radius===undefined)return false;

@@ -81,7 +81,7 @@ export class NativeLightPools {
  /** Cached lights, for tests. */
  get cached(){return this.cache.size;}
  set renderOrder(value:number){this.mesh.renderOrder=value;}
- frame(pools:readonly LightPool[],camera:readonly [number,number,number],receivers:Receivers|undefined,raster:THREE.Texture|undefined){
+ frame(pools:readonly LightPool[],camera:readonly [number,number,number],receivers:Receivers|undefined,raster:THREE.Texture|undefined,onMissingReceiver?:(id:number)=>void){
   const shown=this.shown;shown.length=0;
   if(raster&&receivers)for(const pool of pools){
    if(!pool.intensity&&pool.color.every(c=>!c)||Math.hypot(pool.position[0]-camera[0],pool.position[1]-camera[1])>=(pool.maxDistance??40))continue;
@@ -103,7 +103,7 @@ export class NativeLightPools {
     this.cache.set(pool.id,entry);
    }
    entry.seen=this.frames;
-   if(!entry.positions.length)continue;
+   if(!entry.positions.length){onMissingReceiver?.(pool.id);continue;}
    // projectShadowReceiver's U along `side`, V along `front`, each -1..1 across the footprint, mapped to 0..1.
    const {positions,uvs,projection}=entry;
    if(!projection||!sameVector(projection.center,center)||!sameVector(projection.side,side)||!sameVector(projection.front,front)){

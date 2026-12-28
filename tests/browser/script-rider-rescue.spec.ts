@@ -37,6 +37,27 @@ test('an attached ped keeps a held animation through a change of offset and leav
  },handles);
  await expect.poll(pose).toEqual({...first,y:-2.5});
  await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),passenger);
+ // DOC2 toggles 0332 on the pickup bed. A true passenger retains the
+ // flag too, but must not replenish the marks once the patient stops.
+ const bleeding=(ped:number,value:boolean)=>page.evaluate(({ped,value})=>{
+  const m=(window as any).__game.missionForProfiling();
+  m.runtime.world.setPedSimpleFlag(ped,'bleeding',value);
+  return m.peds.entity(ped).bleeding;
+ },{ped,value});
+ const trail=()=>page.evaluate(()=>{
+  const g=(window as any).__game,r=g.render(),marks=r.scene.getObjectByName('Native blood pools');
+  return {time:g.gameTimeMs(),visible:marks.visible,
+   drawn:marks.visible&&marks.geometry.drawRange.count>0&&marks.material.uniforms.raster.value===r.lighting.sunTexture.extraTexture('bloodpool_64')};
+ });
+ expect(await bleeding(handles.ped,true)).toBe(true);
+ await expect.poll(trail).toMatchObject({drawn:true});
+ expect(await bleeding(handles.ped,false)).toBe(false);
+ expect(await bleeding(passenger,true)).toBe(true);
+ const stop=await trail();
+ expect(stop.visible).toBe(true);
+ await expect.poll(async()=>(await trail()).time-stop.time,{timeout:20000}).toBeGreaterThan(6100);
+ expect((await trail()).visible).toBe(false);
+ expect(await bleeding(passenger,false)).toBe(false);
  const removed=await page.evaluate(ids=>{
   const m=(window as any).__game.missionForProfiling();
   return ids.map(h=>{
