@@ -45,7 +45,10 @@ test.skipIf(!process.env.GTA_CONTENT_DIR)('replaces native mountain regions with
   const nextMaps=textureMaps(current.root),shared=[...oldMaps].filter(map=>nextMaps.has(map));
   expect(shared.length).toBeGreaterThan(0);
   for(const map of shared){expect(map.version).toBe(versions.get(map));expect(disposals.get(map)).toBe(0);}
-  for(const map of oldMaps)if(!nextMaps.has(map))expect(disposals.get(map)).toBe(1);
+  // These models fit the same dataset's retirement budget, so the return trip can reuse their textures.
+  const retired=[...oldMaps].filter(map=>!nextMaps.has(map));
+  expect(retired.length).toBeGreaterThan(0);expect(current.retiredModelCount).toBeGreaterThan(0);
+  for(const map of retired)expect(disposals.get(map)).toBe(0);
   console.info(JSON.stringify({nativeTextureReuse:{before:oldMaps.size,after:nextMaps.size,shared:shared.length}}));
   const outcome=(query:()=>unknown)=>{try{return {foot:query()};}catch(error){return {error:(error as Error).message};}};
   for(const dx of [-5,0,5])for(const dz of [-5,0,5])for(const crouched of [false,true]){
@@ -73,6 +76,10 @@ test.skipIf(!process.env.GTA_CONTENT_DIR)('replaces native mountain regions with
   const hit=world.castRay(new RAPIER.Ray({x:spawn.x,y:spawn.y+1,z:spawn.z},{x:0,y:-1,z:0}),2,true)!;
   expect(hit).toBeTruthy();expect(current.sources.has(hit.collider.handle)).toBe(true);
   current=current.replace(before.scene,undefined,'native-depot');expect(current.reusedPlacementCount).toBe(48);expect(current.instanceCount).toBe(203);expect(world.colliders.len()).toBe(current.colliderCount+1);
+  const back=textureMaps(current.root);
+  for(const map of oldMaps){
+   expect(back.has(map)).toBe(true);expect(map.version).toBe(versions.get(map));expect(disposals.get(map)).toBe(0);
+  }
   current.dispose();expect(scene.children).toHaveLength(0);expect(world.colliders.len()).toBe(1);expect(world.bodies.len()).toBe(0);
   for(const count of disposals.values())expect(count).toBe(1);
  }finally{current?.dispose();world.free();}

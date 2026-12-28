@@ -17,8 +17,10 @@ test.skipIf(!process.env.GTA_CONTENT_DIR)('public Greenwood resources resolve th
  const bytes=async(name:string)=>readImgEntry(archive,entries.find(e=>e.name===name)!);
  const model=readDff(await bytes('greenwoo.dff')),own=await bytes('greenwoo.txd'),shared=new Uint8Array(readFileSync(join(depot,'vehicles/vehicle.txd')));
  const textures=decodeModelTextures(model,[own,shared],undefined,['greenwoo','vehicle']);
- const needed=[...new Set(model.geometries.flatMap(g=>g.materials.map(m=>m.texture)).filter(Boolean))];
- const missing=needed.filter(n=>!textures.some(t=>t.name.toLowerCase()===n.toLowerCase()));
+ const materials=model.geometries.flatMap(g=>g.materials);
+ const needed=[...new Set(materials.map(m=>m.texture.toLowerCase()).filter(Boolean))];
+ const reflections=[...new Set(materials.flatMap(m=>m.envMap?[m.envMap.texture.toLowerCase()]:[]))].sort();
+ const missing=needed.filter(n=>!textures.some(t=>t.name.toLowerCase()===n));
  const vehicle=readVehicleIde(readFileSync(join(depot,'vehicles/vehicles.ide'),'utf8')).records.find(r=>r.id===492)!;
  const colors=readCarColors(readFileSync(join(depot,'vehicles/carcols.dat'),'utf8'));
  expect(colors.palette).toHaveLength(127);expect(colors.definitions).toHaveLength(199);
@@ -33,7 +35,10 @@ test.skipIf(!process.env.GTA_CONTENT_DIR)('public Greenwood resources resolve th
  const tornado=parsedHandling.records.find(r=>r.name==='TORNADO')!;
  expect(tornado.values.modelFlags).toBe(0x400220000);expect(tornado.issues).toEqual(['modelFlags exceeds native unsigned 32-bit range; conversion is unresolved.']);
  console.log(JSON.stringify({baseRecords:parsedHandling.records.length,supplements:parsedHandling.supplements.length,issues:parsedHandling.records.filter(r=>r.issues.length).map(r=>({name:r.name,issues:r.issues}))}));
- expect(missing).toEqual([]);expect(textures).toHaveLength(12);expect(textures.filter(t=>t.sourceDictionary==='greenwoo')).toHaveLength(2);expect(readTxd(shared)).toHaveLength(19);
+ expect(needed).toHaveLength(12);expect(missing).toEqual([]);
+ expect(reflections).toEqual(['vehicleenvmap128','xvehicleenv128']);
+ for(const name of reflections)expect(textures.find(t=>t.name.toLowerCase()===name)?.sourceDictionary).toBe('vehicle');
+ expect(textures).toHaveLength(14);expect(textures.filter(t=>t.sourceDictionary==='greenwoo')).toHaveLength(2);expect(readTxd(shared)).toHaveLength(19);
  expect(vehicle.model).toBe('greenwoo');expect(vehicle.dictionary).toBe('greenwoo');expect(vehicle.frontWheelSize).toBe(.7);expect(vehicle.rearWheelSize).toBe(.7);expect(handling).toBeDefined();
  console.log(JSON.stringify({needed,missing,sharedNames:readTxd(shared).map(t=>t.name),resolved:textures.map(t=>({name:t.name,source:t.sourceDictionary,mips:t.mips.length}))}));
 });

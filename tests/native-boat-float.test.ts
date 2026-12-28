@@ -11,10 +11,10 @@ import {readHandling} from '../src/assets/handling';
 import {Simulation} from '../src/simulation/Simulation';
 import {WorldBoat} from '../src/simulation/WorldBoat';
 
-/** Park the player capsule far away: the hull must float on water, not perch on it. */
+/** Keep the capsule clear of the hull and within the 150 m idle boat physics range. */
 function clearPlayer(sim:Simulation){
- sim.player.position={x:200,y:0,z:0};sim.player.previous={x:200,y:0,z:0};
- sim.playerBody.setTranslation({x:200,y:.9,z:0},true);sim.playerBody.setNextKinematicTranslation({x:200,y:.9,z:0});
+ sim.player.position={x:100,y:0,z:0};sim.player.previous={x:100,y:0,z:0};
+ sim.playerBody.setTranslation({x:100,y:.9,z:0},true);sim.playerBody.setNextKinematicTranslation({x:100,y:.9,z:0});
 }
 
 test.skipIf(!process.env.GTA_CONTENT_DIR)('a Predator hull settles onto flat water and trails a wake',async()=>{
@@ -30,6 +30,7 @@ test.skipIf(!process.env.GTA_CONTENT_DIR)('a Predator hull settles onto flat wat
  const boat=new WorldBoat(sim,scene,assets as never,{x:0,y:3,z:0});
  boat.waterLevel=()=>0;
  try{
+  boat.setAnchored(false);
   boat.body.setLinvel({x:5,y:0,z:0},true);
   for(let i=0;i<60;i++){boat.beforeStep(1/60);sim.world.step();}
   expect(boat.snapshot().inWater).toBe(true);
@@ -73,7 +74,7 @@ test.skipIf(!process.env.GTA_CONTENT_DIR)('a driven Predator makes way, yaws wit
  }finally{boat.dispose();sim.dispose();}
 });
 
-test.skipIf(!process.env.GTA_CONTENT_DIR)('a boarded Predator warps in and refuses deep-water exits',async()=>{
+test.skipIf(!process.env.GTA_CONTENT_DIR)('the player boards a Predator on contact and swims away after a deep-water exit',async()=>{
  await RAPIER.init();
  const depot=process.env.GTA_CONTENT_DIR!,archive=await openAsBlob(join(depot,'gta3.img')),entries=await readImgIndex(archive);
  const model=readDff(await readImgEntry(archive,entries.find(e=>e.name==='predator.dff')!));
@@ -86,6 +87,8 @@ test.skipIf(!process.env.GTA_CONTENT_DIR)('a boarded Predator warps in and refus
  const boat=new WorldBoat(sim,scene,assets as never,{x:0,y:1,z:0});
  boat.waterLevel=()=>0;
  try{
+  // Publish the new hull for the boarding contact query before any time elapses.
+  sim.refreshCollisionQueries();
   // Too far to board.
   sim.player.position={x:50,y:0,z:0};
   expect(boat.interact()).toMatch(/Move closer/);
