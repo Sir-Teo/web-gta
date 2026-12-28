@@ -12,6 +12,7 @@ async function scene(){
  const position={x:0,y:0,z:0},near={},other={};
  let candidate:object|undefined=near,current:ScriptedPedOrder|undefined,stopped=true,running=true,recovering=false;
  const orders:ScriptedPedOrder[]=[];
+ const giveOrder=vi.fn((_:unknown,o:ScriptedPedOrder,_continuing?:boolean)=>{orders.push(o);current=o;});
  const search=vi.fn(()=>candidate&&{entity:candidate,model:400});
  const cancel=vi.fn(),drive=vi.fn(()=>({running:()=>running,cancel}));
  const host={
@@ -20,7 +21,7 @@ async function scene(){
   scriptPedDriverVehicle:search,scriptPedPosition:()=>position,scriptPedHeading:()=>0,scriptPedArea:()=>0,
   spawnScriptPed:async()=>({}),spawnScriptPedInCar:async()=>({}),scriptPedAlive:()=>true,scriptPedHealth:()=>100,
   setScriptPedHealth:()=>{},setScriptPedArea:()=>{},removeScriptPed:()=>{},clearScriptPedTasks:()=>{current=undefined;},
-  giveScriptPedOrder:(_:unknown,o:ScriptedPedOrder)=>{orders.push(o);current=o;},
+  giveScriptPedOrder:giveOrder,setScriptPedFlag:vi.fn(),
   giveScriptPedSequence:(_:unknown,seq:ScriptedPedOrder[])=>{orders.push(...seq);current=seq[0];},
   scriptPedRecoveringFromCrash:()=>recovering,scriptPedHasOrder:()=>!!current,startScriptVehicleCoordinateTask:drive,
   setScriptVehicleAutopilot:()=>{},stopScriptVehicle:()=>{},
@@ -35,7 +36,7 @@ async function scene(){
  const board=async(vehicle=car,seat:'driver'|number='driver')=>{
   current=undefined;m.peds.warpIntoCar(ped,vehicle,seat);await settled();
  };
- return {m,w,car,alt,ped,position,orders,near,other,drive,cancel,tick,settled,issue,board,search,
+ return {m,w,car,alt,ped,position,orders,giveOrder,near,other,drive,cancel,tick,settled,issue,board,search,
   status:()=>w.scriptTaskStatus!(ped,op),finishOrder:()=>{current=undefined;},finishDrive:()=>{running=false;},
   setRecovering:(v:boolean)=>{recovering=v;},setStopped:(v:boolean)=>{stopped=v;},scan:(entity?:object)=>{candidate=entity;}};
 }
@@ -136,6 +137,17 @@ test('a passenger without a named car waits for the vehicle to stop before start
  s.setStopped(true);s.tick();await s.settled();s.tick();
  expect(s.orders.at(-1)).toMatchObject({kind:'followNodeRoute',x:20,moveState:4});
  expect(s.drive).not.toHaveBeenCalled();
+});
+
+test('the CASINO6 escort continues the same sequence through the duck and turn after 0603',async()=>{
+ const s=await scene();
+ s.w.givePedSequence!(s.ped,[{...order,x:10},{kind:'toggleDuck',state:true},
+  {kind:'stayInSamePlace',state:true},{kind:'achieveHeading',heading:79}],false,0x0618);
+ expect(s.orders.at(-1)?.kind).toBe('followNodeRoute');
+ s.finishOrder();s.tick();
+ expect(s.giveOrder).toHaveBeenLastCalledWith(expect.anything(),{kind:'duck',crouch:true},true);
+ s.finishOrder();s.tick();
+ expect(s.giveOrder).toHaveBeenLastCalledWith(expect.anything(),{kind:'achieveHeading',degrees:79},true);
 });
 
 test('a sequence holds the walking step through a failed entry and resumes once the route finishes',async()=>{

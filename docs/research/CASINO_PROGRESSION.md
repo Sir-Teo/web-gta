@@ -81,6 +81,29 @@ crews drove away. The script still runs its final positioning commands.
 The [connected replay](../../tests/browser/casino5-ambulances.spec.ts)
 checks the button during the dialogue and the vehicle handoff afterward.
 
+### The Meat Business escort
+
+With the first guards down early, the phase 2 route sends Rosenberg to
+(946.19568, 2112.37158). Phase 4 then tests a box centred on a different
+point, (945.13092, 2112.71094), with a half-width of 1.5 m. Both scripts
+use this box at mission-relative offsets +16811 on PC and +16815 on Android.
+Two assisted saves stalled with Rosenberg at X 946.63147. He was within the
+walk's 0.5 m tolerance but 0.55 mm outside the box. The script never issued
+another walk, so the fires stayed lit.
+
+The route normally blends into idle over 125 ms. Sequences that can use a
+vehicle dispatch individual orders through the mission runner. Two changes
+of order each discarded the last 108 ms of movement, first on a turn and
+then on a crouch. The runner now preserves the remaining stride through
+stance toggles and turns within the same sequence. New commands and timed
+ducks still cancel it. The walk radius and both arrival checks are unchanged.
+
+The [escort replay](../../tests/browser/casino6-escort.spec.ts) stages the
+approach and enemy deaths. Rosenberg follows the mission route, puts out
+the six fires and passes through the freezer after CJ uses the switch.
+
+### Fish in a Barrel
+
 [Fish in a Barrel](../../tests/browser/casino7-partners.spec.ts) runs as
 block 87 after block 90. The signing plays through in area 11. Call 48
 returns the marker to Caligula’s. The ranch reload retained 72 passes,

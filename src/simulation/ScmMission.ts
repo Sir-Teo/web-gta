@@ -498,7 +498,7 @@ export interface ScmMissionWorld {
  playerMouseTargets(ped:unknown):boolean;
  setScriptPedVisible(ped:unknown,visible:boolean):void;
  /** A task the script gave the ped, already turned into something the browser can carry out. */
- giveScriptPedOrder(ped:unknown,order:ScriptedPedOrder):void;
+ giveScriptPedOrder(ped:unknown,order:ScriptedPedOrder,preserveRouteStop?:boolean):void;
  /** A sequence of tasks, run in order, and started again from the first when it repeats. */
  giveScriptPedSequence(ped:unknown,orders:readonly ScriptedPedOrder[],repeat:boolean,start?:number):void;
  /** Whether a script's ped is still carrying out the order or sequence it was given (CTaskManager still holds it). */
@@ -5292,7 +5292,12 @@ export class ScmMission {
    if(order.kind==='lookAt'||order.kind==='clearLookAt'||order.kind==='lookAtPoint')return undefined;
    return this.leaveCar(handle,opcode,{immediately:true,then:task});
   }
-  this.world.giveScriptPedOrder(entity,order);
+  // A vehicle-capable sequence dispatches each step separately. As in a
+  // pedestrian sequence, a stance toggle or turn can finish the last stride.
+  const runner=this.runners.get(handle);
+  if(runner?.sequence&&runner.step&&(task.kind==='toggleDuck'||order.kind==='achieveHeading'))
+   this.world.giveScriptPedOrder(entity,order,true);
+  else this.world.giveScriptPedOrder(entity,order);
   return {kind:'held',flight:task.kind==='fleePedAnyMeans'?task:undefined};
  }
  /** Each runner's task, a frame on: over when the ped no longer holds it, its wait is out, or the ped it waits for is

@@ -5315,7 +5315,11 @@ export class WorldPedestrians {
   if(victim.health>0&&shooter&&(victim.officer||!victim.mission||this.scriptDecisionMaker?.(victim.decisionMaker)))this.damageResponse(victim,weapon,shooter);
   return true;
  }
- giveOrder(ped:Pedestrian,order:ScriptedPedOrder){this.giveSequence(ped,[order],false,false);}
+ giveOrder(ped:Pedestrian,order:ScriptedPedOrder,preserveRouteStop=false){
+  const stop=preserveRouteStop?ped.routeStop:undefined;
+  this.giveSequence(ped,[order],false,false);
+  if(stop&&(ped.order?.kind==='standStill'||ped.order?.kind==='achieveHeading'))ped.routeStop=stop;
+ }
  /** CTaskComplexSequence through PERFORM_SEQUENCE_TASK: the tasks run in the order they were added, and a
   * repeating sequence starts again at the first when the last one ends. Each sequence the script records holds
   * eight tasks at most; nested ones arrive run inline, so the list can be longer. PERFORM_SEQUENCE_TASK_FROM_PROGRESS

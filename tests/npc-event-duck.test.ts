@@ -33,6 +33,22 @@ function encounter(){
  return {crowd,guard,shooter,respond,at,shot};
 }
 
+test('a route fades through a sequenced duck and turn but a replacement order stops it',()=>{
+ const {crowd,guard}=encounter();
+ const stop={x:-1.42456,z:-.52734,remaining:.10833};
+ guard.routeStop=stop;
+ crowd.giveOrder(guard,{kind:'duck',crouch:true},true);
+ expect(guard.routeStop).toBe(stop);
+ crowd.giveOrder(guard,{kind:'achieveHeading',degrees:79},true);
+ expect(guard.routeStop).toBe(stop);
+ crowd.giveOrder(guard,{kind:'achieveHeading',degrees:90});
+ expect(guard.routeStop).toBeUndefined();
+ guard.routeStop=stop;
+ crowd.giveOrder(guard,{kind:'duck',crouch:true,seconds:1.5},true);
+ expect(guard.order?.kind).toBe('duckFor');
+ expect(guard.routeStop).toBeUndefined();
+});
+
 test('the three-second hearing duck expires strictly after the deadline, then fades for 250 ms',()=>{
  const {crowd,guard,at,shot}=encounter(),standing=guard.order;
  shot();

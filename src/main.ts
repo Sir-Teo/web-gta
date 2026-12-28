@@ -12868,8 +12868,8 @@ async function boot() {
                   const view=ped===undefined?render.nativeCharacter:onFoot(ped)?.view;
                   if(view&&pedestrians)void view.playSecondary(clip,pedestrians.scriptAnimation(clip.file,clip.name));
                  },
-                 giveScriptPedOrder:(ped,order)=>{
-                  const p=onFoot(ped);if(p){pedestrians?.giveOrder(p,order);return;}
+                 giveScriptPedOrder:(ped,order,preserveRouteStop)=>{
+                  const p=onFoot(ped);if(p){pedestrians?.giveOrder(p,order,preserveRouteStop);return;}
                   const r=asRider(ped);if(!r)return;
                   // SYN6 attaches the gunners to the helicopter. Keep their
                   // timed attacks active for GET_SCRIPT_TASK_STATUS and use
