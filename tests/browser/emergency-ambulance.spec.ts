@@ -226,6 +226,9 @@ test('a vehicle over a casualty makes an approaching medic move on to the next a
    report(7,center);report(8,cab);
    const probeMedics=[0,2].map(seat=>({seat,state:'seated',time:0,leftOnce:false}));
    const probe={car:van,model:'laemt1',mission:'wander',medics:probeMedics};
+   // The passenger can take an assignment only while its ambulance is on duty.
+   // finishExit releases a crew whose unit was removed during the model load.
+   emergency.units.push(probe);
    emergency.driverFindsAccident(probe);
    const driverTarget=emergency.accidents.accidents.find((a:AccidentClaim)=>a.treated&&a.ped)?.ped?.id;
    for(const {ped} of emergency.accidents.accidents)if(ped)emergency.accidents.forget(ped);
@@ -239,6 +242,7 @@ test('a vehicle over a casualty makes an approaching medic move on to the next a
    report(12,feet);report(13,{...feet,y:feet.y+1});
    emergency.dealWithNext(probe,passenger);
    const alternateTarget=emergency.accidents.accidents.find((a:AccidentClaim)=>a.treated&&(a.ped?.id??0)>=12)?.ped?.id;
+   emergency.units.pop();
    return {clear,blocked,noAlternate,firstStop,secondStop,partnerOnFoot,partnerMissing,partnerAboard,claimAfterRemoval,driveAfterRemoval,killed,claimAfterDriverDeath,poseCalls,replacementRevived:revived??null,replacementInOldSlot,driverTarget,passengerTarget,alternateTarget};
   }finally{emergency.dispose();fleet.dispose();sim.dispose();}
  });
