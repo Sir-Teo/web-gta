@@ -24,6 +24,45 @@ async function approachLeftDoor(page:Page){
  },undefined,{timeout:15000});
 }
 
+async function watchCabSounds(page:Page){
+ // The initial Unity drop can itself post 60 dB. Let it land and
+ // drain before observing any entry request or visual panel update.
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return g.sim.player.position.y<18&&g.sim.player.grounded&&!g.sim.knockdown&&!g.pedestrians().soundEvents.events.some((e:any)=>e.source==='player'&&e.level===60);
+ },undefined,{timeout:15000});
+ await page.evaluate(()=>{
+  const g=(window as any).__game,{train}=g.engineTest,crowd=g.pedestrians(),group=crowd.soundEvents;
+  const post=group.postQuiet.bind(group),hear=crowd.hearSoundQuiet.bind(crowd);
+  const sounds=g.engineTest.sounds={posted:[] as unknown[],heard:[] as number[]};
+  const door=(e:any)=>e.source==='player'&&(e.level===60||e.level===120);
+  group.postQuiet=(event:any)=>{
+   post(event);
+   if(!door(event))return;
+   const {x,y,z}=g.sim.player.position,p=event.position,m=g.missionForProfiling();
+   const q=train.cabExit?m.world.playerPed().matrix.position:{x,y:-z,z:y+1};
+   const at=m.runtime.world.getSoundLevelAtCoords(1,q.x,q.y,q.z);
+   sounds.posted.push({phase:(train.cabEntry??train.cabExit)?.phase,level:event.level,
+    origin:p.x===q.x&&p.y===q.y&&p.z===q.z,at});
+  };
+  crowd.hearSoundQuiet=(event:any,...args:any[])=>{
+   if(door(event))sounds.heard.push(event.level);
+   return hear(event,...args);
+  };
+ });
+}
+
+async function checkCabSounds(page:Page,phases:string[]){
+ // A redraw can skip over a whole script tick. Check both admission
+ // and delivery after a world sweep, including any duplicate posts.
+ const now=await page.evaluate(()=>(window as any).__game.gameTimeMs());
+ await page.waitForFunction(now=>(window as any).__game.gameTimeMs()>=now+70,now);
+ const sounds=await page.evaluate(()=>(window as any).__game.engineTest.sounds);
+ const heard=phases.map(phase=>phase==='closeOutside'?120:60);
+ console.log('Cab sounds',JSON.stringify(sounds));
+ expect(sounds).toEqual({heard,posted:phases.map((phase,i)=>({phase,level:heard[i],origin:true,at:Math.fround(heard[i]-.01)}))});
+}
+
 async function checkCabEntry(page:Page,occupied:boolean){
  const trace=await page.evaluate(async()=>{
   const g=(window as any).__game,{train,body,h,id,p,lookup}=g.engineTest,f=g.fleet(),m=g.missionForProfiling();
@@ -130,8 +169,18 @@ async function driverCase(page:Page,profile:number,model:number,action:typeof sc
  await expect.poll(seat,{timeout:12000}).toMatchObject({riders:1,seats:1,slot:0,model:'male01',posed:true,targets:1,tracked:true});
  const pose=await seat(),[x,y,z]=model===537?[-.462793,5.130721,.534439]:[-.707389,5.990610,.365495];
  expect(pose.local.x).toBeCloseTo(x,5);expect(pose.local.y).toBeCloseTo(y,5);expect(pose.local.z).toBeCloseTo(z,5);
+ if(action==='CJ warp'){
+  await watchCabSounds(page);
+  // Visual-only panel updates have no ped operating the door.
+  await page.evaluate(()=>{
+   const {train}=(window as any).__game.engineTest;
+   train.setCabDoor('left',1);train.setCabDoor('left',0);
+  });
+  await checkCabSounds(page,[]);
+ }
  if(manual){
   await approachLeftDoor(page);
+  await watchCabSounds(page);
   const ready=()=>page.evaluate(touch=>{
    const g=(window as any).__game,{train}=g.engineTest;
    return g.sim.player.grounded&&g.missionForProfiling().playerControl&&g.fleet().trainForEntry()===train&&(!touch||g.touchEntryVehicle()===train);
@@ -150,6 +199,7 @@ async function driverCase(page:Page,profile:number,model:number,action:typeof sc
    const g=(window as any).__game,{h,id,lookup}=g.engineTest;
    return !g.fleet().occupiedTrain&&lookup(h)===id&&g.sim.playerCollider.isEnabled();
   })).toBe(true);
+  await checkCabSounds(page,[]);
   await page.evaluate(()=>{const g=(window as any).__game;g.missionForProfiling().runtime.world.setPedCantBeDraggedOut(g.engineTest.id,false);});
   await expect.poll(ready).toBe(true);
   if(touch)await page.locator('.touch-button.enter').tap();else await page.keyboard.press('KeyF');
@@ -186,9 +236,26 @@ async function driverCase(page:Page,profile:number,model:number,action:typeof sc
  console.log('Engine handoff',action,JSON.stringify({pose,after:await state(),seat:await seat()}));
  if(action==='driver deletion'){
   await approachLeftDoor(page);
+  await watchCabSounds(page);
   await page.keyboard.press('KeyF');
   await checkCabEntry(page,false);
   expect(await state()).toEqual({...result,driver:1,occupied:true});
+ }
+ if(action==='CJ warp')await checkCabSounds(page,[]);
+ if(manual||action==='driver deletion'){
+  // Group 2's truck_closedoor_lhs lasts .40 s. Its .45 s window
+  // never reaches zero before the silent forced close (0x644d08).
+  const phases=['open'];
+  if(!touch){
+   // No movement or aim input, so the outside close plays to completion.
+   await page.keyboard.press('KeyF');
+   await page.waitForFunction(()=>{
+    const g=(window as any).__game;
+    return !g.fleet().occupiedTrain&&g.sim.playerCollider.isEnabled();
+   },undefined,{timeout:12000});
+   phases.push('getOut','closeOutside');
+  }
+  await checkCabSounds(page,phases);
  }
  expect(errors).toEqual([]);
 }

@@ -3,7 +3,13 @@ import {nativeDelta} from '../core/nativeDistance';
 import {scannerDistanceSquared} from './nativePedScanner';
 
 export interface SoundEvent<E=unknown>{source:E;level:number;position:Vec3|(()=>Vec3|undefined)}
-export interface SoundQuietEvent<E=unknown> extends SoundEvent<E>{position:Vec3;timeMs?:number}
+export interface SoundQuietEvent<E=unknown> extends SoundEvent<E>{
+ position:Vec3;
+ timeMs?:number;
+ /** Vehicle tasks can change the actor's body between posting and hearing.
+  * Only a listener turning to face the ped follows this live reference. */
+ actor?:{pedType?:string;origin:()=>Vec3|undefined};
+}
 
 /** CTaskComplexInvestigateDisturbance, 0x673f24–0x673f6c. Compare the
  * unit vector to the captured sound with an upright listener's forward

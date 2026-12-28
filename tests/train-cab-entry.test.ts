@@ -75,6 +75,21 @@ test('the Streak right entry waits for the driver to step out on the left after 
  entry.advance(1/60);expect(driver.setOut).toHaveBeenCalledExactlyOnceWith();expect(entry.finished).toBe(true);
 });
 
+test('a right entry and the displaced driver opening the left panel have distinct sound sources',async()=>{
+ const {t}=await locomotive(538),entry=TrainCabEntry.create(t,right,clips)!;
+ const events:[string,number][]=[];
+ entry.onDoorSound=level=>events.push(['CJ',level]);
+ t.engineDriver!.onDoorSound=level=>events.push(['driver',level]);
+ arrive(entry);
+ for(let frame=0;frame<180;frame++)entry.advance(1/60);
+ expect(entry.finished).toBe(true);
+ // The 400 ms inside-close clip finishes before the 450 ms close
+ // window ends. Its final visual snap has no acting ped.
+ expect(events).toEqual([['CJ',60],['driver',60]]);
+ entry.cancel();
+ expect(events).toHaveLength(2);
+});
+
 test('an occupied cab needs every required animation, including the victim clip',async()=>{
  const {t}=await locomotive(537);
  for(const missing of [VEHICLE_ANIM.jackedLHS,VEHICLE_ANIM.openLHS]){

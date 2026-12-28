@@ -2641,6 +2641,7 @@ async function boot() {
     if(!exit)return;
     exit.setGround(train.coachExitFoot(sim.world).y);
     const rider=coachRider(train,crowd,crowd.trainCivilian()??'male01');
+    exit.onDoorSound=trainRiderDoorSound(rider);
     rider.coachExit=exit;
     registerRider(rider);
     return {kind:'alight',actor:rider,advance(seconds){
@@ -2874,7 +2875,7 @@ async function boot() {
   // 0129 and a script warp can put a mission actor in the very same
   // seat. On exit that actor must keep his SCM handle and script state.
   function trainDriverSeat(train:WorldTrain,rider:ScriptRider):NonNullable<WorldTrain['engineDriver']>{
-   return {actor:rider,
+   return {actor:rider,onDoorSound:trainRiderDoorSound(rider),
     canDisplace:()=>!rider.cantBeDraggedOut&&!npcInPlayerGroup(rider),
     setOut(drag){
      const position=drag?.position??train.exitFoot(sim.world,-1);
@@ -6035,8 +6036,14 @@ async function boot() {
   sim.onHitHead=()=>{const view=render.nativeCharacter;if(!view?.hasReaction('hit_wall'))return undefined;view.playReaction('hit_wall');return view.reactionDuration('hit_wall');};
   const worldSounds=new GlobalSoundEvents(()=>gameTimeMs);
   const recordPlayerSound=(level:number,position:{x:number;y:number;z:number})=>worldSounds.postQuiet({source:'player',level,position});
+  const postNpcDoorSound=(source:object,level:number,position:{x:number;y:number;z:number})=>{
+   // The same scanner reference follows a walker into a seat and back.
+   const ref=driveScanRefs.get(source as Pedestrian|ScriptRider);
+   const actor=ref?{pedType:pedTypeName(ref.body),origin:()=>driveScanWorld.ped(ref)?.position}:undefined;
+   worldSounds.postQuiet({source,level,position,actor});
+  };
   const recordNpcDoorSound=(source:object,level:number,origin:{x:number;y:number;z:number})=>
-   worldSounds.postQuiet({source:borrowedPopulationSeats.get(source)?.rider??source,level,position:toNative(origin)});
+   postNpcDoorSound(borrowedPopulationSeats.get(source)?.rider??source,level,toNative(origin));
   sim.onPlayerMovementSound=recordPlayerSound;
   weapons.onMeleeNoise=recordPlayerSound;
   sim.playerWearsBalaclava=()=>!!mission?.runtime.game.clothes.wearingBalaclava;
@@ -6059,6 +6066,30 @@ async function boot() {
    const p=sim.player.position;recordPlayerSound(level,{x:p.x,y:-p.z,z:p.y+PED_ORIGIN_HEIGHT});
   };
   carEntry.onNpcDoorSound=recordNpcDoorSound;
+  // A 570 can request the same zero ratio throughout the end of a
+  // close. ProcessOpenDoor runs once per game frame, even with two
+  // animation substeps. Deduplicate only repeated requests by that actor.
+  function trainDoorSound(post:(level:60|120)=>void){
+   let lastFrame=-1,lastLevel=0;
+   return (level:60|120)=>{
+    if(lastFrame===gameFrameCounter&&lastLevel===level)return;
+    lastFrame=gameFrameCounter;lastLevel=level;
+    post(level);
+   };
+  }
+  function trainRiderDoorSound(rider:ScriptRider){
+   return trainDoorSound(level=>{
+    const position=riderPedOrigin(rider);
+    if(position&&!rider.gone)postNpcDoorSound(rider,level,position);
+   });
+  }
+  const playerTrainDoorSound=trainDoorSound(level=>{
+   // During exit syncTrainDriver tracks the train centre. Use the
+   // seated player's matrix until the task puts CJ back on foot.
+   const train=fleet?.occupiedTrain,origin=train&&seatedPedMatrix(train,'driver')?.position;
+   if(origin)recordPlayerSound(level,origin);
+   else carEntry.onPlayerDoorSound?.(level);
+  });
   /** CPhysical::ApplyCollision for a ped walking into OBJECT.DAT props: loose props (uproot limit
    * below 70 x the closing speed) unfreeze, and moving ones are pushed at the ten-times-mass common speed. */
   const stepUpProbe=new RAPIER.Capsule(.38,.3);
@@ -11410,6 +11441,7 @@ async function boot() {
             fleet.trainPassengerHost=trainPassengers;
             fleet.createTrainDriver=createTrainDriver;
             fleet.trainClips=carEntry.clips;
+            fleet.onPlayerTrainDoorSound=playerTrainDoorSound;
             fleet.trainDriverPending=train=>{
              if(!mission||train.engineDriver)return false;
              const handle=mission.vehicles.handleOf(train);

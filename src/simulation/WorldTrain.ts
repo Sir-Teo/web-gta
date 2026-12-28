@@ -104,12 +104,27 @@ export class WorldTrain {
   const local=nativeSeatPosition({front:modelDummy(model.frames,'ped_frontseat'),back:modelDummy(model.frames,'ped_backseat')},seat);
   return nativeCarSeatPose(local,seat,handling.values.animationGroup??0);
  }
+ private doorAngles?:{left:number;right:number};
+ /** CTrain::OpenDoor (6d6214–63b0) tests CDoor::IsClosed before moving.
+  * The 570 starts at angle zero but compares against .25. CDoor::Open
+  * stores ratio × 1.25 independently of the visible panel translation. */
+ private moveDoor(side:'left'|'right',ratio:number,onSound?:(level:60|120)=>void){
+  const angles=this.doorAngles??={left:0,right:0};
+  const closed=this.passengerCoach ? .25 : 0;
+  const open=this.passengerCoach?1.25:Math.fround((side==='left'?-1:1)*.4*Math.PI);
+  const wasClosed=angles[side]===closed,request=Math.fround(ratio);
+  angles[side]=Math.fround(Math.min(1,request)*open);
+  if(wasClosed){
+   if(angles[side]!==closed)onSound?.(60);
+  }else if(request===0)onSound?.(120);
+ }
  /** CTrain::OpenDoor (6d63d4–6440) preserves the native dummy position
   * and rotates around Z. The 570's sliding doors use a different branch. */
- setCabDoor(side:'left'|'right',ratio:number){
+ setCabDoor(side:'left'|'right',ratio:number,onSound?:(level:60|120)=>void){
   if(this.modelId!==537&&this.modelId!==538)return;
   const left=side==='left',frame=this.visual?.root.getObjectByName(left?'door_lf_dummy':'door_rf_dummy');
   if(!frame)return;
+  this.moveDoor(side,ratio,onSound);
   const e=frame.matrix.elements,x=e[12],y=e[13],z=e[14];
   const angle=(left?-1:1)*.4*Math.PI*Math.min(1,ratio);
   frame.matrix.makeRotationZ(angle).setPosition(x,y,z);
@@ -117,10 +132,11 @@ export class WorldTrain {
  }
  /** CTrain::OpenDoor 6d63dc–63f8. The passenger car translates along
   * native Y to the absolute position, preserving the dummy's X and Z. */
- setCoachDoor(side:'left'|'right',ratio:number){
+ setCoachDoor(side:'left'|'right',ratio:number,onSound?:(level:60|120)=>void){
   if(!this.passengerCoach)return;
   const frame=this.visual?.root.getObjectByName(side==='left'?'door_lf_dummy':'door_rf_dummy');
   if(!frame)return;
+  this.moveDoor(side,ratio,onSound);
   frame.matrix.elements[13]=.25+Math.max(0,Math.min(1,ratio));
   frame.matrixWorldNeedsUpdate=true;
  }

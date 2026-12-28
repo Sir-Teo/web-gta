@@ -3987,7 +3987,7 @@ export class WorldPedestrians {
     entry.time+=dt;
     if(phase==='getIn'){
      if(entry.clip&&entry.time>=entry.clip.duration){
-      train.setCoachDoor(c.clockwise?'right':'left',0);
+      train.setCoachDoor(c.clockwise?'right':'left',0,level=>this.emitDoorSound(p,level));
       if(entry.board(p))return 'boarded';
       this.cancelTrainBoarding(train,p);
      }
@@ -4042,7 +4042,7 @@ export class WorldPedestrians {
      return {dx:direction.x,dz:direction.z,speed:distance<ENTER_CAR_SLOW_DOWN_DISTANCE?p.walkSpeed:p.runSpeed};
     }
     if(entry.clip){
-     train.setCoachDoor(c.clockwise?'right':'left',1);
+     train.setCoachDoor(c.clockwise?'right':'left',1,level=>this.emitDoorSound(p,level));
      entry.outsideZ=q.y+PED_ORIGIN_HEIGHT-c.position[2];
      entry.phase='getIn';entry.time=0;
     }
@@ -6199,7 +6199,12 @@ export class WorldPedestrians {
   if(event.source==null)return;
   const playerSource=event.source==='player';
   const source=playerSource?undefined:this.people.find(p=>p===event.source);
-  const response={type:EVENT.soundQuiet,source,playerSource};
+  const actor=!source&&!playerSource?event.actor:undefined;
+  const vehicleSource=actor?()=>{
+   const point=actor.origin();
+   return point&&{x:point.x,y:point.z,z:-point.y};
+  }:undefined;
+  const response={type:EVENT.soundQuiet,source,playerSource,vehicleSource};
   const sourcePosition=this.currentEventPosition(response);
   const heardAtMs=event.timeMs??this.gameTimeMs?.()??Math.round(this.clock*1000);
   for(const p of this.people){
@@ -6211,7 +6216,7 @@ export class WorldPedestrians {
    this.noteEvent(p,EVENT.soundQuiet);
    if(!sourcePosition||p.down>0||p.view.inVehiclePose||!this.takesPriority(p,EVENT.soundQuiet,source))continue;
    // AchieveHeading resists an urgent abort until the guard starts seeking.
-   if(prior?.phase==='face'||this.decide(p,EVENT.soundQuiet,this.relationshipTo(p,source))!==TASK.investigateDisturbance)continue;
+   if(prior?.phase==='face'||this.decide(p,EVENT.soundQuiet,this.relationshipTo(p,source??actor))!==TASK.investigateDisturbance)continue;
    const respond=()=>{
     const target={x:event.position.x,y:event.position.z,z:-event.position.y};
     const ahead=quietSoundAhead(listener,p.actor.player.heading,event.position);

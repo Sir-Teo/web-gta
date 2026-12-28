@@ -107,3 +107,20 @@ test('the last of 16 global slots admits only one drop, but both hands release',
  sounds.drain(()=>{},e=>heard.push(e));
  expect(heard).toHaveLength(1);
 });
+
+test('0855 tracks a borrowed walker through the coach seat swap before the world sweep',()=>{
+ const {m,npc,sounds,run}=setup(),p=npc.position;
+ const holder=m.peds.adoptPopulationReference(npc,4,'male01',p,0);
+ const other=m.peds.adoptPopulationReference({position:p},4,'male01',p,0);
+ const float=(value:number)=>[6,...new Uint8Array(new Float32Array([value]).buffer)];
+ const at=(handle:number)=>run(handle,[0x55,8,3,0,0,...float(p.x),...float(p.y),...float(p.z),3,2,0]).getFloat32(8,true);
+ sounds.postQuiet({source:npc,position:p,level:120});
+ expect(at(holder)).toBeCloseTo(119.99,3);
+ expect(m.peds.rebindTrainBoarder(holder,npc,{position:p},9,0)).toBe(true);
+ expect(at(holder)).toBeCloseTo(119.99,3);
+ expect(at(-1)).toBeCloseTo(119.99,3);
+ expect(at(1)).toBe(0);
+ expect(at(other)).toBe(0);
+ sounds.clear();
+ expect(at(holder)).toBe(0);
+});

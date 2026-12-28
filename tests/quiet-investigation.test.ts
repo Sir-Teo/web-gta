@@ -136,3 +136,19 @@ test('queued sounds use their posting clock across uint32 wrap and the first tur
  tick();time=1983;post(4);expect(p.disturbance?.target.z).toBe(3);
  time=1984;post(4);expect(p.disturbance?.target.z).toBe(4);
 });
+
+test('a guard hearing a door faces the boarded passenger but seeks the original sound',()=>{
+ const {world,p,tick}=scene(),walker={},where={x:0,y:-2,z:1};
+ const passenger={pedType:'CIVMALE',origin:()=>where};
+ let who:unknown;
+ Object.assign(world,{relationshipTo:(_:unknown,source:unknown)=>{who=source;return RELATIONSHIP.threat;}});
+ world.soundEvents.postQuiet({source:walker,level:60,position:{x:0,y:-4,z:1},actor:passenger});
+ world.flushSoundEvents();
+ expect(who).toBe(passenger);
+ expect(p.disturbance?.target).toEqual({x:0,y:1,z:4});
+ where.x=2;
+ expect(p.disturbance?.source()).toEqual({x:2,y:1,z:2});
+ tick();
+ expect(p.actor.player.heading).toBeGreaterThan(0);
+ expect(p.disturbance?.target.z).toBe(4);
+});

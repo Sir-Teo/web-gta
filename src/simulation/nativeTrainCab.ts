@@ -14,7 +14,9 @@ type Phase='align'|'open'|'pullout'|'getIn'|'closeInside'|'shuffle';
 type Step=Motion&{phase:Phase};
 type Player={position:Point;heading:number;speed:number};
 type Input={x:number;y:number;cameraYaw:number};
+type DoorSound=(level:60|120)=>void;
 export interface CabDriver{
+ onDoorSound?:DoorSound;
  actor:object;
  canDisplace():boolean;
  setOut(drag?:{motion:Motion;position:Point}):void;
@@ -25,6 +27,7 @@ export interface CabDriver{
  * pull and victim are two concurrent tasks. From the passenger door the
  * driver starts to leave only when CJ starts shuffling across. */
 export class TrainCabEntry{
+ onDoorSound?:DoorSound;
  private index=-1;
  elapsed=0;
  private outsideZ=0;
@@ -102,14 +105,15 @@ export class TrainCabEntry{
   const c=Math.cos(input.cameraYaw),s=Math.sin(input.cameraYaw);
   return {x:(dx*c-dz*s)/distance,y:(-dx*s-dz*c)/distance,walk:distance<1};
  }
- private angle(side:Side,value:number){
+ private angle(side:Side,value:number,sound?:DoorSound){
   this.ratio[side]=value;
-  if(this.train.passengerCoach)this.train.setCoachDoor(side,value);
-  else this.train.setCabDoor(side,value);
+  if(this.train.passengerCoach)this.train.setCoachDoor(side,value,sound);
+  else this.train.setCabDoor(side,value,sound);
  }
  private swing(side:Side,kind:'open'|'closeInside'|'getOut',seconds:number){
   const value=nativeDoorAnimRatio(this.group,kind,seconds,this.ratio[side]);
-  if(value!==undefined)this.angle(side,value);
+  // The other side belongs to the driver leaving during a shuffle.
+  if(value!==undefined)this.angle(side,value,side===this.side?this.onDoorSound:this.driver?.onDoorSound);
  }
  private setOut(){
   this.leaving=false;
@@ -139,8 +143,12 @@ export class TrainCabEntry{
    if(this.elapsed+1e-6<step.clip.duration)return;
    // Group 21 skips the body animations for 802 and 805, but each
    // still issues ProcessOpenDoor at time 1 on its way to the next task.
-   if(step.phase==='open'||step.phase==='align'&&this.group.special&flags.noOpenDoor)this.angle(this.side,1);
-   if(step.phase==='closeInside'||step.phase==='getIn'&&this.group.special&flags.noCloseAfterIn)this.angle(this.side,0);
+   // The standard clip-end callbacks pass a null ped (0x6441e4,
+   // 0x644d08). Only the skipped tasks pass CJ on their time-1 call.
+   if(step.phase==='open')this.angle(this.side,1);
+   if(step.phase==='closeInside')this.angle(this.side,0);
+   if(step.phase==='align'&&this.group.special&flags.noOpenDoor)this.angle(this.side,1,this.onDoorSound);
+   if(step.phase==='getIn'&&this.group.special&flags.noCloseAfterIn)this.angle(this.side,0,this.onDoorSound);
    this.index++;this.elapsed=0;
    if(this.phase==='pullout'&&!this.train.engineDriver)this.index++;
    if((this.phase==='pullout'||this.phase==='shuffle')&&this.driver&&this.driver===this.train.engineDriver)this.leaving=true;
@@ -186,6 +194,7 @@ export class TrainCabEntry{
  * right-hand shuffle, a normal step out keeps the driver pointer until
  * the outside close completes. Both coach passengers and CJ use this. */
 export class TrainCabExit{
+ onDoorSound?:DoorSound;
  private closing=false;
  private ratio=0;
  private outsideZ:number;
@@ -210,10 +219,10 @@ export class TrainCabExit{
  }
  doorPoint(){return {...this.at(1),z:this.train.carriage.model.boxMinZ+.95};}
  setGround(y:number){this.outsideZ=y+1-this.train.carriage.position[2];}
- private angle(value:number){
+ private angle(value:number,sound?:DoorSound){
   this.ratio=value;
-  if(this.train.passengerCoach)this.train.setCoachDoor(this.side,value);
-  else this.train.setCabDoor(this.side,value);
+  if(this.train.passengerCoach)this.train.setCoachDoor(this.side,value,sound);
+  else this.train.setCabDoor(this.side,value,sound);
  }
  cancel(){if(!this.train.disposed)this.angle(0);}
  /** Return true on the 816 handoff. Keep animation time in seconds,
@@ -224,7 +233,7 @@ export class TrainCabExit{
    const delta=Math.min(dt,clip.duration-this.elapsed);
    this.elapsed+=delta;dt-=delta;
    const ratio=nativeDoorAnimRatio(this.group,this.phase,this.elapsed,this.ratio);
-   if(ratio!==undefined)this.angle(ratio);
+   if(ratio!==undefined)this.angle(ratio,this.onDoorSound);
    if(this.elapsed+1e-6<clip.duration)return false;
    this.angle(this.closing?0:1);
    if(this.closing||skipClose||this.group.special&flags.noCloseAfterOut)return true;

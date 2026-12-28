@@ -95,6 +95,23 @@ test(occupied?'CJ blocks turnover on his 570 while a scripted passenger keeps a 
     active,other,original:other[13],door:{sliding:false,exitY:0,closed:false,entryOpen:true,oppositeMoved:false}};
   });
   const script=guest&&m.peds.entity(guest);
+  // The last walker posts the close sound just before being replaced by
+  // a seated body. Run 0855 in the next script pass, before the world sweep.
+  const probe:{sound?:DataView}={};
+  const doorSound=crowd.onDoorSound;
+  if(refs.length)crowd.onDoorSound=(p:any,level:number,origin:any)=>{
+   doorSound(p,level,origin);
+   const id=refs[walkers.indexOf(p)];
+   if(!id||level!==120||cars[0].turnover.phase!==4)return;
+   const sample=(source:number,out:number)=>[0x55,8,3,source,0,3,1,0,3,2,0,3,3,0,3,out,0];
+   const {thread}=m.runtime.start(0,[id],{space:Uint8Array.from([
+    0xc0,3,3,0,0,3,4,0, // 03C0 confirms the retained handle is already aboard
+    ...sample(0,5),...sample(6,7),1,0,4,0,...sample(0,8),0x4e,0,
+   ])});
+   const sound=probe.sound=thread.locals as DataView;
+   [origin.x,-origin.z,origin.y].forEach((v,i)=>thread.locals.setFloat32(4*(i+1),v,true));
+   sound.setInt32(24,-1,true);sound.setFloat32(32,-1,true);
+  };
   let intact=true,opened=false;
   const approach:number[]=[];
   w.setTimeScale(2);
@@ -140,6 +157,10 @@ test(occupied?'CJ blocks turnover on his 570 while a scripted passenger keeps a 
    await frame();
   }
   w.setTimeScale(1);
+  crowd.onDoorSound=doorSound;
+  const {sound}=probe;
+  const close=sound&&{id:sound.getInt32(0,true),aboard:sound.getInt32(16,true)===handles[0],
+   own:sound.getFloat32(20,true),all:sound.getFloat32(28,true),after:sound.getFloat32(32,true)};
   const coaches=cars.map((t:any,i:number)=>{
    const h=traces[i],car=handles[i],s=t.turnover;
    const seats=g.weapons().seatedPeds(false,t.body.handle),target=seats.find((p:any)=>p.seat===(head.clockwise?1:0));
@@ -155,7 +176,7 @@ test(occupied?'CJ blocks turnover on his 570 while a scripted passenger keeps a 
     id,original:refs[walkers.indexOf(incoming.at(-1))],retired:!m.peds.exists(refs[walkers.indexOf(incoming[0])]),
     lastRider:!!target&&target.rider===s?.current?.actor&&target.rider.health>0&&model(target.rider)===model(incoming.at(-1))};
   });
-  return {coaches,intact,opened,approach,errors:[...m.gaveUp,...m.snapshot().skipped,...g.state().subsystemFaults]};
+  return {coaches,intact,opened,approach,close,errors:[...m.gaveUp,...m.snapshot().skipped,...g.state().subsystemFaults]};
  });
  console.log('Unity turnover',JSON.stringify(result));
  expect(result.intact).toBe(true);expect(result.opened).toBe(true);
@@ -163,6 +184,8 @@ test(occupied?'CJ blocks turnover on his 570 while a scripted passenger keeps a 
  if(clockwise&&!occupied){
   expect(result.coaches[0].id).toBe(result.coaches[0].original);
   expect(result.coaches[0].retired).toBe(true);
+  expect(result.close?.all).toBeGreaterThanOrEqual(Math.fround(119.99));
+  expect(result.close).toMatchObject({id:result.coaches[0].id,aboard:true,own:Math.fround(119.99),after:0});
   expect(result.approach[0]).toBeLessThan(12.85);
   expect(result.approach[1]).toBeGreaterThan(13.05);
  }

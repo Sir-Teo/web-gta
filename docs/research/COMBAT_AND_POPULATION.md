@@ -738,6 +738,37 @@ crews, and officers making an arrest use the acting NPC as their source.
 Direct door adjustments and source-less animation finish callbacks are not
 attributed to a ped.
 
+### Train door hearing
+
+Android `CTrain::OpenDoor` (0x6d61a0–0x6d63b0) checks the selected door's
+previous angle. Moving from closed with an acting ped emits 60 dB. A
+zero request while the door is away from its closed angle emits 120 dB.
+The [cab check](../../tests/browser/train-engine-driver.spec.ts) samples
+the player at each post and verifies both the script reading and delivery.
+
+The Freight and Streak engines use animation group 2. The opening clip
+crosses 410 ms. Inside closing ends at 400 ms, before the 450 ms
+threshold. The final adjustment has no actor (0x644d08). A standing
+entry therefore produces 60 dB. Stepping out and closing outside produces
+60 and 120 dB. In a right-side entry the displaced driver opens the left
+panel separately.
+
+The [570 passenger coach](../../tests/train-door-noise.test.ts) starts
+with angle zero and compares against 0.25 for closed. Its angle scales
+the requested fraction by 1.25. The visible panel translates by 0.25
+plus that fraction. A fresh entry produces only the 120 dB close.
+[Exiting](../../tests/browser/train-passenger.spec.ts) can issue zero
+requests on successive game frames even when the panel appears stationary.
+The browser limits identical requests from the same actor to one per
+game frame. It uses the seated matrix until the exit task sets the actor
+on foot.
+
+At [Unity](../../tests/browser/train-turnover.spec.ts), a passenger can
+close the door and switch from a walking body to a rider before the next
+script read. The retained ped handle still selects the original sound
+in `0855`. The stored location feeds the meter and the search destination,
+while guards can follow the passenger's live position when turning.
+
 For heard gunfire the shipped `Indoors.ped` table selects a 65,535 ms
 standalone crouch (0x4f762c). The short choice starts a 3,000 ms
 primary duck when the secondary slot is empty (0x4f7540–70). An

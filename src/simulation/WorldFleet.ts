@@ -304,6 +304,7 @@ export class WorldFleet {
  private loadedTracks?:TrainTrack[];
  private nextAmbientTrackLoadMs=0;
  trainPassengerHost?:TrainPassengerHost;
+ onPlayerTrainDoorSound?:TrainCabEntry['onDoorSound'];
  trainClips?:Pick<import('../assets/vehicleAnimations').VehicleAnimationLibrary,'load'|'slot'>;
  createTrainDriver?:(train:WorldTrain)=>WorldTrain['engineDriver'];
  trainDriverPending?:(train:WorldTrain)=>boolean;
@@ -2059,6 +2060,7 @@ export class WorldFleet {
   if(this.entryTrain||this.trainForEntry(train)!==train)return false;
   const entry=this.trainClips&&TrainCabEntry.create(train,this.sim.player.position,this.trainClips,rightBlocked);
   if(!entry)return this.boardTrain(train);
+  entry.onDoorSound=this.onPlayerTrainDoorSound;
   train.cabEntry=entry;this.entryTrain=train;
   return true;
  }
@@ -2183,6 +2185,7 @@ export class WorldFleet {
     const p=t.doorFoot(this.sim.world,exit.doorPoint());
     if(!this.trainExitClear(t,p))continue;
     exit.setGround(p.y);
+    exit.onDoorSound=this.onPlayerTrainDoorSound;
     t.cabExit=exit;
     return exit;
    }

@@ -48,6 +48,7 @@ test.each(['left','right'] as const)('570 %s door translates along native Y at t
 test.each([true,false])('570 entry uses the near side regardless of the route direction, right = %s',async right=>{
  const t=await carriage();t.carriage.clockwise=!right;
  const entry=TrainCabEntry.create(t,{x:right?2:-2,y:0,z:0},clips)!;
+ const sounds:number[]=[];entry.onDoorSound=level=>sounds.push(level);
  expect(entry?.side).toBe(right?'right':'left');
  expect(entry.steps.map(s=>[s.key,Math.round(60*s.clip.duration)])).toEqual(right?
   [['car_align_rhs',8],['coach_inr',132],['car_shuffle_rhs',24]]:[['car_align_lhs',8],['coach_inl',130]]);
@@ -56,6 +57,7 @@ test.each([true,false])('570 entry uses the near side regardless of the route di
  entry.approach(1/60,{position:{...q,y:q.y-1+.79},heading:0,speed:0},{x:0,y:0,cameraYaw:0});
  expect(entry.phase).toBe('align');
  entry.advance(8/60);
+ expect(sounds).toEqual([]);
  expect(entry.phase).toBe('getIn');
  const pose=entry.playerPose()!,root=pose.clip.tracks.find(t=>t.boneId===0)!.translations!;
  expect(pose.local.z+root[2]).toBeCloseTo(q.y+.79-t.carriage.position[2],5);
@@ -67,6 +69,7 @@ test.each([true,false])('570 entry uses the near side regardless of the route di
  expect(panel.matrix.elements[13]).toBeCloseTo(.25,5);
  if(right){expect(entry.phase).toBe('shuffle');entry.advance(.4);}
  expect(entry.finished).toBe(true);
+ expect(sounds).toEqual([120]);
 });
 
 test('570 uses the original animation groups for entry, exit and the outside close',async()=>{
@@ -82,6 +85,7 @@ test('570 uses the original animation groups for entry, exit and the outside clo
 test.each([true,false])('a 570 passenger opens and closes only the selected door, right = %s',async right=>{
  const t=await carriage(),side=right?'right':'left';
  const exit=TrainCabExit.create(t,clips,side)!;
+ const sounds:number[]=[];exit.onDoorSound=level=>sounds.push(level);
  const frame=t.root.getObjectByName(right?'door_rf_dummy':'door_lf_dummy')!;
  const other=t.root.getObjectByName(right?'door_lf_dummy':'door_rf_dummy')!;
  const untouched=other.matrix.clone();
@@ -101,6 +105,10 @@ test.each([true,false])('a 570 passenger opens and closes only the selected door
  expect(exit.advance(.1)).toBe(false);
  expect(frame.matrix.elements[13]).toBeCloseTo(.25,6);
  expect(exit.advance(44/60-.265)).toBe(true);
+ // The first 50 ms sample and both zero requests after the close
+ // window are actor driven. The animation-end snaps stay silent.
+ expect(sounds).toEqual([120,120,120]);
+ exit.cancel();expect(sounds).toHaveLength(3);
  expect(untouched.equals(other.matrix)).toBe(true);
 });
 

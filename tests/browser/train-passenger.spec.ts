@@ -101,6 +101,15 @@ async function watchDoor(page:Page,entering:boolean){
   const g=(window as any).__game,{t}=g.passengerTrain;
   const panel=t.root.getObjectByName(entering?'door_rf_dummy':'door_lf_dummy').matrix.elements;
   const frames:{clip:string;y:number;held:boolean}[]=[];
+  const group=g.pedestrians().soundEvents,post=group.postQuiet;
+  const sounds:{frame:number;phase:string;level:number}[]=[];
+  group.postQuiet=(event:any)=>{
+   const task=entering?t.cabEntry:t.cabExit;
+   if(task&&event.source==='player'&&(event.level===60||event.level===120)){
+    sounds.push({frame:g.gameFrame(),phase:task.phase,level:event.level});
+   }
+   return post.call(group,event);
+  };
   const sample=()=>{
    if(entering?t.cabEntry?.pinned:t.cabExit){
     const cj=g.render().nativeCharacter,clip=cj?.root.visible&&cj.snapshot().vehicleClip;
@@ -109,12 +118,23 @@ async function watchDoor(page:Page,entering:boolean){
    id=requestAnimationFrame(sample);
   };
   let id=requestAnimationFrame(sample);
-  g.passengerTrain.stop=()=>{cancelAnimationFrame(id);return frames;};
+  g.passengerTrain.stop=()=>{cancelAnimationFrame(id);group.postQuiet=post;return {frames,sounds};};
  },entering);
 }
 
 async function checkDoor(page:Page,first:string,last:string){
- const frames:{clip:string;y:number;held:boolean}[]=await page.evaluate(()=>(window as any).__game.passengerTrain.stop());
+ const {frames,sounds}:{frames:{clip:string;y:number;held:boolean}[];sounds:{frame:number;phase:string;level:number}[]}=
+  await page.evaluate(()=>(window as any).__game.passengerTrain.stop());
+ console.log('CJ coach sounds',JSON.stringify(sounds));
+ // Model 570 compares a stored angle to .25 even at the zero endpoint.
+ // Repeated zero requests can post once per game frame.
+ if(first==='coach_inr')expect(sounds).toEqual([{frame:expect.any(Number),phase:'getIn',level:120}]);
+ else{
+  const closing=sounds.filter(s=>s.phase==='closeOutside'&&s.level===120);
+  expect(closing.length).toBeGreaterThan(1);
+  expect(new Set(closing.map(s=>s.frame)).size).toBe(closing.length);
+  expect(sounds.some(s=>s.phase==='getOut'&&s.level===120)).toBe(true);
+ }
  const clips=frames.map(f=>f.clip).filter((c,i)=>c!==frames[i-1]?.clip);
  const opening=frames.filter(f=>f.clip===first),closing=frames.filter(f=>f.clip===last);
  console.log('CJ coach door',JSON.stringify({clips,open:opening.map(f=>f.y).filter((y,i,a)=>y!==a[i-1]),

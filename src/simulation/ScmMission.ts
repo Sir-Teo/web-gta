@@ -2285,8 +2285,15 @@ export class ScmMission {
     const foot=this.world.scriptPedHighestEvent?.(this.livePed(handle));
     return seat&&seat.priority>=(foot?.priority??0)?seat.type:foot?.type??0;
    },
-   getSoundLevelAtCoords:(handle,x,y,z)=>globalSoundLevel(this.soundEvents,
-    handle===PLAYER_PED_HANDLE?'player':handle<0||!this.peds.exists(handle)?undefined:this.livePed(handle),{x,y,z}),
+   getSoundLevelAtCoords:(handle,x,y,z)=>{
+    const events=this.soundEvents,at={x,y,z};
+    if(handle===PLAYER_PED_HANDLE)return globalSoundLevel(events,'player',at);
+    if(handle<0||!this.peds.exists(handle))return globalSoundLevel(events,undefined,at);
+    // A boarding ped can change bodies after posting but before the next
+    // script read. Resolve the same retained identity as damage records.
+    const ped=this.livePed(handle);
+    return globalSoundLevel(events.filter(e=>e.source===ped||this.peds.damageSourceHandle(e.source)===handle),undefined,at);
+   },
    tryLiftStealableObject:object=>this.tryLiftStealableObject(object),
    loadCarriedObject:()=>{if(this.heldObjectOf(PLAYER_PED_HANDLE)?.stealable)this.playerStealKey();},
    pedIsHoldingObject:(handle,object)=>{
