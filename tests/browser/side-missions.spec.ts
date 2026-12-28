@@ -157,6 +157,44 @@ async function touchBurglaryDoor(page:Page,index:number,leaveCar?:number){
  },{index,leaveCar});
 }
 
+test('BURGJB raises the Noise meter to 91 for one masked jump inside the house',async({page})=>{
+ test.setTimeout(120000);
+ const {house,car}=await startSanFierroBurglary(page);
+ await touchBurglaryDoor(page,house.outside,car);
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
+  return r.game.currentArea===8&&m.playerControl&&!g.state().fadeAlpha&&g.sim.player.grounded&&
+   r.active.some(({thread:t}:any)=>t.name==='BURGJB'&&t.locals.getInt32(107*4,true));
+ });
+ const before=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
+  // Read the shipped script's counter on every tick. It decays again before
+  // the next browser redraw on a slow frame.
+  const meter=()=>r.globals.getInt32(21172,true);
+  const step=m.step.bind(m),read=r.world.getSoundLevelAtCoords;
+  const trace=g.burglarJump={airborne:false,peak:0,samples:[] as number[]};
+  r.world.getSoundLevelAtCoords=(...args:any[])=>{
+   const value=read(...args);
+   if(value>0)trace.samples.push(value);
+   return value;
+  };
+  m.step=(...args:any[])=>{
+   const result=step(...args);
+   if(g.sim.jumpLaunched)trace.airborne=true;
+   trace.peak=Math.max(trace.peak,meter());
+   return result;
+  };
+  return {mask:r.game.clothes.wearingBalaclava,meter:meter()};
+ });
+ expect(before).toEqual({mask:true,meter:0});
+ await page.keyboard.press('Space');
+ await page.waitForFunction(()=>(window as any).__game.burglarJump.peak>0,null,{timeout:10000});
+ const jump=await page.evaluate(()=>(window as any).__game.burglarJump);
+ expect(jump.airborne).toBe(true);
+ expect(jump.samples).toEqual([expect.closeTo(69.99,3)]);
+ expect(jump.peak).toBe(91);
+});
+
 test('BURGJB tracks a house across both doors and returns CJ outside when the indoor timer expires',async({page},testInfo)=>{
  test.setTimeout(180000);
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));

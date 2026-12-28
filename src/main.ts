@@ -6038,6 +6038,7 @@ async function boot() {
   const recordNpcDoorSound=(source:object,level:number,origin:{x:number;y:number;z:number})=>
    worldSounds.postQuiet({source:borrowedPopulationSeats.get(source)?.rider??source,level,position:toNative(origin)});
   sim.onPlayerMovementSound=recordPlayerSound;
+  sim.playerWearsBalaclava=()=>!!mission?.runtime.game.clothes.wearingBalaclava;
   carEntry.onPlayerDoorSound=level=>{
    const p=sim.player.position;recordPlayerSound(level,{x:p.x,y:-p.z,z:p.y+PED_ORIGIN_HEIGHT});
   };
@@ -8588,7 +8589,7 @@ async function boot() {
           // first foot-down marker posts a quiet sound. Check both physics
           // substeps so a marker isn't lost before the next script tick.
           if(walkingView&&sim.player.grounded&&sim.player.health>0&&sim.footMove!=='still'){
-           const level=playerFootstepSoundLevel(sim.footMove,sim.player.moveBlend,!!mission?.runtime.game.clothes.wearingBalaclava);
+           const level=playerFootstepSoundLevel(sim.footMove,sim.player.moveBlend,sim.playerWearsBalaclava());
            if(level>0&&walkingView.footstep()?.foot==='right'){
             const p=sim.player.position;recordPlayerSound(level,{x:p.x,y:-p.z,z:p.y+PED_ORIGIN_HEIGHT});
            }

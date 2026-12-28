@@ -244,6 +244,20 @@ checks for that marker on both simulation substeps. The [sound calculations](../
 and [queue tests](../../tests/mounted-gun-queue.test.ts) cover distance, source
 filtering, clipping at capacity and the next sweep.
 
+A successful jump posts a single quiet event when CJ lands. Android
+`CTaskComplexInAirAndLand` (0x67aa58–0x67ac5c) selects 55 dB normally
+or 60 dB for either hard landing. The balaclava adds 15 dB. A curb step
+does not enter the air task. A blocked jump keeps its separate 45 dB
+head impact. The browser captures CJ's position after the physics step
+so the event stays at the point of contact. Muting playback leaves these
+events available to the script.
+
+In the [San Fierro burglary check](../../tests/browser/side-missions.spec.ts)
+a masked jump produces 69.99 dB at the listener. BURGJB multiplies by 1.6,
+subtracts 20 and applies its 0.99 decay. With an empty meter, the displayed
+value reaches **91**. The [jump test](../../tests/browser/landing-sound.spec.ts)
+also checks a nearby witness and the next script read.
+
 The [browser checks](../../tests/browser/player-uniform.spec.ts)
 verify the live head mesh, the restored haircut and the footstep events that
 reach pedestrians and the mission. The [Burglary check](../../tests/browser/side-missions.spec.ts)

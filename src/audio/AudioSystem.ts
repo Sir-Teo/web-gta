@@ -471,9 +471,15 @@ export class AudioSystem {
   }
   reset(sim: Simulation) { this.events.reset(sim); this.stopShots(); this.native?.clearPedSpeech(); }
   tick(sim: Simulation, landingContacts?: readonly ('right' | 'left')[], playerSurface?: FootstepCategory, native?:{surface:SurfaceAudioFlags|undefined;move:'walk'|'run'|'sprint'}) {
+    // The hard landing belongs to this physics tick even if playback is muted.
+    const hardLanding=sim.fallLandingSound;
+    sim.fallLandingSound=false;
     for (const event of this.events.observe(sim, true, landingContacts, playerSurface)) {
       if(this.native&&native&&event.footstep){
-        if(this.audible){if(event.landed){this.native.landing(native.surface,sim.fallLandingSound);sim.fallLandingSound=false;}if(!event.landingOnly)this.native.footstep(native.move,sim.player.crouched,native.surface);}
+        if(this.audible){
+          if(event.landed)this.native.landing(native.surface,hardLanding);
+          if(!event.landingOnly)this.native.footstep(native.move,sim.player.crouched,native.surface);
+        }
         continue;
       }
       this.shot(event);

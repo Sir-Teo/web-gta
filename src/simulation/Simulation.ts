@@ -441,6 +441,7 @@ export class Simulation {
     // The climb places the ped itself: pushes and shifts from blows or cars are not stored up to be released after it.
     // CTaskComplexInWater replaces the in-air task too: what the drop into the water measured is not carried out of it.
     if (this.player.swimming && this.fall.falling) this.fall = { minVz: 0, falling: false };
+    let landingLevel: number | undefined;
     // Held (a cutscene's window elsewhere), the player stands where he is, as a ped with no collision loaded under
     // him waits for it (m_bIsStaticWaitingForCollision).
     if (this.playerFrozen || this.playerHeld) this.clearPlayerSweep();
@@ -451,12 +452,14 @@ export class Simulation {
     }
     else if (this.playerHeld) { this.collisionPush = { x: 0, z: 0 }; this.collisionShift = { x: 0, z: 0 }; }
     else if (this.climb) { this.collisionPush = { x: 0, z: 0 }; this.collisionShift = { x: 0, z: 0 }; this.stepClimb(dt, controls); }
-    else this.moveCharacter(dt, controls);
+    else landingLevel = this.moveCharacter(dt, controls);
     this.pushingBodies.clear();
     this.stepPhysics(dt);
     if (this.exitIgnored?.climbing && !this.climb) this.releaseExitIgnored(true);
     const center = this.playerBody.translation();
     this.player.position = { x: center.x, y: center.y - this.playerCenterHeight, z: center.z };
+    // The movement sweep has now placed the ped at the contact point.
+    if (landingLevel !== undefined) this.onPlayerMovementSound?.(landingLevel, this.nativePed().position);
     // Fallen out of the world: only far below the lowest ground (the sea floor is above -50). The earlier rule,
     // 30 m under the last terrain window's spawn height, sent a player who jumped off a downtown rooftop or drove
     // down a hillside back up to where the window had found him standing.
@@ -642,6 +645,7 @@ export class Simulation {
   onHitHead?: () => number | undefined;
   /** Quiet movement events carry the native ped origin at the instant the task emits them. */
   onPlayerMovementSound?: (level: number, position: Vec3) => void;
+  playerWearsBalaclava = () => false;
   /** Horizontal move speed a vehicle collision left on the player, in m/s. */
   collisionPush = { x: 0, z: 0 };
   /** CPed::bIsInTheAir for the player: set by a jump's launch or a drop with no ground near below, cleared on the ground. */
@@ -848,7 +852,7 @@ export class Simulation {
   private turnFrom?: number;
   /** What the player's legs did on foot this step, for CStats::UpdateStatsWhenSprinting and UpdateStatsWhenRunning. */
   footMove: 'still' | 'run' | 'sprint' = 'still';
-  private moveCharacter(dt: number, controls: Controls) {
+  private moveCharacter(dt: number, controls: Controls): number | undefined {
     // Clear walkable floors and shallow wall contacts before walking. Origin placements can also straddle deeper floors.
     if (this.pendingPedPlacement && this.playerCollider.isEnabled()) {
       const origin=this.pendingPedPlacement==='origin';
@@ -917,8 +921,8 @@ export class Simulation {
     // PlayerControlZeldaWeapon and the aimed tasks set m_fAimingRotation from the camera, not the stick.
     if(controls.facing!==undefined&&controls.meleeFacing===undefined){this.player.heading=controls.facing;this.turnTarget=undefined;}
     this.turnFrom = this.player.heading;
-    if (this.jetPack && !this.jetPack.finished) return this.moveJetPack(dt, controls);
-    if (this.player.swimming && this.player.health > 0) return this.moveSwimming(dt, controls);
+    if (this.jetPack && !this.jetPack.finished) { this.moveJetPack(dt, controls); return; }
+    if (this.player.swimming && this.player.health > 0) { this.moveSwimming(dt, controls); return; }
     // CTaskSimpleJump::ProcessPed once the launch clip ends: a climb, else CheckIfJumpBlocked, then Launch.
     let launched = false;
     if (controls.jump && this.player.grounded && !this.player.crouched && this.player.health > 0) {
@@ -1064,7 +1068,8 @@ export class Simulation {
     // below, the ped goes into FALL_FALL. CTaskComplexInAirAndLand then lands a FALL_FALL with FALL_COLLAPSE, or, if the
     // fall ever passed 0.4 units a frame, knocks the ped flat (CTaskSimpleFall, KO_SKID_BACK, 700 ms).
     // The canopy replaces CTaskComplexInAirAndLand: the freefall before it opened lands no FALL_COLLAPSE or knockdown.
-    if (controls.parachute || this.playerFallHeld?.()) this.fall = { minVz: 0, falling: false };
+    const fallHeld = controls.parachute || this.playerFallHeld?.();
+    if (fallHeld) this.fall = { minVz: 0, falling: false };
     else if (!this.player.grounded && !controls.jetPack) {
       this.fall.minVz = Math.min(this.fall.minVz, this.player.verticalSpeed);
       // CTaskSimpleInAir::ProcessPed: half a second into the air and falling at 20 units a second, the player cries
@@ -1076,7 +1081,16 @@ export class Simulation {
         this.fall.falling = !this.world.castRay(new RAPIER.Ray({ x: p.x, y: p.y - this.playerCenterHeight + 1, z: p.z }, { x: 0, y: -1, z: 0 }), 4, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, this.playerCollider, this.playerBody);
       }
     }
+    let landingLevel: number | undefined;
     if (this.player.grounded && !wasGrounded && this.player.health > 0) {
+      // CTaskComplexInAirAndLand (0x67aa58–0x67ac5c). Both FALL_FALL endings
+      // post the louder sound. A curb step never entered the in-air task.
+      // Jump creates its own air task. A passive drop must qualify for
+      // CEventInAir first (0x4ebd74–0x4ebdac), excluding an existing fall.
+      const inAirTask = this.jumpLaunched || (this.playerUsesCollision && !this.playerSimpleFall);
+      if (this.playerInAir && inAirTask && !fallHeld && !controls.jetPack) {
+        landingLevel = (this.fall.falling ? 60 : 55) + (this.playerWearsBalaclava() ? 15 : 0);
+      }
       if (this.fall.falling) { this.fallLanding = this.fall.minVz < -.4 * 50 ? 'knockdown' : 'collapse'; this.fallLandingSound = true; }
       { const hurt = landingDamage(this.player.verticalSpeed, { across: this.player.speed, soft: this.landingSoft?.(), fallFall: this.fall.falling }); if (hurt > 0) this.damagePlayer(hurt, true, { weapon: 54 }, {}); }
     }
@@ -1107,6 +1121,7 @@ export class Simulation {
     }
     this.airSpeed = dt > 0 ? Math.hypot(movement.x, movement.z) / dt : 0;
     this.player.phase += this.player.speed * dt * (this.player.crouched ? 6 : 2.8);
+    return landingLevel;
   }
   /** The player as a native ped: the collision centre one unit above the feet, and a heading whose forward is (−sin, cos). */
   private nativePed(): ClimbPedState {

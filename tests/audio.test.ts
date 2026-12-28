@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, expect, test } from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { DEFAULT_AUDIO, parseAudioSettings } from '../src/audio/settings';
+import { AudioSystem } from '../src/audio/AudioSystem';
 import { SoundEvents } from '../src/audio/events';
 import { Simulation, type Controls } from './helpers/groundedSimulation';
 
@@ -49,4 +50,20 @@ test('player collision surface selects the native category for normal and landin
  expect(events.observe(sim,true,undefined,'grass')[0].sound).toBe('step-grass-0');
  sim.player.position={x:35,y:0,z:40};
  expect(events.observe(sim,true,['right'],'concrete')[0].sound).toBe('step-concrete-1');
+});
+
+test('a muted collapse does not make the next audible landing a collapse',()=>{
+ const audio=new AudioSystem(),samples:boolean[]=[];
+ const native={move:'walk' as const,surface:undefined};
+ sim=new Simulation();
+ Object.assign(audio,{playing:true,native:{landing:(_:unknown,hard:boolean)=>samples.push(hard)}});
+ for(const [muted,hard] of [[true,true],[false,false],[false,true]]){
+  audio.settings={master:1,effects:1,muted};
+  sim.player.grounded=false;sim.player.verticalSpeed=-8;
+  audio.tick(sim,[],undefined,native);
+  sim.player.grounded=true;
+  if(hard)sim.fallLandingSound=true;
+  audio.tick(sim,[],undefined,native);
+ }
+ expect(samples).toEqual([false,true]);
 });
