@@ -1368,7 +1368,7 @@ Known differences:
 ## Gunshots heard by pedestrians
 
 - `CEventGunShot::AffectsPed` reaches street peds within 45 units of the
-  shooter, player or ped, except the shooter and its group. Mission-created
+  shooter. For a pedestrian source it excludes that ped and its group. Mission-created
   peds use their sight range or the active Riot2 override instead.
 - A silenced shot only reaches peds facing its muzzle with a clear line of
   sight. The browser tests solid colliders, including kinematic bystanders,
@@ -1389,6 +1389,44 @@ Known differences:
 - If a decision selects the driving flee-scene task for a listener already
   on foot, the listener instead flees 60 units from its own former vehicle,
   not the shooter. Without that vehicle reference there is no flee task to run.
+
+### Mounted gunfire
+
+Static checks of Android 2.11.311 ARM64 connect 0541 (0x429248), the RC Tiger
+(0x6a999c) and aircraft guns (0x6e70f0 and 0x6e718c) to `FireInstantHit`.
+Each barrel posts event 15 and then 49 (0x6faab4 and 0x6faae8) before the
+visual effects check, even for a miss. The separate `FireOneInstantHitRound`
+used by 06BC, police helicopters and Predator fixed guns posts neither.
+
+- **Hearing (15)** measures from the live vehicle when the world processes
+  the event. A deleted vehicle fails this test. A passenger with a driver
+  skips it. During a pursuit, participating and eligible officers ignore
+  vehicle sources. The vehicle uses the neutral relationship column even
+  under remote control. A response requiring a pedestrian target cannot
+  select CJ in its place.
+- **Near miss (49)** uses the original muzzle and full post-spread ray.
+  Android 0x4ed6f8 projects the listener onto the forward ray in 3D and
+  tests a horizontal miss strictly below 2 m. It imposes no upper bound
+  at the tracer impact or weapon range. This test survives source deletion
+  and also covers passengers.
+- **Mission script (080E)** records eligible events even without a task.
+  Priority 36 for 49 beats priority 35 for 15. None of the shipped decision
+  files assigns a task to 49, so a listener can report 49 while responding
+  to 15. A script can assign a duck response explicitly. Mission riders and
+  ambient drivers borrowed by 046C retain their respective hearing ranges.
+- **Timing** follows the script pass at 0x496190 and the world pass at
+  0x496268. A 0541 shot is available to [0855](CLOSEST_STEALABLE_OBJECT.md#balaclava-and-footsteps)
+  immediately and to 080E on the next script pass. Shots fired after the
+  world sweep wait for the following sweep. Existing pedestrian fire still
+  runs its reactions synchronously. The port shares 16 slots across the
+  gun and quiet sound producers it implements. Other native global event
+  classes can also consume slots on Android.
+
+The [Tiger test](../../tests/browser/mounted-gun-hearing.spec.ts) separates
+CJ and the firing vehicle. The [Hunter test](../../tests/browser/mounted-rider-hearing.spec.ts)
+fires across occupied and empty driver seats, reads both script commands
+and checks a borrowed civilian driver. The [listener tests](../../tests/mounted-gun-listener.test.ts)
+cover moving and deleted sources, pursuit, scripted decisions and priority.
 
 ## Burning pedestrians
 

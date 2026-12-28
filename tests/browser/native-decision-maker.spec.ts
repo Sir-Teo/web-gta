@@ -42,7 +42,7 @@ test('street peds answer the player from their decision makers',async({page})=>{
    fresh(a,2);const q=a.actor.player.position;crowd.gunShot({x:q.x,y:q.y+1,z:q.z-5},false);const normShot=answer(a);
    fresh(a,3);a.actor.player.heading=Math.PI;at(a);const aimed=crowd.gunAimedAt(a.collider.handle,{x:q.x,y:q.y+1,z:q.z-3});const toughAimed=answer(a);
    // The Families answer the player's shot from the friend column: mostly nothing (TASK_NONE 95).
-   let familiesAnswered=0;for(let i=0;i<40;i++){fresh(a,3);a.gang=1;crowd.gunShot({x:q.x,y:q.y+1,z:q.z-5},false);if(a.flee>0||a.retaliate>0)familiesAnswered++;}
+   let familiesAnswered=0;for(let i=0;i<40;i++){crowd.flushSoundEvents();fresh(a,3);a.gang=1;crowd.gunShot({x:q.x,y:q.y+1,z:q.z-5},false);if(a.flee>0||a.retaliate>0)familiesAnswered++;}
    // Force a damage choice not present in the three random civilians' tables.
    fresh(a,2);internal.decide=()=>shortDuckTask;
    punch(a);

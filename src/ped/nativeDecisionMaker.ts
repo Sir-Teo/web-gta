@@ -88,7 +88,7 @@ export function makeDecision(dm:DecisionMaker|undefined,event:number,relationshi
 export function wantsInformGroup(dm:DecisionMaker|undefined,event:number,relationship:Relationship,inVehicle:boolean,random:()=>number):boolean{
  return makeDecision(dm,event,relationship,inVehicle,random,[TASK.informRespectedFriends,TASK.lookAt])===TASK.informGroup;
 }
-type EventRef={type:number;source?:unknown};
+type EventRef={type:number;source?:unknown;vehicleSource?:unknown};
 /** CEventHandler::HandleEvents (0x4C3F10) for a new event against the one a ped answers (undefined for none):
  * - an event of the current event's type is dropped, except a player's gunshot over an NPC's gunshot;
  * - otherwise it takes over by CEvent::TakesPriorityOver, which compares priorities;
@@ -97,7 +97,7 @@ type EventRef={type:number;source?:unknown};
 export function takesPriorityOverCurrentEvent(current:(EventRef&{stored?:EventRef})|undefined,type:number,source?:unknown){
  if(!current)return true;
  // WhizzedBy inherits CEventGunShot::TakesPriorityOver (Android 0x4e4698).
- if(current.type===type)return (type===EVENT.shotFired||type===EVENT.shotFiredWhizzedBy)&&source===undefined&&current.source!==undefined;
+ if(current.type===type)return (type===EVENT.shotFired||type===EVENT.shotFiredWhizzedBy)&&source===undefined&&(current.source!==undefined||current.vehicleSource!==undefined);
  if(!outranks(current,type,source))return false;
  // CEventHandlerHistory::TakesPriorityOverCurrentEvent checks the suspended
  // response too, except for another temporary event. Duplicate filtering

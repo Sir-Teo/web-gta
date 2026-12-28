@@ -21,7 +21,9 @@ import {carBombEvents} from './vehicle/nativeCarBomb';
 import {restoreStoredParts,storedPlacement,storeVehicle} from './simulation/storedVehicles';
 import {unpackStoredPaintjob} from './vehicle/nativeVehicleRemap';
 import {HYDRAULICS_MODEL,HYDRAULICS_SLOT,nitroBoostsFor,vehicleModSlot} from './vehicle/nativeVehicleUpgrades';
-import {playerFootstepSoundLevel,type SoundQuietEvent} from './ped/nativeSoundEvents';
+import {hearsMountedGun} from './ped/mountedGunListener';
+import {playerFootstepSoundLevel} from './ped/nativeSoundEvents';
+import {GlobalSoundEvents} from './ped/globalSoundEvents';
 import {NativeWeaponAudio} from './audio/native/NativeWeaponAudio';
 import {ENTRY_RANGE,type EntryTarget,vehicleForEntry} from './simulation/nativeCarChoice';
 import {VitalStats} from './ui/VitalStats';
@@ -6031,10 +6033,10 @@ async function boot() {
   let playerIdleClips:Awaited<ReturnType<typeof loadPlayerIdles>>|undefined,playerIdleRefused:object|undefined,playerIdleTouches=0,playerUntouchedMs=0;const playerIdles=new PlayerIdles();
   void afterStartPackage.then(()=>loadPlayerIdles(new URL(`${import.meta.env.BASE_URL}play/world/`,location.href).href)).then(clips=>{playerIdleClips=clips;}).catch(()=>{});
   sim.onHitHead=()=>{const view=render.nativeCharacter;if(!view?.hasReaction('hit_wall'))return undefined;view.playReaction('hit_wall');return view.reactionDuration('hit_wall');};
-  let quietSounds:SoundQuietEvent[]=[];
-  const recordPlayerSound=(level:number,position:{x:number;y:number;z:number})=>quietSounds.push({source:'player',level,position});
+  const worldSounds=new GlobalSoundEvents();
+  const recordPlayerSound=(level:number,position:{x:number;y:number;z:number})=>worldSounds.postQuiet({source:'player',level,position});
   const recordNpcDoorSound=(source:object,level:number,origin:{x:number;y:number;z:number})=>
-   quietSounds.push({source:borrowedPopulationSeats.get(source)?.rider??source,level,position:toNative(origin)});
+   worldSounds.postQuiet({source:borrowedPopulationSeats.get(source)?.rider??source,level,position:toNative(origin)});
   sim.onPlayerMovementSound=recordPlayerSound;
   carEntry.onPlayerDoorSound=level=>{
    const p=sim.player.position;recordPlayerSound(level,{x:p.x,y:-p.z,z:p.y+PED_ORIGIN_HEIGHT});
@@ -7283,6 +7285,9 @@ async function boot() {
   function stepWorldFrame(){
     const started=performance.now();
     const frame=gameFrameCounter,now=gameTimeMs;
+    // CWorld::Process 0x4ccb98 delivers global events after scripts have
+    // read the previous ones, including 0541 rounds posted by this pass.
+    guard('pedestrians.soundEvents',()=>{if(pedestrians)pedestrians.flushSoundEvents();else worldSounds.clear();});
     guard('traffic.update',()=>traffic?.update(now));
     guard('police.update',()=>police?.update(now));
     guard('driveby.update',()=>driveby?.update(now));
@@ -7335,8 +7340,6 @@ async function boot() {
 
   // Catch-up frames see their own world state. A redraw alone cannot wake WAIT 0.
   function stepMissionFrame(){
-    const frameSounds=quietSounds;quietSounds=[];
-    for(const event of frameSounds)pedestrians?.hearSoundQuiet(event);
     const skipPressed=input.consume('SceneSkip');
     cutsceneSkipNow=false;
     if(mission&&missionCanStep()){
@@ -7348,14 +7351,8 @@ async function boot() {
       updateScriptPad(mission.runtime.game.pads,input,driving?'driving':scopeControls()?'firstPerson':'thirdPerson',cycling,lookInverted(),padsAfterPause);
       padsAfterPause=false;
       mission.runtime.updateTrainCheckpoint(fleet?.occupiedTrain?.modelId);
-      // CPed's footsteps for the player: the CEventSoundQuiet his last frame's move made, which the script reads before
-      // CWorld::Process flushes the global group (GUNS1's noise bar). Walking and standing make none.
-      {const level=sim.player.grounded?playerFootstepSoundLevel(sim.footMove,sim.player.moveBlend,mission.runtime.game.clothes.wearingBalaclava):0,p=sim.player.position;
-       if(level>0){
-        const event={source:'player',level,position:{x:p.x,y:-p.z,z:p.y+1}};
-        frameSounds.push(event);pedestrians?.hearSoundQuiet(event);
-       }
-       mission.soundEvents=frameSounds;}
+      // 0855 reads the live group, including shots posted by scripts.
+      mission.soundEvents=worldSounds.events;
       // The script's FORCE_WEATHER, FORCE_WEATHER_NOW and RELEASE_WEATHER reach the one CWeather, as the cheats' do.
       mission.runtime.game.weatherHost??={forceWeather:w=>weather.forceWeather(w),forceWeatherNow:w=>weather.forceWeatherNow(w),releaseWeather:()=>weather.releaseWeather()};
       const clock=mission.runtime.game.clock;if(clock.follow(sim.timeMinutes,sim.weekDay))mission.runtime.game.stats.increment(STAT_DAYS_PASSED_IN_GAME,1);
@@ -8555,7 +8552,8 @@ async function boot() {
           const hitShift=sim.player.grounded?render.nativeCharacter?.hitForwardShift(step):undefined;
           const strikeStep=!held&&sim.player.grounded&&!sim.climbing?render.nativeCharacter?.meleeForwardStep(step):undefined;
           const hitAttacker=render.nativeCharacter?.hitAttacker;
-          const animated=sim.climbing?controls:render.nativeCharacter?.step(step, stepped, sim)??controls;
+          const walkingView=sim.climbing?undefined:render.nativeCharacter;
+          const animated=walkingView?.step(step, stepped, sim)??controls;
           let moved=(weapons.aiming||hipGun!==undefined)&&(controls.gunMove||controls.fightMove)&&!animated.animationMotion?controls:animated;
           if(strikeStep&&moved.animationMotionSpace!=='world'){
             const stride=moved.animationMotion;
@@ -8585,7 +8583,17 @@ async function boot() {
            if(!view||sim.player.health<=0||sim.knockdown<=playerGetUp||view.reactionName!==playerVehicleFall.clip)playerVehicleFall=undefined;
            else moved={...moved,vehicleFall:playerVehicleFall.kind==='train'?'train':true,reactionMotion:vehicleFallMotion(playerVehicleFall,view,sim.player.heading,step)};
           }
-          sim.step(step,moved);}
+          sim.step(step,moved);
+          // CPed::PlayFootSteps (0x58b2dc–334, 0x58b604–614): only the
+          // first foot-down marker posts a quiet sound. Check both physics
+          // substeps so a marker isn't lost before the next script tick.
+          if(walkingView&&sim.player.grounded&&sim.player.health>0&&sim.footMove!=='still'){
+           const level=playerFootstepSoundLevel(sim.footMove,sim.player.moveBlend,!!mission?.runtime.game.clothes.wearingBalaclava);
+           if(level>0&&walkingView.footstep()?.foot==='right'){
+            const p=sim.player.position;recordPlayerSound(level,{x:p.x,y:-p.z,z:p.y+PED_ORIGIN_HEIGHT});
+           }
+          }
+        }
         if(gameFrameDue)vehicleTravel.finishFrame();
         frameProfile.stepPlayer+=performance.now()-tPlayer;
         if(render.nativeCharacter?.duckRollDone)duck.rollFinished();
@@ -8777,7 +8785,10 @@ async function boot() {
             if(released&&playerPassenger?.car===released)releasePassenger();
           }
           // A script can request a transfer partway through a catch-up frame.
-          if(savedTransfer||scriptAreaHold||streamingPaused()||interiorTransfer)clock.reset();
+          if(savedTransfer||scriptAreaHold||streamingPaused()||interiorTransfer){
+            if(savedTransfer||scriptAreaHold||interiorTransfer)worldSounds.clear();
+            clock.reset();
+          }
           else stepWorldFrame();
         }
       });
@@ -10758,6 +10769,7 @@ async function boot() {
         if('followRegion' in data&&data.followRegion)follower=createTerrainFollower(data.followRegion as SceneRegion);
         if(population){
           pedestrians=new population.WorldPedestrians(sim,render.scene,new URL(`${import.meta.env.BASE_URL}play/world/`,location.href).href,()=>render.nativeCharacter,law,createPedScanner);
+          pedestrians.soundEvents=worldSounds;
           pedestrians.playerOnGoTo=()=>playerTasks.onGoTo;
           pedestrians.pedSlotOf=pedSlotOf;
           pedestrians.onPedAdded=ped=>pedSectors.add(driveScanRef(ped));
@@ -10793,6 +10805,28 @@ async function boot() {
            return surface&&nativeContactBrightness(surface.light,night);
           };
           pedestrians.gunshotSenseRangeForRiot2=()=>mission?.runtime.game.gunshotSenseRangeForRiot2??-1;
+          // 080E covers both mission riders and ambient drivers borrowed
+          // by 046C. Neither needs a walking body to record an event.
+          pedestrians.onMountedGunForSeats=signal=>{
+           const m=mission,crowd=pedestrians;if(!m||!crowd)return;
+           for(const handle of m.peds.handles){
+            const rider=asRider(m.peds.entity(handle));
+            if(!rider||rider.health<=0||!riderPresent(rider))continue;
+            const car=rider.car,vehicle:unknown=car;
+            if(car.disposed||!vehicleInArea(car))continue;
+            const at=riderPedOrigin(rider);if(!at)continue;
+            const audible=signal.type===EVENT.shotFired;
+            const passenger=audible&&!rider.offset&&rider.seat!=='driver';
+            const driven=passenger&&(car.occupied||!!scriptRiderInSeat(car,'driver')||
+             (isScriptBike(vehicle)?vehicle.hasDriver:isScriptCar(vehicle)&&scriptVehicleDriverSeated(vehicle)));
+            const policeDuty=audible&&!!law.level&&pedTypeInfo(rider).officer&&
+             (!!rider.populationSeat&&police?.driverSeated(car)===true||
+              !m.hasActiveScriptTask(handle)&&crowd.canJoinPursuitAt({x:at.x,y:at.z,z:-at.y}));
+            if(hearsMountedGun(signal,at,m.peds.isMissionRider(handle),crowd.gunshotSenseRangeForRiot2(),
+               senseRange(nativePedType(pedTypeName(rider)),rider.ranges?.sense),driven,policeDuty))
+             m.recordSeatedPedEvent(handle,signal.type,EVENT_PRIORITY[signal.type]);
+           }
+          };
           sim.nearestPedNode=position=>pedestrians?.nearestPedNode(position);
           // Crossing peds read the same traffic-light timer as the cars.
           pedestrians.lightClock=()=>gameTimeMs;

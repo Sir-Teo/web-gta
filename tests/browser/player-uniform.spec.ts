@@ -79,36 +79,68 @@ test('the balaclava hides a haircut and restores its draw groups when removed',a
 
 test('a full run publishes the equipped outfit’s footstep level to the mission and pedestrians',async({page})=>{
  test.setTimeout(100000);
+ await page.addInitScript(()=>{
+  const pad={id:'Jog',connected:true,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},()=>({pressed:false,value:0}))};
+  Object.defineProperty(navigator,'getGamepads',{configurable:true,value:()=>[pad]});
+ });
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
  await endStoryMission(page);
  await stageGroveStreet(page);
+ await page.evaluate(()=>{
+  const g=(window as any).__game,sim=g.sim,m=g.missionForProfiling(),crowd=g.pedestrians();
+  // Read the rig on each physics step. A marker on the first half of a
+  // game frame may be delivered after CJ's blend and position change.
+  const move=sim.step.bind(sim),hear=crowd.hearSoundQuiet.bind(crowd),script=m.step.bind(m);
+  sim.step=(...args:any[])=>{
+   const result=move(...args),log=g.stepLog,p=sim.player;
+   if(log&&p.grounded&&sim.footMove==='run'){
+    const foot=g.render().nativeCharacter.footstep()?.foot;
+    if(foot==='left')log.left++;
+    if(foot==='right'&&p.moveBlend>(log.masked?1.1:1.5)){
+     const {x,y,z}=p.position;log.right.push({blend:p.moveBlend,position:{x,y:-z,z:y+1}});
+    }
+   }
+   return result;
+  };
+  crowd.hearSoundQuiet=(event:any)=>{
+   if(g.stepLog&&event.source==='player')g.stepLog.heard.push({level:event.level,position:event.position});
+   return hear(event);
+  };
+  m.step=(...args:any[])=>{
+   if(g.stepLog){
+    g.stepLog.idle=sim.player.moveBlend===0;
+    for(const e of m.soundEvents)if(e.source==='player')g.stepLog.mission.push({level:e.level,position:e.position});
+   }
+   return script(...args);
+  };
+ });
  for(const masked of [true,false]){
   await page.evaluate(masked=>{
    const g=(window as any).__game,{game,world}=g.missionForProfiling().runtime;
    if(masked)game.clothes.setTextureAndModel('balaclava','balaclava',17);
    else game.clothes.setTextureAndModelKeys(0,0,17);
    world.buildPlayerModel(0);
-   const crowd=g.pedestrians();
-   if(!g.recordedSteps){
-    const hear=crowd.hearSoundQuiet.bind(crowd);
-    crowd.hearSoundQuiet=(e:any)=>{
-     if(e.source==='player'&&g.sim.footMove==='run')g.recordedSteps.push({level:e.level,blend:g.sim.player.moveBlend});
-     hear(e);
-    };
-   }
-   g.recordedSteps=[];
+   g.stepLog={masked,left:0,right:[],heard:[],mission:[]};
+   // Hold a jog through a right footfall. A full stick can accelerate
+   // through this entire range during WALK_start.
+   Object.assign(navigator.getGamepads()[0]!.axes,{1:-.82});
   },masked);
   const level=masked?55:45;
+  await page.waitForFunction(()=>(window as any).__game.stepLog.heard.length>0,null,{timeout:5000});
+  await page.evaluate(()=>Object.assign(navigator.getGamepads()[0]!.axes,{1:0}));
   await page.keyboard.down('KeyW');
   try{
    await page.waitForFunction(level=>{
-    const g=(window as any).__game,m=g.missionForProfiling();
-    return g.recordedSteps.some((step:any)=>step.level===level)&&m.soundEvents.some((e:any)=>e.source==='player'&&e.level===level);
+    const log=(window as any).__game.stepLog;
+    return log.left>0&&log.heard.some((e:any)=>e.level===level)&&log.mission.some((e:any)=>e.level===level);
    },level,{timeout:5000});
   }finally{await page.keyboard.up('KeyW');}
-  await page.waitForFunction(()=>(window as any).__game.sim.player.moveBlend===0);
-  const steps=await page.evaluate(()=>(window as any).__game.recordedSteps);
+  await page.waitForFunction(()=>(window as any).__game.stepLog.idle);
+  const log=await page.evaluate(()=>(window as any).__game.stepLog);
+  expect(log.mission).toEqual(log.heard);
+  expect(log.heard.map((e:any)=>e.position)).toEqual(log.right.map((e:any)=>e.position));
+  const steps=log.right.map(({blend}:any,i:number)=>({blend,level:log.heard[i].level}));
   const jogging=steps.filter((step:{blend:number})=>step.blend<2);
   expect(jogging.length).toBeGreaterThan(0);
   for(const step of jogging){

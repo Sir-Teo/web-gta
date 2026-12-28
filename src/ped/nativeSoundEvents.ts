@@ -1,30 +1,31 @@
-/* The quiet sounds the peds hear and GET_SOUND_LEVEL_AT_COORDS reads, pinned gta-reversed ead3051 (all reversed):
- * CEvent::GetSoundLevel (0x4B2850), CEvent::CalcSoundLevelIncrement (0x4AC050), CEventGlobalGroup::GetSoundLevel
- * (0x4AB900) and the player's footstep CEventSoundQuiet in CPed's footsteps (Ped.cpp:2407). The global group keeps a
- * frame's events until CWorld::Process flushes it, so a script reads the noise made in the frame before. */
-export interface SoundQuietEvent<E=unknown> {source:E;level:number;position:{x:number;y:number;z:number}}
-/** CEvent::GetSoundLevel for a CEventSoundQuiet heard at a point. The reference takes the smaller of the distance and
- * 1 (std::min), which leaves the level flat beyond a unit away; that is followed as reversed. A point on the source
- * itself is taken a millimetre off rather than giving an infinite level. */
-export function eventSoundLevel(event:SoundQuietEvent,at:{x:number;y:number;z:number}){
+import type {Vec3} from '../core/math';
+import {scannerDistanceSquared} from './nativePedScanner';
+
+export interface SoundEvent<E=unknown>{source:E;level:number;position:Vec3|(()=>Vec3|undefined)}
+export interface SoundQuietEvent<E=unknown> extends SoundEvent<E>{position:Vec3}
+
+/** Android CEvent::GetSoundLevel, 0x4e2eec–0x4e2fc4. Only a quiet
+ * sound retains its original coordinates. A missing emitter uses 1000 m. */
+export function eventSoundLevel(event:SoundEvent,at:Vec3){
  if(event.level===0)return 0;
- const distance=Math.max(1e-3,Math.min(Math.hypot(at.x-event.position.x,at.y-event.position.y,at.z-event.position.z),1));
- return event.level-Math.log10(distance*distance)*10-distance/100;
+ const f=Math.fround,p=typeof event.position==='function'?event.position():event.position;
+ const d=p?Math.max(1,f(Math.sqrt(scannerDistanceSquared(at,p)))):1000;
+ return f(f(f(event.level)-10*f(Math.log10(f(d*d))))+f(-d/100));
 }
-/** CEvent::CalcSoundLevelIncrement: what adding a sound of level2 to level1 raises it by, in decibels. */
+/** CEvent::CalcSoundLevelIncrement adds the two intensities in linear space. */
 export function calcSoundLevelIncrement(level1:number,level2:number){
  if(level2===0)return 0;
  if(level1===0)return level2;
- return Math.log10((10**(level1*.1)+10**(level2*.1))/(10**(level1*.1)))*10;
+ const f=Math.fround,a=f(10**f(level1*f(.1))),b=f(10**f(level2*f(.1)));
+ return f(10*f(Math.log10(f(f(a+b)/a))));
 }
-/** CEventGlobalGroup::GetSoundLevel: the frame's events from the source (any source when none is named), summed as
- * sound levels add. */
-export function globalSoundLevel<E>(events:readonly SoundQuietEvent<E>[],source:E|undefined,at:{x:number;y:number;z:number}){
+/** 0855 samples all matching global events before CWorld::Process flushes them. */
+export function globalSoundLevel<E>(events:readonly SoundEvent<E>[],source:E|undefined,at:Vec3){
  let level=0;
  for(const event of events){
   if(source!==undefined&&event.source!==source)continue;
   const heard=eventSoundLevel(event,at);
-  if(heard>0)level+=calcSoundLevelIncrement(level,heard);
+  if(heard>0)level=Math.fround(level+calcSoundLevelIncrement(level,heard));
  }
  return level;
 }

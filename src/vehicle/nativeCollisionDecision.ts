@@ -50,11 +50,12 @@ export const GUN_SHOT_DRIVER_ROWS:readonly (readonly DecisionChoice[])[]=[
  [row(TASK.carDriveMissionFleeScene,[0,100,100,0]),row(TASK.none,[0,100,100,0])],
 ];
 const gunShotMakers:DecisionMaker[]=GUN_SHOT_DRIVER_ROWS.map(choices=>new Map([[GUN_SHOT_EVENT,choices]]));
-/** Ambient drivers flee instead of taking an unsuitable kill task, but drop that task outright for their own ped type. */
-export function gunShotDriverResponse(decisionMaker:number|undefined,relationship:Relationship,random:()=>number,sameType=false):'none'|'fleeScene'{
+/** A vehicle selects the neutral column (Android 0x4f1830). R_Tough can still draw
+ * KILL_PED_ON_FOOT, but 0x4f763c–58 rejects non-peds and matching ped types before the flee fallback. */
+export function gunShotDriverResponse(decisionMaker:number|undefined,source:Relationship|'vehicle',random:()=>number,sameType=false):'none'|'fleeScene'{
  const dm=gunShotMakers[decisionMaker??2]??gunShotMakers[2];
- const task=makeDecision(dm,GUN_SHOT_EVENT,relationship,true,random);
- return task===TASK.carDriveMissionFleeScene||task===TASK.killPedOnFoot&&!sameType?'fleeScene':'none';
+ const task=makeDecision(dm,GUN_SHOT_EVENT,source==='vehicle'?RELATIONSHIP.neutral:source,true,random);
+ return task===TASK.carDriveMissionFleeScene||task===TASK.killPedOnFoot&&source!=='vehicle'&&!sameType?'fleeScene':'none';
 }
 /* CEventDamage (event 9) on a driver shot by the player: the in-vehicle rows, answered by
  * ComputePersonalityResponseToDamage (CEventHandler 0x4BF9B0). */

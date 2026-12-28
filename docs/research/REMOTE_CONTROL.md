@@ -68,6 +68,9 @@ button fires weapon 38 when `now > uint32(lastShot + 60)`. The firing clock is s
 with 0541. The local muzzle is `(0, .5, .2)` plus one frame of vehicle travel after
 transformation. The car owns the damage and the moving sound source for audio event 145.
 Each round ejects the small casing. The ordinary light, smoke and larger casing alternate.
+[Hearing and near misses](COMBAT_AND_POPULATION.md#mounted-gunfire) use the Tiger's
+position and firing ray even when CJ is far away. The separate 06BC rounds in ZERO4
+do not post those events.
 
 The web host checks the active remote car and its control flag at 30 Hz. Native status 8
 corresponds to the controlled web car, whose pedal code uses status 0. The supplied

@@ -120,6 +120,12 @@ The scripted 0541 minigun follows the alternating ordinary weapon effect, with a
 The web renderer retains a shot over two 60 Hz physics steps to bridge the 30 Hz game frame.
 Particles already emitted stay in world space when the creator moves.
 
+## Hearing and near misses
+
+Each barrel emits its own pair of events, including rounds that miss.
+See [mounted gunfire](COMBAT_AND_POPULATION.md#mounted-gunfire) for the
+vehicle source, full ray, seated listeners and script timing.
+
 ## Enemy mounted guns and seated occupants (October 25)
 
 Enemy fixed-wing, helicopter and scripted Hunter-gun rounds now ask the shared

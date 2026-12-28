@@ -1050,6 +1050,7 @@ export class WorldTraffic {
   const flees=(vehicle:WorldCar|WorldBike,body:RAPIER.RigidBody,position:V3,heading:number)=>{
    if(body.handle===sourceBody?.handle||!gunshotWithinRange(from,toNative(position),GUN_SHOT_SENSE_RANGE))return false;
    if(silent&&!canSeeGunshot(this.sim.world,position,heading,muzzle,body,sourceBody))return false;
+   if(shot.sourceVehicle)return gunShotDriverResponse(this.driverDecisionMaker?.(vehicle),'vehicle',this.random)==='fleeScene';
    const pedType=this.driverStats?.(vehicle)?.pedType;
    const relationship=this.driverGunshotRelationship?.(pedType,shot)??(byPlayer?RELATIONSHIP.player:RELATIONSHIP.neutral);
    const sameType=firingType!==undefined&&firingType===nativePedType(pedType);

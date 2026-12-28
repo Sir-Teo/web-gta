@@ -9,10 +9,13 @@ test('the player\'s footsteps: a sprint 55, a full run 45, a jog by its ratio pa
  expect(playerFootstepSoundLevel('walk',1)).toBe(0);expect(playerFootstepSoundLevel('still',0)).toBe(0);
 });
 
-test('CEvent::GetSoundLevel takes min(distance, 1), as reversed: flat beyond a unit, louder inside one',()=>{
+test('Android CEvent::GetSoundLevel clamps inside one metre and attenuates beyond it',()=>{
  const e={source:'p',level:45,position:{x:0,y:0,z:0}};
- expect(eventSoundLevel(e,{x:10,y:0,z:0})).toBeCloseTo(44.99,9);
- expect(eventSoundLevel(e,{x:.5,y:0,z:0})).toBeCloseTo(45-Math.log10(.25)*10-.005,9);
+ for(const x of [0,.5,1])expect(eventSoundLevel(e,{x,y:0,z:0})).toBe(Math.fround(44.99));
+ expect(eventSoundLevel(e,{x:10,y:0,z:0})).toBe(Math.fround(24.9));
+ expect(globalSoundLevel([e],undefined,{x:100,y:0,z:0})).toBe(4);
+ // Squared distance rounds Y first, then adds X and Z. This is below the investigation threshold.
+ expect(eventSoundLevel(e,{x:5,y:2.4937021732330322,z:0})).toBe(29.999998092651367);
  expect(eventSoundLevel({...e,level:0},{x:10,y:0,z:0})).toBe(0);
 });
 
@@ -21,7 +24,7 @@ test('sound levels add as decibels (CalcSoundLevelIncrement / CEventGlobalGroup:
  // Two equal sounds are three decibels louder than one.
  expect(calcSoundLevelIncrement(40,40)).toBeCloseTo(3.0103,4);
  const at={x:5,y:0,z:0},a={source:'a',level:40,position:{x:0,y:0,z:0}},b={source:'b',level:40,position:{x:0,y:1,z:0}};
- expect(globalSoundLevel([a,b],undefined,at)).toBeCloseTo(eventSoundLevel(a,at)+calcSoundLevelIncrement(eventSoundLevel(a,at),eventSoundLevel(b,at)),9);
+ expect(globalSoundLevel([a,b],undefined,at)).toBe(Math.fround(eventSoundLevel(a,at)+calcSoundLevelIncrement(eventSoundLevel(a,at),eventSoundLevel(b,at))));
  expect(globalSoundLevel([a,b],'b',at)).toBeCloseTo(eventSoundLevel(b,at),9);
  expect(globalSoundLevel([],undefined,at)).toBe(0);
 });

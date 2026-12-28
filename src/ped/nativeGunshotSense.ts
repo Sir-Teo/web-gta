@@ -7,6 +7,7 @@ export interface HeardGunshot {
  origin:Point;
  silent:boolean;
  byPlayer:boolean;
+ sourceVehicle?:true;
  sourcePedType?:string;
  sourceBody?:RAPIER.RigidBody;
 }

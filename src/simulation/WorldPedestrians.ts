@@ -127,6 +127,8 @@ import {canBoardBus,isStoppedForBusBoarding} from './nativeVehiclePassengers';
 import {ANIM_GROUP,VEHICLE_ANIM_SPECIAL} from '../assets/vehicleAnimGroups';
 import {ReactToGunAimedAt,GANG_SEEING_RANGE,gunAimedAtAffects,gunAimedAtResponse} from '../ped/nativeGunAimedAt';
 import {eventSoundLevel} from '../ped/nativeSoundEvents';
+import {GlobalSoundEvents} from '../ped/globalSoundEvents';
+import {hearsMountedGun,mountedGunSignal,type MountedGunSignal} from '../ped/mountedGunListener';
 import {canSeeGunshot,gunshotSenseRange,gunshotWhizzedBy,gunshotWithinRange,type HeardGunshot} from '../ped/nativeGunshotSense';
 import {EVENT,EVENT_PRIORITY,RELATIONSHIP,TASK,isKillTaskAppropriate,makeDecision,sourceRelationship,takesPriorityOverCurrentEvent,wantsInformGroup,type DecisionMaker,type Relationship} from '../ped/nativeDecisionMaker';
 import {potentialGetRunOver,vehiclePotentialCollisionResponse,type GetRunOverVehicle} from '../ped/nativeGetRunOver';
@@ -638,7 +640,7 @@ export interface Pedestrian {
   armedDuck?:{startMs:number;untilMs:number;fadeMs?:number;missedFrames:number;move?:NativeDuckMove};
   gunAimPose?:{clip:'handsup'|'handscower';remaining:number};
   /** CTaskComplexTurnToFaceEntityOrCoord from EVENT_SHOT_FIRED (TASK_COMPLEX_TURN_TO_FACE_ENTITY). */
-  turnToFace?:{source?:Pedestrian};
+  turnToFace?:{source?:Pedestrian;vehicleSource?:FleeSourcePosition};
   /** CTaskSimpleUseGun PISTOLWHIP swing in progress (CTaskSimpleGunControl RequirePistolWhip). */
   pistolWhip?:{time:number;struck:boolean;duration:number;crouched:boolean;target?:Pedestrian};
   /** bAllowMedicsToReviveMe cleared: a ped the script made (CREATE_CHAR and its kin) keeps it after it is let go. */
@@ -1395,7 +1397,7 @@ export class WorldPedestrians {
   }
   p.event=event;
  }
- private takesPriority(p:Pedestrian,type:number,source?:Pedestrian){
+ private takesPriority(p:Pedestrian,type:number,source?:Pedestrian|FleeSourcePosition){
   return takesPriorityOverCurrentEvent(this.currentResponse(p),type,source);
  }
  /** CPed::GiveWeaponAtStartOfFight (0x5E8AB0): unarmed non-mission gangsters, dealers, criminals and prostitutes may
@@ -1467,11 +1469,11 @@ export class WorldPedestrians {
   }
   return true;
  }
- private startEventDuck(p:Pedestrian,source:Pedestrian|undefined,type:number,duck:WhizzDuck){
+ private startEventDuck(p:Pedestrian,source:Pedestrian|undefined,type:number,duck:WhizzDuck,vehicleSource?:FleeSourcePosition){
   endThrow(p,true);endArmedDuck(p);
   p.flee=0;p.fleePlayer=undefined;p.retaliate=0;p.turnToFace=undefined;
   p.duckTimer=duck.durationMs/1000;p.actor.player.crouched=true;
-  if(p.event?.type!==type||p.event.source!==source)p.event={type,source};
+  if(p.event?.type!==type||p.event.source!==source||p.event.vehicleSource!==vehicleSource)p.event={type,source,vehicleSource};
   p.eventDuck={owner:p.event,durationMs:duck.durationMs,whizzMs:duck.whizzMs,untilMs:(Math.round(this.clock*1000)+duck.durationMs)>>>0};
   clearDuckGunAnim(p);
  }
@@ -1777,12 +1779,13 @@ export class WorldPedestrians {
    if(Math.hypot(q.x-direct.target.x,q.z-direct.target.z)>flee.safe)direct.phase='finalHop';
   }
  }
- /** CEventHandler::ComputeShotFiredResponse (0x4BC710) for a ped hearing `shooter` (the player when undefined). Returns
-  * false when the decision files are missing. */
- private shotFiredResponse(p:Pedestrian,shooter?:Pedestrian){
-  const relationship=this.relationshipTo(p,shooter);
-  if(this.informPartyEvent(p,EVENT.shotFired,relationship,shooter,true))return true;
-  const task=this.decide(p,EVENT.shotFired,relationship);if(task===undefined)return false;
+ /** CEventHandler::ComputeShotFiredResponse. A mounted source takes precedence
+  * over the implicit player. Returns false for missing decision files. */
+ private shotFiredResponse(p:Pedestrian,shooter?:Pedestrian,mounted?:{vehicle:FleeSourcePosition;task:number}){
+  const vehicleSource=mounted?.vehicle;
+  const relationship=mounted?RELATIONSHIP.neutral:this.relationshipTo(p,shooter);
+  if(!mounted&&this.informPartyEvent(p,EVENT.shotFired,relationship,shooter,true))return true;
+  const task=mounted?.task??this.decide(p,EVENT.shotFired,relationship);if(task===undefined)return false;
   switch(task){
    case TASK.killPedOnFoot:
     if(shooter&&pedTypeName(shooter)===pedTypeName(p))break;
@@ -1797,23 +1800,30 @@ export class WorldPedestrians {
     if(p.officer){this.respondToCopCriminalTask(p,shooter,EVENT.shotFired);break;}
     p.event={type:EVENT.shotFired,source:shooter};
     if(isKillTaskAppropriate({createdByMission:!!p.mission,holdsGun:this.holdsGun(p),attackerHoldsGun:true}))this.killPedOnFoot(p,shooter,EVENT.shotFired);else this.fleeFromAttacker(p,shooter,false);break;
-   case TASK.smartFleeEntity:p.event={type:EVENT.shotFired,source:shooter};this.fleeFromAttacker(p,shooter,true);break;
+   case TASK.smartFleeEntity:{
+    if(vehicleSource){
+     const origin=vehicleSource();if(!origin)break;
+     p.event={type:EVENT.shotFired,vehicleSource};p.retaliate=0;
+     this.startTrackedFlee(p,60,origin,vehicleSource,SMART_FLEE_SECONDS,undefined,true);
+    }else{p.event={type:EVENT.shotFired,source:shooter};this.fleeFromAttacker(p,shooter,true);}
+    break;
+   }
    case TASK.carDriveMissionFleeScene:{
     const car=p.lastVehicle;
     if(!car||car.disposed)break;
     // On foot the selected driving task instead flees the listener's referenced vehicle.
-    p.event={type:EVENT.shotFired,source:shooter};p.retaliate=0;
+    p.event={type:EVENT.shotFired,source:shooter,vehicleSource};p.retaliate=0;
     this.startTrackedVehicleFlee(p,car,60);
     break;
    }
    case TASK.duckForever:case TASK.duck:
     // 0x4f7540 and 0x4f761c. Only the short duck checks the secondary slot.
     if(task===TASK.duck&&p.armedDuck||p.order?.kind==='duckFor')break;
-    this.startEventDuck(p,shooter,EVENT.shotFired,{durationMs:task===TASK.duck?3000:DUCK_FOREVER_MS,whizzMs:-1});
+    this.startEventDuck(p,shooter,EVENT.shotFired,{durationMs:task===TASK.duck?3000:DUCK_FOREVER_MS,whizzMs:-1},vehicleSource);
     break;
    case TASK.turnToFaceEntity:
     p.flee=0;p.fleePlayer=undefined;
-    p.event={type:EVENT.shotFired,source:shooter};p.turnToFace={source:shooter};
+    p.event={type:EVENT.shotFired,source:shooter,vehicleSource};p.turnToFace={source:shooter,vehicleSource};
     break;
   }
   return true;
@@ -2389,13 +2399,76 @@ export class WorldPedestrians {
  hasPedOriginNear2D(x:number,z:number,radius:number){return this.people.some(p=>(p.actor.player.position.x-x)**2+(p.actor.player.position.z-z)**2<=radius**2);}
   /** CEventGunShot's global range override, shared with the script and stable across population replacement. */
   gunshotSenseRangeForRiot2:()=>number=()=>-1;
+  private globalSounds?:GlobalSoundEvents;
+  get soundEvents(){return this.globalSounds??=new GlobalSoundEvents();}
+  set soundEvents(group:GlobalSoundEvents){this.globalSounds=group;}
+  onMountedGunForSeats?:(signal:MountedGunSignal)=>void;
+  /** FireInstantHit posts both events even when the shot misses or skips FX. */
+  mountedGunShot(start:NativeV3,end:NativeV3,body:RAPIER.RigidBody){
+   this.soundEvents.postMounted(start,end,body);
+  }
+
+  /** CWorld::Process offers the events after the scripts have read the
+   * preceding frame. Recording a whizz does not imply a duck decision. */
+  flushSoundEvents(){
+   if(!this.globalSounds)return;
+   type Answer={signal:MountedGunSignal;vehicle:FleeSourcePosition;task:number};
+   let responses:Map<Pedestrian,Answer>|undefined;
+   this.globalSounds.drain(event=>{
+    const signal=mountedGunSignal(event);if(!signal)return;
+    const body=event.source,vehicle=()=>body.isValid()?body.translation():undefined;
+    const audible=signal.type===EVENT.shotFired;
+    if(audible){
+     const {x,y,z}=signal.origin;
+     this.onGunShot?.({muzzle:event.start,origin:{x,y:z,z:-y},silent:false,byPlayer:false,sourceVehicle:true,sourceBody:body});
+    }
+    this.onMountedGunForSeats?.(signal);
+    const override=this.gunshotSenseRangeForRiot2();
+    for(const p of this.people){
+     if(p.health<=0||p.outsideArea)continue;
+     const officer=audible&&pedTypeInfo(p).officer;
+     const pursuit=officer&&!!this.law?.level&&(this.activePursuitArrest(p)||this.canJoinPursuit(p));
+     const mission=!!p.mission||!!p.attackWave;
+     const sense=audible&&mission?senseRange(nativePedType(pedTypeName(p)),p.ranges?.sense):0;
+     if(!hearsMountedGun(signal,this.nativeOrigin(p),mission,override,sense,false,pursuit))continue;
+     this.noteEvent(p,signal.type);
+     if(audible){
+      this.glanceAtGunshot(p,undefined,vehicle);
+      if(p.retaliate>0||p.attackWave||p.warFoe||p.turfFoe||p.order?.kind==='killPed'||p.officer&&(p.goTo||p.arrest>0))continue;
+     }else if(p.order?.kind==='duckFor')continue;
+     if(!this.takesPriority(p,signal.type,vehicle))continue;
+     // The source is the vehicle, including for RC and player-controlled
+     // fire. A kill or group attack requires a ped (0x4f7644, 0x5a3838).
+     const decision=this.decide(p,signal.type,RELATIONSHIP.neutral);
+     const task=decision??(audible&&!mission&&!officer?TASK.smartFleeEntity:TASK.none);
+     if(audible){
+      if(task!==TASK.smartFleeEntity&&task!==TASK.duck&&task!==TASK.duckForever&&
+         task!==TASK.turnToFaceEntity&&task!==TASK.carDriveMissionFleeScene)continue;
+     }else if(task!==TASK.duckWhileShotsWhizzing)continue;
+     // A later tie wins in the pending group. The active response was
+     // checked separately above, including the player-ped exception.
+     const current=responses?.get(p);
+     if(!current||EVENT_PRIORITY[signal.type]>=EVENT_PRIORITY[current.signal.type])
+      (responses??=new Map()).set(p,{signal,vehicle,task});
+    }
+   },event=>this.hearSoundQuiet(event));
+   if(responses)for(const [p,{signal,vehicle,task}] of responses){
+    if(signal.type===EVENT.shotFiredWhizzedBy){
+     this.startEventDuck(p,undefined,signal.type,whizzDuckResponse(p.eventDuck,undefined,()=>Math.floor(Math.random()*65536)),vehicle);
+    }else this.shotFiredResponse(p,undefined,{vehicle,task});
+   }
+  }
+
   /** CEventGunShot::AffectsPed: street peds within 45 units of the shooter hear a shot, and a
    * silenced shot only reaches peds facing the muzzle with a clear line of sight. They answer from their decision
    * maker; without the decision files they flee as frighten() makes them. */
   gunShot(start:{x:number;y:number;z:number},silent:boolean,shooter?:number,end?:{x:number;y:number;z:number}){
    const source=shooter===undefined?undefined:this.people.find(o=>o.id===shooter);
    if(shooter!==undefined&&!source)return;
-   if(end){
+   const admitted=this.soundEvents.postPed(source??'player',
+    ()=>source&&!this.people.includes(source)?undefined:this.nativeOrigin(source??'player'),silent,!!end);
+   if(!admitted)return;
+   if(end&&admitted===2){
     const from={x:start.x,y:-start.z,z:start.y},to={x:end.x,y:-end.z,z:end.y};
     for(const p of this.people)if(p.health>0&&gunshotWhizzedBy(from,to,this.nativeOrigin(p))){
      // The ray event is recorded even without a response. Its decision
@@ -2436,10 +2509,26 @@ export class WorldPedestrians {
     if(!p.fleePlayer){p.flee=Math.max(p.flee,8);p.fleeFrom={x:start.x,z:start.z};this.onFlee?.(p,{...q});}
    }
   }
- private glanceAtGunshot(p:Pedestrian,source?:Pedestrian){
+ private stepTurnToFace(p:Pedestrian,dt:number){
+  if(!p.turnToFace)return false;
+  const {source,vehicleSource}=p.turnToFace;
+  const at=vehicleSource?vehicleSource():source?.actor.player.position??this.sim.player.position;
+  // A mission ped's default standstill leaves it free to turn.
+  if(!at||p.health<=0||p.down>0||p.flee>0||p.retaliate>0||this.hasScriptTask(p)||source&&!this.people.includes(source)){
+   p.turnToFace=undefined;return false;
+  }
+  if(!p.view.gettingHit){
+   const state=p.actor.player;
+   const turned=achieveHeadingStep(state.heading,Math.atan2(at.x-state.position.x,at.z-state.position.z),p.headingChange,dt);
+   state.heading=turned.heading;if(turned.done)p.turnToFace=undefined;
+  }
+  return true;
+ }
+ private glanceAtGunshot(p:Pedestrian,source?:Pedestrian,vehicleSource?:FleeSourcePosition){
    const dm=this.scriptDecisionMaker?.(p.decisionMaker)??this.catalog?.decisionMakers[p.decisionMaker];
    if(p.look||p.view?.inVehiclePose||!dm?.get(EVENT.shotFired)?.some(choice=>choice.task===TASK.lookAt))return;
-   if(makeDecision(dm,EVENT.shotFired,this.relationshipTo(p,source),false,()=>this.damageRandom.next()/32768,[])!==TASK.lookAt)return;
+   if(makeDecision(dm,EVENT.shotFired,vehicleSource?RELATIONSHIP.neutral:this.relationshipTo(p,source),false,()=>this.damageRandom.next()/32768,[])!==TASK.lookAt)return;
+   if(vehicleSource){this.startTrackedLook(p,2000,vehicleSource);return;}
    this.startTrackedLook(p,2000,()=>{
     if(source&&!this.people.includes(source))return undefined;
     const q=(source?.actor.player??this.sim.player).position;
@@ -9159,14 +9248,17 @@ export class WorldPedestrians {
   /** CWanted::CanCopJoinPursuit tests a copy; sensing gunfire must not modify the live roster. */
   private canJoinPursuit(p:Pedestrian){
    if(p.outsideArea||p.cullZoneGuard||p.chase||this.hasScriptTask(p))return false;
+   return this.canJoinPursuitAt(p.actor.player.position);
+  }
+  canJoinPursuitAt(position:NativeV3){
    const wanted=this.law?.native,capacity=wanted?.maxCopsInPursuit??0;
    if(!capacity||wanted?.backOff)return false;
    if(this.pursuers.size<capacity)return true;
    const player=this.sim.player.position;
-   const distanceSq=(cop:Pedestrian)=>{const q=cop.actor.player.position;return (q.x-player.x)**2+(q.y-player.y)**2+(q.z-player.z)**2;};
-   const threshold=Math.max(1,distanceSq(p));
+   const distanceSq=(q:NativeV3)=>(q.x-player.x)**2+(q.y-player.y)**2+(q.z-player.z)**2;
+   const threshold=Math.max(1,distanceSq(position));
    let occupied=this.pursuers.size;
-   for(const cop of this.pursuers)if(cop.outsideArea||cop.health<=0||distanceSq(cop)>threshold){if(--occupied<capacity)return true;}
+   for(const cop of this.pursuers)if(cop.outsideArea||cop.health<=0||distanceSq(cop.actor.player.position)>threshold){if(--occupied<capacity)return true;}
    return false;
   }
   private stepPursuitRoster(){
@@ -10304,18 +10396,7 @@ export class WorldPedestrians {
     if(p.health<=0||p.down>0||p.flee>0||p.retaliate>0||p.order){p.duckTimer=undefined;if(p.order?.kind!=='duckFor')state.crouched=false;}
     else{p.duckTimer-=dt;dx=0;dz=0;reactionHold=0;if(p.duckTimer<=0){p.duckTimer=undefined;state.crouched=false;}}
    }
-   if(p.turnToFace){
-    const source=p.turnToFace.source;
-    if(p.health<=0||p.down>0||p.flee>0||p.retaliate>0||p.order||source&&!this.people.includes(source))p.turnToFace=undefined;
-    else{
-     const at=source?.actor.player.position??this.sim.player.position;
-     dx=0;dz=0;reactionHold=0;
-     if(!p.view.gettingHit){
-      const turned=achieveHeadingStep(state.heading,Math.atan2(at.x-state.position.x,at.z-state.position.z),p.headingChange,dt);
-      state.heading=turned.heading;if(turned.done)p.turnToFace=undefined;
-     }
-    }
-   }
+   if(p.turnToFace&&this.stepTurnToFace(p,dt)){dx=0;dz=0;reactionHold=0;}
    // CPedAcquaintanceScanner (iOS 0x1003564f4, 0x1003566e8): scans for hated targets (both the player and other peds,
    // such as rival gangs or Grove vs cops while wanted) on the 500 ms / 3000 ms timer.
    const killTaskPaused=!!p.eventDuck||p.order?.kind==='afterKill'||p.order?.kind==='killPed'&&p.order.safePauseUntil!==undefined;
@@ -11399,5 +11480,5 @@ export class WorldPedestrians {
  }
  /** RemoveAllRandomPeds uses CanBeDeleted: a dismounted crew member is no longer protected by its car. */
  removeAllRandomPeds(){this.people=this.people.filter(p=>{if(!this.canDeleteWorldPed(p))return true;this.remove(p);return false;});}
- dispose(){this.disposed=true;if(this.catalog)pathAreaMaps.delete(this.catalog.areas);for(const line of this.rappelLines)line.remove();this.rappelLines.clear();for(const p of this.people)this.remove(p);this.people=[];}
+ dispose(){this.disposed=true;this.globalSounds?.clear();if(this.catalog)pathAreaMaps.delete(this.catalog.areas);for(const line of this.rappelLines)line.remove();this.rappelLines.clear();for(const p of this.people)this.remove(p);this.people=[];}
 }

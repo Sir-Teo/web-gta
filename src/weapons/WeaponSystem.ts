@@ -621,7 +621,7 @@ export class WeaponSystem {
  }
  /** Native FX (effects.fxp); the sphere effects remain as the fallback while it loads or when it is unavailable. */
  fx?:WeaponFxHost;
-  constructor(readonly sim:Simulation,private pedestrians:()=>({damageCollider(handle:number,damage:number,direction:{x:number;z:number},kind?:DamageKind,hit?:{weapon?:number;point?:Vec3;piece?:number;noSource?:boolean;byPlayer?:boolean;sourcePed?:Pedestrian;aimed?:boolean}):boolean|PedestrianVictim}&Pick<WorldPedestrians,'targets'|'frighten'>&Partial<Pick<WorldPedestrians,'stealthTarget'|'stealthKill'|'gunShot'|'pedPosition'|'scanPeds'|'projectilePedSource'|'projectilePedOrigin'|'bulletLine'|'bulletImpact'|'bodyHandles'|'trainsSkill'|'instantHitRound'|'driveByAimCandidates'|'groundMeleeTarget'|'standingMeleeHeading'|'canPistolWhip'|'meleePedContacts'>>)|undefined,private fleet:()=>(Pick<WorldFleet,'cars'|'boats'>&Partial<Pick<WorldFleet,'planes'|'bikes'|'trains'|'useDetonator'|'vehicleSlot'>>)|undefined){}
+  constructor(readonly sim:Simulation,private pedestrians:()=>({damageCollider(handle:number,damage:number,direction:{x:number;z:number},kind?:DamageKind,hit?:{weapon?:number;point?:Vec3;piece?:number;noSource?:boolean;byPlayer?:boolean;sourcePed?:Pedestrian;aimed?:boolean}):boolean|PedestrianVictim}&Pick<WorldPedestrians,'targets'|'frighten'>&Partial<Pick<WorldPedestrians,'stealthTarget'|'stealthKill'|'gunShot'|'mountedGunShot'|'pedPosition'|'scanPeds'|'projectilePedSource'|'projectilePedOrigin'|'bulletLine'|'bulletImpact'|'bodyHandles'|'trainsSkill'|'instantHitRound'|'driveByAimCandidates'|'groundMeleeTarget'|'standingMeleeHeading'|'canPistolWhip'|'meleePedContacts'>>)|undefined,private fleet:()=>(Pick<WorldFleet,'cars'|'boats'>&Partial<Pick<WorldFleet,'planes'|'bikes'|'trains'|'useDetonator'|'vehicleSlot'>>)|undefined){}
  installNative(data:NativeWeaponData){this.inventory.installNative(data);}
  get native(){return this.inventory.native;}
  /** AddProjectile (Android 0x6f78a8) reuses the first free slot. Update and detonation visit slots in order. */
@@ -1304,6 +1304,9 @@ export class WeaponSystem {
   }
   direction.copy(vehicleGunDirection(direction,model,byPlayer,this.vehicleGunRandom));
   const hit=this.ray(from,direction,range,body,undefined,byPlayer),reach=hit?.timeOfImpact??range;
+  // FireInstantHit (0x6faaa4–0x6faae8) posts both events with the full
+  // dispersed ray, independently of the shorter trace and the FX flags.
+  this.pedestrians()?.mountedGunShot?.({...from},add(from,direction,range),body);
   const direct=byPlayer&&(this.onSeatedShot||this.onAttachedShot)?this.directRiderHit(from,direction,reach,body):undefined;
   const tyre=this.tyreHit(from,direction,direct?.t??reach,body,direct?undefined:hit?.collider.handle);
   const seatedPlayer=byPlayer&&!tyre&&!direct&&hit&&this.onSeatedShot?this.seatedHit(from,direction,range,hit.collider.parent(),body):undefined;

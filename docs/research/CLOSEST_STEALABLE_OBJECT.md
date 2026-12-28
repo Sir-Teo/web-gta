@@ -229,9 +229,22 @@ cutscene skeletons. Removing it restores the current haircut. The torso, legs,
 hands and shoes keep their existing appearance.
 
 GUNS1 +17073 and BURGJB +6687 sample `GET_SOUND_LEVEL_AT_COORDS` at the player's
-position. The footstep levels come from the project's [Ped.cpp port](../../src/ped/nativeSoundEvents.ts).
-The APK scripts establish when CJ equips the mask and when the game reads the
-noise level. The [browser checks](../../tests/browser/player-uniform.spec.ts)
+position with source −1. This selects all sounds, including
+[mounted gunfire](COMBAT_AND_POPULATION.md#mounted-gunfire). A query for CJ
+alone excludes his remote vehicle. Both gun events contribute 160 dB each
+for a loud round and zero when silenced. A loud pair reads 163.0003 dB at
+the source. Each event takes one slot, so a round can fit only its first
+event into the last of the 16 slots.
+
+Android 0x4e2f48–0x4e2fc4 clamps distance to a minimum of 1 m and subtracts
+`10 log10(d²) + d / 100` from the level. A missing gun source uses 1,000 m.
+Quiet sounds keep their original coordinates. For a run or sprint only the
+first foot-down marker (0x58b2dc–0x58b334) posts a quiet sound. The browser
+checks for that marker on both simulation substeps. The [sound calculations](../../src/ped/nativeSoundEvents.ts)
+and [queue tests](../../tests/mounted-gun-queue.test.ts) cover distance, source
+filtering, clipping at capacity and the next sweep.
+
+The [browser checks](../../tests/browser/player-uniform.spec.ts)
 verify the live head mesh, the restored haircut and the footstep events that
 reach pedestrians and the mission. The [Burglary check](../../tests/browser/side-missions.spec.ts)
 uses the job's own equip and cancellation commands.

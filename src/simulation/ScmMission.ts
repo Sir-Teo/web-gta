@@ -43,7 +43,7 @@ import type {ScmScriptedTask,ScmThread,ScmWorldCommands} from '../engine/ScmThre
 import {ScmEntityPending,ScmScenePending,UnsupportedScmCommand} from '../engine/scmErrors';
 import {BRAIN_CODE,BRAIN_OBJECT,BRAIN_RANDOM_PED,BRAIN_ATTRACTOR,brainChancePasses} from '../engine/ScmScriptBrains';
 import {GARAGE_DOOR_REACH,garageCentre,garageDoorHeight,garageDoorPose,type ScmGarage} from '../engine/ScmGarages';
-import {globalSoundLevel,type SoundQuietEvent} from '../ped/nativeSoundEvents';
+import {globalSoundLevel,type SoundEvent} from '../ped/nativeSoundEvents';
 import {RANDOM_SAMPLE_MAX} from '../engine/nativeRandomRange';
 import {findZone,worldZoneAt,type WorldZones} from '../assets/worldZones';
 import {PLAYER_VEHICLE_HANDLE,ScmVehiclePool,type ScriptVehiclePlacement} from './ScmVehiclePool';
@@ -2283,7 +2283,8 @@ export class ScmMission {
     const foot=this.world.scriptPedHighestEvent?.(this.livePed(handle));
     return seat&&seat.priority>=(foot?.priority??0)?seat.type:foot?.type??0;
    },
-   getSoundLevelAtCoords:(handle,x,y,z)=>globalSoundLevel(this.soundEvents,handle===-1?undefined:handle===PLAYER_PED_HANDLE?'player':this.livePed(handle),{x,y,z}),
+   getSoundLevelAtCoords:(handle,x,y,z)=>globalSoundLevel(this.soundEvents,
+    handle===PLAYER_PED_HANDLE?'player':handle<0||!this.peds.exists(handle)?undefined:this.livePed(handle),{x,y,z}),
    tryLiftStealableObject:object=>this.tryLiftStealableObject(object),
    loadCarriedObject:()=>{if(this.heldObjectOf(PLAYER_PED_HANDLE)?.stealable)this.playerStealKey();},
    pedIsHoldingObject:(handle,object)=>{
@@ -4255,8 +4256,8 @@ export class ScmMission {
   * leaves where the map has it shut, and the object is drawn and collides in its place. */
  private readonly garageDoors=new Map<string,{garage:ScmGarage;handle:number;home:{x:number;y:number;z:number};heading:number;height?:number;applied?:number;taken:boolean}>();
  private nextGarageDoorScan=0;
- /** The global event group's CEventSoundQuiet events from the frame before (native axes), which the host reports. */
- soundEvents:SoundQuietEvent[]=[];
+ /** 0855 samples the global sound group while the scripts run (native axes). */
+ soundEvents:readonly SoundEvent[]=[];
  /** vehicleFlags.bHasBeenResprayed, set on a vehicle a Pay 'n' Spray did. */
  private readonly resprayedCars=new WeakSet<object>();
  /** What the host calls on the vehicle a Pay 'n' Spray resprays. */
