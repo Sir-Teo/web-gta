@@ -612,14 +612,20 @@ const handlers:Record<string,ScmCommandHandler>={
   t.updateCompareFlag(world(t,i,'pedIsInGroup')(t.readInt(p[0]),t.readInt(p[1])),negated(i));
  },
  // CVehicleModelInfo's custom plate fields (iOS 0674 at 0x1001ee348 and 0771 at 0x1001f88d4).
+ // Android 0x431cac and 0x43b434 require a live plate material at model info +0x50. Neither requests a load.
  CUSTOM_PLATE_FOR_NEXT_CAR:(t,p,i)=>{
-  const g=game(t,i),key=model(t,i,p[0]),design=g.customPlates.get(key)?.design,text=scriptPlateText(t.text(p[1]));
+  const g=game(t,i),key=model(t,i,p[0]);
+  if(!t.host?.world?.vehicleModelHasPlate?.(key))return;
+  const current=g.customPlates.get(key),design=current?.spawn?undefined:current?.design,text=scriptPlateText(t.text(p[1]));
   // Keep any older requested instance's text while its browser model is still loading.
   g.customPlates.set(key,design===undefined?{text}:{text,design});
  },
  CUSTOM_PLATE_DESIGN_FOR_NEXT_CAR:(t,p,i)=>{
-  const g=game(t,i),key=model(t,i,p[0]),entry=g.customPlates.get(key)??{};
-  entry.design=t.readInt(p[1])&255;g.customPlates.set(key,entry);
+  const g=game(t,i),key=model(t,i,p[0]);
+  if(!t.host?.world?.vehicleModelHasPlate?.(key))return;
+  // A vehicle already requested owns its pending text and design until its asynchronous construction finishes.
+  const current=g.customPlates.get(key),design=t.readInt(p[1])&255;
+  g.customPlates.set(key,current?.spawn?{design}:{...current,design});
  },
  /* The eighteen variable-bit commands (0x8B4-0x8C5). Each takes the variable itself and then the bit, which is
   * an immediate for the CONST forms, a global variable for the VAR forms and a local one for the LVAR forms; the
@@ -3356,7 +3362,7 @@ const handlers:Record<string,ScmCommandHandler>={
   const index=g.carGenerators.create({position:[v.x,v.y,v.z],angle:t.readFloat(p[3]),modelId:t.readInt(p[4]),
    primaryColour:t.readInt(p[5]),secondaryColour:t.readInt(p[6]),forceSpawn:bool(t,p[7]),
    alarmChance:t.readInt(p[8]),doorLockChance:t.readInt(p[9]),minDelay:t.readInt(p[10]),maxDelay:t.readInt(p[11])},now);
-  if(index>=0)g.carGenerators.addPlate(index,t.text(p[12]));
+  if(index>=0)g.carGenerators.addPlate(index,scriptPlateText(t.text(p[12])));
   t.writeInt(p[13],index);
  },
  // --- CStuntJumpManager::AddOne (0x49CB40) reversed; the ADD_STUNT_JUMP dispatch is not.

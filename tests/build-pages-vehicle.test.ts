@@ -24,7 +24,7 @@ test.skipIf(process.env.GTA_PUBLISH_VEHICLE!=='1')('publish source-verified Gree
   const bytes=new Uint8Array(readFileSync(join(depot,resource.path)));expect(bytes.length).toBe(resource.bytes);expect(hash(bytes)).toBe(resource.sha256);
   files[name]=bytes;provenance[name]={url:resource.url};
  }
- const assets=decodeIncludedGreenwood(files);expect(assets.textures).toHaveLength(12);expect(assets.collision.spheres).toHaveLength(19);
+ const assets=decodeIncludedGreenwood(files);expect(assets.textures).toHaveLength(15);expect(assets.plate?.design).toBe(2);expect(assets.collision.spheres).toHaveLength(19);
  const destination='public/play/vehicles/greenwood';await mkdir(destination,{recursive:true});
  for(const [name,bytes] of Object.entries(files))await writeFile(join(destination,name),bytes);
  await writeFile(join(destination,'manifest.json'),JSON.stringify({version:1,model:'greenwoo',description:'Unmodified resources from the inspected public dataset; not a retail-version certification.',files:Object.fromEntries(Object.entries(files).map(([name,bytes])=>[name,{bytes:bytes.length,sha256:hash(bytes),source:provenance[name]}]))},null,2)+'\n');

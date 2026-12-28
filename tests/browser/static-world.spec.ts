@@ -48,7 +48,7 @@ test('complete world source audits every vehicle and reports unresolved source d
   const source=await openStaticWorld(new URL('/play/world/',location.href).href),catalog=await openStaticWorldVehicles(source),results=[];
   const failures=[];
   for(const id of catalog.definitions.map((v:any)=>v.id)){
-   try{const asset=await catalog.load(id);results.push({id,type:asset.vehicle.type,name:asset.vehicle.model,textures:asset.textures.length,missing:asset.missingTextures,collision:!!asset.collision,handling:asset.handling.name,supplements:asset.supplements.length,flyingHandling:asset.flyingHandling,repaired:asset.repaired??[]});}catch(error){failures.push({id,name:catalog.definitions.find((v:any)=>v.id===id).model,error:(error as Error).message});}
+   try{const asset=await catalog.load(id);results.push({id,type:asset.vehicle.type,name:asset.vehicle.model,plated:!!asset.plate,textures:asset.textures.length,missing:asset.missingTextures,collision:!!asset.collision,handling:asset.handling.name,supplements:asset.supplements.length,flyingHandling:asset.flyingHandling,repaired:asset.repaired??[]});}catch(error){failures.push({id,name:catalog.definitions.find((v:any)=>v.id===id).model,error:(error as Error).message});}
   }
   return {populationRows:catalog.populationCycle.length,nightBuffalo:catalog.populationCarModelsAt(0,2,0).has(402),dayBuffalo:catalog.populationCarModelsAt(0,2,8).has(402),carGroups:catalog.carGroups.map((g:any)=>({index:g.index,models:g.models,unresolved:g.unresolved,ignored:g.ignored})),failures,count:catalog.definitions.length,available:catalog.definitions.every((v:any)=>source.entries.some((e:any)=>e.name===v.model+'.dff')&&source.entries.some((e:any)=>e.name===v.dictionary+'.txd')),results};
  });
@@ -57,6 +57,11 @@ test('complete world source audits every vehicle and reports unresolved source d
  expect(result.failures).toEqual([]);
  expect(result.results).toHaveLength(212);expect(result.count).toBe(212);expect(result.available).toBe(true);
  for(const asset of result.results){expect(asset.textures).toBeGreaterThan(0);expect(asset.missing).toEqual([]);expect(asset.collision).toBe(true);}
+ // Android SetupClump finds 133 models with both surfaces and the Turismo with a foreground alone.
+ const plated=result.results.filter(a=>a.plated);
+ expect(plated).toHaveLength(134);
+ expect(plated.filter(a=>a.type==='bike')).toHaveLength(8);
+ expect(plated.filter(a=>a.type==='mtruck')).toHaveLength(2);
  // The four corrupt depot sources resolve through the repair pass (coordinate sanitize + box-collision fallback).
  const repaired=result.results.filter((a:any)=>[457,518,584,594].includes(a.id));
  expect(repaired).toHaveLength(4);

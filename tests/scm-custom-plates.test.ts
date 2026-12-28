@@ -6,9 +6,9 @@ import {readScmHeader} from '../src/assets/scm';
 import {scmOpcode} from '../src/engine/scmOpcodes';
 
 const file=()=>new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
-function run(bytes:Uint8Array,game:ScmGameState){
+function run(bytes:Uint8Array,game:ScmGameState,hasPlate=true){
  const header=readScmHeader(file());
- const host:ScmThreadHost={startScript(){},game,world:{fade(){}} as ScmWorldCommands,objectNames:header.objectNames};
+ const host:ScmThreadHost={startScript(){},game,world:{fade(){},vehicleModelHasPlate:()=>hasPlate} as ScmWorldCommands,objectNames:header.objectNames};
  const thread=new ScmThread(bytes,0,0,new DataView(new ArrayBuffer(1024*4)),host);
  try{thread.run(0,1);}catch(error){if(!String(error).includes('watchdog'))throw error;}
  return thread;
@@ -24,6 +24,26 @@ function plateCommand(opcode:number,model:number,text?:string,design?:number){
 }
 
 describe('the plates a script puts on the next car',()=>{
+ test('both commands ignore a missing plate material',()=>{
+  const game=new ScmGameState();
+  run(plateCommand(scmOpcode('CUSTOM_PLATE_FOR_NEXT_CAR'),400,'TEST'),game,false);
+  run(plateCommand(scmOpcode('CUSTOM_PLATE_DESIGN_FOR_NEXT_CAR'),400,undefined,1),game,false);
+  expect(game.customPlates.size).toBe(0);
+ });
+
+ test('a reserved text and design stay with their spawn while later writes start a fresh request',()=>{
+  const game=new ScmGameState();
+  const first={text:'FIRST   ',design:2,spawn:Promise.resolve()};
+  game.customPlates.set(400,first);
+  run(plateCommand(scmOpcode('CUSTOM_PLATE_FOR_NEXT_CAR'),400,'SECOND'),game);
+  expect(game.customPlates.get(400)).toEqual({text:'SECOND  '});
+  game.customPlates.set(401,first);
+  run(plateCommand(scmOpcode('CUSTOM_PLATE_DESIGN_FOR_NEXT_CAR'),401,undefined,1),game);
+  expect(first.design).toBe(2);
+  expect(game.takeCustomPlate(401,first)).toBe('FIRST   ');
+  expect(game.customPlates.get(401)).toEqual({design:1});
+ });
+
  test('the plate text is cut to the eight characters the field holds',()=>{
   const game=new ScmGameState();
   run(plateCommand(scmOpcode('CUSTOM_PLATE_FOR_NEXT_CAR'),400,'SANANDREAS'),game);

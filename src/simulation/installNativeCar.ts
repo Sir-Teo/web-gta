@@ -9,7 +9,7 @@ import {nativePhysicalAmbientState,setNativePhysicalLighting} from '../assets/na
 import type {NativePointLights} from '../world/nativePointLights';
 import {nativeEnvCoefficients} from '../assets/nativeEnvMap';
 import type RAPIER from '@dimforge/rapier3d-compat';
-import {Group,Matrix4,Mesh,Vector3,type Scene} from 'three';
+import {Group,Matrix4,Mesh,Vector3,type Object3D,type Scene} from 'three';
 import {DOOR_NODES,MODEL_FLAG} from './nativeDoor';
 import type {DffModel} from '../assets/dff';
 import type {ColModel} from '../assets/col';
@@ -97,12 +97,24 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
     if(extraFrames.includes(a.frame)&&a.frame!==firstExtraFrame&&a.frame!==secondExtraFrame)return {...a,flags:0};
     return name.includes('_dam')?{...a,flags:assets.model.atomics[i]?.flags??a.flags}:a;
   })};
-  const damagedFrames=new Map<string,import('three').Object3D>();
+  const damagedFrames=new Map<string,{ok:Object3D[];dam:Object3D[]}>();
   // CAutomobile::SetDoorDamage/SetPanelDamage/SetBumperDamage visibility: doors show `_dam` only when damaged
   // (an opened door keeps its previous atomic); panels and bumpers show `_dam` from their first stage and vanish
   // at opened-damaged; not-present hides both.
   let componentStates:Record<string,number>={};
-  const applyDamage=()=>{for(const part of parts.values())applyPartDamage(part);for(const [name,node] of damagedFrames){const base=name.replace(/_(ok|dam)$/,''),state=componentStates[base]??0,door=/^(door_|bonnet|boot)/.test(base),missing=state===4||!door&&state===3,damaged=door?state===2||state===3:state>0;node.visible=!missing&&(name.endsWith('_dam')?damaged:!damaged);}};
+  const componentVisibility=(base:string)=>{
+    const state=componentStates[base]??0,door=/^(door_|bonnet|boot)/.test(base);
+    return {missing:state===4||!door&&state===3,damaged:door?state===2||state===3:state>0};
+  };
+  const applyDamage=()=>{
+    for(const part of parts.values())applyPartDamage(part);
+    for(const [base,{ok,dam}] of damagedFrames){
+      if(!dam.length)continue;
+      const {missing,damaged}=componentVisibility(base);
+      for(const node of ok)node.visible=!missing&&!damaged;
+      for(const node of dam)node.visible=!missing&&damaged;
+    }
+  };
   const doorFrames:(import('three').Object3D|undefined)[]=[],doorPositions:Vector3[]=[];
   const collision=suspensionClearance(assets.collision,assets.handling.values.modelFlags,assets.vehicle.id,wheelPose.frontHeight);
   const physical=installNativeVehicleBody(world,collision,assets.handling,pose,contact,assets.vehicle.id===530),root=new CarRoot();root.name=assets.vehicle.model;
@@ -130,8 +142,7 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
   const parts=new Map<ReturnType<typeof modelObject>,DrawnPart>();
   /** A part's intact or damaged atomic by its component's state, as the component's own (the rule below); gone with it. */
   const applyPartDamage=(part:DrawnPart)=>{
-   const state=part.component?componentStates[part.component]??0:0,door=!!part.component&&/^(door_|bonnet|boot)/.test(part.component);
-   const missing=state===4||!door&&state===3,damaged=door?state===2||state===3:state>0;
+   const {missing,damaged}=componentVisibility(part.component??'');
    const okShown=part.role==='position'||(part.role==='damaged'?damaged&&!part.dam.length:!damaged),damShown=part.role==='replacement'||part.role==='damaged'?damaged:false;
    for(const node of part.ok)node.visible=!missing&&okShown;for(const node of part.dam)node.visible=!missing&&damShown;
   };
@@ -191,7 +202,21 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
     if(assets.colors)paint.setColors(assets.colors);
     lod=bindNativeCarLod(visual.root,prepared,wheelFrames);
     for(const [name,node] of frames.named){
-      if(/_(ok|dam)$/.test(name)&&frames.named.has(name.replace(/_(ok|dam)$/,'_dam')))damagedFrames.set(name,node);
+      if(!/_(ok|dam)$/.test(name))continue;
+      let base=name.replace(/_(ok|dam)$/,'');
+      const parent=node.parent,dummy=parent?.parent;
+      // PreprocessHierarchy collapses tagged children onto the component dummy. Their own tags
+      // choose visibility even where the enclosing frame is mislabeled (Hotdog) or unpaired (Sadler).
+      if(parent&&dummy&&/_(ok|dam)$/.test(parent.name)&&dummy.name===parent.name.replace(/_(ok|dam)$/,'_dummy')){
+        base=dummy.name.slice(0,-6);
+        // MoveObjectsCB calls RpAtomicSetFrame on both meshes. Only the dummy transform survives.
+        parent.matrix.identity();node.matrix.identity();
+        parent.matrixWorldNeedsUpdate=node.matrixWorldNeedsUpdate=true;
+        dummy.add(node);
+      }
+      let group=damagedFrames.get(base);
+      if(!group){group={ok:[],dam:[]};damagedFrames.set(base,group);}
+      (name.endsWith('_dam')?group.dam:group.ok).push(node);
     }
     applyDamage();
     for(const name of DOOR_NODES){const frame=frames.named.get(name);doorFrames.push(frame);doorPositions.push(frame?new Vector3().setFromMatrixPosition(frame.matrix):new Vector3());}

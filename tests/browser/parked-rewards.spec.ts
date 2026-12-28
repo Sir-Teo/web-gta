@@ -78,7 +78,7 @@ test('a short story save keeps a switched-off script vehicle off without losing 
    fleet:g.fleet().records.find((v:any)=>v.id==='script:'+i)?.generateCount(),
    disc:r.game.pickups.at(r.globals.getInt32(3512,true)).position,faults:g.state().subsystemFaults};
  });
- expect(await read()).toMatchObject({model:600,count:65535,fleet:65535,owned:true,plate:'_SHERM__'});
+ expect(await read()).toMatchObject({model:600,count:65535,fleet:65535,owned:true,plate:' SHERM  '});
  await page.evaluate(async()=>{
   const r=(window as any).__game.missionForProfiling().runtime;
   // RYDER2 disables the Picador. Exercise that instruction with the original handle.

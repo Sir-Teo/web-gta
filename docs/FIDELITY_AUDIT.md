@@ -4012,24 +4012,31 @@ and the browser checks for [CJ](../tests/browser/combat-input.spec.ts) and
   `carplate` takes `CreatePlateTexture`, a 64 x 16 raster with each character's 8 x 16 cell copied from the charset
   (`RenderLicenseplateTextToRaster`; the cells run a..z then 0..9, four to a row, and anything else is the blank
   cell at column 0, row 9), and the one named `carpback` takes the plateback `GetMapRegionPlateDesign` picks (2 for
-  the LA weather region, 1 for Las Venturas and the desert, 0 for San Fierro and the default). Every vehicle of a
-  model shows the model's plate (`CVehicle::CustomCarPlate_TextureCreate` keeps the model's text), and
-  `CAutomobile::CustomCarPlate_BeforeRenderingStart` swaps the material's texture for the instance's around
-  rendering. `LoadPlatecharsetDat` is a raw call; the palette it loads is unused by the copy.
-- Port: `src/vehicle/nativeCarPlates.ts` (charset cells, text generator, region design and raster copy). The vehicle
-  catalog decodes the charset and the three platebacks once. It reuses each model's default text raster and each
-  region's background. The fleet passes the player's weather region. The iOS generator (`0x100377f08`) scales the
-  low 16 random bits by the full 23-letter and nine-digit ranges. All 131,072 letter and digit choices agree with a
-  float32 reference for the iOS calculation. `NativeCarAssets.plate` carries the text and design into the fleet
-  snapshot. [iOS reference package](https://github.com/Google61/gta3sa.app)
-- Verification: `tests/native-car-plates.test.ts` (the cells, the generator against a fixed random, the region
-  design and the raster copy from a coded charset); `tests/browser/native-car-plates.spec.ts` checks every fleet
-  car's plate matches the native pattern with the Los Santos design, that the material's texture is the generated
-  64 x 16 raster rather than the model's 16 x 16 placeholder, and screenshots a parked car's boot
-  (`artifacts/native-car-plates.png`).
-- Limits: the plate text is drawn from the browser's random rather than the native CRT sequence, so the strings
-  differ from a given save's; the bundled starter Greenwood loads outside the catalog and keeps its model texture;
-  the per-instance texture swap is unnecessary here because the browser builds a car's materials per model load.
+  the LA weather region, 1 for Las Venturas and the desert, 0 for San Fierro and the default).
+- In the supplied Android 2.11.311 ARM64 build, `CVehicleModelInfo::SetClump` (0x533584–0x5335dc) removes
+  extras before it prepares the plate. Of the 212 vehicle models, 133 have both surfaces on the base clump.
+  The Turismo has a foreground alone. The Kart carries number panels on extra1 and extra2, so its detached
+  panels keep their original texture. The region lookup at 0x5d167c–0x5d1760 runs at model setup.
+- `src/assets/vehicleCommonTextures.ts` handles the bundled Greenwood and streamed models. The Greenwood
+  reads its own vehicle.txd on Grove Street and supplies the initial Los Santos plate to the fleet. Concurrent
+  loads, streaming owners and live vehicles keep the same stock foreground and background across region
+  changes. Once the last owner and vehicle are gone, a full model reload generates fresh text and picks the
+  current weather region. A collision bounds request alone does no plate work.
+- The iOS generator (`0x100377f08`) and Android generator (`0x5d0f50`) scale the low 16 random bits by the
+  23-letter and nine-digit ranges. All 131,072 letter and digit choices in `src/vehicle/nativeCarPlates.ts`
+  agree with a float32 reference for the iOS calculation. The browser uses its own random sequence, so
+  individual strings can differ from a device run. [iOS reference package](https://github.com/Google61/gta3sa.app)
+- `tests/included-greenwood-plate.test.ts` compares the starter rasters with the original charset and
+  background. `tests/browser/native-car-plates.spec.ts` compares the intact and damaged material pixels,
+  checks that the streamed Greenwood uses the same foreground and photographs the rear of the car.
+  `tests/browser/static-world.spec.ts` counts plates across all models. `vehicle-plate-regions.spec.ts`
+  checks the PCJ-600 and a generator-parked Landstalker on Grove Street, plus shared ownership and reloads.
+- In 44 models a plate sits below a bumper, boot or door variant. The Android component collapse
+  (0x533b7c and 0x534708) gives each tagged mesh the dummy's damage state. As in `MoveObjectsCB`
+  (0x534768), both meshes take the dummy's transform and retain their own visibility tags. This matters
+  when the Hotdog's rear plate tags are reversed relative to the parent frames and when the worn Sadler
+  pairs an intact bumper or boot with a damaged plate alone. `greenwood-plate-damage.spec.ts` and
+  `sadler-plate-damage.spec.ts` cover damage, removal, repair and the damaged Elegy's plate alignment.
 
 ### Volumetric clouds (CClouds::VolumetricCloudsRender)
 
@@ -4765,6 +4772,15 @@ win, and the next one would have to be a global merge by material, with the trad
   plate material, creates one custom foreground raster, clears the text and resets the design to `0xff`. The iOS
   `CreatePlateTexture` (`0x100378200`) uses the text for the foreground. The unchanged model clump supplies its
   plate background during vehicle creation. [iOS reference package](https://github.com/Google61/gta3sa.app)
+- Both Android commands (0x431c9c and 0x43b424) check for a vehicle model and its plate material at
+  offset 0x50. They issue no streaming request. The browser checks retained assets and live vehicles
+  synchronously. `tests/browser/vehicle-plate-residency.spec.ts` exercises a variable model from BLOOD
+  during loading and after release, including the Tractor, Kart, Turismo and bundled Greenwood.
+- Android `CVehicle::SetModelIndex` (0x6da168) consumes the custom text on a motorcycle too, but
+  `SetupRender` and `ResetAfterRender` (0x6d98d0 and 0x6d9998) swap the foreground only for vehicle class
+  zero. Cars and plated monster trucks display the custom text. Bikes retain the instance texture and
+  draw the stock foreground. `tests/browser/script-motorcycle-plate.spec.ts` checks consumption, assigned
+  pixels and the actual draw calls for the TORENO2 PCJ-600 and DRUGS1 BF-400 plate instructions.
 - Script vehicle creation preserves plate request order for a model while its assets stream. The corresponding
   vehicle consumes the text only once it can be built with a plate material. Fleet validation runs before a car can
   consume an unclaimed plate, and generator-specific text takes priority for its spawn. Bumper upgrades keep the
@@ -4880,8 +4896,9 @@ Two more commands, and INITIL2 finishes rather than giving up:
   following the one about the vertical axis, fixed into range as SET_OBJECT_HEADING does.
 - CREATE_CAR_GENERATOR_WITH_PLATE is the same generator with a plate registered for it in
   `CSpecialPlateHandler` (0x6F2D90, reversed), which holds fifteen entries of a generator id and its text and
-  drops a sixteenth. The plate text is the operand before the handle, which a first attempt had the wrong way
-  round: the runtime's string reader refused the handle's global, which is how the mistake surfaced.
+  drops a sixteenth. The text precedes the handle. The Android handler at 0x447a90–0x447aac changes NULs
+  and underscores to spaces in all eight bytes before registration. The fleet also normalizes old browser
+  saves that stored underscores, so a saved generator keeps the same visible text.
 
 With those the published game's opening places 105 car generators and 17 objects, up from twelve and thirteen,
 and only two threads give up: INITIAL at ROTATE_OBJECT and MAIN at ALLOCATE_STREAMED_SCRIPT_TO_OBJECT, neither

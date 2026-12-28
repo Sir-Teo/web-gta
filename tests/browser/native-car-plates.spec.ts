@@ -11,8 +11,8 @@ test('cars carry a generated number plate with the region plateback',async({page
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
  const state=()=>page.evaluate(()=>(window as any).__game.state());
  await expect.poll(async()=>(await state()).player.grounded,{timeout:60000}).toBe(true);
- // The bundled starter Greenwood loads outside the catalog and carries no plate: wait for a traffic car.
- await expect.poll(async()=>(await state()).fleet?.cars.filter((c:any)=>c.plate).length??0,{timeout:90000}).toBeGreaterThan(0);
+ // The starter is present before the rest of the fleet streams. Keep the traffic check independent.
+ await expect.poll(async()=>(await state()).fleet?.cars.filter((c:any)=>c.plate&&c.id!=='starter').length??0,{timeout:90000}).toBeGreaterThan(0);
  const plates=(await state()).fleet.cars.map((c:any)=>c.plate).filter(Boolean);
  for(const plate of plates){
   // Two letters, two digits, a space, a digit and two letters (GeneratePlateText).
@@ -20,15 +20,26 @@ test('cars carry a generated number plate with the region plateback',async({page
   // Grove Street is the LA weather region: plateback3.
   expect(plate.design).toBe(2);
  }
- // The plate material carries the generated 64 x 16 raster, not the model's 16 x 16 placeholder.
- // The starter Greenwood is bundled separately and carries no catalog plate: probe a car that has one.
- const texture=await page.evaluate(()=>{const g=(window as any).__game;const car=[...g.fleet().cars].find((c:any)=>c.assets.plate);if(!car)return null;let found:any=null;
-  car.car.root.traverse((o:any)=>{if(!o.isMesh)return;for(const m of [o.material].flat()){const map=m.map;if(map&&map.name?.toLowerCase()==='carplate'&&!found)found={name:map.name,width:map.image?.width,height:map.image?.height};}});
-  return found;});
- expect(texture,'carplate material texture').not.toBeNull();
- expect(texture.width).toBe(64);expect(texture.height).toBe(16);
+ const starter=await page.evaluate(async()=>{
+  const fleet=(window as any).__game.fleet(),car=fleet.carById('starter');
+  const streamed=await fleet.catalog.load(492);
+  const texture=(asset:any,name:string)=>asset.textures.find((t:any)=>t.name===name);
+  // Check the material actually uploaded to each intact and damaged plate, not just the asset metadata.
+  const bindings=car.car.materialBindings();
+  const installed=(name:string)=>{
+   const expected=texture(streamed,name).mips[0],matches=bindings.filter((b:any)=>b.source.texture===name);
+   return expected.width===64&&expected.height===(name==='carplate'?16:32)&&matches.length>0&&matches.every((b:any)=>{
+    const map=b.material.map;
+    return map?.image.width===expected.width&&map.image.height===expected.height&&map.image.data.every((n:number,i:number)=>n===expected.data[i]);
+   });
+  };
+  return {model:car.modelId,plate:car.assets.plate,foreground:installed('carplate'),background:installed('carpback'),
+   shared:texture(car.assets,'carplate')===texture(streamed,'carplate')};
+ });
+ expect(starter).toEqual({model:492,plate:{text:expect.stringMatching(/^[A-W]{2}[0-8]{2} [0-8][A-W]{2}$/),design:2},
+  foreground:true,background:true,shared:true});
  // Park a plated car in front of CJ and look at its back: the plate reads its generated text.
- const parked=await page.evaluate(()=>{const g=(window as any).__game,car=[...g.fleet().cars].find((c:any)=>c.assets.plate);if(!car)return null;
+ const parked=await page.evaluate(()=>{const g=(window as any).__game,car=g.fleet().carById('starter');if(!car)return null;
   const p=g.state().player.position;g.placeFleetCar('handle:'+car.car.body.handle,p.x,p.y+.6,p.z-5,0);return {text:car.assets.plate.text,x:p.x,y:p.y,z:p.z};});
  expect(parked).not.toBeNull();
  await page.waitForTimeout(600);
@@ -63,11 +74,14 @@ test('the scripted plate follows the right car through overlapping model loads',
    slot.thread.run(game.gameTimeMs(),10,1);
   };
   const spawn=(model:number,x:number,y:number)=>world.createCar(model,p.x+x,p.y+y,-100);
+  // The missions stream these vehicles before writing their plate material.
+  const catalog=game.fleet().catalog,owner={},models=[600,478,424,567];
+  await Promise.all(models.map(id=>catalog.retainModel(id,owner)));
   // Discarded ambient work must not consume the requested Picador plate.
   instruction(sherm);
   const cancelled=await game.fleet().spawnTrafficCar(600,{x:p.x+20,y:p.z,z:-p.y},0,()=>false);
   // Create cars of the same model with no awaits between the commands. The second Bobcat's text must not overwrite
-  // the first Bobcat's request while its DFF is still loading.
+  // the first Bobcat's request while its vehicle is still being created.
   const unrelated=spawn(492,-16,-10),picador=spawn(600,-8,-10),regular=spawn(600,0,-10);
   instruction(tim);const first=spawn(478,8,-10);
   instruction(tammy);const second=spawn(478,16,-10);
@@ -99,6 +113,12 @@ test('the scripted plate follows the right car through overlapping model loads',
   instruction(buggyPlate);instruction(buggyDesign);
   const buggy=await mission.vehicles.whenSettled(spawn(424,16,10));
   const buggyPlateConsumed=!mission.runtime.game.customPlates.has(424)&&pixelMatch(buggy,'LA5H L3Y');
+  // A design written after CREATE_CAR belongs to the next request, even if the earlier body is pending.
+  instruction(buggyPlate);
+  const earlierBuggy=spawn(424,8,10);
+  instruction(buggyDesign);
+  const reservedBuggy=await mission.vehicles.whenSettled(earlierBuggy);
+  const laterDesign={text:reservedBuggy.assets.plate.text,next:mission.runtime.game.customPlates.get(424)?.design};
   instruction(savannaPlate);
   const lowriderHandle=spawn(567,0,10),lowrider=await mission.vehicles.whenSettled(lowriderHandle);
   const bumper=lowrider.car.root.getObjectByName('bump_rear_dummy');
@@ -134,9 +154,10 @@ test('the scripted plate follows the right car through overlapping model loads',
   const restoredBack=lowrider.car.materialBindings().filter((b:any)=>b.source.texture==='carpback').map((b:any)=>b.material.map);
   const stockRestored=exactPixels(restoredBack,raster('plateback3').mips[0].data)&&restoredBack.every((map:any,i:number)=>map===stockBack[i]);
   const originalPartBack=(await parts.partAsset(1187)).textures.find((t:any)=>t.name==='carpback');
+  for(const id of models)catalog.releaseModel(id,owner);
   return {cancelled:cancelled===undefined,plates,rendered:[pixelMatch(cars[1],' SHERM  '),pixelMatch(cars[3],'  TIM   '),pixelMatch(cars[4],' TAMMY  ')],
    defaultShared:textureSource(cars[5])===textureSource(cars[6]),fleetText:fleetCar.assets.plate.text,afterFleet:nextFleetCar.assets.plate.text,
-   laterWrite:[earlierCar.assets.plate.text,reservedCar.assets.plate.text],buggyPlateConsumed,tunedPlate,sharedForeground,regionalBack,sampler,explicitBack,stockRestored,
+   laterWrite:[earlierCar.assets.plate.text,reservedCar.assets.plate.text],buggyPlateConsumed,laterDesign,tunedPlate,sharedForeground,regionalBack,sampler,explicitBack,stockRestored,
    sourcePreserved:equalPixels(originalPartBack.mips[0].data,raster('carpback').mips[0].data)};
  },{sherm,tim,tammy,savannaPlate,buggyPlate,buggyDesign});
  expect(result.cancelled).toBe(true);
@@ -150,6 +171,7 @@ test('the scripted plate follows the right car through overlapping model loads',
  expect(result.afterFleet).toBe(result.plates[2]?.text);
  expect(result.laterWrite).toEqual([result.afterFleet,' SHERM  ']);
  expect(result.buggyPlateConsumed).toBe(true);
+ expect(result.laterDesign).toEqual({text:'LA5H L3Y',next:2});
  expect(result.tunedPlate).toBe(true);
  expect(result.sharedForeground).toBe(true);
  expect(result.regionalBack).toBe(true);

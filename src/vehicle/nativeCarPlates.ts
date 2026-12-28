@@ -13,7 +13,7 @@ import {iosRandomIntInRange} from '../engine/nativeRandomRange';
 import {WEATHER_REGION} from '../world/weatherRegion';
 export const PLATE_TEXT_LENGTH=8,PLATE_CHAR_WIDTH=8,PLATE_CHAR_HEIGHT=16,PLATE_CHARSET_COLUMNS=4,PLATE_WIDTH=64,PLATE_HEIGHT=16,PLATE_CHARSET_WIDTH=32,PLATE_CHARSET_HEIGHT=256;
 export const PLATE_BLANK_CELL={col:0,row:9};
-/** SCM 0674 pads the eight-byte text and treats underscores as spaces. */
+/** SCM 0674 and 09E2 pad the eight-byte text and treat underscores as spaces. */
 export function scriptPlateText(text:string){
  return text.slice(0,PLATE_TEXT_LENGTH).replace(/[_\0]/g,' ').padEnd(PLATE_TEXT_LENGTH);
 }

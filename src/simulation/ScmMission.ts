@@ -661,6 +661,7 @@ export interface ScmMissionWorld {
  claimScriptVehicle?(car:unknown):void;
  /** A model's vehicles.ide type; undefined for no vehicle, null while the vehicle catalog loads. */
  vehicleModelType?(model:number|string):string|undefined|null;
+ vehicleModelHasPlate?(model:number|string):boolean;
  /** m_fAirResistance as the handling's drag times the scale; false for a vehicle whose motion here has none. */
  setScriptVehicleAirResistance?(car:unknown,multiplier:number):boolean;
  /** m_bIsStaticWaitingForCollision on a vehicle. */
@@ -2470,6 +2471,7 @@ export class ScmMission {
    setVehicleAirResistanceMultiplier:(handle,multiplier)=>{this.world.setScriptVehicleAirResistance?.(this.liveVehicle(handle),multiplier);},
    // CModelInfo::IsCarModel, IsBoatModel, IsHeliModel and IsPlaneModel: the model info's vehicle type, exactly (a
    // monster truck or quad is no car); anything that is no vehicle model is none of them.
+   vehicleModelHasPlate:model=>this.world.vehicleModelHasPlate?.(model)??false,
    isThisModelACar:model=>this.vehicleModelType(model,'IS_THIS_MODEL_A_CAR')==='car',
    modelIsBoat:model=>this.vehicleModelType(model,'IS_THIS_MODEL_A_BOAT')==='boat',
    modelIsHeli:model=>this.vehicleModelType(model,'IS_THIS_MODEL_A_HELI')==='heli',
@@ -5667,7 +5669,9 @@ export class ScmMission {
  /** CVehicleModelInfo::ms_compsToUse, until a script vehicle with extras takes it. */
  private componentsToUse?:{slots?:VehicleExtraSlots;spawn?:Promise<void>};
  private spawnMissionVehicle(model:number|string,position:ScriptVehiclePlacement,heading:number,extras?:typeof this.componentsToUse){
-  const game=this.runtime.game,pending=game.customPlates.get(model),plate=pending?.text===undefined?undefined:pending;
+  const game=this.runtime.game,pending=game.customPlates.get(model);
+  // Reserve only against the clump present at CREATE_CAR. A fresh load clears an older model's text.
+  const plate=pending?.text!==undefined&&this.world.vehicleModelHasPlate?.(model)?pending:undefined;
   if(!extras&&!plate)return this.world.spawnScriptVehicle(model,position,heading);
   const takeExtras=extras?()=>{
    const slots=extras.slots;extras.slots=undefined;
@@ -7434,7 +7438,7 @@ export class ScmMission {
     position:generator.position,angle:generator.angle*Math.PI*2/256,modelId:generator.modelId,
     // DoInternalProcessing's decrement compares the unsigned count with a signed -1 and so never runs.
     generateCount:()=>generator.generateCount,timing:generator,alreadyOwned:()=>generator.playerHasAlreadyOwnedCar,
-    // CSpecialPlateHandler::Find: the plate text CUSTOM_PLATE_FOR_NEXT_CAR gave this generator.
+    // CSpecialPlateHandler::Find retrieves the text from CREATE_CAR_GENERATOR_WITH_PLATE.
     plateText:()=>this.runtime.game.carGenerators.plateFor(index),
     primaryColor:generator.primaryColour,secondaryColor:generator.secondaryColour,
     flags:(generator.highPriority?1:0)|(generator.ignorePopulationLimit?2:0),

@@ -943,6 +943,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  drawLightWithRange?(x:number,y:number,z:number,red:number,green:number,blue:number,radius:number):void;
  addBigGunFlash?(fromX:number,fromY:number,fromZ:number,toX:number,toY:number,toZ:number):void;
  getNthClosestCarNodeWithHeading?(xCoord:number,yCoord:number,zCoord:number,nth:number):{x:number,y:number,z:number,heading:number};
+ vehicleModelHasPlate?(modelId:number|string):boolean;
  isThisModelACar?(modelId:number|string):boolean;
  taskGoToCoordWhileAiming?(char:number,x:number,y:number,z:number,speed:number,turnRadius:number,stopRadius:number,target:number,xOffset:number,yOffset:number,zOffset:number):void;
  createBirds?(xFrom:number,yFrom:number,zFrom:number,xTo:number,yTo:number,zTo:number,quantity:number,type:number):void;

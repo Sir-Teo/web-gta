@@ -1,4 +1,5 @@
 import type {ObjectClearance} from './nativeObjectIntersection';
+import {scriptPlateText} from '../vehicle/nativeCarPlates';
 import {VehicleScanIndex} from './VehicleScanIndex';
 import {trainScanContains,trainScanWindow,type TrainScanWindow} from './nativeTrainScan';
 import {VehicleMembers,VehiclePool} from './VehiclePool';
@@ -525,6 +526,17 @@ export class WorldFleet {
   async trafficCarBounds(modelId:number){
    return (await this.catalogReady).collisionBounds(modelId);
   }
+  private liveModelHasPlate(id:number){
+   // A live vehicle keeps its model resident after a script releases its streaming request.
+   for(const pool of [this.cars,this.bikes])for(const vehicle of pool){
+    if(!vehicle.disposed&&vehicle.modelId===id&&vehicle.assets.plate)return true;
+   }
+   return false;
+  }
+  vehicleModelHasPlate(model:number|string){
+   const id=typeof model==='number'?model:this.vehicleDefinition(model)?.id;
+   return id!==undefined&&(this.catalog?.retainedModelHasPlate(id)||this.liveModelHasPlate(id));
+  }
   // Vehicles come from vehicles.ide, separate from the map's placement
   // records. Numeric SCM requests may arrive before the catalog opens.
   scriptVehicleModel(model:number|string){
@@ -751,7 +763,12 @@ export class WorldFleet {
   this.slots.holdForLoad(starter?checkpointSlots.slice(0,VEHICLE_SLOT_CAPACITY-1):checkpointSlots);
   this.trainGround=new RailGroundQuery(sim.world);
   if(starter){starter.playerVehicle=()=>this.occupied;starter.playerBikeBody=()=>this.occupiedBike?.body.handle;this.trackCar(starter);}
-  this.catalogReady=openStaticWorld(base).then(openStaticWorldVehicles);
+  this.catalogReady=openStaticWorld(base).then(source=>openStaticWorldVehicles(source,{
+   starter:starter?.assets,
+   live:id=>this.liveModelHasPlate(id),
+   reset:id=>this.resetCustomPlate?.(id),
+   region:()=>this.plateWeatherRegion?.()??nativeWeatherRegion(this.sim.player.position.x,-this.sim.player.position.z),
+  }));
   void this.catalogReady.then(catalog=>{if(!this.disposed)this.catalog=catalog;}).catch(error=>this.failures.set('catalog',String(error)));
  }
  private trackCar(car:WorldCar){
@@ -783,8 +800,9 @@ export class WorldFleet {
   if(hit({x:player.x,y:player.y+1,z:player.z},1,-1,1))return true;
   return this.pedCentres().some(p=>hit(p,1,-1,1));
  }
+ resetCustomPlate?:(modelId:number)=>void;
  takeCustomPlate?:(modelId:number)=>string|undefined;
- /** Current CWeather region and the model's SCM 0771 design byte, read when fitting a bumper. */
+ /** Stock vehicle models use the current weather region. Fitted bumpers can override it via SCM 0771. */
  plateWeatherRegion?:()=>number;
  customPlateDesign?:(modelId:number)=>number|undefined;
  /** CVehicle's constructor consumes the model's pending text only if this instance has a plate material. */
@@ -792,7 +810,8 @@ export class WorldFleet {
   if(!assets.plate)return;
   const pending=takePlate===undefined?this.takeCustomPlate?.(assets.vehicle.id):takePlate?.();
   // CCarGenerator's special text replaces the model's pending text for this spawn.
-  const text=generatorText||pending;
+  // Older browser saves kept the script's underscore padding in the generator table.
+  const text=generatorText?scriptPlateText(generatorText):pending;
   if(text!==undefined)this.catalog?.setPlateText(assets,text);
  }
  prepareTrafficDriver?:(modelId:number)=>void;
@@ -808,7 +827,7 @@ export class WorldFleet {
  async spawnTrafficCar(modelId:number,position:{x:number;y:number;z:number},heading:number,canPublish:()=>boolean=()=>true,roadblock?:RoadblockClearance){
   const catalog=await this.catalogReady;
   if(!roadblock)this.prepareTrafficDriver?.(modelId);
-  const assets=await loadFixedWorldCar(catalog,{modelId,primaryColor:-1,secondaryColor:-1,plateRegion:nativeWeatherRegion(this.sim.player.position.x,-this.sim.player.position.z),raining:this.raining?.()??false,playerColours:this.playerColours()});
+  const assets=await loadFixedWorldCar(catalog,{modelId,primaryColor:-1,secondaryColor:-1,raining:this.raining?.()??false,playerColours:this.playerColours()});
   if(this.disposed)throw new Error('World fleet disposed.');
   if(!canPublish()||!this.slots.hasSpace())return;
   // Asset loading can cross a terrain-streaming update; recheck support and
@@ -935,7 +954,7 @@ export class WorldFleet {
  async spawnScriptCar(modelId:number,position:ScriptSpawnPoint,heading:number,takeComponents?:TakeVehicleExtraSlots,takePlate?:(()=>string|undefined)|null,placeOnRoad=false,permit?:()=>boolean,reservation?:VehicleReservation){
   // Capture the retained read before a same-tick MARK_MODEL_AS_NO_LONGER_NEEDED.
   const catalog=this.catalog??await this.catalogReady;
-  const assets=await loadFixedWorldCar(catalog,{modelId,primaryColor:-1,secondaryColor:-1,plateRegion:nativeWeatherRegion(this.sim.player.position.x,-this.sim.player.position.z),raining:this.raining?.()??false,playerColours:this.playerColours()});
+  const assets=await loadFixedWorldCar(catalog,{modelId,primaryColor:-1,secondaryColor:-1,raining:this.raining?.()??false,playerColours:this.playerColours()});
   if(this.disposed||permit&&!permit()||!reservation&&!this.slots.hasSpace())return undefined;
   const ground=this.scriptSpawnGround(position),offset=-assets.collision.bounds.min[2];
   const at={...position,y:ground.height+offset};
@@ -1051,7 +1070,7 @@ export class WorldFleet {
    }
    const name=remapName(upgrades.remapsOf(definition.model),unpackStoredPaintjob(stored.paintjob??255));
    const [assets]=await Promise.all([
-    loadFixedWorldCar(catalog,{modelId,primaryColor:-1,secondaryColor:-1,plateRegion:nativeWeatherRegion(at.x,-at.z),raining:this.raining?.()??false,playerColours:this.playerColours()}),
+    loadFixedWorldCar(catalog,{modelId,primaryColor:-1,secondaryColor:-1,raining:this.raining?.()??false,playerColours:this.playerColours()}),
     name?upgrades.remapTexture(name):undefined,
     ...Array.from(parts,id=>upgrades.partAsset(id))
    ]);
@@ -1248,7 +1267,7 @@ export class WorldFleet {
    if(!ground)throw new Error('No bike terrain near the spawn.');
    return this.placeBikeOnGround(assets,ground,rotZ,bottom);
   }
-  const assets=await loadFixedWorldCar(catalog,{modelId,primaryColor:-1,secondaryColor:-1,plateRegion:nativeWeatherRegion(this.sim.player.position.x,-this.sim.player.position.z),raining:this.raining?.()??false,playerColours:this.playerColours()});
+  const assets=await loadFixedWorldCar(catalog,{modelId,primaryColor:-1,secondaryColor:-1,raining:this.raining?.()??false,playerColours:this.playerColours()});
   if(this.disposed)throw new Error('World fleet disposed.');
   if(overLimit())return;
   const model=assets.collision,bottom=model.bounds.min[2];

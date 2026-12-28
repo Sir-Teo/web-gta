@@ -550,7 +550,11 @@ export class WorldBike extends DrivableVehicle {
    // CVehicleModelInfo::PreprocessHierarchy mounts the shared wheel mesh at all four quad dummies.
    const wheels=this.quad?resolveCarWheelFrames(assets.model):undefined;
    const model=wheels?prepareCarModel(assets.model,wheels):assets.model;
-   this.visual=modelObject(model,assets.textures,undefined,undefined,{worldLighting:true,ambient:this.ambient,carEnv:this.reflection.state});
+   // CBike consumes the custom plate, but SetupRender (Android 6d98d0–991c)
+   // only swaps the clump's foreground for automobiles (vehicle class 0).
+   const {stockPlate,textures}=assets;
+   const drawn=stockPlate&&!textures.includes(stockPlate)?textures.map(t=>t.name==='carplate'?stockPlate:t):textures;
+   this.visual=modelObject(model,drawn,undefined,undefined,{worldLighting:true,ambient:this.ambient,carEnv:this.reflection.state});
    this.paint=bindNativeCarPaint(this.visual.materialBindings,assets.lightTexture);
    if(assets.colors)this.paint.setColors(assets.colors);
    bindNativeCarDirt(this.visual.materialBindings).setLevel(randomSeed()%15);

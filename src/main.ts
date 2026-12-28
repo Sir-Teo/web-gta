@@ -11444,6 +11444,7 @@ async function boot() {
             // CCarGenerator's hot-dog van brings its vendor, and his brain.
             fleet.onVehicleTaken=handle=>law.crime(CRIME.carSteal,`car:${handle}`);
             fleet.onHotdogVan=car=>{try{mission?.hotdogVan(car);}catch(error){console.warn('Hot-dog vendor',error);}};
+            fleet.resetCustomPlate=model=>mission?.runtime.game.customPlates.delete(model);
             fleet.takeCustomPlate=model=>{
              const game=mission?.runtime.game,plate=game?.customPlates.get(model);
              if(!plate?.spawn)return game?.takeCustomPlate(model,plate);
@@ -13172,6 +13173,7 @@ async function boot() {
                   if(car instanceof WorldPlane)car.ambientFlight=false;
                  },
                  vehicleModelType:model=>fleet?fleet.vehicleIdeType(model):null,
+                 vehicleModelHasPlate:model=>fleet?.vehicleModelHasPlate(model)??false,
                  setScriptVehicleCollisionWait:(car,waiting)=>{
                   if(isScriptBike(car)&&car.isBike){fleet?.setScriptBikeCollisionWait(car,waiting);return;}
                   if(!isScriptCar(car)||car.settleSpawnGround)return;
