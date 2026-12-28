@@ -302,6 +302,12 @@ function placeObject(t:ScmThread,p:ScmParameter[],i:ScmInstruction,withVelocity:
  clear?.();
 }
 const vec=(t:ScmThread,p:ScmParameter[],at:number)=>({x:t.readFloat(p[at]),y:t.readFloat(p[at+1]),z:t.readFloat(p[at+2])});
+/** CTimer::ms_fTimeStep multiplies the script arguments, before any
+ * object-space rotation or conversion to per-tick units. */
+const timedVector=(t:ScmThread,p:ScmParameter[])=>{
+ const v=vec(t,p,1),step=Math.fround(t.timeStep??1);
+ return {x:Math.fround(v.x*step),y:Math.fround(v.y*step),z:Math.fround(v.z*step)};
+};
 // Explosion and projectile queries accept opposite corners in any order.
 function orderedBox(t:ScmThread,p:ScmParameter[],at:number){
  const a=vec(t,p,at),b=vec(t,p,at+3);
@@ -1692,8 +1698,8 @@ const handlers:Record<string,ScmCommandHandler>={
  SET_CAR_STATUS:(t,p,i)=>{world(t,i,'setVehicleStatus')(t.readInt(p[0]),t.readInt(p[1]));},
  SET_CAR_ROTATION_VELOCITY:(t,p,i)=>{
   // The iOS setter (0x1001fc880) scales by the current timestep before writing turn speed.
-  const velocity=vec(t,p,1),step=Math.fround(t.timeStep??1);
-  world(t,i,'setVehicleRotationVelocity')(t.readInt(p[0]),Math.fround(velocity.x*step),Math.fround(velocity.y*step),Math.fround(velocity.z*step));
+  const {x,y,z}=timedVector(t,p);
+  world(t,i,'setVehicleRotationVelocity')(t.readInt(p[0]),x,y,z);
  },
  FREEZE_CAR_POSITION_AND_DONT_LOAD_COLLISION:(t,p,i)=>{
   world(t,i,'freezeVehiclePositionAndDontLoadCollision')(t.readInt(p[0]),bool(t,p[1]));
@@ -2539,7 +2545,10 @@ const handlers:Record<string,ScmCommandHandler>={
   t.writeInt(p[1],handle);if(made)t.host?.world?.seedDecisionMaker?.(handle,from);
  },
  PLAY_BEAT_TRACK:(t,_p,i)=>{game(t,i).cutsceneTrack.play();},
- SET_OBJECT_ROTATION_VELOCITY:(t,p,i)=>{world(t,i,'setObjectRotationVelocity')(t.readInt(p[0]),t.readFloat(p[1]),t.readFloat(p[2]),t.readFloat(p[3]));},
+ SET_OBJECT_ROTATION_VELOCITY:(t,p,i)=>{
+  const {x,y,z}=timedVector(t,p);
+  world(t,i,'setObjectRotationVelocity')(t.readInt(p[0]),x,y,z);
+ },
  LOCATE_STOPPED_CAR_2D:locateVehicle(false,true),
  // CTaskSimpleShakeFist (reversed): the default group's FUCKU clip blended in at 4, removed when it finishes, which
  // ends the task.
@@ -2690,7 +2699,10 @@ const handlers:Record<string,ScmCommandHandler>={
  SET_POOL_TABLE_COORDS:(t,p,i)=>{world(t,i,'setPoolTableCoords')(t.readFloat(p[0]),t.readFloat(p[1]),t.readFloat(p[2]),t.readFloat(p[3]),t.readFloat(p[4]),t.readFloat(p[5]));},
  SET_OBJECT_DRAW_LAST:(t,p,i)=>{world(t,i,'setObjectDrawLast')(t.readInt(p[0]),bool(t,p[1]));},
  GET_OBJECT_ROTATION_VELOCITY:(t,p,i)=>{const result=world(t,i,'getObjectRotationVelocity')(t.readInt(p[0]));t.writeFloat(p[1],result.x);t.writeFloat(p[2],result.y);t.writeFloat(p[3],result.z);},
- ADD_VELOCITY_RELATIVE_TO_OBJECT_VELOCITY:(t,p,i)=>{world(t,i,'addVelocityRelativeToObjectVelocity')(t.readInt(p[0]),t.readFloat(p[1]),t.readFloat(p[2]),t.readFloat(p[3]));},
+ ADD_VELOCITY_RELATIVE_TO_OBJECT_VELOCITY:(t,p,i)=>{
+  const {x,y,z}=timedVector(t,p);
+  world(t,i,'addVelocityRelativeToObjectVelocity')(t.readInt(p[0]),x,y,z);
+ },
  HAS_LANGUAGE_CHANGED:(t,p,i)=>{t.updateCompareFlag(world(t,i,'hasLanguageChanged')(),negated(i));},
  GIVE_REMOTE_CONTROLLED_MODEL_TO_PLAYER:(t,p,i)=>{world(t,i,'giveRemoteControlledModelToPlayer')(t.readInt(p[0]),t.readFloat(p[1]),t.readFloat(p[2]),t.readFloat(p[3]),t.readFloat(p[4]),model(t,i,p[5]));},
  GET_REMOTE_CONTROLLED_CAR:(t,p,i)=>{t.writeInt(p[1],world(t,i,'getRemoteControlledCar')(t.readInt(p[0])));},

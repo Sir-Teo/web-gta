@@ -46,7 +46,8 @@ ScmObjects owns the raw table corners and each ball's gravity flag. SET_OBJECT_D
 writes have a revision so the host can observe an explicit static command even if the
 record already says static. A sleeping ball can retain a velocity written by the script
 until activation. POOL2 explicitly stages this way at 382692–382713 and releases at
-383310–383317. A zero-speed Rapier wake must not consume that stored shot.
+383310–383317. A zero-speed Rapier wake must preserve that stored shot. For an off-center
+player shot, 383077 can activate the cue by writing spin in the same script frame.
 
 ScriptObjectViews snapshots balls before each world step and applies the inspected boundary
 decisions to Rapier's actual displacement afterward, preserving ball-to-ball contact response.
@@ -60,9 +61,8 @@ rolling, then restore those contacts while falling. Script object meshes retain 
 car-mesh exclusion. Unadopted world CObjects, collider families without those groups and
 native sector/collision ordering remain partial. Native contact friction accumulators,
 cloth-induced spin and spin-Z damping are now reproduced for response-9 balls with zero
-centre-of-mass offset. Rapier still supplies ball contacts, orientation integration and
-OBJECT.DAT air damping; exact native collision substeps are not reproduced. A post-contact correction differs
-from native physics splitting before its contact processing. Native audio event scheduling
+centre-of-mass offset. Rapier supplies ball contacts and orientation integration. The host
+corrects bounds after contacts, while the native engine splits the step before contacts. Native audio event scheduling
 uses the existing script audio adapter rather than the native object audio entity lifetime.
 
 ## Cloth and cushion friction
@@ -93,6 +93,34 @@ This retains the authored contact-order and Rapier integration limits above. Oth
 physical flags, nonzero centre-of-mass offsets, full ball-to-ball native friction and live
 updates of Rapier inertia are outside this friction port's scope.
 
+## Android control and stopping
+
+The supplied Android 2.11.311 ARM64 build excludes response 9 from the ordinary
+prop stillness counter at `0x539da8`. In `CPhysical::ProcessControl`, cloth and pending
+cushion friction run at `0x4a2af0`, followed by gravity when enabled and colliding
+(`0x4a2b14–54`) and air resistance (`0x4a2bbc`). With timestep T in 50 Hz ticks,
+gravity subtracts 0.008 × T from vertical speed. Both velocity vectors then scale
+by 0.992 raised to T before displacement. Rapier's own gravity and damping are off
+for these balls. Crossing below the catch plane zeros both speeds. Moving that ball
+above the plane resumes the fall without a separate activation command.
+
+The [script tests](../../tests/pool-script-settling.test.ts) execute the original web
+POOL2 bytecode. Its 106 instructions for the timer, settling scan and turn advance
+match the corresponding Android operations after accounting for local indices and
+branch offsets. Once elapsed time exceeds 2,000 ms, a scan multiplies velocity by
+0.9 for speeds at least 0.005 and below 0.05 m/s. Below 0.005 m/s it clears both
+velocities if each local spin component has magnitude at most 2 rad/s. All 16
+stop flags must be set before a further delay of over 700 ms and the scoring stage.
+Script-static balls can receive a hit while the rack moves. Once the rack stops,
+sleeping bodies retain their script state.
+
+The [slow-roll browser test](../../tests/browser/pool-slow-roll.spec.ts) places
+two balls 4.5 mm from the edge and rolls them at 8 mm/s. Both cross on the 39th
+60 Hz step. The original scoring loop credits the corner ball. At the side pocket,
+the gravity switch alone cannot guarantee a score. The identical Android and web
+`k_pooltablesm` collision boxes support a ball up to Y = 0.51658 m, about 36 mm
+past the script edge at 0.4809 m. The faster side shot below clears that support.
+
 ## Validation
 
 The normal bar/browser round now continues beyond the NPC's responding shot. It
@@ -104,7 +132,7 @@ no script/page errors. This verifies live pocket scoring and a complete turn
 handoff. The later [complete-match regression](POOL_MATCH.md) covers a result,
 rematch wager, refunded quit and release of player control.
 
-Seven live Rapier/unit checks cover staged shots and zero-speed wakes, cushion rebound,
+Live Rapier and script checks cover staged shots and zero-speed wakes, cushion rebound,
 horizontal contact waking another ball, pocket gravity and the lower catch plane, freeze
 state, ordinary-object collision filtering in both gravity states, both original table
 instructions and all sixteen original ball definitions, visible rolling orientation and

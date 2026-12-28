@@ -45,19 +45,21 @@ test('DRUGS4 vent can turn after 0550 thaw and a shot without falling',async({pa
   await wait(1000);
   const t=(window as any).ventThread;
   t.wakeTime=0;t.run(g.gameTimeMs(),100,1);
-  const pending=objects.getTurnSpeed(h).y,thawed=shoot();
+  const pending=objects.getTurnSpeed(h).y,local=r.world.getObjectRotationVelocity(h).y,thawed=shoot();
   await wait(600);
-  return {model:o.model.toLowerCase(),held,thawed,pending,height:o.position.z,bodyHeight:b.translation().y,tilt:o.matrix?.up.x};
+  return {model:o.model.toLowerCase(),held,thawed,pending,local,height:o.position.z,bodyHeight:b.translation().y,tilt:o.matrix?.up.x};
  },h);
  console.log(JSON.stringify(result));
  expect(result.model).toBe('lxr_motelvent');
  expect(result.held).toMatchObject({fired:true,health:950,blocked:true,dynamic:false,speed:0,turn:0});
- expect(result.pending).toBeCloseTo(.6,6);
+ // l85 faces 180 degrees. Its positive local forward points south.
+ expect(result.local).toBeCloseTo(.6,6);
+ expect(result.pending).toBeCloseTo(-.6,6);
  expect(result.thawed).toMatchObject({fired:true,health:900,blocked:false,dynamic:true,gravity:0});
  expect(result.thawed.speed).toBeCloseTo(100/99999,6);
  // A hit near the panel centre adds a small torque about the offset origin.
  expect(Math.abs(result.thawed.turn-result.pending)).toBeLessThan(.001);
  expect(result.height).toBeCloseTo(17,2);
  expect(result.bodyHeight).toBeCloseTo(result.height,4);
- expect(result.tilt).toBeGreaterThan(.2);
+ expect(result.tilt).toBeLessThan(-.2);
 });

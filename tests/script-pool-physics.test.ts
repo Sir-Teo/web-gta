@@ -2,6 +2,7 @@ import {readFileSync} from 'node:fs';
 import {afterEach,beforeAll,expect,test} from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Group,Scene} from 'three';
+import {createPoolSettling} from './poolSettling';
 import {ScmObjects} from '../src/engine/ScmObjects';
 import {ScriptObjectViews} from '../src/simulation/ScriptObjectViews';
 import {ScmMission} from '../src/simulation/ScmMission';
@@ -26,7 +27,7 @@ test('a struck resting ball wakes and receives horizontal velocity without falli
  const {objects,create,tick}=fixture(),a=create(-.3,.2),b=create(0,.2);tick();objects.setVelocity(a.object.handle,{x:2.5,y:0,z:0});objects.setDynamic(a.object.handle,true);tick(12);
  expect(b.object.position.x).toBeGreaterThan(.02);expect(b.object.velocity.x).toBeGreaterThan(0);expect(b.object.isStatic).toBe(false);expect(b.object.position.z).toBe(1);expect(b.body.isDynamic()).toBe(true);
 });
-test('the break scatters the rack',()=>{
+test('the break scatters the rack and the original POOL2 loop stops all sixteen balls',()=>{
  // The layout POOL2 sets, from the cue ball: each ball touches the ones behind it.
  const {objects,create,tick}=fixture(),rack=[[-.028,-.691],[-.065,-.883],[.009,-.755],[.046,-.947],[.083,-.883],[-.176,-.947],[-.102,-.819],[-.028,-.819],[-.065,-.755],[.046,-.819],[-.139,-.883],[-.102,-.947],[-.028,-.947],[.12,-.947],[.009,-.883]];
  const cue=create(.7,.02),balls=rack.map(([x,y])=>create(.7+y,.02+x)),start=balls.map(b=>({...b.object.position}));tick(60);
@@ -38,13 +39,34 @@ test('the break scatters the rack',()=>{
  // Nothing is thrown harder than it was struck, and no two balls end up inside each other.
  expect(fastest).toBeLessThan(2.5);const all=[cue,...balls].filter(b=>!b.object.poolBall!.applyGravity);
  for(const a of all)for(const b of all)if(a!==b)expect(Math.hypot(a.object.position.x-b.object.position.x,a.object.position.y-b.object.position.y)).toBeGreaterThan(.07);
- tick(900);expect([cue,...balls].every(b=>b.object.isStatic)).toBe(true);
+ // The 30 Hz script owns the final slowdown and the transition to scoring.
+ const settle=createPoolSettling(objects),rackBalls=[cue,...balls],handles=rackBalls.map(b=>b.object.handle);
+ let flags:number[]=[];
+ for(let frame=90;frame<990;frame+=2){
+  flags=settle(handles,frame*1000/60);
+  tick(2);
+  if(settle.stage()[0]===9)break;
+ }
+ expect(flags).toEqual(Array(16).fill(1));
+ expect(settle.stage()).toEqual([9,0]);
+ for(const {object,body} of rackBalls){
+  expect(body.isSleeping()).toBe(true);
+  expect(objects.speed(object.handle)).toBe(0);
+  expect(Math.hypot(...Object.values(object.turnSpeed))).toBe(0);
+ }
 });
 test('a side pocket enables gravity, clamps outward travel and stops at the script catch height',()=>{
- const {objects,create,tick,hits}=fixture(),{object,body}=create(0,.48);tick();objects.setVelocity(object.handle,{x:0,y:5,z:0});objects.setDynamic(object.handle,true);tick();expect(object.poolBall!.applyGravity).toBe(true);expect(body.gravityScale()).toBe(1);expect(object.velocity.y).toBeLessThanOrEqual(.036001);expect(hits.length).toBe(1);tick(50);
+ const {objects,create,tick,hits}=fixture(),{object,body}=create(0,.48);tick();objects.setVelocity(object.handle,{x:0,y:5,z:0});objects.setDynamic(object.handle,true);tick();expect(object.poolBall!.applyGravity).toBe(true);expect(object.velocity.y).toBeLessThanOrEqual(.036001);expect(hits.length).toBe(1);
+ // Native gravity acts before drag and displacement, independently of the Rapier world's gravity.
+ tick();expect(body.linvel().y).toBeCloseTo(-20/60*.992**(50/60),5);
+ expect(object.position.z).toBeLessThan(1);tick(49);
  expect(object.position.z).toBeCloseTo(.7,6);expect(object.velocity).toEqual({x:0,y:0,z:0});expect(object.turnSpeed).toEqual({x:0,y:0,z:0});expect(body.isSleeping()).toBe(true);
+ // Catching the ball clears its speeds without setting the script's static flag.
+ expect(object.isStatic).toBe(false);
  // Native freeze/teleport do not clear bApplyGravity after a pocket.
  objects.freezePosition(object.handle,true);tick();objects.freezePosition(object.handle,false);object.position.z=1;tick();expect(object.poolBall!.applyGravity).toBe(true);
+ expect(object.position.z).toBeLessThan(1);
+ expect(body.linvel().y).toBeCloseTo(-20/60*.992**(50/60),5);
 });
 test('rolling balls ignore ordinary physical objects and pocketed balls regain those contacts',()=>{
  const {objects,create,tick}=fixture(),{object}=create(.3,.2),table=world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(.5,1,-.2));world.createCollider(RAPIER.ColliderDesc.cuboid(.05,.2,.3).setSolverGroups(SCRIPT_OBJECT_SOLVER_GROUPS),table);
@@ -89,4 +111,50 @@ test('POOL2 starts and clears the shared script co-op flag with its original ins
   run(clear);
   expect(game.scriptCoopGame).toBe(false);
  }
+});
+
+test('a slow roll crosses the last 4.5 mm of cloth into a side pocket before POOL2 can stop it',()=>{
+ const {objects,create,tick}=fixture(),{object}=create(0,.4955);tick();
+ objects.setVelocity(object.handle,{x:0,y:.008,z:0});
+ objects.setTurnSpeed(object.handle,{x:-.008/.037,y:0,z:0});
+ objects.setDynamic(object.handle,true);
+ tick(24);
+ expect(objects.speed(object.handle)).toBeGreaterThan(.006);
+ expect(object.position.y).toBeLessThan(.5);
+ tick(48);
+ expect(object.poolBall!.applyGravity).toBe(true);
+ expect(object.position.z).toBeCloseTo(.7,6);
+});
+
+test('a ball with only vertical spin keeps turning under cloth and air drag until the script stops it',()=>{
+ const {objects,create,tick}=fixture(),{object,body}=create(.25,.25);tick();
+ objects.setTurnSpeed(object.handle,{x:0,y:0,z:.2});
+ objects.setDynamic(object.handle,true);
+ tick(60);
+ expect(body.angvel().y).toBeCloseTo(.2*(.98*.992)**50,5);
+ expect(object.isStatic).toBe(false);
+ const settle=createPoolSettling(objects);
+ expect(settle([object.handle],2001)[0]).toBe(1);
+ tick(2);
+ expect(body.isSleeping()).toBe(true);
+ expect(object.isStatic).toBe(false);
+ // POOL2 cleared the speeds without making the ball script-static.
+ objects.setVelocity(object.handle,{x:1,y:0,z:0});tick();
+ expect(body.linvel().x).toBeGreaterThan(.9);
+});
+
+test('a ball resting after a soft hit accepts a fresh contact while another ball rolls',()=>{
+ const {objects,create,tick}=fixture(),b=create(0,.2),a=create(-.35,.2);tick();
+ objects.setDynamic(b.object.handle,true);
+ objects.setTurnSpeed(b.object.handle,{x:0,y:0,z:.01});
+ tick(24);
+ const settle=createPoolSettling(objects);
+ settle([b.object.handle],2001);tick(2);
+ expect(b.body.isSleeping()).toBe(true);
+ objects.setVelocity(a.object.handle,{x:.2,y:0,z:0});
+ objects.setDynamic(a.object.handle,true);
+ a.object.position.x=-.078;
+ tick(10);
+ expect(b.object.position.x).toBeGreaterThan(.005);
+ expect(b.body.linvel().x).toBeGreaterThan(.05);
 });

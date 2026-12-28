@@ -20,6 +20,17 @@ export function rotationRows({x,y,z}:DetachVector):DetachBasis{
  };
 }
 
+// Android Multiply3x3 (0x52f92c and 0x52f96c) multiplies Y first, then
+// accumulates X and Z with one rounding each. POOL2 tests a strict spin limit.
+function spinComponent(v:DetachVector,x:number,y:number,z:number){
+ const f=Math.fround,xy=f(f(v.x)*f(x)+f(f(v.y)*f(y)));
+ return f(xy+f(v.z)*f(z));
+}
+function worldSpin(m:DetachBasis,v:DetachVector){
+ const axis=(k:keyof DetachVector)=>spinComponent(v,m.right[k],m.forward[k],m.up[k]);
+ return {x:axis('x'),y:axis('y'),z:axis('z')};
+}
+
 /** eObjectType, CObject::m_nObjectType: a script that runs as a mission creates OBJECT_MISSION, an external one
  * OBJECT_MISSION2; CTheScripts::CleanUpThisObject turns either into OBJECT_TEMPORARY. */
 export const OBJECT_MISSION=2,OBJECT_TEMPORARY=3,OBJECT_TYPE_DECORATION=5,OBJECT_MISSION2=6;
@@ -455,30 +466,49 @@ export class ScmObjects {
   const object=this.at(handle),v=object.velocity;object.velocity={x:v.x+velocity.x/50,y:v.y+velocity.y/50,z:v.z+velocity.z/50};
  }
  getVelocity(handle:number){const v=this.at(handle).velocity;return {x:v.x*50,y:v.y*50,z:v.z*50};}
- /** SET_OBJECT_ROTATION_VELOCITY (CPhysical::SetTurnSpeed, as reVC's handler): radians a second about the native axes,
-  * kept per frame at fifty a second. */
+ /** World-axis spin in radians per second. CPhysical keeps radians per 50 Hz tick. */
  setTurnSpeed(handle:number,speed:{x:number;y:number;z:number}){this.at(handle).turnSpeed={x:speed.x/50,y:speed.y/50,z:speed.z/50};}
- /** ADD_TO_OBJECT_ROTATION_VELOCITY: the same units, added to m_vecTurnSpeed. */
  addToTurnSpeed(handle:number,speed:{x:number;y:number;z:number}){
   const object=this.at(handle),w=object.turnSpeed;object.turnSpeed={x:w.x+speed.x/50,y:w.y+speed.y/50,z:w.z+speed.z/50};
  }
- /** GET_OBJECT_ROTATION_VELOCITY: m_vecTurnSpeed back in radians a second. */
  getTurnSpeed(handle:number){const w=this.at(handle).turnSpeed;return {x:w.x*50,y:w.y*50,z:w.z*50};}
- /** ADD_VELOCITY_RELATIVE_TO_OBJECT_VELOCITY (unreversed in gta-reversed; iOS handler 0x1001e6738). The speed (units a
-  * second) is scaled by CTimer::ms_fTimeStep × 0.02, which is the frame's own length in seconds (`frameSeconds`), and
-  * added to m_vecMoveSpeed in the frame of the object's way of travel: forward its move speed normalised in 3D
-  * (CVector::Normalise makes a standstill (1, 0, 0)), right that crossed with straight up, and up the right crossed
-  * with the forward. Travel straight up adds nothing. POOL2 gives the cue ball its side and top spin this way as it
-  * strikes a ball. The handler also does nothing for an object with m_bIsStatic set, which the engine clears as an
-  * object moves; the port clears it only for SET_OBJECT_DYNAMIC, so that test is not made here. */
- addVelocityRelativeToVelocity(handle:number,speed:{x:number;y:number;z:number},frameSeconds=.02){
+ /** ARM64 05A2 (0x42b1ec) applies the timestep before the object-to-world
+  * transform. 05A1 (0x42b248) adds a per-tick vector without that factor.
+  * Both wake a static object, even for a write of zero. */
+ setRotationVelocity(handle:number,speed:DetachVector){
+  const f=Math.fround,object=this.at(handle);
+  const v=worldSpin(object.matrix??this.matrix(handle),speed);
+  if(object.isStatic)this.setDynamic(handle,true);
+  object.turnSpeed={x:f(v.x/50),y:f(v.y/50),z:f(v.z/50)};
+ }
+ addRotationVelocity(handle:number,speed:DetachVector){
+  const f=Math.fround,object=this.at(handle),w=object.turnSpeed;
+  const v=worldSpin(object.matrix??this.matrix(handle),{x:f(speed.x/50),y:f(speed.y/50),z:f(speed.z/50)});
+  if(object.isStatic)this.setDynamic(handle,true);
+  object.turnSpeed={x:f(f(w.x)+v.x),y:f(f(w.y)+v.y),z:f(f(w.z)+v.z)};
+ }
+ /** 05A6 (0x42b14c) reads along the current right, forward and up axes. */
+ getRotationVelocity(handle:number){
+  const f=Math.fround,object=this.at(handle),w=object.turnSpeed,m=object.matrix??this.matrix(handle);
+  const project=(axis:DetachVector)=>f(spinComponent(w,axis.x,axis.y,axis.z)*50);
+  return {x:project(m.right),y:project(m.forward),z:project(m.up)};
+ }
+ /** 05A7 (Android 0x42b350). POOL2 applies the timestep-scaled push
+  * along the direction of travel. Static or straight-up travel skips it.
+  * CVector::Normalise uses east for a stationary dynamic object. */
+ addVelocityRelativeToVelocity(handle:number,speed:DetachVector,frameSeconds=.02){
   const f=Math.fround,object=this.at(handle),v=object.velocity;
+  if(object.isStatic)return;
   const unit=(a:{x:number;y:number;z:number})=>{const d=a.x*a.x+a.y*a.y+a.z*a.z;if(!(d>0))return {x:1,y:a.y,z:a.z};const k=f(1/Math.sqrt(d));return {x:f(a.x*k),y:f(a.y*k),z:f(a.z*k)};};
   const cross=(a:{x:number;y:number;z:number},b:{x:number;y:number;z:number})=>({x:a.y*b.z-a.z*b.y,y:a.z*b.x-a.x*b.z,z:a.x*b.y-a.y*b.x});
   const forward=unit(v);if(forward.z===1)return;
   const right=unit(cross(forward,{x:0,y:0,z:1})),up=unit(cross(right,forward));
-  const k=f(frameSeconds),sx=f(speed.x*k),sy=f(speed.y*k),sz=f(speed.z*k);
-  object.velocity={x:v.x+right.x*sx+forward.x*sy+up.x*sz,y:v.y+right.y*sx+forward.y*sy+up.y*sz,z:v.z+right.z*sx+forward.z*sy+up.z*sz};
+  const scale=f(frameSeconds),sx=f(speed.x*scale),sy=f(speed.y*scale),sz=f(speed.z*scale);
+  const component=(k:keyof DetachVector)=>{
+   const lateral=f(f(v[k])+f(right[k]*sx));
+   return f(f(lateral+f(forward[k]*sy))+f(up[k]*sz));
+  };
+  object.velocity={x:component('x'),y:component('y'),z:component('z')};
  }
  setPosition(handle:number,position:{x:number;y:number;z:number}){this.at(handle).position={...position};}
  setScale(handle:number,scale:number){requireAsset(Number.isFinite(scale),'Invalid object scale.');this.at(handle).scale=scale;}

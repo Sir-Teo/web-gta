@@ -25,3 +25,14 @@ export function nativePoolGroundFriction(state:PoolFrictionState,position:PoolPo
  const dt=f(timeStep),p=point(position),offset={x:0,y:0,z:f(f(p.z-f(radius))-p.z)},s=nativePoolContactFriction(state,offset,{x:0,y:0,z:1},f(dt*f(.001)),mass,turnMass);
  s.turn.z=f(f(Math.pow(f(.98),dt))*s.turn.z);s.velocity=add(s.velocity,s.frictionMove);s.turn=add(s.turn,s.frictionTurn);s.frictionMove={x:0,y:0,z:0};s.frictionTurn={x:0,y:0,z:0};return s;
 }
+
+/** Android CPhysical::ProcessControl (0x4a2af0–2bbc). Cloth and pending
+ * cushion friction precede gravity. Drag affects translation and rotation
+ * before ApplySpeed, including the vertical speed of a falling ball. */
+export function nativePoolControl(state:PoolFrictionState,position:PoolPoint,radius:number,timeStep:number,mass:number,turnMass:number,gravity:boolean,airResistance:number){
+ const dt=f(timeStep),s=nativePoolGroundFriction(state,position,radius,dt,mass,turnMass);
+ if(gravity)s.velocity.z=f(s.velocity.z-dt*f(.008));
+ const drag=f(Math.pow(f(airResistance),dt));
+ s.velocity=mul(s.velocity,drag);s.turn=mul(s.turn,drag);
+ return s;
+}

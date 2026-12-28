@@ -11555,18 +11555,24 @@ Found driving the paramedic job and INTRO2 past the pizza shop.
 
 ## Object turn speed
 
-- **`SET_`, `ADD_TO_` and `GET_OBJECT_ROTATION_VELOCITY`** keep `m_vecTurnSpeed` per frame (the command's radians a second
-  over fifty, as reVC's handler) and a moving object's body turns at it, its turn read back as it lasts (DRUGS4's props,
-  POOL2's balls; basketb asks for its ball's).
-- **`ADD_VELOCITY_RELATIVE_TO_OBJECT_VELOCITY`** was AUTHORED: the speed added in the frame of the object's heading of
-  travel on the ground, in units a second. POOL2 gives the cue ball its side and top spin this way as it strikes a
-  ball. It now follows the iOS handler (0x1001e6738):
-  - **the frame:** forward is the move speed normalised in 3D (a standstill is east, as `CVector::Normalise` makes
-    it), right is that crossed with straight up, and up is the right crossed with the forward;
-  - **the scale:** the speed is multiplied by `ms_fTimeStep` × 0.02, the frame's own length in seconds;
-  - **straight up:** travel straight up adds nothing;
-  - **not ported:** the handler's skip for an object with `m_bIsStatic` set, since the port clears that flag only
-    for `SET_OBJECT_DYNAMIC` while the engine clears it as an object moves.
+The Android handlers use the object's current right, forward and up vectors. The physics
+body stores world angular speed in radians per 50 Hz tick.
+
+- `05A2` multiplies by the script timestep, rotates to world space and divides by 50
+  (ARM64 `0x42b1ec`). `05A1` divides by 50, rotates and adds without scaling by the
+  timestep (`0x42b248`). Both release a static object, even for a zero write.
+- `05A6` projects world spin onto the object's axes and multiplies by 50 (`0x42b14c`).
+  The order of the multiply-adds at `0x52f96c` matters for POOL2's strict component
+  thresholds. Basketball also reads spin this way.
+- `05A7` applies a relative linear push in the frame of the direction of travel
+  (`0x42b350`). It ignores a static object and straight-up travel. Otherwise forward
+  is the normalized velocity (east at rest), right is forward crossed with world up,
+  and up is right crossed with forward. The command scales each argument by the
+  script timestep and then by 0.02. POOL2 uses it after a cue-ball collision.
+
+[Command tests](../tests/scm-object-spin.test.ts) cover rotated props, a tilted
+matrix, a non-unit timestep and a staged shot. The [vent shot](../tests/browser/script-vent-shot.spec.ts)
+checks that a vent facing south turns at +0.6 rad/s locally and −0.6 about world Y.
 
 ## The casino's card games
 
@@ -16883,10 +16889,13 @@ the ball the cue reached bounced off the ones behind it and the other fourteen n
 lone ball, and the browser test had accepted two moving balls as the whole of a break. While any ball rolls, the resting
 ones now stay awake and answer in the same step.
 
-Android `CObject::ProcessControl` at `0x539da8` excludes pool balls from its ordinary settling counter.
-POOL2 watches speed and spin and damps slow balls after two seconds. The browser also keeps a low-speed
-settling guard because it wakes the entire rack while any ball rolls. Without that guard, the
-[isolated break test](../tests/script-pool-physics.test.ts) never settles outside the POOL2 script.
+Android `CObject::ProcessControl` at `0x539da8` exempts pool balls from the ordinary prop
+settling counter. Applying it stopped an 8 mm/s roll on step 22. Both the side and
+corner test balls now cross the pocket line on step 39, and the corner ball scores.
+The [break test](../tests/script-pool-physics.test.ts) runs POOL2's own slowdown,
+stop checks and transition to scoring. Rapier can sleep when both speeds are zero
+without changing the script's static flag. [Pool physics and limits](research/POOL_BALLS.md)
+covers the Android comparison and the table geometry at the side pocket.
 
 ## People freezing against each other (December 23, 2026)
 
