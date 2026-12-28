@@ -1,3 +1,4 @@
+import type {ObjectClearance} from './nativeObjectIntersection';
 import {VehicleScanIndex} from './VehicleScanIndex';
 import {trainScanContains,trainScanWindow,type TrainScanWindow} from './nativeTrainScan';
 import {VehicleMembers,VehiclePool} from './VehiclePool';
@@ -1360,7 +1361,15 @@ export class WorldFleet {
   * then tests the entities' current collision models with suspension lines disabled. */
  clearSpaceFor(entity:FleetVehicle|RAPIER.RigidBody,point?:RAPIER.Vector){
   const owner='car' in entity?entity:undefined,source='car' in entity?entity.car.body:entity;
-  const origin=source.translation(),center=point??origin,radius=(owner&&vehicleCollision(owner)?.bounds.radius)??PED_BOUND_RADIUS;
+  const radius=(owner&&vehicleCollision(owner)?.bounds.radius)??PED_BOUND_RADIUS;
+  return this.clearMissionSpace(point??source.translation(),radius,{body:source,owner},!point);
+ }
+ /** 01BC/0815 test the moved prop at its new script pose, even when the body is still at the previous one. */
+ clearSpaceForObject(source:ObjectClearance){
+  return this.clearMissionSpace(source.position,source.geometry.boundRadius,source,false);
+ }
+ private clearMissionSpace(center:RAPIER.Vector,radius:number,
+  mover:ObjectClearance|{body:RAPIER.RigidBody;owner?:FleetVehicle},clearGenerators:boolean){
   const half={x:radius,y:radius,z:radius},vehicles=new Map<number,FleetVehicle>();
   for(const {vehicle} of this.nativeVehicles())vehicles.set(vehicle.car.body.handle,vehicle);
   const candidates=new Map<number,{body:RAPIER.RigidBody;vehicle?:FleetVehicle;ped?:RAPIER.Collider}>();
@@ -1378,19 +1387,26 @@ export class WorldFleet {
    candidates.set(body.handle,{body,vehicle,ped});
    return candidates.size<MISSION_CLEAR_LIMIT;
   });
-  const rotation=new Quaternion().copy(source.rotation()),parts=[];
-  for(let i=0;candidates.size>0&&i<source.numColliders();i++){
-   const collider=source.collider(i);
-   if(collider.isSensor()||owner instanceof WorldBike&&owner.isTyreCollider(collider.handle))continue;
-   const localPosition=collider.translationWrtParent(),localRotation=collider.rotationWrtParent();
-   if(!localPosition||!localRotation)continue;
-   const position=new Vector3().copy(localPosition).applyQuaternion(rotation).add(origin);
-   parts.push({shape:collider.shape,position,rotation:new Quaternion().copy(localRotation).premultiply(rotation),
-    spherical:collider.shapeType()===RAPIER.ShapeType.Ball||!owner});
+  const parts:{shape:RAPIER.Shape;position:Vector3;rotation:Quaternion;spherical:boolean}[]=[];
+  if(candidates.size&&'geometry' in mover){
+   const {geometry,rotation,position}=mover;
+   for(const s of geometry.shapes)parts.push({shape:s.shape,spherical:s.sphere,rotation,
+    position:new Vector3().copy(s.center).applyQuaternion(rotation).add(position)});
+  }else if(candidates.size&&'body' in mover){
+   const {body:source,owner}=mover,origin=source.translation(),rotation=new Quaternion().copy(source.rotation());
+   for(let i=0;i<source.numColliders();i++){
+    const collider=source.collider(i);
+    if(collider.isSensor()||owner instanceof WorldBike&&owner.isTyreCollider(collider.handle))continue;
+    const localPosition=collider.translationWrtParent(),localRotation=collider.rotationWrtParent();
+    if(!localPosition||!localRotation)continue;
+    const position=new Vector3().copy(localPosition).applyQuaternion(rotation).add(origin);
+    parts.push({shape:collider.shape,position,rotation:new Quaternion().copy(localRotation).premultiply(rotation),
+     spherical:collider.shapeType()===RAPIER.ShapeType.Ball||!owner});
+   }
   }
   let cars=0,peds=0;
   for(const {body,vehicle,ped} of candidates.values()){
-   if(body.handle===source.handle||ped?.handle===this.sim.playerCollider.handle)continue;
+   if(('body' in mover&&body.handle===mover.body.handle)||ped?.handle===this.sim.playerCollider.handle)continue;
    if(vehicle&&(vehicle.missionCar||vehicle.occupied||'playersVehicle' in vehicle&&vehicle.playersVehicle
     ||vehicle instanceof WorldPlane&&vehicle.entryBusy||this.vehicleClearanceProtected?.(vehicle)))continue;
    for(let i=0;i<body.numColliders();i++){
@@ -1405,7 +1421,7 @@ export class WorldFleet {
    }
   }
   // A generator car still loading onto the spot would have been there, and removed, in the original.
-  if(!point)this.clearPendingGenerators(at=>Math.hypot(at.x-center.x,at.z-center.z)<radius+2);
+  if(clearGenerators)this.clearPendingGenerators(at=>Math.hypot(at.x-center.x,at.z-center.z)<radius+2);
   this.lastClear={cars,peds,center,half};
   return this.lastClear;
  }
@@ -1957,7 +1973,9 @@ export class WorldFleet {
   if(!this.trainPopulation.due(previousMs,nowMs,player))return;
   let found=false;
   for(const t of this.trains){
-   if(t.carriage.missionTrain||!t.carriage.isFront)continue;
+   // A restored Streak coach has no predecessor but retains isFront=false.
+   // Scan each linked consist once, including this lone carriage.
+   if(t.carriage.missionTrain||t.carriage.prev)continue;
    found=true;
    let retain=false;
    for(let c:NativeTrainCarriage|undefined=t.carriage;c;c=c.next){

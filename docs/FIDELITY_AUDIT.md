@@ -9110,6 +9110,15 @@ Each is now answered:
   applies the same rule at the destination of 0815, excluding the moved object. Both paths use the
   [collision sphere](../src/simulation/nativeTrainScan.ts) at the current script coordinates, even
   before the model loads. Neither applies a new impulse. Open containers and barrels stay static.
+- **Crane clearance.** After resolving low Z and moving the object, both 01BC and 0815 check
+  its collision model at the new script pose. The [MagnoCrane test](../tests/browser/script-object-clearance.spec.ts)
+  uses original STEAL4 and DSKOOL instructions. A parked car touching a beam disappears, while
+  a mission car touching the beam and a parked car under the opening remain. A [cold model](../tests/script-cargo-wake.test.ts)
+  waits before writing speed or activating cargo. Only 0815 performs those two steps.
+- **Train cleanup and speed.** A [restored ambient coach](../tests/train-singleton.test.ts)
+  counts toward traffic even without its engine. Once abandoned, it releases its slot beyond
+  220 metres. [SMOKE3 and QUARRY command tests](../tests/train-command-edges.test.ts) check that
+  07BD ignores missing trains and 06DD truncates and clamps cruise speed to 0–255.
 - Remaining gaps include full pedestrian routing, interrupted exits on slopes, and general prop
   collisions. The scan uses local sectors, so a distant sector sharing the same Android repeat-list
   index does not activate a container 800 metres away.

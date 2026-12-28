@@ -12329,6 +12329,8 @@ async function boot() {
                void import('./simulation/ScmMission').then(({ScmMission})=>{
                 if (!alive) return;
                 mission=new ScmMission(new Uint8Array(data.script),zones,{
+                  prepareObjectClearance:object=>scriptObjectViews&&fleet?
+                   scriptObjectViews.prepareClearance(object,source=>fleet?.clearSpaceForObject(source)):null,
                   wakeCargoNearObject:(moved,to)=>scriptObjectViews?.wakeCargoNearObject(moved,to,mission?.scriptObjects()??[]),
                   frontendAudioEvent:event=>sound.frontend(event),
                   retuneRadio:station=>{sound.nativeEngine?.retuneRadio(station);},

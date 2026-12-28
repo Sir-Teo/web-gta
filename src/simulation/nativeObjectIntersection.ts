@@ -4,7 +4,15 @@ import type {ColModel} from '../assets/col';
 
 /** ProcessColModels tests spheres against spheres/boxes/triangles, then B's spheres against A's boxes/triangles.
  * TestCollision(false) skips suspension lines. Rapier capsules stand for the existing ped collision geometry. */
+export interface ObjectClearance {
+ geometry:ObjectQueryGeometry;
+ position:RAPIER.Vector;
+ rotation:Quaternion;
+}
 export interface ObjectQueryGeometry {
+ /** The mission clearance query uses the COL radius about the requested point.
+  * Collision probes use the more conservative origin-relative radius below. */
+ boundRadius:number;
  radius:number;
  shapes:{shape:RAPIER.Shape;center:{x:number;y:number;z:number};sphere:boolean}[];
 }
@@ -25,7 +33,7 @@ export function objectQueryGeometry(col:ColModel):ObjectQueryGeometry{
   shapes.push({shape:new RAPIER.TriMesh(vertices,col.mesh.indices),center:{x:0,y:0,z:0},sphere:false});
  }
  const extents=col.bounds.min.map((n,i)=>Math.max(Math.abs(n),Math.abs(col.bounds.max[i])));
- return {shapes,radius:Math.max(col.bounds.radius,Math.hypot(...extents))};
+ return {shapes,boundRadius:col.bounds.radius,radius:Math.max(col.bounds.radius,Math.hypot(...extents))};
 }
 /** A current-pose shape query, independent of cached contact records and of the querying object's collision bit.
  * Gather candidates before shape tests so no nested physics query runs in a Rapier callback. */

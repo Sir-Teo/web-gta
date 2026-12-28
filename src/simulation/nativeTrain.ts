@@ -258,8 +258,10 @@ export class NativeTrainCarriage {
 
 /** SetTrainSpeed: speed / 50, negative for a train running the other way. */
 export function setTrainSpeed(train:NativeTrainCarriage,speed:number){train.speed=speed/50;if(!train.clockwise)train.speed=-train.speed;}
-/** SetTrainCruiseSpeed: m_autoPilot.SetCruiseSpeed((uint8)speed). */
-export function setTrainCruiseSpeed(train:NativeTrainCarriage,speed:number){train.cruiseSpeed=Math.trunc(speed)&0xff;}
+/** Android 6d7198: FCVTZU truncates and saturates, then an unsigned comparison caps the byte. */
+export function setTrainCruiseSpeed(train:NativeTrainCarriage,speed:number){
+ train.cruiseSpeed=speed>0?Math.min(255,Math.trunc(speed)):0;
+}
 /** FindCarriage (unreversed): the nth carriage from the engine, 0 being the engine. */
 export function findCarriage(train:NativeTrainCarriage,n:number){let c:NativeTrainCarriage|undefined=train;for(let i=0;i<n&&c;i++)c=c.next;return c;}
 /** FindCaboose (unreversed): the last carriage. */

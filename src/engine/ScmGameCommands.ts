@@ -281,6 +281,26 @@ function scriptedTask(thread:ScmThread,i:ScmInstruction,pedHandle:number,task:Sc
  if(pedHandle===-1){game(thread,i).sequences.addTaskToActiveSequence(task);return;}
  world(thread,i,'givePedScriptedTask')(pedHandle,task,i.opcode&0x7fff);
 }
+/** Android 01BC (418054) and 0815 (43e6ec) resolve low Z, teleport, then clear intersecting traffic.
+ * Only 0815 sets the clamped displacement speed and marks sectors before the teleport. */
+function placeObject(t:ScmThread,p:ScmParameter[],i:ScmInstruction,withVelocity:boolean){
+ const objects=game(t,i).objects,handle=t.readInt(p[0]);
+ if(!objects.exists(handle))return;
+ const to=vec(t,p,1);
+ if(to.z<=ScmCamera.MAP_Z_LOW_LIMIT)to.z=world(t,i,'groundZForCoord')(to.x,to.y);
+ // A cold collision model can yield the thread. Resolve it before any side effects so a retry
+ // still sees the original displacement and cannot reactivate cargo a second time.
+ const clear=t.host?.world?.prepareObjectClearance?.(handle);
+ if(withVelocity){
+  if(t.timeStep===undefined)throw new UnsupportedScmCommand(i.offset,i.opcode&0x7fff,i.name,'no timestep');
+  const object=objects.at(handle),from=object.position,f=Math.fround,inverse=f(1/Math.max(f(t.timeStep),1e-3));
+  const speed=(d:number)=>Math.min(1,Math.max(-1,f(f(d)*inverse)));
+  object.velocity={x:speed(to.x-from.x),y:speed(to.y-from.y),z:speed(to.z-from.z)};
+  t.host?.world?.wakeCargoNearObject?.(handle,to);
+ }
+ objects.setPosition(handle,to);
+ clear?.();
+}
 const vec=(t:ScmThread,p:ScmParameter[],at:number)=>({x:t.readFloat(p[at]),y:t.readFloat(p[at+1]),z:t.readFloat(p[at+2])});
 // Explosion and projectile queries accept opposite corners in any order.
 function orderedBox(t:ScmThread,p:ScmParameter[],at:number){
@@ -2214,21 +2234,7 @@ const handlers:Record<string,ScmCommandHandler>={
  IS_TRAILER_ATTACHED_TO_CAB:(t,p,i)=>{
   t.updateCompareFlag(world(t,i,'trailerIsAttachedToCab')(t.readInt(p[0]),t.readInt(p[1])),negated(i));
  },
- /* SET_OBJECT_COORDINATES_AND_VELOCITY (unreversed in gta-reversed; the iOS handler, 0x1001fbeec): a z at or below
-  * -100 is put on the ground; the object is given the move speed that takes it there in this frame, its displacement
-  * over CTimer::ms_fTimeStep with each component held to ±1, and is put at the point, as PROJECT and the cranes move
-  * an object along its path a frame at a time; SET_OBJECT_COORDINATES leaves the speed alone. */
- SET_OBJECT_COORDINATES_AND_VELOCITY:(t,p,i)=>{
-  const objects=game(t,i).objects,handle=t.readInt(p[0]),to=vec(t,p,1);
-  if(t.timeStep===undefined)throw new UnsupportedScmCommand(i.offset,i.opcode&0x7fff,i.name,'no timestep');
-  if(to.z<=ScmCamera.MAP_Z_LOW_LIMIT)to.z=world(t,i,'groundZForCoord')(to.x,to.y);
-  const from=objects.at(handle).position,f=Math.fround,inverse=f(1/Math.max(f(t.timeStep),1e-3));
-  const speed=(d:number)=>Math.min(1,Math.max(-1,f(f(d)*inverse)));
-  objects.at(handle).velocity={x:speed(to.x-from.x),y:speed(to.y-from.y),z:speed(to.z-from.z)};
-  // Android 43f274 marks the destination's sectors just before teleporting the object.
-  t.host?.world?.wakeCargoNearObject?.(handle,to);
-  objects.setPosition(handle,to);
- },
+ SET_OBJECT_COORDINATES_AND_VELOCITY:(t,p,i)=>placeObject(t,p,i,true),
  FORCE_CAR_LIGHTS:(t,p,i)=>{world(t,i,'forceVehicleLights')(t.readInt(p[0]),t.readInt(p[1]));},
  SET_CAR_CAN_BE_DAMAGED:(t,p,i)=>{world(t,i,'setVehicleCanBeDamaged')(t.readInt(p[0]),bool(t,p[1]));},
  SKIP_TO_END_AND_STOP_PLAYBACK_RECORDED_CAR:(t,p,i)=>{
@@ -3284,7 +3290,7 @@ const handlers:Record<string,ScmCommandHandler>={
   const position=game(t,i).objects.at(t.readInt(p[0])).position;
   t.writeFloat(p[1],position.x);t.writeFloat(p[2],position.y);t.writeFloat(p[3],position.z);
  },
- SET_OBJECT_COORDINATES:(t,p,i)=>{game(t,i).objects.setPosition(t.readInt(p[0]),vec(t,p,1));},
+ SET_OBJECT_COORDINATES:(t,p,i)=>placeObject(t,p,i,false),
  GET_OBJECT_HEADING:(t,p,i)=>{t.writeFloat(p[1],game(t,i).objects.getHeading(t.readInt(p[0])));},
  SET_OBJECT_HEADING:(t,p,i)=>{game(t,i).objects.setHeading(t.readInt(p[0]),t.readFloat(p[1]));},
  // ROTATE_OBJECT (unregistered in gta-reversed; the iOS handler, 0x1001d75e8): operands are the object, the target

@@ -202,6 +202,8 @@ export interface ScmMissionWorld {
  objectSearchPlacements?(model:number|string,point:{x:number;y:number;z:number},radius:number):Iterable<ObjectSearchPlacement>;
  physicalObjectSearchPlacements?(point:V3,radius:number):Iterable<ObjectSearchPlacement>|undefined;
  scriptObjectSectorBounds?(object:ScmObject):ObjectSectorBounds|undefined;
+ /** Prepare a post-teleport check. Undefined waits for COL, null means the model has no collision. */
+ prepareObjectClearance?(object:ScmObject):(()=>void)|null|undefined;
  /** 0815 scans the destination in native coordinates, excluding the object being moved. */
  wakeCargoNearObject?(moved:ScmObject,to:V3):void;
  scriptObjectOnScreen(object:ScmObject):boolean;
@@ -2247,6 +2249,12 @@ export class ScmMission {
    // SLIDE_OBJECT's collision check (Vice City's handler, the move undone when the object meets something): whether the
    // object at the next point would overlap a movable thing, the player, a ped or a vehicle.
    objectBlockedAt:(handle,position)=>{const object=this.runtime.game.objects.at(handle);return object.usesCollision&&!!this.world.scriptObjectBlockedAt?.(handle,object.position,position);},
+   prepareObjectClearance:handle=>{
+    if(!this.world.prepareObjectClearance)return;
+    const clear=this.world.prepareObjectClearance(this.runtime.game.objects.at(handle));
+    if(clear===undefined)throw new ScmEntityPending(`object ${handle}`);
+    return clear??undefined;
+   },
    wakeCargoNearObject:(handle,to)=>this.world.wakeCargoNearObject?.(this.runtime.game.objects.at(handle),to),
    // The carry clips (carry.ifp) are streamed in with the first stealable object, as the hold task needs them at once.
    setObjectAsStealable:(handle,state)=>{this.runtime.game.objects.at(handle).stealable=state;if(state)this.world.preloadAnimationBlock?.('CARRY');},
@@ -2596,7 +2604,11 @@ export class ScmMission {
     this.world.loadScene(...TRAIN_STATIONS[plan.station]);pass(plan.minutes);
    },
    setMissionTrainCoordinates:(handle,x,y,z)=>{this.host('setScriptTrainPosition','SET_MISSION_TRAIN_COORDINATES')(this.liveVehicle(handle),{x,y,z});},
-   deleteMissionTrain:handle=>{this.host('removeScriptMissionTrain','DELETE_MISSION_TRAIN')(this.liveVehicle(handle));},
+   deleteMissionTrain:handle=>{
+    // Android 43bd10–30 ignores negative or stale pool references. A live train may still be streaming.
+    if(handle!==PLAYER_VEHICLE_HANDLE&&!this.vehicles.exists(handle))return;
+    this.host('removeScriptMissionTrain','DELETE_MISSION_TRAIN')(this.liveVehicle(handle));
+   },
    markMissionTrainAsNoLongerNeeded:handle=>{
     // CTrain::ReleaseOneMissionTrain (PC 0x6F5DF0, Android 0x6D7158) accepts
     // a null head. SCRASH2 releases every optional slot, even unused ones.

@@ -1,6 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {afterEach,expect,test,vi} from 'vitest';
 import {Scene} from 'three';
+import type {ObjectClearance} from '../src/simulation/nativeObjectIntersection';
 import {ScriptObjectViews} from '../src/simulation/ScriptObjectViews';
 import {readCol} from '../src/assets/col';
 import {PED_ATTRACTOR} from '../src/assets/twoDEffect';
@@ -21,6 +22,35 @@ function fixture(variants=0){
 
 test('a collision loaded before its bounds query supplies dimensions immediately',async()=>{
  const {views,bounds}=fixture();try{expect((await views.sceneModelPart(102))?.collision).toBeDefined();expect(views.modelBounds(102)).toEqual(bounds);expect(views.modelBounds('DIAGNOSTIC_COL2')).toEqual(bounds);}finally{views.dispose();}
+});
+
+test('placement waits for COL once and clears at the latest pose of a frozen, collision-disabled object',async()=>{
+ const {views,read}=fixture(),objects=new ScmObjects(),clear=vi.fn<(source:ObjectClearance)=>void>();
+ const object=objects.create(102,{x:0,y:0,z:0},{external:false,missionCleanup:false});
+ objects.freezePosition(object.handle,true);objects.setUsesCollision(object.handle,false);
+ try{
+  expect(views.prepareClearance(object,clear)).toBeUndefined();
+  await vi.waitFor(()=>expect(views.modelBounds(102)).toBeTruthy());
+  const loadedReads=read.mock.calls.length;
+  const place=views.prepareClearance(object,clear);
+  expect(place).toBeTypeOf('function');
+  expect(clear).not.toHaveBeenCalled();
+  objects.setPosition(object.handle,{x:11,y:22,z:33});
+  object.heading=Math.PI/2;
+  place!();
+  const {geometry,position,rotation}=clear.mock.calls[0][0];
+  expect(position).toEqual({x:11,y:33,z:-22});
+  expect(rotation.y).toBeCloseTo(Math.SQRT1_2);
+  expect(geometry.boundRadius).toBe(readCol(new Uint8Array(readFileSync('tests/fixtures/dragonff-collision-v2.col')))[0].bounds.radius);
+  expect(views.bodyOf(object.handle)).toBeUndefined();
+  views.prepareClearance(object,clear)!();
+  expect(clear.mock.calls[1][0].geometry).toBe(geometry);
+  expect(read.mock.calls).toHaveLength(loadedReads);
+  const absent=objects.create(103,object.position,{external:false,missionCleanup:false});
+  expect(views.prepareClearance(absent,clear)).toBeUndefined();
+  await vi.waitFor(()=>expect(views.prepareClearance(absent,clear)).toBeNull());
+  expect(clear).toHaveBeenCalledTimes(2);
+ }finally{views.dispose();}
 });
 
 test('a bounds query during another collision consumer’s load resolves without starting a second load',async()=>{

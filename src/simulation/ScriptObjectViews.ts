@@ -12,7 +12,7 @@ import {rotationFromNativeRows} from './recordingBody';
 import {nativePoolBallStep,type PoolPoint,type PoolTable} from './nativePoolBall';
 import {nativePoolContactFriction,nativePoolGroundFriction,type PoolFrictionState} from './nativePoolFriction';
 import {POOL_BALL_ROLLING_SOLVER_GROUPS,POOL_BALL_FALLING_SOLVER_GROUPS,SCRIPT_OBJECT_SOLVER_GROUPS,SCRIPT_OBJECT_MESH_SOLVER_GROUPS} from './solverGroups';
-import {objectIntersectsWorld,objectQueryGeometry,type ObjectQueryGeometry} from './nativeObjectIntersection';
+import {objectIntersectsWorld,objectQueryGeometry,type ObjectQueryGeometry,type ObjectClearance} from './nativeObjectIntersection';
 import {isRoadBarrierModel,weaveObjectOffsets,type RoadBarrier,type WeaveObject} from '../vehicle/nativeCarCtrl';
 import {objectWalkRoundFootprint} from '../ped/nativeWalkRoundObject';
 import {colChunkNames,readCol,type ColModel} from '../assets/col';
@@ -218,7 +218,6 @@ export class ScriptObjectViews{
  /** Which archive COL collection holds each model, and where in it: CColStore's files, read by their chunk headers. */
  private collisionIndex?:Promise<Map<string,{entry:ImgEntry;start:number;end:number}>>;
  private readonly collisions=new Map<string,Promise<ColModel|undefined>>();
- private readonly intersectionModels=new Map<string,ObjectQueryGeometry|null|undefined>();
  private readonly models=new Map<string,Promise<ResidentModel|undefined>>();
  private readonly decoded=new Set<string>();
  private readonly modelOwners=new Map<string,Set<object>>();
@@ -345,15 +344,34 @@ export class ScriptObjectViews{
   const cx=SEARCH_CENTRE.x,cy=-SEARCH_CENTRE.z;
   return {minX:cx-r,minY:cy-r,maxX:cx+r,maxY:cy+r};
  }
- private readonly boxes=new Map<string,{min:{x:number;y:number;z:number};max:{x:number;y:number;z:number}}|null>();
- /** GET_MODEL_DIMENSIONS for an object model: its COL bounding box. Undefined while the collision is being read,
-  * null for a model the IDEs do not name or that has no collision. */
- modelBounds(model:number|string){
+ private readonly resolvedCollisions=new Map<string,{
+  col:ColModel;geometry?:ObjectQueryGeometry;
+  box:{min:{x:number;y:number;z:number};max:{x:number;y:number;z:number}};
+ }|null>();
+ private modelCollision(model:number|string){
   const record=this.association(model);if(!record)return null;
-  const key=record.model.toLowerCase(),known=this.boxes.get(key);
-  if(known!==undefined)return known;
-  if(!this.collisions.has(key))void this.collision(record.model).catch(()=>{});
-  return undefined;
+  const key=record.model.toLowerCase(),known=this.resolvedCollisions.get(key);
+  if(known===undefined&&!this.collisions.has(key))void this.collision(record.model).catch(()=>{});
+  return known;
+ }
+ /** GET_MODEL_DIMENSIONS for an object model. Undefined while loading, null for an absent COL. */
+ modelBounds(model:number|string){
+  const data=this.modelCollision(model);return data?data.box:data;
+ }
+ private queryGeometry(object:ScmObject){
+  const data=this.modelCollision(object.model);if(!data)return data;
+  return data.geometry??=objectQueryGeometry(data.col);
+ }
+ /** A move can precede the next rendered pose or involve a prop with contact response disabled.
+  * Read its current script matrix after SET_OBJECT_COORDINATES has written the destination. */
+ prepareClearance(object:ScmObject,clear:(source:ObjectClearance)=>void){
+  const geometry=this.queryGeometry(object);
+  if(!geometry)return geometry;
+  if(!geometry.shapes.length)return null;
+  return ()=>{
+   const p=object.position;
+   clear({geometry,position:{x:p.x,y:p.z,z:-p.y},rotation:ScriptObjectViews.orientation(object,new Quaternion())});
+  };
  }
  /** An object's body, once its collision is in. */
  bodyOf(handle:number){return this.views.get(handle)?.physical?.body;}
@@ -427,17 +445,7 @@ export class ScriptObjectViews{
   * undefined asks the script to wait for its COL; the query itself never moves a body or changes collision flags. */
  intersectsWorld(object:ScmObject,ignore:(candidate:RAPIER.Collider)=>boolean=()=>false):boolean|undefined{
   if(!this.world)return false;
-  const record=this.association(object.model);if(!record)return false;
-  const key=record.model.toLowerCase();
-  if(!this.intersectionModels.has(key)){
-   const col=this.views.get(object.handle)?.col;
-   if(col)this.intersectionModels.set(key,objectQueryGeometry(col));
-   else{
-    this.intersectionModels.set(key,undefined);
-    void this.collision(record.model).then(col=>{if(!this.disposed)this.intersectionModels.set(key,col?objectQueryGeometry(col):null);},()=>{this.intersectionModels.delete(key);});
-   }
-  }
-  const geometry=this.intersectionModels.get(key);if(geometry===undefined)return undefined;if(geometry===null)return false;
+  const geometry=this.queryGeometry(object);if(geometry===undefined)return undefined;if(geometry===null)return false;
   const own=this.bodyOf(object.handle)?.handle,q=ScriptObjectViews.orientation(object,new Quaternion()),p=object.position;
   return objectIntersectsWorld(this.world,geometry,{x:p.x,y:p.z,z:-p.y},q,c=>own!==undefined&&c.parent()?.handle===own||ignore(c));
  }
@@ -463,7 +471,11 @@ export class ScriptObjectViews{
    this.collisions.set(key,found);this.forgetOnFailure(this.collisions,key,found);
    // Every collision consumer publishes its bounds, including loads begun by rendering or building swaps.
    // A rejected read remains pending until the existing retry eviction; only a successful absence becomes null.
-   void found.then(col=>{const b=col?.bounds;this.boxes.set(key,b?{min:{x:b.min[0],y:b.min[1],z:b.min[2]},max:{x:b.max[0],y:b.max[1],z:b.max[2]}}:null);},()=>{});
+   void found.then(col=>{
+    if(!col){this.resolvedCollisions.set(key,null);return;}
+    const {min,max}=col.bounds;
+    this.resolvedCollisions.set(key,{col,box:{min:{x:min[0],y:min[1],z:min[2]},max:{x:max[0],y:max[1],z:max[2]}}});
+   },()=>{});
   }
   return found;
  }
@@ -495,7 +507,7 @@ export class ScriptObjectViews{
   const name=record.model.toLowerCase(),key=this.modelKey(record);
   return {
    id:record.id,
-   resident:()=>(this.decoded.has(key)&&this.boxes.has(name))||!!this.sharedModel(record),
+   resident:()=>(this.decoded.has(key)&&this.resolvedCollisions.has(name))||!!this.sharedModel(record),
    retain:async owner=>{
     let owners=this.modelOwners.get(key);
     if(!owners)this.modelOwners.set(key,owners=new Set());
