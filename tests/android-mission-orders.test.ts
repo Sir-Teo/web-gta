@@ -95,6 +95,15 @@ test('CASINO3 touch skips wait one frame and continue past each desktop release 
  }
 });
 
+test.each([false,true])('Intensive Care keeps the desktop hospital skip out of the mobile dialogue (touch %s)',touch=>{
+ const {t,run}=fixture(89,{isCutsceneSkipButtonBeingPressed:()=>false},touch);
+ run(1604);
+ expect(t.offersSceneSkip).toBe(!touch);
+ expect(t.sceneSkipIp).toBe(touch?undefined:-1831);
+ run(1831);
+ expect(t.offersSceneSkip).toBe(false);
+});
+
 test('mobile widget, shop and log operands end at the next opcode in streamed scripts',()=>{
  const mobile=androidCommands({}),integer=[4,1];
  const bytes=new Uint8Array([

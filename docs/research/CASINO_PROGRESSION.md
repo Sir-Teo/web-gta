@@ -47,6 +47,7 @@ Offsets are absolute decimal bytes in the decoded PC and APK scripts.
 | Chip factory pass and rewards | 2124631–2124669 | 2176374–2176412 |
 | Don Peyote pass and respect | 2171311–2171344 | 2223072–2223105 |
 | MOB_VEG selects call 47 | 185612–185737 | 197496–197621 |
+| Intensive Care hospital conversation starts | 2173303 | 2225057 |
 | Intensive Care damage handling | 2177879–2178015 | 2229674–2229771 |
 | Intensive Care pass and rewards | 2184537–2184579 | 2236293–2236335 |
 | Start The Meat Business | 72477 | 79688 |
@@ -64,6 +65,21 @@ uses the saved Uzi against the decoys and moving ambulance. Vehicle
 placement, aiming and pursuit distance are assisted. The escort replay
 stages enemy deaths and travel. The script controls Rosenberg, the fires
 and door logic. The browser maps the PC button to Enter on touch.
+
+### Intensive Care hospital dialogue
+
+Only the PC script wraps the hospital conversation and return to the car in
+`0707` and `0701` at 2173296 and 2173523. The Android block starts the dialogue
+directly. The [touch rule](../../src/engine/androidMissionOrders.ts) passes a
+zero skip label at the original web instruction. This leaves the opening
+movie skippable and preserves the desktop shortcut.
+
+In a mobile Chromium replay the old Skip button jumped from the first
+line to the fallback that put CJ back behind the wheel. With the change,
+all seven lines played, CJ reboarded the same car and the three ambulance
+crews drove away. The script still runs its final positioning commands.
+The [connected replay](../../tests/browser/casino5-ambulances.spec.ts)
+checks the button during the dialogue and the vehicle handoff afterward.
 
 [Fish in a Barrel](../../tests/browser/casino7-partners.spec.ts) runs as
 block 87 after block 90. The signing plays through in area 11. Call 48

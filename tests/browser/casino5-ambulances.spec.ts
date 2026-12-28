@@ -65,6 +65,16 @@ async function rescue(page:Page,initial:{progress:number;respect:number},connect
   world.warpPedIntoCar(1,car);
   return car;
  });
+ if(connected){
+  // The mobile opening movie can be skipped. The hospital conversation cannot.
+  // Observe the original dialogue loop before CJ gets back in the arrival car.
+  await page.waitForFunction(()=>{
+   const {runtime}=(window as any).__game.missionForProfiling();
+   const t=runtime.active.find(({thread}:any)=>thread.name==='CASINO5')?.thread;
+   return t&&runtime.game.widescreenOn&&t.currentInstruction.offset-t.base===1636&&t.locals.getInt32(122*4,true)>=2;
+  },undefined,{timeout:scenarioTimeout(25000)});
+  await expect(page.getByRole('button',{name:'Skip',exact:true})).toBeHidden();
+ }
  const convoy=()=>page.evaluate(()=>{
   const game=(window as any).__game,mission=game.missionForProfiling(),{runtime}=mission,{world}=runtime;
   const thread=runtime.active.find(({thread}:any)=>thread.name==='CASINO5')?.thread;

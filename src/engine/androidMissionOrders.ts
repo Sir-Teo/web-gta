@@ -25,7 +25,8 @@ const fingerprints=new Map([
 const touchFingerprints=new Map([
  [11,601572919],[15,4270780613],[19,2990547164],[20,1133871053],[24,2176424862],[26,1304264308],
  [30,1292958570],[42,735529435],[46,431450034],[50,445992139],[51,4229748021],[54,3382797051],
- [71,267086188],[79,1182635220],[83,406663187],[86,3728804385],[95,462338663],[104,3339885904],[120,1718407992],
+ [71,267086188],[79,1182635220],[83,406663187],[86,3728804385],[89,3455721928],
+ [95,462338663],[104,3339885904],[120,1718407992],
  [121,1582349971],[122,1992403539],[123,3198738449],[124,3443513559],[125,1530288699],[126,3995867285],[127,3227412983],
  [129,2965774416],[133,2464303366]
 ]);
@@ -453,6 +454,8 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
     });
    }
    break;
+  case 89: // CASINO5 omits the hospital skip label on Android. The opening movie is separate.
+   literal('SKIP_CUTSCENE_START_INTERNAL',[1604],0,0);break;
   case 91: // Freefall uses a larger ring and accepts any approach heading.
    before(1205,'SET_PLANE_UNDERCARRIAGE_UP','SET_CAR_FORWARD_SPEED',38,14);
    literal('CREATE_CHECKPOINT',[1324],7,10);
