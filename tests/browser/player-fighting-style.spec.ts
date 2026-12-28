@@ -24,7 +24,11 @@ test('the player boxes after the script gives him the boxing style',async({page}
  await page.waitForFunction((h:number)=>!!(window as any).__game.missionForProfiling().peds.entity(h),ped,{timeout:45000});
  await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.givePedMeleeAttack(h,6,6),ped);
  await expect.poll(()=>page.evaluate(h=>(window as any).__game.missionForProfiling().peds.entity(h).view.hasReaction('fightc_1'),ped),{timeout:30000}).toBe(true);
- await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.givePedScriptedTask(h,{kind:'killPedOnFoot',target:1,time:-1,flags:0,actionDelay:0,actionChance:0,mustBeOnFoot:true},0x05be),ped);
- await expect.poll(()=>page.evaluate(h=>(window as any).__game.missionForProfiling().peds.entity(h).view.reactionName??null,ped),{timeout:45000}).toMatch(/^fightc_/);
+ await page.evaluate(h=>{
+  const g=(window as any).__game;
+  g.pedestrians().meleeControlRandom=()=>.21;
+  g.missionForProfiling().runtime.world.givePedScriptedTask(h,{kind:'killPedOnFoot',target:1,time:-1,flags:0,actionDelay:0,actionChance:0,mustBeOnFoot:true},0x05be);
+ },ped);
+ await expect.poll(()=>page.evaluate(h=>(window as any).__game.missionForProfiling().peds.entity(h).view.reactionName??null,ped),{timeout:45000,intervals:[100]}).toMatch(/^fightc_[123]$/);
  expect(errors).toEqual([]);
 });

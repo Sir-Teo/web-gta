@@ -244,6 +244,9 @@ function attackPlayer(page: Page, handles: { boxer: number; foe: number }) {
     const center = { ...feet, y: feet.y + .9 };
     ped.body.setTranslation(center, true);
     ped.body.setNextKinematicTranslation(center);
+    // At rate 40 this schedules a jab after about .92 s, before CJ's
+    // two-second idle guard expires, and keeps the boxer from guarding.
+    g.pedestrians().meleeControlRandom = () => .21;
     g.pedestrians().meleeRandom = () => .25;
     world.givePedScriptedTask(boxer, { kind: 'killPedOnFoot', target: 1, time: -1, flags: 0,
       actionDelay: 0, actionChance: 0, mustBeOnFoot: true }, 0x05be);

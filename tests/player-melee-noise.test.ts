@@ -10,10 +10,11 @@ const data=readWeaponData(new TextDecoder('windows-1252').decode(readFileSync('p
 let sim:Simulation,weapons:WeaponSystem;
 afterEach(()=>{weapons.dispose();sim.dispose();});
 
-function attack(victims:number,accept=true){
+function attack(victims:number,accept=true,blocked:number[]=[]){
  sim=new Simulation();sim.placePlayerFeet(2,3,-7);sim.world.step();
  const damageCollider=vi.fn(()=>accept),sounds=vi.fn();
- const crowd={damageCollider,targets:()=>[],frighten(){},
+ const tryPedMeleeBlock=vi.fn((handle:number)=>blocked.includes(handle));
+ const crowd={damageCollider,tryPedMeleeBlock,targets:()=>[],frighten(){},
   meleePedContacts:()=>Array.from({length:victims},(_,i)=>({handle:i+12,point:{x:4,y:4,z:-7}}))};
  weapons=new WeaponSystem(sim,()=>crowd,()=>undefined);
  weapons.installNative(data);
@@ -22,7 +23,7 @@ function attack(victims:number,accept=true){
  weapons.tick(4/30);
  expect(sounds).not.toHaveBeenCalled();
  sim.placePlayerFeet(2.25,3,-7);
- return {damageCollider,sounds};
+ return {damageCollider,sounds,tryPedMeleeBlock};
 }
 
 for(const [victims,accept] of [[0,true],[1,true],[2,false]] as const)
@@ -33,6 +34,23 @@ for(const [victims,accept] of [[0,true],[1,true],[2,false]] as const)
   expect(damageCollider).toHaveBeenCalledTimes(victims);
   expect(sounds.mock.calls).toEqual(Array.from({length:victims||1},()=>[victims?55:40,{x:2.25,y:7,z:4}]));
  });
+
+test('a blocked strike on a single ped is neither a miss nor a damaging contact',()=>{
+ const {tryPedMeleeBlock,damageCollider,sounds}=attack(1,true,[12]);
+ weapons.tick(1.01/30);
+ expect(tryPedMeleeBlock).toHaveBeenCalledWith(12,'UNARMED',0,0);
+ expect(damageCollider).not.toHaveBeenCalled();
+ expect(sounds).not.toHaveBeenCalled();
+});
+
+test('an NPC guard only intercepts its own contact in a multi-victim swing',()=>{
+ const {tryPedMeleeBlock,damageCollider,sounds}=attack(2,true,[12]);
+ weapons.tick(1.01/30);
+ expect(tryPedMeleeBlock).toHaveBeenCalledTimes(2);
+ expect(damageCollider).toHaveBeenCalledOnce();
+ expect(damageCollider.mock.calls[0]).toMatchObject([13,expect.anything(),expect.anything(),'melee',expect.anything()]);
+ expect(sounds.mock.calls).toEqual([[55,{x:2.25,y:7,z:4}]]);
+});
 
 test('interrupting a swing before contact cannot post a miss',()=>{
  const {sounds}=attack(0);

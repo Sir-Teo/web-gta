@@ -80,6 +80,7 @@ const FORWARD_HIT_CLIPS=new Set(['hit_front','hit_walk','hit_gun_butt',
   ...Object.values(MELEE_SWING_CLIPS).flatMap(combo=>combo.hits.map(name=>name.toLowerCase()))]);
 /** aWeaponDescs4/5 give forward extraction to FIGHT_1..3. Only the kung fu group uses it on FIGHT_M. */
 const FORWARD_SWING_CLIPS=new Set(['gun_butt','gun_butt_crouch','fightc_m',
+  'fightsh_fwd','fightsh_bwd','fightshf','fightshb',
   ...Object.values(MELEE_SWING_CLIPS).flatMap(combo=>combo.attacks.map(name=>name.toLowerCase()))]);
 type ReactionPose={name:string;time:number;loop:boolean;keepMovingLegs?:boolean;extract?:readonly ('x'|'y')[]};
 type CharacterPoseState=Pick<Simulation,'player'>&Partial<Pick<Simulation,'knockdown'>>;
@@ -476,6 +477,7 @@ export class NativeCharacter {
   private reaction?: ReactionPose & {end:number;speed:number;
     finishBlend?:number;
     heldBlend?:number;
+    shuffleBlend?:number;
     hitTask?:boolean;
     forwardBlend?:number;
     hitAttacker?:number;
@@ -539,11 +541,13 @@ export class NativeCharacter {
   }
   /** Named animations use the same clock on foot and in a vehicle. */
   stepReaction(dt:number){
+    if(this.fightStance&&!this.reactionPaused)this.fightStance.time+=dt;
     if(this.secondary){
       this.secondary.time+=dt;
       if(this.secondary.time>=this.secondary.end)this.clearSecondary();
     }
     const reaction=this.reaction;if(!reaction)return;
+    if(reaction.shuffleBlend!==undefined)reaction.shuffleBlend=Math.min(1,reaction.shuffleBlend+FIGHT_ATTACK_BLEND_RATE*dt);
     if(reaction.heldBlend!==undefined)reaction.heldBlend=Math.min(1,reaction.heldBlend+4*dt);
     if(reaction.forwardBlend!==undefined)reaction.forwardBlend=Math.min(1,reaction.forwardBlend+(reaction.hitTask?BE_HIT_BLEND_RATE:FIGHT_ATTACK_BLEND_RATE)*dt);
     if(!this.reactionPaused&&!reaction.stopped)reaction.time+=dt*reaction.speed;
@@ -615,6 +619,36 @@ export class NativeCharacter {
     if(!motion)return;
     const delta=motion.delta(r.time,Math.min(r.end,r.time+dt*r.speed),r.loop,new Vector3());
     return {x:axes.includes('x')?delta.x:0,y:delta.y};
+  }
+  // CTaskSimpleFight holds the looping idle separately from its action
+  // association. It cannot block hits or keep a shuffle from starting.
+  private fightStance?:{name:string;time:number};
+  get fightIdleName(){return this.fightStance?.name;}
+  setFightIdle(name?:string){
+    if(name===this.fightIdleName)return;
+    if(this.fightStance)this.reactions.get(this.fightStance.name)?.restore();
+    this.fightStance=name&&this.hasReaction(name)?{name,time:0}:undefined;
+  }
+  /** Standard group 41–46. FightSH_FWD alone loops. The other
+   * associations hold their last frame until the finish fade ends. */
+  playFightShuffle(name:string){
+    if(this.reaction||!this.hasReaction(name))return;
+    this.playReaction(name,Infinity,false,0,name==='fightsh_fwd');
+    this.reaction!.shuffleBlend=0;
+  }
+  get fightShuffle(){return this.reaction?.shuffleBlend!==undefined;}
+  clearFightShuffle(){if(this.fightShuffle)this.clearReaction();}
+  fightShuffleStep(dt:number,advance:boolean){
+    const r=this.reaction;
+    if(r?.shuffleBlend===undefined||this.reactionPaused)return;
+    const progress=this.reactionProgress??0;
+    const early=r.name==='fightsh_left'||r.name==='fightsh_bwd';
+    // CTaskSimpleFight::ProcessPed, 0x610ea0. The early fade
+    // threshold is a fraction of the clip, not elapsed seconds.
+    if(r.loop?!advance:progress>=1||early&&Math.fround(progress)>Math.fround(.4))r.finishBlend??=r.shuffleBlend;
+    const blend=r.finishBlend===undefined?Math.min(1,r.shuffleBlend+FIGHT_ATTACK_BLEND_RATE*dt):Math.max(0,r.finishBlend-4*dt);
+    const motion=this.scriptedReactionMotion(dt,['x','y']);
+    if(motion)return {x:motion.x*blend,y:motion.y*blend};
   }
   /** RpAnimBlend updates the association's blend first, then extracts its weighted forward velocity. */
   private forwardReactionStep(dt:number){
@@ -1285,6 +1319,15 @@ export class NativeCharacter {
     // which froze the legs under the melee clip's first frame while CJ slid along.
     // StartAnim (0x615b3c, 0x615c28) withholds aim and fire while the duck is rolling.
     if(this.npcRoll(this.action))weaponPoseAllowed=false;
+    const stance=this.fightStance;
+    if(stance&&!this.movingOnFoot){
+      const blend=Math.min(1,stance.time*FIGHT_ATTACK_BLEND_RATE);
+      const base=blend<1?(this.reactionBlendPose??=new PoseTransition(this.transitionTargets())):undefined;
+      base?.capture();
+      this.reactions.get(stance.name)?.sample(stance.time,true,false);
+      base?.apply(blend);
+      weaponPoseAllowed=false;
+    }
     const aimPose=weaponPoseAllowed&&this.aimPose&&this.aimBlend>0&&!reaction&&this.action!=='fightMove'?this.reactions.get(this.aimPose.name):undefined;
     if(aimPose){
       if(this.aimBlend>=1)aimPose.sample(this.aimPose!.time,false,false);
@@ -1308,7 +1351,7 @@ export class NativeCharacter {
       // 1/16 s and snaps to the release clip on the next animation step.
       const throwRate=reaction.name===THROW_START_CLIP?THROW_START_BLEND:
         reaction.name===THROW_CLIP||reaction.name===THROW_UP_CLIP?THROW_BLEND:undefined;
-      const blend=association?.finishBlend??association?.heldBlend??association?.forwardBlend??(throwRate&&Math.min(1,reaction.time*throwRate));
+      const blend=association?.finishBlend??association?.shuffleBlend??association?.heldBlend??association?.forwardBlend??(throwRate&&Math.min(1,reaction.time*throwRate));
       const base=blend!==undefined&&blend<1?(this.reactionBlendPose??=new PoseTransition(this.transitionTargets())):undefined;
       base?.capture();
       this.reactions.get(reaction.name)?.sample(reaction.time,reaction.loop,false,

@@ -108,7 +108,8 @@ import {getUpObstruction,getUpSupport,pedWithinVehicleBounds,getUpPedTouchesVehi
 import {GANG_TALK_CLIPS,gangAbuseContext,stareInRange,stareStandSeconds,stareTalkClip,stareTimeoutSeconds,stepStare,type StareState} from '../ped/nativeStareAtPed';
 import {WindowsCrtRandom} from '../core/WindowsCrtRandom';
 import {playerCollisionWithPedResponse} from '../ped/nativePlayerBump';
-import { NATIVE_UNARMED_STAGES, NATIVE_UNARMED_RANGE, NATIVE_MELEE_COMBOS, NATIVE_PISTOL_WHIP_STAGE, MELEE_SWING_CLIPS, attackLineDistance, fightingStyleCombo, giveScriptMeleeAttack, npcMeleeOpener, type NativeMeleeStage, type NpcMeleeMove } from './nativeMelee';
+import {NpcFightingControl,fightingRate,FIGHT_CONTROL_ANGLE} from './npcFightingControl';
+import { NATIVE_UNARMED_STAGES, NATIVE_UNARMED_RANGE, NATIVE_MELEE_COMBOS, NATIVE_PISTOL_WHIP_STAGE, MELEE_SWING_CLIPS, attackLineDistance, fightingStyleCombo, giveScriptMeleeAttack, meleeBlockClip, meleeIdleClip, npcMeleeOpener, type NativeMeleeStage, type NpcMeleeMove } from './nativeMelee';
 import { nextChainIndex, resolveStrike, chainCooldown, inStrikeCone } from '../combat/meleeChain';
 import { groundMeleeTargetWithinReach, meleePathClear, meleeSphereContact, meleeStrikeProbes } from '../combat/meleeContact';
 import { decideDamageResponse, applyDamageResponse } from '../ped/brain';
@@ -178,6 +179,7 @@ type PedStriker={body:RAPIER.RigidBody;nativeBody:WorldCar['nativeBody'];occupie
 type Catalog=Awaited<ReturnType<typeof openWorldPedestrians>>;
 type NpcMeleeClips=readonly [string,string,string,string];
 type NpcMeleeTarget={
+ foe?:Pedestrian;
  position:RAPIER.Vector;body:RAPIER.RigidBody;reachable:boolean;protectWantedPlayer?:boolean;
  ped?:{actor:Pick<Simulation,'player'>;view?:NativeCharacter;down:boolean;gettingUp:boolean};
 };
@@ -651,6 +653,7 @@ export interface Pedestrian {
   copScan:number;criminalsAt:number;lastCriminal?:Pedestrian;
   /** Nightstick beat-down pacing per officer. */
   meleeCooldown:number;
+  meleeControl?:NpcFightingControl;
   /** Gun drop already reported for this death. */
   dropped:boolean;
  /** Variant root-motion speeds (animgrp.dat walkcycle via peds.ide), defaulting to `man`. */
@@ -828,8 +831,6 @@ const WANDER_TARGET_RADIUS=.5;
 const WANDER_STUCK_SECONDS=1;
 /** WEAPON_CANE, the last melee weapon type. */
 const WEAPON_LAST_MELEE=15;
-/** CTaskSimpleFightingControl's FIGHT_CTRL_MAX_ATTACK_ANGLE_RAD. */
-const FIGHT_CTRL_MAX_ATTACK_ANGLE=15*Math.PI/180;
 /** CTaskComplexKillPedOnFootMelee creates its seek task with a one-unit approach radius. */
 const MELEE_SEEK_REACH=1;
 /** CPedDamageResponseCalculator::ComputeWillKillPed (0x4B3210): a blow that leaves under 1 HP kills. */
@@ -1032,7 +1033,7 @@ export class WorldPedestrians {
   onMeleeHit?:(position:{x:number;y:number;z:number},byPlayer:boolean)=>void;
   /** FightHitPed checks CJ's guard on contact, before both damage and the quiet event. */
   tryPlayerMeleeBlock?:(combo:string,move:number,attacker:{x:number;z:number})=>boolean;
-  onMeleeBlock?:(attacker:Pedestrian,position:{x:number;y:number;z:number},combo:string,move:number,weapon:number)=>void;
+  onMeleeBlock?:(attacker:Pedestrian|'player',position:{x:number;y:number;z:number},combo:string,move:number,weapon:number)=>void;
   /** Dead armed peds drop their gun with leftover rounds (one-shot pickup). */
   onDropWeapon?:(position:{x:number;y:number;z:number},weapon:number,rounds:number,persist?:boolean)=>void;
  afterSatchel?:(ped:Pedestrian,beforeAmmo:number)=>ScriptPedWeapon|undefined;
@@ -1180,6 +1181,7 @@ export class WorldPedestrians {
  /** CGeneral samples for the damage re-pick. A private stream: the engine-wide CRT stream is not shared yet. */
  private damageRandom=new WindowsCrtRandom(1);
  private meleeRandom:()=>number=Math.random;
+ private meleeControlRandom:()=>number=Math.random;
  private error?:string;
  constructor(private sim:Simulation,private scene:Scene,base:string,private playerView:()=>NativeCharacter|undefined,private law?:WantedSystem,
   private readonly createPedScanner?:(observer:Pedestrian|'player')=>WalkerScan){
@@ -4463,6 +4465,12 @@ export class WorldPedestrians {
    }
    showGuns(p,!p.weaponHidden&&(!p.officer||p.copWeapon==='pistol'));
   }
+  /** Idle and block clips keep their own names across weapon changes. */
+  private installFightClip(view:NativeCharacter,clip?:NativeAnimation){
+   if(!clip)return;
+   const key=clip.name.toLowerCase();
+   if(!view.hasReaction(key))view.installReactions({[key]:clip});
+  }
   private installWeaponClips(view:NativeCharacter,armed:NonNullable<Pedestrian['weapon']>){
    if(hasWeaponFlag(armed.info,WEAPON_FLAG.throw)){
     for(const clip of [armed.throwStart,armed.clip,armed.throwUp])if(clip)view.installReactions({[clip.name.toLowerCase()]:clip},true);
@@ -4470,6 +4478,8 @@ export class WorldPedestrians {
    if(armed.crouchClip)view.installReactions({police_crouch_fire:armed.crouchClip},true);
    if(armed.reloadClip)view.installReactions({police_reload:armed.reloadClip},true);
    if(armed.crouchReloadClip)view.installReactions({police_crouch_reload:armed.crouchReloadClip},true);
+   this.installFightClip(view,armed.block);
+   this.installFightClip(view,armed.melee?.idle);
    if(armed.melee){
     const {attacks,ground}=armed.melee;
     view.installReactions(Object.fromEntries(attacks.map((clip,i)=>[`wpn_melee_${i+1}`,clip])));
@@ -4481,6 +4491,7 @@ export class WorldPedestrians {
   const collider=this.sim.world.createCollider(RAPIER.ColliderDesc.capsule(.6,.3).setSolverGroups(PED_SOLVER_GROUPS),body),controller=this.sim.world.createCharacterController(.025);
   controller.enableAutostep(.3,.2,false);controller.enableSnapToGround(.25);
   const view=new NativeCharacter(o.source);view.installReactions(this.reactions(catalog));view.startFirstCycleAt(Math.random());this.scene.add(view.root);
+  this.installFightClip(view,catalog.animations[meleeBlockClip('UNARMED')]);
   // CCopPed::CCopPed (CopPed.cpp:69-103): SWAT (Micro-Uzi), FBI (MP5) and Army (M4) carry no nightstick and start
   // with their gun active; city cops carry nightstick + delayed pistol and start on slot 0 (unarmed).
   const profile=o.officer?copGunProfile(String(o.modelRef)):undefined;
@@ -4489,6 +4500,8 @@ export class WorldPedestrians {
   if(o.weapon)this.installWeaponClips(view,o.weapon);
   let stick:ReturnType<typeof modelObject>|undefined;const nightstick=hasNightstick?catalog.nightstick:undefined;
   if(nightstick?.asset){const asset=nightstick.asset;stick=view.createHeldWeapon(asset.model,asset.textures);stick.root.visible=false;view.hand()?.add(stick.root);}
+  this.installFightClip(view,nightstick?.block);
+  this.installFightClip(view,nightstick?.melee?.idle);
   if(nightstick?.melee){
    const {attacks,ground}=nightstick.melee;
    view.installReactions(Object.fromEntries(attacks.map((clip,i)=>[`cop_bat_${i+1}`,clip])));
@@ -6064,7 +6077,10 @@ export class WorldPedestrians {
   ped.killResponse=undefined;
   // Priority 2 stops the strike's own footwork immediately (0x614a88,
   // 0x610a34). A hit reaction from another actor is independent.
-  if(mode==='immediate'&&ped.order?.kind==='killPed')ped.view.clearMeleeReaction?.();
+  if(mode==='immediate'){
+   if(ped.meleeControl)this.stopFightingControl(ped);
+   if(ped.order?.kind==='killPed')ped.view.clearMeleeReaction?.();
+  }
   endThrow(ped);endKillOrder(ped);
   endEventDuck(ped);endArmedDuck(ped);
   endScriptDuck(ped);
@@ -6115,6 +6131,7 @@ export class WorldPedestrians {
  /** Set scripted feet in renderer axes. A new placement replaces the previous ground lookup. */
  placeScriptedPed(ped:Pedestrian,placement:ScriptPedPlacement){
   const {x,y,z,recoverFromOverlap,groundPending}=placement,state=ped.actor.player;
+  if(ped.meleeControl)this.stopFightingControl(ped);
   this.sim.forgetPlayerSweepHit(ped.collider.handle);
   state.position={x,y,z};state.previous={x,y,z};
   ped.pendingPedPlacement=recoverFromOverlap?'origin':'feet';
@@ -6358,15 +6375,18 @@ export class WorldPedestrians {
   return {combo:'UNARMED',clips:['fighta_1','fighta_2','fighta_3','fighta_g']};
  }
  private readonly fightingStyleHits=new Map<string,readonly import('../assets/ifp').NativeAnimation[]>();
- /** GIVE_MELEE_ATTACK_TO_CHAR loads the trainer's swings and the victim's hit clips from the same block. */
+ /** GIVE_MELEE_ATTACK_TO_CHAR loads the trainer's swings and guard and the victim's hit clips from the same block. */
  setFightingStyle(p:Pedestrian,style:number,move:number){
   giveScriptMeleeAttack(p,style,move);
   const combo=fightingStyleCombo(style),swings=MELEE_SWING_CLIPS[combo],file=swings?.file;if(!file)return;
   const load=(names:readonly string[])=>Promise.all(names.map(name=>this.scriptAnimation(file,name)));
-  void Promise.all([load([...swings.attacks,swings.ground]),load(swings.hits)]).then(([attacks,hits])=>{
+  void Promise.all([load([...swings.attacks,swings.ground]),load(swings.hits),
+   load([meleeBlockClip(combo),meleeIdleClip(combo)])]).then(([attacks,hits,poses])=>{
    if(this.disposed)return;
    if(hits.every(clip=>clip!==undefined))this.fightingStyleHits.set(combo,hits);
-   if(p.fightingStyle===style)p.view.installReactions(Object.fromEntries(attacks.flatMap(clip=>clip?[[clip.name.toLowerCase(),clip] as const]:[])));
+   if(p.fightingStyle!==style)return;
+   p.view.installReactions(Object.fromEntries(attacks.flatMap(clip=>clip?[[clip.name.toLowerCase(),clip] as const]:[])));
+   for(const pose of poses)this.installFightClip(p.view,pose);
   });
  }
  /** SET_CHAR_ANIM_SPEED and SET_CHAR_ANIM_CURRENT_TIME: the association the ped is playing under that name, if any. */
@@ -8152,8 +8172,23 @@ export class WorldPedestrians {
   }
   /** FightHitPed (Android 0x612ec4–f44) posts from the attacker even if
    * GenerateDamageEvent rejects the hit. Only CJ makes noise on a miss. */
-  private playerBlocked(p:Pedestrian,combo:string,move:number,weapon:number){
-   if(!this.tryPlayerMeleeBlock?.(combo,move,p.actor.player.position))return false;
+  /** A single swing can reach multiple pedestrians. Resolve each
+   * guard after sphere contact and before that victim's damage. */
+  tryPedMeleeBlock(handle:number,combo:string,move:number,weapon:number){
+   const victim=this.people.find(p=>p.collider.handle===handle);
+   return !!victim&&this.pedBlocked(victim,'player',combo,move,weapon);
+  }
+  private pedBlocked(victim:Pedestrian,attacker:Pedestrian|'player',combo:string,move:number,weapon:number){
+   const control=victim.meleeControl;
+   if(!control||victim.health<=0||victim.down>0||victim.stagger>0||victim.view.gettingHit)return false;
+   const position=attacker==='player'?this.sim.player.position:attacker.actor.player.position;
+   if(!control.guard.hit(victim.view,victim.actor.player,combo,move,position))return false;
+   this.onMeleeBlock?.(attacker,this.nativeOrigin(attacker),combo,move,weapon);
+   return true;
+  }
+  private meleeBlocked(p:Pedestrian,target:NpcMeleeTarget,combo:string,move:number,weapon:number){
+   if(target.foe)return this.pedBlocked(target.foe,p,combo,move,weapon);
+   if(target.body!==this.sim.playerBody||!this.tryPlayerMeleeBlock?.(combo,move,p.actor.player.position))return false;
    // The reduced impact sample is audible even though FightHitPed
    // skips damage and the AI hearing event (Android 0x612b70).
    this.onMeleeBlock?.(p,this.nativeOrigin(p),combo,move,weapon);
@@ -8176,11 +8211,34 @@ export class WorldPedestrians {
    }
    return meleePathClear(this.sim.world,{...state.position,y:state.position.y+.9},point,p.body,body);
   }
+  private stopFightingControl(p:Pedestrian){
+   const control=p.meleeControl;if(!control)return;
+   control.guard.cancel();p.view.clearFightShuffle();p.view.setFightIdle();p.meleeControl=undefined;
+   if(p.fight?.targetBody===control.target){
+    if(p.view.reactionName===p.fight.clip)p.view.clearMeleeReaction();
+    p.fight=undefined;
+   }
+  }
+  /** KillPedOnFootMelee hands a nearby opponent to FightingControl
+   * (0x61c348, 0x61c728). Once fighting, keep the task up to 8 m. */
+  private controlBrawl(p:Pedestrian,foe:Pedestrian|undefined,dt:number,nightstick=false){
+   // An exposed rider uses the bike as the strike's collision body.
+   const target=foe?.body??this.playerRide?.()?.body??this.sim.playerBody;
+   if(p.meleeControl&&p.meleeControl.target!==target)this.stopFightingControl(p);
+   const at=p.actor.player.position,to=(foe?.actor.player??this.sim.player).position;
+   const distance=Math.hypot(to.x-at.x,to.y-at.y,to.z-at.z);
+   if(distance>(p.meleeControl?8:NATIVE_UNARMED_RANGE)||p.stagger>0||p.view.gettingHit||
+      p.down>0||p.health<=0||p.flee>0||p.onFire>0)return false;
+   if(foe?foe.health<=0||!foe.collider.isEnabled()||!foe.body.isEnabled():this.sim.player.health<=0||!this.playerOnFoot())return false;
+   p.meleeControl??=new NpcFightingControl(target);
+   if(nightstick)this.stepNightstick(p,true,dt);
+   else this.stepBrawl(p,foe,dt);
+   return true;
+  }
   /** CTaskSimpleFight on a melee.dat combo. ChooseAttackAI picks an opener, then ProcessPed advances through
-   * standing moves on their chain frames while fighting control is still asking for an attack. The final clip finishes
-   * before the browser's half-second recovery. Each move needs a clear path to its target on the hit frame.
-   * CTaskSimpleFightingControl::CalcMoveCommand (reversed) starts no move while the target is 15° or more off the ped's
-   * heading; the ped turns toward it at its pedstats heading change rate (CPed::UpdateHeading, degrees per frame).
+   * standing moves on their chain frames while fighting control is still asking for an attack.
+   * Each move needs a clear path to its target on the hit frame. The ped turns toward the target
+   * at its pedstats heading change rate (CPed::UpdateHeading, degrees per frame).
    * Returns whether a move is in progress. */
   private stepFight(p:Pedestrian,combo:string,clips:NpcMeleeClips,target:NpcMeleeTarget,dt:number,strike:(stage:NpcMeleeMove,damage:number)=>void){
    if(p.stagger>0){p.fight=undefined;return false;}
@@ -8191,7 +8249,9 @@ export class WorldPedestrians {
    }
    const table=NATIVE_MELEE_COMBOS[combo],state=p.actor.player,dx=position.x-state.position.x,dz=position.z-state.position.z,distance=Math.hypot(dx,position.y-state.position.y,dz);
    const pathClear=(point={...position,y:position.y+.9})=>meleePathClear(this.sim.world,{...state.position,y:state.position.y+.9},point,p.body,targetBody);
+   const control=p.meleeControl?.target===targetBody?p.meleeControl:undefined;
    const start=(stage:NpcMeleeMove)=>{
+    if(control)control.attackPending=false;
     const fight={targetBody,combo,clip:clips[stage],stage,time:0,struck:false};
     p.fight=fight;p.view.playMeleeReaction(fight.clip,stage===3);
     return fight;
@@ -8199,8 +8259,37 @@ export class WorldPedestrians {
    let delta=Math.atan2(dx,dz)-state.heading;while(delta>Math.PI)delta-=2*Math.PI;while(delta<-Math.PI)delta+=2*Math.PI;
    const turn=p.headingChange*Math.PI/180*50*dt,step=Math.max(-turn,Math.min(turn,delta));state.heading+=step;
    let fight=p.fight;
+   if(control){
+    const stick=p.copWeapon==='nightstick',weapon=stick?WEAPON.nightstick:p.weapon?.info.type??WEAPON.unarmed;
+    const guardCombo=combo==='UNARMED'&&p.fightingStyle?this.fists(p).combo:combo;
+    const idle=meleeIdleClip(guardCombo);
+    if(!p.view.hasReaction('fightidle'))this.installFightClip(p.view,this.catalog?.animations.fightidle);
+    p.view.setFightIdle(p.view.hasReaction(idle)?idle:'fightidle');
+    if(this.frameDue){
+     const cop=nativePedType(pedTypeName(p))===PED_TYPE_COP;
+     // CREATE_CHAR type 6 constructs a CCopPed even outside the police AI.
+     const shootingRate=p.shootingRate??(p.scriptPedType===PED_TYPE_COP?copGunProfile(String(p.modelRef)).rate:undefined);
+     const rate=fightingRate(shootingRate,!!p.mission,cop,p.statFlags);
+     control.control(this.killTaskClockMs(),Math.trunc(1000/30),rate,weapon===0&&(p.fightingStyle??4)!==4,
+      delta,distance,table.range,!!fight,this.meleeControlRandom);
+    }
+    if(!fight&&reachable&&this.frameDue&&!p.view.reactionName){
+     const clip=control.shuffleClip;
+     if(clip){
+      this.installFightClip(p.view,this.catalog?.animations[clip]);
+      p.view.playFightShuffle(clip);
+     }
+    }
+    if(p.view.fightShuffle)return false;
+    const leavingGuard=control.guard.guarding;
+    const guarding=!fight&&!control.attackPending&&control.command===2&&reachable;
+    control.guard.step(p.view,weapon,guarding?guardCombo:undefined);
+    // An attack command first removes the block association. StartAnim
+    // consumes the retained request on the next secondary pass.
+    if(!fight&&(!control.attackPending||leavingGuard))return false;
+   }
    if(!fight){
-    if(!reachable||distance>table.range||p.meleeCooldown>0||Math.abs(delta-step)>=FIGHT_CTRL_MAX_ATTACK_ANGLE)return false;
+    if(!reachable||!control&&(distance>table.range||p.meleeCooldown>0||Math.abs(delta-step)>=FIGHT_CONTROL_ANGLE))return false;
     const opener=npcMeleeOpener(combo,p.allowedAttackMoves??0,this.meleeRandom(),!!target.protectWantedPlayer,()=>{
      const view=ped?.view;
      if(!ped||!view||!p.view.hasReaction(clips[3])||view.inVehiclePose)return false;
@@ -8219,19 +8308,20 @@ export class WorldPedestrians {
    fight.time+=dt;
    if(!fight.struck&&fight.time>=stage.hit){
     fight.struck=true;
+    if(control)control.attackPending=false;
     const aimed=reachable&&distance<=reach&&inStrikeCone(dx,dz,Math.sin(state.heading),Math.cos(state.heading));
     if(aimed&&this.npcStrikeContact(p,target,stage)){
-     const blocked=targetBody===this.sim.playerBody&&this.playerBlocked(p,combo,fight.stage,
+     const blocked=this.meleeBlocked(p,target,combo,fight.stage,
       p.copWeapon==='nightstick'?WEAPON.nightstick:p.weapon?.info.type??WEAPON.unarmed);
      if(!blocked)strike(fight.stage,stage.damage);
      if(p.fight!==fight)return false;
     }
    }
    const clip=p.view.reactionDuration(fight.clip)??stage.chain;
-   if(fight.stage<2&&fight.time>=Math.max(stage.hit,Math.min(stage.chain,clip))&&reachable&&distance<=reach&&Math.abs(delta-step)<FIGHT_CTRL_MAX_ATTACK_ANGLE&&pathClear()){
+   if((!control||control.attackPending)&&fight.stage<2&&fight.time>=Math.max(stage.hit,Math.min(stage.chain,clip))&&reachable&&distance<=reach&&Math.abs(delta-step)<FIGHT_CONTROL_ANGLE&&pathClear()){
     start(fight.stage===0?1:2);
    }else if(fight.time>=Math.max(stage.hit,clip)){
-    p.fight=undefined;p.meleeCooldown=.5;return false;
+    p.fight=undefined;p.meleeCooldown=control?0:.5;return false;
    }
    return true;
   }
@@ -8263,7 +8353,7 @@ export class WorldPedestrians {
    * to reach (his capsule is off from the entry until he is set out). A bike's rider stays exposed. */
   private playerOnFoot(){return this.sim.playerCollider.isEnabled()&&this.sim.playerBody.isEnabled()||!!this.playerRide?.()?.bike;}
   private npcMeleeTarget(foe:Pedestrian|undefined):NpcMeleeTarget{
-   return foe?{position:foe.actor.player.position,body:foe.body,reachable:foe.health>0&&foe.collider.isEnabled()&&foe.body.isEnabled(),
+   return foe?{foe,position:foe.actor.player.position,body:foe.body,reachable:foe.health>0&&foe.collider.isEnabled()&&foe.body.isEnabled(),
     ped:{actor:foe.actor,view:foe.view,down:foe.down>0,gettingUp:foe.down>0&&foe.view.reactionName===getUpClip(foe.fallClip)}}:this.playerMeleeTarget();
   }
   /** A street ped's melee combo on the player or another ped: uses its held melee weapon's combo (knife, bat, golf
@@ -8328,10 +8418,10 @@ export class WorldPedestrians {
      const target=this.npcMeleeTarget(foe);
      const contact=target.reachable&&this.npcStrikeContact(p,target,NATIVE_PISTOL_WHIP_STAGE);
      const weaponType=p.weapon?.info.type??WEAPON.pistol,damage=NATIVE_PISTOL_WHIP_STAGE.damage;
-     const blocked=contact&&target.body===this.sim.playerBody&&this.playerBlocked(p,'PISTOL_WHIP',0,weaponType);
+     const blocked=contact&&this.meleeBlocked(p,target,'PISTOL_WHIP',0,weaponType);
      if(contact&&!blocked)this.npcStrikeSound(p);
      const fight={combo:'UNARMED',move:1 as NpcMeleeMove,group:undefined,hits:undefined};
-     if(foe)this.strikeFoe(p,foe,fight,damage,weaponType);
+     if(foe&&!blocked)this.strikeFoe(p,foe,fight,damage,weaponType);
      else if(!blocked&&this.playerOnFoot()&&this.damagesPlayer(p,weaponType)&&this.sim.damagePlayer(npcPunchDamage(damage,p.attackMult),false,{weapon:weaponType,from:{x:state.position.x,z:state.position.z},attackerHandle:p.collider.handle,fight,friendly:this.friendlyWithPlayer(p)},{ped:p})){
       this.defendPlayer(p);this.onMeleeHit?.({...this.sim.player.position},false);
      }
@@ -8985,8 +9075,11 @@ export class WorldPedestrians {
    // Bystander filtering skips the foe's collider, and seated players disable their own collider. A ray through a
    // gap in the target vehicle, such as a car window, can reach them without hitting the body.
    const unobstructed=!hit||hit.timeOfImpact>=distance;
+   // At arm's length Rapier can miss a nearly axis-aligned capsule ray
+   // even with the endpoint inside CJ. Keep any closer obstruction.
    const visible=targetBody?unobstructed||hit.collider.parent()?.handle===targetBody.handle:
-    foe?unobstructed:hit?.collider.handle===this.sim.playerCollider.handle;
+    foe?unobstructed:hit?.collider.handle===this.sim.playerCollider.handle||
+     unobstructed&&this.sim.playerBody.isEnabled()&&this.sim.playerCollider.isEnabled()&&this.sim.playerCollider.containsPoint(aim);
    // Only an explicit vehicle target is a vehicle lock. The ride used in
    // the visibility test does not replace a pedestrian targeted by name.
    return {eye,aim,offset,distance,visible,targetHandle:vehicleBody?.handle??foe?.body.handle};
@@ -9553,6 +9646,7 @@ export class WorldPedestrians {
      this.cancelTrainBoarding(p.trainBoarding.train,p);
     // The controller integrates gravity and landing damage itself, even on a disabled
     // Rapier body. Preserve its pose and tasks while the supporting area is unloaded.
+    if(p.meleeControl&&(p.outsideArea||p.collisionWait||p.climb||p.down>0||p.health<=0))this.stopFightingControl(p);
     if(p.outsideArea)continue;
     // Damage can replace the clip without ending the script's outer
     // order. On recovery, seek the live door again from the new position.
@@ -10664,6 +10758,7 @@ export class WorldPedestrians {
    const carMeleeOrder=vehicleTask?.melee?vehicleTask:undefined;
    if(carMeleeOrder?.face&&p.health>0&&p.down===0)this.stepCarBrawl(p,carMeleeOrder,carMeleeOrder.face,dt);
    const canSeekInCombat=this.canSeekInCombat(p);
+   let controlledFight=false;
    // Street retaliation: victims trade punches or melee swings with their enemy (CTaskComplexFight).
    // Crew share the player's enemies; everyone else answers the player.
    if(!activeGuard&&!killTaskPaused&&!carMeleeOrder&&!p.officer&&p.retaliate>0&&p.health>0&&p.down===0&&!p.evade&&!p.pistolWhip&&(gunFoe||this.sim.player.health>0)){
@@ -10682,8 +10777,9 @@ export class WorldPedestrians {
      if(!foe&&!gunEngaged&&this.sim.player.swimming){p.fight=undefined;this.stepShoreTaunt(p,dx,dz,dt);}
      else{
       p.taunt=undefined;
-      if(gunEngaged)p.fight=undefined;
-      else if(p.fight||p.frozen||p.flags?.stayInSamePlace||Math.hypot(dx,dz)<=MELEE_SEEK_REACH)this.stepBrawl(p,foe,dt);
+      // Pausing gunfire does not turn an armed task into a fistfight.
+      if(gunEngaged||this.holdsGun(p))p.fight=undefined;
+      else controlledFight=this.controlBrawl(p,foe,dt);
      }
      }
    }
@@ -10786,7 +10882,8 @@ export class WorldPedestrians {
         ({dx,dz}=this.seekStep(p,chase,dt));
         const inRange=Math.hypot(offset.x,offset.z)<=MELEE_SEEK_REACH;
         policeSpeed=(visible?!inRange:Math.hypot(dx,dz)>MELEE_SEEK_REACH)?p.runSpeed:0;
-        if(onFoot&&(inRange||p.fight)&&(p.copWeapon==='nightstick'?this.stepNightstick(p,visible,dt):visible&&this.stepBrawl(p,undefined,dt)))policeSpeed=0;
+        if(onFoot&&visible)controlledFight=this.controlBrawl(p,undefined,dt,p.copWeapon==='nightstick');
+        if(controlledFight&&p.fight)policeSpeed=0;
        }else{
         p.fight=undefined;
         const fight=p.gunFight??={shooting:false,lastAttack:-Infinity},range=p.weapon?.info.targetRange??12;
@@ -10946,6 +11043,7 @@ export class WorldPedestrians {
       orderSpeed=0;
      }
     }
+    if(p.meleeControl&&!controlledFight)this.stopFightingControl(p);
     const length0=Math.hypot(dx,dz);
     if(!p.walkRound&&!p.walkRoundObject&&p.blocked>.3&&p.down===0&&length0>.01){const slide=sidestepDirection(dx/length0,dz/length0,p.id%2?1:-1);dx=slide.x*length0;dz=slide.z*length0;}
      const retaliating=!carMeleeOrder&&!p.officer&&p.retaliate>0&&p.health>0&&p.down===0&&(!p.follow||(p.foe?.health??0)>0)&&p.taunt===undefined;
@@ -10978,7 +11076,7 @@ export class WorldPedestrians {
      const x=at.x-state.position.x,z=at.z-state.position.z;
      if(x||z)state.heading=turnToward(previousHeading,Math.atan2(x,z),dt,p.headingChange);
     }
-   }else if(!gunHeading&&length>.01&&p.down===0&&(speed>.05||p.officer&&!!this.law?.level)){
+   }else if(!controlledFight&&!gunHeading&&length>.01&&p.down===0&&(speed>.05||p.officer&&!!this.law?.level)){
     let delta=Math.atan2(dx,dz)-state.heading;while(delta>Math.PI)delta-=2*Math.PI;while(delta<-Math.PI)delta+=2*Math.PI;
     const turn=p.headingChange*Math.PI/180*50*dt;state.heading+=Math.max(-turn,Math.min(turn,delta));
    }
@@ -10987,6 +11085,11 @@ export class WorldPedestrians {
    const controls={x:gunMoveControl?gunSide:0,y:gunMoveControl?-gunY:speed>.05?-1:0,cameraYaw:state.heading,walk:target<=p.walkSpeed,sprint:target>=(p.runSpeed+p.sprintSpeed)/2,jump:false,gunMove:gunMoveControl,duck};
    const hitShift=gettingHit&&p.down===0&&!p.air&&!p.drowning?p.view.hitForwardShift(dt):undefined;
    const strikeStep=!gettingHit&&p.down===0&&!p.air&&!p.drowning?p.view.meleeForwardStep(dt):undefined;
+   const shuffle=controlledFight&&p.view.fightShuffle;
+   if(shuffle){
+    const motion=p.view.fightShuffleStep(dt,p.meleeControl?.shuffleClip==='fightsh_fwd');
+    if(motion&&canSeekInCombat&&!p.air&&!p.drowning)p.animShift=pedReactionMotion(motion,state.heading);
+   }
    // A locked root axis moves the ped through the ordinary collision
    // controller. SYN5 checks the position reached by RYD_DIE_PT1.
    const anim=p.order;
@@ -11055,7 +11158,7 @@ export class WorldPedestrians {
    // over it, through the road (the get-up waits for the car instead, CTaskSimpleGetUp).
    const forward=hitShift??strikeStep?.forward;
    const shift=forward===undefined?(gettingHit?undefined:p.animShift):pedReactionMotion({x:0,y:forward},state.heading);
-   const stride=duck?0:strikeStep?speed*dt*strikeStep.strideWeight:speed*dt;
+   const stride=duck||shuffle?0:strikeStep?speed*dt*strikeStep.strideWeight:speed*dt;
    p.animShift=undefined;
    // A frozen ped's move speed is reset rather than applied, whatever fed it: the shoves it takes, its clips' root
    // motion and the controller's own push out of whatever it overlaps leave it where it stands (CRASH1's girl, frozen at
@@ -11514,6 +11617,7 @@ export class WorldPedestrians {
    if(!point)break;
    // WarpGangWithPlayer flushes immediately after teleport (0x3eab30). A rider cannot follow the old rope back.
    if(p.order?.kind==='abseil')this.clearTasks(p);
+   if(p.meleeControl)this.stopFightingControl(p);
    const state=p.actor.player;state.position={...point};state.previous={...point};state.speed=0;state.heading=Math.atan2(at.x-point.x,at.z-point.z);
    p.pendingPedPlacement=undefined;if(p.collisionWait?.groundPending)p.collisionWait=undefined;
    p.body.setTranslation({x:point.x,y:point.y+.9,z:point.z},true);p.body.setNextKinematicTranslation({x:point.x,y:point.y+.9,z:point.z});p.collider.setTranslation({x:point.x,y:point.y+.9,z:point.z});

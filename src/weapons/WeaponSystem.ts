@@ -623,7 +623,7 @@ export class WeaponSystem {
  }
  /** Native FX (effects.fxp); the sphere effects remain as the fallback while it loads or when it is unavailable. */
  fx?:WeaponFxHost;
-  constructor(readonly sim:Simulation,private pedestrians:()=>({damageCollider(handle:number,damage:number,direction:{x:number;z:number},kind?:DamageKind,hit?:{weapon?:number;point?:Vec3;piece?:number;noSource?:boolean;byPlayer?:boolean;sourcePed?:Pedestrian;aimed?:boolean}):boolean|PedestrianVictim}&Pick<WorldPedestrians,'targets'|'frighten'>&Partial<Pick<WorldPedestrians,'stealthTarget'|'stealthKill'|'gunShot'|'mountedGunShot'|'pedPosition'|'scanPeds'|'projectilePedSource'|'projectilePedOrigin'|'bulletLine'|'bulletImpact'|'bodyHandles'|'trainsSkill'|'instantHitRound'|'driveByAimCandidates'|'groundMeleeTarget'|'standingMeleeHeading'|'canPistolWhip'|'meleePedContacts'>>)|undefined,private fleet:()=>(Pick<WorldFleet,'cars'|'boats'>&Partial<Pick<WorldFleet,'planes'|'bikes'|'trains'|'useDetonator'|'vehicleSlot'>>)|undefined){}
+  constructor(readonly sim:Simulation,private pedestrians:()=>({damageCollider(handle:number,damage:number,direction:{x:number;z:number},kind?:DamageKind,hit?:{weapon?:number;point?:Vec3;piece?:number;noSource?:boolean;byPlayer?:boolean;sourcePed?:Pedestrian;aimed?:boolean}):boolean|PedestrianVictim}&Pick<WorldPedestrians,'targets'|'frighten'>&Partial<Pick<WorldPedestrians,'stealthTarget'|'stealthKill'|'gunShot'|'mountedGunShot'|'pedPosition'|'scanPeds'|'projectilePedSource'|'projectilePedOrigin'|'bulletLine'|'bulletImpact'|'bodyHandles'|'trainsSkill'|'instantHitRound'|'driveByAimCandidates'|'groundMeleeTarget'|'standingMeleeHeading'|'canPistolWhip'|'meleePedContacts'|'tryPedMeleeBlock'>>)|undefined,private fleet:()=>(Pick<WorldFleet,'cars'|'boats'>&Partial<Pick<WorldFleet,'planes'|'bikes'|'trains'|'useDetonator'|'vehicleSlot'>>)|undefined){}
  installNative(data:NativeWeaponData){this.inventory.installNative(data);}
  get native(){return this.inventory.native;}
  /** AddProjectile (Android 0x6f78a8) reuses the first free slot. Update and detonation visit slots in order. */
@@ -2333,6 +2333,7 @@ export class WeaponSystem {
   const origin={x:p.x,y:-p.z,z:p.y+PED_ORIGIN_HEIGHT};
   if(!contacts.length)this.onMeleeNoise?.(40,origin);
   for(const {handle,point} of contacts){
+   if(crowd?.tryPedMeleeBlock?.(handle,s.whip?'PISTOL_WHIP':s.combo,s.move,s.weapon))continue;
    this.onMeleeNoise?.(55,origin);
    if(this.damage(handle,s.damage,direction,false,'melee',{weapon:s.weapon,point,piece:PED_PIECE.torso,fight,pistolWhip:s.whip})){
     this.onSound?.('impact',s.whip?0:s.weapon,point);this.effect('impact',point);

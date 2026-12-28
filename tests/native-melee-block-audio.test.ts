@@ -46,6 +46,13 @@ test.each([
  }
 });
 
+test('a blocked player swing follows CJ on the player ped audio entity',()=>{
+ const {engine,playing}=fixture();
+ engine.meleeBlock('player',origin,'UNARMED',0,0);
+ engine.manager.service(0);
+ expect(playing().map(s=>s.currPos)).toEqual([{x:9,y:2,z:5},{x:9,y:2,z:5}]);
+});
+
 test('the attacker owns the impact and it moves with them, independently of CJ',()=>{
  const {engine,attacker,playing}=fixture(.99999);
  const next={x:2,y:3,z:2};

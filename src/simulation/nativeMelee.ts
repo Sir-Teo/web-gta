@@ -84,8 +84,8 @@ export const MELEE_SWING_CLIPS:Record<string,MeleeSwingClips>={
  UNARMED_4:{...swing('FightD_1','FightD_2','FightD_3','FightD_G','FightD_M','HitD'),file:'fight_d'},
  BBALLBAT:swing('Bat_1','Bat_2','Bat_3','Bat_4','BAT_PART','Bat_Hit'),
  GOLFCLUB:swing('Bat_1','Bat_2','Bat_3','Bat_4','BAT_PART','Bat_Hit'),
- KNIFE:swing('knife_1','knife_2','knife_3','knife_G','knife_part','knife_hit'),
- SWORD:swing('sword_1','sword_2','sword_3','sword_4','sword_part','sword_Hit'),
+ KNIFE:{...swing('knife_1','knife_2','knife_3','knife_G','knife_part','knife_hit'),file:'knife'},
+ SWORD:{...swing('sword_1','sword_2','sword_3','sword_4','sword_part','sword_Hit'),file:'sword'},
  CHAINSAW:swing('CSaw_1','CSaw_2','CSaw_3','CSaw_G','CSaw_Part','CSaw_Hit'),
  DILDO:swing('Dildo_1','Dildo_2','Dildo_3','Dildo_G','Dildo_1','Dildo_Hit'),
  FLOWERS:{...swing('Flower_attack','Flower_attack','Flower_attack','Flower_attack','Flower_attack','Flower_hit'),hits:['Flower_hit','Flower_hit','Flower_hit']},
@@ -97,6 +97,15 @@ export type MeleeSwing={kind:'attack';stage:0|1|2}|{kind:'ground'}|{kind:'moving
  * FALL_1 (1), FALL_2 (2) and FALL_3 (4), the combo moves whose hit knocks the victim
  * down; then FALL_RUN, BLOCK and OWN_IDLE; then NOFALL_1..3. */
 export const MELEE_COMBO_FLAGS:Record<string,number>={UNARMED:0x60f,UNARMED_2:0x64f,UNARMED_3:0x64f,UNARMED_4:0x264f,BBALLBAT:0x64f,KNIFE:0x64f,GOLFCLUB:0x00f,SWORD:0x64f,CHAINSAW:0x44f,DILDO:0x607,FLOWERS:0x00};
+/** Android GetAvailableComboSet (0x611554) and StartAnim (0x611bb0):
+ * ID 223 is slot 9 of the chosen group. OWN_IDLE is independent of BLOCK. */
+const MELEE_IDLES:Record<string,string>={
+ UNARMED:'fightidle',UNARMED_2:'fightb_idle',UNARMED_3:'fightc_idle',UNARMED_4:'fightd_idle',
+ BBALLBAT:'bat_idle',KNIFE:'weapon_knifeidle',SWORD:'sword_idle',CHAINSAW:'idle_csaw',DILDO:'dildo_idle',
+};
+export function meleeIdleClip(combo:string):string{
+ return MELEE_COMBO_FLAGS[combo]&0x400?MELEE_IDLES[combo]??'fightidle':'fightidle';
+}
 /** ABLOCK (association slot 8). The combo's IFP can differ from the held
  * model's default pack, e.g. CANE uses SWORD and VIBE2 uses KNIFE. */
 const MELEE_BLOCKS:Record<string,{file:string;clip:string}>={

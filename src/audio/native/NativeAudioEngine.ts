@@ -165,7 +165,7 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
   * without a shot. */
  minigunSpin(){if(this.player)this.playerWeapon.addAudioEvent(AE_WEAPON.fireMinigunNoAmmo,38,this.player);}
  /** The player ped for weapon and footstep sounds (native position getter). */
- setPlayer(position:()=>NativeVec|undefined){this.player={position};this.playerPed=new NativePedAudio(this.manager,this.bank,this.random,e=>this.defaultVolume(e),{player:true,position});}
+ setPlayer(position:()=>NativeVec|undefined){this.player={position};this.playerPed=new NativePedAudio(this.manager,this.bank,this.random,e=>this.defaultVolume(e),{player:true,position},()=>this.speechClock());}
  /** CPed::DoFootLanded footsteps and TaskComplexInAirAndLand landings for the player. */
  footstep(move:'walk'|'run'|'sprint',ducking:boolean,surface:SurfaceAudioFlags|undefined){const [volume,speed]=nativeFootstepLevel(move,ducking);this.playerPed?.footstep(AE_PED.footstepLeft,volume,speed,surface);}
  /** A landing from FALL_FALL collapses (AE_PED_COLLAPSE_AFTER_FALL); any other is on the feet. */
@@ -240,7 +240,11 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
   const ped=this.pedAudio(key,position);ped.audio.pedHit(blocked,weapon);
  }
  /** Bind to the attacker's live ped position, with the reported origin as fallback. */
- meleeBlock(key:object,position:NativeVec,combo:string,move:number,weapon:number){
+ meleeBlock(key:object|'player',position:NativeVec,combo:string,move:number,weapon:number){
+  if(key==='player'){
+   if(this.player)this.playerPed?.meleeBlock(combo,move,weapon,this.player);
+   return;
+  }
   const ped=this.pedAudio(key,position);
   ped.audio.meleeBlock(combo,move,weapon,ped.voice);
  }

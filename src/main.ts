@@ -17,7 +17,7 @@ import {objectAttachmentsIgnore} from './simulation/nativeObjectIntersection';
 import {STAT_TOTAL_SHOPPING_BUDGET} from './engine/ScmShopping';
 import {ScmGarages,garageFootprint,isCarSprayable,STAT_VEHICLE_RESPRAYS,type StoredCar} from './engine/ScmGarages';
 import {giveScriptMeleeAttack} from './simulation/nativeMelee';
-import {padBlockHeld,PlayerMeleeBlock} from './simulation/playerMeleeBlock';
+import {padBlockHeld,MeleeBlock} from './simulation/meleeBlock';
 import {carBombEvents} from './vehicle/nativeCarBomb';
 import {restoreStoredParts,storedPlacement,storeVehicle} from './simulation/storedVehicles';
 import {unpackStoredPaintjob} from './vehicle/nativeVehicleRemap';
@@ -3450,7 +3450,7 @@ async function boot() {
   /** The model of the vehicle the player is in, and of the one whose radio is on. */
   let radioDriven:object|undefined,radioModel:number|undefined;
   const weapons=new WeaponSystem(sim,()=>pedestrians,()=>fleet);
-  const meleeBlock=new PlayerMeleeBlock();
+  const meleeBlock=new MeleeBlock();
   weapons.cameraPosition=()=>render.camera.position;
   weapons.playerInVehicle=()=>!!playerRide();
   weapons.npcSeatedShot=scriptDriveByWorld.seatedShot;

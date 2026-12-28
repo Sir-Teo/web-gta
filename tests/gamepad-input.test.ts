@@ -3,7 +3,7 @@ import {GamepadInput,LOOK_PIXELS_PER_SECOND,PAD,padCodes,padFamily} from '../src
 import {ScmPads} from '../src/engine/ScmPads';
 import {updateScriptPad} from '../src/input/nativePadState';
 import {Input} from '../src/input/Input';
-import {padBlockHeld} from '../src/simulation/playerMeleeBlock';
+import {padBlockHeld} from '../src/simulation/meleeBlock';
 /** A standard-mapping pad whose buttons and sticks the test sets. */
 function fakePad(){
  const pad={connected:true,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},()=>({pressed:false,value:0}))};

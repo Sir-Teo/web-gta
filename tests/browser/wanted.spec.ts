@@ -67,6 +67,9 @@ test('at one star a cop hits an unarmed suspect with the three-stage nightstick 
  crowd.limits=()=>({civilians:0,total:1});
  law.presence=(radius:number)=>crowd.policePresence({...sim.player.position,y:sim.player.position.y+1},radius);
  crowd.meleeRandom=()=>.25;
+ // At the officer's rate of 30 this roll requests another attack every 21 control ticks.
+ // Each request arrives after the hit but before its chain point (11→22, then 14→28).
+ crowd.meleeControlRandom=()=>.03;
  try{
  for(let i=0;i<200&&!crowd.snapshot().people.some((p:any)=>p.officer);i++){crowd.update(i*1600);await new Promise(r=>setTimeout(r,20));}
  const tick=()=>{law.tick(1/60);crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();};

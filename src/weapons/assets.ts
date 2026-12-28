@@ -1,4 +1,4 @@
-import {MELEE_MOVE_FLAG,MELEE_SWING_CLIPS,meleeBlockAnimation,playerMeleeMoves} from '../simulation/nativeMelee';
+import {MELEE_COMBO_FLAGS,MELEE_MOVE_FLAG,MELEE_SWING_CLIPS,meleeBlockAnimation,meleeIdleClip,playerMeleeMoves} from '../simulation/nativeMelee';
 import {openStaticWorld} from '../assets/staticWorldArchive';
 import {readModel,ModelReadCache} from '../assets/readModel';
 import {resolveTrackBones,type NativeAnimation} from '../assets/ifp';
@@ -42,12 +42,15 @@ export async function openWeaponAssets(base:string){
  const loadMelee=async(combo:string,defaultFile='')=>{
   const swings=MELEE_SWING_CLIPS[combo];if(!swings)return undefined;
   const file=swings.file??defaultFile;
-  const [attacks,hits,ground,moving]=await Promise.all([
+  // A reduced archive can include the cane's base swing but omit sword.ifp.
+  if(swings.file&&!entries.has(file+'.ifp'))return undefined;
+  const [attacks,hits,ground,moving,idle]=await Promise.all([
    Promise.all(swings.attacks.map(name=>clipFrom(file,name))),Promise.all(swings.hits.map(name=>clipFrom(file,name))),
    clipFrom(file,swings.ground),clipFrom(file,swings.moving),
+   MELEE_COMBO_FLAGS[combo]&0x400?clipFrom(file,meleeIdleClip(combo)):undefined,
   ]);
   if(!attacks.every((clip):clip is NativeAnimation=>!!clip))return undefined;
-  return {file,attacks,ground,moving,hits:hits.every((clip):clip is NativeAnimation=>!!clip)?hits:undefined};
+  return {file,attacks,ground,moving,...(idle?{idle}:{}),hits:hits.every((clip):clip is NativeAnimation=>!!clip)?hits:undefined};
  };
  const specialMoves=MELEE_MOVE_FLAG.ground|MELEE_MOVE_FLAG.moving;
  return {

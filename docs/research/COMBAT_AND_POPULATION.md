@@ -1183,7 +1183,7 @@ On foot with fists or a melee weapon, hold target and jump together
 buttons on the controller. CJ can raise his guard without locking onto
 a pedestrian. Attacking, backing away, sprinting or ducking takes priority.
 
-The [guard](../../src/simulation/playerMeleeBlock.ts) pauses its actual
+The [guard](../../src/simulation/meleeBlock.ts) pauses its actual
 animation at 6/30 s. At contact, `BeHitWhileBlocking` (0x6128fc) requires
 the paused pose, a compatible move and at least 0.3 m of forward separation
 along CJ's heading. The second kickboxing move cannot be blocked. A knife
@@ -1195,7 +1195,41 @@ resumes playback immediately. Standard fists and boxing can pause again
 at 11/30 s, returning to the original guard pose. A block prevents damage
 and the 55 dB event, while the [audible impact](../../tests/native-melee-block-audio.test.ts)
 uses the attacker's alternate hit sample with a −9 dB adjustment.
-The browser implements player defense. NPCs do not yet time their own guards.
+
+### NPC decisions in a fight
+
+The [fight controller](../../src/simulation/npcFightingControl.ts) follows
+the Android 2.11.311 library supplied with the project. These addresses
+come from static inspection. The tests exercise the browser simulation.
+
+* `KillPedOnFootMelee` (0x61c390, 0x61c668) starts control in striking
+  range, 1.6 m in three dimensions. An active controller can follow its
+  opponent out to 8 m. Changing opponents resets the timer and guard.
+* `FightingControl::ProcessPed` (0x61417c–0x614470) schedules attacks
+  using the actor's shooting rate, including `SET_CHAR_SHOOT_RATE`.
+  The default of 40 gives a first delay of 500–2500 ms. While waiting,
+  the chance to begin guarding on each eligible decision is 2% at that
+  rate. A successful roll requests 500–1999 ms of defense. An attack can
+  interrupt the guard. A new request after the hit frame allows a follow-up.
+  [Timing tests](../../tests/npc-fighting-control.test.ts) check the
+  random draws, byte conversion and rounding at the decision boundaries.
+* `CalcMoveCommand` (0x614520–0x6147ac) defers the deadline while the
+  fighter turns through an angle greater than 15 degrees. The five step
+  commands can replace a guard or a planned attack. Their animation
+  tracks move the actor through the [collision sweep](../../tests/npc-melee-shuffle.test.ts).
+  Command 10 uses the backward shuffle. The idle loop is independent
+  of the block animation, including for the chainsaw.
+* Each defender checks the live guard pose and angle after contact.
+  [CJ's frontal jab](../../tests/browser/npc-melee-block.spec.ts) and
+  [another NPC's punch or pistol whip](../../tests/npc-block-clips.test.ts)
+  resume a successful block without damage or a hearing event.
+  A blocked contact counts as a hit when deciding whether CJ missed.
+
+The browser samples decisions at 30 Hz and advances poses and collisions
+on physics steps. Exact Android scheduling and the sequence of random
+draws across unrelated tasks can differ. The initial approach still uses
+the browser's walking and running speeds. Vehicle attacks use separate
+control logic.
 
 ### Attacks and reactions
 
@@ -1208,7 +1242,7 @@ The browser implements player defense. NPCs do not yet time their own guards.
 - **Stealth takedowns.** `TestForStealthKill` rejects seated or crouching targets and checks that the head is at or above the root. The browser's crosshair selection requires a clear path to the target. `CTaskSimpleStealthKill::ProcessPed` reads the target's live position and brings CJ to one unit with local animation motion. An immediate task clear ends CJ's side of the sequence. The victim's first clip finishes before `ManageAnim` requests damage. A melee-proof victim plays the final clip and recovers without taking damage.
 - **Gun-butt strikes.** `RequirePistolWhip` checks the locked pedestrian or the nearby scanner within one unit and the frontal 60 degrees, using the pedestrian's animated head height. Both standing and ducking `PISTOL_WHIP` rows strike on frame 7. The iOS gun task calls `FightStrike` with that combo (`0x1003ada20–0x1003ada5c`), so contact is tested against the pedestrians in reach at that frame. With a live lock, CJ turns at his usual rate toward the target's current position (`0x1003ada6c–0x1003adab4`). The transition aborts aiming IK and waits for a reload already playing (`0x1003ad8a4–0x1003ad8e4`). The strike never fires the muzzle flash. Holding the trigger through recovery proceeds to gunfire. A fresh press after recovery can start another strike without spending a round.
 - **Gym moves.** `GIVE_MELEE_ATTACK_TO_CHAR` resets the previous style's mask when the style changes. Command 1 clears the extra moves, 2 through 5 grant the second strike, third strike, ground move and running move respectively, and 6 grants all four. The command handler and its jump table are at `0x1001fcb18–0x1001fcb50` and `0x1001fd054–0x1001fd0b4` in the iOS executable. Earlier browser saves stored the latest command, which now converts to its effective mask on load.
-- **NPC openers.** `ChooseAttackAI` (iOS `0x1003aa818–0x1003aa944`) samples once at the start of a fight. It chooses the third move above 0.8 when available, then checks for a ground target when the third move was unavailable or the roll was lower. Otherwise it chooses the second move above 0.5 when available, or the first. It applies the script move mask to the three gym styles. Against wanted CJ with more than 20 HP, a third move that carries `FALL_3` in the effective mask falls back to the first or second opener. Follow-up moves advance at the chain frame (`0x1003a9b00–0x1003a9cac`). In the browser, changing targets restarts the swing and the last move holds through its clip.
+- **NPC openers.** `ChooseAttackAI` (iOS `0x1003aa818–0x1003aa944`) samples once at the start of a fight. It chooses the third move above 0.8 when available, then checks for a ground target when the third move was unavailable or the roll was lower. Otherwise it chooses the second move above 0.5 when available, or the first. It applies the script move mask to the three gym styles. Against wanted CJ with more than 20 HP, a third move that carries `FALL_3` in the effective mask falls back to the first or second opener. Follow-up moves require another attack request and advance at the chain frame (`0x1003a9b00–0x1003a9cac`). In the browser, changing targets restarts the swing and the last move holds through its clip.
 - **Contact.** Player and NPC attacks on foot test the move's `START_LEVELS` offset and radius against the victim's animated collision spheres. `AMOVING` adds the attacker's displacement for the step. Extended hit levels get a second ped probe 1.5 strike radii farther forward (iOS `0x1003a9950–0x1003a99dc`, `0x1003aac64–0x1003aadc8`). A player swing can reach multiple overlapping peds. `FightHitPed` reads damage from the chosen move and skips damage to CJ during his get-up task (`0x1003ab310–0x1003ab458`). Street brawlers and nightstick officers use the one-unit separation from `CTaskComplexKillPedOnFootMelee::CreateSubTask` when closing on a target.
 - **Ground targeting.** For a named ped, `FindTargetOnGround` checks head height relative to the attacker, narrows the forward distance for a ducking target, and checks distance along the target's right and forward axes. A fall animation still playing delays the NPC's choice of ground attack (iOS `0x1003ac0dc–0x1003ac2b8`). The player's nearby search checks the frontal 60 degrees for candidates with a low head and includes corpses (`0x1003ac2d8–0x1003ac4ac`).
 - **Running and ground attacks.** Free running and sprinting use `AMOVING`. Walking and the aimed shuffle use the standing combo. `CTaskSimplePlayerOnFoot::ProcessPed` updates movement before processing the weapon. Releasing the movement input or switching to walking on the attack frame makes CJ use a standing move. A downed ped in reach takes `AGROUND`. When the current weapon or style lacks the selected special move, `ChooseAttackPlayer` uses the standard fist combo's corresponding animation and timing (`0x1003aa6a4–0x1003aa798`). The held weapon stays equipped.
@@ -1410,9 +1444,9 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
   the suspect to 4 units.
 - The nightstick uses weapon.dat's `BBALLBAT` combo. Its melee.dat FLAGS
   (0x64f) set `FALL_3`, so the third swing knocks the victim down.
-  `CTaskSimpleFight` is mostly a retail stub, so the browser swings on the
-  melee.dat hit frames, chains on the chain frames while the player stays in
-  reach, and scales the move damage by the cop's pedstats attack.
+  The officer uses the melee.dat hit frames and scales the move damage
+  by the cop's pedstats attack. A fresh attack request between contact
+  and the chain point can continue the combo while CJ stays in reach.
 - `CPlayerInfo::ArrestPlayer` keeps the wanted level, which sets the busted fee,
   until resurrection clears it.
 
@@ -1421,8 +1455,8 @@ surrender for 1.2 s, and cleared the wanted level at once. Neither exists in
 the original game, and both are removed.
 
 The [upright-car path](NATIVE_ARREST_TASK.md#upright-car-arrest-in-the-browser)
-now runs alongside the on-foot path. The cop's fight idle, blocking and the
-gap between combos are still browser choices.
+now runs alongside the on-foot path. The cop's nightstick uses the
+[shared melee controller](#npc-decisions-in-a-fight) and the bat stance.
 
 ## Guns aimed at pedestrians
 

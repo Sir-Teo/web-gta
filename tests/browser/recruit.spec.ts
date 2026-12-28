@@ -63,8 +63,10 @@ test('Grove crew recruitment follows, fights and disbands',async({page})=>{
    const back=homie();
    out.cameBack=back?Math.hypot(back.position.x-sim.player.position.x,back.position.z-sim.player.position.z):null;
    crowd.meleeRandom=()=>.25;
-    law.setLevel(1);
-    const officer=await crowd.spawnOfficer('lapd1',22,{x:sim.player.position.x+4,y:sim.player.position.y,z:sim.player.position.z},-Math.PI/2);
+   // Pick short attack intervals without rolling a guard for either the officer or the recruit.
+   crowd.meleeControlRandom=()=>.03;
+   law.setLevel(1);
+   const officer=await crowd.spawnOfficer('lapd1',22,{x:sim.player.position.x+4,y:sim.player.position.y,z:sim.player.position.z},-Math.PI/2);
    if(officer===false)throw new Error('Could not create the pursuit officer');
    let bloodied=false;
    for(let i=0;i<1500&&!bloodied;i++){if(i%60===0)sim.player.health=100;tick();bloodied=crowd.snapshot().people.some((p:any)=>p.officer&&p.health<100);}

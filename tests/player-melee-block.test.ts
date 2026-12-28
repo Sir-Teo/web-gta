@@ -1,10 +1,10 @@
 import {expect,test} from 'vitest';
-import {canBlockMove,PlayerMeleeBlock} from '../src/simulation/playerMeleeBlock';
+import {canBlockMove,MeleeBlock} from '../src/simulation/meleeBlock';
 
 const player={position:{x:1,z:2},heading:0},front={x:1,z:3};
 
 function fixture(combo='UNARMED',weapon=0){
- const guard=new PlayerMeleeBlock();
+ const guard=new MeleeBlock();
  const view={
   meleeReaction:undefined as {name:string;time:number;stopped:boolean}|undefined,
   get reactionName(){return this.meleeReaction?.name;},

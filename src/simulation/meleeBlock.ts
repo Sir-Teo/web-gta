@@ -28,9 +28,11 @@ export function canBlockMove(defender:string,attack:string,move:number){
 const firstMark=6/30;
 /** Command 2 owns one live association. Use the animation's clock so an
  * interrupted, unloaded or scripted pose cannot confer protection. */
-export class PlayerMeleeBlock {
+export class MeleeBlock {
  private active?:{view:View;pose:NonNullable<View['meleeReaction']>;combo:string;weapon:number;duration:number;next:number};
  private idleMs=0;
+
+ get guarding(){return !!this.active&&this.active.view.meleeReaction===this.active.pose;}
 
  cancel(){
   const a=this.active;
@@ -38,7 +40,7 @@ export class PlayerMeleeBlock {
   this.active=undefined;this.idleMs=0;
  }
 
- step(view:View|undefined,weapon:number,requested:string|undefined,elapsedMs:number){
+ step(view:View|undefined,weapon:number,requested:string|undefined,untargetedMs=0){
   if(!view||!requested){this.cancel();return;}
   // A group without the BLOCK flag uses standard fists for this command.
   const combo=meleeBlockCombo(requested);
@@ -47,7 +49,7 @@ export class PlayerMeleeBlock {
    this.cancel();a=undefined;
   }
   // PlayerControlFighter ends an untargeted fight after two seconds.
-  this.idleMs+=elapsedMs;
+  this.idleMs+=untargetedMs;
   if(this.idleMs>=2000){this.cancel();return;}
   if(!a){
    if(view.reactionName)return;
@@ -67,13 +69,13 @@ export class PlayerMeleeBlock {
   }
  }
 
- hit(view:View|undefined,player:{position:Point;heading:number},attack:string,move:number,attacker:Point){
+ hit(view:View|undefined,defender:{position:Point;heading:number},attack:string,move:number,attacker:Point){
   const a=this.active;
   if(!a||a.view!==view||view.meleeReaction!==a.pose||!a.pose.stopped||a.pose.time>=a.duration||
      !canBlockMove(a.combo,attack,move))return false;
-  const dx=attacker.x-player.position.x,dz=attacker.z-player.position.z;
+  const dx=attacker.x-defender.position.x,dz=attacker.z-defender.position.z;
   // Forward distance in metres, without normalizing the offset.
-  if(Math.fround(dx*Math.sin(player.heading)+dz*Math.cos(player.heading))<Math.fround(.3))return false;
+  if(Math.fround(dx*Math.sin(defender.heading)+dz*Math.cos(defender.heading))<Math.fround(.3))return false;
   if(!view.setReactionPlaying(a.pose.name,true))return false;
   a.next=a.combo==='UNARMED'||a.combo==='UNARMED_2'?11/30:100/30;
   return true;
