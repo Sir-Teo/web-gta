@@ -515,6 +515,7 @@ import {ScriptCarMissions,TEMPACT,type ScriptCarTaskHandle,type ScriptVehicleTar
 import {EVENT,EVENT_PRIORITY,RELATIONSHIP,TASK,makeDecision,type SeatedVehicleEvent} from './ped/nativeDecisionMaker';
 import {NativeDriveTargetScan,type DriveTargetScanWorld} from './ped/nativeDriveTargetScan';
 import {PedScanIndex} from './simulation/PedScanIndex';
+import {blastObject} from './simulation/objectBlast';
 import {shootObject} from './simulation/objectGunfire';
 import {ScriptObjectViews} from './simulation/ScriptObjectViews';
 import {ScmEntityPending,ScmScenePending,UnsupportedScmCommand} from './engine/scmErrors';
@@ -580,7 +581,7 @@ import {NativeHornInput,NATIVE_SIREN_MODELS} from './audio/native/nativeHornInpu
 import {carCollider,worldColliderSurface} from './audio/native/worldCollisionAudio';
 import {SURFACE} from './audio/native/NativeCollisionAudio';
 import {nativeCollisionSurface} from './simulation/nativeWheelSurface';
-import {explosionDirection,explosionFalloff,explosionOnObject,explosionUnfreezes} from './combat/nativeExplosion';
+import {explosionFalloff,explosionUnfreezes,objectExplosionKick} from './combat/nativeExplosion';
 import {ANIM_ID,PED_PIECE,PEDMOVE,WEAPON,browserLocalDirection,computeDamageEventAnim,computeDeathAnim,damageSourceFight,isPartialShotHit,PISTOL_WHIP_HIT} from './combat/nativeDamageAnim';
 import {WindowsCrtRandom} from './core/WindowsCrtRandom';
 import {COL_DAMAGE_EFFECT,OBJECT_FX,pedHitsObject,newObjectState,objectTrainsSkill,objectDamage,objectDamagePlaysFx,meleeObjectPush,objectBreaksJustFaces,type NativeObjectState} from './simulation/nativeObjectDamage';
@@ -5483,14 +5484,14 @@ async function boot() {
   /** The last props removed by collisions, newest last, for the dev probe. */
   const smashedProps:{model:string;position:number[]}[]=[];
   /** OBJECT.DAT props a car can damage through CPhysical::ApplyCollision's static-object branch. */
-  const scenePropFor=(other:import('@dimforge/rapier3d-compat').Collider,shot=false):ReturnType<NonNullable<ScriptCar['propFor']>>=>{
+  const scenePropFor=(other:import('@dimforge/rapier3d-compat').Collider,allowConstrained=false):ReturnType<NonNullable<ScriptCar['propFor']>>=>{
     const scene=importedScene,source=scene?.sources.get(other.handle),record=source&&(localObjectDefs??resolvedObjectDefs)?.get(source.modelName.toLowerCase());
     if(!scene||!record)return undefined;
     const values=record.values,effect=values.collisionDamageEffect??0,uprootLimit=values.uprootLimit??0,mass=values.mass??99999;
     // Hinges have disabled move force. A loose-prop push sets linear
     // velocity explicitly and would carry the door away from its jamb.
     const response=values.specialCollisionResponse;
-    if((response===6||response===7||response===8)&&(!shot||!other.parent()?.isDynamic()))return undefined;
+    if((response===6||response===7||response===8)&&(!allowConstrained||!other.parent()?.isDynamic()))return undefined;
     // Neither damageable nor movable: an ordinary wall to ApplyCollision.
     if(!effect&&(mass>=99998||uprootLimit>=9999))return undefined;
     let state=propStates.get(other.handle);
@@ -6293,24 +6294,24 @@ async function boot() {
   render.shake=()=>mission?.runtime.game.camera.shakeLeft(gameTimeMs)??0;
   render.scriptShake=()=>mission?.runtime.game.camera.scriptShakeAt(gameTimeExact);
   weapons.onExplosion=(point,params,byPlayer)=>{
-    // The script's objects in the blast: ObjectDamage(WEAPON_EXPLOSION) from whoever set it off, 300 x falloff for
-    // one the blast frees and the falloff alone for one it leaves static. The record keeps the object in place.
+    const {force}=params;
     if(mission&&scriptObjectViews){
       const objects=mission.runtime.game.objects;
       for(const object of mission.scriptObjects()){
-        if(!object.usesCollision||!scriptObjectViews.bodyOf(object.handle))continue;
+        if(!object.usesCollision||!scriptObjectViews.bodyOf(object.handle)?.isEnabled())continue;
         const falloff=explosionFalloff(params.radius,Math.hypot(object.position.x-point.x,object.position.z-point.y,-object.position.y-point.z));if(!falloff)continue;
-        const values=objectDefValues(object.model),freed=!object.isStatic||explosionUnfreezes(params.force,values?.uprootLimit??0);
-        const pane=scriptObjectViews.glassWindow(object);
+        objects.tryToExplode(object);
+        if(object.proofs.explosion||!object.usesCollision)continue;
+        const values=objectDefValues(object.model),pane=scriptObjectViews.glassWindow(object);
         if(pane){
-          if(object.isStatic&&!object.proofs.explosion&&freed)blastWindow(pane,point);
+          if(object.isStatic&&explosionUnfreezes(force,values?.uprootLimit??0))blastWindow(pane,point);
           continue;
         }
-        objects.damage(object.handle,freed?300*falloff:falloff,51,byPlayer?'player':'other');
+        scriptObjectViews.blast(object,{origin:point,force,falloff},values,
+          damage=>objects.damage(object.handle,damage,51,byPlayer?'player':'other'));
       }
     }
     const scene=importedScene;if(!scene)return;
-    const fromNative=(v:{x:number;y:number;z:number})=>({x:v.x,y:v.z,z:-v.y});
     const seen=new Set<number>();
     for(const [handle,source] of [...scene.sources]){
       if(!source.placement)continue;
@@ -6329,31 +6330,18 @@ async function boot() {
         continue;
       }
       if(glassDummies.has(handle))continue;
-      const prop=scenePropFor(collider);if(!prop||prop.state.destroyed)continue;
+      const prop=scenePropFor(collider,true);if(!prop||prop.state.destroyed)continue;
       seen.add(body.handle);
-      // CObject::TryToExplode for causes-explosion props (petrol pumps), once.
       prop.tryToExplode?.();
+      if(prop.state.destroyed||prop.mass>=99998&&!prop.effect)continue;
       const hitPoint={x:at.x,y:at.y,z:at.z},up={x:0,y:1,z:0};
-      if(!body.isDynamic()){
-        // bar_barrier10 and bar_barrier12 (MI_FENCE, MI_FENCE2) always come loose.
-        const fence=/^bar_barrier1[02]$/i.test(source.modelName);
-        if(!fence&&!explosionUnfreezes(params.force,prop.uprootLimit)){
-          // Left static: ObjectDamage(min(1, 2 (radius - distance) / radius)).
-          prop.damaged({result:objectDamage(prop.state,falloff,prop.effect,prop.colDamageMultiplier),damage:falloff,point:hitPoint,normal:up});
-          continue;
-        }
-        if(!prop.uproot({x:0,y:0,z:0},{x:0,y:0,z:0},'explosion'))continue;
-      }
-      const v=body.linvel(),dir=explosionDirection(toNative(point),toNative(at));
-      const hit=explosionOnObject({falloff,force:params.force,direction:dir,mass:prop.mass,turnMass:prop.turnMass,moveSpeed:toNative({x:v.x/50,y:v.y/50,z:v.z/50}),boundRadius:scene.placementRadius(handle)??.5,disableCollisionForce:prop.mass>=99998});
-      if(hit.move&&body.isDynamic()){
-        const move=fromNative(hit.move);body.applyImpulse({x:move.x*50,y:move.y*50,z:move.z*50},true);
-        // ApplyTurnForce at half the bounding radius above the centre of mass.
-        const f=fromNative(hit.turn!.impulse),arm=fromNative(hit.turn!.arm);
-        body.applyTorqueImpulse({x:(arm.y*f.z-arm.z*f.y)*50,y:(arm.z*f.x-arm.x*f.z)*50,z:(arm.x*f.y-arm.y*f.x)*50},true);
-      }
-      if(prop.state.destroyed)continue;
-      prop.damaged({result:objectDamage(prop.state,hit.damage,prop.effect,prop.colDamageMultiplier),damage:hit.damage,point:hitPoint,normal:up});
+      blastObject({origin:point,force,falloff},{
+        model:source.modelName,isStatic:!body.isDynamic(),collisionForceDisabled:prop.mass>=99998,
+        mass:prop.mass,turnMass:prop.turnMass,uprootLimit:prop.uprootLimit,boundRadius:scene.placementRadius(handle)??0,
+        response:objectDefValues(source.modelName)?.specialCollisionResponse,
+        wake:()=>body.isDynamic()||prop.uproot({x:0,y:0,z:0},{x:0,y:0,z:0},'explosion')?body:undefined,
+        damage:damage=>prop.damaged({result:objectDamage(prop.state,damage,prop.effect,prop.colDamageMultiplier),damage,point:hitPoint,normal:up}),
+      });
     }
   };
   /** Streaming and the pause menu can hold the simulation independently. */
@@ -14770,10 +14758,11 @@ async function boot() {
                   breakWindow(pane,Math.fround(99999.9),[0,0,0],[x,y,z],false);
                   return true;
                 };
+                mission.runtime.game.objects.onExplosion=({position:p})=>weapons.objectExplosion({x:p.x,y:p.z,z:-p.y});
                 // CObjectData::SetObjectData reads the OBJECT.DAT row by the model's DFF name.
                 mission.runtime.game.objects.objectInfo=model=>{
                   const name=typeof model==='number'?scriptPickupModels?.byId.get(model)?.model:model,values=name?(localObjectDefs??resolvedObjectDefs)?.get(name.toLowerCase())?.values:undefined;
-                  return values&&{colDamageEffect:values.collisionDamageEffect??0,colDamageMultiplier:values.collisionDamageMultiplier??1,smashMultiplier:values.smashMultiplier??1,mass:values.mass??99999,specialCollisionResponse:values.specialCollisionResponse};
+                  return values&&{colDamageEffect:values.collisionDamageEffect??0,colDamageMultiplier:values.collisionDamageMultiplier??1,smashMultiplier:values.smashMultiplier??1,mass:values.mass??99999,specialCollisionResponse:values.specialCollisionResponse,causesExplosion:values.causesExplosion};
                 };
                 // A clump model (the IDE's anim and hier sections, and the vehicles, peds and weapons) takes an animation;
                 // an atomic one (objs, tobj) does not. An unknown model is let through.

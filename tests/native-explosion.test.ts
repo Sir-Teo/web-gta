@@ -32,6 +32,66 @@ describe('CExplosion::AddExplosion parameters',()=>{
  });
 });
 
+describe('CObject::Explode',()=>{
+ function setup(){
+  const weapons=new WeaponSystem({playerProofs:{explosion:true}} as ConstructorParameters<typeof WeaponSystem>[0],()=>undefined,()=>undefined);
+  const blast=vi.fn(),sound=vi.fn(),fires=vi.fn();
+  weapons.onExplosion=blast;weapons.onSound=sound;weapons['explosionFires']=fires;
+  return {weapons,slots:weapons.explosionSlots,blast,sound,fires};
+ }
+ it('starts the sound and ignition now, then delivers the player blast once after 100 game ms at the original point',()=>{
+  const {weapons,slots,blast,sound,fires}=setup();
+  const prop={x:1,y:2,z:-3},at={x:1,y:2.5,z:-3},native={x:1,y:3,z:2.5};
+  weapons.objectExplosion(prop);
+  prop.x=500;
+  expect(slots.inArea(EXPLOSION.object,native,native)).toBe(true);
+  expect(sound).toHaveBeenCalledExactlyOnceWith('explosion',0,at);
+  expect(fires).toHaveBeenCalledExactlyOnceWith(at,false,'player');
+  expect(blast).not.toHaveBeenCalled();
+  slots.update(100,1/30,true,3);
+  slots.update(116,1/60,false,3);
+  expect(blast).not.toHaveBeenCalled();
+  slots.update(133,1/30,true,5);
+  expect(blast).toHaveBeenCalledExactlyOnceWith(at,explosionParams(EXPLOSION.object),true);
+  expect(slots.pointLights).toHaveLength(0);
+  slots.update(849,1/30,true,7);
+  expect(slots.count).toBe(1);
+  expect(slots.pointLights).toHaveLength(1);
+  slots.update(850,1/60,false);
+  expect(slots.count).toBe(0);
+  expect(blast).toHaveBeenCalledOnce();
+ });
+ it('arms a second barrel from the first blast with its own deadline',()=>{
+  const {weapons,slots,blast,sound}=setup();
+  const advance=(now:number)=>{weapons['nowMs']=now;slots.update(now,1/30);};
+  blast.mockImplementationOnce(()=>weapons.objectExplosion({x:1,y:0,z:0}));
+  weapons.objectExplosion({x:0,y:0,z:0});
+  advance(133);
+  expect(slots.count).toBe(2);
+  expect(sound).toHaveBeenCalledTimes(2);
+  expect(blast).toHaveBeenCalledOnce();
+  advance(233);
+  expect(blast).toHaveBeenCalledOnce();
+  advance(266);
+  expect(blast).toHaveBeenNthCalledWith(2,{x:1,y:.5,z:0},explosionParams(EXPLOSION.object),true);
+  advance(1000);
+  expect(blast).toHaveBeenCalledTimes(2);
+ });
+ it('cancels pending pushes with their slots and leaves script ADD_EXPLOSION type 9 immediate and unowned',()=>{
+  const {weapons,slots,blast}=setup();
+  const at={x:0,y:1,z:0};
+  weapons.objectExplosion(at);
+  slots.removeInArea({x:0,y:0,z:1.5},.1);
+  expect(slots.count).toBe(0);
+  weapons.objectExplosion(at);
+  slots.clear();
+  slots.update(150,1/30);
+  expect(blast).not.toHaveBeenCalled();
+  weapons.debugExplosion(at,EXPLOSION.object);
+  expect(blast).toHaveBeenCalledExactlyOnceWith(at,explosionParams(EXPLOSION.object),false);
+ });
+});
+
 describe('CWorld::TriggerExplosionSectorList',()=>{
  it('is at full strength inside half the radius and fades to nothing at its edge',()=>{
   expect(explosionFalloff(9,2)).toBe(1);expect(explosionFalloff(9,6.75)).toBeCloseTo(.5,9);expect(explosionFalloff(9,9)).toBe(0);

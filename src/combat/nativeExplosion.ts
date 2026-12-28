@@ -1,6 +1,6 @@
 /* CExplosion::AddExplosion and CWorld::TriggerExplosionSectorList, pinned gta-reversed
  * 0076f9017b4aeef7433957ac2bd8b6988e9df166 (Explosion.cpp, World.cpp). An explosion
- * applies its damage and push once, when it is added, to every vehicle, ped and object
+ * applies its damage and push once, immediately or after its delay, to every vehicle, ped and object
  * whose position lies inside its radius. There is no line-of-sight test. The field the
  * source calls m_fVisibleDistance is the blast force. Native units: mass, units per
  * 1/50 s frame, Z up. */
@@ -51,7 +51,7 @@ function explosionPointLight(type:number,at:V3):EntityPointLight|undefined{
  if(bit&0x38d)return {position:[at.x,at.y,at.z],radius:20,color:[1,1,.5]};
  if(bit&0x70)return {position:[at.x,at.y,at.z],radius:15,color:[1,Math.fround(.7),.5]};
 }
-type ExplosionSlot={type:number;position:V3;expireMs:number;delayUntil?:number;update?:(dt:number)=>void;light?:EntityPointLight};
+type ExplosionSlot={type:number;position:V3;expireMs:number;delayUntil?:number;onTrigger?:()=>void;update?:(dt:number)=>void;light?:EntityPointLight};
 // CTimer's integer milliseconds, allowing for accumulated fractional physics steps.
 const gameMs=(now:number)=>Math.floor(now+1e-6);
 /** CExplosion::aExplosions: sixteen slots. AddExplosion takes the first inactive one (GetFree) and makes nothing when
@@ -85,7 +85,13 @@ export class NativeExplosionSlots {
   for(let i=0,end=this.active.length;i<end&&i<this.active.length;i++){
    const slot=this.active[i];
    if(slot.delayUntil!==undefined){
-    if(gameFrameDue&&gameMs(nowMs)>slot.delayUntil)slot.delayUntil=undefined;
+    // Android 0x6f6a7c–d0 clears the deadline before TriggerExplosion.
+    // No light or propagation on the frame that delivers the delayed blast.
+    if(gameFrameDue&&gameMs(nowMs)>slot.delayUntil){
+     slot.delayUntil=undefined;
+     const trigger=slot.onTrigger;slot.onTrigger=undefined;
+     trigger?.();
+    }
     continue;
    }
    if(gameFrameDue&&(frame&1)&&slot.light)this.pointLights.push(slot.light);
@@ -103,7 +109,7 @@ export class NativeExplosionSlots {
   const now=Math.fround(gameMs(nowMs));
   for(let i=this.active.length-1;i>=0;i--){
    const slot=this.active[i],molotov=slot.type===EXPLOSION.molotov;
-   if(molotov&&!includePending&&slot.update)continue;
+   if(!includePending&&(molotov&&slot.update||slot.onTrigger))continue;
    if(now>=slot.expireMs){
     if(!includePending&&slot.light&&slot.delayUntil===undefined&&this.finalLights.length<NativeExplosionSlots.SIZE)
      this.finalLights.push({position:slot.position,light:slot.light});
@@ -116,11 +122,11 @@ export class NativeExplosionSlots {
   return this.active.length<NativeExplosionSlots.SIZE;
  }
  /** AddExplosion's slot: false when none is free, and the explosion is not made. */
- add(type:number,position:V3,nowMs:number,lifetimeMs=0,update?:(dt:number)=>void){
+ add(type:number,position:V3,nowMs:number,lifetimeMs=0,update?:(dt:number)=>void,onTrigger?:()=>void){
   if(!this.hasCapacity(nowMs))return false;
   const start=gameMs(nowMs)+lifetimeMs;
   const deadline=start+explosionParams(type).durationMs;
-  this.active.push({type,position:{...position},expireMs:Math.fround(deadline),delayUntil:lifetimeMs>0?start:undefined,update,light:explosionPointLight(type,position)});
+  this.active.push({type,position:{...position},expireMs:Math.fround(deadline),delayUntil:lifetimeMs>0?start:undefined,onTrigger:lifetimeMs>0?onTrigger:undefined,update,light:explosionPointLight(type,position)});
   return true;
  }
  /** TestForExplosionInArea: an active explosion of the type (or of any, for EXPLOSION_UNDEFINED) at a point within the
@@ -151,6 +157,13 @@ export function explosionOnPed(o:{falloff:number;force:number;direction:V3;mass?
  return {impulse,damage:250*o.falloff};
 }
 
+/** CObject::Explode 0x53c3b4–408. Native axes in metres per second.
+ * Each lateral component uses the low byte of a separate random draw. */
+export function objectExplosionKick(random=Math.random){
+ const side=()=>(Math.floor(random()*256)-128)*.01;
+ return {x:side(),y:side(),z:25};
+}
+
 /** The object branch for an unfrozen object: ApplyMoveForce, ApplyTurnForce about half its
  * bounding radius above its centre of mass, and ObjectDamage(300 x falloff). */
 export function explosionOnObject(o:{falloff:number;force:number;direction:V3;mass:number;turnMass:number;moveSpeed:V3;boundRadius:number;disableCollisionForce?:boolean}){
@@ -168,7 +181,7 @@ export function explosionOnObject(o:{falloff:number;force:number;direction:V3;ma
 }
 
 /** A static object inside the blast: TriggerExplosionSectorList unfreezes it when the force
- * exceeds its uproot limit; one left static only takes ObjectDamage(falloff). */
+ * exceeds its uproot limit. Android 0x4cc164–190 still calls ObjectDamage(300 × falloff) if left static. */
 export function explosionUnfreezes(force:number,uprootLimit:number){return force>uprootLimit;}
 
 /** The vehicle branch: InflictDamage(1100 x falloff x damage percentage), and ApplyTurnForce

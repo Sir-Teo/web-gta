@@ -2,6 +2,7 @@ import type {GlassState} from '../simulation/nativeGlass';
 import {NativePoolSlots} from './NativePoolSlots';
 import {SHARED_AREA} from './areaCode';
 import {requireAsset} from '../assets/binary';
+import {objectExplosionKick} from '../combat/nativeExplosion';
 import {physicalCanBeDamaged} from '../combat/nativePhysicalProofs';
 import {applyObjectDamageHealth,objectBreaksJustFaces,OBJECT_EFFECT_THRESHOLD} from '../simulation/nativeObjectDamage';
 import {objectDetachMotion,type DetachBasis,type DetachVector} from './nativeObjectDetach';
@@ -34,7 +35,7 @@ export const DEFAULT_OBJECT_HEALTH=1000;
 const EFFECT_CHANGE_MODEL=1,EFFECT_CHANGE_THEN_SMASH=21,EFFECT_BREAKABLE=200,EFFECT_BREAKABLE_REMOVED=202;
 /** What CObjectData::SetObjectData copies from a model's OBJECT.DAT row; a model without one gets the default
  * object info (a multiplier of one, no effect) and 99999 of mass. */
-export interface ScmObjectInfo {colDamageEffect:number;colDamageMultiplier:number;smashMultiplier:number;mass:number;specialCollisionResponse?:number}
+export interface ScmObjectInfo {colDamageEffect:number;colDamageMultiplier:number;smashMultiplier:number;mass:number;specialCollisionResponse?:number;causesExplosion?:number}
 /** Who did the damage, as far as ObjectDamage asks: the player's ped or vehicle pass bInvulnerable. */
 export type ScmObjectDamager='player'|'playerVehicle'|'vehicle'|'other'|undefined;
 /** What ObjectDamage did: bWasDestroyed, whether the object lost its collision and was hidden, whether its model
@@ -119,6 +120,8 @@ export interface ScmObject {
  collisionForceDisabled?:boolean;
  /** Heavy models start with gravity off. 0550 and 0906 leave that bit alone. */
  gravityDisabled?:boolean;
+ /** Set before registering a secondary blast, even if all explosion slots are full. */
+ exploded?:boolean;
  dontApplySpeed:boolean;
  /** CEntity::m_bIsStatic, the inverse of what SET_OBJECT_DYNAMIC asks for. */
  isStatic:boolean;
@@ -198,6 +201,26 @@ export class ScmObjects {
  /** Release streamed placements before saved objects can reuse their handles. */
  beforeRestore?:()=>void;
  onRemove?:(object:ScmObject)=>void;
+ onExplosion?:(object:ScmObject)=>void;
+ /** CObject::TryToExplode (0x53c1d0). An incoming blast checks this
+  * before proofs. Destruction also reaches it from ObjectDamage. */
+ tryToExplode(object:ScmObject){
+  if(object.exploded)return false;
+  const info=this.objectInfo?.(object.model);
+  if(!info?.causesExplosion)return false;
+  object.exploded=true;
+  this.onExplosion?.(object);
+  // A prop already smashed by a bullet still registers its explosion.
+  // Only a surviving prop can be broken or launched by this step.
+  if(!object.usesCollision)return true;
+  if(object.colDamageEffect===EFFECT_BREAKABLE||object.colDamageEffect===EFFECT_BREAKABLE_REMOVED){
+   this.damage(object.handle,10000,51,'other');
+  }else if(!(object.collisionForceDisabled??info.mass>=99998)&&!object.doorLocked&&!object.dontApplySpeed){
+   this.addToVelocity(object.handle,objectExplosionKick());
+   if(object.isStatic)this.setDynamic(object.handle,true);
+  }
+  return true;
+ }
  /** 0723 dispatches atomic glass to CGlass before setting the independent broken flag. */
  breakGlass?:(object:ScmObject)=>boolean;
  /** Automatic forklift and dumper attachments share the SCM parent
@@ -364,6 +387,7 @@ export class ScmObjects {
     out.broken={justFaces:objectBreaksJustFaces(damage,object.colDamageMultiplier,object.smashMultiplier)};smash();object.broken=true;this.broken.push({handle,justFaces:out.broken.justFaces});break;
   }
   if(!object.usesCollision&&!object.visible)object.health=0;
+  if(out.destroyed)this.tryToExplode(object);
   return out;
  }
  /** BREAK_OBJECT uses WindowRespondsToCollision on glass (Android 0x43a3ac–408).

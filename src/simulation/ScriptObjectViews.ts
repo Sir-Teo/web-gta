@@ -6,6 +6,7 @@ import type {ResidentModel} from '../assets/residentModels';
 import type {ScriptModel} from '../engine/ScmModelRequests';
 import {inArea} from '../engine/areaCode';
 import type {ObjectDataRecord} from '../assets/objectData';
+import {blastObject,type ObjectBlast} from './objectBlast';
 import {shootObject,type ObjectShot} from './objectGunfire';
 import {stepDoorHinge} from './doorHinge';
 import RAPIER from '@dimforge/rapier3d-compat';
@@ -279,7 +280,7 @@ export class ScriptObjectViews{
  objectForCollider(collider:number){return this.owners.get(collider);}
  /** The impact has already passed its damage effect, force flag and uproot tests.
   * A shot can also drive the existing door, pendulum or pool-ball constraints. */
- wakeForImpact(object:ScmObject,kind:'melee'|'shot'):RAPIER.RigidBody|undefined{
+ wakeForImpact(object:ScmObject,kind:'melee'|'shot'|'blast'):RAPIER.RigidBody|undefined{
   if(this.disposed||object.worldPlacement||object.interiorFixture||!object.usesCollision||object.attachedToEntity||
    object.carriedByRope||kind==='melee'&&(object.door||object.poolBall||object.hanging)||!ScriptObjectViews.moves({...object,isStatic:false}))return;
   const view=this.views.get(object.handle);
@@ -309,6 +310,19 @@ export class ScriptObjectViews{
     gunBreakMode:values?.gunBreakMode,smashMultiplier:object.smashMultiplier},
    wake:()=>pushed=this.wakeForImpact(object,'shot'),
   });
+  this.finishImpact(object,pushed);
+  return result;
+ }
+ blast(object:ScmObject,blast:ObjectBlast,values:ObjectDataRecord['values']|undefined,damage:(amount:number)=>void){
+  const body=blastObject(blast,{
+   model:object.model,isStatic:object.isStatic,collisionForceDisabled:object.collisionForceDisabled??(values?.mass??99999)>=99998,
+   mass:object.mass,turnMass:object.turnMass??values?.turnMass??object.mass,uprootLimit:values?.uprootLimit??0,
+   boundRadius:this.boundsRadius(object.handle)??0,response:values?.specialCollisionResponse,
+   wake:()=>this.wakeForImpact(object,'blast'),damage,
+  });
+  this.finishImpact(object,body);
+ }
+ private finishImpact(object:ScmObject,pushed?:RAPIER.RigidBody){
   const view=this.views.get(object.handle);
   if(view?.object===object&&view.physical?.body.isValid()){
    if(!object.usesCollision){
@@ -317,7 +331,6 @@ export class ScriptObjectViews{
     this.updateCollision(object,view);
    }else if(pushed&&view.dyn&&!object.isStatic)this.readSpeeds(object,view);
   }
-  return result;
  }
  /** Expose both speeds without advancing the hinge controller again. */
  private readSpeeds(object:ScmObject,view:NonNullable<ReturnType<ScriptObjectViews['views']['get']>>){
@@ -913,6 +926,14 @@ export class ScriptObjectViews{
    // is in their speed when it is averaged, before the rope takes it off, so the count of still frames starts again.
    d.still=still&&!object.attachedToEntity?d.still+1:0;
    if(d.still>10){object.isStatic=true;break;}
+   // ProcessControl 0x539f30–94 retires a surviving explosive prop
+   // without deleting its script handle, health or angular speed.
+   if(object.exploded&&object.visible&&Math.floor(Math.random()*32)===10){
+    object.visible=false;object.usesCollision=false;
+    object.gravityDisabled=true;object.proofs.explosion=true;
+    body.setLinvel({x:0,y:0,z:0},false);
+    this.updateCollision(object,view);
+   }
   }
   if(object.poolBall&&object.isStatic&&!body.isSleeping()){body.setLinvel({x:0,y:0,z:0},false);body.setAngvel({x:0,y:0,z:0},false);body.sleep();}
   const t=body.translation(),q=body.rotation();

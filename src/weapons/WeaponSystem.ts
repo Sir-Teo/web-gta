@@ -767,7 +767,7 @@ export class WeaponSystem {
  /** CExplosion::aExplosions, for the slot each blast takes and the script's TestForExplosionInArea. */
  readonly explosionSlots=new NativeExplosionSlots();
  /** CExplosion::AddExplosion: FX and sound, then CWorld::TriggerExplosion's one-shot damage and push. */
- private explode(position:Vec3,type:number=EXPLOSION_TYPE.grenade,victim?:object,creator:boolean|Pedestrian=false,makeSound=true,cameraShake=-1,follow?:()=>Vec3|undefined){
+ private explode(position:Vec3,type:number=EXPLOSION_TYPE.grenade,victim?:object,creator:boolean|Pedestrian=false,makeSound=true,cameraShake=-1,follow?:()=>Vec3|undefined,delayMs=0){
   const byPlayer=creator===true;
   // AddExplosion makes nothing when every slot is taken.
   const fireCreator:FireCreator=typeof creator==='object'?creator.collider?.handle??'world':byPlayer?'player':'world';
@@ -783,8 +783,9 @@ export class WeaponSystem {
   }
   // The slot, sound and ignition checks keep the impact coordinates even when the FX is projected down.
   const update=this.explosionEffect(type,position,fireCreator,follow);
-  if(!this.explosionSlots.add(type,this.toNative(position),this.nowMs,0,update))return;
   const params=explosionParams(type);
+  const trigger=params.force>0?()=>this.blast(position,params,victim,byPlayer,typeof creator==='object'?creator:undefined):undefined;
+  if(!this.explosionSlots.add(type,this.toNative(position),this.nowMs,delayMs,update,trigger))return;
   const defaultShake=molotov?.2:.6;
   this.onCamShake?.(cameraShake===-1?defaultShake:cameraShake,origin);
   if(!molotov)this.onPadShake?.(300,128,position);
@@ -797,7 +798,7 @@ export class WeaponSystem {
   this.pedestrians()?.frighten(position,45,'explosion');
   if(molotov||type===EXPLOSION_TYPE.rocket||type===EXPLOSION_TYPE.weakRocket||type===EXPLOSION_TYPE.object)this.explosionFires(position,molotov,fireCreator);
   this.onScorch?.(molotov?{...origin,y:origin.y+5}:position);
-  if(params.force>0)this.blast(position,params,victim,byPlayer,typeof creator==='object'?creator:undefined);
+  if(!delayMs)trigger?.();
  }
  /** FindGroundZFor3DCoord includes buildings only, from the supplied Z down to -1000. */
  private explosionGround(position:Vec3){
@@ -947,8 +948,9 @@ export class WeaponSystem {
 
  /** CAutomobile::TankControl passes FindPlayerPed as the cannon blast's creator. */
  tankCannonExplosion(position:Vec3){this.explode(position,EXPLOSION_TYPE.tankFire,undefined,true);}
- /** CObject::Explode: EXPLOSION_OBJECT (radius 10) half a unit above the object. */
- objectExplosion(position:Vec3){this.explode({...position,y:position.y+.5},EXPLOSION_TYPE.object);}
+ /** CObject::Explode (Android 0x53c270–29c) always credits FindPlayerPed,
+  * even in a chain. Only the blast waits for the 100 ms deadline. */
+ objectExplosion(position:Vec3){this.explode({...position,y:position.y+.5},EXPLOSION_TYPE.object,undefined,true,true,-1,undefined,100);}
  /** CAutomobile::BlowUpCar (0x6B3780): independent box-relative offsets along the right and forward axes,
   * then subtract 0.5 to 1.5 times the box height along world up. */
  private releaseExplosions(){

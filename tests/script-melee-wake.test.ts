@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Scene} from 'three';
-import {beforeAll,expect,onTestFinished,test} from 'vitest';
+import {beforeAll,expect,onTestFinished,test,vi} from 'vitest';
 import {readCol} from '../src/assets/col';
 import {readDff} from '../src/assets/dff';
 import {readIdeAssociations} from '../src/assets/ide';
@@ -151,4 +151,26 @@ test('0550 overrides the collision-force flag even after a mass change',async()=
  views.update(objects.all);
  expect(body.gravityScale()).toBe(0);
  expect(object.health).toBe(625);
+});
+
+test('a surviving explosive prop can disappear while retaining its handle, spin and health',async()=>{
+ const {objects,views,object,body}=await box();
+ objects.objectInfo=()=>({mass:10,colDamageEffect:20,colDamageMultiplier:1,smashMultiplier:1,causesExplosion:1});
+ objects.setTurnSpeed(object.handle,{x:0,y:0,z:.6});
+ expect(objects.tryToExplode(object)).toBe(true);
+ views.update(objects.all);
+ const roll=vi.spyOn(Math,'random').mockReturnValue(9/32);
+ try{
+  views.update(objects.all,1/30);
+  expect(object.visible).toBe(true);
+  expect(body.linvel().y).toBe(25);
+  roll.mockReturnValue(10/32);
+  views.update(objects.all,1/30);
+ }finally{roll.mockRestore();}
+ expect(objects.at(object.handle)).toBe(object);
+ expect(object).toMatchObject({visible:false,usesCollision:false,health:1000,isStatic:false,broken:false,proofs:{explosion:true}});
+ expect(object.turnSpeed.z*50).toBeCloseTo(.6);
+ expect(body.gravityScale()).toBe(0);
+ expect(body.linvel()).toEqual({x:0,y:0,z:0});
+ for(let i=0;i<body.numColliders();i++)expect(body.collider(i).isEnabled()).toBe(false);
 });

@@ -1569,6 +1569,29 @@ uproot limit protects a stationary prop. A moving prop keeps its existing veloci
 - Verification: 1,309 unit tests passed; a grenade browser test and the
   weapon, aircraft, FX, combat audio and vehicle life browser tests passed.
 
+### Blast damage and secondary explosions
+
+Android 2.11.311 `TriggerExplosionSectorList` uses 300 × falloff on both the static branch
+(`0x4cc164–190`) and the moving branch (`0x4cbe1c–3c`). The browser previously applied a maximum
+of one damage point before the multiplier to a prop left in place. It also omitted the impulse on
+mission objects. [Map and mission props now share the calculation](../src/simulation/objectBlast.ts).
+
+- A grenade one metre from [RYDER3’s gun crate](../tests/browser/script-crate-blast.spec.ts) adds
+  10.71 m/s away from the blast and 2.14 m/s upward. It also spins the crate. The bin on the other
+  side stays put because its uproot limit exceeds the grenade force. Both lose 600 health.
+  Explosion-proof controls and objects in unloaded interiors keep their health.
+- `TryToExplode` runs before the proof check. Destroying a fuel barrel with a weapon also reaches it.
+  [DECON’s two barrels](../tests/browser/script-barrel-explosion.spec.ts) stand 0.904 m apart.
+  A pistol shot registers the first type 9 explosion immediately. Its blast registers the second.
+  A grenade in range of both registers both at once. Each object can trigger only once.
+- `CObject::Explode` at `0x53c270–29c` credits the player and places the explosion half a metre
+  above the object. The sound and ignition happen when the slot is allocated. The [slot update](../tests/native-explosion.test.ts)
+  delivers force and damage on the first game frame strictly past the 100 ms deadline.
+  Direct script explosions with no delay remain immediate.
+- A surviving explosive prop gains 25 m/s upward and a random sideways kick on each horizontal axis
+  if collision force is enabled. The [visibility check](../tests/script-melee-wake.test.ts) preserves
+  the script handle, health and angular velocity after the object disappears.
+
 ## Fire
 
 - The reversed `CFire` and `CFireManager` replace the authored flame hazards
@@ -6773,10 +6796,10 @@ Left as they are, on purpose or for want of a reference:
   CreateSomeMoney(rand % 100). Any other prop that does not cause explosions is marked exploded, and all of these
   happen once, on bIsExploded. An explosion always frees bar_barrier10 and bar_barrier12 (MI_FENCE, MI_FENCE2),
   whatever their uproot limit.
-- **Props that explode.** CObject::TryToExplode and Explode now apply in full. The blast goes half a unit above
-  the prop. A breakable prop then takes ObjectDamage(10000); any other with mass under 99998 jumps 0.5 units a frame
-  upward and up to 0.0256 across, coming loose if it was fixed. CObject::ProcessControl then hides the prop on a
-  1-in-32 roll each step.
+- **Props that explode.** CObject::TryToExplode registers a [secondary explosion](#blast-damage-and-secondary-explosions)
+  half a unit above the prop. A breakable takes ObjectDamage(10000). Other props that can move get a kick of
+  0.5 native units upward and up to 0.0256 sideways. CObject::ProcessControl rolls once in 32 to hide an
+  exploded object that remains visible.
 - **Bikes and props.** Bikes now go through the same static-object branch as cars (shared in
   `vehiclePropContacts.ts`), with CVehicle::IsSubBike's triple object damage, so they smash and uproot OBJECT.DAT
   props rather than treating each as a wall.
@@ -9338,8 +9361,8 @@ Each is now answered:
     - effects 200 and 202 go to the break manager, with just the faces past the smash multiplier.
 - What reaches it:
   - The player's shots: a breakable takes the gun-break damage, and the sniper's round 50 on anything.
-  - Blasts: WEAPON_EXPLOSION, 300 × falloff for an object the blast frees and the falloff alone for one it leaves
-    static, from the player when he set it off.
+  - [Blasts](#blast-damage-and-secondary-explosions) apply WEAPON_EXPLOSION with 300 × falloff,
+    including hits on vulnerable fixed objects.
 - The script commands:
   - HAS_OBJECT_BEEN_DAMAGED reads the damaged model or the object being hidden, as reVC does. Before, it read any
     lost health.
