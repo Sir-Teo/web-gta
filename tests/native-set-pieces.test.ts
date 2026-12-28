@@ -1,5 +1,5 @@
 import {expect,test} from 'vitest';
-import {existsSync,readFileSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {NativeSetPieces,type SetPieceWorld} from '../src/simulation/nativeSetPieces';
 import {SET_PIECE,readInitialSetPieces,type ScmSetPiece} from '../src/assets/scmSetPieces';
 
@@ -44,9 +44,8 @@ test('CSetPieces::Update checks an eighth of the pieces each frame', () => {
  expect(s.update(3,world()).map(x=>x.piece)).toEqual([6,7]);
 });
 
-const scm='/Users/teo/Developer/web-gta-content/scripts/main.scm';
-test.skipIf(!existsSync(scm))('the INITIAL mission adds 209 set pieces', () => {
- const pieces=readInitialSetPieces(new Uint8Array(readFileSync(scm)));
+test('the INITIAL mission adds 209 set pieces', () => {
+ const pieces=readInitialSetPieces(new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm')));
  expect(pieces).toHaveLength(209);
  expect(pieces[0]).toEqual({type:3,area:[2435.199951171875,-1741,2454.89990234375,-1723.4000244140625],spawn1:[2481,-1707],target1:[2480,-1732],spawn2:[2481,-1707],target2:[2480,-1732]});
 });
