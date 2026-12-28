@@ -32,6 +32,11 @@ const norm=(v:Vec3):Vec3=>{const l=Math.hypot(v[0],v[1],v[2])||1;return [v[0]/l,
 const cross=(a:Vec3,b:Vec3):Vec3=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 const add=(a:Vec3,b:Vec3):Vec3=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
 const scale=(a:Vec3,s:number):Vec3=>[a[0]*s,a[1]*s,a[2]*s];
+// GeneratePanesForWindow and CalculateShatterPolyColor both accumulate y², x², z².
+function paneDistance(a:Vec3,b:Vec3){
+ const dx=f32(f32(a[0])-f32(b[0])),dy=f32(f32(a[1])-f32(b[1])),dz=f32(f32(a[2])-f32(b[2]));
+ return f32(Math.sqrt(f32(dz*dz+f32(dx*dx+f32(dy*dy)))));
+}
 export class GlassPanes {
  readonly panes:GlassPane[]=[];
  constructor(private random:()=>number=Math.random){}
@@ -69,9 +74,10 @@ export class GlassPanes {
    let vel:Vec3=[velocity[0]+spread(),velocity[1]+spread(),velocity[2]];
    if(centerDrag!==0){const away=norm([position[0]-center[0],position[1]-center[1],position[2]-center[2]]);vel=add(vel,scale(away,centerDrag));}
    const rnd=()=>((Math.floor(this.random()*128))-64)/500;
-   const distance=Math.hypot(position[0]-center[0],position[1]-center[1],position[2]-center[2]);
+   // Android 0x5d9770 adds the timer before truncating the float to milliseconds.
+   const createdTime=type===PANE_TYPE.delayed?Math.trunc(f32(f32(nowMs>>>0)+100*paneDistance(position,center))):nowMs;
    this.panes.push({piece,right:paneRight,up:paneUp,forward:paneForward,position,velocity:vel,random:[rnd(),rnd(),rnd()],
-    createdTime:type===PANE_TYPE.delayed?nowMs+Math.floor(distance*100):nowMs,groundZ,renderShatter:shatter,size:sizeY,slow});
+    createdTime,groundZ,renderShatter:shatter,size:sizeY,slow});
    made++;
   }
   return made;
@@ -95,25 +101,27 @@ export class GlassPanes {
  }
 }
 /** CGlass::CalcAlphaWithNormal: the specular highlight of the camera's reflection off the pane against the
- * (1, 1, -1) light, to the sixth, from 20 to 255. */
+ * (.57, .57, -.57) light. Android 0x5d8a18–ac0 truncates before the age ramp. */
 export function glassAlphaWithNormal(normal:Vec3,cameraForward:Vec3){
- const n=norm(normal),f=cameraForward,d=f[0]*n[0]+f[1]*n[1]+f[2]*n[2];
- const reflect:Vec3=[f[0]-2*d*n[0],f[1]-2*d*n[1],f[2]-2*d*n[2]];
- const light=norm([1,1,-1]);
- const specular=reflect[0]*light[0]+reflect[1]*light[1]+reflect[2]*light[2];
- return Math.max(0,Math.min(255,Math.round(Math.pow(specular,6)*235+20)));
+ const [nx,ny,nz]=norm(normal).map(f32),[x,y,z]=cameraForward.map(f32);
+ const twice=2*f32(nz*z+f32(nx*x+f32(ny*y)));
+ const rx=f32(x-f32(nx*twice)),ry=f32(y-f32(ny*twice)),rz=f32(z-f32(nz*twice));
+ const k=f32(.57),specular=f32(-rz*k+f32(rx*k+f32(ry*k)));
+ let power=specular;
+ for(let i=1;i<6;i++)power=f32(power*specular);
+ return Math.min(255,Math.trunc(f32(power*235+20)));
 }
 /** CFallingGlassPane::CalculateHiLightPolyColor: the normal's alpha ramps up over the pane's first 500 ms (slow
  * panes never below 64). */
 export function paneHighlightAlpha(p:GlassPane,nowMs:number,cameraForward:Vec3){
  const alpha=glassAlphaWithNormal(p.forward,cameraForward),delta=Math.max(0,Math.min(500,nowMs-p.createdTime));
- const scaled=Math.floor(alpha*delta/500);
+ const scaled=Math.trunc(f32(alpha*f32(delta/500)));
  return p.slow?Math.max(64,scaled):scaled;
 }
 /** CFallingGlassPane::CalculateShatterPolyColor: 140 within 30 units of the camera, fading to 0 by 40. */
 export function paneShatterAlpha(p:GlassPane,camera:Vec3){
- const d=Math.hypot(p.position[0]-camera[0],p.position[1]-camera[1],p.position[2]-camera[2]);
- return d>30?Math.max(0,Math.round((1-(d-30)/10)*140)):140;
+ const d=paneDistance(p.position,camera);
+ return d>30?Math.max(0,Math.trunc(f32(f32(1+f32((30-d)/10))*140))):140;
 }
 /** A window's quad from its collision (two triangles, four object-space vertices) placed in the world by `transform`:
  * CGlass::WindowRespondsToCollision's vert0 at the pane's lowest z, the corner farthest from it on the plane, and
@@ -141,6 +149,18 @@ export function wasGlassHitByBullet(state:GlassState,random:()=>number=Math.rand
  if(state.brokenAltogether)return undefined;
  if(state.hasBrokenGlass)return Math.floor(random()*4)===2?'break':undefined;
  state.hasBrokenGlass=true;return 'crack';
+}
+/** FireInstantHit sends each contacting pellet then one centre impact (0x6fb020–7c).
+ * WasGlassHitByBullet ignores all remaining hits once collision is disabled. */
+export function glassBulletImpacts<T extends object>(state:GlassState,centre:T,pellets?:readonly T[],random:()=>number=Math.random){
+ let count=0;
+ if(!state.brokenAltogether){
+  for(let i=0;i<=(pellets?.length??0);i++){
+   count++;
+   if(wasGlassHitByBullet(state,random)==='break')return {count,shatter:pellets?.[i]??centre};
+  }
+ }
+ return {count,shatter:undefined};
 }
 /** CGlass::WindowRespondsToSoftCollision: a blow over 50 cracks an unbroken window (AE_GLASS_HIT). */
 export function windowRespondsToSoftCollision(state:GlassState,damageIntensity:number){

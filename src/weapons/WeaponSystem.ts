@@ -528,7 +528,7 @@ export class WeaponSystem {
  onScorch?:(point:Vec3)=>void;
  /** DoBulletImpact on a prop. The host returns the number of skill-eligible contacts
   * sampled before each ObjectDamage, which can remove the prop partway through a shell. */
- onObjectShot?:(hit:RAPIER.RayColliderIntersection,point:Vec3,incremental:boolean,sniper:boolean,weapon:number,byPlayer?:boolean,pellets?:number,lockTraining?:boolean)=>number|void;
+ onObjectShot?:(hit:RAPIER.RayColliderIntersection,point:Vec3,incremental:boolean,sniper:boolean,weapon:number,byPlayer?:boolean,pelletPoints?:readonly Vec3[],lockTraining?:boolean)=>number|void;
  /** DoBulletImpact 0x6ff2ec–f4 tests the shooter's registered target for practice.
   * Return undefined to use the actual victim, including a direct hit on the locked prop. */
  lockedTargetTrains?:(hitColliderHandle?:number)=>boolean|undefined;
@@ -1830,7 +1830,7 @@ export class WeaponSystem {
   if(shooter){const victim=this.pedestrians()?.bulletImpact?.(hit.collider.handle,point,hit.pedPiece);if(victim&&sameNonCivilianPedType(victim,shooter))return undefined;}
   return this.hitFx(hit,point,8,weapon,direction,{byPlayer:false,deferObjectDamage:true,strictAcceptance:true});
  }
- private hitFx(hit:PedBulletIntersection,point:Vec3,amount:number,weapon:number,direction?:Vec3,options:{sniper?:boolean;byPlayer?:boolean;playerPedCreator?:boolean;deferObjectDamage?:boolean;strictAcceptance?:boolean;objectHits?:number;lockTraining?:boolean}={}){
+ private hitFx(hit:PedBulletIntersection,point:Vec3,amount:number,weapon:number,direction?:Vec3,options:{sniper?:boolean;byPlayer?:boolean;playerPedCreator?:boolean;deferObjectDamage?:boolean;strictAcceptance?:boolean;pelletPoints?:readonly Vec3[];lockTraining?:boolean}={}){
   const handle=hit.collider.handle,sniper=!!options.sniper,byPlayer=options.byPlayer??true,playerPedCreator=options.playerPedCreator??byPlayer;
   if(playerPedCreator)this.onPlayerBulletImpact?.(handle);
   if(direction)this.onBulletHit?.(hit,point,Math.asin(Math.max(-1,Math.min(1,-(direction.x*hit.normal.x+direction.y*hit.normal.y+direction.z*hit.normal.z))))*180/Math.PI);
@@ -1839,13 +1839,13 @@ export class WeaponSystem {
   const ped=state()??(crowd?.targets(true).some(t=>t.handle===handle)?{head:false,dead:false}:undefined);
   const objectShot=()=>{
    if(options.deferObjectDamage&&ped)return;
-   const contacts=this.onObjectShot?.(hit,point,amount<8,sniper,weapon,byPlayer,options.objectHits,options.lockTraining);
+   const contacts=this.onObjectShot?.(hit,point,amount<8,sniper,weapon,byPlayer,options.pelletPoints,options.lockTraining);
    if(!playerPedCreator||sniper||weapon<22||weapon>32)return;
    if(contacts!==undefined)this.trainHits(weapon,contacts);
    else if(options.lockTraining){
     // FireInstantHit 0x6fb070–7c sends a final centre impact on buildings too.
     // A lock can make that hit eligible even when the surface itself never trains.
-    const pellets=options.objectHits;
+    const pellets=options.pelletPoints?.length;
     this.trainHits(weapon,pellets===undefined?1:pellets+(ped||isVehicleCollisionPart(hit.collider)?0:1));
    }
   };
@@ -1976,15 +1976,18 @@ export class WeaponSystem {
    const accepted=this.damage(hit.collider.handle,pointBlankDamage(w.id,muzzle,target,info.damage),direction,false,'bullet',{weapon:w.id,point:end,piece:hit.pedPiece});blood?.(accepted);
    if(lockTraining===undefined&&this.hitTrains)this.onHit?.(w.id);return true;
   }
+  // Retain individual contact points so a window can break at the pellet that shattered it.
+  const pelletPoints:Vec3[]=[];
   const pellets=pelletContacts(end,hit?.timeOfImpact??info.weaponRange,(dir,reach,i)=>{
    const pellet=this.ray(source,dir,reach,exclude),stop=add(source,dir,pellet?.timeOfImpact??Math.min(reach,info.weaponRange));
    if(i<8)this.tracer(muzzle,stop,'player',.065);
-   return !!pellet&&!!hit&&pellet.collider.handle===hit.collider.handle;
+   if(!pellet||!hit||pellet.collider.handle!==hit.collider.handle)return false;
+   pelletPoints.push(stop);return true;
   });
   // Only the sawn-off can receive the point-blank bonus among shotguns.
   const victim=w.id===26&&hit?this.pedestrians()?.targets(true,'origin').find(t=>t.handle===hit.collider.handle):undefined;
   if(hit){
-   this.effect('impact',end);const blood=this.hitFx(hit,end,8,w.id,direction,{objectHits:pellets,lockTraining});
+   this.effect('impact',end);const blood=this.hitFx(hit,end,8,w.id,direction,{pelletPoints,lockTraining});
    if(pellets)this.pushShotVehicle(hit,end,w.id);
    const accepted=!!pellets&&this.damage(hit.collider.handle,pointBlankDamage(w.id,muzzle,victim,pellets*info.damage),direction,false,'bullet',{weapon:w.id,point:end,piece:hit.pedPiece});
    blood?.(accepted);

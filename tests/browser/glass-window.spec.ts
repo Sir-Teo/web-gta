@@ -1,13 +1,13 @@
-import {test,expect} from '@playwright/test';
+import {test,expect,type Page} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 
-test('bullets crack and then shatter the showroom windows of Otto\'s Autos into falling panes',async({page})=>{
+async function showroom(page:Page,weapon:number){
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);
  const state=()=>page.evaluate(()=>(window as any).__game.state());
  await expect.poll(async()=>(await state()).player.grounded).toBe(true);
- await page.keyboard.press('Backquote');await page.locator('[data-weapon="22"]').click();
+ await page.keyboard.press('Backquote');await page.locator(`[data-weapon="${weapon}"]`).click();
  await expect.poll(async()=>(await state()).weapons.ready).toBe(true);
  // Request the showroom terrain through the same placement command used by missions.
  await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,-1650,1215,8));
@@ -38,7 +38,12 @@ test('bullets crack and then shatter the showroom windows of Otto\'s Autos into 
   g.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,x,-z,y+.05);
   g.turnPlayer(Math.atan2(target[0]-x,target[2]-z));
  },stand!);
- await expect.poll(async()=>{const s=await state();return !s.terrainHold&&s.player.grounded&&s.weapons.id===22;},{timeout:10000}).toBe(true);
+ await expect.poll(async()=>{const s=await state();return !s.terrainHold&&s.player.grounded&&s.weapons.id===weapon;},{timeout:10000}).toBe(true);
+ return {errors,stand:stand!};
+}
+
+test("bullets crack and then shatter the showroom windows of Otto's Autos into falling panes",async({page})=>{
+ const {errors,stand}=await showroom(page,22);
  let cracked=0,broken=0,panes=0;
  for(let i=0;i<24&&!broken;i++){
   await page.evaluate(([x,y,z])=>(window as any).__game.fireAt(x,y,z),stand!.target);
@@ -54,5 +59,46 @@ test('bullets crack and then shatter the showroom windows of Otto\'s Autos into 
  await page.screenshot({path:test.info().outputPath('showroom-window.png')});
  // Panes fall and land within a few seconds.
  await expect.poll(async()=>(await page.evaluate(()=>(window as any).__game.glass().panes)),{timeout:20000}).toBe(0);
+ expect(errors).toEqual([]);
+});
+
+test('a single shell breaks fresh glass at the winning pellet and plays the break at the window origin',async({page})=>{
+ const {errors,stand}=await showroom(page,25);
+ const shot=await page.evaluate(async({target,handle})=>{
+  const g=(window as any).__game,w=g.weapons(),pane=g.glassNear(40).find((v:any)=>v.handle===handle);
+  const audio='/src/audio/native/NativeCollisionAudio.ts',glass='/src/simulation/nativeGlass.ts';
+  const events:any[]=[],centres:number[][]=[];
+  const collision=(await import(/* @vite-ignore */ audio)).NativeCollisionAudio.prototype,report=collision.reportGlassCollisionEvent;
+  const panes=(await import(/* @vite-ignore */ glass)).GlassPanes.prototype,generate=panes.generatePanesForWindow;
+  const original=w.onObjectShot,spread=w.aimSpread,before={...pane.state};
+  let points:any[]=[],rolls=0;
+  try{
+   collision.reportGlassCollisionEvent=function(...args:any[]){events.push(args);return report.apply(this,args);};
+   panes.generatePanesForWindow=function(...args:any[]){centres.push(args[5]);return generate.apply(this,args);};
+   w.aimSpread=(direction:any)=>direction;
+   w.onObjectShot=function(...args:any[]){
+    if(args[0].collider.handle!==handle)return original.apply(this,args);
+    points=args[6];
+    // The first pellet cracks it. Fail the second and break on the third.
+    const draw=Math.random;
+    try{
+     Math.random=()=>++rolls===1?0:.6;
+     return original.apply(this,args);
+    }finally{Math.random=draw;}
+   };
+   const fired=g.fireAt(...target);
+   return {before,fired,points,centres,events,origin:pane.position,glass:g.glass()};
+  }finally{
+   w.aimSpread=spread;w.onObjectShot=original;
+   collision.reportGlassCollisionEvent=report;panes.generatePanesForWindow=generate;
+  }
+ },stand);
+ expect(shot.fired).toBe(true);
+ expect(shot.before).toEqual({hasBrokenGlass:false,brokenAltogether:false});
+ expect(shot.points.length).toBeGreaterThanOrEqual(3);
+ const p=shot.points[2],[x,y,z]=shot.origin;
+ expect(shot.centres).toEqual([[p.x,-p.z,p.y]]);
+ expect(shot.events).toEqual([['breakFast',{x,y,z}]]);
+ expect(shot.glass).toEqual({cracked:0,broken:1,panes:45});
  expect(errors).toEqual([]);
 });

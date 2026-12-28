@@ -264,6 +264,24 @@ test('weapon effects follow the muzzle matrix and killed loops wait for their pa
  run(fx,[0,-2,1],4);
  expect(fx.systems.some(s=>s.name==='flamethrower')).toBe(false);
 });
+test('landing panes scatter four glass shards only within 25 metres, including height',async()=>{
+ const random=vi.fn(()=>.5),fx=new NativeFxManager(await blueprints(),{random});
+ const effects=new NativeFxEffects(fx,()=>[3,4,5]);
+ const add=vi.spyOn(effects.statics.prt_glass!,'addParticle').mockImplementation(()=>{});
+ random.mockClear();
+ effects.glassLanding([18,4,25.001]);
+ expect(add).not.toHaveBeenCalled();
+ expect(random).toHaveBeenCalledTimes(4);
+ random.mockClear();
+ random.mockReturnValueOnce(0).mockReturnValueOnce(.25).mockReturnValueOnce(.25).mockReturnValueOnce(.75).mockReturnValueOnce(0);
+ effects.glassLanding([18,4,25]);
+ expect(random).toHaveBeenCalledTimes(20);
+ expect(add).toHaveBeenCalledTimes(4);
+ const f=Math.fround;
+ expect(add.mock.calls[0]).toEqual([[18,4,25],[-2.5,2.5,2],0,fxPrtMult(1,1,1,f(32/255),f(.02),.625,f(.2)),-1,f(1.2),f(.6),false]);
+ expect(add.mock.calls[1][1]).toEqual([0,0,3.500000238418579]);
+});
+
 test('glass-flagged bullet impacts throw prt_glass shards',async()=>{
  const fx=new NativeFxManager(await blueprints(),{random:seeded(12)}),effects=new NativeFxEffects(fx,()=>[0,-5,0]);
  const glass=()=>fx.prims.find(p=>p.system.name==='prt_glass')!.particles.length;

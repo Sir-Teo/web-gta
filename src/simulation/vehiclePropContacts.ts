@@ -32,6 +32,9 @@ export interface VehicleContactImpact {collider:RAPIER.Collider;other:RAPIER.Col
 /** An OBJECT.DAT prop a vehicle can damage: the prop's data and live state, and the owner's callbacks. */
 export type VehicleProp=VehicleDamageTarget&{uprootLimit:number;mass:number;state:NativeObjectState;
   motion?:PropMotion;
+  /** A placed pane cracks on a soft hit and disappears instead of uprooting on a hard one.
+   * Point is in scene metres and move is the incoming velocity in scene metres per 20 ms. */
+  hitGlass?:(intensity:number,shatter:boolean,point:V3,move:V3)=>boolean;
   /** Called for every ObjectDamage the car deals; the owner removes the prop when `result.removed`. Point and normal are world (y-up). */
   damaged:(hit:{result:ObjectDamageResult;damage:number;point:{x:number;y:number;z:number};normal:{x:number;y:number;z:number}})=>void;
   /** OBJECT.DAT turn mass and elasticity for the two-body response after an uproot. */
@@ -269,6 +272,15 @@ export function resolveVehicleProps(o:VehiclePropContacts){
      if(extra)(out.impactOverrides??=new Map()).set(owner.handle,null);
      return;
     }
+    if(prop.hitGlass){
+     // Android 0x4a74f4–756c. The supplied glass objects have uproot limit 125,
+     // below the >200 pushback gate. A vanished static pane leaves no damage record.
+     if(prop.hitGlass(outcome.intensity,outcome.uprooted,point,move)){
+      (out.impactOverrides??=new Map()).set(owner.handle,null);
+      changed++;out.smashed++;
+     }else if(closing)otherImpact=true;
+     return;
+    }
     if(outcome.damage)prop.damaged({result:outcome.damage,damage:outcome.objectDamage!,point:{x:point.x,y:point.y,z:point.z},normal});
     if(outcome.damage?.removed){
      // ApplyCollision returns false after this pushback, so the static hit never becomes a damage record.
@@ -312,10 +324,10 @@ export function resolveVehicleProps(o:VehiclePropContacts){
    o.world.contactPair(collider,other,(manifold,flipped)=>{
     let point:V|null|undefined;
     if(manifold.numSolverContacts())point=manifold.solverContactPoint(0);
-    // A kinematic script body can retain a manifold with no solver points after a
-    // CCD step. Read the vehicle-side contact in world coordinates, while respecting
-    // disabled solver pairs (especially mesh against mesh and attached targets).
-    else if(owner.isKinematic()&&manifold.numContacts()){
+    // Thin fixed glass and kinematic targets can retain a manifold with no solver
+    // points after a CCD step. Respect disabled solver pairs and read the nearest
+    // vehicle-side contact in world coordinates.
+    else if((owner.isKinematic()||prop.hitGlass&&owner.isFixed())&&manifold.numContacts()){
      const a=collider.solverGroups(),b=other.solverGroups();
      if(!((a>>>16)&b)||!((b>>>16)&a))return;
      let nearest=0;

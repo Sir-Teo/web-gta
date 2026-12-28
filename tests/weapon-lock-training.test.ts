@@ -89,6 +89,6 @@ test.each([true,false])('a different locked prop supplies eligibility only for c
  const f=setup(25,'wall'),prop={health:100,destroyed:false},info={effect:eligible?0:1,colDamageMultiplier:1};
  f.gun.lockedTargetTrains=()=>objectTrainsSkill(500,1,eligible?.5:.49);
  f.gun.onObjectShot=(_hit,_point,_incremental,_sniper,_weapon,_byPlayer,pellets,lock)=>
-  objectBulletImpacts(prop,info,pellets,()=>{prop.health-=50;prop.destroyed=prop.health<=0;},lock);
+  objectBulletImpacts(prop,info,pellets?.length,()=>{prop.health-=50;prop.destroyed=prop.health<=0;},lock);
  f.fire();expect(prop.health).toBe(0);expect(f.practice).toHaveBeenCalledTimes(eligible?2:0);
 });

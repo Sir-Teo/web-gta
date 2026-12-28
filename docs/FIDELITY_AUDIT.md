@@ -619,21 +619,26 @@ numbers behind it.
 
 ## Glass windows
 
-Shots and cars left the world's glass windows untouched. CGlass keeps the windows whose IDE flags mark them as glass
-(IS_GLASS_TYPE_1 0x200, IS_GLASS_TYPE_2 0x400: the Otto's Autos showroom, the San Fierro car show, the cop windows,
-`wglasssmash`, `bd_window`): WasGlassHitByBullet cracks a window with the first round and breaks it one time in four
-afterwards, CPhysical::ApplyCollision breaks it when a vehicle's blow beats its uproot limit and cracks it past 50
-otherwise, WindowRespondsToExplosion breaks it within 10 units of a blast and cracks it within 30, and
-WindowRespondsToCollision hides the window, drops its collision and throws CFallingGlassPane pieces from its
-two-triangle collision quad (up to 3 × 3 sections of five pieces each, spread ±0.096 from the blow and pushed 0.1
-from the impact, delayed 100 ms a unit from the impact under 300 damage), which fall a fiftieth a frame, tumble,
-and vanish at the ground with four glass shards and a landing sound; ReportGlassCollisionEvent plays collision-bank
-sounds 56 (break), 51 (hit) and 15 to 18 (landing). The browser ports all of it (`nativeGlass.ts`, the
-`GlassPanesView` highlight and cracked-glass triangles with the reversed alpha rules, `placementInfo` on the
-installed scene, `wincrack_32` from effectsPC.txd) and the dev API lists windows (`glassNear`) and the state
-(`glass`). The five triangles use the supplied Android table at `0x269ef8`. The falling pane pool holds 45 pieces
-(`FindFreePane` at `0x5d91b8`). CJ can [crack and then shatter a window with a bat](../tests/browser/player-melee-glass.spec.ts)
-using the independent one-second physical hit timer. Intact windows still use their model in the browser.
+Placed glass windows have IDE flags 0x200 or 0x400 and an OBJECT.DAT entry. The browser exposes their state through
+`glassNear` and `glass`. Checks use the ground-floor windows at Otto's Autos.
+
+- [Gunfire](../tests/browser/glass-window.spec.ts) cracks a window silently on the first impact. Each later contact
+  has a one-in-four chance to break it. A shotgun shell tests the pellets that hit the window in order and then the
+  centre impact (`0x6fb020–7c`). The pellet that breaks the glass determines the centre of the falling pattern.
+- [CJ's bat](../tests/browser/player-melee-glass.spec.ts) cracks and then breaks glass on a shared one-second timer.
+- [Car and bike impacts](../tests/browser/vehicle-glass.spec.ts) use the incoming velocity at contact. Above 50
+  the glass cracks. Above the eight models' uproot limit of 125 it shatters and stays fixed, with collision off.
+  The stock limits fall below the pushback threshold of 200 (`0x4a7894–98`). When a thin glass mesh has no solver
+  points, the browser accepts its nearest enabled manifold contact within 0.02 m. Physics works with audio disabled.
+- An eligible explosion breaks a window within 10 units and cracks it within 30. The break and soft impact sounds
+  originate at the model position. They use collision-bank sounds 56 and 51 respectively.
+
+The collision quad supplies up to nine sections of five triangles from Android's table at `0x269ef8`. The pool holds
+45 pieces (`FindFreePane`, `0x5d91b8`). The original pane disappears and the cracked triangles draw immediately
+using `wincrack_32`. For impacts at or below 300 each triangle waits 100 ms per unit from the impact before moving.
+Its highlight ramps up over 500 ms. On landing it plays a sound and ordinary panes request four shards if the camera
+is within 25 units. The browser uses its existing random source for the spread and a 30 Hz step for tumbling.
+
 Car windscreens follow: when CAutomobile::SetPanelDamage takes the windscreen to DAMSTATE_OPENED_DAMAGED,
 CGlass::CarWindscreenShatters finds the collision's first two glass-surfaced triangles, projects their corners on
 the pane's forward (right × normal) and right (up × normal), takes the bottom-left corner and the extents, and

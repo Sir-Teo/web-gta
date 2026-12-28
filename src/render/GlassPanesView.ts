@@ -34,7 +34,7 @@ export class GlassPanesView {
   let h=0,s=0;
   const HUV=[[0.5,0.5],[0.5,0.6],[0.6,0.6]];
   for(const p of panes.panes){
-   if(nowMs<p.createdTime)continue;
+   // Delayed pieces hold their original positions. Only motion and the highlight ramp wait.
    const corners=panes.corners(p);
    const alpha=paneHighlightAlpha(p,nowMs,cameraForward)/255;
    for(let i=0;i<3;i++){const c=corners[i];hp.setXYZ(h+i,c[0],c[2],-c[1]);huv.setXY(h+i,HUV[i][0],HUV[i][1]);hc.setXYZW(h+i,alpha,alpha,alpha,alpha);}

@@ -100,7 +100,7 @@ export class WorldFx implements WeaponFxHost {
  /** A decoded effectsPC.txd texture by name (wincrack_32 for CGlass's shatter polys). */
  texture(name:string){return this.textures?.get(name.toLowerCase());}
  /** A glass pane landing: Fx_c::AddGlass shards at the native point. */
- glassLanding(position:FxVec,lightMult=1){this.effects?.glassLanding(position,lightMult);}
+ glassLanding(position:FxVec){this.effects?.glassLanding(position);}
  surfaces?:ReadonlyMap<number,SurfaceInfoRecord>;
  collisionSources:()=>ReadonlyMap<number,InstalledCollisionSource>|undefined=()=>undefined;
  waterLevel:(x:number,y:number)=>number|undefined=()=>undefined;

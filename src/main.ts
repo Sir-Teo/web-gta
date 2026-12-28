@@ -584,7 +584,7 @@ import {ANIM_ID,PED_PIECE,PEDMOVE,WEAPON,browserLocalDirection,computeDamageEven
 import {WindowsCrtRandom} from './core/WindowsCrtRandom';
 import {COL_DAMAGE_EFFECT,OBJECT_FX,bulletHitsObject,sniperHitsObject,pedHitsObject,newObjectState,objectBulletImpacts,objectTrainsSkill,objectDamage,objectDamagePlaysFx,meleeObjectPush,objectBreaksJustFaces,type NativeObjectState} from './simulation/nativeObjectDamage';
 import {meleeGlassContacts} from './combat/meleeContact';
-import {GlassPanes,PANE_TYPE,isGlassDefinition,newGlassState,wasGlassHitByBullet,windowFrame,windowRespondsToCollision,windowRespondsToExplosion,windowRespondsToSoftCollision,type GlassState} from './simulation/nativeGlass';
+import {GlassPanes,PANE_TYPE,isGlassDefinition,newGlassState,glassBulletImpacts,windowFrame,windowRespondsToCollision,windowRespondsToExplosion,windowRespondsToSoftCollision,type GlassState} from './simulation/nativeGlass';
 import {GlassPanesView} from './render/GlassPanesView';
 import {NativeBreakManager,rwMatrix} from './simulation/nativeBreakObject';
 import {BreakPieces} from './render/BreakPieces';
@@ -5583,7 +5583,7 @@ async function boot() {
     return {info,state};
   };
   /** CGlass::WindowRespondsToCollision for the placement behind `handle` (native move speed and point). */
-  const breakWindow=(handle:number,damageIntensity:number,moveSpeed:[number,number,number],point:[number,number,number],max1Section:boolean,audioPosition?:readonly number[])=>{
+  const breakWindow=(handle:number,damageIntensity:number,moveSpeed:[number,number,number],point:[number,number,number],max1Section:boolean)=>{
     const window=glassWindowAt(handle);if(!window||window.state.brokenAltogether)return false;
     const {info}=window,mesh=info.part.collision?.mesh,m=nativePlacementMatrix(info.placement).elements;
     const transform=(v:[number,number,number]):[number,number,number]=>[m[0]*v[0]+m[4]*v[1]+m[8]*v[2]+m[12],m[1]*v[0]+m[5]*v[1]+m[9]*v[2]+m[13],m[2]*v[0]+m[6]*v[1]+m[10]*v[2]+m[14]];
@@ -5594,9 +5594,14 @@ async function boot() {
     const groundZ=hit?base[2]+.5-hit.timeOfImpact:base[2]-2;
     if(!windowRespondsToCollision(window.state,glass,frame,damageIntensity,moveSpeed,point,max1Section,gameTimeMs,groundZ))return false;
     importedScene?.removePlacement(handle);
-    const [x,y,z]=audioPosition??base;
+    const [x,y,z]=info.placement.position;
     sound.nativeEngine?.collisions?.reportGlassCollisionEvent('breakFast',{x,y,z});
     return true;
+  };
+  // CGlass::CarWindscreenShatters: the windscreen's panes fly off the car's glass quad.
+  const shatterWindscreen:NonNullable<ScriptCar['onWindscreenShatter']>=(frame,moveSpeed)=>{
+    const hit=sim.world.castRay(new RAPIER.Ray({x:frame.point[0],y:frame.point[2],z:-frame.point[1]},{x:0,y:-1,z:0}),20,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
+    glass.generatePanesForWindow(PANE_TYPE.car,frame.point,frame.fwd,frame.right,moveSpeed,frame.center,0.1,false,false,2,true,gameTimeMs,hit?frame.point[2]-hit.timeOfImpact:frame.point[2]-2);
   };
   weapons.onMeleeGlass=(probe,radius)=>{
     const windows=meleeGlassContacts(sim.world,probe,radius,handle=>{
@@ -5608,7 +5613,7 @@ async function boot() {
     glass.breakPhysically(gameTimeMs,windows,({handle,position},event)=>{
       const [x,y,z]=position;
       if(event==='hit')sound.nativeEngine?.collisions?.reportGlassCollisionEvent('hit',{x,y,z});
-      else breakWindow(handle,0,[0,0,0],[probe.x,-probe.z,probe.y],false,position);
+      else breakWindow(handle,0,[0,0,0],[probe.x,-probe.z,probe.y],false);
     });
   };
   let explodedClock=0,breakClock=0,glassClock=0,glassShown=false;
@@ -5728,6 +5733,15 @@ async function boot() {
   const vehiclePropFor=(collider:import('@dimforge/rapier3d-compat').Collider,vehicle:{modelId:number;occupied:boolean})=>{
     const prop=scenePropFor(collider);
     if(!prop)return scriptPropFor(collider,vehicle.occupied?'playerVehicle':'vehicle',vehicle.modelId);
+    const window=glassWindowAt(collider.handle);
+    if(window)prop.hitGlass=(intensity,shatter,point,v)=>{
+      if(shatter)return breakWindow(collider.handle,intensity,[v.x,-v.z,v.y],[point.x,-point.z,point.y],false);
+      if(windowRespondsToSoftCollision(window.state,intensity)){
+        const [x,y,z]=window.info.placement.position;
+        sound.nativeEngine?.collisions?.reportGlassCollisionEvent('hit',{x,y,z});
+      }
+      return false;
+    };
     if(vehicle.modelId===530){
       // A forklift can reduce health, but ObjectDamage returns before the
       // model change, impact effects or destruction (Android 0x53a634).
@@ -5756,12 +5770,18 @@ async function boot() {
     return objectBulletImpacts(object,info,pellets,()=>apply(damage),lockTraining);
   };
   /** CWeapon::DoBulletImpact on an OBJECT.DAT prop: a push that can unfreeze it, or ObjectDamage for breakables. */
-  const shootProp=(hit:import('@dimforge/rapier3d-compat').RayColliderIntersection,point:{x:number;y:number;z:number},incremental:boolean,sniper:boolean,weapon:number,byPlayer=true,pellets?:number,lockTraining?:boolean)=>{
+  const shootProp=(hit:import('@dimforge/rapier3d-compat').RayColliderIntersection,point:{x:number;y:number;z:number},incremental:boolean,sniper:boolean,weapon:number,byPlayer=true,pelletPoints?:readonly {x:number;y:number;z:number}[],lockTraining?:boolean)=>{
+    const pellets=pelletPoints?.length;
     const scriptObject=scriptObjectViews?.objectForCollider(hit.collider.handle);
     if(scriptObject!==undefined)return shootScriptObject(scriptObject,sniper,weapon,byPlayer,pellets,lockTraining);
     // CGlass::WasGlassHitByBullet: the first round cracks a window, later ones break it one time in four.
     const window=glassWindowAt(hit.collider.handle);
-    if(window){const outcome=wasGlassHitByBullet(window.state);if(outcome==='break')breakWindow(hit.collider.handle,0,[0,0,0],[point.x,-point.z,point.y],false);return;}
+    if(window){
+      const {count,shatter}=glassBulletImpacts(window.state,point,pelletPoints);
+      if(shatter)breakWindow(hit.collider.handle,0,[0,0,0],[shatter.x,-shatter.z,shatter.y],false);
+      // All eight placed windows have zero collision damage effect. Only a lock can award practice.
+      return lockTraining?count:0;
+    }
     const collider=hit.collider,prop=scenePropFor(collider),body=collider.parent();if(!prop||!body||prop.state.destroyed)return;
     const record=importedScene?.sources.get(collider.handle),values=record&&(localObjectDefs??resolvedObjectDefs)?.get(record.modelName.toLowerCase())?.values;
     const normal={x:hit.normal.x,y:hit.normal.y,z:hit.normal.z};
@@ -8556,6 +8576,7 @@ async function boot() {
         for(const car of fleet?.cars??[]){car.wetRoads=weatherStarted?weather.wetRoads:0;car.propFor??=other=>vehiclePropFor(other,car);car.firstPersonCamera=!!render.firstPerson;car.widescreenOn=mission?.runtime.game.widescreenOn??false;
           car.aircraftImpacts=aircraftImpacts;
           car.onIgnition??=queueVehicleIgnition;
+          car.onWindscreenShatter??=shatterWindscreen;
           if(car.modelId===530||car.modelId===406){car.loadObjectFor??=loadObjectFor;car.supportVehicleLoad??=supportVehicleLoad;}
           if(car.modelId===530)car.isForkObjectCollider??=isObjectCollider;
           const scriptDriver=car.scriptArrestedDriver;
@@ -8739,7 +8760,7 @@ async function boot() {
         // fall is scaled by it, the tumble is not.
         if(glass.panes.length||glassShown){
           glassShown=glass.panes.length>0;
-          for(glassClock+=step;glassClock>=1/30;glassClock-=1/30)glass.update(50/30,gameTimeMs,(at,slow)=>{sound.nativeEngine?.collisions?.reportGlassCollisionEvent('hitGround',{x:at[0],y:at[1],z:at[2]});if(!slow)worldFx.glassLanding(at,1);});
+          for(glassClock+=step;glassClock>=1/30;glassClock-=1/30)glass.update(50/30,gameTimeMs,(at,slow)=>{sound.nativeEngine?.collisions?.reportGlassCollisionEvent('hitGround',{x:at[0],y:at[1],z:at[2]});if(!slow)worldFx.glassLanding(at);});
           if(!glassTextured){const cracked=worldFx.texture('wincrack_32'),pool=render.lighting.sunTexture?.poolTexture;if(cracked&&pool){glassView.setTextures(pool,cracked);glassTextured=true;}}
           const f=render.camera.getWorldDirection(scratchAim),c=render.camera.position;
           glassView.update(glass,gameTimeMs,[f.x,-f.z,f.y],[c.x,-c.z,c.y]);
@@ -9352,19 +9373,7 @@ async function boot() {
         car.onHydraulicSound??=event=>engine?.vehicle(car,car.modelId)?.addAudioEvent(event);
         car.takeAudioChangingGear??=()=>engine?.takeChangingGear(car)??false;
         // CPhysical::ApplyCollision reports: other cars as SURFACE_CAR, pedestrians as SURFACE_PED, world colliders by their COL surface.
-        // CGlass::CarWindscreenShatters: the windscreen's panes fly off the car's glass quad.
-        car.onWindscreenShatter??=(frame,moveSpeed)=>{
-          const hit=sim.world.castRay(new RAPIER.Ray({x:frame.point[0],y:frame.point[2],z:-frame.point[1]},{x:0,y:-1,z:0}),20,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
-          glass.generatePanesForWindow(PANE_TYPE.car,frame.point,frame.fwd,frame.right,moveSpeed,frame.center,0.1,false,false,2,true,gameTimeMs,hit?frame.point[2]-hit.timeOfImpact:frame.point[2]-2);
-        };
         car.onCollision??=report=>{
-          // CPhysical::ApplyCollision on a glass window: past the uproot limit it shatters, otherwise a blow over 50 cracks it.
-          const window=glassWindowAt(report.other.handle);
-          if(window){
-            const intensity=report.impulse*car.assets.handling.values.mass,uproot=scenePropFor(report.other)?.uprootLimit??9999;
-            if(uproot>=9999||intensity<=uproot){if(windowRespondsToSoftCollision(window.state,intensity))sound.nativeEngine?.collisions?.reportGlassCollisionEvent('hit',{x:report.point.x,y:-report.point.z,z:report.point.y});}
-            else{const v=car.car.body.linvel();breakWindow(report.other.handle,intensity,[v.x/50,-v.z/50,v.y/50],[report.point.x,-report.point.z,report.point.y],false);}
-          }
           const collisions=sound.nativeEngine?.collisions;if(!collisions)return;
           const otherCar=[...(fleet?.cars??[])].find(c=>c!==car&&report.other.parent()?.handle===c.car.body.handle);
           const ped=!otherCar&&pedestrians?.targets(true).some(t=>t.handle===report.other.handle);

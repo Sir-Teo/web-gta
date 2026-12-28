@@ -132,9 +132,19 @@ export class NativeFxEffects {
    system.addParticle(origin,v,0,fxPrtMult(1,1,1,1,1,1,life));
   }
  }
- /** Fx_c::AddGlass for a landing pane (CFallingGlassPane::Update): four prt_glass shards, 0.02 to 0.06 in size, faint. */
- glassLanding(position:FxVec,lightMult:number){
-  for(let i=0;i<4;i++)this.statics.prt_glass?.addParticle(position,this.coneVelocity(undefined,[0,0,1],this.random(.5,1.5)),0,fxPrtMult(1,1,1,.125,this.random(.02,.06),1,.3),-1,lightMult,.6);
+ /** CFallingGlassPane::Update draws each size before AddGlass checks the camera.
+  * Android 0x5d8760–7fc and 0x4d6410–570 emit four independent world-space shards. */
+ glassLanding(position:FxVec){
+  const system=this.statics.prt_glass;
+  const sample=()=>f(this.fx.world.random());
+  const sideways=()=>f(f(sample()*.5-.25)*20);
+  for(let i=0;i<4;i++){
+   const size=f(sample()*f(.04)+f(.02));
+   if(!system||!this.within25Metres(position))continue;
+   const rotation=f(.5+.5*f(Math.trunc(this.fx.world.random()*10000)*f(.0001)));
+   const velocity:FxVec=[sideways(),sideways(),f(f(sample()*f(.15)+f(.1))*20)];
+   system.addParticle(position,velocity,0,fxPrtMult(1,1,1,f(32/255),size,rotation,f(.2)),-1,f(1.2),f(.6),false);
+  }
  }
  /** Fx_c::AddBulletImpact (reconstructed): a smoke puff plus the surface's BULLET_FX particles. Glass-flagged surfaces (SURFINFO.DAT GLASS column) also throw prt_glass shards; the shatter audio entity is not reversed. */
  bulletImpact(position:FxVec,normal:FxVec,bulletFx:BulletFx,amount:number,lightMult:number,glass=false){

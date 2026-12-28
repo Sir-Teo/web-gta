@@ -72,14 +72,15 @@ test('an overlapping sphere shatters bullet-cracked glass at the far edge and le
  expect(state.brokenAltogether).toBe(true);
  expect(panes.panes).toHaveLength(45);
  expect(panes.panes.every(p=>p.renderShatter&&p.createdTime>2000)).toBe(true);
- // Draw only after the last delayed piece starts. Both buffer allocations
- // must hold the final triangle of the ninth section.
+ // The cracked surface remains in place until each delayed triangle starts moving.
+ // Both buffers must already hold the last triangle of the ninth section.
  const scene=new Scene(),view=new GlassPanesView(scene);
  onTestFinished(()=>view.dispose());
  const draw=(time:number)=>view.update(panes,time,[0,1,0],[6,-1,1]);
  draw(2000);
- expect(scene.children.some(mesh=>mesh.visible)).toBe(false);
- draw(Math.max(...panes.panes.map(p=>p.createdTime)));
+ const [glint,cracks]=scene.children as Mesh[];
+ expect(glint.geometry.getAttribute('color').getW(134)).toBe(0);
+ expect(cracks.geometry.getAttribute('color').getW(134)).toBeCloseTo(140/255,6);
  expect(scene.children).toHaveLength(2);
  for(const mesh of scene.children){
   expect(mesh.visible).toBe(true);
@@ -90,6 +91,8 @@ test('an overlapping sphere shatters bullet-cracked glass at the far edge and le
   expect([positions.getX(134),positions.getY(134)]).toEqual([7,2]);
   expect(positions.getZ(134)).toBeCloseTo(0,6);
  }
+ draw(Math.max(...panes.panes.map(p=>p.createdTime))+500);
+ expect(glint.geometry.getAttribute('color').getW(134)).toBeGreaterThan(0);
 });
 
 test('the pane accepts a tangent sphere from either side but rejects a gap',()=>{

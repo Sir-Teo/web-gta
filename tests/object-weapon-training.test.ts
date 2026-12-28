@@ -51,7 +51,11 @@ test.each([[22,1],[25,16],[27,9]])('weapon %i awards training once per ATM impac
   gun.installNative(weapons);gun.inventory.refill();gun.inventory.select(id);gun.aiming=true;gun.onHit=practice;
   gun.onObjectShot=(hit,_point,_incremental,_sniper,weapon,_byPlayer,pellets)=>{
    expect(hit.collider.handle).toBe(box.handle);
-   return objectBulletImpacts(o,info,pellets,pellet=>{
+   if(weapon===25||weapon===27){
+    expect(pellets).toHaveLength(count-1);
+    for(const impact of pellets!)expect(impact.z).toBeCloseTo(-4.6,4);
+   }else expect(pellets).toBeUndefined();
+   return objectBulletImpacts(o,info,pellets?.length,pellet=>{
     impacts.push(pellet);
     objects.damage(o.handle,bulletHitsObject(info,true,pellet).damage??50,weapon,'player');
    });

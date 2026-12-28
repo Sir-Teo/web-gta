@@ -196,3 +196,32 @@ test('a moving prop damages the vehicle according to closing speed, independent 
   expect(measure(0,-10)?.intensity).toBeCloseTo(hit!.intensity/2,6);
  }finally{world.free();}
 });
+
+test.each([['wall',true,false],['through',false,false],['soft',false,false],['bike',false,true],['away',false,false]] as const)(
+ 'glass stays static and only a hard hit without a second obstacle restores incoming motion (%s)',(kind,wall,bike)=>{
+ const world=new RAPIER.World({x:0,y:0,z:0});
+ try{
+  const car=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic());
+  world.createCollider(RAPIER.ColliderDesc.ball(1).setMass(1500),car);
+  const panel=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(1.01,0,0));
+  const mesh=world.createCollider(RAPIER.ColliderDesc.trimesh(
+   new Float32Array([0,-4,-4,0,4,-4,0,4,4,0,-4,4]),new Uint32Array([0,1,2,0,2,3])),panel);
+  if(wall)world.createCollider(RAPIER.ColliderDesc.cuboid(.1,2,2).setTranslation(1.09,0,0));
+  const speed=kind==='away'?-5:kind==='soft'||bike?3:20,pre={x:speed,y:0,z:0};
+  car.setLinvel(pre,true);world.step();
+  const solved=car.linvel().x;
+  const uproot=vi.fn(()=>false),damaged=vi.fn(),hitGlass=vi.fn((_strength:number,shatter:boolean)=>shatter);
+  const glass={state:newObjectState(),effect:0,colDamageMultiplier:1,mass:9999,turnMass:99999,elasticity:.1,uprootLimit:125,uproot,damaged,hitGlass};
+  const out=resolveVehicleProps({world,body:car,pre,preTurn:{x:0,y:0,z:0},mass:1500,turnMass:3000,bike,
+   occupied:true,wrecked:false,playerColliderHandle:-1,propFor:c=>c.handle===mesh.handle?glass:undefined});
+  expect(uproot).not.toHaveBeenCalled();expect(damaged).not.toHaveBeenCalled();
+  if(kind==='away'){expect(hitGlass).not.toHaveBeenCalled();return;}
+  expect(hitGlass).toHaveBeenCalledTimes(1);
+  expect(hitGlass.mock.calls[0][0]).toBeCloseTo(1.05*1500*speed/50,2);
+  expect(hitGlass.mock.calls[0][1]).toBe(speed===20);
+  expect(out.smashed).toBe(speed===20?1:0);expect(out.uprooted).toBe(0);
+  if(speed===20)expect(out.impactOverrides?.get(panel.handle)).toBeNull();
+  expect(solved).toBeLessThan(speed);
+  expect(car.linvel().x).toBeCloseTo(kind==='through'?speed:solved,4);
+ }finally{world.free();}
+});

@@ -1,5 +1,5 @@
 import {expect,test} from 'vitest';
-import {carWindscreenFrame,findGlassTriangles,GlassPanes,PANE_POLY_CENTERS,PANE_TYPE,isGlassDefinition,newGlassState,wasGlassHitByBullet,windowFrame,windowRespondsToCollision,windowRespondsToExplosion,windowRespondsToSoftCollision,glassAlphaWithNormal,paneHighlightAlpha,paneShatterAlpha,MAX_PANES} from '../src/simulation/nativeGlass';
+import {carWindscreenFrame,findGlassTriangles,GlassPanes,PANE_POLY_CENTERS,PANE_TYPE,isGlassDefinition,newGlassState,glassBulletImpacts,wasGlassHitByBullet,windowFrame,windowRespondsToCollision,windowRespondsToExplosion,windowRespondsToSoftCollision,glassAlphaWithNormal,paneHighlightAlpha,paneShatterAlpha,MAX_PANES} from '../src/simulation/nativeGlass';
 
 test('glass windows are IDE flags 0x200 and 0x400, and their piece centres average the corners',()=>{
  expect(isGlassDefinition(0x200)).toBe(true);expect(isGlassDefinition(0x400|0x1)).toBe(true);expect(isGlassDefinition(0x100)).toBe(false);expect(isGlassDefinition(undefined)).toBe(false);
@@ -47,12 +47,37 @@ test('the window frame comes from the collision quad and the responses follow CG
  expect(windowRespondsToExplosion([0,0,0],[20,0,0])).toBe('crack');expect(windowRespondsToExplosion([0,0,0],[40,0,0])).toBeUndefined();
  const blast=windowRespondsToExplosion([5,0,0],[0,0,0]) as any;expect(blast.damageIntensity).toBe(10000);expect(blast.moveSpeed[0]).toBeCloseTo(0.3);expect(blast.max1Section).toBe(true);
 });
+test('a shell cracks once and rolls per remaining contact through the extra centre hit',()=>{
+ const p=[{x:1},{x:2},{x:3}],centre={x:0},state=newGlassState();
+ let draws=0;
+ expect(glassBulletImpacts(state,centre,p,()=>++draws===1 ? .5 : 0)).toEqual({count:2,shatter:p[1]});
+ expect(draws).toBe(1);
+ expect(state.hasBrokenGlass).toBe(true);
+ state.brokenAltogether=true;
+ expect(glassBulletImpacts(state,centre,p,()=>{throw Error('extra draw');})).toEqual({count:0});
+ const rolls=[0,.99,.6];
+ expect(glassBulletImpacts(newGlassState(),centre,p,()=>rolls.shift()!)).toEqual({count:4,shatter:centre});
+ expect(rolls).toHaveLength(0);
+ const pistol=newGlassState();
+ expect(glassBulletImpacts(pistol,centre,undefined,()=>{throw Error('first hit');})).toEqual({count:1});
+ expect(glassBulletImpacts(pistol,centre,undefined,()=>.6)).toEqual({count:1,shatter:centre});
+});
+
 test('pane alphas follow the reflection highlight, the 500 ms ramp and the 30 unit shatter fade',()=>{
  expect(glassAlphaWithNormal([0,0,1],[0,1,0])).toBeGreaterThanOrEqual(20);expect(glassAlphaWithNormal([0,0,1],[0,1,0])).toBeLessThanOrEqual(255);
  const p={piece:0,right:[1,0,0],up:[0,0,1],forward:[0,1,0],position:[0,0,0],velocity:[0,0,0],random:[0,0,0],createdTime:1000,groundZ:0,renderShatter:true,size:1,slow:false} as any;
  expect(paneHighlightAlpha(p,1000,[0,1,0])).toBe(0);expect(paneHighlightAlpha(p,1500,[0,1,0])).toBe(glassAlphaWithNormal([0,1,0],[0,1,0]));
  expect(paneHighlightAlpha({...p,slow:true},1000,[0,1,0])).toBe(64);
- expect(paneShatterAlpha(p,[0,0,0])).toBe(140);expect(paneShatterAlpha(p,[35,0,0])).toBe(70);expect(paneShatterAlpha(p,[45,0,0])).toBe(0);
+ expect(paneShatterAlpha(p,[0,0,0])).toBe(140);expect(paneShatterAlpha(p,[30.1,0,0])).toBe(138);expect(paneShatterAlpha(p,[35,0,0])).toBe(70);expect(paneShatterAlpha(p,[45,0,0])).toBe(0);
+});
+
+test('the Android light and its 500 ms highlight ramp truncate both alpha bytes',()=>{
+ const pane={forward:[0,0,1],createdTime:1000,slow:false} as Parameters<typeof paneHighlightAlpha>[0];
+ const a=1/Math.sqrt(3);
+ for(const slow of [true,false]){
+  const actual=[750,1000,1100,1250,1500].map(now=>paneHighlightAlpha({...pane,slow},now,[a,a,a]));
+  expect(actual).toEqual(slow?[64,64,64,118,237]:[0,0,47,118,237]);
+ }
 });
 
 test('a car windscreen frame comes from the first two glass triangles projected on the vehicle axes',()=>{
