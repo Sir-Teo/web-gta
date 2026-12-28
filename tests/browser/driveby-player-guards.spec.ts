@@ -4,7 +4,13 @@ import {endStoryMission} from './freeRoam';
 
 for(const model of [0,492,461])test(`native drive-by player protections reach CJ in ${model||'on-foot'} collision`,async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);await page.waitForFunction(()=>{const g=(window as any).__game;return g?.state().player.grounded&&g.driveby()?.snapshot().ready&&g.weapons().fx?.effects;},undefined,{timeout:60000});
- const handles=await page.evaluate(model=>{const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position;return {source:m.vehicles.create(492,{x:p.x+20,y:-p.z,z:p.y+.7},0),target:model?m.vehicles.create(model,{x:p.x+8,y:-p.z,z:p.y+.7},0):null};},model);
+ const handles=await page.evaluate(model=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position;
+  // The target is frozen immediately. Let the bike's own base offset
+  // put its wheels on the road before the next terrain window arrives.
+  const x=p.x+8,z=model===461?g.groundAt(x,p.z,p.y+8)??p.y:p.y+.7;
+  return {source:m.vehicles.create(492,{x:p.x+20,y:-p.z,z:p.y+.7},0),target:model?m.vehicles.create(model,{x,y:-p.z,z},0):null};
+ },model);
  await page.waitForFunction(h=>{const m=(window as any).__game.missionForProfiling();return !!m.vehicles.entity(h.source)&&(h.target===null||!!m.vehicles.entity(h.target));},handles,{timeout:45000});
  const shooter=await page.evaluate(h=>{const g=(window as any).__game,m=g.missionForProfiling(),host=m.runtime.world;if(h.target!==null){host.freezeVehiclePosition(h.target,true);host.warpPedIntoCar(1,h.target);}g.sim.playerCanBeDamaged=true;g.sim.playerProofs=undefined;g.sim.player.health=5000;g.sim.player.armour=0;return m.peds.createInCar(8,'MALE01',h.source,0);},handles);
  await page.waitForFunction(({handles,shooter})=>{const g=(window as any).__game,m=g.missionForProfiling();return !!m.peds.entity(shooter)&&(handles.target===null||g.render().vehiclePose?.frame.vehicle===m.vehicles.entity(handles.target).car.root);},{handles,shooter},{timeout:45000});
