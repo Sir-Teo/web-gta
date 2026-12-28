@@ -3456,6 +3456,9 @@ async function boot() {
   const weapons=new WeaponSystem(sim,()=>pedestrians,()=>fleet);
   const meleeBlock=new MeleeBlock();
   weapons.cameraPosition=()=>render.camera.position;
+  weapons.meleeVehicles=()=>playerDriveScan.vehicleScanner.entities;
+  weapons.meleeAttachedTo=vehicle=>playerAttached?.car===vehicle;
+  weapons.playerBuild=playerBuild;
   weapons.playerInVehicle=()=>!!playerRide();
   weapons.npcSeatedShot=scriptDriveByWorld.seatedShot;
   weapons.instantHitIgnoredBody=()=>{
@@ -10991,7 +10994,7 @@ async function boot() {
           pedestrians.noPoliceZone=()=>cullZones.noPolice;
           pedestrians.onCameraFlash=at=>worldFx.objectFx('camflash',[at.x,-at.z,at.y]);
           pedestrians.onMeleeBlock=(attacker,position,combo,move,weapon)=>sound.nativeEngine?.meleeBlock(attacker,position,combo,move,weapon);
-          pedestrians.onMeleeHit=(position,byPlayer)=>sound.combat('impact',0,position,byPlayer?'player':'npc');
+          pedestrians.onMeleeHit=(position,byPlayer,vehicleWeapon)=>sound.combat('impact',vehicleWeapon??0,position,vehicleWeapon!==undefined?'object':byPlayer?'player':'npc');
           // CPed::CreateDeadPedWeaponPickups: each gun lands at CreateDeadPedPickupCoors round the body, 0.3 higher.
           pedestrians.onDetonator=()=>weapons.useDetonator(false);
           pedestrians.afterSatchel=(ped,before)=>{

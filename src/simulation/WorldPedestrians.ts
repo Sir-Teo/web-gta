@@ -111,9 +111,9 @@ import {playerCollisionWithPedResponse} from '../ped/nativePlayerBump';
 import {NpcFightingControl,fightingRate,FIGHT_CONTROL_ANGLE} from './npcFightingControl';
 import { NATIVE_UNARMED_STAGES, NATIVE_UNARMED_RANGE, NATIVE_MELEE_COMBOS, NATIVE_PISTOL_WHIP_STAGE, MELEE_SWING_CLIPS, attackLineDistance, fightingStyleCombo, giveScriptMeleeAttack, meleeBlockClip, meleeIdleClip, npcMeleeOpener, type NativeMeleeStage, type NpcMeleeMove } from './nativeMelee';
 import { nextChainIndex, resolveStrike, chainCooldown, inStrikeCone } from '../combat/meleeChain';
-import { groundMeleeTargetWithinReach, meleePathClear, meleeSphereContact, meleeStrikeProbes } from '../combat/meleeContact';
+import { groundMeleeTargetWithinReach, meleeCarContact, meleePathClear, meleeSphereContact, meleeStrikeProbes } from '../combat/meleeContact';
 import { decideDamageResponse, applyDamageResponse } from '../ped/brain';
-import { playerMeleeModifier,playerMeleeDamage,npcMeleeDamage,healthAfter,healthAfterFloat32,pedDamageFactor,spendPedArmour,spendPedArmourFloat32 } from '../ped/damage';
+import { playerMeleeModifier,playerMeleeDamage,npcMeleePower,npcMeleeDamage,healthAfter,healthAfterFloat32,pedDamageFactor,spendPedArmour,spendPedArmourFloat32 } from '../ped/damage';
 import {copArmour,copGunProfile,type PedVitals} from '../ped/nativeCopVitals';
 export {copArmour,copHealth} from '../ped/nativeCopVitals';
 export {healthAfter} from '../ped/damage';
@@ -1037,7 +1037,7 @@ export class WorldPedestrians {
   noPoliceZone?:()=>boolean;
   onCameraFlash?:(at:{x:number;y:number;z:number})=>void;
   /** Landed fist/nightstick blows (combat bank unarmed impact sample). */
-  onMeleeHit?:(position:{x:number;y:number;z:number},byPlayer:boolean)=>void;
+  onMeleeHit?:(position:{x:number;y:number;z:number},byPlayer:boolean,vehicleWeapon?:number)=>void;
   /** FightHitPed checks CJ's guard on contact, before both damage and the quiet event. */
   tryPlayerMeleeBlock?:(combo:string,move:number,attacker:{x:number;z:number})=>boolean;
   playerBuild?:()=>{fat:number;muscle:number}|undefined;
@@ -8483,7 +8483,17 @@ export class WorldPedestrians {
      // A strike has to reach the body, so the fight closes on the car's collision where it is nearest.
      const body=car.car.body.handle,near=this.sim.world.projectPoint({x:q.x,y:q.y+PED_ORIGIN_HEIGHT,z:q.z},true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,undefined,cl=>cl.parent()?.handle===body);
      o.face=near?{x:near.point.x,z:near.point.z}:{x:c.x,z:c.z};
-     if(!p.fight&&Math.hypot(o.face.x-q.x,o.face.z-q.z)>NATIVE_MELEE_COMBOS.UNARMED.range*.8){dx=o.face.x-q.x;dz=o.face.z-q.z;orderSpeed=p.walkSpeed;}
+     if(!p.fight){
+      const x=o.face.x-q.x,z=o.face.z-q.z,gap=Math.hypot(x,z);
+      if(car instanceof WorldCar&&car.assets.vehicle.type==='car'){
+       // The control range alone can leave a fist outside the body forever.
+       // Close on the face before starting, then recheck the actual hit frame.
+       const stage=NATIVE_MELEE_COMBOS[this.carMeleeMoves(p).combo].stages[0];
+       if(gap>stage.radius&&!meleeCarContact(car.car.body,meleeStrikeProbes(q,Math.atan2(x,z),stage)[0],stage.radius)){
+        o.face=undefined;dx=x;dz=z;orderSpeed=p.walkSpeed;
+       }
+      }else if(gap>NATIVE_UNARMED_RANGE*.8){dx=x;dz=z;orderSpeed=p.walkSpeed;}
+     }
     }
    }else{
     // CTaskComplexDestroyCarArmed: a stationary ped pauses instead of seeking. Only the pause uses target range;
@@ -8509,13 +8519,27 @@ export class WorldPedestrians {
    }
    return {dx,dz,speed:orderSpeed};
   }
-  /** The fist combo on a car. CTaskSimpleFight::FightHitCar is unreversed, so a strike that lands does the move's
-   * melee.dat damage, times the ped's attack strength, to the car as melee damage, at `face` (the nearest point of the
-   * car's collision). */
+  private carMeleeMoves(p:Pedestrian):{combo:string;clips:NpcMeleeClips}{
+   const held=p.weapon,combo=held?.info.baseCombo;
+   if(held?.melee&&combo&&NATIVE_MELEE_COMBOS[combo]&&(p.weaponType??held.info.type)===held.info.type)
+    return {combo,clips:['wpn_melee_1','wpn_melee_2','wpn_melee_3','wpn_melee_g']};
+   return this.fists(p);
+  }
+  /** FightStrike (0x612314, 0x612590–5c0) sends the first actual car contact to FightHitCar. */
   private stepCarBrawl(p:Pedestrian,attack:DestroyCarOrder|ArrestCarAttack,face:{x:number;z:number},dt:number){
    const car=this.carAttackTarget(attack);if(!destroyCarTargetActive(car))return;
-   const q=p.actor.player.position,fists=this.fists(p);
-   this.stepFight(p,fists.combo,fists.clips,{position:{...face,y:q.y},body:car.car.body,reachable:true},dt,(_stage,damage)=>{
+   const auto=car instanceof WorldCar&&car.assets.vehicle.type==='car'?car:undefined;
+   const state=p.actor.player,q=state.position,{combo,clips}=auto?this.carMeleeMoves(p):this.fists(p);
+   this.stepFight(p,combo,clips,{position:{...face,y:q.y},body:car.car.body,reachable:true},dt,(move,damage)=>{
+    if(auto){
+     const table=NATIVE_MELEE_COMBOS[combo],stage=move===3?table.ground:table.stages[move];
+     const hit=meleeCarContact(auto.car.body,meleeStrikeProbes(q,state.heading,stage)[0],stage.radius);
+     if(!hit)return;
+     const weapon=p.weaponType??p.weapon?.info.type??WEAPON.unarmed;
+     auto.fightHit(hit.collider.handle,hit.point,hit.normal,npcMeleePower(damage,weapon,p.attackMult),weapon,{ped:p});
+     this.onMeleeHit?.(hit.point,false,weapon);
+     return;
+    }
     car.damage(damage*p.attackMult,undefined,false,undefined,{kind:'melee',weapon:WEAPON.unarmed,byPlayer:false,by:{ped:p}});
     this.onMeleeHit?.({x:face.x,y:q.y+PED_ORIGIN_HEIGHT,z:face.z},false);
    });

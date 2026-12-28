@@ -4,7 +4,7 @@ import { beforeAll, expect, test, vi } from 'vitest';
 import { Simulation } from '../src/simulation/Simulation';
 import { WorldPedestrians } from '../src/simulation/WorldPedestrians';
 import { WeaponSystem } from '../src/weapons/WeaponSystem';
-import { meleeObjectContacts, meleeSphereContact, meleeStrikeProbes, groundMeleeTargetWithinReach } from '../src/combat/meleeContact';
+import { meleeColliderContact, meleeObjectContacts, meleeSphereContact, meleeStrikeProbes, groundMeleeTargetWithinReach } from '../src/combat/meleeContact';
 import { NATIVE_MELEE_COMBOS } from '../src/simulation/nativeMelee';
 import { readWeaponData } from '../src/weapons/weaponData';
 
@@ -40,10 +40,22 @@ test('a moving strike leads by the displacement of the current step', () => {
   expect(second.x - first.x).toBeCloseTo(.6, 6);
 });
 
+// These timing fixtures use a single capsule in place of the animated
+// pedestrian. Expose it through the ped scan, independent of vehicle hits.
+function capsuleCrowd(sim: Simulation, damageCollider: (handle:number, damage:number)=>boolean) {
+  return {damageCollider, targets: () => [], frighten() {},
+    meleePedContacts(_from:RAPIER.Vector, probes:readonly RAPIER.Vector[], radius:number) {
+      const hit = meleeColliderContact(sim.world, probes[0], radius, sim.playerBody,
+        c => c.shapeType() === RAPIER.ShapeType.Capsule);
+      return hit ? [{handle:hit.collider.handle, point:hit.point}] : [];
+    },
+  };
+}
+
 test.each([30, 60, 120])('a buffered swing preserves the first contact at %i Hz', hz => {
   const sim = new Simulation();
   const damageCollider = vi.fn((_handle: number, _damage: number) => true);
-  const weapons = new WeaponSystem(sim, () => ({ damageCollider, targets: () => [], frighten() {} }), () => undefined);
+  const weapons = new WeaponSystem(sim, () => capsuleCrowd(sim, damageCollider), () => undefined);
   try {
     sim.player.position = { ...origin };
     sim.player.heading = 0;
@@ -88,7 +100,7 @@ test('each link of an aimed combo uses the body heading when the link starts', (
 test('switching weapons cancels the old swing and its buffered follow-up', () => {
   const sim = new Simulation();
   const damageCollider = vi.fn(() => true);
-  const weapons = new WeaponSystem(sim, () => ({ damageCollider, targets: () => [], frighten() {} }), () => undefined);
+  const weapons = new WeaponSystem(sim, () => capsuleCrowd(sim, damageCollider), () => undefined);
   try {
     sim.player.position = { ...origin };
     sim.player.heading = 0;
@@ -111,7 +123,7 @@ test('switching weapons cancels the old swing and its buffered follow-up', () =>
 test.each([true, false])('a walking punch uses the player position at contact (approaching: %s)', approaching => {
   const sim = new Simulation();
   const damageCollider = vi.fn(() => true);
-  const weapons = new WeaponSystem(sim, () => ({ damageCollider, targets: () => [], frighten() {} }), () => undefined);
+  const weapons = new WeaponSystem(sim, () => capsuleCrowd(sim, damageCollider), () => undefined);
   try {
     sim.world.createCollider(RAPIER.ColliderDesc.cuboid(10, .5, 10).setTranslation(0, -.5, 0));
     sim.world.createCollider(RAPIER.ColliderDesc.capsule(.6, .3).setTranslation(0, .9, approaching ? 1.48 : 1.22));
@@ -139,7 +151,7 @@ test.each([true, false])('a walking punch uses the player position at contact (a
 test.each([0, 14])('a running attack with weapon %i lands on the standard moving hit frame', id => {
   const sim = new Simulation();
   const damage = vi.fn(() => true);
-  const weapons = new WeaponSystem(sim, () => ({ damageCollider: damage, targets: () => [], frighten() {} }), () => undefined);
+  const weapons = new WeaponSystem(sim, () => capsuleCrowd(sim, damage), () => undefined);
   try {
     sim.player.position = { ...origin };
     sim.player.previous = { ...origin };

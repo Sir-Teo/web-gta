@@ -51,7 +51,7 @@ export function playerMeleeModifier(fat:number,muscle:number){
 
 /** FightHitPed and FightHitObj start from the same melee.dat byte.
  * CJ's branch precedes the weapon check, including for a pistol whip. */
-function playerMeleePower(base:number,modifier:number,adrenaline:boolean){
+export function playerMeleePower(base:number,modifier:number,adrenaline:boolean){
  return adrenaline?50:Math.fround(base*modifier);
 }
 
@@ -65,7 +65,11 @@ export function playerMeleeObjectDamage(base:number,modifier:number,adrenaline:b
  return Math.fround(playerMeleePower(base,modifier,adrenaline)*10);
 }
 
-export function npcMeleeDamage(base:number,weapon:number,attack:number){
+export function npcMeleePower(base:number,weapon:number,attack:number){
  const strength=weapon===WEAPON.unarmed?attack:weapon===WEAPON.brassKnuckle?1.5:1;
- return Math.trunc(Math.fround(base*Math.fround(strength)));
+ return Math.fround(base*Math.fround(strength));
+}
+
+export function npcMeleeDamage(base:number,weapon:number,attack:number){
+ return Math.trunc(npcMeleePower(base,weapon,attack));
 }

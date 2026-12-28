@@ -49,7 +49,7 @@ export function applyComponentDamage(damage:NativeCarDamage,component:number,int
  return progressPanel(damage,index,random)?{kind:'panel',index,state:damage.panels[index]}:undefined;
 }
 /** CAutomobile::VehicleDamage component routing for one collision (collision path, intensity ×4). */
-export function applyCollisionComponents(damage:NativeCarDamage,piece:number,intensity:number,mass:number,sideways:{localDir:number;dirDotRight:number;van?:boolean},random:()=>number,weapon=false){
+export function applyCollisionComponents(damage:NativeCarDamage,piece:number,intensity:number,mass:number,sideways:{localDir:number;dirDotRight:number;van?:boolean;fightWeapon?:number},random:()=>number,weapon=false){
  const changes:ComponentChange[]=[],apply=(component:number)=>{const change=applyComponentDamage(damage,component,intensity*4,random);if(change)changes.push(change);};
  switch(piece){
   case COLLISION_COMPONENT.bonnet:apply(COMPONENT.bonnet);break;
@@ -57,6 +57,16 @@ export function applyCollisionComponents(damage:NativeCarDamage,piece:number,int
   case COLLISION_COMPONENT.bumpFront:{
    apply(COMPONENT.bumpFront);
    const {localDir,dirDotRight}=sideways;
+   if(sideways.fightWeapon!==undefined){
+    // Direct strike, Android 0x6a4ec0–5014 and 0x6a5644–84. Secondary pieces
+    // read the bumper state after the primary hit.
+    const f=Math.fround,hard=intensity>f(mass*f(.35));
+    if(localDir>f(.7)||localDir>.5&&dirDotRight<-.5&&hard)apply(COMPONENT.wingRF);
+    else if(localDir<f(-.7)||localDir<-.5&&dirDotRight>.5&&hard)apply(COMPONENT.wingLF);
+    if(damage.panels[5]!==DAMSTATE.ok&&(intensity>f(mass*f(.3))||sideways.fightWeapon<=46&&Math.floor(random()*4)===0))apply(COMPONENT.bonnet);
+    if(damage.panels[5]>=DAMSTATE.damaged&&intensity>f(mass*f(.2)))apply(COMPONENT.windscreen);
+    break;
+   }
    if(localDir>.7||localDir>.5&&dirDotRight< -.5&&mass*.35<intensity)apply(COMPONENT.wingRF);
    else if(localDir>-.7||localDir>-.5&&dirDotRight>.5&&mass*.35<intensity)apply(COMPONENT.wingLF);
    if(damage.panels[5]!==DAMSTATE.ok&&mass*.2<intensity||weapon&&Math.floor(random()*3)===0)apply(COMPONENT.bonnet);
@@ -115,6 +125,22 @@ export function fixedNormalImpactIntensity(motion:FixedImpactMotion,offset:Impac
  const slow=motion.slowLimit;
  const multiplier=Math.abs(vx)<slow&&Math.abs(vy)<slow&&Math.abs(vz)<f(slow+slow)?f(.95):f(1+f(VEHICLE_ELASTICITY));
  return f(-f(normalSpeed*multiplier)*effectiveMass);
+}
+
+/** FightHitCar (Android 0x6132a0–308) supplies an intensity directly to VehicleDamage. */
+export function fightHitIntensity(attack:number,mass:number,weapon:number){
+ const f=Math.fround;
+ return f(f(attack)*f(f(mass)*f(weapon===9?.00075:.01)));
+}
+/** Direct hit, 0x6a4748–60, 0x6a513c–170 and 0x6a53c8–54bc. The attacker is
+ * a ped. With no prior collision source the player-ram divisor doesn't apply. */
+export function fightHitHealth(health:number,intensity:number,collisionDamageMultiplier:number,modelId:number,playerVehicle:boolean,takeLessDamage:boolean){
+ const f=Math.fround,before=f(health);
+ if(intensity<=25||before<=0)return before;
+ let loss=f(f(f(f(intensity-25)*f(collisionDamageMultiplier))*f(.6))*f(.333));
+ if(modelId===465||modelId===501||modelId===564)loss=f(loss*30);
+ const after=f(before-f(collisionDamageShare(loss,{playerVehicle,takeLessDamage,hitByPlayerVehicle:false})));
+ return after<=0&&before>=1?1:Math.max(0,after);
 }
 
 /** CAutomobile::VehicleDamage's collision health loss before the player/rammed-by-player divisors (the value its

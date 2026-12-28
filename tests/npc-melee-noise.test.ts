@@ -4,6 +4,7 @@ import {PED_PIECE} from '../src/combat/nativeDamageAnim';
 import {globalSoundLevel} from '../src/ped/nativeSoundEvents';
 import {Simulation} from '../src/simulation/Simulation';
 import {PED_SOLVER_GROUPS} from '../src/simulation/solverGroups';
+import {WorldCar} from '../src/simulation/WorldCar';
 import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 
 let sim:Simulation;
@@ -202,11 +203,11 @@ test('the gun butt also needs clear contact with the other ped on frame seven',(
 
 test('a scripted DestroyCar blow damages the car without an NPC quiet event',()=>{
  const {attacker,foe,crowd,events}=fixture();
- const car={car:{body:foe.body},health:1000,damage:vi.fn()};
+ const car=Object.assign(Object.create(WorldCar.prototype),{assets:{vehicle:{type:'car'}},car:{body:foe.body},health:1000,fightHit:vi.fn()});
  crowd.tryPlayerMeleeBlock=vi.fn(()=>true);
  crowd.stepCarBrawl(attacker,{car},foe.actor.player.position,.2);
  expect(crowd.tryPlayerMeleeBlock).not.toHaveBeenCalled();
- expect(car.damage).toHaveBeenCalledOnce();
+ expect(car.fightHit).toHaveBeenCalledOnce();
  expect(crowd.onMeleeHit).toHaveBeenCalledOnce();
  expect(events.events).toHaveLength(0);
 });

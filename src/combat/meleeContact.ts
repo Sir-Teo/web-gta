@@ -72,16 +72,25 @@ export function meleeObjectContacts(world: RAPIER.World, probe: RAPIER.Vector, r
   });
   const hits: MeleeObjectContact[] = [], sphere = new RAPIER.Ball(radius);
   for (const body of bodies.values()) {
-    for (let i = 0; i < body.numColliders(); i++) {
-      const collider = body.collider(i);
-      if (!collider.isEnabled() || collider.isSensor()) continue;
-      const contact = collider.contactShape(sphere, probe, IDENTITY, 0);
-      if (!contact || contact.distance >= 0) continue;
-      hits.push({collider, point: contact.point1, normal: contact.normal1});
-      break;
-    }
+    const hit = firstBodyContact(body, probe, sphere);
+    if (hit) hits.push(hit);
   }
   return hits;
+}
+
+/** FightHitCar and FightHitObj receive the first contact on the actual model. */
+function firstBodyContact(body: RAPIER.RigidBody, probe: RAPIER.Vector, sphere: RAPIER.Ball): MeleeObjectContact | undefined {
+  for (let i = 0; i < body.numColliders(); i++) {
+    const collider = body.collider(i);
+    if (!collider.isEnabled() || collider.isSensor()) continue;
+    const contact = collider.contactShape(sphere, probe, IDENTITY, 0);
+    if (contact && contact.distance < 0) return {collider, point: contact.point1, normal: contact.normal1};
+  }
+}
+
+export function meleeCarContact(body: RAPIER.RigidBody, probe: RAPIER.Vector, radius: number) {
+  if (!body.isValid() || !body.isEnabled()) return;
+  return firstBodyContact(body, probe, new RAPIER.Ball(radius));
 }
 
 /** Bystanders don't block this line, but world geometry and props do. */

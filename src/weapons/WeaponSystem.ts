@@ -86,7 +86,8 @@ import {CRIME} from '../simulation/nativeWanted';
 import {MELEE_MOVE_FLAG,NATIVE_MELEE_COMBOS,NATIVE_PISTOL_WHIP_STAGE,meleeComboFor,playerMeleeMoves} from '../simulation/nativeMelee';
 import {PED_SOLVER_GROUPS} from '../simulation/solverGroups';
 import {nextChainIndex} from '../combat/meleeChain';
-import {meleeColliderContact,meleeObjectContacts,meleeStrikeProbes,type MeleeObjectContact} from '../combat/meleeContact';
+import {playerMeleeModifier,playerMeleePower} from '../ped/damage';
+import {meleeCarContact,meleeColliderContact,meleeObjectContacts,meleeStrikeProbes,type MeleeObjectContact} from '../combat/meleeContact';
 import {NativeFireManager,explosionFireCount,type FireTarget,type FireWorld} from '../combat/nativeFire';
 import {bulletLine} from './bulletLine';
 import {pedBulletBoxHit,type PedBulletIntersection,type SkinnedPedBulletTarget} from './skinnedPedBulletLine';
@@ -532,6 +533,9 @@ export class WeaponSystem {
   * Return undefined to use the actual victim, including a direct hit on the locked prop. */
  lockedTargetTrains?:(hitColliderHandle?:number)=>boolean|undefined;
  onObjectFireDamage?:FireWorld['damageObjects'];
+ meleeVehicles?:()=>readonly (FleetVehicle|undefined)[];
+ meleeAttachedTo?:(vehicle:FleetVehicle)=>boolean;
+ playerBuild?:()=>{fat:number;muscle:number}|undefined;
  isMeleeObject?:(collider:number)=>boolean;
  /** FightHitObj receives the original move byte. Return true for an object contact even when proofed. */
  onMeleeObject?:(hit:MeleeObjectContact,base:number,weapon:number)=>boolean;
@@ -2343,7 +2347,22 @@ export class WeaponSystem {
     this.onSound?.('impact',s.whip?0:s.weapon,point);this.effect('impact',point);
    }
   }
-  // A named ground victim narrows the ped search only.
+  // A named ground victim narrows the ped search only. FightStrike
+  // (0x61226c–32c) tests the vehicle scanner independently for each car.
+  const vehicles=this.meleeVehicles?.()??this.fleet()?.cars??[];
+  let hitCar=false;
+  for(const car of vehicles){
+   if(!car||!('fightHit' in car)||car.disposed||car.assets.vehicle.type!=='car')continue;
+   const hit=meleeCarContact(car.body,probes[0],s.stage.radius);
+   if(!hit)continue;
+   hitCar=true;
+   const build=this.playerBuild?.(),modifier=build?playerMeleeModifier(build.fat,build.muscle):1;
+   const attack=playerMeleePower(s.damage,modifier,this.sim.player.adrenaline>0);
+   car.fightHit(hit.collider.handle,hit.point,hit.normal,attack,s.weapon,{player:true,attached:this.meleeAttachedTo?.(car)});
+   this.hits++;
+   this.onCrime?.(CRIME.hitCar,`car:${car.body.handle}`);
+   this.onSound?.('impact',s.weapon,hit.point,'object');this.effect('impact',hit.point);
+  }
   let hitObject=false;
   if(this.isMeleeObject&&this.onMeleeObject){
    for(const hit of meleeObjectContacts(this.sim.world,probes[0],s.stage.radius,this.isMeleeObject)){
@@ -2352,14 +2371,14 @@ export class WeaponSystem {
     this.onSound?.('impact',s.weapon,hit.point,'object');this.effect('impact',hit.point);
    }
   }
-  if(s.target!==undefined)return;
+  if(s.target!==undefined||hitCar||hitObject)return;
   const hit=meleeColliderContact(this.sim.world,probes[0],s.stage.radius,this.sim.playerBody,collider=>{
    const body=collider.parent();
    return collider.solverGroups()!==PED_SOLVER_GROUPS&&(!body||!crowd?.bodyHandles?.has(body.handle))&&!this.isMeleeObject?.(collider.handle);
   });
   if(hit){
-   const damaged=this.damage(hit.collider.handle,s.damage,direction,false,'melee',{weapon:s.weapon,fight});
-   if(damaged||!hitObject){this.onSound?.('impact',s.weapon,hit.point);this.effect('impact',hit.point);}
+   // Remaining geometry can make contact noise, without a second damage path.
+   this.onSound?.('impact',s.weapon,hit.point,'object');this.effect('impact',hit.point);
   }
  }
  /** Every vehicle a heat seeker may pick (bVehicleCanBeTargettedByHS), by body handle; wrecks have no health. */
