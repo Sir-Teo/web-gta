@@ -212,7 +212,7 @@ type PendingStrike={remaining:number;weapon:number;damage:number;move:number;sta
  {whip:true;target?:undefined}|{whip?:false;target?:number;combo:string}
 );
 export class WeaponSystem {
- readonly inventory=new WeaponInventory();
+ readonly inventory=new WeaponInventory(kind=>this.removeGoggles(kind));
  effects:WeaponEffect[]=[];projectiles:Projectile[]=[];shots:AreaShot[]=[];
  /** WorldFx stops emission when the canister is removed or submerged. */
  get hazards(){return this.projectiles.filter(p=>p.weapon===17&&!p.gasFxKilled);}
@@ -589,14 +589,21 @@ export class WeaponSystem {
  /** Pending goggles_put_on animation before vision toggles. */
  goggles?:{kind:'nightvision'|'infrared';remaining:number;putOn:boolean};
  gogglesClipSeconds=.8;
- /** PLAYER_TAKE_OFF_GOGGLES (iOS 0x1002056d8): with goggles on, `animate` runs CTaskComplexUseGoggles (the clip, then
-  * TakeOffGoggles) unless a clip is already running; otherwise CPed::TakeOffGoggles at once. */
+ private wornGoggles?:'nightvision'|'infrared';
+ /** GiveWeapon (5873d0–f0) removes the old model on a slot-11 replacement.
+  * RemoveGogglesModel (58d908–95c) only clears the worn model's own effect. */
+ private removeGoggles(kind:'nightvision'|'infrared'){
+  if(this.goggles?.kind===kind)this.goggles=undefined;
+  if(this.wornGoggles===kind){this.setVisionEffect(kind,false);this.wornGoggles=undefined;}
+ }
  /** CPostEffects::SetNightVision and SetInfraredVision (iOS 0x100384da8, 0x100384dcc), as SET_NIGHT_VISION and
   * SET_INFRARED_VISION call them: on sets the one and clears the other; off clears only the one. */
  setVisionEffect(kind:'nightvision'|'infrared',on:boolean){if(on)this.vision=kind;else if(this.vision===kind)this.vision=null;}
+ /** PLAYER_TAKE_OFF_GOGGLES (iOS 0x1002056d8): with goggles on, `animate` runs CTaskComplexUseGoggles (the clip, then
+  * TakeOffGoggles) unless a clip is already running; otherwise CPed::TakeOffGoggles at once. */
  takeOffGoggles(animate:boolean){
   if(animate){if(this.vision&&!this.goggles)this.goggles={kind:this.vision,remaining:this.gogglesClipSeconds,putOn:false};}
-  else{this.vision=null;this.goggles=undefined;}
+  else{this.vision=null;this.goggles=undefined;this.wornGoggles=undefined;}
  }
  /** The player's move blend ratio and sprint state, from the movement associations. */
  playerMove?:()=>{blendRatio:number;sprinting:boolean}|undefined;
@@ -2622,7 +2629,14 @@ export class WeaponSystem {
    if(this.aiming||this.gunFiring||this.nowMs<this.gunTaskUntilMs)this.attackButtonCounter*=Math.pow(.96,dt*50);else this.attackButtonCounter=0;
   }
   this.updateLock();this.updateHeatSeek();
-  if(this.goggles){this.goggles.remaining-=dt;if(this.goggles.remaining<=0){this.setVisionEffect(this.goggles.kind,this.goggles.putOn);this.goggles=undefined;}}
+  if(this.goggles){
+   this.goggles.remaining-=dt;
+   if(this.goggles.remaining<=0){
+    const {kind,putOn}=this.goggles;
+    this.wornGoggles=putOn?kind:undefined;
+    this.setVisionEffect(kind,putOn);this.goggles=undefined;
+   }
+  }
   const candidate=this.stealthTarget();if(candidate&&candidate.id===this.stealthCandidate)this.stealthReady+=dt;else{this.stealthReady=0;this.stealthCandidate=candidate?.id;}
   if(this.stealth){
    this.stealth.remaining-=dt;

@@ -6,6 +6,54 @@ const data=readWeaponData(readFileSync('public/play/world/files/data/weapon.dat'
 const inventory=()=>{const i=new WeaponInventory();i.installNative(data);i.refill();i.select(22);return i;};
 const empty=(i:WeaponInventory)=>{while(i.ammo.get(22)!.clip>0){i.cooldown=0;i.fire();}};
 
+test('the pickup clock samples firing state after Update, independently of gun animation cooldowns',()=>{
+ const i=inventory();
+ i.fire();
+ i.tick(1/30);
+ expect(i.cooldown).toBeGreaterThan(0);
+ expect(i.firingAfterUpdate).toBe(false); // on-foot Colt sets nextShot to now
+ i.select(26);
+ expect(i.fireAtMarker()).toBe(true);
+ expect(i.cooldown).toBe(0);
+ i.tick(.264);
+ expect(i.firingAfterUpdate).toBe(true);
+ i.tick(.001);
+ expect(i.firingAfterUpdate).toBe(false);
+ expect(i.fireAtMarker()).toBe(true);
+ expect(i.reloading).toBeGreaterThan(0);
+ i.tick(1/30);
+ expect(i.firingAfterUpdate).toBe(false);
+});
+
+test.each([37,41,42])('area weapon %i clears its firing state on the next update',id=>{
+ const i=inventory();i.select(id);
+ expect(i.fireAtMarker()).toBe(true);
+ i.tick(1/30);
+ expect(i.firingAfterUpdate).toBe(false);
+});
+
+test('transferring shells preserves the firing deadline and the ongoing reload',()=>{
+ const i=new WeaponInventory();i.installNative(data);i.give(26,6);
+ i.fireAtMarker();i.grantAmmo(25,4);i.reloadPickupWeapon(26);
+ expect(i.ammo.get(26)).toEqual({clip:2,reserve:7});
+ i.tick(.1);expect(i.firingAfterUpdate).toBe(true);
+ i.fireAtMarker();i.fireAtMarker();
+ const delay=i.reloading;expect(delay).toBeGreaterThan(0);
+ i.grantAmmo(25,2);i.reloadPickupWeapon(26);
+ expect(i.reloading).toBe(delay);
+ expect(i.ammo.get(26)).toEqual({clip:2,reserve:7});
+});
+
+test('firing deadlines follow the selected weapon and end when its slot is replaced',()=>{
+ const i=new WeaponInventory();i.installNative(data);
+ i.give(26,6);i.fireAtMarker();i.select(0);i.tick(.05);
+ expect(i.firingAfterUpdate).toBe(false);
+ i.select(26);i.tick(.05);
+ expect(i.firingAfterUpdate).toBe(true);
+ i.give(25,1);i.give(26,1);i.tick(.05);
+ expect(i.firingAfterUpdate).toBe(false);
+});
+
 test('a reload left running while the weapon is put away finishes by its own clock (CWeapon::m_TimeForNextShotMs)',()=>{
  const i=inventory();empty(i);
  expect(i.reloading).toBeGreaterThan(0);

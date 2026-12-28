@@ -15,6 +15,7 @@ function scopeTimeLeft(remaining:number,from:number,to:number){
  return ms===0?Number.EPSILON:Math.max(0,ms/1000);
 }
 export class WeaponInventory {
+ constructor(private readonly removeGoggles?:(kind:'nightvision'|'infrared')=>void){}
  selected=0;reloading=0;shots=0;
  /** CPed::m_nFightingStyle and m_nAllowedAttackMoves for the player, which GIVE_MELEE_ATTACK_TO_CHAR sets at the gyms:
   * CPlayerPed starts on STYLE_GRAB_KICK (15) with every move (15). */
@@ -24,6 +25,11 @@ export class WeaponInventory {
  meleeCombo(id:number){const base=this.info(id)?.baseCombo;return id===0||id===1?(this.fightingStyle>=5&&this.fightingStyle<=7?fightingStyleCombo(this.fightingStyle):base):base;}
  /** CWeapon::m_TimeForNextShotMs is per weapon, so a camera delay does not block the next item. */
  private cooldowns=new Map<number,number>();
+ // The animation can gate a trigger even after CWeapon::Update clears
+ // WEAPONSTATE_FIRING. Conversely a marker shot can leave a firing deadline
+ // without starting a trigger cooldown (Android 0x6fa370).
+ private firingUntil=new Map<number,number>();
+ firingAfterUpdate=false;
  get cooldown(){return this.cooldowns.get(this.selected)??0;}
  set cooldown(seconds:number){if(seconds>0)this.cooldowns.set(this.selected,seconds);else this.cooldowns.delete(this.selected);}
  /** Native WEAPON.DAT rows; authored catalog tuning remains the fallback before it loads. */
@@ -165,9 +171,15 @@ export class WeaponInventory {
    this.owned.add(id);
   }else if(slot===10)return true;
   else total+=Math.max(0,Math.floor(ammo));
-  if(magazine){total=Math.min(99999,total);const clip=Math.min(magazine,total);a.clip=clip;a.reserve=total-clip;}
+  // Android 6f9a00–4c stores total ammo independently of clip capacity.
+  // Night vision, thermal goggles and the parachute share slot 11 with zero-sized clips.
+  if(magazine||id===44||id===45||id===46){
+   total=Math.min(99999,total);
+   a.clip=Math.min(magazine,total);a.reserve=total-a.clip;
+  }
   // CPed::GiveWeapon reloads the weapon it gives and leaves it WEAPONSTATE_READY: a reload that was running (on it, or
   // on the weapon it replaced in the slot) is over.
+  this.firingUntil.delete(id);
   if(this.scopeRefilled===id)this.scopeRefilled=undefined;
   this.stashedReloads.delete(id);if(this.selected===id){this.reloading=0;this.duration=0;}
   // A pickup's GiveWeapon(bLikeUnused=true) takes the weapon up when unarmed; CPed::GiveWeapon itself never changes the
@@ -194,10 +206,22 @@ export class WeaponInventory {
   const a=this.ammo.get(id),magazine=this.magazine(id);if(!a||!magazine)return;
   const total=a.clip+a.reserve,clip=Math.min(magazine,total);a.clip=clip;a.reserve=total-clip;
  }
+ /** The pickup exchange calls CWeapon::Reload(nullptr) even after a previous
+  * ammo transfer. It uses standard skill and writes just the clip (0x404ab0,
+  * 0x6f9930–94c), preserving any firing or reload deadline. */
+ reloadPickupWeapon(held:number){
+  const a=this.ammo.get(held);if(!a||!this.owned.has(held))return;
+  const size=this.native?nativeWeaponInfo(this.native,held,1)?.clip:this.magazine(held);
+  if(!size)return;
+  const total=a.clip+a.reserve;
+  a.clip=Math.min(size,total);a.reserve=total-a.clip;
+ }
  /** CWeapon::Reload: the clip fills from the total. */
  private finishReload(){const a=this.ammo.get(this.selected)!,n=Math.min(this.magazine()-a.clip,a.reserve);a.clip+=n;a.reserve-=n;this.duration=0;}
  /** A replacement starts with a fresh CWeapon and no pending shot or reload. */
  private releaseWeapon(id:number){
+  this.firingUntil.delete(id);
+  if(id===44||id===45)this.removeGoggles?.(id===44?'nightvision':'infrared');
   this.owned.delete(id);this.ammo.set(id,{clip:0,reserve:0});
   this.stashedReloads.delete(id);this.cooldowns.delete(id);
   if(this.driveByState?.id===id)this.driveByState=undefined;
@@ -238,7 +262,7 @@ export class WeaponInventory {
   a.reserve=Math.max(0,Math.min(99999-a.clip,a.reserve+Math.trunc(amount)));return true;
  }
  /** Busted/Wasted: CPed::ClearWeapons removes everything but plain fists. */
- strip(){this.driveByState=undefined;for(const w of WEAPONS){if(w.id===0)continue;this.ammo.set(w.id,{clip:0,reserve:0});}this.owned.clear();this.owned.add(0);this.select(0);this.reloading=0;this.cooldowns.clear();this.stashedReloads.clear();}
+ strip(){this.driveByState=undefined;for(const w of WEAPONS)if(w.id!==0)this.releaseWeapon(w.id);this.owned.clear();this.owned.add(0);this.select(0);this.reloading=0;this.cooldowns.clear();this.stashedReloads.clear();}
  /** Weapon cycling over the weapons held, in slot order (CPlayerPed::ProcessWeaponSwitch is unreversed; the slot
   * model is CPed's). */
  cycle(delta:number){
@@ -270,6 +294,10 @@ export class WeaponInventory {
     this.finishReload();
    }
   }
+  // ProcessControl samples the selected weapon after Update, before the
+  // next UseGun fire marker. The deadline remains active at equality.
+  this.firingAfterUpdate=driveBy?this.driveByState?.weapon.state===1:
+   !this.reloading&&clockMs(this.clock)<=(this.firingUntil.get(this.selected)??-1);
  }
  fire(){
   this.driveByState=undefined;
@@ -306,6 +334,11 @@ export class WeaponInventory {
    if(w.id!==40&&w.id!==43&&this.fullCompletion())a.reserve++;}this.shots++;
   // CWeapon::Fire enters WEAPONSTATE_RELOADING as soon as the clip empties.
   if(this.native&&magazine&&a.clip===0&&a.reserve>0&&this.reloadable(w.id)){this.duration=this.reloadDuration;this.reloading=this.duration;}
+  const info=this.info(w.id);
+  if(info&&a.clip>0){
+   const delay=nativeShotDelayMs(info,!usesTargetingButton(w.id));
+   if(delay>0)this.firingUntil.set(w.id,clockMs(this.clock)+delay);
+  }
   return true;
  }
  snapshot(){const info=this.info();return {id:this.selected,name:this.weapon.name,kind:this.weapon.kind,...this.ammo.get(this.selected)!,magazine:this.magazine(),cooldown:+this.cooldown.toFixed(3),practice:this.practice.get(skillStatWeapon(this.selected))??0,skill:this.native&&weaponHasSkills(this.selected)?(['poor','standard','hitman','cop'] as const)[this.skill()]:null,twin:this.twin,animGroup:info?info.animGroup??null:null,reloading:this.reloading,shots:this.shots};}

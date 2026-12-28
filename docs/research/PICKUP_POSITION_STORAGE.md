@@ -35,3 +35,54 @@ the supplied Z=9.5077 survives that branch and compresses to 9.5. The broader
 pickup allocation/merge behavior is separate from this storage change. The later
 [standard-command ground correction](PICKUP_GROUND.md) covers CREATE_PICKUP and
 WITH_AMMO. Census classifications are unchanged.
+
+## Dropped weapons and cash on Android
+
+In the supplied Android 2.11.311 arm64 build, `GenerateNewOne` clamps the
+truncated integers to signed 16-bit range before storing them
+(`0x404f48–0x404fcc`). In normal map coordinates this agrees with the iOS
+captures. The browser converts its Z axis to native Y before applying the
+asymmetric limits. This Android rule applies to generated weapon and money
+drops. Persistent map pickup IDs keep the existing encoding.
+
+The weapon merge test at `0x4076c4–0x407724` uses the candidate before
+compression. A new drop uses one stored point for its mesh, camera range,
+script queries and collection. Both `GiveUsAPickUpObject` at `0x40337c`
+and `CPickup::Update` at `0x4036c4` restore that point from the signed
+eighths. Cash placement carries the uncompressed position forward to the
+next ground probe.
+
+The on-foot check at `0x403c38–0x403cc4` compares the pickup and pedestrian
+origins. Vertical separation must be less than 2 metres and horizontal
+squared distance less than float32 1.8. The browser tracks the feet, one
+metre below the origin. The [slice tests](../../tests/weapon-drop-slices.test.ts)
+check the shared position and the [weapon tests](../../tests/weapon-drops.test.ts)
+cover the merge order and both vertical boundaries.
+
+## Picking up a different weapon
+
+Android compares the held weapon type first (`0x40431c`). Matching
+ammunition can be collected on a jetpack even if the weapon normally
+needs two hands. A different, loaded weapon prompts for confirmation.
+An occupied melee slot prompts even with zero ammo, as do slots 3–5.
+For those three gun slots, the ammo can transfer before a swap succeeds.
+The exchange reloads the held clip at standard skill while preserving
+its current weapon state (`0x404aa0–0x404ab0`, `0x6f9930–0x6f994c`).
+Even on the refusal path, `ExtractAmmoFromPickup` checks for slots 3–5
+(`0x405810–0x40581c`). Refusing a different pistol leaves its rounds in
+the pickup.
+
+`CPlayerPed::ProcessControl` (`0x5b7584–0x5b75b4`) samples the firing
+state after the weapon update. It skips sniper mode. The last observed
+firing frame starts a 1,500 ms delay on switching to a pickup.
+An empty slot checks the time at `0x4047e4`. A swap checks it after
+the prompt at `0x404ba0`. A pistol's normal on-foot shot has a zero
+deadline and can clear before the next sample. A sawn-off with a shell
+left stays in the firing state through its shot deadline. The browser
+samples on game frames and uses its first-person and attachment state
+for the sniper-mode exception.
+
+The [weapon tests](../../tests/weapon-reload.test.ts) distinguish that
+state from animation timing and reloading. The [collection tests](../../tests/pickup-collect.test.ts)
+check the boundary, clock wrap and transfer order. The [browser tests](../../tests/browser/weapon-pickup-gates.spec.ts)
+exercise the slot prompts and a rifle refill on the jetpack.

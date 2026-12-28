@@ -36,7 +36,7 @@ test('initial visibility uses horizontal camera distance strictly below 100, the
  pickups.render({x:0,y:500,z:0},0);
  await drops.report({x:59.9,y:0,z:80},22,7);
  await drops.report({x:60,y:0,z:80},31,12);
- expect(visible()).toEqual([59.9]);
+ expect(visible()).toEqual([59.875]);
  // The visible weapon expires on frame 6. The hidden one is already overdue
  // when the camera reaches it, but gets its first visible update on frame 36.
  step(21);
@@ -60,6 +60,26 @@ test('visibility checks use pickup coordinates truncated to eighths',async()=>{
  expect(visible()).toHaveLength(1);
  for(let frame=1;frame<=32;frame++)step();
  expect(visible()).toHaveLength(1);
+});
+
+test('the parachute mesh, script bubble and reach use the same signed eighths',async()=>{
+ const {pickups,drops,step,visible,collected}=setup();
+ await drops.report({x:1.349,y:2.999,z:-.124},46,0,true,true);
+ expect(visible()).toEqual([1.25]);
+ expect(drops.snapshot()[0].position).toEqual({x:1.25,y:2.875,z:0});
+ expect(pickups.anyInBubble({x:1.25,y:0,z:2.875},.001)).toBe(true);
+ for(let frame=1;frame<=6;frame++)step();
+ expect(collected).toEqual([46]);
+ expect(pickups.anyInBubble({x:1.25,y:0,z:2.875},.001)).toBe(false);
+});
+
+test('Android saturates drop coordinates on native axes before converting back to the world',async()=>{
+ const {drops}=setup();
+ await drops.report({x:4300,y:-5000,z:-5000},22,5,true,true);
+ await drops.report({x:-4200,y:5000,z:5000},31,1,true,true);
+ expect(drops.snapshot().map(d=>d.position)).toEqual([
+  {x:4095.875,y:-4096,z:-4095.875},{x:-4096,y:4095.875,z:4096},
+ ]);
 });
 
 test('a busy update skips both expiry and collection, then an eligible player can take the overdue weapon',async()=>{

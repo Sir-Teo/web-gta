@@ -10,11 +10,10 @@ import {nativePickupCoordinate} from '../assets/nativePickupPosition';
 import {PickupSlots,type PickupSlot} from '../engine/PickupSlots';
 import type {ScmPickups} from '../engine/ScmPickups';
 import type {Simulation} from './Simulation';
+import {PICKUP_REACH,pickupTouchingPlayer,storedDropPosition} from './nativePickup';
+export {PICKUP_REACH};
 /** AmmoForWeapon_OnStreet, indexed by eWeaponType. */
 export const AMMO_ON_STREET=[0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,8,8,8,8,4,4,30,10,10,15,10,10,60,60,80,80,60,20,10,4,3,100,500,5,1,500,500,36,0,0,1] as const;
-/** CPickup::Update pickup radius on foot: |dz| < 2 and 2D distance < √1.8; bribes also touch a vehicle within 2 units. */
-export const PICKUP_REACH={height:2,radius:Math.sqrt(1.8),bribeVehicle:2};
-const pickupTouchingPlayer=(world:Vector3,p:{x:number;y:number;z:number})=>Math.abs(p.y+1-world.y)<PICKUP_REACH.height&&Math.hypot(world.x-p.x,world.z-p.z)<PICKUP_REACH.radius;
 // CPickup::Update (PC Control/pickups.cpp 807–818, Android 0x404C14).
 // The slow timers are 300,000 and 360,000 milliseconds.
 export function regenerationSeconds(type:number,category:string){
@@ -42,16 +41,17 @@ export interface PickupHost {
  onJetPack?():boolean;
  /** CPickups::PlayerCanPickUpThisWeaponTypeAtThisMoment: a weapon not aimed with the arm is refused on the jetpack. */
  canPickUpWeapon?(weapon:number):boolean;
- /** CPlayerPed::DoesPlayerWantNewWeapon(type, false): false with a jetpack on, or attacking or aiming with the slot's
-  * current weapon; the pickup then only hands its ammo over (a timed or mission one) and stays. */
+ /** CPlayerPed::DoesPlayerWantNewWeapon(type, false): attacking or aiming with
+  * the slot's current weapon can leave a timed pickup behind after ammo transfer. */
  wantsNewWeapon?(weapon:number):boolean;
  /** CTheScripts::IsPlayerOnAMission: a property is not for sale while a mission runs. */
  onMission?():boolean;
  /** CPed::GetWeaponInSlot for the slot a weapon type takes: what the player holds there (0 for nothing), its total
   * ammo and the slot. */
  heldInSlot?(weapon:number):{weapon:number;ammo:number;slot:number}|undefined;
- /** CPed::GrantAmmo to whatever the player holds in the weapon type's slot, and CWeapon::Reload. */
+ /** CPed::GrantAmmo to whatever the player holds in the weapon type's slot. */
  grantAmmo?(weapon:number,ammo:number):void;
+ reloadPickupWeapon?(held:number):void;
  /** CPad::GetTarget: aiming clears the collect buffer and hides the collect help. */
  targeting?():boolean;
  /** FindPlayerCoors uses the occupied vehicle's position for asset revenue. */
@@ -63,9 +63,9 @@ export interface PickupHost {
  * STAT_TOTAL_HORSESHOES, STAT_OYSTERS_COLLECTED and STAT_TOTAL_OYSTERS. */
 export const STAT={policeBribes:182,snapshotsTaken:231,totalSnapshots:232,luck:233,horseshoesCollected:241,totalHorseshoes:242,oystersCollected:243,totalOysters:244} as const;
 type Point={x:number;y:number;z:number};
-export interface DropSchedule {slot:number;visible:boolean;due:boolean;release():void}
+export interface DropSchedule {slot:number;position:Point;visible:boolean;due:boolean;release():void}
 export type ScheduleDrop=(point:Point,type:number,evict:()=>void)=>DropSchedule|undefined;
-interface ScheduledDrop extends DropSchedule {position:Point;type:number}
+interface ScheduledDrop extends DropSchedule {type:number}
 interface State {
  lease?:PickupSlot;
  onEvict?:()=>void;
@@ -356,7 +356,7 @@ export class WorldPickups {
   });
   if(!lease)return;
   // GenerateNewOne checks the compressed position immediately (0x404f48).
-  const position={x:nativePickupCoordinate(point.x),y:nativePickupCoordinate(point.y),z:nativePickupCoordinate(point.z)};
+  const position=storedDropPosition(point);
   const drop:ScheduledDrop={
    slot:lease.slot,position,type,visible:this.dropVisible(position),due:false,
    release:()=>{if(this.drops.delete(drop))lease.release();},
@@ -433,6 +433,14 @@ export class WorldPickups {
   private collectBuffer=0;private collectFrame?:number;private armedThisFrame=false;
   /** CPickups::PlayerOnWeaponPickup: frames left of standing on a weapon pickup he cannot simply take. */
   playerOnWeaponPickup=0;
+  private lastFiringMs=0;
+  private changeDelayed=false;
+  /** CPlayerPed::ProcessControl (0x5b7584) records every game frame still
+   * in WEAPONSTATE_FIRING outside PEDSTATE_SNIPER_MODE. */
+  updateWeaponPickupTime(nowMs:number,firing:boolean){
+   if(firing)this.lastFiringMs=nowMs;
+   this.changeDelayed=((nowMs-this.lastFiringMs)>>>0)<1500;
+  }
   /** The collection pass checks each slot once in six frames. Keep Action visible between checks. */
   playerOnPropertyPickup=0;
  private saveContact?:Vector3;
@@ -624,20 +632,31 @@ export class WorldPickups {
   // Exchangeable slots can receive ammo even before the player confirms the swap.
   private canTakeWeapon(weapon:number,type:ScmPickup['type'],state:{helpShown?:boolean},extract:()=>void,notice?: (text:string)=>void){
    const host=this.host,held=host.heldInSlot?.(weapon);
+   const exchangeable=held&&held.slot>=3&&held.slot<=5;
+   // An identical weapon skips both the new-weapon timer and the jetpack
+   // restriction. Slot 1 also needs an exchange even with no ammo (0x40431c–36c).
    if(held&&held.weapon!==weapon){
-    const exchangeable=held.slot>=3&&held.slot<=5;
-    if(held.weapon!==0&&(held.ammo!==0||exchangeable)){
+    if(held.weapon!==0&&(held.slot===1||held.ammo!==0||exchangeable)){
      this.playerOnWeaponPickup=6;
-     if(exchangeable&&(type===PICKUP_TYPE.once||type===PICKUP_TYPE.onceTimeout||type===PICKUP_TYPE.onStreet||type===PICKUP_TYPE.onceForMission))extract();
+     if(exchangeable&&(type===PICKUP_TYPE.once||type===PICKUP_TYPE.onceTimeout||type===PICKUP_TYPE.onStreet||type===PICKUP_TYPE.onceForMission)){
+      extract();
+      host.reloadPickupWeapon?.(held.weapon);
+     }
      if(host.canPickUpWeapon?.(weapon)===false)return false;
      if(!host.targeting?.()&&!state.helpShown){state.helpShown=true;notice?.(gxtHudText(gxtText('PU_CF1','Press ~k~~PED_ANSWER_PHONE~ to collect the weapon.')));}
-     if(!this.collectBuffer)return false;
-    }else if(host.canPickUpWeapon?.(weapon)===false){this.playerOnWeaponPickup=6;return false;}
-   }else if(host.canPickUpWeapon?.(weapon)===false)return false;
-   // A refused street pickup stays intact. Timed and mission pickups give up their remaining ammo.
+     // The exchange prompt and ammo transfer precede the clock check
+     // (0x404ba0). An empty slot tests the clock first (0x4047e4).
+     if(!this.collectBuffer||this.changeDelayed)return false;
+    }else if(this.changeDelayed||host.canPickUpWeapon?.(weapon)===false){this.playerOnWeaponPickup=6;return false;}
+   }else if(!held&&(this.changeDelayed||host.canPickUpWeapon?.(weapon)===false))return false;
+   // ExtractAmmoFromPickup rejects every slot outside 3–5 even on the
+   // refusal path (Android 0x4044c8, 0x405810–81c).
    if(host.wantsNewWeapon?.(weapon)===false){
     if(type===PICKUP_TYPE.onStreet||type===PICKUP_TYPE.onStreetSlow)return false;
-    if(type===PICKUP_TYPE.onceTimeout||type===PICKUP_TYPE.onceTimeoutSlow||type===PICKUP_TYPE.onceForMission){extract();return false;}
+    if(type===PICKUP_TYPE.once||type===PICKUP_TYPE.onceTimeout||type===PICKUP_TYPE.onceTimeoutSlow||type===PICKUP_TYPE.onceForMission){
+     if(exchangeable)extract();
+     return false;
+    }
    }
    return true;
   }

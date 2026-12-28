@@ -14,7 +14,7 @@ const player = { position: { x: 0, y: 0, z: 0 }, alive: true, onFoot: true };
 test('a failed weapon model releases its pickup slot exactly once', async () => {
   let releases=0;
   const drops=new WeaponDrops({add:()=>{}},{load:async()=>({})},()=>0,
-    ()=>({slot:0,visible:true,due:true,release:()=>{releases++;}}));
+    position=>({slot:0,position,visible:true,due:true,release:()=>{releases++;}}));
   expect(await drops.report({x:0,y:0,z:0},22,7)).toBe(false);
   expect(releases).toBe(1);
   drops.dispose();
@@ -24,7 +24,7 @@ test('a failed weapon model releases its pickup slot exactly once', async () => 
 test('a placement exception cannot strand a protected pickup slot',async()=>{
   let releases=0;
   const drops=new WeaponDrops({add:()=>{}},{load:async()=>({asset:{model:fakeModel(),textures:[]}})},
-    ()=>{throw new Error('ground unavailable');},()=>({slot:0,visible:true,due:true,release:()=>{releases++;}}));
+    ()=>{throw new Error('ground unavailable');},position=>({slot:0,position,visible:true,due:true,release:()=>{releases++;}}));
   await expect(drops.report(player.position,22,7,true)).rejects.toThrow('ground unavailable');
   expect(releases).toBe(1);
   drops.dispose();
@@ -72,7 +72,7 @@ test('drops stay while the player is away, time out after 20 s, and are taken on
   drops.step(1, { ...player, position: { x: 1.2, y: 0, z: .6 } }, () => { calls++; return 'Pistol'; });
   drops.step(1, { ...player, position: { x: 0, y: 2.2, z: 0 } }, () => { calls++; return 'Pistol'; });
   expect(calls).toBe(0);
-  drops.step(1, { ...player, position: { x: 1, y: 1.8, z: .5 } }, () => { calls++; return 'Pistol'; });
+  drops.step(1, { ...player, position: { x: 1, y: .8, z: .5 } }, () => { calls++; return 'Pistol'; });
   expect(calls).toBe(1);
   await drops.report({ x: 0, y: 0, z: 0 }, 22, 5);
   drops.step(21, { ...player, position: { x: 500, y: 0, z: 0 } }, () => 'Pistol');
@@ -123,13 +123,29 @@ test('a script ped whose death weapons persist drops PICKUP_ONCE_FOR_MISSION: no
   expect(drops.snapshot()).toMatchObject([{ weapon: 22, rounds: 60 }]);
   drops.dispose();
 });
-// CreateDeadPedWeaponPickups hands over CreateDeadPedPickupCoors' own point (ground + 0.5, then + 0.3): kept as given,
-// and every pickup faces -π/2 (GiveUsAPickUpObject).
-test('a placed drop keeps its height and faces -π/2', async () => {
+test('a placed drop keeps the compressed height over the floor and faces -π/2', async () => {
   const { drops, added } = setup();
   await drops.report({ x: 0, y: 3.8, z: 0 }, 22, 9, false, true);
-  expect(added[0].position.y).toBeCloseTo(3.8);expect(added[0].rotation.y).toBeCloseTo(-Math.PI / 2);
-  expect(drops.snapshot()[0].position.y).toBeCloseTo(3.8);
+  expect(added[0].position.y).toBe(3.75);expect(added[0].rotation.y).toBeCloseTo(-Math.PI / 2);
+  expect(drops.snapshot()[0].position.y).toBe(3.75);
+});
+
+test('a persistent parachute compares both vertical limits to the ped origin, one unit above the feet',async()=>{
+  const {drops}=setup();
+  await drops.report({x:0,y:1960.28,z:0},46,0,true,true);
+  const take=(feet:number)=>drops.step(1/60,{...player,position:{x:0,y:feet,z:0}},()=>'Parachute');
+  take(1961.25); // origin exactly two metres above the object, feet only one above
+  take(1957.25); // exactly two metres below
+  expect(drops.snapshot()).toHaveLength(1);
+  take(1957.375);
+  expect(drops.snapshot()).toEqual([]);
+});
+
+test('the merge check uses the incoming location before committing it to signed eighths',async()=>{
+  const {drops}=setup();
+  await drops.report({x:6,y:0,z:0},22,2,false,true);
+  await drops.report({x:.501,y:0,z:0},22,3,false,true);
+  expect(drops.snapshot()).toMatchObject([{rounds:5,position:{x:6}}]);
 });
 
 // CWorld::ClearExcitingStuffFromArea's CPickups::RemoveUnnecessaryPickups takes the PICKUP_ONCE_TIMEOUT drops in the

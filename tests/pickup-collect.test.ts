@@ -131,14 +131,63 @@ test('an exchangeable slot takes the ammo out of the pickup at once and the weap
  }finally{pickups.dispose();sim.dispose();}
 });
 // CPickup::Update's PICKUP_ONCE_TIMEOUT and ON_STREET branches ask DoesPlayerWantNewWeapon(type, false).
-test('a pickup the player does not want (aiming the slot, a jetpack) stays: a timed one emptied into the slot, a street one as it is',()=>{
- const timed=gun({ammo:5,type:4}),street=gun({id:'street',position:[40,20,5],ammo:5,type:2});const {sim,pickups,given,granted}=setup({weapon:24,ammo:0});
+test.each([2,3,4,5,15,22] as const)('a refused type %i pistol stays intact even over an empty Desert Eagle',type=>{
+ const pistol=gun({ammo:5,type});const {sim,pickups,given,granted}=setup({weapon:24,ammo:0});
  (pickups as any).host.wantsNewWeapon=()=>false;
- try{pickups.setPickups([timed,street]);sim.player.health=100;
-  sim.player.position=at(timed);pickups.collectJustDown();pickups.step(1/60);
-  expect(given).toEqual([]);expect(granted).toEqual([[22,5]]);
-  sim.player.position=at(street);pickups.collectJustDown();pickups.step(1/60);
-  expect(given).toEqual([]);expect(granted).toEqual([[22,5]]);
+ try{pickups.setPickups([pistol]);sim.player.health=100;
+  sim.player.position=at(pistol);pickups.collectJustDown();pickups.step(1/60);
+  expect(given).toEqual([]);expect(granted).toEqual([]);
+  (pickups as any).host.wantsNewWeapon=()=>true;
+  pickups.step(1/60);expect(given).toEqual([[22,5]]);
+ }finally{pickups.dispose();sim.dispose();}
+});
+
+test('a different weapon waits 1500 ms after the last firing frame, including at timer wrap',()=>{
+ const {sim,pickups}=setup({weapon:0,ammo:0});
+ try{
+  for(const start of [0,43000,0xffffff00]){
+   pickups.updateWeaponPickupTime(start,start!==0);
+   pickups.updateWeaponPickupTime((start+1499)>>>0,false);
+   expect(pickups.gateWeapon(22,{ammo:10})).toBe('wait');
+   expect(pickups.playerOnWeaponPickup).toBe(6);
+   pickups.updateWeaponPickupTime((start+1500)>>>0,false);
+   expect(pickups.gateWeapon(22,{ammo:10})).toBe('take');
+  }
+ }finally{pickups.dispose();sim.dispose();}
+});
+
+test('an exchange transfers the ammo and shows the prompt before the firing delay expires',()=>{
+ const {sim,pickups,granted}=setup({weapon:25,ammo:0});
+ try{
+  const drop={ammo:4},prompts:string[]=[];
+  pickups.updateWeaponPickupTime(4800,true);
+  pickups.updateWeaponPickupTime(5000,true);
+  pickups.updateWeaponPickupTime(6300,false);
+  pickups.collectJustDown();
+  expect(pickups.gateWeapon(26,drop,m=>prompts.push(m))).toBe('wait');
+  expect(granted).toEqual([[26,4]]);
+  expect(prompts).toHaveLength(1);
+  pickups.updateWeaponPickupTime(6500,false);
+  pickups.collectJustDown();
+  expect(pickups.gateWeapon(26,drop,m=>prompts.push(m))).toBe('take');
+  expect(granted).toHaveLength(1);
+  expect(prompts).toHaveLength(1);
+ }finally{pickups.dispose();sim.dispose();}
+});
+
+test('slot 1 requires a swap at zero ammo, but an identical weapon bypasses the timer and jetpack check',()=>{
+ const sim=new Simulation();
+ const pickups=new WorldPickups(sim,new Scene(),'collect-test:',{
+  weaponForModel:()=>undefined,giveWeapon:()=>true,wantedLevel:()=>0,setWantedLevel(){},armour:()=>0,setArmour(){},
+  heldInSlot:w=>w===31?{slot:5,weapon:31,ammo:20}:{slot:1,weapon:3,ammo:0},canPickUpWeapon:w=>w!==31,
+ });
+ try{
+  const bat={ammo:0};
+  expect(pickups.gateWeapon(5,bat)).toBe('wait');
+  pickups.collectJustDown();
+  expect(pickups.gateWeapon(5,bat)).toBe('take');
+  pickups.updateWeaponPickupTime(5000,true);
+  expect(pickups.gateWeapon(31,{ammo:10})).toBe('take');
  }finally{pickups.dispose();sim.dispose();}
 });
 function AMMO(weapon:number){return [0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,8,8,8,8,4,4,30,10,10,15,10,10,60,60,80,80,60,20,10,4,3,100,500,5,1,500,500,36,0,0,1][weapon];}
@@ -159,7 +208,7 @@ test('a horseshoe counts STAT_HORSESHOES_COLLECTED and 1000 over the total as lu
  }finally{pickups.dispose();sim.dispose();}
 });
 // CPickup::Update's weapon rules shared with a dead ped's dropped gun (PICKUP_ONCE_TIMEOUT kept by WeaponDrops).
-test('a dropped gun over another loaded weapon of its slot waits for the collect press; an exchangeable slot takes its ammo; DoesPlayerWantNewWeapon refused empties it',()=>{
+test('a dropped gun waits for the collect press and only exchangeable slots take its ammo',()=>{
  const sim=new Simulation(),scene=new Scene(),granted:[number,number][]=[],notices:string[]=[];let held={weapon:24,ammo:7},wants=true;
  const pickups=new WorldPickups(sim,scene,'gate-test:',{
   weaponForModel:()=>undefined,giveWeapon:()=>true,wantedLevel:()=>0,setWantedLevel(){},armour:()=>0,setArmour(){},
@@ -180,9 +229,9 @@ test('a dropped gun over another loaded weapon of its slot waits for the collect
   held={weapon:25,ammo:0};const sawnoff={ammo:10};
   expect(pickups.gateWeapon(26,sawnoff,notice)).toBe('wait');expect(granted).toEqual([[26,10]]);expect(sawnoff).toMatchObject({ammo:0,empty:true});
   expect(pickups.gateWeapon(26,sawnoff,notice)).toBe('wait');expect(granted).toHaveLength(1);
-  // Aiming the same slot's weapon (DoesPlayerWantNewWeapon false): a fresh drop's rounds go over and it stays.
+  // An empty pistol cannot extract ammunition from a refused Desert Eagle.
   held={weapon:22,ammo:0};wants=false;const other={ammo:5};
-  expect(pickups.gateWeapon(24,other,notice)).toBe('wait');expect(granted[1]).toEqual([24,5]);expect(other).toMatchObject({ammo:0,empty:true});
+  expect(pickups.gateWeapon(24,other,notice)).toBe('wait');expect(granted).toHaveLength(1);expect(other).toEqual({ammo:5});
  }finally{pickups.dispose();sim.dispose();}
 });
 

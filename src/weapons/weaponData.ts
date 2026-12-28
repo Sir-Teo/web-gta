@@ -95,8 +95,11 @@ export function nativeAimOffset(data:NativeWeaponData,info:NativeWeaponInfo){ret
 /** CWeapon::Fire delayNextShot: on-foot instant-hit guns rely on the use-gun animation loop. */
 export function nativeShotDelayMs(info:NativeWeaponInfo,onFoot=true){
  if(info.type===43)return 1100;
+ // FireAreaEffect uses the current time (Android 0x6f9f10). The timed
+ // branch multiplies in single precision before truncating (0x6fa38c–398).
+ if(info.fire==='area')return 0;
  const instantLoop=[22,23,24,28,29,30,31,32,33,38].includes(info.type);
- return instantLoop&&onFoot?0:Math.trunc(f32(info.loop.end-info.loop.start)*900);
+ return instantLoop&&onFoot?0:Math.trunc(f32(f32(info.loop.end-info.loop.start)*900));
 }
 /** CPlayerPed::GetWeaponRadiusOnScreen. */
 export function nativeWeaponRadiusOnScreen(info:NativeWeaponInfo,attackButtonCounter=0,ducking=false){

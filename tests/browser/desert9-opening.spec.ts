@@ -208,32 +208,44 @@ async function runStowaway(page:Page,cash?:number){
 
  console.log('Planted the charge');
  let fell=false,gotUp=false;
- const walkTo=async(x:number,z:number,radius=.35,followGuard=false)=>{
+ const walkTo=async(x:number,z:number,radius=.35,target?:'guard'|'parachute')=>{
   await page.keyboard.down('KeyW');
   try{
    const deadline=Date.now()+33000;
    while(Date.now()<deadline){
-    const state=await page.evaluate(({x,z,radius,followGuard})=>{
+    const state=await page.evaluate(({x,z,radius,target})=>{
      const g=(window as any).__game,m=g.missionForProfiling(),{world,missionLocals}=m.runtime;
      // The guard moves after each hit. Aim for his current location,
      // including when the chase takes him back up the aisle.
-     if(followGuard){
+     if(target==='guard'){
       const at=m.peds.positionOf(missionLocals.getInt32(44*4,true));
       if(at){x=at.x;z=-at.y;}
      }
      const p=g.sim.player.position,distance=Math.hypot(x-p.x,z-p.z);
-     if(distance>radius&&g.sim.knockdown===0)g.turnPlayer(Math.atan2(x-p.x,z-p.z));
-     return {distance,barrelHit:missionLocals.getInt32(113*4,true)>0,fall:world.pedIsPlayingAnim(1,'KO_SKID_FRONT'),
+     // The guard can round the cargo before the next punch. Steer through
+     // the openings, but keep testing actual separation from the moving guard.
+     if(target==='guard'&&distance>radius){
+      const forward=z>-975.6&&x<317;
+      if(p.z>-975.6&&p.x<317&&!forward){x=315.9;z=-976.1;}
+      else if(p.z<-976.5&&z>-977.8&&(x<317.5||x>319)){
+       x=318.3;z=p.x<317.8||p.x>318.7?p.z:-976.1;
+      }else if(forward&&p.z<=-975.6&&p.x>316.5){x=315.9;z=-976.1;}
+      else if(p.z>=-976.5&&z<-977.8&&(p.x<317.7||p.x>318.8)){x=318.3;z=-976.1;}
+     }
+     const taken=target==='parachute'&&g.weapons().inventory.owned.has(46);
+     if(!taken&&distance>radius&&g.sim.knockdown===0)g.turnPlayer(Math.atan2(x-p.x,z-p.z));
+     return {distance,taken,barrelHit:missionLocals.getInt32(113*4,true)>0,fall:world.pedIsPlayingAnim(1,'KO_SKID_FRONT'),
       getUp:world.pedIsPlayingAnim(1,'GETUP'),alive:g.sim.player.health>0,errors:m.gaveUp};
-    },{x,z,radius,followGuard});
+    },{x,z,radius,target});
     expect(state.errors).toEqual([]);
     expect(state.alive).toBe(true);
     fell||=state.barrelHit&&state.fall;
     gotUp||=fell&&state.getUp;
-    if(state.distance<=radius)return;
+    if(state.taken||state.distance<=radius)return;
     await page.waitForTimeout(85);
    }
-   throw new Error(`The player could not reach (${x}, ${z}) in the cargo bay.`);
+   const position=await page.evaluate(()=>(window as any).__game.sim.player.position);
+   throw new Error(`Stopped at ${JSON.stringify(position)} on the way to (${x}, ${z}) in the cargo bay.`);
   }finally{await page.keyboard.up('KeyW');}
  };
  await walkTo(315.75,-1024.55);
@@ -252,7 +264,7 @@ async function runStowaway(page:Page,cash?:number){
  for(let attempt=0;attempt<24;attempt++){
   const target=await guard();
   if(target.health<=0)break;
-  await walkTo(target.x,target.z,1.08,true);
+  await walkTo(target.x,target.z,1.08,'guard');
   await page.evaluate(({x,z})=>{
    const g=(window as any).__game,p=g.sim.player.position;
    g.turnPlayer(Math.atan2(x-p.x,z-p.z));
@@ -261,17 +273,28 @@ async function runStowaway(page:Page,cash?:number){
   await page.waitForTimeout(360);
  }
  expect((await guard()).health).toBe(0);
- // His parachute lies where he let go of it, which need not be underfoot; a pickup reaches 1.34 m.
- await expect.poll(async()=>{
-  const chute=await page.evaluate(()=>{
-   const g=(window as any).__game;
-   if(g.weapons().inventory.selected===46)return 'taken';
-   const at=g.state().drops.find((drop:any)=>drop.weapon===46)?.position;
-   return at?{x:at.x,z:at.z}:undefined;
-  });
-  if(chute&&chute!=='taken')await walkTo(chute.x,chute.z,1.2);
-  return chute;
- },{timeout:20000}).toBe('taken');
+ // The right cargo aisle opens into a cross aisle at Y=976.1. The forward
+ // compartment has a separate opening around X=315.9. Only turn the corners
+ // between CJ and his destination, since the fight can take both through it.
+ const section=(p:{x:number;z:number})=>p.z>-975.6&&p.x<317?'front':
+  p.z>-977.8&&(p.x<317.5||p.x>319)?'cross':'aisle';
+ const throughCargo=async(to:ReturnType<typeof section>,target?:'parachute')=>{
+  const from=section(await page.evaluate(()=>(window as any).__game.sim.player.position));
+  if(from===to)return;
+  if(from==='front')await walkTo(315.9,-976.1,.3,target);
+  if(from==='aisle'||to==='aisle')await walkTo(318.3,-976.1,.3,target);
+  if(to==='front')await walkTo(315.9,-976.1,.3,target);
+ };
+ const chute=await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  if(g.weapons().inventory.owned.has(46))return 'taken';
+  return g.state().drops.find((drop:any)=>drop.weapon===46)?.position;
+ },undefined,{timeout:20000}).then(handle=>handle.jsonValue());
+ console.log('Guard parachute',chute);
+ if(chute!=='taken'){
+  await throughCargo(section(chute),'parachute');
+  await walkTo(chute.x,chute.z,1.2,'parachute');
+ }
  await page.waitForFunction(()=>{
   const g=(window as any).__game,m=g.missionForProfiling();
   return m.runtime.missionLocals.getInt32(173*4,true)===2&&g.weapons().inventory.selected===46;
@@ -283,6 +306,7 @@ async function runStowaway(page:Page,cash?:number){
  const escapeHealth=await page.evaluate(()=>(window as any).__game.sim.player.health);
  expect(escapeHealth).toBeGreaterThan(0);
  // Return through the center aisle and down the rear ramp to trigger the script's detonation.
+ await throughCargo('aisle');
  await walkTo(318,-983.6);
  await walkTo(315.75,-983.6);
  await walkTo(315.75,-1024.55);

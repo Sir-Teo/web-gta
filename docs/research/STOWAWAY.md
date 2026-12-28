@@ -78,6 +78,33 @@ free-falls before deploying the canopy near 210 units above terrain.
 An immediate opening at the escape altitude takes longer than the
 original test's landing timeout.
 
+### The guard's parachute
+
+The cargo deck slopes. Starting a downward ground query at the guard's
+feet can miss a nearby section of deck that sits higher. On Android
+2.11.311, `CreateDeadPedWeaponPickups` (`0x40763c–0x40768c`) starts from
+the pedestrian's matrix origin, one metre above the feet. A successful
+probe places the candidate half a metre above ground and the weapon path
+adds 0.3 metres before [coordinate storage](PICKUP_POSITION_STORAGE.md#dropped-weapons-and-cash-on-android).
+The [guard test](../../tests/browser/dead-ped-drop-height.spec.ts) compares
+the starting point with the live guard's origin, checks the ground and
+stored coordinates, then collects the parachute.
+
+The replay steers around the cargo rows using the opening at Y=976.1
+and the forward passage near X=315.9. In a movement probe toward
+(316, 977), a direct approach stopped against cargo 1.61 metres from
+the target. The cross aisle brought CJ within 1.11 metres. The test
+waits for the script to equip the parachute and advance its own stage
+before the escape.
+
+Weapon 46 shares slot 11 with night vision and thermal goggles. The
+guard's half street allowance rounds down to zero. The fresh pickup
+therefore grants the street default of one (`0x40445c–0x404478`).
+The [inventory](../../tests/weapon-equipment-ammo.test.ts) retains the
+total with an empty clip, as in `CWeapon::Initialise` at `0x6f9a00`.
+This lets script queries read the count and prompts CJ to confirm
+when exchanging equipped goggles for a parachute.
+
 ## Las Venturas call
 
 After graduation, call 35 can become due while CJ is away on another

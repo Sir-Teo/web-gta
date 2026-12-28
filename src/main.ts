@@ -3749,11 +3749,12 @@ async function boot() {
     giveWeapon:(weapon,ammo)=>{const before=weapons.inventory.selected,given=weapons.inventory.give(weapon,ammo);if(given&&weapons.inventory.selected!==before)void weaponView.equip(weapons.inventory.selected);return given;},
     canPickUpWeapon:weapon=>{const info=weapons.inventory.info(weapon);return !sim.jetPack||!!info&&!!(info.flags&WEAPON_FLAG.aimWithArm);},
     heldInSlot:weapon=>{const slot=weapons.inventory.slotOf(weapon);if(slot===undefined)return undefined;const held=weapons.inventory.inSlot(slot)??0,a=held?weapons.inventory.ammo.get(held):undefined;return {weapon:held,ammo:a?a.clip+a.reserve:0,slot};},
-    grantAmmo:(weapon,ammo)=>{const held=weapons.inventory.inSlot(weapons.inventory.slotOf(weapon));if(held)weapons.inventory.give(held,ammo);},
+    grantAmmo:(weapon,ammo)=>{if(weapons.inventory.grantAmmo(weapon,ammo))sound.frontend(AE_FRONTEND.pickupWeapon);},
+    reloadPickupWeapon:held=>weapons.inventory.reloadPickupWeapon(held),
     targeting:()=>input.down('MouseAim'),
-    // DoesPlayerWantNewWeapon(type, false): not with a jetpack on, nor attacking or aiming with the slot's own weapon.
+    // The pickup already checked the new weapon's aim-with-arm flag for the jetpack.
     wantsNewWeapon:weapon=>{const slot=weapons.inventory.slotOf(weapon),held=slot===undefined?0:weapons.inventory.inSlot(slot)??0;
-     if(held===weapon||held===0)return true;if(sim.jetPack)return false;
+     if(held===weapon||held===0)return true;
      return !(weapons.inventory.selected===held&&(weapons.aiming||input.down('MouseFire')));},
     wantedLevel:()=>law.level,setWantedLevel:level=>law.setLevel(level),armour:()=>sim.player.armour,setArmour:value=>{sim.player.armour=value;},
     maxHealth:()=>mission?.runtime.game.playerInfo.maxHealth??100,maxArmour:()=>mission?.runtime.game.playerInfo.maxArmour??100,
@@ -8212,6 +8213,7 @@ async function boot() {
         weapons.fireHeld=onFoot&&!fireDisabled&&sim.knockdown===0&&sim.player.health>0&&((mouseFires||input.mouseFireClaimed)&&input.down('MouseFire')||input.down('ControlLeft')||input.down('ControlRight'));
         weapons.tick(step,weapons.aiming||weapons.gunFiring?{origin:{...render.camera.position},direction:aimDirection()}:undefined,
          (fleet?.occupiedBike||worldCar?.occupied&&carEntry.phase==='seated'&&worldCar.modelId!==432&&worldCar.modelId!==601)&&mission?.runtime.game.playerInfo.canDoDriveBy!==false?gameTimeMs:undefined,gameFrameDue,!openingScope&&canUseFootWeapon(),gameFrameCounter);
+        if(gameFrameDue)pickups.updateWeaponPickupTime(gameTimeMs,!render.firstPerson&&!playerAttached&&weapons.inventory.firingAfterUpdate);
         applyPlayerDamageEvents();
         // A camera swipe can switch the touch lock. Free mouse aiming keeps the crosshair ray.
         {const w=weapons.inventory.weapon,info=weapons.inventory.info();
@@ -11149,8 +11151,10 @@ async function boot() {
           pedestrians.selectArrestWeapon=ped=>mission?.peds.selectArrestWeapon(ped,scriptPedWeapon(ped));
           pedestrians.stowedWeapons=ped=>mission?.peds.stowedWeaponsOf(ped);
           pedestrians.onDropWeapon=(position,weapon,rounds,persist)=>{
-           const spot=mission?.deadPedPickupCoordsAt({x:position.x,y:-position.z,z:position.y});
-           if(spot)void drops.report({x:spot.x,y:spot.z+.3,z:-spot.y},weapon,rounds,persist,true);
+           // FindGroundZFor3DCoord searches down from the ped's origin. Starting at
+           // the feet can miss the uphill half of a sloped floor.
+           const spot=mission?.deadPedPickupCoordsAt({x:position.x,y:-position.z,z:position.y+PED_ORIGIN_HEIGHT});
+           if(spot)void drops.report({x:spot.x,y:Math.fround(spot.z+Math.fround(.3)),z:-spot.y},weapon,rounds,persist,true);
            else void drops.report(position,weapon,rounds,persist);
           };
           pedestrians.onDropMoney=(position,amount)=>moneyDrops.drop({...position,y:position.y+PED_ORIGIN_HEIGHT},amount);
@@ -12994,7 +12998,6 @@ async function boot() {
                    return;
                   }
                   const before=weapons.inventory.selected;if(!weapons.inventory.clearWeapon(weaponType))return;
-                  if((weaponType===44||weaponType===45)&&weapons.vision){weapons.vision=null;weapons.goggles=undefined;}
                   if(weapons.inventory.selected!==before)void weaponView.equip(weapons.inventory.selected);},
                  clearPedWeapons:ped=>{
                   if(ped!==undefined){

@@ -2,7 +2,7 @@ import {Group} from 'three';
 import {modelObject} from '../assets/ModelObjects';
 import {openStaticWorld} from '../assets/staticWorldArchive';
 import {ModelReadCache,readModel} from '../assets/readModel';
-import {nativePickupCoordinate} from '../assets/nativePickupPosition';
+import {pickupTouchingPlayer} from './nativePickup';
 import {PICKUP_TYPE} from '../assets/pickupTypes';
 import type {DropSchedule,ScheduleDrop} from './WorldPickups';
 
@@ -76,11 +76,9 @@ export class MoneyDrops{
   for(const wad of moneyWads(at,amount,this.random,this.ground)){
    const item:Wad={...wad,age:0};
    if(this.schedule){
-    // GenerateNewOne stores eighth-unit coordinates before testing visibility (Android 0x404f48).
-    const {x,y,z}=item.position;
-    item.position={x:nativePickupCoordinate(x),y:nativePickupCoordinate(y),z:nativePickupCoordinate(z)};
     item.schedule=this.schedule(item.position,PICKUP_TYPE.money,()=>this.remove(this.wads.indexOf(item)));
     if(!item.schedule)continue;
+    item.position=item.schedule.position;
    }
    this.wads.push(item);
    void this.load().then(asset=>{
@@ -101,8 +99,7 @@ export class MoneyDrops{
     if(wad.root)wad.root.visible=wad.schedule.visible;
     if(!wad.schedule.due)continue;
    }
-   // The pickup's model sits 0.5 above the ground; the ped position is one unit above the feet.
-   const reach=player.alive&&player.onFoot&&Math.hypot(wad.position.x-player.position.x,wad.position.z-player.position.z)<Math.sqrt(1.8)&&Math.abs(player.position.y+1-wad.position.y)<2;
+   const reach=player.alive&&player.onFoot&&pickupTouchingPlayer(wad.position,player.position);
    if(reach)collected+=wad.value;
    // CPickup::Update (Android 0x4048b0–0x4048ec) checks the integer clock after collection.
    if(reach||Math.floor(wad.age*1000)>MONEY_TIMEOUT_SECONDS*1000)this.remove(i);

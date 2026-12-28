@@ -3,6 +3,7 @@ import {modelObject} from '../assets/ModelObjects';
 import {PICKUP_TYPE} from '../assets/pickupTypes';
 import {PickupSlots} from '../engine/PickupSlots';
 import type {DropSchedule, ScheduleDrop} from './WorldPickups';
+import {pickupTouchingPlayer,storedDropCoordinate,storedDropPosition} from './nativePickup';
 
 export interface DropAsset { model: Parameters<typeof modelObject>[0]; textures: Parameters<typeof modelObject>[1] }
 interface Drop { weapon: number; rounds: number; position: { x: number; y: number; z: number }; root?: Group; owner?: ReturnType<typeof modelObject>; age: number;
@@ -38,9 +39,9 @@ const MERGE_RADIUS = 5.5;
 /** Standalone worlds update every drop on every step, with the same slot rules. */
 function immediateSchedule(): ScheduleDrop {
   const slots = new PickupSlots();
-  return (_point, type, evict) => {
+  return (point, type, evict) => {
     const lease = slots.reserve(type, evict);
-    return lease && { slot: lease.slot, visible: true, due: true, release: lease.release };
+    return lease && { slot: lease.slot, position: storedDropPosition(point), visible: true, due: true, release: lease.release };
   };
 }
 
@@ -53,8 +54,7 @@ export class WeaponDrops {
   constructor(private scene: { add(o: Group): void }, private assets: { load: (weapon: number) => Promise<{ asset?: DropAsset }> },
     private ground: (point: Drop['position']) => number | undefined, private schedule: ScheduleDrop = immediateSchedule()) {}
   /** Queue a dropped weapon, or add its ammo to a same-weapon drop within MERGE_RADIUS. A `placed`
-   * position is CreateDeadPedPickupCoors' own (already over ground, 0.3 up) and is kept; otherwise the drop is put
-   * on the ground under the point. */
+   * position includes the 0.3 lift over CreateDeadPedPickupCoors. Other drops need a ground probe. */
   async report(position: { x: number; y: number; z: number }, weapon: number, rounds: number, persist = false, placed = false) {
    if (!Number.isFinite(position.x + position.y + position.z) || !Number.isInteger(weapon) || !(rounds >= 0)) return false;
    // CPed::CreateDeadPedWeaponPickups tries TryToMerge_WeaponType into a PICKUP_ONCE_TIMEOUT pickup first whether or
@@ -62,10 +62,12 @@ export class WeaponDrops {
    const merge = this.drops.find(d => !d.persist && d.weapon === weapon && Math.hypot(d.position.x - position.x, d.position.y - position.y, d.position.z - position.z) < MERGE_RADIUS);
    if (merge) { merge.rounds += Math.floor(rounds); return true; }
    // Listed at once, so a second body dropping the same weapon this frame merges into it.
-   const point = { ...position };
    const type = persist ? PICKUP_TYPE.onceForMission : PICKUP_TYPE.onceTimeout;
-   const schedule = this.schedule(point, type, () => this.discard(drop));
+   const schedule = this.schedule(position, type, () => this.discard(drop));
    if (!schedule) return false;
+   // GenerateNewOne compresses only new pickups, after the merge test. The mesh,
+   // pickup bubble and collection check all read that same point (0x40337c, 0x4036c4).
+   const point = schedule.position;
    const drop: Drop = { weapon, rounds: Math.floor(rounds), position: point, age: 0, persist, schedule };
    // CPickups::Update scans each slice in ascending slot order (0x40319c).
    // A reused slot can precede both older and newer weapons at this spot.
@@ -82,17 +84,20 @@ export class WeaponDrops {
     if (!resolved && this.loading.get(weapon) === pending) this.loading.delete(weapon);
     // The slot may already belong to a different pickup after an eviction.
     if (!resolved || !this.drops.includes(drop)) return false;
-    const ground = placed ? position.y - 0.15 : this.ground(position);
-    if (ground === undefined) return false;
+    if (!placed) {
+      const ground = this.ground(position);
+      if (ground === undefined) return false;
+      point.y = storedDropCoordinate(ground + 0.15);
+    }
     const owner = drop.owner = modelObject(resolved.model, resolved.textures);
     // Weapon models carry their muzzle-flash atomic, which only renders while the gun fires: a dropped gun lay on
     // the ground with its flash lit.
     for (const binding of owner.materialBindings) if (binding.source.texture?.toLowerCase().startsWith('muzzle')) binding.material.visible = false;
     // GiveUsAPickUpObject sets every pickup's heading to -π/2.
-    owner.root.position.set(position.x, ground + 0.15, position.z); owner.root.rotation.y = -Math.PI / 2;
+    owner.root.position.copy(point); owner.root.rotation.y = -Math.PI / 2;
     owner.root.visible = schedule.visible;
     this.scene.add(owner.root);
-    drop.position.y = ground + 0.15; drop.root = owner.root;
+    drop.root = owner.root;
     return true;
    } finally {
     // Failed placement or model construction must not strand a mission slot.
@@ -110,9 +115,8 @@ export class WeaponDrops {
       if (!drop.schedule.due) continue;
       // Even an overdue pickup gets its collection attempt first (Android
       // 0x40424c, 0x404450). Only surviving timed pickups reach 0x4048b0.
-      const taken = player.alive && player.onFoot &&
-        Math.hypot(drop.position.x - player.position.x, drop.position.z - player.position.z) < Math.sqrt(1.8) &&
-        Math.abs(drop.position.y - player.position.y) < 2 && collect(drop.weapon, drop) !== undefined;
+      const taken = player.alive && player.onFoot && pickupTouchingPlayer(drop.position, player.position) &&
+        collect(drop.weapon, drop) !== undefined;
       // CTimer uses integer milliseconds. At 60 Hz, summing 1/60 for
       // twenty seconds puts the floating-point clock just past 20.
       const expired = !drop.persist && Math.floor(drop.age * 1000) > DROP_TIMEOUT_SECONDS * 1000;
