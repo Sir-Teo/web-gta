@@ -1,6 +1,6 @@
 import {beforeAll,expect,test} from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
-import {fixedGroundDistance} from '../src/simulation/fixedGround';
+import {fixedGroundDistance,glassGroundZ} from '../src/simulation/fixedGround';
 
 beforeAll(async()=>{await RAPIER.init();});
 
@@ -32,5 +32,26 @@ test('spawn support excludes disabled colliders, sensors and moving bodies',()=>
   expect(fixedGroundDistance(world,0,0)).toBeUndefined();
   world.createCollider(RAPIER.ColliderDesc.cuboid(10,1,10));
   expect(fixedGroundDistance(world,0,0)).toBeCloseTo(999,5);
+ }finally{world.free();}
+});
+
+test('glass falls from the native lower corner past the sill and fixed props to the building below',()=>{
+ const world=new RAPIER.World({x:0,y:0,z:0});
+ try{
+  const layer=(height:number)=>world.createCollider(RAPIER.ColliderDesc.trimesh(
+   new Float32Array([-2,0,-2,-2,0,2,2,0,2,2,0,-2]),new Uint32Array([0,1,2,0,2,3])
+  ).setTranslation(-1959.375,height,-284.2734375));
+  const sill=layer(40.046875),ramp=layer(38.46906),dummy=layer(39.5);
+  layer(39.75).setSensor(true);
+  const deep=layer(-950);
+  layer(-1001);
+  const ground=()=>glassGroundZ(world,[-1959.375,284.2734375,40.0390625],c=>c.handle!==dummy.handle);
+  world.step();
+  expect(ground()).toBeCloseTo(38.46906,4);
+  expect(glassGroundZ(world,[-1959.375,284.2734375,40.5],c=>c.handle===sill.handle)).toBe(40.046875);
+  ramp.setEnabled(false);world.step();
+  expect(ground()).toBeCloseTo(-950,3);
+  deep.setEnabled(false);world.step();
+  expect(ground()).toBe(38.0390625);
  }finally{world.free();}
 });

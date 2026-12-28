@@ -329,7 +329,7 @@ export class ScriptObjectViews{
   const {x,y,z}=object.position;
   // 0723 can immediately follow CREATE_OBJECT, before the first view update.
   const col=view?.col??this.modelCollision(object.model)?.col;
-  return {state,handle,position:[x,y,z] as const,mesh:col?.mesh,
+  return {state,position:[x,y,z] as const,mesh:col?.mesh,
    matrix:()=>{
     const m=new Matrix4().makeRotationFromQuaternion(ScriptObjectViews.orientation(object,new Quaternion()));
     return FROM_RENDERER.clone().multiply(m).multiply(NATIVE_AXES).setPosition(x,y,z).elements;

@@ -801,7 +801,7 @@ async function boot() {
   // The world's chunks are kept in Cache Storage across sessions; ask that the browser not evict them under pressure.
   void optionalStorage(()=>deviceStorage?.persist?.().catch(()=>false));
   // Show the menu immediately, while the renderer and WASM load independently.
-  const [{ Simulation }, { GameRenderer }, RAPIER, {sampleNativeGroundLighting,sampleNativeGroundHit,nativeGroundSurface}, {findGroundZForCoord,resolveDeferredScriptGround}] = await Promise.all([
+  const [{ Simulation }, { GameRenderer }, RAPIER, {sampleNativeGroundLighting,sampleNativeGroundHit,nativeGroundSurface}, {findGroundZForCoord,glassGroundZ,resolveDeferredScriptGround}] = await Promise.all([
     import('./simulation/Simulation'),
     import('./render/Renderer'),
     import('@dimforge/rapier3d-compat').then(async ({ default: rapier }) => {
@@ -5586,20 +5586,19 @@ async function boot() {
     // CGlass::IsObjectGlass wants a CObject: a glass-flagged model without an OBJECT.DAT entry loads as a CBuilding.
     if(importedScene?.sources.get(handle)?.entityKind==='building')return undefined;
     let state=glassStates.get(handle);if(!state){state=newGlassState();glassStates.set(handle,state);}
-    return {state,handle,position:info.placement.position,mesh:info.part.collision?.mesh,
+    return {state,position:info.placement.position,mesh:info.part.collision?.mesh,
       matrix:()=>nativePlacementMatrix(info.placement).elements,remove:()=>importedScene?.removePlacement(handle)};
   };
+  const glassGround=(point:readonly [number,number,number])=>glassGroundZ(sim.world,point,c=>scriptGroundSurfaceKind(c)==='building');
   /** CGlass::WindowRespondsToCollision for a map placement or a live mission object. */
   type GlassWindow=NonNullable<ReturnType<typeof glassWindowAt>>;
   const breakWindow=(window:GlassWindow,damageIntensity:number,moveSpeed:[number,number,number],point:[number,number,number],max1Section:boolean)=>{
     if(window.state.brokenAltogether)return false;
-    const {mesh,handle}=window,m=window.matrix();
+    const {mesh}=window,m=window.matrix();
     const transform=(v:[number,number,number]):[number,number,number]=>[m[0]*v[0]+m[4]*v[1]+m[8]*v[2]+m[12],m[1]*v[0]+m[5]*v[1]+m[9]*v[2]+m[13],m[2]*v[0]+m[6]*v[1]+m[10]*v[2]+m[14]];
     const vertices:[number,number,number][]=[];if(mesh)for(let i=0;i<Math.min(4,mesh.positions.length/3);i++)vertices.push([mesh.positions[i*3],mesh.positions[i*3+1],mesh.positions[i*3+2]]);
     const frame=mesh&&mesh.indices.length===6?windowFrame(vertices,transform):undefined;
-    const base=frame?frame.vert0:transform([0,0,0]);
-    const hit=sim.world.castRay(new RAPIER.Ray({x:base[0],y:base[2]+.5,z:-base[1]},{x:0,y:-1,z:0}),60,true,RAPIER.QueryFilterFlags.ONLY_FIXED,undefined,undefined,undefined,c=>c.handle!==handle);
-    const groundZ=hit?base[2]+.5-hit.timeOfImpact:base[2]-2;
+    const groundZ=frame?glassGround(frame.vert0):0;
     if(!windowRespondsToCollision(window.state,glass,frame,damageIntensity,moveSpeed,point,max1Section,gameTimeMs,groundZ))return false;
     window.remove();
     const [x,y,z]=window.position;
@@ -5613,8 +5612,7 @@ async function boot() {
   };
   // CGlass::CarWindscreenShatters: the windscreen's panes fly off the car's glass quad.
   const shatterWindscreen:NonNullable<ScriptCar['onWindscreenShatter']>=(frame,moveSpeed)=>{
-    const hit=sim.world.castRay(new RAPIER.Ray({x:frame.point[0],y:frame.point[2],z:-frame.point[1]},{x:0,y:-1,z:0}),20,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
-    glass.generatePanesForWindow(PANE_TYPE.car,frame.point,frame.fwd,frame.right,moveSpeed,frame.center,0.1,false,false,2,true,gameTimeMs,hit?frame.point[2]-hit.timeOfImpact:frame.point[2]-2);
+    glass.generatePanesForWindow(PANE_TYPE.car,frame.point,frame.fwd,frame.right,moveSpeed,frame.center,0.1,false,false,2,true,gameTimeMs,glassGround(frame.point));
   };
   weapons.onMeleeGlass=(probe,radius)=>{
     const windows=meleeGlassContacts(sim.world,probe,radius,handle=>{

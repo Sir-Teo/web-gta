@@ -7,10 +7,18 @@ export function findGroundZForCoord(world:RAPIER.World,x:number,z:number,isGroun
  return groundHeight(world,x,z,isGround)??GROUND_Z_FALLBACK;
 }
 
-function groundHeight(world:RAPIER.World,x:number,z:number,isGround?:(collider:RAPIER.Collider)=>boolean){
- const hit=world.castRay(new RAPIER.Ray({x,y:1000,z},{x:0,y:-1,z:0}),2000,true,
+function groundHeight(world:RAPIER.World,x:number,z:number,isGround?:(collider:RAPIER.Collider)=>boolean,top=1000){
+ if(top<=-1000)return;
+ const hit=world.castRay(new RAPIER.Ray({x,y:top,z},{x:0,y:-1,z:0}),top+1000,true,
   RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,undefined,isGround);
- return hit?1000-hit.timeOfImpact:undefined;
+ return hit?top-hit.timeOfImpact:undefined;
+}
+
+/** GeneratePanesForWindow (0x5d938c) probes from vert0 itself in native axes.
+ * Raising the ray even slightly can select the sill just above a panel's base. */
+export function glassGroundZ(world:RAPIER.World,[x,y,z]:readonly [number,number,number],isBuilding:(collider:RAPIER.Collider)=>boolean){
+ const top=Math.fround(z);
+ return Math.fround(groundHeight(world,x,-y,isBuilding,top)??top-2);
 }
 
 /** One authored ground lookup in renderer axes, shared by a leader and its teleported group. */
