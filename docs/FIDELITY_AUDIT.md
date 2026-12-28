@@ -625,14 +625,15 @@ Shots and cars left the world's glass windows untouched. CGlass keeps the window
 afterwards, CPhysical::ApplyCollision breaks it when a vehicle's blow beats its uproot limit and cracks it past 50
 otherwise, WindowRespondsToExplosion breaks it within 10 units of a blast and cracks it within 30, and
 WindowRespondsToCollision hides the window, drops its collision and throws CFallingGlassPane pieces from its
-two-triangle collision quad (up to 3 × 3 sections of four pieces each, spread ±0.096 from the blow and pushed 0.1
+two-triangle collision quad (up to 3 × 3 sections of five pieces each, spread ±0.096 from the blow and pushed 0.1
 from the impact, delayed 100 ms a unit from the impact under 300 damage), which fall a fiftieth a frame, tumble,
 and vanish at the ground with four glass shards and a landing sound; ReportGlassCollisionEvent plays collision-bank
 sounds 56 (break), 51 (hit) and 15 to 18 (landing). The browser ports all of it (`nativeGlass.ts`, the
 `GlassPanesView` highlight and cracked-glass triangles with the reversed alpha rules, `placementInfo` on the
 installed scene, `wincrack_32` from effectsPC.txd) and the dev API lists windows (`glassNear`) and the state
-(`glass`). Authored: the pane polygon table lives in the exe (a fan of four about the centre stands in) and an
-unbroken window is still drawn as its model rather than through the reflection polys (PreRenderForGlassWindow).
+(`glass`). The five triangles use the supplied Android table at `0x269ef8`. The falling pane pool holds 45 pieces
+(`FindFreePane` at `0x5d91b8`). CJ can [crack and then shatter a window with a bat](../tests/browser/player-melee-glass.spec.ts)
+using the independent one-second physical hit timer. Intact windows still use their model in the browser.
 Car windscreens follow: when CAutomobile::SetPanelDamage takes the windscreen to DAMSTATE_OPENED_DAMAGED,
 CGlass::CarWindscreenShatters finds the collision's first two glass-surfaced triangles, projects their corners on
 the pane's forward (right × normal) and right (up × normal), takes the bottom-left corner and the extents, and

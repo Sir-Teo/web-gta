@@ -51,6 +51,23 @@ export function meleeColliderContact(world: RAPIER.World, probe: RAPIER.Vector, 
   return best;
 }
 
+/** CGlass tests the first strike sphere against window triangles, including
+ * the edges of panes whose origins are outside the five-unit prop search.
+ * Finish the query before removing a shattered window from the scene. */
+export function* meleeGlassContacts<T>(world: RAPIER.World, probe: RAPIER.Vector, radius: number,
+  windowAt: (handle: number) => T | undefined) {
+  const handles: number[] = [];
+  world.intersectionsWithShape(probe, IDENTITY, new RAPIER.Ball(radius), collider => {
+    if (collider.shapeType() === RAPIER.ShapeType.TriMesh) handles.push(collider.handle);
+    return true;
+  }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
+  // Use descending collider order as the browser analogue of the object pool.
+  for (const handle of handles.sort((a,b) => b-a)) {
+    const window = windowAt(handle);
+    if (window !== undefined) yield window;
+  }
+}
+
 export interface MeleeObjectContact {
   collider: RAPIER.Collider;
   point: RAPIER.Vector;

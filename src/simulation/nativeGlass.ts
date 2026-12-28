@@ -1,19 +1,24 @@
 /** CGlass and CFallingGlassPane (gta-reversed ead3051): the world's glass windows (IDE flags IS_GLASS_TYPE_1 0x200
- * and IS_GLASS_TYPE_2 0x400) crack when a bullet or a soft blow marks them and shatter into falling panes when a
- * second bullet (one in four), a hard collision or a nearby explosion breaks them altogether. Native coordinates
+ * and IS_GLASS_TYPE_2 0x400) crack when a bullet, a weapon or a soft blow marks them and shatter when a
+ * later bullet (one in four), weapon strike, hard collision or nearby explosion breaks them altogether. Native coordinates
  * (x, y on the plane, z up). */
 export const GLASS_TYPE_1=0x200,GLASS_TYPE_2=0x400;
 export function isGlassDefinition(flags:number|undefined){return ((flags??0)&(GLASS_TYPE_1|GLASS_TYPE_2))!==0;}
 export type Vec3=[number,number,number];
 export type Vec2=[number,number];
-/** CGlass::PanePolyPositions: four triangles of a unit pane. The exe holds the table (0x8D5CD8); this fan of four
- * about the centre is authored to the reversed count and layout (unit square, centres averaged as Init does). */
+/** Android 0x269ef8, CGlass::PanePolyPositions. Each section splits along two
+ * off-centre points. Init stores the binary32 centroid of each triangle. */
+const f32=Math.fround;
 export const PANE_POLY_POSITIONS:readonly (readonly [Vec2,Vec2,Vec2])[]=[
- [[0,0],[1,0],[0.5,0.5]],[[1,0],[1,1],[0.5,0.5]],[[1,1],[0,1],[0.5,0.5]],[[0,1],[0,0],[0.5,0.5]],
+ [[0,0],[0,1],[f32(.4),.5]],
+ [[0,1],[1,1],[f32(.4),.5]],
+ [[0,0],[f32(.4),.5],[f32(.7),0]],
+ [[f32(.7),0],[f32(.4),.5],[1,1]],
+ [[f32(.7),0],[1,1],[1,0]],
 ];
-/** CGlass::Init: the centre of each piece is the average of its corners. */
-export const PANE_POLY_CENTERS:readonly Vec2[]=PANE_POLY_POSITIONS.map(poly=>[(poly[0][0]+poly[1][0]+poly[2][0])/3,(poly[0][1]+poly[1][1]+poly[2][1])/3]);
-export const MAX_PANES=44;
+const centroid=(a:number,b:number,c:number)=>f32(f32(f32(a+b)+c)/3);
+export const PANE_POLY_CENTERS:readonly Vec2[]=PANE_POLY_POSITIONS.map(([a,b,c])=>[centroid(a[0],b[0],c[0]),centroid(a[1],b[1],c[1])]);
+export const MAX_PANES=45; // CGlass::FindFreePane, 0x5d91b8–dc
 export const PANE_TYPE={default:0,delayed:1,car:2} as const;
 export interface GlassPane {
  piece:number;
@@ -30,15 +35,30 @@ const scale=(a:Vec3,s:number):Vec3=>[a[0]*s,a[1]*s,a[2]*s];
 export class GlassPanes {
  readonly panes:GlassPane[]=[];
  constructor(private random:()=>number=Math.random){}
+ private lastPhysicalHit=0;
+ /** BreakGlassPhysically checks the shared time once before scanning the pool
+  * (Android 0x5da674–688). A miss leaves it untouched. Rewinding the clock
+  * permits another hit and every touched window can respond to this swing. */
+ breakPhysically<T extends {state:GlassState}>(nowMs:number,windows:Iterable<T>,respond:(window:T,event:'hit'|'break')=>void){
+  const now=nowMs>>>0,last=this.lastPhysicalHit;
+  if(now>=last&&now<((last+1000)>>>0))return;
+  for(const window of windows){
+   const {state}=window;
+   if(state.brokenAltogether)continue;
+   this.lastPhysicalHit=now;
+   if(state.hasBrokenGlass)respond(window,'break');
+   else{state.hasBrokenGlass=true;respond(window,'hit');}
+  }
+ }
  /** CGlass::GeneratePanesForWindow: the window from `point` spanning `fwd` (its height) and `right` (its width) is
-  * cut into up to 3 × 3 sections (one when `max1Section`), each into the four pieces, every piece a pane thrown
+  * cut into up to 3 × 3 sections (one when `max1Section`), each into five pieces, every piece a pane thrown
   * with `velocity` plus a random spread, pushed away from `center` by `centerDrag`; delayed panes start later the
   * farther they sit from the centre (100 ms a unit). */
  generatePanesForWindow(type:number,point:Vec3,fwd:Vec3,right:Vec3,velocity:Vec3,center:Vec3,centerDrag:number,shatter:boolean,max1Section:boolean,sections:number,slow:boolean,nowMs:number,groundZ:number){
   const totalY=Math.hypot(...fwd),totalX=Math.hypot(...right);
-  const countOf=(axis:number)=>max1Section?1:Math.min(sections*Math.floor(axis+0.75),3);
+  const countOf=(axis:number)=>Math.min(sections*Math.max(1,Math.trunc(f32(f32(axis)+.75))),max1Section?1:3);
   const countX=countOf(totalX),sizeX=totalX/Math.max(1,countX),countY=countOf(totalY),sizeY=totalY/Math.max(1,countY);
-  if(!countY)return 0;
+  if(!countX||!countY)return 0;
   const f=norm(fwd),r=norm(right);let made=0;
   for(let py=0;py<countY;py++)for(let px=0;px<countX;px++)for(let piece=0;piece<PANE_POLY_POSITIONS.length;piece++){
    if(this.panes.length>=MAX_PANES)return made;

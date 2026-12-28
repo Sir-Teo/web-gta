@@ -583,6 +583,7 @@ import {explosionDirection,explosionFalloff,explosionOnObject,explosionUnfreezes
 import {ANIM_ID,PED_PIECE,PEDMOVE,WEAPON,browserLocalDirection,computeDamageEventAnim,computeDeathAnim,damageSourceFight,isPartialShotHit,PISTOL_WHIP_HIT} from './combat/nativeDamageAnim';
 import {WindowsCrtRandom} from './core/WindowsCrtRandom';
 import {COL_DAMAGE_EFFECT,OBJECT_FX,bulletHitsObject,sniperHitsObject,pedHitsObject,newObjectState,objectBulletImpacts,objectTrainsSkill,objectDamage,objectDamagePlaysFx,meleeObjectPush,objectBreaksJustFaces,type NativeObjectState} from './simulation/nativeObjectDamage';
+import {meleeGlassContacts} from './combat/meleeContact';
 import {GlassPanes,PANE_TYPE,isGlassDefinition,newGlassState,wasGlassHitByBullet,windowFrame,windowRespondsToCollision,windowRespondsToExplosion,windowRespondsToSoftCollision,type GlassState} from './simulation/nativeGlass';
 import {GlassPanesView} from './render/GlassPanesView';
 import {NativeBreakManager,rwMatrix} from './simulation/nativeBreakObject';
@@ -5582,7 +5583,7 @@ async function boot() {
     return {info,state};
   };
   /** CGlass::WindowRespondsToCollision for the placement behind `handle` (native move speed and point). */
-  const breakWindow=(handle:number,damageIntensity:number,moveSpeed:[number,number,number],point:[number,number,number],max1Section:boolean)=>{
+  const breakWindow=(handle:number,damageIntensity:number,moveSpeed:[number,number,number],point:[number,number,number],max1Section:boolean,audioPosition?:readonly number[])=>{
     const window=glassWindowAt(handle);if(!window||window.state.brokenAltogether)return false;
     const {info}=window,mesh=info.part.collision?.mesh,m=nativePlacementMatrix(info.placement).elements;
     const transform=(v:[number,number,number]):[number,number,number]=>[m[0]*v[0]+m[4]*v[1]+m[8]*v[2]+m[12],m[1]*v[0]+m[5]*v[1]+m[9]*v[2]+m[13],m[2]*v[0]+m[6]*v[1]+m[10]*v[2]+m[14]];
@@ -5593,8 +5594,22 @@ async function boot() {
     const groundZ=hit?base[2]+.5-hit.timeOfImpact:base[2]-2;
     if(!windowRespondsToCollision(window.state,glass,frame,damageIntensity,moveSpeed,point,max1Section,gameTimeMs,groundZ))return false;
     importedScene?.removePlacement(handle);
-    sound.nativeEngine?.collisions?.reportGlassCollisionEvent('breakFast',{x:base[0],y:base[1],z:base[2]});
+    const [x,y,z]=audioPosition??base;
+    sound.nativeEngine?.collisions?.reportGlassCollisionEvent('breakFast',{x,y,z});
     return true;
+  };
+  weapons.onMeleeGlass=(probe,radius)=>{
+    const windows=meleeGlassContacts(sim.world,probe,radius,handle=>{
+      const source=importedScene?.sources.get(handle)?.source;
+      if(source?.kind!=='mesh'||source.mesh.indices.length<6)return;
+      const window=glassWindowAt(handle);
+      if(window)return {handle,state:window.state,position:window.info.placement.position};
+    });
+    glass.breakPhysically(gameTimeMs,windows,({handle,position},event)=>{
+      const [x,y,z]=position;
+      if(event==='hit')sound.nativeEngine?.collisions?.reportGlassCollisionEvent('hit',{x,y,z});
+      else breakWindow(handle,0,[0,0,0],[probe.x,-probe.z,probe.y],false,position);
+    });
   };
   let explodedClock=0,breakClock=0,glassClock=0,glassShown=false;
   /** CBirds, stepped on CTimer's 30 fps frames like the break pieces. */

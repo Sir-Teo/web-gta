@@ -537,6 +537,7 @@ export class WeaponSystem {
  meleeVehicles?:()=>readonly (FleetVehicle|undefined)[];
  meleeAttachedTo?:(vehicle:FleetVehicle)=>boolean;
  playerBuild?:()=>{fat:number;muscle:number}|undefined;
+ onMeleeGlass?:(probe:Vec3,radius:number)=>void;
  isMeleeObject?:(collider:number)=>boolean;
  /** FightHitObj receives the original move byte. Return true for an object contact even when proofed. */
  onMeleeObject?:(hit:MeleeObjectContact,base:number,weapon:number)=>boolean;
@@ -2333,6 +2334,8 @@ export class WeaponSystem {
   const clips=s.whip?undefined:this.meleeClips?.(s.combo);
   const fight=s.whip?undefined:{combo:s.combo,move:s.move,group:clips?.group,hits:clips?.hits};
   const probes=meleeStrikeProbes(p,heading,s.stage,s.move===4?add(p,previous,-1):undefined);
+  // 0x6120d4–120 includes knuckles and gun butts. Only bare fists skip the window pass.
+  if(s.weapon!==0)this.onMeleeGlass?.(probes[0],s.stage.radius);
   const contacts=crowd?.meleePedContacts?.(source,probes,s.stage.radius,s.target)??[];
   // FightStrike (0x6124e4, 0x61261c) clears its miss flag on any ped
   // contact. FightHitPed (0x612ec4) posts once per unblocked victim,
