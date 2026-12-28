@@ -11,6 +11,9 @@ test('a pistol shot turns the LACRAK map door on its original hinge',async({page
   const g=(window as any).__game,w=g.missionForProfiling().runtime.world;
   w.switchEntryExit('LACRAK',true);
   const e=g.entryExits().pool.find((d:any)=>d.name==='LACRAK'&&d.area===0);
+  // Keep the first push for this test. An ambient walker can reach the
+  // hinge during the entrance fade, before we observe its closed pose.
+  (e.link??e).pedCount=0;
   w.setPedCoordinatesDontWarpGang(1,(e.rect[0]+e.rect[2])/2,(e.rect[1]+e.rect[3])/2,e.entranceZ-.95);
  });
  await page.waitForFunction(()=>{
