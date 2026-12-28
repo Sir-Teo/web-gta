@@ -8621,6 +8621,19 @@ the first ones now implemented:
   message and ending its wait.
 - The skip button is CCutsceneMgr::IsCutsceneSkipButtonBeingPressed: the left mouse button held, or Return or Space
   just pressed. IS_SKIP_CUTSCENE_BUTTON_PRESSED reads the same.
+- The supplied Android 2.11.311 script polls `08D0` in scenes where the web script tests pad 0, Cross (`00E1`).
+  The [mobile rules](../src/engine/androidMissionOrders.ts) route 77 checks through the existing Skip handler
+  in DECON, FARLIE4, SYN2, SYND4, CASINO1–3, DOC2, MANSIO3 and GROVE2. Each rule depends on the web mission's
+  fingerprint. The other conditions in the same IF still determine whether the button appears. SYND4 +8834
+  reaches the same instruction either way. CASINO1's driving inputs still read the pad.
+- In CASINO3 the four successful checks wait one frame before continuing at web offsets +3563, +3705,
+  +3782 and +3859. Desktop retains the Cross release loops. In MANSIO3 the two Android conditions compare
+  global 37272 with zero. Their web equivalents at +3296 and +3431 compare global 31804 with one. The touch
+  rules use zero and keep the web storage location. Both scripts write one when the scene finishes.
+  [Script regressions](../tests/android-mission-orders.test.ts) exercise both input modes and both flag values.
+- In mobile Chromium, taps advanced the Fender Ketchup garage dialogue, the Explosive Situation quarry
+  camera and both quiet and alerted factory entrances. The quiet factory route with and without the tap
+  reloaded the same pass count, reward and respect. These runs used assisted movement and aiming.
 - The port used to keep the label on the cutscene and to mark the cutscene skipped as soon as a skip was named.
   WAS_CUTSCENE_SKIPPED reads CCutsceneMgr::ms_wasCutsceneSkipped: set when a running cutscene is skipped, and reset
   by LoadCutsceneData, not DeleteCutsceneData. INTRO checks it after clearing PROLOG1 and PROLOG3 (SCM offsets

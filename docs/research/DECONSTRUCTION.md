@@ -22,6 +22,14 @@ The project uses the PC script. Block 50 is DECON there and GARAG2 in the suppli
 
 Of the 2,565 decoded instruction positions, 2,562 have the same command name. Android checks the dedicated skip button at 1445731 and 1448502 where PC reads button 16 at 1387217 and 1389992. Android displays the timer with label BB_19 at 1454596. PC uses the unlabeled form at 1396090. Matching command names alone do not establish matching operands. Local slots, global offsets and used-object indices differ.
 
+## Touch Skip
+
+The [touch controls](../../src/engine/androidMissionOrders.ts) now use the Android skip action in both
+scripted scenes. In a mobile Chromium replay the original Cross checks ran 472 and 625 times without
+offering Skip. After the change each tap set local 35 to 99 on the following tick. The script restored
+control and hid the button. This check staged six cabin breaks through the game world so the script
+could count them and reach the second scene.
+
 ## Vehicle contact
 
 In the airport reproduction a model 486 bulldozer reached 7.54 m/s. The game reported contact, but the portable toilet stayed exactly at its starting position. The vehicle prop lookup covered map props. Only the forklift's separate load handler looked up script objects. A second issue surfaced after connecting the lookup. Some contacts with the kinematic body had a local contact point and no solver point.

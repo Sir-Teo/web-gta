@@ -24,8 +24,8 @@ const fingerprints=new Map([
 
 const touchFingerprints=new Map([
  [11,601572919],[15,4270780613],[19,2990547164],[20,1133871053],[24,2176424862],[26,1304264308],
- [30,1292958570],[42,735529435],[46,431450034],
- [51,4229748021],[71,267086188],[79,1182635220],[83,406663187],[120,1718407992],
+ [30,1292958570],[42,735529435],[46,431450034],[50,445992139],[51,4229748021],[54,3382797051],
+ [71,267086188],[79,1182635220],[83,406663187],[86,3728804385],[95,462338663],[104,3339885904],[120,1718407992],
  [121,1582349971],[122,1992403539],[123,3198738449],[124,3443513559],[125,1530288699],[126,3995867285],[127,3227412983],
  [129,2965774416],[133,2464303366]
 ]);
@@ -259,6 +259,28 @@ const cancelChecks=new Map([
  [121,[964]],[122,[8305,11151]],[123,[6132,8500]],[124,[19074]],[125,[7980]],[126,[2128]],[127,[4132]]
 ]);
 
+// Positive Cross queries whose Android 08D0 branch skips a scripted scene.
+// SYND4 +8834 has identical outcomes. CASINO1's later checks are driving inputs.
+const sceneSkipChecks=new Map([
+ [50,[5306,8081]], // DECON
+ [54,[1653,1733]], // FARLIE4
+ [59,[3936,8401,13841,17383,19078,28436]], // SYN2
+ [61,[2829,2956,3083,3151,3322,6585,13583,13651]], // SYND4
+ [84,[3381]], // CASINO1
+ [85,[5056,5206,5304,5484,5612,6938,7066,7148,7230,7358,7469,7591,7702,7824,
+      9325,9463,15049,15295,15363,19878,20124,20192]], // CASINO2
+ [95,[4051,4143,6282,6371,6500,6629,6713,11360,11744,11858,11919,12033,12147,
+      12208,12322,12436,12497,12725,12786]], // DOC2
+ [104,[3290,3425,6043,6218,6393,6511,6674]], // MANSIO3
+ [107,[4431,4604,4718,4909,5153,5259]], // GROVE2
+]);
+function pollSceneSkip(_t:ScmThread,i:ScmInstruction){
+ if(i.opcode!==0xe1||i.parameters[0].value!==0||i.parameters[1].value!==BUTTON.cross)return;
+ // Retain the original instruction end and use the ordinary Skip handler,
+ // including compound IF guards and the touch button visibility check.
+ i.name='IS_SKIP_CUTSCENE_BUTTON_PRESSED';i.opcode=scmOpcode(i.name);i.parameters=[];
+}
+
 export function androidMissionOrders(id:number,block:Uint8Array,touch=false):MissionOrderRules|undefined{
  const saves=missionCheckpoints.get(id),sideJobs=missionSideJobs.get(id);
  const expected=saves?.[0]??sideJobs?.[0]??fingerprints.get(id)??(touch?touchFingerprints.get(id):undefined);
@@ -266,7 +288,10 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
  const rules=new Map<number,Adjustment>();
  if(saves)for(const at of saves.slice(1))rules.set(at,t=>t.missionAutosave?.checkpoint(1));
  if(sideJobs)for(const at of sideJobs.slice(1))rules.set(at,t=>t.missionAutosave?.sideJob(id===9?1:2));
- if(touch)for(const at of cancelChecks.get(id)??[])rules.set(at,offerCancel);
+ if(touch){
+  for(const at of cancelChecks.get(id)??[])rules.set(at,offerCancel);
+  for(const at of sceneSkipChecks.get(id)??[])rules.set(at,pollSceneSkip);
+ }
  function literal(name:string,offsets:number[],index:number|number[],value:number,when?:(t:ScmThread)=>boolean){
   const indices=typeof index==='number'?[index]:index;
   const applyLiteral=(i:ScmInstruction)=>{
@@ -418,6 +443,16 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
     literal('SET_LVAR_INT',[at+7],1,bronze);
    }
    break;
+  case 86: // CASINO3 waits one frame on a tap. Desktop loops until Cross is released.
+   for(const [at,resume] of [[3522,3563],[3664,3705],[3741,3782],[3818,3859]]){
+    rules.set(at,pollSceneSkip);
+    // The release loop starts after IS_BUTTON_PRESSED (6 bytes) and GOTO_IF_FALSE (7).
+    rules.set(at+13,(t,i)=>{
+     if(i.name!=='IF')return;
+     i.name='WAIT';i.opcode=1;i.parameters=[{type:4,value:0}];i.end=t.base+resume;
+    });
+   }
+   break;
   case 91: // Freefall uses a larger ring and accepts any approach heading.
    before(1205,'SET_PLANE_UNDERCARRIAGE_UP','SET_CAR_FORWARD_SPEED',38,14);
    literal('CREATE_CHECKPOINT',[1324],7,10);
@@ -432,6 +467,8 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
     if(i.name==='GOTO_IF_FALSE'&&!t.condition)world(t,i,'addArmourToPed')(t.readInt({type:2,value:12}),100);
    });
    break;
+  case 104: // MANSIO3 tests the scene flag for zero on Android, then sets it to one.
+   literal('IS_INT_VAR_EQUAL_TO_NUMBER',[3296,3431],1,0);break;
   case 120:literal('SET_VAR_INT',[3487],1,16000);break; // Bike school, second lesson
   case 122:cancelDelay(8311);cancelDelay(11157);break;
   case 123:cancelDelay(6138);cancelDelay(8506);break;

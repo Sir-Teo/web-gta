@@ -39,6 +39,62 @@ function fixture(id:number,host:Partial<ScmWorldCommands>={},touch=false){
  return {run,t,give,task,runtime};
 }
 
+test.each([false,true])('scripted scenes poll Skip on touch and Cross on desktop (touch %s)',touch=>{
+ for(const [id,count] of [[50,2],[54,2],[59,6],[61,8],[84,1],[85,22],[86,4],[95,19],[104,7],[107,6]]){
+  const {start,end}=header.missions[id];
+  const sites=decodeScmInstructions(file,start,end).filter(i=>i.opcode===0xe1&&i.parameters[1].value===16)
+   .map(i=>i.offset-start).filter(at=>{
+    if(id===61)return at!==8834; // Both paths jump to the same instruction.
+    if(id===84)return at===3381; // Later polls are driving controls.
+    if(id===86)return ![3539,3681,3758,3835].includes(at); // Cross release loops.
+    return true;
+   });
+  expect(sites).toHaveLength(count);
+  let pressed=false;
+  const {run,t,runtime}=fixture(id,{isCutsceneSkipButtonBeingPressed:()=>pressed},touch);
+  const pad=runtime.game.pads.pads[0];
+  for(const at of sites){
+   pad.cross=255;pressed=false;run(at);
+   expect(t.offersSceneSkip).toBe(touch);
+   expect(t.condition).toBe(!touch);
+   pad.cross=0;pressed=true;run(at);
+   expect(t.condition).toBe(touch);
+  }
+  if(id===61){run(8834);expect(t.offersSceneSkip).toBe(false);}
+  if(id===84){
+   // Cross still accelerates the Feltzer during the scare objective.
+   run(7037);expect(t.offersSceneSkip).toBe(false);expect(t.condition).toBe(false);
+   pad.cross=255;run(7037);expect(t.condition).toBe(true);
+  }
+ }
+});
+
+test.each([false,true])('MANSIO3 checks the platform-specific scene flag before accepting Skip (touch %s)',touch=>{
+ const {t,runtime}=fixture(104,{isCutsceneSkipButtonBeingPressed:()=>true},touch);
+ const bytes=runtime.scriptSpace,globals=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+ runtime.game.pads.pads[0].cross=255;
+ for(const [at,branch] of [[3286,3303],[3421,3438]]){
+  bytes.set([1,0,4,0],t.base+branch);
+  for(const flag of [0,1,0]){
+   globals.setInt32(31804,flag,true);
+   t.ip=t.base+at;t.run(0,4);
+   expect(t.condition).toBe(flag===(touch?0:1));
+   expect(t.offersSceneSkip).toBe(touch&&flag===0);
+  }
+ }
+});
+
+test('CASINO3 touch skips wait one frame and continue past each desktop release loop',()=>{
+ const {t,runtime}=fixture(86,{isCutsceneSkipButtonBeingPressed:()=>true},true);
+ runtime.game.pads.pads[0].cross=255;
+ for(const [at,resume] of [[3522,3563],[3664,3705],[3741,3782],[3818,3859]]){
+  t.ip=t.base+at;
+  expect(t.run(0,6)).toBe('waiting');
+  expect(t.ip-t.base).toBe(resume);
+  expect(t.wakeTime).toBe(0);
+ }
+});
+
 test('mobile widget, shop and log operands end at the next opcode in streamed scripts',()=>{
  const mobile=androidCommands({}),integer=[4,1];
  const bytes=new Uint8Array([
