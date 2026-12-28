@@ -1678,6 +1678,14 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
   // north side, so line up with the bay before crossing the opening.
   if(vehicle&&p.type===BLIP_COORD&&Math.hypot(p.position.x-2742,p.position.y+2008)<.5&&
      r.active.some(({thread}:any)=>thread.base>0&&thread.name==='GUNS1'&&thread.locals.getInt32(102*4,true)===vehicle)){
+   // Leave the driveway southeast before joining the road. Routing straight
+   // from the house turns north over burg_alpha and can strand all four wheels.
+   const street={x:2834,y:-1186.5,z:24.2};
+   if(mem.burglaryDriveway!==vehicle&&Math.hypot(me.x-2811.846,me.y+1183.291)<25&&distance(street)>4){
+    glide(street,4,false,true,'direct',{cruise:10});
+    return {action:'drive out of the burglary driveway'};
+   }
+   mem.burglaryDriveway=vehicle;
    const bay={x:2741.241,y:-2011.274,z:13.587},apron={x:bay.x,y:-1995,z:bay.z};
    if(distance(bay)>35)mem.burglaryLineup=undefined;
    if(mem.burglaryLineup!==vehicle&&distance(apron)>2){
