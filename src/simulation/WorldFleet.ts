@@ -2064,11 +2064,11 @@ export class WorldFleet {
   train.cabEntry=entry;this.entryTrain=train;
   return true;
  }
- cancelTrainEntry(removing=false){
+ cancelTrainEntry(reason:'cancel'|'remove'|'immediate'='cancel'){
   const train=this.entryTrain,entry=train?.cabEntry;
   if(!train||!entry)return;
   train.cabEntry=undefined;this.entryTrain=undefined;
-  if(!removing)entry.cancel();
+  if(reason!=='remove')entry.cancel(reason==='immediate');
   if(entry.pinned&&!this.occupiedTrain){
    this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);
    this.sim.player.grounded=false;
@@ -2264,7 +2264,7 @@ export class WorldFleet {
  }
  /** A carriage leaves the world (CWorld::Remove and delete); its neighbours let go of it. */
  removeTrainCarriage(train:WorldTrain){
-  if(this.entryTrain===train)this.cancelTrainEntry(true);
+  if(this.entryTrain===train)this.cancelTrainEntry('remove');
   if(this.occupiedTrain===train)this.leaveTrain();
   const c=train.carriage;
   if(c.prev)c.prev.next=undefined;
@@ -2290,7 +2290,7 @@ export class WorldFleet {
  }
  dispose(){this.setRemoteVehicle(undefined);this.releaseAircraftRequest();this.disposed=true;
   this.releaseLoadHolds();
-  this.cancelTrainEntry(true);
+  this.cancelTrainEntry('remove');
   for(const train of this.trains){train.occupied=false;train.dispose();}
   this.trains.clear();this.trainOf.clear();this.occupiedTrain=undefined;
   for(const plane of this.planes)plane.dispose();this.planes.clear();for(const boat of this.boats)boat.dispose();this.boats.clear();for(const bike of this.bikes)bike.dispose();this.bikes.clear();for(const car of this.cars)car.dispose();this.cars.clear();this.generated.clear();this.catalog=undefined;}

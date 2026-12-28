@@ -879,7 +879,7 @@ async function boot() {
    if(!(isScriptCar(car)||isScriptBike(car)||car instanceof WorldPlane)||car.disposed)return false;
    if(seat < -1||seat>=car.maximumPassengers)return false;
    const chosen=seat===-1?-1:seat+1;
-   cancelVehicleTransition();
+   cancelVehicleTransition(true);
    // A repeated warp flushes the old task. An earlier seat may now be
    // available in the same vehicle, even on the same script tick.
    if(playerPassenger?.car===car){
@@ -912,8 +912,8 @@ async function boot() {
   // Cab and aircraft clips can run while CJ has no occupied seat. Flush them
   // before a replacement warp so their final callback cannot reseat CJ
   // or restore his on-foot collider in the destination vehicle.
-  function cancelVehicleTransition(){
-   fleet?.cancelTrainEntry();
+  function cancelVehicleTransition(immediate=false){
+   fleet?.cancelTrainEntry(immediate?'immediate':'cancel');
    aircraftBailout.cancel();
    fleet?.entryPlane?.cancelEntry();
   }
@@ -4230,8 +4230,8 @@ async function boot() {
   };
   // A timer can expire before the fade or be bypassed entirely. Release the actual
   // seat, including camera exclusion and input, on either path.
-  function releaseRideForRecovery(){
-    cancelVehicleTransition();
+  function releaseRideForRecovery(scriptWarp=false){
+    cancelVehicleTransition(scriptWarp);
     fleet?.leaveTrain();
     const at={...sim.player.position};
     if(playerPassenger)leavePassengerSeat(true);
@@ -9885,7 +9885,7 @@ async function boot() {
     // Ordinary clear can leave a physical jump-on running after its
     // script task has gone. A later immediate flush still owns it.
     if(bikeMount.rolling||bikeMount.entering)bikeMount.abandon();
-    cancelVehicleTransition();
+    cancelVehicleTransition(reason==='taskAbort');
     const ride=playerRide();
     if(!ride)return;
     passengerExitPending=false;
@@ -13909,14 +13909,14 @@ async function boot() {
                   if(car instanceof WorldTrain){
                    if(car.occupied)return true;
                    if(!car.carriage.isFront&&!car.passengerCoach||car.disposed||car.carriage.notOnARailRoad)return false;
-                   releaseRideForRecovery();
+                   releaseRideForRecovery(true);
                    return !!fleet?.boardTrain(car,true);
                   }
                   const target=car as ScriptCar|WorldPlane|WorldBoat|import('./simulation/WorldBike').WorldBike;
                   if(target.disposed)return false;
                   const roadCar=isScriptCar(target);
                   if(!roadCar&&typeof target.finishEnter!=='function')return false;
-                  cancelVehicleTransition();
+                  cancelVehicleTransition(true);
                   if(target.occupied){
                    if(roadCar){scriptCars.setPlayerCarStatus(target,0);target.restoreDriverStatus();}
                    else if(target instanceof WorldPlane&&!target.helicopter)target.restoreDriverStatus();
@@ -13939,7 +13939,7 @@ async function boot() {
                   return true;
                  },
                  warpPlayerFromCarToCoord:(position,teleport)=>{
-                  cancelVehicleTransition();
+                  cancelVehicleTransition(true);
                   const car=worldCar?.occupied?worldCar:fleet?.occupied,x=position.x,z=-position.y,y=position.z;
                   stepVehicleWeapon(false);
                   if(fleet?.occupiedTrain)fleet.leaveTrain({x,y,z});

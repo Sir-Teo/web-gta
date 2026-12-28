@@ -182,10 +182,15 @@ export class TrainCabEntry{
   local.z+=(this.outsideZ-local.z)*(1-exitHeightWeight(t,this.side==='left'?-.3:-.5));
   return {key,clip,seconds:this.driverSeconds,local};
  }
- cancel(){
+ cancel(immediate=false){
   if(this.train.disposed)return;
+  // FlushImmediately aborts the current door task with CJ still
+  // attached (0x643d44, 0x644960). EnterCar then closes from outside
+  // at 0x6349d0, before any script warp moves CJ to the destination.
+  const forced=immediate&&this.pinned&&!this.train.passengerCoach;
+  if(forced&&(this.phase==='open'||this.phase==='closeInside'))this.swing(this.side,this.phase,1);
   if(this.leaving)this.setOut();
-  this.angle(this.side,0);
+  this.angle(this.side,0,forced?this.onDoorSound:undefined);
   if(this.side==='right'&&this.driver)this.angle('left',0);
  }
 }

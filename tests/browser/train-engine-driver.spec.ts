@@ -5,6 +5,9 @@ const scenarios=[[12,537,'CJ warp'],[11,538,'replacement'],[15,538,'train deleti
 for(const [profile,model,action] of scenarios)
  test(`train profile ${profile} engine driver and ${action}`,({page})=>driverCase(page,profile,model,action));
 
+for(const phase of ['open','closeInside'] as const)
+ test(`0792 interrupts a live Freight cab during ${phase} after a quiet 0687`,({page})=>driverCase(page,10,537,phase));
+
 test.describe('touch',()=>{
  test.use({viewport:{width:844,height:390},hasTouch:true,isMobile:true});
  test('a protected Streak driver can be replaced from the left once 039E clears',({page})=>driverCase(page,15,538,'touch after 039E'));
@@ -100,7 +103,46 @@ async function checkCabEntry(page:Page,occupied:boolean){
  expect(trace.frames[getIn].driver).toBe('truck_jackedlhs');
 }
 
-async function driverCase(page:Page,profile:number,model:number,action:typeof scenarios[number][2]|'touch after 039E'){
+async function interruptCabEntry(page:Page,phase:'open'|'closeInside'){
+ await approachLeftDoor(page);
+ await watchCabSounds(page);
+ await page.evaluate(phase=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),step=m.step,{train,sounds}=g.engineTest;
+  // Use the SCM tick so a slow redraw can't skip the .41 s opening threshold.
+  const samples=g.engineTest.interrupts=[] as unknown[];
+  m.step=function(...args:unknown[]){
+   const entry=train.cabEntry;
+   const immediate=samples.length>0;
+   if(entry?.phase!==phase||entry.elapsed<(immediate ? .18 : .05))return step.apply(this,args);
+   const before=sounds.posted.length;
+   const opcode=immediate?0x0792:0x0687;
+   const {thread}=m.runtime.start(0,[],{space:Uint8Array.from([opcode&255,opcode>>8,4,1,0x4e,0])});
+   step.apply(this,args);
+   samples.push({elapsed:entry.elapsed,ran:thread.terminated,active:train.cabEntry===entry,before,
+    emitted:sounds.posted.slice(before).map((e:any)=>e.level)});
+   if(immediate){m.step=step;g.engineTest.cleared=g.gameTimeMs();}
+  };
+ },phase);
+ await page.keyboard.press('KeyF');
+ // Wait beyond the abandoned entry's normal completion and the sound sweep.
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return g.gameTimeMs()>g.engineTest.cleared+3000;
+ },undefined,{timeout:15000});
+ const result=await page.evaluate(()=>{
+  const g=(window as any).__game,{train,sounds,interrupts,h,lookup}=g.engineTest,m=g.missionForProfiling();
+  return {interrupts,heard:sounds.heard,origins:sounds.posted.map((e:any)=>e.origin),
+   free:!g.fleet().entryTrain&&!g.fleet().occupiedTrain&&!train.occupied&&g.sim.playerCollider.isEnabled(),
+   driver:lookup(h),errors:[...m.gaveUp,...m.snapshot().skipped,...g.state().subsystemFaults]};
+ });
+ console.log('Freight interruption',phase,JSON.stringify(result));
+ const early=phase==='open',before=early?0:1;
+ expect(result.interrupts[1].elapsed).toBeLessThan(early ? .41 : .40);
+ expect(result).toMatchObject({free:true,driver:-1,errors:[],heard:[60,120],origins:[true,true],
+  interrupts:[{ran:true,active:true,before,emitted:[]},{ran:true,active:false,before,emitted:early?[60,120]:[120]}]});
+}
+
+async function driverCase(page:Page,profile:number,model:number,action:typeof scenarios[number][2]|'touch after 039E'|'open'|'closeInside'){
  test.setTimeout(100000);
  const touch=action==='touch after 039E',manual=touch||action==='F after 039E';
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
@@ -208,7 +250,7 @@ async function driverCase(page:Page,profile:number,model:number,action:typeof sc
  const next=manual?1:await page.evaluate(action=>{
   const g=(window as any).__game,{run,h,id}=g.engineTest;
   if(action==='train deletion'){run(907370,'DELETE_MISSION_TRAIN',41,h);return -1;}
-  if(action==='driver deletion'){run(2846683,'DELETE_CHAR',39,id);return -1;}
+  if(action==='driver deletion'||action==='open'||action==='closeInside'){run(2846683,'DELETE_CHAR',39,id);return -1;}
   if(action==='replacement')return run(2815824,'CREATE_CHAR_INSIDE_CAR',37,h,39);
   run(2847203,'WARP_CHAR_INTO_CAR',37,h); // g12 is CJ
   return 1;
@@ -234,6 +276,7 @@ async function driverCase(page:Page,profile:number,model:number,action:typeof sc
  await page.waitForFunction(now=>(window as any).__game.gameTimeMs()>=now+1200,now);
  expect(await state()).toEqual(result);expect(await seat()).toMatchObject(finalSeat);
  console.log('Engine handoff',action,JSON.stringify({pose,after:await state(),seat:await seat()}));
+ if(action==='open'||action==='closeInside')await interruptCabEntry(page,action);
  if(action==='driver deletion'){
   await approachLeftDoor(page);
   await watchCabSounds(page);

@@ -753,6 +753,17 @@ entry therefore produces 60 dB. Stepping out and closing outside produces
 60 and 120 dB. In a right-side entry the displaced driver opens the left
 panel separately.
 
+An immediate task clear (`0792`) or script warp (`0362`, `036A`, `0430`)
+finishes the active cab door task with CJ as the actor before moving him.
+During opening, the task forces the door open (0x643d44) and closes
+it from outside (0x6349d0). This emits 60 then 120 dB if the door was
+still shut, or just 120 dB if already open. During inside closing
+(0x644960) the first close emits 120 dB and the second finds a shut
+door. The [Freight tests](../../tests/browser/train-engine-driver.spec.ts)
+first run an ordinary clear (`0687`), which leaves the clip running
+silently. Warping without an active entry and deleting a train produce
+no door event.
+
 The [570 passenger coach](../../tests/train-door-noise.test.ts) starts
 with angle zero and compares against 0.25 for closed. Its angle scales
 the requested fraction by 1.25. The visible panel translates by 0.25

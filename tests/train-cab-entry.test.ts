@@ -126,3 +126,32 @@ test('blocking the nearer right door routes left and excess planar speed cancels
  c.moveSpeed=[0,-.21,0];expect(entry.phase).toBe('pullout');expect(entry.valid()).toBe(true);
  t.locked=true;expect(entry.valid()).toBe(false);
 });
+
+for(const id of [537,538])test.each([
+ ['approach',0,[]],['align',15,[]],['open',40,[60,120]],['open',63,[120]],
+ ['getIn',76,[120]],['closeInside',123,[120]],['seated',160,[]],
+] as const)('engine '+id+' immediate interruption during %s at frame %i',async(phase,frames,expected)=>{
+ const {t}=await locomotive(id);
+ t.engineDriver=undefined;
+ const entry=TrainCabEntry.create(t,left,clips)!;
+ if(frames)arrive(entry);
+ for(let i=0;i<frames;i++)entry.advance(1/60);
+ expect(entry.phase).toBe(phase);
+ const levels:number[]=[];
+ entry.onDoorSound=level=>levels.push(level);
+ entry.cancel(true);
+ expect(levels).toEqual(expected);
+ // The final close restored the logical angle as well as the panel.
+ t.setCabDoor('left',0,entry.onDoorSound);
+ expect(levels).toEqual(expected);
+});
+
+test('ordinary invalidation of an open locomotive door resets the panel silently',async()=>{
+ const {t}=await locomotive(537),entry=TrainCabEntry.create(t,left,clips)!;
+ arrive(entry);entry.advance(63/60);
+ const sound=vi.fn();
+ entry.onDoorSound=sound;
+ entry.cancel();
+ t.setCabDoor('left',0,sound);
+ expect(sound).not.toHaveBeenCalled();
+});
