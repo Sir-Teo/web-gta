@@ -270,6 +270,26 @@ export class ScriptObjectViews{
  }
  /** The script object a collider belongs to, for a shot or blast that met it. */
  objectForCollider(collider:number){return this.owners.get(collider);}
+ /** FightHitObj has already checked the damage effect, force flags and uproot limit.
+  * Only a live, freely moving prop can accept the contact impulse before this physics step. */
+ wakeForMelee(object:ScmObject):RAPIER.RigidBody|undefined{
+  if(this.disposed||object.worldPlacement||object.interiorFixture||!object.usesCollision||object.attachedToEntity||
+   object.carriedByRope||object.door||object.poolBall||!ScriptObjectViews.moves({...object,isStatic:false}))return;
+  const view=this.views.get(object.handle);
+  if(!view?.physical||view.object!==object||view.model!==object.model||view.collision!=='solid'||view.dyn?.releaseVehicleLoad)return;
+  const body=view.physical.body;
+  if(!body.isValid()||!body.isEnabled())return;
+  object.isStatic=false;
+  if(!view.dyn)this.startMoving(object,view);
+  else view.dyn.still=0;
+  if(!this.syncBodyArea(object,view))return;
+  this.syncMoving(object,view,0);
+  // Even an earlier SET_OBJECT_DYNAMIC this tick can leave the old collider
+  // mass and inertia in effect until Rapier steps. The strike acts now.
+  body.recomputeMassPropertiesFromColliders();
+  body.wakeUp();
+  return body;
+ }
  /** CObject::ProcessControl clears the still-frame count on upward
   * moving-component contact, even before the load settles on its carrier. */
  supportVehicleLoad(collider:number,objects:ScmObjects,vehicle:number|undefined){

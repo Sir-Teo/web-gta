@@ -2,6 +2,7 @@ import {NativePoolSlots} from './NativePoolSlots';
 import {SHARED_AREA} from './areaCode';
 import {requireAsset} from '../assets/binary';
 import {physicalCanBeDamaged} from '../combat/nativePhysicalProofs';
+import {applyObjectDamageHealth,objectBreaksJustFaces,OBJECT_EFFECT_THRESHOLD} from '../simulation/nativeObjectDamage';
 import {objectDetachMotion,type DetachBasis,type DetachVector} from './nativeObjectDetach';
 /* The script's own CObjects, pinned gta-reversed ead3051 (`ObjectCommands.cpp`'s Object namespace, which is
  * reversed, over `CObject::Create` and the CEntity/CPhysical fields each command reaches). The table stands in
@@ -326,8 +327,7 @@ export class ScmObjects {
   if(!object.usesCollision)return out;
   if(weaponType===WEAPON_UNIDENTIFIED&&(damager==='vehicle'||damager==='playerVehicle'))weaponType=WEAPON_RUNOVERBYCAR;
   if(!physicalCanBeDamaged(object.proofs,weaponType))return out;
-  const scaled=damage*object.colDamageMultiplier;
-  object.health=Math.max(0,object.health-scaled);
+  const scaled=applyObjectDamageHealth(object,damage,object.colDamageMultiplier);
   if(scaled>0)object.damaged=true;
   if(!object.colDamageEffect||object.onlyDamagedByPlayer&&damager!=='player'&&damager!=='playerVehicle')return out;
   // Android 0x53a5d4..0x53a640. Health is already reduced, even on a
@@ -336,14 +336,14 @@ export class ScmObjects {
   if(wall&&vehicleModel!==601)return out;
   if(vehicleModel===530&&(damager==='vehicle'||damager==='playerVehicle'))return out;
   object.lastWeaponDamage=weaponType;
-  if(!(scaled>150||object.health===0))return out;
+  if(!(scaled>OBJECT_EFFECT_THRESHOLD||object.health===0))return out;
   const smash=()=>{object.usesCollision=false;object.visible=false;object.isStatic=true;object.proofs.explosion=true;object.turnSpeed={x:0,y:0,z:0};object.velocity={x:0,y:0,z:0};out.removed=true;out.destroyed=true;};
   switch(object.colDamageEffect){
    case EFFECT_CHANGE_MODEL:if(!object.renderDamaged){out.destroyed=true;out.changedModel=true;}object.renderDamaged=true;break;
    case COL_DAMAGE_EFFECT_SMASH_COMPLETELY:smash();break;
    case EFFECT_CHANGE_THEN_SMASH:if(object.renderDamaged)smash();else{object.renderDamaged=true;out.changedModel=true;}break;
    case EFFECT_BREAKABLE:case EFFECT_BREAKABLE_REMOVED:
-    out.broken={justFaces:scaled>object.smashMultiplier*150};smash();object.broken=true;this.broken.push({handle,justFaces:out.broken.justFaces});break;
+    out.broken={justFaces:objectBreaksJustFaces(damage,object.colDamageMultiplier,object.smashMultiplier)};smash();object.broken=true;this.broken.push({handle,justFaces:out.broken.justFaces});break;
   }
   if(!object.usesCollision&&!object.visible)object.health=0;
   return out;

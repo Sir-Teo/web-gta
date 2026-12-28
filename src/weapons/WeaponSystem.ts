@@ -86,7 +86,7 @@ import {CRIME} from '../simulation/nativeWanted';
 import {MELEE_MOVE_FLAG,NATIVE_MELEE_COMBOS,NATIVE_PISTOL_WHIP_STAGE,meleeComboFor,playerMeleeMoves} from '../simulation/nativeMelee';
 import {PED_SOLVER_GROUPS} from '../simulation/solverGroups';
 import {nextChainIndex} from '../combat/meleeChain';
-import {meleeColliderContact,meleeStrikeProbes} from '../combat/meleeContact';
+import {meleeColliderContact,meleeObjectContacts,meleeStrikeProbes,type MeleeObjectContact} from '../combat/meleeContact';
 import {NativeFireManager,explosionFireCount,type FireTarget,type FireWorld} from '../combat/nativeFire';
 import {bulletLine} from './bulletLine';
 import {pedBulletBoxHit,type PedBulletIntersection,type SkinnedPedBulletTarget} from './skinnedPedBulletLine';
@@ -532,7 +532,9 @@ export class WeaponSystem {
   * Return undefined to use the actual victim, including a direct hit on the locked prop. */
  lockedTargetTrains?:(hitColliderHandle?:number)=>boolean|undefined;
  onObjectFireDamage?:FireWorld['damageObjects'];
- /** The melee swing CTaskSimpleFight plays: a combo stage, the ground attack or the moving attack. */
+ isMeleeObject?:(collider:number)=>boolean;
+ /** FightHitObj receives the original move byte. Return true for an object contact even when proofed. */
+ onMeleeObject?:(hit:MeleeObjectContact,base:number,weapon:number)=>boolean;
  /** FightStrike's quiet event is independent of audible playback and damage acceptance. */
  onMeleeNoise?:(level:40|55,position:Vec3)=>void;
  onMeleeSwing?:(w:WeaponDefinition,swing:MeleeSwing,combo?:string)=>void;
@@ -2341,14 +2343,23 @@ export class WeaponSystem {
     this.onSound?.('impact',s.whip?0:s.weapon,point);this.effect('impact',point);
    }
   }
+  // A named ground victim narrows the ped search only.
+  let hitObject=false;
+  if(this.isMeleeObject&&this.onMeleeObject){
+   for(const hit of meleeObjectContacts(this.sim.world,probes[0],s.stage.radius,this.isMeleeObject)){
+    if(!hit.collider.isValid()||!this.onMeleeObject(hit,s.damage,s.weapon))continue;
+    hitObject=true;
+    this.onSound?.('impact',s.weapon,hit.point,'object');this.effect('impact',hit.point);
+   }
+  }
   if(s.target!==undefined)return;
   const hit=meleeColliderContact(this.sim.world,probes[0],s.stage.radius,this.sim.playerBody,collider=>{
    const body=collider.parent();
-   return collider.solverGroups()!==PED_SOLVER_GROUPS&&(!body||!crowd?.bodyHandles?.has(body.handle));
+   return collider.solverGroups()!==PED_SOLVER_GROUPS&&(!body||!crowd?.bodyHandles?.has(body.handle))&&!this.isMeleeObject?.(collider.handle);
   });
   if(hit){
-   this.damage(hit.collider.handle,s.damage,direction,false,'melee',{weapon:s.weapon,fight});
-   this.onSound?.('impact',s.weapon,hit.point);this.effect('impact',hit.point);
+   const damaged=this.damage(hit.collider.handle,s.damage,direction,false,'melee',{weapon:s.weapon,fight});
+   if(damaged||!hitObject){this.onSound?.('impact',s.weapon,hit.point);this.effect('impact',hit.point);}
   }
  }
  /** Every vehicle a heat seeker may pick (bVehicleCanBeTargettedByHS), by body handle; wrecks have no health. */

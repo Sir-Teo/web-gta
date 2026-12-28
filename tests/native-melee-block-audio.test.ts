@@ -22,6 +22,29 @@ function fixture(random=0){
  return {engine,attacker,playing};
 }
 
+test.each([[0,36],[1,44],[5,35]])('weapon %i hitting an object plays only impact clip %i at the contact', (weapon,sample)=>{
+ const {engine,playing}=fixture();
+ engine.combat('impact',weapon,origin,'object');
+ expect(playing()).toHaveLength(1);
+ expect(playing()[0]).toMatchObject({slot:SLOT.weaponGen,sound:sample,currPos:origin});
+ expect(loader.sound(SLOT.weaponGen,sample)).toBeDefined();
+});
+
+test('a ped hit still layers the player reaction over the contact sound',()=>{
+ const {engine,playing}=fixture();
+ engine.combat('impact',0,origin,'player');
+ expect(playing().map(s=>[s.sound,s.currPos])).toEqual([[36,origin],[30,{x:9,y:2,z:5}]]);
+});
+
+test('a chainsaw hitting an object still requests cutting on the player weapon',()=>{
+ const {engine,playing}=fixture();
+ const report=vi.spyOn(engine.playerWeapon,'addAudioEvent');
+ engine.combat('impact',9,origin,'object');
+ expect(report).toHaveBeenCalledWith(155,9,expect.anything());
+ expect(report.mock.calls[0][2].position()).toEqual({x:9,y:2,z:5});
+ expect(playing()).toHaveLength(0);
+});
+
 test.each([
  ['UNARMED',0,0,66,[[58,-14],[36,-17]]],
  ['UNARMED',1,1,66,[[58,-14],[36,-17]]],

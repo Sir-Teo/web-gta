@@ -3,7 +3,7 @@ import {scriptVehicleProp} from './simulation/scriptVehicleProp';
 import {playScriptRiderDeath,scriptRiderDeath} from './vehicle/scriptRiderDeath';
 import {CHEAT_ALL_TAXIS_NITRO} from './engine/ScmCheats';
 import {scriptRiderBikeFall,scriptRiderShot,type ScriptRiderDamageState} from './vehicle/scriptRiderShot';
-import {scriptPedDamage} from './ped/damage';
+import {playerMeleeModifier,playerMeleeObjectDamage,scriptPedDamage} from './ped/damage';
 import {physicalCanBeDamaged} from './combat/nativePhysicalProofs';
 import {playerBikeHit,playerSeatHeadHit} from './vehicle/playerSeatShot';
 import {JUMP_OUT_SET_OUT} from './vehicle/entry';
@@ -582,7 +582,7 @@ import {nativeCollisionSurface} from './simulation/nativeWheelSurface';
 import {explosionDirection,explosionFalloff,explosionOnObject,explosionUnfreezes} from './combat/nativeExplosion';
 import {ANIM_ID,PED_PIECE,PEDMOVE,WEAPON,browserLocalDirection,computeDamageEventAnim,computeDeathAnim,damageSourceFight,isPartialShotHit,PISTOL_WHIP_HIT} from './combat/nativeDamageAnim';
 import {WindowsCrtRandom} from './core/WindowsCrtRandom';
-import {COL_DAMAGE_EFFECT,OBJECT_FX,bulletHitsObject,sniperHitsObject,pedHitsObject,newObjectState,objectBulletImpacts,objectTrainsSkill,objectDamage,objectDamagePlaysFx,type NativeObjectState} from './simulation/nativeObjectDamage';
+import {COL_DAMAGE_EFFECT,OBJECT_FX,bulletHitsObject,sniperHitsObject,pedHitsObject,newObjectState,objectBulletImpacts,objectTrainsSkill,objectDamage,objectDamagePlaysFx,meleeObjectPush,objectBreaksJustFaces,type NativeObjectState} from './simulation/nativeObjectDamage';
 import {GlassPanes,PANE_TYPE,isGlassDefinition,newGlassState,wasGlassHitByBullet,windowFrame,windowRespondsToCollision,windowRespondsToExplosion,windowRespondsToSoftCollision,type GlassState} from './simulation/nativeGlass';
 import {GlassPanesView} from './render/GlassPanesView';
 import {NativeBreakManager,rwMatrix} from './simulation/nativeBreakObject';
@@ -5485,7 +5485,14 @@ async function boot() {
     // Neither damageable nor movable: an ordinary wall to ApplyCollision.
     if(!effect&&(mass>=99998||uprootLimit>=9999))return undefined;
     let state=propStates.get(other.handle);
-    if(!state||(state.destroyed&&other.parent()?.isEnabled()))propStates.set(other.handle,state=newObjectState());
+    if(!state||(state.destroyed&&other.parent()?.isEnabled())){
+      // A placement can have separate collision boxes, spheres and triangles.
+      // All primitives must share its health and damage model.
+      state=newObjectState();
+      propStates.set(other.handle,state);
+      const body=other.parent();
+      if(body)for(let i=0;i<body.numColliders();i++)propStates.set(body.collider(i).handle,state);
+    }
     // CPhysical::ApplyAirResistance above 0.1 scales speed by airResistance per 1/50 s frame.
     const air=values.airResistance??.99,damping=air>.1&&air<1?-50*Math.log(air):0;
     const physics={mass,turnMass:values.turnMass??mass,elasticity:values.elasticity??0,damping};
@@ -5540,7 +5547,7 @@ async function boot() {
         const breakable=effect===COL_DAMAGE_EFFECT.breakable||effect===COL_DAMAGE_EFFECT.breakableRemoved;
         const removed=scene.removePlacement(other.handle);if(!removed)return;
         smashedProps.push({model:source.modelName,position:[x,y,z]});if(smashedProps.length>64)smashedProps.shift();smashedPlacements.add(placementKey(source.modelName,[x,y,z]));movedPlacements.delete(placementKey(source.modelName,[x,y,z]));
-        if(breakable&&source.placement)breakPlacement(source.placement,removed.part,damage*(values.collisionDamageMultiplier??1)>(values.smashMultiplier??0)*150,values);
+        if(breakable&&source.placement)breakPlacement(source.placement,removed.part,objectBreaksJustFaces(damage,values.collisionDamageMultiplier??1,values.smashMultiplier??0),values);
         // CAudioEngine::ReportObjectDestruction reads the first sphere, box or triangle surface.
         const parts=removed.sources,first=parts.find(p=>p.kind==='sphere')??parts.find(p=>p.kind==='box')??parts.find(p=>p.kind==='mesh');
         sound.nativeEngine?.collisions.reportObjectDestruction({x,y,z},!first?undefined:first.kind==='mesh'?first.mesh.materials[0]:first.surface.material);
@@ -5758,6 +5765,37 @@ async function boot() {
     },lockTraining);
   };
   weapons.onObjectShot=shootProp;
+  // Static OBJECT.DAT props remain dummies in the streamed scene until uprooted.
+  weapons.isMeleeObject=handle=>isObjectCollider(handle)||importedScene?.sources.get(handle)?.entityKind==='dummy';
+  weapons.onMeleeObject=({collider,normal,point},base,weapon)=>{
+    const stats=playerBuild(),modifier=stats?playerMeleeModifier(stats.fat,stats.muscle):1;
+    const damage=playerMeleeObjectDamage(base,modifier,sim.player.adrenaline>0);
+    // ApplyForce at the contact, in Rapier's units per second. A fixed
+    // object can take damage even when it cannot be knocked loose.
+    const impulse={x:-25*normal.x,y:-25*normal.y,z:-25*normal.z};
+    const handle=scriptObjectViews?.objectForCollider(collider.handle),objects=mission?.runtime.game.objects;
+    if(handle!==undefined){
+      if(!objects?.exists(handle))return false;
+      const o=objects.at(handle);
+      if(!o.usesCollision)return false;
+      const values=objectDefValues(o.model);
+      if(meleeObjectPush(o.colDamageEffect,o.colDamageMultiplier,o.mass,o.isStatic,values?.uprootLimit??0,values?.specialCollisionResponse)){
+        scriptObjectViews?.wakeForMelee(o)?.applyImpulseAtPoint(impulse,point,true);
+      }
+      objects.damage(handle,damage,weapon,'player');
+      return true;
+    }
+    const body=collider.parent(),prop=scenePropFor(collider);
+    if(!body||!prop||prop.state.destroyed)return false;
+    const source=importedScene?.sources.get(collider.handle);
+    const response=source&&objectDefValues(source.modelName)?.specialCollisionResponse;
+    if(meleeObjectPush(prop.effect,prop.colDamageMultiplier,prop.mass,!body.isDynamic(),prop.uprootLimit,response)){
+      if(!body.isDynamic())prop.uproot({x:0,y:0,z:0},{x:0,y:0,z:0});
+      if(body.isDynamic())body.applyImpulseAtPoint(impulse,point,true);
+    }
+    prop.damaged({result:objectDamage(prop.state,damage,prop.effect,prop.colDamageMultiplier),damage,point,normal});
+    return true;
+  };
   weapons.onPlayerBulletImpact=handle=>{
     const source=importedScene?.sources.get(handle);
     if(source?.entityKind==='building'&&source.placement&&scriptObjectViews?.objectForCollider(handle)===undefined&&mission)

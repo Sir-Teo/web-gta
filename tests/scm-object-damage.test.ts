@@ -11,6 +11,22 @@ function pool(rows:Record<number,{colDamageEffect:number;colDamageMultiplier?:nu
 }
 
 describe('ObjectDamage on a script object',()=>{
+ test('a melee hit uses native float health and a separately rounded effect threshold',()=>{
+  const {objects,make}=pool({1:{colDamageEffect:20,colDamageMultiplier:Math.fround(1.2)},2:{colDamageEffect:20,colDamageMultiplier:2.5}});
+  const held=make(1),box=make(2);
+  expect(objects.damage(held,125,BAT,'player').removed).toBe(false);
+  expect(objects.at(held)).toMatchObject({health:850,lastWeaponDamage:BAT});
+  objects.setHealth(box,151);
+  objects.damage(box,59.9,0,'player');
+  expect(objects.at(box).health).toBe(1.2499961853027344);
+ });
+
+ test('justFaces compares two float products and stays off at equality',()=>{
+  const {objects,make}=pool({1:{colDamageEffect:200,colDamageMultiplier:Math.fround(1.35),smashMultiplier:Math.fround(1.8)}});
+  // 200 × 1.35f and 150 × 1.8f both round to 270 despite lying on opposite sides of it.
+  expect(objects.damage(make(1),200,BAT,'player').broken).toEqual({justFaces:false});
+  expect(objects.damage(make(1),200+2**-16,BAT,'player').broken).toEqual({justFaces:true});
+ });
  test('SetObjectData gives the effect; a model without a row is heavy and explosion proof',()=>{
   const {objects,make}=pool({1:{colDamageEffect:20}});
   const withRow=objects.at(make(1)),without=objects.at(make(2));

@@ -75,7 +75,7 @@ export interface NativeAudioFrame {
  /** CGameLogic::LaRiotsActiveHere: the emergency channel's dispatcher talks of the riots. */
  laRiots?:boolean;
 }
-export type NativeCombatSource='player'|'npc'|'aircraft'|'vehicle'|'stealth';
+export type NativeCombatSource='player'|'npc'|'aircraft'|'vehicle'|'stealth'|'object';
 /** CAudioEngine subset: CAESoundManager, vehicle entities (serviced from CAutomobile::ProcessControl), CAEWeatherAudioEntity, CAEPedAudioEntity::HandlePedHit vocals, vehicle radio stations and CAEPedSpeech comments. */
 export class NativeAudioEngine implements NativeVehicleAudioContext {
  readonly env=new NativeAudioEnvironment();
@@ -666,9 +666,12 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
    else this.playerWeapon.addAudioEvent(weapon===38?AE_WEAPON.fireMinigunAmmo:AE_WEAPON.fire,weapon,shooter);
   }else if(event==='impact'){
    if(source==='stealth')this.playerWeapon.addAudioEvent(AE_WEAPON.stealthKill,weapon,shooter);
-   else if(weapon===9)this.playerWeapon.addAudioEvent(AE_WEAPON.chainsawCutting,9,shooter);
-   // CAEPedAudioEntity::HandlePedHit: weapon-bank strike plus pain/block vocal.
-   else if(this.bank.isSoundBankLoaded(BANK.weapons,SLOT.weaponGen)){this.manager.playSound({slot:SLOT.weaponGen,sound:weapon===0?36:weapon===1?44:weapon===4?57:weapon===8?56:35,position,volume:0,speedVariance:.06});this.playerPed?.pedHit(false,weapon);}
+   else if(weapon===9)this.playerWeapon.addAudioEvent(AE_WEAPON.chainsawCutting,9,source==='object'&&this.player?this.player:shooter);
+   else if(this.bank.isSoundBankLoaded(BANK.weapons,SLOT.weaponGen)){
+    this.manager.playSound({slot:SLOT.weaponGen,sound:weapon===0?36:weapon===1?44:weapon===4?57:weapon===8?56:35,position,volume:0,speedVariance:.06});
+    // FightHitObj (0x61370c–24) passes the struck object. Only a ped hit adds the reaction layer.
+    if(source!=='object')this.playerPed?.pedHit(false,weapon);
+   }
   }else if(event==='pain'||event==='block'){
    this.playerPed?.pedHit(event==='block',weapon);
   }

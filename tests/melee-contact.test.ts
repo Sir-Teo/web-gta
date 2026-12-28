@@ -4,7 +4,7 @@ import { beforeAll, expect, test, vi } from 'vitest';
 import { Simulation } from '../src/simulation/Simulation';
 import { WorldPedestrians } from '../src/simulation/WorldPedestrians';
 import { WeaponSystem } from '../src/weapons/WeaponSystem';
-import { meleeSphereContact, meleeStrikeProbes, groundMeleeTargetWithinReach } from '../src/combat/meleeContact';
+import { meleeObjectContacts, meleeSphereContact, meleeStrikeProbes, groundMeleeTargetWithinReach } from '../src/combat/meleeContact';
 import { NATIVE_MELEE_COMBOS } from '../src/simulation/nativeMelee';
 import { readWeaponData } from '../src/weapons/weaponData';
 
@@ -261,4 +261,67 @@ test.each(['open', 'wall', 'above', 'behind'] as const)('NPC punches use hit-fra
   } finally {
     sim.dispose();
   }
+});
+
+test('a ground strike also hits each overlapping object once and ignores objects in the extended ped probe', () => {
+  const sim = new Simulation(), impacts = vi.fn(), sound = vi.fn(), noise = vi.fn();
+  const downed = {handle: 123, position: {x: 0, y: 0, z: .8}, angle: 0, dead: false};
+  const target = {damageCollider: impacts, targets: () => [], frighten() {}, groundMeleeTarget: () => downed,
+    meleePedContacts: () => [{handle: downed.handle, point: downed.position}]};
+  const weapons = new WeaponSystem(sim, () => target, () => undefined);
+  const props = new Set<number>(), struck: number[] = [];
+  try {
+    sim.player.position = {...origin};
+    sim.player.heading = 0;
+    const [probe, extended] = meleeStrikeProbes(origin, 0, NATIVE_MELEE_COMBOS.BBALLBAT.ground);
+    for (const {x, z} of [{x: -.2, z: probe.z}, {x: .2, z: probe.z}, extended]) {
+      const body = sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x, probe.y, z));
+      for (const radius of [.08, .1]) props.add(sim.world.createCollider(RAPIER.ColliderDesc.ball(radius), body).handle);
+    }
+    sim.world.step();
+    weapons.installNative(data);
+    weapons.inventory.give(5, 1);
+    weapons.inventory.select(5);
+    weapons.onSound = sound;
+    weapons.onMeleeNoise = noise;
+    weapons.isMeleeObject = handle => props.has(handle);
+    weapons.onMeleeObject = ({collider, normal}, base, weapon) => {
+      const body = collider.parent()!, x = body.translation().x;
+      expect([base, weapon]).toEqual([25, 5]);
+      expect(x * normal.x).toBeLessThan(0);
+      struck.push(body.handle);
+      sim.world.removeRigidBody(body);
+      return true;
+    };
+    expect(weapons.fire(camera)).toBe(true);
+    for (let i = 0; i < 40; i++) weapons.tick(1/60);
+    expect(impacts).toHaveBeenCalledOnce();
+    expect(impacts.mock.calls[0].slice(0, 2)).toEqual([123, 25]);
+    expect(struck).toHaveLength(2);
+    expect(new Set(struck).size).toBe(2);
+    expect(sound.mock.calls.filter(call => call[0] === 'impact' && call[3] === 'object')).toHaveLength(2);
+    expect(noise.mock.calls.map(call => call[0])).toEqual([55]);
+  } finally {
+    weapons.dispose();
+    sim.dispose();
+  }
+});
+
+test('object strikes respect the five-unit origin cutoff, sensors and the sixteen-object scan limit', () => {
+  const sim = new Simulation();
+  try {
+    const props = new Set<number>();
+    const add = (x: number, sensor=false) => {
+      const body = sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x,0,0));
+      props.add(sim.world.createCollider(RAPIER.ColliderDesc.ball(.1).setTranslation(.25-x,0,0).setSensor(sensor), body).handle);
+    };
+    const count = () => {
+      sim.world.step();
+      return meleeObjectContacts(sim.world, origin, .4, handle => props.has(handle)).length;
+    };
+    add(5); add(0,true); add(4.99);
+    expect(count()).toBe(1);
+    for(let i=0;i<25;i++)add(i/10);
+    expect(count()).toBe(16);
+  } finally {sim.dispose();}
 });

@@ -1,4 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
+import { nativePlanarDistanceSquared } from '../simulation/nativeObjectSearch';
 import { PED_SOLVER_GROUPS } from '../simulation/solverGroups';
 import { MELEE_HIT_LEVELS, type NativeMeleeStage } from '../simulation/nativeMelee';
 import { PED_ORIGIN_HEIGHT } from '../simulation/nativeSwim';
@@ -46,6 +47,41 @@ export function meleeColliderContact(world: RAPIER.World, probe: RAPIER.Vector, 
     return true;
   }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, attacker, accepts);
   return best;
+}
+
+export interface MeleeObjectContact {
+  collider: RAPIER.Collider;
+  point: RAPIER.Vector;
+  normal: RAPIER.Vector;
+}
+
+/** FightStrike (0x612130–168, 0x61250c–600) gathers up to sixteen objects
+ * by horizontal distance from the first probe. A compound object contributes
+ * one hit. Finish the Rapier query before damage can wake or remove a body. */
+export function meleeObjectContacts(world: RAPIER.World, probe: RAPIER.Vector, radius: number,
+  isObject: (handle: number) => boolean) {
+  const bodies = new Map<number, RAPIER.RigidBody>();
+  const centre = {x:probe.x, y:-probe.z, z:probe.y};
+  world.collidersWithAabbIntersectingAabb(probe, {x:5, y:10000, z:5}, collider => {
+    const body = collider.parent();
+    if (!body || bodies.has(body.handle) || !body.isEnabled() || !collider.isEnabled()
+        || collider.isSensor() || !isObject(collider.handle)) return true;
+    const p = body.translation();
+    if (nativePlanarDistanceSquared({x:p.x, y:-p.z, z:p.y}, centre) < 25) bodies.set(body.handle, body);
+    return bodies.size < 16;
+  });
+  const hits: MeleeObjectContact[] = [], sphere = new RAPIER.Ball(radius);
+  for (const body of bodies.values()) {
+    for (let i = 0; i < body.numColliders(); i++) {
+      const collider = body.collider(i);
+      if (!collider.isEnabled() || collider.isSensor()) continue;
+      const contact = collider.contactShape(sphere, probe, IDENTITY, 0);
+      if (!contact || contact.distance >= 0) continue;
+      hits.push({collider, point: contact.point1, normal: contact.normal1});
+      break;
+    }
+  }
+  return hits;
 }
 
 /** Bystanders don't block this line, but world geometry and props do. */

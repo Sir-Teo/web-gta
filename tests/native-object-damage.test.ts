@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {COL_DAMAGE_EFFECT,OBJECT_FX,bulletHitsObject,sniperHitsObject,impulseVelocityChange,pedHitsObject,newObjectState,objectDamage,objectDamagePlaysFx,twoBodyCollision,vehicleHitsObject,vehicleUprootsObject} from '../src/simulation/nativeObjectDamage';
+import {meleeObjectPush,COL_DAMAGE_EFFECT,OBJECT_FX,bulletHitsObject,sniperHitsObject,impulseVelocityChange,pedHitsObject,newObjectState,objectDamage,objectDamagePlaysFx,twoBodyCollision,vehicleHitsObject,vehicleUprootsObject} from '../src/simulation/nativeObjectDamage';
 
 /* Rows from the retail OBJECT.DAT: mass, uproot limit, damage multiplier, damage effect. */
 const BLACKBAG2={effect:20,colDamageMultiplier:1,uprootLimit:0,mass:100};
@@ -14,6 +14,20 @@ const headOn=(speed:number,extra:{mass?:number;bike?:boolean;hitWall?:boolean}={
 });
 
 describe('CObject::ObjectDamage',()=>{
+ it('subtracts with one float32 rounding before checking for zero health',()=>{
+  const state={...newObjectState(),health:65};
+  // FMSUB(65 - 50 × 1.3f) leaves a small positive value. Rounding the product first would smash it.
+  expect(objectDamage(state,50,COL_DAMAGE_EFFECT.smashCompletely,1.3).removed).toBe(false);
+  expect(state.health).toBe(2.384185791015625e-6);
+  expect(objectDamage(state,1,COL_DAMAGE_EFFECT.smashCompletely,1.3).removed).toBe(true);
+ });
+ it('compares the separately rounded float32 product against the strict effect threshold',()=>{
+  const state=newObjectState(),multiplier=Math.fround(1.2);
+  // 125 × 1.2f is above 150 in double precision but rounds to 150 in FMUL S.
+  expect(objectDamage(state,125,COL_DAMAGE_EFFECT.smashCompletely,multiplier).removed).toBe(false);
+  expect(state.health).toBe(850);
+  expect(objectDamage(state,125+2**-17,COL_DAMAGE_EFFECT.smashCompletely,multiplier).removed).toBe(true);
+ });
  it('smashes a smash-completely prop only above 150 scaled damage',()=>{
   const state=newObjectState();
   expect(objectDamage(state,100,COL_DAMAGE_EFFECT.smashCompletely,1)).toEqual({removed:false,changedModel:false,destroyed:false});
@@ -219,4 +233,14 @@ it('a sniper round pushes a prop by -7.5 with no turn, breaks a gun-breakable on
  expect(sniperHitsObject({...glass,gunBreakMode:1},true).damages).toEqual([151,50]);
  expect(sniperHitsObject({...glass,gunBreakMode:2,smashMultiplier:2},true).damages).toEqual([302,50]);
  expect(sniperHitsObject(glass,true).damages).toEqual([50]);
+});
+
+it('only loose ordinary props take a melee impulse, independently of the damage threshold',()=>{
+ expect(meleeObjectPush(20,2.5,10,true,0)).toBe(true);
+ expect(meleeObjectPush(20,2.5,10,true,1)).toBe(false);
+ expect(meleeObjectPush(20,2.5,10,false,1)).toBe(true);
+ expect(meleeObjectPush(20,1,99999,true,0)).toBe(false);
+ expect(meleeObjectPush(20,99.9,10,false,0)).toBe(false);
+ expect(meleeObjectPush(200,1,10,false,0)).toBe(false);
+ for(const response of [6,7,8,9])expect(meleeObjectPush(1,1,10,false,0,response)).toBe(false);
 });

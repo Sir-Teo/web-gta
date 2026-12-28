@@ -14,6 +14,26 @@ export const OBJECT_START_HEALTH=1000;
 export const OBJECT_DAMAGE_GATE=20;
 /** ObjectDamage applies the damage effect above this scaled damage (or at zero health). */
 export const OBJECT_EFFECT_THRESHOLD=150;
+const f32=Math.fround;
+/** FightHitObj 0x6135bc–69c. A hard or fixed prop can still take damage.
+ * Specialized response types (hinges, locked doors, hanging props and pool
+ * balls) have their own constrained axes and cannot take a free-body push. */
+export function meleeObjectPush(effect:number,multiplier:number,mass:number,isStatic:boolean,uprootLimit:number,response=0){
+ return effect<200&&Math.fround(multiplier)<Math.fround(99.9)&&mass<99998&&(!isStatic||uprootLimit<=0)
+  &&(response<6||response>9);
+}
+
+/** Android 0x53a590 subtracts the unrounded product (FMSUB). The effect
+ * threshold uses a separate float32 multiply at 0x53a650. */
+export function applyObjectDamageHealth(state:{health:number},damage:number,colDamageMultiplier:number){
+ const product=f32(damage)*f32(colDamageMultiplier);
+ state.health=Math.max(0,f32(f32(state.health)-product));
+ return f32(product);
+}
+/** BreakManager::Add gets justFaces only above the rounded threshold (0x53a6a8–c8). */
+export function objectBreaksJustFaces(damage:number,colDamageMultiplier:number,smashMultiplier:number){
+ return f32(f32(damage)*f32(colDamageMultiplier))>f32(OBJECT_EFFECT_THRESHOLD*f32(smashMultiplier));
+}
 /** CAutomobile and CBike constructors. */
 export const VEHICLE_ELASTICITY=.05;
 
@@ -32,8 +52,7 @@ export function objectDamage(state:NativeObjectState,damage:number,effect:number
  requireAsset([damage,effect,colDamageMultiplier].every(Number.isFinite),'Invalid object damage input.');
  const out={removed:false,changedModel:false,destroyed:false};
  if(state.destroyed)return out;
- const scaled=damage*colDamageMultiplier;
- state.health=Math.max(0,state.health-scaled);
+ const scaled=applyObjectDamageHealth(state,damage,colDamageMultiplier);
  if(!effect)return out;
  if(!(scaled>OBJECT_EFFECT_THRESHOLD||state.health===0))return out;
  switch(effect){

@@ -49,11 +49,20 @@ export function playerMeleeModifier(fat:number,muscle:number){
  return Math.min(2,f(f(size+1)+power));
 }
 
-/** FightHitPed (Android 0x612c1c–ac) reads a melee.dat damage byte.
- * Convert the attack to an integer before the victim's defence or armour.
+/** FightHitPed and FightHitObj start from the same melee.dat byte.
  * CJ's branch precedes the weapon check, including for a pistol whip. */
+function playerMeleePower(base:number,modifier:number,adrenaline:boolean){
+ return adrenaline?50:Math.fround(base*modifier);
+}
+
+/** Android 0x612c1c–ac truncates before the victim's defence or armour. */
 export function playerMeleeDamage(base:number,modifier:number,adrenaline:boolean){
- return adrenaline?50:Math.trunc(Math.fround(base*modifier));
+ return Math.trunc(playerMeleePower(base,modifier,adrenaline));
+}
+
+/** FightHitObj (0x61354c–6c4) keeps the fractional attack through the last multiply. */
+export function playerMeleeObjectDamage(base:number,modifier:number,adrenaline:boolean){
+ return Math.fround(playerMeleePower(base,modifier,adrenaline)*10);
 }
 
 export function npcMeleeDamage(base:number,weapon:number,attack:number){

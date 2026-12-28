@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { playerMeleeModifier, playerMeleeDamage, npcMeleeDamage, pedDamageFactor, spendPedArmour } from '../src/ped/damage';
+import { playerMeleeModifier, playerMeleeDamage, playerMeleeObjectDamage, npcMeleeDamage, pedDamageFactor, spendPedArmour } from '../src/ped/damage';
 
 test.each([
  [0,0,8],[200,50,10],[200,144,10],[200,145,11],[136,278,11],[264,12,9],[200,1000,20],[1000,1000,20],
@@ -39,4 +39,11 @@ test('NPC fists truncate before victim defence, knuckles use 1.5 and other weapo
 test('ComputeWillKillPed kills a ped left under 1 HP',async()=>{
  const {healthAfter}=await import('../src/simulation/WorldPedestrians');
  expect(healthAfter(100,99.5)).toBe(0);expect(healthAfter(100,99)).toBe(1);expect(healthAfter(10,25)).toBe(0);expect(healthAfter(50,20)).toBe(30);
+});
+
+test('FightHitObj keeps fractional attack and the adrenaline override through the tenfold multiplier',()=>{
+ const weak=playerMeleeModifier(0,0);
+ expect(playerMeleeObjectDamage(18,weak,false)).toBe(148.0263214111328);
+ expect(playerMeleeObjectDamage(6,playerMeleeModifier(201,50),false)).toBe(60.037498474121094);
+ expect(playerMeleeObjectDamage(6,weak,true)).toBe(500);
 });
