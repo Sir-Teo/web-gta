@@ -2332,8 +2332,10 @@ export class WeaponSystem {
   // even when GenerateDamageEvent refused the wound. Both use CJ's origin.
   const origin={x:p.x,y:-p.z,z:p.y+PED_ORIGIN_HEIGHT};
   if(!contacts.length)this.onMeleeNoise?.(40,origin);
+  // UseGun reads the duck flag again when the hit frame arrives (0x6150ac).
+  const move=s.whip?(crouched?1:0):s.move;
   for(const {handle,point} of contacts){
-   if(crowd?.tryPedMeleeBlock?.(handle,s.whip?'PISTOL_WHIP':s.combo,s.move,s.weapon))continue;
+   if(crowd?.tryPedMeleeBlock?.(handle,s.whip?'PISTOL_WHIP':s.combo,move,s.weapon))continue;
    this.onMeleeNoise?.(55,origin);
    if(this.damage(handle,s.damage,direction,false,'melee',{weapon:s.weapon,point,piece:PED_PIECE.torso,fight,pistolWhip:s.whip})){
     this.onSound?.('impact',s.whip?0:s.weapon,point);this.effect('impact',point);

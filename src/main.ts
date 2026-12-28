@@ -580,7 +580,7 @@ import {carCollider,worldColliderSurface} from './audio/native/worldCollisionAud
 import {SURFACE} from './audio/native/NativeCollisionAudio';
 import {nativeCollisionSurface} from './simulation/nativeWheelSurface';
 import {explosionDirection,explosionFalloff,explosionOnObject,explosionUnfreezes} from './combat/nativeExplosion';
-import {ANIM_ID,PED_PIECE,PEDMOVE,WEAPON,browserLocalDirection,computeDamageEventAnim,computeDeathAnim,damageSourceFight,isPartialShotHit} from './combat/nativeDamageAnim';
+import {ANIM_ID,PED_PIECE,PEDMOVE,WEAPON,browserLocalDirection,computeDamageEventAnim,computeDeathAnim,damageSourceFight,isPartialShotHit,PISTOL_WHIP_HIT} from './combat/nativeDamageAnim';
 import {WindowsCrtRandom} from './core/WindowsCrtRandom';
 import {COL_DAMAGE_EFFECT,OBJECT_FX,bulletHitsObject,sniperHitsObject,pedHitsObject,newObjectState,objectBulletImpacts,objectTrainsSkill,objectDamage,objectDamagePlaysFx,type NativeObjectState} from './simulation/nativeObjectDamage';
 import {GlassPanes,PANE_TYPE,isGlassDefinition,newGlassState,wasGlassHitByBullet,windowFrame,windowRespondsToCollision,windowRespondsToExplosion,windowRespondsToSoftCollision,type GlassState} from './simulation/nativeGlass';
@@ -2250,6 +2250,10 @@ async function boot() {
   // motion group. The latter is selected by the body stats alone.
   let builtBody:{fat:number;muscle:number}|undefined,wantedMotion:'fat'|'muscular'|undefined|null=null,motionCharacter:object|undefined;
   let playerBody:PlayerAppearance|undefined;
+  const playerBuild=()=>{
+   const stats=mission?.runtime.game.stats;
+   return stats?{fat:stats.get(21),muscle:stats.get(23)}:undefined;
+  };
   const rebuildPlayerIfNeeded=()=>{
    const game=mission?.runtime.game;if(!game)return;
    const fat=game.stats.get(21),muscle=game.stats.get(23);
@@ -5119,7 +5123,7 @@ async function boot() {
      const q=onFoot(ped)?.actor?.player.position??carEntry.passengerSpeaker(ped)?.position;
      return q?{x:q.x,y:-q.z,z:q.y+PED_ORIGIN_HEIGHT}:undefined;
     };
-    engine.playerBuild=()=>{const stats=mission?.runtime.game.stats;return stats?{fat:stats.get(21),muscle:stats.get(23)}:undefined;};
+    engine.playerBuild=playerBuild;
     engine.beatTrackStatus=()=>mission?.runtime.game.cutsceneTrack.reportedStatus??0;engine.onRadioName=label=>hud.radioName(label);engine.ambience=ambience;
    }});
   const hornInput=new NativeHornInput();sound.setPlayer(()=>({...sim.player.position,y:sim.player.position.y+1}));
@@ -5960,7 +5964,7 @@ async function boot() {
       // ram or run-over and a fall get a response (the fall task above); a blast that leaves CJ standing plays no flinch
       // and starts no hit-animation wait, so a gunshot just after it still flinches him.
       if(event.weapon>=47)continue;
-      const hit=computeDamageEventAnim({weapon:event.weapon,pedPiece:event.piece??PED_PIECE.torso,direction,health:sim.player.health,damageArmour:event.armour,damageHealth:event.health,victim,source:{ped:true,fight},previousAnimId:playerDamageAnimId,nextRandom:()=>playerDamageRandom.next(),nowMs:Math.floor(elapsed*1000)});
+      const hit=computeDamageEventAnim({weapon:event.weapon,pedPiece:event.piece??PED_PIECE.torso,direction,health:sim.player.health,damageArmour:event.armour,damageHealth:event.health,victim,source:{ped:true,fight,pistolWhip:event.pistolWhip?PISTOL_WHIP_HIT:undefined},previousAnimId:playerDamageAnimId,nextRandom:()=>playerDamageRandom.next(),nowMs:Math.floor(elapsed*1000)});
       if(hit.id===ANIM_ID.fightHit1)bindComboHit();
       if(hit.hitAnimDelayUntil!==undefined)playerHitAnimDelay=hit.hitAnimDelayUntil;
       playerDamageAnimId=hit.id;
@@ -10891,6 +10895,7 @@ async function boot() {
           // Crossing peds read the same traffic-light timer as the cars.
           pedestrians.lightClock=()=>gameTimeMs;
           pedestrians.cityUnlocked=cityUnlocked;
+          pedestrians.playerBuild=playerBuild;
           pedestrians.totalRespect=()=>mission?.runtime.game.stats.get(STAT_TOTAL_RESPECT)??0;
           pedestrians.playerArmed=()=>{const fire=weapons.inventory.info()?.fire;return fire==='instant'||fire==='projectile';};
           pedestrians.playerWeaponLock=()=>{

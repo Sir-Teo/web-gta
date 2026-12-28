@@ -58,6 +58,22 @@ export function playerPunchDamage(base: number, victimDefend: number): number {
   return scaleBlow(base, PLAYER_ATTACK_MULT, victimDefend);
 }
 
+/** CStats::GetFatAndMuscleModifier(4), Android 0x4bfbdc. Add the
+ * two contributions in order before capping the result at 2. */
+export function playerMeleeModifier(fat:number,muscle:number){
+ const f=Math.fround;
+ const size=f(f(f(f(fat)-200)*.5)/800),power=f(f(f(muscle)-50)/950);
+ return Math.min(2,f(f(size+1)+power));
+}
+
+/** FightHitPed (0x612c40–ac) truncates CJ's result before applying
+ * the victim's defence. An NPC gun butt passes the original 10. */
+export function playerPistolWhipDamage(base:number,build:{fat:number;muscle:number}|undefined,adrenaline:boolean){
+ if(adrenaline)return 50;
+ const scale=build?playerMeleeModifier(build.fat,build.muscle):1;
+ return Math.trunc(Math.fround(base*scale));
+}
+
 /** NPC punch damage before Simulation.damagePlayer applies its native player scaling. */
 export function npcPunchDamage(base: number, npcAttack: number): number {
   return base * npcAttack;

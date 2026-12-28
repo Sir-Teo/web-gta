@@ -67,6 +67,9 @@ export function nativeLocalDirection(rotation:number,dx:number,dy:number):LocalD
  * -z and the native rotation is h + pi. */
 export function browserLocalDirection(heading:number,dx:number,dz:number){return nativeLocalDirection(heading+Math.PI,dx,-dz);}
 
+/** A gun-butt hit always uses ID 220 for a frontal reaction, including
+ * a crouched attack (Android 0x4e7c08). */
+export const PISTOL_WHIP_HIT={group:'melee_1',clip:'hita_2'} as const;
 /** The source ped's melee state (CTaskSimpleFight). */
 export interface MeleeFight {combo:string;move:number;group?:string;hits?:readonly NativeAnimation[]}
 export interface DamageSourceFight {comboSet:number;currentMove:number;comboActive:boolean;hitComboActive:boolean;

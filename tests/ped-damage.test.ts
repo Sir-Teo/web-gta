@@ -1,5 +1,12 @@
 import { expect, test } from 'vitest';
-import { scaleBlow, playerPunchDamage, npcPunchDamage, PLAYER_ATTACK_MULT,spendPedArmour } from '../src/ped/damage';
+import { playerPistolWhipDamage, scaleBlow, playerPunchDamage, npcPunchDamage, PLAYER_ATTACK_MULT,spendPedArmour } from '../src/ped/damage';
+
+test.each([
+ [0,0,8],[200,50,10],[200,144,10],[200,145,11],[136,278,11],[264,12,9],[200,1000,20],[1000,1000,20],
+])('a gun butt with fat %i and muscle %i deals %i before defence',(fat,muscle,damage)=>{
+ expect(playerPistolWhipDamage(10,{fat,muscle},false)).toBe(damage);
+ expect(playerPistolWhipDamage(10,{fat,muscle},true)).toBe(50);
+});
 
 test.each([22,38,51,0])('armour absorbs stat-scaled weapon %s damage before health',weapon=>{
  expect(spendPedArmour(25,50,weapon)).toEqual({armour:25,damageHealth:0,damageArmour:25});

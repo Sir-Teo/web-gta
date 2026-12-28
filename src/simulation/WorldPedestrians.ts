@@ -87,7 +87,7 @@ import {explosionMissingPart,firearmHeadLoss,footBulletCritical,katanaCritical,n
 import {characterMovement,liftedCharacterCenter,shiftedCharacterCenter,type PedPlacement} from './characterMovement';
 import type {ScriptPedPlacement} from './ScmPedPool';
 import {resolveDeferredScriptGround,type DeferredScriptGround} from './fixedGround';
-import {ANIM_ID,NATIVE_DAMAGE_CLIPS,PED_PIECE,PEDMOVE,WEAPON,browserLocalDirection,computeDamageEventAnim,computeDeathAnim,damageSourceFight,isPartialShotHit,type DamageAnimResult,type MeleeFight} from '../combat/nativeDamageAnim';
+import {ANIM_ID,NATIVE_DAMAGE_CLIPS,PED_PIECE,PEDMOVE,WEAPON,browserLocalDirection,computeDamageEventAnim,computeDeathAnim,damageSourceFight,isPartialShotHit,PISTOL_WHIP_HIT,type DamageAnimResult,type MeleeFight} from '../combat/nativeDamageAnim';
 import {pedPieceAt} from '../combat/nativePedHitSpheres';
 export {pedPieceAt} from '../combat/nativePedHitSpheres';
 export {setCharacterAnim} from '../animation/pedReactionMotion';
@@ -113,7 +113,7 @@ import { NATIVE_UNARMED_STAGES, NATIVE_UNARMED_RANGE, NATIVE_MELEE_COMBOS, NATIV
 import { nextChainIndex, resolveStrike, chainCooldown, inStrikeCone } from '../combat/meleeChain';
 import { groundMeleeTargetWithinReach, meleePathClear, meleeSphereContact, meleeStrikeProbes } from '../combat/meleeContact';
 import { decideDamageResponse, applyDamageResponse } from '../ped/brain';
-import { PLAYER_ATTACK_MULT,playerPunchDamage,npcPunchDamage,healthAfter,healthAfterFloat32,pedDamageFactor,spendPedArmour,spendPedArmourFloat32 } from '../ped/damage';
+import { PLAYER_ATTACK_MULT,playerPistolWhipDamage,playerPunchDamage,npcPunchDamage,healthAfter,healthAfterFloat32,pedDamageFactor,spendPedArmour,spendPedArmourFloat32 } from '../ped/damage';
 import {copArmour,copGunProfile,type PedVitals} from '../ped/nativeCopVitals';
 export {copArmour,copHealth} from '../ped/nativeCopVitals';
 export {healthAfter} from '../ped/damage';
@@ -304,6 +304,13 @@ function endThrow(p:Pedestrian,interrupted=false){
 }
 function resetGuardAttack(p:Pedestrian){
  endThrow(p);
+ // Removing the gun during windup must also retire its pending strike.
+ // A hit reaction or a script may already own the current pose.
+ if(p.pistolWhip){
+  const clip=p.pistolWhip.crouched?'gun_butt_crouch':'gun_butt';
+  if(p.view.reactionName===clip)p.view.clearMeleeReaction();
+  p.pistolWhip=undefined;
+ }
  if(p.order?.kind!=='killPed'||!p.order.postAttack)return;
  const attack=p.order.postAttack;
  if(attack.motion?.tired&&p.view.reactionName==='idle_tired'&&!p.choking)p.view.clearReaction();
@@ -1033,6 +1040,7 @@ export class WorldPedestrians {
   onMeleeHit?:(position:{x:number;y:number;z:number},byPlayer:boolean)=>void;
   /** FightHitPed checks CJ's guard on contact, before both damage and the quiet event. */
   tryPlayerMeleeBlock?:(combo:string,move:number,attacker:{x:number;z:number})=>boolean;
+  playerBuild?:()=>{fat:number;muscle:number}|undefined;
   onMeleeBlock?:(attacker:Pedestrian|'player',position:{x:number;y:number;z:number},combo:string,move:number,weapon:number)=>void;
   /** Dead armed peds drop their gun with leftover rounds (one-shot pickup). */
   onDropWeapon?:(position:{x:number;y:number;z:number},weapon:number,rounds:number,persist?:boolean)=>void;
@@ -2012,7 +2020,10 @@ export class WorldPedestrians {
     // pedstats defend weakness (a player melee blow first reads his native attack strength); then the player's own blow on a member of his
     // group, short of a flamethrower or a blast, is cut to a tenth and to 12.5 at most.
     const nativeFields=kind==='bullet'||kind==='melee';
-    let applied=nativeFields?pedDamageFactor(kind==='melee'?pedDamageFactor(damage,PLAYER_ATTACK_MULT):damage,p.defendMult):damage*p.defendMult;
+    const factor=kind!=='melee'?damage:hit?.pistolWhip?
+     playerPistolWhipDamage(damage,this.playerBuild?.(),this.sim.player.adrenaline>0):
+     pedDamageFactor(damage,PLAYER_ATTACK_MULT);
+    let applied=nativeFields?pedDamageFactor(factor,p.defendMult):damage*p.defendMult;
     const weaponType=hit?.weapon??(kind==='explosion'?WEAPON.explosion:undefined);
     if(byPlayer&&wasRecruit&&weaponType!==WEAPON.flamethrower&&weaponType!==WEAPON.explosion)applied=Math.min(nativeFields?pedDamageFactor(applied,FRIENDLY_DAMAGE_FACTOR):applied*FRIENDLY_DAMAGE_FACTOR,FRIENDLY_DAMAGE_CAP);
     const response=(nativeFields?spendPedArmourFloat32:spendPedArmour)(applied,p.armour,weaponType),beforeHealth=nativeFields?Math.fround(p.health):p.health;
@@ -2155,7 +2166,7 @@ export class WorldPedestrians {
   const result=computeDamageEventAnim({weapon,pedPiece:piece??(point?this.hitPiece(p,point):fight?PED_PIECE.torso:this.hitPiece(p,point)),direction,
    health:p.health,damageArmour,damageHealth:damage,
    victim:{player:false,inVehicle:false,taskRefusesAbort:p.order?.kind==='abseil'||this.fallRefusesDamage(p),moveState:this.moveState(p),upperBodyOnly:!!p.flags?.upperBodyDamageAnimsOnly,fallingOrGettingUp:p.down>0,headBelowRoot:this.headBelowRoot(p),lyingOnFront:isFrontClip(p.fallClip)},
-   source:{ped:true,player:attackerIsPlayer,adrenaline:attackerIsPlayer&&this.sim.player.adrenaline>0,fight:sourceFight,pistolWhip:pistolWhip?{group:'melee_1',clip:'hita_2'}:undefined},megaPunch:megaPunchBlow(weapon),previousAnimId:p.damageAnimId,nextRandom:()=>this.damageRandom.next()});
+   source:{ped:true,player:attackerIsPlayer,adrenaline:attackerIsPlayer&&this.sim.player.adrenaline>0,fight:sourceFight,pistolWhip:pistolWhip?PISTOL_WHIP_HIT:undefined},megaPunch:megaPunchBlow(weapon),previousAnimId:p.damageAnimId,nextRandom:()=>this.damageRandom.next()});
   const hitClip=fight?.hits?.[fight.move];
   if(hitClip&&result.clip===hitClip.name.toLowerCase()&&!p.view.hasReaction(result.clip))p.view.installReactions({[result.clip]:hitClip});
   p.damageAnimId=result.id;return {...result,direction};
@@ -7479,19 +7490,21 @@ export class WorldPedestrians {
   }
   /** A brawler's blow landing on another ped: melee.dat damage scaled by the pedstats pair, the victim's
    * CEventDamage::ComputeAnim with the attacker's fight move, and the victim answers the attacker. */
-  private strikeFoe(p:Pedestrian,foe:Pedestrian,fight:MeleeFight,damage:number,weapon:number=WEAPON.unarmed){
+  private strikeFoe(p:Pedestrian,foe:Pedestrian,attack:MeleeFight|'pistolWhip',damage:number,weapon:number=WEAPON.unarmed){
    if(pedProofedAgainst(foe,'melee')||!npcDamageReaches(foe,p,weapon,false))return;
    // CEventDamage::AffectsPed's group gate also applies to fists; unlike DoBulletImpact, equal ped types alone do not reject a blow.
    const sourceType=nativePedType(pedTypeName(p));
    if(sourceType!==0&&sourceType!==1&&(p.follow&&foe.follow||this.sameScriptGroup?.(foe,p)))return;
-   const dealt=pedDamageFactor(pedDamageFactor(damage,p.attackMult),foe.defendMult),response=spendPedArmourFloat32(dealt,foe.armour,weapon),before=Math.fround(foe.health);
+   const factor=attack==='pistolWhip'?damage:pedDamageFactor(damage,p.attackMult);
+   const dealt=pedDamageFactor(factor,foe.defendMult),response=spendPedArmourFloat32(dealt,foe.armour,weapon),before=Math.fround(foe.health);
    foe.armour=response.armour;foe.health=megaPunchBlow(weapon)?0:healthAfterFloat32(before,response.damageHealth);
    const applied=foe.health===0?before:response.damageHealth;
    recordPedDamage(foe,weapon,applied+response.damageArmour,{ped:p});
    this.onMeleeHit?.({...foe.actor.player.position},false);
    if(this.keepCPRAfterDamage(foe))return;
    const q=p.actor.player.position,from={x:q.x,z:q.z};
-   const reaction=this.damageReaction(foe,weapon,applied,from,undefined,false,fight,false,undefined,response.damageArmour);
+   const reaction=this.damageReaction(foe,weapon,applied,from,undefined,false,
+    attack==='pistolWhip'?undefined:attack,attack==='pistolWhip',PED_PIECE.torso,response.damageArmour);
    this.applyReaction(foe,reaction,from,p);
    if(!foe.health){
     if(p.killResponse)this.stepKillResponse(p,0);
@@ -8413,17 +8426,20 @@ export class WorldPedestrians {
     whip.struck=true;
     const dist=Math.hypot(dx,targetPos.y-state.position.y,dz),reach=1.6+NATIVE_PISTOL_WHIP_STAGE.radius;
     if(dist<=reach&&inStrikeCone(dx,dz,Math.sin(state.heading),Math.cos(state.heading))){
-     // UseGun also calls FightStrike (0x615148). Only real contact can
-     // consume a guard or post sound. Unblocked damage still uses range.
-     const target=this.npcMeleeTarget(foe);
-     const contact=target.reachable&&this.npcStrikeContact(p,target,NATIVE_PISTOL_WHIP_STAGE);
-     const weaponType=p.weapon?.info.type??WEAPON.pistol,damage=NATIVE_PISTOL_WHIP_STAGE.damage;
-     const blocked=contact&&this.meleeBlocked(p,target,'PISTOL_WHIP',0,weaponType);
-     if(contact&&!blocked)this.npcStrikeSound(p);
-     const fight={combo:'UNARMED',move:1 as NpcMeleeMove,group:undefined,hits:undefined};
-     if(foe&&!blocked)this.strikeFoe(p,foe,fight,damage,weaponType);
-     else if(!blocked&&this.playerOnFoot()&&this.damagesPlayer(p,weaponType)&&this.sim.damagePlayer(npcPunchDamage(damage,p.attackMult),false,{weapon:weaponType,from:{x:state.position.x,z:state.position.z},attackerHandle:p.collider.handle,fight,friendly:this.friendlyWithPlayer(p)},{ped:p})){
-      this.defendPlayer(p);this.onMeleeHit?.({...this.sim.player.position},false);
+     // UseGun creates a temporary Fight for the contact frame (0x615148).
+     // Both rows use the same probes and damage. Only the move index differs.
+     const target=this.npcMeleeTarget(foe),weapon=p.weapon?.info.type??WEAPON.pistol;
+     const move=state.crouched?1:0,{damage}=NATIVE_PISTOL_WHIP_STAGE;
+     if(target.reachable&&this.npcStrikeContact(p,target,NATIVE_PISTOL_WHIP_STAGE)&&
+        !this.meleeBlocked(p,target,'PISTOL_WHIP',move,weapon)){
+      this.npcStrikeSound(p);
+      if(foe)this.strikeFoe(p,foe,'pistolWhip',damage,weapon);
+      else if(this.damagesPlayer(p,weapon)&&this.sim.damagePlayer(damage,false,{
+       weapon,from:{x:state.position.x,z:state.position.z},attackerHandle:p.collider.handle,
+       pistolWhip:true,friendly:this.friendlyWithPlayer(p),
+      },{ped:p})){
+       this.defendPlayer(p);this.onMeleeHit?.({...this.sim.player.position},false);
+      }
      }
     }
    }

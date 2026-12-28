@@ -563,7 +563,7 @@ export class Simulation {
   playerProofs?:PhysicalProofs;
   /** CPed::Say of a pain context for the player (the host plays it in CJ's PAIN_A voice). */
   onPlayerPain?: (context: PlayerPainContext) => void;
-  damagePlayer(amount: number, bypassArmour = false, event?: { weapon: number; from?: { x: number; z: number }; attackerHandle?: number; fall?: boolean; fight?: MeleeFight; piece?: number;
+  damagePlayer(amount: number, bypassArmour = false, event?: { weapon: number; from?: { x: number; z: number }; attackerHandle?: number; fall?: boolean; fight?: MeleeFight; pistolWhip?: boolean; piece?: number;
     /** A rider's initial FALL, before the ordinary landing. */ bikeFall?: boolean;
     /** The damager is a ped CJ is friendly with (CPedIntelligence::IsFriendlyWith, either way round). */ friendly?: boolean;
     /** CTaskSimplePlayerOnFire's ComputeFireDamage: health only, a CEventDamage only once it kills. */ burning?: boolean }, source?:{ped?:unknown;car?:unknown;player?:true}) {
@@ -628,7 +628,7 @@ export class Simulation {
     this.onPlayerPain?.('deathLow');
   }
   /** CEventDamage for the player, for the reaction the renderer plays (ComputeDamageAnim / ComputeDeathAnim). */
-  damageEvents: { weapon: number; from?: { x: number; z: number }; attackerHandle?: number; fall?: boolean; bikeFall?:boolean; fight?: MeleeFight; piece?: number; armour: number; health: number; died: boolean; inAirTask?: boolean }[] = [];
+  damageEvents: { weapon: number; from?: { x: number; z: number }; attackerHandle?: number; fall?: boolean; bikeFall?:boolean; fight?: MeleeFight; pistolWhip?: boolean; piece?: number; armour: number; health: number; died: boolean; inAirTask?: boolean }[] = [];
   /** Whether the player's active task is CTaskSimpleJump, CTaskSimpleInAir or CTaskSimpleLand as a damage event is
    * raised (the host reads it from the character), since the reaction is played a frame or more later. */
   playerInAirTask?: () => boolean;

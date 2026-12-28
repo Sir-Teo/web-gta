@@ -17,6 +17,47 @@ function guard(){
  return {world,p,view,target,gunState};
 }
 
+function windingUp(crouched=false){
+ const {world,p,view,target}=guard();
+ const pistolWhip={time:.1,struck:false,duration:.6,crouched,target};
+ const ped=Object.assign(p,{weaponType:22,weapon:{info:{type:22,clip:17}},totalAmmo:13,pistolWhip});
+ view.playMeleeReaction(crouched?'gun_butt_crouch':'gun_butt');
+ view.stepReaction(pistolWhip.time);
+ expect(view.meleeForwardStep(1/30)?.forward).toBeGreaterThan(0);
+ return {world,ped,view,target};
+}
+
+test.each(['remove','switch'])('pistol change during windup (%s) cancels the gun butt but keeps the kill order',mode=>{
+ const {world,ped,view,target}=windingUp(mode==='switch');
+ if(mode==='remove')world.clearWeapon(ped,22);
+ else world.giveWeapon(ped,5,1);
+ expect(ped.weaponType).toBe(mode==='remove'?undefined:5);
+ expect(ped.pistolWhip).toBeUndefined();
+ expect(view.reactionName).toBeUndefined();
+ expect(view.meleeForwardStep(1/30)).toBeUndefined();
+ expect(ped.order).toMatchObject({kind:'killPed'});
+ expect(ped.foe).toBe(target);
+});
+
+test('removing the pistol preserves a different melee reaction that replaced the gun butt',()=>{
+ const {world,ped,view}=windingUp();
+ view.playMeleeReaction('fighta_1');
+ world.clearWeapon(ped,22);
+ expect(ped.pistolWhip).toBeUndefined();
+ expect(view.reactionName).toBe('fighta_1');
+});
+
+test('refilling the same pistol preserves the gun butt and its windup progress',()=>{
+ const {world,ped,view}=windingUp();
+ const swing=ped.pistolWhip,pose=view.meleeReaction;
+ world.giveWeapon(ped,22,40);
+ expect(ped.gunState.rounds).toBe(17);
+ expect(ped.pistolWhip).toBe(swing);
+ expect(view.meleeReaction).toBe(pose);
+ expect(view.meleeReaction?.time).toBe(.1);
+ expect(view.meleeForwardStep(1/30)?.forward).toBeGreaterThan(0);
+});
+
 // FlushImmediately aborts the gun or fight association at priority 2
 // (0x614ab4, 0x610a3c). Its forward movement must end with the attack.
 test.each(['gun_butt','gun_butt_crouch','fighta_1'])('an immediate clear stops the root motion of %s',clip=>{

@@ -63,6 +63,9 @@ test('a gun butt hits whoever is in reach at contact and a fresh press can swing
    const center={...position,y:position.y+.9};
    p.body.setTranslation(center,true);p.body.setNextKinematicTranslation(center);p.collider.setTranslation(center);
   };
+  // At the first contact give CJ zero fat and muscle. Build strength
+  // changes before the crouched follow-up.
+  m.runtime.game.stats.set(21,0);m.runtime.game.stats.set(23,0);
   place(ids[0],0,.8);place(ids[1],2,1.4);
   const view=g.render().nativeCharacter,afterRender=g.render().afterRender;
   const flashes=new Set<any>();
@@ -108,13 +111,14 @@ test('a gun butt hits whoever is in reach at contact and a fresh press can swing
    const g=(window as any).__game;
    return g.gunButtContact.resolved===1&&g.weapons().inventory.cooldown<=0;
   });
-  const observed=await page.evaluate(()=>{
-   const {hits,aimRenewed,flashed}=(window as any).__game.gunButtContact;
-   return {hits,aimRenewed,flashed};
-  });
-  expect.soft(observed).toEqual({hits:[expected.handles[1]],aimRenewed:false,flashed:false});
+  const observed=await page.evaluate(id=>{
+   const g=(window as any).__game,{hits,aimRenewed,flashed}=g.gunButtContact;
+   return {hits,aimRenewed,flashed,health:g.missionForProfiling().peds.entity(id).health};
+  },actors[1]);
+  expect.soft(observed).toEqual({hits:[expected.handles[1]],aimRenewed:false,flashed:false,health:92});
   await page.evaluate(ids=>{
-   const {place}=(window as any).__game.gunButtContact;
+   const g=(window as any).__game,{place}=g.gunButtContact,stats=g.missionForProfiling().runtime.game.stats;
+   stats.set(21,200);stats.set(23,1000);
    place(ids[1],2,1.4);place(ids[0],0,.8);
   },actors);
   await page.keyboard.press('KeyC');
@@ -124,11 +128,11 @@ test('a gun butt hits whoever is in reach at contact and a fresh press can swing
    const g=(window as any).__game;
    return g.gunButtContact.resolved===2||g.weapons().inventory.shots>0;
   });
-  const final=await page.evaluate(()=>{
+  const final=await page.evaluate(id=>{
    const g=(window as any).__game,w=g.weapons(),{stances,hits}=g.gunButtContact;
-   return {stances,hits,clip:w.inventory.ammo.get(22).clip};
-  });
-  expect(final).toEqual({stances:[false,true],hits:[expected.handles[1],expected.handles[0]],clip:expected.clip});
+   return {stances,hits,clip:w.inventory.ammo.get(22).clip,health:g.missionForProfiling().peds.entity(id).health};
+  },actors[0]);
+  expect(final).toEqual({stances:[false,true],hits:[expected.handles[1],expected.handles[0]],clip:expected.clip,health:80});
  }finally{await page.mouse.up({button:'right'});}
 });
 

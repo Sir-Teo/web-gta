@@ -163,7 +163,7 @@ test.each([0, 14])('a running attack with weapon %i lands on the standard moving
   }
 });
 
-test.each(['open', 'wall', 'out of reach', 'held trigger', 'reload'] as const)('a gun butt uses the aimed facing and rechecks contact (%s)', scenario => {
+test.each(['open', 'wall', 'out of reach', 'held trigger', 'reload', 'duck before contact'] as const)('a gun butt uses the aimed facing and rechecks contact (%s)', scenario => {
   const sim = new Simulation();
   const position = { x: .8, y: .9, z: 0 };
   const feet = { ...position, y: 0 };
@@ -179,7 +179,7 @@ test.each(['open', 'wall', 'out of reach', 'held trigger', 'reload'] as const)('
     damageCollider, playerView: () => undefined, targets: () => [], frighten() {},
   });
   const weapons = new WeaponSystem(sim, () => crowd, () => undefined);
-  const swing = vi.fn();
+  const swing = vi.fn(), guard = vi.spyOn(crowd, 'tryPedMeleeBlock');
   weapons.onPistolWhip = swing;
   try {
     sim.player.position = { ...origin };
@@ -211,9 +211,17 @@ test.each(['open', 'wall', 'out of reach', 'held trigger', 'reload'] as const)('
       body.setNextKinematicTranslation(position);
     }
     sim.world.step();
+    const duck = scenario === 'duck before contact';
+    if (duck) {
+      expect(swing).toHaveBeenCalledWith(false);
+      sim.player.crouched = true;
+    }
     weapons.tick(.25);
     const pedHits = damageCollider.mock.calls.filter(([handle]) => handle === collider.handle);
-    expect(pedHits).toHaveLength(scenario === 'open' || scenario === 'held trigger' || reloading ? 1 : 0);
+    const contact = scenario === 'open' || scenario === 'held trigger' || reloading || duck;
+    expect(pedHits).toHaveLength(contact ? 1 : 0);
+    if (contact) expect(guard).toHaveBeenCalledWith(collider.handle, 'PISTOL_WHIP', duck ? 1 : 0, 22);
+    else expect(guard).not.toHaveBeenCalled();
     if (scenario === 'held trigger') {
       weapons.tick(.25);
       expect(weapons.fire(camera, Math.PI / 2)).toBe(true);

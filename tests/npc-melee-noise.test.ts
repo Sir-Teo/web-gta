@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import {afterEach,beforeAll,beforeEach,expect,test,vi} from 'vitest';
+import {PED_PIECE} from '../src/combat/nativeDamageAnim';
 import {globalSoundLevel} from '../src/ped/nativeSoundEvents';
 import {Simulation} from '../src/simulation/Simulation';
 import {PED_SOLVER_GROUPS} from '../src/simulation/solverGroups';
@@ -126,6 +127,58 @@ test('a gun butt in range without sphere contact leaves the guard alone',()=>{
  view.hitSpheres=()=>[];
  crowd.stepNpcPistolWhip(attacker,.05);
  expect(crowd.tryPlayerMeleeBlock).not.toHaveBeenCalled();
+ expect(events.events).toHaveLength(0);
+});
+
+test.each([
+ ['CJ','contact'],['CJ','wall'],['CJ','empty pose'],['CJ','getup'],
+ ['NPC','contact'],['NPC','wall'],['NPC','empty pose'],
+] as const)('pistol whip damage against %s requires contact on frame seven (%s)',(victim,reason)=>{
+ const {attacker,foe,crowd,view,events,wall}=fixture();
+ const target=victim==='NPC'?foe:undefined,hit=reason==='contact';
+ // A gun butt deals 10 before victim defence, even for a double-strength
+ // attacker. CJ retains his 0.33 multiplier and the NPC has neutral defence.
+ attacker.attackMult=2;
+ Object.assign(attacker.actor.player,{crouched:!!target});
+ Object.assign(foe,{proofs:{melee:false},armour:0,defendMult:1});
+ const guard=vi.spyOn(crowd,'pedBlocked'),reaction=vi.fn(()=>({}));
+ Object.assign(crowd,{damagesPlayer:()=>true,friendlyWithPlayer:()=>false,
+  damageReaction:reaction,applyReaction:()=>false,damageResponse:()=>true});
+ Object.assign(attacker,{pistolWhip:{time:0,struck:false,duration:.65,crouched:!!target,target}});
+ const health=sim.player.health;
+ crowd.stepNpcPistolWhip(attacker,6/30);
+ expect([sim.player.health,foe.health]).toEqual([health,100]);
+ if(reason==='wall')wall();
+ if(reason==='empty pose')view.hitSpheres=()=>[];
+ if(reason==='getup'){sim.knockdown=.25;view.reactionName='getup_front';}
+ crowd.stepNpcPistolWhip(attacker,1/30);
+ expect(sim.player.health).toBe(hit&&!target?Math.fround(health-3.3):health);
+ expect(foe.health).toBe(hit&&target?90:100);
+ expect(sim.damageEvents).toHaveLength(hit&&!target?1:0);
+ if(hit&&!target)expect(sim.damageEvents[0]).toMatchObject({weapon:22,pistolWhip:true});
+ expect(guard).toHaveBeenCalledTimes(hit&&target?1:0);
+ expect(reaction).toHaveBeenCalledTimes(hit&&target?1:0);
+ if(hit&&target){
+  expect(guard).toHaveBeenCalledWith(foe,attacker,'PISTOL_WHIP',1,22);
+  const {x,z}=attacker.actor.player.position;
+  expect(reaction).toHaveBeenCalledWith(foe,22,10,{x,z},undefined,false,undefined,true,PED_PIECE.torso,0);
+ }
+ expect(crowd.onMeleeHit).toHaveBeenCalledTimes(hit?1:0);
+ expect(events.events).toHaveLength(hit?1:0);
+});
+
+test('a crouched pistol whip checks move 1 against CJ’s guard on contact',()=>{
+ const {attacker,crowd,events}=fixture();
+ const block=vi.fn(()=>true);
+ Object.assign(crowd,{tryPlayerMeleeBlock:block,damagesPlayer:()=>true,friendlyWithPlayer:()=>false});
+ Object.assign(attacker,{attackMult:2,pistolWhip:{time:0,struck:false,duration:.65,crouched:false}});
+ crowd.stepNpcPistolWhip(attacker,6/30);
+ expect(block).not.toHaveBeenCalled();
+ Object.assign(attacker.actor.player,{crouched:true});
+ crowd.stepNpcPistolWhip(attacker,1/30);
+ expect(block.mock.calls).toEqual([['PISTOL_WHIP',1,attacker.actor.player.position]]);
+ expect(sim.damageEvents).toHaveLength(0);
+ expect(crowd.onMeleeHit).not.toHaveBeenCalled();
  expect(events.events).toHaveLength(0);
 });
 
