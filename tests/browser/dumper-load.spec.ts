@@ -112,14 +112,24 @@ test('a quarry rock rides a turning dumper bed until it tips',async({page})=>{
    await until('truck stopped',()=>{observe();return sample().speed<.2;});
    await hold(500);observe();
    const stopped=sample(),travel=Math.hypot(stopped.x-start.x,stopped.y-start.y),angle=turn();
-   key('Numpad2',true);
-   await until('bed raised',()=>v.movingComponentOffset()>.49,10000);
-   key('Numpad2',false);
-   const raised=sample();
-   // The random kick changes the time it takes to roll over the rear lip.
-   await until('rock contacting ground behind the dumper',()=>landed&&sample().forward<rear);
-   const released=sample();
-   return {rear,model:v.modelId,mass:load.mass,touched,start,travel,angle,held,slip,stopped,tip,raised,landed,released};
+   // A forward kick can leave the rock supported again once the bed stops.
+   // Exercise a rearward release on each contact, including any reattachments.
+   // Restrict the draw to the synchronous load step so traffic stays independent.
+   const loads=v.vehicleLoads,step=loads.step;
+   loads.step=function(...args:unknown[]){
+    const draw=Math.random;
+    try{Math.random=()=>.125;return step.apply(this,args);}
+    finally{Math.random=draw;}
+   };
+   try{
+    key('Numpad2',true);
+    await until('bed raised',()=>v.movingComponentOffset()>.49,10000);
+    key('Numpad2',false);
+    const raised=sample();
+    await until('rock contacting ground behind the dumper',()=>landed&&sample().forward<rear);
+    const released=sample();
+    return {rear,model:v.modelId,mass:load.mass,touched,start,travel,angle,held,slip,stopped,tip,raised,landed,released};
+   }finally{loads.step=step;}
   }finally{
    v.afterStep=original;
    for(const code of ['Numpad2','KeyW','KeyA','Space'])key(code,false);
@@ -135,8 +145,8 @@ test('a quarry rock rides a turning dumper bed until it tips',async({page})=>{
  expect(result.tip).toMatchObject({before:true,attached:false,physical:false,gravity:1});
  expect(result.tip!.angle).toBeLessThan(.01);
  expect(result.tip!.up).toBeCloseTo(1,3);
- expect(result.tip!.right).toBeCloseTo(result.tip!.forward,3);
- expect(Math.abs(result.tip!.right)).toBeLessThanOrEqual(.5001);
+ expect(result.tip!.right).toBeCloseTo(-.375,3);
+ expect(result.tip!.forward).toBeCloseTo(-.375,3);
  expect(result.raised.offset).toBeGreaterThan(.49);
  expect(result.released).toMatchObject({attached:false,physical:false,gravity:1});
  expect(result.landed).toBe(true);

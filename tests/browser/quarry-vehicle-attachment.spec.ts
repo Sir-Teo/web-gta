@@ -22,7 +22,7 @@ test('QUARRY’s 523 holds its relative pose on the 406 and releases on bed moti
   bike.body.setTranslation(seat,true);bike.body.setRotation(q,true);
   // Mission 118 uses the retained offset form in both banks.
   const attach=()=>w.attachVehicleToVehicle(load,truck,{x:-1000,y:0,z:0},{x:0,y:0,z:0});
-  const read=()=>({attached:w.isVehicleAttached(load),dynamic:bike.body.isDynamic(),rest:bike.fakeFrames,
+  const read=()=>({attached:w.isVehicleAttached(load),ignored:g.sim.ignoresPair(dumper.body,bike.body),dynamic:bike.body.isDynamic(),rest:bike.fakeFrames,
    at:{...bike.body.translation()},velocity:{...bike.body.linvel()},angle:dumper.movingComponent.angle});
   bike.fakeFrames=8;attach();
   const initial=read();
@@ -45,10 +45,10 @@ test('QUARRY’s 523 holds its relative pose on the 406 and releases on bed moti
  console.log('QUARRY dumper release',JSON.stringify(result));
  expect(errors).toEqual([]);expect(result.faults).toEqual([]);
  expect(result.initial).toMatchObject({attached:true,rest:8,dynamic:false});
- expect(result.held).toMatchObject({attached:true,angle:0});
- expect(result.frozen).toMatchObject({attached:false,angle:625,dynamic:false,velocity:{x:0,y:0,z:0}});
- expect(result.second).toMatchObject({attached:true,dynamic:false,angle:625});
- expect(result.dropped).toMatchObject({attached:false,dynamic:true,rest:0,angle:1250});
+ expect(result.held).toMatchObject({attached:true,ignored:true,angle:0});
+ expect(result.frozen).toMatchObject({attached:false,ignored:false,angle:625,dynamic:false,velocity:{x:0,y:0,z:0}});
+ expect(result.second).toMatchObject({attached:true,ignored:true,dynamic:false,angle:625});
+ expect(result.dropped).toMatchObject({attached:false,ignored:false,dynamic:true,rest:0,angle:1250});
  for(const state of [result.initial,result.held,result.frozen,result.second,result.dropped]){
   for(const key of ['x','y','z'] as const)expect(state.at[key]).toBeCloseTo(result.seat[key],3);
  }
@@ -59,7 +59,7 @@ test('QUARRY’s 523 holds its relative pose on the 406 and releases on bed moti
  expect(velocity.z).toBeCloseTo(-velocity.x,5);
 });
 
-for(const model of [406,530])test(`${model} ejection keeps the pair ignored through sphere separation even with clear hulls`,async({page})=>{
+for(const model of [406,530])test(`${model} ejection restores contacts while bounding spheres still overlap`,async({page})=>{
  test.setTimeout(90000);
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
@@ -98,7 +98,7 @@ for(const model of [406,530])test(`${model} ejection keeps the pair ignored thro
  expect(result.overlap).toBeGreaterThan(0);
  expect(result.explicit).toEqual({ignored:false,attached:false,rest:7});
  expect(result.attached).toEqual({ignored:true,attached:true,rest:7});
- expect(result.ejected).toEqual({ignored:true,attached:false,rest:0});
+ expect(result.ejected).toEqual({ignored:false,attached:false,rest:0});
  expect(result.separated).toMatchObject({ignored:false,attached:false});
 });
 

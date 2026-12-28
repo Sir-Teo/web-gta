@@ -160,9 +160,10 @@ export class ScriptVehicleAttachments {
   const release=vehicleAttachmentRelease(parent,child);
   if(release==='tip'){this.detach(child,0,0,1,false);return;}
   if(release){
-   // 4ab394–41c leaves +180 alone, including on a held child.
+   // Loader ejection clears both the attachment and ignored parent.
+   // The paired store at 0x4ab410 zeros +178 and +180, even when frozen.
    if('resetFakePhysicsCounter' in child)child.resetFakePhysicsCounter();
-   if(this.release(child,link,true)){
+   if(this.release(child,link,false)){
     body.setLinvel(release.velocity,true);
     body.setAngvel(release.turn,true);
    }

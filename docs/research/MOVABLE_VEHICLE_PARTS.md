@@ -301,6 +301,17 @@ angle adds 1 m/s along local up (`0x4ab37c–0x4ab5a4`).
 The [dumper test](../../tests/browser/dumper-load.spec.ts) places a quarry
 rock over the model's bed on a test platform. It checks the rock through
 a turn and stop, the first tipping step and ground contact behind the truck.
+It selects a rearward kick of 0.375 m/s for each release. A forward kick
+can leave the rock on the bed when it stops moving. A new contact at low
+relative speed can then attach it again at that angle.
+
+For a vehicle carried on either loader, automatic ejection restores contact
+with its carrier immediately. The Android paired store at `0x4ab410` clears
+both 64-bit fields at offsets `0x178` and `0x180`, including the ignored
+entity. This applies to frozen and moving loads. An explicit `0684` detach
+still checks the hulls and can retain an ignored pair until the bounding
+spheres separate. The [quarry vehicle tests](../../tests/browser/quarry-vehicle-attachment.spec.ts)
+check the state of the pair while the two spheres still overlap.
 The [contact tests](../../tests/vehicle-load-contacts.test.ts) isolate the
 moving component's contribution, side impacts and breakage before pickup.
 
