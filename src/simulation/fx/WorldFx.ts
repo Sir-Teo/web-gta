@@ -46,7 +46,7 @@ export interface WeaponFxHost {
  readonly ready:boolean;
  isShootThrough?(hit:Pick<RAPIER.RayColliderIntersection,'collider'|'featureType'|'featureId'>):boolean;
  isSeeThrough?(hit:Pick<RAPIER.RayColliderIntersection,'collider'|'featureType'|'featureId'>):boolean;
- explosion(type:number,position:Vec3):void;
+ explosion(type:number,position:Vec3):boolean|void;
  gunshot(origin:Vec3,direction:Vec3,weapon:number,flash:boolean,options?:{shell:{direction:[number,number];size:number;creator:{position:Vec3;center:Vec3;radius:number}}}):void;
  bulletHit(hit:FxHit,amount:number):void;
  areaEffect(weapon:number,origin:Vec3,direction:Vec3):void;
@@ -141,8 +141,9 @@ export class WorldFx implements WeaponFxHost {
  /** CExplosion::AddExplosion's FX, and the fuel bursts CExplosion::Update adds for vehicle blasts. */
  explosion(type:number,position:Vec3){
   const effects=this.effects;if(!effects)return;const at=toNative(position);
-  effects.explosion(type,at);
+  const created=effects.explosion(type,at);
   if(type===EXPLOSION.car||type===EXPLOSION.quickCar||type===EXPLOSION.boat||type===EXPLOSION.aircraft)this.fuel.push({bursts:effects.fuelBursts(at),timer:0});
+  return !!created;
  }
  /** CObject::ObjectDamage's FX: the OBJECT.DAT system along the hit normal at the
   * hit point, or at a fixed native point when no direction is given. */
@@ -227,7 +228,7 @@ export class WorldFx implements WeaponFxHost {
  /** CFire::CreateFxSysForStrength per active fire: fire, fire_med or fire_large by strength,
   * recreated when the strength's integer part changes, and moved along with a burning target. */
  private fireSystems=new Map<object,{serial:number;system:NativeFxSystem}>();
- syncFires(fires:readonly {fxSerial:number;fxName:string;position:{x:number;y:number;z:number};fxPosition?:{x:number;y:number;z:number}}[]){
+ syncFires(fires:readonly {fxSerial:number;fxName:string;fxTime?:number;position:{x:number;y:number;z:number};fxPosition?:{x:number;y:number;z:number}}[]){
   const effects=this.effects;if(!effects)return;
   const live=new Set<object>(fires);
   for(const [fire,entry] of this.fireSystems)if(!live.has(fire)){entry.system.kill();this.fireSystems.delete(fire);}
@@ -235,8 +236,11 @@ export class WorldFx implements WeaponFxHost {
    const p=fire.fxPosition??fire.position,at:FxVec=[p.x,p.y,p.z];
    let entry=this.fireSystems.get(fire);
    if(entry&&entry.serial!==fire.fxSerial){entry.system.kill();this.fireSystems.delete(fire);entry=undefined;}
-   if(!entry){const system=effects.fx.create(fire.fxName,at,undefined,true)?.play();if(system){entry={serial:fire.fxSerial,system};this.fireSystems.set(fire,entry);}continue;}
-   entry.system.setOffsetPos(at[0],at[1],at[2]);
+   if(!entry){
+    const system=effects.fx.create(fire.fxName,at,undefined,true)?.play();if(!system)continue;
+    entry={serial:fire.fxSerial,system};this.fireSystems.set(fire,entry);
+   }else entry.system.setOffsetPos(at[0],at[1],at[2]);
+   if(fire.fxTime!==undefined)entry.system.setConstTime(true,fire.fxTime);
   }
  }
  /** CProjectileInfo::AddProjectile (ARM64 0x6f7b64) tries teargasAD once at launch.

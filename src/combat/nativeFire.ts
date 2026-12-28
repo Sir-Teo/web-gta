@@ -1,4 +1,4 @@
-import {nativeDistanceSquared} from '../core/nativeDistance';
+import {nativeDistanceSquared,nativeDistanceSquared2D} from '../core/nativeDistance';
 import {fireGenerations,MAX_FIRE_GENERATIONS,inFireArea,inFireRange,type ScriptFireRecord} from './fireQueries';
 /* CFire and CFireManager, pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166
  * (Fire.cpp, FireManager.cpp). A pool of 60 fires, each either at a world position or
@@ -19,16 +19,21 @@ export class NativeFire {
  fxSerial=0;
  /** Where the effect sits: the fire's position led by 2 × timeStep × the burning entity's move speed (SetOffsetPos). */
  fxPosition?:V3;
- /** GetFireParticleNameForStrength. */
- get fxName(){return this.strength>1?this.strength>2?'fire_large':'fire_med':'fire';}
- extinguish(){if(!this.active)return;this.timeToBurn=0;this.active=false;this.beingExtinguished=false;this.firstGeneration=true;this.target=undefined;this.fxPosition=undefined;}
+ /** SetConstTime runs on the live FX system. Growth alone never replaces it. */
+ fxTime?:number;
+ fxName:'fire'|'fire_med'|'fire_large'='fire';
+ restartFx(){
+  this.fxName=this.strength>2?'fire_large':this.strength>1?'fire_med':'fire';
+  this.fxTime=undefined;this.fxSerial++;
+ }
+ extinguish(){if(!this.active)return;this.timeToBurn=0;this.active=false;this.beingExtinguished=false;this.firstGeneration=true;this.target=undefined;this.fxPosition=undefined;this.fxTime=undefined;}
 }
 
 /** What CFire::ProcessFire reads from and does to the world. */
 interface FireSurface {
  nowMs:number;random:()=>number;
  groundBelow?:(point:V3,depth:number)=>number|undefined;
- waterLevel?:(x:number,y:number)=>number|undefined;
+ waterLevel?:(x:number,y:number,z:number)=>number|undefined;
 }
 export interface FireWorld extends FireSurface {
  timeStep:number;
@@ -39,7 +44,7 @@ export interface FireWorld extends FireSurface {
  /** InflictDamage(WEAPON_FLAMETHROWER, 1.2 x timeStep) on a burning vehicle. */
  damageVehicle?:(target:FireTarget,amount:number,creator?:unknown)=>void;
  /** CFireManager::StartFire's refusals for a car: bFireProof, and an engine already burning (status 225 or more). */
- vehicleFireOptions?:(target:FireTarget)=>{fireproof?:boolean;engineDamaged?:boolean};
+ vehicleFireOptions?:(target:FireTarget)=>{modelId?:number;fireproof?:boolean;engineDamaged?:boolean};
  /** A vehicle fire's position: the main front light dummy, 0.15 up. */
  vehicleFirePosition?:(target:FireTarget)=>V3|undefined;
  /** A burning entity's move speed (units a frame): the effect is set 2 × timeStep of it ahead of the fire. */
@@ -69,11 +74,17 @@ export class NativeFireManager {
  /** GetNextFreeFire(false). */
  private free(){return this.fires.find(f=>!f.active&&!f.script);}
  /** CFireManager::StartFire at a position (0x539F00). */
- startFire(position:V3,timeToBurnMs:number,generations:number,world:{nowMs:number;random:()=>number;underwater?:boolean},creator?:unknown){
+ startFire(position:V3,timeToBurnMs:number,generations:number,world:FireSurface & {underwater?:boolean},creator?:unknown){
+  // StartFire checks every candidate independently, including scatter on the far side of a shoreline.
   if(world.underwater)return undefined;
+  const water=world.waterLevel?.(position.x,position.y,position.z);
+  if(water!==undefined&&position.z<water)return undefined;
   const fire=this.free();if(!fire)return undefined;
   Object.assign(fire,{active:true,script:false,beingExtinguished:false,firstGeneration:true,target:undefined,creator,generations:fireGenerations(generations,this.maxGenerations),strength:1,removalDistance:60,position:{...position}});
-  fire.timeToBurn=world.nowMs+Math.trunc((1+.3*world.random())*timeToBurnMs);fire.fxSerial++;
+  // The position overload uses a full random fraction and two float32 multiply-adds (494388–3b4).
+  const scale=Math.fround(1+Math.fround(world.random())*(Math.fround(1.3)-1));
+  fire.timeToBurn=Math.trunc(Math.fround(Math.trunc(timeToBurnMs)*scale+Math.fround(Math.trunc(world.nowMs))));
+  fire.restartFx();
   return fire;
  }
  /* CFireManager::StartScriptFire (0x53A300) as the mirror of a script's own table: the browser keeps one fire
@@ -102,8 +113,8 @@ export class NativeFireManager {
     if(!free){out.push(record.key);continue;}
     free.extinguish();
     Object.assign(free,{active:true,script:true,beingExtinguished:false,firstGeneration:true,target,
-     creator:undefined,removalDistance:60,timeToBurn:0,generations:record.generations,position:{...record.position}});
-    free.fxSerial++;this.scripted.set(record.key,free);fire=free;
+     creator:undefined,removalDistance:60,timeToBurn:0,strength:record.strength,generations:record.generations,position:{...record.position}});
+    free.restartFx();this.scripted.set(record.key,free);fire=free;
    }
    // An entity may finish streaming after the first sync.
    if(target?.key!==fire.target?.key||target?.kind!==fire.target?.kind){
@@ -116,8 +127,9 @@ export class NativeFireManager {
    if(target?placed!==target.key:!previous||dist2(previous.position,record.position)!==0)fire.position={...record.position};
    if(previous?.generations!==record.generations)fire.generations=record.generations;
    if(previous?.strength!==record.strength){
-    if(Math.trunc(fire.strength)!==Math.trunc(record.strength))fire.fxSerial++;
+    const changed=Math.trunc(fire.strength)!==Math.trunc(record.strength);
     fire.strength=record.strength;
+    if(changed)fire.restartFx();
    }
    this.scriptState.set(record.key,record);
   }
@@ -144,10 +156,10 @@ export class NativeFireManager {
   if(target.kind==='vehicle'&&options.engineDamaged)return undefined;
   const fire=this.free();if(!fire)return undefined;
   Object.assign(fire,{active:true,script:false,beingExtinguished:false,firstGeneration:true,target,creator,generations:fireGenerations(generations,this.maxGenerations),strength:1,removalDistance:60,position:{...position}});
-  // Integer GetRandomNumberInRange(0, 1000) is [0, 999].
-  const extra=target.kind==='player'?0:Math.trunc(999*world.random());
-  fire.timeToBurn=world.nowMs+(target.kind==='player'?2333:target.kind==='vehicle'?extra+3000:extra+lifetimeMs);
-  fire.fxSerial++;
+  // 494868–8a0 uses the low 16 bits of rand() as a fraction in [0,1).
+  const extra=target.kind==='player'?0:Math.trunc(Math.floor(world.random()*65536)*1000/65536);
+  fire.timeToBurn=Math.trunc(world.nowMs)+(target.kind==='player'?2333:target.kind==='vehicle'?extra+3000:extra+Math.trunc(lifetimeMs));
+  fire.restartFx();
   return fire;
  }
  /** CFireManager::GetNumFiresInRange: non-script fires within `radius` in 2D. */
@@ -179,7 +191,7 @@ export class NativeFireManager {
     if(this.onSteam){const r=this.random,at={x:f.position.x+(r()*2-1)*1.28,y:f.position.y+(r()*2-1)*1.28,z:f.position.z+(r()*2-1)*.64};this.onSteam(at,.8);this.onSteam(at,1.4);}
     f.beingExtinguished=true;
    }
-   if(f.strength<0)f.extinguish();else if(Math.trunc(before)!==Math.trunc(f.strength))f.fxSerial++;
+   if(f.strength<0)f.extinguish();else if(Math.trunc(before)!==Math.trunc(f.strength))f.restartFx();
   }
   return any;
  }
@@ -195,8 +207,6 @@ export class NativeFireManager {
   if(z===undefined)return;
   // The cell is marked on contact, even if StartFire then rejects a submerged spot.
   this.burnt[index]=6;
-  const water=world.waterLevel?.(point.x,point.y);
-  if(water!==undefined&&z<water)return;
   const fire=this.startFire({...point,z},20000,generations,world);
   if(fire){fire.firstGeneration=false;fire.script=script;}
   return fire;
@@ -210,10 +220,12 @@ export class NativeFireManager {
   for(const fire of this.fires)if(fire.active)this.process(fire,world,ignited);
   return ignited;
  }
- /** CFire::ProcessFire (0x53A570). */
+ /** CFire::ProcessFire (Android arm64 0x493794). */
  private process(fire:NativeFire,world:FireWorld,ignited:{target:FireTarget;creator?:unknown}[]){
-  // Only an integer crossing would change the strength here, which a frame's growth never makes.
-  const grown=Math.min(3,fire.strength+world.timeStep/500);if(Math.trunc(fire.strength)!==Math.trunc(grown))fire.strength=grown;
+  // FCSEL EQ at 493808 accepts fractional growth only within the current whole level.
+  const now=Math.trunc(world.nowMs);
+  const grown=Math.min(3,Math.fround(Math.fround(fire.strength)+Math.fround(world.timeStep)*Math.fround(.002)));
+  if(Math.trunc(fire.strength)===Math.trunc(grown))fire.strength=grown;
   const target=fire.target;
   if(target){
    const at=world.targetPosition(target);
@@ -236,15 +248,18 @@ export class NativeFireManager {
   }
   if(Math.trunc(world.random()*32)===0){
    for(const vehicle of world.vehiclesNear?.(fire.position,2)??[]){
-    // A fire by a BMX sets the player on fire, wherever he is, and bursts the bike's nearest tyre (the clone's
-    // bikes carry no tyre state).
+    // 49406c–128 excludes an existing fire and FIRETRUK before the BMX diversion.
+    // CBmx::BurstTyre itself returns false (6c062c).
+    if(this.fireOn(vehicle.key))continue;
+    const options=world.vehicleFireOptions?.(vehicle);
+    if(options?.modelId===407)continue;
     if(world.bmx?.(vehicle)){
      const player=world.playerInControl?.();
      if(player&&this.startFireOn({kind:'player',key:player.key},player.position,7000,100,world,fire.creator))ignited.push({target:{kind:'player',key:player.key},creator:fire.creator});
      continue;
     }
     const at=world.targetPosition(vehicle);if(!at)continue;
-    if(this.startFireOn(vehicle,at,7000,100,world,fire.creator,world.vehicleFireOptions?.(vehicle)))ignited.push({target:vehicle,creator:fire.creator});
+    if(this.startFireOn(vehicle,at,7000,0,world,fire.creator,options))ignited.push({target:vehicle,creator:fire.creator});
    }
   }
   if(world.damageObjects&&Math.trunc(world.random()*32768)%4===0)world.damageObjects(fire.position,3,world.timeStep*24);
@@ -258,22 +273,23 @@ export class NativeFireManager {
    const nearby=this.fires[Math.trunc(world.random()*MAX_NUM_FIRES)];
    if(nearby!==fire&&nearby.active&&!nearby.script&&nearby.strength<=1&&Math.sqrt(dist2(nearby.position,fire.position))<3.5){
     fire.position={x:nearby.position.x*.3+fire.position.x*.7,y:nearby.position.y*.3+fire.position.y*.7,z:nearby.position.z*.3+fire.position.z*.7};
-    fire.strength+=1;fire.timeToBurn=Math.max(fire.timeToBurn,world.nowMs+7000);fire.fxSerial++;
+    fire.strength=Math.fround(fire.strength+1);fire.timeToBurn=Math.max(fire.timeToBurn,now+7000);fire.restartFx();
     fire.generations=Math.min(fire.generations,nearby.generations);nearby.extinguish();
    }
   }
-  const burning=world.nowMs<fire.timeToBurn&&Math.hypot(world.cameraPosition.x-fire.position.x,world.cameraPosition.y-fire.position.y)<fire.removalDistance;
+  // 493d70–db4 converts the remaining milliseconds as unsigned, including a script's zero deadline.
+  const remaining=(fire.timeToBurn-now)>>>0;
+  fire.fxTime=Math.min(fire.strength-Math.trunc(fire.strength),Math.fround(Math.fround(remaining)/3500));
+  const burning=now<fire.timeToBurn&&Math.fround(Math.sqrt(nativeDistanceSquared2D(world.cameraPosition,fire.position)))<fire.removalDistance;
   if(fire.script||burning)return;
   if(fire.strength<=1)fire.extinguish();
-  else{fire.strength-=1;fire.timeToBurn=world.nowMs+7000;fire.fxSerial++;}
+  else{fire.strength=Math.fround(fire.strength-1);fire.timeToBurn=now+7000;fire.restartFx();}
  }
  clear(){this.burnt.fill(0);this.scripted.clear();this.scriptState.clear();for(const f of this.fires){f.extinguish();f.script=false;}}
 }
 const dist2=(a:V3,b:V3)=>(a.x-b.x)**2+(a.y-b.y)**2+(a.z-b.z)**2;
 
-/** Fires AddExplosion lights around a molotov, rocket or object blast: (rand - 2) % 4 for
- * molotovs and (rand + 1) % 4 otherwise, each within 4 units, burning 5.6 to 12.6 s x 0.4. */
+/** AddExplosion (Android 6f6604–6624) toggles bit 1 for a Molotov. */
 export function explosionFireCount(type:'molotov'|'other',randomInt:number){
- const n=type==='molotov'?(randomInt-2)%4:(randomInt+1)%4;
- return Math.max(0,n);
+ return type==='molotov'?(randomInt&3)^2:(randomInt+1)&3;
 }

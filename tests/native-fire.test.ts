@@ -8,14 +8,17 @@ describe('CFireManager::StartFire',()=>{
  it('burns a world fire for 1 to 1.3 times its time and compares generations to the full manager limit',()=>{
   const m=new NativeFireManager();
   const f=m.startFire({x:1,y:2,z:3},7000,100,clock(1000,.5))!;
-  expect(f.timeToBurn).toBe(1000+Math.trunc(1.15*7000));expect(f.generations).toBe(100);expect(MAX_FIRE_GENERATIONS).toBe(999999);
+  expect(f.timeToBurn).toBe(9050);expect(f.generations).toBe(100);expect(MAX_FIRE_GENERATIONS).toBe(999999);
   expect(f.fxName).toBe('fire');
   expect(m.startFire({x:0,y:0,z:0},7000,1,{...clock(0),underwater:true})).toBeUndefined();
  });
  it('gives the player 2333 ms, vehicles 3 to 4 s and peds their lifetime plus up to a second',()=>{
   const m=new NativeFireManager();
   expect(m.startFireOn({kind:'player',key:'p'},{x:0,y:0,z:0},7000,100,clock(0))!.timeToBurn).toBe(2333);
-  expect(m.startFireOn({kind:'vehicle',key:'car'},{x:0,y:0,z:0},7000,100,clock(0,.5))!.timeToBurn).toBe(3000+Math.trunc(999*.5));
+  expect(m.startFireOn({kind:'vehicle',key:'car'},{x:0,y:0,z:0},7000,100,clock(0,.5))!.timeToBurn).toBe(3500);
+  expect(m.startFireOn({kind:'vehicle',key:'last'},{x:0,y:0,z:0},7000,100,clock(0,65535/65536))!.timeToBurn).toBe(3999);
+  // The random fraction is quantized to 16 bits before the duration is scaled.
+  expect(m.startFireOn({kind:'ped',key:9},{x:0,y:0,z:0},7000,2,clock(0,.001))!.timeToBurn).toBe(7000);
   expect(m.startFireOn({kind:'ped',key:7},{x:0,y:0,z:0},7000,2,clock(0,0))!.timeToBurn).toBe(7000);
   // A target already burning, or fireproof, is not lit again.
   expect(m.startFireOn({kind:'ped',key:7},{x:0,y:0,z:0},7000,2,clock(0))).toBeUndefined();
@@ -28,16 +31,52 @@ describe('CFireManager::StartFire',()=>{
 });
 
 describe('CFire::ProcessFire',()=>{
- it('goes out when its time runs out at strength 1, and steps down a strength with 7 s more above it',()=>{
-  const m=new NativeFireManager(),f=m.startFire({x:0,y:0,z:0},1000,0,clock(0,0))!;
-  m.update(world(500));expect(f.active).toBe(true);
-  m.update(world(1001));expect(f.active).toBe(false);
-  const g=m.startFire({x:0,y:0,z:0},1000,0,clock(0,0))!;g.strength=2;g.fxSerial=5;
-  m.update(world(2000));expect(g).toMatchObject({active:true,strength:1,timeToBurn:9000,fxSerial:6});
+ it.each([['vehicle',3500,10500],['ped',7500,14500],['player',2333,9333]] as const)('grows a %s flame within its level and loses one level at each deadline', (kind,first,end)=>{
+  // Pool lifetime only. The player's task can put it out sooner.
+  const m=new NativeFireManager(),pos={x:0,y:0,z:0};
+  const target=kind==='player'?{kind,key:'player' as const}:{kind,key:1};
+  const fire=m.startFireOn(target,pos,7000,0,clock(0))!;
+  for(let i=1;i<=Math.round(end*30/1000);i++){
+   const now=Math.trunc(i*1000/30);
+   m.update(world(now,{timeStep:50/30,targetPosition:()=>pos}));
+   if(now<first){
+    expect(fire.fxSerial).toBe(1);expect(fire.fxName).toBe('fire');
+    expect(fire.strength).toBeGreaterThan(1);
+    expect(fire.fxTime).toBeCloseTo(Math.min(fire.strength-1,(first-now)/3500),6);
+   }else if(now<end){
+    expect(fire).toMatchObject({active:true,fxSerial:2,fxName:'fire',timeToBurn:end});
+    expect(fire.strength).toBeLessThan(1);
+    if(now===first)expect(fire.strength).toBeCloseTo(i/300,5);
+   }
+  }
+  expect(fire.active).toBe(false);
  });
- it('burns out beyond 60 units of the camera',()=>{
-  const m=new NativeFireManager(),f=m.startFire({x:100,y:0,z:0},7000,0,clock(0,0))!;
-  m.update(world(10));expect(f.active).toBe(false);
+ it('extinguishes at exactly one, and keeps a second level for another seven seconds above it',()=>{
+  const m=new NativeFireManager(),pos={x:0,y:0,z:0},f=m.startFire(pos,1000,0,clock(0,0))!;
+  const g=m.startFire(pos,1000,0,clock(0,0))!;g.strength=2;g.fxSerial=5;
+  m.update(world(1000,{timeStep:0}));
+  expect(f.active).toBe(false);
+  expect(g).toMatchObject({active:true,strength:1,timeToBurn:8000,fxSerial:6});
+ });
+ it('does not grow through a level or reset a watered script fire on sync',()=>{
+  const m=new NativeFireManager(),position={x:0,y:0,z:0},row={key:4,position,strength:1,generations:0};
+  m.syncScriptFires([row]);
+  const f=m.active[0],serial=f.fxSerial;
+  for(let i=1;i<=600;i++)m.update(world(i*20));
+  expect(f.strength).toBeGreaterThan(1.996);expect(f.strength).toBeLessThan(2);
+  expect(f.fxSerial).toBe(serial);expect(f.fxName).toBe('fire');
+  expect(f.fxTime).toBeCloseTo(f.strength-1,6);
+  m.extinguishPointWithWater(position,1,1,1.5);
+  const weakened=f.strength;
+  m.syncScriptFires([row]);m.update(world(12020));
+  expect(f.strength).toBeCloseTo(weakened+.002,6);expect(f.fxSerial).toBe(serial+1);
+  expect(f.fxTime).toBeCloseTo(f.strength,6);
+ });
+ it('loses one level per frame at the 60-unit boundary, unless it returns within range',()=>{
+  const m=new NativeFireManager(),f=m.startFire({x:60,y:0,z:0},7000,0,clock(0,0))!;
+  m.update(world(10));expect(f.active).toBe(true);expect(f.strength).toBeCloseTo(.002,6);
+  m.update(world(20,{cameraPosition:{x:1,y:0,z:0}}));expect(f.strength).toBeCloseTo(.004,6);
+  m.update(world(30));expect(f.active).toBe(false);
  });
  it('does not inherit a roadblock fire’s extended distance when its slot is reused',()=>{
   const m=new NativeFireManager(),position={x:80,y:0,z:0},target={kind:'object' as const,key:1};
@@ -47,7 +86,8 @@ describe('CFire::ProcessFire',()=>{
   roadblock.extinguish();
   const regular=m.startFire(position,7000,0,clock(10,0))!;
   expect(regular).toBe(roadblock);
-  m.update(world(20));expect(regular.active).toBe(false);
+  m.update(world(20));expect(regular.strength).toBeLessThan(1);
+  m.update(world(30));expect(regular.active).toBe(false);
  });
  it('applies iOS object fire damage within three units on the one-in-four draw',()=>{
   const manager=new NativeFireManager(),at={x:1,y:2,z:3};
@@ -70,6 +110,23 @@ describe('CFire::ProcessFire',()=>{
   const car={kind:'vehicle' as const,key:'car'},w={vehiclesNear:()=>[car],targetPosition:()=>({x:1,y:0,z:0})};
   expect(m.update(world(10,{...w,random:()=>.5}))).toEqual([]);
   expect(m.update(world(20,{...w,random:()=>0}))).toEqual([{target:car,creator:undefined}]);
+  expect(m.fireOn(car.key)?.generations).toBe(0);
+ });
+ it('skips FIRETRUK but permits FIRELA during spread and keeps direct ignition separate',()=>{
+  const m=new NativeFireManager(),pos={x:0,y:0,z:0};
+  const vehicles=[407,544,400,401].map(key=>({kind:'vehicle' as const,key}));
+  m.startFire(pos,7000,0,clock(0));
+  const ignited=m.update(world(10,{random:()=>0,targetPosition:()=>pos,vehiclesNear:()=>vehicles,
+   vehicleFireOptions:t=>({modelId:Number(t.key),fireproof:t.key===400,engineDamaged:t.key===401})}));
+  expect(ignited.map(e=>e.target.key)).toEqual([544]);
+  expect(m.startFireOn(vehicles[0],pos,7000,100,clock(10))?.generations).toBe(100);
+ });
+ it('an already burning BMX cannot relay its own fire to a remote player',()=>{
+  const m=new NativeFireManager(),pos={x:0,y:0,z:0},bmx={kind:'vehicle' as const,key:481};
+  m.startFireOn(bmx,pos,7000,0,clock(0));
+  const lit=m.update(world(10,{random:()=>0,targetPosition:()=>pos,vehiclesNear:()=>[bmx],bmx:()=>true,
+   playerInControl:()=>({key:'cj',position:{x:100,y:0,z:0}})}));
+  expect(lit).toEqual([]);
  });
  // CFire::ProcessFire's spread: a BMX by the fire does not catch; the player does, wherever he is.
  it('a fire by a BMX sets the player alight instead of the bike',()=>{
@@ -89,6 +146,7 @@ describe('CFire::ProcessFire',()=>{
  it('an attached flame can merge towards the ground for a frame before following the player again',()=>{
   const m=new NativeFireManager(),position={x:0,y:0,z:1.025};
   const ground=m.startFire({x:.1,y:0,z:0},20000,0,clock(0))!;
+  m.extinguishPointWithWater(ground.position,1,1,.5);
   const flame=m.startFireOn({kind:'player',key:'player'},position,7000,100,clock(0))!;
   const targetPosition=()=>position;
   m.update(world(33,{random:()=>0,targetPosition}));
@@ -100,9 +158,11 @@ describe('CFire::ProcessFire',()=>{
  it('merges a weak neighbour within 3.5 units into a stronger fire',()=>{
   const m=new NativeFireManager();
   const a=m.startFire({x:0,y:0,z:0},7000,2,clock(0,0))!,b=m.startFire({x:2,y:0,z:0},7000,5,clock(0,0))!;
-  // random() 0: every roll passes and GetRandomFire picks slot 0, so the second fire absorbs the first.
+  // Slot 0 has already grown above 1 when slot 1 tries to absorb it.
+  m.update(world(5,{random:()=>0}));expect(a.active).toBe(true);
+  m.extinguishPointWithWater(a.position,1,1,.5);
   m.update(world(10,{random:()=>0}));
-  expect(a.active).toBe(false);expect(b.strength).toBe(2);expect(b.fxName).toBe('fire_med');expect(b.timeToBurn).toBe(7010);
+  expect(a.active).toBe(false);expect(b.strength).toBeCloseTo(2.004,6);expect(b.fxName).toBe('fire_large');expect(b.timeToBurn).toBe(7010);
   expect(b.position.x).toBeCloseTo(1.4,9);expect(b.generations).toBe(2);
  });
 });
@@ -141,7 +201,7 @@ describe('CFireManager extinguishing and counts',()=>{
   expect(m.numFiresInRange({x:0,y:0,z:0},2)).toBe(1);
  });
  it('lights 0 to 3 fires around a blast',()=>{
-  expect(explosionFireCount('molotov',0)).toBe(0);expect(explosionFireCount('molotov',5)).toBe(3);
+  expect([0,1,2,3,4,5,6,7].map(n=>explosionFireCount('molotov',n))).toEqual([2,3,0,1,2,3,0,1]);
   expect(explosionFireCount('other',3)).toBe(0);expect(explosionFireCount('other',2)).toBe(3);
  });
 });
@@ -166,7 +226,21 @@ it('the fixed player burn duration leaves the next random draw for a vehicle',()
  const clock={nowMs:0,random:()=>++draws*.25};
  pool.startFireOn({kind:'player',key:1},at,1000,1,clock);
  const car=pool.startFireOn({kind:'vehicle',key:2},at,1000,1,clock);
- expect([draws,car?.timeToBurn]).toEqual([1,3249]);
+ expect([draws,car?.timeToBurn]).toEqual([1,3250]);
+});
+
+it('the player task cuts off the ordinary second burn level exactly five seconds after it starts',async()=>{
+ const {WeaponSystem}=await import('../src/weapons/WeaponSystem');
+ const fires=new NativeFireManager(),position={x:0,y:0,z:0};
+ const host=Object.assign(Object.create(WeaponSystem.prototype),{fires,nowMs:0,fireFrameClock:0,
+  fireClock(){return clock(this.nowMs);},toNative:(v:typeof position)=>v,
+  sim:{playerBody:{isEnabled:()=>true},playerCollider:{isEnabled:()=>true},player:{position,health:1000,grounded:true},damagePlayer(){}},
+  pedestrians:()=>undefined,fleet:()=>undefined});
+ const fire=fires.startFireOn({kind:'player',key:'player'},position,7000,0,clock(0))!;
+ for(let i=0;i<150;i++){host.nowMs=Math.trunc(i*1000/30);host.updateFires(1/30);}
+ expect(fire).toMatchObject({active:true,timeToBurn:9333});
+ host.nowMs=5000;host.updateFires(1/30);
+ expect(fire.active).toBe(false);
 });
 
 describe('CCreepingFire',()=>{
@@ -219,11 +293,12 @@ describe('CCreepingFire',()=>{
  it('uses horizontal removal distance and keeps merged positions and generation counts across SCM sync',()=>{
   const m=new NativeFireManager(),point={x:0,y:0,z:100};
   m.startFire(point,5000,1,clock(0));
+  m.extinguishPointWithWater(point,1,1,.5);
   const record={key:7,position:{...point,x:2},strength:1,generations:3};
   m.syncScriptFires([record]);
   m.update(world(10,{random:()=>0}));
   m.syncScriptFires([record]);
   expect(m.active).toHaveLength(1);
-  expect(m.active[0]).toMatchObject({strength:2,generations:1,position:{x:1.4,y:0,z:100}});
+  expect(m.active[0]).toMatchObject({strength:expect.closeTo(2.002,6),generations:1,position:{x:1.4,y:0,z:100}});
  });
 });

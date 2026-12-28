@@ -36,7 +36,10 @@ test('grenades have a fuse, rockets explode on collision, and remote charges wai
   if(id!==35){expect(f.weapons.projectiles).toHaveLength(0);f.tick(.6);}expect(f.weapons.projectiles).toHaveLength(1);expect(f.weapons.explosions).toBe(0);f.tick(4);if(id===39){expect(f.weapons.explosions).toBe(0);expect(f.weapons.projectiles).toHaveLength(1);f.weapons.inventory.select(40);f.weapons.fire(camera);}expect(f.weapons.explosions).toBeGreaterThan(0);expect(f.weapons.projectiles).toHaveLength(0);}finally{f.dispose();}}
 });
 test('gas leaves a hazard, molotovs light native fires, and extinguishers put fire out without removing gas',()=>{
- const f=setup();try{for(const id of [17,18]){f.weapons.inventory.select(id);f.weapons.fire({origin:camera.origin,direction:{x:0,y:-.7,z:-1}});f.tick(4.2);}
+ // 16386 / 32768 gives AddExplosion zero initial fires ((16386 & 3) ^ 2).
+ // This isolates the contact fire and prevents a fresh spread or merge during the spray.
+ const f=setup(),rng=vi.spyOn(Math,'random').mockReturnValue(.50006103515625);
+ try{for(const id of [17,18]){f.weapons.inventory.select(id);f.weapons.fire({origin:camera.origin,direction:{x:0,y:-.7,z:-1}});f.tick(4.2);}
  expect(f.weapons.hazards.some(h=>h.kind==='gas')).toBe(true);
  // The molotov's explosion window sets the world on fire where it landed (CWorld::SetWorldOnFire).
  expect(f.weapons.fires.active.length).toBeGreaterThan(0);
@@ -46,7 +49,7 @@ test('gas leaves a hazard, molotovs light native fires, and extinguishers put fi
  f.weapons.inventory.select(42);
  for(let i=0;i<90&&f.weapons.fires.active.length;i++){f.weapons.fire({origin:{...f.sim.player.position,y:at.y+.1},direction:{x:0,y:-.3,z:-1}});f.tick(1/60);}
  expect(f.weapons.fires.active.filter(x=>Math.hypot(x.position.x-fire.x,x.position.y-fire.y)<1).length).toBe(0);expect(f.weapons.hazards.some(h=>h.kind==='gas')).toBe(true);
- }finally{f.dispose();}
+ }finally{rng.mockRestore();f.dispose();}
 });
 test('vision toggles, camera captures and parachute deployment do not consume ammunition',()=>{const f=setup();try{for(const id of [44,45]){f.weapons.inventory.select(id);f.weapons.fire(camera);expect(f.weapons.vision).toBeNull();f.tick(1);expect(f.weapons.vision).not.toBeNull();f.weapons.fire(camera);f.tick(1);expect(f.weapons.vision).toBeNull();}f.weapons.inventory.select(43);f.weapons.fire(camera);expect(f.weapons.photoRequested).toBe(true);f.tick(1);f.weapons.inventory.select(46);f.sim.player.grounded=true;expect(f.weapons.fire(camera)).toBe(false);f.sim.player.grounded=false;f.weapons.fire(camera);expect(f.weapons.parachute).toBe(true);f.sim.player.grounded=true;f.tick(.1);expect(f.weapons.parachute).toBe(false);}finally{f.dispose();}});
 test('dead and seated players cannot spend ammunition or fire',()=>{const f=setup();try{f.weapons.inventory.select(22);f.sim.player.health=0;expect(f.weapons.fire(camera)).toBe(false);f.sim.player.health=100;f.sim.playerBody.setEnabled(false);expect(f.weapons.fire(camera)).toBe(false);expect(f.weapons.inventory.ammo.get(22)!.clip).toBe(17);}finally{f.dispose();}});
@@ -822,7 +825,8 @@ test('explosion cleanup stops molotov reignition and aircraft rockets at their o
  const f=setup(),rng=vi.spyOn(Math,'random').mockReturnValue(.5);
  try{
   const {weapons:w}=f;
-  const p={x:20,y:.2,z:-8},center={x:20,y:8,z:.2};
+  // The 0.1 m world contact sphere must touch the floor to re-ignite it after the first burst.
+  const p={x:20,y:.05,z:-8},center={x:20,y:8,z:.05};
   w.debugExplosion(p,EXPLOSION.molotov);f.tick(.1);
   expect(w.fires.numFiresInRange(center,3)).toBeGreaterThan(0);
   w.fires.extinguishPoint(center,10);f.tick(.1);

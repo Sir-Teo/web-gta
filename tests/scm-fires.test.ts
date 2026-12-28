@@ -181,6 +181,9 @@ test('clearing ownership transfers a weakened fire to the world until it burns o
  expect(game.fires.nonScript).toBe(0);
  expect(worldFires.active[0].strength).toBe(1);
  worldFires.update({nowMs:100,timeStep:1,random:()=>.9,cameraPosition:point,targetPosition:()=>undefined});
+ // Both fires grow above 1 before their expired script timers drop the first level.
+ expect(worldFires.active.map(f=>[f.script,f.timeToBurn])).toEqual([[false,7100],[false,7100]]);
+ worldFires.update({nowMs:7100,timeStep:1,random:()=>.9,cameraPosition:point,targetPosition:()=>undefined});
  expect(worldFires.active).toHaveLength(0);
 });
 

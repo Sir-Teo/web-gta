@@ -3445,6 +3445,7 @@ async function boot() {
   /** The model of the vehicle the player is in, and of the one whose radio is on. */
   let radioDriven:object|undefined,radioModel:number|undefined;
   const weapons=new WeaponSystem(sim,()=>pedestrians,()=>fleet);
+  weapons.cameraPosition=()=>render.camera.position;
   weapons.playerInVehicle=()=>!!playerRide();
   weapons.npcSeatedShot=scriptDriveByWorld.seatedShot;
   weapons.instantHitIgnoredBody=()=>{
@@ -3909,6 +3910,7 @@ async function boot() {
   const scriptShadows=new NativeScriptShadows(render.scene);
   worldFx.collisionSources=()=>importedScene?.sources;weapons.fires.onSteam=(p,rise)=>worldFx.fireSteam([p.x,p.y,p.z],rise);weapons.fires.waterMultiplier=()=>iosWaterExtinguishMultiplier(mission?.runtime.headName,mission?.runtime.secondName);weapons.fires.frameCounter=()=>gameFrameCounter;worldFx.waterLevel=(x,y)=>render.lighting.water.levels?.level(x,y);
   weapons.waterLevel=(x,y,z,touchingWater)=>render.lighting.water.levels?.level(x,y,z,touchingWater);
+  weapons.waterLevelNoWaves=(x,y,z)=>render.lighting.water.levels?.levelNoWaves(x,y,z);
   void afterStartPackage.then(()=>worldFx.load(new URL(`${import.meta.env.BASE_URL}play/world/`,location.href).href,touchScreen)).then(()=>{if(alive&&worldFx.ready)weapons.fx=worldFx;}).catch(error=>{worldFx.error=String(error);});
   // CCamera::Find3rdPersonCamTargetVector: third-person shots go through the crosshair at (0.53, 0.4) of the screen;
   // the sniper scope aims down the middle.

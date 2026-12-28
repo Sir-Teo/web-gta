@@ -87,3 +87,15 @@ test('fire audio follows FX serial, strength and offset, including the stopped o
  manager.create('fire',[0,0,0])!.play();
  expect(sources().map(s=>s[2])).toEqual([131,132,135,136,130]);
 });
+
+test('fractional strength changes sample the same FX owner until the serial changes',()=>{
+ const {host,sources}=fixture(),fire={fxSerial:1,fxName:'fire',fxTime:.125,position:{x:0,y:0,z:0}};
+ host.syncFires([fire]);
+ const [[system]]=sources();
+ expect(system.useConstTime).toBe(true);
+ expect(system.constTime).toBe(.125);
+ fire.fxTime=.75;host.syncFires([fire]);
+ expect(sources()).toHaveLength(1);
+ expect(sources()[0][0]).toBe(system);
+ expect(system.constTime).toBe(.75);
+});

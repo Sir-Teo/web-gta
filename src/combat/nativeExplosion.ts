@@ -42,32 +42,59 @@ export function explosionParams(type:number):ExplosionParams{
 
 /** eExplosionType's EXPLOSION_UNDEFINED, which TestForExplosionInArea takes for any type. */
 export const EXPLOSION_UNDEFINED=-1;
+// CTimer's integer milliseconds, allowing for accumulated fractional physics steps.
+const gameMs=(now:number)=>Math.floor(now+1e-6);
 /** CExplosion::aExplosions: sixteen slots. AddExplosion takes the first inactive one (GetFree) and makes nothing when
  * all are active; a slot stays active until its expiry time (lifetime plus the type's own time) is reached in
  * CExplosion::Update. Positions are native. */
 export class NativeExplosionSlots {
  static readonly SIZE=16;
- private readonly active:{type:number;position:V3;expireMs:number;update?:(dt:number)=>void}[]=[];
+ private readonly active:{type:number;position:V3;expireMs:number;delayUntil?:number;update?:(dt:number)=>void}[]=[];
  clear(){this.active.length=0;}
  /** RemoveAllExplosionsInArea measures a strict 3D sphere around the original explosion. */
  removeInArea(center:V3,radius:number){
   const r=Math.fround(radius),limit=Math.fround(r*r);
   for(let i=this.active.length-1;i>=0;i--)if(nativeDistanceSquared(this.active[i].position,center)<limit)this.active.splice(i,1);
  }
- /** Keep the ongoing effects on their own slots. A removed or expired explosion
-  * cannot reignite the cleared area. New explosions start updating next frame. */
- update(nowMs:number,dt:number){
-  this.expire(nowMs);
-  this.active.forEach(slot=>slot.update?.(dt));
+ /** CExplosion::Update (Android 0x6f6a74–d0, 0x6f6d0c–e14) sweeps a Molotov
+  * once per game frame, then tests its deadline. Other effects keep their own cadence. */
+ update(nowMs:number,dt:number,gameFrameDue=true){
+  this.expire(nowMs,false);
+  // A secondary explosion added by a callback starts updating next tick.
+  for(let i=0,end=this.active.length;i<end&&i<this.active.length;i++){
+   const slot=this.active[i];
+   if(slot.type!==EXPLOSION.molotov){slot.update?.(dt);continue;}
+   if(!gameFrameDue)continue;
+   if(slot.delayUntil!==undefined){
+    if(gameMs(nowMs)>slot.delayUntil)slot.delayUntil=undefined;
+    continue;
+   }
+   slot.update?.(dt);
+   if(Math.fround(gameMs(nowMs))>=slot.expireMs&&this.active[i]===slot){
+    this.active.splice(i--,1);end--;
+   }
+  }
  }
  get count(){return this.active.length;}
- /** Update's expiry, for a time `nowMs`. */
- expire(nowMs:number){for(let i=this.active.length-1;i>=0;i--)if(nowMs>=this.active[i].expireMs)this.active.splice(i,1);}
+ /** Before a sweep, keep its slot reserved even if the deadline has passed. */
+ expire(nowMs:number,includePending=true){
+  for(let i=this.active.length-1;i>=0;i--){
+   const slot=this.active[i],molotov=slot.type===EXPLOSION.molotov;
+   if(molotov&&!includePending&&slot.update)continue;
+   if((molotov?Math.fround(gameMs(nowMs)):nowMs)>=slot.expireMs)this.active.splice(i,1);
+  }
+ }
+ hasCapacity(nowMs:number){
+  this.expire(nowMs,false);
+  return this.active.length<NativeExplosionSlots.SIZE;
+ }
  /** AddExplosion's slot: false when none is free, and the explosion is not made. */
  add(type:number,position:V3,nowMs:number,lifetimeMs=0,update?:(dt:number)=>void){
-  this.expire(nowMs);
-  if(this.active.length>=NativeExplosionSlots.SIZE)return false;
-  this.active.push({type,position:{...position},expireMs:nowMs+lifetimeMs+explosionParams(type).durationMs,update});
+  if(!this.hasCapacity(nowMs))return false;
+  const molotov=type===EXPLOSION.molotov;
+  const start=(molotov?gameMs(nowMs):nowMs)+lifetimeMs;
+  const deadline=start+explosionParams(type).durationMs;
+  this.active.push({type,position:{...position},expireMs:molotov?Math.fround(deadline):deadline,delayUntil:molotov&&lifetimeMs>0?start:undefined,update});
   return true;
  }
  /** TestForExplosionInArea: an active explosion of the type (or of any, for EXPLOSION_UNDEFINED) at a point within the

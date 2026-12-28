@@ -59,3 +59,43 @@ test('CLEAR_AREA and player protection cancel active explosions with independent
  });
  expect(result).toEqual({before:[true,true],cleared:[false,true],safe:[false,false],distantFire:true});
 });
+
+test('ordinary fires follow the horizontal range of the fixed camera and the restored player view',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>(window as any).__game.sim.player.grounded);
+ const result=await page.evaluate(async()=>{
+  const g=(window as any).__game,w=g.weapons(),r=g.missionForProfiling().runtime,c=r.game.camera;
+  const p=r.world.pedPosition(1),near={...p,x:p.x+5},far={...p,y:p.y+85};
+  const light=(at:typeof p)=>{
+   if(!w.fires.startFire(at,60000,0,{nowMs:w.nowMs,random:()=>0}))throw Error('Could not start world fire');
+  };
+  const advance=async()=>{
+   // A level-one fire beyond 60 m can take two 30 Hz updates to go out.
+   const start=w.nowMs;
+   while(w.nowMs-start<150)await new Promise(requestAnimationFrame);
+  };
+  const sample=()=>[near,far].map(at=>w.fires.numFiresInRange(at,1));
+  // The far fire is directly below the camera but outside even its 3D range.
+  c.setCamPositionForFixedMode({...far,z:far.z+75},{x:0,y:0,z:0});
+  c.takeControlNoEntity(p,2,2);
+  await advance();
+  const source=r.world.activeCameraSource();
+  light(near);light(far);
+  const initial=sample();
+  await advance();
+  const fixed=sample();
+  c.restoreWithJumpCut(r.world.playerCameraState());
+  await advance();
+  light(near);
+  await advance();
+  return {initial,fixed,restored:sample(),offset:source.y-p.y,height:source.z-p.z};
+ });
+ expect(result.offset).toBeCloseTo(85,3);
+ expect(result.height).toBeCloseTo(75,3);
+ expect(result.initial).toEqual([1,1]);
+ expect(result.fixed).toEqual([0,1]);
+ expect(result.restored).toEqual([1,0]);
+});

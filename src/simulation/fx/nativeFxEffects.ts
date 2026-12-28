@@ -49,7 +49,7 @@ export class NativeFxEffects {
  explosion(type:number,position:FxVec){
   const name=type===EXPLOSION.molotov?'explosion_molotov':type===EXPLOSION.car||type===EXPLOSION.quickCar?'explosion_medium':type===EXPLOSION.boat||type===EXPLOSION.aircraft||type===EXPLOSION.tankFire?'explosion_large':type===EXPLOSION.rcVehicle?'explosion_tiny':type===EXPLOSION.mine||type===EXPLOSION.object?undefined:'explosion_small';
   if(!name)return undefined;
-  this.fx.create(name,position)?.playAndKill();return name;
+  return this.fx.create(name,position)?.playAndKill().name;
  }
  /** CExplosion::Update: car/boat/aircraft explosions throw up to four "explosion_fuel_car" bursts along their fuel
   * directions during the first 200 ms. Returns the fuel state to step. */

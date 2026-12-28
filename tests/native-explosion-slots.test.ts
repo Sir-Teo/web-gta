@@ -44,8 +44,55 @@ test('area cleanup removes only slots strictly inside the 3D sphere and cancels 
  }
  slots.removeInArea({x:0,y:0,z:0},5);
  expect(slots.count).toBe(2);
- slots.update(2999,1/30);slots.update(3000,1/30);
- expect(calls).toEqual([4,4.01]);expect(slots.count).toBe(0);
+ slots.update(2999,1/30);
+ expect(calls).toEqual([4,4.01]);
+ // CExplosion::Update performs its last Molotov sweep before releasing the slot.
+ slots.update(3000,1/30);
+ expect(calls).toEqual([4,4.01,4,4.01]);expect(slots.count).toBe(0);
+});
+
+test('Molotov ignition sweeps once per game frame through the 3000 ms boundary',()=>{
+ const slots=new NativeExplosionSlots(),position={x:0,y:0,z:0};
+ let clock=0,sweeps=0,ordinary=0;
+ slots.add(EXPLOSION.molotov,position,clock,0,()=>sweeps++);
+ slots.add(EXPLOSION.aircraft,position,clock,0,()=>ordinary++);
+ for(let tick=1;tick<=180;tick++){
+  clock+=1000/60;
+  slots.update(clock,1/60,tick%2===0);
+  expect(sweeps).toBe(Math.floor(tick/2));
+  if(tick===2)expect(ordinary).toBe(2);
+ }
+ expect(slots.inArea(EXPLOSION.molotov,position,position)).toBe(false);
+ slots.update(3050,1/60);
+ expect(sweeps).toBe(90);
+});
+
+test('capacity checks cannot discard a pending last Molotov sweep on an intermediate physics step',()=>{
+ const slots=new NativeExplosionSlots(),position={x:0,y:0,z:0};
+ let calls=0;
+ for(let i=0;i<NativeExplosionSlots.SIZE;i++)slots.add(EXPLOSION.molotov,position,0,0,()=>calls++);
+ slots.update(3001,1/60,false);
+ expect(slots.hasCapacity(3001)).toBe(false);
+ expect(slots.add(EXPLOSION.grenade,position,3001)).toBe(false);
+ expect(calls).toBe(0);
+ slots.update(3018,1/60,true);
+ expect(calls).toBe(NativeExplosionSlots.SIZE);
+ expect(slots.hasCapacity(3018)).toBe(true);
+});
+
+test('a delayed Molotov spends the first frame past its delay arming, with 3000 ms added to its deadline',()=>{
+ const slots=new NativeExplosionSlots(),position={x:0,y:0,z:0};
+ let calls=0;
+ slots.add(EXPLOSION.molotov,position,25,100,()=>calls++);
+ for(const now of [75,125,158])slots.update(now,1/30);
+ expect(calls).toBe(0);
+ slots.update(191,1/30);
+ expect(calls).toBe(1);
+ slots.update(3124,1/30);
+ expect(slots.count).toBe(1);
+ slots.update(3125,1/30);
+ expect(calls).toBe(3);
+ expect(slots.count).toBe(0);
 });
 
 test('a secondary explosion starts updating on the next tick and clearing releases every slot',()=>{
