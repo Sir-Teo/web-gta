@@ -36,16 +36,13 @@ async function readWorldResponse<T>(url:URL,signal:AbortSignal|undefined,cache:R
    const response=await fetch(url,{signal,cache});
    if(attempt===2||![408,429,500,502,503,504].includes(response.status))return await read(response);
    await response.body?.cancel();
-  }catch(error){if(signal?.aborted||error instanceof AssetFormatError||attempt===2)throw error;}
+  }catch(error){if(signal?.aborted||error instanceof AssetFormatError||error instanceof WorldDownloadError||attempt===2)throw error;}
   await new Promise<void>((resolve,reject)=>{
    const abort=()=>{clearTimeout(timer);reject(signal!.reason);};
    const timer=setTimeout(()=>{signal?.removeEventListener('abort',abort);resolve();},attempt===0?250:1000);
    signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
   });
  }
-}
-function fetchWorldResource(url:URL,signal?:AbortSignal,cache:RequestCache='default'){
- return readWorldResponse(url,signal,cache,response=>response);
 }
 /** Small loose tables start independently of the IMG directory. Read
  * their bodies inside the retry loop so a broken stream is retried too. */
@@ -63,9 +60,10 @@ export async function readWorldManifest(base:URL,signal?:AbortSignal):Promise<St
  const url=new URL('manifest.json',base),guard=stallGuard(signal);
  let bytes:Uint8Array<ArrayBuffer>;
  try{
-  const response=await fetchWorldResource(url,guard.signal,'no-cache');
-  requireAsset(response.ok&&response.body,'World manifest download failed.');
-  bytes=await collect(response.body!,16*1024*1024,guard.alive);
+  bytes=await readWorldResponse(url,guard.signal,'no-cache',response=>{
+   requireAsset(response.ok&&response.body,'World manifest download failed.');
+   return collect(response.body!,16*1024*1024,guard.alive);
+  });
  }catch(error){
   if(signal?.aborted||error instanceof AssetFormatError)throw error;
   const message=guard.signal.aborted?'World manifest download stalled':'World manifest download failed';
@@ -175,16 +173,16 @@ async function fetchHere(url:URL,resource:{bytes:number;sha256:string},signal?:A
  for(const mode of modes){
   const guard=stallGuard(signal);let bytes:Uint8Array<ArrayBuffer>;
   try{
-   let response:Response;
-   try{response=await fetchWorldResource(url,guard.signal,mode);}
-   catch(error){if(signal?.aborted)throw error;throw new WorldDownloadError(`World content download failed: ${url.pathname}`,{cause:error});}
-   // A file the server does not have is the archive's fault, like bytes that do not decode; any other refusal is
-   // the connection's.
-   if(!response.ok&&response.status!==404)throw new WorldDownloadError(`World content download failed (${response.status}): ${url.pathname}`);
-   requireAsset(response.ok&&response.body,`World content download failed: ${url.pathname}`);
-   const body=gzip?response.body!.pipeThrough(new DecompressionStream('gzip')):response.body!;
-   try{bytes=await collect(body,resource.bytes,guard.alive);}
-   catch(error){if(signal?.aborted||error instanceof AssetFormatError)throw error;throw new WorldDownloadError(`World content download broke off: ${url.pathname}`,{cause:error});}
+   // Fetch resolves at the headers. Read the whole body within the same three-attempt budget.
+   bytes=await readWorldResponse(url,guard.signal,mode,response=>{
+    if(!response.ok&&response.status!==404)throw new WorldDownloadError(`World content download failed (${response.status}): ${url.pathname}`);
+    requireAsset(response.ok&&response.body,`World content download failed: ${url.pathname}`);
+    const body=gzip?response.body!.pipeThrough(new DecompressionStream('gzip')):response.body!;
+    return collect(body,resource.bytes,guard.alive);
+   });
+  }catch(error){
+   if(signal?.aborted||error instanceof AssetFormatError||error instanceof WorldDownloadError)throw error;
+   throw new WorldDownloadError(`World content download failed: ${url.pathname}`,{cause:error});
   }finally{guard.done();}
   requireAsset(bytes.length===resource.bytes,'Incomplete static world resource.');
   if(await sha256Hex(bytes)===resource.sha256){
