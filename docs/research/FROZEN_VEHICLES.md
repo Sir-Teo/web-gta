@@ -33,11 +33,40 @@ timing and the complete command-specific flag lifetimes are not established here
 
 Consequently **both freeze adapters are authored/partial**, replacing their earlier blanket
 fidelity classification. The Rapier body constraint is not a complete CPhysical flag model.
-The separate collision-loading switch of 0574, complete frozen engine/component behavior, native
-contact/force scheduling, every attachment/playback interaction and tiny solver-derived
-velocity differences remain incomplete or unverified. This change establishes the browser's
-motion hold and retained collision; it does not establish complete PC or iOS freeze parity.
+The Android traces below resolve the two commands' streaming and speed differences.
+Exact contact scheduling, engine behavior and every combination of vehicle flags
+remain outside this comparison.
 Reference identities are recorded in [BUILDING_MODEL_SWAPS.md](BUILDING_MODEL_SWAPS.md).
+
+## Android 2.11.311 checks
+
+[Both commands](../../artifacts/apk-checks/vehicle-freeze/native/README.md)
+suppress remote collision and placement requests from that mission vehicle.
+They leave already resident collision available. Switching 0519 on clears the
+collision record except on a SIMPLE vehicle, then clears linear and angular
+speed. Switching 0574 off clears the rest counter even when the body is
+already free. [099A](../../artifacts/apk-checks/vehicle-freeze/native/collision.md)
+independently controls collision and gravity.
+
+[Vehicle and seated ped stop checks](../../artifacts/apk-checks/vehicle-freeze/host/movement.log)
+read physical travel at offset 0x120. The game compares it with 0.01 times
+the shorter of the current and previous timer steps for a vehicle, or the
+current step for a seated ped. The browser sums displacement vectors from
+both fixed physics steps and publishes their length once per game frame.
+A speed write changes the speed query immediately. A teleport or deck
+placement contributes no travel to that measurement.
+
+[Recording interpolation](../../artifacts/apk-checks/vehicle-freeze/motion/README.md)
+precedes deck placement. The automobile and bike collision checks also
+clear travel after interpolation. The boat and train keep the base behavior.
+When a load detaches under a freeze or direct recording, it loses its deck
+speed. An ordinary release inherits the carrier's linear velocity plus the
+requested push and retains the last deck angular velocity. With the turn flag
+set, the push also applies torque about the child's centre of mass.
+[All twelve 0684 sites](../../artifacts/apk-checks/vehicle-attachment/native/README.md)
+in each bank pass zero push and disable the turn flag. A
+[controlled test](../../tests/browser/script-detach-motion.spec.ts)
+uses a pitched impulse on a west-facing truck to check both paths.
 
 ## Speed between commands and physics
 
@@ -57,7 +86,7 @@ same-frame speed reads and releases, repeated freezes, and the held pose after p
 
 ## Checks
 
-Five unit checks use real Rapier bodies to verify held poses under gravity, solid ray/physical
+[Unit tests](../../tests/frozen-vehicle.test.ts) use real Rapier bodies to verify held poses under gravity, solid ray/physical
 contacts, release to dynamic motion, repeated toggles, playback/attachment ownership, independent
 collision disabling and explicit teleports. The browser executes SYN1's original 0519 instruction
 at SCM 1551265 (local 386, true) against a car, bike, boat and helicopter. Their collisions remain

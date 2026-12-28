@@ -12,14 +12,18 @@ test('script damage flags and attacker queries reach live car, bike, boat and ai
   await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),h,{timeout:60000});
   await page.evaluate(h=>{const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;w.freezeVehiclePosition(h,true);w.setVehicleCanBeDamaged(h,false);},h);
   await page.waitForTimeout(600);await expect.poll(()=>page.evaluate(h=>(window as any).__game.missionForProfiling().vehicles.entity(h).car.body.isEnabled(),h),{timeout:10000}).toBe(true);
-  const read=()=>page.evaluate(h=>{const w=(window as any).__game.missionForProfiling().runtime.world;return{health:w.vehicleHealth(h),weapon:w.vehicleLastWeaponDamage(h),player:w.vehicleWasDamagedByPed(h,1)};},h);
+  // The M4 skill (stat 78) must also remain unchanged during both protected shots.
+  const read=()=>page.evaluate(h=>{
+   const {world:w,game}=(window as any).__game.missionForProfiling().runtime;
+   return {health:w.vehicleHealth(h),weapon:w.vehicleLastWeaponDamage(h),player:w.vehicleWasDamagedByPed(h,1),skill:game.stats.get(78)};
+  },h);
   const shoot=async()=>{await page.waitForTimeout(250);return page.evaluate(h=>{const g=(window as any).__game,v=g.missionForProfiling().vehicles.entity(h),p=v.car.body.collider(0).translation();return g.fireAt(p.x,p.y,p.z);},h);};
   const initial=await read();expect(initial.weapon).toBe(-1);expect(initial.player).toBe(false);
   expect(await shoot()).toBe(true);expect(await read()).toEqual(initial);
   await page.evaluate(h=>{const w=(window as any).__game.missionForProfiling().runtime.world;w.setVehicleCanBeDamaged(h,true);w.setVehicleProofs(h,{bullet:true,fire:false,explosion:false,collision:false,melee:false});},h);
   expect(await shoot()).toBe(true);expect(await read()).toEqual(initial);
   await page.evaluate(h=>{const w=(window as any).__game.missionForProfiling().runtime.world;w.setVehicleProofs(h,{bullet:false,fire:false,explosion:false,collision:false,melee:false});w.setVehicleOnlyDamagedByPlayer(h,true);},h);
-  await expect.poll(async()=>{expect(await shoot()).toBe(true);return(await read()).health;},{timeout:8000,message:`model ${model} accepts a live round after its proofs clear`}).toBeLessThan(initial.health);const hit=await read();expect(hit.weapon).toBe(31);expect(hit.player).toBe(true);
+  await expect.poll(async()=>{expect(await shoot()).toBe(true);return(await read()).health;},{timeout:8000,message:`model ${model} accepts a live round after its proofs clear`}).toBeLessThan(initial.health);const hit=await read();expect(hit.weapon).toBe(31);expect(hit.player).toBe(true);expect(hit.skill).toBeGreaterThan(initial.skill);
   await page.evaluate(h=>{const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;w.clearVehicleLastDamageEntity(h);w.clearCarLastWeaponDamage(h);m.vehicles.delete(h);},h);
  }
  await page.evaluate(()=>{(window as any).__game.missionForProfiling().runtime.world.freezePedPosition(1,false);});expect(errors).toEqual([]);

@@ -163,9 +163,11 @@ export function startPlaybackRecordedCar(host:CarRecordingPlaybackHost,handle:nu
 /** SaveOrRetrieveDataForThisFrame 0x45A610, once per CWorld::Process. `timeSpanMs` is CTimer::GetTimeInMS() -
  * m_snPPPPreviousTimeInMilliseconds, the last four frames, hence the quarter. Each playback not using car AI runs its
  * clock on by that times PlaybackSpeed, finds the frame for the clock, puts the car on it and moves it toward the next;
- * on the last frame a looped playback starts over (the car is not moved that frame) and any other stops. */
+ * on the last frame a looped playback starts over (the car is not moved that frame) and any other stops.
+ * Returns whether any playback wrote a matrix, so the host can sync its collision shapes once. */
 export function saveOrRetrieveDataForThisFrame(host:CarRecordingPlaybackHost,timeSpanMs:number,replayPlayback=false){
- if(replayPlayback)return;
+ if(replayPlayback)return false;
+ let moved=false;
  host.recordings.playbacks.forEach((playback,slot)=>{
   if(!playback||host.recordings.playbacks[slot]!==playback)return;
   const vehicle=host.vehicle(playback.vehicle);
@@ -194,10 +196,15 @@ export function saveOrRetrieveDataForThisFrame(host:CarRecordingPlaybackHost,tim
    vehicle.setMatrix(lerpMatrix(restoreInfoForMatrix(frame),restoreInfoForMatrix(next),blend));
    vehicle.setMoveSpeed(lerp(frame.velocity,next.velocity,blend));
    restoreRecordingControls(vehicle,frame);
+   moved=true;
    vehicle.onPlaybackMoved?.();
+   // After interpolation and train projection the APK calls the vehicle's
+   // ProcessControlCollisionCheck(false) override (409f18–24).
+   vehicle.processControlCollisionCheck?.();
   }else if(playback.looped){playback.runningTime=0;playback.index=0;}
   else stopPlaybackWithIndex(host,slot);
  });
+ return moved;
 }
 /** iOS SkipInPlaybackRecordedCar (0x1001c65d4): move the cursor and clock by signed planar distance.
  * A zero distance takes the backward branch, which can move to frame 1. AI also applies the destination frame. */

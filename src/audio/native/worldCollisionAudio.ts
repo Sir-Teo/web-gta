@@ -1,6 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Quaternion,Vector3} from 'three';
-import type {WorldCar} from '../../simulation/WorldCar';
 import {nativeCollisionSurface} from '../../simulation/nativeWheelSurface';
 import type {NativeCollisionSource} from '../../simulation/nativeCollision';
 import type {NativeCollider} from './NativeCollisionAudio';
@@ -9,7 +8,7 @@ import type {NativeVec} from './NativeSound';
 type V3={x:number;y:number;z:number};
 const native=(v:V3):NativeVec=>({x:v.x,y:-v.z,z:v.y});
 /** A car as CAECollisionAudioEntity sees it: SURFACE_CAR with move and turn speeds in native units per frame. */
-export function carCollider(car:WorldCar):NativeCollider{
+export function carCollider(car:{car:{body:RAPIER.RigidBody}}):NativeCollider{
  const body=car.car.body,q=body.rotation(),v=body.linvel(),w=body.angvel(),up=new Vector3(0,1,0).applyQuaternion(new Quaternion(q.x,q.y,q.z,q.w));
  return {key:car,surface:SURFACE.car,vehicle:{up:native(up),moveSpeed:native({x:v.x/50,y:v.y/50,z:v.z/50}),turnSpeed:native({x:w.x/50,y:w.y/50,z:w.z/50})}};
 }

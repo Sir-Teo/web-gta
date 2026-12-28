@@ -50,7 +50,7 @@ for (const { id, name, moving, last = false } of [
       hand.x += x * Math.max(0, .3 - ahead);
       hand.z += z * Math.max(0, .3 - ahead);
       const actual = spawned.at(-1)?.position;
-      g.throwSample = { heldMs: w.throwing.heldMs, force: w.lastThrowForce, projectiles: spawned.length, speed,
+      g.throwSample = { clip, heldMs: w.throwing.heldMs, force: w.lastThrowForce, projectiles: spawned.length, speed,
         expectedY: hand.y - feet.y, actualY: actual ? actual.y - feet.y : null,
         error: actual ? Math.hypot(actual.x - hand.x, actual.y - hand.y, actual.z - hand.z) : null };
       return result;
@@ -70,6 +70,7 @@ for (const { id, name, moving, last = false } of [
   try {
     await page.waitForFunction(() => (window as any).__game.throwHandoff.release !== null);
     const shot = await page.evaluate(() => (window as any).__game.throwSample);
+    expect(shot.clip).toBe('weapon_throw');
     expect.soft(shot.heldMs, JSON.stringify(shot)).toBeGreaterThan(350);
     expect.soft(shot.force).toBeGreaterThan(.65);
     expect(shot.projectiles).toBe(1);
@@ -197,11 +198,12 @@ test('an immediate task clear cancels a grenade windup before it spends ammuniti
     };
     w.launchThrown = function (...args: unknown[]) {
       record.launches++;
+      const clip = view.reactionName;
       const result = launch.apply(this, args);
       const projectile = this.projectiles.findLast((shot: { weapon: number }) => shot.weapon === 16);
       queueMicrotask(() => {
         world.clearPedTasksImmediately(1);
-        g.scriptedThrowReleased = { stillInWorld: !!projectile && w.projectiles.includes(projectile), recoveryEnded: w.throwing === null,
+        g.scriptedThrowReleased = { clip, stillInWorld: !!projectile && w.projectiles.includes(projectile), recoveryEnded: w.throwing === null,
           roundsSpent: record.ammo - ammo.clip - ammo.reserve };
       });
       return result;
@@ -220,7 +222,7 @@ test('an immediate task clear cancels a grenade windup before it spends ammuniti
   expect(result).toEqual({ before: 'weapon_start_throw', after: '', launches: 0, roundsSpent: 0 });
   await page.keyboard.press('ControlLeft');
   await page.waitForFunction(() => (window as any).__game.scriptedThrowReleased);
-  expect(await page.evaluate(() => (window as any).__game.scriptedThrowReleased)).toEqual({ stillInWorld: true, recoveryEnded: true, roundsSpent: 1 });
+  expect(await page.evaluate(() => (window as any).__game.scriptedThrowReleased)).toEqual({ clip: 'weapon_throwu', stillInWorld: true, recoveryEnded: true, roundsSpent: 1 });
 });
 
 for (const { name, phase, lead, rounds } of [
@@ -288,8 +290,10 @@ for (const { name, phase, lead, rounds } of [
       return launch.apply(this, args);
     };
   }, { trainer, phase, lead });
-  await page.keyboard.press('ControlLeft');
+  // Keep the overarm throw selected while injecting the hit at its loop 2 marker.
+  await page.keyboard.down('ControlLeft');
   await page.waitForFunction(() => (window as any).__game.throwUnderHit.hitClip === 'hitb_1');
+  await page.keyboard.up('ControlLeft');
   await page.screenshot({ path: testInfo.outputPath('boxing-hit-during-throw.png') });
   await page.waitForFunction(() => (window as any).__game.weapons().throwing === null);
   const result = await page.evaluate(() => {

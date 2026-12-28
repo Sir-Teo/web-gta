@@ -11,14 +11,18 @@
 .status-numbers{display:flex;flex-direction:column;align-items:flex-end}/* CHud::DrawClock and DrawMoney: pricedown, edge 2 in black; light gray clock, green money or red debt. */.game-time{font-size:29px;letter-spacing:2px;line-height:1.1;color:rgb(225,225,225);-webkit-text-stroke:2px #000;paint-order:stroke fill}.cash{font-size:31px;letter-spacing:1px;color:rgb(54,104,44);-webkit-text-stroke:2px #000;paint-order:stroke fill;margin-top:6px}.cash.negative{color:rgb(180,25,29)}.bars{display:flex;gap:5px;margin-top:7px}/* CSprite2d::DrawBarChart: the colour, half of it behind, and a black border; HUD red health, light gray armour. */.health-bar{height:13px;border:3px solid #000;width:78px;background:rgb(90,12,14)}.health-bar i{display:block;width:100%;height:100%;background:rgb(180,25,29)}.breath-bar{height:13px;border:3px solid #000;width:78px;background:rgb(86,101,120)}.breath-bar i{display:block;width:100%;height:100%;background:rgb(172,203,241)}.armour-bar{height:13px;border:3px solid #000;width:78px;background:rgb(112,112,112)}.armour-bar i{display:block;width:0;height:100%;background:rgb(225,225,225)}.weapon{width:55px;height:67px;margin-top:1px}
 
 .screen-fade{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:1}
-/* Render2dStuff draws CHud::Draw's layer, DoFade covers it, then CHud::DrawAfterFade draws the area name, subtitles,
- * mission title, the after-fade odd-job message and script text over the fade. The menus stay over everything. */
+/* DoFade covers CHud::Draw. The script chooses which pass draws its subtitle.
+ * Loading and terrain notices share the prompt but remain above the fade. */
 .location,.prompt,.mission-title,.oddjob-title.after-fade,.script-text.after-fade{z-index:2}.menu-backdrop{z-index:3}
+.prompt.script-subtitle.before-fade{z-index:0}
+.white-middle .prompt.script-subtitle,.prompt.script-subtitle.subtitle-suppressed{visibility:hidden}
 .script-text{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 /* GetScreenRect with m_fScreenReductionPercentage 30: the top bar ends 22 lines (of 448) short of 15% of the screen, the bottom one begins 14 lines past it. */
 .widescreen{--cinema-top:calc(15 * var(--screen-h) / 100 - 22 / 448 * var(--screen-h))}
 .widescreen-border{position:absolute;left:0;right:0;background:#000;pointer-events:none}.widescreen-border.top{top:0;height:var(--cinema-top)}.widescreen-border.bottom{bottom:0;height:calc(calc(15 * var(--screen-h) / 100) + 14 / 448 * var(--screen-h))}.widescreen-border[hidden]{display:none}
 .script-hud-off .status,.script-hud-off .bars,.script-hud-off .wanted-status{visibility:hidden}
+/* Let existing name fades finish behind the lesson and results text. */
+.school-menu :is(.location,.vehicle-name){visibility:hidden}
 .widescreen .status,.widescreen .bars,.widescreen .wanted-status,.widescreen .vehicle-name,.widescreen .location,.widescreen .native-navigation,.widescreen .weapon-crosshair,.widescreen .radar-altimeter,.widescreen .radar-altimeter-mark,.widescreen .onboarding,.widescreen .flight-instruments{visibility:hidden}
 /* CHud::DrawTripSkip over the 640 x 448 frame: the icon from (54, 448-189) to (118, 448-125), the label centred on
    x = 86 at y = 448-127, FONT_MENU at 0.3 by 0.7, light grey with a one-pixel black edge. */
@@ -43,7 +47,7 @@
 .vehicle-name{position:absolute;right:5%;top:calc(100% - 104 / 448 * 100%);font-family:'Arial Black',Arial,sans-serif;font-weight:900;font-size:calc(16 * 1.5 / 448 * var(--hud-h,var(--screen-h)));line-height:1;color:rgb(54,104,44);-webkit-text-stroke:2px #000;paint-order:stroke fill;text-shadow:2px 2px 0 #000;white-space:nowrap;pointer-events:none}
 .garage-message{position:absolute;left:50%;top:calc(155 / 448 * var(--screen-h));transform:translateX(-50%);text-align:center;font-family:'Arial Black',Arial,sans-serif;font-weight:900;font-size:calc(16 * 1.4 / 448 * var(--hud-h,var(--screen-h)));line-height:1;letter-spacing:-.02em;color:rgb(172,203,241);-webkit-text-stroke:2px #000;paint-order:stroke fill;text-shadow:2px 2px 0 #000;white-space:pre-line;width:max-content;max-width:calc(100vw - 230 / 640 * 100vw);pointer-events:none}.garage-message[hidden]{display:none}
 .prompt{position:absolute;left:50%;bottom:13%;transform:translateX(-50%);text-align:center;font-weight:bold;font-size:16px;letter-spacing:.2px;color:#eee8d0;text-shadow:2px 2px 0 #171b16,-1px -1px #171b16;white-space:pre-line;width:max-content;max-width:min(640px,80vw)}
-.onboarding{position:absolute;bottom:2.4%;left:50%;transform:translateX(-50%);font-size:11px;color:#e1dcc6;text-shadow:1px 1px #161a15;white-space:nowrap;opacity:.85;transition:opacity 2s}.onboarding span{font-weight:bold;font-size:10px;letter-spacing:.4px}.onboarding b{margin:0 8px;color:#d8ca93}.playing-long .onboarding,.in-vehicle .onboarding{opacity:0}
+.onboarding{position:absolute;bottom:2.4%;left:50%;transform:translateX(-50%);font-size:11px;color:#e1dcc6;text-shadow:1px 1px #161a15;white-space:nowrap;opacity:.85;transition:opacity 2s}.onboarding span{font-weight:bold;font-size:10px;letter-spacing:.4px}.onboarding b{margin:0 8px;color:#d8ca93}.playing-long .onboarding{opacity:0}.in-vehicle .onboarding{display:none}
 .menu-backdrop {
   position: absolute;
   inset: 0;
@@ -89,6 +93,9 @@
 .checkpoint-menu .menu-options button { min-height: 44px; }
 .checkpoint-menu .checkpoint-slots:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 12px; }
 .checkpoint-menu .checkpoint-slots button { display: grid; align-content: center; gap: 2px; }
+.checkpoint-menu .checkpoint-slots .campaign-autosave {
+  grid-column: 1 / -1; grid-auto-flow: column; justify-content: space-between; align-items: center; gap: 12px; min-height: 44px;
+}
 .checkpoint-menu .checkpoint-slots small { color: #c4d2bb; font-size: .8rem; }
 .checkpoint-menu [data-checkpoint-save] { color: var(--menu-accent); }
 /* Keep the last slot and Back on screen together on short landscape phones.
@@ -102,6 +109,12 @@
   .checkpoint-menu p { margin: 7px 0 12px; }
   .checkpoint-menu .checkpoint-slots:not([hidden]) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .checkpoint-menu .checkpoint-slots button { min-height: 54px; overflow-wrap: anywhere; }
+}
+@media (orientation: landscape) and (min-width: 500px) and (max-height: 350px) {
+  .checkpoint-menu:has(.campaign-autosave):has(.checkpoint-slots:not([hidden])) {
+    padding-block: 6px;
+  }
+  .checkpoint-menu:has(.campaign-autosave) p { margin-block: 3px 6px; }
 }
 .menu input:is([type="range"], [type="checkbox"]) { accent-color: var(--menu-accent); }
 .menu h1 {
@@ -281,7 +294,38 @@
 
 .arsenal-grid{display:block;columns:210px 5;column-gap:20px}.arsenal-grid>section{break-inside:avoid;display:flow-root;margin-bottom:16px}
 
-.arsenal-grid button{padding:8px 12px}.arsenal-grid h3{margin:10px 0}.weapon-crosshair>i{display:none}.weapon-crosshair.native-site{border:0;border-radius:0;box-shadow:none;display:grid;grid-template:1fr 1fr/1fr 1fr}.weapon-crosshair.native-rocket{left:50%;top:50%;width:calc(88 * 100vw / 640);height:calc(88 * var(--screen-h) / 448);border:0;border-radius:0;box-shadow:none;display:grid;grid-template:24fr 40fr 24fr/24fr 40fr 24fr}.weapon-crosshair.native-rocket>i:nth-child(1){grid-area:1/1}.weapon-crosshair.native-rocket>i:nth-child(2){grid-area:1/3}.weapon-crosshair.native-rocket>i:nth-child(3){grid-area:3/1}.weapon-crosshair.native-rocket>i:nth-child(4){grid-area:3/3}.weapon-crosshair.native-scope{left:50%;top:50%;width:calc(420 * 100vw / 640);height:calc(420 * var(--screen-h) / 448);border:0;border-radius:0;box-shadow:none;display:grid;grid-template:1fr 1fr/1fr 1fr}.weapon-crosshair.native-scope.camera{width:calc(512 * 100vw / 640);height:calc(384 * var(--screen-h) / 448)}.weapon-crosshair:is(.native-scope,.native-site,.native-rocket)>i{display:block;background:var(--scope-image) 0 0/100% 100% no-repeat}.weapon-crosshair:is(.native-scope,.native-site,.native-rocket)>i:nth-child(2){transform:scaleX(-1)}.weapon-crosshair:is(.native-scope,.native-site,.native-rocket)>i:nth-child(3){transform:scaleY(-1)}.weapon-crosshair:is(.native-scope,.native-site,.native-rocket)>i:nth-child(4){transform:scale(-1)}.weapon-crosshair.site{left:50%;top:50%;width:calc(88 * 100vw / 640);height:calc(88 * var(--screen-h) / 448);border:0;border-radius:0;box-shadow:none;background:linear-gradient(#fffc,#fffc) center/2px 100% no-repeat,linear-gradient(#fffc,#fffc) center/100% 2px no-repeat;opacity:.6}.weapon-crosshair.scope:before{content:"";position:absolute;top:0;left:50%;height:100%;width:1px;background:#111}
+.arsenal-grid button{padding:8px 12px}.arsenal-grid h3{margin:10px 0}.weapon-crosshair>i{display:none}.weapon-crosshair.native-site{border:0;border-radius:0;box-shadow:none;display:grid;grid-template:1fr 1fr/1fr 1fr}
+/* Android CHud::DrawCrossHairs 0x510fe8–511070, 0x5112d8–588.
+   Each mirrored sprite is square. Only the launcher gap scales independently. */
+.weapon-crosshair:is(.native-rocket,.native-scope){
+ --short-side:min(100vw,var(--screen-h));
+ left:50%;top:50%;border:0;border-radius:0;box-shadow:none;display:grid
+}
+.weapon-crosshair.native-rocket{
+ --corner:calc(.04 * var(--short-side));
+ width:max-content;height:max-content;
+ grid-template:var(--corner) calc(40 * var(--screen-h) / 448) var(--corner) / var(--corner) calc(40 * 100vw / 640) var(--corner)
+}
+.weapon-crosshair.native-rocket>i:nth-child(1){grid-area:1/1}
+.weapon-crosshair.native-rocket>i:nth-child(2){grid-area:1/3}
+.weapon-crosshair.native-rocket>i:nth-child(3){grid-area:3/1}
+.weapon-crosshair.native-rocket>i:nth-child(4){grid-area:3/3}
+.weapon-crosshair.native-scope{
+ --lens:calc(.8 * var(--short-side));
+ width:var(--lens);height:var(--lens);grid-template:1fr 1fr/1fr 1fr
+}
+.weapon-crosshair.native-scope.camera{--lens:calc(.55 * var(--short-side))}
+/* Mode 7 draws four opaque rectangles under the raster, overlapping by one pixel. */
+.weapon-crosshair.native-scope:not(.camera)::before{
+ content:"";position:absolute;inset:1px;box-shadow:0 0 0 100vmax #000
+}
+.weapon-crosshair:is(.native-rocket,.native-scope)[hidden]{display:none}
+.weapon-crosshair:is(.native-scope,.native-site,.native-rocket)>i{display:block;background:var(--scope-image) 0 0/100% 100% no-repeat}.weapon-crosshair:is(.native-scope,.native-site,.native-rocket)>i:nth-child(2){transform:scaleX(-1)}.weapon-crosshair:is(.native-scope,.native-site,.native-rocket)>i:nth-child(3){transform:scaleY(-1)}.weapon-crosshair:is(.native-scope,.native-site,.native-rocket)>i:nth-child(4){transform:scale(-1)}.weapon-crosshair.site{left:50%;top:50%;width:calc(88 * 100vw / 640);height:calc(88 * var(--screen-h) / 448);border:0;border-radius:0;box-shadow:none;background:linear-gradient(#fffc,#fffc) center/2px 100% no-repeat,linear-gradient(#fffc,#fffc) center/100% 2px no-repeat;opacity:.6}.weapon-crosshair.scope:before{content:"";position:absolute;top:0;left:50%;height:100%;width:1px;background:#111}
+/* RenderOneXLUSprite 0x5f4b0c–54 uses the UV range 0.0125 to 1 before mirroring. */
+.weapon-crosshair:is(.native-scope,.native-rocket)>i{
+ background-size:calc(100% / .9875) calc(100% / .9875);background-position:right bottom
+}
+
 
 
 .wanted-status{position:absolute;right:28px;top:175px;text-align:right;color:#f4da78;text-shadow:1px 2px 2px #000;pointer-events:none}.wanted-stars{display:block;letter-spacing:3px;font-size:25px}.wanted-stars b{font-weight:inherit;color:#f4da78}.wanted-stars i{font-style:normal;color:#1b1b1b;-webkit-text-stroke:1px #6d6d6d}.wanted-status small{display:block;color:#eee8d3;font:11px/1.6 sans-serif}.wanted-status.searching .wanted-stars{color:#b4c8df}.wanted-status[hidden]{display:none}
@@ -426,6 +470,11 @@ html.touch{touch-action:pan-x pan-y}.touch .game-ui{-webkit-user-select:none;-we
 /* A phone's help text, which names the touch buttons, sized for the screen's height as the subtitles are, rather than
    the narrow window's 11 pixels: 14 on a phone held sideways, 16 on an iPad. */
 .touch .help-box{font-size:clamp(13px,calc(3.6 * var(--screen-h) / 100),16px)}
+/* The fitting room close-up puts CJ's face under the regular touch prompt.
+   Keep confirmation help below the item and price, clear of the pose. */
+@media (orientation:landscape){
+ .touch .help-box.fitting-room{left:max(8vw,env(safe-area-inset-left));top:auto;bottom:max(calc(.06 * var(--screen-h)),env(safe-area-inset-bottom));box-sizing:border-box;max-width:32vw;text-wrap:balance}
+}
 .touch .radar-altimeter{left:max(4px,env(safe-area-inset-left));width:6px;top:var(--touch-radar-top);bottom:auto;height:var(--touch-radar)}
 .touch .radar-altimeter-mark{left:max(1px,env(safe-area-inset-left));width:12px;bottom:calc(var(--screen-h) - var(--touch-radar-top) - var(--touch-radar) + var(--height) / 76 * var(--touch-radar) - 1px)}
 /* Leave the road and rider visible while steering is undecided. */
@@ -493,6 +542,24 @@ html.touch{touch-action:pan-x pan-y}.touch .game-ui{-webkit-user-select:none;-we
 .touch .script-menus{z-index:4}.touch .script-menu-box,.touch .script-menu-text,.touch .script-menu-cell{pointer-events:auto;cursor:pointer;touch-action:none}
 .touch-controls[data-menu=on] .touch-context{right:auto;top:auto;left:max(12px,env(safe-area-inset-left));bottom:max(12px,env(safe-area-inset-bottom));flex-wrap:wrap;max-width:45vw}
 .touch-controls[data-mode=vehicle][data-activity] :is(.touch-stick-zone,.touch-look,.touch-button.camera){display:none}
+.touch-controls[data-activity=casino] :is(.touch-stick-zone,.touch-look,.touch-button.camera){display:none}
+/* The radar is hidden at the tables. Keep help in its corner so it never covers the roulette chip. */
+.touch .game-ui:has(> .touch-controls[data-activity=casino]:not(.keys):not([hidden])) .help-box{
+ left:max(10px,env(safe-area-inset-left));max-width:clamp(126px,20vw,240px);box-sizing:border-box;text-wrap:balance}
+.touch .game-ui:has(> .touch-controls[data-activity=casino]:not(.keys):not([hidden])) .status{
+ right:max(10px,env(safe-area-inset-right));transform-origin:top right;transform:scale(clamp(.64,calc(100vw / 900px),1))}
+.touch-controls[data-activity=casino] .touch-context{
+ left:max(12px,env(safe-area-inset-left));right:max(12px,env(safe-area-inset-right));top:auto;bottom:max(10px,env(safe-area-inset-bottom));
+ display:grid;justify-content:end;grid-template-columns:repeat(2,clamp(78px,10vw,106px));gap:8px}
+.touch-controls[data-activity=casino] .touch-context:has([data-code=MenuRight]:not([hidden])){
+ grid-template-columns:clamp(72px,10vw,106px);gap:clamp(4px,calc(var(--screen-h) * .06 - 15px),8px)}
+.touch-controls[data-activity=casino] .touch-context .touch-button.small{
+ padding:0 6px;height:clamp(36px,calc(var(--screen-h) * .11),42px);background:#171914ed;border-color:#f5de99;color:#fff3d3}
+.touch-controls[data-activity=casino] .touch-context .touch-button:is([data-code=CasinoSelect],.on){background:#d8aa44;color:#171512;text-shadow:none}
+.touch-controls[data-activity=casino] .touch-context :is([data-code=MenuLeft],[data-code=MenuUp],[data-code=MenuDown],[data-code=MenuRight]){
+ position:absolute;left:calc(var(--arrow) * clamp(42px,7.4vw,52px));bottom:0;width:clamp(38px,6.7vw,44px)}
+.touch-context [data-code=MenuLeft]{--arrow:0}.touch-context [data-code=MenuUp]{--arrow:1}
+.touch-context [data-code=MenuDown]{--arrow:2}.touch-context [data-code=MenuRight]{--arrow:3}
 .touch-controls[data-menu=on] .touch-stick-zone,.touch-controls[data-menu=on] .touch-look,.touch-controls[data-menu=on] .touch-button.camera{display:none}
 /* A script menu up, its Select and Back stand alone under the right thumb (the port's store widgets). */
 .touch-controls[data-menu=on] .touch-buttons>.touch-button:not(.store-accept):not(.store-cancel){display:none}
@@ -594,16 +661,18 @@ kbd{font:inherit}
    letterboxed screen would, not by the height that would make an area's name half the screen across. */
 @media(orientation:portrait){.touch{--hud-h:70vw}}
 
-/* Hold the stats control on foot. Keep the phone's map and pause touch zones clear. */
+/* Keep the phone's map and pause touch zones clear while holding stats. */
 .vital-stats:not([hidden]){
  position:absolute;bottom:5%;left:4%;display:grid;grid-template-columns:max-content 1fr;align-items:center;
  gap:.38em .9em;width:clamp(220px,21vw,340px);padding:.72em .9em;
  background:rgba(0,0,0,.8);color:#eee8d0;font:700 clamp(13px,1.35vw,21px)/1.06 Arial,sans-serif;
  font-variant-numeric:tabular-nums;pointer-events:none;
 }
+.vital-stats strong,.vital-stats strong+span{color:#fff;padding-bottom:.15em}
+.vital-stats strong+span{justify-self:end}
 .vital-stats [role=progressbar]{height:.74em;background:#4d504d;box-shadow:0 0 0 2px #070807}
 .vital-stats i{display:block;height:100%;background:#eee8d0}
-.touch .game-ui:not(.in-vehicle) .status-numbers{pointer-events:auto;touch-action:none;user-select:none;-webkit-touch-callout:none}
+.touch .game-ui .status-numbers{pointer-events:auto;touch-action:none;user-select:none;-webkit-touch-callout:none}
 .touch .vital-stats:not([hidden]){
  left:calc(var(--touch-radar-left) + var(--touch-radar) + 12px);top:var(--touch-radar-top);bottom:auto;
  width:min(240px,44vw);font-size:clamp(12px,calc(3.6 * var(--screen-h) / 100),16px);gap:.27em .75em;
@@ -741,6 +810,10 @@ kbd{font:inherit}
   background: #322834;
   border-color: #fff2;
   color: #fff9e9;
+}
+.checkpoint-menu[aria-labelledby="campaign-slot-title"] .menu-options .campaign-autosave,
+.checkpoint-menu[aria-labelledby="campaign-slot-title"] .menu-options .campaign-autosave small {
+  color: #ffff80;
 }
 .checkpoint-menu[aria-labelledby="campaign-slot-title"] .menu-options button:is(:focus,:active,:hover) {
   color: var(--menu-accent);
@@ -916,7 +989,7 @@ kbd{font:inherit}
   #game-menu[data-mobile-title=options]:has(.menu-pages > :not([hidden])) h1 { display:none; }
 }
 
-.weapon-crosshair.mounted-site{left:50%;top:50%;width:calc(64 * 100vw / 640);height:calc(64 * var(--screen-h) / 448)}
+.weapon-crosshair.mounted-site{left:50%;top:50%;width:calc(64 * var(--screen-h) / 448);height:calc(64 * var(--screen-h) / 448)}
 .flight-target{position:absolute;width:clamp(34px,calc(.07 * var(--screen-h)),82px);aspect-ratio:1;transform:translate(-50%,-50%);pointer-events:none;color:white;filter:drop-shadow(0 0 1px black) drop-shadow(0 1px 1px black)}
 .flight-target.locked{color:#ff2020}
 .flight-target::before,.flight-target::after{content:"";position:absolute;inset:0;border:2px solid;border-radius:50%}

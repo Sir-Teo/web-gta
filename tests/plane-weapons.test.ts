@@ -29,6 +29,16 @@ test('both checks require a forward dot greater than 0.8; weapon selection gates
  for(const selection of [0,1,2,3])expect(requests(100,selection)).toEqual({guns:selection<2,missile:true});
 });
 
+test('plane firing gates use the ARM64 normalized direction, rounded distance and unsigned clock',()=>{
+ // 0x52fb18 rounds the reciprocal first. 48 * f32(1 / 60) rounds one float above f32(.8).
+ expect(planeWeaponRequests(at,forward,{x:36,y:100,z:-48},0,2000,1999)).toEqual({guns:true,missile:true});
+ const inside={x:Math.fround(.14),y:100,z:Math.fround(-29.999674)};
+ expect(Math.hypot(inside.x,inside.z)).toBeGreaterThan(30);
+ expect(planeWeaponRequests(at,forward,inside,0,2000,1999)).toEqual({guns:true,missile:false});
+ expect(requests(50,0,2**32,2**32-1).missile).toBe(true);
+ expect(requests(50,0,2**32+2000,2**32+1999).missile).toBe(true);
+});
+
 function setup(){
  const sim=new Simulation();
  // The Rustler's first native gun hard point is on its right wing, not the fuselage centreline.
@@ -36,15 +46,16 @@ function setup(){
  sim.playerBody.setTranslation({x:2.19,y:100,z:-100},true);
  const body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,100,0));
  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(2,1,4),body);
- const plane={body,modelId:476,occupied:false,health:1000,armed:true,helicopter:false,frozen:false,weaponSelection:0,
+ const plane={body,modelId:476,occupied:false,scriptStatus:3,health:1000,armed:true,helicopter:false,frozen:false,weaponSelection:0,
   assets:{collision:{bounds:{radius:6}}},planePilot:{mission:63}} as unknown as WorldPlane;
  const planes=new Set([plane]),boats:any[]=[],cars:any[]=[],crowd={damageCollider:vi.fn((_handle:number)=>false as any),targets:()=>[],frighten(){}};
- const weapons=new WeaponSystem(sim,()=>crowd,()=>({cars,boats,planes} as any));
+ const trains:{body:RAPIER.RigidBody;occupied:boolean}[]=[];
+ const weapons=new WeaponSystem(sim,()=>crowd,()=>({cars,boats,planes,trains} as any));
  // Start past the native initial gun gate; each vehicle's timestamp still starts at zero.
  (weapons as any).nowMs=1000;
  const crime=vi.fn(),shake=vi.fn();weapons.onCrime=crime;weapons.onPadShakeDirect=shake;
  sim.world.step();
- return {sim,plane,planes,cars,boats,crowd,weapons,crime,shake,dispose(){weapons.dispose();sim.dispose();}};
+ return {sim,plane,planes,cars,boats,trains,crowd,weapons,crime,shake,dispose(){weapons.dispose();sim.dispose();}};
 }
 
 test('a dogfight gun hits CJ on foot, applies his damage event, and reports no player crimes or controller shake',()=>{
@@ -103,10 +114,45 @@ test('dogfight missiles launch from four forward and three below, inherit speed,
   expect(Math.hypot(p.velocity.x,p.velocity.y,p.velocity.z)).toBeGreaterThan(49);
   expect(p.position.z).toBeLessThan(-4);expect(p.position.z).toBeGreaterThan(-5.1);
   // Chase a player who moved across its nose: the target must resolve to the player's body.
-  f.sim.playerBody.setTranslation({x:10,y:100,z:-100},true);f.weapons.tick(.02);expect(p.velocity.x).toBeGreaterThan(0);
+  f.sim.player.position.x=10;f.sim.playerBody.setTranslation({x:10,y:100,z:-100},true);f.weapons.tick(.02);expect(p.velocity.x).toBeGreaterThan(0);
   p.position={x:0,y:100,z:-98};p.stuck=true;p.fuse=0;f.weapons.tick(.02);
   expect(f.weapons.projectiles).toHaveLength(0);expect(explosion).toHaveBeenCalled();
   expect(explosion.mock.calls[0][2]).toBe(false);expect(f.crime).not.toHaveBeenCalled();
+ }finally{f.dispose();}
+});
+
+test('dogfight acquisition and guidance follow the crouching ped origin, independent of the capsule',()=>{
+ const f=setup();try{
+  f.plane.weaponSelection=2;
+  f.sim.player.crouched=true;
+  // Native root is 5m above the plane, just outside the 30m minimum.
+  // The lowered capsule only reaches 4.65m, inside the minimum.
+  f.sim.player.position={x:0,y:104,z:-29.6};
+  f.sim.playerBody.setTranslation({x:0,y:104.65,z:-29.6},true);
+  (f.weapons as any).nowMs=2000;(f.weapons as any).updateAIPlaneWeapons(1999);
+  expect(f.weapons.projectiles).toHaveLength(1);
+  const missile=f.weapons.projectiles[0];
+  expect(missile).toMatchObject({pedTarget:true,target:f.sim.playerBody.handle,position:{y:97}});
+  // Move so that the root is above the missile and the capsule below.
+  f.sim.player.position.y=96.1;
+  f.sim.playerBody.setTranslation({x:0,y:96.75,z:-29.6},true);
+  f.weapons.tick(.02);
+  expect(missile.velocity.y).toBeGreaterThan(0);
+ }finally{f.dispose();}
+});
+
+test('attack planes target an occupied train and report a missile lock only while CJ rides it',()=>{
+ const f=setup(),lock=vi.fn();try{
+  f.plane.planePilot!.mission=35;f.plane.weaponSelection=2;f.weapons.onMissileLock=lock;
+  const body=f.sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,100,-100));
+  const train={body,occupied:false};f.trains.push(train);
+  (f.weapons as any).nowMs=1999;f.weapons.tick(.001);expect(f.weapons.projectiles).toHaveLength(0);
+  train.occupied=true;
+  (f.weapons as any).nowMs=3999;f.weapons.tick(.001);
+  expect(f.weapons.projectiles).toHaveLength(1);
+  expect(f.weapons.projectiles[0].target).toBe(body.handle);expect(lock).toHaveBeenCalledOnce();
+  train.occupied=false;f.weapons.tick(.02);
+  expect(f.weapons.projectiles[0].target).toBe(body.handle);expect(lock).toHaveBeenCalledOnce();
  }finally{f.dispose();}
 });
 
@@ -124,7 +170,10 @@ test('attack missions require a vehicle target, and follow, crashed, frozen, des
   f.plane.frozen=true;f.weapons.tick(.1);f.plane.frozen=false;
   f.plane.health=0;f.weapons.tick(.1);f.plane.health=1000;
   f.plane.occupied=true;f.weapons.tick(.1);
+  f.plane.occupied=false;f.plane.scriptStatus=4;f.weapons.tick(.1);
   expect(f.weapons.aircraftShots).toBe(shots);
+  f.plane.scriptStatus=3;f.weapons.tick(.1);
+  expect(f.weapons.aircraftShots).toBeGreaterThan(shots);
  }finally{f.dispose();}
 });
 

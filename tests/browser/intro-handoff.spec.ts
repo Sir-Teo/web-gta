@@ -1,17 +1,18 @@
 import {test,expect} from '@playwright/test';
 import {launchIntro1AtJohnsonHouse,rideTutorialToJohnsonHouse,skipPrologueScene} from './introTutorial';
 
-const stagedPass=process.env.SWEEP_STAGED_INTRO1==='1';
+const autosave=process.env.SWEEP_AUTOSAVE_INTRO1==='1';
+const stagedPass=autosave||process.env.SWEEP_STAGED_INTRO1==='1';
 const keyboardTravel=process.env.SWEEP_TUTORIAL_KEYBOARD==='1';
 
 for(const scene of ['PROLOG1','PROLOG3',undefined] as const)test(`${scene?`skipping ${scene}`:'playing the full prologue'} hands off to the original BMX tutorial${scene==='PROLOG1'?' and INTRO1 can be retried':keyboardTravel?' and CJ rides it to Grove Street':''}`,async({page})=>{
  test.skip(!scene&&process.env.SWEEP_FULL_PROLOGUE!=='1','set SWEEP_FULL_PROLOGUE=1 to play the full opening');
  test.setTimeout(scene==='PROLOG1'&&stagedPass||scene==='PROLOG3'&&keyboardTravel||!scene?480000:240000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
- // The staged retry fixture uses automatic saves. Play the uninterrupted
- // prologue through the same explicit campaign menu as a fresh browser.
- await page.goto(scene?'/':'/?campaign');
- const buttons=scene?['Explore San Andreas']:['Start Game','New Game','Start new game'];
+ // Exercise the production menu for the autosave and uninterrupted opening.
+ const explore=scene&&!(scene==='PROLOG1'&&autosave);
+ await page.goto(explore?'/':'/?campaign');
+ const buttons=explore?['Explore San Andreas']:['Start Game','New Game','Start new game'];
  for(const name of buttons)await page.getByRole('button',{name,exact:true}).click({timeout:120000});
  if(scene){
   await skipPrologueScene(page,scene);
@@ -117,6 +118,7 @@ for(const scene of ['PROLOG1','PROLOG3',undefined] as const)test(`${scene?`skipp
   });
   if(stagedPass)await test.step('staged BMX rendezvous register INTRO1 and unlock the original INTRO2 contact',async()=>{
    await skipIntro1Scenes();
+   if(autosave)expect(await page.evaluate(()=>localStorage.getItem('web-gta.progress.v1.autosave'))).toBeNull();
    const before=await page.evaluate(()=>{
     const g=(window as any).__game,r=g.missionForProfiling().runtime;
     g.intro1Retry=r.active.find(({thread}:any)=>thread.name==='INTRO1'&&thread.thisMustBeTheOnlyMissionRunning).thread;
@@ -188,6 +190,25 @@ for(const scene of ['PROLOG1','PROLOG3',undefined] as const)test(`${scene?`skipp
     return {cash:r.game.money,respect:r.game.stats.get(224),passes:r.game.stats.get(147),progress:r.globals.getInt32(448*4,true)};
    });
    expect(after).toEqual({cash:before.cash,respect:before.respect+3,passes:before.passes+1,progress:1});
+   if(autosave)await test.step('Resume after Big Smoke keeps the first pass and starts the house tutorial',async()=>{
+    const record=await page.evaluate(()=>{
+     const {auto,savedLocation}=JSON.parse(localStorage.getItem('web-gta.progress.v1.autosave')??'{}');
+     return {script:auto?.script,passed:savedLocation?.campaign?.passed,manual:localStorage.getItem('web-gta.progress.v1')};
+    });
+    expect(record).toEqual({script:'INTRO1',passed:'INTRO_1',manual:null});
+    await page.reload();
+    await page.getByRole('button',{name:'Resume',exact:true}).click({timeout:45000});
+    await page.waitForFunction(()=>{
+     const g=(window as any).__game,m=g?.missionForProfiling();
+     return m?.playerControl&&!g.state().fadeAlpha&&!m.runtime.missionRunning&&m.runtime.game.missionPassedKey==='INTRO_1';
+    },undefined,{timeout:60000});
+    const resumed=await page.evaluate(()=>{
+     const r=(window as any).__game.missionForProfiling().runtime;
+     return {cash:r.game.money,respect:r.game.stats.get(224),passes:r.game.stats.get(147),progress:r.globals.getInt32(448*4,true)};
+    });
+    console.log('INTRO1 resumed',JSON.stringify(resumed));
+    expect(resumed).toEqual(after);
+   });
    // INTROST requires the Johnson house's save tutorial before it recreates the Ryder contact.
    const settledArea=(area:number)=>page.waitForFunction(area=>{
     const s=(window as any).__game.state();
@@ -214,7 +235,7 @@ for(const scene of ['PROLOG1','PROLOG3',undefined] as const)test(`${scene?`skipp
    });
    console.log('After house tutorial',house);
    expect(house.opacity).toBe(1);
-   if(process.env.SWEEP_SAVE_INTRO1==='1'){
+   if(!autosave&&process.env.SWEEP_SAVE_INTRO1==='1'){
     await page.evaluate(async()=>{
      const path='/src/assets/scmSavePoints.ts',{readInitialSavePoints}=await import(path);
      const bytes=new Uint8Array(await(await fetch('/play/world/files/scripts/main.scm')).arrayBuffer());

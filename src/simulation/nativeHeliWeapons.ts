@@ -2,17 +2,21 @@ import type {Vec3} from '../core/math';
 const f=Math.fround;
 const vector=(v:Vec3):Vec3=>({x:f(v.x),y:f(v.y),z:f(v.z)});
 const subtract=(a:Vec3,b:Vec3):Vec3=>({x:f(a.x-b.x),y:f(a.y-b.y),z:f(a.z-b.z)});
-const dot=(a:Vec3,b:Vec3)=>f(f(f(a.x*b.x)+f(a.y*b.y))+f(a.z*b.z));
-/** CCarCtrl::TestWhetherToFirePlaneGuns, shared by plane and helicopter attack missions. */
-export function nativeAircraftGunRequest(position:Vec3,forward:Vec3,target:Vec3|undefined,selection:number){
- if(!target||selection!==0&&selection!==1)return false;
+// ARM64 multiplies native Y first, then fuses X and Z (0x3dc2a4, 0x3b9c78).
+const dot=(a:Vec3,b:Vec3)=>f(a.z*b.z+f(a.x*b.x+f(a.y*b.y)));
+/** CCarCtrl::TestWhetherToFirePlaneGuns (0x3dc218) and PossiblyFireHSMissile
+ * (0x3dc33c) use CVector::Normalise (0x52faf4). Inputs use native Z-up axes. */
+export function nativeAircraftAim(position:Vec3,forward:Vec3,target:Vec3,selection:number){
  const delta=subtract(vector(target),vector(position)),squared=dot(delta,delta),distance=f(Math.sqrt(squared));
- if(!(distance<150))return false;
  const inverse=squared>0?f(1/distance):0;
  const direction=squared>0?{x:f(delta.x*inverse),y:f(delta.y*inverse),z:f(delta.z*inverse)}:{...delta,x:1};
- return dot(direction,vector(forward))>f(.8);
+ const ahead=dot(direction,vector(forward))>f(.8);
+ return {distance,ahead,guns:ahead&&distance<150&&(selection===0||selection===1)};
 }
-/** Complete valid-target TestWhetherToFireHeliMissiles (0x1001a0ac0). */
+export function nativeAircraftGunRequest(position:Vec3,forward:Vec3,target:Vec3|undefined,selection:number){
+ return !!target&&nativeAircraftAim(position,forward,target,selection).guns;
+}
+/** CCarCtrl::FireHeliRocketsAtTarget (0x3dd2bc). */
 export function heliWeaponRequests(position:Vec3,right:Vec3,forward:Vec3,target:Vec3|undefined,selection:number,nowMs:number,previousMs:number){
  const guns=nativeAircraftGunRequest(position,forward,target,selection);
  const now=nowMs>>>0,previous=previousMs>>>0,quarter=Math.floor(now/250);

@@ -172,7 +172,8 @@ export class NativeFireManager {
   // iOS (0x10023d984): the two steam puffs, and the being-extinguished flag, only on every fourth game frame.
   let any=false;const multiplier=this.waterMultiplier(),steamFrame=(this.frameCounter()&3)===0;
   for(const f of this.fires){
-   if(!f.active||dist2(f.position,point)>radius*radius)continue;
+   // Android arm64 0x494cec–f0 skips the exact boundary too.
+   if(!f.active||dist2(f.position,point)>=radius*radius)continue;
    any=true;const before=f.strength;f.strength-=waterStrength*dtSeconds*multiplier;
    if(steamFrame){
     if(this.onSteam){const r=this.random,at={x:f.position.x+(r()*2-1)*1.28,y:f.position.y+(r()*2-1)*1.28,z:f.position.z+(r()*2-1)*.64};this.onSteam(at,.8);this.onSteam(at,1.4);}

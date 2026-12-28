@@ -1,3 +1,4 @@
+import {publishedArchiveEntry} from './publishedArchiveEntry';
 import {test,expect} from 'vitest';
 import {readPlayerBaseBody,PLAYER_BASE_FILES,PLAYER_CLASSIC_FILES,type PlayerBodyVariant} from '../src/assets/readPlayerBaseBody';
 import {decodeNamedTextures} from '../src/assets/modelTextures';
@@ -39,17 +40,6 @@ test.skipIf(!process.env.GTA_CONTENT_DIR)('native body variants resolve only the
  expect(()=>readPlayerBaseBody(missing)).toThrow('Missing player base file: player_torso.txd');
 });
 /** An entry of the published gta3.img, read from its directory and the chunk that holds it. */
-async function publishedArchiveEntry(name:string){
- const {readFile}=await import('node:fs/promises'),{gunzipSync}=await import('node:zlib');
- const root='public/play/world',manifest=JSON.parse(await readFile(`${root}/manifest.json`,'utf8')),directory=await readFile(`${root}/directory.bin`);
- for(let i=0;i<directory.readUInt32LE(4);i++){
-  const at=8+i*32;if(directory.toString('latin1',at+8,at+32).replace(/\0.*$/s,'').toLowerCase()!==name)continue;
-  const offset=directory.readUInt32LE(at)*2048,length=(directory.readUInt16LE(at+4)||directory.readUInt16LE(at+6))*2048;
-  const range=manifest.ranges.find((r:{offset:number})=>r.offset===offset);
-  return new Uint8Array(gunzipSync(await readFile(`${root}/${manifest.chunks[range.chunk].file}`)).subarray(range.start,range.start+length));
- }
- throw new Error(`gta3.img has no ${name}.`);
-}
 test('the cutscene player: CJ\'s clothes on csplay\'s skeleton, with cs_head and cs_hands on the face\'s and thumbs\' bones',async()=>{
  const {readFile}=await import('node:fs/promises');
  const {PLAYER_CUTSCENE_FILES}=await import('../src/assets/readPlayerBaseBody');
@@ -91,5 +81,79 @@ test('the valet and croupier uniforms replace torso, trousers and shoes on both 
   expect(pixels(dealer,4).equals(pixels(valet,4))).toBe(false);
   expect(pixels(dealer,0).equals(pixels(valet,0))).toBe(true);
   expect(dealer.textures.map(t=>t.mips[0].width)).toEqual([256,128,128,64,256]);
+ }
+});
+
+test('the APK balaclava replaces only the head on both the gameplay and cutscene skeletons',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {uniformFiles}=await import('../src/assets/readPlayerBaseBody');
+ const files=new Map<string,Uint8Array>();
+ for(const name of [...PLAYER_CLASSIC_FILES,'cs_head.dff','cs_hands.dff'])files.set(name,new Uint8Array(await readFile('public/play/world/files/player/'+name)));
+ files.set('csplay.dff',await publishedArchiveEntry('csplay.dff'));
+ expect(uniformFiles('balaclava')).toEqual(['balaclava.dff','balaclava.dxt1']);
+ for(const name of uniformFiles('balaclava'))files.set(name,new Uint8Array(await readFile('public/play/uniforms/'+name)));
+ const {readWardrobePack,resolveGarments}=await import('../src/assets/playerWardrobe');
+ const {gunzipSync}=await import('node:zlib');
+ const {nativeUppercaseKey:key}=await import('../src/engine/nativeKeyGen');
+ const garments=await resolveGarments([{part:'torso',model:key('vest'),texture:key('vestblack')}],async part=>
+  readWardrobePack(part,gunzipSync(await readFile('public/play/uniforms/'+part+'.bin'))));
+ for(const scene of [false,true]){
+  const ratios={normal:.4,fat:.3,ripped:.3};
+  const base=readPlayerBaseBody(files,ratios,'classic',scene,garments);
+  const masked=readPlayerBaseBody(files,ratios,'classic',scene,garments,'balaclava');
+  const head=masked.model.geometries[1];
+  expect(head.positions.length/3).toBe(505);
+  expect(head.skin?.boneCount).toBe(scene?61:32);
+  expect(head.indices.every(i=>i<505)).toBe(true);
+  expect(head.positions.every(Number.isFinite)).toBe(true);
+  expect(head.materials.every(m=>m.texture==='face')).toBe(true);
+  const pixels=masked.textures[1].mips[0];
+  expect([pixels.width,pixels.height]).toEqual([128,128]);
+  expect(pixels.data.every((v,i)=>i%4!==3||v===255)).toBe(true);
+  expect(Buffer.from(pixels.data).equals(Buffer.from(base.textures[1].mips[0].data))).toBe(false);
+  for(const i of [0,2,3,4])expect(masked.model.geometries[i].positions).toEqual(base.model.geometries[i].positions);
+  for(const i of [0,2,3])expect(Buffer.from(masked.textures[i].mips[0].data).equals(Buffer.from(base.textures[i].mips[0].data))).toBe(true);
+ }
+});
+
+test('the remaining special suits use their own cut, skin layers and cutscene substitutions',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {uniformFiles}=await import('../src/assets/playerUniform');
+ const expected={
+  gimpleg:[427,520,230,263,146],policetr:[453,581,258,354,182],medictr:[453,581,258,358,182],
+  pimptr:[581,581,258,294,123],garageleg:[439,581,258,307,146],countrytr:[468,581,258,294,146],
+ };
+ const files=new Map<string,Uint8Array>();
+ for(const name of [...PLAYER_CLASSIC_FILES,'cs_head.dff','cs_hands.dff'])files.set(name,new Uint8Array(await readFile('public/play/world/files/player/'+name)));
+ files.set('csplay.dff',await publishedArchiveEntry('csplay.dff'));
+ const ratios={normal:.4,fat:.35,ripped:.25};
+ for(const scene of [false,true]){
+  const base=readPlayerBaseBody(files,ratios,'bare',scene);
+  const images=new Set<string>();
+  for(const name of Object.keys(expected) as (keyof typeof expected)[]){
+   const source=new Map(files);
+   for(const file of uniformFiles(name,scene))source.set(file,new Uint8Array(await readFile('public/play/uniforms/'+file)));
+   const result=readPlayerBaseBody(source,ratios,'classic',scene,{},name);
+   const parts=result.model.geometries;
+   const counts=expected[name].slice();
+   if(scene&&name!=='gimpleg')for(const i of [1,2])counts[i]=base.model.geometries[i].positions.length/3;
+   expect(parts.map(g=>g.positions.length/3),name).toEqual(counts);
+   for(const g of parts){
+    expect(g.skin?.boneCount).toBe(scene?61:32);
+    expect(g.positions.every(Number.isFinite)).toBe(true);
+    expect(g.indices.every(i=>3*i<g.positions.length)).toBe(true);
+   }
+   const shirt=result.textures[0].mips[0].data;
+   images.add(Buffer.from(shirt).toString('base64'));
+   expect(shirt.every((c,i)=>i%4!==3||c===255)).toBe(true);
+   if(name==='medictr'||name==='policetr'||name==='countrytr'){
+    const skin=base.textures[0].mips[0].data;
+    let exposed=0;
+    for(let i=0;i<skin.length;i+=4)if(shirt[i]===skin[i]&&shirt[i+1]===skin[i+1]&&shirt[i+2]===skin[i+2])exposed++;
+    expect(exposed).toBeGreaterThan(1000);
+    expect(exposed).toBeLessThan(skin.length/4-1000);
+   }
+  }
+  expect(images.size).toBe(6);
  }
 });

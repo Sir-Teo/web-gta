@@ -1,6 +1,7 @@
 import {expect,test} from 'vitest';
 import {MISSION_HELI_FLYTOCOORS,flyAIHeliInCertainDirection,flyAIHeliToTargetFixedOrientation,heliCrashYaw,steerAIHeliAsPoliceHeli,steerAIHeliToAttackPlayer,steerAIHeliFlyingAwayFromPlayer,heliForcedOrientation,heliProbeDue,newHeliAI,steerAIHeliToCrashAndBurn,steerAIHeliToFollowEntity,steerAIHeliToKeepEntityInView,steerAIHeliToLand,steerAIHeliTowardsTargetCoors,type HeliPilot} from '../src/simulation/nativeHeliAI';
 import type {NativeVec} from '../src/simulation/nativeFlyingControl';
+import {WorldPlane} from '../src/simulation/WorldPlane';
 
 const pilot=(destination:NativeVec):HeliPilot=>({mission:MISSION_HELI_FLYTOCOORS,cruiseSpeed:100,heliSpeedMult:0,heliTargetDist2:10,destination,rc:false,forcedOrientation:-1});
 // Facing north (+y), still, at 50 up.
@@ -110,12 +111,50 @@ test('keeping an entity in view: side on to it at its distance, 15 over it; foll
 test('a police heli chases as a following one, and turns away from the player under 230 health',()=>{
  const ai=newHeliAI(),p={...pilot([0,0,0]),mission:40};
  expect(steerAIHeliAsPoliceHeli(ai,body(),p,open,[0,100,13],500,false,1)).toBe(40);
+ expect(steerAIHeliAsPoliceHeli(ai,body(),p,open,[0,100,13],230,false,1)).toBe(40);
  expect(ai.maxAltitude).toBe(25);expect(p.destination).toEqual([0,100,13]);
  expect(steerAIHeliAsPoliceHeli(ai,body(),p,open,[0,100,13],229,false,1)).toBe(42);
  // Flying away from a player due north of it: it turns to face south (a full turn to make, the yaw at its limit).
  const away=newHeliAI();away.maxAltitude=50;
  steerAIHeliFlyingAwayFromPlayer(away,body(),{...pilot([0,0,0]),mission:42},open,[0,100,0],false,1);
  expect(Math.abs(away.yaw)).toBe(1);expect(away.pitch).toBeCloseTo(0);
+});
+
+for(const mission of [40,41] as const)test(`response mission ${mission} initializes the native pilot and climbs when dismissed`,()=>{
+ const news=mission===41;
+ const heli=Object.assign(Object.create(WorldPlane.prototype),{
+  modelId:news?488:497,policeHeli:true,assets:{vehicle:{type:'heli'}},sim:{world:{},player:{position:{x:0,y:0,z:100}}},
+  health:news?300:230,heliClockMs:0,heliSeed:0,flyingBody:body
+ }) as WorldPlane;
+ const target=():NativeVec=>[0,100,13];
+ heli.setResponseHeliMission(mission,target);
+ const pilot=heli.heliPilot!;
+ expect(pilot).toMatchObject({mission,cruiseSpeed:news?35:70,ai:{minAltitude:news?27:12,maxAltitude:news?30:20}});
+ heli['steerAIHeli'](.02);
+ expect(pilot.mission).toBe(mission);
+ expect(pilot.destination).toEqual(target());
+ expect(heli.autopilot?.pitch).toBeCloseTo(-.8);
+ // The health transition changes just the mission. Explicit dismissal by
+ // UpdateHelis also raises the altitude band while retaining cruise speed.
+ heli.health--;
+ heli['steerAIHeli'](.02);
+ expect(pilot).toMatchObject({mission:42,ai:{minAltitude:news?27:12,maxAltitude:25}});
+ heli.setResponseHeliMission(42,target);
+ expect(pilot).toMatchObject({mission:42,cruiseSpeed:news?35:70,ai:{minAltitude:100,maxAltitude:100}});
+ heli['steerAIHeli'](.02);
+ expect(Math.abs(pilot.ai.yaw)).toBe(1);
+});
+
+test('a stationary news helicopter near the target turns side-on and halves the terrain clearance',()=>{
+ const p={...pilot([0,0,0]),mission:41},ai=newHeliAI();
+ ai.minAltitude=27;
+ const roof={rand:()=>7,lineOfSight:(from:NativeVec,to:NativeVec):NativeVec|undefined=>to[2]<from[2]?[0,0,40]:undefined};
+ expect(steerAIHeliToFollowEntity(ai,body(),p,roof,[0,9,10],true,1,300)).toBe(41);
+ expect(ai.yaw).toBe(-1);
+ expect(ai.holdHeight).toBe(53.5);
+ expect(steerAIHeliToFollowEntity(ai,body(),p,roof,[0,10,10],true,1,299)).toBe(42);
+ expect(ai.yaw).toBeCloseTo(0);
+ expect(ai.holdHeight).toBe(67);
 });
 
 test('attacking the player: full forward runs at his height, past him inside 15 and away to 18, then round again',()=>{

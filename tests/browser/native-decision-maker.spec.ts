@@ -17,7 +17,8 @@ test('street peds answer the player from their decision makers',async({page})=>{
    const loadedDecisionMakers=internal.catalog.decisionMakers.map((table:unknown)=>table!==undefined);
    const tick=()=>{crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();crowd.render(1);};
    const people:any[]=internal.people.filter((p:any)=>!p.officer);
-   const fresh=(p:any,dm:number)=>{p.decisionMaker=dm;p.health=100;p.retaliate=0;p.flee=0;p.fleePlayer=undefined;p.event=undefined;p.gunReact=undefined;p.down=0;p.stagger=0;p.gang=undefined;p.weapon=undefined;};
+   const fresh=(p:any,dm:number)=>{p.decisionMaker=dm;p.health=100;p.retaliate=0;p.flee=0;p.fleePlayer=undefined;p.event=undefined;p.gunReact=undefined;p.down=0;p.stagger=0;p.gang=undefined;p.weapon=undefined;
+    p.eventDuck=undefined;p.duckTimer=undefined;p.actor.player.crouched=false;};
    const at=(p:any)=>{const q=p.actor.player.position;sim.player.position={x:q.x,y:q.y,z:q.z-1.2};sim.player.heading=0;};
    let screams=0;crowd.onFlee=()=>{screams++;};
    const answer=(p:any)=>({fight:p.retaliate>0,flee:p.flee>0,react:!!p.gunReact,event:p.event?.type??null,
@@ -46,9 +47,9 @@ test('street peds answer the player from their decision makers',async({page})=>{
    fresh(a,2);internal.decide=()=>shortDuckTask;
    punch(a);
    const duck={remaining:a.duckTimer,crouched:a.actor.player.crouched,event:a.event?.type};
-   for(let i=0;i<305;i++)tick();
+   for(let i=0;i<320;i++)tick();
    const stoodUp=a.duckTimer===undefined&&!a.actor.player.crouched;
-   fresh(a,2);a.duckTimer=1.25;punch(a);const reused=a.duckTimer;
+   fresh(a,2);a.duckTimer=1.25;punch(a);const resampled=a.duckTimer;
    fresh(a,2);internal.decide=()=>longDuckTask;punch(a);const longDuck=a.duckTimer;
    fresh(a,2);a.duckTimer=undefined;a.actor.player.crouched=false;a.actor.player.heading=0;a.headingChange=1;
    a.view.clearReaction();a.impulse={x:0,z:0};
@@ -78,8 +79,10 @@ test('street peds answer the player from their decision makers',async({page})=>{
    delete internal.decide;fresh(a,7);
    const goal={...a.actor.player.position};
    a.target=undefined;a.interiorWander={goal,retryAt:0};a.gait=a.walkSpeed;
+   const startedMs=Math.round(internal.clock*1000);
    shot();tick();
    const indoorGunfireDuck={event:a.event?.type,crouched:a.actor.player.crouched,remaining:a.duckTimer,
+    elapsedMs:Math.round(internal.clock*1000)-startedMs,
     keptRoute:a.interiorWander.goal===goal,gait:a.gait};
    fresh(a,7);a.duckTimer=undefined;a.actor.player.crouched=false;
    a.impulse={x:0,z:0};a.actor.player.heading=0;
@@ -97,7 +100,17 @@ test('street peds answer the player from their decision makers',async({page})=>{
    const firefighterSurrender=aimedAt()&&a.gunAimPose?.remaining===5;
    a.gunAimPose=undefined;a.view.clearReaction();
    fresh(a,7);internal.damageRandom.next=()=>32767;
-   const indoorAimDuck=aimedAt()&&a.actor.player.crouched&&a.duckTimer===38.527;
+   const indoorAimDuck=aimedAt()&&a.actor.player.crouched&&a.duckTimer===65.535;
+   fresh(a,7);internal.decide=()=>shortDuckTask;
+   const secondary=a.armedDuck={startMs:0,untilMs:Infinity,missedFrames:0};
+   a.actor.player.crouched=true;
+   aimedAt();
+   const keptSecondary=a.armedDuck===secondary&&!a.eventDuck&&!a.event;
+   a.armedDuck=undefined;a.actor.player.crouched=false;
+   const aimStartMs=Math.round(internal.clock*1000);
+   aimedAt();tick();
+   const shortAimDuck={event:a.event?.type,crouched:a.actor.player.crouched,keptSecondary,
+    duration:a.eventDuck?.durationMs,deadline:a.eventDuck?.untilMs-aimStartMs};
    fresh(a,7);internal.decide=()=>cowerTask;
    const cowerDuration=a.view.reactionDuration('handscower');
    const standaloneCower=aimedAt()&&a.gunAimPose?.remaining===cowerDuration&&a.view.reactionName==='handscower';
@@ -123,12 +136,13 @@ test('street peds answer the player from their decision makers',async({page})=>{
    former.z+=3;
    for(let i=0;i<65;i++)tick();
    const followedFormerCar=a.fleePlayer?.tracked.origin.z===former.z;
-   return {loadedDecisionMakers,toughPunched,repeat,toughShot,weakPunched,bystander,damageScreams,normShot,aimed,toughAimed,familiesAnswered,duck,stoodUp,reused,longDuck,turnedRight,followed,finished,skippedGlance,glance,shortGunfireDuck,indoorGunfireDuck,fledNpc,ignoredRepeat,switchedToPlayer,keptPlayer,
+   return {loadedDecisionMakers,toughPunched,repeat,toughShot,weakPunched,bystander,damageScreams,normShot,aimed,toughAimed,familiesAnswered,duck,stoodUp,resampled,longDuck,turnedRight,followed,finished,skippedGlance,glance,shortGunfireDuck,indoorGunfireDuck,fledNpc,ignoredRepeat,switchedToPlayer,keptPlayer,
     vehicleGunfire:{noVehicleFlight,fromFormerCar,followedFormerCar,safe},
-    indoorSurrender,stoppedAndKeptTimer,loweredHands,firefighterSurrender,indoorAimDuck,standaloneCower,cowerEndedWithoutFlight};
+    indoorSurrender,stoppedAndKeptTimer,loweredHands,firefighterSurrender,indoorAimDuck,shortAimDuck,standaloneCower,cowerEndedWithoutFlight};
   }finally{crowd.dispose();sim.dispose?.();}
  },{shortDuckTask:TASK.duck,longDuckTask:TASK.duckForever,faceTask:TASK.turnToFaceEntity,fleeTask:TASK.smartFleeEntity,noneTask:TASK.none,cowerTask:TASK.cower,vehicleFleeTask:TASK.carDriveMissionFleeScene});
  expect(result.loadedDecisionMakers).toEqual(Array(8).fill(true));
+ expect(result.shortAimDuck).toEqual({event:31,crouched:true,keptSecondary:true,duration:5000,deadline:5000});
  expect(result).toMatchObject({indoorSurrender:true,stoppedAndKeptTimer:true,loweredHands:true,firefighterSurrender:true,indoorAimDuck:true,
   standaloneCower:true,cowerEndedWithoutFlight:true});
  expect(result.toughPunched).toMatchObject({fight:true,flee:false,event:9});
@@ -143,19 +157,21 @@ test('street peds answer the player from their decision makers',async({page})=>{
  expect(result.aimed).toBe(true);expect(result.toughAimed).toMatchObject({react:true,event:31});
  expect(result.familiesAnswered).toBeLessThan(10);
  expect(result.duck).toMatchObject({crouched:true,event:9});
- expect(result.duck.remaining).toBeGreaterThanOrEqual(2-1/60);
+ expect(result.duck.remaining).toBeGreaterThanOrEqual(2-.017);
  expect(result.duck.remaining).toBeLessThan(5);
  expect(result.stoodUp).toBe(true);
- expect(result.reused).toBeCloseTo(1.25-1/60);
- expect(result.longDuck).toBeCloseTo(57.599-1/60);
+ expect(result.resampled).toBeGreaterThanOrEqual(2-.017);
+ expect(result.resampled).toBeLessThan(5);
+ expect(result.longDuck).toBeCloseTo(65.535-1/60);
  expect(result.turnedRight).toBe(true);
  expect(result.followed).toMatchObject({turnedLeft:true,stillTurning:true});
  expect(result.followed.distance).toBeLessThan(.05);
  expect(result.finished).toBe(true);
  expect(result.skippedGlance).toBe(true);
  expect(result.glance).toMatchObject({duration:expect.closeTo(2000),retargeted:2,preservedTask:true});
- expect(result.shortGunfireDuck).toBeNull();
- expect(result.indoorGunfireDuck).toMatchObject({event:15,crouched:true,remaining:expect.closeTo(38.527-1/60),keptRoute:true,gait:0});
+ // ComputeShotFiredResponse (Android 0x4f7564 and 0x4f762c) supplies 3000 and 65535 ms.
+ expect(result.shortGunfireDuck).toBe(3);
+ expect(result.indoorGunfireDuck).toMatchObject({event:15,crouched:true,remaining:(65535-result.indoorGunfireDuck.elapsedMs)/1000,keptRoute:true,gait:0});
  expect(result).toMatchObject({fledNpc:true,ignoredRepeat:true,switchedToPlayer:true,keptPlayer:true});
  expect(result.vehicleGunfire).toEqual({noVehicleFlight:true,fromFormerCar:true,followedFormerCar:true,safe:60});
  expect(errors).toEqual([]);

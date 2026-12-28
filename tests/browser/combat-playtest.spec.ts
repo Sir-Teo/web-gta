@@ -35,7 +35,7 @@ for(const force of [
  {stars:4,models:[596,427],helis:2},
  {stars:5,models:[490],helis:2},
  {stars:6,models:[432,433],helis:2},
-])test(`${force.stars} stars dispatch the expected ground models and helicopter budget`,async({page})=>{
+])test(`${force.stars} stars dispatch the expected ground models and helicopter budget`,async({page},info)=>{
  test.setTimeout(120000);
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
  await page.goto('/');
@@ -43,20 +43,34 @@ for(const force of [
  await endStoryMission(page);
  await page.waitForFunction(()=>(window as any).__game.police()?.paths);
  await page.keyboard.type('baguvix');
- const level=await page.evaluate(stars=>{
-  const g=(window as any).__game;
+ const dispatch=await page.evaluateHandle(stars=>{
+  const g=(window as any).__game,p=g.police(),add=p.addUnit;
+  const crews:{at:number;modelId:number;handle:number;crew:number}[]=[];
+  // A fresh pursuit starts on a traffic link. Patrols and roadblocks
+  // can share its model but have separate crew rules.
+  p.addUnit=function(unit:any){
+   add.call(this,unit);
+   if(unit.wanted===stars&&unit.link)crews.push({at:g.gameTimeMs(),modelId:unit.car.modelId,
+    handle:unit.car.body.handle,crew:unit.seats.filter(Boolean).length});
+  };
   g.missionForProfiling().runtime.game.wanted.setMaximumWantedLevel(6);
-  return g.setWantedLevel(stars);
+  return {level:g.setWantedLevel(stars),crews,restore(){p.addUnit=add;}};
  },force.stars);
- expect(level).toBe(force.stars);
+ expect(await dispatch.evaluate(d=>d.level)).toBe(force.stars);
  const state=()=>page.evaluate(()=>(window as any).__game.state().police);
- await expect.poll(async()=>{
-  const police=await state();
-  return {ground:police.units.some((unit:any)=>force.models.includes(unit.modelId)),helis:police.helis.length};
- },{timeout:45000}).toEqual({ground:true,helis:force.helis});
+ // Helicopters arrive one slot per check, 15 game seconds apart. By
+ // then the pursuing passenger can be on foot with the driver still aboard.
+ await expect.poll(()=>dispatch.evaluate(({crews},models)=>{
+  const police=(window as any).__game.state().police;
+  const ground=crews.some(c=>models.includes(c.modelId)&&police.units.some((u:any)=>u.handle===c.handle));
+  return {ground,helis:police.helis.length};
+ },force.models),{timeout:45000}).toEqual({ground:true,helis:force.helis});
+ const crews=await dispatch.evaluate(d=>{d.restore();return d.crews;});
+ await dispatch.dispose();
  const police=await state();
+ await info.attach('crews.json',{body:JSON.stringify({crews,units:police.units}),contentType:'application/json'});
  expect(police.error).toBeNull();
- for(const unit of police.units.filter((unit:any)=>force.models.includes(unit.modelId))){
+ for(const unit of crews.filter(unit=>force.models.includes(unit.modelId))){
   expect(unit.crew).toBe(unit.modelId===427||unit.modelId===490?4:unit.modelId===432?1:2);
  }
  if(force.stars===4||force.stars===6){
@@ -68,7 +82,8 @@ for(const force of [
   }finally{await page.keyboard.up('KeyW');}
   expect((await state()).helis).toHaveLength(force.helis);
   await page.evaluate(()=>(window as any).__game.setWantedLevel(0));
-  await expect.poll(async()=>(await state()).helis.length).toBe(0);
+  // The pursuit ends as soon as mission 42 takes over. Each aircraft remains in its slot until 170 m away.
+  await expect.poll(()=>page.evaluate(()=>(window as any).__game.police().activeHelis.length)).toBe(0);
  }
  expect(errors).toEqual([]);
 });

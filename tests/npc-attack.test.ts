@@ -4,6 +4,7 @@ import {copGunProfile} from '../src/ped/nativeCopVitals';
 import {armedAttack,npcShotEnd,npcTargetOptions} from '../src/simulation/npcGun';
 import {nativeWeaponInfo,readWeaponData} from '../src/weapons/weaponData';
 import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
+import {scriptedPedOrder} from '../src/simulation/nativeScriptedPedTasks';
 
 const origin={x:0,y:0,z:0};
 test('the intended victim closing on the attacker interrupts the two second wait',()=>{
@@ -18,6 +19,43 @@ test('the intended victim closing on the attacker interrupts the two second wait
  expect(attack(16,17,2,true)).toBe(false);
  expect(attack(16,17,2,true,true)).toBe(true);
  expect(attack(30,31,0,false,true)).toBe(false);
+});
+
+test.each([
+ {flags:0,actionDelay:0,actionChance:0},
+ // MANSIO2 local 135 at 2503673, after SET_CHAR_KINDA_STAY_IN_SAME_PLACE.
+ {flags:4,actionDelay:3000,actionChance:60},
+])('an armed on-foot kill order with flags $flags respects a guard post without hard stay',options=>{
+ const world=Object.assign(Object.create(WorldPedestrians.prototype),{resolveScriptPed:()=> 'player'});
+ const info=nativeWeaponInfo(readWeaponData(readFileSync('public/play/world/files/data/weapon.dat','utf8')),31,1)!;
+ const guard={health:100,mission:true,retaliate:0,weapon:{info},flags:{stayInSamePlace:false}};
+ const order=scriptedPedOrder({kind:'killPedOnFoot',target:1,time:-1,mustBeOnFoot:true,...options},{self:()=>origin,ped:()=>origin});
+ world.giveOrder(guard,order);
+ expect(world.canSeekInCombat(guard)).toBe(true);
+ world.setFlag(guard,'kindaStayInSamePlace',true);
+ expect(world.canSeekInCombat(guard)).toBe(false);
+ const attacks=(z:number)=>armedAttack(false,Infinity,info.targetRange,guard.flags.stayInSamePlace,
+  origin,0,{position:{...origin,z},previous:{...origin,z}});
+ expect(attacks(76)).toBe(false);
+ expect(attacks(30)).toBe(false); // A hard stay would shoot at this distance.
+ expect(attacks(5)).toBe(true);
+ world.setFlag(guard,'kindaStayInSamePlace',false);
+ expect(world.canSeekInCombat(guard)).toBe(true);
+ world.setFlag(guard,'stayInSamePlace',true);
+ expect(world.canSeekInCombat(guard)).toBe(false);
+ expect(attacks(30)).toBe(true);
+});
+
+test('soft stay leaves melee pursuit, out-of-ammo fallback and unrelated tasks alone',()=>{
+ const world=Object.create(WorldPedestrians.prototype);
+ const guard={order:{kind:'killPed'},flags:{kindaStayInSamePlace:true}};
+ const gun={info:{fire:'instant',type:31}};
+ expect(world.canSeekInCombat(guard)).toBe(true);
+ expect(world.canSeekInCombat({...guard,weapon:{info:{fire:'melee',type:4}}})).toBe(true);
+ expect(world.canSeekInCombat({...guard,weapon:gun,order:undefined})).toBe(true);
+ expect(world.canSeekInCombat({...guard,weapon:gun,order:{kind:'destroyCar'}})).toBe(true);
+ expect(world.canSeekInCombat({...guard,weapon:gun,officer:true})).toBe(true);
+ expect(world.canSeekInCombat({...guard,flags:{stayInSamePlace:true}})).toBe(false);
 });
 
 test('officers have independent weapon accuracy, burst rate and baton ownership',()=>{

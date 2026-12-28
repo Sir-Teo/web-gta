@@ -12,7 +12,7 @@ const title=skipBoarding?'CASINO9 restores cabin controls after skipping the boa
 test(title,async({page},testInfo)=>{
  test.setTimeout(scenarioTimeout(180000));
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
- await page.goto('/');
+ await page.goto(skipBoarding?'/?touch=1':'/?touch=0');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
  await endStoryMission(page);
  if(skipBoarding)await stopDrawing(page);
@@ -40,7 +40,7 @@ test.describe('Caligula’s after call 48',()=>{
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
   const before=await loadCountryside(page,slot!);
   expect(before.pass).toBe('CASINO7');
-  await visitCaligulas(page,91,'Call 48 save. Assisted travel, plane boarding, interception, aim, landing and opening scene skip.');
+  await visitCaligulas(page,91,'Call 48 save. Assisted travel, plane boarding, interception, aim and landing.');
   await freefall(page,info,{...before,money:before.cash},false,true);
   await finishScenario(page);
   await checkpoint(page,info,'freefall',(await casino(page)).ranch);
@@ -62,6 +62,7 @@ async function freefall(page:Page,testInfo:TestInfo,initial:{progress:number;res
    plane:local(34),vehicle:runtime.world.pedVehicle(1),bike:local(37),approach:local(39),jet:jet?.modelId,
    attached:runtime.world.isCharAttachedToAnyCar(1),sceneArea:game.sceneForProfiling().area,
    ring:local(48),ringX:point(59),ringY:point(60),ringZ:point(61),
+   checkpoint:runtime.game.checkpoints.all.find((cp:any)=>cp.type===3),
    boarding:local(72)===1,boardingPhase:local(71),brief:runtime.game.messages.briefs?.[0]?.key,
    cabinActors:[108,109,110,111].map(local).filter(handle=>mission.peds.entity(handle)),cabinActive:local(175)>0,pilot:local(40),
    command:thread?.currentInstruction?.name,clock:game.gameTimeMs(),
@@ -104,8 +105,11 @@ async function freefall(page:Page,testInfo:TestInfo,initial:{progress:number;res
  },{timeout:5000}).toEqual({enabled:true,failures:0,offshore:true});
  await page.evaluate(handle=>(window as any).__game.missionForProfiling().runtime.world.setVehicleCoordinates(handle,1465,4950,212),plane);
  await expect.poll(async()=>(await inspect()).ring).toBeGreaterThan(0);
- // Follow the moving target for one script update at the wrong heading
- // and one with the right heading outside the PC four-unit tolerance.
+ const touch=connected||skipBoarding;
+ const moving=await inspect();
+ expect(moving.checkpoint).toMatchObject({position:{x:moving.ringX,y:moving.ringY,z:moving.ringZ},radius:touch?10:3});
+ // The mobile script accepts any heading within a 20-unit box. The PC
+ // script checks four units and requires a southbound approach.
  const lineUp=(dx:number,dy:number,heading:number,speed:number)=>page.evaluate(({plane,dx,dy,heading,speed})=>{
   const g=(window as any).__game,{runtime:r}=g.missionForProfiling(),w=r.world;
   const locals=r.active.find(({thread}:any)=>thread.name==='CASINO9').thread.locals,at=(i:number)=>locals.getFloat32(i*4,true);
@@ -114,18 +118,17 @@ async function freefall(page:Page,testInfo:TestInfo,initial:{progress:number;res
   w.setVehicleForwardSpeed(plane,speed);
   return {ringY:at(60),position:w.vehiclePosition(plane),heading:w.vehicleHeading(plane)};
  },{plane,dx,dy,heading,speed});
+ for(const [dx,heading] of touch?[[24,180]]:[[0,0],[12,180]]){
+  const attempt=await lineUp(dx,0,heading,0);
+  await expect.poll(async()=>{const s=await inspect();return s.boarding||s.ringY<attempt.ringY;},{intervals:[40]}).toBe(true);
+  expect(await inspect()).toMatchObject({boarding:false,control:true,vehicle:plane});
+ }
  if(connected){
-  for(const [dx,heading] of [[0,0],[12,180]]){
-   const attempt=await lineUp(dx,0,heading,0);
-   console.log('Miss',attempt);
-   await expect.poll(async()=>{const s=await inspect();return s.boarding||s.ringY<attempt.ringY;},{intervals:[40]}).toBe(true);
-   expect(await inspect()).toMatchObject({boarding:false,control:true,vehicle:plane});
-  }
-  // Start ahead of the marker and let the faster jet close the gap.
-  const approach=await lineUp(0,-13,180,22);
-  expect(approach.ringY-approach.position.y).toBeGreaterThan(10);
-  console.log('Approach',approach);
- }else await lineUp(0,0,180,0);
+  // Start well ahead of the marker and let the faster jet close the gap.
+  const approach=await lineUp(12,-33,180,22);
+  expect(approach.ringY-approach.position.y).toBeGreaterThan(30);
+ }else if(touch)await lineUp(12,0,0,0);
+ else await lineUp(0,0,180,0);
  await expect.poll(inspect,{timeout:15000}).toMatchObject({boarding:true,control:false,audio:16200,paused:false,gaveUp:[]});
  const boarding=await inspect();
  if(!skipBoarding)await expect(page.locator('.widescreen .flight-instruments')).toHaveCSS('visibility','hidden',{timeout:2000});

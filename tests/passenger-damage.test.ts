@@ -2,8 +2,8 @@ import {expect,test,vi} from 'vitest';
 import {CarEntry} from '../src/simulation/CarEntry';
 
 function fixture(stopped=false){
- const sim={world:{castRay:()=>null},playerCollider:{}},car={disposed:false,wrecked:false,modelFlags:0,maximumPassengers:3,animGroup:{},assets:{handling:{values:{seatOffset:.3}}},
-  car:{body:{handle:10,translation:()=>({x:0,y:2,z:0}),linvel:()=>({x:0,y:0,z:stopped?0:5})},nativeFramePosition:(name:string)=>({x:.5,y:name==='ped_backseat'?-1:1,z:.2})},
+ const sim={world:{castRay:(ray:{dir:{y:number}})=>ray.dir.y===-1?{timeOfImpact:1}:null,intersectionWithShape:()=>null},playerCollider:{}},car={disposed:false,wrecked:false,modelFlags:0,maximumPassengers:3,animGroup:{},assets:{handling:{values:{seatOffset:.3}}},
+  car:{body:{handle:10,rotation:()=>({x:0,y:0,z:0,w:1}),translation:()=>({x:0,y:2,z:0}),linvel:()=>({x:0,y:0,z:stopped?0:5})},nativeFramePosition:(name:string)=>({x:.5,y:name==='ped_backseat'?-1:1,z:.2})},
   seat:()=>({x:.5,y:1,z:.2}),worldPoint:(p:any)=>({x:p.x,y:p.z,z:-p.y}),heading:()=>0,canStepOut:()=>stopped,speed2D:()=>0};
  const entry=new CarEntry(sim as any,{slot:()=>undefined} as any),spawnPassenger=vi.fn((..._args:unknown[])=>true),killed=vi.fn();
  entry.crowd={followers:()=>[],boardPassenger:()=>undefined,spawnPassenger};entry.onPassengerKilled=killed;

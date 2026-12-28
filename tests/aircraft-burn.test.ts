@@ -35,3 +35,12 @@ test('the fire counter latches once when the fire starts: 2 in the air, 1 on the
  // Not burning: nothing is latched.
  const healthy=plane({health:600,inAir:true});burn(healthy,1/50);expect(healthy.fireCounter).toBe(0);
 });
+
+test('flight fires count one fifth of integer frame milliseconds while RC aircraft use the full amount',()=>{
+ const airborne=plane({inAir:true,burnTimer:4994}),toy=plane({modelId:501,inAir:true});
+ expect(burn(airborne,1/33)).toBe(false);
+ expect(airborne.burnTimer).toBe(5000);
+ expect(burn(airborne,1/33)).toBe(true);
+ expect(burn(toy,1/33)).toBe(false);
+ expect(toy.burnTimer).toBe(30);
+});

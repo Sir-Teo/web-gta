@@ -155,14 +155,36 @@ test('an ambient aircraft receives the changing three-axis wind in a sandstorm',
  const next=await read();expect(next.flight).toEqual(next.wind.map((value:number)=>-value));
 });
 
-test('all supported aircraft assemble and dispose their original assets',async({page})=>{
+test('all supported aircraft assemble and dispose their original assets and offer gear only when it can retract',async({page})=>{
  test.setTimeout(120000);await page.goto('/models.html');
  const result=await page.evaluate(async()=>{
   const [{openStaticWorld},{openStaticWorldVehicles},{WorldPlane,PLAYABLE_PLANES},{Simulation},{THREE,RAPIER}]=await Promise.all(['/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/simulation/WorldPlane.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
   await RAPIER.init();const catalog=await openStaticWorldVehicles(await openStaticWorld(new URL('/play/world/',location.href).href)),sim=new Simulation(),scene=new THREE.Scene(),models=[];
-  try{for(const id of Object.keys(PLAYABLE_PLANES)){const assets=await catalog.load(Number(id));const p=new WorldPlane(sim,scene,assets,{x:0,y:100,z:0});p.update(1);models.push(p.snapshot());p.dispose();}return {models,children:scene.children.length};}finally{sim.dispose();}
+  // Stay below 30 m to avoid automatic retraction. With wheels clear the second step can respond to the button.
+  const input={throttle:0,pitch:0,roll:0,rudder:0,brake:false};
+  try{for(const id of Object.keys(PLAYABLE_PLANES)){
+   const assets=await catalog.load(Number(id)),p=new WorldPlane(sim,scene,assets,{x:0,y:20,z:0});
+   try{
+    p.update(1);
+    const rc=[464,465,501].includes(p.modelId);
+    p.remoteControlled=rc;
+    const prompt=rc?'':p.finishEnter();
+    p.beforeStep(1/60,input);
+    const initial=p.gearStatus,button=p.toggleGear();
+    p.beforeStep(1/60,input);
+    models.push({...p.snapshot(),prompt,button,initial,gear:p.gearStatus,retractable:p.retractableGear});
+   }finally{p.dispose();}
+  }return {models,children:scene.children.length};}finally{sim.dispose();}
  });
  expect(result.models).toHaveLength(21);expect(result.models.map(p=>p.modelId)).toEqual(expect.arrayContaining([464,465,501,592]));expect(result.children).toBe(0);
+ // The Beagle has a gear_l frame but its handling keeps it fixed. The RC Baron is excluded even with resistance < 1.
+ for(const p of result.models){
+  const retractable=[476,519,520,553,592].includes(p.modelId);
+  expect(p,`model ${p.modelId}`).toMatchObject({grounded:false,initial:0,retractable,button:retractable?'Landing gear up':'This aircraft has fixed landing gear.'});
+  expect(p.prompt.includes('G gear'),`model ${p.modelId} help`).toBe(retractable);
+  expect(p.gear>0,`model ${p.modelId} retraction`).toBe(retractable);
+  if(p.prompt)expect(p.prompt).toContain(p.helicopter?'Space hover':'Space brake');
+ }
 });
 
 test('aircraft retain the native packed wheel lighting through missing contact and gear retraction',async({page})=>{

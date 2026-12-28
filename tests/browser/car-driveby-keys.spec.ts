@@ -7,8 +7,8 @@ test('player car drive-bys pose and fire from the selected side with one visible
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);
  await page.waitForFunction(()=>(window as any).__game.sim.player.grounded,undefined,{timeout:60000});
  await page.evaluate(async()=>{
-  const [entry,driving,carDriving,view,weapon,recording,data,door,groups]=await Promise.all(['/src/simulation/CarEntry.ts','/src/simulation/nativeDrivingAnims.ts','/src/simulation/nativeCarDriving.ts','/src/weapons/WeaponView.ts','/src/weapons/WeaponSystem.ts','/src/simulation/recordingBody.ts','/src/weapons/weaponData.ts','/src/simulation/nativeDoor.ts','/src/assets/vehicleAnimGroups.ts'].map(p=>import(p))),g=(window as any).__game,inventory=g.weapons().inventory;
-  const {CarEntry}=entry,{NativeDrivingAnims}=driving,{CAR_DRIVING_CLIPS,carDrivingClipId,carDrivingAssociationFlags}=carDriving,{WeaponView}=view,{WeaponSystem}=weapon,{nativeMatrixOf}=recording,{nativeWeaponInfo}=data;
+  const [entry,driving,carDriving,view,weapon,recording,data,door,groups]=await Promise.all(['/src/simulation/CarEntry.ts','/src/simulation/nativeDrivingAnims.ts','/src/simulation/nativeCarDriving.ts','/src/weapons/WeaponView.ts','/src/weapons/WeaponSystem.ts','/tests/browser/driveByRecording.ts','/src/weapons/weaponData.ts','/src/simulation/nativeDoor.ts','/src/assets/vehicleAnimGroups.ts'].map(p=>import(p))),g=(window as any).__game,inventory=g.weapons().inventory;
+  const {CarEntry}=entry,{NativeDrivingAnims}=driving,{CAR_DRIVING_CLIPS,carDrivingClipId,carDrivingAssociationFlags}=carDriving,{WeaponView}=view,{WeaponSystem}=weapon,{recordDriveByShot}=recording,{nativeWeaponInfo}=data;
   const rideOriginal=CarEntry.prototype.rideAnims,stepOriginal=NativeDrivingAnims.prototype.step,viewOriginal=WeaponView.prototype.update,fireOriginal=WeaponSystem.prototype.fireDriveby,tickOriginal=inventory.tick,carFireOriginal=inventory.fireFromCar;
   g.__carPoseRows=[];g.__carRays=[];
   const weaponState=()=>inventory.driveByState&&structuredClone(inventory.driveByState.weapon);
@@ -23,12 +23,8 @@ test('player car drive-bys pose and fire from the selected side with one visible
   inventory.fireFromCar=function(this:any){const result=carFireOriginal.call(this);if(g.__carPending)g.__carPending.actualFired=result;return result;};
   WeaponView.prototype.update=function(this:any){viewOriginal.call(this);g.__carWeapon={selected:this.selected,rightVisible:this.held?.root.visible,leftVisible:this.leftHeld?.root.visible,rightMounted:!!this.held&&this.held.root.parent===this.owner?.hand(24),error:this.error};};
   WeaponSystem.prototype.fireDriveby=function(this:any,car:any,camera:any,look:any){
-   const originalPose=this.vehicleFirePose,originalDraw=this.driveByRandom,originalQuery=this.driveByAimQuery,originalFire=this.fireInstantHit,body=nativeMatrixOf(car.car.body.rotation(),car.car.body.translation()),v={...car.car.body.linvel()},info=this.inventory.native&&nativeWeaponInfo(this.inventory.native,this.inventory.selected,1),timeStep=Math.fround(this.planeGunStepSeconds*50),draws:number[]=[];let pose:any,query:any,ray:any;
-   this.vehicleFirePose=()=>{const value=originalPose?.();pose=value&&structuredClone(value);return value;};this.driveByRandom=()=>{const value=originalDraw();draws.push(value);return value;};
-   this.driveByAimQuery=function(this:any,start:any,end:any,own:any){const peds=originalQuery.call(this,start,end,own);query={start:[...start],end:[...end],peds:structuredClone(peds)};return peds;};
-   this.fireInstantHit=function(this:any,...args:any[]){if(args[6]===false)ray={from:{...args[2]},direction:{...args[3]},range:args[5],spread:args[6]};return originalFire.apply(this,args);};
-   try{const result=fireOriginal.call(this,car,camera,look);if(pose&&query&&ray&&info)g.__carRays.push({model:car.modelId,look,shotReady:g.__carPoseState.ready,seedInput:{vehicleMatrix:[body.right,body.forward,body.up,body.position],handMatrix:pose.handMatrix,velocity:[v.x/50,-v.z/50,v.y/50],fireOffset:info.fireOffset,range:info.weaponRange,timeStep,left:look==='left',right:look==='right',vehicleType:0,random:draws},actualSeed:{start:query.start,end:query.end},aimInput:{start:query.start,end:query.end,owner:pose.owner,vehicle:body.position,subtype:0,model:car.modelId,hasOwner:true,aimVehicles:false,peds:query.peds,vehicles:[]},ray});return result;
-   }finally{this.vehicleFirePose=originalPose;this.driveByRandom=originalDraw;this.driveByAimQuery=originalQuery;this.fireInstantHit=originalFire;}
+   return recordDriveByShot(this,{body:car.car.body,model:car.modelId,look,vehicleType:0,subtype:0,shotReady:g.__carPoseState.ready},
+    g.__carRays,()=>fireOriginal.call(this,car,camera,look));
   };
   g.__carRestore=()=>{finish();CarEntry.prototype.rideAnims=rideOriginal;NativeDrivingAnims.prototype.step=stepOriginal;WeaponView.prototype.update=viewOriginal;WeaponSystem.prototype.fireDriveby=fireOriginal;inventory.tick=tickOriginal;inventory.fireFromCar=carFireOriginal;};
   inventory.give(28,5000);inventory.select(28);

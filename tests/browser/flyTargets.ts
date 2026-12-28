@@ -8,7 +8,7 @@ export async function flyTargets(page:Page){
   else{await page.keyboard.up(k);keys.delete(k);}
  };
  const deadline=Date.now()+175000;
- let start=0,last=-1000,lastPitch=0,lastTime=0,stage=-2;
+ let start=0,last=-1000,lastPitch=0,lastTime=0,lastRocket=0,stage=-2;
  const phases=new Set<number>();
  const wrap=(x:number)=>Math.atan2(Math.sin(x),Math.cos(x));
  const limit=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(v,hi));
@@ -57,7 +57,11 @@ export async function flyTargets(page:Page){
    await hold('KeyQ',!s.grounded&&yaw>.04);
    await hold('KeyE',!s.grounded&&yaw<-.04);
    await hold('ControlLeft',!landing&&d<185);
-   await hold('KeyB',!landing&&d<225&&d>55&&Math.abs(error)<.14&&s.pitch<-.05);
+   // UseRocket requires a fresh press after the Hunter's 500ms interval.
+   if(!landing&&d<225&&d>55&&Math.abs(error)<.14&&s.pitch<-.05&&s.time-lastRocket>500){
+    await page.keyboard.press('KeyB');
+    lastRocket=s.time;
+   }
    await page.waitForTimeout(70);
   }
   throw new Error('Destroy Targets timed out');

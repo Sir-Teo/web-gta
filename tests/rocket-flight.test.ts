@@ -45,17 +45,24 @@ test('a heat-seeker turns toward where its target will be, harder against a fast
 test("thrown weapons go along the thrower's heading at the throw's force, fall at CPhysical's gravity and settle",()=>{
  // Aimed up and to the side: only the level heading counts.
  const aim={x:.6,y:.8,z:0};
- // A grenade of no force: 0.15 units a frame level and 0.4 of that rising; of force 1, 0.37 and 0.8 of that.
- const soft=launchVelocity('grenade',aim,0),hard=launchVelocity('grenade',aim,1);
- expect([soft.x,soft.y,soft.z].map(v=>+v.toFixed(4))).toEqual([7.5,3,0]);
+ // Android's exact-zero branch drops the projectile. Even a small nonzero
+ // force uses the usual 0.15 base speed and the corresponding lift.
+ for(const kind of ['grenade','gas','satchel']){
+  expect(projectileTuning(kind)).toMatchObject({speed:0,up:0});
+  expect(launchVelocity(kind,aim,0)).toEqual({x:0,y:0,z:0});
+  const speed=(.15+.22*.01)*50*(kind==='satchel'?.5:1),soft=launchVelocity(kind,aim,.01);
+  expect(soft.x).toBeCloseTo(speed,6);
+  expect(soft.y).toBeCloseTo(speed*(.4+.4*.01),6);
+ }
+ const hard=launchVelocity('grenade',aim,1);
  expect([hard.x,hard.y,hard.z].map(v=>+v.toFixed(4))).toEqual([18.5,14.8,0]);
  // A satchel at half the speed; a molotov at least 0.2 a frame, rising at 0.4 + 0.2 x the force; tear gas as a grenade.
  expect(launchVelocity('satchel',aim,1).x).toBeCloseTo(9.25,6);
  const molotov=launchVelocity('molotov',aim,0);expect(molotov.x).toBeCloseTo(10,9);expect(molotov.y).toBeCloseTo(4,9);
  expect(launchVelocity('molotov',aim,1).y).toBeCloseTo(.37*50*.6,6);
  expect(launchVelocity('gas',aim,.5)).toEqual(launchVelocity('grenade',aim,.5));
- // Fuses: a grenade and a molotov 2 s, tear gas 20, a satchel none.
- expect(['grenade','molotov','gas','satchel'].map(k=>projectileTuning(k).fuse)).toEqual([2,2,20,Infinity]);
+ // A satchel's two-second deadline governs attachment. Only its detonator causes a blast.
+ expect(['grenade','molotov','gas','satchel'].map(k=>projectileTuning(k).fuse)).toEqual([2,2,20,2]);
  // A second of flight falls 20 units a second faster.
  const p={position:{x:0,y:0,z:0},velocity:{...hard},fuse:2};for(let i=0;i<50;i++)stepProjectile(p,'grenade',1/50);
  // (CProjectile's 0.99999 a frame of air resistance takes its sliver.)

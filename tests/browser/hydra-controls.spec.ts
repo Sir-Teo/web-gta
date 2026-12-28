@@ -60,3 +60,35 @@ test('a parked Hydra lifts vertically under immediate throttle',async({page})=>{
  expect(lifted.y-start.y).toBeGreaterThan(1);
  expect(lifted).toMatchObject({ground:false,vtol:true,nozzle:5000});
 });
+
+test('a nearby guided missile triggers a radar trace, lock warning and automatic Hydra flare',async({page})=>{
+ test.setTimeout(120000);
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded);
+ await endStoryMission(page);
+ await page.keyboard.press('KeyM');
+ await page.getByLabel('Aircraft',{exact:true}).selectOption('520');
+ await page.getByRole('button',{name:'Fly from Verdant Meadows',exact:true}).click();
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return g.fleet()?.occupiedPlane?.modelId===520&&g.weapons().nowMs>2100;
+ });
+ const probe=await page.evaluateHandle(()=>{
+  const g=(window as any).__game,w=g.weapons(),plane=g.fleet().occupiedPlane,at=plane.body.translation();
+  const warning=w.onMissileLock,blips=w.missileBlips.bind(w);
+  const state={warning:false,red:false};
+  w.onMissileLock=()=>{warning();state.warning=true;};
+  w.missileBlips=(y:number)=>{
+   const traces=blips(y);
+   if(traces.some((b:any)=>b.colour==='#f00'&&b.size===1))state.red=true;
+   return traces;
+  };
+  w.launchHeatSeeker({x:at.x,y:at.y+4,z:at.z+35},{x:0,y:0,z:-1},plane.body.handle);
+  return {state,count:()=>w.projectiles.filter((p:any)=>p.weapon===58&&p.owner===plane.body.handle).length};
+ });
+ await page.waitForFunction(q=>q.state.red&&q.state.warning&&q.count()>0,probe,{timeout:15000});
+ expect(await probe.evaluate(q=>q.count())).toBe(1);
+ expect(errors).toEqual([]);
+});

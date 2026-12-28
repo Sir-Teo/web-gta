@@ -68,15 +68,20 @@ test('a scripted alley rocket flies toward the assigned point without instant-hi
   w.setPedCurrentWeapon(h,35);
   const previous=crew.onProjectileShot;
   try{
-   return await new Promise<{weapon:number;error:number}>((resolve,reject)=>{
+   return await new Promise<{weapon:number;error:number;accepted:boolean;flightError:number}>((resolve,reject)=>{
     const timeout=setTimeout(()=>reject(Error('No projectile fired')),15000);
-    crew.onProjectileShot=(weapon:number,from:any,direction:any,owner:number)=>{
-     if(owner!==ped.body.handle)return previous?.(weapon,from,direction,owner);
+    crew.onProjectileShot=(weapon:number,from:any,direction:any,owner:number,...rest:unknown[])=>{
+     if(owner!==ped.body.handle)return previous.call(crew,weapon,from,direction,owner,...rest);
+     // FireProjectile moves the muzzle forward in place. Check the requested aim first.
      const dx=target.x-from.x,dy=target.z-from.y,dz=-target.y-from.z;
      const distance=Math.hypot(dx,dy,dz);
-     const error=Math.hypot(dx-direction.x*distance,dy-direction.y*distance,dz-direction.z*distance);
+     const miss=(d:{x:number;y:number;z:number})=>Math.hypot(dx-d.x*distance,dy-d.y*distance,dz-d.z*distance);
+     const error=miss(direction);
+     const accepted=previous.call(crew,weapon,from,direction,owner,...rest);
+     const rocket=g.weapons().projectiles.find((p:any)=>p.owner===owner&&p.weapon===weapon&&p.kind==='rocket'&&!p.byPlayer);
      clearTimeout(timeout);
-     resolve({weapon,error});
+     resolve({weapon,error,accepted,flightError:rocket?.forward?miss(rocket.forward):Infinity});
+     return accepted;
     };
     w.givePedScriptedTask(h,{kind:'shootAtCoord',...target,time:3000},0x0668);
    });
@@ -84,4 +89,6 @@ test('a scripted alley rocket flies toward the assigned point without instant-hi
  },handle);
  expect(result.weapon).toBe(35);
  expect(result.error).toBeLessThan(.001);
+ expect(result.accepted).toBe(true);
+ expect(result.flightError).toBeLessThan(.001);
 });

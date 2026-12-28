@@ -32,6 +32,14 @@ export function radarPoint(d:{x:number;z:number},viewHeading:number,range:number
 }
 /** CRadar::LimitRadarPoint. */
 export function limitRadarPoint(p:{u:number;v:number}){const m=Math.hypot(p.u,p.v);return m>1?{u:p.u/m,v:p.v/m}:p;}
+/** CRadar::DrawEntityBlip (Android 0x51b20c–2a0) compares the map centre
+ * against thresholds rounded at the target, including both edges on this floor. */
+export function zoomedRadarHeight(target:number,centre:number,allLevels:boolean){
+ const f=Math.fround,z=f(target),player=f(centre);
+ if(player<f(z-2))return allLevels?'up':'hidden';
+ if(player>f(z+4))return allLevels?'down':'hidden';
+ return 'level';
+}
 /** Where the north blip sits: due north at the range times the square root of 2, limited to the rim. */
 export function radarNorth(viewHeading:number,range:number){return limitRadarPoint(radarPoint({x:0,z:-range*Math.SQRT2},viewHeading,range));}
 

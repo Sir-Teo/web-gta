@@ -4,6 +4,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import {PerspectiveCamera,Scene} from 'three';
 import {readIdeAssociations} from '../src/assets/ide';
 import {pickupCategory} from '../src/assets/pickupTypes';
+import {ScmPickups} from '../src/engine/ScmPickups';
 import {Simulation} from '../src/simulation/Simulation';
 import {STAT,WorldPickups} from '../src/simulation/WorldPickups';
 import type {ScmPickup} from '../src/assets/scmPickups';
@@ -234,6 +235,31 @@ test('a scripted street location and its initial placement share one cooldown',(
   sim.player.position=at(site);pickups.step(1/60);
   expect(armour).toBe(100);expect(reports).toEqual(['script:8','script:8']);
   expect(pickups.collected.size).toBe(0);
+ }finally{pickups.dispose();sim.dispose();}
+});
+
+test('recreating a removed street gun restores its new ammo and exchange prompt exactly once',()=>{
+ const model={id:350,model:'sawnoff',dictionary:'sawnoff',section:'weap'};
+ const site=gun({modelId:model.id,model:model.model,dictionary:model.dictionary,ammo:10});
+ const scripts=new ScmPickups(),{sim,pickups,granted,given,notices}=setup({weapon:25,ammo:3});
+ const create=(ammo:number)=>scripts.createPickup(model.id,site.type,{x:10,y:20,z:5},ammo);
+ try{
+  pickups.setPickups([site]);pickups.bindScripts(scripts,()=>model);
+  sim.player.position=at(site);
+  // The authored pickup was already emptied when the first live reference arrived.
+  pickups.step(1/60);
+  const first=create(10);
+  pickups.step(1/60);
+  expect(granted).toEqual([[26,10]]);
+  expect(notices).toHaveLength(1);
+  scripts.remove(first);
+  const second=create(17);
+  expect(second).toBe(first+0x10000);
+  pickups.step(1/60);pickups.step(1/60);
+  expect(granted).toEqual([[26,10],[26,17]]);
+  expect(notices).toHaveLength(2);
+  expect(given).toEqual([]);
+  expect(pickups.snapshot().active).toBe(1);
  }finally{pickups.dispose();sim.dispose();}
 });
 

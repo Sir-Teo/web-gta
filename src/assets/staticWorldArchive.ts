@@ -29,20 +29,35 @@ async function collect(stream:ReadableStream<Uint8Array>,limit:number,progress?:
  catch(error){await reader.cancel();throw error;}finally{reader.releaseLock();}
  const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}return bytes;
 }
-async function fetchWorldResource(url:URL,signal?:AbortSignal,cache:RequestCache='default'){
+async function readWorldResponse<T>(url:URL,signal:AbortSignal|undefined,cache:RequestCache,read:(response:Response)=>T|Promise<T>){
  for(let attempt=0;;attempt++){
   signal?.throwIfAborted();
   try{
    const response=await fetch(url,{signal,cache});
-   if(attempt===2||![408,429,500,502,503,504].includes(response.status))return response;
+   if(attempt===2||![408,429,500,502,503,504].includes(response.status))return await read(response);
    await response.body?.cancel();
-  }catch(error){if(signal?.aborted||attempt===2)throw error;}
+  }catch(error){if(signal?.aborted||error instanceof AssetFormatError||attempt===2)throw error;}
   await new Promise<void>((resolve,reject)=>{
    const abort=()=>{clearTimeout(timer);reject(signal!.reason);};
    const timer=setTimeout(()=>{signal?.removeEventListener('abort',abort);resolve();},attempt===0?250:1000);
    signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
   });
  }
+}
+function fetchWorldResource(url:URL,signal?:AbortSignal,cache:RequestCache='default'){
+ return readWorldResponse(url,signal,cache,response=>response);
+}
+/** Small loose tables start independently of the IMG directory. Read
+ * their bodies inside the retry loop so a broken stream is retried too. */
+export async function fetchWorldText(url:URL,signal?:AbortSignal){
+ const guard=stallGuard(signal);
+ try{
+  return await readWorldResponse(url,guard.signal,'default',async response=>{
+   requireAsset(response.ok&&response.body,`World text download failed (${response.status}): ${url.pathname}`);
+   const bytes=await collect(response.body!,LIMIT,guard.alive);
+   return new TextDecoder().decode(bytes);
+  });
+ }finally{guard.done();}
 }
 export async function readWorldManifest(base:URL,signal?:AbortSignal):Promise<StaticWorldManifest>{
  const url=new URL('manifest.json',base),guard=stallGuard(signal);

@@ -92,11 +92,23 @@ interface FixedImpactMotion {
 /** CPhysical::ApplyCollisionAlt (iOS 0x10024e7e4), the automobile damage intensity
  * against an immovable contact. Velocities are native units per frame and the
  * contact offset is relative to the world-space center of mass. */
-export function fixedCarImpactIntensity(motion:FixedImpactMotion,offset:ImpactVector,normal:ImpactVector){
+export function fixedCarImpactIntensity(motion:FixedImpactMotion,offset:ImpactVector,normal:ImpactVector,component?:ImpactVector){
  const f=Math.fround,[x,y,z]=offset,[nx,ny,nz]=normal,[vx,vy,vz]=motion.linear,[wx,wy,wz]=motion.angular;
- const speedX=f(vx+f(f(wy*z)-f(wz*y))),speedY=f(vy+f(f(wz*x)-f(wx*z))),speedZ=f(vz+f(f(wx*y)-f(wy*x)));
+ let speedX=f(vx+f(f(wy*z)-f(wz*y))),speedY=f(vy+f(f(wz*x)-f(wx*z))),speedZ=f(vz+f(f(wx*y)-f(wy*x)));
+ // Android 0x4a79e4–7a24 adds the signed component speed at this point.
+ // The slow inverted branch still tests the chassis linear velocity alone.
+ if(component){
+  speedX=f(speedX+f(component[0]));speedY=f(speedY+f(component[1]));speedZ=f(speedZ+f(component[2]));
+ }
  const normalSpeed=f(f(f(speedX*nx)+f(speedY*ny))+f(speedZ*nz));
+ return fixedNormalImpactIntensity(motion,offset,normal,normalSpeed);
+}
+
+/** Same effective mass and rebound for incoming damage and the missing
+ * moving-surface response after Rapier has resolved the rigid velocity. */
+export function fixedNormalImpactIntensity(motion:FixedImpactMotion,offset:ImpactVector,normal:ImpactVector,normalSpeed:number){
  if(normalSpeed>=0)return 0;
+ const f=Math.fround,[x,y,z]=offset,[nx,ny,nz]=normal,[vx,vy,vz]=motion.linear;
  const crossX=f(f(y*nz)-f(z*ny)),crossY=f(f(z*nx)-f(x*nz)),crossZ=f(f(x*ny)-f(y*nx));
  const squared=f(f(f(crossX*crossX)+f(crossY*crossY))+f(crossZ*crossZ));
  const effectiveMass=f(1/f(f(1/motion.mass)+f(squared/motion.turnMass)));

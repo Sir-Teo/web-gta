@@ -18,10 +18,27 @@ test('a script follower rolls out of the car CJ bails out of at speed',async({pa
  const car=await w('pedVehicle',1) as number;
  await expect.poll(()=>w('pedVehicle',ped),{timeout:90000}).toBe(car);
  // The cul-de-sac is too short to reach the jump-out speed: the car is given it.
- await page.evaluate(()=>{(window as any).__game.carEntry().car.car.body.setLinvel({x:0,y:0,z:-24},true);});
+ await page.evaluate(ped=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),entry=g.carEntry(),car=entry.car;
+  const seat=m.peds.rideOf(ped).seat,step=entry.step.bind(entry);
+  const jump=g.followerJump={before:false,ready:false,held:true};
+  // Observe the live fixed steps. A render can span the whole 70 ms.
+  entry.step=(...args:any[])=>{
+   const motion=step(...args);
+   const pose=entry.npcPoses().find(({pose}:any)=>pose.car===car&&pose.seat===seat+1)?.pose;
+   if(pose?.insideVehicle&&/rollout/.test(pose.clip)){
+    jump.before||=pose.seconds>0&&pose.seconds<=.07;
+    jump.ready||=pose.seconds>.07;
+    jump.held&&=m.peds.rideOf(ped)?.seat===seat&&entry.isSeatDoorInUse(car,seat);
+   }
+   return motion;
+  };
+  car.car.body.setLinvel({x:0,y:0,z:-24},true);
+ },ped);
  await page.keyboard.press('KeyF');
  let clip:string|null=null;
  for(let i=0;i<80&&!clip;i++){clip=await page.evaluate((h:number)=>{const e=(window as any).__game.missionForProfiling().peds.entity(h);const r=e?.view?.reactionName;return r&&/car_rollout/.test(r)?r:null;},ped);await page.waitForTimeout(50);}
  expect(clip).toMatch(/car_rollout_(lhs|rhs)/);
+ expect(await page.evaluate(()=>(window as any).__game.followerJump)).toEqual({before:true,ready:true,held:true});
  expect(errors).toEqual([]);
 });

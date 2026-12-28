@@ -20,6 +20,16 @@ test('the cone meets the ground in an ellipse round where its line of sight stri
  expect(along).toBeGreaterThan(across);
 });
 
+test('a level cylindrical beam ends at the wall without invalid vertices or a false ground hit',()=>{
+ const origin={x:0,y:0,z:10},wall={x:12,y:0,z:10};
+ const beam=searchlightCone(origin,{x:20,y:0,z:10},2,2,()=>wall);
+ for(const point of beam.ground){
+  expect(point.x).toBeCloseTo(12);
+  expect(Math.hypot(point.y,point.z-10)).toBeCloseTo(2);
+ }
+ expect(isPointWithinSearchlight(beam,wall)).toBe(false);
+});
+
 test('script searchlights: handles, moving between two points, after an entity, to a point and stop',()=>{
  const lights=new ScmSearchlights();
  const h=lights.add({x:0,y:0,z:20},undefined,{x:0,y:0,z:0},5,.2);

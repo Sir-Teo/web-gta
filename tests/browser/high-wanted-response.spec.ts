@@ -1,12 +1,40 @@
 import {expect,test} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 
+test('response helicopters spawn airborne and face the player even without a runway',async({page})=>{
+ await page.goto('/models.html');
+ const result=await page.evaluate(async()=>{
+  const [{WorldFleet},{Simulation},{responseHeliSpawn},{THREE,RAPIER}]=await Promise.all([
+   '/src/simulation/WorldFleet.ts','/src/simulation/Simulation.ts','/src/simulation/nativeHeliDispatch.ts',
+   '/tests/fixtures/native-render-dependencies.ts',
+  ].map(path=>import(/* @vite-ignore */ path)));
+  await RAPIER.init();
+  const sim=new Simulation(),base=new URL('/play/world/',location.href).href;
+  const fleet=new WorldFleet(sim,new THREE.Scene(),{records:new Map(),rows:[],audio:{byId:new Map(),warnings:[]}},undefined,base);
+  try{
+   sim.world.createCollider(RAPIER.ColliderDesc.cuboid(10,1,10).setTranslation(250,89,0));
+   sim.world.step();
+   const samples=[];
+   for(const [model,draw] of [[497,0],[488,64]]){
+    const p=responseHeliSpawn({x:0,y:10,z:0},draw);
+    const h=await fleet.spawnPlane(model,p.x,p.z,p.heading,undefined,p.y);
+    const pos=h.body.translation(),forward=new THREE.Vector3(0,0,-1).applyQuaternion(h.body.rotation());
+    samples.push({grounded:h.grounded,retractable:h.retractableGear,y:pos.y,radius:Math.hypot(pos.x,pos.z),
+     towardPlayer:-(pos.x*forward.x+pos.z*forward.z)/250});
+   }
+   return samples;
+  }finally{fleet.dispose();sim.dispose();}
+ });
+ expect(result).toEqual([110,60].map(y=>({grounded:false,retractable:false,y,
+  radius:expect.closeTo(250,3),towardPlayer:expect.closeTo(1,5)})));
+});
+
 for(const sample of [
  {name:'Enforcer',stars:4,model:427,officer:'swat',weapon:28,crew:4,armour:50,roll:.9,assets:[427,'swat',497,488],footCap:6,carCap:2},
  {name:'Barracks',stars:6,model:433,officer:'army',weapon:31,crew:2,armour:100,roll:.1,assets:[432,433,'army'],footCap:10,carCap:3},
  {name:'Rhino',stars:6,model:432,officer:'army',weapon:31,crew:1,armour:100,roll:.9,assets:[432,433,'army'],footCap:10,carCap:3},
 ] as const)test(`${sample.stars}-star free roam dispatches ${sample.name} with its native crew`,async({page})=>{
- test.setTimeout(180000);
+ test.setTimeout(240000);
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
  await endStoryMission(page);
@@ -41,7 +69,13 @@ for(const sample of [
   return assets.every(model=>p.responseResident(model));
  },[...sample.assets],{timeout:45000});
  const airframes=()=>page.evaluate(()=>(window as any).__game.police().helis.map((h:any)=>h.modelId).sort((a:number,b:number)=>a-b));
- if(sample.stars===4)await expect.poll(airframes,{timeout:45000}).toEqual([488,497]);
+ if(sample.stars===4){
+  await expect.poll(airframes,{timeout:45000}).toEqual([497]);
+  // UpdateHelis fills only one slot per check, and uses the simulation clock for the next deadline.
+  const deadline=await page.evaluate(()=>(window as any).__game.police().nextHeliAt);
+  await expect.poll(airframes,{timeout:90000}).toEqual([488,497]);
+  expect(await page.evaluate(()=>(window as any).__game.gameTimeMs())).toBeGreaterThan(deadline);
+ }
  const start=await page.evaluate(()=>{
   const g=(window as any).__game;
   g.police().nextCheck=0;
@@ -71,6 +105,6 @@ for(const sample of [
    return h.health===0&&!h.wrecked&&h.bombTimerMs>0;
   });
   expect(delayedWreck).toBe(true);
-  await expect.poll(airframes,{timeout:45000}).toEqual([497,497]);
+  await expect.poll(airframes,{timeout:90000}).toEqual([497,497]);
  }
 });

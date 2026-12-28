@@ -51,6 +51,11 @@ The [browser test](../../../tests/browser/script-entry-exit-history.spec.ts) use
 
 ## O19 and room occupants
 
+**Follow-up.** [Furnished burglary houses](../COMBAT_AND_POPULATION.md#occupants-of-furnished-burglary-houses)
+now create residents and run their HOUSE scripts. Two new LACRAK entrance
+checks each produced two doorway pedestrians. The table below records the
+earlier run.
+
 The [mobile reference](https://github.com/Google61/gta3sa.app/tree/67f70cb72eb207aeca650ea9e8c10b0e7dda166a) dispatches command 0x084D at 0x1001fe5cc. The setter at 0x1002c688c stores one byte at manager offset 0x533a. The reads at 0x1002c25ec and 0x1002c2654 gate group setup and updates. The group needs an entrance and a completed path setup. Disabling the switch leaves the existing group intact and skips the occupant update. The [PC group layout](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Interior/InteriorGroup_c.h#L14-L35) identifies the house, shop and office branches. [Doorway population](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/EntryExit.cpp#L96-L110) has its own count.
 
 The [door probe](../../../scripts/research/interior-occupants.mjs) ran with four fresh browser profiles. It placed the player at the indicated door after ending the opening script. In each profile the switch was off during entry, then turned on and off again. Samples were 3.3 seconds apart. The [recorded states](tagging-rechecks.json) count pedestrians with an explicit area matching the destination. The test house used the night access switch.

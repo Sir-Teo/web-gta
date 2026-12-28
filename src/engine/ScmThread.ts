@@ -1,5 +1,6 @@
 import type {BikeKnockOffMode} from './bikeKnockOffMode';
 import type {MissionOrderRules} from './androidMissionOrders';
+import type {AndroidMissionAutosave} from './androidMissionAutosave';
 import {createScmDecodeBuffer,decodeScmInstructionInto,type ScmInstruction,type ScmParameter} from '../assets/scm';
 import {requireAsset} from '../assets/binary';
 import {ScmStrings} from './ScmStrings';
@@ -49,6 +50,7 @@ export type ScmScriptedTask=
   /** The CPointRoute the task copies when it is made: the points EXTEND_ROUTE had added by then. */
   route?:readonly {x:number;y:number;z:number}[]}
  |{kind:'goToCoordAnyMeans';x:number;y:number;z:number;speed:number;vehicle:number}
+ |{kind:'warpIntoCar';vehicle:number;seat:number|'driver'}
  |{kind:'enterCarAsDriver';vehicle:number;time:number;moveState?:number}
  |{kind:'enterCarAsPassenger';vehicle:number;time:number;seat:number;moveState?:number}
  |{kind:'leaveCar';vehicle:number;
@@ -56,7 +58,7 @@ export type ScmScriptedTask=
   delay?:number}
  |{kind:'standStill';time:number}
  |{kind:'useAtm'}
- |{kind:'shootAtCoord';x:number;y:number;z:number;time:number}
+ |{kind:'shootAtCoord';x:number;y:number;z:number;time:number;throwing?:true}
  |{kind:'say';phrase:number}
  |{kind:'setDecisionMaker';decisionMaker:number}
  |{kind:'chatWithPed';other:number;leadSpeaker:boolean;unknown:number}
@@ -228,7 +230,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  vehicleHeading?(handle:number):number;
  setVehicleHeading?(handle:number,degrees:number):void;
  setVehicleProofs?(handle:number,proofs:{bullet:boolean;fire:boolean;explosion:boolean;collision:boolean;melee:boolean}):void;
- markVehicleNoLongerNeeded?(handle:number):void;
+ markVehicleNoLongerNeeded?(handle:number,removeFromCleanup?:boolean):void;
  /** CPed::IsInVehicle, and the vehicle it is in: the ped counts as in a car while it still holds one, even
   * opening or closing the door. */
  pedVehicle?(handle:number):number|undefined;
@@ -329,6 +331,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  deadPedCoordinates?(handle:number):{x:number;y:number;z:number};
  /** An animation the ped is playing, set to a fraction of its length. */
  setPedAnimProgress?(handle:number,animation:string,progress:number):void;
+ setPlayerGangVisible?(visible:boolean):void;
  /** CPlayerPed::ForceGroupToAlwaysFollow. */
  forcePlayerGroupToAlwaysFollow?(playerId:number,enable:boolean):void;
  /** CPlayerPed::m_pTargetedObject: what the player is aiming at, if anything. */
@@ -359,6 +362,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  setWeekDay?(day:number):void;
  /** GET_RANDOM_CHAR_IN_SPHERE: a street ped of the kinds asked for in the sphere, made the script's; -1 for none. */
  randomPedInSphere?(x:number,y:number,z:number,radius:number,civilian:boolean,gang:boolean,criminal:boolean):number;
+ randomPedWithoutBrainInSphere?(x:number,y:number,z:number,radius:number):number;
  randomPedInBox?(x:number,y:number,z:number,dx:number,dy:number,dz:number):number;
  /** GET_CHAR_ANIM_TOTAL_TIME: the named clip's total time in ms while the ped plays it, else 0. */
  pedAnimTotalTime?(handle:number,animation:string):number;
@@ -458,7 +462,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  /** How fast a ped swims, which reaches the swim task it is running. */
  setPedSwimSpeed?(handle:number,speed:number):void;
  /** A line the ped says, with the three switches its documentation names. */
- pedSayContextImportant?(handle:number,phrase:number,overrideSilence:boolean,ignoreMute:boolean,frontEnd:boolean):number;
+ pedSayContextImportant?(handle:number,phrase:number,overrideSilence:boolean,forceAudible:boolean,frontEnd:boolean):number;
  pedSayScript?(handle:number,line:number,overrideSilence:boolean,forceAudible:boolean,frontEnd:boolean):void;
  /** A particle system tied to one of the ped's bones. */
  attachFxSystemToPedBone?(fxSystem:number,handle:number,bone:number):void;
@@ -579,6 +583,8 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  setTrainSpeed?(handle:number,speed:number):void;
  /** The peds and objects this batch reaches. */
  setPedCanBeKnockedOffBike?(handle:number,mode:BikeKnockOffMode):void;
+ tryLiftStealableObject?(object:number):void;
+ loadCarriedObject?():void;
  pedIsHoldingObject?(handle:number,object:number):boolean;
  clearAllPedRelationships?(handle:number,relationshipType:number):void;
  objectIsAttached?(handle:number):boolean;
@@ -626,6 +632,8 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  createSearchlight?(position:{x:number;y:number;z:number},pointAt:{x:number;y:number;z:number},radius:number,radiusPoint:number):number;
  deleteSearchlight?(handle:number):void;
  searchlightExists?(handle:number):boolean;
+ processSearchlights?():void;
+ vehicleIsInSearchlight?(searchlight:number,handle:number):boolean;
  attachSearchlightToObject?(searchlight:number,tower:number,housing:number,bulb:number,offset:{x:number;y:number;z:number}):void;
  createMenu?(header:string,topLeftX:number,topLeftY:number,width:number,columns:number,interactive:boolean,background:boolean,alignment:number):number;
  deleteMenu?(handle:number):void;
@@ -702,6 +710,8 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  setGangWarsActive?(state:boolean):void;
  /** The searchlight aimed at a ped, and the line of sight the script tests. */
  pointSearchlightAtPed?(searchlight:number,handle:number,speed:number):void;
+ pointSearchlightAtVehicle?(searchlight:number,handle:number,speed:number):void;
+ pointSearchlightAtCoord?(searchlight:number,point:{x:number;y:number;z:number},speed:number):void;
  lineOfSightIsClear?(from:{x:number;y:number;z:number},to:{x:number;y:number;z:number},
   flags:{buildings:boolean;vehicles:boolean;peds:boolean;objects:boolean;particles:boolean}):boolean;
  /** The audio, markers and remaining world settings of the tail. */
@@ -742,6 +752,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  modelIsPlane?(model:number|string):boolean;
  enableEntryExitPlayerGroupWarping?(x:number,y:number,radius:number,state:boolean):void;
  switchPoliceHelis?(state:boolean):void;
+ removeAmbientAircraft?():void;
  clearExtraColours?(fade:boolean):void;
  /* The remaining tail, each named by the schema. */
  removeSphere?(handle:number):void;
@@ -856,7 +867,6 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  setEnableRcDetonate?(state:boolean):void;
  taskWarpCharIntoCarAsDriver?(char:number,vehicle:number):void;
  setObjectAsStealable?(handle:number,state:boolean):void;
- setPlayerDisplayVitalStatsButton?(playerId:number,enabled:boolean):void;
  getSequenceProgressRecursive?(handle:number):{p2:number,p3:number};
  setTrainForcedToSlowDown?(handle:number,state:boolean):void;
  deleteMissionTrain?(handle:number):void;
@@ -1217,6 +1227,8 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  loadAllModelsNow?():void;
 }
 export interface ScmThreadHost {
+ saveOddJob?(kind:1|2,script:string):void;
+ saveMinigame?(script:string):void;
  beforeCommands?(thread:ScmThread):void;
  startScript(entry:number,argumentBits:readonly number[]):void;
  /** Asked when a command meets a world member the host lacks: true skips the command (its outputs written as
@@ -1259,6 +1271,7 @@ export class ScmThread {
  /** The pass registered by this run of the mission script. */
  registeredMissionPass?:string;
  missionOrders?:MissionOrderRules;
+ missionAutosave?:AndroidMissionAutosave;
  readonly stack:number[]=[];
  private readonly stackInMain:boolean[]=[];
  /** Non-external scripts always return to their own MAIN space. */
@@ -1476,7 +1489,7 @@ export class ScmThread {
     for(let k=0,pairs=op===0x871?7:9;k<pairs&&state.switchEntriesToRead>0;k++,at+=2){state.addSwitchCase(this.read(p[at],'int'),this.read(p[at+1],'int'));state.switchEntriesToRead--;}
     if(state.switchEntriesToRead===0)next=this.target(state.useSwitchJumpTable());
    }else if(op===0x4d){if(!this.condition)next=this.target(this.read(p[0],'int'));}
-   else if(op===0x4e){this.terminated=true;this.ip=next;return 'terminated';}
+   else if(op===0x4e){this.missionAutosave?.terminate(this);this.terminated=true;this.ip=next;return 'terminated';}
    else if(op===0x4f){
     if(!this.host)throw new UnsupportedScmCommand(i.offset,op,i.name);
     // START_NEW_SCRIPT creates an ordinary child at ScriptSpace + label, including from a streamed parent.
@@ -1500,6 +1513,7 @@ export class ScmThread {
     this.logical=logical===0?0:logical+1;this.condition=logical>=1&&logical<=8;
    }else if(i.name==='SCRIPT_NAME'){
     requireAsset(p[0].type===9&&typeof p[0].value==='string','Unsupported SCM script name.');this.name=p[0].value;
+    this.missionAutosave?.named(this);
    }else if(op===0x16a){
     if(!this.host?.world)throw new UnsupportedScmCommand(i.offset,op,i.name);
     const direction=this.read(p[1],'int')&0xffff;

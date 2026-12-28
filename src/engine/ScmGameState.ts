@@ -293,7 +293,7 @@ export class ScmGameState {
  /** CPlayerPedData::m_bForceInteriorLighting (FORCE_INTERIOR_LIGHTING_FOR_PLAYER): CPhysical::GetLightingTotal lights
   * the player as indoors, as it does in any area but the outside. */
  playerForceInteriorLighting=false;
- /** Whether the player's gang is showing, which the two appear commands switch. */
+ /** Last appearance command. Newly recruited members keep their own visibility. */
  playerGangVisible=true;
  readonly modelRequests=new ScmModelRequests();
  readonly specialCharacters=new ScmSpecialCharacters(this.modelRequests);
@@ -315,9 +315,11 @@ export class ScmGameState {
  /** CAEPedSpeechAudioEntity::SetCJMood. Only the four regular voices can be forced by SCM. */
  private moodUntil=0;
  private basicMood=-1;
- setCJMood(value:number,duration:number,nowMs:number){
+ private gangMood?:boolean;
+ setCJMood(value:number,duration:number,nowMs:number,gang?:boolean){
   const mood=value<<16>>16;
   this.basicMood=mood===1||mood===5||mood===7||mood===9?mood:-1;
+  this.gangMood=gang;
   this.moodUntil=((nowMs>>>0)+duration)>>>0;
  }
  /** CAEPedSpeechAudioEntity::GetCurrentCJMood (0x4E53B0). Gang clothing and group membership
@@ -332,7 +334,13 @@ export class ScmGameState {
    if(now<last)this.restoreMissionPassedAge(now,0);
    else if(this.missionPassedAge(now)<180000)mood=9;
   }
-  if(this.basicMood!==-1&&now<=this.moodUntil)mood=this.basicMood;
+  // MakeThisPedJoinOurGroup sets only the gang variant for ten seconds.
+  // Android (0x384048) expires it at the deadline. The PC script command
+  // keeps its basic mood through the deadline. Each call replaces both fields.
+  if(this.gangMood===undefined?now<=this.moodUntil:now<this.moodUntil){
+   if(this.basicMood!==-1)mood=this.basicMood;
+   gangSpeech=this.gangMood??gangSpeech;
+  }
   if(gangSpeech)return mood-1;
   if(mood!==5)return mood;
   const fat=this.stats.get(STAT_FAT);
@@ -391,9 +399,11 @@ export class ScmGameState {
  readonly shopping=new ScmShopping();
  /** CTheScripts::bDrawOddJobTitleBeforeFade. */
  drawOddJobTitleBeforeFade=true;
+ /** CTheScripts::Init (Android 0x41176c). */
+ drawSubtitlesBeforeFade=true;
  /** CStreaming::m_bDisableCopBikes: StreamCopModels streams no bike cop while it is set. */
  disableCopBikes=false;
- /** CPlane's ambient plane generation (SWITCH_AMBIENT_PLANES); the browser generates none. */
+ /** CPlane::SwitchAmbientPlanes (0923). Mission cleanup reopens generation. */
  ambientPlanes=true;
  /** CStreaming::ms_disableStreaming (SWITCH_STREAMING off). */
  disableStreaming=false;
@@ -403,7 +413,7 @@ export class ScmGameState {
  aircraftCarrierSamSite=false;
  /** CGangWars::bCanTriggerGangWarWhenOnAMission. */
  canTriggerGangWarWhenOnAMission=false;
- /** CTheScripts::bUseMessageFormatting, and the margin and width SET_MESSAGE_FORMATTING gives with it. */
+ /** SET_MESSAGE_FORMATTING. The script's margin argument is MessageCentre, in 640-wide screen units. */
  messageFormatting={on:false,margin:0,width:0};
  /** CWeapon::ms_bTakePhoto with CPostEffects::m_bSavePhotoFromScript. */
  takePhoto=false;savePhotoFromScript=false;
@@ -422,9 +432,8 @@ export class ScmGameState {
  /** CTheScripts::IntroRectangles and ScriptSprites: the script's own sprites and boxes for this frame. */
  readonly introRectangles=new ScmIntroRectangles();
  /** CTheScripts::Init text flags. */
- addNextMessageToPreviousBriefs=true;displayNonMiniGameHelpMessages=true;miniGameInProgress=false;miniGameOwner?:object;drawSubtitlesBeforeFade=true;
- /** CHud::bScriptForceDisplayWithCounters (FORCE_BIG_MESSAGE_AND_COUNTER): a big message shows while the on-screen
-  * counters are up. The browser's HUD draws both anyway; the flag is kept for the script. */
+ addNextMessageToPreviousBriefs=true;displayNonMiniGameHelpMessages=true;miniGameInProgress=false;miniGameOwner?:object;
+ /** CHud::bScriptForceDisplayWithCounters lets mission timers share the screen with the odd-job title. */
  forceBigMessageAndCounter=false;
  /** CHud::m_ItemToFlash raw eHudItem value. */
  hudItemToFlash=-1;

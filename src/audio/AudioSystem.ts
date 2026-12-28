@@ -5,6 +5,12 @@ import type {SurfaceAudioFlags} from '../assets/surfaceAudio';
 import {WebAudioChannels} from './native/WebAudioChannels';
 import {ScriptSpeech,type SpeechPack} from './ScriptSpeech';
 import type {NativeBankSound} from './native/NativeSoundManager';
+import {CLERK_FIRST_BANK,clerkSoundIndex,SHOP_FIRST_BANK,shopSoundIndex} from './native/shopSpeech';
+import {GANG_FIRST_BANK,gangSoundIndex,druggedSoundIndex,passengerSoundIndex,EMERGENCY_FIRST_BANK,SWAT_FIRST_BANK,swatSoundIndex} from './native/pedVoices';
+import {armedSoundIndex} from './native/armedSpeech';
+import {CASINO_FIRST_BANK,casinoSoundIndex} from './native/casinoSpeech';
+import {conversationSpeech} from './native/conversationSpeech';
+import {groupSoundIndex} from './native/groupSpeech';
 import {PAIN_BANKS} from './native/painSpeech';
 import {StreamTracks} from './StreamTracks';
 import type {BeatTrackStream,TrackBeat} from '../engine/ScmCutsceneTrack';
@@ -57,7 +63,45 @@ export class AudioSystem {
     try{
       const bank=await NativeBankLoader.open(base);if(this.disposed)return false;
       const pain=this.createSpeech(new URL('pain/',base).href,{manifest:'pain.json',firstBank:PAIN_BANKS[0],linesKept:24});
-      bank.otherSound=(id,sound)=>(PAIN_BANKS as readonly number[]).includes(id)?this.bankSpeechSound(pain,id,sound):this.scriptSound(id,sound);
+      const clerks=this.createSpeech(new URL('clerks/',base).href,{manifest:'clerks.json',firstBank:CLERK_FIRST_BANK,linesKept:16});
+      const shoppers=this.createSpeech(new URL('shoppers/',base).href,{manifest:'shoppers.json',firstBank:SHOP_FIRST_BANK,linesKept:16});
+      const gangs=this.createSpeech(new URL('gangs/',base).href,{manifest:'gangs.json',firstBank:GANG_FIRST_BANK,linesKept:12});
+      const swat=this.createSpeech(new URL('swat/',base).href,{manifest:'swat.json',firstBank:SWAT_FIRST_BANK,linesKept:8});
+      const casino=this.createSpeech(new URL('casino/',base).href,{manifest:'casino.json',firstBank:CASINO_FIRST_BANK,linesKept:12});
+      const dealers=this.createSpeech(new URL('conversation-gen/',base).href,{manifest:'conversation-gen.json',firstBank:SHOP_FIRST_BANK,linesKept:12});
+      const girlfriends=this.createSpeech(new URL('conversation-gfd/',base).href,{manifest:'conversation-gfd.json',firstBank:CLERK_FIRST_BANK,linesKept:8});
+      const replies=this.createSpeech(new URL('conversation-player/',base).href,{manifest:'conversation-player.json',firstBank:CASINO_FIRST_BANK,linesKept:12});
+      const orders=this.createSpeech(new URL('group-player/',base).href,{manifest:'group-player.json',firstBank:CASINO_FIRST_BANK,linesKept:12});
+      const recruits=this.createSpeech(new URL('group-gangs/',base).href,{manifest:'group-gangs.json',firstBank:GANG_FIRST_BANK,linesKept:12});
+      const drugged=this.createSpeech(new URL('drugged-gangs/',base).href,{manifest:'drugged-gangs.json',firstBank:GANG_FIRST_BANK,linesKept:8});
+      const passengerGangs=this.createSpeech(new URL('passenger-gangs/',base).href,{manifest:'passenger-gangs.json',firstBank:GANG_FIRST_BANK,linesKept:12});
+      const passengerGfd=this.createSpeech(new URL('passenger-gfd/',base).href,{manifest:'passenger-gfd.json',firstBank:CLERK_FIRST_BANK,linesKept:12});
+      const armedEmergency=this.createSpeech(new URL('armed-emergency/',base).href,{manifest:'armed-emergency.json',firstBank:EMERGENCY_FIRST_BANK,linesKept:12});
+      const armedGangs=this.createSpeech(new URL('armed-gangs/',base).href,{manifest:'armed-gangs.json',firstBank:GANG_FIRST_BANK,linesKept:12});
+      const armedPlayer=this.createSpeech(new URL('armed-player/',base).href,{manifest:'armed-player.json',firstBank:CASINO_FIRST_BANK,linesKept:12});
+      bank.otherSound=(id,sound)=>{
+        if((PAIN_BANKS as readonly number[]).includes(id))return this.bankSpeechSound(pain,id,sound);
+        const conversationLine=conversationSpeech.index(id,sound);
+        if(conversationLine!==undefined)return this.bankSpeechSound(id>=CASINO_FIRST_BANK?replies:id>=SHOP_FIRST_BANK?dealers:girlfriends,id,conversationLine);
+        const groupLine=groupSoundIndex(id,sound);
+        if(groupLine!==undefined)return this.bankSpeechSound(id>=CASINO_FIRST_BANK?orders:recruits,id,groupLine);
+        const reaction=casinoSoundIndex(id,sound);
+        if(reaction!==undefined)return this.bankSpeechSound(casino,id,reaction);
+        const gangLine=gangSoundIndex(id,sound);
+        if(gangLine!==undefined)return this.bankSpeechSound(gangs,id,gangLine);
+        const swatLine=swatSoundIndex(id,sound);
+        if(swatLine!==undefined)return this.bankSpeechSound(swat,id,swatLine);
+        const armedLine=armedSoundIndex(id,sound);
+        if(armedLine!==undefined)return this.bankSpeechSound(id>=CASINO_FIRST_BANK?armedPlayer:id>=GANG_FIRST_BANK?armedGangs:armedEmergency,id,armedLine);
+        const druggedLine=druggedSoundIndex(id,sound);
+        if(druggedLine!==undefined)return this.bankSpeechSound(drugged,id,druggedLine);
+        const passengerLine=passengerSoundIndex(id,sound);
+        if(passengerLine!==undefined)return this.bankSpeechSound(id>=GANG_FIRST_BANK?passengerGangs:passengerGfd,id,passengerLine);
+        const line=clerkSoundIndex(id,sound);
+        if(line!==undefined)return this.bankSpeechSound(clerks,id,line);
+        const local=shopSoundIndex(id,sound);
+        return local===undefined?this.scriptSound(id,sound):this.bankSpeechSound(shoppers,id,local);
+      };
       this.native=new NativeAudioEngine(bank);
       try{
         const manifest=await (await fetch(new URL('eventvol.json',base))).json(),response=await fetch(new URL('eventvol.dat',base));
@@ -425,7 +469,7 @@ export class AudioSystem {
     panner.positionX.value = position.x; panner.positionY.value = position.y; panner.positionZ.value = position.z;
     return panner;
   }
-  reset(sim: Simulation) { this.events.reset(sim); this.stopShots(); this.native?.clearPainSpeech(); }
+  reset(sim: Simulation) { this.events.reset(sim); this.stopShots(); this.native?.clearPedSpeech(); }
   tick(sim: Simulation, landingContacts?: readonly ('right' | 'left')[], playerSurface?: FootstepCategory, native?:{surface:SurfaceAudioFlags|undefined;move:'walk'|'run'|'sprint'}) {
     for (const event of this.events.observe(sim, true, landingContacts, playerSurface)) {
       if(this.native&&native&&event.footstep){

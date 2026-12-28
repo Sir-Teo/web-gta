@@ -84,16 +84,18 @@ await replayFromGrove(
         9200,
       );
     async function lift() {
-      await input.tap('Enter');
-      await wait(1700);
-      const held = await page.evaluate(
-        () =>
-          [...window.__game.missionForProfiling().runtime.game.objects.values()].find(
-            (o) => o.heldBy?.ped === 1,
-          )?.handle,
-      );
-      console.log('holding', held);
-      if (!held) throw Error('Not carrying');
+      // Let the proximity lift finish on the animation clock before moving.
+      const held = await page.waitForFunction(() => {
+        const g = window.__game, r = g.missionForProfiling().runtime;
+        const view = g.render().nativeCharacter;
+        if (view?.reactionName || view?.carryPoseName !== 'crry_prtial') return;
+        const crate = [...r.game.objects.values()].find((o) => o.stealable && o.heldBy?.ped === 1);
+        if (crate) return { crate: crate.handle, masked: r.game.clothes.wearingBalaclava };
+      }, undefined, { timeout: 12000 });
+      const state = await held.jsonValue();
+      await held.dispose();
+      if (!state.masked) throw Error('Missing burglary mask');
+      console.log('holding', state.crate);
     }
     async function descend() {
       await quiet('descend', [2804.38, -1168.91], 0.27);
@@ -125,7 +127,7 @@ await replayFromGrove(
       await walk('rear', [2808.16, -1181.73], 0.67);
       await wait(620);
       await shot('rear-ready-' + loaded);
-      await input.tap('Enter');
+      // Walking to the rear of the truck triggers the delivery.
       await wait(2100);
       loaded++;
       const count = await page.evaluate(() => {
@@ -172,6 +174,9 @@ await replayFromGrove(
     await walk('beside-truck', [2810.25, -1180.4], 0.6);
     await board('boxville');
     const bay = [2741.24, -2011.27];
+    // Start the Boxville's turn east of the bay. Steering from the marker
+    // itself carries the truck past the opening to the closed garages.
+    const entrance = [[2747, -1996], [2741, -2002], bay];
     const route = [
       [2838, -1179],
       [2845, -1195],
@@ -189,8 +194,7 @@ await replayFromGrove(
       [2838, -1891],
       [2770, -1891],
       [2770, -1994],
-      [2741, -1995],
-      bay,
+      ...entrance,
     ];
     const junction = [2770, -1891];
     const corner = route.findIndex(([x, y]) => x === junction[0] && y === junction[1]);

@@ -9,7 +9,7 @@ const port = Number(process.argv[2] ?? 5331),
 if (!['cancel', 'buy', 'other', 'afro', 'poor', 'leave'].includes(mode)) throw Error('Unknown barber mode');
 // --compact exercises the shop through Chromium touch hit testing at maximum button size.
 const compact = process.argv.includes('--compact');
-const dir = 'artifacts/gameplay-audit/barber-' + (compact ? 'compact-' : '') + mode;
+const dir = process.env.BARBER_OUTPUT_DIR ?? 'artifacts/gameplay-audit/barber-' + (compact ? 'compact-' : '') + mode;
 mkdirSync(dir, { recursive: true });
 const browser = await chromium.launch(
   process.env.PW_CHROMIUM_EXECUTABLE

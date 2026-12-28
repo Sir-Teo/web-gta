@@ -107,6 +107,42 @@ test('a train repositioned in its creation frame stays stopped',async({page})=>{
  expect(Math.hypot(at.x-858.788,at.y+1407.465)).toBeLessThan(.1);
 });
 
+test('a mission tram keeps five passenger slots, the mirrored driver and both sideways rear poses',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);
+ const args=await page.evaluate(async()=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  const car=w.createMissionTrain(9,2278.18,-1144.88,27.51,true);
+  await m.vehicles.whenSettled(car);
+  w.setTrainSpeed(car,0);
+  if(w.vehicleDriver(car)!==-1)throw new Error('A tram should have no generated engine driver');
+  const slots=['driver',0,1,2,3,4,5];
+  return {car,ids:slots.map(slot=>w.createCharInsideCar(car,4,7,slot))};
+ });
+ await page.waitForFunction(({ids})=>ids.every((id:number)=>!!(window as any).__game.missionForProfiling().peds.entity(id)),args);
+ const read=()=>page.evaluate(({car,ids})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,tram=m.vehicles.entity(car);
+  const seats=g.weapons().seatedPeds(false,tram.body.handle).sort((a:any,b:any)=>a.seat-b.seat);
+  return {model:tram.modelId,capacity:w.vehicleMaximumPassengers(car),count:w.vehiclePassengerCount(car),
+   slots:ids.map((id:number)=>m.peds.rideOf(id)?.seat),free:[0,1,2,3,4,5].map(i=>w.vehiclePassengerSeatIsFree(car,i)),
+   last:w.pedInPassengerSeat(car,4),poses:seats.filter((s:any)=>s.head).length,
+   frames:seats.map((s:any)=>[s.local.x,s.local.y,s.local.z,s.headingOffset]),
+   faults:g.state().subsystemFaults};
+ },args);
+ await expect.poll(read,{timeout:12000}).toMatchObject({model:449,capacity:5,count:5,slots:['driver',0,1,2,3,4,-1],
+  free:[false,false,false,false,false,false],last:args.ids[5],poses:6,faults:[]});
+ const {frames}=await read();
+ expect(frames).toHaveLength(6);
+ expect(frames[0][0]).toBeCloseTo(-.462793,5);
+ expect(frames[1][0]).toBeCloseTo(.462793,5);
+ expect(frames[2].slice(1)).toEqual([.6,0,-Math.PI/2]);
+ expect(frames[3]).toEqual([0,0,0,Math.PI/2]);
+ expect(frames[4]).toEqual(frames[1]);
+ expect(frames[5]).toEqual(frames[1]);
+});
+
 test('SCRASH2 reporter exits carriage two onto the Market platform and walks to the first marker',async({page})=>{
  test.setTimeout(120000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
@@ -131,6 +167,22 @@ test('SCRASH2 reporter exits carriage two onto the Market platform and walks to 
   return !!m.peds.entity(reporter)&&w.pedVehicle(reporter)===carriage&&w.vehicleIsStopped(carriage)&&
    Math.abs(w.vehiclePosition(carriage).x-830.175)<.1;
  },{reporter,carriage});
+ // SCRASH2 assigns the reporter to the driver's slot on the second Streak carriage.
+ // Confirm the skinned head, seat origin and touch candidate all refer to that rider.
+ const seat=()=>page.evaluate(({reporter,carriage})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),train=m.vehicles.entity(carriage),w=g.weapons(),body=train.body.handle;
+  const seats=w.seatedPeds(false,body).filter((t:any)=>t.rider===m.peds.entity(reporter));
+  const candidates=w.automaticAimTargets(w.inventory.info(30)).filter((t:any)=>t.vehicleBody===body);
+  const t=candidates[0],s=seats[0];
+  return {model:train.modelId,capacity:m.runtime.world.vehicleMaximumPassengers(carriage),seats:seats.length,candidates:candidates.length,local:s?.local,inTrain:t?.inTrain,range:t?.rangeMultiplier,
+   tracked:s?.head&&t&&Math.hypot(s.head.x-t.position.x,s.head.y-t.position.y,s.head.z-t.position.z)<.001,
+   posed:!!g.occupants().headOf(`script:${body}:driver`)};
+ },{reporter,carriage});
+ await expect.poll(seat,{timeout:10000}).toMatchObject({model:570,capacity:5,seats:1,candidates:1,inTrain:true,range:3,tracked:true,posed:true});
+ const {local}=await seat();
+ expect(local.x).toBeCloseTo(0,5);
+ expect(local.y).toBeCloseTo(1.961964,5);
+ expect(local.z).toBeCloseTo(-1.130174,5);
  const leave=scmOpcode('TASK_LEAVE_CAR'),walk=scmOpcode('TASK_GO_STRAIGHT_TO_COORD');
  await page.evaluate(({reporter,carriage,leave})=>{
   const w=(window as any).__game.missionForProfiling().runtime.world;
@@ -143,6 +195,7 @@ test('SCRASH2 reporter exits carriage two onto the Market platform and walks to 
    errors:[...m.snapshot().skipped,...m.snapshot().gaveUp,...g.state().subsystemFaults]};
  },{reporter,opcode});
  await expect.poll(()=>read(leave)).toMatchObject({vehicle:undefined,grounded:true,status:7,errors:[]});
+ await expect.poll(seat).toMatchObject({seats:0,candidates:0,posed:false});
  const exit=await read(leave);
  expect(exit.feet).toBeCloseTo(-1.508,1);
  expect(exit.p.y).toBeLessThan(-1376);
@@ -236,7 +289,7 @@ test('a scripted slowdown brakes the mission train at a locked crossing and the 
  expect(errors).toEqual([]);
 });
 
-test('the SMOKE3 freight impact triggers the shipped parked-car explosion beyond player physics range',async({page})=>{
+test('the SMOKE3 Streak impact triggers the shipped parked-car explosion beyond player physics range',async({page})=>{
  test.setTimeout(180000);const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);
  await page.evaluate(()=>(window as any).__game.placePlayer(2204,22,1855));
@@ -263,14 +316,26 @@ test('the SMOKE3 freight impact triggers the shipped parked-car explosion beyond
   const outside=run(907848,907881).locals.getInt32(57*4,true);
   r.world.setVehicleCoordinates(outside,2144,-1740,12.28);
   const train=r.world.createMissionTrain(11,2199,-1780,12.44,false);
-  return {car,train,outside,step:()=>{
+  const step=()=>{
    const v=m.vehicles.entity(car),engine=m.vehicles.entity(train);
    const t=run(910174,910265,train,car);
    return {stage:t.locals.getInt32(108*4,true),wrecked:v.wrecked,weapon:v.lastWeaponDamage,
     struckByEngine:v.lastDamagedBy?.car===engine,missionCar:v.missionCar,trainY:engine.carriage.position[1],
     carAt:v.car.body.translation(),health:v.health,enabled:v.car.body.isEnabled(),
     outsideEnabled:m.vehicles.entity(outside).car.body.isEnabled()};
-  }};
+  };
+  // Check the shipped fragment on mission ticks. The engine can be the
+  // damager for a few frames before the next carriage makes contact.
+  let impact:ReturnType<typeof step>|undefined;
+  return {car,train,outside,step,watch(){
+   const update=m.step;
+   m.step=function(now:number,dt:number){
+    const result=update.call(this,now,dt);
+    const current=step();
+    if(current.stage===2){impact=current;m.step=update;}
+    return result;
+   };
+  },impact:()=>impact};
  });
  const handles=await scene.evaluate(({car,train,outside})=>({car,train,outside}));
  await page.waitForFunction(({car,train,outside})=>{
@@ -278,13 +343,17 @@ test('the SMOKE3 freight impact triggers the shipped parked-car explosion beyond
   return !!m.vehicles.entity(train)&&v&&!v.car.body.isEnabled()&&m.vehicles.entity(outside)?.car.body.isEnabled()===false;
  },handles,{timeout:45000});
  expect(await scene.evaluate(s=>s.step())).toMatchObject({stage:0,wrecked:false,weapon:-1,struckByEngine:false,missionCar:true,enabled:false});
- await page.evaluate(train=>{
+ await scene.evaluate(s=>{
+  s.watch();const train=s.train;
   const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
   m.vehicles.entity(train).carriage.timeWhenStoppedAtStation=(g.gameTimeMs()-40000)>>>0;
   r.world.setTrainSpeed(train,15);r.world.setTrainCruiseSpeed(train,15);
- },handles.train);
- await expect.poll(()=>scene.evaluate(s=>s.step()),{timeout:15000})
-  .toMatchObject({stage:2,wrecked:true,weapon:49,struckByEngine:true,missionCar:false,health:0,outsideEnabled:false});
+ });
+ await expect.poll(()=>scene.evaluate(s=>!!s.impact()),{timeout:15000}).toBe(true);
+ const impact=await scene.evaluate(s=>s.impact()!);
+ expect(impact).toMatchObject({stage:2,wrecked:true,weapon:49,struckByEngine:true,missionCar:false,health:0,outsideEnabled:false});
+ // The front strikes the parked car before the engine centre passes it.
+ expect(impact.trainY).toBeLessThan(-1731.94);
  expect(errors).toEqual([]);
 });
 
@@ -331,22 +400,27 @@ test('all four SMOKE3 roof attachments are drawn on the moving train and use the
   const g=(window as any).__game,m=g.missionForProfiling(),t=m.vehicles.entity(train),occupants=g.occupants();
   const prefix=`script:${t.body.handle}:`,poses=[];
   for(const [key,{view,contactVehicle}] of occupants.views){
-   if(!key.startsWith(prefix)||!view.root.visible)continue;
+   if(!key.startsWith(prefix+'on:')||!view.root.visible)continue;
    const position=occupants.positionOf(key),local=t.root.worldToLocal(position.clone());
    poses.push({offset:[local.x,-local.z,local.y],position:position.toArray(),clip:view.vehicleClip,bound:view.hasVehicleClip(view.vehicleClip),inheritsLight:!!contactVehicle});
   }
-  const world=m.runtime.world;
+  const world=m.runtime.world,driver=occupants.views.get(prefix+'driver')?.view;
+  const local=driver?.root.visible?t.root.worldToLocal(occupants.positionOf(prefix+'driver').clone()):undefined;
+  // Streak's ped_frontseat, mirrored for the driver in the native model frame.
+  const seat={x:-.707389,y:5.990610,z:.365495};
   return {trainX:t.body.translation().x,poses:poses.sort((a,b)=>a.offset[1]-b.offset[1]),
+   driver:local?{clip:driver.vehicleClip,seated:Math.hypot(local.x-seat.x,-local.z-seat.y,local.y-seat.z)<.01}:null,
    actors:peds.map(h=>world.pedPosition(h)),playing:world.pedIsPlayingAnim(peds[1],'TRAN_STMB'),
    progress:world.pedAnimProgress(peds[1],'TRAN_STMB')};
  },{train,peds});
- await expect.poll(async()=>{const {poses}=await read();return poses.map(p=>p.clip);},{timeout:30000})
-  .toEqual(['idle_stance','idle_stance','tran_stmb','idle_stance']);
+ await expect.poll(async()=>{const {poses,driver}=await read();return {clips:poses.map(p=>p.clip),driver};},{timeout:30000})
+  .toEqual({clips:['idle_stance','idle_stance','tran_stmb','idle_stance'],driver:{clip:'car_sit',seated:true}});
  const first=await read();
  await expect.poll(async()=>(await read()).trainX-first.trainX,{timeout:15000}).toBeGreaterThan(6);
  await expect.poll(async()=>{const {playing,progress}=await read();return {playing,progress};},{timeout:10000})
   .toEqual({playing:true,progress:1});
  const later=await read();
+ expect(later.driver).toEqual({clip:'car_sit',seated:true});
  for(const [i,y] of [-6.1,-3,2,5].entries()){
   const {offset,position,bound,inheritsLight}=later.poses[i],actor=later.actors[3-i];
   expect(bound).toBe(true);
@@ -591,6 +665,15 @@ test('SMOKE3 random-train switches gate a Unity Station stop without blocking de
  const spawn=await read();
  expect(spawn.position?.[0]).toBeGreaterThan(1850);
  expect(spawn.stop).toBe(0);
+ // Keep a direct reference only. Calling GET_DRIVER_OF_CAR would require
+ // publishing the ambient train to the script pool before its distance cull.
+ const original=await page.evaluateHandle(()=>{
+  const g=(window as any).__game,crowd=g.pedestrians();
+  const engine=[...g.fleet().trains].find(t=>t.carriage.isFront&&!t.carriage.missionTrain);
+  const drivers=[...crowd.seatedPeds()].filter(p=>p.car===engine&&p.seat==='driver'&&!p.offset);
+  if(drivers.length!==1||crowd.pedSlotOf(drivers[0])===undefined)throw new Error('Missing ambient engine driver');
+  return drivers[0];
+ });
  await expect.poll(async()=>{const t=await read();return {arrived:t.stop>0,boarding:t.boarding,count:t.count};},
   {timeout:90000}).toEqual({arrived:true,boarding:3,count:3});
  const arrived=await read();
@@ -611,8 +694,17 @@ test('SMOKE3 random-train switches gate a Unity Station stop without blocking de
   const departed=await read();
   expect(departed.stop).toBe(arrived.stop);
   expect(departed.now-departed.stop).toBeGreaterThanOrEqual(28_000);
+ expect(await original.evaluate(driver=>{
+  const g=(window as any).__game,crowd=g.pedestrians();
+  return [...crowd.seatedPeds()].includes(driver)&&crowd.pedSlotOf(driver)!==undefined&&g.missionForProfiling().vehicles.handleOf(driver.car)===undefined;
+ })).toBe(true);
  await page.evaluate(()=>(window as any).__game.placePlayer(2480,24,1659));
  await expect.poll(read,{timeout:60000}).toMatchObject({count:0,failures:[]});
+ await expect.poll(()=>original.evaluate(driver=>{
+  const crowd=(window as any).__game.pedestrians();
+  return driver.car.disposed&&![...crowd.seatedPeds()].includes(driver)&&crowd.pedSlotOf(driver)===undefined;
+ })).toBe(true);
+ await original.dispose();
   expect(await page.evaluate(h=>(window as any).__game.missionForProfiling().vehicles.exists(h),missionTrain)).toBe(true);
   console.log(JSON.stringify({spawn:{at:spawn.position,speed:spawn.speed},arrived:arrived.position,
    boardingClosedAfterMs:closed.now-arrived.stop,departedAfterMs:departed.now-arrived.stop}));
@@ -645,6 +737,86 @@ test('a script can seat the player in a stopped engine, drive and leave it',asyn
  expect(errors).toEqual([]);
 });
 
+async function stoppedFreight(){
+ const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+ const h=w.createMissionTrain(10,2278.18,-1144.88,27.51,true);
+ await m.vehicles.whenSettled(h);
+ w.setTrainSpeed(h,0);w.setTrainCruiseSpeed(h,0);
+ const t=m.vehicles.entity(h),c=t.carriage,[x,y,z]=c.position,side=t.nativeBody.boundsMax.x+1;
+ g.placePlayer(x+c.right[0]*side,z+1,-y-c.right[1]*side);
+ return h as number;
+}
+
+async function observeCabEntry(h:number){
+ const g=(window as any).__game,t=g.missionForProfiling().vehicles.entity(h),start=g.gameTimeMs();
+ const angle=(side:string)=>{
+  const m=t.root.getObjectByName('door_'+side+'f_dummy').matrix.elements;
+  return Math.atan2(m[1],m[0]);
+ };
+ const clips:string[]=[];
+ let right=0,left=0,concurrent=false;
+ while(g.gameTimeMs()-start<12000&&(g.fleet().occupiedTrain!==t||t.cabEntry)){
+  await new Promise(requestAnimationFrame);
+  const cj=g.render().nativeCharacter,driver=g.occupants().views.get(`script:${t.body.handle}:driver`)?.view;
+  const clip=cj?.root.visible?cj.snapshot().vehicleClip:undefined;
+  if(clip?.startsWith('truck_')&&!clip.startsWith('truck_align')&&clips.at(-1)!==clip)clips.push(clip);
+  if(clip==='truck_getin_rhs')right=Math.max(right,angle('r'));
+  if(clip==='truck_getin_lhs')left=Math.min(left,angle('l'));
+  if(driver?.root.visible&&driver.snapshot().vehicleClip==='truck_getout_lhs'){
+   left=Math.min(left,angle('l'));
+   concurrent||=clip==='truck_shuffle'&&Math.abs(angle('r'))<.001;
+  }
+ }
+ return {clips,right,left,concurrent,aboard:g.fleet().occupiedTrain===t&&!t.cabEntry,driver:!!t.engineDriver};
+}
+
+test('039E protects a Freight driver from manual entry but 036A still replaces him',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
+ const h=await page.evaluate(stoppedFreight);
+ await page.waitForFunction(h=>{
+  const g=(window as any).__game,m=g.missionForProfiling();
+  return m.playerControl&&g.sim.player.grounded&&g.fleet().trainForEntry()===m.vehicles.entity(h);
+ },h,{timeout:20000});
+ const driver=await page.evaluate(h=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world,ped=w.vehicleDriver(h);
+  w.setPedCantBeDraggedOut(ped,true);
+  return ped as number;
+ },h);
+ expect(driver).toBeGreaterThan(1);
+ await page.keyboard.press('KeyF');
+ const start=await page.evaluate(()=>(window as any).__game.gameTimeMs());
+ await page.waitForFunction(now=>(window as any).__game.gameTimeMs()>=now+3000,start);
+ const read=()=>page.evaluate(({h,driver})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,t=m.vehicles.entity(h);
+  return {driver:w.vehicleDriver(h),aboard:g.fleet().occupiedTrain===t,collider:g.sim.playerCollider.isEnabled(),
+   seat:w.pedVehicle(driver)??-1,onFoot:g.pedestrians().people.includes(m.peds.entity(driver)),faults:g.state().subsystemFaults};
+ },{h,driver});
+ expect(await read()).toEqual({driver,aboard:false,collider:true,seat:h,onFoot:false,faults:[]});
+ await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(1,h),h);
+ await expect.poll(read).toEqual({driver:1,aboard:true,collider:false,seat:-1,onFoot:true,faults:[]});
+ await page.keyboard.press('KeyF');
+ await expect.poll(read).toMatchObject({driver:-1,aboard:false,collider:true,faults:[]});
+ // Return to the left door of the same empty cab. No second driver or pullout.
+ await page.evaluate(h=>{
+  const g=(window as any).__game,t=g.missionForProfiling().vehicles.entity(h);
+  const foot=t.exitFoot(g.sim.world,-1);
+  g.placePlayer(foot.x,foot.y+.05,foot.z);
+ },h);
+ await page.waitForFunction(h=>{
+  const g=(window as any).__game;
+  return g.sim.player.grounded&&g.fleet().trainForEntry()===g.missionForProfiling().vehicles.entity(h);
+ },h,{timeout:12000});
+ await page.keyboard.press('KeyF');
+ const cab=await page.evaluate(observeCabEntry,h);
+ console.log('Empty Freight cab',JSON.stringify(cab));
+ expect(cab).toMatchObject({aboard:true,driver:false,concurrent:false,clips:['truck_open_lhs','truck_getin_lhs','truck_closedoor_lhs']});
+ expect(cab.left).toBeCloseTo(-.4*Math.PI,5);
+ expect(await read()).toMatchObject({driver:1,aboard:true,collider:false,faults:[]});
+});
+
 test.describe('touch boarding',()=>{
  test.use({viewport:{width:844,height:390},hasTouch:true,isMobile:true});
  test('enter boards the pictured train and the driver cannot fire or cycle a pistol',async({page})=>{
@@ -652,14 +824,7 @@ test.describe('touch boarding',()=>{
   await page.goto('/?touch=1');
   await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
   await endStoryMission(page);
-  await page.evaluate(async()=>{
-   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
-   const h=w.createMissionTrain(10,2278.18,-1144.88,27.51,true);
-   await m.vehicles.whenSettled(h);
-   w.setTrainSpeed(h,0);w.setTrainCruiseSpeed(h,0);
-   const t=m.vehicles.entity(h),c=t.carriage,[x,y,z]=c.position,side=t.nativeBody.boundsMax.x+1;
-   g.placePlayer(x+c.right[0]*side,z+1,-y-c.right[1]*side);
-  });
+  const h=await page.evaluate(stoppedFreight);
   const enter=page.locator('.touch-button.enter');
   await expect(enter).toBeVisible({timeout:30000});
   await expect.poll(()=>page.evaluate(()=>{
@@ -667,7 +832,16 @@ test.describe('touch boarding',()=>{
    return {train:!!g.touchEntryVehicle()?.train,grounded:g.sim.player.grounded,control:g.missionForProfiling().playerControl};
   }),{timeout:12000}).toEqual({train:true,grounded:true,control:true});
   await enter.tap();
-  await expect.poll(()=>page.evaluate(()=>!!(window as any).__game.fleet().occupiedTrain)).toBe(true);
+  // CJ enters from the passenger side. The driver leaves on his own
+  // side while CJ shuffles across, after CJ has closed the right door.
+  const cab=await page.evaluate(observeCabEntry,h);
+  console.log('Freight cab',JSON.stringify(cab));
+  expect(cab).toMatchObject({aboard:true,driver:false,concurrent:true});
+  expect(cab.clips).toEqual([
+   'truck_open_rhs','truck_getin_rhs','truck_closedoor_rhs','truck_shuffle',
+  ]);
+  expect(cab.right).toBeCloseTo(.4*Math.PI,5);
+  expect(cab.left).toBeCloseTo(-.4*Math.PI,5);
   const ammo=()=>page.evaluate(()=>{
    const inv=(window as any).__game.weapons().inventory,a=inv.ammo.get(22);
    return {selected:inv.selected,ammo:a.clip+a.reserve};

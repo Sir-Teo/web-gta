@@ -11,7 +11,7 @@ const shoot={kind:'driveBy' as const,targetPed:1,targetVehicle:-1,...position,ra
 function fixture(){
  const body={health:100},seat={health:100};
  let active=false;
- const host={scriptPedAlive:()=>true,scriptPedHealth:(p:typeof body)=>p.health,scriptPedPosition:()=>position,scriptPedHeading:()=>0,
+ const host={playerPed:()=>({position}),scriptPedAlive:()=>true,scriptPedHealth:(p:typeof body)=>p.health,scriptPedPosition:()=>position,scriptPedHeading:()=>0,
   giveScriptPedOrder(){},scriptPedHasOrder:()=>false,clearScriptPedTasks(){},clearScriptPedDriveBy:()=>active=false,
   setScriptPedDriveBy:()=>{active=true;return {running:()=>active,cancel:()=>active=false};}};
  const m=new ScmMission(script,{infoLabels:['TEST'],population:[]} as any,host as any);
@@ -179,4 +179,39 @@ test('HEIST9 checks the indexed guard against player damage and clears attributi
  expect(query()).toBe(false);
  source={ped:body};expect(query()).toBe(true);
  w.clearPedLastDamageEntity!(1);expect(query()).toBe(false);
+});
+
+test('an explicit dealer line survives the scripted speech gate and only overrides ordinary silence',()=>{
+ const {m,w,actor,body}=fixture(),lines:unknown[][]=[];
+ m['world'].sayPedScript=(...args)=>{lines.push(args);};
+ m['world'].sayPedContext=()=>3;
+ w.shutPedUpForScriptedSpeech!(actor,true);
+ expect(w.pedSayContextImportant!(actor,333,true,false,false)).toBe(-1);
+ w.pedSayScript!(actor,5809,false,true,false);
+ expect(lines).toEqual([[5809,position,body,true,false]]);
+ w.setPedSpeechDisabled!(actor,true);
+ w.pedSayScript!(actor,5810,false,false,true);
+ expect(lines).toHaveLength(1);
+ w.pedSayScript!(actor,5811,true,false,true);
+ expect(lines[1]).toEqual([5811,position,body,false,true]);
+ w.setAllPedSpeechDisabled!(true);
+ w.pedSayScript!(actor,5812,true,true,true);
+ w.setAllPedSpeechDisabled!(false);
+ m.runtime.game.widescreenOn=true;
+ w.pedSayScript!(actor,5813,true,true,true);
+ expect(lines).toHaveLength(2);
+});
+
+test('sharing the player vehicle routes script lines and ordinary contexts to the front end except 337',()=>{
+ const {m,w,host,rider}=fixture(),heard:number[]=[];
+ const driver=m.peds.borrowDriver({health:100},4,7,1);
+ Object.assign(host,{playerPed:()=>({position,vehicle:{}})});
+ m['world'].sayPedScript=(sample,_p,_ped,_force,front)=>{if(front)heard.push(sample);};
+ m['world'].sayPedContext=(id,_p,_ped,_force,front)=>{if(front)heard.push(id);return 0;};
+ w.pedSayScript!(driver,5809,false,false,false);
+ w.pedSayScript!(rider,5810,false,false,false);
+ w.pedSayContext!(driver,333);
+ w.pedSayContext!(driver,337);
+ w.pedSayContext!(rider,330);
+ expect(heard).toEqual([5809,333]);
 });

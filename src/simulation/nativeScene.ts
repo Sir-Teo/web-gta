@@ -91,6 +91,10 @@ export interface InstalledNativeScene {
   particlePlacements:()=>{key:string;name:string;position:[number,number,number];matrix:number[]}[];readonly effectsVersion:number;
   /** CEscalators: each escalator 2d effect of the placed models, with its placement's native modelling matrix. */
   escalatorPlacements:()=>{key:string;effect:import('../assets/twoDEffect').ModelEscalatorEffect;position:[number,number,number];matrix:number[]}[];
+  /** Active building cover in native coordinates. The search radius is horizontal. */
+  coverPointsNear:(x:number,y:number,z:number,radius:number)=>BuildingCoverPoint[];
+  /** All markers on buildings whose bound sphere is within 30 metres of the player. */
+  buildingCoverForPlayer:(x:number,y:number,z:number)=>BuildingCoverPoint[];
   /** Ped attractor effects of the placed models within `radius` of a native point: the effect's world position and
    * its queue, use and forward directions in native space (CPedAttractorManager::ComputeEffectPos and friends). */
   attractorsNear:(x:number,y:number,radius:number)=>WorldAttractor[];
@@ -101,7 +105,9 @@ export interface InstalledNativeScene {
   isProceduralInteriorActive:(groupType:number)=>boolean;
   activeInteriorRooms:()=>ReturnType<NativeInteriorGroups['activeRooms']>;
   doorApproach:import('../world/nativeEntryExits').DoorApproach;
-  modelPlacementsNear:(models:ReadonlySet<string>,x:number,y:number,radius:number,visibleOnly?:boolean)=>{key:string;model:string;position:[number,number,number];heading:number}[];
+  modelPlacementsNear:(models:ReadonlySet<string>,x:number,y:number,radius:number,visibleOnly?:boolean)=>{key:string;model:string;position:[number,number,number];heading:number;interior:number;visible:boolean}[];
+  /** Original dummy in renderer axes, even while its live object owns the visible pose. */
+  populationPlacement:(key:string)=>{hidden:boolean;center?:Vector3;radius:number;body?:RAPIER.RigidBody}|undefined;
   objectSearchPlacements:(model:number|string|undefined,range?:{point:{x:number;y:number;z:number};radius:number})=>Iterable<ObjectSearchPlacement>;
   physicalObjectSearchPlacements:(point:{x:number;y:number},radius:number)=>Iterable<ObjectSearchPlacement>;
   uprootedObjectOrigins:()=>Iterable<{key:string;bodyHandle:number;position:{x:number;y:number;z:number};radius:number;sectorBounds:ObjectSectorBounds}>;
@@ -164,6 +170,14 @@ export interface InstalledNativeScene {
 /** Commit imported visuals and fixed colliders as one owned scene, rolling back partial work on failure. */
 /** A placement's renderer matrix with its translation removed: the visual relative to a body placed at its origin. */
 const rotationOnly=(placement:IplInstance)=>placementMatrix(placement).setPosition(0,0,0);
+export interface BuildingCoverPoint {key:string;x:number;y:number;z:number;type:0|1|2;dir:number}
+/** CCover::FindCoverPointsForThisBuilding (0x60cd84–bc). A zero angle wraps to 255. */
+function packedCoverDirection(m:Matrix4,[x,y]:[number,number]){
+ const e=m.elements,f=Math.fround,tau=f(2*Math.PI);
+ const dx=f(f(e[0])*x+f(f(e[4])*y)),dy=f(f(e[1])*x+f(f(e[5])*y));
+ const angle=f(Math.atan2(-dx,dy));
+ return Math.min(255,Math.trunc(f(f((angle>0?angle:f(angle+tau))*255)/tau)));
+}
 export interface WorldAttractor {
  key:string;entityKey?:string;model:string;modelId?:number;type:number;scriptName:string;probability:number;lookProbability?:number;flags?:number;
  objectHandle?:number;enableDisabledAttractors?:boolean;
@@ -241,6 +255,7 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
   const syncShadowReceiverRevision=()=>{if(shadowReceiversPending){shadowReceiversPending=false;shadowReceiverRevision++;}};
   let attractorParts:{version:number;parts:{part:ScenePart;index:number;effects:import('../assets/twoDEffect').Model2dEffect[]}[];owners:Map<string,{part:number;placement:number;entityKey:string}>}|undefined;
   let interiorGroups:NativeInteriorGroups|undefined;
+  let coverBuildings:{part:number;placement:number;entityKey:string;centre?:Vector3;range:number;points:BuildingCoverPoint[]}[]|undefined;
   let retainedInteriorLayouts=shared?.interiorLayouts;
   /** The window that created the pool disposes its retired sources at the end, unless a same-dataset successor adopted it. */
   let ownsPool = shared === undefined;
@@ -257,6 +272,7 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
   const litStatic=new Map<Matrix4,LitEntity>();
   const dispose = () => {
     if (disposed) return; disposed = true;
+    coverBuildings=undefined;
     root.removeFromParent(); vegetation?.dispose();vegetation=undefined;options.vegetation=undefined; visibility?.dispose(); physical.forEach(p => p.dispose()); visuals.forEach(v => v.dispose()); sources.clear();placementOf.clear();physical.clear();keyedPhysical.clear();weavePlacements.length=0;barrierPlacements.length=0;
     // The last window of a dataset takes the pool's retired sources with it; a successor keeps them.
     if(ownsPool){ownsPool=false;sourcePool.dispose();}
@@ -366,6 +382,7 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
   let nightOverride:number|undefined,view:{camera:VisibilityCamera;scale:number;wind?:NativeGrassWindState;simulateVegetation:boolean;tunnels?:{tunnels:boolean;outside:boolean}}|undefined;
   const setObjectData=(definitions?:ReadonlyMap<string,ObjectDataRecord>)=>{
     if(disposed)return;
+    if(definitions!==objectData)coverBuildings=undefined;
     if(definitions!==objectData&&interiorGroups){retainedInteriorLayouts=interiorGroups.retainLayouts();interiorGroups=undefined;}
     objectData=definitions;
     // An interior swing door is a placed object, even when no script has
@@ -548,6 +565,12 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
     return undefined;
   };
 
+  const populationPlacement:InstalledNativeScene['populationPlacement']=key=>{
+    const owner=scriptPlacementOwner(key);if(!owner)return;
+    const {part,placement}=owner,model=parts[part],bounds=model.collision?.bounds;
+    const center=bounds&&new Vector3(...bounds.center).applyMatrix4(placementMatrix(model.placements[placement]));
+    return {hidden:!!visibility?.isHidden(part,placement),center,radius:bounds?.radius??0,body:placementBodies[part][placement]?.body};
+  };
   /** The placements of the named models (lower case) within `radius` of a native point: the dummies CObject would be
    * made from, for the script brains attached to their models. The heading is the placement's turn about the
    * vertical, degrees. */
@@ -575,7 +598,7 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
     return [x+.75*m[0]+side*m[4],y+.75*m[1]+side*m[5],z+.75*m[2]+side*m[6]];
   };
   const modelPlacementsNear=(models:ReadonlySet<string>,x:number,y:number,radius:number,visibleOnly=false)=>{
-    const out:{key:string;model:string;position:[number,number,number];heading:number}[]=[],r2=radius*radius;
+    const out:ReturnType<InstalledNativeScene['modelPlacementsNear']>=[],r2=radius*radius;
     if(disposed)return out;
     const nearbyParts=[...models].flatMap(model=>placementPartsByModel.get(model)??[]).sort((a,b)=>a-b);
     for(const index of nearbyParts){
@@ -583,9 +606,10 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
       part.placements.forEach((placement,i)=>{
         const [px,py,pz]=placement.position;
         if((px-x)*(px-x)+(py-y)*(py-y)>r2)return;
-        if(visibleOnly&&visibility?.isHidden(index,i))return;
+        const visible=!visibility?.isHidden(index,i);
+        if(visibleOnly&&!visible)return;
         const e=nativePlacementMatrix(placement).elements;
-        out.push({key:scriptPlacementKey(part,index,i),model:part.name,position:[px,py,pz],heading:Math.atan2(-e[4],e[5])*180/Math.PI});
+        out.push({key:scriptPlacementKey(part,index,i),model:part.name,position:[px,py,pz],heading:Math.atan2(-e[4],e[5])*180/Math.PI,interior:placement.interior,visible});
       });
     }
     return out;
@@ -694,13 +718,13 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
     }
     return attractorParts;
   };
-  const attractorOwnerActive=(part:number,placement:number,entityKey:string)=>{
+  const effectOwnerActive=(part:number,placement:number,entityKey:string)=>{
     const body=placementBodies[part][placement]?.body;
     return body?body.isValid()&&body.isEnabled():!takenWithoutBody.has(entityKey);
   };
   const mapAttractorExists=(key:string)=>{
     const owner=!disposed&&ensureAttractors().owners.get(key);
-    return !!owner&&attractorOwnerActive(owner.part,owner.placement,owner.entityKey);
+    return !!owner&&effectOwnerActive(owner.part,owner.placement,owner.entityKey);
   };
   const attractorsNear=(x:number,y:number,radius:number,z?:number)=>{
     const out:WorldAttractor[]=[],r2=radius*radius;if(disposed)return out;
@@ -710,7 +734,7 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
         if(z===undefined){if((px-x)*(px-x)+(py-y)*(py-y)>(radius+30)*(radius+30))return;}
         else if((px-x)*(px-x)+(py-y)*(py-y)+(pz-z)*(pz-z)>r2)return;
         const entityKey=scriptPlacementKey(part,index,i);
-        if(!attractorOwnerActive(index,i,entityKey))return;
+        if(!effectOwnerActive(index,i,entityKey))return;
         const m=nativePlacementMatrix(placement),e=m.elements;
         const point=(v:[number,number,number]):[number,number,number]=>[e[0]*v[0]+e[4]*v[1]+e[8]*v[2]+e[12],e[1]*v[0]+e[5]*v[1]+e[9]*v[2]+e[13],e[2]*v[0]+e[6]*v[1]+e[10]*v[2]+e[14]];
         const dir=(v:[number,number,number]):[number,number,number]=>[e[0]*v[0]+e[4]*v[1]+e[8]*v[2],e[1]*v[0]+e[5]*v[1]+e[9]*v[2],e[2]*v[0]+e[6]*v[1]+e[10]*v[2]];
@@ -724,13 +748,64 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
     });
     return out;
   };
+  // Cache the placement transforms once per streamed window. Large buildings can
+  // have a nearby cover point even when the IPL origin is far from the gunman.
+  const collectBuildingCover=()=>{
+    const buildings:NonNullable<typeof coverBuildings>=[];
+    parts.forEach((part,index)=>{
+      if((part.nativeEntityKind??placedEntityKind(part.name,objectData))==='dummy')return;
+      const effects=part.model.geometries.flatMap(g=>g.effects??[]).filter(e=>e.coverPoint);
+      if(!effects.length)return;
+      for(const i of regularPlacementIndices[index]){
+        const entityKey=scriptPlacementKey(part,index,i),matrix=nativePlacementMatrix(part.placements[i]);
+        const bounds=part.collision?.bounds??part.visibilityBounds?.bounds;
+        const centre=bounds&&new Vector3(...bounds.center).applyMatrix4(matrix);
+        const points:BuildingCoverPoint[]=[];
+        effects.forEach((effect,k)=>{
+          const {type,direction}=effect.coverPoint!;
+          if(type!==0&&type!==1&&type!==2)return;
+          const p=new Vector3(...effect.position).applyMatrix4(matrix);
+          points.push({key:`${entityKey}:cover:${k}`,type,dir:packedCoverDirection(matrix,direction),
+           x:Math.fround(p.x),y:Math.fround(p.y),z:Math.fround(p.z)});
+        });
+        buildings.push({part:index,placement:i,entityKey,centre,range:Math.fround((bounds?.radius??0)+30),points});
+      }
+    });
+    return buildings;
+  };
+  const coverPointsNear=(x:number,y:number,z:number,radius?:number)=>{
+    const found:BuildingCoverPoint[]=[];
+    if(disposed)return found;
+    const f=Math.fround;
+    for(const {part,placement,entityKey,centre,range,points} of coverBuildings??=collectBuildingCover()){
+      // CCover::Update (0x60c6a4–f0, 0x60c90c–58) admits or retires the entire building at once.
+      if(radius===undefined){
+        if(!centre)continue;
+        const dx=f(f(centre.x)-f(x)),dy=f(f(centre.y)-f(y)),dz=f(f(centre.z)-f(z));
+        if(f(Math.sqrt(f(dz*dz+f(dx*dx+f(dy*dy)))))>=range)continue;
+      }
+      if(!effectOwnerActive(part,placement,entityKey)||visibility?.isHidden(part,placement))continue;
+      const object=placementBodies[part][placement];
+      if(object&&(object.uprooted||!object.body.collider(0)?.isEnabled()))continue;
+      for(const point of points){
+        // FindAndReserveCoverPoint (0x60d3bc–f4) uses separate strict vertical and horizontal limits.
+        if(radius!==undefined){
+          if(Math.abs(f(point.z-f(z)))>=4)continue;
+          const dx=f(point.x-f(x)),dy=f(point.y-f(y));
+          if(f(Math.sqrt(f(dx*dx+f(dy*dy))))>=radius)continue;
+        }
+        found.push({...point});
+      }
+    }
+    return found;
+  };
   const supplyEffects=(effects:Readonly<Record<string,import('../assets/twoDEffect').Model2dEffect[][]>>)=>{
     let supplied=0;
     for(const part of parts){
       const byGeometry=effects[part.name.toLowerCase()];if(!byGeometry||part.model.geometries.some(g=>g.effects))continue;
       part.model.geometries.forEach((g,i)=>{if(byGeometry[i]?.length){g.effects=byGeometry[i];supplied++;}});
     }
-    if(supplied){litStatic.clear();visibility?.refreshLit();effectsVersion++;if(options.roadsigns)parts.forEach((part,p)=>{if(visuals[p])options.roadsigns!.attach(part.model,visuals[p].root.children);});}
+    if(supplied){coverBuildings=undefined;litStatic.clear();visibility?.refreshLit();effectsVersion++;if(options.roadsigns)parts.forEach((part,p)=>{if(visuals[p])options.roadsigns!.attach(part.model,visuals[p].root.children);});}
     return supplied;
   };
   const updateView=(camera:VisibilityCamera,lowLodScale=1,wind?:NativeGrassWindState,simulateVegetation=true,tunnels:{tunnels:boolean;outside:boolean}={tunnels:false,outside:true})=>{
@@ -958,6 +1033,6 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
     const owner=placementOf.get(handle);if(disposed||!owner||!visibility)return false;
     visibility.setDrawLast(owner.part,owner.placement,on);return true;
   };
-  const installed:InstalledNativeScene={ get parts(){return parts;},datasetIdentity:options.datasetIdentity, area:area!, root, sources, shadowReceivers, get shadowReceiverRevision(){return shadowReceiverRevision;}, syncShadowReceiverRevision, missingCollision, setObjectData, setTime, updateView, updateInteriorGroups, isProceduralInteriorActive:groupType=>interiorGroups?.hasType(groupType)??false, activeInteriorRooms:()=>interiorGroups?.activeRooms()??EMPTY_INTERIOR_ROOMS,  occludedCount:()=>visibility?.stats.occluded??0, escalatorPlacements, removePlacement, setPlacementHidden, setPlacementCollision, setPlacementScorched, setPlacementDrawLast, placementInfo, weaveObjects, roadBarriers, uprootPlacement, syncMoving, settleMoving, placementRadius:(handle:number)=>{const owner=placementOf.get(handle);return owner&&!disposed?parts[owner.part].collision?.bounds.radius:undefined;}, vegetation:()=>vegetation?.snapshot(), litPlacements, attractorsNear, mapAttractorExists, mapAttractorsNear:(x,y,z,radius)=>attractorsNear(x,y,radius,z), doorApproach, modelPlacementsNear, objectSearchPlacements, physicalObjectSearchPlacements, uprootedObjectOrigins, hasModelPlacement:key=>!disposed&&(catalog?.entries.has(key)??!!scriptPlacementOwner(key)), modelTriggerPoint, setModelPlacementDamaged, setModelPlacementTaken, setModelPlacementHidden, setModelPlacementCollision, setModelPlacementMaterialFlag, particlePlacements, tagKeys:()=>[...tagPlacements.keys()], setTagAlpha, get effectsVersion(){return effectsVersion;}, partNames, supplyEffects, visibleModels: () => disposed ? [] : visibility!.models(), placementsNear:(x:number,z:number,radius:number)=>disposed?[]:visibility!.near(x,z,radius), get visibleInstanceCount() { return disposed ? 0 : visibility!.count; }, instanceCount: instances, colliderCount: colliders, reusedColliderCount,reusedPlacementCount,get pooledModelCount(){return sourcePool.size;},get retiredModelCount(){return sourcePool.retiredCount;},get retiredModelMB(){return sourcePool.retiredMB;},retiredModels:()=>sourcePool.retiredModels(),buildStages:stages,prebuild,previewHandles,advanceUvAnimations,get uvAnimatorCount(){return uvAnimators.size;},setNight, dispose, replace };
+  const installed:InstalledNativeScene={ get parts(){return parts;},datasetIdentity:options.datasetIdentity, area:area!, root, sources, shadowReceivers, get shadowReceiverRevision(){return shadowReceiverRevision;}, syncShadowReceiverRevision, missingCollision, setObjectData, setTime, updateView, updateInteriorGroups, isProceduralInteriorActive:groupType=>interiorGroups?.hasType(groupType)??false, activeInteriorRooms:()=>interiorGroups?.activeRooms()??EMPTY_INTERIOR_ROOMS,  occludedCount:()=>visibility?.stats.occluded??0, escalatorPlacements, coverPointsNear, buildingCoverForPlayer:(x,y,z)=>coverPointsNear(x,y,z), removePlacement, setPlacementHidden, setPlacementCollision, setPlacementScorched, setPlacementDrawLast, placementInfo, weaveObjects, roadBarriers, uprootPlacement, syncMoving, settleMoving, placementRadius:(handle:number)=>{const owner=placementOf.get(handle);return owner&&!disposed?parts[owner.part].collision?.bounds.radius:undefined;}, vegetation:()=>vegetation?.snapshot(), litPlacements, attractorsNear, mapAttractorExists, mapAttractorsNear:(x,y,z,radius)=>attractorsNear(x,y,radius,z), doorApproach, modelPlacementsNear, populationPlacement, objectSearchPlacements, physicalObjectSearchPlacements, uprootedObjectOrigins, hasModelPlacement:key=>!disposed&&(catalog?.entries.has(key)??!!scriptPlacementOwner(key)), modelTriggerPoint, setModelPlacementDamaged, setModelPlacementTaken, setModelPlacementHidden, setModelPlacementCollision, setModelPlacementMaterialFlag, particlePlacements, tagKeys:()=>[...tagPlacements.keys()], setTagAlpha, get effectsVersion(){return effectsVersion;}, partNames, supplyEffects, visibleModels: () => disposed ? [] : visibility!.models(), placementsNear:(x:number,z:number,radius:number)=>disposed?[]:visibility!.near(x,z,radius), get visibleInstanceCount() { return disposed ? 0 : visibility!.count; }, instanceCount: instances, colliderCount: colliders, reusedColliderCount,reusedPlacementCount,get pooledModelCount(){return sourcePool.size;},get retiredModelCount(){return sourcePool.retiredCount;},get retiredModelMB(){return sourcePool.retiredMB;},retiredModels:()=>sourcePool.retiredModels(),buildStages:stages,prebuild,previewHandles,advanceUvAnimations,get uvAnimatorCount(){return uvAnimators.size;},setNight, dispose, replace };
   physicsOwnership.set(installed,{owned:physical,active:()=>!disposed});poolOwnership.set(installed,{adopt:()=>{ownsPool=true;}});return installed;
 }

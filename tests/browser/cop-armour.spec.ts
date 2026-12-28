@@ -12,7 +12,7 @@ test('original cop models keep health separate from native armour through body h
    crowd.damageCollider(p.collider.handle,25,{x:0,z:1},'bullet',{weapon:22,piece:3});state('body');
    crowd.damageCollider(p.collider.handle,25,{x:0,z:1},'collision',{weapon:54,noSource:true});state('fall');
    crowd.damageCollider(p.collider.handle,25,{x:0,z:1},'collision',{weapon:53,noSource:true});state('drowning');
-   crowd.damageCollider(p.collider.handle,25,{x:0,z:1},'bullet',{weapon:22,piece:9});state('head');rows.push({model,states});crowd.removeScripted(p);
+   crowd.damageCollider(p.collider.handle,25,{x:0,z:1},'bullet',{weapon:22,piece:9,aimed:true});state('head');rows.push({model,states});crowd.removeScripted(p);
   }
   return rows;
  });

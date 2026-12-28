@@ -9,7 +9,7 @@ import {healthAfter,spendPedArmour} from '../ped/damage';
 import {copArmour,copGunProfile,type PedVitals} from '../ped/nativeCopVitals';
 import type {ShotCreator} from '../weapons/WeaponSystem';
 import {openStaticWorld} from '../assets/staticWorldArchive';
-import {worldPaths} from '../assets/worldPaths';
+import {pathAreaMaps,worldPaths} from '../assets/worldPaths';
 import {readRoadblox} from '../assets/roadblox';
 import {NativeRoadBlocks,riotRoadblockCar,roadblockBarrierSlots,roadblockVehicleSlots,type RoadblockRequest} from '../police/nativeRoadBlocks';
 import {LAW_ENFORCEMENT_MODELS} from './nativeWanted';
@@ -20,6 +20,7 @@ import type {VehicleAnimationLibrary} from '../assets/vehicleAnimations';
 import type {NativeAnimation} from '../assets/ifp';
 import {clipRootEnd,nativeDoorPoint,type PopulationScriptSeat} from './CarEntry';
 import {DOOR,sitClip} from './nativeDoor';
+import {crewExitPoint,crewOutsideClose,type CrewExitPoint} from './serviceCrewExit';
 import {findTrafficRoute,joinCarWithRoadSystem,trafficLinks,trafficSignalApproach,travelLink as travel,type TrafficLink} from './trafficRoute';
 import {Quaternion,Vector3} from 'three';
 import {pedPlacementGround} from './nativePedPlacement';
@@ -31,7 +32,13 @@ import {nodeSpeedCode,speedMultiplierFromNodes,stepRoadSpeedMultiplier} from '..
 import type {Simulation} from './Simulation';
 import type {WorldCar} from './WorldCar';
 import type {WorldPlane} from './WorldPlane';
-import {NEWS_HELI_MODEL,POLICE_HELI_MODEL,heliHeading,heliOrbitPoint,policeHeliInputs,rappelWindow,searchlightTarget} from './policeHeli';
+import {nativeDistance} from '../core/nativeDistance';
+import {heliDemand,responseHeliModel,responseHeliSpawn,type HeliConditions} from './nativeHeliDispatch';
+import {NEWS_HELI_MODEL,POLICE_HELI_MODEL,heliBuildingHit,policeSearchlight,type PoliceSearchlight} from './policeHeli';
+import {NativePoliceHeliAim,type PoliceHeliAim} from './nativePoliceHeliAim';
+import {PoliceRappel,type PoliceRappelDrop} from './nativePoliceRappel';
+import {nativeMatrixOf} from './recordingBody';
+import {MISSION_HELI_POLICE_BEHAVIOUR,MISSION_HELI_NEWS_BEHAVIOUR,MISSION_HELI_FLY_AWAY_FROM_PLAYER} from './nativeHeliAI';
 import type {RoadblockClearance,WorldFleet} from './WorldFleet';
 import type {WorldBike} from './WorldBike';
 import {insidePoliceCruiseExitBox} from './nativePoliceBike';
@@ -100,10 +107,6 @@ export function policeCrew(modelId:number,level:number,wanted:number,random:()=>
 export function policeCruiseSpeed(wanted:number,maxFlatVelocity:number,random:()=>number){
  switch(wanted){case 0:return 12+Math.floor(random()*4);case 1:return 25;case 2:return 34;case 3:return Math.trunc(maxFlatVelocity*60*.9);case 4:return Math.trunc(maxFlatVelocity*60*1.2);case 5:return Math.trunc(maxFlatVelocity*60*1.25);default:return Math.trunc(maxFlatVelocity*60*1.3);}
 }
-/** Authored timing of the stopped-bike pull-off. */
-export const BUST_PULL_RANGE = 3.5;
-export const BUST_PULL_SECONDS = 1.5;
-export function bustPullProgress(progress:number,dt:number,ready:boolean){return ready?progress+dt:0;}
 /** CRoadBlocks::GenerateRoadBlockPedsForCar's PLACEMENTS (city cops) and SPECIAL_COP_PLACEMENTS (SWAT, army, FBI and
  * the rural cop car), in native car space (x right, y forward), indexed 2 × positions type + ped, scaled by the car's
  * bounding radius over the default cop car's. */
@@ -148,7 +151,7 @@ export function mellowChaseSpeed(wanted:number,distance:number,playerInCar:boole
  else if(wanted===2)speed=playerInCar?distance<10?27:distance<20?30:34:distance<20?5:distance<40?18:34;
  return !playerInCar&&speed>=10&&distance<=30&&playerSpeed<.07?10:speed;
 }
-interface Leaving {seat:number;clip:NativeAnimation;key:string;time:number;door:number;fire?:boolean;
+interface Leaving {seat:number;clip:NativeAnimation;key:string;group:number;time:number;door:number;fire?:boolean;close?:CrewExitPoint;skipClose?:boolean;
  /** CTaskComplexLeaveCar's delay, seconds still to wait before the door (the passengers CJ did not drag out). */
  wait?:number}
 /** CTaskComplexEnterCarAsDriver's simple tasks for a returning cop: align, open the door, get in, close it from inside. */
@@ -178,11 +181,12 @@ interface Unit {
  seatHealth:number[];seatArmour?:number[];deathAccounted?:boolean[];deadSeats:boolean[];scorchedSeats?:Set<number>;driverDying?:{at:number};
  wreckDeathPending?:number[];
  scriptSeats?:Map<number,PopulationScriptSeat>;
+ scanSeats?:Map<number,PopulationScriptSeat>;
  mission:'far'|'close'|'forwardBack'|'stopped'|'stopForever'|'cruise'|'roadblock'|'slowly1'|'slowly2';siren:boolean;cruise:number;
  roadblockGuards?:{count:1|2;type:0|1|2;radiusRatio:number;gang?:boolean};
  /** A set piece's MISSION_SLOWLY_DRIVE_TOWARDS_PLAYER destination (native) and its TEMPACT_GOFORWARD end. */
  goal?:{x:number;y:number};goForwardUntil?:number;setPieceKeepSeconds?:number;
- slowTimer:number;pullTimer:number;driverExitAt?:number;leaving:Leaving[];entering:Entering[];returning:Map<number,Returning>;
+ slowTimer:number;driverExitAt?:number;leaving:Leaving[];entering:Entering[];returning:Map<number,Returning>;
  /** CTaskComplexCopInCar's m_flag0x4: no chase resumed yet, so the driver's first stop waits the long time. */
  firstStop?:boolean;
  pursuit?:'ram'|'block';
@@ -201,7 +205,7 @@ interface Unit {
  /** The player has climbed into the car: the crew still aboard are getting out, and nobody boards it again. */
  taken?:boolean;
 }
-export interface PolicePose {car:WorldCar;seat:number;model:string;local:V3;headingOffset?:number;clip:string;seconds:number;animation?:NativeAnimation;renderWithVehicle?:boolean;insideVehicle?:boolean;scorched?:boolean}
+export interface PolicePose {car:WorldCar;crawl?:CrewExitPoint;seat:number;model:string;local:V3;headingOffset?:number;clip:string;seconds:number;animation?:NativeAnimation;renderWithVehicle?:boolean;insideVehicle?:boolean;scorched?:boolean}
 type RoadblockPropAsset=Awaited<ReturnType<ScriptObjectViews['roadblockProp']>>;
 type RoadblockProp=ReturnType<RoadblockPropAsset['place']>&{position:V3;radius:number;expires:number};
 type RoadblockBarrier=RoadblockProp&{hazard:RoadTrafficHazards['barriers'][number]};
@@ -213,9 +217,22 @@ export class WorldPolice {
   /** Law-enforcement air units (CHeli pursuit with searchlight; SWAT rappel). */
   readonly helis:WorldPlane[]=[];
   /** Helicopter searchlight state per airframe (locked/illuminated). */
-  readonly searchlights=new Map<object,{locked:boolean;illuminated:boolean;distance:number}>();
+  readonly searchlights=new Map<WorldPlane,PoliceSearchlight>();
+  private readonly heliAim=new WeakMap<WorldPlane,NativePoliceHeliAim>();
+  private readonly rappel=new PoliceRappel();
+  private heliFrameMs=0;
+  private responseTarget:[number,number,number]=[0,0,0];
+  private readonly trackedTarget=()=>this.responseTarget;
+  heliPlayerVehicle?:()=>{body:RAPIER.RigidBody;aircraft:boolean}|undefined;
+  onHeliShot?:(heli:WorldPlane,shot:NonNullable<PoliceHeliAim['shot']>)=>void;
+  onHeliRappel?:(drop:PoliceRappelDrop)=>boolean|Promise<boolean>;
   private paths?:ReturnType<typeof worldPaths>;private busy=false;private nextCheck=0;private disposed=false;private seconds=0;
-  private heliBusy=false;
+  heliConditions?:()=>HeliConditions;
+  private nextHeliAt=0;
+  private pendingHeli?:{model:number};
+  // The second slot retains its index when the first helicopter is lost.
+  private readonly secondSlot=new WeakSet<WorldPlane>();
+  private readonly departing=new WeakSet<WorldPlane>();
   private lastRappel=-Infinity;
   private roadblockBusy=false;
   /** CRoadBlocks' node table and statics, once ROADBLOX.DAT has loaded; the frame counter it slices the table by; and
@@ -238,6 +255,8 @@ export class WorldPolice {
   loadResponseOfficer?:(model:string)=>Promise<void>;
   releaseResponseOfficer?:(model:string)=>void;
   responseOfficerInUse?:(model:string)=>boolean;
+  /** Scripts and other population owners can also keep the SWAT model loaded. */
+  swatModelResident?:()=>boolean;
   responseStreamingBlocked?:()=>boolean;
   copBikesDisabled:()=>boolean=()=>false;
   private copBikeSelected=false;
@@ -325,13 +344,15 @@ export class WorldPolice {
  onUnitDropped?:(unit:object)=>void;
  spawnOfficer?:(model:string,weapon:number,position:V3,heading:number,crew?:{unit:object;seat:number;roadblock?:boolean;crouchWhenShooting?:boolean},accuracy?:number,lying?:{key:string;clip:NativeAnimation},vitals?:PedVitals,scriptSeat?:PopulationScriptSeat,canCreate?:()=>boolean,lastVehicle?:WorldCar,fleeFire?:boolean)=>void;
  /** The street population's cops on foot: list a unit's crew, send one toward a door point (undefined resumes the pursuit), or take one into the car. */
- crew?:{list:(unit:object)=>FootCrew[];goTo:(id:number,point?:{x:number;z:number},walk?:boolean)=>void;board:(id:number,scriptSeat:()=>PopulationScriptSeat)=>boolean};
+ crew?:{list:(unit:object)=>FootCrew[];goTo:(id:number,point?:{x:number;z:number},walk?:boolean)=>void;board:(id:number,scriptSeat:(scanOnly?:boolean)=>PopulationScriptSeat)=>boolean};
  onCrewSeated?:(seat:PopulationScriptSeat)=>void;
  isSeatedGroupFollower?:(seat:PopulationScriptSeat)=>boolean;
  isSeatForcedToDieInCar?:(seat:PopulationScriptSeat)=>boolean;
  onSeatVehicleEvent?:(seat:PopulationScriptSeat,event:SeatedVehicleEvent)=>void;
  onWreckOccupant?:(model:string,pedType:string,seat?:PopulationScriptSeat)=>void;
  onSeatDiesAfterExit?:(car:WorldCar,model:string,position:V3,corpse:{armour:number;accounted:boolean;scorched?:boolean},scriptSeat?:PopulationScriptSeat)=>void;
+ doorLock?:(car:WorldCar)=>number|undefined;
+ scriptExitActive?:(car:WorldCar,seat:number)=>boolean;
  onDoorSound?:(source:PopulationScriptSeat,level:number,origin:V3)=>void;
  /** CTaskComplexLeaveCarAndDie for a unit's shot driver once the car rests: the host plays his exit and lays him dead. */
  onCrewDiesOut?:(car:WorldCar,model:string,corpse?:{armour:number;accounted:boolean},scriptSeat?:PopulationScriptSeat)=>void;
@@ -343,7 +364,9 @@ export class WorldPolice {
   for(const u of this.units){
    if(u.car.wrecked||u.car.occupied||bodyHandle!==undefined&&u.car.car.body.handle!==bodyHandle)continue;
    for(let seat=0;seat<4;seat++){
-    if(!u.seats[seat]||u.deadSeats[seat]||u.leaving.some(l=>l.seat===seat)||u.entering.some(e=>e.seat===seat))continue;
+    // DieInCar retains the driver's seat through the coast. Health is already
+    // zero, so that seat cannot supply another lock or weapon-practice hit.
+    if(!u.seats[seat]||u.deadSeats[seat]||u.seatHealth[seat]<=0||u.leaving.some(l=>l.seat===seat)||u.entering.some(e=>e.seat===seat))continue;
     const frame=u.car.car.nativeFramePosition(seat<2?'ped_frontseat':'ped_backseat');if(!frame)continue;
     const pose=nativeCarSeatPose({x:seat%2===0?-Math.abs(frame.x):Math.abs(frame.x),y:frame.y,z:frame.z},seat===0?'driver':seat-1,u.car.animGroup.id);
     out.push({car:u.car,seat,...pose});
@@ -353,11 +376,11 @@ export class WorldPolice {
  }
  /** A bullet reaching a seated cop: CPed damage; the fatal one starts the driver's 2000 ms coast (CTaskComplexDieInCar)
   * or kills a passenger in his seat. */
- crewShot(car:WorldCar,seat:number,damage:number,weapon=22,forceDeath=false,creator:ShotCreator='ped',onLiveHit?:()=>void):'hit'|'killed'|undefined{
+ crewShot(car:WorldCar,seat:number,damage:number,weapon=22,forceDeath=false,creator:ShotCreator='ped',onLiveHit?:(factor:number,seat:PopulationScriptSeat)=>void):'hit'|'killed'|undefined{
   const u=this.units.find(u=>u.car===car);
   if(!u||car.wrecked||car.occupied||!u.seats[seat]||u.deadSeats[seat])return undefined;
   if(seat===0&&u.driverDying||u.seatHealth[seat]<=0)return 'killed';
-  onLiveHit?.();
+  onLiveHit?.(damage,this.exposeSeat(u,seat,true));
   const ref=u.scriptSeats?.get(seat);if(ref)this.onSeatVehicleEvent?.(ref,EVENT.damage);
   const armour=this.armourOf(u),response=spendPedArmour(damage,armour[seat],weapon);armour[seat]=response.armour;
   u.seatHealth[seat]=forceDeath?0:healthAfter(u.seatHealth[seat],response.damageHealth);
@@ -373,11 +396,30 @@ export class WorldPolice {
   // SetWeapon keeps the Army's active M4; the optional shotgun is an inventory addition.
   return u.member.weapon===22&&seat===u.shotgunSeat?25:u.member.weapon;
  }
- private exposeSeat(unit:Unit,seat:number){
-  const {car}=unit,seats=unit.scriptSeats??=new Map();
-  const existing=seats.get(seat);if(existing)return existing;
+ /** Keep the scanner's identity through door clips without subscribing the seat to script events. */
+ *scanSeats():IterableIterator<PopulationScriptSeat>{
+  for(const u of this.units){
+   if(u.car.disposed)continue;
+   for(let seat=0;seat<u.seats.length;seat++){
+    if(!u.seats[seat]&&!u.entering.some(e=>e.seat===seat))continue;
+    if(seat===0&&(u.car.occupied||u.car.driverOut)&&!u.entering.some(e=>e.seat===0)&&!u.leaving.some(e=>e.seat===0))continue;
+    if(u.car.wrecked&&(!u.seats[seat]||u.seatHealth[seat]>0))continue;
+    yield this.exposeSeat(u,seat,true);
+   }
+  }
+ }
+ private seatRef(u:Unit,seat:number){return u.scriptSeats?.get(seat)??u.scanSeats?.get(seat);}
+ private exposeSeat(unit:Unit,seat:number,scanOnly=false){
+  const existing=this.seatRef(unit,seat);
+  if(existing){
+   if(!scanOnly)(unit.scriptSeats??=new Map()).set(seat,existing);
+   return existing;
+  }
+  const {car}=unit,seats=unit.scanSeats??=new Map();
   const armour=this.armourOf(unit);
   const ref:PopulationScriptSeat={car,seat,model:unit.member.model,pedType:'COP',weapon:this.crewWeapon(unit,seat),accuracy:unit.member.accuracy,
+   get exiting(){return unit.leaving.some(exit=>exit.seat===seat);},
+   get dead(){return unit.deadSeats[seat];},
    get health(){return unit.seatHealth[seat];},set health(health){
     if(seats.get(seat)!==ref)return;
     const wasDead=unit.seatHealth[seat]<=0,dead=health<=0;
@@ -387,20 +429,24 @@ export class WorldPolice {
     if(seat===0){unit.driverDying=undefined;car.driverDead=dead;if(dead)unit.siren=false;}
    },
    get armour(){return armour[seat];},set armour(value){if(seats.get(seat)===ref)armour[seat]=value;},
-   exists:()=>seats.get(seat)===ref&&!car.disposed&&(!car.wrecked||unit.seats[seat]&&unit.seatHealth[seat]<=0),
+   exists:()=>seats.get(seat)===ref&&!car.disposed&&(!car.wrecked||unit.seats[seat]&&unit.seatHealth[seat]<=0)
+    &&(seat!==0||!car.driverOut||unit.entering.some(e=>e.seat===0)||unit.leaving.some(e=>e.seat===0)),
    remove:()=>{
     if(seats.get(seat)!==ref)return;
-    seats.delete(seat);unit.seats[seat]=false;unit.deadSeats[seat]=false;
+    this.takeScriptSeat(unit,seat);unit.seats[seat]=false;unit.deadSeats[seat]=false;
     const entering=unit.entering.findIndex(entry=>entry.seat===seat);if(entering>=0)unit.entering.splice(entering,1);
     const leaving=unit.leaving.findIndex(exit=>exit.seat===seat);if(leaving>=0)unit.leaving.splice(leaving,1);
     if(seat===0){unit.driverDying=undefined;unit.siren=false;car.driverOut=true;car.driverDead=false;car.autopilot=undefined;}
    },
   };
-  seats.set(seat,ref);return ref;
+  seats.set(seat,ref);
+  if(!scanOnly)(unit.scriptSeats??=new Map()).set(seat,ref);
+  return ref;
  }
  private takeScriptSeat(unit:Unit,seat:number){
-  const ref=unit.scriptSeats?.get(seat);
+  const ref=this.seatRef(unit,seat);
   unit.scriptSeats?.delete(seat);
+  unit.scanSeats?.delete(seat);
   return ref;
  }
  /** GET_DRIVER_OF_CAR follows m_pDriver until he is set out at the end of the exit. */
@@ -408,8 +454,12 @@ export class WorldPolice {
   const unit=this.units.find(u=>u.car===car);
   if(unit?.seats[0]&&!car.driverOut&&!car.occupied&&!car.wrecked&&!car.disposed)return this.exposeSeat(unit,0);
  }
- /** A crew cop pulls the player off his stopped bike. */
- onPullFromBike?:(bike:WorldBike)=>void;
+ /** A CPed being put in the vehicle is still outside until the seat is installed. */
+ scriptPassengerInSeat(car:WorldCar,index:number,scanOnly=false){
+  if(index<0||car.disposed)return;
+  const unit=this.units.find(u=>u.car===car),seat=index+1;
+  if(unit?.seats[seat]&&(!car.wrecked||unit.deadSeats[seat]))return this.exposeSeat(unit,seat,scanOnly);
+ }
  error?:string;
  constructor(private sim:Simulation,private fleet:WorldFleet,private law:WantedSystem,private clips:VehicleAnimationLibrary,base:string,private random:()=>number=Math.random){
   void openStaticWorld(base).then(async source=>{
@@ -433,10 +483,11 @@ export class WorldPolice {
    if(car.disposed||!car.car.body.isValid())continue;
    for(let seat=0;seat<u.seats.length;seat++){
     if(u.deadSeats[seat]||u.seatHealth[seat]<=0)continue;
-    const atDoor=u.entering.some(e=>e.seat===seat)||u.leaving.some(e=>e.seat===seat);
+    const leaving=u.leaving.find(e=>e.seat===seat);
+    const atDoor=leaving||u.entering.some(e=>e.seat===seat);
     if(!atDoor&&(!u.seats[seat]||seat===0&&(car.occupied||car.driverOut)))continue;
     const local=(atDoor?this.doorPoint(car,seat):undefined)??car.seatPose(seat===0?'driver':seat-1).local;
-    if(near(car.worldPoint(local)))count++;
+    if(near(leaving?.close?.position??car.worldPoint(local)))count++;
    }
   }
   for(const bike of this.fleet.bikes){
@@ -447,20 +498,21 @@ export class WorldPolice {
   }
   for(const heli of this.fleet.planes){
    if(heli===playerRide||heli.modelId!==POLICE_HELI_MODEL||heli.disposed||heli.wrecked||!heli.body.isValid())continue;
-   if((heli.policeHeli||heli.controlled||scriptDrivers?.has(heli))&&near(heli.body.translation()))count++;
+   if((heli.policeHeli&&!heli.responsePilotDisplaced&&!heli.crashing||heli.controlled||scriptDrivers?.has(heli))&&near(heli.body.translation()))count++;
   }
   return count;
  }
- /** Airborne observers keep the pursuit alive (CWanted::NumOfHelisRequired). */
- /** Lets go of the helicopters that crashed or that something else took out of the fleet (the script's clears), with
-  * their searchlights. */
+ /** Script vehicle clears invalidate registered references before the next dispatch check. */
  dropLostHelis(){
   for(let i=this.helis.length-1;i>=0;i--){
    const h=this.helis[i];
-   if(h.disposed||h.health<=0&&!(h.bombTimerMs>0)||!this.fleet.planes.has(h)){if(this.fleet.planes.has(h)){this.fleet.planes.delete(h);h.dispose();}this.helis.splice(i,1);this.searchlights.delete(h);}
+   if(h.disposed||!this.fleet.planes.has(h)){this.helis.splice(i,1);this.searchlights.delete(h);}
   }
  }
- get heliActive(){return this.helis.some(h=>!h.disposed&&h.health>0&&!h.occupied);}
+ isRetiringHeli(h:WorldPlane){return this.departing.has(h)||h.heliPilot?.mission===MISSION_HELI_FLY_AWAY_FROM_PLAYER;}
+ get activeHelis(){return this.helis.filter(h=>!h.disposed&&!h.wrecked&&!h.drowning&&!h.crashing&&!h.responsePilotDisplaced&&!this.isRetiringHeli(h));}
+ get heliActive(){return this.activeHelis.some(h=>h.health>0&&!h.occupied);}
+ clearHeliRappel(h:WorldPlane){this.rappel.empty(h);}
  /** Cops still inside their cars, which count against CWanted::m_MaxCopsInPursuit. */
  get seatedCrew(){return this.units.reduce((n,u)=>n+u.seats.filter(Boolean).length,0);}
  private addUnit(unit:Unit){
@@ -472,6 +524,7 @@ export class WorldPolice {
   const [unit]=this.units.splice(index,1);
   unit.car.onBlowUp=undefined;
   unit.scriptSeats?.clear();
+  unit.scanSeats?.clear();
   this.onUnitDropped?.(unit);
  }
  /** KillPedsInVehicle applies VehicleDied to seated and still-leaving occupants independently of fire. */
@@ -561,7 +614,7 @@ export class WorldPolice {
     if(!sameResponse()){this.fleet.removeTrafficCar(car);return;}
     const crew=policeCrew(modelId,level,wanted,this.random,this.defaultOfficerModel());
     car.autopilot={throttle:0,brake:0,steering:0,handbrake:false};void this.clips.load(car.animGroup).catch(()=>{});
-    const unit:Unit={car,wanted,member:crew.member,shotgunSeat:crew.shotgunSeat,seats:Array.from({length:4},(_,i)=>i<crew.seats),seatHealth:[100,100,100,100],seatArmour:Array(4).fill(copArmour(crew.member.model)),deadSeats:[false,false,false,false],mission:'far',siren:false,cruise:policeCruiseSpeed(wanted,car.assets.handling.maxFlatVelocity,this.random),slowTimer:0,pullTimer:0,leaving:[],entering:[],returning:new Map(),link,route:[],routeAt:-Infinity,seconds:0};
+    const unit:Unit={car,wanted,member:crew.member,shotgunSeat:crew.shotgunSeat,seats:Array.from({length:4},(_,i)=>i<crew.seats),seatHealth:[100,100,100,100],seatArmour:Array(4).fill(copArmour(crew.member.model)),deadSeats:[false,false,false,false],mission:'far',siren:false,cruise:policeCruiseSpeed(wanted,car.assets.handling.maxFlatVelocity,this.random),slowTimer:0,leaving:[],entering:[],returning:new Map(),link,route:[],routeAt:-Infinity,seconds:0};
     this.startPursuit(unit);this.addUnit(unit);car.activeRadius=250;
     break;
    }
@@ -587,7 +640,7 @@ export class WorldPolice {
    const wanted=this.law.level,crew=policeCrew(modelId,level,wanted,this.random,this.defaultOfficerModel());
    const cruise=policeCruiseSpeed(0,car.assets.handling.maxFlatVelocity,this.random);
    car.autopilot={throttle:0,brake:0,steering:0,handbrake:false};void this.clips.load(car.animGroup).catch(()=>{});
-   this.addUnit({car,wanted,member:crew.member,shotgunSeat:crew.shotgunSeat,seats:Array.from({length:4},(_,i)=>i<crew.seats),seatHealth:[100,100,100,100],seatArmour:Array(4).fill(copArmour(crew.member.model)),deadSeats:[false,false,false,false],mission:'cruise',siren:false,cruise,patrolCruise:cruise,speedCode,speedMult:speedMultiplierFromNodes(speedCode),slowTimer:0,pullTimer:0,leaving:[],entering:[],returning:new Map(),route:[],routeAt:-Infinity,seconds:0});
+   this.addUnit({car,wanted,member:crew.member,shotgunSeat:crew.shotgunSeat,seats:Array.from({length:4},(_,i)=>i<crew.seats),seatHealth:[100,100,100,100],seatArmour:Array(4).fill(copArmour(crew.member.model)),deadSeats:[false,false,false,false],mission:'cruise',siren:false,cruise,patrolCruise:cruise,speedCode,speedMult:speedMultiplierFromNodes(speedCode),slowTimer:0,leaving:[],entering:[],returning:new Map(),route:[],routeAt:-Infinity,seconds:0});
    return car;
   }
   /** CSetPiece::TryToGenerateCopCar (0x4998A0) and SetupCar: the level's default cop car on the ground at `spawn`, facing
@@ -607,7 +660,7 @@ export class WorldPolice {
    const slowly=piece.mission==='slowlyDriveTowardsPlayer';
    const forwardBack=piece.mission==='blockPlayerForwardAndBack';
    this.addUnit({car,wanted:this.law.level,member:crew.member,shotgunSeat:(crew as {shotgunSeat?:number}).shotgunSeat,seats:Array.from({length:4},(_,i)=>i<crew.seats),seatHealth:[100,100,100,100],seatArmour:Array(4).fill(copArmour(crew.member.model)),deadSeats:[false,false,false,false],mission:slowly?'slowly1':forwardBack?'forwardBack':'close',pursuit:slowly?undefined:forwardBack?'block':'ram',siren:false,cruise:piece.cruise,
-    goal:{x:piece.target[0],y:piece.target[1]},goForwardUntil:piece.quick?.1:undefined,setPieceKeepSeconds:piece.timeNeeded/1000,slowTimer:0,pullTimer:0,leaving:[],entering:[],returning:new Map(),route:[],routeAt:-Infinity,seconds:0});
+    goal:{x:piece.target[0],y:piece.target[1]},goForwardUntil:piece.quick?.1:undefined,setPieceKeepSeconds:piece.timeNeeded/1000,slowTimer:0,leaving:[],entering:[],returning:new Map(),route:[],routeAt:-Infinity,seconds:0});
    car.activeRadius=250;
    if(piece.quick){const l=Math.hypot(dx,dy)||1;car.car.body.setLinvel({x:dx/l*2/3*50,y:0,z:-dy/l*2/3*50},true);}
    return car;
@@ -698,7 +751,7 @@ export class WorldPolice {
       if(!car.doorMissing(DOOR.leftFront))car.openDoor(DOOR.leftFront,1);
       if(count===2&&!car.doorMissing(DOOR.rightFront))car.openDoor(DOOR.rightFront,1);
      }
-     const unit:Unit={car,wanted,member,seats:[false,false,false,false],seatHealth:[100,100,100,100],seatArmour:Array(4).fill(copArmour(member.model)),deadSeats:[false,false,false,false],mission:'roadblock',siren:!gang&&car.modelId!==432&&this.random()<.5,cruise:0,slowTimer:0,pullTimer:0,leaving:[],entering:[],returning:new Map(),route:[],routeAt:-Infinity,seconds:0};
+     const unit:Unit={car,wanted,member,seats:[false,false,false,false],seatHealth:[100,100,100,100],seatArmour:Array(4).fill(copArmour(member.model)),deadSeats:[false,false,false,false],mission:'roadblock',siren:!gang&&car.modelId!==432&&this.random()<.5,cruise:0,slowTimer:0,leaving:[],entering:[],returning:new Map(),route:[],routeAt:-Infinity,seconds:0};
      unit.roadblockGuards={count,type,radiusRatio:bounds.radius/defaultBounds.radius,gang:gang&&!LAW_ENFORCEMENT_MODELS.has(modelId)};
      if(gang){
       if(unit.roadblockGuards.gang)this.units.push(unit);else this.addUnit(unit);
@@ -814,37 +867,50 @@ export class WorldPolice {
    else this.beginExit(u,seat,0,true);
   }
  }
+ exitDoorInUse(car:WorldCar,door:number){
+  return !car.disposed&&this.units.some(u=>u.car===car&&u.leaving.some(l=>l.door===door&&(l.wait??0)<=0));
+ }
  private beginExit(u:Unit,seat:number,wait=0,fire=false){
   if(!u.seats[seat]||u.leaving.some(l=>l.seat===seat))return;
+  if(!fire&&u.seatHealth[seat]>0&&this.scriptExitActive?.(u.car,seat))return;
   const found=this.clips.slot(u.car.animGroup,this.exitSlot(seat));
   if(!found){this.finishExit(u,seat,false,fire);return;}
-  u.leaving.push({seat,clip:found.clip,key:found.key,time:0,door:[DOOR.leftFront,DOOR.rightFront,DOOR.leftRear,DOOR.rightRear][seat],wait,fire});
+  u.leaving.push({seat,clip:found.clip,key:found.key,group:found.group,skipClose:wait>0,time:0,door:[DOOR.leftFront,DOOR.rightFront,DOOR.leftRear,DOOR.rightRear][seat],wait,fire});
  }
- /** Crew exiting: CTaskSimpleCarGetOut clips at the door, then CTaskSimpleCarSetPedOut. */
+ /** GetOut retains the crew slot through CloseDoorFromOutside. A car
+  * driving off cannot restart a rollout for someone already on the pavement. */
  private stepLeaving(u:Unit,dt:number){
   const car=u.car;
-  // The player drives off the car he took before a cop is out of it: CTaskSimpleCarJumpOut, out of his door with the
-  // roll-out clip, to get up an officer (AUTHORED, as the leave task's sensible-leave flag is unknown).
-  if(!car.wrecked&&u.taken&&u.leaving.length&&!car.canStepOut()){for(const l of u.leaving.splice(0))this.finishExit(u,l.seat,true,l.fire);return;}
+  const rolling=!car.wrecked&&u.taken&&u.leaving.length&&!car.canStepOut();
   for(let i=u.leaving.length-1;i>=0;i--){
    const l=u.leaving[i];
+   if(rolling&&!l.close){u.leaving.splice(i,1);this.finishExit(u,l.seat,true,l.fire);continue;}
    if(l.wait&&l.wait>0){l.wait-=dt;continue;}
    l.time+=dt;
-   this.animateCrewDoor(u,l.seat,l.door,'getOut',l.time,0);
-   if(l.time>=l.clip.duration){u.leaving.splice(i,1);this.finishExit(u,l.seat,false,l.fire);}
+   this.animateCrewDoor(u,l.seat,l.door,l.close?'closeOutside':'getOut',l.time,l.group,l.close?.position);
+   if(l.time<l.clip.duration)continue;
+   const point=l.close??crewExitPoint(this.sim,car,this.doorPoint(car,l.seat));
+   if(!l.close){
+    const skip=!!l.skipClose||!!l.fire||u.seatHealth[l.seat]<=0;
+    const close=crewOutsideClose(car,this.clips,l.seat,l.door,point,skip,this.doorLock);
+    if(close){
+     l.close=point;l.key=close.key;l.clip=close.clip;l.group=close.group;l.time=0;
+     continue;
+    }
+   }
+   u.leaving.splice(i,1);this.finishExit(u,l.seat,false,l.fire,point);
   }
  }
- private animateCrewDoor(u:Unit,seat:number,door:number,kind:DoorAnimKind,time:number,group:number){
+ private animateCrewDoor(u:Unit,seat:number,door:number,kind:DoorAnimKind,time:number,group:number,at?:V3){
   u.car.animatePedDoor(door,kind,time,group,this.onDoorSound?level=>{
    const local=this.doorPoint(u.car,seat);
-   if(local)this.onDoorSound?.(this.exposeSeat(u,seat),level,u.car.worldPoint(local));
+   if(local)this.onDoorSound?.(this.exposeSeat(u,seat,true),level,at??u.car.worldPoint(local));
   }:undefined);
  }
- private finishExit(u:Unit,seat:number,rollout=false,fire=false){
-  u.seats[seat]=false;const local=this.doorPoint(u.car,seat);
-  const world=local?u.car.worldPoint(local):new RAPIER.Vector3(u.car.car.body.translation().x,u.car.car.body.translation().y,u.car.car.body.translation().z);
-  const hit=this.sim.world.castRay(new RAPIER.Ray({x:world.x,y:world.y+1,z:world.z},{x:0,y:-1,z:0}),5,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,u.car.car.body);
-  const position={x:world.x,y:(hit?world.y+1-hit.timeOfImpact:world.y-1)+.03,z:world.z},scriptSeat=this.takeScriptSeat(u,seat);
+ private finishExit(u:Unit,seat:number,rollout=false,fire=false,point?:CrewExitPoint){
+  u.seats[seat]=false;
+  const {position,heading}=point??crewExitPoint(this.sim,u.car,this.doorPoint(u.car,seat));
+  const scriptSeat=this.takeScriptSeat(u,seat);
   if(u.seatHealth[seat]<=0){
    if(seat===0){u.driverDying=undefined;u.car.driverOut=true;u.car.autopilot=undefined;}
    const scorched=u.scorchedSeats?.delete(seat);
@@ -854,7 +920,7 @@ export class WorldPolice {
   // Out of a car the player took, a cop is no longer the unit's: it is let go as soon as he is out.
   const rolled=rollout?this.clips.slot(u.car.animGroup,seat%2===0?VEHICLE_ANIM.rolloutLHS:VEHICLE_ANIM.rolloutRHS):undefined;
   const weapon=this.crewWeapon(u,seat);
-  this.spawnOfficer?.(u.member.model,weapon,position,u.car.heading(),u.taken?undefined:{unit:u,seat},u.member.accuracy,rolled&&{key:rolled.key,clip:rolled.clip},this.crewVitals(u,seat),scriptSeat,undefined,u.car,fire);
+  this.spawnOfficer?.(u.member.model,weapon,position,heading,u.taken?undefined:{unit:u,seat},u.member.accuracy,rolled&&{key:rolled.key,clip:rolled.clip},this.crewVitals(u,seat),scriptSeat,undefined,u.car,fire);
  }
  private entrySlot(seat:number,phase:Entering['phase']){
   const left=seat%2===0,rear=seat>=2;
@@ -936,7 +1002,7 @@ export class WorldPolice {
     const world=local&&car.worldPoint(local),distance=world?Math.hypot(world.x-c.position.x,world.z-c.position.z):Infinity;
     if(!world||!usable||c.down||back.time>30||distance>50){u.returning.delete(c.id);crew.goTo(c.id);continue;}
     if(distance<back.best-.05){back.best=distance;back.stall=0;}else back.stall+=dt;
-    if((distance<=.5||back.stall>1.2&&distance<1.2)&&crew.board(c.id,()=>this.exposeSeat(u,back.seat))){u.seatHealth[back.seat]=c.health??u.seatHealth[back.seat];this.armourOf(u)[back.seat]=c.armour??this.armourOf(u)[back.seat];if(u.deathAccounted)u.deathAccounted[back.seat]=false;u.returning.delete(c.id);this.enterPhase(u,back.seat,'align');continue;}
+    if((distance<=.5||back.stall>1.2&&distance<1.2)&&crew.board(c.id,scanOnly=>this.exposeSeat(u,back.seat,scanOnly))){u.seatHealth[back.seat]=c.health??u.seatHealth[back.seat];this.armourOf(u)[back.seat]=c.armour??this.armourOf(u)[back.seat];if(u.deathAccounted)u.deathAccounted[back.seat]=false;u.returning.delete(c.id);this.enterPhase(u,back.seat,'align');continue;}
     crew.goTo(c.id,{x:world.x,z:world.z},distance<4);continue;
    }
    // CopInCar's active pursuit can be interrupted for re-entry by the partner, not the original driver.
@@ -951,66 +1017,112 @@ export class WorldPolice {
   }
  }
  private newsHeliRequested(){return this.law.native.helisRequired>1&&this.law.native.useNewsHeli;}
- private nextResponseHeli(){
-  // Keep the first slot police. GenerateHeli/UpdateHelis are unreversed, so this is the browser's slot policy.
-  return this.newsHeliRequested()&&this.helis.some(h=>h.modelId===POLICE_HELI_MODEL)&&
-   !this.helis.some(h=>h.modelId===NEWS_HELI_MODEL)&&typeof this.responseModels.get(NEWS_HELI_MODEL)!=='number'
-   ?NEWS_HELI_MODEL:POLICE_HELI_MODEL;
+ private requiredHelis(){return heliDemand(this.law.native.helisRequired,this.policeHelisAllowed,this.heliConditions?.());}
+ private nextResponseHeli(){return responseHeliModel(this.helis,this.law.native.useNewsHeli);}
+ private requestHeli(model:number){
+  const request=this.pendingHeli={model},p=this.sim.player.position;
+  const spawn=responseHeliSpawn({x:p.x,y:p.y+PED_ORIGIN_HEIGHT,z:p.z},Math.floor(this.random()*256));
+  void this.fleet.spawnPlane(model,spawn.x,spawn.z,spawn.heading,undefined,spawn.y).then(h=>{
+   if(h.disposed||!this.fleet.planes.has(h))return;
+   if(this.disposed||this.pendingHeli!==request||this.requiredHelis()<=this.helis.length||this.nextResponseHeli()!==model){
+    this.fleet.removePlane(h);return;
+   }
+   h.policeHeli=true;h.rotorSpeed=Math.fround(.165);
+   if(this.helis.length&&!this.secondSlot.has(this.helis[0])){this.secondSlot.add(h);this.helis.push(h);}
+   else this.helis.unshift(h);
+  }).catch(e=>{if(!this.disposed&&this.pendingHeli===request)this.error=String(e);})
+   .finally(()=>{if(this.pendingHeli===request)this.pendingHeli=undefined;});
  }
- /** CHeli pursuit: required airframes orbit the suspect; extras and wrecks retire. */
- private updateHelis(playerCar?:WorldCar){
-  // CWanted::NumOfHelisRequired (none with the law backed off), and none while SWITCH_POLICE_HELIS has them off.
-  const need=this.policeHelisAllowed?this.law.native.helisRequired:0;
+ /** CHeli::UpdateHelis (Android arm64 0x6c9948). A resident model advances the timer even
+  * when both slots are taken. Wrecks and helicopters leaving the scene count until cleanup. */
+ private dispatchHelis(playerCar?:WorldCar){
+  if(this.disposed)return;
   this.dropLostHelis();
-  // Leave occupied airframes and pending explosions alone; release the news slot first.
-  const canDismiss=(h:WorldPlane)=>!h.occupied&&!h.entryBusy&&!(h.bombTimerMs>0);
-  while(this.helis.length>need){
-   const news=this.helis.findIndex(h=>h.modelId===NEWS_HELI_MODEL&&canDismiss(h));
-   let i=news>=0?news:this.helis.length-1;
-   while(i>=0&&!canDismiss(this.helis[i]))i--;
-   if(i<0)break;
-   const h=this.helis.splice(i,1)[0];this.fleet.removePlane(h);this.searchlights.delete(h);
+  const need=this.requiredHelis(),model=this.nextResponseHeli();
+  if(this.pendingHeli&&(need<=this.helis.length||model!==this.pendingHeli.model))this.pendingHeli=undefined;
+  if(this.gameTimeMs>this.nextHeliAt&&(this.responseResident(model)||this.fleet.helicopterModelResident?.(model))){
+   this.nextHeliAt=(this.gameTimeMs+15000)>>>0;
+   if(this.helis.length<need&&!this.pendingHeli)this.requestHeli(model);
   }
-  const model=this.nextResponseHeli();
-  if(this.helis.length<need&&this.responseResident(model)&&!this.heliBusy&&!this.disposed){
-   this.heliBusy=true;
-   const p=this.sim.player.position;
-   void this.fleet.spawnPlane(model,p.x+80,p.z+80,0).then(heli=>{
-    // Asked again on arrival: the law may have backed off or SWITCH_POLICE_HELIS gone off meanwhile.
-    if(this.disposed||(this.policeHelisAllowed?this.law.native.helisRequired:0)<=this.helis.length||this.nextResponseHeli()!==model){this.fleet.planes.delete(heli);heli.dispose();return;}
-    heli.policeHeli=true;this.helis.push(heli);
-   }).catch(e=>{this.error=String(e);}).finally(()=>{this.heliBusy=false;});
+  let remaining=need;
+  for(let i=0;i<this.helis.length;){
+   const h=this.helis[i];
+   const held=h.occupied||h.playersVehicle||h.remoteControlled||h.entryBusy||h.bombTimerMs>0;
+   if(h.wrecked||h.drowning){
+    // Relinquish the reference, leaving the wreck to the fleet.
+    h.policeHeli=false;h.autopilot=undefined;h.heliPilot=undefined;
+   }else if(h.crashing){
+    // Mission 58 keeps its slot until the wreck, even if the pilot had
+    // started to fly away or the wanted level changes during the fall.
+    this.searchlights.delete(h);
+    if(remaining>0)remaining--;
+    i++;continue;
+   }else if(this.isRetiringHeli(h)){
+    this.searchlights.delete(h);
+    const p=this.sim.player.position,ride=this.heliPlayerVehicle?.()?.body??playerCar?.car.body;
+    const centre=ride?.translation()??{x:p.x,y:p.y+PED_ORIGIN_HEIGHT,z:p.z};
+    if(held||nativeDistance(centre,h.body.translation())<=170){i++;continue;}
+    this.fleet.removePlane(h);
+   }else{
+    if(remaining>0)remaining--;
+    else if(!held){this.departing.add(h);this.searchlights.delete(h);}
+    i++;continue;
+   }
+   this.helis.splice(i,1);this.searchlights.delete(h);
   }
-  const suspect=playerCar?playerCar.car.body.translation():this.sim.player.position;
+ }
+ private updateHelis(playerCar?:WorldCar,gameFrameDue?:boolean){
+  this.dispatchHelis(playerCar);
+  // FixedClock supplies the exact frame boundary. Standalone hosts have only
+  // truncated milliseconds, so include 33 and 66 ms in frames 1 and 2.
+  if(gameFrameDue??(Math.floor((this.gameTimeMs+1)*30/1000)!==Math.floor((this.heliFrameMs+1)*30/1000)))
+   this.stepResponseHelis(playerCar);
+ }
+ /** CHeli::ProcessControl runs once per game frame. Steering itself runs with
+  * the aircraft physics, using the same target for all response pilots. */
+ private stepResponseHelis(playerCar?:WorldCar){
+  const nowMs=this.gameTimeMs,previousMs=this.heliFrameMs;
+  this.heliFrameMs=nowMs;
+  if(!this.helis.length||this.disposed)return;
+  const feet=this.sim.player.position,player={x:feet.x,y:feet.y+PED_ORIGIN_HEIGHT,z:feet.z};
+  const ride=this.heliPlayerVehicle?.(),body=ride?.body??playerCar?.car.body;
+  const target=toNative(body?.translation()??player),velocity=toNative(body?.linvel()??this.sim.playerVelocity());
+  this.responseTarget=[target.x,target.y,target.z];
+  const conditions=this.heliConditions?.();
   for(const h of this.helis){
-   if(h.occupied||h.health<=0){h.autopilot=undefined;this.searchlights.delete(h);continue;}
-   const position=h.body.translation(),velocity=h.body.linvel();
-   const news=h.modelId===NEWS_HELI_MODEL;
-   h.autopilot=policeHeliInputs({position,velocity,heading:heliHeading(h.body.rotation())},heliOrbitPoint(suspect,this.seconds,news?Math.PI:0));
-   if(news)continue;
-   const eye={...position,y:position.y-1},to={x:suspect.x-eye.x,y:(suspect.y+1)-eye.y,z:suspect.z-eye.z},dist=Math.hypot(to.x,to.y,to.z);
-   const blocked=dist>1?this.sim.world.castRay(new RAPIER.Ray(eye,{x:to.x/dist,y:to.y/dist,z:to.z/dist}),dist,true,RAPIER.QueryFilterFlags.ONLY_FIXED,undefined,undefined,h.body)!==null:false;
-   const night=this.sim.timeMinutes<360||this.sim.timeMinutes>1140?1:0;
-   this.searchlights.set(h,searchlightTarget(eye,suspect,night,this.law.level,blocked));
-  }
-  // SWAT rappel at five stars: a low airframe grounds a two-officer stick.
-  if(!this.disposed){
-   const heli=this.helis.find(h=>h.modelId!==NEWS_HELI_MODEL&&!h.occupied&&h.health>0);
-   if(heli){
-    const hp=heli.body.translation();
-    if(rappelWindow({level:this.law.level,sinceRappel:this.seconds-this.lastRappel,lateral:Math.hypot(hp.x-suspect.x,hp.z-suspect.z),altitude:hp.y-suspect.y})){
-     this.lastRappel=this.seconds;
-     for(let i=0;i<2;i++){
-      const gx=hp.x+(i?2:-2),gz=hp.z+(i?-2:2);
-      const hit=this.sim.world.castRay(new RAPIER.Ray({x:gx,y:hp.y,z:gz},{x:0,y:-1,z:0}),hp.y-suspect.y+30,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,heli.body);
-      const gy=hit?hp.y-hit.timeOfImpact+.03:suspect.y;
-      if(!Number.isFinite(gy))continue;
-      this.spawnOfficer?.('swat',28,{x:gx,y:gy,z:gz},Math.atan2(suspect.x-gx,suspect.z-gz),undefined,68);
-     }
-    }
+   if(h.disposed||h.health<=0||h.occupied||h.remoteControlled||h.responsePilotDisplaced){
+    this.searchlights.delete(h);
+    continue;
+   }
+   const news=h.modelId===NEWS_HELI_MODEL,retiring=this.isRetiringHeli(h);
+   const mission=retiring?MISSION_HELI_FLY_AWAY_FROM_PLAYER:news?MISSION_HELI_NEWS_BEHAVIOUR:MISSION_HELI_POLICE_BEHAVIOUR;
+   if(h.heliPilot?.mission!==mission)h.setResponseHeliMission(mission,this.trackedTarget);
+   if(news||retiring){this.searchlights.delete(h);continue;}
+   let tracking=this.heliAim.get(h);
+   if(!tracking){tracking=new NativePoliceHeliAim(nowMs);this.heliAim.set(h,tracking);}
+   const rows=nativeMatrixOf(h.body.rotation(),h.body.translation());
+   const row=([x,y,z]:readonly number[])=>({x,y,z});
+   const position=row(rows.position);
+   const aim=tracking.update({nowMs,previousMs,position,forward:row(rows.forward),up:row(rows.up),target,velocity,
+    wanted:this.law.level,inVehicle:!!body,playerAircraft:ride?.aircraft,playerNoRain:conditions?.playerNoRain,
+    disabled:h.inWater,noPolice:this.noPoliceZone?.(),backOff:this.law.native.backOff,blocked:this.heliBlocked},this.random);
+   if(aim)this.searchlights.set(h,policeSearchlight(aim,position,target,this.sim.timeMinutes));
+   else this.searchlights.delete(h);
+   if(aim?.shot)this.onHeliShot?.(h,aim.shot);
+   if(this.onHeliRappel&&(this.responseResident('swat')||this.swatModelResident?.())){
+    const deployment=this.rappel.tryDeploy(h,player,this.rappelGround,this.onHeliRappel,this.random);
+    if(deployment===true)this.lastRappel=this.seconds;
+    else if(deployment)void deployment.then(ok=>{if(ok)this.lastRappel=this.seconds;}).catch(e=>{this.error=String(e);});
    }
   }
  }
+ /** The firing check tests buildings alone. The shot then traces every eligible collider. */
+ private readonly heliBlocked=(a:V3,b:V3)=>!!heliBuildingHit(this.sim.world,a,b);
+ private readonly rappelGround=(p:V3)=>{
+  const hit=this.sim.world.castRay(new RAPIER.Ray(p,{x:0,y:-1,z:0}),1000,true,
+   RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
+  return hit?p.y-hit.timeOfImpact:undefined;
+ };
  /** When a patrol last asked for the path areas round it. */
  private patrolAreasAt=-Infinity;
  /** CCarCtrl::JoinCarWithRoadSystem once the unit's own path area is in memory: the search takes the closest node of any
@@ -1027,7 +1139,7 @@ export class WorldPolice {
  roadHazards?:()=>RoadTrafficHazards;
  roadStandoff=new RoadTrafficStandoff();
  private gameTimeMs=0;
- beforeStep(dt:number,playerCar?:WorldCar,gameTimeMs?:number,passengerRide?:WorldCar|WorldBike|WorldPlane){
+ beforeStep(dt:number,playerCar?:WorldCar,gameTimeMs?:number,passengerRide?:WorldCar|WorldBike|WorldPlane,gameFrameDue?:boolean){
   this.seconds+=dt;
   if(this.roadblockBarriers.length||this.roadblockWrecks.length){
    const outside=this.fleet.outside();
@@ -1043,7 +1155,7 @@ export class WorldPolice {
    playerCar=undefined;
   }
   const passenger=passengerRide&&!passengerRide.disposed&&passengerRide.body.isValid()?passengerRide:undefined;
-  this.updateHelis(playerCar);
+  this.updateHelis(playerCar,gameFrameDue);
   this.streamResponseModels();
   const bike=passenger&&'riderPose' in passenger?passenger:this.fleet.occupiedBike;
   const rideBody=passenger?.body??(playerCar??this.fleet.occupied)?.car.body??bike?.body??this.fleet.occupiedBoat?.car.body??this.fleet.occupiedPlane?.car.body;
@@ -1097,14 +1209,6 @@ export class WorldPolice {
     if(e.phase==='open'||e.phase==='closeInside')this.animateCrewDoor(u,e.seat,e.door,e.phase,e.time,e.group);
     if(e.time>=e.clip.duration){u.entering.splice(i,1);this.afterEntryPhase(u,e.seat,e.phase);}
    }
-   if(!chaseOff&&(u.mission==='stopped'||u.mission==='stopForever'||u.mission==='roadblock')&&!playerCar&&this.fleet.occupiedBike&&!this.fleet.occupiedBike.wrecked){
-    // CTaskComplexArrestPed::CreateFirstSubTask: a suspect on a bike or quad gets TASK_COMPLEX_DRAG_PED_FROM_CAR, the
-    // crew cop at the stopped bike pulling him off (CTaskSimpleBikeJacked) for the foot arrest.
-    const bike=this.fleet.occupiedBike,bv=bike.body.linvel(),bp=bike.body.translation();
-    const atBike=(this.crew?.list(u)??[]).some(c=>!c.down&&Math.hypot(c.position.x-bp.x,c.position.z-bp.z)<BUST_PULL_RANGE);
-    u.pullTimer=bustPullProgress(u.pullTimer,dt,Math.hypot(bv.x,bv.z)<2&&atBike);
-    if(u.pullTimer>=BUST_PULL_SECONDS){u.pullTimer=0;this.onPullFromBike?.(bike);}
-   }else u.pullTimer=0;
    // Roadblock cars are abandoned; their guards are never assigned as drivers.
    if(u.mission==='roadblock'){
     this.placeRoadblockCrew(u);
@@ -1118,7 +1222,7 @@ export class WorldPolice {
      const v=car.car.body.linvel(),w=car.car.body.angvel(),r=car.car.body.rotation(),upZ=1-2*(r.x*r.x+r.z*r.z);
      if(canPedStepOutCar(upZ,{x:v.x/50,y:-v.z/50,z:v.y/50},{x:w.x/50,y:-w.z/50,z:w.y/50})){
       u.seats[0]=false;
-      this.onCrewDiesOut?.(car,u.member.model,{armour:this.armourOf(u)[0],accounted:!!u.deathAccounted?.[0]},u.scriptSeats?.get(0));
+      this.onCrewDiesOut?.(car,u.member.model,{armour:this.armourOf(u)[0],accounted:!!u.deathAccounted?.[0]},this.seatRef(u,0));
       this.takeScriptSeat(u,0);car.driverOut=true;
      }
      else{u.deadSeats[0]=true;car.driverDead=true;}
@@ -1371,14 +1475,14 @@ export class WorldPolice {
   * was handed it), for the ped the player drags out or who leaves it. */
  driverOf(car:WorldCar){
   const u=this.units.find(u=>u.car===car);
-  return u&&{model:u.member.model,officer:{weapon:this.crewWeapon(u,0),accuracy:u.member.accuracy,vitals:this.crewVitals(u,0)},dead:u.seatHealth[0]<=0,deathAccounted:!!u.deathAccounted?.[0],populationSeat:u.scriptSeats?.get(0)};
+  return u&&{model:u.member.model,officer:{weapon:this.crewWeapon(u,0),accuracy:u.member.accuracy,vitals:this.crewVitals(u,0)},dead:u.seatHealth[0]<=0,deathAccounted:!!u.deathAccounted?.[0],populationSeat:this.seatRef(u,0)};
  }
  /** The cop in the front passenger seat of a unit's car (CCarEnterExit::ComputeSlowJackedPed for the right front
   * door, m_apPassengers[0]), alive or dead, unless he is getting in or out. */
  frontPassengerOf(car:WorldCar){
   const u=this.units.find(u=>u.car===car);
   if(!u||!u.seats[1]||u.leaving.some(l=>l.seat===1)||u.entering.some(e=>e.seat===1))return undefined;
-  return {model:u.member.model,officer:{weapon:this.crewWeapon(u,1),accuracy:u.member.accuracy,vitals:this.crewVitals(u,1)},dead:u.deadSeats[1],deathAccounted:!!u.deathAccounted?.[1],populationSeat:u.scriptSeats?.get(1)};
+  return {model:u.member.model,officer:{weapon:this.crewWeapon(u,1),accuracy:u.member.accuracy,vitals:this.crewVitals(u,1)},dead:u.deadSeats[1],deathAccounted:!!u.deathAccounted?.[1],populationSeat:this.seatRef(u,1)};
  }
  /** The player is dragging the front passenger out: the car entry draws him from now on. */
  dragPassenger(car:WorldCar){const u=this.units.find(u=>u.car===car);if(u){u.seats[1]=false;u.deadSeats[1]=false;this.takeScriptSeat(u,1);u.seatHealth[1]=100;}}
@@ -1392,7 +1496,10 @@ export class WorldPolice {
   const u=this.units.find(u=>u.car===car);if(!u)return;
   u.taken=true;u.returning.clear();
   // A cop still climbing in steps back out at his door.
-  for(const e of u.entering.splice(0))if(e.seat||u.scriptSeats?.has(e.seat))this.finishExit(u,e.seat);
+  for(const e of u.entering.splice(0)){
+   if(e.seat||u.scriptSeats?.has(e.seat))this.finishExit(u,e.seat);
+   else this.takeScriptSeat(u,e.seat);
+  }
   for(let seat=1;seat<4;seat++)if(u.seats[seat]&&!u.deadSeats[seat])this.beginExit(u,seat,pedEnteredVehicleLeaveDelay(Math.floor(this.random()*65536)));
  }
  /** Whether a unit's driver is in his seat (alive or dead), not getting in or out; undefined for any other car. */
@@ -1416,13 +1523,18 @@ export class WorldPolice {
  poses():PolicePose[]{
   const out:PolicePose[]=[];
   for(const u of this.units){
+   if(u.car.disposed)continue;
    // In a car the player has taken only the crew getting out are drawn.
    const taken=u.car.occupied,wrecked=u.car.wrecked;
    for(let seat=0;seat<4;seat++){
     if(wrecked&&u.seatHealth[seat]>0)continue;
     const leaving=u.leaving.find(l=>l.seat===seat)??(taken||wrecked?undefined:u.entering.find(e=>e.seat===seat));
     if(!leaving&&taken&&(!wrecked||seat===0))continue;
-    if(leaving){const local=this.doorPoint(u.car,seat);if(local)out.push({car:u.car,seat,model:u.member.model,local,clip:leaving.key,seconds:leaving.time,animation:leaving.clip,renderWithVehicle:false,insideVehicle:u.seats[seat],scorched:u.scorchedSeats?.has(seat)});continue;}
+    if(leaving){
+     const local=this.doorPoint(u.car,seat);
+     if(local)out.push({car:u.car,seat,model:u.member.model,local,crawl:'close' in leaving?leaving.close:undefined,clip:leaving.key,seconds:leaving.time,animation:leaving.clip,renderWithVehicle:false,insideVehicle:u.seats[seat],scorched:u.scorchedSeats?.has(seat)});
+     continue;
+    }
     if(!u.seats[seat])continue;
     // A driver the player has started to drag out is drawn by the car entry from that frame (beforeStep clears his seat).
     if(seat===0&&u.car.driverOut)continue;
@@ -1436,7 +1548,7 @@ export class WorldPolice {
   return out;
  }
  snapshot(){return {ready:!!this.paths,pending:this.busy,error:this.error??null,lastRappel:this.lastRappel,
-  helis:this.helis.filter(h=>!h.disposed&&h.body.isValid()).map(h=>({modelId:h.modelId,position:{...h.body.translation()},speed:Math.hypot(h.body.linvel().x,h.body.linvel().z),occupied:h.occupied,searchlight:this.searchlights.get(h)??{locked:false,illuminated:false,distance:0}})),
+  helis:this.helis.filter(h=>!h.disposed&&h.body.isValid()).map(h=>({modelId:h.modelId,mission:h.heliPilot?.mission,swatRemaining:this.rappel.remaining(h),position:{...h.body.translation()},speed:Math.hypot(h.body.linvel().x,h.body.linvel().z),occupied:h.occupied,searchlight:this.searchlights.get(h)??{locked:false,illuminated:false,distance:0}})),
   units:this.units.filter(u=>!u.car.disposed&&u.car.body.isValid()).map(u=>({handle:u.car.body.handle,modelId:u.car.modelId,mission:u.mission,siren:u.siren,crew:u.seats.filter(Boolean).length,health:[...u.seatHealth],armour:[...this.armourOf(u)],dead:[...u.deadSeats],dying:!!u.driverDying,leaving:u.leaving.length,entering:u.entering.map(e=>({seat:e.seat,phase:e.phase})),returning:u.returning.size,position:{...u.car.body.translation()},speed:Math.hypot(u.car.body.linvel().x,u.car.body.linvel().z),recovery:u.recovery?.kind??null,route:u.route.length,routeEnd:u.route.at(-1)?.to.position??null,routeGoal:u.routeGoal??null,link:u.link?{from:u.link.from.position,to:u.link.to.position}:null,aim:u.aim??null}))};}
- dispose(){this.disposed=true;this.removeRoadblockProps(()=>true);for(let i=this.units.length-1;i>=0;i--){const car=this.units[i].car;this.dropUnit(i);this.fleet.removeTrafficCar(car);}for(const h of this.helis){this.fleet.planes.delete(h);h.dispose();}this.helis.length=0;this.searchlights.clear();}
+ dispose(){this.disposed=true;if(this.paths)pathAreaMaps.delete(this.paths.areas);this.removeRoadblockProps(()=>true);for(let i=this.units.length-1;i>=0;i--){const car=this.units[i].car;this.dropUnit(i);this.fleet.removeTrafficCar(car);}for(const h of this.helis){this.fleet.planes.delete(h);h.dispose();}this.helis.length=0;this.searchlights.clear();}
 }

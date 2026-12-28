@@ -3,14 +3,23 @@ import type {NodeRouteOptions} from './nativeFollowNodeRoute';
 import type {PathNode} from '../assets/pathNodes';
 import {pedReactionMotion} from '../animation/pedReactionMotion';
 import type {NativeAnimation} from '../assets/ifp';
+import type {BikeSide,OccupiedBikeSeat,BikePassengerEntry} from './BikeMount';
+import {steeringQuitsEntry} from '../vehicle/entry';
 import type {CarDoorRoute,V2} from '../ped/nativeWalkRoundCar';
+import {wanderDirVector,wanderSector} from '../ped/nativeWander';
 import {PED_ORIGIN_HEIGHT} from './nativeSwim';
-import {achieveHeadingStep,carDoorApproach,goToPointArrived,goToPointMoveState,nextRoutePoint,slideToCoordStep,SLIDE_DURATION,SLIDE_HEADING_TOLERANCE,type ScriptedPedOrder} from './nativeScriptedPedTasks';
+import {achieveHeadingStep,carDoorApproach,goToPointArrived,goToPointCircled,goToPointMoveState,nextRoutePoint,slideToCoordStep,SLIDE_DURATION,SLIDE_HEADING_TOLERANCE,type ScriptedPedOrder} from './nativeScriptedPedTasks';
 import {NATIVE_PLAYER_HEADING_CHANGE_RATE} from './nativePlayerLocomotion';
+import {PlayerAnyMeans,type PlayerTripWorld} from './playerAnyMeans';
+import type {NodeCarRoute} from './WorldPedestrians';
+import {movingGoTo,NativeWalkAlongside} from './nativeWalkAlongside';
 import {npcBurstLength,npcBurstPause} from './npcGun';
 import {createPartnerChat,stepPartnerChat,type PartnerChatState,type ChatPoint} from './nativePartnerChat';
 /** The seek task's walk inside 2 units of its target, as a script ped's (WorldPedestrians). */
 const GO_TO_PED_WALK_DISTANCE=2;
+// CTaskComplexSmartFleePoint defaults (Android 0x26bfac, 0x26bfb0).
+const EXIT_FLEE_SAFE=60,EXIT_FLEE_SECONDS=1_000_000/1000;
+type Position={x:number;y:number;z:number};
 
 /* The tasks a script gives the player's own ped (scplayer): CPedIntelligence's primary task, run instead of
  * CTaskSimplePlayerOnFoot while it lasts. The missions mostly do this with SET_PLAYER_CONTROL off, walking CJ to a
@@ -26,26 +35,28 @@ type Running=
  |{kind:'jetpack'}
  |{kind:'standStill';remaining:number}
  |{kind:'duckFor';remaining:number}
- |{kind:'dive';phase:'loading'|'turning'|'diving'|'done';yaw:number;lie:number}
+ |{kind:'dive';phase:'loading'|'turning'|'done';yaw:number;lie:number}
  |{kind:'fall';task:PlayerFall}
  |{kind:'jump';forceClimb:boolean;started:boolean}
  |{kind:'achieveHeading';heading:number}
  |{kind:'slideToCoord';x:number;z:number;heading:number;speed:number;remaining:number}
- |{kind:'goToPoint';x:number;z:number;y?:number;moveState:number;radius:number;moveStateRadius:number;remaining:number}
+ |{kind:'goToPoint';x:number;z:number;y?:number;moveState:number;radius:number;moveStateRadius:number;remaining:number;targetSides:number;carRoute?:NodeCarRoute}
  |{kind:'playAnim';resume?:PointRoute;startedOnFoot:boolean;lockX?:boolean;lockY?:boolean;clip:string;loop:boolean;hold:boolean;release:boolean;remaining:number;phase:'loading'|'ready'|'playing';elapsed:number;uninterruptable:boolean}
  |PointRoute
- |{kind:'enterCar';vehicle:number;remaining:number;started:boolean}
- |{kind:'leaveCar';vehicle?:number;immediately:boolean;started:boolean}
+ |Extract<ScriptedPedOrder,{kind:'warpIntoCar'}>
+ |{kind:'enterCar';vehicle:number;remaining:number;elapsed:number;started:boolean;leaving?:boolean}
+ |{kind:'leaveCar';vehicle?:number;immediately:boolean;started:boolean;delayMs:number;elapsedMs?:number;fleeFrom?:Position}
+ |{kind:'fleeAfterExit';from:Position;start:Position;target:Position;remaining:number;route?:NodeRoute<PathNode>}
  |{kind:'carTask';order:Extract<ScriptedPedOrder,{kind:'carTempAction'|'carDriveToCoord'}>;started:boolean}
  /** CTaskSimpleUseGun aiming at a point (renderer coordinates), or at a script ped where it stands each frame, for
   * the seconds left. */
  |{kind:'gunAt';point:{x:number;y:number;z:number};target?:number;remaining:number;fire:boolean;burstLeft:number;pause:number;thrown:boolean;started:boolean}
  /** CTaskComplexFollowNodeRoute: the planned points (renderer coordinates) one after another to the target. */
- |NodeRoute<PathNode>
+ |(NodeRoute<PathNode>&{carRoute?:NodeCarRoute})
  /** CTaskComplexSeekEntity on a script ped (TASK_GOTO_CHAR and its kin), as a script ped's gotoPed runs. */
- |{kind:'gotoPed';target:number;radius:number;remaining:number;offset?:{radius:number;angle:number};follow?:boolean;sprint?:boolean;giveUp?:number}
+ |{kind:'gotoPed';target:number;radius:number;remaining:number;offset?:{radius:number;angle:number};follow?:boolean;alongside?:NativeWalkAlongside;route?:NodeRoute<PathNode>}
  /** CTaskComplexEnterCarAsPassenger: to the seat's door, then set in. */
- |{kind:'enterPassenger';vehicle:number;seat:number;remaining:number;doorRoute?:CarDoorRoute}
+ |{kind:'enterPassenger';vehicle:number;seat:number;remaining:number;elapsed:number;leaving?:boolean;doorRoute?:CarDoorRoute;side?:BikeSide;mounting?:boolean;waitingSeat?:boolean}
  /** CTaskComplexUseMobilePhone as his primary task: on the call until TASK_USE_MOBILE_PHONE stops it. */
  |{kind:'mobilePhone'};
 
@@ -68,19 +79,29 @@ export interface PlayerTaskBody{
   readonly reactionProgress:number|undefined;
  };
 }
-export interface PlayerTaskWorld{
+export interface PlayerTaskWorld extends PlayerTripWorld{
  /** A clip from the script's animation block (PED is ped.ifp). */
  animation(file:string,name:string):Promise<NativeAnimation|undefined>;
  /** CTaskComplexEnterCarAsDriver on the player: his own walk to the door and get-in (CarEntry) for the car a script
   * handle names; false when it cannot begin. */
- enterCar?(vehicle:number):boolean;
+ enterCar?(vehicle:number,elapsed:number):boolean;
+ /** Begin an ordinary leave only when a different, live vehicle was requested. */
+ needsTransfer?(vehicle:number,seat:'driver'|number):boolean;
  /** The path to a usable driver seat stalled after the approach began. */
  driverApproachBlocked?(vehicle:number):boolean;
- /** The Timed form out of time: set in at the wheel. */
+ /** The timer keeps the approach while CVehicle still has a driver. */
+ driverSeatOccupied?(vehicle:number):boolean;
+ entryFire?(vehicle:number):boolean;
+ processSeatWarp?(order:Extract<ScriptedPedOrder,{kind:'warpIntoCar'}>):boolean;
  warpIntoCar?(vehicle:number):void;
  /** GetPositionToOpenCarDoor for a passenger seat of a script car (renderer coordinates), or none. */
- passengerSeat?(vehicle:number,requested:number,from?:PlayerTaskBody['position']):number|undefined;
- passengerDoor?(vehicle:number,seat:number):{x:number;y:number;z:number}|undefined;
+ passengerSeat?(vehicle:number,requested:number,from?:PlayerTaskBody['position']):number|BikePassengerEntry|undefined;
+ passengerDoor?(vehicle:number,seat:number,from:PlayerTaskBody['position'],requested:number,side?:BikeSide):{x:number;y:number;z:number;side?:BikeSide}|'loading'|undefined;
+ /** A bike's rear doors share one saddle. Loading clips and waiting for
+  * a reserved door keep the actor on foot. */
+ mountPassenger?(vehicle:number,side:BikeSide,occupant?:OccupiedBikeSeat):'started'|'missingClip'|'wait'|'failed';
+ entryAnimationActive?(vehicle:number):boolean;
+ cancelVehicleEntry?(vehicle:number,immediately:boolean):void;
  /** CPedGeometryAnalyser's route to the door when the car blocks the direct approach (renderer coordinates). */
  carDoorRoute?(vehicle:number,from:PlayerTaskBody['position'],door:V2,route?:CarDoorRoute):CarDoorRoute|undefined;
  /** CTaskSimpleCarSetPedInAsPassenger: he is set in the seat (0 the front right, 1 and 2 the rear); whether he is. */
@@ -88,11 +109,11 @@ export interface PlayerTaskWorld{
  /** CTaskComplexLeaveCar on the player: 'started' once he is getting out, 'wait' while the car is not yet still
   * enough to step out of (CTaskSimpleCarWaitToSlowDown; the immediate form does not wait), 'none' when he is in no
   * car or not the one named. */
- leaveCar?(vehicle:number|undefined,immediately:boolean):'started'|'wait'|'none';
+ leaveCar?(vehicle:number|undefined,immediately:boolean,skipClose?:boolean):'started'|'wait'|'none';
  /** A driving task on the car he is in (the one named): its autopilot takes the wheel; false when he is in no such car. */
- startCarTask?(order:Extract<ScriptedPedOrder,{kind:'carTempAction'|'carDriveToCoord'}>):boolean;
- /** Whether that task still drives: the temporary action or the mission is not yet over. */
- carTaskRunning?():boolean;
+ startCarTask?(order:Extract<ScriptedPedOrder,{kind:'carTempAction'|'carDriveToCoord'}>,allowPassenger?:boolean):boolean;
+ /** Another occupant can replace a route before the car arrives. */
+ carTaskRunning?():boolean|'superseded';
  /** The pad has the car back. */
  endCarTask?():void;
  /** CTaskComplexUseMobilePhone on the player: the phone comes out (PlayerPhone), as TASK_USE_MOBILE_PHONE's own does. */
@@ -103,7 +124,7 @@ export interface PlayerTaskWorld{
  /** The ground's height under a point (renderer coordinates), looked for down from `top`. */
  groundUnder?(x:number,z:number,top:number):number|undefined;
  /** CTaskComplexWalkRoundCar's direction around a vehicle in the path to a scripted point. */
- roundCars?(feet:{x:number;y:number;z:number},target:{x:number;z:number}):{x:number;z:number}|undefined;
+ roundCars?(feet:{x:number;y:number;z:number},target:{x:number;z:number},order?:Extract<Running,{kind:'goToPoint'|'followNodeRoute'}>):{x:number;z:number}|undefined;
  /** The way a script ped's handle faces (the renderer's yaw); none once he is gone. */
  pedYaw?(handle:number):number|undefined;
  /** Where a script ped's handle stands (renderer coordinates), for a task aimed at him; none once he is gone. */
@@ -123,11 +144,12 @@ export interface PlayerTaskWorld{
  duck?(crouch:boolean):void;
  /** CTaskSimpleTriggerLookAt at a point in the script's coordinates. */
  lookAtPoint?(x:number,y:number,z:number,seconds:number):void;
- /** CTaskComplexEvasiveDiveAndGetUp: the dive along a renderer yaw, the lie and the get-up; `diving` while it lasts. */
- dive?(yaw:number,lieSeconds:number):boolean;
- diving?():boolean;
+ /** CTaskComplexEvasiveDiveAndGetUp owns the same fall and get-up as a scripted knockdown. */
+ dive?(yaw:number,lieSeconds:number):PlayerFall|undefined;
  /** CTaskComplexFallAndGetUp: the clip and floor time supplied by the script. */
  fallAndGetUp?(clip:string,lieSeconds:number):PlayerFall|undefined;
+ /** A fall already running outside this controller, e.g. from a vehicle strike. */
+ currentFall?():PlayerFall|undefined;
  jumpState?():'ready'|'jumping'|'waiting'|'unavailable';
  cancelJump?():void;
  /** CTaskComplexDie: he dies. */
@@ -154,6 +176,7 @@ export class PlayerScriptTasks{
  stayInSamePlace=false;
  private sequence?:{orders:ScriptedPedOrder[];at:number;repeat:boolean;sequence:boolean};
  private running?:Running;
+ private trip?:PlayerAnyMeans;
  /** A clip left on its last frame, which the next task lets go. */
  private held?:string;
  /** A clip ending during physics stays visible through the next SCM step. */
@@ -162,16 +185,20 @@ export class PlayerScriptTasks{
  constructor(private world:PlayerTaskWorld){}
  /** The kinds the player can carry out; anything else the thread gives up on. */
  static runs(order:ScriptedPedOrder){return order.kind==='say'||order.kind==='pickUpObject'||order.kind==='jetpack'||order.kind==='standStill'||order.kind==='achieveHeading'||order.kind==='slideToCoord'||order.kind==='goToPoint'||order.kind==='playAnim'||order.kind==='lookAt'||order.kind==='clearLookAt'||order.kind==='followRoute'||order.kind==='duck'||
-  order.kind==='enterCar'||order.kind==='leaveCar'||order.kind==='carTempAction'||order.kind==='carDriveToCoord'||
+  order.kind==='goToCoordAnyMeans'||order.kind==='warpIntoCar'||order.kind==='enterCar'||order.kind==='leaveCar'||order.kind==='carTempAction'||order.kind==='carDriveToCoord'||
   order.kind==='lookAtPoint'||order.kind==='die'||order.kind==='diveAndGetUp'||order.kind==='fallAndGetUp'||order.kind==='jump'||order.kind==='mobilePhone'||order.kind==='followNodeRoute'||order.kind==='gotoPed'||order.kind==='chat'||order.kind==='stayInSamePlace'||order.kind==='gunAt'&&(!!order.point||order.target!==undefined);}
  /** Only the task being executed, never a later step of the sequence. */
  get entryVehicle(){
   const order=this.running;
   return order?.kind==='enterPassenger'||order?.kind==='enterCar'?order.vehicle:undefined;
  }
+ get leavingCar(){return this.running?.kind==='leaveCar';}
+ get exitVehicle(){return this.running?.kind==='leaveCar'?this.running.vehicle:undefined;}
  get chat(){return this.running?.kind==='chat'?this.running:undefined;}
  /** Whether a task of the script's runs on the player (GET_SCRIPT_TASK_STATUS). */
  get active(){return !!(this.running||this.sequence);}
+ /** A walking partner only anticipates scripted movement, never raw pad input. */
+ get onGoTo(){return movingGoTo(this.running);}
  /** CanPlayerStartMission permits the simple driving task while a scripted primary task would block it. */
  get nonDrivePrimary(){return this.active&&this.running?.kind!=='carTask';}
  /** The named association the script owns, including a pose held after its task ends. */
@@ -201,7 +228,11 @@ export class PlayerScriptTasks{
   this.releaseFinishedAnimation(body.view);
   // CTaskSimpleAnim::MakeAbortable on the command event: the clip the old task plays blends out, a looped one too.
   if(this.running?.kind==='playAnim'&&body.view?.reactionName===this.running.clip)body.view.clearReaction();
+  this.trip=undefined;
   this.sequence={orders:[...orders],at:Math.min(Math.max(0,start),orders.length),repeat,sequence};
+  // A replacement waits behind a held fall, a reserved door (810),
+  // pickup (804) or jump-on (807). Keep the new command at index zero.
+  if(this.running?.kind==='fall'&&this.running.task.active()||this.entryResistsAbort())return true;
   this.next(body);
   return true;
  }
@@ -224,8 +255,21 @@ export class PlayerScriptTasks{
  }
  /** GET_SEQUENCE_PROGRESS on the player: the index of the task his sequence is on, -1 without one. */
  get progress(){const s=this.sequence;return s?.sequence?s.at-1:-1;}
- /** CLEAR_CHAR_TASKS (and its immediate form) on the player: the task and any clip it ran go at once. */
- clear(body:PlayerTaskBody){
+ private entryResistsAbort(){
+  const order=this.running;
+  if(order?.kind!=='enterPassenger'&&order?.kind!=='enterCar')return false;
+  return order.leaving||order.kind==='enterPassenger'&&order.waitingSeat||this.world.entryAnimationActive?.(order.vehicle);
+ }
+ /** CLEAR_CHAR_TASKS drops pending commands. A held get-up requires
+  * the immediate abort priority (CTaskSimpleGetUp 0x67949c, 0x679504). */
+ clear(body:PlayerTaskBody,immediately=true){
+  this.trip=undefined;
+  if(!immediately&&this.entryResistsAbort()){this.sequence=undefined;return;}
+  if(this.entryVehicle!==undefined)this.world.cancelVehicleEntry?.(this.entryVehicle,immediately);
+  if(this.running?.kind==='fall'&&this.running.task.active()){
+   if(!immediately){this.sequence=undefined;return;}
+   this.running.task.abort();
+  }
   if(this.running?.kind==='duckFor')this.world.duck?.(false);
   if(this.running?.kind==='chat'&&body.view?.reactionName==='idle_chat')body.view.clearReaction();
   if(this.running?.kind==='gunAt')this.world.aimAt?.(undefined);
@@ -234,11 +278,16 @@ export class PlayerScriptTasks{
   if(clip!==undefined&&body.view?.reactionName===clip)body.view.clearReaction();
   this.endCarTask();
   this.endJetpackTask(true);
-  if(this.running?.kind==='fall')this.running.task.abort();
   if(this.running?.kind==='jump'&&this.running.started)this.world.cancelJump?.();
   this.running=undefined;this.sequence=undefined;this.held=undefined;this.generation++;
  }
  private next(body:PlayerTaskBody){
+  // The parent keeps the sequence cursor until its last subtask finishes.
+  if(this.trip){
+   const leg=this.trip.next();
+   if(leg){this.apply(leg,body);if(this.running)return;}
+   this.trip=undefined;
+  }
   for(let step=0,steps=this.sequence?.orders.length??0;step<=steps;step++){
    const sequence=this.sequence;
    if(!sequence){this.running=undefined;return;}
@@ -246,24 +295,46 @@ export class PlayerScriptTasks{
     if(!sequence.repeat){this.endJetpackTask();this.sequence=undefined;this.running=undefined;return;}
     sequence.at=0;
    }
+   // Damage can start a physical fall before a command arrives, or
+   // replace the fall a pending order was waiting on. Do not advance
+   // the sequence or start the next animation until that fall ends.
+   const fall=this.world.currentFall?.();
+   if(fall?.active()){
+    if(this.running&&this.running.kind!=='fall'){
+     this.clear(body,false);
+     this.sequence=sequence;
+    }
+    this.running={kind:'fall',task:fall};
+    return;
+   }
    this.apply(sequence.orders[sequence.at++],body);
    if(this.running)return;
+   this.trip=undefined;
   }
   this.sequence=undefined;this.running=undefined;
  }
  /** A driving task that had the car gives it back. */
- private endCarTask(){if(this.running?.kind==='carTask'&&this.running.started)this.world.endCarTask?.();}
+ private endCarTask(){
+  if(this.running?.kind==='carTask'&&this.running.started){
+   this.running.started=false;
+   this.world.endCarTask?.();
+  }
+ }
  private endJetpackTask(all=false){if(this.running?.kind==='jetpack'||all&&this.world.jetpackRunning?.())this.world.endJetpack?.();}
  private apply(order:ScriptedPedOrder,body:PlayerTaskBody){
+  if(this.entryVehicle!==undefined)this.world.cancelVehicleEntry?.(this.entryVehicle,false);
   if(this.running?.kind==='duckFor')this.world.duck?.(false);
   if(this.running?.kind==='chat'&&body.view?.reactionName==='idle_chat')body.view.clearReaction();
   this.endCarTask();
   this.endJetpackTask(true);
-  if(this.running?.kind==='fall')this.running.task.abort();
   if(this.running?.kind==='jump'&&this.running.started)this.world.cancelJump?.();
   if(this.running?.kind==='gunAt')this.world.aimAt?.(undefined);
   this.running=undefined;this.generation++;
   if(this.held!==undefined){if(body.view?.reactionName===this.held)body.view.clearReaction();this.held=undefined;}
+  if(order.kind==='goToCoordAnyMeans'){
+   this.trip=new PlayerAnyMeans(order,this.world);
+   order=this.trip.start();
+  }
   switch(order.kind){
    case 'chat':{
     if(!this.world.chatPartner?.(order.partner))break;
@@ -282,7 +353,7 @@ export class PlayerScriptTasks{
    case 'achieveHeading':this.running={kind:'achieveHeading',heading:order.degrees*Math.PI/180+Math.PI};break;
    case 'slideToCoord':this.running={kind:'slideToCoord',x:order.x,z:-order.y,heading:order.degrees*Math.PI/180+Math.PI,speed:order.speed,remaining:SLIDE_DURATION};break;
    case 'goToPoint':this.running={kind:'goToPoint',x:order.x,z:-order.y,y:order.z>MAP_Z_LOW_LIMIT?order.z:undefined,moveState:order.moveState,
-    radius:order.radius,moveStateRadius:order.moveStateRadius,remaining:order.seconds};break;
+    radius:order.radius,moveStateRadius:order.moveStateRadius,remaining:order.seconds,targetSides:0};break;
    case 'playAnim':{
     const clip=order.name.toLowerCase(),own:Running={kind:'playAnim',startedOnFoot:body.onFoot,clip,loop:order.loop,lockX:order.lockX,lockY:order.lockY,hold:order.keepLastFrame,release:!!order.release,remaining:order.seconds,phase:'loading',elapsed:0,uninterruptable:!!order.uninterruptable};
     this.running=own;
@@ -296,7 +367,8 @@ export class PlayerScriptTasks{
     break;
    }
    // TASK_GOTO_CHAR_OFFSET and its kin (TORENO2's opening walks CJ up to Toreno): a script ped's seek, followed each frame.
-   case 'gotoPed':if(this.world.pedPoint?.(order.target))this.running={kind:'gotoPed',target:order.target,radius:order.radius,remaining:order.seconds,offset:order.offset,follow:order.follow,sprint:order.sprint,giveUp:order.giveUp};break;
+   case 'gotoPed':if(this.world.pedPoint?.(order.target))this.running={kind:'gotoPed',target:order.target,radius:order.radius,remaining:order.seconds,offset:order.offset,follow:order.follow,
+    alongside:order.alongside?new NativeWalkAlongside(order.radius):undefined};break;
    // TASK_FOLLOW_PATH_NODES_TO_COORD (CAT3 walks CJ to the tanker): the target a unit over the ground under it (a
    // point on the map's floor looked for from above him), the route planned as a script ped's.
    case 'followNodeRoute':{
@@ -310,12 +382,16 @@ export class PlayerScriptTasks{
     this.world.duck?.(order.crouch);
     if(order.seconds!==undefined)this.running={kind:'duckFor',remaining:order.seconds};
     break;
+   case 'warpIntoCar':this.running=order;break;
    case 'enterCar':
     // TASK_ENTER_CAR_AS_PASSENGER (WUZI5 walks CJ round to Woozie's passenger door): the walk to the seat's door and
     // the set-in, as a script ped boards. Resolve a free passenger seat before starting the approach.
-    if(order.seat!=='driver'){this.running={kind:'enterPassenger',vehicle:order.vehicle,seat:order.seat,remaining:order.seconds};break;}
-    this.running={kind:'enterCar',vehicle:order.vehicle,remaining:order.seconds,started:false};break;
-   case 'leaveCar':this.running={kind:'leaveCar',vehicle:order.vehicle,immediately:order.immediately,started:false};break;
+    if(order.seat!=='driver'){this.running={kind:'enterPassenger',vehicle:order.vehicle,seat:order.seat,remaining:order.seconds,elapsed:0};break;}
+    this.running={kind:'enterCar',vehicle:order.vehicle,remaining:order.seconds,elapsed:0,started:false};break;
+   case 'leaveCar':
+    if(order.fleeFrom&&body.onFoot)this.startExitFlee(order.fleeFrom,body);
+    else this.running={kind:'leaveCar',vehicle:order.vehicle,immediately:order.immediately,started:false,delayMs:order.delayMs??0,fleeFrom:order.fleeFrom};
+    break;
    case 'carTempAction':case 'carDriveToCoord':this.running={kind:'carTask',order,started:false};break;
    // The trigger task starts the look and is over.
    case 'lookAt':this.world.lookAt?.(order.target,order.seconds);break;
@@ -352,10 +428,51 @@ export class PlayerScriptTasks{
    default:break;
   }
  }
+ /** SmartFleePoint records the dismount origin and gives WanderFlee a
+  * sprint heading in eighths of a turn (0x65c18c–0x65c230). Use the
+  * player's node planner to follow that heading past the safe distance. */
+ private startExitFlee(point:Position,body:PlayerTaskBody){
+  const q=body.position,from={x:point.x,y:point.z,z:-point.y};
+  // GetNodeHeadingFromVector (0x496e70) substitutes .0001 for a zero negated Y.
+  const direction=wanderDirVector(wanderSector(q.x-from.x,from.z-q.z||-.0001));
+  const start={...q,y:q.y+PED_ORIGIN_HEIGHT};
+  const x=q.x+direction.x*(EXIT_FLEE_SAFE+1),z=q.z-direction.y*(EXIT_FLEE_SAFE+1);
+  const target={x,z,y:(this.world.groundUnder?.(x,z,q.y+50)??q.y)+PED_ORIGIN_HEIGHT};
+  const plan=this.world.planNodeRoute?.(q,target,{keepNodesHeadingAway:false});
+  const route=plan?.points[plan.resumeAt]?nodeRoute({kind:'followNodeRoute',x,y:-z,z:target.y,moveState:7,
+   seconds:EXIT_FLEE_SECONDS,keepNodesHeadingAway:false},target,plan):undefined;
+  this.running={kind:'fleeAfterExit',from,start,target,remaining:EXIT_FLEE_SECONDS,route};
+ }
  /** One frame of the running task, and what it asks of the pad. Nothing when no task of the script's runs, or while
   * one runs that CarEntry moves him for (getting into or out of a car). */
- step(dt:number,body:PlayerTaskBody):PlayerTaskControl|undefined{
+ step(dt:number,body:PlayerTaskBody,steer?:{x:number;y:number;cameraYaw:number}):PlayerTaskControl|undefined{
   const o=this.running;if(!o)return undefined;
+  // EnterCar (0x634c4c) runs LeaveCar (704) before approaching a
+  // different vehicle. Its deadline includes the exit, but cannot cut
+  // that exit short. A request for the current ride keeps the seat.
+  let entering=false;
+  if(o.kind==='enterCar'||o.kind==='enterPassenger'){
+   o.elapsed+=dt;
+   const state=this.world.carState?.()??'none';
+   entering=state==='entering';
+   if(o.leaving&&state!=='none'){o.remaining-=dt;return undefined;}
+   o.leaving=false;
+   // 634b20 and 64e5a4. Check before a transfer or timed warp.
+   // The animation task handles fire itself once it owns the door.
+   if(!this.world.entryAnimationActive?.(o.vehicle)&&this.world.entryFire?.(o.vehicle)){
+    if(entering)this.world.cancelVehicleEntry?.(o.vehicle,false);
+    this.next(body);return undefined;
+   }
+   if(state==='seated'){
+    const seat=o.kind==='enterCar'?'driver':o.seat;
+    if(!this.world.needsTransfer?.(o.vehicle,seat)){this.next(body);return undefined;}
+    const exit=this.world.leaveCar?.(undefined,false)??'none';
+    o.leaving=exit==='started';
+    o.remaining-=dt;
+    if(exit==='none'&&this.world.carState?.()==='seated')this.next(body);
+    return undefined;
+   }
+  }
   switch(o.kind){
    case 'jetpack':if(!this.world.jetpackRunning?.())this.next(body);return undefined;
    case 'jump':{
@@ -365,36 +482,88 @@ export class PlayerScriptTasks{
     if(!o.started&&(state==='waiting'||state==='jumping'))return {kind:'hold'};
     this.running=undefined;this.next(body);return {kind:'hold'};
    }
+   case 'warpIntoCar':
+    if(this.world.processSeatWarp?.(o)!==false)this.next(body);
+    return {kind:'hold'};
    case 'enterCar':{
-    const state=this.world.carState?.()??'none';
+    // Only the approach accepts the timed wrapper's urgent abort.
+    // In particular neither pickup nor jump-on does (0x634a3c).
+    if(entering&&this.world.entryAnimationActive?.(o.vehicle))return undefined;
+    // The first approach frame starts the clock. A completed transfer
+    // already charged its exit frames, and zero expires immediately.
+    if(o.started)o.remaining-=dt;
+    // 0x637b94–a0 returns the existing 701 while the seat is occupied.
+    // Keep the elapsed clock so the next vacant frame can still warp.
+    if(o.remaining<=0&&!this.world.driverSeatOccupied?.(o.vehicle)){
+     this.world.warpIntoCar?.(o.vehicle);this.next(body);return undefined;
+    }
     if(!o.started){
-     // Already in: nothing to do. Otherwise the walk to the door and the get-in begin, or the task is over.
-     if(state==='seated'||!(o.started=!!this.world.enterCar?.(o.vehicle)))this.next(body);
+     o.started=!!this.world.enterCar?.(o.vehicle,o.elapsed-dt);
+     if(!o.started)this.next(body);
      return undefined;
     }
-    if(state!=='seated'&&o.remaining!==Number.POSITIVE_INFINITY){o.remaining-=dt;if(o.remaining<=0){this.world.warpIntoCar?.(o.vehicle);this.next(body);return undefined;}}
     // The short pathfinding stall limit can expire before the scripted
     // entry deadline. Retry the approach without restarting that clock.
-    if(state==='none'&&Number.isFinite(o.remaining)&&this.world.driverApproachBlocked?.(o.vehicle)){
-     this.world.enterCar?.(o.vehicle);
-     return undefined;
+    if(!entering){
+     if(Number.isFinite(o.remaining)&&this.world.driverApproachBlocked?.(o.vehicle))this.world.enterCar?.(o.vehicle,o.elapsed);
+     else this.next(body);
     }
-    if(state!=='entering')this.next(body);
     return undefined;
    }
    case 'carTask':{
-    if(!o.started){if(!(o.started=!!this.world.startCarTask?.(o.order)))this.next(body);return undefined;}
-    if(!this.world.carTaskRunning?.()){this.endCarTask();this.next(body);}
+    // A knock-off can land between the seat transfer and the first drive
+    // tick. Give up the wheel immediately. Only 0603's retry waits for CJ.
+    if(this.trip&&!this.world.currentRide?.()){
+     this.endCarTask();
+     const fall=this.world.currentFall?.();
+     if(fall?.active()){this.running={kind:'fall',task:fall};return {kind:'hold'};}
+     this.next(body);return undefined;
+    }
+    if(!o.started){
+     o.started=!!(this.trip?this.world.startCarTask?.(o.order,true):this.world.startCarTask?.(o.order));
+     if(!o.started)this.next(body);
+     return undefined;
+    }
+    const state=this.world.carTaskRunning?.();
+    if(state!==true){
+     // A handoff is not an arrival. Keep the player in the seat.
+     if(state==='superseded')this.trip=undefined;
+     this.endCarTask();this.next(body);
+    }
     return undefined;
    }
    case 'leaveCar':{
     if(!o.started){
-     const began=this.world.leaveCar?.(o.vehicle,o.immediately)??'none';
+     // CarDriveTimed (0x430314–0x430378) starts its clock on first process.
+     if(o.delayMs>0&&!body.onFoot){
+      o.elapsedMs=o.elapsedMs===undefined?0:o.elapsedMs+dt*1000;
+      if(o.elapsedMs+1e-7<o.delayMs)return undefined;
+     }
+     const began=(o.fleeFrom?this.world.leaveCar?.(o.vehicle,true,true):this.world.leaveCar?.(o.vehicle,o.immediately))??'none';
      if(began==='started')o.started=true;else if(began==='none')this.next(body);
      return undefined;
     }
-    if((this.world.carState?.()??'none')==='none')this.next(body);
+    if((this.world.carState?.()??'none')==='none'){
+     if(o.fleeFrom)this.startExitFlee(o.fleeFrom,body);
+     else this.next(body);
+    }
     return undefined;
+   }
+   case 'fleeAfterExit':{
+    const q=body.position;
+    const safe=(p:Position)=>(q.x-p.x)**2+(q.y+PED_ORIGIN_HEIGHT-p.y)**2+(q.z-p.z)**2>EXIT_FLEE_SAFE**2;
+    // ControlSubTask (0x65c3c0–0x65c444) tests both 3D distances.
+    o.remaining-=dt;
+    if(!body.onFoot||o.remaining<=0||safe(o.from)&&safe(o.start)){this.next(body);return {kind:'hold'};}
+    const route=o.route;
+    if(route){
+     const leg=nodeLeg(route,q,body.speed*dt);
+     if(leg==='arrived'||leg==='replan'&&!installRoutePlan(route,this.world.planNodeRoute?.(q,o.target,
+      {keepNodesHeadingAway:false,currentNode:route.nodes[route.at-1]})))o.route=undefined;
+    }
+    const point=o.route?.points[o.route.at]??o.target;
+    const direction=this.world.roundCars?.(q,point)??{x:point.x-q.x,z:point.z-q.z};
+    return {kind:'move',yaw:Math.atan2(direction.x,direction.z),walk:false,sprint:true};
    }
    case 'duckFor':
     o.remaining-=dt;
@@ -434,17 +603,40 @@ export class PlayerScriptTasks{
    }
    case 'mobilePhone':return {kind:'hold'};
    case 'enterPassenger':{
-    // Seated (or the car gone): the task is over.
-    if((this.world.carState?.()??'none')==='seated'){this.next(body);return undefined;}
-    const q=body.position;
-    const seat=this.world.passengerSeat?this.world.passengerSeat(o.vehicle,o.seat,o.remaining>dt?q:undefined):Math.max(0,o.seat);
-    const door=seat===undefined?undefined:this.world.passengerDoor?.(o.vehicle,seat);
-    if(seat===undefined||!door){this.next(body);return {kind:'hold'};}
-    if(o.remaining!==Number.POSITIVE_INFINITY)o.remaining-=dt;
+    if(o.mounting){
+     if(!this.world.entryAnimationActive?.(o.vehicle))this.next(body);
+     return {kind:'hold'};
+    }
+    const q=body.position,timedOut=!o.waitingSeat&&o.remaining<=dt;
+    const slot=this.world.passengerSeat?this.world.passengerSeat(o.vehicle,o.seat,timedOut?undefined:q):Math.max(0,o.seat);
+    if(slot===undefined){this.next(body);return {kind:'hold'};}
+    const occupant=typeof slot==='object'?slot:undefined,seat=typeof slot==='number'?slot:0;
+    if(!o.waitingSeat)o.remaining-=dt;
+    // A deadline cannot warp into an occupied named seat (0x637f38).
+    if(timedOut&&typeof slot==='number'){
+     if(!this.world.warpIntoCarAsPassenger?.(o.vehicle,seat))this.next(body);
+     return {kind:'hold'};
+    }
+    const door=this.world.passengerDoor?.(o.vehicle,seat,q,o.seat,o.side);
+    if(!door){this.next(body);return {kind:'hold'};}
+    if((door==='loading'||door.side)&&steer&&steeringQuitsEntry(steer.x,steer.y,steer.cameraYaw,body.heading,o.elapsed)){
+     this.next(body);return undefined;
+    }
+    if(door==='loading')return {kind:'hold'};
+    if(door.side)o.side=door.side;
     const gx=door.x-q.x,gz=door.z-q.z,distance=Math.hypot(gx,gz);
     const approach=carDoorApproach(distance,q.y+PED_ORIGIN_HEIGHT-door.y,body.speed*dt);
-    // At the door, or out of time (the timed task sets him in): CTaskSimpleCarSetPedInAsPassenger.
-    if(o.remaining<=0||approach==='reached'){if(!this.world.warpIntoCarAsPassenger?.(o.vehicle,seat))this.next(body);return {kind:'hold'};}
+    if(o.waitingSeat||approach==='reached'){
+     if(slot==='busy'){o.waitingSeat=true;return {kind:'hold'};}
+     if(o.side&&this.world.mountPassenger){
+      const result=this.world.mountPassenger(o.vehicle,o.side,occupant);
+      if(result==='wait'){o.waitingSeat=true;return {kind:'hold'};}
+      if(result==='started'){o.mounting=true;return {kind:'hold'};}
+      if(result==='failed'){this.next(body);return {kind:'hold'};}
+     }
+     if(!this.world.warpIntoCarAsPassenger?.(o.vehicle,seat))this.next(body);
+     return {kind:'hold'};
+    }
     if(approach==='missed'){this.next(body);return {kind:'hold'};}
     // Round the car first when it stands between him and the door, as a script ped goes.
     const route=o.doorRoute=this.world.carDoorRoute?.(o.vehicle,q,door,o.doorRoute);
@@ -456,10 +648,14 @@ export class PlayerScriptTasks{
     // CTaskComplexEvasiveDiveAndGetUp starts AchieveHeading with rate 2.0 before the dive animation.
     if(o.phase==='turning'){
      const turned=achieveHeadingStep(body.heading,o.yaw,NATIVE_PLAYER_HEADING_CHANGE_RATE,dt,2);
-     if(turned.done)o.phase=this.world.dive?.(turned.heading,o.lie)?'diving':'done';
+     if(turned.done){
+      const task=this.world.dive?.(turned.heading,o.lie);
+      if(task)this.running={kind:'fall',task};
+      else o.phase='done';
+     }
      return {kind:'hold',facing:turned.heading};
     }
-    if(o.phase==='done'||!this.world.diving?.())this.next(body);
+    this.next(body);
     return undefined;
    }
    case 'fall':{
@@ -492,9 +688,12 @@ export class PlayerScriptTasks{
     }
     if(carState==='entering')return {kind:'hold'};
     const q=body.position,gx=o.x-q.x,gz=o.z-q.z,distance=Math.hypot(gx,gz);
-    if(goToPointArrived(distance,o.y===undefined?undefined:q.y+PED_ORIGIN_HEIGHT-o.y,o.radius,body.speed*dt)){this.next(body);return {kind:'hold'};}
+    const height=o.y===undefined?undefined:q.y+PED_ORIGIN_HEIGHT-o.y;
+    if(goToPointArrived(distance,height,o.radius,body.speed*dt)||goToPointCircled(o,gx,gz,height)){
+     this.next(body);return {kind:'hold'};
+    }
     const moveState=goToPointMoveState(o.moveState,distance,o.moveStateRadius);
-    const direction=this.world.roundCars?.(q,o)??{x:gx,z:gz};
+    const direction=this.world.roundCars?.(q,o,o)??{x:gx,z:gz};
     return {kind:'move',yaw:Math.atan2(direction.x,direction.z),walk:moveState<=5,sprint:moveState>=7};
    }
    case 'gotoPed':{
@@ -504,15 +703,32 @@ export class PlayerScriptTasks{
     // The offset point (CEntitySeekPosCalculatorRadiusAngleOffset): out from the target at the angle from its facing.
     const a=(yaw??0)-Math.PI+(o.offset?.angle??0),target=o.offset?{x:holder.x-Math.sin(a)*o.offset.radius,z:holder.z-Math.cos(a)*o.offset.radius}:holder;
     const q=body.position,gx=target.x-q.x,gz=target.z-q.z,distance=Math.hypot(gx,gz);
-    // Too far behind (CTaskComplexWalkAlongsidePed's give-up distance), the task is over.
-    if(o.giveUp!==undefined&&distance>=o.giveUp){this.next(body);return {kind:'hold'};}
+    if(o.alongside){
+     const leg=o.alongside.update(dt,q,holder,yaw??0);
+     if(!leg?.nodes)o.route=undefined;
+     if(leg===undefined)this.next(body);
+     if(!leg)return {kind:'hold'};
+     if(leg.nodes&&o.route?.target!==leg.point){
+      const plan=this.world.planNodeRoute?.(q,leg.point,{keepNodesHeadingAway:true,currentNode:o.route?.nodes[o.route.at]});
+      const {x,y,z}=leg.point;
+      o.route=plan?.points[plan.resumeAt]?nodeRoute({kind:'followNodeRoute',x,y:-z,z:y,moveState:7,
+       seconds:Infinity,tolerance:o.radius},leg.point,plan):undefined;
+     }
+     const r=o.route;
+     if(r)while(r.at<r.points.length-1&&Math.hypot(r.points[r.at].x-q.x,r.points[r.at].z-q.z)<r.pointRadius)r.at++;
+     const point=r?.points[r.at]??leg.point;
+     const dir=this.world.roundCars?.(q,point)??{x:point.x-q.x,z:point.z-q.z};
+     return {kind:'move',yaw:Math.atan2(dir.x,dir.z),walk:leg.moveState===4,sprint:leg.moveState===7};
+    }
     // Following, he waits where he is until the target moves off again.
     if(distance<=o.radius&&o.follow)return {kind:'hold'};
     // There: CTaskComplexTurnToFaceEntityOrCoord (bFaceEntityWhenDone), then the task is over.
     if(distance<=o.radius){this.running={kind:'achieveHeading',heading:o.offset?Math.atan2(holder.x-q.x,holder.z-q.z):Math.atan2(gx,gz)};return {kind:'hold'};}
-    return {kind:'move',yaw:Math.atan2(gx,gz),walk:!o.sprint&&(!!o.follow||goToPointMoveState(6,distance,GO_TO_PED_WALK_DISTANCE)<6),sprint:!!o.sprint};
+    return {kind:'move',yaw:Math.atan2(gx,gz),walk:!!o.follow||goToPointMoveState(6,distance,GO_TO_PED_WALK_DISTANCE)<6,sprint:false};
    }
    case 'followNodeRoute':{
+    const entry=body.onFoot&&this.trip?.scan(body.position);
+    if(entry){this.apply(entry,body);return {kind:'hold'};}
     // Out of time, the stand-still sub-task puts him on the target and the task is over.
     if(o.remaining!==Number.POSITIVE_INFINITY){o.remaining-=dt;if(o.remaining<=0){this.world.placeOnGround(o.target.x,o.target.z,o.target.y);this.next(body);return {kind:'hold'};}}
     const q=body.position;
@@ -523,7 +739,12 @@ export class PlayerScriptTasks{
      // Several points reached at once: on to the next frame.
      if(legs===4)return {kind:'hold'};
      const point=o.points[o.at],leg=nodeLeg(o,q,body.speed*dt);
-     if(typeof leg==='number')return {kind:'move',yaw:Math.atan2(point.x-q.x,point.z-q.z),walk:leg<=5,sprint:leg>=7};
+     if(typeof leg==='number'){
+      // Keep the original node while walking the temporary corners of a
+      // blocking vehicle, including a car that just refused entry.
+      const direction=this.world.roundCars?.(q,point,o)??{x:point.x-q.x,z:point.z-q.z};
+      return {kind:'move',yaw:Math.atan2(direction.x,direction.z),walk:leg<=5,sprint:leg>=7};
+     }
      if(leg==='arrived')break;
      if(leg==='replan'){
       const plan=this.world.planNodeRoute?.(q,o.target,{keepNodesHeadingAway:o.keepNodesHeadingAway,currentNode:o.nodes[o.at-1]});

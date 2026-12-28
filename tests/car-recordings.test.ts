@@ -176,9 +176,9 @@ describe('playback',()=>{
   const looped=testVehicle(),plain=testVehicle(),h=host({1:frames},{1:looped,2:plain});
   startPlaybackRecordedCar(h,1,1,false,true);startPlaybackRecordedCar(h,2,1,false,false);
   expect(h.recordings.references(1)).toBe(2);
-  saveOrRetrieveDataForThisFrame(h,4*150);
+  expect(saveOrRetrieveDataForThisFrame(h,4*150)).toBe(true);
   expect(looped.matrix.position[0]).toBeCloseTo(15);expect(plain.matrix.position[0]).toBeCloseTo(15);
-  saveOrRetrieveDataForThisFrame(h,4*100);
+  expect(saveOrRetrieveDataForThisFrame(h,4*100)).toBe(false);
   // 250 ms is past the last frame: the car is left where it was that frame.
   const loop=h.recordings.playbacks[0]!;
   expect(loop.runningTime).toBe(0);expect(loop.index).toBe(0);expect(looped.matrix.position[0]).toBeCloseTo(15);
@@ -189,11 +189,11 @@ describe('playback',()=>{
   const frames=[frame(0,[0,0,0]),frame(100,[10,0,0])];
   const burnt=testVehicle(),ai=testVehicle([9,0,0]),h=host({1:frames},{1:burnt,3:ai});
   startPlaybackRecordedCar(h,1,1,false,false);startPlaybackRecordedCar(h,2,1,false,false);startPlaybackRecordedCar(h,3,1,true,false);
-  burnt.renderScorched=true;saveOrRetrieveDataForThisFrame(h,100);
+  burnt.renderScorched=true;expect(saveOrRetrieveDataForThisFrame(h,100)).toBe(false);
   expect(h.recordings.playing).toBe(1);
   const playback=h.recordings.playbacks[2]!;expect(playback.runningTime).toBe(0);expect(playback.index).toBe(CAR_RECORDING_FRAME_BYTES);
   expect(ai.matrix.position).toEqual([9,0,0]);
-  saveOrRetrieveDataForThisFrame(h,100,true);expect(playback.runningTime).toBe(0);
+  expect(saveOrRetrieveDataForThisFrame(h,100,true)).toBe(false);expect(playback.runningTime).toBe(0);
  });
  test('AI recording follows 3D proximity and releases the slot at the last frame',()=>{
   const frames=[0,20,40,60].map((x,i)=>frame(100*i,[x,0,0],{velocity:[.2,0,0]}));

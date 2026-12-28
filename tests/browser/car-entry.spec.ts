@@ -165,30 +165,46 @@ test('holding accelerate while getting in leaves the door swinging, jumping out 
  expect(result.phases[0]).toBe('jumpOut');expect(result.phases).toContain('getUp');expect(result.driverless).toBe(true);expect(result.occupied).toBe(false);
  await page.evaluate(()=>(window as any).__entry.dispose());expect(errors).toEqual([]);
 });
-test('a jump-out takes the passenger door when a wall blocks the driver\'s, and waits when both are blocked',async({page})=>{
+// CTaskComplexLeaveCar (0x63a2d8) jumps from the original door. SetPedOut
+// corrects the position in the middle of the roll, even if both doors are blocked.
+for(const both of [false,true])test(`a jump-out keeps the driver's door with ${both?'both doors':'only the driver door'} blocked`,async({page})=>{
  test.setTimeout(180000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/models.html');
  await page.evaluate(`(${harness.toString()})().then(h=>{window.__entry=h;})`);await page.waitForFunction(()=>!!(window as any).__entry,undefined,{timeout:120000});
- const result=await page.evaluate(async()=>{
+ const result=await page.evaluate(async both=>{
   const dependencies='/tests/fixtures/native-render-dependencies.ts',{RAPIER}=await import(/* @vite-ignore */ dependencies);
-  const h=(window as any).__entry;h.reset(-4,1);h.entry.enter(h.car);
-  for(let i=0;i<60*12&&!h.entry.seated;i++)h.step();
-  for(let i=0;i<60*6;i++)h.step({pedal:true});
-  // IsRoomForPedToLeaveCar: a block standing where the ped would come out of each door.
-  const wall=(side:'left'|'right')=>{const w=h.car.worldPoint(h.entry.doorPoint(h.car,side,1));return h.sim.world.createCollider(RAPIER.ColliderDesc.ball(1).setSensor(true).setTranslation(w.x,w.y+.5,w.z));};
-  // A world step brings the new colliders into the scene queries (the car moves on half a metre meanwhile).
-  const left=wall('left'),right=wall('right');h.sim.world.step();
-  const speed=h.car.speed2D()*50;h.entry.exit();const both=h.entry.phase;
-  h.sim.world.removeCollider(right,false);h.sim.world.step();h.entry.backToSeat(h.car);
-  h.entry.exit();const one={phase:h.entry.phase,side:h.entry.side};
-  h.sim.world.removeCollider(left,false);
-  for(let i=0;i<60*4&&h.entry.active;i++)h.step({pedal:false});
-  return {speed,both,one};
- });
+  const {car,entry,sim,step,reset,dispose}=(window as any).__entry;
+  try{
+   reset(-4,1);entry.enter(car);
+   for(let i=0;i<60*12&&!entry.seated;i++)step();
+   for(let i=0;i<60*6;i++)step({pedal:true});
+   const body=car.car.body,door=(side:string)=>car.worldPoint(entry.doorPoint(car,side));
+   const wall=(side:string)=>{
+    const at=door(side),fixed=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(at.x,at.y,at.z).setRotation(body.rotation()));
+    return sim.world.createCollider(RAPIER.ColliderDesc.cuboid(.25,2,12),fixed);
+   };
+   const left=wall('left'),right=both?wall('right'):undefined;
+   sim.world.step();
+   const blocked=()=>left.containsPoint(door('left'))&&(right?right.containsPoint(door('right')):entry.room(car,'right',true));
+   const staged=blocked(),speed=car.speed2D()*50,start=body.translation(),accepted=entry.exit(),launch=entry.snapshot();
+   let frames=0;
+   while(car.occupied&&frames<60){step();frames++;}
+   const player=sim.playerCollider,at=body.translation();
+   const clear=[left,right].every(wall=>!wall?.intersectsShape(player.shape,player.translation(),player.rotation()));
+   const release={...entry.snapshot(),frames,enabled:player.isEnabled(),blocked:blocked(),
+    clear,height:sim.player.position.y,travel:Math.hypot(at.x-start.x,at.z-start.z)};
+   let recovered=false;
+   for(let i=0;i<60*4&&entry.active;i++){step();if(entry.phase==='getUp')recovered=true;}
+   return {staged,speed,accepted,launch,release,recovered,active:entry.active,driverless:car.driverless,occupied:car.occupied};
+  }finally{dispose();}
+ },both);
  console.log(JSON.stringify(result));
  expect(result.speed).toBeGreaterThan(15.8);
- expect(result.both).toBe('waitSlow');
- expect(result.one).toEqual({phase:'jumpOut',side:'right'});
- await page.evaluate(()=>(window as any).__entry.dispose());expect(errors).toEqual([]);
+ const roll={phase:'jumpOut',side:'left',clip:'car_rollout_lhs'};
+ expect(result).toMatchObject({staged:true,accepted:true,launch:roll,release:{...roll,frames:5,enabled:true,blocked:true,clear:true},
+  recovered:true,active:false,driverless:true,occupied:false});
+ expect(result.release.travel).toBeGreaterThan(1);
+ expect(Math.abs(result.release.height)).toBeLessThan(.4);
+ expect(errors).toEqual([]);
 });
 test('a recruit riding with CJ rolls out with the car\'s speed when he jumps out',async({page})=>{
  test.setTimeout(180000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/models.html');

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { endStoryMission } from './freeRoam';
 
-test('a fire tap as the sniper scope opens uses the new camera once', async ({ page }) => {
+test('the sniper scope consumes the entry tap and fires once on a fresh press', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
@@ -13,7 +13,7 @@ test('a fire tap as the sniper scope opens uses the new camera once', async ({ p
     const g = (window as any).__game;
     return g.sim.player.grounded && g.weapons().inventory.selected === 34 && g.weapons().ready && !!g.pedestrians() && !g.state().terrainHold;
   });
-  await page.evaluate(() => {
+  const entry = await page.evaluate(() => {
     const g = (window as any).__game, w = g.weapons(), renderer = g.render();
     const fire = w.fire;
     const shots: { offset: number; heading: number }[] = [];
@@ -42,8 +42,19 @@ test('a fire tap as the sniper scope opens uses the new camera once', async ({ p
     canvas.dispatchEvent(new MouseEvent('mousedown', { button: 2, bubbles: true }));
     // The two inputs reach the first scope step together. The trigger is a tap, not a hold.
     for (const type of ['keydown', 'keyup']) canvas.dispatchEvent(new KeyboardEvent(type, { code: 'ControlLeft', bubbles: true }));
+    return g.gameTimeMs() as number;
   });
-  await page.waitForFunction(() => (window as any).__game.scopeEntryShots.length > 0, undefined, { timeout: 10000 });
+  // ProcessPlayerWeapon returns after SetNewPlayerWeaponMode (0x68a1ac–1fc).
+  await page.waitForFunction(entry => {
+    const g = (window as any).__game;
+    return g.render().firstPersonReady && g.gameTimeMs() - entry >= 500;
+  }, entry);
+  expect(await page.evaluate(() => {
+    const g = (window as any).__game;
+    return [g.scopeEntryShots.length, g.scopeEntryEventLines.length];
+  })).toEqual([0, 0]);
+  await page.keyboard.press('ControlLeft');
+  await page.waitForFunction(() => (window as any).__game.scopeEntryEventLines.length > 0, undefined, { timeout: 10000 });
   const { shots, eventLines } = await page.evaluate(() => {
     const g = (window as any).__game;
     return { shots: g.scopeEntryShots, eventLines: g.scopeEntryEventLines };
@@ -52,7 +63,8 @@ test('a fire tap as the sniper scope opens uses the new camera once', async ({ p
   expect(shots[0].offset).toBeLessThan(.6);
   expect(Math.cos(shots[0].heading - .7)).toBeCloseTo(1, 5);
   expect(eventLines).toHaveLength(1);
-  expect(eventLines[0].range).toBeCloseTo(640, 5);
+  // FireSniper normalizes the velocity before creating CEventGunShotWhizzedBy (0x6fbd54).
+  expect(eventLines[0].range).toBeCloseTo(40, 5);
   expect(eventLines[0].heading).toBeCloseTo(shots[0].heading, 5);
   expect(errors).toEqual([]);
 });

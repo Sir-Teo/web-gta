@@ -56,6 +56,10 @@ export class NativeHudBigMessages {
    this.lastWhiteMiddleSmaller=text;
   }
  }
+ /** CHud::DrawMissionTimers (Android 0x512684–a4) tests style 4's buffer even when a mission title covers it. */
+ canDrawMissionTimers(force:boolean,garageMessage:boolean){
+  return !garageMessage&&(force||!this.text[STYLE_MIDDLE_SMALLER_HIGHER]);
+ }
  /** Whether DrawAreaName steps aside for the mission title (BigMessageX[STYLE_BOTTOM_RIGHT] != 0). */
  get missionTitleShowing(){return this.x[STYLE_BOTTOM_RIGHT]!==0;}
  /** CMessages::ClearThisPrintBigNow's CHud part (and CRunningScript::Process's scene skip, which blanks the title's

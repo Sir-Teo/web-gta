@@ -8,20 +8,34 @@ import {NativeClumpAlpha} from '../src/simulation/nativeClumpAlpha';
 
 function vehicle(name:string,extra:object={}){
  const target={health:300,canBeDamaged:true,bombTimerMs:1234,occupied:false,wrecked:false,motorbike:true,modelId:487,throttle:1,explosionByPlayer:false,pendingExplosion:false,body:{translation:()=>({x:400,y:0,z:0}),isEnabled:()=>false,setEnabled(){},linvel:()=>({x:0,y:0,z:0}),setLinvel(){}},sim:{worldFocus:{x:0,y:0,z:0},cameraExcludedBody:'before',playerCollider:{setEnabled:vi.fn()},vehicleOccupantDied:vi.fn()},scorch(){},...extra}as any;
- target.destroyed=(WorldPlane.prototype as any).destroyed;target.blowUp=name==='bike'?WorldBike.prototype.blowUp:WorldBoat.prototype.blowUp;return target;
+ if(name==='helicopter'||name==='plane'){
+  // Use the actual status and crash getters. The entry fragment ends
+  // before BlowUpCar decides between crash steering and final destruction.
+  delete target.wrecked;
+  target.body.isDynamic=()=>false;
+  target.modelId=name==='plane'?520:487;
+  target.assets={vehicle:{type:name==='plane'?'plane':'heli'}};
+  if(name==='plane')target.planePilot={mission:0};
+  else target.heliPilot={mission:0};
+  return Object.setPrototypeOf(target,WorldPlane.prototype);
+ }
+ target.blowUp=name==='bike'?WorldBike.prototype.blowUp:WorldBoat.prototype.blowUp;return target;
 }
 function destroy(name:string,target:any){if(name==='plane'||name==='helicopter')return target.destroyed(true);return target.blowUp(true);}
 for(const [index,row]of fixture.gates.entries())test(`captured destruction gate ${index}: ${row.vehicle} ${JSON.stringify(row.input)}`,()=>{
  const target=vehicle(row.vehicle,{health:row.input.health,canBeDamaged:row.input.canBeDamaged,occupied:row.input.status===2}),before={health:target.health,timer:target.bombTimerMs,occupied:target.occupied,throttle:target.throttle};destroy(row.vehicle,target);
- const entered=row.vehicle==='plane'||row.vehicle==='helicopter'?target.throttle===0:target.pendingExplosion;
+ const entered=row.vehicle==='plane'||row.vehicle==='helicopter'?target.wrecked||target.crashing:target.pendingExplosion;
  expect(entered).toBe(row.entered);
  if(!row.entered){expect({health:target.health,timer:target.bombTimerMs,occupied:target.occupied,throttle:target.throttle}).toEqual(before);expect(target.sim.vehicleOccupantDied).not.toHaveBeenCalled();expect(target.explosionByPlayer).toBe(false);}
 });
 for(const [index,row]of fixture.stores.entries())test(`captured destruction stores ${index}: ${row.vehicle}, health ${row.input.health}, timer ${row.input.timer}`,()=>{
- const target=vehicle(row.vehicle,{health:row.input.health,bombTimerMs:row.input.timer});destroy(row.vehicle,target);expect(target.health).toBe(row.health);expect(target.bombTimerMs).toBe(row.timer);
+ // The two-instruction store capture starts on the final wreck path.
+ const target=vehicle(row.vehicle,{health:row.input.health,bombTimerMs:row.input.timer,occupied:row.vehicle==='plane'||row.vehicle==='helicopter'});destroy(row.vehicle,target);expect(target.health).toBe(row.health);expect(target.bombTimerMs).toBe(row.timer);
 });
 for(const [name,Vehicle]of [['bike',WorldBike],['boat',WorldBoat],['plane',WorldPlane]]as const)for(const protectedNow of[false,true])test(`${name}: a healed armed vehicle ${protectedNow?'refuses':'completes'} destruction at timer expiry`,()=>{
  const target=vehicle(name,{health:300,bombTimerMs:16,canBeDamaged:!protectedNow,bombDetonatedByPlayer:true,stepDt:1/50,frozen:false,root:{visible:true},clumpAlpha:new NativeClumpAlpha(()=>{}),collisionDamage(){},collisionKnockOff(){},impactVelocity:new Vector3(),burn:()=>false});
+ // The blast timer completes an existing crash mission.
+ if(Vehicle===WorldPlane)target.planePilot.mission=57;
  let exploded:boolean;if(Vehicle===WorldPlane)exploded=WorldPlane.prototype.afterStep.call(target);else{(Vehicle.prototype.beforeStep as any).call(target,1/50);exploded=(Vehicle.prototype.afterStep as any).call(target);}
  expect(target.bombTimerMs).toBe(0);expect(exploded).toBe(!protectedNow);expect(target.health).toBe(protectedNow?300:0);expect(target.explosionByPlayer).toBe(!protectedNow);
 });

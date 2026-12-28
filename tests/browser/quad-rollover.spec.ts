@@ -30,7 +30,7 @@ test('a quad can rotate through vertical in flight, while excessive spin ejects 
    step();
    const q=body.rotation(),v=body.linvel();
    const out={up:1-2*(q.x*q.x+q.z*q.z),rate:body.angvel().x,occupied:bike.occupied,events,
-    vertical:sim.player.verticalSpeed-v.y,push:sim.collisionPush?.x,velocity:v.x};
+    vertical:sim.player.verticalSpeed-v.y,push:{...sim.collisionPush},momentum:{...sim.player.jumpMomentum},velocity:{x:v.x,z:v.z}};
    bike.dispose();sim.dispose();return out;
   };
   return {slow:run(5),fast:run(22),skilled:run(22,1),driver:run(22,0,'driver'),passenger:run(22,0,'passenger')};
@@ -41,7 +41,11 @@ test('a quad can rotate through vertical in flight, while excessive spin ejects 
  expect(result.fast).toMatchObject({occupied:false,events:['driver bike_fallr','passenger bike_fallr']});
  expect(result.fast.vertical).toBeGreaterThanOrEqual(3*50/70);
  expect(result.fast.vertical).toBeLessThanOrEqual(5*50/70);
- expect(result.fast.push).toBeCloseTo(result.fast.velocity,5);
+ for(const ejection of [result.fast,result.passenger]){
+  expect(ejection.momentum.x).toBeCloseTo(ejection.velocity.x,5);
+  expect(ejection.momentum.z).toBeCloseTo(ejection.velocity.z,5);
+  expect(ejection.push).toEqual({x:0,z:0});
+ }
  expect(result.skilled).toMatchObject({occupied:true,events:[]});
  expect(result.driver).toMatchObject({occupied:true,events:['passenger bike_fallr']});
  expect(result.passenger).toMatchObject({occupied:false,events:['driver bike_fallr']});

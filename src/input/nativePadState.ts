@@ -128,6 +128,10 @@ export function updateScriptPad(
  pads.justOutOfFrontEnd=afterPause;
  const pad=pads.pads[0],stick=input.stick;
  padStateFromActions(heldPadActions(code=>input.scriptDown(code),cycling),controls,false,pad);
+ // While a mobile job offers Cancel on foot, the shared pad button
+ // belongs to that widget. Looking behind must not abandon the job.
+ if(controls!=='driving'&&pads.sideMission==='cancel')
+  pad.rightShock=input.scriptDown('Digit2')||input.scriptDown('NumpadAdd')?255:0;
  // A keyboard direction takes precedence on its own axis.
  // Match Input.axes: while driving, phone tilt takes over when the
  // analog stick is at rest. It never supplies acceleration or rider lean.
@@ -145,6 +149,12 @@ export function updateScriptPad(
  if(input.scriptDown('MenuDown'))pad.dpadDown=255;
  if(input.scriptDown('MenuLeft'))pad.dpadLeft=255;
  if(input.scriptDown('MenuRight'))pad.dpadRight=255;
- if(input.scriptDown('MenuSelect'))pad.cross=255;
- if(input.scriptDown('MenuBack'))pad.triangle=255;
+ if(input.scriptDown('MenuSelect')||input.scriptDown('CasinoSelect'))pad.cross=255;
+ // TRAINS accepts Cross or Android widget 42. Never inject the driver's accelerator key.
+ if(controls==='driving'&&input.scriptDown('TrainNextStation'))pad.cross=255;
+ if(input.scriptDown('MenuBack')||input.scriptDown('CasinoBack'))pad.triangle=255;
+ // The table buttons must not fire, jump or cycle weapons when a hand ends.
+ if(input.scriptDown('CasinoLess'))pad.circle=255;
+ if(input.scriptDown('CasinoMore'))pad.square=255;
+ if(input.scriptDown('CasinoSplit'))pad.rightShoulder2=255;
 }

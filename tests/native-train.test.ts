@@ -27,6 +27,42 @@ describe('the train tracks',()=>{
 });
 
 describe('a mission train',()=>{
+ test('manual train exits distinguish a step from a jump using the actual carriage motion',()=>{
+  const c=new NativeTrainCarriage(model(570));
+  c.speed=.4;
+  c.moveSpeed=[.01,0,-.05];c.turnSpeed=.02;
+  expect(c.exitMode()).toBe('step');
+  c.turnSpeed=.0201;
+  expect(c.exitMode()).toBeUndefined();
+  c.turnSpeed=0;c.moveSpeed=[0,0,.051];
+  expect(c.exitMode()).toBeUndefined();
+  c.speed=0;c.moveSpeed=[-.02,0,0];
+  expect(c.exitMode()).toBeUndefined();
+  c.moveSpeed=[.3,0,0];
+  expect(c.exitMode()).toBeUndefined();
+  c.moveSpeed=[.3,-.1,0];
+  expect(c.exitMode()).toBe('jump');
+  c.moveSpeed=[-.5,.5,0];
+  expect(c.exitMode()).toBe('jump');
+  c.moveSpeed=[.501,.5,0];
+  expect(c.exitMode()).toBeUndefined();
+ });
+
+ test('a Streak at Unity stops moving before its residual brake speed decays to zero',()=>{
+  const cars=createAmbientTrain(tracks,0,330,true,1,model),engine=cars[0],stations=stationDistances(tracks);
+  const rail=Math.fround(5681.61645);
+  engine.railDistance=rail;engine.speed=.000075;engine.timeWhenStoppedAtStation=66650;
+  const tick=(now:number)=>{for(const c of cars)c.processControl(tracks,50/60,now,0,stations);};
+  tick(69333);tick(69350);
+  expect(engine.speed).toBeGreaterThan(0);
+  expect(engine.railDistance).toBe(rail);
+  for(const c of cars)expect(c.moveSpeed).toEqual([0,0,0]);
+  engine.cruiseSpeed=44;
+  tick(94651);
+  expect(engine.railDistance).toBeGreaterThan(rail);
+  for(const c of cars)expect(Math.hypot(...c.moveSpeed)).toBeGreaterThan(0);
+ });
+
  test('the original SMOKE3 spawn places the engine centre at the script coordinates',()=>{
   const [engine]=createMissionTrain(tracks,{x:1725.55,y:-1953.278,z:12.5},false,11,model);
   engine.processControl(tracks,1,60000);
@@ -270,42 +306,73 @@ test('a roof over even the last carriage prevents the entire train from derailin
  expect(bend).toBeGreaterThanOrEqual(0);
  const derailed:number[]=[];
  const trains=cars.map((carriage,i)=>({carriage,occupied:i===0,applyPose(){},nativeBody:{boundsMax:{y:8}},derail(){derailed.push(i);}}));
- let covered=true,casts=0;
+ let covered=true;
+ const origins:number[][]=[];
  const fleet=Object.assign(Object.create(WorldFleet.prototype),{
   trains:new Set(trains),trainOf:new Map(trains.map(t=>[t.carriage,t])),loadedTracks:tracks,
-  sim:{world:{castRay:()=>++casts===cars.length&&covered}},trainCollisionWindows:[],beginTrainLightingStep:()=>undefined,
+  sim:{},trainGround:{trainRoof:(...point:number[])=>origins.push(point)===cars.length&&covered},
+  trainCollisionWindows:[],beginTrainLightingStep:()=>undefined,
  });
  const run=()=>{
-  engine.nodeIndex=bend;engine.railDistance=nodes[bend].distance;engine.speed=1.2;
+  engine.nodeIndex=bend;engine.railDistance=nodes[bend].distance;engine.speed=0;
+  for(const c of cars)c.processControl(tracks,1,50000,3);
+  const before=cars.map(c=>[...c.position]);
+  engine.speed=1.2;origins.length=0;
   fleet.stepTrains(1,50000,3,{accelerate:0,brake:0});
+  expect(origins).toEqual(before);
  };
- run();expect(casts).toBe(2);expect(derailed).toEqual([]);
- covered=false;casts=0;run();expect(derailed).toEqual([0,1]);
+ run();expect(derailed).toEqual([]);
+ covered=false;run();expect(derailed).toEqual([0,1]);
 });
 
-test('side boarding excludes moving and distant engines and restores collision on exit',async()=>{
+test('the departing player engine keeps the short yaw across ±π and its unclipped final speed',()=>{
+ // The rail points south and slightly east. Previous heading was just west of south.
+ const track=readTrainTrack('4\n-50 50 0\n-50 0 0\n0 0 0\n10 -100 0');
+ const run=(player:boolean,speed=150)=>{
+  const c=new NativeTrainCarriage(model(537));c.isFront=true;c.nodeIndex=2;c.railDistance=100;
+  c.processControl([track],1,0,3);
+  c.forward=[-c.forward[0],c.forward[1],0];
+  setTrainSpeed(c,speed);
+  const departing=c.processControl([track],1,20,3,undefined,undefined,{accelerate:0,brake:0},player?()=>false:undefined);
+  return {departing,yaw:c.turnSpeed,south:-c.moveSpeed[1]};
+ };
+ expect(run(false)).toEqual({departing:false,yaw:.1,south:2});
+ expect(run(true,50).departing).toBe(false);
+ const leaving=run(true);
+ expect(leaving.departing).toBe(true);
+ expect(leaving.yaw).toBeCloseTo(2*Math.atan(.1),6);
+ expect(leaving.south).toBeGreaterThan(2.9);
+});
+
+test('side boarding excludes moving and distant engines and restores collision on exit',async({onTestFinished})=>{
  const {WorldFleet}=await import('../src/simulation/WorldFleet');
  const {WorldTrain}=await import('../src/simulation/WorldTrain');
+ const {Simulation}=await import('../src/simulation/Simulation');
+ const RAPIER=(await import('@dimforge/rapier3d-compat')).default;await RAPIER.init();
+ const sim=new Simulation();onTestFinished(()=>sim.dispose());
+ sim.placePlayerFeet(12,2,-20);
+ sim.collisionPush={x:1,z:-2};
  const [carriage]=createMissionTrain(tracks,{x:1725.55,y:-1953.278,z:12.5},true,10,model);
- Object.assign(carriage,{position:[10,20,3],right:[1,0,0],forward:[0,1,0],speed:.05});
+ Object.assign(carriage,{position:[10,20,3],right:[1,0,0],forward:[0,1,0],moveSpeed:[.201,0,0]});
  const train={carriage,recordingSlot:-1,occupied:false,nativeBody:{boundsMax:{x:1.5},boundsMin:{z:-1}},
-  body:{translation:()=>({x:10,y:3,z:-20})},heading:()=>0,
+  body:sim.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(10,3,-20)),heading:()=>0,
   asset:{model:{frames:[]}},exitFoot:WorldTrain.prototype.exitFoot};
- const enabled:boolean[]=[];
- const sim={world:{castRay:()=>null},player:{position:{x:12,y:2,z:-20}},setCrouched(){},playerCollider:{setEnabled:(on:boolean)=>enabled.push(on)},
-  playerBody:{setTranslation(){},setNextKinematicTranslation(){}}};
  const fleet=Object.assign(Object.create(WorldFleet.prototype),{sim,trains:new Set([train])});
  expect(fleet.boardTrain()).toBe(false);
- carriage.speed=0;sim.player.position.x=20;
+ carriage.moveSpeed=[0,0,0];sim.player.position.x=20;
  expect(fleet.boardTrain()).toBe(false);
+ expect(sim.collisionPush).toEqual({x:1,z:-2});
  sim.player.position.x=12;
  expect(fleet.boardTrain()).toBe(true);
+ expect(sim.collisionPush).toEqual({x:0,z:0});
+ expect(sim.playerCollider.isEnabled()).toBe(false);
  expect(fleet.boardTrain()).toBe(false);
  expect(train.occupied).toBe(true);
  fleet.leaveTrain();
  expect(train.occupied).toBe(false);
  expect(sim.player.position).toEqual({x:12.5,y:2.3,z:-20});
- expect(enabled).toEqual([false,true]);
+ expect(sim.playerCollider.isEnabled()).toBe(true);
+ expect(sim.lastVehicleBody).toBe(train.body);
  expect(fleet.boardTrain()).toBe(true);
  fleet.leaveTrain({x:8,y:3,z:-19});
  expect(sim.player.position).toEqual({x:8,y:3,z:-19});
@@ -331,6 +398,31 @@ test.each([true,false])('station exit uses the door and level ground beyond the 
  }finally{world.free();}
 });
 
+test.each([-90,90,-45])('a derailed train rolled %i° leaves CJ clear of the whole carriage at the door',async degrees=>{
+ const RAPIER=(await import('@dimforge/rapier3d-compat')).default;await RAPIER.init();
+ const {WorldTrain}=await import('../src/simulation/WorldTrain');
+ const {nativeMatrixOf}=await import('../src/simulation/recordingBody');
+ const world=new RAPIER.World({x:0,y:0,z:0});
+ try{
+  // The train faces west. Its roof is three metres above the origin and its floor only one below.
+  const roll=degrees*Math.PI/180,x=Math.sin(roll/2)*Math.SQRT1_2,y=Math.cos(roll/2)*Math.SQRT1_2;
+  const height=1.5*Math.abs(Math.sin(roll))+Math.cos(roll);
+  const body=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0,height,0).setRotation({x,y,z:x,w:y}));
+  const hull=world.createCollider(RAPIER.ColliderDesc.cuboid(1.5,2,8).setTranslation(0,1,0),body);
+  world.createCollider(RAPIER.ColliderDesc.cuboid(12,.5,12).setTranslation(0,-.5,0));
+  world.step();
+  const carriage={...nativeMatrixOf(body.rotation(),body.translation()),notOnARailRoad:true};
+  const train={body,carriage,nativeBody:{boundsMin:{x:-1.5,z:-1},boundsMax:{x:1.5,z:3}},
+   asset:{model:{frames:[{name:'door_rf_dummy',matrix:{13:4}}]}},exitFoot:WorldTrain.prototype.exitFoot};
+  const foot=train.exitFoot(world);
+  const reach=1.5*Math.cos(roll)+(degrees<0?3:1)*Math.abs(Math.sin(roll));
+  expect(foot.x).toBeCloseTo(-4,4);
+  expect(foot.y).toBeCloseTo(0,4);
+  expect(foot.z).toBeCloseTo(-reach-1,4);
+  expect(hull.intersectsShape(new RAPIER.Capsule(.55,.35),{...foot,y:foot.y+.9},{x:0,y:0,z:0,w:1})).toBe(false);
+ }finally{world.free();}
+});
+
 test('derailed carriages fall while retaining their velocity along the tracks',async()=>{
  const RAPIER=(await import('@dimforge/rapier3d-compat')).default;await RAPIER.init();
  const {WorldTrain}=await import('../src/simulation/WorldTrain');
@@ -338,7 +430,10 @@ test('derailed carriages fall while retaining their velocity along the tracks',a
  try{
   const body=world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0,30,0).setGravityScale(0));
   world.createCollider(RAPIER.ColliderDesc.cuboid(1,1,5),body);
-  WorldTrain.prototype.derail.call({body,carriage:{moveSpeed:[1.1,0,0]}} as unknown as InstanceType<typeof WorldTrain>);
+  let cleared=0;
+  WorldTrain.prototype.derail.call({body,carriage:{moveSpeed:[1.1,0,0],turnSpeed:-.02},turnover:{clear(){cleared++;}}} as unknown as InstanceType<typeof WorldTrain>);
+  expect(cleared).toBe(1);
+  expect(body.angvel().y).toBeCloseTo(-1);
   for(let i=0;i<60;i++)world.step();
   expect(body.translation().x).toBeCloseTo(55,2);
   expect(body.translation().y).toBeLessThan(26);

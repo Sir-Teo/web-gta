@@ -5,11 +5,26 @@ its creator. Their main-loop blast therefore ran as non-player damage even when
 CJ's blast destroyed the vehicle. Aircraft follow-up rockets also lost the
 creator supplied to their initial explosion.
 
-These vehicles now keep player attribution when arming the timer, pass it through
-timer expiry and expose it with the pending explosion. The main loop supplies it
-to the weapon system; the existing aircraft follow-up path retains it too.
-Immediate motorbike/boat weapon destruction uses the same pending-explosion
-field. Scripted destruction without a creator defaults to non-player damage.
+The game passes the original creator to `BlowUpCar` on timer expiry.
+When that call destroys the vehicle immediately, the explosion and its
+follow-up rockets use the same creator. The first call for an NPC aircraft
+may instead start a crash mission. A later ground impact then reads the fire
+creator from a different field.
+
+In the Android build, the timer uses +0x668 (0x6db93c, 0x6dbaf8).
+A nonlethal weapon hit crossing below 250 health can set the fire creator
+at +0xb58 (0x6db95c–0x6db998). Helicopters also inherit the automobile
+collision ignition path (0x6a5580–0x6a55c4). Ground impact, fire timeout
+and random burning-aircraft rockets read that fire field (0x6a4110,
+0x6a420c, 0x6a4514). A lethal weapon hit alone leaves it unset.
+
+Entering an aircraft now synchronizes the seated player's pose without
+calling the full physics update. Running that update at entry could spend
+the final 13 ms of an armed timer before the normal game loop had a chance
+to receive the explosion event. The [boarding checks](../../tests/aircraft-rotor-contact.test.ts)
+cover pilot and passenger entry on a Rustler. The same separation on
+[bikes and boats](../../tests/boat-bike-entry.test.ts) preserves a pending
+collision sample and hands a queued explosion to the game loop once.
 
 The timer creator is separate from the last damage entity. InflictDamage always
 writes its supplied creator to the bomb field, including null; it must not reuse
@@ -38,20 +53,14 @@ in Unicorn 2.1.4, verifying SHA-256
   BlowUpCar. Explosion.cpp's aircraft follow-up branch explicitly passes the
   original m_pCreator to the new rocket explosion.
 
-Seventy-seven regression cases failed before the change. All 124 new cases now
-pass, including live-class timer/destruction handoff and actual blast damage
-callbacks with both creator types. All 4,382 unit tests pass (51 skipped) and
-the build passes. `tests/browser/delayed-vehicle-blast.spec.ts` passes all six
-live cases: a PCJ-600 motorbike (model 461), Tropic and Maverick, each with
-player and non-player creators. Controlled rocket blasts arm the real timers;
-the normal main loop emits the secondary explosions with the same creator type
-and a zero timer. The test preserves the original explosion callback and records
-its observations in `artifacts/delayed-vehicle-blast.json`. These are controlled
-blast fixtures, separate from the actual RPG input/collision check in SYN6.
+`tests/browser/delayed-vehicle-blast.spec.ts` exercises player and
+non-player creators with a PCJ-600, Tropic, RC Baron and Maverick. It
+checks the timer handoff and the actual explosion callbacks separately.
+The controlled blasts use the normal game loop. Observations are saved
+in `artifacts/delayed-vehicle-blast.json`. Full NPC reference lifetimes
+remain outside these checks.
 
-General fire-creator ownership, NPC identity/reference lifetimes and other
-aircraft destruction paths retain their existing coverage. This change does not
-establish a complete mission play-through. See also the captured
+See also the captured
 [weapon damage gates](VEHICLE_DAMAGE_GATES.md) and the later
 [destruction immunity/status captures](VEHICLE_DESTRUCTION_GATES.md). The latter
 cover protected timer expiry and destruction after nearby-fire cleanup restores

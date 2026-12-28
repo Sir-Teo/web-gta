@@ -11,8 +11,23 @@ for(const hz of [20,30,60,120])test('opening BMX accelerates and brakes at '+hz+
   const g=(window as any).__game;
   return g?.missionForProfiling()?.playerControl&&g.sim.money===350&&g.sim.player.grounded;
  });
+ // The jump-on pushes the BMX along the alley. Take the actual parked
+ // transform before that push and restore it once CJ is seated, so the
+ // timed ride still crosses the original seam from a standing start.
+ const parked=await page.evaluateHandle(()=>{
+  const poses=new Map();
+  for(const bike of (window as any).__game.fleet().bikes)
+   if(bike.modelId===481)poses.set(bike,{position:bike.body.translation(),rotation:bike.body.rotation()});
+  return poses;
+ });
  await button('Enter').tap();
  await button('Arrows').tap();
+ await page.waitForFunction(()=>(window as any).__game.fleet().occupiedBike?.modelId===481);
+ await page.evaluate(poses=>{
+  const b=(window as any).__game.fleet().occupiedBike;
+  const {position,rotation}=poses.get(b);
+  b.place(position,rotation);
+ },parked);
  await page.waitForFunction(()=>{
   const b=(window as any).__game.fleet().occupiedBike;
   return b?.audio.driveOnGround>0&&Math.abs(b.speed())<.3;

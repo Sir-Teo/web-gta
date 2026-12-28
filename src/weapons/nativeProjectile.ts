@@ -4,7 +4,7 @@ import {NATIVE_GRAVITY_MS2} from '../simulation/nativeGravity';
  * executable's (AddProjectile 0x100491668, Update 0x1004925bc): the launches (launchVelocity), the rockets' and
  * heat-seekers' flight (stepRocketVelocity), the thrown weapons' fuses, gravity and elasticity. `bounce` is the
  * projectile's elasticity (CPhysical::m_fElasticity). */
-export interface ProjectileTuning {gravity:number;drag:number;bounce:number;fuse:number;speed:number;up:number}
+export interface ProjectileTuning {gravity:number;airResistance:number;bounce:number;fuse:number;speed:number;up:number}
 /** The game's frames a second: CTimer's timestep is 1 at 50. */
 const FPS=50;
 /** eWeaponType::WEAPON_FLARE is a projectile, outside the inventory weapon table. */
@@ -15,18 +15,19 @@ export function projectileTuning(kind:string):ProjectileTuning{
  switch(kind){
   // AddProjectile: a rocket leaves at 0.4 units a frame and lives 3 s; a heat-seeker at 0.2 and lives 10 s. Neither
   // falls (it clears the projectile's bApplyGravity) and CProjectile's air resistance is 0.99999.
-  case 'rocket':return {gravity:0,drag:0,fuse:3,speed:.4*FPS,bounce:.75,up:0};
-  case 'guided':return {gravity:0,drag:0,fuse:10,speed:.2*FPS,bounce:.75,up:0};
+  case 'rocket':return {gravity:0,airResistance:AIR_RESISTANCE,fuse:3,speed:.4*FPS,bounce:.75,up:0};
+  case 'guided':return {gravity:0,airResistance:AIR_RESISTANCE,fuse:10,speed:.2*FPS,bounce:.75,up:0};
   // The thrown ones fall (the tail sets bApplyGravity: CPhysical's 0.008 a frame squared). A grenade's destroy time is
-  // 2 s on and its elasticity 0.5; a satchel's 2 s too, but Update clears it while the player holds the detonator, so
-  // it waits; its elasticity is 0.03. Tear gas lives 20 s at 0.5; a molotov 2 s at CProjectile's 0.75.
-  // CProjectileInfo::AddProjectile (arm64 0x6f73e4) starts a falling flare at rest.
-  case 'flare':return {gravity:NATIVE_GRAVITY_MS2,drag:0,fuse:10,speed:0,bounce:0,up:0};
-  case 'satchel':return {gravity:NATIVE_GRAVITY_MS2,drag:0,fuse:Infinity,speed:.075*FPS,bounce:.03,up:.03*FPS};
-  case 'molotov':return {gravity:NATIVE_GRAVITY_MS2,drag:0,fuse:2,speed:.2*FPS,bounce:.75,up:.08*FPS};
-  case 'gas':return {gravity:NATIVE_GRAVITY_MS2,drag:0,fuse:20,speed:.15*FPS,bounce:.5,up:.06*FPS};
-  case 'grenade':return {gravity:NATIVE_GRAVITY_MS2,drag:0,fuse:2,speed:.15*FPS,bounce:.5,up:.06*FPS};
-  default:return {gravity:NATIVE_GRAVITY_MS2,drag:0,fuse:2,speed:.15*FPS,bounce:.5,up:.06*FPS};
+  // 2 s on and its elasticity 0.5. A satchel's 2 s timer gates new attachments
+  // (Android 0x6f760c, 0x6f8508–8588). Only the detonator sets it off.
+  // Tear gas lives 20 s at 0.5 and a molotov 2 s at CProjectile's 0.75.
+  // Android 0x6f742c and 0x6f7a40 copy the launcher's velocity for a flare and override air resistance.
+  case 'flare':return {gravity:NATIVE_GRAVITY_MS2,airResistance:.9,fuse:10,speed:0,bounce:0,up:0};
+  case 'satchel':return {gravity:NATIVE_GRAVITY_MS2,airResistance:AIR_RESISTANCE,fuse:2,speed:0,bounce:.03,up:0};
+  case 'molotov':return {gravity:NATIVE_GRAVITY_MS2,airResistance:AIR_RESISTANCE,fuse:2,speed:.2*FPS,bounce:.75,up:.08*FPS};
+  case 'gas':return {gravity:NATIVE_GRAVITY_MS2,airResistance:AIR_RESISTANCE,fuse:20,speed:0,bounce:.5,up:0};
+  case 'grenade':return {gravity:NATIVE_GRAVITY_MS2,airResistance:AIR_RESISTANCE,fuse:2,speed:0,bounce:.5,up:0};
+  default:return {gravity:NATIVE_GRAVITY_MS2,airResistance:AIR_RESISTANCE,fuse:2,speed:.15*FPS,bounce:.5,up:.06*FPS};
  }
 }
 /** AddProjectile's velocity. A rocket or heat-seeker goes along `direction` at its speed (`creatorSpeed`, units a
@@ -37,6 +38,9 @@ export function projectileTuning(kind:string):ProjectileTuning{
 export function launchVelocity(kind:string,direction:Vec3,force=0,creatorSpeed=0):Vec3{
  const t=projectileTuning(kind);
  if(kind==='rocket'||kind==='guided'){const s=t.speed+creatorSpeed;return {x:direction.x*s,y:direction.y*s,z:direction.z*s};}
+ // Android AddProjectile (0x6f7318, 0x6f74b0) selects zero before the satchel
+ // multiplier and lift. FireProjectile also passes zero for a blocked drop.
+ if(kind==='flare'||force===0&&t.speed===0)return {x:0,y:0,z:0};
  let speed=.15+.22*force,rise=.4+.4*force;
  if(kind==='satchel')speed*=.5;else if(kind==='molotov'){speed=Math.max(speed,.2);rise=.4+.2*force;}
  const level=Math.hypot(direction.x,direction.z),hx=level>0?direction.x/level:0,hz=level>0?direction.z/level:0;
@@ -64,12 +68,14 @@ export function bounceVelocity(velocity:Vec3,n:Vec3,elasticity:number):Vec3{
  const k=(1+elasticity)*into;return {x:velocity.x-k*n.x,y:velocity.y-k*n.y,z:velocity.z-k*n.z};
 }
 /** CPhysical::ApplyAirResistance for a projectile (0.99999 a frame). */
-export const projectileAirResistance=(dt:number)=>Math.pow(AIR_RESISTANCE,dt*FPS);
+export const projectileAirResistance=(dt:number,base=AIR_RESISTANCE)=>Math.pow(base,dt*FPS);
 /** A heat-seeker's target: where it is, its velocity (units a second) and whether it is a plane. */
 export interface SeekTarget {position:Vec3;velocity:Vec3;plane:boolean}
 const ROCKET_THRUST=.008,SPEED_CAP=9.9,PLAYER_TURN=.0117,OTHER_TURN=.009;
 const scale=(v:Vec3,k:number):Vec3=>({x:v.x*k,y:v.y*k,z:v.z*k}),plus=(a:Vec3,b:Vec3):Vec3=>({x:a.x+b.x,y:a.y+b.y,z:a.z+b.z});
-const length=(v:Vec3)=>Math.hypot(v.x,v.y,v.z),unit=(v:Vec3)=>{const l=length(v);return l>0?scale(v,1/l):{x:0,y:0,z:0};};
+const length=(v:Vec3)=>Math.hypot(v.x,v.y,v.z);
+// CVector::Normalise (Android 0x52faf4) chooses +X when a target exactly behind loses all its forward component.
+const unit=(v:Vec3)=>{const l=length(v);return l>0?scale(v,1/l):{x:1,y:0,z:0};};
 /** CProjectileInfo::Update's flight of a rocket or a heat-seeker, in the game's units a frame (velocities here are
  * units a second): a rocket gains 0.008 a frame along the way it was launched (its matrix does not turn); a
  * heat-seeker with a target steers for where the target will be, its velocity times the distance (at most 50) frames
@@ -92,15 +98,15 @@ export function stepRocketVelocity(p:{position:Vec3;velocity:Vec3;forward?:Vec3}
   v=plus(scale(v,keep),scale(want,turn*ts));p.forward=heading;
  }
  const speed=length(v);if(speed>SPEED_CAP)v=scale(v,SPEED_CAP/speed);
- p.velocity=scale(v,FPS*Math.pow(AIR_RESISTANCE,ts));
+ p.velocity=scale(v,FPS*projectileAirResistance(dt));
+}
+export function stepFallingVelocity(v:Vec3,{gravity,airResistance}:ProjectileTuning,dt:number){
+ return scale({x:v.x,y:v.y-gravity*dt,z:v.z},projectileAirResistance(dt,airResistance));
 }
 export function stepProjectile(p:{position:Vec3;velocity:Vec3;fuse:number;forward?:Vec3},kind:string,dt:number,seek?:SeekTarget){
  const t=projectileTuning(kind);
  if(kind==='rocket'||kind==='guided')stepRocketVelocity(p,kind,dt,seek);
- else{
-  p.velocity.y-=t.gravity*dt;
-  p.velocity=scale(p.velocity,projectileAirResistance(dt));
- }
+ else p.velocity=stepFallingVelocity(p.velocity,t,dt);
  p.position={x:p.position.x+p.velocity.x*dt,y:p.position.y+p.velocity.y*dt,z:p.position.z+p.velocity.z*dt};
  p.fuse-=dt;
 }

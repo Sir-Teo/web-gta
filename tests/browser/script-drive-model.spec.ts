@@ -1,6 +1,11 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission,stageGroveStreet} from './freeRoam';
 
+function visibleAfterCut(ped:number){
+ const r=(window as any).__game.missionForProfiling().runtime;
+ return !r.game.camera.startInterScript&&r.world.pedIsOnScreen(ped);
+}
+
 for(const requested of [false,true])test(requested?'a visible driver keeps walking when a requested car cannot appear':
  'SCRASH2 keeps the destination on foot when no taxi is available',async({page})=>{
  test.setTimeout(90000);
@@ -17,12 +22,15 @@ for(const requested of [false,true])test(requested?'a visible driver keeps walki
   await page.evaluate(()=>{
    const camera=(window as any).__game.missionForProfiling().runtime.game.camera;
    camera.setCamPositionForFixedMode({x:2522,y:-1681,z:16},{x:0,y:0,z:0});
-   camera.takeControlNoEntity({x:2515,y:-1681,z:14},1,2);
+   camera.takeControlNoEntity({x:2515,y:-1681,z:14},2,1);
   });
-  await page.waitForFunction(h=>(window as any).__game.missionForProfiling().runtime.world.pedIsOnScreen(h),ped);
+  await page.waitForFunction(visibleAfterCut,ped);
  }
  const result=await page.evaluate(async({h,requested})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,w=r.world;
+  // The parked Greenwood on Grove Street is within a mission actor's 30 m scan.
+  // Keep this scene free of available cars for both destination fallbacks.
+  w.clearAreaOfVehicles({x:2485,y:-1711,z:-10},{x:2545,y:-1651,z:50});
   // Original Snail Trail driver command. Give it a short walk on loaded ground with no vehicle available.
   const bytes=new Uint8Array(await(await fetch('/play/world/files/scripts/main.scm')).arrayBuffer());
   const space=new Uint8Array([...bytes.slice(1436886,1436913),0x4e,0]);
@@ -54,23 +62,23 @@ test('the camera can come around while a driver is still walking to the last fre
  const actors=await page.evaluate(()=>{
   const g=(window as any).__game,m=g.missionForProfiling(),camera=m.runtime.game.camera;
   camera.setCamPositionForFixedMode({x:2522,y:-1681,z:16},{x:0,y:0,z:0});
-  camera.takeControlNoEntity({x:2535,y:-1681,z:14},1,2);
+  camera.takeControlNoEntity({x:2535,y:-1681,z:14},2,1);
   return {bike:m.vehicles.create(481,{x:2510,y:-1680,z:-100},90),
    ped:m.peds.create(4,18,{x:2515,y:-1681,z:g.sim.player.position.y})};
  });
  await page.waitForFunction(({ped,bike})=>{
   const m=(window as any).__game.missionForProfiling(),b=m.vehicles.entity(bike);
-  return b?.body.isEnabled()&&m.peds.entity(ped)?.vehicleScanner?.entities?.includes(b)&&!m.runtime.world.pedIsOnScreen(ped);
+  return !m.runtime.game.camera.startInterScript&&b?.body.isEnabled()&&m.peds.entity(ped)?.vehicleScanner?.entities?.includes(b)&&!m.runtime.world.pedIsOnScreen(ped);
  },actors);
  const chosen=await page.evaluate(({ped,bike})=>{
   const m=(window as any).__game.missionForProfiling(),r=m.runtime;
   r.world.markVehicleNoLongerNeeded(bike);
   r.world.givePedScriptedTask(ped,{kind:'carDriveToCoord',vehicle:-1,x:2501,y:-1673,z:13,speed:10,driveStyle:0,model:415,drivingStyle:2},0x05d1);
-  r.game.camera.takeControlNoEntity({x:2515,y:-1681,z:14},1,2);
+  r.game.camera.takeControlNoEntity({x:2515,y:-1681,z:14},2,1);
   return m.peds.entity(ped).order?.vehicle;
  },actors);
  expect(chosen).toBe(actors.bike);
- await page.waitForFunction(h=>(window as any).__game.missionForProfiling().runtime.world.pedIsOnScreen(h),actors.ped);
+ await page.waitForFunction(visibleAfterCut,actors.ped);
  await page.evaluate(({bike})=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(1,bike),actors);
  await expect.poll(()=>page.evaluate(({ped})=>{
   const m=(window as any).__game.missionForProfiling(),order=m.peds.entity(ped)?.order;

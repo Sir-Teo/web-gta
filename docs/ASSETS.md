@@ -7,9 +7,16 @@ The playable world uses original native content from the inspected public datase
 | Complete IMG archive, terrain, buildings, collision, placement and environment data | `scripts/content/world-sources.json` and `public/play/world/manifest.json` |
 | Vehicle definitions, handling, colors and shared textures | `scripts/content/vehicle-sources.json`; vehicle model/texture entries retain their IMG provenance; `handling.cfg` is the iOS bundle's (mobile flight tuning) |
 | CJ body, clothes and movement animations | Native player/animation resources in `public/play/world/files`; source acquisition and format research under `scripts/content` and `docs/research` |
+| CJ’s tops, trousers, shoes, accessories and haircuts | [Android shopping table and player dictionary](research/PLAYER_WARDROBE.md), packaged by `scripts/content/player-wardrobe.mjs` |
+| CJ’s [tattoo overlays](research/PLAYER_TATTOOS.md) and [special outfits](research/PLAYER_WARDROBE.md#special-outfits) | Player dictionary in the supplied Android 2.11.311 APK, packaged by `scripts/content/player-uniforms.mjs` |
 | Original radar tiles and assembled map | `public/play/navigation/provenance.json`; all 144 `radar*.txd` entries decoded losslessly from the original IMG |
 | Interiors (`gta_int.img`) | `extraArchives` in `scripts/content/world-sources.json`; chunks under `public/play/world/int` |
 | Game text (`text/american.gxt`, the stock PC 1.0 file) | `scripts/content/world-sources.json` |
+| [Shopper and clerk speech](research/gameplay-audit/dialogue.md#retail-and-casino-speech) | Selected SPC_GA and SPC_FA recordings from the supplied Android 2.11.311 APK. The [packager](../scripts/content/package-shop-speech.py) writes on-demand banks to `public/play/audio/shoppers/` and `public/play/audio/clerks/`. |
+| [Gang reactions to CJ](research/gameplay-audit/dialogue.md#gang-reactions-to-cj) | The [packager](../scripts/content/package-gang-speech.py) extracts the 112 spoken lines for context 4 from the supplied Android SPC_NA archive. The browser requests the speaker’s bank in `public/play/audio/gangs/` when a line is accepted. |
+| [Armed pursuit and police challenges](research/gameplay-audit/dialogue.md#armed-pursuit-and-police-challenges) | The [packager](../scripts/content/package-armed-speech.py) reads the supplied Android 2.11.311 APK. It selects 690 gang lines from SPC_NA, 1,169 emergency lines from SPC_EA and 158 CJ replies from SPC_PA. The browser loads individual banks from `public/play/audio/armed-gangs/`, `armed-emergency/` and `armed-player/` on demand. |
+| [Recruitment and group orders](research/gameplay-audit/dialogue.md#recruiting-and-ordering-a-group) | The [group packager](../scripts/content/package-group-speech.py) selects 172 CJ lines from SPC_PA and 97 Families replies and hit reactions from SPC_NA in the supplied Android APK. The browser loads the 13 banks in `public/play/audio/group-player/` and `public/play/audio/group-gangs/` on demand. |
+| [CJ’s casino reactions](research/gameplay-audit/dialogue.md#retail-and-casino-speech) | The [casino packager](../scripts/content/package-casino-speech.py) extracts the win and loss recordings from the supplied Android SPC_PA archive. The eight on-demand banks in `public/play/audio/casino/` contain 69 lines. |
 | Native footstep banks | `scripts/content/feet-sources.json` and the published world resource manifest |
 | PC sound banks (GENRL, combat, event volumes) | `public/play/audio/banks.json`, `combat.json`, `eventvol.json`; packaged by `scripts/content/package-native-audio.mjs`, `package-combat-audio.mjs`, `package-eventvol.mjs` |
 | Banks, mission dialogue, pain cries, beat, ambience and emergency-channel tracks from the iOS port's bundle (github.com/Google61/gta3sa.app) | `public/play/audio/ios-banks.json`, `script/`, `pain/`, `streams/`; packaged by `scripts/content/package-ios-sound-banks.mjs`, `package-script-speech.mjs`, `package-stream-tracks.mjs` |
@@ -36,7 +43,7 @@ Checked against the iOS bundle at revision `67f70cb7`:
   Sparrows, RUSTLER's vertical speed resistance 0 to 10, MAVERICK/POLMAV/RC helicopters' horizontal speed resistance
   raised to 1, RCRAIDER's `0.1s` typo fixed) and is now the iOS file; the world manifest's record and packed copy
   follow it since 2026-10-11 (until then the browser still read the PC file through the packed copy).
-- Not published, by decision (1 GB Pages cap): radio stations and ped speech packs. Every cutscene's `CUTSCENE.osw`
+- Not published, by decision (1 GB Pages cap): radio stations and the full pedestrian speech packs. Every cutscene's `CUTSCENE.osw`
   track is published (137 tracks; the dates share two).
 - The site leaves out a world resource's raw file when it has a packed copy (`vite.config.ts`, `worldPackedOnly`): 175
   files, 21.5 MB. They stay in `public/play/world/files/` for the tools and tests; the browser reads the packed copy.
@@ -64,7 +71,7 @@ workshops and independent parser/physics fixtures remain development tools.
 
 The shipped menu uses 26 textures from the supplied Android 2.11.311 package. The four title panels, nine portraits, background map, mask, logo and menu icons live in `public/play/menu/` as lossless WebP (`scripts/content/compress-art.py`). The production build includes these textures in the offline cache. To rebuild them from the same package, run `node scripts/content/menu-art.mjs "/path/to/your.apk"` before starting Vite. The importer reads only the menu index and DXT database. It writes PNG; run `python3 scripts/content/compress-art.py` (Pillow) afterwards for the WebP files the game loads.
 
-The browser chooses a cover once per visit and cycles the portraits on submenu entry. Resume opens the only occupied slot directly or asks which save to load if several are available. The art comes from the package. Layout, input handling and profile order are browser implementations.
+The browser chooses a cover once per visit and cycles the portraits on submenu entry. Resume compares the [mission autosave](research/MISSION_AUTOSAVE.md) with the activity checkpoint. If neither is usable, it opens the only occupied manual slot directly or asks which save to load if several are available. Load Game shows Autosave above the manual slots. Its label comes from the last mission's GXT key or the opening title. The art comes from the package. Layout, input handling and profile order are browser implementations.
 
 ## Startup movies and music
 

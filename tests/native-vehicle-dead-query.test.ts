@@ -8,8 +8,13 @@ import {scmOpcode} from '../src/engine/scmOpcodes';
 let spawned:any;
 const m=new ScmMission(new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm')),{infoLabels:['TEST'],population:[]}as any,{spawnScriptVehicle:async()=>spawned,scriptVehicleAlive:(v:any)=>!v.disposed,removeScriptVehicle:()=>{},scriptVehicleIsDead:(v:any)=>v.wrecked===true||v.drowning===true}as any);
 for(const [index,row]of fixture.cases.entries())test(`captured IS_CAR_DEAD ${index}: ${JSON.stringify(row.input)}`,async()=>{
- const c=row.input;spawned=Object.assign(Object.create(WorldPlane.prototype),{canBeDamaged:true,occupied:false,health:1000,bombTimerMs:0,throttle:1,drowning:c.drowning});
- if((c.status&0xf8)===0x28)(WorldPlane.prototype as any).destroyed.call(spawned);
+ const c=row.input;spawned=Object.assign(Object.create(WorldPlane.prototype),{modelId:487,assets:{vehicle:{type:'heli'}},
+  canBeDamaged:true,occupied:false,health:1000,bombTimerMs:0,throttle:1,drowning:c.drowning});
+ if((c.status&0xf8)===0x28){
+  // The first BlowUpCar on a full-size AI helicopter only starts mission 58.
+  expect(spawned.damage(spawned.health)).toBe(false);
+  expect(spawned.damage(0)).toBe(true);
+ }
  // Native script writes can change health/timer independently of an existing vehicle's destruction status.
  spawned.health=c.health;spawned.bombTimerMs=c.timer;
  const valid=c.handle===7,h=valid?m.vehicles.create(487,{x:0,y:0,z:10}):-999;if(valid)await m.vehicles.whenSettled(h);

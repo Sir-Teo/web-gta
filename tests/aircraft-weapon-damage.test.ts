@@ -12,7 +12,7 @@ test('an aircraft takes 0.4 of a weapon round and the full blast',()=>{
 });
 
 test('WorldPlane.damage scales only weapon damage',()=>{
- const plane=(health:number,extra:object={})=>({health,modelId:497,throttle:1,occupied:false,bombTimerMs:0,gone:false,destroyed(){this.gone=true;},...extra} as any);
+ const plane=(health:number,extra:object={})=>({health,modelId:497,throttle:1,occupied:false,bombTimerMs:0,gone:false,destroyed(){this.gone=true;return true;},...extra} as any);
  const damage=(target:any,amount:number,weapon?:number,byPlayer?:boolean)=>(WorldPlane.prototype as any).damage.call(target,amount,weapon,byPlayer);
  const shot=plane(1000);expect(damage(shot,100,31)).toBe(false);expect(shot.health).toBeCloseTo(1000-100*Math.fround(.4),4);
  const blasted=plane(1000);damage(blasted,100,51);expect(blasted.health).toBe(900);

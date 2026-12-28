@@ -59,7 +59,6 @@ export class Arsenal {
  /** Opening puts the keyboard in the search field; on a touch screen that would raise the on-screen keyboard over
   * the list, so the close button takes the focus instead (Escape still closes). */
  toggle(open=!this.open){if(!import.meta.env.DEV)return;this.open=open;this.element.hidden=!open;this.onToggle?.(open);this.update();if(open)this.element.querySelector<HTMLElement>(document.documentElement.classList.contains('touch')?'.arsenal-close':'input')!.focus();else (document.querySelector('canvas.world') as HTMLCanvasElement)?.focus();}
- /** `scope` is the held weapon's CROSSHAIR raster as an image URL. */
  /** hud.txd's siteM16 and siterocket as image URLs, once loaded. */
  hudSprites:Record<string,string>={};
  /** CWeaponEffects::MarkTarget in flight follows the chosen vehicle in screen space. */
@@ -87,23 +86,25 @@ export class Arsenal {
   // Only a failed weapon asset is reported here.
   {const text=!this.weapons.ready&&error?`${w.name} · Asset unavailable`:'';if(this.readout.textContent!==text)this.readout.textContent=text;}
   // CHud::DrawCrossHairs draws each raster four times, mirrored into each quarter:
-  // - the sniper's and camera's CROSSHAIR quarters span 210 × 210 and 256 × 192 of the 640 × 448 frame around the centre;
-  // - the rocket's siterocket quarters are 24 × 24, 20 from the centre;
+  // - on Android, each CROSSHAIR quarter spans 40% (sniper) or 27.5% (camera)
+  //   of the shorter screen axis. Only the sniper masks the surrounding world.
+  // - the rocket's siterocket corners span 4%, offset 20 reference units from center;
   // - in the aim camera, siteM16 quarters span 64 × the weapon radius, with a dot at the 0.2 minimum, for PISTOL to
   //   COUNTRYRIFLE, the flamethrower and the minigun only.
   // DRAW_CROSSHAIR forces the aim camera's siteM16 circle whatever is held.
-  // SET_PHOTO_CAMERA_EFFECT draws the held weapon's first-person raster at the camera's size, or nothing for one
-  // without a model (the fists, once camera.scm has taken the camera away).
-  const photo=this.weapons.photoCameraEffect&&!!scope;
+  // Android 0x51105c–08c and 0x51128c select cameraCrosshair for
+  // SET_PHOTO_CAMERA_EFFECT even when the current weapon has no model.
+  const photo=this.weapons.photoCameraEffect;
   const forced=this.weapons.forceCrosshair,mode=photo?'camera':this.weapons.firstPerson,circle=!mode&&(forced||w.id>=22&&w.id<=33||w.id===37||w.id===38);
-  // CHud::DrawCrossHairs draws a centered 64 x 64 siteM16 for a mounted gun.
-  const mounted=mode==='heliCannon';
-  const image=mode==='sniper'||mode==='camera'?scope:mode==='rocket'||mode==='rocketHs'?this.hudSprites.siterocket:circle||mounted?this.hudSprites.siteM16:undefined;
-  this.crosshair.toggleAttribute('hidden',!(this.weapons.aiming||passengerAim||forced||photo)||this.open||!mode&&!circle);
-  const scoped=(mode==='sniper'||mode==='camera')&&!!image,rocket=!!mode&&!mounted&&!scoped&&mode!=='sniper'&&mode!=='camera'&&!!image;
+  // Android CHud::DrawCrossHairs (0x51109c–1c0) centers siteM16 in both
+  // rifle and mounted views. The 64-unit square scales with screen height.
+  const fixedSite=mode==='m16'||mode==='heliCannon';
+  const image=mode==='sniper'||mode==='camera'?scope:mode==='rocket'||mode==='rocketHs'?this.hudSprites.siterocket:circle||fixedSite?this.hudSprites.siteM16:undefined;
+  this.crosshair.toggleAttribute('hidden',!(this.weapons.aiming||passengerAim||forced||photo)||this.open||!mode&&!circle||photo&&!image);
+  const scoped=(mode==='sniper'||mode==='camera')&&!!image,rocket=(mode==='rocket'||mode==='rocketHs')&&!!image;
   this.crosshair.classList.toggle('native-scope',scoped);this.crosshair.classList.toggle('camera',scoped&&mode==='camera');
-  this.crosshair.classList.toggle('native-rocket',rocket);this.crosshair.classList.toggle('native-site',(circle||mounted)&&!!image);
-  this.crosshair.classList.toggle('mounted-site',mounted);
+  this.crosshair.classList.toggle('native-rocket',rocket);this.crosshair.classList.toggle('native-site',(circle||fixedSite)&&!!image);
+  this.crosshair.classList.toggle('mounted-site',fixedSite);
   this.crosshair.classList.toggle('scope',mode==='sniper'&&!image);this.crosshair.classList.toggle('site',!!mode&&!image&&mode!=='sniper');
   if(image&&this.crosshair.dataset.image!==image){this.crosshair.dataset.image=image;this.crosshair.style.setProperty('--scope-image',`url("${image}")`);}
   const radius=this.weapons.crosshairRadius;if(radius!==this.shownRadius){this.shownRadius=radius;this.crosshair.style.setProperty('--crosshair-radius',String(radius));}this.crosshair.classList.toggle('dot',radius<=.2&&circle);

@@ -16,7 +16,7 @@ import {BLIP_CONTACT_POINT,BLIP_DISPLAY_BOTH,BLIP_DISPLAY_BLIPONLY} from '../src
 import {ScmThread} from '../src/engine/ScmThread';
 import {readScmHeader,decodeScmInstructions} from '../src/assets/scm';
 beforeAll(async()=>{await RAPIER.init();});
-test('versioned checkpoint saves restore the active weapon, ammo, money and practice',()=>{const sim=new Simulation(),inv=new WeaponInventory();let raw='';const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};try{const p=new Progression(inv,sim,storage);p.savedLocation={x:2510,y:-1680,z:13.2,heading:1,timeMinutes:720};inv.refill();inv.select(31);inv.fire();sim.money=999;p.hit(31);p.save();const restored=new WeaponInventory();new Progression(restored,sim,storage);expect(restored.selected).toBe(31);expect(restored.ammo.get(31)?.clip).toBe(49);expect(restored.practice.get(31)).toBe(5);expect(sim.money).toBe(999);raw=JSON.stringify({version:1,money:'lots',ammo:[[31,Infinity,-1]],practice:[[31,999999]],selected:999,savedLocation:p.savedLocation});const safe=new WeaponInventory();new Progression(safe,sim,storage);expect(safe.selected).toBe(0);expect(safe.ammo.get(31)?.clip).toBe(0);expect(safe.practice.size).toBe(0);}finally{sim.dispose();}});
+test('versioned checkpoint saves restore the active weapon, ammo, money and practice',()=>{const sim=new Simulation(),inv=new WeaponInventory();let raw='';const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};try{const p=new Progression(inv,sim,storage);p.savedLocation={x:2510,y:-1680,z:13.2,heading:1,timeMinutes:720};inv.refill();inv.select(31);inv.fire();sim.money=999;p.hit(31);p.save();const restored=new WeaponInventory();new Progression(restored,sim,storage);expect(restored.selected).toBe(31);expect(restored.ammo.get(31)?.clip).toBe(49);expect(restored.practice.get(31)).toBe(2);expect(sim.money).toBe(999);raw=JSON.stringify({version:1,money:'lots',ammo:[[31,Infinity,-1]],practice:[[31,999999]],selected:999,savedLocation:p.savedLocation});const safe=new WeaponInventory();new Progression(safe,sim,storage);expect(safe.selected).toBe(0);expect(safe.ammo.get(31)?.clip).toBe(0);expect(safe.practice.size).toBe(0);}finally{sim.dispose();}});
 test('a missing or invalid checkpoint leaves the player unarmed and keeps the autosaved parachute',()=>{
  const sim=new Simulation();
  try{
@@ -217,7 +217,7 @@ test('a completed desert save restores the native airstrip rewards without repay
 test('only the weapons with skill stats train, each at its AR_STATS.DAT rate',()=>{
  const sim=new Simulation(),inv=new WeaponInventory(),p=new Progression(inv,sim);
  try{
-  p.skillIncrements=new Map([[22,.8],[31,2],[28,.4],[32,.4]]);
+  p.weaponReactions=readActionReactionStats(readFileSync('public/play/world/files/data/ar_stats.dat','utf8'));
   p.hit(22);p.hit(22);p.hit(31);p.hit(32);p.hit(34);p.hit(33);
   expect(inv.practice.get(22)).toBeCloseTo(1.6,6);expect(inv.practice.get(31)).toBe(2);
   // The Tec-9 trains the Micro Uzi's stat; the sniper and country rifle have none to train.
@@ -1063,5 +1063,29 @@ test('photograph history survives save binding independently of collectible snap
    raw=JSON.stringify({version:1,photographsTaken});
    expect(reload()).toBe(0);
   }
+ }finally{sim.dispose();}
+});
+
+test('weapon practice uses the shipped rates during startup and sends notices only after the hit counter passes its interval',()=>{
+ const sim=new Simulation(),inv=new WeaponInventory(),p=new Progression(inv,sim);
+ try{
+  // The pistol slot is zero, matching the freshly initialized counter.
+  for(let i=0;i<51;i++)expect(p.hit(22)).toBeUndefined();
+  expect(p.hit(22)).toEqual({stat:69,value:Math.fround(Math.fround(.8)*51)});
+  // Switching weapons earns the increment and clears the counter. Equality still counts up.
+  for(let i=0;i<22;i++)expect(p.hit(23)).toBeUndefined();
+  expect(p.hit(23)).toEqual({stat:70,value:105});
+  expect(inv.practice.get(23)).toBe(115);
+  for(let i=0;i<21;i++)expect(p.hit(23)).toBeUndefined();
+  expect(p.hit(23)).toEqual({stat:70,value:105});
+  expect(inv.practice.get(23)).toBe(225);
+  // Micro SMG and Tec-9 carry over both the skill and the report counter.
+  for(let i=0;i<102;i++)expect(p.hit(i%2?28:32)).toBeUndefined();
+  expect(p.hit(32)).toEqual({stat:75,value:Math.fround(Math.fround(.4)*101)});
+  expect(inv.practice.has(32)).toBe(false);
+  inv.practice.set(28,999.9);
+  expect(p.hit(28)).toBeUndefined();
+  expect(inv.practice.get(28)).toBe(1000);
+  expect(p.hit(32)).toBeUndefined();
  }finally{sim.dispose();}
 });

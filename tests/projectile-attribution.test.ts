@@ -19,6 +19,9 @@ for(const launcher of ['sam','removed aircraft'] as const)test(`a rocket from a 
    const body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());weapons.projectiles[0].owner=body.handle;
    sim.world.removeRigidBody(body);
   }
+  // At the native 10 m/s an untracked guided missile needs 0.2 s to reach CJ.
+  weapons.tick(.1);
+  expect(weapons.projectiles).toHaveLength(1);
   weapons.tick(.1);
   expect(weapons.projectiles).toHaveLength(0);expect(explosion).toHaveBeenCalled();
   expect(explosion.mock.calls[0][2]).toBe(false);
@@ -43,6 +46,7 @@ for(const source of ['sam','launcher','aircraft'] as const)test(`${source} rocke
   }else{
    const plane={occupied:true,health:1000,armed:true,rocketsArmed:true,modelId:520,body,
     assets:{collision:{bounds:{radius:6}}},ordnancePosition:()=>[3.7,.98,-1.02]} as unknown as WorldPlane;
+   weapons.tick(.501); // The first pair requires a clock strictly past 500ms.
    expect(weapons.fireAircraft(plane,true)).toBe(true);
   }
   const byPlayer=source!=='sam';

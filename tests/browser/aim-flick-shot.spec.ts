@@ -22,7 +22,12 @@ for (const { weapon, scoped, description } of [
   if (scoped) {
     await page.mouse.move(720, 450);
     await page.mouse.down({ button: 'right' });
-    await page.waitForFunction(() => (window as any).__game.render().firstPersonReady);
+    // Wait for the AIM animation as well as the lens. A single tap during
+    // the moving part of AIM is intentionally discarded by UseGun.
+    await page.waitForFunction(() => {
+      const g = (window as any).__game, weapons = g.weapons();
+      return g.render().firstPersonReady && weapons.gunPoseTime === weapons.inventory.info().loop.start;
+    });
   } else {
     await page.keyboard.down('AltLeft');
     await page.keyboard.down('KeyW');
@@ -35,9 +40,9 @@ for (const { weapon, scoped, description } of [
     const samples: { origin: Vector3; direction: Vector3; alignment?: number; originError?: number; expectedTurn?: number }[] = [];
     const yawBefore = renderer.yaw;
     g.aimFlickSamples = samples;
-    weapons.fire = function (shot: { origin: Vector3; direction: Vector3 }, facing?: number) {
+    weapons.fire = function (shot: { origin: Vector3; direction: Vector3 }, ...args: unknown[]) {
       const sample = { origin: shot.origin.clone(), direction: shot.direction.clone() };
-      const fired = fire.call(this, shot, facing);
+      const fired = fire.call(this, shot, ...args);
       if (fired) samples.push(sample);
       return fired;
     };

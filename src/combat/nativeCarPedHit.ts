@@ -34,10 +34,10 @@ export function pedVehicleImpact(intensity:number,normalZ:number,player=false){
  return 'push';
 }
 
-/** The vehicle must move faster than 0.05 units a frame (2.5 m/s) to run anyone over. `speedSq` is in units a frame,
- * squared. CPhysical::ProcessCollisionSectorList has this gate for the player. Street peds take the same one here by
- * choice, not from a reading of their branch: a ped's own run into a parked car is past the 6 of an ordinary hit. */
-export const vehicleKillsPeds=(speedSq:number)=>speedSq>.0025;
+const f=Math.fround,fastSquared=f(f(.05)*f(.05));
+/** Chassis speed gate in the player scanner. Also used to avoid treating
+ * an NPC running into a parked chassis as a vehicle-initiated collision. */
+export const vehicleKillsPeds=(speedSq:number)=>f(speedSq)>fastSquared;
 
 export interface VehicleAtContact {mass:number;turnMass:number;elasticity:number;
  /** Contact point relative to the vehicle's centre of mass. */
@@ -128,17 +128,59 @@ export function killPedWithCarTask(o:KillPedWithCarInput):KillPedWithCarResult{
  return {weapon,pedPiece,direction,pedMoveSpeed,knockedUpIntoAir:side==='back',crunch,onBonnet,vehicleForce:scale(pedToCar,push),damage:1000};
 }
 
-/** The player struck by a vehicle. The player never takes the kill task:
- * CPhysical::ProcessCollisionSectorList calls KillPedWithCar on the player only when it is
- * stuck and the vehicle moves faster than 0.05 units per frame. Otherwise the collision
- * raises CEventVehicleCollision, answered by CEventHandler::ComputeVehicleCollisionResponse
- * (Events/EventHandler.cpp, 0x4BD6A0):
- * - vehicle at 0.5 units per frame or more: CTaskComplexHitPedWithCar with the impact
- *   intensity, reduced by the player's own forward walk into the car and capped at 20;
- * - otherwise, on the ground: a look at the car while moving or when it has no driver,
- *   else AnnoyPlayerPed and, holding a fist, knuckles, golf club or knife, a shaken fist;
- * - otherwise, in the air: CTaskComplexHitPedWithCar with the raw intensity.
- * The hit task's CreateFirstSubTask and HitHurtsPed are still stubs; see PLAYER_CAR_HURT_INTENSITY for what the browser does with them. */
+export interface PlayerCarScan {
+ /** Native axes. Pedestrian origin relative to the car, before projection. */
+ relative:V3;right:V3;forward:V3;up:V3;boundsMin:V3;boundsMax:V3;
+ /** Linear speed in native units per frame. No wheel or blade velocity. */
+ speed:V3;intensity:number;normalZ:number;stuck:boolean;standing:boolean;walkDot:number;
+}
+const nativeDot=(v:V3,w:V3)=>f(v.z*w.z+f(v.x*w.x+f(v.y*w.y)));
+function unit(v:V3):V3{
+ const len=f(Math.sqrt(nativeDot(v,v)));
+ if(!len)return {x:1,y:0,z:0};
+ const inv=f(1/len);
+ return {x:f(v.x*inv),y:f(v.y*inv),z:f(v.z*inv)};
+}
+
+/** CCollisionEventScanner 0x5b0290. Choose a cone using the COL centre,
+ * then measure approach from the vehicle origin or along its side axis. */
+function approach(o:PlayerCarScan,v:V3){
+ const {boundsMin:lo,boundsMax:hi,relative:r,right,forward,up}=o;
+ const x=(lo.x+hi.x)*.5,y=(lo.y+hi.y)*.5,z=(lo.z+hi.z)*.5;
+ const dx=right.x*x+forward.x*y+up.x*z-r.x,dy=right.y*x+forward.y*y+up.y*z-r.y;
+ const pi=f(Math.PI),cone=f(Math.atan2(hi.x-lo.x,hi.y-lo.y));
+ let angle=f(f(Math.atan2(-forward.x,forward.y))-f(Math.atan2(-dx,dy)));
+ if(angle>=pi)angle=f(angle-2*pi);
+ else if(angle< -pi)angle=f(angle+2*pi);
+ if(Math.abs(angle)<cone||Math.abs(angle)>f(pi-cone))return nativeDot(unit(r),v);
+ return (angle>0?-1:1)*nativeDot(right,v);
+}
+
+/** ProcessCollisionSectorList may already have accepted a direct wall
+ * impact. Otherwise the on-foot player uses the scanner at 0x5afb7c.
+ * The event kind also records the scanner result for browser diagnostics. */
+export function playerCarScan(o:PlayerCarScan):PlayerCarResponse{
+ const v={x:f(o.speed.x),y:f(o.speed.y),z:f(o.speed.z)},none:PlayerCarResponse={event:{kind:'none'}};
+ if(!vehicleKillsPeds(nativeDot(v,v)))return none;
+ if(o.stuck&&pedVehicleImpact(o.intensity,o.normalZ,true)==='rammed')
+  return {killWithCar:o.intensity,event:{kind:'hit',intensity:o.intensity}};
+ if(approach(o,v)<=f(.1))return none;
+ const own=o.standing?Math.min(0,f(o.walkDot)):0;
+ const intensity=Math.max(0,Math.min(20,f(f(o.intensity)+own*PED_MASS)));
+ return {event:{kind:'hit',intensity}};
+}
+
+/** KillPedWithCar 0x5992c0. Class 9 (CBike and CBmx) uses −0.75. Velocity in m/s gives
+ * the impulse in kg m/s. The vertical bias comes after projection. */
+export function playerCarReaction(relative:V3,up:V3,velocity:V3,mass:number,bike=false){
+ const h=dot(relative,up),plane={x:relative.x-up.x*h,y:relative.y-up.y*h,z:relative.z-up.z*h};
+ const n=unit(plane),amount=(bike?-.75:-.5)*nativeDot(n,velocity)*Math.min(mass,1600)*Math.min(mass/1600,1);
+ return {arm:scale(plane,.25),impulse:scale({...n,z:n.z-.2},amount)};
+}
+
+/** CEventHandler::ComputeVehicleCollisionResponse for an event that
+ * reached the handler (Android 0x4f2c78). Ordinary on-foot CJ contacts
+ * bypass this event and go through playerCarScan above. */
 export interface PlayerCarCollision {
  /** Vehicle move speed squared, in units per frame. */
  carSpeedSq:number;
@@ -160,17 +202,29 @@ export type PlayerCarResponse={killWithCar?:number;
 export function playerVehicleCollision(o:PlayerCarCollision):PlayerCarResponse{
  const out:PlayerCarResponse={event:{kind:'none'}};
  if(o.stuck&&vehicleKillsPeds(o.carSpeedSq))out.killWithCar=o.intensity;
- if(o.carSpeedSq>=.5*.5){
+ if(f(Math.sqrt(f(o.carSpeedSq)))>f(.05)){
   let intensity=o.intensity;
   if(o.standing&&o.forwardImpactDot<0)intensity=Math.max(0,o.forwardImpactDot*(o.pedMass??PED_MASS)+intensity);
   out.event={kind:'hit',intensity:Math.min(20,intensity)};
  }else if(!o.inAir){
   if(o.moveBlendRatio!==0||!o.hasDriver)out.event={kind:'look'};
   else out.event={kind:o.fistWeapon?'shakeFist':'annoy'};
- }else if(o.carSpeedSq>=.001*.001)out.event={kind:'hit',intensity:o.intensity};
+ }else if(f(Math.sqrt(f(o.carSpeedSq)))>f(.001))out.event={kind:'hit',intensity:o.intensity};
  return out;
 }
-// iOS 0x1003330e4–0x100333268 uses 30 for ordinary impacts and 150 for a player
-// hit by a train. The CTaskComplexHitPedWithCar fallback still uses 10 and 30.
-// The vehicle push back remains an approximation from the Vice City implementation.
-export const PLAYER_CAR_HURT_INTENSITY=10,PLAYER_CAR_DAMAGE=30,PLAYER_CAR_PUSH_BACK=60;
+export const PLAYER_CAR_DAMAGE=30,PLAYER_TRAIN_DAMAGE=150;
+
+/** CPhysical::ProcessCollisionSectorList 0x4a47f0. Signed normal on
+ * the pedestrian, never the magnitude of the resulting impulse. */
+export function trainDirectImpact(speed:V3,normal:V3,fallen:boolean){
+ const v={x:f(speed.x),y:f(speed.y),z:f(speed.z)};
+ return nativeDot(v,normal)>f(.2)||fallen&&nativeDot(v,v)>f(.0005);
+}
+
+/** KillPedWithCar 0x598c74. Keep the speed perpendicular to the rail
+ * and replace the parallel component. All inputs share the same units. */
+export function trainPedSpeed(velocity:V3,train:V3,wall:boolean):V3{
+ if(wall)return {x:0,y:0,z:0};
+ const n=unit(train),along=dot(n,velocity);
+ return {x:velocity.x-n.x*along+.3*train.x,y:velocity.y-n.y*along+.3*train.y,z:0};
+}

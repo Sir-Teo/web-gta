@@ -49,8 +49,18 @@ test('a script ped told to kill another does so, and the task ends with the targ
   m.runtime.world.givePedScriptedTask(killer,{kind:'goToCoordWhileShooting',x:q.x+4,y:q.y,z:-100,speed:4,turnRadius:.5,stopRadius:.5,target:target2},opcode);},{killer:made.killer,target2,opcode:WHILE_SHOOTING});
  await expect.poll(()=>page.evaluate(({killer,opcode})=>(window as any).__game.missionForProfiling().runtime.world.scriptTaskStatus(killer,opcode),{killer:made.killer,opcode:WHILE_SHOOTING}),{timeout:60000}).toBe(7);
  expect(await page.evaluate(({killer})=>(window as any).__game.missionForProfiling().peds.entity(killer).totalAmmo,made)).toBeLessThan(ammo2);
- // EXPLODE_CHAR_HEAD: a sniper round's 1000 to the head, whatever the ped's health.
- const exploded=await page.evaluate(({killer})=>{const m=(window as any).__game.missionForProfiling();m.peds.setHealth(killer,500);m.runtime.world.explodePedHead(killer);return m.peds.healthOf(killer);},made);
- expect(exploded).toBeLessThanOrEqual(0);
+ // 0321 checks CEventDamage::AffectsPed. First keep the guard's protection
+ // from the shooting checks above, then remove it for the 1000-damage shot.
+ const result=await page.evaluate(({killer})=>{
+  const m=(window as any).__game.missionForProfiling();
+  m.peds.setHealth(killer,500);
+  m.runtime.world.explodePedHead(killer);
+  const protectedHealth=m.peds.healthOf(killer);
+  m.peds.setInvulnerable(killer,false);
+  m.runtime.world.explodePedHead(killer);
+  return {protectedHealth,health:m.peds.healthOf(killer)};
+ },made);
+ expect(result.protectedHealth).toBe(500);
+ expect(result.health).toBeLessThanOrEqual(0);
  expect(errors).toEqual([]);
 });

@@ -86,7 +86,7 @@ export async function rideTutorialToJohnsonHouse(page:Page,bike:number,at:{x:num
     });
    }
    return {ms:g.gameTimeMs(),x:p.x,y:-p.z,fx:-2*(q.x*q.z+q.w*q.y),fy:1-2*(q.x*q.x+q.y*q.y),yawRate:b.body.angvel().y,speed:Math.hypot(v.x,v.z),
-    riding:m.runtime.world.pedVehicle(1)===handle&&b.occupied,contacts:[...contacts]};
+    riding:m.runtime.world.pedVehicle(1)===handle&&b.occupied,canStepOut:b.canStepOut(),contacts:[...contacts]};
   },bike);
   await touch?.sampleTutorial?.({...p,leg});
   recent.push({leg,x:p.x,y:p.y,speed:p.speed,riding:p.riding,contacts:p.contacts});
@@ -104,7 +104,7 @@ export async function rideTutorialToJohnsonHouse(page:Page,bike:number,at:{x:num
   while(leg<route.length-1&&Math.hypot(route[leg][0]-p.x,route[leg][1]-p.y)<2.25)leg++;
   const dx=route[leg][0]-p.x,dy=route[leg][1]-p.y,distance=Math.hypot(dx,dy);
   if(leg===route.length-1&&distance<3){
-   if(p.speed<1){arrived=true;break;}
+   if(p.speed<1&&p.canStepOut){arrived=true;break;}
    await hold(['Space'],140,true);
    continue;
   }
@@ -146,9 +146,11 @@ export async function launchIntro1AtJohnsonHouse(page:Page,bike:number,at:{x:num
  await page.evaluate(({x,y,z})=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,x-1.1,y,z),at);
  await page.waitForFunction(()=>(window as any).__game.sim.player.grounded);
  await page.keyboard.press('KeyF',{delay:150});
+ // INTRO ends while the BMX still has jump-on momentum. Between the
+ // step-off and jump-off speeds a tap slows the bike without queuing an exit.
  await page.waitForFunction(handle=>{
-  const r=(window as any).__game.missionForProfiling().runtime;
-  return r.world.pedVehicle(1)===handle&&!r.playerOnAMission()&&!r.game.alreadyRunningAMissionScript;
+  const m=(window as any).__game.missionForProfiling(),r=m.runtime;
+  return r.world.pedVehicle(1)===handle&&!r.playerOnAMission()&&!r.game.alreadyRunningAMissionScript&&m.vehicles.entity(handle)?.canStepOut();
  },bike,{timeout:45000});
  await page.keyboard.press('KeyF',{delay:150});
  await page.waitForFunction(()=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1)==null);

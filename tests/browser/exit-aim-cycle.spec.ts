@@ -11,8 +11,10 @@ test('car exits, aim-walking and entry spam leave the player state clean',async(
  const state=()=>page.evaluate(()=>(window as any).__game.state());
  const clock=()=>page.evaluate(()=>(window as any).__game.gameTimeMs()/1000);
  const gameWait=async(s:number)=>{const t0=await clock();await expect.poll(clock,{timeout:60000}).toBeGreaterThan(t0+s);};
- const probe=()=>page.evaluate(()=>{const g=(window as any).__game,s=g.state(),sim=g.sim,nc=s.nativeCharacter,p=s.player.position;
-  return {phase:s.carEntry.phase,occupied:!!s.nativeCar?.occupied,grounded:s.player.grounded,speed:s.player.speed,blend:s.player.moveBlend,knockdown:s.knockdown,collider:sim.playerCollider.isEnabled(),camExcluded:!!sim.cameraExcludedBody,
+ const probe=()=>page.evaluate(()=>{const g=(window as any).__game,s=g.state(),sim=g.sim,nc=s.nativeCharacter,p=s.player.position,w=g.weapons();
+  const view=g.render().nativeCharacter;
+  return {firing:w.gunFiring,shots:w.inventory.shots,fireClip:view?.weaponPose,clipTime:view?.aimPose?.time,gunTime:w.gunPoseTime,
+   phase:s.carEntry.phase,occupied:!!s.nativeCar?.occupied,grounded:s.player.grounded,speed:s.player.speed,blend:s.player.moveBlend,knockdown:s.knockdown,collider:sim.playerCollider.isEnabled(),camExcluded:!!sim.cameraExcludedBody,
    action:nc?.action,vehicleClip:nc?.vehicleClip??null,reaction:nc?.reaction??null,lowered:nc?.gun?.lowered??null,aiming:g.weapons().aiming,health:s.player.health,x:p.x,z:p.z,heading:s.player.heading,yaw:g.render().yaw,carSpeed:s.nativeCar?Math.hypot(s.nativeCar.velocity.x,s.nativeCar.velocity.z):0};});
  const clean=async(tag:string)=>{await gameWait(1.2);const p=await probe();
   expect({tag,phase:p.phase,occupied:p.occupied,grounded:p.grounded,collider:p.collider,camExcluded:p.camExcluded,vehicleClip:p.vehicleClip,reaction:p.reaction,action:p.action,aiming:p.aiming,knockdown:p.knockdown,blend:p.blend,alive:p.health>0})
@@ -43,7 +45,10 @@ test('car exits, aim-walking and entry spam leave the player state clean',async(
   expect(fwd.action,tag).toBe('gunMove');expect(dist(fwd,aimed),tag).toBeGreaterThan(.8);
   await page.keyboard.down('KeyA');await gameWait(.6);const left=await probe();
   await page.mouse.down({button:'left'});await gameWait(.6);const fire=await probe();await page.mouse.up({button:'left'});await page.keyboard.up('KeyA');
-  expect(left.action,tag).toBe('gunMove');expect(dist(left,fwd),tag).toBeGreaterThan(.5);expect(fire.reaction,tag).toMatch(/fire/);
+  expect(left.action,tag).toBe('gunMove');expect(dist(left,fwd),tag).toBeGreaterThan(.5);
+  // The gun task samples the same clip through both aim and recoil.
+  expect(fire.firing,tag).toBe(true);expect(fire.shots,tag).toBeGreaterThan(left.shots);
+  expect(fire.fireClip,tag).toMatch(/fire/);expect(fire.clipTime,tag).toBeCloseTo(fire.gunTime,5);
   await page.keyboard.down('KeyS');await gameWait(.8);const back=await probe();await page.keyboard.up('KeyS');
   expect(back.action,tag).toBe('gunMove');expect(dist(back,left),tag).toBeGreaterThan(.5);
   // The camera turned while aiming: CJ faces it.

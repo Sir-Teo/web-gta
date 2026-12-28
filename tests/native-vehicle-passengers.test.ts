@@ -1,11 +1,27 @@
 import {expect,test} from 'vitest';
-import {isStoppedForBusBoarding,maximumPassengersFromDoors} from '../src/simulation/nativeVehiclePassengers';
+import {canBoardBus,isStoppedForBusBoarding,maximumPassengersFromDoors} from '../src/simulation/nativeVehiclePassengers';
+import {getATanOfXY} from '../src/simulation/ScmMission';
 
-test('a bus is not stopped for boarding if its full velocity exceeds a quarter unit per second',()=>{
- expect(isStoppedForBusBoarding({x:.15,y:.2,z:0})).toBe(true);
+test('WaitForBus requires full velocity strictly below a quarter metre per second',()=>{
+ expect(isStoppedForBusBoarding({x:.24999,y:0,z:0})).toBe(true);
+ expect(isStoppedForBusBoarding({x:0,y:.25,z:0})).toBe(false);
+ expect(isStoppedForBusBoarding({x:.15,y:.2,z:0})).toBe(false);
  expect(isStoppedForBusBoarding({x:.15,y:.201,z:0})).toBe(false);
 });
-import {getATanOfXY} from '../src/simulation/ScmMission';
+
+test('WaitForBus squares native Y first and adds vertical speed last',()=>{
+ const v=.24192973971366882;
+ expect(isStoppedForBusBoarding({x:.001,y:.063,z:v})).toBe(true);
+ expect(isStoppedForBusBoarding({x:.001,y:v,z:.063})).toBe(false);
+});
+
+test('WaitForBus skips a bus with only one passenger seat left',()=>{
+ expect(canBoardBus(8,6)).toBe(true);
+ expect(canBoardBus(8,7)).toBe(false);
+ expect(canBoardBus(8,8)).toBe(false);
+ expect(canBoardBus(1,0)).toBe(false);
+ expect(canBoardBus(0,0)).toBe(false);
+});
 
 const car=(modelId:number,doors:number,extra:object={})=>({modelId,type:'car',doors,tandemSeats:false,rearSeat:false,...extra});
 test('GetMaximumNumberOfPassengersFromNumberOfDoors',()=>{

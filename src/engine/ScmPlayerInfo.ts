@@ -55,11 +55,21 @@ export class ScmPlayerInfo {
   requireAsset(Number.isInteger(amount),'Invalid armour increase.');
   this.maxArmour=(this.maxArmour+amount)&0xff;return this.maxArmour;
  }
- /** SET_PLAYER_DRUNKENNESS: the intensity is a byte, and the fade restarts. Clearing it also runs
+ /** SET_PLAYER_DRUNKENNESS: the intensity is a byte, and any fade stops. Clearing it also runs
   * CMBlur::ClearDrunkBlur, which resets CTimer even if the old intensity was already zero. */
  setDrunkenness(intensity:number,clock?:{setTimeScale?(scale:number):void}){
   requireAsset(Number.isInteger(intensity),'Invalid drunkenness.');
   this.drunkenness=intensity&0xff;this.fadeDrunkenness=0;
   if(!this.drunkenness)clock?.setTimeScale?.(1);
+ }
+ /** CPlayerPed::ProcessControl, Android 0x5b6a7c–c8. Fade is a flag.
+  * On each game frame decrease before supplying the camera intensity.
+  * Both zero and one take ClearDrunkBlur, then disarm the fade. */
+ stepDrunkenness(clock?:{setTimeScale?(scale:number):void}){
+  if(this.fadeDrunkenness){
+   if(this.drunkenness>1)this.drunkenness--;
+   else this.setDrunkenness(0,clock);
+  }
+  return this.drunkenness;
  }
 }

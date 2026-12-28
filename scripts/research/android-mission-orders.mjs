@@ -108,14 +108,105 @@ export function npcSettings(ops){
  });
 }
 
+// Compare the literal settings on the original instructions. Injected
+// commands and jumps have no matching instruction and stay in differences.
+export function vehicleSettings(ops,name,mobile=false){
+ // The Just Business health bar uses the result of GET_CAR_HEALTH.
+ // The second damage branch on PC writes and scales the same value again.
+ const bikeHealth=name==='DRUGS1'||name==='SMOKE4'
+  ?new Set(ops.filter(o=>o.name==='GET_CAR_HEALTH'&&o.parameters[1].type===2).map(o=>o.parameters[1].value)):undefined;
+ return ops.filter(o=>/^(SET_CAR_HEALTH|SET_CAR_FORWARD_SPEED|SET_BOAT_CRUISE_SPEED|CREATE_CHECKPOINT|LOCATE_CHAR_IN_CAR_3D|ADD_ARMOUR_TO_CHAR)$/.test(o.name)||
+  (o.name==='DIV_INT_VAR_BY_VAL'||o.name==='SUB_VAL_FROM_INT_VAR')&&bikeHealth?.has(o.parameters[0].value)||
+  name==='DESERT5'&&o.name==='SET_LVAR_FLOAT'&&o.parameters[0].value===(mobile?138:129));
+}
+
+export function wantedSettings(ops){
+ return ops.filter(o=>/^(CLEAR_WANTED_LEVEL(_IN_GARAGE)?|ALTER_WANTED_LEVEL(_NO_DROP)?|SET_MAX_WANTED_LEVEL|SET_WANTED_MULTIPLIER|SET_POLICE_IGNORE_PLAYER|SET_EVERYONE_IGNORE_PLAYER)$/.test(o.name));
+}
+
+// Follow the lesson selector, preview and unlock between IDs 11 and 14.
+// A backwards step tests the intermediate ID just before assigning 11.
+export function drivingLessons(ops,name,mobile){
+ if(name!=='DSKOOL')return [];
+ const [selection,preview,unlock,score]=mobile?[984,58,208,364]:[988,50,212,368];
+ return ops.filter(({name,parameters:[target,value]},k)=>{
+  if(!value)return false;
+  if(target.type===2&&target.value===score&&[70,85,100].includes(value.value))
+   return name==='IS_INT_VAR_GREATER_OR_EQUAL_TO_NUMBER'||name==='IS_INT_VAR_EQUAL_TO_NUMBER';
+  if(![11,12,13,14].includes(value.value))return false;
+  if(target.type===2?[selection,unlock].includes(target.value):target.type===3&&target.value===preview){
+   if(name==='SET_VAR_INT'||name==='SET_LVAR_INT')return true;
+   const next=ops[k+2];
+   return (name==='IS_INT_VAR_EQUAL_TO_NUMBER'||name==='IS_INT_LVAR_EQUAL_TO_NUMBER')&&
+    ops[k+1]?.name==='GOTO_IF_FALSE'&&next?.parameters[0]?.value===target.value&&next.parameters[1]?.value===11;
+  }
+  return false;
+ });
+}
+
+// Only follow globals actually displayed as clocks. Some scripts reuse the
+// same global for the deadline before the clock starts.
+export function timerSettings(ops,name,mobile=false){
+ const clocks=new Set(ops.filter(o=>o.name.startsWith('DISPLAY_ONSCREEN_TIMER')).map(o=>o.parameters[0].value));
+ // DESERT5's time limits are local inputs to the grading subroutine.
+ const thresholds=mobile?[155,156]:[147,148];
+ const sites=ops.filter(o=>['SET_VAR_INT','ADD_VAL_TO_INT_VAR','SUB_VAL_FROM_INT_VAR'].includes(o.name)&&clocks.has(o.parameters[0].value)||
+  name==='DESERT5'&&o.name==='SET_LVAR_INT'&&thresholds.includes(o.parameters[0].value));
+ // Home Invasion waits for the carried crate to be released or CJ to
+ // die. Compare only that timeout, since TIMERB is reused throughout.
+ if(name==='GUNS1')for(const [k,op] of ops.entries()){
+  const held=ops[k-2];
+  if(op.name==='IS_INT_LVAR_GREATER_THAN_NUMBER'&&op.parameters[0].type===3&&op.parameters[0].value===(mobile?41:33)&&
+     held?.name==='IS_CHAR_HOLDING_OBJECT'&&(held.opcode&0x8000)&&ops[k-1].name==='IS_CHAR_DEAD')sites.push(op);
+ }
+ // COPCAR has one explicit assignment and one use of the mobile bonus.
+ // Keep a dynamic or reused local out of the literal comparison.
+ if(mobile&&name==='COPCAR'){
+  const uses=ops.filter(o=>o.parameters.some(p=>p.type===3&&p.value===170));
+  const [set,add]=uses;
+  if(uses.length===2&&set.name==='SET_LVAR_INT'&&add.name==='ADD_INT_LVAR_TO_INT_VAR'&&
+     [1,4,5].includes(set.parameters[1].type)&&clocks.has(add.parameters[0].value)){
+   sites.push({...add,name:'ADD_VAL_TO_INT_VAR',parameters:[add.parameters[0],set.parameters[1]]});
+   sites.sort((a,b)=>a.offset-b.offset);
+  }
+ }
+ return sites;
+}
+
+export function compareTouchSettings(web,android,touchRules){
+ const changes=new Map();
+ const adjusted=web.map(site=>{
+  const rule=touchRules?.get(site.offset)?.applyLiteral;
+  if(!rule)return site;
+  const copy=structuredClone(site);
+  rule(copy);
+  if(signature(copy)!==signature(site))changes.set(copy,site);
+  return copy;
+ });
+ // Match after adjustment so an inserted speed before an existing one
+ // cannot shift the ordinal of every remaining speed in that block.
+ const {pairs,differences}=compareOrders(adjusted,android);
+ const verified=[];
+ for(const [site,mobile] of pairs){
+  const original=changes.get(site);
+  if(!original)continue;
+  const values=site.parameters.flatMap((p,k)=>p.value===original.parameters[k].value||variables.has(p.type)?[]:
+   [{index:k,web:original.parameters[k].value,touch:p.value}]);
+  verified.push({name:site.name,web:site.offset,apk:mobile.offset,values});
+  changes.delete(site);
+ }
+ if(changes.size)throw Error('Unmatched touch setting at '+[...changes.values()].map(s=>s.name+' +'+s.offset).join(', '));
+ return {web:web.length,apk:android.length,matching:pairs.length-verified.length,verified,differences};
+}
+
 export function compareSettings(web,android,rules){
  const {pairs,differences}=compareOrders(web,android);
  const verified=[];
  for(const op of web){
-  const adjust=rules?.get(op.offset);
+  const adjust=rules?.get(op.offset)?.applyLiteral;
   if(!adjust)continue;
   const copy=structuredClone(op);
-  adjust(undefined,copy);
+  adjust(copy);
   if(signature(copy)===signature(op))continue;
   // The web race branches at 14332/14349 both use the APK's default
   // cruise speed. Other adjusted settings keep their per-command ordinal.
@@ -259,6 +350,42 @@ export function observeOrders(events,thread,sites){
  return observations;
 }
 
+export function touchSettingsReport({blocks,sideJobs,launcherWaits}){
+ const matched=[],unpaired=[];
+ for(const b of blocks){
+  const mission=b.id+' '+b.name+(b.name===b.apkName?'':' / '+b.apkName);
+  for(const group of [b.vehicles,b.timers,b.wanted,b.lessons]){
+   for(const {name,web,apk,values} of group.verified){
+    const column=key=>values.map(v=>v[key]).join(', ');
+    matched.push('| '+[mission,'`'+name+'`',web,apk,column('web'),column('touch')].join(' | ')+' |');
+   }
+   for(const {side,offset,name,parameters} of group.differences){
+    const operands=parameters.map(p=>variables.has(p.type)?'variable':p.value).join(', ');
+    unpaired.push('| '+[mission,side==='web'?'Web':'APK',offset,'`'+name+'`',operands].join(' | ')+' |');
+   }
+  }
+ }
+ return [
+  '# Touch mission settings','',
+  'The [script comparison](summary.md) checks the web settings against the supplied APK. Offsets are bytes from the start of each mission. Values use script units. No live Android run is implied.','',
+  '## Verified substitutions','',
+  matched.length+' instructions match the APK after the touch rules run. Multiple values on a row appear in operand order. COPCAR uses a stored time bonus. DSKOOL retains the desktop browsing order while a previous save has lesson 13 as its last unlock.','',
+  '| Mission | Instruction | Web offset | APK offset | Desktop | Touch and APK |',
+  '| --- | --- | ---: | ---: | ---: | ---: |',...matched,'',
+  ...sideJobs?[
+   '## Side job controls','',
+   'The table compares the number of widget reads. Offsets are relative to the start of R3 or the named job in each script.','',
+   '| Script | Widget | Web offsets | APK offsets | Counts agree |','| --- | --- | --- | --- | --- |',
+   ...sideJobs.map(j=>'| '+[j.name,j.widget,j.webOffsets.join(', '),j.apkOffsets.join(', '),j.matched?'Yes':'No'].join(' | ')+' |'),'',
+   '| R3 wait | Desktop ms | Touch ms | APK ms |','| --- | ---: | ---: | ---: |',
+   ...launcherWaits.map((w,i)=>'| '+[['Poll','Temporary block','Cooldown'][i],w.original,w.touch,w.apk].join(' | ')+' |'),'',
+  ]:[],
+  '## Instructions without a direct match','',
+  'These '+unpaired.length+' instructions need a separate check of the surrounding branches. The values below come from the original scripts. Variable values depend on the running game.','',
+  '| Mission | Script | Offset | Instruction | Operands |','| --- | --- | ---: | --- | --- |',...unpaired,'',
+ ].join('\n');
+}
+
 // Include every attempt so a later recording cannot hide an earlier failure.
 export function replaySummary({totals:t,blocks,apkOnly,apkScriptSHA256,webScriptSHA256,streams,replaySites}){
  const races=new Set(blocks.flatMap(b=>b.runs.filter(r=>r.race).map(r=>r.race.index)));
@@ -267,6 +394,7 @@ export function replaySummary({totals:t,blocks,apkOnly,apkScriptSHA256,webScript
   'Compared with the supplied APK script. No live Android observations are included.','',
   '- APK mainv1.scm SHA-256 `'+apkScriptSHA256+'`',
   '- Web main.scm SHA-256 `'+webScriptSHA256+'`',
+  '- [Compare touch mission settings](touch-settings.md) by value and script offset.',
   ...(replaySites?['- [Android replay saves and resume checks](android-replay.md) include each opcode, operand and location.']:[]),
   ...(streams?[
    '- MAIN contains '+streams.webMain+' executable instructions on web and '+streams.apkMain+' in the APK.',
@@ -279,6 +407,10 @@ export function replaySummary({totals:t,blocks,apkOnly,apkScriptSHA256,webScript
   '- '+t.unfinished.length+' blocks with pass keys still need a successful run. See [remaining missions](remaining.md).',
   '- '+t.matching+' of '+t.webSites+' original task and sequence sites match by order, command, literals and variable storage. '+t.literalFixes+' literal overrides checked separately.',
   '- '+t.settingsMatching+' of '+t.settingsSites+' original NPC settings and spawn sites match. '+t.settingsVerified+' changed literal values checked against the APK.',
+  '- '+t.vehicleMatching+' of '+t.vehicleSites+' vehicle, checkpoint and armour sites match unchanged. '+t.vehicleVerified+' touch overrides match the APK. '+t.vehicleDifferences+' unmatched instructions remain for control-flow review.',
+  '- '+t.timerMatching+' of '+t.timerSites+' clock and flight grading settings match unchanged. '+t.timerVerified+' touch overrides match the APK. '+t.timerDifferences+' unmatched writes remain for control-flow review.',
+  '- '+t.wantedMatching+' of '+t.wantedSites+' wanted level and police response sites match unchanged. '+t.wantedDifferences+' instructions differ between the two scripts before runtime adjustments.',
+  '- Driving school has '+t.lessonVerified+' verified touch changes between lessons 11 and 14 and '+t.lessonDifferences+' unpaired reward checks.',
   '- '+t.npcMapped+' of '+t.npcCommands+' non-player command events mapped to APK sites. This includes repeats. Mapping does not verify runtime variable values.',
   '- '+t.observed+' of '+t.checks+' sampled orders had visible outcomes. Replacement, removal and incomplete recordings can interrupt observations.',
   '- '+(t.retainedSeats??0)+' verified same-car seat retentions under the PC entry rule. The requested seat stays in each observation for comparison.',

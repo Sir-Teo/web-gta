@@ -6,6 +6,11 @@ import {requireAsset} from '../assets/binary';
 import type {prepareHandling} from './nativeHandling';
 import type {NativeCollisionSource} from './nativeCollision';
 import {MOVING_COMPONENT_SURFACE} from './nativeMovingComponent';
+
+// Vehicle bodies also carry helper shapes for suspension and ground handling.
+// ProcessColModels only sees the shapes that came from the vehicle's COL.
+const vehicleColliders=new WeakSet<RAPIER.Collider>();
+export function isVehicleCollisionPart(collider:RAPIER.Collider){return vehicleColliders.has(collider);}
 function forEachVehicleCollisionPart(model:ColModel,add:(desc:RAPIER.ColliderDesc,source:NativeCollisionSource)=>void,splitMoving=false){
   model.spheres.forEach((sphere,index)=>{requireAsset(Number.isFinite(Math.fround(sphere.radius))&&sphere.radius>0&&sphere.center.length===3&&sphere.center.every(n=>Number.isFinite(Math.fround(n))),'Invalid vehicle collision sphere.');add(RAPIER.ColliderDesc.ball(sphere.radius).setTranslation(sphere.center[0],sphere.center[2],-sphere.center[1]),{kind:'sphere',index,surface:sphere.surface});});
   model.boxes.forEach((box,index)=>{
@@ -76,7 +81,11 @@ export function installNativeVehicleBody(world:RAPIER.World,model:ColModel,handl
     .setAdditionalMassProperties(...vehicleMassProperties(h)));
   const sources=new Map<number,NativeCollisionSource>();let disposed=false;
   const dispose=()=>{if(disposed)return;disposed=true;sources.clear();if(body.isValid())world.removeRigidBody(body);};
-  const add=(desc:RAPIER.ColliderDesc,source:NativeCollisionSource)=>{if(contact.frictionCombineRule!==undefined)desc.setFrictionCombineRule(contact.frictionCombineRule);const collider=world.createCollider(desc.setDensity(0).setFriction(contact.friction).setRestitution(contact.restitution),body);sources.set(collider.handle,source);};
+  const add=(desc:RAPIER.ColliderDesc,source:NativeCollisionSource)=>{
+   if(contact.frictionCombineRule!==undefined)desc.setFrictionCombineRule(contact.frictionCombineRule);
+   const collider=world.createCollider(desc.setDensity(0).setFriction(contact.friction).setRestitution(contact.restitution),body);
+   sources.set(collider.handle,source);vehicleColliders.add(collider);
+  };
   try{
     forEachVehicleCollisionPart(model,add,splitMoving);
     body.recomputeMassPropertiesFromColliders();

@@ -56,8 +56,10 @@ and aircraft-state gates. `tests/projectile-attribution.test.ts` additionally ch
 fuse expires, both for a SAM and after its aircraft owner has been removed.
 
 `tests/browser/script-plane-weapons.spec.ts` gives a live Hydra the script's dogfight command and observes its guns,
-missiles and enemy damage to CJ's aircraft. The target is held by a fixed collision body for this controlled check. This is a controlled combat check, not a
-complete MANSIO2 play-through. Police-helicopter-specific weapons, the extra aircraft-avoidance call in attack-player steering,
+missiles and the player's lock warning. The Rustler case checks enemy damage. The Hydra case checks that an
+automatic flare diverts an incoming missile. Both targets use fixed collision bodies. Full MANSIO2 verification remains separate.
+[Police helicopter gunfire](NATIVE_POLICE.md#searchlight-and-gunfire) uses the Android pursuit controller.
+The extra aircraft-avoidance call in attack-player steering,
 entity-dogfight mission 62 and full combat choreography still need integration or verification.
 
 Validation on October 21: `npm run build` passed and the full unit suite passed 3,267 tests (51 skipped), using

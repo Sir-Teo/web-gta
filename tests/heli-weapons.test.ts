@@ -2,9 +2,17 @@ import {beforeAll,expect,test,vi} from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Simulation} from '../src/simulation/Simulation';
 import {WeaponSystem} from '../src/weapons/WeaponSystem';
+import {heliWeaponRequests} from '../src/simulation/nativeHeliWeapons';
 import type {WorldPlane} from '../src/simulation/WorldPlane';
 import capture from './fixtures/native-heli-weapons.json';
 beforeAll(async()=>{await RAPIER.init();});
+test('0x3b9c78 uses fused native-axis dot products at the seven metre rocket gate',()=>{
+ const request=(z:number)=>heliWeaponRequests({x:0,y:0,z:0},{x:1,y:0,z:0},{x:0,y:1,z:0},{x:.03,y:16,z},4,250,249);
+ // The fused result has perpendicular² 48.999969482421875. Rounding
+ // each product independently would make it exactly 49 and lose a shot.
+ expect(request(6.999935626983643).rocket?.origin).toEqual({x:-1.5,y:4,z:0});
+ expect(request(7).rocket).toBeUndefined();
+});
 function setup(){
  // Align the target with the Hunter's native muzzle, 1.27 below its origin.
  const sim=new Simulation();sim.player.position={x:0,y:97.83,z:-50};sim.player.previous={...sim.player.position};sim.playerBody.setTranslation({x:0,y:98.73,z:-50},true);

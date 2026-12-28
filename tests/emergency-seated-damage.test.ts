@@ -15,7 +15,12 @@ for(const kind of ['medic','fireman'] as const)for(const creator of ['ped','vehi
 });
 test.each(['medic','fireman'] as const)('a killed %s driver coasts normally and hands off an accounted corpse once',kind=>{
  const {car,member,host}=fixture(kind),ref={car,seat:0};member.scriptDriver=ref;
+ const targets=()=>host.crewSeats().map((p:any)=>p.seat);
+ const passenger=kind==='medic'?2:1;
+ expect(targets()).toEqual([0,passenger]);
  host.onSeatVehicleEvent=vi.fn();host.onCrewKilled=vi.fn();host.onCrewDiesOut=vi.fn();expect(host.crewShot(car,0,25,22,true,'remote')).toBe('killed');expect(car.driverDead).toBe(true);expect(host.driverOf(car)).toMatchObject({vitals:{health:0,armour:0},dead:true,deathAccounted:true});expect(host.driving.forget).toHaveBeenCalledExactlyOnceWith(car);
+ // Keep the driver for the coast and corpse handoff, without another head hit.
+ expect(targets()).toEqual([passenger]);
  expect(host.crewShot(car,0,25,22,true,'remote')).toBe('killed');host.seconds=8.99;host.stepDeadDriver(member);expect(host.onCrewDiesOut).not.toHaveBeenCalled();host.seconds=9;host.stepDeadDriver(member);host.stepDeadDriver(member);expect(host.onCrewDiesOut).toHaveBeenCalledExactlyOnceWith(car,member.model,{armour:0,accounted:true});expect(car.driverOut).toBe(true);expect(host.onCrewKilled).toHaveBeenCalledOnce();
  expect(host.onSeatVehicleEvent).toHaveBeenCalledExactlyOnceWith(ref,EVENT.damage);
 });
@@ -108,8 +113,19 @@ test('a returning medic copies foot wounds before its entry task and clears stal
 test('the foot crew state exposes actual health and armour',()=>{
  const p:any={id:9,health:63,armour:17,down:0,actor:{player:{position:{x:0,y:0,z:0}}}},host:any=Object.assign(Object.create(WorldPedestrians.prototype),{people:[p]});expect(host.crewState(9)).toMatchObject({health:63,armour:17,alive:true,down:false});
 });
-test('constructing an emergency foot body restores its retained vitals',async()=>{
- const ped:any={id:9,health:100,armour:0},crew={unit:{},seat:2},host:any=Object.assign(Object.create(WorldPedestrians.prototype),{disposed:false,catalog:{character:async()=>({}),characterSpeeds:async()=>({walk:1,run:2,sprint:3}),characterStats:async()=>({attack:1,defend:1})},nearestNode:()=>({}),createPed:()=>ped});expect(await host.spawnCrew('laemt1',{x:0,y:0,z:0},0,crew,{health:63,armour:17})).toBe(9);expect(ped).toMatchObject({health:63,armour:17,crew});
+test.each([false,true])('an emergency walker restores vitals and remembers only a live ambulance (removed during load: %s)',async removed=>{
+ const ped:any={id:9,health:100,armour:0},car={disposed:false},crew={unit:{},seat:2,car};
+ const host=Object.assign(Object.create(WorldPedestrians.prototype),{
+  disposed:false,people:[ped],nearestNode:()=>({}),createPed:()=>ped,
+  catalog:{character:async()=>({}),characterSpeeds:async()=>({walk:1,run:2,sprint:3}),characterStats:async()=>({attack:1,defend:1})},
+ });
+ const exit=host.spawnCrew('laemt1',{x:0,y:0,z:0},0,crew,{health:63,armour:17});
+ car.disposed=removed;
+ expect(await exit).toBe(9);
+ expect(ped).toMatchObject({health:63,armour:17});
+ if(removed)host.releaseCrew(crew.unit);
+ expect(ped.crew).toBe(removed?undefined:crew);
+ expect(ped.lastVehicle).toBe(removed?undefined:car);
 });
 test.each(['medic','fireman'] as const)('the %s death controller relinquishes the car once CJ takes it',kind=>{
  const {car,member,host}=fixture(kind);host.crewShot(car,0,25,22,true);car.occupied=true;member.taken=true;const controls={throttle:1};car.autopilot=controls;if(kind==='medic')host.stepUnit(member,1/60);else host.stepTruck(member,1/60);expect(car.autopilot).toBe(controls);
@@ -153,4 +169,204 @@ test('interrupted CPR releases the current casualty before taking a different ca
  host.stepMedic({car:{}},medic,1/60);
  expect(first.treated).toBe(false);expect(first.revived).toBe(false);
  expect(second.treated).toBe(true);expect(medic.accident).toBe(second);
+});
+
+test.each(['medic','fireman'] as const)('an unqueried %s driver stays scannable while dying, then passes the same seat to corpse creation',kind=>{
+ const {car,member,host}=fixture(kind);
+ const [driver,passenger]=host.scanSeats();
+ expect(driver).toMatchObject({seat:0,dead:false});
+ expect(passenger.seat).toBe(kind==='medic'?2:1);
+ host.onSeatVehicleEvent=vi.fn();
+ host.onCrewDiesOut=vi.fn(()=>host.driverOf(car).populationSeat);
+ host.crewShot(car,0,10,22,true);
+ expect(host.onSeatVehicleEvent).not.toHaveBeenCalled();
+ expect(driver.health).toBe(0);
+ expect(driver.dead).toBe(false);
+ expect([...host.scanSeats()][0]).toBe(driver);
+ host.seconds+=2;host.stepDeadDriver(member);
+ expect(host.onCrewDiesOut.mock.results[0].value).toBe(driver);
+ expect(driver.dead).toBe(true);
+ expect(driver.exists()).toBe(false);
+ expect([...host.scanSeats()]).toEqual([passenger]);
+ if(kind==='fireman'){
+  expect(host.frontPassengerOf(car).populationSeat).toBe(passenger);
+  host.dragPassenger(car);
+ }else host.drop(0);
+ expect(passenger.exists()).toBe(false);
+ expect([...host.scanSeats()]).toEqual([]);
+});
+
+test.each([false,true])('an ambulance partner returns to the rear door after a foot transfer (script reference %s)',async scripted=>{
+ const {car,member,host}=fixture(),point={x:1,y:1,z:1};
+ const [driver,out]=host.scanSeats();
+ expect(host.scriptDriverInSeat(car)).toBe(driver);
+ expect(host.driverOf(car).populationSeat).toBe(driver);
+ car.worldPoint=()=>point;car.heading=()=>0;
+ let incoming;
+ const partner=member.medics[1];
+ Object.assign(host,{doorPoint:()=>point,sim:{world:{castRay:()=>null}},clips:{slot:()=>({clip:{},key:'door'})},onCrewSeated:vi.fn(),
+  crowd:{spawnCrew:vi.fn(async()=>false),crewState:()=>({alive:true,position:point,health:58,armour:11}),
+   board:(_id:number,seat:(scanOnly:boolean)=>object)=>{incoming=seat(!scripted);return true;}}});
+ partner.state='leaving';
+ expect([...host.scanSeats()][1]).toBe(out);
+ await host.finishExit(member,partner);
+ expect(host.crowd.spawnCrew.mock.calls[0][5]).toBe(out);
+ expect(out.exists()).toBe(false);
+ expect([...host.scanSeats()]).toEqual([driver]);
+ Object.assign(partner,{state:'foot',task:'return',id:5,best:Infinity,stall:0});
+ host.stepMedic(member,partner,.1);
+ expect(partner.state).toBe('entering');
+ expect(incoming).toMatchObject({seat:2,health:58,armour:11});
+ expect([...host.scanSeats()][1]).toBe(incoming);
+ expect(host.scriptPassengerInSeat(car,1)).toBeUndefined();
+ host.afterEntryPhase(member,partner,'closeInside');
+ expect(host.scriptPassengerInSeat(car,1,true)).toBe(incoming);
+ if(scripted)expect(host.onCrewSeated).toHaveBeenCalledExactlyOnceWith(incoming);
+ else expect(host.onCrewSeated).not.toHaveBeenCalled();
+ out.remove();
+ expect([...host.scanSeats()][1]).toBe(incoming);
+});
+
+test('taking an ambulance clears an interrupted driver entry and preserves the partner through the delayed exit',()=>{
+ const {car,member,host}=fixture();
+ Object.assign(host,{random:()=>0,doorPoint:()=>undefined,sim:{world:{castRay:()=>null}},
+  clips:{slot:()=>({key:'getout',clip:{duration:.5}})},crowd:{spawnCrew:vi.fn(async()=>false),release:vi.fn()}});
+ Object.assign(car,{heading:()=>0,animatePedDoor:vi.fn(),doorMissing:()=>false,doors:{4:{closed:false}},setDoorOpen:vi.fn()});
+ const [d,m]=member.medics;
+ d.state='entering';
+ const [driver,partner]=host.scanSeats();
+ car.occupied=true;
+ host.crewLeave(car);
+ expect(driver.exists()).toBe(false);
+ expect([...host.scanSeats()]).toEqual([partner]);
+ expect(m.clip.wait).toBeCloseTo(.3);
+ expect(host.scriptPassengerInSeat(car,1,true)).toBe(partner);
+ expect(partner.exiting).toBe(true);
+ host.stepUnit(member,.31);host.stepUnit(member,.49);
+ expect(host.crowd.spawnCrew).not.toHaveBeenCalled();
+ expect(partner.exists()).toBe(true);
+ expect([...host.scanSeats()][0]).toBe(partner);
+ host.stepUnit(member,.02);
+ expect(car.setDoorOpen).toHaveBeenCalledExactlyOnceWith(4);
+ expect(host.crowd.spawnCrew.mock.calls[0][5]).toBe(partner);
+ expect(partner.exists()).toBe(false);
+ expect(partner.exiting).toBe(false);
+ expect(host.scriptPassengerInSeat(car,1)).toBeUndefined();
+ expect([...host.scanSeats()]).toEqual([]);
+});
+
+for(const kind of ['medic','fireman'] as const){
+ const seat=kind==='medic'?2:1,index=seat-1;
+ test(`${kind} passenger lookup keeps its scan identity and only an explicit query activates damage and fire events`,()=>{
+  const {host,car,member}=fixture(kind);
+  host.onSeatVehicleEvent=vi.fn();host.onCrewSeated=vi.fn();
+  host.driving.clear=vi.fn();host.clips={slot:()=>({key:'getout',clip:{duration:.5}})};
+  expect(host.scriptPassengerInSeat(car,-1)).toBeUndefined();
+  expect(host.scriptPassengerInSeat(car,1-index)).toBeUndefined();
+  const passenger=host.scriptPassengerInSeat(car,index,true);
+  expect(passenger.seat).toBe(seat);
+  expect([...host.scanSeats()][1]).toBe(passenger);
+  expect(host.crewShot(car,seat,10)).toBe('hit');
+  expect(host.onSeatVehicleEvent).not.toHaveBeenCalled();
+  expect(host.scriptPassengerInSeat(car,index)).toBe(passenger);
+  expect(member.passengerEntry).toBeFalsy();
+  expect(passenger.exiting).toBe(false);
+  expect(host.crewShot(car,seat,10)).toBe('hit');
+  host.vehicleOnFire(car);host.vehicleOnFire(car);
+  expect(host.onSeatVehicleEvent.mock.calls).toEqual([[passenger,EVENT.damage],[passenger,EVENT.vehicleOnFire]]);
+  expect(host.onCrewSeated).not.toHaveBeenCalled();
+  expect(host.scriptPassengerInSeat(car,index,true)).toBe(passenger);
+  expect(passenger.exiting).toBe(true);
+  passenger.remove();
+  expect(passenger.exiting).toBe(false);
+  expect(passenger.exists()).toBe(false);
+  expect(host.scriptPassengerInSeat(car,index)).toBeUndefined();
+ });
+ test.each([false,true])(`a ${kind} group passenger is exempt from fire independently of the driver (terminal %s)`,terminal=>{
+  const {host,car}=fixture(kind);
+  const passenger=host.scriptPassengerInSeat(car,index),driver=host.scriptDriverInSeat(car);
+  host.isSeatedGroupFollower=(ref:object)=>ref===passenger;
+  host.onSeatVehicleEvent=vi.fn();host.driving.clear=vi.fn();
+  host.clips={slot:()=>({key:'getout',clip:{duration:.5}})};
+  car.health=terminal?0:200;car.canStepOut=()=>true;
+  host.vehicleOnFire(car);
+  expect(host.onSeatVehicleEvent).toHaveBeenCalledExactlyOnceWith(driver,EVENT.vehicleOnFire);
+  expect(passenger.health).toBe(100);
+  expect(passenger.exiting).toBe(false);
+  expect(host.scriptPassengerInSeat(car,index)).toBe(passenger);
+ });
+ test.each(['wreck','terminal fire'])(`a borrowed ${kind} passenger forced to die in the car retains its physical seat after %s`,cause=>{
+  const {host,car,member}=fixture(kind);
+  const passenger=host.scriptPassengerInSeat(car,index);
+  car.occupied=true;car.canStepOut=()=>true;
+  host.isSeatForcedToDieInCar=(ref:object)=>ref===passenger;
+  host.onSeatVehicleEvent=vi.fn();host.onWreckOccupant=vi.fn();
+  host.beginExit=vi.fn();host.beginTruckExit=vi.fn();
+  if(cause==='wreck'){
+   car.wrecked=true;host.vehicleDied(member);host.stepWreckDeath(member);
+   expect(host.onWreckOccupant).toHaveBeenCalledExactlyOnceWith(member.model,passenger.pedType,passenger);
+   expect(host.onSeatVehicleEvent).toHaveBeenCalledExactlyOnceWith(passenger,EVENT.vehicleDied);
+  }else{
+   car.health=0;host.vehicleOnFire(car);
+   expect(host.onSeatVehicleEvent).toHaveBeenCalledExactlyOnceWith(passenger,EVENT.vehicleOnFire);
+  }
+  expect(host.beginExit).not.toHaveBeenCalled();expect(host.beginTruckExit).not.toHaveBeenCalled();
+  expect(passenger).toMatchObject({health:0,dead:true,exiting:false});
+  expect(passenger.exists()).toBe(true);
+  expect(host.scriptPassengerInSeat(car,index)).toBe(passenger);
+ });
+}
+
+test('a rear passenger and a fireman retain their seat reference through a wreck and a delayed corpse exit',()=>{
+ for(const kind of ['medic','fireman'] as const){
+  const {car,member,host}=fixture(kind);
+  Object.assign(host,{doorPoint:()=>undefined,sim:{world:{castRay:()=>null}},clips:{slot:()=>({key:'getout',clip:{duration:.5}})},onSeatDiesAfterExit:vi.fn(),onWreckOccupant:vi.fn()});
+  Object.assign(car,{heading:()=>0,canStepOut:()=>true,animatePedDoor:vi.fn(),worldPoint:()=>({x:1,y:2,z:3}),seat:()=>undefined,assets:{collision:{bounds:{min:[-1],max:[1]}}}});
+  const [,passenger]=host.scanSeats();
+  car.wrecked=true;host.vehicleDied(member);
+  expect(passenger.dead).toBe(true);
+  expect(host.onWreckOccupant.mock.calls.every((args:unknown[])=>args[2]===undefined)).toBe(true);
+  const step=()=>kind==='medic'?host.stepUnit(member,.51):host.stepTruck(member,.51);
+  step();expect([...host.scanSeats()][1]).toBe(passenger);
+  step();expect(host.onSeatDiesAfterExit.mock.calls[1][4]).toBe(passenger);
+  expect(passenger.exists()).toBe(false);
+  expect([...host.scanSeats()]).toEqual([]);
+ }
+});
+
+test.each(['medic','fireman'] as const)('a %s unit culling its own car retires only that crew when fleet removal calls back',kind=>{
+ const {car,host}=fixture(kind),next=fixture(kind);
+ const list=kind==='medic'?host.units:host.trucks;
+ list.push(next.member);
+ const [driver,partner,other]=host.scanSeats();
+ car.car.body.translation=()=>({x:300,y:0,z:0});
+ host.sim={player:{position:{x:0,y:0,z:0}}};host.canSpawn=()=>true;
+ host.fleet={removeTrafficCar:vi.fn((vehicle:object)=>host.forgetVehicle(vehicle))};
+ host.cull();
+ expect(host.fleet.removeTrafficCar).toHaveBeenCalledExactlyOnceWith(car);
+ expect(host.driving.forget).toHaveBeenCalledExactlyOnceWith(car);
+ expect(driver.exists()).toBe(false);expect(partner.exists()).toBe(false);
+ expect(other.exists()).toBe(true);expect(list).toEqual([next.member]);
+});
+
+test('a medic finishing a streamed exit after vehicle removal is released without reclaiming a casualty',async()=>{
+ const {car,member,host}=fixture(),driver=member.medics[0];
+ const accident={ped:{id:5},treated:true,revived:false};
+ driver.accident=member.accident=accident;
+ const [seat,passenger]=host.scanSeats();
+ const walkers=new Set<number>();
+ host.crowd={
+  release:vi.fn(()=>walkers.clear()),
+  spawnCrew:async()=>{await Promise.resolve();walkers.add(7);return 7;},
+  orders:vi.fn(),
+ };
+ const exit=host.finishExit(member,driver,{position:{x:0,y:0,z:0},heading:0});
+ host.forgetVehicle(car);
+ expect(host.covers(car)).toBe(false);
+ expect(seat.exists()).toBe(false);expect(passenger.exists()).toBe(false);
+ expect(accident.treated).toBe(false);
+ await exit;
+ expect(walkers.size).toBe(0);
+ expect(driver.state).toBe('gone');
+ expect(host.crowd.orders).not.toHaveBeenCalled();
 });

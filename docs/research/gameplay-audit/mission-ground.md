@@ -14,6 +14,28 @@ December 15, 2026 · [Opening audit](opening.md) · [Ryder purchase and movement
 
 The [car and pedestrian tests](../../../tests/browser/script-request-collision.spec.ts) launch short scripts with controlled terrain replies. The [street test](../../../tests/browser/script-teleport-terrain.spec.ts#L310) moves the player far enough to unload Grove Street, then brings the player back. The phone case uses 844 × 390 Chrome touch emulation. A frozen car and a car in another area made no requests. A reply delivered after release left no ground in the active scene.
 
+## Motorcycle placement in HEIST4
+
+The [bike collision test](../../../tests/browser/bike-collision-requests.spec.ts)
+runs HEIST4's Freeway creation, heading and loading switch at web offsets
+2349190–2349229. The corresponding Android sequence starts at 2400972.
+Opcode 0587 disables new collision requests and clears a pending placement
+check at an explicit height. Before the fix, the request count fell to zero
+but 04F1 still reported that the bike was waiting. Both the same-thread
+check and the check after a wait now return false.
+
+The control changes only the height to −100. That asks for a ground lookup,
+so the browser must keep it pending until terrain is available. Re-enabling
+loading from the mission thread made one request in each run. Both bikes
+settled without suspending play. The explicit height selected the street at
+9.672 m. The lookup from above hit the roof at 16.820 m. The resulting bike
+origins were 10.212 m and 17.360 m, respectively.
+
+[Placement tests](../../../tests/mission-bike-collision.test.ts) also check
+that a later teleport owns its destination and that the post-heading probe
+leaves frozen, kinematic and recorded poses alone. This is a controlled
+excerpt of HEIST4. The full mission was outside this check.
+
 ## Where the opening uses these paths
 
 **O09, bike chase.** INTRO1 creates model 412 at byte 457894 and disables collision loading on local 51 at 457931. The vehicle now opts out of background terrain requests. The script can still use terrain already present. This switch did not establish a cause for the [hill contact problem](chase-rechecks.md).

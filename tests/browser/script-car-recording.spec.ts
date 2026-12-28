@@ -152,7 +152,7 @@ test('a recording keeps scripted turn speed until a frame update or a same-frame
  expect(errors).toEqual([]);
 });
 
-test('a script starts a physical AI driver on a loaded recording',async({page})=>{
+for(const conversion of [false,true])test(conversion?'a script switches a driverless recording to physical AI':'a script starts a physical AI driver on a loaded recording',async({page})=>{
  test.setTimeout(120000);
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
  await page.goto('/');
@@ -167,23 +167,38 @@ test('a script starts a physical AI driver on a loaded recording',async({page})=
   game.missionForProfiling().runtime.world.setPedCoordinates(1,x+5,y+5,z+1);
  },file);
  await page.waitForFunction(()=>{const state=(window as any).__game.state();return state.player.grounded&&!state.terrainHold;},undefined,{timeout:60000});
- const starting=await page.evaluate(async({file,startOpcode,speedOpcode})=>{
+ const starting=await page.evaluate(async({file,startOpcode,speedOpcode,convertOpcode})=>{
   const game=(window as any).__game,{runtime,vehicles}=game.missionForProfiling(),frame=game.carRecordings().framesOf(file)[24];
   const [x,y,z]=frame.position,[east,north]=frame.top;
   const handle=vehicles.create(596,{x,y,z},Math.atan2(-east,north)*180/Math.PI);
   const car=await vehicles.whenSettled(handle);
   if(!car)throw new Error('Recording car could not spawn.');
-  const start=car.body.translation();
-  const code=new Uint8Array(26),view=new DataView(code.buffer);
+  // DRUGS3 seats l101 at the wheel before starting 342 (745059–745765).
+  // The conversion command instead writes status 3 even with an empty seat.
+  if(!convertOpcode){
+   const m=game.missionForProfiling(),driver=m.peds.createInCar(4,18,handle,'driver');
+   const deadline=game.gameTimeMs()+6000;
+   while(!m.peds.entity(driver)?.rider){
+    if(game.gameTimeMs()>deadline)throw Error('Recording driver did not board');
+    await new Promise(requestAnimationFrame);
+   }
+  }
+  const start=car.body.translation(),prior=car.scriptStatus;
+  const code=new Uint8Array(convertOpcode?33:26),view=new DataView(code.buffer);
   for(const [at,opcode] of [[0,startOpcode],[12,speedOpcode]]){
    view.setUint16(at,opcode,true);code[at+2]=1;view.setInt32(at+3,handle,true);
   }
   code[7]=1;view.setInt32(8,file,true);
-  code[19]=6;view.setFloat32(20,.85,true);view.setUint16(24,0x4e,true);
+  code[19]=6;view.setFloat32(20,.85,true);
+  if(convertOpcode){view.setUint16(24,convertOpcode,true);code[26]=1;view.setInt32(27,handle,true);}
+  view.setUint16(code.length-2,0x4e,true);
   runtime.start(0,[],{space:code}).thread.run(game.gameTimeMs(),100,1);
   const recording=runtime.game.vehicleRecordings.playbacks[car.recordingSlot];
-  return {handle,start,index:recording?.index??-1,speed:recording?.speed,ai:recording?.useCarAI};
- },{file,startOpcode:scmOpcode('START_PLAYBACK_RECORDED_CAR_USING_AI'),speedOpcode:scmOpcode('SET_PLAYBACK_SPEED')});
+  return {handle,start,prior,status:car.scriptStatus,index:recording?.index??-1,speed:recording?.speed,ai:recording?.useCarAI};
+ },{file,startOpcode:scmOpcode(conversion?'START_PLAYBACK_RECORDED_CAR':'START_PLAYBACK_RECORDED_CAR_USING_AI'),
+  convertOpcode:conversion?scmOpcode('CHANGE_PLAYBACK_TO_USE_AI'):0,speedOpcode:scmOpcode('SET_PLAYBACK_SPEED')});
+ expect(starting.prior).toBe(conversion?4:3);
+ expect(starting.status).toBe(3);
  expect(starting.ai).toBe(true);
  expect(starting.speed).toBeCloseTo(.85);
  expect(starting.index).toBe(24*32);

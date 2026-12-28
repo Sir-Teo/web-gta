@@ -4,11 +4,20 @@ export class MotionTransition {
   private elapsed: number;
   private from: Motion = {x:0,z:0};
   private velocity: Motion = {x:0,z:0};
-  constructor(private duration: number) {
+  private duration: number;
+  private readonly defaultDuration: number;
+  constructor(duration: number) {
     if (!Number.isFinite(duration) || duration <= 0) throw new Error('Motion transition duration must be positive.');
+    this.defaultDuration = duration;
+    this.duration = duration;
     this.elapsed = duration;
   }
-  begin() { this.from = {...this.velocity}; this.elapsed = 0; }
+  begin(duration = this.defaultDuration) {
+    if (!Number.isFinite(duration) || duration <= 0) throw new Error('Motion transition duration must be positive.');
+    this.duration = duration;
+    this.from = {...this.velocity};
+    this.elapsed = 0;
+  }
   reset() { this.velocity = this.from = {x:0,z:0}; this.elapsed = this.duration; }
   advance(target: Motion, dt: number): Motion {
     if (!Number.isFinite(dt) || dt <= 0 || !Number.isFinite(target.x) || !Number.isFinite(target.z)) throw new Error('Motion transition requires finite displacement and positive time.');

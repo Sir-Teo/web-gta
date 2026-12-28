@@ -195,6 +195,8 @@ interface ButtonSpec {label:string;code:string;className:string;toggle?:boolean;
  slot?:string;
  /** In these modes a finger held on it and moved turns the camera as the look drag does. */
  looksIn?:readonly TouchMode[];
+ /** A single script pulse when the finger lifts, with no press or held action. */
+ onRelease?:boolean;
  /** A tap, or a swipe to the right, presses `code` for a frame and a swipe to the left this code: the port's
   * SWIPE_RADIO_UP and _DOWN widgets, one place swiped either way, on the Radio button. */
  swipeBack?:string}
@@ -218,6 +220,7 @@ const BUTTONS:ButtonSpec[]=[
  // At the wheel the right thumb has the pedals, as the mobile ports give it, so the stick can steer to full lock
  // while the car accelerates (a stick pushed only sideways is no push forward).
  {label:'Gas',code:'KeyW',className:'gas',modes:['vehicle'],icon:'up',art:'accelerate',driver:true,slide:true},
+ {label:'Next station',code:'TrainNextStation',className:'next-station',modes:['vehicle'],slot:'gas',onRelease:true},
  {label:'Brake',code:'KeyS',className:'reverse',modes:['vehicle'],icon:'down',art:'brake',driver:true,slide:true},
  // N tunes the radio on to the next station, as a tap does; a swipe to the left tunes back (the mobile ports swipe for
  // it, either way: the PC's Shift+N).
@@ -248,7 +251,7 @@ const BUTTONS:ButtonSpec[]=[
  {label:'Brake',code:'Space',className:'jump',modes:['aircraft'],icon:'parking',art:'handbrake',slide:true},
  {label:'◀ Yaw',code:'KeyQ',className:'yaw-left',modes:['aircraft'],icon:'left',slide:true},
  {label:'Yaw ▶',code:'KeyE',className:'yaw-right',modes:['aircraft'],icon:'right',slide:true},
- {label:'Rocket',code:'KeyB',className:'rocket',modes:['aircraft'],icon:'rocket',art:'hud_rockets',givesWayTo:'winch'},
+ {label:'Rocket',code:'KeyB',className:'rocket',modes:['aircraft'],contextual:true,icon:'rocket',art:'hud_rockets',givesWayTo:'winch'},
  // An equipped helicopter uses the turret stick to wind and Fire to release.
  {label:'Winch',code:'ControlLeft',className:'winch',modes:['aircraft'],icon:'winch',slot:'rocket',carGun:true,contextual:true,driver:true},
 ];
@@ -276,6 +279,16 @@ const CONTEXT:readonly {action:string;label:string;code:string;name?:string;widg
  // The arrows are the pad's d-pad, which a minigame reads too (scriptButtons).
  {action:'MENU_UP',label:'▲',code:'MenuUp',name:'Up'},{action:'MENU_DOWN',label:'▼',code:'MenuDown',name:'Down'},
  {action:'MENU_LEFT',label:'◀',code:'MenuLeft',name:'Left'},{action:'MENU_RIGHT',label:'▶',code:'MenuRight',name:'Right'},
+ {action:'CASINO_LESS',label:'Bet −',code:'CasinoLess',name:'Decrease wager'},
+ {action:'CASINO_MORE',label:'Bet +',code:'CasinoMore',name:'Increase wager'},
+ {action:'CASINO_EXIT',label:'Exit',code:'CasinoBack'},
+ {action:'CASINO_DEAL',label:'Deal',code:'CasinoSelect'},
+ {action:'CASINO_SPIN',label:'Spin',code:'CasinoSelect'},
+ {action:'CASINO_HIT',label:'Hit',code:'CasinoLess'},
+ {action:'CASINO_STAND',label:'Stand',code:'CasinoSelect'},
+ {action:'CASINO_DOUBLE',label:'Double',code:'CasinoMore'},
+ {action:'CASINO_SPLIT',label:'Split',code:'CasinoSplit'},
+ {action:'CASINO_CONTINUE',label:'Continue',code:'CasinoSelect'},
  // Select and Back are the port's STORE_ACCEPT and STORE_CANCEL, large under the right thumb, the rest of the buttons
  // giving way while the menu is up (the script holds the player still).
  // A dance or another rhythm game reading the left stick while the script holds CJ: the port's RHYTHM_UP, _DOWN, _LEFT
@@ -353,7 +366,7 @@ export class TouchControls {
    if(spec.code==='KeyC')this.crouchButton=button;
    if(spec.art){button.innerHTML=touchWidgetArtHtml(spec.art);button.classList.add('art');}else if(spec.icon)button.innerHTML=touchIconSvg(spec.icon);else button.textContent=spec.label;
    if(spec.carGun){this.carGunButton(spec,button,options);pad.append(button);this.buttons.push({spec,element:button});continue;}
-   if(spec.swipeBack){this.swipeButton(spec,spec.swipeBack,button,options);pad.append(button);this.buttons.push({spec,element:button});continue;}
+   if(spec.swipeBack||spec.onRelease){this.releaseAction(spec,button,options);pad.append(button);this.buttons.push({spec,element:button});continue;}
    button.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();capture(button,e.pointerId);
     if(this.editing){this.drag(e,spec,button);return;}
     this.buzz();if(spec.toggle){if(this.latched.has(spec.code)){this.latched.delete(spec.code);input.release(spec.code);button.classList.remove('on');}else{this.latched.add(spec.code);input.hold(spec.code);button.classList.add('on');}return;}
@@ -380,7 +393,11 @@ export class TouchControls {
   // the follow camera's distance on foot and the car camera's zoom at the wheel.
   {const button=this.cameraButton;button.type='button';button.className='touch-button small camera';button.setAttribute('aria-label','Camera view');
    button.innerHTML=touchWidgetArtHtml('cam-toggle');button.classList.add('art');
-   button.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();this.buzz();input.tap('KeyV');},options);top.append(button);}
+   button.addEventListener('pointerdown',e=>{
+    e.preventDefault();e.stopPropagation();this.buzz();
+    // CRANE2 reads Select on the next script tick, even for a quick tap.
+    input.hold('KeyV');input.releaseAfterFrame('KeyV','touch',button);
+   },options);top.append(button);}
   // A phone held upright squeezes the HUD, which is laid out for a sideways screen: until it is turned, a card asks for
   // that (the game holds underneath, as switching apps holds it). Play anyway keeps it upright for the rest of the visit
   // and plays on.
@@ -497,7 +514,11 @@ export class TouchControls {
    tripSkip.addEventListener('touchstart',e=>{if(e.cancelable)e.preventDefault();},{...options,passive:false});}
   // Keep input relative to the actual touch. CSS moves only the drawn ring
   // inward near a screen edge, so touching the corner is still neutral.
-  stickZone.addEventListener('pointerdown',e=>{if(this.stickPointer!==undefined)return;e.preventDefault();capture(stickZone,e.pointerId);
+  // On a tablet with a keyboard, let mouse presses reach the same handlers
+  // as the canvas. A finger still owns its drag, stick or pinch gesture.
+  const mouseSurface=()=>this.keyboard&&(this.mode==='foot'||this.mode==='scope');
+  for(const surface of [look,stickZone])input.bindMouseSurface(surface,options.signal,mouseSurface);
+  stickZone.addEventListener('pointerdown',e=>{if(this.stickPointer!==undefined||e.pointerType==='mouse'&&mouseSurface())return;e.preventDefault();capture(stickZone,e.pointerId);
    this.stickPointer=e.pointerId;this.stickOrigin={x:e.clientX,y:e.clientY};const r=stickZone.getBoundingClientRect();
    this.stickBase.style.setProperty('--stick-x',`${e.clientX-r.left}px`);
    this.stickBase.style.setProperty('--stick-y',`${e.clientY-r.top}px`);
@@ -510,6 +531,7 @@ export class TouchControls {
   // do (its help: "Pinching your fingers on the screen away from each other zooms in"); one lifted, the other looks on.
   const spread=(a:number,b:number)=>{const p=this.lookFingers.get(a),q=this.lookFingers.get(b);return p&&q?Math.hypot(p.x-q.x,p.y-q.y):0;};
   look.addEventListener('pointerdown',e=>{
+   if(e.pointerType==='mouse'&&mouseSurface())return;
    if(this.lookPointer===undefined){e.preventDefault();capture(look,e.pointerId);this.lookPointer=e.pointerId;this.lookLast={x:e.clientX,y:e.clientY};this.lookFingers.set(e.pointerId,{x:e.clientX,y:e.clientY});}
    else if(this.mode==='scope'&&!this.pinch&&e.pointerId!==this.lookPointer){e.preventDefault();capture(look,e.pointerId);this.lookFingers.set(e.pointerId,{x:e.clientX,y:e.clientY});
     this.pinch={a:this.lookPointer,b:e.pointerId,spread:spread(this.lookPointer,e.pointerId)};}},options);
@@ -622,6 +644,9 @@ export class TouchControls {
   button.addEventListener('pointermove',e=>{if(e.pointerId!==finger?.id)return;
    const dx=e.clientX-finger.x,dy=e.clientY-finger.y,reach=Math.max(24,button.getBoundingClientRect().width);
    if(!finger.moved&&Math.hypot(dx,dy)<8)return;finger.moved=true;
+   // The winch's two touch directions request full winding speed (Android
+   // 0x4b87d8–880c). A vertical drag within the button already counts.
+   if(spec.className==='winch'){stick(0,Math.abs(dy)>=8?Math.sign(dy):0);return;}
    const clamp=(v:number)=>Math.max(-1,Math.min(1,v/reach));stick(clamp(dx),clamp(dy));},options);
   const up=(e:PointerEvent)=>{if(e.pointerId!==finger?.id)return;const canceled=e.type!=='pointerup',tapped=!finger.moved&&!canceled;finger=undefined;button.classList.remove('on');stick(0,0,canceled);
    if(tapped){this.input.hold(spec.code);this.input.releaseAfterFrame(spec.code,'touch',button);}};
@@ -629,9 +654,8 @@ export class TouchControls {
   this.cancelSticks.set(button,()=>{if(finger){finger=undefined;button.classList.remove('on');stick(0,0,true);}});
  }
  private readonly cancelSticks=new Map<HTMLButtonElement,()=>void>();
- /** A button swiped either way (the Radio): a tap or a swipe to the right presses `code` for a frame, one to the left
-  * past a third of the button's width `back`; decided as the finger lifts. Adjusting, it is dragged like the rest. */
- private swipeButton(spec:ButtonSpec,back:string,button:HTMLButtonElement,options:AddEventListenerOptions){
+ /** Android TRAINS reads widget 42 on release. Radio also decides on release, with a left swipe tuning back. */
+ private releaseAction(spec:ButtonSpec,button:HTMLButtonElement,options:AddEventListenerOptions){
   const fingers=new Map<number,{x:number;y:number}>();
   this.swipeCancels.set(button,()=>{fingers.clear();button.classList.remove('on');});
   button.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();capture(button,e.pointerId);
@@ -640,7 +664,7 @@ export class TouchControls {
   const up=(e:PointerEvent)=>{const from=fingers.get(e.pointerId);if(!from)return;fingers.delete(e.pointerId);if(!fingers.size)button.classList.remove('on');
    if(e.type!=='pointerup'||button.hidden||this.element.hidden||this.keyboard)return;
    const dx=e.clientX-from.x,dy=e.clientY-from.y,reach=Math.max(16,button.getBoundingClientRect().width/3);
-   const code=dx<=-reach&&Math.abs(dx)>Math.abs(dy)?back:spec.code;this.input.hold(code);this.input.releaseAfterFrame(code,'touch',button);};
+   const code=spec.swipeBack&&dx<=-reach&&Math.abs(dx)>Math.abs(dy)?spec.swipeBack:spec.code;this.input.hold(code);this.input.releaseAfterFrame(code,'touch',button);};
   for(const type of POINTER_END)button.addEventListener(type,up,options);
  }
  /** A held finger moved: over another slide button showing now, the press moves to it (the old one let go unless another
@@ -666,14 +690,15 @@ export class TouchControls {
   this.apply(next);this.changeSettings(next);
  }
  private passenger=false;
+ private coach?:'waiting'|'next';
  /** In a passenger seat (a ride in a mission): the driver's pedals, wheel and horn go, and the tilt steers nothing. */
- setPassenger(passenger:boolean){
-  if(passenger===this.passenger)return;
-  this.passenger=passenger;this.showButtons();this.steer();
+ setPassenger(passenger:boolean,coach?:'waiting'|'next'){
+  if(passenger===this.passenger&&coach===this.coach)return;
+  this.passenger=passenger;this.coach=coach;this.showButtons();this.steer();
  }
  /** The enter widget's art (its class's update, arm64 0x1004afd8c): the vehicle beside or under the player, or the
   * jetpack to take off (enterWidgetArt). */
- setEnterArt(art:TouchWidgetArt,vehicleName?:string,carry?:'Pick up'|'Put down'){
+ setEnterArt(art:TouchWidgetArt,vehicleName?:string,carry?:'Pick up'|'Put down'|'Load'){
   const button=this.buttons.find(b=>b.spec.className==='enter')?.element;
   if(!button)return;
   // Two cars can use identical art. Keep the action name stable and identify the selected vehicle separately.
@@ -705,8 +730,13 @@ export class TouchControls {
  private courseChoice=false;
  private showButtons(){
   const mode=this.mode??'foot';
-  const activity=mode==='vehicle'?this.element.dataset.activity:undefined;
+  const activity=mode==='vehicle'||this.element.dataset.activity==='casino'?this.element.dataset.activity:undefined;
   const scriptButtons=!!activity||this.element.dataset.menu==='on'||this.element.dataset.rhythm==='on';
+  const coach=mode==='vehicle'&&!this.editing&&this.coach;
+  if(!!coach!==this.stickZone.hidden){
+   if(coach)this.releaseStick();
+   this.stickZone.hidden=!!coach;
+  }
   const hideChoice=mode!=='vehicle'||this.passenger||scriptButtons||this.settings.steeringChosen||!!this.editing;
   if(this.steeringPopup.hidden!==hideChoice){
    this.steeringPopup.hidden=hideChoice;
@@ -725,7 +755,8 @@ export class TouchControls {
    if(this.editing){element.hidden=(spec.modes?!spec.modes.includes(mode):mode==='cutscene')||!!spec.steering&&spec.steering!==this.settings.steering||!!spec.carGun||!!spec.slot;continue;}
    const hidden=activity==='wager'?!['Jump','Fire','Sprint','Pause'].includes(spec.label):
     activity==='lowrider'?!['enter','hydraulics','pause'].includes(spec.className):
-    scriptButtons||(spec.modes?!spec.modes.includes(mode):mode==='cutscene')||!!spec.contextual&&!this.offered.has(spec.className)||!!spec.steering&&spec.steering!==this.settings.steering||!!spec.driver&&this.passenger||!!spec.givesWayTo&&this.offered.has(spec.givesWayTo);
+    scriptButtons||(spec.className==='next-station'?coach!=='next':!!coach&&spec.className!=='enter')||
+    (spec.modes?!spec.modes.includes(mode):mode==='cutscene')||!!spec.contextual&&!this.offered.has(spec.className)||!!spec.steering&&spec.steering!==this.settings.steering||!!spec.driver&&this.passenger||!!spec.givesWayTo&&this.offered.has(spec.givesWayTo);
    if(element.hidden===hidden)continue;element.hidden=hidden;
    if(hidden){
     if(spec.carGun)this.cancelSticks.get(element)?.();
@@ -735,7 +766,7 @@ export class TouchControls {
   }
  }
  /** The pad actions the help box and prompt name now: their context buttons show, the rest hide (let go if held). */
- setPrompts(actions:Iterable<string>,activity?:'wager'|'lowrider',directionMenu=false){
+ setPrompts(actions:Iterable<string>,activity?:'wager'|'lowrider'|'casino',directionMenu=false){
   const asked=new Set(actions);
   this.courseChoice=directionMenu;
   this.grabOffered=asked.has('GRAB')&&!activity;
@@ -757,7 +788,12 @@ export class TouchControls {
   }
   if(menuChanged||rhythmChanged||changed){this.showButtons();this.steer();}
   for(const {action,element} of this.context){
-   const hidden=!!activity||!asked.has(action)||this.passenger&&action==='TOGGLE_SUBMISSIONS';
+   if(action==='TOGGLE_SUBMISSIONS'){
+    const label=asked.has('CANCEL_SUBMISSION')?'Cancel':'Mission';
+    if(element.textContent!==label)element.textContent=label;
+   }
+   const hidden=!!activity&&activity!=='casino'||!asked.has(action)||this.passenger&&action==='TOGGLE_SUBMISSIONS'||
+    !!this.coach&&(action==='VEHICLE_LOOKLEFT'||action==='VEHICLE_LOOKRIGHT');
    if(element.hidden===hidden)continue;element.hidden=hidden;
    if(hidden)this.releaseElement(element);
   }

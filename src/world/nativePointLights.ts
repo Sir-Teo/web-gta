@@ -60,6 +60,22 @@ export class NativePointLights{
   this.lights.push(light);
  }
 
+ /** Android 0x5de35c–3a4 adds to CPhysical +0x18c before testing the
+  * spotlight cone or selecting shader slots. The input is native XYZ. */
+ playerLightAt(position:Point){
+  let total=0;
+  for(let i=0;i<this.lights.length;i++){
+   const {kind,position:p,radius,color}=this.lights[i];
+   if(kind==='dark')continue;
+   const dx=f(p[0]-position.x),dy=f(p[1]-position.y),dz=f(p[2]-position.z);
+   const distance=f(Math.sqrt(f(dz*dz+f(dx*dx+f(dy*dy)))));
+   if(distance>=radius)continue;
+   const amount=f(1-f(distance/radius));
+   for(let c=0;c<3;c++)total=f(total+f(f(amount*f(color[c]*this.fades[i]))*f(1/3)));
+  }
+  return total;
+ }
+
  /** GenerateLightsAffectingObject at 0x100383978 uses square falloff in iOS.
   * AddAnExtraDirectionalLight at 0x10039d8b0 replaces the weakest RGB peak. Returns the normal-lighting factor. */
  sample(position:Point,out:NativeExtraLightState,owner?:object){

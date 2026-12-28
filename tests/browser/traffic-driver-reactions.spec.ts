@@ -167,6 +167,19 @@ for(const mode of ['empty','locked','occupied','lockedPullout','reclaim','pullAw
   while(!car.canStepOut()&&g.gameTimeMs()-start<3000)await new Promise(requestAnimationFrame);
   if(!car.canStepOut())throw new Error('Escape car is still moving');
   Object.assign(p,{collisionWait:undefined,order:undefined,mission:false,pedType:'CRIMINAL',health:73,armour:11});
+  if(mode==='empty'){
+   // Stage a prior wound alongside the retained health. Leave the driver
+   // unqueried so both body swaps follow the ambient population path.
+   p.lastWeaponDamage=22;p.lastDamagedBy={player:true};
+   const m=g.missionForProfiling(),ref=m.world.scriptPedCarried(p).driveScan;
+   g.escapeDamage=()=>{
+    const body=ref.body;
+    return {driver:body.car===car&&body.seat==='driver',foot:crowd.hasPed(body)&&body.id===p.id,
+     unqueried:m.peds.handleOf(body)===undefined,same:m.world.scriptPedCarried(body).driveScan===ref,
+     weapon:m.world.scriptPedLastWeaponDamage(body),player:m.world.scriptPedLastDamagedBy(body)?.player===true};
+   };
+   g.escapeBefore=g.escapeDamage();
+  }
   // The flee task needs its threat over 20 m away. Beyond 25 m a newly
   // staged off-screen pedestrian can be culled before their first step.
   const scale=22/Math.hypot(at.x-x,at.z-z),px=x+(at.x-x)*scale,pz=z+(at.z-z)*scale;
@@ -182,7 +195,7 @@ for(const mode of ['empty','locked','occupied','lockedPullout','reclaim','pullAw
   const moving=traffic.takeEscapeDriver(car,keep);
   car.car.body.setLinvel(velocity,true);
   const entry=g.carEntry(),realDoorCheck=entry.isSeatDoorInUse.bind(entry);
-  const probe=g.escapeProbe={car,p,at,doorBusy:true,waited:false,victimId:undefined as number|undefined,wanted:g.state().wanted.level};
+  const probe=g.escapeProbe={car,p,at,doorBusy:true,waited:false,heldDrift:0,victimId:undefined as number|undefined,wanted:g.state().wanted.level};
   if(occupied){
    if(!old)throw new Error('Traffic victim model could not be staged');
    Object.assign(old,{health:58,armour:9});
@@ -207,7 +220,25 @@ for(const mode of ['empty','locked','occupied','lockedPullout','reclaim','pullAw
    traffic.beforeStep=(...args:any[])=>{
     step(...args);
     const hold=traffic.drivers.includes(victim)||mode==='reclaim'&&traffic.escapeDriverInSeat(car)?.id===p.id;
-    if(hold&&!car.driverOut)car.autopilot={steering:0,throttle:0,brake:1,handbrake:true};
+    if(hold&&!car.driverOut){
+     // A pad brake becomes reverse at low speed. Use traffic's actual brake
+     // pedals to keep the driver door still through both approaches.
+     car.autopilot={steering:0,throttle:0,brake:1,handbrake:true,native:{steerAngle:0,gas:0,brake:1,handbrake:true}};
+     const q=car.car.body.translation();
+     probe.heldDrift=Math.max(probe.heldDrift,Math.hypot(q.x-at.x,q.z-at.z));
+    }
+    // The victim can start fleeing the accelerating car just 50 game ms
+    // after standing. Capture all fields together on the first response
+    // tick with the thief in the seat, before another event replaces it.
+    if(mode==='occupied'&&!g.escapeProbe.response&&traffic.escapeDriverInSeat(car)?.id===p.id){
+     const foot=crowd.people.find((ped:any)=>ped.id===old.id);
+     if(foot?.stealBack){
+      const jacker=foot.stealBack.jacker(),seat=car.car.body.translation();
+      g.escapeProbe.response={health:foot.health,armour:foot.armour,lastCar:foot.lastVehicle===car,
+       starsUnchanged:g.state().wanted.level===probe.wanted,
+       facesNpc:!!jacker&&Math.hypot(jacker.x-seat.x,jacker.y-seat.y,jacker.z-seat.z)<.01};
+     }
+    }
    };
   }
   const board=crowd.boardFleeDriver;
@@ -299,6 +330,7 @@ for(const mode of ['empty','locked','occupied','lockedPullout','reclaim','pullAw
      droveAway:Math.hypot(q.x-at.x,q.z-at.z)>3,starsUnchanged:g.state().wanted.level===wanted};
    // Eleven seconds of the game's clock, which a slow renderer stretches: 26 were measured at four frames a second.
    },staged),{timeout:50000}).toEqual({reclaimed:true,thiefOut:true,droveAway:true,starsUnchanged:true});
+   expect(await page.evaluate(()=>(window as any).__game.escapeProbe.heldDrift)).toBeLessThan(.1);
    return;
   }
  await expect.poll(()=>page.evaluate(({id,handle})=>{
@@ -307,30 +339,34 @@ for(const mode of ['empty','locked','occupied','lockedPullout','reclaim','pullAw
    id:d.escapeDriver?.id,wanted:d.escapeDriver?.wantedByPolice,health:d.health,armour:d.armour,speed:d.cruiseSpeed})),
    playerOwns:car.occupied,doorFree:!g.carEntry().isSeatDoorInUse(car,'driver'),doorClosed:closedAtBoard};
  },staged),{timeout:10000}).toEqual({foot:false,drivers:[{id:staged.id,wanted:true,health:73,armour:11,speed:40}],playerOwns:false,doorFree:true,doorClosed:true});
- // The ejected driver can stop facing the NPC as soon as the car pulls
- // away. Watch the response from boarding, alongside the departure.
  await Promise.all([
   expect.poll(()=>page.evaluate(()=>{
    const {car,at}=(window as any).__game.escapeProbe,p=car.car.body.translation();
    return Math.hypot(p.x-at.x,p.z-at.z);
   }),{timeout:10000}).toBeGreaterThan(3),
-  mode==='occupied'&&expect.poll(()=>page.evaluate(victimId=>{
-   const g=(window as any).__game,{car,wanted}=g.escapeProbe;
-   const victim=g.pedestrians().people.find((foot:any)=>foot.id===victimId);
-   const jacker=victim?.stealBack?.jacker(),seat=car.car.body.translation();
-   return victim&&{health:victim.health,armour:victim.armour,lastCar:victim.lastVehicle===car,starsUnchanged:g.state().wanted.level===wanted,
-    facesNpc:!!jacker&&Math.hypot(jacker.x-seat.x,jacker.y-seat.y,jacker.z-seat.z)<.01};
-  },staged.victimId),{timeout:8000,intervals:[50,100]}).toEqual({health:58,armour:9,lastCar:true,starsUnchanged:true,facesNpc:true}),
+  mode==='occupied'&&expect.poll(()=>page.evaluate(()=>(window as any).__game.escapeProbe.response),
+   {timeout:8000}).toEqual({health:58,armour:9,lastCar:true,starsUnchanged:true,facesNpc:true}),
  ]);
- await page.evaluate(()=>{
+ const aboard=await page.evaluate(()=>{
   const g=(window as any).__game,{car}=g.escapeProbe;
+  const seated=g.escapeDamage?.();
   g.traffic().onLeaveCarAndFlee(car);
+  return seated;
  });
  await expect.poll(()=>page.evaluate(id=>{
   const g=(window as any).__game,{car}=g.escapeProbe;
   const p=g.pedestrians().people.find((foot:any)=>foot.id===id);
   return p&&{health:p.health,armour:p.armour,wanted:p.wantedByPolice,out:car.driverOut,lastCar:p.lastVehicle===car};
  },staged.id),{timeout:12000}).toEqual({health:73,armour:11,wanted:true,out:true,lastCar:true});
+ if(mode==='empty'){
+  const damage=await page.evaluate(()=>{
+   const g=(window as any).__game;
+   return {before:g.escapeBefore,after:g.escapeDamage()};
+  });
+  console.log(JSON.stringify({...damage,aboard}));
+  const foot={driver:false,foot:true,unqueried:true,same:true,weapon:22,player:true};
+  expect({...damage,aboard}).toEqual({before:foot,aboard:{...foot,driver:true,foot:false},after:foot});
+ }
 });
 
 test('a rammed driver who draws the kill task drives at CJ, and flees the scene instead while CJ is on a mission',async({page})=>{

@@ -1,6 +1,7 @@
 import {expect,test} from 'vitest';
-import {chaseRoadContinuation,findRuralChaseRoute,findTrafficRoute,trafficLinks} from '../src/simulation/trafficRoute';
-import type {PathNode,PathArea} from '../src/assets/pathNodes';
+import {chaseRoadContinuation,findCoordinateTrafficJoin,findRuralChaseRoute,findTrafficRoute,trafficLinks} from '../src/simulation/trafficRoute';
+import {readPathNodes,type PathNode,type PathArea} from '../src/assets/pathNodes';
+import {publishedArchiveEntry} from './publishedArchiveEntry';
 const node=(id:number,x:number):PathNode=>({address:{area:0,node:id},position:[x,0,0],kind:'vehicle',baseLink:id,linkCount:1,width:5,floodFill:0,flags:0,deadEnd:false,switchedOff:false,switchedOffOriginal:false,water:false,dontWander:false,spawnProbability:15,behaviour:0});
 function graph(){
  const nodes=[node(0,0),node(1,20)];
@@ -27,6 +28,40 @@ test('opposing traffic uses separate right-hand lanes and respects one-way permi
  area.navigation[0].oppositeLanes=0;
  expect(trafficLinks(areas,area.nodes[0])[0].start.z).toBeCloseTo(0);
  expect(trafficLinks(areas,area.nodes[1])).toEqual([]);
+});
+test.each([0,2,99])('073B checks the reverse search slot for predecessor 2, with anchor %i',anchor=>{
+ const {areas,nodes}=fork(30,10),area=areas.get(0)!;
+ area.nodeBounds=[{min:[0,0,0],max:[40,30,0]}];
+ const start={x:0,y:0,z:0},goal={x:40,y:0,z:0};
+ // Mark only the 3→2 search slot as lacking forward lanes. The longer detour via
+ // 1 is closed to ambient traffic but remains available for scripted driving.
+ area.navigation.push({...area.navigation[0],attachedTo:{area:0,node:anchor},sameLanes:anchor===2?0:1,oppositeLanes:anchor===2?1:0});
+ area.navigationLinks[7]={area:0,node:1};
+ nodes[1].switchedOff=nodes[1].dontWander=true;
+ const join=(restricted:boolean)=>findCoordinateTrafficJoin(areas,start,goal,7,restricted)?.route.map(link=>link.to.address.node);
+ expect(join(false)).toEqual([2,3]);
+ expect(join(true)).toEqual([1,3]);
+ expect(findTrafficRoute(areas,nodes[0],goal)?.map(link=>link.to.address.node)).toEqual([2,3]);
+ expect(join(false)).toEqual([2,3]);
+});
+test('073B disallows a one-way route in only the opposing direction',()=>{
+ const areas=graph(),area=areas.get(0)!,start={x:0,y:0,z:0},end={x:20,y:0,z:0};
+ area.navigation[0].sameLanes=0;
+ expect(findCoordinateTrafficJoin(areas,end,start,7,true)).toBeUndefined();
+ expect(findCoordinateTrafficJoin(areas,start,end,7,true)?.route[0].to).toBe(area.nodes[1]);
+});
+test('073B permits the southbound HEIST4 Packer leg on the published freeway',async()=>{
+ const areas=new Map<number,PathArea>();
+ for(const area of [47,55])areas.set(area,readPathNodes(await publishedArchiveEntry('nodes'+area+'.dat'),area));
+ const start={x:2711.326,y:1567.045,z:6.2},goal={x:2710.623,y:1397.883,z:6};
+ const join=findCoordinateTrafficJoin(areas,start,goal,7,true)!;
+ expect(join.link.to.address).toEqual({area:55,node:325});
+ expect(join.route.map(l=>l.to.address.node)).toEqual([324,323,322,421,420,408,412]);
+ // From 325 the slot anchored at 324 uses bits 0–2. The reverse search
+ // from 325 towards predecessor 324 would select bits 3–5 and reject.
+ const lane=join.route[0].navigation;
+ expect(lane.attachedTo).toEqual({area:55,node:324});
+ expect(lane.flags&63).toBe(2);
 });
 test('missing navigation, water, closures and pedestrian links never become traffic routes',()=>{
  const areas=graph(),area=areas.get(0)!;

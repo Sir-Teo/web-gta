@@ -95,8 +95,13 @@ test('a helicopter levels itself, pitches nose up and rolls with its inputs, and
  expect(spin({},{right:r,up:u})[1]).toBeCloseTo(-.004*Math.sin(.1)*Math.cos(.1),5);
 });
 
-test('the rotor spins up 0.001 a frame (0.003 for RC) to 0.22 and winds down 0.00055 a step; hovering brakes the drift',()=>{
- expect(stepHeliRotor(0,true,false,1,1)).toBeCloseTo(.001,9);expect(stepHeliRotor(0,true,true,1,1)).toBeCloseTo(.003,9);expect(stepHeliRotor(.2199,true,false,1,1)).toBe(.22);
+test('the rotor checks its cap before each frame and winds down 0.00055 a step; hovering brakes the drift',()=>{
+ expect(stepHeliRotor(0,true,false,1,1)).toBe(Math.fround(.001));
+ expect(stepHeliRotor(0,true,true,1,1)).toBe(Math.fround(.003));
+ expect(stepHeliRotor(.2199,true,false,1,1)).toBe(.22089999914169312);
+ expect(stepHeliRotor(.22,true,true,1,1)).toBe(.22);
+ expect(stepHeliRotor(0,true,true,74,1)).toBe(.22200016677379608);
+ expect(stepHeliRotor(0,true,false,220,1)).toBe(.2200002670288086);
  expect(stepHeliRotor(.1,false,false,1,2)).toBeCloseTo(.1-.0011,9);expect(stepHeliRotor(.0001,false,false,1,1)).toBe(0);
  const hover=heliHoverInputs(body({moveSpeed:[.1,.2,0]}),sparrow);
  expect(hover.yaw).toBe(0);expect(hover.pitch).toBeCloseTo(.4,6);expect(hover.roll).toBeCloseTo(.2,6);

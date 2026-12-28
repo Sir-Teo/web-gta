@@ -32,11 +32,17 @@ Two more visits used keyboard input from the interior entrance. Both meals cost 
 
 ## A07 · Valid low-cash passes reported as failures
 
-For the first haircut, BARBER adds $52 when the player starts with less than $50. JFUD checks again after the haircut. During the tutorial it adds $2 if the balance is below $2. The old sweep omitted the second allowance and expected negative cash. The [balance helper](../../../tests/browser/missionBot.ts#L1-L5) and [boundary tests](../../../tests/mission-sweep-balance.test.ts) now include both steps. Gameplay debits and rewards are unchanged.
+The recorded $51 visit above used the original PC shop amounts. The sweep had missed the separate meal allowance and expected negative cash. Both [the sweep](../../../tests/browser/missionBot.ts#L1-L5) and [boundary tests](../../../tests/mission-sweep-balance.test.ts) now follow the two Android balance checks.
 
-| Starting cash | $0 | $49 | $50 | $51 | $52 | $350 |
-|---|---:|---:|---:|---:|---:|---:|
-| After $50 haircut and $2 meal | $0 | $49 | $0 | $1 | $0 | $298 |
+### Android tutorial allowances
+
+The 2.11.311 BARB script at +3134 and +3149 adds $150 when cash is below $150 and the first haircut is still available. JFUD at +1751 and +1765 checks cash again after the haircut and adds $10 below $10 during the tutorial. Each award is added in full. Both retain the original story gates. The [streamed script adapter](../../../src/engine/androidMissionOrders.ts) recognizes the two published scripts by size and fingerprint and changes the comparison and award operands. [Tests](../../../tests/android-junk-food.test.ts) also exercise inactive flags and unrelated script revisions. Item prices and spending stats are unchanged.
+
+| Starting cash | $0 | $49 | $50 | $51 | $52 | $149 | $150 | $350 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| After a $50 haircut and $2 meal | $98 | $147 | $148 | $149 | $150 | $247 | $98 | $298 |
+
+The [Chromium shop checks](../../../tests/browser/shop-aid.spec.ts) stage the tutorial gates in a fresh campaign and verify the actual order of the checkpoint, award and purchase. At Reece's, $149 is saved before the grant, so Resume returns to the menu with $299. An Afro costs $150. At Cluckin’ Bell, $9 becomes $19 before the checkpoint and stays $19 on Resume. The $2 meal leaves $17. Starting with $10 leaves $8 after the meal.
 
 ## Reproduction
 

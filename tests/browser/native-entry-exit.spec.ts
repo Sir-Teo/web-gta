@@ -2,13 +2,15 @@ import {walkKeys} from './introTutorial';
 import {test,expect,type Page} from '@playwright/test';
 import {readFileSync} from 'node:fs';
 import {endStoryMission,prepareGymVisitor} from './freeRoam';
-import {captureTerrainDeadlines,deadlineActive,expireDeadline,holdTerrainDependencies,installTerrainReplyGate} from './terrainReplyGate';
+import {captureTerrainDeadlines,deadlineActive,expireDeadline,holdTerrainDependencies,installTerrainReplyGate,omitInteriorArchive} from './terrainReplyGate';
 
 /** Interiors stream from MODELS\GTA_INT.IMG, published beside gta3.img only when the world manifest lists it. */
 const interiorsPublished=(JSON.parse(readFileSync('public/play/world/manifest.json','utf8')).archives??[]).some((a:{name:string})=>a.name==='gta_int.img');
 const state=(page:Page)=>page.evaluate(()=>(window as any).__game.state());
 async function atCarlsDoor(page:Page,path='/'){
- await page.goto(path);await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await page.goto(path);
+ const buttons=path==='/?campaign'?['Start Game','New Game','Start new game']:['Explore San Andreas'];
+ for(const name of buttons)await page.getByRole('button',{name,exact:true}).click({timeout:90000});
  await expect.poll(async()=>(await state(page)).entryExits?.count,{timeout:90000}).toBe(376);
  // INTRO would take CJ off to the alley part way through the walk.
  await endStoryMission(page);
@@ -207,11 +209,15 @@ test('a stalled entrance installation returns to the street and the door can be 
  expect(errors).toEqual([]);
 });
 
-test('a door into an interior that cannot stream stays shut',async({page})=>{
- test.skip(interiorsPublished,'Interiors are published.');test.setTimeout(240000);
+test('a door into an interior that cannot stream stays shut',async({page,context})=>{
+ test.setTimeout(240000);
+ await omitInteriorArchive(context);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
- await atCarlsDoor(page);await page.waitForTimeout(2000);
- const s=await state(page);expect(s.entryExits).toMatchObject({state:0,active:null,loading:false});expect(s.lighting.area).toBe(0);expect(s.fadeAlpha).toBe(0);
+ await atCarlsDoor(page,'/?campaign');
+ const start=await page.evaluate(()=>(window as any).__game.gameTimeMs());
+ await page.waitForFunction(t=>(window as any).__game.gameTimeMs()>=t+2000,start);
+ const s=await state(page);expect(s.entryExits).toMatchObject({state:0,active:null,loading:false,stack:[]});expect(s.lighting.area).toBe(0);expect(s.fadeAlpha).toBe(0);
+ expect(await page.evaluate(()=>localStorage.getItem('web-gta.progress.v1.slot9'))).toBeNull();
  expect(errors).toEqual([]);
 });
 
@@ -395,7 +401,9 @@ test('Ganton gym places an eligible civilian and clears interior pedestrians whe
  await expect.poll(async()=>(await state(page)).lighting.area,{timeout:30000}).toBe(5);
  const gymPeds=()=>page.evaluate(()=>(window as any).__game.pedestrians().people
   .filter((ped:any)=>ped.areaCode===5&&!ped.mission).map((ped:any)=>({id:ped.id,maker:ped.decisionMaker,type:ped.pedType,height:ped.actor.player.position.y})));
- await expect.poll(async()=>(await gymPeds()).length,{timeout:10000}).toBe(1);
+ // Both versions of gen_int3.ipl give GYM1 two visitors. The roster
+ // permits the same model to fill more than one vacancy.
+ await expect.poll(async()=>(await gymPeds()).length,{timeout:10000}).toBe(2);
  const spawned=await gymPeds();
  expect(spawned.every((p:any)=>p.maker===7&&/^CIV(MALE|FEMALE)$/.test(p.type)&&p.height>900)).toBe(true);
  const jogger=await page.evaluate(async()=>{

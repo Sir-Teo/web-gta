@@ -34,6 +34,16 @@ test('stay-in-place sitters skip the sit-down and keep the duration rolled befor
   step(37.5);expect(played.map(a=>a[0])).toEqual(['seat_idle','seat_up']);
  }finally{random.mockRestore();}
 });
+test('the last roll in bucket 40 takes the timed seat, and bucket 41 consumes no second draw',()=>{
+ const random=vi.spyOn(Math,'random').mockReturnValueOnce(26869/65536).mockReturnValueOnce(9143/65536)
+  .mockReturnValueOnce(26870/65536);
+ try{
+  // 9143/65536 × 45000 rounds up to 6278 at float32 precision.
+  expect(seated().p.attract.idleSeconds).toBe(21.278);
+  expect(seated().p.attract.idleSeconds).toBe(9999.999);
+  expect(random).toHaveBeenCalledTimes(3);
+ }finally{random.mockRestore();}
+});
 test('the idle ends with the stand-up clip, after which the ped leaves',()=>{
  const {p,played,left,step}=seated();
  step(.2);step(1.3);p.attract.until=1;// a finite idle
@@ -47,15 +57,48 @@ test('seated glances choose the nearest scanned ped only when far enough forward
  const p=sitter as typeof sitter&{lookTarget?:unknown;lookAt?:unknown;look?:unknown};
  const draw=(values:number[])=>()=>{const value=values.shift();if(value===undefined)throw new Error('Unexpected random draw');return value;};
  const glance=(...values:number[])=>proto.trySeatLook.call({clock:1},p,draw(values));
- glance(.05);
+ glance(3277/65536);
  expect(p.look).toBeUndefined();
- glance(.04,.5,.24);
+ glance(3276/65536,.5,.24);
  expect(p.lookTarget).toBe(p.pedScanner.entities[0]);
- expect(p.look).toMatchObject({endTime:5000,blendMs:750});
+ expect(p.look).toMatchObject({endTime:6500,blendMs:750});
  p.pedScanner.entities[0].actor.player.position.z=3.1;
- glance(.04,.5,.24,.5,.75);
+ // The dot test fails before the 25% choice. The next two draws
+ // are for the world point ahead, with no extra target roll.
+ glance(.04,.5,.5,.75);
  expect(p.lookTarget).toBeUndefined();
  expect(p.lookAt).toEqual({x:-1,y:3,z:6});
+});
+test('a seated glance follows the head in the first slot and leaves a deleted slot empty',()=>{
+ const p:any={actor:{player:{position:{x:0,y:0,z:0},heading:0}},pedScanner:{entities:[undefined,{actor:{player:{position:{x:0,y:0,z:1}}}}]}};
+ let head:{x:number;y:number;z:number}|undefined={x:1,y:2,z:2};
+ const world={clock:0,closestScanTarget:()=>head&&{position:head,head:()=>head}};
+ const draw=vi.fn().mockReturnValueOnce(0).mockReturnValueOnce(65535/65536).mockReturnValue(0);
+ proto.trySeatLook.call(world,p,draw);
+ expect(p.look.endTime).toBe(7999);
+ expect(p.trackedLook.position()).toEqual(head);
+ head={x:2,y:3,z:4};
+ expect(p.trackedLook.position()).toEqual(head);
+ head=undefined;
+ expect(p.trackedLook.position()).toBeUndefined();
+ proto.trySeatLook.call(world,p,()=>0);
+ expect(p.trackedLook).toBeUndefined();
+ expect(p.lookAt).toEqual({x:4,y:1,z:1});
+});
+test('the first cached person blocks a wander node in XY only, before the closest vehicle',()=>{
+ const p:any={actor:{player:{position:{x:0,y:0,z:0}}},pedScanner:{entities:[undefined,{actor:{player:{position:{x:3,y:0,z:0}}}}]}};
+ let target:{x:number;y:number;z:number}|undefined={x:4.99,y:8,z:0};
+ const world={closestScanTarget:()=>target&&{position:target}};
+ const blocked=(x:number)=>proto.wanderNodeBlocked.call(world,p,{x,z:0});
+ expect(blocked(3)).toBe(true);
+ expect(blocked(3.001)).toBe(false);
+ target.x=5;
+ expect(blocked(3)).toBe(false);
+ expect(blocked(3+1e-8)).toBe(false);
+ target=undefined;
+ expect(blocked(3)).toBe(false);
+ p.vehicleScanner={entities:[{car:{body:{translation:()=>({x:3,y:0,z:0})}},assets:{collision:{bounds:{radius:1}}}}]};
+ expect(blocked(3)).toBe(true);
 });
 test('a seated glance tracks its chosen pedestrian until that pedestrian is removed',()=>{
  const target={health:100,actor:{player:{position:{x:1,y:2,z:4}}},view:{headPosition:()=>({x:1,y:3,z:4})}};

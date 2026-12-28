@@ -58,6 +58,23 @@ use the mobile wander speeds for these NPCs. The rescued driver uses
 [Mission 31](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Enums/eCarMission.h#L39-L42)
 puts the escort behind the limousine.
 
+## Keeping CJ’s ammunition through the Broadway scenes
+
+The web script stores CJ’s weapon in local 286 at 1596450. The Android script uses local 294 at 1655275. Both attach him to the car unarmed, then request his previous weapon and detach him without a wait.
+
+| Mission 59 instruction | Web | Android |
+| --- | ---: | ---: |
+| ATTACH_CHAR_TO_CAR | 1597134 | 1655959 |
+| SET_CURRENT_CHAR_WEAPON | 1598393 | 1657218 |
+| DETACH_CHAR_FROM_CAR | 1598451 | 1657276 |
+| WARP_CHAR_INTO_CAR | 1598461 | 1657286 |
+
+In the supplied ARM64 binary, 01B9 writes the chosen slot at 0x41847c–a0 or 0x418528–40. The active slot remains available to `CPed::DettachPedFromEntity` at 0x5912b0–fc. Detaching empties that slot, restores the saved weapon and restores its ammunition. `SetCurrentWeapon` at 0x58dd1c–28 writes both the active and chosen slots.
+
+Switching immediately on 01B9 made the browser empty the SMG during the first transition and the shotgun during the second. The [attached player test](../../tests/browser/script-player-attached.spec.ts) reproduced both losses with 250 rounds and six shells. The [player controller](../../src/main.ts) now holds the requested choice on the attachment until the next control update. A detach or replacement before that update discards the choice. If the player stays attached, the switch goes ahead.
+
+[Object attachment tests](../../tests/browser/attached-weapon-choice.spec.ts) also cover the interrupted dunk in BBALL and the three same-tick weapon handoffs in SHRANGE. The shooting range empties the departing weapon and preserves the next grant through reattachment.
+
 ## Why the touch countdown was blank beside the digits
 
 The PC [timer command](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/script2.cpp#L104-L119)

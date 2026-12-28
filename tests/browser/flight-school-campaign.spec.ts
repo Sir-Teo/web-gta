@@ -162,10 +162,10 @@ for(const direction of ['Left','Right'])test('the saved flying school starts the
  await expect.poll(()=>school(page),{timeout:25000}).toMatchObject({model:476,control:true,hud:true,errors:[],skips:[],faults:[]});
  const course=await page.evaluate(()=>{
   const r=(window as any).__game.missionForProfiling().runtime,loc=r.missionLocals;
-  return {id:loc.getInt32(34*4,true),dy:loc.getFloat32(94*4,true)-loc.getFloat32(93*4,true)};
+  return {id:loc.getInt32(34*4,true),dy:loc.getFloat32(94*4,true)-loc.getFloat32(93*4,true),radius:loc.getFloat32(129*4,true)};
  });
  console.log('CIRCUIT',JSON.stringify({direction,...course}));
- expect(course).toEqual(direction==='Left'?{id:3,dy:-300}:{id:4,dy:300});
+ expect(course).toEqual(direction==='Left'?{id:3,dy:-300,radius:36}:{id:4,dy:300,radius:36});
  await expect(button('Thrust')).toBeVisible();
  await expect(button('Left')).toBeHidden();
  await expect(button('Right')).toBeHidden();
@@ -214,12 +214,17 @@ test('fly the circuit or Hunter from the previous saved lesson',async({page},inf
  expect(before.selection).toBe(before.unlocked);
  await button('Select').tap();
  await expect(button('Select')).toBeHidden();
- if(!hunter&&!stunt)await button('Left').tap();
+ const right=process.env.SWEEP_CIRCUIT_RIGHT==='1';
+ if(!hunter&&!stunt)await button(right?'Right':'Left').tap();
  await expect.poll(()=>school(page),{timeout:20000}).toMatchObject({model:stunt?513:hunter?425:476,control:true,hud:true});
  if(stunt)await flyStunt(page,name==='roll');
  else if(name==='targets')await flyTargets(page);
  else if(hunter)await flyHunter(page,landing);
- else await flyCircuit(page,landing);
+ else{
+  const course=await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.missionLocals.getInt32(34*4,true));
+  expect(course).toBe(before.selection-(right?0:1));
+  await flyCircuit(page,landing);
+ }
  await expect.poll(()=>school(page),{timeout:20000}).toMatchObject({control:false,fade:0,hud:false});
  console.log('RESULT',JSON.stringify(await school(page)));
  await page.screenshot({path:info.outputPath('score.png')});

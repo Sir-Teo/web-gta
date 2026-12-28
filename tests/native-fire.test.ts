@@ -86,6 +86,17 @@ describe('CFire::ProcessFire',()=>{
   expect(f.position.x).toBe(5);expect(hurt).toEqual([1.2]);
   m.update(world(20));expect(f.active).toBe(false);
  });
+ it('an attached flame can merge towards the ground for a frame before following the player again',()=>{
+  const m=new NativeFireManager(),position={x:0,y:0,z:1.025};
+  const ground=m.startFire({x:.1,y:0,z:0},20000,0,clock(0))!;
+  const flame=m.startFireOn({kind:'player',key:'player'},position,7000,100,clock(0))!;
+  const targetPosition=()=>position;
+  m.update(world(33,{random:()=>0,targetPosition}));
+  expect(ground.active).toBe(false);
+  expect(flame.position.z).toBeCloseTo(.7175,6);
+  m.update(world(66,{targetPosition}));
+  expect(flame.position.z).toBeCloseTo(1.025,6);
+ });
  it('merges a weak neighbour within 3.5 units into a stronger fire',()=>{
   const m=new NativeFireManager();
   const a=m.startFire({x:0,y:0,z:0},7000,2,clock(0,0))!,b=m.startFire({x:2,y:0,z:0},7000,5,clock(0,0))!;
@@ -97,6 +108,14 @@ describe('CFire::ProcessFire',()=>{
 });
 
 describe('CFireManager extinguishing and counts',()=>{
+ it('water only reaches fires strictly inside its sphere',()=>{
+  const m=new NativeFireManager(),at={x:0,y:0,z:0},f=m.startFire(at,7000,0,clock(0))!;
+  const radius=Math.fround(.55);
+  expect(m.extinguishPointWithWater({...at,z:radius},radius,2,.25)).toBe(false);
+  expect(f.strength).toBe(1);
+  expect(m.extinguishPointWithWater({...at,z:.525},radius,2,.25)).toBe(true);
+  expect(f.strength).toBeCloseTo(.5);
+ });
  it('removes 2 strength per second of water and puts a fire out below zero',()=>{
   const m=new NativeFireManager(),f=m.startFire({x:0,y:0,z:0},7000,0,clock(0))!;
   expect(m.extinguishPointWithWater({x:.3,y:0,z:0},.5,2,.25)).toBe(true);expect(f.strength).toBeCloseTo(.5,9);expect(f.fxSerial).toBe(2);

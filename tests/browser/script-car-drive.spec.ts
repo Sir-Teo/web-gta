@@ -390,7 +390,7 @@ test('a scripted road driver brakes for the authored barrier but not the lookali
  expect(errors).toEqual([]);
 });
 
-test('a seated NPC scans for vehicles while CJ retains the list from before entry',async({page})=>{
+test('seated CJ and a mission driver refresh their scans and notice vehicles moving into the goal',async({page})=>{
   test.setTimeout(180000);
   const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto('/');
@@ -417,7 +417,13 @@ test('a seated NPC scans for vehicles while CJ retains the list from before entr
   await waitScan();
   await page.evaluate(car=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(1,car),made.car);
   await page.waitForFunction(car=>(window as any).__game.missionForProfiling().runtime.world.pedIsSittingInCar(1,car),made.car);
-  const late=await page.evaluate(goal=>(window as any).__game.missionForProfiling().vehicles.create(400,goal,0),made.goal);
+  // Player setup sets creator 2 (Android 0x413718–2c). Seated mission actors
+  // still scan at 0x5aa6ec–704. Begin with a radius too small to see the late car.
+  const late=await page.evaluate(goal=>{
+   const m=(window as any).__game.missionForProfiling();
+   m.runtime.world.setPedSenseRange(1,2);
+   return m.vehicles.create(400,goal,0);
+  },made.goal);
   await waitVehicle(late);
   await page.evaluate(({late,goal})=>{
    const w=(window as any).__game.missionForProfiling().runtime.world;
@@ -432,15 +438,24 @@ test('a seated NPC scans for vehicles while CJ retains the list from before entr
   const inspect=(driver:number)=>page.evaluate(({driver,car,opcode,goal})=>{
    const g=(window as any).__game,m=g.missionForProfiling(),e=m.vehicles.entity(car),pilot=g.scriptCars();
    const at=m.vehicles.positionOf(car),gap=Math.hypot(at.x-goal.x,at.y-goal.y,at.z-goal.z);
-   return {status:m.runtime.world.scriptTaskStatus(driver,opcode),kind:pilot.mission(e),...pilot.autopilotSettings(e),scripted:!!e.scriptDriven,gap};
+   return {status:m.runtime.world.scriptTaskStatus(driver,opcode),seated:m.runtime.world.pedIsSittingInCar(driver,car),
+    kind:pilot.mission(e),...pilot.autopilotSettings(e),scripted:!!e.scriptDriven,gap};
   },{driver,car:made.car,opcode,goal:made.goal});
-  const restored={status:7,cruiseSpeed:21,drivingStyle:4,scripted:false};
+  const restored={status:7,cruiseSpeed:21,drivingStyle:4,scripted:false,seated:true};
   await order(1);await waitScan();
-  expect(await inspect(1)).toMatchObject({status:1,scripted:true});
-  await page.evaluate(({cached,late,goal})=>{
+  expect(await inspect(1)).toMatchObject({status:1,scripted:true,seated:true});
+  await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedSenseRange(1,30));
+  await expect.poll(()=>inspect(1),{timeout:10000}).toMatchObject({...restored,kind:'none'});
+  expect((await inspect(1)).gap).toBeGreaterThan(3);
+  // Remove the late arrival. The previously nearby car is now in the scan,
+  // but it should only end the next task when it actually moves to the goal.
+  await page.evaluate(late=>(window as any).__game.missionForProfiling().runtime.world.deleteVehicle(late),late);
+  await order(1);await waitScan();
+  expect(await inspect(1)).toMatchObject({status:1,scripted:true,seated:true});
+  await page.evaluate(({cached,goal})=>{
    const w=(window as any).__game.missionForProfiling().runtime.world;
-   w.deleteVehicle(late);w.setCarCoordinatesNoOffset(cached,goal.x,goal.y,goal.z);
-  },{cached:made.cached,late,goal:made.goal});
+   w.setCarCoordinatesNoOffset(cached,goal.x,goal.y,goal.z);
+  },made);
   await expect.poll(()=>inspect(1),{timeout:10000}).toMatchObject({...restored,kind:'none'});
   expect((await inspect(1)).gap).toBeGreaterThan(3);
   const driver=await page.evaluate(({car,at})=>{

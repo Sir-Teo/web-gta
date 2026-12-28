@@ -90,6 +90,97 @@ The [comparator](../../scripts/research/compare-apk-missions.mjs) reads `assets/
 
 The [runtime adjustments](../../src/engine/androidMissionOrders.ts) are enabled only for known web block fingerprints. They cover CPRACE, SYN2 and ZERO2 cruise speeds, HEIST3 driving styles, BCRASH1 surviving guards, CASINO9 timed fire and BLOOD crew selection. The comparison also scans selected NPC settings and rope deployments. The other changes cover SWEET4 passenger health, TWAR7 and SHRANGE accuracy, SMOKE3 and casino health, CASINO4 water behavior and DES3 pilot targeting and rope deployments. SWEET4's checkpoint-only decision-maker reset needs a live resume trace. The archive still contains both the desktop keyboard debug path in HOODS5 and the separate controller branches in PIMP. The raw site comparison preserves those differences.
 
+### Touch mission settings
+
+The page selects the touch rules when it launches a mission. Use `?touch=1`
+to exercise them on a desktop or `?touch=0` for the desktop challenges.
+Changing controllers mid-mission leaves the thresholds alone. The browser
+continues to use the original script archive and save layout.
+
+| Mission | Touch behavior from the supplied 2.11.311 APK |
+| --- | --- |
+| INTRO1, SWEET3, SWEET4, RYDER2, TRUTH1 | The pursuit car starts at speed 10. The Voodoo, Greenwood, van, tractor and combine get 2700, 1800, 2750, 4000 and 10350 health respectively. |
+| SWEET6, GUNS1, CAT2 | The lowrider reward clears pursuit once. Home Invasion clears wanted stars at the house before police stand down. Small Town Bank sets three stars on each pass through the officer loop. |
+| DRUGS1 / SMOKE4 | The bike starts with 3000 health. The meter uses all of it and the scripted 100-point hit is absent. |
+| CPRACE | The entrant starts with 2200 health. Rivals in boats use cruise speed 42. The last countdown interval is 1.5 seconds and the later 8-second deadline becomes 12. |
+| DESERT6, CASINO9, CASIN10 | The Rustler starts with 2000 health. Freefall uses the larger moving ring, unrestricted approach heading and mobile jet speeds. The bistro grants up to 100 additional armour once the loading loop ends. |
+| SWEET7, COPCAR, KICKSTA, STUNT | SWEET7 allows 270 seconds. Vigilante adds 36 seconds at the first wave. Kickstart allows 360 seconds. STUNT starts with 16 seconds and adds 15 per checkpoint. |
+| SCRASH3 / SCRASH1 | [555 We Tip](../research/555_WE_TIP.md) starts its countdown on the return trip and preserves it during repairs. |
+| DSKOOL, BSKOOL, DESERT5 | [Driving and bike lessons](../research/DRIVING_SCHOOL.md#touch-lessons) use the mobile countdowns. Driving school also follows the mobile lesson order and reward checks. [Flight school](../research/FLIGHT_SCHOOL.md) uses the mobile rings and time grades. |
+
+The comparator writes `touch-settings.md` with desktop and mobile values
+side by side, including the script offsets. In `comparison.json`, the
+`vehicles`, `timers`, `wanted` and `lessons` sections list
+unchanged matches, verified substitutions and unmatched instructions.
+The comparator applies only literal substitutions to copies before aligning
+the sites. Eight vehicle, health meter or armour commands, two valet clock writes,
+three wanted level commands and three reward checks lack a direct counterpart.
+The [runtime tests](../../tests/android-mission-orders.test.ts)
+exercise those branches separately. A static match cannot verify a live
+Android outcome.
+
+Set `SWEEP_TOUCH=1` with `mission-sweep.spec.ts` to use touch settings on
+each page. The trace records `touchControls`. The objective bot still
+assists input. Use the [school](../../tests/browser/school-touch.spec.ts)
+and [tournament](../../tests/browser/race-touch.spec.ts) tests for actual
+on-screen button taps in mobile Chromium.
+
+### Vehicle side jobs on touch screens
+
+The [side job tests](../../tests/browser/side-missions.spec.ts) stage a vehicle
+and use the on-screen controls in mobile Chromium. They cover one-tap starts
+and cancellations for all seven jobs, the freight unlock, a staged derailment,
+and a taxi tutorial that lasts beyond the offer.
+
+```sh
+npx playwright test tests/browser/side-missions.spec.ts -g 'touch side missions' --workers=2 --retries=0
+```
+
+The side job section of `touch-settings.md` compares R3's three waits and
+the number of start, release, cancel and loading checks with the supplied APK.
+`comparison.json` stores the results under `launcherWaits` and `sideJobs`.
+The touch launcher checks every frame, waits 10 ms while blocked and keeps
+the five-second cooldown. Desktop retains its 70 ms polling interval.
+The script checks the vehicle, story flags and unlocks before offering
+Mission. The job's own cancel check switches the button to Cancel.
+On touch, five jobs wait 100 ms after accepting cancellation. These are
+the offsets of the `WAIT 100` instructions in the supplied APK. The
+[mission tests](../../tests/android-mission-orders.test.ts) check the
+corresponding web branches and resume points.
+
+| Job | APK offsets within the mission (bytes) |
+| --- | --- |
+| Paramedic | 8311, 11124 |
+| Firefighter | 6122, 8371 |
+| Vigilante | 19090 |
+| Freight | 2143 |
+| Pimping | 38132 |
+
+[Burglary and Home Invasion](../research/CLOSEST_STEALABLE_OBJECT.md#touch-pickup-and-delivery)
+use proximity pickup. Burglary offers Load at the back of the Boxville
+and allows cancellation on foot. Home Invasion loads the marked crate
+as CJ reaches the truck. The mission sweep assists navigation on level
+ground and sends walking orders for both flights of stairs. Collision
+determines CJ's height throughout the climb and descent.
+
+```sh
+npx playwright test tests/browser/side-missions.spec.ts -g 'furnished kitchen|indoor timer' --workers=2 --retries=0
+SWEEP=24 SWEEP_TOUCH=1 SWEEP_NATIVE_STATE=1 SWEEP_REQUIRE_RYDER1_PASS=1 \
+SWEEP_VERIFY_ALIGNMENT=1 SWEEP_FULL_CUTSCENES=1 SWEEP_SECONDS=550 \
+SWEEP_BEHAVIOR_DIR="$root/house-full" \
+  npx playwright test tests/browser/mission-sweep.spec.ts --project=parallel --workers=1 --retries=0
+```
+
+For the separate touchscreen replay, use an evening save inside the Johnson
+house with nine missions passed and SWEET_6 as the last pass. Start the
+server with `PLAYWRIGHT_TEST=5446 npm run dev -- --port 5446 --strictPort`.
+In another terminal run
+`node scripts/research/home-invasion-touch.mjs 5446 <evening-slot.json> <output-directory>`.
+This driver uses touch controls for the route from the house, including
+steering the van, climbing the stairs and returning with the crates.
+
+### Reading the comparison
+
 The `streams` section in `comparison.json` matches files by name and reports each script index, length, instruction count and SHA-256 without archive padding. A byte difference alone cannot establish a gameplay difference. Both builds validate their own version records before comparison.
 
 Read `summary.md` and `comparison.json` together. The `remaining.md` list groups blocks with an APK pass key by outcome and links to the browser traces. The last cue comes from the local web `american.gxt` when its text table can be identified. It may be dialogue or a message from a concurrent thread. Every attempt is retained. Check pass registration, the pass counter, completed scenes and runtime errors separately from command coverage. The observer samples direct NPC boarding, exits, animations, point arrivals, drive-by fire and selected orders targeting CJ. Replacements, actor removal and recording limits can leave the result unknown. The script cannot establish which conditional path Android took, the values stored in variables, or whether the actor actually completed a task. Verify route timing, targets, seats, shooting, damage, animations and mission outcomes with live Android recordings from the same build and starting state.
@@ -119,6 +210,18 @@ Set `SWEEP_OBJECTIVES=1` to log recent location checks, control state and the ta
 Assisted travel also covers the warehouse ramp, mountain rendezvous, aircraft jump point, police-bike carrier, upper alley drop-off and return runway. CASIN10 uses scripted guard handles when only the boss has a radar marker. The driver can move between floors and aim from a clear position. Some missions stage a catch, an approach to a meeting on another floor, or a firing position beside a fleeing vehicle. New traces include the reason for these moves in `travel`. Only the mission script can accept the vehicle, count the delivery or award the pass. The DESERT5 graduation scenario starts with the first nine lessons completed and verifies the final jump, next contact and saved result.
 
 The focused scenarios run the opening and closing movies with extra wall time. Set `DRIV2_TOUCH=1` for the four courier pickups with the on-screen Grab button. Choose a second recording directory to keep the keyboard and touch runs together under the same replay root. CASINO4 stages player travel and pursuit damage. CASINO5 simulates ambulance hits and waits for the driver to leave before boarding. SYN6 stages firing positions and ZERO1 automates aim. Staged tests check the script transitions they reach. Use ordinary playthroughs to validate driving, combat balance and any movement or damage that was supplied by a fixture.
+
+### Table games on touch screens
+
+```sh
+npx playwright test tests/browser/{touch-casino,dealer-speech,casino-reaction}.spec.ts --workers=2 --retries=0
+```
+
+The [table fixture](../../tests/browser/casinoTable.ts) unlocks the city, stages travel and guarantees a staffed low-stakes table. The [touch checks](../../tests/browser/touch-casino.spec.ts) join blackjack, the wheel and roulette, adjust the wager, play a round, then leave with a refund of the next uncommitted stake. Three staged blackjack deals check Hit and Stand, Double, and playing both hands after a Split. The wheel and roulette checks follow the script’s random spin and compare the wallet with the reported payout. [Keyboard checks](../../tests/browser/dealer-speech.spec.ts) cover joining, the dealer’s voice and facial movement, and leaving.
+
+The web scripts read pad buttons for actions that Android 2.11.311 handles through dedicated widgets. Generic touch prompts previously put two sets of arrows over the actions. [Table controls](../../src/input/casinoControls.ts) follow the owner script and phase. Blackjack only offers Exit between hands. The roulette help sits clear of the selected number in 568 × 320 and 844 × 390 browser checks.
+
+The [roulette speech check](../../tests/browser/casino-reaction.spec.ts) fixes the two winning numbers and selects CJ’s response branches. It checks the actual script payout, the timing of the response on Continue and the bytes decoded for each selected phrase. The ordinary touch rounds leave the wheel and roulette draws random.
 
 ### Check the casino entrance and disguise
 
@@ -533,13 +636,18 @@ SWEEP_VERIFY_SCRASH3=full SWEEP_SCENARIO_DIR=$root/retry-scrash3 \
   npx playwright test tests/browser/scrash3-valet.spec.ts --project=parallel --workers=1 --retries=0
 SWEEP_VERIFY_SCRASH3=repair SWEEP_SCENARIO_DIR=$root/retry-scrash3-repair \
   npx playwright test tests/browser/scrash3-valet.spec.ts --project=parallel --workers=1 --retries=0
+SWEEP_VALET_FROM="$garage_save" SWEEP_VERIFY_SCRASH3=repair SWEEP_SCENARIO_DIR=$root/touch-scrash3-repair \
+  npx playwright test tests/browser/scrash3-valet.spec.ts -g 'picks up the uniform' --project=parallel --workers=1 --retries=0
 ```
 
 The [valet replay](../research/555_WE_TIP.md) follows the first driver,
-collects the uniform and checks both blue Merits, the PC timer, parking
+collects the uniform and checks both blue Merits, the timer, parking
 and the arrest. It assists travel and aim. The flat-pad tests check
 both door approaches without mission traffic. The repair variant dents
 a door on the return trip and checks a second garage stop on the same timer.
+For the touch run, set `garage_save` to the Doherty `garage.json` with
+39 passes and GAR_1 as the most recent pass. Recording the run lets the
+opening scene play through and checks the save after the arrest.
 
 ### Replay Deconstruction
 
@@ -1228,7 +1336,7 @@ earned `INTRO_2`, spent $50 on a haircut and $2 on food, and finished outdoors w
 by INTRO2. This verifies that handoff without requiring an INTRO1 pass in the same campaign.
 A repeat with `SWEEP_FULL_CUTSCENES=1` played the full scenes and confirmed the same purchases,
 rewards, cleanup and Sweet handoff. Both runs used assisted movement after a direct launch.
-Starting with $0 also passed: BARBER granted $52, the haircut and meal used all $52, and
+A $0 replay with the earlier PC scripts also passed. BARBER granted $52, the haircut and meal used all $52, and
 the Sweet contact opened. A separate replay exited the actual barber interior without buying
 or threatening him. The original thread repeated `INT2_8` and stayed active outdoors with
 `$676=0`, `$2749=0`, and no change to rewards or story progress. In the threat
@@ -1886,9 +1994,14 @@ Glendale forward out of Smoke's driveway before handing off to the road
 planner. In the baseline, the road task reversed toward the house and got
 stuck. Once both actors are on the original Sanchez, the driver uses
 keyboard input along the south side of the tracks and through the first
-bend. It yields to crossing traffic and follows the shoulder around the
-parked-car wreck and along the hillside and the later rail crossings. The replay
-assists the initial drive and boarding and skips cutscenes.
+bend. It yields to crossing traffic, waits for the tail of the train and
+passes west of the wreck. This leaves room for both observed resting places
+of the wreck, including the one that blocks the gap beside the pole. The
+[traffic checks](../../tests/smoke3-rail-traffic.test.ts) exercise both
+positions. The replay follows the hillside and later crossings with the
+same braking checks. It launches the mission directly and skips cutscenes.
+The bot uses driving tasks on the outbound and return roads, moves CJ up
+to the Sanchez and puts him in the seat. Smoke boards on his own.
 
 The report's `smoke3Trace` records the parked car's collision availability,
 bike handoffs and the contacts that eject the riders. The strict replay checks
@@ -1979,9 +2092,9 @@ SWEEP_VERIFY_INTRO2=1 npx playwright test tests/browser/mission-sweep.spec.ts --
 ```
 
 The replay launches INTRO2 directly with the $350 that INTRO normally awards. Set
-`SWEEP_CASH=0` to exercise BARBER's first-haircut allowance: the streamed script gives
-CJ $52 if he has less than $50 during INTRO2 and has not yet bought the haircut
-(BARBER offsets 2846–2896).
+`SWEEP_CASH=0` to exercise the [Android tutorial allowances](../research/gameplay-audit/counter-rechecks.md#android-tutorial-allowances).
+The first haircut script adds $150 below $150. The restaurant script adds $10
+below $10 after the haircut. A $50 haircut and a $2 meal leave $98 from a $0 start.
 The objective bot leaves each shop after one purchase and runs without the
 sweep's locate fallback or in-mission health and wanted overrides. The replay
 checks both purchases against spending stats and cash, the `INTRO_2` pass

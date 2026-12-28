@@ -7,6 +7,8 @@ const CRIME_CHAOS:Record<number,number>={2:5,8:5,9:5,3:45,4:30,5:80,11:80,14:80,
 export const WANTED_CHAOS=[0,70,200,570,1220,2420,4620] as const;
 /** CWanted::SetMaximumWantedLevel's chaos cap for each maximum. */
 export const MAXIMUM_CHAOS=[0,115,365,875,1800,3500,6900] as const;
+// Threshold, stars, roadblock chance, officers and pursuing cars.
+const PURSUIT=[[4600,6,30,10,3],[2400,5,24,8,3],[1200,4,18,6,2],[550,3,12,4,2],[180,2,0,3,2],[50,1,0,1,1]] as const;
 /** CVehicle::IsLawEnforcementVehicle model IDs. */
 export const LAW_ENFORCEMENT_MODELS:ReadonlySet<number>=new Set([427,430,432,433,490,523,528,596,597,598,599,601]);
 /** CCrime::FindImmediateDetectionRange. */
@@ -95,11 +97,20 @@ export class NativeWanted {
  /** CWanted::UpdateWantedLevel. */
  updateWantedLevel(){
   this.chaos=Math.min(this.chaos,this.maximumChaos);const old=this.level;
-  const rows:[number,number,number,number,number][]=[[4600,6,30,10,3],[2400,5,24,8,3],[1200,4,18,6,2],[550,3,12,4,2],[180,2,0,3,2],[50,1,0,1,1]];
-  const row=rows.find(r=>this.chaos>=r[0]);
+  const row=PURSUIT.find(r=>this.chaos>=r[0]);
   if(row)this.stats?.increment(131,row[1]-old);else if(old===1)this.stats?.increment(132,1);
-  [this.level,this.chanceOnRoadBlock,this.maxCopsInPursuit,this.maxCopCarsInPursuit]=row?[row[1],row[2],row[3],row[4]]:[0,0,0,0];
+  this.applyPursuit(row);
   if(old!==this.level)this.lastLevelChange=this.now;
+ }
+ /** Android CPlayerPed::Load restores stars and chaos independently. Replaying
+  * SetWantedLevel would also count the saved stars in stat 131 a second time. */
+ restoreCheckpoint(wanted:number,chaos:number,multiplier:number){
+  this.crimes.fill(undefined);
+  this.chaos=chaos;this.multiplier=multiplier;
+  this.applyPursuit(PURSUIT.find(r=>r[1]===wanted));
+ }
+ private applyPursuit(row:typeof PURSUIT[number]|undefined){
+  [this.level,this.chanceOnRoadBlock,this.maxCopsInPursuit,this.maxCopCarsInPursuit]=row?[row[1],row[2],row[3],row[4]]:[0,0,0,0];
   if(this.backOff){this.maxCopsInPursuit=0;this.maxCopCarsInPursuit=0;this.chanceOnRoadBlock=0;}
  }
  /** CWanted::SetMaximumWantedLevel (0x561E70). */

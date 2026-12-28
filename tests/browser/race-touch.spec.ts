@@ -37,5 +37,10 @@ test('touch tournament picker',async({page},info)=>{
   return v&&w.vehicleDriver(v)===1&&m.playerControl&&m.runtime.game.checkpoints.all.length;
  },undefined,{timeout:25000});
  await expect(button('Select')).toBeHidden();
+ const health=await page.evaluate(()=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  return w.vehicleHealth(w.pedVehicle(1));
+ });
+ expect(health).toBe(2200);
  expect(await selection()).toBe(1);
 });

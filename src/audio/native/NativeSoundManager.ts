@@ -144,6 +144,9 @@ export class NativeSoundManager {
   for(let i=0;i<n;i++){const ref=this.physical[i];if(ref!==-1&&sounds[ref].has(SOUND.uncancellable))this.prioritised[prioritisedCount++]=ref;}
   for(let i=0;i<sounds.length;i++){const s=sounds[i];
    if(!s.inUse||s.physicallyPlaying&&s.has(SOUND.uncancellable)||s.frameDelay!==0)continue;
+   // A sound stopped before its first service hasn't reached updatePlayTime
+   // yet. Never start a channel for it while it waits for cleanup.
+   if(s.requestedStop&&!s.physicallyPlaying)continue;
    let ch=n-1;
    for(;ch>prioritisedCount;ch--)if(this.prioritised[ch]!==-1)break;
    // Walk toward louder sounds; stop behind the first louder one unless this sound must play physically and it need not.

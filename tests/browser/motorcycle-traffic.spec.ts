@@ -33,7 +33,13 @@ test('zone motorcycle models appear in moving traffic and can be taken over by t
  await page.addInitScript(()=>localStorage.setItem('web-gta.progress.v1',JSON.stringify({version:1,savedLocation:{x:2510,y:-1680,z:13.2,heading:1,timeMinutes:720}})));
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
- await page.waitForFunction(()=>{const g=(window as any).__game;return g?.traffic()?.snapshot().ready&&g.fleet()?.catalog&&g.fleet().snapshot().zone&&g.sim.player.grounded;},undefined,{timeout:60000});
+ // Loading the terrain can ground CJ before the checkpoint's final
+ // placement, which would move him back after we stage the traffic stop.
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return g?.traffic()?.snapshot().ready&&g.fleet()?.catalog&&g.fleet().snapshot().zone&&
+   g.sim.player.grounded&&!g.sceneForProfiling().controlsDisabled&&g.state().fadeAlpha===0;
+ },undefined,{timeout:60000});
  const catalogModels=await page.evaluate(()=>{
   const g=(window as any).__game,fleet=g.fleet(),zone=fleet.currentZone,random=Math.random;
   let seed=89107;Math.random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/0x100000000);
@@ -91,7 +97,15 @@ test('zone motorcycle models appear in moving traffic and can be taken over by t
   g.placePlayer(p.x+Math.cos(heading)*1.1,p.y,p.z-Math.sin(heading)*1.1);
   g.render().fixedCamera={position:new THREE.Vector3(p.x+4,p.y+2,p.z+3),target:()=>new THREE.Vector3(p.x,p.y+.7,p.z),nativeMode:0};
  },handle);
- await page.waitForFunction(()=>{const r=(window as any).__game.render();return r.fixedCamera&&r.camera.position.distanceTo(r.fixedCamera.position)<.1;});
+ // The camera can settle before the saved-location fade or a terrain
+ // transfer has finished. Press F only after CJ has landed beside this bike.
+ await page.waitForFunction(handle=>{
+  const g=(window as any).__game,r=g.render(),state=g.state();
+  if(!r.fixedCamera||r.camera.position.distanceTo(r.fixedCamera.position)>=.1||
+   state.terrainHold||state.fadeAlpha!==0||!g.sim.player.grounded)return false;
+  const bike=[...g.fleet().bikes].find(b=>b.body.handle===handle);
+  return bike?.ambientRider&&bike.distance()<1.6;
+ },handle,{timeout:15000});
  await page.screenshot({path:test.info().outputPath('civilian-motorcycle.png')});
  await page.keyboard.press('KeyF');
  await expect.poll(()=>page.evaluate(()=>((window as any).__game.fleet().occupiedBike?.body.handle??null)),{timeout:12000}).toBe(handle);

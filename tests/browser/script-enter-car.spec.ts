@@ -111,8 +111,22 @@ test('a passenger can reach the door when a standing pedestrian is in the way',a
   const m=(window as any).__game.missionForProfiling(),vehicle=m.vehicles.entity(car);
   return vehicle&&!vehicle.waitingForCollision&&m.peds.entity(rider)?.actor&&m.peds.entity(bystander)?.actor;
  },made,{timeout:45000});
- await page.evaluate(({car,rider,bystander})=>{
+ await page.evaluate(async({car,rider,bystander})=>{
   const game=(window as any).__game,m=game.missionForProfiling(),w=m.runtime.world;
+  // Stage both pedestrians relative to the authored door. Loading
+  // the get-in offset during the walk can move the target past them.
+  const vehicle=m.vehicles.entity(car);
+  await game.carEntry().clips.load(vehicle.animGroup);
+  // Collision loads before the suspension settles. A single low speed
+  // reading can catch the top of a bounce and shift the approach.
+  const deadline=game.gameTimeMs()+5000;
+  let stillSince=game.gameTimeMs();
+  while(game.gameTimeMs()-stillSince<250){
+   if(game.gameTimeMs()>deadline)throw Error('Passenger car did not settle');
+   const v=vehicle.body.linvel(),spin=vehicle.body.angvel();
+   if(Math.hypot(v.x,v.y,v.z,spin.x,spin.y,spin.z)>.05)stillSince=game.gameTimeMs();
+   await new Promise(requestAnimationFrame);
+  }
   const door=game.pedestrians().resolveScriptVehicle(car).doorPoint(0);
   // Approach parallel to the passenger side, with room for the bystander to move past the door.
   const feet=(handle:number)=>m.peds.entity(handle).actor.player.position.y;
@@ -124,17 +138,34 @@ test('a passenger can reach the door when a standing pedestrian is in the way',a
   const m=(window as any).__game.missionForProfiling(),ped=m.peds.entity(bystander);
   return {point:m.peds.positionOf(bystander),health:ped.health,task:ped.order?.kind};
  },made.bystander);
- await page.waitForTimeout(750);
- const before=await position();
- await page.evaluate(({car,rider})=>{
-  const w=(window as any).__game.missionForProfiling().runtime.world;
-  w.givePedScriptedTask(rider,{kind:'enterCarAsPassenger',vehicle:car,time:-1,seat:0},0x05ca);
- },made);
- // Observe the contact impulse toward the door while the passenger is still on foot.
  await page.waitForFunction(({rider,bystander})=>{
   const m=(window as any).__game.missionForProfiling();
-  return !m.peds.rideOf(rider)&&m.peds.entity(bystander).impulse.z<-.2;
- },made,{timeout:5000});
+  return [rider,bystander].every(id=>{
+   const p=m.peds.entity(id);
+   return !p.collisionWait&&!p.pendingPedPlacement;
+  });
+ },made);
+ const before=await position();
+ // Sample from dispatch, while the passenger is still on foot. Under
+ // load five seconds of wall time may cover only part of the walk.
+ const contact=await page.evaluate(async({car,rider,bystander})=>{
+  const game=(window as any).__game,m=game.missionForProfiling(),w=m.runtime.world;
+  const start=game.gameTimeMs();
+  w.givePedScriptedTask(rider,{kind:'enterCarAsPassenger',vehicle:car,time:-1,seat:0},0x05ca);
+  while(!m.peds.rideOf(rider)&&game.gameTimeMs()-start<5000){
+   // Rapier can carry the blocker along with the approaching capsule
+   // before the walker loses enough speed to add a separate impulse.
+   const blocker=m.peds.entity(bystander),a=m.peds.entity(rider).actor.player.position,b=blocker.actor.player.position;
+   const gap=Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+   const velocityZ=game.pedestrians().velocityOf(blocker).z;
+   if(gap<.75&&velocityZ<-.2)return {velocityZ,gap,ms:game.gameTimeMs()-start};
+   await new Promise(requestAnimationFrame);
+  }
+  return {velocityZ:0,gap:Infinity,ms:game.gameTimeMs()-start};
+ },made);
+ console.log('Door contact',JSON.stringify(contact));
+ expect(contact.velocityZ).toBeLessThan(-.2);
+ expect(contact.gap).toBeLessThan(.75);
  await expect.poll(()=>page.evaluate(rider=>(window as any).__game.missionForProfiling().peds.rideOf(rider),made.rider),
   {timeout:10000}).toEqual({vehicle:made.car,seat:0});
  const bystander=await position();
@@ -316,28 +347,55 @@ test('timed passenger tasks respect CJ’s seat and claim an empty seat only onc
  expect(errors).toEqual([]);
 });
 
-test('automatic passenger warps replace pending requests and reserve the first available seat',async({page})=>{
+for(const named of [false,true])test(named
+ ?'warping to a named rear seat in a two-seater keeps an unassigned rider until the next valid warp'
+ :'automatic passenger warps replace pending requests and reserve the first available seat',async({page})=>{
  test.setTimeout(170000);
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded,undefined,{timeout:60000});
  await endStoryMission(page);
- const made=await page.evaluate(async()=>{
+ const made=await page.evaluate(async named=>{
   const m=(window as any).__game.missionForProfiling(),p=m.runtime.world.pedPosition(1);
-  const car=m.vehicles.create(400,{x:p.x+10,y:p.y,z:p.z},0);
+  const car=m.vehicles.create(named?411:400,{x:p.x+10,y:p.y,z:p.z},0);
   await m.vehicles.whenSettled(car);
-  return {car,riders:[0,1,2,3].map(i=>m.peds.create(4,'MALE01',{x:p.x+4,y:p.y+i,z:p.z}))};
- });
+  const riders=Array.from({length:named?1:4},(_,i)=>m.peds.create(4,'MALE01',{x:p.x+4,y:p.y+i,z:p.z}));
+  return {car,riders,named};
+ },named);
  await page.waitForFunction(({riders})=>riders.every(h=>(window as any).__game.missionForProfiling().peds.entity(h)),made);
- const seats=await page.evaluate(({car,riders})=>{
+ const seats=await page.evaluate(({car,riders,named})=>{
   const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
   for(const [i,h] of riders.entries()){
    if(i<2)w.givePedScriptedTask(h,{kind:'enterCarAsPassenger',vehicle:car,time:-2,seat:i*2},0x05ca);
-   w.warpPedIntoCarAsPassenger(h,car,-1);
+   w.warpPedIntoCarAsPassenger(h,car,named?1:-1);
   }
   return riders.map(h=>m.peds.rideOf(h)?.seat??null);
  },made);
- expect(seats).toEqual([0,1,2,null]);
+ expect(seats).toEqual(named?[-1]:[0,1,2,-1]);
+ const who=made.riders.at(-1)!,capacity=named?1:3;
+ // Failed AddPassenger still puts this ped in the vehicle. Verify the
+ // rebuilt body as well as the synchronous ride record and seat pointers.
+ const snapshot=()=>page.evaluate(({car,riders,who})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world,body=m.peds.entity(who);
+  if(!riders.every(h=>m.peds.settledFor(h))||!body?.rider)return;
+  const capacity=w.vehicleMaximumPassengers(car);
+  return {capacity,count:w.vehiclePassengerCount(car),driver:w.vehicleDriver(car),
+   pointers:Array.from({length:capacity},(_,i)=>w.pedInPassengerSeat(car,i)),
+   ride:m.peds.rideOf(who),car:w.pedVehicle(who),body:body.seat,same:m.peds.handleOf(body)===who,
+   sitting:w.pedIsSittingInCar(who,car),sittingAnywhere:w.pedIsSittingInAnyCar(who),
+   approaches:riders.map(h=>w.scriptTaskStatus(h,0x05ca))};
+ },{...made,who});
+ const seated={capacity,driver:-1,car:made.car,same:true,sitting:true,sittingAnywhere:true,approaches:made.riders.map(()=>7)};
+ await expect.poll(snapshot).toEqual({...seated,count:named?0:3,pointers:named?[-1]:made.riders.slice(0,3),
+  ride:{vehicle:made.car,seat:-1},body:-1});
+ const free=named?0:1;
+ await page.evaluate(({car,riders,who,named})=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  if(!named)w.clearPedTasksImmediately(riders[1]);
+  w.warpPedIntoCarAsPassenger(who,car,-1);
+ },{...made,who});
+ await expect.poll(snapshot).toEqual({...seated,count:capacity,pointers:named?[who]:[made.riders[0],who,made.riders[2]],
+  ride:{vehicle:made.car,seat:free},body:free});
 });
 
 test('a scripted Vortex driver can board before the player requests the vehicle animations',async({page})=>{

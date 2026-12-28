@@ -4,6 +4,8 @@ import {requireAsset} from './binary';
 export interface PedModelDef {
  /** The model id (the row's first column). */
  id:number;model:string;pedType:string;stat:string;animGroup:string;
+ /** Column 12 assigns the voice family independently of civilian/gang behaviour. */
+ audioType?:string;
  /** CPedModelInfo::m_nCarsCanDriveMask: one bit per vehicle class (VEHICLE_CLASS_NORMAL first); 0x1000 is on foot. */
  drives:number;
  /** CPedModelInfo::m_nPedFlags, the column after the mask (hex, as CFileLoader::LoadPedObject's %x reads it): bit 0
@@ -36,7 +38,7 @@ export function readPedsIde(text:string):Map<string,PedModelDef>{
   requireAsset(Number.isInteger(Number(id))&&model.length>0&&pedType.length>0&&stat.length>0&&animGroup.length>0,`Ped definition line ${line+1}: invalid row.`);
   const key=model.toLowerCase();
   requireAsset(!defs.has(key),`Duplicate ped definition: ${model}.`);
-  defs.set(key,{id:Number(id),model:key,pedType:pedType.toUpperCase(),stat:stat.toUpperCase(),animGroup:animGroup.toLowerCase(),drives:Number.isFinite(drives)?drives:0,flags:Number.isFinite(flags)?flags:0});
+  defs.set(key,{id:Number(id),model:key,audioType:fields[11]?.toUpperCase(),pedType:pedType.toUpperCase(),stat:stat.toUpperCase(),animGroup:animGroup.toLowerCase(),drives:Number.isFinite(drives)?drives:0,flags:Number.isFinite(flags)?flags:0});
  }
  requireAsset(section==='done'&&defs.size>=200,'Expected a complete peds.ide table.');
  return defs;
@@ -64,12 +66,13 @@ export function readPedStats(text:string):Map<string,PedStatDef>{
 }
 /** pedgrp.dat gang/dealer membership (CPopulation::ChooseGangOccupation inputs). */
 /** `rich` joins the POPCYCLE_GROUP_BUSINESS and CASUAL_RICH lines, whose models carry more cash (CPed's constructor). */
-export interface PedGangGroups {gangs:string[][];dealers:string[];rich:Set<string>}
+export interface PedGangGroups {gangs:string[][];dealers:string[];rich:Set<string>;shopkeepers:string[];officeWorkers:string[];household:{husbands:string[];wives:string[]}}
 /** Parse pedgrp.dat. Gang lines carry `Gang N` comments; dealers carry `Dealers`. */
 export function readPedGroups(text:string):PedGangGroups{
  requireAsset(text.length<=256*1024&&!text.includes('\0'),'Invalid ped group resource.');
  const gangs:string[][]=Array.from({length:10},()=>[]);
- let dealers:string[]=[];const rich=new Set<string>();
+ const household={husbands:[] as string[],wives:[] as string[]};
+ let dealers:string[]=[],shopkeepers:string[]=[],officeWorkers:string[]=[];const rich=new Set<string>();
  for(const [line,raw] of text.split(/\r?\n/).entries()){
   const hash=raw.indexOf('#'),body=(hash<0?raw:raw.slice(0,hash)).trim(),comment=hash<0?'':raw.slice(hash+1);
   if(!body)continue;
@@ -83,6 +86,10 @@ export function readPedGroups(text:string):PedGangGroups{
    gangs[index-1]=names;continue;
   }
   if(/POPCYCLE_GROUP_(BUSINESS|CASUAL_RICH)\b/i.test(comment))for(const name of names)rich.add(name);
+  if(/shopkeepers/i.test(comment))shopkeepers=names;
+  if(/office workers/i.test(comment))officeWorkers=names;
+  if(/husbands/i.test(comment))household.husbands=names;
+  if(/wives/i.test(comment))household.wives=names;
   if(/dealers/i.test(comment)){
    requireAsset(dealers.length===0,'Duplicate ped dealer group.');
    dealers=names;
@@ -90,7 +97,7 @@ export function readPedGroups(text:string):PedGangGroups{
  }
  requireAsset(gangs.every(g=>g.length>0),'Ped groups lack a complete Gang 1–10 roster.');
  requireAsset(dealers.length>0,'Ped groups lack dealers.');
- return {gangs,dealers,rich};
+ return {gangs,dealers,rich,household,shopkeepers,officeWorkers};
 }
 
 /** The eighteen popcycle groups of pedgrp.dat in popcycle.dat's column order (Workers ... Aircrew_runway), each with

@@ -8,13 +8,13 @@ import {DIE_IN_CAR_OFFSET_MS} from '../vehicle/nativeDieInCar';
 import {Quaternion,Vector3} from 'three';
 import {openStaticWorld} from '../assets/staticWorldArchive';
 import {readIfp,type NativeAnimation} from '../assets/ifp';
-import {worldPaths} from '../assets/worldPaths';
+import {pathAreaMaps,worldPaths} from '../assets/worldPaths';
 import {trafficLinks} from './trafficRoute';
 import {GAME_SPEED_TO_CARAI_SPEED,steerHeadingForTarget} from '../vehicle/nativeCarCtrl';
 import {readPedGroups} from '../assets/pedGroups';
 import {openWeaponAssets} from '../weapons/assets';
 import {nativeWeaponInfo,nativeWeaponReloadMs,type NativeWeaponInfo} from '../weapons/weaponData';
-import {stepNpcGun,npcShotEnd,type NpcGunState} from './npcGun';
+import {stepMountedNpcGun,npcShotEnd,type NpcGunState} from './npcGun';
 import {bulletTyreHit,pushShotVehicle} from '../weapons/bulletVehicle';
 import type {DffModel} from '../assets/dff';
 import type {ModelTexture} from '../assets/modelTextures';
@@ -38,7 +38,8 @@ interface AttackCar {car:WorldCar;gang:number;driver:string;shooter:Shooter;miss
  driverHealth:number;shooterHealth:number;deathAccounted?:boolean[];driverDying?:{at:number};driverDead?:boolean;shooterDead?:boolean;
  driverScorched?:boolean;shooterScorched?:boolean;
  wreckDeath?:{driver:boolean;passenger:boolean;retryAt?:number};
- driverArmour?:number;scriptDriver?:PopulationScriptSeat;
+ driverArmour?:number;scriptDriver?:PopulationScriptSeat;scanDriver?:PopulationScriptSeat;
+ shooterSeat?:PopulationScriptSeat;scriptShooter?:boolean;shooterArmour?:number;
  /** The shooter has been dragged out, or is getting out of the car the player took. */
  shooterGone?:boolean;fireDriverOut?:boolean;
  /** A gang war attack wave's drive-by car (CGangWars::CreateAttackWave): driven by the script-car missions
@@ -106,7 +107,7 @@ export class GangDriveBy {
    }
   }
   private addUnit(u:AttackCar){u.car.onBlowUp=()=>this.vehicleDied(u);this.units.push(u);}
-  private drop(index:number){const [unit]=this.units.splice(index,1);unit.scriptDriver=undefined;unit.car.onBlowUp=undefined;}
+  private drop(index:number){const [unit]=this.units.splice(index,1);unit.scriptDriver=unit.scanDriver=unit.shooterSeat=undefined;unit.car.onBlowUp=undefined;}
   /** Independent VehicleDied response for the crew that still belongs to this car. */
   private vehicleDied(u:AttackCar){
    const car=u.car;
@@ -123,8 +124,12 @@ export class GangDriveBy {
     u.driverHealth=0;u.driverDying=undefined;u.driverDead=car.driverDead=true;
    }
    if(!u.shooterGone){
-    this.onWreckOccupant?.(u.shooter.model,pedType);
-    if(u.shooterHealth>0)u.shooterScorched=pending.passenger=true;
+    const ref=u.scriptShooter?u.shooterSeat:undefined;
+    this.onWreckOccupant?.(u.shooter.model,pedType,ref);
+    if(u.shooterHealth>0){
+     if(ref)this.onSeatVehicleEvent?.(ref,EVENT.vehicleDied);
+     u.shooterScorched=pending.passenger=true;
+    }
     u.shooterHealth=0;u.shooterDead=true;
    }
    if(pending.driver||pending.passenger)u.wreckDeath=pending;
@@ -136,7 +141,8 @@ export class GangDriveBy {
    if(death.passenger){
     death.passenger=false;
     const passenger=this.frontPassengerOf(car);
-    if(stopped&&passenger?.dead&&this.onCrewExit?.(car,1,{...passenger,scorched:true,soundSource:u.shooter}))this.dragPassenger(car);
+    const forced=u.scriptShooter&&u.shooterSeat&&this.isSeatForcedToDieInCar?.(u.shooterSeat);
+    if(!forced&&stopped&&passenger?.dead&&this.onCrewExit?.(car,1,{...passenger,scorched:true,soundSource:u.shooter}))this.dragPassenger(car);
    }
    const driver=u.scriptDriver;
    if(death.driver){
@@ -151,35 +157,73 @@ export class GangDriveBy {
    if(!death.driver)u.wreckDeath=undefined;
   }
   /** The gang member at the wheel of an attack car, for the ped the player drags out or who leaves it. */
-  driverOf(car:WorldCar){const u=this.units.find(u=>u.car===car);return u&&{model:u.driver,gang:u.gang,vitals:{health:u.driverHealth,armour:u.driverArmour??0},dead:!!u.driverDead||u.driverHealth<=0,deathAccounted:!!u.deathAccounted?.[0],populationSeat:u.scriptDriver};}
+  driverOf(car:WorldCar){const u=this.units.find(u=>u.car===car);return u&&{model:u.driver,gang:u.gang,vitals:{health:u.driverHealth,armour:u.driverArmour??0},dead:!!u.driverDead||u.driverHealth<=0,deathAccounted:!!u.deathAccounted?.[0],populationSeat:u.scriptDriver??u.scanDriver};}
   scriptDriverInSeat(car:WorldCar){
    if(car.occupied||car.driverOut||car.disposed||car.wrecked)return;
    const u=this.units.find(u=>u.car===car);if(!u)return;
-   if(u.scriptDriver)return u.scriptDriver;
+   return u.scriptDriver??=u.scanDriver??this.makeDriver(u);
+  }
+  scriptPassengerInSeat(car:WorldCar,index:number,scanOnly=false){
+   if(index!==0||car.disposed)return;
+   const u=this.units.find(u=>u.car===car);
+   if(!u||u.shooterGone||(car.wrecked||car.occupied)&&!u.shooterDead)return;
+   if(!scanOnly)u.scriptShooter=true;
+   return u.shooterSeat??=this.makeShooter(u);
+  }
+  /** Preserve the shooter object used to attribute bullets. The seat only identifies the seated ped. */
+  *scanSeats():IterableIterator<PopulationScriptSeat>{
+   for(const u of this.units){
+    const {car}=u;
+    if(car.disposed)continue;
+    if(!car.driverOut&&!car.occupied&&!u.fireDriverOut&&(!car.wrecked||u.driverDead))
+     yield u.scriptDriver??(u.scanDriver??=this.makeDriver(u));
+    if(!u.shooterGone&&(!car.occupied||u.shooterDead)&&(!car.wrecked||u.shooterDead))
+     yield u.shooterSeat??=this.makeShooter(u);
+   }
+  }
+  private makeShooter(u:AttackCar){
+   const {car}=u;
+   const ref:PopulationScriptSeat={car,seat:1,damageSource:u.shooter,model:u.shooter.model,pedType:`GANG${u.gang+1}`,weapon:DRIVEBY_WEAPON,
+    get dead(){return !!u.shooterDead;},
+    get health(){return u.shooterHealth;},set health(health){
+     if(u.shooterSeat!==ref)return;
+     u.shooterHealth=health;u.shooterDead=health<=0;
+     if(u.shooterDead)u.shooter.gunState.active=false;
+     else if(u.deathAccounted)u.deathAccounted[1]=false;
+    },
+    get armour(){return u.shooterArmour??0;},set armour(armour){if(u.shooterSeat===ref)u.shooterArmour=armour;},
+    exists:()=>u.shooterSeat===ref&&!u.shooterGone&&!car.disposed&&(!car.wrecked||u.shooterDead===true),
+    remove:()=>{if(u.shooterSeat===ref)this.dragPassenger(car);},
+   };
+   return ref;
+  }
+  private makeDriver(u:AttackCar){
+   const {car}=u;
    const ref:PopulationScriptSeat={car,seat:0,model:u.driver,pedType:`GANG${u.gang+1}`,
+    get dead(){return !!u.driverDead;},
     get health(){return u.driverHealth;},set health(health){
-     if(u.scriptDriver!==ref)return;
+     if((u.scriptDriver??u.scanDriver)!==ref)return;
      const changed=(u.driverHealth<=0)!==(health<=0);
      u.driverHealth=health;
      if(!changed)return;
      u.driverDying=undefined;u.driverDead=car.driverDead=health<=0;
      if(health>0&&u.deathAccounted)u.deathAccounted[0]=false;
     },
-    get armour(){return u.driverArmour??0;},set armour(armour){if(u.scriptDriver===ref)u.driverArmour=armour;},
-    exists:()=>u.scriptDriver===ref&&!car.driverOut&&!car.disposed&&(!car.wrecked||u.driverDead===true),
+    get armour(){return u.driverArmour??0;},set armour(armour){if((u.scriptDriver??u.scanDriver)===ref)u.driverArmour=armour;},
+    exists:()=>(u.scriptDriver??u.scanDriver)===ref&&!car.driverOut&&!car.disposed&&(!car.wrecked||u.driverDead===true),
     remove:()=>{
-     if(u.scriptDriver!==ref)return;
-     u.scriptDriver=undefined;u.driverDying=undefined;u.driverDead=false;
+     if((u.scriptDriver??u.scanDriver)!==ref)return;
+     u.scriptDriver=u.scanDriver=undefined;u.driverDying=undefined;u.driverDead=false;
      car.driverOut=true;car.driverDead=false;car.autopilot=undefined;
      if(u.wave&&!u.wave.stopped){u.wave.stopped=true;this.carMissions?.forget(car);}
     },
    };
-   return u.scriptDriver=ref;
+   return ref;
   }
   /** The shooter in the front passenger seat (ComputeSlowJackedPed for the right front door), alive or dead. */
-  frontPassengerOf(car:WorldCar){const u=this.units.find(u=>u.car===car);return u&&!u.shooterGone?{model:u.shooter.model,gang:u.gang,vitals:{health:u.shooterHealth,armour:0},dead:!!u.shooterDead,deathAccounted:!!u.deathAccounted?.[1],damageSource:u.shooter}:undefined;}
+  frontPassengerOf(car:WorldCar){const u=this.units.find(u=>u.car===car);return u&&!u.shooterGone?{model:u.shooter.model,gang:u.gang,vitals:{health:u.shooterHealth,armour:u.shooterArmour??0},dead:!!u.shooterDead,deathAccounted:!!u.deathAccounted?.[1],damageSource:u.shooter,populationSeat:u.shooterSeat}:undefined;}
   /** The player is dragging the shooter out: he fires no more, and the car entry draws him. */
-  dragPassenger(car:WorldCar){const u=this.units.find(u=>u.car===car);if(u){u.shooterGone=true;u.shooter.gunState.active=false;}}
+  dragPassenger(car:WorldCar){const u=this.units.find(u=>u.car===car);if(u){u.shooterGone=true;u.shooterSeat=undefined;u.shooter.gunState.active=false;}}
   /** MakeUndraggedPassengerPedsLeaveCar (unreversed; AUTHORED as for the police crews): the living shooter leaves the
    * car the player has climbed into, by his own door; who he is, for the car entry to play his exit. A dead one is
    * left as before. */
@@ -210,7 +254,7 @@ export class GangDriveBy {
     if(seat===0?car.occupied||car.driverOut||u.fireDriverOut||u.driverDead||u.driverHealth<=0:u.shooterGone||u.shooterDead||u.shooterHealth<=0)continue;
     const rider=seat===0?this.driverOf(car):this.frontPassengerOf(car);
     if(!rider)continue;
-    const ref=seat===0?u.scriptDriver:undefined,task=this.fireTask?.(ref)??TASK.none;
+    const ref=seat===0?u.scriptDriver:u.scriptShooter?u.shooterSeat:undefined,task=this.fireTask?.(ref)??TASK.none;
     if(task===TASK.none)continue;
     if(ref)this.onSeatVehicleEvent?.(ref,EVENT.vehicleOnFire);
     const forced=ref&&this.isSeatForcedToDieInCar?.(ref);
@@ -222,7 +266,7 @@ export class GangDriveBy {
     }
     if(terminal?canExit:task===TASK.leaveCarAndFlee){
      const exiting=terminal?{...rider,dead:true,deathAccounted:true,vitals:{...rider.vitals,health:0}}:rider;
-     if(this.onCrewExit?.(car,seat,{...exiting,populationSeat:ref,soundSource:seat===0?ref??u:u.shooter})){
+     if(this.onCrewExit?.(car,seat,{...exiting,soundSource:seat===0?ref??u:u.shooter})){
       if(seat===1)this.dragPassenger(car);
       else{
        u.fireDriverOut=true;
@@ -245,26 +289,29 @@ export class GangDriveBy {
    for(const u of this.units){
     if(u.car.wrecked||u.car.occupied||bodyHandle!==undefined&&u.car.car.body.handle!==bodyHandle)continue;
     const left=u.car.seat('left'),right=u.car.seat('right');
-    if(left&&!u.driverDead&&!u.car.driverOut)out.push({car:u.car,seat:0,local:left});
-    if(right&&!u.shooterDead&&!u.shooterGone)out.push({car:u.car,seat:1,local:right});
+    // A dying driver retains the seat for the two-second coast, but has zero health already.
+    if(left&&u.driverHealth>0&&!u.driverDying&&!u.driverDead&&!u.car.driverOut)out.push({car:u.car,seat:0,local:left});
+    if(right&&u.shooterHealth>0&&!u.shooterDead&&!u.shooterGone)out.push({car:u.car,seat:1,local:right});
    }
    return out;
   }
   /** A bullet reaching the driver or the shooter: CPed damage; the fatal one coasts the driver 2000 ms (CTaskComplexDieInCar)
    * or kills the shooter in his seat. */
-  crewShot(car:WorldCar,seat:number,damage:number,forceDeath=false,creator:ShotCreator='ped',weapon?:number,onLiveHit?:()=>void):'hit'|'killed'|undefined{
+  crewShot(car:WorldCar,seat:number,damage:number,forceDeath=false,creator:ShotCreator='ped',weapon?:number,onLiveHit?:(factor:number,seat:PopulationScriptSeat)=>void):'hit'|'killed'|undefined{
    const u=this.units.find(u=>u.car===car);
    if(!u||car.wrecked||car.occupied||seat!==0&&seat!==1)return undefined;
    if(seat===0){
     if(u.driverDead||car.driverOut)return undefined;if(u.driverDying||u.driverHealth<=0)return 'killed';
-    onLiveHit?.();
+    onLiveHit?.(damage,u.scriptDriver??(u.scanDriver??=this.makeDriver(u)));
     if(u.scriptDriver)this.onSeatVehicleEvent?.(u.scriptDriver,EVENT.damage);
     if(u.driverArmour){const response=spendPedArmour(damage,u.driverArmour,weapon);u.driverArmour=response.armour;damage=response.damageHealth;}
     u.driverHealth=forceDeath?0:healthAfter(u.driverHealth,damage);if(u.driverHealth>0)return 'hit';
     u.driverDying={at:u.seconds};
    }else{
     if(u.shooterDead||u.shooterGone)return undefined;if(u.shooterHealth<=0)return 'killed';
-    onLiveHit?.();
+    onLiveHit?.(damage,u.shooterSeat??=this.makeShooter(u));
+    if(u.scriptShooter&&u.shooterSeat)this.onSeatVehicleEvent?.(u.shooterSeat,EVENT.damage);
+    if(u.shooterArmour){const response=spendPedArmour(damage,u.shooterArmour,weapon);u.shooterArmour=response.armour;damage=response.damageHealth;}
     u.shooterHealth=forceDeath?0:healthAfter(u.shooterHealth,damage);if(u.shooterHealth>0)return 'hit';
     u.shooterDead=true;u.shooter.gunState.active=false;
    }
@@ -277,7 +324,7 @@ export class GangDriveBy {
     const {car}=u;if(car.disposed||car.occupied&&!car.wrecked)continue;
     const seat=car.occupied||u.fireDriverOut?undefined:car.seat('left');
     // Dead in the seat: CAR_dead_LHS/RHS held on its last frame; a driver dead out of the door is gone from the car.
-    if(seat&&!car.driverOut&&(!car.wrecked||u.driverDead))out.push({key:`driveby-driver:${car.car.body.handle}`,car,model:u.driver,local:seat,clip:u.driverDead?'car_dead_lhs':sitClip(car.modelFlags,true),seconds:u.driverDead?1e6:0,scorched:u.driverScorched});
+    if(seat&&!car.driverOut&&(!car.wrecked||u.driverDead))out.push({driver:true,key:`driveby-driver:${car.car.body.handle}`,car,model:u.driver,local:seat,clip:u.driverDead?'car_dead_lhs':sitClip(car.modelFlags,true),seconds:u.driverDead?1e6:0,scorched:u.driverScorched});
     const right=u.shooterGone?undefined:u.car.seat('right'),clipName=u.shooter.side==='left'?'gang_drivebylhs':'gang_drivebyrhs',clip=this.clips.get(clipName);
     if(right&&u.shooterDead)out.push({key:`driveby-shooter:${car.car.body.handle}`,car,model:u.shooter.model,local:right,clip:'car_dead_rhs',seconds:1e6,scorched:u.shooterScorched});
     else if(!car.wrecked&&right&&clip&&clip.duration>0)out.push({key:`driveby-shooter:${car.car.body.handle}`,car,model:u.shooter.model,local:right,clip:clipName,seconds:u.shooter.seconds%clip.duration,animation:clip,gun:u.shooter.gun,shotAge:u.shooter.lastShot===undefined?undefined:this.seconds-u.shooter.lastShot});
@@ -352,6 +399,10 @@ export class GangDriveBy {
    const resident=this.gangResident?.(gang),members=resident&&resident.length>=1?resident:this.gangs[gang]??[];
    if(!members.length)return false;
    const driver=members[Math.floor(this.random()*members.length)],shooter=members[Math.floor(this.random()*members.length)];
+   // Wave cars come from CreateCarForScript in STATUS_ABANDONED. Installing
+   // the driver selects STATUS_PHYSICS before mission 61 supplies its pedals.
+   car.restoreDriverStatus();
+   car.driverless=false;car.driverOut=false;car.driverDead=false;
    car.gang=gang;car.autopilot={throttle:0,brake:0,steering:0,handbrake:false};car.activeRadius=250;
    this.addUnit({car,gang,driver,shooter:{model:shooter,gun:this.gunCache.asset,gunState:{time:0,rounds:this.gunCache.info.clip,reload:0,active:false},side:'right',seconds:0,shots:0},
     mission:'attack',seconds:0,leaveAt:Infinity,driverHealth:100,shooterHealth:100,wave:{fireRate:50,firing:false,stopped:false}});
@@ -382,7 +433,7 @@ export class GangDriveBy {
    }
    // An attack wave's shooter starts a burst only when its frequency lets it (CTaskSimpleGangDriveBy's 50).
    if(u.wave){if(!s.gunState.active&&!s.gunState.reload)u.wave.firing=engaged&&this.random()*100<u.wave.fireRate;engaged=engaged&&u.wave.firing;}
-   const fire=stepNpcGun(s.gunState,info,this.gunCache!.reloadSeconds,dt,engaged);
+   const fire=stepMountedNpcGun(s.gunState,info,this.gunCache!.reloadSeconds,dt,engaged);
    if(fire){
     // CWeapon::FireInstantHit for the shooter (a ped, accuracy 60): the line on to the weapon's range, three times it at
     // the player's car (TargetWeaponRangeMultiplier), its end moved by his inaccuracy; on foot the player's speed scales it.
@@ -403,7 +454,7 @@ export class GangDriveBy {
     const finish=shot&&!tyre&&!seated?this.prepareBulletImpact?.(shot,end,info.type,direction,shooter):undefined;let accepted=false;
     if(seated)seated.hit(info.damage,info.type);
     else if(tyre)tyre.car.burstTyre(tyre.wheel,true,'ped');
-    else if(shot?.collider.handle===this.sim.playerCollider.handle)accepted=this.canDamagePlayer?.(shooter,info.type)!==false&&this.sim.damagePlayer(info.damage,false,{weapon:info.type,from:{x:muzzle.x,z:muzzle.z},piece:shot.pedPiece,friendly:this.friendlyWithPlayer?.(shooter)});
+    else if(shot?.collider.handle===this.sim.playerCollider.handle)accepted=this.canDamagePlayer?.(shooter,info.type)!==false&&this.sim.damagePlayer(info.damage,false,{weapon:info.type,from:{x:muzzle.x,z:muzzle.z},piece:shot.pedPiece,friendly:this.friendlyWithPlayer?.(shooter)},{ped:s});
     else if(shot&&targetBody&&shot.collider.parent()?.handle===targetBody.handle){pushShotVehicle(playerCar!,shot.normal,end,info.type);playerCar!.damage(info.damage,undefined,false,undefined,{weapon:info.type,by:{ped:s}});}
     else if(shot)accepted=this.hitPed?.(shot.collider.handle,info.damage,info.type,{x:direction.x,z:direction.z},end,shot.pedPiece,shooter)??false;
     finish?.(accepted);
@@ -415,7 +466,7 @@ export class GangDriveBy {
    u.driverDying=undefined;u.driverDead=true;car.driverDead=true;
    if(car.driverOut||car.occupied||!car.canStepOut())return;
    this.onCrewDiesOut?.(car,u.driver,{armour:u.driverArmour??0,accounted:!!u.deathAccounted?.[0]});
-   u.scriptDriver=undefined;car.driverOut=true;
+   u.scriptDriver=u.scanDriver=undefined;car.driverOut=true;
   }
   beforeStep(dt:number,playerCar?:WorldCar){
    this.seconds+=dt;
@@ -440,7 +491,7 @@ export class GangDriveBy {
     // and task lifetime do not impose the ordinary ambient drive-by's 45-second timeout.
     if(u.wave&&!car.missionCar&&distance>car.activeRadius&&this.canSpawn(p,6)){this.drop(i);this.carMissions?.forget(car);this.fleet.removeVehicle(car);continue;}
     if(car.driverOut){
-     u.scriptDriver=undefined;
+     u.scriptDriver=u.scanDriver=undefined;
      // The drag-out animation now owns this driver and will place his corpse.
      if(u.driverDying){u.driverDying=undefined;u.driverDead=true;}
     }
@@ -488,9 +539,9 @@ export class GangDriveBy {
   }
   snapshot(){return {ready:!!this.paths&&!!this.gangs.length&&!!this.gunCache,pending:this.busy,error:this.error??null,lastAttack:this.lastAttack,units:this.units.map(u=>({handle:u.car.car.body.handle,gang:u.gang,mission:u.mission,wave:!!u.wave,driverHealth:u.driverHealth,shooterHealth:u.shooterHealth,driverDying:!!u.driverDying,driverDead:!!u.driverDead,shooterDead:!!u.shooterDead,shooter:u.shooter.model,weapon:DRIVEBY_WEAPON,rounds:u.shooter.gunState.rounds,shots:u.shooter.shots,side:u.shooter.side,position:{...u.car.car.body.translation()},speed:Math.hypot(u.car.car.body.linvel().x,u.car.car.body.linvel().z)}))};}
   dispose(){
-   this.disposed=true;
+   this.disposed=true;if(this.paths)pathAreaMaps.delete(this.paths.areas);
    for(const u of this.units){
-    u.scriptDriver=undefined;u.car.onBlowUp=undefined;
+    u.scriptDriver=u.scanDriver=u.shooterSeat=undefined;u.car.onBlowUp=undefined;
     if(u.car.occupied)continue;
     if(u.wave){this.carMissions?.forget(u.car);this.fleet.removeVehicle(u.car);}else this.fleet.removeTrafficCar(u.car);
    }

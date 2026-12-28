@@ -761,7 +761,7 @@ test('a racing task with no initial path keeps its local road and drives straigh
  expect(driver.car.autopilot?.native?.handbrake).toBe(false);
 });
 
-test('racing drops the bad start within its eight-node window and refills from the staged node',()=>{
+function longCoordinateRoad(){
  const nodes:PathNode[]=Array.from({length:16},(_,node)=>({address:{area:0,node},position:[0,node*20,0],kind:'vehicle',
   baseLink:Math.max(0,node*2-1),linkCount:node===0||node===15?1:2,width:5,floodFill:0,flags:0,deadEnd:node===0||node===15,
   switchedOff:false,switchedOffOriginal:false,water:false,dontWander:false,spawnProbability:15,behaviour:0}));
@@ -772,7 +772,76 @@ test('racing drops the bad start within its eight-node window and refills from t
   links:navigation.flatMap((_,i)=>[nodes[i+1].address,nodes[i].address]),navigationLinks:navigation.flatMap((_,node)=>[{area:0,node},{area:0,node}]),
   lengths:new Uint8Array(linkCount).fill(20),intersections:new Uint8Array(linkCount),bytesRead:0};
  const areas=new Map([[0,area]]),missions=new ScriptCarMissions(()=>({areas,loadAround:async()=>{}}));
- const driver=car(0,-5),racing=missions.gotoCoords(driver.car,{x:0,y:0,z:-300},{cruise:20,style:2,racing:'always'});
+ return {areas,area,nodes,navigation,missions,driver:car(0,-5)};
+}
+
+test.each([false,true])('073B changes the next eight-node search without dropping the queued route (racing %s)',racing=>{
+ const {missions,driver,navigation}=longCoordinateRoad();
+ navigation[9].oppositeLanes=0; // Anchor 10 differs from predecessor 9. Clear bits 0–2.
+ const drive=missions.gotoCoords(driver.car,{x:0,y:0,z:-300},{cruise:20,style:2,racing:racing?'always':undefined});
+ expect(drive.route.map(link=>link.to.address.node)).toEqual([2,3,4,5,6,7]);
+ driver.car.autopilotFields={cantGoAgainstTraffic:1};
+ for(const z of (racing?[-10,-30]:[-10,-30,-50,-70,-90])){
+  driver.at.z=z;missions.step(1/50);
+ }
+ expect(drive.route.at(-1)?.to.address.node).toBe(7);
+ expect(drive.kind).toBe(racing?'gotoCoordsRacing':'gotoCoords');
+ driver.at.z=racing?-50:-110;missions.step(1/50);
+ expect(drive.route).toHaveLength(0);
+ expect(drive.kind).toBe('gotoCoordsStraight');
+});
+
+test('an ordinary route refills at the last staged node after 073B enables travel against traffic',()=>{
+ const {missions,driver,navigation}=longCoordinateRoad();
+ driver.car.autopilotFields={cantGoAgainstTraffic:1};
+ const drive=missions.gotoCoords(driver.car,{x:0,y:0,z:-300},{accurate:true,cruise:20,style:2});
+ expect(drive.route.at(-1)?.to.address.node).toBe(7);
+ // A road streamed in with a one-way link ahead. The refill sees the current flag.
+ navigation[9].oppositeLanes=0;
+ driver.car.autopilotFields.cantGoAgainstTraffic=0;
+ for(const z of [-10,-30,-50,-70,-90,-110]){driver.at.z=z;missions.step(1/50);}
+ expect(drive.kind).toBe('gotoCoordsAccurate');
+ expect(drive.link?.to.address.node).toBe(7);
+ expect(drive.route.map(link=>link.to.address.node)).toEqual([8,9,10,11,12,13,14]);
+});
+
+test.each(['ordinary','accurate','racing'])('%s coordinate drivers follow the next link after reloading the staged node',mode=>{
+ const {missions,driver,areas,area}=longCoordinateRoad(),racing=mode==='racing';
+ driver.car.autopilotFields={cantGoAgainstTraffic:1};
+ const drive=missions.gotoCoords(driver.car,{x:0,y:0,z:-300},{accurate:mode==='accurate',racing:racing?'always':undefined,cruise:20,style:2});
+ // The buffered links still use the old decoded nodes when the area streams back in.
+ const reloaded=structuredClone(area);
+ areas.set(0,reloaded);
+ const staged=racing?4:7;
+ for(let i=2;i<=staged;i++){driver.at.z=30-i*20;missions.step(1/50,undefined,100*i);}
+ expect(drive.link?.to.address.node).toBe(staged);
+ expect(drive.route[0].from).toBe(reloaded.nodes[staged]);
+ expect(drive.roadControl?.signalMs).toBe(100*staged);
+ driver.at.z-=20;missions.step(1/50);
+ expect(drive.link?.to).toBe(reloaded.nodes[staged+1]);
+});
+
+test('a missing staged node leaves an ordinary driver free to rejoin a different road',()=>{
+ const {missions,driver,areas,area}=longCoordinateRoad();
+ const drive=missions.gotoCoords(driver.car,{x:0,y:0,z:-300},{cruise:20,style:2});
+ const other=structuredClone(area);
+ other.area=1;
+ for(const node of other.nodes)node.address.area=1;
+ for(const address of other.navigationLinks)address.area=1;
+ areas.delete(0);areas.set(1,other);
+ for(const z of [-10,-30,-50,-70,-90,-110]){driver.at.z=z;missions.step(1/50);}
+ expect(drive.kind).toBe('gotoCoordsStraight');
+ expect(drive.route).toHaveLength(0);
+ // The normal eighth-frame check rejoins without splicing unrelated links.
+ missions.step(1/50);missions.step(1/50);
+ expect(drive.kind).toBe('gotoCoords');
+ expect(drive.link?.to.address.area).toBe(1);
+ expect(drive.route[0].from).toBe(drive.link?.to);
+});
+
+test('racing drops the bad start within its eight-node window and refills from the staged node',()=>{
+ const {areas,area,nodes,missions,driver}=longCoordinateRoad();
+ const racing=missions.gotoCoords(driver.car,{x:0,y:0,z:-300},{cruise:20,style:2,racing:'always'});
  expect(racing.link?.to).toBe(nodes[1]);
  expect(racing.route.map(link=>link.to.address.node)).toEqual([2,3,4,5,6,7]);
  for(const z of [-10,-30,-50]){driver.at.z=z;missions.step(1/50);}
@@ -878,6 +947,28 @@ test('an out-of-range driver still needs road support between the XY stop and 3D
  expect(c.scriptGhostRoad).toBeUndefined();
 });
 
+test('a borrowed car keeps its road while the driver brakes after DriveToPoint, then returns to street physics',()=>{
+ const missions=signalMissions([{}, {}, {}]),{car:c,at}=signalDriver();
+ let braking=false;
+ missions.driverSlowing=vehicle=>braking&&vehicle===c;
+ c.missionCar=false;
+ c.needsGhostRoad=()=>missions.hasScriptDriver(c);
+ const drive=missions.startCoordinateTask(c,{...at,z:at.z+2},{mode:0,cruise:-1,style:0});
+ expect(missions.hasScriptDriver(c)).toBe(true);
+ for(let tick=0;tick<5&&drive.running();tick++)missions.step(1/60);
+ expect(drive.running()).toBe(false);
+ braking=true;
+ missions.clear(c);missions.step(1/60);
+ expect(missions.hasScriptDriver(c)).toBe(true);
+ expect(missions.needsRoadSupport(c)).toBe(true);
+ expect(c.scriptGhostRoad).toBe(0);
+ braking=false;missions.step(1/60);
+ expect(missions.hasScriptDriver(c)).toBe(false);
+ expect(missions.needsRoadSupport(c)).toBe(false);
+ expect(c.scriptGhostRoad).toBeUndefined();
+ expect(c.missionCar).toBe(false);
+});
+
 test('a seated coordinate task only finishes inside 3 units in 3D after the autopilot clears',()=>{
  const missions=new ScriptCarMissions(()=>undefined),{car:c,at}=car(0,0);
  missions.startCoordinateTask(c,{x:0,y:3,z:-12},{mode:0,cruise:10,style:2});
@@ -892,11 +983,15 @@ test('a seated coordinate task only finishes inside 3 units in 3D after the auto
 });
 
 test.each([
- {requested:266.75,setup:10,refill:10},
- {requested:256.75,setup:0,refill:0},
+ {requested:266.75,setup:255,refill:255},
+ {requested:256.75,setup:255,refill:255},
+ {requested:255,setup:255,refill:255},
+ {requested:254.75,setup:254,refill:254},
+ {requested:10.75,setup:10,refill:10},
  {requested:0,setup:31,refill:0},
- {requested:-2.75,setup:31,refill:254},
-])('a seated drive with speed $requested writes only its cruise byte without clamping or overriding live speed',({requested,setup,refill})=>{
+ {requested:-1,setup:31,refill:0},
+ {requested:-2.75,setup:31,refill:0},
+])('a seated drive with speed $requested writes its unsigned cruise byte without overriding live speed',({requested,setup,refill})=>{
  const missions=new ScriptCarMissions(()=>undefined),{car:c}=car(0,0),goal={x:0,y:0,z:-50};
  const autopilot=missions.gotoCoords(c,goal,{straight:true,cruise:31,style:2});
  missions.startCoordinateTask(c,goal,{mode:2,cruise:requested,style:2});
@@ -947,6 +1042,103 @@ test('the normal seated arrival finishes before looking at blockers',()=>{
   throw new Error('an arrived task should not query blockers');
  }});
  missions.step(1/50);expect(task.running()).toBe(false);
+});
+
+test.each(['coordinate','temporary'])('a passenger can replace CJ’s %s task without a stale handback',kind=>{
+ const missions=new ScriptCarMissions(()=>undefined),{car:c,raw}=car(0,0);
+ raw.occupied=true;
+ const player=kind==='coordinate'
+  ?missions.startCoordinateTask(c,{x:0,y:0,z:-50},{mode:0,cruise:10,style:2})
+  :missions.startPlayerTempTask(c,TEMPACT.handbrakeStraight,5);
+ missions.step(.02);
+ expect(player.running()).toBe(true);
+ expect(c.scriptDriven).toBe(true);
+ expect(missions.inTempAction(c)).toBe(kind==='temporary');
+ const passenger=missions.startCoordinateTask(c,{x:0,y:0,z:-80},{mode:2,cruise:24,style:1});
+ expect(player.superseded).toBe(true);
+ expect(player.running()).toBe(false);
+ player.cancel();
+ missions.step(.02);
+ expect(passenger.running()).toBe(true);
+ expect(c.scriptDriven).toBe(true);
+ expect(missions.inTempAction(c)).toBe(false);
+ expect(missions.autopilotSettings(c)).toEqual({cruiseSpeed:24,drivingStyle:1});
+ expect(c.autopilot!.native!.gas).toBeGreaterThan(0);
+ passenger.cancel();
+ missions.step(.02);
+ expect(passenger.superseded).toBe(false);
+ expect(c.scriptDriven).toBe(false);
+ expect(c.autopilot).toBeUndefined();
+});
+
+test.each(['arrive','blocked','exit','replace'])('DOC2 returns steering to CJ while DriveToPoint still checks whether to finish (%s)',reason=>{
+ const missions=new ScriptCarMissions(()=>undefined),{car:c,raw,at}=car(0,0);
+ raw.occupied=true;
+ let blocked=false;
+ const goal={x:0,y:0,z:-50};
+ const task=missions.startCoordinateTask(c,goal,{mode:2,cruise:10,style:2,
+  driverSeated:()=>raw.occupied,targetBlocked:()=>blocked});
+ missions.step(.02);
+ expect(c.autopilot?.native?.gas).toBeGreaterThan(0);
+ missions.setPlayerCarStatus(c,0);
+ Object.assign(at,goal);
+ missions.step(.02);
+ // While mission 9 is active even the exact destination is insufficient.
+ expect(task.running()).toBe(true);
+ expect(c.scriptDriven).toBe(false);
+ expect(c.autopilot).toBeUndefined();
+ if(reason==='replace'){
+  const next=missions.startCoordinateTask(c,{...goal,z:-100},{mode:2,cruise:20,style:2});
+  missions.step(.02);
+  expect(task.superseded).toBe(true);
+  expect(next.running()).toBe(true);
+  expect(c.scriptDriven).toBe(true);
+  expect(c.autopilot?.native?.gas).toBeGreaterThan(0);
+  next.cancel();
+ }else if(reason==='arrive'){
+  missions.clear(c);
+  at.y=3;
+  missions.step(.02);
+  expect(task.running()).toBe(true);
+  at.y=2.99;
+ }else if(reason==='blocked')blocked=true;
+ else raw.occupied=false;
+ missions.step(.02);
+ expect(task.running()).toBe(false);
+ expect(c.scriptDriven).toBe(false);
+ expect(c.autopilot).toBeUndefined();
+});
+
+test('only leaving SIMPLE resets the scripted wait, without cancelling the route',()=>{
+ const missions=new ScriptCarMissions(()=>undefined),{car:c}=car(0,0);
+ missions.gotoCoords(c,{x:0,y:0,z:-80},{cruise:20,style:2});
+ const wait=missions.tempAction(c,TEMPACT.handbrakeStraight,3);
+ missions.step(.02,undefined,0xffffff00);
+ expect(wait.running()).toBe(true);
+ missions.switchToRealPhysics(c);
+ expect(wait.running()).toBe(false);
+ expect(missions.mission(c)).toBe('gotoCoordsStraight');
+ expect(missions['missions'].get(c)?.jam).toMatchObject({timeSwitchedToRealPhysics:0xffffff00,timeToStartMission:1744});
+});
+
+test('SET_CAR_STATUS retains the wheel through player temp replacement and expiry',()=>{
+ const missions=new ScriptCarMissions(()=>undefined),{car:c,raw}=car(0,0);
+ raw.occupied=true;
+ missions.setPlayerCarStatus(c,3);
+ const drive=missions.startCoordinateTask(c,{x:0,y:0,z:-50},{mode:0,cruise:10,style:2});
+ const stop=missions.startPlayerTempTask(c,TEMPACT.handbrakeStraight,.1);
+ expect(drive.superseded).toBe(true);
+ drive.cancel();
+ missions.step(.05);
+ expect(stop.running()).toBe(true);
+ expect(c.autopilot!.native!.handbrake).toBe(true);
+ missions.step(.06);
+ expect(stop.running()).toBe(false);
+ expect(stop.superseded).toBe(false);
+ expect(c.scriptDriven).toBe(true);
+ missions.setPlayerCarStatus(c,0);
+ expect(c.scriptDriven).toBe(false);
+ expect(c.autopilot).toBeUndefined();
 });
 
 test('a superseded driver cannot restore over the next order, and handing the car to CJ keeps its autopilot inactive',()=>{
@@ -1982,4 +2174,32 @@ test('a loaded straight drive retries the final few centimetres without releasin
  expect(task.running()).toBe(false);
  expect(missions.needsRoadSupport(c)).toBe(false);
  expect(raw.autopilot).toMatchObject({native:{handbrake:true}});
+});
+
+test('a SIMPLE cruise waits for road readiness, holds for entry and drops its old curve after teleport',()=>{
+ const missions=signalMissions([],()=>.5),{car:c,at,raw}=signalDriver();
+ Object.assign(c,{body:raw.car.body,scriptStatus:2,roadSystemReady:false,missionCar:false});
+ const steps:{state:object;hold:boolean|undefined}[]=[];
+ missions.railController=()=>({
+  stepScriptRails(state,_now,_dt,_limit,_stop,_pick,hold){steps.push({state,hold});},
+ });
+ missions.releaseDriver(c);
+ const step=()=>missions.step(1/30);
+ step();
+ expect(steps).toHaveLength(0);
+ c.roadSystemReady=true;
+ step();
+ expect(steps).toHaveLength(1);
+ c.holdForEntry=true;
+ step();
+ expect(steps[1].hold).toBe(true);
+ expect(steps[1].state).toBe(steps[0].state);
+ c.holdForEntry=false;
+ at.z=34;
+ missions.rejoinRoads(c);
+ step();
+ expect(steps[2].hold).toBe(false);
+ expect(steps[2].state).not.toBe(steps[0].state);
+ expect(c.scriptStatus).toBe(2);
+ expect(c.autopilot).toBeUndefined();
 });

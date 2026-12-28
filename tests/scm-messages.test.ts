@@ -222,3 +222,18 @@ test('help, text-line and streaming commands update state or call the adapter wi
  expect(game.displayNonMiniGameHelpMessages).toBe(false);expect(game.help.message).toBe(''); // minigame suppression left the help untouched
  runtime.process(20,20);expect(game.introText.count).toBe(0); // lines reset each processing frame while text commands are in use
 });
+
+test('09BD keeps the minigame help visible until the owning thread releases input',()=>{
+ const space=new Uint8Array(512),r=new ScmRuntime(space);
+ const wait=op('WAIT',int(0)),entry=op('SET_MINIGAME_IN_PROGRESS',int(1)),exit=op('SET_MINIGAME_IN_PROGRESS',int(0));
+ const prompt=(name:string)=>op('PRINT_HELP_FOREVER',key(name));
+ space.set([...entry,...prompt('MY_GAME'),...wait,...exit,...wait],128);
+ space.set([...prompt('OTHER'),...wait,...prompt('FREE'),...wait],256);
+ const a=r.start(128).thread,b=r.start(256).thread;
+ a.run(0);b.run(0);
+ expect(r.game.help.message).toBe('MY_GAME');
+ expect(r.game.messages.previousBriefs[0]?.key).toBe('MY_GAME');
+ a.run(20);b.run(20);
+ expect(r.game.help.message).toBe('FREE');
+ expect(r.game.messages.previousBriefs[0]?.key).toBe('FREE');
+});

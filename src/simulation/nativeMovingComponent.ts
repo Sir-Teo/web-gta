@@ -14,18 +14,31 @@ export function movingComponentSpec(model:number){
   case 592:return {frame:'misc_b',factor:f(.00015),translation:false};
  }
 }
-/** CAutomobile::UpdateMovingCollision (iOS 0x10043ddf8), including the signed clamp omitted by the reversed code.
- * The native four special-COL slots are not shared here: each supported vehicle already owns a collision copy. */
+/** CAutomobile::AddMovingCollisionSpeed (0x6a3494–3668). Signed radians/s
+ * about local right, or m/s along local up at twice the fork's draw rate.
+ * Large script jumps reposition the collider without launching objects. */
+export function movingComponentSpeed(model:number,angle:number,previous:number,seconds:number){
+ const delta=angle-previous,spec=movingComponentSpec(model);
+ if(!spec||!delta||Math.abs(delta)>100||!(seconds>0))return 0;
+ const factor=spec.factor*(spec.translation?2:1);
+ return f(f(delta*f(factor/f(seconds*50)))*50);
+}
+/** CAutomobile::UpdateMovingCollision (Android 0x6a2b20). */
 export class NativeMovingComponent {
  angle=0;previous=0;
- constructor(readonly model:number){}
+ constructor(readonly model:number,private readonly acquire?:()=>boolean){}
+ get automatic(){return MISC.has(this.model);}
  update(input:{angle:number;player:boolean;mission:boolean;pad:number;timeStep:number;playing?:boolean}){
-  const misc=MISC.has(this.model),special=this.model===524||this.model===544;
+  const misc=this.automatic,special=this.model===524||this.model===544;
   if(misc)this.previous=this.angle;
   if(input.player){if(input.playing===false)return false;}
   else if(!input.mission||input.angle<0||!misc&&this.model!==544)return false;
+  // GetSpecialColModel runs before the dead zone and script angle write.
+  // Cement and ladder trucks take the separate angle-only branch.
+  if(!special&&this.acquire&&!this.acquire())return false;
   this.previous=this.angle;
-  if(input.angle>=0)this.angle=Math.trunc(f(f(input.angle)*LIMIT))&0xffff;
+  // FCVTZU followed by an unsigned minimum at 0x6a2d40 and 0x6a2f44.
+  if(input.angle>=0)this.angle=Math.min(0xffff,Math.trunc(f(f(input.angle)*LIMIT)))||0;
   else if(special){
    if(input.pad< -10)this.angle=Math.min(LIMIT,this.angle-Math.trunc(f(f(f(input.pad*20)*f(input.timeStep))/128)))&0xffff;
    else if(this.angle)this.angle=Math.max(0,this.angle-Math.trunc(f(f(f((input.pad+100)*10)*f(input.timeStep))/128)))&0xffff;
@@ -48,7 +61,8 @@ export function stepCementDrum(phase:number,angle:number,timeStep:number){
  const rate=f(f(f(f(angle/LIMIT)+.5)*f(.02))*f(timeStep));return f(f(phase)+rate);
 }
 /** Original COL transformed afresh, never from the previous pose; only surface 65 moves. */
-export function movingComponentCollision(original:ColModel,model:number,offset:number,pivot:readonly number[]):ColModel{
+export function movingComponentCollision(original:ColModel,model:number,offset:number,pivot:readonly number[],
+ previous:{min:readonly number[];max:readonly number[]}=original.bounds):ColModel{
  const out=structuredClone(original),translation=model===530,c=f(Math.cos(offset)),s=f(Math.sin(offset));
  const transform=(x:number,y:number,z:number):[number,number,number]=>{
   if(translation)return [x,y,f(z+offset)];
@@ -64,7 +78,10 @@ export function movingComponentCollision(original:ColModel,model:number,offset:n
   }
  }
  out.spheres.forEach((sphere,i)=>{if(sphere.surface.material!==MOVING_COMPONENT_SURFACE)return;const p=original.spheres[i].center;sphere.center=transform(...p);bounds(sphere.center[2],sphere.radius);});
- out.bounds.min[2]=Math.min(original.bounds.min[2],minZ);out.bounds.max[2]=Math.max(original.bounds.max[2],maxZ);
+ // 0x6a3390–33ac compares against the original but only writes the
+ // affected side of the special box when the new pose exceeds it.
+ out.bounds.min[2]=minZ<original.bounds.min[2]?minZ:previous.min[2];
+ out.bounds.max[2]=maxZ>original.bounds.max[2]?maxZ:previous.max[2];
  return out;
 }
 /** RwFrameGetMatrix(component)->pos, in the native parent frame, rather than its accumulated world position. */

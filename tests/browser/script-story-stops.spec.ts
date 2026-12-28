@@ -20,8 +20,16 @@ test('the closest car node, the warp task and the cutscene blow-up',async({page}
  expect([node!.h.x,node!.h.y]).toEqual([node!.n.x,node!.n.y]);
  const car=await page.evaluate(()=>{const g=(window as any).__game,p=g.state().player.position;return g.missionForProfiling().vehicles.create(596,{x:p.x+6,y:-p.z+7,z:-100},0);});
  await page.waitForFunction(c=>!!(window as any).__game.missionForProfiling().vehicles.entity(c),car,{timeout:60000});
- const seated=await page.evaluate(c=>{const w=(window as any).__game.missionForProfiling().runtime.world;w.taskWarpCharIntoCarAsDriver(1,c);return {vehicle:w.pedVehicle(1),waiting:w.vehicleIsWaitingForWorldCollision(c)};},car);
- expect(seated).toEqual({vehicle:car,waiting:false});
+ const pending=await page.evaluate(c=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.taskWarpCharIntoCarAsDriver(1,c);
+  return {vehicle:w.pedVehicle(1)??null,status:w.scriptTaskStatus(1,0x072a)};
+ },car);
+ expect(pending).toEqual({vehicle:null,status:0});
+ await expect.poll(()=>page.evaluate(c=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  return {vehicle:w.pedVehicle(1),waiting:w.vehicleIsWaitingForWorldCollision(c),status:w.scriptTaskStatus(1,0x072a)};
+ },car)).toEqual({vehicle:car,waiting:false,status:7});
  await page.keyboard.press('KeyF');
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1)??null),{timeout:20000}).toBeNull();
  await page.evaluate(c=>(window as any).__game.missionForProfiling().runtime.world.explodeVehicleInCutscene(c),car);

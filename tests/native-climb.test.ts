@@ -78,16 +78,16 @@ describe('CTaskSimpleClimb::TestForClimb',()=>{
 
 /** CWorld::Process order at the browser's 60 Hz: animation, ProcessPed, then the move speed. */
 function run(world:ClimbWorld<Box>,task:NativeClimbTask<Box>,state:{position:V3;heading:number},jump:(t:number)=>boolean,seconds:number,autoClimb?:(t:number)=>boolean){
- const dt=1/60,clips:ClimbClip[]=[];let t=0;
+ const dt=1/60,clips:ClimbClip[]=[],speech:string[]=[];let t=0;
  const moved={...state,moveSpeed:{x:0,y:0,z:0},isPlayer:true};
  for(;t<seconds&&!task.finished;t+=dt){
   task.updateAnim(dt);
-  const done=task.process(moved,{jump:jump(t),jumpJustDown:false,exitVehicle:false,autoClimb:autoClimb?.(t)},world,dt*50);
+  const done=task.process(moved,{jump:jump(t),jumpJustDown:false,exitVehicle:false,autoClimb:autoClimb?.(t)},world,dt*50,line=>speech.push(line));
   if(task.anim&&clips[clips.length-1]!==task.anim.clip)clips.push(task.anim.clip);
   moved.position={x:moved.position.x+moved.moveSpeed.x*dt*50,y:moved.position.y+moved.moveSpeed.y*dt*50,z:moved.position.z+moved.moveSpeed.z*dt*50};
   if(done)break;
  }
- return {clips,t,ped:moved};
+ return {clips,t,ped:moved,speech};
 }
 describe('CTaskSimpleClimb::ProcessPed',()=>{
  test('a turning boat carries the offset climb target in addition to the capped correction',async()=>{
@@ -121,6 +121,7 @@ describe('CTaskSimpleClimb::ProcessPed',()=>{
   const task=new NativeClimbTask(found.entity,found.hold,height,false,DURATIONS);
   const result=run(world,task,ped,()=>true,5);
   expect(result.clips).toEqual(['CLIMB_jump','CLIMB_Pull','CLIMB_Stand','CLIMB_Stand_finish']);
+  expect(result.speech).toEqual(['strainExhale']);
   expect(task.finished&&task.standing).toBe(true);
   // CLIMB_FINISHED puts the feet on the top, 0.15 past the edge.
   expect(result.ped.position.z).toBeCloseTo(4,1);expect(result.ped.position.y).toBeGreaterThan(.7);
@@ -135,6 +136,8 @@ describe('CTaskSimpleClimb::ProcessPed',()=>{
   // Hanging: 0.4 back from the edge and 1.1 below it.
   expect(result.ped.position.z).toBeCloseTo(1.9,2);expect(result.ped.position.y).toBeCloseTo(.2,2);
   const resumed=run(world,task,result.ped,()=>true,4);
+  expect(result.speech).toEqual([]);
+  expect(resumed.speech).toEqual(['strain','strainExhale']);
   expect(resumed.clips).toEqual(['CLIMB_idle','CLIMB_Pull','CLIMB_Stand','CLIMB_Stand_finish']);
  });
  test('the mobile ports\' Auto Climb (the stick pushed forward) pulls a hanging ped up as jump held does',()=>{
@@ -155,6 +158,7 @@ describe('CTaskSimpleClimb::ProcessPed',()=>{
   const task=new NativeClimbTask(found.entity,found.hold,initialClimbHeight(found.hold.position,ped.position,false),false,DURATIONS);
   const result=run(world,task,ped,()=>true,4);
   expect(result.clips).toEqual(['CLIMB_Stand','CLIMB_jump_B','CLIMB_jump2fall']);
+  expect(result.speech).toEqual(['strainExhale']);
   expect(task.heightForPos).toBe(CLIMB.FINISHED_V);expect(task.standing).toBe(false);
   // CLIMB_FINISHED_V: 0.5 past the edge, falling at 0.05 units per frame.
   expect(result.ped.position.y).toBeGreaterThan(1.1);expect(result.ped.moveSpeed.z).toBeCloseTo(-.05);

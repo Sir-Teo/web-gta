@@ -15,7 +15,7 @@ test('Pier 69 follows the roof fight, T-Bone and the Speeder from the saved camp
  const seen=new Set<string>();
  const before=await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.pedWeaponAmmo(1,34));
  expect(before).toBeGreaterThanOrEqual(24);
- let remaining=before;
+ let remaining=before,fired=0,granted=0;
  const route=new Set<number>();
  await expect.poll(async()=>{
   const s=await page.evaluate(()=>{
@@ -91,7 +91,18 @@ test('Pier 69 follows the roof fight, T-Bone and the Speeder from the saved camp
     if(s.boat.speed>1&&s.boat.pilot?.engineOn)route.add(s.boat.pilot.target.x);
    }
   }
+  // SYN5 checks again after clearing the roof (PC 1669336, Android
+  // 1728077). A longer fight can take CJ below 24 and earn another 24.
+  // The browser samples ammo before the assisted shot in this poll.
+  const expected=before+granted-fired;
+  if(s.rifle>expected){
+   expect(expected).toBeLessThan(24);
+   expect(s.rifle-expected).toBe(24);
+   granted+=24;
+  }
+  expect(s.rifle).toBe(before+granted-fired);
   remaining=s.rifle;
+  if(s.action.startsWith('shot'))fired++;
   if(s.aim)await page.getByRole('button',{name:'Aim',exact:true}).tap();
   if(s.action&&!seen.has(s.action)){
    seen.add(s.action);
@@ -101,7 +112,9 @@ test('Pier 69 follows the roof fight, T-Bone and the Speeder from the saved camp
  },{timeout:410000,intervals:[110]}).toBe(true);
  expect([...seen]).toEqual(expect.arrayContaining(['roof','guards','clear','pier','swim','aboard','chase']));
  expect(route.size).toBeGreaterThanOrEqual(2);
- expect(remaining).toBeLessThan(before);
+ expect(fired).toBeGreaterThan(0);
+ expect(remaining).toBe(before+granted-fired);
+ console.log('pier ammunition',JSON.stringify({before,fired,granted,remaining}));
  await finishScenario(page);
  const after=await campaign(page);
  console.log('after',JSON.stringify(after));

@@ -312,6 +312,7 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
       return setNativePhysicalLighting(ambient,rgb,multiplier,contactMultiplier,root,lights);
     },
     assertTerrainSupport(handles:Iterable<number>){requireAsset(!disposed,'Native car is disposed.');return assertNativeVehicleTerrainSupport(world,handles,physical.body,Object.values(lines));},
+    skidmarkLine(wheel:CarWheel){return lines[wheel];},
     snapshot(){return controller!.snapshot();},
     nitrousControl(...args:Parameters<NativeRaycastVehicle['nitrousControl']>){requireAsset(!disposed,'Native car is disposed.');controller!.nitrousControl(...args);},
     get nitro(){return controller!.nitro;},

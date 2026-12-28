@@ -4,7 +4,14 @@ import {endStoryMission} from './freeRoam';
 async function seatPlayer(page:Page){
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);
  await page.waitForFunction(()=>{const g=(window as any).__game,s=g?.state();return s?.player.grounded&&s.pedestrians?.ready&&g.fleet()?.carById('starter');},{},{timeout:60000});
- await page.evaluate(()=>{const g=(window as any).__game;g.carEntry().warpIn(g.fleet().carById('starter'));});
+ await page.evaluate(()=>{
+  const g=(window as any).__game;
+  // Nearby Families can attack the officer before he reaches the door.
+  // Keep this fixture focused on a single uninterrupted pursuit.
+  g.missionForProfiling().runtime.game.pedDensityMultiplier=0;
+  g.pedestrians().removeAllRandomPeds();
+  g.carEntry().warpIn(g.fleet().carById('starter'));
+ });
  await page.waitForFunction(()=>{const g=(window as any).__game,e=g.carEntry();return e.seated&&e.doorPoint(e.car,'left')&&e.car.wheelTouchedGround;},{},{timeout:30000});
 }
 
@@ -23,7 +30,9 @@ async function startPursuit(page:Page,{locked=false,blockLeft=false,fromRight=fa
 
 const sample=(page:Page)=>page.evaluate(()=>{
  const g=(window as any).__game,e=g.carEntry(),car=e.car,s=g.state(),door=g.pedestrians().carArrestState;
- return {door:door??null,phase:e.phase??null,arrested:s.wanted.arrested,knockdown:s.knockdown,
+ const crowd=g.pedestrians();
+ const refusal=crowd.people.find((cop:any)=>car&&crowd.pursuers.has(cop)&&crowd.pursuitDoors.get(cop)?.refusedCar===car);
+ return {door:door??null,refusal:refusal?.id,phase:e.phase??null,arrested:s.wanted.arrested,knockdown:s.knockdown,
   occupied:!!car?.occupied,left:Math.abs(car?.doors[2].ratio??0),right:Math.abs(car?.doors[3].ratio??0),
   forcedStop:!!car?.arrestedDriver,speed:car?.speed2D()*50||0,
   controls:car?{steerAngle:car.steerAngle,gas:car.gasPedal,brake:car.audio.brakePedal,handbrake:car.audio.handbrake}:null,
@@ -67,5 +76,7 @@ test('a locked door ends the opening attempt without making an arrest',async({pa
  await seatPlayer(page);
  await startPursuit(page,{locked:true});
  await expect.poll(async()=>(await sample(page)).door,{timeout:15000,intervals:[50,100]}).toMatchObject({side:'left',phase:'locked',clip:expect.stringMatching(/locked.*lhs/i)});
- await expect.poll(()=>sample(page),{timeout:10000}).toMatchObject({door:{phase:'failed'},arrested:false,phase:'seated',occupied:true,left:0,right:0,forcedStop:false});
+ // The officer releases the door and remembers the refusal in the
+ // parent arrest task while pursuing the same car.
+ await expect.poll(()=>sample(page),{timeout:10000}).toMatchObject({door:null,refusal:expect.any(Number),arrested:false,phase:'seated',occupied:true,left:0,right:0,forcedStop:false});
 });

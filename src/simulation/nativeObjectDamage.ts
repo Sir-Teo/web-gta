@@ -185,10 +185,30 @@ export function impulseVelocityChange(impulse:V3,offset:V3,mass:number,turnMass:
  return {move:{x:impulse.x/mass,y:impulse.y/mass,z:impulse.z/mass},turn:{x:torque.x/turnMass,y:torque.y/turnMass,z:torque.z/turnMass}};
 }
 
+/** DoBulletImpact 0x6ff328–350 uses the same test for either a struck or a locked object. */
+export function objectTrainsSkill(health:number,effect:number,colDamageMultiplier:number){
+ return health>0&&effect!==0&&Math.fround(colDamageMultiplier)>=.5;
+}
+
+/** Android FireInstantHit 0x6fb020–7c, 0x6fae98–b0 sends objects one centre
+ * impact after any pellets. DoBulletImpact 0x6ff328–350 checks the current
+ * object's health, effect byte and OBJECT.DAT multiplier before each impact.
+ * A discarded object cannot receive the remaining contacts. */
+export function objectBulletImpacts(state:{health:number;usesCollision?:boolean;destroyed?:boolean},
+ info:{effect:number;colDamageMultiplier:number},pellets:number|undefined,apply:(pellet:boolean)=>void,lockTraining?:boolean){
+ let practice=0;
+ for(let left=pellets??0;left>=0&&!state.destroyed&&state.usesCollision!==false;left--){
+  if(lockTraining??objectTrainsSkill(state.health,info.effect,info.colDamageMultiplier))practice++;
+  apply(left>0);
+ }
+ return practice;
+}
+
 /** The object branch of CWeapon::DoBulletImpact (Weapon.cpp). Props below the
  * breakable effects are pushed: a static prop with no uproot limit unfreezes, and a
  * moving one takes ApplyForce(normal x -2) at the hit point, a fifth of that for
- * shotgun pellets. Breakables take ObjectDamage by OBJECT.DAT gun-break mode:
+ * shotgun pellets. The caller applies the default 50 damage after the push.
+ * Breakables take ObjectDamage by OBJECT.DAT gun-break mode:
  * 50, 151, or 151 x smash multiplier. */
 export function bulletHitsObject(object:{effect:number;colDamageMultiplier:number;uprootLimit:number;mass?:number;gunBreakMode?:number;smashMultiplier?:number},isStatic:boolean,incremental:boolean):{damage?:number;unfreeze:boolean;force?:number}{
  if(object.effect<COL_DAMAGE_EFFECT.breakable){

@@ -681,8 +681,18 @@ FALL_collapse after a real fall, or knocks him down (CTaskSimpleFall, KO_skid_ba
 0.4 units a frame. The browser marks a ped airborne when the controller resolves the full ground pull without
 touching anything (`air` in the dev state: `vz`, `clip`), integrates the native gravity and air resistance, plays
 the two in-air clips as reactions, lands by the same three-way rule and charges the same landing damage as the
-player (speed − 10 units, × 8). Authored: the ground pull that detects the take-off (the player's own probe);
-the FALL_land duration comes from the clip.
+player using [the speed on contact](../src/simulation/health.ts). The initial pull is a browser ground probe.
+The FALL_land duration comes from the clip.
+
+Android 2.11.311 CPed::ProcessEntityCollision at 0x58bab8 excludes other pedestrians from the vertical
+support line. At 0x58c240 it reads the current impact velocity. In Cluckin’ Bell, two touching capsules could
+consume the entire downward sweep. After less than half a metre of actual descent, a customer could hit
+the floor with over 30 m/s of stored speed. [WorldPedestrians](../src/simulation/WorldPedestrians.ts)
+keeps lateral contacts, retries a blocked drop from the resolved horizontal position without pedestrian
+support, and absorbs any remaining blocked velocity before recording the fastest descent for the fall animation.
+The incoming velocity on a real landing still determines injury. A script freeze in flight suspends gravity
+and landing until release. [The regression tests](../tests/customer-panic.test.ts) cover a customer next
+to CJ or another shopper, a freeze, an earlier faster glide and a high fall.
 
 ## Cops on the beat looking for trouble
 
@@ -1034,12 +1044,18 @@ a guard in the Securicar, the pizza rider, the BMX rider, and one of two bikers 
 each. The browser requests these alongside traffic vehicle assets (both candidate models for a Freeway), but
 uses a fixed driver only if that model has finished decoding at seat assignment. Otherwise it falls back to
 the gang or zone roster. A seated driver's identity does not change when the fixed model finishes loading.
+For [ordinary traffic passengers](research/VEHICLE_SCANS.md#ordinary-passenger-generation),
+each available seat contributes one roll to the requested count. Cars and motorcycles
+install the actual occupants in the pedestrian grid as soon as the vehicle appears.
+Counting passengers leaves them under population control. A mission can request
+the same person by seat and track them through a door animation or dismount.
+
 Scripted random civilian passengers now pick independently of the driver. `ChooseCivilianOccupationForVehicle`
 checks reference tiers 0–3, first excluding models already inside and then allowing repeats. Pending random
 passengers reserve their model while it loads, so two commands issued together see each other's selections.
 The law and emergency occupant cases now apply to scripted random seats too. A Streak carriage uses the
-pedestrian roster scan, not the road vehicle class filter. This changes model selection only; it does not
-add rendered train seats or ambient station boarding.
+pedestrian roster scan. [Scripted train seats](research/VEHICLE_PED_TARGETING.md#trains-and-attachments)
+now supply passenger poses, collision and targeting. Ambient station boarding remains separate.
 
 No police car cruised the streets at zero stars. CPopCycle::UpdatePercentages gives cops their fraction of the
 zone's population (0.3 less the gang fraction where gangs reach 0.15, else the gang fraction, floored at 0.03 or
@@ -1102,8 +1118,8 @@ helicopter's collective is cut to 10 / (h + 10).
     wheels (a Seasparrow or Leviathan afloat counts as on them) or moving;
   - the collective is gas − brake at once; the roll is the stick's opposite; the hover button holds the yaw and brakes
     the drift by fPitchStab and fRollStab (within ±2), but not the height; a heli under 250 health sinks and turns.
-- The police helicopter keeps its authored pursuit controller (SteerAIHeli is not decoded), its collective retuned
-  from the 0.08 that holds a POLMAV level.
+- [Wanted helicopters](research/NATIVE_POLICE.md#wanted-helicopters) use the Android police and news
+  steering missions to drive FlyingControl.
 - `rotorcraft` and `touch-flight` wait for the rotor before the climb; the hover check is for the drift (under 1 m/s)
   and a slow sink (under 2 m/s).
 
@@ -2784,12 +2800,14 @@ ancestor (reVC), in `weapons/nativeFirstPerson.ts`.
   - Boats, bikes and aircraft can be targets now, and homing follows them.
   - The `MarkTarget` sprite (particle.txd `target256`) is not drawn, because
     `CWeaponEffects::Render` is a stub.
-- `CHud::DrawCrossHairs` draws the sniper and camera from the weapon TXD's
-  CROSSHAIR raster (SNIPERcrosshair, cameraCrosshair) four times, mirrored into
-  each quarter. The quarters span 210 × 210 (the camera 256 × 192) of the
-  640 × 448 frame around the centre. The rest of the HUD draws over them.
-  - The rocket's siterocket, from hud.txd, draws as four 24 × 24 quarters 20
-    from the centre.
+- Android 2.11.311 `CHud::DrawCrossHairs` (0x510fe8–511588) mirrors four
+  square sprites. Each occupies 40% of the shorter screen dimension for
+  the sniper and 27.5% for the camera. Mode 7 surrounds the sniper sight
+  with opaque black, overlapping its edge by one pixel. The rest of the
+  HUD draws over it. [The layout test](../tests/browser/scope-raster.spec.ts)
+  checks both landscape and portrait screens.
+  - The rocket's siterocket quarters span 4% of the shorter dimension,
+    each offset 20 units from the centre on the 640 × 448 reference grid.
 - The camera projection was being overwritten each frame with a 70°
   *vertical* FOV. The ported `CameraSize` branch that gives the source FOV to
   the wider axis applies again: 70 across a landscape window. The aimed third
@@ -3831,29 +3849,24 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
 
 ### Thrown weapons (CTaskSimpleThrowProjectile)
 
-- Source: gta-reversed ead3051. The press constructs the task with the button time; `StartAnim` blends
-  `WEAPON_start_throw` (16) and, when its finish callback fires, `WEAPON_throw` at 1000, or `WEAPON_throwu` only when
-  there is a target entity over 10 units away, a target point over 10 units away, the button is still down and the
-  weapon is not the satchel charge. `ProcessPed` fires when the clip crosses weapon.dat's anim loop 2 fire time
-  (`WEAPON_throw`) or anim loop fire time (`WEAPON_throwu`): for the player the button counter (milliseconds held,
-  capped at 533) over 20 becomes `m_fAttackButtonCounter`, and `CWeapon::Fire` passes counter × 0.0375 as the
-  projectile force (an NPC passes 0.3, or the target distance past 10 over 10 clamped to 0.2..1).
-  `CProjectileInfo::AddProjectile`, which turns the force into the flight, is a raw call.
-- Port: `src/weapons/nativeThrowProjectile.ts` (counter, forces, clip choice, fire time and frame test).
-  `WeaponSystem.fire` starts the task for the four thrown kinds instead of launching at the press; `stepThrow` counts
-  the button (`throwHeld`, fed from the fire button each frame in main.ts), hands the start clip to the throw clip
-  and launches through `launchThrown` at the fire frame (ammunition, sound, EXPLOSION crime and the projectile as
-  before, with the browser's projectile speed since AddProjectile is unavailable). The weapon assets load
-  `WEAPON_start_throw` and `WEAPON_throwu` beside `WEAPON_throw`, the view installs them and plays whichever the
-  task names (`onThrowClip`) and reports their lengths (`throwClipSeconds`). `attackButtonCounter` feeds the
-  crosshair radius (CPlayerPed::GetWeaponRadiusOnScreen) until the task ends. `weapons.throwing`,
-  `attackButtonCounter` and `lastThrowForce` are in the snapshot.
-- Verification: `tests/native-throw-projectile.test.ts`; the weapon suite's grenade test now waits for the fire frame
-  and a new case checks the wind-up, the throw clip, the fire frame, the counter and a tap's zero force;
-  `tests/browser/native-motion-blur-streaks.spec.ts` throws a grenade through the task.
-- Limits: the player's target entity (CTaskSimplePlayerOnFoot's weapon control is a stub) is always absent, so the
-  player never plays `WEAPON_throwu`; the force does not change the projectile's speed; the counter's decay and
-  growth in CTaskSimpleUseGun remain a comment sketch.
+The Android 2.11.311 association table at `0x8552c8` maps E4 to
+`WEAPON_start_throw`, E5 to `WEAPON_throwu` and E6 to `WEAPON_throw`.
+This corrects the earlier PC-based interpretation of the clip choice.
+At the end of the windup, either target beyond ten metres selects E6.
+Otherwise a released button or satchel selects E5. CJ has no explicit
+throw target, so tapping and holding can produce different releases.
+
+[Clip selection and timing](../src/weapons/nativeThrowProjectile.ts)
+use the first loop's marker for E5 and the second loop's marker for E6.
+CJ's held time in milliseconds is capped at 533, divided by 20 and
+multiplied by 0.0375 for launch. NPCs use target distance at the release
+frame. [Projectile motion](../src/weapons/nativeProjectile.ts) applies
+the resulting force. Both paths use the animated hand and test nearby
+scenery before creating a projectile.
+
+See [the Android comparison and remaining limits](research/COMBAT_AND_POPULATION.md#thrown-weapons)
+and the browser checks for [CJ](../tests/browser/combat-input.spec.ts) and
+[scripted pedestrians](../tests/browser/npc-thrown-weapons.spec.ts).
 
 ### Road sign text (CCustomRoadsignMgr, roadsign 2d effects)
 
@@ -4663,9 +4676,8 @@ win, and the next one would have to be a global merge by material, with the trad
   extra paint slots, the helicopter audio and orientation, the remote car, the in-the-air question, the
   generator's owned flag, and the rail track resistance, which takes its own default back for any multiplier at or
   below nothing.
-- The train station skip has its opcode handler only. The live host has no trains (CTrain is unported and
-  SkipToNextAllowedStation unreversed), so a thread reaching it gives up. The same holds for every train command:
-  CREATE_MISSION_TRAIN, SET_TRAIN_(CRUISE_)SPEED, SWITCH_RANDOM_TRAINS, GET_TRAIN_CARRIAGE and the rest.
+- The [Streak coach replay](../artifacts/apk-checks/train-passenger/README.md) now exercises the station
+  skip through the live TRAINS script, including its locked-city branch and clock advance.
 - Left out on purpose: the two car colour questions and the boot pop. Their handlers are reversed, but the
   pinned opcode table carries no operand list for them, so the decoder could not read their arguments. They do
   not appear in MAIN.SCM, which is why its decode has never tripped over them.
@@ -4907,7 +4919,8 @@ threads open. Five families carried it through:
   name, a percentage chance, an activation radius as a float and a grouping id, in the order the record declares
   them. SWITCH_OBJECT_BRAINS turns every object brain of a grouping on or off together and leaves ped and
   code-use brains alone.
-- ATTACH_ANIMS_TO_MODEL is `CBaseModelInfo::SetAnimFile`, the block a model takes its animations from.
+- [ATTACH_ANIMS_TO_MODEL](research/ATTACH_MODEL_ANIMS.md) selects the animation block for a character.
+  A script or population request for a dealer waits for the shared DEALER animation block to load.
 - REQUEST_IPL, REMOVE_IPL and REMOVE_IPL_DISCREETLY are `CIplStore::RequestIplAndIgnore` (0x405850) and its two
   removals, recorded by group name.
 - SET_VISIBILITY_OF_CLOSEST_OBJECT_OF_TYPE finds a world object, so it is a host call like the ground lookups.
@@ -4993,7 +5006,9 @@ distinct opcodes.
 Most are one field each, so they went into `src/engine/ScmPlayerInfo.ts` with CPlayerInfo::Clear's own defaults:
 never gets tired, fast reload, fire proof, can do drive-by, the two maxima, the sprint and group switches, the
 drunkenness and its fade, CWanted's two back-off flags, CGameLogic's four two-player statics, and the crane
-CRopes hands the player. Three commands keep a detail worth naming:
+CRopes hands the player. [SET_PLAYER_DRUNKENNESS](research/DRUNKENNESS.md) drives camera sway. Mission
+cleanup starts a fade of one unit per game frame and restores normal speed when the effect clears.
+Three commands keep a detail worth naming:
 
 - Recruitment and the four button commands are stored the other way round from what the script asks: the script
   enables a button and the pad remembers it as disabled, which is the field the source writes.
@@ -5653,8 +5668,9 @@ said are answered from it, and the ones that need a ped wait for one.
 
 Only twenty-two vehicle commands have a reversed body, so this batch is what those bodies and the documented
 fields actually support, and no more. `GET_CAR_SPEED` is `m_vecMoveSpeed` times fifty, which for a body the
-browser moves in units a second is its own speed. `IS_CAR_STOPPED` is `CTheScripts::IsVehicleStopped`, a time
-step's hundredth of a unit a frame. `GET_CAR_MODEL` needs no car at all: the model is the one the script asked
+browser moves in units a second is its own speed. `IS_CAR_STOPPED` reads the
+[completed physical travel](research/FROZEN_VEHICLES.md#android-211311-checks)
+and compares it with 0.01 times the shorter of the last two timer steps. `GET_CAR_MODEL` needs no car at all: the model is the one the script asked
 for, which the pool already keeps, so it answers even while the car is still being built.
 
 `SET_CAR_PROOFS` sets the same five `physicalFlags` a ped's does, and the browser's two kinds of vehicle damage
@@ -6549,10 +6565,12 @@ not reversed); doors defined on building models (a separate job: their 2dfx is n
 
 Another round of per-subsystem reviews against gta-reversed, each claim read on both sides before it was changed:
 
-- **What bodies leave.** CPed::CreateDeadPedWeaponPickups drops every weapon a ped carries but fists and the detonator,
-  a gun with up to twice AmmoForWeapon_OnStreet and a melee weapon even without ammo (a street cop leaves the pistol
-  with 60 rounds and the nightstick). Same-weapon drops within 5 units merge, drops time out instead of vanishing
-  when the player walks off, and SET_DEATH_WEAPONS_PERSIST keeps a script ped's. Script peds drop only the money
+- **What bodies leave.** On Android ARM64, CPed::CreateDeadPedWeaponPickups (0x407584) checks all 13 weapon slots
+  on foot, including stowed weapons. It skips fists, the detonator and empty guns. Each pickup gets at most half
+  AmmoForWeapon_OnStreet, rounded down (0x407688 and 0x40773c). A street cop leaves up to 15 pistol rounds and
+  a nightstick. A matching timed pickup less than 5.5 units away absorbs the ammo and keeps its 20-second deadline.
+  The game checks expiry after collection on the pickup's next visible update. SET_DEATH_WEAPONS_PERSIST keeps a
+  script ped's new drops. Script peds drop only the money
   SET_CHAR_MONEY gave them. Stealth kills report CRIME_STAB_PED whoever the victim is, and CEventDeadPed reaches cops
   and peds above or below, but not a body under water.
 - **Food and the body.** Eating heals through the health stat and turns the rest into fat; after 48 game hours
@@ -6595,8 +6613,9 @@ Left as they are, on purpose or for want of a reference:
   R_Weak, Fireman, m_empty, Indoors) are published from the depot, so every event that asks a decision maker now
   draws from the retail rows rather than the authored stand-ins. The stand-in tables for dead peds and jackings match
   those rows and stay as the fallback. Each event draws with its own random source.
-- **Gang sight.** CPedIntelligence gives gang members 40 units of sight and hearing, so a gang member sees a gun
-  aimed at him from 40 units (15 for everyone else).
+- **Gang sight.** CPedIntelligence starts sight and hearing at 15 m, or 40 m for gang types 7–16. Mission creation
+  sets both to 30 m for all types, including CJ (`SetCharCreatedBy(2)`, Android 0x5879f4–a20). A ped's current
+  sight range governs whether the ped sees a gun aimed at them.
 - **Low aircraft.** CAutomobile::DoHeliDustEffect raises CEventDanger (priority 20) every 20th frame while a
   helicopter with its rotor turning (or the Hydra hovering) is within 50 units of the camera and less than 20 units
   (30 for the Hydra) over the ground or water. Street peds within that radius across the ground smart-flee the
@@ -6699,7 +6718,8 @@ Left as they are, on purpose or for want of a reference:
   than 1 (total respect for any change). It does not show while the widescreen borders are up or another help line
   is showing, nor for a capped stat already at 1000. Callers: the running, sprinting and motorbike AR_STATS
   increments (bike skill is in the switch's second group, with flying, lung capacity, cycling and luck, so the
-  riding increment shows), hunger's fat and muscle losses, and the script's
+  riding increment shows), [weapon skill intervals](research/VITAL_STATS.md#weapon-training-and-notifications),
+  hunger's fat and muscle losses, and the script's
   SET, REGISTER, INCREMENT and DECREMENT stat commands (the _NO_MESSAGE forms stay quiet). CHud::DrawHelpText is
   not reversed, so the box's look is authored.
 - **Change-model damage.** The props OBJECT.DAT gives the change-model effect (fire_hydrant, bin1, postbox1,
@@ -6755,7 +6775,9 @@ Left as they are, on purpose or for want of a reference:
   - IS_CAR_UPRIGHT (handler unreversed) answers from the up axis.
   - GET_WHEELIE_STATS and the wheelie and stoppie questions read zeros, because CPlayerInfo's counters are kept by
     unreversed code the port does not measure.
-  - RANDOM_PASSENGER_SAY is silent, because the speech banks are not published.
+  - [RANDOM_PASSENGER_SAY](research/PASSENGER_SPEECH.md) scans the eight passenger slots from a random start.
+    HJ calls it once past 20 m of horizontal travel. During a sustained jump the streaming check now tests
+    hull clearance until a road car regains contact.
 
 ## Gangs and passers-by on foot
 
@@ -6921,8 +6943,10 @@ CCamera's follow modes, Process_FollowPed_SA and Process_FollowCar_SA, are not r
 - **Authored:** the ped hit colmodel's 12 spheres are replaced by five spheres of radius 0.25 up the ped's axis.
 
 **Car zoom**
-- **V in a vehicle:** now steps the three car zooms instead of the on-foot distance.
-- **Authored:** their distances are in the unreversed FollowCar code. The port scales its chase distance by 0.75 / 1 / 1.35.
+- [Vehicle camera modes](research/VEHICLE_CAMERA_MODES.md) share one zoom between scripts, the camera button and
+  the renderer. Road vehicles use the rear collision bound, trailer extension and Android class offsets.
+  The Sanchez takes SMOKE3's angle adjustment. The browser keeps its own camera damping, bike screen margins
+  and fallback distances for aircraft, trains and boats.
 
 ## Unique stunt jumps: messages, camera and pool
 
@@ -6952,7 +6976,7 @@ CStuntJumpManager::Update already matches the reference. The pieces around it no
 - **Bike (and BMX):**
   - a wheelie is the rear wheel alone, recorded from 5 s;
   - a stoppie is the front wheel alone, recorded from 2 s;
-  - in the executable's lopsided contact test, the second line of the touching wheel counts only without a collision.
+  - [Android](../artifacts/apk-checks/vehicle-freeze/native/stats.txt) requires zero collision intensity for either line on the touching wheel.
 - **Grace buffer:**
   - a frame off the pattern adds its time to the buffer;
   - a run wears the buffer down by half its time for a car and a fifth for a bike;
@@ -6962,7 +6986,7 @@ CStuntJumpManager::Update already matches the reference. The pieces around it no
 - **Script commands:** `IS_PLAYER_PERFORMING_WHEELIE` and `_STOPPIE` are a bike with that counter running.
 - **Leaving the vehicle:** this clears the counters but not the distances.
 - **Port approximations:**
-  - a bike's two lines per wheel are the port's single ray ahead or behind;
+  - motorcycles supply two suspension lines per wheel. The fallback duplicates each wheel's contact reading.
   - a quad is counted as a car on its two axles;
   - boats, planes and helicopters count as nothing (iOS runs its helicopters and planes as cars);
   - the fewer-than-three-wheels counter's in-air balance is not ported.
@@ -7393,11 +7417,11 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
 
 ## Aircraft and ped damage audit
 
-- **Helicopter rotor speed:** CHeli::m_fHeliRotorSpeed now runs on its own, up to 0.22 while the engine runs.
-  - It spins up at 0.1 a second while the engine runs and winds down at 0.04 a second after. These rates are authored: CHeli::ProcessControl is unreversed.
-  - A heli the game flies is made already flying, rotor at speed.
-  - The rotor-wash dust (0.1125), the water branch (0.15), the rotor audio and the drawn blades read it. Before, the rotor speed was throttle × 0.22: a hovering heli sat near 0.10, so it raised no dust, played half its rotor sound, floated in water, and stopped dead when left.
-  - Lift keeps the port's collective, gated by the rotor.
+- **Helicopter rotor speed and contact.** Android `CHeli::ProcessFlyingCarStuff` advances the rotor by
+  0.001 per game frame, or 0.003 on RC helicopters, until the first value at or above 0.22. A pilot or remote
+  controller can hit an on-foot character above 0.015, before reaching the 0.15 flight threshold. The contact
+  checks the main rotor against posed characters, map geometry, script props and vehicles. See [main rotor contacts](research/PLAYABLE_AIRCRAFT.md#main-rotor-contacts)
+  for the exact thresholds, damage attribution, test cases and remaining coverage.
 - **Kill credit (CEventHandler::RegisterKill):**
   - A run-over is registered to the car, never the player ped: his own car only counts STAT_PEOPLE_YOUVE_WASTED, and no respect, gang-war provocation or mission kill.
   - A fire death goes to whoever started the fire, and a blast to whoever caused it.
@@ -7407,7 +7431,7 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
 - **Run-over gates:** CTaskSimpleKillPedWithCar goes through AffectsPed, so a ped only the player may hurt, or a collision-proof one, survives the car kill.
 - **Not verifiable, left as authored:** the flight model (FlyingControl, CHeli and CPlane control are unreversed), headshot kills, the body-part multipliers and armour (ComputeDamageResponse and its helpers are unreversed).
 - **Not ported:**
-  - **Aircraft:** blade collisions (DoBladeCollision is reversed, its callers are not), weather wind on aircraft, the Hydra's nozzle swing, and per-model flying handling.
+  - **Aircraft:** weather wind on aircraft, the Hydra's nozzle swing, and per-model flying handling.
   - **Death during a fall:** a still-playing fall clip kept as the death clip (the port's view cannot extend a clip mid-play).
 
 ## Jetpack and radio audit
@@ -7460,7 +7484,11 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
 
 ## Ped event scanner audit
 
-- **Unverifiable:** CEventScanner::ScanForEvents, the vehicle-collision scanner, CEntityScanner::ScanForEntitiesInRange and the attractor scanner are plugin calls. Their scan intervals, ranges and the acquaintance scan are unknown, so the authored 12-unit gang hostility stands.
+- **Nearby entities.** Android `CEntityScanner::ScanForEntitiesInRange` (0x5aa00c–660) refreshes on the first
+  eligible call and every 17 eligible calls thereafter. It keeps the nearest 16 entities strictly inside the larger
+  of the sight and hearing ranges, preserving sector traversal order on ties. The acquaintance scan reads the cached
+  ped list. Seated observers count their own vehicle as closest, and only mission-created observers, including CJ,
+  keep refreshing the vehicle list while seated (`CVehicleScanner`, 0x5aa6a4–73c).
 - **Cops dodge cars:** CEventPotentialGetRunOver::AffectsPed asks only for a live, unattached ped out of a vehicle, and a vehicle that is not a boat. A beat cop now steps, dives, raises his hands or faces the car as a civilian does. ComputeVehiclePotentialCollisionResponse's `!IsCop()` keeps him out of the horn flee.
 - **Run-over event priority:** CEventPotentialGetRunOver is priority 51. It displaces a gun aimed at the ped (50), so a ped with its hands up still dives, and the car response clears the gun reaction. It does not displace CEventDamage (65), so a ped fleeing a punch or a shot no longer rolls car reactions. HandleEvents drops a repeat of the current event type, so a ped fleeing a horn rolls no new horn reaction. That makes the response's own "already responding" test unreachable, and it is passed as false.
 - **Horn reactions:** a flee, fist-shake or face-the-car reaction to the player's horn needs IsCreatedBy(PED_GAME), so script peds no longer take them.
@@ -7500,8 +7528,8 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
   kept in the order they came; the first four are kept, divided by their sum only when a fifth had weight.
 - **The skin** (ConstructTextures, iOS 0x1002dd1ac, over BlendTextures 0x1002de01c): the torso and the legs are the
   three rasters' red, green and blue summed by the ratios and cut to whole numbers, alpha the normal one's; the
-  clothes go on top as before. The face's two-way blend needs a face_fat the PC dictionary does not have, and the
-  tattoos' layer needs tattoos the port does not give, so neither is ported.
+  [tattoo layer](research/PLAYER_TATTOOS.md) blends over skin before the garment goes on. The face's
+  two-way blend still needs a face_fat the PC dictionary does not have.
 - **Where:** `readPlayerBaseBody(files, ratios, outfit)`. At one ratio the blend is that body exactly. The scene
   builds CJ's normal body; each CClothes::RebuildPlayerIfNeeded whose stats give other ratios builds the blend (about
   35 ms, in the fade of a restart, an entry-exit transfer or a load, or at the fat and muscle cheats) and puts it on
@@ -7519,7 +7547,7 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
 - Girlfriend progress (Denise to Millie) shows whatever the change, on a bar out of 100. The pimping level uses a bar out of 10, and gang strength one out of the group's size: FindMaxNumberOfGroupMembers, at most the script's limit.
 - **Skill stats:** STAT_DRIVING_SKILL (160, an int stat) and the weapon skills (69–78; GetSkillStatIndex maps the pistol 22 to the M4 31, and the Tec-9 shares the machine pistol's) are now the port's persisted driving skill and weapon practice, bound into the stat table. The ride sets and aiming read what the driving school, Ammu-Nation and SET_*_STAT write, and scripts read the skills the game built up. The rifle skill (79) has no weapon in GetSkillStatIndex and stays in the table.
 - **Cutscene load:** CCutsceneMgr::LoadCutsceneData calls ResetSprintEnergy, and the stamina is now refilled there.
-- **Still authored:** UpdateStatsWhenDriving, UpdateStatsWhenWeaponHit, UpdateStatsWhenCycling, Swimming and Flying, and UpdateFatAndMuscleStats are retail stubs. The port's driving gain (+1 per 25 m) and weapon gain (AR_STATS' increment per hit) stay authored. Cycling skill, flying skill and lung capacity never rise. The tired band below zero energy (HandleSprintEnergy sprints on to −150) is not modelled, and neither is IncrementStat's energy-to-fat reaction.
+- **Weapon practice** uses the Android single-player hit counter and the two sets of AR_STATS rows for the per-hit gain and the notification interval. The [weapon training notes](research/VITAL_STATS.md#weapon-training-and-notifications) explain the startup rates and separate HUD rounding. The driving counter and other training routines are covered in later entries.
 
 ## CWanted audit
 
@@ -7731,6 +7759,9 @@ These native steps run once a 30 fps game frame with no timestep. Each 60 Hz ste
   - **Keys:** a texture's CKeyGen key for clothes, haircuts and tattoos, the weapon type for weapons, else the IDE
     model index. Food, for instance, is keyed by its burger-tray models.
   - **LoadPrices:** its count steps on comment and blank lines too, so those take price slots of their own.
+  - Android 2.11.311 `AddPriceModifier` (0x44ef7c) changes the first matching loaded price immediately.
+    `RemovePriceModifier` (0x44f17c) clears the override for future loads. The [wardrobe](research/PLAYER_WARDROBE.md)
+    uses this pair to put an owned garment back on for free.
   - **Buy:**
     - takes the price from the purse and applies the item's two stat changes (respect and appearance ×10);
     - adds to the budgets;
@@ -7794,8 +7825,10 @@ These native steps run once a 30 fps game frame with no timestep. Each 60 Hz ste
 - **Collection:** the same frame, one sixth of the slots runs CPickup::Update, and only the pickups flagged visible.
   So a pickup is taken, regenerates or times out at most once every six game frames, and never beyond 100 units of
   the camera. The port had checked every pickup on every 60 Hz step.
-- **Slots:** the script's pickups take the slots in creation order, and a pickup made during play takes the first
-  free one (GenerateNewOne's search; that routine is unreversed).
+- **Slots** follow the Android allocator at `0x404d38–0x404ddc`. World placements, scripts, weapons and cash
+  share 620 slots. A full pool replaces ordinary cash first, then timed items, and rejects the request if only
+  protected pickups remain. The [allocation and checkpoint notes](research/STREET_PASSENGER_COMBAT.md#shared-pickup-slots)
+  include the reverse search and a browser test at capacity.
 - A regenerating pickup gets its object back at once, as CPickup::Update calls GiveUsAPickUpObject.
 
 ## Climb settle speed at the 60 Hz step
@@ -8099,9 +8132,13 @@ the first ones now implemented:
   - Once there it turns to face the target (bFaceEntityWhenDone) and is over.
   - It also ends when the time runs out or the target is gone.
   - The node route it takes over longer distances is a straight line here.
-- **TASK_GO_TO_COORD_ANY_MEANS** (17 missions) on foot as the go-to-point task. The vehicle
-  CTaskComplexGoToPointAnyMeans would take for a long way is not modelled.
-- **TASK_KILL_CHAR_ON_FOOT_TIMED** (14 missions): the kill task with its time.
+- **[TASK_GO_TO_COORD_ANY_MEANS](research/DRIVE_MODEL.md#travelling-by-any-means)** (17 missions)
+  follows nodes on foot. Beyond 50 m CJ and NPCs check the nearest scanned vehicle. The task preserves
+  the destination through boarding, a crash, safe exit and a direct final approach. All seven identified
+  CJ uses are short walks or sprints. Staged commands exercise his longer trips and passenger orders.
+  CJ and NPCs can also take a stopped traffic motorcycle and resume the trip.
+- **[TASK_KILL_CHAR_ON_FOOT_TIMED](research/KILL_PED_ON_FOOT_TIMED.md)** uses an absolute game-time
+  deadline for foot guards and attached gunners. Nonpositive durations leave the order untimed.
 - **TASK_SCRATCH_HEAD** (15 missions): XPRESSscratch once.
 - **TASK_HANDS_UP** (8 missions): HANDSUP held for the task's time, then let go.
 - **More of the ped commands a script gives the player.** These used to give the thread up for scplayer, or did
@@ -8143,17 +8180,24 @@ the first ones now implemented:
     member of the crew.
   - Script cars are now marked as mission cars (VehicleCreatedBy MISSION_VEHICLE). Before, only being locked kept
     them out of the clears, and a script that unlocked its car could have it swept away.
-- **MARK_CAR_AS_NO_LONGER_NEEDED** follows CTheScripts::CleanUpThisVehicle: the car is a random, unlocked one again,
-  off its script mission.
+- [MARK_CAR_AS_NO_LONGER_NEEDED](research/HANDLING.md#releasing-the-lowriders)
+  changes a mission vehicle to a random one, stops its recording and clears
+  its motion hold. The door lock and a seated driver's continuing order survive.
 - **SET_CAR_TEMP_ACTION** (13 missions): the temporary action on a script car for its time.
 - **EXPLODE_CHAR_HEAD** (8 missions): the reversed handler's CEventDamage with WEAPON_SNIPERRIFLE on PED_PIECE_HEAD,
-  1000 through the damage response, from no one. It kills the ped whatever its health.
+  1000 through the damage response, from no one. Both walking and seated actors retain damage protection. The
+  forced-death decision also determines whether the script sees a change to the head.
 - These now keep their state rather than giving the thread up, though nothing in the browser reads it yet:
   - SET_PLAYER_GROUP_TO_FOLLOW_ALWAYS (15 missions; CPlayerPed::ForceGroupToAlwaysFollow);
   - SET_CHAR_IS_TARGET_PRIORITY (13) and SET_CHAR_CAN_BE_KNOCKED_OFF_BIKE (14), as the ped's flags;
   - SET_HELI_BLADES_FULL_SPEED (15) on the helicopter.
-- SET_CAR_STATUS (10 missions) now transfers CJ's car to the script at status 3 and releases
-  that takeover at status 0. The simple and abandoned vehicle transitions still need work.
+- [SET_CAR_STATUS](research/HANDLING.md#transferring-an-occupied-car-to-the-script)
+  now handles CJ's controls, driverless orders, abandoned braking, lowrider hydraulics
+  and ambient road transitions. The [fixed-wing checks](research/PLAYABLE_AIRCRAFT.md#fixed-wing-status-and-power)
+  exercise all six aircraft sites in ZERO1 and MANSIO2 and both CASINO2
+  commands with a Dodo. [LOWR and SWEET6](research/HANDLING.md#releasing-the-lowriders)
+  check status 2 with and without road links, including the return to physics
+  on solid contact.
 - SET_CAR_TRACTION (9 missions) now reaches the automobile wheel solver under AI control.
   See [scripted automobile traction](research/HANDLING.md#scripted-automobile-traction) for the PC and Android checks.
 - **TASK_USE_MOBILE_PHONE** (56 uses, 23 missions and MAIN; 17 of them on the player): CTaskComplexUseMobilePhone,
@@ -8430,9 +8474,9 @@ the first ones now implemented:
   rejoin roads beyond 5 units on either horizontal axis; the other compatible missions update the stored point
   beyond 2 units without rejoining. Unknown modes leave the mission alone. Removing or unseating the script driver
   stops the recurring task; `CAR_SET_IDLE` only clears its autopilot mission. The raw drive opcodes remain one-shot.
-  At setup a positive speed is truncated to its low byte, without a minimum or a vehicle-speed clamp. A
-  nonpositive speed leaves the current cruise speed alone. After the arrival check, the task refills a zero
-  cruise byte from the supplied speed, including when that speed was nonpositive. Raw coordinate assignments
+  At setup a positive speed is truncated and capped at 255 (ARM64 0x63e354–364). A nonpositive speed
+  leaves the current cruise speed alone. After the arrival check, the task refills a zero cruise byte using
+  the same unsigned conversion (0x63e420–434). A negative speed refills zero. Raw coordinate assignments
   keep their own setup. PC reference: `Tasks/TaskTypes/TaskComplexDriveToPoint.cpp:79–131`,
   `CarAI.cpp:379–462`, and the default speeds in `AutoPilot.cpp:85–89` and `CarCtrl.cpp:530–534`.
   When the task ends or is replaced, it restores the prior mission, cruise speed and driving style, but not the
@@ -8562,16 +8606,16 @@ the first ones now implemented:
 
 ## The weapon that last hurt a ped
 
-- CPed::m_nLastWeaponDamage (reVC's CPed::InflictDamage sets it, with the damager, whenever health is lost) is now
-  kept:
-  - on the player, with a fall as WEAPON_FALL and nothing recorded for a hit his armour soaks up whole;
-  - on the world's peds, for the player's weapons, blows between peds, peds' gunfire and fire (WEAPON_FLAMETHROWER).
+- Android `ComputeDamageResponse` at `0x4e5ad4–e0` adds health and armour damage.
+  A positive result records the weapon and updates the damager if an entity
+  was supplied (`0x4e5b58–78`). This includes a shot stopped entirely by armour.
+  See [player damage](research/PLAYER_DAMAGE.md) for source and caller checks.
 - HAS_CHAR_BEEN_DAMAGED_BY_WEAPON was answered by a host hook that did not exist. Its engine side also treated ANY
   WEAPON as anything but WEAPON_UNIDENTIFIED. It now reads the type and puts the two wildcards through
   CDarkel::CheckDamagedWeaponType, as the car question does, so a ram, a run over, drowning, a fall or the parachute
   is no weapon.
-- CLEAR_CHAR_LAST_WEAPON_DAMAGE and CLEAR_CHAR_LAST_DAMAGE_ENTITY had no answer either. They now clear the fields.
-  The player's own damager is not kept, so the second has nothing to clear for him.
+- CLEAR_CHAR_LAST_WEAPON_DAMAGE and CLEAR_CHAR_LAST_DAMAGE_ENTITY clear the
+  two records independently for CJ and other pedestrians.
 
 ## Script cars' facing, and the car queries
 
@@ -8608,8 +8652,8 @@ the first ones now implemented:
     the stop share.
   - SET_MUSIC_DOES_FADE: m_bIgnoreFadingStuffForMusic, stored. The port has no music fade for it to change.
   - GET_CONTROLLER_MODE: 0, the PC build's answer.
-- FREEZE_CAR_POSITION_AND_DONT_LOAD_COLLISION freezes the car as FREEZE_CAR_POSITION does. Waiting for collision to
-  load is the browser's streaming.
+- [Both vehicle freezes](research/FROZEN_VEHICLES.md#android-211311-checks) suppress remote collision requests.
+  Only 0519 immediately clears speeds. Releasing 0574 resets the rest counter.
 
 ## Random creation switches and trains
 
@@ -9034,10 +9078,29 @@ Each is now answered:
   wraparound and the directional 40-unit offset. The stopped/boarding flags are applied to each carriage.
   Streaks offer 20 seconds of boarding and other trains 10, followed by another 8 seconds of dwell before
   departing. Mission creation clears the scheduled-stop flag even if the script later releases the train.
-- Not modelled:
-  - the player driving or derailing a train;
-  - ambient driver and passenger generation, doors and boarding interactions, and the ped
-    and special prop branches of `TrainHitStuff`.
+- **Passenger travel.** CJ can board a Streak coach from either side. The driver's reference belongs to the
+  occupied carriage. The front locomotive remains under automatic control. The [station checks](../artifacts/apk-checks/train-passenger/README.md)
+  use the carriage’s displacement for the speed query and single-precision rail distances during braking.
+  The [checkpoint](research/ACTIVITY_CHECKPOINTS.md#boarding-a-train) restores only the occupied vehicle.
+- **Leaving a moving train.** [The exit replay](../artifacts/apk-checks/train-passenger/exit/README.md)
+  checks that a 20 m/s jump clears the next coach. The sitting query turns false as the rollout starts,
+  even though CJ keeps the seat through 70 ms. He carries the train’s speed in the air. Once grounded,
+  he follows both horizontal animation axes. The original carriage can resume contact after he clears it.
+- [Freight derailment](research/TRAIN_DERAILMENT.md) checks the player-driven engine's speed and the bend.
+  Each carriage tests for a building overhead before advancing. The engine carries its angular velocity
+  into the off-rail physics step. The FREIGHT script sees the flag on the engine and rear carriage.
+- **Ambient Streak passengers.** [The Unity Station checks](../artifacts/apk-checks/train-turnover/README.md)
+  follow the 570’s exit and entry counts, selection on the platform side, the COACH animation clips and
+  the last seated rider through script queries. CJ suppresses the turnover in his own coach. A scripted
+  passenger in a separate seat can stay aboard while the front seat changes hands.
+- **Freight and Streak cabs.** A new train has one civilian driver at the front of the consist.
+  [Keyboard and touch replays](../tests/browser/train-engine-driver.spec.ts) follow that driver from
+  the first script lookup through a left-door pullout. Entering from the right starts the driver’s
+  exit as CJ slides across. The [replacement tests](../tests/browser/train-script-driver.spec.ts)
+  check that a script-assigned driver retains his identity on foot and respects drag protection.
+  [Cab timing](../tests/train-cab-entry.test.ts) uses the handling group and the packaged TRUCK clips.
+- Remaining gaps include the 570 coach panels and CJ’s coach boarding animation, full pedestrian
+  routing, interrupted door animations on slopes and the special prop branches of `TrainHitStuff`.
 - **Slowdown evidence:** The pinned [GameLogic27 crossing comparison](https://github.com/pedrokilo/ReSA/tree/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/reversing/GameLogic27)
   reports 1,024 matching retail/candidate pairs for the crossing lookup. The separate
   [TrainWave3 comparison](https://github.com/pedrokilo/ReSA/tree/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/reversing/TrainWave3)
@@ -9075,8 +9138,8 @@ Each is now answered:
   - IS_RELATIONSHIP_SET reads the table.
 - Engine switches:
   - STORE_WANTED_LEVEL reads the engine's wanted level;
-  - SWITCH_AMBIENT_PLANES, SWITCH_STREAMING (ms_disableStreaming), SET_AREA51_SAM_SITE and SET_MESSAGE_FORMATTING
-    (bUseMessageFormatting with its margin and width) are kept;
+  - SWITCH_AMBIENT_PLANES, SWITCH_STREAMING (ms_disableStreaming) and SET_AREA51_SAM_SITE are kept.
+    [SET_MESSAGE_FORMATTING](research/HUD_DISPLAY.md) applies the supplied horizontal centre and width to mission briefs outside widescreen.
   - CAN_TRIGGER_GANG_WAR_WHEN_ON_A_MISSION is bCanTriggerGangWarWhenOnAMission, which AddKillToProvocation reads.
 - The gang wars' host had answered "not on a mission" to everything. It now asks IsPlayerOnAMission, as
   CGangWars::Update and AddKillToProvocation do (INTRO still does not count).
@@ -9084,7 +9147,8 @@ Each is now answered:
   outputs are documented (the leader count had been written second). FIND_MAX_NUMBER_OF_GROUP_MEMBERS is
   CStats::FindMaxNumberOfGroupMembers, and GET_CHAR_WEAPON_IN_SLOT is CPed::GetWeaponInSlot with
   CPickups::ModelForWeapon.
-- LOAD_PATH_NODES_IN_AREA is answered: the browser keeps every node its paths stream in.
+- [LOAD_PATH_NODES_IN_AREA](research/SCRIPT_PATH_REQUESTS.md) retains Highjack's three requested areas
+  in addition to each active path loader's player and mission vehicle windows.
 
 ## Script bikes, boats and aircraft
 
@@ -9353,9 +9417,9 @@ Each is now answered:
 - ENABLE_ENTRY_EXIT_PLAYER_GROUP_WARPING sets ENEX_FLAG_ACCEPT_NPC_GROUP on the entrances within the radius. The
   group coming through with the player is not modelled yet, so nothing reads the flag.
 - ATTACH_FX_SYSTEM_TO_CHAR_BONE is FxSystem_c::AttachToBone (reversed): the system follows the bone (a tag) each step.
-- SET_CHAR_SIGNAL_AFTER_KILL sets bSignalAfterKill (reversed), kept for the kill task's after-kill signal, which is
-  not ported.
-- IS_CHAR_HEAD_MISSING is false: the browser never takes a ped's head.
+- [SET_CHAR_SIGNAL_AFTER_KILL](research/SIGNAL_AFTER_KILL.md) controls the signal and speech when an on-foot attack task ends with a dead target.
+- [IS_CHAR_HEAD_MISSING](research/HEAD_MISSING.md) reads the part ID on the live character. Badlands checks it
+  before and during the photo stage. A stale handle returns false.
 - ACTIVATE_INTERIOR_PEDS sets CInteriorManager_c's peds switch. The browser makes no interior peds yet.
 - SET_CHAR_SAY_CONTEXT and _IMPORTANT return -1 with nothing said, as CPed::Say does when no line plays. The speech
   banks and CAEPedSpeechAudioEntity's contexts are not ported.
@@ -9488,13 +9552,10 @@ Each is now answered:
   gravity off, because the native forces (and the bike's own step) apply it.
   - A car's NativeVehicleForces then threw on every frame, and the whole step with it: the simulation stood still
     while the script clock ran on. INTRO1 lets its bikes and the Ballas' car go.
-- Unfreezing now only re-enables the body.
-- A car let go at rest stays at rest, in the air or not, as in SA: CAutomobile::ProcessControl skips the physics of a
-  car static more than ten frames, and neither the freeze nor a teleport resets the count.
-- Verification: `tests/browser/script-car-freeze.spec.ts`.
-- A frozen vehicle now stays frozen. Each car, bike and boat step enabled its body whenever the player was in range,
-  which undid the freeze on the next step: FREEZE_CAR_POSITION never held a vehicle near the player. They keep a
-  `frozen` flag (bDontApplySpeed) that the range check respects.
+- The vehicle keeps loaded collision during a hold and resumes its prior mode on release.
+  [Releasing 0574](../tests/browser/mission-vehicle-freeze.spec.ts) clears the rest counter immediately.
+  [Releasing 0519](../tests/browser/script-car-freeze.spec.ts) leaves the counter alone.
+  Vehicles keep their native gravity handling through both transitions.
 
 ## CMissionCleanup::Process
 
@@ -9876,8 +9937,9 @@ them back at rest once the association goes. The blend in itself is not drawn. T
 
 `CAR_WANDER_RANDOMLY` follows VC's handler (SA's is not reversed): the car joins the road system on
 `MISSION_CRUISE` with its engine on, its cruise speed raised to at least 1 and the anti-reverse timer restarted.
-`SET_CAR_CAN_GO_AGAINST_TRAFFIC` sets `CAutoPilot::bCantGoAgainstTraffic` to the inverse of its operand; nothing in
-the reversed sources reads the bit, so it is only kept. Spec: `script-world-queries`.
+[SET_CAR_CAN_GO_AGAINST_TRAFFIC](research/TRAFFIC_PATH_FLAGS.md) sets `CAutoPilot::bCantGoAgainstTraffic` to
+the inverse of its operand. Coordinate searches and refills now check lane direction when the bit is set.
+A change affects the next search and preserves queued nodes.
 
 ## A script teleport waits for its terrain
 
@@ -10356,14 +10418,16 @@ A headless play-through of a new game and of INTRO1 turned up these, each now fi
 - **The intro could derail.** A playback without car AI moves its car on a velocity-driven kinematic body. When the
   script let go of the car mid-recording (a death or arrest's mission cleanup, or `MARK_CAR_AS_NO_LONGER_NEEDED`), the
   playback could no longer find it through the released handle, so it was never given its collision force back: the
-  police car glided on at its last recorded speed for ever, through the ground, with CJ in the back. The playback now
-  keeps the car it started on (the pool handle still names it in the original) and ends properly. A stray star picked
-  up during the ride, which is what brought the cleanup on in the observed run, is not yet traced.
-- **CJ could not get on his BMX.** Three causes: the enter button took only the nearest bike and did nothing when a
-  script ped rode it (INTRO1 parks CJ's BMX 2.5 units from the homies'); a bike beyond 4 units was refused, with no walk
-  up to it as cars have; and with no standing room on either side the jump-on clip refused silently. The button now
-  passes over a script-ridden bike, walks CJ up to a bike chosen from up to 10 units, and mounts at once when there is no
-  room for the clip. Spec: `bike-beside-ridden`.
+  police car glided on at its last recorded speed for ever, through the ground, with CJ in the back.
+  [Cleanup now ends playback on that car](../tests/browser/released-vehicle-recording.spec.ts)
+  and restores its dynamic body immediately. CJ keeps his seat and the recording stays
+  loaded for any other car using it. The stray wanted star that originally brought on
+  cleanup during the ride has yet to be traced.
+- **CJ could not get on his BMX.** INTRO1 parks his bike 2.5 units from the other BMXs and sets 039E on
+  all three riders. The enter button skips protected riders and lets CJ walk to the free BMX from up to 10 units.
+  [Occupied driver entry](research/PLAYABLE_BIKES.md#taking-a-ridden-bike) checks the group and protection flags.
+  A script rider without protection can be pulled off. A failed animation load can only use the instant fallback
+  on an empty bike. The [adjacent-bike test](../tests/browser/bike-beside-ridden.spec.ts) stages the mission flags.
 - **Cops were deadly.** Every AI round went down the weapon's own cone, so a street cop landed nearly every pistol
   round and a single burst took most of CJ's health. AUTHORED (SA's `CWeapon::FireInstantHit` is unreversed): the aim
   point moves by up to ±0.02 × (100 − accuracy) units across and ±0.01 × it up, the shape of the earlier games' rule, so
@@ -10475,8 +10539,20 @@ A headless play-through of a new game and of INTRO1 turned up these, each now fi
 - **Stats-only autosaves were presented as Continue.** Routine saves can preserve inventory and stats without a
   saved world position. In both builds, [Start Game](research/gameplay-audit/entry-page.md) opens New Game, Load Game and Delete Game. The safehouse,
   Load Game and Delete Game offer eight independent slots and confirm the selected action. Existing browser
-  saves occupy slot 1. New Game keeps all slots. Campaign checkpoints change only on a confirmed manual save, so
+  saves occupy slot 1. New Game keeps all slots. Manual checkpoints change only on a confirmed save, so
   periodic and page-exit saves cannot mix newer inventory or stats into an older story checkpoint.
+  The title's Resume button compares a [mission autosave](research/MISSION_AUTOSAVE.md)
+  from eligible Android `004E` exits with the [activity checkpoint](research/ACTIVITY_CHECKPOINTS.md)
+  for streamed `0A77` and silent `09BD` entries and completed door transitions before offering manual slots.
+  The door save waits for CJ to leave all enabled entry markers. A failed transfer keeps the previous save.
+  Chromium tests cover restoring the restaurant clerk, a pool opponent and a low-stakes dealer after entry.
+  [Backgrounding the campaign](research/ACTIVITY_CHECKPOINTS.md#backgrounding-the-game) can update the activity checkpoint.
+  A Chromium tab switch and a lifecycle freeze each saved once. Reload and title selection left the save intact.
+  Autosave is also the first Load Game row.
+  Minigame entry suppresses unrelated help after saving. A slot machine restores the balance after the stake.
+  A food counter restores its cashier. The Los Santos club waits for CJ to leave the floor before another dance.
+  In Chromium the first house tutorial and the Verdant Meadows sale both continue across a mission
+  autosave. Tests also cover remounting a saved driver in a street car and a scripted motorcycle.
   The [PC frontend table](https://github.com/gta-reversed/gta-reversed/blob/0076f9017b4aeef7433957ac2bd8b6988e9df166/source/game_sa/Frontend/FrontendScreensPC.h)
   defines the slot and confirmation flow. The browser still has a different menu presentation and artwork.
 - **Loading the Johnson house after Big Smoke lost the Ryder setup.** Skipping INTRO also skipped its exit
@@ -10588,9 +10664,9 @@ that did anything.
 - **AUTHORED** (the reference has only stubs for them):
   - *Object brains* were AUTHORED here; they now follow the iOS executable (see "Script brains as iOS runs them").
   - *Scripted attractors.* A user walks straight to the point, turns to the heading and performs the sequence.
-  - *Map attractor users.* `GET_USER_OF_CLOSEST_MAP_ATTRACTOR`, `IS_CHAR_USING_MAP_ATTRACTOR` and
-    `GET_RANDOM_CHAR_IN_SPHERE_NO_BRAIN` answer that there is none: interiors have no ambient peds yet
-    (`InteriorManager_c` is unreversed), so shops have a clerk and no customers.
+  - *Map attractor users and interior customers.* Both map attractor queries now use the live registry.
+    [Pedestrian searches and customer panic](research/RANDOM_PEDESTRIANS.md) covers all six callers of
+    `GET_RANDOM_CHAR_IN_SPHERE_NO_BRAIN` and the customer reactions verified at Cluckin’ Bell.
   - *Two sequence steps.* `TASK_CHAR_SLIDE_TO_COORD_AND_PLAY_ANIM` walks to the point, turns and plays the clip;
     `TASK_PICK_UP_OBJECT` inside a sequence puts the object in the hand when the sequence is given.
   - *Mission audio.* A sample a slot already holds is not loaded again (the vending machine's script asks every frame
@@ -10644,7 +10720,7 @@ that did anything.
   it becomes PED_MISSION under the handle the pool gives it. `GET_CHAR_MODEL` / `IS_CHAR_MODEL` answer with the
   peds.ide id. The taxi's fares and the pimping mission's girls come from it.
 - **Paramedic lookups.** `GET_CLOSEST_CHAR_NODE` (`GetClosestCharNode`: a ped node, switched-off ones included),
-  `GET_CITY_FROM_COORDS`, `FORCE_BIG_MESSAGE_AND_COUNTER` (the flag is kept; the HUD draws both anyway).
+  `GET_CITY_FROM_COORDS`, [`FORCE_BIG_MESSAGE_AND_COUNTER`](research/HUD_DISPLAY.md). The override keeps counters up with an odd-job title. A garage message still hides them.
 - **Clothes queries.** `GET_HASH_KEY` and `GET_CLOTHES_ITEM` read CPedClothesDesc's keys. Drawing bought clothes
   still needs `player.img`.
 - **Scripts that are not streamed in.** `camera` (the port's own photographs stand in; the original would run
@@ -10857,8 +10933,9 @@ that did anything.
   - **The table.** A radius not above 0 is 5, and a seventy-first brain is dropped rather than refused.
   - MAIN gives `dealer.scm` to BMYDRUG, WMYDRUG, HMYDRUG and BIKDRUG at 100%, and `hotdog.scm` to BMOCHIL.
 - **dealer.scm runs.** `GET_NAME_OF_INFO_ZONE` (disabled in the reference) is the smallest zone's info label, as
-  `FindSmallestZoneForPosition` over every zone type gives it; `SET_CHAR_WANTED_BY_POLICE` and `SET_CHAR_DRUGGED_UP`
-  are kept on the handle and not read yet. A dealer now carries $2000, loops `DEALER_IDLE`, looks about and wanders,
+  `FindSmallestZoneForPosition` over every zone type gives it. `SET_CHAR_WANTED_BY_POLICE` sets the actor's flag.
+  [SET_CHAR_DRUGGED_UP](research/DRUGGED_UP.md) blocks recruitment and schedules buyer speech by seed.
+  A dealer now carries $2000, loops `DEALER_IDLE`, looks about and wanders,
   and draws the pistol when the player targets or hurts him; his script cleans up when he dies.
 - **Dealers find buyers.** `GET_RANDOM_CHAR_IN_SPHERE_ONLY_DRUGS_BUYERS` is disabled in gta-reversed and AUTHORED here
   as finding nobody; it now follows the iOS handler (0x1001ffdc4).
@@ -11010,8 +11087,8 @@ that did anything.
     and RestoreVehicleMods: the player's vehicle's upgrades kept and put back; the wheels', bumpers', bonnet's and boot's
     damage the original keeps is not put back), GET_CAR_DOOR_LOCK_STATUS (m_nDoorLock as LOCK_CAR_DOORS last set it,
     else unlocked, or locked for a generator's locked car), CLEAR_WANTED_LEVEL_IN_GARAGE
-    (ClearWantedLevelAndGoOnParole), and MANAGE_ALL_POPULATION and
-    SET_RADIO_TO_PLAYERS_FAVOURITE_STATION, which a host may answer (the objects keep themselves; there is no radio),
+    (ClearWantedLevelAndGoOnParole), [MANAGE_ALL_POPULATION](research/MANAGE_POPULATION.md) (refresh garage doors,
+    SAM sites and script-brain placements before CARMOD fades back in), SET_RADIO_TO_PLAYERS_FAVOURITE_STATION,
     and GET_CURRENT_CAR_MOD (iOS 0x1002033a8: the upgrade in a mod slot; the chassis dummies' slot, 11, never answers
     one). carmod1.scm now stops nowhere.
   Specs: `vehicle-upgrades` (unit, on the published file: the tables, the places and slots, the paintjobs, the
@@ -11261,12 +11338,14 @@ that did anything.
   frame in their loops, places the same cylinder for that frame. Its handler is unreversed in gta-reversed; the iOS one
   (0x1001d9734) places it with the thread and the command's place as its id, and puts a z at or below -100 on the
   ground first.
-- **Flags and small effects.** `SET_CAR_ALWAYS_CREATE_SKIDS` (reversed) keeps `bAlwaysSkidMarks`, which in the game only
-  keeps an off-screen car pre-rendered, and so laying marks, further out; the browser lays every stepped car's marks on
-  or off screen. `VEHICLE_DOES_PROVIDE_COVER` stays on the handle. The route planner now reads
+- **Flags and small effects.** [SET_CAR_ALWAYS_CREATE_SKIDS](research/ALWAYS_SKID_MARKS.md) bypasses the 25 m
+  distance cutoff and lets rolling rear tyres leave marks above 2 m/s, including Freddy's recorded PCJ-600.
+  `VEHICLE_DOES_PROVIDE_COVER` stays on the handle. The route planner now reads
   `IGNORE_HEIGHT_DIFFERENCE_FOLLOWING_NODES` after checking the pedestrian's distance threshold.
   `SET_CAMERA_IN_FRONT_OF_CHAR` (reversed) turns the follow camera to face the ped from in front.
-  `SET_PLAYER_DISPLAY_VITAL_STATS_BUTTON` now controls the [held stats display](research/gameplay-audit/hood-rechecks.md#opening-controls). `ADD_BLOOD` is `Fx_c::AddBlood`.
+  `SET_PLAYER_DISPLAY_VITAL_STATS_BUTTON` controls the [held stats display](research/VITAL_STATS.md) per pad.
+  The panel adapts to swimming, weapon skill and the current vehicle. Mission cleanup restores the button.
+  `ADD_BLOOD` is `Fx_c::AddBlood`.
 
 ## Waiting for collision, and frozen peds
 
@@ -11296,17 +11375,19 @@ Found driving the paramedic job and INTRO2 past the pizza shop.
 
 ## Stealable objects
 
-- **Picked up and carried by the enter/exit button.** `SET_OBJECT_AS_STEALABLE` sets `bIsLiftable` (iOS: bit 0x2000 of
+- **Picking up and carrying loot.** `SET_OBJECT_AS_STEALABLE` sets `bIsLiftable` (iOS: bit 0x2000 of
   m_nObjectFlags) on an object (GUNS1's crates). `CPlayerInfo::FindObjectToSteal` and its caller in
   `CPlayerInfo::Process` are unreversed in gta-reversed and were AUTHORED.
   - **The button.** On PC the enter/exit button does it, as GUNS1 tells the player ("Press ~k~~VEHICLE_ENTER_EXIT~ to
     pick up the crate", "... to put the crate in the truck") before waiting on `IS_CHAR_HOLDING_OBJECT`, then not. The
-    iOS build lifts on its own and puts down with a touch button, so the port keeps the PC button.
+    [Android scripts](research/CLOSEST_STEALABLE_OBJECT.md#touch-pickup-and-delivery) trigger proximity pickup.
+    On touch, Burglary uses a Load tap at the van and Home Invasion starts delivery automatically.
   - **The search** follows iOS (0x100255bb8): a liftable object strictly within 1.5 units, in 3D, of the point 0.75
     ahead of CJ, with no angle or height cut. The last qualifying object in repeat-sector order wins. The browser
     uses live collision bounds and creation order for the list, while native physics can reinsert moving objects.
   - **With one found** the button never goes to a car.
-  - **Holding.** He holds it before his chest (`CTaskSimpleHoldEntity`), and the button sets it down 0.6 units ahead.
+  - **Holding.** The lift clip determines when the item attaches. The right hand and the object's collision
+    bounds determine its position, with a torso fallback for missing bounds. The button sets it down 0.6 units ahead.
   - **Not ported:** `CTaskComplexGoPickUpEntity`'s walk to 0.4 outside the object's box and its turn before the lift,
     and the iOS 2 s cooldown after a put-down.
 - **The CARRY clips (CTaskSimpleHoldEntity, reversed).** The pick-up plays the LIFTUP clip of the object's height group
@@ -11321,9 +11402,10 @@ Found driving the paramedic job and INTRO2 past the pizza shop.
   events are summed as `CEventGlobalGroup::GetSoundLevel` does (reversed): each event's `CEvent::GetSoundLevel` at the
   point, added in decibels by `CalcSoundLevelIncrement`. `GetSoundLevel` takes the smaller of the distance and 1, so a
   sound is as loud everywhere beyond a unit away; that is followed as reversed. The player's footsteps make the events
-  (Ped.cpp:2407): a sprint 55, a full run 45, a jog (ratio − 1) × 15 + 30 past a ratio of 1.5, walking and sneaking
-  nothing (CJ wears no balaclava). The script reads the frame before's, as the group lives until `CWorld::Process`
-  flushes it. Not yet: the car doors' (`CAutomobile::ProcessOpenDoor`) and the other sources' events.
+  (Ped.cpp:2407). A sprint produces 55 and a full run 45. Jogging produces (ratio − 1) × 15 + 30 above 1.5.
+  With the [balaclava](research/CLOSEST_STEALABLE_OBJECT.md#balaclava-and-footsteps) these levels rise to 65
+  and 55, and jogging produces (ratio − 1) × 20 + 30 above 1.1. Walking and sneaking stay silent.
+  The script reads the previous frame's events before `CWorld::Process` flushes the group.
 
 ## A script's interiors without a door
 
@@ -11380,7 +11462,7 @@ Found driving the paramedic job and INTRO2 past the pizza shop.
   - **When the player counts as in position:**
     - he is within 4 units of the ped (3D);
     - their forwards' dot is at most 0, so they do not face the same way;
-    - he is standing, under 0.01 units a frame;
+    - his horizontal speed is at most 0.01 native units per step (0.5 m/s);
     - neither is in a vehicle.
   - **The state machine,** with each conversation running on its own:
     - Out of position, a conversation goes inactive and is otherwise left as it was.
@@ -11392,10 +11474,11 @@ Found driving the paramedic job and INTRO2 past the pizza shop.
     - A ped's line turns into waiting for input after 4 s. A node with no answers ends nothing.
   - **Lines:** they stand 4 s as subtitles. A scripted line (`AwkwardSay`, the negative speech ids `main.scm`'s
     conversations use) plays through mission audio slot 1, and no conversation updates until it has played.
-  - **Not ported:**
-    - the position test's task checks: either ped fighting, jogging or running, or in a partner chat;
-    - the ped hurt by the player in the last 6 s;
-    - the ped speech itself (the banks are unpublished).
+  - [Conversation eligibility](research/CONVERSATION_POSITION.md) checks both actors for fighting and fast movement.
+    A partner chat blocks a non-mission actor. If CJ was the last to hurt the ped, even through armour, the ped
+    can talk again after six seconds. The browser estimates gait from speed and animations and starts chats synchronously.
+  - [Street conversations](research/CONVERSATION_SPEECH.md) use 349 recordings for dealers, girlfriends and CJ.
+    The eight positive speech nodes play the selected actor's voice when the bank has a matching line.
   - **Specs:** `scm-conversations` (unit) and `ped-brains`. In `ped-brains`, CJ faces the dealer and waits for the game
     clock to pass 10 s.
 
@@ -11417,8 +11500,11 @@ Found driving the paramedic job and INTRO2 past the pizza shop.
   shuts the door, crumpled and swinging are drawn as such, not present drops it; an angle of 0 or more opens it to that
   ratio, a negative one leaves it as it hangs (DRIV6 wrecks a door step by step, MUSIC1 opens the rear doors).
 - **`GET_CAR_COLOURS` and `GET_EXTRA_CAR_COLOURS`** read the four paint slots' palette entries.
-- **`SET_CAR_AS_MISSION_CAR` (unreversed)** makes a car the script holds a mission vehicle the population keeps, on the
-  mission's cleanup list (BCESAR4, FARLIE4). **`TASK_SAY`** checks its ped; the ped's line is not played.
+- [SET_CAR_AS_MISSION_CAR](../artifacts/apk-checks/simple-status/native/ownership.md)
+  checks the thread's cleanup flag before claiming a random or parked vehicle
+  (BCESAR4, FARLIE4). [Car and motorcycle checks](../tests/browser/traffic-recording-release.spec.ts)
+  cover retention at a dead end and beyond the population radius until 01C3.
+- **`TASK_SAY`** checks its ped. The ped's line is not played.
 
 ## Sliding objects meet what stands in their way
 
@@ -11584,13 +11670,16 @@ Found driving the paramedic job and INTRO2 past the pizza shop.
   gta-reversed; the iOS executable settles how a threat is held:
   - The threat is the source of the group's current event, held until its drive-by ends: the target is dead or gone,
     or out past 60 after having come within it. It is no longer re-picked as others come nearer.
-  - A source in a script ped group of its own gives the riders that group's nearest living member
-    (ComputeClosestPeds, 0x1003a4294).
-  - The tasks are handed out again every 5000 ms.
-  - When a driver or passenger spots a hated actor, group response 1516 assigns armed passengers a 60-unit drive-by.
-    The [PC allocator](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Tasks/Allocators/TaskAllocatorKillThreatsDriveby.cpp#L30-L60) excludes drivers from shooting.
-    Response 1510 delegates to the passenger's own decision maker. [Rider tests](../tests/browser/rider-threat-drive-by.spec.ts)
-    exercise CAT2 and TWAR7 settings. A group target is chosen from the scanner's available candidates.
+  - When a driver or passenger spots a hated actor in the 16 cached ped slots, group response 1516 assigns armed
+    passengers a 60 m drive-by. Response 1510 delegates to the passenger's own decision maker.
+    [Rider tests](../tests/browser/rider-threat-drive-by.spec.ts) exercise CAT2 and TWAR7 settings.
+  - If the threat belongs to a group, the Android allocator (0x60bd04, `ComputeClosestPeds` at 0x60b20c–65c)
+    pairs living members of both groups, including enemies outside the scanner's list. It repeatedly takes the
+    closest unassigned pair. Ties favor the lower friendly slot, then the lower enemy slot. Unmatched members
+    target the living enemy leader or, if unavailable, the first living follower in slot order.
+  - CJ is excluded from the firing group and can be an enemy target. Drivers participate in pairing but do not
+    shoot. The [group allocation test](../tests/browser/group-drive-targets.spec.ts) checks that one sighting
+    gives two passengers separate targets, one beyond both passengers' 30 m scan radius.
   - Vehicle damage, ramming and dislike events still need separate checks. The player group also scans twice a second for
     attacks on CJ, other members and their car, including SWEET4's TASK_DESTROY_CAR.
   - A drive-by the script gave is left alone. The crew recruited off the street rides along the same way when it carries a gun. SWEET3 teaches it
@@ -11660,9 +11749,9 @@ Found driving the paramedic job and INTRO2 past the pizza shop.
 
 - **`camera.scm` runs** (MAIN starts it while CJ holds the camera; it was held back on its first command). Aiming,
   it poses his group in front of him; beside a member it offers his picture taken (CAM_001) and, pressed, hands the
-  camera to the homie, who takes it from where he stands. Its commands: **`SET_PHOTO_CAMERA_EFFECT`** (ScriptCommands.cpp,
-  reversed: `CTheScripts::bDrawCrossHair`, the one setting DRAW_CROSSHAIR also writes, set to the held weapon's
-  first-person crosshair at the camera's 256 × 192 or to none; with the fists, which have no model, nothing is drawn),
+  camera to the homie, who takes it from where he stands. Its commands: **`SET_PHOTO_CAMERA_EFFECT`** (Android
+  0x511050–68, 0x511084–8c and 0x51128c select cameraCrosshair when `bDrawCrossHair` is 2,
+  even after CJ hands the camera to the [group member](../tests/browser/camera-group-photo.spec.ts)),
   **`GET_GROUP_MEMBER`** (handler unreversed: `CPedGroupMembership::GetMember` of the slot, -1 when empty),
   **`IS_FLAME_IN_ANGLED_AREA_2D`** (it had asked whether any burning fire lay in the angled area; the iOS handler,
   0x1001deb00, asks `CShotInfo`'s flamethrower shots in use, whose origin must lie in the area; spec
@@ -12405,7 +12494,7 @@ to 15.0 and never changes.
   and the latch also lets go when mtbiker merely starts a sub-script.
 
 - CPad::Update for pad 0: TheCamera.m_nCarZoom is pinned to 2 while barb (the barber's shop) heads the list; the
-  port's car camera does not draw by it, but GET_PLAYER_IN_CAR_CAMERA_MODE reads it back.
+  [live camera](research/VEHICLE_CAMERA_MODES.md) and GET_PLAYER_IN_CAR_CAMERA_MODE both read that value.
 
 Not ported: zero1's lock of the player weapon camera mode to 45 (MODE_HELICANNON_1STPERSON) whenever the controls are
 on. The port's attached turret camera has no other player weapon mode to leave it for.
@@ -12554,10 +12643,10 @@ Bugs and mission gaps closed one at a time against the iOS executable (Google61/
   search.
 - **Fast lane, and the player lit as indoors.** SET_CAR_STAY_IN_FAST_LANE (iOS 0x1001e19f8) sets CAutoPilot's
   bStayInFastLane (bit 3 of the flags at +0x50b), which PickNextNodeRandomly reads before the slow lane: lane 0 rather
-  than the outermost; the script car missions now take it (STEAL2). FORCE_INTERIOR_LIGHTING_FOR_PLAYER (0x100205814)
-  sets CPlayerPedData::m_bForceInteriorLighting, which CPhysical::GetLightingTotal (reversed) ORs with being in an
-  interior area for the player; the port's player lighting for the post effects now does the same (MAF4). Both were
-  skipped. LOCK_DOOR (0x100201c64, CObject::LockDoor and UnlockDoor on a swinging door) waits on the door objects.
+  than the outermost. The script car missions now take it (STEAL2).
+  [FORCE_INTERIOR_LIGHTING_FOR_PLAYER](research/PLAYER_INTERIOR_LIGHTING.md) selects indoor lighting for CJ's
+  hidden radar tint and pedestrian visibility (MAF4 and MANSIO2). Shading and post effects read separate inputs.
+  LOCK_DOOR (0x100201c64, CObject::LockDoor and UnlockDoor on a swinging door) waits on the door objects.
 - **A script's point light.** DRAW_LIGHT_WITH_RANGE (iOS 0x10020531c) is CPointLights::AddLight for the frame: a point
   light of the range, its colour over 255, casting extra shadows, on no entity (MUSIC3 and photo.scm). The port's
   point lights do not light the world; they feed RenderExtraPlayerShadows, which now takes the script's too. It was
@@ -12697,10 +12786,10 @@ Bugs and mission gaps closed one at a time against the iOS executable (Google61/
   carried object. The script drops a ground pickup when the rider dies, pays on collection and registers the odd job
   on the first success. The browser replay follows the first offer through Y acceptance and covers repeat payments,
   expiry, and removal of the package, blip and effect.
-- TASK_WALK_ALONGSIDE_CHAR (iOS 0x1001fdad4) had no handler, so home_brains.scm gave up when a resident spotted CJ. It
-  gives CTaskComplexWalkAlongsidePed(target, 10): a seek at a sprint to within 3 of the target, a stand while there and
-  the seek again as it moves off, over once the target is 10 or more away. Not ported: the walk clips' speeds matched to
-  the target's, the side offset taken after standing beside it, and leaving a car first.
+- [TASK_WALK_ALONGSIDE_CHAR](research/WALK_ALONGSIDE.md) in home_brains.scm seeks to within 0.5 m
+  and ends beyond 10 m. The 3 m check selects a route or direct movement. The resident adjusts walking
+  pace and offset when alongside. An NPC follower adjusts both WALK clips when the leader is on a
+  go-to task, including script-directed CJ. The test stages this branch because the script overwrites its selector.
 - SET_RADIO_TO_PLAYERS_FAVOURITE_STATION (0x1002067a8) did nothing. It retunes the radio to
   CStats::FindMostFavoriteRadioStation (0x1002611d4): the station of 1 to 12 with the most listening time, the lower on a
   tie, 1 with none. The game's list is the radio's listening times as last copied (when saving or drawing the stats
@@ -12879,17 +12968,16 @@ Bugs and mission gaps closed one at a time against the iOS executable (Google61/
 - POLICE_HELI_CHASE_ENTITY (iOS 0x1001f6128) is HELI_FOLLOW_ENTITY with MISSION_HELI_POLICE_BEHAVIOUR.
   SteerAIHeliAsPoliceHeli (iOS 0x10019d6f0) chases as following does (with no forced orientation), and under 230
   health turns to MISSION_HELI_FLY_AWAY_FROM_PLAYER (iOS 0x1001996a8): straight away from the player at full forward.
-  The wanted level's police helicopters still fly the port's own pursuit controller (policeHeli.ts).
+  [Wanted Police Mavericks](research/NATIVE_POLICE.md#wanted-helicopters) use the same pursuit and departure missions.
 - HELI_ATTACK_PLAYER (iOS 0x1001f6870): MISSION_HELI_ATTACK_PLAYER, its distance as m_fMinAltitude, cruise speed 100.
   SteerAIHeliToAttackPlayer (iOS 0x10019d244) makes runs at the player, full forward at his height. Inside 15 units
   along the ground it goes past him and straight away (MISSION_HELI_ATTACK_PLAYER_FLY_AWAY) until 18 off, then comes
   round again. Not ported: the guns and rockets it fires after steering. 0x10019fa50 sets bFireGun with the player
   within 150 and ahead (direction · forward over 0.8); 0x1001a0ac0 fires the rockets. The port's aircraft guns are the
   player's alone (WeaponSystem.fireAircraft).
-- SET_DRUNK_INPUT_DELAY (iOS 0x1001e107c) stores CPad::DrunkDrivingBufferUsed (CPad +0x78) and nothing more. On PC,
-  GetSteeringLeftRight answers the stick that many frames back; the iOS executable never reads the field again (no
-  pad code loads CPad +0x78; the touch steering replaced the buffer), so the steering is not delayed here either. It
-  had no world hook and was skipped 8961 times over TRUTH2's stoned drive.
+- [SET_DRUNK_INPUT_DELAY](research/DRUNK_INPUT.md) delays TRUTH2 steering by the specified number of game
+  frames. The browser follows the PC steering getter. It retains both 60 Hz samples of each 30 Hz frame,
+  so short steering taps play once. The mobile getter ignores the stored delay.
 - Script searchlights (CREATE_SEARCHLIGHT and its family, used by MAF4, WUZI2, DRUGS4, TRUTH2 and HEIST9) are in.
   None of the commands had a world hook: no beam was drawn, and the stealth tests (IS_CHAR_IN_SEARCHLIGHT,
   IS_CHAR_IN_ANY_SEARCHLIGHT) never answered. ScmSearchlights.ts holds CTheScripts' eight slots as the iOS executable
@@ -12905,9 +12993,11 @@ Bugs and mission gaps closed one at a time against the iOS executable (Google61/
     radius 100 along, in forty 9-degree steps, cut at the spot's height. The lit ellipse has half axes to the cuts at 180
     and 270 degrees. IsEntityWithinSearchLight (0x1001ecfdc) tests that ellipse.
   - IS_CHAR_IN_ANY_SEARCHLIGHT writes the lighting searchlight's handle (or −1).
-  - The beam is drawn as the cone draws it: additive, from (200, 200, 255) × 0.25 at the bulb, brighter where the
-    camera sees along an edge, to black on the ground.
-  - The scripts' path speeds are taken as per frame at 30 a second.
+  - The additive beam fades from (200, 200, 255) multiplied by 0.10 to 0.25 according to day/night balance at
+    the bulb to black on the ground. Edges facing the camera are brighter.
+  - [Android timing and cleanup](research/SCRIPT_SEARCHLIGHTS.md) advance paths once before each script frame.
+    Detection uses the last rendered ellipse and each seated character's position. Both clip settings cast the same
+    building ray. Mission exits release owned lights without disturbing other slots.
   - The cone's corona (iOS 0x100466dbc) sits 15 units from the bulb toward the camera, 20 big and 255 bright times
     how squarely the beam points at the camera, to the sixth power (CCoronas id 534 + the slot, range 100, near clip
     1.5). Its ground light (iOS 0x100467360), with m_bEnableShadow and the camera within 25 of the spot, is an additive
@@ -12921,10 +13011,13 @@ Bugs and mission gaps closed one at a time against the iOS executable (Google61/
   - Attaching is CPhysical::AttachEntityToEntity (iOS 0x1001eee08: the rotation in degrees made radians; an offset x of
     −999.9 or less keeps the car where it sits relative to the other). The attached vehicle's body is kinematic and set
     after every world step by PositionAttachedEntity (0x546FF0): the parent's matrix times CMatrix::SetRotate of the
-    angles, at the parent's transform of the offset. A vehicle on a parent rolled or pitched past 45 degrees comes off.
-    The two pass through each other (m_pEntityIgnoredCollision).
-  - Detaching (iOS 0x1001ee0a8, DettachEntityFromEntity) makes it dynamic again at the parent's speed plus the push
-    along the parent's turned forward. The turn force it may also add is not ported.
+    angles, at the parent's transform of the offset. Motorcycles and BMX bikes use the leaned pose for placement.
+    The ordinary tilt release checks the vertical components of the chassis right and forward axes against ±0.707.
+    The dumper and forklift have their own component and impact rules.
+  - [Android 2.11.311 attachment checks](../artifacts/apk-checks/vehicle-attachment/README.md) cover
+    release under freeze or recording, the carrier-relative impulse, optional torque around the load's centre
+    and collision suppression while the two bodies separate. All twelve scripted releases in each bank leave
+    the turn flag off. [The controlled release test](../tests/browser/script-detach-motion.spec.ts) exercises both values.
 - script-car-force-hydraulics.spec.ts fails on main 8771fb3e too.
 - ADD_SPARKS (iOS 0x100200738) throws Fx_c::AddSparks: at the point, along the direction CVector::NormaliseAndMag
   leaves (a direction of no length becomes (1, its y, its z)), its length the force, the script's count, nothing
@@ -13110,17 +13203,18 @@ Bugs and mission gaps closed one at a time against the iOS executable (Google61/
   by. TWAR7's Freddy is CREATE_CHAR 24 (MISSION1) with a Vagos model, and OG Loc's SET_CHAR_RELATIONSHIP hate is for
   MISSION1; special characters (OG Loc, Sweet), whose models have no peds.ide type, had none at all. The other readers of
   `pedType` (same-type friendly fire, pain voice, kill stats) are left as they were.
-- A script's passenger drives by at a ped it hates when its decision maker says so (src/simulation/nativeRiderThreat.ts).
-  CPedAcquaintanceScanner runs for a mission ped by default (m_bScanAllowedScriptPed is 1 from CPedIntelligence's ctor,
-  iOS 0x10035aa7c): every 500 ms (3000 after raising), the nearest hated ped of the 16 within max(seeing, hearing) (15,
-  40 for a gang type, SET_SENSE_RANGE's both, iOS 0x1001e952c), no front test in a vehicle, within 40 and in clear view,
-  not of its own group. A group's decision maker answering TASK_GROUP_USE_MEMBER_DECISION (1510) hands it to the ped's
-  own; ComputePedThreatResponse's TASK_SIMPLE_GANG_DRIVEBY (iOS 0x1002a11d8, case 1022 at 0x1002a15d8) is for a
-  PASSENGER with an instant-hit gun (gta-reversed has the driver test inverted), abort range max(target range,
-  sense + 5), frequency 90. TWAR7's OG Loc (group 146@ 36->1510, own 148@ 36->1022, SET_SENSE_RANGE 80, a TEC-9,
-  hate for MISSION1) fired at Freddy only once Freddy fired at CJ (the group's authored threat); he now fires on sight.
-  SET_SENSE_RANGE on a rider is kept too. Not scanned: the respect/like/dislike events, the lighting test.
-  tests/browser/rider-threat-drive-by.spec.ts.
+- Scripted passengers can fire at hated peds on sight (`src/simulation/nativeRiderThreat.ts`). Mission peds have
+  acquaintance scanning enabled by default (iOS 0x10035aa7c). Their sight and hearing start at 30 m regardless
+  of gang type. `SET_SENSE_RANGE` changes both, including while seated (Android 0x42d8cc–e0). The web acquaintance
+  timer uses 500 ms between checks and 3000 ms after raising an event. It reads the 16 cached slots in order,
+  skipping members of the observer's group. It selects the first hated ped currently within 40 m and in clear view
+  (Android 0x5b08d8–f8, 0x59d084–184). A seated observer skips the front test.
+  Group response `TASK_GROUP_USE_MEMBER_DECISION` (1510) delegates to the passenger's decision maker.
+  `ComputePedThreatResponse` assigns `TASK_SIMPLE_GANG_DRIVEBY` (iOS 0x1002a11d8, case 1022 at 0x1002a15d8) to a
+  passenger with an instant-hit gun, with abort range `max(target range, sense + 5)` and frequency 90. TWAR7's OG Loc
+  (group 146@ 36→1510, own 148@ 36→1022, `SET_SENSE_RANGE 80`, a TEC-9, hate for MISSION1) now fires on sight
+  before Freddy attacks CJ. The [rider tests](../tests/browser/rider-threat-drive-by.spec.ts) cover this case.
+  Respect, like and dislike events and the lighting test remain outside this scan.
 - Passenger threat updates select from live riders in script-handle order. The entity pool indexes loaded bodies by
   handle and indexes their reverse references as they load or leave. In a staged 45-round browser comparison with
   18 scripted pedestrians and two riders, total pedestrian entity lookups went from 6,278 to 1,097. A separate
@@ -13342,17 +13436,14 @@ interior one in area 1 with the camera inside the house, and hands CJ back where
   seven minutes. The HUD draws it in the subtitles font, headings white, the rest 210 grey, each over its black copy,
   under the widescreen bars. AUTHORED: SCREEN_HEIGHT is the 448 the HUD is laid out over (iOS's is the device's).
   Spec: `scm-credits` (unit).
-- **DRUGS4's SWAT come down their ropes.** CREATE_SWAT_ROPE was skipped, so its handle read -1 and the next command on
-  it (GIVE_WEAPON_TO_CHAR) gave the mission up as the police helicopter arrived at the motel. The iOS handler
-  (0x1001e3ff4) registers a SWAT rope at the point (CRopes::CreateRopeForSwatPed: RegisterRope 0x10025f220 hangs its
-  32 nodes 20/31 apart straight down, for 4000 ms), makes a mission ped of the type and model there and gives it
-  CTaskComplexUseSwatRope, recorded as the command's own script task (DRUGS4 waits on that status before sending each
-  SWAT on). The ped (`abseil` order) is put where FindCoorsAlongRope (0x10025fe18: a share of the rope times its 31
-  spans) has it, 0.003 of the rope a frame, turning 0.05 a frame in CTaskSimpleAbseil's clip, until within 2 of the
-  ground under it, where the task ends and he falls the rest; the rope is drawn as CRope::Render's black half-alpha
-  line for its 4 s. AUTHORED: past those 4 s the native task holds the ped where FindCoorsAlongRope fails; here he
-  lets go. The rope's own swinging (CRope::Update) is not run: nothing holds a script SWAT rope. Specs:
-  `script-swat-rope` (browser), `swat-rope` (unit).
+- **DRUGS4's SWAT come down their ropes.** Android 2.11.311 registers a type 8 line before creating the officer
+  (0x427b40–0x427c50). Its own script task reports status 1 from creation through descent, including a queued
+  replacement. DRUGS4 checks for 7 before sending the officer on. The 32 nodes start folded and unroll under
+  gravity in the same eight slots as the crane and helicopter ropes. After 4000 ms the top falls too. The rider
+  samples the moving line at 0.15 rope lengths per second and releases near the ground or when no line exists.
+  See [SWAT descent](research/NATIVE_POLICE.md#swat-descent) for the Android checks, pool exhaustion and
+  camera limits. Specs include `script-swat-rope`, `swat-rope-exhaustion`, `drugs4-motel` (browser) and
+  `swat-rope`, `swat-rope-pool`, `swat-rope-lifecycle`, `native-rope-render` (unit).
 - **TASK_PLAY_ANIM_WITH_FLAGS** had no host. The iOS PlayAnimScriptCommand (0x1001fa428) serves it with TASK_PLAY_ANIM
   and its non-interruptable and secondary forms, collecting two more operands for it: the first is whether the clip may
   be interrupted (the plain form passes yes, NON_INTERRUPTABLE no), the second a run flag the others leave off. It is
@@ -13476,8 +13567,8 @@ Missions 38 to 48 were swept with the bot for the first time (CAT3, which needs 
   each frame; a walk inside two units; on arrival a turn to face the ped, and the task is over (the follow, sprint and
   give-up variants too). REMOVE_CHAR_FROM_CAR_MAINTAIN_POSITION (iOS 0x100205d8c) runs the ped's
   CTaskSimpleCarSetPedOut at once and puts him back where he was, for a riding ped here his car's position.
-  RELEASE_PATH_NODES (iOS 0x1001e84c4) is ThePaths.ReleaseRequestedNodes, the requested area given back to the
-  streaming; the port keeps every node, so there is nothing to release, as LOAD_PATH_NODES_IN_AREA has nothing to load.
+  [RELEASE_PATH_NODES](research/SCRIPT_PATH_REQUESTS.md) and mission cleanup both give up the requested
+  rectangle. A late download cannot restore a released area.
   Specs: `script-player-goto-char` (browser), `player-script-tasks` (unit).
 - **SET_CAR_ESCORT_CAR_LEFT and _RIGHT** (DRIV3) were skipped. The iOS handlers (0x1001e9860, 0x1001e9b2c) set the
   autopilot's target car and MISSION_ESCORT_LEFT (29) or _RIGHT (30), unless the car is on mission 57 or 58, at its own
@@ -13520,9 +13611,8 @@ Missions 38 to 48 were swept with the bot for the first time (CAT3, which needs 
 - **TASK_GO_TO_OBJECT** (DRIV2) was skipped, so its ped never went and the mission waited on the task's status. The iOS
   handler (0x1001f1434) builds CTaskComplexSeekEntity on the object with the time, a 1000 ms scan, the radius, a move-
   state radius of 2 and PEDMOVE_RUN (flags 3), as TASK_GOTO_CHAR's seek on a ped; it now runs as the port's seek does,
-  on the object's position each frame. SET_VEHICLE_CAN_BE_TARGETTED (SYN6, bit 42 of the vehicle flags) is still
-  skipped: natively it only lets the lock-on take a ped sitting in that vehicle (PedCanBeTargettedVehicleWise), and the
-  port's lock-on (the touch aim assist) takes no riders yet. Spec: `script-ped-goto-object`.
+  on the object's position each frame. See `script-ped-goto-object`. The [SYN6 vehicle flag](research/VEHICLE_PED_TARGETING.md)
+  now feeds the PC occupant query. Android touch targeting can take a rider with the flag clear.
 - **WUZI5 gave up at its first sequence.** It walks CJ round to Woozie's passenger door with TASK_ENTER_CAR_AS_PASSENGER,
   and the player's tasks took only the driver's seat. The player now walks to the seat's door (GetPositionToOpenCarDoor
   for the seat; -1 takes the front passenger seat), round the car first when it stands between him and the door (the
@@ -13586,6 +13676,9 @@ Missions 38 to 48 were swept with the bot for the first time (CAT3, which needs 
   RELEASE_ENTITY_FROM_ROPE_FOR_OBJECT lets it go. ATTACH_CAR_TO_OBJECT (iOS 0x100201634) attaches as ATTACH_CAR_TO_CAR
   does with the object for the parent (the angles in degrees, no form keeping the car where it is); a vehicle on an
   object is never shaken off by the parent's tilt, which PositionAttachedEntity checks only for vehicle parents.
+  [STEAL4](../tests/browser/mission-vehicle-attachment.spec.ts) positions the Club and its draw matrix from the
+  container's script transform immediately, even before the model streams. Rope motion updates the load after the
+  crane moves. Deleting either entity clears the link synchronously.
   IS_VEHICLE_ATTACHED (iOS 0x1001ee728) reads the vehicle's m_pAttachedTo. A load held on a taut rope no longer counts
   frames at rest (natively gravity is in its speed when ProcessControl averages it), so one let go falls instead of
   staying where it hung. Spec: `script-crane-pickup` (the dock crane let down onto a container takes it, lifts it with a
@@ -14115,9 +14208,9 @@ Missions 38 to 48 were swept with the bot for the first time (CAT3, which needs 
 
 ## Vehicle occupants in touch targeting (October 22, 2026)
 
-- SET_VEHICLE_CAN_BE_TARGETTED now gates live occupant selection with the native default-off flag and bike
-  exception. The existing touch picker receives stable seat identities and drawn head positions. Mouse rays,
-  bullet eligibility and heat-seeker flags remain independent. [Evidence and limits](research/VEHICLE_PED_TARGETING.md).
+- The PC occupant query reads SET_VEHICLE_CAN_BE_TARGETTED with the bike exception. Android touch targeting
+  can select occupants with the flag clear. First acquisition prefers a marked passenger such as SYN6's pilot.
+  Mouse rays, bullet eligibility and heat-seeker flags remain independent. [Evidence and limits](research/VEHICLE_PED_TARGETING.md).
 - Never-targeted and shot-proof flags survive getting out and back in; scripted bikes and pillions join the
   occupant provider. Full native lock-on scanning/priorities, aim-bone selection and firing-ped vehicle-ignore
   exceptions remain incomplete, so the command is authored.
@@ -14216,8 +14309,8 @@ Missions 38 to 48 were swept with the bot for the first time (CAT3, which needs 
 
 - Frozen cars, bikes, boats and aircraft now hold their pose while retaining nearby loaded collision. Unfreezing
   restores the prior physics mode, preserving attachment and playback ownership. Explicit teleports remain possible.
-- Native freeze flag/timing and the separate 0574 collision-loading switch remain incomplete. Both adapters are
-  now authored/partial, replacing their previous blanket fidelity classification. [Evidence and limits](research/FROZEN_VEHICLES.md).
+- [Android freeze checks](research/FROZEN_VEHICLES.md#android-211311-checks) cover timing, collision streaming,
+  recorded motion and attachments. Both adapters remain partial for contact and component behavior.
 - SYN1's original freeze instruction passes against all four vehicle classes, with solid queries, held poses and
   resumed movement. Attached gunfire now passes using SCM freeze too; three attachment/targeting regressions pass.
   All 3,452 unit tests pass (51 skipped), and the build passes.
@@ -14304,8 +14397,9 @@ Missions 38 to 48 were swept with the bot for the first time (CAT3, which needs 
 - TASK_GREET_PARTNER now assigns both NPC participants: biased target positions, approach, facing/alignment,
   native handshake clip selection and randomized speaker/listener chat stages. Both task records remain active
   until the pair finishes; clearing/replacing a primary task, death or timeout cancels the shared pair.
-- The native iOS task functions supply the contract; the PC sequence method is a placeholder. Player/occupant
-  forms, complete partner task/callback ownership, exact root alignment, IK and hand-signal integration remain
+- The first arrival now holds position while the second closes to one metre in collision-checked steps.
+  Android supplies the alignment and retry behavior. Player and occupant greetings, full task ownership,
+  precise slope alignment, IK and hand-signal integration remain
   incomplete. [Sources, data and limits](research/PARTNER_GREET.md). Full SYN5 completion remains unverified.
 - Seven added unit checks and the live SYN5 instruction pass, including actual walking/facing, paused peer
   synchronization, chat completion, distinct C-style clips and paired cancellation. Chat and complex-pickup

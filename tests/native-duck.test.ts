@@ -19,6 +19,18 @@ test('ControlDuckMove eases the crouch walk and rolls on a sideways push', () =>
  duck.reset();duck.control(.9,-.5,1);expect(duck.rolling).toBe(false);expect(duck.clip).toBe('fwd');
 });
 
+test('the Android roll thresholds exclude both boundaries and inputs rounded onto them',()=>{
+ for(const sign of [-1,1]){
+  const duck=new NativeDuckMove();
+  duck.control(sign*.9,0,1);expect(duck.rolling).toBe(false);
+  duck.control(sign*.900000001,0,1);expect(duck.rolling).toBe(false);
+  duck.control(sign,sign*.1,1);expect(duck.rolling).toBe(false);
+  duck.control(sign,.099999999,1);expect(duck.rolling).toBe(false);
+  duck.control(sign*.90000004,.09999999,1);
+  expect(duck.x).toBe(sign);expect(duck.y).toBe(0);
+ }
+});
+
 test('PlayerControlDucked walks forward unless a gun is aimed', () => {
  expect(playerDuckMove(1,0,false)).toEqual({x:0,y:-1});
  expect(playerDuckMove(.3,.4,false)).toEqual({x:0,y:-.5});

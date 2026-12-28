@@ -105,10 +105,46 @@ in place of the first variable. To run both lessons without leaving the
 school between them, add `SWEEP_SCHOOL_CONSECUTIVE=1` to the first command.
 An earlier approach missed the landing. The consecutive replay later scored
 92% and 100% without changing aircraft physics. The original miss has no
-trajectory trace, so its cause remains open. The later replays below cover the left course in both
-circuit lessons and all four remaining lessons. Finish the right course,
-test steering entirely by touch and repeat on a physical phone. The separate [graduation check](PLAYABLE_AIRCRAFT.md#flying-school)
+trajectory trace, so its cause remains open. The later replays below cover both
+directions in both circuit lessons. Steering entirely by touch and a
+physical phone run remain open. The separate [graduation check](PLAYABLE_AIRCRAFT.md#flying-school)
 starts with nine grades already set.
+
+## Flight grades on touch screens
+
+The touch rules use the Android ring radius of 36 and the same tolerance
+along each axis. All ten lessons use the Android time thresholds. The
+desktop rules keep radius 15 and the original time thresholds. The
+[scoring tests](../../tests/android-mission-orders.test.ts) run the web
+subroutine at +26882 with both sets of inputs. It computes the time
+component before the script applies position and damage.
+
+| Lesson | Desktop seconds for 100 / 70 | Touch seconds for 100 / 70 |
+| --- | ---: | ---: |
+| Takeoff | 30 / 45 | 40 / 60 |
+| Landing | 25 / 40 | 35 / 55 |
+| Circle Airstrip | 60 / 75 | 80 / 100 |
+| Circle Airstrip and Land | 80 / 95 | 110 / 130 |
+| Helicopter Takeoff | 45 / 60 | 60 / 80 |
+| Land Helicopter | 30 / 45 | 40 / 60 |
+| Destroy Targets | 80 / 105 | 110 / 140 |
+| Loop-the-Loop | 21 / 27 | 30 / 40 |
+| Barrel Roll | 18 / 23 | 25 / 35 |
+| Parachute onto Target | 55 / 70 | 75 / 95 |
+
+The [saved campaign replay](../../tests/browser/flight-school-campaign.spec.ts)
+selected the courses by touch and flew with a virtual gamepad. All four
+runs passed eight rings with 1000 aircraft health. Times below measure
+elapsed game time from the first controller sample. The displayed time
+comes from the lesson clock.
+
+| Direction | Circuit | Grade | Circuit with landing | Grade |
+| --- | ---: | ---: | ---: | ---: |
+| Left | 71.084 s | 100% | 89.483 s | 100% |
+| Right | 71.083 s | 100% | 89.217 s | 95% |
+
+Each run saved and reloaded the grade. Both directions unlocked
+Helicopter Takeoff after the landing lesson.
 
 ## Circuit scoring and airport access
 
@@ -175,8 +211,8 @@ the mission pass still depends on the remaining four grades.
 The [Hunter replay](../../tests/browser/flyTargets.ts) tracks the three
 stationary trucks and the two moving SUVs in turn. It uses rockets and
 the [mounted gun](PLANE_GUN_POSITIONS.md#paired-shots-and-aim), then
-lands in the marked area. The web build uses the PC scoring schedule.
-Android grants more time.
+lands in the marked area. The earlier browser runs below used the PC
+scoring schedule. Touch mode now grants the additional Android time.
 
 | Check in the mission script | PC offset | Android offset |
 | --- | ---: | ---: |
@@ -218,11 +254,16 @@ contact launched N.O.E.
 The [next replay](../../tests/browser/desert6-flight.spec.ts) uses assisted
 travel to the Rustler, cargo approach and final runway approach. It flies
 through the checkpoint and stops on the runway with keyboard controls.
+Touch mode gives the Rustler 2000 health at the heading command
+at 1974891, following Android's health write at 2027040. The desktop
+Rustler starts at 1000. The touch boarding test waits for the scripted
+hangar placement after tapping Skip. A separate run played the full
+73-second scene and continued through the ranch reload.
 PC and Android create the checkpoint at 1972152 and 2024297, check for
 a stop at 1974093 and 2026242 and pay $15,000 at 1981191 and 2033348.
 The ranch reload retained $110,492, 62 passes, 61 progress and stage 6.
-The contact opened [Stowaway](STOWAWAY.md). The full low-altitude trip, a passing
-right-hand circuit and a physical phone run remain open.
+The contact opened [Stowaway](STOWAWAY.md). The full low-altitude trip
+and a physical phone run remain open.
 
 ## Replaying lessons three through ten and N.O.E.
 
@@ -231,6 +272,7 @@ in its Playwright output directory. The tests assist travel to the school
 and the save disc. The original script and flight physics run throughout
 each attempt. Use a separate output directory for each run to retain the
 previous save. The airport check accepts either lessons.json or circuit.json.
+Set `SWEEP_CIRCUIT_RIGHT=1` on either circuit command to fly clockwise.
 
 ```sh
 SWEEP_FLY_CIRCUIT_FROM=/path/to/lessons.json npx playwright test flight-school-campaign.spec.ts -g 'fly the circuit' --output=run3

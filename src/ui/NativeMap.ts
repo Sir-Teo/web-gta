@@ -6,6 +6,7 @@ import {elementSize} from './elementSize';
 /** CRadar::DisplayThisBlip for a player who cannot see outside: only traces and the centre, north,
  * waypoint, mafia casino, school, triad casino and cash sprites (the menu's blip-category toggles do not exist here). */
 const INDOOR_SPRITES=new Set([0,1,2,3,4,25,36,41,44,52]);
+type TraceHeight='up'|'down'|'level';
 export function displayThisBlip(sprite:number,indoors:boolean){return !indoors||INDOOR_SPRITES.has(sprite);}
 /** Original radar tiles use x east, native y north; browser z is -native y. */
 export function worldToMap(x:number,z:number){return {x:(x+3000)/6000,y:(z+3000)/6000};}
@@ -18,6 +19,8 @@ export interface LiveBlip {
  waitingRider?:boolean;
  /** The full map can show a different position and relative height while inside. */
  street?:{x:number;z:number;dz:number};
+ /** The script's zoomed on-foot entity pass, with native heading in radians. */
+ zoom?:{height:TraceHeight;heading:number;remain:boolean};
  x:number;z:number;sprite?:number;colour?:string;size?:number;dz?:number;shortRange?:boolean;fade?:boolean;friendly?:boolean}
 /** CRadar::CalculateBlipAlpha (0x583420): 255 - d/6 x 255, as an unsigned, no less than 70, kept to a byte. */
 export function blipAlpha(distance:number){const a=(255-Math.trunc(distance/6*255))>>>0;return Math.max(a,70)&255;}
@@ -25,13 +28,14 @@ export function blipAlpha(distance:number){const a=(255-Math.trunc(distance/6*25
 export interface ZoneOverlay {x1:number;z1:number;x2:number;z2:number;colour:string}
 /** CRadar::ShowRadarTraceWithHeight. Map and radar share the same
  * shape, outline and thresholds, with sizes in their own screen lines. */
-function drawTrace(c:CanvasRenderingContext2D,p:{x:number;y:number},unit:number,size:number,dz:number,colour:string){
+function traceHeight(dz:number):TraceHeight{return dz>2?'up':dz< -4?'down':'level';}
+function drawTrace(c:CanvasRenderingContext2D,p:{x:number;y:number},unit:number,size:number,height:TraceHeight,colour:string){
  const triangle=(half:number,tip:number,base:number,fill:string)=>{
-  const k=dz>2?-1:1;
+  const k=height==='up'?-1:1;
   c.fillStyle=fill;c.beginPath();c.moveTo(p.x,p.y+k*tip*unit);
   c.lineTo(p.x+half*unit,p.y-k*base*unit);c.lineTo(p.x-half*unit,p.y-k*base*unit);c.closePath();c.fill();
  };
- if(dz>2||dz< -4){
+ if(height!=='level'){
   triangle(size+3,size+3,size+2,'#000');
   triangle(size+1,size+1,size+1,colour);
  }else{
@@ -66,6 +70,8 @@ export class NativeMap {
   return this.hideMapBlips?{x:.5,y:.5}:worldToMap(p.x,p.z);
  }
  private heading=0;
+ /** CPlayerPed::IsHidden changes only the on-foot radar centre. */
+ playerInShadow=false;
  /** Where the camera looks (atan2(dx, dz)) and CRadar::m_radarRange, for the HUD radar. */
  private radar:{viewHeading:number;range:number;ring?:number;altitude?:number;zoomed?:boolean;horizon?:number}={viewHeading:Math.PI,range:RADAR_MIN_RANGE};
  /** DISPLAY_RADAR controls the widget. Pause and widescreen keep its layout and suspend painting. */
@@ -215,7 +221,7 @@ export class NativeMap {
   const image=(name:string,then:(img:HTMLImageElement)=>void)=>{const url=urls[name];if(!url)return;const img=new Image();img.onload=()=>{then(img);this.requestDraw();};img.src=url;};
   // CHud::DrawRadar draws RADAR_DISC in black: the texture's alpha, tinted.
   image('radardisc',img=>{const c=document.createElement('canvas');c.width=img.width;c.height=img.height;const g=c.getContext('2d')!;g.drawImage(img,0,0);g.globalCompositeOperation='source-in';g.fillStyle='#000';g.fillRect(0,0,c.width,c.height);this.sprites.disc=c;});
-  image('radar_north',img=>{this.sprites.north=img;});RADAR_SPRITE_NAMES.forEach((name,sprite)=>{if(name&&sprite>4)image(name,img=>{this.blipSprites.set(sprite,img);});});image('radarRingPlane',img=>{this.sprites.ring=img;});image('radar_centre',img=>{this.sprites.centre=img;});image('radar_waypoint',img=>{this.sprites.waypoint=img;});image('arrow',img=>{this.sprites.mapHere=img;});
+  image('radar_north',img=>{this.sprites.north=img;});RADAR_SPRITE_NAMES.forEach((name,sprite)=>{if(name&&sprite>4)image(name,img=>{this.blipSprites.set(sprite,img);});});image('radarRingPlane',img=>{this.sprites.ring=img;});image('radar_centre',img=>{this.sprites.centre=img;this.tintedCentres.clear();});image('radar_waypoint',img=>{this.sprites.waypoint=img;});image('arrow',img=>{this.sprites.mapHere=img;});
  }
  /** The INITIAL mission's sprite blips; their sprites load with the other hud.txd rasters. */
  setScriptBlips(blips:readonly ScmRadarBlip[]){this.blips=blips;this.draw();}
@@ -258,12 +264,33 @@ export class NativeMap {
   else if(!this.hideMapBlips&&this.blinkDue(performance.now()))this.draw();
  }
  private blinkDue(now:number){return now-this.hereTimer>700;}
+ private readonly tintedCentres=new Map<string,HTMLCanvasElement>();
+ /** At the player's level zoom uses the same radar_centre raster, scale and
+  * rotation as the player, multiplied by the entity's RGB (0x51b2a0–354). */
+ private drawTintedArrow(c:CanvasRenderingContext2D,p:{x:number;y:number},u:number,angle:number,colour:string){
+  const img=this.sprites.centre;
+  if(!img)return;
+  let icon=this.tintedCentres.get(colour);
+  if(!icon){
+   icon=document.createElement('canvas');icon.width=img.width;icon.height=img.height;
+   const g=icon.getContext('2d')!;
+   g.drawImage(img,0,0);
+   g.globalCompositeOperation='multiply';g.fillStyle=colour;g.fillRect(0,0,icon.width,icon.height);
+   g.globalCompositeOperation='destination-in';g.drawImage(img,0,0);
+   if(this.tintedCentres.size>=64)this.tintedCentres.clear();
+   this.tintedCentres.set(colour,icon);
+  }
+  const side=8*Math.SQRT2*u;
+  c.save();c.translate(p.x,p.y);c.rotate(-angle);c.scale(1,-1);c.drawImage(icon,-side/2,-side/2,side,side);c.restore();
+ }
  /** The companion marker must survive a waypoint at the same location
   * while riding and while held. Defer one marker, preferring a held bike. */
  private drawTraces(trace:(blip:LiveBlip)=>void){
   let rider:LiveBlip|undefined;
   for(const blip of this.liveBlips){
-   if(blip.sprite!==undefined&&this.blipSprites.has(blip.sprite))continue;
+   if(blip.zoom){
+    if(!displayThisBlip(blip.sprite??0,this.indoors))continue;
+   }else if(blip.sprite!==undefined&&this.blipSprites.has(blip.sprite))continue;
    if(blip.friendly&&blip.waitingRider!==undefined&&(!rider||!rider.waitingRider&&blip.waitingRider)){
     if(rider)trace(rider);
     rider=blip;
@@ -284,16 +311,22 @@ export class NativeMap {
   const trace=(blip:LiveBlip)=>{
    const point=blip.street??blip;
    const q=at(point.x,point.z),dz=point.dz??0,colour=blip.colour??'#fff';
+   if(blip.zoom){
+    // InitFrontEndMap sets range 2990 at the world origin. The map does
+    // not clamp to the rim before the always-display test (0x51ae70).
+    if(!blip.zoom.remain&&Math.hypot(point.x,point.z)>2990)return;
+    if(blip.zoom.height==='level')return this.drawTintedArrow(c,q,u,blip.zoom.heading-this.radar.viewHeading,colour);
+   }
    // Keep a friendly trace visible over streets even at phone sizes.
    const size=blip.friendly?Math.max(1,3*w/shown/u):1;
-   drawTrace(c,q,u,size,dz,colour);
+   drawTrace(c,q,u,size,blip.zoom?.height??traceHeight(dz),colour);
   };
   const rider=this.drawTraces(trace);
   // DrawRadarSprite: 8 lines either side of the blip.
   const sprite=(img:HTMLImageElement,x:number,z:number)=>{const q=at(x,z);c.drawImage(img,q.x-8*u,q.y-8*u,16*u,16*u);};
   for(const blip of this.blips){const img=this.blipSprites.get(blip.sprite);if(img&&displayThisBlip(blip.sprite,this.indoors)&&revealed(blip.x,-blip.y,blip.shortRange))sprite(img,blip.x,-blip.y);}
   for(const blip of this.liveBlips){
-   if(blip.sprite===undefined)continue;
+   if(blip.zoom||blip.sprite===undefined)continue;
    const img=this.blipSprites.get(blip.sprite),point=blip.street??blip;
    if(img&&displayThisBlip(blip.sprite,this.indoors)&&revealed(point.x,point.z,blip.shortRange))sprite(img,point.x,point.z);
   }
@@ -408,13 +441,18 @@ export class NativeMap {
     // DrawCoordBlip tests short range only for sprites: a trace stays pinned to the rim.
     const r=radarPoint({x:blip.x-this.position.x,z:blip.z-this.position.z},viewHeading,range),d=Math.hypot(r.u,r.v);
     const p=screen(limitRadarPoint(r)),size=blip.size??1,a=blip.fade?1:blipAlpha(d)/255,dz=blip.dz??0;
+    if(blip.zoom){
+     if(blip.shortRange&&d>1)return;
+     if(blip.zoom.height==='level')return this.drawTintedArrow(c,p,u,blip.zoom.heading-viewHeading,blip.colour??'#fff');
+     return drawTrace(c,p,u,size,blip.zoom.height,blip.colour??'#fff');
+    }
     // On a phone a one-line companion blip shrinks to two CSS pixels
     // across, then the distance fade can wrap to near zero. Keep the
     // script's friendly markers legible when the player needs to regroup.
     const companion=(touch||blip.waitingRider)&&blip.friendly&&size>0;
     const s=companion?Math.max(2.5,size):size;
     c.save();c.globalAlpha=companion?Math.max(.85,a):a;
-    drawTrace(c,p,u,s,dz,blip.colour??'#fff');
+    drawTrace(c,p,u,s,traceHeight(dz),blip.colour??'#fff');
     c.restore();
    };
    const rider=this.drawTraces(trace);
@@ -426,7 +464,7 @@ export class NativeMap {
     sprite(img,screen(limitRadarPoint(p)));
    }
    for(const blip of this.liveBlips){
-    const img=blip.sprite!==undefined?this.blipSprites.get(blip.sprite):undefined;if(!img||!displayThisBlip(blip.sprite!,this.indoors))continue;
+    const img=!blip.zoom&&blip.sprite!==undefined?this.blipSprites.get(blip.sprite):undefined;if(!img||!displayThisBlip(blip.sprite!,this.indoors))continue;
     const r=radarPoint({x:blip.x-this.position.x,z:blip.z-this.position.z},viewHeading,range);
     // With the script's zoom set, DrawBlips counts every blip as out of reach for the short-range test.
     if(blip.shortRange&&(this.radar.zoomed||Math.hypot(r.u,r.v)>1))continue;
@@ -442,6 +480,7 @@ export class NativeMap {
    // are the browser ones plus 180 degrees, which cancels in the difference.
    // CRadar::DrawBlips skips RADAR_SPRITE_CENTRE in a plane other than the Vortex (the ring shows the heading).
    if(this.radar.ring!==undefined){}
+   else if(centre&&this.playerInShadow)this.drawTintedArrow(c,{x:C,y:C},u,this.heading-viewHeading-Math.PI,'rgb(50,50,80)');
    else if(centre){const angle=this.heading-viewHeading-Math.PI,side=8*Math.SQRT2*u;c.save();c.translate(C,C);c.rotate(-angle);c.scale(1,-1);c.drawImage(centre,-side/2,-side/2,side,side);c.restore();}
    else{const dir=radarPoint({x:Math.sin(this.heading),z:Math.cos(this.heading)},viewHeading,1),s=w*.055;
    c.save();c.translate(C,C);c.rotate(Math.atan2(-dir.u,-dir.v));c.beginPath();c.moveTo(0,s);c.lineTo(-s*.7,-s*.8);c.lineTo(0,-s*.4);c.lineTo(s*.7,-s*.8);c.closePath();c.fillStyle='white';c.strokeStyle='#111';c.lineWidth=2;c.fill();c.stroke();c.restore();}

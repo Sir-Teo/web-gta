@@ -1,6 +1,8 @@
 import {expect,test} from 'vitest';
 import {PORT_LAYOUTS,PORT_SIZE,goFullscreen,portStickTravel,isTabletScreen,offerInstall,portLayoutFile,wantsTouchControls,type PortLayoutFile} from '../src/input/TouchControls';
 import {Input} from '../src/input/Input';
+import {ScmPads,BUTTON} from '../src/engine/ScmPads';
+import {updateScriptPad} from '../src/input/nativePadState';
 test('touch controls show on a coarse pointer, and the address can force them either way',()=>{
  expect(wantsTouchControls('',true)).toBe(true);expect(wantsTouchControls('',false)).toBe(false);
  expect(wantsTouchControls('?touch=1',false)).toBe(true);expect(wantsTouchControls('?touch=0',true)).toBe(false);
@@ -33,6 +35,25 @@ test('the touch stick reads as an analog stick, and held buttons read as their k
  input.frameStart();expect(input.down('MenuDown')).toBe(false);
  // Held across a frame already, it goes at once.
  input.hold('KeyW');input.frameStart();input.releaseAfterFrame('KeyW');expect(input.down('KeyW')).toBe(false);
+ input.dispose();
+});
+test('a Next station release pulses TRAINS once without applying throttle or leaking to a new driver',()=>{
+ const target={addEventListener(){}};(globalThis as any).window??=target;
+ const input=new Input(target as unknown as HTMLCanvasElement,()=>{}),pads=new ScmPads(),owner={};
+ const release=()=>{input.hold('TrainNextStation');input.releaseAfterFrame('TrainNextStation','touch',owner);};
+ const poll=(mode:'driving'|'thirdPerson')=>{
+  updateScriptPad(pads,input,mode,false,false,false);
+  input.finishScriptFrame();
+  return pads.isPressed(0,BUTTON.cross);
+ };
+ release();
+ expect(input.vehiclePedals()).toEqual({accelerate:0,reverse:0});
+ expect(poll('driving')).toBe(true);
+ expect(poll('driving')).toBe(false);
+ release();input.cancelTouchTaps(owner);
+ expect(poll('driving')).toBe(false);
+ release();expect(poll('thirdPerson')).toBe(false);
+ input.hold('KeyW','gamepad');expect(poll('driving')).toBe(true);
  input.dispose();
 });
 test('starting on a phone takes the screen and holds it sideways, and a refusal leaves the page as it is',async()=>{

@@ -7,7 +7,7 @@ beforeAll(async()=>{await RAPIER.init();});
 function setup(){
  const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicVelocityBased().setTranslation(10,50,20));
  // Rendering/assets are outside these real-body occupancy and CWorld after-step checks.
- const plane=Object.assign(Object.create(WorldPlane.prototype),{sim,body,occupied:false,remoteControlled:false,playerPassengerSeat:0,health:1000,canBeDamaged:true,modelId:417,
+ const plane=Object.assign(Object.create(WorldPlane.prototype),{sim,body,occupied:false,remoteControlled:false,playerPassengerSeat:0,health:1000,canBeDamaged:true,modelId:417,assets:{vehicle:{type:'heli'}},
   recordingSlot:3,heliPilot:{mission:20,destination:[100,200,50]},autopilot:{throttle:.3},airspeed:10,grounded:false,bombTimerMs:0,pendingExplosion:false,impactVelocity:new Vector3(),stepDt:.02})as WorldPlane;
  return{sim,plane,body,dispose:()=>sim.dispose()};
 }
@@ -28,9 +28,12 @@ test('a passenger warped out regains collision at the destination while aircraft
   f.body.setTranslation({x:100,y:100,z:100},true);f.plane.afterStep();expect(f.sim.player.position).toEqual({x:30,y:40,z:50});
  }finally{f.dispose();}
 });
-test('accepted aircraft destruction kills the player passenger and clears his seat',()=>{
+test('a passenger in an AI helicopter survives the first pilot hit and dies when the aircraft wrecks',()=>{
  const f=setup();try{
-  f.plane.setPlayerInAsPassenger(1);expect((f.plane as any).destroyed(false)).toBe(true);
+  f.plane.setPlayerInAsPassenger(1);expect(f.plane.damage(f.plane.health)).toBe(false);
+  expect(f.plane.crashing).toBe(true);expect(f.plane.wrecked).toBe(false);
+  expect(f.plane.playerPassengerSeat).toBe(1);expect(f.sim.player.health).toBeGreaterThan(0);
+  expect(f.plane.damage(0)).toBe(true);
   expect(f.plane.wrecked).toBe(true);expect(f.plane.playerPassengerSeat).toBe(0);expect(f.sim.player.health).toBe(0);expect(f.sim.playerCollider.isEnabled()).toBe(true);
  }finally{f.dispose();}
 });

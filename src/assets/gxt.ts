@@ -68,6 +68,7 @@ export class NativeText {
  get(key:string){
   if(!key||key[0]===' ')return '';
   const hash=gxtKeyHash(key),touch=touchText&&controlNaming()==='touch'?touchText:undefined;
+  if(touch&&key==='TRAINS')return 'Tap NEXT STATION to skip to the next station.';
   if(touch&&naming.winch&&key==='WINCH_V')return 'Drag ~k~~PED_FIREWEAPON~ up or down to move the magnet close to a vehicle. Tap ~k~~PED_FIREWEAPON~ to release.';
   // Android uses widget_grab. On PC the same script button (L1)
   // comes from alternate fire while riding and the action key on foot.
@@ -77,9 +78,14 @@ export class NativeText {
    return hint.replace('~k~~VEHICLE_FIREWEAPON_ALT~',action);
   }
   // The script font has no triangle glyphs for the touch menu's left and right arrows.
-  if(touch&&this.mission?.name==='DSERT5'){
-   if(key==='DES5_FI')return 'Left     Counterclockwise';
-   if(key==='DES5_FJ')return 'Right   Clockwise';
+  if(touch&&this.mission){
+   const table=this.mission.name;
+   if(table==='BURGLAR'&&key==='BURG23')return 'Move close to the item to pick it up.';
+   if(table==='BURGLAR'&&key==='BURG24')return 'Tap LOAD at the back of the truck to stow the item.';
+   if(table==='RYDER1'&&key==='RYD1_93')return 'Tap ~k~~PED_DUCK~ to sneak quietly through the house.';
+   if(table==='RYDER1'&&key==='RYD1_30')return 'Walk to the back of the truck to load the crate.';
+   if(table==='DSERT5'&&key==='DES5_FI'||table==='DS'&&key==='DS1_60')return 'Left     Counterclockwise';
+   if(table==='DSERT5'&&key==='DES5_FJ'||table==='DS'&&key==='DS1_61')return 'Right   Clockwise';
   }
   if(touch&&this.mission?.name==='RACETOR'&&key==='RACES33')return 'Tap the arrows to choose a race. Tap the check mark to start or X to leave.';
   // A finger held on Fire also steers the spray in both axes.
@@ -243,6 +249,9 @@ const jetpackControls:Readonly<Record<string,string>>={PED_SPRINT:'PED_JUMPING',
 /** Resolve control names/newlines for the HUD. Script atlas text retains palette/highlight tags;
  * ordinary DOM HUD callers keep plain text. Both forms retain touch control discovery. */
 export function gxtHudText(text:string,preserveColours=false){
+ // The four school menus draw this pair alone after "Navigate". The
+ // script font consumes the controller tokens without drawing a glyph.
+ if(text==='~<~~>~')return naming.pad?'D-PAD':'ARROWS';
  const named:string[]=[];
  // CFont::ParseToken consumes closed numeric tokens too; unresolved placeholders have no glyph or state effect.
  let out=gxtControlKeyText(text,named).replace(/~[0-9][^~]*~/g,'').replace(/~n~/gi,'\n').replace(/~[a-z]~/gi,tag=>preserveColours&&/^~[rRgGbBpPsSwWyYhHl]~$/.test(tag)?tag:'');

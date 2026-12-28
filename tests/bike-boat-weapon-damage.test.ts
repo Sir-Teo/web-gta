@@ -43,9 +43,9 @@ for(const [name,Vehicle] of [['bike',WorldBike],['boat',WorldBoat]] as const){
 // more; the player's own takes iOS ScalePlayerVehicleDamage (0.95, 0.42 at 100%, a quarter in strap3) before the half.
 test('a boat\'s collision power: the player\'s own scaled by 0.95 before the half',()=>{
  const was={full:carDamageHost.fullCompletion,head:carDamageHost.headScriptName};
- const hull=(occupied:boolean)=>({wrecked:false,occupied,health:1000,stepVelocity:{x:0,y:0,z:0},
+ const hull=(occupied:boolean)=>Object.assign(Object.create(WorldBoat.prototype),{wrecked:false,occupied,health:1000,stepVelocity:{x:0,y:0,z:0},
   body:{isEnabled:()=>true,linvel:()=>({x:0,y:0,z:-50}),numColliders:()=>0},handling:{values:{mass:100,collisionDamageMultiplier:1}},sim:{world:{}}} as any);
- const hit=(target:any)=>{(WorldBoat.prototype as any).collisionDamage.call(target);return target.health;};
+ const hit=(target:any)=>{target.collisionDamage();return target.health;};
  try{
   // Power 100 × 1 × 1 = 100.
   expect(hit(hull(false))).toBeCloseTo(1000-(100-25)/4,6);

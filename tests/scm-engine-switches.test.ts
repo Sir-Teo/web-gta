@@ -23,6 +23,14 @@ test('the engine’s own switches take the script’s word',()=>{
  run(g,'CAN_TRIGGER_GANG_WAR_WHEN_ON_A_MISSION',[1]);expect(g.canTriggerGangWarWhenOnAMission).toBe(true);
  run(g,'SET_MESSAGE_FORMATTING',[1,20,300]);expect(g.messageFormatting).toEqual({on:true,margin:20,width:300});
 });
+test('subtitle coordinates use unsigned shorts and the counter override uses the low byte',()=>{
+ const g=new ScmGameState();
+ run(g,'SET_MESSAGE_FORMATTING',[256,-1,65537]);expect(g.messageFormatting).toEqual({on:true,margin:65535,width:1});
+ run(g,'SET_MESSAGE_FORMATTING',[0,380,464]);expect(g.messageFormatting).toEqual({on:false,margin:380,width:464});
+ const calls:boolean[]=[];
+ for(const value of [1,256,-1,0])run(g,'FORCE_BIG_MESSAGE_AND_COUNTER',[value],{forceBigMessageAndCounter:v=>{calls.push(v);}});
+ expect(calls).toEqual([true,false,true,false]);
+});
 test('STORE_WANTED_LEVEL reads the player’s wanted level',()=>{
  const g=new ScmGameState();g.wanted.setWantedLevel(3);
  const thread=run(g,'STORE_WANTED_LEVEL',[0]);

@@ -3,14 +3,14 @@ import {BikeApproach} from '../src/simulation/BikeApproach';
 import type {BikeMount} from '../src/simulation/BikeMount';
 import type {WorldBike} from '../src/simulation/WorldBike';
 
-const player={position:{x:0,z:0},heading:Math.PI/2},idle={x:0,y:0,cameraYaw:0};
+const player={position:{x:0,y:0,z:0},heading:Math.PI/2},idle={x:0,y:0,cameraYaw:0};
 function setup(distance=1){
  const at={x:distance,y:0,z:0};
  const bike={body:{linvel:()=>({x:0,y:0,z:0}),translation:()=>at},distance:()=>at.x,
   assets:{animGroup:{}},enterCheck:()=>'',interact:vi.fn(),disposed:false};
  const mount={ready:vi.fn(()=>false),mount:vi.fn(()=>false)};
  const blocked=vi.fn(()=>false);
- const start=()=>BikeApproach.start(bike as unknown as WorldBike,mount as unknown as BikeMount,blocked);
+ const start=(elapsed?:number)=>BikeApproach.start(bike as unknown as WorldBike,mount as unknown as BikeMount,blocked,elapsed);
  return {at,bike,mount,blocked,start};
 }
 test.each([3.85,7])('a request from %s m walks in first and respects a rejected mounting side',distance=>{
@@ -72,4 +72,62 @@ test.each([true,false])('a rolling BMX must be approached again while clips stre
  expect(task.step(.1,player,idle)).toBeUndefined();
  expect(mount.mount).toHaveBeenCalledOnce();
  expect(bike.interact).not.toHaveBeenCalled();
+});
+
+test('05CB can approach a distant, decelerating bike while ordinary Enter is out of reach',()=>{
+ const {at,bike,mount,start}=setup(24);
+ bike.body.linvel=()=>({x:12,y:0,z:0});
+ expect(start()).toBeUndefined();
+ const approach=start(0)!;
+ expect(approach.step(11,player,idle)).toMatchObject({walk:false});
+ at.x=1;
+ bike.body.linvel=()=>({x:0,y:0,z:0});
+ mount.ready.mockReturnValue(true);
+ approach.step(.1,player,idle);
+ expect(mount.mount).toHaveBeenCalledOnce();
+});
+
+test('05CB checks the 3D door range and includes elapsed leave time in the steering guard',()=>{
+ const {at,start}=setup(45);
+ expect(start(0)!.step(.1,player,idle)).toBeDefined();
+ expect(start(.5)!.step(.01,player,{...idle,x:-1})).toBeUndefined();
+ at.y=25;
+ expect(start(0)!.step(.1,player,idle)).toBeUndefined();
+});
+
+test('an unavailable entry clip must never silently take an occupied bike',()=>{
+ const {bike,start}=setup();
+ Object.assign(bike,{hasDriver:true});
+ const approach=start()!;
+ expect(approach.step(2,player,idle)).toBeUndefined();
+ expect(bike.interact).not.toHaveBeenCalled();
+});
+
+test('a selected kick keeps the front point even within normal boarding reach',()=>{
+ const {bike,mount,blocked}=setup(1.45);
+ mount.ready.mockReturnValue(true);
+ Object.assign(mount,{frontDoor:()=>({x:-1.5,y:0,z:0})});
+ const task=BikeApproach.start(bike as unknown as WorldBike,mount as unknown as BikeMount,blocked,undefined,true);
+ expect(task).toBeDefined();
+ expect(mount.mount).not.toHaveBeenCalled();
+ const runner={...player,moveBlend:2};
+ expect(task!.step(.1,runner,idle)).toMatchObject({x:-1,walk:false});
+ const atDoor={...runner,position:{x:-1.4,y:0,z:0}};
+ expect(task!.step(.1,atDoor,idle)).toBeUndefined();
+ expect(blocked).toHaveBeenCalledWith(bike,true);
+ expect(mount.mount).toHaveBeenCalledWith(bike,true);
+});
+
+test('a direct approach rechecks the running threshold before attempting a kick',()=>{
+ const {bike,mount,blocked}=setup(1.45);
+ mount.ready.mockReturnValue(true);
+ const frontDoor=vi.fn(()=>({x:-1.5,y:0,z:0}));
+ Object.assign(mount,{frontDoor});
+ const task=BikeApproach.start(bike as unknown as WorldBike,mount as unknown as BikeMount,blocked,undefined,true)!;
+ expect(task.step(.1,{...player,moveBlend:1.51},idle)).toBeDefined();
+ blocked.mockReturnValue(true);
+ expect(task.step(.1,{...player,moveBlend:1.5},idle)).toBeUndefined();
+ expect(frontDoor).toHaveBeenCalledOnce();
+ expect(blocked).toHaveBeenCalledWith(bike,false);
+ expect(mount.mount).not.toHaveBeenCalled();
 });

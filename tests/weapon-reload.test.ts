@@ -70,7 +70,71 @@ test('brass knuckles take the fists\' slot: the cycle stops on one or the other,
 });
 test('an emptied clip reloads for GetWeaponReloadTime alone; a thrown weapon\'s clip of one takes its 400 ms (CWeapon::Fire)',()=>{
  const i=inventory();i.select(25);i.fire();
- // max(400, the largest aim-offset reload time + 100), no shot delay on top; the fire loop keeps its own cooldown.
+ // The shotgun's B marker supplies its reload time, while the fire loop keeps its own cooldown.
  expect(i.reloading).toBeCloseTo(nativeWeaponReloadMs(data,nativeWeaponInfo(data,25,i.skill())!)/1000,6);expect(i.cooldown).toBeCloseTo(i.interval,6);
  i.select(16);expect(i.interval).toBeCloseTo(.4,6);i.select(18);expect(i.interval).toBeCloseTo(.4,6);
+});
+
+test('GetWeaponReloadTime uses the first marker above 300 ms in native probe order',()=>{
+ const camera=nativeWeaponInfo(data,43)!;
+ const reload=(reloadA:number,crouchReloadA:number,reloadB:number,crouchReloadB:number)=>{
+  const rifle={...data.aim.get('rifle')!,reloadA,crouchReloadA,reloadB,crouchReloadB};
+  return nativeWeaponReloadMs({...data,aim:new Map([['rifle',rifle]])},camera);
+ };
+ expect(nativeWeaponReloadMs(data,camera)).toBe(480);
+ expect(reload(301,450,600,900)).toBe(401);
+ expect(reload(300,450,600,900)).toBe(550);
+ expect(reload(300,0,600,900)).toBe(700);
+ expect(reload(300,0,300,900)).toBe(1000);
+ expect(reload(300,0,300,300)).toBe(400);
+});
+
+test.each([33,34,35,36])('scope %i refills only past the deadline, after that tick’s trigger check',id=>{
+ const i=inventory();i.select(id);i.setTotalAmmo(id,2);
+ expect(i.fireAtMarker()).toBe(true);
+ expect(i.reloading).toBe(1);
+ for(let n=0;n<60;n++)i.tick(1/60);
+ expect(i.ammo.get(id)).toEqual({clip:0,reserve:1});
+ expect(i.scopeReloadEnded).toBe(false);
+ expect(i.fireAtMarker()).toBe(false);
+ i.tick(1/60);
+ expect(i.ammo.get(id)).toEqual({clip:1,reserve:0});
+ expect(i.scopeReloadEnded).toBe(true);
+ i.tick(1/60);
+ expect(i.scopeReloadEnded).toBe(false);
+ expect(i.fireAtMarker()).toBe(true);
+ expect(i.reloading).toBe(0);
+});
+
+test('a scoped fast reload keeps its strict millisecond deadline across weapon switches',()=>{
+ const i=inventory();i.select(34);i.fastReload=()=>true;
+ i.tick(1/60);i.fireAtMarker();expect(i.reloading).toBe(.25);
+ i.select(22);i.tick(.25);i.select(34);
+ expect(i.reloading).toBeGreaterThan(0);
+ expect(i.ammo.get(34)!.clip).toBe(0);
+ i.tick(.001);expect(i.ammo.get(34)!.clip).toBe(1);
+ expect(i.scopeReloadEnded).toBe(true);
+ i.select(22);expect(i.scopeReloadEnded).toBe(false);
+});
+
+test('camera shutter is strict through 1100 ms, persists through top-up, and resets on replacement',()=>{
+ const i=inventory();i.select(43);expect(i.fire()).toBe(true);
+ i.tick(.5);i.give(43,1);i.select(22);i.tick(.6);i.select(43);
+ expect(i.fire()).toBe(false);
+ i.tick(.001);expect(i.fire()).toBe(true);
+ i.clearWeapon(43);i.give(43,36);i.select(43);
+ expect(i.fire()).toBe(true);
+});
+
+test.each([false,true])('last camera exposure with reserve uses the film reload deadline (fast %s)',fast=>{
+ const i=inventory();i.select(43);i.fastReload=()=>fast;
+ i.ammo.set(43,{clip:1,reserve:3});
+ expect(i.fire()).toBe(true);
+ const duration=fast?.12:.48;
+ expect(i.reloading).toBe(duration);expect(i.cooldown).toBe(duration);
+ i.tick(duration);expect(i.fire()).toBe(false);
+ i.tick(.001);expect(i.scopeReloadEnded).toBe(true);
+ expect(i.ammo.get(43)).toEqual({clip:3,reserve:0});
+ i.tick(.001);expect(i.fire()).toBe(true);
+ expect(i.cooldown).toBe(1.1);
 });

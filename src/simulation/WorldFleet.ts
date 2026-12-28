@@ -1,11 +1,15 @@
-import {VehiclePool} from './VehiclePool';
+import {VehicleScanIndex,vehicleSectorCenter} from './VehicleScanIndex';
+import {nativeVehicleSector} from './nativeVehicleSectors';
+import {VehicleMembers,VehiclePool} from './VehiclePool';
+import {NativeVehicleSlots,VEHICLE_SLOT_CAPACITY} from './nativeVehicleSlots';
 import {vehicleInsideFireSphere} from './nativeVehicleFire';
 import {chooseVehicleColors,carColorVariationCount,carPaintGrid,carPaintRgb} from '../assets/carColors';
-/** CVehicleModelInfo::ChooseVehicleColour for a boat or aircraft: the model's colour rotation picks the variation. */
-function rotatedColours(catalog:{colors:Parameters<typeof carColorVariationCount>[0];colourRotation:{choose(model:string,count:number,o?:object):number}},model:string){
+/** CVehicleModelInfo::ChooseVehicleColour: the model's colour rotation picks the variation. */
+function rotatedPaint(catalog:{colors:Parameters<typeof carColorVariationCount>[0];colourRotation:{choose(model:string,count:number,o?:object):number}},model:string){
  const count=carColorVariationCount(catalog.colors,model);
- return chooseVehicleColors(catalog.colors,model,count?catalog.colourRotation.choose(model,count):0).colors;
+ return chooseVehicleColors(catalog.colors,model,count?catalog.colourRotation.choose(model,count):0);
 }
+const rotatedColours=(...args:Parameters<typeof rotatedPaint>)=>rotatedPaint(...args).colors;
 /** CWorld's MAP_Z_LOW_LIMIT: a script coordinate at or under this asks for the ground instead. */
 const MAP_Z_LOW_LIMIT=-100;
 import {WorldPlane,PLAYABLE_PLANES} from './WorldPlane';
@@ -38,10 +42,20 @@ import {GangCarRoster} from './nativePedRoster';
 import { trafficDriverBudget, clampBudget } from '../world/popcycle';
 import {ScmCarGenerators} from '../engine/ScmCarGenerators';
 import type {GeneratorTiming,WorldCarGenerator} from '../assets/worldCarGenerators';
+import {PLAYER_ENTER_SPEED_LIMIT} from '../vehicle/entry';
+import type {TrainPassengerHost} from './nativeTrainPassengers';
+import {TrainCabEntry} from './nativeTrainCab';
 import {WorldTrain,trainCarriageModel} from './WorldTrain';
+import type {ScriptVehiclePlacement} from './ScmVehiclePool';
 import {TRAIN_TYPES,TRAIN_TRACK_FILES,readTrainTrack,stationDistances,type TrainTrack} from './nativeTrainTracks';
-import {trainCurveDerails,type TrainControls,createAmbientTrain,createMissionTrain,nextStation,setTrainCruiseSpeed,setTrainSpeed,skipTrainToAllowedStation,trainStationControl,type NativeTrainCarriage,type TrainLighting} from './nativeTrain';
+import {type TrainControls,createAmbientTrain,createMissionTrain,nextStation,setTrainCruiseSpeed,setTrainSpeed,skipTrainToAllowedStation,trainStationControl,NativeTrainCarriage,type TrainLighting} from './nativeTrain';
+import {nativeMatrixOf} from './recordingBody';
 import {NativeTrainPopulation,type AmbientTrainPlan} from './nativeTrainPopulation';
+import {AmbientAircraft,ambientAircraftBeyondRange,type AircraftConditions} from './ambientAircraft';
+import {ambientAircraftPosition} from './ambientAircraftPosition';
+import type {AmbientHeliFollow} from './ambientAircraftTarget';
+import type {NativeVec} from './nativeFlyingControl';
+import {MISSION_PLANE_ATTACK_PLAYER_POLICE} from './nativePlaneAI';
 import {RailGroundQuery,type RailGroundSources} from './railGroundQuery';
 import {nativeDayNightBalance} from '../world/nativeDayNight';
 import type {loadWorldRoadMaterials} from '../assets/worldRoadMaterials';
@@ -58,18 +72,24 @@ import {PED_SOLVER_GROUPS} from './solverGroups';
 import {PED_BOUND_RADIUS} from '../ped/nativePedScanner';
 import {repeatSectorSearch,type ObjectSectorBounds} from './nativeObjectSearch';
 
-type FleetVehicle=WorldCar|WorldBike|WorldBoat|WorldPlane|WorldTrain;
+export type FleetVehicle=WorldCar|WorldBike|WorldBoat|WorldPlane|WorldTrain;
+type ScriptSpawnPoint={x:number;y:number;z:number;missionCleanup?:true};
+type VehicleReservation=ReturnType<NativeVehicleSlots<FleetVehicle>['reserve']>;
 export interface RoadblockClearance {
  keepVehicle:(vehicle:FleetVehicle)=>boolean;
  temporaryObjects?:()=>Iterable<{bodyHandle:number;position:RAPIER.Vector;radius:number;sectorBounds?:ObjectSectorBounds;remove:()=>void}>;
 }
 const MISSION_CLEAR_LIMIT=16;
 const CHEAT_ROAD_TURNS=[0,-Math.PI/4,Math.PI/4,-Math.PI/2,Math.PI/2,-3*Math.PI/4,3*Math.PI/4,Math.PI];
-const vehicleCollision=(vehicle:FleetVehicle)=>vehicle instanceof WorldTrain?vehicle.asset.collision:vehicle.assets.collision;
+const vehicleCollision=(vehicle:FleetVehicle)=>(vehicle instanceof WorldTrain?vehicle.asset:vehicle.assets)?.collision;
 /** CCarCtrl::PruneVehiclesOfInterest drops a vehicle of interest 180000 ms after it was last registered. */
 const VEHICLE_OF_INTEREST_MS=180000;
 const TRAIN_SCAN_RADIUS=3,WORLD_LAST_SECTOR=119;
-const trainSector=(coordinate:number)=>Math.floor(Math.fround(coordinate)*Math.fround(.02)+60);
+// MarkSurroundingEntitiesForCollisionWithTrain predicts each coordinate in float32.
+function predictedNose(origin:number,nose:number,forward:number,timeStep:number,speed:number){
+ const f=Math.fround;
+ return f(f(f(origin)+f(f(nose)*f(forward)))+f(f(timeStep)*f(speed)));
+}
 /** Resolve one random-model generator against a membership pool (CCarGenerator
  * model -1): uniform pick, keeping the record identity for once-per-session
  * ownership. Empty pools leave the generator for a later window. */
@@ -120,23 +140,39 @@ function aircraftGeneratorBase(record:WorldCarGenerator,groundAt:(record:WorldCa
  * day and night parked limits, a minute's wait after the player takes the car, regeneration once the car is gone)
  * and fitted with the record's door lock and alarm chances. */
 export class WorldFleet {
+ private readonly slots=new NativeVehicleSlots<FleetVehicle>();
+ onVehicleRemoved?:(vehicle:FleetVehicle)=>void;
+ readonly vehicleSectors=new VehicleScanIndex(vehicle=>vehicleCollision(vehicle)?.bounds,vehicle=>this.onVehicleRemoved?.(vehicle));
+ /** Physical CVehicle slot. Script handles can exist before the vehicle loads. */
+ vehicleSlot(vehicle:FleetVehicle){return this.slots.indexOf(vehicle);}
+ releaseLoadHolds(){this.slots.releaseLoadHolds();}
  onVehicleAdded?:(vehicle:WorldCar|WorldBike|WorldBoat|WorldPlane)=>void;
  private readonly vehicleAdded=(vehicle:WorldCar|WorldBike|WorldBoat|WorldPlane)=>this.onVehicleAdded?.(vehicle);
- private readonly carPool=new VehiclePool<WorldCar>(this.vehicleAdded);
+ private readonly carPool=new VehiclePool<WorldCar>(this.vehicleAdded,this.slots,this.vehicleSectors);
  readonly cars:Set<WorldCar>=this.carPool;
  keepConvoyVehicle?:(vehicle:WorldCar|WorldBike)=>boolean;
  /** CPlayerInfo::m_pRemoteVehicle, separate from every occupied getter. */
  remoteVehicle?:WorldCar|WorldPlane;
  private remoteWasMission=false;
  setRemoteVehicle(vehicle:WorldCar|WorldPlane|undefined){
-  if(this.remoteVehicle){this.remoteVehicle.remoteControlled=false;this.remoteVehicle.missionCar=this.remoteWasMission;}
+  if(this.remoteVehicle){
+   const old=this.remoteVehicle;
+   old.remoteControlled=false;old.missionCar=this.remoteWasMission;
+   if(old instanceof WorldPlane&&!old.helicopter)old.scriptStatus=old.occupied?0:4;
+  }
   this.remoteVehicle=vehicle;
   if(!vehicle)return;
   this.remoteWasMission=vehicle.missionCar;vehicle.remoteControlled=true;vehicle.missionCar=true;
   if(vehicle instanceof WorldCar){vehicle.autopilot=undefined;vehicle.scriptDriven=false;vehicle.driverInput=true;}
-  else{vehicle.autopilot=undefined;if(vehicle.planePilot)vehicle.planePilot.mission=0;if(vehicle.heliPilot)vehicle.heliPilot.mission=0;}
+  else{
+   if(!vehicle.helicopter){vehicle.scriptStatus=8;vehicle.engineRunning=!vehicle.engineBroken&&!vehicle.wrecked;}
+   vehicle.autopilot=undefined;if(vehicle.planePilot)vehicle.planePilot.mission=0;if(vehicle.heliPilot)vehicle.heliPilot.mission=0;
+  }
  }
- get controlledPlane(){return this.remoteVehicle?(this.remoteVehicle instanceof WorldPlane?this.remoteVehicle:undefined):this.occupiedPlane;}
+ get controlledPlane(){
+  const plane=this.remoteVehicle??this.occupiedPlane;
+  return plane instanceof WorldPlane&&(plane.helicopter||plane.playerFlightControl)?plane:undefined;
+ }
  /** RcbanditCheckHitWheels: each candidate once, with GetWheelPosn transformed into the Bandit's local frame. */
  remoteBanditTouchesWheels(simple:(car:WorldCar)=>boolean=()=>false){
   const bandit=this.remoteVehicle;if(!(bandit instanceof WorldCar)||bandit.modelId!==441||bandit.disposed)return false;
@@ -159,11 +195,11 @@ export class WorldFleet {
  raining?:()=>boolean;
  /** The player's own vehicle paint, which ChooseVehicleColour avoids repeating on a new car of the same model. */
  private playerColours(){const car=this.occupied;const indices=car?.assets.colourIndices;return car&&indices?{model:car.assets.vehicle.model,indices}:undefined;}
- private readonly planePool=new VehiclePool<WorldPlane>(this.vehicleAdded);
+ private readonly planePool=new VehiclePool<WorldPlane>(this.vehicleAdded,this.slots,this.vehicleSectors);
  readonly planes:Set<WorldPlane>=this.planePool;
- private readonly boatPool=new VehiclePool<WorldBoat>(this.vehicleAdded);
+ private readonly boatPool=new VehiclePool<WorldBoat>(this.vehicleAdded,this.slots,this.vehicleSectors);
  readonly boats:Set<WorldBoat>=this.boatPool;
- private readonly bikePool=new VehiclePool<WorldBike>(this.vehicleAdded);
+ private readonly bikePool=new VehiclePool<WorldBike>(this.vehicleAdded,this.slots,this.vehicleSectors);
  readonly bikes:Set<WorldBike>=this.bikePool;
  /** The live members of the native vehicle pool, across all supported classes. */
  *nativeVehicles(){
@@ -258,13 +294,18 @@ export class WorldFleet {
   }
  }
  /** The trains' carriages (CTrain), engine first within each train, and the tracks they run on. */
- readonly trains=new Set<WorldTrain>();
+ readonly trains:Set<WorldTrain>=new VehicleMembers<WorldTrain>(this.slots,this.vehicleSectors);
  railLightingSources?:()=>RailGroundSources|undefined;
  private readonly trainGround:RailGroundQuery;
  private readonly trainCollisionWindows:{minX:number;maxX:number;minY:number;maxY:number}[]=[];
  private tracks?:Promise<TrainTrack[]>;
  private loadedTracks?:TrainTrack[];
  private nextAmbientTrackLoadMs=0;
+ trainPassengerHost?:TrainPassengerHost;
+ trainClips?:Pick<import('../assets/vehicleAnimations').VehicleAnimationLibrary,'load'|'slot'>;
+ createTrainDriver?:(train:WorldTrain)=>WorldTrain['engineDriver'];
+ trainDriverPending?:(train:WorldTrain)=>boolean;
+ trainPassengerRandom=()=>Math.floor(Math.random()*65536);
  private readonly trainPopulation=new NativeTrainPopulation();
  private pendingTrain?:{plan:AmbientTrainPlan;loading?:boolean;assets?:Awaited<ReturnType<WorldFleet['loadTrainAssets']>>};
  private readonly trainOf=new Map<NativeTrainCarriage,WorldTrain>();
@@ -502,6 +543,13 @@ export class WorldFleet {
     },
    };
   }
+  /** UpdateHelis checks global model residency, including a script's retained
+   * model or an existing aircraft. Avoid walking the entire traffic pool. */
+  helicopterModelResident(modelId:number){
+   if(this.catalog?.retainedModelReady(modelId))return true;
+   for(const plane of this.planes)if(!plane.disposed&&plane.modelId===modelId)return true;
+   return false;
+  }
   async retainPoliceVehicle(modelId:number){await (await this.catalogReady).retainModel(modelId);}
   releasePoliceVehicle(modelId:number){this.catalog?.releaseModel(modelId);}
   /** CColModel::m_boundBox of a vehicle model (GET_MODEL_DIMENSIONS), native: read once from the loaded model and
@@ -696,7 +744,10 @@ export class WorldFleet {
  private disposed=false;
  private nextCheck=0;
  private catalog?:Awaited<ReturnType<typeof openStaticWorldVehicles>>;
- constructor(private sim:Simulation,private scene:Scene,private road:Awaited<ReturnType<typeof loadWorldRoadMaterials>>,starter:WorldCar|undefined,private readonly base:string){
+ constructor(private sim:Simulation,private scene:Scene,private road:Awaited<ReturnType<typeof loadWorldRoadMaterials>>,starter:WorldCar|undefined,private readonly base:string,checkpointSlots:readonly number[]=[]){
+  // The browser starter also occupies a physical slot. Keep space for it
+  // if a full native pool was saved, without taking the driver's index.
+  this.slots.holdForLoad(starter?checkpointSlots.slice(0,VEHICLE_SLOT_CAPACITY-1):checkpointSlots);
   this.trainGround=new RailGroundQuery(sim.world);
   if(starter){starter.playerVehicle=()=>this.occupied;starter.playerBikeBody=()=>this.occupiedBike?.body.handle;this.trackCar(starter);}
   this.catalogReady=openStaticWorld(base).then(openStaticWorldVehicles);
@@ -707,13 +758,11 @@ export class WorldFleet {
   car.trainCollisionActive=this.trainCollisionActive;
   this.cars.add(car);
  }
- private readonly trainCollisionCentre=new Vector3();
  private readonly trainCollisionActive=(car:WorldCar,{x,z}:{x:number;z:number})=>{
   const windows=this.trainCollisionWindows;if(!windows.length)return false;
-  const {center:[cx,cy,cz],radius}=car.assets.collision.bounds;
-  const offset=this.trainCollisionCentre.set(cx,cz,-cy).applyQuaternion(car.car.body.rotation());
-  const bx=x+offset.x,by=-(z+offset.z);
-  const left=trainSector(bx-radius),right=trainSector(bx+radius),bottom=trainSector(by-radius),top=trainSector(by+radius);
+  const {center,radius}=car.assets.collision.bounds;
+  const {x:bx,y:by}=vehicleSectorCenter({x,z},car.car.body.rotation(),center);
+  const left=nativeVehicleSector(bx-radius),right=nativeVehicleSector(bx+radius),bottom=nativeVehicleSector(by-radius),top=nativeVehicleSector(by+radius);
   // Use local 50-unit sectors rather than wrapping distant coordinates onto the same repeat list.
   return windows.some(w=>left<=w.maxX&&right>=w.minX&&bottom<=w.maxY&&top>=w.minY)&&
    (this.sim.collisionLoaded?.(x,z)??true);
@@ -764,7 +813,7 @@ export class WorldFleet {
   if(!roadblock)this.prepareTrafficDriver?.(modelId);
   const assets=await loadFixedWorldCar(catalog,{modelId,primaryColor:-1,secondaryColor:-1,plateRegion:nativeWeatherRegion(this.sim.player.position.x,-this.sim.player.position.z),raining:this.raining?.()??false,playerColours:this.playerColours()});
   if(this.disposed)throw new Error('World fleet disposed.');
-  if(!canPublish())return;
+  if(!canPublish()||!this.slots.hasSpace())return;
   // Asset loading can cross a terrain-streaming update; recheck support and
   // spawn clearance immediately before allocating physics and render resources.
   const top=position.y+3,hit=this.sim.world.castRayAndGetNormal(new RAPIER.Ray({...position,y:top},{x:0,y:-1,z:0}),6,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
@@ -788,7 +837,7 @@ export class WorldFleet {
   const catalog=await this.catalogReady;
   this.prepareTrafficDriver?.(modelId);
   const assets=await loadFixedWorldBike(catalog,{modelId,primaryColor:-1,secondaryColor:-1});
-  if(this.disposed||!canPublish())return undefined;
+  if(this.disposed||!canPublish()||!this.slots.hasSpace())return undefined;
   const top=position.y+3,hit=this.sim.world.castRayAndGetNormal(new RAPIER.Ray({...position,y:top},{x:0,y:-1,z:0}),6,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
   if(!hit||hit.normal.y<.8)return undefined;
   const {bounds}=assets.collision,y=top-hit.timeOfImpact-bikeRestBottom(assets.model,assets.wheelFrames,bounds.min[2],assets.vehicle.frontWheelSize,assets.vehicle.rearWheelSize);
@@ -808,11 +857,19 @@ export class WorldFleet {
   const ready=this.scriptSpawnGroundReady(x,z);
   return {height:ready?findGroundZForCoord(this.sim.world,x,z,this.isScriptGround):GROUND_Z_FALLBACK,deferred:!ready};
  }
+ /** CreateCarForScript allocates before clearing the new vehicle's bounds
+  * (0x3cc7d4, 0x3cc8b8). A vehicle removed there can move the pool cursor. */
+ private clearNewVehicleSpace(vehicle:WorldCar|WorldBike|WorldBoat|WorldPlane){
+  this.slots.allocate(vehicle);
+  try{this.clearSpaceFor(vehicle);}
+  catch(error){this.slots.release(vehicle);throw error;}
+ }
  /** The browser can return a handle before the destination terrain enters the physics world. */
- private clearScriptSpawnSpace(vehicle:WorldCar|WorldBike|WorldBoat|WorldPlane,deferred:boolean,offset:number,placeOnRoad=false){
-  if(deferred){this.deferScriptVehicleGround(vehicle,offset,undefined,{placeOnRoad});return;}
-  if(placeOnRoad&&(vehicle instanceof WorldCar||vehicle instanceof WorldBike))this.placeScriptVehicleOnRoad(vehicle);
-  this.clearSpaceFor(vehicle);
+ private clearScriptSpawnSpace(vehicle:WorldCar|WorldBike|WorldBoat|WorldPlane,deferred:boolean,offset:number,placeOnRoad=false,reservation?:VehicleReservation){
+  if(deferred)this.deferScriptVehicleGround(vehicle,offset,undefined,{placeOnRoad});
+  else if(placeOnRoad&&(vehicle instanceof WorldCar||vehicle instanceof WorldBike))this.placeScriptVehicleOnRoad(vehicle);
+  reservation?.claim(vehicle);
+  if(!deferred)this.clearNewVehicleSpace(vehicle);
  }
  /** Keep the vehicle static until the destination is in the physics world. A later move supersedes this one. */
  private deferScriptPlacement(vehicle:WorldCar|WorldBike|WorldBoat|WorldPlane,place:(at:{x:number;y:number;z:number})=>void){
@@ -827,6 +884,21 @@ export class WorldFleet {
    if(stillAtSpawn)place(at);
    return true;
   };
+  return vehicle.settleSpawnGround;
+ }
+ /** 0587 can release the post-heading collision wait. A low-Z lookup or
+  * a later teleport owns a different callback and still needs its ground. */
+ private readonly bikeCollisionWaits=new WeakSet<()=>boolean>();
+ setScriptBikeCollisionWait(bike:WorldBike,waiting:boolean){
+  const pending=bike.settleSpawnGround;
+  if(!waiting){
+   if(pending&&this.bikeCollisionWaits.has(pending))bike.settleSpawnGround=undefined;
+   return;
+  }
+  if(pending)return;
+  this.bikeCollisionWaits.add(this.deferScriptPlacement(bike,()=>{
+   if(!bike.frozen&&bike.recordingSlot<0&&!bike.body.isKinematic())bike.placeOnRoadProperly(this.isScriptGround);
+  }));
  }
  /** CCarCtrl::SetCoordsOfScriptCar runs the wheel probes after the teleport.
   * Only query the destination once its colliders are in the broad phase. */
@@ -863,11 +935,11 @@ export class WorldFleet {
   * a z at or below the map's low limit dropped to the ground first, lifted off the base of its model, kept from
   * removal, engine off and abandoned. Unlike the traffic spawn it does not refuse a spot that is taken: the original
   * clears the space with CTheScripts::ClearSpaceForMissionEntity rather than declining to make the car. */
- async spawnScriptCar(modelId:number,position:{x:number;y:number;z:number},heading:number,takeComponents?:TakeVehicleExtraSlots,takePlate?:(()=>string|undefined)|null,placeOnRoad=false,permit?:()=>boolean){
+ async spawnScriptCar(modelId:number,position:ScriptSpawnPoint,heading:number,takeComponents?:TakeVehicleExtraSlots,takePlate?:(()=>string|undefined)|null,placeOnRoad=false,permit?:()=>boolean,reservation?:VehicleReservation){
   // Capture the retained read before a same-tick MARK_MODEL_AS_NO_LONGER_NEEDED.
   const catalog=this.catalog??await this.catalogReady;
   const assets=await loadFixedWorldCar(catalog,{modelId,primaryColor:-1,secondaryColor:-1,plateRegion:nativeWeatherRegion(this.sim.player.position.x,-this.sim.player.position.z),raining:this.raining?.()??false,playerColours:this.playerColours()});
-  if(this.disposed||permit&&!permit())return undefined;
+  if(this.disposed||permit&&!permit()||!reservation&&!this.slots.hasSpace())return undefined;
   const ground=this.scriptSpawnGround(position),offset=-assets.collision.bounds.min[2];
   const at={...position,y:ground.height+offset};
   // CreateCarForScript's CTheScripts::ClearSpaceForMissionEntity: SWEET1 makes Sweet's Greenwood where his switched-off
@@ -881,22 +953,30 @@ export class WorldFleet {
   car.playerVehicle=()=>this.occupied;car.playerBikeBody=()=>this.occupiedBike?.body.handle;car.waterLevel=this.waterLevel;
   // vehicleFlags.bIsLocked, which keeps the car from being removed (missionCar), and STATUS_ABANDONED: nobody drives
   // it. Its doors (m_nDoorLock) are left as they are, CARLOCK_UNLOCKED, for LOCK_CAR_DOORS to change.
-  car.missionCar=true;
+  car.missionCar=true;car.driverless=true;
   if(position.y>MAP_Z_LOW_LIMIT)car.waitForCollision(false);
   const occupied=this.occupied;
   if(occupied&&!ground.deferred)car.protectOccupiedSpawn(occupied);
-  this.clearScriptSpawnSpace(car,ground.deferred,offset,placeOnRoad);
+  this.clearScriptSpawnSpace(car,ground.deferred,offset,placeOnRoad,reservation);
   this.trackCar(car);return car;
  }
  /** CCarCtrl::CreateCarForScript for any vehicle the script names: a bike, boat, plane or helicopter goes through
   * its own class, set down the same way as a car (a point at or below the map's low limit dropped to the ground,
   * then lifted off the base of its model) and kept as the mission's. Other kinds (trains are made by
   * CREATE_MISSION_TRAIN) are not built. */
- async spawnScriptVehicle(modelId:number,position:{x:number;y:number;z:number;missionCleanup?:true},heading:number,takeComponents?:TakeVehicleExtraSlots,takePlate?:(()=>string|undefined)|null,placeOnRoad=false,permit?:()=>boolean){
+ spawnScriptVehicle(modelId:number,position:ScriptSpawnPoint&{vehicleSlot?:number},heading:number,takeComponents?:TakeVehicleExtraSlots,takePlate?:(()=>string|undefined)|null,placeOnRoad=false,permit?:()=>boolean){
+  const {vehicleSlot,...point}=position;
+  // Reserve the saved slot synchronously. Old saves and an already
+  // occupied index use the ordinary allocator without displacing a vehicle.
+  const reservation=vehicleSlot===undefined?undefined:this.slots.reserve(vehicleSlot);
+  const spawn=this.loadScriptVehicle(modelId,point,heading,takeComponents,takePlate,placeOnRoad,permit,reservation);
+  return reservation?spawn.finally(reservation.cancel):spawn;
+ }
+ private async loadScriptVehicle(modelId:number,position:ScriptSpawnPoint,heading:number,takeComponents?:TakeVehicleExtraSlots,takePlate?:(()=>string|undefined)|null,placeOnRoad=false,permit?:()=>boolean,reservation?:VehicleReservation){
   const catalog=this.catalog??await this.catalogReady,definition=catalog.definitions.find(v=>v.id===modelId);
-  if(!definition||!(PLAYABLE_BIKES[modelId]||PLAYABLE_BOATS[modelId]||PLAYABLE_PLANES[modelId]))return this.spawnScriptCar(modelId,position,heading,takeComponents,takePlate,placeOnRoad,permit);
+  if(!definition||!(PLAYABLE_BIKES[modelId]||PLAYABLE_BOATS[modelId]||PLAYABLE_PLANES[modelId]))return this.spawnScriptCar(modelId,position,heading,takeComponents,takePlate,placeOnRoad,permit,reservation);
   const assets=PLAYABLE_BIKES[modelId]?await loadFixedWorldBike(catalog,{modelId,primaryColor:-1,secondaryColor:-1}):await catalog.load(modelId);
-  if(this.disposed||permit&&!permit())return undefined;
+  if(this.disposed||permit&&!permit()||!reservation&&!this.slots.hasSpace())return undefined;
   const bounds=assets.collision?.bounds;if(!bounds)return undefined;
   const ground=this.scriptSpawnGround(position);
   // CreateCarForScript: ClearSpaceForMissionEntity for a bike, boat or aircraft too.
@@ -911,11 +991,9 @@ export class WorldFleet {
    // Android 0x40DED4) settles a bike after CREATE_CAR and SET_CAR_HEADING.
    // Otherwise a parked bike can sleep inside the road until a rider wakes it.
    if(position.missionCleanup&&bike.isBike){
-    this.clearScriptSpawnSpace(bike,ground.deferred,offset,ground.deferred);
-    if(!ground.deferred)this.deferScriptPlacement(bike,()=>{
-     if(!bike.frozen&&bike.recordingSlot<0&&!bike.body.isKinematic())bike.placeOnRoadProperly(this.isScriptGround);
-    });
-   }else this.clearScriptSpawnSpace(bike,ground.deferred,offset,placeOnRoad);
+    this.clearScriptSpawnSpace(bike,ground.deferred,offset,ground.deferred,reservation);
+    if(!ground.deferred)this.setScriptBikeCollisionWait(bike,true);
+   }else this.clearScriptSpawnSpace(bike,ground.deferred,offset,placeOnRoad,reservation);
    this.bikes.add(bike);return bike;
   }
   const colours=rotatedColours(catalog,assets.vehicle.model);
@@ -923,12 +1001,15 @@ export class WorldFleet {
    const offset=-bounds.min[2];
    const boat=new WorldBoat(this.sim,this.scene,assets as ConstructorParameters<typeof WorldBoat>[2],{...position,y:ground.height+offset},heading,colours);
    boat.waterLevel=this.waterLevel;boat.missionCar=true;
-   this.clearScriptSpawnSpace(boat,ground.deferred,offset);this.boats.add(boat);return boat;
+   this.clearScriptSpawnSpace(boat,ground.deferred,offset,false,reservation);this.boats.add(boat);return boat;
   }
   const offset=aircraftBaseOffset(assets.model.frames,bounds.min[2],assets.handling.values.suspensionLowerLimit,assets.vehicle.frontWheelSize,assets.vehicle.type==='plane');
   const plane=new WorldPlane(this.sim,this.scene,assets as ConstructorParameters<typeof WorldPlane>[2],{...position,y:ground.height+offset},heading,colours);
   plane.waterLevel=this.waterLevel;plane.missionCar=true;
-  this.clearScriptSpawnSpace(plane,ground.deferred,offset);this.planes.add(plane);return plane;
+  // CreateCarForScript (3cca04, 3cca24) starts a fixed-wing aircraft
+  // abandoned and unpowered. A throttle setting alone cannot start it.
+  if(!plane.helicopter){plane.scriptStatus=4;plane.engineRunning=false;}
+  this.clearScriptSpawnSpace(plane,ground.deferred,offset,false,reservation);this.planes.add(plane);return plane;
  }
  /** The shop previews the same palette entries that are applied to each car. */
  paintGrid(){return this.catalog?carPaintGrid(this.catalog.colors.palette):[];}
@@ -963,6 +1044,7 @@ export class WorldFleet {
    const assets=await loadFixedWorldBike(catalog,{modelId,primaryColor:paint?colours[0]:-1,secondaryColor:paint?colours[1]:-1});
    if(this.disposed)return undefined;
    this.installCustomPlate(assets);
+   if(!this.slots.hasSpace())throw new Error('Vehicle pool full.');
    const bike=new WorldBike(this.sim,this.scene,assets,at,0,this.road);bike.waterLevel=this.waterLevel;this.bikes.add(bike);vehicle=bike;
   }else{
    // A failed download must leave the stored slot available for retry. Wait before publishing a live car.
@@ -979,6 +1061,7 @@ export class WorldFleet {
    if(this.disposed)return undefined;
    assets.componentsToUse=components;
    this.installCustomPlate(assets);
+   if(!this.slots.hasSpace())throw new Error('Vehicle pool full.');
    const car=new WorldCar(this.sim,this.scene,assets,at,this.road,0);
    car.otherCar=handle=>this.carByBody(handle);car.otherVehicle=handle=>this.vehicleByBody(handle);
    car.playerVehicle=()=>this.occupied;car.playerBikeBody=()=>this.occupiedBike?.body.handle;car.waterLevel=this.waterLevel;
@@ -1138,23 +1221,31 @@ export class WorldFleet {
  }
  /** CCheat::VehicleCheat (0x43A0B0): the model loaded and set down its bounding radius + 2 ahead of the player (renderer
   * position, heading), turned to face across the player's path (m_fCurrentRotation + π/2), abandoned and unlocked.
-  * Aircraft go through spawnPlane. CTheScripts::ClearSpaceForMissionEntity removes deletable vehicles and pedestrians
+  * CTheScripts::ClearSpaceForMissionEntity removes deletable vehicles and pedestrians
   * whose collision models intersect the new vehicle. */
  async spawnCheatVehicle(modelId:number,player:{x:number;y:number;z:number},heading:number){
   try{return await this.placeCheatVehicle(modelId,player,heading);}
   catch(error){this.failures.set(`cheat:${modelId}`,error instanceof Error?error.message:String(error));return undefined;}
  }
  private async placeCheatVehicle(modelId:number,player:{x:number;y:number;z:number},heading:number){
+  // Android 0x3e1938–1ad8 counts occupied CVehicle slots before requesting
+  // any model. Recheck after streaming in case another spawn finished first.
+  const overLimit=()=>this.slots.count>50;
+  if(overLimit())return;
   const catalog=await this.catalogReady,forward={x:Math.sin(heading),z:Math.cos(heading)},rotZ=heading+Math.PI*1.5;
+  if(overLimit())return;
   if(PLAYABLE_PLANES[modelId]){
    const assets=await catalog.load(modelId),d=(assets.collision?.bounds.radius??0)+2;
-   const plane=await this.spawnPlane(modelId,player.x+forward.x*d,player.z+forward.z*d,rotZ);
+   if(this.disposed)throw new Error('World fleet disposed.');
+   if(overLimit())return;
+   const plane=this.installPlane(catalog,assets,player.x+forward.x*d,player.z+forward.z*d,rotZ);
    if(plane)this.clearSpaceFor(plane);
    return plane;
   }
   if(PLAYABLE_BIKES[modelId]){
    const assets=await loadFixedWorldBike(catalog,{modelId,primaryColor:-1,secondaryColor:-1});
    if(this.disposed)throw new Error('World fleet disposed.');
+   if(overLimit())return;
    const model=assets.collision,bottom=bikeRestBottom(assets.model,assets.wheelFrames,model.bounds.min[2],assets.vehicle.frontWheelSize,assets.vehicle.rearWheelSize);
    const ground=this.cheatRoadPosition(player,heading,model,bottom,(x,z)=>this.groundNear(x,z,player.y));
    if(!ground)throw new Error('No bike terrain near the spawn.');
@@ -1162,6 +1253,7 @@ export class WorldFleet {
   }
   const assets=await loadFixedWorldCar(catalog,{modelId,primaryColor:-1,secondaryColor:-1,plateRegion:nativeWeatherRegion(this.sim.player.position.x,-this.sim.player.position.z),raining:this.raining?.()??false,playerColours:this.playerColours()});
   if(this.disposed)throw new Error('World fleet disposed.');
+  if(overLimit())return;
   const model=assets.collision,bottom=model.bounds.min[2];
   const ground=this.cheatRoadPosition(player,heading,model,bottom,(x,z)=>this.spawnSurface(x,player.y+4,z,10)??this.groundNear(x,z,player.y));
   if(!ground)return undefined;
@@ -1171,7 +1263,7 @@ export class WorldFleet {
   const car=new WorldCar(this.sim,this.scene,assets,at,this.road,rotZ);car.otherCar=handle=>this.carByBody(handle);car.otherVehicle=handle=>this.vehicleByBody(handle);
   // CCheat::VehicleCheat leaves it STATUS_ABANDONED, as CCarGenerator does its parked cars.
   car.driverless=true;car.playerVehicle=()=>this.occupied;car.playerBikeBody=()=>this.occupiedBike?.body.handle;car.waterLevel=this.waterLevel;
-  this.clearSpaceFor(car);this.trackCar(car);return car;
+  this.clearNewVehicleSpace(car);this.trackCar(car);return car;
  }
  /** Try the authored placement first, then nearby positions where the vehicle fits on the ground. */
  private cheatRoadPosition(player:{x:number;z:number},heading:number,model:ColModel,bottom:number,groundAt:(x:number,z:number)=>number|undefined){
@@ -1397,14 +1489,18 @@ export class WorldFleet {
     for(const plane of this.planes){if(forEntry&&plane.consideredByPlayer===false)continue;const d=plane.distance();if(d<bestDist){bestDist=d;best=plane;}}
     return best;
   }
-  async spawnPlane(modelId:number,x:number,z:number,heading:number,plateText?:string){
+  async spawnPlane(modelId:number,x:number,z:number,heading:number,plateText?:string,airborneY?:number){
    const catalog=await this.catalogReady,assets=await catalog.load(modelId);if(this.disposed)throw new Error('World fleet disposed.');
-   return this.installPlane(catalog,assets,x,z,heading,plateText);
+   return this.installPlane(catalog,assets,x,z,heading,plateText,undefined,airborneY);
   }
- private installPlane(catalog:Awaited<typeof this.catalogReady>,assets:Awaited<ReturnType<typeof catalog.load>>,x:number,z:number,heading:number,plateText?:string,generatorBase?:number){
+ private installPlane(catalog:Awaited<typeof this.catalogReady>,assets:Awaited<ReturnType<typeof catalog.load>>,x:number,z:number,heading:number,plateText?:string,generatorBase?:number,airborneY?:number){
+  if(!this.slots.hasSpace())throw new Error('Vehicle pool full.');
   if(!assets.collision)throw new Error('Missing plane collision.');
   let y:number;
-  if(generatorBase===undefined){
+  if(airborneY!==undefined){
+   // CHeli::GenerateHeli can create a response outside streamed terrain. FindGroundZForCoord still returns 20 there.
+   y=Math.max(airborneY,findGroundZForCoord(this.sim.world,x,z)+20);
+  }else if(generatorBase===undefined){
    // Direct spawns have no authored height and can occur while paused.
    const groundDistance=fixedGroundDistance(this.sim.world,x,z);
    if(groundDistance===undefined)throw new Error('No runway terrain beneath the plane.');
@@ -1413,7 +1509,14 @@ export class WorldFleet {
    y=generatorBase+aircraftBaseOffset(assets.model.frames,assets.collision.bounds.min[2],assets.handling.values.suspensionLowerLimit,assets.vehicle.frontWheelSize,assets.vehicle.type==='plane');
   }
   this.installCustomPlate(assets,undefined,plateText);
-  const plane=new WorldPlane(this.sim,this.scene,assets,{x,y,z},heading,rotatedColours(catalog,assets.vehicle.model));plane.waterLevel=this.waterLevel;this.planes.add(plane);return plane;
+  const plane=this.makePlane(catalog,assets,{x,y,z},heading);
+  if(airborneY!==undefined){plane.grounded=false;plane.startsInAir();}
+  this.planes.add(plane);return plane;
+ }
+ private makePlane(catalog:Awaited<typeof this.catalogReady>,assets:Awaited<ReturnType<typeof catalog.load>>,position:RAPIER.Vector,heading:number){
+  const plane=new WorldPlane(this.sim,this.scene,assets,position,heading,rotatedColours(catalog,assets.vehicle.model));
+  plane.waterLevel=this.waterLevel;
+  return plane;
  }
   get occupied(){return this.carPool.occupied;}
   /** The car a snapshot id names ('starter', a generator id or `traffic:<handle>`). */
@@ -1482,7 +1585,8 @@ export class WorldFleet {
   bottom=bikeRestBottom(assets.model,assets.wheelFrames,assets.collision.bounds.min[2],assets.vehicle.frontWheelSize,assets.vehicle.rearWheelSize)){
   const at={...ground,y:ground.y-bottom+.1};
   this.installCustomPlate(assets);
-  const bike=new WorldBike(this.sim,this.scene,assets,at,heading,this.road);bike.waterLevel=this.waterLevel;this.clearSpaceFor(bike);this.bikes.add(bike);return bike;
+  if(!this.slots.hasSpace())throw new Error('Vehicle pool full.');
+  const bike=new WorldBike(this.sim,this.scene,assets,at,heading,this.road);bike.waterLevel=this.waterLevel;this.clearNewVehicleSpace(bike);this.bikes.add(bike);return bike;
  }
  private spawnSurface(x:number,y:number,z:number,length:number,direction=-1){
   const hit=this.sim.world.castRay(new RAPIER.Ray({x,y,z},{x:0,y:direction,z:0}),length,true,
@@ -1499,6 +1603,7 @@ export class WorldFleet {
  }
  async spawnBoat(modelId:number,x:number,z:number,heading:number){
   const catalog=await this.catalogReady,assets=await catalog.load(modelId);if(this.disposed)throw new Error('World fleet disposed.');
+  if(!this.slots.hasSpace())throw new Error('Vehicle pool full.');
   if(assets.vehicle.type!=='boat')throw new Error('Not a boat definition.');
   this.installCustomPlate(assets);
   const boat=new WorldBoat(this.sim,this.scene,assets,{x,y:1,z},heading,rotatedColours(catalog,assets.vehicle.model));boat.waterLevel=this.waterLevel;this.boats.add(boat);return boat;
@@ -1549,7 +1654,7 @@ export class WorldFleet {
   }
   // A script's vehicles stay, however far off, until the script deletes them or lets them go (INTRO1 parks a homie's
   // BMX out of the way and uses it again; it used to be culled from under the script).
-  for(const plane of [...this.planes])if(!plane.occupied&&!plane.policeHeli&&!plane.missionCar&&distanceToFocus(plane)>350)this.removePlane(plane);
+  for(const plane of [...this.planes])if(!plane.occupied&&!plane.ambientFlight&&!plane.policeHeli&&!plane.missionCar&&distanceToFocus(plane)>350)this.removePlane(plane);
   for(const boat of this.boats)if(!boat.occupied&&!boat.missionCar&&distanceToFocus(boat)>350){boat.dispose();this.boats.delete(boat);this.generated.delete(boat);}
   for(const bike of this.bikes)if(!bike.occupied&&!bike.missionCar&&distanceToFocus(bike)>350&&!this.keepConvoyVehicle?.(bike)){bike.dispose();this.bikes.delete(bike);this.generated.delete(bike);}
   if(!cutscene)this.processGenerators(now);
@@ -1587,6 +1692,7 @@ export class WorldFleet {
   };
   // CTheCarGenerators::Process runs every generator in range this pass: each spawns unless the parked cap holds it
   // (DoInternalProcessing's 5 by day, 10 by night, which an ignore-population-limit record passes).
+  if(!this.slots.hasSpace())return;
   for(const candidate of candidates){
    if(!generatorFlags(candidate.flags).ignorePopulationLimit&&parked>=parkedLimit)continue;
    const chosen=candidate.modelId===-1?this.randomParkedRecord([candidate],groundAt):candidate;
@@ -1607,7 +1713,7 @@ export class WorldFleet {
   if(this.disposed||record.timing&&record.timing!==this.generatorState.get(record.id))return false;
   // SwitchOff only clears the count. An explicit clear also holds the
   // driveway vacant while the mission places its own vehicle.
-  if(!this.pendingGenerators.get(record.id)?.cleared)return record.generateCount?.()!==0;
+  if(!this.pendingGenerators.get(record.id)?.cleared)return this.slots.hasSpace()&&record.generateCount?.()!==0;
   const state=this.timing(record.id);
   state.nextGenTime=now+GENERATOR_TAKEN_WAIT_MS;
   state.waitUntilFarFromPlayer=true;
@@ -1662,6 +1768,98 @@ export class WorldFleet {
    this.pendingGenerators.delete(chosen.id);
   }
  }
+ readonly ambientAircraft=new AmbientAircraft();
+ private aircraftRequest?:{model:number;assets?:Awaited<ReturnType<Awaited<WorldFleet['catalogReady']>['load']>>};
+ ambientBuilding?:(collider:RAPIER.Collider)=>boolean;
+ ambientWanted?:()=>number;
+ ambientNoRain?:()=>boolean;
+ ambientHeliTarget?:(plane:WorldPlane,from:NativeVec,player:NativeVec,ped:boolean)=>AmbientHeliFollow|undefined;
+ /** SwitchAmbientPlanes removes RANDOM_VEHICLE airframes immediately.
+  * The selected model and the clock survive the switch. */
+ removeAmbientAircraft(){
+  for(const plane of this.planes)if(plane.ambientFlight&&!plane.missionCar&&!plane.occupied)this.removePlane(plane);
+  // The Vortex uses WorldCar suspension here but is a CPlane on Android.
+  for(const car of this.cars)if(car.modelId===539&&car.trafficOrigin&&!car.missionCar&&!car.occupied)this.removeTrafficCar(car);
+ }
+ private async requestAircraft(model:number){
+  const catalog=this.catalog;
+  if(!catalog||this.aircraftRequest?.model===model)return;
+  this.releaseAircraftRequest();
+  const request:NonNullable<typeof this.aircraftRequest>={model};
+  this.aircraftRequest=request;
+  try{
+   await catalog.retainModel(model,request);
+   if(this.aircraftRequest!==request)return;
+   const assets=await catalog.load(model);
+   if(this.aircraftRequest===request)request.assets=assets;
+  }catch(error){
+   if(this.aircraftRequest!==request)return;
+   this.failures.set('ambient-aircraft',String(error));
+   this.releaseAircraftRequest();
+  }
+ }
+ private releaseAircraftRequest(){
+  const request=this.aircraftRequest;
+  if(request)this.catalog?.releaseModel(request.model,request);
+  this.aircraftRequest=undefined;
+ }
+ private readonly flightBlocked=(from:NativeVec,to:NativeVec,radius:number)=>{
+  const origin={x:from[0],y:from[2],z:-from[1]},dx=to[0]-from[0],dy=to[2]-from[2],dz=from[1]-to[1];
+  const length=Math.hypot(dx,dy,dz),flags=RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS;
+  if(length>0&&this.sim.world.castRay(new RAPIER.Ray(origin,{x:dx/length,y:dy/length,z:dz/length}),length,true,
+    flags,undefined,undefined,undefined,this.ambientBuilding))return true;
+  return !!this.sim.world.intersectionWithShape(origin,{x:0,y:0,z:0,w:1},new RAPIER.Ball(radius),
+   flags,undefined,undefined,undefined,this.ambientBuilding);
+ };
+ stepAmbientAircraft(frame:number,now:number,enabled:boolean,state:AircraftConditions,player:NativeVec,front:NativeVec){
+  if(this.disposed||!enabled||(frame&31)!==30)return;
+  let count=0,interceptors=0;
+  for(const car of this.cars)if(car.modelId===539&&!car.disposed)count++;
+  for(const plane of this.planes)if(!plane.disposed){
+   count++;
+   if(plane.planePilot?.mission===MISSION_PLANE_ATTACK_PLAYER_POLICE)interceptors++;
+  }
+  const manager=this.ambientAircraft,before=manager.pendingModel;
+  const model=manager.step(frame,now,enabled,{...state,count,interceptors});
+  if(model===undefined){
+   // A resident model needs no streaming pass. Prepare a private copy
+   // now so it can enter the pool at the very next generation check.
+   const selected=manager.pendingModel;
+   if(before===undefined&&selected!==undefined&&this.helicopterModelResident(selected))void this.requestAircraft(selected);
+   return;
+  }
+  const catalog=this.catalog;
+  if(!catalog)return;
+  void this.requestAircraft(model);
+  const assets=this.aircraftRequest?.assets;
+  if(!assets||!this.slots.hasSpace())return;
+  const {position,heading,altitude}=ambientAircraftPosition(model,player,front,manager.rand,this.flightBlocked);
+  const [x,y,z]=position;
+  // The placement search has already checked clearance. The police
+  // helicopter's separate runway/ground snap would change this altitude.
+  const plane=this.makePlane(catalog,assets,{x,y:z,z:-y},heading-Math.PI/2);
+  try{
+   const follow=model===497?this.ambientHeliTarget?.(plane,position,player,!!(manager.rand()&1)):undefined;
+   plane.ambientWanted=this.ambientWanted;
+   plane.startAmbientFlight(heading,altitude,follow?.target,follow?.onApproach,follow?.velocity,this.ambientNoRain);
+   this.planes.add(plane);
+   manager.published(now);
+   this.failures.delete('ambient-aircraft');
+  }catch(error){
+   this.planes.delete(plane);plane.dispose();throw error;
+  }finally{this.releaseAircraftRequest();}
+ }
+ retireAmbientAircraft(frontZ:number,fov:number,visible:(plane:WorldPlane)=>boolean){
+  const focus=this.sim.worldFocus;
+  for(const plane of this.planes){
+   if(!plane.ambientFlight||plane.occupied||plane.missionCar||plane.disposed)continue;
+   if(plane.ambientFading&&!plane.alpha){this.removePlane(plane);continue;}
+   const p=plane.body.translation();
+   if(!ambientAircraftBeyondRange(p.x-focus.x,p.z-focus.z,plane.ambientRange,plane.planePilot?.mission,frontZ,fov))continue;
+   if(visible(plane))plane.ambientFading=true;
+   else this.removePlane(plane);
+  }
+ }
  /** CTrain::InitTrains' four track files, shared by ambient and script-created trains. */
  trainTracks(){
   return this.tracks??=openStaticWorld(this.base).then(source=>Promise.all(TRAIN_TRACK_FILES.map(async file=>{
@@ -1680,17 +1878,66 @@ export class WorldFleet {
  private async loadTrainAssets(layout:readonly number[]){
   const catalog=await this.catalogReady;
   const models=new Map(await Promise.all([...new Set(layout)].map(async id=>[id,await catalog.load(id)] as const)));
+  const group=(models.get(537)??models.get(538))?.animGroup;
+  if(group&&this.trainClips)await this.trainClips.load(group).catch(error=>this.failures.set('train-entry',String(error)));
   return {catalog,models};
  }
- private installTrain(carriages:NativeTrainCarriage[],tracks:readonly TrainTrack[],{catalog,models}:Awaited<ReturnType<WorldFleet['loadTrainAssets']>>){
-  return carriages.map(c=>{
-   const asset=models.get(c.model.model)!,t=new WorldTrain(this.sim.world,this.scene,asset,c,tracks[c.trackId],rotatedColours(catalog,asset.vehicle.model));
-   this.trains.add(t);this.trainOf.set(c,t);return t;
-  })[0];
+ private installTrainCarriage(c:NativeTrainCarriage,track:TrainTrack,{catalog,models}:Awaited<ReturnType<WorldFleet['loadTrainAssets']>>,reservation?:VehicleReservation,colours?:readonly number[]){
+  const asset=models.get(c.model.model)!;
+  const paint=colours?undefined:rotatedPaint(catalog,asset.vehicle.model);
+  const indices=colours?[...colours]:paint!.indices;
+  const rgb=(slot:number)=>carPaintRgb(catalog.colors.palette,indices[slot])??catalog.colors.palette[0].rgb!;
+  const t=new WorldTrain(this.sim.world,this.scene,asset,c,track,paint?.colors??[rgb(0),rgb(1),rgb(2),rgb(3)],indices);
+  reservation?.claim(t);
+  this.trains.add(t);this.trainOf.set(c,t);
+  return t;
+ }
+ private installTrain(carriages:NativeTrainCarriage[],tracks:readonly TrainTrack[],assets:Awaited<ReturnType<WorldFleet['loadTrainAssets']>>){
+  // Never materialize a partial consist if the pool filled during streaming.
+  if(!this.slots.hasSpace(carriages.length))return;
+  const head=carriages.map(c=>this.installTrainCarriage(c,tracks[c.trackId],assets))[0];
+  // CreateMissionTrain (6d69c0–6a08) is also used by ambient generation.
+  // Only the first engine gets a pilot. LoadVehiclePool restores a single
+  // carriage directly and therefore never reaches this call.
+  if(head&&(head.modelId===537||head.modelId===538))head.engineDriver=this.createTrainDriver?.(head);
+  return head;
  }
  private beginTrainLightingStep():TrainLighting{
   this.trainGround.beginTrainLightingStep(this.railLightingSources?.());
   return {night:nativeDayNightBalance(this.sim.timeMinutes),lightAt:this.trainGround.lightAtTrainNode};
+ }
+ /** LoadVehiclePool restores the occupied carriage alone. The browser also retains
+  * the rear rail coordinate so the first control tick follows the saved track. */
+ async spawnSavedTrain(model:number,position:ScriptVehiclePlacement,permit:()=>boolean):Promise<WorldTrain|undefined>{
+  const {x,y,z,train,vehicleSlot}=position;
+  if(this.disposed||!permit()||!train)return;
+  if(model===570?train.isFront!==false||typeof train.isLast!=='boolean':
+   (model!==537&&model!==538)||train.isFront!==undefined||train.isLast!==undefined)return;
+  const {trackId,railDistance,clockwise,missionTrain,stopsAtStations,forceSlowDown,colours}=train;
+  if(!Number.isInteger(trackId)||trackId<0||trackId>=TRAIN_TRACK_FILES.length||railDistance<0||
+   ![x,y,z,railDistance].every(Number.isFinite)||![clockwise,missionTrain,stopsAtStations,forceSlowDown].every(b=>typeof b==='boolean'))return;
+  if(colours&&(!Array.isArray(colours)||colours.length!==4||colours.some(i=>!Number.isInteger(i)||i<0||i>255)))return;
+  const reservation=vehicleSlot===undefined?undefined:this.slots.reserve(vehicleSlot);
+  try{
+   const [tracks,assets]=await Promise.all([this.trainTracks(),this.loadTrainAssets([model])]);
+   if(this.disposed||!permit()||(!reservation&&!this.slots.hasSpace()))return;
+   const track=tracks[trackId],asset=assets.models.get(model);
+   if(!track||!(railDistance<track.totalLength)||!asset?.collision)return;
+   const c=new NativeTrainCarriage(trainCarriageModel(asset));
+   c.trackId=trackId;c.railDistance=railDistance;c.clockwise=clockwise;
+   // A coach with no restored predecessor coasts at zero speed. It must
+   // never become a controllable engine (0x6d4650).
+   c.isFront=model!==570;c.isLast=train.isLast??true;c.missionTrain=missionTrain;c.stopsAtStations=stopsAtStations;
+   // Neutral player input avoids the AI station timetable during projection.
+   c.forceSlowDown=false;
+   c.processControl(tracks,1,0,0,undefined,this.beginTrainLightingStep(),{accelerate:0,brake:0});
+   c.forceSlowDown=forceSlowDown;c.moveSpeed=[0,0,0];c.turnSpeed=0;
+   // A saved physics pose may lag the rail update by a tick. Reject a
+   // mismatched route that would place the driver outside the saved engine.
+   const [cx,cy,cz]=c.position;
+   if(!(Math.hypot(cx-x,cy-y,cz-z)<=c.model.boxLength))return;
+   return this.installTrainCarriage(c,track,assets,reservation,colours);
+  }finally{reservation?.cancel();}
  }
  /** CreateMissionTrain: the type's carriages on the track nearest the native point, the engine returned. */
  async spawnMissionTrain(type:number,point:{x:number;y:number;z:number},clockwise:boolean,nowMs:number){
@@ -1703,7 +1950,7 @@ export class WorldFleet {
    c.processControl(tracks,1,nowMs,0,undefined,lighting);
    // This first projection establishes the pose. SetNewTrainPosition would
    // otherwise inherit the displacement from the spawn point as motion.
-   c.moveSpeed=[0,0,0];
+   c.moveSpeed=[0,0,0];c.turnSpeed=0;
   }
   return this.installTrain(carriages,tracks,assets);
  }
@@ -1772,28 +2019,89 @@ export class WorldFleet {
  }
  /** The browser's carriage for a CTrain. */
  trainFor(carriage:NativeTrainCarriage|undefined){return carriage&&this.trainOf.get(carriage);}
- /** CTrain::ProcessControl for every carriage, each train from its engine back, then the bodies to their places. */
  occupiedTrain?:WorldTrain;
- /** Host entry uses the side of the leading carriage while it is nearly stopped. */
+ entryTrain?:WorldTrain;
+ beginTrainEntry(train:WorldTrain,rightBlocked=false){
+  if(this.entryTrain||this.trainForEntry(train)!==train)return false;
+  const entry=this.trainClips&&TrainCabEntry.create(train,this.sim.player.position,this.trainClips,rightBlocked);
+  if(!entry)return this.boardTrain(train);
+  train.cabEntry=entry;this.entryTrain=train;
+  return true;
+ }
+ cancelTrainEntry(removing=false){
+  const train=this.entryTrain,entry=train?.cabEntry;
+  if(!train||!entry)return;
+  train.cabEntry=undefined;this.entryTrain=undefined;
+  if(!removing)entry.cancel();
+  if(entry.pinned&&!this.occupiedTrain){
+   this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);
+   this.sim.player.grounded=false;
+  }
+ }
+ stepTrainEntry(dt:number,input:Parameters<TrainCabEntry['approach']>[2],quit:boolean){
+  const train=this.entryTrain,entry=train?.cabEntry;
+  if(!train||!entry)return;
+  if(quit||!entry.valid()||this.trainDriverPending?.(train)){this.cancelTrainEntry();return;}
+  if(entry.phase==='approach'){
+   const move=entry.approach(dt,this.sim.player,input);
+   if(!move){this.cancelTrainEntry();return;}
+   if(entry.pinned){
+    this.sim.setCrouched(false);this.sim.seatPlayer(train.body);
+    this.sim.player.speed=this.sim.player.moveBlend=0;
+   }
+   return move;
+  }
+  const entering=entry.pinned;
+  entry.advance(dt);
+  if(entering&&entry.phase==='seated'&&!this.boardTrain(train)){this.cancelTrainEntry();return;}
+  if(entry.finished){train.cabEntry=undefined;this.entryTrain=undefined;}
+ }
+ syncTrainEntry(){
+  const train=this.entryTrain,entry=train?.cabEntry;
+  if(!train||!entry?.pinned)return;
+  const p=this.sim.player,at=entry.doorPoint();
+  p.previous={...p.position};p.position=at;p.position.y=entry.feetHeight();
+  p.heading=train.heading();
+  const center={...p.position,y:p.position.y+.9};
+  this.sim.playerBody.setTranslation(center,true);this.sim.playerBody.setNextKinematicTranslation(center);
+ }
+ /** CPlayerInfo::FindClosestCarSectorList tests against the collision base.
+  * CJ's position already denotes his feet. Restrict the initial search to the side. */
  trainForEntry(shown?:WorldTrain){
-   if(this.occupiedTrain)return;
+   if(this.occupiedTrain||this.entryTrain)return;
    const p=this.sim.player.position;
    let nearest=Infinity,train:WorldTrain|undefined;
    for(const t of this.trains){
-    if(shown&&shown!==t||t.disposed||!t.carriage.isFront||t.carriage.notOnARailRoad||t.frozen||Math.abs(t.carriage.speed)>.04||t.recordingSlot>=0)continue;
-    const c=t.carriage,dx=p.x-c.position[0],dy=-p.z-c.position[1];
+    const c=t.carriage;
+    if(shown&&shown!==t||t.disposed||!c.isFront&&!t.passengerCoach||c.notOnARailRoad||c.trackId!==0||
+       t.locked||t.frozen||t.wrecked||t.onFire||t.health<=0||t.recordingSlot>=0||!t.body.isEnabled())continue;
+    if(c.up[2]<=.3||Math.abs(p.y-(c.position[2]+c.model.boxMinZ))>=2)continue;
+    if(t.engineDriver&&!t.engineDriver.canDisplace()||!t.passengerCoach&&this.trainDriverPending?.(t))continue;
+    // EnterCar 635710–734 takes XY move speed, independent of vertical travel or rail sign.
+    if(c.planarSpeed>Math.fround(PLAYER_ENTER_SPEED_LIMIT))continue;
+    const dx=p.x-c.position[0],dy=-p.z-c.position[1];
     const side=Math.abs(dx*c.right[0]+dy*c.right[1]),along=Math.abs(dx*c.forward[0]+dy*c.forward[1]);
     const distance=dx*dx+dy*dy;
-    if(Math.abs(p.y-c.position[2])<=4&&side<=t.nativeBody.boundsMax.x+2&&along<=c.model.boxLength/2&&distance<nearest){
+    if(distance<=100&&side<=t.nativeBody.boundsMax.x+2&&along<=c.model.boxLength/2&&distance<nearest){
      train=t;nearest=distance;
     }
    }
    return train;
  }
- boardTrain(train=this.trainForEntry()){
-  if(this.occupiedTrain||!train||train.disposed||!train.carriage.isFront||train.carriage.notOnARailRoad||!this.trains.has(train))return false;
+ boardTrain(train=this.trainForEntry(),warp=false){
+  if(this.occupiedTrain||!train||train.disposed||!train.carriage.isFront&&!train.passengerCoach||train.carriage.notOnARailRoad||!this.trains.has(train))return false;
+  if(!warp&&!train.passengerCoach&&this.trainDriverPending?.(train))return false;
+  if(train.engineDriver){
+   if(!warp&&!train.engineDriver.canDisplace())return false;
+   // A right-hand entry finishes the shuffle before the old driver's
+   // exit clip ends. Keep rendering that actor for the remaining frames.
+   if(train.cabEntry?.occupant!==train.engineDriver.actor)train.engineDriver.setOut();
+  }
+  // Both front seats on the 570 share one dummy. Yield an ambient seat
+  // to CJ before installing the player as the driver of this carriage.
+  if(train.passengerCoach)train.turnover.clear('player');
   train.occupied=true;this.occupiedTrain=train;
-  this.sim.setCrouched(false);this.sim.playerCollider.setEnabled(false);this.sim.cameraExcludedBody=train.body;
+  this.sim.setCrouched(false);this.sim.seatPlayer(train.body);
   this.syncTrainDriver(true);return true;
  }
  syncTrainDriver(initial=false){
@@ -1805,8 +2113,9 @@ export class WorldFleet {
  }
  leaveTrain(at?:{x:number;y:number;z:number}){
   const train=this.occupiedTrain;if(!train)return;
+  if(this.entryTrain===train)this.cancelTrainEntry();
   const foot=at??train.exitFoot(this.sim.world);
-  this.occupiedTrain=undefined;train.occupied=false;
+  this.occupiedTrain=undefined;train.occupied=false;train.jumpSeconds=undefined;
   this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);
   const p=this.sim.player;p.position={...foot};p.previous={...foot};p.speed=p.verticalSpeed=0;p.grounded=false;
   const center={...foot,y:foot.y+.9};
@@ -1814,8 +2123,7 @@ export class WorldFleet {
  }
  private trainInTunnel(engine:NativeTrainCarriage){
   for(let c:NativeTrainCarriage|undefined=engine;c;c=c.next){
-   const [x,y,z]=c.position;
-   if(this.sim.world.castRay(new RAPIER.Ray({x,y:z,z:-y},{x:0,y:1,z:0}),100,true,RAPIER.QueryFilterFlags.ONLY_FIXED))return true;
+   if(this.trainGround.trainRoof(...c.position))return true;
   }
   return false;
  }
@@ -1827,23 +2135,29 @@ export class WorldFleet {
    if(!t.carriage.isFront&&t.carriage.prev)continue;
    for(let c:NativeTrainCarriage|undefined=t.carriage;c;c=c.next){
     const train=this.trainOf.get(c);if(!train)continue;
+    const active=this.sim.vehicleInArea?.(train);
+    if(active!==undefined&&active!==train.body.isEnabled())train.body.setEnabled(active);
     if(c.notOnARailRoad){
-     const pos=train.body.translation(),v=train.body.linvel();
-     c.position=[pos.x,-pos.z,pos.y];c.moveSpeed=[v.x/50,-v.z/50,v.y/50];continue;
+     const pose=nativeMatrixOf(train.body.rotation(),train.body.translation()),v=train.body.linvel();
+     c.position=pose.position;c.right=pose.right;c.forward=pose.forward;c.up=pose.up;
+     c.moveSpeed=[v.x/50,-v.z/50,v.y/50];c.turnSpeed=train.body.angvel().y/50;continue;
     }
-    const previousNode=c.nodeIndex;
-    if(!train.frozen)c.processControl(tracks,timeStep,nowMs,cityUnlocked,this.stationDist,lighting,train.occupied?controls:undefined);
-    if(!train.frozen&&train.occupied&&trainCurveDerails(tracks[c.trackId].nodes,previousNode,c.speed)&&!this.trainInTunnel(c)){
+    const derailing=!train.frozen&&c.processControl(tracks,timeStep,nowMs,cityUnlocked,this.stationDist,lighting,
+     train.occupied&&c.isFront?controls:undefined,train.occupied&&c.isFront?()=>this.trainInTunnel(train.carriage):undefined);
+    if(derailing){
      for(let car:NativeTrainCarriage|undefined=c;car;car=car.next)this.trainOf.get(car)?.derail();
      break;
     }
     train.applyPose();
-    if(!c.isFront&&!c.isLast)continue;
+    if(train.passengerCoach&&this.trainPassengerHost&&!train.frozen&&train.recordingSlot<0&&active!==false)
+     train.turnover.step(train,timeStep/50,this.trainPassengerHost,this.trainPassengerRandom);
+    if(active===false||!c.isFront&&!c.isLast)continue;
     // MarkSurroundingEntitiesForCollisionWithTrain scans around the predicted nose of each end carriage.
     const nose=train.nativeBody.boundsMax.y;
-    const x=c.position[0]+nose*c.forward[0]+timeStep*c.moveSpeed[0],y=c.position[1]+nose*c.forward[1]+timeStep*c.moveSpeed[1],r=TRAIN_SCAN_RADIUS;
-    const minX=Math.max(0,trainSector(x-r)),maxX=Math.min(WORLD_LAST_SECTOR,trainSector(x+r));
-    const minY=Math.max(0,trainSector(y-r)),maxY=Math.min(WORLD_LAST_SECTOR,trainSector(y+r));
+    const x=predictedNose(c.position[0],nose,c.forward[0],timeStep,c.moveSpeed[0]);
+    const y=predictedNose(c.position[1],nose,c.forward[1],timeStep,c.moveSpeed[1]),r=TRAIN_SCAN_RADIUS;
+    const minX=Math.max(0,nativeVehicleSector(x-r)),maxX=Math.min(WORLD_LAST_SECTOR,nativeVehicleSector(x+r));
+    const minY=Math.max(0,nativeVehicleSector(y-r)),maxY=Math.min(WORLD_LAST_SECTOR,nativeVehicleSector(y+r));
     if(minX<=maxX&&minY<=maxY)this.trainCollisionWindows.push({minX,maxX,minY,maxY});
    }
   }
@@ -1856,6 +2170,7 @@ export class WorldFleet {
  }
  /** A carriage leaves the world (CWorld::Remove and delete); its neighbours let go of it. */
  removeTrainCarriage(train:WorldTrain){
+  if(this.entryTrain===train)this.cancelTrainEntry(true);
   if(this.occupiedTrain===train)this.leaveTrain();
   const c=train.carriage;
   if(c.prev)c.prev.next=undefined;
@@ -1879,5 +2194,10 @@ export class WorldFleet {
   for(let c=player?.next;c;c=c.next)keep.add(c);
   for(const t of [...this.trains])if(!keep.has(t.carriage))this.removeTrainCarriage(t);
  }
- dispose(){this.setRemoteVehicle(undefined);this.disposed=true;for(const train of this.trains)train.dispose();this.trains.clear();for(const plane of this.planes)plane.dispose();this.planes.clear();for(const boat of this.boats)boat.dispose();this.boats.clear();for(const bike of this.bikes)bike.dispose();this.bikes.clear();for(const car of this.cars)car.dispose();this.cars.clear();this.generated.clear();this.catalog=undefined;}
+ dispose(){this.setRemoteVehicle(undefined);this.releaseAircraftRequest();this.disposed=true;
+  this.releaseLoadHolds();
+  this.cancelTrainEntry(true);
+  for(const train of this.trains){train.occupied=false;train.dispose();}
+  this.trains.clear();this.trainOf.clear();this.occupiedTrain=undefined;
+  for(const plane of this.planes)plane.dispose();this.planes.clear();for(const boat of this.boats)boat.dispose();this.boats.clear();for(const bike of this.bikes)bike.dispose();this.bikes.clear();for(const car of this.cars)car.dispose();this.cars.clear();this.generated.clear();this.catalog=undefined;}
 }

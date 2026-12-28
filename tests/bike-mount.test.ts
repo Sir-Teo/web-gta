@@ -1,6 +1,6 @@
 import {beforeAll,expect,test} from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
-import {BikeMount,bikeCanJumpOut,bikeCanStepOut,bikeDoorApproachPoint} from '../src/simulation/BikeMount';
+import {BikeMount,bikeFrontAngle,bikeCanJumpOut,bikeCanStepOut,bikeDoorApproachPoint} from '../src/simulation/BikeMount';
 import {Simulation} from '../src/simulation/Simulation';
 import type {VehicleAnimationLibrary} from '../src/assets/vehicleAnimations';
 import {WorldBike} from '../src/simulation/WorldBike';
@@ -20,7 +20,7 @@ test('a scripted rider takes the farther side when the nearest side has a vehicl
  const mount=new BikeMount(sim,{} as VehicleAnimationLibrary);
  const obstacle=world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(-1,1.35,0));
  const vehicle=world.createCollider(RAPIER.ColliderDesc.ball(.25),obstacle);
- const pick=()=>mount.scriptDriverDoor(bike,seat,{x:-3,z:0},c=>c.parent()?.isFixed()??true,c=>c.handle===vehicle.handle);
+ const pick=()=>mount.scriptDoor(bike,seat,{x:-3,z:0},c=>c.parent()?.isFixed()??true,c=>c.handle===vehicle.handle);
  try{
   world.createCollider(RAPIER.ColliderDesc.cuboid(5,.2,5).setTranslation(0,-.2,0));
   world.step();
@@ -74,6 +74,79 @@ test('a rider pulled off a bike takes the hit clip on the saddle before he falls
  expect(bare.jacked(bike)).toBe(false);
 });
 
+function jackFixture(block='bikes'){
+ const front={x:.01,y:.2,z:.6},rear={x:0,y:-.3,z:.7};
+ const bike={
+  occupied:false,playerPassengerSeat:1,brake:false,throttle:.6,seat:()=>front,backSeat:()=>rear,
+  assets:{vehicle:{animation:block},animGroup:{},handling:{values:{seatOffset:.15}}}
+ } as unknown as WorldBike;
+ const clips={
+  peek:()=>({duration:2/60}),
+  ped:(key:string)=>({duration:58/60,name:key}),
+  slot:(_:unknown,id:number)=>id===8?{key:'mount',clip:{tracks:[{boneId:0,times:[0],translations:[.6,.1,.4]}]}}:undefined,
+ } as unknown as VehicleAnimationLibrary;
+ return {bike,mount:new BikeMount({} as Simulation,clips),front,rear};
+}
+test('a pillion holds its own saddle through the opener marker and leaves with bike velocity and its own fall timer',()=>{
+ const {bike,mount,rear}=jackFixture();
+ const velocity={x:4,y:1,z:-2},landing={x:1,y:2,z:3},events:unknown[]=[];
+ Object.assign(bike,{
+  body:{linvel:()=>velocity},pulledOff:WorldBike.prototype.pulledOff,
+  sim:{player:{}},jackedPosition:(rear:boolean)=>rear?{foot:landing,heading:0}:undefined,
+  leave:(at:unknown)=>{events.push(at);bike.playerPassengerSeat=0;},
+  launchRider:(v:unknown)=>events.push(v)
+ });
+ const saved=WorldBike.onKnockedOff;
+ try{
+  WorldBike.onKnockedOff=(clip,ms)=>events.push([clip,ms]);
+  let time=Math.fround(.3);
+  expect(mount.jacked(bike,()=>time,true,true,100200)).toBe(true);
+  expect(mount.passengerExiting).toBe(true);
+  mount.step(1/60);
+  expect(mount.pose()).toBeUndefined();
+  expect(mount.time).toBe(0);
+  time=19/60;mount.step(1/60);
+  expect(mount.pose()).toMatchObject({local:rear,clip:'bikes_hit',seconds:1/60});
+  expect(events).toEqual([]);
+  time=0;mount.step(1/60);
+  expect(events).toEqual([landing,velocity,['bike_fallr',100200]]);
+  expect(mount.active||mount.passengerExiting).toBe(false);
+  expect([bike.brake,bike.throttle]).toEqual([false,.6]);
+ }finally{WorldBike.onKnockedOff=saved;}
+});
+test.each([['wayfarer','wf_hit'],['quad','quad_ride'],['bmx','bmx_still'],['mtb','mtb_still'],['choppa','choppa_still']])(
+ 'scripted %s uses ride slot 201 when the opener disappears and drops only the original occupant',(block,key)=>{
+  const {bike,mount,front}=jackFixture(block);
+  let seated=true;
+  const events:string[]=[];
+  const start=(rear:boolean)=>mount.jackedScripted(bike,()=>undefined,{
+   rear,stillSeated:()=>seated,release:clip=>events.push(clip),finish:()=>events.push('finish')
+  });
+  expect(mount.pulloutClip(bike,'left')?.key).toBe('bike_elbowl');
+  expect(mount.pulloutClip(bike,'right')?.key).toBe('bike_elbowr');
+  expect(start(false)).toBe(true);
+  mount.step(1/60);
+  expect(mount.pose()).toMatchObject({local:front,clip:key});
+  mount.step(1/60);
+  expect(events).toEqual(['bike_fall_off','finish']);
+  expect(start(true)).toBe(true);
+  mount.step(1/60);
+  seated=false;mount.step(1/60);
+  expect(events).toEqual(['bike_fall_off','finish','finish']);
+  seated=true;expect(start(true)).toBe(true);
+  mount.step(2/60);
+  expect(events.slice(-2)).toEqual(['bike_fallr','finish']);
+  expect([bike.brake,bike.throttle]).toEqual([false,.6]);
+ });
+test('bike arrest approaches both sides with the same front-left entry offset',()=>{
+ const {bike,mount}=jackFixture();
+ expect(mount.dragPoint(bike,'left')?.x).toBeCloseTo(.01-.6);
+ expect(mount.dragPoint(bike,'right')?.x).toBeCloseTo(.01+.6);
+ Object.assign(bike,{quad:true});
+ expect(mount.dragPoint(bike,'left')?.x).toBeCloseTo(-.01-.75);
+ expect(mount.dragPoint(bike,'right')?.x).toBeCloseTo(.01+.75);
+});
+
 test('bike dismount clears a sloping street and ignores trigger volumes but respects solid obstacles',()=>{
  const sim=new Simulation(),{world}=sim;
  const body=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,.6,0));
@@ -91,4 +164,15 @@ test('bike dismount clears a sloping street and ignores trigger volumes but resp
   world.step();
   expect(bike.exitFoot()).toBeNull();
  }finally{sim.dispose();}
+});
+
+test('door 18 uses an open 30 degree cone and strict roll threshold in both directions',()=>{
+ const north={x:0,z:-1};
+ for(const sign of [1,-1]){
+  expect(bikeFrontAngle(sign*.49999,-Math.sqrt(.75),north,sign*.09999)).toBe(true);
+  expect(bikeFrontAngle(sign*.5,-Math.sqrt(.75),north,0)).toBe(false);
+  expect(bikeFrontAngle(0,-3,north,sign*.1)).toBe(false);
+  expect(bikeFrontAngle(sign,0,{x:sign,z:0},0)).toBe(true);
+ }
+ expect(bikeFrontAngle(0,1,north,0)).toBe(false);
 });

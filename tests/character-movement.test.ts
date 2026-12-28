@@ -137,6 +137,23 @@ test('adrenaline keeps a sprint from spending stamina for 20 s (HandleSprintEner
   expect(sim.player.adrenaline).toBe(0); expect(sim.player.stamina).toBeLessThan(sim.playerSprintCapacity());
 });
 
+test.each([false, true])('resurrection reinserts the player once at the destination (external recovery %s)', external => {
+  setup('box');
+  sim.externalDeathRecovery = external;
+  sim.respawn = { x: 8, y: .03, z: -5 };
+  const reinsert = vi.fn(() => ({ ...sim.player.position }));
+  sim.onPlayerTeleport = reinsert;
+  sim.vehicleOccupantDied();
+  expect(sim.advancePlayerDeath(sim.deathRemaining)).toBe(true);
+  if (external) {
+    expect(reinsert).not.toHaveBeenCalled();
+    sim.resetPlayer();
+  }
+  sim.step(1 / 60, controls);
+  expect(reinsert).toHaveBeenCalledTimes(1);
+  expect(reinsert).toHaveReturnedWith(sim.respawn);
+});
+
 test('a long fall below the spawn height lands; leaving the world puts him back over the nearest path node', () => {
   setup('box');
   // Spawned 100 m up with the floor at 0: the old rule (30 m under the spawn) would have sent him back up mid-fall.
@@ -152,17 +169,21 @@ test('a long fall below the spawn height lands; leaving the world puts him back 
   expect(sim.player.grounded).toBe(true);
   // Through the floor and out of the world: CWorld::RemoveFallenPeds puts him 2 units over the nearest pedestrian
   // node, speed reset, health and armour as they were.
+  const reinsert = vi.fn(() => ({ ...sim.player.position }));
+  sim.onPlayerTeleport = reinsert;
   sim.nearestPedNode = () => ({ x: 3, y: 0, z: 4 });
   sim.player.health = 40; sim.player.armour = 20;
   sim.playerBody.setTranslation({ x: 0, y: -150, z: 0 }, true); sim.playerBody.setNextKinematicTranslation({ x: 0, y: -150, z: 0 }); sim.playerCollider.setTranslation({ x: 0, y: -150, z: 0 });
   sim.step(1 / 50, controls);
   expect(sim.player.position).toMatchObject({ x: 3, y: 2, z: 4 });
+  expect(reinsert).toHaveReturnedWith({ x: 3, y: 2, z: 4 });
   expect([sim.player.health, sim.player.armour, sim.player.verticalSpeed]).toEqual([40, 20, 0]);
   // With no node loaded he waits at -95.
   sim.nearestPedNode = () => undefined;
   sim.playerBody.setTranslation({ x: 0, y: -150, z: 0 }, true); sim.playerBody.setNextKinematicTranslation({ x: 0, y: -150, z: 0 }); sim.playerCollider.setTranslation({ x: 0, y: -150, z: 0 });
   sim.step(1 / 50, controls);
   expect(sim.player.position.y).toBe(-95);
+  expect(reinsert).toHaveBeenCalledTimes(1);
 });
 
 test('the game weekday starts on Thursday and rolls over at midnight like CClock', () => {

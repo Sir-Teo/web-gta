@@ -25,7 +25,7 @@ The [shop checkpoint](../../../src/simulation/shoppingCheckpoint.ts) stores purc
 
 * A [late catalog test](../../../tests/browser/safehouse-save-flow.spec.ts#L722) held the data request through reload. The game kept $730 from a staged $1,000, all three owned items, the equipped keys and seven counters. After release the vest appeared in the wardrobe with the modified price of $23.
 * [Separate unit cases](../../../tests/shopping-checkpoint.test.ts) cover buying a meal twice, owning two shirts while wearing one, another save before the catalog arrives and malformed optional data.
-* Visual appearance is still incomplete. [Player rebuilding](../../../src/main.ts#L1477-L1496) uses the classic appearance and body proportions. Persisted hair, tattoo and clothing keys do not prove that the corresponding models render.
+* [Tattoo checks](../PLAYER_TATTOOS.md) now compare rendered skin before and after saving. Clothing options beyond the supported outfits still need visual verification.
 
 ## Calls, race and rewards
 

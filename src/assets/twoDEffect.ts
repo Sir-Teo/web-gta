@@ -35,7 +35,10 @@ export function roadsignPalette(flags:number){return flags>>4&3;}
 /** t2dEffectEscalatorStreamData (C2dEffectEscalator): the sloped run's bottom and top and the upper run's end in
  * model space, with the direction (0 down, 1 up). The effect's own position is the lower run's start. */
 export interface ModelEscalatorEffect {bottom:[number,number,number];top:[number,number,number];end:[number,number,number];direction:number}
-export interface Model2dEffect {position:[number,number,number];type:number;triggerPoint?:number;light?:ModelLightEffect;particle?:string;attractor?:ModelAttractorEffect;roadsign?:ModelRoadsignEffect;escalator?:ModelEscalatorEffect}
+/** CCover::FindCoverPointsForThisBuilding (Android 0x60cd08–bc) rotates this
+ * local XY vector before packing its angle and passes the type byte separately. */
+export interface ModelCoverPointEffect {direction:[number,number];type:number}
+export interface Model2dEffect {position:[number,number,number];type:number;triggerPoint?:number;light?:ModelLightEffect;particle?:string;attractor?:ModelAttractorEffect;roadsign?:ModelRoadsignEffect;escalator?:ModelEscalatorEffect;coverPoint?:ModelCoverPointEffect}
 export const LIGHT_FLAG={checkObstacles:1,withoutCorona:8,onlyLongDistance:16,atDay:32,atNight:64,blinking1:128,onlyFromBelow:256,blinking2:512,updateHeightAboveGround:1024,checkDirection:2048,blinking3:4096} as const;
 
 /** The plugin's entry count, then per entry position, type and data size, as `t2dEffectPluginStreamRead` reads them. */
@@ -57,6 +60,10 @@ export function readTwoDEffects(bytes:Uint8Array):Model2dEffect[]{
    const signed=(v:number)=>v>127?v-256:v,offset:[number,number,number]=size===80?[signed(data.u8()),signed(data.u8()),signed(data.u8())]:[0,0,0];
    effect.light={color,coronaFarClip,pointlightRange,coronaSize,shadowSize,flashType,enableReflection,flareType,shadowColorMultiplier,flags:flags1|flags2<<8,coronaTexture,shadowTexture,shadowZDistance,offset};
   }else if(type===EFFECT.particle){requireAsset(size===24,'2d effect particle needs 24 bytes.');effect.particle=data.name(24);}
+  else if(type===EFFECT.coverPoint){
+   requireAsset(size===12,'2d effect cover point needs 12 bytes.');
+   effect.coverPoint={direction:[data.f32(),data.f32()],type:data.u8()};
+  }
   else if(type===EFFECT.escalator){
    requireAsset(size===40,'2d effect escalator needs 40 bytes.');
    const vec=():[number,number,number]=>[data.f32(),data.f32(),data.f32()];

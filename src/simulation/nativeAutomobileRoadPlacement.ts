@@ -20,11 +20,12 @@ export function placeAutomobileOnRoad(world:RAPIER.World,body:RAPIER.RigidBody,p
  const frontGround=ground(p.x+fx*pose.frontY,p.z+fz*pose.frontY);
  const rearGround=ground(p.x-fx*pose.rearY,p.z-fz*pose.rearY);
  // With no road in either probe, keep an airborne vehicle at its authored height.
- if(frontGround===undefined&&rearGround===undefined)return;
+ if(frontGround===undefined&&rearGround===undefined)return false;
  const front=(frontGround??p.y)+pose.frontHeight;
  const rear=(rearGround??p.y)+pose.rearHeight;
  const length=pose.frontY+pose.rearY,pitch=Math.atan2(front-rear,length),yaw=Math.atan2(-fx,-fz);
  q.setFromEuler(new Euler(pitch,yaw,0,'YXZ'));
  body.setRotation(q,true);
  body.setTranslation({x:p.x,y:(front*pose.rearY+rear*pose.frontY)/length,z:p.z},true);
+ return true;
 }

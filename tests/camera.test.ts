@@ -46,6 +46,21 @@ test('bike follow checks a bounded arc only when the rider would be cropped', ()
   expect(bikeFollowAngle(0, 0, 0, 9, 36, yaw => yaw > 0 ? 7 : 1)).toEqual({yaw:.12, distance:7});
 });
 
+test('touch bike follow keeps the rear tyre above the riding prompt in a narrow alley',()=>{
+ // Opening BMX at 568 × 320. The alley wall clips the boom just past
+ // the normal framing limit. The next angle away from it is clear.
+ const room=(yaw:number)=>yaw<-.05?9:5.24;
+ expect(bikeFollowAngle(0,0,0,9,43.057,room)).toEqual({yaw:0,distance:5.24});
+ expect(bikeFollowAngle(0,0,0,9,43.057,room,true)).toEqual({yaw:-.12,distance:9});
+ expect(bikeFollowAngle(0,0,0,9,43.057,()=>5.24,true)).toEqual({yaw:0,distance:5.24});
+ // At 844 × 390 the centre line clears the wall but the tyre is hidden
+ // on one side. Keep the previous angle if the full rider fits there.
+ const edge=(yaw:number)=>yaw>.02?3:9;
+ expect(bikeFollowAngle(0,-.12,0,9,35.86,edge,true)).toEqual({yaw:-.12,distance:9});
+ // A narrow passage can leave just one usable centre line.
+ expect(bikeFollowAngle(0,0,0,9,35.86,yaw=>yaw===.12?9:3,true)).toEqual({yaw:.12,distance:9});
+});
+
 test('script zoom overrides local settings until released',async()=>{
  const {cameraNominalDistance,vehicleCameraDistance}=await import('../src/render/cameraSettings');
  expect(cameraNominalDistance('far',.25)).toBe(.25);

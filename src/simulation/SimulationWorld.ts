@@ -1,4 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
+import {SpecialVehicleCollision} from './specialVehicleCollision';
 
 const movableOwners=new WeakMap<RAPIER.RigidBody,Set<RAPIER.RigidBody>>();
 let observingBodyTypes=false;
@@ -19,6 +20,7 @@ function observeBodyTypes(){
 /** The camera and stance queries need current poses even before the broad phase refreshes after a teleport.
  * Keep their dynamic and kinematic bodies together, including sleeping actors. Fixed scenery uses Rapier's index. */
 export class SimulationWorld extends RAPIER.World {
+ readonly specialCollision=new SpecialVehicleCollision();
  private readonly movable=new Set<RAPIER.RigidBody>();
  get movableBodies():ReadonlySet<RAPIER.RigidBody>{return this.movable;}
 
@@ -35,12 +37,14 @@ export class SimulationWorld extends RAPIER.World {
  }
 
  override removeRigidBody(body:RAPIER.RigidBody){
+  this.specialCollision.release(body);
   super.removeRigidBody(body);
   this.movable.delete(body);
   movableOwners.delete(body);
  }
 
  override free(){
+  this.specialCollision.clear();
   this.movable.clear();
   super.free();
  }

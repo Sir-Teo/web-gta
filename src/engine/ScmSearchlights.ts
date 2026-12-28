@@ -58,9 +58,14 @@ export function searchlightCone(origin:V3,target:V3,targetRadius:number,baseRadi
  for(let i=0;i<=40;i++){
   const angle=i*.15707964,s=Math.sin(angle),c=Math.cos(angle),ring={x:u.x*s+v.x*c,y:u.y*s+v.y*c,z:u.z*s+v.z*c};
   const n=add(origin,ring,baseRadius),f=add(far,ring,targetRadius);
-  const t=(n.z-spot.z)/(n.z-f.z);
+  // An edge parallel to the spot plane has no unique intersection. End it
+  // at the spot's range without inventing a ground ellipse for script tests.
+  const parallel=n.z===f.z;
+  const t=parallel?len(sub(spot,origin))/100:(n.z-spot.z)/(n.z-f.z);
   let g=add(n,sub(f,n),t);
-  if(i===20)axisA=sub(g,spot);else if(i===30)axisB=sub(g,spot);
+  if(!parallel){
+   if(i===20)axisA=sub(g,spot);else if(i===30)axisB=sub(g,spot);
+  }
   const reach=sub(g,n);if(len(reach)>100)g=add(n,norm(reach),100);
   near.push(n);ground.push(g);
  }
@@ -72,6 +77,12 @@ export function isPointWithinSearchlight(light:Pick<ScmSearchlight,'spot'|'axisA
  if(!(a2>0)||!(b2>0))return false;
  const a=dot(d,light.axisA)/a2,b=dot(d,light.axisB)/b2;
  return a*a+b*b<=1;
+}
+
+export interface SearchlightBeam {
+ origin:V3;cone:ReturnType<typeof searchlightCone>;ground:boolean;
+ /** Script slots keep their IDs across gaps. Aircraft supply their own intensity. */
+ slot?:number;intensity?:number;
 }
 
 export class ScmSearchlights {
@@ -116,17 +127,27 @@ export class ScmSearchlights {
   const light=this.live(handle);if(!light)return;
   Object.assign(light,{origin:{...offset},attached:undefined,tower,housing,bulb});
  }
+ // Android stores the bit and forwards it in w1. CHeli overwrites x1 at 0x6c9fdc
+ // before the building ray at 0x6ca010, so both values use the same collision test.
  setClipIfColliding(handle:number,on:boolean){const light=this.live(handle);if(light)light.clipIfColliding=on;}
  setGroundLight(handle:number,on:boolean){const light=this.live(handle);if(light)light.enableShadow=on;}
  /** ProcessAllSearchLights' path step (iOS 0x1001ed44c), once a frame: toward the point (or entity) its state names by
   * the path speed, onto it once within that, and on to the next. `positionOf` answers a followed entity's position. */
- process(positionOf:(entity:SearchlightEntity)=>V3|undefined,frames=1){
+ process(positionOf:(entity:SearchlightEntity)=>V3|undefined){
   for(const light of this.lights){
    if(!light.used||!light.moving)continue;
    const goal=light.state===1||light.state===4?light.path1:light.state===2?light.path2:light.state===3&&light.following?positionOf(light.following):undefined;
    if(!goal)continue;
-   const d=sub(goal,light.target),step=light.pathSpeed*frames;
-   if(len(d)>step){light.target=add(light.target,norm(d),step);continue;}
+   // 0x430f14–70 and CVector::Normalise (0x52faf4). Round each step back
+   // to the script vector. Small increments accumulate visibly at world scale.
+   const f=Math.fround,t=light.target,x=f(goal.x-t.x),y=f(goal.y-t.y),z=f(goal.z-t.z),step=f(light.pathSpeed);
+   const distance=f(Math.sqrt(f(z*z+f(x*x+f(y*y)))));
+   if(distance>step){
+    const inverse=distance>0?f(1/distance):0;
+    const advance=(at:number,delta:number)=>f(at+f(f(delta*inverse)*step));
+    light.target={x:distance>0?advance(t.x,x):f(t.x+step),y:advance(t.y,y),z:advance(t.z,z)};
+    continue;
+   }
    light.target={...goal};
    if(light.state===1)light.state=2;
    else if(light.state===2)light.state=1;

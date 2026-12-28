@@ -1,5 +1,6 @@
 import {test,expect,type Page} from '@playwright/test';
 import {readFileSync} from 'node:fs';
+import {omitInteriorArchive} from './terrainReplyGate';
 const interiorsPublished=(JSON.parse(readFileSync('public/play/world/manifest.json','utf8')).archives??[]).some((a:{name:string})=>a.name==='gta_int.img');
 /** CJ's bedroom disc (slot 0): area 3, above Grove Street and 20 units from the start. */
 const seed=(page:Page)=>page.addInitScript(()=>{localStorage.setItem('web-gta.progress.v1',JSON.stringify({version:1,money:500,savedLocation:{x:2495.9,y:-1707.4,z:1013.3,heading:Math.PI,timeMinutes:600,area:3,enexStack:[]}}));});
@@ -42,11 +43,7 @@ test('a save made inside an interior loads back inside it before revealing the w
 
 test('a save made inside an unavailable interior keeps its clock and leaves the player at the start',async({page,context})=>{
  test.setTimeout(240000);
- await context.route('**/play/world/manifest.json',async route=>{
-  const response=await route.fetch(),manifest=await response.json();
-  manifest.archives=(manifest.archives??[]).filter((archive:{name:string})=>archive.name!=='gta_int.img');
-  await route.fulfill({response,json:manifest});
- });
+ await omitInteriorArchive(context);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await seed(page);await start(page);
  await expect(page.locator('.prompt')).toContainText('Your save point could not be loaded.',{timeout:60000});
  await expect(page.locator('.screen-fade')).toHaveCSS('opacity','0');

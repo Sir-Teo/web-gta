@@ -27,7 +27,7 @@ for(const exit of ['on foot','immediate warp','driver warp','dismount','dismount
     w.warpPedFromCarToCoord(1,p.x+4,p.y,p.z);
     return held;
    },car);
-   expect(inside).not.toBe(39);
+   expect(inside).toBe(32);
   }else{
    const driving=exit!=='on foot',driveWeapon=exit==='dismount without SMG'?22:32;
    if(driving){
@@ -46,7 +46,9 @@ for(const exit of ['on foot','immediate warp','driver warp','dismount','dismount
     await page.waitForFunction(()=>!(window as any).__game.fleet().occupied,undefined,{timeout:10000});
    }
   }
-  await expect.poll(held,{timeout:3000}).toBe(exit==='dismount'?22:39);
+  // SetPedOut calls ReplaceWeaponWhenExitingVehicle after driver
+  // removal too (0x646814, 0x646998), including both warp paths.
+  await expect.poll(held,{timeout:3000}).toBe(exit==='on foot'||exit==='dismount without SMG'?39:22);
   expect(await page.evaluate(()=>{
    const w=(window as any).__game.missionForProfiling().runtime.world;
    return [w.pedHasWeapon(1,22),w.pedWeaponAmmo(1,39)];

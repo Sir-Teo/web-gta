@@ -48,8 +48,10 @@ test('a script that is no mission leaves the controls as it set them',()=>{
 
 test('leaving a mission restores the HUD even without a pending fade, leaving other script exits alone',()=>{
  const hidden={displayHud:false,displayRadar:false,displayAreaName:false,displayVehicleName:false,
+  messageFormatting:{on:true,margin:355,width:370},
   hudItemToFlash:3,forceBigMessageAndCounter:true,radarZoom:45,radarShowBlipOnAllLevels:true,hideAllFrontEndMapBlips:true};
  const restored={displayHud:true,displayRadar:true,displayAreaName:true,displayVehicleName:true,
+  messageFormatting:{on:false,margin:0,width:0},
   hudItemToFlash:-1,forceBigMessageAndCounter:false,radarZoom:0,radarShowBlipOnAllLevels:false,hideAllFrontEndMapBlips:false};
  for(const mission of [false,true]){
   const runtime=new ScmRuntime(script.slice()),game=runtime.game;

@@ -1,6 +1,23 @@
 import {expect,test} from 'vitest';
-import {nativeGreetingTargets,nativeGreetingClips,nativeGreetingPostlude} from '../src/simulation/nativePartnerGreet';
+import {nativeGreetingTargets,nativeGreetingClips,nativeGreetingPostlude,nativeGreetingShift} from '../src/simulation/nativePartnerGreet';
 const origin={x:0,y:0,z:0};
+test('Android tests horizontal spacing strictly inside the rounded 0.99 and 1.01 limits',()=>{
+ const shift=(x:number)=>nativeGreetingShift({x,y:0,z:2},origin);
+ const f=Math.fround;
+ expect(shift(1)).toBeUndefined();
+ expect(shift(.9900001)).toBeUndefined();
+ expect(shift(1.0099999)).toBeUndefined();
+ // Float32 normalization via a rounded reciprocal lands one ULP short of 1.
+ expect(shift(.99)).toEqual({x:.00999993085861206,y:0});
+ expect(shift(1.01)).toEqual({x:1-f(1.01),y:0});
+ expect(shift(0)).toEqual({x:f(.02),y:0});
+});
+test('one horizontal correction is at most two centimetres along the live line between partners',()=>{
+ const toward=nativeGreetingShift({x:5,y:8,z:1},{x:2,y:4,z:-9})!;
+ expect(toward.x).toBeCloseTo(-.012,7);
+ expect(toward.y).toBeCloseTo(-.016,7);
+ expect(nativeGreetingShift({x:0,y:-.7,z:3},origin)!.y).toBeCloseTo(-.02,7);
+});
 test('partners get opposing targets one unit apart around the biased shared centre',()=>{
  expect(nativeGreetingTargets(origin,{x:4,y:0,z:0},.5)).toEqual([{x:1.5,y:0,z:0},{x:2.5,y:0,z:0}]);expect(nativeGreetingTargets(origin,{x:4,y:0,z:0},.25)).toEqual([{x:.5,y:0,z:0},{x:1.5,y:0,z:0}]);
  const points=nativeGreetingTargets(origin,{x:3,y:0,z:4},.5)!;expect(points[0].x).toBeCloseTo(1.2,6);expect(points[0].z).toBeCloseTo(1.6,6);expect(Math.hypot(points[1].x-points[0].x,points[1].y-points[0].y,points[1].z-points[0].z)).toBeCloseTo(1,6);

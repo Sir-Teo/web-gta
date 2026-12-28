@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stageGroveStreet} from './freeRoam';
 /** A script's tasks on CJ's own ped: TASK_GO_STRAIGHT_TO_COORD walks him to the mark and TASK_ACHIEVE_HEADING turns
  * him, with GET_SCRIPT_TASK_STATUS following each. */
 test('the script walks the player to a point and turns him',async({page})=>{
@@ -43,28 +43,50 @@ test('CJ can jump and climb on script orders while player controls are disabled'
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:60000});
  await endStoryMission(page);
+ await stageGroveStreet(page);
  const jump=0x05bc,climb=0x078f;
  const status=(opcode:number)=>page.evaluate(opcode=>(window as any).__game.missionForProfiling().runtime.world.scriptTaskStatus(1,opcode),opcode);
  await page.evaluate(opcode=>{
   const m=(window as any).__game.missionForProfiling();
   m.playerControl=false;
+  // Jump west along the road. The east side has props in the grab scan.
+  m.runtime.world.setCharHeading(1,90);
   m.runtime.world.givePedScriptedTask(1,{kind:'jump',state:false},opcode);
  },jump);
  await page.waitForFunction(()=>{const s=(window as any).__game.sim;return s.jumpLaunched&&!s.player.grounded&&s.player.verticalSpeed>0;},undefined,{timeout:12000});
  await expect.poll(()=>status(jump),{timeout:12000}).toBe(7);
- await page.waitForFunction(()=>!!(window as any).__game.sim.climbDurations,undefined,{timeout:30000});
- const before=await page.evaluate(opcode=>{
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return !!g.sim.climbDurations&&g.sim.player.grounded&&!g.render().nativeCharacter.jumping;
+ },undefined,{timeout:30000});
+ const result=await page.evaluate(async opcode=>{
   const g=(window as any).__game,s=g.sim,R=g.RAPIER,w=g.missionForProfiling().runtime.world;
-  const {x,y,z}=s.player.position;
-  const wall=s.world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(x,y+1.5,z+1.2));
+  const {x,y,z}=s.player.position,before=s.climbsFinished;
+  // JUMP_launch moves CJ about 1.04 m before the grab scan. Leave
+  // room for the head sphere while keeping the 3 m wall in reach.
+  const wall=s.world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(x,y+1.5,z+2.4));
   s.world.createCollider(R.ColliderDesc.cuboid(2,1.5,.6),wall);
   w.setCharHeading(1,180);
-  w.givePedScriptedTask(1,{kind:'climb',flag:true},opcode);
-  return s.climbsFinished;
+  // Check the hold at launch, then latch the actual climb on physics
+  // steps so a delayed browser poll cannot miss it.
+  const step=s.step;
+  let forced=false,hold;
+  s.step=function(dt:number,controls:any){
+   if(controls.jump)hold=g.testClimb(true);
+   const out=step.call(this,dt,controls);
+   forced||=this.climb?.force===true;
+   return out;
+  };
+  try{
+   w.givePedScriptedTask(1,{kind:'climb',flag:true},opcode);
+   const deadline=performance.now()+12000;
+   while(!forced&&w.scriptTaskStatus(1,opcode)!==7&&performance.now()<deadline)await new Promise(requestAnimationFrame);
+   return {before,forced,hold,status:w.scriptTaskStatus(1,opcode),completed:s.climbsFinished};
+  }finally{s.step=step;}
  },climb);
- await page.waitForFunction(()=>(window as any).__game.sim.climb?.force===true,undefined,{timeout:12000});
+ expect(result,JSON.stringify(result)).toMatchObject({hold:{kind:'building'},forced:true});
  await expect.poll(()=>status(climb),{timeout:12000}).toBe(7);
- expect(await page.evaluate(()=>(window as any).__game.sim.climbsFinished)).toBe(before+1);
+ expect(await page.evaluate(()=>(window as any).__game.sim.climbsFinished)).toBe(result.before+1);
  expect(errors).toEqual([]);
 });
 

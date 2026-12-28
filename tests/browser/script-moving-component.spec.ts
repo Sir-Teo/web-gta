@@ -62,9 +62,9 @@ test(`forklift tines ${frozen?'leave a frozen crate in place':slope?'lift and ca
   const g=(window as any).__game,m=g.missionForProfiling(),p=m.runtime.world.pedPosition(1);
   // Keep the cargo fixture clear of Grove Street's curbs and road camber.
   const at={x:p.x+10,y:p.y+2,z:p.z+8},rotation={x:0,y:0,z:Math.sin(slope/2),w:Math.cos(slope/2)};
-  g.sim.world.createCollider(RAPIER.ColliderDesc.cuboid(7,.25,7).setTranslation(at.x,at.z-.25,-at.y).setRotation(rotation));
+  const ground=g.sim.world.createCollider(RAPIER.ColliderDesc.cuboid(7,.25,7).setTranslation(at.x,at.z-.25,-at.y).setRotation(rotation));
   const car=m.vehicles.create(530,at);
-  return {car,at,rotation};
+  return {car,at,rotation,ground:ground.handle};
  },slope);
 
  await page.waitForFunction(car=>{
@@ -105,28 +105,53 @@ test(`forklift tines ${frozen?'leave a frozen crate in place':slope?'lift and ca
  },handles);
  const start=fixture;
  await expect.poll(()=>page.evaluate(car=>(window as any).__game.missionForProfiling().vehicles.entity(car).occupied,handles.car)).toBe(true);
- const sample=()=>page.evaluate(({box,car})=>{
+ const probe=await page.evaluateHandle(({box,car,ground,frozen})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),object=m.runtime.game.objects.at(box);
   const body=g.scriptObjectViews().bodyOf(box),loader=m.vehicles.entity(car);
-  let movingContacts=0;
-  for(let i=0;i<body.numColliders();i++)for(let j=0;j<loader.body.numColliders();j++){
-   const crate=body.collider(i),vehicle=loader.body.collider(j);
-   const source=loader.car.sources.get(vehicle.handle);
-   if(source?.kind!=='mesh')continue;
-   g.sim.world.contactPair(vehicle,crate,(manifold:import('@dimforge/rapier3d-compat').TempContactManifold,flipped:boolean)=>{
-    const face=flipped?manifold.subshape2():manifold.subshape1();
-    if(source.mesh.materials[face]===65)movingContacts+=manifold.numContacts();
-   });
-  }
-  const p=loader.body.translation(),{x,y,z}=object.position;
-  return {x,y,z,carX:p.x,carY:-p.z,static:object.isStatic,offset:loader.movingComponentOffset(),movingContacts};
- },handles);
+  type Pair=import('@dimforge/rapier3d-compat').TempContactManifold;
+  const contacts=()=>{
+   let n=0;
+   for(let i=0;i<body.numColliders();i++)for(let j=0;j<loader.body.numColliders();j++){
+    const crate=body.collider(i),vehicle=loader.body.collider(j);
+    const source=loader.car.sources.get(vehicle.handle);
+    if(source?.kind!=='mesh')continue;
+    g.sim.world.contactPair(vehicle,crate,(manifold:Pair,flipped:boolean)=>{
+     const face=flipped?manifold.subshape2():manifold.subshape1();
+     if(source.mesh.materials[face]===65)n+=manifold.numContacts();
+    });
+   }
+   return n;
+  };
+  // The physical pickup and the first filtered step can occur in one rendered
+  // frame. Observe both before Playwright polls for the raised crate.
+  const step=loader.afterStep;
+  let pickup=0,carryContacts=0,filteredSteps=0,released=false,groundImpulse=0;
+  if(!frozen)loader.afterStep=function(seconds:number){
+   const before=this.carriesLoad(body.handle);
+   step.call(this,seconds);
+   const after=this.carriesLoad(body.handle);
+   if(!before)pickup+=contacts();
+   if(before&&after){carryContacts+=contacts();filteredSteps++;}
+   if(before&&!after&&this.movingComponentOffset()===0&&body.isDynamic())released=true;
+   if(released&&!groundImpulse)for(let i=0;i<body.numColliders();i++){
+    g.sim.world.contactPair(body.collider(i),g.sim.world.getCollider(ground),(pair:Pair)=>{
+     for(let j=0;j<pair.numContacts();j++)groundImpulse+=pair.contactImpulse(j);
+    });
+   }
+  };
+  return {sample(){
+   const p=loader.body.translation(),{x,y,z}=object.position;
+   return {x,y,z,carX:p.x,carY:-p.z,static:object.isStatic,offset:loader.movingComponentOffset(),movingContacts:contacts(),
+    attached:m.runtime.world.objectIsAttached(box),carried:loader.carriesLoad(body.handle),pickup,carryContacts,filteredSteps,released,groundImpulse};
+  },dispose(){if(!frozen)loader.afterStep=step;}};
+ },{...handles,ground:setup.ground,frozen});
+ const sample=()=>probe.evaluate(p=>p.sample());
  await expect.poll(async()=>(await sample()).z).toBeCloseTo(start.z,4);
  expect(await sample()).toMatchObject({static:true,offset:0,movingContacts:0});
  await page.keyboard.down('Space');
  await page.keyboard.down('Numpad2');
  try {
-  await expect.poll(async()=>(await sample()).movingContacts,{timeout:10000}).toBeGreaterThan(0);
+  await expect.poll(async()=>(await sample())[frozen?'movingContacts':'pickup'],{timeout:10000}).toBeGreaterThan(0);
   await expect.poll(async()=>(await sample()).offset,{timeout:10000}).toBeGreaterThan(.65);
   const raised=await sample();
   if(frozen){
@@ -134,9 +159,25 @@ test(`forklift tines ${frozen?'leave a frozen crate in place':slope?'lift and ca
   }else{
    expect(raised.static).toBe(false);expect(raised.z-start.z,JSON.stringify({start,raised})).toBeGreaterThan(.25);
    await page.keyboard.up('Numpad2');
-   await page.waitForTimeout(250);
+   // Hold well beyond eleven 30 Hz rest checks. A load supported by
+   // surface 65 must not freeze in space when the truck begins moving.
+   const hold=await page.evaluate(async({box})=>{
+    const g=(window as any).__game,load=g.missionForProfiling().runtime.game.objects.at(box);
+    const until=g.gameTimeMs()+1200;
+    let lowest=load.position.z,settled=false;
+    while(g.gameTimeMs()<until){
+     await new Promise(requestAnimationFrame);
+     lowest=Math.min(lowest,load.position.z);
+     settled||=load.isStatic;
+    }
+    return {settled,lowest};
+   },handles);
+   expect(hold.settled).toBe(false);
+   expect(hold.lowest-start.z).toBeGreaterThan(.25);
    const held=await sample();
    expect(held.z-start.z).toBeGreaterThan(.25);
+   expect(held).toMatchObject({attached:true,carried:true,movingContacts:0,carryContacts:0});
+   expect(held.filteredSteps).toBeGreaterThan(0);
    await page.keyboard.up('Space');
    await page.keyboard.down('KeyW');
    try {
@@ -151,11 +192,14 @@ test(`forklift tines ${frozen?'leave a frozen crate in place':slope?'lift and ca
    const carried=await sample();
    expect(Math.hypot(carried.x-held.x,carried.y-held.y)).toBeGreaterThan(.4);
    expect(carried.z-start.z).toBeGreaterThan(.25);
-   await expect.poll(async()=>(await sample()).movingContacts,{timeout:2000}).toBeGreaterThan(0);
+   expect(carried).toMatchObject({attached:true,carried:true,movingContacts:0,carryContacts:0});
+   expect(carried.filteredSteps).toBeGreaterThan(held.filteredSteps);
    await page.keyboard.down('Numpad8');
    try {
-    await expect.poll(async()=>(await sample()).offset,{timeout:10000}).toBeLessThan(.1);
+    await expect.poll(async()=>(await sample()).offset,{timeout:10000}).toBe(0);
     await expect.poll(async()=>(await sample()).z,{timeout:10000}).toBeLessThan(carried.z-.25);
+    await expect.poll(async()=>(await sample()).groundImpulse,{timeout:5000}).toBeGreaterThan(0);
+    expect(await sample()).toMatchObject({attached:false,carried:false,released:true,carryContacts:0});
    } finally {
     await page.keyboard.up('Numpad8');
    }
@@ -163,6 +207,8 @@ test(`forklift tines ${frozen?'leave a frozen crate in place':slope?'lift and ca
  } finally {
   await page.keyboard.up('Numpad2');
   await page.keyboard.up('Space');
+  await probe.evaluate(p=>p.dispose());
+  await probe.dispose();
  }
  expect(errors).toEqual([]);
 });
@@ -221,30 +267,69 @@ test('forklift drives into and lifts a grounded Ryder2 crate on streamed dock te
  },handles.car);
  const sample=()=>page.evaluate(({car,box})=>{
   const m=(window as any).__game.missionForProfiling(),v=m.vehicles.entity(car),load=m.runtime.game.objects.at(box);
-  return {gap:load.position.y+v.body.translation().z,height:load.position.z,static:load.isStatic,occupied:v.occupied,offset:v.movingComponentOffset()};
+  const w=m.runtime.world;
+  return {gap:load.position.y+v.body.translation().z,height:load.position.z,static:load.isStatic,occupied:v.occupied,
+   seated:w.pedIsSittingInCar(1,car),status:w.scriptTaskStatus(1,0x072a),offset:v.movingComponentOffset()};
  },handles);
- await expect.poll(async()=>(await sample()).occupied).toBe(true);
+ await expect.poll(sample).toMatchObject({occupied:true,seated:true,status:7,static:true,offset:0});
  try{
-  // Brake on the same frame the tines reach the crate, regardless of the test runner's polling delay.
+  // At full throttle the chassis reaches the crate near a 1.54 m gap.
+  // Allow for braking distance and stop with only the lowered tines underneath.
   await page.evaluate(async({car,box})=>{
-   const m=(window as any).__game.missionForProfiling(),loader=m.vehicles.entity(car),load=m.runtime.game.objects.at(box);
+   const g=(window as any).__game,m=g.missionForProfiling(),loader=m.vehicles.entity(car),load=m.runtime.game.objects.at(box);
    const key=(type:string,code:string)=>document.body.dispatchEvent(new KeyboardEvent(type,{code,bubbles:true,cancelable:true}));
    key('keydown','KeyW');
+   const deadline=g.gameTimeMs()+5000;
    try{
-    const deadline=performance.now()+5000;
-    while(load.position.y+loader.body.translation().z>1.55){
-     if(performance.now()>deadline)throw new Error('Fully lowered tines could not reach the crate');
+    while(load.position.y+loader.body.translation().z>2.1){
+     if(g.gameTimeMs()>deadline)throw new Error('Fully lowered tines could not reach the crate');
      await new Promise(requestAnimationFrame);
     }
    }finally{key('keyup','KeyW');key('keydown','Space');}
+   while(Math.abs(loader.body.linvel().z)>.1){
+    if(g.gameTimeMs()>deadline)throw new Error('Forklift failed to stop under the crate');
+    await new Promise(requestAnimationFrame);
+   }
   },handles);
-  expect(await sample()).toMatchObject({static:true,offset:0});
+  const stopped=await sample();
+  expect(stopped).toMatchObject({static:true,offset:0});
+  expect(stopped.gap).toBeGreaterThan(1.55);
+  expect(stopped.gap).toBeLessThan(2.12); // Tine tips at 2.117 m in the forklift COL.
   await page.keyboard.down('Numpad2');
   await expect.poll(async()=>(await sample()).height,{timeout:7500}).toBeGreaterThan(crate.z+.25);
   await expect.poll(async()=>(await sample()).offset,{timeout:4000}).toBeGreaterThan(.9);
   const raised=await sample();
   expect(raised.static).toBe(false);
   expect(raised.height).toBeGreaterThan(crate.z+.25);
+  await page.keyboard.up('Numpad2');
+  const turn=await page.evaluate(async({car,box})=>{
+   const g=(window as any).__game,loader=g.missionForProfiling().vehicles.entity(car),load=g.scriptObjectViews().bodyOf(box);
+   const key=(code:string,down:boolean)=>document.body.dispatchEvent(new KeyboardEvent(down?'keydown':'keyup',{code,bubbles:true,cancelable:true}));
+   const origin=loader.body.translation(),cargo=load.translation(),heading=loader.heading();
+   const distance=(p:typeof origin,q:typeof origin)=>Math.hypot(p.x-q.x,p.z-q.z);
+   const deadline=g.gameTimeMs()+7500;
+   let carried=true,rotation=0,lowest=cargo.y;
+   const frame=async()=>{
+    if(g.gameTimeMs()>deadline)throw new Error('Dock forklift failed to reverse and stop');
+    await new Promise(requestAnimationFrame);
+    carried&&=loader.carriesLoad(load.handle);
+    lowest=Math.min(lowest,load.translation().y);
+    const dh=loader.heading()-heading;
+    rotation=Math.abs(Math.atan2(Math.sin(dh),Math.cos(dh)));
+   };
+   key('Space',false);key('KeyS',true);key('KeyA',true);
+   try{
+    while(rotation<.6)await frame();
+   }finally{key('KeyS',false);key('KeyA',false);key('Space',true);}
+   while(Math.hypot(loader.body.linvel().x,loader.body.linvel().z)>.1)await frame();
+   return {carried,rotation,lowest,travel:distance(loader.body.translation(),origin),cargo:distance(load.translation(),cargo)};
+  },handles);
+  console.log('Dock reverse',JSON.stringify({stopped,raised,turn}));
+  expect(turn.carried).toBe(true);
+  expect(turn.rotation).toBeGreaterThan(.5);
+  expect(turn.travel).toBeGreaterThan(1);
+  expect(turn.cargo).toBeGreaterThan(1);
+  expect(turn.lowest).toBeGreaterThan(crate.z+.25);
  }finally{
   await page.keyboard.up('Numpad2');
   await page.evaluate(()=>document.body.dispatchEvent(new KeyboardEvent('keyup',{code:'Space',bubbles:true})));

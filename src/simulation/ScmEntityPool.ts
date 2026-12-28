@@ -51,6 +51,20 @@ export class ScmEntityPool<Entity>{
   if(entity!==undefined)this.indexEntity(entity,handle);
   return handle;
  }
+ /** Move a unique reference between two bodies already managed by the world. The caller owns both lifetimes. */
+ rebind(handle:number,expected:Entity,entity:Entity){
+  const record=this.records.get(handle);
+  if(!record?.settled||record.deleted||record.failed||expected===undefined||entity===undefined||
+   record.entity!==expected||this.entityHandles.get(expected)!==handle)return false;
+  if(expected===entity)return true;
+  if(this.entityHandles.has(entity))return false;
+  this.unindexEntity(expected,handle);
+  record.entity=entity;
+  // A rebind inside a queued action must stop further actions targeting the old body.
+  record.making=undefined;
+  this.indexEntity(entity,handle);
+  return true;
+ }
  /** Swap what a handle names for something else the browser makes, which is what a ped changing from walking
   * to riding does: the old entity goes, the handle stays, and the new one arrives the same way the first did. */
  replace(handle:number,spawn:()=>Promise<Entity|undefined>){

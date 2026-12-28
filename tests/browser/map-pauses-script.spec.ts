@@ -79,12 +79,16 @@ test('a map opened while the browser is still capturing the mouse stays open wit
  await page.evaluate(()=>{
   const canvas=document.querySelector<HTMLCanvasElement>('canvas.world')!,ask=canvas.requestPointerLock.bind(canvas);
   canvas.requestPointerLock=(async(...args:any[])=>{
+   (window as any).__lockRequested=true;
    while(!(window as any).__mapUp)await new Promise(resolve=>setTimeout(resolve,20));
    (window as any).__granted=true;return (ask as any)(...args);
   }) as typeof canvas.requestPointerLock;
  });
  const map=page.getByRole('region',{name:'San Andreas map',exact:true});
- await page.keyboard.press('KeyL');await page.keyboard.press('KeyM');
+ await page.keyboard.press('KeyL');
+ // The map key is processed first if both keys reach the same game frame.
+ await page.waitForFunction(()=>(window as any).__lockRequested);
+ await page.keyboard.press('KeyM');
  await expect(map).toBeVisible();
  await page.evaluate(()=>{
   (window as any).__locks=[];

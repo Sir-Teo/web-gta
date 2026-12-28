@@ -39,7 +39,10 @@ test('the timer commands name the global itself, and the clock counts it down a 
  expect(timer.counters[1]).toMatchObject({varId:1028,type:COUNTER_LINE,textKey:'BB_14',flashWhenFirstDisplayed:true,colourId:HUD_COLOUR_LIGHT_BLUE});
  expect(timer.counters[0].varId).toBe(1032);
  timer.processForDisplay(globals);
- expect(timer.clock.displayed).toBe('00:15');expect(timer.counters[1].displayed).toBe('7');expect(timer.counters[0].displayed).toBe('0 / -3');
+ expect(timer.clock.displayed).toBe('00:15');expect(timer.counters[1].displayed).toBe('7');
+ // The ordinary AddCounter handler passes no second global. Slot +4 holds offset 0 into ScriptSpace.
+ expect(timer.counters[0].maxVarValue).toBe(0);
+ expect(timer.counters[0].displayed).toBe(`0 / ${globals.getInt32(0,true)}`);
  // 33 whole milliseconds a 30 fps frame; under the beep seconds a frame reports the count, unless widescreen is on.
  let beeps=0;
  timer.process(globals,33.3,false,()=>beeps++);expect(globals.getInt32(1024,true)).toBe(15467);expect(beeps).toBe(0);
@@ -59,6 +62,20 @@ test('the timer commands name the global itself, and the clock counts it down a 
  expect(timer.clock.varId).toBe(0);expect(timer.counters[1].varId).toBe(0);expect(timer.counters[0].varId).toBe(1032);
  timer.processForDisplay(globals);expect(timer.display).toBe(true);
  run(game,space,instruction(op('CLEAR_ONSCREEN_COUNTER'),[global(1032)]));timer.processForDisplay(globals);expect(timer.display).toBe(false);
+});
+
+test('a double counter reads two live globals and clamps only the numerator',()=>{
+ const timer=new ScmGameState().onscreenTimer,globals=new DataView(new ArrayBuffer(12));
+ timer.addCounter(4,COUNTER_DOUBLE,'TOTAL',1);
+ // Reproduce the two-offset layout of AddCounterCounter directly. No retail opcode calls it.
+ timer.counters[1].maxVarValue=8;
+ globals.setInt32(4,9,true);globals.setInt32(8,15,true);
+ timer.processForDisplay(globals);expect(timer.counters[1].displayed).toBe('9 / 15');
+ globals.setInt32(4,-1,true);globals.setInt32(8,-4,true);
+ timer.processForDisplay(globals);expect(timer.counters[1].displayed).toBe('0 / -4');
+ timer.clearCounter(4);timer.addCounter(4,COUNTER_DOUBLE,'NEXT',1);
+ globals.setInt32(0,42,true);
+ timer.processForDisplay(globals);expect(timer.counters[1].displayed).toBe('0 / 42');
 });
 
 test('an unknown timer direction leaves the script variable and beep state alone',()=>{

@@ -47,17 +47,19 @@ Offsets are decimal byte positions in the respective script files.
 | Wanted level | 1403869 | 1462408 | Read the wanted level before the valet pursuit. |
 | Uniform | 1406780, 1406872 | 1465319, 1465411 | Read the dead valet's drop position and create the pickup inside the garage bounds. |
 | Attorney | 1410122, 1410301 | 1468661, 1468840 | Pause, drive to the curb and check sequence step 2 as the driver leaves. |
-| Timer | 1411588 | 1471166 | PC starts 150 seconds on boarding. Android starts the display after the garage. |
+| Timer | 1411588 | 1471166 | Desktop starts 150 seconds on boarding. Touch starts the countdown on the first garage exit. |
 | Garage | 1411872, 1412141 | 1470378, 1470647 | Detect the approach, then drive inside under script control. |
 | Return | 1413260, 1413476 | 1471888, 1472111 | Cross the entrance marker and stop the car in the underground parking box. |
 | Phone call | 1414166 | 1472794 | Reach the call marker on foot. |
 | Reward | 1421458 | 1480079 | Register SCRA_1 after setting stats 304 and 336. |
 
-The browser follows the PC timer. Android initializes the timer
-variable at 1461794. A second timer reset at 1471813 is in a phase 20
-branch. I found no direct assignment of phase 20. Visible damage on
-the return sets phase 7 at 1473013. The two Android 0A6F instructions at 1471217 and 1471846
-both pass mode 99, which skips the save.
+Touch mode follows the APK. Android initializes the timer variable at
+1461794 and checks the start flag at 1471152 before displaying the clock.
+Visible damage on the return sets phase 7 at 1473013. A second trip
+through the garage leaves the original countdown running. Phase 20 has
+a separate reset at 1471813. The unit test exercises that branch directly.
+The browser replay reached the ordinary repair path. Both Android 0A6F
+instructions at 1471217 and 1471846 pass mode 99, which skips the save.
 
 ## Replay scope
 
@@ -77,6 +79,23 @@ and less time on the original clock. In the December 23 run the clock
 read 138.58 seconds after the dent and 128.75 after the repair. A
 separate attempt that kept trying to park a damaged car expired with
 VAL_47 and no progress.
+
+The touch replay from the Doherty save saw 150 seconds with no clock
+on the first approach, 148.416 on the trip back for repairs and 133.104
+remaining when the parking check cleared the clock. The save reloaded
+with 40 passes and both valet rewards. The run used assisted travel and
+aim, keyboard driving and a skipped opening scene.
+
+The run with the full 45-second opening scene reached the hotel again
+after two repairs. A car parked near (−1696.8, 987) could collide with the
+Merit when the test staged the final approach. The second repair left
+125.778 seconds on the same clock. Parking cleared the clock at 120.333
+seconds. The save again retained both rewards and 40 passes.
+
+The revised approach starts outside the parking box at (−1692.05, 984.8).
+It requires keyboard acceleration into the box, checks for visible damage
+and verifies that the clock clears after stopping. The replay parked with
+1000 health and 133.896 seconds remaining after one repair.
 
 See the [replay commands](../port/README.md#replay-555-we-tip).
 Ordinary campaign travel, losing an existing wanted level, the

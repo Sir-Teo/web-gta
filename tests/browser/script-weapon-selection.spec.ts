@@ -20,10 +20,17 @@ test('MUSIC1 dancers stow their weapon before it loads and can draw it later',as
   await g.pedestrians().loadHeldWeapon(29);
   w.setPedAmmo(h,29,33);
   w.addAmmoToPed(h,29,4);
-  w.setPedCurrentWeapon(h,22);
+  // A request for an unowned type in the pistol slot leaves the fists selected.
+  w.setPedCurrentWeapon(h,24);
   return [w.pedActiveWeapon(h).type,w.pedHasWeapon(h,29),w.pedWeaponAmmo(h,29),!!m.peds.entity(h).gun];
  },h);
  expect(state).toEqual([0,true,37,false]);
+ // The original pistol is still in its own slot after the SMG grant.
+ expect(await page.evaluate(h=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.setPedCurrentWeapon(h,22);
+  return [w.pedActiveWeapon(h).type,w.pedWeaponAmmo(h,22),w.pedWeaponAmmo(h,29)];
+ },h)).toEqual([22,15,37]);
  await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.setPedCurrentWeapon(h,29),h);
  await page.waitForFunction(h=>(window as any).__game.missionForProfiling().peds.entity(h)?.gun?.root.visible,h);
  const after=await page.evaluate(h=>{

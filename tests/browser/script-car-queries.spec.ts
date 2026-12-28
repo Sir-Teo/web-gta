@@ -1,4 +1,4 @@
-import {test,expect} from '@playwright/test';
+import {test,expect,type Page} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 /** CREATE_CAR faces the car along the script's heading. TURN_CAR_TO_FACE_COORD turns a car where it stands; GET_MAXIMUM_NUMBER_OF_PASSENGERS counts the model's door
  * frames less one (a Landstalker has four); GET_NUMBER_OF_PASSENGERS counts who sits in the passenger seats. */
@@ -95,26 +95,121 @@ test('CASINO4’s driver query keeps a traffic driver’s handle through a parki
   thread.run(10,4);
   const driver=locals.getInt32(303*4,true),again=world.vehicleDriver(car);
   if(driver<0)return {driver,again};
+  const body=mission.peds.entity(driver);
+  game.trafficDriverScan=mission.world.scriptPedCarried(body)?.driveScan;
+  const tracked=game.trafficDriverScan?.body===body;
   const pose=world.pedPosition(driver),position=world.vehiclePosition(car);
   const occupant={model:mission.peds.modelOf(driver),modelId:world.pedModelId(driver),vehicle:world.pedVehicle(driver),health:mission.peds.healthOf(driver),atCar:pose.x===position.x&&pose.y===position.y};
   world.setPedHealth(driver,61);mission.peds.setArmour(driver,24);
   const active=traffic.driverOf(vehicle).vitals;
   const sameAutopilot=vehicle.autopilot===autopilot,newBodies=game.sim.world.bodies.len()-beforeBodies;
+  // The parking exit returns the driver to population control. Keep the chosen car close enough
+  // for the walker to remain in the world after the handoff.
+  const ground=game.groundAt(2510,1680,30);
+  if(ground===null||!game.placeFleetCar(`handle:${vehicle.body.handle}`,2510,ground+.7,1680,0))throw Error('Cannot stage the borrowed car at Grove Street');
   world.freezeVehiclePosition(car,true);
   traffic.onParked(vehicle);
-  return {driver,again,occupant,original,model,expectedModelId,sameAutopilot,newBodies,active};
+  return {driver,again,occupant,original,model,expectedModelId,sameAutopilot,newBodies,active,tracked};
  },car);
  expect(seated.driver).toBeGreaterThan(1);
  expect(seated.expectedModelId).toBeGreaterThan(0);
- expect(seated).toMatchObject({again:seated.driver,sameAutopilot:true,newBodies:0,
+ expect(seated).toMatchObject({again:seated.driver,sameAutopilot:true,newBodies:0,tracked:true,
   occupant:{model:seated.model,modelId:seated.expectedModelId,vehicle:car,health:100,atCar:true},active:{health:61,armour:24}});
  await expect.poll(()=>page.evaluate(({car,driver})=>{
-  const mission=(window as any).__game.missionForProfiling(),ped=mission.peds.entity(driver),world=mission.runtime.world;
+  const game=(window as any).__game,mission=game.missionForProfiling(),ped=mission.peds.entity(driver),world=mission.runtime.world;
   if(!ped?.actor)return undefined;
+  const current=mission.world.scriptPedCarried(ped)?.driveScan;
   return {handle:mission.peds.handleOf(ped),carDriver:world.vehicleDriver(car),ride:world.pedVehicle(driver)??null,
+   present:game.pedestrians().hasPed(ped)&&mission.peds.exists(driver),
+   sameScan:current===game.trafficDriverScan&&current?.body===ped,
    health:mission.peds.healthOf(driver),armour:mission.peds.armourOf(driver),model:mission.peds.modelOf(driver),mission:!!ped.mission};
- },{car,driver:seated.driver}),{timeout:20000}).toEqual({handle:seated.driver,carDriver:-1,ride:null,health:61,armour:24,model:seated.model,mission:false});
+ },{car,driver:seated.driver}),{timeout:20000}).toEqual({handle:seated.driver,carDriver:-1,ride:null,health:61,armour:24,model:seated.model,mission:false,present:true,sameScan:true});
+ expect(await page.evaluate(driver=>{
+  const m=(window as any).__game.missionForProfiling(),body=m.peds.entity(driver);
+  m.runtime.world.deletePed(driver);
+  return !!body&&!m.peds.exists(driver)&&m.world.scriptPedCarried(body)?.driveScan===undefined;
+ },seated.driver)).toBe(true);
  expect(errors).toEqual([]);
+});
+
+async function stageScannedTrafficDriver(page:Page){
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  const traffic=g.traffic(),ground=g.groundAt(2510,1680,30);
+  if(!traffic||!g.pedestrians()?.catalog||ground===null)return false;
+  const car=[...g.fleet().cars].find(c=>!c.missionCar&&!c.occupied&&!c.driverOut&&c.autopilot&&traffic.driverOf(c));
+  if(!car||!g.placeFleetCar(`handle:${car.body.handle}`,2510,ground+.7,1680,0))return false;
+  const vehicle=m.vehicles.handleFor(car,car.modelId);
+  w.freezeVehiclePosition(vehicle,true);
+  const driver=w.vehicleDriver(vehicle),seat=m.peds.entity(driver);
+  if(!seat?.rider)throw Error('Missing borrowed traffic driver');
+  g.parkingExit={car,vehicle,seat,ref:m.world.scriptPedCarried(seat).driveScan};
+  return true;
+ });
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,{ref}=g.parkingExit;
+  return !!ref&&g.pedestrians().playerPedScanner.references.includes(ref);
+ });
+}
+
+test('a borrowed car reports an empty seat immediately when traffic removes its driver',async({page})=>{
+ test.setTimeout(90000);
+ await stageScannedTrafficDriver(page);
+ const result=await page.evaluate(async()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  const {car,vehicle,ref}=g.parkingExit,view=g.pedestrians().playerPedScanner;
+  const slots=view.references,index=slots.indexOf(ref),start=g.gameFrame();
+  g.traffic().removeScriptDriver(car);
+  const immediate=w.vehicleDriver(vehicle);
+  // Read at the very next script tick, even if the renderer advances several game frames at once.
+  let next:{elapsed:number;carPresent:boolean;cleared:boolean;driver:number}|undefined;
+  const step=m.step;
+  m.step=function(...args:unknown[]){
+   if(!next&&g.gameFrame()>start)next={
+    elapsed:g.gameFrame()-start,carPresent:m.vehicles.entity(vehicle)===car&&!car.disposed,
+    cleared:index>=0&&slots[index]===undefined&&!view.references.includes(ref),driver:w.vehicleDriver(vehicle),
+   };
+   return step.apply(this,args);
+  };
+  try{while(!next)await new Promise(requestAnimationFrame);}
+  finally{m.step=step;}
+  return {immediate,next};
+ });
+ expect(result).toEqual({immediate:-1,next:{elapsed:1,carPresent:true,cleared:true,driver:-1}});
+});
+
+test('a parking driver culled before the script handoff leaves no scanner reference',async({page})=>{
+ test.setTimeout(90000);
+ await stageScannedTrafficDriver(page);
+ const result=await page.evaluate(async()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),crowd=g.pedestrians(),view=crowd.playerPedScanner;
+  const {car,seat,ref}=g.parkingExit,carry=m.world.carryScriptPed;
+  let handoff;
+  // A distant parked driver can be culled between the model arriving and the
+  // pool's queued carry callback. Force the same removal at that exact boundary.
+  m.world.carryScriptPed=(walker:any,kept:any)=>{
+   if(kept.driveScan!==ref)return carry(walker,kept);
+   const slots=view.references,index=slots.indexOf(ref);
+   const removed=crowd.removeScripted(walker);
+   carry(walker,kept);
+   handoff={removed,present:crowd.hasPed(walker),retired:m.world.scriptPedCarried(seat)?.driveScan===undefined,
+    mapped:m.world.scriptPedCarried(walker)?.driveScan!==undefined,
+    cleared:index>=0&&slots[index]===undefined&&view.entities[index]===undefined};
+  };
+  const frame=()=>new Promise(requestAnimationFrame);
+  try{
+   g.traffic().onParked(car);
+   const until=g.gameTimeMs()+5000;
+   while(!handoff&&g.gameTimeMs()<until)await frame();
+  }finally{m.world.carryScriptPed=carry;}
+  const held=view.references;
+  while(view.references===held)await frame();
+  return {handoff,reappeared:view.references.includes(ref)};
+ });
+ expect(result).toEqual({handoff:{removed:true,present:false,retired:true,mapped:false,cleared:true},reappeared:false});
 });
 
 test('a patrol driver keeps his script handle through exiting and returning to the wheel',async({page})=>{
@@ -135,6 +230,9 @@ test('a patrol driver keeps his script handle through exiting and returning to t
   world.freezeVehiclePosition(vehicle,true);
   const before=g.sim.world.bodies.len(),ped=world.vehicleDriver(vehicle);
   if(ped<0)return {ped,vehicle,model:unit.member.model};
+  const body=mission.peds.entity(ped);
+  g.patrolDriverScan=mission.world.scriptPedCarried(body)?.driveScan;
+  const tracked=g.patrolDriverScan?.body===body;
   const again=world.vehicleDriver(vehicle),model=mission.peds.modelOf(ped),held=world.pedVehicle(ped);
   world.setPedHealth(ped,71);mission.peds.setArmour(ped,23);
   const health=unit.seatHealth[0],armour=unit.seatArmour[0],newBodies=g.sim.world.bodies.len()-before;
@@ -142,25 +240,28 @@ test('a patrol driver keeps his script handle through exiting and returning to t
   g.policeOfficerReturn=police.crew.list;
   police.crew.list=()=>[];
   police.beginExit(unit,0);
-  return {ped,again,model,expected:unit.member.model,vehicle,held,health,armour,newBodies};
+  return {ped,again,model,expected:unit.member.model,vehicle,held,health,armour,newBodies,tracked};
  });
  expect(driver.ped).toBeGreaterThan(1);
- expect(driver).toMatchObject({again:driver.ped,model:driver.expected,held:driver.vehicle,health:71,armour:23,newBodies:0});
+ expect(driver).toMatchObject({again:driver.ped,model:driver.expected,held:driver.vehicle,health:71,armour:23,newBodies:0,tracked:true});
  const state=()=>page.evaluate(({ped,vehicle})=>{
   const g=(window as any).__game,mission=g.missionForProfiling(),{world}=mission.runtime,entity=mission.peds.entity(ped);
   if(!entity)return undefined;
+  const current=mission.world.scriptPedCarried(entity)?.driveScan;
   return {driver:world.vehicleDriver(vehicle),ride:world.pedVehicle(ped)??null,officer:!!entity.officer,
+   sameScan:current===g.patrolDriverScan&&current?.body===entity,
    health:mission.peds.healthOf(ped),armour:mission.peds.armourOf(ped),model:mission.peds.modelOf(ped),handle:mission.peds.handleOf(entity)};
  },driver);
- await expect.poll(state,{timeout:18000}).toMatchObject({driver:-1,ride:null,officer:true,health:71,armour:23,handle:driver.ped,model:driver.model});
+ await expect.poll(state,{timeout:18000}).toMatchObject({driver:-1,ride:null,officer:true,health:71,armour:23,handle:driver.ped,model:driver.model,sameScan:true});
  await page.evaluate(()=>{const g=(window as any).__game;g.police().crew.list=g.policeOfficerReturn;});
- await expect.poll(state,{timeout:22000}).toMatchObject({driver:driver.ped,ride:driver.vehicle,officer:false,health:71,armour:23,handle:driver.ped,model:driver.model});
- await page.evaluate(ped=>(window as any).__game.missionForProfiling().runtime.world.deletePed(ped),driver.ped);
+ await expect.poll(state,{timeout:22000}).toMatchObject({driver:driver.ped,ride:driver.vehicle,officer:false,health:71,armour:23,handle:driver.ped,model:driver.model,sameScan:true});
  const deleted=await page.evaluate(({ped,vehicle})=>{
   const g=(window as any).__game,mission=g.missionForProfiling(),{world}=mission.runtime;
-  const car=mission.vehicles.entity(vehicle);
-  return {driver:world.vehicleDriver(vehicle),seated:g.police().driverSeated(car),exists:mission.peds.exists(ped),autopilot:!!car.autopilot};
+  const car=mission.vehicles.entity(vehicle),body=mission.peds.entity(ped);
+  world.deletePed(ped);
+  const removed=mission.world.scriptPedCarried(body)?.driveScan===undefined;
+  return {driver:world.vehicleDriver(vehicle),seated:g.police().driverSeated(car),exists:mission.peds.exists(ped),autopilot:!!car.autopilot,removed};
  },driver);
- expect(deleted).toEqual({driver:-1,seated:false,exists:false,autopilot:false});
+ expect(deleted).toEqual({driver:-1,seated:false,exists:false,autopilot:false,removed:true});
  expect(errors).toEqual([]);
 });

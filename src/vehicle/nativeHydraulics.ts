@@ -39,11 +39,12 @@ export type HydraulicSound='suspensionOn'|'suspensionOff'|'suspensionTrigger'|'s
 export type HydraulicLines=Record<CarWheel,{upper:number;spring:number}>;
 
 export class NativeHydraulics {
- /** m_wMiscComponentAngle: 0 idle, 20-60 driving, 500-504 extended. */
- angle=0;
+ /** HydraulicControl, 08A4 and 09FE share m_wMiscComponentAngle (+0xa88). */
+ get angle(){return this.component.angle;}
+ set angle(value:number){this.component.angle=value;}
  /** Each line's lower end (relative to its wheel's rest) as last set, for the movement sounds' maxDelta. */
  private lastEnds?:Record<CarWheel,number>;
- constructor(readonly limits:HydraulicLimits,private wheelRadius=0){}
+ constructor(readonly limits:HydraulicLimits,private wheelRadius=0,private readonly component={angle:0}){}
  /** One HydraulicControl step: the lines to set (relative to each wheel's rest position) and the sounds it raises. */
  step(input:HydraulicInput):{lines?:HydraulicLines;sounds:HydraulicSound[]}{
   const sounds:HydraulicSound[]=[];

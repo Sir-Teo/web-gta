@@ -352,6 +352,8 @@ test('a mission aircraft requests its scan origin only while the script allows i
  await page.evaluate(h=>{
   const w=(window as any).__game.missionForProfiling().runtime.world;
   w.setVehicleHeading(h,270);w.setVehicleForwardSpeed(h,65);
+  // Supply an active pilot. A direction order alone preserves a parked plane's state.
+  w.createCharInsideCar(h,4,43,'driver');
   w.planeStartsInAir(h);w.planeFlyInDirection(h,0,30,130);
  },handle);
  const get=()=>state(page,runway),initial=await get();

@@ -61,6 +61,12 @@ browser. [DrawRadar](https://github.com/gta-reversed/gta-reversed/blob/0076f9017
 excludes it from the rotating plane ring but draws its altimeter.
 The [water crossing test](../../tests/browser/vortex-hover.spec.ts)
 checks the bar and its height mark while CJ pilots the hovercraft.
+It also checks that the Vortex can move from open water onto Santa Maria
+Beach without overriding a failed terrain check. While the craft is upright
+over water, the browser checks the hull against the incoming collision
+geometry. A bridge deck above the water restores the wheel support check.
+The [terrain regression](../../tests/hovercraft-terrain-support.test.ts)
+checks new and retired decks before and after the physics update.
 
 The kart stalled on the steps up to the Santa Maria boardwalk at
 (643.30, −1785.93). The front and rear wheels touched the slope and

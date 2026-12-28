@@ -1,4 +1,4 @@
-import {describe,expect,test} from 'vitest';
+import {describe,expect,test,vi} from 'vitest';
 import {ScmPedPool,type ScmPedPoolHost} from '../src/simulation/ScmPedPool';
 
 /** A ped the fake browser holds, with everything the script can say about one. */
@@ -44,6 +44,7 @@ function pool(options:{currentArea?:()=>number;fails?:boolean;scriptDriverChange
   setInvulnerable:(ped,enabled)=>{ped.invulnerable=enabled;},
   setAnimGroup:(ped,group)=>{ped.animGroup=group;return true;},
   giveWeapon:(ped,type,ammo)=>{ped.weapon={type,ammo};},
+  clearWeapon:(ped,type)=>{if(ped.weapon?.type===type)ped.weapon=undefined;},
   weaponOf:ped=>ped.weapon,
   weaponSlot:type=>type===28||type===29||type===32?4:type===30||type===31?5:undefined,
   carried:ped=>ped.kept,
@@ -53,12 +54,377 @@ function pool(options:{currentArea?:()=>number;fails?:boolean;scriptDriverChange
   remove:ped=>{ped.alive=false;},
   release:ped=>{ped.scripted=false;},
  };
- return {pool:new ScmPedPool(host),spawned,settle:async(newestFirst=false)=>{
+ return {pool:new ScmPedPool(host),host,spawned,settle:async(newestFirst=false)=>{
   const queued=pending.splice(0);
   for(const run of newestFirst?queued.reverse():queued)run();
   await Promise.resolve();await Promise.resolve();
  }};
 }
+
+describe('non-owning street passenger references',()=>{
+ const body=(id:number):FakePed=>({id,position:{x:id,y:0,z:0},heading:id,health:100-id,accuracy:60,
+  invulnerable:false,proofs:[],alive:true,scripted:false});
+ const ride={vehicle:9,seat:0};
+ test.each(['driver',0] as const)('a referenced train boarder keeps the same handle in seat %s without removing the walker twice',async seat=>{
+  const {pool:peds,host,settle}=pool(),foot=body(1),rider=body(2),exit=body(3);
+  const remove=vi.spyOn(host,'remove');
+  const h=peds.adoptPopulationReference(foot,4,'male01',foot.position,0);
+  expect(peds.rebindTrainBoarder(h,foot,rider,9,seat)).toBe(true);
+  expect(remove).not.toHaveBeenCalled();
+  expect(peds.entity(h)).toBe(rider);
+  expect(peds.handleOf(foot)).toBeUndefined();
+  expect(peds.damageSourceHandle(foot)).toBe(h);
+  expect(peds.forgetPopulationReference(h,foot)).toBe(false);
+  expect(peds.occupantOf(9,seat)).toBe(h);
+  expect(peds.isMissionRider(h)).toBe(false);
+  expect(peds.leavePopulationSeat(h,exit.position,async()=>exit)).toBe(true);
+  await settle();
+  expect(remove).toHaveBeenCalledExactlyOnceWith(rider);
+  expect(peds.entity(h)).toBe(exit);
+  expect(peds.occupantOf(9,seat)).toBeUndefined();
+  expect(peds.rebindTrainBoarder(h,exit,body(4),10,seat)).toBe(true);
+  expect(peds.isMissionRider(h)).toBe(false);
+ });
+ test('a coach cannot acquire a mission ped, stale reference or occupied seat',()=>{
+  const {pool:peds}=pool(),foot=body(1),rider=body(2),other=body(3);
+  const h=peds.adopt(foot,4,'male01',foot.position,0);
+  expect(peds.rebindTrainBoarder(h,foot,rider,9,0)).toBe(false);
+  peds.releaseToPopulation(h);
+  const taken=peds.borrowDriver(other,4,'male01',9);
+  expect(peds.rebindTrainBoarder(h,foot,rider,9,'driver')).toBe(false);
+  expect(peds.rebindTrainBoarder(h,body(4),rider,9,0)).toBe(false);
+  expect(peds.rebindTrainBoarder(h,foot,other,9,0)).toBe(false);
+  expect(peds.rebindTrainBoarder(h,foot,rider,9,1)).toBe(false);
+  expect(peds.driverOf(9)).toBe(taken);
+  expect(peds.entity(h)).toBe(foot);
+  expect(peds.rebindTrainBoarder(h,foot,rider,9,0)).toBe(true);
+  expect(peds.rebindTrainBoarder(h,rider,body(5),10,0)).toBe(false);
+  expect(peds.isMissionRider(h)).toBe(false);
+  expect(peds.occupantOf(9,0)).toBe(h);
+ });
+ test('a mounted shot resolves when the walker is first named, through boarding and until removal',()=>{
+  const {pool:peds}=pool(),shooter={},foot=body(1),seat=body(2),other=body(3);
+  peds.dismountedShooter(shooter,foot);
+  expect(peds.count).toBe(0);
+  expect(peds.damageSourceHandle(shooter)).toBeUndefined();
+  const handle=peds.adoptPopulationReference(foot,8,'FAM1',foot.position,foot.heading);
+  expect(peds.damageSourceHandle(shooter)).toBe(handle);
+  expect(peds.handleOf(shooter)).toBeUndefined();
+  expect(peds.rebindPopulationReference(handle,foot,seat,ride)).toBe(true);
+  expect(peds.damageSourceHandle(shooter)).toBe(handle);
+  expect(peds.forgetPopulationReference(handle,seat)).toBe(true);
+  peds.adopt(other,8,'FAM1',other.position,other.heading);
+  expect(peds.damageSourceHandle(shooter)).toBeUndefined();
+ });
+ test.each([true,false])('a mission pickup resolves mounted damage when adoption precedes exit callback = %s',early=>{
+  const {pool:peds}=pool(),shooter={},foot=body(1);
+  if(!early)peds.dismountedShooter(shooter,foot);
+  const handle=peds.adopt(foot,8,'FAM1',foot.position,foot.heading);
+  if(early)peds.dismountedShooter(shooter,foot);
+  expect(peds.damageSourceHandle(shooter)).toBe(handle);
+  peds.delete(handle);
+  expect(peds.damageSourceHandle(shooter)).toBeUndefined();
+ });
+ test('a reference follows the current body without replaying state or taking over its voice',()=>{
+  const {pool:peds,host}=pool();
+  host.assignVoice=vi.fn();host.holdVoice=vi.fn();host.holdScan=vi.fn();
+  const untouched=[host.assignVoice,host.holdVoice,host.holdScan,vi.spyOn(host,'remove'),vi.spyOn(host,'release'),
+   vi.spyOn(host,'spawn'),vi.spyOn(host,'spawnInCar'),vi.spyOn(host,'setHealth'),vi.spyOn(host,'carried')];
+  const foot=body(1),seat=body(2),exit=body(3);
+  const handle=peds.adoptPopulationReference(foot,8,'FAM1',foot.position,foot.heading,foot.health);
+  peds.setAccuracy(handle,83);
+  expect(peds.rebindPopulationReference(handle,foot,seat,ride)).toBe(true);
+  expect(peds.entity(handle)).toBe(seat);
+  expect(peds.handleOf(foot)).toBeUndefined();
+  expect(peds.damageSourceHandle(foot)).toBe(handle);
+  expect(peds.handleOf(seat)).toBe(handle);
+  expect(peds.occupantOf(9,0)).toBe(handle);
+  expect(peds.isMissionRider(handle)).toBe(false);
+  expect(peds.protectedOccupant(9)).toBe(false);
+  expect(peds.healthOf(handle)).toBe(seat.health);
+  expect(seat.accuracy).toBe(60);
+  expect(peds.rebindPopulationReference(handle,seat,exit)).toBe(true);
+  expect(peds.rideOf(handle)).toBeUndefined();
+  expect(peds.passengersOf(9)).toBe(0);
+  expect(peds.handleOf(seat)).toBeUndefined();
+  expect(peds.handleOf(exit)).toBe(handle);
+  expect(peds.positionOf(handle)).toEqual(exit.position);
+  expect(peds.modelOf(handle)).toBe('FAM1');
+  expect(peds.forgetPopulationReference(handle,seat)).toBe(false);
+  expect(peds.rebindPopulationReference(handle,seat,foot)).toBe(false);
+  expect(peds.entity(handle)).toBe(exit);
+  expect(peds.count).toBe(1);
+  for(const call of untouched)expect(call).not.toHaveBeenCalled();
+ });
+ test('a first lookup in a seat can be repeated and forgotten without disposing of the rider',()=>{
+  const {pool:peds,host}=pool();
+  const remove=vi.spyOn(host,'remove');
+  host.assignVoice=vi.fn();
+  const seat=body(1);
+  const lookup=()=>peds.adoptPopulationReference(seat,8,'FAM1',seat.position,seat.heading,seat.health,ride);
+  const handle=lookup();
+  expect(handle).toBeGreaterThan(0);
+  expect(lookup()).toBe(handle);
+  expect(peds.ridersOf(9)).toEqual([handle]);
+  expect(peds.protectedOccupant(9)).toBe(false);
+  expect(peds.forgetPopulationReference(handle,seat)).toBe(true);
+  expect(peds.handleOf(seat)).toBeUndefined();
+  expect(peds.occupantOf(9,0)).toBeUndefined();
+  expect(peds.rebindPopulationReference(handle,seat,body(2))).toBe(false);
+  expect(peds.count).toBe(0);
+  expect(remove).not.toHaveBeenCalled();
+  expect(host.assignVoice).not.toHaveBeenCalled();
+ });
+ test('recruitment can transfer a released walker on boarding, then mission adoption takes back ownership',async()=>{
+  const {pool:peds,settle,host}=pool();
+  const handle=peds.create(8,'FAM1',{x:1,y:2,z:3});
+  await settle();
+  const foot=peds.entity(handle)!,seat=body(2),exit=body(3);
+  expect(peds.rebindPopulationReference(handle,foot,seat,ride)).toBe(false);
+  expect(peds.releaseToPopulation(handle)).toBe(true);
+  expect(peds.rebindPopulationReference(handle,foot,exit)).toBe(false);
+  expect(peds.rebindPopulationReference(handle,foot,seat,ride)).toBe(true);
+  expect(peds.protectedOccupant(9)).toBe(false);
+  expect(peds.rebindPopulationReference(handle,seat,exit)).toBe(true);
+  expect(peds.adopt(exit,8,'FAM1',exit.position,exit.heading)).toBe(handle);
+  expect(peds.isMissionRider(handle)).toBe(true);
+  expect(peds.forgetPopulationReference(handle,exit)).toBe(false);
+  expect(peds.rebindPopulationReference(handle,exit,seat,ride)).toBe(false);
+  const release=vi.spyOn(host,'release');
+  expect(peds.releaseToPopulation(handle)).toBe(true);
+  expect(release).toHaveBeenCalledWith(exit,false);
+ });
+ test('GET_DRIVER_OF_CAR cannot promote or transfer a borrowed driver during exit',()=>{
+  const {pool:peds}=pool();
+  const driver=body(1);
+  const handle=peds.borrowDriver(driver,8,'FAM1',7);
+  peds.releaseToPopulation(handle);
+  expect(peds.borrowDriver(driver,8,'FAM1',7)).toBe(handle);
+  expect(peds.isMissionRider(handle)).toBe(false);
+  expect(peds.rebindPopulationReference(handle,driver,body(2),ride)).toBe(false);
+  peds.beginPopulationExit(handle);
+  expect(peds.rebindPopulationReference(handle,driver,body(2),ride)).toBe(false);
+  expect(peds.entity(handle)).toBe(driver);
+ });
+ test('a script warp supersedes a street reference and owns the pending and settled seat',async()=>{
+  const {pool:peds,settle}=pool();
+  const foot=body(1);
+  const handle=peds.adoptPopulationReference(foot,8,'FAM1',foot.position,foot.heading);
+  peds.warpIntoCar(handle,7,1);
+  expect(peds.rebindPopulationReference(handle,foot,body(2),ride)).toBe(false);
+  await settle();
+  const seated=peds.entity(handle)!;
+  expect(peds.rebindPopulationReference(handle,seated,body(2),ride)).toBe(false);
+  expect(peds.forgetPopulationReference(handle,seated)).toBe(false);
+  expect(peds.occupantOf(7,1)).toBe(handle);
+ });
+ test('a pending seat, mission ped or released script rider cannot be claimed by a street lookup',async()=>{
+  const {pool:peds,settle}=pool();
+  const foot=body(1),seat=body(2);
+  const handle=peds.adoptPopulationReference(foot,8,'FAM1',foot.position,foot.heading);
+  const mission=peds.createInCar(8,'FAM2',9,0);
+  expect(peds.rebindPopulationReference(handle,foot,seat,ride)).toBe(false);
+  expect(peds.adoptPopulationReference(seat,8,'FAM1',seat.position,seat.heading,seat.health,ride)).toBe(-1);
+  await settle();
+  const occupant=peds.entity(mission)!;
+  expect(peds.adoptPopulationReference(occupant,8,'FAM2',occupant.position,occupant.heading)).toBe(-1);
+  expect(peds.rebindPopulationReference(handle,foot,occupant)).toBe(false);
+  expect(peds.forgetPopulationReference(mission,occupant)).toBe(false);
+  peds.releaseToPopulation(mission);
+  expect(peds.rebindPopulationReference(mission,occupant,seat)).toBe(false);
+  expect(peds.rebindPopulationReference(mission,occupant,seat,{vehicle:8,seat:1})).toBe(false);
+  expect(peds.occupantOf(9,0)).toBe(mission);
+  expect(peds.handleOf(foot)).toBe(handle);
+  expect(peds.rideOf(handle)).toBeUndefined();
+  expect(peds.count).toBe(2);
+ });
+});
+
+describe('ped scanner references across a scripted body change',()=>{
+ async function boarding(){
+  const options={fails:false};
+  const {pool:peds,host,settle,spawned}=pool(options);
+  const ref:{body?:FakePed}={};
+  const cancel=vi.fn(),events:string[]=[];
+  host.carried=ped=>{
+   events.push('read');
+   return ref.body===ped?ref:undefined;
+  };
+  host.holdScan=ped=>{
+   events.push('hold');
+   if(ref.body!==ped||!ped.alive)return;
+   ref.body=undefined;
+   return cancel;
+  };
+  host.remove=ped=>{events.push('remove');ped.alive=false;};
+  host.carry=(ped,kept)=>{
+   events.push('carry');
+   if(kept===ref)ref.body=ped;
+  };
+  const handle=peds.create(8,'FAM1',{x:1,y:2,z:3});
+  await settle();
+  ref.body=peds.entity(handle);
+  peds.warpIntoCar(handle,9,0);
+  expect(events).toEqual(['read','hold','remove']);
+  expect(ref.body).toBeUndefined();
+  return {peds,host,settle,spawned,options,handle,ref,cancel,events};
+ }
+ test('a silent walker retains the same reference in the seat and back on foot',async()=>{
+  const {peds,handle,settle,spawned,ref,cancel}=await boarding();
+  await settle();
+  expect(ref.body).toBe(spawned[1]);
+  peds.detachFromCar(handle,{x:2,y:3,z:4});
+  expect(ref.body).toBeUndefined();
+  await settle();
+  expect(ref.body).toBe(spawned[2]);
+  peds.delete(handle);
+  expect(cancel).not.toHaveBeenCalled();
+ });
+ test('a failed superseded seat cannot clear the reference while the new attachment loads',async()=>{
+  const {peds,handle,settle,spawned,options,ref,cancel,events}=await boarding();
+  options.fails=true;
+  const stale=settle();
+  peds.attachToCar(handle,10,{x:2,y:3,z:4});
+  options.fails=false;
+  await stale;
+  expect(cancel).not.toHaveBeenCalled();
+  await settle();
+  expect(ref.body).toBe(spawned[1]);
+  expect(events).toEqual(['read','hold','remove','carry']);
+  expect(cancel).not.toHaveBeenCalled();
+ });
+ test('deleting the handle cancels immediately and rejects the late rider',async()=>{
+  const {peds,handle,settle,spawned,ref,cancel}=await boarding();
+  peds.delete(handle);
+  expect(cancel).toHaveBeenCalledTimes(1);
+  await settle();await Promise.resolve();
+  expect(spawned[1].alive).toBe(false);
+  expect(ref.body).toBeUndefined();
+  expect(cancel).toHaveBeenCalledTimes(1);
+ });
+ test('a superseded seat is discarded and failure of the last swap cancels exactly once',async()=>{
+  const {peds,handle,settle,spawned,options,ref,cancel}=await boarding();
+  const stale=settle();
+  peds.warpIntoCar(handle,10,0);
+  options.fails=true;
+  await stale;
+  expect(spawned[1].alive).toBe(false);
+  expect(cancel).not.toHaveBeenCalled();
+  await settle();await Promise.resolve();
+  expect(ref.body).toBeUndefined();
+  expect(cancel).toHaveBeenCalledTimes(1);
+  peds.delete(handle);
+  expect(cancel).toHaveBeenCalledTimes(1);
+ });
+ test.each(['releaseToPopulation','markNoLongerNeeded'] as const)('%s before arrival leaves the scan with the released rider',async release=>{
+  const {peds,handle,settle,spawned,ref,cancel}=await boarding();
+  peds[release](handle);
+  expect(cancel).not.toHaveBeenCalled();
+  await settle();await Promise.resolve();
+  expect(ref.body).toBe(spawned[1]);
+  expect(ref.body?.scripted).toBe(false);
+  expect(cancel).not.toHaveBeenCalled();
+ });
+ test('a failed spawn still cancels after the script gives up its handle',async()=>{
+  const {peds,handle,settle,options,cancel}=await boarding();
+  peds.markNoLongerNeeded(handle);
+  options.fails=true;
+  await settle();await Promise.resolve();
+  expect(cancel).toHaveBeenCalledTimes(1);
+ });
+ test('a rejected walker load cancels both held speech and the scan reference',async()=>{
+  const {peds,host,handle,settle,cancel}=await boarding();
+  await settle();
+  const stopVoice=vi.fn();
+  host.holdVoice=()=>stopVoice;
+  host.spawn=async()=>{throw new Error('model unavailable');};
+  peds.detachFromCar(handle,{x:2,y:3,z:4});
+  await vi.waitFor(()=>expect(cancel).toHaveBeenCalledTimes(1));
+  expect(stopVoice).toHaveBeenCalledTimes(1);
+  peds.delete(handle);
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(stopVoice).toHaveBeenCalledTimes(1);
+ });
+});
+
+describe('a pending line when a script rebuilds the speaker',()=>{
+ async function speakingRider(){
+  const options={fails:false};
+  const {pool:peds,host,spawned,settle}=pool(options);
+  // Only the current owner can pass the line on, and only before its body is removed.
+  let owner:object|undefined;
+  const cancel=vi.fn(()=>{owner=undefined;});
+  const assign=vi.fn((ped:FakePed,identity:object)=>{if(owner===identity)owner=ped;});
+  host.assignVoice=assign;
+  host.holdVoice=(ped,identity)=>{
+   if(owner!==ped||!ped.alive)return;
+   owner=identity;
+   return cancel;
+  };
+  const handle=peds.createInCar(8,'FAM1',9,0);
+  await settle();
+  owner=peds.entity(handle)!;
+  const identity=assign.mock.calls[0][1];
+  assign.mockClear();
+  peds.detachFromCar(handle,{x:1,y:2,z:3});
+  expect(owner).toBe(identity);
+  expect(spawned[0].alive).toBe(false);
+  return {peds,handle,settle,spawned,options,identity,owner:()=>owner,assign,cancel};
+ }
+ test('the same line moves from the rider to the walker and back',async()=>{
+  const {peds,handle,settle,spawned,identity,owner,cancel}=await speakingRider();
+  await settle();
+  expect(owner()).toBe(spawned[1]);
+  peds.warpIntoCar(handle,10,0);
+  expect(owner()).toBe(identity);
+  await settle();
+  expect(owner()).toBe(spawned[2]);
+  peds.delete(handle);
+  expect(cancel).not.toHaveBeenCalled();
+ });
+ test('a superseded walker arriving last never takes the new rider’s voice',async()=>{
+  const {peds,handle,settle,spawned,owner,assign,cancel}=await speakingRider();
+  peds.warpIntoCar(handle,10,0);
+  await settle(true);
+  expect(peds.entity(handle)).toBe(spawned[1]);
+  expect(spawned[2].alive).toBe(false);
+  expect(assign).toHaveBeenCalledTimes(1);
+  expect(owner()).toBe(spawned[1]);
+  expect(cancel).not.toHaveBeenCalled();
+ });
+ test('a superseded spawn failing before the new rider arrives leaves the line pending',async()=>{
+  const {peds,handle,settle,options,identity,owner,cancel}=await speakingRider();
+  options.fails=true;
+  const stale=settle(); // Finish streaming but replace the body before its promise runs.
+  peds.warpIntoCar(handle,10,0);
+  options.fails=false;
+  await stale;
+  expect(owner()).toBe(identity);
+  await settle();
+  expect(owner()).toBe(peds.entity(handle));
+  expect(cancel).not.toHaveBeenCalled();
+ });
+ test.each(['walker','new rider'])('a failed %s replacement cancels once even if the handle is then deleted',async which=>{
+  const {peds,handle,settle,options,owner,cancel}=await speakingRider();
+  if(which==='new rider')peds.warpIntoCar(handle,10,0);
+  options.fails=true;
+  await settle();await Promise.resolve();
+  expect(peds.exists(handle)).toBe(false);
+  expect(owner()).toBeUndefined();
+  expect(cancel).toHaveBeenCalledTimes(1);
+  peds.delete(handle);
+  expect(cancel).toHaveBeenCalledTimes(1);
+ });
+ test('deleting the handle cancels immediately and a late body cannot reclaim the line',async()=>{
+  const {peds,handle,settle,spawned,assign,cancel}=await speakingRider();
+  peds.delete(handle);
+  expect(cancel).toHaveBeenCalledTimes(1);
+  await settle();await Promise.resolve();
+  expect(spawned[1].alive).toBe(false);
+  expect(assign).not.toHaveBeenCalled();
+  expect(cancel).toHaveBeenCalledTimes(1);
+ });
+});
 
 describe('the peds a script creates before the browser can load them',()=>{
  test('driver changes follow script order when two bodies finish loading in reverse order',async()=>{
@@ -395,7 +761,7 @@ describe('the peds a script creates before the browser can load them',()=>{
   expect(peds.entity(h)?.weapon).toEqual({type:32,ammo:4});
  });
 
- test('the first attachment saves live ammunition and later attachments retain that original selection',async()=>{
+ test('the first attachment saves live ammunition and later attachments retain that original slot',async()=>{
   const {pool:peds,settle}=pool(),h=peds.create(4,'MALE01',{x:0,y:0,z:0}),offset={x:0,y:0,z:1};
   await settle();
   peds.setWeapon(h,29,50);
@@ -406,7 +772,7 @@ describe('the peds a script creates before the browser can load them',()=>{
   peds.attachToCar(h,1024,offset,2,30);await settle();
   expect(peds.entity(h)?.weapon).toEqual({type:30,ammo:30000});
   peds.detachFromCar(h,offset);await settle();
-  expect(peds.entity(h)?.weapon).toEqual({type:29,ammo:11});
+  expect(peds.entity(h)?.weapon).toEqual({type:28,ammo:11});
  });
 
  test('unarmed, holstered and pending weapon changes survive attachment and release',async()=>{
@@ -427,6 +793,83 @@ describe('the peds a script creates before the browser can load them',()=>{
   expect(peds.entity(h)?.weapon).toBeUndefined();
   peds.detachFromCar(h,offset);await settle();
   expect(peds.entity(h)?.weapon).toEqual({type:29,ammo:81000});
+ });
+
+ test('vehicle → object → vehicle keeps the first weapon, native heading and ped identity',async()=>{
+  const {pool:peds,host,settle}=pool(),offset={x:0,y:0,z:1};
+  const h=peds.create(4,'MALE01',offset),origin={x:5,y:6,z:9};
+  await settle();
+  const spawn=vi.spyOn(host,'spawnOnCar'),initial=peds.entity(h)!;
+  initial.heading=223;initial.weapon={type:22,ammo:13};initial.health=71;initial.armour=34;
+  peds.attachToCar(h,8,offset,1,28,.5);await settle();
+  expect(spawn).toHaveBeenCalledWith(4,'MALE01',8,offset,1,.5,223);
+  const rider=peds.entity(h)!,freeze=vi.fn();
+  expect(peds.attachToObject(h,origin,51,30,freeze)).toBe(true);
+  expect(peds.rideOf(h)).toBeUndefined();
+  expect(peds.positionOf(h)).toEqual(origin);
+  expect(peds.headingOf(h)).toBe(51);
+  expect(freeze).not.toHaveBeenCalled();
+  await settle();
+  const foot=peds.entity(h)!;
+  expect(rider.alive).toBe(false);
+  expect(freeze).toHaveBeenCalledWith(foot);
+  expect(foot).toMatchObject({position:{x:5,y:6,z:8},heading:51,weapon:{type:30,ammo:30000},health:71,armour:34});
+  peds.attachToCar(h,9,offset,0,31);await settle();
+  expect(spawn).toHaveBeenLastCalledWith(4,'MALE01',9,offset,0,undefined,51);
+  expect(peds.entity(h)?.weapon).toEqual({type:31,ammo:60000});
+  peds.detachFromCar(h,offset);await settle();
+  expect(peds.entity(h)).toMatchObject({weapon:{type:22,ammo:13},health:71,armour:34});
+ });
+
+ test('a foot attachment keeps its existing body and restores its unarmed selection after switching parents',async()=>{
+  const {pool:peds,settle}=pool(),p={x:0,y:0,z:3},h=peds.create(4,'MALE01',p);
+  await settle();
+  const actor=peds.entity(h)!,ready=vi.fn();
+  expect(peds.attachToObject(h,p,92,28,ready)).toBe(true);
+  expect(ready).toHaveBeenCalledWith(actor);
+  expect(actor).toMatchObject({position:{x:0,y:0,z:2},heading:92,weapon:{type:28,ammo:30000}});
+  peds.attachToCar(h,8,p,2,29);
+  peds.attachToObject(h,p,93,30,ready);
+  await settle(true);
+  const final=peds.entity(h)!;
+  expect(ready).toHaveBeenCalledTimes(2);
+  expect(final).toMatchObject({heading:93,weapon:{type:30,ammo:30000}});
+  const unfreeze=vi.fn();
+  peds.detachFromObject(h,unfreeze);
+  expect(unfreeze).toHaveBeenCalledWith(final);
+  expect(final.weapon).toBeUndefined();
+  expect(peds.stowedForType(h,30)?.ammo).toBe(0);
+ });
+
+ test('a superseded object spawn cannot freeze the next rider or overwrite the saved pistol',async()=>{
+  const {pool:peds,settle}=pool(),p={x:1,y:2,z:3},h=peds.create(4,'MALE01',p);
+  await settle();
+  peds.entity(h)!.weapon={type:22,ammo:16};
+  peds.attachToCar(h,8,p,1,29);await settle();
+  const pending=vi.fn();
+  peds.attachToObject(h,p,45,0,pending);
+  peds.attachToCar(h,9,p,1,30);
+  await settle(true);
+  expect(pending).not.toHaveBeenCalled();
+  expect(peds.rideOf(h)?.vehicle).toBe(9);
+  peds.detachFromCar(h,p);await settle();
+  expect(peds.entity(h)?.weapon).toEqual({type:22,ammo:16});
+ });
+
+ test('a same-tick heading limit applies to the pending attachment only',async()=>{
+  const {pool:peds,host,settle}=pool(),p={x:0,y:0,z:0},h=peds.create(4,'MALE01',p);
+  host.setAttachedHeadingLimit=vi.fn();
+  await settle();
+  peds.attachToCar(h,8,p,0,0);
+  peds.setAttachedHeadingLimit(h,2,1.25);
+  expect(host.setAttachedHeadingLimit).not.toHaveBeenCalled();
+  await settle();
+  expect(host.setAttachedHeadingLimit).toHaveBeenCalledWith(peds.entity(h),2,1.25);
+  peds.attachToCar(h,9,p,0,0);
+  peds.setAttachedHeadingLimit(h,3,.5);
+  peds.detachFromCar(h,p);await settle(true);
+  peds.setAttachedHeadingLimit(h,1,0);
+  expect(host.setAttachedHeadingLimit).toHaveBeenCalledTimes(1);
  });
 
  test('a ped attached to a car hangs from it, and letting go puts it back on the ground',async()=>{
@@ -457,7 +900,47 @@ describe('the peds a script creates before the browser can load them',()=>{
 });
 
 describe('the seats a script’s peds sit in',()=>{
- test('a seat is taken by a live ped riding in it, not by one on the roof or one that died',async()=>{
+ test('blocked named and random passengers ride without claiming a seat, even while loading',async()=>{
+  const {pool:peds,settle}=pool();
+  const driver=peds.createInCar(4,'MALE01',7,'driver'),seated=peds.createRandomInCar(7,0);
+  const blocked=peds.createInCar(8,'FAM1',7,-1),random=peds.createRandomInCar(7,-1);
+  peds.createOnCar(4,'MALE01',7,{x:0,y:0,z:1});
+  const checkRiders=()=>{
+   expect(peds.ridersOf(7)).toEqual([driver,seated,blocked,random]);
+   expect(peds.occupantsOf(7)).toEqual([driver,seated]);
+   expect(peds.driverOf(7)).toBe(driver);
+   expect(peds.occupantOf(7,0)).toBe(seated);
+   expect(peds.passengersOf(7)).toBe(1);
+   expect(peds.seatTaken(7,-1)).toBe(false);
+   expect(peds.occupantOf(7,-1)).toBeUndefined();
+   for(const handle of [blocked,random])expect(peds.rideOf(handle)).toEqual({vehicle:7,seat:-1});
+  };
+  checkRiders();
+  peds.setHealth(blocked,65);
+  await settle(true);
+  checkRiders();
+  expect(peds.entity(blocked)?.health).toBe(65);
+  expect(peds.entity(random)?.alive).toBe(true);
+  peds.delete(seated);
+  expect(peds.passengersOf(7)).toBe(0);
+  expect(peds.seatTaken(7,0)).toBe(false);
+  peds.detachFromCar(blocked,{x:1,y:2,z:3});
+  peds.delete(random);
+  await settle();
+  expect(peds.rideOf(blocked)).toBeUndefined();
+  expect(peds.healthOf(blocked)).toBe(65);
+  expect(peds.exists(random)).toBe(false);
+  expect(peds.ridersOf(7)).toEqual([driver]);
+ });
+ test('CanBeDeleted only checks physical seats when a passenger has no slot',async()=>{
+  const {pool:peds,settle}=pool();
+  const blocked=peds.createInCar(8,'FAM1',7,-1);
+  await settle();
+  expect(peds.ridersOf(7)).toEqual([blocked]);
+  expect(peds.occupantsOf(7)).toEqual([]);
+  expect(peds.protectedOccupant(7,()=>true)).toBe(false);
+ });
+ test('a seat holds its rider through death until removal and ignores roof attachments',async()=>{
   const {pool:peds,settle}=pool();
   const rider=peds.createInCar(4,'MALE01',7,0);
   peds.createInCar(4,'MALE01',7,'driver');
@@ -465,12 +948,16 @@ describe('the seats a script’s peds sit in',()=>{
   await settle();
   expect(peds.seatTaken(7,0)).toBe(true);expect(peds.seatTaken(7,'driver')).toBe(true);
   expect(peds.seatTaken(7,1)).toBe(false);expect(peds.seatTaken(8,0)).toBe(false);
-  peds.kill(rider);expect(peds.seatTaken(7,0)).toBe(false);
+  peds.kill(rider);expect(peds.seatTaken(7,0)).toBe(true);
+  expect(peds.passengersOf(7)).toBe(1);
+  expect(peds.occupantsOf(7)).not.toContain(rider);
+  peds.detachFromCar(rider,{x:0,y:0,z:0});
+  expect(peds.seatTaken(7,0)).toBe(false);expect(peds.passengersOf(7)).toBe(0);
  });
 });
 
 describe('the driver and the armour of a script’s peds',()=>{
- test('the driver is the live ped in the driving seat; armour starts at nothing and is kept',async()=>{
+ test('the driver pointer and armour survive death until the driver is removed',async()=>{
   const {pool:peds,settle}=pool();
   peds.createInCar(4,'MALE01',7,0);
   expect(peds.driverOf(7)).toBeUndefined();
@@ -478,7 +965,12 @@ describe('the driver and the armour of a script’s peds',()=>{
   await settle();
   expect(peds.driverOf(7)).toBe(driver);expect(peds.driverOf(8)).toBeUndefined();
   expect(peds.armourOf(driver)).toBe(0);peds.setArmour(driver,40);expect(peds.armourOf(driver)).toBe(40);
-  peds.kill(driver);expect(peds.driverOf(7)).toBeUndefined();
+  peds.kill(driver);expect(peds.driverOf(7)).toBe(driver);
+  peds.detachFromCar(driver,{x:0,y:0,z:0});
+  expect(peds.driverOf(7)).toBeUndefined();
+  await settle();
+  expect(peds.isDead(driver)).toBe(true);
+  expect(peds.armourOf(driver)).toBe(40);
  });
 });
 

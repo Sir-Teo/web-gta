@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 
-test('a cop drags CJ out of his car onto the ground and busts him there',async({page})=>{
+test('CJ gets up directly after a pullout and a separate fall can still lead to arrest',async({page})=>{
  test.setTimeout(150000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);
  const state=()=>page.evaluate(()=>(window as any).__game.state());
@@ -21,16 +21,29 @@ test('a cop drags CJ out of his car onto the ground and busts him there',async({
   return {started,phase:s.carEntry.phase,occupied:s.nativeCar.occupied};
  });
  expect(protectedAttempt).toEqual({started:false,phase:'seated',occupied:true});
- await page.evaluate(()=>(window as any).__game.setWantedLevel(2));
- // A cop beside the driver's door, with his pistol drawn at two stars.
- const car=(await state()).nativeCar.position;
- expect(await page.evaluate(({x,y,z})=>(window as any).__game.placeCop(x-3,y-.7,z),car)).toBe(true);
- await page.waitForTimeout(500);
- expect(await page.evaluate(()=>(window as any).__game.dragPlayerOut())).toBe(true);
- // CAR_jackedLHS plays through the door, then CJ lies on the ground on foot.
- await expect.poll(async()=>(await state()).carEntry.phase??null,{timeout:3000}).toBe('draggedOut');
- await expect.poll(async()=>(await state()).nativeCar.occupied,{timeout:8000}).toBe(false);
- // CTaskComplexArrestPed: a falling suspect within 3 units of a cop is arrested.
+ // Observe the actual handoff before a nearby officer can cause a separate fall.
+ const recovery=await page.evaluate(async()=>{
+  const g=(window as any).__game,car=g.carEntry(),frame=()=>new Promise(requestAnimationFrame);
+  if(!g.dragPlayerOut()||car.phase!=='draggedOut')throw Error('Expected a driver pullout');
+  const end=g.gameTimeMs()+7000;
+  while(car.phase==='draggedOut'&&g.gameTimeMs()<end)await frame();
+  const first={occupied:g.state().nativeCar.occupied,down:g.sim.knockdown,lie:g.sim.knockdownLie,
+   fall:g.sim.playerSimpleFall,arrested:g.state().wanted.arrested};
+  while(g.sim.knockdown>0&&g.gameTimeMs()<end)await frame();
+  return {...first,recovered:g.sim.knockdown===0};
+ });
+ console.log('driver recovery',JSON.stringify(recovery));
+ expect(recovery).toMatchObject({occupied:false,fall:false,lie:0,arrested:false,recovered:true});
+ expect(recovery.down).toBeGreaterThan(0);
+ // TASK_FALL_AND_GET_UP now gives the officer a real SimpleFall to act on.
+ expect(await page.evaluate(async()=>{
+  const g=(window as any).__game,w=g.missionForProfiling().runtime.world;
+  const {x,y,z}=g.sim.player.position;
+  g.setWantedLevel(2);
+  if(!await g.placeCop(x-1.5,y+.05,z))return false;
+  w.givePedScriptedTask(1,{kind:'fallAndGetUp',direction:2,time:1000},0x05bb);
+  return true;
+ })).toBe(true);
  await expect.poll(async()=>(await state()).wanted.arrested,{timeout:8000}).toBe(true);
  await expect(page.locator('.white-middle-message')).toHaveText('busted');
  expect(errors).toEqual([]);

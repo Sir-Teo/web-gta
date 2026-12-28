@@ -1,22 +1,25 @@
+import {canLeanOut,driveByRayOrigin,passengerCameraPoint,type PassengerCamera,type DriveByFace} from '../simulation/passengerDriveBy';
 import {hunterGunOrigin,vehicleGunReady,type HunterGunMatrix} from '../simulation/nativeHunterGun';
 import {nativeMatrixOf} from '../simulation/recordingBody';
+import {isVehicleCollisionPart} from '../simulation/nativeVehicleBody';
+import type {VehicleVisibility} from '../simulation/vehicleVisibility';
 import {nativeBikeShot,type BikeShotInput} from './nativeBikeShot';
 import {driveByAutoAim,type DriveByAimTarget} from './nativeDriveByAim';
 import {NativeFixedMachineGuns,aimFixedMachineGun,type FixedGunAimTarget} from '../simulation/nativeFixedMachineGuns';
 import {planeGunPosition} from '../simulation/nativePlaneGunPosition';
 import {PLANE_GUN_SHAKE,ROCKET_SHAKE} from '../engine/nativePadShakes';
-import {THROW_START_CLIP,THROW_CLIP,THROW_UP_CLIP,THROW_START_BLEND,THROW_BLEND,THROW_FORCE_PER_COUNTER,throwClip,throwFireTime,throwFiresNow,throwButtonCounter,type ThrowClip} from './nativeThrowProjectile';
+import {THROW_START_CLIP,THROW_CLIP,THROW_SECONDS,npcThrowForce,THROW_START_BLEND,THROW_BLEND,THROW_FORCE_PER_COUNTER,throwClip,throwFireTime,throwFiresNow,throwButtonCounter,type ThrowClip} from './nativeThrowProjectile';
 import {Vector3,Quaternion} from 'three';
 import {pedPieceAt,pedSphereHit,type PedHitSphere} from '../combat/nativePedHitSpheres';
 import {BE_HIT_BLEND_RATE,PED_PIECE} from '../combat/nativeDamageAnim';
-import {policeDontCareAboutPedType,sameNonCivilianPedType,type Acquainted} from '../ped/nativeAcquaintance';
+import {nativePedType,policeDontCareAboutPedType,sameNonCivilianPedType,type Acquainted} from '../ped/nativeAcquaintance';
 import {OCCUPANT_HEAD_LIFT,occupantHeadHit,type SeatedShot} from '../vehicle/nativeDieInCar';
 import {isInstantHitGun} from '../ped/bulletProofs';
 import {pedCanBeTargettedVehicleWise} from '../ped/nativeVehicleTargeting';
-import type {AimCandidate} from '../input/aimAssist';
+import {inAimRange,type AimCandidate} from '../input/aimAssist';
 /** What a seated target rides, by its body: a car, or a script's boat or aircraft (CheckForShootingVehicleOccupant
  * asks only that the line's first hit be a vehicle). */
-export interface SeatedVehicle {car:{body:{handle:number;translation():Vec3;rotation():{x:number;y:number;z:number;w:number}}};pedTargetable?:boolean;occupied?:boolean;disposed?:boolean;wrecked?:boolean;driverDead?:boolean}
+export interface SeatedVehicle {car:{body:{handle:number;translation():Vec3;rotation():{x:number;y:number;z:number;w:number}}};pedTargetable?:boolean;occupied?:boolean;disposed?:boolean;wrecked?:boolean;driverDead?:boolean;train?:boolean}
 /** A seated NPC a bullet can reach: its vehicle, seat index and seat local (native vehicle space). */
 export interface SeatedTarget<V extends SeatedVehicle=import('../simulation/WorldCar').WorldCar> {car:V;seat:number;local:Vec3;kind:'traffic'|'motorcyclist'|'police'|'driveby'|'emergency'|'script'|'passenger';
  /** SetPedPositionInCar's turn relative to the vehicle, used until the rendered head node is ready. */
@@ -24,10 +27,11 @@ export interface SeatedTarget<V extends SeatedVehicle=import('../simulation/Worl
  /** A script's ped in its seat: the host's own record of it. */
  rider?:unknown;
  /** Automatic targeting and bullet eligibility are separate pedestrian flags. */
- bike?:boolean;testForShotInVehicle?:boolean;crew?:boolean;neverTargeted?:boolean;canBeShot?:boolean;
+ pedSlot?:number;bike?:boolean;testForShotInVehicle?:boolean;crew?:boolean;neverTargeted?:boolean;canBeShot?:boolean;hidden?:boolean;targetPriority?:boolean;
  /** Its head node in the world (renderer axes), where its view is drawn; else it is taken to be SEATED_HEAD_OFFSET from
   * the seat point. */
  head?:Vec3;
+ neck?:Vec3;
  /** CWorld's direct rider collision, sampled lazily from the drawn native skeleton. */
  hitSpheres?:()=>readonly PedHitSphere[]|undefined;
  hitOrigin?:()=>Vec3|undefined;
@@ -38,6 +42,7 @@ export interface SeatedTarget<V extends SeatedVehicle=import('../simulation/Worl
 /** A ped attached to the carrier, but not in its driver or passenger list. */
 export interface AttachedTarget extends Omit<SeatedTarget<SeatedVehicle>,'seat'|'local'|'kind'|'headingOffset'|'head'|'bike'|'canBeShot'>{
  kind:'attached';attachmentId:number;rider:object;
+ aimOrigin?:Vec3;attachedToBike?:boolean;
  hitBounds:SkinnedPedBulletTarget['bounds'];
  hitSpheres:()=>readonly PedHitSphere[]|undefined;
 }
@@ -67,11 +72,12 @@ import {PED_ORIGIN_HEIGHT} from '../simulation/nativeSwim';
 import {MISSION_PLANE_ATTACK_PLAYER,MISSION_PLANE_ATTACK_PLAYER_POLICE,MISSION_PLANE_DOG_FIGHT_PLAYER} from '../simulation/nativePlaneAI';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {WeaponInventory} from './Inventory';
+import {armedTaskDistanceSq} from '../simulation/nativeArmedTaskAction';
 import {THROWN_KINDS,weaponById,type WeaponDefinition} from './catalog';
 import {WEAPON_FLAG,hasWeaponFlag,nativeAimOffset,nativeWeaponInfo,nativeWeaponRadiusOnScreen,type NativeWeaponData,type NativeWeaponInfo} from './weaponData';
 import type {Simulation} from '../simulation/Simulation';
-import type {WorldPedestrians} from '../simulation/WorldPedestrians';
-import type {WorldFleet} from '../simulation/WorldFleet';
+import type {WorldPedestrians,Pedestrian} from '../simulation/WorldPedestrians';
+import type {FleetVehicle,WorldFleet} from '../simulation/WorldFleet';
 import type {Vec3} from '../core/math';
 import {bulletTyreHit,pushShotVehicle} from './bulletVehicle';
 import {HeatSeekLock,pickHeatSeekTarget,evaluateHeatSeekTarget,type HeatSeekCandidate} from './nativeHeatSeeker';
@@ -85,11 +91,13 @@ import {bulletLine} from './bulletLine';
 import {pedBulletBoxHit,type PedBulletIntersection,type SkinnedPedBulletTarget} from './skinnedPedBulletLine';
 import {EXPLOSION,NativeExplosionSlots,explosionDirection,explosionFalloff,explosionOnPed,explosionOnVehicle,explosionParams,type ExplosionParams} from '../combat/nativeExplosion';
 import type {MeleeSwing,NativeMeleeStage} from '../simulation/nativeMelee';
-import {launchVelocity,projectileTuning,stepProjectile,WEAPON_FLARE} from './nativeProjectile';
-import {bounceVelocity,molotovArmed,projectileAirResistance,settledElasticity,stepRocketVelocity,type SeekTarget} from './nativeProjectile';
+import {launchVelocity,projectileTuning,stepFallingVelocity,WEAPON_FLARE} from './nativeProjectile';
+import {bounceVelocity,molotovArmed,settledElasticity,stepRocketVelocity,type SeekTarget} from './nativeProjectile';
 import type {WeaponFxHost} from '../simulation/fx/WorldFx';
-import {firstPersonMode,isRocketMode,type FirstPersonMode} from './nativeFirstPerson';
-/** CProjectileInfo launch helpers shared by player and aircraft fire. */
+import {firstPersonMode,firstPersonHitWithinRange,isRocketMode,usesTargetingButton,type FirstPersonMode} from './nativeFirstPerson';
+import {gameFrameUseGun,stepNativeUseGun,stepNativeUseGunAim} from './nativeUseGunStep';
+import {areaWeaponAim,type AreaAimOptions} from './nativeAreaAim';
+import {GUN_FLASH_START,stepGunFlash} from './nativeGunFlash';
 /** How far the player's aimed rounds carry. AUTHORED: weapon.dat's range (30 to 45 units for the pistols and SMGs)
  * ended the crosshair's line and the round short of a target across a street, so a man plainly under the crosshair
  * could not be hit, and the line from the muzzle was drawn to the crosshair's point at that range rather than to the
@@ -97,12 +105,9 @@ import {firstPersonMode,isRocketMode,type FirstPersonMode} from './nativeFirstPe
  * keep their own short range, and the AI keeps weapon.dat's. */
 export const PLAYER_AIM_REACH=120;
 export function playerAimReach(kind:string,info:{weaponRange:number}){return kind==='bullet'?Math.max(info.weaponRange,PLAYER_AIM_REACH):info.weaponRange;}
-function projectileVelocity(kind:string,direction:Vec3,force=0):Vec3{try{return launchVelocity(kind,direction,force);}catch{return add(direction,{x:0,y:0,z:0});}}
-function projectileFuse(kind:string,rocket:boolean){try{return projectileTuning(kind).fuse;}catch{return rocket?8:kind==='satchel'?Infinity:3;}}
 /** Native handheld IDs usable one-handed from a car (authored set; the gang task is not reversed). */
 /** The driver's drive-by weapons: the SMG slot's Uzi, MP5 and Tec-9, the only one RemoveWeaponWhenEnteringVehicle takes up. */
 const DRIVEBY_WEAPONS=new Set([28,29,32]);
-/** The kinds CTaskSimpleThrowProjectile throws (weapon.dat bThrow). */
 /** eExplosionType values the weapon system raises (CExplosion::AddExplosion). */
 const EXPLOSION_TYPE=EXPLOSION;
 /** How the player damaged something, for native crime reporting. */
@@ -121,22 +126,26 @@ export type DamageKind='melee'|'bullet'|'explosion'|'fire'|'spray';
 export interface PedestrianVictim {id:number;officer:boolean;pedType?:string}
 export type ShotCreator='ped'|'vehicle'|'remote';
 export interface WeaponEffect {id:number;kind:'tracer'|'impact'|'explosion'|'flame'|'gas'|'spray'|'extinguisher';from:Vec3;to:Vec3;life:number;radius:number;}
-export interface Projectile {id:number;weapon:number;position:Vec3;velocity:Vec3;fuse:number;stuck:boolean;target?:number;owner?:number;
+export interface Projectile {id:number;slot?:number;weapon:number;position:Vec3;velocity:Vec3;fuse:number;stuck:boolean;target?:number;owner?:number;
+ /** A scripted launcher can track a ped directly, even when that ped rides in a car. */
+ pedTarget?:boolean;
  /** The hit body's local contact point and inverse rotation at the time the charge stuck. */
  attachment?:{handle:number;offset:Vector3;inverse:Quaternion};
  rotation?:Quaternion;
  /** The launcher's crime and damage attribution, separate from the body excluded by collision tests. */
  byPlayer:boolean;
- /** A rocket's matrix forward (the way it was launched; a heat-seeker's turns with its course). */
+ /** Matrix forward for rockets and the tear gas canister's buoyancy samples. */
  forward?:Vec3;
- /** CPhysical::m_fElasticity, which Update lowers once a thrown one settles; and whether tear gas has begun. */
- elasticity?:number;gassing?:boolean;
+ /** CProjectileInfo::Update clears the FX pointer permanently on water contact. */
+ gasFxKilled?:boolean;
+ /** CPhysical::m_fElasticity, which Update lowers once a thrown one settles. */
+ elasticity?:number;
  /** The projectile type FireProjectile added, where it differs from the weapon's (an unlocked heat-seeker is a rocket). */
  kind?:string;}
 /** CBulletInfo: a sniper bullet, with the collider handles and negative occupant keys it has already hit. */
 interface SniperBullet {weapon:number;damage:number;position:Vec3;direction:Vec3;destroyAt:number;passed:Set<number>;}
+/** Numeric creators are generation-bearing ped collider handles, as in CShotInfo. */
 type FireCreator=number|'player'|'world';
-interface Hazard {byPlayer:boolean;kind:'flame'|'gas';position:Vec3;remaining:number;tick:number;radius:number;}
 /** CShotInfo: native area-effect particles for the flamethrower, spray can and extinguisher. */
 export interface AreaShot {weapon:number;origin:Vec3;velocity:Vec3;range:number;remaining:number;executed:boolean;age:number;
  /** CShotInfo::m_pCreator for a ped's shot: its collider (none for the player's). */
@@ -145,22 +154,55 @@ export interface AreaShot {weapon:number;origin:Vec3;velocity:Vec3;range:number;
  shown?:Vec3;stopped?:boolean;}
 const add=(a:Vec3,b:Vec3,s=1):Vec3=>({x:a.x+b.x*s,y:a.y+b.y*s,z:a.z+b.z*s});
 const distance=(a:Vec3,b:Vec3)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+/** DoBulletImpact (ARM64 0x6ff7e4–830) measures from the muzzle to the ped's
+ * entity origin. Square native Y first (renderer Z), then add X and height. */
+function pointBlankDamage(weapon:number,muzzle:Vec3,victim:{position:Vec3;noCriticalHits?:boolean}|BulletRiderTarget|undefined,base:number){
+ if(!victim||victim.noCriticalHits||weapon===25||weapon===27)return base;
+ const origin='position' in victim?victim.position:victim.hitOrigin?.()??(victim.kind==='attached'?undefined:seatWorldPoint(victim.car,victim.local));
+ if(!origin)return base;
+ const f=Math.fround,dx=f(f(origin.x)-f(muzzle.x)),dy=f(f(origin.y)-f(muzzle.y)),dz=f(f(origin.z)-f(muzzle.z));
+ return f(Math.sqrt(f(dy*dy+f(dx*dx+f(dz*dz)))))<1?150:base;
+}
 const normalize=(a:Vec3):Vec3=>{const l=Math.hypot(a.x,a.y,a.z)||1;return {x:a.x/l,y:a.y/l,z:a.z/l};};
+type PlayerShotLine={start:Vec3;front:Vec3;end:Vec3;muzzle?:Vec3};
+type ShotCamera={origin:Vec3;direction:Vec3};
+function spreadPoint(point:Vec3,front:Vec3,x:number,y:number){
+ const right=normalize({x:-front.z,y:0,z:front.x}),up=normalize({x:-front.y*front.x,y:front.x**2+front.z**2,z:-front.y*front.z});
+ return add(add(point,right,x),up,y);
+}
 /** Native simulation steps are 1/50 s; CShotInfo speeds are per step. */
 const NATIVE_STEP=1/50;
+// assets/models/coll/weapons.col, TearGas at 0xe0. PreCalcSetup and SimpleCalcBuoyancy
+// (0x6c6140, 0x6c6764) start at each minimum and add half the extent twice in float32.
+const GAS_RIGHT=[-.08255376666784286,.062446244060993195,.20744624733924866];
+const GAS_FORWARD=[-.10616333782672882,.03883667290210724,.1838366836309433];
+const GAS_BOTTOM=-.11485578864812851;
 /** The weapons that fire through CTaskSimpleUseGun's instant hit. */
 const GUN_KINDS:ReadonlySet<string>=new Set(['bullet','shotgun']);
 /** The port's stand-in for the gun task's end when a shot is fired without aiming: CTaskSimpleUseGun runs on while the
  * fire button is held, and the port's fire is a press per shot. */
 const GUN_TASK_LINGER_MS=300;
+// Pistol through the launchers, plus the short-loop and continuous associations.
+const usesGunMarkers=(id:number)=>id>=22&&id<=36||gameFrameUseGun(id);
 /** CShotInfo::ms_afRandTable: -0.05 to 0.045 in 0.005 steps. */
 const randTable=()=>-.05+.005*Math.floor(Math.random()*20);
+// DoBulletImpact 0x6ff35c–3c4 checks the vehicle before the hit, including a tyre hit.
+const vehicleTrainsSkill=(v:{health:number;canBeDamaged:boolean;wrecked:boolean;proofs?:{bullet:boolean}})=>
+ v.health>0&&v.canBeDamaged&&!v.wrecked&&!v.proofs?.bullet;
+const rcAircraft=(plane:WorldPlane)=>plane.modelId===464||plane.modelId===465||plane.modelId===501;
+// CVehicle::InflictDamage (Android 0x6db9a0–0x6dba04) treats RC aircraft as ordinary vehicles.
+function aircraftDestructionCrime(plane:WorldPlane){
+ if(rcAircraft(plane))return CRIME.destroyVehicle;
+ return plane.helicopter?CRIME.destroyHeli:CRIME.destroyPlane;
+}
 type PendingStrike={remaining:number;weapon:number;damage:number;move:number;stage:NativeMeleeStage}&(
  {whip:true;target?:undefined}|{whip?:false;target?:number;combo:string}
 );
 export class WeaponSystem {
  readonly inventory=new WeaponInventory();
- effects:WeaponEffect[]=[];projectiles:Projectile[]=[];hazards:Hazard[]=[];shots:AreaShot[]=[];
+ effects:WeaponEffect[]=[];projectiles:Projectile[]=[];shots:AreaShot[]=[];
+ /** WorldFx stops emission when the canister is removed or submerged. */
+ get hazards(){return this.projectiles.filter(p=>p.weapon===17&&!p.gasFxKilled);}
  vision:'nightvision'|'infrared'|null=null;parachute=false;
  /** Whether player_parachute.scm flies the parachute (MAIN runs it while CJ carries one). */
  scriptParachute:()=>boolean=()=>false;photoRequested=false;ready=true;aiming=false;
@@ -214,9 +256,12 @@ export class WeaponSystem {
  private throwState?:{clip:typeof THROW_START_CLIP|ThrowClip;elapsed:number;heldMs:number;released:boolean;fired:boolean;spentWeapon?:number;fadeAt?:number};
  /** CPad::GetWeapon this frame (the fire button held). */
  fireHeld=false;
+ /** CPed::bFiringWeapon is latched for all scripts in one game frame.
+  * Both physics steps can contribute a shot, including one after release. */
+ firingWeapon=false;
  /** CPlayerPedData::m_fAttackButtonCounter (set by the throw task at its fire frame; the gun task's growth is a stub). */
  attackButtonCounter=0;
- /** The last throw's CWeapon::Fire force (counter × 0.0375); CProjectileInfo::AddProjectile, which spends it, is a raw call. */
+ /** The last throw's CWeapon::Fire force (counter × 0.0375). */
  lastThrowForce=0;
  /** The weapon view plays the throw task's clips on the player. */
  onThrowClip?:(name:string)=>void;
@@ -250,18 +295,19 @@ export class WeaponSystem {
   * Compute3rdPersonMouseTarget is a stub, and the first ped or vehicle on the crosshair ray stands in for it. */
  lock?:{handle:number;position:Vec3};
  private lockCamera?:{origin:Vec3;direction:Vec3};
- /** CPlayerPed::GetWeaponRadiusOnScreen for the held gun: the crosshair's size and the shot's spread. */
  /** DRAW_CROSSHAIR (RYDER3's crate throwing): the aiming crosshair drawn whether or not the player aims. */
  forceCrosshair=false;
- /** SET_PHOTO_CAMERA_EFFECT (camera.scm while a homie takes CJ's picture): the held weapon's first-person crosshair,
-  * at the camera's size, whether or not he aims. It is the same CTheScripts::bDrawCrossHair DRAW_CROSSHAIR sets. */
+ /** SET_PHOTO_CAMERA_EFFECT sets bDrawCrossHair to 2. The viewfinder
+  * uses cameraCrosshair even after camera.scm removes CJ's camera. */
  photoCameraEffect=false;
+ /** CPlayerPed::GetWeaponRadiusOnScreen for the held gun: the crosshair's size and the shot's spread. */
  get crosshairRadius(){const info=this.inventory.info();return info&&info.fire!=='melee'?nativeWeaponRadiusOnScreen(info,this.attackButtonCounter,this.sim.player.crouched):.2;}
  hits=0;explosions=0;aircraftShots=0;private serial=0;
  /** CVehicle::m_nGunFiringTime and m_nProjectileWeaponFiringTime: the guns and the ordnance keep their own clocks. */
  private unguidedShots=new WeakMap<WorldPlane,number>();
  private guidedShots=new WeakMap<WorldPlane,number>();
  private guidedLeft=new WeakSet<WorldPlane>();
+ private aircraftScope?:{plane:WorldPlane;lock:HeatSeekLock<number>;red:boolean};
  aircraftLock?:{plane:WorldPlane;target:number;since:number;locked:boolean;point:Vec3};
  private vehicleGunTimes=new WeakMap<object,number>();
  private fixedBoatGuns=new WeakMap<object,NativeFixedMachineGuns>();
@@ -272,12 +318,36 @@ export class WeaponSystem {
  /** The heat seeker's lock in its camera (CPlayerPedData's HS missile fields), keyed by vehicle body handle. */
  private hsLock=new HeatSeekLock<number>();private hsCamera=false;
  /** CHeli::pHelis, the police helicopters CHeli::TestSniperCollision checks a sniper bullet against. */
- policeHelis?:()=>Iterable<import('../simulation/WorldPlane').WorldPlane>;
+ policeHelis?:()=>Iterable<WorldPlane>;
+ onHeliPilotHit?:(heli:WorldPlane,rotationBalance:number)=>void;
  /** CBulletInfo::aBulletInfos: at most eight sniper bullets in flight. */
  private bullets:SniperBullet[]=[];
- /** Twin pistols alternate hands; true when the next shot leaves the left gun. */
- leftHand=false;lastHand:'right'|'left'='right';
+ lastHand:'right'|'left'='right';
+ get leftHand(){return this.lastHand==='left';}
+ readonly gunFlash={right:0,left:0};
+ private gunFrameElapsed=0;
+ clearGunFlash(){this.gunFlash.right=this.gunFlash.left=0;}
+ private gunTask?:{info:NativeWeaponInfo;crouched:boolean;time:number;shot?:ShotCamera;settling?:boolean;alreadyFired?:boolean};
+ get gunFiring(){return !!this.gunTask?.shot;}
+ get gunPoseTime(){return this.gunTask?.info.type===this.inventory.selected?this.gunTask.time:undefined;}
+ /** CPlayerPed::ProcessControl 0x5b6bd0–cfc, 0x5b72bc. The animation
+  * drives the barrel even if the button is up or the clip is empty. */
+ get minigunSpin(){
+  const task=this.gunTask;
+  if(!task||task.info.type!==38||this.inventory.selected!==38||task.time>=task.info.loop.end)return undefined;
+  return this.fireHeld&&this.inventory.availableRounds&&task.time>=task.info.loop.start?'firing':'idle';
+ }
+ interruptGunTask(){this.gunTask=undefined;}
+ gunBlocked?:(aimWithArm:boolean)=>boolean;
+ private blockedGun?:number;
+ get gunObstructed(){return this.blockedGun===this.inventory.selected;}
+ leftGunBlocked?:()=>boolean;
  muzzle?:(left?:boolean)=>Vec3|undefined;
+ handFireOffset?:(offset:readonly [number,number,number])=>Vec3|undefined;
+ areaAim?:(camera:ShotCamera)=>AreaAimOptions;
+ projectileObstacle?:(collider:RAPIER.Collider,short:boolean)=>boolean;
+ /** The untransformed hand bone in world space, before the weapon's muzzle offset. */
+ handPosition?:(left:boolean)=>Vec3|undefined;
  /** Native hand rows and ped origin at the currently sampled character pose. */
  vehicleFirePose?:()=>{handMatrix:readonly (readonly number[])[];owner:readonly number[]}|undefined;
  /** Three CGeneral draw values per drive-by ray; engine-wide CRT lifetime is a caller boundary. */
@@ -287,7 +357,7 @@ export class WeaponSystem {
  instantHitIgnoredBody?:()=>RAPIER.RigidBody|undefined;
  /** The seated NPCs a bullet line can reach (traffic drivers, police crews): seat locals in car space. */
  seatedPeds?:(directOnly?:boolean,bodyHandle?:number)=>readonly SeatedTarget<SeatedVehicle>[];
- attachedPeds?:()=>readonly AttachedTarget[];
+ attachedPeds?:(forAim?:boolean)=>readonly AttachedTarget[];
  private aimSeatKeys=new WeakMap<SeatedVehicle,Map<number|string,number>>();
  private nextAimSeatKey=-1;
  private seatKey(target:BulletRiderTarget){
@@ -296,18 +366,36 @@ export class WeaponSystem {
   let key=seats.get(slot);if(key===undefined){key=this.nextAimSeatKey--;seats.set(slot,key);}return key;
  }
  appendObjectTargets?:(targets:AimCandidate[])=>void;
- /** Touch lock-on uses the existing authored angular picker, with the native vehicle eligibility gate.
-  * Stable negative seat keys cannot alias on-foot Rapier collider handles. Mouse rays do not use this list. */
- automaticAimTargets():AimCandidate[]{
-  const targets:AimCandidate[]=[...(this.pedestrians()?.targets(false,'torso')??[])];
+ /** The touch camera supplies the active weapon. Android's PedCanBeTargettedVehicleWise
+  * (0x5b8fe0) always succeeds. Without it, retain the PC flag query for the same seats. */
+ automaticAimTargets(touchWeapon?:Pick<NativeWeaponInfo,'targetRange'|'flags'>):AimCandidate[]{
+  const targets:AimCandidate[]=[...(this.pedestrians()?.targets(false,touchWeapon?'lock':'torso')??[])];
   for(const t of this.seatedPeds?.()??[]){
-   if(t.neverTargeted||t.car.occupied||t.car.disposed||t.car.wrecked||t.seat===0&&t.car.driverDead||
-    !pedCanBeTargettedVehicleWise(true,{bike:t.bike,pedTargetable:t.car.pedTargetable}))continue;
-   const handle=this.seatKey(t);
-   const position=seatedHeadPoint(t);
-   targets.push({handle,position:{...position},crew:t.crew,vehicleBody:t.car.car.body.handle});
+   if(t.neverTargeted||t.car.occupied||t.car.disposed||t.car.wrecked||t.seat===0&&t.car.driverDead)continue;
+   if(touchWeapon?t.hidden:!pedCanBeTargettedVehicleWise(true,{bike:t.bike,pedTargetable:t.car.pedTargetable}))continue;
+   // TargetWeaponRangeMultiplier triples reach for occupants except class 9.
+   targets.push({handle:this.seatKey(t),position:{...seatedHeadPoint(t)},crew:t.crew,vehicleBody:t.car.car.body.handle,
+    seated:true,pedSlot:t.pedSlot,inTrain:t.car.train,origin:seatWorldPoint(t.car,t.local),neck:t.neck,rangeMultiplier:t.bike?1:3,targetPriority:touchWeapon&&t.targetPriority});
+  }
+  // Attached characters remain pedestrians. Their support changes the range
+  // (0x6fddd8–f4), without assigning a driver's seat or its priority weight.
+  if(touchWeapon)for(const t of this.attachedPeds?.(true)??[]){
+   if(t.crew||t.neverTargeted||t.hidden||t.car.disposed||t.car.wrecked)continue;
+   const origin=t.aimOrigin??t.hitOrigin?.();
+   if(!origin)continue;
+   targets.push({handle:this.seatKey(t),position:t.hitBounds()?.center??origin,origin,neck:t.neck,
+    vehicleBody:t.car.car.body.handle,attached:true,pedSlot:t.pedSlot,rangeMultiplier:t.attachedToBike?1:3,
+    mission:true,pedType:nativePedType(t.pedType),targetPriority:t.targetPriority});
   }
   this.appendObjectTargets?.(targets);
+  if(touchWeapon){
+   const p=this.sim.player.position,player={x:p.x,y:p.y+PED_ORIGIN_HEIGHT,z:p.z};
+   const arm=hasWeaponFlag(touchWeapon,WEAPON_FLAG.aimWithArm);
+   // FindWeaponLockOnTarget visits descending ped slots before objects. A strict
+   // score improvement keeps the earlier slot on ties, even across seat changes.
+   return targets.filter(c=>inAimRange(player,c,touchWeapon.targetRange,arm))
+    .sort((a,b)=>(b.pedSlot??-1)-(a.pedSlot??-1));
+  }
   return targets;
  }
  /** A seated ped hit through the window: the host applies CPed damage and CTaskComplexDieInCar. */
@@ -331,7 +419,15 @@ export class WeaponSystem {
   if(result)this.fx?.bulletHit({point,normal,collider:target==='player'?this.sim.playerCollider.handle:this.seatKey(target),ped:{head:piece===9,dead:result==='killed'}},weapon>=25&&weapon<=27?4:8);
   return result;
  }
- private damageSeated(target:BulletRiderTarget,damage:number,weapon:number,sniper=false,piece=9,creator:ShotCreator='ped'){
+ /** FireInstantHit (Android 0x6fb020–50) calls DoBulletImpact per contacting pellet. The single
+  * accumulated damage event must not collapse UpdateStatsWhenWeaponHit (0x6ff3ec) into one hit. */
+ private trainHits(weapon:number,count:number){
+  for(let i=0;i<count;i++)this.onHit?.(weapon);
+ }
+ private damageSeated(target:BulletRiderTarget,damage:number,weapon:number,sniper=false,piece=9,creator:ShotCreator='ped',trainingHits=1,lockTraining?:boolean){
+  // DoBulletImpact 0x6ff318–324 tests health before the damage event (including vest/proof checks).
+  // Seats without a readable CPed health value still rely on the host's accepted hit.
+  const health=sniper?undefined:(target.rider as {health?:number}|undefined)?.health;
   const result=target.kind==='attached'?this.onAttachedShot?.(target,damage,weapon,piece,creator):
    this.onSeatedShot?.(target,WeaponSystem.occupantDamage(target,damage,weapon,piece),weapon,piece,creator,damage);
   if(result){this.hits++;const cop=target.kind==='police'||target.pedType?.toUpperCase()==='COP',victim=target.crimeVictim??`seat:${this.seatKey(target)}`,dontCare=policeDontCareAboutPedType(target.pedType);
@@ -344,9 +440,8 @@ export class WeaponSystem {
    // a criminal source; the two immediate reports above/below require an actual player-ped creator.
    if(creator!=='remote'&&queued!==CRIME.none&&(!target.activeDriveBy||result==='killed'))this.onCrime?.(queued,victim,true,dontCare);
    if(creator==='ped')this.onCrime?.(sniper&&cop?CRIME.damageCopCar:CRIME.damageCar,victim,false,dontCare);
-   // DoBulletImpact's weapon practice excludes the player's own group, as the on-foot path does.
-   if(creator==='ped'&&!target.crew)this.onHit?.(weapon);
   }
+  if(creator==='ped'&&(lockTraining??(!target.crew&&(health===undefined?!!result:health>0))))this.trainHits(weapon,trainingHits);
   return result;
  }
  /** CWorld::ProcessLineOfSightSectorList's bIncludeBikers path: these ped spheres can precede any vehicle hit. */
@@ -396,6 +491,10 @@ export class WeaponSystem {
  onWaterBulletHit?:(point:Vec3)=>void;
  /** DoBulletImpact / CBulletInfo::Update with a player ped creator; the world checks ENTITY_TYPE_BUILDING. */
  onPlayerBulletImpact?:(collider:number)=>void;
+ /** AE_MISSILE_LOCK, once per guided update targeting the player's vehicle. */
+ onMissileLock?:()=>void;
+ /** CPed::bInVehicle is independent of collision, e.g. while attached to a moving object. */
+ playerInVehicle?:()=>boolean;
  onSound?:(event:import('../assets/nativeCombatAudio').CombatSound,weapon:number,position:Vec3,source?:'player'|'npc'|'aircraft'|'stealth')=>void;
  private reloadSoundId=-1;private reloadSoundA=false;private reloadSoundB=false;
  onUse?:(w:WeaponDefinition)=>void;
@@ -416,9 +515,12 @@ export class WeaponSystem {
  onPadShakeDirect?:(time:number,frequency:number)=>void;
  /** CExplosion::AddExplosion's CShadows::AddPermanentShadow scorch, for every explosion. */
  onScorch?:(point:Vec3)=>void;
- /** CWeapon::DoBulletImpact's object branch for a bullet hitting a non-ped, non-vehicle collider. `incremental` marks a shotgun pellet. */
- /** DoBulletImpact on an object, preserving whether the player fired the round. */
- onObjectShot?:(hit:RAPIER.RayColliderIntersection,point:Vec3,incremental:boolean,sniper:boolean,weapon:number,byPlayer?:boolean,hits?:number)=>void;
+ /** DoBulletImpact on a prop. The host returns the number of skill-eligible contacts
+  * sampled before each ObjectDamage, which can remove the prop partway through a shell. */
+ onObjectShot?:(hit:RAPIER.RayColliderIntersection,point:Vec3,incremental:boolean,sniper:boolean,weapon:number,byPlayer?:boolean,pellets?:number,lockTraining?:boolean)=>number|void;
+ /** DoBulletImpact 0x6ff2ec–f4 tests the shooter's registered target for practice.
+  * Return undefined to use the actual victim, including a direct hit on the locked prop. */
+ lockedTargetTrains?:(hitColliderHandle?:number)=>boolean|undefined;
  onObjectFireDamage?:FireWorld['damageObjects'];
  /** The melee swing CTaskSimpleFight plays: a combo stage, the ground attack or the moving attack. */
  onMeleeSwing?:(w:WeaponDefinition,swing:MeleeSwing,combo?:string)=>void;
@@ -476,7 +578,9 @@ export class WeaponSystem {
   * No held-weapon ammo, player crime/skill credit, gunshot particles or DoBulletImpact blood. */
  fireInstantHitRound(from:Vec3,to:Vec3,intensity:number){
   const direction=new Vector3(to.x-from.x,to.y-from.y,to.z-from.z),range=direction.length();if(!(range>0&&Number.isFinite(range)))return;
-  direction.divideScalar(range);const crowd=this.pedestrians(),options={};
+  // Android FireOneInstantHitRound (0x7013b4–0x7013ec) checks see-through surfaces.
+  // Ordinary weapon traces use the separate shoot-through flag.
+  direction.divideScalar(range);const crowd=this.pedestrians(),options={isShootThrough:(hit:RAPIER.RayColliderIntersection)=>!!this.fx?.isSeeThrough?.(hit)};
   const hit:PedBulletIntersection|null|undefined=crowd?.bulletLine?crowd.bulletLine(from,direction,range,options):bulletLine(this.sim.world,from,direction,range,options),end=new Vector3(from.x,from.y,from.z).addScaledVector(direction,hit?.timeOfImpact??range);
   this.singleRound(from,end);
   if(!hit){const water=this.waterLevel?.(to.x,-to.z,to.y+10,true);if(water!==undefined)this.onWaterBulletHit?.({x:to.x,y:water,z:to.z});return;}
@@ -499,18 +603,25 @@ export class WeaponSystem {
  npcShot(from:Vec3,to:Vec3,weapon=22,hit=true){this.tracer(from,to,'ped',.09);if(hit)this.effect('impact',to);this.fx?.gunshot(from,normalize(add(to,from,-1)),weapon,false);}
  /** Native FX (effects.fxp); the sphere effects remain as the fallback while it loads or when it is unavailable. */
  fx?:WeaponFxHost;
-  constructor(readonly sim:Simulation,private pedestrians:()=>({damageCollider(handle:number,damage:number,direction:{x:number;z:number},kind?:DamageKind,hit?:{weapon?:number;point?:Vec3;piece?:number;noSource?:boolean;byPlayer?:boolean}):boolean|PedestrianVictim}&Pick<WorldPedestrians,'targets'|'frighten'>&Partial<Pick<WorldPedestrians,'stealthTarget'|'stealthKill'|'gunShot'|'pedPosition'|'bulletLine'|'bulletImpact'|'bodyHandles'|'trainsSkill'|'instantHitRound'|'driveByAimCandidates'|'groundMeleeTarget'|'standingMeleeHeading'|'canPistolWhip'|'meleePedContacts'>>)|undefined,private fleet:()=>(Pick<WorldFleet,'cars'|'boats'>&Partial<Pick<WorldFleet,'planes'|'bikes'|'trains'|'useDetonator'>>)|undefined){}
+  constructor(readonly sim:Simulation,private pedestrians:()=>({damageCollider(handle:number,damage:number,direction:{x:number;z:number},kind?:DamageKind,hit?:{weapon?:number;point?:Vec3;piece?:number;noSource?:boolean;byPlayer?:boolean;sourcePed?:Pedestrian;aimed?:boolean}):boolean|PedestrianVictim}&Pick<WorldPedestrians,'targets'|'frighten'>&Partial<Pick<WorldPedestrians,'stealthTarget'|'stealthKill'|'gunShot'|'pedPosition'|'scanPeds'|'projectilePedSource'|'projectilePedOrigin'|'bulletLine'|'bulletImpact'|'bodyHandles'|'trainsSkill'|'instantHitRound'|'driveByAimCandidates'|'groundMeleeTarget'|'standingMeleeHeading'|'canPistolWhip'|'meleePedContacts'>>)|undefined,private fleet:()=>(Pick<WorldFleet,'cars'|'boats'>&Partial<Pick<WorldFleet,'planes'|'bikes'|'trains'|'useDetonator'|'vehicleSlot'>>)|undefined){}
  installNative(data:NativeWeaponData){this.inventory.installNative(data);}
  get native(){return this.inventory.native;}
+ /** AddProjectile (Android 0x6f78a8) reuses the first free slot. Update and detonation visit slots in order. */
+ private addProjectile(p:Projectile){
+  let slot=0;
+  while(slot<this.projectiles.length&&(this.projectiles[slot].slot??slot)===slot)slot++;
+  p.slot=slot;
+  this.projectiles.splice(slot,0,p);
+ }
  /** CProjectileInfo::RemoveAllProjectiles: every grenade, rocket and satchel in flight or stuck is gone, unexploded. */
- removeAllProjectiles(){this.projectiles=[];}
+ removeAllProjectiles(){this.projectiles=[];this.flareTarget=undefined;}
  /** CProjectileInfo::AddProjectile of WEAPON_ROCKET_HS from something that is not a ped or a vehicle (a SAM site):
-  * along `direction` at the rocket's speed, chasing the vehicle body `target` and turning as a rocket the player did not
-  * fire does (a plain rocket with no target). The browser's axes. */
+  * the site's matrix forward is the sum of its forward and up vectors (0x53ae8c).
+  * It stays a guided projectile even if its vehicle or jetpack target disappears. */
  launchHeatSeeker(origin:Vec3,direction:Vec3,target:number|undefined){
   if(this.projectiles.length>=MAX_PROJECTILES)return false;
-  const forward=normalize(direction),kind=target===undefined?'rocket':'guided';
-  this.projectiles.push({id:this.serial++,weapon:36,position:{...origin},velocity:launchVelocity(kind,forward),fuse:projectileFuse(kind,true),stuck:false,target,kind,owner:-1,forward,byPlayer:false});
+  const forward={...direction},kind='guided';
+  this.addProjectile({id:this.serial++,weapon:36,position:{...origin},velocity:launchVelocity(kind,forward),fuse:projectileTuning(kind).fuse,stuck:false,target,kind,owner:-1,forward,byPlayer:false});
   return true;
  }
  snapshot(){return {...this.inventory.snapshot(),throwing:this.throwing,attackButtonCounter:+this.attackButtonCounter.toFixed(3),lastThrowForce:+this.lastThrowForce.toFixed(4),native:!!this.native,ready:this.ready,aircraftShots:this.aircraftShots,fixedGunVolleys:this.fixedGunVolleys,hits:this.hits,explosions:this.explosions,projectiles:this.projectiles.length,bullets:this.bullets.length,hazards:this.hazards.length,aircraftLock:this.aircraftLock?{target:this.aircraftLock.target,locked:this.aircraftLock.locked}:null,heatSeek:{target:this.hsLock.marked??null,locked:this.hsLock.locked(this.nowMs)},fires:this.fires.active.length,pedFires:this.fires.active.flatMap(f=>f.target?.kind==='ped'?[f.target.key as number]:[]),areaShots:this.shots.length,shotProbe:this.shots.slice(-3).map(s=>({o:[+s.origin.x.toFixed(2),+s.origin.y.toFixed(2),+s.origin.z.toFixed(2)],v:+Math.hypot(s.velocity.x,s.velocity.y,s.velocity.z).toFixed(2),range:s.range,executed:s.executed,age:+s.age.toFixed(2)})),hand:this.lastHand,lock:this.lock?.handle??null,satchels:this.projectiles.filter(p=>p.weapon===39).length,vision:this.vision,parachute:this.parachute};}
@@ -546,13 +657,15 @@ export class WeaponSystem {
  private playerFireSince?:number;
  /** Whether the last damage() hit trains the weapon skill (see DoBulletImpact). */
  private hitTrains=false;
- private damage(handle:number,amount:number,direction:Vec3,explosive=false,kind:DamageKind=explosive?'explosion':'bullet',hit?:{weapon?:number;point?:Vec3;piece?:number;fight?:import('../combat/nativeDamageAnim').MeleeFight;pistolWhip?:boolean;push?:{x:number;z:number};byPlayer?:boolean;sniper?:boolean;creator?:ShotCreator}){
+ private damage(handle:number,amount:number,direction:Vec3,explosive=false,kind:DamageKind=explosive?'explosion':'bullet',hit?:{weapon?:number;point?:Vec3;piece?:number;fight?:import('../combat/nativeDamageAnim').MeleeFight;pistolWhip?:boolean;push?:{x:number;z:number};byPlayer?:boolean;sourcePed?:Pedestrian;sniper?:boolean;creator?:ShotCreator}){
   // CWeapon::DoBulletImpact's test before CStats::UpdateStatsWhenWeaponHit, taken before the damage lands: a ped alive
   // and not in the player's group, a vehicle that can be damaged, is not bullet-proof and is not wrecked.
   this.hitTrains=false;
   const crowd=this.pedestrians();if(crowd?.trainsSkill)this.hitTrains=crowd.trainsSkill(handle);
   // The weapon id and hit point feed CEventDamage::ComputeAnim for pedestrians.
-  const victim=crowd?.damageCollider(handle,amount,direction,kind,hit);
+  // A vehicle or remote source has no CPlayerPedData free-aim bit.
+  const aimed=kind==='bullet'&&this.aiming&&hit?.byPlayer!==false&&(hit?.creator??'ped')==='ped';
+  const victim=crowd?.damageCollider(handle,amount,direction,kind,aimed?{...hit,aimed}:hit);
   if(victim){
    this.hits++;
    if(typeof victim==='object'){
@@ -572,51 +685,47 @@ export class WeaponSystem {
    return true;
   }
   const vehicleHit={kind:kind==='melee'?'melee' as const:kind==='fire'?'fire' as const:'bullet' as const,byPlayer:hit?.byPlayer??(kind!=='explosion'),weapon:hit?.weapon};
-   for(const car of this.fleet()?.cars??[]){for(let i=0;i<car.car.body.numColliders();i++)if(car.car.body.collider(i).handle===handle&&!car.wrecked){this.hits++;this.hitTrains=car.health>0&&car.canBeDamaged&&!car.proofs?.bullet;if(car.damage(amount,handle,explosive,kind==='bullet'?direction:undefined,{kind:kind==='melee'?'melee':kind==='fire'?'fire':'bullet',byPlayer:hit?.byPlayer??(kind!=='explosion'),weapon:hit?.weapon,point:kind==='bullet'?hit?.point:undefined})&&vehicleHit.byPlayer)this.onCrime?.(CRIME.destroyVehicle,`car:${car.car.body.handle}`);this.releaseExplosions();return true;}}
-   for(const boat of this.fleet()?.boats??[])if(!boat.wrecked&&boat.body.numColliders()&&[...Array(boat.body.numColliders()).keys()].some(i=>boat.body.collider(i).handle===handle)){this.hits++;this.hitTrains=true;if(boat.damage(amount,handle,explosive,undefined,vehicleHit)&&vehicleHit.byPlayer)this.onCrime?.(CRIME.destroyVehicle,`boat:${boat.body.handle}`);return true;}
+   for(const car of this.fleet()?.cars??[]){for(let i=0;i<car.car.body.numColliders();i++)if(car.car.body.collider(i).handle===handle&&!car.wrecked){this.hits++;const trains=vehicleTrainsSkill(car);if(car.damage(amount,handle,explosive,kind==='bullet'?direction:undefined,{kind:kind==='melee'?'melee':kind==='fire'?'fire':'bullet',byPlayer:hit?.byPlayer??(kind!=='explosion'),weapon:hit?.weapon,point:kind==='bullet'?hit?.point:undefined})&&vehicleHit.byPlayer)this.onCrime?.(CRIME.destroyVehicle,`car:${car.car.body.handle}`);this.releaseExplosions();this.hitTrains=trains;return true;}}
+   for(const boat of this.fleet()?.boats??[])if(!boat.wrecked&&boat.body.numColliders()&&[...Array(boat.body.numColliders()).keys()].some(i=>boat.body.collider(i).handle===handle)){this.hits++;this.hitTrains=vehicleTrainsSkill(boat);if(boat.damage(amount,handle,explosive,undefined,vehicleHit)&&vehicleHit.byPlayer)this.onCrime?.(CRIME.destroyVehicle,`boat:${boat.body.handle}`);return true;}
    // CWeapon::DoBulletImpact harms a bike as any vehicle (CVehicle::InflictDamage).
-   for(const bike of this.fleet()?.bikes??[])if(!bike.wrecked&&[...Array(bike.body.numColliders()).keys()].some(i=>bike.body.collider(i).handle===handle)){this.hits++;this.hitTrains=bike.health>0;if(bike.damage(amount,handle,explosive,undefined,vehicleHit)&&vehicleHit.byPlayer)this.onCrime?.(CRIME.destroyVehicle,`bike:${bike.body.handle}`);return true;}
-  for(const plane of this.fleet()?.planes??[])for(let i=0;i<plane.body.numColliders();i++)if(plane.body.collider(i).handle===handle&&plane.health>0){this.hits++;this.hitTrains=true;if(plane.damage(amount,explosive?51:hit?.weapon??-1,vehicleHit.byPlayer)){if(vehicleHit.byPlayer)this.onCrime?.(plane.helicopter?CRIME.destroyHeli:CRIME.destroyPlane,`plane:${plane.body.handle}`);if(!plane.bombTimerMs)this.aircraftExplosion(plane,vehicleHit.byPlayer);}return true;}
+   for(const bike of this.fleet()?.bikes??[])if(!bike.wrecked&&[...Array(bike.body.numColliders()).keys()].some(i=>bike.body.collider(i).handle===handle)){this.hits++;this.hitTrains=vehicleTrainsSkill(bike);if(bike.damage(amount,handle,explosive,undefined,vehicleHit)&&vehicleHit.byPlayer)this.onCrime?.(CRIME.destroyVehicle,`bike:${bike.body.handle}`);return true;}
+  for(const plane of this.fleet()?.planes??[])for(let i=0;i<plane.body.numColliders();i++)if(plane.body.collider(i).handle===handle&&plane.health>0){
+   this.hits++;const trains=vehicleTrainsSkill(plane);
+   const destroyed=plane.damage(amount,explosive?51:hit?.weapon??-1,vehicleHit.byPlayer);
+   // InflictDamage reports the lethal hit before starting mission 57 or 58 or arming the blast timer.
+   if(vehicleHit.byPlayer&&(destroyed||plane.crashing))this.onCrime?.(aircraftDestructionCrime(plane),`plane:${plane.body.handle}`);
+   if(destroyed&&!plane.bombTimerMs)this.aircraftExplosion(plane,vehicleHit.byPlayer);
+   this.hitTrains=trains;return true;
+  }
   return false;
  }
- private radial(position:Vec3,radius:number,damage:number,ignitePeople=false,gas=false,byPlayer=true){
-  const people=this.pedestrians()?.targets(true)??[];
-  // CFire spreads to nearby peds as a 7000 ms burn instead of direct blast damage.
-  if(ignitePeople&&this.native)for(const person of people)if(distance(position,person.position)<radius&&!this.burning.has(person.handle))this.burning.set(person.handle,7);
-  // CWorld::SetPedsChoking tests a box and skips burning and fireproof peds.
-  if(gas){
-   for(const person of people){
-    const p=person.position;
-    if(person.fireProof||this.fires.fireOn(person.handle)||Math.abs(p.x-position.x)>radius||
-       Math.abs(p.z-position.z)>radius||Math.abs(p.y-position.y)>5)continue;
-    this.damage(person.handle,damage,normalize(add(p,position,-1)),false,'spray',{weapon:17,byPlayer});
-   }
-   this.chokePlayer(position,radius,damage);
-   return;
-  }
-  const targets=[...(ignitePeople&&this.native?[]:people),...[...(this.fleet()?.planes??[])].filter(p=>p.health>0).map(p=>({handle:p.body.collider(0).handle,position:{...p.body.translation()}})),...[...(this.fleet()?.cars??[])].filter(c=>!c.wrecked).map(c=>({handle:c.car.body.collider(0).handle,position:{...c.car.body.translation()}})),...[...(this.fleet()?.boats??[])].filter(b=>!b.wrecked).map(b=>({handle:b.body.collider(0).handle,position:{...b.body.translation()}}))];
-  for(const target of targets){const d=distance(position,target.position);if(d>=radius)continue;const dir=normalize(add(target.position,position,-1));
-   const wall=this.sim.world.castRay(new RAPIER.Ray(position,dir),Math.max(0,d-.1),true,RAPIER.QueryFilterFlags.ONLY_FIXED);if(wall)continue;
-   this.damage(target.handle,damage*(1-d/radius),dir,true);
-  }
-  if(this.sim.playerBody.isEnabled()&&this.sim.playerCollider.isEnabled()&&this.sim.player.health>0){const center=this.sim.playerBody.translation(),d=distance(position,center);if(d<radius&&!this.sim.world.castRay(new RAPIER.Ray(position,normalize(add(center,position,-1))),Math.max(0,d-.1),true,RAPIER.QueryFilterFlags.ONLY_FIXED))this.sim.damagePlayer(damage*(1-d/radius));}
+ /** A thrower can disappear before a cloud, fuse or detonator takes effect.
+  * Query the live ped only at impact, keeping player attribution independent. */
+ private projectileCreator(byPlayer:boolean,owner?:number){
+  if(byPlayer||owner===undefined||owner<0)return byPlayer;
+  return this.pedestrians()?.projectilePedSource?.(owner)??false;
  }
- /** CWorld::SetPedsChoking on the player: a box 2r across and 10 high about the gas, no falloff and no wall test; a
-  * ped in a vehicle, fire-proof (physicalFlags.bFireProof) or already burning is passed over. The hit is a
-  * WEAPON_TEARGAS damage event, so CEventDamage::AffectsPed and the weapon-proof cheat judge it. */
- private chokePlayer(position:Vec3,radius:number,damage:number){
-  if(!this.sim.playerBody.isEnabled()||!this.sim.playerCollider.isEnabled()||this.sim.player.health<=0)return;
+ /** CWorld::SetPedsChoking (Android 0x4d0b34–0x4d0bc4). Every eligible ped inside the open
+  * box receives a one-point torso hit. There is no line of sight test or distance falloff. */
+ private setPedsChoking(position:Vec3,creator:boolean|Pedestrian){
+  const byPlayer=creator===true,sourcePed=typeof creator==='object'?creator:undefined;
+  const inside=(p:Vec3)=>Math.abs(p.x-position.x)<6&&Math.abs(p.z-position.z)<6&&Math.abs(p.y-position.y)<5;
+  for(const person of this.pedestrians()?.targets(true,'gas')??[]){
+   if(person.fireProof||this.fires.fireOn(person.handle)||!inside(person.position))continue;
+   this.damage(person.handle,1,normalize(add(person.position,position,-1)),false,'spray',{weapon:17,piece:PED_PIECE.torso,byPlayer,sourcePed});
+  }
+  if(this.sim.player.health<=0||(this.playerInVehicle?.()??!!this.playerVehicleBody()))return;
   if(this.sim.playerProofs?.fire||this.fires.fireOn('player'))return;
-  const p=this.sim.player.position,center={x:p.x,y:p.y+1,z:p.z};
-  if(Math.abs(center.x-position.x)>radius||Math.abs(center.z-position.z)>radius||Math.abs(center.y-position.y)>5)return;
-  this.sim.damagePlayer(damage,false,{weapon:17,from:{x:position.x,z:position.z}});
+  if(inside(this.playerOrigin()))this.sim.damagePlayer(1,false,{weapon:17,piece:PED_PIECE.torso,from:{x:position.x,z:position.z}},sourcePed&&{ped:sourcePed});
  }
  /** CExplosion::aExplosions, for the slot each blast takes and the script's TestForExplosionInArea. */
  readonly explosionSlots=new NativeExplosionSlots();
  /** CExplosion::AddExplosion: FX and sound, then CWorld::TriggerExplosion's one-shot damage and push. */
- private explode(position:Vec3,type:number=EXPLOSION_TYPE.grenade,victim?:object,byPlayer=false,makeSound=true,cameraShake=-1,follow?:()=>Vec3|undefined){
+ private explode(position:Vec3,type:number=EXPLOSION_TYPE.grenade,victim?:object,creator:boolean|Pedestrian=false,makeSound=true,cameraShake=-1,follow?:()=>Vec3|undefined){
+  const byPlayer=creator===true;
   // AddExplosion makes nothing when every slot is taken.
-  const update=this.explosionEffect(type,position,byPlayer,follow);
+  const fireCreator:FireCreator=typeof creator==='object'?creator.collider?.handle??'world':byPlayer?'player':'world';
+  const update=this.explosionEffect(type,position,fireCreator,follow);
   if(!this.explosionSlots.add(type,this.toNative(position),this.nowMs,0,update))return;
   const params=explosionParams(type);
   // CExplosion::AddExplosion uses -1 for the type default. An explicit zero suppresses camera movement.
@@ -636,15 +745,15 @@ export class WeaponSystem {
   // water, and neither for a grenade blast with a victim (the reversed case leaves that branch empty).
   const silent=underwater||type===EXPLOSION_TYPE.grenade&&!!victim;
   this.explosions++;if(!silent){if(makeSound)this.onSound?.('explosion',type===EXPLOSION_TYPE.molotov?-36:0,position);this.effect('explosion',position,position,.8,params.radius);this.fx?.explosion(type,position);}this.pedestrians()?.frighten(position,45,'explosion');
-  if(params.force>0)this.blast(position,params,victim,byPlayer);
+  if(params.force>0)this.blast(position,params,victim,byPlayer,typeof creator==='object'?creator:undefined);
   if(type===EXPLOSION_TYPE.molotov){
-   if(!underwater)this.explosionFires(position,true,byPlayer);
-  }else if(type===EXPLOSION_TYPE.rocket||type===EXPLOSION_TYPE.weakRocket||type===EXPLOSION_TYPE.object)this.explosionFires(position,false,byPlayer);
+   if(!underwater)this.explosionFires(position,true,fireCreator);
+  }else if(type===EXPLOSION_TYPE.rocket||type===EXPLOSION_TYPE.weakRocket||type===EXPLOSION_TYPE.object)this.explosionFires(position,false,fireCreator);
   this.onScorch?.(position);
  }
  /** CWorld::TriggerExplosionSectorList over peds, the player, vehicles and (through onExplosion) props.
   * Everything whose position is inside the radius is hit; there is no line-of-sight test. */
- private blast(position:Vec3,params:ExplosionParams,victim?:object,byPlayer=false){
+ private blast(position:Vec3,params:ExplosionParams,victim?:object,byPlayer=false,sourcePed?:Pedestrian){
   const toNative=(v:Vec3)=>({x:v.x,y:-v.z,z:v.y}),fromNative=(v:Vec3)=>({x:v.x,y:v.z,z:-v.y}),point=toNative(position);
   for(const person of this.pedestrians()?.targets(true)??[]){
    const falloff=explosionFalloff(params.radius,distance(position,person.position));if(!falloff)continue;
@@ -655,7 +764,7 @@ export class WeaponSystem {
    const hit=explosionOnPed({falloff,force:params.force,direction:dir,moveSpeed:{x:0,y:0,z:0},standing:!person.down});
    // ApplyMoveForce on a 70 kg ped: the horizontal velocity change in m/s.
    const push=fromNative({x:hit.impulse.x/70*50,y:hit.impulse.y/70*50,z:0});
-   this.damage(person.handle,hit.damage,normalize({x:push.x||1e-4,y:0,z:push.z}),true,'explosion',{weapon:51,push:{x:push.x,z:push.z},byPlayer});
+   this.damage(person.handle,hit.damage,normalize({x:push.x||1e-4,y:0,z:push.z}),true,'explosion',{weapon:51,push:{x:push.x,z:push.z},byPlayer,sourcePed});
   }
   // TriggerExplosionSectorList skips explosion-proof entities before applying force or damage.
   if(!this.sim.playerProofs?.explosion&&this.sim.playerBody.isEnabled()&&this.sim.playerCollider.isEnabled()&&this.sim.player.health>0){
@@ -669,7 +778,7 @@ export class WeaponSystem {
     const push=fromNative({x:hit.impulse.x/70*50,y:hit.impulse.y/70*50,z:hit.impulse.z/70*50});
     this.sim.collisionPush.x+=push.x;this.sim.collisionPush.z+=push.z;
     if(push.y>0){v.verticalSpeed=Math.max(v.verticalSpeed,0)+push.y;v.grounded=false;}
-    this.sim.damagePlayer(250*falloff,false,{weapon:51,from:{x:position.x,z:position.z}});
+    this.sim.damagePlayer(250*falloff,false,{weapon:51,from:{x:position.x,z:position.z}},sourcePed&&{ped:sourcePed});
    }
   }
   for(const car of this.fleet()?.cars??[]){
@@ -684,7 +793,7 @@ export class WeaponSystem {
    const com=body.worldCom(),lin=body.linvel(),ang=body.angvel();
    const speedAt=(offset:Vec3)=>{const o=fromNative(offset),rel={x:at.x+o.x-com.x,y:at.y+o.y-com.y,z:at.z+o.z-com.z};return toNative({x:(lin.x+ang.y*rel.z-ang.z*rel.y)/50,y:(lin.y+ang.z*rel.x-ang.x*rel.z)/50,z:(lin.z+ang.x*rel.y-ang.y*rel.x)/50});};
    const hit=explosionOnVehicle({falloff,force:params.force,damagePercentage:params.damagePercentage,radius:params.radius,mass:native.mass,local,boundsMin:native.boundsMin,boundsMax:native.boundsMax,isVictim:car===victim,toWorld,speedAt});
-   if(!car.wrecked&&car.damage(hit.damage,undefined,true,undefined,{byPlayer})&&byPlayer)this.onCrime?.(CRIME.destroyVehicle,`car:${body.handle}`);
+   if(!car.wrecked&&car.damage(hit.damage,undefined,true,undefined,{byPlayer,by:sourcePed&&{ped:sourcePed}})&&byPlayer)this.onCrime?.(CRIME.destroyVehicle,`car:${body.handle}`);
    // ApplyTurnForce(force, point): turn speed += (point - centre of mass) x force / turn mass.
    const f=fromNative(hit.turnForce),pw=fromNative(hit.point),arm={x:at.x+pw.x-com.x,y:at.y+pw.y-com.y,z:at.z+pw.z-com.z};
    const torque={x:arm.y*f.z-arm.z*f.y,y:arm.z*f.x-arm.x*f.z,z:arm.x*f.y-arm.y*f.x},tm=native.turnMass;
@@ -695,16 +804,20 @@ export class WeaponSystem {
    if(bike.wrecked)continue;const falloff=explosionFalloff(params.radius,distance(position,bike.body.translation()));if(!falloff)continue;
    // A BMX's rider is knocked off (KNOCK_OFF_TYPE_EXPLOSION) and takes the bike's own WEAPON_EXPLOSION damage: the
    // bike never shields him, as a motorbike's frame does.
-   if(bike.motorbike===false&&bike.occupied){bike.explosionKnockOff?.();this.sim.damagePlayer(Math.trunc(1100*falloff*params.damagePercentage),false,{weapon:51,from:{x:position.x,z:position.z}});}
+   if(bike.motorbike===false&&bike.occupied){bike.explosionKnockOff?.();this.sim.damagePlayer(Math.trunc(1100*falloff*params.damagePercentage),false,{weapon:51,from:{x:position.x,z:position.z}},sourcePed&&{ped:sourcePed});}
    if(bike.damage(1100*falloff*params.damagePercentage,undefined,true,undefined,{byPlayer})&&byPlayer)this.onCrime?.(CRIME.destroyVehicle,`bike:${bike.body.handle}`);
   }
   for(const boat of this.fleet()?.boats??[]){if(boat.wrecked)continue;const falloff=explosionFalloff(params.radius,distance(position,boat.body.translation()));if(falloff&&boat.damage(1100*falloff*params.damagePercentage,undefined,true,undefined,{byPlayer})&&byPlayer)this.onCrime?.(CRIME.destroyVehicle,`boat:${boat.body.handle}`);}
-  for(const plane of this.fleet()?.planes??[]){if(plane.health<=0)continue;const falloff=explosionFalloff(params.radius,distance(position,plane.body.translation()));if(falloff&&plane.damage(1100*falloff*params.damagePercentage,51,byPlayer)&&byPlayer){this.onCrime?.(plane.helicopter?CRIME.destroyHeli:CRIME.destroyPlane,`plane:${plane.body.handle}`);}}
+  for(const plane of this.fleet()?.planes??[]){if(plane.health<=0)continue;const falloff=explosionFalloff(params.radius,distance(position,plane.body.translation()));if(falloff&&plane.damage(1100*falloff*params.damagePercentage,51,byPlayer)&&byPlayer){this.onCrime?.(aircraftDestructionCrime(plane),`plane:${plane.body.handle}`);}}
   this.onExplosion?.(position,params,byPlayer);
  }
- private hazard(kind:Hazard['kind'],position:Vec3,radius:number,remaining=kind==='flame'?6:9,byPlayer=true){if(this.hazards.length>=16)this.hazards.shift();this.hazards.push({kind,byPlayer,position:{...position},radius,remaining,tick:0});}
- private aircraftExplosion(plane:WorldPlane,byPlayer:boolean){
-  this.vehicleExplosion(plane.body.translation(),'aircraft',()=>plane.disposed?undefined:plane.body.translation(),byPlayer);
+ /** CHeli::BlowUpCar (Android 0x6cae30–68) and CPlane::BlowUpCar (0x6d0e4c–6c)
+  * use EXPLOSION_RC_VEHICLE for the Raider, Goblin and Baron. */
+ aircraftExplosion(plane:WorldPlane,byPlayer:boolean,follow:()=>Vec3|undefined=()=>plane.disposed?undefined:plane.body.translation()){
+  // CExplosion::Update skips types above 9 (0x6f6af8–0x6f6b00), so the RC
+  // blast has no follow-up rockets or creeping fires.
+  if(rcAircraft(plane))this.explode(plane.body.translation(),EXPLOSION_TYPE.rcVehicle,undefined,byPlayer);
+  else this.vehicleExplosion(plane.body.translation(),'aircraft',follow,byPlayer);
  }
  /** A plane or helicopter (EXPLOSION_AIRCRAFT, with its follow-up rockets while it lasts), a boat (EXPLOSION_BOAT) or a
   * bike blowing up. CBike::BlowUpCar is unreversed; its Vice City ancestor uses EXPLOSION_CAR. */
@@ -713,11 +826,11 @@ export class WeaponSystem {
  }
  /** CExplosion::Update keeps a molotov at the impact point but follows the
   * vehicle for aircraft rockets and ground ignition around burning wrecks. */
- private explosionEffect(type:number,position:Vec3,byPlayer:boolean,follow?:()=>Vec3|undefined){
+ private explosionEffect(type:number,position:Vec3,creator:FireCreator,follow?:()=>Vec3|undefined){
   if(type===EXPLOSION_TYPE.molotov){
-   const at={...position},creator=byPlayer?'player':'world';
+   const at={...position};
    return ()=>{
-    this.setPedsOnFire(at,6,creator);this.setWorldOnFire(at,6,creator);this.setCarsOnFire(at,.1,creator);
+    this.setPedsOnFire(at,6,creator);this.setWorldOnFire(at,6);this.setCarsOnFire(at,.1,creator);
    };
   }
   if(!follow)return;
@@ -726,7 +839,7 @@ export class WeaponSystem {
    for(elapsed+=dt;elapsed>=1/30;elapsed-=1/30){
     const at=follow();if(!at){elapsed=0;return;}
     if(type===EXPLOSION_TYPE.aircraft){
-     if(Math.floor(Math.random()*100)<5)this.explode(at,EXPLOSION_TYPE.rocket,undefined,byPlayer);
+     if(Math.floor(Math.random()*100)<5)this.explode(at,EXPLOSION_TYPE.rocket,undefined,creator==='player');
     }else if(Math.floor(Math.random()*32)===0){
      // Android 0x6f6bec–0x6f6ca4 raises the ray by two above the victim.
      const x=Math.random()-.5,y=Math.random()-.5,length=Math.hypot(x,y),d=1+Math.random();
@@ -762,18 +875,18 @@ export class WeaponSystem {
   p.position={x,y,z};
   (p.rotation??=new Quaternion()).copy(rotation).multiply(a.inverse);
  }
- /** CWorld::UseDetonator (0x5660B0) for the player: the sticky bombs he had a bomb shop fit go off half a second on,
-  * and CProjectileInfo::RemoveDetonatorProjectiles sets off every satchel. */
- useDetonator(){
+ /** Android UseDetonator (0x4d1a10) primes the caller's vehicle bombs.
+  * RemoveDetonatorProjectiles (0x6f7da8) sets off every satchel, retaining each creator. */
+ useDetonator(byPlayer=true){
   const bombs=this.projectiles.filter(p=>p.weapon===39);
   // A script can move the vehicle and detonate in the same tick. Snapshot all poses before any blast.
   for(const b of bombs)this.syncSatchel(b);
   this.projectiles=this.projectiles.filter(p=>p.weapon!==39);
-  this.fleet?.()?.useDetonator?.();
-  for(const b of bombs)this.explode(b.position,EXPLOSION_TYPE.grenade,undefined,b.byPlayer);
+  if(byPlayer)this.fleet?.()?.useDetonator?.();
+  for(const b of bombs)this.explode(b.position,EXPLOSION_TYPE.grenade,undefined,this.projectileCreator(b.byPlayer,b.owner));
  }
  /** The EXPLOSION_ROCKET a burning aircraft nobody flies sets off where it is. */
- burningAircraftExplosion(position:Vec3){this.explode(position,EXPLOSION_TYPE.rocket);}
+ burningAircraftExplosion(position:Vec3,byPlayer=false){this.explode(position,EXPLOSION_TYPE.rocket,undefined,byPlayer);}
 
  /** CAutomobile::TankControl passes FindPlayerPed as the cannon blast's creator. */
  tankCannonExplosion(position:Vec3){this.explode(position,EXPLOSION_TYPE.tankFire,undefined,true);}
@@ -797,10 +910,33 @@ export class WeaponSystem {
    car.explosionByPlayer=false;
   }
  }
-  /** A scripted passenger aims through the camera and leaves the driver and its controls untouched. */
-  firePassengerDriveby(car:import('../simulation/WorldCar').WorldCar,camera:{origin:Vec3;direction:Vec3}){
-   if(!car.playerPassengerSeat||car.wrecked)return false;
-   return this.drivebyShot({half:car.assets.collision?.bounds.max[0]??1,body:car.car.body,position:car.car.body.translation()},camera);
+  passengerFirePose?:()=>{face:DriveByFace;matrix:import('three').Matrix4}|undefined;
+  /** GangDriveBy::FireGun (0x61fd84). This is the passenger's animation
+   * marker. Driver FireFromCar and its SMG cooldown do not participate. */
+  firePassengerDriveby(car:import('../simulation/WorldCar').WorldCar|import('../simulation/WorldBike').WorldBike,camera:PassengerCamera){
+   const inv=this.inventory,w=inv.weapon,info=inv.info();
+   if(!(car.playerPassengerSeat>0)||car.disposed||car.wrecked||this.sim.player.health<1||
+      info?.fire!=='instant'||!canLeanOut(car,car.playerPassengerSeat-1))return false;
+   const body=car.car.body,pose=this.passengerFirePose?.();
+   // A headless host has no skeleton. Full rendering supplies the right-hand
+   // bone from the active drive-by association, including on a quad.
+   const muzzle=pose?new Vector3(...info.fireOffset).applyMatrix4(pose.matrix):
+    new Vector3().copy(this.muzzle?.(false)??body.translation());
+   const face=pose?.face;
+   const start=face?driveByRayOrigin(muzzle,passengerCameraPoint(camera,muzzle,20),body.translation(),body.rotation(),
+    car.nativeBody,face==='left'||face==='right',face==='left'||face==='back'):muzzle;
+   this.attackButtonCounter=0;
+   this.gunFlash.right=GUN_FLASH_START;
+   if(!inv.fireAtMarker())return false;
+   this.lastHand='right';this.firingWeapon=true;
+   this.onUse?.(w);
+   this.onSound?.('fire',w.id,muzzle);
+   this.onCrime?.(CRIME.fireWeapon,'player');
+   // Three distinct points: muzzle for the trace, adjusted origin for
+   // witnesses, and camera projection for collision (0x6fb120–144).
+   const source=passengerCameraPoint(camera,start,0),front=normalize(camera.direction),reach=3*info.weaponRange;
+   const event={start,front,end:add(source,front,reach),muzzle};
+   return this.fireInstantHit(w,info,source,front,body,reach,'passenger',event);
   }
   /** A loaded player car drive-by uses its native hand/vehicle ray when an explicit look side is supplied. */
   fireDriveby(car:import('../simulation/WorldCar').WorldCar,camera:{origin:Vec3;direction:Vec3},look?:'left'|'right'){
@@ -832,12 +968,13 @@ export class WeaponSystem {
    for(const ped of this.seatedPeds?.()??[]){if(ped.car.disposed)continue;append(peds,ped.hitOrigin?.()??seatWorldPoint(ped.car,ped.local),0,ped.car.car.body.handle===own.handle);}
    if(aimVehicles){
     const fleet=this.fleet();
-    const vehicle=(body:RAPIER.RigidBody)=>{
-     if(vehicles.length<16&&body.isEnabled())append(vehicles,body.translation());
+    // The script can move a vehicle to another area before its next physics update.
+    const vehicle=(v:VehicleVisibility,body:RAPIER.RigidBody)=>{
+     if(vehicles.length<16&&body.isEnabled()&&this.sim.vehicleInArea?.(v)!==false)append(vehicles,body.translation());
     };
-    for(const car of fleet?.cars??[])if(!car.disposed)vehicle(car.car.body);
+    for(const car of fleet?.cars??[])if(!car.disposed)vehicle(car,car.car.body);
     for(const pool of [fleet?.bikes,fleet?.boats,fleet?.planes,fleet?.trains])
-     for(const v of pool??[])if(!v.disposed)vehicle(v.body);
+     for(const v of pool??[])if(!v.disposed)vehicle(v,v.body);
    }
    return {peds,vehicles,aimVehicles};
   }
@@ -845,7 +982,8 @@ export class WeaponSystem {
    const w=this.inventory.weapon;
    if(this.sim.player.health<=0||!DRIVEBY_WEAPONS.has(w.id))return false;
    if(!(vehicle.nativeDriveBy&&this.inventory.driveByActive?this.inventory.fireFromCar():this.inventory.fire()))return false;
-   this.lastHand='right';this.leftHand=false;
+   this.lastHand='right';
+   this.gunFlash.right=GUN_FLASH_START;
    this.onUse?.(w);
    const firePose=vehicle.nativeDriveBy&&this.vehicleFirePose?.(),standard=vehicle.nativeDriveBy&&this.inventory.native&&nativeWeaponInfo(this.inventory.native,w.id,1),info=firePose&&standard?standard:this.inventory.info();
    if(vehicle.nativeDriveBy&&firePose&&standard){
@@ -853,7 +991,8 @@ export class WeaponSystem {
     const input:BikeShotInput={vehicleMatrix:[body.right,body.forward,body.up,body.position],handMatrix:firePose.handMatrix,velocity:[v.x/50,-v.z/50,v.y/50],fireOffset:standard.fireOffset,range:standard.weaponRange,timeStep:Math.fround(this.planeGunStepSeconds*50),left,right,vehicleType:metadata.vehicleType,random:[this.driveByRandom(),this.driveByRandom(),this.driveByRandom()]};
     const seed=nativeBikeShot(input),targets=this.driveByAimQuery(seed.start,seed.end,vehicle.body,false),aim=driveByAutoAim({start:seed.start,end:seed.end,owner:firePose.owner,vehicle:body.position,subtype:metadata.subtype,model:metadata.modelId,hasOwner:true,...targets});
     const source={x:seed.start[0],y:seed.start[2],z:-seed.start[1]},target={x:aim.end[0],y:aim.end[2],z:-aim.end[1]},direction=normalize(add(target,source,-1)),range=distance(target,source);
-    this.onSound?.('fire',w.id,{...vehicle.position});this.pedestrians()?.gunShot?.(source,false,undefined,target);this.onCrime?.(CRIME.fireWeapon,'player');
+    // FireInstantHitFromCar2 (0x700718) emits only CEventGunShot.
+    this.onSound?.('fire',w.id,{...vehicle.position});this.pedestrians()?.gunShot?.(source,false);this.onCrime?.(CRIME.fireWeapon,'player');
     return this.fireInstantHit(w,this.inventory.info()??standard,source,direction,vehicle.body,range,'driveBy');
    }
    const p=vehicle.position,q=vehicle.body.rotation(),quat=new Quaternion(q.x,q.y,q.z,q.w);
@@ -864,9 +1003,10 @@ export class WeaponSystem {
    this.onSound?.('fire',w.id,{...p});
    const range=w.range,sight=this.ray(camera.origin,dir,range,vehicle.body),target=add(camera.origin,dir,sight?.timeOfImpact??range);
    const resolved=normalize(add(target,source,-1));
-   this.pedestrians()?.gunShot?.(source,false,undefined,target);
+   this.pedestrians()?.gunShot?.(source,false);
    this.onCrime?.(CRIME.fireWeapon,'player');
-  if(info&&(w.kind==='bullet'||w.kind==='shotgun'))return this.fireInstantHit(w,info,source,resolved,vehicle.body);
+   if(info&&(w.kind==='bullet'||w.kind==='shotgun'))
+    return this.fireInstantHit(w,info,source,resolved,vehicle.body,info.weaponRange);
   const hit=this.ray(source,resolved,range,vehicle.body),end=add(source,resolved,hit?.timeOfImpact??range);
   this.tracer(source,end,'player',.065);
   if(hit){this.effect('impact',end);if(this.damage(hit.collider.handle,w.damage,resolved,false,'bullet',{weapon:w.id,point:end})&&this.hitTrains)this.onHit?.(w.id);}
@@ -882,11 +1022,11 @@ export class WeaponSystem {
   if(!THROWN_KINDS.has(weapon.kind)||this.sim.knockdown>0||this.sim.player.health<=0){this.interruptThrow();return;}
   // ControlThrow receives button-up from the on-foot task. The secondary throw still advances during a physical hit.
   if(!s.released){if(this.fireHeld||s.fadeAt!==undefined)s.heldMs+=dt*1000;else s.released=true;}
-  s.elapsed+=dt;
+  s.elapsed=Math.fround(s.elapsed+Math.fround(dt));
   const faded=s.fadeAt===0||s.fadeAt!==undefined&&s.elapsed-s.fadeAt>=1/BE_HIT_BLEND_RATE;
-  const seconds=(name:string)=>this.throwClipSeconds?.(name)??({[THROW_START_CLIP]:.2,[THROW_CLIP]:.87,[THROW_UP_CLIP]:.67} as Record<string,number>)[name];
+  const seconds=(name:keyof typeof THROW_SECONDS)=>Math.fround(this.throwClipSeconds?.(name)??THROW_SECONDS[name]);
   if(s.clip===THROW_START_CLIP){
-   // Auto-removing the windup calls its finish callback too. The player's throw has no target, so WEAPON_throw plays.
+   // Auto-removing the windup also calls its finish callback. The button state here selects the targetless throw.
    if(faded||s.elapsed>=seconds(THROW_START_CLIP)){
     s.clip=throwClip({buttonReleased:s.released,satchel:weapon.id===39});s.elapsed=0;s.fadeAt=undefined;this.onThrowClip?.(s.clip);
    }
@@ -894,9 +1034,9 @@ export class WeaponSystem {
   }
   // UpdateBlend removes a fully faded association before its animation time can cross the fire marker.
   if(faded){this.interruptThrow();return;}
-  const info=this.inventory.info(),fireTime=info?throwFireTime(s.clip,info):s.clip===THROW_CLIP?.2667:.2;
+  const info=this.inventory.info(),fireTime=info?throwFireTime(s.clip,info):s.clip!==THROW_CLIP?6/30:weapon.id===17?10/30:8/30;
   if(!s.fired&&throwFiresNow(fireTime,s.elapsed,dt)){
-   s.fired=true;this.attackButtonCounter=throwButtonCounter(s.heldMs);this.lastThrowForce=this.attackButtonCounter*THROW_FORCE_PER_COUNTER;
+   s.fired=true;this.attackButtonCounter=throwButtonCounter(Math.round(s.heldMs));this.lastThrowForce=this.attackButtonCounter*THROW_FORCE_PER_COUNTER;
    if(this.launchThrown(weapon,info&&this.throwOrigin?.(s.clip,s.elapsed,info.fireOffset)))s.spentWeapon=weapon.id;
   }
   if(s.elapsed>=seconds(s.clip)){this.throwState=undefined;this.attackButtonCounter=0;}
@@ -904,42 +1044,52 @@ export class WeaponSystem {
  /** CWeapon::Fire for the thrown projectile at the fire frame: the ammunition, the sound, the crime and the projectile. */
  private launchThrown(w:WeaponDefinition,handOrigin?:Vec3){
   if(this.sim.player.health<=0||!this.sim.playerBody.isEnabled()||!this.inventory.fire())return false;
+  this.firingWeapon=true;
   this.onSound?.('fire',w.id,this.sim.player.position);
   const h=this.sim.player.heading,forward={x:Math.sin(h),y:0,z:Math.cos(h)};
-  let source=handOrigin??{...this.sim.player.position,y:this.sim.player.position.y+(this.sim.player.crouched?.9:1.3)};
-  // CWeapon::FireProjectile: the origin is pushed forward until it is at least 0.3 in front of the ped.
-  const ahead=(source.x-this.sim.player.position.x)*forward.x+(source.z-this.sim.player.position.z)*forward.z;
-  if(ahead<.3)source=add(source,forward,.3-ahead);
-  // CWeapon::Fire's CEventGunShot is silent for tear gas, as for the silenced pistol.
-  this.pedestrians()?.gunShot?.(source,w.id===17);
-  this.onCrime?.(CRIME.explosion,'player');
-  // FireProjectile's line of sight (buildings, vehicles and objects): from the origin taken back onto the ped's own
-  // plane to the origin, 0.6 further forward when it is above the ped's centre (1 above his feet).
-  const feet=this.sim.player.position,centre={x:feet.x,y:feet.y+1,z:feet.z};
-  const along=(source.x-centre.x)*forward.x+(source.z-centre.z)*forward.z,losFrom=add(source,forward,-along);
-  const losTo=source.y-centre.y>0?add(source,forward,.6):source,gap=distance(losFrom,losTo);
+  const source=handOrigin??{...this.sim.player.position,y:this.sim.player.position.y+(this.sim.player.crouched?.9:1.3)};
   const peds=this.pedestrians()?.bodyHandles;
-  const blocked=gap>1e-6&&!!this.sim.world.castRay(new RAPIER.Ray(losFrom,normalize(add(losTo,losFrom,-1))),gap,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,this.sim.playerBody,c=>!peds?.has(c.parent()?.handle??-1));
-  let spawn:Vec3|undefined=source,force=this.lastThrowForce;
-  if(blocked){
-   spawn=undefined;
-   if(w.kind==='grenade'||w.kind==='satchel'){
-    // FireProjectile in the iOS executable (0x100496de8–0x100497050) puts the projectile behind the thrower
-    // with zero throw force when TestSphereAgainstWorld finds room. A ped in that sphere triggers RemoveNotAdd.
-    const behind={x:centre.x-forward.x,y:centre.y-.4,z:centre.z-forward.z};
-    const ped=this.sim.world.intersectionWithShape(behind,{x:0,y:0,z:0,w:1},new RAPIER.Ball(.3),
-     RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,this.sim.playerBody,c=>c.solverGroups()===PED_SOLVER_GROUPS);
-    if(ped)this.explode(source,EXPLOSION_TYPE.grenade,undefined,true);
-    else{spawn=behind;force=0;}
-   }else if(w.kind==='molotov')this.explode(source,EXPLOSION_TYPE.molotov,undefined,true);
-   // RemoveNotAdd (0x10049254c) bursts a Molotov or explosive charge on the spot and does nothing for tear gas.
-  }
-  // AddProjectile checks for a free slot at release and throws along the ped's heading. FireProjectile still spends
-  // the throw when the pool is full (the iOS AddProjectile returns false at 0x100492048, which FireProjectile ignores).
-  if(spawn&&this.projectiles.length<MAX_PROJECTILES)this.projectiles.push({id:this.serial++,weapon:w.id,position:{...spawn},velocity:projectileVelocity(w.kind,forward,force),fuse:projectileFuse(w.kind,false),stuck:false,byPlayer:true});
+  this.releaseThrown(w,source,this.playerOrigin(),forward,this.lastThrowForce,c=>!peds?.has(c.parent()?.handle??-1));
   // CWeapon::Fire: a thrown satchel gives the detonator a charge, and after the last satchel the hand goes to it.
   if(w.id===39){this.inventory.give(40,1);const left=this.inventory.ammo.get(39)!;if(left.clip+left.reserve<=0)this.inventory.select(40);}
   return true;
+ }
+ /** Android FireProjectile (0x6fc3c4–490, 0x6fc5dc–6e4, 0x6fc980–cb08).
+  * The player's counter and an NPC's target distance feed the same release checks.
+  * Advance the hand in place so the caller's hearing event starts there too. */
+ private releaseThrown(w:WeaponDefinition,source:Vec3,centre:Vec3,forward:Vec3,force:number,
+  obstacle:(collider:RAPIER.Collider)=>boolean,owner?:number){
+  const byPlayer=owner===undefined;
+  const shooter=byPlayer?this.sim.playerBody:this.sim.world.getRigidBody(owner)??undefined;
+  const collider=byPlayer?this.sim.playerCollider:undefined;
+  const ahead=(source.x-centre.x)*forward.x+(source.z-centre.z)*forward.z;
+  if(ahead<.3){
+   source.x+=forward.x*(.3-ahead);source.z+=forward.z*(.3-ahead);
+  }
+  if(byPlayer){
+   this.pedestrians()?.gunShot?.(source,w.id===17);
+   this.onCrime?.(CRIME.explosion,'player');
+  }
+  // Project the hand onto the ped's plane. Above the centre, test another .6 beyond the hand.
+  const losFrom=add(source,forward,-Math.max(.3,ahead));
+  const losTo=source.y>centre.y?add(source,forward,.6):source,gap=distance(losFrom,losTo);
+  const hit=gap>0?this.sim.world.castRay(new RAPIER.Ray(losFrom,forward),gap+2**-23,true,
+   RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,collider,shooter,obstacle):null;
+  let spawn=source;
+  if(hit&&hit.timeOfImpact<=Math.fround(gap)){
+   // RemoveNotAdd (0x6f8064) bursts a blocked bottle, grenade or charge and drops gas silently.
+   if(w.kind==='molotov'){this.explode(source,EXPLOSION_TYPE.molotov,undefined,this.projectileCreator(byPlayer,owner));return;}
+   if(w.kind==='gas')return;
+   const behind={x:centre.x-forward.x,y:centre.y-.4,z:centre.z-forward.z};
+   const ped=this.sim.world.intersectionWithShape(behind,{x:0,y:0,z:0,w:1},new RAPIER.Ball(.3),
+    RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,collider,shooter,c=>c.solverGroups()===PED_SOLVER_GROUPS);
+   if(ped){this.explode(source,EXPLOSION_TYPE.grenade,undefined,this.projectileCreator(byPlayer,owner));return;}
+   spawn=behind;force=0;
+  }
+  // FireProjectile still consumes the round if AddProjectile has no free slot.
+  if(this.projectiles.length<MAX_PROJECTILES)this.addProjectile({id:this.serial++,weapon:w.id,kind:w.kind,position:{...spawn},
+   velocity:launchVelocity(w.kind,forward,force),fuse:projectileTuning(w.kind).fuse,stuck:false,byPlayer,owner,
+   forward:w.kind==='gas'?forward:undefined});
  }
  /** CProjectileInfo::IsProjectileInRange (0x739860): whether a live projectile's position lies in the native box (x, y, z
   * min to max, CBox::IsPointInside), destroying those inside when asked. Only grenades, tear gas, molotovs and rockets
@@ -957,45 +1107,67 @@ export class WeaponSystem {
  /** GetPlaneWeaponFiringStatus: the flare shares the gun clock, not either rocket clock. */
  fireAircraftFlare(plane:WorldPlane){
   if(plane.modelId!==520||!plane.occupied||plane.health<=0||this.sim.player.health<=0||
-   !vehicleGunReady(this.nowMs,this.vehicleGunTimes.get(plane)??0,2000)||this.projectiles.length>=MAX_PROJECTILES)return false;
-  const position=new Vector3(0,-1,2.5).applyQuaternion(new Quaternion().copy(plane.body.rotation())).add(plane.body.translation());
-  this.projectiles.push({id:this.serial++,weapon:WEAPON_FLARE,owner:plane.body.handle,byPlayer:true,
-   position,velocity:{x:0,y:0,z:0},fuse:projectileTuning('flare').fuse,stuck:false});
+   !vehicleGunReady(this.nowMs,this.vehicleGunTimes.get(plane)??0,2000))return false;
   this.vehicleGunTimes.set(plane,this.nowMs>>>0);
+  if(this.projectiles.length>=MAX_PROJECTILES)return false;
+  const position=new Vector3(0,-1,2.5).applyQuaternion(new Quaternion().copy(plane.body.rotation())).add(plane.body.translation());
+  this.addProjectile({id:this.serial++,weapon:WEAPON_FLARE,owner:plane.body.handle,byPlayer:true,
+   position,velocity:{...plane.body.linvel()},fuse:projectileTuning('flare').fuse,stuck:false});
   return true;
  }
- /** CVehicle::ScanAndMarkTargetForHeatSeekingMissile. Unlike the shoulder
-  * launcher, a Hydra tests sight from the aircraft and drops an obscured mark. */
- updateAircraftLock(plane?:WorldPlane){
-  const previous=this.aircraftLock;
-  this.aircraftLock=undefined;
-  if(!plane||plane.modelId!==520||!plane.occupied||plane.health<=0||this.sim.player.health<=0)return;
+ private flareTarget?:number;
+ /** GetPlaneWeaponFiringStatus (0x6e6bb0) consumes the proximity flag alongside
+  * FlareJustDown, even when the shared gun timer prevents a release. */
+ updateAircraftFlare(plane:WorldPlane,pressed:boolean){
+  const automatic=this.flareTarget===plane.body.handle;
+  this.flareTarget=undefined;
+  return (pressed||automatic)&&this.fireAircraftFlare(plane);
+ }
+ /** GetPlaneWeaponFiringStatus (0x6e6c60–d98) checks UseRocket before
+  * GetTarget. A rocket press can use an existing lock even on aim release,
+  * but cannot acquire one or advance a pending mark to red. */
+ updateAircraftLock(plane?:WorldPlane,aiming=true,rocket=false){
+  if(!plane||plane.modelId!==520||!plane.occupied||plane.health<=0||this.sim.player.health<=0||(!aiming&&!rocket)){
+   this.aircraftScope=undefined;this.aircraftLock=undefined;return;
+  }
+  if(this.aircraftScope?.plane!==plane){
+   this.aircraftScope={plane,lock:new HeatSeekLock<number>(),red:false};
+   this.aircraftLock=undefined;
+  }
+  // GetTarget sets the lock value read by IsLockedOn (0x702578).
+  // A failed UseRocket rescan clears the visible marker at 0x702638
+  // but leaves this value and the saved target intact for the next press.
+  if(!rocket)this.aircraftScope.red=this.scanAircraft(plane,this.aircraftScope.lock,false)!==undefined;
+ }
+ private scanAircraft(plane:WorldPlane,lock:HeatSeekLock<number>,firing:boolean){
   const from=plane.body.translation(),forward=new Vector3(0,0,-1).applyQuaternion(new Quaternion().copy(plane.body.rotation()));
-  const target=pickHeatSeekTarget(this.heatSeekCandidates(),from,forward,1.2,{
-   ignore:plane.body.handle,planesPriority:true,preferred:previous?.plane===plane?previous.target:undefined,
+  const pick=(preferred?:number)=>pickHeatSeekTarget(this.heatSeekCandidates(),from,forward,1.2,{
+   ignore:plane.body.handle,planesPriority:true,preferred,
   });
-  if(target===undefined)return;
-  const body=this.heatSeekBody(target);if(!body)return;
-  const point=body.translation(),range=distance(from,point),crowd=this.pedestrians();
-  if(range>0&&bulletLine(this.sim.world,from,normalize(add(point,from,-1)),range,{
-   excludeBody:plane.body,excludeCollider:this.sim.playerCollider,
-   filter:c=>c.parent()?.handle!==target&&!crowd?.pedPosition?.(c.handle),
-   isShootThrough:hit=>!!this.fx?.isSeeThrough?.(hit),
-  }))return;
-  const since=previous?.plane===plane&&previous.target===target?previous.since:this.nowMs;
-  this.aircraftLock={plane,target,since,locked:this.nowMs-since>1500,point};
+  const visible=(target:number)=>this.heatSeekVisible(from,target,plane.body);
+  // Use whole game milliseconds for the unsigned timer comparisons.
+  const ms=Math.floor(this.nowMs+1e-6)>>>0;
+  if(!firing)lock.update(ms,pick,visible);
+  const target=firing?lock.scan(ms,pick(lock.lastTarget),visible):lock.marked;
+  const body=target===undefined?undefined:this.heatSeekBody(target);
+  if(target===undefined||!body){this.aircraftLock=undefined;return;}
+  const locked=target===lock.lastTarget&&lock.locked(ms);
+  this.aircraftLock={plane,target,since:lock.pressedTime,locked,point:body.translation()};
+  return locked?target:undefined;
  }
  fireAircraft(plane:WorldPlane,rocket=false){
   if(!(plane.occupied||plane.remoteControlled)||plane.health<=0||!plane.armed||this.sim.player.health<=0)return false;
   const gunRate=({447:40,464:40,476:80,520:17} as Record<number,number>)[plane.modelId]??60;
   if(!rocket&&!vehicleGunReady(this.nowMs,this.vehicleGunTimes.get(plane)??0,gunRate))return false;
   // FirePlaneGuns and FireUnguidedMissile fire a fresh CWeapon each time: an aircraft's guns and rockets never run out.
-  const target=rocket&&this.aircraftLock?.plane===plane&&this.aircraftLock.locked?this.aircraftLock.target:undefined;
+  const scope=this.aircraftScope;
+  const target=rocket&&scope?.plane===plane&&scope.lock.pressedTime&&scope.red
+   ?this.scanAircraft(plane,scope.lock,true):undefined;
   const guided=target!==undefined,clock=guided?this.guidedShots:this.unguidedShots;
   if(rocket){
-   if(!plane.rocketsArmed||this.projectiles.length+(guided?1:2)>MAX_PROJECTILES)return false;
-   const last=clock.get(plane);
-   if(last!==undefined&&!vehicleGunReady(this.nowMs,last,guided?1000:500))return false;
+   if(!plane.rocketsArmed)return false;
+   // CVehicle (0x6d8d28) initializes both ordnance clocks to zero.
+   if(!vehicleGunReady(this.nowMs,clock.get(plane)??0,guided?1000:500))return false;
    clock.set(plane,this.nowMs>>>0);
   }else this.vehicleGunTimes.set(plane,this.nowMs>>>0);
   this.aircraftShots++;
@@ -1005,21 +1177,31 @@ export class WeaponSystem {
   if(rocket){
    const [x,y,z]=plane.ordnancePosition(),v=plane.body.linvel(),ahead=Math.max(0,direction.dot(v))*this.planeGunStepSeconds;
    const kind=guided?'guided':'rocket',velocity=launchVelocity(kind,direction,0,Math.hypot(v.x,v.y,v.z));
-   // FireUnguidedMissile mirrors the local offsets before transforming them.
-   // FireHeatSeakingMissile adds the alternating offset directly to position.
+   // 0x6e776c–7888 fires +X and then -X through FireProjectile. Guided
+   // missiles alternate world offsets and call AddProjectile directly.
    const pod=this.guidedLeft.has(plane)?-1:1;
    for(const side of guided?[pod]:[1,-1]){
     const origin=new Vector3(x*side,z,-y);
     if(!guided)origin.applyQuaternion(q);
     origin.add(position).addScaledVector(direction,ahead);
-    this.projectiles.push({id:this.serial++,weapon:guided?36:35,position:origin,velocity:{...velocity},
+    const blocked=!guided&&this.launcherBlocked(origin,direction,plane.body);
+    if(!guided)origin.add(direction);
+    // Each pod spends its shot independently, including feedback and
+    // cooldown when no projectile slot remains (0x6e75bc and 0x6e7888).
+    if(blocked)this.explode({...origin},EXPLOSION_TYPE.rocket,undefined,true);
+    else if(this.projectiles.length<MAX_PROJECTILES)this.addProjectile({id:this.serial++,weapon:guided?36:35,kind,position:origin,velocity:{...velocity},
      fuse:projectileTuning(kind).fuse,stuck:false,owner:plane.body.handle,target,byPlayer:true,
      forward:{x:direction.x,y:direction.y,z:direction.z}});
+    if(!guided){
+     // FireProjectile 0x6fcb40–bc reports the driver's crime and one hearing event.
+     if(plane.occupied)this.onCrime?.(CRIME.fireWeapon,'player');
+     this.pedestrians()?.gunShot?.({...origin},false);
+    }
    }
    if(guided){if(pod===1)this.guidedLeft.add(plane);else this.guidedLeft.delete(plane);}
   }
   else this.fireAircraftGun(plane,true);
-  this.onSound?.('fire',guided?36:rocket?35:38,from,'aircraft');this.onCrime?.(rocket?CRIME.explosion:CRIME.fireWeapon,'player');
+  this.onSound?.('fire',guided?36:rocket?35:38,from,'aircraft');if(!rocket)this.onCrime?.(CRIME.fireWeapon,'player');
   // FireUnguidedMissile shakes the player's pad 240 ms at 160; FireFixedMachineGuns 240 at the model's GetModelGunInfo
   // frequency (the Hunter and Cargobob 160, the Seasparrow, RC Baron and Mavericks 92, the Rustler 225, the Hydra 123).
   const gunFrequency=PLANE_GUN_SHAKE[plane.modelId];
@@ -1053,10 +1235,10 @@ export class WeaponSystem {
   },()=>Math.floor(Math.random()*32768),shot=>{
    // Native order: first spread, aim and hit, then the second barrel's random draws and fresh target query.
    const position=native(boat.body.translation()),candidates:FixedGunAimTarget[]=[],fleet=this.fleet();
-   const add=(vehicle:{disposed?:boolean;wrecked?:boolean;assets:{collision?:{bounds:{radius:number}}|null}},body:RAPIER.RigidBody)=>{if(vehicle.disposed||!body.isEnabled())return;candidates.push({position:native(body.translation()),radius:vehicle.assets.collision?.bounds.radius??0,scorched:vehicle.wrecked,self:body.handle===boat.body.handle});};
+   const add=(vehicle:VehicleVisibility&{disposed?:boolean;wrecked?:boolean;assets:{collision?:{bounds:{radius:number}}|null}},body:RAPIER.RigidBody)=>{if(vehicle.disposed||!body.isEnabled()||this.sim.vehicleInArea?.(vehicle)===false)return;candidates.push({position:native(body.translation()),radius:vehicle.assets.collision?.bounds.radius??0,scorched:vehicle.wrecked,self:body.handle===boat.body.handle});};
    for(const car of fleet?.cars??[])add(car,car.car.body);for(const vehicle of [...fleet?.boats??[],...fleet?.bikes??[],...fleet?.planes??[]])add(vehicle,vehicle.body);
    // Trains occupy the query's 15-entry budget before DoTankDoomAiming rejects their status.
-   for(const train of fleet?.trains??[])if(!train.disposed&&train.body.isEnabled())candidates.push({position:native(train.body.translation()),radius:train.asset.collision?.bounds.radius??0,status:6});
+   for(const train of fleet?.trains??[])if(!train.disposed&&train.body.isEnabled()&&this.sim.vehicleInArea?.(train)!==false)candidates.push({position:native(train.body.translation()),radius:train.asset.collision?.bounds.radius??0,status:6});
    const end=aimFixedMachineGun(position,shot.start,shot.end,candidates);this.fireInstantHitRound({x:shot.start[0],y:shot.start[2],z:-shot.start[1]},{x:end[0],y:end[2],z:-end[1]},shot.intensity);
   });if(!shots.length)return false;
   this.fixedGunVolleys++;this.onSound?.('fire',31,boat.body.translation(),'aircraft');return true;
@@ -1107,6 +1289,12 @@ export class WeaponSystem {
   this.vehicleGunTimes.set(vehicle,nowMs>>>0);this.aircraftShots++;this.onSound?.('fire',38,from,'aircraft');return true;
  }
 
+ private playerVehicleBody(f=this.fleet()){
+  if(!f)return;
+  // FindPlayerVehicle(-1, false) (0x4afb38) includes the occupied train.
+  return this.sim.playerVehicleBody?.()??[...f.cars].find(carriesPlayer)?.car.body??
+   [...f.boats??[],...f.bikes??[],...f.planes??[],...f.trains??[]].find(carriesPlayer)?.body;
+ }
  /** Attack missions target FindPlayerVehicle only; dogfight targets the player's vehicle or his ped.
   * The native missile check directly calls AddProjectile, independently of FireUnguidedMissile's model gates. */
  private updateAIPlaneWeapons(previousMs:number){
@@ -1114,17 +1302,19 @@ export class WeaponSystem {
   const f=this.fleet();if(!f)return;
   const attackers=[...f.planes??[]].filter(plane=>{
    const mission=plane.planePilot?.mission;
-   return !plane.occupied&&plane.health>0&&!plane.frozen&&!plane.helicopter&&
+   return plane.scriptStatus===3&&!plane.occupied&&plane.health>0&&!plane.frozen&&!plane.helicopter&&
     (mission===MISSION_PLANE_ATTACK_PLAYER||mission===MISSION_PLANE_ATTACK_PLAYER_POLICE||mission===MISSION_PLANE_DOG_FIGHT_PLAYER);
   });
   if(!attackers.length)return;
-  const ride=[...f.cars].find(carriesPlayer)?.car.body??
-   [...f.boats??[],...f.bikes??[],...f.planes??[]].find(carriesPlayer)?.body;
+  const ride=this.playerVehicleBody(f);
   for(const plane of attackers){
    const mission=plane.planePilot!.mission;
    const target=ride??(mission===MISSION_PLANE_DOG_FIGHT_PLAYER?this.sim.playerBody:undefined);
    const q=new Quaternion().copy(plane.body.rotation()),forward=new Vector3(0,0,-1).applyQuaternion(q),position=plane.body.translation();
-   const request=planeWeaponRequests(position,forward,target?.translation(),plane.weaponSelection,this.nowMs,previousMs);
+   // GetAIPlaneToDoDogFightAgainstPlayer (0x3d9dec) uses CJ's entity
+   // origin on foot, even if crouching lowers the physics capsule.
+   const pedTarget=target===this.sim.playerBody;
+   const request=planeWeaponRequests(position,forward,pedTarget?this.playerOrigin():target?.translation(),plane.weaponSelection,this.nowMs,previousMs);
    const rate=({447:40,476:80,520:17} as Record<number,number>)[plane.modelId]??60;
    if(request.guns&&plane.armed&&vehicleGunReady(this.nowMs,this.vehicleGunTimes.get(plane)??0,rate)){
     this.vehicleGunTimes.set(plane,this.nowMs>>>0);this.fireAircraftGun(plane,false);this.aircraftShots++;
@@ -1133,8 +1323,8 @@ export class WeaponSystem {
    if(request.missile&&target&&this.projectiles.length<MAX_PROJECTILES){
     const origin=new Vector3().copy(position).addScaledVector(forward,4).addScaledVector(new Vector3(0,1,0).applyQuaternion(q),-3);
     const v=plane.body.linvel();
-    this.projectiles.push({id:this.serial++,weapon:36,position:origin,velocity:launchVelocity('guided',forward,1,Math.hypot(v.x,v.y,v.z)),
-     fuse:projectileTuning('guided').fuse,stuck:false,target:target.handle,kind:'guided',owner:plane.body.handle,forward,byPlayer:false});
+    this.addProjectile({id:this.serial++,weapon:36,position:origin,velocity:launchVelocity('guided',forward,1,Math.hypot(v.x,v.y,v.z)),
+     fuse:projectileTuning('guided').fuse,stuck:false,target:target.handle,pedTarget,kind:'guided',owner:plane.body.handle,forward,byPlayer:false});
     this.aircraftShots++;this.onSound?.('fire',36,origin,'aircraft');
    }
   }
@@ -1147,7 +1337,7 @@ export class WeaponSystem {
   const attackers=[...fleet.planes??[]].filter(heli=>heli.helicopter&&!heli.occupied&&!heli.remoteControlled&&!heli.frozen&&heli.health>0&&
    (heli.heliPilot?.mission===MISSION_HELI_ATTACK_PLAYER||heli.heliPilot?.mission===MISSION_HELI_ATTACK_PLAYER_FLY_AWAY));
   if(!attackers.length)return;
-  const ride=[...fleet.cars].find(carriesPlayer)?.car.body??[...fleet.boats??[],...fleet.bikes??[],...fleet.planes??[]].find(carriesPlayer)?.body;
+  const ride=this.playerVehicleBody(fleet);
   const p=this.sim.player.position,target=ride?.translation()??{x:p.x,y:p.y+PED_ORIGIN_HEIGHT,z:p.z};
   const native=(v:Vec3)=>({x:v.x,y:-v.z,z:v.y});
   for(const heli of attackers){
@@ -1159,14 +1349,14 @@ export class WeaponSystem {
    }
    if(request.rocket&&this.projectiles.length<MAX_PROJECTILES){
     const r=request.rocket,origin=new Vector3(r.origin.x,r.origin.z,-r.origin.y),direction={x:r.direction.x,y:r.direction.z,z:-r.direction.y},v=heli.body.linvel();
-    this.projectiles.push({id:this.serial++,weapon:35,position:origin,velocity:launchVelocity('rocket',direction,1,Math.hypot(v.x,v.y,v.z)),
+    this.addProjectile({id:this.serial++,weapon:35,position:origin,velocity:launchVelocity('rocket',direction,1,Math.hypot(v.x,v.y,v.z)),
      fuse:projectileTuning('rocket').fuse,stuck:false,kind:'rocket',owner:heli.body.handle,forward:direction,byPlayer:false});
     this.aircraftShots++;this.onSound?.('fire',35,origin,'aircraft');
    }
   }
  }
  /** Random offset inside the native free-aim crosshair circle (CPlayerPed::GetWeaponRadiusOnScreen). */
- private aimSpread(direction:Vec3,info:NativeWeaponInfo){
+ private aimSpread(direction:Vec3,info:NativeWeaponInfo,event?:PlayerShotLine){
   // CWeapon::FireInstantHit's third-person free aim (iOS 0x1004951c0; PC's is unreversed). The player's
   // m_nWeaponAccuracy is 95 for a gun he can aim (100 otherwise), so the spread is (100 − 95) / the row's accuracy,
   // halved ducking, and none for a shotgun. It is scaled by min(15 / range, 1) × 0.75 × m_fAttackButtonCounter: the
@@ -1178,24 +1368,36 @@ export class WeaponSystem {
   this.attackButtonCounter+=info.damage/25;this.gunTaskUntilMs=this.nowMs+GUN_TASK_LINGER_MS;
   if(radius===0)return direction;
   const theta=this.nowMs*Math.fround(.0062831854),length=3*info.weaponRange;
-  const right=normalize({x:-direction.z,y:0,z:direction.x}),up=normalize({x:-direction.y*direction.x,y:direction.x**2+direction.z**2,z:-direction.y*direction.z});
-  return normalize(add(add(direction,right,Math.sin(theta)*radius/length),up,Math.cos(theta)*radius/length));
+  const x=Math.sin(theta)*radius,y=Math.cos(theta)*radius;
+  if(event)event.end=spreadPoint(event.end,event.front,x,y);
+  return normalize(spreadPoint(direction,direction,x/length,y/length));
+ }
+ /** UseGun::FireGun (0x616d3c–e50) supplies the hand and muzzle separately.
+  * FireInstantHit (0x6fb120) uses the hand projected onto the camera line
+  * for its full 3 × range target, even when the physical shot hits nearby. */
+ private playerShotLine(camera:{origin:Vec3;direction:Vec3},info:NativeWeaponInfo,fallback:Vec3,left?:boolean):PlayerShotLine{
+  const hand=left===undefined?undefined:this.handPosition?.(left),f=Math.fround;
+  const start=hand?{x:hand.x,y:f(hand.y+f(info.fireOffset[2]+f(.15))),z:hand.z}:fallback;
+  const front=normalize(camera.direction),delta=add(start,camera.origin,-1);
+  const along=delta.x*front.x+delta.y*front.y+delta.z*front.z;
+  return {start,front,end:add(camera.origin,front,along+3*info.weaponRange)};
  }
  /** Until when the gun task (CTaskSimpleUseGun) counts as running after a shot fired without aiming. */
  private gunTaskUntilMs=-Infinity;
- private mountedRound(id:number){
-  // CWeapon::Fire dispatches these guns to FireM16_1stPerson in mode 45.
+ private cameraRound(id:number){
+  // CWeapon::Fire dispatches these guns to FireM16_1stPerson in modes 34 and 45.
   // Shotguns still use FireInstantHit even when CJ is attached.
-  return this.firstPerson==='heliCannon'&&(id>=22&&id<=24||id>=28&&id<=33||id===38);
+  return (this.firstPerson==='heliCannon'||this.firstPerson==='m16')&&(id>=22&&id<=24||id>=28&&id<=33||id===38);
  }
- private mountedInfo(id:number,info:NativeWeaponInfo){
+ private cameraInfo(id:number,info:NativeWeaponInfo){
   return this.native&&nativeWeaponInfo(this.native,id,1)||info;
  }
  /** FireM16_1stPerson after impact (Android 0x6fc104–0x6fc278).
   * The mount reduces recoil to 30%. The shot itself has no random spread. */
- private mountedFeedback(info:NativeWeaponInfo){
+ private cameraFeedback(info:NativeWeaponInfo){
   if(this.onMountedRecoil){
-   const scale=(info.type===30?.00015:info.type===31?.0003:.0002)*.3;
+   const scale=(info.type===30?.00015:info.type===31?.0003:.0002)*
+    (this.firstPerson==='heliCannon'||this.sim.player.crouched?.3:1);
    const kick=()=>(Math.floor(Math.random()*128)-64)*scale;
    this.onMountedRecoil(kick(),kick());
   }
@@ -1203,8 +1405,55 @@ export class WeaponSystem {
   const frequency=130+Math.max(0,Math.min(80,20-duration));
   this.onPadShakeDirect?.(Math.min(65535,Math.trunc(this.planeGunStepSeconds*50*20000/frequency)),frequency);
  }
- /** Third-person aim checks the muzzle path. Mounted bullets use the camera directly. */
-  fire(camera:{origin:Vec3;direction:Vec3},facing=this.sim.player.heading,lockedPed?:number){
+ /** UseGun keeps the same association through aim, fire and recoil. A tap
+  * still plays through the second marker. Only a held command renews it. */
+ private stepGunTask(dt:number,camera:ShotCamera|undefined,justReloaded:boolean){
+  const info=this.inventory.info(),crouched=this.sim.player.crouched;
+  if(!info||!usesGunMarkers(info.type)||!this.ready||this.inventory.cooldown>0||
+     this.inventory.reloading&&hasWeaponFlag(info,WEAPON_FLAG.reload)){this.interruptGunTask();return;}
+  if(this.gunTask?.info!==info||this.gunTask.crouched!==crouched)this.interruptGunTask();
+  const mode=firstPersonMode(info.type,info);
+  const inMode=!mode||this.firstPerson===mode||mode==='m16'&&this.firstPerson==='heliCannon';
+  // Releasing aim can leave a rifle's FIRE association running. At its marker
+  // CWeapon::Fire falls through to FireInstantHit (0x6fa048–a4). A launcher
+  // instead needs its active camera at FireProjectile (0x6fc360–3a0).
+  if(!inMode&&!this.gunTask?.shot){this.interruptGunTask();return;}
+  if(!this.gunTask?.shot){
+   // StartAnim 0x615c9c–ce4 resumes at loop.start after command RELOAD
+   // on bReload2Start rows. Holding the trigger can resume without aiming.
+   if(justReloaded&&hasWeaponFlag(info,WEAPON_FLAG.reload2Start)&&(this.aiming||this.fireHeld)){
+    this.gunTask={info,crouched,time:(crouched?info.loop2:info.loop).start};return;
+   }
+   if(!this.aiming){this.interruptGunTask();return;}
+   // ProcessPlayerWeapon runs before the AIM step in the APK. In the
+   // browser input follows this tick, so remember whether AIM was moving
+   // when it began, including the update which first pauses at loop.start.
+   if(!this.gunTask)this.gunTask={info,crouched,time:0};
+   else{
+    this.gunTask.settling=this.gunTask.time<(crouched?info.loop2:info.loop).start;
+    this.gunTask.time=stepNativeUseGunAim(info,this.gunTask.time,dt,crouched);
+   }
+   return;
+  }
+  const task=this.gunTask,view=camera??this.gunTask.shot;
+  const step=stepNativeUseGun(info,task.time,dt,{crouched,repeat:this.fireHeld&&!usesTargetingButton(info.type),aim:this.aiming,
+   alreadyFired:task.alreadyFired,
+   rounds:this.inventory.availableRounds,reloading:!!this.inventory.reloading,leftBlocked:this.leftGunBlocked});
+  task.time=step.time;
+  // SetPedPosition dispatches right then left if a long frame crossed both.
+  // The Tec-9 can cross the left marker and wrap on the very same tick.
+  if(step.right&&(inMode||!mode||!isRocketMode(mode))){
+   task.alreadyFired=this.fireRound(view,this.sim.player.heading,info,inMode?mode:undefined,'right');
+  }
+  if(step.left&&this.gunTask===task&&this.inventory.info()===info)this.fireRound(view,this.sim.player.heading,info,mode,'left');
+  // The pump shotgun cycles its one-shell clip within the firing animation.
+  // Only bReload weapons replace the firing association with a reload clip.
+  if(this.inventory.reloading&&hasWeaponFlag(info,WEAPON_FLAG.reload)||step.finished&&!this.aiming)this.interruptGunTask();
+  else if(step.finished)task.shot=undefined;
+ }
+ /** A real trigger drives UseGun. A direct fireAt call supplies an already
+  * resolved shot, except for paired guns and throws which span multiple ticks. */
+ fire(camera:ShotCamera,facing=this.sim.player.heading,lockedPed?:number,source:'trigger'|'direct'='direct'){
    // Attachment disables the ped's collision, without disabling his weapon task. Seated bodies are disabled.
    const w=this.inventory.weapon;if(!this.ready||this.sim.player.health<=0||this.sim.player.swimming||!this.sim.playerBody.isEnabled())return false;
   // CWeapon::Fire does nothing with the parachute: player_parachute.scm opens it on the button the fire reads, and
@@ -1218,11 +1467,13 @@ export class WeaponSystem {
    this.throwState={clip:THROW_START_CLIP,elapsed:0,heldMs:0,released:!this.fireHeld,fired:false};
    this.onThrowClip?.(THROW_START_CLIP);return true;
   }
-  if((w.kind==='rocket'||w.kind==='guided')&&this.projectiles.length>=MAX_PROJECTILES)return false;
-  const info=this.inventory.info(),twin=!!info&&hasWeaponFlag(info,WEAPON_FLAG.twinPistol);
+  if(source==='trigger'&&usesTargetingButton(w.id)&&this.inventory.scopeReloadEnded)return false;
+  const info=this.inventory.info();
+  const timed=!!info&&usesGunMarkers(w.id)&&(source==='trigger'||hasWeaponFlag(info,WEAPON_FLAG.twinPistol));
+  if(timed&&this.gunTask?.info===info&&(this.gunTask.shot||this.gunTask.settling&&usesTargetingButton(w.id)))return false;
   // A b1stPerson weapon only gets PlayerPassiveControlGun outside its camera weapon mode: it cannot fire.
   const mode=info?firstPersonMode(w.id,info):undefined;
-  if(mode&&this.firstPerson!==mode)return false;
+  if(mode&&this.firstPerson!==mode&&!(mode==='m16'&&this.firstPerson==='heliCannon'))return false;
   if(w.kind==='melee'&&this.stealthReady>=1/16){
    // The victim is the one KILL_Partial was readied on (m_pTargetedObject), not a fresh pick at the press.
    const target=this.stealthTarget();
@@ -1237,7 +1488,7 @@ export class WeaponSystem {
    }
   }
   // ProcessPlayerWeapon: an instant-hit or area gun fired at a ped in reach swings the butt instead (PISTOLWHIP).
-  if(info&&!this.mountedRound(w.id)&&(info.fire==='instant'||info.fire==='area')&&this.inventory.cooldown<=0&&!this.inventory.reloading){
+  if(info&&!this.cameraRound(w.id)&&(info.fire==='instant'||info.fire==='area')&&this.inventory.cooldown<=0&&!this.inventory.reloading){
    const {position,crouched}=this.sim.player;
    if(this.lastWhipWeapon!==w.id&&this.pedestrians()?.canPistolWhip?.(position,facing,lockedPed)){
     const stage=NATIVE_PISTOL_WHIP_STAGE,duration=this.onPistolWhip?.(crouched)??13/30;
@@ -1250,29 +1501,63 @@ export class WeaponSystem {
   }
   // A press while a combo move plays waits for its chain frame (CTaskSimpleFight chains moves; ProcessPed is a stub).
   if(w.kind==='melee'&&(this.inventory.cooldown>0||this.strike?.weapon===w.id)&&info&&meleeComboFor(this.inventory.meleeCombo(w.id))){this.meleeQueued=w.id;return false;}
-  if(!this.inventory.fire())return false;this.onUse?.(w);this.onSound?.('fire',w.id,this.sim.player.position);
+  // UseGun can still hand off to the gun butt while the barrel is blocked.
+  if((timed||source==='trigger')&&this.gunObstructed)return false;
+  if(timed){
+   if(this.inventory.reloading||this.inventory.cooldown>0||!this.inventory.availableRounds)return false;
+   const crouched=this.sim.player.crouched;
+   const time=this.gunTask?.info===info&&this.gunTask.crouched===crouched?this.gunTask.time:0;
+   this.gunTask={info,crouched,time,shot:camera};return true;
+  }
+  return this.fireRound(camera,facing,info,mode);
+ }
+ /** UseGun::FireGun 0x616ccc–e3c transforms the fire offset by the
+  * right hand, falling back to the ped origin plus 0.7 when unposed. */
+ private playerNozzle(info:NativeWeaponInfo){
+  return this.handFireOffset?.(info.fireOffset)??add(this.playerOrigin(),{x:0,y:.7,z:0});
+ }
+ /** Third-person aim checks the current hand's muzzle path. Mounted bullets use the camera directly. */
+ private fireRound(camera:ShotCamera,facing:number,info:NativeWeaponInfo|undefined,mode:FirstPersonMode|undefined,hand?:'left'|'right'){
+  const w=this.inventory.weapon;
+  if(!(hand?this.inventory.fireAtMarker():this.inventory.fire()))return false;
+  this.lastHand=hand??'right';
+  // FireGun tests the resulting weapon state. Emptying the clip with
+  // rounds in reserve enters RELOADING before DoGunFlash.
+  if((w.kind==='bullet'||w.kind==='shotgun')&&!this.inventory.reloading)this.gunFlash[this.lastHand]=GUN_FLASH_START;
+  if(!hand)this.onUse?.(w);
+  this.onSound?.('fire',w.id,this.sim.player.position);
   // CTaskComplexUseGoggles: goggles_put_on runs first; PutOnGoggles/TakeOffGoggles apply when it finishes.
   if(w.kind==='nightvision'||w.kind==='infrared'){if(!this.goggles)this.goggles={kind:w.kind,remaining:this.gogglesClipSeconds,putOn:this.vision!==w.kind};return true;}
   if(w.kind==='parachute'){this.parachute=true;return true;}
   if(w.kind==='camera'){this.photoRequested=true;this.onPhotograph?.();return true;}
+  // CWeapon::Fire 0x6fa0dc–108 sets +0x584 bit 16 except for photographs.
+  // CTaskSimpleFight and the equipment tasks do not pass through Fire.
+  if(w.kind!=='melee')this.firingWeapon=true;
   // CWeapon::Fire's WEAPON_DETONATOR: CWorld::UseDetonator, then m_AmmoInClip = m_TotalAmmo = 1 and the shot's
   // decrement leaves the detonator empty, however many satchels were thrown.
   if(w.kind==='detonator'){const ammo=this.inventory.ammo.get(w.id);if(ammo){ammo.clip=0;ammo.reserve=0;}this.useDetonator();return true;}
   if(mode==='sniper'&&info)return this.fireSniper(w,info,camera);
-  // CTaskSimpleUseGun::SetPedPosition fires the right hand first, and twin pistols' left hand straight after it.
-  const left=false;this.lastHand='right';this.leftHand=false;
+  if(hand&&info?.fire==='area'){
+   const origin=this.playerNozzle(info);
+   const {target,direction}=areaWeaponAim(info,origin,facing,this.areaAim?.(camera));
+   this.addAreaShot(w.id,info,origin,target,undefined,direction);
+   this.fx?.areaEffect(w.id,origin,direction);
+   return true;
+  }
+  const left=hand==='left';
   const shotBody=(w.kind==='bullet'||w.kind==='shotgun'?this.instantHitIgnoredBody?.():undefined)??this.sim.playerBody;
   const handSource=(leftHand:boolean)=>{let at={...this.sim.player.position,y:this.sim.player.position.y+(this.sim.player.crouched?.9:1.3)};
    const m=w.kind==='bullet'||w.kind==='shotgun'||info?.fire==='area'?this.muzzle?.(leftHand):undefined;
    if(m&&distance(at,m)<3&&!this.ray(at,normalize(add(m,at,-1)),distance(at,m),shotBody))at={...m};return at;};
   // The attached first-person camera is the start of the ray. A low hand
   // behind a seat must not move the shot below the visible crosshair.
-  const mounted=!!info&&this.mountedRound(w.id);
-  let source=mounted?camera.origin:handSource(left);
+  const mounted=!!info&&this.cameraRound(w.id);
+  const launcher=!!mode&&isRocketMode(mode);
+  let source=launcher&&info?this.playerNozzle(info):mounted?camera.origin:handSource(left);
   const range=info&&info.fire!=='melee'?playerAimReach(w.kind,info):w.range;
   let direction=normalize(camera.direction);
   if(w.kind==='melee')direction={x:Math.sin(facing),y:0,z:Math.cos(facing)};
-  else if(!mounted){
+  else if(!mounted&&!launcher){
    // CCamera::Find3rdPersonCamTargetVector: the crosshair line starts where it passes the muzzle (the camera source moved
    // along it by the muzzle's projection), so nothing between the camera and CJ is the sight, and the range counts from there.
    const along=Math.max(0,(source.x-camera.origin.x)*direction.x+(source.y-camera.origin.y)*direction.y+(source.z-camera.origin.z)*direction.z);
@@ -1322,25 +1607,24 @@ export class WeaponSystem {
    this.onMeleeSwing?.(w,{kind:'attack',stage:0});
    return true;
   }
-  // CEventGunShot, with bHasNoSound for the silenced pistol, and its CEventGunShotWhizzedBy along the aim.
-  this.pedestrians()?.gunShot?.(source,w.id===23,undefined,add(source,direction,range));
   // FIRE_WEAPON for each shot (FireSniper, DoBulletImpact) and EXPLOSION for CWeapon::FireProjectile; FireAreaEffect
   // (flamethrower, spray can, extinguisher) reports with no victim, which CCrime::ReportCrime ignores.
   if(!['flame','spray','extinguisher'].includes(w.kind))this.onCrime?.(['rocket','guided','grenade','molotov','satchel'].includes(w.kind)?CRIME.explosion:CRIME.fireWeapon,'player');
   if(info&&(w.kind==='bullet'||w.kind==='shotgun')){
    // FireM16_1stPerson uses the standard row and three times its range.
-   const row=mounted?this.mountedInfo(w.id,info):info;
-   const round=(origin:Vec3)=>{
-    if(!mounted)return this.fireInstantHit(w,row,origin,direction,shotBody,range);
-    const fired=this.fireInstantHit(w,row,origin,direction,shotBody,3*row.weaponRange,'mounted');
-    if(fired)this.mountedFeedback(row);
-    return fired;
-   };
-   const fired=round(source);
-   if(fired&&twin&&this.inventory.fireAgain()){this.lastHand='left';this.leftHand=true;round(mounted?camera.origin:handSource(true));}
+   const row=mounted?this.cameraInfo(w.id,info):info;
+   if(!mounted){
+    // FireM16_1stPerson (0x6fbe58) emits neither event. Shotguns always use FireInstantHit.
+    const event=this.playerShotLine(camera,row,source,left);
+    return this.fireInstantHit(w,row,source,direction,shotBody,range,'onFoot',event);
+   }
+   const fired=this.fireInstantHit(w,row,source,direction,shotBody,3*row.weaponRange,'mounted');
+   if(fired)this.cameraFeedback(row);
    return fired;
   }
   if(['bullet','shotgun'].includes(w.kind)){
+   if(!this.cameraRound(w.id)&&!(this.firstPerson==='m16'&&w.kind==='bullet'))
+    this.pedestrians()?.gunShot?.(source,w.id===23,undefined,add(source,direction,range));
    const right=normalize({x:-direction.z,y:0,z:direction.x}),up=normalize({x:-direction.y*direction.x,y:direction.x**2+direction.z**2,z:-direction.y*direction.z});
    for(let i=0;i<w.pellets;i++){const angle=i*2.399963+(this.inventory.shots%11)*.3,r=w.spread*(1-this.inventory.proficiency*.25)*(w.pellets>1?Math.sqrt((i+.5)/w.pellets):this.aiming?.2:1),dir=normalize(add(add(direction,right,Math.cos(angle)*r),up,Math.sin(angle)*r));const hit=this.ray(source,dir,w.range,shotBody),end=add(source,dir,hit?.timeOfImpact??w.range);this.tracer(source,end,'player',.065);if(hit){this.effect('impact',end);if(this.damage(hit.collider.handle,w.damage,dir,false,'bullet',{weapon:w.id,point:end})&&this.hitTrains)this.onHit?.(w.id);}}
    return true;
@@ -1353,27 +1637,34 @@ export class WeaponSystem {
    if(w.kind==='extinguisher')this.fires.extinguishPoint(this.toNative(end),4);
    return true;
   }
-  const rocket=w.kind==='rocket'||w.kind==='guided';
-  // CWeapon::FireProjectile starts the player's rocket one unit along the first-person camera's front.
-  if(mode&&isRocketMode(mode)){direction=normalize(camera.direction);source=add(source,direction);}
+  // FireProjectile tests the first metre even with a full projectile pool.
+  // Both RemoveNotAdd and a failed AddProjectile still report the launch.
+  const blocked=launcher&&this.launcherBlocked(source,direction,this.sim.playerBody);
+  if(launcher)source=add(source,direction);
+  if(blocked)this.explode({...source},EXPLOSION_TYPE.rocket,undefined,this.projectileCreator(true));
+  this.pedestrians()?.gunShot?.(source,false);
+  if(blocked||this.projectiles.length>=MAX_PROJECTILES)return true;
   let target:number|undefined;
   if(w.kind==='guided'&&this.hsLock.locked(this.nowMs)&&this.hsLock.pressedTime){
    // FireProjectile: once CWeaponEffects::IsLockedOn (the red crosshair's rotation), pick again from CJ's position
    // along his heading.
-   const feet=this.sim.player.position;
-   target=pickHeatSeekTarget(this.heatSeekCandidates(),{x:feet.x,y:feet.y+1,z:feet.z},{x:Math.sin(facing),y:0,z:Math.cos(facing)},1.2,{preferred:this.hsLock.lastTarget});
+   target=pickHeatSeekTarget(this.heatSeekCandidates(),this.playerOrigin(),{x:Math.sin(facing),y:0,z:Math.cos(facing)},1.2,{preferred:this.hsLock.lastTarget});
+   // 0x6fc904: a different vehicle has not earned the previous target's lock.
+   if(target!==this.hsLock.lastTarget)target=undefined;
   }
   // With nothing picked the heat-seeker's projectile type becomes WEAPON_ROCKET, flying as a plain rocket.
   const kind=w.kind==='guided'&&target===undefined?'rocket':w.kind;
-  const projectile:Projectile={id:this.serial++,weapon:w.id,position:{...source},velocity:projectileVelocity(kind,direction),fuse:projectileFuse(kind,rocket),stuck:false,target,kind,forward:normalize(direction),byPlayer:true};
-  this.projectiles.push(projectile);return true;
+  const projectile:Projectile={id:this.serial++,weapon:w.id,position:{...source},velocity:launchVelocity(kind,direction),fuse:projectileTuning(kind).fuse,stuck:false,target,kind,forward:normalize(direction),byPlayer:true};
+  this.addProjectile(projectile);return true;
  }
  /** CWeapon::FireSniper (0x73AAC0): a CBulletInfo bullet from the camera along its front at 16 units a frame with the
   * STD row's damage, a FIRE_WEAPON crime and gunshot/whizz events, with the pad's shake and CamShakeNoPos(0.2). */
  private fireSniper(w:WeaponDefinition,info:NativeWeaponInfo,camera:{origin:Vec3;direction:Vec3}){
   const source={...camera.origin},direction=normalize(camera.direction);
   this.onCrime?.(CRIME.fireWeapon,'player');
-  this.pedestrians()?.gunShot?.(source,false,undefined,add(source,direction,16*40));
+  // FireSniper (0x6fbd54) normalizes the velocity again for the whizz ray.
+  // The hearing event needs only its origin.
+  this.pedestrians()?.gunShot?.(source,false,undefined,add(source,direction,40));
   // CWeapon::FireSniper: CamShakeNoPos(0.2) with the pad's shake.
   this.onCamShake?.(.2);this.onPadShake?.(240,128,source);
   // CBulletInfo::AddBullet takes the first free slot; with none free the shot is lost.
@@ -1425,19 +1716,21 @@ export class WeaponSystem {
    b.position=next;
   }
  }
- /** CHeli::TestSniperCollision (0x6C6890): a sniper bullet that is not climbing steeply (its rise under half its
-  * length) passing within 0.8 of the pilot's seat, (-0.43, 1.49, 1.5) in the helicopter's own frame, blows a
-  * police helicopter up (BlowUpCar by the player) and leaves it no SWAT to send down. */
+ /** CHeli::TestSniperCollision (Android 0x6ca7a4). A shallow shot within 0.8 of the pilot's seat
+  * calls BlowUpCar directly, bypassing InflictDamage's crime report. The first hit starts the
+  * crash. The airframe loses its remaining SWAT even if BlowUpCar refuses damage. */
  private testSniperCollision(from:Vec3,to:Vec3){
   const d={x:to.x-from.x,y:to.y-from.y,z:to.z-from.z},length=Math.hypot(d.x,d.y,d.z);
   if(d.y>=length/2||length<1e-6)return;
   for(const heli of this.policeHelis?.()??[]){
-   if(heli.disposed||heli.health<=0)continue;
+   if(heli.disposed||heli.wrecked||heli.proofs?.bullet)continue;
    const q=heli.body.rotation(),p=heli.body.translation(),seat=new Vector3(-.43,1.5,-1.49).applyQuaternion(new Quaternion(q.x,q.y,q.z,q.w)).add(new Vector3(p.x,p.y,p.z));
    // CCollision::DistToLine: to the nearest point of the segment.
    const t=Math.max(0,Math.min(1,((seat.x-from.x)*d.x+(seat.y-from.y)*d.y+(seat.z-from.z)*d.z)/(length*length)));
    if(Math.hypot(from.x+d.x*t-seat.x,from.y+d.y*t-seat.y,from.z+d.z*t-seat.z)>=.8)continue;
-   if(heli.damage(heli.health)){this.onCrime?.(CRIME.destroyHeli,`plane:${heli.body.handle}`);this.aircraftExplosion(heli,true);}
+   const balance=Math.fround((Math.floor(Math.random()*32768)&1)?.05:-.05);
+   if(heli.damage(heli.health,undefined,true))this.aircraftExplosion(heli,true);
+   this.onHeliPilotHit?.(heli,balance);
   }
  }
  /** Notify a bullet impact, drawing non-ped surfaces at once. Ped blood is returned for emission after damage:
@@ -1448,14 +1741,25 @@ export class WeaponSystem {
   if(shooter){const victim=this.pedestrians()?.bulletImpact?.(hit.collider.handle,point,hit.pedPiece);if(victim&&sameNonCivilianPedType(victim,shooter))return undefined;}
   return this.hitFx(hit,point,8,weapon,direction,{byPlayer:false,deferObjectDamage:true,strictAcceptance:true});
  }
- private hitFx(hit:PedBulletIntersection,point:Vec3,amount:number,weapon:number,direction?:Vec3,options:{sniper?:boolean;byPlayer?:boolean;playerPedCreator?:boolean;deferObjectDamage?:boolean;strictAcceptance?:boolean;objectHits?:number}={}){
+ private hitFx(hit:PedBulletIntersection,point:Vec3,amount:number,weapon:number,direction?:Vec3,options:{sniper?:boolean;byPlayer?:boolean;playerPedCreator?:boolean;deferObjectDamage?:boolean;strictAcceptance?:boolean;objectHits?:number;lockTraining?:boolean}={}){
   const handle=hit.collider.handle,sniper=!!options.sniper,byPlayer=options.byPlayer??true,playerPedCreator=options.playerPedCreator??byPlayer;
   if(playerPedCreator)this.onPlayerBulletImpact?.(handle);
   if(direction)this.onBulletHit?.(hit,point,Math.asin(Math.max(-1,Math.min(1,-(direction.x*hit.normal.x+direction.y*hit.normal.y+direction.z*hit.normal.z))))*180/Math.PI);
   const crowd=this.pedestrians(),player=handle===this.sim.playerCollider?.handle;
   const state=()=>player?{head:(hit.pedPiece??pedPieceAt(this.sim.player.position,this.sim.player.heading,point))===9,dead:this.sim.player.health<=0}:crowd?.bulletImpact?.(handle,point,hit.pedPiece);
   const ped=state()??(crowd?.targets(true).some(t=>t.handle===handle)?{head:false,dead:false}:undefined);
-  const objectShot=()=>{if(!options.deferObjectDamage||!ped)this.onObjectShot?.(hit,point,amount<8,sniper,weapon,byPlayer,options.objectHits);};
+  const objectShot=()=>{
+   if(options.deferObjectDamage&&ped)return;
+   const contacts=this.onObjectShot?.(hit,point,amount<8,sniper,weapon,byPlayer,options.objectHits,options.lockTraining);
+   if(!playerPedCreator||sniper||weapon<22||weapon>32)return;
+   if(contacts!==undefined)this.trainHits(weapon,contacts);
+   else if(options.lockTraining){
+    // FireInstantHit 0x6fb070–7c sends a final centre impact on buildings too.
+    // A lock can make that hit eligible even when the surface itself never trains.
+    const pellets=options.objectHits;
+    this.trainHits(weapon,pellets===undefined?1:pellets+(ped||isVehicleCollisionPart(hit.collider)?0:1));
+   }
+  };
   // NPC callers still inspect the struck physical body after preparation. Retire destructible objects afterward,
   // so their removal cannot invalidate that body/collider reference midway through damage routing.
   if(!options.deferObjectDamage)objectShot();
@@ -1474,76 +1778,119 @@ export class WeaponSystem {
   fx.bulletHit({...impact,vehicle},amount);
   return finish();
  }
+ /** FireM16_1stPerson checks the vehicle type after the occupant query.
+  * Quads use the automobile branch despite sharing the bike simulation. */
+ private nonBikeVehicle(handle:number|undefined,rider?:BulletRiderTarget){
+  if(handle===undefined)return false;
+  const fleet=this.fleet();
+  for(const bike of fleet?.bikes??[])if(bike.body.handle===handle)return !!bike.quad;
+  if(rider)return rider.kind==='attached'||!rider.bike;
+  for(const car of fleet?.cars??[])if(car.car.body.handle===handle)return true;
+  for(const pool of [fleet?.boats,fleet?.planes,fleet?.trains])
+   for(const v of pool??[])if(v.body.handle===handle)return true;
+  return false;
+ }
  /** Instant hits (CWeapon::FireInstantHit port): weapon range, crosshair spread, WEAPON.DAT damage, the 150-point
   * point-blank player shot and SetUpPelletCol pellets counted against the first victim. */
- private fireInstantHit(w:WeaponDefinition,info:NativeWeaponInfo,source:Vec3,aim:Vec3,exclude?:RAPIER.RigidBody,reach=info.weaponRange,path:'onFoot'|'driveBy'|'mounted'='onFoot'){
+ private fireInstantHit(w:WeaponDefinition,info:NativeWeaponInfo,source:Vec3,aim:Vec3,exclude?:RAPIER.RigidBody,reach=info.weaponRange,path:'onFoot'|'driveBy'|'mounted'|'passenger'='onFoot',event?:PlayerShotLine){
+  const muzzle=event?.muzzle??source;
   // The player's shot shakes his pad (StartShake_Distance at the player, 240 ms at 128).
   if(path!=='mounted')this.onPadShake?.(240,128,source);
-  const shotgun=w.id===25||w.id===26||w.id===27,direction=path==='onFoot'?this.aimSpread(aim,info):aim,hit=this.ray(source,direction,reach,exclude),end=add(source,direction,hit?.timeOfImpact??reach);
+  const shotgun=w.id===25||w.id===26||w.id===27,direction=path==='onFoot'?this.aimSpread(aim,info,event):aim,hit=this.ray(source,direction,reach,exclude),end=add(source,direction,hit?.timeOfImpact??reach);
+  // One hearing/whizz pair per round (0x6faaa4 and 0x6faad8), before impacts and pellets.
+  if(event)this.pedestrians()?.gunShot?.(event.start,w.id===23,undefined,event.end);
   const direct=this.onSeatedShot||this.onAttachedShot?this.directRiderHit(source,direction,hit?.timeOfImpact??reach,exclude):undefined;
   const tyre=this.tyreHit(source,direction,direct?.t??hit?.timeOfImpact??reach,exclude,direct?undefined:hit?.collider.handle);
+  const seated=!tyre&&!direct&&this.onSeatedShot&&hit?this.seatedHit(source,direction,reach,hit.collider.parent(),exclude):undefined;
+  // Sample once before damage, and only for an on-foot round with a real contact.
+  // A clean miss exits at 0x6ff1e0–f8 even while the player has a lock.
+  const lockTraining=path==='onFoot'&&event&&w.id>=22&&w.id<=32&&(tyre||direct||hit)?
+   this.lockedTargetTrains?.(tyre||direct||seated?undefined:hit?.collider.handle):undefined;
+  if((path==='mounted'||path==='passenger')&&(tyre||direct||seated||hit)){
+   const target=direct??seated,at=tyre||target?add(source,direction,(tyre??target)!.t):end;
+   const vehicle=tyre?!('motorbike' in tyre.car)||tyre.car.quad:
+    this.nonBikeVehicle(target?.target.car.car.body.handle??hit?.collider.parent()?.handle,target?.target);
+   if(!firstPersonHitWithinRange(path==='mounted'?this.firstPerson:undefined,info.weaponRange,source,at,vehicle)){
+    this.tracer(muzzle,add(source,direction,reach),'player',.065);
+    this.fx?.gunshot(muzzle,direction,w.id,false);return true;
+   }
+  }
   if(tyre){
    // DoBulletImpact on a wheel piece: BurstTyre instead of vehicle damage.
-   const at=add(source,direction,tyre.t);this.tracer(source,at,'player',.065);this.fx?.gunshot(source,direction,w.id,false);this.effect('impact',at);
-   if(tyre.car.burstTyre(tyre.wheel,true,'player'))this.onHit?.(w.id);
+   const at=add(source,direction,tyre.t);this.tracer(muzzle,at,'player',.065);this.fx?.gunshot(muzzle,direction,w.id,false);this.effect('impact',at);
+   const trains=vehicleTrainsSkill(tyre.car);
+   const burst=tyre.car.burstTyre(tyre.wheel,true,'player');
+   if(lockTraining??(burst&&trains))this.onHit?.(w.id);
    return true;
   }
+  // SetUpPelletCol spreads about the first victim. Use the same rays for its damage and practice.
+  const pelletContacts=(at:Vec3,t:number,contact:(dir:Vec3,length:number,i:number)=>boolean)=>{
+   const depth=Math.max(.05,t*(.05/info.accuracy)*1.3),{right,up}=shotgunPelletFrame(direction,this.sim.player.heading),count=shotgunPelletCount(w.id);
+   let pellets=0;
+   for(let i=0;i<count;i++){
+    const offset=i?shotgunPelletOffset(depth):undefined;
+    const target=offset?add(add(at,right,offset.across),up,offset.up):at,dir=normalize(add(target,source,-1));
+    if(contact(dir,distance(target,source)+depth*2,i))pellets++;
+   }
+   return pellets;
+  };
   if(direct){
    const at=add(source,direction,direct.t);let pellets=1;
    if(shotgun){
-    const depth=Math.max(.05,direct.t*(.05/info.accuracy)*1.3),{right,up}=shotgunPelletFrame(direction,this.sim.player.heading),count=shotgunPelletCount(w.id);
-    pellets=0;
-    for(let i=0;i<count;i++){
-     const offset=i?shotgunPelletOffset(depth):undefined;
-     const target=offset?add(add(at,right,offset.across),up,offset.up):at,dir=normalize(add(target,source,-1)),length=distance(target,source)+depth*2;
+    pellets=pelletContacts(at,direct.t,(dir,length,i)=>{
      const shell=this.ray(source,dir,length,exclude),ped=this.directRiderHit(source,dir,shell?.timeOfImpact??length,exclude),tyre=this.tyreHit(source,dir,ped?.t??shell?.timeOfImpact??length,exclude,ped?undefined:shell?.collider.handle);
-     if(!tyre&&ped&&this.seatKey(ped.target)===this.seatKey(direct.target))pellets++;
-     if(i<8)this.tracer(source,add(source,dir,tyre?.t??ped?.t??shell?.timeOfImpact??length),'player',.065);
-    }
-   }else this.tracer(source,at,'player',.065);
-   this.fx?.gunshot(source,direction,w.id,false);this.effect('impact',at);
+     if(i<8)this.tracer(muzzle,add(source,dir,tyre?.t??ped?.t??shell?.timeOfImpact??length),'player',.065);
+     return !tyre&&!!ped&&this.seatKey(ped.target)===this.seatKey(direct.target);
+    });
+   }else this.tracer(muzzle,at,'player',.065);
+   this.fx?.gunshot(muzzle,direction,w.id,false);this.effect('impact',at);
    if(pellets){
-    const origin=direct.target.hitOrigin?.(),pointBlank=w.id!==25&&w.id!==27&&!direct.target.noCriticalHits&&origin&&distance(origin,source)<=1;
+    const damage=pointBlankDamage(w.id,muzzle,direct.target,pellets*info.damage);
     this.reportPedBulletHit(at,direct.normal,direction);
-    const result=this.damageSeated(direct.target,pointBlank?150:pellets*info.damage,w.id,false,direct.piece);
+    const result=this.damageSeated(direct.target,damage,w.id,false,direct.piece,'ped',pellets,lockTraining);
     if(result)this.fx?.bulletHit({point:at,normal:direct.normal,collider:this.seatKey(direct.target),ped:{head:direct.piece===9,dead:result==='killed'}},shotgun?4:8);
    }
    return true;
   }
   // A line whose first hit is a car may hand the hit on to one of its occupants (CheckForShootingVehicleOccupant): the
   // nearest head sphere along the whole line, whatever bodywork lies before it.
-  const seated=this.onSeatedShot&&hit?this.seatedHit(source,direction,reach,hit.collider.parent(),exclude):undefined;
   if(seated){
-   const at=add(source,direction,seated.t);this.tracer(source,at,'player',.065);this.fx?.gunshot(source,direction,w.id,false);this.effect('impact',at);
-   const head=seatedHeadPoint(seated.target),normal=normalize(add(at,{x:head.x,y:head.y+OCCUPANT_HEAD_LIFT,z:head.z},-1));
+   const at=add(source,direction,seated.t);this.tracer(muzzle,at,'player',.065);this.fx?.gunshot(muzzle,direction,w.id,false);this.effect('impact',at);
+   const head=seatedHeadPoint(seated.target),center={x:head.x,y:head.y+OCCUPANT_HEAD_LIFT,z:head.z},normal=normalize(add(at,center,-1));
+   // Occupant transfer precedes SetUpPelletCol (0x6fb514–530, 0x6faf2c–58). Count only contacts on
+   // that occupant, approximating its shape with the transfer sphere if no skinned spheres are available.
+   let trainingHits=1;
+   if(shotgun&&this.onHit&&(lockTraining??!seated.target.crew)){
+    const spheres=seated.target.hitSpheres?.();
+    trainingHits=pelletContacts(at,seated.t,(dir,length)=>spheres?.length?!!pedSphereHit(source,dir,length,spheres):!!occupantHeadHit(source,dir,[center],length));
+   }
    this.reportPedBulletHit(at,normal,direction);
-   const result=this.damageSeated(seated.target,info.damage,w.id);
+   const result=this.damageSeated(seated.target,pointBlankDamage(w.id,muzzle,seated.target,info.damage),w.id,false,9,'ped',trainingHits,lockTraining);
    if(result)this.fx?.bulletHit({point:at,normal,collider:this.seatKey(seated.target),ped:{head:true,dead:result==='killed'}},shotgun?4:8);
    return true;
   }
   if(!shotgun){
-   this.tracer(source,end,'player',.065);this.fx?.gunshot(source,direction,w.id,false);if(!hit)return true;this.effect('impact',end);
-   const target=this.pedestrians()?.targets(true).find(t=>t.handle===hit.collider.handle),pointBlank=!!target&&!target.noCriticalHits&&distance(target.position,source)<=1;
-   const blood=this.hitFx(hit,end,8,w.id,direction);this.pushShotVehicle(hit,end,w.id);
-   const accepted=this.damage(hit.collider.handle,pointBlank?150:info.damage,direction,false,'bullet',{weapon:w.id,point:end,piece:hit.pedPiece});blood?.(accepted);
-   if(accepted&&this.hitTrains)this.onHit?.(w.id);return true;
+   this.tracer(muzzle,end,'player',.065);this.fx?.gunshot(muzzle,direction,w.id,false);if(!hit)return true;this.effect('impact',end);
+   const target=this.pedestrians()?.targets(true,'origin').find(t=>t.handle===hit.collider.handle);
+   const blood=this.hitFx(hit,end,8,w.id,direction,{lockTraining});this.pushShotVehicle(hit,end,w.id);
+   const accepted=this.damage(hit.collider.handle,pointBlankDamage(w.id,muzzle,target,info.damage),direction,false,'bullet',{weapon:w.id,point:end,piece:hit.pedPiece});blood?.(accepted);
+   if(lockTraining===undefined&&this.hitTrains)this.onHit?.(w.id);return true;
   }
-  // SetUpPelletCol: pellet lines spread with distance to the first victim; hits on that victim accumulate.
-  const spreadRate=.05/info.accuracy,depth=Math.max(.05,(hit?.timeOfImpact??info.weaponRange)*spreadRate*1.3),{right,up}=shotgunPelletFrame(direction,this.sim.player.heading);
-  // FireInstantHit: 15 pellets, 8 for the SPAS 12 (iOS 0x100654480; gta-reversed's SPAS_NUM_PELLETS 4 is not the binary's).
-  const count=shotgunPelletCount(w.id);
-  let pellets=0;
-  for(let i=0;i<count;i++){
-   const offset=i?shotgunPelletOffset(depth):undefined;
-   const target=offset?add(add(end,right,offset.across),up,offset.up):end,dir=normalize(add(target,source,-1)),reach=distance(target,source)+depth*2;
+  const pellets=pelletContacts(end,hit?.timeOfImpact??info.weaponRange,(dir,reach,i)=>{
    const pellet=this.ray(source,dir,reach,exclude),stop=add(source,dir,pellet?.timeOfImpact??Math.min(reach,info.weaponRange));
-   if(i<8)this.tracer(source,stop,'player',.065);
-   if(pellet&&hit&&pellet.collider.handle===hit.collider.handle)pellets++;
+   if(i<8)this.tracer(muzzle,stop,'player',.065);
+   return !!pellet&&!!hit&&pellet.collider.handle===hit.collider.handle;
+  });
+  this.fx?.gunshot(muzzle,direction,w.id,false);
+  // Only the sawn-off can receive the point-blank bonus among shotguns.
+  const victim=w.id===26&&hit?this.pedestrians()?.targets(true,'origin').find(t=>t.handle===hit.collider.handle):undefined;
+  if(hit){
+   this.effect('impact',end);const blood=this.hitFx(hit,end,8,w.id,direction,{objectHits:pellets,lockTraining});
+   if(pellets)this.pushShotVehicle(hit,end,w.id);
+   const accepted=!!pellets&&this.damage(hit.collider.handle,pointBlankDamage(w.id,muzzle,victim,pellets*info.damage),direction,false,'bullet',{weapon:w.id,point:end,piece:hit.pedPiece});
+   blood?.(accepted);
+   if(lockTraining===undefined&&pellets&&this.hitTrains)this.trainHits(w.id,pellets);
   }
-  this.fx?.gunshot(source,direction,w.id,false);
-  // DoBulletImpact's 150-point player shot within a unit spares only the shotgun and SPAS-12: the sawn-off gets it.
-  const victim=hit&&this.pedestrians()?.targets(true).find(t=>t.handle===hit.collider.handle),pointBlank=w.id===26&&!!victim&&!victim.noCriticalHits&&distance(victim.position,source)<=1;
-  if(hit){this.effect('impact',end);const blood=this.hitFx(hit,end,8,w.id,direction,{objectHits:pellets});if(pellets)this.pushShotVehicle(hit,end,w.id);const accepted=!!pellets&&this.damage(hit.collider.handle,pointBlank?150:pellets*info.damage,direction,false,'bullet',{weapon:w.id,point:end,piece:hit.pedPiece});blood?.(accepted);if(accepted&&this.hitTrains)this.onHit?.(w.id);}
   return true;
  }
  /** CWeapon::DoBulletImpact's vehicle push on the car a ray hit (see bulletVehicle). */
@@ -1560,18 +1907,68 @@ export class WeaponSystem {
   const info=this.inventory.info(weapon);if(!info||info.fire!=='area')return;
   this.addAreaShot(weapon,info,origin,target,creator);this.fx?.areaEffect(weapon,origin,normalize(add(target,origin,-1)));
  }
- /** CWeapon::FireProjectile for an NPC rocket launcher (e.g. CHEAT_EVERYONE_ARMED, CHEAT_ROCKET_MAYHEM, scripts). */
- pedProjectileShot(weapon:number,origin:Vec3,direction:Vec3,ownerBody:number){
-  const w=weaponById(weapon);if(!w||this.projectiles.length>=MAX_PROJECTILES)return false;
-  const kind=w.kind==='guided'?'rocket':w.kind,forward=normalize(direction);
-  // CWeapon::FireProjectile checks a short 8-unit line of sight for NPC rockets so they do not detonate in their own face.
-  const clear=this.ray(origin,forward,8,this.sim.world.getRigidBody(ownerBody)??null,undefined,false);
-  if(clear&&clear.timeOfImpact<3)return false;
-  this.projectiles.push({id:this.serial++,weapon,position:{...origin},velocity:projectileVelocity(kind,forward),fuse:projectileFuse(kind,kind==='rocket'),stuck:false,kind,owner:ownerBody,forward,byPlayer:false});
+ /** Both the launch path and the sight check buildings, vehicles and objects. */
+ private launcherFilter(obstacle=this.projectileObstacle){
+  const peds=obstacle?undefined:this.pedestrians()?.bodyHandles;
+  return (c:RAPIER.Collider)=>obstacle?obstacle(c,true):c.solverGroups()!==PED_SOLVER_GROUPS&&!peds?.has(c.parent()?.handle??-1);
+ }
+ /** FireProjectile 0x6fc970–9ac includes the endpoint and solid glass. */
+ private launcherBlocked(origin:Vec3,front:Vec3,shooter?:RAPIER.RigidBody,obstacle=this.projectileObstacle){
+  const hit=this.sim.world.castRay(new RAPIER.Ray(origin,front),1+2**-23,true,
+   RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,shooter,this.launcherFilter(obstacle));
+  return !!hit&&hit.timeOfImpact<=1;
+ }
+ /** CWeapon::FireProjectile for an NPC. An accepted launcher shot advances the caller's
+  * muzzle copy in place for CEventGunShot (0x6fcb94–b4). Rejection leaves it unchanged. */
+ pedProjectileShot(weapon:number,origin:Vec3,direction:Vec3,ownerBody:number,heading:number,
+  obstacle:(collider:RAPIER.Collider,short:boolean)=>boolean,aim?:{origin:Vec3;target?:number;point?:Vec3}){
+  const w=weaponById(weapon);if(!w)return false;
+  const kind=w.kind;
+  if(THROWN_KINDS.has(kind)){
+   const centre=aim?.origin??this.pedestrians()?.projectilePedOrigin?.(ownerBody)??this.sim.world.getRigidBody(ownerBody)?.translation();
+   if(!centre)return false;
+   const point=aim?.point;
+   const force=npcThrowForce(point&&(point.x||point.y||point.z)?armedTaskDistanceSq(centre,point):undefined);
+   this.releaseThrown(w,origin,centre,{x:Math.sin(heading),y:0,z:Math.cos(heading)},force,c=>obstacle(c,true),ownerBody);
+   return true;
+  }
+  let forward=normalize(direction),position=origin,target:number|undefined,pedTarget=false;
+  // Android FireProjectile (0x6fc70c–7c8) probes eight metres from the muzzle against
+  // buildings only. Even a shoot-through face blocks this line of sight.
+  if(kind==='rocket'||kind==='guided'){
+   // Rapier's world queries exclude the endpoint. Query one float32 step past it.
+   const hit=this.sim.world.castRay(new RAPIER.Ray(origin,forward),8+2**-20,true,
+    RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,undefined,c=>obstacle(c,false));
+   if(hit&&hit.timeOfImpact<=8)return false;
+   // 0x6fc494–4e0, 0x6fc970–9ac: test a metre along the ped's matrix forward
+   // against buildings, vehicles and objects. Aim still comes from the original muzzle.
+   const facing={x:Math.sin(heading),y:0,z:Math.cos(heading)};
+   const shooter=this.sim.world.getRigidBody(ownerBody)??undefined;
+   const blocked=this.launcherBlocked(origin,facing,shooter,obstacle);
+   origin.x+=facing.x;origin.z+=facing.z;
+   if(blocked){
+    // RemoveNotAdd (0x6fcad4–ae8, 0x6f808c–b4) bursts both rockets at the shifted origin.
+    this.explode({...origin},EXPLOSION_TYPE.rocket,undefined,this.projectileCreator(false,ownerBody));
+    return true;
+   }
+   if(kind==='guided'){
+    // FireProjectile passes a null direction and only the entity target for type 20
+    // (0x6fc9b0, 0x6fcaec–cb08). AddProjectile copies the NPC's whole matrix,
+    // skipping the muzzle translation (0x6f76f4 → 0x6f7d14–3c → 0x6f775c).
+    forward=facing;
+    position=aim?.origin??this.pedestrians()?.projectilePedOrigin?.(ownerBody)??shooter?.translation()??origin;
+    target=aim?.target;
+    pedTarget=target!==undefined&&(target===this.sim.playerBody.handle||!!this.pedestrians()?.bodyHandles?.has(target));
+   }
+  }
+  // 0x6fcb08 ignores AddProjectile's return. The accepted shot still spends a round
+  // and reports a gunshot when all 32 slots are occupied.
+  if(this.projectiles.length>=MAX_PROJECTILES)return true;
+  this.addProjectile({id:this.serial++,weapon,position:{...position},velocity:launchVelocity(kind,forward),fuse:projectileTuning(kind).fuse,stuck:false,kind,owner:ownerBody,forward,byPlayer:false,target,pedTarget});
   return true;
  }
  /** CShotInfo::AddShot. `creator` is the ped's collider for a ped's shot (none for the player's). */
- private addAreaShot(weapon:number,info:NativeWeaponInfo,origin:Vec3,target:Vec3,creator?:number){
+ private addAreaShot(weapon:number,info:NativeWeaponInfo,origin:Vec3,target:Vec3,creator?:number,fxDirection?:Vec3){
   if(this.shots.length>=100)this.shots.shift();
   let offset=add(target,origin,-1);
   if(info.spread!==0)offset=add(offset,{x:randTable()*info.spread,y:randTable(),z:randTable()*info.spread});
@@ -1579,7 +1976,7 @@ export class WeaponSystem {
   this.shots.push({weapon,origin:{...origin},velocity:add({x:0,y:0,z:0},normalize(offset),speed),range:info.radius,remaining:info.lifespan/1000,executed:false,age:0,creator});
   // Android FireAreaEffect (0x6fcd84): only a flamethrower retries on (random & 3) == 2.
   if(weapon===37&&Math.trunc(Math.random()*4)===2){
-   const point=add(origin,normalize(add(target,origin,-1)),3.5+Math.random()*2.5);
+   const point=add(origin,fxDirection??normalize(add(target,origin,-1)),3.5+Math.random()*2.5);
    point.y+=.5;
    if(this.fires.tryCreepingFire(this.toNative(point),2.3,0,false,this.fireSurface()))this.onFireStarted?.();
   }
@@ -1589,12 +1986,23 @@ export class WeaponSystem {
  /** Milliseconds of simulated time, for fire burn times. */
  private nowMs=0;
  /** CProjectileInfo::m_pCreator's position: the player's, or the thrower's body. */
- private projectileThrower(p:Projectile):Vec3|undefined{return p.owner===undefined?this.sim.player.position:p.owner<0?undefined:this.sim.world.getRigidBody(p.owner)?.translation();}
+ private playerOrigin():Vec3{
+  const p=this.sim.player.position;
+  return {x:p.x,y:p.y+PED_ORIGIN_HEIGHT,z:p.z};
+ }
+ private projectileThrower(p:Projectile):Vec3|undefined{
+  if(p.owner===undefined)return p.byPlayer?this.playerOrigin():undefined;
+  const body=this.projectileOwner(p);
+  if(body)return this.pedestrians()?.projectilePedOrigin?.(body.handle)??body.translation();
+ }
  /** SAM's -1 sentinel must not enter Rapier's handle lookup (it can alias body 0). A vanished launcher excludes
   * nothing; crime attribution and homing behavior are determined separately by byPlayer. */
  private projectileOwner(p:Projectile){
   if(p.owner===undefined)return p.byPlayer?this.sim.playerBody:null;
-  return p.owner<0?null:this.sim.world.getRigidBody(p.owner)??null;
+  if(p.owner<0)return null;
+  // Rapier can return a new body from the same slot after the shooter despawns.
+  const body=this.sim.world.getRigidBody(p.owner);
+  return body?.handle===p.owner?body:null;
  }
  /** Pedestrian handles on fire with the seconds left to burn. */
  get burning(){const out=new Map<number,number>();for(const f of this.fires.active)if(f.target?.kind==='ped')out.set(f.target.key as number,Math.max(0,(f.timeToBurn-this.nowMs)/1000));return out;}
@@ -1649,19 +2057,20 @@ export class WeaponSystem {
    if(Math.abs(c.x-p.x)<half&&Math.abs(c.y-p.y)<half&&Math.abs(c.z-p.z)<5)this.fires.startFireOn({kind:'player',key:'player'},c,7000,2,this.fireClock(),creator);}
  }
  /** CWorld::SetWorldOnFire: a fire where a sphere of `radius` touches world geometry, unless one burns within 2. */
- private setWorldOnFire(position:Vec3,radius:number,creator:FireCreator='player'){
+ private setWorldOnFire(position:Vec3,radius:number){
   if(this.fires.numFiresInRange(this.toNative(position),2))return;
   if(!this.sim.world.intersectionWithShape(position,{x:0,y:0,z:0,w:1},new RAPIER.Ball(Math.max(.05,radius)),RAPIER.QueryFilterFlags.ONLY_FIXED))return;
-  this.fires.startFire(this.toNative(position),7000,100,this.fireClock(),creator);
+  // SetWorldOnFire supplies no attacker (Android 0x4d0e0c).
+  this.fires.startFire(this.toNative(position),7000,100,this.fireClock());
  }
  /** AddExplosion's fires: 0 to 3 within 4 units, on ground no more than 10 below, burning (5.6 to 12.6 s) x 0.4. */
- private explosionFires(position:Vec3,molotov:boolean,byPlayer:boolean){
+ private explosionFires(position:Vec3,molotov:boolean,creator:FireCreator){
   const count=explosionFireCount(molotov?'molotov':'other',Math.trunc(Math.random()*32768));
   for(let i=0;i<count;i++){
    const spot={x:position.x+(Math.random()*8-4),y:position.y+3,z:position.z+(Math.random()*8-4)};
    const ground=this.sim.world.castRay(new RAPIER.Ray(spot,{x:0,y:-1,z:0}),13,true,RAPIER.QueryFilterFlags.ONLY_FIXED);if(!ground)continue;
    const at={...spot,y:spot.y-ground.timeOfImpact};if(Math.abs(at.y-position.y)>=10)continue;
-   this.fires.startFire(this.toNative(at),Math.trunc((5600+Math.random()*7000)*.4),3,this.fireClock(),byPlayer?'player':undefined);
+   this.fires.startFire(this.toNative(at),Math.trunc((5600+Math.random()*7000)*.4),3,this.fireClock(),creator==='world'?undefined:creator);
   }
  }
  /** CFireManager::Update, ped burn damage (CTaskComplexOnFire) and the player's (CTaskSimplePlayerOnFire). */
@@ -1719,12 +2128,16 @@ export class WeaponSystem {
   // health, below where its engine catches fire, for as long as he burns.
   if(playerCar&&this.fires.fireOn(playerKey)&&playerCar.modelId!==407&&playerCar.modelId!==544)playerCar.health=75;
   for(const fire of this.fires.active){
-   const t=fire.target;if(!t)continue;
+   const t=fire.target;if(!t||t.kind!=='ped'&&t.kind!=='player')continue;
+   // Molotov and direct flamethrower fires retain their creator. Resolve
+   // the full handle at each tick in case the thrower has been removed.
+   const source=typeof fire.creator==='number'?this.pedestrians()?.scanPeds?.find(p=>p.collider.handle===fire.creator):undefined;
+   const byPlayer=fire.creator==='player';
    // 0.5 x timeStep x m_fireDmgMult per frame.
-   if(t.kind==='ped'){if(!this.pedestrians()?.pedPosition?.(t.key as number)?.dead)this.damage(t.key as number,.5*timeStep,{x:0,y:0,z:1},false,'fire',{weapon:37,byPlayer:fire.creator==='player'});}
+   if(t.kind==='ped'){if(!this.pedestrians()?.pedPosition?.(t.key as number)?.dead)this.damage(t.key as number,.5*timeStep,{x:0,y:0,z:1},false,'fire',{weapon:37,byPlayer,sourcePed:source});}
    // CFire::ProcessFire hurts the ped it burns with WEAPON_FLAMETHROWER.
    // CTaskSimplePlayerOnFire: the burn lowers health with no damage event (so no flinch) until it is fatal.
-   else if(t.kind==='player')this.sim.damagePlayer(.5*timeStep,false,{weapon:37,burning:true});
+   else this.sim.damagePlayer(.5*timeStep,false,{weapon:37,burning:true},source?{ped:source}:byPlayer?{player:true}:undefined);
   }
  }
  /** CShotInfo::Update, with the native squared-distance range test preserved. */
@@ -1763,7 +2176,7 @@ export class WeaponSystem {
    if(shot.weapon===37){
     // Once a 30 fps game frame: SetCarsOnFire(origin, 4) on every fourth frame, SetWorldOnFire(origin, 0.1) on each.
     const frame=Math.floor(shot.age*30);
-    if(frame!==(shot as {frame?:number}).frame){(shot as {frame?:number}).frame=frame;if(frame%4===0)this.setCarsOnFire(shot.origin,4,shot.creator);this.setWorldOnFire(shot.origin,.1,shot.creator);}
+    if(frame!==(shot as {frame?:number}).frame){(shot as {frame?:number}).frame=frame;if(frame%4===0)this.setCarsOnFire(shot.origin,4,shot.creator);this.setWorldOnFire(shot.origin,.1);}
    }
   }
   this.shots=this.shots.filter(s=>s.remaining>0);
@@ -1800,14 +2213,28 @@ export class WeaponSystem {
  /** Every vehicle a heat seeker may pick (bVehicleCanBeTargettedByHS), by body handle; wrecks have no health. */
  private heatSeekCandidates():HeatSeekCandidate<number>[]{
   const f=this.fleet(),out:HeatSeekCandidate<number>[]=[];if(!f)return out;
-  // A vehicle the script has taken off the list (VEHICLE_CAN_BE_TARGETTED_BY_HS_MISSILE false) carries hsTargetable false.
-  const targetable=(v:object)=>(v as {hsTargetable?:boolean}).hsTargetable!==false;
-  // A delayed explosion leaves zero health before the wreck flag is set.
-  for(const c of f.cars)out.push({key:c.car.body.handle,position:c.car.body.translation(),health:c.wrecked?0:c.health,targetable:targetable(c)});
-  for(const b of f.boats??[])out.push({key:b.body.handle,position:b.body.translation(),health:b.wrecked?0:b.health,targetable:targetable(b)});
-  for(const b of f.bikes??[])out.push({key:b.body.handle,position:b.body.translation(),health:b.wrecked?0:b.health,targetable:targetable(b)});
-  for(const p of f.planes??[])out.push({key:p.body.handle,position:p.body.translation(),health:p.health,aircraft:true,targetable:targetable(p)});
+  // The vehicle pool is shared across classes. Each train carriage owns
+  // a slot and its own VEHICLE_CAN_BE_TARGETTED_BY_HS_MISSILE flag.
+  const candidate=(vehicle:FleetVehicle&{hsTargetable?:boolean},body:RAPIER.RigidBody,aircraft=false)=>{
+   if(vehicle.disposed||vehicle.wrecked||!body.isValid()||this.sim.vehicleInArea?.(vehicle)===false)return;
+   const slot=f.vehicleSlot?.(vehicle);
+   // A browser-only overflow vehicle is outside the native 110-slot scan.
+   if(f.vehicleSlot&&slot===undefined)return;
+   out.push({key:body.handle,slot,position:body.translation(),health:vehicle.health,aircraft,targetable:vehicle.hsTargetable!==false});
+  };
+  for(const c of f.cars)candidate(c,c.car.body);
+  for(const boat of f.boats??[])candidate(boat,boat.body);
+  for(const bike of f.bikes??[])candidate(bike,bike.body);
+  for(const plane of f.planes??[])candidate(plane,plane.body,true);
+  for(const train of f.trains??[])candidate(train,train.body);
   return out;
+ }
+ /** CODEPRJ (Android 0x6f7c00–7c9c) is a size-one radar trace for WEAPON_ROCKET_HS.
+  * A launcher fired without a lock produces a plain rocket and has no trace. */
+ missileBlips(centreY:number){
+  return this.projectiles.filter(p=>p.kind==='guided').map(({position,byPlayer})=>({
+   x:position.x,z:position.z,dz:position.y-centreY,size:1,colour:byPlayer?'#fff':'#f00'
+  }));
  }
  /** CProjectileInfo::Update (arm64 0x6f85ac–0x6f8978) compares active flares
   * each frame. Unlike initial target acquisition it keeps the highest positive
@@ -1815,66 +2242,97 @@ export class WeaponSystem {
   * The missile keeps the original handle and can resume tracking it. */
  private missileAim(p:Projectile){
   if(p.target===undefined)return;
-  const original=this.heatSeekTarget(p.target);
-  if(!original||!this.projectiles.some(v=>v.weapon===WEAPON_FLARE&&v.fuse>0))return original;
-  const forward=normalize(p.velocity),from=add(p.position,forward,1);
+  const original=this.heatSeekTarget(p.target,p.pedTarget);
+  if(!original){
+   // An entity in another area still owns its reference. A destroyed
+   // body can already have a replacement in the same Rapier slot.
+   if(this.sim.world.getRigidBody(p.target)?.handle!==p.target)p.target=undefined;
+   return;
+  }
+  // 0x6f85ac reports the original lock before testing this frame's decoys.
+  const playerVehicle=this.playerVehicleBody()?.handle===p.target;
+  if(playerVehicle)this.onMissileLock?.();
+  const decoy=this.missileDecoy(p,original);
+  if(decoy)return {position:decoy.position,velocity:decoy.velocity,plane:false};
+  // 0x6f8990: only a missile still tracking the player vehicle requests countermeasures.
+  if(playerVehicle&&distance(p.position,original.position)<42)this.flareTarget=p.target;
+  return original;
+ }
+ private missileDecoy(p:Projectile,original:SeekTarget){
+  const forward=p.forward??normalize(p.velocity),from=add(p.position,forward,1);
   let best=0,decoy:Projectile|undefined;
   for(const flare of this.projectiles){
-   if(flare.weapon!==WEAPON_FLARE||flare.fuse<=0)continue;
+   if(flare.weapon!==WEAPON_FLARE||flare.fuse<0)continue;
    const rating=evaluateHeatSeekTarget(flare.position,from,forward,1.2);
    if(rating>0&&rating>=best){best=rating;decoy=flare;}
   }
-  if(!decoy)return original;
+  if(!decoy)return;
   const aircraft=[...this.fleet()?.planes??[]].some(v=>v.body.handle===p.target);
   const rating=evaluateHeatSeekTarget(original.position,from,forward,1.2,{planesPriority:true,aircraft});
-  return best>rating?{position:decoy.position,velocity:decoy.velocity,plane:false}:original;
+  return best>rating?decoy:undefined;
  }
  private updateFlare(p:Projectile,dt:number){
-  if(p.stuck){p.fuse-=dt;return;}
-  const before=p.position;
-  stepProjectile(p,'flare',dt);
-  const d=distance(p.position,before);
-  if(d>0&&this.ray(before,normalize(p.velocity),d,this.projectileOwner(p))){
-   // A blocked segment stops the flare at the previous position, without a blast.
-   p.position=before;p.velocity={x:0,y:0,z:0};p.stuck=true;
-  }
+  // Update (0x6f8754) rewinds a blocked segment and zeroes the velocity. Gravity retries next step.
+  p.velocity=stepFallingVelocity(p.velocity,projectileTuning('flare'),dt);
+  const d=Math.hypot(p.velocity.x,p.velocity.y,p.velocity.z)*dt;
+  if(d>0&&this.ray(p.position,normalize(p.velocity),d,this.projectileOwner(p)))p.velocity={x:0,y:0,z:0};
+  else p.position=add(p.position,p.velocity,dt);
  }
  /** A heat-seeker's target as CProjectileInfo::Update reads it: where it is, its velocity, and whether it is a plane
   * (a helicopter is not). */
- private heatSeekTarget(handle:number):SeekTarget|undefined{
+ private heatSeekTarget(handle:number,pedTarget=false):SeekTarget|undefined{
+  if(pedTarget){
+   // Update 0x6f8990–94 sends a ped straight to the ordinary steering calculation
+   // at 0x6f8a4c. A disabled occupant collider does not invalidate the target.
+   const ped=this.sim.world.getRigidBody(handle);
+   if(ped?.handle!==handle)return;
+   const position=this.pedestrians()?.projectilePedOrigin?.(handle)??(ped===this.sim.playerBody?this.playerOrigin():undefined);
+   return position?{position,velocity:{...ped.linvel()},plane:false}:undefined;
+  }
   const body=this.heatSeekBody(handle);if(!body)return undefined;
   const plane=[...(this.fleet()?.planes??[])].some(p=>p.body===body&&!p.helicopter);
-  return {position:{...body.translation()},velocity:{...body.linvel()},plane};
+  const position=body===this.sim.playerBody&&this.sim.jetPack?this.playerOrigin():{...body.translation()};
+  return {position,velocity:{...body.linvel()},plane};
  }
+ /** AddProjectile registers an entity reference (0x6f7b18–28). Health
+  * and the targeting flag gate acquisition only. A missile already in
+  * flight keeps following a wreck until the entity is removed. */
  private heatSeekBody(handle:number){
-  if(handle===this.sim.playerBody.handle)return this.sim.player.health>0?this.sim.playerBody:undefined;
-  const f=this.fleet();if(!f)return undefined;
-  for(const c of f.cars)if(c.car.body.handle===handle)return c.wrecked?undefined:c.car.body;
-  for(const v of [...f.boats??[],...f.bikes??[]])if(v.body.handle===handle)return v.wrecked?undefined:v.body;
-  for(const p of f.planes??[])if(p.body.handle===handle)return p.health>0?p.body:undefined;
-  return undefined;
+  if(handle===this.sim.playerBody.handle)return this.sim.playerBody;
+  const f=this.fleet();if(!f)return;
+  const resolve=(v:FleetVehicle,body:RAPIER.RigidBody)=>
+   !v.disposed&&body.isValid()&&this.sim.vehicleInArea?.(v)!==false?body:undefined;
+  for(const c of f.cars)if(c.car.body.handle===handle)return resolve(c,c.car.body);
+  for(const set of [f.boats,f.bikes,f.planes,f.trains])for(const v of set??[])if(v.body.handle===handle)return resolve(v,v.body);
  }
- /** CCam::Process_Rocket's heat-seeker lock while the HS launcher's camera is up: PickTargetForHeatSeekingMissile from
-  * the camera (tolerance 1.2, the last target preferred), and a line of sight from CJ to it once a second through
-  * buildings, vehicles and objects but not peds. */
+ /** Both launchers ignore the shooter, the target and pedestrians.
+  * CVehicle::ScanAndMarkTargetForHeatSeekingMissile 0x6e7f2c–a0. */
+ private heatSeekVisible(from:Vec3,target:number,shooter?:RAPIER.RigidBody){
+  const body=this.heatSeekBody(target);if(!body)return false;
+  const to=body.translation(),d=distance(from,to);if(d<1e-3)return true;
+  const obstacle=this.launcherFilter();
+  return !bulletLine(this.sim.world,from,normalize(add(to,from,-1)),d,{
+   excludeCollider:this.sim.playerCollider,excludeBody:body,
+   filter:shooter?c=>c.parent()?.handle!==shooter.handle&&obstacle(c):obstacle,
+   isShootThrough:hit=>!!this.fx?.isSeeThrough?.(hit),
+  });
+ }
+ /** CCam::Process_Rocket picks from the camera, then checks visibility
+  * from the ped's root. The sight passes see-through faces (0x45a5bc). */
  private updateHeatSeek(){
   const camera=this.lockCamera;
   if(this.firstPerson!=='rocketHs'||!camera||this.sim.player.health<=0){if(this.hsCamera){this.hsCamera=false;this.hsLock.leave();}return;}
   if(!this.hsCamera){this.hsCamera=true;this.hsLock.enter(this.nowMs);}
   const direction=normalize(camera.direction),candidates=this.heatSeekCandidates();
-  this.hsLock.update(this.nowMs,preferred=>pickHeatSeekTarget(candidates,camera.origin,direction,1.2,{preferred}),target=>{
-   const body=this.heatSeekBody(target);if(!body)return false;
-   // CPed::GetPosition is the root, about a unit above the feet this position holds.
-   const feet=this.sim.player.position,from={x:feet.x,y:feet.y+1,z:feet.z},to=body.translation(),d=distance(from,to);if(d<1e-3)return true;
-   return !this.sim.world.castRay(new RAPIER.Ray(from,normalize(add(to,from,-1))),d,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS|RAPIER.QueryFilterFlags.EXCLUDE_KINEMATIC,undefined,this.sim.playerCollider,body);
-  });
+  this.hsLock.update(this.nowMs,preferred=>pickHeatSeekTarget(candidates,camera.origin,direction,1.2,{preferred}),
+   target=>this.heatSeekVisible(this.playerOrigin(),target));
  }
  /** The ped or vehicle the crosshair ray meets first within the gun's range (see `lock`). */
  private updateLock(){
   const camera=this.lockCamera,w=this.inventory.weapon;
   const aimed=this.aiming&&['bullet','shotgun','rocket'].includes(w.kind)&&this.sim.player.health>0&&this.sim.playerBody.isEnabled();
   if(!aimed||!camera){this.lock=undefined;return;}
-  const info=this.inventory.info(),range=info&&this.mountedRound(w.id)?3*this.mountedInfo(w.id,info).weaponRange:
+  const info=this.inventory.info(),range=info&&this.cameraRound(w.id)?3*this.cameraInfo(w.id,info).weaponRange:
    info&&info.fire!=='melee'?playerAimReach(w.kind,info):w.range;
   const hit=this.ray(camera.origin,normalize(camera.direction),range);
   if(!hit){this.lock=undefined;return;}
@@ -1884,7 +2342,13 @@ export class WeaponSystem {
   const vehicle=[...this.fleet()?.cars??[]].map(c=>c.car.body).concat([...this.fleet()?.boats??[]].map(b=>b.body),[...this.fleet()?.planes??[]].map(p=>p.body)).find(b=>b.handle===body?.handle);
   this.lock=vehicle?{handle:vehicle.collider(0).handle,position:{...vehicle.translation()}}:undefined;
  }
-  tick(dt:number,camera?:{origin:Vec3;direction:Vec3},driveByTimeMs?:number){
+  tick(dt:number,camera?:ShotCamera,driveByTimeMs?:number,gameFrameDue=true,canFireOnFoot=true){
+   const gunFrameDt=this.gunFrameElapsed+dt;
+   this.gunFrameElapsed=gameFrameDue?0:gunFrameDt;
+   if(gameFrameDue){
+    this.gunFlash.right=stepGunFlash(this.gunFlash.right,gunFrameDt);
+    this.gunFlash.left=stepGunFlash(this.gunFlash.left,gunFrameDt);
+   }
    this.planeGunStepSeconds=dt;
    const nativeDriveBy=driveByTimeMs!==undefined&&DRIVEBY_WEAPONS.has(this.inventory.selected)&&!!(this.native&&nativeWeaponInfo(this.native,this.inventory.selected,1));
    this.inventory.crouched=this.sim.player.crouched;
@@ -1892,7 +2356,7 @@ export class WeaponSystem {
   // CTaskSimpleUseGun::ProcessPed: m_fAttackButtonCounter decays by 0.96 a frame while the gun task runs (aiming, or a
   // shot just fired), and is zeroed when it ends. A thrown weapon's counter is the throw's own.
   if(GUN_KINDS.has(this.inventory.weapon.kind)){
-   if(this.aiming||this.nowMs<this.gunTaskUntilMs)this.attackButtonCounter*=Math.pow(.96,dt*50);else this.attackButtonCounter=0;
+   if(this.aiming||this.gunFiring||this.nowMs<this.gunTaskUntilMs)this.attackButtonCounter*=Math.pow(.96,dt*50);else this.attackButtonCounter=0;
   }
   this.updateLock();this.updateHeatSeek();
   if(this.goggles){this.goggles.remaining-=dt;if(this.goggles.remaining<=0){this.setVisionEffect(this.goggles.kind,this.goggles.putOn);this.goggles=undefined;}}
@@ -1910,6 +2374,7 @@ export class WeaponSystem {
    if(!this.reloadSoundA&&elapsed>=a){this.reloadSoundA=true;this.onSound?.('reloadA',this.inventory.selected,this.sim.player.position);}
    if(!this.reloadSoundB&&elapsed>=b){this.reloadSoundB=true;this.onSound?.('reloadB',this.inventory.selected,this.sim.player.position);}
   }else this.reloadSoundId=-1;
+  const wasReloading=this.inventory.reloading>0;
   this.inventory.tick(dt,driveByTimeMs);this.effects=this.effects.filter(e=>(e.life-=dt)>0);this.stepThrow(dt);
   // The canopy closes on landing, in water as on the ground (a ped submerged in water is not using a parachute).
   if(this.sim.player.grounded||this.sim.player.swimming||this.sim.player.health<=0)this.parachute=false;
@@ -1927,38 +2392,106 @@ export class WeaponSystem {
    this.fire({origin:{...p,y:p.y+1.3},direction:{x:Math.sin(heading),y:0,z:Math.cos(heading)}});
   }
   this.updateAreaShots(dt);this.updateBullets(dt);const previousMs=this.nowMs;this.nowMs+=dt*1000;this.updateAIPlaneWeapons(previousMs);this.updateAIHelicopterWeapons(previousMs);this.explosionSlots.update(this.nowMs,dt);this.updateFires(dt);this.releaseExplosions();
-  for(const h of this.hazards){h.remaining-=dt;h.tick-=dt;if(h.tick<=0){h.tick=.5;this.effect(h.kind,h.position,h.position,.7,h.radius);this.radial(h.position,h.radius,h.kind==='flame'?12:4,h.kind==='flame',h.kind==='gas',h.byPlayer);this.pedestrians()?.frighten(h.position,15);}}
-  this.hazards=this.hazards.filter(h=>h.remaining>0);
-  const survivors:Projectile[]=[];
-  for(const p of this.projectiles){
-   if(p.weapon===WEAPON_FLARE){this.updateFlare(p,dt);if(p.fuse>0)survivors.push(p);continue;}
-   const w=weaponById(p.weapon)!,rocket=w.kind==='rocket'||w.kind==='guided';
-   const tune=projectileTuning(p.kind??w.kind);
-   // AddProjectile's destroy time runs whether or not a heat-seeker has its target.
-   p.fuse-=dt;
-   // CProjectileInfo::Update: a rocket's thrust and a heat-seeker's homing (stepRocketVelocity); the thrown weapons'
-   // gravity, drag and bounce (AUTHORED).
-   let impact=false;
-   if(!p.stuck){
-    if(rocket)stepRocketVelocity(p,p.kind??w.kind,dt,this.missileAim(p),p.byPlayer);
-    else{p.velocity.y-=tune.gravity*dt;const air=projectileAirResistance(dt);p.velocity={x:p.velocity.x*air,y:p.velocity.y*air,z:p.velocity.z*air};
-     p.elasticity=settledElasticity(w.kind,p.velocity,p.elasticity??tune.bounce);}const length=Math.hypot(p.velocity.x,p.velocity.y,p.velocity.z)*dt,dir=normalize(p.velocity),hit=this.ray(p.position,dir,length+.06,this.projectileOwner(p),undefined,p.byPlayer);
-    // A molotov within √2 of its thrower is not yet tested and bounces like the rest (molotovArmed).
-    const armed=w.kind!=='molotov'||molotovArmed(p.position,this.projectileThrower(p));
-    if(hit){p.position=add(p.position,dir,Math.max(0,hit.timeOfImpact-.07));impact=armed;
-     if(w.kind==='satchel')this.attachSatchel(p,hit.collider.parent());
-     else if(!rocket&&(w.kind!=='molotov'||!impact)){p.velocity=bounceVelocity(p.velocity,hit.normal,p.elasticity??tune.bounce);if(Math.hypot(p.velocity.x,p.velocity.y,p.velocity.z)<1)p.stuck=true;}
-    }else p.position=add(p.position,p.velocity,dt);
+  // CTimer deadlines are in whole milliseconds. Take the delta of the clock readings so
+  // fractional steps (e.g. 60 Hz) neither shorten the fuse nor accumulate a rounding error.
+  const elapsedMs=Math.floor(this.nowMs+1e-6)-Math.floor(previousMs+1e-6);
+  this.flareTarget=undefined;
+  this.projectiles=this.projectiles.filter(p=>this.updateProjectile(p,dt,elapsedMs,gameFrameDue));
+  // CWorld moves the flares after every missile has evaluated this frame's decoys.
+  for(const p of this.projectiles)if(p.weapon===WEAPON_FLARE)this.updateFlare(p,dt);
+  const justReloaded=wasReloading&&!this.inventory.reloading;
+  // Ped2 contact interrupts the entire association before either marker.
+  // The player exception is the raw b1stPerson flag, not the active camera
+  // mode. In particular the country rifle still uses the extended spheres.
+  this.blockedGun=undefined;
+  if(canFireOnFoot&&!nativeDriveBy&&!interrupted&&(this.gunFiring||this.aiming||this.fireHeld)&&
+     usesGunMarkers(selected)&&this.gunBlocked){
+   const info=this.inventory.info();
+   if(info&&!hasWeaponFlag(info,WEAPON_FLAG.firstPerson)){
+    const arm=hasWeaponFlag(info,WEAPON_FLAG.aimWithArm);
+    if((this.sim.player.crouched||!arm)&&this.gunBlocked(arm))this.blockedGun=selected;
    }
-   else if(p.attachment)this.syncSatchel(p);
-   // A molotov at rest on a solid surface bursts once it is past √2 of its thrower.
-   else if(w.kind==='molotov'&&molotovArmed(p.position,this.projectileThrower(p)))impact=true;
-   // Tear gas chokes from 2.5 s on (CWorld::SetPedsChoking within 6) until its 20 s are up, and then is gone.
-   if(w.kind==='gas'&&!p.gassing&&tune.fuse-p.fuse>=2.5){p.gassing=true;this.hazard('gas',{...p.position,y:p.position.y+.12},6,Math.max(0,p.fuse),p.byPlayer);}
-   if(p.fuse<=0||impact&&(rocket||w.kind==='molotov')){const spot={...p.position,y:p.position.y+.12};if(w.kind==='gas'){/* RemoveProjectile: no explosion */}else if(w.kind==='molotov')this.explode(spot,EXPLOSION_TYPE.molotov,undefined,p.byPlayer);else this.explode(spot,rocket?EXPLOSION_TYPE.rocket:EXPLOSION_TYPE.grenade,undefined,p.byPlayer);}
-   else survivors.push(p);
   }
-  this.projectiles=survivors;
+  if(this.gunTask||(this.aiming||justReloaded)&&usesGunMarkers(selected)){
+   if(interrupted||this.sim.knockdown>0||this.sim.player.health<=0||nativeDriveBy||!canFireOnFoot||this.gunObstructed)this.interruptGunTask();
+   else if(!gameFrameUseGun(selected))this.stepGunTask(dt,camera,justReloaded);
+   else if(gameFrameDue)this.stepGunTask(gunFrameDt,camera,justReloaded);
+  }
  }
- dispose(){this.bullets=[];this.projectiles=[];this.effects=[];this.hazards=[];this.shots=[];this.fires.clear();this.explosionSlots.clear();}
+ /** CObject::ProcessControl (0x539e7c) sets bSubmergedInWater when ProcessBuoyancy
+  * finds water at the centre and any of nine points reaches it (0x6c5c44, 0x6c6818–44).
+  * The browser's canister retains its launch yaw through a bounce. */
+ private gasTouchesWater(p:Projectile){
+  const f=Math.fround,x=f(p.position.x),y=f(-p.position.z),z=f(p.position.y);
+  if(!this.waterLevel||this.waterLevel(x,y,z,false)===undefined)return false;
+  const fx=f(p.forward?.x??0),fy=f(-(p.forward?.z??-1));
+  for(const right of GAS_RIGHT)for(const forward of GAS_FORWARD){
+   const sx=f(x+f(fy*right+fx*forward)),sy=f(y+f(fy*forward-fx*right));
+   // SimpleCalcBuoyancy zeroes the sample before calling GetWaterLevel.
+   const water=this.waterLevel(sx,sy,z,true)??0;
+   if(f(f(water)-z)>=GAS_BOTTOM)return true;
+  }
+  return false;
+ }
+ /** CProjectileInfo::Update runs before CWorld advances the next segment. */
+ private updateProjectile(p:Projectile,dt:number,elapsedMs:number,gameFrameDue:boolean){
+  p.fuse=(Math.round(p.fuse*1000)-elapsedMs)/1000;
+  const overdue=p.fuse<0; // Android 0x6f8508–8524 keeps the projectile alive at equality.
+  if(p.weapon===WEAPON_FLARE)return !overdue;
+  const kind=p.kind??weaponById(p.weapon)!.kind,rocket=kind==='rocket'||kind==='guided';
+  const tune=projectileTuning(kind);
+  // 0x6f81b8–cc kills only teargasAD. The canister can still choke nearby peds.
+  if(kind==='gas'&&gameFrameDue&&!p.gasFxKilled&&this.gasTouchesWater(p))p.gasFxKilled=true;
+  // 0x6f8298–82f4 samples the low 16 random bits once per game frame before timeout.
+  // The extra 60 Hz physics step must not give every canister a second roll.
+  if(kind==='gas'&&gameFrameDue&&p.fuse<tune.fuse-2.5&&Math.floor(Math.random()*65536)<6554){
+   this.setPedsChoking(p.position,this.projectileCreator(p.byPlayer,p.owner));
+  }
+  if(overdue){
+   if(kind!=='satchel'){
+    this.burstProjectile(p,kind);
+    return false;
+   }
+   // 0x6f8528–8588 skips attachment while overdue. Losing the detonator or its last
+   // charge clears the deadline for subsequent updates. Only UseDetonator sets it off.
+   const ammo=this.inventory.ammo.get(40);
+   if(p.byPlayer&&(!this.inventory.owned.has(40)||!ammo||ammo.clip+ammo.reserve===0))p.fuse=Infinity;
+  }
+  const armed=kind==='molotov'&&molotovArmed(p.position,this.projectileThrower(p));
+  if(p.stuck){
+   if(p.attachment)this.syncSatchel(p);
+   if(armed)this.burstProjectile(p,kind);
+   return !armed;
+  }
+  if(rocket)stepRocketVelocity(p,kind,dt,this.missileAim(p),p.byPlayer);
+  else{
+   p.velocity=stepFallingVelocity(p.velocity,tune,dt);
+   p.elasticity=settledElasticity(kind,p.velocity,p.elasticity??tune.bounce);
+  }
+  const length=Math.hypot(p.velocity.x,p.velocity.y,p.velocity.z)*dt;
+  if(!length)return true;
+  // The LOS test for a rocket or armed bottle uses the actual segment. For a bouncing
+  // object the small contact offset approximates the collision volume in Rapier.
+  const burst=rocket||armed,dir=normalize(p.velocity);
+  const hit=this.ray(p.position,dir,burst?length:length+.06,this.projectileOwner(p),undefined,p.byPlayer);
+  if(!hit){p.position=add(p.position,p.velocity,dt);return true;}
+  p.position=add(p.position,dir,burst?hit.timeOfImpact:Math.max(0,hit.timeOfImpact-.07));
+  if(burst){this.burstProjectile(p,kind);return false;}
+  if(kind==='satchel'&&!overdue)this.attachSatchel(p,hit.collider.parent());
+  else{
+   p.velocity=bounceVelocity(p.velocity,hit.normal,p.elasticity??tune.bounce);
+   if(kind!=='satchel'&&Math.hypot(p.velocity.x,p.velocity.y,p.velocity.z)<1)p.stuck=true;
+  }
+  return true;
+ }
+ /** RemoveProjectile (0x6f7ec0–7fe0) uses the object's position. A guided round gets
+  * full force only when its creator is CJ himself, even when CJ pilots the firing plane. */
+ private burstProjectile(p:Projectile,kind:string){
+  if(kind==='gas')return;
+  const type=kind==='guided'&&(p.owner!==undefined||!p.byPlayer)?EXPLOSION_TYPE.weakRocket:
+   kind==='rocket'||kind==='guided'?EXPLOSION_TYPE.rocket:
+   kind==='molotov'?EXPLOSION_TYPE.molotov:EXPLOSION_TYPE.grenade;
+  this.explode(p.position,type,undefined,this.projectileCreator(p.byPlayer,p.owner));
+ }
+ dispose(){this.bullets=[];this.projectiles=[];this.effects=[];this.shots=[];this.fires.clear();this.explosionSlots.clear();}
 }

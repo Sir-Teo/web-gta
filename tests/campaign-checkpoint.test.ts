@@ -291,7 +291,7 @@ test('the vehicle table validates every row and all handles before restoring any
  a.g.setInt32(1972,row.handle,true);
  a.main.locals.setInt32(40,row.handle,true);
  const state=captureCampaign(a.r,0,false)!;
- const first={...row,handle:1024},vehicles={next:1030,rows:[first,row]};
+ const first={...row,handle:1024,slot:0},vehicles={next:1030,rows:[first,row]};
  for(const malformed of [null,{next:1030,rows:null},{next:1026,rows:[first,row]}]){
   const saved=JSON.parse(JSON.stringify({...state,vehicles:malformed}));
   expect(()=>restoreCampaign(b.r,saved,0,undefined,cars)).toThrow();
@@ -301,8 +301,10 @@ test('the vehicle table validates every row and all handles before restoring any
  for(const bad of [{damage:null},{damage:{...damage,visible:1}},{damage:{...damage,doors:[1,2]}},
   {damage:{...damage,wheels:[0,3,0,0]}},{damage:{...damage,lights:[0,0,0,0]}},{damage:{...damage,panels:[0,0,0,0,0,-1,0]}},
   {handle:1024},{handle:1030},{handle:1025.5},{model:399},{model:538},{model:612},
+  {slot:0},{slot:-1},{slot:1.5},{slot:110},{slot:null},
   {position:{...position,z:NaN}},{rotation:{...row.rotation,x:1}},{health:0},{lock:-1},{dirt:16},{colours:{...row.colours,secondary:256}}]){
-  const corrupt={...vehicles,rows:[first,{...row,...bad}]};
+  const corrupt=structuredClone(vehicles);
+  Object.assign(corrupt.rows[1],bad);
   expect(()=>restoreCampaign(b.r,{...state,vehicles:corrupt},0,undefined,cars)).toThrow();
   expect(b.g.getInt32(1972,true)).toBe(0);expect(cars.nextHandle).toBe(1024);expect(spawns).toBe(0);
  }
@@ -319,6 +321,37 @@ test('the vehicle table validates every row and all handles before restoring any
  expect(c.g.getInt32(1972,true)).toBe(0);
  expect(cars.create(400,position)).toBe(1030);
  expect(spawns).toBe(3);
+});
+
+test.each([0,1])('a live fallback slot takes precedence over a pending restore (row %i first)',async index=>{
+ const position={x:30,y:20,z:5},colours={primary:1,secondary:2,tertiary:3,quaternary:4};
+ const rows=[0,109].map((slot,i)=>({handle:1024+i,slot,model:400+i,position,colours,health:800,heading:90,dirt:0,lock:1}));
+ const vehicles={next:1026,rows};
+ const saved={...captureCampaign(setup().r,0,false)!,vehicles};
+ const {r}=setup({fade:()=>{},vehicleHealth:()=>800,vehicleColours:()=>colours});
+ const requests:(number|undefined)[]=[],placements:(number|undefined)[]=[],finish:((slot:number)=>void)[]=[];
+ const cars=new ScmVehiclePool<unknown>({
+  spawn:(_,at)=>new Promise(resolve=>{
+   requests.push(at.vehicleSlot);finish.push(slot=>resolve({slot}));
+  }),
+  slotOf:car=>(car as {slot:number}).slot,positionOf:()=>position,headingOf:()=>90,
+  place:(_,at)=>{placements.push(at.vehicleSlot);},aliveOf:()=>true,remove:()=>{},release:()=>{}
+ },1024);
+ restoreCampaign(r,saved,0,undefined,cars);
+ expect(requests).toEqual([0,109]);
+ const capture=()=>captureCampaign(r,0,false,false,undefined,undefined,cars)!.vehicles!.rows;
+ expect(capture()).toEqual(rows);
+ const pending=1-index,claimed=rows[pending].slot;
+ finish[index](claimed);
+ await cars.whenSettled(rows[index].handle);
+ const partial=capture();
+ expect(partial[index].slot).toBe(claimed);
+ expect(partial[pending]).not.toHaveProperty('slot');
+ expect(partial[pending].handle).toBe(rows[pending].handle);
+ finish[pending](3);
+ await cars.whenSettled(rows[pending].handle);
+ expect(capture().map(row=>row.slot)).toEqual(index===0?[109,3]:[3,0]);
+ expect(placements).toEqual([undefined,undefined]);
 });
 
 test('script placements survive a save and replace the active groups before streaming',()=>{

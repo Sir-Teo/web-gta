@@ -17,6 +17,7 @@ test.each([1000,5000])('armed flight follows the script burst and %i ms recovery
  people.giveOrder(runner,order);
  const gun=runner.fleePlayer?.shooting;
  expect(gun?.source).toBe(threat);
+ expect(runner.fleePlayer?.scream).toBe(false);
  const step=(dt:number)=>{people['stepFleeShooting'](runner,gun!,dt);return gun!.phase;};
  expect(step(.01)).toBe('burst');
  expect(step(2.9)).toBe('burst');
@@ -37,6 +38,7 @@ test('the firing flag and an arm-aimable weapon are both required for a burst',(
  expect(gun.phase).toBe('ready');
  people.giveOrder(runner,scriptedPedOrder({...flight,shootWhileFleeing:false,shootTime:0,shootRecoverTime:0},world)!);
  expect(runner.fleePlayer?.shooting).toBeUndefined();
+ expect(runner.fleePlayer?.scream).toBe(false);
  expect(runner.flee).toBeGreaterThan(0);
 });
 
@@ -90,6 +92,69 @@ test('a fixed point remains in renderer coordinates and respects the time limit'
  runner.actor.player.position.x++;
  people['stepPlanarFlee'](runner,.1);
  expect(runner.flee).toBe(0);
+});
+
+test('scripted panic rolls on native frames before expiry, including the last active frame',()=>{
+ const people=Object.create(WorldPedestrians.prototype) as WorldPedestrians,runner=person(8,0);
+ people.onFlee=vi.fn();people.onPain=vi.fn();
+ people.giveOrder(runner,{kind:'smartFlee',from:{x:2,y:5},seconds:8,safe:60});
+ expect(people.onFlee).not.toHaveBeenCalled();
+ expect(people.onPain).not.toHaveBeenCalled();
+ const draw=vi.spyOn(Math,'random').mockReturnValue(.099);
+ try{
+  people['frameDue']=false;
+  people['stepPlanarFlee'](runner,1/60);
+  expect(draw).not.toHaveBeenCalled();
+  people['frameDue']=true;
+  draw.mockReturnValueOnce(.1).mockReturnValueOnce(.0999999999);
+  for(let i=0;i<2;i++)people['stepPlanarFlee'](runner,1/30);
+  expect(people.onPain).not.toHaveBeenCalled(); // both values round to 0.1f
+  runner.flee=0;
+  people['stepPlanarFlee'](runner,1/30,true);
+  expect(people.onPain).toHaveBeenCalledExactlyOnceWith(runner,runner.actor.player.position,'panic');
+  people['stepPlanarFlee'](runner,1/30);
+  expect(draw).toHaveBeenCalledTimes(3);
+ }finally{draw.mockRestore();}
+});
+
+test('direct flee rolls during both running hops and stays quiet while looking around or tired',()=>{
+ const people=Object.create(WorldPedestrians.prototype) as WorldPedestrians,runner=person(8,0);
+ const source=()=>({x:0,y:0,z:0});
+ people.onPain=vi.fn();people['frameDue']=true;
+ Object.assign(runner,{look:{},view:{reactionDuration:()=>2,playReaction:vi.fn()}});
+ people['startDirectFlee'](runner,45,source(),source,true);
+ const flee=runner.fleePlayer!,direct=flee.direct!;
+ const draw=vi.spyOn(Math,'random').mockReturnValue(0);
+ try{
+  for(const phase of ['hop','finalHop','lookAround','tired'] as const){
+   direct.phase=phase;direct.remaining=2;
+   people['stepDirectFlee'](runner,flee,direct,1/30,false);
+  }
+  expect(draw).toHaveBeenCalledTimes(2);
+  expect(people.onPain).toHaveBeenCalledTimes(2);
+  direct.phase='hop';flee.scream=false;
+  people['stepDirectFlee'](runner,flee,direct,1/30,false);
+  expect(draw).toHaveBeenCalledTimes(2);
+ }finally{draw.mockRestore();}
+});
+
+test('tracked panic is silent for a removed source or a higher-priority physical reaction',()=>{
+ const people=Object.create(WorldPedestrians.prototype) as WorldPedestrians,runner=person(8,0);
+ let source:{x:number;y:number;z:number}|undefined={x:0,y:0,z:0};
+ people.onPain=vi.fn();people['frameDue']=true;
+ Object.assign(runner,{look:{}});
+ people['startTrackedFlee'](runner,45,source,()=>source,60,undefined,true);
+ const flee=runner.fleePlayer!;
+ const tick=()=>people['stepTrackedFlee'](runner,flee,flee.tracked!,1/30);
+ const draw=vi.spyOn(Math,'random').mockReturnValue(0);
+ try{
+  runner.stagger=1;tick();
+  runner.stagger=0;tick();
+  source=undefined;tick();
+  expect(runner.flee).toBe(0);
+  expect(draw).toHaveBeenCalledOnce();
+  expect(people.onPain).toHaveBeenCalledExactlyOnceWith(runner,runner.actor.player.position,'panic');
+ }finally{draw.mockRestore();}
 });
 
 test('ambient panic after explosions and impacts leaves idle mission actors available for their next task',()=>{
@@ -197,4 +262,35 @@ test('an armed escape only restarts its timer when the threat moves more than a 
  people['stepTrackedFlee'](runner,f,f.tracked!,.01);
  expect(runner.flee).toBe(8);
  expect(runner.fleeFrom).toEqual({x:1.01,z:0});
+});
+
+test('05CF keeps both 3D origins, uses the exit heading and never requests a panic line',()=>{
+ const people=Object.create(WorldPedestrians.prototype) as WorldPedestrians,runner=person(101,-5);
+ people.onPain=vi.fn();people['frameDue']=true;
+ const order=scriptedPedOrder({kind:'leaveCarAndFlee',vehicle:7,x:1,y:5,z:1},world)!;
+ people.giveOrder(runner,order);
+ const flee=runner.fleePlayer!,tracked=flee.tracked!,position=runner.actor.player.position;
+ expect(flee.scream).toBe(false);
+ expect(tracked).toMatchObject({start:{x:101,y:1,z:-5},origin:{x:1,y:1,z:-5},direction:2,duration:1000});
+ const step=()=>people['stepTrackedFlee'](runner,flee,tracked,1/30);
+ const draw=vi.spyOn(Math,'random').mockReturnValue(0);
+ try{
+  step();expect(runner.flee).toBe(1000); // Already far from the threat on dismount.
+  position.x=161;step();expect(runner.flee).toBe(1000);
+  position.x=-59;step();expect(runner.flee).toBe(1000);
+  position.y=1;step();expect(runner.flee).toBe(0);
+  expect(people.onPain).not.toHaveBeenCalled();
+ }finally{draw.mockRestore();}
+});
+
+test.each(['ordinary','immediate','replace'] as const)('05CF discards the tracked escape on %s',mode=>{
+ const people=Object.create(WorldPedestrians.prototype) as WorldPedestrians,runner=person(1,-5);
+ Object.assign(runner,{view:{}});
+ people.giveOrder(runner,scriptedPedOrder({kind:'leaveCarAndFlee',vehicle:7,x:1,y:5,z:1},world)!);
+ expect(runner.fleePlayer?.tracked?.direction).toBe(4);
+ if(mode==='replace')people.giveOrder(runner,{kind:'achieveHeading',degrees:90});
+ else people.clearTasks(runner,mode);
+ expect(runner.flee).toBe(0);
+ expect(runner.fleeFrom).toBeUndefined();
+ expect(runner.fleePlayer).toBeUndefined();
 });

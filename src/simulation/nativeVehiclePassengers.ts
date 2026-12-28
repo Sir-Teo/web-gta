@@ -34,7 +34,14 @@ export function maximumPassengersFromDoors(m:PassengerModel){
  return doors-1;
 }
 
-/** TaskSimpleWaitForBus checks the full native velocity vector, including vertical motion. */
+/** Android WaitForBus 0x62b3b8–d4 compares squared native speed with 0x37d1b717.
+ * Input is a browser-space velocity in metres per second. */
 export function isStoppedForBusBoarding(velocity:{x:number;y:number;z:number}){
- return Math.hypot(velocity.x,velocity.y,velocity.z)<=.005*50;
+ const f=Math.fround,x=f(f(velocity.x)/50),y=f(f(-velocity.z)/50),z=f(f(velocity.y)/50);
+ return f(z*z+f(x*x+f(y*y)))<f(.005*.005);
+}
+
+/** Android WaitForBus 0x62b3d8–e8 requires two open seats when picking a bus. */
+export function canBoardBus(maximumPassengers:number,passengerCount:number){
+ return maximumPassengers-1>passengerCount;
 }

@@ -76,3 +76,50 @@ test('a terrain hold restores the active script brief on the first resumed frame
  await expect(prompt).toHaveText('',{timeout:15000});
  expect(errors).toEqual([]);
 });
+
+test('08FE and 0A2A see script help before the HUD draws it and forget it after clear or expiry',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>{
+  const s=(window as any).__game.state();
+  return s.player.grounded&&!s.terrainHold&&s.fadeAlpha===0;
+ },undefined,{timeout:60000});
+ const box=page.locator('.help-box');
+ // Keep each write and the subsequent queries in one JS call so a render cannot
+ // intervene. CRANE2 and IMPEXPM can run these opcodes on the same tick.
+ const probe=(op?:number)=>page.evaluate(op=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime;
+  const run=(opcode:number,key?:string)=>{
+   const arg=key?[9,...new TextEncoder().encode(key.padEnd(8,'\0'))]:[];
+   const thread=r.start(0,[],{space:Uint8Array.of(opcode&255,opcode>>8,...arg,0x4e,0)}).thread;
+   if(thread.run(g.gameTimeMs(),4,0)!=='terminated')throw Error('Help query did not finish');
+   return thread.condition;
+  };
+  if(op)run(op,op===0x03e6?undefined:'CHEAT8');
+  const hud=document.querySelector<HTMLElement>('.help-box')!;
+  return {any:run(0x08fe),mine:run(0x0a2a,'CHEAT8'),other:run(0x0a2a,'CHEAT1'),drawn:hud.hidden?'':hud.textContent};
+ },op);
+ const empty={any:false,mine:false,other:false},posted={any:true,mine:true,other:false};
+ await probe(0x03e6);
+ await expect(box).toBeHidden();
+ await expect.poll(()=>probe()).toEqual({...empty,drawn:''});
+ const pending=await probe(0x0512);
+ await expect(box).toHaveText('Cheat deactivated');
+ await expect(box).toBeVisible();
+ const drawn={...posted,drawn:'Cheat deactivated'};
+ await expect.poll(()=>probe()).toEqual(drawn);
+ // Android CLEAR_HELP lets the front item finish its shortened tail.
+ const clearing=await probe(0x03e6);
+ await expect(box).toBeHidden();
+ await expect.poll(()=>probe()).toEqual({...empty,drawn:''});
+ const timed=await probe(0x03e5);
+ console.log('same-frame help',JSON.stringify({pending,clearing,timed}));
+ expect(pending).toEqual({...posted,drawn:''});
+ expect(clearing).toEqual(drawn);
+ expect(timed).toEqual({...posted,drawn:''});
+ await expect(box).toBeVisible();
+ await expect(box).toBeHidden({timeout:15000});
+ await expect.poll(()=>probe()).toEqual({...empty,drawn:''});
+});

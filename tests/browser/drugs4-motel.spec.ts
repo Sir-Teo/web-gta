@@ -11,7 +11,7 @@ test('DRUGS4 rescues Sweet, downs the helicopter and survives the getaway',async
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
  await endStoryMission(page);
  await page.waitForFunction(()=>(window as any).__game.sim.player.grounded);
- await recordScenario(page,37,'direct launch, staged vehicle entry, motel approach, rooms, rooftop and escape positions, assisted shotgun aim at guards and helicopter, assisted rifle aim at police vehicles');
+ await recordScenario(page,37,'direct launch, staged vehicle entry, motel approach, rooms, rooftop and escape positions, assisted shotgun aim at guards and helicopter, assisted rifle aim at pursuing vehicles and officers boarding the car');
  const stats={pass:STAT_MISSIONS_PASSED,progress:STAT_PROGRESS_MADE,respect:STAT_RESPECT_MISSION};
  const before=await page.evaluate(({pass,progress,respect})=>{
   const r=(window as any).__game.missionForProfiling().runtime;
@@ -21,6 +21,8 @@ test('DRUGS4 rescues Sweet, downs the helicopter and survives the getaway',async
  await page.waitForFunction(()=>(window as any).__game.missionForProfiling().runtime.active.some(({thread}:any)=>thread.name==='DRUGS4'));
  const shots=new Set<string>();
  let sawGunner=false,sawTarget=false,chaseShots=0;
+ const rappels=new Set<number>();
+ let maxRopes=0;
  let last='',next=0,finish:any;
  await expect.poll(async()=>{
   const s=await page.evaluate(stats=>{
@@ -68,13 +70,25 @@ test('DRUGS4 rescues Sweet, downs the helicopter and survives the getaway',async
      w.setPedCoordinates(1,2197.78,-1194,25);action='escape';
     }
     else if(roof===23&&inv.selected===30){
+     // The two bike officers switch to CJ's car and punch him until their
+     // health drops below 901. Aim at the visible torso while they board.
+     let boarder:{x:number;y:number;z:number}|undefined;
+     for(const [actor,phase,done] of [[218,308,309],[219,307,310]]){
+      if(i(phase)<2||i(phase)>7||i(done)||(hp(i(actor))??0)<901)continue;
+      const rider=m.peds.entity(i(actor)),targets=g.weapons().attachedPeds();
+      const cop=targets?.find((t:any)=>t.rider===rider);
+      boarder=cop?.hitSpheres()?.find((s:any)=>s.piece===3)?.center;
+      if(boarder)break;
+     }
      // Both legs of the scripted getaway reuse these locals for the pursuing cars and bikes.
      const targets=[186,187,188,189,190,191,192,193,212,213,214,215,235].map(i)
       .filter(h=>h>0&&h!==car&&ready(h)&&w.vehicleHealth(h)>250)
       .map(h=>w.vehiclePosition(h)).filter(Boolean);
      const distance=(q:any)=>Math.hypot(q.x-p.x,q.y-p.y,q.z-p.z);
      const q=targets.sort((a,b)=>distance(a)-distance(b))[0];
-     if(q&&distance(q)<65&&g.fireAt(q.x,q.z+.25,-q.y))action='rifle';
+     if(boarder){
+      if(g.fireAt(boarder.x,boarder.y,boarder.z)){action='rifle';g.boarderShots=(g.boarderShots??0)+1;}
+     }else if(q&&distance(q)<65&&g.fireAt(q.x,q.z+.25,-q.y))action='rifle';
     }
     if(action&&action!=='fire'&&action!=='rifle')g.motelNext=now+450;
    }
@@ -84,10 +98,20 @@ test('DRUGS4 rescues Sweet, downs the helicopter and survives the getaway',async
     const b=m.peds.entity(i(n)),model=targets.find((a:any)=>a.rider===b);
     return {target:b?.driveBy?.target?.handle,age:b?.driveBy?.shotAge,rate:b?.shootingRate,visible:!!model?.hitSpheres()?.length};
    });
-   return {active:!!t,wing,body:ready(car)?w.vehicleHealth(car):undefined,phase:i(178),ms:now,ip:t&&t.ip-t.base,action,stage,roof,control:m.playerControl,hold,area,p,v,hp:g.sim.player.health,sweet:pos(sweet),sweetHp:hp(sweet),car,heli:roof&&ready(i(40))?w.vehicleHealth(i(40)):undefined,
+   const lines=m.ropes.ropes.filter((line:any)=>line?.type===8&&line.id>=100);
+   const riding=[47,48,49,50].map(i).filter(h=>{
+    const order=h>0&&m.peds.entity(h)?.order;
+    return order?.kind==='abseil'&&order.line?.active&&order.share>0&&w.scriptTaskStatus(h,0x503)!==7;
+   });
+   return {lines:lines.length,riding,active:!!t,wing,boarderShots:g.boarderShots,body:ready(car)?w.vehicleHealth(car):undefined,phase:i(178),ms:now,ip:t&&t.ip-t.base,action,stage,roof,control:m.playerControl,hold,area,p,v,hp:g.sim.player.health,sweet:pos(sweet),sweetHp:hp(sweet),car,heli:roof&&ready(i(40))?w.vehicleHealth(i(40)):undefined,
     weapon:inv.selected,ammo:inv.ammo.get(25),air:roof&&ready(i(40))?w.vehiclePosition(i(40)):undefined,guards:!roof?[80,81].map(j=>[hp(i(j)),pos(i(j))]):undefined,cues:[msg.briefs[0]?.key,...msg.big.map((style:any)=>style[0]?.key)].filter(Boolean),pass:r.game.missionPassedKey,
     passes:r.game.stats.get(stats.pass),progress:r.game.stats.get(stats.progress),respect:r.game.stats.get(stats.respect),story:a(458),failed:m.snapshot().gaveUp,skipped:m.snapshot().skipped};
   },stats);
+  for(const h of s.riding)rappels.add(h);
+  if(s.lines>maxRopes){
+   maxRopes=s.lines;
+   if(maxRopes>=4)await page.screenshot({path:info.outputPath('rappels.png')});
+  }
   if(s.wing?.some((gun:any)=>gun.target&&gun.age!=null))sawGunner=true;
   if(s.wing?.some((gun:any)=>gun.visible))sawTarget=true;
   if(s.action==='rifle')chaseShots++;
@@ -101,6 +125,8 @@ test('DRUGS4 rescues Sweet, downs the helicopter and survives the getaway',async
  expect(errors).toEqual([]);expect(finish).toMatchObject({active:false,control:true,failed:[],skipped:[],pass:'LA1FIN1',
   passes:before.passes+1,progress:before.progress+1,respect:before.respect+15,story:before.story+1});
  expect(sawGunner).toBe(true);expect(sawTarget).toBe(true);
+ expect(maxRopes).toBeGreaterThanOrEqual(4);
+ expect(rappels.size).toBeGreaterThanOrEqual(4);
  expect(chaseShots).toBeGreaterThan(0);
  console.log('Rifle shots',chaseShots);
  await page.waitForFunction(()=>(window as any).__game.state().fadeAlpha<.05);

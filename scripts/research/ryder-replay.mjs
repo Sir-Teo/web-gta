@@ -59,7 +59,8 @@ export async function replayFromGrove({ mission, ...options }, play) {
     }
     for (const pt of [
       [2474, -1675],
-      [2468, -1674],
+      // Turn north on the road before reaching the lamp at the west curb.
+      [2473, -1670],
       [2465, -1665],
       [2459, -1664],
       [2456, -1676],

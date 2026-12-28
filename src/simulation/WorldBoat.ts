@@ -1,3 +1,6 @@
+import type {Vec3} from '../core/math';
+import type {PedestrianHit} from './vehiclePedContact';
+import {vehicleSolverGroups} from './solverGroups';
 import {DrivableVehicle} from './VehiclePool';
 import {setVehicleRenderRange} from './vehicleVisibility';
 import {applyScriptVehicleForce,type ScriptVehicleForceBasis} from './nativeScriptVehicleForce';
@@ -12,7 +15,7 @@ import {NativeCarReflection} from '../assets/nativeCarEnvMap';
 import {randomSeed} from './nativeVehicleLights';
 import {bindNativeCarPaint,type NativeCarColors} from '../render/nativeCarPaint';
 import RAPIER from '@dimforge/rapier3d-compat';
-import {syncFrozenVehicle} from './nativeFrozenVehicle';
+import {carriedByRecording,syncFrozenVehicle} from './nativeFrozenVehicle';
 import {usesRecordingMotion,type RecordedVehicle} from './recordingBody';
 import {NativeDrivingAnims} from './nativeDrivingAnims';
 import {vehicleDestroyed} from './vehicleDestroyed';
@@ -28,14 +31,16 @@ import {nativePhysicalAmbientState,setNativePhysicalLighting} from '../assets/na
 import {nativeContactLightMultiplier} from './nativeContactLighting';
 import type {NativePointLights} from '../world/nativePointLights';
 import {nativeEnvCoefficients} from '../assets/nativeEnvMap';
-import {installNativeVehicleBody} from './nativeVehicleBody';
+import {installNativeVehicleBody,isVehicleCollisionPart} from './nativeVehicleBody';
+import type {AircraftImpactFrame} from './AircraftImpactFrame';
+import {strongestAircraftVehicleImpact} from './nativeAircraftImpact';
 import {prepareHandling} from './nativeHandling';
 import {interpolateVehiclePose} from '../render/vehiclePose';
 import {requireAsset} from '../assets/binary';
 import {addWakePoint,applyNativeBoatBuoyancy,createWakeTrail,pruneWakeTrail,nativeBuoyancySplashEdges,nativeSplashParticles,type NativeBoatBody,type NativeVec} from './nativeBuoyancy';
 import {NATIVE_GRAVITY_MS2} from './nativeGravity';
 import type {PhysicalProofs} from '../combat/nativePhysicalProofs';
-import {blastBombTimerMs,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,vehicleRefusesWeaponDamage,type VehicleDamager} from './carDamageHost';
+import {blastBombTimerMs,carDamageHost,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,vehicleRefusesWeaponDamage,type VehicleDamager} from './carDamageHost';
 import {stepBombTimer} from '../vehicle/nativeCarBomb';
 import {nativeBoatDrive} from './nativeBoatDrive';
 import {DEFAULT_CRUISE_SPEED,MISSION_NONE,MISSION_GOTOCOORDINATES_ASTHECROWSWIMS,boatCruiseSpeed,boatGotoCoords,boatStop,steerAIBoat,type BoatPilot} from './nativeBoatAI';
@@ -45,6 +50,8 @@ const BOAT_CONTACT_BRIGHTNESS=.5;
 const ZERO_VELOCITY={x:0,y:0,z:0};
 export const PLAYABLE_BOATS:Readonly<Record<number,string>>={430:'Predator',446:'Squalo',452:'Speeder',453:'Reefer',454:'Tropic',472:'Coastguard',473:'Dinghy',484:'Marquis',493:'Jetmax',595:'Launch'};
 type Assets=Awaited<ReturnType<Awaited<ReturnType<typeof openStaticWorldVehicles>>['load']>>;
+type BoatImpact={intensity:number;rising:boolean;source?:RAPIER.RigidBody};
+
 /** Drivable hulls over WATER.DAT. Buoyancy, wake trail, spray, drive forces,
  * seated driver pose, engine audio speed and swim-push boarding follow the
  * reversed boat sources; entry clips arrive with the animation set. */
@@ -65,6 +72,9 @@ export class WorldBoat extends DrivableVehicle {
  /** CCustomCarEnvMapPipeline's reflection state (every vehicle model uses the car pipeline). */
  readonly reflection=new NativeCarReflection();readonly name:string;readonly modelId:number;
  readonly boatHandling:BoatHandlingData;
+ /** Ped contacts use the same half turn mass as the buoyancy and hull solver. */
+ readonly nativeBody:{mass:number;turnMass:number;boundsMin:Vec3;boundsMax:Vec3};
+ readonly boundRadius:number;
  /** Native-coordinate water height query (WATER.DAT). */
  waterLevel?:(x:number,y:number,z?:number,touchingWater?:boolean,normal?:number[])=>number|undefined;
  /** bTouchingWater, which CBoat's constructor sets and nothing clears, and m_fBuoyancyConstant. */
@@ -91,6 +101,18 @@ export class WorldBoat extends DrivableVehicle {
  /** The driver's steering and look-back clips (ProcessDrivingAnims). */
  readonly driving=new NativeDrivingAnims();
  private stepVelocity?:{x:number;y:number;z:number};
+ aircraftImpacts?:AircraftImpactFrame;
+ private ignitionVehicle?:RAPIER.RigidBody;
+ private pedestrianImpact?:BoatImpact;
+ private pendingImpact?:BoatImpact;
+ private deferImpact=false;
+ recordPedestrianImpact(other:RAPIER.Collider,hit:PedestrianHit){
+  const intensity=hit.impact.vehicleIntensity;
+  if(!this.wrecked&&intensity>(this.pedestrianImpact?.intensity??0)){
+   this.pedestrianImpact={intensity,rising:hit.normal.y>Math.fround(.1),source:other.parent()??undefined};
+  }
+ }
+ takeLessDamage=false;
  canBeDamaged=true;onlyDamagedByPlayer=false;proofs?:PhysicalProofs;
  lastWeaponDamage=-1;lastDamagedBy?:VehicleDamager;
  /** CVehicle::InflictDamage (iOS 0x1004781b4) for a boat, with WorldCar.damage's arguments:
@@ -127,11 +149,15 @@ export class WorldBoat extends DrivableVehicle {
    * standalone caller may use the player as its camera), it runs (TimeStep × 20 ms a frame) until past 5000 ms the hull blows up. */
  private processFire(dt:number,camera=this.sim.player.position){
   const p=this.body.translation(),state=boatFireControl(this.health,this.wrecked,[p.x,-p.z,p.y],[camera.x,-camera.z,camera.y]);
-  if(state.reset){this.burnTimer=0;return;}
+  if(state.reset){this.burnTimer=0;this.ignitionVehicle=undefined;return;}
   if(!state.burning)return;
   // The PC timer is a float in milliseconds; the selected iOS build truncates each added millisecond interval.
   this.burnTimer=Math.fround(Math.fround(this.burnTimer*1000)+Math.fround(Math.fround(dt*50)*20))/1000;
-  if(this.burnTimer*1000>5000)this.blowUp();
+  if(this.burnTimer*1000>5000){
+   // CBoat::ProcessControl (0x6c1e98) passes the saved fire source to BlowUpCar.
+   const source=this.ignitionVehicle;
+   this.blowUp(!!source?.isValid()&&source.handle===carDamageHost.playerVehicleBody());
+  }
  }
  /** CBoat's per-model PC burn position, independent of engine/exhaust model frames. */
  fireDummy():{x:number;y:number;z:number}{
@@ -152,6 +178,13 @@ export class WorldBoat extends DrivableVehicle {
   // readily as the rigid body its handling line describes.
   this.handling.values.turnMass=Math.fround(this.handling.values.turnMass*.5);
   this.physical=installNativeVehicleBody(sim.world,assets.collision!,this.handling,{position,rotation:{x:0,y:Math.sin(heading/2),z:0,w:Math.cos(heading/2)}},{friction:.05,restitution:0});this.body=this.physical.body;this.car={body:this.body,root:this.root};
+  const {min,max}=assets.collision.bounds,{mass,turnMass}=this.handling.values;
+  this.nativeBody={mass,turnMass,boundsMin:{x:min[0],y:min[1],z:min[2]},boundsMax:{x:max[0],y:max[1],z:max[2]}};
+  this.boundRadius=Math.hypot(Math.max(-min[0],max[0]),Math.max(-min[1],max[1]),Math.max(-min[2],max[2]));
+  for(let i=0;i<this.body.numColliders();i++){
+   const part=this.body.collider(i);
+   part.setSolverGroups(vehicleSolverGroups(part));
+  }
   if(assets.model&&!assets.missingTextures.length){
    try{this.visual=modelObject(assets.model,assets.textures,undefined,undefined,{worldLighting:true,ambient:this.ambient,carEnv:this.reflection.state});bindNativeCarDirt(this.visual.materialBindings).setLevel(randomSeed()%15);if(colors)bindNativeCarPaint(this.visual.materialBindings,assets.textures.find(t=>t.name==='vehiclelights128')).setColors(colors);this.root.add(this.visual.root);this.components=bindNativeBoatComponents(this.visual.root,this.modelId);}catch{this.visual=undefined;}
   }
@@ -215,7 +248,7 @@ export class WorldBoat extends DrivableVehicle {
   // At the helm the boat is STATUS_PLAYER: its autopilot keeps its settings but no longer drives it.
   if(this.pilot)this.pilot.physics=false;
   this.scriptDriverPresent=false;this.playerBrakeFrames=0;this.engineRunning=!this.engineBroken&&!this.wrecked;
-  this.sim.setCrouched(false);this.occupied=true;this.driverPose='car_sit';this.driving.reset();this.sim.playerCollider.setEnabled(false);this.sim.cameraExcludedBody=this.body;this.afterStep();return `${this.name} · W/S throttle · A/D steer · Space brake · F exit`;
+  this.sim.setCrouched(false);this.occupied=true;this.driverPose='car_sit';this.driving.reset();this.sim.seatPlayer(this.body);this.syncPlayer();return `${this.name} · W/S throttle · A/D steer · Space brake · F exit`;
  }
  finishExit(foot?:{x:number;y:number;z:number}){
   const spot=foot??this.exitFoot();
@@ -252,7 +285,14 @@ export class WorldBoat extends DrivableVehicle {
  settleSpawnGround?:()=>boolean;
  /** CBoat::ProcessControl buoyancy section for a drifting hull (no throttle yet):
   * native float, browser gravity, stern wake points and bow spray. */
- beforeStep(dt:number,input:{throttle:number;steer:number;brake:boolean;pedals?:VehiclePedals}={throttle:0,steer:0,brake:false},camera?:{x:number;y:number;z:number}){
+ beforeStep(dt:number,input:{throttle:number;steer:number;brake:boolean;pedals?:VehiclePedals}={throttle:0,steer:0,brake:false},camera?:{x:number;y:number;z:number},gameFrameDue?:boolean){
+  // The game runs two physics ticks per control frame. Standalone
+  // physics steps without a frame clock settle at the end of the tick.
+  this.deferImpact=gameFrameDue!==undefined;
+  if(gameFrameDue!==false&&this.pendingImpact){
+   this.applyHullImpact(this.pendingImpact);
+   this.pendingImpact=undefined;
+  }
   this.componentSeconds=(this.componentSeconds??0)+dt;
   this.clumpAlpha.step(dt);
   // ProcessControl ages the existing trail even if a script holds the hull in place.
@@ -264,7 +304,7 @@ export class WorldBoat extends DrivableVehicle {
   const focus=this.sim.worldFocus??this.sim.player.position,at=this.body.translation();
   const dx=at.x-focus.x,dy=at.y-focus.y,dz=at.z-focus.z;
   const nearby=dx*dx+dy*dy+dz*dz<BOAT_STREAM_RANGE*BOAT_STREAM_RANGE;
-  const recorded=usesRecordingMotion(this.body,this.recordingSlot);
+  const recorded=usesRecordingMotion(this.body,this.recordingSlot)||carriedByRecording(this.body);
   const controlled=!this.wrecked&&(this.occupied||this.physicsControlled);
   // BOAT_STOP retains physics status even with no route and its engine stopped.
   const held=this.sim.holdVehicleForScene?.(at,this.occupied,this);
@@ -274,7 +314,7 @@ export class WorldBoat extends DrivableVehicle {
   const frozen=syncFrozenVehicle(this.body,this.frozen);
   // Clear old momentum if the focus jumps past the streaming range in one step.
   const leavingRange=!steps&&!awaitingGround&&!frozen&&this.body.isEnabled();
-  this.body.setEnabled(steps);
+  this.body.setEnabled(recorded?this.sim.vehicleInArea?.(this)!==false:steps);
   const cameraNearby=this.missionCar&&camera&&Math.hypot(at.x-camera.x,at.y-camera.y,at.z-camera.z)<BOAT_STREAM_RANGE;
   setVehicleRenderRange(this,nearby||recorded||!!cameraNearby);
   if(!steps&&!leavingRange)return;
@@ -402,9 +442,11 @@ export class WorldBoat extends DrivableVehicle {
   // point is under, so the drive still runs in the air (thrust while the propeller is near the surface, the turn
   // damping, the handbrake). With no water polygon under it at all, ProcessBoatControl stops there. bOnWater needs more
   // lift than 0.0008 x mass a step: the force is the native one, and so is the gravity it works against.
+  // 099A gates the gravity increment, independently of the buoyancy sample.
+  const gravity=this.applyGravity?NATIVE_GRAVITY_MS2*dt:0;
   if('noWater' in result&&result.noWater){
    this.lastImmersion=this.immersion;const [mx,my,mz]=state.moveSpeed,[tx,ty,tz]=state.turnSpeed;
-   this.body.setLinvel({x:mx*50,y:mz*50-NATIVE_GRAVITY_MS2*dt,z:-my*50},true);this.body.setAngvel({x:tx*50,y:tz*50,z:-ty*50},true);return;
+   this.body.setLinvel({x:mx*50,y:mz*50-gravity,z:-my*50},true);this.body.setAngvel({x:tx*50,y:tz*50,z:-ty*50},true);return;
   }
   // ProcessBoatControl drive forces over the post-buoyancy state (engine-speed ramp and Skimmer branches omitted).
   const drive=nativeBoatDrive({
@@ -422,7 +464,7 @@ export class WorldBoat extends DrivableVehicle {
   // Vehicle.cpp stores the immersion every step, 0 in the air, so a landing is measured against it.
   this.lastImmersion=this.immersion;this.waveVolume=drive.waveVolume;
   const [mx,my,mz]=drive.move,[tx,ty,tz]=drive.turn;
-  this.body.setLinvel({x:mx*50,y:mz*50-NATIVE_GRAVITY_MS2*dt,z:-my*50},true);this.body.setAngvel({x:tx*50,y:tz*50,z:-ty*50},true);
+  this.body.setLinvel({x:mx*50,y:mz*50-gravity,z:-my*50},true);this.body.setAngvel({x:tx*50,y:tz*50,z:-ty*50},true);
  }
  private lastImmersion=0;
  /** m_nBoatFlags.bLockedToXY: set by the constructor and ANCHOR_BOAT, cleared by player or script physics control (STATUS_PLAYER / STATUS_PHYSICS). */
@@ -456,12 +498,20 @@ export class WorldBoat extends DrivableVehicle {
  afterStep(){
   this.collisionDamage();
   if(this.pendingExplosion){this.pendingExplosion=false;return true;}
-  if(!this.occupied)return false;const p=this.body.translation(),q=this.body.rotation(),player=this.sim.player;player.previous={...player.position};player.position={...p};player.heading=Math.atan2(-2*(q.x*q.z+q.w*q.y),-(1-2*(q.x*q.x+q.y*q.y)));player.speed=Math.hypot(this.body.linvel().x,this.body.linvel().z);player.grounded=true;this.sim.playerBody.setTranslation({x:p.x,y:p.y+.9,z:p.z},true);this.sim.playerBody.setNextKinematicTranslation({x:p.x,y:p.y+.9,z:p.z});return false;
+  if(this.occupied)this.syncPlayer();
+  return false;
  }
- /** Collision damage from the velocity change the contact solver applied during
-  * the world step. CBoat player/non-player divisors; wrecked on exhaustion. */
+ private syncPlayer(){
+  const p=this.body.translation(),q=this.body.rotation(),v=this.body.linvel(),player=this.sim.player;
+  player.previous={...player.position};player.position={...p};player.heading=Math.atan2(-2*(q.x*q.z+q.w*q.y),-(1-2*(q.x*q.x+q.y*q.y)));
+  player.speed=Math.hypot(v.x,v.z);player.grounded=true;
+  this.sim.playerBody.setTranslation({x:p.x,y:p.y+.9,z:p.z},true);this.sim.playerBody.setNextKinematicTranslation({x:p.x,y:p.y+.9,z:p.z});
+ }
+ /** Use the shared pre-solver aircraft contact when present. Other steps
+  * retain their velocity-change estimate. */
  private collisionDamage(){
-  const before=this.stepVelocity;this.stepVelocity=undefined;
+  const before=this.stepVelocity,ped=this.pedestrianImpact;
+  this.stepVelocity=undefined;this.pedestrianImpact=undefined;
   if(!before||this.wrecked||!this.body.isEnabled())return;
   const v=this.body.linvel(),change=Math.hypot(v.x-before.x,v.y-before.y,v.z-before.z);
   // bPostCollision: damage this step with the impact rising (m_vecLastCollisionImpactVelocity.z > 0.1).
@@ -469,24 +519,68 @@ export class WorldBoat extends DrivableVehicle {
   // GetHasHitWall: the hull is touching fixed world geometry. A contact pair is only the two bounding boxes meeting (the
   // seabed's takes in a whole harbour, so it held the flag on in open water: no turn damping, and the wall's turn force
   // every step, and a boat spun on and on); the hull touches when the pair has a contact point.
-  let wall=false;
-  for(let i=0;i<this.body.numColliders()&&!wall;i++){const collider=this.body.collider(i);this.sim.world.contactPairsWith(collider,other=>{
-   if(wall||!other||!(other.parent()?.isFixed()??true))return;
-   this.sim.world.contactPair(collider,other,manifold=>{if(manifold.numContacts()>0)wall=true;});
+  const frame=this.aircraftImpacts?.active&&!this.body.isSleeping()?this.aircraftImpacts:undefined;
+  const hull=frame?.motion(this.body);
+  let wall=false,vehicleContact=!!ped,strongest=ped?.intensity??0,rising=ped?.rising??false,source=ped?.source;
+  for(let i=0;i<this.body.numColliders()&&(!wall||frame||ped);i++){const collider=this.body.collider(i);this.sim.world.contactPairsWith(collider,other=>{
+   if(!other)return;
+   const body=other.parent(),fixed=!body||body.isFixed();
+   if(!frame&&!ped&&(wall||!fixed))return;
+   const aircraft=body&&frame?.aircraft(body);
+   const powered=body&&frame?frame.moving.impact(this.body,body):undefined;
+   if(powered!==undefined){
+    vehicleContact=true;
+    if(powered&&powered.intensity>strongest){strongest=powered.intensity;rising=powered.normal.y>Math.fround(.1);source=body??undefined;}
+    return;
+   }
+   this.sim.world.contactPair(collider,other,(manifold,flipped)=>{
+    if(!manifold.numContacts())return;
+    if(fixed)wall=true;
+    if(!frame&&!ped||other.isSensor())return;
+    if(aircraft){
+     vehicleContact=true;
+     if(!isVehicleCollisionPart(collider)||!isVehicleCollisionPart(other))return;
+    }
+    // CPhysical::SetDamagedPieceRecord (0x4a1040) keeps one winner. A
+    // simultaneous wall or another vehicle can beat the aircraft impact.
+    const n=manifold.normal(),normal=flipped?n:{x:-n.x,y:-n.y,z:-n.z};
+    const motion=aircraft&&frame?.motion(body);
+    let intensity=0;
+    if(motion&&hull)intensity=strongestAircraftVehicleImpact(hull,motion,manifold,normal,strongest,flipped)?.intensity??0;
+    else if(manifold.numSolverContacts()){
+     for(let j=0;j<manifold.numContacts();j++)intensity=Math.max(intensity,manifold.contactImpulse(j)/50);
+    }
+    if(intensity>strongest){strongest=intensity;rising=normal.y>Math.fround(.1);source=aircraft?.body;}
+   });
   });}
   this.hitWall=wall;
-  const raw=this.handling.values.mass*change/50*this.handling.values.collisionDamageMultiplier;
+  // The impact vector is the signed contact normal (0x4a10a4–c0, 0x6c1eb0–dc).
+  if(vehicleContact)this.postCollision=rising;
+  const intensity=vehicleContact?strongest:this.handling.values.mass*change/50;
+  if(intensity<=0)return;
+  const hit={intensity,rising:this.postCollision,source};
+  if(!this.deferImpact)this.applyHullImpact(hit);
+  else if(intensity>(this.pendingImpact?.intensity??0))this.pendingImpact=hit;
+ }
+ private applyHullImpact({intensity,rising,source}:BoatImpact){
+  if(this.wrecked)return;
+  this.postCollision=rising;
+  const raw=Math.fround(intensity*this.handling.values.collisionDamageMultiplier);
   // CBoat::ProcessControl: collisions only hurt a hull at 250 health or more, and never past 1; the fire below 250
   // then burns it out.
   if(raw<=25||this.health<250)return;
   // The player's own boat: iOS ScalePlayerVehicleDamage (0.95, 0.42 at 100% progress, a quarter of that in strap3)
   // where PC halved the power only at 100%.
   const power=this.occupied?playerVehicleDamage(raw):raw;
-  this.health-=this.occupied?(power-25)/2:(power-25)/4;
-  if(this.health<=0)this.health=1;
+  const divisor=(this.occupied?2:4)*(this.takeLessDamage?3:1);
+  this.health-=(power-25)/divisor;
+  // 0x6c1d2c–3c copies the damage entity only when the hull would have
+  // died. It does not write the last weapon or replace the last shooter.
+  if(this.health<=0){this.health=1;this.ignitionVehicle=source;}
  }
  /** GetHasHitWall and bPostCollision for the next ProcessBoatControl. */
  private hitWall=false;private postCollision=false;
+ get collisionHitWall(){return this.hitWall;}
  /** bRenderScorched: lit by a 0.18 grey ambient alone (WorldReplaceNormalLightsWithScorched), no reflection pass. */
  private scorch(){
   this.ambient.color.value.set(.18,.18,.18);this.ambient.enabled.value=true;this.ambient.directMultiplier.value=0;
@@ -565,7 +659,11 @@ export class WorldBoat extends DrivableVehicle {
  /** SET_BOAT_CRUISE_SPEED: the autopilot's cruise speed, whatever the boat is doing. */
  setBoatCruiseSpeed(speed:number){this.autopilot().cruiseSpeed=boatCruiseSpeed(speed);}
  /** FREEZE_CAR_POSITION: the body held where it is. */
+ // +64.31 for the Dinghy, the boat eligible for a magnetic hook.
+ carriedByRope=false;
  frozen=false;
+ private applyGravity=true;
+ setScriptCollisionGravity(enabled:boolean){this.applyGravity=enabled;}
  /** APPLY_FORCE_TO_CAR reaches CPhysical for every vehicle family. */
  applyScriptForce(force:{x:number;y:number;z:number},offset:{x:number;y:number;z:number},basis?:ScriptVehicleForceBasis){
   const h=this.handling.values;applyScriptVehicleForce(this.body,h.mass,h.turnMass,force,offset,basis);

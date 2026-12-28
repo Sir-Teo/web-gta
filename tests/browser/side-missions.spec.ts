@@ -1,6 +1,7 @@
 import {test,expect,type Page} from '@playwright/test';
 import {BLIP_CAR,BLIP_CHAR,type ScmRadarTrace} from '../../src/engine/ScmRadar';
 import {endStoryMission} from './freeRoam';
+import {inspectHead} from './inspectHead';
 
 const state=(page:Page)=>page.evaluate(()=>(window as any).__game.state());
 const mission=(page:Page)=>page.evaluate(()=>{
@@ -110,7 +111,7 @@ test('the Boxville burglary job opens only tagged doors and closes them when tim
  expect(errors).toEqual([]);
 });
 
-async function startSanFierroBurglary(page:Page){
+async function startSanFierroBurglary(page:Page,touch=false){
  // A checkpoint near the real San Fierro house keeps the fixture out of the opening mission and the drive across town.
  await page.addInitScript(()=>localStorage.setItem('web-gta.progress.v1',JSON.stringify({version:1,cityUnlocked:3,
   savedLocation:{x:-1747,y:1169,z:24.3,heading:0,timeMinutes:1320}})));
@@ -129,7 +130,17 @@ async function startSanFierroBurglary(page:Page){
  await page.waitForFunction(car=>{const g=(window as any).__game;return g.missionForProfiling().vehicles.entity(car)&&!g.state().terrainHold;},car,{timeout:60000});
  await page.evaluate(car=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(1,car),car);
  await page.waitForFunction(()=>(window as any).__game.state().fleet?.cars.some((c:any)=>c.modelId===609&&c.occupied));
- await page.keyboard.down('Digit2');await page.waitForTimeout(650);await page.keyboard.up('Digit2');
+ if(touch)await page.locator('.touch-context button[data-code=Digit2]').tap({timeout:15000});
+ else{
+  // The vehicle becomes occupied before the side-mission script has
+  // sampled a released button. Let it run after streaming has resumed.
+  const seated=await page.evaluate(()=>(window as any).__game.gameTimeMs());
+  await page.waitForFunction(at=>{
+   const g=(window as any).__game;
+   return g.gameTimeMs()-at>600&&!g.state().terrainHold&&g.missionForProfiling().playerControl;
+  },seated);
+  await page.keyboard.down('Digit2');await page.waitForTimeout(650);await page.keyboard.up('Digit2');
+ }
  await page.waitForFunction(car=>(window as any).__game.missionForProfiling().runtime.active.find(({thread}:any)=>thread.name==='BURGJB')?.thread.locals.getInt32(50*4,true)===car,car,{timeout:25000});
 
  return {house,car};
@@ -150,6 +161,19 @@ test('BURGJB tracks a house across both doors and returns CJ outside when the in
  test.setTimeout(180000);
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
  const {house,car}=await startSanFierroBurglary(page);
+ const activate=(on:boolean)=>page.evaluate(on=>(window as any).__game.missionForProfiling().runtime.world.activateInteriorPeds(on),on);
+ const household=()=>page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling();
+  const residents=g.pedestrians().people.filter((p:any)=>p.areaCode===8&&p.mission);
+  const brains=m.runtime.active.filter(({thread}:any)=>thread.name==='BURGLAR');
+  return {ids:residents.map((p:any)=>p.id),brains:brains.length,
+   linked:residents.every((p:any)=>m.runtime.hasPedBrain(m.peds.handleOf(p)))};
+ });
+ const populated=async()=>{
+  const h=await household();
+  return h.ids.length>0&&h.ids.length<=4&&h.linked&&h.brains===h.ids.length;
+ };
+ const empty={ids:[],brains:0,linked:true};
  const read=()=>page.evaluate(()=>{
   const g=(window as any).__game,s=g.state(),m=g.missionForProfiling(),{runtime}=m;
   const burglary=runtime.active.find(({thread}:any)=>thread.name==='BURGJB')?.thread;
@@ -170,27 +194,47 @@ test('BURGJB tracks a house across both doors and returns CJ outside when the in
    {type:2,width:9,depth:7,entrance:7,leftDoor:8,topWindow:9},
    {type:4,width:8,depth:6,entrance:7,leftDoor:null,topWindow:9},
   ]});
+ await activate(false);
  await touchBurglaryDoor(page,house.outside,car);await waitInside();
+ expect(await household()).toEqual(empty);
+ await activate(true);
+ await expect.poll(populated,{timeout:10000}).toBe(true);
+ await activate(false);
+ const first=await household();
+ await page.waitForFunction(()=>(window as any).__game.missionForProfiling().runtime.game.interiorPedsActive===false);
+ expect(await household()).toEqual(first);
+ await activate(true);
  await touchBurglaryDoor(page,house.inside);
  await expect.poll(read,{timeout:45000}).toMatchObject({area:0,stack:[],fade:0,grounded:true,running:true,inside:0,active:false,rooms:[]});
+ await expect.poll(household).toEqual(empty);
  const outside=(await read()).position;
  expect(Math.hypot(outside.x-house.exit[0],outside.z+house.exit[1])).toBeLessThan(1);
  await touchBurglaryDoor(page,house.outside);await waitInside();
+ await expect.poll(populated,{timeout:10000}).toBe(true);
+ expect((await household()).ids.some((id:number)=>first.ids.includes(id))).toBe(false);
  await page.screenshot({path:testInfo.outputPath('active-burglary-house.png')});
  await page.evaluate(()=>{
   const {scriptSpace}=(window as any).__game.missionForProfiling().runtime;
   new DataView(scriptSpace.buffer,scriptSpace.byteOffset,scriptSpace.byteLength).setInt32(8235*4,0,true);
  });
  await expect.poll(read,{timeout:55000}).toMatchObject({area:0,fade:0,grounded:true,running:false,active:false,control:true,open:false,skipped:[],gaveUp:[]});
+ await expect.poll(household).toEqual(empty);
  const expired=(await read()).position;
  expect(Math.hypot(expired.x-house.exit[0],expired.z+house.exit[1])).toBeLessThan(6);
  expect(errors).toEqual([]);
 });
 
+for(const touch of [false,true])test.describe(touch?'phone burglary':'desktop burglary',()=>{
+ if(touch){
+  test.use({isMobile:true,hasTouch:true,viewport:{width:844,height:390}});
+  test.beforeEach(async({page})=>{
+   await page.addInitScript(()=>localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'stick',steeringChosen:true})));
+  });
+ }
 test('BURGJB finds a furnished kitchen, keeps stolen loot out on re-entry, and pays at the San Fierro lockup',async({page},testInfo)=>{
  test.setTimeout(240000);
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
- const {house,car}=await startSanFierroBurglary(page);
+ const {house,car}=await startSanFierroBurglary(page,touch);
  const read=()=>page.evaluate(()=>{
   const g=(window as any).__game,m=g.missionForProfiling(),{runtime}=m;
   const t=runtime.active.find(({thread}:any)=>thread.name==='BURGJB')?.thread;
@@ -240,7 +284,7 @@ test('BURGJB finds a furnished kitchen, keeps stolen loot out on re-entry, and p
    cabinet.position.z-g.scriptObjectViews().modelBounds(cabinet.model).max.z;
  },loot);
  expect(baseError).toBeCloseTo(0,5);
- await expect.poll(read,{timeout:15000}).toMatchObject({loot,carrying:0});
+ await expect.poll(read,{timeout:10000}).toMatchObject({loot,carrying:touch?1:0});
  await page.waitForFunction(({x,y})=>{
   const g=(window as any).__game,camera=g.render().camera.position;
   return g.state().fadeAlpha===0&&Math.hypot(camera.x-x,camera.z+y)<5;
@@ -257,8 +301,13 @@ test('BURGJB finds a furnished kitchen, keeps stolen loot out on re-entry, and p
  },{counter:counter.handle,loot})).toEqual({timecycle:[0,0,0],character:{ambient:Array(3).fill(Math.fround(.2)),blue:true},
   microwave:{ambient:Array(3).fill(Math.fround(.2)),blue:true},fixtureHasEntityLights:false});
  await page.screenshot({path:testInfo.outputPath('burglary-furnished-kitchen.png')});
- await page.keyboard.press('KeyF');
+ if(!touch)await page.keyboard.press('KeyF');
  await expect.poll(read,{timeout:15000}).toMatchObject({loot,carrying:1});
+ if(touch){
+  await expect(page.getByText('Take the item back to the truck.',{exact:true})).toBeVisible();
+  await expect(page.locator('.touch-context [data-code=MouseMiddle]')).toBeHidden();
+  await expect(page.locator('.touch-button.enter')).toHaveAttribute('data-carry','Put down');
+ }
  await page.screenshot({path:testInfo.outputPath('carrying-burglary-loot.png')});
  await touchBurglaryDoor(page,house.inside);
  await expect.poll(read,{timeout:45000}).toMatchObject({area:0,inside:0,carrying:1});
@@ -266,14 +315,51 @@ test('BURGJB finds a furnished kitchen, keeps stolen loot out on re-entry, and p
   const objects=(window as any).__game.missionForProfiling().runtime.game.objects;
   return {area:objects.at(loot).areaCode,type:objects.at(loot).objectType,counter:objects.exists(counter)};
  },{loot,counter:counter.handle})).toEqual({area:0,type:3,counter:false});
+ // The script can report area zero before the exterior's collision has streamed back in.
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,s=g.state();
+  const t=g.missionForProfiling().runtime.active.find(({thread}:any)=>thread.name==='BURGJB')?.thread;
+  if(!t||s.terrainHold||s.fadeAlpha!==0||!s.player.grounded)return false;
+  const [x,y,z]=[66,67,68].map(i=>t.locals.getFloat32(i*4,true));
+  return x < -1700&&g.groundAt(x,-y,z+2)!==null;
+ },undefined,{timeout:30000});
  const {nearVan}=await read();
+ if(touch){
+  // A deliberate drop outside the delivery box must stick until CJ leaves
+  // the item's reach. Coming back to the same spot should collect it again.
+  const origin=await page.evaluate(()=>{
+   const g=(window as any).__game,p=g.sim.player.position;
+   return {x:p.x,y:p.y,z:p.z,heading:g.missionForProfiling().runtime.world.pedHeading(1)};
+  });
+  await page.locator('.touch-button.enter[data-carry="Put down"]').tap({timeout:5000});
+  await expect.poll(read).toMatchObject({carrying:0,loaded:0});
+  await expect(page.locator('.touch-button.enter')).toHaveAttribute('data-carry','Pick up');
+  const dropped=await page.evaluate(()=>(window as any).__game.gameTimeMs());
+  await page.waitForFunction(at=>(window as any).__game.gameTimeMs()>at+750,dropped);
+  expect(await read()).toMatchObject({carrying:0,loaded:0});
+  await page.evaluate(([x,y,z])=>{
+   const g=(window as any).__game;g.placePlayer(x,g.groundAt(x,-y,z+2),-y);
+  },nearVan);
+  await expect.poll(read).toMatchObject({loot:-1,carrying:0});
+  await page.evaluate(({x,y,z,heading})=>{
+   const g=(window as any).__game;g.placePlayer(x,y,z);
+   g.missionForProfiling().runtime.world.setCharHeading(1,heading);
+  },origin);
+  await expect.poll(read).toMatchObject({carrying:1,loot,loaded:0});
+ }
  await page.evaluate(([x,y,z])=>{
   const g=(window as any).__game,ground=g.groundAt(x,-y,z+2);
   if(ground===null)throw new Error('No floor behind the Boxville.');
   g.placePlayer(x,ground,-y);
  },nearVan);
- await page.keyboard.down('KeyF');
- try{await expect.poll(read,{timeout:12000}).toMatchObject({loaded:1,carrying:0});}finally{await page.keyboard.up('KeyF');}
+ if(touch){
+  const load=page.locator('.touch-button.enter[data-carry="Load"]');
+  await expect(load).toBeVisible({timeout:10000});
+  await expect(page.locator('.help-box')).toContainText('LOAD');
+  await page.screenshot({path:testInfo.outputPath('burglary-load.png')});
+  await load.tap();
+ }else await page.keyboard.down('KeyF');
+ try{await expect.poll(read,{timeout:12000}).toMatchObject({loaded:1,carrying:0});}finally{if(!touch)await page.keyboard.up('KeyF');}
  await expect.poll(()=>page.evaluate(handle=>(window as any).__game.missionForProfiling().runtime.game.objects.exists(handle),loot)).toBe(false);
  await touchBurglaryDoor(page,house.outside);
  await expect.poll(read,{timeout:45000}).toMatchObject({area:8,inside:1,loaded:1});
@@ -287,13 +373,17 @@ test('BURGJB finds a furnished kitchen, keeps stolen loot out on re-entry, and p
  await page.evaluate(car=>{
   const w=(window as any).__game.missionForProfiling().runtime.world;
   w.warpPedIntoCar(1,car);
-  w.setCarCoordinatesNoOffset(car,-2109.320,-15.797,34.320);
+  // BURGJB stores the lockup floor. Account for the van's body height.
+  w.setVehicleCoordinates(car,-2109.320,-15.797,34.320);
  },car);
  await expect.poll(read,{timeout:70000}).toMatchObject({money:start.money+20,itemsStolen:start.itemsStolen+1,garage:1,gaveUp:[],skipped:[]});
  await expect(page.getByText('This load: 1 item $20',{exact:true})).toBeVisible();
  await page.screenshot({path:testInfo.outputPath('burglary-lockup-payout.png')});
  await expect.poll(read,{timeout:20000}).toMatchObject({money:start.money+20,loaded:0,control:true,enabled:true});
+ await page.waitForFunction(()=>{const s=(window as any).__game.state();return !s.terrainHold&&s.fadeAlpha===0;});
+ await page.screenshot({path:testInfo.outputPath('burglary-lockup-resumed.png')});
  expect(errors).toEqual([]);
+});
 });
 
 // MAIN's R3 thread starts the taxi mission on the sub-mission key under `IF NOT IS_PLAYER_IN_SHORTCUT_TAXI`, a cut
@@ -490,9 +580,15 @@ test('a chilli dog cart on the beach front sells CJ a snack',async({page})=>{
  const cart=()=>page.evaluate(()=>(window as any).__game.missionForProfiling().brainObjectsSnapshot().find((b:any)=>b.model==='CHILLIDOGCART')??null);
  await expect.poll(cart,{timeout:120000}).not.toBeNull();
  await expect.poll(async()=>(await mission(page)).threads,{timeout:60000}).toContain('FODVEND');
- // The vendor (a script ped) appears once his spot is clear and unseen.
- await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling().peds.handles[0]),{timeout:120000}).not.toBeUndefined();
  const c=(await cart())!;
+ // Both food_vendor.scm scripts check that the spawn spot is off screen
+ // at +321. Wait for this cart's CREATE_CHAR (+365, local 2) before
+ // approaching. Script peds from Grove Street can still be in the pool.
+ await page.waitForFunction(handle=>{
+  const m=(window as any).__game.missionForProfiling();
+  return m.runtime.active.some(({thread:t}:any)=>t.name==='FODVEND'&&
+   t.locals.getInt32(0,true)===handle&&m.peds.exists(t.locals.getInt32(2*4,true)));
+ },c.handle,{timeout:120000});
  await page.evaluate(()=>{const g=(window as any).__game;g.sim.money=10;g.sim.player.health=40;});
  // The counter side: one unit along the cart's right (GET_OFFSET_FROM_OBJECT_IN_WORLD_COORDS 1 0 0).
  const h=c.heading*Math.PI/180;
@@ -501,4 +597,125 @@ test('a chilli dog cart on the beach front sells CJ a snack',async({page})=>{
  expect(await page.evaluate(()=>(window as any).__game.sim.player.health)).toBeGreaterThanOrEqual(90);
  expect((await mission(page)).gaveUp).toEqual([]);
  expect(errors).toEqual([]);
+});
+
+test.describe('touch side missions',()=>{
+ test.use({isMobile:true,hasTouch:true,viewport:{width:844,height:390}});
+ test.beforeEach(async({page})=>{
+  await page.addInitScript(()=>localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'stick',steeringChosen:true})));
+ });
+ for(const [model,job] of [[420,'TAXIODD'],[416,'AMBULAN'],[407,'FIRETRU'],[433,'COPCAR'],[601,'COPCAR'],[575,'PIMP'],[609,'BURGJB']] as const){
+  test(`one tap starts and cancels ${job} in model ${model}`,async({page})=>{
+   test.setTimeout(150000);
+   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+   await atTheWheel(page,model);
+   if(model===609)await page.evaluate(()=>{
+    const g=(window as any).__game;
+    g.sim.timeMinutes=22*60;
+    g.missionForProfiling().runtime.game.clock.setGameClock(22,0,0,g.gameTimeMs());
+   });
+   const button=page.locator('.touch-context button[data-code=Digit2]');
+   await expect(button).toBeVisible();
+   await expect(button).toHaveText('Mission');
+   await button.tap();
+   await expect.poll(async()=>(await mission(page)).threads,{timeout:15000}).toContain(job);
+   await expect(button).toHaveText('Cancel',{timeout:10000});
+   await button.tap();
+   await expect.poll(async()=>(await mission(page)).threads,{timeout:15000}).not.toContain(job);
+   await expect(button).toBeVisible({timeout:10000});
+   await expect(button).toHaveText('Mission');
+   await expect(page.locator('.mission-timers')).toBeHidden();
+   expect((await mission(page)).gaveUp).toEqual([]);
+   expect(errors).toEqual([]);
+  });
+ }
+ test('freight requires the city unlock, accepts a cancel tap and fails on derailment',async({page})=>{
+  test.setTimeout(150000);
+  await page.goto('/');
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+  await endStoryMission(page);
+  await page.evaluate(async()=>{
+   const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+   const h=w.createMissionTrain(10,2278.18,-1144.88,27.51,true);
+   await m.vehicles.whenSettled(h);
+   w.setTrainSpeed(h,0);w.setTrainCruiseSpeed(h,0);w.warpPedIntoCar(1,h);
+  });
+  await expect(page.locator('.touch-controls')).toHaveAttribute('data-mode','vehicle');
+  const button=page.locator('.touch-context button[data-code=Digit2]');
+  await expect(button).toBeHidden();
+  // MAIN refreshes the freight unlock from STAT_CITY_UNLOCKED.
+  await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.stats.set(181,2));
+  await expect(button).toBeVisible({timeout:15000});
+  await button.tap();
+  await expect.poll(async()=>(await mission(page)).threads,{timeout:15000}).toContain('FREIGHT');
+  await expect(button).toHaveText('Cancel',{timeout:15000});
+  await button.tap();
+  await expect.poll(async()=>(await mission(page)).threads,{timeout:15000}).not.toContain('FREIGHT');
+  await expect(button).toBeVisible({timeout:15000});
+  await expect(button).toHaveText('Mission');
+  await button.tap();
+  await expect(button).toHaveText('Cancel',{timeout:15000});
+  await page.evaluate(()=>(window as any).__game.fleet().occupiedTrain.derail());
+  await expect.poll(async()=>(await mission(page)).brief,{timeout:5000}).toBe('FREI_06');
+  await expect.poll(async()=>(await mission(page)).threads).not.toContain('FREIGHT');
+  await expect(button).toBeHidden();
+  await expect(page.locator('.mission-timers')).toBeHidden();
+  expect((await mission(page)).gaveUp).toEqual([]);
+  expect((await state(page)).subsystemFaults).toEqual([]);
+ });
+ test('a taxi tutorial cannot keep Mission active while another job owns the player',async({page})=>{
+  test.setTimeout(150000);
+  await atTheWheel(page,420);
+  const button=page.locator('.touch-context button[data-code=Digit2]');
+  await expect(button).toBeVisible();
+  const busy=(flag:number)=>page.evaluate(flag=>{
+   const {scriptSpace:s,game}=(window as any).__game.missionForProfiling().runtime;
+   new DataView(s.buffer,s.byteOffset,s.byteLength).setInt32(game.onAMissionFlag,flag,true);
+   game.help.set('TTUTOR',true,true,false,game.messages);
+  },flag);
+  await busy(1);
+  await expect(button).toBeHidden({timeout:2000});
+  await busy(0);
+  await expect(button).toBeVisible();
+ });
+ test('Burglary can be cancelled on foot outside the van without pressing Look back',async({page})=>{
+  test.setTimeout(150000);
+  const {car}=await startSanFierroBurglary(page,true);
+  const button=page.locator('.touch-context button[data-code=Digit2]');
+  await expect(button).toHaveText('Cancel',{timeout:15000});
+  await page.evaluate(car=>(window as any).__game.missionForProfiling().runtime.world.removePedFromCarMaintainPosition(1,car),car);
+  await expect(page.locator('.touch-controls')).toHaveAttribute('data-mode','foot');
+  await expect(button).toBeVisible({timeout:3000});
+  await expect(page.locator('.touch-context [data-code=MouseMiddle]')).toBeHidden();
+  await button.tap();
+  await expect.poll(async()=>(await mission(page)).threads,{timeout:15000}).not.toContain('BURGJB');
+  await expect(button).toBeHidden();
+  await expect(page.locator('.mission-timers')).toBeHidden();
+  expect(await page.evaluate(()=>(window as any).__game.entryExits().burglaryHousesEnabled)).toBe(false);
+  expect((await mission(page)).gaveUp).toEqual([]);
+ });
+ test('cancelling Burglary inside leaves an exit back to the street',async({page})=>{
+  test.setTimeout(140000);
+  const {house,car}=await startSanFierroBurglary(page,true);
+  await touchBurglaryDoor(page,house.outside,car);
+  const location=()=>page.evaluate(()=>{
+   const g=(window as any).__game,s=g.state();
+   return {area:s.lighting.area,stack:s.entryExits.stack,grounded:s.player.grounded,fade:s.fadeAlpha,
+    control:g.missionForProfiling().playerControl,open:g.entryExits().burglaryHousesEnabled};
+  });
+  await expect.poll(location,{timeout:40000}).toMatchObject({area:8,stack:['SFHSS1'],grounded:true,fade:0,control:true,open:true});
+  await expect.poll(async()=>(await inspectHead(page)).vertices).toBe(505);
+  await page.getByRole('button',{name:'Cancel',exact:true}).tap({timeout:5000});
+  await expect.poll(async()=>(await mission(page)).threads,{timeout:15000}).not.toContain('BURGJB');
+  await expect.poll(async()=>(await inspectHead(page)).vertices).toBe(581);
+  await expect.poll(location,{timeout:20000}).toMatchObject({fade:0,control:true,open:false});
+  if((await location()).area===8)await touchBurglaryDoor(page,house.inside);
+  await expect.poll(location,{timeout:25000}).toMatchObject({area:0,stack:[],grounded:true,fade:0,control:true,open:false});
+  expect((await mission(page)).gaveUp).toEqual([]);
+ });
+ test('the ladder truck has no Firefighter job',async({page})=>{
+  test.setTimeout(150000);
+  await atTheWheel(page,544);
+  await expect(page.locator('.touch-context button[data-code=Digit2]')).toBeHidden();
+ });
 });

@@ -33,7 +33,7 @@ test('reaction displacement uses capsule collision while ordinary pad and walkin
 });
 
 test('the player turns at the evasive task’s rate before diving and keeps sequence ownership through recovery',()=>{
- let diving=false;const calls:number[][]=[],world={animation:async()=>undefined,placeOnGround:()=>{},dive:(yaw:number,lie:number)=>{calls.push([yaw,lie]);diving=true;return true;},diving:()=>diving},view={hasReaction:()=>true,installReactions:()=>{},playReaction:()=>{},clearReaction:()=>{},reactionName:undefined,reactionDuration:()=>clip.duration,reactionProgress:undefined},body:PlayerTaskBody={position:{x:0,y:0,z:0},heading:0,speed:0,onFoot:true,view},tasks=new PlayerScriptTasks(world);
+ let diving=false;const calls:number[][]=[],world={animation:async()=>undefined,placeOnGround:()=>{},dive:(yaw:number,lie:number)=>{calls.push([yaw,lie]);diving=true;return {active:()=>diving,abort:()=>{diving=false;}};}},view={hasReaction:()=>true,installReactions:()=>{},playReaction:()=>{},clearReaction:()=>{},reactionName:undefined,reactionDuration:()=>clip.duration,reactionProgress:undefined},body:PlayerTaskBody={position:{x:0,y:0,z:0},heading:0,speed:0,onFoot:true,view},tasks=new PlayerScriptTasks(world);
  tasks.giveSequence([{kind:'diveAndGetUp',x:0,y:1,seconds:1},{kind:'standStill',seconds:2}],false,body);expect(calls).toEqual([]);
  const first=tasks.step(.001,body);expect(first?.kind).toBe('hold');if(first?.kind==='hold')body.heading=first.facing!;expect(body.heading).toBeGreaterThan(0);expect(body.heading).toBeLessThan(.1);expect(calls).toEqual([]);
  for(let i=0;i<100&&!calls.length;i++){const result=tasks.step(.01,body);if(result?.kind==='hold'&&result.facing!==undefined)body.heading=result.facing;}
@@ -42,6 +42,23 @@ test('the player turns at the evasive task’s rate before diving and keeps sequ
 });
 
 test('loading a dive clip never starts a replaced task',async()=>{
- let resolve!:(clip:any)=>void,started=0;const world={animation:()=>new Promise<any>(r=>resolve=r),placeOnGround:()=>{},dive:()=>{started++;return true;}},body:PlayerTaskBody={position:{x:0,y:0,z:0},heading:0,speed:0,onFoot:true,view:{hasReaction:()=>false,installReactions:()=>{},playReaction:()=>{},clearReaction:()=>{},reactionName:undefined,reactionDuration:()=>1,reactionProgress:undefined}},tasks=new PlayerScriptTasks(world);
+ let resolve!:(clip:any)=>void,started=0;const world={animation:()=>new Promise<any>(r=>resolve=r),placeOnGround:()=>{},dive:()=>{started++;return undefined;}},body:PlayerTaskBody={position:{x:0,y:0,z:0},heading:0,speed:0,onFoot:true,view:{hasReaction:()=>false,installReactions:()=>{},playReaction:()=>{},clearReaction:()=>{},reactionName:undefined,reactionDuration:()=>1,reactionProgress:undefined}},tasks=new PlayerScriptTasks(world);
  tasks.give({kind:'diveAndGetUp',x:1,y:0,seconds:1},body);expect(tasks.step(.01,body)).toEqual({kind:'hold'});tasks.give({kind:'standStill',seconds:1},body);resolve(clip);await Promise.resolve();tasks.step(.01,body);expect(started).toBe(0);
+});
+
+test('a turned dive keeps its own fall token through ordinary clear but immediate clear releases it',()=>{
+ let held=true,aborts=0;
+ const tasks=new PlayerScriptTasks({animation:async()=>undefined,placeOnGround:()=>{},
+  dive:()=>({active:()=>held,abort:()=>{held=false;aborts++;}})});
+ const body:PlayerTaskBody={position:{x:0,y:0,z:0},heading:0,speed:0,onFoot:true,
+  view:{hasReaction:()=>true,installReactions:()=>{},playReaction:()=>{},clearReaction:()=>{},
+   reactionName:undefined,reactionDuration:()=>clip.duration,reactionProgress:undefined}};
+ tasks.give({kind:'diveAndGetUp',x:0,y:-1,seconds:1},body);
+ tasks.step(1/60,body);
+ tasks.clear(body,false);
+ expect(tasks.step(1/60,body)).toEqual({kind:'hold'});
+ expect(aborts).toBe(0);
+ tasks.clear(body,true);
+ expect(tasks.active).toBe(false);
+ expect(aborts).toBe(1);
 });

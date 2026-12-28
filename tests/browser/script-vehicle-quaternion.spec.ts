@@ -27,6 +27,8 @@ test('DECON quaternion dispatch preserves the raw same-frame matrix, position an
  const reset=await page.evaluate(h=>{const w=(window as any).__game.missionForProfiling().runtime.world;w.setVehicleQuaternion(h,0,0,1,1);const raw=w.vehicleMatrix(h);w.setVehicleHeading(h,0);return {raw,after:w.vehicleMatrix(h)};},h);
  expect(reset.raw.right).toEqual({x:-1,y:2,z:0});expect(reset.after.right.x).toBeCloseTo(1,6);expect(reset.after.forward.y).toBeCloseTo(1,6);
  // The player-vehicle alias reads the same raw matrix through playerVehiclePose.
- const player=await page.evaluate(h=>{const w=(window as any).__game.missionForProfiling().runtime.world;w.taskWarpCharIntoCarAsDriver(1,h);w.setVehicleQuaternion(1,0,0,1,1);return w.vehicleMatrix(1);},h);
+ await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.taskWarpCharIntoCarAsDriver(1,h),h);
+ await page.waitForFunction(h=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1)===h,h);
+ const player=await page.evaluate(()=>{const w=(window as any).__game.missionForProfiling().runtime.world;w.setVehicleQuaternion(1,0,0,1,1);return w.vehicleMatrix(1);});
  expect(player.right).toEqual({x:-1,y:2,z:0});expect(player.forward).toEqual({x:-2,y:-1,z:0});expect(errors).toEqual([]);
 });

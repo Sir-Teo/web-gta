@@ -1,7 +1,7 @@
-/** First visit in the Ryder sweep. BARBER 2846–2896 and JFUD 1682–1744 check the balance separately. */
+/** Ryder's first visit. Android BARB +3134 and JFUD +1751 test the balance separately. */
 export function expectedRyderBalance(cash:number,haircutCost:number,mealCost:number){
- const afterHaircut=cash+(cash<50?52:0)-haircutCost;
- return afterHaircut+(afterHaircut<2?2:0)-mealCost;
+ const afterHaircut=cash+(cash<150?150:0)-haircutCost;
+ return afterHaircut+(afterHaircut<10?10:0)-mealCost;
 }
 
 export const deniseLowerHall=[
@@ -586,14 +586,32 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
    mem.enterKeyAt=now;
    return true;
   };
+  // Cross both flights on foot. The general marker follower only sees
+  // horizontal distance, so it can prefer the crate behind the ceiling.
+  const stairs=[
+   [2806.42,-1169.5,1025.57],[2804.4,-1168.55,1026.3],
+   [2804.35,-1167.1,1026.94],[2804.35,-1163.45,1029.17],[2804.35,-1161.8,1029.17],
+  ];
+  const walkStairs=(down:boolean)=>{
+   const route=down?[...stairs].reverse().slice(1):stairs;
+   if(mem.stairDirection!==down){
+    mem.stairDirection=down;
+    // An unlimited walking order has no timeout warp. The collision controller
+    // must reach the next landing for the replay to continue.
+    m.world.givePlayerOrders(route.map(([x,y,z])=>({kind:'goToPoint',x,y,z,moveState:4,radius:.15,moveStateRadius:2,seconds:Infinity})),false,true,0);
+   }
+   const [x,y,z]=route[route.length-1];
+   if(distance({x,y})<.25&&Math.abs(me.z-z)<.35){mem.stairDirection=undefined;return;}
+   return {action:down?'walk down the burglary stairs':'walk up the burglary stairs',height:me.z};
+  };
+  if(r.game.currentArea!==8)mem.stairDirection=undefined;
+  if(m.world.playerTaskAnimation?.()?.startsWith('liftup'))return {action:'wait for crate lift'};
   if(local(60)===1){
    const crate=local(117+local(36));
    if(r.game.currentArea===8){
-    // The player bot follows horizontal markers. Use the scripted entry
-    // landing to change floors, leaving pickup, carrying and loading to SCM.
-    if(me.z>1028){
-     world.setPedCoordinates(1,2807.62,-1171.9,1024.58);
-     return {action:'assist burglary stair descent',crate};
+    if(me.z>1028||mem.stairDirection===true){
+     const walking=walkStairs(true);
+     if(walking)return {...walking,crate};
     }
     const exit=g.interiorExitNear(me.x,me.y,me.z);
     if(!exit)return {action:'wait for burglary exit',crate};
@@ -608,25 +626,24 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
    if(r.game.currentArea===0){
     const goal={x:burglary.locals.getFloat32(154*4,true),y:burglary.locals.getFloat32(155*4,true),z:24};
     if(glide(goal,1))return {action:'carry burglary crate to the van',crate};
-    return {action:pressCarry()?'press carry button':'wait for crate loading',crate,loaded:local(35)};
+    return {action:!r.touchControls&&pressCarry()?'press carry button':'wait for crate loading',crate,loaded:local(35)};
    }
   }else if(r.game.currentArea===8){
    const marked=places.filter(({type,handle}:any)=>type===BLIP_OBJECT&&objects.exists(handle)&&
     objects.at(handle).stealable&&!objects.at(handle).heldBy);
    const crate=nearest(marked.filter(({position}:any)=>Math.abs(position.z-me.z)<1.5));
-   if(!crate&&me.z>1024&&me.z<1028){
+   if(mem.stairDirection===false||!crate&&me.z>1024&&me.z<1028){
     const above=nearest(marked.filter(({position}:any)=>position.z>1028));
     if(above){
-     const {x,y,z}=above.position;
-     world.setPedCoordinates(1,x-.8,y,z);
-     return {action:'assist burglary stair ascent',target:above.handle};
+     const walking=walkStairs(false);
+     if(walking)return walking;
     }
    }
    if(crate){
     if(glide(crate.position,1))return {action:'approach the marked burglary crate',target:crate.handle};
     if(pressCarry()){
      world.setCharHeading(1,Math.atan2(me.x-crate.position.x,crate.position.y-me.y)*180/Math.PI);
-     return {action:'press carry button',target:crate.handle};
+     if(!r.touchControls)return {action:'press carry button',target:crate.handle};
     }
     return {action:'wait for crate pickup',target:crate.handle};
    }
@@ -2001,7 +2018,9 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
    const key=`${p.position.x.toFixed(1)},${p.position.y.toFixed(1)}`;
    if(mem.approachFor!==key){mem.approachFor=key;mem.approach=undefined;mem.approachTried=false;}
    if(!mem.approachTried&&distance(p.position)<30&&!carLineClear(me,p.position,p.position.z+.6)){mem.approachTried=true;mem.approach=approachTo(p.position);}
-   if(mem.approach){if(glide(mem.approach,2.5))return {action:'go round to place'};mem.approach=undefined;}
+   // The ordinary gotoCoords autopilot stops inside three units. Asking
+   // for 2.5 here can strand the van at a waypoint short of the house.
+   if(mem.approach){if(glide(mem.approach,3))return {action:'go round to place'};mem.approach=undefined;}
   }
   // An outdoor blip tied to a door beside it (SET_BLIP_ENTRY_EXIT: CRASH1's burning house) is walked into the door's
   // marker, a 1.6-unit square the place's 1.5-unit 'over' can leave CJ outside of.

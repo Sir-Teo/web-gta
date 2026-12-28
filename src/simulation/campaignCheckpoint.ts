@@ -1,4 +1,5 @@
 import {requireAsset} from '../assets/binary';
+import {PICKUP_SLOTS} from '../assets/pickupTypes';
 import {captureParkedCars,prepareParkedCars,restoreLegacyCombines} from './parkedCarCheckpoint';
 import {captureVehicles,prepareVehicles} from './campaignVehicles';
 import type {ScmVehiclePool} from './ScmVehiclePool';
@@ -33,7 +34,8 @@ function onShip(p:{x:number;y:number;z:number}){
 interface LegacyDelivery {
  model:number;position:{x:number;y:number;z:number};heading:number;health:number;primary:number;secondary:number;
 }
-function snapshot(runtime:ScmRuntime,now:number,gangWars:boolean,nextAttackMs?:number,entryExits?:EntryExitManager,vehicles?:ScmVehiclePool<unknown>){
+type Driver=Parameters<typeof captureVehicles>[2];
+function snapshot(runtime:ScmRuntime,now:number,gangWars:boolean,nextAttackMs?:number,entryExits?:EntryExitManager,vehicles?:ScmVehiclePool<unknown>,passedMinutes=0,driver?:Driver){
  const game=runtime.game,archive=runtime.checkpointLayout();
  const bytes=runtime.scriptSpace.slice(8,8+archive.size);
  // PSAVE1 temporarily owns ONMISSION while the save menu is open.
@@ -50,8 +52,8 @@ function snapshot(runtime:ScmRuntime,now:number,gangWars:boolean,nextAttackMs?:n
   passed:game.missionPassedKey,age:game.missionPassedAge(now),
   floats:Array.from(game.stats.floats),ints:Array.from(game.stats.ints),brains:game.scriptBrains.brains,
   iplGroups:[...game.iplGroups].filter(([,group])=>group.requested).map(([name])=>name).sort(),
-  parked:captureParkedCars(game.carGenerators,now),vehicles:vehicles&&captureVehicles(runtime,vehicles),
-  objects:game.objects.checkpoint(),pickups:game.pickups.checkpoint(),radar:game.radar.traces,zones:game.zones.all,gangWars,nextAttackMs,
+  parked:captureParkedCars(game.carGenerators,now),vehicles:vehicles&&captureVehicles(runtime,vehicles,driver),
+  objects:game.objects.checkpoint(),pickups:game.pickups.checkpoint(passedMinutes),radar:game.radar.traces,zones:game.zones.all,gangWars,nextAttackMs,
   laRiots:runtime.world?.laRiotsActive?.(),
   entrances:entryExits?.checkpoint(),gangWeapons:DEFAULT_GANG_WEAPONS.map((_,i)=>gangWeapons(i))};
 }
@@ -99,13 +101,27 @@ function validate(runtime:ScmRuntime,data:CampaignCheckpoint,restoring:boolean,e
   (b.model===undefined||model(b.model))&&(b.name===undefined||label(b.name))&&word(b.percentageChance)&&
   finite(b.activationRadius)&&word(b.objectGroupingId)&&typeof b.active==='boolean');
  const p=data.pickups,handles=new Set<number>();
+ // Older saves used positive sequential IDs. Native references can be
+ // negative once a slot's generation passes 0x7fff.
+ const reference=(h:number)=>int(h,p.next-1,1)||word(h)&&h<0&&(h>>>16)<0xffff&&(h&0xffff)<PICKUP_SLOTS;
  check(int(p.next,0x7fffffff,1)&&Array.isArray(p.rows)&&p.rows.length<=2000&&int(p.nextReport,19)&&
   Array.isArray(p.reports)&&p.reports.length===20&&p.reports.every(word));
+ if(p.counters!==undefined)check(Array.isArray(p.counters)&&p.counters.length===PICKUP_SLOTS&&p.counters.every(n=>int(n,0xfffe,1)));
  for(const row of p.rows){
-  check(int(row.handle,p.next-1,1)&&!handles.has(row.handle)&&model(row.model)&&byte(row.type)&&word(row.ammo)&&
+  check(reference(row.handle)&&!handles.has(row.handle)&&model(row.model)&&byte(row.type)&&word(row.ammo)&&
    position(row.position)&&typeof row.collected==='boolean'&&(row.price===undefined||word(row.price))&&
-   (row.moneyPerDay===undefined||finite(row.moneyPerDay))&&(row.text===undefined||label(row.text)));
+   (row.moneyPerDay===undefined||finite(row.moneyPerDay))&&(row.text===undefined||label(row.text))&&
+   (row.secondsLeft===undefined||finite(row.secondsLeft)));
   handles.add(row.handle);
+ }
+ if(p.vacant!==undefined){
+  const slots=new Set<number>(),vacant=new Set<number>();
+  check(Array.isArray(p.vacant)&&p.vacant.length<=PICKUP_SLOTS);
+  for(const row of p.vacant){
+   check(int(row.slot,PICKUP_SLOTS-1)&&!slots.has(row.slot)&&reference(row.handle)&&!vacant.has(row.handle)&&
+    !p.rows.some(active=>active.handle===row.handle&&!active.collected)&&position(row.position));
+   slots.add(row.slot);vacant.add(row.handle);
+  }
  }
  check(Array.isArray(data.radar)&&data.radar.length===game.radar.traces.length);
  for(const r of data.radar)check(position(r.position)&&int(r.counter,65535)&&int(r.type,8)&&
@@ -149,16 +165,17 @@ function validate(runtime:ScmRuntime,data:CampaignCheckpoint,restoring:boolean,e
    if(offset===undefined)continue;
    const handle=saved.getInt32(offset-8,true);
    if(handle<=0||handle>=next||rows.length>=MAX_SCRIPT_OBJECTS||rows.some(o=>o.handle===handle||o.model===template.model))continue;
-   rows.push({...template,handle});
+   // The boot-time slot may already belong to a different saved object.
+   rows.push({...template,handle,slot:undefined});
   }
  }
  const restoreObjects=data.objects===undefined?undefined:game.objects.prepareRestore(data.objects);
  const restoreParked=data.parked===undefined?undefined:prepareParkedCars(data.parked);
  return {globals,locals,restoreEntrances,restoreObjects,restoreVehicles,restoreParked};
 }
-export function captureCampaign(runtime:ScmRuntime,now:number,scripted:boolean,gangWars=false,nextAttackMs?:number,entryExits?:EntryExitManager,vehicles?:ScmVehiclePool<unknown>){
+export function captureCampaign(runtime:ScmRuntime,now:number,scripted:boolean,gangWars=false,nextAttackMs?:number,entryExits?:EntryExitManager,vehicles?:ScmVehiclePool<unknown>,passedMinutes=0,driver?:Driver){
  if(!runtime.scriptArchive||runtime.game.alreadyRunningAMissionScript||runtime.missionRunning||(!scripted&&runtime.playerOnAMission()))return;
- const data=structuredClone(snapshot(runtime,now,gangWars,nextAttackMs,entryExits,vehicles));
+ const data=structuredClone(snapshot(runtime,now,gangWars,nextAttackMs,entryExits,vehicles,passedMinutes,driver));
  validate(runtime,data,false,entryExits,vehicles);
  return data;
 }

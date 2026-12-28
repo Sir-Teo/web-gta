@@ -6,6 +6,18 @@ import {PlayerScriptTasks,type PlayerTaskBody} from '../src/simulation/playerScr
 const world={animation:async()=>undefined,placeOnGround:()=>{}};
 const body=(x=0,z=0,heading=0,speed=0):PlayerTaskBody=>({position:{x,y:0,z},heading,speed,onFoot:true});
 
+test('player seat changes wait for the target and preserve the following sequence step',()=>{
+ const seen:(number|'driver')[]=[],b=body();
+ let ready=false;
+ const tasks=new PlayerScriptTasks({...world,processSeatWarp:order=>{seen.push(order.seat);return ready;}});
+ tasks.giveSequence([{kind:'warpIntoCar',vehicle:42,seat:'driver'},{kind:'warpIntoCar',vehicle:45,seat:-1}],false,b);
+ expect(seen).toEqual([]);
+ tasks.step(.1,b);expect(tasks.progress).toBe(0);
+ ready=true;tasks.step(.1,b);expect(tasks.progress).toBe(1);
+ tasks.step(.1,b);expect(tasks.active).toBe(false);
+ expect(seen).toEqual(['driver','driver',-1]);
+});
+
 test('a player fall waits through recovery, advances its sequence, and can be cleared',()=>{
  let falling=false,cancelled=0;
  const starts:{clip:string;lie:number}[]=[];
@@ -26,6 +38,81 @@ test('a player fall waits through recovery, advances its sequence, and can be cl
  tasks.give(fall,b);tasks.clear(b);
  expect(tasks.active).toBe(false);
  expect(cancelled).toBe(1);
+});
+
+test('a held fall delays only the latest replacement and ordinary clear drops pending orders',()=>{
+ let held=true,aborts=0;
+ const b=body(),tasks=new PlayerScriptTasks({...world,fallAndGetUp:()=>({active:()=>held,abort:()=>{aborts++;}})});
+ const fall={kind:'fallAndGetUp',clip:'ko_skid_back',lieMs:200} as const;
+ const wait={kind:'standStill',seconds:5} as const;
+ tasks.giveSequence([fall,wait],false,b);
+ tasks.give(wait,b);
+ tasks.clear(b,false);
+ expect(tasks.step(1,b)).toEqual({kind:'hold'});
+ held=false;
+ tasks.step(.1,b);
+ expect(tasks.active).toBe(false);
+ held=true;
+ tasks.give(fall,b);
+ tasks.give(wait,b);
+ tasks.giveSequence([{kind:'standStill',seconds:.2}],false,b);
+ expect(tasks.progress).toBe(-1);
+ expect(tasks.step(1,b)).toEqual({kind:'hold'});
+ held=false;
+ tasks.step(.01,b);
+ expect(tasks.progress).toBe(0);
+ tasks.step(.3,b);
+ expect(tasks.active).toBe(false);
+ expect(aborts).toBe(0);
+});
+
+test('clearing a stale scripted fall does not abort a later physical reaction',()=>{
+ let version=0,aborted=false;
+ const b=body(),tasks=new PlayerScriptTasks({...world,fallAndGetUp:()=>{
+  const own=++version;
+  return {active:()=>own===version,abort:()=>{aborted=true;}};
+ }});
+ tasks.give({kind:'fallAndGetUp',clip:'ko_skid_front',lieMs:0},b);
+ version++;
+ tasks.clear(b,true);
+ expect(tasks.active).toBe(false);
+ expect(aborted).toBe(false);
+});
+
+test('a vehicle knockdown holds a fresh command through replacement by a second physical fall',()=>{
+ let physical=1,started=0;
+ const aborted:number[]=[],b=body();
+ const tasks=new PlayerScriptTasks({...world,currentFall:()=>{
+  const mine=physical;
+  return mine?{active:()=>physical===mine,abort:()=>{aborted.push(mine);}}:undefined;
+ },fallAndGetUp:()=>{started++;return undefined;}});
+ tasks.give({kind:'fallAndGetUp',clip:'ko_skid_front',lieMs:600},b);
+ expect(started).toBe(0);
+ expect(tasks.step(.1,b)).toEqual({kind:'hold'});
+ physical=2;
+ tasks.step(.1,b);
+ expect(started).toBe(0);
+ expect(tasks.step(.1,b)).toEqual({kind:'hold'});
+ physical=0;
+ tasks.step(.1,b);
+ expect(started).toBe(1);
+ expect(tasks.active).toBe(false);
+ expect(aborted).toEqual([]);
+});
+
+test('clearing a command waiting on a physical fall cannot abort a superseding reaction',()=>{
+ let physical=1;
+ const aborted:number[]=[],b=body();
+ const tasks=new PlayerScriptTasks({...world,currentFall:()=>{
+  const mine=physical;
+  return {active:()=>mine===physical,abort:()=>{aborted.push(mine);}};
+ }});
+ tasks.give({kind:'achieveHeading',degrees:90},b);
+ expect(tasks.step(.1,b)).toEqual({kind:'hold'});
+ physical=2;
+ tasks.clear(b,true);
+ expect(aborted).toEqual([]);
+ expect(tasks.active).toBe(false);
 });
 
 test('a scripted climb waits for footing, requests one forced launch, and owns the sequence until recovery',()=>{

@@ -16,6 +16,12 @@ Playwright sent keyboard and mouse input, with positions, aim and mission
 state read from the running game. The run used the normal cutscene skips.
 It supplied no health, armour, weapons, movement, kills or mission flags.
 
+Touch mode also applies the armour grant in APK block 92 at +7031.
+It adds 100 up to the player's current maximum. The web hook runs as
+the asset wait finishes at +6981, before a guard spawn can suspend and
+retry. The [script test](../../tests/android-mission-orders.test.ts)
+checks the loading branch and the upgraded cap of 150.
+
 ## Braking on the return flight
 
 The first return flight touched down at Las Venturas and travelled over

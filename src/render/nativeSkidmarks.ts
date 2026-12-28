@@ -5,12 +5,11 @@
  *
  * - The reversed Update adds the fade times to the old ones (`m_fadeBeginMs += now + low`). Its Vice City
  *   ancestor (reVC CSkidmarks::Update) assigns them, which the fixed timings require, so they are assigned here.
- * - The mark width comes from CVehicle::AddSingleWheelParticles, a retail stub. Vice City's RegisterOne uses a
- *   half-width of 0.125 × (1 + |turn|), which is SA's `length / 2 × (1 + |turn|)` with a length of 0.25.
+ * - Android CVehicle::AddSingleWheelParticles supplies FindWheelWidth. A standalone mark defaults to 0.25.
  * Positions are native (x, y, z) with z up; times are CTimer milliseconds. */
 
 export const SKIDMARKS_COUNT=32,SKIDMARK_NUM_PARTS=16;
-/** VC's width: see the note above. */
+/** Default strip width for callers without vehicle data. */
 export const SKIDMARK_LENGTH=.25;
 export const SKIDMARK_TYPE={DEFAULT:0,SANDY:1,MUDDY:2,BLOODY:3} as const;
 export type SkidmarkType=typeof SKIDMARK_TYPE[keyof typeof SKIDMARK_TYPE];
@@ -20,7 +19,7 @@ type V3={x:number;y:number;z:number};
 export interface NativeSkidmark {
  /** m_vPosn, three floats per part. */
  positions:Float32Array;dirX:Float32Array;dirY:Float32Array;
- id:number;lastUpdate:number;fadeBegin:number;disappearAt:number;type:SkidmarkType;parts:number;state:number;active:boolean;
+ vehicle?:number;id:number;lastUpdate:number;fadeBegin:number;disappearAt:number;type:SkidmarkType;parts:number;state:number;active:boolean;
 }
 const skidmark=():NativeSkidmark=>({positions:new Float32Array(SKIDMARK_NUM_PARTS*3),dirX:new Float32Array(SKIDMARK_NUM_PARTS),dirY:new Float32Array(SKIDMARK_NUM_PARTS),
  id:-1,lastUpdate:0,fadeBegin:0,disappearAt:0,type:SKIDMARK_TYPE.DEFAULT,parts:0,state:SKIDMARK_STATE.INACTIVE,active:false});
@@ -68,13 +67,14 @@ export class NativeSkidmarks {
  }
  /** CSkidmarks::RegisterOne for one wheel. `bloody` is the wheel's blood state (the `bool*` the original
   * clears when a blood trail ends); the new value is returned. `visible` is TheCamera.IsSphereVisible. */
- registerOne(o:{id:number;position:V3;dirX:number;dirY:number;type:SkidmarkType;bloody:boolean;length?:number;now:number;visible:(center:V3,radius:number)=>boolean}):boolean{
-  const found=this.marks.find(mark=>mark.state===SKIDMARK_STATE.JUST_UPDATED&&mark.id===o.id);
+ registerOne(o:{vehicle?:number;id:number;position:V3;dirX:number;dirY:number;type:SkidmarkType;bloody:boolean;length?:number;now:number;visible:(center:V3,radius:number)=>boolean}):boolean{
+  // Rapier handles are bit patterns in doubles. Adding a wheel number to a subnormal handle loses the vehicle.
+  const found=this.marks.find(mark=>mark.state===SKIDMARK_STATE.JUST_UPDATED&&mark.vehicle===o.vehicle&&mark.id===o.id);
   if(found)return this.registerNewPart(found,o.position,{x:o.dirX,y:o.dirY},o.length??SKIDMARK_LENGTH,o.bloody,o.now);
   const free=this.nextFree(o.visible);
   if(free){
    // CSkidmark::Init.
-   free.id=o.id;setPart(free,0,o.position);free.dirX[0]=0;free.dirY[0]=0;free.active=true;free.state=SKIDMARK_STATE.JUST_UPDATED;
+   free.vehicle=o.vehicle;free.id=o.id;setPart(free,0,o.position);free.dirX[0]=0;free.dirY[0]=0;free.active=true;free.state=SKIDMARK_STATE.JUST_UPDATED;
    free.parts=0;free.type=o.bloody?SKIDMARK_TYPE.BLOODY:o.type;free.lastUpdate=o.now-1000;
   }
   return o.bloody;
@@ -112,13 +112,26 @@ export class NativeSkidmarks {
  }
 }
 
-/** CAutomobile::PreRender's skidmark rule (a retail stub in SA; reVC CAutomobile::PreRender): a wheel on the
+/** Android 0x6e3b64–84. The additional rolling test ignores vertical motion and uses native 50 Hz units. */
+export function rollingSkidSpeed(v:{x:number;z:number}){
+ const f=Math.fround,x=f(v.x/50),y=f(v.z/50);
+ return f(Math.sqrt(f(f(y*y)+x*x)))>f(.04);
+}
+
+/** CAutomobile::FindWheelWidth, Android 0x6b4870. */
+export function carSkidWidth(diameter:number,handlingFlags:number,rear:boolean,model:number){
+ const f=Math.fround,flags=handlingFlags>>>(rear?12:8);
+ const scale=flags&1 ? .65 : flags&2 ? .8 : flags&4 ? 1.1 : flags&8 ? 1.25 : 1;
+ return f(f(f(f(diameter)/f(.7))*.25*f(scale))*(model===571?1.5:1));
+}
+
+/** CAutomobile::PreRender's skidmark rule: a wheel on the
  * ground and off water lays a mark while it spins or is locked, while it skids if it or the other rear wheel is
  * a rear wheel skidding, and in any state on a muddy surface or with blood on the tyre. */
-export function wheelLaysSkidmark(o:{state:'normal'|'spinning'|'skidding'|'fixed';rear:boolean;rearSkidding:boolean;muddy:boolean;bloody:boolean}){
+export function wheelLaysSkidmark(o:{state:'normal'|'spinning'|'skidding'|'fixed';rear:boolean;rearSkidding:boolean;muddy:boolean;bloody:boolean;forceRolling?:boolean}){
  switch(o.state){
   case 'spinning':case 'fixed':return true;
   case 'skidding':return o.rear||o.rearSkidding;
-  default:return o.bloody||o.muddy;
+  default:return o.bloody||o.muddy||o.rear&&!!o.forceRolling;
  }
 }

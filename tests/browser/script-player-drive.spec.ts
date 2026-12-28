@@ -44,10 +44,11 @@ test('a script drives the player’s car forward a moment, then to a point',asyn
   const g=(window as any).__game,c=g.missionForProfiling().vehicles.entity(car);
   return g.scriptCars().missions.get(c)?.goal.y;
  },car),{timeout:5000}).toBeCloseTo(goal.z,4);
+ // ARM64 0x63e354–364 caps the requested 266.75 at 255 when writing the cruise byte.
  expect(await page.evaluate(car=>{
   const g=(window as any).__game,c=g.missionForProfiling().vehicles.entity(car);
   return g.scriptCars().missions.get(c)?.cruise;
- },car)).toBe(10);
+ },car)).toBe(255);
  await expect.poll(()=>status(DRIVE),{timeout:60000}).toBe(7);
  const there=await at();
  expect(Math.hypot(there.x-goal.x,there.y-goal.y)).toBeLessThan(6);

@@ -12,6 +12,14 @@ export function healthAfter(health:number,damage:number){const remaining=health-
 /** The same branch with native float field/arithmetic rounding, for damage entries that supply a float32 factor. */
 export function healthAfterFloat32(health:number,damage:number){const remaining=Math.fround(Math.fround(health)-Math.fround(damage));return remaining<1?0:remaining;}
 
+/** ComputeWillKillPed 0x4e5f34–70. Only the knock-off's initial FALL
+ * has the five-point floor. A later impact with the ground can still kill.
+ * The response reports the actual difference, including at the floor. */
+export function bikeFallResponse(before:number,scaled:number){
+ const health=Math.max(5,Math.fround(Math.fround(before)-Math.fround(scaled)));
+ return {health,damage:Math.fround(Math.fround(before)-health)};
+}
+
 /** AccountForPedArmour, inlined in iOS ComputeDamageResponse (0x100289d30–0x100289dc4):
  * spend the stat-scaled factor before ComputeWillKillPed. Drowning (53) and falls (54) bypass it.
  * Forced deaths still run afterwards, independently of the factor left by armour. */

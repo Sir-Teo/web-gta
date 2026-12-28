@@ -1,5 +1,5 @@
 import {nativeDistanceSquared2D} from '../core/nativeDistance';
-import RAPIER from '@dimforge/rapier3d-compat';
+import {crewExitPoint,crewOutsideClose,type CrewExitPoint} from './serviceCrewExit';
 import {Quaternion,Vector3} from 'three';
 import {healthAfterFloat32,spendPedArmour} from '../ped/damage';
 import {EVENT,type SeatedVehicleEvent} from '../ped/nativeDecisionMaker';
@@ -9,7 +9,7 @@ import type {ShotCreator} from '../weapons/WeaponSystem';
 import {DIE_IN_CAR_OFFSET_MS,canPedStepOutCar} from '../vehicle/nativeDieInCar';
 import {pedEnteredVehicleLeaveDelay} from './nativePedEnteredVehicle';
 import {openStaticWorld} from '../assets/staticWorldArchive';
-import {worldPaths} from '../assets/worldPaths';
+import {pathAreaMaps,worldPaths} from '../assets/worldPaths';
 import {worldLevelAt,type WorldZones} from '../assets/worldZones';
 import {VEHICLE_ANIM,VEHICLE_ANIM_SPECIAL,type DoorAnimKind} from '../assets/vehicleAnimGroups';
 import type {VehicleAnimationLibrary} from '../assets/vehicleAnimations';
@@ -23,7 +23,7 @@ import {PED_ORIGIN_HEIGHT} from './nativeSwim';
 import {DRIVINGSTYLE,type ScriptCarMissions} from './ScriptCarMissions';
 import type {Simulation} from './Simulation';
 import type {WorldCar} from './WorldCar';
-import type {WorldFleet} from './WorldFleet';
+import type {FleetVehicle,WorldFleet} from './WorldFleet';
 
 /* The emergency services that answer the dead in the street: CCarCtrl::GenerateEmergencyServicesCar's ambulance, with
  * AddAmbulanceOccupants' two medics on CTaskComplexMedicTreatInjuredPed.
@@ -139,8 +139,10 @@ export function fireTruckAim(aim:{yaw:number;pitch:number},o:{fire:{x:number;y:n
  return {yaw,pitch:Math.sin((o.timeMs%4096)*2*Math.PI/4096)*.15};
 }
 interface EmergencySeat extends PedVitals {dead?:boolean;accounted?:boolean;scorched?:boolean}
-interface EmergencyVehicle {crewVitals?:EmergencySeat[];driverDying?:{at:number};driverDead?:boolean;scriptDriver?:PopulationScriptSeat;wreckDeath?:{seats:number[];retryAt?:number}}
-interface TruckExit {key:string;animation:NativeAnimation;time:number;fleeFire:boolean}
+interface EmergencyVehicle {crewVitals?:EmergencySeat[];driverDying?:{at:number};driverDead?:boolean;scriptDriver?:PopulationScriptSeat;
+ scanDriver?:PopulationScriptSeat;passengerSeat?:PopulationScriptSeat;scriptPassenger?:PopulationScriptSeat;passengerEntry?:boolean;
+ wreckDeath?:{seats:number[];retryAt?:number}}
+interface TruckExit {key:string;animation:NativeAnimation;time:number;group:number;fleeFire:boolean;close?:CrewExitPoint}
 interface Truck extends EmergencyVehicle {
  car:WorldCar;model:string;
  /** CTaskComplexDriveFireTruck's subtask: driving to a fire, its cannon on it, or wandering; or, made for a script,
@@ -173,7 +175,7 @@ export interface EmergencyCrowd {
  /** ComputeReviveResponse on a body; false when it is gone or alive. */
  revive(id:number):boolean;
  /** The crew member reached his door: the street lets him go, the car's entry takes over. */
- board(id:number,scriptSeat?:()=>PopulationScriptSeat):boolean;
+ board(id:number,scriptSeat?:(scanOnly?:boolean)=>PopulationScriptSeat):boolean;
  /** The unit is gone: its crew on foot are ordinary peds from now on. */
  release(unit:object):void;
 }
@@ -189,7 +191,7 @@ interface Medic {
  treatmentPhase?:'heading'|'cpr';
  /** Time on the current step, and the best distance to his door with how long it has not improved. */
  time:number;best:number;stall:number;
- clip?:{key:string;animation:NativeAnimation;phase:'getOut'|'align'|'open'|'getIn'|'closeInside';time:number;group:number;
+ clip?:{key:string;animation:NativeAnimation;phase:'getOut'|'closeOutside'|'align'|'open'|'getIn'|'closeInside';time:number;group:number;close?:CrewExitPoint;skipClose?:boolean;
   /** CTaskComplexLeaveCar's delay, seconds still to wait before the door (a passenger the player did not drag out). */
   wait?:number};
  leftOnce:boolean;fleeFire?:boolean;
@@ -220,17 +222,85 @@ export class WorldEmergency {
  onSeatVehicleEvent?:(seat:PopulationScriptSeat,event:SeatedVehicleEvent)=>void;
  onWreckOccupant?:(model:string,pedType:string,seat?:PopulationScriptSeat)=>void;
  isSeatForcedToDieInCar?:(seat:PopulationScriptSeat)=>boolean;
+ doorLock?:(car:WorldCar)=>number|undefined;
+ scriptExitActive?:(car:WorldCar,seat:number)=>boolean;
  onDoorSound?:(source:object,level:number,origin:V3)=>void;
  private vitals(u:Unit|Truck,seat:number):EmergencySeat{return (u.crewVitals??=[])[seat]??={health:100,armour:0};}
  private owner(car:WorldCar){return this.units.find(u=>u.car===car)??this.trucks.find(t=>t.car===car);}
  private pedType(u:Unit|Truck){return this.modelStats?.(u.model)?.pedType??('medics' in u?'MEDIC':'FIREMAN');}
- private exposeDriver(u:Unit|Truck){
-  if(u.scriptDriver)return u.scriptDriver;
+ /** Observing a medic must not install the event hooks that GET_DRIVER_OF_CAR uses. */
+ *scanSeats():IterableIterator<PopulationScriptSeat>{
+  for(const u of this.units){
+   if(u.car.disposed)continue;
+   for(const m of u.medics){
+    if(m.state==='gone'||m.state==='foot'||m.seat===0&&(u.car.driverOut||u.car.occupied&&m.state!=='leaving'||u.taken&&m.state==='entering'))continue;
+    if(u.car.wrecked&&!this.vitals(u,m.seat).dead)continue;
+    yield this.exposeSeat(u,m.seat,true);
+   }
+  }
+  for(const t of this.trucks){
+   if(t.car.disposed)continue;
+   if(!t.driverGone&&!t.car.driverOut&&(!t.car.occupied||t.driverExit)&&(!t.car.wrecked||this.vitals(t,0).dead))yield this.exposeSeat(t,0,true);
+   if(t.passenger!=='gone'&&(!t.car.wrecked||this.vitals(t,1).dead))yield this.exposeSeat(t,1,true);
+  }
+ }
+ private seatRef(u:EmergencyVehicle,seat:number){return seat===0?u.scriptDriver??u.scanDriver:u.passengerSeat;}
+ /** Passive scans share the same identity but do not subscribe the seat to script events. */
+ private scriptSeat(u:EmergencyVehicle,seat:number){return seat===0?u.scriptDriver:u.scriptPassenger?.seat===seat?u.scriptPassenger:undefined;}
+ private takeSeat(u:EmergencyVehicle,seat:number){
+  const ref=this.seatRef(u,seat);
+  if(seat===0)u.scriptDriver=u.scanDriver=undefined;
+  else{u.passengerSeat=u.scriptPassenger=undefined;u.passengerEntry=false;}
+  return ref;
+ }
+ private exposeSeat(u:Unit|Truck,seat:number,scanOnly=false){
+  const ref=this.seatRef(u,seat)??(seat===0?this.makeDriver(u):this.makePassenger(u,seat));
+  if(seat===0){
+   if(!scanOnly)u.scriptDriver=ref;
+   else if(!u.scriptDriver)u.scanDriver=ref;
+  }else{
+   u.passengerSeat=ref;
+   if(!scanOnly)u.scriptPassenger=ref;
+  }
+  return ref;
+ }
+ private makePassenger(u:Unit|Truck,seat:number){
+  const {car,model}=u,state=this.vitals(u,seat);
+  const ref:PopulationScriptSeat={car,seat,model,pedType:this.pedType(u),
+   get dead(){return !!state.dead;},
+   get exiting(){
+    return u.passengerSeat===ref&&('medics' in u?u.medics.some(m=>m.seat===seat&&m.state==='leaving'):!!u.passenger&&u.passenger!=='gone');
+   },
+   get health(){return state.health;},set health(health){
+    if(u.passengerSeat!==ref)return;
+    state.health=health;state.dead=health<=0;
+    if(!state.dead)state.accounted=false;
+   },
+   get armour(){return state.armour;},set armour(armour){if(u.passengerSeat===ref)state.armour=armour;},
+   exists:()=>u.passengerSeat===ref&&!car.disposed&&(!car.wrecked||state.dead===true),
+   remove:()=>{
+    if(u.passengerSeat!==ref)return;
+    this.takeSeat(u,seat);
+    if('medics' in u){
+     const m=u.medics.find(medic=>medic.seat===seat);
+     if(m){this.releaseMedicAccident(m);m.state='gone';m.clip=undefined;}
+    }else u.passenger='gone';
+   },
+  };
+  return ref;
+ }
+ private makeDriver(u:Unit|Truck){
   const {car,model}=u,state=this.vitals(u,0),driving=this.driving;
   const releaseAccident=()=>{if('medics' in u)this.releaseMedicAccident(u.medics[0]);};
   const ref:PopulationScriptSeat={car,model,seat:0,pedType:this.pedType(u),
+   get dead(){return !!state.dead;},
+   // A script can first ask for the driver during the crew's own exit.
+   // Keep that transition in charge of the seat until the walker takes over.
+   get exiting(){
+    return (u.scriptDriver??u.scanDriver)===ref&&('medics' in u?u.medics[0].state==='leaving':!!u.driverExit);
+   },
    get health(){return state.health;},set health(health){
-    if(u.scriptDriver!==ref)return;
+    if((u.scriptDriver??u.scanDriver)!==ref)return;
     const changed=(state.health<=0)!==(health<=0);
     state.health=health;
     if(!changed)return;
@@ -241,17 +311,17 @@ export class WorldEmergency {
     }
     else state.accounted=false;
    },
-   get armour(){return state.armour;},set armour(armour){if(u.scriptDriver===ref)state.armour=armour;},
-   exists:()=>u.scriptDriver===ref&&!car.disposed&&(!car.wrecked||state.dead===true)&&!car.driverOut,
+   get armour(){return state.armour;},set armour(armour){if((u.scriptDriver??u.scanDriver)===ref)state.armour=armour;},
+   exists:()=>(u.scriptDriver??u.scanDriver)===ref&&!car.disposed&&(!car.wrecked||state.dead===true)&&!car.driverOut,
    remove:()=>{
-    if(u.scriptDriver!==ref)return;
-    u.scriptDriver=undefined;u.driverDying=undefined;u.driverDead=false;
+    if((u.scriptDriver??u.scanDriver)!==ref)return;
+    this.takeSeat(u,0);u.driverDying=undefined;u.driverDead=false;
     if('medics' in u){const driver=u.medics[0];this.releaseMedicAccident(driver);driver.state='gone';driver.clip=undefined;}
-    else u.driverGone=true;
+    else{u.driverGone=true;u.driverExit=undefined;}
     car.driverOut=true;car.driverDead=false;car.siren=false;car.autopilot=undefined;driving.forget(car);
    },
   };
-  return u.scriptDriver=ref;
+  return ref;
  }
  /** The medic retains his seat reference until he actually gets out. */
  scriptDriverInSeat(car:WorldCar){
@@ -259,7 +329,17 @@ export class WorldEmergency {
   const u=this.owner(car);if(!u)return;
   if('medics' in u){const {state}=u.medics[0];if(state!=='seated'&&state!=='leaving')return;}
   else if(u.driverGone)return;
-  return this.exposeDriver(u);
+  return this.exposeSeat(u,0);
+ }
+ /** The passenger occupies the seat until set out. Returning medics are
+  * visible during entry but have not yet taken the seat. */
+ scriptPassengerInSeat(car:WorldCar,index:number,scanOnly=false){
+  if(index<0||car.disposed)return;
+  const seat=index+1,u=this.owner(car);if(!u||car.wrecked&&!u.crewVitals?.[seat]?.dead)return;
+  if('medics' in u){
+   if(!u.medics.some(m=>m.seat===seat&&(m.state==='seated'||m.state==='leaving')))return;
+  }else if(seat!==1||u.passenger==='gone')return;
+  return this.exposeSeat(u,seat,scanOnly);
  }
  private seated(u:Unit|Truck,seat:number){
   if(u.car.occupied||u.car.wrecked||u.car.disposed||seat===0&&u.car.driverOut)return false;
@@ -271,25 +351,30 @@ export class WorldEmergency {
   for(const u of [...this.units,...this.trucks]){
    if(bodyHandle!==undefined&&u.car.car.body.handle!==bodyHandle)continue;
    for(const seat of 'medics' in u?u.medics.map(m=>m.seat):[0,1]){
-    if(!this.seated(u,seat)||this.vitals(u,seat).dead)continue;
+    if(!this.seated(u,seat))continue;
+    // A fatally hit driver stays in his seat for the coast before state.dead is set.
+    const state=this.vitals(u,seat);
+    if(state.health<=0||state.dead)continue;
     const frame=u.car.car.nativeFramePosition(seat<2?'ped_frontseat':'ped_backseat');if(!frame)continue;
     out.push({car:u.car,seat,local:{x:seat%2===0?-Math.abs(frame.x):Math.abs(frame.x),y:frame.y,z:frame.z},model:u.model,pedType:this.pedType(u)});
    }
   }
   return out;
  }
- crewShot(car:WorldCar,seat:number,damage:number,weapon=22,forceDeath=false,creator:ShotCreator='ped',onLiveHit?:()=>void):'hit'|'killed'|undefined{
+ crewShot(car:WorldCar,seat:number,damage:number,weapon=22,forceDeath=false,creator:ShotCreator='ped',onLiveHit?:(factor:number,seat:PopulationScriptSeat)=>void):'hit'|'killed'|undefined{
   const u=this.owner(car);if(!u||!this.seated(u,seat))return undefined;const state=this.vitals(u,seat);if(state.dead)return undefined;if(state.health<=0)return 'killed';
-  onLiveHit?.();
-  if(seat===0&&u.scriptDriver)this.onSeatVehicleEvent?.(u.scriptDriver,EVENT.damage);
-  const factor=Math.fround(Math.fround(damage)*Math.fround(this.modelStats?.(u.model)?.defend??1)),response=spendPedArmour(factor,state.armour,weapon);state.armour=response.armour;state.health=forceDeath?0:healthAfterFloat32(state.health,response.damageHealth);if(state.health>0)return 'hit';
+  const factor=Math.fround(Math.fround(damage)*Math.fround(this.modelStats?.(u.model)?.defend??1));
+  onLiveHit?.(factor,this.exposeSeat(u,seat,true));
+  const ref=this.scriptSeat(u,seat);
+  if(ref)this.onSeatVehicleEvent?.(ref,EVENT.damage);
+  const response=spendPedArmour(factor,state.armour,weapon);state.armour=response.armour;state.health=forceDeath?0:healthAfterFloat32(state.health,response.damageHealth);if(state.health>0)return 'hit';
   if(seat===0){
    if('medics' in u)this.releaseMedicAccident(u.medics[0]);
    u.driverDying={at:this.seconds};car.driverDead=true;car.siren=false;this.driving.forget(car);
   }else state.dead=true;
   state.accounted=true;this.onCrewKilled?.(car,seat,u.model,creator,this.pedType(u));return 'killed';
  }
- private description(u:Unit|Truck,seat:number){const v=this.vitals(u,seat);return {model:u.model,vitals:{health:v.health,armour:v.armour},dead:v.health<=0||!!v.dead,deathAccounted:!!v.accounted,populationSeat:seat===0?u.scriptDriver:undefined};}
+ private description(u:Unit|Truck,seat:number){const v=this.vitals(u,seat);return {model:u.model,vitals:{health:v.health,armour:v.armour},dead:v.health<=0||!!v.dead,deathAccounted:!!v.accounted,populationSeat:this.seatRef(u,seat)};}
  /** CTaskComplexDieInCar: stop the driving task, coast 2000 ms, then leave dead or hold the dead seat pose. */
  private stepDeadDriver(u:Unit|Truck){
   const state=this.vitals(u,0);if(state.health>0)return false;const car=u.car;
@@ -302,7 +387,7 @@ export class WorldEmergency {
     const v=car.car.body.linvel(),w=car.car.body.angvel(),r=car.car.body.rotation(),upZ=1-2*(r.x*r.x+r.z*r.z);
     if(canPedStepOutCar(upZ,{x:v.x/50,y:-v.z/50,z:v.y/50},{x:w.x/50,y:-w.z/50,z:w.y/50})){
      if('medics' in u)u.medics[0].state='gone';else u.driverGone=true;
-     this.onCrewDiesOut?.(car,u.model,{armour:state.armour,accounted:!!state.accounted});u.scriptDriver=undefined;car.driverOut=true;
+     this.onCrewDiesOut?.(car,u.model,{armour:state.armour,accounted:!!state.accounted});this.takeSeat(u,0);car.driverOut=true;
     }
    }
    if(!car.wrecked)car.autopilot={throttle:0,brake:0,steering:0,handbrake:false};return true;
@@ -390,13 +475,13 @@ export class WorldEmergency {
    const u=this.units[i],c=u.car.car.body.translation();
    if(u.car.occupied){if(!u.car.wrecked&&!u.medics.some(m=>m.state==='leaving'))this.drop(i);continue;}
    const reach=u.mission==='wander'?120:250;
-   if(Math.hypot(c.x-p.x,c.z-p.z)>reach&&this.canSpawn(c,6)){this.fleet.removeTrafficCar(u.car);this.drop(i);}
+   if(Math.hypot(c.x-p.x,c.z-p.z)>reach&&this.canSpawn(c,6)){this.drop(i);this.fleet.removeTrafficCar(u.car);}
   }
   for(let i=this.trucks.length-1;i>=0;i--){
    const t=this.trucks[i],c=t.car.car.body.translation();
-   if(t.car.occupied){if(!t.car.wrecked&&(!t.passenger||t.passenger==='gone'))this.dropTruck(i);continue;}
+   if(t.car.occupied){if(!t.car.wrecked&&!t.driverExit&&(!t.passenger||t.passenger==='gone'))this.dropTruck(i);continue;}
    const reach=t.mission==='wander'?120:250;
-   if(Math.hypot(c.x-p.x,c.z-p.z)>reach&&this.canSpawn(c,6)){this.fleet.removeTrafficCar(t.car);this.dropTruck(i);}
+   if(Math.hypot(c.x-p.x,c.z-p.z)>reach&&this.canSpawn(c,6)){this.dropTruck(i);this.fleet.removeTrafficCar(t.car);}
   }
  }
  private addCrew(u:Unit|Truck){
@@ -404,8 +489,16 @@ export class WorldEmergency {
   if('medics' in u)this.units.push(u);
   else this.trucks.push(u);
  }
- private dropTruck(i:number){const t=this.trucks[i];this.trucks.splice(i,1);t.scriptDriver=undefined;t.car.onBlowUp=undefined;this.driving.forget(t.car);}
- private drop(i:number){const u=this.units[i];this.units.splice(i,1);u.scriptDriver=undefined;u.car.onBlowUp=undefined;for(const m of u.medics)this.releaseMedicAccident(m);this.driving.forget(u.car);this.crowd?.release(u);}
+ /** Fleet removal can happen between the emergency tick and the next scan or snapshot.
+  * Retire the exact unit synchronously, before Rapier releases its chassis. */
+ forgetVehicle(vehicle:FleetVehicle){
+  const i=this.units.findIndex(u=>u.car===vehicle);
+  if(i>=0){this.drop(i);return;}
+  const j=this.trucks.findIndex(t=>t.car===vehicle);
+  if(j>=0)this.dropTruck(j);
+ }
+ private dropTruck(i:number){const t=this.trucks[i];this.trucks.splice(i,1);this.takeSeat(t,0);this.takeSeat(t,1);t.car.onBlowUp=undefined;this.driving.forget(t.car);}
+ private drop(i:number){const u=this.units[i];this.units.splice(i,1);this.takeSeat(u,0);this.takeSeat(u,1);u.car.onBlowUp=undefined;for(const m of u.medics)this.releaseMedicAccident(m);this.driving.forget(u.car);this.crowd?.release(u);}
  /** GenerateEmergencyServicesCar's fire engine half (see fireTruckDue). */
  private generateFireTruck(){
   const paths=this.paths,fires=this.fires?.fires;if(!paths||!fires||this.truckBusy)return;
@@ -420,7 +513,7 @@ export class WorldEmergency {
    if(!current())return;
    const place=this.emergencyPlacement(paths.areas,nearest.position);if(!place)return;
    const car=await this.fleet.spawnTrafficCar(engine,place.position,place.heading,()=>current());
-   if(!car)return;if(!current(true)){this.fleet.removeTrafficCar(car);return;}
+   if(!car||car.disposed)return;if(!current(true)){this.fleet.removeTrafficCar(car);return;}
    car.emergencyOnDuty=true;
    this.lastFireTruckMs=this.seconds*1000;
    // bSirenOrAlarm from the start; the driver's task keeps it on only while there is a fire to go to.
@@ -452,10 +545,12 @@ export class WorldEmergency {
    this.stepWreckDeath(t);
    return;
   }
-  if(car.driverOut){t.driverGone=true;t.driverExit=undefined;t.scriptDriver=undefined;}
+  if(car.driverOut){t.driverGone=true;t.driverExit=undefined;this.takeSeat(t,0);}
   this.stepTruckExit(t,1,dt);
+  // A shuffle through the opposite door may install CJ before the
+  // departing driver finishes closing the cab (LeaveCar at 0x646b74).
+  if(t.driverExit){car.siren=false;this.stepTruckExit(t,0,dt);return;}
   if(t.taken||car.occupied){car.siren=false;return;}
-  if(t.driverExit){this.stepTruckExit(t,0,dt);return;}
   if(this.stepDeadDriver(t))return;
   if(t.driverGone){car.siren=false;return;}
   const fires=this.fires?.fires??[],c=toNative(car.car.body.translation());
@@ -514,7 +609,7 @@ export class WorldEmergency {
    if(!current())return;
    const place=this.emergencyPlacement(paths.areas,casualty.position());if(!place)return;
    const car=await this.fleet.spawnTrafficCar(ambulance,place.position,place.heading,()=>current());
-   if(!car)return;if(!current(true)){this.fleet.removeTrafficCar(car);return;}
+   if(!car||car.disposed)return;if(!current(true)){this.fleet.removeTrafficCar(car);return;}
    car.emergencyOnDuty=true;
    this.lastAmbulanceMs=this.seconds*1000;
    car.autopilot={throttle:0,brake:0,steering:0,handbrake:false};car.activeRadius=250;car.siren=true;void this.clips.load(car.animGroup).catch(()=>{});
@@ -538,7 +633,7 @@ export class WorldEmergency {
    if(this.disposed)return;
    const place=this.emergencyPlacement(paths.areas,goalNative);if(!place)return;
    const car=await this.fleet.spawnTrafficCar(modelId,place.position,place.heading,()=>!this.disposed).catch(()=>undefined);
-   if(!car)return;if(this.disposed){this.fleet.removeTrafficCar(car);return;}
+   if(!car||car.disposed)return;if(this.disposed){this.fleet.removeTrafficCar(car);return;}
    car.emergencyOnDuty=true;
    car.autopilot={throttle:0,brake:0,steering:0,handbrake:false};car.activeRadius=250;car.siren=true;
    const level=Math.max(1,Math.min(3,this.level())) as 1|2|3;
@@ -561,10 +656,11 @@ export class WorldEmergency {
     const pending:number[]=[];
     const killOccupant=(seat:number)=>{
      if(seat===0&&(car.occupied||car.driverOut))return false;
-     this.onWreckOccupant?.(u.model,this.pedType(u),seat===0?u.scriptDriver:undefined);
+     const ref=this.scriptSeat(u,seat);
+     this.onWreckOccupant?.(u.model,this.pedType(u),ref);
      const state=this.vitals(u,seat);
      if(state.health>0){
-      if(seat===0&&u.scriptDriver)this.onSeatVehicleEvent?.(u.scriptDriver,EVENT.vehicleDied);
+      if(ref)this.onSeatVehicleEvent?.(ref,EVENT.vehicleDied);
       state.scorched=true;pending.push(seat);
      }
      state.health=0;state.dead=true;
@@ -591,8 +687,8 @@ export class WorldEmergency {
   if(death.retryAt!==undefined&&this.seconds<death.retryAt)return;
   const canStepOut=car.canStepOut(),next:number[]=[];
   for(const seat of death.seats){
-   const driver=seat===0;
-   if(driver&&(car.driverOut||car.occupied||u.scriptDriver&&this.isSeatForcedToDieInCar?.(u.scriptDriver)))continue;
+   const driver=seat===0,ref=this.scriptSeat(u,seat);
+   if(driver&&(car.driverOut||car.occupied)||ref&&this.isSeatForcedToDieInCar?.(ref))continue;
    if(this.vitals(u,seat).health>0)continue;
    if(!canStepOut){
     if(driver&&death.retryAt===undefined)next.push(seat);
@@ -657,44 +753,47 @@ export class WorldEmergency {
  vehicleOnFire(car:WorldCar){
   const u=this.owner(car);if(!u)return;
   const driverExempt=!!u.scriptDriver&&this.isSeatedGroupFollower?.(u.scriptDriver)===true;
-  if(car.wrecked||car.health<=0){this.terminalFire(u,driverExempt);return;}
+  const passengerExempt=!!u.scriptPassenger&&this.isSeatedGroupFollower?.(u.scriptPassenger)===true;
+  if(car.wrecked||car.health<=0){this.terminalFire(u,driverExempt,passengerExempt);return;}
   if(!('medics' in u)){
    if(!driverExempt&&!car.occupied&&!car.driverOut&&!u.driverGone&&!u.driverExit&&this.vitals(u,0).health>0){
     if(u.scriptDriver)this.onSeatVehicleEvent?.(u.scriptDriver,EVENT.vehicleOnFire);
     this.driving.clear(car);car.siren=false;
     this.beginTruckExit(u,0,true);
    }
-   if(u.passenger!=='gone'&&this.vitals(u,1).health>0){
+   if(!passengerExempt&&u.passenger!=='gone'&&!u.passenger?.fleeFire&&this.vitals(u,1).health>0){
+    if(u.scriptPassenger)this.onSeatVehicleEvent?.(u.scriptPassenger,EVENT.vehicleOnFire);
     if(u.passenger)u.passenger.fleeFire=true;
     else this.beginTruckExit(u,1,true);
    }
    return;
   }
   const affected=u.medics.filter(m=>(m.state==='seated'||m.state==='leaving')&&!m.fleeFire&&
-   (m.seat!==0||!driverExempt&&!car.occupied&&!car.driverOut)&&this.vitals(u,m.seat).health>0);
+   (m.seat!==0?!passengerExempt:!driverExempt&&!car.occupied&&!car.driverOut)&&this.vitals(u,m.seat).health>0);
   if(!affected.length)return;
   if(!driverExempt){
    if(!car.occupied&&!u.driverDying)this.driving.clear(car);
    car.siren=false;u.mission='crewOut';u.accident=undefined;
   }
   for(const m of affected){
-   if(m.seat===0&&u.scriptDriver)this.onSeatVehicleEvent?.(u.scriptDriver,EVENT.vehicleOnFire);
+   const ref=this.scriptSeat(u,m.seat);
+   if(ref)this.onSeatVehicleEvent?.(ref,EVENT.vehicleOnFire);
    this.releaseMedicAccident(m);m.fleeFire=true;
    if(m.state==='seated')this.beginExit(u,m);
    else if(m.clip)m.clip.wait=0;
   }
  }
- private terminalFire(u:Unit|Truck,driverExempt:boolean){
+ private terminalFire(u:Unit|Truck,driverExempt:boolean,passengerExempt:boolean){
   const car=u.car;
   const crew='medics' in u?u.medics:[{seat:0},{seat:1}] as const;
   for(const member of crew){
    const seat=member.seat,medic='state' in member?member:undefined;
-   if(seat===0&&(driverExempt||car.occupied||car.driverOut))continue;
+   if(seat===0?driverExempt||car.occupied||car.driverOut:passengerExempt)continue;
    if(medic?(medic.state!=='seated'&&medic.state!=='leaving'):
     !('medics' in u)&&(seat===0?u.driverGone:u.passenger==='gone'))continue;
    const state=this.vitals(u,seat);
    if(state.health<=0||state.dead)continue;
-   const scriptSeat=seat===0?u.scriptDriver:undefined;
+   const scriptSeat=this.scriptSeat(u,seat);
    if(scriptSeat)this.onSeatVehicleEvent?.(scriptSeat,EVENT.vehicleOnFire);
    const forced=scriptSeat&&this.isSeatForcedToDieInCar?.(scriptSeat);
    const canExit=!forced&&car.canStepOut();
@@ -735,7 +834,7 @@ export class WorldEmergency {
   }
   // The player dragged the driver out (CreateDragPedOutSubTask): his seat is empty from then on.
   if(car.driverOut&&u.medics[0].state==='seated'){
-   const driver=u.medics[0];this.releaseMedicAccident(driver);driver.state='gone';u.scriptDriver=undefined;
+   const driver=u.medics[0];this.releaseMedicAccident(driver);driver.state='gone';this.takeSeat(u,0);
   }
   // A van the player took: only the medics getting out of it go on.
   if(u.taken||car.occupied){car.siren=false;for(const m of u.medics)if(m.state==='leaving')this.stepMedic(u,m,dt);return;}
@@ -768,25 +867,29 @@ export class WorldEmergency {
  }
  private exitSlot(seat:number){return [VEHICLE_ANIM.getoutLHS,VEHICLE_ANIM.getoutRHS,VEHICLE_ANIM.getoutRearLHS,VEHICLE_ANIM.getoutRearRHS][seat];}
  private door(seat:number){return [DOOR.leftFront,DOOR.rightFront,DOOR.leftRear,DOOR.rightRear][seat];}
+ exitDoorInUse(car:WorldCar,door:number){
+  if(car.disposed)return false;
+  const unit=this.owner(car);
+  if(!unit)return false;
+  if('medics' in unit)return unit.medics.some(m=>m.state==='leaving'&&m.clip&&(m.clip.wait??0)<=0&&this.door(m.seat)===door);
+  return door===DOOR.leftFront?!!unit.driverExit:door===DOOR.rightFront&&!!unit.passenger&&unit.passenger!=='gone';
+ }
  private doorPoint(car:WorldCar,seat:number){
   const getIn=this.clips.slot(car.animGroup,VEHICLE_ANIM.getinLHS),frame=car.car.nativeFramePosition(seat<2?'ped_frontseat':'ped_backseat');if(!getIn||!frame)return undefined;
   return nativeDoorPoint({x:frame.x,y:frame.y,z:frame.z},clipRootEnd(getIn.clip),car.assets.handling.values.seatOffset,seat%2===0?'left':'right',1);
  }
  private beginExit(u:Unit,m:Medic,wait=0,death=false){
   if(!death&&this.vitals(u,m.seat).health<=0)return;
+  if(!death&&!m.fleeFire&&this.scriptExitActive?.(u.car,m.seat))return;
   const found=this.clips.slot(u.car.animGroup,this.exitSlot(m.seat));
   m.leftOnce=true;
   if(!found){void this.finishExit(u,m);return;}
-  m.state='leaving';m.clip={key:found.key,animation:found.clip,phase:'getOut',time:0,group:0,wait};
+  m.state='leaving';m.clip={key:found.key,animation:found.clip,phase:'getOut',time:0,group:found.group,wait,skipClose:wait>0||death};
  }
- private async finishExit(u:Unit,m:Medic){
+ private async finishExit(u:Unit,m:Medic,point?:CrewExitPoint){
   m.state='foot';m.clip=undefined;m.time=0;
-  const local=this.doorPoint(u.car,m.seat),t=u.car.car.body.translation();
-  const world=local?u.car.worldPoint(local):new RAPIER.Vector3(t.x,t.y,t.z);
-  const hit=this.sim.world.castRay(new RAPIER.Ray({x:world.x,y:world.y+1,z:world.z},{x:0,y:-1,z:0}),5,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,u.car.car.body);
-  const scriptSeat=m.seat===0?u.scriptDriver:undefined;
-  if(scriptSeat)u.scriptDriver=undefined;
-  const feet={x:world.x,y:(hit?world.y+1-hit.timeOfImpact:world.y-1)+.03,z:world.z};
+  const {position:feet,heading}=point??crewExitPoint(this.sim,u.car,this.doorPoint(u.car,m.seat));
+  const scriptSeat=this.takeSeat(u,m.seat);
   const state=this.vitals(u,m.seat);
   if(state.health<=0){
    m.state='gone';if(m.seat===0)u.car.driverOut=true;
@@ -795,12 +898,13 @@ export class WorldEmergency {
   }
   const fleeFire=m.fleeFire;
   if(fleeFire&&m.seat===0)u.car.driverOut=true;
-  const id=await this.crowd?.spawnCrew(u.model,feet,u.car.heading(),{unit:u,seat:m.seat,car:u.car,fleeFire},{...this.vitals(u,m.seat)},scriptSeat);
+  const id=await this.crowd?.spawnCrew(u.model,feet,heading,{unit:u,seat:m.seat,car:u.car,fleeFire},{...this.vitals(u,m.seat)},scriptSeat);
   if(fleeFire){m.state='gone';return;}
-  if(id===undefined||id===false||this.disposed){this.releaseMedicAccident(m);m.state='gone';return;}
+  if(id===undefined||id===false){this.releaseMedicAccident(m);m.state='gone';return;}
+  // The van may have been taken or culled while the medic model loaded.
+  // Release even a newly created walker before assigning any more tasks.
+  if(u.taken||!this.units.includes(u)){this.releaseMedicAccident(m);m.state='gone';this.crowd?.release(u);return;}
   m.id=id;
-  // Out of a van the player took he is the van's no longer: an ordinary ped from here.
-  if(u.taken){this.releaseMedicAccident(m);m.state='gone';this.crowd?.release(u);return;}
   // CreateNextSubTask after TASK_COMPLEX_LEAVE_CAR.
   if(m.seat===0&&m.accident?.ped&&m.accident.treated)this.goToAccident(m,m.accident);
   else{
@@ -865,15 +969,19 @@ export class WorldEmergency {
   const car=u.car;
   if(m.clip){
    const c=m.clip;
-   if(c.phase!=='getOut'&&car.onFire){void this.finishExit(u,m);return;}
+   if(m.state!=='leaving'&&car.onFire){void this.finishExit(u,m);return;}
    if(c.wait&&c.wait>0){c.wait-=dt;return;}
    c.time+=dt;
-   if(c.phase==='getOut')this.animateCrewDoor(u,m.seat,'getOut',c.time,0);
-   else if(c.phase==='open'||c.phase==='closeInside')this.animateCrewDoor(u,m.seat,c.phase,c.time,c.group);
-   if(c.time>=c.animation.duration){
-    if(c.phase==='getOut')void this.finishExit(u,m);
-    else this.afterEntryPhase(u,m,c.phase);
-   }
+   if(c.phase!=='align'&&c.phase!=='getIn')this.animateCrewDoor(u,m.seat,c.phase,c.time,c.group,c.close?.position);
+   if(c.time<c.animation.duration)return;
+   if(c.phase==='getOut'){
+    const point=crewExitPoint(this.sim,car,this.doorPoint(car,m.seat));
+    const skip=!!c.skipClose||!!m.fleeFire||this.vitals(u,m.seat).health<=0;
+    const close=crewOutsideClose(car,this.clips,m.seat,this.door(m.seat),point,skip,this.doorLock);
+    if(close)m.clip={key:close.key,animation:close.clip,phase:'closeOutside',time:0,group:close.group,close:point};
+    else void this.finishExit(u,m,point);
+   }else if(c.phase==='closeOutside')void this.finishExit(u,m,c.close);
+   else this.afterEntryPhase(u,m,c.phase);
    return;
   }
   if(m.state!=='foot'||m.id===undefined)return;
@@ -933,7 +1041,10 @@ export class WorldEmergency {
     if(car.onFire){if(s.busy)crowd.orders(m.id,[]);return;}
     const distance=Math.hypot(world.x-s.position.x,world.z-s.position.z);
     if(distance<m.best-.05){m.best=distance;m.stall=0;}else m.stall+=dt;
-    if((distance<=.5||m.stall>1.2&&distance<1.2)&&crowd.board(m.id,m.seat===0?()=>this.exposeDriver(u):undefined)){const v=this.vitals(u,m.seat);v.health=s.health??v.health;v.armour=s.armour??v.armour;v.dead=v.accounted=false;m.id=undefined;this.enterPhase(u,m,'align');return;}
+    if((distance<=.5||m.stall>1.2&&distance<1.2)&&crowd.board(m.id,scanOnly=>{
+     if(m.seat!==0&&!scanOnly)u.passengerEntry=true;
+     return this.exposeSeat(u,m.seat,scanOnly);
+    })){const v=this.vitals(u,m.seat);v.health=s.health??v.health;v.armour=s.armour??v.armour;v.dead=v.accounted=false;m.id=undefined;this.enterPhase(u,m,'align');return;}
     if(!s.busy||m.time>1){m.time=0;this.walkToDoor(u,m);}
     return;
    }
@@ -973,7 +1084,7 @@ export class WorldEmergency {
   m.clip=undefined;this.afterEntryPhase(u,m,phase);
  }
  /** The CarEntry sequence the police crews use: open unless open or missing, close it from inside unless closed. */
- private afterEntryPhase(u:Unit,m:Medic,phase:'align'|'open'|'getIn'|'closeInside'|'getOut'){
+ private afterEntryPhase(u:Unit,m:Medic,phase:'align'|'open'|'getIn'|'closeInside'){
   const car=u.car,door=this.door(m.seat);m.clip=undefined;
   if(phase==='align'){
    if(!car.doorMissing(door)&&!car.doorFullyOpen(door)){
@@ -991,17 +1102,19 @@ export class WorldEmergency {
   }
   m.state='seated';m.task=undefined;
   if(m.seat===0&&u.scriptDriver)this.onCrewSeated?.(u.scriptDriver);
+  else if(m.seat!==0&&u.passengerEntry&&u.passengerSeat){u.passengerEntry=false;this.onCrewSeated?.(u.passengerSeat);}
  }
  /** The medics in their seats, or in their door clips. */
  poses(){
-  const out:{car:WorldCar;seat:number;model:string;local:V3;clip:string;seconds:number;animation?:NativeAnimation;renderWithVehicle?:boolean;insideVehicle?:boolean;scorched?:boolean}[]=[];
+  const out:{car:WorldCar;seat:number;model:string;local:V3;crawl?:CrewExitPoint;clip:string;seconds:number;animation?:NativeAnimation;renderWithVehicle?:boolean;insideVehicle?:boolean;scorched?:boolean}[]=[];
   for(const u of this.units){
+   if(u.car.disposed)continue;
    for(const m of u.medics){
     const state=this.vitals(u,m.seat);
     if(u.car.wrecked&&!state.dead)continue;
     // In a van the player has taken only the medics getting out are drawn.
     if(u.car.occupied&&m.state!=='leaving'&&(!u.car.wrecked||m.seat===0))continue;
-    if(m.clip){const local=this.doorPoint(u.car,m.seat);if(local)out.push({car:u.car,seat:m.seat,model:u.model,local,clip:m.clip.key,seconds:m.clip.time,animation:m.clip.animation,renderWithVehicle:false,insideVehicle:m.state==='leaving',scorched:state.scorched});continue;}
+    if(m.clip){const local=this.doorPoint(u.car,m.seat);if(local)out.push({car:u.car,seat:m.seat,model:u.model,local,crawl:m.clip.close,clip:m.clip.key,seconds:m.clip.time,animation:m.clip.animation,renderWithVehicle:false,insideVehicle:m.state==='leaving',scorched:state.scorched});continue;}
     // A driver the player has started to drag out is drawn by the car entry from then on.
     if(m.state!=='seated'||m.seat===0&&u.car.driverOut)continue;
     const frame=u.car.car.nativeFramePosition(m.seat<2?'ped_frontseat':'ped_backseat');if(!frame)continue;
@@ -1010,9 +1123,10 @@ export class WorldEmergency {
   }
   // AddFiretruckOccupants: the driver and the front passenger (seat 0), who stay in the cab.
   for(const t of this.trucks){
+   if(t.car.disposed)continue;
    for(const seat of [0,1] as const){
     const exit=seat===0?t.driverExit:t.passenger;
-    if(exit&&exit!=='gone'){const local=this.doorPoint(t.car,seat);if(local)out.push({car:t.car,seat,model:t.model,local,clip:exit.key,seconds:exit.time,animation:exit.animation,renderWithVehicle:false,insideVehicle:true,scorched:this.vitals(t,seat).scorched});}
+    if(exit&&exit!=='gone'){const local=this.doorPoint(t.car,seat);if(local)out.push({car:t.car,seat,model:t.model,local,crawl:exit.close,clip:exit.key,seconds:exit.time,animation:exit.animation,renderWithVehicle:false,insideVehicle:true,scorched:this.vitals(t,seat).scorched});}
    }
    if(t.car.occupied&&!t.car.wrecked)continue;
    const frame=t.car.car.nativeFramePosition('ped_frontseat');if(!frame)continue;
@@ -1035,7 +1149,7 @@ export class WorldEmergency {
  /** The second fireman in a fire engine's cab (AddFiretruckOccupants; an ambulance's second medic rides behind). */
  frontPassengerOf(car:WorldCar){const t=this.trucks.find(t=>t.car===car);return t&&!t.passenger?this.description(t,1):undefined;}
  /** The player is dragging him out: the car entry draws him from now on. */
- dragPassenger(car:WorldCar){const t=this.trucks.find(t=>t.car===car);if(t)t.passenger='gone';}
+ dragPassenger(car:WorldCar){const t=this.trucks.find(t=>t.car===car);if(t){t.passenger='gone';this.takeSeat(t,1);}}
  /** CCarEnterExit::MakeUndraggedPassengerPedsLeaveCar (iOS 0x1003e9564; see WorldPolice.crewLeave): the crew still
   * aboard but the driver get out by their own doors after the leave task's 300 to 599 ms (the decision maker's choice
   * of leave task AUTHORED as for the police crews); a medic on his way back aboard steps out at the door. */
@@ -1047,6 +1161,7 @@ export class WorldEmergency {
     this.releaseMedicAccident(m);
     if(m.seat!==0&&m.state==='seated')this.beginExit(u,m,pedEnteredVehicleLeaveDelay(Math.floor(this.random()*65536)));
     else if(m.state==='entering'&&(m.seat!==0||u.scriptDriver))void this.finishExit(u,m);
+    else if(m.state==='entering')this.takeSeat(u,m.seat);
     else if(m.state==='foot'){
      // Those on foot are let go with the unit; one on his way back to the van stops there.
      if(m.id!==undefined)this.crowd?.orders(m.id,[]);
@@ -1060,37 +1175,47 @@ export class WorldEmergency {
   if(!t.passenger&&this.vitals(t,1).health>0)this.beginTruckExit(t,1,false);
  }
  private beginTruckExit(t:Truck,seat:0|1,fleeFire:boolean){
+  if(!fleeFire&&this.vitals(t,seat).health>0&&this.scriptExitActive?.(t.car,seat))return;
   const found=this.clips.slot(t.car.animGroup,this.exitSlot(seat));
   if(!found){void this.finishTruckExit(t,seat,fleeFire);return;}
-  const exit={key:found.key,animation:found.clip,time:0,fleeFire};
+  const exit={key:found.key,animation:found.clip,time:0,group:found.group,fleeFire};
   if(seat===0)t.driverExit=exit;else t.passenger=exit;
  }
  private stepTruckExit(t:Truck,seat:0|1,dt:number){
   const exit=seat===0?t.driverExit:t.passenger;if(!exit||exit==='gone')return;
   exit.time+=dt;
-  this.animateCrewDoor(t,seat,'getOut',exit.time,0);
-  if(exit.time>=exit.animation.duration)void this.finishTruckExit(t,seat,exit.fleeFire);
+  this.animateCrewDoor(t,seat,exit.close?'closeOutside':'getOut',exit.time,exit.group,exit.close?.position);
+  if(exit.time<exit.animation.duration)return;
+  const point=exit.close??this.truckExitPoint(t,seat);
+  // DriveFireTruck normally keeps both occupants aboard. Its passenger
+  // exits when CJ takes over, and either crew member may flee or die.
+  const skip=!!t.taken||exit.fleeFire||this.vitals(t,seat).health<=0;
+  const close=!exit.close&&crewOutsideClose(t.car,this.clips,seat,this.door(seat),point,skip,this.doorLock);
+  if(close){
+   exit.close=point;exit.key=close.key;exit.animation=close.clip;exit.group=close.group;exit.time=0;
+  }else void this.finishTruckExit(t,seat,exit.fleeFire,point);
  }
- private animateCrewDoor(u:Unit|Truck,seat:number,kind:DoorAnimKind,time:number,group:number){
+ private animateCrewDoor(u:Unit|Truck,seat:number,kind:DoorAnimKind,time:number,group:number,at?:V3){
   u.car.animatePedDoor(this.door(seat),kind,time,group,this.onDoorSound?level=>{
-   const local=this.doorPoint(u.car,seat),source=(seat===0?u.scriptDriver:undefined)??this.vitals(u,seat);
-   if(local)this.onDoorSound?.(source,level,u.car.worldPoint(local));
+   const local=this.doorPoint(u.car,seat),source=this.scriptSeat(u,seat)??this.vitals(u,seat);
+   if(local)this.onDoorSound?.(source,level,at??u.car.worldPoint(local));
   }:undefined);
  }
- private async finishTruckExit(t:Truck,seat:0|1,fleeFire:boolean){
-  const scriptSeat=seat===0?t.scriptDriver:undefined;
-  if(seat===0){t.driverExit=undefined;t.driverGone=true;t.car.driverOut=true;t.scriptDriver=undefined;}
-  else t.passenger='gone';
+ private truckExitPoint(t:Truck,seat:0|1){
   const car=t.car,side=seat===0?'left':'right',bounds=car.assets.collision.bounds,position=car.seat(side);
   const local=this.doorPoint(car,seat)??{x:seat===0?bounds.min[0]-.6:bounds.max[0]+.6,y:position?.y??0,z:position?.z??0};
-  const world=car.worldPoint(local);
-  const hit=this.sim.world.castRay(new RAPIER.Ray({x:world.x,y:world.y+1,z:world.z},{x:0,y:-1,z:0}),5,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,t.car.car.body);
-  const feet={x:world.x,y:(hit?world.y+1-hit.timeOfImpact:world.y-1)+.03,z:world.z},state=this.vitals(t,seat);
+  return crewExitPoint(this.sim,car,local);
+ }
+ private async finishTruckExit(t:Truck,seat:0|1,fleeFire:boolean,point=this.truckExitPoint(t,seat)){
+  const scriptSeat=this.takeSeat(t,seat);
+  if(seat===0){t.driverExit=undefined;t.driverGone=true;t.car.driverOut=true;}
+  else t.passenger='gone';
+  const {position:feet,heading}=point,car=t.car,state=this.vitals(t,seat);
   if(state.health<=0){
    this.onSeatDiesAfterExit?.(car,t.model,feet,{armour:state.armour,accounted:!!state.accounted||!!state.scorched,scorched:state.scorched},scriptSeat);
    return;
   }
-  const id=await this.crowd?.spawnCrew(t.model,feet,car.heading(),{unit:t,seat,car:t.car,fleeFire},{...state},scriptSeat);
+  const id=await this.crowd?.spawnCrew(t.model,feet,heading,{unit:t,seat,car:t.car,fleeFire},{...state},scriptSeat);
   if(!fleeFire&&id!==undefined&&id!==false)this.crowd?.release(t);
  }
  /** The medic or firefighter at the wheel of a unit's car, for the ped who leaves it or is dragged out. */
@@ -1104,8 +1229,7 @@ export class WorldEmergency {
   trucks:this.trucks.map(t=>({handle:t.car.car.body.handle,mission:t.mission,siren:t.car.siren,position:{...t.car.car.body.translation()},aim:{yaw:+t.aim.yaw.toFixed(3),pitch:+t.aim.pitch.toFixed(3)},fire:t.fire?{...t.fire.position,active:t.fire.active}:null})),
   seconds:+this.seconds.toFixed(1)};}
  dispose(){
-  this.disposed=true;
-  for(const member of [...this.units,...this.trucks]){member.scriptDriver=undefined;member.car.onBlowUp=undefined;this.driving.forget(member.car);this.fleet.removeTrafficCar(member.car);}
-  this.units.length=0;this.trucks.length=0;
+  this.disposed=true;if(this.paths)pathAreaMaps.delete(this.paths.areas);
+  for(const member of [...this.units,...this.trucks]){this.forgetVehicle(member.car);this.fleet.removeTrafficCar(member.car);}
  }
 }

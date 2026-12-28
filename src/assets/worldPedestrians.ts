@@ -1,7 +1,7 @@
 import {nativeWeaponInfo,nativeWeaponReloadMs} from '../weapons/weaponData';
 import {openStaticWorld} from './staticWorldArchive';
 import {readModel,ModelReadCache} from './readModel';
-import {resolveTrackBones} from './ifp';
+import {resolveTrackBones,type NativeAnimation} from './ifp';
 import {readPedAnimGroups,pedLocomotion} from './pedAnimGroups';
 import {readPedsIde,readPedGroups,readPedStats,readPopcycleGroups,pedCanDriveClass} from './pedGroups';
 import {openWeaponAssets} from '../weapons/assets';
@@ -27,6 +27,27 @@ export interface PedDamageStats {attack:number;defend:number;temper:number;
  /** pedstats heading change rate, degrees per frame. */
  headingChange:number}
 type WorldSource=Awaited<ReturnType<typeof openStaticWorld>>;
+
+/** NPC movement associations from the shared ped.ifp. CTaskSimpleDuck::SetMoveAnim
+ * (Android 0x697560) plays the lateral rolls once and loops the two crouch walks. */
+export function pedCombatMovement(animations:Readonly<Record<string,NativeAnimation>>){
+ const movement=(name:string)=>{
+  const clip=animations[name],track=clip?.tracks.findIndex(t=>t.boneId===0&&!!t.translations&&t.times.length>0)??-1;
+  return track>=0&&clip.duration>0?{clip,track}:undefined;
+ };
+ const crouchWalk=movement('guncrouchfwd');
+ const crouch=animations.weapon_crouch&&crouchWalk?{
+  crouchIdle:{clip:animations.weapon_crouch},crouchWalk,crouchWalkBack:movement('guncrouchbwd'),
+  crouchRollL:movement('crouch_roll_l'),crouchRollR:movement('crouch_roll_r'),
+ }:{};
+ // The partial fire clips of two-handed guns and cop pistols use GUN_STAND's rotated pelvis.
+ const gunMoveFwd=movement('gunmove_fwd'),gunMoveBwd=movement('gunmove_bwd'),gunMoveL=movement('gunmove_l'),gunMoveR=movement('gunmove_r');
+ const gunStance=animations.gun_stand&&gunMoveFwd&&gunMoveBwd&&gunMoveL&&gunMoveR?{
+  gunStand:{clip:animations.gun_stand},...(animations.gang_gunstand?{gangGunStand:{clip:animations.gang_gunstand}}:{}),
+  gunMoveFwd,gunMoveBwd,gunMoveL,gunMoveR,
+ }:{};
+ return {...crouch,...gunStance};
+}
 
 async function readCivilianCatalog(source:WorldSource){
  const cache=new ModelReadCache(source.file,source.entries);
@@ -62,26 +83,14 @@ async function readCivilianCatalog(source:WorldSource){
  // HANDSUP, HANDSCOWER and a few other ped.ifp clips carry name-only tracks.
  const animations=Object.fromEntries(pack.animations.map(clip=>{let resolved=clip;try{resolved=resolveTrackBones(clip,pack);}catch{/* left as is; binding it reports the bone */}return [clip.name.toLowerCase(),resolved];}));
  for(const name of ['fighta_1','ko_skid_front','getup_front'])if(!animations[name])throw new Error(`Missing native interaction animation: ${name}.`);
- /** CTaskSimpleDuck's ped.ifp clips, WEAPON_crouch standing and GunCrouchFwd moving, for a ped a script ducks. */
- const rootTrack=(clip:import('./ifp').NativeAnimation|undefined)=>clip?.tracks.findIndex(t=>t.boneId===0&&!!t.translations&&t.times.length>0)??-1;
- const crouchWalk=animations['guncrouchfwd'],crouchTrack=rootTrack(crouchWalk);
- const crouch=animations['weapon_crouch']&&crouchWalk&&crouchTrack>=0?{crouchIdle:{clip:animations['weapon_crouch']},crouchWalk:{clip:crouchWalk,track:crouchTrack}}:{};
- // CTaskSimpleUseGun::SetMoveAnim & CTaskSimpleGunControl: GUN_STAND, GANG_GUNSTAND and GunMove_FWD/BWD/L/R so armed
- // NPCs adopt the native shooting stances (especially two-handed rifles/MP5s/shotguns/cop pistols whose partial fire
- // clips are authored on top of GUN_STAND's rotated pelvis).
- const gunFwd=animations['gunmove_fwd'],gunBwd=animations['gunmove_bwd'],gunL=animations['gunmove_l'],gunR=animations['gunmove_r'];
- const gunTracks=[rootTrack(gunFwd),rootTrack(gunBwd),rootTrack(gunL),rootTrack(gunR)];
- const gunStance=animations['gun_stand']&&gunFwd&&gunBwd&&gunL&&gunR&&gunTracks.every(t=>t>=0)?{
-  gunStand:{clip:animations['gun_stand']},...(animations['gang_gunstand']?{gangGunStand:{clip:animations['gang_gunstand']}}:{}),
-  gunMoveFwd:{clip:gunFwd,track:gunTracks[0]},gunMoveBwd:{clip:gunBwd,track:gunTracks[1]},gunMoveL:{clip:gunL,track:gunTracks[2]},gunMoveR:{clip:gunR,track:gunTracks[3]},
- }:{};
+ const combatMovement=pedCombatMovement(animations);
  const hasModel=(name:string)=>!!source.entry(`${name}.dff`)&&!!source.entry(`${name}.txd`);
  const loadModel=async(name:string)=>{
   const entry=source.entry(`${name}.dff`),textureEntry=source.entry(`${name}.txd`);
   if(!entry||!textureEntry)throw new Error(`Missing civilian ${name}.`);
   const asset=await readModel({file:source.file,entry,textureEntry},cache);
   const loco=locomotionFor(name);
-  return {source:{model:asset.model,textures:asset.textures,convention:'san-andreas-ped',clip:loco.walk.clip,track:loco.walk.track!,idle:loco.idle,run:loco.run,sprint:loco.sprint,...crouch,...gunStance} as CharacterSource,speeds:loco.speeds,stats:statsFor(name)};
+  return {source:{model:asset.model,textures:asset.textures,convention:'san-andreas-ped',clip:loco.walk.clip,track:loco.walk.track!,idle:loco.idle,run:loco.run,sprint:loco.sprint,...combatMovement} as CharacterSource,speeds:loco.speeds,stats:statsFor(name)};
  };
  // Turf and age variety beyond the core trio; absent archive entries are
  // skipped so an incomplete pack still yields the required roster.
@@ -185,7 +194,8 @@ async function readCivilianCatalog(source:WorldSource){
  };
  // CPopulation::IsSunbather: the BEACH_GUY and BEACH_GIRL pedstats.
  const sunbather=(name:string)=>/^STAT_BEACH_(GUY|GIRL)$/i.test(pedIde.get(name.toLowerCase())?.stat??'');
- const catalog={pedModelName,pedModelId,pedModelStats:statsFor,buysDrugs,sunbather,models,modelSpeeds,modelStats,character,loadedCharacter,characterRequested,pendingCharacterModels:()=>pendingCharacters.size,retainCharacter,releaseCharacter,characterSpeeds,characterStats,animGroupOf,walkcycles:animGroups,walkcycleLocomotion,modelNames,onFoot,gangs:pedGroups.gangs,dealers:pedGroups.dealers,popcycleGroups,hasModel,canDrive,decisionMakers,decisionMakerFile,acquaintances,animations,scriptAnimation,stealth,gangClips,attractorClips};
+ const audioTypeOf=(name:string)=>pedIde.get(name.toLowerCase())?.audioType;
+ const catalog={pedModelName,pedModelId,pedModelStats:statsFor,audioTypeOf,buysDrugs,sunbather,models,modelSpeeds,modelStats,character,loadedCharacter,characterRequested,pendingCharacterModels:()=>pendingCharacters.size,retainCharacter,releaseCharacter,characterSpeeds,characterStats,animGroupOf,walkcycles:animGroups,walkcycleLocomotion,modelNames,onFoot,gangs:pedGroups.gangs,household:pedGroups.household,shopkeepers:pedGroups.shopkeepers,officeWorkers:pedGroups.officeWorkers,dealers:pedGroups.dealers,popcycleGroups,hasModel,canDrive,decisionMakers,decisionMakerFile,acquaintances,animations,scriptAnimation,stealth,gangClips,attractorClips};
  return {catalog,loadCharacter};
 }
 

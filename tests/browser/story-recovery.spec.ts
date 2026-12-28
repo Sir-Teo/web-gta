@@ -133,8 +133,11 @@ test('backgrounding New Game pauses story playback until the player resumes', as
       });
       document.dispatchEvent(new Event('visibilitychange'));
     }, hidden);
+  const checkpoint=()=>page.evaluate(()=>localStorage.getItem('web-gta.progress.v1.slot9'));
+  expect(await checkpoint()).toBeNull();
   await visibility(true);
   await page.waitForTimeout(2600);
+  expect(await checkpoint()).toBeNull();
   await visibility(false);
   await expect(page.getByRole('button', { name: 'Resume game', exact: true })).toBeVisible();
   const held = await observe();

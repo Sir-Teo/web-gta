@@ -128,6 +128,7 @@ export class EntryExitManager {
  private readonly destinations:(number|undefined)[];
  /** ms_exitEnterState: 0 idle, 1 walking in, 2 fading, 3 arrived, 4 arrived and left the arrival marker. */
  state=0;
+ private pauseSave?:'armed'|'due';
  /** mp_Active and CEntryExit::ms_spawnPoint. */
  active?:EntryExitTransition;
  private entryFlagsBeforeTransition=0;
@@ -247,6 +248,7 @@ export class EntryExitManager {
  /** CEntryExitManager::Update's search when nothing is active: an enabled entrance around the player starts a
   * transition; standing in none lets ms_exitEnterState settle (3 → 4 → 0). */
  update(ped:EntryExitPed,hour:number,controlsDisabled=false):EntryExitTransition|undefined{
+  if(this.pauseSave==='due')this.pauseSave=undefined;
   if(this.active)return undefined;
   let inArea=false;const cell=pointCell(ped.position[0],ped.position[1]);
   for(const e of this.pool){
@@ -254,8 +256,18 @@ export class EntryExitManager {
    inArea=true;
    if(!controlsDisabled&&!this.disabled){const started=this.start(e,ped,hour);if(started){this.active=started;return started;}}
   }
-  if(!inArea)this.state=this.state!==3?0:4;
+  if(!inArea){
+   this.state=this.state===3?4:0;
+   if(this.state===4&&this.pauseSave==='armed')this.pauseSave='due';
+  }
   return undefined;
+ }
+ /** Android 0x3e8388–a8 calls SaveGameForPause(3) on the first clear scan after arrival.
+  * Consume immediately after update, even when the current game cannot save. */
+ consumePauseSave():boolean{
+  if(this.pauseSave!=='due')return false;
+  this.pauseSave=undefined;
+  return true;
  }
  /** CEntryExit::TransitionStarted (0x43FFD0). */
  private start(e:EntryExit,ped:EntryExitPed,hour:number):EntryExitTransition|undefined{
@@ -295,6 +307,7 @@ export class EntryExitManager {
  /** TransitionFinished's arrival: AddEntryExitToStack, the spawn point's entered-without-exit clear and DELETE_ENEX. */
  arrived(){
   const t=this.active;if(!t)return;
+  if(this.state===3)this.pauseSave='armed';
   // Commit an inferred return only after streaming succeeded.
   if(t.enex!==t.spawn)t.enex.link=t.spawn;
   this.push(t.enex);this.enteredBy=t.spawn.area?t.enex:undefined;
@@ -304,6 +317,7 @@ export class EntryExitManager {
  }
  /** Streaming can fail after the fade. Preserve the last successful door and leave this one ready to try again. */
  cancel(){
+  this.pauseSave=undefined;
   const t=this.active;if(!t)return;
   const mask=ENEX.ENTERED_WITHOUT_EXIT|ENEX.UNKNOWN_PAIRING;
   t.enex.flags=(t.enex.flags&~mask)|(this.entryFlagsBeforeTransition&mask);
@@ -333,7 +347,7 @@ export class EntryExitManager {
  /** The player’s CPed::m_pEnex, cleared on return to the street. */
  enteredBy?:EntryExit;
  /** RestorePlayerStuffDuringResurrection: ms_entryExitStackPosn = 0 and the ped's m_pEnex cleared. */
- clearStack(){this.stack.length=0;this.enteredBy=undefined;}
+ clearStack(){this.stack.length=0;this.enteredBy=undefined;this.pauseSave=undefined;}
  /** CEntryExitManager::Save keeps all pool flags and door links, even when the stack is empty. */
  checkpoint():EntryExitCheckpoint{
   return {layout:this.layout,flags:this.pool.map(e=>e.flags),links:this.pool.map(e=>e.link?.index??-1),
@@ -352,6 +366,7 @@ export class EntryExitManager {
     (destination===undefined?to===-1||this.destinations[to]===i:to===destination),'Invalid entrance state.');
   }
   return ()=>{
+   this.pauseSave=undefined;
    this.disabled=disabled;this.burglaryHousesEnabled=burglaryHousesEnabled;
    for(const e of this.pool){
     e.flags=flags[e.index];e.link=this.pool[links[e.index]];

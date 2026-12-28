@@ -3,7 +3,7 @@ import type {NativeSoundManager} from './NativeSoundManager';
 import {BANK,SLOT,type NativeBankLoader} from './NativeBankLoader';
 /** Frontend pickup events reported by CPickup::Update, CPickups::GivePlayerGoodiesWithPickUpMI and the collectable counters. */
 export const AE_FRONTEND={select:1,back:2,highlight:3,error:4,carNoCash:14,carIsHot:15,carRespray:16,carAlreadyRigged:17,carFitBombTimed:18,carFitBombBoobyTrapped:19,carFitBombRemoteControlled:20,purchaseWeapon:40,race321:44,raceGo:45,buyCarMod:46,fireFailSniper:41,fireFailRocket:42,pickupWeapon:6,pickupMoney:7,pickupHealth:8,pickupAdrenaline:9,pickupBodyArmour:10,pickupInfo:11,pickupDrugs:12,pickupCollectable1:13,
- bulletPassLeftRear:27,bulletPassLeftFront:28,bulletPassRightRear:29,bulletPassRightFront:30,timerCount:33,partMissionComplete:43,scannerNoiseStart:47,scannerNoiseStop:48,scannerClick:49} as const;
+ bulletPassLeftRear:27,bulletPassLeftFront:28,bulletPassRightRear:29,bulletPassRightFront:30,timerCount:33,partMissionComplete:43,scannerNoiseStart:47,scannerNoiseStop:48,scannerClick:49,missileLock:101} as const;
 /** The menu events' FRONTEND_MENU sounds, left and right. */
 const MENU_PAIRS:Readonly<Record<number,readonly [number,number]>>={1:[6,7],2:[0,1],3:[4,5],4:[2,3]};
 /** SND_BANK_GENRL_BULLET_PASS_1 to _4 and SND_BANK_SLOT_BULLET_PASS. */
@@ -27,6 +27,14 @@ export class NativeFrontendAudio implements NativeAudioEntity {
   if(pass){this.bulletPass(pass,this.defaultVolume(event)+volumeBoost);return;}
   // AE_FRONTEND_SCANNER_NOISE_STOP cancels the scanner's noise, loaded bank or not (arm64 0x1001478d0).
   if(event===AE_FRONTEND.scannerNoiseStop){this.manager.cancelSoundsOfThisEventPlayingForThisEntity(AE_FRONTEND.scannerNoiseStart,this);return;}
+  // AE_MISSILE_LOCK (Android 0x37d498–0x37d51c). Each incoming missile
+  // reports every frame. The next warning waits for this one-shot to finish.
+  if(event===AE_FRONTEND.missileLock){
+   if(!this.bank.isSoundBankLoaded(BANK.frontendGame,SLOT.frontendGame)||this.manager.areSoundsOfThisEventPlayingForThisEntity(event,this))return;
+   this.manager.playSound({slot:SLOT.frontendGame,sound:13,entity:this,position:{x:0,y:1,z:0},volume:this.defaultVolume(event)+volumeBoost,
+    rollOff:1,speed,doppler:1,event,flags:SOUND.frontEnd|SOUND.unduckable});
+   return;
+  }
   // AE_FRONTEND_CAR_RESPRAY (arm64 0x1001481a4): WEAPONS sound 28 left and right, one of them (a coin toss which)
   // pitched up 1.189 (two semitones), once WEAPONS is in its slot.
   if(event===AE_FRONTEND.carRespray){

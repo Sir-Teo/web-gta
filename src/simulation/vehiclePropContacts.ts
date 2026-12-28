@@ -1,4 +1,6 @@
-import {fixedCarImpactIntensity} from './nativeCarDamage';
+import {movingPropContact,applyComponentPush,type MovingContactFrame} from './movingContact';
+import {Vector3} from 'three';
+import {fixedCarImpactIntensity,fixedNormalImpactIntensity} from './nativeCarDamage';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import {OBJECT_DAMAGE_GATE,VEHICLE_ELASTICITY,impulseVelocityChange,vehicleObjectDamage,type VehicleDamageTarget,vehicleHitsObject,vehicleUprootsObject,twoBodyCollision,type NativeObjectState,type ObjectDamageResult} from './nativeObjectDamage';
 type ContactPair=readonly [RAPIER.Collider,RAPIER.Collider];
@@ -47,7 +49,9 @@ export type VehicleProp=VehicleDamageTarget&{uprootLimit:number;mass:number;stat
 export interface VehiclePropContacts {world:RAPIER.World;body:RAPIER.RigidBody;playerColliderHandle:number;pre?:{x:number;y:number;z:number};preTurn?:{x:number;y:number;z:number};
  mass:number;turnMass:number;occupied:boolean;wrecked:boolean;bike?:boolean;propFor?:(other:RAPIER.Collider)=>VehicleProp|undefined;
  /** The vehicle's collider pairs in contact this step (World.contactPairsWith), when it has read them already. */
- pairs?:readonly ContactPair[]}
+ pairs?:readonly ContactPair[];
+ /** A live moving COL surface. Aircraft and held chassis supply only these contacts. */
+ component?:MovingContactFrame;componentOnly?:boolean}
 type V3={x:number;y:number;z:number};
 const rotateV=(q:{x:number;y:number;z:number;w:number},v:V3):V3=>{const {x,y,z,w}=q;const ix=w*v.x+y*v.z-z*v.y,iy=w*v.y+z*v.x-x*v.z,iz=w*v.z+x*v.y-y*v.x,iw=-x*v.x-y*v.y-z*v.z;
  return {x:ix*w+iw*-x+iy*-z-iz*-y,y:iy*w+iw*-y+iz*-x-ix*-z,z:iz*w+iw*-z+ix*-y-iy*-x};};
@@ -60,20 +64,60 @@ export function fixedImpactFrame(body:RAPIER.RigidBody,linear:V3,angular:V3,mass
  return {rotation,center:body.worldCom(),motion:{linear:velocity(linear),angular:velocity(angular),mass,turnMass,slowLimit}};
 }
 
+/** ApplyCollisionAlt (0x4a7d34–7ea8) accumulates linear and angular
+ * changes separately. ProcessCollisionSectorList averages them across
+ * successful points per building (0x4a3dc4–e38). Damage still uses the
+ * strongest single incoming hit. */
+export class FixedComponentResponse {
+ private readonly hits=new Map<RAPIER.RigidBody|RAPIER.Collider,{count:number;linear:Vector3;angular:Vector3}>();
+ constructor(private readonly body:RAPIER.RigidBody){}
+ add(other:RAPIER.Collider,frame:ReturnType<typeof fixedImpactFrame>,point:V3,normal:V3,extra:V3|undefined,intensity:number){
+  if(!this.body.isDynamic())return;
+  const key=other.parent()??other;
+  let sum=this.hits.get(key);
+  if(!sum)this.hits.set(key,sum={count:0,linear:new Vector3(),angular:new Vector3()});
+  sum.count++;
+  if(!extra)return;
+  const axis=new Vector3().copy(normal),approach=-axis.dot(extra);
+  if(approach<=0)return;
+  // The solver handled the rigid contact. Subtract any speed already
+  // separating the chassis from this surface, including chassis spin.
+  const remaining=approach-Math.max(0,axis.dot(this.body.velocityAtPoint(point)));
+  if(remaining<=0)return;
+  const {center,motion}=frame,arm=new Vector3().subVectors(point,center);
+  const residual=fixedNormalImpactIntensity(motion,[arm.x,-arm.z,arm.y],[normal.x,-normal.z,normal.y],-remaining/50);
+  const force=Math.min(intensity,residual)*50;
+  const [x,y,z]=motion.linear;
+  const k=Math.fround(x*x+y*y+z*z)<=Math.fround(.1)?1.2:1;
+  sum.linear.addScaledVector(axis,k*force/motion.mass);
+  sum.angular.addScaledVector(arm.cross(axis),.8*force/motion.turnMass);
+ }
+ apply(){
+  for(const {count,linear,angular} of this.hits.values()){
+   if(linear.lengthSq())this.body.setLinvel(linear.divideScalar(count).add(this.body.linvel()),true);
+   if(angular.lengthSq())this.body.setAngvel(angular.divideScalar(count).add(this.body.angvel()),true);
+  }
+ }
+}
+
 /** SetDamagedPieceRecord compares individual impacts. Adding a manifold's
  * solver impulses can count overlap correction as impact damage. */
 export function strongestFixedImpact(frame:ReturnType<typeof fixedImpactFrame>,collider:RAPIER.Collider,other:RAPIER.Collider,
- manifold:RAPIER.TempContactManifold,flipped:boolean,normal:V3,minimum:number){
+ manifold:RAPIER.TempContactManifold,flipped:boolean,normal:V3,minimum:number,velocityAt?:(point:V3)=>V3,response?:FixedComponentResponse){
  const {motion,center}=frame,rotation=collider.rotation(),translation=collider.translation();
  const axis=[normal.x,-normal.z,normal.y] as const;
  let strongest:VehicleContactImpact|undefined;
  const count=manifold.numContacts();
  for(let i=0;i<count;i++){
+  if(velocityAt&&manifold.contactDist(i)>.02)continue;
   const local=flipped?manifold.localContactPoint2(i):manifold.localContactPoint1(i);
   if(!local)continue;
   const point=rotateV(rotation,local);
   point.x+=translation.x;point.y+=translation.y;point.z+=translation.z;
-  const intensity=fixedCarImpactIntensity(motion,[point.x-center.x,center.z-point.z,point.y-center.y],axis);
+  const v=velocityAt?.(point);
+  const intensity=fixedCarImpactIntensity(motion,[point.x-center.x,center.z-point.z,point.y-center.y],axis,
+   v?[v.x/50,-v.z/50,v.y/50]:undefined);
+  if(response&&intensity>0)response.add(other,frame,point,normal,v,intensity);
   if(intensity>minimum){minimum=intensity;strongest={collider,other,point,normal,intensity};}
  }
  return strongest;
@@ -124,6 +168,7 @@ export function resolveVehicleProps(o:VehiclePropContacts){
    readVehiclePairs(o.world,body,snapshot);
    pairs=snapshot;
   }
+  if(o.componentOnly&&!o.component)return out;
   let first=0,firstProp:VehicleProp|undefined;
   for(;first<pairs.length;first++){
    const other=pairs[first][1];
@@ -147,18 +192,22 @@ export function resolveVehicleProps(o:VehiclePropContacts){
    prop.damaged({result:vehicleObjectDamage(prop.state,50,prop),damage:50,point:{x:point.x,y:point.y,z:point.z},normal});
   };
   for(let i=first;i<pairs.length;i++){
-   const [collider,other]=pairs[i];
+   let [collider,other]=pairs[i];
    if((other as {removed?:boolean}).removed||other.handle===o.playerColliderHandle||other.isSensor())continue;
    const owner=other.parent();
    if(!owner||owner.handle===body.handle||handled.has(owner.handle))continue;
    const prop=i===first?firstProp:o.propFor(other);
    if(!prop)continue;
+   const moving=o.component&&!prop.state.destroyed?movingPropContact(o,o.component,pairs,owner,prop,pre,preTurn):undefined;
+   const contact=moving?.best;
+   if(contact){collider=contact.collider;other=contact.other;}
+   else if(o.componentOnly)continue;
    // CPhysical::ApplyCollision uses closing speed at the point of contact.
    // The solver can spend a large impulse separating overlapping shapes
    // (e.g. a newly released magnet on a roof) even with no incoming speed.
    // Keep its motion response but use the strongest native hit for damage.
    const motion=prop.motion;
-   if(motion&&owner.isDynamic()){
+   if(!contact&&motion&&!prop.effect&&owner.isDynamic()){
     const impacts=out.impactOverrides??=new Map<number,VehicleContactImpact|null>();
     const center=owner.worldCom();
     o.world.contactPair(collider,other,(manifold,flipped)=>{
@@ -177,6 +226,89 @@ export function resolveVehicleProps(o:VehiclePropContacts){
     });
     continue;
    }
+   const resolveContact=(point:V,normal:V,solverImpulse=0)=>{
+    const extra=contact?.extra;
+    const surfaceMove=extra?{x:move.x+extra.x/50,y:move.y+extra.y/50,z:move.z+extra.z/50}:move;
+    const closing=pre.x*normal.x+pre.y*normal.y+pre.z*normal.z<-1;
+    // One ApplyCollision per prop, even when several car colliders touch it.
+    if(handled.has(owner.handle))return;
+    if(prop.state.destroyed){if(closing)otherImpact=true;return;}
+    handled.add(owner.handle);
+    // ProcessCollisionSectorList uses the object's final intensity. A prop
+    // that comes loose must not take a second hit at fixed-wall strength.
+    const contactDamage=(intensity:number)=>{
+     if(!prop.effect||prop.state.destroyed)return;
+     if(intensity>OBJECT_DAMAGE_GATE)
+      prop.damaged({result:vehicleObjectDamage(prop.state,intensity,prop),damage:intensity,point:{x:point.x,y:point.y,z:point.z},normal});
+     else crush(prop,owner,point,normal);
+    };
+    if(owner.isDynamic()){
+     if(closing)otherImpact=true;
+     if(!contact){if(prop.effect)contactDamage(solverImpulse/50);return;}
+     const intensity=contact.intensity;
+     (out.impactOverrides??=new Map()).set(owner.handle,intensity>0?{collider,other,point,normal,intensity}:null);
+     if(moving?.push){applyComponentPush(o,owner,moving.push);otherImpact=true;}
+     if(intensity>0)contactDamage(intensity);
+     return;
+    }
+    // CPhysical::ApplyCollision flattens the normal against a lamp post.
+    if(prop.lampPost)normal.y=0;
+    // CObjectData::SetObjectData: a mass of 99998 or more makes the prop bCollidable, so ProcessCollisionSectorList
+    // resolves it with ApplyCollisionAlt (the car keeps a wall's response) and then damages it once with the greatest
+    // intensity over 20, with no bike multiplier.
+    if(prop.mass>=99998){
+     const held=vehicleHitsObject({mass:o.mass,turnMass:o.turnMass,offset:{x:point.x-com.x,y:point.y-com.y,z:point.z-com.z},normal,moveSpeed:surfaceMove,turnSpeed:turn},prop.state,{...prop,effect:0});
+     if(extra)(out.impactOverrides??=new Map()).set(owner.handle,held.separating?null:{collider,other,point,normal,intensity:held.intensity});
+     if(!held.separating)contactDamage(held.intensity);
+     if(closing)otherImpact=true;return;
+    }
+    const offset={x:point.x-com.x,y:point.y-com.y,z:point.z-com.z};
+    // Each ApplyCollision reads the move and turn speed left by the previous one's ApplyForce.
+    const outcome=vehicleHitsObject({mass:o.mass,turnMass:o.turnMass,offset,normal,moveSpeed:surfaceMove,turnSpeed:turn,bike:o.bike},prop.state,prop);
+    if(outcome.separating){
+     if(extra)(out.impactOverrides??=new Map()).set(owner.handle,null);
+     return;
+    }
+    if(outcome.damage)prop.damaged({result:outcome.damage,damage:outcome.objectDamage!,point:{x:point.x,y:point.y,z:point.z},normal});
+    if(outcome.damage?.removed){
+     // ApplyCollision returns false after this pushback, so the static hit never becomes a damage record.
+     (out.impactOverrides??=new Map()).set(owner.handle,null);
+     changed++;out.smashed++;
+     const dv=impulseVelocityChange(outcome.impulse!,offset,o.mass,o.turnMass);
+     move={x:move.x+dv.move.x,y:move.y+dv.move.y,z:move.z+dv.move.z};turn={x:turn.x+dv.turn.x,y:turn.y+dv.turn.y,z:turn.z+dv.turn.z};
+     return;
+    }
+    // When the prop holds, the entity overload (0x4a7570–84) tests
+    // rigid velocity alone. A raised blade on a still chassis therefore
+    // cannot repeat the weapon-50 hit it just dealt in the static branch.
+    const heldDamage=()=>{
+     if(!extra){contactDamage(outcome.intensity);return;}
+     const held=vehicleHitsObject({mass:o.mass,turnMass:o.turnMass,offset,normal,moveSpeed:move,turnSpeed:turn},prop.state,{...prop,effect:0});
+     // Only the vehicle's output is rewritten by that overload.
+     (out.impactOverrides??=new Map()).set(owner.handle,held.separating?null:{collider,other,point,normal,intensity:held.intensity});
+     if(!held.separating)contactDamage(outcome.intensity);
+    };
+    if(!outcome.uprooted){heldDamage();if(closing)otherImpact=true;return;}
+    const objectAt=owner.translation(),zero={x:0,y:0,z:0};
+    const result=vehicleUprootsObject(
+     {mass:o.mass,turnMass:o.turnMass,elasticity:VEHICLE_ELASTICITY,offset:toNative(offset),moveSpeed:toNative(surfaceMove),turnSpeed:toNative(turn),player:o.occupied,
+      armFromPosition:toNative({x:point.x-position.x,y:point.y-position.y,z:point.z-position.z}),com:toNative({x:com.x-position.x,y:com.y-position.y,z:com.z-position.z})},
+     {mass:prop.mass,turnMass:prop.turnMass,elasticity:prop.elasticity,offset:toNative({x:point.x-objectAt.x,y:point.y-objectAt.y,z:point.z-objectAt.z}),moveSpeed:zero,turnSpeed:zero},
+     toNative(normal),outcome.intensity,prop.uprootLimit);
+    const objectMove=fromNative(result.object.move),objectTurn=fromNative(result.object.turn);
+    if(!prop.uproot({x:objectMove.x*50,y:objectMove.y*50,z:objectMove.z*50},{x:objectTurn.x*50,y:objectTurn.y*50,z:objectTurn.z*50})){
+     heldDamage();
+     if(closing)otherImpact=true;
+     return;
+    }
+    // The vehicle's record comes from the two-body branch, not the solver's static response.
+    (out.impactOverrides??=new Map()).set(owner.handle,{collider,other,point:{x:point.x,y:point.y,z:point.z},normal,intensity:result.carIntensity});
+    changed++;out.uprooted++;
+    move=fromNative(result.car.move);turn=fromNative(result.car.turn);
+    if(extra){move.x-=extra.x/50;move.y-=extra.y/50;move.z-=extra.z/50;}
+    contactDamage(result.objectIntensity);
+   };
+   if(contact){resolveContact(contact.point,contact.normal);continue;}
    o.world.contactPair(collider,other,(manifold,flipped)=>{
     let point:V|null|undefined;
     if(manifold.numSolverContacts())point=manifold.solverContactPoint(0);
@@ -196,69 +328,9 @@ export function resolveVehicleProps(o:VehiclePropContacts){
     }
     const n=manifold.normal(),normal=flipped?{x:n.x,y:n.y,z:n.z}:{x:-n.x,y:-n.y,z:-n.z};
     if(!point)return;
-    const closing=pre.x*normal.x+pre.y*normal.y+pre.z*normal.z<-1;
-    // One ApplyCollision per prop, even when several car colliders touch it.
-    if(handled.has(owner.handle))return;
-    if(prop.state.destroyed){if(closing)otherImpact=true;return;}
-    handled.add(owner.handle);
-    // ProcessCollisionSectorList uses the object's final intensity. A prop
-    // that comes loose must not take a second hit at fixed-wall strength.
-    const contactDamage=(intensity:number)=>{
-     if(!prop.effect||prop.state.destroyed)return;
-     if(intensity>OBJECT_DAMAGE_GATE)
-      prop.damaged({result:vehicleObjectDamage(prop.state,intensity,prop),damage:intensity,point:{x:point.x,y:point.y,z:point.z},normal});
-     else crush(prop,owner,point,normal);
-    };
-    if(owner.isDynamic()){
-     if(closing)otherImpact=true;
-     if(prop.effect){
-      let impulse=0;
-      for(let c=0;c<manifold.numContacts();c++)impulse+=manifold.contactImpulse(c);
-      contactDamage(impulse/50);
-     }
-     return;
-    }
-    // CPhysical::ApplyCollision flattens the normal against a lamp post.
-    if(prop.lampPost)normal.y=0;
-    // CObjectData::SetObjectData: a mass of 99998 or more makes the prop bCollidable, so ProcessCollisionSectorList
-    // resolves it with ApplyCollisionAlt (the car keeps a wall's response) and then damages it once with the greatest
-    // intensity over 20, with no bike multiplier.
-    if(prop.mass>=99998){
-     const held=vehicleHitsObject({mass:o.mass,turnMass:o.turnMass,offset:{x:point.x-com.x,y:point.y-com.y,z:point.z-com.z},normal,moveSpeed:move,turnSpeed:turn},prop.state,{...prop,effect:0});
-     if(!held.separating)contactDamage(held.intensity);
-     if(closing)otherImpact=true;return;
-    }
-    const offset={x:point.x-com.x,y:point.y-com.y,z:point.z-com.z};
-    // Each ApplyCollision reads the move and turn speed left by the previous one's ApplyForce.
-    const outcome=vehicleHitsObject({mass:o.mass,turnMass:o.turnMass,offset,normal,moveSpeed:move,turnSpeed:turn,bike:o.bike},prop.state,prop);
-    if(outcome.separating)return;
-    if(outcome.damage)prop.damaged({result:outcome.damage,damage:outcome.objectDamage!,point:{x:point.x,y:point.y,z:point.z},normal});
-    if(outcome.damage?.removed){
-     // ApplyCollision returns false after this pushback, so the static hit never becomes a damage record.
-     (out.impactOverrides??=new Map()).set(owner.handle,null);
-     changed++;out.smashed++;
-     const dv=impulseVelocityChange(outcome.impulse!,offset,o.mass,o.turnMass);
-     move={x:move.x+dv.move.x,y:move.y+dv.move.y,z:move.z+dv.move.z};turn={x:turn.x+dv.turn.x,y:turn.y+dv.turn.y,z:turn.z+dv.turn.z};
-     return;
-    }
-    if(!outcome.uprooted){contactDamage(outcome.intensity);if(closing)otherImpact=true;return;}
-    const objectAt=owner.translation(),zero={x:0,y:0,z:0};
-    const result=vehicleUprootsObject(
-     {mass:o.mass,turnMass:o.turnMass,elasticity:VEHICLE_ELASTICITY,offset:toNative(offset),moveSpeed:toNative(move),turnSpeed:toNative(turn),player:o.occupied,
-      armFromPosition:toNative({x:point.x-position.x,y:point.y-position.y,z:point.z-position.z}),com:toNative({x:com.x-position.x,y:com.y-position.y,z:com.z-position.z})},
-     {mass:prop.mass,turnMass:prop.turnMass,elasticity:prop.elasticity,offset:toNative({x:point.x-objectAt.x,y:point.y-objectAt.y,z:point.z-objectAt.z}),moveSpeed:zero,turnSpeed:zero},
-     toNative(normal),outcome.intensity,prop.uprootLimit);
-    const objectMove=fromNative(result.object.move),objectTurn=fromNative(result.object.turn);
-    if(!prop.uproot({x:objectMove.x*50,y:objectMove.y*50,z:objectMove.z*50},{x:objectTurn.x*50,y:objectTurn.y*50,z:objectTurn.z*50})){
-     contactDamage(outcome.intensity);
-     if(closing)otherImpact=true;
-     return;
-    }
-    // The vehicle's record comes from the two-body branch, not the solver's static response.
-    (out.impactOverrides??=new Map()).set(owner.handle,{collider,other,point:{x:point.x,y:point.y,z:point.z},normal,intensity:result.carIntensity});
-    changed++;out.uprooted++;
-    move=fromNative(result.car.move);turn=fromNative(result.car.turn);
-    contactDamage(result.objectIntensity);
+    let impulse=0;
+    if(prop.effect&&owner.isDynamic())for(let c=0;c<manifold.numContacts();c++)impulse+=manifold.contactImpulse(c);
+    resolveContact(point,normal,impulse);
    });
   }
   // If no object moved we never need to inspect the road manifolds. A
@@ -275,7 +347,7 @@ export function resolveVehicleProps(o:VehiclePropContacts){
    if(otherImpact)break;
   }
   // A simultaneous wall or car impact keeps the solver's response this step.
-  if(changed&&!otherImpact){
+  if(changed&&!otherImpact&&body.isDynamic()){
    body.setLinvel({x:move.x*50,y:move.y*50,z:move.z*50},true);body.setAngvel({x:turn.x*50,y:turn.y*50,z:turn.z*50},true);
   }
   return out;

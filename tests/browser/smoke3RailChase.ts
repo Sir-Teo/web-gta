@@ -23,7 +23,8 @@ const railApproach: readonly Point[] = [
   [1778.6, -1939.9], [1781, -1944], [1792, -1945], [1799, -1953], [1810, -1958.5],
   [2158, -1958.5], [2169, -1957.8], [2174, -1954], [2176, -1948], [2181, -1941],
   [2187, -1937], [2191, -1930], [2197, -1921], [2200, -1914], [2202, -1907],
-  [2202.8, -1860], [2202.8, -1756], [2205.5, -1741], [2205.6, -1723], [2205, -1698], [2210, -1674],
+  // The train can throw the Glendale across the east shoulder against the pole. Follow the tail onto the west rail.
+  [2202.8, -1860], [2202.8, -1770], [2196.8, -1742], [2196.8, -1714], [2202, -1698], [2210, -1674],
   [2215, -1658], [2218, -1642], [2220, -1634], [2225.1, -1618], [2228, -1609],
   // The east fence and drop leave little room for steering corrections beside the ravine.
   [2231.6, -1600], [2235.5, -1590], [2247.3, -1560], [2260.8, -1530], [2274.3, -1496],
@@ -123,7 +124,8 @@ export function smoke3RailKeys(sample: RailChaseSample): string[] {
   const bridge = y >= -1880 && y < -1820;
   const ravine = y >= -1630 && y < -1535;
   const poles = y >= -1410 && y < -1376;
-  const narrow = ravine || y >= -1565 && y < -1515 || y >= -1402 && y < -1340;
+  const crossing = y >= -1800 && y < -1680;
+  const narrow = crossing || ravine || y >= -1565 && y < -1515 || y >= -1402 && y < -1340;
   const portal = y >= -1178 && y < -1137;
   const hillside = y >= -708;
   const narrowShoulder = y < -646 || y >= -550 && y < -463;
@@ -157,9 +159,9 @@ export function smoke3RailKeys(sample: RailChaseSample): string[] {
   let pace = exitTurn ? (x < 2765 ? 8 : 14) : limit;
   if (!sample.leavingTracks) {
     const gap = Math.min(...sample.roof.map(point => project(route, point).distanceAlong)) - distanceAlong;
-    // The route switches sides at the initial bend and the tunnel portal. Cross behind the last carriage.
+    // Cross behind the last carriage at the initial bend, the wreck and the tunnel portal.
     const rearGap = project(route, sample.trainRear).distanceAlong - distanceAlong;
-    pace = (bend || portal) && rearGap < 7 ? Math.max(0, rearGap - 2)
+    pace = (bend || crossing || portal) && rearGap < 7 ? Math.max(0, rearGap - 2)
       : Math.min(limit, Math.max(5, sample.trainSpeed + (gap - 6) * .75));
   }
   const keys: string[] = [];

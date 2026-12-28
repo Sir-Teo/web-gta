@@ -2,10 +2,15 @@ import * as THREE from 'three';
 import {decodeNamedTextures} from '../assets/modelTextures';
 import {nativeTexture} from '../assets/nativeTexture';
 import type {WorldCar} from '../simulation/WorldCar';
-import {NativeSkidmarks,SKIDMARK_NUM_PARTS,SKIDMARK_STATE,SKIDMARK_TYPE,SKIDMARKS_COUNT,skidmarkColour,skidmarkPartAlpha,wheelLaysSkidmark,type SkidmarkType} from './nativeSkidmarks';
+import type {WorldBike} from '../simulation/WorldBike';
+import {usesRecordingMotion} from '../simulation/recordingBody';
+import {NativeSkidmarks,SKIDMARK_NUM_PARTS,SKIDMARK_STATE,SKIDMARK_TYPE,SKIDMARKS_COUNT,carSkidWidth,rollingSkidSpeed,skidmarkColour,skidmarkPartAlpha,wheelLaysSkidmark,type SkidmarkType} from './nativeSkidmarks';
+
+type Surfaces={skidMark(material:number):string|undefined;water(material:number):boolean};
 
 /** eCarWheel order: front left, rear left, front right, rear right. */
 const REAR=[false,true,false,true];
+const BIKE_REAR=[1] as const,QUAD_REAR=[1,3] as const;
 const TYPES:Record<string,SkidmarkType>={DEFAULT:SKIDMARK_TYPE.DEFAULT,SANDY:SKIDMARK_TYPE.SANDY,MUDDY:SKIDMARK_TYPE.MUDDY};
 const vertexShader=`attribute vec4 skidColor;
 varying vec4 vColor;
@@ -66,19 +71,42 @@ export class Skidmarks {
  update(now:number){if(!this.disposed)this.marks.update(now);}
  /** CAutomobile::PreRender's wheel loop for one car. `skidMark` is the SURFINFO.DAT skidmark class of a COL
   * material and `water` whether it is water. */
- lay(car:WorldCar,now:number,surfaces:{skidMark(material:number):string|undefined;water(material:number):boolean},camera:THREE.Camera){
+ lay(car:WorldCar,now:number,surfaces:Surfaces,camera:THREE.Camera){
   // A car outside the active range is not stepped: its wheel contacts and states are last frame's, frozen in place.
-  if(this.disposed||!car.car.body.isEnabled())return;
-  const q=car.car.body.rotation();this.forward.set(0,0,-1).applyQuaternion(q);
+  const body=car.car.body;
+  if(this.disposed||!body.isEnabled())return;
+  if(!car.alwaysSkidMarks&&camera.position.distanceToSquared(body.translation())>625)return;
+  const forceRolling=car.alwaysSkidMarks&&rollingSkidSpeed(body.linvel());
+  const recorded=usesRecordingMotion(body,car.recordingSlot);
+  const q=body.rotation();this.forward.set(0,0,-1).applyQuaternion(q);
   const dirX=this.forward.x,dirY=-this.forward.z,states=car.audio.states;
   const rearSkidding=states[1]==='skidding'||states[3]==='skidding';
   for(let i=0;i<4;i++){
-   const ground=car.wheelGround[i];
-   // m_aSuspensionSpringRatioPrev < 1 off water, and m_aWheelTimer > 0.
-   if(!ground||surfaces.water(ground.material)||car.audio.counts[i]<=0)continue;
+   // A recording leaves the last physical step's contacts and wheel states frozen in place.
+   if(recorded?!(forceRolling&&REAR[i]):car.audio.counts[i]<=0)continue;
+   const ground=recorded?car.recordedSkidContact(i):car.wheelGround[i];
+   if(!ground||surfaces.water(ground.material)||car.tyreBurst(i))continue;
+   if(car.inWater&&(car.waterLevel?.(ground.x,ground.y,ground.z,true)??-Infinity)>=ground.z)continue;
    const type=TYPES[surfaces.skidMark(ground.material)??'DEFAULT']??SKIDMARK_TYPE.DEFAULT;
-   if(!wheelLaysSkidmark({state:states[i],rear:REAR[i],rearSkidding,muddy:type===SKIDMARK_TYPE.MUDDY,bloody:car.wheelBlood[i]}))continue;
-   car.wheelBlood[i]=this.marks.registerOne({id:car.car.body.handle*8+i,position:ground,dirX,dirY,type,bloody:car.wheelBlood[i],now,visible:(center,radius)=>this.visible(camera,center,radius)});
+   if(!wheelLaysSkidmark({state:recorded?'normal':states[i],rear:REAR[i],rearSkidding,muddy:type===SKIDMARK_TYPE.MUDDY,bloody:car.wheelBlood[i],forceRolling}))continue;
+   const {vehicle,handling}=car.assets,diameter=REAR[i]?vehicle.rearWheelSize:vehicle.frontWheelSize;
+   const length=carSkidWidth(diameter??.7,handling.values.handlingFlags,REAR[i],car.modelId);
+   car.wheelBlood[i]=this.marks.registerOne({vehicle:body.handle,id:i,position:ground,dirX,dirY,type,bloody:car.wheelBlood[i],length,now,visible:(center,radius)=>this.visible(camera,center,radius)});
+  }
+ }
+ /** 07EE on a rolling bike or quad. Playback has no wheel controller step to supply a cached contact. */
+ layBike(bike:WorldBike,now:number,surfaces:Surfaces,camera:THREE.Camera,sources?:Parameters<WorldBike['rearSkidContact']>[1]){
+  if(this.disposed||!bike.alwaysSkidMarks||!bike.body.isEnabled()||!rollingSkidSpeed(bike.body.linvel()))return;
+  this.forward.set(0,0,-1).applyQuaternion(bike.body.rotation());
+  const {vehicle,handling}=bike.assets;
+  const length=bike.quad?carSkidWidth(vehicle.rearWheelSize??.7,handling.values.handlingFlags,true,bike.modelId):bike.motorbike ? .15 : .07;
+  for(const i of bike.quad?QUAD_REAR:BIKE_REAR){
+   if(bike.tyreBurst(i))continue;
+   const ground=bike.rearSkidContact(i,sources);
+   if(!ground||surfaces.water(ground.material))continue;
+   if(bike.inWater&&(bike.waterLevel?.(ground.x,ground.y,ground.z,true)??-Infinity)>=ground.z)continue;
+   const type=TYPES[surfaces.skidMark(ground.material)??'DEFAULT']??SKIDMARK_TYPE.DEFAULT;
+   this.marks.registerOne({vehicle:bike.body.handle,id:i,position:ground,dirX:this.forward.x,dirY:-this.forward.z,type,bloody:false,length,now,visible:(center,radius)=>this.visible(camera,center,radius)});
   }
  }
  private visible(camera:THREE.Camera,center:{x:number;y:number;z:number},radius:number){

@@ -24,12 +24,12 @@ test('a stealth kill sends a ped who saw it to investigate the body: stand, run 
    const o={x:2490,z:1680};
    stand(victim,o.x,o.z,0);stand(watcher,o.x,o.z+5,Math.PI);stand(behind,o.x,o.z-5,Math.PI);stand(far,o.x,o.z+12,Math.PI);stand(weak,o.x+6,o.z,-Math.PI/2);
    const seq=[.5,.3,.95];let k=0;crowd.deadPedRandom=()=>seq[k++]??.5;
-   const screams:number[]=[];crowd.onFlee=(p:any)=>screams.push(p.id);
+   const fallback:number[]=[];crowd.onFlee=(p:any)=>fallback.push(p.id);
    for(let i=0;i<5;i++)tick();
    crowd.stealthKill(victim.id,{x:o.x,z:o.z-1});
    let died=-1;for(let i=0;i<300;i++){tick();if(victim.health<=0){died=i;break;}}
    const atDeath={died,draws:k,watcher:watcher.investigate?.phase??null,behind:behind.investigate?.phase??null,far:far.investigate?.phase??null,weakFlee:weak.flee,weakSafe:weak.fleePlayer?.safe??null,weakInvestigate:weak.investigate?.phase??null,
-    weakScreamed:screams.length===1&&screams[0]===weak.id,recordedSource:weak.event?.source===victim&&watcher.event?.source===victim};
+    weakCanScream:weak.fleePlayer?.scream,fallback:[...fallback],recordedSource:weak.event?.source===victim&&watcher.event?.source===victim};
    const phases:string[]=[];let lookDist=Infinity,looked=false,gesture=false,lookAtBody=false,minDist=Infinity,goStart=-1,goEnd=-1,lookFrames=0,endAt=-1;
    let farGait=0,nearGait=Infinity;
    const dist=()=>Math.hypot(watcher.actor.player.position.x-o.x,watcher.actor.player.position.z-o.z);
@@ -91,7 +91,7 @@ test('a stealth kill sends a ped who saw it to investigate the body: stand, run 
  expect(result.atDeath.died).toBeGreaterThan(60);expect(result.atDeath.draws).toBe(3);
  expect(result.atDeath.watcher).toBe('stand');expect(result.atDeath.behind).toBeNull();expect(result.atDeath.far).toBeNull();
  expect(result.atDeath.weakFlee).toBeGreaterThan(100);expect(result.atDeath.weakSafe).toBe(100000);expect(result.atDeath.weakInvestigate).toBeNull();
- expect(result.atDeath.weakScreamed).toBe(true);expect(result.atDeath.recordedSource).toBe(true);
+ expect(result.atDeath.weakCanScream).toBe(true);expect(result.atDeath.fallback).toEqual([]);expect(result.atDeath.recordedSource).toBe(true);
  // Civilians pause before ROADCROSS; the IK look is separate, not a five-second task wait.
  expect(result.phases).toEqual(['stand','go','face','look','shocked','back','done']);
  expect(result.goFrames).toBeLessThan(135);
@@ -102,7 +102,7 @@ test('a stealth kill sends a ped who saw it to investigate the body: stand, run 
  expect(result.back).toBeLessThan(1);expect(result.behind).toBeNull();expect(result.farFlee).toBe(0);
  expect(result.gangClips).toEqual(['gsign3','roadcross']);
  expect(result.busyPhases).toEqual(['stand','go','face','shocked','back','done']);
- expect(result.duck.crouched).toBe(true);expect(result.duck.remaining).toBeCloseTo(54.099,2);
+ expect(result.duck.crouched).toBe(true);expect(result.duck.remaining).toBeCloseTo(62.035,2);
  expect(result.submergedIgnored).toBe(true);
  expect(result.glance).toEqual({target:true,blend:0});
  expect(result.stillLookingAtBody).toBe(false);

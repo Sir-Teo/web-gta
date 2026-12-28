@@ -30,6 +30,20 @@ function setup(){
   return {ground,body,records};
 }
 
+test('the train roof probe excludes fixed props, sensors and buildings more than 100 metres above',()=>{
+  const {ground,records}=setup();
+  const prop=[...records.values()].find(s=>s.entityKind==='object')!;
+  const trigger=world.createCollider(RAPIER.ColliderDesc.cuboid(.5,.1,.5).setTranslation(11,6,-21).setSensor(true));
+  records.set(trigger.handle,{...prop,entityKind:'building'});
+  world.step();
+  expect(ground.trainRoof(11,21,5.75)).toBe(true); // upper road at 9.25
+  expect(ground.trainRoof(11,21,-95)).toBe(false);
+  for(const source of records.values())if(source.modelName==='road')source.entityKind='dummy';
+  expect(ground.trainRoof(11,21,5.75)).toBe(false);
+  prop.entityKind='building';
+  expect(ground.trainRoof(11,21,5.75)).toBe(true);
+});
+
 test('a cached triangle keeps its road deck through a wider probe, even on a collider with two decks',()=>{
   const {ground}=setup();
   const lower:RailGroundContact={height:0},upper:RailGroundContact={height:0};

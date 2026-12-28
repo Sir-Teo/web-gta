@@ -112,9 +112,6 @@ export function tiltSteering(beta:number|null,gamma:number|null,screenAngle:numb
 }
 /** The screen's right and up in the device's x and y, by quarter turns of the screen angle. */
 export const SCREEN_AXES:readonly (readonly [number,number,number,number])[]=[[1,0,0,1],[0,-1,1,0],[-1,0,0,-1],[0,1,-1,0]];
-/** The vehicles whose side mission the submission button (the PC's 2) starts and ends, by model: taxi, paramedic,
- * firefighter, vigilante, pimping, burglary and freight. The port shows its mission start and cancel widgets in them. */
-export const SIDE_MISSION_VEHICLES:ReadonlySet<number>=new Set([420,438,416,407,544,596,597,598,599,523,427,490,528,432,425,430,447,575,609,537,538]);
 /** The renderer's pixels per CSS pixel for a Resolution setting: Low three quarters (softer, for a GPU that cannot keep
  * up or a tablet's large screen), Standard one, High the screen's `density` up to twice. */
 export const LOW_RESOLUTION=.75;

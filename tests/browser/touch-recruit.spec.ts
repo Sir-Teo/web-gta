@@ -23,17 +23,38 @@ test('a phone recruits a Grove homie with Aim and Recruit, then orders him to st
  expect(await stand()).toBe(true);
  await press('.touch-button.aim','pointerdown',5);await press('.touch-button.aim','pointerup',5);
  await expect.poll(async()=>{await stand();return recruit.isVisible();},{timeout:15000}).toBe(true);
+ // Observe the requests before the speech cooldown can hide a duplicate greeting.
+ // The pedestrian's delayed reply to Yes uses his own voice, separate from CJ.
+ await page.evaluate(async()=>{
+  const src='/src/audio/native/NativeAudioEngine.ts';
+  const {NativeAudioEngine}=await import(/* @vite-ignore */ src);
+  const proto=NativeAudioEngine.prototype,speech=proto.speech,context=proto.scriptSpeechContext;
+  const requests:unknown[]=(window as any).__game.touchSpeech=[];
+  proto.speech=function(this:any,...args:any[]){
+   if(args[0]==='greet'&&(args[3]===undefined||args[3]===this.playerVoice))requests.push('greet');
+   return speech.apply(this,args);
+  };
+  proto.scriptSpeechContext=function(this:any,...args:any[]){
+   const [id,,speaker]=args,delayMs=args[7];
+   if(id===92||id>=125&&id<=127||id>=147&&id<=160)requests.push([id,speaker?'ped':'CJ',delayMs]);
+   return context.apply(this,args);
+  };
+ });
+ const requests=()=>page.evaluate(()=>(window as any).__game.touchSpeech);
  // Someone to talk to: Yes and No too (the port's Positive and Negative talk); Yes has him answer in kind.
  const yes=page.getByRole('button',{name:'Yes',exact:true});await expect(yes).toBeVisible();await expect(page.getByRole('button',{name:'No',exact:true})).toBeVisible();
  await press('.touch-controls button[data-code=KeyY]:not([hidden])','pointerdown',9);await press('.touch-controls button[data-code=KeyY]:not([hidden])','pointerup',9);
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.pedestrians().people.some((p:any)=>p.chat?.reply==='greet')),{timeout:5000}).toBe(true);
+ expect(await requests()).toEqual(['greet']);
  await press('.touch-context button[data-code=KeyG]:not([hidden])','pointerdown',6);await press('.touch-context button[data-code=KeyG]:not([hidden])','pointerup',6);
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.pedestrians().snapshot().people.filter((p:any)=>p.follow).length),{timeout:10000}).toBe(1);
+ expect(await requests()).toEqual(['greet',[127,'CJ',0],[126,'ped',2500]]);
  // Aim let go: with a crew to command, Follow and Stay; Stay holds him where he is.
  await press('.touch-button.aim','pointerdown',7);await press('.touch-button.aim','pointerup',7);
  await expect(follow).toBeVisible({timeout:10000});await expect(stay).toBeVisible();await expect(recruit).toBeHidden();
  await press('.touch-context button[data-code=KeyH]:not([hidden])','pointerdown',8);await press('.touch-context button[data-code=KeyH]:not([hidden])','pointerup',8);
  // The crew holds its place (CPedGroupMembership's hold position: the dev hook reads the member's own).
  await expect.poll(()=>page.evaluate(()=>!!(window as any).__game.pedestrians().people.find((p:any)=>p.follow)?.holdPosition),{timeout:10000}).toBe(true);
+ expect(await requests()).toEqual(['greet',[127,'CJ',0],[126,'ped',2500],[160,'CJ',0]]);
  expect(errors).toEqual([]);
 });

@@ -203,6 +203,10 @@ describe('the last of the camera commands',()=>{
   expect(game.drawSubtitlesBeforeFade).toBe(false);
   run({},game,instruction(scmOpcode('DRAW_SUBTITLES_BEFORE_FADE'),[int(1)]));
   expect(game.drawSubtitlesBeforeFade).toBe(true);
+  run({},game,instruction(scmOpcode('DRAW_SUBTITLES_BEFORE_FADE'),[int(256)]));
+  expect(game.drawSubtitlesBeforeFade).toBe(false);
+  run({},game,instruction(scmOpcode('DRAW_SUBTITLES_BEFORE_FADE'),[int(2)]));
+  expect(game.drawSubtitlesBeforeFade).toBe(true);
  });
 });
 

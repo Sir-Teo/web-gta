@@ -15,10 +15,11 @@ import type {WorldBoat} from '../WorldBoat';
 import type {InstalledCollisionSource} from '../nativeScene';
 import {nativeCollisionSurface} from '../nativeWheelSurface';
 import {nativeContactBrightness} from '../../assets/collisionLighting';
-import {NativeFxManager,fxPrtMult,type FxMatrix,type FxVec,type NativeFxSystem} from './NativeFx';
+import {NativeFxManager,fxPrtMult,fxTranslation,type FxMatrix,type FxVec,type NativeFxSystem} from './NativeFx';
 import {EXPLOSION,NativeFxEffects,SPARK,fxMatFromVec,type BulletFx} from './nativeFxEffects';
 /** Browser (x, y up, z) to native (x, y north, z up). */
 export const toNative=(v:Vec3):FxVec=>[v.x,-v.z,v.y];
+interface GasCanister {weapon:number;position:Vec3}
 /** Wading-foot splashes (Fx_c::TriggerFootSplash port): one water_splsh_sml
  * per stride travelled in 2–60 cm of water, with native gait-scaled stride
  * length (0.34 + 0.12 × speed: 0.7 m at 3 m/s). */
@@ -69,7 +70,7 @@ export class WorldFx implements WeaponFxHost {
  collisionSources:()=>ReadonlyMap<number,InstalledCollisionSource>|undefined=()=>undefined;
  waterLevel:(x:number,y:number)=>number|undefined=()=>undefined;
  private cars=new Map<WorldCar,CarFx>();
- private hazards=new Map<object,NativeFxSystem>();
+ private hazards=new Map<GasCanister,NativeFxSystem|undefined>();
  private area?:{system:NativeFxSystem;weapon:number;seconds:number};
  private fuel:FuelBurst[]=[];
  private frustum=new THREE.Frustum();private projection=new THREE.Matrix4();private sphere=new THREE.Sphere();
@@ -192,12 +193,18 @@ export class WorldFx implements WeaponFxHost {
    entry.system.setOffsetPos(at[0],at[1],at[2]);
   }
  }
- /** CFire FX for burning hazards and the tear gas cloud for gas grenades. */
- syncHazards(hazards:readonly {kind:'flame'|'gas';position:Vec3}[]){
+ /** CProjectileInfo::AddProjectile (ARM64 0x6f7b64) tries teargasAD once at launch.
+  * The local origin stays on the projectile matrix until removal, even as the canister bounces. */
+ syncHazards(hazards:readonly GasCanister[]){
   const effects=this.effects;if(!effects)return;
-  const live=new Set<object>(hazards);
-  for(const [hazard,system] of this.hazards)if(!live.has(hazard)){system.kill();this.hazards.delete(hazard);}
-  for(const hazard of hazards)if(!this.hazards.has(hazard)){const system=hazard.kind==='flame'?effects.fire(toNative(hazard.position)):effects.fx.create('teargas',toNative(hazard.position),undefined,true)?.play();if(system)this.hazards.set(hazard,system);}
+  const live=new Set(hazards);
+  for(const [hazard,system] of this.hazards)if(!live.has(hazard)){system?.kill();this.hazards.delete(hazard);}
+  for(const hazard of hazards){
+   if(hazard.weapon!==17)continue;
+   const at=toNative(hazard.position);
+   if(this.hazards.has(hazard))this.hazards.get(hazard)?.parent?.set(at,9);
+   else this.hazards.set(hazard,effects.fx.create('teargasAD',[0,0,0],fxTranslation(...at))?.play());
+  }
  }
  /** CVehicle::AddDamagedVehicleParticles and CAutomobile::ProcessCarOnFireAndExplode for every car. */
  private updateCars(cars:Iterable<WorldCar>,dt:number){
@@ -309,7 +316,7 @@ export class WorldFx implements WeaponFxHost {
   effects.weatherParticles(toNative(this.camera.position),toNative(forward),input.rain,input.wind,wind);
  }
   /** Fx_c::Update once per draw with the game time completed since the previous draw. */
-  step(dt:number,cars:Iterable<WorldCar>,hazards:readonly {kind:'flame'|'gas';position:Vec3}[],planes:Iterable<WorldPlane>=[],walkers:readonly WadeWalker[]=[],boats:Iterable<WorldBoat>=[]){
+  step(dt:number,cars:Iterable<WorldCar>,hazards:readonly GasCanister[],planes:Iterable<WorldPlane>=[],walkers:readonly WadeWalker[]=[],boats:Iterable<WorldBoat>=[]){
    const manager=this.manager;if(!manager||!(dt>0))return;
    this.frame++;this.syncHazards(hazards);this.updateCars(cars,dt);this.updateAircraft(planes);this.updateBoats(boats);this.updateWade(walkers,dt);
   if(this.area){this.area.seconds+=dt;if(this.area.seconds>.2){this.area.system.kill();this.area=undefined;}}
@@ -342,6 +349,6 @@ export class WorldFx implements WeaponFxHost {
   }
   /** Fx_c::Render after the camera is placed; `dayNightBalance` is 1 at night. */
  draw(dayNightBalance:number){this.dayNight=dayNightBalance;this.renderer?.update(this.camera,dayNightBalance);}
- snapshot(){return this.manager?{...this.manager.snapshot(),...this.renderer!.snapshot(),cars:[...this.cars.values()].filter(c=>c.overheat||c.fire).length,hazards:this.hazards.size,area:this.area?.system.name??null}:{error:this.error??null,loading:true};}
+ snapshot(){return this.manager?{...this.manager.snapshot(),...this.renderer!.snapshot(),cars:[...this.cars.values()].filter(c=>c.overheat||c.fire).length,hazards:[...this.hazards.values()].filter(Boolean).length,area:this.area?.system.name??null}:{error:this.error??null,loading:true};}
  dispose(){this.disposed=true;this.renderer?.dispose();this.manager?.clear();this.cars.clear();this.hazards.clear();this.fireSystems.clear();for(const state of this.boatDamage.values()){state.fire?.kill();for(const slot of state.propellers)slot.system?.kill();}this.boatDamage.clear();}
 }

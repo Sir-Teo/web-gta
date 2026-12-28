@@ -15,16 +15,18 @@ import {parkingStep} from '../vehicle/nativeParking';
 import {canPedStepOutCar} from '../vehicle/nativeDieInCar';
 import {chaseRoadContinuation,findCoordinateTrafficJoin,findRuralChaseRoute,findTrafficRoute,findTrafficRouteFromPosition,ghostRoadHeight,joinCarWithRoadSystem,resolveTrafficNavigation,trafficApproachLink,trafficJunctionLinks,trafficLinks,trafficSignalApproach,travelLink as travel,type TrafficLink} from './trafficRoute';
 import type {WorldCar} from './WorldCar';
+import type {ScriptRailDriver,WorldTraffic} from './WorldTraffic';
 import {NATIVE_SIREN_MODELS} from '../audio/native/nativeHornInput';
 interface ScriptVehicleBody{readonly car:{body:import('@dimforge/rapier3d-compat').RigidBody}}
 /** What CAutoPilot drives: a car, or a bike, whose rider takes the same pedals (CBike::ProcessControlInputs). */
 export interface ScriptDrivable extends ScriptVehicleBody {
- readonly wrecked:boolean;readonly disposed:boolean;readonly occupied:boolean;readonly missionCar?:boolean;readonly frozen?:boolean;scriptDriven?:boolean;
+ readonly wrecked:boolean;readonly disposed:boolean;readonly occupied:boolean;scriptStatus?:number;restoreDriverStatus?():void;readonly missionCar?:boolean;readonly frozen?:boolean;scriptDriven?:boolean;
  readonly nativeBody:{boundsMin:{x:number;y:number;z:number};boundsMax:{x:number;y:number;z:number}};
  readonly modelId?:number;readonly collisionAge:number;readonly randomSeed:number;readonly trafficOrigin?:boolean;
  readonly lawEnforcer?:boolean;
  readonly partOfConvoy?:boolean;readonly forcedRandomRouteSeed?:number;
  readonly isBike?:boolean;readonly steerAngle?:number;
+ roadSystemReady?:boolean;
  hasBodyContact(other:ScriptVehicleBody):boolean;
  readonly frontBlocked?:boolean;
  reverseClear?(distance:number):boolean;
@@ -38,7 +40,7 @@ export interface ScriptDrivable extends ScriptVehicleBody {
  autopilot?:WorldCar['autopilot'];
  obstructingEntity?:object;
  honkAtPed?:boolean;stoppedForLight?:boolean;
- autopilotFields?:{cruiseSpeed?:number;drivingStyle?:number;stayInSlowLane?:number;stayInFastLane?:number};
+ autopilotFields?:{cruiseSpeed?:number;drivingStyle?:number;stayInSlowLane?:number;stayInFastLane?:number;cantGoAgainstTraffic?:number};
 }
 
 /* CCarAI's coordinate missions for the cars a script drives (TASK_CAR_DRIVE_TO_COORD's CTaskComplexDriveToPoint).
@@ -68,7 +70,7 @@ export type EscortSide='left'|'right'|'rear'|'front';
 export const escortSide=(mission:number):EscortSide|undefined=>(['left','right','rear','front'] as const)[mission>=65?mission-65:mission-29];
 /** The kinds that follow the road toward a goal (SteerAICarWithPhysicsFollowPath), a moving one for the FARAWAY missions. */
 const ROAD_KINDS:ReadonlySet<ScriptCarMissionKind>=new Set(['gotoCoords','gotoCoordsAccurate','gotoCoordsRacing','ramPlayerFar','blockPlayerFar','ramCarFar','blockCarFar','escortFar','driveByFar','followCarFar','killPedFar']);
-const RACING_PATH_NODES=8;
+const COORDINATE_PATH_NODES=8;
 const RACING_LOOKAHEAD_LINKS=5;
 function racingLink(link:TrafficLink,navigation=link.navigation):RacingLink{
  const {sameLanes,oppositeLanes,width}=navigation;
@@ -167,7 +169,10 @@ export const DRIVINGSTYLE={stopForCars:0,slowDownForCars:1,avoidCars:2,ploughThr
 /** CCarCtrl::CreateCarForScript's cruise speed. */
 export const CREATED_CRUISE_SPEED=13;
 
+function roadCar(car:ScriptDrivable):car is WorldCar{return car.roadSystemReady!==undefined;}
 interface Mission{
+ releasedDriver?:boolean;
+ rail?:ScriptRailDriver&{limit?:Mission['roadControl']};
  bicycleEscort?:BicycleEscort;
  kind:ScriptCarMissionKind;
  /** m_vecDestinationCoors, renderer space. */
@@ -209,7 +214,7 @@ function deferRoadApproach(m:Mission){
  return COAST;
 }
 export interface CoordinateDriveTaskOptions{throughPoint?:boolean;mode:number;cruise:number;style:number;driverSeated?:()=>boolean;targetBlocked?:(goal:Mission['goal'])=>boolean}
-export interface ScriptCarTaskHandle{running():boolean;cancel():void}
+export interface ScriptCarTaskHandle{running():boolean;cancel():void;readonly superseded?:boolean}
 type CoordinateDriveTask=Omit<CoordinateDriveTaskOptions,'cruise'>&{
  goal:Mission['goal'];cruiseByte:number;original:Pick<Mission,'kind'|'cruise'|'style'>;
 };
@@ -260,7 +265,7 @@ export class ScriptCarMissions{
  }
 
  private missions=new Map<ScriptDrivable,Mission>();
- private seatTasks=new WeakMap<ScriptDrivable,ScriptCarTaskHandle>();
+ private seatTasks=new WeakMap<ScriptDrivable,ScriptCarTaskHandle&{replace():void}>();
  private coordinateTasks=new WeakMap<ScriptDrivable,CoordinateDriveTask>();
  private playerHandoffs=new WeakSet<ScriptDrivable>();
  private statusDriver?:ScriptDrivable;
@@ -276,6 +281,7 @@ export class ScriptCarMissions{
  readonly roadStandoff=new RoadTrafficStandoff();
  private trafficSample?:{views:RoadView[];byVehicle:Map<object,RoadView>};
  roadHazards?:()=>RoadTrafficHazards;
+ railController?:()=>Pick<WorldTraffic,'stepScriptRails'>|undefined;
  weaveTraffic?:()=>WeaveTraffic;
  onParked?:(car:ScriptDrivable)=>void;
  constructor(private paths:()=>Paths|undefined,private random:()=>number=Math.random){}
@@ -305,7 +311,9 @@ export class ScriptCarMissions{
    this.seatTasks.delete(car);
    if(handBack&&this.statusDriver!==car&&!car.disposed)this.releasePlayerCar(car);
   };
-  const owner:ScriptCarTaskHandle={
+  const owner={
+   superseded:false,
+   replace:()=>{owner.superseded=true;owner.cancel();},
    running:()=>{
     if(this.seatTasks.get(car)!==owner)return false;
     if(task.running())return true;
@@ -322,7 +330,7 @@ export class ScriptCarMissions{
  /** FARLIE4 gives a passenger the escort task. As for a coordinate drive,
   * CTaskComplexCarDrive restores the three autopilot fields on cancellation. */
  startMissionTask(car:ScriptDrivable,o:{mission:number;target?:ScriptDrivable;cruise:number;style:number}):ScriptCarTaskHandle|undefined{
-  this.seatTasks.get(car)?.cancel();
+  this.seatTasks.get(car)?.replace();
   const previous=this.missions.get(car)??this.idle(car);
   const original={kind:previous.kind,cruise:previous.cruise,style:previous.style};
   if(!this.carMission(car,o))return;
@@ -373,12 +381,18 @@ export class ScriptCarMissions{
  }
  /** Whether the car's autopilot has a mission, independent of the driver task. */
  driving(car:ScriptDrivable){const m=this.missions.get(car);return !!m&&m.kind!=='none';}
+ /** A borrowed car retains its street ownership while a script controls
+  * the drive and while its driver slows down to get out. */
+ driverSlowing?:(car:ScriptDrivable)=>boolean;
+ hasScriptDriver(car:ScriptDrivable){
+  return this.coordinateTasks.has(car)||this.missions.has(car)&&this.driverSlowing?.(car)===true;
+ }
  /** Keep the streamed driving surface through the gap between the planar
   * autopilot stop and the driver's 3D arrival. Otherwise the next frame
   * can switch to a road underneath a bridge or the carrier deck. */
  needsRoadSupport(car:ScriptDrivable){
   const kind=this.mission(car);
-  return kind!==undefined&&kind!=='recordedPath'&&(kind!=='none'||this.coordinateTasks.has(car));
+  return kind!==undefined&&kind!=='recordedPath'&&(kind!=='none'||this.hasScriptDriver(car));
  }
  hasActiveParking(){
   for(const [car,m] of this.missions)if(m.kind==='parkPerpendicular'&&!car.disposed)return true;
@@ -387,6 +401,12 @@ export class ScriptCarMissions{
  carTaskRunning(car:ScriptDrivable){return this.coordinateTasks.has(car)||this.driving(car)||this.inTempAction(car);}
  /** Whether a temporary action still runs on the car (TASK_CAR_TEMP_ACTION's CTaskSimpleCarDrive). */
  inTempAction(car:ScriptDrivable){return !!this.missions.get(car)?.temp;}
+ /** A ped task on CJ also borrows the wheel. SET_CAR_TEMP_ACTION alone
+  * just overlays the existing mission without changing its owner. */
+ startPlayerTempTask(car:ScriptDrivable,action:number,seconds:number){
+  this.seatTasks.get(car)?.replace();
+  return this.ownDrive(car,this.tempAction(car,action,seconds));
+ }
  /** TASK_CAR_TEMP_ACTION: CAutoPilot::SetTempAction for the task's time, over whatever mission the car has. */
  tempAction(car:ScriptDrivable,action:number,seconds:number):ScriptCarTaskHandle{
   const m=this.missions.get(car)??this.idle(car);
@@ -401,6 +421,18 @@ export class ScriptCarMissions{
   const paths=this.paths();
   if(paths)m.link=this.joinRoad(paths,car);
   return m;
+ }
+ /** CleanUpThisPed (423e7c–eac) joins the road and sets MISSION_CRUISE.
+  * This is independent of vehicle ownership and does not start the engine. */
+ releaseDriver(car:ScriptDrivable){
+  const previous=this.missions.get(car),settings=this.autopilotSettings(car);
+  this.seatTasks.get(car)?.replace();
+  this.coordinateTasks.delete(car);
+  const m:Mission={...this.idle(car,previous?.straightLineDistance),kind:'cruise',
+   releasedDriver:true,cruise:settings?.cruiseSpeed??CREATED_CRUISE_SPEED,style:settings?.drivingStyle??0,temp:previous?.temp};
+  this.activate(car,m);
+  const paths=this.paths();
+  if(paths)m.link=this.joinRoad(paths,car);
  }
  /** The seated first subtask of CTaskComplexFleeAnyMeans. */
  fleeByCar(car:ScriptDrivable,responseActive:()=>boolean){
@@ -442,7 +474,7 @@ export class ScriptCarMissions{
   * GetCarToGoToCoorsRacing (TASK_CAR_DRIVE_TO_COORD's mode 3) sets it 'always'; CAR_GOTO_COORDINATES_RACING (iOS
   * 0x1001f23f0) goes STRAIGHTLINE when JoinCarWithRoadSystemGotoCoors finds no road route ('orStraight'). */
  gotoCoords(car:ScriptDrivable,goal:{x:number;y:number;z:number},o:{accurate?:boolean;straight?:boolean;racing?:'always'|'orStraight';cruise:number;style:number;straightLineDistance?:number}){
-  const existing=this.missions.get(car),road=!o.straight||o.racing?this.coordinateRoad(car,goal,undefined,!!o.racing):undefined;
+  const existing=this.missions.get(car),road=!o.straight||o.racing?this.coordinateRoad(car,goal,undefined,o.racing?'racing':'ordinary'):undefined;
   const kind:ScriptCarMissionKind=o.racing?(o.racing==='orStraight'&&!road?.found?'gotoCoordsStraight':'gotoCoordsRacing')
    :road?.found?(o.accurate?'gotoCoordsAccurate':'gotoCoords'):(o.accurate?'gotoCoordsStraightAccurate':'gotoCoordsStraight');
   const route=road?.route??existing?.route??[];
@@ -463,13 +495,16 @@ export class ScriptCarMissions{
   return this.gotoCoords(car,goal,{...o,cruise:m?.cruise||o.cruise});
  }
  startCoordinateTask(car:ScriptDrivable,goal:Mission['goal'],o:CoordinateDriveTaskOptions):ScriptCarTaskHandle{
-  this.seatTasks.get(car)?.cancel();
-  const m=this.missions.get(car)??this.idle(car),cruiseByte=o.cruise&255;
+  this.seatTasks.get(car)?.replace();
+  // ARM64 0x63e354–364 and 0x63e420–434 use FCVTZU and cap the
+  // unsigned result at 255. Only a positive speed replaces a live cruise.
+  const speed=Math.fround(o.cruise),cruiseByte=Math.min(255,Math.max(0,speed))|0;
+  const m=this.missions.get(car)??this.idle(car);
   // Parking switched the engine off. A new driving task can move the parked car again.
   if(m.parked&&car.engineRunning===false&&!car.engineBroken&&!car.wrecked)car.engineRunning=true;
   const task:CoordinateDriveTask={throughPoint:o.throughPoint,mode:o.mode,style:o.style,driverSeated:o.driverSeated,targetBlocked:o.targetBlocked,goal:{...goal},cruiseByte,
    original:{kind:m.kind,cruise:m.cruise,style:m.style}};
-  if(o.cruise>0)m.cruise=cruiseByte;
+  if(speed>0)m.cruise=cruiseByte;
   m.style=o.style;
   this.activate(car,m);
   this.coordinateTasks.set(car,task);
@@ -484,19 +519,27 @@ export class ScriptCarMissions{
   if(m&&!car.disposed){this.clearParking(car,m);Object.assign(m,task.original);}
   return true;
  }
+ /** 63e3e0–414. Both SCM forms supply radius -1. The alternate
+  * arrival test needs mission 0 and a strict 3D distance under 3. */
+ private coordinateFinished(m:Mission,task:CoordinateDriveTask,p:Mission['goal']){
+  const {goal}=task;
+  if(task.driverSeated?.()===false||
+   m.kind==='none'&&Math.hypot(goal.x-p.x,goal.y-p.y,goal.z-p.z)<3)return true;
+  // The recurring Drive refills a zero cruise byte before testing the target.
+  m.cruise=(m.cruise&255)||task.cruiseByte;
+  return task.targetBlocked?.(goal)===true;
+ }
  /** CTaskComplexDriveToPoint::Drive, and the per-mode CCarAI helpers it calls with setCruiseSpeed=false. */
  private updateCoordinateTask(car:ScriptDrivable,m:Mission,p:Mission['goal']){
   const task=this.coordinateTasks.get(car);if(!task)return m;
-  if(task.driverSeated?.()===false){this.finishCoordinateTask(car);return m;}
   const {goal,mode,style}=task;
   // GetCarToGoToCoors (iOS 0x10018bad8) accepts parking as an active mission.
   // Once the bay is reached, the queued leave task takes over after braking.
-  if(m.parking?.phase==='stopping'||mode===0&&m.kind==='parkPerpendicular')return m;
-  // Both SCM drive-to-point forms use radius -1. Their arrival gate uses 3D distance, not UpdateCarAI's XY stop.
-  if(m.kind==='none'&&Math.hypot(goal.x-p.x,goal.y-p.y,goal.z-p.z)<3){this.finishCoordinateTask(car);return m;}
-  // The recurring Drive refills a zero byte even when the supplied speed was nonpositive at setup.
-  m.cruise=(m.cruise&255)||task.cruiseByte;
-  if(task.targetBlocked?.(goal)){this.finishCoordinateTask(car);return m;}
+  if(m.parking?.phase==='stopping'||mode===0&&m.kind==='parkPerpendicular'){
+   if(task.driverSeated?.()===false)this.finishCoordinateTask(car);
+   return m;
+  }
+  if(this.coordinateFinished(m,task,p)){this.finishCoordinateTask(car);return m;}
   const accurate=m.kind==='gotoCoordsAccurate'||m.kind==='gotoCoordsStraightAccurate';
   const straight=m.kind==='gotoCoordsStraight';
   const far=(threshold:number)=>Math.abs(goal.x-m.goal.x)>threshold||Math.abs(goal.z-m.goal.z)>threshold;
@@ -506,6 +549,9 @@ export class ScriptCarMissions{
    return m;
   }
   if(mode!==0&&mode!==1&&mode!==2&&mode!==3)return m;
+  // The CCarAI helpers write PHYSICS on route initialization. A
+  // passenger can order an empty car forward without changing seats.
+  if(!car.occupied&&car.scriptStatus!==undefined)car.scriptStatus=3;
   return this.gotoCoords(car,goal,{cruise:m.cruise,style,accurate:mode===1,straight:mode===2,racing:mode===3?'always':undefined});
  }
  /** SET_CAR_STRAIGHT_LINE_DISTANCE: m_nStraightLineDistance (a byte). */
@@ -513,6 +559,13 @@ export class ScriptCarMissions{
  /** Only the autopilot mission clears here. A seated coordinate task can dispatch it again. */
  clear(car:ScriptDrivable){const m=this.missions.get(car);if(m){this.clearParking(car,m);m.kind='none';m.occupantResponse=undefined;}}
  cancelCarTask(car:ScriptDrivable){if(!this.finishCoordinateTask(car))this.clear(car);}
+ /** 3cfe30. The script and traffic controllers use separate clocks. */
+ switchToRealPhysics(car:ScriptDrivable){
+  const m=this.missions.get(car);if(!m)return;
+  m.temp=undefined;m.rail=undefined;
+  const jam=m.jam??=newCarAIJamState(this.gameTimeMs);
+  jam.timeToStartMission=(this.gameTimeMs+2000)>>>0;jam.timeSwitchedToRealPhysics=this.gameTimeMs;
+ }
  /** SET_CAR_STATUS can transfer the wheel independently of a ped task.
   * CASINO2 sets STATUS_PHYSICS before SET_CAR_TEMP_ACTION on CJ's car. */
  setPlayerCarStatus(car:ScriptDrivable,status:number){
@@ -522,13 +575,17 @@ export class ScriptCarMissions{
    this.playerHandoffs.delete(car);
    this.statusDriver=car;
    car.scriptDriven=true;
-  }else if(status===0&&this.statusDriver===car)this.releasePlayerStatus();
+  }else if(status===0){
+   if(this.statusDriver===car)this.releasePlayerStatus();
+   else if(car.scriptDriven)this.releasePlayerCar(car);
+  }else if(this.statusDriver===car){this.statusDriver=undefined;car.scriptDriven=false;}
  }
  /** A status takeover has no ped task to cancel when CJ exits or the mission ends. */
  releasePlayerStatus(){
   const car=this.statusDriver;
   if(!car)return;
   const m=this.missions.get(car);if(m)m.temp=undefined;
+  car.restoreDriverStatus?.();
   this.releasePlayerCar(car);
  }
  /** The restored autopilot can keep its fields without driving while CJ has the controls. */
@@ -593,21 +650,23 @@ export class ScriptCarMissions{
   if(paths.hasArea?.(position.x,position.z)===false)return undefined;
   return joinCarWithRoadSystem(paths.areas,toNative(position),this.forward(car));
  }
- private coordinateRoad(car:ScriptDrivable,goal:Mission['goal'],fallback?:TrafficLink,racing=false):{found:boolean;link?:TrafficLink;route:TrafficLink[]}{
+ private coordinateRoad(car:ScriptDrivable,goal:Mission['goal'],fallback?:TrafficLink,mode:'ordinary'|'racing'|'pursuit'='ordinary'):{found:boolean;link?:TrafficLink;route:TrafficLink[]}{
   const paths=this.paths();if(!paths)return {found:false,link:fallback,route:[]};
   const at=car.car.body.translation();
   if(paths.hasArea?.(at.x,at.z)===false)return {found:false,link:fallback,route:[]};
-  const position=toNative(at),entry=findCoordinateTrafficJoin(paths.areas,position,toNative(goal),racing?RACING_PATH_NODES-1:undefined);
+  // Pursuits have their own refresh schedule after this initial join.
+  const position=toNative(at),maxLinks=mode==='pursuit'?Infinity:COORDINATE_PATH_NODES-1;
+  const entry=findCoordinateTrafficJoin(paths.areas,position,toNative(goal),maxLinks,car.autopilotFields?.cantGoAgainstTraffic===1);
   if(entry)return {found:true,...entry};
   const link=fallback??joinCarWithRoadSystem(paths.areas,position,this.forward(car));
   // JoinCarWithRoadSystem keeps a current and next navigation link even when the racing path buffer is empty.
-  if(racing&&link)return {found:false,link:trafficApproachLink(paths.areas,link,position),route:[link]};
+  if(mode==='racing'&&link)return {found:false,link:trafficApproachLink(paths.areas,link,position),route:[link]};
   return {found:false,link,route:[]};
  }
  /** JoinCarWithRoadSystemGotoCoors (iOS 0x10019838c) installs the approach from the car's current position.
   * A route rejected by RemoveBadStartNode leaves the close mission active and falls back to its local road link. */
  private rejoinPursuitRoad(car:ScriptDrivable,m:Mission,goal:Mission['goal'],kind:ScriptCarMissionKind){
-  const {found,link,route}=this.coordinateRoad(car,goal);
+  const {found,link,route}=this.coordinateRoad(car,goal,undefined,'pursuit');
   m.link=link;m.route=route;m.previousLink=m.cruiseNext=undefined;m.lane=m.nextLane=0;
   if(!found)return;
   m.kind=kind;m.joinedAt=m.routeAt=this.seconds;m.routeGoal={...goal};
@@ -638,7 +697,7 @@ export class ScriptCarMissions{
   }
   m.lane=m.nextLane=0;m.cruiseNext=m.previousLink=undefined;
   if(m.kind.startsWith('gotoCoords')){
-   const {link,route}=this.coordinateRoad(car,m.goal,undefined,m.kind==='gotoCoordsRacing');
+   const {link,route}=this.coordinateRoad(car,m.goal,undefined,m.kind==='gotoCoordsRacing'?'racing':'ordinary');
    m.link=link;m.route=route;return;
   }
   m.link=this.joinRoad(paths,car,position);
@@ -649,6 +708,22 @@ export class ScriptCarMissions{
   if(planned||m.kind.startsWith('gotoCoords'))return planned;
   if(m.cruiseNext?.from!==link.to)m.cruiseNext=chaseRoadContinuation(areas,link,position,goal);
   return m.cruiseNext;
+ }
+ private consumeRoadLink(car:ScriptDrivable,m:Mission,link:TrafficLink){
+  if(m.route[0]!==link)return;
+  m.route.shift();
+  // PickNextNodeToFollowPath (0x3d21b8, 0x3d22ec–37c) takes the next eight nodes only
+  // when the old buffer empties. A script can change direction policy between searches.
+  if(m.route.length||m.kind!=='gotoCoords'&&m.kind!=='gotoCoordsAccurate')return;
+  const areas=this.paths()?.areas;if(!areas)return;
+  const {area,node}=link.to.address,origin=areas.get(area)?.nodes[node];
+  // Streaming can replace the node object while this link is buffered.
+  // Rebind its endpoint so the next link joins it. If the area is absent,
+  // let straight steering rejoin later instead of splicing in a nearby road.
+  if(!origin)return;
+  link.to=origin;
+  m.route=findTrafficRouteFromPosition(areas,toNative(car.car.body.translation()),toNative(m.goal),
+   COORDINATE_PATH_NODES-1,origin,car.autopilotFields?.cantGoAgainstTraffic===1)??[];
  }
  /** The physics driver can leave its road at a node decision (iOS 0x10019a8d0). Ghost cars still travel by links. */
  private selectRuralPursuitRoad(m:Mission,areas:Paths['areas'],state:FollowPathCar){
@@ -753,7 +828,7 @@ export class ScriptCarMissions{
   * worked out again for the missions that drive to a point or at the player. */
  rejoinRoads(car:ScriptDrivable){
   const m=this.missions.get(car);if(!m)return;
-  m.link=m.previousLink=undefined;m.cruiseNext=undefined;m.route=[];m.waitingForApproach=undefined;
+  m.link=m.previousLink=undefined;m.cruiseNext=undefined;m.route=[];m.waitingForApproach=undefined;m.rail=undefined;
   if(m.kind!=='cruise'&&ROAD_KINDS.has(m.kind))this.route(car,m);
  }
  /** CAutoPilot's m_startingRouteNode and m_currentAddress for a car on a mission: the ends of the link it drives. */
@@ -797,8 +872,20 @@ export class ScriptCarMissions{
    }
    if(car.needsGhostRoad)car.scriptGhostRoad=undefined;
    current.roadControl=undefined;
+   // SIMPLE uses UpdateCarOnRails and does not dispatch the physics pedals.
+   if(car.scriptStatus===2&&roadCar(car)){
+    this.simpleCruise(car,current,dt,signalMs,previousMs,paths);
+    continue;
+   }
+   current.rail=undefined;
    if(current.parked&&!car.occupied&&!car.wrecked){car.autopilot=undefined;continue;}
-   if(!car.wrecked&&this.playerHandoffs.has(car))continue;
+   if(!car.wrecked&&this.playerHandoffs.has(car)){
+    // DOC2 gives the car back to CJ without flushing DriveToPoint. Its
+    // completion checks still run, but no AI pedals or route updates do.
+    const task=this.coordinateTasks.get(car);
+    if(task&&this.coordinateFinished(current,task,car.car.body.translation()))this.finishCoordinateTask(car);
+    continue;
+   }
    // A driving task or SET_CAR_STATUS can give the autopilot the player's car.
    if(car.wrecked||car.occupied&&!car.scriptDriven){
     this.finishCoordinateTask(car);
@@ -837,7 +924,7 @@ export class ScriptCarMissions{
    const approaching=m.kind==='none'&&this.coordinateTasks.has(car);
    const remote=this.needsRoadSupport(car)&&car.needsGhostRoad?.()===true;
    // A straight drive may be within its switch distance before its spawn area finishes loading.
-   if(remote&&!m.link&&(approaching||m.kind==='gotoCoordsStraight'||m.kind==='gotoCoordsStraightAccurate')&&paths){
+   if(remote&&!m.link&&(m.kind==='none'||m.kind==='gotoCoordsStraight'||m.kind==='gotoCoordsStraightAccurate')&&paths){
     m.link=this.joinRoad(paths,car);
    }
    const ghost=remote&&!!m.link;
@@ -955,7 +1042,7 @@ export class ScriptCarMissions{
   car.car.body.setLinvel({x:0,y:0,z:0},true);car.car.body.setAngvel({x:0,y:0,z:0},true);
   this.trafficSample=undefined;
   m.jammed=0;m.jam=newCarAIJamState(this.gameTimeMs);
-  if(m.route[0]===next){m.route.shift();m.link=next;}
+  if(m.route[0]===next){this.consumeRoadLink(car,m,next);m.link=next;}
   m.previousLink=undefined;
   this.unstuck++;
   return true;
@@ -1010,16 +1097,104 @@ export class ScriptCarMissions{
    return Math.max(speed,Math.fround(curSpeed*Math.fround(.2)));
   }).speed;
  }
+ private pickCruiseLink(car:ScriptDrivable,m:Mission,paths:Paths,from:TrafficLink,advanced=false){
+  const seededRandom=forcedCarRouteRandom(car.forcedRandomRouteSeed);
+  const onFrom=pathDirection(from.from.address,from.to.address,from.navigation);
+  const candidates=trafficJunctionLinks(paths.areas,from.to).map((link):NextCandidate<TrafficLink>|undefined=>{
+   if(!link)return;
+   const l=pathDirection(link.from.address,link.to.address,link.navigation);
+   return {value:link,node:{x:link.to.position[0],y:link.to.position[1]},uTurn:link.to.address.area===from.from.address.area&&link.to.address.node===from.from.address.node,
+    deadEnd:link.to.deadEnd,switchedOff:link.to.switchedOff,water:link.to.water,dontWander:link.to.dontWander,behaviour:link.to.behaviour,lanes:l.lanes,oppositeLanes:l.reverseLanes};});
+  const pick=pickNextNodeRandomly({previous:{x:from.from.position[0],y:from.from.position[1]},current:{x:from.to.position[0],y:from.to.position[1]},candidates,
+   lanesOnCurrent:onFrom.lanes,onOneWayRoad:onFrom.reverseLanes===0,nextLane:m.nextLane,junction:from.to,previousSwitchedOff:from.from.switchedOff,
+   vehicle:{tryNotToTurn:car.modelId!==undefined&&TRY_NOT_TO_TURN_MODELS.has(car.modelId),missionCruiser:!m.releasedDriver,onRails:!!m.rail,boundsMax:car.nativeBody.boundsMax},random:count=>Math.floor(this.random()*count),seededRandom});
+  const chosen=pick.choice?.value;
+  if(m.rail&&pick.uTurn&&chosen){
+   car.scriptStatus=3;this.switchToRealPhysics(car);
+  }
+  if(advanced&&chosen){
+   const random=()=>Math.floor(this.random()*0x8000);
+   const change=laneChangeCountdown(m.laneCountdown??=initialLaneChangeCountdown(random),chosen.length,seededRandom??random);m.laneCountdown=change.countdown;
+   m.nextLane=nextLaneOnLink(m.lane,pathDirection(chosen.from.address,chosen.to.address,chosen.navigation).lanes,change.change,change.right,car.autopilotFields?.stayInSlowLane===1,car.autopilotFields?.stayInFastLane===1);
+  }
+  if(chosen?.to.behaviour===10)m.temp={action:TEMPACT.wait,until:this.seconds+10};
+  return chosen;
+ }
+ /** UpdateCarOnRails (3cda4c). The approach and the staged link must
+  * both be loaded. A road join alone cannot release the creation hold. */
+ private simpleCruise(car:WorldCar,m:Mission,dt:number,now:number,previous:number,paths?:Paths){
+  if(m.kind!=='cruise'||car.occupied||car.frozen||car.waitingForCollision||car.onTrafficRails?.())return;
+  const v=car.body.linvel();
+  if(!car.holdForEntry&&this.recoverJam(car,m,{x:v.x/50,y:-v.z/50},now,previous)){
+   // UpdateCarAI writes its recovery action before assigning status
+   // 3 (3c5f84–d4). The contact switch would erase the new reverse.
+   m.rail=undefined;car.scriptStatus=3;return;
+  }
+  const controller=this.railController?.();
+  if(!controller||!paths||!car.roadSystemReady)return;
+  const p=car.body.translation(),position=toNative(p);
+  let d=m.rail;
+  if(!d){
+   const next=m.link??this.joinRoad(paths,car,p);
+   if(!next)return;
+   const current=m.cruiseNext?next:trafficApproachLink(paths.areas,next,position);
+   d=m.rail={car,current,next:m.cruiseNext??next,currentLane:m.lane,nextLane:m.nextLane};
+   m.link=current;m.cruiseNext=d.next;
+  }
+  const {areas}=paths;
+  if(!d.next||!areas.has(d.next.from.address.area)||!areas.has(d.next.to.address.area)||
+     !resolveTrafficNavigation(areas,d.current)||!resolveTrafficNavigation(areas,d.next)){
+   car.roadSystemReady=false;return;
+  }
+  m.speedMult=stepRoadSpeedMultiplier(m.speedMult??1,m.speedCode??0,dt);
+  const temp=m.temp;
+  const hold=temp?.action===TEMPACT.wait||temp?.action===TEMPACT.brake||temp?.action===12;
+  if(hold&&temp.action!==12&&this.seconds>temp.until){
+   m.temp=undefined;m.jam=newCarAIJamState(now);
+  }
+  if(!d.limit||((this.frame+car.randomSeed)&3)===0){
+   const current=trafficSignalApproach(areas,d.current),next=trafficSignalApproach(areas,d.next);
+   const light=nativeShouldStopForLight({position:[p.x,-p.z],appearance:'car',physicsStatus:false,current,next},now);
+   const bridge=nativeShouldStopForBridge(current?.navigation,next?.navigation);
+   const cruise=Math.fround(m.cruise*m.speedMult);
+   let speed=light||bridge?0:cruise;
+   if(speed>0&&m.style!==DRIVINGSTYLE.avoidCars){
+    speed=this.vehicleSpeedLimit(car,m,now,speed);
+    const hazards=this.roadHazards?.();
+    if(hazards){
+     const q=car.body.rotation(),bounds=car.nativeBody.boundsMax;
+     const view={position,forward:this.forward3(car),right:toNative(new Vector3(1,0,0).applyQuaternion(new Quaternion(q.x,q.y,q.z,q.w))),
+      moveSpeed:{x:v.x/50,y:-v.z/50,z:v.y/50},front:bounds.y,halfWidth:bounds.x};
+     const peds=slowCarDownForPeds(view,hazards.peds,speed,cruise);
+     car.honkAtPed=peds.honk;
+     if(peds.action&&!hold)m.temp={action:TEMPACT[peds.action],until:this.seconds+4};
+     speed=slowCarDownForBarriers(view,hazards.barriers,peds.speed,cruise);
+    }
+   }
+   d.limit={signalMs:now,light,bridge,trafficSpeed:speed};
+  }
+  m.roadControl=d.limit;
+  const stop=d.limit.light||d.limit.bridge;
+  car.stoppedForLight=stop;
+  if(stop&&m.jam)m.jam.timeToStartMission=now;
+  controller.stepScriptRails(d,now,dt,d.limit.trafficSpeed,stop,driver=>{
+   m.previousLink=driver.previous;m.link=driver.current;m.lane=driver.currentLane;
+   m.speedCode=nodeSpeedCode(driver.current.from.flags);
+   driver.next=m.cruiseNext=this.pickCruiseLink(car,m,paths,driver.current,true);
+   driver.nextLane=m.nextLane;
+  },hold||car.holdForEntry);
+ }
  private recoverJam(car:ScriptDrivable,m:Mission,moveSpeed:{x:number;y:number},now:number,previousNow:number){
   const clock=m.jam??=newCarAIJamState(now),cruising=m.kind==='cruise';
   const recovery=carAIJam(clock,{now,previousNow,moveSpeed,collisionAgeMs:car.collisionAge*1000,
-   seed:car.randomSeed,style:m.style,createdBy:car.missionCar!==false?2:car.trafficOrigin?1:3,
+   seed:car.randomSeed,style:m.style,createdBy:car.missionCar!==false?2:car.trafficOrigin||m.releasedDriver?1:3,
    shortRecoveryAllowed:m.cruise>0&&!JAM_EXEMPT_MISSIONS.has(m.kind),cruising,tempAction:!!m.temp,
    bridgeStop:cruising&&nativeShouldStopForBridge(m.link?.navigation,m.cruiseNext?.navigation)});
   if(!recovery)return;
   if(recovery.avoidCars)m.style=DRIVINGSTYLE.avoidCars;
   m.temp={action:TEMPACT[recovery.action],until:this.seconds+recovery.ms/1000,recoveryMode:clock.recoveryMode};
   if(recovery.horn)car.playCarHorn?.();
+  return true;
  }
  private drive(car:ScriptDrivable,m:Mission,p:Mission['goal'],dt:number,signalMs:number,previousMs:number,ghost:boolean,retry:boolean):WorldCar['autopilot']{
   // SteerAICarWithPhysics clears the old reference before dispatching the mission (iOS 0x100198534).
@@ -1160,33 +1335,13 @@ export class ScriptCarMissions{
    // the candidates: a car that joined the road system on one (Grove Street's) found no link at all from its end.
    // (Filtering the way back out and drawing from the rest left a car at a dead end with nothing, circling the end
    // of its last link: an ambulance wandering off from Grove Street's turning circle ran down the people there.)
-   let seededRandom:ReturnType<typeof forcedCarRouteRandom>;
-   const pick=(from:TrafficLink)=>{
-    seededRandom=forcedCarRouteRandom(car.forcedRandomRouteSeed);
-    const onFrom=pathDirection(from.from.address,from.to.address,from.navigation);
-    const candidates=trafficJunctionLinks(paths.areas,from.to).map((link):NextCandidate<TrafficLink>|undefined=>{
-     if(!link)return;
-     const l=pathDirection(link.from.address,link.to.address,link.navigation);
-     return {value:link,node:{x:link.to.position[0],y:link.to.position[1]},uTurn:link.to.address.area===from.from.address.area&&link.to.address.node===from.from.address.node,
-      deadEnd:link.to.deadEnd,switchedOff:link.to.switchedOff,water:link.to.water,dontWander:link.to.dontWander,behaviour:link.to.behaviour,lanes:l.lanes,oppositeLanes:l.reverseLanes};});
-    const chosen=pickNextNodeRandomly({previous:{x:from.from.position[0],y:from.from.position[1]},current:{x:from.to.position[0],y:from.to.position[1]},candidates,
-     lanesOnCurrent:onFrom.lanes,onOneWayRoad:onFrom.reverseLanes===0,nextLane:m.nextLane,junction:from.to,previousSwitchedOff:from.from.switchedOff,
-     vehicle:{tryNotToTurn:car.modelId!==undefined&&TRY_NOT_TO_TURN_MODELS.has(car.modelId),missionCruiser:true,boundsMax:car.nativeBody.boundsMax},random:count=>Math.floor(this.random()*count),seededRandom}).choice?.value;
-    // A type-10 node ahead holds any car 10 s (TEMPACT_WAIT); a type-9 junction's 4.5 s is for random cars only.
-    if(chosen?.to.behaviour===10)m.temp={action:TEMPACT.wait,until:this.seconds+10};
-    return chosen;
-   };
-   if(!m.cruiseNext||m.cruiseNext.from!==link.to)m.cruiseNext=pick(link);
+   if(!m.cruiseNext||m.cruiseNext.from!==link.to)m.cruiseNext=this.pickCruiseLink(car,m,paths,link);
    let next=m.cruiseNext;
    if(next&&shouldPickNextNode(state,travel(link),m.lane,travel(next),m.nextLane)){
     advanced=true;
     m.speedCode=nodeSpeedCode(link.to.flags);
-    m.previousLink=link;m.link=next;m.lane=m.nextLane;m.cruiseNext=pick(next);next=m.cruiseNext;
-    if(next){
-     const random=()=>Math.floor(this.random()*0x8000);
-     const change=laneChangeCountdown(m.laneCountdown??=initialLaneChangeCountdown(random),next.length,seededRandom??random);m.laneCountdown=change.countdown;
-     m.nextLane=nextLaneOnLink(m.lane,pathDirection(next.from.address,next.to.address,next.navigation).lanes,change.change,change.right,car.autopilotFields?.stayInSlowLane===1,car.autopilotFields?.stayInFastLane===1);
-    }
+    m.previousLink=link;m.link=next;m.lane=m.nextLane;
+    next=m.cruiseNext=this.pickCruiseLink(car,m,paths,next,true);
    }
    const at=m.link;
    if(next&&at)pedals=follow(at,next);
@@ -1195,7 +1350,7 @@ export class ScriptCarMissions{
   if(racing){
    // A task may select racing before its path has streamed in.
    if(!m.route[0]&&areas&&this.frame%8===0){
-    const road=this.coordinateRoad(car,m.goal,m.link,true);
+    const road=this.coordinateRoad(car,m.goal,m.link,'racing');
     if(road.link&&road.route.length){m.link=road.link;m.route=road.route;}
    }
    const link=m.link,next=m.route[0];
@@ -1210,7 +1365,7 @@ export class ScriptCarMissions{
     let tail=m.route.slice(1);
     if(m.route.length<5){
      const address=next.to.address,origin=areas.get(address.area)?.nodes[address.node];
-     const refill=findTrafficRouteFromPosition(areas,state.position,toNative(m.goal),RACING_PATH_NODES-1,origin);
+     const refill=findTrafficRouteFromPosition(areas,state.position,toNative(m.goal),COORDINATE_PATH_NODES-1,origin,car.autopilotFields?.cantGoAgainstTraffic===1);
      if(!refill?.length)tail=[];
      else if(refill[0].to===origin)tail=refill.slice(1);
      else if(refill[0].from===origin)tail=refill;
@@ -1237,7 +1392,7 @@ export class ScriptCarMissions{
    if(next&&next.from===link.to&&(advanceRuralRoute||shouldPickNextNode(state,travel(link,navigation),m.lane,travel(next),m.nextLane))){
     advanced=true;
     m.speedCode=nodeSpeedCode(link.to.flags);
-    if(m.route[0]===next)m.route.shift();
+    this.consumeRoadLink(car,m,next);
     m.previousLink=link;m.link=link=next;m.lane=m.nextLane;
     navigation=link.navigation;
     next=this.nextRoadLink(m,paths.areas,link,state.position,goal);

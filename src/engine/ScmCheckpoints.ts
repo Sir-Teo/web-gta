@@ -56,7 +56,11 @@ export class ScmCheckpoints {
   this.slots[index]=undefined;
  }
  /** SET_CHECKPOINT_COORDS: CCheckpoints::UpdatePos for the handle's checkpoint. */
- setCoords(handle:number,position:{x:number;y:number;z:number}){if(this.at(handle))this.markers.updatePos(handle,[position.x,position.y,position.z]);}
+ setCoords(handle:number,position:{x:number;y:number;z:number}){
+  const slot=this.at(handle);if(!slot)return;
+  Object.assign(slot.position,position);
+  this.markers.updatePos(handle,[position.x,position.y,position.z]);
+ }
  /** SET_CHECKPOINT_HEADING: CCheckpoints::SetHeading. */
  setHeading(handle:number,headingDeg:number){if(this.at(handle))this.markers.setHeading(handle,headingDeg);}
  get count(){return this.slots.filter(Boolean).length;}

@@ -5,8 +5,9 @@ import {readSavePoints} from '../../src/assets/scmSavePoints';
 test.use({isMobile:true,hasTouch:true,viewport:{width:667,height:375}});
 const file=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
 const points=readSavePoints(file);
-for(const [index,offset] of [1318539,1347507,184474,184981].entries()){
- const {slot,respawn,pickup,heading}=points[14+index];
+// LA1FIN2, CATCUT, TRUTH2 and the two later main-script unlocks, starting at slot 13.
+const unlocks=[1188701,1318539,1347507,184474,184981];
+for(const {slot,respawn,pickup,heading} of points.slice(14,18)){
  test('story disc '+(slot+1)+' requires its unlock and saves at its own destination',async({page},info)=>{
   test.setTimeout(100000);
   await page.addInitScript(([x,y,z])=>{
@@ -26,9 +27,12 @@ for(const [index,offset] of [1318539,1347507,184474,184981].entries()){
    return {count:at(3540),disc:r.game.pickups.at(at(3460+4*slot))?.position,faults:g.state().subsystemFaults};
   },slot);
   expect(await read()).toEqual({count:13,disc:undefined,faults:[]});
-  // Each installed unlock contains CREATE_PICKUP followed by the new PSAVE1 count.
+  // PSAVE1 polls every handle below its count. A hole reads as zero, which matches
+  // an empty collection report and opens the menu before CJ reaches the disc.
+  // Replay each installed CREATE_PICKUP + SET_VAR_INT pair through this slot.
+  const code=unlocks.slice(0,slot-13+1).flatMap(offset=>[...file.subarray(offset,offset+25)]);
   await page.evaluate(bytes=>(window as any).__game.missionForProfiling().runtime.start(0,[],{space:Uint8Array.from(bytes)}),
-   [...file.slice(offset,offset+25),0x4e,0]);
+   [...code,0x4e,0]);
   await expect.poll(read).toMatchObject({count:slot+1,disc:expect.any(Object)});
   const {disc}=await read();
   expect(Math.hypot(disc.x-pickup[0],disc.y-pickup[1],disc.z-pickup[2])).toBeLessThan(.25);

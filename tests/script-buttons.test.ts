@@ -1,7 +1,7 @@
 import {ScmIntroRectangles,ScmIntroText} from '../src/engine/ScmMessages';
 import {expect,test} from 'vitest';
 import {BUTTON} from '../src/engine/ScmPads';
-import {flightSchoolPicker,ScriptButtonReads,touchActionsForReads,touchMenuActions} from '../src/input/scriptButtons';
+import {schoolPicker,ScriptButtonReads,touchActionsForReads,touchMenuActions} from '../src/input/scriptButtons';
 
 test('a button counts as wanted while a script reads it, and for half a second after',()=>{
  const reads=new ScriptButtonReads(),counts=new Array(20).fill(0);
@@ -123,9 +123,9 @@ test('the drawn circuit direction choice suppresses the previous Select and Back
  const text=new ScmIntroText();
  text.lines[0].key='DES5_MC';text.lines[1].key='DES5_FH';text.count=2;
  const stale=new Set<number>([BUTTON.cross,BUTTON.triangle]);
- expect(touchMenuActions(undefined,stale,true,flightSchoolPicker(text))).toEqual(['MENU_LEFT','MENU_RIGHT']);
+ expect(touchMenuActions(undefined,stale,true,schoolPicker(text))).toEqual(['MENU_LEFT','MENU_RIGHT']);
  text.count=1;
- expect(flightSchoolPicker(text)).toBe('school');
+ expect(schoolPicker(text)).toBe('school');
 });
 
 test('the closing lesson tick cannot leak fresh arrows or an Enter prompt into free roam',()=>{
@@ -140,4 +140,30 @@ test('the closing lesson tick cannot leak fresh arrows or an Enter prompt into f
  expect([...reads.update(final,20)]).toEqual([BUTTON.leftShoulder1]);
  expect([...reads.update(final,50)]).toEqual([BUTTON.leftShoulder1]);
  expect(reads.update(i=>i===BUTTON.triangle?3:final(i),80)).toContain(BUTTON.triangle);
+});
+
+test('the driving course keeps Back while a new lesson result can require Continue alone',()=>{
+ const text=new ScmIntroText(),read=new Set<number>([BUTTON.cross,BUTTON.triangle,BUTTON.dpadLeft,BUTTON.dpadRight]);
+ text.lines[0].key='DS1_59';text.count=1;
+ const actions=()=>touchMenuActions(undefined,read,true,schoolPicker(text));
+ expect(actions()).toEqual(['MENU_LEFT','MENU_RIGHT','MENU_BACK']);
+ for(const key of ['DS1_66','BS_Z_5','BOAT_76']){
+  text.lines[0].key=key;
+  expect(actions()).toEqual(['MENU_BACK','MENU_SELECT']);
+  read.delete(BUTTON.triangle);
+  expect(actions()).toEqual(['MENU_SELECT']);
+  read.add(BUTTON.triangle);
+ }
+ expect(touchMenuActions(undefined,read,false,schoolPicker(text))).toEqual([]);
+});
+
+test('job widgets consume the shared pad reads without leaving an on-foot button behind',()=>{
+ const reads=new ScriptButtonReads(),counts=new Array(20).fill(0);
+ for(const button of [BUTTON.rightShock,BUTTON.triangle,BUTTON.dpadUp])counts[button]=1;
+ const recent=reads.update(b=>counts[b],100);
+ reads.consumeWidgets(recent,{sideMission:'cancel',loadLoot:true});
+ expect([...recent]).toEqual([BUTTON.dpadUp]);
+ expect([...reads.update(b=>counts[b],200)]).toEqual([BUTTON.dpadUp]);
+ counts[BUTTON.rightShock]++;
+ expect(reads.update(b=>counts[b],250).has(BUTTON.rightShock)).toBe(true);
 });

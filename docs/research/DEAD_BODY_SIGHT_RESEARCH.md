@@ -1,7 +1,6 @@
 # Dead-body sight query research
 
-Native observations, October 22, 2026. CAN_CHAR_SEE_DEAD_CHAR (0480) now has partial on-foot
-coverage, described in [DEAD_BODY_SIGHT.md](DEAD_BODY_SIGHT.md).
+These PC and iOS observations date to October 22, 2026. The [Android comparison and browser checks](DEAD_BODY_SIGHT.md) cover CAN_CHAR_SEE_DEAD_CHAR (0480) on foot and in vehicles.
 
 MANSIO2 (mission 103) calls it at SCM 2495410, 2495421 and 2509087 with local-array observer handles and ped
 types 25/24/25. The pinned iOS handler at `0x1001e23cc` collects two parameters, resolves the first as a ped,
@@ -16,8 +15,7 @@ checking on, excluding vehicles/peds/dummies and see-through checking off.
 
 The reversed CEntityScanner (PC 5FFA20) refreshes a nearest-16 list on its tick timer, within the maximum of
 hearing and seeing ranges. For NPC observers it excludes peds already in DEAD state, while dying peds can
-remain candidates. The scanner can also retain an entry between refreshes. The browser has nearby-living
-queries and death-clip timing but no equivalent shared ped-scanner state. A fresh health-based search would
+remain candidates. The scanner can also retain an entry between refreshes. A fresh health-based search would
 therefore give different answers, especially for fully dead bodies and immediately after a scan.
 
 The browser now supplies a cached scan and a death-animation phase distinction before exposing the original

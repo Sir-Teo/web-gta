@@ -16,8 +16,7 @@ async function start(page:Page){
 
 test('a car above 25 m/s knocks CJ down for 30 health and does not stop dead',async({page})=>{
  test.setTimeout(120000);const {state,errors}=await start(page);
- // CPed::KillPedWithCar's hit branch needs 0.5 units a frame (25 m/s) at contact; the empty car coasts and brakes over
- // its twelve metres, so it leaves at 36.
+ // Keep this high-speed impact above 25 m/s even as the empty car brakes over twelve metres.
  await page.evaluate(()=>(window as any).__game.launchCar(36));
  await expect.poll(async()=>(await state()).playerCarHits.hurt,{timeout:3000}).toBe(1);
  const s=await state();
@@ -27,6 +26,30 @@ test('a car above 25 m/s knocks CJ down for 30 health and does not stop dead',as
  expect(s.player.health).toBeCloseTo(100-30*0.33,3);expect(s.knockdown).toBeGreaterThan(0);
  // The ped branch counts the car ten times heavier: it keeps most of its speed.
  expect(Math.hypot(s.nativeCar.velocity.x,s.nativeCar.velocity.z)).toBeGreaterThan(15);
+ expect(errors).toEqual([]);
+});
+
+test('a head-on impact at 12 m/s hurts CJ once on open ground',async({page})=>{
+ test.setTimeout(120000);const {errors}=await start(page);
+ const hit=await page.evaluate(async()=>{
+  const g=(window as any).__game,until=g.gameTimeMs()+3000;
+  let s=g.state();
+  // Compensate for the empty car braking only until its first contact.
+  while(!s.playerCarHits.contacts&&g.gameTimeMs()<until){
+   g.launchCar(12);
+   await new Promise(requestAnimationFrame);
+   s=g.state();
+  }
+  const checkAgain=g.gameTimeMs()+250;
+  while(g.gameTimeMs()<checkAgain)await new Promise(requestAnimationFrame);
+  return {...s.playerCarHits,health:s.player.health,knockdown:s.knockdown,later:g.state().playerCarHits.hurt};
+ });
+ expect(hit.contacts).toBeGreaterThan(0);
+ expect(hit.stuck).toBe(false);
+ expect(hit).toMatchObject({hurt:1,hurtBy:'hit'});
+ expect(hit.health).toBeCloseTo(100-30*.33,3);
+ expect(hit.knockdown).toBeGreaterThan(0);
+ expect(hit.later).toBe(1);
  expect(errors).toEqual([]);
 });
 

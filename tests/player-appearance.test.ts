@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {expect,test,vi} from 'vitest';
+import {publishedArchiveEntry} from './publishedArchiveEntry';
+import {afterEach,beforeEach,expect,test,vi} from 'vitest';
 import {playerAppearance,PlayerAppearance} from '../src/assets/playerAppearance';
 import {stylePlayerHair} from '../src/assets/playerHair';
 import {PLAYER_CLASSIC_FILES,readPlayerBaseBody} from '../src/assets/readPlayerBaseBody';
@@ -8,21 +9,44 @@ import {nativeUppercaseKey} from '../src/engine/nativeKeyGen';
 import {ScmClothes} from '../src/engine/ScmClothes';
 
 const root='public/play/world/files';
-const parts=()=>new Map(PLAYER_CLASSIC_FILES.map(name=>[name,new Uint8Array(readFileSync(root+'/player/'+name))]));
+const parts=()=>new Map<string,Uint8Array<ArrayBuffer>>(PLAYER_CLASSIC_FILES.map(name=>[name,new Uint8Array(readFileSync(root+'/player/'+name))]));
 const items=readFileSync(root+'/data/shopping.dat','utf8').split('section Haircuts')[1].split(/\bend\b/)[0]
- .split('\n').map(line=>line.trim()).filter(line=>line&&!line.startsWith('#')).map(line=>line.split(/\s+/)[0]);
+ .split('\n').map(line=>line.trim()).filter(line=>line&&!line.startsWith('#')).map(line=>line.split(/\s+/));
 const hash=(b:ReturnType<typeof readPlayerBaseBody>)=>createHash('sha256')
  .update(b.model.geometries[1].positions).update(b.textures[1].mips[0].data).digest('hex');
 
-test('each haircut in the shipped shop has a distinct appearance and leaves the base available for cancel',()=>{
- const base=readPlayerBaseBody(parts(),{normal:.95,fat:0,ripped:.05},'classic');
- const original=hash(base),seen=new Map<string,string>();
- expect(items.length).toBeGreaterThan(30);
- for(const name of items){
-  const item=stylePlayerHair(base,nativeUppercaseKey(name)),digest=hash(item);
+beforeEach(()=>{
+ vi.stubGlobal('fetch',async(url:string)=>{
+  const file=url.split('/').pop()!;
+  expect(['hair.bin','player_face.dxt1','torso.bin']).toContain(file);
+  return new Response(readFileSync('public/play/uniforms/'+file));
+ });
+});
+afterEach(()=>vi.unstubAllGlobals());
+
+const haircut=(name:string,model='head')=>({hair:nativeUppercaseKey(name),hairModel:nativeUppercaseKey(model)});
+const verticesByModel:Record<string,number>={head:581,highafro:639,wedge:635,slope:634,jheri:662,cornrows:734,
+ tramline:654,groovecut:591,mohawk:612,afro:707,flattop:623,elvishair:620};
+
+test.each([false,true])('every barber pair uses its own head and face without changing the base (cutscene %s)',async cutscene=>{
+ const files=parts();
+ if(cutscene){
+  files.set('csplay.dff',await publishedArchiveEntry('csplay.dff'));
+  for(const name of ['cs_head.dff','cs_hands.dff'])files.set(name,new Uint8Array(readFileSync(root+'/player/'+name)));
+ }
+ const base=readPlayerBaseBody(files,{normal:.65,fat:.2,ripped:.15},'classic',cutscene);
+ const original=hash(base),seen=new Map<string,string>(),faces=new Map<string,string>();
+ expect(items).toHaveLength(33);
+ for(const [name,,model] of items){
+  const item=await stylePlayerHair(base,haircut(name,model),cutscene),digest=hash(item);
   expect(seen.get(digest),name).toBeUndefined();
   seen.set(digest,name);
+  const pixels=item.textures[1].mips[0].data;
+  faces.set(name,createHash('sha256').update(pixels).digest('hex'));
   const head=item.model.geometries[1],vertices=head.positions.length/3;
+  expect(vertices,name).toBe(cutscene&&model==='cornrows'?722:verticesByModel[model]);
+  expect(head.skin!.boneCount).toBe(base.model.geometries[0].skin!.boneCount);
+  expect(head.materials.every(m=>m.texture==='face')).toBe(true);
   expect(head.skin!.weights.length).toBe(vertices*4);
   expect(head.skin!.indices.length).toBe(vertices*4);
   expect(head.normals!.length).toBe(vertices*3);
@@ -31,17 +55,15 @@ test('each haircut in the shipped shop has a distinct appearance and leaves the 
   expect(head.meshes!.reduce((n,s)=>n+s.count,0)).toBe(head.indices.length);
   expect(head.materialIds.length*3).toBe(head.indices.length);
   expect(head.positions.every(Number.isFinite)).toBe(true);
-  expect(head.positions.subarray(0,base.model.geometries[1].positions.length)).toEqual(base.model.geometries[1].positions);
-  for(let j=base.model.geometries[1].positions.length;j<head.normals!.length;j+=3){
-   const length=Math.hypot(head.normals![j],head.normals![j+1],head.normals![j+2]);
-   if(Math.abs(length-1)>.001)throw new Error(name+' normal at '+j+' has length '+length);
-  }
+  expect(head.normals!.every(Number.isFinite)).toBe(true);
   expect(item.model.geometries[0]).toBe(base.model.geometries[0]);
   expect(item.textures[0]).toBe(base.textures[0]);
  }
  expect(hash(base)).toBe(original);
- expect(stylePlayerHair(base,nativeUppercaseKey('player_face'))).toBe(base);
- expect(stylePlayerHair(base,0xdeadbeef)).toBe(base);
+ expect(faces.get('wedge')).toBe(faces.get('player_face'));
+ expect(faces.get('highafro')).toBe(faces.get('highfade'));
+ expect(faces.get('afro')).toBe(faces.get('flattop'));
+ expect(await stylePlayerHair(base,haircut('unknown'))).toBe(base);
 });
 
 test('switching haircuts reuses one decoded body and retrying a rejected installation still works',async()=>{
@@ -83,7 +105,8 @@ test('a pending preview cannot replace the restored style after a slow file read
  clothes.setTextureAndModel('afro','afro',1);
  const preview=model.update(playerAppearance(0,0,clothes),install);
  await started;
- await model.update(original,install);
+ await model.update(playerAppearance(0,0),install);
+ expect(model.installed).toBe(true);
  finish(bytes);
  await preview;
  expect(model.requested).toBe(original);
@@ -101,7 +124,9 @@ test('black tank preview and cancel change only the garment, even with a haircut
   expect(install).toHaveBeenCalledWith(expect.anything(),false);
   return install.mock.calls[0][0];
  };
- const white=await preview('vest'),black=await preview('vestblack'),cancel=await preview('vest');
+ const white=await preview('vest');
+ const black=await preview('vestblack');
+ const cancel=await preview('vest');
  const pixels=(b:typeof white)=>b.textures[0].mips[0].data;
  const a=pixels(white),b=pixels(black);
  let changed=0;

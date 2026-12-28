@@ -1,3 +1,5 @@
+import {STAT_CITY_UNLOCKED} from '../../src/engine/ScmGameState';
+import {inspectOutfit} from './inspectOutfit';
 import {test,expect,type Page} from '@playwright/test';
 import {readFileSync} from 'node:fs';
 import {endStoryMission,prepareGymVisitor} from './freeRoam';
@@ -11,13 +13,18 @@ const shop=(page:Page)=>page.evaluate(()=>{
   weapon:g.state().weapons?.id as number,menu:game.menus.inUse.some((used:boolean)=>used),miniGame:game.miniGameInProgress as boolean};
 });
 /** Free roam with money, CJ walked through the named door and standing inside. */
-async function inside(page:Page,door:string){
+async function inside(page:Page,door:string,beforeEntry?:()=>Promise<void>){
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
  await expect.poll(async()=>(await state(page)).entryExits?.count,{timeout:90000}).toBe(376);
  await endStoryMission(page);
  await expect.poll(async()=>(await state(page)).player.grounded,{timeout:60000}).toBe(true);
  await page.evaluate(()=>{(window as any).__game.sim.money=5000;});
+ if(door==='PAPER')await page.evaluate(city=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime;
+  r.game.stats.set(city,3);g.sim.timeMinutes=720;r.world.switchEntryExit('PAPER',true);
+ },STAT_CITY_UNLOCKED);
  if(door==='GYM1')await prepareGymVisitor(page);
+ await beforeEntry?.();
  // Let the normal script placement resolve the step or wall at the door.
  await page.evaluate(name=>{
   const g=(window as any).__game,e=g.entryExits().pool.find((p:any)=>p.name===name&&p.area===0);
@@ -287,4 +294,273 @@ test('the gym bench enforces the restored training limit until the next game dat
   if(!(await shop(page)).menu)await press();
   return (await shop(page)).menu;
  },{timeout:12000}).toBe(true);
+});
+
+test.describe('touch tattoo parlour',()=>{
+ test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
+ test('the shop shows Grave clear of the help, charges once and restores the vest over the tattoo',async({page},info)=>{
+  test.skip(!interiorsPublished,'Requires gta_int.img published with the world.');
+  test.setTimeout(125000);
+  const errors:string[]=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  await inside(page,'TATTOO');
+  await expect.poll(async()=>(await shop(page)).threads).toContain('TATTO');
+  const body=async()=>(await inspectOutfit(page))[0];
+  const vest=await body();
+  // tattoo.scm's chair in TATTOO has the -18.266 Y offset.
+  await standAt(page,-203.318,-25.328);
+  const area=page.locator('.script-menus').getByText('Upper Left Arm',{exact:true});
+  const grave=page.locator('.script-menus').getByText('Grave',{exact:true});
+  const select=page.getByRole('button',{name:'Select',exact:true});
+  const back=page.locator('.store-cancel');
+  await expect(area).toBeVisible({timeout:20000});
+  await expect.poll(async()=>(await body()).image).not.toEqual(vest.image);
+  const bare=await body();
+  await select.tap();
+  await expect(grave).toBeVisible();
+  // Inspect the pixels of the actual pre-fade draw pass. The right-hand
+  // preview has opaque white paper around the ink, away from the help.
+  await page.waitForFunction(()=>{
+   const canvas=document.querySelector<HTMLCanvasElement>('canvas.script-text.before-fade');
+   if(!canvas||canvas.hidden)return false;
+   const ctx=canvas.getContext('2d')!,w=canvas.width,h=canvas.height;
+   const pixel=ctx.getImageData(w*.88,h*.34,1,1).data;
+   const help=document.querySelector('.help-box')?.getBoundingClientRect();
+   return pixel.every(v=>v>240)&&!!help&&help.right<innerWidth*.85;
+  },undefined,{timeout:12000});
+  await page.screenshot({path:info.outputPath('tattoo-preview.png')});
+  await select.tap();
+  await expect.poll(async()=>(await shop(page)).money).toBe(4955);
+  await expect.poll(async()=>(await body()).image,{timeout:15000}).not.toEqual(bare.image);
+  await expect(area).toBeVisible({timeout:15000});
+  await back.tap();
+  await page.waitForFunction(()=>(window as any).__game.missionForProfiling().playerControl,undefined,{timeout:15000});
+  await expect.poll(async()=>(await body()).geometry).toEqual(vest.geometry);
+  const dressed=await body();
+  expect(dressed.skeleton).toBe(vest.skeleton);
+  expect(dressed.image).not.toEqual(vest.image);
+  expect(await shop(page)).toMatchObject({money:4955,menu:false,gaveUp:[]});
+  expect(errors).toEqual([]);
+ });
+ test('the Remove Tattoo row charges $400 and restores the original skin',async({page},info)=>{
+  test.skip(!interiorsPublished,'Requires gta_int.img published with the world.');
+  test.setTimeout(90000);
+  await inside(page,'TATTOO');
+  await expect.poll(async()=>(await shop(page)).threads).toContain('TATTO');
+  const body=async()=>(await inspectOutfit(page))[0];
+  const original=await body();
+  await page.evaluate(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   r.game.clothes.setTextureAndModel('4rip','',4);
+   r.world.buildPlayerModel(0);
+  });
+  await expect.poll(async()=>(await body()).image).not.toEqual(original.image);
+  await standAt(page,-203.318,-25.328);
+  const remove=page.locator('.script-menu-text').filter({hasText:/remove tattoo/i});
+  await expect(remove).toBeVisible({timeout:17000});
+  await remove.tap();
+  await page.waitForFunction(()=>{
+   const menus=(window as any).__game.missionForProfiling().runtime.game.menus;
+   return menus.checkForSelected(menus.currentMenuInUse)===9;
+  });
+  await page.locator('.store-accept').tap();
+  await expect(page.locator('.script-menus').getByText('$400',{exact:true})).toBeVisible();
+  await page.screenshot({path:info.outputPath('remove-choose.png')});
+  await page.locator('.store-accept').tap({timeout:4000});
+  await expect.poll(async()=>(await shop(page)).money).toBe(4600);
+  await expect(page.locator('.script-menus').getByText('Upper Left Arm',{exact:true})).toBeVisible({timeout:15000});
+  await page.locator('.store-cancel').tap();
+  await expect.poll(body,{timeout:15000}).toEqual(original);
+  expect(await shop(page)).toMatchObject({money:4600,gaveUp:[]});
+ });
+});
+
+for(const [door,count] of [['X7_11S',61],['X7_11B',179],['X711S2',113]] as const)
+test('24/7 '+door+' fills its aisles, staffs the checkout and clears the room on exit',async({page},info)=>{
+ test.setTimeout(120000);
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ await inside(page,door);
+ const sample=()=>page.evaluate(()=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime,v=g.scriptObjectViews();
+  const fixtures=r.game.objects.all.filter((o:any)=>o.interiorFixture);
+  const till=fixtures.find((o:any)=>o.model==='shlf5_till');
+  const people=g.pedestrians().people.filter((p:any)=>p.interiorRole);
+  const staff=people.filter((p:any)=>p.interiorRole==='shopkeeper');
+  const position=staff[0]?.actor.player.position;
+  const shoppers=people.filter((p:any)=>p.interiorRole==='shopper');
+  return {fixtures:fixtures.length,staff:staff.length,shoppers:shoppers.length,model:staff[0]?.modelRef,
+   behind:till&&position&&position.z+till.position.y>.6&&position.z+till.position.y<1.4&&
+    Math.abs(position.x-till.position.x-1)<1.4,
+   walking:shoppers.every((p:any)=>!!p.interiorWander),
+   installed:fixtures.filter((o:any)=>v.groupFor(o.handle)&&v.bodyOf(o.handle)?.numColliders()).length,
+   textures:v.fixtureTextures.entries.size,area:r.game.currentArea,ready:g.state().fadeAlpha===0&&g.entryExits().state===0,
+   faults:g.state().subsystemFaults};
+ });
+ await expect.poll(sample,{timeout:30000}).toMatchObject({ready:true,fixtures:count,installed:count,
+  staff:1,behind:true,walking:true,model:expect.stringMatching(/^[wb]mybu$/),faults:[]});
+ await expect.poll(async()=>(await sample()).shoppers).toBeGreaterThanOrEqual(2);
+ const insideState=await sample();
+ expect(insideState.shoppers).toBeLessThanOrEqual(4);
+ expect(insideState.textures).toBeGreaterThan(0);
+ await page.screenshot({path:info.outputPath(door+'-aisles.png')});
+ await page.evaluate(name=>{
+  const g=(window as any).__game;
+  const e=g.entryExits().pool.find((e:any)=>e.name===name&&e.area!==0);
+  g.placePlayer((e.rect[0]+e.rect[2])/2,e.entranceZ-.95,-(e.rect[1]+e.rect[3])/2);
+ },door);
+ await expect.poll(sample,{timeout:35000}).toMatchObject({area:0,fixtures:0,staff:0,shoppers:0,textures:0,faults:[]});
+ expect(errors).toEqual([]);
+});
+
+test('planning office populates visible desks by shift and releases the floor on return to the lobby',async({page},info)=>{
+ test.setTimeout(135000);
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ await inside(page,'PAPER');
+ await page.waitForFunction(()=>{const g=(window as any).__game;return g.state().fadeAlpha===0&&g.entryExits().state===0;});
+ const lobby=await page.evaluate(()=>({...((window as any).__game).sim.player.position}));
+ const sample=()=>page.evaluate(()=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime,v=g.scriptObjectViews();
+  const fixtures=r.game.objects.all.filter((o:any)=>o.interiorFixture);
+  const chairs=fixtures.filter((o:any)=>o.model.includes('chair'));
+  const workers=g.pedestrians().people.filter((p:any)=>p.interiorRole==='office');
+  const seats=workers.map((p:any)=>{
+   const a=p.actor.player.position;
+   return chairs.find((o:any)=>Math.hypot(o.position.x-a.x,o.position.y+a.z,o.position.z-a.y)<.35)?.handle;
+  });
+  return {rooms:g.terrainForProfiling().activeInteriorRooms().length,fixtures:fixtures.length,
+   loaded:fixtures.every((o:any)=>v.groupFor(o.handle)&&v.bodyOf(o.handle)?.numColliders()),
+   chairs:chairs.length,desks:fixtures.filter((o:any)=>o.model.includes('desk')).length,
+   visible:workers.filter((p:any)=>p.alpha===255&&p.view.root.visible).length,
+   workers:workers.length,seated:seats.every((s:any)=>s!==undefined)&&new Set(seats).size===workers.length,
+   acting:workers.every((p:any)=>/^off_sit_(type|idle|bored)_loop$/i.test(p.view.reactionName)),
+   textures:v.fixtureTextures.entries.size,faults:g.state().subsystemFaults};
+ });
+ const enter=()=>page.evaluate(()=>{
+  const g=(window as any).__game;
+  g.missionForProfiling().runtime.world.setPedCoordinates(1,369,187,1013.2);
+ });
+ const leave=()=>page.evaluate(p=>{
+  const g=(window as any).__game;
+  g.render().fixedCamera=undefined;g.placePlayer(p.x,p.y,p.z);
+ },lobby);
+ const empty={rooms:0,fixtures:0,workers:0,textures:0,faults:[]};
+ expect(await sample()).toMatchObject(empty);
+ await enter();
+ await expect.poll(async()=>(await sample()).rooms,{timeout:15000}).toBe(5);
+ await page.evaluate(()=>{
+  const g=(window as any).__game,v=g.render();
+  const room=g.terrainForProfiling().activeInteriorRooms().find((r:any)=>r.definition.groupId===1);
+  const cam=room.pointAt(room.width/2,2,2.4),target=room.pointAt(room.width/2,room.depth/2,1);
+  v.fixedCamera={position:v.camera.position.clone().set(cam.x,cam.z,-cam.y),
+   target:()=>v.camera.position.clone().set(target.x,target.z,-target.y),fov:70};
+ });
+ await expect.poll(async()=>(await sample()).visible,{timeout:25000}).toBeGreaterThan(2);
+ await expect.poll(sample).toMatchObject({rooms:5,loaded:true,seated:true,acting:true,faults:[]});
+ const day=await sample();
+ expect(day.chairs).toBe(day.desks);
+ expect(day.chairs).toBeGreaterThan(20);
+ expect(day.workers).toBeLessThanOrEqual(16);
+ await page.screenshot({path:info.outputPath('planning-office.png')});
+ // Look down the corridor while CJ stays on this floor. Only the staff retire.
+ await page.evaluate(()=>{
+  const g=(window as any).__game;
+  g.render().fixedCamera.position.set(360,1015,-151);
+ });
+ await expect.poll(sample).toMatchObject({rooms:5,fixtures:day.fixtures,workers:0,faults:[]});
+ await leave();
+ await expect.poll(sample,{timeout:18000}).toMatchObject(empty);
+ await page.evaluate(()=>{(window as any).__game.sim.timeMinutes=23*60;});
+ await enter();
+ await expect.poll(async()=>(await sample()).chairs,{timeout:20000}).toBeGreaterThan(20);
+ await expect.poll(sample).toMatchObject({loaded:true,rooms:5,workers:0,faults:[]});
+ await leave();
+ await expect.poll(sample,{timeout:18000}).toMatchObject(empty);
+ expect(errors).toEqual([]);
+});
+
+test('24/7 customers browse, share the till and release the cashier when interrupted',async({page},info)=>{
+ test.setTimeout(120000);
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ const fetched:string[]=[];
+ page.on('request',request=>{
+  const file=request.url().split('/play/audio/shoppers/')[1];
+  if(file)fetched.push(file);
+ });
+ // Let visitors look without triggering either speech context before staging.
+ await inside(page,'X7_11B',()=>page.evaluate(()=>{(window as any).__game.pedestrians().shopRandom=()=>0;}));
+ await page.waitForFunction(()=>(window as any).__game.pedestrians().people.some((p:any)=>p.shopVisit));
+ // Seed the ordinary street slots with a voice that has both contexts.
+ await page.evaluate(()=>{
+  const g=(window as any).__game,ps=g.pedestrians(),area=g.missionForProfiling().runtime.game.currentArea;
+  ps.updateShopVisitors(undefined,area,false);
+  ps.roster.slots.fill('bmybu');
+  ps.updateShopVisitors(g.terrainForProfiling().activeInteriorRooms(),area,true);
+ });
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,people=g.pedestrians().people;
+  // The shelf action requests speech once. Let the initial context 188 cooldown expire before staging it.
+  return g.gameTimeMs()>=7000&&g.state().fadeAlpha===0&&people.some((p:any)=>p.interiorRole==='shopkeeper'&&p.alpha===255)&&
+   people.filter((p:any)=>p.shopVisit&&p.alpha===255).length>=2;
+ });
+ // Stage proximity and random choices. The active gameplay tasks handle the
+ // approach, turning, selection, reservation, animations and cancellation.
+ const stage=(kind:'shelf'|'checkout',index:number)=>page.evaluate(({kind,index})=>{
+  const g=(window as any).__game,ps=g.pedestrians(),visitors=ps.people.filter((p:any)=>p.shopVisit);
+  const p=visitors[index],point=p.shopVisit.points.find((a:any)=>a.kind===kind);
+  const {x,y,z}=point.position,dx=Math.sin(point.heading),dz=Math.cos(point.heading);
+  if(kind==='shelf'){
+   for(const other of visitors){
+    ps.endShopStop(other);
+    other.frozen=other!==p;
+    other.shopVisit.last=undefined;other.shopVisit.paid=false;
+   }
+   ps.shopRandom=()=>.99;
+  }
+  p.frozen=false;
+  ps.placeScriptedPed(p,{x:x-dx*.72,y,z:z-dz*.72});
+  p.actor.player.heading=point.heading;
+  p.interiorWander.goal=undefined;
+  const v=g.render(),camera=v.camera.position.clone();
+  const side=kind==='checkout'?-1:1;
+  v.fixedCamera={position:camera.clone().set(x+side*dz*2.6-dx*.65,y+1.65,z-side*dx*2.6-dz*.65),
+   target:()=>camera.clone().set(x+dx*.65,y+1.1,z+dz*.65),fov:58};
+ },{kind,index});
+ const read=()=>page.evaluate(()=>{
+  const g=(window as any).__game,people=g.pedestrians().people,visitors=people.filter((p:any)=>p.shopVisit);
+  const clerk=people.find((p:any)=>p.interiorRole==='shopkeeper');
+  const states=visitors.map((p:any)=>{
+   const at=p.actor.player,point=p.shopVisit.stop?.point;
+   return {acting:p.view.reactionName??null,paid:!!p.shopVisit.paid,moving:!!p.interiorWander.goal,
+    aligned:!!point&&Math.cos(at.heading-point.heading)>.998&&Math.hypot(at.position.x-point.position.x,at.position.z-point.position.z)<.22};
+  });
+  return {first:states[0],second:states[1],clerk:clerk?.view.reactionName??null,
+   claims:visitors.filter((p:any)=>p.shopVisit.stop?.point.kind==='checkout').length,faults:g.state().subsystemFaults};
+ });
+ const comments=()=>page.evaluate(()=>(window as any).__game.state().audio.native?.shopComments);
+ expect(fetched).toEqual([]);
+ await stage('shelf',0);
+ await expect.poll(read,{intervals:[75,100,150],timeout:8000}).toMatchObject({first:{acting:'shop_shelf',aligned:true,paid:false}});
+ await expect.poll(comments).toBe(1);
+ await page.screenshot({path:info.outputPath('browsing.png')});
+ await expect.poll(read,{timeout:10000}).toMatchObject({first:{acting:null,moving:true}});
+ await stage('checkout',0);
+ await expect.poll(read,{timeout:9000}).toMatchObject({first:{acting:'shop_pay',aligned:true,paid:true},clerk:'shop_cashier',claims:1});
+ await expect.poll(comments).toBe(2);
+ expect(fetched).toEqual(['shoppers.json','bank-451.bin']);
+ await page.screenshot({path:info.outputPath('register.png')});
+ await page.evaluate(()=>{
+  const ps=(window as any).__game.pedestrians(),p=ps.people.find((o:any)=>o.shopVisit);
+  ps.giveOrder(p,{kind:'standStill',seconds:12});
+ });
+ await expect.poll(read).toMatchObject({first:{acting:null},clerk:null,claims:0});
+ await page.evaluate(()=>{
+  const ps=(window as any).__game.pedestrians(),p=ps.people.find((o:any)=>o.shopVisit);
+  const q=p.actor.player.position;
+  ps.placeScriptedPed(p,{...q,z:q.z-2.5});
+ });
+ await stage('checkout',1);
+ await expect.poll(read,{timeout:9000}).toMatchObject({second:{acting:'shop_pay',aligned:true,paid:true},clerk:'shop_cashier',claims:1});
+ await expect.poll(read,{timeout:20000}).toMatchObject({second:{acting:null,moving:true,paid:true},clerk:null,claims:0,faults:[]});
+ expect((await shop(page)).money).toBe(5000);
+ expect(errors).toEqual([]);
 });

@@ -77,3 +77,16 @@ test('CheckCameraCollisionPeds hides a ped within 1 unit of the camera that reac
  (WorldPedestrians.prototype as any).hideNearCamera.call(f2,{x:0,y:1.4,z:0},{x:0,y:0,z:-1},.08);
  expect(ahead.view.root.visible).toBe(true);
 });
+
+test('a fitting room camera hides only intervening customers for one draw',()=>{
+ const ped=(x:number,z:number,y=0)=>({view:{root:{visible:true}},actor:{player:{position:{x,y,z}}},interiorWander:{retryAt:0}});
+ const customer=ped(3,2),side=ped(1,2),behind=ped(3,5),upstairs=ped(3,2,4);
+ const cashier={...ped(3,2),mission:true},hidden=ped(3,2);
+ hidden.view.root.visible=false;
+ const people=[customer,side,behind,upstairs,cashier,hidden];
+ const world={people,cameraHidden:[]} as unknown as WorldPedestrians;
+ WorldPedestrians.prototype.hideFittingRoomObstructions.call(world,{x:3,y:1.6,z:0},{x:3,y:0,z:4});
+ expect(people.map(p=>p.view.root.visible)).toEqual([false,true,true,true,true,false]);
+ WorldPedestrians.prototype.restoreCameraHidden.call(world);
+ expect(people.map(p=>p.view.root.visible)).toEqual([true,true,true,true,true,false]);
+});

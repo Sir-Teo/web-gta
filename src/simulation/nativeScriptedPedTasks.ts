@@ -1,6 +1,25 @@
 import {followRouteSeconds,FOLLOW_NODE_TARGET_TOLERANCE} from './nativeFollowNodeRoute';
 import {PED_ORIGIN_HEIGHT} from './nativeSwim';
 import type {ScmScriptedTask} from '../engine/ScmThread';
+import type {Vec3} from '../core/math';
+
+/** The rider follows the registered rope in renderer space. Only helicopters have a preflight ground probe. */
+export interface SwatRopeLine {
+ readonly active:boolean;
+ readonly ground?:number;
+ point(share:number):Vec3;
+}
+
+/** The three unsigned words copied into CTaskComplexKillPedOnFootArmed at Android 0x61a3a8. */
+export interface ArmedTaskAction {flags:number;actionDelay:number;actionChance:number}
+
+/** KillPedOnFoot stores the clock on construction (0x619efc), including
+ * when cloned for a sequence. ControlSubTask (0x61abfc) tests unsigned
+ * now > start + timeout, and skips nonpositive signed timeouts. */
+export function killPedDeadlineMs(startMs:number,seconds:number){
+ return seconds>0&&Number.isFinite(seconds)?(startMs+Math.round(seconds*1000))>>>0:Infinity;
+}
+
 /* What a script's task asks of a ped, in the script's own terms.
  *
  * A scripted task is a CTask the original pushes onto the ped's intelligence. Only some of those tasks are
@@ -13,22 +32,21 @@ export type ScriptedPedOrder=
  |{kind:'say';speak:()=>void}
  |{kind:'jetpack'}
  /** CTaskSimpleStandStill: stand where you are. `seconds` is Infinity for the looped form, which never ends. */
- |{kind:'standStill';seconds:number;untilControl?:boolean}
+ |{kind:'standStill';seconds:number;untilControl?:boolean;partnerShift?:{x:number;y:number}}
  /** CTaskSimpleAchieveHeading: turn, at the ped's own heading rate, to a heading in degrees clockwise from north. */
  |{kind:'achieveHeading';degrees:number}
  /** CTaskSimpleSlideToCoord (iOS ProcessPed 0x10040d958): the ped is slid a share of the way left each frame toward the
   * point while it turns to the heading; over within 0.05 and 0.1 rad of them, or after two seconds. */
  |{kind:'slideToCoord';x:number;y:number;z:number;degrees:number;speed:number}
- /** CTaskComplexUseSwatRope on the rope CREATE_SWAT_ROPE registers at the point (the script's coordinates): the ped
-  * slides down it and the task ends near the ground (swatRopePoint). */
- |{kind:'abseil';x:number;y:number;z:number}
+ /** A full pool can leave the ped with a task but no rope to follow. */
+ |{kind:'abseil';line:SwatRopeLine|undefined}
  /** CTaskComplexWanderStandard: back to walking the path nodes, which is what a street ped does unasked. */
  |{kind:'wander'}
  /** CTaskComplexDie, with the named clip of TASK_DIE_NAMED_ANIM when one is given. */
  |{kind:'die';file?:string;name?:string}
  /** CTaskComplexSmartFleePoint and CTaskComplexSmartFleeEntity: run from a place until `safe` units away, or
-  * for `seconds`. The point is in the script's coordinates. */
- |{kind:'smartFlee';threat?:number;sprintWander?:boolean;from:{x:number;y:number};safe:number;seconds:number;
+  * for `seconds`. Only the fixed point after a scripted exit uses the full 3D check. */
+ |{kind:'smartFlee';threat?:number;sprintWander?:boolean;from:{x:number;y:number;z?:number};safe:number;seconds:number;
    shooting?:{burstSeconds:number;recoverSeconds:number;stealCarDistance:number}}
  /** CTaskComplexGoToPointAndStandStill, or its Timed form when `seconds` is finite: walk, run or sprint (eMoveState)
   * straight at a point in the script's coordinates until within `radius`, then stand. The timed form puts a ped that
@@ -36,7 +54,7 @@ export type ScriptedPedOrder=
  |{kind:'goToPoint';x:number;y:number;z:number;moveState:number;radius:number;moveStateRadius:number;seconds:number;mapAttractor?:boolean}
  /** CTaskComplexKillPedOnFoot: attack a ped (a script handle, the player's included) until it is dead or gone, or for
   * `seconds`. */
- |{kind:'killPed';target:number;seconds:number}
+ |{kind:'killPed';target:number;seconds:number;armedAction?:ArmedTaskAction}
  /** CTaskComplexArrestPed tracks its target as they move between a vehicle and the ground. */
  |{kind:'arrestPed';target:number}
  /** CTaskSimpleRunNamedAnim: a clip from a script's animation block, looped or once (then held on its last frame
@@ -58,6 +76,7 @@ export type ScriptedPedOrder=
  |{kind:'clearLookAt'}
  /** CTaskComplexEnterCarAsDriverTimed and CTaskComplexEnterCarAsPassengerTimed: run to the seat's door and get in,
   * or be set in the seat when `seconds` run out. A passenger seat of -1 is any free one. */
+ |Extract<ScmScriptedTask,{kind:'warpIntoCar'}>
  |{kind:'enterCar';vehicle:number;seat:'driver'|number;seconds:number;automatic?:boolean;
   /** The eMoveState to the door (SET_NEXT_DESIRED_MOVE_STATE); a run without one. */
   moveState?:number}
@@ -77,10 +96,7 @@ export type ScriptedPedOrder=
   offset?:{radius:number;angle:number};
   follow?:boolean;
   footsteps?:boolean;
-  /** At a sprint (CTaskComplexSeekEntity::SetMoveState(PEDMOVE_SPRINT)). */
-  sprint?:boolean;
-  /** The task is over once the target is this far off across the ground. */
-  giveUp?:number}
+  alongside?:boolean}
  /** CTaskSimpleDuckToggle (TASK_TOGGLE_DUCK): the ped ducks or stands, and the task is over at once; with `seconds`,
   * CTaskSimpleDuck (TASK_DUCK) holds it ducked where it is for that long. */
  |{kind:'duck';crouch:boolean;seconds?:number}
@@ -117,8 +133,9 @@ export type ScriptedPedOrder=
   * `idleMs`, SEAT_up, and over. */
  |{kind:'sitDown';idleMs:number}
  /** CTaskSimpleGunControl for TASK_AIM_GUN_AT_* and TASK_SHOOT_AT_*: stand, face the target (a point in the script's
-  * coordinates, or a ped's handle) and aim, firing when `fire`, for `seconds`. */
- |{kind:'gunAt';point?:{x:number;y:number;z:number};target?:number;fire:boolean;seconds:number}
+  * coordinates, or a ped's handle) and aim, firing when `fire`, for `seconds`.
+  * Direct TASK_SHOOT_AT_COORD can use ThrowControl instead, completing after one throw. */
+ |{kind:'gunAt';point?:{x:number;y:number;z:number};target?:number;fire:boolean;seconds:number;throwing?:true}
  /** CTaskComplexGoToPointShooting: to a point at eMoveState, stopping inside `radius`, firing at a ped on the way. With
   * `aimOnly`, CTaskComplexGoToPointAiming: the gun aimed and not fired, at the ped (a handle; -1 none) or else at
   * `aimPoint` (script coordinates). */
@@ -134,6 +151,8 @@ export type ScriptedPedOrder=
   * shoot it); unarmed, CTaskComplexDestroyCarMelee (seek it into its bound radius and fight it). Over once the car
   * is wrecked. A ped in a car leaves it first, which the mission does before the ped is given this. */
  |{kind:'destroyCar';vehicle:number}
+ /** Resolve the player's ride and any scanned car only when the sequence reaches 0603. */
+ |Extract<ScmScriptedTask,{kind:'goToCoordAnyMeans'}>
  /** CTaskComplexFollowNodeRoute: along the ped path nodes to a point at eMoveState, or straight at it when it is near
   * and clear; put on the point when `seconds` run out. */
  |{kind:'followNodeRoute';x:number;y:number;z:number;moveState:number;seconds:number;tolerance?:number;keepNodesHeadingAway?:boolean}
@@ -145,7 +164,7 @@ export type ScriptedPedOrder=
  |{kind:'chat';partner:number;chatter:boolean;updateDirectionCount:number}
  /** CTaskComplexLeaveCar (and the any-car and immediate forms) for the player: out of the car he is in, the one
   * named or any; the on-foot peds' leave tasks run from the mission. */
- |{kind:'leaveCar';vehicle?:number;immediately:boolean}
+ |{kind:'leaveCar';vehicle?:number;immediately:boolean;delayMs?:number;fleeFrom?:{x:number;y:number;z:number}}
  /** The player's driving tasks, on his own car (the script peds' run from the mission): CAutoPilot::SetTempAction for
   * `seconds`, and CCarAI::GetCarToGoToCoors (and its accurate and straight-line forms). */
  |{kind:'carTempAction';vehicle:number;action:number;seconds:number}
@@ -170,6 +189,17 @@ export interface ScriptedTaskWorld{
  * is unreversed. 0.5 is the tightest radius the task itself allows a walking ped (its bStopExactly clamp), and 2 is
  * the constructor's own move-state default. */
 export const GO_STRAIGHT_TARGET_RADIUS=.5,GO_STRAIGHT_MOVE_STATE_RADIUS=2;
+/** GoToPointAnyMeans::ControlSubTask (ARM64 0x671b08–3c). Native XYZ
+ * from the ped origin, including height, with the same single-precision boundary. */
+export function anyMeansCanScan(p:Vec3,goal:Vec3){
+ const f=Math.fround,dx=f(f(p.x)-f(goal.x)),dy=f(f(p.y)-f(goal.y)),dz=f(f(p.z)-f(goal.z));
+ return f(dz*dz+f(dx*dx+f(dy*dy)))>2500;
+}
+/** GoToPointAnyMeans starts with FollowNodeRoute when it has no car.
+ * The mission runner can replace this walk with a vehicle approach. */
+export function anyMeansWalk({x,y,z}:{x:number;y:number;z:number},moveState:number):ScriptedPedOrder{
+ return {kind:'followNodeRoute',x,y,z,moveState,seconds:Infinity,tolerance:FOLLOW_NODE_TARGET_TOLERANCE,keepNodesHeadingAway:false};
+}
 /** An enter-car task's move state when the script set one other than the run it defaults to. */
 const moveStateOf=(task:{moveState?:number})=>task.moveState!==undefined&&task.moveState!==6?{moveState:task.moveState}:{};
 /** A task time in milliseconds as seconds; the original's -1 means for ever. */
@@ -181,9 +211,6 @@ function lookSeconds(time:number,foreverMs:number){
 const seconds=(milliseconds:number)=>milliseconds<0?Number.POSITIVE_INFINITY:milliseconds/1000;
 /** The direct seek radius used when the player receives TASK_FOLLOW_FOOTSTEPS. */
 const FOLLOW_FOOTSTEPS_RADIUS=1.5;
-/** CTaskComplexWalkAlongsidePed: ControlSubTask's SetEntityMinDist2D(3) on its seek, and the give-up distance the
- * TASK_WALK_ALONGSIDE_CHAR handler constructs it with. */
-const WALK_ALONGSIDE_RADIUS=3,WALK_ALONGSIDE_GIVE_UP=10;
 /** CVector2D::Heading, atan2(-x, y), in the degrees a script speaks. */
 export const nativeHeadingDegrees=(dx:number,dy:number)=>{
  const degrees=Math.atan2(-dx,dy)*180/Math.PI;
@@ -243,9 +270,18 @@ export function scriptedPedOrder(task:ScmScriptedTask,world:ScriptedTaskWorld):S
   case 'dead':return {kind:'die'};
   case 'goStraightToCoord':return {kind:'goToPoint',x:task.x,y:task.y,z:task.z,moveState:task.speed,radius:GO_STRAIGHT_TARGET_RADIUS,
    moveStateRadius:GO_STRAIGHT_MOVE_STATE_RADIUS,seconds:seconds(task.time)};
-  // The attack style flags, the action delay and chance, and the must-be-on-foot bit are not modelled: the ped
-  // fights with the browser's own armed and melee combat.
-  case 'killPedOnFoot':return world.ped(task.target)?{kind:'killPed',target:task.target,seconds:seconds(task.time)}:undefined;
+  // The armed subtask uses the script's flags, delay and chance after the
+  // actor is on foot. Each new execution gets its own attempt clock.
+  case 'killPedOnFoot':
+  case 'killPedOnFootTimed':{
+   if(!world.ped(task.target))return;
+   const order:ScriptedPedOrder={kind:'killPed',target:task.target,seconds:task.time>0?task.time/1000:Infinity};
+   // 0634 supplies all three parameters. 05e2 and 07a5 construct the same task with zeroes.
+   if(task.kind==='killPedOnFoot'&&(task.flags||task.actionDelay||task.actionChance)){
+    order.armedAction={flags:task.flags>>>0,actionDelay:task.actionDelay>>>0,actionChance:task.actionChance>>>0};
+   }
+   return order;
+  }
   case 'arrestPed':return {...task};
   // Keep both extraction flags for the association. Blend-in still takes effect at once.
   case 'playAnim':return {kind:'playAnim',file:task.animationFile,name:task.animationName,loop:task.loop,keepLastFrame:task.keepLastFrame,
@@ -253,6 +289,7 @@ export function scriptedPedOrder(task:ScmScriptedTask,world:ScriptedTaskWorld):S
    seconds:task.time>0?task.time/1000:Number.POSITIVE_INFINITY,...task.interruptable?{}:{uninterruptable:true}};
   case 'lookAtPed':return world.ped(task.target)?{kind:'lookAt',target:task.target,seconds:lookSeconds(task.time,Infinity)}:undefined;
   case 'clearLookAt':return {kind:'clearLookAt'};
+  case 'warpIntoCar':return task;
   case 'enterCarAsDriver':return world.vehicle?.(task.vehicle)?{kind:'enterCar',vehicle:task.vehicle,seat:'driver',seconds:seconds(task.time),...moveStateOf(task)}:undefined;
   case 'enterCarAsPassenger':return world.vehicle?.(task.vehicle)?{kind:'enterCar',vehicle:task.vehicle,seat:task.seat,seconds:seconds(task.time),...moveStateOf(task)}:undefined;
   case 'followPointRoute':return task.route&&task.route.length?{kind:'followRoute',points:task.route.map(p=>({...p})),moveState:task.speed,mode:task.mode}:undefined;
@@ -265,31 +302,31 @@ export function scriptedPedOrder(task:ScmScriptedTask,world:ScriptedTaskWorld):S
   case 'chatWithPed':return world.ped(task.other)?{kind:'chat',partner:task.other,chatter:task.leadSpeaker,updateDirectionCount:task.unknown===0?4:-1}:undefined;
   case 'carTempAction':return {kind:'carTempAction',vehicle:task.vehicle,action:task.actionId,seconds:task.time/1000};
   case 'carDriveToCoord':return {kind:'carDriveToCoord',vehicle:task.vehicle,x:task.x,y:task.y,z:task.z,cruise:task.speed,style:task.drivingStyle,mode:task.driveStyle};
-  case 'leaveCar':return {kind:'leaveCar',vehicle:task.vehicle,immediately:false};
+  case 'leaveCar':return {kind:'leaveCar',vehicle:task.vehicle,immediately:false,...(task.delay?{delayMs:task.delay}:{})};
   case 'leaveAnyCar':return {kind:'leaveCar',immediately:false};
   case 'leaveCarImmediately':return {kind:'leaveCar',vehicle:task.vehicle,immediately:true};
+  // Android 0x42b5c8, 0x63b48c: the scripted flee uses the immediate
+  // leave path. The NPC runner calls this only once the actor is on foot.
+  case 'leaveCarAndFlee':{
+   const point={x:task.x,y:task.y,z:task.z};
+   return world.isPlayer?{kind:'leaveCar',vehicle:task.vehicle,immediately:true,fleeFrom:point}:
+    {kind:'smartFlee',from:point,safe:60,seconds:1000};
+  }
   case 'swimToCoord':return {kind:'swim',x:task.x,y:task.y,z:task.z};
   case 'followPathNodesToCoord':return {kind:'followNodeRoute',x:task.x,y:task.y,z:task.z,moveState:task.speed,seconds:followRouteSeconds(task.time),tolerance:task.radius};
-  case 'goToCoordAnyMeans':{
-   const {x,y,z,speed:moveState,vehicle}=task;
-   // CTaskComplexGoToPointAnyMeans starts CTaskComplexFollowNodeRoute on foot with no named car (iOS 0x10040bdf0).
-   if(vehicle===-1)return {kind:'followNodeRoute',x,y,z,moveState,seconds:Infinity,tolerance:FOLLOW_NODE_TARGET_TOLERANCE,keepNodesHeadingAway:false};
-   return {kind:'goToPoint',x,y,z,moveState,radius:GO_STRAIGHT_TARGET_RADIUS,moveStateRadius:GO_STRAIGHT_MOVE_STATE_RADIUS,seconds:Infinity};
-  }
+  case 'goToCoordAnyMeans':return world.isPlayer?task:anyMeansWalk(task,task.speed);
   case 'goToObject':return world.objectPosition?.(task.object)?{kind:'gotoObject',point:()=>world.objectPosition?.(task.object),radius:task.radius,seconds:followRouteSeconds(task.time)}:undefined;
   case 'gotoPed':return world.ped(task.target)?{kind:'gotoPed',target:task.target,radius:task.radius,seconds:followRouteSeconds(task.time)}:undefined;
   case 'followFootsteps':return world.ped(task.target)?{kind:'gotoPed',target:task.target,radius:FOLLOW_FOOTSTEPS_RADIUS,seconds:Number.POSITIVE_INFINITY,follow:true,footsteps:true}:undefined;
-  // CTaskComplexWalkAlongsidePed (reversed): a seek at a sprint to within 3 of the target, a stand while there and the
-  // seek again as it moves off, the task over once it is 10 or more away. AUTHORED: the walk clips' speeds matched to
-  // the target's (0.85 to 1.25), the side offset taken after standing beside it, and leaving a car first.
-  case 'walkAlongsidePed':return world.ped(task.target)?{kind:'gotoPed',target:task.target,radius:WALK_ALONGSIDE_RADIUS,seconds:Number.POSITIVE_INFINITY,follow:true,sprint:true,giveUp:WALK_ALONGSIDE_GIVE_UP}:undefined;
+  // 0x68744c loads the half-metre arrival radius. The later 3 m setting switches between routes and direct travel.
+  case 'walkAlongsidePed':return world.ped(task.target)?{kind:'gotoPed',target:task.target,radius:.5,seconds:Number.POSITIVE_INFINITY,alongside:true}:undefined;
   // CTaskComplexSeekEntity with CEntitySeekPosCalculatorRadiusAngleOffset, arrived within half a unit of that point.
   case 'gotoPedOffset':return world.ped(task.target)?{kind:'gotoPed',target:task.target,radius:.5,seconds:seconds(task.time),offset:{radius:task.offsetX,angle:task.offsetY*Math.PI/180}}:undefined;
-  case 'killPedOnFootTimed':return world.ped(task.target)?{kind:'killPed',target:task.target,seconds:seconds(task.time)}:undefined;
   // CTaskSimpleScratchHead: the ped.ifp XPRESSscratch clip once.
   case 'scratchHead':return {kind:'playAnim',file:'PED',name:'XPRESSscratch',loop:false,keepLastFrame:false,seconds:Number.POSITIVE_INFINITY};
-  // CTaskSimpleHandsUp: HANDSUP held for the task's time.
-  case 'handsUp':return {kind:'playAnim',file:'PED',name:'handsup',loop:false,keepLastFrame:true,seconds:seconds(task.time),release:true};
+  // 05C4 (Android 0x42ab08–50): RunTimedAnim holds HANDSUP for a signed millisecond duration.
+  case 'handsUp':return {kind:'playAnim',file:'PED',name:'handsup',loop:false,keepLastFrame:true,
+   seconds:(task.time===-2?999999:task.time===-1?20000:task.time)/1000,release:true};
   case 'toggleDuck':return {kind:'duck',crouch:task.state};
   // Stopping it inside a sequence (ped -1) reads a ped that is not there on iOS; no script does.
   case 'useMobilePhone':return task.start?{kind:'mobilePhone'}:undefined;
@@ -315,7 +352,8 @@ export function scriptedPedOrder(task:ScmScriptedTask,world:ScriptedTaskWorld):S
   // is taken as the task starts.
   case 'gotoCar':{const at=world.vehiclePosition?.(task.vehicle);return at&&{kind:'goToPoint',x:at.x,y:at.y,z:at.z,moveState:6,radius:task.radius,
    moveStateRadius:GO_STRAIGHT_MOVE_STATE_RADIUS,seconds:seconds(task.time)};}
-  case 'shootAtCoord':return {kind:'gunAt',point:{x:task.x,y:task.y,z:task.z},fire:true,seconds:seconds(task.time)};
+  case 'shootAtCoord':return {kind:'gunAt',point:{x:task.x,y:task.y,z:task.z},fire:true,
+   ...(task.throwing?{throwing:true as const,seconds:Infinity}:{seconds:seconds(task.time)})};
   case 'aimGunAtCoord':return {kind:'gunAt',point:{x:task.x,y:task.y,z:task.z},fire:false,seconds:seconds(task.time)};
   case 'shootAtPed':return world.ped(task.target)?{kind:'gunAt',target:task.target,fire:true,seconds:seconds(task.time)}:undefined;
   case 'aimGunAtPed':return world.ped(task.target)?{kind:'gunAt',target:task.target,fire:false,seconds:seconds(task.time)}:undefined;
@@ -336,7 +374,11 @@ export function scriptedPedOrder(task:ScmScriptedTask,world:ScriptedTaskWorld):S
   // ([0x100595a94]); any other time below nothing runs out at once.
   case 'sitDown':return {kind:'sitDown',idleMs:task.time===-1?20000:Math.max(0,task.time)};
   case 'fallAndGetUp':{const clip=FALL_DIRECTION_CLIPS[task.direction];return clip?{kind:'fallAndGetUp',clip,lieMs:Math.max(0,task.time)}:undefined;}
-  case 'duck':return {kind:'duck',crouch:true,seconds:seconds(task.time)};
+  case 'duck':{
+   // 05C5 (0x42a254, 0x42b988): CTaskSimpleDuck stores a uint16 timer. Zero disables its deadline.
+   const ms=task.time===-2?0:task.time===-1?20000:task.time&0xffff;
+   return {kind:'duck',crouch:true,seconds:ms?ms/1000:Infinity};
+  }
   case 'smartFleePoint':return {kind:'smartFlee',from:{x:task.x,y:task.y},safe:task.radius,seconds:seconds(task.time)};
   case 'smartFleePed':{
    const threat=world.ped(task.threat);if(!threat)return undefined;
@@ -438,16 +480,5 @@ export function achieveHeadingStep(current:number,desired:number,headingChangeDe
  return {heading:current+step,done:Math.abs(delta-step)<=ACHIEVE_HEADING_TOLERANCE};
 }
 
-/** CRopes::CreateRopeForSwatPed registers a SWAT rope (CRopes::RegisterRope, iOS 0x10025f220): 32 nodes hanging straight
- * down from its point, 20/31 apart (a rope 20 long), for 4000 ms. */
-export const SWAT_ROPE_LENGTH=20,SWAT_ROPE_SECONDS=4,SWAT_ROPE_NODES=32;
-/** CTaskComplexUseSwatRope::ControlSubTask (gta-reversed 0x65A460): the ped's place on the rope moves on 0.003 of it a
- * frame (CTimer's step, 50 a second). */
+/** CTaskComplexUseSwatRope::ControlSubTask (Android 0x659fd0–0x659ff8) advances .003 per native time step. */
 export const SWAT_ROPE_SHARE_PER_SECOND=.003*50;
-/** CRopes::FindCoorsAlongRope (iOS 0x10025fe18): a share of the rope (0 at its top, held under 1) times its 31 spans,
- * between the two nodes it falls between, each node resting no lower than the ground under it. Native heights. */
-export function swatRopePoint(top:number,ground:number,share:number){
- const along=Math.max(0,Math.min(share,.999))*(SWAT_ROPE_NODES-1),i=Math.floor(along),f=along-i,span=SWAT_ROPE_LENGTH/(SWAT_ROPE_NODES-1);
- const node=(n:number)=>Math.max(ground,top-n*span);
- return node(i)*(1-f)+node(i+1)*f;
-}

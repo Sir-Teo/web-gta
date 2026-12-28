@@ -24,7 +24,29 @@ test('MANSIO2 disables the carrier SAM, fights the jets and ships, and parks the
   alerts:{} as Record<number,{at:number;dx:number;dy:number;dz:number;action:number}>,
   guards:{} as Record<number,{at:number;distance:number;height:number}>,patrolOffDeck:false,
   targeted:0,since:0,ships:false,jets:false,runway:0,landed:false,hangar:0};
- const read=()=>page.evaluate(({h,stats})=>{
+ // Observe the exact script tick of each turn. A runner can leave the
+ // two-metre trigger before the next assisted-input poll.
+ const turns=await page.evaluateHandle(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,step=m.step;
+  const alerts:Record<number,{at:number;dx:number;dy:number;dz:number;action:number}>={};
+  const posts=[[131,-1324.158447265625,508.45721435546875],[135,-1409.1536865234375,506.4637145996094]];
+  const local=(n:number)=>r.missionLocals.getInt32(n*4,true);
+  return {alerts,watch(){
+   m.step=function(now:number,dt:number){
+    const result=step.call(this,now,dt);
+    // PC 2502885 and 2503360, Android 2554712 and 2555187.
+    for(const [slot,x,y] of posts){
+     const action=local(slot+52),handle=local(slot);
+     if(alerts[slot]||action!==21&&action!==22||!m.peds.exists(handle))continue;
+     const p=r.world.pedPosition(handle),dx=Math.abs(p.x-x),dy=Math.abs(p.y-y),dz=Math.abs(p.z-10.195300102233887);
+     if(Math.max(dx,dy,dz)<=2)alerts[slot]={at:now,dx,dy,dz,action};
+    }
+    if(alerts[131]&&alerts[135])m.step=step;
+    return result;
+   };
+  },stop(){m.step=step;}};
+ });
+ const read=()=>page.evaluate(({h,stats,turns})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,w=r.world,game=r.game;
   const now=g.gameTimeMs(),state=g.state(),control=m.playerControl;
   const active=r.active.some(({thread}:any)=>thread.name==='MANSIO2');
@@ -91,17 +113,9 @@ test('MANSIO2 disables the carrier SAM, fights the jets and ships, and parks the
   }
   if(ready&&phase===5&&step===6&&!ride&&!h.jet){
    const n=[144,142,143,141].find(n=>vehicle(n)?.health>0&&!(w.vehicleDriver(i(n))>0));
-   if(n){h.sam=game.aircraftCarrierSamSite===false;w.warpPedIntoCar(1,i(n));h.jet=now;pic='hydra';}
+   if(n){h.sam=game.aircraftCarrierSamSite===false;turns.watch();w.warpPedIntoCar(1,i(n));h.jet=now;pic='hydra';}
   }
-  // PC 2502885 and 2503360, APK 2554712 and 2555187. The script changes
-  // action 20 to 21 at the turn inside an axis-aligned box, before the runner
-  // would reach the generic route tolerance. Check the same ped origin as LOCATE.
-  if(h.jet&&active)for(const [slot,x,y] of [[131,-1324.158,508.457],[135,-1409.154,506.464]]){
-   const action=i(slot+52);
-   if(h.alerts[slot]||action!==21&&action!==22||!m.peds.exists(i(slot)))continue;
-   const p=w.pedPosition(i(slot)),dx=Math.abs(p.x-x),dy=Math.abs(p.y-y),dz=Math.abs(p.z-10.195);
-   if(Math.max(dx,dy,dz)<=2)h.alerts[slot]={at:now,dx,dy,dz,action};
-  }
+  h.alerts=turns.alerts;
   // The ship stops running its guard logic on departure. Stay aboard until both
   // turn orders have been observed, with a deadline so a missed response fails.
   if(ready&&phase===5&&ride&&h.jet&&(Object.keys(h.alerts).length===2||now-h.jet>30000))key='KeyW';
@@ -137,16 +151,30 @@ test('MANSIO2 disables the carrier SAM, fights the jets and ships, and parks the
       h.guided=true;pic='guided';
      }
     }else if(ready&&h.ships&&!h.jets){
-     const jet=[146,147,148].find(n=>vehicle(n)?.health>0);
+     const jet=[146,147,148].find(n=>vehicle(n)?.health>0&&!w.vehicleIsDeadForScript(i(n)));
      if(jet!==undefined){
       // Follow a moving opponent with CJ's gun aligned to its path.
       const {x,y,z}=w.vehiclePosition(i(jet)),v=vehicle(jet).body.linvel(),speed=Math.hypot(v.x,v.y,v.z)||1;
-      const yaw=Math.atan2(-v.x,-v.z),pitch=Math.asin(v.y/speed);
+      // Backing up 40 m along a jet's steep climb can place CJ underwater.
+      // Keep the assisted firing position clear of the sea and terrain,
+      // then aim down from there. The opponent keeps its actual flight path.
+      const yaw=Math.atan2(-v.x,-v.z),range=Math.max(30,40*Math.hypot(v.x,v.z)/speed);
+      const px=x+range*Math.sin(yaw)-1.48*Math.cos(yaw),py=y-range*Math.cos(yaw)-1.48*Math.sin(yaw);
+      const floor=Math.max(0,g.groundAt(px,-py,z+50)??0);
+      const height=Math.max(floor+20,z-40*v.y/speed+.52);
+      const pitch=Math.atan2(z+.52-height,range);
       const sy=Math.sin(yaw/2),cy=Math.cos(yaw/2),sp=Math.sin(pitch/2),cp=Math.cos(pitch/2);
-      w.setCarCoordinatesNoOffset(ride,x-40*v.x/speed-1.48*Math.cos(yaw),y+40*v.z/speed-1.48*Math.sin(yaw),z-40*v.y/speed+.52);
+      w.setCarCoordinatesNoOffset(ride,px,py,height);
       body.setRotation({x:cy*sp,y:sy*cp,z:-sy*sp,w:cy*cp},true);
       body.setAngvel(zero,true);body.setLinvel(v,true);g.render().yaw=yaw;
       key='ControlLeft';if(h.targeted!==jet){h.targeted=jet;pic='intercept-'+jet;}
+     }else{
+      // PC 2491762 waits for IS_CAR_DEAD. While an enemy at zero
+      // health is still in mission 57, stop matching its dive speed.
+      const p=body.translation();
+      reset();body.setLinvel(zero,true);
+      const height=Math.max(0,g.groundAt(p.x,p.z,p.y+50)??0)+25;
+      if(p.y<height)w.setCarCoordinatesNoOffset(ride,p.x,-p.z,height);
      }
     }
    }
@@ -162,19 +190,22 @@ test('MANSIO2 disables the carrier SAM, fights the jets and ships, and parks the
   return {h,key,aim,pic,now,phase,step,active,control,pass:game.missionPassedKey,money:game.money,
    progress:game.stats.get(stats.progress),passes:game.stats.get(stats.passes),wanted:game.wanted.level,
    faults:[...m.snapshot().gaveUp,...m.snapshot().skipped,...state.subsystemFaults]};
- },{h,stats});
+ },{h,stats,turns});
  try{
   await expect.poll(async()=>{
    const s=await read();h=s.h;
    if(s.aim!==aim){aim=s.aim;if(aim)await page.mouse.down({button:'right'});else await page.mouse.up({button:'right'});}
-   if(s.key!==held){if(held)await page.keyboard.up(held);held=s.key;if(held)await page.keyboard.down(held);}
+   // CPad::UseRocket consumes an edge. Tap for each shot and hold only the guns.
+   const hold=s.key==='KeyB'?'':s.key;
+   if(hold!==held){if(held)await page.keyboard.up(held);held=hold;if(held)await page.keyboard.down(held);}
+   if(s.key==='KeyB')await page.keyboard.press('KeyB');
    if(s.pic){
     console.log('MANSIO2',s.now,s.phase,s.step,s.pic);
     if(process.env.SWEEP_SCENARIO_DIR)await page.screenshot({path:info.outputPath(s.pic+'.png')});
    }
    return !s.active||s.faults.length>0||s.now>415000;
   },{timeout:460000,intervals:[75]}).toBe(true);
- }finally{if(held)await page.keyboard.up(held);if(aim)await page.mouse.up({button:'right'});}
+ }finally{await turns.evaluate(t=>t.stop());if(held)await page.keyboard.up(held);if(aim)await page.mouse.up({button:'right'});}
  const finish=await read();
  console.log('MANSIO2 result',JSON.stringify(finish));
  expect(h.sailed).toBeGreaterThan(32);expect(h.walked).toBeGreaterThan(2);

@@ -124,3 +124,28 @@ test('a paid outfit replaces the earlier snapshot, then cancelling restores all 
  expect(c.modelKeys).toBe(models);
  expect(captureShoppingCheckpoint(game)).toEqual(paid);
 });
+
+test('short saves keep the six shops and eight special rewards separate from purchases and worn clothes',()=>{
+ const space=new Uint8Array(10300).subarray(4);
+ const globals=new DataView(space.buffer,space.byteOffset,space.byteLength);
+ const game=player();
+ globals.setInt32(10192,123,true);
+ globals.setInt32(10252,456,true);
+ for(let i=0;i<14;i++)globals.setInt32(10196+4*i,i%2,true);
+ const saved=readShoppingCheckpoint(JSON.parse(JSON.stringify(captureShoppingCheckpoint(game,space))))!;
+ expect(saved.purchased).toEqual([]);
+ expect(saved.wardrobe).toBe(0x2aaa);
+ for(let i=0;i<14;i++)globals.setInt32(10196+4*i,1-i%2,true);
+ restoreShoppingCheckpoint(game,saved,space);
+ for(let i=0;i<14;i++)expect(globals.getInt32(10196+4*i,true)).toBe(i%2);
+ expect(globals.getInt32(10192,true)).toBe(123);
+ expect(globals.getInt32(10252,true)).toBe(456);
+ for(const wardrobe of [undefined,null,-1,2.5,16384,'1']){
+  const old=readShoppingCheckpoint({...saved,wardrobe})!;
+  expect(old.wardrobe).toBeUndefined();
+  restoreShoppingCheckpoint(game,old,space);
+  expect(globals.getInt32(10248,true)).toBe(1);
+ }
+ restoreShoppingCheckpoint(game,{...saved,wardrobe:0},space);
+ expect(captureShoppingCheckpoint(game,space).wardrobe).toBe(0);
+});

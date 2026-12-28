@@ -7,7 +7,10 @@ export const INTERIOR_ROOM_TYPE={shop:0,office:1,lounge:2,bedroom:3,kitchen:4} a
 const MAX_ROOM_SIDE=30;
 export type FloorFurnitureLocation={x:number;y:number;lift:number;turn:0|1|2|3};
 export type SurfaceFurnitureLocation={x:number;y:number;lift:number;heading:number};
-type FloorFurniture={width:number;depth:number;allowsWindow:boolean;tall:boolean;maxAngle:number};
+export type WorkplaceFixture=Omit<FloorFurnitureLocation,'lift'>&{
+ model:string;desk?:boolean;seat?:boolean;facing?:FloorFurnitureLocation['turn'];handle?:number;
+};
+type FloorFurniture={allowShopCorner?:boolean;width:number;depth:number;allowsWindow:boolean;tall:boolean;maxAngle:number};
 type FurniturePose={matrix:Matrix4;local:Vector3};
 
 /** One active interior effect. Layout coordinates start at the room's lower corner, while
@@ -30,6 +33,10 @@ export class NativeInteriorRoom {
   this.markRanges(definition.windowRanges,INTERIOR_TILE.window);
   for(const [x,y,w,d] of definition.exclusions)this.markEmptyRectangle(x,y,w,d,INTERIOR_TILE.excluded);
 
+  if(type===INTERIOR_ROOM_TYPE.shop){
+   this.markEmptyRectangle(door-1,0,2,1,INTERIOR_TILE.entrance);
+   for(const x of [0,this.width-1])for(const y of [0,this.depth-1])this.markEmptyRectangle(x,y,1,1,INTERIOR_TILE.entranceSide);
+  }
   // The three house routines reserve their main entrance before placing any items.
   const {lounge,bedroom,kitchen}=INTERIOR_ROOM_TYPE;
   if(type===lounge||type===bedroom||type===kitchen)this.markEmptyRectangle(door-1,0,2,type===bedroom?2:1,INTERIOR_TILE.entrance);
@@ -43,6 +50,17 @@ export class NativeInteriorRoom {
    this.markEmptyRectangle(1,0,1,this.depth-1,INTERIOR_TILE.perimeter);
    this.markEmptyRectangle(this.width-2,0,1,this.depth-1,INTERIOR_TILE.perimeter);
   }
+ }
+
+ /** Interior_c::IsVisible uses the camera in scene axes and a five metre
+  * margin in room axes. A doorway can also be seen from the corridor. */
+ visibleFrom(camera:{x:number;y:number;z:number}){
+  const m=this.transform.elements,x=camera.x-m[12],y=-camera.z-m[13],z=camera.y-m[14];
+  const distance=(i:number)=>Math.abs(x*m[i]+y*m[i+1]+z*m[i+2]);
+  if(distance(0)<=this.width/2+5&&distance(4)<=this.depth/2+5&&distance(8)<=this.definition.height/2+5)return true;
+  if(this.definition.door<=0)return false;
+  const entry=this.pointAt(this.definition.door,0,0);
+  return (camera.x-entry.x)**2+(camera.z+entry.y)**2<100;
  }
 
  /** World XYZ in native axes. Furnishing positions can land between whole tiles. */
@@ -64,6 +82,15 @@ export class NativeInteriorRoom {
   return this.tiles[x*this.depth+y];
  }
 
+ placeFixture<T>(fixture:WorkplaceFixture,lift:number,random:()=>number,create:(matrix:Matrix4)=>T|undefined){
+  const {model,x,y,turn}=fixture,till=model==='shlf5_till';
+  // Shop_PlaceCounter passes the override flag to PlaceFurniture for the
+  // basket only. On narrow layouts its position is a reserved corner.
+  const item={width:till?3:fixture.desk?2:1,depth:1,maxAngle:till?5:0,allowsWindow:false,tall:false,
+   allowShopCorner:model==='shop_baskets'&&this.definition.type===INTERIOR_ROOM_TYPE.shop};
+  return this.placeFloorFurniture(item,{x,y,turn,lift},random,create);
+ }
+
  /** Interior_c's floor placement (iOS 0x1002bfb70, mode 1). Commit the occupied
   * tiles only after the view or object pool accepts the placement. */
  placeFloorFurniture<T>(item:FloorFurniture,{x,y,lift,turn}:FloorFurnitureLocation,random:()=>number,create:(matrix:Matrix4,local:Vector3)=>T|undefined){
@@ -72,6 +99,8 @@ export class NativeInteriorRoom {
     x<0||y<0||width<0||depth<0||x+width>this.width||y+depth>this.depth)return undefined;
   for(let col=x;col<x+width;col++)for(let row=y;row<y+depth;row++){
    const tile=this.tiles[col*this.depth+row];
+   if(item.allowShopCorner&&row===0&&(col===0||col===this.width-1)&&
+     (tile===INTERIOR_TILE.entranceSide||tile===INTERIOR_TILE.door))continue;
    if(tile!==INTERIOR_TILE.empty&&!(tile===INTERIOR_TILE.window&&item.allowsWindow))return undefined;
   }
   const quarterHeading=Math.fround(turn*Math.fround(Math.PI)*.5);

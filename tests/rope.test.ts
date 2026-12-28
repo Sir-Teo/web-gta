@@ -1,5 +1,7 @@
 import {expect,test} from 'vitest';
+import {ScmObjects} from '../src/engine/ScmObjects';
 import {CRANE_LAS_VEGAS,CRANE_MAGNO,CRANE_NONE} from '../src/engine/ScmPlayerInfo';
+import {ScmRopes} from '../src/simulation/ScmRopes';
 import {ROPE_CRANE_MAGNO,ROPE_CRANE_TROLLEY,ROPE_HEIGHT_MAX,ROPE_HEIGHT_MIN,ROPE_QUARRY_CRANE_ARM,ROPE_WRECKING_BALL,
  blendLoadMatrix,craneArmRope,findRopePickup,heightAfterPickup,registerRope,ropeHookModel,ropeLength,ropeLoadFactor,
  stepRopeNodes,tautRopeSpeeds,turnContainer,updateWeightInRope,windRope,type Rope,type RopeCandidate} from '../src/simulation/nativeRope';
@@ -119,6 +121,21 @@ test('the hook takes what it may within 2.5 of the top of its bounds; a containe
  // A hook above the load lets out what reaches it and a spacing more.
  expect(heightAfterPickup(.5,10,5,50,50/31)).toBeCloseTo(.5-5/50-1/31,6);
  expect(heightAfterPickup(.5,4,5,50,50/31)).toBe(.5);
+});
+
+test('the quarry crane can take a rock from the forks only after the forklift releases it',()=>{
+ const objects=new ScmObjects(),ropes=new ScmRopes(objects,{}),flags={external:false,missionCleanup:true};
+ const arm=objects.create('QUARRY_CRANEARM',{x:0,y:0,z:30},flags);
+ const tick=(frame:number)=>ropes.step(1/30,frame*1000/30,{playerControlsCrane:CRANE_NONE,raise:0,lower:0,release:0});
+ tick(1);tick(2); // Register the hook and wind the initial half of the rope.
+ const rock=objects.create('DYN_QUARRYROCK02',{...ropes.find(arm.handle)!.segments[31]},flags);
+ const unbind=objects.holdOnVehicle(rock,19,()=>{unbind();});
+ tick(3);
+ expect(ropes.carriedBy(arm.handle)).toBeUndefined();
+ expect(objects.attachment(rock.handle)).toMatchObject({kind:'vehicle',handle:19});
+ objects.detach(rock.handle);
+ tick(4);
+ expect(ropes.carriedBy(arm.handle)).toEqual({kind:'object',handle:rock.handle});
 });
 
 test('a helicopter\'s winch winds by its stick, down with the first flag and up with the second, no further than 0.84',()=>{

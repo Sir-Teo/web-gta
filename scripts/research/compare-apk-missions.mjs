@@ -4,7 +4,7 @@ import {mkdirSync,readFileSync,readdirSync,writeFileSync,existsSync} from 'node:
 import {join,resolve} from 'node:path';
 import {readStreams} from '../port/streamed-scripts.mjs';
 import {withSources} from '../port/ts.mjs';
-import {androidCommands,androidReplaySites,androidReplayReport,compareOrders,orders,observeOrders,replaySummary,npcSettings,compareSettings,remainingMissions,retryProgress} from './android-mission-orders.mjs';
+import {androidCommands,androidReplaySites,androidReplayReport,compareOrders,orders,observeOrders,replaySummary,npcSettings,compareSettings,vehicleSettings,timerSettings,wantedSettings,drivingLessons,compareTouchSettings,touchSettingsReport,remainingMissions,retryProgress} from './android-mission-orders.mjs';
 
 const [apk,dir='artifacts/port/apk-replays',retryPrefix]=process.argv.slice(2);
 if(!apk)throw Error('Pass the local APK path and optionally the replay directory');
@@ -39,19 +39,24 @@ await withSources(async load=>{
  const {SCM_COMMANDS}=await load('/src/assets/scmCommands.ts');
  const {readScmHeader,decodeScmInstructions}=await load('/src/assets/scm.ts');
  const {missionReferences,checkAlignment,tournamentKeys}=await load('/tests/missionAlignment.ts');
- const {androidMissionOrders}=await load('/src/engine/androidMissionOrders.ts');
+ const {androidMissionOrders,androidSideMissionLauncher}=await load('/src/engine/androidMissionOrders.ts');
  const mobileCommands=androidCommands(SCM_COMMANDS);
  function scan(bytes,commands){
   return readScmHeader(bytes).missions.map(({start,end},id)=>{
    const ops=decodeScmInstructions(bytes,start,end,commands);
    if(ops.at(-1)?.end!==end)throw Error('Incomplete block '+id);
    const name=ops.find(op=>op.name==='SCRIPT_NAME')?.parameters[0].value;
-   const sites=orders(ops).map(op=>({...op,offset:op.offset-start,end:op.end-start}));
-   const settings=npcSettings(ops).map(op=>({...op,offset:op.offset-start,end:op.end-start}));
+   const relative=op=>({...op,offset:op.offset-start,end:op.end-start});
+   const sites=orders(ops).map(relative);
+   const settings=npcSettings(ops).map(relative);
+   const vehicles=vehicleSettings(ops,name,commands===mobileCommands).map(relative);
+   const timers=timerSettings(ops,name,commands===mobileCommands).map(relative);
+   const wanted=wantedSettings(ops).map(relative);
+   const lessons=drivingLessons(ops,name,commands===mobileCommands).map(relative);
    const labels=[...new Set(ops.filter(op=>op.name==='LOAD_MISSION_TEXT').map(op=>op.parameters[0].value))];
    const replaySites=commands===mobileCommands?androidReplaySites(ops):[];
    const tournament=name==='CPRACE'?tournamentKeys(ops,start):undefined;
-   return {id,name,start,end,sites,settings,labels,replaySites,tournament,refs:missionReferences(ops)};
+   return {id,name,start,end,sites,settings,vehicles,timers,wanted,lessons,labels,replaySites,tournament,refs:missionReferences(ops)};
   });
  }
  const android=scan(mobile,mobileCommands),browser=scan(web,SCM_COMMANDS);
@@ -66,12 +71,47 @@ await withSources(async load=>{
     return androidReplaySites(instructions).map(site=>({id,name,...site}));
    }),
   ]:[];
-  return {version,mainInstructions:main.length,replaySites,files:new Map(scripts.map(s=>[s.name,{
+  const start=main.findIndex(op=>op.name==='SCRIPT_NAME'&&op.parameters[0].value==='R3');
+  const end=main.findIndex((op,i)=>i>start&&op.name==='SCRIPT_NAME');
+  if(start<0||end<0)throw Error('Missing R3 launcher');
+  return {version,mainInstructions:main.length,launcher:main.slice(start,end),replaySites,files:new Map(scripts.map(s=>[s.name,{
    index:s.index,bytes:s.bytes.length,sha256:digest(s.bytes),instructions:s.instructions.length,
   }]))};
  }
  const pc=await inventory(web,readFileSync('public/play/world/files/scripts/script.img'),SCM_COMMANDS);
  const apkStreams=await inventory(mobile,readMember('assets/data/script/scriptv1.img'),mobileCommands);
+ // Apply the same touch adjustments as the VM to the decoded button reads.
+ // Android checks 70 at both edges, 72 at cancellation and 15 at the van.
+ const launcherRules=androidSideMissionLauncher(web,pc.launcher[0].offset);
+ const sideJobs=[];
+ function checkWidget(name,widget,source,target,rules,base=0){
+  const webOffsets=[],apkOffsets=[];
+  for(const op of source){
+   if(op.name!=='IS_BUTTON_PRESSED'||op.parameters[0].value!==0||op.parameters[1].value!==(widget===15?15:19))continue;
+   const pads={};
+   rules?.get(op.offset-base)?.({host:{game:{pads}}},op);
+   const offered=widget===15?pads.loadLoot:pads.sideMission===(widget===70?'start':'cancel');
+   if(offered)webOffsets.push(op.offset-source[0].offset);
+  }
+  for(const op of target)if(op.opcode===0xa52&&op.parameters[0].value===widget)apkOffsets.push(op.offset-target[0].offset);
+  sideJobs.push({name,widget,webOffsets,apkOffsets,matched:apkOffsets.length>0&&webOffsets.length===apkOffsets.length});
+ }
+ checkWidget('R3',70,pc.launcher,apkStreams.launcher,launcherRules);
+ for(const {id,name,start,end} of browser.slice(121,128)){
+  const apk=android[id];
+  const source=decodeScmInstructions(web,start,end),target=decodeScmInstructions(mobile,apk.start,apk.end,mobileCommands);
+  const rules=androidMissionOrders(id,web.subarray(start,end),true);
+  checkWidget(name,72,source,target,rules,start);
+  if(name==='BURGJB')checkWidget(name,15,source,target,rules,start);
+ }
+ const waits=ops=>ops.filter(op=>op.name==='WAIT');
+ const desktop=waits(pc.launcher),phone=waits(apkStreams.launcher);
+ const launcherWaits=[0,-2,-1].map(index=>{
+  const op=desktop.at(index),original=op.parameters[0].value,apk=phone.at(index).parameters[0].value;
+  launcherRules?.get(op.offset)?.(undefined,op);
+  return {original,touch:op.parameters[0].value,apk};
+ });
+ if(sideJobs.some(job=>!job.matched)||launcherWaits.some(w=>w.touch!==w.apk))process.exitCode=1;
  const files=[...new Set([...pc.files.keys(),...apkStreams.files.keys()])].sort().map(name=>{
   const web=pc.files.get(name),apk=apkStreams.files.get(name);
   return {name,web,apk,identical:!!web&&!!apk&&web.sha256===apk.sha256};
@@ -82,15 +122,19 @@ await withSources(async load=>{
   if(!name||!reference||reference.name!==(aliases[name]??name))throw Error('Unmatched block '+id+' '+name+' / '+reference?.name);
   const {pairs,differences,ambiguous}=compareOrders(sites,reference.sites);
   const mapped=new Map(pairs.map(([w,a])=>[w.offset,a]));
-  const rules=androidMissionOrders(id,web.subarray(block.start,block.end));
+  const rules=androidMissionOrders(id,web.subarray(block.start,block.end),true);
   const settings=compareSettings(block.settings,reference.settings,rules);
+  const vehicles=compareTouchSettings(block.vehicles,reference.vehicles,rules);
+  const timers=compareTouchSettings(block.timers,reference.timers,rules);
+  const wanted=compareTouchSettings(block.wanted,reference.wanted,rules);
+  const lessons=compareTouchSettings(block.lessons,reference.lessons,rules);
   const webOnly=differences.filter(d=>d.side==='web'),apkOnly=differences.filter(d=>d.side==='apk');
   const literalFixes=[];
   for(const d of webOnly){
-   const adjust=rules?.get(d.offset);
+   const adjust=rules?.get(d.offset)?.applyLiteral;
    if(!adjust||!['TASK_CAR_DRIVE_TO_COORD','TASK_DRIVE_POINT_ROUTE_ADVANCED','TASK_CAR_DRIVE_WANDER'].includes(d.name))continue;
    const copy=structuredClone(d);
-   adjust(undefined,copy);
+   adjust(copy);
    const androidSite=reference.sites[sites.findIndex(o=>o.offset===d.offset)];
    if(!androidSite||compareOrders([copy],[androidSite]).differences.length)throw Error('Incorrect adjustment '+id+'+'+d.offset);
    literalFixes.push({web:d.offset,apk:androidSite.offset});mapped.set(d.offset,androidSite);
@@ -152,6 +196,7 @@ await withSources(async load=>{
    const key=cue?.messages.find(key=>!/^M_(FAIL|PASS)/.test(key));
    const lastCue=key?{ms:cue.ms,key,text:gxtHudText(strings.get(key))}:undefined;
    const assists=[];
+   if(trace.touchControls)assists.push('touch settings');
    if(trace.setup&&trace.setup!=='startup')assists.push(trace.setup);
    if(!trace.scenario&&!trace.nativeState&&trace.setup!=='startup')assists.push('health/wanted');
    if(trace.stats?.length)assists.push('stats '+trace.stats.map(pair=>pair.join('=')).join(', '));
@@ -173,17 +218,23 @@ await withSources(async load=>{
    const lastDecision=result?.lastDecision??result?.timeline?.at(-1)?.decision;
    const lastAction=lastDecision?JSON.parse(lastDecision).action:undefined;
    return {file,race,completedScenes,assists,lastAction,lastMessages,lastCue,scenesChecked,floorChanges:result?.guns1Crates?.floorChanges,setup:trace.setup,npcMapped,npcCommands:commands.filter(e=>e.actor!==1).length,aligned,apkAlignment,ended:trace.ended,stalled:result?.stalled,waitingAt:result?.waitingAt,loop:result?.loop,pass:result?.passed,passed,
-    scenario:trace.scenario,nativeState:trace.nativeState,playerOnly:trace.playerOnly,teleports:trace.teleports,observations,alignment:trace.alignment.issues,ms:trace.durationMs,
+    scenario:trace.scenario,touchControls:trace.touchControls,nativeState:trace.nativeState,playerOnly:trace.playerOnly,teleports:trace.teleports,observations,alignment:trace.alignment.issues,ms:trace.durationMs,
     issues,gaveUp:trace.gaveUp,skipped:trace.skipped,pageErrors:trace.pageErrors,commands:commands.length,checked:[...checked.values()],unmapped:[...unmapped]};
   });
   return {id,name,apkName:reference.name,passKeys:reference.refs.passes,webSites:sites.length,apkSites:reference.sites.length,
-   settings,matching:pairs.length,ambiguous,webOnly,apkOnly,literalFixes,runs};
+   settings,vehicles,timers,wanted,lessons,matching:pairs.length,ambiguous,webOnly,apkOnly,literalFixes,runs};
  });
  const sum=fn=>blocks.reduce((n,b)=>n+fn(b),0);
  const runs=blocks.flatMap(b=>b.runs),observations=runs.flatMap(r=>r.observations);
  const totals={webBlocks:blocks.length,apkBlocks:android.length,webSites:sum(b=>b.webSites),apkSitesInCommonBlocks:sum(b=>b.apkSites),
   matching:sum(b=>b.matching),literalFixes:sum(b=>b.literalFixes.length),ambiguousActorReferences:sum(b=>b.ambiguous.length),
   settingsSites:sum(b=>b.settings.web),settingsMatching:sum(b=>b.settings.matching),settingsVerified:sum(b=>b.settings.verified.length),
+  vehicleSites:sum(b=>b.vehicles.web),vehicleMatching:sum(b=>b.vehicles.matching),vehicleVerified:sum(b=>b.vehicles.verified.length),
+  vehicleDifferences:sum(b=>b.vehicles.differences.length),
+  timerSites:sum(b=>b.timers.web),timerMatching:sum(b=>b.timers.matching),timerVerified:sum(b=>b.timers.verified.length),
+  timerDifferences:sum(b=>b.timers.differences.length),
+  wantedSites:sum(b=>b.wanted.web),wantedMatching:sum(b=>b.wanted.matching),wantedDifferences:sum(b=>b.wanted.differences.length),
+  lessonVerified:sum(b=>b.lessons.verified.length),lessonDifferences:sum(b=>b.lessons.differences.length),
   differingBlocks:blocks.filter(b=>b.apkOnly.length||b.webOnly.length).map(b=>b.id),
   npcCommands:runs.reduce((n,r)=>n+r.npcCommands,0),npcMapped:runs.reduce((n,r)=>n+r.npcMapped,0),
   recordings:runs.length,commands:runs.reduce((n,r)=>n+r.commands,0),unmappedSites:runs.reduce((n,r)=>n+r.unmapped.length,0),
@@ -200,8 +251,9 @@ await withSources(async load=>{
   attempted:sum(b=>+(b.runs.length>0)),passed:blocks.filter(b=>b.runs.some(r=>r.passed)).map(b=>b.id)};
  const apkOnly=android.slice(browser.length).map(({id,name,sites})=>({id,name,sites:sites.length}));
  const replaySites=[...apkStreams.replaySites,...android.flatMap(({id,name,replaySites})=>replaySites.map(site=>({id,name,webName:browser[id]?.name,...site})))];
- const report={member,streams,apkScriptSHA256:digest(mobile),webScriptSHA256:digest(web),totals,apkOnly,blocks,replaySites};
+ const report={member,streams,sideJobs,launcherWaits,apkScriptSHA256:digest(mobile),webScriptSHA256:digest(web),totals,apkOnly,blocks,replaySites};
  writeFileSync(join(dir,'android-replay.md'),androidReplayReport(replaySites));
+ writeFileSync(join(dir,'touch-settings.md'),touchSettingsReport(report));
  writeFileSync(join(dir,'comparison.json'),JSON.stringify(report,null,2)+'\n');
  writeFileSync(join(dir,'summary.md'),replaySummary(report));
  writeFileSync(join(dir,'remaining.md'),remainingMissions(report));

@@ -28,10 +28,10 @@ test('Angel Pine saves parked script vehicles without reusing released or occupi
   return {ids,disc:r.game.pickups.at(r.globals.getInt32(3512,true)).position};
  });
  const read=()=>page.evaluate(ids=>{
-  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
   return ids.map(id=>{
    const car=m.vehicles.entity(id);
-   return car&&{id,model:w.vehicleModel(id),owned:m.vehicles.scriptOwned(id),mission:car.missionCar,
+   return car&&{id,slot:g.fleet().vehicleSlot(car),model:w.vehicleModel(id),owned:m.vehicles.scriptOwned(id),mission:car.missionCar,
     position:w.vehiclePosition(id),heading:w.vehicleHeading(id),health:w.vehicleHealth(id),paint:w.vehicleColours(id),
     damage:car.damageState,visible:car.visiblyDamaged,flat:car.tyreBurst?.(2),
     bonnet:car.car.root.getObjectByName('bonnet_dam')?.visible,door:car.car.root.getObjectByName('door_rf_ok')?.visible,
@@ -45,12 +45,15 @@ test('Angel Pine saves parked script vehicles without reusing released or occupi
  ]);
  const damaged={damage:{panels:[0,0,0,0,0,3,0],doors:[2,0,0,4,0,0],lights:[true,false,false,false],wheels:[0,0,1,0]},
   visible:true,flat:true,bonnet:true,door:false};
- console.log('staged',JSON.stringify((await read())[1]));
- expect((await read())[1]).toMatchObject(damaged);
+ const staged=await read();
+ console.log('staged',JSON.stringify(staged[1]));
+ expect(staged[1]).toMatchObject(damaged);
  const table=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation.campaign.vehicles);
  await saveAtDisc(page,fixture.disc);
  const first=await table();
  expect(first.rows.map((row:any)=>row.handle)).toEqual([car,bike,claimed]);
+ expect(first.rows.map((row:any)=>row.slot)).toEqual([staged[1]!.slot,staged[2]!.slot,staged[4]!.slot]);
+ expect(new Set(first.rows.map((row:any)=>row.slot)).size).toBe(3);
  expect(first.next).toBeGreaterThan(driven);
  expect(first.rows[0].damage).toEqual({...damaged.damage,visible:true});
  expect(first.rows[1].damage).toBeUndefined();
@@ -64,6 +67,7 @@ test('Angel Pine saves parked script vehicles without reusing released or occupi
  console.log('first reload',JSON.stringify(restored));
  for(const row of first.rows){
   const found=restored.find(v=>v?.id===row.handle)!;
+  expect(found.slot).toBe(row.slot);
   expect(found.paint).toEqual(row.colours);
   expect(Math.hypot(...(['x','y','z'] as const).map(k=>found.position[k]-row.position[k]))).toBeLessThan(2);
  }

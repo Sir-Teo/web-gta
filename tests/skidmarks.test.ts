@@ -1,7 +1,7 @@
 import {test,expect} from 'vitest';
 import {PerspectiveCamera,Scene} from 'three';
 import {Skidmarks} from '../src/render/Skidmarks';
-import {NativeSkidmarks,SKIDMARK_STATE,SKIDMARK_TYPE,SKIDMARKS_COUNT,skidmarkColour,skidmarkPartAlpha,wheelLaysSkidmark} from '../src/render/nativeSkidmarks';
+import {NativeSkidmarks,SKIDMARK_STATE,SKIDMARK_TYPE,SKIDMARKS_COUNT,carSkidWidth,rollingSkidSpeed,skidmarkColour,skidmarkPartAlpha,wheelLaysSkidmark} from '../src/render/nativeSkidmarks';
 import type {WorldCar} from '../src/simulation/WorldCar';
 
 const onScreen=()=>true,offScreen=()=>false;
@@ -87,7 +87,8 @@ test('PreRender lays marks for spinning and locked wheels, skidding rear wheels,
 });
 
 const car=(states:WorldCar['audio']['states'],x:number)=>({
- car:{body:{handle:11,isEnabled:()=>true,rotation:()=>({x:0,y:-Math.SQRT1_2,z:0,w:Math.SQRT1_2})}},
+ car:{body:{handle:11,isEnabled:()=>true,translation:()=>({x,y:0,z:0}),rotation:()=>({x:0,y:-Math.SQRT1_2,z:0,w:Math.SQRT1_2})}},
+ assets:{vehicle:{frontWheelSize:.7,rearWheelSize:.7},handling:{values:{handlingFlags:0}}},tyreBurst:()=>false,
  audio:{states,counts:[1,1,1,1]},
  // Native contact points one unit either side of the car's centre line, moving along +x.
  wheelGround:[{x:x+1,y:1,z:0,material:1},{x:x-1,y:1,z:0,material:1},{x:x+1,y:-1,z:0,material:2},{x:x-1,y:-1,z:0,material:1}],
@@ -106,7 +107,7 @@ test('cars lay strips at their wheel contacts, drawn 0.1 above the ground in bro
   const p=(skids.mesh.geometry.getAttribute('position') as unknown as {array:Float32Array}).array;
   // First vertex: the rear left contact (x −1, y 1, z 0) plus its side vector (0, −0.125), lifted 0.1.
   expect([p[0],p[1],p[2]].map(v=>+v.toFixed(3))).toEqual([-1,.1,-(1-.125)]);
-  const muddy=skids.marks.marks.find(m=>m.id===11*8+2)!;expect(muddy.type).toBe(SKIDMARK_TYPE.MUDDY);
+  const muddy=skids.marks.marks.find(m=>m.vehicle===11&&m.id===2)!;expect(muddy.type).toBe(SKIDMARK_TYPE.MUDDY);
   // Nothing continues the marks: they fade and disappear.
   skids.update(216);skids.update(232);skids.update(232+5000+1);skids.render(232+5001,0);
   expect(skids.snapshot().marks).toBe(0);expect(skids.mesh.visible).toBe(false);
@@ -116,7 +117,8 @@ test('cars lay strips at their wheel contacts, drawn 0.1 above the ground in bro
 test('a car left outside the active range lays no marks from its frozen wheel contacts',()=>{
  const skids=new Skidmarks(new Scene()),camera=new PerspectiveCamera();
  let enabled=true;
- const car={car:{body:{handle:3,isEnabled:()=>enabled,rotation:()=>({x:0,y:0,z:0,w:1})}},audio:{states:['spinning','spinning','spinning','spinning'],counts:[1,1,1,1]},
+ const car={car:{body:{handle:3,isEnabled:()=>enabled,translation:()=>({x:0,y:0,z:0}),rotation:()=>({x:0,y:0,z:0,w:1})}},audio:{states:['spinning','spinning','spinning','spinning'],counts:[1,1,1,1]},
+  assets:{vehicle:{frontWheelSize:.7,rearWheelSize:.7},handling:{values:{handlingFlags:0}}},tyreBurst:()=>false,
   wheelGround:[0,1,2,3].map(i=>({x:i,y:0,z:0,material:0})),wheelBlood:[false,false,false,false]} as unknown as WorldCar;
  const surfaces={skidMark:()=>undefined,water:()=>false};
  skids.lay(car,1000,surfaces,camera);
@@ -125,4 +127,55 @@ test('a car left outside the active range lays no marks from its frozen wheel co
  enabled=false;skids.marks.update(1200);skids.lay(car,1200,surfaces,camera);
  expect(skids.marks.marks.every(m=>m.state===SKIDMARK_STATE.INACTIVE||m.parts===0)).toBe(true);
  skids.dispose?.();
+});
+
+test('07EE tests planar speed strictly above .04 native units and does not make a front tyre skid',()=>{
+ expect(rollingSkidSpeed({x:2,z:0})).toBe(false);
+ expect(rollingSkidSpeed({x:0,z:-2.000001})).toBe(true);
+ expect(rollingSkidSpeed({x:1.2,z:1.6})).toBe(false);
+ expect(rollingSkidSpeed({x:1.2,z:1.61})).toBe(true);
+ expect(carSkidWidth(.7,0x1800,true,492)).toBeCloseTo(.25*.65);
+ expect(carSkidWidth(.7,0x1800,false,492)).toBeCloseTo(.25*1.25);
+ expect(carSkidWidth(.7,0,true,571)).toBeCloseTo(.25*1.5);
+});
+
+test('07EE bypasses 25 m on a rolling car, preserves contact, water and burst checks and fades when cleared',()=>{
+ const marks=new Skidmarks(new Scene()),camera=new PerspectiveCamera(),vehicle=car(['normal','normal','normal','normal'],30);
+ const road={skidMark:()=>'DEFAULT',water:(material:number)=>material===3};
+ let vx=2,burst=false;
+ Object.assign(vehicle.car.body,{linvel:()=>({x:vx,y:12,z:0})});
+ vehicle.tyreBurst=i=>burst&&i===1;
+ const active=()=>marks.marks.marks.filter(m=>m.active).map(m=>m.id);
+ const step=(now:number)=>{marks.update(now);marks.lay(vehicle,now,road,camera);return active();};
+ try{
+  vehicle.audio.states[0]='fixed';
+  expect(step(0)).toEqual([]);
+  vehicle.alwaysSkidMarks=true;
+  expect(step(50)).toEqual([0]);
+  vehicle.audio.states[0]='normal';vx=4;
+  expect(step(100)).toEqual([1,3]);
+  burst=true;vehicle.wheelGround[3]!.material=3;
+  expect(step(200)).toEqual([]);
+  burst=false;vehicle.wheelGround[1]=null;vehicle.wheelGround[3]!.material=1;
+  vehicle.audio.counts[3]=0;
+  expect(step(300)).toEqual([]);
+  vehicle.audio.counts[3]=1;
+  expect(step(400)).toEqual([3]);
+  vehicle.alwaysSkidMarks=false;
+  expect(step(500)).toEqual([]);
+  expect(step(600)).toEqual([]);
+  expect(marks.marks.marks.filter(m=>m.id===3).every(m=>m.state===SKIDMARK_STATE.DISAPPEARING)).toBe(true);
+ }finally{marks.dispose();}
+});
+
+test('two Rapier vehicle handles retain separate strips from the same rear wheel',()=>{
+ const marks=new Skidmarks(new Scene()),camera=new PerspectiveCamera(),road={skidMark:()=>'DEFAULT',water:()=>false};
+ try{
+  for(const n of [1,2]){
+   const v=car(['normal','fixed','normal','normal'],n);
+   Object.assign(v.car.body,{handle:n*Number.MIN_VALUE});
+   marks.lay(v,0,road,camera);
+  }
+  expect(marks.marks.marks.filter(m=>m.active).map(m=>[m.vehicle,m.id])).toEqual([[Number.MIN_VALUE,1],[2*Number.MIN_VALUE,1]]);
+ }finally{marks.dispose();}
 });

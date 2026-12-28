@@ -47,9 +47,11 @@ The two scripts agree on these checkpoints. Their local indices and byte positio
 
 ## Hydra and Hunter weapons
 
-The previous launcher emitted both rockets from one point. It also had a single timer shared across aircraft and no Hydra targeting mode. The Hunter and Hydra now launch an unguided pair from opposite pods. The Hydra can fire one guided rocket at a time, alternating sides. The intervals are independent per vehicle and firing mode, with 500 ms for the pair and 1,000 ms for a guided shot.
+The Hunter and Hydra fire one unguided pair from opposite pods per press. With a red lock the Hydra can instead fire a single guided missile, alternating sides. Each aircraft tracks the last shot time for each mode, starting at zero. The game clock must be strictly past that time plus 500 ms for an unguided pair or 1,000 ms for a guided shot. Android checks for a new press at `0x49d92c`. The [keyboard](../../tests/browser/hydra-lock.spec.ts) and [touch](../../tests/browser/hydra-touch-rocket.spec.ts) checks hold the button past the interval and verify that the volley does not repeat.
 
-The Hydra scans along its nose while Aim is held. It prefers aircraft and the previous target. A clear target must stay selected for more than 1,500 ms before the marker turns red. Releasing Aim, losing sight or changing aircraft clears the lock. A vehicle with zero health stops qualifying immediately, including during the delay before an explosion. The flight marker uses the local particle dictionary. Its projection and styling approximate the native effect.
+While Aim is held the Hydra scans along its nose, giving preference to aircraft and the previous target. With a fresh, zeroed visibility record the first ordinary sight check runs at game time 1,002 ms or later (`0x6e7edc–fc`). A clear target must stay selected for more than 1,500 ms before the marker turns red. Losing sight or changing targets during aiming restarts the timer. A vehicle with zero health stops qualifying immediately, including during the delay before an explosion.
+
+The rocket press takes priority over the gun and the ordinary aim update. A pilot can release Aim and fire on the same frame using an existing red lock. The launcher checks sight again and requires the same target. If the check fails, the launcher requests an unguided pair. The failed scan can hide the marker while preserving the previous target and lock time. A second press before another aim update can therefore retry the original target (`0x6e6c60–ce8`, `0x702578`, `0x702638–40`). Releasing Aim without firing or changing aircraft clears the lock. The flight marker uses the local particle dictionary. Its projection and styling approximate the native effect.
 
 | Behavior | PC reference | Android libGame.so arm64 |
 | --- | --- | --- |
@@ -68,6 +70,20 @@ The parked Hydra displayed vertical lift but started with its nozzles pointing f
 An anchored mission boat could draw a red lock while its collision body was disabled. A guided missile passed within a metre of the hull centre at a range of 350 m without exploding. Frozen mission boats now keep their collision bodies active beyond visual range. The [guided missile regression](../../tests/browser/frozen-boat-fire.spec.ts) checks lock, impact, destruction and return to normal streaming when the boat is released.
 
 A separate browser run staged the mission up to boarding the deck Hydra. From there the pilot used keyboard and mouse input with read-only telemetry. The Hydra climbed vertically to 54 m, destroyed three pursuing jets and four boats, then returned to Verdant Meadows. The pilot switched back to vertical lift for landing and used forward thrust to taxi north into the hangar. The script registered `MAN_2` at (290.28, 2532.59, 17.61), with 2,000 aircraft health and no script errors or skipped commands. This run covers the flight and delivery from a staged start.
+
+### Intercepting the last fighter
+
+After losing all health, a non-player Hydra can keep flying in crash
+mission 57. The mission tests `IS_CAR_DEAD` at PC 2491762 and waits
+for the wreck or drowning state. That wait can last several seconds.
+The assisted replay used to continue flying at the last opponent's
+speed. In one observed run CJ hit the fighter and a ridge, losing
+577 health before the runway phase.
+
+The replay now keeps the assisted firing position clear of the sea and
+terrain, adjusts gun elevation to match and stops following a disabled
+jet's dive. The script still controls enemy flight and advances the mission
+after the last target is dead. See [aircraft damage and crash steering](PLAYABLE_AIRCRAFT.md#chassis-impacts-and-crash-steering).
 
 ## The second carrier lift
 
@@ -254,6 +270,94 @@ two-metre limit on each axis and guard states 21 or 22 after the turn order.
 The general recorder uses a 1.5 m horizontal radius and samples movement
 every half second. A valid turn can precede that threshold.
 
+### Holding the guard post
+
+The flight replay now samples the turn conditions after every script
+step. This catches the brief arrival at the exact trigger coordinates
+without widening the two-metre box or extending the deadline.
+
+After the turn, PC 2503551 sets `SET_CHAR_KINDA_STAY_IN_SAME_PLACE`
+before the armed attack at 2503673. In the Android build the setter at
+0x62615c writes bit 22. The armed task checks both stay flags before
+seeking its victim (0x61cb90–98 and 0x61d760–68). The guard previously
+ran about 60 metres from his post toward CJ's jet. The soft stay flag
+now prevents that pursuit, including a detour to regain line of sight.
+The guard can still turn, shoot and make short defensive movements.
+The [guard firing test](../../tests/browser/mansion2-guard-fire.spec.ts)
+checks both a clear path and a blocked sightline. It then brings CJ
+close enough to take a hit, clears the order and checks that pursuit
+resumes. A second case places CJ 30 metres away. The guard waits 100 ms,
+then acquires a visible target in the outer half of the M4's target range
+without leaving his post (0x61d200–58, 0x61d760–81c).
+
+### Crouching under orders
+
+Both attacks at 2503673 and 2504435 use opcode 0634 with flag 4,
+3,000 ms and 60 percent. The Android handler passes all three words to
+the attack task (0x42d304–32c). The armed task starts its last check at
+zero. Once the game clock is strictly past the last check plus five
+seconds, a standing guard checks the distance to the target. At less
+than 20 metres in 3D he rolls for a crouch. A failed roll or a target
+outside the radius still consumes that interval (0x61e2b4–388).
+
+The secondary task lets the guard continue aiming at his target.
+The gun waits for the crouch to blend in and pauses again during the
+exit. Both blends run at four per second (0x69741c, 0x696e9c and
+0x615c24–5c). The [live stance test](../../tests/browser/mansion2-guard-duck.spec.ts)
+uses a shorter 1,200 ms duration and fixed chances of 100 and zero
+percent so both outcomes are repeatable. It checks the M4 pose, muzzle
+height, shot timing, health loss and recovery. The [script tests](../../tests/scm-armed-kill-order.test.ts)
+execute the original mission instructions with their original parameters.
+
+Of 25 uses of 0634 in the supplied script, 23 use flag 4. The other two
+sites, RYDER2 at 844281 and DRUGS4 at 1166932, use flag 1. The parent
+copies bit 0 at offset 0x18 into its armed child (0x61af68–78), then
+clears the bit (0x61b36c–74). The constructor preserves the original
+bit. A review of the supplied ARM64 build found no deliberate setter.
+The browser leaves it clear instead of guessing what a reused slot held.
+
+### Guard movement and cover
+
+When a soft-stay guard renews an attack beyond five metres, he can
+strafe for two seconds. The first 2.5 metres on the chosen side must
+be clear of buildings, vehicles and objects. A blocked probe reverses
+the direction once (0x61dd74–dea0). A bystander can stop the actual
+movement. A crouched guard gets a roll command only after more than
+three seconds since the last one (0x61e828–68). The
+[movement cases](../../tests/browser/mansion2-guard-movement.spec.ts)
+check a firing strafe, a roll into a bystander and an immobile guard
+under the hard stay order. The roll plays once. It suspends fire and
+carries the character through the usual collision sweep.
+
+The [cover pool](../../src/simulation/npcCover.ts) holds 100 entries.
+The building pass runs on frame 5 of every eight frames. It reads
+effect 9 from the model, transforms the position and direction by the
+placement matrix and checks the collision sphere against CJ's position.
+While CJ rides in a vehicle the pass can retire buildings but adds none.
+Vehicle and object scans run on frames 26 and 28 of each 32-frame
+cycle (0x60c384–99c). Untouched map dummies become eligible only after
+promotion to physical objects. Browser scans use the host's entity
+order, so an exact tie can resolve differently on Android.
+
+The nearest available point must be less than 15 metres away horizontally
+and less than four metres away vertically. Building markers must face the
+threat. The guard checks the route from the point raised one metre back
+to his own position. He crouch-walks to within half a metre, then checks
+the target from the new position. The [Sunset case](../../tests/browser/npc-building-cover.spec.ts)
+uses a real marker on sunset07_law2. The carrier hangar has no marker,
+so [the interruption case](../../tests/browser/mansion2-guard-cover.spec.ts)
+supplies one. It also checks that cancelling the order frees the position
+and stops further shots. A [parked car](../../tests/browser/vehicle-cover.spec.ts)
+exercises VEHICLE_DOES_PROVIDE_COVER.
+
+The [sight check](../../src/simulation/npcAttackSight.ts) retains a clear
+result for five seconds for this mission guard. During that interval the
+bullet itself can still hit the intervening ship. A blocked result can be
+rechecked earlier if either actor moves more than two metres. The web
+simulation uses the APK load monitor's default level. The high-load
+three-metre threshold is covered by unit tests. The [deck test](../../tests/browser/mansion2-guard-fire.spec.ts)
+checks the cache against a separate ray through the hangar roof.
+
 ### Parked forklift
 
 The mechanic sometimes leaves forklift 155 at (−1326.49, 507.77) facing
@@ -348,9 +452,11 @@ with close-range maneuvers.
 
 ## Countermeasures
 
-The [Hydra firing branch](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Entity/Vehicle/Vehicle.cpp#L5977-L5992) checks the gun timer before deploying a flare. On Android, the firing gate and creation call are at 0x6e6be0 and 0x6e6c50. The flare starts at rest, uses a projectile slot and expires after ten seconds (0x6f73e4–0x6f7478). A blocked path stops it at the previous position (0x6f8740–0x6f8788). It expires without a blast.
+The Android 2.11.311 Hydra stores one last-fire timestamp for guns and flares. The guns use a 17 ms interval at the default rate (0x6e6f28, 0x6e6f7c–a4). The flares use 2,000 ms (0x6e6bd8–e8). Manual input and the incoming-missile flag both run through `GetPlaneWeaponFiringStatus` at `0x6e6bb0`. A release attempt after the timer expires spends the cooldown even when all 32 projectile slots are occupied. The flare inherits the aircraft's velocity, falls under gravity and retains 90% of its velocity per native time step (`0x6f742c`, `0x6f7a40`). An obstruction stops it at the previous position. If the obstruction moves away the flare can fall again. It expires silently after ten seconds.
 
-Guided missiles compare the best positive flare rating with their current target every frame (0x6f85ac–0x6f8978). The comparison uses the larger rating, unlike the initial vehicle selection. The temporary diversion leaves the original target handle intact. The [weapon tests](../../tests/weapons.test.ts) exercise the timer, expiration and return to the original target. The [input checks](../../tests/browser/hydra-controls.spec.ts) use keyboard and emulated touch. The flare uses an approximate glow. Live interception on a physical device remains unverified.
+Guided missiles appear on the radar as size-one traces, white for CJ's shots and red for hostile ones (`0x6f7c00`). A missile locked onto CJ's vehicle reports event 101 before checking flares. The frontend plays bank 59, sound 13 only when the same warning is no longer playing (`0x37d498`). Each missile compares the highest positive decoy rating with the current target using its matrix forward vector. A decoy must score strictly higher. It can win temporarily without clearing the original target. Only a missile still tracking the vehicle within 42 metres requests an automatic flare (`0x6f8990`).
+
+The [countermeasure tests](../../tests/missile-countermeasures.test.ts) cover the distance boundary, cooldown, decoy selection in both slot orders and disembarking. The [browser checks](../../tests/browser/hydra-controls.spec.ts) exercise keyboard, emulated touch and automatic deployment. The flare glow remains approximate. Interception on a physical Android device remains unverified.
 
 ## Boarding from the water
 

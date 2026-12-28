@@ -133,9 +133,12 @@ inside 30 units and strictly below 0.07 native movement units.
 
 - The partner can interrupt active foot pursuit to re-enter from `ControlSubTask`; the original driver cannot. A displaced officer can keep the arrest subtask without taking a roster slot while wanted and more than five units (3D) from the former vehicle. At or inside five units the officer seeks the former car, refreshing the target about once a second and turning to face it within its planar collision radius plus one unit. The seek times out after 50 seconds. The existing crew recall handles boarding after the seek; it does not model every parent-task transition. When both officers are eligible, the one nearest the driver's door takes the wheel and the other takes a passenger seat rather than jacking the driver.
 - `PersistPursuit` does not drop a foot officer just because the player enters a `NoPolice` cull zone. An actual collision on the preceding step can move the officer out of the roster into a stationary pistol response. Leaving the zone clears that temporary post without changing ordinary roadblock officers. The browser uses blocked lateral sweeps as its collision signal and its existing stationary combat for the response, not the full native arrest task.
-- The on-foot arrest branch looks for `FallAndGetUp`, not `EvasiveDiveAndGetUp`. The browser distinguishes these even though they share a recovery timer. A dive is not grounds for an on-foot bust; a genuine knockdown still is.
+- On foot, Android checks for `FallAndGetUp` with a `SimpleFall` child at `0x68fe00` and `0x67a324`. A [voluntary vehicle rollout](JUMP_OUT_COLLISION.md), an evasive dive and an active get-up share parts of the recovery timer. None of those tasks qualifies. A knocked-off rider in the fall phase can qualify before touching down if the officer is in range.
 - The published IPLs contain no `POLICES_DONT_GO` attribute rows, so the foot transition is exercised with a test zone rather than claimed as an unmodified-map playthrough. The separate `CAM_CLOSE_IN` attribute does have an exterior row on the San Fierro waterfront. `CCarAI::UpdateCarAI` uses the player's flags, not the camera's, to stop active law-enforcement vehicles and order their crews out.
-- A cop that cannot reach the door within 30 seconds or strays beyond 50 units resumes the pursuit.
+- A cop returning to a cruiser can resume pursuit after a failed approach.
+  [Opening a suspect's door during arrest](NATIVE_ARREST_TASK.md#selection-and-waiting)
+  has its own rules. The fixed driver-door path checks the 50-unit distance
+  but does not arm a general 30-second arrest timer.
 
 ## Verification
 
@@ -144,20 +147,193 @@ inside 30 units and strictly below 0.07 native movement units.
 
 ## Wanted helicopters
 
-At three stars, the wanted state requests one helicopter; at four through
-six it requests two. At lower levels or with police backed off,
-`CWanted::UpdateEachFrame` enables the news helicopter for the next response.
-`CStreaming::StreamVehiclesAndPeds` requests the VCN Maverick only when two
-airframes are needed and that flag is enabled. `CAutomobile::BlowUpCar` clears
-the flag when a VCN Maverick is destroyed.
+### Dispatch and model selection
 
-The browser uses a Police Maverick first, then a VCN Maverick in the second
-slot when eligible and available. News aircraft orbit but do not contribute to
-police presence, project a police searchlight, or deploy SWAT. A destroyed news
-helicopter is replaced by a Police Maverick while two aircraft are still
-required. Slot assignment, placement, flight, and SWAT descent are browser
-reconstructions: `CHeli::GenerateHeli`, `UpdateHelis`, and `SendDownSwat` at
-revision `7beed6d04dc4a113dcce06e096c1d432882896de` delegate to the executable.
+In the supplied Android 2.11.311 arm64 `libGame.so`,
+`CWanted::NumOfHelisRequired` (0x4c66bc, table 0x25dad0) requests one
+helicopter at three stars and two at four through six. Lower levels and the
+police back-off flags request none. `CHeli::UpdateHelis` (0x6c97f0) also
+zeros demand when `SWITCH_POLICE_HELIS` disables dispatch, the player is
+in a no-rain zone, the current area is nonzero, or either weather ID is 19
+(sandstorm).
+
+`CWanted::UpdateEachFrame` restores news eligibility when wanted demand
+falls to zero. `CStreaming::StreamVehiclesAndPeds` requests the VCN Maverick
+only for two aircraft with that flag enabled. Dispatch selects the VCN
+Maverick (488) when eligible, a Police Maverick (497) is present and neither
+wrecked nor drowning, and neither slot holds a 488. Otherwise it selects
+497. Destroying a VCN Maverick clears eligibility, so sustained four-star
+demand can bring a second Police Maverick.
+
+The check at 0x6c9948–0x6c99d4 waits for the selected model to be resident
+and game time to exceed the deadline. It advances the deadline by 15,000 ms
+from the current time even if demand is already met. It fills at most one
+slot per check, always the first vacancy. Both occupied slots count before
+cleanup, including departing or wrecked aircraft. The browser rechecks
+demand and model selection after loading and discards superseded requests.
+
+### Placement and flight
+
+`CHeli::GenerateHeli` (0x6c9bf0–0x6c9e38) draws an angle of
+`(rand() & 255) * 0.02453125` radians and places the aircraft 250 units
+from the player along that bearing, facing back towards the player. If
+either horizontal coordinate exceeds 3000 in magnitude, it reverses the
+bearing once. The normal height is 50 above the player origin. A candidate
+strictly within 350 horizontal units of native XY (−2322, −1653) instead
+spawns directly over the player at the greater of 560 and player Z + 200.
+Both paths enforce a minimum of 20 above `FindGroundZForCoord`. Rotor
+speed starts at 0.165.
+The response rotor gains 0.001 per game frame up to 0.22
+(`CHeli::ProcessFlyingCarStuff`, 0x6c8b18–0x6c8b98).
+
+| Aircraft | Mission | Cruise speed | Initial max / min altitude | Breaks off below |
+| --- | ---: | ---: | ---: | ---: |
+| Police Maverick | 40 | 70 | 20 / 12 | 230 health |
+| VCN Maverick | 41 | 35 | 30 / 27 | 300 health |
+
+Mission 40 uses `SteerAIHeliAsPoliceHeli` (0x3d908c). Mission 41 shares
+`SteerAIHeliToFollowEntity` (0x3d8da8) with mission 39. Both update the
+destination from the target and set the maximum altitude field to at least
+the target's height, with a floor of 6 units rising to 25 beyond 50 units
+of horizontal separation. `FlyAIHeliInCertainDirection` (0x3dc4e0) probes
+for obstacles and ground clearance and drives the flight controls. A news
+helicopter moving below 0.01 horizontal speed in native units turns its
+bearing by 90 degrees inside its target distance and halves the clearance
+used for that ground probe. The browser tracks the player origin on foot
+and the occupied vehicle centre while riding.
+
+### Searchlight and gunfire
+
+In `CHeli::ProcessControl` (0x6c7c58–0x6c7f0c), mission 40 tracks
+the player on foot or in a surface vehicle. Each aircraft starts with
+six zeroed samples per horizontal axis. Once per second it records the
+target's position plus two seconds of velocity. Aim interpolates between
+the third and second newest samples and follows the current height.
+Intensity is full through 40 horizontal units and fades to zero at 60.
+The news pilot has no pursuit light or gun.
+
+The firing clock resets below 0.9 intensity or when aim misses the target
+by more than seven horizontal units. On foot the delays at three, four,
+five and six stars are 10, 5, 3.5 and 2 seconds, halved in a no-police
+zone. A vehicle gets a five-second delay. The first firing opportunity
+checks the building ray from local (0, 3.5, −1) and restarts the delay
+under cover. Each 20-damage round advances both ends by three units
+along the sightline, with horizontal spread at the far end. The next
+delay is 150 or 400 ms (0x6c7f10–0x6c82a4). The anonymous round checks
+the surface's see-through flag (`FireOneInstantHitRound`, 0x7013b4–0x7013ec).
+
+Gunfire also works in daylight. From 19:00 until 06:00, `PreRender`
+transforms the lamp at (0, 3.5, −0.3) and draws the cone to the first
+building or ground hit. The radii are 0.05 at the bulb and 20 at a range
+of 100. Beam brightness follows the day/night balance and the pool fades
+with intensity (0x6c90d4–0x6c9188, 0x6c9e74–0x6c9eec, 0x6ca350–0x6ca398
+and 0x6ca6e4–0x6ca700). The two response lights share the renderer with
+the eight script lights. They have no script handles.
+
+A player driving the Police Maverick cannot switch on this lamp with
+the horn in Android 2.11.311. The toggle exists at 0x6c7a64–0x6c7a8c,
+but `CPad::HornJustDown` filters out helicopter subclass 3 at
+0x49d7bc–0x49d7d8 before it checks the touch button.
+
+### SWAT descent
+
+Each police helicopter carries four officers. `SendDownSwat` (0x6c82b0)
+checks the resident SWAT model, a 1-in-128 draw per game frame, distance
+up to 50 and speed up to five units per second. The ground below the
+seat must be dry and within 2.5 units of the player origin. Slots run
+from 3 to 0. A script retaining model 285 can make SWAT available at
+three stars. The browser reserves a seat while the officer loads.
+
+The helicopter and `CREATE_SWAT_ROPE` use the same eight slots as
+cranes and winches. Type 8 starts folded along local X and unrolls
+under gravity. The officer samples the 32 nodes at 0.15 rope lengths
+per second (0x4ba0e0–0x4ba158, 0x659eb0–0x65a0bc). A missing line
+or a ground check within two units of the feet ends the task. Only the
+helicopter disables the rider's physical collision on deployment.
+A normal script order waits for release at 20 HP or above. Immediate
+clears, critical damage, death, fire, drowning and water cannon impacts
+can interrupt the descent (0x659b0c–0x659c48). Release restores collision
+and clears the rider's velocity.
+
+A full pool returns zero, which passes the sign check at 0x6c84f4.
+The helicopter still uses the seat and the officer drops. The seat
+registers its top for 170 game frames even after that failure. A slot
+opening later can produce an empty line. The last frame rotates the
+release impulse with the aircraft, then clears its world vertical
+component (0x6c7b18–0x6c7ba8). Scripted tops instead stay pinned for
+4000 ms. Both lines fall until the top drops below Z = −50. The browser
+also bounds the lifetime of a released helicopter line by its estimated
+fall time when physics stops outside the 200-unit camera range.
+
+`CRope::Render` checks horizontal distance to the top (under 120)
+and a sphere of radius 20 at node 16 (0x4b935c–0x4b9374). The renderer
+uses the current draw camera for both tests, including scripted cuts.
+
+During descent `CTaskComplexUseSwatRope::ControlSubTask` requests speech
+context 177 (0x65a08c–0x65a0bc). Both helicopter and scripted descents
+share the seven-second repeat delay plus 1–1000 ms jitter. Model 285
+cycles through SWAT1, SWAT2, SWAT4 and SWAT6. The 32 phrases are the
+original samples in banks 407–410 of the supplied Android `spc_ea.osw`.
+Rebuild them with `python3 scripts/content/package-swat-speech.py /path/to/file.apk`.
+The packager verifies the game, model list and speech archive before
+copying the referenced clips.
+
+### Departure and cleanup
+
+After steering, damage below the threshold in the table switches the
+pilot to mission 42 while preserving its altitude settings. When demand
+falls, `UpdateHelis` keeps the first active slots in index order and assigns
+mission 42 to surplus aircraft with both altitude fields set to 100
+(0x6c9b20–0x6c9b94). `SteerAIHeliFlyingAwayFromPlayer` (0x3d91a4)
+turns directly away from `FindPlayerCoors` and steers with distance 1000
+and target braking disabled.
+
+An aircraft already on mission 42 keeps its slot until its 3D distance
+from the player exceeds 170. Wrecked and drowning aircraft release their
+references and remain in the world for normal cleanup (0x6c99d8–0x6c9b1c).
+The browser protects occupied aircraft, entry and exit transitions, remote
+control and pending explosions from dispatch removal.
+Taking the controls displaces the response pilot, so bailing out or
+leaving the aircraft parked cannot restart pursuit. Riding as a passenger
+preserves the pilot.
+
+### Pilot hits and crashes
+
+`CHeli::TestSniperCollision` checks the pilot seat, skips bulletproof
+aircraft, writes the rotation balance and clears the remaining SWAT seats
+(0x6ca820–0x6ca9d0). For a non-player helicopter other than models 465
+and 501, the first `CHeli::BlowUpCar` sets health to zero and starts
+mission 58 (0x6cab14–0x6cab4c and 0x6caeb8–0x6caec4). Crash steering
+continues. The helicopter keeps its slot until impact or a second
+destruction call produces a wreck. Only then do the passenger deaths,
+vehicle statistics, explosion and news eligibility change. A lethal
+explosive hit can arm the bomb timer before the first call.
+
+`CAutomobile::ProcessCarOnFireAndExplode` advances the burn clock by
+one fifth of the integer time step for fires started in flight on
+full-size aircraft. Ground fires and RC aircraft use the full step.
+The threshold is strictly above 5000 ms (0x6a4174–0x6a4208 and
+0x6a4548–0x6a45a0).
+
+The RC Baron, Goblin and Raider use the three-unit RC explosion
+(type 12), without a full aircraft's follow-up rockets or fires
+(`CHeli::BlowUpCar` 0x6cae30–0x6cae68, `CPlane::BlowUpCar`
+0x6d0e4c–0x6d0e6c and `CExplosion::Update` 0x6f6af8–0x6f6b00).
+
+### Verification
+
+`tests/native-heli-dispatch.test.ts` covers timing, model selection, slot
+reuse, loading races, placement and departure boundaries.
+`tests/native-heli-ai.test.ts` covers steering and damage transitions.
+`tests/browser/high-wanted-response.spec.ts` checks airborne placement
+with the shipped aircraft and news replacement in free roam.
+`police-heli-response.test.ts` checks fixed-clock timing, real roof
+collision, transparent triggers and daylight fire. The browser tests
+`police-helicopter`, `police-rappel`, `response-heli-crash` and
+`response-heli-takeover` cover the pursuit, moving rope, landing, pilot
+hit, descent, replacement, and control changes. The landing and crash
+tests stage the aircraft over Grove Street. The pursuit test lets it fly
+in from its generated position.
 
 ## Officers outside interior exits
 

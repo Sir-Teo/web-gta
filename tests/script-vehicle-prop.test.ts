@@ -3,11 +3,11 @@ import {ScmObjects} from '../src/engine/ScmObjects';
 import {scriptVehicleProp} from '../src/simulation/scriptVehicleProp';
 import {vehicleHitsObject,vehicleObjectDamage} from '../src/simulation/nativeObjectDamage';
 
-function fixture(effect=0,mass=50){
+function fixture(effect=0,mass=50,model:number|string='prop'){
  const pool=new ScmObjects();
  pool.objectInfo=()=>({mass,colDamageEffect:effect,colDamageMultiplier:1,smashMultiplier:1});
- const object=pool.create('prop',{x:0,y:0,z:0},{external:false,missionCleanup:false});
- const lookup=(source:'vehicle'|'playerVehicle'|'fork'='vehicle')=>
+ const object=pool.create(model,{x:0,y:0,z:0},{external:false,missionCleanup:false});
+ const lookup=(source:'vehicle'|'playerVehicle'|'load'='vehicle')=>
   scriptVehicleProp(pool,object.handle,{turnMass:100,elasticity:.05,uprootLimit:100},source);
  return {pool,object,lookup};
 }
@@ -23,23 +23,82 @@ test('a script prop comes loose only above the limit and starts once with native
  expect(object.velocity).toEqual({x:.02,y:.16,z:.06});
  expect(object.turnSpeed).toEqual({x:.08,y:.1,z:.12});
  expect(lookup()).toBeUndefined();
- expect(lookup('fork')?.mass).toBe(50);
+ expect(lookup('load')?.mass).toBe(50);
 });
 
 test('a frozen, disconnected or attached prop cannot be pushed or lifted',()=>{
  const {pool,object,lookup}=fixture();
  pool.freezePosition(object.handle,true);
- expect(lookup()).toBeUndefined();expect(lookup('fork')).toBeUndefined();
+ expect(lookup()).toBeUndefined();expect(lookup('load')).toBeUndefined();
  pool.freezePosition(object.handle,false);
  expect(lookup()).toBeDefined();
  object.usesCollision=false;expect(lookup()).toBeUndefined();
  object.usesCollision=true;object.attachedToEntity=true;
- expect(lookup()).toBeUndefined();expect(lookup('fork')).toBeUndefined();
+ expect(lookup()).toBeUndefined();expect(lookup('load')).toBeUndefined();
+});
+
+test.each([3053,'INDUS_MAGNET',3054,'dyn_wreking_ball',3056,'mini_magnet','CJ_PLAYER_HARNESS'])(
+ 'the rope tool %s remains a vehicle contact but cannot become cargo even when loose',model=>{
+  const {lookup}=fixture(0,50,model);
+  expect(lookup('vehicle')).toBeDefined();
+  expect(lookup('playerVehicle')).toBeDefined();
+  expect(lookup('load')).toBeUndefined();
+ });
+
+test.each([1301,'heli_magnet',3055,'kmb_shutter'])('the rope tool exceptions leave %s eligible as cargo',model=>{
+ expect(fixture(0,50,model).lookup('load')).toBeDefined();
+});
+
+test('surface 65 compares the raw float intensity strictly above five and scales the damage only once',()=>{
+ const {object,lookup}=fixture(20,1000,1558);
+ object.colDamageMultiplier=2;
+ const load=lookup('load')!;
+ expect(load.damageLoad(5,406,true)).toBe(true);
+ expect(load.damageLoad(5+1e-8,406,true)).toBe(true);
+ expect(object).toMatchObject({health:1000,lastWeaponDamage:-1});
+ expect(load.damageLoad(6,406,true)).toBe(true);
+ expect(object).toMatchObject({health:988,lastWeaponDamage:49});
+ expect(load.state.health).toBe(988);
+ const plain=fixture();
+ expect(plain.lookup('load')!.damageLoad(200,406,true)).toBe(true);
+ expect(plain.object.health).toBe(1000);
+});
+
+test('a surviving vehicle impact and its later load check are independent damage events',()=>{
+ const {object,lookup}=fixture(20,1000,1558);
+ const prop=lookup()!;
+ const result=vehicleObjectDamage(prop.state,25,prop);
+ prop.damaged({result,damage:25,point:zero,normal:zero});
+ expect(object).toMatchObject({health:975,lastWeaponDamage:50});
+ expect(lookup('load')!.damageLoad(25,406,false)).toBe(true);
+ expect(object).toMatchObject({health:950,lastWeaponDamage:49});
+});
+
+test('forklift load contact drains health even at zero without breaking the crate or writing a weapon hit',()=>{
+ const {object,lookup}=fixture(20,1000,1558);
+ expect(lookup('load')!.damageLoad(1200,530,true)).toBe(true);
+ expect(object).toMatchObject({health:0,usesCollision:true,visible:true,lastWeaponDamage:-1});
+});
+
+test('dumper load contacts respect proofs and player attribution, and reject a broken load before attachment',()=>{
+ const {pool,object,lookup}=fixture(200);
+ const load=lookup('load')!;
+ object.proofs.collision=true;
+ expect(load.damageLoad(200,406,true)).toBe(true);
+ expect(object.health).toBe(1000);
+ object.proofs.collision=false;object.onlyDamagedByPlayer=true;
+ expect(load.damageLoad(200,406,false)).toBe(true);
+ expect(object).toMatchObject({health:800,lastWeaponDamage:-1});
+ expect(load.damageLoad(200,406,true)).toBe(false);
+ expect(load.state).toMatchObject({destroyed:true,health:0});
+ expect(object).toMatchObject({broken:true,usesCollision:false,lastWeaponDamage:49});
+ expect(pool.broken).toEqual([{handle:object.handle,justFaces:true}]);
+ expect(lookup('load')).toBeUndefined();
 });
 
 test('cabin damage honors collision proofs, player attribution and the shared break queue',()=>{
  const {pool,object,lookup}=fixture(200,99999);
- expect(lookup('fork')).toBeUndefined();
+ expect(lookup('load')).toBeUndefined();
  const hit=(player:boolean)=>{
   const prop=lookup(player?'playerVehicle':'vehicle')!;
   expect(prop.uproot(zero,zero)).toBe(false);

@@ -1,5 +1,7 @@
 import {afterEach,expect,test,vi} from 'vitest';
 import {Input} from '../src/input/Input';
+import {BUTTON,ScmPads} from '../src/engine/ScmPads';
+import {ScriptButtonReads} from '../src/input/scriptButtons';
 afterEach(()=>vi.unstubAllGlobals());
 function setup(locked=true){
  const canvas=Object.assign(new EventTarget(),{nodeType:1,focus(){},contains(target:unknown){if(target&&!(typeof target==='object'&&'nodeType'in target))throw new TypeError('Expected a Node');return target===this;}}),target=new EventTarget(),document={pointerLockElement:locked?canvas:null};vi.stubGlobal('window',target);vi.stubGlobal('document',document);const input=new Input(canvas as any,()=>{});
@@ -114,6 +116,29 @@ test('a quick tap is read once whether the redraw runs zero or two mission frame
   expect(input.down('KeyW')).toBe(false);
   expect(input.scriptDown('KeyW')).toBe(false);
   expect(input.down('KeyS')).toBe(true);
+ }finally{input.dispose();}
+});
+
+test('a lesson tap survives an unread preview frame but cannot repeat, expire into play or outlive a pause',()=>{
+ const {input}=setup(false);
+ const pads=new ScmPads(),reads=new ScriptButtonReads();
+ const tap=()=>{input.hold('MenuSelect');input.releaseAfterFrame('MenuSelect');input.frameStart();input.frameStart();};
+ const finish=(ms:number)=>input.finishScriptFrame(reads.unreadSchoolTap(pads,key=>input.scriptDown(key),ms));
+ try{
+  reads.syncPicker(undefined,'school');pads.isPressed(0,BUTTON.cross);
+  reads.update(i=>pads.reads(0,i),0);
+  tap();finish(35);
+  expect(input.scriptDown('MenuSelect')).toBe(true);
+  pads.isPressed(0,BUTTON.cross);finish(67);
+  expect(input.scriptDown('MenuSelect')).toBe(false);
+  reads.update(i=>pads.reads(0,i),70);
+  tap();finish(100);input.dropPresses();
+  expect(input.scriptDown('MenuSelect')).toBe(false);
+  tap();finish(570);
+  expect(input.scriptDown('MenuSelect')).toBe(false);
+  pads.isPressed(0,BUTTON.cross);reads.update(i=>pads.reads(0,i),600);
+  tap();reads.syncPicker();finish(615);
+  expect(input.scriptDown('MenuSelect')).toBe(false);
  }finally{input.dispose();}
 });
 

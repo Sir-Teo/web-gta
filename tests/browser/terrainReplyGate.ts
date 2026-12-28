@@ -1,4 +1,13 @@
-import type {Page} from '@playwright/test';
+import type {BrowserContext,Page} from '@playwright/test';
+
+/** Emulate the published street-only world without changing the local assets. */
+export async function omitInteriorArchive(context:BrowserContext){
+ await context.route('**/play/world/manifest.json',async route=>{
+  const response=await route.fetch(),manifest=await response.json();
+  manifest.archives=(manifest.archives??[]).filter((archive:{name:string})=>archive.name!=='gta_int.img');
+  await route.fulfill({response,json:manifest});
+ });
+}
 
 type TerrainDeadline='reply'|'install';
 export async function captureTerrainDeadlines(page:Page){

@@ -170,3 +170,68 @@ counter returns and the stolen slot stays empty. The mission pays $20 at the San
 lockup and increments the stolen-item stat by one. The test places the van at the lockup
 coordinates to isolate the garage and reward logic. Unit tests also cover overlapping
 floor placements and the return of untouched liftable props.
+
+## Touch pickup and delivery
+
+The supplied Android 2.11.311 script and English text distinguish Burglary
+from Home Invasion. Offsets in this table count bytes from the start of
+the named mission in each script.
+
+| Mission and action | Web script | Android script | Touch behavior |
+| --- | --- | --- | --- |
+| BURGJB pickup | 5899 and 7487 | 5918 and 7504 | The script checks for a nearby item while CJ is on foot. The Android BURG23 hint describes proximity pickup. |
+| BURGJB loading | 6308 | 6327 | The van opens a loading zone. Widget 15 becomes Load and requires a tap. |
+| BURGJB cancellation | 7953 | 7970 | Android checks that the van is intact and reads widget 72. The player can cancel on foot. |
+| GUNS1 pickup | 26192 and 26241 | 26198 | The phone script checks the marked crate without the GUNS118 button prompt. |
+| GUNS1 delivery | 26816 | 26773 | After the player reaches the truck, the mobile script goes directly to the delivery sequence. |
+| GUNS1 release timeout | 27824 | 27764 | The mobile fallback waits 500 ms. The desktop fallback waits 5000 ms. |
+
+The browser uses its existing forward pickup sphere and carry clips. Its
+approach distance comes from the iOS search described above. It does not
+simulate a separate walk to the edge of the object's box. After a manual
+put-down, nearby loot stays on the ground until CJ leaves pickup range or
+chooses to pick it up again. The desktop controls still use Enter for both
+pickup and delivery.
+
+The pickup hint and trigger come from the mission scripts. The attachment
+timing comes from the [iOS pickup task](../../src/simulation/nativeObjectPickup.ts).
+The browser disables collision during the lift and leaves the object in
+place until the clip reaches 0.6 s for LIFTUP, 0.267 s for LIFTUP05 or
+0.2 s for LIFTUP105. Pausing the clip also pauses the lift. Interruption
+restores the object's previous collision setting. With collision bounds
+available the object follows the right hand. The renderer applies the
+current pose before drawing the first carried frame.
+
+Manual put-down also follows the clip. Interrupting it before release restores
+the carry pose. At release the object keeps its heading and loses the hand's
+pitch and roll so its base sits flat.
+
+The [crate tests](../../tests/browser/stealable-crate.spec.ts) pause desktop
+pickup and put-down and check a touch climb and descent with a staged landing crate.
+They compare the drawn crate with the hand position and carry offset.
+
+The [phone and desktop replays](../../tests/browser/side-missions.spec.ts)
+position CJ at the counter and doors and stage the van at the lockup. The
+phone run checks the delivery instruction, a deliberate drop, a second
+proximity pickup and a single Load tap. Both runs check the empty counter on
+re-entry and the $20 payout. Separate phone cases cancel inside and outside
+the house, verify the timer clears and check that CJ can return to the street.
+
+## Balaclava and footsteps
+
+Android 2.11.311 equips `BALACLAVA` in slot 17 with `GIVE_PLAYER_CLOTHES_OUTSIDE_SHOP`
+at GUNS1 +4808 and BURGJB +751. Both scripts call `BUILD_PLAYER_MODEL` immediately
+afterwards. The APK's `assets/data/clothes.dat` specifies `HIDE balaclava head`.
+The [extractor](../../scripts/content/player-uniforms.mjs) reads the three body
+variants from `balaclava.dff` and the 128 × 128 RGB DXT1 level from
+`balaclava_balaclava`. The mask replaces the face and hair on the gameplay and
+cutscene skeletons. Removing it restores the current haircut. The torso, legs,
+hands and shoes keep their existing appearance.
+
+GUNS1 +17073 and BURGJB +6687 sample `GET_SOUND_LEVEL_AT_COORDS` at the player's
+position. The footstep levels come from the project's [Ped.cpp port](../../src/ped/nativeSoundEvents.ts).
+The APK scripts establish when CJ equips the mask and when the game reads the
+noise level. The [browser checks](../../tests/browser/player-uniform.spec.ts)
+verify the live head mesh, the restored haircut and the footstep events that
+reach pedestrians and the mission. The [Burglary check](../../tests/browser/side-missions.spec.ts)
+uses the job's own equip and cancellation commands.

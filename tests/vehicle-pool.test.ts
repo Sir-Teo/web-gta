@@ -1,5 +1,6 @@
 import {expect,test,vi} from 'vitest';
-import {DrivableVehicle,VehiclePool} from '../src/simulation/VehiclePool';
+import {NativeVehicleSlots} from '../src/simulation/nativeVehicleSlots';
+import {DrivableVehicle,VehicleMembers,VehiclePool} from '../src/simulation/VehiclePool';
 
 class Ride extends DrivableVehicle {}
 
@@ -74,4 +75,28 @@ test('the first player entry claims an unowned vehicle before any reentrant seat
  car.occupied=false;
  car.occupied=true;
  expect(report).toHaveBeenCalledOnce();
+});
+
+test('all vehicle sets report slots before callbacks, including a new ride reserved before clearing space',()=>{
+ const slots=new NativeVehicleSlots<object>(),arrivals:(number|undefined)[]=[];
+ const cars=new VehiclePool<Ride>(v=>arrivals.push(slots.indexOf(v)),slots);
+ const trains=new VehicleMembers<object>(slots);
+ const a=new Ride(),b=new Ride(),c=new Ride(),train={};
+ cars.add(a).add(a);trains.add(train);cars.add(b);
+ expect(slots.indexOf(train)).toBe(1);
+ // CreateCarForScript constructs c before ClearSpaceForMissionEntity removes a and the train.
+ expect(slots.allocate(c)).toBe(3);
+ cars.delete(a);trains.clear();cars.add(c);
+ expect(arrivals).toEqual([0,2,3]);
+ expect(slots.indexOf(a)).toBeUndefined();
+ expect(slots.indexOf(train)).toBeUndefined();
+ trains.add(train);
+ expect(slots.indexOf(train)).toBe(1);
+ b.occupied=true;
+ expect(cars.occupied).toBe(b);
+ cars.clear();
+ expect(cars.occupied).toBeUndefined();
+ expect(b.onDriverChange).toBeUndefined();
+ expect([slots.indexOf(b),slots.indexOf(c)]).toEqual([undefined,undefined]);
+ expect(slots.indexOf(train)).toBe(1);
 });

@@ -25,13 +25,16 @@ test('native blood particles use post-hit health, head/shotgun scaling and disti
    fx.effects.blood=function(...args:any[]){blood.push({count:args[2],health:p.health});return oldBlood.apply(this,args);};w.muzzle=()=>ray.source;w.aimSpread=(d:any)=>d;
    try{
     g.placePlayer(ray.source.x,ray.source.y-1.3,ray.source.z);Math.random=()=>.5;w.inventory.cooldown=0;w.firstPerson=c.weapon===34?'sniper':undefined;w.aiming=true;
+    const before=m.runtime.game.stats.get(69);
     const fired=w.fire({origin:ray.source,direction:ray.direction});if(c.weapon===34)w.tick(1/60);
-    return {...c,fired,blood,after:p.health,weakness:p.defendMult};
+    return {...c,fired,blood,after:p.health,weakness:p.defendMult,pistolGain:m.runtime.game.stats.get(69)-before};
    }finally{fx.effects.blood=oldBlood;w.muzzle=oldMuzzle;w.aimSpread=oldSpread;Math.random=oldRandom;w.firstPerson=undefined;g.placePlayer(playerStart.x,playerStart.y,playerStart.z);}
   },{handle,c}));
   await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.deletePed(h),handle);
  }
  writeFileSync('artifacts/ped-bullet-blood.json',JSON.stringify({results,errors},null,2));
  for(const r of results){expect(r.fired).toBe(true);expect(r.blood.map((b:any)=>b.count)).toEqual(r.count?[r.count]:[]);if(r.proof)expect(r.after).toBe(r.health);else expect(r.after).toBeLessThan(r.health);if(r.blood.length)expect(r.blood[0].health).toBe(r.after);if(r.count===32)expect(r.after).toBe(0);}
+ // The practice check for a living non-group ped precedes damage, even on a proofed hit.
+ for(const r of results)expect(r.pistolGain).toBeCloseTo(r.weapon===22?.8:0,5);
  expect(errors).toEqual([]);
 });

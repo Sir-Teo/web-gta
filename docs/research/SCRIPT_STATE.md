@@ -8,7 +8,7 @@ The [script scan](../port/CENSUS.md) initially queued 36 commands, eight with re
 
 | Reference | Change and remaining limits |
 |---|---|
-| PlayerCommands.cpp, AEPedSpeechAudioEntity.cpp | `SET_PLAYER_MOOD` used to hit the missing-adapter exception. The game now stores the timed override and resolves voice variants using wanted level, mission time, stats and a supplied gang-speech flag. The browser still lacks ambient CJ voice-bank selection and automatic gang-speech input. |
+| PlayerCommands.cpp, AEPedSpeechAudioEntity.cpp | `SET_PLAYER_MOOD` sets a timed override. CJ's casino reactions and group commands use his current mood to select a voice bank. Mood depends on wanted level, mission time, stats and whether gang speech applies. The game checks CJ's followers for gang speech and also checks his clothing when Los Santos is the nearest city. |
 | CameraCommands.cpp, Camera.cpp, Cam.cpp | Debug coordinates and point-at now read a separate third slot. Zoom writes the script flags and float values, including the on-rails appearance table. The adapter still uses the requested mode during camera transitions. The renderer does not yet reproduce the original follow distance or interactive debug flight. |
 | ZoneCommands.cpp, PopCycle.cpp | The script reads the population sample retained at altitude 950 and above. The civilian roster continues to use the live type. |
 | CharacterCommands.cpp, PedAttractorManager.cpp | Map registration now includes scripted approaches. Arrival still requires the head to reach the effect. Native multi-user queues remain partial. |

@@ -1,12 +1,16 @@
 // Differences in assets/data/script/mainv1.scm (Android 2.11.311). Offsets
 // refer to the shipped web block. Never change archive bytes or saved IPs.
-import type {ScmInstruction} from '../assets/scm';
+import {decodeScmInstruction,decodeScmInstructions,type ScmInstruction,type ScmParameter} from '../assets/scm';
 import type {ScmThread} from './ScmThread';
+import type {ScmRuntime} from './ScmRuntime';
 import {requireScmWorldAdapter as world,SCM_GAME_COMMANDS} from './ScmGameCommands';
 import {STAT_MAX_HEALTH} from './ScmGameState';
+import {TIMER_DECREASE} from './ScmOnscreenTimer';
+import {BUTTON} from './ScmPads';
 import {scmOpcode} from './scmOpcodes';
 
-type Adjustment=(thread:ScmThread,op:ScmInstruction)=>void;
+// Only the literal substitutions can run offline without game state.
+type Adjustment=((thread:ScmThread,op:ScmInstruction)=>void)&{applyLiteral?:(op:ScmInstruction)=>void};
 export type MissionOrderRules=ReadonlyMap<number,Adjustment>;
 
 // Only enable relative offsets for the exact source block they were compared
@@ -18,25 +22,429 @@ const fingerprints=new Map([
  [91,227493157],[92,1172417057],[97,36374605],[113,3855014807],[128,1857047247]
 ]);
 
-export function androidMissionOrders(id:number,block:Uint8Array):MissionOrderRules|undefined{
- const expected=fingerprints.get(id);
- if(expected===undefined)return;
+const touchFingerprints=new Map([
+ [11,601572919],[15,4270780613],[19,2990547164],[20,1133871053],[24,2176424862],[26,1304264308],
+ [30,1292958570],[42,735529435],[46,431450034],
+ [51,4229748021],[71,267086188],[79,1182635220],[83,406663187],[120,1718407992],
+ [121,1582349971],[122,1992403539],[123,3198738449],[124,3443513559],[125,1530288699],[126,3995867285],[127,3227412983],
+ [129,2965774416],[133,2464303366]
+]);
+
+function fingerprint(block:Uint8Array){
  let hash=2166136261;
  for(const byte of block)hash=Math.imul(hash^byte,16777619);
- if((hash>>>0)!==expected)return;
+ return hash>>>0;
+}
+
+// Android 0A77 2. Key by byte length to avoid hashing unrelated streams.
+// The offsets precede the first web instructions after each checkpoint.
+const oddJobEntry=new Map<number,readonly [hash:number,...sites:number[]]>([
+ [18246,[2245267764,1822]], // ROULETE
+ [787,[4023069665,277]], // ARCADE
+ [21691,[419604578,1712]], // BBALL
+ [35122,[3203663071,1297]], // VIDPOK
+ [34802,[4260548947,1701]], // BLACKJ
+ [16507,[3945110149,1802]], // WOF
+ [2196,[89892253,1466]], // POOL
+ [12663,[3042309659,2679,2860]], // AMUNAT
+]);
+function checkpoint(t:ScmThread){t.host?.saveOddJob?.(2,t.name);}
+
+// Android 0A6F 1 in mission blocks. Usually SCRIPT_NAME has already armed
+// the wrapper. Where a jump skips the save but joins at the next instruction,
+// use the preceding assignment on that branch, before the merge. 0A6F 99
+// leaves the state alone. The four MAIN sites precede the 0417 reset.
+const missionCheckpoints=new Map<number,readonly [hash:number,...sites:number[]]>([
+ [11,[601572919,11483]], [12,[2496077974,6714]], [14,[3754398094,3636]],
+ [16,[2609233707,4679]], [17,[695818304,23183]], [20,[1133871053,13799]],
+ [27,[1486268816,3591,5508]], [36,[3592326221,3161]], [38,[1680905353,2991]],
+ [39,[1920043739,5159]], [46,[431450034,4511]], [52,[3890080114,7338]],
+ [55,[1780126907,1313]], [58,[3926347145,7748]], [59,[1118325555,9185]],
+ [60,[3806803171,3198]], [61,[1255976490,5222,9211]], [70,[1881247286,2825]],
+ [71,[267086188,11,24493]], [80,[3994977995,13153,21795]], [85,[2864518292,8506]],
+ [91,[227493157,861]], [96,[3265523727,7795,18983]], [98,[2775277858,2547,11410]],
+ [102,[763012129,26743]], [106,[533342051,4460,10132]], [107,[244895283,1533]],
+ [110,[1709373539,5526,8620,21856]], [111,[75507099,2580]],
+]);
+// Android 0A77 inside a running mission disarms the wrapper. LOWR takes
+// this branch only for stage 99, whose GOSUB resets the stage before RETURN.
+const missionSideJobs=new Map<number,readonly [hash:number,...sites:number[]]>([
+ [9,[3509687314,9446]], [119,[2739190638,11,37729]], [120,[1718407992,11,11915]]
+]);
+
+// Each dealer draws its limit on first activation. The first table can
+// change when streaming starts beside CJ instead of at the casino door.
+const casinoLimits=new Map([
+ ['ROULETE',{site:1822,ready:730,slot:17,unit:2}],
+ ['BLACKJ',{site:1701,ready:862,slot:29,unit:100}],
+ ['WOF',{site:1802,ready:15865,slot:19,unit:100}],
+]);
+export interface SavedDealer {key:string;script:string;limit:number}
+export function captureDealer(t:ScmThread,key:string):SavedDealer|undefined{
+ const config=casinoLimits.get(t.name);
+ if(!config||!t.missionOrders?.has(config.site))return;
+ return {key,script:t.name,limit:t.locals.getInt32(config.slot*4,true)};
+}
+export function restoreDealer(t:ScmThread,{script,limit}:SavedDealer){
+ const config=casinoLimits.get(script),orders=t.missionOrders;
+ if(!config||!orders?.has(config.site))return;
+ const tier=[1,10,100,1000,10000].indexOf(limit/config.unit);
+ if(tier<0)return;
+ // The script's own initialization, dealer and wagering
+ // checks still run. Replace just the roll and its paired chip value once.
+ const rules=new Map(orders);
+ rules.set(config.ready,thread=>{
+  thread.missionOrders=orders;
+  if(thread.name!==script)return;
+  thread.locals.setInt32(config.slot*4,limit,true);
+  if(script==='ROULETE')thread.locals.setInt32(19*4,-340-tier,true);
+  if(script==='BLACKJ')thread.locals.setInt32(30*4,limit/100,true);
+ });
+ t.missionOrders=rules;
+}
+
+/** The web snapshot cannot resume streamed game controls or a live
+ * preview. Keep the activity checkpoint until that interaction ends. */
+export function canSuspendActivity(runtime:ScmRuntime){
+ const game=runtime.game;
+ if(game.pads.playerSafe[0]||game.cutscene.running||game.menus.numInUse||
+    game.playerInfo.controlsCrane||runtime.hasNamedThread('POOL2'))return false;
+ if(!game.miniGameInProgress)return true;
+ // JFUD restores phase 2 and control at +11519/+11547. Its minigame
+ // flag remains set until shop exit (+10120), even after a paid meal.
+ const owner=game.miniGameOwner as ScmThread|undefined;
+ return !!owner&&owner.name==='JFUD'&&runtime.hasThread(owner)&&owner.isExternal&&
+  owner.scriptSpace.length===13002&&fingerprint(owner.scriptSpace)===3904580189&&
+  owner.readInt({type:2,value:40184})===2;
+}
+
+// A cold load can place CJ inside BAR1's automatic start marker.
+const resumedDance=new WeakSet<ScmRuntime['game']>();
+
+/** The web checkpoint omits external threads. Release their script-owned
+ * locks on restore so the original brains and interior launcher can restart.
+ * These mirror the resets after Android 0A74 in BBALL, POOL and INTMAN. */
+export function restoreOddJobScripts(runtime:ScmRuntime,script:string,oddJob:1|2|false=2,area?:number){
+ if(oddJob)runtime.restoreOddJob(oddJob);
+ const space=runtime.scriptSpace;
+ if(fingerprint(space.subarray(154849,157985))!==4020844445)return;
+ const g=new DataView(space.buffer,space.byteOffset,space.byteLength);
+ // Automatic snapshots can catch an occupied room after its
+ // external brains have started or before its exit cleanup has run.
+ const scene=script==='ENEX'||script==='SUSPEND'||script==='TRAIN';
+ // TRAINS +768 normally retires the trip phase. Its external thread
+ // is absent on load, so a resumed coach must wait for fresh movement.
+ if(scene)g.setInt32(38092,0,true);
+ // BBALL claims the ball at +742, before the player picks it up.
+ if(scene||script==='BBALL')g.setInt32(7712,0,true);
+ // POOL sets this at +47 as soon as its brain starts, even if CJ is
+ // still inside the return marker. Reclaim it before the +15 test.
+ if(scene||script==='POOL')g.setInt32(37848,0,true);
+ // DANCE sets bit 31 just before 09BD. Its omitted thread cannot
+ // execute +16952 to release that bit on exit.
+ if(script==='DANCE')g.setUint32(21180,g.getUint32(21180,true)&0x7fffffff,true);
+ // Some tables claim their lock before 09BD. A former object handle
+ // cannot identify a newly streamed table on a cold load.
+ if(scene||script==='VIDPOK')g.setInt32(35468,0,true);
+ if(scene||script==='BLACKJ')g.setInt32(36868,0,true);
+ if(scene||script==='WOF')g.setInt32(37760,0,true);
+ // All table brains leave together. Their normal termination decrements
+ // these counts (ROULETE +7719, BLACKJ +2517, WOF +2495). A stale count
+ // makes even the first dealer roll a random limit above CJ's skill.
+ if(scene||['BLACKJ','WOF','ROULETE','VIDPOK','BANDIT'].includes(script)){
+  for(const at of [6092,36828,37800])g.setInt32(at,0,true);
+ }
+ // The food clerk is an external actor. A door save can catch the
+ // shop still staffed on street exit, before JFUD +9993 and +10063.
+ if(scene||script==='JFUD'&&g.getInt32(40184,true)===3){
+  g.setInt32(40132,0,true);
+  g.setInt32(40184,0,true);
+ }
+ // INTMAN waits in phase 1 until CJ leaves. If the area changed, let
+ // 157852 finish cleanup. The door can precede the next INTMAN tick,
+ // so both globals may still refer to the room CJ just left.
+ const launched=g.getInt32(5004,true);
+ if(!launched||g.getInt32(5000,true)!==launched)return;
+ if(scene?area!==launched:!['OTB_MSC','BAR','DANCE','BANDIT','ROULETE','ARCADE','VIDPOK','BLACKJ','WOF','POOL','AMUNAT','TATTO','BARB','WARROBE','CLOTH','JFUD'].includes(script))return;
+ for(const {thread} of runtime.active){
+  if(thread.name!=='INTMAN'||thread.isExternal||thread.locals.getInt32(0,true)!==1)continue;
+  if(script==='BAR'||script==='DANCE')resumedDance.add(runtime.game);
+  thread.locals.setInt32(0,0,true);
+ }
+}
+
+/** Keep the streamed file's own labels and address globals through web MAIN. */
+export function androidStreamedOrders(bytes:Uint8Array):MissionOrderRules|undefined{
+ // Ryder's tutorial allowances. Keep the original progress checks, cash
+ // snapshot and branch targets. Android compares and grants the same sum
+ // at BARB +3134/+3149 and JFUD +1751/+1765, independent of item prices.
+ const aid=bytes.length===9366&&fingerprint(bytes)===19724608?150:
+  bytes.length===13002&&fingerprint(bytes)===3904580189?10:0;
+ if(aid){
+  const compare=aid===150?2882:1730;
+  return new Map<number,Adjustment>([
+   [compare,(_,i)=>{if(i.name==='IS_NUMBER_GREATER_THAN_INT_VAR')i.parameters[0].value=aid;}],
+   [compare+14,(_,i)=>{if(i.name==='ADD_SCORE')i.parameters[1].value=aid;}],
+  ]);
+ }
+ // OTB_MSC +275 requests mode 1 after CAN_PLAYER_START_MISSION.
+ // The APK waits 1234 ms at +279 before disabling control. Keep the
+ // original web command for the first tick after the wait.
+ if(bytes.length===663&&fingerprint(bytes)===25083609){
+  let waiting=false;
+  return new Map<number,Adjustment>([[277,(t,i)=>{
+   if(waiting){waiting=false;return;}
+   t.host?.saveOddJob?.(1,t.name);
+   waiting=true;
+   i.name='WAIT';i.opcode=1;i.parameters=[{type:5,value:1234}];i.end=i.offset;
+  }]]);
+ }
+ // On the first BAR initialization after resuming a dance, wait for
+ // the player to leave the floor. The normal exit check at +1520 then
+ // releases local 2. Suppress scoring a round that did not finish.
+ if(bytes.length===2367&&fingerprint(bytes)===3816731450)return new Map<number,Adjustment>([[113,t=>{
+  if(!t.host?.game||!resumedDance.delete(t.host.game))return;
+  t.locals.setInt32(2*4,1,true);
+  t.locals.setInt32(16*4,1,true);
+ }],[1106,t=>t.host?.saveOddJob?.(1,t.name)]]);
+ const job=oddJobEntry.get(bytes.length);
+ if(job&&fingerprint(bytes)===job[0])return new Map(job.slice(1).map(ip=>[ip,checkpoint]));
+ // Android offers widget 69 inside the entry marker. Reserve the shared
+ // vehicle button only when the script actually asks, after its on-foot,
+ // proximity and mission checks. Exit stays available while in the cab.
+ const offerEntry:Adjustment=t=>{if(t.host?.game)t.host.game.pads.craneEntry=true;};
+ // 0A77 2 runs on acceptance, before the phase change. CRANE1's second
+ // copy at Android +2502 is unreachable after TERMINATE_THIS_SCRIPT.
+ if(bytes.length===3078&&fingerprint(bytes)===3419786705)return new Map<number,Adjustment>([[577,offerEntry],[590,checkpoint]]);
+ if(bytes.length===5754&&fingerprint(bytes)===3000650300)return new Map<number,Adjustment>([[509,offerEntry],[522,checkpoint]]);
+ if(bytes.length!==1773||fingerprint(bytes)!==4104715891)return;
+ const rules=new Map<number,Adjustment>([[386,offerEntry],[399,checkpoint]]);
+ // 550 checks the dock crane (Android g16456), even at the quarry.
+ rules.set(542,(_,i)=>{i.parameters[0]={type:2,value:10908};});
+ // Fall through the second conditional (IS_PLAYER_PLAYING) to 578,
+ // ATTACH_CHAR_TO_OBJECT at the quarry base (Android g16508).
+ const cj={type:2,value:12},base={type:2,value:10960};
+ rules.set(563,(t,i)=>{
+  if(t.condition)world(t,i,'attachPedToObject')(t.readInt(cj),t.readInt(base),{x:0,y:0,z:2},0,2*Math.PI,0);
+ });
+ // 1503 DETACH_CHAR_FROM_CAR precedes the unfreeze even on a skipped mount.
+ rules.set(1449,(t,i)=>world(t,i,'detachPedFromCar')(t.readInt(cj)));
+ // Android +1590 follows the successful exit's local 3 reset. Both
+ // failed exit tests also jump to the next web instruction at +1531.
+ rules.set(1531,t=>{if(t.locals.getInt32(3*4,true)===0)checkpoint(t);});
+ return rules;
+}
+
+// Android R3 reads widget 70 at the start and release checks. Let the
+// original script decide eligibility (vehicle, unlocks and mission flags).
+function offerStart(t:ScmThread){if(t.host?.game)t.host.game.pads.sideMission='start';}
+function offerCancel(t:ScmThread){if(t.host?.game)t.host.game.pads.sideMission='cancel';}
+export function androidSideMissionLauncher(space:Uint8Array,entry:number):MissionOrderRules|undefined{
+ // A restored thread can resume anywhere in R3, including its cooldown.
+ const start=76381,end=80532;
+ if(entry<start||entry>=end||fingerprint(space.subarray(start,end))!==1300485220)return;
  const rules=new Map<number,Adjustment>();
- function literal(name:string,offsets:number[],index:number,value:number){
-  for(const offset of offsets)rules.set(offset,(_t,i)=>{if(i.name===name)i.parameters[index].value=value;});
+ for(const i of decodeScmInstructions(space,start,end)){
+  if(i.name==='IS_BUTTON_PRESSED'&&i.parameters[1].value===BUTTON.rightShock)rules.set(i.offset,offerStart);
+ }
+ // Poll every frame. Only the temporary lockout loop sleeps for 10ms.
+ rules.set(76392,(_,i)=>{i.parameters[0].value=0;});
+ rules.set(80491,(_,i)=>{i.parameters[0].value=10;});
+ return rules;
+}
+
+// Widget 72 replaces the positive cancel checks only. Leave the subsequent
+// pad release waits alone, including PIMP's separate wait subroutine.
+const cancelChecks=new Map([
+ [121,[964]],[122,[8305,11151]],[123,[6132,8500]],[124,[19074]],[125,[7980]],[126,[2128]],[127,[4132]]
+]);
+
+export function androidMissionOrders(id:number,block:Uint8Array,touch=false):MissionOrderRules|undefined{
+ const saves=missionCheckpoints.get(id),sideJobs=missionSideJobs.get(id);
+ const expected=saves?.[0]??sideJobs?.[0]??fingerprints.get(id)??(touch?touchFingerprints.get(id):undefined);
+ if(expected===undefined||fingerprint(block)!==expected)return;
+ const rules=new Map<number,Adjustment>();
+ if(saves)for(const at of saves.slice(1))rules.set(at,t=>t.missionAutosave?.checkpoint(1));
+ if(sideJobs)for(const at of sideJobs.slice(1))rules.set(at,t=>t.missionAutosave?.sideJob(id===9?1:2));
+ if(touch)for(const at of cancelChecks.get(id)??[])rules.set(at,offerCancel);
+ function literal(name:string,offsets:number[],index:number|number[],value:number,when?:(t:ScmThread)=>boolean){
+  const indices=typeof index==='number'?[index]:index;
+  const applyLiteral=(i:ScmInstruction)=>{
+   if(i.name===name)for(const k of indices)i.parameters[k].value=value;
+  };
+  const adjust:Adjustment=(t,i)=>{if(!when||when(t))applyLiteral(i);};
+  adjust.applyLiteral=applyLiteral;
+  for(const offset of offsets)rules.set(offset,adjust);
  }
  // Use the same command handlers as ordinary script instructions. The
  // extra operation precedes the web instruction without consuming its bytes.
- function before(offset:number,anchor:string,name:string,local:number,value:number){
+ function before(offset:number,anchor:string,name:string,target:number|ScmParameter,value?:number){
   const opcode=scmOpcode(name),handler=SCM_GAME_COMMANDS.get(opcode)!;
   rules.set(offset,(t,i)=>{
    if(i.name!==anchor)return;
-   const parameters=[{type:3,value:local},{type:5,value}];
+   const parameters=[typeof target==='number'?{type:3,value:target}:target];
+   if(value!==undefined)parameters.push({type:name==='SET_CAR_FORWARD_SPEED'?6:5,value});
    handler(t,parameters,{...i,name,opcode,parameters},0);
   });
+ }
+ // In the Android cancellation path, replace a taken branch's fallthrough
+ // or the final jump with a single WAIT. Resume at the original web IP.
+ function cancelDelay(at:number,anchor='GOTO_IF_FALSE',resume?:number){
+  rules.set(at,(t,i)=>{
+   if(i.name!==anchor||anchor==='GOTO_IF_FALSE'&&!t.condition)return;
+   i.name='WAIT';i.opcode=1;i.parameters=[{type:4,value:100}];
+   if(resume!==undefined)i.end=t.base+resume;
+  });
+ }
+ // Mobile mission settings. Keep the desktop challenges on
+ // their original thresholds, even if the player changes input mid-mission.
+ if(touch)switch(id){
+  case 11:literal('SET_CAR_FORWARD_SPEED',[8144,12344],1,10);break;
+  case 15:literal('SET_CAR_HEALTH',[5862],1,2700);break;
+  case 17:literal('SET_CAR_HEALTH',[3242,13044],1,1800);break;
+  case 19: // SWEET6 already cleared the stars just before awarding progress.
+   rules.set(36094,(t,i)=>{if(i.name==='PLAYER_MADE_PROGRESS')i.end=t.base+36103;});
+   break;
+  case 20:literal('SET_VAR_INT',[1282],1,270000);break;
+  case 24: // Home Invasion clears the pursuit on arrival at the house.
+   before(8370,'SET_POLICE_IGNORE_PLAYER','CLEAR_WANTED_LEVEL',{type:2,value:8});
+   // GUNS118 and the Enter check are absent on Android. The delivery
+   // branch follows the existing position, truck and passenger checks.
+   rules.set(26192,(_,i)=>{if(i.name==='PRINT_HELP_FOREVER')i.opcode=0;});
+   rules.set(26241,(t,i)=>{
+    if(i.name==='IS_CHAR_HOLDING_OBJECT')world(t,i,'tryLiftStealableObject')(t.readInt(i.parameters[1]));
+   });
+   rules.set(26816,(t,i)=>{
+    if(i.name!=='IF')return;
+    world(t,i,'loadCarriedObject')();
+    i.opcode=0;i.end=t.base+26833;
+   });
+   literal('IS_INT_LVAR_GREATER_THAN_NUMBER',[27824],1,500);
+   break;
+  case 125:
+   // Wait for BURGJB's own on-foot proximity test, so the script
+   // registers BURG23 before replacing it with the delivery objective.
+   for(const offset of [5924,7512])rules.set(offset,(t,i)=>{
+    if(i.name==='GOTO_IF_FALSE'&&t.condition)world(t,i,'tryLiftStealableObject')(t.readInt({type:3,value:49}));
+   });
+   rules.set(6308,(t,i)=>{if(i.name==='IS_BUTTON_PRESSED'&&t.host?.game)t.host.game.pads.loadLoot=true;});
+   // Android +7970 checks the van before offering Cancel, even on foot.
+   // A tap sets the request and goes straight to the live-van recheck.
+   rules.set(7953,(t,i)=>{
+    if(i.name!=='GET_CONTROLLER_MODE')return;
+    const van=t.readInt({type:3,value:50});
+    const live=world(t,i,'vehicleExists')(van)&&!world(t,i,'vehicleIsDeadForScript')(van);
+    i.opcode=0;i.end=t.base+(live?7976:8101);
+   });
+   for(const [at,next] of [[7986,8028],[8112,8154],[8163,8189]])rules.set(at,(t,i)=>{
+    if(i.name==='GOTO_IF_FALSE'&&t.condition)i.end=t.base+next;
+   });
+   break;
+  case 26:literal('SET_CAR_HEALTH',[14417],1,2750);break;
+  case 30: // SMOKE4 counts the full bike health and drops the scripted 100-point hit.
+   literal('SET_CAR_HEALTH',[16253],1,3000);
+   literal('DIV_INT_VAR_BY_VAL',[17296],1,30);
+   for(const [at,next] of [[17154,17170],[47945,47975]])rules.set(at,(t,i)=>{
+    if(i.name==='GET_CAR_HEALTH')i.end=t.base+next;
+   });
+   break;
+  case 35:{
+   literal('SET_BOAT_CRUISE_SPEED',[1063],1,42);
+   literal('ADD_VAL_TO_INT_VAR',[11492],1,1500);
+   literal('ADD_VAL_TO_INT_VAR',[20113],1,12000);
+   // The grid accepts the entrant's own car or creates one. Use the
+   // indexed vehicle operand of SET_CAR_HEADING after the paths join.
+   const entrant=decodeScmInstruction(block,11129).parameters[0];
+   before(11141,'IF','SET_CAR_HEALTH',entrant,2200);
+   break;
+  }
+  case 42: // Small Town Bank resets to three stars on each officer loop back edge.
+   before(23395,'GOTO','ALTER_WANTED_LEVEL',{type:2,value:8},3);break;
+  case 46:
+   literal('SET_CAR_HEALTH',[1386],1,4000);
+   literal('SET_CAR_HEALTH',[3689],1,10350);break;
+  case 51:{ // 555 We Tip. Only the return to the hotel is timed on mobile.
+   const time={type:2,value:28940},started={type:3,value:67};
+   rules.set(47,(t,i)=>{
+    if(i.name!=='CLEAR_THIS_PRINT')return;
+    t.writeInt(started,0);t.writeInt(time,150000);
+   });
+   // Skip the desktop clock setup when boarding the attorney's Merit.
+   rules.set(8355,(t,i)=>{if(i.name==='SET_CAR_HEALTH')i.end=t.base+8396;});
+   for(const at of [9410,9990])rules.set(at,(t,i)=>{
+    if(i.name!=='SET_PLAYER_CONTROL'||!t.host?.game)return;
+    const timer=t.host.game.onscreenTimer;
+    // The normal garage exit preserves the countdown on a repair trip.
+    // Only the separate phase 20 exit explicitly clears and restarts it.
+    if(at===9990)timer.clearClock(time.value);
+    else if(t.readInt(started))return;
+    t.writeInt(time,150000);
+    timer.addClock(time.value,'VAL_21',TIMER_DECREASE,t);
+    t.writeInt(started,1);
+   });
+   break;
+  }
+  case 71:{
+   // On Android lesson 11 unlocks 14. Browse the same sequence in both
+   // directions. A desktop save currently on 13 can still finish it.
+   const mobileLessons=(t:ScmThread)=>t.readInt({type:2,value:212})!==13;
+   literal('IS_INT_LVAR_EQUAL_TO_NUMBER',[1949],1,13,mobileLessons);
+   literal('IS_INT_VAR_EQUAL_TO_NUMBER',[2049],1,13,mobileLessons);
+   literal('SET_LVAR_INT',[2244],1,14,mobileLessons);
+   literal('SET_VAR_INT',[2344],1,14,mobileLessons);
+   literal('SET_VAR_INT',[16731],1,14);
+   literal('SET_LVAR_INT',[16745],1,14);
+   // Driving school shares the timer between the two course directions.
+   literal('SET_VAR_INT',[8357,16967],1,7000);
+   literal('SET_VAR_INT',[12001],1,13000);
+   // Android checks 11 grades for each reward car. After global 101
+   // passes, go straight to 102. Keep global 92's lesson and score.
+   for(const [at,next] of [[24773,24798],[25021,25046],[25269,25294]]){
+    rules.set(at,(t,i)=>{if(i.name==='GOTO_IF_FALSE'&&t.condition)i.end=t.base+next;});
+   }
+   break;
+  }
+  case 79:before(4178,'SET_CAR_HEADING','SET_CAR_HEALTH',125,2000);break;
+  case 83:
+   // DESERT5 uses one local for both the visible rings and the three
+   // approach tolerances. Each lesson sets the seconds for 100 and 70
+   // before calling the common time scoring routine at +26882.
+   literal('SET_LVAR_FLOAT',[673],1,36);
+   for(const [at,gold,bronze] of [
+    [5134,40,60],[6590,35,55],[8121,80,100],[9918,110,130],[11402,60,80],
+    [12621,40,60],[14815,110,140],[16618,30,40],[18198,25,35],[19547,75,95]
+   ]){
+    literal('SET_LVAR_INT',[at],1,gold);
+    literal('SET_LVAR_INT',[at+7],1,bronze);
+   }
+   break;
+  case 91: // Freefall uses a larger ring and accepts any approach heading.
+   before(1205,'SET_PLANE_UNDERCARRIAGE_UP','SET_CAR_FORWARD_SPEED',38,14);
+   literal('CREATE_CHECKPOINT',[1324],7,10);
+   literal('LOCATE_CHAR_IN_CAR_3D',[1471],[4,5,6],20);
+   rules.set(1509,(t,i)=>{if(i.name==='GET_CAR_HEADING')i.end=t.base+1548;});
+   literal('SET_CAR_FORWARD_SPEED',[11798],1,28);
+   break;
+  case 92:
+   // Grant the bistro armour once on leaving the asset wait loop. The
+   // following CREATE_CHAR can suspend and retry while the model loads.
+   rules.set(6981,(t,i)=>{
+    if(i.name==='GOTO_IF_FALSE'&&!t.condition)world(t,i,'addArmourToPed')(t.readInt({type:2,value:12}),100);
+   });
+   break;
+  case 120:literal('SET_VAR_INT',[3487],1,16000);break; // Bike school, second lesson
+  case 122:cancelDelay(8311);cancelDelay(11157);break;
+  case 123:cancelDelay(6138);cancelDelay(8506);break;
+  case 124: // Vigilante, APK local 170
+   literal('ADD_VAL_TO_INT_VAR',[5690],1,36000);
+   cancelDelay(19098);break;
+  case 126:cancelDelay(2145,'GOTO',2773);break; // After clearing the freight HUD
+  case 127:cancelDelay(37316,'GET_CONTROLLER_MODE',37455);break; // Replaces the desktop release loop
+  case 129:literal('SET_VAR_INT',[137],1,360000);break; // Kickstart
+  case 133: // Stunt challenge, intro deadline, both start paths and checkpoint bonus
+   literal('ADD_VAL_TO_INT_VAR',[324],1,1500);
+   literal('SET_VAR_INT',[450,580],1,16000);
+   literal('ADD_VAL_TO_INT_VAR',[1115],1,15000);break;
  }
  switch(id){
   // INTRO, the two motel recoveries and roof in LA1FIN1, and WUZI4's

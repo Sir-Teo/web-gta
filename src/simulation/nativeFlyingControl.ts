@@ -51,8 +51,9 @@ export function stickFactor(rudder:number,pitch:number){
 
 /** CPhysical::ApplyGravity and ApplyAirResistance for an aircraft (a vehicle: the resistance grows with speed, and the
  * spin loses 1% a step whatever the step). `airResistance` is fDragMult / 2000, × fGearUpR with the gear up. */
-export function applyGravityAndAirResistance(body:FlyingBody,airResistance:number,ts:number){
- body.moveSpeed[2]-=.008*ts;
+export function applyGravityAndAirResistance(body:FlyingBody,airResistance:number,ts:number,applyGravity=true){
+ // 099A disables CPhysical gravity (4a2b14–50), leaving drag intact.
+ if(applyGravity)body.moveSpeed[2]-=.008*ts;
  const k=airResistance*length(body.moveSpeed);
  body.moveSpeed=scale(body.moveSpeed,Math.pow(Math.max(0,1-k),ts));
  body.turnSpeed=scale(body.turnSpeed,.99);
@@ -198,13 +199,16 @@ export function heliHoverInputs(body:FlyingBody,flight:FlyingHandling['values'])
  const hF=norm(cross([0,0,1],body.right)),hR=norm(cross(body.forward,[0,0,1]));
  return {yaw:0,pitch:Math.max(-2,Math.min(2,dot(body.moveSpeed,hF)*flight.pitchStabilization)),roll:Math.max(-2,Math.min(2,dot(body.moveSpeed,hR)*flight.rollStabilization))};
 }
-/** CHeli::ProcessFlyingCarStuff's rotor (m_fHeliRotorSpeed): up 0.001 a frame (0.003 for the RC helicopters), not
- * scaled by the time step, to 0.22, while the engine runs and it is not under water; down 0.00055 a step otherwise.
- * The heli flies only with it over 0.15. `frames` is how many 30 fps frames passed. */
-export const HELI_ROTOR_FULL=.22,HELI_ROTOR_FLY=.15;
+export const HELI_ROTOR_FULL=.22,HELI_ROTOR_FLY=Math.fround(.15);
+/** CHeli::ProcessFlyingCarStuff (Android 0x6c8b48–ac) checks the cap before
+ * each float add. RC rotors can pass .22 on the last increment. Only the
+ * wind-down (0x6c8bf4–c3c) multiplies by CTimer's time step. */
 export function stepHeliRotor(rotor:number,running:boolean,rc:boolean,frames:number,ts:number){
- if(running)return Math.min(HELI_ROTOR_FULL,rotor+(rc?.003:.001)*frames);
- return rotor>.00055*ts?rotor-.00055*ts:0;
+ if(!running)return rotor>.00055*ts?rotor-.00055*ts:0;
+ const increment=Math.fround(rc?.003:.001);
+ for(let i=1;i<=frames&&Math.fround(rotor)<Math.fround(HELI_ROTOR_FULL);i++)
+  rotor=Math.fround(Math.fround(rotor)+increment);
+ return rotor;
 }
 
 /** The Hydra's nozzle (CAutomobile::m_wMiscComponentAngle, 0 to 5000) as an angle from forward toward up, and the

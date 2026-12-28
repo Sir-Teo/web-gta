@@ -29,7 +29,7 @@ export const EVENT_PRIORITY:Readonly<Record<number,number>>={[EVENT.knockOffBike
  [EVENT.vehicleDamageCollision]:49,[EVENT.vehicleDamageWeapon]:49};
 export type SeatedVehicleEvent=typeof EVENT.carUpsideDown|typeof EVENT.vehicleOnFire|typeof EVENT.vehicleDied|typeof EVENT.damage|typeof EVENT.vehicleDamageCollision|typeof EVENT.vehicleDamageWeapon;
 /** eTaskType values the responses use (Enums/eTaskType.h). */
-export const TASK={invalid:-1,none:200,standStill:203,useEffect:233,lookAt:300,cower:412,handsUp:413,duck:415,duckForever:427,beDamaged:251,
+export const TASK={invalid:-1,none:200,standStill:203,useEffect:233,lookAt:300,duckWhileShotsWhizzing:311,cower:412,handsUp:413,duck:415,duckForever:427,beDamaged:251,
  walkRoundCar:508,walkRoundObject:510,walkRoundFire:514,enterCarAsPassenger:700,
  investigateDeadPed:600,reactToGunAimedAt:601,getOutOfWayOfCar:603,fleeEntity:909,smartFleeEntity:911,avoidOtherPed:917,turnToFaceEntity:920,fleeAnyMeans:927,investigateDisturbance:935,
  groupKillThreatsBasic:1502,groupUseMemberDecision:1510,groupExitCar:1511,groupEnterCar:1512,groupRespondToLeaderCommand:1514,groupDriveBy:1516,
@@ -96,7 +96,8 @@ type EventRef={type:number;source?:unknown};
  * `source` is the event's source ped, undefined for the player. */
 export function takesPriorityOverCurrentEvent(current:(EventRef&{stored?:EventRef})|undefined,type:number,source?:unknown){
  if(!current)return true;
- if(current.type===type)return type===EVENT.shotFired&&source===undefined&&current.source!==undefined;
+ // WhizzedBy inherits CEventGunShot::TakesPriorityOver (Android 0x4e4698).
+ if(current.type===type)return (type===EVENT.shotFired||type===EVENT.shotFiredWhizzedBy)&&source===undefined&&current.source!==undefined;
  if(!outranks(current,type,source))return false;
  // CEventHandlerHistory::TakesPriorityOverCurrentEvent checks the suspended
  // response too, except for another temporary event. Duplicate filtering

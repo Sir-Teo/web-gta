@@ -7,8 +7,9 @@ its explosion without resetting that recovered health. Its health-derived
 `wrecked` getter also treated a protected zero-health aircraft as dead and let a
 health write revive an existing wreck in script queries.
 
-The destruction entry points now honor `canBeDamaged`. Accepted destruction
-zeros health and the pending bomb timer. Aircraft retain an explicit wrecked
+The destruction entry points now honor `canBeDamaged`. The final wreck transition
+zeros health and the pending bomb timer. For an ordinary NPC aircraft,
+the first accepted request can start a descent before that transition. Aircraft retain an explicit wrecked
 status, independent of later health or timer writes. A refused timed explosion
 consumes its timer without producing a blast or becoming a wreck; enabling damage
 later does not replay it. This follows the existing native countdown and its
@@ -47,13 +48,17 @@ getter disagreed with eleven of the 75 native predicate cases. Current tests
 compare actual class entry points and timer handoff, and execute both normal and
 negated SCM conditions. All 4,617 unit tests pass (51 skipped); the build passes.
 
-The Chromium regression `vehicle-destruction-immunity.spec.ts` passes nine live
-cases across a PCJ-600, Tropic and Maverick. Actual weapon-system blasts arm the
-timers. Global protection heals each vehicle to 300; individual protection keeps
-its zero health. Both refuse destruction without becoming wrecks. Disabling then
-restoring global damage before expiry produces a player-attributed secondary
-blast, zero health and a wreck. Releasing protection after a refused blast does
-not replay it. Observations are in `artifacts/vehicle-destruction-immunity.json`.
+The Chromium regression `vehicle-destruction-immunity.spec.ts` checks twelve
+cases across a PCJ-600, Tropic, Maverick and Rustler. Weapon-system blasts arm
+the timers. Global protection heals each vehicle to 300. Individual protection
+keeps its zero health. Both refuse destruction without becoming wrecks, even
+after damage is reenabled. Releasing protection before expiry lets the timer
+request destruction. The two airborne aircraft start missions 58 and 57
+respectively and remain alive in script queries until they hit the ground.
+The test freezes the aircraft immediately after spawn, checks their actual
+height while held and then releases them. Observations are in
+`artifacts/vehicle-destruction-immunity.json`.
+
 SYN6's controlled original combat/result/reward regression also passes alongside
 it. Historical mission sweep bytes remain unchanged.
 

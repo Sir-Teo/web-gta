@@ -21,6 +21,40 @@ test('native weakness is applied before the ordinary one-HP death boundary',()=>
  const {car,driver,host}=fixture();driver.health=28.5;expect(host.driverShot(car,25)).toBe('hit');expect(driver.health).toBe(1);
  driver.health=28;expect(host.driverShot(car,25)).toBe('killed');expect(driver.health).toBe(0);
 });
+test.each(['drag in progress','already dragged out','replaced'] as const)('the traffic death timer respects an earlier driver handoff (%s)',kind=>{
+ const {car,driver,host,killed}=fixture();
+ car.canStepOut=()=>true;
+ host.onDriverDiesOut=vi.fn();host.onDriverDeadInSeat=vi.fn();
+ host.driverShot(car,25,true,'ped');
+ expect(host.finishDriverDeath(driver,8999)).toBe(false);
+ expect(host.onDriverDiesOut).not.toHaveBeenCalled();
+ // CarEntry takes ownership at pullout start. The corpse can already be on
+ // foot when traffic next updates, e.g. after CJ gives up the driver's seat.
+ car.autopilot=undefined;car.driverOut=true;
+ if(kind==='replaced'){
+  host.removeScriptDriver(car);car.driverOut=false;
+  host.onDriverDeadInSeat.mockClear();
+ }else if(kind==='already dragged out')car.driverDead=false;
+ host.finishDriverDeath(driver,kind==='drag in progress'?9000:11000);
+ expect(car.driverDead).toBe(kind==='drag in progress');
+ expect(driver.dying).toBeUndefined();
+ host.finishDriverDeath(driver,12000);
+ expect(host.onDriverDiesOut).not.toHaveBeenCalled();
+ expect(host.onDriverDeadInSeat).not.toHaveBeenCalled();
+ expect(killed).toHaveBeenCalledOnce();
+});
+test.each([true,false])('a fatally shot driver still aboard completes death once at 2000 ms (stopped %s)',stopped=>{
+ const {car,driver,host}=fixture();
+ car.canStepOut=()=>stopped;
+ host.onDriverDiesOut=vi.fn();host.onDriverDeadInSeat=vi.fn();
+ host.driverShot(car,25,true,'ped');
+ expect(host.finishDriverDeath(driver,8999)).toBe(false);
+ expect(host.finishDriverDeath(driver,9000)).toBe(true);
+ expect(host.finishDriverDeath(driver,9001)).toBe(false);
+ expect(host.onDriverDiesOut).toHaveBeenCalledTimes(stopped?1:0);
+ expect(host.onDriverDeadInSeat).toHaveBeenCalledTimes(stopped?0:1);
+ expect(driver.dead).toBe(true);
+});
 test('traffic drivers report accepted hits, not a vehicle warning they ignore or contacts after death',()=>{
  const {car,driver,host}=fixture();
  host.onDriverVehicleEvent=vi.fn();

@@ -18,7 +18,8 @@ test('the retail decision files answer CEventDanger with a smart flee for street
  const at=()=>aircraft;
  danger([near,far,gang,cop,recruit],at,20);
  // AffectsPed measures across the ground; the flee's safe distance is 100000, from the aircraft as it moves.
- const flee=near.fleePlayer,host={pendingPanic:new Set()},step=()=>proto.stepTrackedFlee.call(host,near,flee,flee.tracked,1);
+ const flee=near.fleePlayer,host=Object.assign(Object.create(proto),{pendingPanic:new Set()}),step=()=>host.stepTrackedFlee(near,flee,flee.tracked,1);
+ expect(flee.scream).toBe(true);
  expect(near.flee).toBeGreaterThan(0);expect(flee.safe).toBe(100000);expect(near.event.type).toBe(EVENT.danger);
  aircraft.y=19;
  step();expect(flee.tracked.origin).toEqual({x:0,y:18,z:0});

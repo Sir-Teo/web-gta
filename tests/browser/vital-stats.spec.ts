@@ -7,18 +7,43 @@ async function start(page:Page,touch=false){
  await endStoryMission(page);
  await page.waitForFunction(()=>(window as any).__game.sim.player.grounded);
 }
-test('on foot the stats button replaces the radar while held and respects script control',async({page})=>{
+
+async function rideBmx(page:Page){
+ const h=await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.sim.player.position;
+  return g.missionForProfiling().vehicles.create(481,{x:p.x+3,y:-p.z,z:p.y},90);
+ });
+ await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),h);
+ await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(1,h),h);
+ await page.waitForFunction(()=>!!(window as any).__game.fleet()?.occupiedBike);
+}
+
+test('on foot the stats button replaces the radar while held and respects script control',async({page},testInfo)=>{
  test.setTimeout(150000);
  await start(page);
  const panel=page.getByRole('group',{name:'Vital stats'}),radar=page.locator('.native-navigation button').first();
+ await page.evaluate(()=>(window as any).__game.weapons().inventory.select(0));
  await expect(radar).toBeVisible();
  await page.keyboard.down('Tab');
  await expect(panel).toBeVisible();
  await expect(radar).toBeHidden();
- await expect(panel.getByRole('progressbar')).toHaveCount(6);
+ await expect(panel.getByRole('progressbar')).toHaveCount(5);
+ await expect(panel.getByText('Stats',{exact:true})).toBeVisible();
+ await expect(panel.getByText(/^(SUN|MON|TUE|WED|THU|FRI|SAT)$/)).toBeVisible();
+ await expect(panel.getByRole('progressbar',{name:'Respect',exact:true})).toBeVisible();
  const stamina=panel.getByRole('progressbar',{name:'Stamina'});
  await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.stats.set(22,350));
  await expect(stamina).toHaveAttribute('aria-valuenow','350');
+ // A Tec-9 uses the Micro SMG's skill, quantized in 40-point steps.
+ await page.evaluate(()=>{
+  const g=(window as any).__game,inventory=g.weapons().inventory;
+  inventory.give(32,50);inventory.select(32);
+  g.missionForProfiling().runtime.game.stats.set(75,617);
+ });
+ await expect(panel.getByRole('progressbar')).toHaveCount(6);
+ const skill=panel.getByRole('progressbar',{name:'Weapon skill'});
+ await expect(skill).toHaveAttribute('aria-valuenow','600');
+ await page.screenshot({path:testInfo.outputPath('weapon-skill.png')});
  // RYDER3 disables and restores the button while the input is still down.
  const runSwitch=(offset:number)=>page.evaluate(async offset=>{
   const r=(window as any).__game.missionForProfiling().runtime;
@@ -27,15 +52,13 @@ test('on foot the stats button replaces the radar while held and respects script
  },offset);
  await runSwitch(798357);await expect(panel).toBeHidden();await expect(radar).toBeVisible();
  await runSwitch(803244);await expect(panel).toBeVisible();
+ // A mission can finish before RYDER3's own button restore.
+ await runSwitch(798357);await expect(panel).toBeHidden();
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.start(0,[],{mission:true,space:Uint8Array.of(0x4e,0)}).id);
+ await expect(skill).toBeVisible();
  await page.keyboard.up('Tab');
  await expect(panel).toBeHidden();await expect(radar).toBeVisible();
- const h=await page.evaluate(()=>{
-  const g=(window as any).__game,p=g.sim.player.position;
-  return g.missionForProfiling().vehicles.create(481,{x:p.x+3,y:-p.z,z:p.y},90);
- });
- await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),h);
- await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(1,h),h);
- await page.waitForFunction(()=>!!(window as any).__game.fleet()?.occupiedBike);
+ await rideBmx(page);
  await page.keyboard.down('Tab');
  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
  await expect(panel).toBeHidden();await expect(radar).toBeVisible();
@@ -44,6 +67,20 @@ test('on foot the stats button replaces the radar while held and respects script
 
 test.describe('Ryder stats tutorial',()=>{
  test.use({hasTouch:true,isMobile:true,viewport:{width:568,height:320}});
+ test('holding the touch readout on a BMX shows cycling skill in place of stamina',async({page},testInfo)=>{
+  test.setTimeout(120000);
+  await start(page,true);
+  await rideBmx(page);
+  const status=await page.locator('.status-numbers').boundingBox();
+  const cdp=await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:status!.x+status!.width/2,y:status!.y+status!.height/2}]});
+  const panel=page.getByRole('group',{name:'Vital stats'});
+  await expect(panel.getByRole('progressbar',{name:'Cycling skill'})).toBeVisible();
+  await expect(panel.getByRole('progressbar',{name:'Stamina'})).toHaveCount(0);
+  await page.screenshot({path:testInfo.outputPath('cycling-skill.png')});
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await expect(panel).toBeHidden();
+ });
  test('the actual FUDHLP3 instruction offers a working Action hold even across help expiry',async({page},testInfo)=>{
   test.setTimeout(150000);
   await start(page,true);

@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 /** CCamera's fixed mode: the script puts the camera at a source looking at a point, and gives it back with a
- * restore. The browser's own camera runs until it is asked for and again as soon as it is handed back. */
+ * restore. A normal handoff blends, while a jump cut changes the view on the next frame. */
 test('the camera goes where the script puts it and comes back when it is restored',async({page})=>{
  test.setTimeout(180000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
@@ -14,21 +14,39 @@ test('the camera goes where the script puts it and comes back when it is restore
  const out=await page.evaluate(async()=>{
   const game=(window as any).__game,mission=game.missionForProfiling(),p=game.state().player.position;
   const camera=mission.runtime.game.camera,adapter=(mission as any).runtime.world;
-  const before={...game.render().camera.position};
+  const position=()=>({...game.render().camera.position});
+  const after=async(ms:number)=>{
+   const until=game.gameTimeMs()+ms;
+   // A display refresh can occur without the game advancing its camera.
+   do{await new Promise(requestAnimationFrame);}while(game.gameTimeMs()<=until);
+   return position();
+  };
+  const before=await after(150);
   // Twenty east of the player and ten up, looking at the player.
   const source={x:p.x+20,y:-p.z,z:p.y+10},target={x:p.x,y:-p.z,z:p.y};
   camera.setCamPositionForFixedMode(source,{x:0,y:0,z:0});
   camera.takeControlNoEntity(target,1,2);
-  await new Promise(r=>setTimeout(r,500));
-  const fixed={...game.render().camera.position};
+  // Allow the 1350 ms default source transition to complete, measuring in game time.
+  const approaching=await after(800),fixed=await after(700);
   // What the script reads back of its own camera, in its own coordinates.
   const read=adapter.activeCameraSource();
+  camera.restore(adapter.playerCameraState());
+  const returning=await after(700),follow=await after(800);
+  camera.setCamPositionForFixedMode(source,{x:0,y:0,z:0});
+  camera.takeControlNoEntity(target,2,2);
+  const cut=await after(0);
   camera.restoreWithJumpCut(adapter.playerCameraState());
-  await new Promise(r=>setTimeout(r,500));
-  const restored={...game.render().camera.position};
-  return {before,fixed,restored,read,
+  const restored=await after(0);
+  return {before,approaching,fixed,returning,follow,cut,restored,read,
    expected:{x:source.x,y:source.z,z:-source.y},movedBack:Math.hypot(restored.x-fixed.x,restored.y-fixed.y,restored.z-fixed.z)};
  });
+ // The source moves both ways. The faster target transition on restore needn't
+ // have the same timing as the source.
+ expect(out.approaching.x).toBeGreaterThan(out.before.x+1);
+ expect(out.approaching.x).toBeLessThan(out.fixed.x-1);
+ expect(out.returning.x).toBeLessThan(out.fixed.x-1);
+ expect(out.returning.x).toBeGreaterThan(out.follow.x+1);
+ expect(Math.hypot(out.cut.x-out.fixed.x,out.cut.y-out.fixed.y,out.cut.z-out.fixed.z),JSON.stringify(out)).toBeLessThan(.001);
  // The camera stands where the script put it, in the renderer's axes.
  expect(Math.hypot(out.fixed.x-out.expected.x,out.fixed.y-out.expected.y,out.fixed.z-out.expected.z)).toBeLessThan(.001);
  // And the script reads back the same point in its own.
@@ -40,7 +58,8 @@ test('the camera goes where the script puts it and comes back when it is restore
  const attached=await page.evaluate(async()=>{
   const game=(window as any).__game,mission=game.missionForProfiling(),camera=mission.runtime.game.camera,adapter=(mission as any).runtime.world;
   camera.takeControlAttachToEntity(undefined,{kind:'ped',handle:1},{x:0,y:-5,z:2},{x:0,y:2,z:0},0,1,2);
-  await new Promise(r=>setTimeout(r,500));
+  const until=game.gameTimeMs()+1500;
+  while(game.gameTimeMs()<until)await new Promise(requestAnimationFrame);
   const m=adapter.pedMatrix(1),expected={x:m.position.x-m.forward.x*5,y:m.position.y-m.forward.y*5,z:m.position.z+2};
   const at={...game.render().camera.position};
   camera.restoreWithJumpCut(adapter.playerCameraState());
@@ -52,7 +71,8 @@ test('the camera goes where the script puts it and comes back when it is restore
  const rolled=await page.evaluate(async()=>{
   const game=(window as any).__game,mission=game.missionForProfiling(),camera=mission.runtime.game.camera,adapter=(mission as any).runtime.world;
   camera.takeControlAttachToEntity(undefined,{kind:'ped',handle:1},{x:0,y:-5,z:2},{x:0,y:2,z:0},30,1,1);
-  await new Promise(r=>setTimeout(r,500));
+  const until=game.gameTimeMs()+1500;
+  while(game.gameTimeMs()<until)await new Promise(requestAnimationFrame);
   const cam=game.render().camera,e=cam.matrixWorld.elements,right={x:e[0],y:e[1],z:e[2]},up={x:e[4],y:e[5],z:e[6]};
   camera.restoreWithJumpCut(adapter.playerCameraState());
   // The world's up across the view, as the camera sees it: + to the left for a top leaning right.

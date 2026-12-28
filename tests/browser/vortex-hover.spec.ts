@@ -37,9 +37,15 @@ test('the Vortex propeller drives and turns the hull without wheel contact',asyn
 
 test('the Vortex rides its suspension across open water and onto the beach',async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ const supportWarnings:string[]=[];
+ page.on('console',message=>{
+  if(message.type()==='warning'&&message.text().includes('The new terrain does not support the occupied vehicle'))
+   supportWarnings.push(message.text());
+ });
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);
  const state=()=>page.evaluate(()=>(window as any).__game.state());
  await expect.poll(async()=>(await state()).player.grounded).toBe(true);
+ const overrides=(await state()).following.supportOverrides;
  // Spawn a fresh Vortex over Santa Maria Beach and board it using the game's warp-in task.
  const pose={x:560,y:1.5,z:1950,heading:Math.PI};
  await page.evaluate(async({x,y,z,heading})=>{
@@ -97,6 +103,9 @@ test('the Vortex rides its suspension across open water and onto the beach',asyn
    return car.car.body.translation().z<1908&&car.wheelGround.every((g:any)=>g?.material===33);
   },undefined,{timeout:15000});
  }finally{await page.keyboard.up('KeyW');}
- expect((await state()).nativeCar.wrecked).toBe(false);
+ const beached=await state();
+ expect(beached.nativeCar.wrecked).toBe(false);
+ expect(supportWarnings).toEqual([]);
+ expect(beached.following.supportOverrides).toBe(overrides);
  expect(errors).toEqual([]);
 });

@@ -46,6 +46,28 @@ test('anonymous rounds reach CJ with the native drive-by damage type and trace t
   expect(hurt).toHaveBeenCalledWith(15,false,{weapon:52,from:{x:2,y:1,z:-2.5}});expect(f.sim.player.health).toBeLessThan(100);expect(f.trace.mock.calls[0][1].z).toBeGreaterThan(-20);expect(f.blood).not.toHaveBeenCalled();
  }finally{f.dispose();}
 });
+for(const seeThrough of [false,true])test(`anonymous rounds use the see-through surface flag (${seeThrough}) independently of shoot-through`,()=>{
+ const f=setup(),hurt=vi.spyOn(f.sim,'damagePlayer');
+ try{
+  const pane=f.sim.world.createCollider(RAPIER.ColliderDesc.cuboid(1,1,.25).setTranslation(2,1,-10));
+  f.sim.playerCollider.setEnabled(true);
+  f.sim.playerBody.setTranslation({x:2,y:1,z:-20},true);
+  f.sim.world.step();
+  const fx=f.weapons.fx!;
+  fx.isSeeThrough=hit=>seeThrough&&hit.collider.handle===pane.handle;
+  fx.isShootThrough=hit=>!seeThrough&&hit.collider.handle===pane.handle;
+  const from={x:2,y:1,z:-2.5};
+  f.weapons.fireInstantHitRound(from,{x:2,y:1,z:-23},20);
+  const end=f.trace.mock.calls[0][1];
+  if(seeThrough){
+   expect(hurt).toHaveBeenCalledWith(20,false,{weapon:52,from});
+   expect(end.z).toBeLessThan(-19);
+  }else{
+   expect(hurt).not.toHaveBeenCalled();
+   expect(end.z).toBeCloseTo(-9.75);
+  }
+ }finally{f.dispose();}
+});
 test('the pedestrian bridge only applies anonymous rounds to living victims, without treating corpses',()=>{
  const apply=vi.fn(),alive={collider:{handle:1},health:100},dead={collider:{handle:2},health:0},host={people:[alive,dead],applyNpcBullet:apply},end=new Vector3(0,1,0);
  expect(WorldPedestrians.prototype.instantHitRound.call(host as any,1,15,{x:0,z:-1},end,3)).toBe(true);expect(apply).toHaveBeenCalledWith(alive,15,52,{x:0,z:-1},end,3);
@@ -56,8 +78,11 @@ function footVictim(over:Record<string,unknown>={}){
  const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{people:[ped],hitPiece:()=>3,applyReaction:vi.fn(),damageReaction:vi.fn(()=>({})),onKill:vi.fn(),inPlayerGroup:()=>true});
  return {ped,crowd,fire:(piece=3)=>crowd.instantHitRound(12,15,{x:0,z:-1},new Vector3(2,1,-20),piece)};
 }
-test('anonymous fixed rounds preserve defend/armour floats without applying friendly player scaling',()=>{
- const f=footVictim({defendMult:1.1,armour:10,lastDamagedBy:{player:true}});f.fire();expect(f.ped.health).toBe(93.5);expect(f.ped.armour).toBe(0);expect(f.ped.lastDamagedBy).toEqual({});expect(f.ped.lastWeaponDamage).toBe(52);expect(f.crowd.onKill).not.toHaveBeenCalled();
+test('anonymous fixed rounds preserve the prior attacker without applying friendly player scaling',()=>{
+ // FireOneInstantHitRound passes a null source to GenerateDamageEvent (Android 0x701498–b4).
+ const prior={player:true},f=footVictim({defendMult:1.1,armour:10,lastDamagedBy:prior});
+ f.fire();expect(f.ped.health).toBe(93.5);expect(f.ped.armour).toBe(0);
+ expect(f.ped.lastDamagedBy).toBe(prior);expect(f.ped.lastWeaponDamage).toBe(52);expect(f.crowd.onKill).not.toHaveBeenCalled();
 });
 for(const protection of [{onlyDamagedByPlayer:true},{proofs:{bullet:true}}])test(`fixed rounds respect native pedestrian protection ${JSON.stringify(protection)}`,()=>{
  const f=footVictim(protection);f.fire();expect(f.ped.health).toBe(100);expect(f.crowd.applyReaction).not.toHaveBeenCalled();
@@ -66,7 +91,7 @@ test('anonymous fixed head rounds bypass the vest and retain native critical/non
  // The independently captured type-52 foot/head branch takes rand() & 7: zero forces death.
  for(const sample of [0,1]){
   const random=vi.spyOn(Math,'random').mockReturnValue(sample/32768);
-  try{const f=footVictim({bulletProofVest:true});f.fire(9);expect(f.ped.health).toBe(sample===0?0:85);expect(f.crowd.onKill).toHaveBeenCalledTimes(sample===0?1:0);expect(f.ped.lastDamagedBy).toEqual({});expect(random).toHaveBeenCalledOnce();}
+  try{const f=footVictim({bulletProofVest:true});f.fire(9);expect(f.ped.health).toBe(sample===0?0:85);expect(f.crowd.onKill).toHaveBeenCalledTimes(sample===0?1:0);expect(f.ped.lastDamagedBy).toBeUndefined();expect(random).toHaveBeenCalledOnce();}
   finally{random.mockRestore();}
  }
 });

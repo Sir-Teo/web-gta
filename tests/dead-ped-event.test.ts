@@ -38,7 +38,7 @@ test('a witness already looking at the body does not start another response',()=
 test('a decision maker can choose a timed standalone duck rather than investigate or flee',()=>{
  const body=ped(0,0,0,0),witness=ped(0,0,-5,0);
  event(body,[body,witness],()=>TASK.duckForever);
- expect(witness).toMatchObject({duckTimer:57.599,actor:{player:{crouched:true}}});
+ expect(witness).toMatchObject({duckTimer:65.535,actor:{player:{crouched:true}}});
  expect(witness.investigate).toBeUndefined();
 });
 

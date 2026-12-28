@@ -12,7 +12,7 @@ test('loose objects use the moving impact and only motorcycles multiply object d
   const rows=[];
   for(const modelId of [481,462,471]){
    const assets=await loadFixedWorldBike(catalog,{modelId,primaryColor:-1,secondaryColor:-1});
-   for(const speed of modelId===471?[18,26]:[18])for(const loose of [true,false]){
+   for(const speed of modelId===471?[18,26,44]:[18,36])for(const loose of [true,false]){
     const sim=new Simulation(),scene=new THREE.Scene();
     sim.world.createCollider(RAPIER.ColliderDesc.cuboid(100,.5,100).setTranslation(0,-.5,0));
     sim.respawn={x:1.5,y:.55,z:2};sim.resetPlayer();sim.world.step();sim.player.grounded=true;
@@ -41,7 +41,8 @@ test('loose objects use the moving impact and only motorcycles multiply object d
      };
      bike.body.setLinvel({x:0,y:0,z:-speed},true);
      for(let i=0;i<30&&!hits.length&&bike.occupied;i++)tick();
-     rows.push({modelId,loose,approach:speed,intensity,hits,occupied:bike.occupied,speed:-bike.body.linvel().z,uprooted:bike.propsUprooted});
+     rows.push({modelId,loose,approach:speed,intensity,hits,occupied:bike.occupied,speed:-bike.body.linvel().z,uprooted:bike.propsUprooted,
+      health:sim.player.health,weapon:sim.lastWeaponDamage,fromBike:sim.lastDamageSource?.car===bike});
     }finally{bike.dispose();sim.dispose();}
    }
   }
@@ -55,11 +56,16 @@ test('loose objects use the moving impact and only motorcycles multiply object d
    expect(row.hits[0]).toBeCloseTo(fixed.hits[0],3);
   }else expect.soft(row.hits[0]/row.hits[1],JSON.stringify(row)).toBeCloseTo(row.modelId===462?3:1);
   expect.soft(row.uprooted).toBe(Number(row.loose));
-  // The quad scales frontal impacts by .65. Its 18 m/s hit stays
-  // below the 75 threshold, the higher speed must still throw the rider.
-  const stays=row.loose||row.modelId===471&&row.approach===18;
+  // Android scales a player's force by .42. Keep the original approaches
+  // and add a harder strike above 75 on each model (quad frontal weight .65).
+  const stays=row.loose||row.approach<=26;
   expect.soft(row.occupied,JSON.stringify(row)).toBe(stays);
-  if(row.modelId===481)expect(row.intensity).toBeCloseTo(row.loose?2.94:26.99,0);
+  if(stays)expect.soft(row.health).toBe(100);
+  else{
+   expect.soft(row.health).toBeLessThan(100);
+   expect.soft(row).toMatchObject({fromBike:true,weapon:54});
+  }
+  if(row.modelId===481&&row.approach===18)expect(row.intensity).toBeCloseTo(row.loose?2.94:26.99,0);
   if(row.loose)expect(row.speed).toBeGreaterThan(12);
  }
 });

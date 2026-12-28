@@ -9,8 +9,8 @@ import {DEFAULT_CONTACT_SURFACE_BRIGHTNESS} from '../world/nativePostEffects';
  * - each carriage behind is set its own length along the rails from the one before, so the train runs engine
  *   first: behind it for a clockwise train (which runs up the track's distance) and ahead of the one before
  *   otherwise.
- * Mission trains do not stop at stations. Passenger AI and
- * TrainHitStuff are not modelled. Everything is native (x east, y north, z up); speeds are units per 50 fps step. */
+ * Mission trains do not seek stations. WorldFleet dispatches ambient 570 passenger tasks after the pose update.
+ * Everything is native (x east, y north, z up); speeds are units per 50 fps step. */
 type V3=[number,number,number];
 /** A carriage model's dimensions as ProcessControl reads them: the collision bounding box's y extent and its lowest
  * z, and the handling's m_fSuspensionLowerLimit. */
@@ -102,6 +102,7 @@ export class NativeTrainCarriage {
  prev?:NativeTrainCarriage;next?:NativeTrainCarriage;
  /** The matrix ProcessControl writes, and m_vecMoveSpeed. */
  position:V3=[0,0,0];forward:V3=[0,1,0];right:V3=[1,0,0];up:V3=[0,0,1];moveSpeed:V3=[0,0,0];
+ turnSpeed=0; // yaw radians per native step
  contactSurfaceBrightness=DEFAULT_CONTACT_SURFACE_BRIGHTNESS;
  constructor(readonly model:TrainCarriageModel){}
  /** SetNewTrainPosition / FindPositionOnTrackFromCoors (PC 0x6F7140 / 0x6F6CC0). */
@@ -125,17 +126,33 @@ export class NativeTrainCarriage {
    return;
   }
  }
+ /** CVehicle queries the actual XY movement, even during a rail correction. */
+ private get speedSquaredXY(){
+  const f=Math.fround,x=f(this.moveSpeed[0]),y=f(this.moveSpeed[1]);
+  return f(x*x+f(y*y));
+ }
+ get planarSpeed(){return Math.fround(Math.sqrt(this.speedSquaredXY));}
+ /** CPlayerInfo::Process 4aebf0, CanPedStepOutCar(false) and CanPedJumpOutCar.
+  * A train on the rails can only rotate about its vertical axis. */
+ exitMode(){
+  const f=Math.fround,yaw=f(this.turnSpeed);
+  if(this.planarSpeed<=f(.01)&&Math.abs(f(this.moveSpeed[2]))<=f(.05)&&f(yaw*yaw)<=f(.0004))return 'step';
+  const v2=this.speedSquaredXY;
+  if(v2>=f(.1)&&v2<=.5)return 'jump';
+ }
  /** FindNumCarriagesPulled. */
  carriagesPulled(){let n=0;for(let c=this.next;c;c=c.next)n++;return n;}
  /** ProcessControl for a carriage on its rails. `timeStep` is CTimer's step in fiftieths of a second, `nowMs` the
   * game clock. */
- processControl(tracks:readonly TrainTrack[],timeStep:number,nowMs:number,cityUnlocked=0,stations?:readonly number[],lighting?:TrainLighting,driver?:TrainControls){
-  if(this.notOnARailRoad)return;
+ processControl(tracks:readonly TrainTrack[],timeStep:number,nowMs:number,cityUnlocked=0,stations?:readonly number[],lighting?:TrainLighting,driver?:TrainControls,playerInTunnel?:()=>boolean){
+  if(this.notOnARailRoad)return false;
   const track=tracks[this.trackId],nodes=track.nodes,count=nodes.length,total=track.totalLength;
-  const old=[...this.position] as V3;
+  // CTrain stores +0x760 in single precision (6d4344, 6d4b4c).
+  // A braking train's scalar speed can remain positive after its pose stops.
+  const old=this.position,oldForward=this.forward,f32=Math.fround;
   if(!this.isFront){
-   if(this.prev){this.speed=this.prev.speed;this.railDistance=this.prev.railDistance+this.length;}
-   else{this.speed*=Math.pow(.99,timeStep);this.railDistance+=this.speed*timeStep;}
+   if(this.prev){this.speed=this.prev.speed;this.railDistance=f32(f32(this.prev.railDistance)+f32(this.length));}
+   else{this.speed*=Math.pow(.99,timeStep);this.railDistance=f32(f32(this.railDistance)+f32(this.speed)*f32(timeStep));}
   }else{
    const pulled=this.carriagesPulled();
    if(!this.clockwise)this.speed=-this.speed;
@@ -185,8 +202,10 @@ export class NativeTrainCarriage {
    }
    this.speed*=Math.pow(.999750018119812,timeStep);
    if(!this.clockwise)this.speed=-this.speed;
-   this.railDistance+=timeStep*this.speed;
+   this.railDistance=f32(f32(this.railDistance)+f32(timeStep)*f32(this.speed));
   }
+  // 0x6d4bd4–4d74 tests the new speed against the previous node and all pre-move origins.
+  const derailing=!!playerInTunnel&&this.isFront&&trainCurveDerails(nodes,this.nodeIndex,this.speed)&&!playerInTunnel();
   while(this.railDistance<0)this.railDistance+=total;
   while(this.railDistance>=total)this.railDistance-=total;
   const nodeDistance=(i:number)=>i<count?nodes[i].distance:total;
@@ -217,7 +236,7 @@ export class NativeTrainCarriage {
    next=index+1<count?index+1:0;nextDistance=nodeDistance(index+1);
   }
   const noseFraction=fraction(next,front,current),ahead=at(index,next,noseFraction);
-  const night=lighting?.night??0,f32=Math.fround;
+  const night=lighting?.night??0;
   const startLight=nativeContactBrightness(lighting?.lightAt(nodes[index])??DEFAULT_COLLISION_LIGHT,night);
   const endLight=nativeContactBrightness(lighting?.lightAt(nodes[next])??DEFAULT_COLLISION_LIGHT,night);
   this.contactSurfaceBrightness=f32(startLight+f32(f32(endLight-startLight)*f32(noseFraction)));
@@ -228,8 +247,12 @@ export class NativeTrainCarriage {
   // right = forward x (0, 0, 1), up = right x forward.
   let r:V3=[f[1],-f[0],0];const rl=Math.hypot(...r)||1;r=[r[0]/rl,r[1]/rl,0];
   this.forward=f;this.right=r;this.up=[r[1]*f[2]-r[2]*f[1],r[2]*f[0]-r[0]*f[2],r[0]*f[1]-r[1]*f[0]];
-  const s=1/timeStep,clamp=(v:number)=>Math.max(-2,Math.min(2,v));
+  // 0x6d53d8–54e4: signed shortest heading change. Only trains staying on rails clamp their speeds.
+  const s=1/timeStep,clamp=(v:number)=>derailing?v:Math.max(-2,Math.min(2,v));
+  const yaw=Math.atan2(oldForward[0]*f[1]-oldForward[1]*f[0],oldForward[0]*f[0]+oldForward[1]*f[1])*s;
+  this.turnSpeed=derailing?yaw:Math.max(-.1,Math.min(.1,yaw));
   this.moveSpeed=[clamp((this.position[0]-old[0])*s),clamp((this.position[1]-old[1])*s),clamp((this.position[2]-old[2])*s)];
+  return derailing;
  }
 }
 

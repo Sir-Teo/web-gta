@@ -1,10 +1,27 @@
 import {expect,test} from 'vitest';
-import {MISSION_PLANE_DOG_FIGHT_PLAYER,MISSION_PLANE_FOLLOW_ENTITY,MISSION_PLANE_FLYINDIRECTION,MISSION_PLANE_FLYTOCOORS,newPlaneAI,planeGroundAhead,planeSearchDue,steerAIPlane,type PlaneAIBody,type PlanePilot} from '../src/simulation/nativePlaneAI';
+import {MISSION_PLANE_CRASH_AND_BURN,MISSION_PLANE_DOG_FIGHT_PLAYER,MISSION_PLANE_FOLLOW_ENTITY,MISSION_PLANE_FLYINDIRECTION,MISSION_PLANE_FLYTOCOORS,newPlaneAI,planeGroundAhead,planeSearchDue,steerAIPlane,type PlaneAIBody,type PlanePilot} from '../src/simulation/nativePlaneAI';
 
 /** A plane flying north at 0.8 a step, level, over open sea. */
 const body=(o:Partial<PlaneAIBody>={}):PlaneAIBody=>({position:[0,0,100],moveSpeed:[0,.8,0],right:[1,0,0],forward:[0,1,0],up:[0,0,1],onGround:false,...o});
 const pilot=(o:Partial<PlanePilot>={}):PlanePilot=>({mission:MISSION_PLANE_FLYTOCOORS,destination:[-500,0,100],tempAction:0,rc:false,...o});
 const open={lineOfSight:()=>undefined};
+
+test.each([[2,-1],[3,1]])('mission 57 fixes rudder and bank by seed %i without a heading or gear search',(seed,sign)=>{
+ const ai=newPlaneAI(.75);
+ Object.assign(ai,{accelPrev:.8,accel:.8,altitude:118,heading:1.1,retractGear:true,steeringFactor:.5});
+ const previous={...ai};
+ const crash=pilot({mission:MISSION_PLANE_CRASH_AND_BURN,tempAction:15,tempActionFinish:50});
+ const world={lineOfSight:()=>{throw new Error('unexpected crash terrain search');}};
+ expect(crash.mission).toBe(57);
+ expect(steerAIPlane(ai,body(),crash,world,50,true,1,undefined,seed)).toBe(true);
+ expect(ai).toEqual({...previous,pitch:-.3,accel:-0,roll:sign,rudder:sign,retractGear:false});
+ expect(crash.tempAction).toBe(15);
+ // Expiring an old dogfight maneuver still dispatches the crash, even on wheels.
+ ai.roll=0;ai.rudder=0;ai.accel=1;
+ expect(steerAIPlane(ai,body({onGround:true}),crash,world,51,true,1,[50,100,200],seed)).toBe(true);
+ expect(ai).toEqual({...previous,pitch:-.3,accel:-0,roll:sign,rudder:sign,retractGear:false});
+ expect(crash.tempAction).toBe(0);
+});
 
 test('the search runs once a second, staggered by the seed',()=>{
  expect(planeSearchDue(2010,1990,0)).toBe(true);

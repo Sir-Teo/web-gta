@@ -1,19 +1,40 @@
 import RAPIER from '@dimforge/rapier3d-compat';
+import {bulletLine} from '../weapons/bulletLine';
 import type {AimCandidate} from './aimAssist';
 
-/** The camera should release a target behind a car. Ignore the target's own
- * vehicle so a targetable passenger can still be acquired through a window. */
+export interface AimSight {
+ neck:RAPIER.Vector;
+ ducking?:boolean;
+ isShootThrough?:(hit:RAPIER.RayColliderIntersection)=>boolean;
+ isDummy?:(collider:number)=>boolean;
+}
+
+/** Keep the camera cover check, including intervening vehicles. Android's
+ * separate LOSBlockedBetweenPeds (0x5b8fe8) tests buildings and objects from
+ * neck to neck, without vehicles or other pedestrians. */
 export function aimVisible(world:RAPIER.World,origin:RAPIER.Vector,target:AimCandidate,isVehicle:(handle:number)=>boolean,
- isScriptObject?:(collider:number)=>boolean){
- const p=target.position,x=p.x-origin.x,y=p.y-origin.y,z=p.z-origin.z,d=Math.hypot(x,y,z);
- if(d<.5)return true;
- const ray=new RAPIER.Ray(origin,{x:x/d,y:y/d,z:z/d});
- // LOSBlockedBetweenPeds (PC 0x60B550, Android 0x5B9110) accepts a first hit
- // on the target itself. Script objects can have several colliders on one body.
- const hit=world.castRay(ray,target.objectBody===undefined?d-.3:d,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,undefined,collider=>{
-  const body=collider.parent();
-  if(!body)return true;
-  return body.handle!==target.vehicleBody&&(body.isFixed()||body.handle===target.objectBody||isVehicle(body.handle)||!!isScriptObject?.(collider.handle));
- });
- return !hit||target.objectBody!==undefined&&hit.collider.parent()?.handle===target.objectBody;
+ isScriptObject?:(collider:number)=>boolean,sight?:AimSight){
+ const clear=(from:RAPIER.Vector,to:RAPIER.Vector,camera:boolean)=>{
+  const x=to.x-from.x,y=to.y-from.y,z=to.z-from.z,d=Math.hypot(x,y,z);
+  if(d===0||camera&&d<.5)return true;
+  const range=camera&&target.objectBody===undefined?d-.3:d;
+  const hit=bulletLine(world,from,{x:x/d,y:y/d,z:z/d},range,{
+   isShootThrough:sight?.isShootThrough,
+   filter:collider=>{
+    if(sight?.isDummy?.(collider.handle))return false;
+    const body=collider.parent();
+    if(!body)return true;
+    if(body.handle===target.vehicleBody)return false;
+    if(body.handle===target.objectBody)return true;
+    if(isVehicle(body.handle))return camera;
+    return body.isFixed()||!!isScriptObject?.(collider.handle);
+   },
+  });
+  // A first hit on any collider belonging to the target object counts.
+  return !hit||target.objectBody!==undefined&&hit.collider.parent()?.handle===target.objectBody;
+ };
+ if(!clear(origin,target.position,true))return false;
+ if(!sight)return true;
+ const from=sight.ducking?{...sight.neck,y:sight.neck.y+.35}:sight.neck;
+ return clear(from,target.objectBody!==undefined?target.origin??target.position:target.neck??target.position,false);
 }

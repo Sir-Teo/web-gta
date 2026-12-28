@@ -7,6 +7,7 @@
 import type {NativeVec} from './nativeFlyingControl';
 
 /** eCarMission values the steering looks at. */
+export const MISSION_HELI_FLYINDIRECTION=38;
 export const MISSION_HELI_FLYTOCOORS=20,MISSION_HELI_ATTACK_PLAYER=23,MISSION_HELI_ATTACK_PLAYER_FLY_AWAY=56,MISSION_HELI_FOLLOW_ENTITY=39,MISSION_HELI_POLICE_BEHAVIOUR=40,MISSION_HELI_NEWS_BEHAVIOUR=41,MISSION_HELI_FLY_AWAY_FROM_PLAYER=42,MISSION_HELI_LAND=47,MISSION_HELI_LAND_TOUCHING_DOWN=48,MISSION_HELI_KEEP_ENTITY_IN_VIEW=51,MISSION_HELI_CRASH_AND_BURN=58;
 
 /** CHeli's fields the AI flies by: the controls it writes (m_fLeftRightSkid +0xbcc, positive yawing right;
@@ -21,6 +22,20 @@ export function newHeliAI():HeliAI{return {yaw:0,pitch:0,roll:0,accel:0,maxAltit
  * m_ucHeliSpeedMult (+0x49, signed), m_ucHeliTargetDist2 (+0x4f, 10 from the constructor), m_vecDestinationCoors
  * (+0x5c); bIsRCVehicle (CVehicle flag bit 39); and CAutomobile::m_fForcedOrientation (−1 when none). */
 export interface HeliPilot {mission:number;cruiseSpeed:number;heliTargetDist?:number;heliSpeedMult:number;heliTargetDist2:number;destination:NativeVec;rc:boolean;forcedOrientation:number}
+/** Android 2.11.311 GenerateHeli (0x6c9d80–9dd0) sets the cruise speed and
+ * altitude band. UpdateHelis (0x6c9b58–9b8c) raises both altitudes to 100
+ * on dismissal. A damaged helicopter keeps its previous altitude settings. */
+export function configureResponseHeli(pilot:HeliPilot&{ai:HeliAI},mission:40|41|42){
+ pilot.mission=mission;
+ if(mission===MISSION_HELI_FLY_AWAY_FROM_PLAYER){
+  pilot.ai.minAltitude=pilot.ai.maxAltitude=100;
+  return;
+ }
+ const news=mission===MISSION_HELI_NEWS_BEHAVIOUR;
+ pilot.cruiseSpeed=news?35:70;
+ pilot.ai.minAltitude=news?27:12;
+ pilot.ai.maxAltitude=news?30:20;
+}
 export interface HeliAIBody {position:NativeVec;moveSpeed:NativeVec;right:NativeVec;forward:NativeVec}
 export interface HeliAIWorld {
  /** CWorld::ProcessLineOfSight against buildings alone (and shooting through what can be shot through): the point it
@@ -149,14 +164,16 @@ export function steerAIHeliToCrashAndBurn(ai:HeliAI,seed:number,crashYaw:number)
 
 /** SteerAIHeliToFollowEntity (iOS 0x10019d400), MISSION_HELI_FOLLOW_ENTITY: the destination is the entity's position
  * each step, and the height to hold its own, at least 6, or at least 25 while it is more than 50 units off along the
- * ground; then as toward a target, or with a forced orientation sliding to it. (The lead ahead of the entity, CAutoPilot +0x4a, is nought unless set, and the
- * police and news catch-up flags are not looked at here.) */
-export function steerAIHeliToFollowEntity(ai:HeliAI,body:HeliAIBody,pilot:HeliPilot,world:HeliAIWorld,target:NativeVec,probe:boolean,ts:number){
+ * ground; then as toward a target, or with a forced orientation sliding to it.
+ * Android dispatches both missions 39 and 41 here (0x3d4684), and a news
+ * helicopter breaks off below 300 health after steering (0x3d9050–9074). */
+export function steerAIHeliToFollowEntity(ai:HeliAI,body:HeliAIBody,pilot:HeliPilot,world:HeliAIWorld,target:NativeVec,probe:boolean,ts:number,health=Infinity){
  pilot.destination=[target[0],target[1],target[2]];
  const dx=target[0]-body.position[0],dy=target[1]-body.position[1],along=Math.hypot(dx,dy),low=Math.max(target[2],6);
  ai.maxAltitude=along>50?Math.max(low,25):low;
  if(pilot.forcedOrientation>=0)flyAIHeliToTargetFixedOrientation(ai,body,world,pilot.forcedOrientation,target,probe);
  else flyAIHeliInCertainDirection(ai,body,pilot,world,atanOfXY(dx,dy),along,true,probe,ts);
+ return pilot.mission===MISSION_HELI_NEWS_BEHAVIOUR&&health<300?MISSION_HELI_FLY_AWAY_FROM_PLAYER:pilot.mission;
 }
 
 /** FlyAIHeliInCertainDirection (iOS 0x10019fcf4): the heli's controls for flying on `heading` with `distance` (along

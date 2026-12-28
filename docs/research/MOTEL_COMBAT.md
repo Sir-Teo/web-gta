@@ -1,5 +1,16 @@
 # Combat in Reuniting the Families
 
+## Scripted descents
+
+The mission registers the line before the officer spawns and checks
+`GET_SCRIPT_TASK_STATUS` for `CREATE_SWAT_ROPE` (0x0503). Scripted
+officers follow the [shared rope simulation](NATIVE_POLICE.md#swat-descent).
+An assisted [mission replay](../../tests/browser/drugs4-motel.spec.ts)
+observed four riders outside and two inside before the rooftop fight.
+It completed the getaway and recorded the `LA1FIN1` pass. This checks
+the browser mission flow against the supplied script. The replay assists
+movement and gunfire.
+
 ## Helicopter crew
 
 In block 37 of the Android 2.11.311 script, `LA1FIN1` attaches four SWAT

@@ -18,10 +18,15 @@ export class NativePedGroup{
   if(handle!==undefined)this.removeMember(handle);
   this.members[LEADER_MEM_ID]=handle;
  }
- /** CPedGroupMembership::AddFollower: nothing happens for a ped already in the group or with no slot free. */
- addFollower(handle:number){
+ /** CPedGroupMembership::AddFollower (0x59e560) scans the same seven slots for
+  * every follower. Street recruits occupy slots even without a script handle. */
+ addFollower(handle:number,reserved?:ReadonlySet<number>){
   if(this.isMember(handle))return false;
-  for(let slot=0;slot<LEADER_MEM_ID;slot++)if(this.members[slot]===undefined){this.members[slot]=handle;return true;}
+  for(let slot=0;slot<LEADER_MEM_ID;slot++){
+   if(this.members[slot]!==undefined||reserved?.has(slot))continue;
+   this.members[slot]=handle;
+   return true;
+  }
   return false;
  }
  /** CPedGroupMembership::RemoveMember by the ped rather than the slot. */
@@ -32,7 +37,11 @@ export class NativePedGroup{
  }
  isMember(handle:number){return this.members.includes(handle);}
  isLeader(handle:number){return this.leader===handle;}
- isFollower(handle:number){return this.isMember(handle)&&!this.isLeader(handle);}
+ followerSlot(handle:number):number|undefined{
+  const slot=this.members.indexOf(handle);
+  return slot>=0&&slot<LEADER_MEM_ID?slot:undefined;
+ }
+ isFollower(handle:number){return this.followerSlot(handle)!==undefined;}
  /** CPedGroupMembership::CountMembers and its leaderless form. */
  countMembers(){return this.members.filter(member=>member!==undefined).length;}
  /** GetMember: what the slot holds (the followers' seven, then the leader's). */

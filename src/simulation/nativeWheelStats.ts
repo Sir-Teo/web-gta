@@ -6,8 +6,8 @@
  *   finds the buffer past 499 ms, or at once when neither side is clear. A run of 2 s or more is recorded;
  * - a bike (and a BMX) does the same for the rear wheel alone (a wheelie, recorded from 5 s) and the front wheel
  *   alone (a stoppie, from 2 s), the buffer worn down by a fifth; a wheelie ends at once when the front touches, a
- *   stoppie when the rear does. The executable's contact test is lopsided: the second of the touching wheel's two
- *   lines counts only with no collision, the first regardless;
+ *   stoppie when the rear does. Android 4ae374–38c and 4ae48c–4a4 test damage intensity at +124
+ *   after either suspension line makes contact;
  * - anything else, or no vehicle, clears the counters (not the distances) without recording.
  * A record overwrites the best fields (which GET_WHEELIE_STATS reads and clears) and raises the stats with
  * CStats::SetNewRecordStat: the time in whole seconds, the distance as summed. The counters are uint32 ms, the time
@@ -45,6 +45,19 @@ export class NativePlayerWheelStats {
   this.bestCarTwoWheelsTimeMs=this.bestCarTwoWheelsDistM=this.bestBikeWheelieTimeMs=this.bestBikeWheelieDistM=this.bestBikeStoppieTimeMs=this.bestBikeStoppieDistM=0;
   return out;
  }
+ // CPlayerInfo samples +124 once per game frame. A bike can consume
+ // its pending hit before the second 60 Hz step reaches this counter.
+ private impactVehicle?:object;
+ private peakIntensity=0;
+ sampleImpact(vehicle:{readonly collisionIntensity:number}|undefined,endsFrame:boolean){
+  const intensity=Math.max(vehicle?.collisionIntensity??0,this.impactVehicle===vehicle?this.peakIntensity:0);
+  this.impactVehicle=endsFrame?undefined:vehicle;
+  this.peakIntensity=endsFrame?0:intensity;
+  return intensity;
+ }
+ clearImpact(vehicle:object){
+  if(this.impactVehicle===vehicle){this.impactVehicle=undefined;this.peakIntensity=0;}
+ }
  process(frame:WheelStatsFrame){
   const f=Math.fround,ms=Math.trunc(f(f(frame.timeStep/50)*1000))>>>0,v=frame.vehicle;
   if(!v||v.kind==='other'){this.carTwoWheelCounter=this.carLess3WheelCounter=this.bikeRearWheelCounter=this.bikeFrontWheelCounter=this.tempBufferCounter=0;return;}
@@ -67,13 +80,13 @@ export class NativePlayerWheelStats {
   const r=v.ratios,clean=v.damageIntensity===0;
   let end:'wheelie'|'stoppie'|undefined;
   if(r[0]===1&&r[1]===1&&this.bikeFrontWheelCounter===0){
-   if(r[2]<1||r[3]<1&&clean){this.bikeRearWheelCounter=this.bikeRearWheelCounter+ms>>>0;this.bikeRearWheelDist=f(this.bikeRearWheelDist+v.movingSpeed);this.tempBufferCounter=decay(-.2);}
+   if((r[2]<1||r[3]<1)&&clean){this.bikeRearWheelCounter=this.bikeRearWheelCounter+ms>>>0;this.bikeRearWheelDist=f(this.bikeRearWheelDist+v.movingSpeed);this.tempBufferCounter=decay(-.2);}
    else if(this.bikeRearWheelCounter===0)end='wheelie';
    else if(this.tempBufferCounter<=WHEEL_BUFFER_LIMIT_MS)this.tempBufferCounter=this.tempBufferCounter+ms>>>0;
    else{if(this.bikeRearWheelCounter>=WHEELIE_RECORD_MS)this.recordWheelie();end='wheelie';}
   }else if(this.bikeRearWheelCounter!==0){if(this.bikeRearWheelCounter>=WHEELIE_RECORD_MS)this.recordWheelie();end='wheelie';}
   else if(r[2]===1&&r[3]===1){
-   if(r[0]<1||r[1]<1&&clean){this.bikeFrontWheelCounter=this.bikeFrontWheelCounter+ms>>>0;this.bikeFrontWheelDist=f(this.bikeFrontWheelDist+v.movingSpeed);this.tempBufferCounter=decay(-.2);}
+   if((r[0]<1||r[1]<1)&&clean){this.bikeFrontWheelCounter=this.bikeFrontWheelCounter+ms>>>0;this.bikeFrontWheelDist=f(this.bikeFrontWheelDist+v.movingSpeed);this.tempBufferCounter=decay(-.2);}
    else if(this.bikeFrontWheelCounter===0)end='stoppie';
    else if(this.tempBufferCounter<=WHEEL_BUFFER_LIMIT_MS)this.tempBufferCounter=this.tempBufferCounter+ms>>>0;
    else{if(this.bikeFrontWheelCounter>=STOPPIE_RECORD_MS)this.recordStoppie();end='stoppie';}

@@ -6,6 +6,18 @@ import {loadWorldAnimationBlock,loadWorldPedAnimations} from '../assets/worldPed
 import {readTxd,decodeTexture} from '../assets/txd';
 import {weaponById} from './catalog';
 import {WEAPON_ANIM_GROUPS,readWeaponData} from './weaponData';
+/** Android 2.11.311 differs from the bundled weapon.dat in these fields only.
+ * Keep other datasets, the raw parser and melee.dat's separate combo ranges intact. */
+export function readWorldWeaponData(text:string,sha256:string){
+ const data=readWeaponData(text);
+ if(sha256==='033b3db45a00464fd95cb28870c97b45b0712f0ac53f3e8c586c88aaa0a420f8'){
+  for(const row of data.infos.values()){
+   if(row.fire==='melee'&&row.type!==6)row.weaponRange=Math.fround(1.76); // SHOVEL stays at 1.6.
+   if(row.type===42)row.radius=Math.fround(.55);
+  }
+ }
+ return data;
+}
 export type WeaponAssets=Awaited<ReturnType<Awaited<ReturnType<typeof openWeaponAssets>>['load']>>;
 export async function openWeaponAssets(base:string){
  const source=await openStaticWorld(base),cache=new ModelReadCache(source.file,source.entries);
@@ -33,8 +45,7 @@ export async function openWeaponAssets(base:string){
  };
  const specialMoves=MELEE_MOVE_FLAG.ground|MELEE_MOVE_FLAG.moving;
  return {
-  /** Original WEAPON.DAT from the static world resources. */
-  async weaponData(){const r=source.manifest.resources.find(r=>r.path==='data/weapon.dat');if(!r)throw new Error('Missing native weapon data.');return readWeaponData(new TextDecoder('windows-1252').decode(await (await source.resource(r)).arrayBuffer()));},
+  async weaponData(){const r=source.manifest.resources.find(r=>r.path==='data/weapon.dat');if(!r)throw new Error('Missing native weapon data.');return readWorldWeaponData(new TextDecoder('windows-1252').decode(await (await source.resource(r)).arrayBuffer()),r.sha256);},
   /** Loads the held model and the native animation association group selected by the current weapon skill. */
   async load(id:number,animGroup?:string,baseCombo?:string){
   const w=weaponById(id);if(!w)throw new Error('Unknown weapon.');

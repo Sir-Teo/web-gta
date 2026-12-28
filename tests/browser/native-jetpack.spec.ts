@@ -65,6 +65,14 @@ test('the jetpack cheat flies the player',async({page})=>{
  await page.keyboard.up('ShiftLeft');
  // Standing still, the exit-vehicle key drops the pack and the player walks again.
  await gameWait(500);
+ await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),place=m.deadPedPickupCoordsAt.bind(m);
+  m.deadPedPickupCoordsAt=(at:any,command:string)=>{
+   const spot=place(at,command);
+   if(command==='DropJetPack')g.droppedPack={at,spot};
+   return spot;
+  };
+ });
  await page.keyboard.down('KeyF');await gameWait(600);await page.keyboard.up('KeyF');
  await expect.poll(async()=>(await state()).jetPack,{timeout:10000}).toBeNull();
  // The pack off, the saved weapon comes back.
@@ -74,9 +82,15 @@ test('the jetpack cheat flies the player',async({page})=>{
  // The dropped pack is left as a pickup, which hands it back when he walks into it.
  const spawned=(await state()).pickups.spawned;
  expect(spawned).toBeGreaterThan(0);
- // It lies two units ahead along his heading (which the camera-relative walk keys need not follow), so step onto it.
- {const s=await state(),p=s.player.position,h=s.player.heading;
-  await page.evaluate(([x,y,z])=>(window as any).__game.placePlayer(x,y,z),[p.x+Math.sin(h)*2,p.y+.5,p.z+Math.cos(h)*2]);}
+ // DropJetPack finds ground on a 1.5-unit circle around the ped. The
+ // stored pickup point can differ by up to one eighth on each axis.
+ const {at,spot,placed}=await page.evaluate(()=>{
+  const g=(window as any).__game,{at,spot}=g.droppedPack;
+  return {at,spot,placed:g.missionForProfiling().runtime.world.anyPickupAtCoords(spot.x,spot.y,spot.z)};
+ });
+ expect(placed).toBe(true);
+ expect(Math.hypot(spot.x-at.x,spot.y-at.y)).toBeCloseTo(1.5,2);
+ await page.evaluate(({x,y,z})=>(window as any).__game.placePlayer(x,z,-y),spot);
  await expect.poll(async()=>(await state()).jetPack!==null,{timeout:15000}).toBe(true);
  expect(errors).toEqual([]);
 });

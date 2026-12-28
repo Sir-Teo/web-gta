@@ -21,6 +21,12 @@ export function emptyPadState():ScmPadState{
 export const CONTROLLER_MOUSE_AND_KEYBOARD=0,CONTROLLER_JOYPAD=1;
 /** CPad's two pads, plus the menu options and the mouse the pad commands read. */
 export class ScmPads {
+ /** The side job widget requested on this script pass. */
+ sideMission?:'start'|'cancel';
+ /** One script frame in which a crane offers the Enter action. */
+ craneEntry=false;
+ /** BURGJB polls the drop-item widget only inside the loading zone. */
+ loadLoot=false;
  readonly pads:ScmPadState[]=[emptyPadState(),emptyPadState()];
  /** CPad::JustOutOfFrontEnd: a button held while the menu closed does not count as pressed. */
  justOutOfFrontEnd=false;
@@ -82,26 +88,28 @@ export class ScmPads {
  onShake?:(padIndex:number,time:number,frequency:number)=>void;
  /* The pad flags the player commands switch. Each command gives its flag the other way round from the field:
   * the script enables a button and the pad disables it. */
- readonly disabled=[{duck:false,enterCar:false,fireWeapon:false,jump:false,cycleWeapon:false},
-  {duck:false,enterCar:false,fireWeapon:false,jump:false,cycleWeapon:false}];
+ readonly disabled=[{duck:false,enterCar:false,fireWeapon:false,jump:false,cycleWeapon:false,displayVitalStats:false},
+  {duck:false,enterCar:false,fireWeapon:false,jump:false,cycleWeapon:false,displayVitalStats:false}];
  /** bPlayerSafe, which CPlayerInfo::MakePlayerSafe sets: the script takes control away by making the player
   * safe, so the question of whether control is on is this flag read the other way round. */
  readonly playerSafe=[false,false];
  /** iOS pad byte 0x124 (iosPrintReleasesPlayerControls): the next pad update clears DisablePlayerControls. */
  readonly releaseControls=[false,false];
  setPlayerSafe(padIndex:number,safe:boolean){this.pad(padIndex);this.playerSafe[padIndex]=safe;}
- /** PC CPad::Update shifts one slot per game frame. GetSteeringLeftRight
-  * writes slot zero on each read, including while the delay is zero. */
- private readonly steeringHistory=[new Float64Array(10),new Float64Array(10)];
+ /** PC CPad::Update shifts ten slots by one game frame. Keep both physics
+  * samples of each slot so a short turn isn't lost or played twice. */
+ private readonly steeringHistory=[new Float64Array(10*2),new Float64Array(10*2)];
  readonly drunkInputDelay=[0,0];
  setDrunkInputDelay(padIndex:number,delay:number){this.pad(padIndex);this.drunkInputDelay[padIndex]=delay;}
  advanceSteering(){
-  for(const history of this.steeringHistory)history.copyWithin(1,0,history.length-1);
+  for(const history of this.steeringHistory)history.copyWithin(2,0);
  }
- steeringLeftRight(padIndex:number,current:number){
+ steeringLeftRight(padIndex:number,current:number,betweenFrames=false){
   const history=this.steeringHistory[padIndex];
-  history[0]=current;
-  return history[this.drunkInputDelay[padIndex]]??current;
+  const phase=betweenFrames?1:0;
+  // GetSteeringLeftRight writes the current slot even when the delay is zero.
+  history[phase]=current;
+  return history[this.drunkInputDelay[padIndex]*2+phase]??current;
  }
  /** bApplyBrakes and bPlayerSafeForCutscene. */
  readonly applyBrakes=[false,false];readonly safeForCutscene=[false,false];
@@ -113,7 +121,7 @@ export class ScmPads {
  /** CMissionCleanup::Process clears pad 0's script-controlled buttons and drunk input delay. */
  resetMissionButtons(){
   const buttons=this.disabled[0];
-  buttons.duck=buttons.enterCar=buttons.fireWeapon=buttons.jump=buttons.cycleWeapon=false;
+  buttons.duck=buttons.enterCar=buttons.fireWeapon=buttons.jump=buttons.cycleWeapon=buttons.displayVitalStats=false;
   this.drunkInputDelay[0]=0;
  }
  setApplyBrakes(padIndex:number,on:boolean){this.pad(padIndex);this.applyBrakes[padIndex]=on;}

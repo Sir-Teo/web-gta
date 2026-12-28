@@ -1,5 +1,39 @@
 # Command review
 
+[Vehicle status](../HANDLING.md#transferring-an-occupied-car-to-the-script) updates the original SET_CAR_STATUS finding. The browser now checks driver changes, a moving car entering and leaving traffic physics, and empty lowriders taking wheel inputs. [LOWR and SWEET6](../HANDLING.md#releasing-the-lowriders) exercise the release loops, parked cars, road travel and pedestrian contacts. [Fixed-wing checks](../PLAYABLE_AIRCRAFT.md#fixed-wing-status-and-power) cover ZERO1, MANSIO2 and a Dodo entering the CASINO2 quarry.
+
+[Travel by any means](../DRIVE_MODEL.md#travelling-by-any-means) covers the vehicle search, interrupted trips and final approach. [Walking alongside](../WALK_ALONGSIDE.md) covers the resident's seek distance, pace and offset. [Timed attacks](../KILL_PED_ON_FOOT_TIMED.md) follows the game clock through area changes for guards and attached gunners.
+
+[Vehicle cameras](../VEHICLE_CAMERA_MODES.md) covers the shared script zoom, model angle and driving school query. [Vital stats](../VITAL_STATS.md) covers the RYDER3 button and activity-specific skill bars. [Paired greetings](../PARTNER_GREET.md) traces SYN5's approach and spacing. [Vehicle targeting](../VEHICLE_PED_TARGETING.md) distinguishes Android seated selection from the desktop query.
+
+[Highjack path streaming](../SCRIPT_PATH_REQUESTS.md) covers LOAD_PATH_NODES_IN_AREA, both RELEASE_PATH_NODES calls and cleanup after interruption. [Freight derailment](../TRAIN_DERAILMENT.md) traces HAS_TRAIN_DERAILED through a live FREIGHT failure. [Delayed steering](../DRUNK_INPUT.md) covers the PC and mobile difference in SET_DRUNK_INPUT_DELAY.
+
+[Model animation loading](../ATTACH_MODEL_ANIMS.md) follows ATTACH_ANIMS_TO_MODEL through script and population requests. [Conversation eligibility](../CONVERSATION_POSITION.md) covers IS_PLAYER_IN_POSITION_FOR_CONVERSATION. [Conversation speech](../CONVERSATION_SPEECH.md) covers the dealer and girlfriend dialogue branches.
+
+[Passenger reactions](../PASSENGER_SPEECH.md) covers RANDOM_PASSENGER_SAY. HJ selects a passenger once past 20 metres. [Dealer buyers](../DRUGGED_UP.md) covers SET_CHAR_DRUGGED_UP, including recruitment refusal and a seeded comment.
+
+[Scripted traffic](../TRAFFIC_PATH_FLAGS.md) traces SET_CAR_CAN_GO_AGAINST_TRAFFIC to the coordinate path search and refills. [Player drunkenness](../DRUNKENNESS.md) covers SET_PLAYER_DRUNKENNESS, the camera and the fade after mission interruption.
+
+[Badlands witness check](../HEAD_MISSING.md) updates IS_CHAR_HEAD_MISSING. The script now rejects unusable evidence while a valid subject can still progress to the hand-in. The same damage state controls whether medics may revive an NPC.
+
+[Script searchlights](../SCRIPT_SEARCHLIGHTS.md) resolves the SET_SEARCHLIGHT_CLIP_IF_COLLIDING finding. Android always casts the same building ray. The browser now skips fixed props and dummies, retains the last rendered spot for scripts, and retires mission lights on exit.
+
+[Player lighting](../PLAYER_INTERIOR_LIGHTING.md) traces FORCE_INTERIOR_LIGHTING_FOR_PLAYER to radar visibility and pedestrian sight. [Rear tyre marks](../ALWAYS_SKID_MARKS.md) covers SET_CAR_ALWAYS_CREATE_SKIDS on recorded vehicles. [Population refresh](../MANAGE_POPULATION.md) covers the MANAGE_ALL_POPULATION call in CARMOD and the garage, SAM and script-brain placements the browser supports.
+
+[Mission HUD](../HUD_DISPLAY.md) updates SET_MESSAGE_FORMATTING and FORCE_BIG_MESSAGE_AND_COUNTER. Race instructions use the script's centre and width. An odd-job title hides the timers unless the script asks to keep them up. [Subtitle fade order](../SUBTITLE_FADE.md) covers DRAW_SUBTITLES_BEFORE_FADE.
+
+[Radar height](../RADAR_LEVELS.md) updates SHOW_BLIPS_ON_ALL_LEVELS for zoomed on-foot radar and the full map. [On-foot attacks](../SIGNAL_AFTER_KILL.md) covers SET_CHAR_SIGNAL_AFTER_KILL and the speech and gestures it controls.
+
+[Player group visibility](../PLAYER_GANG_VISIBILITY.md) updates MAKE_PLAYER_GANG_DISAPPEAR and MAKE_PLAYER_GANG_REAPPEAR. Both commands and mission cleanup now update street recruits on foot and in vehicles.
+
+[Pedestrian searches and customer panic](../RANDOM_PEDESTRIANS.md) supersedes the baseline GET_RANDOM_CHAR_IN_SPHERE_NO_BRAIN finding. All six callers can now claim a customer. The restaurant test follows the worker scripts through release.
+
+[Ambient aircraft](../AMBIENT_AIRCRAFT.md) supersedes the baseline SWITCH_AMBIENT_PLANES finding. The ten script calls now govern random flights, preserve pending models and leave police dispatch independent.
+
+[Scripted camera transitions and collision](../SCRIPT_CAMERA_TRANSITIONS.md) supersedes the baseline SET_INTERPOLATION_PARAMETERS and ALLOW_FIXED_CAMERA_COLLISION findings. The browser now blends scripted shots on game time and tests the driving school camera against obstacles.
+
+[Retail and casino speech](dialogue.md#retail-and-casino-speech) updates SET_CHAR_SAY_SCRIPT, SET_CHAR_SAY_CONTEXT, SET_CHAR_SAY_CONTEXT_IMPORTANT and the timing of IS_CHAR_TALKING.
+
 The [explosion regression](../../../tests/browser/script-explosion-shake.spec.ts) supersedes the baseline
 ADD_EXPLOSION_VARIABLE_SHAKE finding below. The adapter now carries the requested strength through to the camera.
 
@@ -67,9 +101,9 @@ The links open handlers in [ScmGameCommands.ts](../../../src/engine/ScmGameComma
 
 | Evidence | Command and handler | Sites | First location | Related code | Finding and check |
 |---|---|---:|---|---|---|
-| Missing | [`SET_CAR_STATUS`](../../../src/engine/ScmGameCommands.ts#L1638) | 46 | `9-LOWR@427779` | M3143 | scriptStatus is stored without a vehicle update reader. Compare AI and physics transitions on an already moving car. |
-| Partial | [`SET_CHAR_CANT_BE_DRAGGED_OUT`](../../../src/engine/ScmGameCommands.ts#L799) | 90 | `11-INTRO1@458550` | M2118, H4015, CarEntry.ts 967 | Player branch writes an unused playerCantBeDraggedOut. NPCs have separate handling. Check the player as occupant. |
-| Missing | [`SET_LOAD_COLLISION_FOR_CAR_FLAG`](../../../src/engine/ScmGameCommands.ts#L1476) | 139 | `10-ZERO5@453608` | M2600, H9342 | The vehicle value stops at the autopilot field store. Check streaming into an unloaded area. The pedestrian path differs. |
+| Partial | [`SET_CAR_STATUS`](../../../src/engine/ScmGameCommands.ts#L1661) | 46 | `9-LOWR@427779` | M3592 | [The road car checks](../HANDLING.md#transferring-an-occupied-car-to-the-script) include the moving Camper and a traffic car. [Six aircraft sites](../PLAYABLE_AIRCRAFT.md#fixed-wing-status-and-power) now run in Chromium. [Unlinked cars](../HANDLING.md#releasing-the-lowriders) hold their pose in status 2. Linked drivers share traffic movement. Precise Android curve timing and streaming transitions remain open. |
+| Partial | [`SET_CHAR_CANT_BE_DRAGGED_OUT`](../../../src/engine/ScmGameCommands.ts#L799) | 90 | `11-INTRO1@458550` | M2118, H4015, CarEntry.ts 967 | [Side entry checks protection for CJ and NPC drivers](../PLAYABLE_BIKES.md#taking-a-ridden-bike). A running front kick can bypass 039E on a motorcycle or quad. |
+| Partial | [`SET_LOAD_COLLISION_FOR_CAR_FLAG`](../../../src/engine/ScmGameCommands.ts#L1495) | 139 | `10-ZERO5@453608` | M2877, H12721 | [Remote terrain checks](mission-ground.md#motorcycle-placement-in-heist4) cover requests, releasing a motorcycle at an explicit height and preserving a pending ground lookup. |
 | Missing | [`SET_CAR_ALWAYS_CREATE_SKIDS`](../../../src/engine/ScmGameCommands.ts#L1258) | 4 | `27-TWAR7@857755` | M2426–29 | Normal offscreen processing does not implement the PC forced rear marks. Compare ordinary rolling with the bit set and clear. |
 | Missing | [`VEHICLE_DOES_PROVIDE_COVER`](../../../src/engine/ScmGameCommands.ts#L2638) | 2 | `26-RYDER2@813073` | M2430 | The stored flag is absent from the decision path. Test whether the same parked vehicle is selected in both states. |
 | Check | [`SET_CAR_CAN_GO_AGAINST_TRAFFIC`](../../../src/engine/ScmGameCommands.ts#L1958) | 19 | `18-HOODS5@599343` | M1380–87 | Inverse flag stored. No conclusive PC reader found. Do not assume a routing difference. |
@@ -85,7 +119,7 @@ The links open handlers in [ScmGameCommands.ts](../../../src/engine/ScmGameComma
 | Partial | [`CONTROL_MOVABLE_VEHICLE_PART`](../../../src/engine/ScmGameCommands.ts#L2341) | 6 | `50-DECON@1395134` | M2495–97 | Limited family coverage and incomplete moving contacts and shared collision pool. Compare displayed position, returned offset and contact response. |
 | Partial | [`GET_CAR_MOVING_COMPONENT_OFFSET`](../../../src/engine/ScmGameCommands.ts#L2526) | 4 | `101-HEIST9@2393978` | M2495–97 | Limited family coverage and incomplete moving contacts and shared collision pool. Compare displayed position, returned offset and contact response. |
 | Partial | [`ATTACH_TRAILER_TO_CAB`](../../../src/engine/ScmGameCommands.ts#L2453) | 5 | `76-TORENO2@1928478` | nativeTowLink.ts 106 | Hoist assumed down. Compare attachment during a partial lift. |
-| Partial | [`SET_VEHICLE_CAN_BE_TARGETTED`](../../../src/engine/ScmGameCommands.ts#L2802) | 1 | `62-SYN6@1637887` | M1883 | The touch selector reads the flag. Full native selection priorities remain incomplete. |
+| Partial | [`SET_VEHICLE_CAN_BE_TARGETTED`](../../../src/engine/ScmGameCommands.ts#L2844) | 1 | `62-SYN6@1637887` | M1883 | The PC occupant query reads 084E. Android touch lock-on can select the pilot either way. SYN6 raises the pilot’s priority separately with 0770. The [crew check](../VEHICLE_PED_TARGETING.md) covers selection and retargeting. Full mission completion remains unverified. |
 | Partial | [`TASK_EVERYONE_LEAVE_CAR`](../../../src/engine/ScmGameCommands.ts#L2022) | 10 | `25-RYDER3@797432` | M2834–46 | Rider delays depend on seats. The player always gets driver timing even as a passenger. Check simultaneous exit through adjacent doors. |
 | Partial | [`TASK_SHUFFLE_TO_NEXT_CAR_SEAT`](../../../src/engine/ScmGameCommands.ts#L1700) | 36 | `17-SWEET4@588696` | M2856 | Seat transfer omits the matching transition clip. Compare occupant position and task completion time. |
 
@@ -106,8 +140,8 @@ The links open handlers in [ScmGameCommands.ts](../../../src/engine/ScmGameComma
 | Partial | [`TASK_PLAY_ANIM_NON_INTERRUPTABLE`](../../../src/engine/ScmGameCommands.ts#L2965) | 560 | `MAIN@107158` | T232–35 | The clip starts immediately without blend delta or independent root-axis locks. Check transitions at a nonzero blend. |
 | Partial | [`TASK_PLAY_ANIM_SECONDARY`](../../../src/engine/ScmGameCommands.ts#L2579) | 6 | `121-TAXIODD@2882363` | M2773 | Secondary clip shares the main order slot. Check that walking continues during an upper-body animation. |
 | Partial | [`TASK_KILL_CHAR_ON_FOOT_WHILE_DUCKING`](../../../src/engine/ScmGameCommands.ts#L2931) | 26 | `11-INTRO1@459971` | G2931–33, T228–30 | The order conversion keeps target and time but discards the variant flags and animation choices. Check task identity. |
-| Partial | [`TASK_GO_TO_COORD_ANY_MEANS`](../../../src/engine/ScmGameCommands.ts#L1452) | 117 | `11-INTRO1@475670` | T244, T255–60 | On-foot conversion uses node following or a direct point. No long-distance vehicle acquisition in this path. |
-| Partial | [`TASK_WALK_ALONGSIDE_CHAR`](../../../src/engine/ScmGameCommands.ts#L2164) | 1 | `home_brains.scm@448` | T264–67 | Seek and stand proxy lacks complete side alignment and matched clip speeds. Check paired turns. |
+| Partial | [`TASK_GO_TO_COORD_ANY_MEANS`](../../../src/engine/ScmGameCommands.ts#L1471) | 117 | `11-INTRO1@475670` | T244, T255–60 | [CJ and NPCs can walk, board, drive and leave](../DRIVE_MODEL.md#travelling-by-any-means). Staged long trips cover both actors taking over a stopped traffic motorcycle. |
+| Partial | [`TASK_WALK_ALONGSIDE_CHAR`](../../../src/engine/ScmGameCommands.ts#L2201) | 1 | `home_brains.scm@448` | T264–67 | [The resident follows at the scripted pace and offset](../WALK_ALONGSIDE.md). NPC followers adjust both WALK clips. Collision counting uses a blocked sweep. CJ as follower lacks paired rates. |
 | Partial | [`TASK_GREET_PARTNER`](../../../src/engine/ScmGameCommands.ts#L2804) | 1 | `64-SYN5@1671665` | M2940 | Paired on-foot stages lack full alignment and hand signals. Check completion with uneven terrain. |
 | Partial | [`TASK_COMPLEX_PICKUP_OBJECT`](../../../src/engine/ScmGameCommands.ts#L2565) | 3 | `80-DESERT9@1987144` | G2565, M4172–77 | The task rejects seated actors and objects without collision bounds. Check object ownership at animation start, contact and interruption. |
 | Partial | [`TASK_DIVE_FROM_ATTACHMENT_AND_GET_UP`](../../../src/engine/ScmGameCommands.ts#L2836) | 1 | `84-CASINO1@2089844` | G2836, M2827, M4183 | NPC vehicle detachment has a path. Test the actor and attachment variants separately before assuming support. |
@@ -126,8 +160,8 @@ The links open handlers in [ScmGameCommands.ts](../../../src/engine/ScmGameComma
 | Observed | [`CAMERA_SET_SHAKE_SIMULATION_SIMPLE`](../../../src/engine/ScmGameCommands.ts#L3053) | 5 | `2-INTRO@281153` | ScmCamera.ts 153–76, H4288 | Simple shake stores intensity 3 but the renderer reads zero remaining force at one second in the INTRO example. |
 | Missing | [`ADD_EXPLOSION_VARIABLE_SHAKE`](../../../src/engine/ScmGameCommands.ts#L1765) | 33 | `85-CASINO2@2107687` | M2238 | Effect is created without passing through the shake argument. Compare the camera trace at two intensities. |
 | Missing | [`SET_CAMERA_ZOOM`](../../../src/engine/ScmGameCommands.ts#L1278) | 2 | `10-ZERO5@453881` | ScmCamera.ts 51–53 | Script zoom fields have no reader in the follow cameras. Manual zoom is separate. |
-| Missing | [`SET_INTERPOLATION_PARAMETERS`](../../../src/engine/ScmGameCommands.ts#L1859) | 25 | `30-DRUGS1@933048` | G1860, ScmCamera.ts 120–22 | The camera stores timing and percentage parameters without using them to drive interpolation. |
-| Missing | [`ALLOW_FIXED_CAMERA_COLLISION`](../../../src/engine/ScmGameCommands.ts#L1281) | 3 | `71-DSKOOL@1835349` | G1281 | No fixed-camera obstruction check reads this switch. Compare a camera near a wall. |
+| Missing | [`SET_INTERPOLATION_PARAMETERS`](../../../src/engine/ScmGameCommands.ts#L1859) | 25 | `30-DRUGS1@933048` | G1860, ScmCamera.ts 120–22 | The original handler stored timing without a reader. [Rechecked with three mission excerpts](../SCRIPT_CAMERA_TRANSITIONS.md#switching-views). |
+| Missing | [`ALLOW_FIXED_CAMERA_COLLISION`](../../../src/engine/ScmGameCommands.ts#L1281) | 3 | `71-DSKOOL@1835349` | G1281 | The original fixed camera ignored this switch. [Rechecked with a driver and a wall](../SCRIPT_CAMERA_TRANSITIONS.md#obstructions). |
 | Partial | [`GET_DEBUG_CAMERA_COORDINATES`](../../../src/engine/ScmGameCommands.ts#L1294) | 6 | `8-POOL2@424028` | M1906 | Uses the regular camera. Verify differences only where an independent debug view is expected. |
 | Partial | [`GET_DEBUG_CAMERA_POINT_AT`](../../../src/engine/ScmGameCommands.ts#L1298) | 5 | `8-POOL2@424378` | M1906 | Uses the regular camera. Verify differences only where an independent debug view is expected. |
 | Missing | [`FLASH_HUD_OBJECT`](../../../src/engine/ScmGameCommands.ts#L471) | 11 | `MAIN@93308` | G471 | hudItemToFlash has no HUD reader. Check the named item across multiple blink intervals. |

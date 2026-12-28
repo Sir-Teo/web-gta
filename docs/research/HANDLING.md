@@ -325,14 +325,108 @@ handbrake turn for 1,500 ms. Both command pairs appear in the web script at
 handler at 0x41dbf4 writes five status bits at 0x41ee30–0x41ee38. The PC enum
 in `Enums/eEntityStatus.h` names status 3 as physics and 0 as player.
 
-Previously the driving loop discarded the temporary action because CJ was
-seated without a ped driving task. An explicit takeover now allows the car
-to follow that order. Status 0, mission cleanup and leaving the driver's seat
-release this takeover. The [browser regression](../../tests/browser/car-controls-taken.spec.ts)
-checks the steering response, expiry and return of the accelerator. TRUTH2
-also uses statuses 3 and 0, but starts its brake command with The Truth at the
-wheel. It needs its own passenger handoff check. Changes to an unoccupied
-car, including the full simple-to-physics transition, remain unverified.
+The two script banks agree on the distribution across ten missions. There
+are 37 requests for physics (3), five for player control (0), two for simple
+traffic (2) and two for abandoned (4). These are instruction counts. The
+Android 2.11.311 addresses below come from static inspection of arm64 code.
+The movement checks run in Chromium.
+
+| Case | What the browser checks |
+|---|---|
+| [CASINO2](../../tests/browser/car-controls-taken.spec.ts) | CJ stays at the wheel during the timed turn. Returning to 0 restores the accelerator. |
+| [DOC2](../../tests/browser/doc2-car-status.spec.ts) | Skipping the hospital dialogue returns steering to CJ even with a live drive-to-point task. He can drive, stop and leave. |
+| [TRUTH2](../../tests/browser/truth2-car-status.spec.ts) | Warping The Truth out of the moving Camper preserves velocity and engine state. It coasts in 4 while he takes the passenger seat. CJ takes control in 0. |
+| [LOWR](../../tests/browser/lowr-car-status.spec.ts) | The empty Remington processes the script's wheel inputs in 3. Status 2 or 4 leaves the inputs queued. [Warping CJ back in](../../tests/browser/lowr-seat-restore.spec.ts) restores the pad. |
+| [TORENO2](../../tests/browser/toreno2-car-status.spec.ts) | A driverless tanker can take a steering order in 3. Selecting 4 suppresses throttle and steering during the order. |
+| [Ambient traffic](../../tests/browser/traffic-car-status.spec.ts) | A moving car leaves its road curve at the same velocity, keeps its driver and resumes traffic movement in 2. The test reduces the simulation radius to keep the road loaded. |
+
+The driver reference and status are separate. Creating an ordinary mission car
+sets 4 (0x3cca04). Removing its driver also sets 4 (0x6dc048). An immediate
+flush preserves the engine (0x646810–14). A passenger change does not install a
+driver. The abandoned branch applies brake 0.2 below 5 m/s and zero at higher
+speeds, with no handbrake. Physics runs the autopilot even without a driver
+(0x6abac0). Its idle order applies brake 0.5 and the handbrake. All three
+[coordinate commands](../../tests/browser/driverless-goto.spec.ts) select
+physics directly and start an intact engine.
+
+[Driver assignment](../../tests/browser/script-driver-engine.spec.ts)
+starts a working engine at the seat change (0x646dc0–e0). Loading the
+rider model later preserves any intervening engine or status command.
+The [gang attack check](../../tests/browser/gang-wave-drive.spec.ts)
+also requires the newly seated crew to drive the car away.
+
+[Recording 342](../../tests/browser/script-car-recording.spec.ts) starts
+with a seated driver in DRUGS3. Starting AI playback writes mission 34
+(0x408774). Converting existing playback to AI additionally writes status 3
+(0x4095e0), even when the seat is empty.
+
+Only a transition from 2 with a raw operand other than 2 calls
+`SwitchVehicleToRealPhysics` at 0x3cfe30. This clears a temporary action
+and sets the two traffic clocks before the next script instruction.
+[Status tests](../../tests/traffic-status.test.ts) also check wraparound,
+driver removal and cancelled exits. For hydraulics a mission car in 3 must
+already have a special collision slot. Status 0 can acquire one during play.
+[Hydraulic checks](../../tests/special-vehicle-collision.test.ts) cover both
+paths, the missing-pad defaults and roll damping.
+
+DOC2's straight drive reuses an existing mission 9 without rewriting status
+(0x3c6860). After control returns to CJ the task can still end on a blocked
+target or driver exit. Its alternate arrival gate requires mission 0 and a
+3D distance strictly under three metres (0x63e400–14). See the
+[task regressions](../../tests/script-car-missions.test.ts).
+
+[Fixed-wing status and power](PLAYABLE_AIRCRAFT.md#fixed-wing-status-and-power)
+covers both ZERO1 launches, all four MANSIO2 orders and a Dodo reaching
+both CASINO2 status commands.
+
+### Releasing the lowriders
+
+The [Android trace](../../artifacts/apk-checks/simple-status/native/README.md)
+identifies two loops that set seven cars to status 2. Each iteration removes
+the hydraulics and releases the vehicle. The driver can be released separately.
+In [LOWR](../../tests/browser/lowr-simple-status.spec.ts) five drivers keep
+their seats and receive cruise orders after the invitation times out. The
+two empty cars hold their poses until actual contact. In
+[SWEET6](../../tests/browser/sweet6-simple-status.spec.ts) the rival drives
+away and six previously frozen cars stay parked.
+
+An [unlinked car](../../tests/simple-status-control.test.ts)
+keeps its current inputs and both speeds. Ordinary wheel physics and
+off-screen road support do not advance the pose. On a loaded road a
+previous physics steering pass can clear the creation hold. A driver
+released by 01C2 without the keep-task flag joins the road system and
+takes mission 1. The browser uses the [traffic curve controller](../../tests/script-rails.test.ts)
+with separate route state for the script driver. Its entry curve begins
+at the vehicle's front support point. Exact per-frame Android positions
+and all path streaming transitions have yet to be compared.
+
+A solid [vehicle or object contact](../../tests/simple-status-collision.test.ts)
+can switch the car to physics without damage. A pedestrian can also
+initiate contact. That check uses the three standing spheres against the
+live vehicle hull. The [player checks](../../tests/player-car-response.test.ts)
+cover a near miss, contact at rest, recoil and the fixed response left by
+0519. The wider injury probe alone cannot start the transition.
+
+[Vehicle cleanup](../../tests/browser/released-vehicle-recording.spec.ts)
+clears the motion hold, preserves the door lock and stops only a mission
+vehicle's own playback. 0519 sets physical flags 0x200c and zeros both
+speeds. 0574 sets 0x2004 and leaves them intact in that command. 01C3
+clears 0x2004, so a prior 0519 can leave bit 3 set until explicit unfreeze.
+The browser uses this distinction for pedestrian contacts. The
+[Android collision and placement loaders](FROZEN_VEHICLES.md#android-211311-checks)
+both skip requests from a vehicle held by either freeze. Releasing 0574 also
+clears its rest counter. The [mission checks](../../artifacts/apk-checks/vehicle-freeze/mission/README.md)
+cover remote streaming, arrival checks and a motorcycle carried on a truck.
+
+[Borrowed traffic](../../tests/browser/traffic-car-status.spec.ts) follows
+its road curve even when 03A2 selects status 2 nearby. The car keeps its
+collision body within range, so a real hull contact can return it to physics.
+The [ownership trace](../../artifacts/apk-checks/simple-status/native/ownership.md)
+also shows that 0763 requires a thread using mission cleanup. In the
+[street vehicle checks](../../tests/browser/traffic-recording-release.spec.ts)
+the mission's Landstalker and PCJ-600 survive ordinary distance and
+dead-end cleanup until 01C3. Ending the borrowed car's AI recording
+restores control to its existing street driver.
 
 ## Prepared surface grip bridge and historical limits
 

@@ -13,6 +13,10 @@ The [pier replay](../../tests/browser/syn5-pier.spec.ts) meets Cesar
 on the roof with 32 rounds in the sniper rifle. The script gives 24
 rounds only when the existing count is below 24. The check verifies
 that the ammo is unchanged before firing on the six rooftop guards.
+It also counts each accepted shot and verifies each grant against
+the threshold. For example, spending ten rounds on the roof leaves 22.
+The next check adds 24, so CJ can finish with more ammo than he started
+with. The saved and reloaded balances must match.
 
 | Action | PC | Android |
 | --- | ---: | ---: |

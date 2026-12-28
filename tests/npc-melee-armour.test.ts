@@ -47,3 +47,13 @@ test('mega punch spends the ordinary armour factor before forcing the whole heal
 test('a sub-ULP fist retains a positive response when stored native HP does not change',()=>{
  const f=fixture(100,0);f.hit(1e-8);expect(f.victim.health).toBe(100);expect(f.host.damageReaction.mock.calls[0][2]).toBe(Math.fround(Math.fround(1e-8)*Math.fround(1.1)));expect(f.host.onKill).not.toHaveBeenCalled();
 });
+test('a zero-response fist still triggers a reaction and only the next damaging blow changes the attacker',()=>{
+ const f=fixture(100,40),prior={player:true};
+ const victim=Object.assign(f.victim,{lastDamagedBy:prior,lastWeaponDamage:22});
+ f.hit(0);
+ expect(f.host.onMeleeHit).toHaveBeenCalledOnce();expect(f.host.applyReaction).toHaveBeenCalledOnce();
+ expect(victim.lastDamagedBy).toBe(prior);expect(victim.lastWeaponDamage).toBe(22);
+ f.hit(5);
+ expect(victim.health).toBe(100);expect(victim.armour).toBeLessThan(40);
+ expect(victim.lastDamagedBy).toEqual({ped:f.source});expect(victim.lastWeaponDamage).toBe(0);
+});

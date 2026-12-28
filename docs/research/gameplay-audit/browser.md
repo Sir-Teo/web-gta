@@ -93,6 +93,12 @@ All six [traffic driver cases](../../../tests/browser/traffic-driver-reactions.s
 
 These controls change the test environment. They support separating offscreen retention and initial vehicle motion from seat transfer. The camera override affects the whole crowd and cannot prove that every failure had the same cause. Keep a separate test for how long a former driver remains in the world.
 
+#### Follow-up · Returning to the driver's seat
+
+The [reclaim fixture](../../../tests/browser/traffic-driver-reactions.spec.ts) now waits for the car to settle and places CJ 22 m from the incoming pedestrian. At low speed the pad brake commanded reverse. Using the traffic controller's brake directly reduced measured drift from 1.87 m to 0.014 m. The test requires less than 0.1 m of drift while held, then over 3 m of travel with the original driver back at the wheel. It checks both actors' health and armour, the thief's wanted flag and CJ's wanted level.
+
+A separate replay caught the returning driver fleeing a nearby group while pulling the thief out. The pedestrian still had a pavement destination, so a wander scan triggered event 37. The [pedestrian controller](../../../src/simulation/WorldPedestrians.ts) now suspends wandering and attractor selection while someone is boarding or trying to take a car back. [Unit tests](../../../tests/ambient-wander-reclaim.test.ts) cover route changes, head scratching, group avoidance, chat, ATM use and scripted attractor nomination. The earlier timeout logs lack the event history needed to attribute them to this interruption.
+
 ### B14 · Interrupted asset recovery reports no visible status
 
 [The interrupted download case](../../../tests/browser/weapons.spec.ts#L6) received a null value in its 15-second status poll on both attempts. This leaves the recovery path unverified. Record request completion and status publication separately. The failed UI assertion alone cannot establish whether the asset was unavailable.

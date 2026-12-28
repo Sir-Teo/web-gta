@@ -26,6 +26,7 @@ async function crash(page:Page,opcode=DRIVE){
  },ids);
  await page.evaluate(async({bike,ped,opcode,target})=>{
   const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  m.peds.setArmour(ped,15);
   if(target){
    // FARLIE4's first FCR-900. Run the original driver protection and left escort
    // commands with the staged bike, rider and lead Manana.
@@ -73,6 +74,7 @@ async function state(page:Page,ids:Awaited<ReturnType<typeof crash>>){
   const p=m.peds.entity(ped),drive=g.scriptCars().missions.get(b);
   return {at:p?.actor?.player.position,x:b?.body.translation().x,ride:m.peds.rideOf(ped)?.vehicle??null,down:p?.down>0,air:!!p?.air,
    order:p?.order?.kind,selected:p?.order?.vehicle,driver:m.peds.driverOf(bike),health:m.peds.healthOf(ped),
+   armour:m.peds.armourOf(ped),weapon:w.pedLastWeaponDamage(ped),source:w.pedLastDamagedBy(ped)?.vehicle,
    side:drive?.escort,lead:target&&drive?.target===m.vehicles.entity(target),active:!!b&&g.scriptCars().carTaskRunning(b),goal:drive?.goal.x,cruise:drive?.cruise,style:drive?.style,status:w.scriptTaskStatus(ped,opcode),
    index:w.pedSequenceProgress(ped),errors:m.gaveUp,faults:g.state().subsystemFaults};
  },ids);
@@ -82,10 +84,12 @@ for(const sequence of [false,true])test('a bike crash interrupts the current '+(
  const ids=await crash(page,sequence?SEQUENCE:DRIVE);
  const fallen=await state(page,ids);
  console.log('fallen',JSON.stringify(fallen));
- expect(fallen).toMatchObject({ride:null,down:true,health:100,active:false,status:1,errors:[],faults:[],...sequence?{index:0}:{}});
+ expect(fallen).toMatchObject({ride:null,down:true,armour:15,weapon:54,source:ids.bike,active:false,status:1,errors:[],faults:[],...sequence?{index:0}:{}});
+ expect(fallen.health).toBeLessThan(100);
+ expect(fallen.health).toBeGreaterThan(0);
  expect(fallen.order).not.toBe('enterCar');
  await expect.poll(()=>state(page,ids),{timeout:16000,intervals:[80,120]}).toMatchObject({ride:ids.bike,driver:ids.ped,
-  status:1,goal:2510,cruise:12,style:2,active:true,errors:[],faults:[],...sequence?{index:0}:{}});
+  health:fallen.health,armour:15,weapon:54,source:ids.bike,status:1,goal:2510,cruise:12,style:2,active:true,errors:[],faults:[],...sequence?{index:0}:{}});
  const resumed=await state(page,ids);
  console.log('resumed',JSON.stringify(resumed));
  await expect.poll(async()=>(await state(page,ids)).x,{timeout:9000}).toBeGreaterThan(fallen.x+4);

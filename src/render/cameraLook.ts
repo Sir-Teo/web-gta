@@ -22,8 +22,19 @@ export function glanceOrientation(glance: CameraGlance, yaw: number, pitch: numb
 }
 
 /** Keep enough vertical field for rider and wheels, including a margin for the rear tyre. */
-export function bikeFramingDistance(fov:number) {
-  return Math.max(3.5, 2.05 / Math.tan(fov * Math.PI / 360));
+export interface BikeCameraBounds {baseOffset:number;nativeBody:{boundsMin:{y:number}}}
+export function bikeFramingDistance(fov:number,touch=false,bike?:BikeCameraBounds,pitch=.22) {
+  // A single touch riding prompt and its bottom inset occupy about 10%
+  // of the screen. That leaves 80% of the lower half for the rear tyre.
+  const tangent=Math.tan(fov*Math.PI/360);
+  const minimum=Math.max(3.5,2.05/((touch ? .8 : 1)*tangent));
+  if(!bike)return minimum;
+  // A short bike can bottom out before the camera sees its rear tyre. Project the
+  // lower rear corner of its resting bounds onto the camera's back and up axes.
+  const rear=Math.abs(bike.nativeBody.boundsMin.y),drop=1.3+bike.baseOffset;
+  const c=Math.cos(pitch),s=Math.sin(pitch);
+  const depth=rear*c-drop*s,below=drop*c+rear*s;
+  return Math.max(minimum,depth+below/((touch ? .8 : .9)*tangent));
 }
 
 /** A short boom can put both wheels below the frame. Keep the last clear angle while the
@@ -32,15 +43,22 @@ export function bikeFramingDistance(fov:number) {
  * camera cannot walk around to the front over successive frames. */
 export function bikeFollowAngle(
   requested: number, previous: number, behind: number, length: number, fov: number,
-  clearance: (yaw: number) => number,
+  clearance: (yaw: number) => number, touch=false,framing=bikeFramingDistance(fov,touch),
 ) {
-  const minimum = Math.min(length * .85, bikeFramingDistance(fov));
+  const minimum = Math.min(length * .85, framing);
+  // A wall can still hide the tyre when the centre ray just clears its
+  // edge. On touch, prefer half a search step of space on either side.
+  // Fall back to the first clear centre in passages too narrow for both.
+  const fits = (yaw:number) => !touch || (clearance(yaw - .06) >= minimum && clearance(yaw + .06) >= minimum);
   const distance = clearance(requested);
-  if (distance >= minimum) return {yaw: requested, distance};
+  if (distance >= minimum && fits(requested)) return {yaw: requested, distance};
+  let fallback = {yaw: requested, distance};
   for (const yaw of [previous, requested - .12, requested + .12, requested - .24, requested + .24]) {
     if (yaw === requested || Math.cos(yaw - behind) < Math.cos(.45)) continue;
     const room = clearance(yaw);
-    if (room >= minimum) return {yaw, distance: room};
+    if (room < minimum) continue;
+    if (fits(yaw)) return {yaw, distance: room};
+    if (fallback.distance < minimum) fallback = {yaw, distance: room};
   }
-  return {yaw: requested, distance};
+  return fallback;
 }

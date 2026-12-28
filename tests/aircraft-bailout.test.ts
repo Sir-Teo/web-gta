@@ -6,6 +6,21 @@ const plane=(helicopter=false,seat=0)=>({
 });
 for(const helicopter of [true,false])for(const seat of [0,1]){
  const limit=helicopter?70:150;
+ test(`same-seat warp cancels a pending jump without shortening the next one, helicopter=${helicopter}, seat=${seat}`,()=>{
+  const exit=new AircraftBailout(),car=plane(helicopter,seat);
+  exit.start(car,1000);
+  exit.step(car,1033,false);
+  exit.cancel();
+  expect(exit.active).toBe(false);
+  expect(exit.leaving(car)).toBe(false);
+  exit.step(car,1001+limit,false);
+  expect(car.exitAir).not.toHaveBeenCalled();
+  exit.start(car,1200);
+  exit.step(car,1200+limit,false);
+  expect(car.exitAir).not.toHaveBeenCalled();
+  expect(exit.step(car,1201+limit,false)).toBe(car);
+  expect(car.exitAir).toHaveBeenCalledOnce();
+ });
  test(`airborne exit, helicopter=${helicopter}, seat=${seat}, retains occupancy through ${limit} ms`,()=>{
   const exit=new AircraftBailout(),car=plane(helicopter,seat);
   expect(exit.leaving(car)).toBe(false);

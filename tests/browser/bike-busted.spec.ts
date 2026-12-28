@@ -1,8 +1,8 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
-/** CTaskComplexArrestPed on a suspect riding a bike: TASK_COMPLEX_DRAG_PED_FROM_CAR pulls him off (CTaskSimpleBikeJacked,
- * BIKE_FALL_OFF), and a cop within 3 units of him while he falls arrests him. */
-test('a cop pulls CJ off his bike and busts him where he falls',async({page})=>{
+/** A new pursuer can arrest a rider already in SimpleFall. The officer
+ * who initiates the dismount is covered in bike-arrest.spec.ts. */
+test('a cop arriving after CJ leaves the bike busts him while he falls',async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);
  const state=()=>page.evaluate(()=>(window as any).__game.state());
@@ -18,10 +18,11 @@ test('a cop pulls CJ off his bike and busts him where he falls',async({page})=>{
  await expect.poll(()=>page.evaluate(()=>!!(window as any).__game.fleet().occupiedBike),{timeout:90000}).toBe(true);
  await page.waitForTimeout(800);
  await page.evaluate(()=>(window as any).__game.setWantedLevel(1));
- const at=await page.evaluate(()=>({...[...(window as any).__game.fleet().bikes][0].body.translation()}));
- expect(await page.evaluate(({x,y,z})=>(window as any).__game.placeCop(x-2,y-.5,z),at)).toBe(true);
- await page.waitForTimeout(500);
- expect(await page.evaluate(()=>[...(window as any).__game.fleet().bikes][0].pulledOff())).toBe(true);
+ const events=await page.evaluate(async()=>{
+  const g=(window as any).__game,bike=[...g.fleet().bikes][0],{x,y,z}=bike.body.translation();
+  return [bike.pulledOff(),g.sim.playerSimpleFall,await g.placeCop(x-2,y-.5,z)];
+ });
+ expect(events).toEqual([true,true,true]);
  expect(await page.evaluate(()=>!!(window as any).__game.fleet().occupiedBike)).toBe(false);
  await expect.poll(async()=>(await state()).wanted.arrested,{timeout:10000}).toBe(true);
  expect(errors).toEqual([]);

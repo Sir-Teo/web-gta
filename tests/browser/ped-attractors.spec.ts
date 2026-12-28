@@ -50,7 +50,9 @@ test('an attractor spawn pass on the Grove Street porch steps plays and loops th
   const p=(window as any).__game.pedestrians().people.find((p:any)=>p.id===id);
   return p?.attract?.phase==='idle'&&p.view.reactionName==='stepsit_loop'&&p.view.reactionPlayedOut&&p.view.reactionProgress<.9;
  },sitter.id),{timeout:12000}).toBe(true);
- const phaseAfterBreak=await page.evaluate(id=>{
+ // Follow this particular queue through departure. A fresh scene
+ // query can install a new, intact steps effect under the same key.
+ const broken=await page.evaluateHandle(id=>{
   const crowd=(window as any).__game.pedestrians(),p=crowd.people.find((p:any)=>p.id===id);
   if(p?.attract?.phase!=='idle')throw new Error('Sitter left before the break fixture');
   let rolls=0;
@@ -59,13 +61,14 @@ test('an attractor spawn pass on the Grove Street porch steps plays and loops th
   const queue=crowd.attractorQueues.get(p.attract.key);
   queue.effect.objectOwner={broken:true};
   crowd.stepAttractor(p,0);
-  return {phase:p.attract.phase,clip:p.view.reactionName,registered:queue.peds.includes(id),glanceHeight};
+  return {queue,task:p.attract,ped:p,state:{phase:p.attract.phase,clip:p.view.reactionName,registered:queue.peds.includes(id),glanceHeight}};
  },sitter.id);
+ const phaseAfterBreak=await broken.evaluate(b=>b.state);
  expect(phaseAfterBreak).toEqual({phase:'up',clip:'stepsit_out',registered:true,glanceHeight:1});
- await expect.poll(()=>page.evaluate(({id,key})=>{
-  const crowd=(window as any).__game.pedestrians();
-  return crowd.attractorQueues.get(key)?.peds.includes(id)??false;
- },{id:sitter.id,key:sitter.attract.key}),{timeout:10000}).toBe(false);
+ await expect.poll(()=>broken.evaluate(({queue,task,ped})=>({
+  registered:queue.peds.includes(ped.id),inTask:ped.attract===task,
+ })),{timeout:10000}).toEqual({registered:false,inTask:false});
+ await broken.dispose();
  expect(errors).toEqual([]);
 });
 

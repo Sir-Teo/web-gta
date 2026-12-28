@@ -11,6 +11,20 @@ function run(h:NativeHudBigMessages,frames:number,stepMs:number,feed:Partial<Rec
  return last!;
 }
 
+test('only an odd-job title blocks counters, and forcing past it still respects a garage message',()=>{
+ const h=new NativeHudBigMessages();
+ for(const style of [STYLE_BOTTOM_RIGHT,STYLE_MIDDLE_SMALLER,STYLE_WHITE_MIDDLE_SMALLER,STYLE_LIGHT_BLUE_TOP])h.set(style,'other');
+ expect(h.canDrawMissionTimers(false,false)).toBe(true);
+ h.set(STYLE_MIDDLE_SMALLER_HIGHER,'level');
+ expect(h.draw(20,640,true).oddJobTitle).toBeUndefined();
+ expect(h.canDrawMissionTimers(false,false)).toBe(false);
+ expect(h.canDrawMissionTimers(true,false)).toBe(true);
+ expect(h.canDrawMissionTimers(true,true)).toBe(false);
+ h.clear(STYLE_MIDDLE_SMALLER_HIGHER);
+ expect(h.canDrawMissionTimers(false,false)).toBe(true);
+ expect(h.canDrawMissionTimers(false,true)).toBe(false);
+});
+
 describe('CHud::DrawMissionTitle',()=>{
  test('the first frame starts the clock and draws nothing; the title then holds past its queue time and fades',()=>{
   const h=new NativeHudBigMessages(),starts={n:0};

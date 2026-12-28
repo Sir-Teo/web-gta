@@ -140,11 +140,11 @@ test('living spaces wait for bounds, keep a clear aisle and retain a stolen tele
  const {mission,objects,transfer,carry}=setup({groundLevel:()=>73,objectModelBounds:model=>
   !ready&&model==='med_tv_1'?undefined:{min:{x:-.5,y:-.5,z:-.1},max:{x:1.5,y:.5,z:.8}}});
  const rooms=[makeRoom('lounge'),makeRoom('bedroom',3)];
- mission.updateInteriorFurnishings(rooms,true);
+ expect(mission.updateInteriorFurnishings(rooms,true)).toBe(false);
  expect(objects.all.map(o=>o.model)).toEqual(['med_bed_1','med_cabinet_1']);
  ready=true;
- mission.updateInteriorFurnishings(rooms,true);
- mission.updateInteriorFurnishings(rooms,true);
+ expect(mission.updateInteriorFurnishings(rooms,true)).toBe(true);
+ expect(mission.updateInteriorFurnishings(rooms,true)).toBe(true);
  expect(objects.count).toBe(5);
  const [stand,tv,couch]=objects.all.slice(2);
  expect(tv).toMatchObject({model:'med_tv_1',stealable:true});

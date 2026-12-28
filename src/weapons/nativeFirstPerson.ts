@@ -1,12 +1,11 @@
+import type {Vec3} from '../core/math';
 import {WEAPON_FLAG} from './weaponData';
 
-/* First-person weapon modes: the weapons weapon.dat flags b1stPerson (0x4). In the PC data these are the sniper rifle,
- * both rocket launchers and the camera.
- * - CTaskSimplePlayerOnFoot::ProcessPlayerWeapon (0x6859A0) sets the camera's weapon mode when the target button goes
- *   down and puts the ped in PEDSTATE_SNIPER_MODE. Outside that mode these weapons only get PlayerPassiveControlGun,
- *   and CWeapon::FireSniper, FireProjectile and the camera's fire refuse the player: they cannot fire.
- * - Releasing the target button leaves the mode. SA's code for it is a stub; the Vice City ancestor's
- *   CPlayerPed::PlayerControlSniper and PlayerControlM16 restore the previous state and clear the weapon mode.
+/* First-person weapon modes include weapon.dat's b1stPerson (0x4) rows and the country rifle on Android.
+ * - ProcessPlayerWeapon (0x6893ac–434, 0x689804–828 and 0x68a198–1fc) checks type 33 explicitly. Entering
+ *   targeting requests mode 34 (M16) for that rifle, sets PEDSTATE_SNIPER_MODE and returns before firing.
+ *   Outside the mode these weapons only get PlayerPassiveControlGun on foot.
+ * - CamControl (0x46cb54–94) clears the weapon mode and restores the ped state on GetExitTargeting.
  * - CCamera turns the ped to the camera's heading in these modes, PlayerControlZeldaWeapon refuses to jump, and the
  *   walk keys still strafe through ControlGunMove: with a mouse, CPad::GetPedWalkUpDown(ped) reads the left stick.
  * - Weapon cycling is ignored in these modes (the Vice City CPlayerPed::ProcessWeaponSwitch; SA's is a stub). The
@@ -14,9 +13,9 @@ import {WEAPON_FLAG} from './weaponData';
  * Cameras:
  * - Rockets: CCam::Process_Rocket (0x511B50): FOV 70, the head bone plus 0.1 up, ClipAlpha's −85.5° to 60°, and a
  *   0.15 near clip plane.
- * - Sniper rifle and camera: CCam::Process_M16_1stPerson (PC 0x5105C0).
+ * - The country rifle, sniper rifle and camera use CCam::Process_M16_1stPerson (Android 0x453a28).
  *   On foot the camera sits 0.1 up and 0.3 behind the head (ducked, 0.5 behind and 0.18 left).
- *   The zoom starts at DefaultFOV 70:
+ *   The country rifle stays at 70 (0x458a60–6c, 0x458bf8). The other two start at DefaultFOV 70.
  *   - A wheel notch scales the pending zoom target by 1.084, eased by WellBufferMe(0.5, 0.25) while more than 0.5 off.
  *   - A held zoom key scales the FOV by (255 × TimeStep + 10000) / 10000 per frame.
  *   - The FOV stays between 15 (3 for the camera) and 70.
@@ -28,13 +27,35 @@ export type FirstPersonMode='sniper'|'rocket'|'rocketHs'|'camera'|'m16'|'heliCan
 export const FIRST_PERSON_DEFAULT_FOV=70;
 const DEG=Math.PI/180;
 
-/** The camera's weapon mode for a b1stPerson weapon (ProcessPlayerWeapon's switch), else undefined. */
+/** ProcessPlayerWeapon's on-foot camera selection for the equipped weapon. */
 export function firstPersonMode(type:number,info?:{flags:number}):FirstPersonMode|undefined{
- if(!info||!(info.flags&WEAPON_FLAG.firstPerson))return undefined;
+ if(!info||type!==33&&!(info.flags&WEAPON_FLAG.firstPerson))return undefined;
  return type===35?'rocket':type===36?'rocketHs':type===34?'sniper':type===43?'camera':'m16';
 }
 export const isRocketMode=(mode:FirstPersonMode)=>mode==='rocket'||mode==='rocketHs';
 export const hasZoom=(mode:FirstPersonMode)=>mode==='sniper'||mode==='camera';
+
+/** Scoped rows of CPad::GetWeapon's WeaponUsesTargetingButton mask
+ * 0x381e00000000 (0x49dfb8–e048). Both fire widgets need a fresh press. */
+export const usesTargetingButton=(type:number)=>type>=33&&type<=36||type===43;
+
+/** CanPedDuck (0x6978d8–990) checks the active mode. PlayerControlDucked
+ * repeats this check before continuing a crouch (0x68b590–594, 0x68b664).
+ * Only touch input (no HID) forces a stand in sniper and camera views. */
+export function scopeCanDuck(info:{type:number;flags:number},activeMode:FirstPersonMode|undefined,touch:boolean){
+ if(touch&&(info.type===34&&activeMode==='sniper'||info.type===43&&activeMode==='camera'))return false;
+ return info.type===43||!!(info.flags&WEAPON_FLAG.crouchFire);
+}
+
+/** FireM16_1stPerson (Android 0x6fbfe4–6fc0d8) tests the hit after resolving
+ * occupants. A non-bike vehicle, its occupants and peds attached to it
+ * retain the full triple-range ray, as does every target in mode 45. */
+export function firstPersonHitWithinRange(mode:FirstPersonMode|undefined,weaponRange:number,source:Vec3,point:Vec3,nonBikeVehicle:boolean):boolean{
+ const f=Math.fround,dx=f(f(point.x)-f(source.x)),dz=f(f(point.z)-f(source.z));
+ // Native horizontal Y maps to renderer Z. ARM64 squares Y before FMADD.
+ const distance=f(Math.sqrt(f(dx*dx+f(dz*dz))));
+ return distance<=f(f(weaponRange)*(nonBikeVehicle||mode==='heliCannon'?3:1));
+}
 
 /** The camera source relative to the head bone, in the ped's frame: up, forward and right. */
 export function firstPersonSourceOffset(mode:FirstPersonMode,ducked:boolean,bikeMount=false){

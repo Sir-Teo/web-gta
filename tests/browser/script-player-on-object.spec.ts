@@ -39,8 +39,12 @@ test('the player hangs from a script object at an offset, follows it, and is let
  await expect.poll(mounted).toMatchObject({mode:'heliCannon',ready:true,visible:false,selected:38});
  const site=page.locator('.weapon-crosshair');
  await expect(site).toBeVisible();
- const center=await site.evaluate(el=>{const r=el.getBoundingClientRect();return [r.left+r.width/2-innerWidth/2,r.top+r.height/2-innerHeight/2];});
- for(const d of center)expect(Math.abs(d)).toBeLessThan(1);
+ await expect(page.locator('.weapon-crosshair.native-site.mounted-site > i:visible')).toHaveCount(4);
+ const offsets=await site.evaluate(el=>{
+  const r=el.getBoundingClientRect(),size=64*innerHeight/448;
+  return [r.left+r.width/2-innerWidth/2,r.top+r.height/2-innerHeight/2,r.width-size,r.height-size];
+ });
+ for(const d of offsets)expect(Math.abs(d)).toBeLessThan(1);
  const ammo=(await mounted()).ammo;
  await page.keyboard.down('ControlLeft');
  try{await expect.poll(async()=>(await mounted()).ammo).toBeLessThan(ammo);}
@@ -59,5 +63,26 @@ test('the player hangs from a script object at an offset, follows it, and is let
   const o=await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.game.objects.at(h).position,box),p=await w('pedPosition',ped) as {x:number;y:number;z:number};
   return Math.hypot(p.x-o.x,p.y-o.y)+Math.abs(p.z-o.z-1);
  },{timeout:15000}).toBeLessThan(.3);
+ await w('detachPedFromCar',ped);
+ // The script ped keeps the same body on an object. Check the loaded hand
+ // model as well as the selected slot before, during and after attachment.
+ const gun=()=>page.evaluate(h=>{
+  const m=(window as any).__game.missionForProfiling(),p=m.peds.entity(h),w=m.runtime.world;
+  return {active:w.pedActiveWeapon(h).type,loaded:p.weapon?.info.type,inHand:!!p.gun&&p.gun.root.parent===p.view.hand(),
+   frozen:p.frozen,fists:w.pedWeaponInSlot(h,0).ammo,pistol:w.pedWeaponAmmo(h,22),smg:w.pedWeaponInSlot(h,4)};
+ },ped);
+ await w('removeAllPedWeapons',ped);
+ await w('givePedWeapon',ped,28,37);
+ await w('givePedWeapon',ped,22,17);
+ await expect.poll(gun,{timeout:15000}).toMatchObject({active:22,loaded:22,inHand:true,pistol:17,smg:{type:28,ammo:37}});
+ await w('attachPedToObject',ped,box,{x:0,y:0,z:1},0,0,29);
+ await expect.poll(gun,{timeout:15000}).toMatchObject({active:29,loaded:29,inHand:true,pistol:17,smg:{type:29,ammo:30037}});
+ await w('detachPedFromCar',ped);
+ await expect.poll(gun,{timeout:15000}).toMatchObject({active:22,loaded:22,inHand:true,pistol:17,smg:{type:29,ammo:0}});
+ // Removing the object must also release the ped and restore his weapon.
+ await w('attachPedToObject',ped,box,{x:0,y:0,z:1},0,0,0);
+ expect(await gun()).toMatchObject({active:0,inHand:false,frozen:true,fists:30000,pistol:17});
+ await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.game.objects.remove(h),box);
+ await expect.poll(gun,{timeout:15000}).toMatchObject({active:22,loaded:22,inHand:true,frozen:false,fists:0,pistol:17});
  expect(errors).toEqual([]);
 });

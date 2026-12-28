@@ -8,6 +8,9 @@ const system=(modelId:number)=>{
   const fires=new NativeFireManager();fires.random=()=>.5;
   const car={modelId,health:900,wrecked:false,damage:()=>false,get onFire(){return this.health<250;},playersVehicle:true,car:{body:{handle:3,translation:()=>({x:10,y:1,z:5})}}};
   const self=Object.assign(Object.create(WeaponSystem.prototype),{nowMs:0,fires,fireFrameClock:0,
+    // The manager uses its own random source for steam. ProcessFire
+    // takes the spread and merge rolls from the world's clock instead.
+    fireClock(){return {nowMs:this.nowMs,random:fires.random};},
     toNative:(v:any)=>({x:v.x,y:-v.z,z:v.y}),onCrime(){},damage(){},
     sim:{world:{castRay:()=>null},playerBody:{isEnabled:()=>false},playerCollider:{isEnabled:()=>false},player:{health:100,swimming:false,position:{x:10,y:1,z:5}},damagePlayer(){}},
     pedestrians:()=>({targets:()=>[]}),fleet:()=>({cars:[car],bikes:[],boats:[]})});
@@ -20,8 +23,8 @@ test('a burning player in a car keeps burning and sets the car alight',()=>{
   expect(fires.fireOn('player')).toBeTruthy();
   expect(car.health).toBe(75);
 });
-test('a fire truck is spared',()=>{
-  const {self,car}=system(407);
+test.each([407,544])('fire truck %i is spared',model=>{
+  const {self,car}=system(model);
   for(let i=0;i<10;i++){self.nowMs+=100;(WeaponSystem.prototype as any).updateFires.call(self,.1);}
   expect(car.health).toBe(900);
 });

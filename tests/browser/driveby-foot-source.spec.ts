@@ -9,7 +9,7 @@ test('passenger animation blocks cover the action loop in the published world',a
   const {VehicleAnimationLibrary}=await import(/* @vite-ignore */file);
   const library=new VehicleAnimationLibrary(new URL('/play/world/',location.href).href);
   const result:Record<string,number[]>={};
-  for(const name of ['drivebys','bike_dbz','cop_dvbyz']){
+  for(const name of ['drivebys','bike_dbz','quad_dbz','cop_dvbyz']){
    const block=await library.block(name);
    result[name]=Array.from(block.values(),(clip:any)=>clip.duration);
   }
@@ -119,7 +119,15 @@ test('INTRO1 Voodoo switches between its passenger window and cross-roof pose',a
 
 test('real scripted drive-by foot contacts retain type and group gates with native impact ordering',async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);await page.waitForFunction(()=>{const g=(window as any).__game;return g?.state().player.grounded&&g.driveby()?.snapshot().ready&&g.weapons().fx?.effects;},undefined,{timeout:60000});
- const handles=await page.evaluate(()=>{const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position;g.sim.playerCanBeDamaged=false;return {car:m.vehicles.create(492,{x:p.x+20,y:-p.z,z:p.y+.7},0),victim:m.peds.create(7,'MALE01',{x:p.x+12,y:-p.z,z:p.y})};});
+ const handles=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position;
+  // An ambient pedestrian can step into the checked line during the
+  // shooter's wind-up. Keep the same clear lane for all three group cases.
+  m.runtime.game.pedDensityMultiplier=0;
+  g.pedestrians().removeAllRandomPeds();
+  g.sim.playerCanBeDamaged=false;
+  return {car:m.vehicles.create(492,{x:p.x+20,y:-p.z,z:p.y+.7},0),victim:m.peds.create(7,'MALE01',{x:p.x+12,y:-p.z,z:p.y})};
+ });
  await page.waitForFunction(h=>{const g=(window as any).__game,m=g.missionForProfiling(),p=m.peds.entity(h.victim);return !!m.vehicles.entity(h.car)&&!!p?.view.hasHitSpheres&&!p.collisionWait;},handles,{timeout:60000});
  const shooter=await page.evaluate(h=>{const m=(window as any).__game.missionForProfiling();m.runtime.world.freezePedPosition(h.victim,true);m.runtime.world.setPedHealth(h.victim,5000);m.runtime.world.setPedSuffersCriticalHits(h.victim,false);return m.peds.createInCar(7,'MALE01',h.car,0);},handles);
  await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),shooter,{timeout:45000});

@@ -22,12 +22,13 @@ async function camera(page:Page,ped:number,visible:boolean){
  await page.evaluate(visible=>{
   const r=(window as any).__game.missionForProfiling().runtime,c=r.game.camera;
   c.setCamPositionForFixedMode({x:2504,y:-1732.25,z:17},{x:0,y:0,z:0});
-  c.takeControlNoEntity({x:visible?2485:2520,y:-1732.25,z:14},1,2);
+  // Establish the requested view before a hidden actor is allowed to create a car.
+  c.takeControlNoEntity({x:visible?2485:2520,y:-1732.25,z:14},2,1);
  },visible);
  await page.waitForFunction(({ped,visible})=>{
   const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
   const p=w.pedPosition(ped),node=w.closestVehicleNode(p.x,p.y,p.z);
-  return w.pedIsOnScreen(ped)===visible&&w.isSphereVisible(node,3)===visible;
+  return !m.runtime.game.camera.startInterScript&&w.pedIsOnScreen(ped)===visible&&w.isSphereVisible(node,3)===visible;
  },{ped,visible},{timeout:6000});
 }
 
@@ -151,11 +152,11 @@ test('SWEET3 keeps the same recovered Voodoo as its sequence advances',async({pa
   const r=(window as any).__game.missionForProfiling().runtime;
   r.world.setPedCoordinates(1,2360,-1985,13.5);
   r.game.camera.setCamPositionForFixedMode({x:2360,y:-1985,z:16},{x:0,y:0,z:0});
-  r.game.camera.takeControlNoEntity({x:2340,y:-1985,z:14},1,2);
+  r.game.camera.takeControlNoEntity({x:2340,y:-1985,z:14},2,1);
  });
  await page.waitForFunction(()=>{
   const g=(window as any).__game;
-  return !g.state().terrainHold&&g.groundAt(2410,1985,17)!==null;
+  return !g.missionForProfiling().runtime.game.camera.startInterScript&&!g.state().terrainHold&&g.groundAt(2410,1985,17)!==null;
  });
  // The mission normally seats actor 89 in model 412. Start that actor on foot to exercise
  // the vehicle-loss path, then run the original eight drive tasks and sequence commands.
@@ -253,6 +254,8 @@ test('losing the explicitly named bike to CJ preserves the walking destination',
   w.givePedScriptedTask(ped,{kind:'carDriveToCoord',vehicle:bike,x:2450,y:-1732.25,z:13,speed:14,driveStyle:2,model:-1,drivingStyle:2},0x05d1);
   const order=m.peds.entity(ped)?.order;
   w.warpPedIntoCar(1,bike);
+  // Without 039E the driver can elbow CJ off and finish 05D1 on the bike.
+  w.setPedCantBeDraggedOut(1,true);
   return order?.vehicle;
  },{ped,bike});
  expect(selected).toBe(bike);

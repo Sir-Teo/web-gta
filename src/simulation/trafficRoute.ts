@@ -142,15 +142,15 @@ export function ghostRoadHeight(link:TrafficLink,position:{x:number;y:number;z:n
  return (az*to+bz*from)/(from+to);
 }
 /** DoPathSearch keeps a loaded origin hint. Without one it resolves the start from the vehicle's position. */
-export function findTrafficRouteFromPosition(areas:ReadonlyMap<number,PathArea>,position:{x:number;y:number;z:number},goal:{x:number;y:number;z:number},maxLinks=Infinity,origin?:PathNode){
+export function findTrafficRouteFromPosition(areas:ReadonlyMap<number,PathArea>,position:{x:number;y:number;z:number},goal:{x:number;y:number;z:number},maxLinks=Infinity,origin?:PathNode,sameLaneOnly=false){
  const options={kind:'vehicle',maxDistance:999999.875} as const;
  const start=origin??findNthNodeClosestToCoors(areas,position,0,options),target=findNthNodeClosestToCoors(areas,goal,0,options);
  if(!start||!target)return;
- return routeBetween(areas,start,target,Infinity,true,maxLinks);
+ return routeBetween(areas,start,target,Infinity,true,maxLinks,sameLaneOnly);
 }
 /** JoinCarWithRoadSystemGotoCoors (iOS 0x10019838c): join the first two nodes of the route after trimming its start. */
-export function findCoordinateTrafficJoin(areas:ReadonlyMap<number,PathArea>,position:{x:number;y:number;z:number},goal:{x:number;y:number;z:number},maxLinks=Infinity){
- const route=findTrafficRouteFromPosition(areas,position,goal,maxLinks);
+export function findCoordinateTrafficJoin(areas:ReadonlyMap<number,PathArea>,position:{x:number;y:number;z:number},goal:{x:number;y:number;z:number},maxLinks=Infinity,sameLaneOnly=false){
+ const route=findTrafficRouteFromPosition(areas,position,goal,maxLinks,undefined,sameLaneOnly);
  if(!route?.length)return;
  // RemoveBadStartNode (0x44E4F0): if the car is between the first two nodes, discard the first.
  const {from,to}=route[0],[x,y]=from.position,[nextX,nextY]=to.position,f=Math.fround;
@@ -234,12 +234,12 @@ function rememberTrafficRoute(cache:PathSearchCache,target:PathNode,nextLinks:Ma
 /** CPathFind::DoPathSearch: visit outward from the destination by the stored byte link lengths, then walk the
  * decreasing distances in authored link order. A lower bound from the least cost per unit steers the search towards
  * the origin. Continue through equal priorities so the same ordered choices are available on tied routes. */
-function routeBetween(areas:ReadonlyMap<number,PathArea>,start:PathNode,target:PathNode,maxExpanded:number,closedRoads:boolean,maxLinks=Infinity):TrafficLink[]|undefined{
+function routeBetween(areas:ReadonlyMap<number,PathArea>,start:PathNode,target:PathNode,maxExpanded:number,closedRoads:boolean,maxLinks=Infinity,sameLaneOnly=false):TrafficLink[]|undefined{
  if(start.floodFill!==target.floodFill||!roadNodeAllowed(start,closedRoads)||!roadNodeAllowed(target,closedRoads))return;
  if(start===target)return [];
  const search=pathSearchBounds(areas);
- // Open-road searches observe live script switches. Explicit expansion budgets still apply to each search.
- const routeCache=closedRoads&&maxExpanded===Infinity&&typeof search!=='number'?search:undefined;
+ // Only unrestricted mission routes can share suffixes with chase searches.
+ const routeCache=closedRoads&&!sameLaneOnly&&maxExpanded===Infinity&&typeof search!=='number'?search:undefined;
  const nextLinks=routeCache?.routes.get(target);
  if(routeCache&&nextLinks?.has(start)){
   rememberTrafficRoute(routeCache,target,nextLinks);
@@ -272,8 +272,16 @@ function routeBetween(areas:ReadonlyMap<number,PathArea>,start:PathNode,target:P
    for(let slot=node.baseLink;slot<node.baseLink+node.linkCount;slot++){
     const addr=area.links[slot],otherArea=addr&&areas.get(addr.area),other=otherArea?.nodes[addr.node];
     if(!other||!roadNodeAllowed(other,closedRoads)||node.position[0]===other.position[0]&&node.position[1]===other.position[1])continue;
-    const navAddress=area.navigationLinks[slot];
-    if(!navAddress||!areas.get(navAddress.area)?.navigation[navAddress.node])continue;
+    const navAddress=area.navigationLinks[slot],navigation=navAddress&&areas.get(navAddress.area)?.navigation[navAddress.node];
+    if(!navigation)continue;
+    // DoPathSearch (Android 0x3f9ad4–b08) expands from the destination.
+    // An anchor matching the predecessor selects bits 3–5 of byte 11.
+    // All other anchors select bits 0–2, including non-endpoint anchors.
+    if(sameLaneOnly){
+     const anchor=navigation.attachedTo;
+     const matches=anchor.area===addr.area&&anchor.node===addr.node;
+     if(!(matches?navigation.sameLanes:navigation.oppositeLanes))continue;
+    }
     let length=roadCost(area,slot,node,other);
     if(!closedRoads){
      const back=roadSlot(otherArea,other,node.address),ref=otherArea.navigationLinks[back],nav=ref&&areas.get(ref.area)?.navigation[ref.node];

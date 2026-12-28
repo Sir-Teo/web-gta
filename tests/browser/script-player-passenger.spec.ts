@@ -22,7 +22,7 @@ async function enterAsPassenger(page:Page){
  return handle;
 }
 
-test('repeating the same pillion warp keeps the rider and rejects a different seat',async({page})=>{
+test('all three bike door requests put a returning rider on the pillion',async({page})=>{
  test.setTimeout(120000);
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
@@ -40,7 +40,8 @@ test('repeating the same pillion warp keeps the rider and rejects a different se
  const aboard={ride:bike,seat:1,collision:false};
  expect(await warp(0)).toEqual(aboard);
  expect(await warp(0)).toEqual(aboard);
- await expect(warp(1)).rejects.toThrow(/passenger seat/);
+ expect(await warp(1)).toEqual(aboard);
+ expect(await warp(2)).toEqual(aboard);
  expect(await warp(0)).toEqual(aboard);
 });
 

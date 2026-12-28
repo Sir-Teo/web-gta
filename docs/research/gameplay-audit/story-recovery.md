@@ -182,7 +182,7 @@ The call continued while the player walked toward Binco. The camera introduced t
 | New Game, bought Black Tank | 1 h 38 min 27 s | $490 | 21 | 0 |
 | Slot 2 continuation, left without buying | 33 min 22 s | $400 | 21 | 0 |
 
-The purchase took $10 once, recorded $10 of clothing spend and left the new texture key equipped. The preview and receipt still showed the white top. The appearance cache had ignored the torso, and the local publication includes just the white tank texture. The [appearance code](../../../src/assets/playerAppearance.ts) now treats the black tank as a distinct body material. It darkens the shared garment layer before combining it with skin in [both body builds](../../../src/assets/readPlayerBaseBody.ts). This approximates the colour. Other unavailable clothing models and textures remain a gap. A [browser test](../../../tests/browser/player-hair.spec.ts) checked the live material and restoration on cancel. A separate unit test keeps a haircut through the change.
+The purchase took $10 once, recorded $10 of clothing spend and left the new texture key equipped. The preview and receipt still showed the white top. The appearance cache had ignored the torso, and the local publication includes just the white tank texture. The first fix darkened the shared garment layer. The [wardrobe renderer](../PLAYER_WARDROBE.md) now uses the black tank from the supplied APK in gameplay and cutscenes. A [browser test](../../../tests/browser/player-hair.spec.ts) checked the live material and restoration on cancel. A separate unit test keeps a haircut through the change.
 
 The fresh player returned on foot and saved in Slot 4. A separate browser with the updated code loaded this same slot through the menu. The $490 balance, $10 fashion spend and worn item were present. The dark tank was visible in the house and the following Drive-By scene. Both the continuous and restored routes boarded with all three companions. The earlier New Game browser was still on the old appearance code.
 
@@ -289,6 +289,15 @@ In the unattended replay the truck picked up one wanted star near (2833, −1660
 The continuous New Game player returned to Grove Street and used the save menu to reach the mission hours. After the first delivery the original browser stopped offering the pickup action upstairs. I loaded the changed carry and touch methods into the running page. The player took the second and third crates downstairs, drove to the lockup and finished the closing sequence. At 15,813.45 seconds the player had ten passes, 37 respect, $341, 105.75 health, zero stars and zero vehicle recoveries. On the walk home the player jumped over a curb obstruction, went around a fence and saved in Slot 7.
 
 In a fresh replay from Slot 1 the truck arrived with no stars. A blue car was in the garage entrance. Reversing and reapproaching failed for 18 seconds and the test stopped. The script clears vehicles at offset 783874 only after the truck stops inside and the screen fades. The open garage alone does not guarantee an accessible route.
+
+The [touch replay](../../../scripts/research/home-invasion-touch.mjs) from the
+nine-pass SWEET_6 save completed the mission in a fresh browser. It checked the
+balaclava and waited for the lift to finish on crates 97, 98 and 96. Two trips
+went upstairs. One wanted star appeared on the outbound drive and cleared
+before the lockup. Turning east of the garage at (2747, −1996) put the truck
+inside the stop box at (2741.11, −2009.23). At 533.78 seconds RYDER_1 was the
+last pass, the count was ten and respect had risen from 34 to 37. Control
+returned on foot outside the garage with no stars.
 
 ## Catalyst
 

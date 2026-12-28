@@ -1,4 +1,6 @@
+import {inspectOutfit} from './inspectOutfit';
 import {inspectHead} from './inspectHead';
+import {readParkedSwitches} from '../../src/simulation/parkedCarCheckpoint';
 import {test,expect,type Page} from '@playwright/test';
 import {writeFileSync} from 'node:fs';
 import {endStoryMission} from './freeRoam';
@@ -132,8 +134,9 @@ test.describe('touch checkpoint',()=>{
   },point.pickup);
   await saveMenu(page).getByRole('button',{name:'Save checkpoint'}).tap({timeout:15000});
   await expect(saveMenu(page)).toBeHidden();
-  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation.intro))
-   .toEqual({stage:7,ryder:1,smoke:2,loc:1,tutorial:3,passes:11,progress:11,respect:41});
+  const {parked,...story}=await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation.intro);
+  expect(story).toEqual({stage:7,ryder:1,smoke:2,loc:1,tutorial:3,passes:11,progress:11,respect:41});
+  expect(readParkedSwitches(parked)?.length).toBeGreaterThan(0);
   await page.evaluate(()=>{
    Object.defineProperty(document,'hidden',{configurable:true,value:true});
    document.dispatchEvent(new Event('visibilitychange'));
@@ -1061,6 +1064,7 @@ test('safehouse reload keeps the outfit and receipt when shopping.dat arrives la
  expect(before.purchased).toHaveLength(3);
  await expect.poll(async()=>(await inspectHead(page)).face).not.toBe(initialFace);
  const dyed=(await inspectHead(page)).face;
+ const inked=(await inspectOutfit(page))[0].image;
  await confirmSave(page);
  await expect(saveMenu(page)).toBeHidden();
 
@@ -1076,6 +1080,7 @@ test('safehouse reload keeps the outfit and receipt when shopping.dat arrives la
   },undefined,{timeout:90000});
   expect(requested).toBe(true);
   await expect.poll(async()=>(await inspectHead(page)).face).toBe(dyed);
+  await expect.poll(async()=>(await inspectOutfit(page))[0].image).toEqual(inked);
   expect(await page.evaluate(()=>{
    const g=(window as any).__game,{game}=g.missionForProfiling().runtime;
    return {money:g.sim.money,textures:[...game.clothes.textureKeys],models:[...game.clothes.modelKeys],
@@ -1193,4 +1198,54 @@ test('the first house reload preserves earned stunt records and the repair bill 
  expect(await read()).toEqual(before);
  expect(await replayJump()).toMatchObject({id:first.id,payout:0,state:'waiting'});
  expect(await read()).toEqual(before);
+});
+
+test('a special outfit reloads over the saved everyday clothes and keeps its wardrobe unlock',async({page})=>{
+ test.setTimeout(120000);
+ const point=await enterHouse(page);
+ const change=async(mode:'casual'|'suit'|'remove')=>{
+  await page.evaluate(mode=>{
+   const g=(window as any).__game,{game,globals,world}=g.missionForProfiling().runtime;
+   if(mode==='casual'){
+    game.clothes.setTextureAndModel('hoodyagreen','hoodya',0);
+    game.clothes.setTextureAndModel('denimsred','jeans',2);
+    game.clothes.setTextureAndModel('cowboyboot','biker',3);
+    game.clothes.setTextureAndModel('afro','afro',1);
+    game.clothes.setTextureAndModel('dogtag','neck',13);
+    game.clothes.setTextureAndModel('watchpink','watch',14);
+    game.clothes.setTextureAndModel('glasses01dark','glasses01',15);
+    game.clothes.setTextureAndModel('capgangside','capside',16);
+   }else if(mode==='suit'){
+    globals.setInt32(10244,1,true);
+    game.clothes.setTextureAndModel('medictr','medictr',17);
+   }else game.clothes.setTextureAndModelKeys(0,0,17);
+   world.buildPlayerModel(0);
+  },mode);
+  await page.waitForFunction(()=>(window as any).__game.playerBody().installed);
+ };
+ const look=async()=>(await inspectOutfit(page)).map(({image,geometry})=>[image,geometry]);
+ await change('casual');
+ const casual=await look();
+ await change('suit');
+ const medic=await look();
+ expect(medic).toHaveLength(9);
+ expect(medic[0]).not.toEqual(casual[0]);
+ expect(medic[5][1]).not.toEqual(casual[5][1]);
+ expect(medic[6][1]).not.toEqual(casual[6][1]);
+ await page.evaluate(([x,y,z])=>{
+  const g=(window as any).__game;
+  g.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,x,y,g.groundAt(x,-y,z+1));
+ },point.pickup);
+ await confirmSave(page);
+ await expect(saveMenu(page)).toBeHidden();
+ await page.reload();
+ await play(page);
+ await page.waitForFunction(()=>{
+  const s=(window as any).__game?.state();
+  return s?.lighting.area===3&&s.player.grounded&&!s.entryExits?.loading&&!s.fadeAlpha;
+ },undefined,{timeout:60000});
+ await expect.poll(look).toEqual(medic);
+ expect(await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.globals.getInt32(10244,true))).toBe(1);
+ await change('remove');
+ await expect.poll(look).toEqual(casual);
 });

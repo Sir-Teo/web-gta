@@ -87,13 +87,24 @@ export function worldTrainAudioInput(train:WorldTrain,playerAlive:boolean):Nativ
   padAccelerate:train.occupied?c.padAccelerate:0,padBrake:train.occupied?c.padBrake:0,health:train.health,drowning:false,underwater:false,towing:false,horn:{counter:0,pattern:0},sirenOrAlarm:false,alarmState:0,
   train:{speed:c.speed,clockwise:c.clockwise,front:c.isFront,notOnARailRoad:c.notOnARailRoad,carriage}};
 }
+/** ProcessAIProp uses the physics status, even without a steering order.
+ * A helicopter's AI sound still follows its active collective input. */
+function aircraftAudioStatus(plane:WorldPlane):NativeVehicleAudioInput['status']{
+ if(plane.helicopter)return plane.health<=0?'wrecked':plane.occupied?'player':plane.autopilot?'physics':'abandoned';
+ switch(plane.scriptStatus){
+  case 0:case 8:return 'player';
+  case 2:return 'simple';
+  case 3:return 'physics';
+  case 5:return 'wrecked';
+  default:return 'abandoned';
+ }
+}
 /** CHeli/CPlane state with independent rotor, propeller and engine fields. */
 export function worldPlaneAudioInput(plane:WorldPlane,playerAlive:boolean,pad:{accelerate:number;brake:number}):NativeVehicleAudioInput{
- const body=plane.body,lin=body.linvel(),alive=plane.health>0;
+ const body=plane.body,lin=body.linvel(),usesPad=plane.occupied&&(plane.helicopter||plane.playerFlightControl&&!plane.controlsDisabled);
  return {position:native(body.translation()),...axes(body.rotation()),moveSpeed:{x:lin.x/50,y:-lin.z/50,z:lin.y/50},
-  // An airframe the game flies itself (the police helicopter's autopilot) is STATUS_PHYSICS: ProcessAIHeli's sound.
-  status:!alive?'wrecked':plane.occupied?'player':plane.autopilot?'physics':'abandoned',playerDriver:plane.occupied,playerInVehicle:plane.occupied,playerAlive,
-  engineOn:plane.engineOn,gasPedal:plane.throttle,brakePedal:0,handbrake:false,gear:0,padAccelerate:plane.occupied?pad.accelerate:0,padBrake:plane.occupied?pad.brake:0,
+  status:aircraftAudioStatus(plane),playerDriver:plane.occupied,playerInVehicle:plane.playersVehicle,playerAlive,
+  engineOn:plane.engineOn,gasPedal:plane.throttle,brakePedal:0,handbrake:false,gear:0,padAccelerate:usesPad?pad.accelerate:0,padBrake:usesPad?pad.brake:0,
   health:plane.health,drowning:plane.drowning,underwater:false,towing:false,horn:{counter:0,pattern:0},sirenOrAlarm:false,alarmState:0,
   rotorSpeed:plane.rotorSpeed,propSpeed:plane.propSpeed,helicopterDisabled:plane.heliAudioDisabled,
   // A seaplane's hull skims the water as a boat's does (bBoatInWater).

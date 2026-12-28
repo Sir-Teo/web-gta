@@ -5,6 +5,11 @@ export function pedReactionMotion(shift:{x:number;y:number},heading:number){
  return {x:-cos*shift.x+sin*shift.y,z:sin*shift.x+cos*shift.y};
 }
 
+// Association IDs 105 and 106 have flags 0x54 (extract forward Y only).
+export function isBikeFallClip(name:string){
+ return name==='bike_fall_off'||name==='bike_fallr';
+}
+
 /** RpAnimBlendClumpGetAssociation by name (any case), then SetSpeed or SetCurrentTime at a fraction of the clip. */
 export function setCharacterAnim(view:{readonly reactionName:string|undefined;setReactionSpeed(name:string,speed:number):boolean;setReactionProgress(name:string,fraction:number):boolean;
  setReactionPlaying?(name:string,playing:boolean):boolean},animation:string,change:{speed?:number;progress?:number;playing?:boolean}){

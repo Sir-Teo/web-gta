@@ -12,7 +12,7 @@ test('a bike ridden into a ped knocks him down and rides on through him',async({
   const law=new WantedSystem(),crowd=new WorldPedestrians(sim,scene,base,()=>undefined,law) as any;
   crowd.pedTargets=()=>({dealers:0,gangs:0,cops:0,other:1,gangStrengths:Array(10).fill(0)});
   const bike=new WorldBike(sim,scene,await loadFixedWorldBike(catalog,{modelId:461,primaryColor:-1,secondaryColor:-1}),{x:2490,y:13.5,z:1700},0);
-  crowd.bikes=()=>[{body:bike.body,nativeBody:bike.nativeBody,occupied:bike.occupied,boundRadius:bike.boundRadius}];
+  crowd.bikes=()=>[bike];
   try{
    for(let i=0;i<300&&crowd.snapshot().people.length<1;i++){crowd.update(i*1600);await new Promise(r=>setTimeout(r,20));}
    const ped=crowd.people[0];if(!ped)throw new Error('no ped');

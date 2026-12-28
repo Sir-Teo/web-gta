@@ -119,14 +119,24 @@ test('an object the script makes is drawn where the script puts it',async({page}
   const frame=mission.runtime.world.vehicleMatrix(car),expected={x:frame.position.x+2*frame.up.x,y:frame.position.y+2*frame.up.y,z:frame.position.z+2*frame.up.z};
   const before={...on};
   const attachedContact=object.contactSurfaceBrightness??1;
-  mission.vehicles.setPosition(car,{x:at.x+15,y:at.y,z:at.z});
-  await new Promise(r=>setTimeout(r,600));
-  const moved=mission.runtime.game.objects.at(object.handle).position;
+  // Keep the initial settled pose check above. At street height the second
+  // position can put the car in scenery, so the chassis can slide several
+  // metres and the detached bin can pick up a sideways collision impulse.
+  const waitForStep=async()=>{
+   const from=game.gameTimeMs();
+   while(game.gameTimeMs()-from<600)await new Promise(requestAnimationFrame);
+  };
+  mission.runtime.world.freezeVehiclePosition(car,true);
+  mission.vehicles.setPosition(car,{x:at.x+15,y:at.y,z:at.z+12});
+  await waitForStep();
+  const moved={...mission.runtime.game.objects.at(object.handle).position};
+  const pose=mission.runtime.world.vehicleMatrix(car);
+  const carriedError=Math.hypot(moved.x-pose.position.x-2*pose.up.x,moved.y-pose.position.y-2*pose.up.y,moved.z-pose.position.z-2*pose.up.z);
   mission.runtime.game.objects.detach(object.handle);
   const carNow=mission.vehicles.positionOf(car);
   mission.vehicles.setPosition(car,{x:carNow.x+15,y:carNow.y,z:carNow.z});
-  await new Promise(r=>setTimeout(r,600));
-  const afterDetach=mission.runtime.game.objects.at(object.handle).position;
+  await waitForStep();
+  const afterDetach={...mission.runtime.game.objects.at(object.handle).position};
   const detachedContact=object.contactSurfaceBrightness;
   mission.runtime.game.objects.attach(object.handle,'vehicle',car,{x:0,y:0,z:2},{x:0,y:0,z:0});
   game.sim.timeMinutes=12*60;mission.runtime.game.clock.setGameClock(12,0,0,game.gameTimeMs());
@@ -134,12 +144,14 @@ test('an object the script makes is drawn where the script puts it',async({page}
   const reattachedContact=object.contactSurfaceBrightness;
   mission.runtime.game.objects.remove(object.handle);mission.vehicles.delete(car);
   return {built:true,offsetError:Math.hypot(before.x-expected.x,before.y-expected.y,before.z-expected.z),followed:moved.x-before.x,
-   stayed:afterDetach.x-moved.x,attachedContact,detachedContact,reattachedContact};
+   carTravel:pose.position.x-at.x,carriedError,stayed:afterDetach.x-moved.x,attachedContact,detachedContact,reattachedContact};
  });
  expect(hung.built).toBe(true);
  // A tilted car carries its local up axis with it; compare the full transformed offset in one physics pose.
  expect(hung.offsetError).toBeLessThan(.001);
  // The car moved fifteen east and the object went with it; once let go it stopped following.
+ expect(hung.carTravel).toBeCloseTo(15,3);
+ expect(hung.carriedError).toBeLessThan(.001);
  expect(hung.followed).toBeGreaterThan(10);
  expect(Math.abs(hung.stayed!)).toBeLessThan(.001);
  expect(hung.attachedContact).toBe(1);

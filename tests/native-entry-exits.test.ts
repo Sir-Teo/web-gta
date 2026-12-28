@@ -2,6 +2,7 @@ import {expect,test} from 'vitest';
 import {readFileSync,readdirSync} from 'node:fs';
 import {join,relative} from 'node:path';
 import {readIpl} from '../src/assets/ipl';
+import type {IplEntryExit} from '../src/assets/iplEntryExit';
 import {readWorldIplLoadList} from '../src/assets/worldLoadList';
 import {readWorldEntryExits,readWorldGarages} from '../src/assets/worldEntryExits';
 import {readInitialEntryExitSwitches} from '../src/assets/scmEntryExits';
@@ -117,6 +118,8 @@ test('TransitionStarted warps a far spawn point and links the interior back to t
  // Standing on the arrival exit keeps the entrances shut until the player steps off every marker.
  expect(enex.markers([0,0,0],[0,1],15,12,()=>true)).toEqual([]);
  enex.update(ped(inside.exit),12);expect(enex.state).toBe(4);
+ expect(enex.consumePauseSave()).toBe(true);
+ expect(enex.consumePauseSave()).toBe(false);
  enex.update(ped(inside.exit),12);expect(enex.state).toBe(0);
  // Leaving through the interior door returns to the outside exit.
  const out=enex.update(ped(entryExitPosition(inside)),12)!;
@@ -124,6 +127,43 @@ test('TransitionStarted warps a far spawn point and links the interior back to t
  // The interior door's own first far use: it too returns before the freeze (each door side carries its own flag).
  expect(out.freeze).toBe(false);expect(inside.flags&ENEX.UNKNOWN_PAIRING).toBeTruthy();
  enex.finishStep(false);enex.finishStep(false);enex.arrived();expect(enex.stack).toEqual([]);expect(enex.enteredBy).toBeUndefined();
+ enex.update(ped([0,0,0]),12);
+ expect(enex.consumePauseSave()).toBe(true);
+});
+
+test('a pause save waits for successful arrival and clearance of every enabled marker, even outside opening hours',()=>{
+ const origin:IplEntryExit={position:[10,100,0],angle:0,size:[2,2],exit:[100,100,0],exitAngle:0,area:3,flags:0,name:'IN',skyColor:0,pedCount:0,timeOn:0,timeOff:24};
+ const enex=new EntryExitManager([origin,{...origin,name:'OUT',position:[100,100,0]},{...origin,name:'NEXT',position:[101,100,0],timeOff:6}]);
+ const scan=(x:number,disabled=false)=>enex.update({position:[x,100,1],canStartMission:true},12,disabled);
+ expect(enex.consumePauseSave()).toBe(false);
+ expect(scan(10)?.enex).toBe(enex.pool[0]);
+ expect(enex.finishStep(false)).toEqual({fade:.5});
+ expect(enex.finishStep(false)).toBe('teleport');
+ scan(105);expect(enex.consumePauseSave()).toBe(false);
+ enex.arrived();expect(enex.consumePauseSave()).toBe(false);
+ scan(100);expect(enex.state).toBe(3);
+ enex.disabled=true;
+ scan(102,true);expect(enex.state).toBe(3);expect(enex.consumePauseSave()).toBe(false);
+ enex.switchAccess('NEXT',false);
+ scan(102,true);expect(enex.state).toBe(4);expect(enex.consumePauseSave()).toBe(true);
+ scan(105);expect(enex.consumePauseSave()).toBe(false);
+});
+
+test('return stack changes, checkpoint restoration and subsequent scans discard stale door save requests',()=>{
+ const rows=worldRows();
+ for(const reset of ['clear','restore','checkpoint','expired']){
+  const enex=new EntryExitManager(rows,()=>.9);
+  const motel=enex.pool.find(e=>e.name==='MOTEL1'&&e.area===0)!;
+  enex.update({position:entryExitPosition(motel),canStartMission:true},12);
+  enex.finishStep(false);expect(enex.finishStep(false)).toBe('teleport');enex.arrived();
+  const away={position:[0,0,0] as const,canStartMission:true};
+  if(reset==='clear')enex.clearStack();
+  enex.update(away,12);expect(enex.state).toBe(4);
+  if(reset==='restore')enex.restoreStack([motel.link!.index]);
+  if(reset==='checkpoint')enex.prepareRestore(enex.checkpoint())();
+  if(reset==='expired')enex.update({position:entryExitPosition(motel),canStartMission:true},12);
+  expect(enex.consumePauseSave(),reset).toBe(false);
+ }
 });
 
 test('a Johnson house checkpoint restores the route out through the same door',()=>{
@@ -179,7 +219,8 @@ test('cancelling an entrance preserves the last successful door, flags and paire
  expect(motel.flags).toBe(before);expect(inside.link).toBe(previous);
  expect(enex.update(ped,12)).toBeUndefined();
  const away={...ped,position:[0,0,0] as const};
- enex.update(away,12);enex.update(away,12);
+ enex.update(away,12);expect(enex.state).toBe(4);expect(enex.consumePauseSave()).toBe(false);
+ enex.update(away,12);
  expect(enex.update(ped,12)?.spawn).toBe(inside);
 });
 

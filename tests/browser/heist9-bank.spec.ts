@@ -93,7 +93,9 @@ test(bayOnly?'HEIST9 opens the roller door for the crew':'HEIST9 breaks into the
     }else if(stage===2&&i(106)>0&&h.stairs&&now-h.stairs>600&&!h.basement){
      move('basement',2148.252,1605.901,1000.114,0);
     }else if(stage===2&&i(173)===0&&h.basement&&now-h.basement>1300&&!h.vent){
-     move('vent',2143.70,1618.3,999.97,0);w.setPedCurrentWeapon(1,17);
+     // The short throw releases about 0.44 m to CJ's right. Line up his
+     // hand with the vent so the canister clears the right edge.
+     move('vent',2142.90,1618.3,999.97,0);w.setPedCurrentWeapon(1,17);
     }else if(stage===2&&i(173)===0&&h.vent&&now-h.vent>5000&&weapon===17&&now-(h.throw??0)>4500){
      w.setCharHeading(1,0);g.render().yaw=0;h.throw=now;act='throw';
     }else if(stage===3&&!h.card){

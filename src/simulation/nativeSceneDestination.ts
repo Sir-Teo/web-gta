@@ -154,7 +154,18 @@ export function assertInstalledPedClearance(world:RAPIER.World,handles:Iterable<
 type Bounds=Pick<ColModel['bounds'],'min'|'max'>;
 const boundingBoxReach=(bounds:Bounds)=>Math.hypot(...bounds.max.map((max,i)=>Math.max(Math.abs(max),Math.abs(bounds.min[i]))));
 
-/** An airborne bike or a scripted arrival needs room for the hull until its wheels touch down. */
+/** Only an intervening deck in the incoming terrain can block the
+ * hovercraft's water support. The previous deck may still be in Rapier. */
+export function hovercraftOverWater(world:RAPIER.World,handles:Iterable<number>,body:RAPIER.RigidBody,water:number|undefined){
+ if(water===undefined)return false;
+ const center=body.translation(),depth=center.y-water;
+ if(depth<=0)return true;
+ const ray=new RAPIER.Ray(center,{x:0,y:-1,z:0});
+ return !candidateColliders(world,handles,center,depth).some(c=>
+  !c.isSensor()&&c.parent()?.isFixed()!==false&&c.castRay(ray,depth,true)>=0);
+}
+
+/** An airborne vehicle or a scripted arrival needs room for the hull until its wheels touch down. */
 export function assertInstalledVehicleClearance(world:RAPIER.World,handles:Iterable<number>,body:RAPIER.RigidBody,bounds:Bounds){
  assertInstalledBodyClearance(world,handles,body,boundingBoxReach(bounds),'The new terrain obstructs the occupied vehicle.');
 }

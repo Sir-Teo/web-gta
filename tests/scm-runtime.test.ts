@@ -69,6 +69,18 @@ test('script pool is bounded at 96 and terminated slots are available again',()=
  expect(runtime.start(128).id).toBe(95);
 });
 
+test.each([true,false])('09EC survives both camera restores and clears only on mission cleanup (mission=%s)',mission=>{
+ const bytes=new Uint8Array([...op(0x09ec,int(1)),...op(0x015a),...op(0x02eb),...op(1,int(10)),...op(0x4e)]);
+ const runtime=new ScmRuntime(bytes,{fade(){},playerCameraState:()=>({inVehicle:false,enteringCar:false,exitingCar:false})});
+ runtime.start(0,[],{mission});
+ runtime.process(0,0);
+ expect(runtime.game.camera.restoreByJumpCut).toBe(true);
+ expect(runtime.game.camera.allowFixedCameraCollision).toBe(true);
+ runtime.process(10,10);
+ expect(runtime.active).toHaveLength(0);
+ expect(runtime.game.camera.allowFixedCameraCollision).toBe(!mission);
+});
+
 test.each([true,false])('a cleanup error releases its script slot with an error listener: %s',withListener=>{
  const bytes=new Uint8Array([...op(0x4e),...op(1,int(1000))]);
  const failure=new Error('mission cleanup failed');

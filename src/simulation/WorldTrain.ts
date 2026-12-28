@@ -1,3 +1,6 @@
+import type {NativeAnimation} from '../assets/ifp';
+import type {CabDriver,TrainCabEntry} from './nativeTrainCab';
+import {TrainPassengerTurnover} from './nativeTrainPassengers';
 import {NativeClumpAlpha} from './nativeClumpAlpha';
 import {bindClumpAlpha} from '../render/nativeClumpAlpha';
 import {bindNativeCarPaint,type NativeCarColors} from '../render/nativeCarPaint';
@@ -10,6 +13,7 @@ import type {NativePointLights} from '../world/nativePointLights';
 import {NativeCarReflection} from '../assets/nativeCarEnvMap';
 import {installNativeVehicleBody} from './nativeVehicleBody';
 import {prepareHandling} from './nativeHandling';
+import {modelDummy,nativeCarSeatPose,nativeSeatPosition} from '../vehicle/nativeSeatPosition';
 import {syncFrozenVehicle} from './nativeFrozenVehicle';
 import {recordingVehicle,rotationFromNativeRows,usesRecordingMotion,type RecordedVehicle} from './recordingBody';
 import type {CarRecordingVehicle} from '../engine/carRecordingPlayback';
@@ -21,7 +25,7 @@ import type {openStaticWorldVehicles} from '../assets/staticWorldVehicles';
  * rails, so the body is moved to the carriage's place and pushes what it meets. */
 type Asset=Awaited<ReturnType<Awaited<ReturnType<typeof openStaticWorldVehicles>>['load']>>;
 /** handling.cfg's rows for the train handlings (cHandlingDataMgr's VT_ indices). */
-const TRAIN_HANDLING_IDS:Readonly<Record<string,number>>={TRAM:43,FREIGHT:98,STREAK:99,FREIFLAT:126,STREAKC:127};
+const TRAIN_HANDLING_IDS:Readonly<Record<string,number>>={TRAM:43,FREIGHT:98,STREAK:99,FREIFLAT:126,CSTREAK:127};
 
 /** What ProcessControl reads of a carriage's model. */
 export function trainCarriageModel(asset:Asset):TrainCarriageModel{
@@ -43,20 +47,78 @@ export class WorldTrain {
  /** What main's script-vehicle host reads of any vehicle: the body under `car`, the heading as WorldCar's (the body's
   * yaw turned half round), health and the burning and wrecked flags, which nothing here changes. */
  readonly car:{body:RAPIER.RigidBody;root:Group};
- health=1000;wrecked=false;onFire=false;canBeDamaged=true;frozen=false;
+ locked=false;health=1000;wrecked=false;onFire=false;canBeDamaged=true;frozen=false;
  recordingSlot=-1;recordingControls?:RecordedVehicle['recordingControls'];
  private playbackVehicle?:CarRecordingVehicle;
  get missionCar(){return this.carriage.missionTrain;}
  set missionCar(mission:boolean){this.carriage.missionTrain=mission;}
  occupied=false;readonly train=true;
+ // The Streak coach uses the driver's seat to run TRAINS but receives no pedals.
+ get passengerCoach(){return this.modelId===570;}
+ /** The current NPC driver, including a script replacement. A right-side
+  * shuffle can finish while that driver is still stepping out. */
+ engineDriver?:CabDriver;
+ cabEntry?:TrainCabEntry;
+ readonly turnover=new TrainPassengerTurnover();
+ // GetPositionToOpenCarDoor (ARM64 64d1d0–64d328) uses COACH_inL's
+ // final root on both sides, and the collision floor for the height.
+ coachDoorLocal(){
+  const seat=this.seatPose('driver').local,side=this.carriage.clockwise?1:-1;
+  return {x:side*(Math.abs(seat.x)+this.asset.handling.values.seatOffset+1.462890625),
+   y:seat.y-2.015625,z:this.carriage.model.boxMinZ+.95};
+ }
+ /** Line up around the same inL endpoint on both sides (64fe44–6500c8).
+  * The live side-specific root contributes the rest. Only the height
+  * interpolates to the sill during the outer half of the clip. */
+ coachClipAnchor(clip:NativeAnimation,fractionOutside:number){
+  const seat=this.seatPose('driver').local,door=this.coachDoorLocal();
+  const root=clip.tracks.find(t=>t.boneId===0&&t.translations)?.translations;
+  if(!root?.length)return seat;
+  const entry=clip.name.toLowerCase().includes('_in'),a=entry?root.length-3:0,b=entry?0:root.length-3;
+  const f=Math.min(1,Math.max(0,fractionOutside)),inside=Math.min(1,2*(1-f));
+  const side=this.carriage.clockwise?1:-1;
+  return {x:door.x-side*this.asset.handling.values.seatOffset*(1-f),y:door.y,
+   z:(seat.z-root[a+2])*inside+(door.z-root[b+2])*(1-inside)};
+ }
+ coachExitFoot(world:RAPIER.World){
+  const local=this.coachDoorLocal(),c=this.carriage;
+  const at=(i:number)=>c.position[i]+c.right[i]*local.x+c.forward[i]*local.y+c.up[i]*local.z;
+  const x=at(0),z=-at(1),from=at(2)+.5;
+  const ray=new RAPIER.Ray({x,y:from,z},{x:0,y:-1,z:0});
+  const hit=world.castRay(ray,5,true,RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
+  return {x,y:hit?from-hit.timeOfImpact:at(2)-.95,z};
+ }
+ jumpSeconds?:number;
+ // CTrain's constructor overrides the generic door count at +0x5ec (ARM64 0x6d3640–4c).
+ readonly maximumPassengers=5;
+ /** CPed::GetSeatPositionInVehicle treats trains as class 6. The front dummy
+  * is mirrored for the driver. A missing dummy supplies a zero vector. */
+ seatPose(seat:'driver'|number){
+  const {model,handling}=this.asset;
+  const local=nativeSeatPosition({front:modelDummy(model.frames,'ped_frontseat'),back:modelDummy(model.frames,'ped_backseat')},seat);
+  return nativeCarSeatPose(local,seat,handling.values.animationGroup??0);
+ }
+ /** CTrain::OpenDoor (6d63d4–6440) preserves the native dummy position
+  * and rotates around Z. The 570's sliding doors use a different branch. */
+ setCabDoor(side:'left'|'right',ratio:number){
+  if(this.modelId!==537&&this.modelId!==538)return;
+  const left=side==='left',frame=this.visual?.root.getObjectByName(left?'door_lf_dummy':'door_rf_dummy');
+  if(!frame)return;
+  const e=frame.matrix.elements,x=e[12],y=e[13],z=e[14];
+  const angle=(left?-1:1)*.4*Math.PI*Math.min(1,ratio);
+  frame.matrix.makeRotationZ(angle).setPosition(x,y,z);
+  frame.matrixWorldNeedsUpdate=true;
+ }
  get name(){return this.asset.vehicle.gameName;}
  /** Transfer the velocity of the rail body to the collision solver on derailment. */
  derail(){
   const c=this.carriage;if(c.notOnARailRoad)return;
   c.notOnARailRoad=true;
+  this.turnover.clear();
   this.body.setBodyType(RAPIER.RigidBodyType.Dynamic,true);
   this.body.setGravityScale(1,true);
   this.body.setLinvel({x:c.moveSpeed[0]*50,y:c.moveSpeed[2]*50,z:-c.moveSpeed[1]*50},true);
+  this.body.setAngvel({x:0,y:c.turnSpeed*50,z:0},true);
  }
  private nativeBodyCache?:{mass:number;turnMass:number;boundsMin:{x:number;y:number;z:number};boundsMax:{x:number;y:number;z:number}};
  /** Handling mass and turn mass with the collision model's bounds (native units), as WorldCar gives the strike rules. */
@@ -65,14 +127,23 @@ export class WorldTrain {
  /** CTrain::FindSideStationIsOn (0x6F5EF0) selects by direction. The final
   * CTaskSimpleCarSetPedOut placement is unreversed. In the browser, a second
   * track can separate the open door from the walkable platform. */
- exitFoot(world:RAPIER.World){
+ exitFoot(world:RAPIER.World,doorSide?:-1|1){
   const b=this.nativeBody,c=this.carriage,p=this.body.translation();
   const station=!c.notOnARailRoad&&TRAIN_STATIONS.some(([x,y,z])=>Math.hypot(x-p.x,y+p.z,z-p.y)<60);
-  const side=station&&!c.clockwise?-1:1;
+  const side=doorSide??(station&&!c.clockwise?-1:1);
   const frame=this.asset.model.frames.find(f=>f.name.toLowerCase()===(side>0?'door_rf_dummy':'door_lf_dummy'));
-  const along=frame?.matrix[13]??0,edge=side>0?b.boundsMax.x:-b.boundsMin.x;
+  const along=frame?.matrix[13]??0;
+  let edge=side>0?b.boundsMax.x:-b.boundsMin.x,rx=c.right[0]*side,ry=c.right[1]*side;
+  if(c.notOnARailRoad){
+   // A rolled carriage's local right can be vertical. Exit perpendicular to the
+   // horizontal track of the body, clearing the projected roof or floor too.
+   const [fx,fy]=c.forward,length=Math.hypot(fx,fy);
+   rx=length?fy/length:1;ry=length?-fx/length:0;
+   const width=rx*c.right[0]+ry*c.right[1],height=rx*c.up[0]+ry*c.up[1];
+   edge=width*(width<0?b.boundsMin.x:b.boundsMax.x)+height*(height<0?b.boundsMin.z:b.boundsMax.z);
+  }
   const point=(offset:number)=>{
-   const x=p.x+c.forward[0]*along+c.right[0]*side*offset,z=p.z-c.forward[1]*along-c.right[1]*side*offset;
+   const x=p.x+c.forward[0]*along+rx*offset,z=p.z-c.forward[1]*along-ry*offset;
    const ray=new RAPIER.Ray({x,y:p.y+1,z},{x:0,y:-1,z:0});
    const hit=world.castRay(ray,5,true,RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
    return {x,y:hit?p.y+1-hit.timeOfImpact:undefined,z};
@@ -95,7 +166,7 @@ export class WorldTrain {
  heading(){const q=this.body.rotation();return Math.atan2(-2*(q.x*q.z+q.w*q.y),-(1-2*(q.x*q.x+q.y*q.y)));}
  /** `colors`: CVehicleModelInfo::ChooseVehicleColour's paint for the carriage's colour-coded materials (the engine's
   * livery; unpainted, those materials keep carcols' placeholder magenta and green). */
- constructor(world:RAPIER.World,scene:Scene,readonly asset:Asset,readonly carriage:NativeTrainCarriage,private readonly track:TrainTrack,colors?:NativeCarColors){
+ constructor(world:RAPIER.World,scene:Scene,readonly asset:Asset,readonly carriage:NativeTrainCarriage,private readonly track:TrainTrack,colors?:NativeCarColors,readonly colourIndices:readonly number[]=[0,0,0,0]){
   this.modelId=asset.vehicle.id;
   const id=TRAIN_HANDLING_IDS[asset.vehicle.handling]??98;
   const handling=prepareHandling(asset.handling,id);
@@ -107,7 +178,7 @@ export class WorldTrain {
   try{this.visual=modelObject(asset.model,asset.textures,undefined,undefined,{worldLighting:true,ambient:this.ambient,carEnv:this.reflection.state});if(colors)bindNativeCarPaint(this.visual.materialBindings,asset.textures.find(t=>t.name==='vehiclelights128')).setColors(colors);this.root.add(this.visual.root);}
   catch{this.visual=undefined;}
   scene.add(this.root);
-  this.applyPose(true);
+  this.applyPose(true);this.update();
  }
  /** The iOS playback update projects the new matrix and move speed onto the track after each sample. */
  get recordingVehicle():CarRecordingVehicle{
@@ -135,7 +206,9 @@ export class WorldTrain {
    if(usesRecordingMotion(this.body,this.recordingSlot))return;
   }
   const c=this.carriage,p=c.position,q=rotationFromNativeRows(c.right,c.forward),t={x:p[0],y:p[2],z:-p[1]};
-  if(now){this.body.setTranslation(t,true);this.body.setRotation(q,true);}
+  // Rapier skips the next kinematic step while another area is active.
+  // Keep the carriage pose current so returning cannot sweep a whole route.
+  if(now||!this.body.isEnabled()){this.body.setTranslation(t,true);this.body.setRotation(q,true);}
   else{this.body.setNextKinematicTranslation(t);this.body.setNextKinematicRotation(q);}
  }
  update(){const t=this.body.translation(),q=this.body.rotation();this.root.position.set(t.x,t.y,t.z);this.root.quaternion.set(q.x,q.y,q.z,q.w);}
@@ -146,5 +219,11 @@ export class WorldTrain {
   this.reflection.update(contact*darkening,this.root.position,this.root.quaternion);
   this.visual?.setNight(night);
  }
- dispose(){if(this.disposed)return;this.disposed=true;this.root.removeFromParent();this.visual?.dispose();this.physical.dispose();}
+ dispose(){
+  if(this.disposed)return;
+  this.disposed=true;
+  this.engineDriver?.discard();this.engineDriver=undefined;
+  this.turnover.clear();
+  this.root.removeFromParent();this.visual?.dispose();this.physical.dispose();
+ }
 }

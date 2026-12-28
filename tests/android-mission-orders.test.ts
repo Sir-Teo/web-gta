@@ -3,19 +3,20 @@ import {expect,test,vi} from 'vitest';
 import {decodeScmInstruction,decodeScmInstructions,readScmHeader} from '../src/assets/scm';
 import {ScmRuntime} from '../src/engine/ScmRuntime';
 import {ScmMission,PLAYER_PED_HANDLE} from '../src/simulation/ScmMission';
-import {STAT_MAX_HEALTH} from '../src/engine/ScmGameState';
+import {STAT_MAX_HEALTH,STAT_PROGRESS_MADE} from '../src/engine/ScmGameState';
 import {androidMissionOrders} from '../src/engine/androidMissionOrders';
 import {scmOpcode} from '../src/engine/scmOpcodes';
 import {ScmEntityPending,type ScmWorldCommands} from '../src/engine/ScmThread';
 
 // @ts-expect-error The offline comparison script runs directly in Node.
-import {androidCommands,androidReplaySites,androidReplayReport,compareOrders,observeOrders,orders,remainingMissions,retryProgress} from '../scripts/research/android-mission-orders.mjs';
+import {androidCommands,androidReplaySites,androidReplayReport,compareOrders,compareTouchSettings,observeOrders,orders,remainingMissions,retryProgress,timerSettings,touchSettingsReport,vehicleSettings} from '../scripts/research/android-mission-orders.mjs';
 
 const file=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
 const header=readScmHeader(file);
-function fixture(id:number,host:Partial<ScmWorldCommands>={}){
+function fixture(id:number,host:Partial<ScmWorldCommands>={},touch=false){
  const give=vi.fn();
  const {runtime}=ScmRuntime.load(file,{givePedScriptedTask:give,...host} as ScmWorldCommands);
+ runtime.touchControls=touch;
  runtime.loadAndLaunchMission(id);
  const t=runtime.active[0].thread;
  const run=(at:number)=>{
@@ -35,7 +36,7 @@ function fixture(id:number,host:Partial<ScmWorldCommands>={}){
   expect(steps).toHaveLength(1);sequences.clear(slot);
   return steps[0];
  };
- return {run,t,give,task};
+ return {run,t,give,task,runtime};
 }
 
 test('mobile widget, shop and log operands end at the next opcode in streamed scripts',()=>{
@@ -87,6 +88,272 @@ test.each([[2,9080],[37,19168],[37,22870],[37,31894],[57,16032]])(
    expect(t.ip).toBe(op.end+4);
   }
  });
+
+test.each([
+ [15,5862,40,3000,2700],[17,3242,543,1450,1800],[17,13044,543,1450,1800],
+ [26,14417,95,2500,2750],[30,16253,161,2000,3000],[46,1386,90,2000,4000],[46,3689,34,9000,10350],
+])('mission %i vehicle at +%i uses the configured health on its original handle',(id,at,slot,desktop,mobile)=>{
+ for(const touch of [false,true]){
+  const setVehicleHealth=vi.fn();
+  const {t,run}=fixture(id,{setVehicleHealth},touch);
+  t.locals.setInt32(slot*4,1207,true);
+  run(at);
+  expect(setVehicleHealth.mock.calls).toEqual([[1207,touch?mobile:desktop]]);
+  expect(decodeScmInstruction(t.scriptSpace,t.base+at).parameters[1].value).toBe(desktop);
+ }
+});
+
+test.each([false,true])('the lowrider reward clears pursuit once on touch and still advances progress (touch %s)',touch=>{
+ const {t,runtime:{game}}=fixture(19,{},touch);
+ game.wanted.setWantedLevel(2);
+ const clears=vi.spyOn(game.wanted,'setWantedLevel');
+ const progress=game.stats.get(STAT_PROGRESS_MADE);
+ t.scriptSpace.set([1,0,4,0],t.base+36103);
+ t.ip=t.base+36089;t.run(0,5);
+ expect(game.wanted.level).toBe(0);
+ expect(clears).toHaveBeenCalledTimes(touch?1:2);
+ expect(game.stats.get(STAT_PROGRESS_MADE)).toBe(progress+1);
+});
+
+test.each([false,true])('Home Invasion clears pursuit before police back off at the house on touch (touch %s)',touch=>{
+ const stopAllLawEnforcers=vi.fn(()=>game.wanted.level);
+ const {run,runtime:{game}}=fixture(24,{stopAllLawEnforcers},touch);
+ game.wanted.setWantedLevel(2);
+ run(8370);
+ expect(stopAllLawEnforcers).toHaveReturnedWith(touch?0:2);
+ expect(game.playerInfo.policeBackOff).toBe(true);
+});
+
+test.each([false,true])('Small Town Bank reapplies three stars in the officer loop, even for missing actors (touch %s)',touch=>{
+ const {t,runtime:{game}}=fixture(42,{pedExists:()=>false},touch);
+ game.setMaximumWantedLevel(4);
+ game.wanted.setWantedLevel(4);
+ const levels=vi.spyOn(game.wanted,'setWantedLevel');
+ t.scriptSpace.set([1,0,4,0],t.base+23402);
+ t.ip=t.base+22520;t.run(0,100);
+ expect(t.locals.getInt32(278*4,true)).toBe(9);
+ expect(levels).toHaveBeenCalledTimes(touch?9:0);
+ expect(game.wanted.level).toBe(touch?3:4);
+});
+
+test('SMOKE4 bases the meter on all 3000 points, fails at zero and skips the scripted bike damage',()=>{
+ for(const [health,percent] of [[3000,100],[1500,50],[750,25],[1,0],[0,0]]){
+  const setVehicleHealth=vi.fn();
+  const {t}=fixture(30,{vehicleHealth:()=>health,setVehicleHealth},true);
+  // Stop at the start of the failure cleanup or after the meter division.
+  const stop=health===0?17195:17303;
+  t.scriptSpace.set([1,0,4,0],t.base+stop);
+  t.ip=t.base+17154;
+  t.run(0,10);
+  expect(t.ip-t.base).toBe(stop+4);
+  expect(t.readInt({type:2,value:27596})).toBe(percent);
+  t.scriptSpace.set([1,0,4,0],t.base+47975);
+  t.ip=t.base+47945;t.run(0,6);
+  expect(t.readInt({type:2,value:27596})).toBe(health);
+  expect(setVehicleHealth).not.toHaveBeenCalled();
+ }
+});
+
+test('CPRACE gives the indexed entrant 2200 health and sends rival boats the Android cruise speed',()=>{
+ const setVehicleHealth=vi.fn(),setBoatCruiseSpeed=vi.fn();
+ const {run,t}=fixture(35,{setVehicleHealth,setBoatCruiseSpeed},true);
+ t.locals.setInt32(442*4,3,true);
+ t.locals.setInt32(253*4,1,true);
+ t.locals.setInt32((379+3)*4,1258,true);
+ t.locals.setInt32((379+1)*4,1261,true);
+ run(11141);run(1063);
+ expect(setVehicleHealth.mock.calls).toEqual([[1258,2200]]);
+ expect(setBoatCruiseSpeed.mock.calls).toEqual([[1261,42]]);
+});
+
+test.each([
+ [20,1282,26772,240000,270000],
+ [35,11492,27840,999,1500],[35,20113,27840,8000,12000],
+ [71,8357,1012,6000,7000],[71,12001,1012,11000,13000],[71,16967,1012,6000,7000],
+ [120,3487,1012,11000,16000],[124,5690,32888,30000,36000],[129,137,33024,240000,360000],
+ [133,324,33068,5000,1500],[133,450,33068,11000,16000],[133,580,33068,11000,16000],[133,1115,33068,10000,15000],
+])('mission %i at +%i sets or extends the correct clock for the input mode',(id,at,clock,desktop,mobile)=>{
+ for(const touch of [false,true]){
+  const {t,run}=fixture(id,{},touch);
+  const op=decodeScmInstruction(t.scriptSpace,t.base+at);
+  const adding=op.name==='ADD_VAL_TO_INT_VAR';
+  expect(op.parameters.map(p=>p.value)).toEqual([clock,desktop]);
+  t.writeInt(op.parameters[0],45000);
+  run(at);
+  expect(t.readInt(op.parameters[0])).toBe((adding?45000:0)+(touch?mobile:desktop));
+ }
+});
+
+test('N.O.E. waits for the Rustler, then sets health before the original heading',()=>{
+ const events:number[][]=[];
+ let ready=false;
+ const {t,run}=fixture(79,{setVehicleHealth:(h,hp)=>{
+  if(!ready)throw new ScmEntityPending('Rustler');
+  events.push([h,hp]);
+ },setVehicleHeading:(h,degrees)=>events.push([h,degrees])},true);
+ t.locals.setInt32(125*4,1234,true);
+ t.locals.setFloat32(63*4,180,true);
+ run(4178);expect(t.ip-t.base).toBe(4178);expect(events).toEqual([]);
+ ready=true;run(4178);
+ expect(events).toEqual([[1234,2000],[1234,180]]);
+});
+
+test.each([false,true])('driving school advances the preview and unlock together after lesson 11 (touch %s)',touch=>{
+ const {t}=fixture(71,{},touch);
+ const unlock={type:2,value:212},selection={type:2,value:988},preview={type:3,value:50};
+ const grade={type:2,value:1084};
+ t.writeInt(unlock,11);t.writeInt(preview,11);
+ for(const score of [69,70]){
+  t.writeInt(grade,score);t.ip=t.base+16688;t.run(0,15);
+  const next=score===69?11:touch?14:13;
+  expect([t.readInt(unlock),t.readInt(preview)]).toEqual([next,next]);
+ }
+ // The same controls remain usable for a desktop save stopped at 13.
+ for(const last of [14,13]){
+  const next=touch&&last===14?14:13;
+  t.writeInt(unlock,last);
+  t.writeInt(selection,11);t.writeInt(preview,11);
+  t.scriptSpace.set([1,0,4,0],t.base+2351);
+  t.ip=t.base+2137;t.run(0,34);
+  expect([t.readInt(selection),t.readInt(preview)]).toEqual([next,next]);
+  t.scriptSpace.set([1,0,4,0],t.base+2070);
+  t.ip=t.base+1856;t.run(0,34);
+  expect([t.readInt(selection),t.readInt(preview)]).toEqual([11,11]);
+ }
+});
+
+test.each([
+ [false,100,0,0],[false,100,100,3],[true,69,0,0],[true,70,0,1],[true,85,0,2],[true,100,0,3]
+ ] as const)('driving school checks the correct reward grades (touch %s, other scores %i, global 92 at %i)',(touch,grade,extra,count)=>{
+ const {runtime:r,t}=fixture(71,{},touch);
+ const write=(n:number,v:number)=>t.writeInt({type:2,value:4*n},v);
+ for(const n of [107,105,98,96,94,103,91,101,102,100,97])write(n,grade);
+ write(92,extra);
+ const cars=r.game.carGenerators;
+ for(const n of [5178,5183,5184]){
+  const handle=cars.create({position:[0,0,0],angle:0,modelId:400,primaryColour:0,secondaryColour:0,forceSpawn:false,alarmChance:0,doorLockChance:0,minDelay:0,maxDelay:0},0);
+  write(n,handle);
+ }
+ const check=()=>{
+  t.scriptSpace.set([1,0,4,0],t.base+25362);
+  t.ip=t.base+24618;t.run(0,145);
+ };
+ const activate=vi.spyOn(cars,'switch');
+ check();check();
+ expect(activate).toHaveBeenCalledTimes(count);
+ expect([0,1,2].map(k=>cars.at(k).generateCount)).toEqual([0,1,2].map(k=>k<count?0xffff:0));
+ expect(t.readInt({type:2,value:368})).toBe(extra);
+});
+
+test.each([false,true])('flight school draws rings with the same radius the script checks (touch %s)',touch=>{
+ const position={x:0,y:0,z:0},radius=touch?36:15;
+ const {t,run,runtime}=fixture(83,{pedVehicle:()=>9,pedPosition:()=>position},touch);
+ run(673);run(4647);
+ expect(runtime.game.checkpoints.all[0].radius).toBe(radius);
+ for(const axis of ['x','y','z'] as const){
+  position[axis]=radius;t.logical=0;run(4729);expect(t.condition).toBe(true);
+  position[axis]++;t.logical=0;run(4729);expect(t.condition).toBe(false);
+  position[axis]=0;
+ }
+});
+
+test.each([
+ [5134,30,45,40,60],[6590,25,40,35,55],[8121,60,75,80,100],[9918,80,95,110,130],
+ [11402,45,60,60,80],[12621,30,45,40,60],[14815,80,105,110,140],[16618,21,27,30,40],
+ [18198,18,23,25,35],[19547,55,70,75,95]
+])('DESERT5 at +%i grades elapsed time through its original routine',(at,pcGold,pcBronze,mobileGold,mobileBronze)=>{
+ for(const touch of [false,true]){
+  const {t,run}=fixture(83,{},touch);
+  run(at);run(at+7);
+  const [gold,bronze]=touch?[mobileGold,mobileBronze]:[pcGold,pcBronze];
+  // Stop on the final RETURN. The mission combines this component
+  // with position and damage separately.
+  t.scriptSpace.set([1,0,4,0],t.base+27042);
+  const score=(seconds:number)=>{
+   t.writeInt({type:2,value:1012},seconds*1000);
+   t.ip=t.base+26882;t.run(0,30);
+   return t.locals.getInt32(146*4,true);
+  };
+  expect(score(gold)).toBe(100);
+  expect(score(gold+1)).toBeLessThan(100);
+  expect(score(bronze)).toBe(70);
+  expect(score(bronze+1)).toBeLessThan(70);
+ }
+});
+
+test.each([false,true])('555 We Tip starts the clock at boarding or on return and preserves it through repairs (touch %s)',touch=>{
+ const setVehicleHealth=vi.fn();
+ const {t,run,runtime:r}=fixture(51,{setVehicleHealth,setPlayerControl:vi.fn(),makePlayerSafe:vi.fn()},touch);
+ const globals=new DataView(r.scriptSpace.buffer,r.scriptSpace.byteOffset,r.scriptSpace.byteLength);
+ const timer=r.game.onscreenTimer,time=()=>globals.getInt32(28940,true);
+ const advance=()=>timer.process(globals,33.3,false,vi.fn());
+ t.writeInt({type:2,value:7468},1234);
+ run(47);
+ t.scriptSpace.set([1,0,4,0],t.base+8396);
+ t.ip=t.base+8355;t.run(0,6);
+ expect(setVehicleHealth.mock.calls).toEqual([[1234,1000]]);
+ expect(t.locals.getInt32(67*4,true)).toBe(touch?0:1);
+ expect(timer.clock.varId).toBe(touch?0:28940);
+ advance();
+ expect(time()).toBe(touch?150000:149967);
+ run(9410);
+ expect(timer.clock).toMatchObject({varId:28940,textKey:'VAL_21',direction:1});
+ expect(t.locals.getInt32(67*4,true)).toBe(1);
+ advance();
+ const remaining=touch?149967:149934;
+ run(9410);
+ expect(time()).toBe(remaining);
+ run(9990);
+ expect(time()).toBe(touch?150000:remaining);
+ run(10351);
+ expect(timer.clock.varId).toBe(0);
+});
+
+test('touch pursuit and jet speeds go through the normal game-unit conversion',()=>{
+ const setVehicleForwardSpeed=vi.fn(),setPlaneUndercarriageUp=vi.fn();
+ for(const [id,slot,sites] of [[11,51,[8144,12344]],[91,38,[1205,11798]]] as const){
+  const {t,run}=fixture(id,{setVehicleForwardSpeed,setPlaneUndercarriageUp},true);
+  t.locals.setInt32(slot*4,1400+id,true);
+  for(const at of sites)run(at);
+ }
+ expect(setVehicleForwardSpeed.mock.calls).toEqual([10,10,14,28].map((v,i)=>[i<2?1411:1491,v*(50/60)]));
+ expect(setPlaneUndercarriageUp.mock.calls).toEqual([[1491,true]]);
+});
+
+test.each([false,true])('Freefall checks the moving ring, three tolerances and heading (touch %s)',touch=>{
+ const point={x:0,y:0,z:0};
+ const {t,run,runtime}=fixture(91,{pedVehicle:()=>9,pedPosition:()=>point,vehicleHeading:()=>0},touch);
+ run(1324);
+ expect(runtime.game.checkpoints.all[0].radius).toBe(touch?10:3);
+ for(const axis of ['x','y','z'] as const){
+  for(const distance of [4,5,20,21]){
+   point[axis]=distance;
+   t.logical=0;run(1471);
+   expect(t.condition).toBe(distance<=(touch?20:4));
+  }
+  point[axis]=0;
+ }
+ // Look north at the ring. Only the desktop branch requires a southbound approach.
+ for(const stop of [1746,1569])t.scriptSpace.set([1,0,4,0],t.base+stop);
+ t.ip=t.base+1509;t.run(0,10);
+ expect(t.ip-t.base).toBe((touch?1746:1569)+4);
+});
+
+test('the bistro adds armour once when the last loading condition clears, respecting the earned cap',()=>{
+ const setPlayerArmour=vi.fn();
+ const m=new ScmMission(file,{infoLabels:['TEST'],population:[]} as any,{setPlayerArmour,playerArmour:()=>70,clearScriptSkip(){}} as any);
+ const r=m.runtime;
+ r.touchControls=true;r.loadAndLaunchMission(92);
+ const t=r.active[0].thread;
+ t.writeInt({type:2,value:12},PLAYER_PED_HANDLE);
+ r.game.playerInfo.maxArmour=150;
+ t.condition=true;t.ip=t.base+6981;t.run(0,2);
+ expect(setPlayerArmour).not.toHaveBeenCalled();
+ t.scriptSpace.set([1,0,4,0],t.base+6999);
+ t.condition=false;t.ip=t.base+6981;t.run(0,2);
+ expect(setPlayerArmour.mock.calls).toEqual([[150]]);
+ expect(t.ip-t.base).toBe(7003);
+});
 
 test('CPRACE, SYN2 and ZERO2 use the six Android cruise speeds on direct and recorded orders',()=>{
  for(const [id,sites] of [[35,[[18023,35],[18115,35]]],[59,[[15994,30],[23164,42],[23585,42]]],[73,[[6079,10]]]] as const){
@@ -158,6 +425,58 @@ test('a different build never inherits instruction offsets',()=>{
  expect(androidMissionOrders(35,copy)?.has(18023)).toBe(true);
  copy[0]^=1;
  expect(androidMissionOrders(35,copy)).toBeUndefined();
+});
+
+test('offline vehicle comparison skips live commands attached to a health write',()=>{
+ const {start,end}=header.missions[77],block=file.subarray(start,end);
+ const sites=vehicleSettings([decodeScmInstruction(block,17547)]);
+ // DES3 also sets a character flag here. That action requires a live thread.
+ expect(compareTouchSettings(sites,sites,androidMissionOrders(77,block,true)))
+  .toMatchObject({matching:1,verified:[],differences:[]});
+});
+
+test('Just Business reports the live bike meter separately from the skipped damage calculation',()=>{
+ const {start,end}=header.missions[30],block=file.subarray(start,end);
+ const ops=[8589,17154,17162,17296,47945,47953,47960,47968].map(at=>decodeScmInstruction(block,at));
+ const sites=vehicleSettings(ops,'DRUGS1');
+ expect(sites.map((op:{offset:number})=>op.offset)).toEqual([17162,17296,47953,47960,47968]);
+ const meter=structuredClone(ops[3]);
+ meter.parameters[1].value=30;meter.offset=17292;
+ const vehicles=compareTouchSettings(sites,[meter],androidMissionOrders(30,block,true));
+ const empty={verified:[],differences:[]};
+ const report=touchSettingsReport({blocks:[{id:30,name:'DRUGS1',apkName:'SMOKE4',vehicles,timers:empty,wanted:empty,lessons:empty}]});
+ expect(report).toContain('30 DRUGS1 / SMOKE4 | `DIV_INT_VAR_BY_VAL` | 17296 | 17292 | 10 | 30');
+ expect(report).toContain('Web | 47953 | `SUB_VAL_FROM_INT_VAR` | variable, 100');
+ expect(report).not.toContain('8589');
+});
+
+test('the Vigilante bonus is a constant only when the mobile timer uses the local once',()=>{
+ const clock={type:2,value:38356},bonus={type:3,value:170},seconds={type:1,value:36000};
+ const set={offset:52,name:'SET_LVAR_INT',parameters:[bonus,seconds]};
+ const add={offset:5700,name:'ADD_INT_LVAR_TO_INT_VAR',parameters:[clock,bonus]};
+ const show={offset:5708,name:'DISPLAY_ONSCREEN_TIMER_WITH_STRING',parameters:[clock]};
+ const ops=[set,add,show];
+ expect(timerSettings(ops,'COPCAR',true)).toEqual([{...add,name:'ADD_VAL_TO_INT_VAR',parameters:[clock,seconds]}]);
+ expect(timerSettings([set,set,add,show],'COPCAR',true)).toEqual([]);
+ expect(timerSettings([set,add],'COPCAR',true)).toEqual([]);
+ expect(timerSettings(ops,'COPCAR',false)).toEqual([]);
+ expect(add.parameters[1]).toBe(bonus);
+});
+
+test('offline comparison keeps the Freefall jet speed separate from the later player speed',()=>{
+ const {start,end}=header.missions[91],block=file.subarray(start,end);
+ const speed=decodeScmInstruction(block,11798),rules=androidMissionOrders(91,block,true);
+ const android=[14,28].map((value,k)=>{
+  const op=structuredClone(speed);
+  op.offset=k?11835:1209;op.parameters[1].value=value;
+  return op;
+ });
+ expect(compareTouchSettings([speed],android,rules)).toMatchObject({
+  matching:0,verified:[{web:11798,apk:11835,values:[{index:1,web:45,touch:28}]}],
+  differences:[{side:'apk',offset:1209}]
+ });
+ expect(speed.parameters[1].value).toBe(45);
+ expect(()=>compareTouchSettings([speed],android.slice(0,1),rules)).toThrow(/SET_CAR_FORWARD_SPEED/);
 });
 
 const passenger=(offset:number,actor:number,seat=1)=>({
@@ -359,4 +678,150 @@ test('a separate early exit or second win documents a scene without changing the
  expect(report).toContain('[second](second/48.json) (pass), [alt](early/48.json) (no pass)');
  expect(report).not.toMatch(/lost\/48|invalid\/48/);
  expect(run.aligned).toBe(false);
+});
+
+test.each([false,true])('R3 polling survives checkpoint restore and keeps the full lockout delay (touch %s)',touch=>{
+ const {runtime}=ScmRuntime.load(file);
+ runtime.touchControls=touch;
+ const launcher=runtime.start(76381).thread;
+ launcher.run(200);
+ expect(launcher.ip).toBe(76396);
+ expect(launcher.wakeTime).toBe(touch?200:270);
+ const [restored]=runtime.replaceMainThreads([{id:95,ip:80491}]);
+ restored.run(300);
+ expect(restored.wakeTime).toBe(touch?310:370);
+ restored.run(370);
+ expect(restored.wakeTime).toBe(5370);
+ restored.run(5370);
+ expect(restored.wakeTime).toBe(touch?5370:5440);
+ expect(runtime.scriptSpace.subarray(76381,80532)).toEqual(file.subarray(76381,80532));
+});
+
+test('only the matching R3 block receives touch polling changes',()=>{
+ const {runtime}=ScmRuntime.load(file);
+ runtime.touchControls=true;
+ runtime.scriptSpace[80531]^=1;
+ const launcher=runtime.start(76381).thread;
+ launcher.run(200);
+ expect(launcher.wakeTime).toBe(270);
+ expect(runtime.startStreamed(file.subarray(76381,80532)).thread.missionOrders).toBeUndefined();
+});
+
+test('R3 offers widget 70 only during the fourteen start and release reads',()=>{
+ const {runtime}=ScmRuntime.load(file);
+ runtime.touchControls=true;
+ const launcher=runtime.start(76381).thread;
+ const reads=decodeScmInstructions(file,76381,80532).filter(i=>i.name==='IS_BUTTON_PRESSED'&&i.parameters[1].value===19);
+ expect(reads).toHaveLength(14);
+ for(const i of reads){
+  runtime.game.pads.sideMission=undefined;
+  launcher.missionOrders!.get(i.offset)!(launcher,i);
+  expect(runtime.game.pads.sideMission).toBe('start');
+ }
+ runtime.process(0,0);
+ expect(runtime.game.pads.sideMission).toBeUndefined();
+});
+
+test.each([[121,964],[122,8305],[122,11151],[123,6132],[123,8500],[124,19074],[125,7980],[126,2128],[127,4132]])(
+ 'widget 72 follows the cancel read in job %i at +%i',(id,at)=>{
+  for(const touch of [false,true]){
+   const {runtime,run,t}=fixture(id,{},touch);
+   const op=decodeScmInstruction(runtime.scriptSpace,t.base+at);
+   expect(op.name).toBe('IS_BUTTON_PRESSED');
+   expect(op.parameters.map(p=>p.value)).toEqual([0,19]);
+   run(at);
+   expect(runtime.game.pads.sideMission).toBe(touch?'cancel':undefined);
+  }
+ });
+
+test.each([false,true])('Home Invasion uses the marked crate and only touch loads without Enter (touch %s)',touch=>{
+ const lift=vi.fn(),load=vi.fn();
+ const {t,run,runtime}=fixture(24,{tryLiftStealableObject:lift,loadCarriedObject:load,pedIsHoldingObject:()=>false},touch);
+ t.locals.setInt32(34*4,3,true);
+ t.locals.setInt32(120*4,582,true);
+ run(26192);
+ expect(runtime.game.help.message).toBe(touch?'':'GUNS118');
+ run(26241);
+ expect(lift.mock.calls).toEqual(touch?[[582]]:[]);
+ // Run the complete button gate. Stop at the first command in each branch.
+ for(const end of [26833,28105])t.scriptSpace.set([1,0,4,0],t.base+end);
+ t.ip=t.base+26816;t.run(0,6);
+ expect(load).toHaveBeenCalledTimes(touch?1:0);
+ expect(t.ip-t.base).toBe((touch?26833:28105)+4);
+ expect(runtime.game.pads.reads(0,15)).toBe(touch?0:1);
+ t.locals.setInt32(33*4,501,true);
+ run(27824);
+ expect(t.condition).toBe(touch);
+});
+
+test.each([false,true])('Burglary respects both on-foot search results and requires the load tap (touch %s)',touch=>{
+ const lift=vi.fn();
+ const {t,runtime,run}=fixture(125,{tryLiftStealableObject:lift},touch);
+ t.locals.setInt32(49*4,137,true);
+ for(const [at,miss] of [[5924,5974],[7512,7562]]){
+  for(const inside of [false,true]){
+   const op=decodeScmInstruction(runtime.scriptSpace,t.base+at);
+   const stop=t.base+(inside?op.end-t.base:miss);
+   t.scriptSpace.set([1,0,4,0],stop);
+   t.condition=inside;t.ip=op.offset;t.run(0,3);
+   expect(lift.mock.calls).toEqual(inside&&touch?[[137]]:[]);
+   lift.mockClear();
+  }
+ }
+ run(6308);
+ expect(runtime.game.pads.loadLoot).toBe(touch);
+ expect(t.condition).toBe(false);
+ runtime.game.pads.pads[0].triangle=255;
+ run(6308);
+ expect(t.condition).toBe(true);
+});
+
+test('Home Invasion compares the crate release timeout separately from other uses of TIMERB',()=>{
+ const {start,end}=header.missions[24];
+ const ops=decodeScmInstructions(file,start,end);
+ const release=timerSettings(ops,'GUNS1').filter((op:{name:string})=>op.name==='IS_INT_LVAR_GREATER_THAN_NUMBER');
+ expect(release).toHaveLength(1);
+ expect(release[0].offset-start).toBe(27824);
+ expect(release[0].parameters[1].value).toBe(5000);
+ expect(timerSettings(release,'GUNS1')).toEqual([]);
+});
+
+test.each([false,true])('Burglary offers cancellation on foot as long as the van is intact (touch %s)',touch=>{
+ for(const dead of [false,true]){
+  const {t,runtime}=fixture(125,{vehicleExists:h=>h===231,vehicleIsDeadForScript:()=>dead,pedVehicle:()=>undefined},touch);
+  t.locals.setInt32(50*4,231,true);
+  runtime.game.pads.pads[0].rightShock=255;
+  // Execute the original GOSUB, stopping before GET_AREA_VISIBLE.
+  t.ip=t.base+2369;t.scriptSpace.set([1,0,4,0],t.base+2376);
+  t.run(100,60);
+  expect(runtime.game.pads.sideMission).toBe(touch&&!dead?'cancel':undefined);
+  expect(t.locals.getInt32(95*4,true)).toBe(touch&&!dead?1:0);
+  expect(t.ip).toBe(t.base+2380);
+ }
+});
+
+test.each([[122,8311,8318,8325],[122,11157,11164,11171],[123,6138,6145,6152],[123,8506,8513,8520],[124,19098,19105,19112]])(
+ 'the touch delay in job %i at +%i applies only to a confirmed cancellation',(id,at,accepted,ignored)=>{
+  for(const touch of [false,true])for(const cancel of [false,true]){
+   const {t}=fixture(id,{},touch);
+   const next=cancel?accepted:ignored;
+   t.scriptSpace.set([1,0,4,0],t.base+next);
+   t.ip=t.base+at;t.condition=cancel;t.run(1000,2);
+   expect(t.wakeTime).toBe(touch&&cancel?1100:1000);
+   if(touch&&cancel){
+    expect(t.ip).toBe(t.base+next);
+    t.run(1099);expect(t.ip).toBe(t.base+next);
+    t.run(1100,1);
+   }
+   expect(t.ip).toBe(t.base+next+4);
+  }
+ });
+
+test.each([[126,2145,2773],[127,37316,37455]])('job %i resumes its touch cancellation after 100 ms',(id,at,next)=>{
+ const {t}=fixture(id,{},true);
+ t.ip=t.base+at;t.run(500,1);
+ expect(t.wakeTime).toBe(600);
+ expect(t.ip).toBe(t.base+next);
+ expect(t.missionOrders?.has(at)).toBe(true);
+ expect(fixture(id).t.missionOrders?.has(at)).toBeFalsy();
 });

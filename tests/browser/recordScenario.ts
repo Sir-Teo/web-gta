@@ -58,7 +58,7 @@ export async function recordScenario(page:Page,id:number,setup:string,tournament
   game.cutscene.onPlayback=(scene:unknown)=>scenes.push(scene);
   w.__recordScenario=true;
   w.__finishScenario=()=>({
-   skipInput,started:!!thread,ended:!!thread&&!r.active.some((a:any)=>a.thread===thread),
+   touchControls:r.touchControls,skipInput,started:!!thread,ended:!!thread&&!r.active.some((a:any)=>a.thread===thread),
    passed:thread?.registeredMissionPass??null,passDelta:game.stats.get(147)-passed,scenes,
    pending:game.cutscene.hasFinished?undefined:game.cutscene.name,
    gaveUp:m.gaveUp.slice(failed),skipped:[...m.skipped].filter(([k,v])=>v.count>(skipped.get(k)??0)).map(([,v])=>v.command),

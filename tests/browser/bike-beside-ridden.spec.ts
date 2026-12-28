@@ -3,7 +3,7 @@ import {endStoryMission} from './freeRoam';
 /** INTRO1 parks CJ's BMX in a row with the three his homies ride, 2.5 units apart. The enter button used to take the
  * nearest bike only and, finding its saddle taken by a script ped, board nothing: standing at the homies' end of the
  * row, CJ could not get on his bike at all. The nearest bike he can board is the one taken. */
-test('the enter button passes over a bike a script ped rides for the free one beside it',async({page})=>{
+test('the enter button passes over an INTRO1 rider protected by 039E for the free bike beside him',async({page})=>{
  test.setTimeout(300000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
@@ -23,8 +23,13 @@ test('the enter button passes over a bike a script ped rides for the free one be
   return {ridden:m.vehicles.create(481,at(p.x+2,-p.z),0),free:m.vehicles.create(481,at(p.x+2,-p.z-2.5),0),ped:m.peds.create(4,'MALE01',{x:p.x+4,y:-p.z+2,z:p.y})};
  });
  await page.waitForFunction(({ridden,free,ped})=>{const m=(window as any).__game.missionForProfiling();return !!m.vehicles.entity(ridden)&&!!m.vehicles.entity(free)&&!!m.peds.entity(ped);},made,{timeout:60000});
- await page.evaluate(({ped,ridden})=>(window as any).__game.missionForProfiling().runtime.world.givePedScriptedTask(ped,{kind:'enterCarAsDriver',vehicle:ridden,time:-1},0x05cb),made);
- await expect.poll(()=>page.evaluate(({ped,ridden})=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(ped)===ridden,made),{timeout:60000}).toBe(true);
+ await page.evaluate(({ped,ridden})=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  // INTRO1 +3274/+3397/+3520 protects all three riders before 05CB.
+  w.setPedCantBeDraggedOut(ped,true);
+  w.givePedScriptedTask(ped,{kind:'enterCarAsDriver',vehicle:ridden,time:-1},0x05cb);
+ },made);
+ await page.waitForFunction(({ped,ridden})=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(ped)===ridden,made,{timeout:60000});
  // CJ faces the row, nearer the ridden bike than the free one.
  const near=await page.evaluate(({ridden,free})=>{const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position;g.turnPlayer(Math.PI/2+.3);
   const d=(h:number)=>{const b=m.vehicles.entity(h).body.translation();return Math.hypot(b.x-p.x,b.z-p.z);};return {ridden:d(ridden),free:d(free)};},made);
@@ -34,9 +39,13 @@ test('the enter button passes over a bike a script ped rides for the free one be
  await expect.poll(()=>page.evaluate(({free})=>{const g=(window as any).__game;return g.fleet().occupiedBike===g.missionForProfiling().vehicles.entity(free);},made),{timeout:30000}).toBe(true);
  // The homie keeps his saddle.
  expect(await page.evaluate(({ped,ridden})=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(ped)===ridden,made)).toBe(true);
- // Off again, then from eight units away the button walks CJ up to the free bike and puts him on it (a bike used to
- // need him within four).
+ // Jump-on propels the BMX. A tap while coasting above the step-off
+ // threshold only damps the speed, so brake before asking CJ to get off.
+ await page.keyboard.down('Space');
+ await page.waitForFunction(()=>(window as any).__game.fleet().occupiedBike?.canStepOut(),undefined,{timeout:10000});
  await page.keyboard.press('KeyF');
+ await page.waitForFunction(()=>{const g=(window as any).__game;return g.bikeMount().active||!g.fleet().occupiedBike;},undefined,{timeout:5000});
+ await page.keyboard.up('Space');
  await expect.poll(()=>page.evaluate(()=>!(window as any).__game.fleet().occupiedBike&&!(window as any).__game.bikeMount().active),{timeout:30000}).toBe(true);
  const far=await page.evaluate(({free,start})=>{const g=(window as any).__game,b=g.missionForProfiling().vehicles.entity(free).body.translation();
   // Seven units out along the line from the bike through where CJ started, on the cul-de-sac's open ground; the cars

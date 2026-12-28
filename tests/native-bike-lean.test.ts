@@ -32,17 +32,42 @@ test('lean drops the body by (1-cos) and limits the rider pose',()=>{
 
 test('knock-off force follows DamageKnockOffRider',()=>{
  const headOn={intensity:16,mass:100,player:true,skill:0,dir:{fwd:-1,up:0,right:0},upZ:1,sanchez:false,quad:false};
- // 16/100*800*.75 = 96; |fwd|*fwdWeight .6 → 57.6: a bump, not a knock-off.
- expect(knockOffForce(headOn)).toBeCloseTo(57.6,6);
+ // ARM64 6b59d0–6b5a48 uses raw intensity × 800 / mass, then 0x3ed70a3d for player status.
+ expect(knockOffForce(headOn)).toBeCloseTo(32.256,4);
+ expect(knockOffForce({...headOn,skill:1})).toBeCloseTo(16.128,4);
+ expect(knockOffForce({...headOn,skill:1,dir:{fwd:1,up:0,right:0}})).toBeCloseTo(6.4512,4);
  expect(knocksOffRider(knockOffForce(headOn))).toBe(false);
- // A 22 m/s wall stop clears 75.
- expect(knocksOffRider(knockOffForce({...headOn,intensity:22}))).toBe(true);
- // The Sanchez resists (.65 fwd weight); the early-out zeroes small hits.
- expect(knockOffForce({...headOn,intensity:22,sanchez:true})).toBeLessThan(knockOffForce({...headOn,intensity:22}));
+ expect(knocksOffRider(knockOffForce({...headOn,intensity:22}))).toBe(false);
+ expect(knocksOffRider(knockOffForce({...headOn,intensity:38}))).toBe(true);
+ expect(knockOffForce({...headOn,sanchez:true})).toBeCloseTo(32.256*.65,4);
  expect(knockOffForce({...headOn,intensity:1})).toBe(0);
  expect(knocksOffRider(75)).toBe(false);expect(knocksOffRider(75.01)).toBe(true);
  // Upside down (up.z<0) weights the impact at 5.
- expect(knockOffForce({...headOn,intensity:16,upZ:-1})).toBeCloseTo(96*5,6);
+ expect(knockOffForce({...headOn,upZ:-1})).toBeCloseTo(53.76*5,4);
+});
+
+test('ARM64 knock-off comparisons at 6b5a68, 6b5cc4 and 6b5ce8 are strict at the next float32 step',()=>{
+ const force=(bits:number)=>knockOffForce({intensity:new Float32Array(new Uint32Array([bits]).buffer)[0],
+  mass:100,player:true,skill:0,dir:{fwd:-1,up:0,right:0},upZ:1,sanchez:false,quad:false});
+ // First compare unweighted force to 10, then compare the directional score to 75 or EASY's 20.
+ expect(force(0x403e79e8)).toBe(0);
+ expect(force(0x403e79e9)).toBeGreaterThan(6);
+ for(const [bits,threshold,mode] of [[0x4214cf3d,75,0],[0x411ebaec,20,3]] as const){
+  expect(force(bits)).toBe(threshold);
+  expect(knocksOffRider(force(bits),mode)).toBe(false);
+  expect(knocksOffRider(force(bits+1),mode)).toBe(true);
+ }
+});
+
+test('angled impacts use separate right and signed up weights for motorcycle, Sanchez and quad',()=>{
+ const hit={intensity:16,mass:100,player:false,skill:0,dir:{fwd:0,up:-.8,right:.6},upZ:1,sanchez:false,quad:false};
+ expect(knockOffForce(hit)).toBeCloseTo(128*(.45*.6+1.5*.8),4);
+ expect(knockOffForce({...hit,quad:true})).toBeCloseTo(128*(.45*.6+3*.8),4);
+ const rising={...hit,dir:{fwd:-.6,up:.8,right:0}};
+ expect(knockOffForce(rising)).toBeCloseTo(128*(.6*.6+.05*.8),4);
+ for(const flags of [{sanchez:true},{quad:true}]){
+  expect(knockOffForce({...rising,...flags})).toBeCloseTo(128*(.65*.6*.6+.0375*.8),4);
+ }
 });
 
 test('CQuadBike::ProcessAI eases the rider toward the full anim lean on the steered side, the body staying level',()=>{
@@ -58,9 +83,11 @@ test('CQuadBike::ProcessAI eases the rider toward the full anim lean on the stee
 test('a head-on impact coming steeply from above weights the forward axis by its world z (CBike::DamageKnockOffRider)',()=>{
  // A nose-down bike meeting the ground: the impact runs along the bike's forward axis but points nearly straight up.
  const steep={intensity:16,mass:100,player:true,skill:0,dir:{fwd:-.95,up:.3,right:0},upZ:.3,sanchez:false,quad:false};
- // 96 × (0.95 × 0.6 + 0.3 × 0.05) against 96 × (0.95 × (7 × 0.95² + 0.6) + 0.3 × 0.05).
- expect(knockOffForce(steep)).toBeCloseTo(96*(.95*.6+.3*.05),6);
- expect(knockOffForce({...steep,worldZ:.95})).toBeCloseTo(96*(.95*(7*.95*.95+.6)+.3*.05),6);
+ expect(knockOffForce(steep)).toBeCloseTo(53.76*(.95*.6+.3*.05),4);
+ expect(knockOffForce({...steep,worldZ:.95})).toBeCloseTo(53.76*(.95*(7*.95*.95+.6)+.3*.05),4);
+ expect(knockOffForce({...steep,worldZ:.849})).toBe(knockOffForce(steep));
+ expect(knocksOffRider(knockOffForce({...steep,worldZ:.85}))).toBe(true);
+ expect(knocksOffRider(knockOffForce({...steep,worldZ:.95,dir:{fwd:-.85,up:.3,right:.433}}))).toBe(false);
  expect(knocksOffRider(knockOffForce(steep))).toBe(false);
  expect(knocksOffRider(knockOffForce({...steep,worldZ:.95}))).toBe(true);
 });

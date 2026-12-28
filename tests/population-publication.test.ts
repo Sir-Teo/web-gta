@@ -157,9 +157,9 @@ test.each([TASK.duckForever,TASK.fleeEntity,TASK.smartFleeEntity])('panic task %
  crowd.scriptDecisionMaker=()=>new Map([[EVENT.seenPanickedPed,[{task,chances:[1,1,1,1],onFoot:true,inVehicle:false}]]]);
  crowd.pendingPanic.add(runner);crowd.deliverSeenPanickedPeds();
  expect(witness.event).toEqual({type:EVENT.seenPanickedPed,source:runner});
- if(task===TASK.duckForever)expect(witness).toMatchObject({duckTimer:57.599,flee:0});
- else expect(witness).toMatchObject({fleeFrom:{x:40,z:0},fleePlayer:{safe:45}});
- expect(crowd.onFlee).toHaveBeenCalledTimes(task===TASK.fleeEntity?1:0);
+ if(task===TASK.duckForever)expect(witness).toMatchObject({duckTimer:65.535,flee:0});
+ else expect(witness).toMatchObject({fleeFrom:{x:40,z:0},fleePlayer:{safe:45,scream:true}});
+ expect(crowd.onFlee).not.toHaveBeenCalled();
  expect(unoccupied.flee).toBe(0);expect(busy.event.type).toBe(EVENT.damage);
  expect(removed.event.type).toBe(EVENT.soundQuiet);expect(Reflect.get(dead,'highestEvent')).toBeUndefined();
 });
@@ -361,11 +361,12 @@ test('gunshot decisions track the shooter and scream only for the explicit smart
  crowd.decide=()=>TASK.killPedOnFoot;
  expect(crowd.shotFiredResponse(ped,shooter)).toBe(true);
  const flee=Reflect.get(ped,'fleePlayer');
- expect(flee).toMatchObject({safe:60,tracked:{origin:{x:0,y:1,z:8}}});
+ expect(flee).toMatchObject({safe:60,scream:false,tracked:{origin:{x:0,y:1,z:8}}});
  expect(crowd.onFlee).not.toHaveBeenCalled();
  crowd.decide=()=>TASK.smartFleeEntity;
  expect(crowd.shotFiredResponse(ped,shooter)).toBe(true);
- expect(crowd.onFlee).toHaveBeenCalledOnce();
+ expect(ped).toMatchObject({fleePlayer:{scream:true}});
+ expect(crowd.onFlee).not.toHaveBeenCalled();
 });
 
 test('smart flee starts one moving three-second gaze without overriding an existing look',()=>{

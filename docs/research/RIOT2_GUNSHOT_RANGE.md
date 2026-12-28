@@ -12,9 +12,11 @@ whose initial value is -1. This is shared state, with no command-side clamp or t
 
 CEventGunShot::AffectsPed (`0x1002888e0` range branch; reversed PC `0x4B2CD0`) uses a positive
 override only when the listener's created-by byte is 2 (mission). Otherwise a mission ped uses
-GetPedFOVRange, the maximum of hearing and seeing range. Both default to 15, or 40 for gang
-ped types 7–16. The existing SET_SENSE_RANGE command changes both together. Ambient listeners
-always use 45, even when the override is positive.
+GetPedFOVRange, the maximum of hearing and seeing range. On Android, SetCharCreatedBy(2)
+sets both to 30 for [mission actors](VEHICLE_SCANS.md#sense-ranges), including gang members.
+SET_SENSE_RANGE changes both together. Ambient listeners always use 45, even with a positive
+override. The Android distance test (`0x4e48ac–4950`) squares Y and accumulates X and Z with
+two fused multiply-adds before the inclusive comparison.
 
 The preceding native code at `0x100288890` measures float32 three-dimensional distance between
 the firing entity and listener origins. It squares the selected range and rejects only distances

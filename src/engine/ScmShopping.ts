@@ -75,6 +75,8 @@ const tokens=(line:string)=>line.split(/[ \t,]+/).filter(Boolean);
 const atoi=(text:string|undefined)=>{const m=/^[ \t]*([+-]?\d+)/.exec(text??'');return m?Number.parseInt(m[1],10)|0:0;};
 export class ScmShopping {
  private lines?:string[];
+ /** A script that needs the file may suspend and retry the current command. */
+ onMissingData?:()=>void;
  host?:ShoppingHost;
  /** ms_keys, ms_bHasBought and ms_statModifiers over every buyable item (LoadStats), NUM_ITEMS 560. */
  private keys:number[]=[];readonly hasBought:boolean[]=[];private statModifiers:[number,number][][]=[];
@@ -84,10 +86,27 @@ export class ScmShopping {
  readonly priceModifiers:{key:number;price:number}[]=[];
  /** ms_shopLoaded, ms_shopContents and ms_numItemsInShop. */
  shopLoaded='';readonly shopContents:number[]=[];numItemsInShop=0;
+ private pendingShop?:string;
+ /** A door may finish streaming before its inventory. INTMAN must not
+  * permanently skip the shop because a pending arrival looked empty. */
+ loadedShopName(){
+  if(this.pendingShop!==undefined)this.onMissingData?.();
+  return this.shopLoaded;
+ }
+ /** An interior transition completes outside the script interpreter.
+  * Keep only the latest arrival while shopping.dat is in flight. */
+ enterShop(name:string){
+  if(!this.lines){this.pendingShop=name;return;}
+  this.loadShop(name);
+ }
  /** shopping.dat, then CShopping::Init: every buyable item's key and stat changes (LoadStats). */
  load(text:string){
   this.lines=loadLines(text);this.keys=[];this.hasBought.length=0;this.statModifiers=[];this.statsLoaded=false;
   if(this.pendingPurchases.length&&this.host)this.ensureStats();
+  if(this.pendingShop!==undefined){
+   const name=this.pendingShop;this.pendingShop=undefined;
+   this.loadShop(name);
+  }
  }
  // The checkpoint can arrive before shopping.dat. Keep stable item keys until the model table
  // and price sections are available, including across a second save while the file is in flight.
@@ -108,7 +127,11 @@ export class ScmShopping {
   this.pendingPurchases=[];
  }
  private statsLoaded=false;
- private file(){requireAsset(this.lines,'shopping.dat is not loaded.');return new Cursor(this.lines!);}
+ private file(){
+  if(!this.lines)this.onMissingData?.();
+  requireAsset(this.lines,'shopping.dat is not loaded.');
+  return new Cursor(this.lines!);
+ }
  /** LoadStats (0x49B6A0). Model keys need the model table, so the host's first shopping call runs it. */
  private ensureStats(){
   if(this.statsLoaded)return;
@@ -156,8 +179,8 @@ export class ScmShopping {
  loadPrices(name:string){
   const section=this.sectionFromName(name);
   if(section===this.priceSectionLoaded)return;
-  this.priceSectionLoaded=section;this.numPrices=0;this.numItemsInShop=0;
   const file=this.file();
+  this.priceSectionLoaded=section;this.numPrices=0;this.numItemsInShop=0;
   if(file.findSection('prices'))file.findSection(name);
   for(let line=file.next();line!==undefined;line=file.next(),this.numPrices++){
    if(line===''||line[0]==='#')continue;
@@ -176,12 +199,12 @@ export class ScmShopping {
  /** LoadShop (0x49BBE0): "bought" lists what the player has bought of the loaded prices. */
  loadShop(name:string){
   if(name.toLowerCase()===this.shopLoaded.toLowerCase())return;
+  const file=this.file();
   this.shopLoaded=name;this.numItemsInShop=0;
   if(name.toLowerCase()==='bought'){
    for(let i=0;i<this.numPrices;i++){const index=this.itemIndex(this.prices[i].key);if(index>=0&&this.hasBought[index])this.shopContents[this.numItemsInShop++]=this.prices[i].key;}
    return;
   }
-  const file=this.file();
   if(file.findSection('shops'))file.findSection(name);
   for(let line=file.next();line!==undefined;line=file.next()){
    if(line===''||line[0]==='#')continue;
@@ -195,7 +218,7 @@ export class ScmShopping {
   }
  }
  /** RemoveLoadedPrices (0x49AC90) and RemoveLoadedShop (0x49AE30). */
- removeLoadedShop(){this.shopLoaded='';this.priceSectionLoaded=PRICE_SECTION.none;}
+ removeLoadedShop(){this.pendingShop=undefined;this.shopLoaded='';this.priceSectionLoaded=PRICE_SECTION.none;}
  itemInShop(index:number){requireAsset(index>=0&&index<this.numItemsInShop,'Shop item out of range.');return this.shopContents[index];}
  /** GetPrice (0x49AD50): the price times the current level's multiplier. */
  price(key:number){return Math.trunc(this.prices[this.findItem(key)].price*(PRICE_MULTIPLIERS[this.host?.level()??0]??1));}
@@ -204,10 +227,19 @@ export class ScmShopping {
  /** GetNameTag. */
  nameTag(key:number){return this.prices[this.findItem(key)].nameTag;}
  hasPlayerBought(key:number){const index=this.itemIndex(key);requireAsset(index>=0,'Item is not buyable.');return this.hasBought[index];}
- /** AddPriceModifier and RemovePriceModifier (no addresses in the reference). */
+ /** Android CShopping::AddPriceModifier (0x44ef7c) updates both the
+  * persistent modifier and the first matching live price. The wardrobe
+  * sets zero immediately before BUY_ITEM. RemovePriceModifier (0x44f17c)
+  * removes the override for the next load, leaving the current price. */
  addPriceModifier(key:number,price:number){
-  const existing=this.priceModifiers.find(m=>m.key===key>>>0);if(existing){existing.price=price;return;}
-  requireAsset(this.priceModifiers.length<20,'MAX_PRICE_MODIFIERS is 20.');this.priceModifiers.push({key:key>>>0,price});
+  key=key>>>0;
+  const existing=this.priceModifiers.find(m=>m.key===key);
+  if(existing)existing.price=price;
+  else{
+   requireAsset(this.priceModifiers.length<20,'MAX_PRICE_MODIFIERS is 20.');
+   this.priceModifiers.push({key,price});
+  }
+  for(let i=0;i<this.numPrices;i++)if(this.prices[i].key===key){this.prices[i].price=price;break;}
  }
  removePriceModifier(key:number){const index=this.priceModifiers.findIndex(m=>m.key===key>>>0);if(index<0)return;const last=this.priceModifiers.pop()!;if(index<this.priceModifiers.length)this.priceModifiers[index]=last;}
  /** IncrementStat (0x49BE70) through IncrementStat2 (0x49AFD0): respect and appearance move ten times as far. */

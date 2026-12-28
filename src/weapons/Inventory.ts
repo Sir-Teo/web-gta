@@ -1,4 +1,5 @@
 import {updateDriveByWeapon,refillDriveByWeapon,attemptDriveByWeapon,type DriveByWeaponState} from './nativeDriveByWeapon';
+import {usesTargetingButton} from './nativeFirstPerson';
 import {fightingStyleCombo} from '../simulation/nativeMelee';
 import {CHEATS} from '../simulation/nativeCheats';
 import {WEAPONS,weaponById} from './catalog';
@@ -6,6 +7,13 @@ import {WEAPON_FLAG,hasWeaponFlag,nativeShotDelayMs,nativeWeaponInfo,nativeWeapo
 /** CWeaponInfo::GetSkillStatIndex: the micro SMG and Tec-9 share STAT_MACHINE_PISTOL_SKILL. */
 export const skillStatWeapon=(id:number)=>id===32?28:id;
 const reserveFor=(clip:number,reloadable:boolean)=>reloadable?Math.max(clip*8,24):0;
+const clockMs=(seconds:number)=>Math.floor(seconds*1000+1e-6);
+/** CWeapon::Update and the camera's shutter test require now > nextShot.
+ * Keep the timer active at equality, including on a 60 Hz tick boundary. */
+function scopeTimeLeft(remaining:number,from:number,to:number){
+ const ms=Math.round(remaining*1000)-(clockMs(to)-clockMs(from));
+ return ms===0?Number.EPSILON:Math.max(0,ms/1000);
+}
 export class WeaponInventory {
  selected=0;reloading=0;shots=0;
  /** CPed::m_nFightingStyle and m_nAllowedAttackMoves for the player, which GIVE_MELEE_ATTACK_TO_CHAR sets at the gyms:
@@ -30,6 +38,9 @@ export class WeaponInventory {
  fullCompletion:()=>boolean=()=>false;
  /** The inventory's own clock, for the reloads weapons carry while put away. */
  private clock=0;
+ /** ProcessPlayerWeapon reads the old state before CWeapon::Update refills the clip. */
+ private scopeRefilled?:number;
+ get scopeReloadEnded(){return this.scopeRefilled===this.selected;}
  /** The occupied bike owns native weapon time while selected; public inventory mutations invalidate this snapshot. */
  private driveByState?:{id:number;weapon:DriveByWeaponState;timeMs:number;clip:number;total:number;cooldown:number;reload:number};
  get driveByActive(){return this.driveByState?.id===this.selected;}
@@ -67,7 +78,7 @@ export class WeaponInventory {
 
  /** A reload left running when its weapon was put away: CWeapon keeps m_TimeForNextShotMs per slot, so switching
   * back finishes it once that time has passed. */
- private stashedReloads=new Map<number,{endAt:number;duration:number}>();
+ private stashedReloads=new Map<number,{from:number;remaining:number;duration:number}>();
  /** Player weapon skill stats (0-1000), keyed by skillStatWeapon. */
  readonly practice=new Map<number,number>();
  get proficiency(){return (this.practice.get(skillStatWeapon(this.selected))??0)/1000;}
@@ -117,8 +128,7 @@ export class WeaponInventory {
  /** Native fire interval: the use-gun animation loop, CWeapon::Fire shot delay and one 30 Hz frame. */
  get interval(){
   const w=this.weapon,info=this.info();if(!info||w.kind==='melee'||info.fire==='use'||w.kind==='parachute')return w.interval;
-  // A thrown weapon's clip of one empties on every throw: GetWeaponReloadTime, max(400, its aim offsets + 100), which
-  // are all zero, so 400 ms from the fire frame.
+  // The grenade group's reload markers are all zero, so a thrown weapon takes 400 ms from the fire frame.
   if(hasWeaponFlag(info,WEAPON_FLAG.throw))return .4;
   if(info.fire==='area')return 1/30;
   if(info.fire==='camera')return nativeShotDelayMs(info)/1000;
@@ -144,6 +154,7 @@ export class WeaponInventory {
   const w=weaponById(id);if(!w)return false;const a=this.ammo.get(id)!,magazine=this.magazine(id),slot=this.slotOf(id);
   let total=a.clip+a.reserve;
   if(!this.owned.has(id)){
+   this.cooldowns.delete(id);
    total=Math.max(0,Math.floor(ammo));
    if(slot!==undefined)for(const other of [...this.owned]){
     if(other===id||other===0||this.slotOf(other)!==slot)continue;
@@ -157,6 +168,7 @@ export class WeaponInventory {
   if(magazine){total=Math.min(99999,total);const clip=Math.min(magazine,total);a.clip=clip;a.reserve=total-clip;}
   // CPed::GiveWeapon reloads the weapon it gives and leaves it WEAPONSTATE_READY: a reload that was running (on it, or
   // on the weapon it replaced in the slot) is over.
+  if(this.scopeRefilled===id)this.scopeRefilled=undefined;
   this.stashedReloads.delete(id);if(this.selected===id){this.reloading=0;this.duration=0;}
   // A pickup's GiveWeapon(bLikeUnused=true) takes the weapon up when unarmed; CPed::GiveWeapon itself never changes the
   // active slot (the weapon-set cheats leave the fists in hand).
@@ -167,10 +179,13 @@ export class WeaponInventory {
   // Choosing a weapon (the arsenal, a cheat, the script) means holding it.
   this.owned.add(id);
   if(id===this.selected)return true;
-  if(this.reloading)this.stashedReloads.set(this.selected,{endAt:this.clock+this.reloading,duration:this.duration});
+  if(this.reloading)this.stashedReloads.set(this.selected,{from:this.clock,remaining:this.reloading,duration:this.duration});
   this.selected=id;this.reloading=0;this.duration=0;
   const stashed=this.stashedReloads.get(id);this.stashedReloads.delete(id);
-  if(stashed){const left=stashed.endAt-this.clock;if(left>0){this.reloading=left;this.duration=stashed.duration;}else this.finishReload();}
+  if(stashed){
+   const left=this.native&&usesTargetingButton(id)?scopeTimeLeft(stashed.remaining,stashed.from,this.clock):stashed.from+stashed.remaining-this.clock;
+   if(left>0){this.reloading=left;this.duration=stashed.duration;}else this.finishReload();
+  }
   return true;
  }
  /** CPlayerPed::MakeChangesForNewWeapon, which the player's weapon switch goes through: the clip is loaded from the
@@ -237,22 +252,47 @@ export class WeaponInventory {
  refill(){for(const w of WEAPONS){this.owned.add(w.id);const clip=this.magazine(w.id);this.ammo.set(w.id,{clip,reserve:this.native?reserveFor(clip,this.reloadable(w.id)):w.reload?w.magazine*8:0});}this.reloading=0;this.stashedReloads.clear();}
  reload(){const a=this.ammo.get(this.selected)!;if(this.reloading||!this.reloadable(this.selected)||a.clip>=this.magazine()||a.reserve<=0)return false;this.duration=this.reloadDuration;this.reloading=this.duration;return true;}
  tick(dt:number,driveByTimeMs?:number){
+  const from=this.clock;
   this.clock+=dt;
+  this.scopeRefilled=undefined;
   const driveBy=driveByTimeMs!==undefined&&this.enterDriveBy(driveByTimeMs,dt);
   if(!driveBy)this.driveByState=undefined;
-  for(const [id,seconds] of this.cooldowns){if(driveBy&&id===this.selected)continue;if(seconds<=dt)this.cooldowns.delete(id);else this.cooldowns.set(id,seconds-dt);}
-  if(!driveBy&&this.reloading){this.reloading=Math.max(0,this.reloading-dt);if(!this.reloading)this.finishReload();}
+  for(const [id,seconds] of this.cooldowns){
+   if(driveBy&&id===this.selected)continue;
+   const left=this.native&&id===43?scopeTimeLeft(seconds,from,this.clock):seconds-dt;
+   if(left<=0)this.cooldowns.delete(id);else this.cooldowns.set(id,left);
+  }
+  if(!driveBy&&this.reloading){
+   const scoped=this.native&&usesTargetingButton(this.selected);
+   this.reloading=scoped?scopeTimeLeft(this.reloading,from,this.clock):Math.max(0,this.reloading-dt);
+   if(!this.reloading){
+    if(scoped)this.scopeRefilled=this.selected;
+    this.finishReload();
+   }
+  }
  }
  fire(){
   this.driveByState=undefined;
   if(this.cooldown>0||this.reloading)return false;
   if(!this.spend())return false;
-  // The fire anim's loop still gates the next FireGun, reloading or not.
-  this.cooldown=this.interval;return true;
+  // Camera shots bypass the fire loop. At the end of a roll, the reload
+  // deadline replaces the 1100 ms shutter delay (0x6fa2b0–308).
+  if(this.native&&this.selected===43)this.cooldown=this.ammo.get(43)!.clip?this.interval:this.reloading;
+  else this.cooldown=this.interval;
+  return true;
  }
- /** CTaskSimpleUseGun::SetPedPosition's second FireGun of a frame: twin pistols' left hand fires its own round straight
-  * after the right one, with no shot delay between them. */
- fireAgain(){return !this.reloading&&this.twin&&this.spend();}
+ /** UseGun's animation gates both hands. The generic interval would block
+  * the second marker and double-count the wait for the next loop. */
+ fireAtMarker(){
+  this.driveByState=undefined;
+  return !this.reloading&&this.spend();
+ }
+ get availableRounds(){
+  const a=this.ammo.get(this.selected);
+  if(!a)return 0;
+  const available=a.clip||Math.min(a.reserve,this.magazine());
+  return available&&CHEATS.isActive('infiniteAmmo')?Infinity:available;
+ }
  /** CWeapon::Fire's ammunition: the round leaves the clip, an empty clip is filled from the total and fired on the same
   * press, and one emptied with rounds left enters WEAPONSTATE_RELOADING for exactly GetWeaponReloadTime. */
  private spend(){

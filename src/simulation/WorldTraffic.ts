@@ -9,7 +9,7 @@ import type {ShotCreator} from '../weapons/WeaponSystem';
 import {DIE_IN_CAR_OFFSET_MS,canPedStepOutCar} from '../vehicle/nativeDieInCar';
 import {Matrix4,Quaternion,Vector3} from 'three';
 import {openStaticWorld} from '../assets/staticWorldArchive';
-import {worldPaths} from '../assets/worldPaths';
+import {pathAreaMaps,worldPaths} from '../assets/worldPaths';
 import type {PathArea} from '../assets/pathNodes';
 import {pathDirection} from '../assets/pathDirection';
 import {nativeShouldStopForBridge,nativeShouldStopForLight} from '../world/nativeSignalStop';
@@ -21,7 +21,7 @@ import {GAME_SPEED_TO_CARAI_SPEED,DISTANCE_TO_SCAN_FOR_DANGER,SWIRVE_STOP_WAIT_M
 import type {Simulation} from './Simulation';
 import type {WorldFleet} from './WorldFleet';
 import type {WorldCar} from './WorldCar';
-import type {WorldBike} from './WorldBike';
+import type {MotorcycleEjection,WorldBike} from './WorldBike';
 import {playCarHorn} from './nativeCarHorn';
 import {collisionDamageResponse,damageDriverResponse,gunShotDriverResponse,weaponDamageResponse,FLEE_SCENE_CRUISE_SPEED,RELATIONSHIP} from '../vehicle/nativeCollisionDecision';
 import type {EscapeDriverKeep} from './WorldPedestrians';
@@ -56,7 +56,13 @@ interface RoadDriver {
 }
 interface MotorcycleDriver extends RoadDriver {bike:WorldBike;vitals:ScriptRiderDamageState;deathAccounted?:boolean;
  pursuit?:PoliceBikePursuit;route?:{goal:V3;at:number;links:TrafficLink[]};mountedShots?:number;fleeScene?:boolean}
-interface Driver extends RoadDriver,CarAIJamState {/** The chase CTaskComplexCarDriveMissionKillPed runs after the player. */chase?:{until:number};/** Road rage waiting for the car to slow before he gets out. */rageWait?:boolean;car:WorldCar;
+/** A scripted SIMPLE car owns its own route and clock. It does not need a population driver. */
+export interface ScriptRailDriver extends Pick<RoadDriver,'current'|'next'|'previous'|'currentLane'|'nextLane'> {
+ car:WorldCar;
+ /** STATUS_SIMPLE: the curve clock, the transition from physics to the current link, and DragCarToPoint's heights. */
+ rails?:Rails;
+}
+interface Driver extends RoadDriver,CarAIJamState,ScriptRailDriver {/** The chase CTaskComplexCarDriveMissionKillPed runs after the player. */chase?:{until:number};/** Road rage waiting for the car to slow before he gets out. */rageWait?:boolean;
  /** DRIVINGSTYLE_AVOID_CARS once a jam has turned the car. */
  avoidCars:boolean;
  /** CAutoPilot::m_fMaxTrafficSpeed, the limit a car on rails eases towards, refreshed every 4th frame. */
@@ -67,9 +73,7 @@ interface Driver extends RoadDriver,CarAIJamState {/** The chase CTaskComplexCar
  escapeDriver?:EscapeDriverKeep;
  occupantDriving?:()=>boolean;
  parking?:{kind:ParkingKind;phase:ParkingPhase|'stopping'};
- /** STATUS_SIMPLE: m_nTimeEnteredCurve, m_nTimeToSpendOnCurrentCurve and m_fMaxTrafficSpeed, the curve from where the car
-  * left physics to its current link (none once it reaches that link), and DragCarToPoint's heights. */
- rails?:Rails}
+}
 interface Rails extends RailCurveClock {entry?:{from:V2;dir:V2};length:number;ground:RailGroundState<RailGroundPolygon>;
  curve?:{path:ReturnType<typeof prepareCurve>;timingLength:number;keepVelocity:boolean}}
 type V2={x:number;y:number};
@@ -91,7 +95,17 @@ export function recoveryLimit(stopped:string|null){
 /** Small, physics-driven ambient traffic population. No direct pose driving. */
 export class WorldTraffic {
  /** STATUS_SIMPLE while a distant driver follows its road curve on rails. */
- isOnRails(car:WorldCar){return this.drivers.some(driver=>driver.car===car&&!!driver.rails);}
+ isOnRails(car:WorldCar){return !car.disposed&&!car.occupied&&!car.driverOut&&!!this.driverRecord(car)?.rails;}
+ /** SwitchVehicleToRealPhysics (3cfe30) runs immediately, before
+  * another instruction in this script can issue a new temp action. */
+ switchToRealPhysics(car:WorldCar){
+  const driver=this.driverRecord(car);if(!driver)return;
+  const now=this.simulationMs>>>0;
+  if(driver.rails)this.leaveRails(driver,now);
+  driver.temp=undefined;
+  driver.timeSwitchedToRealPhysics=now;
+  driver.timeToStartMission=(now+2000)>>>0;
+ }
   /** How near the player a random car drives under physics (its active radius); beyond, it drives on rails
    * (STATUS_SIMPLE), slowing for the traffic, the peds and the lights ahead. 100 units, or less on a phone, whose CPU
    * pays for each car's suspension, wheels and drive twice a frame: a car 60 units off is a few pixels on its screen. */
@@ -103,17 +117,17 @@ export class WorldTraffic {
   policeBikeTarget?:()=>{wanted:number;chase:boolean;closeInZone?:boolean;position:V3;footSpeed:number;vehicle?:{speed:number;upsideDown:boolean}};
   policeBikeDriveBy?:(bike:WorldBike,dt:number,engaged:boolean,shooter?:import('../weapons/skinnedPedBulletLine').NpcBulletShooter)=>number;
   activePoliceBikes(){return this.motorcycleDrivers.filter(d=>!d.bike.disposed&&!d.bike.wrecked&&d.bike.ambientRider&&(d.pursuit?.mission==='far'||d.pursuit?.mission==='close')).length;}
-  onMotorcyclistLeaves?:(bike:WorldBike,rider:{health:number;armour?:number;deathAccounted?:boolean},identity:object)=>void;
+  onMotorcyclistLeaves?:(bike:WorldBike,rider:{health:number;armour?:number;deathAccounted?:boolean},identity:object,ejection?:MotorcycleEjection)=>void;
   onMotorcyclistKilled?:(bike:WorldBike,creator:ShotCreator)=>void;
 
-  motorcyclistShot(bike:WorldBike,damage:number,weapon:number,creator:ShotCreator,forceDeath:boolean,source?:object,onLiveHit?:(result:'hit'|'killed')=>void){
+  motorcyclistShot(bike:WorldBike,damage:number,weapon:number,creator:ShotCreator,forceDeath:boolean,source?:object,onLiveHit?:(result:'hit'|'killed')=>void,playerHitMs?:number){
    if(!bike.ambientRider)return undefined;
    const driver=this.motorcycleDrivers.find(d=>d.bike===bike);if(!driver)return undefined;
    const alive=driver.vitals.health>0;
    const result=scriptRiderShot(driver.vitals,damage,weapon,creator!=='remote',()=>{
     if(this.onMotorcyclistKilled){this.onMotorcyclistKilled(bike,creator);driver.deathAccounted=true;}
     bike.releaseAmbientRider();
-   },{forceDeath,source:source&&{ped:source}});
+   },{forceDeath,source:source?{ped:source}:creator==='ped'?{player:true,playerHitMs}:undefined});
    if(alive&&result)onLiveHit?.(result);
    return result;
   }
@@ -171,15 +185,49 @@ export class WorldTraffic {
   /** CTaskComplexLeaveCarAndDie: the shot driver's car has come to rest; the host plays his exit and lays him dead. */
   onDriverDiesOut?:(car:WorldCar,corpse?:{armour:number;accounted:boolean;scorched?:boolean})=>void;
   onDriverKilled?:(car:WorldCar,creator:ShotCreator)=>void;
+  passengerRandom=()=>Math.random();
+  onPopulatePassengers?:(vehicle:WorldCar|WorldBike,gang:number|undefined,random:()=>number)=>void;
+  scriptDriverSlowing?:(car:WorldCar)=>boolean;
   driverModel?:(car:WorldCar)=>number|string;
   driverStats?:(vehicle:WorldCar|WorldBike)=>{defend:number;pedType?:string}|undefined;
   driverGunshotRelationship?:(pedType:string|undefined,shot:HeardGunshot)=>Relationship|undefined;
-  *populationVehicles(){
-   for(const {car,gone} of this.drivers)if(!gone&&!car.disposed&&!car.wrecked&&!car.occupied&&!car.driverOut)yield car;
-   for(const {bike} of this.motorcycleDrivers)if(!bike.disposed&&!bike.wrecked&&!bike.occupied&&bike.ambientRider)yield bike;
+  *populationVehicles(includeWrecked=false){
+   for(const {car,gone} of this.drivers)if(!gone&&!car.disposed&&(includeWrecked||!car.wrecked)&&!car.occupied&&!car.driverOut)yield car;
+   for(const {bike} of this.motorcycleDrivers)if(!bike.disposed&&(includeWrecked||!bike.wrecked)&&!bike.occupied&&bike.ambientRider)yield bike;
   }
   private driverRecord(car:WorldCar){return this.drivers.find(d=>d.car===car&&!d.gone);}
-  hasDriver(car:WorldCar){return this.driverRecord(car)!==undefined;}
+  /** CCarAI::UpdateCarAI, 0x3d8fac–3d8fd8. Mission 39 changes a live
+   * STATUS_SIMPLE or STATUS_PHYSICS target to AVOID_CARS / CRUISE once. */
+  helicopterApproach(car:WorldCar){
+   if(this.disposed||!this.fleet.cars.has(car)||car.disposed||car.wrecked||!car.trafficOrigin||car.missionCar||
+      car.controlled||!car.autopilot||car.abandoned||car.driverOut||car.driverLeaving||car.holdForEntry)return;
+   const driver=this.driverRecord(car);
+   if(!driver||driver.health<=0||driver.dead||driver.dying||driver.occupantDriving)return;
+   if(driver.rails)this.leaveRails(driver,this.simulationMs);
+   if(driver.parking)this.cancelParking(driver);
+   driver.chase=undefined;driver.cruiseSpeed=100;driver.avoidCars=true;
+   car.helicopterPursuit=true;
+  }
+  hasDriver(car:WorldCar,expected?:object){
+   const driver=this.driverRecord(car);
+   return !!driver&&(!expected||driver===expected);
+  }
+  /** A script recording can temporarily supply the pedals for a street
+   * driver. Keep the original road controller eligible on the next tick. */
+  resumeDriver(vehicle:WorldCar|WorldBike){
+   if(vehicle.disposed||vehicle.occupied||vehicle.wrecked)return;
+   if('ambientRider' in vehicle){
+    const rider=this.motorcyclistInSeat(vehicle);
+    if(rider&&rider.health>0)vehicle.autopilot=STOP_PARKING;
+   }else{
+    const driver=this.driverRecord(vehicle);
+    if(driver&&driver.health>0&&!driver.dying&&!driver.dead&&!vehicle.driverOut)vehicle.autopilot=STOP_PARKING;
+   }
+  }
+  motorcyclistInSeat(bike:WorldBike){
+   if(bike.disposed||bike.occupied||!bike.ambientRider)return;
+   return this.motorcycleDrivers.find(d=>d.bike===bike)?.vitals;
+  }
   driverOf(car:WorldCar){const d=this.driverRecord(car);return d&&{model:this.driverModel?.(car)??'MALE01',vitals:{health:d.health,armour:d.armour??0},dead:d.health<=0||!!d.dead,deathAccounted:!!d.deathAccounted};}
   /** A living ambient driver who can receive an occupant's copied damage event. */
   damageResponseDriver(car:WorldCar){
@@ -196,16 +244,16 @@ export class WorldTraffic {
    d.escapeDriver=undefined;
    return {...keep,health:d.health,armour:d.armour};
   }
-  private escapeCarReady(car:WorldCar){
+  private escapeCarReady(car:WorldCar,ignoreLock=false){
    return !this.disposed&&!!this.paths&&this.fleet.cars.has(car)&&car.assets.vehicle.type==='car'&&
-    !car.disposed&&!car.wrecked&&!car.missionCar&&!car.controlled&&!car.playersVehicle&&!car.locked&&!car.frozen&&
+    !car.disposed&&!car.wrecked&&!car.missionCar&&!car.controlled&&!car.playersVehicle&&(ignoreLock||!car.locked)&&!car.frozen&&
     !car.driverLeaving&&!car.driverDead;
   }
   canTakeEscapeDriver(car:WorldCar){
    return this.escapeCarReady(car)&&!car.holdForEntry&&(!car.autopilot||car.driverOut)&&(!this.hasDriver(car)||car.driverOut);
   }
-  canDragEscapeDriver(car:WorldCar){
-   if(!this.escapeCarReady(car)||car.holdForEntry||car.driverOut||!car.autopilot)return false;
+  canDragEscapeDriver(car:WorldCar,ignoreLock=false){
+   if(!this.escapeCarReady(car,ignoreLock)||car.holdForEntry||car.driverOut||!car.autopilot)return false;
    const d=this.driverRecord(car);
    return !!d&&d.health>0&&!d.dying&&!d.dead;
   }
@@ -235,6 +283,9 @@ export class WorldTraffic {
   }
   private connectDriver(driver:Driver){
    const car=driver.car;
+   car.restoreDriverStatus?.();
+   car.onTrafficRails=()=>!driver.gone&&!!driver.rails;
+   car.helicopterPursuit=false;
    car.onCollisionDamage=(raw,byPlayer)=>this.collisionEvent(driver,raw,byPlayer);
    car.onHeadOnCollision=()=>{
     if(driver.dead||driver.dying||driver.rails||driver.occupantDriving)return;
@@ -243,7 +294,7 @@ export class WorldTraffic {
    car.onTyreShot=shooter=>this.tyreShot(driver,shooter);car.onWeaponDamage=car.onTyreShot;
    car.onBlowUp=()=>this.driverVehicleDied(driver);
   }
-  scriptDriverInSeat(car:WorldCar):Pick<Driver,'health'|'armour'>|undefined{
+  scriptDriverInSeat(car:WorldCar):Pick<Driver,'health'|'armour'|'dead'>|undefined{
    if(car.disposed||car.occupied||car.driverOut)return;
    return this.driverRecord(car);
   }
@@ -260,6 +311,7 @@ export class WorldTraffic {
   removeScriptDriver(car:WorldCar){
    const driver=this.driverRecord(car);if(!driver)return;
    driver.gone=true;car.driverOut=true;car.driverDead=false;car.autopilot=undefined;
+   if(!car.driverLeaving&&!car.occupied)car.restoreDriverStatus?.();
    this.onDriverDeadInSeat?.(car,false);
   }
   private driverVehicleDied(driver:Driver){
@@ -307,12 +359,13 @@ export class WorldTraffic {
   onDriverDeadInSeat?:(car:WorldCar,dead?:boolean,scorched?:boolean)=>void;
   /** A bullet through the window (CWorld::ProcessLineOfSight against the seated ped): weapon damage to the driver.
    * Returns how the driver fared, or undefined when the car has no live NPC driver. */
-  driverShot(car:WorldCar,damage:number,forceDeath=false,creator:ShotCreator='ped',weapon?:number,respondToWound?:()=>void):'hit'|'killed'|undefined{
+  driverShot(car:WorldCar,damage:number,forceDeath=false,creator:ShotCreator='ped',weapon?:number,respondToWound?:()=>void,onLiveHit?:(factor:number)=>void):'hit'|'killed'|undefined{
    const driver=this.drivers.find(d=>d.car===car&&!d.gone);
    if(!driver||car.occupied||car.driverOut||car.wrecked||!car.autopilot||driver.dead||driver.fled||driver.raged)return undefined;
    if(driver.dying||driver.health<=0)return 'killed';
    this.onDriverVehicleEvent?.(car,EVENT.damage);
    let factor=Math.fround(Math.fround(damage)*Math.fround(this.driverStats?.(car)?.defend??1));
+   onLiveHit?.(factor);
    if(driver.armour){
     const response=spendPedArmourFloat32(factor,driver.armour,weapon);
     driver.armour=response.armour;factor=response.damageHealth;
@@ -344,7 +397,11 @@ export class WorldTraffic {
   private finishDriverDeath(driver:Driver,now:number){
    if(!driver.dying||now<driver.dying.at+DIE_IN_CAR_OFFSET_MS)return false;
    const car=driver.car;
-   driver.dead=true;driver.dying=undefined;car.driverDead=true;
+   driver.dead=true;driver.dying=undefined;
+   // A pullout can take the body before the timer expires. CarEntry
+   // handles its placement and clears driverDead when the drag ends.
+   if(driver.gone||car.driverOut)return true;
+   car.driverDead=true;
    if(car.canStepOut())this.onDriverDiesOut?.(car,{armour:driver.armour??0,accounted:!!driver.deathAccounted});
    else{driver.deadInSeat=true;this.onDriverDeadInSeat?.(car);}
    if(car.autopilot)car.autopilot={steering:0,throttle:0,brake:1,handbrake:true};
@@ -389,13 +446,14 @@ export class WorldTraffic {
   const player=this.sim.worldFocus;
   this.drivers=this.drivers.filter(({car})=>{
    if(car.disposed)return false;
-   if(car.occupied||car.pendingExplosion)return true;
+   if(car.missionCar||car.occupied||car.pendingExplosion)return true;
    const p=car.car.body.translation();
    if(Math.hypot(p.x-player.x,p.z-player.z)<120&&p.y>player.y-25||this.fleet.keepConvoyVehicle?.(car)||!this.fleet.canChangePopulation(p,6))return true;
    this.fleet.removeTrafficCar(car);return false;
   });
   this.motorcycleDrivers=this.motorcycleDrivers.filter(({bike,pursuit})=>{
    if(bike.disposed||!bike.ambientRider)return false;
+   if(bike.missionCar)return true;
    const p=bike.body.translation(),range=pursuit&&pursuit.mission!=='cruise'?220:120;if(this.holdMotorcycle?.(bike)||Math.hypot(p.x-player.x,p.z-player.z)<range&&p.y>player.y-25||this.fleet.keepConvoyVehicle?.(bike)||!this.fleet.canChangePopulation(p,6))return true;
    this.fleet.removeVehicle(bike);return false;
   });
@@ -462,8 +520,10 @@ export class WorldTraffic {
      const bike=await this.fleet.spawnTrafficMotorcycle(modelId,position,heading,
       ()=>canPublish()&&(patrolBike===undefined||this.patrolMotorcycle?.()===patrolBike));if(!bike)continue;
      const driver:MotorcycleDriver={...routeDriver,bike,vitals:{health:100,invulnerable:false},laneCountdown:initialLaneChangeCountdown(rand)};this.pickNext(driver,link);driver.speedCode=speedCode;
-     bike.onAmbientRiderLeave=()=>this.onMotorcyclistLeaves?.(bike,{...driver.vitals,deathAccounted:driver.deathAccounted},driver.vitals);
-     bike.autopilot=STOP_PARKING;this.motorcycleDrivers.push(driver);this.error=undefined;this.serial++;break;
+     bike.onAmbientRiderLeave=ejection=>this.onMotorcyclistLeaves?.(bike,{...driver.vitals,deathAccounted:driver.deathAccounted},driver.vitals,ejection);
+     bike.autopilot=STOP_PARKING;this.motorcycleDrivers.push(driver);
+     if(patrolBike===undefined)this.onPopulatePassengers?.(bike,pick.gang,this.passengerRandom);
+     this.error=undefined;this.serial++;break;
     }
     const car=await this.fleet.spawnTrafficCar(modelId,position,heading,canPublish);if(!car)continue;
     car.gang=pick.gang;
@@ -472,12 +532,14 @@ export class WorldTraffic {
     const driver:Driver={...routeDriver,...newCarAIJamState(Math.floor(this.elapsed*1000)>>>0),car,health:100,avoidCars:false,laneCountdown:initialLaneChangeCountdown(rand)};
     this.connectDriver(driver);
     // GenerateOneRandomCar's speed code is the node ahead's, without the behaviour-type case.
-    this.pickNext(driver,link);driver.speedCode=speedCode;this.drivers.push(driver);this.serial++;break;
+    this.pickNext(driver,link);driver.speedCode=speedCode;this.drivers.push(driver);
+    this.onPopulatePassengers?.(car,pick.gang,this.passengerRandom);
+    this.serial++;break;
    }
   }).catch(e=>{this.error=String(e);}).finally(()=>{this.busy=false;});
  }
  /** The timing calculation uses the authored tangents. Position and velocity use the per-vehicle tangents. */
- private curve(d:Driver){
+ private curve(d:ScriptRailDriver){
   const rails=d.rails!;
   if(rails.curve)return rails.curve;
   const entry=rails.entry,current=travel(d.current),next=entry?current:travel(d.next!);
@@ -488,19 +550,23 @@ export class WorldTraffic {
   return rails.curve={path,timingLength,keepVelocity:!entry&&current.navigationId===next.navigationId};
  }
  /** The node picker enforces a 10 ms minimum on a newly selected curve. */
- private startRailCurve(d:Driver){
+ private startRailCurve(d:ScriptRailDriver){
   const r=d.rails!;
   r.spendMs=Math.max(10,railCurveDuration(this.curve(d).timingLength,r.speed));
  }
  private railHeading(rotation:{x:number;y:number;z:number;w:number}){
   return toNative(this.railForward.set(0,0,-1).applyQuaternion(this.railRotation.set(rotation.x,rotation.y,rotation.z,rotation.w)));
  }
- /** CCarCtrl::UpdateCarOnRails (iOS 0x10019310c):
+ private readonly pickAmbientNext=(d:Driver)=>this.pickNext(d,d.current);
+ private stepRails(d:Driver,now:number,dt:number,trafficSpeed:number,stop:boolean,hold=false){
+  this.stepScriptRails(d,now,dt,trafficSpeed,stop,this.pickAmbientNext,hold);
+ }
+ /** CCarCtrl::UpdateCarOnRails (Android 0x3cda4c, iOS 0x10019310c):
   * - SlowCarOnRailsDownForTrafficAndLights eases m_fMaxTrafficSpeed toward the traffic limit, or to 0 at a light,
   *   by 0.05 up and 0.7 down per TimeStep.
   * - PickNextNodeAccordingStrategy runs once the curve's time is up.
   * - DragCarToPoint supports the car at two points using the model's collision length. */
- private stepRails(d:Driver,now:number,dt:number,trafficSpeed:number,stop:boolean,hold=false){
+ stepScriptRails<T extends ScriptRailDriver>(d:T,now:number,dt:number,trafficSpeed:number,stop:boolean,chooseNext:(d:T)=>void,hold=false){
   const car=d.car,body=car.car.body,p=body.translation();
   if(!d.rails){
    const heading=unit(this.railHeading(body.rotation())),velocity=body.linvel(),bounds=car.assets.collision.bounds;
@@ -532,14 +598,19 @@ export class WorldTraffic {
    // A coincident link has zero duration. Give the browser's pose and velocity sampler a finite interval.
    r.spendMs=Math.max(1,r.spendMs);
   }
-  if(hold){car.car.placeOnRails({...p},{...body.rotation()},{x:0,y:0,z:0});return;}
+  // The curve clock has a .01 minimum. On reaching it for an explicit
+  // exit stop, clear even the velocity normally kept on a repeated link.
+  if(hold||stop&&r.speed<=railSpeed(0)){car.car.placeOnRails({...p},{...body.rotation()},{x:0,y:0,z:0});return;}
   for(let guard=0;d.next&&((now-r.enteredMs)>>>0)>=r.spendMs&&guard<8;guard++){
    r.enteredMs=(r.enteredMs+r.spendMs)>>>0;
    r.curve=undefined;
    if(r.entry)r.entry=undefined;
    else{
-    d.previous=d.current;d.current=d.next;d.currentLane=d.nextLane;this.pickNext(d,d.current);
-    if(d.parking)return;
+    const simple=car.scriptStatus===2;
+    d.previous=d.current;d.current=d.next;d.currentLane=d.nextLane;chooseNext(d);
+    // A parking manoeuvre can retire the curve. A U-turn can also switch
+    // back to physics during the pick, before placement (0x3cdc10).
+    if(d.rails!==r||simple&&car.scriptStatus!==2)return;
     if(!d.next)break;
    }
    this.startRailCurve(d);
@@ -610,7 +681,7 @@ export class WorldTraffic {
    parking.phase='parked';d.stopped='parked';
    try{this.onParked?.(car);}finally{
     car.autopilot=undefined;car.driverOut=true;car.parkingBrake=false;
-    if(!car.driverLeaving)car.parkingManeuver=false;
+    if(!car.driverLeaving){car.restoreDriverStatus?.();car.parkingManeuver=false;}
    }
    return;
   }
@@ -732,7 +803,7 @@ export class WorldTraffic {
   const pedals=d.temp?tempActionPedals(d.temp.action,d.temp.until-now,{follow,forwardSpeed:moveSpeed.x*forward.x+moveSpeed.y*forward.y}):follow;
   d.stopped=!d.next?'end of route':bridge?'bridge':light?'traffic light':trafficSpeed===0||d.temp?'obstacle':null;
   const limit=recoveryLimit(d.stopped);
-  if(limit>0){
+  if(limit>0&&!bike.missionCar){
    if(d.stalledReason!==d.stopped){d.stalledReason=d.stopped;d.stalledAt=now;}
    if(now-(d.stalledAt??now)>limit*1000&&!this.fleet.keepConvoyVehicle?.(bike)&&this.fleet.canChangePopulation(bike.body.translation(),6)){this.fleet.removeVehicle(bike);return;}
   }else d.stalledReason=undefined;
@@ -760,6 +831,7 @@ export class WorldTraffic {
   const others=roadTrafficScan(fleet,view);
   for(const d of this.motorcycleDrivers)if(!d.bike.disposed&&d.bike.ambientRider)this.driveMotorcycle(d,view(d.bike),others(),dt,now,signalMs);
   for(const driver of this.drivers){
+   if(driver.gone)continue;
    const car=driver.car;if(car.disposed){driver.gone=true;continue;}car.honkAtCar=car.honkAtPed=false;car.pedDangerScan=undefined;
    if(car.wrecked){
     if(driver.parking)this.cancelParking(driver);
@@ -776,6 +848,18 @@ export class WorldTraffic {
    if(driver.dead){if(car.autopilot){const v=car.car.body.linvel(),speed=Math.hypot(v.x,v.z);car.autopilot={steering:0,throttle:0,brake:1,handbrake:speed<.3};}continue;}
    // CTaskComplexDieInCar: 2000 ms after the fatal shot, out of the door and dead if the car can be stepped out of, else dead in the seat.
    if(this.finishDriverDeath(driver,now))continue;
+   // An explicit PLAYER or ABANDONED status leaves the driver seated,
+   // but neither branch of ProcessAI advances the traffic road curve.
+   const status=car.scriptStatus;
+   if(status===0||status===4)continue;
+   // A borrowed NPC driver still uses this road controller. Do not let its
+   // cruise target override WaitToSlowDown while the exit task is active.
+   if(!car.driverOut&&this.scriptDriverSlowing?.(car)){
+    if(driver.parking)this.cancelParking(driver);
+    if(!car.inActiveRange())this.stepRails(driver,localMs,dt,0,true);
+    else if(driver.rails)this.leaveRails(driver,now);
+    car.autopilot=STOP_PARKING;continue;
+   }
    if(driver.occupantDriving){
     if(driver.occupantDriving()){
      if(driver.rails)this.leaveRails(driver,now);
@@ -929,7 +1013,7 @@ export class WorldTraffic {
    const temp=driver.temp&&now<=driver.temp.until?driver.temp:undefined;
    driver.stopped=temp?.from==='siren'?'siren':temp?'obstacle':!this.paths?.areas.has(driver.current.to.address.area)?'unloaded road':!driver.next?'end of route':signal?.atBridge?'bridge':roadStop?'traffic light':barrierStop&&!driver.avoidCars?'barrier':(slowedByCars||slowedByPeds)&&forwardSpeed<1?'obstacle':null;
    const limit=recoveryLimit(driver.stopped);
-   if(limit>0){
+   if(limit>0&&!car.missionCar){
     if(driver.stalledReason!==driver.stopped){driver.stalledReason=driver.stopped;driver.stalledAt=this.elapsed;}
     if(this.elapsed-(driver.stalledAt??this.elapsed)>limit&&!this.fleet.keepConvoyVehicle?.(car)&&this.fleet.canChangePopulation(p,6)){this.fleet.removeTrafficCar(car);driver.gone=true;continue;}
    }else driver.stalledReason=undefined;
@@ -1042,5 +1126,5 @@ export class WorldTraffic {
   }
   return nearby.sort(byDistance).map(({x,y,z,distanceSquared})=>({x,y,z,d:Math.sqrt(distanceSquared)}));
  }
- dispose(){this.disposed=true;for(const d of this.drivers)this.fleet.removeTrafficCar(d.car);this.drivers=[];for(const {bike} of this.motorcycleDrivers)if(!bike.disposed&&bike.ambientRider)this.fleet.removeVehicle(bike);this.motorcycleDrivers=[];}
+ dispose(){this.disposed=true;if(this.paths)pathAreaMaps.delete(this.paths.areas);for(const d of this.drivers)this.fleet.removeTrafficCar(d.car);this.drivers=[];for(const {bike} of this.motorcycleDrivers)if(!bike.disposed&&bike.ambientRider)this.fleet.removeVehicle(bike);this.motorcycleDrivers=[];}
 }

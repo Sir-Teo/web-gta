@@ -35,6 +35,8 @@ test('RestoreCar gives an automobile its proofs, nitro and bomb back; a bike non
  expect(bike.proofs).toBeUndefined();expect('bombOnBoard' in bike).toBe(false);
 });
 test('equipment flags survive without a drawable kit, with no new charges from refitting a spent bottle',()=>{
+ const inactive=storeVehicle(vehicle(0,{hydraulicsInstalled:true}));
+ expect(inactive.flags&STORED_CAR.hydraulics).toBe(STORED_CAR.hydraulics);
  const saved=storeVehicle(vehicle(0,{upgradedStereo:true,hydraulics:{}}));
  expect(saved.flags&96).toBe(96);
  const calls:number[]=[];

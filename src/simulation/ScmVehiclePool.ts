@@ -1,6 +1,8 @@
 import {requireAsset} from '../assets/binary';
 import {ScmEntityPool} from './ScmEntityPool';
 import type {DeferredScriptGround} from './fixedGround';
+/** Script alias for the player's current vehicle, including untracked street cars. */
+export const PLAYER_VEHICLE_HANDLE=1;
 /* The cars a script creates, held for a browser whose spawning is asynchronous.
  *
  * CCarCtrl::CreateCarForScript hands the script a handle immediately, and the script uses it on the very next
@@ -9,7 +11,9 @@ import type {DeferredScriptGround} from './fixedGround';
  * gap; what is here is the part that is a car's, which is where it is and which way it faces. */
 export interface ScmVehiclePoolHost<Car>{
  /** Build the car the script asked for, or nothing when it cannot be made. */
- spawn(model:number|string,position:{x:number;y:number;z:number},heading:number):Promise<Car|undefined>;
+ spawn(model:number|string,position:ScriptVehiclePlacement,heading:number,permit?:()=>boolean):Promise<Car|undefined>;
+ /** The physical CVehicle slot is independent of its script handle. */
+ slotOf?(car:Car):number|undefined;
  /** Put an existing car where the script says, and point it where the script says. */
  place(car:Car,position:ScriptVehiclePlacement,heading:number,headingOnly?:true):void;
  /** Where the car actually is, which is not where the script put it once it has been driven. */
@@ -20,8 +24,21 @@ export interface ScmVehiclePoolHost<Car>{
  remove(car:Car):void;
  release(car:Car):void;
 }
+/** The browser keeps the rear rail coordinate to reproject the saved pose onto
+ * the same track. The Android vehicle pool contains the pose and carriage flags. */
+export interface SavedTrainPlacement{
+ trackId:number;railDistance:number;clockwise:boolean;missionTrain:boolean;
+ stopsAtStations:boolean;forceSlowDown:boolean;
+ /** Saved Streak coaches carry the native non-front and tail flags. */
+ isFront?:false;isLast?:boolean;
+ /** Supplied at spawn from the common vehicle colour record. */
+ colours?:readonly number[];
+}
 export interface ScriptVehiclePlacement{
  x:number;y:number;z:number;
+ /** CPools::LoadVehiclePool requests the original slot during creation. */
+ vehicleSlot?:number;
+ train?:SavedTrainPlacement;
  /** CCarCtrl::SetCoordsOfScriptCar also positions the wheels on the road. */
  placeOnRoad?:true;
  /** CREATE_CAR in a mission waits for collision before road placement. */
@@ -44,13 +61,19 @@ export class ScmVehiclePool<Car>{
  /** The handles the script holds, in the order it was given them. */
  get handles(){return this.pool.handles;}
  /** CREATE_CAR: the handle comes back at once and the car follows. */
- create(model:number|string,position:{x:number;y:number;z:number},heading=0,spawn?:()=>Promise<Car|undefined>){
+ create(model:number|string,position:ScriptVehiclePlacement,heading=0,spawn?:()=>Promise<Car|undefined>){
   requireAsset([position.x,position.y,position.z,heading].every(Number.isFinite),'Invalid script car placement.');
   this.pruneWorldOwned();
   const said:ScriptCar<Car>={model,position:{...position},heading,moved:false};
   const handle=this.pool.create(spawn??(()=>this.host.spawn(model,{...said.position},said.heading)));
   this.said.set(handle,said);
   return handle;
+ }
+ /** A slow driver model can outlive the loading screen. Test the original
+  * handle after streaming, before clearing space or installing a body. */
+ createSavedDriver(model:number,position:ScriptVehiclePlacement,heading:number){
+  const handle=this.nextHandle;
+  return this.create(model,position,heading,()=>this.host.spawn(model,{...position},heading,()=>this.exists(handle)));
  }
  private pruneWorldOwned(){
   for(const handle of this.worldOwned){
@@ -77,6 +100,7 @@ export class ScmVehiclePool<Car>{
  async whenSettled(handle:number){await this.pool.whenSettled(handle);return this.entity(handle);}
  /** The browser's own car, once it has built one. */
  entity(handle:number){return this.worldOwned.has(handle)&&!this.pool.exists(handle)?undefined:this.pool.entity(handle);}
+ slotOf(handle:number){const car=this.entity(handle);return car===undefined?undefined:this.host.slotOf?.(car);}
  /** Apply a script action at its current position in the queue if the vehicle is still loading. */
  apply(handle:number,action:(car:Car)=>void){this.pool.apply(handle,action);}
  /** The handle that names that entity, or nothing when no handle does. */

@@ -5,7 +5,18 @@ import {TASK} from '../../src/ped/nativeDecisionMaker';
 
 for(const kind of ['traffic','gang left','gang right'])test(`wounded ${kind} occupants retain health through animated carjacking and crew exit`,async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);await page.waitForFunction(()=>{const g=(window as any).__game;return g?.state().player.grounded&&g.pedestrians()?.snapshot().ready&&g.driveby()?.snapshot().ready&&g.traffic()?.snapshot().ready;},undefined,{timeout:60000});await page.evaluate(()=>(window as any).__game.sim.playerCanBeDamaged=false);
- if(kind==='traffic')await page.waitForFunction(()=>{const g=(window as any).__game;const d=g.traffic().drivers.find((d:any)=>!d.gone&&!d.dead&&!d.dying&&!d.fled&&!d.raged&&!d.car.occupied&&!d.car.driverOut&&!d.car.wrecked&&d.car.autopilot&&g.weapons().seatedPeds().some((t:any)=>t.kind==='traffic'&&t.car===d.car&&t.head));if(!d)return false;g.__exitWoundedCar=d.car;g.__exitWoundedDriver=d;return true;},undefined,{timeout:60000});
+ if(kind==='traffic')await page.waitForFunction(()=>{
+  const g=(window as any).__game,targets=g.weapons().seatedPeds();
+  // This case wounds one driver. Ambient passengers can already be in the
+  // damage list while their head poses are still loading.
+  const driver=g.traffic().drivers.find((d:any)=>{
+   if(d.gone||d.dead||d.dying||d.fled||d.raged||d.car.occupied||d.car.driverOut||d.car.wrecked||!d.car.autopilot)return false;
+   const occupants=targets.filter((t:any)=>t.car===d.car);
+   return occupants.length===1&&occupants[0].kind==='traffic'&&occupants[0].head;
+  });
+  if(!driver)return false;
+  g.__exitWoundedCar=driver.car;g.__exitWoundedDriver=driver;return true;
+ },undefined,{timeout:60000});
  await page.evaluate(async kind=>{const g=(window as any).__game,m=g.missionForProfiling(),at={x:2480,y:g.groundAt(2480,1668,40),z:1668};let car=g.__exitWoundedCar;
   if(kind!=='traffic'){car=await g.fleet().spawnTrafficCar(492,at,Math.PI/2);if(!car||!g.driveby().adoptAttackCar(car,0))throw Error('Native gang crew unavailable');g.__exitWoundedCar=car;}else if(!g.placeFleetCar(`handle:${car.car.body.handle}`,at.x,at.y+.7,at.z,Math.PI/2))throw Error('Traffic car unavailable');
   const handle=m.vehicles.handleFor(car,car.modelId);m.runtime.world.freezeVehiclePosition(handle,true);car.holdForEntry=true;g.__exitOldPedIds=g.pedestrians().people.map((p:any)=>p.id);g.placePlayer(2486,g.groundAt(2486,1662,40)+.05,1662);

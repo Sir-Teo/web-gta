@@ -28,6 +28,8 @@ const SEARCH_CENTRE=new Vector3();
 /** Position, heading, three rotation angles, scale and the optional matrix's right and forward axes. */
 const TRANSFORM_FIELDS=15;
 type ObjectCollision='off'|'solid'|'attached-target';
+import {buildingLightingState} from '../assets/buildingMaterial';
+import {TexturePool} from '../assets/TexturePool';
 import {nativeAmbientState,nativePhysicalAmbientState,setNativePhysicalLighting} from '../assets/nativeMaterial';
 import {isMobileBuildingAtomic} from '../assets/buildingPipelines';
 import type {NativePointLights} from '../world/nativePointLights';
@@ -42,7 +44,7 @@ import {modelObject} from '../assets/ModelObjects';
 import type {IdeAssociation} from '../assets/ide';
 import type {ScenePart} from '../assets/scene';
 import type {WorldAttractor} from './nativeScene';
-import type {ScmObject} from '../engine/ScmObjects';
+import type {ScmObject,ScmObjects} from '../engine/ScmObjects';
 import type {NativeAnimation} from '../assets/ifp';
 import {animationTime,sampleTrack,type TrackPose} from '../animation/sample';
 /** How long a failed script-object read is remembered before it is tried again. */
@@ -91,6 +93,7 @@ export class ScriptObjectViews{
    * script's own writes apart) and CObject::ProcessControl's settling state. */
   waiting?:boolean;
   dyn?:{pos:{x:number;y:number;z:number};vel:{x:number;y:number;z:number};turn:{x:number;y:number;z:number};heading:number;rot:{x:number;y:number;z:number};
+   releaseVehicleLoad?:()=>void;
    force:{x:number;y:number;z:number};torque:{x:number;y:number;z:number};still:number;clock:number;isStatic:boolean;staticRevision?:number;
    /** The matrix this host last wrote into the record: another one there was set by the runtime (a rope). */
    matrix?:ScmObject['matrix']}}>();
@@ -110,7 +113,8 @@ export class ScriptObjectViews{
   this.poolRolling=false;for(const object of objects)if(object.poolBall&&!object.isStatic&&ScriptObjectViews.moves(object)){this.poolRolling=true;break;}
   for(const object of objects){
    if(!object.poolBall){
-    if(!object.isStatic&&object.usesCollision&&!object.colDamageEffect&&!object.carriedByRope&&!object.door&&ScriptObjectViews.moves(object)){
+    // The moving surface needs incoming motion even on breakable props.
+    if(!object.isStatic&&object.usesCollision&&!object.carriedByRope&&!object.door&&ScriptObjectViews.moves(object)){
      const body=this.views.get(object.handle)?.physical?.body;
      if(body?.isEnabled()&&body.isDynamic())this.propMotions.set(object,{move:body.linvel(),turn:body.angvel()});
     }
@@ -199,6 +203,11 @@ export class ScriptObjectViews{
  private cache?:ModelReadCache;
  private disposed=false;
  private readonly ambient=nativeAmbientState();
+ // Fixed room furniture follows nativeScene's building lighting. Identical
+ // shelf sections release their shared maps when the last instance leaves.
+ private readonly fixtureLighting=buildingLightingState();
+ private readonly fixtureAmbient=nativeAmbientState();
+ private readonly fixtureTextures=new TexturePool();
  error?:string;
  /** `world` gives each object its model's collision (CObject is a CPhysical the world collides with): a kinematic
   * body the record moves, whose colliders are on while the object uses collision. */
@@ -212,11 +221,16 @@ export class ScriptObjectViews{
  get drawn(){return this.views.size;}
  setLighting(worldAmbient:readonly number[]|undefined,objectAmbient:readonly number[]|undefined,multiplier:number,night:number,lights:NativePointLights){
   if(!this.views.size)return;
+  this.fixtureLighting.night.value=night;
+  if(worldAmbient)this.fixtureLighting.ambient.value.fromArray(worldAmbient).multiplyScalar(multiplier);
+  this.fixtureAmbient.enabled.value=!!objectAmbient;
+  this.fixtureAmbient.directMultiplier.value=.5;
+  if(objectAmbient)this.fixtureAmbient.color.value.fromArray(objectAmbient).multiplyScalar(.5*multiplier);
   const packedBrightness=nativeContactBrightness(DEFAULT_COLLISION_LIGHT,night);
   let packedContact:number|undefined;
-  for(const {object,ambient,shown,group} of this.views.values())if(shown){
+  for(const {object,ambient,shown,group,dyn} of this.views.values())if(shown){
    // CObject::PreRender leaves the previous brightness on physical attachments. A ped's hold task only poses the object.
-   if(!object.attachedTo)object.contactSurfaceBrightness=packedBrightness;
+   if(!object.attachedTo&&!dyn?.releaseVehicleLoad)object.contactSurfaceBrightness=packedBrightness;
    if(!ambient)continue;
    const brightness=object.contactSurfaceBrightness??DEFAULT_CONTACT_SURFACE_BRIGHTNESS;
    let contact=1;
@@ -229,6 +243,29 @@ export class ScriptObjectViews{
  }
  /** The script object a collider belongs to, for a shot or blast that met it. */
  objectForCollider(collider:number){return this.owners.get(collider);}
+ /** CObject::ProcessControl clears the still-frame count on upward
+  * moving-component contact, even before the load settles on its carrier. */
+ supportVehicleLoad(collider:number,objects:ScmObjects,vehicle:number|undefined){
+  const handle=this.owners.get(collider);if(handle===undefined)return;
+  const view=this.views.get(handle),object=view?.object,dyn=view?.dyn;
+  if(!object||!dyn||object.attachedToEntity||object.carriedByRope||!ScriptObjectViews.moves(object))return;
+  dyn.still=0;
+  if(vehicle===undefined||!objects.exists(handle)||objects.at(handle)!==object)return;
+  let unbind:(()=>void)|undefined;
+  object.attachedToEntity=true;
+  return {
+   onRemove:(release:()=>void)=>{
+    dyn.releaseVehicleLoad=release;
+    unbind=objects.holdOnVehicle(object,vehicle,release);
+   },
+   active:()=>this.views.get(handle)?.dyn===dyn&&object.attachedToEntity===true&&!object.carriedByRope&&
+    ScriptObjectViews.moves(object)&&object.usesCollision&&object.position.x===dyn.pos.x&&object.position.y===dyn.pos.y&&object.position.z===dyn.pos.z,
+   release:()=>{
+    unbind?.();dyn.still=0;dyn.releaseVehicleLoad=undefined;
+    if(!object.carriedByRope&&!object.attachedTo)object.attachedToEntity=false;
+   },
+  };
+ }
  collisionSource(collider:number){
   const owner=this.objectForCollider(collider);
   return owner===undefined?undefined:this.views.get(owner)?.physical?.sources.get(collider);
@@ -316,7 +353,7 @@ export class ScriptObjectViews{
    if(!body?.isEnabled()||!body.numColliders())continue;
    const collider=body.collider(0),position=new Vector3();
    if(collider.isEnabled()&&this.boundingSphere(object,position)!==undefined)
-    targets.push({handle:collider.handle,objectBody:body.handle,position});
+    targets.push({handle:collider.handle,objectBody:body.handle,objectType:object.objectType,origin:body.translation(),position});
   }
  }
  appendRoadBarriers(objects:readonly ScmObject[],candidates:RoadBarrier[]){
@@ -412,6 +449,13 @@ export class ScriptObjectViews{
  }
  /** The group an object is drawn in, for a caller checking where it ended up. */
  groupFor(handle:number){return this.views.get(handle)?.group;}
+ /** Only the drawn prop follows the interpolated hand. Physics already ran for this frame. */
+ placeCarriedLoot(object:ScmObject){
+  const view=this.views.get(object.handle);
+  if(view?.object!==object)return;
+  this.place(view.group,object);
+  ScriptObjectViews.record(object,view.applied);
+ }
  /** The txd an IDE gives a model of that name (a cutscene's cast member from gta3.img). */
  textureDictionary(model:string){return this.byName.get(model.toLowerCase())?.dictionary;}
  modelId(model:string){return this.association(model)?.id;}
@@ -610,7 +654,9 @@ export class ScriptObjectViews{
    const lightObject=!object.interiorFixture&&firstAtomic&&(record.section==='weap'||
     !isMobileBuildingAtomic(firstAtomic.pipeline,asset.model.geometries[firstAtomic.geometry]));
    const ambient=lightObject?nativePhysicalAmbientState():undefined;
-   const built=modelObject(asset.model,asset.textures,undefined,undefined,{worldLighting:true,ambient:ambient??this.ambient});
+   const built=object.interiorFixture
+    ?modelObject(asset.model,asset.textures,undefined,this.fixtureTextures,{worldLighting:true,ambient:this.fixtureAmbient,buildingLighting:this.fixtureLighting})
+    :modelObject(asset.model,asset.textures,undefined,undefined,{worldLighting:true,ambient:ambient??this.ambient});
    for(const binding of built.materialBindings)setNativeScorched(binding.material,!!object.renderScorched);
    // A weapon model (the guns an Ammu-Nation lays on its counter) carries its muzzle-flash atomic, which only renders
    // while firing.
@@ -676,6 +722,7 @@ export class ScriptObjectViews{
  }
  /** Back to a body the record places: the object keeps the pose it came to rest in. */
  private stopMoving(object:ScmObject,view:NonNullable<ReturnType<ScriptObjectViews['views']['get']>>){
+  view.dyn?.releaseVehicleLoad?.();
   const body=view.physical!.body;
   body.setLinvel({x:0,y:0,z:0},false);body.setAngvel({x:0,y:0,z:0},false);
   body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased,true);
@@ -687,6 +734,9 @@ export class ScriptObjectViews{
   * gone), and the body's pose and speed are written back into the record the script reads. */
  private syncMoving(object:ScmObject,view:NonNullable<ReturnType<ScriptObjectViews['views']['get']>>,seconds:number){
   const body=view.physical!.body,d=view.dyn!;
+  // A paused script may write a new pose before the next vehicle tick.
+  // Release before syncMoving accepts that write as the new reference.
+  if(d.releaseVehicleLoad&&(!object.usesCollision||object.position.x!==d.pos.x||object.position.y!==d.pos.y||object.position.z!==d.pos.z))d.releaseVehicleLoad();
   // A rope's hook and its load move by the rope's hand as much as their own: the physics engine's sleep would hold them
   // where a rope left them (the original's objects do not sleep, and these never come to rest).
   if(object.attachedToEntity&&body.isSleeping())body.wakeUp();
@@ -836,6 +886,7 @@ export class ScriptObjectViews{
  collisionLoaded?:(x:number,z:number)=>boolean;
  private remove(handle:number){
   const view=this.views.get(handle);if(!view)return;
+  view.dyn?.releaseVehicleLoad?.();
   view.group.removeFromParent();view.renderPolicy?.dispose();view.dispose();this.views.delete(handle);
   if(view.physical){for(const collider of view.physical.sources.keys())this.owners.delete(collider);view.physical.dispose();}
  }

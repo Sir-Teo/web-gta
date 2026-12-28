@@ -3,9 +3,9 @@ import {scmOpcode} from '../../src/engine/scmOpcodes';
 import {endStoryMission} from './freeRoam';
 /** TWAR7: OG Loc rides with CJ, hates Freddy's ped type (MISSION1), and the group's decision maker hands the hate to
  * his own, which answers it with TASK_SIMPLE_GANG_DRIVEBY: he sees Freddy and leans out firing (nativeRiderThreat). */
-for(const mode of ['member','group','driver','default']){
-const driver=mode==='driver',direct=mode!=='member';
-test(mode==='default'?'WUZI1 uses the player group default to open fire without a group override':driver?'a mission driver alerts an armed passenger without firing from the wheel':direct?'CAT2 assigns a drive-by to the other passengers when one spots an enemy':
+for(const mode of ['member','mission','group','driver','default']){
+const driver=mode==='driver',direct=mode!=='member'&&mode!=='mission';
+test(mode==='mission'?'a mission gang passenger keeps the 30 m script sense range after boarding':mode==='default'?'WUZI1 uses the player group default to open fire without a group override':driver?'a mission driver alerts an armed passenger without firing from the wheel':direct?'CAT2 assigns a drive-by to the other passengers when one spots an enemy':
  'TWAR7 delegates a drive-by to the passenger who spotted the enemy',async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
@@ -37,6 +37,8 @@ test(mode==='default'?'WUZI1 uses the player group default to open fire without 
   await w('warpPedIntoCarAsPassenger',made.homie,made.car,0);
  }
  await expect.poll(()=>page.evaluate(m=>!!(window as any).__game.missionForProfiling().peds.entity(m.homie)?.rider,made),{timeout:30000}).toBe(true);
+ // SMOKE1 914042 and TWAR7 854990 set OG Loc's range after the passenger warp.
+ if(mode==='member')await w('setPedSenseRange',made.homie,80);
  await w('setPedDecisionMaker',made.homie,made.pedDm);
  await w('givePedWeapon',made.homie,32,30000);
  await w(driver?'setGroupLeader':'setGroupMember',group,made.homie);
@@ -63,8 +65,8 @@ test(mode==='default'?'WUZI1 uses the player group default to open fire without 
  const shooter=driver?second:made.homie;
  await expect.poll(async()=>(await threat(shooter)).driveBy,{timeout:20000}).toBe(true);
  expect(await page.evaluate(m=>(window as any).__game.missionForProfiling().vehicles.entity(m.car).health,made)).toBe(1000);
- // Range: the TEC-9's target range against a gang type's 40 + 5.
- expect((await threat(shooter)).range).toBe(direct?60:45);
+ // Member responses add 5 to the sense range, group orders use 60.
+ expect((await threat(shooter)).range).toBe(direct?60:mode==='member'?85:35);
  expect((await threat(second)).range).toBe(direct?60:undefined);
  // He leans out and fires at him.
  await expect.poll(async()=>(await threat(shooter)).shots,{timeout:20000}).toBeGreaterThan(0);

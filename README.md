@@ -12,13 +12,16 @@ A single-player browser game. Start the campaign or continue from a saved checkp
 | Aim, fire, cycle weapons | Right mouse, left mouse or Ctrl, Q/E or mouse wheel |
 | Camera, map, pause | V or Home, M, Escape |
 | Enter or exit a vehicle | F |
+| Ride a Streak coach | Board with F, then press W to skip to the next available station. On touch, release Next Station. |
 | Drive | W/S for pedals, A/D to steer, Space for handbrake, H or Caps Lock for horn |
 | Ride a bicycle | Hold and release Left Ctrl to bunny hop. Left mouse or Right Ctrl fires without hopping. |
 | Recruit and command a crew | Aim at a Families member and press G or H. With a crew, G follows and H holds position. |
 
 Weapons reload automatically. Use the map to set a waypoint. In flight, W/S changes throttle, Arrow Up/Down controls pitch, A/D banks, Q/E steers the rudder, and G toggles retractable gear. Use T to switch the Hydra's flight mode.
 
-Choose **Start Game → New Game** to play the opening. Existing saves are kept. At a save point, choose one of eight slots and confirm. To continue, choose **Start Game → Load Game** and select your save. Saves belong to this browser and site.
+Choose **Start Game → New Game** to play the opening. Existing saves are kept. At a save point, choose one of eight slots and confirm. Use **Start Game → Load Game** to choose a manual save or the latest mission autosave. Saves belong to this browser and site.
+
+**Resume** opens the newer of two automatic saves. Eligible missions save when they end. A separate [activity checkpoint](docs/research/ACTIVITY_CHECKPOINTS.md) can save your place at a shop, tuning garage, crane, casino, betting terminal, arcade, pool table, basketball court or dance floor. Boarding a Freight engine, Streak engine or Streak passenger coach also creates a checkpoint. Resume restores the occupied carriage alone. You can drive a restored engine. A restored coach stays put until you step out. Walking clear of a doorway after entering or leaving a building saves your place silently. Switching apps or tabs saves a playable campaign in the background. A running mission or unfinished interaction keeps its earlier checkpoint. A slot machine saves after taking the stake. Both leave your eight manual slots intact. When neither automatic save is available, Resume opens your only manual save or asks you to choose one.
 
 Start Game also plays one of the original loading cues. The [startup media guide](docs/ASSETS.md#startup-movies-and-music) explains how to use local copies of the optional logo and title movies.
 

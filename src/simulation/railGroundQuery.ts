@@ -60,6 +60,13 @@ export class RailGroundQuery implements RailGroundProbe<RailGroundPolygon> {
     this.missingTrainLights.clear();
   }
 
+  /** CTrain::ProcessControl 0x6d4ce4: only a building above a carriage suppresses derailment. */
+  trainRoof(x:number,y:number,z:number){
+    return !!this.physics.castRay(new RAPIER.Ray({x,y:z,z:-y},{x:0,y:1,z:0}),100,true,
+      RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,undefined,
+      this.sources?this.isBuilding:undefined);
+  }
+
   /** iOS CTrain::ProcessControl (0x100472718). Retry misses next step because the collision can stream in. */
   readonly lightAtTrainNode=(node:TrainNode)=>{
     const cached=this.trainLights.get(node);

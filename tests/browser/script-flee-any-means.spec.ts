@@ -27,7 +27,7 @@ async function makeDriver(page:Page,model=575){
 test('a rider can flee from a moving Pizzaboy without being struck by the departing bike',async({page})=>{
  test.setTimeout(120000);
  const actors=await makeDriver(page,448);
- // With the mount clip loaded the actual side point is closer than the one-metre fallback.
+ // Load the Pizzaboy group before the moving jump starts.
  await page.waitForFunction(({car})=>{
   const g=(window as any).__game;
   return g.bikeMount().ready(g.missionForProfiling().vehicles.entity(car));
@@ -44,11 +44,17 @@ test('a rider can flee from a moving Pizzaboy without being struck by the depart
   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,p=m.peds.entity(driver);
   const a=w.pedPosition(driver),b=w.vehiclePosition(car);
   return {ride:w.pedVehicle(driver),hp:m.peds.healthOf(driver),step:w.pedSequenceProgress(driver),
-   order:p?.order?.kind,ignored:!!p?.ignoredBike,weapon:p?.lastWeaponDamage,
+   order:p?.order?.kind,ignored:!!p?.ignoredVehicle,weapon:p?.lastWeaponDamage,
+   rolling:!!p?.bikeRoll,clip:p?.view?.reactionName,
    distance:Math.hypot(a.x-b.x,a.y-b.y),faults:g.state().subsystemFaults};
  },actors);
- await expect.poll(async()=>(await read()).distance,{timeout:6000}).toBeGreaterThan(4);
- expect(await read()).toMatchObject({ride:undefined,hp:before,step:1,order:'smartFlee',ignored:false,faults:[]});
+ // The bike clears the walker well before JumpOut finishes. The
+ // sequence stays on step 0 through the rest of BIKEv_getoffBACK.
+ await expect.poll(read,{timeout:12000,intervals:[50]}).toMatchObject({
+  ride:undefined,hp:before,step:0,rolling:true,clip:'bikev_getoffback',faults:[]});
+ await expect.poll(async()=>(await read()).distance,{timeout:12000}).toBeGreaterThan(4);
+ await expect.poll(read,{timeout:12000}).toMatchObject({
+  ride:undefined,hp:before,step:1,order:'smartFlee',rolling:false,ignored:false,faults:[]});
 });
 
 for(const queued of [false,true])test(`a fleeing driver keeps the wheel and cruises away (${queued?'sequence':'direct command'})`,async({page})=>{

@@ -47,6 +47,33 @@ test('player breath uses the supplied stroke, surface recovery uses the default 
  expect(p.breath).toBeCloseTo(10.4);
 });
 
+test('the gasp waits for the initial tread blend and resets when a swim ends',()=>{
+ const p=player({position:{x:0,y:8,z:0},breath:50});
+ const step=(water:number|undefined)=>updatePlayerSwim(p,input,water,1/32,undefined);
+ expect(step(10).gasp).toBe(false); // task entry
+ for(let i=0;i<4;i++)expect(step(10).gasp).toBe(false);
+ expect(p.swimBlend).toBe(0); // stationary
+ expect(step(10).gasp).toBe(true);
+ expect(step(10).gasp).toBe(true); // the speech entity handles repeats
+ expect(step(undefined).gasp).toBe(false);
+ expect(step(10).gasp).toBe(false);
+ expect(step(10).gasp).toBe(false);
+});
+
+test('the gasp uses recovered breath strictly below half of current capacity, outside underwater sprinting',()=>{
+ const p=player({swimming:true,swimState:SWIM.underwaterSprinting,position:{x:0,y:5,z:0},breath:450});
+ const step=()=>updatePlayerSwim(p,{...input,lungCapacity:2000},10,1/50,undefined);
+ for(let i=0;i<10;i++)expect(step().gasp).toBe(false);
+ p.position.y=8.5;p.swimPitch=1;p.breath=996;
+ expect(step().gasp).toBe(true);
+ expect(p.swimState).toBe(SWIM.tread);
+ expect(p.breath).toBe(998);
+ expect(step().gasp).toBe(false);
+ expect(p.breath).toBe(1000);
+ p.breath=10;p.health=0;
+ expect(step().gasp).toBe(false);
+});
+
 test('surface states, dive timing and surfacing',()=>{
  const p=player({swimming:true,position:{x:0,y:5,z:0}});
  updatePlayerSwim(p,{...input,moveMag:1},10,1/60,undefined);

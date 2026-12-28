@@ -116,10 +116,18 @@ test('a driver can return to the mission car they just left',async({page})=>{
  const result=await page.evaluate(({ped,near})=>{
   const m=(window as any).__game.missionForProfiling(),p=m.peds.entity(ped),w=m.runtime.world;
   w.givePedScriptedTask(ped,{kind:'carDriveToCoord',vehicle:-1,x:2450,y:-1732.25,z:13,speed:11,driveStyle:2,model:-1,drivingStyle:1},0x05d1);
-  return {stillOwned:m.vehicles.scriptOwned(near),last:p.lastVehicle===m.vehicles.entity(near),selected:p.order?.vehicle};
+  // 0622 can release the seat before the rollout finishes. The drive has
+  // selected its vehicle already, but entry must wait for the actor to get up.
+  const entry=p.order?.kind==='fallingDown'?p.sequence?.orders[p.sequence.at]:p.order;
+  return {stillOwned:m.vehicles.scriptOwned(near),last:p.lastVehicle===m.vehicles.entity(near),selected:entry?.vehicle};
  },ids);
  console.log('last car',result);
  expect(result).toEqual({stillOwned:true,last:true,selected:ids.near});
+ await page.waitForFunction(({ped,near})=>{
+  const m=(window as any).__game.missionForProfiling(),p=m.peds.entity(ped);
+  return !p?.down&&p?.order?.kind==='enterCar'&&p.order.vehicle===near&&
+   m.vehicles.scriptOwned(near)&&p.lastVehicle===m.vehicles.entity(near);
+ },ids,{timeout:10000});
 });
 
 test('a group member approaching or using a passenger seat reserves the car for their group',async({page})=>{
@@ -250,6 +258,114 @@ test('automatic search checks the walker’s relationship with a stopped civilia
  },ids);
  console.log('civilian decisions',result);
  expect(result).toEqual({same:ids.far,respect:ids.far,like:ids.far,walking:null,neutral:ids.near,retry:ids.near,hate:ids.near});
+});
+
+for(const occupied of [false,true])test(`0603 tries the nearest locked door before walking on (${occupied?'civilian':'empty'})`,async({page})=>{
+ const ids=await (occupied?stoppedTraffic(page):street(page));
+ const result=await page.evaluate(async({ped,near,occupied})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,p=m.peds.entity(ped),car=m.vehicles.entity(near);
+  if(!occupied)m.vehicles.markNoLongerNeeded(near);
+  w.setPedRelationship(ped,2,5);
+  w.setVehicleDoorLock(near,2);
+  // The same candidate check reads CJ's own current opinion of the driver.
+  const allowed=(relation:number)=>{
+   w.setPedRelationship(1,relation,5);
+   return g.pedestrians().canDisplaceDriver(car,'player');
+  };
+  const player=occupied?[allowed(0),allowed(2)]:[];
+  const select=(first:boolean)=>m.vehicles.handleOf(m.world.scriptPedDriverVehicle(p,first)?.entity)??null;
+  const any=select(false),first=select(true);
+  w.givePedScriptedTask(ped,{kind:'goToCoordAnyMeans',x:2423,y:-1732.25,z:13,speed:4,vehicle:-1},0x0603);
+  const start=g.gameTimeMs(),phases=new Set<string>();
+  let clip,held=false,opened=false,boarded=false;
+  do{
+   await new Promise(requestAnimationFrame);
+   const phase=p.escapeBoarding?.phase;
+   if(phase)phases.add(phase);
+   if(phase==='locked'){
+    held||=g.pedestrians().escapeDriverDoorInUse(car);
+    clip=p.view.snapshot().vehicleClip??clip;
+   }
+   opened||=!car.doors[2].closed;
+   boarded||=!!m.peds.rideOf(ped);
+   if(boarded||p.order?.kind==='followNodeRoute'&&(phases.size||first!==near))break;
+  }while(g.gameTimeMs()-start<9000);
+  return {any,first,player,phases:[...phases],clip,held,opened,boarded,order:p.order?.kind,status:w.scriptTaskStatus(ped,0x0603),
+   busy:g.pedestrians().escapeDriverDoorInUse(car),traffic:g.traffic().hasDriver(car),errors:m.gaveUp,faults:g.state().subsystemFaults};
+ },{...ids,occupied});
+ console.log('locked door',result);
+ expect(result).toMatchObject({any:ids.near,first:ids.near,player:occupied?[false,true]:[],phases:['align','locked'],clip:'car_doorlocked_lhs',
+  held:true,opened:false,boarded:false,order:'followNodeRoute',status:1,busy:false,traffic:occupied,errors:[],faults:[]});
+});
+
+test('MUSIC1 locks out the player but admits the scripted driver',async({page})=>{
+ const ids=await street(page);
+ await page.evaluate(async({ped,near})=>{
+  const m=(window as any).__game.missionForProfiling(),r=m.runtime;
+  const bytes=new Uint8Array(await(await fetch('/play/world/files/scripts/main.scm')).arrayBuffer());
+  // MUSIC1 +10586..10619: LOCK_CAR_DOORS 3, alive check, TASK_ENTER_CAR_AS_DRIVER.
+  const t=r.start(0,[],{space:new Uint8Array([...bytes.slice(980317,980350),0x4e,0]),mission:true}).thread;
+  t.usesMissionCleanup=false;t.locals.setInt32(77*4,ped,true);t.locals.setInt32(148*4,near,true);
+ },ids);
+ await expect.poll(()=>page.evaluate(({ped,near})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  return {driver:w.vehicleDriver(near),ride:w.pedVehicle(ped),lock:w.vehicleDoorLockStatus(near),
+   playerLocked:m.vehicles.entity(near).locked,errors:m.gaveUp,faults:g.state().subsystemFaults};
+ },ids),{timeout:10000}).toEqual({driver:ids.ped,ride:ids.near,lock:3,playerLocked:true,errors:[],faults:[]});
+});
+
+test('05CB completes a locked door attempt even if unlocked, and skips the lock for an open door',async({page})=>{
+ const ids=await street(page);
+ const result=await page.evaluate(async({ped,near})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,p=m.peds.entity(ped),car=m.vehicles.entity(near);
+  const enter=()=>{
+   w.setVehicleDoorLock(near,2);
+   w.givePedScriptedTask(ped,{kind:'enterCarAsDriver',vehicle:near,time:-1},0x05cb);
+  };
+  enter();
+  const start=g.gameTimeMs();
+  while(p.escapeBoarding?.phase!=='locked'&&g.gameTimeMs()-start<8000)await new Promise(requestAnimationFrame);
+  const phase=p.escapeBoarding?.phase;
+  w.setVehicleDoorLock(near,1);
+  while(w.scriptTaskStatus(ped,0x05cb)!==7&&g.gameTimeMs()-start<11000)await new Promise(requestAnimationFrame);
+  const refused=!m.peds.rideOf(ped)&&!g.pedestrians().escapeDriverDoorInUse(car)&&w.scriptTaskStatus(ped,0x05cb)===7;
+  car.openDoor(2,1);
+  enter();
+  while(!m.peds.rideOf(ped)&&g.gameTimeMs()-start<14000)await new Promise(requestAnimationFrame);
+  return {phase,refused,driver:w.vehicleDriver(near),lock:w.vehicleDoorLockStatus(near),errors:m.gaveUp,faults:g.state().subsystemFaults};
+ },ids);
+ expect(result).toEqual({phase:'locked',refused:true,driver:ids.ped,lock:2,errors:[],faults:[]});
+});
+
+test('0603 with a named car displaces its civilian once and keeps the destination',async({page})=>{
+ const ids=await stoppedTraffic(page);
+ const initial=await page.evaluate(({ped,near})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  const driver=g.traffic().scriptDriverInSeat(m.vehicles.entity(near));
+  w.setPedRelationship(ped,2,5);
+  // Inside the fifty-metre walking cutoff, only a named order starts boarding.
+  w.givePedScriptedTask(ped,{kind:'goToCoordAnyMeans',x:2438,y:-1732.25,z:13,speed:4,vehicle:near},0x0603);
+  return {selected:m.peds.entity(ped)?.order?.vehicle,vitals:[driver.health,driver.armour],x:w.vehiclePosition(near).x};
+ },ids);
+ expect(initial).toMatchObject({selected:ids.near,vitals:[83,17]});
+ const phases=new Set<string>(),displaced=new Set<number>();
+ await expect.poll(async()=>{
+  const state=await page.evaluate(({ped,near})=>{
+   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,car=m.vehicles.entity(near);
+   const drive=g.scriptCars().missions.get(car),phase=m.peds.entity(ped)?.escapeBoarding?.phase;
+   const civilians=g.pedestrians().people.filter((p:any)=>p.lastVehicle===car);
+   return {phase,ids:civilians.map((p:any)=>p.id),vitals:civilians.map((p:any)=>[p.health,p.armour]),
+    driver:m.peds.driverOf(near),ride:w.pedVehicle(ped),traffic:g.traffic().hasDriver(car),
+    x:w.vehiclePosition(near).x,goal:drive?.goal,style:drive?.style,status:w.scriptTaskStatus(ped,0x0603),
+    errors:m.gaveUp,faults:g.state().subsystemFaults};
+  },ids);
+  for(const id of state.ids)displaced.add(id);
+  if(state.phase&&!phases.has(state.phase)){phases.add(state.phase);console.log('0603 named',state.phase,state.vitals);}
+  return {...state,moved:state.x<initial.x-3};
+ },{timeout:30000,intervals:[80,120]}).toMatchObject({vitals:[[83,17]],driver:ids.ped,ride:ids.near,traffic:false,
+  moved:true,goal:{x:2438,z:1732.25},style:0,status:1,errors:[],faults:[]});
+ expect(displaced.size).toBe(1);
+ expect([...phases]).toEqual(expect.arrayContaining(['pullout','getIn']));
 });
 
 test('SCRASH2 displaces a civilian before boarding and keeps the original drive',async({page})=>{

@@ -1,5 +1,6 @@
 import {requireAsset} from '../assets/binary';
 import {ScriptCameraShake} from './ScriptCameraShake';
+import {vehicleZoomOffset} from '../vehicle/nativeVehicleCamera';
 /* TheCamera's script-facing state, pinned gta-reversed ead3051 (`CameraCommands.cpp`, reversed, over
  * `CCamera::Restore` 0x50B930, `RestoreWithJumpCut` 0x50BAB0, `SetCamPositionForFixedMode` 0x50BEC0 and
  * `TakeControlNoEntity` 0x50C8B0). These routines only set fields; the camera itself reads them on its next
@@ -15,10 +16,6 @@ export interface Vec3 {x:number;y:number;z:number}
  * of the three that force the car camera (ENTER_CAR, CARJACK, OPEN_DOOR) or the one that forces the on-foot
  * camera (EXIT_CAR). */
 export interface PlayerCameraState {inVehicle:boolean;enteringCar:boolean;exitingCar:boolean}
-// CCamera::GetArrPosForVehicleType receives the numeric appearance cast to eVehicleType.
-// Appearance 4 indexes PLANE and 5 indexes BOAT in that enum.
-const zoomColumn=[-1,0,1,2,4,3];
-const carZoomValues=[[-1,-.2,-3.2,.05,-2.41],[1,1.4,.65,1.9,6.49],[6,6,15.9,15.9,15]];
 export class ScmCamera {
  /** TheCamera.m_aCams[2] starts with CCam::Init's downward front, independent of the active slot. */
  readonly debugSource={x:0,y:0,z:0};
@@ -65,9 +62,9 @@ export class ScmCamera {
   else if(activeMode===MODE_CAM_ON_A_STRING){
    this.zoomCamOnAString=mode;
    if(simpleAppearance!==undefined){
-    const zoom=carZoomValues[mode]?.[zoomColumn[simpleAppearance]];
+    const zoom=vehicleZoomOffset(mode,simpleAppearance);
     if(zoom===undefined)return;
-    this.carZoomValueScript=Math.fround(zoom);
+    this.carZoomValueScript=zoom;
     this.useScriptZoomValueCar=true;
     return;
    }
@@ -98,6 +95,17 @@ export class ScmCamera {
  setCamPositionForFixedMode(source:Vec3,upOffset:Vec3){
   requireAsset([source.x,source.y,source.z,upOffset.x,upOffset.y,upOffset.z].every(Number.isFinite),'Invalid fixed camera position.');
   this.fixedModeSource={...source};this.fixedModeUpOffset={...upOffset};this.garageFixedCamPositionSet=false;
+ }
+ // SET_FIXED_CAMERA_POSITION stages the next source. Only a camera
+ // switch copies it into the active CCam (0x46f508–52c).
+ private activeFixed?:{source:Vec3;offset:Vec3};
+ get fixedShot(){
+  return this.startInterScript||!this.activeFixed?{source:this.fixedModeSource,offset:this.fixedModeUpOffset}:this.activeFixed;
+ }
+ acceptSwitch(){
+  if(!this.startInterScript)return;
+  this.activeFixed={source:this.fixedModeSource,offset:this.fixedModeUpOffset};
+  this.startInterScript=false;this.restoreByJumpCut=false;this.cameraJustRestored=false;
  }
  /** m_pTargetEntity while the script has the camera on an entity (TakeControl), by the script's handle. */
  targetEntity?:{kind:'ped'|'vehicle';handle:number};
@@ -142,7 +150,7 @@ export class ScmCamera {
  setNearClipScript(nearClip:number){this.nearClipScript=nearClip;this.useNearClipScript=true;}
  setParametersForScriptInterpolation(stopMoving:number,catchUp:number,timeMs:number){
   this.scriptTimeForInterpolation=timeMs>>>0;this.scriptParametersSetForInterp=true;
-  this.scriptPercentageInterToStopMoving=stopMoving/100;this.scriptPercentageInterToCatchUp=catchUp/100;
+  this.scriptPercentageInterToStopMoving=Math.fround(Math.fround(stopMoving)/100);this.scriptPercentageInterToCatchUp=Math.fround(Math.fround(catchUp)/100);
  }
  /** The body CCamera::Restore and RestoreWithJumpCut share: both hand the camera back to the player, pick the
   * mode from what the player is doing, and reset the script's interpolation fields. */

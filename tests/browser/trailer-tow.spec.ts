@@ -1,6 +1,7 @@
 import {test,expect,type Page} from '@playwright/test';
 import {STAT_CITY_UNLOCKED} from '../../src/engine/ScmGameState';
 import {endStoryMission} from './freeRoam';
+import {highjackRequest,highjackReleases,runRoadScript} from './highjackRoads';
 /** A trailer's tow link (CVehicle::UpdateTrailerLink and UpdateTractorLink, iOS 0x100481eb4 and 0x100482240): CAT3,
  * TORENO2 and the trucking jobs put a tanker or a box trailer behind a rig with ATTACH_TRAILER_TO_CAB or have CJ back
  * under it (CTrailer::ScanForTowLink), then ask IS_TRAILER_ATTACHED_TO_CAB. The browser had no link: the commands were
@@ -60,6 +61,24 @@ test('ATTACH_TRAILER_TO_CAB puts the tanker on the rig\'s bar, it follows the ri
  expect(errors).toEqual([]);
 });
 
+test('a coupled tanker uses the cab’s range but keeps its own collision area',async({page})=>{
+ test.setTimeout(90000);
+ const errors=await start(page),rig=await make(page,30);
+ await page.evaluate(({trailer,cab})=>(window as any).__game.missionForProfiling().runtime.world.attachTrailerToCab(trailer,cab),rig);
+ const bodies=()=>page.evaluate(({trailer,cab})=>{
+  const m=(window as any).__game.missionForProfiling();
+  return [cab,trailer].map(h=>m.vehicles.entity(h).car.body.isEnabled());
+ },rig);
+ const setArea=(area:number)=>page.evaluate(({h,area})=>(window as any).__game.missionForProfiling().runtime.world.setVehicleAreaVisible(h,area),{h:rig.trailer,area});
+ await expect.poll(bodies).toEqual([true,true]);
+ await setArea(5);
+ await expect.poll(bodies).toEqual([true,false]);
+ await setArea(13);
+ await expect.poll(bodies).toEqual([true,true]);
+ expect((await link(page,rig)).attached).toBe(true);
+ expect(errors).toEqual([]);
+});
+
 test('a rig backed under a parked tanker takes it on its bar by itself',async({page})=>{
  test.setTimeout(240000);const errors=await start(page);
  // The hitch is 6.8 ahead of the tanker's origin and the PETRO's bar 3.5 behind its own: 4 units clear.
@@ -114,6 +133,11 @@ test('a distant scripted cab pulls its trailer around the bend and rejoins road 
   const g=(window as any).__game;
   return g.sim.player.grounded&&!g.state().terrainHold&&Math.abs(g.sim.player.position.x+1670)<3;
  });
+ // Highjack's 0606 keeps the road to the goal loaded after CJ moves away.
+ // Without area 25 the first route refill sends the cab back to node 384.
+ // Start from rest here to keep exercising the cab's own acceleration.
+ await runRoadScript(page,highjackRequest);
+ await page.waitForFunction(()=>[17,25,33].every(id=>(window as any).__game.scriptCars().pathAreas()?.has(id)));
  const pair=await page.evaluate(()=>{
   const m=(window as any).__game.missionForProfiling();
   const cab=m.vehicles.create(514,{x:-1687.8,y:537.7,z:36.8},137);
@@ -142,12 +166,17 @@ test('a distant scripted cab pulls its trailer around the bend and rejoins road 
    ground:[c,t].map(o=>o.wheelGround?.filter(Boolean).length)};
  },pair);
  const first=await sample();
- let remote=first;
+ let remote=first,furthest=first.p.z,backtrack=0;
  await expect.poll(async()=>{
   remote=await sample();
+  furthest=Math.max(furthest,remote.p.z);
+  backtrack=Math.max(backtrack,furthest-remote.p.z);
   return {onRoad:remote.road!==undefined,advanced:remote.p.z-first.p.z>75,state:remote};
  },{timeout:35000}).toMatchObject({onRoad:true,advanced:true});
- console.log('Remote tow',JSON.stringify({first,remote}));
+ console.log('Remote tow',JSON.stringify({first,remote,backtrack}));
+ expect(backtrack).toBeLessThan(1);
+ // The upper carriageway is at 37.7 m. A route below it also passes the XY check.
+ expect(remote.road).toBeGreaterThan(35);
  expect(remote.attached).toBe(true);
  expect(remote.gap).toBeLessThan(.7);
  expect(remote.q.z-first.q.z).toBeGreaterThan(60);
@@ -160,6 +189,7 @@ test('a distant scripted cab pulls its trailer around the bend and rejoins road 
  console.log('Local tow',JSON.stringify(near));
  expect(near.attached).toBe(true);
  expect(near.gap).toBeLessThan(.7);
+ await runRoadScript(page,highjackReleases[0]);
  expect(errors).toEqual([]);
 });
 

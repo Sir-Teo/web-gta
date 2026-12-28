@@ -1,5 +1,6 @@
 import {MISSION_CLEANUP_FIRE_GENERATIONS} from '../combat/fireQueries';
-import {androidMissionOrders} from './androidMissionOrders';
+import {androidMissionOrders,androidSideMissionLauncher,androidStreamedOrders} from './androidMissionOrders';
+import {AndroidMissionAutosave} from './androidMissionAutosave';
 import {wholeFrameMs} from '../core/nativeTimeStep';
 import {MISSION_AUDIO_COUNT} from './ScmMissionAudio';
 import {requireAsset} from '../assets/binary';
@@ -46,10 +47,13 @@ export interface ScmMissionSource {file:Uint8Array;offsets:readonly number[];exc
  * cleanup, streamed scripts, replay and most world commands remain
  * outside this runtime. */
 export class ScmRuntime {
+ /** Select input-specific mission settings once, when launching the block. */
+ touchControls=false;
  private head?:Slot;
  // Init prepends each of ScriptsArray's 96 entries: slot 95 is allocated first.
  private readonly idle=Array.from({length:96},(_,i)=>95-i);
  private processing=false;
+ private readonly missionAutosave=new AndroidMissionAutosave(()=>this.playerOnAMission());
  private clockMs=0;
  /** LocalVariablesForCurrentMission, shared by every mission thread. */
  readonly missionLocals=new DataView(new ArrayBuffer(MISSION_LOCAL_COUNT*4));
@@ -79,6 +83,7 @@ export class ScmRuntime {
   requireAsset(!this.processing&&rows.length>0&&ids.size===rows.length&&rows.every(({id,ip})=>
    Number.isInteger(id)&&id>=0&&id<96&&Number.isInteger(ip)&&ip>=0&&ip<MAIN_SCRIPT_SIZE),'Invalid saved SCM slots.');
   while(this.head)this.retire(this.head);
+  this.missionAutosave.reset();
   this.idle.length=0;
   for(const row of rows)this.idle.push(row.id);
   for(let id=95;id>=0;id--)if(!ids.has(id))this.idle.push(id);
@@ -143,7 +148,7 @@ export class ScmRuntime {
   requireAsset(argumentBits.length<=34,'SCM new-thread arguments exceed local storage.');
   const own=new DataView(new ArrayBuffer(34*4));
   argumentBits.forEach((bits,i)=>own.setInt32(i*4,bits,true));
-  const host={beforeCommands:(thread:ScmThread)=>this.beforeCommands(thread),startScript:(address:number,args:readonly number[])=>{this.start(address,args);},world:this.world,game:this.game,
+  const host={saveMinigame:(script:string)=>this.saveForPause(script),saveOddJob:(kind:1|2,script:string)=>this.saveOddJob(kind,script),beforeCommands:(thread:ScmThread)=>this.beforeCommands(thread),startScript:(address:number,args:readonly number[])=>{this.start(address,args);},world:this.world,game:this.game,
    nextRandom:this.random?()=>this.random!.next():undefined,
    loadMission:(id:number)=>this.loadAndLaunchMission(id),launchMission:(label:number)=>{this.start(label);},
    terminateAllWithName:(name:string)=>this.terminateAllWithName(name),objectNames:this.missionSource?.objectNames,
@@ -152,7 +157,12 @@ export class ScmRuntime {
   // Mission threads address LocalVariablesForCurrentMission; their own
   // m_LocalVars still receive the per-thread timer updates.
   const thread=new ScmThread(options.space??this.scriptSpace,entry,options.base??0,options.mission?this.missionLocals:own,host,this.scriptSpace);
-  if(options.mission){thread.usesMissionCleanup=true;thread.thisMustBeTheOnlyMissionRunning=true;}
+  if(options.mission){
+   thread.usesMissionCleanup=true;thread.thisMustBeTheOnlyMissionRunning=true;
+   this.missionAutosave.launch();
+   thread.missionAutosave=this.missionAutosave;
+  }
+  if(this.touchControls&&!options.space&&!options.mission&&!thread.base)thread.missionOrders=androidSideMissionLauncher(this.scriptSpace,entry);
   const slot:Slot={id:this.idle.shift()!,thread,timers:own,next:this.head};
   if(this.head)this.head.previous=slot;
   this.head=slot;
@@ -163,6 +173,7 @@ export class ScmRuntime {
  startStreamed(bytes:Uint8Array,externalType=-1,argumentBits:readonly number[]=[]){
   const {id,thread}=this.start(0,argumentBits,{space:bytes});
   thread.isExternal=true;thread.externalType=externalType;
+  thread.missionOrders=androidStreamedOrders(bytes);
   return {id,thread};
  }
  /** CStreamedScripts::StartNewStreamedScript (0x470890) for START_NEW_STREAMED_SCRIPT and the script brains: a loaded
@@ -186,7 +197,7 @@ export class ScmRuntime {
   this.scriptSpace.set(source.file.subarray(offset,offset+MISSION_SCRIPT_SIZE),MAIN_SCRIPT_SIZE);
   new Uint8Array(this.missionLocals.buffer).fill(0);
   const {thread}=this.start(MAIN_SCRIPT_SIZE,[],{base:MAIN_SCRIPT_SIZE,mission:true});
-  thread.missionOrders=androidMissionOrders(missionId,source.file.subarray(offset,source.offsets[missionId+1]));
+  thread.missionOrders=androidMissionOrders(missionId,source.file.subarray(offset,source.offsets[missionId+1]),this.touchControls);
   this.game.alreadyRunningAMissionScript=true;
   // LoadAndLaunchMissionInternal ends any trip skip on offer: CGameLogic::ClearSkip(false).
   this.world?.clearSkip?.();
@@ -215,6 +226,11 @@ export class ScmRuntime {
   g.gangWarsTrainingMission=false;g.canTriggerGangWarWhenOnAMission=false;
   g.pedDensityMultiplier=1;g.carDensityMultiplier=1;g.wantedMultiplier=1;
   g.widescreenOn=false;
+  this.world?.releasePathNodes?.(); // CMissionCleanup::Process, Android 0x40e24c
+  g.drawSubtitlesBeforeFade=true; // CMissionCleanup::Process, Android 0x40e4f8
+  // Android 0x40e2b4 resets 09EC on mission cleanup, including early exits.
+  g.camera.allowFixedCameraCollision=false;
+  g.ambientPlanes=true; // CMissionCleanup::Process, Android 0x40e150
   // CMissionCleanup::Process, iOS 0x1001ca3c4: civilian traffic returns to ordinary model selection.
   g.forceRandomCarModel=-1;
   // PC Control/script.cpp:302–324 and Android 0x40E3D8–0x40E484. A mission
@@ -222,12 +238,14 @@ export class ScmRuntime {
   g.hudItemToFlash=-1;
   g.displayRadar=true;g.displayVehicleName=true;g.displayAreaName=true;
   g.forceBigMessageAndCounter=false;
+  g.messageFormatting={on:false,margin:0,width:0};
   g.radarZoom=0;g.radarShowBlipOnAllLevels=false;g.hideAllFrontEndMapBlips=false;
   g.displayHud=true;g.onscreenTimer.paused=false;
   for(let slot=1;slot<=MISSION_AUDIO_COUNT;slot++)g.missionAudio.clear(slot);
   g.releaseWeather();
   g.fires.setMaxGenerations(MISSION_CLEANUP_FIRE_GENERATIONS,this.world?.worldFires);
   g.playerInfo.policeBackOff=false;g.playerInfo.everybodyBackOff=false;g.playerInfo.canDoDriveBy=true;
+  g.playerInfo.fadeDrunkenness=1; // CMissionCleanup::Process, Android 0x40e564
   g.pads.resetMissionButtons();
   // CMissionCleanup::Process, Android 0x40e6a0. Transfer any fires that the
   // script did not explicitly remove so they can decay under world control.
@@ -238,7 +256,7 @@ export class ScmRuntime {
   this.world?.missionCleanUp?.();
  }
  private retire(slot:Slot){
-  if(slot.retired)return;slot.retired=true;
+  if(slot.retired)return false;slot.retired=true;
   try{
    // TERMINATE_THIS_SCRIPT on a mission script processes the mission's cleanup list.
    if(slot.thread.usesMissionCleanup)this.missionCleanUp();
@@ -248,9 +266,11 @@ export class ScmRuntime {
     if(index>=0)scripts.at(index).users=Math.max(0,scripts.at(index).users-1);
     this.onExternalEnded?.(slot.thread);
    }
+   return true;
   }catch(error){
    if(!this.onThreadError)throw error;
    this.onThreadError(error,slot.thread);
+   return false;
   }finally{
    // Cleanup calls the browser host. Even if it throws, this slot must leave the scheduler.
    this.game.animBlocks.releaseThread(slot.thread);
@@ -261,6 +281,46 @@ export class ScmRuntime {
    // ShutdownThisScript (0x465AA0) releases the mission-running flag.
    if(slot.thread.thisMustBeTheOnlyMissionRunning)this.game.alreadyRunningAMissionScript=false;
   }
+ }
+ /** Type 2, synchronously after mission retirement and before the next script. */
+ onMissionAutosave?:(script:string)=>void;
+ /** The pad's train request and silent type 3 saves preserve IsOddJob
+  * and ignore the global variable named by DECLARE_MISSION_FLAG. */
+ onPauseSave?:(source:string)=>void;
+ saveForPause(source:string){
+  if(!this.onPauseSave||this.game.alreadyRunningAMissionScript||this.missionRunning)return;
+  this.onPauseSave(source.toUpperCase());
+ }
+ /** The published TRAINS loop returns to WAIT 0 at +48 after polling
+  * Cross. Its fade and arrival waits do not offer the mobile skip button. */
+ get trainSkipOffered(){
+  if(this.globals.getInt32(38092,true)!==1)return false;
+  for(let slot=this.head;slot;slot=slot.next){
+   const t=slot.thread;
+   if(t.isExternal&&t.name==='TRAINS'&&t.ip===52)return true;
+  }
+  return false;
+ }
+ private trainCheckpointLatched=false;
+ /** Android CPad +148 (0x49bd88) latches before the mission check.
+  * Reseating a saved driver continues the same ride. */
+ updateTrainCheckpoint(model:number|undefined,restored=false){
+  const aboard=model===537||model===538||model===570;
+  const entered=aboard&&!this.trainCheckpointLatched;
+  this.trainCheckpointLatched=aboard;
+  if(entered&&!restored)this.saveForPause('TRAIN');
+ }
+ /** Mobile type 4 cannot interrupt a running mission. CRANE2 also checks the declared player flag. */
+ onOddJobSave?:(kind:1|2,script:string)=>void;
+ get oddJobPending(){return this.missionAutosave.oddJobPending;}
+ get oddJobMode(){return this.missionAutosave.oddJobMode;}
+ restoreOddJob(kind:1|2=2){this.missionAutosave.sideJob(kind);}
+ saveOddJob(kind:1|2,script:string){
+  const name=script.toUpperCase();
+  if(name==='CRANE2'&&this.playerOnAMission())return;
+  this.missionAutosave.sideJob(kind);
+  if(this.game.alreadyRunningAMissionScript||this.missionRunning)return;
+  this.onOddJobSave?.(kind,name);
  }
  /** CTheScripts::IsPlayerOnAMission: the global DECLARE_MISSION_FLAG names is 1. */
  playerOnAMission(){const flag=this.game.onAMissionFlag;return !!flag&&flag+4<=this.globals.byteLength&&this.globals.getUint32(flag,true)===1;}
@@ -299,11 +359,14 @@ export class ScmRuntime {
   try{
    // CTheScripts::Process: the two car watches, fail countdown, text-line reset, mission timers, then threads.
    if(this.world){this.game.upsideDownCars.updateTimers(timeStepMs,this.world);this.game.stuckCars.process(nowMs,this.world);}
+   // Android 0x4124c4. Advance existing paths once before scripts can change their targets.
+   this.world?.processSearchlights?.();
    // CGarages::Update's door travel, so a script waiting on a door it opened or closed sees it settle.
    this.game.garages.update(elapsedMs);
    if(this.game.failCurrentMission)this.game.failCurrentMission--;
    this.game.introRectangles.beginFrame(this.game.introText.useTextCommands);
    this.game.introText.beginFrame();
+   this.game.pads.sideMission=undefined;this.game.pads.loadLoot=false;this.game.pads.craneEntry=false;
    // The audio engine's service of the last frame: a sample asked for is in, a playing one may have run out. A
    // line played last frame is first sized from the subtitle that frame left up.
    const world=this.world;
@@ -333,7 +396,16 @@ export class ScmRuntime {
      else throw error;
      this.retire(slot);continue;
     }
-    if(thread.terminated)this.retire(slot);
+    if(thread.terminated){
+     const replay=thread.missionAutosave;
+     try{
+      const save=this.onMissionAutosave&&replay?.eligible(thread);
+      if(this.retire(slot)&&save&&!this.game.alreadyRunningAMissionScript&&!this.missionRunning){
+       this.currentThread=undefined;
+       this.onMissionAutosave?.(thread.name.toUpperCase());
+      }
+     }finally{replay?.afterSave();}
+    }
    }
   }finally{this.processing=false;this.currentThread=undefined;}
  }

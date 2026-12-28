@@ -7,9 +7,16 @@ const pad=(value:number)=>({angle:-1,player:true,mission:false,pad:value,timeSte
 test('script angles use uint16 fractions of 2500, with mission and player-state gates',()=>{
  const s=new NativeMovingComponent(486);expect(s.update({...script(.5),mission:false})).toBe(false);expect(s.angle).toBe(0);
  expect(s.update(script(.5))).toBe(true);expect(s.angle).toBe(1250);expect(s.offset()).toBe(Math.fround(1250*Math.fround(.0002)));
- s.update(script(2));expect(s.angle).toBe(5000);s.update(script(65536/2500));expect(s.angle).toBe(0);
- s.update({...script(.5),player:true,playing:false});expect(s.angle).toBe(0);
+ s.update(script(2));expect(s.angle).toBe(5000);s.update(script(65536/2500));expect(s.angle).toBe(65535);
+ s.update({...script(.5),player:true,playing:false});expect(s.angle).toBe(65535);
  expect(new NativeMovingComponent(492).update(script(.5))).toBe(false);
+});
+
+test.each([406,443,486,524,530,544,592])('model %i saturates a large script fraction at 65535 and can still lower',model=>{
+ const s=new NativeMovingComponent(model);
+ s.update(script(65534.75/2500));expect(s.angle).toBe(65534);
+ s.update(script(100));expect(s.angle).toBe(65535);
+ s.update(script(.25));expect(s.previous).toBe(65535);expect(s.angle).toBe(625);
 });
 
 test('pad increments clamp signed values, and forklift lowering uses twice the rate',()=>{
@@ -48,6 +55,20 @@ test('dozer rotation is about the native component pivot and starts from the ori
  expect(moved.mesh.positions[0]).toBe(0);expect(moved.mesh.positions[1]).toBeCloseTo(2);expect(moved.mesh.positions[2]).toBeCloseTo(0);
  expect(moved.mesh.positions.slice(9)).toEqual(original.mesh.positions.slice(9));expect(moved.spheres[0].center).toEqual([1,1,1]);
  expect(movingComponentCollision(original,486,0,[0,1,1]).mesh.positions).toEqual(original.mesh.positions);
+});
+
+test('a moving part rewrites each limit only while outside the original model box',()=>{
+ const source=collision();
+ source.bounds.max[2]=2;
+ const full=movingComponentCollision(source,530,3,[0,0,0]);
+ const partial=movingComponentCollision(source,530,2,[0,0,0],full.bounds);
+ const reset=movingComponentCollision(source,530,0,[0,0,0],partial.bounds);
+ expect(full.bounds.max[2]).toBeCloseTo(4.2);
+ expect(partial.bounds.max[2]).toBeCloseTo(3.2);
+ expect(reset.bounds.max[2]).toBeCloseTo(3.2);
+ expect(reset.mesh.positions).toEqual(source.mesh.positions);
+ expect(reset.spheres).toEqual(source.spheres);
+ expect(source.bounds.max[2]).toBe(2);
 });
 
 test('cement drum speed is proportional to the stored fraction with a half-speed baseline',()=>{

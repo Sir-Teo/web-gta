@@ -221,5 +221,5 @@ selects suit1tr with suit1trblk and shoe with shoedressblk. The
 the hashes of the four local archive members. It reads three model
 variants per garment and the first RGB DXT1 level per texture. Running
 `node scripts/content/player-uniforms.mjs <local.apk>` regenerates the
-seven files in public/play/uniforms. Only the selected garments load
-when the outfit changes. Other special outfits remain outside this check.
+seven uniform files and the two [balaclava files](CLOSEST_STEALABLE_OBJECT.md#balaclava-and-footsteps)
+in public/play/uniforms. Only the selected garments load when the outfit changes.

@@ -3,6 +3,13 @@ import type {PerspectiveCamera} from 'three';
 // Chosen baseline, not a reconstruction of the unreversed follow-ped/vehicle modes.
 export const GAME_CAMERA_FOV = 70;
 
+/** CDraw::SetFOV (Android 0x5d2568) uses the screen aspect for distance
+ * calculations. Take the blended lens before browser letterboxing. */
+export function mobileDrawFov(lens:number,aspect:number){
+  const f=Math.fround;
+  return f(f(lens)+f(f(f(f(aspect)-f(4/3))*11)/f(.44444)));
+}
+
 /** CDraw::CalculateAspectRatio uses 5:4 for the original letterboxed camera.
  * Keep that shot's height on wider displays by showing more to either side. */
 export function letterboxedCameraFov(sourceFov:number,aspect:number){

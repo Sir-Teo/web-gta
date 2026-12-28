@@ -4,14 +4,14 @@ import {molotovArmed} from '../src/weapons/nativeProjectile';
 test('the button counter is the held time capped at 533 ms over 20',()=>{
  expect(throwButtonCounter(0)).toBe(0);expect(throwButtonCounter(200)).toBe(10);expect(throwButtonCounter(533)).toBeCloseTo(26.65,6);expect(throwButtonCounter(2000)).toBeCloseTo(26.65,6);expect(throwButtonCounter(-5)).toBe(0);
 });
-test('WEAPON_throwu only plays with a far target entity, a far target point, the button still held and no satchel',()=>{
- expect(throwClip({buttonReleased:false,satchel:false})).toBe(THROW_CLIP);
- expect(throwClip({targetEntityDistance:30,buttonReleased:false,satchel:false})).toBe(THROW_CLIP);
- expect(throwClip({targetEntityDistance:30,targetPointDistance:30,buttonReleased:false,satchel:false})).toBe(THROW_UP_CLIP);
- expect(throwClip({targetEntityDistance:30,targetPointDistance:9,buttonReleased:false,satchel:false})).toBe(THROW_CLIP);
- expect(throwClip({targetEntityDistance:8,targetPointDistance:30,buttonReleased:false,satchel:false})).toBe(THROW_CLIP);
- expect(throwClip({targetEntityDistance:30,targetPointDistance:30,buttonReleased:true,satchel:false})).toBe(THROW_CLIP);
- expect(throwClip({targetEntityDistance:30,targetPointDistance:30,buttonReleased:false,satchel:true})).toBe(THROW_CLIP);
+test('the windup chooses underarm for a released button or satchel unless either target is farther than 10 m',()=>{
+ for(const buttonReleased of [true,false])for(const satchel of [true,false]){
+  const choice={buttonReleased,satchel},near=buttonReleased||satchel?THROW_UP_CLIP:THROW_CLIP;
+  expect(throwClip(choice)).toBe(near);
+  expect(throwClip({...choice,targetEntityDistance:10,targetPointDistance:10})).toBe(near);
+  expect(throwClip({...choice,targetEntityDistance:10.001})).toBe(THROW_CLIP);
+  expect(throwClip({...choice,targetPointDistance:10.001})).toBe(THROW_CLIP);
+ }
 });
 test('the projectile leaves at anim loop 2 fire for WEAPON_throw and anim loop fire for WEAPON_throwu, once',()=>{
  const loops={loop:{fire:.2},loop2:{fire:.2667}};

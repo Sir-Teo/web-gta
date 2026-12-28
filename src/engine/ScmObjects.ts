@@ -1,3 +1,4 @@
+import {NativePoolSlots} from './NativePoolSlots';
 import {SHARED_AREA} from './areaCode';
 import {requireAsset} from '../assets/binary';
 import {physicalCanBeDamaged} from '../combat/nativePhysicalProofs';
@@ -6,6 +7,16 @@ import {objectDetachMotion,type DetachBasis,type DetachVector} from './nativeObj
  * reversed, over `CObject::Create` and the CEntity/CPhysical fields each command reaches). The table stands in
  * for CPools' object pool: it holds what the script can read back, so a host can mirror each record into the
  * world it draws. Positions are native (x east, y north, z up) and headings are radians, as CEntity keeps them. */
+/** CMatrix::SetRotate, radians in native axes. */
+export function rotationRows({x,y,z}:DetachVector):DetachBasis{
+ const sx=Math.sin(x),cx=Math.cos(x),sy=Math.sin(y),cy=Math.cos(y),sz=Math.sin(z),cz=Math.cos(z);
+ return {
+  right:{x:cz*cy-sz*sx*sy,y:cz*sx*sy+sz*cy,z:-(sy*cx)},
+  forward:{x:-(sz*cx),y:cz*cx,z:sx},
+  up:{x:cz*sy+sz*sx*cy,y:sz*sy-cz*sx*cy,z:cy*cx}
+ };
+}
+
 /** eObjectType, CObject::m_nObjectType: a script that runs as a mission creates OBJECT_MISSION, an external one
  * OBJECT_MISSION2; CTheScripts::CleanUpThisObject turns either into OBJECT_TEMPORARY. */
 export const OBJECT_MISSION=2,OBJECT_TEMPORARY=3,OBJECT_TYPE_DECORATION=5,OBJECT_MISSION2=6;
@@ -153,12 +164,12 @@ const requiredFlags=['usesCollision','isStatic','dontApplySpeed','visible','rend
 const savedFlags=[...requiredFlags,'photographed','drawLast','enableDisabledAttractors','doorLocked','magnetic','stealable',
  'recordsCollisions','renderScorched'] as const;
 const proofNames=['bullet','fire','explosion','collision','melee'] as const;
-function savedObject(o:ScmObject){
+function savedObject(o:ScmObject,slot?:number){
  const {handle,model,position,rotation,heading,matrix,scale,areaCode,colDamageEffect,health,lod,pendingBaseLift}=o;
- return {handle,model,position,rotation,heading,matrix,scale,areaCode,colDamageEffect,health,lod,pendingBaseLift,
+ return {handle,slot,model,position,rotation,heading,matrix,scale,areaCode,colDamageEffect,health,lod,pendingBaseLift,
   flags:savedFlags.map(key=>o[key]??null),proofs:proofNames.map(key=>o.proofs[key])};
 }
-type ObjectCheckpoint={next:number;rows:ReturnType<typeof savedObject>[]};
+type ObjectCheckpoint={next:number;rows:(Omit<ReturnType<typeof savedObject>,'slot'>&{slot?:number})[]};
 /** The script's objects. Handles are never reused while an object lives, as a pool handle carries a slot and a
  * reuse counter; a deleted object's handle stops existing, which is what DOES_OBJECT_EXIST reports. */
 export class ScmObjects {
@@ -175,7 +186,22 @@ export class ScmObjects {
  clumpModel?:(model:number|string)=>boolean;
  /** Release streamed placements before saved objects can reuse their handles. */
  beforeRestore?:()=>void;
+ onRemove?:(object:ScmObject)=>void;
+ /** Automatic forklift and dumper attachments share the SCM parent
+  * queries. Physics updates their poses. */
+ private readonly vehicleLoads=new WeakMap<ScmObject,{kind:'vehicle';handle:number;release:()=>void}>();
+ holdOnVehicle(object:ScmObject,vehicle:number,release:()=>void){
+  this.vehicleLoads.set(object,{kind:'vehicle',handle:vehicle,release});
+  return ()=>this.vehicleLoads.delete(object);
+ }
+ attachment(handle:number){
+  const object=this.at(handle);
+  return object.attachedTo??this.vehicleLoads.get(object);
+ }
  private readonly objects=new Map<number,ScmObject>();
+ // CPools::Initialise (4b153c–1560) allocates 350 CObjects.
+ private slots=new NativePoolSlots<ScmObject>(MAX_SCRIPT_OBJECTS);
+ descending(){return this.slots.descending();}
  /** The objects waiting on their CREATE_OBJECT base lift (ScmObject.pendingBaseLift). */
  readonly pendingBaseLifts=new Set<ScmObject>();
  private nextHandle=1;
@@ -191,7 +217,7 @@ export class ScmObjects {
  /** CPools::SaveObjectPool (Android 0x567214) selects OBJECT_MISSION only.
   * Retain the allocator cursor even when the last handles were deleted. */
  checkpoint():ObjectCheckpoint{
-  return {next:this.nextHandle,rows:this.all.filter(o=>o.objectType===OBJECT_MISSION&&o.fadeAlpha===undefined).map(savedObject)};
+  return {next:this.nextHandle,rows:this.all.filter(o=>o.objectType===OBJECT_MISSION&&o.fadeAlpha===undefined).map(o=>savedObject(o,this.slots.indexOf(o)))};
  }
  /** Build from model defaults like CObjectSaveStructure::Extract. MAIN keeps exact
   * handles in locals and globals. Never reattach to a previous session's bodies. */
@@ -201,7 +227,7 @@ export class ScmObjects {
   const finite=(n:number)=>Number.isFinite(n)&&Number.isFinite(Math.fround(n));
   const vector=(v:ScmObject['position'])=>v&&[v.x,v.y,v.z].every(finite);
   check(integer(next)&&Array.isArray(rows)&&rows.length<=MAX_SCRIPT_OBJECTS);
-  const pool=new ScmObjects();
+  const pool=new ScmObjects(),slots=new NativePoolSlots<ScmObject>(MAX_SCRIPT_OBJECTS);
   pool.objectInfo=this.objectInfo;
   for(const row of rows){
    const {handle,model,position,rotation,heading,matrix,scale,areaCode,colDamageEffect,health,lod,pendingBaseLift,flags,proofs}=row;
@@ -215,6 +241,8 @@ export class ScmObjects {
    check(Array.isArray(flags)&&flags.length===savedFlags.length&&Array.isArray(proofs)&&proofs.length===proofNames.length);
    pool.nextHandle=handle;
    const o=pool.create(model,position,{external:false,missionCleanup:false});
+   // 567224 saves the full pool ref, 5674e0 restores the indexed object.
+   if(row.slot!==undefined)check(slots.restore(o,row.slot));
    Object.assign(o,{rotation,heading,matrix,scale,areaCode,colDamageEffect,health,lod,pendingBaseLift});
    savedFlags.forEach((key,i)=>{
     const value=flags[i];
@@ -223,9 +251,14 @@ export class ScmObjects {
    });
    proofNames.forEach((key,i)=>{check(typeof proofs[i]==='boolean');o.proofs[key]=proofs[i];});
   }
+  // Legacy saves and recovered startup props have no slot. Reserve all
+  // explicit indices first, then allocate those props in their saved order.
+  for(const o of pool.values())if(!slots.has(o))slots.add(o);
   return ()=>{
+   for(const object of this.objects.values())this.vehicleLoads.get(object)?.release();
    this.beforeRestore?.();
-   this.objects.clear();this.fading.clear();this.broken.length=0;this.pendingBaseLifts.clear();
+   if(this.onRemove)for(const object of this.objects.values())this.onRemove(object);
+   this.objects.clear();this.slots=slots;this.fading.clear();this.broken.length=0;this.pendingBaseLifts.clear();
    this.nextHandle=next;
    for(const o of pool.values()){
     this.objects.set(o.handle,o);
@@ -256,7 +289,7 @@ export class ScmObjects {
     if(info.mass>=99998&&!info.colDamageEffect)object.proofs.explosion=true;
    }else object.proofs.explosion=true;
   }
-  this.objects.set(handle,object);
+  this.objects.set(handle,object);this.slots.add(object);
   return object;
  }
  /** A CObject made from a placement of the map, which a script brain runs on: the handle the brain's script holds it
@@ -274,7 +307,11 @@ export class ScmObjects {
   return object!;
  }
  /** RemoveObject: CWorld::Remove and the deletion, plus the cleanup-list entry. */
- remove(handle:number){this.objects.delete(handle);}
+ remove(handle:number){
+  const object=this.objects.get(handle);
+  if(object){this.vehicleLoads.get(object)?.release();this.onRemove?.(object);this.slots.delete(object);}
+  this.objects.delete(handle);
+ }
  /** SET_OBJECT_HEALTH: CObject keeps its health at nothing or above, and anything taken counts as damage. */
  setHealth(handle:number,health:number){
   const object=this.at(handle);
@@ -329,16 +366,18 @@ export class ScmObjects {
  attach(handle:number,kind:'vehicle'|'ped'|'object',other:number,offset:{x:number;y:number;z:number},rotation:{x:number;y:number;z:number}){
   const object=this.at(handle);
   requireAsset([offset.x,offset.y,offset.z,rotation.x,rotation.y,rotation.z].every(Number.isFinite),'Invalid script object attachment.');
+  this.vehicleLoads.get(object)?.release();
   object.attachedTo={kind,handle:other,offset:{...offset},rotation:{...rotation}};
  }
  /** DETACH_OBJECT activates physics at its current pose and inherits the physical parent's native move speed. */
  detach(handle:number,motion?:{basis:DetachBasis;velocity:DetachVector;x:number;y:number;speed:number;turn:boolean}){
-  const object=this.at(handle),parent=object.attachedTo;if(!parent)return;
+  const object=this.at(handle),parent=this.attachment(handle);if(!parent)return;
+  this.vehicleLoads.get(object)?.release();
   if(motion){const result=objectDetachMotion(motion.basis,motion.velocity,{x:motion.x,y:motion.y,speed:motion.speed},{apply:motion.turn,basis:this.matrix(handle),centre:object.centreOfMass??{x:0,y:0,z:0},mass:object.turnMass??object.mass,speed:object.turnSpeed});object.velocity=result.velocity;object.turnSpeed=result.turnSpeed;}
   object.isStatic=false;object.staticRevision=(object.staticRevision??0)+1;object.attachedToEntity=false;
   object.ignoredAttachment={kind:parent.kind,handle:parent.handle};object.attachedTo=undefined;
  }
- isAttached(handle:number){return this.at(handle).attachedTo!==undefined;}
+ isAttached(handle:number){return this.attachment(handle)!==undefined;}
  /** GET_OBJECT_SPEED: m_vecMoveSpeed's magnitude times fifty, as the car command reads its own. */
  speed(handle:number){const v=this.at(handle).velocity;return Math.hypot(v.x,v.y,v.z)*50;}
  /** DoNotRemoveObject: the object comes off the mission cleanup list. */
@@ -408,13 +447,7 @@ export class ScmObjects {
   const object=this.at(handle),{x,y}=object.rotation,z=object.heading+object.rotation.z;
   // A whole matrix set some other way (a holding ped's bone, a quaternion) is the object's own.
   if(object.matrix)return {right:{...object.matrix.right},forward:{...object.matrix.forward},up:{...object.matrix.up},position:{...object.position}};
-  const sx=Math.sin(x),cx=Math.cos(x),sy=Math.sin(y),cy=Math.cos(y),sz=Math.sin(z),cz=Math.cos(z);
-  return {
-   right:{x:cz*cy-sz*sx*sy,y:cz*sx*sy+sz*cy,z:-(sy*cx)},
-   forward:{x:-(sz*cx),y:cz*cx,z:sx},
-   up:{x:cz*sy+sz*sx*cy,y:sz*sy-cz*sx*cy,z:cy*cx},
-   position:{...object.position},
-  };
+  return {...rotationRows({x,y,z}),position:{...object.position}};
  }
  /** GET_OBJECT_QUATERNION: CQuaternion::Set of the object's matrix (native axes; the rotation taking x, y, z to
   * its right, forward and up). */

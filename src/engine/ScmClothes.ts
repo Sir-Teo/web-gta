@@ -4,11 +4,10 @@ import {nativeUppercaseKey} from './nativeKeyGen';
  * (`PedClothesDesc.cpp`'s `SetTextureAndModel` 0x5A8080 and `Clothes.cpp`'s `GetTextureDependency` 0x5A7EA0 and
  * `GetDependentTexture` 0x5A7F30, all reversed): what the player is wearing, as a key per texture part and a
  * key per model part. Drawing it belongs to a host; this is what the script chooses. */
-/** eClothesTexturePart, up to CLOTHES_TEXTURE_TOTAL. Stomach and lower back share the one slot, as the enum
- * gives them both eleven. */
+/** eClothesTexturePart, up to CLOTHES_TEXTURE_TOTAL. Tattoo slots follow the shop tables in both data/shopping.dat files. */
 export const CLOTHES_TEXTURE={
- torso:0,head:1,legs:2,shoes:3,lowerLeftArm:4,upperLeftArm:5,upperRightArm:6,lowerRightArm:7,
- backTop:8,leftChest:9,rightChest:10,stomach:11,upperBack:12,necklace:13,bracelet:14,glasses:15,hats:16,
+ torso:0,head:1,legs:2,shoes:3,upperLeftArm:4,lowerLeftArm:5,upperRightArm:6,lowerRightArm:7,
+ backTop:8,leftChest:9,rightChest:10,stomach:11,lowerBack:12,necklace:13,bracelet:14,glasses:15,hats:16,
  special:17,
 } as const;
 export const CLOTHES_TEXTURE_TOTAL=18;
@@ -17,6 +16,7 @@ export const CLOTHES_MODEL={
  torso:0,head:1,hands:2,legs:3,shoes:4,necklace:5,bracelet:6,glasses:7,hats:8,special:9,
 } as const;
 export const CLOTHES_MODEL_UNAVAILABLE=10,CLOTHES_MODEL_TOTAL=10;
+const balaclava=nativeUppercaseKey('balaclava');
 /** CClothes::GetTextureDependency: the model part a texture part dresses, where there is one. */
 export function textureDependency(texturePart:number){
  switch(texturePart){
@@ -41,6 +41,8 @@ export class ScmClothes {
  /** m_anTextureKeys and m_anModelKeys, which CClothes::Init leaves at nothing. */
  readonly textureKeys=new Uint32Array(CLOTHES_TEXTURE_TOTAL);
  readonly modelKeys=new Uint32Array(CLOTHES_MODEL_TOTAL);
+ /** GUNS1 and BURGJB test the special texture with IS_PLAYER_WEARING. */
+ get wearingBalaclava(){return this.textureKeys[CLOTHES_TEXTURE.special]===balaclava;}
  /** CPedClothesDesc::SetTextureAndModel by name: the texture key goes to the part the script names, and the
   * model key only where that part dresses a model part. */
  setTextureAndModel(texture:string,model:string,texturePart:number){

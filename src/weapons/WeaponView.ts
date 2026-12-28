@@ -1,5 +1,7 @@
 import {Group,Matrix4,Mesh,MeshBasicMaterial,SphereGeometry,Vector3} from 'three';
 import type {Scene} from 'three';
+import {LEFT_WEAPON} from './leftWeapon';
+import {gunFlashAlpha} from './nativeGunFlash';
 import {WEAPON_FLARE} from './nativeProjectile';
 import {bindAnimation} from '../animation/bind';
 import {modelObject} from '../assets/ModelObjects';
@@ -13,12 +15,16 @@ import type {WeaponSystem} from './WeaponSystem';
 const groupedKind=(kind:string)=>['bullet','shotgun','flame','spray','extinguisher','rocket','guided'].includes(kind);
 const upperBodyKind=(kind:string)=>['bullet','shotgun','flame','spray','extinguisher'].includes(kind);
 interface WornGoggles {id:number;owner:NativeCharacter;object?:ReturnType<typeof modelObject>}
-/** RenderWeaponPedsForPC left gun: left-hand matrix, 180 degrees about X, then (0.04,-0.05,0). */
-const LEFT_WEAPON=new Matrix4().makeRotationX(Math.PI).multiply(new Matrix4().makeTranslation(.04,-.05,0));
 /** Position the pack on the assembled player's Spine bone, compensating for the rest tilt of Spine1. */
 const PARACHUTE_PACK_BONE=2;
 const PARACHUTE_PACK=new Matrix4().makeTranslation(.24,-.12,0).multiply(new Matrix4().makeRotationY(Math.PI/2));
 const WEAPON_DOWNLOAD_RETRY_MS=2000;
+function rasterUrl(raster:{width:number;height:number;data:ArrayLike<number>}){
+ const canvas=document.createElement('canvas');
+ canvas.width=raster.width;canvas.height=raster.height;
+ canvas.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(raster.data),canvas.width,canvas.height),0,0);
+ return canvas.toDataURL();
+}
 export class WeaponView {
  private catalog?:ReturnType<typeof openWeaponAssets>;
  private retryEquipAt?:number;
@@ -33,8 +39,12 @@ export class WeaponView {
  gunSpinSpeed=0;
  error?:string;
  icon?:string;
- /** The weapon TXD's first-person crosshair raster as an image URL (sniper and camera). */
- crosshair?:string;
+ private heldScope?:string;
+ private cameraScope?:string;
+ private cameraLoad?:Promise<WeaponAssets>;
+ private cameraRetryAt=0;
+ /** Scripted photos retain the camera sight when CJ hands the camera over. */
+ get crosshair(){return this.weapons.photoCameraEffect?this.cameraScope:this.heldScope;}
  private owner?:NativeCharacter;
  private effects=new Group();
  private sphere=new SphereGeometry(1,8,6);
@@ -75,6 +85,10 @@ export class WeaponView {
   };
   weapons.onThrowAborted=name=>{const view=this.character();if(view?.reactionName===name)view.clearReaction();};
   weapons.throwClipSeconds=name=>{const a=this.current();return [a?.clip,a?.throwStart,a?.throwUp].find(c=>c?.name.toLowerCase()===name)?.duration;};
+  weapons.handFireOffset=offset=>{
+   const hand=this.character()?.boneMatrix(24);
+   return hand?new Vector3(...offset).applyMatrix4(hand):undefined;
+  };
   weapons.throwOrigin=(clip,seconds,offset)=>{
    const view=this.character();if(!view)return undefined;
    if(view.gettingHit)view.update(weapons.sim,1);
@@ -92,6 +106,14 @@ export class WeaponView {
   }).then(data=>{if(!this.disposed)this.weapons.installNative(data);}).catch(error=>{if(!this.disposed)this.error=String(error);});
   return catalog;
  }
+ /** Share a pending camera equip with SET_PHOTO_CAMERA_EFFECT. Only the
+  * raster URL needs to survive an inventory change or model eviction. */
+ private loadCamera(){
+  return this.cameraLoad??=this.loadCatalog().then(c=>c.load(43)).then(assets=>{
+   if(!this.disposed&&assets.crosshair)this.cameraScope??=rasterUrl(assets.crosshair);
+   return assets;
+  }).finally(()=>{this.cameraLoad=undefined;});
+ }
  private key(id:number,group?:string,combo?:string){return `${id}/${group??''}/${combo??''}`;}
  /** The parachute has a melee row in WEAPON.DAT, but its pack and canopy use their own clips. */
  private heldCombo(w:WeaponDefinition){return w.kind==='melee'?this.weapons.inventory.meleeCombo(w.id):undefined;}
@@ -102,14 +124,13 @@ export class WeaponView {
   if(this.selected!==id)this.character()?.clearMeleeReaction();
   const generation=++this.serial,w=weaponById(id)!,info=this.weapons.inventory.info(id),group=info?.animGroup&&groupedKind(w.kind)&&WEAPON_ANIM_GROUPS[info.animGroup]?info.animGroup:undefined,twin=!!info&&hasWeaponFlag(info,WEAPON_FLAG.twinPistol);
   const combo=this.heldCombo(w),key=this.key(id,group,combo);
-  this.weapons.ready=false;this.selected=id;this.equippedKey=key;this.twin=twin;this.icon=undefined;this.crosshair=undefined;this.error=undefined;this.owner=this.character();this.clearHeld();this.leftHeld?.root.userData.pivot?.removeFromParent();this.leftHeld?.dispose();this.leftHeld=undefined;this.character()?.setWeaponPose();this.character()?.setWeaponAim();this.character()?.setWeaponReload();
+  this.weapons.ready=false;this.selected=id;this.equippedKey=key;this.twin=twin;this.icon=undefined;this.heldScope=undefined;this.error=undefined;this.owner=this.character();this.clearHeld();this.leftHeld?.root.userData.pivot?.removeFromParent();this.leftHeld?.dispose();this.leftHeld=undefined;this.character()?.setWeaponPose();this.character()?.setWeaponAim();this.character()?.setWeaponReload();
   try{
-   const cached=this.assets.get(key),assets=cached??await (await this.loadCatalog()).load(id,group,combo);
+   const cached=this.assets.get(key),assets=cached??(id===43?await this.loadCamera():await (await this.loadCatalog()).load(id,group,combo));
    if(this.disposed||generation!==this.serial)return;
    if(!cached){this.assets.set(key,assets);while(this.assets.size>8)this.assets.delete(this.assets.keys().next().value!);}
-   const url=(raster:{width:number;height:number;data:ArrayLike<number>})=>{const c=document.createElement('canvas');c.width=raster.width;c.height=raster.height;c.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(raster.data),c.width,c.height),0,0);return c.toDataURL();};
-   if(assets.icon)this.icon=url(assets.icon);
-   if(assets.crosshair)this.crosshair=url(assets.crosshair);
+   if(assets.icon)this.icon=rasterUrl(assets.icon);
+   if(assets.crosshair)this.heldScope=id===43?this.cameraScope:rasterUrl(assets.crosshair);
    this.owner=this.character();if(!this.owner){this.weapons.ready=true;return;}
    // The gun aim clips and all three grenade-group clips are partial, so the legs keep walking beneath them.
    const upper=upperBodyKind(w.kind)||THROWN_KINDS.has(w.kind);
@@ -138,7 +159,16 @@ export class WeaponView {
    if(e instanceof WorldDownloadError)this.retryEquipAt=performance.now()+WEAPON_DOWNLOAD_RETRY_MS;
   }
  }
- private clearHeld(){this.held?.dispose();this.held=undefined;this.heldPivot?.removeFromParent();this.heldPivot=undefined;}
+ private clearHeld(){this.weapons.clearGunFlash();this.held?.dispose();this.held=undefined;this.heldPivot?.removeFromParent();this.heldPivot=undefined;}
+ private updateFlash(model:ReturnType<typeof modelObject>|undefined,blend:number){
+  if(!model)return;
+  const alpha=gunFlashAlpha(blend);
+  for(const {source,material} of model.materialBindings)if(source.texture.toLowerCase().startsWith('muzzle')){
+   material.visible=alpha>0;
+   material.transparent=true;
+   material.opacity=alpha/255;
+  }
+ }
  private showHeld(w:WeaponDefinition){
   if(!this.visible())return false;
   // PutOnGoggles sets m_DontPlaceInHand while the goggles are worn.
@@ -165,22 +195,27 @@ export class WeaponView {
   const key=this.key(w.id,group,this.heldCombo(w)),twin=!!info&&hasWeaponFlag(info,WEAPON_FLAG.twinPistol);
   const retry=this.retryEquipAt!==undefined&&performance.now()>=this.retryEquipAt&&navigator.onLine!==false;
   if(owner&&(owner!==this.owner||key!==this.equippedKey||twin!==this.twin||retry))void this.equip(w.id);
+  if(!this.weapons.photoCameraEffect)this.cameraRetryAt=0;
+  else if(!this.cameraScope&&!this.cameraLoad&&(!this.cameraRetryAt||performance.now()>=this.cameraRetryAt&&navigator.onLine!==false)){
+   void this.loadCamera().then(assets=>{
+    if(!assets.crosshair)this.cameraRetryAt=performance.now()+WEAPON_DOWNLOAD_RETRY_MS;
+   },error=>{this.cameraRetryAt=error instanceof WorldDownloadError?performance.now()+WEAPON_DOWNLOAD_RETRY_MS:Infinity;});
+  }
   const a=this.current(),crouched=this.weapons.sim.player.crouched,reloading=inventory.reloading,whipping=this.weapons.pistolWhipping;
   const weaponPoseAllowed=owner?.canPlayWeaponPose(this.weapons.sim);
   const reloadClip=a&&(crouched&&a.crouchReloadClip&&info&&hasWeaponFlag(info,WEAPON_FLAG.crouchFire)?a.crouchReloadClip:a.reloadClip);
   owner?.setWeaponReload(weaponPoseAllowed&&reloading&&reloadClip?reloadClip.name.toLowerCase():undefined,reloadClip?this.reloadProgress(reloadClip.duration):0);
   // The PISTOLWHIP transition calls AbortIK so the arm and look chains blend out during the strike.
-  const aimed=weaponPoseAllowed&&!whipping&&!reloading&&(this.weapons.aiming||inventory.cooldown>0)&&upperBodyKind(w.kind);
+  const aimed=weaponPoseAllowed&&!whipping&&!this.weapons.gunObstructed&&(!reloading||this.weapons.gunFiring)&&(this.weapons.aiming||this.weapons.gunFiring||inventory.cooldown>0)&&upperBodyKind(w.kind);
   const armAim=!!weaponPoseAllowed&&!whipping&&!crouched&&!!info&&hasWeaponFlag(info,WEAPON_FLAG.aimWithArm);
   owner?.setWeaponAim(aimed?this.aimDirection?.():undefined,this.twin,armAim,aimed?this.aimTarget?.():undefined);
   const pose=a&&(crouched&&a.crouchClip?a.crouchClip:a.clip);
   // CTaskSimpleUseGun holds the fire clip at weapon.dat's loop start (the crouched row for the crouch clip) while aiming.
   const loopStart=info&&pose?(pose===a?.crouchClip?info.loop2.start:info.loop.start):undefined;
-  const weaponPose=this.weapons.parachute?'para_float':this.weapons.stealthTarget()?'kill_partial':this.weapons.aiming&&!whipping?(pose?.name.toLowerCase()??w.clip?.toLowerCase()):undefined;
-  owner?.setWeaponPose(weaponPoseAllowed?weaponPose:undefined,loopStart);
-  const flash=!whipping&&inventory.cooldown>inventory.interval-.065;
-  if(this.held)for(const b of this.held.materialBindings)if(b.source.texture.toLowerCase().startsWith('muzzle'))b.material.visible=flash&&this.weapons.lastHand==='right';
-  if(this.leftHeld)for(const b of this.leftHeld.materialBindings)if(b.source.texture.toLowerCase().startsWith('muzzle'))b.material.visible=flash&&this.weapons.lastHand==='left';
+  const weaponPose=this.weapons.parachute?'para_float':this.weapons.stealthTarget()?'kill_partial':(this.weapons.aiming||this.weapons.gunFiring)&&!whipping?(pose?.name.toLowerCase()??w.clip?.toLowerCase()):undefined;
+  owner?.setWeaponPose(weaponPoseAllowed&&!this.weapons.gunObstructed?weaponPose:undefined,this.weapons.gunPoseTime??loopStart);
+  this.updateFlash(this.held,whipping?0:this.weapons.gunFlash.right);
+  this.updateFlash(this.leftHeld,whipping?0:this.weapons.gunFlash.left);
   if(this.held)this.held.root.visible=this.showHeld(w);
   this.updateGoggles(owner);if(this.goggles?.object)this.goggles.object.root.visible=this.visible();
   if(this.leftHeld)this.leftHeld.root.visible=this.visible(true);

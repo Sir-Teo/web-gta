@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { Group } from 'three';
+import { PICKUP_SLOTS } from '../src/assets/pickupTypes';
 import { WeaponDrops, deadPedWeaponDrops } from '../src/simulation/WeaponDrops';
 
 const fakeModel = () => ({ geometries: [{ positions: new Float32Array([0, 0, 0]), uvs: [], indices: new Uint32Array([]), materials: [], materialIds: new Uint8Array([]), flags: 0 }], frames: [], atomics: [] }) as any;
@@ -9,6 +10,26 @@ const setup = () => {
   return { drops, added };
 };
 const player = { position: { x: 0, y: 0, z: 0 }, alive: true, onFoot: true };
+
+test('a failed weapon model releases its pickup slot exactly once', async () => {
+  let releases=0;
+  const drops=new WeaponDrops({add:()=>{}},{load:async()=>({})},()=>0,
+    ()=>({slot:0,visible:true,due:true,release:()=>{releases++;}}));
+  expect(await drops.report({x:0,y:0,z:0},22,7)).toBe(false);
+  expect(releases).toBe(1);
+  drops.dispose();
+  expect(releases).toBe(1);
+});
+
+test('a placement exception cannot strand a protected pickup slot',async()=>{
+  let releases=0;
+  const drops=new WeaponDrops({add:()=>{}},{load:async()=>({asset:{model:fakeModel(),textures:[]}})},
+    ()=>{throw new Error('ground unavailable');},()=>({slot:0,visible:true,due:true,release:()=>{releases++;}}));
+  await expect(drops.report(player.position,22,7,true)).rejects.toThrow('ground unavailable');
+  expect(releases).toBe(1);
+  drops.dispose();
+  expect(releases).toBe(1);
+});
 
 test('dropped guns ground themselves, hand over rounds once, then retire', async () => {
   const { drops, added } = setup();
@@ -22,22 +43,23 @@ test('dropped guns ground themselves, hand over rounds once, then retire', async
   expect(drops.snapshot()).toEqual([]);
 });
 
-test('CPed::CreateDeadPedWeaponPickups drops every weapon but fists and the detonator, guns only with ammo, up to twice the street amount', () => {
-  expect(deadPedWeaponDrops([{ type: 22, totalAmmo: 1000 }, { type: 3, totalAmmo: 1000 }])).toEqual([{ weapon: 22, ammo: 60 }, { weapon: 3, ammo: 2 }]);
-  expect(deadPedWeaponDrops([{ type: 31, totalAmmo: 25001 }])).toEqual([{ weapon: 31, ammo: 160 }]);
+test('Android caps death pickups at half the street ammo, rounded down, and skips empty guns', () => {
+  expect(deadPedWeaponDrops([{ type: 22, totalAmmo: 1000 }, { type: 3, totalAmmo: 1000 }])).toEqual([{ weapon: 22, ammo: 15 }, { weapon: 3, ammo: 0 }]);
+  expect(deadPedWeaponDrops([{ type: 31, totalAmmo: 25001 }, { type: 25, totalAmmo: 15 }])).toEqual([{ weapon: 31, ammo: 40 }, { weapon: 25, ammo: 7 }]);
   expect(deadPedWeaponDrops([{ type: 22, totalAmmo: 7 }])).toEqual([{ weapon: 22, ammo: 7 }]);
   // An empty gun stays with the body; a melee weapon drops even with nothing counted.
   expect(deadPedWeaponDrops([{ type: 22, totalAmmo: 0 }, { type: 4, totalAmmo: 0 }, { type: 0, totalAmmo: 0 }, { type: 40, totalAmmo: 1 }])).toEqual([{ weapon: 4, ammo: 0 }]);
 });
 
-test('a same-weapon drop within 5 units takes the ammo instead of a new pickup (CPickups::TryToMerge_WeaponType)', async () => {
+test('same-weapon drops merge strictly below 5.5 units and keep both ammo contributions', async () => {
   const { drops, added } = setup();
-  await Promise.all([drops.report({ x: 0, y: 0, z: 0 }, 22, 60), drops.report({ x: 3, y: 0, z: 0 }, 22, 60)]);
+  await Promise.all([drops.report({ x: 0, y: 0, z: 0 }, 22, 15), drops.report({ x: 5.375, y: 0, z: 0 }, 22, 15)]);
   expect(added).toHaveLength(1);
-  expect(drops.snapshot()).toMatchObject([{ weapon: 22, rounds: 120 }]);
-  await drops.report({ x: 3, y: 0, z: 0 }, 31, 160);
-  await drops.report({ x: 6, y: 0, z: 0 }, 22, 60);
-  expect(drops.snapshot().map(d => [d.weapon, d.rounds])).toEqual([[22, 120], [31, 160], [22, 60]]);
+  expect(drops.snapshot()).toMatchObject([{ weapon: 22, rounds: 30 }]);
+  const { y } = drops.snapshot()[0].position;
+  await drops.report({ x: 3, y, z: 0 }, 31, 40);
+  await drops.report({ x: 5.5, y, z: 0 }, 22, 7);
+  expect(drops.snapshot().map(d => [d.weapon, d.rounds])).toEqual([[22, 30], [31, 40], [22, 7]]);
 });
 
 test('drops stay while the player is away, time out after 20 s, and are taken on foot within √1.8 across and 2 up', async () => {
@@ -56,6 +78,37 @@ test('drops stay while the player is away, time out after 20 s, and are taken on
   drops.step(21, { ...player, position: { x: 500, y: 0, z: 0 } }, () => 'Pistol');
   expect(drops.snapshot()).toEqual([]);
   drops.dispose();
+});
+
+test('a fixed 60 Hz update cannot expire a drop on the exact 20-second deadline',async()=>{
+  const {drops}=setup();
+  const away={...player,onFoot:false};
+  await drops.report({x:0,y:0,z:0},22,7);
+  for(let frame=0;frame<1200;frame++)drops.step(1/60,away,()=>undefined);
+  expect(drops.snapshot()).toHaveLength(1);
+  drops.step(1/60,away,()=>undefined);
+  expect(drops.snapshot()).toEqual([]);
+});
+
+test('without a shared scheduler drops can fill all native slots and never displace persistent gear',async()=>{
+  const {drops}=setup();
+  for(let n=0;n<PICKUP_SLOTS;n++)expect(await drops.report({x:n,y:0,z:0},22,1,true)).toBe(true);
+  expect(await drops.report({x:PICKUP_SLOTS,y:0,z:0},22,1)).toBe(false);
+  drops.step(21,{...player,onFoot:false},()=>undefined);
+  expect(drops.snapshot()).toHaveLength(PICKUP_SLOTS);
+  drops.dispose();
+});
+
+test('merging ammunition leaves the original timed pickup deadline in force',async()=>{
+  const {drops}=setup();
+  const away={...player,onFoot:false};
+  await drops.report({x:0,y:0,z:0},22,7);
+  drops.step(19,away,()=>undefined);
+  await drops.report({x:1,y:0,z:0},22,15,true);
+  drops.step(1,away,()=>undefined);
+  expect(drops.snapshot()).toMatchObject([{weapon:22,rounds:22}]);
+  drops.step(.001,away,()=>undefined);
+  expect(drops.snapshot()).toEqual([]);
 });
 
 test('a script ped whose death weapons persist drops PICKUP_ONCE_FOR_MISSION: no timeout, never merged into, but merged into a timed drop',async()=>{
@@ -81,11 +134,13 @@ test('a placed drop keeps its height and faces -π/2', async () => {
 
 // CWorld::ClearExcitingStuffFromArea's CPickups::RemoveUnnecessaryPickups takes the PICKUP_ONCE_TIMEOUT drops in the
 // sphere; CPickups::PassTime runs their timeouts on (a passed minute is a second), so a long wait clears them.
-test('clearing an area removes the dropped guns in it, and passed time ages them out', async () => {
+test('area clearing spares guns exactly on the radius, and passed time ages them out', async () => {
   const { drops } = setup();
-  await drops.report({ x: 0, y: 0, z: 0 }, 22, 9);await drops.report({ x: 50, y: 0, z: 0 }, 31, 60);
+  await drops.report({ x: 9.875, y: 0, z: 0 }, 22, 9, false, true);
+  await drops.report({ x: 6, y: 8, z: 0 }, 24, 3, false, true);
+  await drops.report({ x: 50, y: 0, z: 0 }, 31, 40);
   drops.removeInSphere({ x: 0, y: 0, z: 0 }, 10);
-  expect(drops.snapshot().map(d => d.weapon)).toEqual([31]);
+  expect(drops.snapshot().map(d => d.weapon)).toEqual([24, 31]);
   drops.passTime(360);drops.step(0, { ...player, position: { x: 0, y: 0, z: 100 } }, () => undefined);
   expect(drops.snapshot()).toEqual([]);
 });

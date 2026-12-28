@@ -3,6 +3,9 @@ import {test,recordScenario} from './recordScenario';
 import {endStoryMission} from './freeRoam';
 import {STAT_CITY_UNLOCKED,STAT_MISSIONS_PASSED,STAT_PROGRESS_MADE} from '../../src/engine/ScmGameState';
 
+const touch=process.env.SWEEP_TOUCH==='1';
+if(touch)test.use({isMobile:true,hasTouch:true,viewport:{width:844,height:390}});
+
 test('DSKOOL City Slicking checks both markers and graduates CJ',async({page},info)=>{
  test.skip(process.env.SWEEP_VERIFY_DSKOOL!=='1','Driving school graduation');
  test.setTimeout(130000);
@@ -10,9 +13,9 @@ test('DSKOOL City Slicking checks both markers and graduates CJ',async({page},in
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
  await endStoryMission(page);
- await recordScenario(page,71,'School introduction and eleven bronze scores staged before launch, final driving test with assisted checkpoint travel');
+ await recordScenario(page,71,'School introduction and '+(touch?'ten':'eleven')+' bronze scores staged before launch, final driving test with assisted checkpoint travel');
  const stats={city:STAT_CITY_UNLOCKED,pass:STAT_MISSIONS_PASSED,progress:STAT_PROGRESS_MADE};
- const before=await page.evaluate(({city,pass,progress})=>{
+ const before=await page.evaluate(({city,pass,progress,touch})=>{
   const r=(window as any).__game.missionForProfiling().runtime;
   const put=(n:number,v:number)=>r.globals.setInt32(n*4,v,true);
   r.game.stats.set(city,3);r.game.currentArea=3;r.world.setPedAreaVisible(1,3);
@@ -20,9 +23,10 @@ test('DSKOOL City Slicking checks both markers and graduates CJ',async({page},in
   // PC 1811236, 1832359 and 1834510–1834708. Stage the earlier
   // lessons before launch, leaving the final score and graduation untouched.
   put(5187,1);put(53,16);
-  for(const score of [107,105,98,96,94,103,91,101,92,102,100])put(score,70);
+  for(const score of [107,105,98,96,94,103,91,101,102,100])put(score,70);
+  put(92,touch?0:70);
   return {passes:r.game.stats.get(pass),progress:r.game.stats.get(progress),final:r.globals.getInt32(97*4,true),graduated:r.globals.getInt32(86*4,true)};
- },stats);
+ },{...stats,touch});
  expect(before).toMatchObject({final:0,graduated:0});
  await page.waitForFunction(()=>{const g=(window as any).__game;return g.sim.player.grounded&&!g.state().terrainHold;});
  await page.evaluate(()=>{(window as any).__game.missionForProfiling().runtime.loadAndLaunchMission(71);});
@@ -33,7 +37,7 @@ test('DSKOOL City Slicking checks both markers and graduates CJ',async({page},in
    const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,w=r.world,i=(n:number)=>r.globals.getInt32(4*n,true);
    const t=r.active.find((a:any)=>a.thread.name==='DSKOOL')?.thread,h=i(198),v=w.pedVehicle(1);
    return {active:!!t,ip:t&&t.ip-t.base,ms:g.gameTimeMs(),area:r.game.currentArea,control:m.playerControl,hold:g.state().terrainHold,fade:g.state().fadeAlpha,
-    h,v,p:w.pedPosition(1),lesson:i(247),running:i(249),marker:i(254),time:i(253),grade:i(271),final:i(97),graduated:i(86),bronze:i(7417),result:i(326),
+    h,v,p:w.pedPosition(1),lesson:i(247),running:i(249),marker:i(254),time:i(253),grade:i(271),final:i(97),graduated:i(86),bronze:i(7417),extra:i(92),touch:r.touchControls,result:i(326),
     pass:r.game.missionPassedKey,passes:r.game.stats.get(pass),progress:r.game.stats.get(progress),fail:m.snapshot().gaveUp,skips:m.snapshot().skipped,faults:g.state().subsystemFaults};
   },stats);
   const phase=[s.ip,s.area,s.control,s.lesson,s.running,s.marker,s.final,s.v,s.result].join(',');
@@ -79,6 +83,6 @@ test('DSKOOL City Slicking checks both markers and graduates CJ',async({page},in
  expect({out,home,score}).toEqual({out:true,home:true,score:true});
  expect(finish.time).toBeGreaterThan(0);
  expect(finish.final).toBeGreaterThanOrEqual(70);
- expect(finish).toMatchObject({active:false,area:3,control:true,graduated:1,bronze:1,pass:'FAR_1',
+ expect(finish).toMatchObject({active:false,area:3,control:true,graduated:1,bronze:1,extra:touch?0:70,touch,pass:'FAR_1',
   passes:before.passes+1,progress:before.progress+1,fail:[],skips:[],faults:[]});
 });

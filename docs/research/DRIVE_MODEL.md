@@ -64,7 +64,9 @@ across the remaining scan. The APK calls the eligibility check at
 0x63ea04 and again at 0x63eab8. The [other PC implementation](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Tasks/TaskTypes/TaskComplexEnterAnyCarAsDriver.cpp#L18-L41)
 omits the second check. The browser follows the APK and matching PC
 code. During a long walk the [any-means task](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Task/TaskGoTo.cpp#L3454-L3486)
-checks just the cached nearest vehicle.
+checks just the cached nearest vehicle. The [vehicle scanner](VEHICLE_SCANS.md)
+uses sector traversal to break distance ties. Both CJ and mission drivers
+continue refreshing their lists while seated.
 
 The [eligibility rules](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Task/TaskCarUtils.cpp#L671-L696) and
 [second reference](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/CarEnterExit.cpp#L788-L859) agree on the main exclusions.
@@ -84,6 +86,14 @@ The [eligibility rules](https://github.com/Almamu/gtasa-pc-matching/blob/7703484
   the centre from half a vehicle length plus 1.5 metres ahead. A vehicle
   or building hit before the candidate blocks the choice. The APK adds
   1.5 at 0x64e200–0x64e214.
+- A locked door does not remove the car from the search at 0x64e01c.
+  After alignment, 0x636cc4–ce0 tests whether a door needs opening. Missing
+  or fully open doors bypass the lock. At 0x6dc944, modes 2, 4, 5 and 7
+  deny both CJ and NPCs. Mode 3 denies only CJ. On refusal the actor tries
+  the handle (task 803), stands briefly (203) and leaves the driver in place.
+  [Door replays](../../tests/browser/driver-selection.spec.ts) include the
+  MUSIC1 instruction range that sets mode 3 and orders an NPC aboard.
+  The unlocked empty-seat path still simplifies door alignment.
 
 ### Occupied cars and driver changes
 
@@ -105,10 +115,13 @@ old traffic controller when the civilian reaches the street. If the
 order is cancelled during the pullout, the civilian still finishes
 getting out. That cancellation policy was tested in the browser.
 
-The browser treats released script cars as world vehicles. The new path
-covers live civilian drivers in ordinary traffic cars. It conservatively
-excludes script-reserved seats, service crews, riders on occupied bikes
-and drivers flagged as immune to being dragged out.
+The browser treats released script cars as world vehicles. For ordinary
+cars it excludes reserved seats, service crews and protected drivers.
+A [ridden bike](PLAYABLE_BIKES.md#taking-a-ridden-bike) can also qualify.
+Giving the civilian a script handle with GET_DRIVER_OF_CAR keeps the
+same driver eligible. A mission driver, a friend, CJ or someone in the
+entrant's group rules the bike out of an automatic search. A named order
+can still target a mission bike. The door selection checks 039E.
 
 ### Failed escort and roaming orders
 
@@ -137,6 +150,76 @@ The APK checks visibility at 0x64b4ec and 0x64b528, loads 2,000 ms at
 skip cleanup. This agrees with PC matching. The [other implementation](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Tasks/TaskTypes/TaskSimpleCreateCarAndGetIn.cpp#L45-L110)
 uses the opposite static condition. The browser waits for collision
 readiness before handing over the vehicle.
+
+### Travelling by any means
+
+The supplied Android 2.11.311 and packaged web scripts each issue
+`TASK_GO_TO_COORD_ANY_MEANS` (0603) 117 times in 17 mission blocks.
+The three instructions with vehicle −2 are WUZI2 patrol steps. The other
+114 use −1. Both values mean no named vehicle. The Android handler
+at 0x42c378–3d8 and 0x42d340–384 also treats a stale vehicle reference as
+absent. Model −1 disables the periodic car creation used by some failed
+driving orders. The command retains the original target and move state.
+
+| Starting situation | First action |
+| --- | --- |
+| Walking without a vehicle | Follow the pedestrian nodes toward the point. |
+| Walking with a named vehicle | Try the driver's seat immediately, without a timed warp. |
+| Driving, or already in the named vehicle | Drive toward the point. |
+| Passenger with no matching named vehicle | Wait for a safe exit, leave and reconsider the trip. |
+
+During a walk the ARM64 code at 0x671b08–3c tests the squared distance
+from the actor's origin in three dimensions. Only **above 2,500 m²**
+can the closest scanned car interrupt the route. A failed attempt returns
+to the walk and remembers that vehicle. At 0x671698–730 successful entry
+starts a style-0 drive with speed −1. Positive existing cruise speed stays
+in effect. At setup (0x63e354–364) and when refilling an empty cruise
+byte (0x63e420–434), ARM64 truncates the speed to an unsigned integer
+and caps it at 255. A negative speed therefore refills zero. The
+[cruise tests](../../tests/script-car-missions.test.ts) cover both limits.
+
+When the driver loses the seat, 0x63d8d8 restarts the drive at the same
+sequence step. A missing vehicle, an overturned automobile or a failed
+return to the original seat allows a full search even near the goal.
+Ordinary completion instead queues a safe exit (0x6716d8–6fc) and a direct
+approach in the original gait with a 0.5 m radius (0x671620–648).
+The [task tests](../../tests/scm-any-means.test.ts) cover both branches,
+including a fall between publishing the seat and the next script tick.
+
+The [street replay](../../tests/browser/script-go-any-means.spec.ts) releases
+a parked SUV while the actor walks, then crosses the 100 m physics boundary
+while braking. A borrowed car keeps its road support through the exit,
+without taking mission ownership. The final walk can use the covered-point
+rule below. [Door approaches](../../tests/car-door-height.test.ts) reject
+cars on other levels before projecting their footprints. In the
+[bike crash replay](../../tests/browser/bike-drive-recovery.spec.ts), a
+parked Greenwood below a raised platform previously deflected a rider
+trying to remount.
+
+[WUZI2](../../tests/browser/wuzi2-walk.spec.ts) exercises the packed −2
+patrol sequence. [Driver selection](../../tests/browser/driver-selection.spec.ts)
+also exercises the named vehicle path with a civilian driver. That case
+uses a staged command. The [CJ](../../tests/browser/player-occupied-bike.spec.ts)
+and [NPC](../../tests/browser/npc-occupied-bike.spec.ts) replays stop a
+traffic PCJ-600 on Grove Street. Both use staged 0603 orders. The NPC
+first passes over a friendly driver, then takes the bike and continues
+toward the destination after the relationship changes.
+
+[Script-directed CJ](../../src/simulation/playerAnyMeans.ts) keeps the
+walking, boarding, driving and exit tasks in one sequence slot. Losing a
+seat releases the drive immediately. The [motorbike replay](../../tests/browser/player-trip-recovery.spec.ts)
+invokes the bike's pull-off path. The autopilot stays off until CJ gets
+up, remounts the same bike and resumes the original drive.
+A passenger can direct a named current car. With no named
+car, CJ gets out first and the driver keeps the wheel. The seven identified
+CJ sites in the supplied scripts are short on-foot moves. The longer
+[driving](../../tests/browser/player-go-any-means.spec.ts) and
+[passenger](../../tests/browser/player-trip-sequence.spec.ts) cases use
+staged commands. On foot, CJ now keeps a route around a parked car across
+frames, including on [short walks](../../tests/browser/player-walk-round-car.spec.ts)
+that never trigger a vehicle search. If a script moves the car to a
+different area mid-walk, CJ drops the detour. Shared-area cars still
+block the path.
 
 ### Walking and retrying
 
@@ -236,9 +319,14 @@ target. The destructor restores these fields at 0x63d658–0x63d674.
 
 The browser now tracks the task on its issuing occupant. Cancelling an
 older task leaves a replacement order intact. A passenger order can
-temporarily control a car with CJ at the wheel. Cancellation hands back
-control unless an explicit vehicle status still holds it. That handoff
-is a browser policy. Its timing has not been compared on a device.
+temporarily control a car with CJ at the wheel. In the
+[handoff tests](../../tests/browser/passenger-coordinate.spec.ts) the
+passenger replaces either a direct drive (05D1) or a trip (0603).
+CJ stays in the seat. Cancelling the passenger's order returns control
+unless an explicit vehicle status still holds it. Android starts the
+exit after normal drive completion (0x67164c–650, 0x6716d8). The web
+controller ends the earlier order when the passenger takes over and
+skips its exit. This arbitration has not been compared on a device.
 
 ### Removing the driver
 
@@ -261,7 +349,7 @@ car. The [passenger tests](../../tests/browser/passenger-coordinate.spec.ts)
 also cover a named car, an unspecified vehicle, the player at the wheel,
 replacement orders and both lock modes.
 
-Automatic searches involving occupied bikes need separate checks. Browser clearance uses collision
+The occupied motorcycle checks use a stopped vehicle. Browser clearance uses collision
 queries and an object box around the driver. Corner routing and vehicle
 settling approximate native physics.
 

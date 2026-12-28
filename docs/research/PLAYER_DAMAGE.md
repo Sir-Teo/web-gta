@@ -2,6 +2,41 @@
 
 Inspected local gta-reversed revision `0076f9017b4aeef7433957ac2bd8b6988e9df166` on September 17, 2026.
 
+## Weapon and attacker history
+
+In the supplied Android 2.11.311 ARM64 build, a fully absorbed hit stores
+armour damage and leaves zero for health (`0x4e5988–9c4`). The calculator
+adds both responses at `0x4e5ad4–e0`. On a positive total it records the
+weapon at `ped+0x93c`. If the attacker exists it also writes the entity at
+`ped+0x940` and registers a reference (`0x4e5b58–78`). The player-specific
+branch rejoins that same code. A zero total leaves both fields alone.
+
+- An attached fire can have a null source (`0x495208`, `0x62d584–d5e8`).
+  Its damage updates the weapon and keeps the previous attacker.
+- The first ground fires from an explosion inherit its creator
+  (`0x6f6678–6d8`, `0x6f6940–984`). Molotov ignition of people and direct
+  flamethrower hits also pass the shooter (`0x6f6d14–20`, `0x6f95c8–e8`).
+  `SetWorldOnFire` starts its coordinate fire with a null source at
+  `0x4d0e0c–1c`. The [fire test](../../tests/npc-bullet-effects.test.ts)
+  removes the thrower, creates another body and checks a further burn on
+  both CJ and the bystander.
+- A fall passes the surface hit (`0x58c3f8–408`). The browser uses an
+  unnamed physical contact for a ground landing. Drowning in
+  `HandlePlayerBreath` passes CJ as both source and victim (`0x5b7a2c–48`).
+- A mounted shooter can get a mission handle after hitting CJ.
+  `HAS_CHAR_BEEN_DAMAGED_BY_CHAR` (`051A`) compares the saved entity with
+  the attacker or their current vehicle (`0x429450–74`). The browser keeps
+  that identity as the shooter gets out and the mission finds them on foot.
+
+[The gang drive-by check](../../tests/browser/ambient-gang-scan.spec.ts)
+uses a staged attack car and live gunfire. It runs the mission commands
+for weapon and attacker after dismount, then clears each independently.
+[The passenger check](../../tests/browser/ambient-seat-damage.spec.ts)
+covers a zero-damage contact between two armour hits and an officer's exit.
+[Unit tests](../../tests/player-last-weapon-damage.test.ts) distinguish
+source-free fire from physical contact and a fatal response below one HP.
+These comparisons use static Android code and browser execution.
+
 ## Verified source branches now used
 
 - `CEventHandler::ComputeVehicleDiedResponse` (0x4BA8B0) sets occupant health directly to zero, then selects a dying or bike knock-off task. `CVehicle::KillPedsInVehicle` (0x6D1C80) dispatches that event to occupants. The browser formerly sent vehicle destruction through `damagePlayer`, which multiplied the amount by 0.4 and let armour absorb it. Cars, aircraft, boats and bikes now invoke `Simulation.vehicleOccupantDied`, bypassing that arithmetic. This does not yet reproduce the native event queue, scorch visuals or death animation tasks; bike destruction triggering itself remains authored.

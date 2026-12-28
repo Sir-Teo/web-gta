@@ -20,8 +20,7 @@ test('a car parked over a fallen ped or CJ keeps them down until it moves; the g
  // Ending INTRO can leave its temporary player safety on; this fixture needs ordinary run-over damage.
  await page.evaluate(()=>{const w=(window as any).__game.missionForProfiling().runtime.world;w.makePlayerSafe(0,false,10000);w.setPlayerControl(0,true);w.setAllVehiclesCanBeDamaged(false);});
  expect(await stuckQuery(page)).toBe(false);
- // CJ: the empty starter car twelve metres behind runs him down. It coasts and brakes on the way, and the hit needs
- // 25 m/s at contact, so it leaves at 36.
+ // Launch the empty starter car at 36 m/s to keep the impact fast through twelve metres of braking.
  await page.evaluate(()=>{const g=(window as any).__game;g.placePlayer(2491,12.6,1668);g.sim.player.health=1000;g.sim.player.armour=0;g.placeCar(2491,13.3,1680,0);});
  await page.waitForTimeout(800);
  await page.evaluate(()=>(window as any).__game.launchCar(36));

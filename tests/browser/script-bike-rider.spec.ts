@@ -47,10 +47,15 @@ for(const knockdown of [false,true])test("Smoke boards his parked BMX on INTRO1'
   },made);
   expect(recovered).toEqual({task:'enterCar',flee:0});
  }
- await expect.poll(()=>page.evaluate(({ped,bike})=>{
-  const m=(window as any).__game.missionForProfiling(),p=m.runtime.world.vehiclePosition(bike);
-  return {seated:m.runtime.world.pedVehicle(ped)===bike,near:Math.hypot(p.x-971.4,p.y+1110.5)<2};
- },made),{timeout:15000}).toEqual({seated:true,near:true});
+ // Read the first seated frame. Polling across the jump-on can miss
+ // the handoff and measure the bicycle coasting down the slope.
+ const arrival=await page.waitForFunction(({ped,bike})=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  if(w.pedVehicle(ped)!==bike||w.vehicleDriver(bike)!==ped)return;
+  const p=w.vehiclePosition(bike);
+  return {distance:Math.hypot(p.x-971.4,p.y+1110.5)};
+ },made,{timeout:15000});
+ expect((await arrival.jsonValue())?.distance).toBeLessThan(2);
 });
 
 /** INTRO1's homies get on their BMXs by TASK_ENTER_CAR_AS_DRIVER and ride them by TASK_CAR_DRIVE_TO_COORD. Resolving
@@ -227,11 +232,26 @@ test('an on-foot companion finds a free bike and resumes an unnamed drive task',
  },actors);
  expect(start.order).toBe(actors.bike);
  expect(start.driver).not.toBe(actors.bike);
- await page.waitForFunction(({actors:{bike,ped},from})=>{
-  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
-  const goal=g.scriptCars().missions.get(m.vehicles.entity(bike))?.goal;
-  return w.pedVehicle(ped)===bike&&goal?.x===from-45&&w.vehiclePosition(bike).x<from-5;
- },{actors,from:start.from},{timeout:25000});
+ try{
+  await page.waitForFunction(({actors:{bike,ped},from})=>{
+   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+   const goal=g.scriptCars().missions.get(m.vehicles.entity(bike))?.goal;
+   return w.pedVehicle(ped)===bike&&goal?.x===from-45&&w.vehiclePosition(bike).x<from-5;
+  },{actors,from:start.from},{timeout:25000});
+ }catch(error){
+  // Distinguish a failed approach, ejection and lost route even when
+  // they all leave a screenshot of the companion standing on foot.
+  const state=await page.evaluate(({bike,ped})=>{
+   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+   const p=m.peds.entity(ped),b=m.vehicles.entity(bike),o=p?.order;
+   return {time:g.gameTimeMs(),order:o?.kind,approach:o?.approach?.point,phase:o?.bikeEntry?.phase,
+    actor:p?.actor?.player.position,down:p?.down,health:m.peds.healthOf(ped),step:m.runners.get(ped)?.step?.kind,
+    task:w.scriptTaskStatus(ped,0x05d1),seat:w.pedVehicle(ped),driver:m.peds.driverOf(bike),
+    bike:b&&!b.disposed?b.snapshot():null,goal:g.scriptCars().missions.get(b)?.goal,faults:g.state().subsystemFaults};
+  },actors).catch(()=>undefined);
+  if(state)await test.info().attach('companion route',{body:JSON.stringify({actors,start,state}),contentType:'application/json'});
+  throw error;
+ }
  expect(await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1))).toBe(actors.player);
 });
 
@@ -251,7 +271,10 @@ for(const occupied of [false,true])test(occupied?'an unnamed drive with no free 
   return b?.body.isEnabled()&&m.peds.entity(ped)?.vehicleScanner?.entities?.includes(b);
  },actors);
  const target=await page.evaluate(({ped,bike,occupied})=>{
-  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  // Smoke's 30 m scan also reaches the parked Greenwood 24 m away.
+  // Clear unrelated cars while the mission BMX is still protected.
+  g.fleet().clearCarsInArea(m.peds.entity(ped).actor.player.position,30);
   w.markVehicleNoLongerNeeded(bike);
   if(occupied)w.warpPedIntoCar(1,bike);
   w.givePedScriptedTask(ped,{kind:'carDriveToCoord',vehicle:-1,x:2501,y:-1673,z:13,speed:10,driveStyle:0,model:-1,drivingStyle:2},0x05d1);

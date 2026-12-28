@@ -6,6 +6,33 @@ the instructor finishes speaking. The next opens The 360. The test waits
 at the menu to check the yard underneath CJ, then presses F and verifies
 the return to interior 3 without graduation credit.
 
+## Touch lessons
+
+The [touch regression](../../tests/browser/school-touch.spec.ts) stages access
+to the driving, bike and boat schools. It browses lessons, starts the vehicle,
+aborts the attempt and backs out without awarding progress. Mobile widgets
+76 and 77 browse, 75 backs out and 78 selects. The driving direction question
+accepts Back and the arrows. Only flight school reverses the arrow mapping.
+
+Boat school briefly restores player control in the menu. Bike school keeps
+the HUD hidden even during a ride. Its preview can wait for an unloaded
+bike at block offset 22098, then resume without reading the pad. A short
+tap stays available until the menu polls it, leaves the picker or the
+500 ms button visibility window closes.
+
+In The 180, the test uses Gas and H-brake to stop short, then taps
+Select on the results screen and confirms a fresh timed attempt.
+The zone and vehicle names stay hidden in school menus so they cannot
+cover the score or the button labels. The navigation hint reads ARROWS
+on touch and keyboard, and D-PAD with a controller.
+
+The driving timer starts at 7 seconds for lesson IDs 5, 12 and 13 and
+13 seconds for IDs 8 and 9 in touch mode. Bike lesson 2 starts at 16.
+Touch mode advances from driving lesson 11 to 14. The script keeps the
+preview and selected lesson in sync when browsing either way. An earlier
+save whose last unlock is 13 can still finish that lesson. Both modes
+use the same save slots.
+
 ## Yard placement
 
 Leaving the interior puts CJ at the scripted foot height of 33.2 m.
@@ -41,8 +68,10 @@ checks the height and both terrain transitions before the defense starts.
 ## Graduation
 
 The separate [final lesson test](../../tests/browser/driving-school-final.spec.ts)
-stages the introduction flag, access to lesson 16 and eleven bronze
-scores before launch. The final score and graduation flags start at zero.
+stages the introduction flag, access to lesson 16 and the earlier bronze
+scores before launch. The desktop test supplies eleven earlier scores.
+The touch test supplies ten and leaves global 92 at zero. The final
+score and graduation flags start at zero.
 The test selects City Slicking, accelerates with W, moves the Super GT
 to the outbound and return markers and stops. The script grades the
 attempt, registers FAR_1, unlocks the first reward car and returns CJ to
@@ -72,6 +101,13 @@ Android 2.11.311 `mainv1.scm`. Android evidence is static.
 | Register FAR_1 and mark graduation | 1834464–1834479 | 1893928–1893943 |
 | Check scores of at least 70 and enable the first reward car | 1834510–1834722 | 1893974–1894168 |
 
-The PC reward branch checks 12 scores. The APK checks 11 and omits the
-counterpart of PC global 92. Both scripts retain a scoring branch for
-lesson 13. The web game keeps the PC sequence.
+The desktop reward branch checks 12 scores. The touch branch follows
+the APK and checks 11, omitting PC global 92. The three reward checks
+use 70, 85 and 100. The [script tests](../../tests/android-mission-orders.test.ts)
+check each tier, repeated visits and the older lesson 13 unlock. The
+browser tests verified graduation and the first reward in both modes.
+
+```sh
+SWEEP_VERIFY_DSKOOL=1 SWEEP_TOUCH=1 npx playwright test driving-school-final.spec.ts --workers=1
+SWEEP_VERIFY_DSKOOL=1 SWEEP_TOUCH=0 npx playwright test driving-school-final.spec.ts --workers=1
+```

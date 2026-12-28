@@ -85,12 +85,7 @@ export class Input {
     canvas.addEventListener('touchstart', e => {
       if (e.cancelable) e.preventDefault();
     }, { ...options, passive: false });
-    canvas.addEventListener('mousedown', e => {
-      if(e.button===0){this.drag=true;this.holdPhysical('MouseFire');this.press={at:performance.now(),moved:0,fired:false,scene:this.mouseSkipTarget?.()};}
-      if(e.button===2)this.holdPhysical('MouseAim');
-      if (e.button === 1) { e.preventDefault(); this.beginHold('MouseMiddle', 'physical', false); }
-      canvas.focus();
-    }, options);
+    this.bindMouseSurface(canvas,options.signal,()=>true);
     window.addEventListener('mouseup', e => {
       if(e.button===0){
         this.drag=false;this.buttons.physical.delete('MouseFire');
@@ -114,7 +109,6 @@ export class Input {
         if (this.buttons.physical.delete(code) && !this.down(code)) { this.pressed.delete(code); this.scriptPresses.delete(code); }
       }
     }, options);
-    canvas.addEventListener('auxclick', e => { if (e.button === 1) e.preventDefault(); }, options);
     window.addEventListener('mousemove', e => {
       if (this.press) this.press.moved += Math.abs(e.movementX) + Math.abs(e.movementY);
       // Scripts read CPad's mouse delta even when player/camera control is disabled (POOL2's cue stroke).
@@ -125,9 +119,23 @@ export class Input {
         this.lookX += e.movementX; this.lookY += e.movementY;
       }
     }, options);
-    // Only a vertical turn of the wheel is a weapon step; a sideways scroll (a trackpad, a tilt wheel) is not.
-    canvas.addEventListener('wheel',e=>{e.preventDefault();if(e.deltaY!==0)this.pressed.add(e.deltaY>0?'WheelNext':'WheelPrevious');},{...options,passive:false});
     canvas.addEventListener('contextmenu', e => e.preventDefault(), options);
+  }
+  /** A tablet's touch-look and stick surfaces cover the canvas even while a paired keyboard is in use. */
+  bindMouseSurface(surface:HTMLElement,signal:AbortSignal,active:()=>boolean) {
+    surface.addEventListener('mousedown', e => {
+      if(!active())return;
+      if(e.button===0){this.drag=true;this.holdPhysical('MouseFire');this.press={at:performance.now(),moved:0,fired:false,scene:this.mouseSkipTarget?.()};}
+      if(e.button===2)this.holdPhysical('MouseAim');
+      if(e.button===1){e.preventDefault();this.beginHold('MouseMiddle','physical',false);}
+      this.canvas.focus();
+    },{signal});
+    surface.addEventListener('auxclick',e=>{if(e.button===1&&active())e.preventDefault();},{signal});
+    // Only a vertical wheel turn steps weapons or zooms.
+    surface.addEventListener('wheel',e=>{
+      if(!active())return;
+      e.preventDefault();if(e.deltaY!==0)this.pressed.add(e.deltaY>0?'WheelNext':'WheelPrevious');
+    },{signal,passive:false});
   }
   /** The touch controls' tilt steering, -1 (left) to 1 (right), while it steers a vehicle; undefined otherwise. */
   tilt?: number;
@@ -338,8 +346,10 @@ export class Input {
     // Only a real hold should repeat on the next mission tick in this redraw.
     return this.scriptPresses.has(code) || this.liveHold(code);
   }
-  finishScriptFrame() {
+  finishScriptFrame(unread?:string) {
+    const keep = unread && this.scriptPresses.has(unread);
     this.scriptPresses.clear();
+    if (unread && keep) this.scriptPresses.add(unread);
     this.pressed.delete('SceneSkip');
     this.scriptMouseX=this.scriptMouseY=this.missionMouse.x=this.missionMouse.y=0;
   }

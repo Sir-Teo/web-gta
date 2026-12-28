@@ -36,10 +36,46 @@ test('the dock crane\'s magnet takes a container, lifts it with a car inside and
  const resting=await z();
  // A car in it (STEAL4's offset), then wound up: the container rises with the car.
  const car=await page.evaluate((h:number)=>{const m=(window as any).__game.missionForProfiling(),p=m.runtime.game.objects.at(h).position;return m.vehicles.create(400,{x:p.x+8,y:p.y,z:p.z+1},0);},container);
- await page.waitForFunction((c:number)=>!!(window as any).__game.missionForProfiling().vehicles.entity(c),car,{timeout:60000});
- await w('attachCarToObject',car,container,0,0,-.8,0,0,180);
+ await page.waitForFunction(({car,container})=>{
+  const g=(window as any).__game;
+  return !!g.missionForProfiling().vehicles.entity(car)&&g.scriptObjectViews()?.bodyOf(container)?.isDynamic();
+ },{car,container},{timeout:60000});
+ const motion=await page.evaluate(async({arm,container,car})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,w=r.world,o=r.game.objects;
+  const body=g.scriptObjectViews().bodyOf(container),box=o.at(container);
+  const sample=()=>{
+   // The car's origin is .8 m below the box in the box's own frame.
+   // Read both velocities together, after the rope has constrained the load.
+   const {up,position}=o.matrix(container),p=w.vehiclePosition(car);
+   const dx=-.8*up.x,dy=-.8*up.y,dz=-.8*up.z;
+   const linear=o.getVelocity(container),spin=box.turnSpeed,v=w.getCarSpeedVector(car);
+   const x=50*(spin.y*dz-spin.z*dy),y=50*(spin.z*dx-spin.x*dz),z=50*(spin.x*dy-spin.y*dx);
+   return {offset:Math.hypot(p.x-position.x-dx,p.y-position.y-dy,p.z-position.z-dz),
+    speed:Math.hypot(v.x-linear.x-x,v.y-linear.y-y,v.z-linear.z-z),rotation:Math.hypot(x,y,z)};
+  };
+  // The streamed body's spin still predates this same-tick script write.
+  w.setObjectRotationVelocity(container,.8,.4,.15);
+  w.attachCarToObject(car,container,0,0,-.8,0,0,180);
+  const instant=sample(),start=g.gameTimeMs(),dynamic=body.isEnabled()&&body.isDynamic();
+  w.setRopeHeightForObject(arm,.8);
+  let offset=0,speed=0,last=start;
+  while(last-start<700){
+   await new Promise(requestAnimationFrame);
+   if(last===g.gameTimeMs())continue;
+   last=g.gameTimeMs();
+   const state=sample();
+   offset=Math.max(offset,state.offset);
+   speed=Math.max(speed,state.speed);
+  }
+  return {dynamic,instant,offset,speed,centre:box.centreOfMass};
+ },{arm,container,car});
+ console.log('Crane load motion',JSON.stringify(motion));
+ expect(motion.dynamic).toBe(true);
+ expect(motion.centre??{x:0,y:0,z:0}).toEqual({x:0,y:0,z:0});
+ expect(motion.instant.rotation).toBeGreaterThan(.1);
+ expect(Math.max(motion.instant.offset,motion.offset)).toBeLessThan(.001);
+ expect(Math.max(motion.instant.speed,motion.speed)).toBeLessThan(.001);
  expect(await w('isVehicleAttached',car)).toBe(true);
- await w('setRopeHeightForObject',arm,.8);
  await expect.poll(z,{timeout:20000}).toBeGreaterThan(resting+5);
  const carZ=await page.evaluate((c:number)=>(window as any).__game.missionForProfiling().vehicles.positionOf(c).z,car);
  expect(Math.abs(carZ-(await z()-.8))).toBeLessThan(1.5);

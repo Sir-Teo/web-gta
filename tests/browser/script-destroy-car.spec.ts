@@ -35,7 +35,14 @@ test('a script ped shoots a car to a wreck, and an unarmed one punches another',
   return {car:m.vehicles.create(596,{x:p.x+12,y:-p.z+10,z:-100},0),ped:m.peds.create(4,'MALE01',{x:p.x+6,y:-p.z+3,z:p.y})};
  });
  await page.waitForFunction(({car,ped})=>{const m=(window as any).__game.missionForProfiling();return !!m.vehicles.entity(car)&&!!m.peds.entity(ped);},second,{timeout:60000});
- await page.evaluate(({ped,car})=>(window as any).__game.missionForProfiling().runtime.world.givePedScriptedTask(ped,{kind:'destroyCar',vehicle:car},0x0672),second);
+ await page.evaluate(({ped,car})=>{
+  const {world,game}=(window as any).__game.missionForProfiling().runtime;
+  // Grove Street can still be trading shots after the wreck. Use m_empty.ped so a gunshot
+  // cannot send this unarmed attacker fleeing instead of walking up to punch the second car.
+  world.setPedDecisionMaker(ped,game.decisionMakers.load(0,false));
+  world.setPedProofs(ped,{bullet:true,fire:true,explosion:true,collision:false,melee:true});
+  world.givePedScriptedTask(ped,{kind:'destroyCar',vehicle:car},0x0672);
+ },second);
  const punched=()=>page.evaluate(({ped,car})=>{const m=(window as any).__game.missionForProfiling(),e=m.peds.entity(ped),c=m.vehicles.entity(car);return {melee:e.order?.melee??null,health:c.health};},second);
  expect((await punched()).melee).toBe(true);
  await expect.poll(async()=>(await punched()).health,{timeout:60000}).toBeLessThan(1000);

@@ -54,6 +54,33 @@ test('an explosion throws the pillion with native momentum while preserving the 
   (f.bike as any).knockOffSpot=()=>({x:10,y:21,z:30});
   expect(f.bike.explosionKnockOff()).toBe(true);expect(f.bike.playerPassengerSeat).toBe(0);expect(f.sim.playerCollider.isEnabled()).toBe(true);
   expect(f.bike.throttle).toBe(.7);expect(f.bike.steer).toBe(.2);expect(f.bike.autopilot?.throttle).toBe(.3);
-  expect(f.sim.player.grounded).toBe(false);expect(f.sim.player.verticalSpeed).toBeCloseTo(5*50/70);expect(Math.abs(f.sim.collisionPush.z)).toBeCloseTo(6*50/70);expect(f.sim.exitCarriesSpeed).toBe(true);
+  expect(f.sim.player.grounded).toBe(false);expect(f.sim.player.verticalSpeed).toBeCloseTo(5*50/70);expect(f.sim.player.jumpMomentum.z).toBeCloseTo(6*50/70);expect(f.sim.exitCarriesSpeed).toBe(true);
+  expect(f.sim.collisionPush).toEqual({x:0,z:0});
  }finally{f.dispose();}
+});
+test('an airborne pillion keeps the bike velocity and explosion launch with XYZ drag over 20 steps',()=>{
+ const {sim,bike,body,dispose}=setup();
+ try{
+  bike.setPlayerInAsPassenger(1);
+  body.setLinvel({x:8,y:0,z:0},true);
+  expect(bike.explosionKnockOff()).toBe(true);
+  const {player}=sim;
+  let {x,y,z}=player.position;
+  // Below .3 native speed the launch adds 5 up and 6 back per 70 kg.
+  let vx=8,vy=5*50/70,vz=6*50/70;
+  for(let i=0;i<20;i++){
+   vy-=20/60;
+   const drag=(1-Math.hypot(vx,vy,vz)/(50*175))**(50/60);
+   vx*=drag;vy*=drag;vz*=drag;
+   x+=vx/60;y+=vy/60;z+=vz/60;
+   sim.step(1/60,{x:0,y:0,cameraYaw:0,sprint:false,jump:false});
+  }
+  expect(player.grounded).toBe(false);
+  expect(player.position.x).toBeCloseTo(x,3);
+  expect(player.position.y).toBeCloseTo(y,3);
+  expect(player.position.z).toBeCloseTo(z,3);
+  expect(player.jumpMomentum.x).toBeCloseTo(vx,4);
+  expect(player.jumpMomentum.z).toBeCloseTo(vz,4);
+  expect(player.verticalSpeed).toBeCloseTo(vy,4);
+ }finally{dispose();}
 });

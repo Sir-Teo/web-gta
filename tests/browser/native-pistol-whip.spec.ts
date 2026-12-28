@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stageGroveStreet} from './freeRoam';
 
 // CTaskSimpleUseGun::RequirePistolWhip: firing at a ped within a unit in front swings the gun butt instead of shooting.
 test('firing a pistol at a ped in reach pistol-whips it with GUN_BUTT and spends no round',async({page})=>{
@@ -13,9 +13,13 @@ test('firing a pistol at a ped in reach pistol-whips it with GUN_BUTT and spends
  // Face CJ and the camera one way.
  await page.evaluate(()=>(window as any).__game.turnPlayer(Math.PI));
  const s0=await state(),h=s0.player.heading,at={x:s0.player.position.x+Math.sin(h)*.8,y:s0.player.position.y,z:s0.player.position.z+Math.cos(h)*.8};
- // Street civilians arrive once the popcycle targets and the zone roster exist; the debug ped is one of them.
- await expect.poll(async()=>(await state()).pedestrians.people.some((p:any)=>!p.officer&&p.health>0),{timeout:60000}).toBe(true);
- const id=await page.evaluate(([x,y,z])=>(window as any).__game.placePed(x,y,z),[at.x,at.y,at.z]);expect(id).not.toBeNull();
+ // An armed Grove member can immediately counter with GUN_BUTT, replacing the victim's hit clip in the same frame.
+ let id:number|null=null;
+ await expect.poll(async()=>id=await page.evaluate(({x,y,z})=>{
+  const g=(window as any).__game;
+  const except=g.pedestrians().people.filter((p:any)=>p.weapon||!/^CIV(MALE|FEMALE)$/i.test(p.pedType)).map((p:any)=>p.id);
+  return g.placePed(x,y,z,except);
+ },at),{timeout:60000}).not.toBeNull();
  await page.waitForFunction(id=>{
   const crowd=(window as any).__game.pedestrians();
   return crowd.playerPedScanner.entities.some((ped:any)=>ped?.id===id);
@@ -134,6 +138,8 @@ test.describe('touch aim',()=>{
   await page.goto('/?touch=1');
   await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
   await endStoryMission(page);
+  // The touch picker ranks by angle, so a distant passer-by can win the lock before the swing.
+  await stageGroveStreet(page);
   const id=await page.evaluate(()=>{
    const g=(window as any).__game,m=g.missionForProfiling();
    m.runtime.world.givePedWeapon(1,22,34);

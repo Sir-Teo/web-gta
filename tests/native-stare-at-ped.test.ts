@@ -1,4 +1,5 @@
 import {expect,test} from 'vitest';
+import {pedTypeInfo} from '../src/ped/nativeAcquaintance';
 import {GANG_TALK_CLIPS,STARE_RADIUS,gangAbuseContext,stareInRange,stareStandSeconds,stareTalkClip,stareTimeoutSeconds,stepStare,type StareState} from '../src/ped/nativeStareAtPed';
 
 test('the party stares at whoever comes within eight units of its leader',()=>{
@@ -35,9 +36,8 @@ test('a gang talk clip plays one frame in a hundred, only with the leader near a
 });
 test('DoGangAbuseSpeech: a gangster abuses the player and other gangs, and says nothing to anyone else',()=>{
  expect(gangAbuseContext({talkerIsGangster:true,targetIsPlayer:true})).toBe('abuse_gang_families');
- expect(gangAbuseContext({talkerIsGangster:true,targetIsPlayer:false,targetGang:1})).toBe('abuse_gang_ballas');
- expect(gangAbuseContext({talkerIsGangster:true,targetIsPlayer:false,targetGang:7})).toBe('abuse_triad');
+ const lines=Array.from({length:10},(_,i)=>gangAbuseContext({talkerIsGangster:true,targetIsPlayer:false,targetGang:pedTypeInfo({scriptPedType:7+i}).gang}));
+ expect(lines).toEqual(['abuse_gang_ballas','abuse_gang_families',undefined,'abuse_rifa','abuse_da_nang','abuse_mafia','abuse_triad','abuse_gang_vla',undefined,undefined]);
  expect(gangAbuseContext({talkerIsGangster:false,targetIsPlayer:true})).toBeUndefined();
  expect(gangAbuseContext({talkerIsGangster:true,targetIsPlayer:false})).toBeUndefined();
- expect(gangAbuseContext({talkerIsGangster:true,targetIsPlayer:false,targetGang:3})).toBeUndefined();
 });

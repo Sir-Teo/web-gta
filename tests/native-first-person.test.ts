@@ -1,14 +1,65 @@
 import {readFileSync} from 'node:fs';
 import {expect,test} from 'vitest';
 import {readWeaponData,nativeWeaponInfo} from '../src/weapons/weaponData';
-import {FirstPersonZoom,firstPersonAlphaRange,firstPersonMode,firstPersonSourceOffset,limitAttachedAim,wellBufferMe} from '../src/weapons/nativeFirstPerson';
+import {FirstPersonZoom,firstPersonAlphaRange,firstPersonHitWithinRange,firstPersonMode,firstPersonSourceOffset,hasZoom,limitAttachedAim,scopeCanDuck,wellBufferMe} from '../src/weapons/nativeFirstPerson';
 
 const data=readWeaponData(new TextDecoder('windows-1252').decode(readFileSync('public/play/world/files/data/weapon.dat')));
 const mode=(type:number)=>firstPersonMode(type,nativeWeaponInfo(data,type,1));
 
 test('weapon.dat flags the sniper rifle, both rocket launchers and the camera as first-person weapons',()=>{
  expect([34,35,36,43].map(mode)).toEqual(['sniper','rocket','rocketHs','camera']);
- for(const type of [22,24,25,29,30,31,33,37,38,41])expect(mode(type)).toBeUndefined();
+ for(const type of [22,24,25,29,30,31,37,38,41])expect(mode(type)).toBeUndefined();
+});
+
+test.each([34,43])('touch stands up only once the weapon %i view is active',type=>{
+ const info=nativeWeaponInfo(data,type)!;
+ expect(scopeCanDuck(info,undefined,true)).toBe(true);
+ expect(scopeCanDuck(info,mode(type),true)).toBe(false);
+ expect(scopeCanDuck(info,mode(type),false)).toBe(true);
+ expect(scopeCanDuck(info,undefined,false)).toBe(true);
+});
+
+test.each([true,false])('country rifle permits crouching and both launchers refuse it (touch %s)',touch=>{
+ for(const type of [33,35,36]){
+  const info=nativeWeaponInfo(data,type)!;
+  expect(scopeCanDuck(info,undefined,touch)).toBe(type===33);
+  expect(scopeCanDuck(info,mode(type),touch)).toBe(type===33);
+ }
+});
+
+test('Android selects the fixed M16 view for the country rifle despite its missing first-person flag',()=>{
+ const row=nativeWeaponInfo(data,33,1)!;
+ expect(row.flags).toBe(0xa008);
+ const rifle=firstPersonMode(33,row)!;
+ expect(rifle).toBe('m16');
+ expect(firstPersonMode(31,row)).toBeUndefined();
+ expect(hasZoom(rifle)).toBe(false);
+ const zoom=new FirstPersonZoom();
+ expect(zoom.update('sniper',1,1)).toBeLessThan(70);
+ expect(zoom.update(rifle,1,1,1,2)).toBe(70);
+ expect(zoom.target).toBe(70);
+ expect(firstPersonSourceOffset(rifle,false)).toEqual({up:.1,forward:-.3,right:0});
+ expect(firstPersonSourceOffset(rifle,true)).toEqual({up:.1,forward:-.5,right:-.18});
+});
+
+test('country rifle checks horizontal distance inclusively after the first-person ray hits',()=>{
+ const source={x:12,y:3,z:-9},point={x:72,y:153,z:-89};
+ const rifle=mode(33),range=nativeWeaponInfo(data,33,1)!.weaponRange;
+ expect(firstPersonHitWithinRange(rifle,range,source,point,false)).toBe(true);
+ expect(firstPersonHitWithinRange(rifle,range,source,{...point,z:-89.01},false)).toBe(false);
+ // At 100 the next representable single-precision coordinate is 100 + 2^-17.
+ const origin={x:0,y:0,z:0};
+ expect(firstPersonHitWithinRange(rifle,range,origin,{...origin,x:100+2**-19},false)).toBe(true);
+ expect(firstPersonHitWithinRange(rifle,range,origin,{...origin,x:100+2**-17},false)).toBe(false);
+});
+
+test('non-bike targets in vehicles and all mounted gun targets retain triple range',()=>{
+ const source={x:-180,y:3,z:12},point={x:0,y:3,z:252};
+ expect(firstPersonHitWithinRange('m16',100,source,point,false)).toBe(false);
+ for(const [camera,vehicle] of [['m16',true],['heliCannon',false],['heliCannon',true]] as const){
+  expect(firstPersonHitWithinRange(camera,100,source,point,vehicle)).toBe(true);
+  expect(firstPersonHitWithinRange(camera,100,source,{...point,x:.01},vehicle)).toBe(false);
+ }
 });
 
 test('WellBufferMe accelerates toward the target speed and never overshoots it',()=>{

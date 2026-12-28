@@ -111,8 +111,13 @@ for(const exiting of [false,true]){
  test(`the tutorial rider cannot ${exiting?'finish':'start'} a dismount while dying`,async({page})=>{
   await boardTutorialBike(page);
   if(exiting){
+   // Jump-on propels the BMX. A manual tap while still coasting can
+   // be refused (CanPedStepOutCar, 0x6dca3c), so brake before the tap.
+   await page.keyboard.down('Space');
+   await page.waitForFunction(()=>(window as any).__game.fleet().occupiedBike?.canStepOut());
    await page.keyboard.press('KeyF');
    await page.waitForFunction(()=>(window as any).__game.bikeMount().active);
+   await page.keyboard.up('Space');
   }
   const start=await page.evaluate(()=>{const g=(window as any).__game;g.sim.killPlayer();return g.gameTimeMs();});
   if(!exiting)await page.keyboard.press('KeyF',{delay:100});

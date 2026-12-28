@@ -1,18 +1,32 @@
+import {recordPedestrianHit,type PedestrianHit,type PedestrianRecord} from './vehiclePedContact';
+import {PED_MASS} from '../combat/nativeCarPedHit';
+import type {NativeCollisionSource} from './nativeCollision';
 import {DrivableVehicle} from './VehiclePool';
 import {setVehicleRenderRange} from './vehicleVisibility';
 import {applyScriptVehicleForce,type ScriptVehicleForceBasis} from './nativeScriptVehicleForce';
 import {aircraftGunDummy,planeGunPosition} from './nativePlaneGunPosition';
+import {nativeRotorDisk,type NativeRotorDisk,type RotorDisk} from './nativeRotorDisk';
+import type {RotorContact} from './nativeRotorContacts';
+import {respondToRotorContact} from './nativeRotorResponse';
+import type {AircraftImpactFrame} from './AircraftImpactFrame';
+import {strongestAircraftFrameImpact,type AircraftDamageRecord,type AircraftImpactMotion} from './nativeAircraftImpact';
+import {resolveVehicleProps,type VehicleProp,type PropMotion} from './vehiclePropContacts';
+import {componentVelocityAt} from './movingContact';
+import {collisionHealthLoss} from './nativeCarDamage';
+import type {Vec3} from '../core/math';
 import {NativeClumpAlpha} from './nativeClumpAlpha';
+import {NativePoliceHeliAim} from './nativePoliceHeliAim';
+import {policeSearchlight,type PoliceSearchlight} from './policeHeli';
 import {vehicleDestroyed} from './vehicleDestroyed';
 import {bindClumpAlpha} from '../render/nativeClumpAlpha';
-import {NativeMovingComponent,movingComponentSpec,movingComponentPivot,movingComponentCollision,applyMovingCollisionShapes} from './nativeMovingComponent';
+import {NativeMovingComponent,movingComponentSpeed,movingComponentSpec,movingComponentPivot,movingComponentCollision,applyMovingCollisionShapes} from './nativeMovingComponent';
 import {bindNativeCarDirt} from '../render/nativeCarDirt';
 import {NativeCarReflection} from '../assets/nativeCarEnvMap';
 import {randomSeed} from './nativeVehicleLights';
 import {PED_ORIGIN_HEIGHT} from './nativeSwim';
 import {bindNativeCarPaint,type NativeCarColors} from '../render/nativeCarPaint';
 import RAPIER from '@dimforge/rapier3d-compat';
-import {syncFrozenVehicle} from './nativeFrozenVehicle';
+import {carriedByRecording,syncFrozenVehicle,vehicleAngularVelocity,vehicleLinearVelocity} from './nativeFrozenVehicle';
 import {usesRecordingMotion} from './recordingBody';
 import {CAR_DOOR_FRAMES,maximumPassengersFromDoors} from './nativeVehiclePassengers';
 import {MODEL_FLAG} from './nativeDoor';
@@ -23,8 +37,8 @@ import {modelObject} from '../assets/ModelObjects';
 import {nativePhysicalAmbientState,setNativePhysicalLighting} from '../assets/nativeMaterial';
 import {DEFAULT_COLLISION_LIGHT} from '../assets/collisionLighting';
 import type {NativePointLights} from '../world/nativePointLights';
-import {installNativeVehicleBody} from './nativeVehicleBody';
-import {CAR_MESH_SOLVER_GROUPS,PED_SOLVER_GROUPS,SCRIPT_OBJECT_SOLVER_GROUPS,SCRIPT_OBJECT_MESH_SOLVER_GROUPS} from './solverGroups';
+import {installNativeVehicleBody,isVehicleCollisionPart} from './nativeVehicleBody';
+import {CAR_SOLVER_GROUPS,vehicleSolverGroups,PED_SOLVER_GROUPS,SCRIPT_OBJECT_SOLVER_GROUPS,SCRIPT_OBJECT_MESH_SOLVER_GROUPS} from './solverGroups';
 import {aircraftBaseOffset,aircraftSuspensionProbes} from './nativeAircraftBase';
 import {nativeWheelContactBrightness} from './nativeCarContactLighting';
 import {nativeContactLightMultiplier} from './nativeContactLighting';
@@ -32,12 +46,15 @@ import {prepareHandling} from './nativeHandling';
 import {interpolateVehiclePose} from '../render/vehiclePose';
 import {FLIGHT_MODEL,applyGravityAndAirResistance,heightAboveCeiling as nativeHeightAboveCeiling,planeFlyingControl,smoothPlaneInput,stepPropSpeed,HELI_FLIGHT_MODEL,HELI_ROTOR_FLY,HELI_ROTOR_FULL,HYDRA_NOZZLE_MAX,HYDRA_NOZZLE_RATE,HYDRA_VTOL_NOZZLE,heliFlyingControl,heliHoverInputs,hydraThrustAxis,stepHeliRotor,type FlyingBody,type NativeVec as NV,type PlaneControls} from './nativeFlyingControl';
 import {requireAsset} from '../assets/binary';
-import {MISSION_HELI_ATTACK_PLAYER,MISSION_HELI_ATTACK_PLAYER_FLY_AWAY,MISSION_HELI_CRASH_AND_BURN,MISSION_HELI_FLYTOCOORS,MISSION_HELI_FLY_AWAY_FROM_PLAYER,MISSION_HELI_FOLLOW_ENTITY,MISSION_HELI_KEEP_ENTITY_IN_VIEW,MISSION_HELI_POLICE_BEHAVIOUR,MISSION_HELI_LAND,MISSION_HELI_LAND_TOUCHING_DOWN,heliCrashYaw,heliForcedOrientation,heliProbeDue,newHeliAI,steerAIHeliAsPoliceHeli,steerAIHeliToAttackPlayer,steerAIHeliFlyingAwayFromPlayer,steerAIHeliToCrashAndBurn,steerAIHeliToFollowEntity,steerAIHeliToKeepEntityInView,steerAIHeliToLand,steerAIHeliTowardsTargetCoors,type HeliAI,type HeliPilot} from './nativeHeliAI';
-import {blastBombTimerMs,refusesCollisionDamage,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,vehicleRefusesWeaponDamage,type VehicleDamager} from './carDamageHost';
+import {flyAIHeliInCertainDirection,MISSION_HELI_FLYINDIRECTION,MISSION_HELI_ATTACK_PLAYER,MISSION_HELI_ATTACK_PLAYER_FLY_AWAY,MISSION_HELI_CRASH_AND_BURN,MISSION_HELI_FLYTOCOORS,MISSION_HELI_FLY_AWAY_FROM_PLAYER,MISSION_HELI_FOLLOW_ENTITY,MISSION_HELI_KEEP_ENTITY_IN_VIEW,MISSION_HELI_POLICE_BEHAVIOUR,MISSION_HELI_NEWS_BEHAVIOUR,MISSION_HELI_LAND,MISSION_HELI_LAND_TOUCHING_DOWN,configureResponseHeli,heliCrashYaw,heliForcedOrientation,heliProbeDue,newHeliAI,steerAIHeliAsPoliceHeli,steerAIHeliToAttackPlayer,steerAIHeliFlyingAwayFromPlayer,steerAIHeliToCrashAndBurn,steerAIHeliToFollowEntity,steerAIHeliToKeepEntityInView,steerAIHeliToLand,steerAIHeliTowardsTargetCoors,type HeliAI,type HeliPilot} from './nativeHeliAI';
+import {blastBombTimerMs,carDamageHost,refusesCollisionDamage,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,vehicleRefusesWeaponDamage,type VehicleDamager} from './carDamageHost';
 import type {PhysicalProofs} from '../combat/nativePhysicalProofs';
 import {stepBombTimer} from '../vehicle/nativeCarBomb';
+import {controlsOffSpeedScale} from './nativeQuadSteer';
 import {stepPlaneWheelRoll,type PlaneWheelRoll} from './planeWheelRoll';
-import {MISSION_PLANE_ATTACK_PLAYER,MISSION_PLANE_ATTACK_PLAYER_POLICE,MISSION_PLANE_DOG_FIGHT_PLAYER,MISSION_PLANE_FLYINDIRECTION,MISSION_PLANE_FLYTOCOORS,MISSION_PLANE_FOLLOW_ENTITY,atanOfXY,newPlaneAI,planeSearchDue,steerAIPlane,type PlaneAI,type PlanePilot} from './nativePlaneAI';
+import {stepPlaneRest,type PlaneRestState} from './nativePlaneRest';
+import {nativePlaneCollisionDamage} from './nativePlaneCollisionDamage';
+import {MISSION_PLANE_CRASH_AND_BURN,MISSION_PLANE_ATTACK_PLAYER,MISSION_PLANE_ATTACK_PLAYER_POLICE,MISSION_PLANE_DOG_FIGHT_PLAYER,MISSION_PLANE_FLYINDIRECTION,MISSION_PLANE_FLYTOCOORS,MISSION_PLANE_FOLLOW_ENTITY,atanOfXY,newPlaneAI,planeSearchDue,steerAIPlane,type PlaneAI,type PlanePilot} from './nativePlaneAI';
 import {applyNativeBuoyancy,nativeBuoyancySplashEdges,nativeSplashParticles,type NativeBuoyancyBody,type NativeVec} from './nativeBuoyancy';
 import type {NativeAnimation} from '../assets/ifp';
 import {vehicleAnimation,VEHICLE_ANIM,type VehicleAnimGroupData} from '../assets/vehicleAnimGroups';
@@ -76,6 +93,8 @@ export function advancePlaneEntry(entry:PlaneEntry,dt:number){
  }
 }
 type Assets=Awaited<ReturnType<Awaited<ReturnType<typeof openStaticWorldVehicles>>['load']>>;
+// CHeli::ProcessFlyingCarStuff (0x6c8cec): 0x3c75c290, one float above .015.
+const BLADE_CONTACT_SPEED=Math.fround(HELI_ROTOR_FLY*Math.fround(.1));
 export type AircraftWheelLight=(hit:RAPIER.RayColliderIntersection,wheel:number)=>number|undefined;
 const aircraftWheelGround=(collider:RAPIER.Collider)=>collider.solverGroups()!==PED_SOLVER_GROUPS;
 // Solid scripted platforms such as the carrier lifts are kinematic. A
@@ -120,10 +139,13 @@ export class WorldPlane extends DrivableVehicle {
  /** Set by a BlowUpCar the flight step reached (the water dive) until afterStep hands the explosion on. */
  private pendingExplosion=false;
  /** EXPLOSION_ROCKET at the aircraft: a burning aircraft nobody flies goes off like this 1.2% of frames. */
- onBurnExplosion?:(position:{x:number;y:number;z:number})=>void;
+ onBurnExplosion?:(position:{x:number;y:number;z:number},byPlayer:boolean)=>void;
+ /** +0xb58 supplies the fire's creator. A delayed weapon blast has its
+  * own reference (+0x668), as does the last weapon hit (+0x698). */
+ private fireByPlayer=false;
  random:()=>number=Math.random;
  /** Below 250 health and not sinking: on fire. */
- get burning(){return this.health>0&&this.health<250&&!this.drowning;}
+ get burning(){return (this.health>0||this.crashing)&&this.health<250&&!this.drowning;}
  get helicopter(){return this.assets.vehicle.type==='heli';}
  /** GetPlaneNumGuns for the flyable models: the Hunter, Seasparrow, Rustler and Hydra carry guns. */
  get armed(){return [425,447,464,476,520].includes(this.modelId);}
@@ -136,15 +158,17 @@ export class WorldPlane extends DrivableVehicle {
  ordnancePosition():[number,number,number]{return this.modelId===425?[2.17,1,-.8]:[3.7,.98,-1.02];}
  canBeDamaged=true;onlyDamagedByPlayer=false;proofs?:PhysicalProofs;
  lastWeaponDamage=-1;lastDamagedBy?:VehicleDamager;
- /** Damage, returning true when it destroys the aircraft. With a weapon it is CVehicle::InflictDamage's:
+ /** True on an actual wreck or when a lethal blast arms the bomb timer.
+  * Aircraft entering missions 57 or 58 are still in flight. With a weapon it is CVehicle::InflictDamage's:
   * - the player's own aircraft refuses blasts, rounds and the molotov once burning under 250, and otherwise takes
   *   playerVehicleDamage's share;
   * - more than 10 of the player's harm counts toward property damage;
   * - aircraftWeaponDamageScale applies;
   * - a blast (WEAPON_EXPLOSION) that destroys the aircraft leaves it on the bomb timer.
-  * Without a weapon (a crash, the burn-out, the water) it is taken as given, and the aircraft goes up at once. */
+  * Without a weapon (impact, burn-out, water, pilot hit) this is a direct BlowUpCar request. */
  damage(amount:number,weapon?:number,byPlayer?:boolean,by?:VehicleDamager|null){
-  if(this.wrecked||this.health<=0||this.canBeDamaged===false)return false;
+  if(this.wrecked||this.canBeDamaged===false)return false;
+  if(this.health<=0)return weapon===undefined&&(this.crashing||this.bombTimerMs>0)&&this.destroyed(byPlayer??this.explosionByPlayer);
   if(weapon!==undefined){
    if(vehicleRefusesWeaponDamage(this,weapon,byPlayer))return false;
    recordVehicleDamage(this,weapon,byPlayer,by);
@@ -152,9 +176,14 @@ export class WorldPlane extends DrivableVehicle {
    notePlayerVehicleHarm(amount,byPlayer);
    amount*=aircraftWeaponDamageScale(this.modelId,weapon);
   }
+  const prior=this.health;
   this.health=Math.max(0,this.health-amount);
+  // InflictDamage (0x6db768, 0x6db95c–998) stores the fire source only
+  // on a nonlethal weapon hit that crosses below 250.
+  if(weapon!==undefined&&prior>=250&&this.health>0&&this.health<250)this.fireByPlayer=byPlayer===true;
   if(this.health>0)return false;
-  if(weapon===51){this.bombTimerMs=blastBombTimerMs();this.bombDetonatedByPlayer=byPlayer===true;}else this.destroyed(byPlayer===true);
+  if(weapon!==51)return this.destroyed(byPlayer===true);
+  this.bombTimerMs=blastBombTimerMs();this.bombDetonatedByPlayer=byPlayer===true;
   return true;
  }
  /** m_wBombTimer (ms): a blast's victim blows up when ProcessDelayedExplosion (CAutomobile::ProcessControl, which
@@ -164,9 +193,33 @@ export class WorldPlane extends DrivableVehicle {
   * not a wreck; IS_CAR_DEAD reads status/drowning rather than health (iOS 0x1001d0f48). */
  private wreckedStatus=false;
  get wrecked(){return this.wreckedStatus===true;}
+ /** Zero health alone can be a pending blast. Missions 57 and 58 start the descent. */
+ private get crashMission(){return this.heliPilot?.mission===MISSION_HELI_CRASH_AND_BURN||this.planePilot?.mission===MISSION_PLANE_CRASH_AND_BURN;}
+ get crashing(){return this.health<=0&&!this.wrecked&&this.crashMission;}
+ /** CHeli::TestSniperCollision, Android +0xac8. */
+ rotationBalance=0;
  /** BlowUpCar's end for the aircraft: the engine stops and the player aboard dies with it. */
  private destroyed(byPlayer=false){
   if(this.wrecked||this.canBeDamaged===false)return false;
+  // Android CHeli::BlowUpCar (0x6cab14–4c, 0x6caeb8–c4). A first hit
+  // starts crash steering. Crew, stats, news eligibility and the explosion
+  // wait for the next BlowUpCar, usually at impact.
+  if(this.helicopter&&!this.occupied&&!this.rcHeli&&this.heliPilot?.mission!==MISSION_HELI_CRASH_AND_BURN){
+   this.health=0;this.explosionByPlayer=byPlayer;
+   this.aiPilot()!.mission=MISSION_HELI_CRASH_AND_BURN;
+   // An abandoned response aircraft still enters mission 58, but it has
+   // no pilot to steer it or power up the rotor again.
+   if(this.responsePilotDisplaced)this.autopilot=undefined;
+   return false;
+  }
+  // CPlane::BlowUpCar (Android 0x6d0a74–90, 0x6d0ea8–b4) defers
+  // destruction for any status except 0, even with CJ still aboard.
+  // An RC Baron or a second hit during mission 57 wrecks immediately.
+  if(!this.helicopter&&this.scriptStatus!==0&&this.modelId!==464&&this.planePilot?.mission!==MISSION_PLANE_CRASH_AND_BURN){
+   this.health=0;this.explosionByPlayer=byPlayer;
+   this.aiPlanePilot()!.mission=MISSION_PLANE_CRASH_AND_BURN;
+   return false;
+  }
   this.explosionByPlayer=byPlayer;this.wreckedStatus=true;this.engineRunning=false;this.health=0;this.bombTimerMs=0;this.throttle=0;
   vehicleDestroyed.report?.('aircraft',this);
   if(this.playersVehicle){this.occupied=false;this.playerPassengerSeat=0;this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);this.sim.vehicleOccupantDied();}
@@ -177,25 +230,147 @@ export class WorldPlane extends DrivableVehicle {
  heavy=false;
  /** vehicleFlags.bHeliMinimumTilt (SET_HELI_STABILISER), read by both heli flight branches. */
  heliMinimumTilt=false;
- /** CHeli::m_fHeliRotorSpeed, 0 to 0.22: the dust, the water gates and the rotor sound read it. */
+ /** CHeli::m_fHeliRotorSpeed, nominally 0 to 0.22: dust, water, blade contact and sound read it. */
  rotorSpeed=0;
+ private readonly mainRotor?:NativeRotorDisk;
+ /** Android 0x6c8dc8–8df0 only calls DoBladeCollision for STATUS_PLAYER and
+  * STATUS_PLAYER_REMOTE. Use the physics pose, even between rendered frames. */
+ activeRotorDisk():RotorDisk|undefined{
+  const rotor=this.mainRotor;
+  if(!rotor||!this.controlled||this.wrecked||this.disposed||!(Math.fround(this.rotorSpeed)>BLADE_CONTACT_SPEED)||
+   !this.body.isValid()||!this.body.isEnabled())return;
+  const q=this.body.rotation(),{x,y,z}=rotor.center;
+  const center=new Vector3(x,z,-y).applyQuaternion(q).add(this.body.translation());
+  const normal=new Vector3(0,1,0).applyQuaternion(q);
+  return {center,normal,radius:rotor.radius};
+ }
+ /** Shared damage record for both airframes. Rotor contacts also compete for it. */
+ rotorDamageRecord?:AircraftDamageRecord;
+ private pedestrianImpact?:PedestrianRecord;
+ /** Pedestrian scans run before aircraft control. Keep these contacts out
+  * of the previous frame until ProcessControl has consumed its record. */
+ recordPedestrianImpact(other:RAPIER.Collider,contact:PedestrianHit,heading:number,forwardShift:number){
+  if(!this.wrecked)this.pedestrianImpact=recordPedestrianHit(this.pedestrianImpact,other,contact,other===this.sim.playerCollider,heading,forwardShift);
+ }
+ private chassisCollected=false;
+ rotorTarget?:(collider:RAPIER.Collider)=>{building:boolean;vehicleModel?:number;vehicle?:object};
+ takeLessDamage=false;
+ /** The caller already selected the active rotor for this game frame.
+  * A slow first hit can reverse it without canceling later contacts. */
+ hitRotorSolids(disk:RotorDisk,contacts:readonly RotorContact[],onContact?:(contact:RotorContact,velocity:Vec3)=>void,dt=1/30){
+  if(!contacts.length)return;
+  const before=this.body.linvel();
+  for(const contact of contacts){
+   onContact?.(contact,vehicleLinearVelocity(this.body));
+   const {speed,intensity}=respondToRotorContact(this.body,this.modelId,this.handling.values,disk,contact,this.rotorSpeed,dt);
+   this.rotorSpeed=speed;
+   // SetDamagedPieceRecord (0x4a1040–0x4a10c0) preserves the first tie.
+   if(intensity>(this.rotorDamageRecord?.intensity??0)){
+    const {point,normal,collider}=contact;
+    this.rotorDamageRecord={intensity,point,normal,piece:0,other:collider};
+   }
+  }
+  // afterStep should measure chassis impacts without the blade impulse.
+  this.impactVelocity.add(new Vector3().subVectors(this.body.linvel(),before));
+  this.rotorImpactMotion={move:this.body.linvel(),turn:this.body.angvel()};
+ }
+ collectChassisImpact(frame:AircraftImpactFrame,motion:AircraftImpactMotion){
+  if(this.wrecked)return;
+  this.rotorDamageRecord=strongestAircraftFrameImpact(this.sim.world,this.body,motion,
+   this.handling.values,this.drowning,this.physical.sources,this.rotorDamageRecord,frame);
+  this.chassisCollected=true;
+  this.rotorImpactMotion=undefined;
+ }
+ /** Android CAutomobile::ProcessControl consumes the previous frame's
+  * record at 0x6a7e88, before CPhysical clears it and the blades run again. */
+ private consumeAircraftDamage(){
+  const hit=this.rotorDamageRecord!;
+  this.rotorDamageRecord=undefined;
+  // CPlane still compares a second impact with the destruction threshold
+  // during mission 57, including when the first hit left zero health.
+  if(this.wrecked||this.helicopter&&this.health<=0)return;
+  const collider=hit.other.isValid()?hit.other:undefined,other=collider?.parent();
+  if(refusesCollisionDamage(this,other?.handle,hit.pedestrian?.player))return;
+  const {mass,collisionDamageMultiplier}=this.handling.values;
+  const hitByPlayerVehicle=!hit.pedestrian&&!!other&&other.handle===carDamageHost.playerVehicleBody();
+  if(!this.helicopter){
+   // CPlane::VehicleDamage 0x6cf528 rejects a pedestrian source after record selection.
+   if(hit.pedestrian)return;
+   const result=nativePlaneCollisionDamage({health:this.health,intensity:hit.intensity,mass,collisionDamageMultiplier,
+    playerVehicle:this.playersVehicle,hitByPlayerVehicle,takeLessDamage:this.takeLessDamage});
+   this.health=result.health;
+   if(result.blowUp&&this.destroyed())this.pendingExplosion=true;
+   return;
+  }
+  const target=collider&&!hit.pedestrian?this.rotorTarget?.(collider):undefined,damagerModelId=target?.vehicleModel;
+  // 0x6a475c checks for an upward building contact. A script prop or a
+  // frozen vehicle can be fixed in Rapier and still damage the aircraft.
+  if(target?.building){
+   const up=new Vector3(0,1,0).applyQuaternion(this.body.rotation());
+   if(up.dot(hit.normal)>.6)return;
+  }
+  const shift=hit.pedestrian?.normalShift??0;
+  const adjusted=shift<0?Math.max(0,hit.intensity+PED_MASS*shift):hit.intensity;
+  const intensity=this.occupied?playerVehicleDamage(adjusted):adjusted;
+  // CAutomobile::VehicleDamage (0x6a49d0, 0x6a4b48–6c) records the
+  // damaging vehicle only for impacts above the mass-scaled threshold.
+  if(intensity<=mass/1500*25)return;
+  if(target?.vehicle){this.lastWeaponDamage=49;this.lastDamagedBy={car:target.vehicle};}
+  const loss=collisionHealthLoss({intensity,mass,collisionDamageMultiplier,modelId:this.modelId,damagerModelId,
+   playerVehicle:this.playersVehicle,hitByPlayerVehicle,takeLessDamage:this.takeLessDamage});
+  // VehicleDamage (0x6a513c–0x6a54bc) leaves a lethal crash at one health
+  // for ProcessCarOnFireAndExplode, including RC Raider and Goblin.
+  if(loss>0){
+   const prior=this.health;
+   this.health=loss>=prior&&prior>=1?1:Math.max(0,prior-loss);
+   // CAutomobile::VehicleDamage 0x6a5580–c4 sets the source on ignition.
+   if(prior>=250&&this.health<250){this.fireByPlayer=hitByPlayerVehicle;this.burnTimer=0;}
+  }
+ }
  /** Its audio entity's m_IsHelicopterDisabled (DISABLE_HELI_AUDIO): the helicopter makes no sound while set. */
  heliAudioDisabled=false;
  /** STATUS_PLAYER_REMOTE receives controls without making CJ an occupant. */
  remoteControlled=false;
  get controlled(){return this.occupied||this.remoteControlled;}
+ /** A seat or RC link identifies the player. The status determines whether
+  * the pad or the autopilot supplies flight controls (6cd36c–38c). */
+ private statusOverride?:number;
+ get scriptStatus(){
+  if(this.wrecked)return 5;
+  return this.statusOverride??(this.remoteControlled?8:this.occupied?0:this.helicopter&&this.autopilot?3:4);
+ }
+ set scriptStatus(value:number){this.statusOverride=value&31;}
+ get playerFlightControl(){return this.scriptStatus===0?this.occupied:this.scriptStatus===8&&this.controlled;}
+ controlsDisabled=false;
+ /** SetPedInAsDriver selects physics and starts an intact engine. This
+  * runs on seat assignment, before the pilot model finishes loading. */
+ setScriptDriverPresent(present:boolean){
+  if(this.helicopter||this.controlled||this.disposed||this.wrecked)return;
+  this.scriptStatus=present?3:4;
+  this.engineRunning=present&&!this.engineBroken;
+ }
+ /** CleanUpThisPed (423df4–423e78) sends the released driver out of
+  * town. Unlike a new GOTO order it leaves speed, status and engine alone.
+  * Even a crashing aircraft gets the destination and altitude writes. */
+ releaseScriptPilot(){
+  const pilot=this.helicopter?this.aiPilot()!:this.aiPlanePilot()!;
+  if(pilot.mission!==MISSION_PLANE_CRASH_AND_BURN&&pilot.mission!==MISSION_HELI_CRASH_AND_BURN)
+   pilot.mission=this.helicopter?MISSION_HELI_FLYTOCOORS:MISSION_PLANE_FLYTOCOORS;
+  pilot.destination=[10000,this.helicopter?-10000:10000,1000];
+  pilot.ai.minAltitude=pilot.ai.maxAltitude=1000;
+ }
  gearUp=false;throttle=0;grounded=true;stall=false;airspeed=0;altitude=0;
  /** A player passenger does not own the aircraft's controls, AI or recorded playback. */
  playerPassengerSeat=0;
- get playersVehicle(){return this.occupied||this.playerPassengerSeat>0;}
+ get playersVehicle(){return this.occupied||!!this.playerPassengerSeat;}
  get maximumPassengers(){
   const frames=this.assets.model.frames.map(frame=>frame.name.toLowerCase());
   return maximumPassengersFromDoors({modelId:this.modelId,type:this.assets.vehicle.type,doors:frames.filter(name=>CAR_DOOR_FRAMES.has(name)).length,
    tandemSeats:!!(this.modelFlags&MODEL_FLAG.tandemSeats),rearSeat:frames.includes('ped_backseat')});
  }
  setPlayerInAsPassenger(seat:number){
-  this.playerPassengerSeat=seat;this.claimByPlayer();this.sim.setCrouched(false);this.sim.cameraExcludedBody=this.body;this.sim.playerCollider.setEnabled(false);
-  this.sim.player.moveBlend=0;this.sim.player.speed=0;this.sim.player.jumpMomentum={x:0,z:0};this.afterStep();
+  this.playerPassengerSeat=seat;this.claimByPlayer();this.sim.setCrouched(false);this.sim.seatPlayer(this.body);
+  this.sim.player.moveBlend=0;this.sim.player.speed=0;this.sim.player.jumpMomentum={x:0,z:0};this.syncPlayerPose();
  }
  setPlayerOutAsPassenger(foot:{x:number;y:number;z:number},heading=this.sim.player.heading){
   this.playerPassengerSeat=0;
@@ -219,9 +394,56 @@ export class WorldPlane extends DrivableVehicle {
  private heliClockMs=0;private readonly heliSeed=randomSeed()&0xffff;private readonly crashYaw=heliCrashYaw(Math.random);
  private engineState?:boolean;
  engineBroken=false;
- get engineRunning(){return this.engineState??(this.controlled||!!this.autopilot);}
+ get engineRunning(){return this.engineState??(this.controlled||this.helicopter&&!!this.autopilot);}
  set engineRunning(on:boolean){this.engineState=on;}
- get engineOn(){return this.health>0&&!this.engineBroken&&!this.drowning&&this.engineRunning;}
+ get engineOn(){return (this.health>0||this.crashing)&&!this.engineBroken&&!this.drowning&&this.engineRunning;}
+ /** CPlane::DoPlaneGenerationAndRemoval (Android 0x6d0144–210, 0x6d0324–500).
+  * Heading is measured from native +X. The search altitude is the relative
+  * clearance returned by FindPlaneCreationCoors, not the spawn's world Z. */
+ private generated?:'ambient'|'claimed';
+ ambientFading=false;
+ ambientWanted?:()=>number;
+ ambientSearchlight?:PoliceSearchlight;
+ private ambientHeli?:{heading:number;onApproach?:()=>void;tracking?:NativePoliceHeliAim;velocity?:()=>NV|undefined;noRain?:()=>boolean};
+ get ambientFlight(){return this.generated==='ambient';}
+ get ambientRange(){return !this.ambientFlight?0:this.helicopter?255:this.largeTransport||this.modelId===520?360:150;}
+ private get largeTransport(){return this.modelId===577||this.modelId===592;}
+ set ambientFlight(value:boolean){
+  if(this.ambientFlight===value)return;
+  this.generated=value?'ambient':'claimed';this.ambientFading=false;
+  // Only the two ambient transports have bUsesCollision cleared.
+  if(this.largeTransport)for(const handle of this.physical.sources.keys())this.sim.world.getCollider(handle).setEnabled(!value);
+ }
+ startAmbientFlight(heading:number,altitude:number,target?:()=>NV|undefined,onApproach?:()=>void,velocity?:()=>NV|undefined,noRain?:()=>boolean){
+  this.ambientFlight=true;
+  this.grounded=false;this.startsInAir();
+  this.airspeed=Math.fround(2/3)*50;
+  this.body.setLinvel({x:this.airspeed*Math.cos(heading),y:0,z:-this.airspeed*Math.sin(heading)},true);
+  if(this.helicopter){
+   const pilot=this.aiPilot()!;
+   pilot.mission=target?MISSION_HELI_FOLLOW_ENTITY:MISSION_HELI_FLYINDIRECTION;
+   pilot.target=target;pilot.cruiseSpeed=50;pilot.ai.maxAltitude=pilot.ai.minAltitude=altitude;
+   this.ambientHeli={heading,onApproach,tracking:target?new NativePoliceHeliAim(0):undefined,velocity,noRain};
+   this.rotorSpeed=HELI_ROTOR_FULL;
+  }else{
+   this.scriptStatus=3;this.engineRunning=true;
+   const pilot=this.aiPlanePilot()!;
+   pilot.mission=this.modelId===520?MISSION_PLANE_ATTACK_PLAYER_POLICE:MISSION_PLANE_FLYINDIRECTION;
+   pilot.ai.creationHeading=pilot.ai.heading=pilot.ai.headingPrev=heading;
+   pilot.ai.maxAltitude=pilot.ai.minAltitude=altitude;
+   this.setGear(true);
+  }
+ }
+ protected override claimByPlayer(){
+  // A script claim or a passenger seat can precede CJ taking the controls.
+  this.ambientFlight=false;
+  if(this.generated&&this.occupied){
+   this.generated=undefined;this.ambientWanted=undefined;
+   this.ambientSearchlight=undefined;
+   this.autopilot=this.heliPilot=this.planePilot=this.ambientHeli=undefined;
+  }
+  super.claimByPlayer();
+ }
  /** CAutomobile::TellHeliToGoToCoors (0x6A2390, iOS 0x100440880), which HELI_GOTO_COORDS calls with its arguments as
   * they are: the destination (native), MISSION_HELI_FLYTOCOORS at cruise speed 100, the altitude band (the heli holds
   * the maximum, an absolute height, or the minimum over what lies ahead), and STATUS_PHYSICS. */
@@ -234,8 +456,16 @@ export class WorldPlane extends DrivableVehicle {
   * (missions 57 and 58) keeps to that. */
  tellHeliToFollowEntity(target:()=>NV|undefined,minAltitude:number,police=false){
   const pilot=this.aiPilot();if(!pilot)return;
+  // A new follow command must not startle the previous ambient target.
+  this.ambientHeli=undefined;
   if(pilot.mission!==57&&pilot.mission!==58)pilot.mission=police?MISSION_HELI_POLICE_BEHAVIOUR:MISSION_HELI_FOLLOW_ENTITY;
   pilot.target=target;pilot.ai.minAltitude=minAltitude;pilot.cruiseSpeed=100;
+ }
+ /** GenerateHeli assigns the tracked ped. UpdateHelis can send the same aircraft away. */
+ setResponseHeliMission(mission:40|41|42,target:()=>NV|undefined){
+  const pilot=this.aiPilot();if(!pilot)return;
+  configureResponseHeli(pilot,mission);
+  pilot.target=target;
  }
  /** HELI_LAND_AT_COORDS (iOS 0x1001f5c10): TellHeliToGoToCoors with its arguments, then MISSION_HELI_LAND (the handler's
   * own test for a heli crashing comes after TellHeliToGoToCoors has made the mission 20, so it always lands). */
@@ -266,12 +496,30 @@ export class WorldPlane extends DrivableVehicle {
  /** CTimer's clock for the plane AI's once-a-second search and its time off the ground, ms; it starts well on, as the
   * game's has by the time a script makes a plane. */
  private planeClockMs=60000;
+ private advancePlaneClock(dt:number){
+  const previous=this.planeClockMs;
+  this.planeClockMs+=dt*1000;
+  return previous;
+ }
+ /** 0477 stores the action and its absolute deadline, leaving the mission,
+  * status and engine alone. A later command can replace the pending turn. */
+ setPlaneTempAction(action:number,seconds:number){
+  const pilot=this.aiPlanePilot();if(!pilot)return;
+  const id=action&255,finish=this.planeClockMs+Math.round(seconds*1000);
+  pilot.tempAction=id;pilot.tempActionFinish=finish;
+  const running=()=>!this.disposed&&id!==0&&this.planePilot===pilot&&pilot.tempAction===id&&pilot.tempActionFinish===finish;
+  return {running,cancel:()=>{if(running()){pilot.tempAction=0;pilot.tempActionFinish=undefined;}}};
+ }
  /** CAutomobile::TellPlaneToGoToCoors (iOS 0x100440934), which PLANE_GOTO_COORDS calls with its arguments as they are:
   * MISSION_PLANE_FLYTOCOORS to the destination (native), the fifth as m_minAltitude (the height over the ground ahead)
   * and the greater of the sixth and the destination's height as m_maxAltitude, STATUS_PHYSICS, the engine on. */
  tellPlaneToGoToCoors(x:number,y:number,z:number,minAltitude:number,maxAltitude:number){
   const pilot=this.aiPlanePilot();if(!pilot)return;
-  this.engineRunning=!this.engineBroken;
+  // 04D2 writes the status itself. 070F, 0710 and the two attack
+  // orders keep it, even when the script has left the cockpit empty.
+  this.scriptStatus=3;
+  // 6a5860 sets the raw engine bit. engineOn still checks for damage.
+  this.engineRunning=true;
   pilot.mission=MISSION_PLANE_FLYTOCOORS;pilot.destination=[x,y,z];pilot.target=undefined;pilot.ai.minAltitude=minAltitude;pilot.ai.maxAltitude=Math.max(maxAltitude,z);
  }
  /** PLANE_FLY_IN_DIRECTION (iOS 0x1001f65f8): MISSION_PLANE_FLYINDIRECTION unless it is crashing, the heading (degrees from
@@ -313,9 +561,22 @@ export class WorldPlane extends DrivableVehicle {
  }
  /** CCarCtrl::SteerAICarWithPhysics for an AI plane's mission: its four controls for this step, as the autopilot's, and
   * its gear up once it is flying. */
- private steerAIPlane(dt:number){
-  const pilot=this.planePilot;if(!pilot||this.controlled||this.health<=0)return;
-  const previous=this.planeClockMs;this.planeClockMs+=dt*1000;
+ private steerAIPlane(dt:number,previous=this.advancePlaneClock(dt)){
+  this.wheelSteer=undefined;
+  if(this.scriptStatus!==3||this.health<=0&&!this.crashing)return;
+  const pilot=this.planePilot;
+  // CASINO2's handbrake right (3d4378) bypasses flight AI through the
+  // first tick past its deadline. Mission 0 (3d456c) then holds straight.
+  // Both change the wheels and leave the plane's four flight axes latched.
+  if(pilot?.tempAction===5){
+   this.wheelSteer=-1;
+   if(pilot.tempActionFinish!==undefined&&this.planeClockMs>pilot.tempActionFinish){
+    pilot.tempAction=0;pilot.tempActionFinish=undefined;
+   }
+   return;
+  }
+  if(!pilot?.mission&&!pilot?.tempAction){this.wheelSteer=0;return;}
+  if(!pilot)return;
   const b=this.flyingBody(),world=this.sim.world,port=(v:NV)=>({x:v[0],y:v[2],z:-v[1]});
   const lineOfSight=(from:NV,to:NV):NV|undefined=>{
    const a=port(from),c=port(to),d={x:c.x-a.x,y:c.y-a.y,z:c.z-a.z},l=Math.hypot(d.x,d.y,d.z);if(l<1e-6)return undefined;
@@ -326,6 +587,11 @@ export class WorldPlane extends DrivableVehicle {
   // CCarCtrl::GetAIPlaneToAttackPlayer and GetAIPlaneToDoDogFight predict
   // one second ahead (50 native frames). The vehicle can change speed before
   // the player's next pose update. On foot the target is the ped origin.
+  // UpdateCarAI (0x3c3b44–9c) keeps an existing interceptor at three
+  // stars in any vehicle, even though its original dispatch required four.
+  if(pilot.mission===MISSION_PLANE_ATTACK_PLAYER_POLICE&&((this.ambientWanted?.()??0)<3||!this.sim.playerVehicleBody?.())){
+   pilot.mission=MISSION_PLANE_FLYTOCOORS;pilot.destination=[-6000,10000,500];
+  }
   const attack=pilot.mission===MISSION_PLANE_ATTACK_PLAYER||pilot.mission===MISSION_PLANE_ATTACK_PLAYER_POLICE||pilot.mission===MISSION_PLANE_DOG_FIGHT_PLAYER;
   let target:NV|undefined,playerPlane:{position:NV;forward:NV}|undefined;
   if(pilot.mission===MISSION_PLANE_FOLLOW_ENTITY)target=pilot.target?.();
@@ -338,7 +604,7 @@ export class WorldPlane extends DrivableVehicle {
     playerPlane={position:[p.x,-p.z,p.y],forward:[f.x,-f.z,f.y]};
    }
   }
-  if(!steerAIPlane(pilot.ai,body,pilot,{lineOfSight,playerPlane,rand:()=>Math.floor(this.random()*0x80000000)},this.planeClockMs,planeSearchDue(this.planeClockMs,previous,this.heliSeed),dt*50,target))return;
+  if(!steerAIPlane(pilot.ai,body,pilot,{lineOfSight,playerPlane,rand:()=>Math.floor(this.random()*0x80000000)},this.planeClockMs,planeSearchDue(this.planeClockMs,previous,this.heliSeed),dt*50,target,this.heliSeed))return;
   const ai=pilot.ai;this.autopilot={throttle:ai.accel,pitch:ai.pitch,roll:ai.roll,rudder:ai.rudder,brake:false};
   if(ai.retractGear&&this.gearStatus!==1)this.setGear(true);
  }
@@ -356,13 +622,16 @@ export class WorldPlane extends DrivableVehicle {
  /** CCarCtrl::SteerAICarWithPhysics for an AI helicopter's mission: its four controls for this step, as the autopilot's
   * (the roll field is FlyingControl's own sign, which flyHeli turns back). */
  private steerAIHeli(dt:number){
-  const pilot=this.heliPilot;if(!pilot||this.controlled||this.health<=0)return;
+  const pilot=this.heliPilot;if(!pilot||this.controlled||this.health<=0&&!this.crashing||this.responsePilotDisplaced&&!this.autopilot)return;
   const ai=pilot.ai,controls=()=>{this.autopilot={throttle:ai.accel,pitch:ai.pitch,roll:-ai.roll,rudder:ai.yaw,brake:false};};
   if(pilot.mission===MISSION_HELI_CRASH_AND_BURN){steerAIHeliToCrashAndBurn(ai,this.heliSeed,this.crashYaw);controls();return;}
+  const ambient=this.ambientHeli;
+  const straight=pilot.mission===MISSION_HELI_FLYINDIRECTION;
   const landing=pilot.mission===MISSION_HELI_LAND||pilot.mission===MISSION_HELI_LAND_TOUCHING_DOWN;
   const keeping=pilot.mission===MISSION_HELI_KEEP_ENTITY_IN_VIEW,police=pilot.mission===MISSION_HELI_POLICE_BEHAVIOUR,away=pilot.mission===MISSION_HELI_FLY_AWAY_FROM_PLAYER;
+  const follow=pilot.mission===MISSION_HELI_FOLLOW_ENTITY||pilot.mission===MISSION_HELI_NEWS_BEHAVIOUR;
   const attack=pilot.mission===MISSION_HELI_ATTACK_PLAYER||pilot.mission===MISSION_HELI_ATTACK_PLAYER_FLY_AWAY;
-  if(pilot.mission!==MISSION_HELI_FLYTOCOORS&&pilot.mission!==MISSION_HELI_FOLLOW_ENTITY&&!landing&&!keeping&&!police&&!away&&!attack)return;
+  if(pilot.mission!==MISSION_HELI_FLYTOCOORS&&!straight&&!follow&&!landing&&!keeping&&!police&&!away&&!attack)return;
   const previous=this.heliClockMs;this.heliClockMs+=dt*1000;
   const body=this.flyingBody(),world=this.sim.world;
   const port=(v:NV)=>({x:v[0],y:v[2],z:-v[1]});
@@ -372,23 +641,57 @@ export class WorldPlane extends DrivableVehicle {
    const t=hit.timeOfImpact/l;return [from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t,from[2]+(to[2]-from[2])*t];
   };
   const env={lineOfSight,rand:()=>Math.floor(Math.random()*32768)},probe=heliProbeDue(this.heliClockMs,previous,this.heliSeed);
-  const target=pilot.mission===MISSION_HELI_FOLLOW_ENTITY||keeping||police?pilot.target?.():undefined;
+  // Mission 42 uses FindPlayerCoors (0x3d91bc). Response pilots track
+  // the live player vehicle centre even after the player changes rides.
+  const target=follow||keeping||police||away&&this.policeHeli?pilot.target?.():undefined;
   // A wheel on the ground: the port's aircraft stands on its gear when the ground is within its clearance.
   const me=this.sim.player.position;
-  if(away)steerAIHeliFlyingAwayFromPlayer(pilot.ai,body,pilot,env,[me.x,-me.z,me.y],probe,dt*50);
+  // A deleted tracked entity switches to 42 before steering (0x3d3f94→43ec).
+  if(ambient&&pilot.mission===MISSION_HELI_FOLLOW_ENTITY&&!target)pilot.mission=MISSION_HELI_FLY_AWAY_FROM_PLAYER;
+  if(straight&&ambient)flyAIHeliInCertainDirection(ai,body,pilot,env,ambient.heading,1000,false,probe,dt*50);
+  else if(pilot.mission===MISSION_HELI_FLY_AWAY_FROM_PLAYER)steerAIHeliFlyingAwayFromPlayer(pilot.ai,body,pilot,env,target??[me.x,-me.z,me.y],probe,dt*50);
   else if(attack)pilot.mission=steerAIHeliToAttackPlayer(pilot.ai,body,pilot,env,[me.x,-me.z,me.y],probe,dt*50);
   else if(police&&target)pilot.mission=steerAIHeliAsPoliceHeli(pilot.ai,body,pilot,env,target,this.health,probe,dt*50);
   else if(landing)steerAIHeliToLand(pilot.ai,body,pilot,env,probe,dt*50,this.grounded);
   else if(target&&keeping)steerAIHeliToKeepEntityInView(pilot.ai,body,pilot,env,target,probe,dt*50);
-  else if(target)steerAIHeliToFollowEntity(pilot.ai,body,pilot,env,target,probe,dt*50);
+  else if(target)pilot.mission=steerAIHeliToFollowEntity(pilot.ai,body,pilot,env,target,probe,dt*50,this.health);
   else steerAIHeliTowardsTargetCoors(pilot.ai,body,pilot,env,probe,dt*50);
+  // SteerAIHeliToFollowEntity (0x3d8f48–904c). Once within 25 m
+  // horizontally, startle the target once. The timed departure takes
+  // effect after this frame's follow steering.
+  if(ambient&&pilot.mission===MISSION_HELI_FOLLOW_ENTITY&&target){
+   if(ambient.onApproach&&Math.hypot(body.position[0]-target[0],body.position[1]-target[1])<25){
+    ambient.onApproach();ambient.onApproach=undefined;
+   }
+   if(Math.floor(this.heliClockMs)>50000)pilot.mission=MISSION_HELI_FLY_AWAY_FROM_PLAYER;
+   else if(ambient.tracking){
+    // +bc8 bit 1 enables the delayed light on this non-player target.
+    // Mission 39 skips firing (0x6c7d14–28, 0x6c7ff4).
+    const row=([x,y,z]:NV)=>({x,y,z}),position=row(body.position),at=row(target);
+    const aim=ambient.tracking.update({nowMs:this.heliClockMs,previousMs:previous,position,
+     forward:row(body.forward),up:row(body.up),target:at,velocity:row(ambient.velocity?.()??[0,0,0]),
+     disabled:this.inWater,playerNoRain:ambient.noRain?.(),wanted:0,inVehicle:false,backOff:true,blocked:()=>false},this.random);
+    if(aim)this.ambientSearchlight=policeSearchlight(aim,position,at,this.sim.timeMinutes);
+   }
+  }
+  if(ambient&&pilot.mission===MISSION_HELI_FLY_AWAY_FROM_PLAYER){
+   this.ambientHeli=undefined;pilot.target=undefined;
+  }
   // m_ucHeliSpeedMult's push forward is on the move speed itself.
   if(pilot.heliSpeedMult!==0)this.body.setLinvel({x:body.moveSpeed[0]*50,y:body.moveSpeed[2]*50,z:-body.moveSpeed[1]*50},true);
   controls();
  }
  /** Law-enforcement air unit: the fleet never retires it as ambient traffic. */
  policeHeli=false;
+ /** The slot still belongs to UpdateHelis after CJ takes the driver's seat. */
+ responsePilotDisplaced=false;
  readonly movingComponent:NativeMovingComponent;
+ private lastRampAngle=0;
+ private lastPedestrianAngle=0;
+ private pedestrianBody?:{mass:number;turnMass:number;boundsMin:Vector3;boundsMax:Vector3;sources:ReadonlyMap<number,NativeCollisionSource>};
+ aircraftImpacts?:AircraftImpactFrame;
+ private rampMotion?:PropMotion;
+ propFor?:(other:RAPIER.Collider)=>VehicleProp|undefined;
  movingPartPad=0;
  private movingBounds?:import('../assets/col').ColModel['bounds'];
  private physical:ReturnType<typeof installNativeVehicleBody>;private handling:ReturnType<typeof prepareHandling>;
@@ -397,10 +700,13 @@ export class WorldPlane extends DrivableVehicle {
  waterLevel?:(x:number,y:number,z?:number,touchingWater?:boolean,normal?:number[])=>number|undefined;
  private water={touching:false,buoyancy:0,rotorSpeed:0};inWater=false;drowning=false;private visual:ReturnType<typeof modelObject>;private ambient=nativePhysicalAmbientState();
  private impactVelocity=new Vector3();
+ private rotorImpactMotion?:PropMotion;
+ private impactCrashPending=false;
  /** cBuoyancy::AddSplashParticles spray waiting for the FX system, and the move speed of the last splash reported to the audio engine. */
  readonly splashes:{position:NativeVec;velocity:NativeVec}[]=[];splashReport?:NativeVec;private splashClock=0;
  private previous:{x:number;y:number;z:number};private previousRotation:RAPIER.Rotation;
  private moving:{object:Object3D;base:Matrix4;kind:string}[]=[];private wheels:RAPIER.Collider[]=[];private propAngle=0;
+ private tailRotorAngle=0;
  private inputs:PlaneControls={throttle:0,pitch:0,roll:0,rudder:0,brake:false};
  private rollingWheels:{object:Object3D;base:Matrix4;radius:number;previous:number;roll:PlaneWheelRoll}[]=[];
  private readonly suspensionProbes:ReturnType<typeof aircraftSuspensionProbes>;
@@ -415,13 +721,16 @@ export class WorldPlane extends DrivableVehicle {
  }
  constructor(private sim:Simulation,scene:Scene,readonly assets:Assets,position:{x:number;y:number;z:number},heading=0,colors?:NativeCarColors){
   super();
-  requireAsset(PLAYABLE_PLANES[assets.vehicle.id]&&assets.collision&&assets.flyingHandling&&!assets.missingTextures.length,'Unresolved aircraft resources.');
-  this.movingComponent=new NativeMovingComponent(assets.vehicle.id);
-  this.modelId=assets.vehicle.id;this.name=PLAYABLE_PLANES[this.modelId];
+  // Generated AT-400s have their own assets but are not offered by the player aircraft menu.
+  const aircraftName=assets.vehicle.id===577?'AT-400':PLAYABLE_PLANES[assets.vehicle.id];
+  requireAsset(aircraftName&&assets.collision&&assets.flyingHandling&&!assets.missingTextures.length,'Unresolved aircraft resources.');
+  this.movingComponent=new NativeMovingComponent(assets.vehicle.id,()=>!!sim.world.specialCollision.acquire(this.body));
+  this.modelId=assets.vehicle.id;this.name=aircraftName;
   // CPlane's constructor points the Hydra nozzles down. Starting at zero
   // sends a parked jet forward while its vertical controls spool up.
   if(this.modelId===520)this.nozzle=HYDRA_NOZZLE_MAX;
   this.gunDummy=aircraftGunDummy(assets.model.frames);
+  if(this.helicopter)this.mainRotor=nativeRotorDisk(assets.model);
   this.handling=prepareHandling(assets.handling,assets.flyingHandling!.handlingId);this.water.buoyancy=this.handling.buoyancy;
   const {suspensionUpperLimit,suspensionLowerLimit}=this.handling.values;
   this.suspensionProbes=aircraftSuspensionProbes(assets.model.frames,!this.helicopter,suspensionUpperLimit,suspensionLowerLimit,assets.vehicle.frontWheelSize,assets.vehicle.rearWheelSize);
@@ -429,8 +738,18 @@ export class WorldPlane extends DrivableVehicle {
   this.physical=installNativeVehicleBody(sim.world,assets.collision!,this.handling,{position,rotation:{x:0,y:Math.sin(heading/2),z:0,w:Math.cos(heading/2)}},{friction:.05,restitution:0});this.body=this.physical.body;this.car={body:this.body,root:this.root};
   // ProcessColModels never tests a vehicle's triangles against world triangles. As on cars, those contacts can
   // pin a small plane inside a roof; spheres and landing gear still meet the world's mesh.
-  for(let i=0;i<this.body.numColliders();i++){const c=this.body.collider(i);if(c.shapeType()===RAPIER.ShapeType.TriMesh)c.setSolverGroups(CAR_MESH_SOLVER_GROUPS);}
+  for(let i=0;i<this.body.numColliders();i++){const c=this.body.collider(i);c.setSolverGroups(vehicleSolverGroups(c));}
   const model={...assets.model,atomics:assets.model.atomics.map(a=>({...a,flags:/(_dam|_vlo|moving_prop|moving_rotor)/i.test(assets.model.frames[a.frame].name)?0:a.flags}))};
+  // CHeli::Render (0x6c9690–0x6c973c) always hides both moving rotors
+  // and sets the static rotors' material alpha to 255. Keep texture alpha
+  // and the shared DFF intact, including the Cargobob's authored 242.
+  if(this.helicopter)for(const a of model.atomics){
+   if(!/^static_rotor2?$/i.test(model.frames[a.frame].name))continue;
+   const geometry=model.geometries[a.geometry];
+   if(!geometry.materials.some(m=>m.color[3]!==255))continue;
+   if(model.geometries===assets.model.geometries)model.geometries=model.geometries.slice();
+   model.geometries[a.geometry]={...geometry,materials:geometry.materials.map(m=>({...m,color:[m.color[0],m.color[1],m.color[2],255]}))};
+  }
   // Native plane models reuse a main wheel atomic at empty wheel dummy frames.
   const wheelAtomic=model.atomics.find(a=>/^wheel(?:\d|_[lr])?$/.test(model.frames[a.frame].name));
   if(wheelAtomic){for(const [index,frame] of model.frames.entries())if(/^wheel_.*_dummy$/.test(frame.name)&&!model.atomics.some(a=>{let at=a.frame;while(at>=0){if(at===index)return true;at=model.frames[at].parent;}return false;}))model.atomics.push({...wheelAtomic,frame:index});}
@@ -449,13 +768,15 @@ export class WorldPlane extends DrivableVehicle {
     // grip and the brakes being the flight step's. A helicopter's keeps the ground's.
     const wheel=RAPIER.ColliderDesc.ball(radius).setTranslation(p.x,p.y,p.z).setDensity(0).setFriction(.02).setRestitution(0);
     if(assets.vehicle.type!=='heli')wheel.setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min);
-    this.wheels.push(sim.world.createCollider(wheel,this.body));
+    // These auxiliary spheres approximate suspension lines. Android
+    // skips those lines against peds (0x6b0008) even with gear down.
+    this.wheels.push(sim.world.createCollider(wheel.setSolverGroups(CAR_SOLVER_GROUPS),this.body));
    }
   });
   this.previous={...position};this.previousRotation={...this.body.rotation()};this.update(1);
  }
  distance(){const p=this.sim.player.position,b=this.body.translation();return Math.hypot(p.x-b.x,p.y-b.y,p.z-b.z);}
- get baseOffset(){return aircraftBaseOffset(this.assets.model.frames,this.assets.collision!.bounds.min[2],this.handling.values.suspensionLowerLimit,this.assets.vehicle.frontWheelSize,!this.helicopter);}
+ get baseOffset(){return aircraftBaseOffset(this.assets.model.frames,this.collisionBounds.min[2],this.handling.values.suspensionLowerLimit,this.assets.vehicle.frontWheelSize,!this.helicopter);}
  get modelFlags(){return this.handling.values.modelFlags;}
  /** The ped_frontseat dummy in native model space, mirrored to the driver's side (GetSeatPositionInVehicle). */
  seat(){const frame=this.assets.model.frames.find(f=>f.name.toLowerCase()==='ped_frontseat');return frame?{x:-Math.abs(frame.matrix[12]),y:frame.matrix[13],z:frame.matrix[14]}:undefined;}
@@ -469,32 +790,35 @@ export class WorldPlane extends DrivableVehicle {
   const span=(b.max[0]-b.min[0])/2;
   return span>0.5?[{x:-span*0.5,y:0,z:0},{x:span*0.5,y:0,z:0}]:[{x:0,y:0,z:0}];
  }
- /** m_fSteerAngle from the steering (bank) input and the handling steering lock; positive steers left. */
- get steerAngle(){return -this.inputs.roll*this.handling.values.steeringLock*Math.PI/180;}
+ /** An AI handbrake turn writes radians directly. Positive steers left. */
+ private wheelSteer?:number;
+ get steerAngle(){return this.wheelSteer??-this.inputs.roll*this.handling.values.steeringLock*Math.PI/180;}
   /** Choreographed entry/exit phase; controls lock and the pose plays until its clip completes. */
   entry?:PlaneEntry;
   get entryBusy(){return !!this.entry;}
-  /** Death or arrest mid-sequence: land on foot when exiting, otherwise drop the phase. */
   /** Leaving at speed on the ground: out at the door with the aircraft's velocity (CTaskSimpleCarJumpOut). */
   jumpOutOnGround(foot:{x:number;y:number;z:number}){
    const v=this.body.linvel(),message=this.finishExit(foot);
-   this.sim.player.speed=Math.hypot(v.x,v.z);this.sim.player.jumpMomentum={x:v.x,z:v.z};this.sim.player.grounded=false;this.sim.exitCarriesSpeed=true;
+   this.sim.ignoreVehicleOnJump(this);
+   this.sim.inheritVehicleExitVelocity(v);
    return message;
   }
+  /** Death or arrest mid-sequence: land on foot when exiting, otherwise drop the phase. */
   cancelEntry(){const e=this.entry;if(!e)return;this.entry=undefined;if(e.phase==='getout')this.finishExit(e.foot);}
   /** Bailing out mid-flight with the parachute: the fall starts with the
   * aircraft's velocity and the canopy glide takes over (native skydive).
   * The jumper leaves below the belly with room for the full standing
   * capsule, so the first sweep never grounds out on the airframe (which
   * would collapse the canopy through the tick). */
- exitAir(){
+ exitAir(mode:'step'|'jump'='step'){
   if(this.sim.player.health<=0||!this.playersVehicle)return 'No one to bail out.';
   const p=this.body.translation(),v=this.body.linvel();
-  if(this.occupied){this.occupied=false;this.throttle=0;}
+  if(this.occupied){this.occupied=false;this.throttle=0;if(!this.helicopter)this.scriptStatus=4;}
   else this.playerPassengerSeat=0;
   this.placeExitedPlayer({x:p.x,y:p.y+this.collisionBounds.min[2]-2.5,z:p.z});
-  this.sim.player.speed=Math.hypot(v.x,v.z);this.sim.player.verticalSpeed=Math.min(0,v.y);
-  this.sim.player.jumpMomentum={x:v.x,z:v.z};this.sim.exitCarriesSpeed=true;
+  // CarJumpOut 0x647a04 sets the ignored entity when the rider detaches.
+  if(mode==='jump')this.sim.ignoreVehicleOnJump(this);
+  this.sim.inheritVehicleExitVelocity(mode==='jump'?v:{...v,y:Math.min(0,v.y)});
   return 'Parachute away';
  }
  /** '' when the player may enter, otherwise the refusal reason. */
@@ -544,15 +868,30 @@ export class WorldPlane extends DrivableVehicle {
    }
    return null;
   }
+  /** A warp can reassign the same pilot after an abandoned plane has
+   * spun to a stop. Restart the engine without redoing the seat pose. */
+  restoreDriverStatus(){
+   if(!this.helicopter)this.scriptStatus=0;
+   this.engineRunning=this.health>0&&!this.engineBroken;
+  }
   /** CTaskSimpleCarSetPedInAsDriver without its entry tasks. */
   finishEnter(){
-   this.engineRunning=this.health>0&&!this.engineBroken;
-   this.sim.setCrouched(false);this.occupied=true;this.sim.playerCollider.setEnabled(false);this.sim.cameraExcludedBody=this.body;this.afterStep();return `${this.name} · W/S throttle · ↑/↓ pitch · A/D bank · Q/E rudder · G gear · Space brake · F exit`;
+   if(this.policeHeli){
+    // RemoveDriver (Android 0x6dc038) leaves an abandoned aircraft on exit.
+    // Preserve an existing departure for the 170-unit cleanup test.
+    this.responsePilotDisplaced=true;
+    this.autopilot=undefined;
+    if(this.heliPilot?.mission!==MISSION_HELI_FLY_AWAY_FROM_PLAYER)this.heliPilot=undefined;
+   }
+   this.restoreDriverStatus();
+   this.sim.setCrouched(false);this.occupied=true;this.sim.seatPlayer(this.body);this.syncPlayerPose();
+   return `${this.name} · W/S throttle · ↑/↓ pitch · A/D bank · Q/E rudder${this.retractableGear?' · G gear':''} · Space ${this.helicopter?'hover':'brake'} · F exit`;
   }
   /** Start the entry clips; finishEnter runs when the sequence completes. */
   beginEnter(steps:PlaneEntryStep[]){this.entry={phase:'getin',steps,index:0,time:0};}
   /** CTaskSimpleCarSetPedOut at `foot`; the collider stays off until the getout clip completes. */
   beginExit(foot:{x:number;y:number;z:number},steps:PlaneEntryStep[]){
+   if(!this.helicopter)this.scriptStatus=4;
    this.occupied=false;this.throttle=0;this.sim.cameraExcludedBody=undefined;
    this.sim.player.position={...foot};this.sim.player.previous={...foot};this.sim.player.speed=0;this.sim.player.verticalSpeed=0;this.sim.player.grounded=true;
    this.sim.playerBody.setTranslation({x:foot.x,y:foot.y+.9,z:foot.z},true);this.sim.playerBody.setNextKinematicTranslation({x:foot.x,y:foot.y+.9,z:foot.z});
@@ -561,6 +900,7 @@ export class WorldPlane extends DrivableVehicle {
   }
   finishExit(foot?:{x:number;y:number;z:number}){
    const spot=foot??this.exitFoot();if(!spot)return 'No clear ground beside the plane.';
+   if(this.occupied&&!this.helicopter)this.scriptStatus=4;
    this.occupied=false;this.throttle=0;this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);this.sim.player.position=spot;this.sim.player.previous={...spot};this.sim.player.speed=0;this.sim.player.verticalSpeed=0;this.sim.player.grounded=true;this.sim.playerBody.setTranslation({x:spot.x,y:spot.y+.9,z:spot.z},true);this.sim.playerBody.setNextKinematicTranslation({x:spot.x,y:spot.y+.9,z:spot.z});this.sim.playerCollider.setTranslation({x:spot.x,y:spot.y+.9,z:spot.z});return 'On foot';
   }
   interact(){
@@ -572,9 +912,9 @@ export class WorldPlane extends DrivableVehicle {
    const check=this.enterCheck();if(check)return check;
    return this.finishEnter();
   }
- /** Whether the model has landing gear to retract (gear_ frames). */
- get retractableGear(){return this.gearFrames??=this.assets.model.frames.some(f=>f.name.startsWith('gear_'));}
- private gearFrames?:boolean;
+ /** Android CPlane::ProcessControlInputs (0x6ccca8–c0) checks handling and excludes the RC Baron.
+  * The Beagle has a gear_l frame but its gearUpResistance of 1 keeps the wheels fixed. */
+ get retractableGear(){return !this.helicopter&&this.modelId!==464&&this.assets.flyingHandling!.values.gearUpResistance<1;}
  /** The gear widget (iOS widget 102): the next flight step sends the gear the other way, if it may move. */
  toggleGear(){if(!this.retractableGear)return 'This aircraft has fixed landing gear.';if(this.grounded)return 'Take off before retracting the landing gear.';this.gearToggle=true;return `Landing gear ${this.gearStatus===0||this.gearStatus<0?'up':'down'}`;}
  private gearToggle=false;
@@ -585,8 +925,7 @@ export class WorldPlane extends DrivableVehicle {
   * wheel off the ground, on a gear with fGearUpR under 1, and takes 50 steps (1 s). The wheels and the drag change as
   * it reaches either end. */
  private stepGear(ts:number,accelerating:boolean){
-  const f=this.assets.flyingHandling!.values;
-  if(this.retractableGear&&f.gearUpResistance<1&&this.modelId!==464&&!this.grounded){
+  if(this.retractableGear&&!this.grounded){
    const toggle=this.gearToggle||(this.altitude<=30?!accelerating&&this.gearStatus===1:this.gearStatus===0);
    if(toggle)this.gearStatus=this.gearStatus===0?.02*ts:this.gearStatus===1?.02*ts-1:-this.gearStatus;
   }
@@ -640,6 +979,8 @@ export class WorldPlane extends DrivableVehicle {
  private startedInAir=false;
  /** FREEZE_CAR_POSITION (bIsFrozen): hold motion while retaining loaded collision. */
  frozen=false;
+ private applyGravity=true;
+ setScriptCollisionGravity(enabled:boolean){this.applyGravity=enabled;}
  /** APPLY_FORCE_TO_CAR reaches CPhysical for every vehicle family. */
  applyScriptForce(force:{x:number;y:number;z:number},offset:{x:number;y:number;z:number},basis?:ScriptVehicleForceBasis){
   const h=this.handling.values;applyScriptVehicleForce(this.body,h.mass,h.turnMass,force,offset,basis);
@@ -648,16 +989,29 @@ export class WorldPlane extends DrivableVehicle {
  /** Andromada inherits CAutomobile's moving collision and uses PLANE_MISC_B (generic CAR_MISC_E index 24). */
  controlMovingComponent(angle:number,timeStep=50/60){
   const state=this.movingComponent,old=state.angle;
-  const geometry=state.update({angle,player:this.occupied,mission:this.missionCar,pad:this.movingPartPad,timeStep});
-  const spec=movingComponentSpec(this.modelId);if(!spec||state.angle===old)return;
+  const geometry=state.update({angle,player:this.occupied,mission:this.missionCar,pad:this.movingPartPad,timeStep,playing:this.sim.gamePlaying()});
+  const spec=movingComponentSpec(this.modelId);if(!spec||state.angle===old&&(!geometry||this.movingBounds))return;
   const pivot=movingComponentPivot(this.assets.model,spec.frame),frame=this.visual.root.getObjectByName(spec.frame);if(!pivot||!frame)return;
   const offset=state.offset(),c=Math.fround(Math.cos(offset)),s=Math.fround(Math.sin(offset));
   frame.matrix.makeRotationX(offset).setPosition(pivot[0],pivot[1],pivot[2]);frame.matrix.elements[5]=c;frame.matrix.elements[6]=s;frame.matrix.elements[9]=-s;frame.matrix.elements[10]=c;frame.matrixWorldNeedsUpdate=true;
-  if(geometry){const collision=movingComponentCollision(this.assets.collision!,this.modelId,offset,pivot);this.movingBounds=collision.bounds;applyMovingCollisionShapes(this.sim.world,this.physical.sources,collision);this.body.wakeUp();}
+  if(geometry){const collision=movingComponentCollision(this.assets.collision!,this.modelId,offset,pivot,this.movingBounds);this.movingBounds=collision.bounds;this.pedestrianBody=undefined;applyMovingCollisionShapes(this.sim.world,this.physical.sources,collision);this.body.wakeUp();}
  }
  movingComponentOffset(){const spec=movingComponentSpec(this.modelId);return this.movingComponent.offset(!!spec&&!!movingComponentPivot(this.assets.model,spec.frame));}
  /** The per-instance special COL changes bounds without altering the shared model. */
  get collisionBounds(){return this.movingBounds??this.assets.collision!.bounds;}
+ /** Only the original COL participates in ped impacts. The extra landing
+  * gear balls are for ground handling. Use the current instance bounds. */
+ get nativeBody(){
+  if(!this.pedestrianBody){
+   const {mass,turnMass}=this.handling.values,b=this.collisionBounds;
+   this.pedestrianBody={mass,turnMass,boundsMin:new Vector3().fromArray(b.min),boundsMax:new Vector3().fromArray(b.max),sources:this.physical.sources};
+  }
+  return this.pedestrianBody;
+ }
+ get boundRadius(){
+  const {min,max}=this.collisionBounds;
+  return Math.hypot(Math.max(-min[0],max[0]),Math.max(-min[1],max[1]),Math.max(-min[2],max[2]));
+ }
  /** The aircraft inherit CAutomobile::ProcessEntityCollision, which stores the closest hit on each line
   * before missing or retracted wheels are excluded from the suspension forces. */
  private sampleWheelContacts(lightAt?:AircraftWheelLight){
@@ -679,29 +1033,67 @@ export class WorldPlane extends DrivableVehicle {
    }
   }
  }
- beforeStep(dt:number,input:{throttle:number;pitch:number;roll:number;rudder:number;brake:boolean},wheelLight?:AircraftWheelLight){
-  this.clumpAlpha.step(dt);
+ beforeStep(dt:number,input:{throttle:number;pitch:number;roll:number;rudder:number;brake:boolean},wheelLight?:AircraftWheelLight,gameFrameDue?:boolean){
+  // The two pedestrian queries precede the input update. Retain their
+  // previous pose independently of the vehicle solver and prop callbacks.
+  if(this.modelId===592)this.lastPedestrianAngle=this.movingComponent.angle;
+  this.stepAircraft(dt,input,wheelLight,gameFrameDue);
+  if(this.modelId!==592)return;
+  // The shared impact frame skips held and attached bodies. Standalone
+  // callers have no frame. Capture both speeds after flight and buoyancy.
+  this.rampMotion=this.movingComponent.angle!==this.lastRampAngle&&(!this.aircraftImpacts||!this.body.isDynamic())
+   ?{move:vehicleLinearVelocity(this.body),turn:vehicleAngularVelocity(this.body)}:undefined;
+ }
+ private stepAircraft(dt:number,input:{throttle:number;pitch:number;roll:number;rudder:number;brake:boolean},wheelLight?:AircraftWheelLight,gameFrameDue?:boolean){
+  // Timed orders use the game clock even while a plane is frozen or
+  // under player control. Steering checks expiry when it next runs.
+  const previousClock=this.helicopter?0:this.advancePlaneClock(dt);
+  let vehicleHit=false;
+  if(this.rotorDamageRecord&&gameFrameDue!==false){
+   vehicleHit=this.rotorDamageRecord.other.isValid()&&isVehicleCollisionPart(this.rotorDamageRecord.other);
+   // 0x6a7868–0x6a7934 samples the strongest contact and the existing
+   // fire state before VehicleDamage can start a new fire this frame.
+   this.impactCrashPending=this.burning&&(this.occupied&&this.fireCounter===2||this.crashMission)
+    &&(this.inWater||this.body.linvel().y>=0&&(this.grounded||this.rotorDamageRecord.normal.y>0));
+   this.consumeAircraftDamage();
+  }
+  if(this.pedestrianImpact){
+   if(this.pedestrianImpact.intensity>(this.rotorDamageRecord?.intensity??0))this.rotorDamageRecord=this.pedestrianImpact;
+   this.pedestrianImpact=undefined;
+  }
+  this.clumpAlpha.step(dt,this.ambientFading);
+  this.ambientSearchlight=undefined;
   if(this.modelId===592)this.controlMovingComponent(-1,dt*50);
   // An AI pilot's aircraft flies on however far off it is (SteerAICarWithPhysics has no range).
-  const piloted=(this.helicopter?!!this.heliPilot?.mission:!!this.planePilot?.mission)&&!this.controlled&&this.health>0;
-  const recorded=usesRecordingMotion(this.body,this.recordingSlot);
+  const player=this.helicopter?this.controlled:this.playerFlightControl;
+  const canPilot=(this.helicopter?!this.controlled:this.scriptStatus===3)&&(this.health>0||this.crashing);
+  // A distant airborne mission plane can lose propulsion without freezing.
+  const piloted=this.helicopter?!!this.heliPilot?.mission&&canPilot:
+   !!this.planePilot?.mission&&(canPilot||this.startedInAir);
+  const recorded=usesRecordingMotion(this.body,this.recordingSlot)||carriedByRecording(this.body);
   const awaitingGround=this.settleSpawnGround?.()===false;
   const focus=this.sim.worldFocus,at=this.body.translation(),hasPlayer=this.playersVehicle;
   const frozen=syncFrozenVehicle(this.body,this.frozen),nearby=hasPlayer||this.controlled||Math.hypot(focus.x-at.x,focus.y-at.y,focus.z-at.z)<250;
   const held=this.sim.holdVehicleForScene?.(at,hasPlayer,this);
   const enabled=recorded||!held&&!awaitingGround&&(nearby||piloted)&&(hasPlayer||this.controlled||!!this.autopilot||this.startedInAir||this.collisionLoaded(dt))&&this.remoteGroundLoaded();
-  this.body.setEnabled(enabled);setVehicleRenderRange(this,nearby||recorded);if(!enabled)return;
+  this.body.setEnabled(recorded?this.sim.vehicleInArea?.(this)!==false:enabled);
+  if(!enabled||frozen||recorded||!this.body.isDynamic())this.rest=undefined;
+  setVehicleRenderRange(this,nearby||recorded||this.ambientFlight);if(!enabled)return;
   this.previous={...this.body.translation()};this.previousRotation={...this.body.rotation()};this.stepDt=dt;
   const attached=this.body.bodyType()===RAPIER.RigidBodyType.KinematicPositionBased;
   // The player's exit and parachute need the aircraft's height during recordings and scripted holds too.
-  if(hasPlayer||!frozen&&!attached&&!recorded){
+  // A script can freeze a newly spawned aircraft before its first
+  // measurement. The crash test must not inherit grounded=true in midair.
+  if(hasPlayer||frozen||!attached&&!recorded){
    const hit=this.sim.world.castRay(new RAPIER.Ray(this.previous,{x:0,y:-1,z:0}),3000,true,aircraftSurfaceFlags,undefined,this.sim.playerCollider,this.body,aircraftSurface);
    this.altitude=hit?hit.timeOfImpact:Math.max(0,this.previous.y);
    const clearance=Math.max(1.5,-this.collisionBounds.min[2]+.8);
    this.grounded=!!hit&&hit.timeOfImpact<clearance;
   }
-  if(frozen){
-   if(this.helicopter)this.stepRotor(dt,!this.controlled&&this.health>0&&!!this.autopilot,recorded);
+  // ATTACH_CAR_TO_CAR holds the pose but preserves player and remote status
+  // (0x4aa9e8). Both still reach ProcessFlyingCarStuff at 0x6a8c8c.
+  if(frozen||attached&&this.helicopter&&this.controlled){
+   if(this.helicopter)this.stepRotor(dt,canPilot&&!!this.autopilot,recorded,gameFrameDue);
    this.advancePropeller(dt);
    return;
   }
@@ -709,31 +1101,89 @@ export class WorldPlane extends DrivableVehicle {
   if(attached)return;
   // A playback without car AI moves the body itself (a kinematic body on the recording's speeds); a helicopter's rotor
   // runs at speed meanwhile, as one made already flying.
-  if(recorded){if(this.helicopter)this.stepRotor(dt,false,true);this.advancePropeller(dt);return;}
+  if(recorded){if(this.helicopter)this.stepRotor(dt,false,true,gameFrameDue);this.advancePropeller(dt);return;}
   this.sampleWheelContacts(wheelLight);
   if(this.grounded)this.startedInAir=false;
-   if(this.helicopter)this.steerAIHeli(dt);else this.steerAIPlane(dt);
-   const auto=!this.controlled&&this.health>0?this.autopilot:undefined;
-   if(auto)this.throttle=Math.max(0,Math.min(1,auto.throttle));
-   else if(this.controlled&&this.health>0&&!(this.drowning&&this.water.buoyancy<this.handling.values.mass/125))this.throttle=Math.max(0,Math.min(1,this.throttle+input.throttle*dt*.4));else this.throttle=0;
-   if(this.helicopter)this.stepRotor(dt,!!auto);
-   this.inputs={throttle:this.throttle,pitch:this.controlled?input.pitch:auto?.pitch??0,roll:this.controlled?input.roll:auto?.roll??0,rudder:this.controlled?input.rudder:auto?.rudder??0,brake:auto?auto.brake:!this.controlled||input.brake};
+  if(!this.helicopter&&this.atRest(dt,gameFrameDue,vehicleHit)){
+   this.airspeed=0;this.impactVelocity.set(0,0,0);
+   this.advancePropeller(dt);
+   return;
+  }
+  // CPlane::ProcessControlInputs (6cd028–98) holds both brakes and
+  // caps the full velocity before gravity. A neutral pad has no cap.
+  if(!this.helicopter&&player&&this.controlsDisabled){
+   input={throttle:0,pitch:0,roll:0,rudder:0,brake:true};
+   const v=this.body.linvel(),k=controlsOffSpeedScale(Math.hypot(v.x,v.y,v.z));
+   if(k<1)this.body.setLinvel({x:v.x*k,y:v.y*k,z:v.z*k},true);
+  }
+  if(this.helicopter)this.steerAIHeli(dt);else this.steerAIPlane(dt,previousClock);
+  const s=this.planeInput;
+  const auto=!canPilot?undefined:this.wheelSteer===undefined?this.autopilot:
+   {pitch:s.pitch,roll:s.roll,rudder:s.rudder,throttle:s.accel,brake:true};
+  if(auto)this.throttle=Math.max(0,Math.min(1,auto.throttle));
+  else if(player&&this.health>0&&!(this.drowning&&this.water.buoyancy<this.handling.values.mass/125))this.throttle=Math.max(0,Math.min(1,this.throttle+input.throttle*dt*.4));else this.throttle=0;
+  if(this.helicopter)this.stepRotor(dt,!!auto,false,gameFrameDue);
+  this.inputs={throttle:this.throttle,pitch:player?input.pitch:auto?.pitch??0,roll:player?input.roll:auto?.roll??0,rudder:player?input.rudder:auto?.rudder??0,brake:auto?auto.brake:!player||input.brake};
   if(this.helicopter)this.flyHeli(dt,input,auto);else this.flyPlane(dt,input,auto);
   const forwardSpeed=-new Vector3().copy(this.body.linvel()).applyQuaternion(new Quaternion().copy(this.body.rotation()).invert()).z;
   for(const wheel of this.rollingWheels){wheel.previous=wheel.roll.angle;wheel.roll=stepPlaneWheelRoll(wheel.roll,forwardSpeed,wheel.radius,this.grounded&&!this.gearUp,dt);}
   this.impactVelocity.copy(this.body.linvel());
   this.advancePropeller(dt);
   this.floatOnWater(dt);
+  // The contact record spans both physics ticks of a 30 Hz game frame.
+  if(this.rotorDamageRecord)this.rotorImpactMotion={move:this.body.linvel(),turn:this.body.angvel()};
  }
+ static hasDriverPed?:(plane:WorldPlane)=>boolean;
+ private rest?:PlaneRestState;
+ /** CAutomobile::SkipPhysics on a settled, abandoned airframe. Without
+  * this, gravity generates a new belly impact every tick on a parked
+  * plane with retracted gear. An external shove wakes the Rapier body. */
+ private atRest(dt:number,gameFrameDue:boolean|undefined,vehicleHit:boolean){
+  const body=this.body;
+  if(this.controlled||this.playersVehicle||this.scriptStatus===3||this.engineRunning||this.propSpeed>0||this.inWater||this.recordingSlot>=0||
+     !this.grounded||WorldPlane.hasDriverPed?.(this)||!this.touchingFixed(true)){
+   this.rest=undefined;
+   if(body.isSleeping())body.wakeUp();
+   return false;
+  }
+  if(this.rest?.skip){
+   if(body.isSleeping())return true;
+   this.rest=undefined;
+  }
+  if(gameFrameDue===false)return false;
+  this.rest=stepPlaneRest(this.rest,{position:body.translation(),linear:body.linvel(),angular:body.angvel(),
+   timeStep:gameFrameDue===undefined?dt*50:50/30,vehicleHit});
+  if(!this.rest.skip)return false;
+  body.sleep();
+  return true;
+ }
+ private rotorFrameRemainder?:number;
  /** CHeli::ProcessFlyingCarStuff updates rotor speed independently of the physical motion flags. */
- private stepRotor(dt:number,auto:boolean,recorded=false){
-  const running=this.health>0&&(auto||this.controlled)&&!this.drowning;
-  this.rotorSpeed=recorded||auto?HELI_ROTOR_FULL:stepHeliRotor(this.rotorSpeed,running,this.rcHeli,dt*30,dt*50);
+ private stepRotor(dt:number,auto:boolean,recorded:boolean,gameFrameDue?:boolean){
+  // Standalone aircraft can run outside FixedClock. Accumulate complete game
+  // frames only in that case, so a pair of physics ticks gives one spin-up.
+  const elapsed=gameFrameDue===undefined?(this.rotorFrameRemainder??0)+dt*30:Number(gameFrameDue);
+  const frames=Math.floor(elapsed);
+  this.rotorFrameRemainder=elapsed-frames;
+  const running=(this.health>0||this.crashing)&&(auto||this.controlled)&&!this.drowning;
+  // GenerateHeli starts at .165. ProcessFlyingCarStuff (0x6c8b18–98)
+  // includes STATUS_PHYSICS in the same rotor ramp as the player's aircraft.
+  this.rotorSpeed=recorded||auto&&!this.policeHeli?HELI_ROTOR_FULL:stepHeliRotor(this.rotorSpeed,running,this.rcHeli,frames,dt*50);
  }
  private advancePropeller(dt:number){
-  if(this.helicopter){this.propAngle=(this.propAngle+dt*(this.rotorSpeed/HELI_ROTOR_FULL*95))%(Math.PI*2);return;}
-  // CPlane::PreRender advances the phase using m_fPropSpeed even when the flight force is disabled.
   const f=Math.fround,turn=f(2*Math.PI);
+  if(this.helicopter){
+   // CHeli::PreRender (0x6c9204–0x6c92fc, 0x6c9568). Both phases
+   // decrease for forward spin. Only the main rotor wraps below -2π.
+   const id=this.modelId,step=f(dt*50),speed=f(this.rotorSpeed);
+   const fast=id===447||id===469||id===487||id===488||id===497;
+   this.propAngle=f(this.propAngle-(fast?f(speed*f(1.66)):speed)*step);
+   this.tailRotorAngle=f(this.tailRotorAngle-f(speed*(id===417?2:f(2.3)))*step);
+   while(this.propAngle< -turn)this.propAngle=f(this.propAngle+turn);
+   while(this.tailRotorAngle>turn)this.tailRotorAngle=f(this.tailRotorAngle-turn);
+   return;
+  }
+  // CPlane::PreRender advances the phase using m_fPropSpeed even when the flight force is disabled.
   this.propAngle=f(this.propAngle+f(this.propSpeed*f(dt*50)));
   if(this.propAngle>turn)this.propAngle=f(this.propAngle-turn);
  }
@@ -744,36 +1194,44 @@ export class WorldPlane extends DrivableVehicle {
  private flyPlane(dt:number,input:{throttle:number;pitch:number;roll:number;rudder:number;brake:boolean},auto:WorldPlane['autopilot']){
   const ts=dt*50,h=this.handling.values,f=this.assets.flyingHandling!.values,v=this.body.linvel();
   const body=this.flyingBody(),{right,forward,up,position}=body;
-  const flying=this.health>0&&(!!auto||this.controlled)&&!(this.drowning&&this.water.buoyancy<h.mass/125);
+  const status=this.scriptStatus,player=this.playerFlightControl;
+  const flying=(this.health>0||this.crashing)&&(status===0||status===3||status===8)&&!(this.drowning&&this.water.buoyancy<h.mass/125);
   const powered=flying&&this.engineOn;
   // ProcessControlInputs: the player's pitch, roll and rudder follow the stick 0.069 of the way a step; the throttle is
   // (gas − brake) / 255 at once. The AI writes its own.
   const s=this.planeInput;
-  if(this.controlled){s.pitch=smoothPlaneInput(s.pitch,input.pitch,ts);s.roll=smoothPlaneInput(s.roll,input.roll,ts);s.rudder=smoothPlaneInput(s.rudder,input.rudder,ts);s.accel=input.throttle;}
+  if(player){s.pitch=smoothPlaneInput(s.pitch,input.pitch,ts);s.roll=smoothPlaneInput(s.roll,input.roll,ts);s.rudder=smoothPlaneInput(s.rudder,input.rudder,ts);s.accel=input.throttle;}
   else if(auto){s.pitch=auto.pitch;s.roll=auto.roll;s.rudder=auto.rudder;s.accel=auto.throttle;}
-  else{s.pitch=s.roll=s.rudder=s.accel=0;}
+  // Abandonment stops flight but preserves the last dedicated axes for
+  // a subsequent wheel-only action. It must not steer a coasting plane.
   let {pitch,roll,rudder,accel}=s;
-  if(this.controlled)this.stepGear(ts,input.throttle>0);
+  if(!player&&!auto)pitch=roll=rudder=accel=0;
+  if(player)this.stepGear(ts,input.throttle>0);
   const model=this.modelId===464?FLIGHT_MODEL.baron:FLIGHT_MODEL.plane;
-  if(this.controlled){
+  if(player){
    // ProcessFlyingCarStuff under 250 health: the controls pull the burning plane over.
    if(this.health<250){const bank=Math.atan2(right[2],up[2]<0?-Math.hypot(right[0],right[1]):Math.hypot(right[0],right[1]));if(Math.abs(bank)<3*Math.PI/4)roll+=.75;rudder+=.5;if(Math.abs(bank)>Math.PI/2)pitch+=.5;}
    // Above the ceiling the throttle is cut by a twenty-fifth a unit.
    const above=nativeHeightAboveCeiling(position[2],model);if(above>0)accel=Math.max(accel-above/25,-1);
   }
-  this.propSpeed=flying?stepPropSpeed(this.propSpeed,accel,ts):this.propSpeed>.001*ts?this.propSpeed-(this.propSpeed>.18?.003:.001)*ts:0;
+  // 6cdb98–6cdc04 clears the engine only after the propeller winds down.
+  if(flying)this.propSpeed=stepPropSpeed(this.propSpeed,accel,ts);
+  else if(this.propSpeed>.001*ts)this.propSpeed-=(this.propSpeed>.18?.003:.001)*ts;
+  else{this.propSpeed=0;this.engineRunning=false;}
   this.throttle=powered?Math.max(0,accel):0;
-  applyGravityAndAirResistance(body,h.dragMultiplier/2000*(this.gearUp?f.gearUpResistance:1),ts);
+  applyGravityAndAirResistance(body,h.dragMultiplier/2000*(this.gearUp?f.gearUpResistance:1),ts,this.applyGravity);
   // The Hydra's nozzle (CPlane::ProcessControlInputs, the keyboard's way): 25 a step toward where it was last sent.
   const hydra=this.modelId===520;
-  if(hydra&&this.controlled)this.nozzle=Math.max(0,Math.min(HYDRA_NOZZLE_MAX,this.nozzle+HYDRA_NOZZLE_RATE*(this.vtol?1:-1)*ts));
+  if(hydra&&player&&status===0&&!this.controlsDisabled)this.nozzle=Math.max(0,Math.min(HYDRA_NOZZLE_MAX,this.nozzle+HYDRA_NOZZLE_RATE*(this.vtol?1:-1)*ts));
   const moving=body.moveSpeed[0]**2+body.moveSpeed[1]**2+body.moveSpeed[2]**2>.05;
   this.stall=false;
-  if(powered&&(this.propSpeed>.05||moving)){
+  // The powered RC Baron goes directly to flight model 1 (6cdae4–6cdb08),
+  // even before its propeller reaches the ordinary plane threshold.
+  if(powered&&(model===FLIGHT_MODEL.baron||this.propSpeed>.05||moving)){
    const axis=hydra?hydraThrustAxis(body,this.nozzle):undefined;
    // Over 3000 the player's Hydra hovers: FlyingControl's heli model on the Hunter's flying handling, the roll
    // reversed and a quarter of the throttle, while climbing or off its wheels.
-   if(hydra&&this.controlled&&this.nozzle>=HYDRA_VTOL_NOZZLE&&this.assets.vtolFlyingHandling){
+   if(hydra&&player&&status===0&&this.nozzle>=HYDRA_VTOL_NOZZLE&&this.assets.vtolFlyingHandling){
     const hunter=this.assets.vtolFlyingHandling.values;
     if(accel>0||!this.grounded&&!this.inWater)heliFlyingControl(body,hunter,{yaw:rudder,pitch,roll:-roll,accel:accel*.25},HELI_FLIGHT_MODEL.heli,ts,{liftAxis:axis,minimumTilt:this.heliMinimumTilt,wind:this.flightWind(hunter.windMultiplier)});
    }else{const r=planeFlyingControl(body,f,{rudder,pitch,roll,accel},model,ts,{vortex:this.modelId===539,thrustAxis:axis,wind:this.flightWind(f.windMultiplier)});this.stall=r.stallMs>0;}
@@ -782,8 +1240,9 @@ export class WorldPlane extends DrivableVehicle {
    // The browser's wheels: side grip, the brakes and the nose wheel's turn (rad/s at the browser's metres).
    const side=body.moveSpeed[0]*right[0]+body.moveSpeed[1]*right[1]+body.moveSpeed[2]*right[2],speed=Math.hypot(v.x,v.z);
    body.moveSpeed=body.moveSpeed.map((c,i)=>c-right[i]*side*Math.min(1,5*dt)) as NV;
-   if(input.brake||!flying){const fwd=body.moveSpeed[0]*forward[0]+body.moveSpeed[1]*forward[1],cut=Math.min(Math.abs(fwd),Math.min(speed*3,14)*ts/2500)*Math.sign(fwd);body.moveSpeed=body.moveSpeed.map((c,i)=>c-forward[i]*cut) as NV;}
-   const yaw=-rudder*.5*Math.min(1,speed/5)/50,spin=body.turnSpeed[0]*up[0]+body.turnSpeed[1]*up[1]+body.turnSpeed[2]*up[2];
+   const braking=this.wheelSteer!==undefined?this.wheelSteer===0||!(h.handlingFlags&0x40):player?input.brake:auto?.brake;
+   if(braking||!flying){const fwd=body.moveSpeed[0]*forward[0]+body.moveSpeed[1]*forward[1],cut=Math.min(Math.abs(fwd),Math.min(speed*3,14)*ts/2500)*Math.sign(fwd);body.moveSpeed=body.moveSpeed.map((c,i)=>c-forward[i]*cut) as NV;}
+   const yaw=(this.wheelSteer??-rudder)*.5*Math.min(1,speed/5)/50,spin=body.turnSpeed[0]*up[0]+body.turnSpeed[1]*up[1]+body.turnSpeed[2]*up[2];
    body.turnSpeed=body.turnSpeed.map((c,i)=>c+up[i]*(yaw-spin)) as NV;
   }
   this.writeFlyingBody(body);
@@ -818,9 +1277,10 @@ export class WorldPlane extends DrivableVehicle {
    if(this.health<250){accel=-.05;yaw+=.5;}
   }else if(auto){accel=auto.throttle;pitch=auto.pitch;roll=-auto.roll;yaw=auto.rudder;}
   this.throttle=Math.max(0,accel);
-  applyGravityAndAirResistance(body,h.dragMultiplier/2000,ts);
+  applyGravityAndAirResistance(body,h.dragMultiplier/2000,ts,this.applyGravity);
   const m=body.moveSpeed,floating=this.inWater&&(this.modelId===447||this.modelId===417);
-  if(this.rotorSpeed>HELI_ROTOR_FLY&&(this.rcHeli||accel>0||!this.grounded&&!floating||Math.abs(m[0])>.02||Math.abs(m[1])>.02||Math.abs(m[2])>.02))
+  const abandoned=this.responsePilotDisplaced&&!this.controlled&&!auto;
+  if(!abandoned&&this.rotorSpeed>HELI_ROTOR_FLY&&(this.rcHeli||accel>0||!this.grounded&&!floating||Math.abs(m[0])>.02||Math.abs(m[1])>.02||Math.abs(m[2])>.02))
    heliFlyingControl(body,f,{yaw,pitch,roll,accel},this.rcHeli?HELI_FLIGHT_MODEL.rc:HELI_FLIGHT_MODEL.heli,ts,{minimumTilt:this.heliMinimumTilt,wind:this.flightWind(f.windMultiplier)});
   this.stall=false;
   this.writeFlyingBody(body);
@@ -857,48 +1317,102 @@ export class WorldPlane extends DrivableVehicle {
   if(result.engineOff)this.engineRunning=false;
   if(result.rotorKilled||result.engineOff)this.throttle=0;
   // CAutomobile::ProcessBuoyancy's BlowUpCar for a plane diving into the water: the explosion follows.
-  if(result.blowUp&&this.health>0&&this.damage(this.health))this.pendingExplosion=true;
+  if(result.blowUp&&this.destroyed())this.pendingExplosion=true;
  }
  private stepDt=1/60;
- /** CAutomobile::ProcessCarOnFireAndExplode for a plane or helicopter: the burn timer runs at the full time step (the
-  * particle counter is set first), the aircraft blows up past 5000 ms, and one nobody flies that is not an RC toy
+ /** CAutomobile::ProcessCarOnFireAndExplode (Android 0x6a4174–4208, 0x6a4548–45a0).
+  * Counter 2 advances at one fifth speed except on RC vehicles. Past 5000 ms it calls
+  * BlowUpCar. A burning aircraft nobody flies that is not an RC toy
   * has a 1.2% chance a frame of an EXPLOSION_ROCKET where it is. Out of the fire, the timer is cleared. */
  private burn(dt:number){
-  if(!this.burning){this.burnTimer=0;return false;}
+  if(!this.burning){this.burnTimer=0;if(this.health>=250)this.fireByPlayer=false;return false;}
   if(!this.fireCounter)this.fireCounter=this.inAir?2:1;
-  this.burnTimer+=dt*1000;
-  if(this.burnTimer>5000)return this.damage(this.health);
   const rc=this.modelId===464||this.modelId===465||this.modelId===501;
-  if(!this.occupied&&!rc&&this.random()<1-Math.pow(1-.012,dt*30))this.onBurnExplosion?.({...this.body.translation()});
+  this.burnTimer=Math.fround(this.burnTimer+Math.trunc(dt*1000)*(this.fireCounter===2&&!rc?Math.fround(.2):1));
+  if(this.burnTimer>5000)return this.damage(this.health,undefined,this.fireByPlayer);
+  if(!this.occupied&&!rc&&this.random()<1-Math.pow(1-.012,dt*30))this.onBurnExplosion?.({...this.body.translation()},this.fireByPlayer);
   return false;
  }
  /** CAutomobile::IsInAir: not in the water, no wheel on the ground and moving. */
  get inAir(){if(this.inWater)return false;const v=this.body.linvel();return !this.grounded&&(v.x!==0||v.y!==0||v.z!==0);}
  /** Touching fixed world geometry this step: a contact pair with a contact point. A pair alone is only the bounding
   * boxes meeting, which a terrain block's does for anything flying low over it. */
- private touchingFixed(){
+ private touchingFixed(support=false){
   let contact=false;
   for(let i=0;i<this.body.numColliders()&&!contact;i++){const collider=this.body.collider(i);this.sim.world.contactPairsWith(collider,other=>{
    if(contact||!other||other.parent()&&!other.parent()!.isFixed())return;
-   this.sim.world.contactPair(collider,other,manifold=>{if(manifold.numContacts()>0)contact=true;});
+   if(other.isSensor())return;
+   this.sim.world.contactPair(collider,other,(manifold,flipped)=>{
+    if(manifold.numContacts()&&(!support||(flipped?1:-1)*manifold.normal().y>0))contact=true;
+   });
   });}
   return contact;
  }
+ // Like a loader, the Andromada can receive an 08A4 command immediately
+ // before the next automatic pad sample. Compare actual physics poses.
+ pedestrianContactFrame(){
+  if(this.modelId!==592||this.movingComponent.angle===this.lastPedestrianAngle)return;
+  return this.movingContactFrame(this.sim.world.timestep,this.lastPedestrianAngle);
+ }
+ movingContactFrame(seconds:number,previous=this.lastRampAngle){
+  const body=this.body;
+  if(this.modelId!==592||!this.movingBounds||!body.isEnabled()||this.wrecked||!(this.controlled||this.missionCar))return;
+  const speed=movingComponentSpeed(592,this.movingComponent.angle,previous,seconds);
+  const pivot=speed?movingComponentPivot(this.assets.model,'misc_b'):undefined;
+  if(pivot)return {sources:this.physical.sources,velocityAt:componentVelocityAt(592,speed,pivot,body.translation(),body.rotation())};
+ }
+ private resolveRampContacts(){
+  const body=this.body;
+  const component=this.aircraftImpacts?.moving.parts.get(body)??this.movingContactFrame(this.stepDt);
+  this.lastRampAngle=this.movingComponent.angle;
+  if(!component||!this.propFor)return;
+  const motion=this.aircraftImpacts?.motion(body)??this.rampMotion;
+  if(!motion)return;
+  const {mass,turnMass}=this.handling.values;
+  resolveVehicleProps({world:this.sim.world,body,playerColliderHandle:this.sim.playerCollider.handle,
+   pre:motion.move,preTurn:motion.turn,mass,turnMass,occupied:this.occupied,wrecked:this.wrecked,propFor:this.propFor,
+   componentOnly:true,component});
+ }
  afterStep(){let destroyed=this.pendingExplosion;this.pendingExplosion=false;
+  if(this.modelId===592)this.resolveRampContacts();
   if(stepBombTimer(this,this.stepDt*50))destroyed=this.destroyed(this.bombDetonatedByPlayer);
   if(!this.occupied)this.exitPending=false;
   else if(this.exitPending&&this.leaveMode()==='wait')this.slowForExit(this.stepDt);
-  const change=new Vector3().copy(this.body.linvel()).sub(this.impactVelocity).length();
-  if(this.health>0&&change>12&&!refusesCollisionDamage(this)&&this.touchingFixed())destroyed=this.damage((change-10)*45);
-  // CAutomobile::ProcessControl's crash-and-burn: a helicopter told to come down (MISSION_HELI_CRASH_AND_BURN), or the
+  if(this.rotorDamageRecord){
+   if(this.rotorImpactMotion)this.rotorDamageRecord=strongestAircraftFrameImpact(this.sim.world,this.body,this.rotorImpactMotion,
+    this.handling.values,this.drowning,this.physical.sources,this.rotorDamageRecord);
+  }else if(!destroyed&&!this.chassisCollected&&this.health>0&&this.body.isDynamic()){
+   // Standalone callers without the shared physics frame.
+   const change=new Vector3().copy(this.body.linvel()).sub(this.impactVelocity).length();
+   if(change>12&&!refusesCollisionDamage(this)&&this.touchingFixed())destroyed=this.damage((change-10)*45);
+  }
+  this.rotorImpactMotion=undefined;this.chassisCollected=false;
+  // CAutomobile::ProcessControl's crash-and-burn: an aircraft in mission 57 or 58, or the
   // player's plane or helicopter burning whose fire started in the air (m_fireParticleCounter 2), blows up at once,
   // burning (under 250 health), when it strikes something rising or is down, unless it is still sinking.
+  // ProcessCarOnFireAndExplode reads the fire creator on impact, on
+  // timeout and for its random rockets (0x6a4110, 0x6a420c, 0x6a4514).
+  if(!destroyed&&this.impactCrashPending&&this.burning)destroyed=this.damage(this.health,undefined,this.fireByPlayer);
+  this.impactCrashPending=false;
   if(!destroyed)destroyed=this.burn(this.stepDt);
-  if(!destroyed&&this.health>0&&this.health<250&&(this.occupied&&this.fireCounter===2||this.heliPilot?.mission===MISSION_HELI_CRASH_AND_BURN)){
+  if(!destroyed&&!this.rotorDamageRecord&&this.burning&&(this.occupied&&this.fireCounter===2||this.crashMission)){
    const v=this.body.linvel(),rising=this.touchingFixed()&&v.y-this.impactVelocity.y>0;
-   if((rising||this.grounded)&&(v.y>=0||this.inWater))destroyed=this.damage(this.health);
+   if((rising||this.grounded||this.inWater)&&(v.y>=0||this.inWater))destroyed=this.damage(this.health,undefined,this.fireByPlayer);
   }
-  if(!this.playersVehicle)return destroyed;const p=this.body.translation(),q=this.body.rotation(),player=this.sim.player;player.previous={...player.position};player.position={...p};player.heading=Math.atan2(-2*(q.x*q.z+q.w*q.y),-(1-2*(q.x*q.x+q.y*q.y)));player.speed=this.airspeed;player.grounded=this.grounded;this.sim.playerBody.setTranslation({x:p.x,y:p.y+.9,z:p.z},true);this.sim.playerBody.setNextKinematicTranslation({x:p.x,y:p.y+.9,z:p.z});return destroyed;}
+  if(this.playersVehicle)this.syncPlayerPose();
+  return destroyed;
+ }
+ /** Boarding aligns CJ immediately. The physics loop alone advances
+  * collision damage and fire timers and receives the explosion event. */
+ private syncPlayerPose(){
+  const p=this.body.translation(),q=this.body.rotation(),player=this.sim.player;
+  player.previous={...player.position};player.position={...p};
+  player.heading=Math.atan2(-2*(q.x*q.z+q.w*q.y),-(1-2*(q.x*q.x+q.y*q.y)));
+  player.speed=this.airspeed;player.grounded=this.grounded;
+  const center={x:p.x,y:p.y+.9,z:p.z};
+  this.sim.playerBody.setTranslation(center,true);
+  this.sim.playerBody.setNextKinematicTranslation(center);
+ }
  private readonly componentRotation=new Matrix4();
  update(alpha:number){
   const rotation=this.componentRotation;
@@ -907,7 +1421,9 @@ export class WorldPlane extends DrivableVehicle {
   for(const {object,base,kind} of this.moving){
    object.visible=!kind.startsWith('gear_')||!this.gearUp;
    if(kind.startsWith('static_rotor')){
-    if(kind.endsWith('2'))rotation.makeRotationX(this.propAngle);else rotation.makeRotationZ(this.propAngle);
+    // The model root converts native XYZ to the scene, so these local
+    // rotations use the original SetRotateX and SetRotateZ axes.
+    if(kind.endsWith('2'))rotation.makeRotationX(this.tailRotorAngle);else rotation.makeRotationZ(this.propAngle);
    }else if(kind.startsWith('static_prop')){
     const pivot=base.elements;
     object.matrix.makeRotationY((kind.endsWith('2')?-2:2)*this.propAngle).setPosition(pivot[12],pivot[13],pivot[14]);

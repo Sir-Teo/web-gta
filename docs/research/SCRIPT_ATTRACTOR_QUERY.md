@@ -124,17 +124,27 @@ default-officer selection still checks it separately.
 Civilian models with beach-guy or beach-girl stats are ineligible once rain
 reaches 0.1, indoors as well as outdoors. The browser rechecks after loading
 the model so a weather change cannot publish a stale choice.
-Seated glances use the closest eligible pedestrian's head bone, or a random
-point in front at the sitter's native origin height rather than at floor level.
 
-`CTaskSimpleWaitForBus` reads the pedestrian's cached vehicle scan rather than
-searching anew. The browser shares the 16-entry, 17-tick scanner with other
-target scans and includes all supported fleet vehicle types in the candidate
-list. The bus flag, free passenger space and 3D stopped speed are checked live.
+Both a bench user and a pedestrian given `TASK_SIT_DOWN` use
+`CTaskSimpleSitIdle`. While idle and free to look, they have a five-in-100
+chance each game frame to start a glance. Android draws its duration from
+3,000 through 7,999 ms (`0x6284b0–518`). It reads only the first cached
+pedestrian, including a passenger. If the target displacement along the
+sitter's forward axis exceeds 0.2 metres, a further 25-in-100 roll can
+select the head bone (`0x628544–610`). Otherwise the sitter picks a point
+one to five metres ahead and up to four metres either side at origin height.
+The [passenger test](../../tests/browser/ped-scan-closest.spec.ts) follows
+one glance through a vehicle exit, a deletion and a fresh scan. It also
+checks the 750 ms fade when a scripted sitter gets up.
+
+`CTaskSimpleWaitForBus` reads the pedestrian's [cached vehicle scan](VEHICLE_SCANS.md).
+All supported vehicle types compete for its 16 entries. On the initial
+selection the task checks the bus flag, at least two open passenger seats
+and a 3D speed strictly below 0.25 m/s (Android `0x62b384–3fc`). A change
+to one open seat during the approach still allows boarding.
 On the way to the door, `CTaskComplexGoToCarDoorAndStandStill` ends the
 approach if the bus moves more than 50 units from the ped's origin in 3D.
-Equal-distance scan order still follows the browser's fleet order rather than
-native sector insertion. Boarding uses the vehicle animation group's right-front
+Equal-distance matches follow sector traversal and insertion order. Boarding uses the vehicle animation group's right-front
 alignment, opening, entry and closing clips where available, positioned against
 the bus. The original bus plays `BUS_open_RHS` and `BUS_getin_RHS`; its
 `noCloseAfterIn` flag closes the door without a separate clip. The fare and

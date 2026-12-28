@@ -1,6 +1,6 @@
 import {expect,type Page} from '@playwright/test';
 
-// A virtual standard pad flies the left course. Only the pad state changes.
+// A virtual standard pad flies either course. Only the pad state changes.
 // DESERT5 counts rings, applies damage, grades the attempt and grants the unlock.
 export async function flyCircuit(page:Page,landing:boolean){
  await page.evaluate(()=>{
@@ -43,7 +43,10 @@ export async function flyCircuit(page:Page,landing:boolean){
     const tangent=n===0||n>=7?0:Math.atan2(f(94+n)-f(92+n),f(86+n)-f(84+n));
     const finalError=clip(angle(tangent-bearing),.6)*clip((d-45)/110);
     const steer=runway?3*(Math.atan2(dy,Math.max(95,dx-220))-heading):4.3*err-1.95*finalError;
-    const targetBank=n===0?(d<82?.7:0):clip(Math.atan2(speed*speed*steer,19*Math.max(105,runway?dx-220:d)),runway?.65:1.05);
+    // Take off westbound. Ring two lies to the south for a left turn
+    // and to the north for a right turn.
+    const firstBank=f(94)<f(93)?.7:-.7;
+    const targetBank=n===0?(d<82?firstBank:0):clip(Math.atan2(speed*speed*steer,19*Math.max(105,runway?dx-220:d)),runway?.65:1.05);
     const x=grounded?0:clip(2.7*(bank+.33*db-targetBank));
     const y=grounded&&(runway||speed<24)?0:clip(3.2*(targetPitch-pitch-.33*dp));
     pad.axes=[x,y,0,0];

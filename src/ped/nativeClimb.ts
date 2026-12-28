@@ -216,10 +216,18 @@ export class NativeClimbTask<E extends ClimbEntity=ClimbEntity>{
   }
  }
  /** ProcessPed for one frame of `timeStep` native units; sets the ped's move speed and heading. Returns true when done. */
- process(ped:ClimbPedState,pad:ClimbPad|undefined,world:ClimbWorld<E>,timeStep:number):boolean{
+ process(ped:ClimbPedState,pad:ClimbPad|undefined,world:ClimbWorld<E>,timeStep:number,say?:(context:'strain'|'strainExhale')=>void):boolean{
   if(this.finished)return true;
   if(this.movingHold&&!this.movingHold.update()){this.abort(ped);return true;}
-  if(!this.anim||this.changeAnimation)this.startAnim();
+  if(!this.anim||this.changeAnimation){
+   // Android ProcessPed 0x67dac4 checks the height after StartAnim. A low
+   // ledge starts at STANDUP. The later CLIMB_jump handoff skips this call.
+   this.startAnim();
+   if(ped.isPlayer){
+    if(this.heightForAnim===CLIMB.PULLUP)say?.('strain');
+    else if(this.heightForAnim===CLIMB.STANDUP)say?.('strainExhale');
+   }
+  }
   const hand=this.hold.position,angle=this.hold.heading;
   const newHeightForPos=this.changePosition&&this.anim?.blend===1;
   if(newHeightForPos){this.heightForPos=this.heightForAnim;this.changePosition=false;}

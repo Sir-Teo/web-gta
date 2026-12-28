@@ -30,6 +30,36 @@ During TWAR7 (SMOKE1 on Android), the second pickup scene recreates the car. Smo
 
 The [observer](../../tests/missionBehavior.ts) records the previous seat when entry is requested. It separately records a direct warp after the command succeeds. The [comparison](../../scripts/research/android-mission-orders.mjs) marks the outstanding order replaced and keeps the warp details. A reservation alone does not prove boarding. Check the next loaded actor state and the car's occupant list. A sample that already showed an incorrect seat stays flagged. Historical traces missing command-time evidence keep their original classifications.
 
+## Door selection and occupancy on Android 2.11.311
+
+The requested integer selects a door before the game assigns a seat
+(`0x64e318–0x64e3c8`, `0x646430`). Vehicle type matters.
+
+| Vehicle | Requests 0, 1 or 2 | Negative or greater than 2 |
+|---|---|---|
+| Ordinary car | Front right, rear left or rear right, respectively | First vacant seat |
+| Bike with a pillion or tandem layout | Sole passenger seat | First vacant seat |
+| Bus 431 or Coach 437 | First vacancy among all eight seats | First vacancy among all eight seats |
+
+An [immediate transfer](../../tests/browser/player-passenger-warp.spec.ts)
+flushes the previous task first, including an exit already in progress.
+An automatic warp back to the same vehicle can choose an earlier vacancy.
+The browser resolves a streamed target before releasing the old ride.
+An [aircraft re-warp](../../tests/browser/aircraft-bailout-cancel.spec.ts)
+also cancels the delayed jump, even when the seat stays the same.
+
+A full bus exposes the difference between a vehicle reference and a seat.
+The passenger task sets the vehicle pointer before calling `AddPassenger`
+and discards its return value at `0x6465a8`. Even if no seat was allocated,
+the character remains aboard with collision disabled. The script can
+still query the ride and both sitting conditions. The passenger count and
+every seat pointer stay unchanged. A named request for a nonexistent
+rear seat in a two-seater gives the [same result](../../tests/browser/script-enter-car.spec.ts).
+The browser records the missing slot as `-1` on the passenger. That value
+is internal to the ride record. In a seat query, index `-1` still reads
+the driver. A normal exit checks membership before choosing a door
+(`0x63a21c–0x63a240`), so an unassigned rider skips the door animation.
+
 ## Repeating the checks
 
 The [instruction tests](../../tests/browser/mission-passenger-warps.spec.ts) execute the passenger sections from the supplied PC script. They check occupancy by actor and seat, task completion, player displacement and collision. The [TRUTH2 replay](../../tests/browser/truth2-rocket-walk.spec.ts) also checks both occupants before the trip to Doherty.
@@ -37,14 +67,14 @@ The [instruction tests](../../tests/browser/mission-passenger-warps.spec.ts) exe
 ```sh
 root=$(mktemp -d)
 echo "$root"
-npx playwright test mission-passenger-warps.spec.ts script-enter-car.spec.ts truth2-rocket-walk.spec.ts --workers=1 --retries=0
+npx playwright test mission-passenger-warps.spec.ts player-passenger-warp.spec.ts player-passenger-clips.spec.ts script-enter-car.spec.ts truth2-rocket-walk.spec.ts --workers=1 --retries=0
 SWEEP_VERIFY_TWAR7=1 SWEEP_SCENARIO_DIR="$root/loc" npx playwright test twar7-pursuit.spec.ts --workers=1 --retries=0
 SWEEP_VERIFY_TORENO2=1 SWEEP_SCENARIO_DIR="$root/highjack" npx playwright test toreno2-highjack.spec.ts --workers=1 --retries=0
 SWEEP_FULL_CUTSCENES=1 SWEEP_VERIFY_SWEET3=1 SWEEP_STAGE_SWEET3_DROPOFFS=1 SWEEP_STAGE_SWEET3_ATTACKERS=1 \
   SWEEP_BEHAVIOR_DIR="$root/scenes" npx playwright test mission-sweep.spec.ts --workers=1 --retries=0
 ```
 
-Use a fresh artifact directory for `root`. Supply the local APK and that directory to `scripts/research/compare-apk-missions.mjs`. A static comparison can verify instructions and the native selection rules. The exact timing and presentation of these scenes on a phone remain unverified. The browser supports three player passenger positions. Larger buses, street passengers during forced replacement and native exit animations need separate coverage.
+Use a fresh artifact directory for `root`. Supply the local APK and that directory to `scripts/research/compare-apk-missions.mjs`. A static comparison can verify instructions and the native selection rules. The exact timing and presentation of these scenes on a phone remain unverified. [Vehicle exit checks](VEHICLE_SCANS.md) cover all eight bus slots, traffic passenger displacement and the timing of the player and NPC door tasks.
 
 ## Trailer support during the Highjack transfer
 

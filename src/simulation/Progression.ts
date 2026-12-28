@@ -5,6 +5,7 @@ import {readGarageCheckpoint,type GarageCheckpoint} from './garageCheckpoint';
 import {readShoppingCheckpoint,type ShoppingCheckpoint} from './shoppingCheckpoint';
 import {WEAPONS} from '../weapons/catalog';
 import {skillStatWeapon,type WeaponInventory} from '../weapons/Inventory';
+import {weaponTraining} from '../weapons/weaponTraining';
 import type {Simulation} from './Simulation';
 import {STAT_CITY_UNLOCKED,STAT_CRIMINALS_KILLED_ON_VIGILANTE_MISSION,STAT_FLYING_SKILL,STAT_HIGHEST_VIGILANTE_MISSION_LEVEL,STAT_KILLS_SINCE_LAST_CHECKPOINT,STAT_PEOPLE_YOUVE_WASTED,STAT_PHOTOGRAPHS_TAKEN,STAT_TOTAL_LEGITIMATE_KILLS,type ScmStats} from '../engine/ScmGameState';
 import {parseFlightSchoolProgress,readFlightSchoolProgress,writeFlightSchoolProgress,type FlightSchoolProgress} from '../assets/flightSchoolProgress';
@@ -24,6 +25,7 @@ import {readSavedMapVisibility,type SavedMapVisibility} from './nativeMapVisibil
 import {readSavedBuildingSwaps,type SavedBuildingSwaps} from './nativeBuildingSwap';
 import {readSavedWeather,type SavedWeather} from '../world/nativeWeather';
 import {readSavedExtraColour,type SavedExtraColour} from '../world/LocalTimecycle';
+import type {SavedDealer} from '../engine/androidMissionOrders';
 import type {CampaignCheckpoint} from './campaignCheckpoint';
 import {checkpointMissionTitle,readIntroCheckpoint,type IntroCheckpoint} from './introCheckpoint';
 const KEY='web-gta.progress.v1';
@@ -97,11 +99,62 @@ function readScriptAssetRevenue(rows:unknown):ScriptAssetRevenue[]|undefined{
  }
  return assets;
 }
-interface SavedLocation {x:number;y:number;z:number;heading:number;timeMinutes:number;weekDay?:number;calendar?:SavedCalendar;armour?:number;area?:number;enexStack?:number[];enexLinks?:[number,number][];weather?:SavedWeather;extraColour?:SavedExtraColour;intro?:IntroCheckpoint;campaign?:CampaignCheckpoint;garages?:GarageCheckpoint;shopping?:ShoppingCheckpoint;storyUnavailable?:true}
+// Earlier activity records only stored a pending marker and always used mode 2.
+interface SavedLocation {oddJobPending?:true;oddJobMode?:1;x:number;y:number;z:number;heading:number;timeMinutes:number;weekDay?:number;calendar?:SavedCalendar;armour?:number;area?:number;enexStack?:number[];enexLinks?:[number,number][];weather?:SavedWeather;extraColour?:SavedExtraColour;intro?:IntroCheckpoint;campaign?:CampaignCheckpoint;garages?:GarageCheckpoint;shopping?:ShoppingCheckpoint;storyUnavailable?:true}
 const validEnexIndex=(i:unknown):i is number=>typeof i==='number'&&Number.isInteger(i)&&i>=0&&i<400;
 const validCheckpointLocation=(saved:SavedLocation|undefined|null):saved is SavedLocation=>!!saved&&
  [saved.x,saved.y,saved.z,saved.heading,saved.timeMinutes].every(v=>typeof v==='number'&&Number.isFinite(v))&&
  Math.abs(saved.x)<4000&&Math.abs(saved.y)<4000&&saved.z>-200&&saved.z<2000&&saved.timeMinutes>=0&&saved.timeMinutes<1440;
+type CheckpointData={location:SavedLocation;daysPassed?:number;storedCars?:Progression['storedCars'];mapVisibility?:SavedMapVisibility;buildingSwaps?:SavedBuildingSwaps};
+interface ResumePlayer {
+ script:string;health:number;wanted:number;chaos:number;multiplier:number;hoursDidntEat:number;
+}
+/** Silent door, suspension and 09BD saves share the activity key. Without the location's pending
+ * marker their kind only identifies the storage format. */
+export interface OddJobResume extends ResumePlayer {kind:1|2;silent?:true;dealer?:SavedDealer}
+export interface MissionResume extends ResumePlayer {kind:'mission'}
+type MobileResume=OddJobResume|MissionResume;
+// Android slots 0–7 are manual. The browser numbers those 1–8, leaving 9 for pause checkpoints.
+const RESUME_KEY=checkpointKey(9),AUTOSAVE_KEY=KEY+'.autosave';
+const manualSlot=(slot:number)=>Number.isInteger(slot)&&slot>=1&&slot<=CHECKPOINT_SLOT_COUNT;
+function validMobileResume(q:MobileResume|undefined){
+ return (q?.kind===1||q?.kind===2||q?.kind==='mission')&&typeof q.script==='string'&&/^[A-Z0-9_]{1,16}$/.test(q.script)&&
+  finite(q.health,10000)&&q.health>0&&Number.isInteger(q.wanted)&&finite(q.wanted,6)&&
+  int32(q.chaos)&&q.chaos>=0&&typeof q.multiplier==='number'&&Number.isFinite(Math.fround(q.multiplier))&&
+  Number.isInteger(q.hoursDidntEat)&&finite(q.hoursDidntEat,255)&&
+  (q.kind==='mission'||q.silent===undefined||q.silent===true)&&
+  (q.kind==='mission'||q.dealer===undefined||(q.dealer?.script===q.script&&['BLACKJ','WOF','ROULETE'].includes(q.script)&&
+   typeof q.dealer.key==='string'&&q.dealer.key.length<=512&&Number.isInteger(q.dealer.limit)&&finite(q.dealer.limit,1000000)));
+}
+// Check the entire record before applying cash or equipment. The archive
+// validator runs later, once MAIN has loaded and the pools are available.
+function resumeChecksum(text:string){
+ let sum=2166136261;
+ for(let i=0;i<text.length;i++)sum=Math.imul(sum^text.charCodeAt(i),16777619);
+ return sum>>>0;
+}
+function readResume(raw:string|null|undefined,mission=false){
+ const data=readSave(raw),location=data?.savedLocation;
+ if(!raw||!data||!Number.isInteger(data.checksum))return;
+ const end=raw.lastIndexOf(',"checksum":');
+ if(end<0||raw.slice(end)!==`,"checksum":${data.checksum}}`||resumeChecksum(raw.slice(0,end))!==data.checksum)return;
+ const saved=mission?data.auto:data.quick;
+ if((mission?data.quick:data.auto)!==undefined||!validMobileResume(saved)||(saved.kind==='mission')!==mission||data.reset||!validMoney(data.money)||
+  !validCheckpointLocation(location)||location.intro)return;
+ // Activity records from before file ordering have no date and sort first.
+ if((mission||data.savedAt!==undefined)&&(!Number.isSafeInteger(data.savedAt)||data.savedAt<0))return;
+ // The runtime validates the complete script and object tables against its archive on restore.
+ const story=location.campaign;
+ if(story?.passed!==undefined&&(typeof story.passed!=='string'||story.passed.length>32))return;
+ if(story?.version===1&&typeof story.archive==='string'&&typeof story.globals==='string'&&story.globals.length&&
+  Array.isArray(story.threads)&&story.threads.length&&story.threads.length<=96&&Array.isArray(story.ints)&&Array.isArray(story.floats))return data;
+}
+function latestResume(quick:string|null|undefined,auto:string|null|undefined){
+ const activity=readResume(quick),mission=readResume(auto,true);
+ // MainMenuScreen::HasCPSave at 0x710a78 chooses autosave 8 on equal dates.
+ if(!mission||activity&&(activity.savedAt??0)>mission.savedAt)return activity;
+ return mission;
+}
 /** The player's progress the game keeps between sessions, in a bounded, versioned local save: money, weapons and
  * their practice, vehicle/body/training stats, city unlocks, collected pickups, sprayed tags, stunt jumps, explored map squares, the cars in
  * the safehouse garages and the last save point. Saves from before the Activities were removed keep loading; their fields are ignored. */
@@ -170,16 +223,38 @@ export class Progression {
  /** The record this session opened or last wrote. Undefined means it could not read the store at launch. */
  private lastStored?:string|null;
  private lastSavedState?:string;
+ private activeSlot:number;
+ private lastResume?:string|null;
+ private lastAutosave?:string|null;
+ readonly resumed?:MobileResume;
+ /** Autosave is selectable only from the Load Game list. Keep its bytes for stale confirmations. */
+ get missionAutosave(){
+  try{
+   const record=this.storage?.getItem(AUTOSAVE_KEY),data=readResume(record,true);
+   if(record&&data)return {record,passed:data.savedLocation.campaign.passed as string|undefined};
+  }catch{/* Other saves stay available. */}
+ }
+ get hasQuickResume(){
+  try{return !!readResume(this.storage?.getItem(RESUME_KEY));}catch{return false;}
+ }
  /** The saved game changed elsewhere, so this tab stopped overwriting it. */
  conflict=false;
  private preserveCheckpoint=false;
  get replacesCheckpoint(){return !!this.savedLocation||this.preserveCheckpoint;}
  get canAutosave(){return !this.manualSavesOnly;}
  /** A fresh game skips loading the old record. Campaign slots change only on a confirmed save. */
- constructor(private inventory:WeaponInventory,private sim:Simulation,private storage?:Pick<Storage,'getItem'|'setItem'>,fresh=false,private manualSavesOnly=false,private activeSlot=1){
+ constructor(private inventory:WeaponInventory,private sim:Simulation,private storage?:Pick<Storage,'getItem'|'setItem'>,fresh=false,private manualSavesOnly=false,source:number|'resume'|'autosave'=1){
+  this.activeSlot=typeof source==='number'?source:1;
   try{
-   this.lastStored=storage?.getItem(checkpointKey(activeSlot));
-   const data=readSave(this.lastStored);this.revision=saveRevision(data?.revision);
+   if(!manualSlot(this.activeSlot))return;
+   this.lastStored=storage?.getItem(checkpointKey(this.activeSlot));
+   const manual=readSave(this.lastStored);this.revision=saveRevision(manual?.revision);
+   if(manualSavesOnly){
+    try{this.lastResume=storage?.getItem(RESUME_KEY);}catch{/* Manual slots are independent. */}
+    try{this.lastAutosave=storage?.getItem(AUTOSAVE_KEY);}catch{/* Other slots are independent. */}
+   }
+   const data=source==='resume'?latestResume(this.lastResume,this.lastAutosave):source==='autosave'?readResume(this.lastAutosave,true):manual;
+   if(typeof source==='string'&&!fresh)this.resumed=data?.auto??data?.quick;
    this.preserveCheckpoint=fresh&&manualSavesOnly&&data?.reset!==true&&validCheckpointLocation(data?.savedLocation);
    if(!data||fresh||data.reset===true)return;
    this.hadSave=true;
@@ -247,6 +322,7 @@ export class Progression {
     // Validate the archive-dependent payload in restoreCampaign before changing the scheduler.
     const campaign=!intro&&saved.campaign?.version===1?saved.campaign:undefined;
     this.savedLocation={x:saved.x,y:saved.y,z:saved.z,heading:saved.heading,timeMinutes:saved.timeMinutes,weekDay:typeof saved.weekDay==='number'&&Number.isInteger(saved.weekDay)&&saved.weekDay>=1&&saved.weekDay<=7?saved.weekDay:undefined,
+    ...(saved.oddJobPending===true?{oddJobPending:true,oddJobMode:saved.oddJobMode===1?1:undefined}:{}),
     calendar:readSavedCalendar(saved.calendar),armour:finite(saved.armour,255)?saved.armour:undefined,weather:readSavedWeather(saved.weather),extraColour:readSavedExtraColour(saved.extraColour),intro,campaign,garages:readGarageCheckpoint(saved.garages),shopping:readShoppingCheckpoint(saved.shopping),
     storyUnavailable:!intro&&!campaign&&(saved.storyUnavailable===true||saved.intro!=null||saved.campaign!=null)?true:undefined,
     ...(typeof saved.area==='number'&&Number.isInteger(saved.area)&&saved.area>0&&saved.area<=18?{area:saved.area,
@@ -402,14 +478,26 @@ export class Progression {
   }
  }
  private savedTrainingStats(){const {stamina,lungCapacity,fat,muscle,maxHealth}=this.trainingStats;return {stamina,lungCapacity,...(this.bodyStatsOwned.has('fat')?{fat}:{}),...(this.bodyStatsOwned.has('muscle')?{muscle}:{}),...(this.bodyStatsOwned.has('maxHealth')?{maxHealth}:{})};}
- /** AR_STATS.DAT's STAT_INC_*_SKILL increment per weapon type, once loaded. */
- skillIncrements?:ReadonlyMap<number,number>;
- /** A hit that trains the weapon: CWeapon::DoBulletImpact calls UpdateStatsWhenWeaponHit only for the types with skill
-  * stats (22-32). That routine is a retail stub; the port adds AR_STATS.DAT's increment for the weapon each hit (5
-  * before the file has loaded). */
+ weaponReactions?:readonly number[];
+ private lastWeaponSkill=0;
+ private weaponCounter=0;
+ /** CStats::UpdateStatsWhenWeaponHit, Android 0x4bf904. Counters start at zero,
+  * so a first pistol hit already belongs to the current training run. */
  hit(id:number){
-  if(id<22||id>32)return;
-  const stat=skillStatWeapon(id);this.inventory.practice.set(stat,Math.min(1000,(this.inventory.practice.get(stat)??0)+(this.skillIncrements?.get(id)??5)));
+  if(!Number.isInteger(id)||id<22||id>32)return;
+  const key=skillStatWeapon(id),stat=key+47,current=this.inventory.practice.get(key)??0;
+  if(current>=1000)return;
+  const {increment,interval}=weaponTraining(stat,this.weaponReactions);
+  this.inventory.practice.set(key,Math.min(1000,Math.fround(Math.fround(current)+increment)));
+  if(this.lastWeaponSkill!==stat-69){
+   this.lastWeaponSkill=stat-69;
+   this.weaponCounter=0;
+  }else if(this.weaponCounter<=interval)this.weaponCounter++;
+  else{
+   const value=Math.fround(this.weaponCounter*increment);
+   this.weaponCounter=0;
+   return {stat,value};
+  }
  }
  /** Periodic save. Driving skill belongs to the native action/reaction counter, not distance traveled.
   * Legacy ride arguments remain accepted while old callers migrate to the counter. */
@@ -439,11 +527,7 @@ export class Progression {
    });
   }catch{return undefined;}
  }
- /** Save local progress only while the record still matches the one this session observed. */
- save(checkpoint?:{location:SavedLocation;daysPassed?:number;storedCars?:Progression['storedCars'];mapVisibility?:SavedMapVisibility;buildingSwaps?:SavedBuildingSwaps},slot?:CheckpointSlot){
-  if(!this.canAutosave&&!checkpoint)return false;
-  if(!validMoney(this.sim.money)||!this.storage||(slot&&!checkpoint)||(this.conflict&&!slot))return false;
-  try{
+ private serialize(checkpoint?:CheckpointData,mobile?:MobileResume){
    const mapVisibility=checkpoint?.mapVisibility??this.savedMapVisibility;
    const buildingSwaps=checkpoint?checkpoint.buildingSwaps:this.savedBuildingSwaps;
    const script=this.scriptBinding;
@@ -454,11 +538,12 @@ export class Progression {
     ?garages.prepareHideoutSave().storedCars:this.storedCars);
    // Only a confirmed checkpoint commits pending kills. Save the projected totals before changing them in play.
    // Prepare the post-save counters without recording a visit on a refused or failed write.
-   const visits=checkpoint?{...this.visits,safehouse:this.visits.safehouse+1,days:this.visits.days+(checkpoint.daysPassed??0)}:this.visits;
-   const kills=checkpoint?{...this.killStats,pending:0,career:(this.killStats.career+Math.max(0,this.killStats.pending))|0}:this.killStats;
+   const visits=checkpoint&&!mobile?{...this.visits,safehouse:this.visits.safehouse+1,days:this.visits.days+(checkpoint.daysPassed??0)}:this.visits;
+   const kills=checkpoint&&!mobile?{...this.killStats,pending:0,career:(this.killStats.career+Math.max(0,this.killStats.pending))|0}:this.killStats;
    const byType=this.killsByPedType.some(count=>count!==0)?[...this.killsByPedType]:undefined;
    const state=JSON.stringify({
-    version:1,money:this.sim.money,selected:this.inventory.selected,fightingStyle:this.inventory.fightingStyle,allowedAttackMoves:this.inventory.allowedAttackMoves,meleeMoveMask:true,
+    version:1,quick:mobile?.kind==='mission'?undefined:mobile,auto:mobile?.kind==='mission'?mobile:undefined,
+    savedAt:mobile?Date.now():undefined,money:this.sim.money,selected:this.inventory.selected,fightingStyle:this.inventory.fightingStyle,allowedAttackMoves:this.inventory.allowedAttackMoves,meleeMoveMask:true,
     ammo:this.inventory.ammoRows(),owned:[...this.inventory.owned],practice:[...this.inventory.practice],pickups:[...this.pickups],
     ownedProperties:this.ownedProperties.size?[...this.ownedProperties]:undefined,
     propertyOffers:this.propertyOffers.size?[...this.propertyOffers]:undefined,
@@ -477,6 +562,41 @@ export class Progression {
     flightSchoolStory:this.readFlightSchoolStory?this.readFlightSchoolStory()??null:this.flightSchoolStory,
     tags:this.tags,zonesVisited:this.zones.save(),storedCars,mapVisibility,buildingSwaps,
    });
+   return {state,mapVisibility,buildingSwaps,visits,kills};
+ }
+ /** A background tab must not displace another tab's newer Resume
+  * choice, even if it came from the other automatic slot. */
+ get canSaveOnSuspend(){
+  try{
+   return !!this.storage&&this.lastResume!==undefined&&this.lastAutosave!==undefined&&
+    this.storage.getItem(RESUME_KEY)===this.lastResume&&this.storage.getItem(AUTOSAVE_KEY)===this.lastAutosave;
+  }catch{return false;}
+ }
+ /** Mobile saves leave the live world, manual-slot revision, pending kills and visits untouched. */
+ saveQuickResume(checkpoint:CheckpointData,quick:OddJobResume){return this.saveMobile(checkpoint,quick);}
+ saveMissionAutosave(checkpoint:CheckpointData,auto:MissionResume){return this.saveMobile(checkpoint,auto);}
+ private saveMobile(checkpoint:CheckpointData,mobile:MobileResume){
+  const mission=mobile.kind==='mission',key=mission?AUTOSAVE_KEY:RESUME_KEY;
+  const previous=mission?this.lastAutosave:this.lastResume;
+  if(!this.storage||previous===undefined||!validMoney(this.sim.money)||!validMobileResume(mobile)||
+   !validCheckpointLocation(checkpoint.location)||!checkpoint.location.campaign)return false;
+  try{
+   const {state}=this.serialize(checkpoint,mobile);
+   if(state.length>MAX_SAVE_LENGTH)return false;
+   const body=state.slice(0,-1),record=`${body},"checksum":${resumeChecksum(body)}}`;
+   if(record.length>MAX_SAVE_LENGTH||this.storage.getItem(key)!==previous)return false;
+   this.storage.setItem(key,record);
+   if(mission)this.lastAutosave=record;else this.lastResume=record;
+   return true;
+  }catch{return false;}
+ }
+ /** Save local progress only while the record still matches the one this session observed. */
+ save(checkpoint?:CheckpointData,slot?:CheckpointSlot){
+  if(!this.canAutosave&&!checkpoint)return false;
+  if(!validMoney(this.sim.money)||!this.storage||(slot&&!checkpoint)||(this.conflict&&!slot))return false;
+  try{
+   const {state,mapVisibility,buildingSwaps,visits,kills}=this.serialize(checkpoint);
+   if(!manualSlot(slot?.number??this.activeSlot))return false;
    const number=slot?.number??this.activeSlot,key=checkpointKey(number);
    const current=this.storage.getItem(key);
    if(this.lastStored===undefined&&current===null)this.lastStored=null;
@@ -498,6 +618,7 @@ export class Progression {
  deleteCheckpoint(slot?:CheckpointSlot){
   const storage=this.storage;if(!storage||(slot?!slot.occupied:!this.savedLocation||this.conflict))return false;
   try{
+   if(!manualSlot(slot?.number??this.activeSlot))return false;
    const number=slot?.number??this.activeSlot,key=checkpointKey(number),current=storage.getItem(key);
    if(current!==(slot?slot.record:this.lastStored)){if(number===this.activeSlot)this.conflict=true;return false;}
    const reset=JSON.stringify({version:1,revision:nextRevision(saveRevision(readSave(current)?.revision)),reset:true});

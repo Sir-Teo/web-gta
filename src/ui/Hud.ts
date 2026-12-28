@@ -31,6 +31,10 @@ export class Hud {
   readonly names=new NativeHudNames();
   private messageUntil = 0;
   private messageText = '';
+  private promptLabel?: () => string;
+  private photoUntil = 0;
+  private scriptSubtitle = false;
+  private subtitleBox?: {margin:number;width:number};
   private graphicsNotice = '';
   private companionNotice = '';
   private graphicsUntil = 0;
@@ -58,7 +62,7 @@ export class Hud {
     radio.toggleAttribute('hidden',!inVehicle||paused||widescreen||this.radioLeftMs<=0);
     // CHud::Draw skips DrawAreaName and DrawVehicleName in widescreen, so their fades and timers wait (CSS hides them).
     if(paused||widescreen)return;
-    const out=this.names.update(dtMs,{...frame,message:!!(this.terrainNotice||this.messageText),bigMessage:this.element.classList.contains('white-middle')||this.missionTitleShowing});
+    const out=this.names.update(dtMs,{...frame,message:!!(this.terrainNotice||this.photoUntil||this.messageText),bigMessage:this.element.classList.contains('white-middle')||this.missionTitleShowing});
     for(const [key,el,name] of [['zone',els.zone,out.zone],['vehicle',els.vehicle,out.vehicle]] as const){
       if(el.hidden!==!name)el.hidden=!name;
       if(name){if(el.textContent!==name.text)el.textContent=name.text;this.put(`${key}.alpha`,String(name.alpha/255),v=>{el.style.opacity=v;});
@@ -260,9 +264,32 @@ export class Hud {
   garageMessage(text?:string){const el=this.garageEl??=this.element.querySelector<HTMLElement>('.garage-message')!;if(text){if(el.textContent!==text)el.textContent=text;el.hidden=false;}else if(!el.hidden){el.hidden=true;el.textContent='';}}
   private garageEl?:HTMLElement;
   /** A prompt line, timed on the game clock like CMessages' messages, so it does not run out while the game is paused. */
-  message(text: string, milliseconds = 3000) {
-    this.messageText = text;
+  message(text: string | (() => string), milliseconds = 3000, scriptSubtitle = false) {
+    this.promptLabel = typeof text === 'function' ? text : undefined;
+    this.messageText = typeof text === 'function' ? text() : text;
+    if(this.messageText)this.photoUntil=0;
+    this.scriptSubtitle = scriptSubtitle;
     this.messageUntil = this.messageClock() + milliseconds;
+    this.drawPrompt();
+  }
+  /** A download may finish over a live brief. Leave the script's text and
+   * deadline in place so only a still-current brief returns afterwards. */
+  photoSaved(){
+    if(!this.scriptSubtitle||!this.messageText)return this.message('Photo saved');
+    this.photoUntil=this.messageClock()+3000;
+    this.drawPrompt();
+  }
+  /** CHud checks both passes every frame, even for a brief already on screen. */
+  subtitleLayer(beforeFade:boolean, suppressed:boolean) {
+    this.prompt.classList.toggle('before-fade',beforeFade);
+    this.prompt.classList.toggle('subtitle-suppressed',suppressed);
+  }
+  /** DrawSubtitles (Android 0x512be0–68) uses the 640 × 448 script grid outside widescreen.
+   * Reapply immediately when a script changes the box during an existing brief. */
+  subtitleFormatting(format?: {on:boolean;margin:number;width:number}) {
+    const box=format?.on?format:undefined;
+    if(box?.margin===this.subtitleBox?.margin&&box?.width===this.subtitleBox?.width)return;
+    this.subtitleBox=box;
     this.drawPrompt();
   }
   /** The terrain notice is visible for the duration of the streaming hold. */
@@ -288,13 +315,28 @@ export class Hud {
     this.drawPrompt();
   }
   private drawPrompt() {
-    const text = this.terrainNotice || this.loadingNotice || this.messageText || this.companionNotice || this.graphicsNotice;
+    const notice=this.terrainNotice||this.loadingNotice||(this.photoUntil?'Photo saved':'');
+    const text = notice || this.messageText || this.companionNotice || this.graphicsNotice;
+    const brief=this.scriptSubtitle&&!!this.messageText&&!notice;
+    this.prompt.classList.toggle('script-subtitle',brief);
+    // Only the brief takes precedence over the normal touch-control and terrain layouts.
+    const box=brief?this.subtitleBox:undefined;
+    this.put('prompt.box',box?`${box.margin}/${box.width}`:'',()=>{
+      const s=this.prompt.style;
+      s.left=box?`${100*box.margin/640}%`:'';
+      s.width=box?`${100*box.width/640}%`:'';
+      s.maxWidth=box?'none':'';
+      s.top=box?`${100*(448-105-2)/448}%`:'';
+      s.bottom=box?'auto':'';
+      s.textWrap=box?'wrap':'';
+    });
     if (this.prompt.textContent !== text) this.prompt.textContent = text;
   }
   /** CHud::SetHelpMessage: the top-left help box. DrawHelpText is not reversed; the box shows for `milliseconds`. */
   /** Dresses the help box's text after it is set (the touch controls' glyphs beside the buttons it names). */
   decorateHelp?: (box: HTMLElement, text: string) => void;
-  help(text: string | (() => string), milliseconds = 5000) {
+  help(text: string | (() => string), milliseconds = 5000, placement?: 'fitting-room') {
+    this.element.querySelector<HTMLElement>('.help-box')!.classList.toggle('fitting-room', placement === 'fitting-room');
     this.helpText = typeof text === 'function' ? text : undefined;
     const shown = typeof text === 'function' ? text() : text;
     this.drawHelp(shown);
@@ -303,9 +345,14 @@ export class Hud {
     this.element.querySelector<HTMLElement>('.stat-update')!.hidden = true;this.statUpdateUntil = 0;
   }
   private helpText?: () => string;
-  /** Re-label the current help when controls change, preserving when the message expires. */
+  /** Re-label help and the current script prompt without restarting either timer. */
   refreshHelp() {
-    if (this.helpText && this.helpUntil > this.messageClock()) this.drawHelp(this.helpText());
+    const now=this.messageClock();
+    if (this.helpText && this.helpUntil > now) this.drawHelp(this.helpText());
+    if(this.promptLabel&&this.messageUntil>now){
+      this.messageText=this.promptLabel();
+      this.drawPrompt();
+    }
   }
   private drawHelp(text: string) {
     const box = this.element.querySelector<HTMLElement>('.help-box')!;
@@ -342,12 +389,11 @@ export class Hud {
     box.hidden = false; this.statUpdateUntil = this.messageClock() + milliseconds;
     this.element.querySelector<HTMLElement>('.help-box')!.hidden = true;this.helpUntil = 0;
   }
-  /** CCamera::DrawBordersForWideScreen: black bars to GetScreenRect's top and bottom while widescreen is on. */
-  /** The script's mission clock and counters (COnscreenTimer::ProcessForDisplay's text). CHud::DrawMissionTimers is
-   * unreversed, so the rows' placement and type are authored: under the wanted level, the label on the left and the
-   * value on the right, a bar counter's value as a filled bar out of 100, in the counter's HUD colour. */
-  missionTimers(display:{clock?:{text:string;label:string};counters:{text:string;label:string;type:number;colour:readonly number[];value:number}[]}|undefined){
+  /** The script's mission clock and counters (COnscreenTimer::ProcessForDisplay's text).
+   * The browser positions the rows under the wanted level and fills a bar counter out of 100. */
+  missionTimers(display:{clock?:{text:string;label:string};counters:{text:string;label:string;type:number;colour:readonly number[];value:number}[]}|undefined,alpha=255){
     const box=this.element.querySelector<HTMLElement>('.mission-timers')!;
+    if(display)this.put('timers.alpha',String(alpha),()=>{box.style.opacity=alpha===255?'':String(alpha/255);});
     const key=display?JSON.stringify(display):'';if(key===this.shownTimers)return;this.shownTimers=key;
     box.hidden=!display;if(!display){box.replaceChildren();return;}
     const rows:HTMLElement[]=[];
@@ -554,7 +600,7 @@ export class Hud {
     menuMessage(text: string) { this.element.querySelector('.menu-message')!.textContent = text; }
   /** Whether a message the script put up is still on screen, which is what IS_MESSAGE_BEING_DISPLAYED asks:
    * CHud's big message, or the prompt line the text commands write. */
-  get messageShowing(){return !!this.messageText||!this.element.querySelector<HTMLElement>('.big-message')!.hidden;}
+  get messageShowing(){return !!this.photoUntil||!!this.messageText||!this.element.querySelector<HTMLElement>('.big-message')!.hidden;}
   /** Last values written to the DOM, so a frame that changes nothing writes nothing. */
   private written=new Map<string,string>();
   private put(key:string,value:string,write:(value:string)=>void){if(this.written.get(key)!==value){this.written.set(key,value);write(value);}}
@@ -566,7 +612,8 @@ export class Hud {
       return {help:q('.help-box'),stat:q('.stat-update'),health,healthFill:health.querySelector<HTMLElement>('i')!,armour,armourFill:armour.querySelector<HTMLElement>('i')!,breath,breathFill:breath.querySelector<HTMLElement>('i')!};})();
     const now=this.messageClock();
     if(this.graphicsNotice&&now>this.graphicsUntil){this.graphicsNotice='';this.drawPrompt();}
-    if(this.messageText&&now>this.messageUntil){this.messageText='';this.drawPrompt();}
+    if(this.messageText&&now>this.messageUntil){this.messageText='';this.promptLabel=undefined;this.drawPrompt();}
+    if(this.photoUntil&&now>this.photoUntil){this.photoUntil=0;this.drawPrompt();}
     if(this.helpUntil&&now>this.helpUntil){this.helpUntil=0;e.help.hidden=true;}
     if(this.statUpdateUntil&&now>this.statUpdateUntil){this.statUpdateUntil=0;e.stat.hidden=true;}
     this.helpDrawn=!!this.helpUntil||!!this.statUpdateUntil;

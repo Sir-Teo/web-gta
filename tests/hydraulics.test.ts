@@ -5,6 +5,15 @@ import {HANDLING_HYDRAULIC_GEOM,NativeHydraulics,hydraulicLimits} from '../src/v
 const limits=hydraulicLimits(.1,-.15,HANDLING_HYDRAULIC_GEOM,-.3,0,.35);
 const idle={player:true,hornJustDown:false,stick:{leftRight:0,upDown:0},prevSpeed:0,gas:0};
 
+test('08A4 and HydraulicControl can write the same component angle',()=>{
+ const component={angle:500},pump=new NativeHydraulics(limits,.35,component);
+ pump.step({...idle,hornJustDown:true});
+ expect(component.angle).toBe(60);
+ component.angle=0;
+ pump.step({...idle,hornJustDown:true});
+ expect(component.angle).toBe(500);
+});
+
 test('HydraulicControl works out the stances: normal travel half again, extended 0.4 lower, idle the middle 70%',()=>{
  expect(limits.normalLower).toBeCloseTo(-.15,6);expect(limits.normalUpper).toBeCloseTo(.225,6);
  expect(limits.extendedUpper).toBeCloseTo(-.175,6);expect(limits.extendedLower).toBeCloseTo(-.55,6);
@@ -81,7 +90,7 @@ import {WorldCar} from '../src/simulation/WorldCar';
 test('a slow lowrider with the stick held sideways has its roll rate damped each frame',()=>{
  const make=(stick:{leftRight:number;upDown:number}|undefined,speed=0)=>{
   let w={x:0,y:0,z:-2};// browser: forward is −z, so this is roll about the car's forward axis at 0.04 a frame
-  const self:any={hydraulics:{},occupied:true,missionCar:false,driverless:false,pad:{stick},hydraulicWheels:{frontLeft:0,rearLeft:0,frontRight:0,rearRight:0},
+  const self:any={hydraulics:{},scriptStatus:0,occupied:true,missionCar:false,driverless:false,pad:{stick},hydraulicWheels:{frontLeft:0,rearLeft:0,frontRight:0,rearRight:0},
    car:{body:{linvel:()=>({x:speed,y:0,z:0}),angvel:()=>w,rotation:()=>({x:0,y:0,z:0,w:1}),setAngvel:(v:any)=>{w=v;}}}};
   (WorldCar.prototype as any).hydraulicSettle.call(self,1/50);
   return w.z;

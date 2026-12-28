@@ -18,8 +18,8 @@ describe('the tasks a script gives a ped',()=>{
   expect(scriptedPedOrder({kind:'useMobilePhone',start:false},world({}))).toBeUndefined();
  });
 
- test('TASK_WALK_ALONGSIDE_CHAR sprints to within 3 of the target, waits there and gives up at 10 (CTaskComplexWalkAlongsidePed)',()=>{
-  expect(scriptedPedOrder({kind:'walkAlongsidePed',target:4},world({4:{x:1,y:2,z:3}}))).toEqual({kind:'gotoPed',target:4,radius:3,seconds:Number.POSITIVE_INFINITY,follow:true,sprint:true,giveUp:10});
+ test('TASK_WALK_ALONGSIDE_CHAR uses the half-metre seek and needs a valid target',()=>{
+  expect(scriptedPedOrder({kind:'walkAlongsidePed',target:4},world({4:{x:1,y:2,z:3}}))).toEqual({kind:'gotoPed',target:4,radius:.5,seconds:Number.POSITIVE_INFINITY,alongside:true});
   expect(scriptedPedOrder({kind:'walkAlongsidePed',target:5},world({}))).toBeUndefined();
  });
 
@@ -265,6 +265,9 @@ describe('the tasks a script gives a ped',()=>{
   const w=world({3:{x:0,y:0,z:0}});
   expect(scriptedPedOrder({kind:'gotoPed',target:3,time:5000,radius:2},w)).toEqual({kind:'gotoPed',target:3,radius:2,seconds:5});
   expect(scriptedPedOrder({kind:'killPedOnFootTimed',target:3,time:2000},w)).toEqual({kind:'killPed',target:3,seconds:2});
+  for(const time of [0,-1,-2000]){
+   expect(scriptedPedOrder({kind:'killPedOnFootTimed',target:3,time},w)).toEqual({kind:'killPed',target:3,seconds:Infinity});
+  }
   expect(scriptedPedOrder({kind:'scratchHead'},w)).toMatchObject({kind:'playAnim',name:'XPRESSscratch',loop:false});
   expect(scriptedPedOrder({kind:'handsUp',time:3000},w)).toMatchObject({kind:'playAnim',name:'handsup',keepLastFrame:true,release:true,seconds:3});
   expect(scriptedPedOrder({kind:'goToCoordAnyMeans',x:1,y:2,z:3,speed:6,vehicle:-1},w)).toEqual({kind:'followNodeRoute',x:1,y:2,z:3,moveState:6,seconds:Infinity,tolerance:.5,keepNodesHeadingAway:false});

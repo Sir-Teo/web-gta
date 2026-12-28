@@ -4,13 +4,13 @@ export type DuckMoveClip='fwd'|'bwd'|'rollL'|'rollR'|'stop';
 /** CTaskSimpleDuck's move command, m_MoveCmd: `y` below 0 crouch-walks forward and above 0 back, `x` of ±1 rolls. */
 export class NativeDuckMove {
  x=0;y=0;
- /** CTaskSimpleDuck::ControlDuckMove (0x6923F0): a roll in progress ignores the pad; `y` follows at 0.07 per frame,
-  * and a push almost purely sideways (|y| under 0.1, |x| at least 0.9) starts a roll. `timeStep` is in 1/50 s frames. */
+ /** CTaskSimpleDuck::ControlDuckMove (Android 0x697740): a roll ignores the pad.
+  * Both stick thresholds are strict float32 comparisons. timeStep is in 1/50 s frames. */
  control(moveX:number,moveY:number,timeStep:number){
   if(Math.abs(this.x)===1)return;
-  const max=timeStep*.07,delta=moveY-this.y;
-  if(delta>max)this.y+=max;else if(delta<-max)this.y-=max;else this.y=moveY;
-  if(Math.abs(moveY)<.1&&Math.abs(moveX)>=.9){this.y=0;this.x=moveX<=0?-1:1;}
+  const f=Math.fround,max=f(f(timeStep)*f(.07)),delta=f(f(moveY)-this.y);
+  this.y=f(delta>max?this.y+max:delta<-max?this.y-max:moveY);
+  if(Math.abs(f(moveY))<f(.1)&&Math.abs(f(moveX))>f(.9)){this.y=0;this.x=moveX<=0?-1:1;}
  }
  /** CTaskSimpleDuck::SetMoveAnim (0x6939F0): the clip, played at max(0.6, |y|) for the crouch walks. */
  get clip():DuckMoveClip{return this.x!==0?this.x>0?'rollR':'rollL':this.y>0?'bwd':this.y<0?'fwd':'stop';}

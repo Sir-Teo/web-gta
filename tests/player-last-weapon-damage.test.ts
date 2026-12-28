@@ -24,13 +24,20 @@ test('proofs judge a knockdown blow by its weapon',()=>{
  hurt(collision,10,{weapon:0,fall:true});expect(collision.player.health).toBeLessThan(100);
 });
 
-test('a hit the armour soaks up whole is no health lost, so the weapon is not kept',()=>{
- const sim=player({player:{health:100,armour:100,speed:0}});
- hurt(sim,10,{weapon:31});expect(sim.lastWeaponDamage).toBe(-1);
+test('an armour-only hit replaces both weapon and attacker even at full health',()=>{
+ const sim=player({player:{health:100,armour:100,speed:0},lastWeaponDamage:22,lastDamageSource:{car:{}}});
+ const ped={};
+ Simulation.prototype.damagePlayer.call(sim,10,false,{weapon:31},{ped});
+ expect(sim.lastWeaponDamage).toBe(31);
+ expect(sim.lastDamageSource?.ped).toBe(ped);
  expect(sim.player.health).toBe(100);
+ expect(sim.player.armour).toBeLessThan(100);
+ Simulation.prototype.damagePlayer.call(sim,0,false,{weapon:29},{car:{}});
+ expect(sim.lastWeaponDamage).toBe(31);
+ expect(sim.lastDamageSource?.ped).toBe(ped);
 });
 
-test('player attacker attribution outlives the damage event and resets on an environmental hit',()=>{
+test('a source-free hit keeps the attacker while a fall onto a physical surface replaces it',()=>{
  const sim=player(),ped={},car={};
  const damage=Simulation.prototype.damagePlayer;
  damage.call(sim,10,false,{weapon:22},{ped});
@@ -42,6 +49,29 @@ test('player attacker attribution outlives the damage event and resets on an env
  sim.playerCanBeDamaged=true;
  damage.call(sim,10,false,{weapon:49},{car});
  expect(sim.lastDamageSource?.car).toBe(car);
- hurt(sim,10,{weapon:54});
- expect(sim.lastDamageSource).toBeUndefined();
+ hurt(sim,10,{weapon:37,burning:true});
+ expect(sim.lastWeaponDamage).toBe(37);
+ expect(sim.lastDamageSource?.car).toBe(car);
+ damage.call(sim,10,true,{weapon:54},{});
+ expect(sim.lastWeaponDamage).toBe(54);
+ expect(sim.lastDamageSource).toEqual({});
+});
+
+test('a fatal response below one HP records the remaining health even for a zero factor',()=>{
+ const sim=player({player:{health:.5,armour:0,speed:0}}),ped={};
+ Simulation.prototype.damagePlayer.call(sim,0,false,{weapon:22},{ped});
+ expect(sim.player.health).toBe(0);
+ expect(sim.damageEvents[0].health).toBe(.5);
+ expect(sim.lastWeaponDamage).toBe(22);
+ expect(sim.lastDamageSource?.ped).toBe(ped);
+});
+
+test.each([53,54])('weapon %i bypasses armour and records the supplied physical source',weapon=>{
+ const sim=player({player:{health:100,armour:100,speed:0}});
+ const source=weapon===53?{player:true as const}:{car:{}};
+ Simulation.prototype.damagePlayer.call(sim,10,false,{weapon},source);
+ expect(sim.lastWeaponDamage).toBe(weapon);
+ expect(sim.lastDamageSource).toBe(source);
+ expect(sim.player.health).toBeLessThan(100);
+ expect(sim.player.armour).toBe(100);
 });

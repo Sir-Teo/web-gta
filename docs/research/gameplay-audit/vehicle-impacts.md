@@ -21,7 +21,7 @@ The [browser test](../../../tests/browser/bike-strikes-ped.spec.ts) positions th
 | 6.5 m/s with collision protection | Down, one star | Upright, zero stars, armour intact |
 | 17 m/s | Down, 100 health | Severe hit, zero health |
 
-The [player on foot](../../../src/simulation/playerCarHit.ts) still has a separate hit task whose injury threshold is approximate. NPC hit-side selection and airborne movement remain approximations. The tests do not establish complete train or pedestrian animation parity.
+The [on-foot collision scanner](../COMBAT_AND_POPULATION.md#cars-striking-the-player) now uses the Android direction and injury checks. NPC hit-side selection and airborne movement remain approximations. The tests do not establish complete train or pedestrian animation parity.
 
 ## A rider could pedal in place on an 18 cm kerb
 

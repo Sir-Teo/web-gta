@@ -37,7 +37,7 @@ export const ARREST_DOWN_TIME=100;
 /** CTaskComplexArrestPed::CreateFirstSubTask opens the door unless the car is upside down or on its side. */
 export function arrestOpensDriverDoor(q:{x:number;y:number;z:number;w:number}){
  const upZ=1-2*(q.x*q.x+q.z*q.z),rightZ=2*(q.x*q.y+q.w*q.z);
- return upZ>-.9&&Math.abs(rightZ)<.8;
+ return Math.fround(upZ)>Math.fround(-.9)&&Math.fround(Math.abs(rightZ))<Math.fround(.8);
 }
 /** CCarEnterExit::ms_fMaxSpeed_CanDragPedOut, in native units per frame (5 m/s). */
 export const COP_DOOR_SPEED_LIMIT=.1;
@@ -46,4 +46,20 @@ export function copCanArrest(o:{cop:{x:number;y:number;z:number};suspect:{x:numb
  if(!o.suspectFalling)return false;
  const f=Math.fround,d={x:f(f(o.cop.x)-f(o.suspect.x)),y:f(f(o.cop.y)-f(o.suspect.y)),z:f(f(o.cop.z)-f(o.suspect.z))},vertical=o.up==='y'?d.y:d.z,horizontal=o.up==='y'?d.z:d.y;
  return Math.abs(vertical)<=ARREST_HEIGHT&&f(f(d.x*d.x)+f(horizontal*horizontal))<=ARREST_REACH*ARREST_REACH;
+}
+
+type ArrestPoint={x:number;y:number;z:number};
+const f=Math.fround;
+/** 0x68ff48 and 0x642aa0. Both door gates use squared 3D distance.
+ * The wait uses the seated ped, the initial seek uses the vehicle.
+ * Inputs are entity origins in renderer space (Y up). */
+export function inArrestDoorRange(cop:ArrestPoint,target:ArrestPoint,radius:5|50){
+ const x=f(f(target.x)-f(cop.x)),y=f(f(target.z)-f(cop.z)),z=f(f(target.y)-f(cop.y));
+ return f(z*z+f(x*x+f(y*y)))<radius*radius;
+}
+/** EnterCar 0x636910 and 0x6356d0. Compare the horizontal speed
+ * after alignment and again when the outside opening finishes. */
+export function arrestDoorTooFast(velocity:ArrestPoint){
+ const x=f(velocity.x/50),y=f(velocity.z/50);
+ return f(Math.sqrt(f(x*x+f(y*y))))>f(COP_DOOR_SPEED_LIMIT);
 }

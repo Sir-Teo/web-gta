@@ -126,4 +126,20 @@ describe('TRUTH2 steering history',()=>{
   pads.clear(0);pads.setDrunkInputDelay(0,1);pads.advanceSteering();
   expect(pads.steeringLeftRight(0,1)).toBe(0);
  });
+
+ test.each([1,4,9])('a delay of %i frames preserves the duration and sign of each physics sample',delay=>{
+  const pads=new ScmPads();
+  const frame=(a:number,b:number)=>{
+   pads.advanceSteering();
+   return [pads.steeringLeftRight(0,a),pads.steeringLeftRight(0,b,true)];
+  };
+  expect(frame(.25,-.75)).toEqual([.25,-.75]); // history predates the command
+  pads.setDrunkInputDelay(0,delay);
+  for(let i=1;i<delay;i++)expect(frame(0,0)).toEqual([0,0]);
+  expect(frame(1,0)).toEqual([.25,-.75]);
+  for(let i=1;i<delay;i++)expect(frame(0,0)).toEqual([0,0]);
+  expect(frame(0,1)).toEqual([1,0]);
+  pads.clear(0);pads.setDrunkInputDelay(0,1);
+  expect(frame(-.5,.5)).toEqual([0,0]);
+ });
 });

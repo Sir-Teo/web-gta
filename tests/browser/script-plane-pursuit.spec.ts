@@ -41,7 +41,9 @@ test('a remote mission pilot sees the ridge before reaching the reservoir',async
   const plane=m.vehicles.entity(h);
   plane.random=()=>0;plane.heliSeed=100;
   w.setCarCoordinatesNoOffset(h,-1137.469,1757.238,74.439);w.setVehicleHeading(h,346.772);
-  w.setVehicleForwardSpeed(h,75);w.setPlaneThrottle(h,.5);w.planeStartsInAir(h);w.planeAttackPlayerUsingDogFight(h,0,30);
+  // Preserve MANSIO2's activation order before switching from pursuit to dogfight.
+  w.setVehicleStatus(h,3);w.setVehicleForwardSpeed(h,75);w.setPlaneThrottle(h,.5);w.planeStartsInAir(h);
+  w.planeFollowEntity(h,1,-1,70);w.planeAttackPlayerUsingDogFight(h,0,30);
   const start=g.gameTimeMs();let ridge=false,clearance=Infinity,highestOrder=0;
   while(g.gameTimeMs()-start<8000&&plane.health>0){
    await new Promise(requestAnimationFrame);
@@ -80,7 +82,8 @@ test('the attack pilot reads the current aircraft nose and starts a climb on the
   const targets=[411,487,520].map(model=>m.vehicles.create(model,{x:p.x,y:p.y,z:p.z+160},270));
   await Promise.all([h,...targets].map(v=>m.vehicles.whenSettled(v)));
   const attacker=m.vehicles.entity(h),samples=[];
-  w.planeStartsInAir(h);w.setVehicleForwardSpeed(h,55);
+  w.setVehicleStatus(h,3);w.planeStartsInAir(h);w.setVehicleForwardSpeed(h,55);
+  w.planeFollowEntity(h,1,-1,70);
   // Force the pull-up draw. Step the real pilot before physics advances the target.
   attacker.random=()=>15/0x80000000;
   for(const [target,heading,command] of [

@@ -14,6 +14,31 @@ combat. NPC positions, health, driving, task changes, script locals, counters an
 rewards are not written by the fixture. It does not establish uninterrupted
 flight, fuel management, a manual play-through or complete NPC combat parity.
 
+## Restoring collision for a moving courier
+
+The fifth van can approach from either direction. In a failed replay it
+was driving east when the RC Baron came within 23 metres. The vehicle
+was still using the height of its path link at that moment. Its centre
+was at 21.648 m and the street was at 23.734 m. The normal downward
+probe started at 23.648 m, missed the road and left the van immune to
+ray hits while it waited for terrain that was already present.
+
+Android 2.11.311 ARM64 switches from ghost travel to physics at
+0x3d3a2c–78 and calls `PlaceOnRoadProperly`. For a car, 0x6b30cc checks
+five metres up and down at each axle and uses the nearer surface. A bike
+checks the ten-metre vertical interval at its longitudinal ends
+(0x6bc78c). Quads follow the car path. The browser now runs these checks
+when the local road loads. The placement keeps horizontal and angular
+velocity. A car returning from ordinary inactivity still waits for
+support below it.
+
+[Road return tests](../../tests/ghost-road-return.test.ts) use the van's
+measured heights and actual vehicle models. They cover a delayed
+collision window, an overpass, the Sanchez, Mountain Bike and a quad.
+The [combat test](../../tests/browser/zero2-combat.spec.ts) keeps its
+original arrival and weapon checks. Replays can follow different routes,
+so the fixed geometry test separately exercises the exact failed height.
+
 ## Original sequence exercised
 
 - The original cutscene/setup creates the van, couriers and remote Baron. The

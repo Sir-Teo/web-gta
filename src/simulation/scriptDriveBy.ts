@@ -1,7 +1,10 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import {Quaternion,Vector3,type Matrix4} from 'three';
-import {ANIM_GROUP} from '../assets/vehicleAnimGroups';
-import {npcShotEnd,stepNpcGun,type NpcGunState} from './npcGun';
+import {Vector3} from 'three';
+import {canLeanOut,driveByRayOrigin,pillionClips,pillionDriveByClip,scriptDriveByCarClip,type DriveByFace,type DriveByFirePose,type DriveBySide,type PillionDriveByClip} from './passengerDriveBy';
+export {pillionDriveByClip,isPillionDriveByClip,scriptDriveByCarClip} from './passengerDriveBy';
+import {npcShotEnd,stepMountedNpcGun,type NpcGunState} from './npcGun';
+import {CHEATS} from './nativeCheats';
+import {killPedDeadlineMs} from './nativeScriptedPedTasks';
 import {bulletTyreHit,pushShotVehicle} from '../weapons/bulletVehicle';
 import type {SeatedShot} from '../vehicle/nativeDieInCar';
 import type {NpcBulletShooter} from '../weapons/skinnedPedBulletLine';
@@ -14,19 +17,27 @@ import type {WorldBike} from './WorldBike';
 export type DriveByEntityTarget={kind:'ped'|'vehicle';handle:number;offset:Vec3};
 type DriveByEntityState={position:Vec3;health:number;rayRangeMultiplier?:1|3;targetSpeed?:number};
 export type DriveByTarget={kind:'point';x:number;y:number;z:number}|DriveByEntityTarget
+ /** A registered CPed reference can exist without a script handle. */
+ |{kind:'scannedPed';resolve:()=>DriveByEntityState|undefined;spine:()=>Vec3|undefined;pending:()=>boolean}
  /** A threat the group picked (a street ped, a rider in another car): its feet where it is now, renderer coordinates. */
  |{kind:'live';position:()=>{x:number;y:number;z:number}|undefined};
 type DriveByShooter=NpcBulletShooter&{accuracy?:number;shootingRate?:number;health?:number;seat?:'driver'|number};
-type DriveBySide='left'|'right';
-type DriveByFace=DriveBySide|'front'|'back';
-const pillionClips=['pass_driveby_fwd','pass_driveby_lhs','pass_driveby_bwd','pass_driveby_rhs'] as const;
-type PillionDriveByClip=typeof pillionClips[number];
-type DriveByFirePose={matrix:Matrix4;boundsMin:Vec3;boundsMax:Vec3};
 type PillionFirePose=DriveByFirePose&{clip:PillionDriveByClip};
-type DriveByGun=NpcGunState&{burstLeft:number;toShot?:number};
+type DriveByGun=NpcGunState&{burstLeft:number;toShot?:number;hold?:number};
+interface DriveByWeapon {ammo:number;rounds?:number;reload?:number}
+/** CWeapon::Update runs even when there is no longer a drive-by task. */
+export function stepDriveByReload(weapon:DriveByWeapon,clip:number,dt:number){
+ advanceReload(weapon,clip,weapon.ammo,dt);
+}
+function advanceReload(gun:Pick<DriveByWeapon,'rounds'|'reload'>,clip:number,ammo:number,dt:number){
+ if(!gun.reload)return false;
+ gun.reload=Math.max(0,gun.reload-dt);
+ if(!gun.reload)gun.rounds=Math.min(clip,ammo);
+ return true;
+}
 export interface ScriptDriveBy {
  /** An attached shooter has a script timer instead of a passenger window or an abort radius. */
- attachedSeconds?:number;attachedHeading?:number;
+ attachedSeconds?:number;attachedStartedMs?:number;attachedHeading?:number;
  target:DriveByTarget;radius:number;fireRate:number;style:number;
  /** The seat flag and the independently selected firing face. */
  side:DriveBySide;aimSide?:DriveByFace;carAim?:Vec3;gun:DriveByGun;gunType?:number;seconds:number;aimPoint?:{x:number;y:number;z:number};shots:number;shotAge?:number;shotThisStep:boolean;
@@ -38,6 +49,7 @@ export interface ScriptDriveBy {
  firing:boolean;
 }
 export interface ScriptDriveByWorld {
+ gameTimeMs?:()=>number;
  sim:Simulation;cars:()=>Iterable<WorldCar>;bikes?:()=>Iterable<WorldBike>;
  /** The transformed aim point, health and hitscan reach; null is a cleared reference, undefined is still loading. */
  entityTarget:(target:DriveByEntityTarget)=>DriveByEntityState|null|undefined;
@@ -59,39 +71,11 @@ export interface ScriptDriveByWorld {
  seatedShot?:SeatedShot;
  random:()=>number;
 }
-/** CTaskSimpleGangDriveBy's clip for a bike's pillion (iOS 0x1003b7830): the target's heading against the bike's
- * (CVector::Heading, atan2(-x, y) in the native plane), wrapped, turned an eighth on and cut into quarters, picks
- * BIKE_DBZ's Pass_Driveby_FWD, _LHS, _BWD or _RHS; the angle that lands on a fifth quarter picks none. */
-export function pillionDriveByClip(bikeHeading:number,targetHeading:number):PillionDriveByClip|undefined{
- let d=targetHeading-bikeHeading;
- if(d>Math.PI)d-=Math.PI*2;else if(d<-Math.PI)d+=Math.PI*2;
- d+=Math.PI/4;if(d<0)d+=Math.PI*2;
- return pillionClips[Math.trunc(d/(Math.PI/2))];
-}
-export function isPillionDriveByClip(clip:string):clip is PillionDriveByClip{
- return pillionClips.some(name=>name===clip);
-}
 const copBikeClips=['cop_dvby_ft','cop_dvby_l','cop_dvby_b','cop_dvby_r'] as const;
 /** The same four aim quadrants as the pillion, with the cop driver's animation bank. */
 export function copBikeDriveByClip(bikeHeading:number,targetHeading:number){
  const pillion=pillionDriveByClip(bikeHeading,targetHeading);
  return pillion&&copBikeClips[pillionClips.indexOf(pillion)];
-}
-/** FireGun (PC 0x627CC0) supplies FireInstantHit a separate ray origin from the animation's vehicle face. */
-function driveByRayOrigin(muzzle:Vector3,aim:Vec3,position:Vec3,rotation:{x:number;y:number;z:number;w:number},pose:DriveByFirePose,lateral:boolean,negative:boolean){
- const axis=new Vector3(lateral?1:0,0,lateral?0:-1).applyQuaternion(new Quaternion(rotation.x,rotation.y,rotation.z,rotation.w));
- const direction=new Vector3(aim.x,aim.y,aim.z).sub(muzzle).normalize();
- const sign=negative?-1:1,forward=sign*direction.dot(axis);
- if(forward<=Math.fround(.1))return muzzle;
- const bounds=negative?pose.boundsMin:pose.boundsMax,face=lateral?bounds.x:bounds.y;
- const offset=muzzle.clone().sub(position).dot(axis);
- // The PC test and divisor use the outward dot, but the face and margin retain their signed coordinates.
- return muzzle.clone().addScaledVector(direction,(face-offset+sign*Math.fround(.2))/forward);
-}
-export function scriptDriveByCarClip(d:ScriptDriveBy){
- const seat=d.side==='left'?'lhs':'rhs';
- if(d.aimSide==='front'||d.aimSide==='back')return `gang_driveby${seat}_${d.aimSide==='front'?'fwd':'bwd'}`;
- return `gang_driveby${d.aimSide&&d.aimSide!==d.side?'top_':''}${seat}`;
 }
 /** The task as given; its magazine fills at the first step, once the weapon is known. */
 export function newScriptDriveBy(target:DriveByTarget,radius:number,fireRate:number,rightSide:boolean,style=8):ScriptDriveBy{
@@ -123,13 +107,9 @@ function driveByWithinArc(style:number,angle:number){
  }
 }
 /** The drive-by pose's fire marker is one frame into its five-frame loop at 30 Hz. Frequency sets the attack delay. */
-function stepDriveByBurst(gun:DriveByGun,clip:number,frequency:number,reloadSeconds:number,dt:number,ready:boolean,random:()=>number){
+function stepDriveByBurst(gun:DriveByGun,clip:number,frequency:number,reloadSeconds:number,dt:number,ready:boolean,random:()=>number,ammo:number,infinite:boolean){
  const attackDelay=()=>.2+((100-frequency)*.1-.2)*random();
- if(gun.reload>0){
-  gun.reload=Math.max(0,gun.reload-dt);
-  if(!gun.reload)gun.rounds=clip;
-  return false;
- }
+ if(gun.hold)return false;
  if(!ready||!frequency){
   if(gun.burstLeft){gun.burstLeft=0;gun.toShot=undefined;}
   return false;
@@ -139,44 +119,56 @@ function stepDriveByBurst(gun:DriveByGun,clip:number,frequency:number,reloadSeco
  if(gun.toShot>1e-8)return false;
  if(!gun.burstLeft)gun.burstLeft=2+Math.floor(random()*Math.max(0,Math.floor(clip/2)-1));
  gun.burstLeft--;
- if(--gun.rounds<=0){
-  gun.reload=Math.max(reloadSeconds,2);
+ if(!infinite&&--gun.rounds<=0){
+  if(ammo>1){gun.reload=reloadSeconds;gun.hold=2;}
   gun.burstLeft=0;
  }
  gun.toShot+=gun.burstLeft?1/6:attackDelay()+1/30;
  return true;
 }
 /** One frame of the drive-by from `car`. */
-/** CVehicle::CanPedLeanOut. Script rider indices start at zero for the front passenger. */
-function canLeanOut(car:WorldCar|WorldBike,seat:DriveByShooter['seat']){
- const group=car.assets?.handling?.values?.animationGroup;
- if(group===ANIM_GROUP.van)return seat==='driver'||seat===0;
- if(group>=ANIM_GROUP.rustler&&group<=ANIM_GROUP.kart)return false;
- return true;
-}
-export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar|WorldBike,info:NativeWeaponInfo,reloadSeconds:number,dt:number,world:ScriptDriveByWorld,shooter?:DriveByShooter,weapon?:{ammo:number}){
+export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar|WorldBike,info:NativeWeaponInfo,reloadSeconds:number,dt:number,world:ScriptDriveByWorld,shooter?:DriveByShooter,weapon?:DriveByWeapon){
  d.seconds+=dt;
  if(d.shotAge!==undefined)d.shotAge+=dt;
  d.shotThisStep=false;
+ d.firing=false;
  if(d.finished)return;
  const body=car.car.body;
  // CTaskSimpleGangDriveBy::ProcessPed ends the task before target resolution or burst timing.
  const attached=d.attachedSeconds!==undefined;
+ // An attached kill order keeps its original deadline across inactive areas.
+ const started=d.attachedStartedMs??0;
+ const expired=attached&&((world.gameTimeMs?.()??started+Math.round(d.seconds*1000))>>>0)>killPedDeadlineMs(started,d.attachedSeconds!);
  if(info.fire!=='instant'||(shooter?.health??100)<1||car.disposed||!body.isValid()||
-    (attached?d.seconds>=d.attachedSeconds!:!canLeanOut(car,shooter?.seat))){
-  d.firing=false;
+    (attached?expired:!canLeanOut(car,shooter?.seat))){
   d.finished=true;
   return;
  }
  if(d.gunType!==info.type){
   d.gunType=info.type;
-  d.gun={rounds:Math.min(info.clip,weapon?.ammo??info.clip),reload:0,burstLeft:0,time:0,active:false};
+  d.gun={rounds:Math.min(info.clip,weapon?.ammo??info.clip,weapon?.rounds??info.clip),reload:weapon?.reload??0,burstLeft:0,time:0,active:false};
  }
+ const ammo=weapon?.ammo??Infinity;
+ // The task's two-second hold (ARM64 0x61f208) and the weapon's reload
+ // both run while the target is unavailable. Only the reload follows
+ // the gun into the next task, including a timed attachment.
+ if(d.gun.hold)d.gun.hold=Math.max(0,d.gun.hold-dt);
+ const reloading=advanceReload(d.gun,info.clip,ammo,dt);
+ if(reloading){
+  d.gun.active=false;d.gun.time=0;
+  if(weapon){weapon.rounds=d.gun.rounds;weapon.reload=d.gun.reload;}
+ }
+ if(!d.gun.reload&&!d.gun.rounds&&ammo>0)d.gun.rounds=Math.min(info.clip,ammo);
  let aim:Vec3,entity:DriveByEntityState|undefined;
  if(d.target.kind==='live'){
   const at=d.target.position();if(!at)return;
   aim={...at,y:at.y+1};
  }else if(d.target.kind==='point')aim=d.target;
+ else if(d.target.kind==='scannedPed'){
+  entity=d.target.resolve();
+  if(!entity){if(!d.target.pending())d.finished=true;return;}
+  aim=entity.position;
+ }
  else{
   const target=world.entityTarget(d.target);if(target===undefined)return;
   if(target===null){
@@ -246,17 +238,26 @@ export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar|WorldBike,info:Na
   &&(live?dist<=Math.min(d.radius,info.weaponRange):dist<info.weaponRange);
  // An attached ped is using the on-foot kill task, with the weapon's
  // animation markers and CTaskSimpleGunControl's rate, even on a moving car.
- const fire=attached
-  ?stepNpcGun(d.gun,info,reloadSeconds,dt,inRange,{rate:shooter?.shootingRate??d.fireRate,random:world.random})
-  :stepDriveByBurst(d.gun,info.clip,d.fireRate,reloadSeconds,dt,inRange,world.random);
+ const infinite=CHEATS.isActive('infiniteAmmo');
+ const fire=!reloading&&(attached
+  ?stepMountedNpcGun(d.gun,info,reloadSeconds,dt,inRange,{rate:shooter?.shootingRate??d.fireRate,random:world.random})
+  :stepDriveByBurst(d.gun,info.clip,d.fireRate,reloadSeconds,dt,inRange,world.random,ammo,infinite));
+ if(weapon&&!reloading){
+  if(fire&&!infinite&&ammo<25000){
+   weapon.ammo--;
+   if(!weapon.ammo)d.gun.reload=0;
+  }
+  weapon.rounds=d.gun.rounds;
+  weapon.reload=d.gun.reload;
+ }
  if(d.style!==4&&d.style!==7||d.aimSide)d.poseSeconds=stepPassengerPose(d.poseSeconds,dt,fire);
  d.firing=inRange&&(fire||d.gun.burstLeft>0);
  if(d.firing)d.aimPoint={...aim};
  if(fire){
-  if(weapon&&weapon.ammo<25000)weapon.ammo--;
   d.shotThisStep=true;d.shotAge=0;
   // CWeapon::FireInstantHit uses the firing ped's accuracy, including SET_CHAR_ACCURACY.
-  const target=d.target,shotAim=target.kind==='ped'&&target.offset.x===0&&target.offset.y===0&&target.offset.z===0
+  const target=d.target,shotAim=target.kind==='scannedPed'?target.spine()??aim
+   :target.kind==='ped'&&target.offset.x===0&&target.offset.y===0&&target.offset.z===0
    ?world.pedShotPosition?.(target.handle)??aim:aim;
   const pillion=world.pillionFirePose?.(shooter),carPose=!pillion&&d.aimSide?world.carFirePose?.(shooter,scriptDriveByCarClip(d)):undefined;
   const pose=pillion||carPose,lateral=d.aimSide==='left'||d.aimSide==='right',shotSide=d.aimSide==='left'?-1:1;

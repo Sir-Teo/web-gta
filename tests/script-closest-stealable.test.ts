@@ -28,3 +28,83 @@ test('unadopted physical map objects count in the buffer and adopted placements 
  objects.adoptWorld('dyn_wine_big',{...point,x:99},0,props[0].key);
  expect(query()).toBe(loot.handle);
 });
+
+test.each(['manual','automatic'])('%s pickup waits for a forklift to release a searchable crate',mode=>{
+ const me={position:{x:0,y:0,z:1},heading:0,health:100,dead:false};
+ const m=new ScmMission(script,{infoLabels:['TEST'],population:[]} as any,{playerPed:()=>me} as any);
+ const {game:{objects},world}=m.runtime;
+ const crate=objects.create('DB_AMMO',{x:0,y:1,z:0},{external:false,missionCleanup:false});
+ crate.stealable=true;
+ const unbind=objects.holdOnVehicle(crate,7,()=>{unbind();});
+ const lift=()=>mode==='manual'?m.playerStealKey():world!.tryLiftStealableObject!(crate.handle);
+ expect(world!.getClosestStealableObject!(0,0,1,5)).toBe(crate.handle);
+ const prompt=m.playerCarryAction();
+ const accepted=lift();
+ expect(crate.heldBy).toBeUndefined();
+ expect(prompt).toBeUndefined();
+ if(mode==='manual')expect(accepted).toBe(false);
+ expect(crate.usesCollision).toBe(true);
+ expect(objects.isAttached(crate.handle)).toBe(true);
+ objects.detach(crate.handle);
+ expect(m.playerCarryAction()).toBe('Pick up');
+ lift();
+ expect(crate.heldBy?.ped).toBe(1);
+});
+
+test('proximity pickup follows the script candidate, player state and active interior',()=>{
+ const me={position:{x:0,y:0,z:1},heading:0,health:100,dead:false,vehicle:undefined as object|undefined};
+ const m=new ScmMission(script,{infoLabels:['TEST'],population:[]} as any,{playerPed:()=>me,groundLevel:()=>0} as any);
+ const {game,world}=m.runtime;
+ m.runtime.touchControls=true;
+ const crate=game.objects.create('DB_AMMO',{x:0,y:1,z:0},{external:false,missionCleanup:false});
+ const other=game.objects.create('DB_AMMO',{x:.1,y:1,z:0},{external:false,missionCleanup:false});
+ other.stealable=true;
+ const lift=()=>world!.tryLiftStealableObject!(crate.handle);
+ lift();expect(other.heldBy).toBeUndefined();expect(crate.heldBy).toBeUndefined();
+ crate.stealable=true;
+ me.vehicle={};lift();expect(crate.heldBy).toBeUndefined();me.vehicle=undefined;
+ me.dead=true;lift();expect(crate.heldBy).toBeUndefined();me.dead=false;
+ m.playerControl=false;lift();expect(crate.heldBy).toBeUndefined();m.playerControl=true;
+ crate.areaCode=8;lift();expect(crate.heldBy).toBeUndefined();crate.areaCode=0;
+ me.heading=180;lift();expect(crate.heldBy).toBeUndefined();me.heading=0;
+ lift();expect(crate.heldBy?.ped).toBe(1);
+ world!.tryLiftStealableObject!(other.handle);
+ expect(other.heldBy).toBeUndefined();
+ expect(m.playerCarryAction()).toBe('Put down');
+ game.pads.loadLoot=true;expect(m.playerCarryAction()).toBe('Load');
+});
+
+test('loot stays in place until the lift reaches its attachment time and releases the pose on removal',()=>{
+ const me={position:{x:0,y:0,z:1},heading:0,health:100,dead:false};
+ let clip:string|undefined,progress=0,pose:string|undefined,starts=0;
+ const m=new ScmMission(script,{infoLabels:['TEST'],population:[]} as any,{
+  playerPed:()=>me,scriptObjectBaseOffset:()=>.15,
+  givePlayerOrders:([{name}]:{name:string}[])=>{clip=name;starts++;},
+  playerTaskAnimation:()=>clip,playerAnimProgress:()=>progress,playerAnimTotalTime:()=>1500,
+  setPlayerCarryPose:(value?:string)=>{pose=value;},
+ } as any);
+ const {game,world}=m.runtime;
+ // The centre is 0.45 below the origin, but the bottom is 0.6 below it.
+ const crate=game.objects.create('DB_AMMO',{x:0,y:1,z:.55},{external:false,missionCleanup:false});
+ crate.stealable=true;
+ crate.areaCode=8;
+ expect(m.playerCarryAction()).toBeUndefined();
+ expect(m.playerStealKey()).toBe(false);
+ crate.areaCode=13;
+ const lift=()=>world!.tryLiftStealableObject!(crate.handle);
+ lift();lift();m.playerStealKey();
+ expect(starts).toBe(1);
+ expect(clip).toBe('liftup');
+ expect(crate.usesCollision).toBe(false);
+ progress=.3;m.refreshAttachments();
+ expect(crate.heldBy).toBeUndefined();
+ expect(pose).toBeUndefined();
+ clip='different_task';m.refreshAttachments();
+ expect(crate.usesCollision).toBe(true);
+ expect(crate.heldBy).toBeUndefined();
+ lift();progress=.41;m.refreshAttachments();
+ expect(crate.heldBy?.ped).toBe(1);
+ expect(pose).toBe('CRRY_PRTIAL');
+ game.objects.remove(crate.handle);m.refreshAttachments();
+ expect(pose).toBeUndefined();
+});

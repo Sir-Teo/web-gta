@@ -61,8 +61,10 @@ test.each([true,false])('a pending vehicle exit is counted once until model load
  expect(host.populationCounts().counted.civilians).toBe(success?1:0);
 });
 
-test.each([true,false])('a recruited passenger retains its native population slot during model loading (success: %s)',async success=>{
+test.each([[true,false],[true,true],[false,true]])('passenger keeps the native population slot while loading (success %s, retained voice %s)',async(success,retained)=>{
  const {host,ped}=fixture();host.people=[];host.nextId=1;
+ const speaker=retained?{}:undefined;
+ host.transferPedSpeech=vi.fn();
  host.nearestNode=()=>undefined;
  let finish!:()=>void;
  host.catalog.character=()=>new Promise((resolve,reject)=>{finish=()=>success?resolve({}):reject(new Error('unavailable'));});
@@ -70,14 +72,16 @@ test.each([true,false])('a recruited passenger retains its native population slo
   expect(host.populationCounts().counted.gangs).toBe(0);
   host.people.push(ped);return ped;
  });
- const exit=host.spawnPassenger('fam1',{x:0,y:0,z:0},0,true,{id:8,pedType:'GANG2',gang:1,slot:0,health:27,armour:8});
+ const exit=host.spawnPassenger('fam1',{x:0,y:0,z:0},0,true,{id:8,pedType:'GANG2',gang:1,slot:0,health:27,armour:8,speaker});
  expect(host.populationCounts().byGang[1]).toBe(1);
  finish();
  expect(await exit).toBe(success);
  expect(host.populationCounts().byGang[1]).toBe(success?1:0);
  if(success){
-  expect(host.createPed).toHaveBeenCalledWith(expect.objectContaining({node:undefined,position:{x:0,y:0,z:0}}));
+  expect(host.createPed).toHaveBeenCalledWith(expect.objectContaining({node:undefined,position:{x:0,y:0,z:0}}),retained);
   expect(ped).toMatchObject({id:8,health:27,armour:8,follow:true,followSlot:0});
  }
  else expect(host.error).toContain('unavailable');
+ if(success&&retained)expect(host.transferPedSpeech).toHaveBeenCalledWith(speaker,ped);
+ else expect(host.transferPedSpeech).not.toHaveBeenCalled();
 });

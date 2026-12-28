@@ -11,6 +11,7 @@ import { HUD_COLOUR_LIGHT_BLUE, HUD_COLOUR_RED } from '../ui/nativeHudColours';
 export { HUD_COLOUR_LIGHT_BLUE };
 
 export interface OnscreenClock { varId: number; textKey: string; enabled: boolean; direction: number; beepCountdownSecs: number; displayed: string }
+/** varId and maxVarValue are byte offsets into ScriptSpace. AddCounter leaves the second offset at zero. */
 export interface OnscreenCounter { varId: number; maxVarValue: number; textKey: string; type: number; enabled: boolean; flashWhenFirstDisplayed: boolean; colourId: number; displayed: string }
 
 const clockInit = (): OnscreenClock => ({ varId: 0, textKey: '', enabled: false, direction: TIMER_DECREASE, beepCountdownSecs: 12, displayed: '' });
@@ -21,6 +22,8 @@ const key = (gxt?: string) => (gxt ?? '').slice(0, 9);
 export class ScmOnscreenTimer {
   private clockOwner?: object;
   private readonly counterOwners = new Map<OnscreenCounter, object>();
+  /** Presentation snapshot for the two gym rows, valid only for the lifetime of the pair. */
+  gymWeight?: number;
   clock = clockInit();
   readonly counters = [counterInit(), counterInit(), counterInit(), counterInit()];
   /** m_bDisplay, set by ProcessForDisplay when anything is to be drawn. */
@@ -28,7 +31,7 @@ export class ScmOnscreenTimer {
   /** m_bPaused (FREEZE_ONSCREEN_TIMER). */
   paused = false;
   /** COnscreenTimer::Init (0x44CBC0). */
-  init() { this.clockOwner = undefined; this.counterOwners.clear(); this.clock = clockInit(); this.counters.forEach((_, i) => { this.counters[i] = counterInit(); }); this.paused = false; }
+  init() { this.clockOwner = undefined; this.counterOwners.clear(); this.gymWeight = undefined; this.clock = clockInit(); this.counters.forEach((_, i) => { this.counters[i] = counterInit(); }); this.paused = false; }
   /** AddClock (0x44CD50): only while no clock is running. */
   addClock(varId: number, gxt: string | undefined, direction: number, owner?: object) {
     if (this.clock.varId !== 0) return;
@@ -55,9 +58,10 @@ export class ScmOnscreenTimer {
   /** SetClockBeepCountdownSecs (0x44CEE0). */
   setClockBeepCountdownSecs(varId: number, seconds: number) { if (this.clock.varId === varId) this.clock.beepCountdownSecs = seconds >>> 0; }
   /** AddCounter (0x44CDA0): into its slot if that slot is free, light blue and flashing when first displayed. */
-  addCounter(varId: number, type: number, gxt: string | undefined, index: number, owner?: object) {
+  addCounter(varId: number, type: number, gxt: string | undefined, index: number, owner?: object, gymWeight?: number) {
     const counter = this.counters[index];
     if (!counter || counter.varId !== 0) return;
+    if (index === 1 && owner && this.counterOwners.get(this.counters[0]) === owner && this.counters[0].varId === 7272) this.gymWeight = gymWeight;
     if (owner) this.counterOwners.set(counter, owner);
     counter.varId = varId; counter.textKey = key(gxt); counter.maxVarValue = 0; counter.type = type;
     counter.flashWhenFirstDisplayed = true; counter.colourId = HUD_COLOUR_LIGHT_BLUE;
@@ -67,6 +71,7 @@ export class ScmOnscreenTimer {
     for (const counter of this.counters) if (counter.varId === varId) this.releaseCounter(counter);
   }
   private releaseCounter(counter: OnscreenCounter) {
+    if (counter === this.counters[0] || counter === this.counters[1]) this.gymWeight = undefined;
     this.counterOwners.delete(counter);
     counter.varId = 0; counter.maxVarValue = 0; counter.type = COUNTER_SIMPLE;
     counter.enabled = false; counter.textKey = '';
@@ -112,7 +117,8 @@ export class ScmOnscreenTimer {
       counter.enabled = false;
       if (counter.varId === 0) continue;
       const raw = read(counter.varId), shown = Math.max(0, raw);
-      counter.displayed = counter.type === COUNTER_DOUBLE ? `${shown} / ${raw}` : String(shown);
+      // Android 0x3f8af4–b08 reads the signed denominator even when AddCounter wrote offset 0 (0x3f8d88).
+      counter.displayed = counter.type === COUNTER_DOUBLE ? `${shown} / ${read(counter.maxVarValue)}` : String(shown);
       counter.enabled = true; this.display = true;
     }
   }

@@ -24,21 +24,28 @@ export function riderLosesBalance(o:{
  * and the occupants' script flags separately. */
 export function knockOffForce(o:BikeKnockOffInput){
  requireAsset(o.intensity>=0&&o.mass>0&&o.skill>=0&&o.skill<=1&&Number.isFinite(o.intensity+o.mass+o.skill+o.dir.fwd+o.dir.up+o.dir.right+o.upZ),'Invalid knock-off input.');
- let force=o.intensity/o.mass*800;
- if(o.player)force*=.75*(1-o.skill*.5);
- else if(o.mode!==BIKE_KNOCK_OFF.alwaysNormal)force*=1-o.skill*.6;
+ // Android 0x6b59d0–0x6b5a68 starts from the unreduced impact.
+ // 0x3ed70a3d is independent of progress and the health multiplier.
+ const f=Math.fround,skill=f(o.skill);
+ let force=f(f(f(o.intensity)*800)/f(o.mass));
+ if(o.player)force=f(f(force*f(.42))*f(1-skill*.5));
+ else if(o.mode!==BIKE_KNOCK_OFF.alwaysNormal)force=f(force*f(1-skill*f(.6)));
  // Early-out: no riding driver comes off below this (driver presence/driving always hold here).
  if(force<=10)return 0;
- let fwdW=.6;
+ let fwdW=f(.6);
  // The steep-impact weight reads the impact's world z, not its bike-space up (which |fwd| > 0.85 caps at 0.53).
- if(Math.abs(o.dir.fwd)>.85){const z=o.worldZ??o.dir.up,vertical=z<.85?0:z;fwdW=7*vertical*vertical+.6;}
+ if(Math.abs(f(o.dir.fwd))>f(.85)){
+  const z=f(o.worldZ??o.dir.up);
+  if(z>=f(.85))fwdW=f(f(7*z)*z+fwdW);
+ }
  if(o.upZ<0)fwdW=5;
  let backW=1.5,upW=.05;
- if(o.sanchez){fwdW*=.65;upW*=.75;}
- else if(o.quad){backW=3;fwdW*=.65;upW*=.75;}
- if(o.dir.fwd>0)fwdW*=1-o.skill*.6;
- force*=Math.abs(o.dir.fwd)*fwdW+Math.max(o.dir.up,0)*upW+Math.abs(o.dir.right)*.45-Math.min(o.dir.up,0)*backW;
- return force;
+ if(o.sanchez||o.quad){fwdW=f(fwdW*f(.65));upW=.0375;if(!o.sanchez)backW=3;}
+ if(o.dir.fwd>0)fwdW=f(fwdW*f(1-skill*f(.6)));
+ // 0x6b5ca0 rounds the side term first, then fuses forward and vertical.
+ const side=f(Math.abs(f(o.dir.right))*f(.45)),up=f(o.dir.up);
+ const weight=f(f(Math.abs(f(o.dir.fwd))*fwdW+side)+up*(up>0?f(upW):-backW));
+ return f(force*weight);
 }
 /** Only the driver's EASY setting changes the threshold. */
 export function knocksOffRider(force:number,mode:BikeKnockOffMode=0){

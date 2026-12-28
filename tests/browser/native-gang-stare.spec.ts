@@ -13,7 +13,13 @@ test('a gang party stares at the player who walks up to its leader',async({page}
   crowd.canSpawn=()=>true;crowd.gangTurf=()=>({gang:1,strength:255});crowd.gangsNeeded=()=>2;crowd.pedTargets=()=>({dealers:0,gangs:6,cops:0,other:0,gangStrengths:strengths});
   crowd.gangWeaponRandom=()=>.9;
   let ambient=.9;crowd.hangoutRandom=()=>ambient;
-  const threats:number[]=[];crowd.onThreat=(ped:any)=>threats.push(ped.id);
+  const threats:number[]=[],abuse:number[]=[];
+  crowd.onThreat=(ped:any)=>threats.push(ped.id);
+  crowd.onGangAbuse=(ped:any,at:any)=>{
+   const p=ped.actor.player.position;
+   if(at.x!==p.x||at.y!==p.y||at.z!==p.z)throw Error('Stare speech did not follow the speaker');
+   abuse.push(ped.id);
+  };
   try{
    const fixture='/tests/fixtures/gang-party.ts';
    const {spawnStandingParty}=await import(/* @vite-ignore */ fixture);
@@ -27,10 +33,15 @@ test('a gang party stares at the player who walks up to its leader',async({page}
    const lead=leader.actor.player.position;
    const place=(x:number,z:number)=>{sim.player.position={x,y:lead.y,z};sim.playerBody.setTranslation({x,y:lead.y+.9,z},true);sim.playerBody.setNextKinematicTranslation({x,y:lead.y+.9,z});sim.playerCollider.setTranslation({x,y:lead.y+.9,z});};
    place(lead.x+40,lead.z);for(let i=0;i<10;i++)tick();
-   const far=members.filter((m:any)=>m.stare).length;
+   const far=members.filter((m:any)=>m.stare).length,farRequests=abuse.length;
    // Six units away: every member takes the task.
    place(lead.x+6,lead.z);for(let i=0;i<10;i++)tick();
    const near=members.filter((m:any)=>m.stare).length;
+   const perMember=members.map((m:any)=>abuse.filter(id=>id===m.id).length);
+   // DoGangAbuseSpeech checks the current ped type, even if the model and the party stay the same.
+   const type=leader.scriptPedType,prior=abuse.length;
+   leader.scriptPedType=4;tick();tick();leader.scriptPedType=type;
+   const civilianSpoke=abuse.slice(prior).includes(leader.id);
    const phases=new Set(members.map((m:any)=>m.stare?.phase).filter(Boolean));
    // They turn to face the player and stand still doing it.
    const before=members.map((m:any)=>({...m.actor.player.position}));
@@ -44,10 +55,11 @@ test('a gang party stares at the player who walks up to its leader',async({page}
    const talk=members.filter((m:any)=>/^prtial_gngtlk/.test(m.view.reactionName??'')).length;
    // The timeout ends it, and walking away keeps it off.
    for(let i=0;i<60*8;i++)tick();
-   const afterTimeout=members.filter((m:any)=>m.stare).length;
+   const afterTimeout=members.filter((m:any)=>m.stare).length,finished=abuse.length;
    place(lead.x+40,lead.z);for(let i=0;i<10;i++)tick();
    const away=members.filter((m:any)=>m.stare).length;
-   return {size:members.length,far,near,phases:[...phases],facing,drift,looks,talk,afterTimeout,away,threats:threats.length};
+   return {size:members.length,far,near,phases:[...phases],facing,drift,looks,talk,afterTimeout,away,threats:threats.length,
+    farRequests,perMember,civilianSpoke,lateRequests:abuse.length-finished};
   }finally{crowd.dispose();sim.dispose();}
  });
  expect(result.size).toBeGreaterThan(1);
@@ -58,8 +70,12 @@ test('a gang party stares at the player who walks up to its leader',async({page}
  expect(result.drift).toBeLessThan(.6);
  expect(result.looks).toBe(result.size);
  expect(result.talk,JSON.stringify(result)).toBeGreaterThan(0);
- // The gang's abuse line goes out once per member as the stare starts.
- expect(result.threats).toBe(result.size);
+ // Each 30 Hz task frame requests context 4. Voice availability and cooldown belong to audio.
+ expect(result.farRequests).toBe(0);
+ expect(result.perMember).toEqual(Array(result.size).fill(5));
+ expect(result.civilianSpoke).toBe(false);
+ expect(result.lateRequests).toBe(0);
+ expect(result.threats).toBe(0);
  expect(result.afterTimeout).toBe(0);expect(result.away).toBe(0);
 });
 

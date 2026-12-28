@@ -123,7 +123,7 @@ The connected route now includes the full runway pursuit, landing after
 the escape, the Las Venturas call, the Black Project jetpack flight to
 the canyon and the Green Goo payout. The ranch save retains two
 permanent jetpack pickups and the airstrip business. Both circuit starts follow the direction
-selected on touch. The left course passed both circuit lessons. The Los
+selected on touch. Both directions passed both circuit lessons and kept their grades after reload. The Los
 Santos airport gate opened at 180 skill and stayed closed at 120 on entry.
 Street bribes remove one star per visit
 and slow pickups use the original five or six minute delays. Vehicle steering and camera movement now respond
@@ -144,10 +144,11 @@ browser replays from outside San Fierro. The bulldozer can now move a
 script-created portable toilet, and the pit opens even when its terrain
 has yet to load. Both replays stage the second push on solid ground, then verify the filled model and mission progress.
 
-[555 We Tip](../research/555_WE_TIP.md) passed three assisted runs,
+[555 We Tip](../research/555_WE_TIP.md) passed assisted desktop and touch runs,
 including a return to the garage after damage. Both front doors of the
-Merit now have direct approaches on a clear pad. The PC timer starts
-when CJ takes the car. The Android script starts it after the garage.
+Merit now have direct approaches on a clear pad. The desktop timer starts
+when CJ takes the car. The touch timer starts after the garage as in
+the Android script, and keeps counting during a repair trip.
 
 [Snail Trail](../research/SNAIL_TRAIL.md) passed after the reporter
 could leave carriage two at Market and cleanup could release unused
@@ -385,7 +386,17 @@ checkpoint dialog. The pinned iOS executable opens the frontend at
 `0x1001dabbc` and checks both the queued and active screens at `0x1001da3fc`.
 The browser holds `PSAVE1` while the dialog is open. Confirming writes the
 selected production slot and applies the save effects after the write succeeds.
-Production has eight manual slots. Early story snapshots retain the supported
+Production has eight manual slots. The title's Resume button compares the
+[mission autosave](../research/MISSION_AUTOSAVE.md) at eligible `004E` exits
+and a [separate checkpoint](../research/ACTIVITY_CHECKPOINTS.md) written
+at 15 reachable Android `0A77` sites, 20 silent `09BD` entries, on
+[boarding a train engine or Streak coach](../research/ACTIVITY_CHECKPOINTS.md#boarding-a-train)
+and after clearing a doorway on either side of a successful transition. [Backgrounding the game](../research/ACTIVITY_CHECKPOINTS.md#backgrounding-the-game)
+can also update this checkpoint once while the page is hidden. Both keep
+the clock, health, hunger, armour and wanted state. A saved driver can
+resume in the same vehicle. The activity path restarts the relevant streamed
+scripts when the world loads. Load Game lists Autosave above the manual slots.
+Early story snapshots retain the supported
 Sweet, Smoke and Loc branch counters independently. Later free-roam saves
 can resume MAIN threads and globals using a versioned snapshot. The menu
 still warns when only location and stats can be saved.
@@ -628,5 +639,6 @@ Per mission: what the static census flags, and what the headless sweep saw. **Re
 
 The [static queue](CENSUS.md) has no remaining commands with reversed handlers.
 Exercise real late-game saves with persistent entity references, additional
-population object classes and train passengers. Check the remaining 25 authored
+population object classes and [train passengers](../../artifacts/apk-checks/train-turnover/README.md)
+across save boundaries. Check the remaining 25 authored
 handlers against executable evidence as it becomes available.

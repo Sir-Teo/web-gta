@@ -14,7 +14,7 @@ test('a close rammer keeps wanted cruise and reverses only after contact with th
   const police=new WorldPolice(sim,fleet,law,clips,base,()=>.99);
   car.randomSeed=128;
   const unit={car,wanted:2,member:{model:'lapd1',weapon:22,accuracy:60},seats:[true,false,false,false],seatHealth:[100,100,100,100],deadSeats:[false,false,false,false],mission:'far',pursuit:'ram',siren:false,cruise:34,
-   slowTimer:0,pullTimer:0,leaving:[],entering:[],returning:new Map(),stuck:0,recoveryMode:0,lastRecovery:-Infinity,route:[],routeAt:-Infinity,seconds:0} as any;
+   slowTimer:0,leaving:[],entering:[],returning:new Map(),stuck:0,recoveryMode:0,lastRecovery:-Infinity,route:[],routeAt:-Infinity,seconds:0} as any;
   police.units.push(unit);
   const move=(distance:number,policeSpeed:number,suspectSpeed:number)=>{
    car.car.body.setTranslation(position(distance),true);suspect.car.body.setTranslation(position(0),true);

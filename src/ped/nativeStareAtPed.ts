@@ -10,15 +10,15 @@ export const STARE_RADIUS=8,STARE_STAND_MIN_MS=500,STARE_STAND_MAX_MS=1000;
 export const STARE_TIMEOUT_MIN_MS=3000,STARE_TIMEOUT_MAX_MS=5000,STARE_TIMEOUT_BIAS_MS=1000;
 export const STARE_TALK_CHANCE=0.01,STARE_LOOK_BLEND=0.15,STARE_LOOK_TIME_MS=500;
 export const GANG_TALK_CLIPS=['prtial_gngtlka','prtial_gngtlkb','prtial_gngtlkc','prtial_gngtlkd','prtial_gngtlke','prtial_gngtlkf','prtial_gngtlkg','prtial_gngtlkh'] as const;
-/** ePedType values DoGangAbuseSpeech knows, by the browser's gang index (CIVMALE is 0 in the native enum). */
-export const GANG_ABUSE_CONTEXT:Readonly<Record<number,string>>={1:'abuse_gang_ballas',2:'abuse_gang_families',4:'abuse_rifa',5:'abuse_da_nang',6:'abuse_mafia',7:'abuse_triad',8:'abuse_gang_vla'};
+/** Android 0x65f6b0 and table 0x26c278 select contexts 1, 4, none, 7, 8, 6, 5, 3.
+ * pedTypeInfo converts native GANG1..10 (7..16) to the browser's zero-based gang index. */
+export const GANG_ABUSE_CONTEXT:Readonly<Partial<Record<number,string>>>={0:'abuse_gang_ballas',1:'abuse_gang_families',3:'abuse_rifa',4:'abuse_da_nang',5:'abuse_mafia',6:'abuse_triad',7:'abuse_gang_vla'};
 /** DoGangAbuseSpeech: the line a gangster says to a gang member or the player, or none for anyone else. */
 export function gangAbuseContext(options:{talkerIsGangster:boolean;targetIsPlayer:boolean;targetGang?:number}){
  if(!options.talkerIsGangster)return undefined;
- if(!options.targetIsPlayer&&options.targetGang===undefined)return undefined;
  // The player counts as PED_TYPE_PLAYER1, which shares the Families line.
- if(options.targetIsPlayer)return GANG_ABUSE_CONTEXT[2];
- return GANG_ABUSE_CONTEXT[options.targetGang!];
+ const gang=options.targetIsPlayer?1:options.targetGang;
+ return gang===undefined?undefined:GANG_ABUSE_CONTEXT[gang];
 }
 /** CGeneral::GetRandomNumberInRange for integers: [min, max) as the original's exclusive form. */
 const randomInt=(random:()=>number,min:number,max:number)=>Math.trunc(min+(max-1-min)*Math.min(1,Math.max(0,random())));

@@ -64,6 +64,8 @@ test('a script plane told to follow the player comes round toward him',async({pa
  const plane=await page.evaluate(()=>(window as any).__game.missionForProfiling().vehicles.create(476,{x:370,y:-2380,z:120},270) as number);
  await page.waitForFunction((h:number)=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),plane,{timeout:60000});
  await w('planeStartsInAir',plane);await w('setVehicleForwardSpeed',plane,40);
+ // MANSIO2 selects physics before the follow order, which starts the engine.
+ await w('setVehicleStatus',plane,3);
  await w('planeFollowEntity',plane,1,-1,30);
  const gap=()=>page.evaluate((h:number)=>{const m=(window as any).__game.missionForProfiling(),p=m.vehicles.positionOf(h),me=m.runtime.world.pedPosition(1);return Math.hypot(p.x-me.x,p.y-me.y);},plane);
  const start=await gap();
@@ -99,7 +101,9 @@ for(const command of ['planeAttackPlayer','planeAttackPlayerUsingDogFight'])test
   },plane);
   expect(crash).toEqual({mission:57,altitude:45});
  }
+ // DESERT6 seats its pilot immediately after issuing the attack order.
  await w(command,plane,0,30);
+ await w('createCharInsideCar',plane,4,43,'driver');
  const gap=()=>page.evaluate((h:number)=>{const m=(window as any).__game.missionForProfiling(),p=m.vehicles.positionOf(h),me=m.runtime.world.pedPosition(1);return Math.hypot(p.x-me.x,p.y-me.y);},plane);
  const start=await gap();
  await expect.poll(gap,{timeout:25000,intervals:[1000]}).toBeLessThan(start-250);
@@ -144,6 +148,7 @@ test('attacking planes lead the current vehicle immediately after boarding or ch
   await Promise.all([jet,car].map(h=>m.vehicles.whenSettled(h)));
   const pursuer=m.vehicles.entity(jet),target=m.vehicles.entity(car).car.body;
   w.planeStartsInAir(jet);
+  w.createCharInsideCar(jet,4,43,'driver');
   pursuer.random=()=>0; // Keep the dogfight on its pursuit leg.
   const samples=[];
   // Observe steering before the physics step updates the interpolated player pose.
@@ -183,6 +188,7 @@ test('PLANE_STARTS_IN_AIR clears the takeoff delay of a previously grounded AI p
   const h=m.vehicles.create(476,{x,y,z:ground},0);
   await m.vehicles.whenSettled(h);
   w.planeAttackPlayer(h,0,30);
+  w.createCharInsideCar(h,4,43,'driver');
   return h;
  });
  await page.waitForFunction(h=>{

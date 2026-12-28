@@ -1,32 +1,69 @@
 import {requireAsset} from '../assets/binary';
 import {PICKUP_TYPE,clearedByArea} from '../assets/pickupTypes';
 import {nativePickupCoordinate} from '../assets/nativePickupPosition';
-/* The pickups a script places. `CPickups::GenerateNewOne` (0x456F20) is one of the routines the reference
- * still calls into the executable, so the slot allocation and merging behind it are not known; what is known,
- * and what src/assets/scmPickups.ts already reads the file with, is each command's operand layout and the
- * model and pickup type the commands without a model operand imply. This table holds those records so the
- * script can place, ask after and remove its pickups while it runs, rather than only being read statically. */
+import {PickupSlots,type PickupSlot} from './PickupSlots';
+/** The script record is separate from the pickup's lifetime. References
+ * remain readable after removal until another pickup uses the slot. */
 export interface ScmPickup {
  handle:number;model:number|string;type:number;ammo:number;
  position:{x:number;y:number;z:number};
  /** The money a protection pickup pays a day, and the price or label a property pickup carries. */
  moneyPerDay?:number;price?:number;text?:string;
+ /** Signed time to the next expiry check when restoring a timed pickup.
+  * A negative deadline still permits the final collection attempt. */
+ secondsLeft?:number;
  /** Taken for good: a one-time pickup the player has had. */
  collected:boolean;
 }
 /** PICKUP_ON_STREET and PICKUP_ON_STREET_SLOW come back after their regeneration time instead of going for good. */
 const regenerates=(type:number)=>type===PICKUP_TYPE.onStreet||type===PICKUP_TYPE.onStreetSlow;
+interface ScriptSlot extends PickupSlot {collected?:boolean;release(restoring?:boolean):void;remaining?():number|undefined}
+export type PlacePickup=(pickup:ScmPickup,evict:()=>void)=>ScriptSlot|undefined;
+interface SavedPickups {
+ next:number;rows:readonly ScmPickup[];reports:number[];nextReport:number;
+ counters?:number[];
+ vacant?:{slot:number;handle:number;position:ScmPickup['position']}[];
+}
 export class ScmPickups {
  private readonly pickups=new Map<number,ScmPickup>();
+ private slots=new PickupSlots();
+ private place:PlacePickup=(row,evict)=>this.slots.reserve(row.type,evict,row.handle||undefined);
+ private readonly active=new Map<number,ScriptSlot>();
+ private readonly references=new Map<number,{position:ScmPickup['position'];slot:Pick<PickupSlot,'slot'|'current'>}>();
+ private readonly bySlot=new Map<number,number>();
  private next=1;
  private uncollected=0;
  private liveVersion=0;
- checkpoint(){return {next:this.next,rows:this.all,reports:Array.from(this.reports),nextReport:this.nextReport};}
- restoreCheckpoint(saved:ReturnType<ScmPickups['checkpoint']>){
+ /** The live game shares its slots with other pickups. A standalone SCM
+  * runtime uses the same allocator without a renderer. */
+ bindWorld(place:PlacePickup,slots=this.slots){
+  const saved=this.checkpoint();
+  this.place=place;this.slots=slots;
+  if(saved.rows.length||saved.vacant?.length)this.restoreCheckpoint(saved);
+ }
+ checkpoint(passedMinutes=0):SavedPickups{
+  const vacant=[];
+  for(const [handle,{slot,position}] of this.references){
+   if(!this.active.has(handle)&&slot.current())vacant.push({handle,slot:slot.slot,position});
+  }
+  const rows=this.all.map(row=>{
+   const seconds=this.active.get(row.handle)?.remaining?.()??row.secondsLeft;
+   return seconds===undefined?row:{...row,secondsLeft:seconds-Math.max(0,passedMinutes)};
+  });
+  return {next:this.next,rows,reports:Array.from(this.reports),nextReport:this.nextReport,vacant,counters:this.slots.counters()};
+ }
+ restoreCheckpoint(saved:SavedPickups){
+  for(const slot of this.active.values())slot.release(true);
+  this.active.clear();this.references.clear();this.bySlot.clear();
   this.pickups.clear();this.uncollected=0;
+  if(saved.counters)this.slots.restoreCounters(saved.counters);
   for(const row of saved.rows){
-   this.pickups.set(row.handle,row);
-   if(!row.collected)this.uncollected++;
+   if(row.collected)this.pickups.set(row.handle,row);
+   else this.install({...row});
+  }
+  for(const ref of saved.vacant??[]){
+   const slot=this.slots.restoreVacant(ref.slot,ref.handle);
+   if(slot)this.remember(ref.handle,ref.position,slot);
   }
   this.next=saved.next;this.reports.set(saved.reports);this.nextReport=saved.nextReport;
   this.liveVersion++;
@@ -42,21 +79,51 @@ export class ScmPickups {
  }
  /** The record a handle names, or nothing once it has been removed. */
  at(handle:number){return this.pickups.get(handle);}
+ /** Android GetActualPickupIndex checks the counter at +0x1e, even for
+  * slots whose type was cleared (0x405508). */
+ coordinates(handle:number){
+  const active=this.pickups.get(handle);
+  if(active&&!active.collected)return active.position;
+  const ref=this.references.get(handle);
+  return ref?.slot.current()?ref.position:undefined;
+ }
+ validReference(handle:number){return this.coordinates(handle)!==undefined;}
  private create(model:number|string,type:number,position:{x:number;y:number;z:number},extra:Partial<ScmPickup>={}){
   requireAsset([position.x,position.y,position.z].every(Number.isFinite),'Invalid pickup position.');
-  const handle=this.next++;
-  this.pickups.set(handle,{handle,model,type,ammo:0,position:{x:nativePickupCoordinate(position.x),y:nativePickupCoordinate(position.y),z:nativePickupCoordinate(position.z)},collected:false,...extra});
+  return this.install({handle:0,model,type,ammo:0,position:{x:nativePickupCoordinate(position.x),y:nativePickupCoordinate(position.y),z:nativePickupCoordinate(position.z)},collected:false,...extra});
+ }
+ private install(row:ScmPickup){
+  const slot=this.place(row,()=>this.remove(row.handle));
+  if(!slot)return -1;
+  // Old checkpoints have sequential references in script locals and globals.
+  // Keep those numbers intact while reserving real slots for their items.
+  const handle=row.handle||slot.handle;
+  row.handle=handle;
+  this.next=Math.max(this.next,handle+1);
+  this.remember(handle,row.position,slot);
+  this.active.set(handle,slot);
+  this.pickups.set(handle,row);
   this.uncollected++;
   this.liveVersion++;
+  if(slot.collected)this.restoreCollected(handle);
   return handle;
+ }
+ private remember(handle:number,position:ScmPickup['position'],slot:Pick<PickupSlot,'slot'|'current'>){
+  const old=this.bySlot.get(slot.slot);
+  if(old!==undefined){
+   this.references.delete(old);
+   if(this.pickups.get(old)?.collected)this.pickups.delete(old);
+  }
+  this.bySlot.set(slot.slot,handle);
+  this.references.set(handle,{position,slot});
  }
  /** CREATE_PICKUP and CREATE_PICKUP_WITH_AMMO: the script names both the model and the type. */
  createPickup(model:number|string,type:number,position:{x:number;y:number;z:number},ammo=0){
   return this.create(model,type,position,{ammo});
  }
  /** CREATE_MONEY_PICKUP: the money type, with the amount it pays as its ammo, as the file reader reads it. */
- createMoneyPickup(position:{x:number;y:number;z:number},amount:number){
-  return this.create('money',PICKUP_TYPE.money,position,{ammo:amount});
+ createMoneyPickup(position:{x:number;y:number;z:number},amount:number,persistent=false){
+  return this.create('money',persistent?PICKUP_TYPE.moneyDoesntDisappear:PICKUP_TYPE.money,position,{ammo:amount});
  }
  /** CREATE_PROTECTION_PICKUP: the asset revenue pickup, with its daily take and its limit. */
  createProtectionPickup(position:{x:number;y:number;z:number},revenueLimit:number,revenueRate:number){
@@ -94,6 +161,7 @@ export class ScmPickups {
  restoreCollected(handle:number){
   const pickup=this.pickups.get(handle);if(!pickup||pickup.collected)return;
   pickup.collected=true;this.uncollected--;this.liveVersion++;
+  this.release(handle);
  }
  collect(handle:number){
   const pickup=this.pickups.get(handle);if(!pickup||pickup.collected)return;
@@ -105,7 +173,7 @@ export class ScmPickups {
   * that have not yet been published to the world. Removal never awards a collection. */
  removeUnnecessary(at:{x:number;y:number;z:number},radius:number){
   for(const {handle,type,position:p,collected} of this.pickups.values()){
-   if(!collected&&clearedByArea(type)&&Math.hypot(p.x-at.x,p.y-at.y,p.z-at.z)<=radius)this.remove(handle);
+   if(!collected&&clearedByArea(type)&&Math.hypot(p.x-at.x,p.y-at.y,p.z-at.z)<radius)this.remove(handle);
   }
  }
  /** REMOVE_PICKUP: the record goes, and its handle stops naming anything. */
@@ -113,8 +181,14 @@ export class ScmPickups {
   const pickup=this.pickups.get(handle);
   if(!pickup)return;
   this.pickups.delete(handle);
+  this.release(handle);
   if(!pickup.collected){this.uncollected--;this.liveVersion++;}
  }
- /** DOES_PICKUP_EXIST. */
+ private release(handle:number){
+  const slot=this.active.get(handle);
+  this.active.delete(handle);
+  slot?.release();
+ }
+ /** Internal membership, separate from the SCM reference check. */
  exists(handle:number){return this.pickups.has(handle);}
 }

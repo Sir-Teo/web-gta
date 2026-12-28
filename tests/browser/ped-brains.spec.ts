@@ -106,10 +106,11 @@ test('a dealer asks CJ if he wants some, and Y answers him',async({page})=>{
  // is done; GET_RANDOM_CHAR_IN_SPHERE_ONLY_DRUGS_BUYERS finds the street's buyers every 15 s).
  await page.evaluate(()=>{(window as any).__game.missionForProfiling().world.pedModelBuysDrugs=()=>false;});
  await expect.poll(async()=>(await state(page)).pedestrians.people.find((q:any)=>q.id===dealer)?.reaction,{timeout:30000}).toBe('dealer_idle');
- // Stay outside conversation range until the ten-second greeting interval elapses.
+ // Wait for this dealer's conversation to be enabled and its ten-second
+ // greeting interval to elapse before taking CJ into conversation range.
  await expect.poll(()=>page.evaluate(h=>{
   const m=(window as any).__game.missionForProfiling(),c=m.runtime.game.conversations.forPed(h);
-  return !c.inPosition&&m.clockMs-c.lastCloseEnough>10000;
+  return !!c?.enabled&&!c.inPosition&&m.clockMs-c.lastCloseEnough>10000;
  },handle),{timeout:30000}).toBe(true);
  // CJ steps up in front of him and faces him: IsPlayerInPositionForConversation wants the two within 4 units, facing
  // other ways (their forwards' dot no more than 0), and CJ standing.

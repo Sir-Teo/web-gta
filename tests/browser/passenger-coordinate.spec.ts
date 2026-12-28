@@ -30,14 +30,15 @@ async function stage(page:Page,seat:number,driver:'npc'|'empty'|'player'|'cop'='
  return crew;
 }
 
-function read(page:Page,crew:Crew,opcode=DRIVE){
- return page.evaluate(({crew:{car,ped},opcode})=>{
+function read(page:Page,crew:Crew,opcode=DRIVE,playerOpcode?:number){
+ return page.evaluate(({crew:{car,ped},opcode,playerOpcode})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,c=m.vehicles.entity(car);
   const a=g.scriptCars().missions.get(c);
   return {driver:w.vehicleDriver(car),seat:m.peds.rideOf(ped)?.seat,car:w.pedVehicle(ped),x:c.car.body.translation().x,
    target:a?.goal.x,cruise:a?.cruise,style:a?.style,kind:a?.kind,scripted:!!c.scriptDriven,
+   playerStatus:playerOpcode&&w.scriptTaskStatus(1,playerOpcode),phase:g.carEntry().phase,
    progress:w.pedSequenceProgress(ped),status:w.scriptTaskStatus(ped,opcode),errors:m.gaveUp,faults:g.state().subsystemFaults};
- },{crew,opcode});
+ },{crew,opcode,playerOpcode});
 }
 
 for(const driver of ['npc','empty'] as const)test('a passenger keeps their seat on an unnamed route '+(driver==='npc'?'with a driver':'with an empty driver seat'),async({page})=>{
@@ -89,6 +90,31 @@ test('a passenger route hands the wheel back to CJ after cancellation',async({pa
  await expect.poll(async()=>(await read(page,crew)).x,{timeout:6500}).toBeLessThan(2479);
  await page.evaluate(ped=>(window as any).__game.missionForProfiling().runtime.world.clearPedTasks(ped),crew.ped);
  await expect.poll(()=>read(page,crew)).toMatchObject({...seated,status:7,scripted:false});
+});
+
+for(const playerOpcode of [DRIVE,0x0603])test('a passenger replaces CJ’s '+(playerOpcode===DRIVE?'05D1':'0603')+' route and keeps the autopilot until cancellation',async({page})=>{
+ const crew=await stage(page,0,'player');
+ const sample=()=>read(page,crew,DRIVE,playerOpcode);
+ const drive=(ped:number,x:number,speed:number,opcode:number)=>page.evaluate(({car,ped,x,speed,opcode})=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  if(opcode===0x0603){
+   w.setVehicleCruiseSpeed(car,speed);
+   w.givePedScriptedTask(ped,{kind:'goToCoordAnyMeans',vehicle:-1,x,y:-1732.25,z:13,speed:4},opcode);
+  }else w.givePedScriptedTask(ped,{kind:'carDriveToCoord',vehicle:car,x,y:-1732.25,z:13,speed,driveStyle:2,model:-1,drivingStyle:2},opcode);
+ },{car:crew.car,ped,x,speed,opcode});
+ // Superseding 0603 must not trigger its normal leave-car and walk leg.
+ const seated={driver:1,seat:0,car:crew.car,phase:'seated',errors:[],faults:[]};
+ await drive(1,2460,7,playerOpcode);
+ await expect.poll(sample).toMatchObject({...seated,playerStatus:1,target:2460,cruise:7,scripted:true});
+ await drive(crew.ped,2430,13,DRIVE);
+ const active={...seated,status:1,playerStatus:7,target:2430,cruise:13,scripted:true};
+ await expect.poll(sample,{timeout:3000}).toMatchObject(active);
+ const handedOff=await sample();
+ console.log('CJ to passenger',JSON.stringify(handedOff));
+ await expect.poll(async()=>(await sample()).x,{timeout:6500}).toBeLessThan(handedOff.x-6);
+ expect(await sample()).toMatchObject(active);
+ await page.evaluate(ped=>(window as any).__game.missionForProfiling().runtime.world.clearPedTasks(ped),crew.ped);
+ await expect.poll(sample).toMatchObject({...seated,status:7,playerStatus:7,scripted:false});
 });
 
 test('the driver can replace a passenger cruise without the stale order cancelling the new route',async({page})=>{

@@ -2,13 +2,16 @@ import {expect,test} from 'vitest';
 import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 import {gunshotSenseRange,gunshotWhizzedBy,gunshotWithinRange} from '../src/ped/nativeGunshotSense';
 
-test('near misses use the native squared projection and strict planar radius',()=>{
+test('Android near misses use a forward ray and a strict horizontal radius',()=>{
  const from={x:0,y:0,z:0},to={x:40,y:0,z:0};
- expect(gunshotWhizzedBy(from,to,{x:20,y:1,z:0})).toBe(false);
+ expect(gunshotWhizzedBy(from,to,{x:20,y:1,z:0})).toBe(true);
+ expect(gunshotWhizzedBy(from,to,{x:60,y:1,z:0})).toBe(true);
  expect(gunshotWhizzedBy(from,to,{x:1,y:1,z:20})).toBe(true);
  expect(gunshotWhizzedBy(from,to,{x:1,y:2,z:0})).toBe(false);
- expect(gunshotWhizzedBy(from,to,{x:-.5,y:0,z:0})).toBe(true);
+ expect(gunshotWhizzedBy(from,to,{x:-.5,y:0,z:0})).toBe(false);
  expect(gunshotWhizzedBy(from,to,{x:0,y:1,z:0})).toBe(false);
+ expect(gunshotWhizzedBy(from,{x:3,y:0,z:4},{x:6,y:0,z:8})).toBe(true);
+ expect(gunshotWhizzedBy(from,{x:3,y:0,z:4},{x:6,y:0,z:0})).toBe(false);
 });
 import {EVENT} from '../src/ped/nativeDecisionMaker';
 
@@ -18,6 +21,8 @@ test('only mission peds use the positive Riot2 override; zero/negative values re
 });
 
 test('gunshot hearing uses float32 3D entity-origin distance and an inclusive squared radius',()=>{
+ // The separately rounded sum lands on 225. Android's FMADD result lies just outside.
+ expect(gunshotWithinRange({x:0,y:0,z:0},{x:4.95,y:2.55,z:13.92820930480957},15)).toBe(false);
  const origin={x:0,y:0,z:1};expect(gunshotWithinRange(origin,{x:9,y:12,z:1},15)).toBe(true);expect(gunshotWithinRange(origin,{x:9,y:12,z:2},15)).toBe(false);
  expect(gunshotWithinRange(origin,{x:15+1e-8,y:0,z:1},15)).toBe(true);expect(gunshotWithinRange(origin,{x:15.001,y:0,z:1},15)).toBe(false);expect(gunshotWithinRange(origin,{x:1,y:0,z:1},-2)).toBe(true);
 });
@@ -26,9 +31,11 @@ const ped=(id:number,x:number,extra:object={})=>({id,health:100,actor:{player:{p
 const crowd=(people:any[],range:()=>number)=>Object.assign(Object.create(WorldPedestrians.prototype),{people,sim:{player:{position:{x:0,y:0,z:0}}},gunshotSenseRangeForRiot2:range,takesPriority:()=>false}) as WorldPedestrians;
 
 test('the real gunshot event applies mission/gang/sense ranges while ambient peds keep 45, independently of the muzzle',()=>{
- let override=-1;const mission=ped(1,20,{mission:true,scriptPedType:8}),civilian=ped(2,44),custom=ped(3,20,{mission:true,ranges:{sense:25}}),ordinary=ped(4,20,{mission:true}),far=ped(5,46),people=[mission,civilian,custom,ordinary,far],world=crowd(people,()=>override);
+ let override=-1;const mission=ped(1,20,{scriptPedType:8}),civilian=ped(2,44),custom=ped(3,20,{mission:true,ranges:{sense:25}}),ordinary=ped(4,20),far=ped(5,46),gang=ped(6,31,{scriptPedType:8});
+ const people=[mission,civilian,custom,ordinary,far,gang],world=crowd(people,()=>override);
+ for(const actor of [mission,ordinary,gang])world.adoptForScript(actor);
  const heard=()=>{people.forEach(p=>p.highestEvent=undefined);world.gunShot({x:100,y:100,z:100},false);return people.filter(p=>p.highestEvent?.type===EVENT.shotFired).map(p=>p.id);};
- expect(heard()).toEqual([1,2,3]);override=15;expect(heard()).toEqual([2]);override=-1;expect(heard()).toEqual([1,2,3]);
+ expect(heard()).toEqual([1,2,3,4]);override=15;expect(heard()).toEqual([2]);override=-1;expect(heard()).toEqual([1,2,3,4]);
 });
 
 test('an NPC source uses its own origin and still skips the source and its group',()=>{

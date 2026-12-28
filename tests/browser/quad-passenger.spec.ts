@@ -25,8 +25,16 @@ for(const modelId of [471,461])test(`CJ rides the native ${modelId===471?'quad':
  await page.screenshot({path:`artifacts/bike-passenger-${modelId}.png`});
  const out=await page.evaluate(car=>{const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,p=w.vehiclePosition(car);w.warpPedFromCarToCoord(1,p.x+4,p.y,p.z);return {collider:g.sim.playerCollider.isEnabled(),vehicle:w.pedVehicle(1),seat:m.vehicles.entity(car).playerPassengerSeat,pilot:w.vehicleDriver(car),count:w.vehiclePassengerCount(car)};},car);
  expect(out).toEqual({collider:true,vehicle:undefined,seat:0,pilot:model.driver,count:0});
- const ejected=await page.evaluate(car=>{const g=(window as any).__game,m=g.missionForProfiling(),v=m.vehicles.entity(car);m.runtime.world.warpPedIntoCarAsPassenger(1,car,0);return {accepted:v.explosionKnockOff(),seat:v.playerPassengerSeat,collider:g.sim.playerCollider.isEnabled(),airborne:!g.sim.player.grounded,verticalSpeed:g.sim.player.verticalSpeed,push:{...g.sim.collisionPush},pilot:m.runtime.world.vehicleDriver(car)};},car);
- expect(ejected).toMatchObject({accepted:true,seat:0,collider:true,airborne:true,pilot:model.driver});expect(ejected.verticalSpeed).toBeGreaterThan(3);expect(Math.hypot(ejected.push.x,ejected.push.z)).toBeGreaterThan(4);
+ const ejected=await page.evaluate(car=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),v=m.vehicles.entity(car);
+  m.runtime.world.warpPedIntoCarAsPassenger(1,car,0);
+  return {accepted:v.explosionKnockOff(),seat:v.playerPassengerSeat,collider:g.sim.playerCollider.isEnabled(),
+   airborne:!g.sim.player.grounded,verticalSpeed:g.sim.player.verticalSpeed,momentum:{...g.sim.player.jumpMomentum},
+   push:{...g.sim.collisionPush},pilot:m.runtime.world.vehicleDriver(car)};
+ },car);
+ expect(ejected).toMatchObject({accepted:true,seat:0,collider:true,airborne:true,pilot:model.driver,push:{x:0,z:0}});
+ expect(ejected.verticalSpeed).toBeGreaterThan(3);
+ expect(Math.hypot(ejected.momentum.x,ejected.momentum.z)).toBeGreaterThan(4);
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1)??null)).toBeNull();
  expect(await page.evaluate(()=>(window as any).__game.render().vehiclePose?.pose.clip??'')).not.toMatch(/_passenger$/);
  const cleanup=await page.evaluate(car=>{const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;w.warpPedIntoCarAsPassenger(1,car,0);const aboard=w.pedVehicle(1);w.deleteVehicle(car);return {aboard,collider:g.sim.playerCollider.isEnabled(),vehicle:w.pedVehicle(1),skipped:m.snapshot().skipped,gaveUp:m.snapshot().gaveUp};},car);

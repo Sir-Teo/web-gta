@@ -1,6 +1,6 @@
 import {passTime} from './nativeGameLogic';
 import { CHEATS, megaPunchBlow } from './nativeCheats';
-import {healthAfterFloat32,pedDamageFactor,scriptPedDamage,spendPedArmourFloat32} from '../ped/damage';
+import {bikeFallResponse,healthAfterFloat32,pedDamageFactor,scriptPedDamage,spendPedArmourFloat32} from '../ped/damage';
 import type {MeleeFight} from '../combat/nativeDamageAnim';
 import { characterMovement, liftedCharacterCenter, shiftedCharacterCenter, type PedPlacement } from './characterMovement';
 import { currentShapeCast } from './currentShapeCast';
@@ -17,6 +17,11 @@ import {controlNativeSprint,handleNativeSprintEnergy,nativeButtonSprintResult,DE
 import { stepMoveBlend, targetMoveBlend, blendToSpeed, playerTurnStep, NATIVE_BLEND_WALK, NATIVE_JUMP_GRAVITY, NATIVE_JUMP_MIN_FORWARD_SPEED, NATIVE_PED_AIR_RESISTANCE, NATIVE_BLEND_RUN_FULL } from './nativePlayerLocomotion';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { PED_SOLVER_GROUPS } from './solverGroups';
+import { isVehicleCollisionPart } from './nativeVehicleBody';
+import {stepVehicleFall} from './carRollout';
+import {canReleaseJumpOut} from './jumpOutCollision';
+import {pedWithinVehicleBounds} from './getUpVehicles';
+import type {FleetVehicle} from './WorldFleet';
 import { physicalCanBeDamaged, type PhysicalProofs } from '../combat/nativePhysicalProofs';
 import { angleDelta, clamp, type Vec3 } from '../core/math';
 import { CLIMB, NativeClimbTask, initialClimbHeight, testForClimb, type ClimbClip, type ClimbEntity, type ClimbWorld, type ClimbPedState } from '../ped/nativeClimb';
@@ -75,11 +80,14 @@ export interface Controls { x: number; y: number; sprint: boolean; walk?: boolea
   jetPackInput?: {accelerate:boolean;brake:boolean};
   /** A reaction clip's extracted world-space shift, independent of the pad while knocked down. */
   reactionMotion?: {x:number;z:number};
+  vehicleFall?: boolean|'train';
   /** The camera's pitch (radians, up positive), which steers an underwater swimmer (CTaskSimpleSwim mouse mode). */
   cameraPitch?: number }
 /** Renderer height below which the player has left the world (no San Andreas ground lies under -50). */
 export const WORLD_FLOOR_Y = -100;
 export class Simulation {
+  /** CGameLogic::GameState gates player-operated vehicle components. */
+  gamePlaying=()=>true;
   /** World streaming may follow a remote-controlled vehicle while the player's own body stays put. */
   streamingFocus?:()=>Vec3|undefined;
   get worldFocus(){return this.streamingFocus?.()??this.player.position;}
@@ -88,7 +96,7 @@ export class Simulation {
   readonly playerBody: RAPIER.RigidBody;
   readonly playerCollider: RAPIER.Collider;
   /** The last on-foot sweep: colliders it ran into and the requested horizontal velocity (m/s). */
-  lastMove: { hits: number[]; velocity: { x: number; z: number } } = { hits: [], velocity: { x: 0, z: 0 } };
+  lastMove: { hits: number[]; velocity: { x: number; z: number }; walk?: { x: number; z: number } } = { hits: [], velocity: { x: 0, z: 0 } };
   private clearPlayerSweep() { this.lastMove = { hits: [], velocity: { x: 0, z: 0 } }; }
   forgetPlayerSweepHit(handle: number) {
     const hit = this.lastMove.hits.indexOf(handle);
@@ -96,6 +104,24 @@ export class Simulation {
   }
   readonly character: RAPIER.KinematicCharacterController;
   cameraExcludedBody?:RAPIER.RigidBody;
+  /** CPed +708 survives the exit task. A remote control camera change
+   * is not a seat change. Keep the body reference, never a recycled handle. */
+  lastVehicleBody?:RAPIER.RigidBody;
+  /** A seat takes over the player's movement. A push or penetration from
+   * the approach must not reappear on exit. Ejections supply their own speed. */
+  seatPlayer(body:RAPIER.RigidBody){
+    this.clearPlayerVehiclePairs();
+    // A successful script warp can replace a live fall before the
+    // first on-foot tick. Riding never advances that recovery timer.
+    if(this.knockdown>0&&this.player.health>0)this.flushPlayerTasks();
+    this.clearPlayerSweep();
+    this.playerInAir=false;this.exitCarriesSpeed=false;
+    this.player.verticalSpeed=0;this.player.jumpMomentum={x:0,z:0};
+    this.collisionPush={x:0,z:0};this.collisionShift={x:0,z:0};
+    this.playerStuck=false;this.pushingBodies.clear();
+    this.lastVehicleBody=body;this.cameraExcludedBody=body;
+    this.playerCollider.setEnabled(false);
+  }
   /** The physical vehicle CJ occupies, including a passenger seat. */
   playerVehicleBody?:()=>RAPIER.RigidBody|undefined;
   playerVehicleIsPlane?:()=>boolean;
@@ -107,7 +133,7 @@ export class Simulation {
    /** Native m_fMoveBlendRatio (PlayerControlZelda) plus preserved jump momentum (CTaskSimpleJump::Launch). */
    moveBlend: 0, jumpMomentum: { x: 0, z: 0 },
    /** SET_CHAR_ROTATION's tilt under the heading (CMatrix::SetRotate's x and y, radians), until SetHeading clears it. */
-   tilt: undefined as { x: number; y: number } | undefined };
+   tilt: undefined as { x: number; y: number; yaw?:number } | undefined };
   deathRemaining = 0;
   /** ScanToGrab's view of the world and the CLIMB_* clip lengths; climbing needs both. */
   climbWorld?: ClimbWorld<ClimbEntity & { body?: RAPIER.RigidBody }>;
@@ -159,6 +185,16 @@ export class Simulation {
   /** CColStore::HasCollisionLoaded for a renderer point: whether the installed terrain window's collision covers it.
    * A host with streamed terrain answers; without one everything counts as loaded. */
   collisionLoaded?:(x:number,z:number)=>boolean;
+  /** Building surfaces eligible for script vehicle road placement. */
+  isScriptGround?:(collider:RAPIER.Collider)=>boolean;
+  /** An NPC can borrow a street vehicle for a scripted drive, including the stop before leaving it. */
+  scriptDriverActive?:(car:import('./ScriptCarMissions').ScriptDrivable)=>boolean;
+  /** SwitchVehicleToRealPhysics resets the road and script controllers after contact. */
+  promoteSimpleVehicle?:(car:import('./WorldCar').WorldCar)=>void;
+  isObjectCollider?:(handle:number)=>boolean;
+  /** Recordings and trains can move without streamed terrain, but their
+   * bodies still belong to the active area or the shared area. */
+  vehicleInArea?:(vehicle:import('./vehicleVisibility').VehicleVisibility)=>boolean;
   /** Interiors and cutscenes can replace the ground under a vehicle even
    * when the player stays within its ordinary physics range. */
   holdVehicleForScene?:(at:Vec3,playersVehicle:boolean,vehicle:import('./vehicleVisibility').VehicleVisibility)=>boolean;
@@ -211,6 +247,29 @@ export class Simulation {
    * pairs, both ways, whose contacts every step drops. The filter reads handles only; nothing touches the world from
    * inside it. */
   readonly ignoredBodyPairs=new Set<string>();
+  private readonly pairOwners=new Map<string,{count:number;added:boolean}>();
+  /** Sorting out an object collision and attaching the two bodies may overlap.
+   * Each caller releases only its own claim, even if their body order differs. */
+  ignoreBodyPair(a:number,b:number){
+    const key=a<b?`${a}:${b}`:`${b}:${a}`;
+    const owner=this.pairOwners.get(key)??{count:0,added:!this.ignoredBodyPairs.has(key)};
+    this.pairOwners.set(key,owner);
+    owner.count++;
+    this.ignoredBodyPairs.add(key);
+    let released=false;
+    return ()=>{
+      if(released)return;
+      released=true;
+      if(--owner.count)return;
+      this.pairOwners.delete(key);
+      if(owner.added)this.ignoredBodyPairs.delete(key);
+    };
+  }
+  ignoresPair(a:RAPIER.RigidBody,b:RAPIER.RigidBody){
+    if(!this.ignoredBodyPairs.size)return false;
+    const x=a.handle,y=b.handle;
+    return this.ignoredBodyPairs.has(x<y?`${x}:${y}`:`${y}:${x}`);
+  }
   /** A trailer and its tractor (CAutomobile::ProcessEntityCollision's didHideTriangles): body-handle pairs whose
    * collision meshes do not meet each other; their spheres and boxes still do. (Natively the pair's contacts are
    * soft, ApplySoftCollision, which Rapier does not have.) */
@@ -218,9 +277,59 @@ export class Simulation {
   /** The linked vehicles' mesh colliders, each with the number of links it is in (a baggage cart can be in two). */
   private readonly towMeshColliders=new Map<number,number>();
   private readonly loweredForkFilters=new Map<number,(other:number)=>boolean>();
+  private readonly loadParents=new Map<number,number>();
+  private readonly objectContactFilters=new Map<number,number>();
+  private readonly ownedContactFilters=new Set<number>();
+  /** All three filters share Rapier's contact bit. Preserve any pre-existing
+   * owner and other hooks (including changes made while a filter was active). */
+  private syncContactFilter(handle:number){
+    const collider=this.world.getCollider(handle),filter=RAPIER.ActiveHooks.FILTER_CONTACT_PAIRS;
+    if(this.objectContactFilters.has(handle)||this.towMeshColliders.has(handle)||this.loweredForkFilters.has(handle)){
+      if(collider&&!(collider.activeHooks()&filter)){
+        collider.setActiveHooks(collider.activeHooks()|filter);
+        this.ownedContactFilters.add(handle);
+      }
+    }else if(this.ownedContactFilters.delete(handle)&&collider){
+      collider.setActiveHooks(collider.activeHooks()&~filter);
+    }
+  }
+  /** A script can request SORT_OUT_OBJECT_COLLISION_WITH_CAR while a
+   * physical attachment is still in effect. Each owns a hook until it
+   * releases its reference, independently of the other. */
+  filterObjectContacts(body:RAPIER.RigidBody){
+    const handles:number[]=[];
+    for(let i=0;i<body.numColliders();i++){
+      const collider=body.collider(i),handle=collider.handle;
+      handles.push(handle);
+      const count=this.objectContactFilters.get(handle)??0;
+      this.objectContactFilters.set(handle,count+1);
+      if(!count)this.syncContactFilter(handle);
+    }
+    return ()=>{
+      for(const handle of handles){
+        const count=this.objectContactFilters.get(handle)!;
+        if(count>1)this.objectContactFilters.set(handle,count-1);
+        else{
+          this.objectContactFilters.delete(handle);
+          this.syncContactFilter(handle);
+        }
+      }
+      handles.length=0;
+    };
+  }
+  registerVehicleLoad(body:RAPIER.RigidBody,parent:RAPIER.RigidBody){
+    const unhook=this.filterObjectContacts(body);
+    this.loadParents.set(body.handle,parent.handle);
+    return ()=>{this.loadParents.delete(body.handle);unhook();};
+  }
   readonly physicsHooks={
     filterContactPair:(c1:number,c2:number,b1:number,b2:number)=>{
       if(this.loweredForkFilters.get(c1)?.(c2)||this.loweredForkFilters.get(c2)?.(c1))return null;
+      // CObject::SpecialEntityPreCollisionStuff (0x53b8bc–e4).
+      if(this.loadParents.size){
+        const a=this.loadParents.get(b1),b=this.loadParents.get(b2);
+        if(a===b2||b===b1||a!==undefined&&a===b)return null;
+      }
       if(!this.ignoredBodyPairs.size&&!this.towBodyPairs.size)return RAPIER.SolverFlags.COMPUTE_IMPULSE;
       const key=b1<b2?`${b1}:${b2}`:`${b2}:${b1}`;
       if(this.ignoredBodyPairs.has(key))return null;
@@ -239,15 +348,16 @@ export class Simulation {
       if(source.kind!=='mesh')continue;
       const links=(this.towMeshColliders.get(handle)??0)+(linked?1:-1);
       if(links>0)this.towMeshColliders.set(handle,links);else this.towMeshColliders.delete(handle);
-      this.world.getCollider(handle)?.setActiveHooks(links>0||this.loweredForkFilters.has(handle)?RAPIER.ActiveHooks.FILTER_CONTACT_PAIRS:RAPIER.ActiveHooks.NONE);
+      this.syncContactFilter(handle);
     }
   }
   registerLoweredForkFilter(handle:number,ignoreObject:(other:number)=>boolean){
     this.loweredForkFilters.set(handle,ignoreObject);
-    this.world.getCollider(handle)?.setActiveHooks(RAPIER.ActiveHooks.FILTER_CONTACT_PAIRS);
+    this.syncContactFilter(handle);
     return ()=>{
-      if(this.loweredForkFilters.delete(handle)&&!this.towMeshColliders.has(handle))
-        this.world.getCollider(handle)?.setActiveHooks(RAPIER.ActiveHooks.NONE);
+      if(this.loweredForkFilters.get(handle)!==ignoreObject)return;
+      this.loweredForkFilters.delete(handle);
+      this.syncContactFilter(handle);
     };
   }
   /** Rapier's JS World.step hands the hooks on only through stepWithEvents, which it takes when given an event queue. */
@@ -258,7 +368,7 @@ export class Simulation {
   beforeWorldStep?:()=>void;
   /** Keep the usual physics step hook-free unless there is a registered contact filter. */
   private integrateWorld(){
-    if(this.ignoredBodyPairs.size||this.towBodyPairs.size||this.loweredForkFilters.size)this.world.step(this.hookEvents,this.physicsHooks);
+    if(this.ignoredBodyPairs.size||this.towBodyPairs.size||this.loweredForkFilters.size||this.loadParents.size)this.world.step(this.hookEvents,this.physicsHooks);
     else this.world.step();
   }
   /** Physics alone, without advancing the player's game time. */
@@ -290,8 +400,10 @@ export class Simulation {
    * animation drives him again, as CPed's own move speed does. */
   /** The length of the last step, which the player's travel over it is measured against. */
   private lastStepDt = 1 / 60;
-  /** CPhysical::m_vecMoveSpeed of the player on foot, from his last step's travel: renderer axes, units a second. */
-  playerVelocity(){const p=this.player.position,q=this.player.previous,dt=this.lastStepDt;return {x:(p.x-q.x)/dt,y:(p.y-q.y)/dt,z:(p.z-q.z)/dt};}
+  /** A position pin resets both interpolation endpoints. Keep the parent's
+   * linear motion independently until the next free movement step. */
+  attachedVelocity?:{x:number;y:number;z:number};
+  playerVelocity(){if(this.attachedVelocity)return {...this.attachedVelocity};const p=this.player.position,q=this.player.previous,dt=this.lastStepDt;return {x:(p.x-q.x)/dt,y:(p.y-q.y)/dt,z:(p.z-q.z)/dt};}
   setPlayerVelocity(v:{x:number;y:number;z:number}){
     if(![v.x,v.y,v.z].every(Number.isFinite))throw new Error('Invalid player velocity.');
     this.player.jumpMomentum={x:v.x*50,z:-v.y*50};this.player.verticalSpeed=v.z*50;
@@ -300,10 +412,11 @@ export class Simulation {
   handlePlayerBreath(dt:number,decrease=true,multiplier=1){
     const result=handlePlayerBreath(this.player,decrease,multiplier,dt*50,this.playerLungCapacity(),undefined,this.playerDrownsInWater);
     // CEventDamage drops WEAPON_DROWNING damage to a ped that does not drown.
-    if(result.damage>0&&this.playerDrownsInWater)this.damagePlayer(result.damage,true,{weapon:53});// WEAPON_DROWNING
+    if(result.damage>0&&this.playerDrownsInWater)this.damagePlayer(result.damage,true,{weapon:53},{player:true});// HandlePlayerBreath, Android 0x5b7a2c
     return result;
   }
   step(dt: number, controls: Controls) {
+    this.attachedVelocity=undefined;
     const sprintHeld=controls.sprintInput??controls.sprint;
     if(controls.reactionMotion&&(!Number.isFinite(controls.reactionMotion.x)||!Number.isFinite(controls.reactionMotion.z)))throw new Error('Reaction motion must be finite.');
     if (controls.animationMotion && (!Number.isFinite(controls.animationMotion.x) || !Number.isFinite(controls.animationMotion.z))) throw new Error('Animation motion must be finite.');
@@ -323,6 +436,7 @@ export class Simulation {
     }
     // CTaskSimpleHitHead stands the player still until HIT_WALL ends.
     else if (this.hitHead > 0) { this.hitHead = Math.max(0, this.hitHead - dt); controls = { ...controls, x: 0, y: 0, jump: false, sprint: false, animationMotion: undefined }; }
+    if(dt>0&&this.jumpVehicle)this.updateJumpOut();
     this.player.previous = { ...this.player.position }; if (dt > 0) this.lastStepDt = dt;
     // The climb places the ped itself: pushes and shifts from blows or cars are not stored up to be released after it.
     // CTaskComplexInWater replaces the in-air task too: what the drop into the water measured is not carried out of it.
@@ -338,6 +452,7 @@ export class Simulation {
     else if (this.playerHeld) { this.collisionPush = { x: 0, z: 0 }; this.collisionShift = { x: 0, z: 0 }; }
     else if (this.climb) { this.collisionPush = { x: 0, z: 0 }; this.collisionShift = { x: 0, z: 0 }; this.stepClimb(dt, controls); }
     else this.moveCharacter(dt, controls);
+    this.pushingBodies.clear();
     this.stepPhysics(dt);
     if (this.exitIgnored?.climbing && !this.climb) this.releaseExitIgnored(true);
     const center = this.playerBody.translation();
@@ -365,6 +480,7 @@ export class Simulation {
   get playerCenterHeight() { return this.player.crouched ? 0.65 : 0.9; }
   /** Place the feet and the current stance's capsule together. Reads and casts can run before the next physics tick. */
   placePlayerFeet(x:number,y:number,z:number) {
+    this.attachedVelocity=undefined;
     this.player.position={x,y,z};
     this.player.previous={x,y,z};
     const center={x,y:y+this.playerCenterHeight,z};
@@ -442,8 +558,9 @@ export class Simulation {
   /** CPed::Say of a pain context for the player (the host plays it in CJ's PAIN_A voice). */
   onPlayerPain?: (context: PlayerPainContext) => void;
   damagePlayer(amount: number, bypassArmour = false, event?: { weapon: number; from?: { x: number; z: number }; attackerHandle?: number; fall?: boolean; fight?: MeleeFight; piece?: number;
+    /** A rider's initial FALL, before the ordinary landing. */ bikeFall?: boolean;
     /** The damager is a ped CJ is friendly with (CPedIntelligence::IsFriendlyWith, either way round). */ friendly?: boolean;
-    /** CTaskSimplePlayerOnFire's ComputeFireDamage: health only, a CEventDamage only once it kills. */ burning?: boolean }, source?:{ped?:unknown;car?:unknown}) {
+    /** CTaskSimplePlayerOnFire's ComputeFireDamage: health only, a CEventDamage only once it kills. */ burning?: boolean }, source?:{ped?:unknown;car?:unknown;player?:true}) {
     // CEventDamage::AffectsPed rejects damage to a dead ped. Repeated hazards
     // must not re-arm the death timer while the player is waiting to respawn.
     if(this.player.health<=0)return false;
@@ -462,24 +579,26 @@ export class Simulation {
     // tenth of it and 12.5 at most.
     if (event?.friendly) amount = Math.min(pedDamageFactor(amount,.1), 12.5);
     let armour = 0;
-    if (!bypassArmour && this.player.armour > 0) { const response=spendPedArmourFloat32(amount,this.player.armour);this.player.armour=response.armour;amount=response.damageHealth;armour=response.damageArmour; }
+    if (!bypassArmour && this.player.armour > 0) { const response=spendPedArmourFloat32(amount,this.player.armour,event?.weapon);this.player.armour=response.armour;amount=response.damageHealth;armour=response.damageArmour; }
     if (event && megaPunchBlow(event.weapon)) amount = Math.fround(this.player.health);
     // iOS ComputeWillKillPed (0x10028a1b8): while intro1 (Big Smoke) heads the script list, CJ takes 0.77 of every hit
     // the damage calculator sees, a fall or a fire included.
     if (this.headScriptName?.()?.toLowerCase() === 'intro1') amount = pedDamageFactor(amount,.77);
     // ComputeWillKillPed's ordinary branch kills below 1 HP, not just at zero.
-    // CPed::m_nLastWeaponDamage: the weapon of a hit that took health (a landing is WEAPON_FALL, a car's knockdown
-    // WEAPON_RAMMEDBYCAR), not one armour soaked up.
-    if (event && amount > 0) this.lastWeaponDamage = event.weapon;
-    // Keep entity attribution independent of the short-lived hit reactions
-    // and of CLEAR_CHAR_LAST_WEAPON_DAMAGE.
-    if(amount>0)this.lastDamageSource=source;
     const before=Math.fround(this.player.health);
-    this.player.health = healthAfterFloat32(before,amount);
+    const bikeFall=event?.weapon===54&&event.bikeFall?bikeFallResponse(before,amount):undefined;
+    this.player.health = bikeFall?.health??healthAfterFloat32(before,amount);
+    // A fatal result reports pre-hit health. A survivor reports the
+    // remaining factor even if rounding hides the loss (PC 0x4B3210).
+    const healthDamage=this.player.health===0?before:bikeFall?.damage??amount;
+    // Android ComputeDamageResponse (0x4e5ad4–e0, 0x4e5b58–78) records
+    // armour damage too. A null damager leaves the previous entity in place.
+    if(healthDamage+armour>0){
+      if(event)this.lastWeaponDamage=event.weapon;
+      if(source)this.lastDamageSource=source;
+    }
     if (this.player.health === 0) { this.deathRemaining = DEATH_RECOVERY_SECONDS; this.player.speed = 0; }
-    // ComputeWillKillPed reports the remaining factor on survival, even when float field quantization hides HP loss.
-    // A fatal result reports the stored pre-hit health instead (PC 0x4B3210).
-    if (event && (!event.burning || this.player.health === 0)) this.damageEvents.push({ ...event, armour, health: this.player.health===0?before:amount, died: this.player.health === 0, inAirTask: !!this.playerInAirTask?.() });
+    if (event && (!event.burning || this.player.health === 0)) this.damageEvents.push({ ...event, armour, health: healthDamage, died: this.player.health === 0, inAirTask: !!this.playerInAirTask?.() });
     if (event) { const pain = playerPainContext(event.weapon, amount, this.player.health, !!event.burning); if (pain) this.onPlayerPain?.(pain); }
     return true;
   }
@@ -489,8 +608,10 @@ export class Simulation {
     this.player.armour=result.armour;
     if(result.health<=0){this.killPlayer();this.player.health=0;}else this.player.health=result.health;
   }
-  /** CPed::m_nLastWeaponDamage for the player: -1 until a weapon has taken his health, and after CLEAR_CHAR_LAST_WEAPON_DAMAGE. */
-  lastDamageSource?:{ped?:unknown;car?:unknown};
+  /** An empty record identifies a physical surface with no script handle,
+   * such as the ground in ProcessEntityCollision (Android 0x58c3f8). */
+  lastDamageSource?:{ped?:unknown;car?:unknown;player?:true};
+  /** CPed::m_nLastWeaponDamage, cleared independently of the damager. */
   lastWeaponDamage = -1;
   /** CTaskComplexDie on the player (TASK_DIE): he dies whatever he is proof against, the task being no damage. */
   killPlayer() {
@@ -501,7 +622,7 @@ export class Simulation {
     this.onPlayerPain?.('deathLow');
   }
   /** CEventDamage for the player, for the reaction the renderer plays (ComputeDamageAnim / ComputeDeathAnim). */
-  damageEvents: { weapon: number; from?: { x: number; z: number }; attackerHandle?: number; fall?: boolean; fight?: MeleeFight; piece?: number; armour: number; health: number; died: boolean; inAirTask?: boolean }[] = [];
+  damageEvents: { weapon: number; from?: { x: number; z: number }; attackerHandle?: number; fall?: boolean; bikeFall?:boolean; fight?: MeleeFight; piece?: number; armour: number; health: number; died: boolean; inAirTask?: boolean }[] = [];
   /** Whether the player's active task is CTaskSimpleJump, CTaskSimpleInAir or CTaskSimpleLand as a damage event is
    * raised (the host reads it from the character), since the reaction is played a frame or more later. */
   playerInAirTask?: () => boolean;
@@ -530,8 +651,7 @@ export class Simulation {
   /** CPed::CheckIfInTheAir's probe: ground within 1.54 below the origin, 0.54 below the feet. */
   private groundNearBelow() {
     const p = this.playerBody.translation();
-    const ignored = this.exitIgnored?.body.handle;
-    const filter = ignored === undefined ? undefined : (collider: RAPIER.Collider) => collider.parent()?.handle !== ignored;
+    const filter = this.playerPairs.size ? (c:RAPIER.Collider)=>!this.excludesPlayerCollider(c) : undefined;
     return !!this.world.castRay(new RAPIER.Ray({ x: p.x, y: p.y - this.playerCenterHeight + 1, z: p.z }, { x: 0, y: -1, z: 0 }), 1.54, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, this.playerCollider, this.playerBody, filter);
   }
   /** A ride ending off the ground: set out beside the vehicle he stands, bailed out above nothing he is in the air
@@ -550,27 +670,101 @@ export class Simulation {
   /** The bodies of the vehicles that struck the player this step: the sweep that carries out their push leaves them out,
    * as the ped's collision response moves it clear of the car rather than stopping against it. */
   pushingBodies = new Set<number>();
-  /** CPed::m_pEntityIgnoredCollision on the player: the vehicle he just jumped or was knocked off, which neither his
-   * sweep nor the solver meets until his capsule is clear of it. */
-  private exitIgnored?: { body: RAPIER.RigidBody; key: string; climbing:boolean };
-  ignoreVehicleOnExit(body: RAPIER.RigidBody) {
-    this.ignorePlayerVehicleContact(body,false);
+  /** +180 can change during the fall. JumpOut also sets bit 63,
+   * suppressing collisions with the retained ride (+708) separately. */
+  private exitIgnored?:{body:RAPIER.RigidBody;climbing:boolean};
+  private jumpVehicle?:FleetVehicle;
+  private readonly playerPairs=new Map<RAPIER.RigidBody,string>();
+  private ownsPlayerFilter=false;
+  /** Voluntary rollouts and dives use the recovery clock for their
+   * get-up animation, but neither starts a SimpleFall task. */
+  nonFallRecovery?:()=>boolean;
+  get playerSimpleFall(){return this.knockdown>this.knockdownGetUp&&!this.nonFallRecovery?.();}
+  /** SCM 0818 also counts an ungrounded SimpleFall with bit 63.
+   * A voluntary JumpOut alone is a different task. */
+  get jumpFallInAir(){
+    return !!this.jumpVehicle&&!this.player.grounded&&this.playerSimpleFall&&this.knockdownGetUp>0;
   }
-  private ignorePlayerVehicleContact(body: RAPIER.RigidBody, climbing:boolean) {
-    this.releaseExitIgnored(true);
-    const a = this.playerBody.handle, b = body.handle, key = a < b ? `${a}:${b}` : `${b}:${a}`;
-    const had = this.ignoredBodyPairs.has(key);this.ignoredBodyPairs.add(key);this.exitIgnored = { body, key: had ? '' : key, climbing };
-    // The contact filter runs only for colliders that ask for it.
-    this.playerCollider.setActiveHooks(RAPIER.ActiveHooks.FILTER_CONTACT_PAIRS);
+  get ignoredExitVehicle(){return this.exitIgnored?.body;}
+  finishGetUpPlacement(){this.releaseExitIgnored(true);}
+  ignoreVehicleOnExit(body:RAPIER.RigidBody){this.ignorePlayerVehicleContact(body,false);}
+  ignoreVehicleOnJump(vehicle:FleetVehicle){
+    this.jumpVehicle=vehicle;
+    this.lastVehicleBody=vehicle.body;
+    this.ignorePlayerVehicleContact(vehicle.body,false);
   }
-  /** Lets go of the ignored vehicle once the capsule no longer overlaps it (or it is gone). */
-  private releaseExitIgnored(force = false) {
-    const ignored = this.exitIgnored;if (!ignored) return;
-    let touching = false;
-    if (!force && ignored.body.isValid()) this.world.intersectionsWithShape(this.playerCollider.translation(), this.playerCollider.rotation(), this.playerCollider.shape, collider => { if (collider.parent()?.handle === ignored.body.handle) { touching = true; return false; } return true; }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, this.playerCollider);
-    if (touching) return;
-    if (ignored.key) this.ignoredBodyPairs.delete(ignored.key);
-    this.exitIgnored = undefined;this.playerCollider.setActiveHooks(RAPIER.ActiveHooks.NONE);
+  private ignorePlayerVehicleContact(body:RAPIER.RigidBody,climbing:boolean){
+    this.exitIgnored={body,climbing};
+    this.syncPlayerPairs();
+  }
+  private excludesPlayerCollider(c:RAPIER.Collider){
+    const body=c.parent();
+    return !!body&&this.playerPairs.has(body);
+  }
+  private clearPlayerVehiclePairs(){
+    this.jumpVehicle=undefined;this.exitIgnored=undefined;
+    this.syncPlayerPairs();
+  }
+  forgetPlayerVehicle(body:RAPIER.RigidBody){
+    if(this.lastVehicleBody===body)this.lastVehicleBody=undefined;
+    if(!this.playerPairs.has(body))return;
+    if(this.jumpVehicle?.body===body)this.jumpVehicle=undefined;
+    if(this.exitIgnored?.body===body)this.exitIgnored=undefined;
+    this.syncPlayerPairs();
+  }
+  /** The two filters may refer to the same body or different bodies.
+   * Remove only the keys and hook bits installed here. */
+  private syncPlayerPairs(){
+    const jump=this.jumpVehicle?.body,ignored=this.exitIgnored?.body;
+    for(const [body,key] of this.playerPairs){
+      if(body===jump||body===ignored)continue;
+      if(key)this.ignoredBodyPairs.delete(key);
+      this.playerPairs.delete(body);
+    }
+    for(const body of [jump,ignored]){
+      if(!body||this.playerPairs.has(body))continue;
+      const a=this.playerBody.handle,b=body.handle,key=a<b?`${a}:${b}`:`${b}:${a}`;
+      this.playerPairs.set(body,this.ignoredBodyPairs.has(key)?'':key);
+      this.ignoredBodyPairs.add(key);
+    }
+    const filter=RAPIER.ActiveHooks.FILTER_CONTACT_PAIRS;
+    if(this.playerPairs.size){
+      const hooks=this.playerCollider.activeHooks();
+      if(!(hooks&filter)){this.playerCollider.setActiveHooks(hooks|filter);this.ownsPlayerFilter=true;}
+    }else if(this.ownsPlayerFilter){
+      this.playerCollider.setActiveHooks(this.playerCollider.activeHooks()&~filter);this.ownsPlayerFilter=false;
+    }
+  }
+  private updateJumpOut(){
+    const ride=this.jumpVehicle!;
+    if(ride.disposed||!ride.body.isValid()){
+      this.forgetPlayerVehicle(ride.body);
+      return;
+    }
+    const feet=this.player.position;
+    if(canReleaseJumpOut(this.world,ride,{feet,velocity:this.playerVelocity(),standing:this.player.grounded,
+      water:this.player.swimming,player:true,headStuck:this.hitHead>0})){
+      this.clearPlayerVehiclePairs();
+    }else if(this.exitIgnored?.body===ride.body&&!pedWithinVehicleBounds({x:feet.x,y:feet.y+PED_ORIGIN_HEIGHT,z:feet.z},ride)){
+      this.releaseExitIgnored(true);
+    }
+  }
+  /** Only an ordinary ignored contact uses CJ's zero-contact release.
+   * A jump suppresses the narrow test while the vehicle remains in range. */
+  private releaseExitIgnored(force=false){
+    const ignored=this.exitIgnored;
+    if(!ignored)return;
+    if(!force&&ignored.body.isValid()){
+      if(this.jumpVehicle?.body===ignored.body)return;
+      let touching=false;
+      this.world.intersectionsWithShape(this.playerCollider.translation(),this.playerCollider.rotation(),this.playerCollider.shape,c=>{
+        if(c.parent()===ignored.body){touching=true;return false;}
+        return true;
+      },RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.playerCollider);
+      if(touching)return;
+    }
+    this.exitIgnored=undefined;
+    this.syncPlayerPairs();
   }
   /** How far the player must move this step to leave the cars that struck him (see playerCarHit). */
   collisionShift = { x: 0, z: 0 };
@@ -583,20 +777,26 @@ export class Simulation {
   private carrySpeed() {
     const p = this.player.position, feet = { x: p.x, y: p.y, z: p.z };
     const floor = this.groundCarry?.(feet); if (floor) return floor;
-    const under = this.standingOnBody(); if (!under) return undefined;
+    const under = this.standingOnBody('dynamic'); if (!under) return undefined;
     const { body, hit } = under;
     const v = body.velocityAtPoint({ x: p.x, y: p.y + .3 - hit.timeOfImpact, z: p.z });
     return Math.hypot(v.x, v.y, v.z) > .05 ? { x: v.x, y: v.y, z: v.z } : undefined;
   }
-  /** CPed::m_standingOnEntity: the dynamic body (a vehicle, a physical prop) right under the player's feet. */
-  standingOnBody() {
-    const p = this.player.position;
-    const hit = this.world.castRay(new RAPIER.Ray({ x: p.x, y: p.y + .3, z: p.z }, { x: 0, y: -1, z: 0 }), .6, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS | RAPIER.QueryFilterFlags.EXCLUDE_FIXED, undefined, this.playerCollider, this.playerBody);
-    const body = hit?.collider.parent(); if (!hit || !body || !body.isDynamic()) return undefined;
+  /** CPed::ProcessEntityCollision (0x58bf74) records support by vehicle type.
+   * A frozen or playback vehicle still supports CJ for KillPedWithCar. */
+  standingOnBody(mode: 'dynamic' | 'includeKinematicVehicles' = 'includeKinematicVehicles') {
+    return this.supportingBody(this.player.position,this.playerCollider,this.playerBody,mode);
+  }
+  /** The same short probe supplies +6f8 for pedestrians standing on boats. */
+  supportingBody(p:Vec3,collider:RAPIER.Collider,ped:RAPIER.RigidBody,mode: 'dynamic' | 'includeKinematicVehicles' = 'includeKinematicVehicles') {
+    const hit = this.world.castRay(new RAPIER.Ray({ x: p.x, y: p.y + .3, z: p.z }, { x: 0, y: -1, z: 0 }), .6, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS | RAPIER.QueryFilterFlags.EXCLUDE_FIXED, undefined, collider, ped,
+      ped===this.playerBody&&this.playerPairs.size?c=>!this.excludesPlayerCollider(c):undefined);
+    const body = hit?.collider.parent(); if (!hit || !body) return undefined;
+    if (!body.isDynamic() && (mode === 'dynamic' || !isVehicleCollisionPart(hit.collider))) return undefined;
     return { body, hit };
   }
   /** The player stands on a vehicle or a physical prop (m_standingOnEntity set). */
-  get playerStandingOnEntity() { return this.player.grounded && !!this.standingOnBody(); }
+  get playerStandingOnEntity() { return this.player.grounded && !!this.standingOnBody('dynamic'); }
   /** The last collision push was blocked, as CEntity::m_bIsStuck. */
   playerStuck = false;
   canSeparateCar?:(handle:number)=>boolean;
@@ -791,6 +991,13 @@ export class Simulation {
     }
     const allowedMotion = this.player.health > 0;
     if(controls.reactionMotion)animationMotion=controls.reactionMotion;
+    if(controls.vehicleFall&&allowedMotion){
+      // SetPedOut supplies the whole initial velocity. The clip keeps
+      // advancing in flight but cannot steer the ped before touchdown.
+      const v=this.player.jumpMomentum;
+      if(this.player.grounded)stepVehicleFall(v,this.player.verticalSpeed,animationMotion,dt,controls.vehicleFall!=='train');
+      animationMotion={x:v.x*dt,z:v.z*dt};
+    }
     // Airborne: the move speed carries on with no control (CTaskComplexInAirAndLand).
     // An open canopy glides toward the heading (4.5 m/s, 2 m/s flared).
     const flaring=controls.parachute&&!this.player.grounded&&controls.y<-0.2;
@@ -802,6 +1009,9 @@ export class Simulation {
       : airborne ? { x: this.player.jumpMomentum.x * dt, z: this.player.jumpMomentum.z * dt } : groundRequested;
     // Clip motion, when given, drives the ped; JUMP_glide and the fall clips give none.
     const requested = animationMotion ? { x: allowedMotion ? animationMotion.x : 0, z: allowedMotion ? animationMotion.z : 0 } : baseRequested;
+    // Keep the animation stride separate from the previous contact force.
+    // Only movement into a vehicle under the player's own power discounts a hit.
+    const walk = { x: dt > 0 ? requested.x / dt : 0, z: dt > 0 ? requested.z / dt : 0 };
     // CPhysical::ApplyCollision's impulse from a vehicle stays in the ped's move speed on top of its animation.
     const push = this.collisionPush, pushSpeed = Math.hypot(push.x, push.z);
     if (pushSpeed > 1e-3) { requested.x += push.x * dt; requested.z += push.z * dt; }
@@ -809,21 +1019,19 @@ export class Simulation {
     let carryY = 0;
     if (wasGrounded) { const carry = this.carrySpeed(); if (carry) { requested.x += carry.x * dt; requested.z += carry.z * dt; carryY = Math.max(0, carry.y) * dt; } }
     this.releaseExitIgnored();
-    const ignoredBody = this.exitIgnored?.body.handle;
     // A stationary gravity sweep can pick up another walker's velocity. During movement
     // retain standing capsules, but step over the low ball used by setFallenCollider.
     // Keep that collider enabled for weapon, vehicle and other world queries.
     const stationary = wasGrounded && requested.x === 0 && requested.z === 0 && !launched;
     const pedestrians = controls.pedBodies, pushing = this.pushingBodies;
-    const filter = pedestrians?.size || pushing.size || ignoredBody !== undefined ? (collider: RAPIER.Collider) => {
+    const filter = pedestrians?.size || pushing.size || this.playerPairs.size ? (collider: RAPIER.Collider) => {
       const parent = collider.parent();
       if (!parent) return true;
-      if (pushing.has(parent.handle) || parent.handle === ignoredBody) return false;
+      if (pushing.has(parent.handle) || this.playerPairs.has(parent)) return false;
       return !pedestrians?.has(parent.handle) || (!stationary && collider.shape.type !== RAPIER.ShapeType.Ball);
     } : undefined;
     const resolved = characterMovement(this.character, this.playerCollider, { x: requested.x, y: this.player.verticalSpeed * dt + carryY, z: requested.z }, filter);
-    pushing.clear();
-    this.lastMove = { hits: [...resolved.hits], velocity: { x: dt > 0 ? requested.x / dt : 0, z: dt > 0 ? requested.z / dt : 0 } };
+    this.lastMove = { hits: [...resolved.hits], walk, velocity: { x: dt > 0 ? requested.x / dt : 0, z: dt > 0 ? requested.z / dt : 0 } };
     const movement = resolved.movement;
     if(wasGrounded&&!launched&&!this.knockdown&&dt>0&&Math.hypot(requested.x,requested.z)>.5*dt&&
        Math.hypot(movement.x,movement.z)<.05*dt&&resolved.hits.size)this.separateStoppedCar(resolved.hits);
@@ -867,7 +1075,7 @@ export class Simulation {
     }
     if (this.player.grounded && !wasGrounded && this.player.health > 0) {
       if (this.fall.falling) { this.fallLanding = this.fall.minVz < -.4 * 50 ? 'knockdown' : 'collapse'; this.fallLandingSound = true; }
-      { const hurt = landingDamage(this.player.verticalSpeed, { across: this.player.speed, soft: this.landingSoft?.(), fallFall: this.fall.falling }); if (hurt > 0) this.damagePlayer(hurt, true, { weapon: 54 }); }
+      { const hurt = landingDamage(this.player.verticalSpeed, { across: this.player.speed, soft: this.landingSoft?.(), fallFall: this.fall.falling }); if (hurt > 0) this.damagePlayer(hurt, true, { weapon: 54 }, {}); }
     }
     if (this.player.grounded) this.fall = { minVz: 0, falling: false };
     // bIsInTheAir: a jump's launch puts him in the air at once; walking off an edge only when there is no ground within
@@ -877,7 +1085,18 @@ export class Simulation {
     else if (launched) this.playerInAir = true;
     else if (!this.playerInAir) this.playerInAir = !this.groundNearBelow();
     if (this.player.grounded && this.player.verticalSpeed < 0) this.player.verticalSpeed = -0.4;
-    if (this.player.grounded) { this.player.jumpMomentum = { x: 0, z: 0 }; this.jumpGlide = undefined; }
+    if (this.player.grounded) {
+      if(!controls.vehicleFall)this.player.jumpMomentum={x:0,z:0};
+      else if(dt>0&&Math.hypot(movement.x,movement.z)<Math.hypot(requested.x,requested.z)-1e-4){
+        // Only remove the rider's own speed into the wall. A blocked shove,
+        // overlap correction or platform motion must not turn into recoil.
+        const v=this.player.jumpMomentum;
+        const x=(requested.x-movement.x)/dt,z=(requested.z-movement.z)/dt;
+        const fraction=Math.max(0,Math.min(1,(v.x*x+v.z*z)/(x*x+z*z)));
+        v.x-=x*fraction;v.z-=z*fraction;
+      }
+      this.jumpGlide=undefined;
+    }
     else if (dt > 0 && !controls.parachute) {
       // Off a ledge the ped keeps the ground speed it had; a wall takes the speed into it (CPhysical::ApplyCollision).
       const applied = { x: movement.x / dt, z: movement.z / dt }, momentum = this.player.jumpMomentum;
@@ -905,7 +1124,7 @@ export class Simulation {
     this.climb = undefined; this.jumpGlide = undefined; this.hitHead = 0; this.fall = { minVz: 0, falling: false };
     this.player.verticalSpeed = 0; this.player.jumpMomentum = { x: 0, z: 0 }; this.collisionPush = { x: 0, z: 0 }; this.collisionShift = { x: 0, z: 0 };
     const gettingUp = this.player.health > 0 && this.knockdown > 0;
-    if (gettingUp) { this.knockdown = 0; this.knockdownGetUp = 0; }
+    if (gettingUp) { this.knockdown=0;this.knockdownGetUp=0;this.knockdownLie=0;this.knockdownStalled=false; }
     this.onFlushPlayerTasks?.(gettingUp);
   }
   onFlushPlayerTasks?: (gettingUp: boolean) => void;
@@ -942,7 +1161,7 @@ export class Simulation {
     const previousPosition = ped.position;
     task.updateAnim(dt);
     if (this.player.health <= 0) task.abort(ped);
-    const done = task.process(ped, { jump: !!controls.jumpHeld, jumpJustDown: controls.jump, exitVehicle: !!controls.exitVehicle, autoClimb: !!controls.autoClimb }, this.climbWorld!, timeStep) || task.finished;
+    const done = task.process(ped, { jump: !!controls.jumpHeld, jumpJustDown: controls.jump, exitVehicle: !!controls.exitVehicle, autoClimb: !!controls.autoClimb }, this.climbWorld!, timeStep, this.onPlayerPain) || task.finished;
     // ProcessPed uses SetPosn on a new climb height. Only the separate move speed belongs in the kinematic step.
     if (ped.position !== previousPosition) {
       const { x, y, z } = ped.position;
@@ -1075,7 +1294,11 @@ export class Simulation {
       const forward = Math.hypot(stroke.x, stroke.z), c = Math.cos(this.player.swimPitch);
       stroke = { x: stroke.x * c, z: stroke.z * c }; rise = Math.sin(this.player.swimPitch) * forward + .01 * timeStep;
     }
-    const blended = swimResistance(this.player.swimVel, stroke, timeStep);
+    // Swim motion is stored per step. Fold an impact into it once so
+    // resistance damps the shove and it can't reappear back on shore.
+    const push = this.collisionPush, velocity = this.player.swimVel;
+    const blended = swimResistance({ x: velocity.x + push.x * dt, z: velocity.z + push.z * dt }, stroke, timeStep);
+    push.x = push.z = 0;
     this.player.swimVel = { ...blended };
     const keep = Math.pow(.9, timeStep);
     this.player.swimVelY = underwater ? this.player.swimVelY * keep + rise * (1 - keep) : 0;
@@ -1112,7 +1335,18 @@ export class Simulation {
       this.player.verticalSpeed = Math.max(0, this.player.verticalSpeed);
       this.player.swimVelY = Math.max(0, this.player.swimVelY);
     }
-    const resolved = characterMovement(this.character, this.playerCollider, { x: requested.x, y: this.player.verticalSpeed * dt, z: requested.z });
+    this.releaseExitIgnored();
+    const pushing = this.pushingBodies;
+    const filter = pushing.size || this.playerPairs.size ? (collider: RAPIER.Collider) => {
+      const parent = collider.parent();
+      return !parent || !this.playerPairs.has(parent) && !pushing.has(parent.handle);
+    } : undefined;
+    // Separate the overlapping shapes without carrying the correction into the stroke.
+    const separation = this.collisionShift;
+    const resolved = characterMovement(this.character, this.playerCollider,
+      { x: requested.x + separation.x, y: this.player.verticalSpeed * dt, z: requested.z + separation.z }, filter);
+    separation.x = separation.z = 0;
+    this.playerStuck = false;
     this.lastMove = { hits: [...resolved.hits], velocity: { x: dt > 0 ? requested.x / dt : 0, z: dt > 0 ? requested.z / dt : 0 } };
     const movement = resolved.movement;
     this.animationMovement = { requested, applied: { x: movement.x, z: movement.z } };
@@ -1121,7 +1355,7 @@ export class Simulation {
     this.playerBody.setNextKinematicTranslation({ x: position.x + movement.x, y: position.y + movement.y, z: position.z + movement.z });
     this.player.grounded = resolved.grounded;
     if (this.player.grounded && !wasGrounded && this.player.health > 0) {
-      { const hurt = landingDamage(this.player.verticalSpeed, { across: this.player.speed, soft: this.landingSoft?.() }); if (hurt > 0) this.damagePlayer(hurt, true, { weapon: 54 }); }
+      { const hurt = landingDamage(this.player.verticalSpeed, { across: this.player.speed, soft: this.landingSoft?.() }); if (hurt > 0) this.damagePlayer(hurt, true, { weapon: 54 }, {}); }
     }
     this.player.phase += this.player.speed * dt * 2.8;
   }
@@ -1215,6 +1449,8 @@ export class Simulation {
     if(this.externalDeathRecovery)return true;
     this.resetPlayer();return true;
   }
+  /** Reinsert CJ in the host's physical lists after a recovery teleport. */
+  onPlayerTeleport?: () => void;
   /** ThePaths.FindNodeClosestToCoors(PATH_TYPE_PED) for CWorld::RemoveFallenPeds, which the host answers. */
   nearestPedNode?: (position: Vec3) => Vec3 | undefined;
   /** CWorld::RemoveFallenPeds for the player: fallen through the map, he is put 2 units over the nearest pedestrian node
@@ -1227,8 +1463,12 @@ export class Simulation {
     this.playerCollider.setTranslation(this.playerBody.translation());
     this.player.position = { ...to }; this.player.previous = { ...to };
     this.player.verticalSpeed = 0; this.player.speed = 0; this.player.jumpMomentum = { x: 0, z: 0 };
+    // 0x4cd728 calls Teleport. The no-node fallback at 0x4cd7e8 writes height directly.
+    if (node) this.onPlayerTeleport?.();
   }
   resetPlayer() {
+    this.clearPlayerVehiclePairs();
+    this.lastVehicleBody=undefined;
     // A wasted or busted player loses the pack.
     this.abortJetPack();
     this.playerRenderScorched=false;
@@ -1250,6 +1490,8 @@ export class Simulation {
     this.player.position = { ...this.respawn }; this.player.previous = { ...this.respawn };
     this.player.speed = 0; this.player.verticalSpeed = 0; this.player.grounded = false; this.player.moveBlend = 0; this.player.jumpMomentum = { x: 0, z: 0 };
     this.player.swimming = false; this.player.swimState = 0; this.player.swimBlend = 0; this.resetPlayerBreath(); this.player.swimStopTime = 0; this.player.swimDiveTime = 0; this.player.swimDiveDuration = 1; this.player.swimVel = { x: 0, z: 0 };
+    // RestorePlayerStuffDuringResurrection, CWorld::Remove/Add at 0x3eb5dc–e4.
+    this.onPlayerTeleport?.();
   }
   /** CCollision::BuildCacheOfCameraCollision's entity filter for this frame (peds, the car being entered, vehicles
    * moving too fast relative to the player's, objects while driving fast); set by the host. */
@@ -1275,7 +1517,7 @@ export class Simulation {
 }
 
 /** The pain contexts the player says. */
-export type PlayerPainContext = 'low' | 'high' | 'onFire' | 'drowning' | 'highFall' | 'deathHigh' | 'deathLow';
+export type PlayerPainContext = 'low' | 'high' | 'onFire' | 'drowning' | 'highFall' | 'deathHigh' | 'deathLow' | 'swimGasp' | 'strain' | 'strainExhale';
 /** What a hit makes the player say. Alive: CPedDamageResponseCalculator::ComputeWillKillPed's CTX_GLOBAL_PAIN_CJ_DROWNING
  * for drowning, PAIN_LOW for a fall (its own branch) or a hit under 5 that leaves him above 10, else PAIN_HIGH; burning,
  * CTaskSimplePlayerOnFire's PAIN_ON_FIRE one time in ten (Say's probability 0.1). Dead: CTaskComplexDie::SayDeathSample,

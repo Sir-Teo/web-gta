@@ -31,6 +31,27 @@ The [mount probe](../../../scripts/research/mount-camera.mjs) projects the botto
 | 568 × 320 | Revised | 0 / 153 | −0.776 |
 | 390 × 844 | Revised | 0 / 153 | −0.807 |
 
+### Follow-up on touch camera clearance
+
+The [short riding instruction check](../../../tests/browser/opening-input.spec.ts)
+resizes a mounted BMX from 844 × 390 to 568 × 320 in the opening alley.
+At the smaller size the camera accepted 5.24 m of clearance along the wall.
+The rear tyre reached y = 312 while the instruction began at y = 290.
+At the larger size the view could clear the prompt and still put the
+wall between the camera and the bicycle.
+
+[Automatic touch follow](../../../src/render/cameraLook.ts) reserves the
+bottom tenth of the view for a line of text. It tests 0.06 radians to
+either side of a candidate before accepting the angle. If no angle has
+space on both sides, the first clear centre remains available. These
+margins are browser layout choices. Manual camera movement and desktop
+follow keep their previous behaviour.
+
+Two measured runs left 43 px between the tyre and prompt at 568 × 320
+and 30 px at 844 × 390. Neither prompt overlapped a button. The
+[camera tests](../../../tests/camera.test.ts) also cover passages with
+only one usable line of sight.
+
 ## What happened during the ride
 
 The [keyboard driver](../../../scripts/research/keyboard-ride.mjs) rode from the opening alley. The [phone driver](../../../scripts/research/touch-ride-input.mjs) used touch to start and skip scenes, board the bike, choose Arrows and dismount. It moved the player to the house contact to shorten setup. The chase used screen controls through Chrome touch events. Neither driver changes mission counters, health, traffic or world geometry during the chase. Both know the route. Traffic varies, and the test driver changed during the investigation. The table records individual outcomes and cannot establish a completion rate.

@@ -1,30 +1,48 @@
 import {Vector3,type Scene,type Quaternion} from 'three';
-import {sitClip} from '../simulation/nativeDoor';
+import {MODEL_FLAG,sitClip} from '../simulation/nativeDoor';
 import {openWorldPedestrians} from '../assets/worldPedestrians';
+import {pathAreaMaps} from '../assets/worldPaths';
 import type {NativeAnimation} from '../assets/ifp';
 import {modelObject} from '../assets/ModelObjects';
 import {NativeCharacter,type CharacterSource} from './NativeCharacter';
 import type {WorldCar} from '../simulation/WorldCar';
+import type {RiderHands} from './bikeHandlebars';
+import type {BikeMount} from '../simulation/BikeMount';
 import type {WorldBike} from '../simulation/WorldBike';
 import type {NativePointLights} from '../world/nativePointLights';
 import {nativeContactLightMultiplier,type VehicleContactLighting} from '../simulation/nativeContactLighting';
 /** Native front-seat dummy is mirrored for the driver, as in GetSeatPositionInVehicle. */
 export function driverSeat(car:WorldCar){const position=car.car.frameWorldPosition('ped_frontseat');if(!position)return;const seat=car.car.root.worldToLocal(position);seat.x=-Math.abs(seat.x);return seat;}
 /** The vehicle's render root and the physics handle used to identify its occupants. */
-export interface OccupantVehicle extends VehicleContactLighting {car:{root:import('three').Object3D;body:{handle:number}}}
+export interface OccupantVehicle extends VehicleContactLighting {modelFlags?:number;modelId?:number;car:{root:import('three').Object3D;body:{handle:number}}}
+/** SetPedInAsPassenger/Driver set the in-vehicle render bit (ARM64 0x646630, 0x646e88). */
+export function busOccupantHidden(vehicle:Pick<OccupantVehicle,'modelFlags'|'modelId'>,driver:boolean){
+ return !!((vehicle.modelFlags??0)&MODEL_FLAG.bus)&&!(driver&&vehicle.modelId===431);
+}
 /** One NPC riding, attached to, or leaving a vehicle, pinned in its native axes. */
-export interface OccupantPose {carAim?:{x:number;y:number;z:number};key:string;car:OccupantVehicle;model:number|string;local:{x:number;y:number;z:number};clip:string;seconds:number;animation?:NativeAnimation;
+export interface OccupantPose {hands?:RiderHands;blend?:number;extractRoot?:boolean;carAim?:{x:number;y:number;z:number};key:string;car:OccupantVehicle;model:number|string;local:{x:number;y:number;z:number};clip:string;seconds:number;animation?:NativeAnimation;
  /** Seated motion beneath an upper-body script animation. */
  base?:{clip:string;seconds:number;animation?:NativeAnimation};
  /** The crawl-out clip stands up on the pavement, independent of the car's rotation. */
  crawl?:{position:{x:number;y:number;z:number};heading:number};
  /** Entry/exit and attached peds draw independently of the seated vehicle pass. */
  renderWithVehicle?:boolean;
+ driver?:boolean;
+ headMissing?:boolean;
  /** bInVehicle stays set during an exit until SetPedOut commits. Attachments leave it clear. */
  insideVehicle?:boolean;
  partials?:readonly {clip:string;amount:number;seconds:number;animation:NativeAnimation}[];
  /** A turn about the vertical off the vehicle's own heading (an attached ped facing its side). */
  localRotation?:Quaternion;headingOffset?:number;scorched?:boolean;shotAge?:number;gun?:{model:Parameters<typeof modelObject>[0];textures:Parameters<typeof modelObject>[1]}}
+// Keep the existing seat's view, contact lighting and hit spheres
+// until the leave task hands the rider to the pedestrian renderer.
+export function bikeExitPose(exit:BikeMount|undefined){
+ const frame=exit?.pose(),animation=exit?.clipFor();
+ if(!exit||!frame||!animation||!frame.local&&!frame.crawl)return;
+ return {local:frame.local??frame.crawl!.position,crawl:frame.crawl,localRotation:frame.localRotation,
+  clip:frame.clip,seconds:frame.seconds,animation:animation.clip,blend:frame.blend,extractRoot:exit.phase==='jumpOff',
+  renderWithVehicle:false,insideVehicle:true};
+}
 type SeatMotion=Pick<OccupantPose,'clip'|'animation'|'seconds'|'partials'>;
 type FindRideClip=(block:string,name:string)=>NativeAnimation|undefined;
 
@@ -50,13 +68,21 @@ export function seatedMotion(base:SeatMotion|undefined,action?:{clip:string;anim
 /** NPC vehicle occupants: CAR_sit/CAR_sitp in their seats, or their exit clip while leaving. */
 export class VehicleOccupants {
  private catalog?:Awaited<ReturnType<typeof openWorldPedestrians>>;
- private views=new Map<string,{view:NativeCharacter;model:number|string;contactVehicle?:OccupantVehicle;contact?:number;
+ private views=new Map<string,{view:NativeCharacter;model:number|string;contactVehicle?:OccupantVehicle;contact?:number;poseReady?:boolean;
   gun?:{model:unknown;root:ReturnType<typeof modelObject>['root'];flashes:{visible:boolean}[];dispose:()=>void}}>();
  private readonly vehicleLight=new Map<OccupantVehicle,number>();
  private named=new Map<string,CharacterSource>();
  private disposed=false;
  error?:string;
- constructor(private scene:Scene,base:string){void openWorldPedestrians(base).then(c=>{if(this.disposed)return;if(!c.animations.car_sit)throw new Error('Missing native driving pose.');this.catalog=c;}).catch(e=>this.error=String(e));}
+ constructor(private scene:Scene,base:string){
+  void openWorldPedestrians(base).then(c=>{
+   // Occupants use the models and poses only. Drop the private path subscription even on a late load.
+   pathAreaMaps.delete(c.areas);
+   if(this.disposed)return;
+   if(!c.animations.car_sit)throw new Error('Missing native driving pose.');
+   this.catalog=c;
+  }).catch(e=>this.error=String(e));
+ }
  /** A zone roster's driver for a car (CPopulation::ChooseCivilianOccupationForVehicle), asked once per car. */
  pickDriver?:(vehicle:{modelId:number;gang?:number})=>string|undefined;
  /** Kept for as long as the car itself lives: a map pruned to the cars with a pose this frame let a car whose driver
@@ -85,25 +111,34 @@ export class VehicleOccupants {
   const dead=this.catalog?.animations.car_dead_lhs;
   return [...cars].filter(c=>!c.disposed&&!c.occupied&&!c.driverOut&&(c.wrecked?this.deadInSeat.has(c):!!c.autopilot)&&!skip(c)).flatMap(car=>{const seat=car.seat('left');if(!seat)return [];
    const scorched=this.deadInSeat.get(car);
-   if(scorched!==undefined)return [{key:`driver:${car.car.body.handle}`,car,model:this.driverModel(car),local:seat,clip:'car_dead_lhs',seconds:dead?.duration??1e6,animation:dead,scorched}];
-   return [{key:`driver:${car.car.body.handle}`,car,model:this.driverModel(car),local:seat,clip:sitClip(car.modelFlags,true),seconds:0}];});
+   if(scorched!==undefined)return [{key:`driver:${car.car.body.handle}`,car,driver:true,model:this.driverModel(car),local:seat,clip:'car_dead_lhs',seconds:dead?.duration??1e6,animation:dead,scorched}];
+   return [{key:`driver:${car.car.body.handle}`,car,driver:true,model:this.driverModel(car),local:seat,clip:sitClip(car.modelFlags,true),seconds:0}];});
  }
+ motorcycleExit?:(bike:WorldBike)=>BikeMount|undefined;
  motorcycleAttackPose?:(bike:WorldBike)=>Pick<OccupantPose,'clip'|'seconds'|'animation'|'gun'|'shotAge'>|undefined;
  motorcyclists(bikes:Iterable<WorldBike>,findClip:FindRideClip):OccupantPose[]{
   const poses:OccupantPose[]=[];
   for(const bike of bikes){
    if(!bike.ambientRider||bike.occupied||bike.disposed||!bike.root.visible)continue;
+   const exit=bikeExitPose(this.motorcycleExit?.(bike));
+   if(exit){
+    poses.push({key:`motorcyclist:${bike.body.handle}`,car:bike,model:this.driverModel(bike),driver:true,...exit});
+    continue;
+   }
    const pose=bike.riderPose(),motion=ridingMotion(pose,findClip);
    if(!pose.seat||!motion)continue;
    const attack=this.motorcycleAttackPose?.(bike);
    poses.push({key:`motorcyclist:${bike.body.handle}`,car:bike,model:this.driverModel(bike),local:pose.seat,
-    ...(attack??motion)});
+    hands:attack?bike.policeDriveByHands:pose.hands,...(attack??motion)});
   }
   return poses;
  }
  private source(model:number|string){
   const catalog=this.catalog!;if(typeof model==='number')return catalog.models[model%catalog.models.length];
-  const loaded=this.named.get(model);if(!loaded)void catalog.character(model).then(source=>{if(!this.disposed)this.named.set(model,source);}).catch(e=>{this.error=String(e);});
+  // The walking actor is gone by the first seated draw. Reuse its
+  // decoded model immediately so the saddle never draws empty.
+  const loaded=this.named.get(model)??catalog.loadedCharacter(model)?.source;
+  if(!loaded)void catalog.character(model).then(source=>{if(!this.disposed)this.named.set(model,source);}).catch(e=>{this.error=String(e);});
   return loaded;
  }
  update(poses:readonly OccupantPose[]){
@@ -115,11 +150,11 @@ export class VehicleOccupants {
    if(entry&&entry.model!==pose.model){entry.gun?.dispose();entry.view.dispose();this.views.delete(pose.key);entry=undefined;}
    if(!entry){const source=this.source(pose.model);if(!source)continue;const view=new NativeCharacter(source);view.installVehicleClips(Object.fromEntries(['car_sit','car_sitp','car_lsit','car_sitplo'].filter(n=>catalog.animations[n]).map(n=>[n,catalog.animations[n]])));this.scene.add(view.root);entry={view,model:pose.model};this.views.set(pose.key,entry);}
    entry.contactVehicle=pose.insideVehicle===false?undefined:pose.car;
-   const {view}=entry;view.setScorched(!!pose.scorched);
+   const {view}=entry;view.setScorched(!!pose.scorched);view.setHeadMissing(!!pose.headMissing);
    const install=(layer:{clip:string;animation?:NativeAnimation})=>{
     if(view.hasVehicleClip(layer.clip))return;
     const animation=layer.animation??catalog.animations[layer.clip];
-    if(animation)view.installVehicleClips({[layer.clip]:animation});
+    if(animation)view.installVehicleClips({[layer.clip]:animation},layer===pose&&pose.extractRoot?[layer.clip]:[]);
    };
    install(pose);
    if(pose.base)install(pose.base);
@@ -140,7 +175,11 @@ export class VehicleOccupants {
    const foot=pose.crawl?.position;
    const frame=foot?{position:{x:foot.x,y:foot.y+1,z:foot.z},heading:pose.crawl!.heading}:
     {vehicle:pose.car.car.root,local:pose.local,localRotation:pose.localRotation,headingOffset:pose.headingOffset,renderWithVehicle:pose.renderWithVehicle};
-   view.updateVehicle(frame,{clip:pose.clip,seconds:pose.seconds,base:pose.base,partials:pose.partials,carAim:pose.carAim});
+   view.updateVehicle(frame,{clip:pose.clip,seconds:pose.seconds,blend:pose.blend,base:pose.base,partials:pose.partials,carAim:pose.carAim,hands:pose.hands});
+   // CPed::Render (0x58fc00) skips drawing a seated bus occupant. The ped
+   // still has its sampled bone transforms and can take a collision hit.
+   entry.poseReady=view.root.visible;
+   if(!foot&&pose.renderWithVehicle!==false&&pose.insideVehicle!==false&&busOccupantHidden(pose.car,!!pose.driver))view.root.visible=false;
   }
  }
  setLighting(worldAmbient:readonly number[]|undefined,objectAmbient:readonly number[]|undefined,sunMultiplier:number,night:number,lights:NativePointLights){
@@ -163,13 +202,13 @@ export class VehicleOccupants {
  applyFacialTalk(key:string,clip:NativeAnimation,seconds:number,weight:number){
   this.views.get(key)?.view.applyFacialTalk(clip,seconds,weight);
  }
- /** The head node of the occupant drawn under `key`, in the world (renderer axes), while it is drawn. */
+ /** The occupant's current head position in renderer axes, even in a hidden bus seat. */
  headOf(key:string){return this.views.get(key)?.view.headPosition();}
  /** A seated NPC's current rendered bone, sampled after this frame's occupant pose update. */
  boneOf(key:string,id:number,out?:Vector3){const view=this.views.get(key)?.view;return view?.inVehiclePose?view.bonePosition(id,out):undefined;}
  bonePoseOf(key:string,id:number){return this.views.get(key)?.view.vehicleBonePose(id);}
- hitBoundsOf(key:string){const view=this.views.get(key)?.view;return view?.root.visible&&view.hasHitSpheres?view.hitBounds():undefined;}
- hitSpheresOf(key:string){const view=this.views.get(key)?.view;return view?.root.visible?view.hitSpheres():undefined;}
+ hitBoundsOf(key:string){const entry=this.views.get(key);return entry?.poseReady&&entry.view.hasHitSpheres?entry.view.hitBounds():undefined;}
+ hitSpheresOf(key:string){const entry=this.views.get(key);return entry?.poseReady?entry.view.hitSpheres():undefined;}
  positionOf(key:string){return this.views.get(key)?.view.root.getWorldPosition(new Vector3());}
  snapshot(){return {drivers:this.views.size,ready:!!this.catalog,error:this.error??null};}
  dispose(){this.disposed=true;for(const {view,gun} of this.views.values()){gun?.dispose();view.dispose();}this.views.clear();}

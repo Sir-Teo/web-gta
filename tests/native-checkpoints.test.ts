@@ -22,7 +22,11 @@ test('a script tube is a red CCheckpoint drawn as a tube 1.5 times its size with
  expect(markers.drawDirectionArrows()).toHaveLength(0);
  // Moving and deleting go through the handle.
  scripts.setCoords(handle,{x:5,y:60,z:13});expect(cp.pos).toEqual([5,60,13]);
+ expect(scripts.at(handle)?.position).toEqual({x:5,y:60,z:13});
  scripts.remove(handle);expect(cp).toMatchObject({used:false,type:CHECKPOINT.na,id:0});
+ const next=scripts.create(CHECKPOINT.tube,{x:1,y:2,z:3},{x:1,y:4,z:3},4);
+ scripts.setCoords(handle,{x:7,y:8,z:9});
+ expect(scripts.at(next)?.position).toEqual({x:1,y:2,z:3});
 });
 test('an up-down ring bobs a frame at a time, and falls while the player stands in it',()=>{
  const cps=new NativeCheckpoints();let player:[number,number,number]=[100,100,0];cps.player=()=>player;

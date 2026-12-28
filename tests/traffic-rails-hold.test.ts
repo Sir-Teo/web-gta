@@ -55,6 +55,15 @@ test('rail placement uses the sampled velocity and keeps it when both navigation
   expect(bend.rails.curve).toBe(cached);
   step(driver(first),1758);
   expect(placed[2][2]).toEqual(originalVelocity);
+  // A scripted driver waiting to get out must reach zero body velocity
+  // even where consecutive links normally preserve the previous velocity.
+  const waiting=driver(first);
+  Object.assign(waiting.car,{inActiveRange:()=>false});
+  traffic.scriptDriverSlowing=car=>Object.is(car,waiting.car);
+  (traffic as unknown as {drivers:unknown[]}).drivers.push(waiting);
+  for(let i=0;i<10;i++)traffic.beforeStep(1/60);
+  expect(waiting.rails.speed).toBe(Math.fround(.01));
+  expect(placed.at(-1)?.[2]).toEqual({x:0,y:0,z:0});
   const phase=(1780-bend.rails.enteredMs)/bend.rails.spendMs;
   step(bend,1780,6);
   expect(bend.rails.curve).toBe(cached);

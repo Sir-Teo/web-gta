@@ -2,13 +2,14 @@ import {Matrix4,Quaternion,Vector3} from 'three';
 import {STORED_CAR,type StoredCar} from '../engine/ScmGarages';
 import type {PhysicalProofs} from '../combat/nativePhysicalProofs';
 import {packStoredPaintjob} from '../vehicle/nativeVehicleRemap';
+import {HYDRAULICS_MODEL} from '../vehicle/nativeVehicleUpgrades';
 /** What CStoredCar::StoreCar reads of a vehicle and RestoreCar gives back: its body, and what an automobile carries. */
 export interface StorableVehicle {
  modelId:number;
  car:{body:{translation():{x:number;y:number;z:number};rotation():{x:number;y:number;z:number;w:number}};nitro?:{installed:boolean;boosts:number};components?:readonly [number,number]};
  assets:{colourIndices?:readonly number[]};
  proofs?:PhysicalProofs;bombOnBoard?:number;
- upgradedStereo?:boolean;hydraulics?:unknown;
+ upgradedStereo?:boolean;hydraulics?:unknown;hydraulicsInstalled?:boolean;
  /** CVehicle::GetRemapIndex and m_anUpgrades, for an automobile. */
  paintjob?:number;upgrades?:ReadonlyMap<number,number>;
 }
@@ -22,7 +23,7 @@ export function storeVehicle(v:StorableVehicle):StoredCar{
  const fx=-2*(q.x*q.z+q.w*q.y),fy=-2*(q.y*q.z-q.w*q.x),fz=-(1-2*(q.x*q.x+q.y*q.y));
  const p=v.proofs,nitro=v.car.nitro;
  const flags=(p?.bullet?STORED_CAR.bulletProof:0)|(p?.fire?STORED_CAR.fireProof:0)|(p?.explosion?STORED_CAR.explosionProof:0)|(p?.collision?STORED_CAR.collisionProof:0)|(p?.melee?STORED_CAR.meleeProof:0)|
-  (v.upgradedStereo?STORED_CAR.stereo:0)|(v.hydraulics?STORED_CAR.hydraulics:0)|(nitro?.installed?STORED_CAR.nitro:0);
+  (v.upgradedStereo?STORED_CAR.stereo:0)|((v.hydraulicsInstalled??v.hydraulics)?STORED_CAR.hydraulics:0)|(nitro?.installed?STORED_CAR.nitro:0);
  const colours=v.assets.colourIndices??[-1,-1,-1,-1],bomb=v.bombOnBoard??0;
  // An int8 (no negative zero).
  const pack=(f:number)=>Math.trunc(f*100)||0;
@@ -46,7 +47,7 @@ export function restoreStoredParts(v:{proofs?:PhysicalProofs;bombOnBoard?:number
  if(stored.flags&31&&automobile)v.proofs={bullet:flag(STORED_CAR.bulletProof),fire:flag(STORED_CAR.fireProof),explosion:flag(STORED_CAR.explosionProof),collision:flag(STORED_CAR.collisionProof),melee:flag(STORED_CAR.meleeProof)};
  if(automobile)v.upgradedStereo=flag(STORED_CAR.stereo)||!!stored.mods?.includes(1086);
  if(flag(STORED_CAR.hydraulics))v.fitHydraulics?.();
- else if(!stored.mods?.includes(1087))v.removeHydraulics?.(); // Undo a fresh random fit. Older saves only recorded the kit.
+ else if(!stored.mods?.includes(HYDRAULICS_MODEL))v.removeHydraulics?.(); // Undo a fresh random fit. Older saves only recorded the kit.
  const car=v.car as {nitro?:{installed:boolean};nitrousControl?:(boost:number,timeStep:number,gas:number,pad:undefined,physics:boolean)=>void};
  // SetupUpgradesAfterLoad can fit a full bottle even when the saved one was spent.
  if(flag(STORED_CAR.nitro)&&stored.nitroBoosts>0)car.nitrousControl?.(stored.nitroBoosts,0,0,undefined,false);

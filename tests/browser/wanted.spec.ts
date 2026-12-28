@@ -62,6 +62,10 @@ test('at one star a cop hits an unarmed suspect with the three-stage nightstick 
  const [{WorldPedestrians},{WantedSystem},{Simulation},{THREE,RAPIER}]=await Promise.all(['/src/simulation/WorldPedestrians.ts','/src/simulation/WantedSystem.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
  await RAPIER.init();const sim=new Simulation(),scene=new THREE.Scene(),law=new WantedSystem();sim.world.createCollider(RAPIER.ColliderDesc.cuboid(200,.5,200).setTranslation(2490,12,1680));sim.respawn={x:2490,y:12.55,z:1680};sim.resetPlayer();sim.world.step();law.setLevel(1);
  const crowd=new WorldPedestrians(sim,scene,new URL('/play/world/',location.href).href,()=>undefined,law);
+ // Let the pursuit spawn one officer without bystanders redirecting the chase.
+ // Match the host's on-foot presence check so the star can't decay mid-combo.
+ crowd.limits=()=>({civilians:0,total:1});
+ law.presence=(radius:number)=>crowd.policePresence({...sim.player.position,y:sim.player.position.y+1},radius);
  crowd.meleeRandom=()=>.25;
  try{
  for(let i=0;i<200&&!crowd.snapshot().people.some((p:any)=>p.officer);i++){crowd.update(i*1600);await new Promise(r=>setTimeout(r,20));}
@@ -69,10 +73,11 @@ test('at one star a cop hits an unarmed suspect with the three-stage nightstick 
  const hits:{weapon:number;fight?:{combo:string;move:number}}[]=[];
  for(let i=0;i<3600&&!hits.some(h=>h.fight?.move===2);i++){tick();hits.push(...sim.damageEvents.splice(0));}
  const weapons=crowd.snapshot().people.filter((p:any)=>p.officer).map((p:any)=>p.copWeapon);
- return {hits,weapons,health:sim.player.health,arrested:law.arrested};
+ return {hits,weapons,health:sim.player.health,arrested:law.arrested,level:law.level};
  }finally{crowd.dispose();sim.dispose();}
  });
  expect(result.weapons).toContain('nightstick');
+ expect(result.level).toBe(1);
  // The game applies the reaction after consuming the damage event and resolving its direction.
  expect(result.hits.map(h=>[h.weapon,h.fight?.combo,h.fight?.move])).toEqual([
   [3,'BBALLBAT',0],[3,'BBALLBAT',1],[3,'BBALLBAT',2],

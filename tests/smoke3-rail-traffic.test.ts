@@ -10,6 +10,23 @@ const crossing: RailChaseSample['traffic'][number] = {
 };
 
 describe('rail chase replay traffic', () => {
+  it('waits for the train tail and takes the west side past either observed Glendale wreck', () => {
+    // Two freight impacts left the same car in different orientations across the east shoulder.
+    const wrecks = [
+      {center: [2203.622, -1723.865], velocity: [0, 0], halfAxes: [[-1.119, .542], [-1.292, -2.655], [.054, -.039]]},
+      {center: [2205.973, -1720.483], velocity: [0, 0], halfAxes: [[-1.045, .678], [-1.597, -2.481], [.063, -.008]]},
+    ] as const;
+    const approach: RailChaseSample = {...sample, position: [2202.8, -1770], speed: 14,
+      roof: [[2203, -1670]], trainRear: [2199, -1750]};
+    expect(smoke3RailKeys({...approach, trainRear: [2199, -1767]})).toContain('Space');
+    expect(smoke3RailKeys(approach)).toEqual(['ArrowLeft', 'KeyW']);
+    for (const wreck of wrecks) {
+      const crossing = {...approach, trainRear: [2199, -1710] as const, traffic: [wreck]};
+      expect(smoke3RailKeys({...crossing, position: [2205.6, -1732]})).toContain('Space');
+      expect(smoke3RailKeys({...crossing, position: [2196.8, -1732]})).toEqual(['KeyW']);
+    }
+  });
+
   it('brakes for a car crossing the bike’s path during its approach', () => {
     expect(smoke3RailKeys({...sample, traffic: [crossing]})).toContain('Space');
   });

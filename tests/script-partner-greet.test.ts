@@ -5,7 +5,19 @@ import {readScmHeader,decodeScmInstructions} from '../src/assets/scm';
 const bytes=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
 function setup(){
  const a={position:{x:0,y:0,z:1},health:100,heading:0,order:undefined as any,progress:undefined as number|undefined},b={...a,position:{x:4,y:0,z:1}},host={scriptPedAlive:()=>true,scriptPedPosition:(p:typeof a)=>({...p.position}),scriptPedHeading:(p:typeof a)=>p.heading,scriptPedHealth:(p:typeof a)=>p.health,giveScriptPedOrder:(p:typeof a,order:any)=>p.order=order,scriptPedHasOrder:(p:typeof a)=>!!p.order,scriptPedAnimProgress:(p:typeof a)=>p.progress,clearScriptPedTasks:(p:typeof a)=>p.order=undefined};
- const m=new ScmMission(bytes,{infoLabels:['TEST'],population:[]} as any,host as any),first=m.peds.adopt(a,25,'MALE01',a.position,0,100),second=m.peds.adopt(b,25,'MALE01',b.position,0,100),w=m.runtime.world!,tick=(dt=.05)=>(m as any).processGreetings(dt),settle=()=>{a.order=b.order=undefined;tick();},stage=()=>{settle();settle();settle();settle();};
+ const m=new ScmMission(bytes,{infoLabels:['TEST'],population:[]} as any,host as any),first=m.peds.adopt(a,25,'MALE01',a.position,0,100),second=m.peds.adopt(b,25,'MALE01',b.position,0,100),w=m.runtime.world!,tick=(dt=.05)=>(m as any).processGreetings(dt),settle=()=>{a.order=b.order=undefined;tick();};
+ const stage=()=>{
+  settle();
+  for(const p of [a,b]){
+   expect(p.order.kind).toBe('goToPoint');
+   p.position={x:p.order.x,y:p.order.y,z:p.order.z};
+  }
+  settle();
+  expect(a.order.kind).toBe('achieveHeading');
+  // Stand after the turn, synchronize, accept spacing, then face one another.
+  for(let i=0;i<3;i++){settle();expect(a.order).toEqual({kind:'standStill',seconds:.05});}
+  settle();expect(a.order.kind).toBe('achieveHeading');settle();
+ };
  vi.spyOn(m as any,'randomSample16').mockReturnValue(0);
  return {m,w,a,b,first,second,tick,settle,stage};
 }
@@ -15,7 +27,28 @@ test('SYN5’s original instruction coordinates both NPCs and keeps both task re
  a.progress=1;b.progress=.5;tick();expect(a.order.kind).toBe('playAnim');expect(w.scriptTaskStatus!(first,0x823)).not.toBe(7);expect(w.scriptTaskStatus!(second,0x823)).not.toBe(7);b.progress=1;tick();tick();expect(a.order.kind).toBe('standStill');expect(b.order.kind).toBe('standStill');for(let i=0;i<4;i++)settle();expect(w.scriptTaskStatus!(first,0x823)).toBe(7);expect(w.scriptTaskStatus!(second,0x823)).toBe(7);expect(m.snapshot().skipped).toEqual([]);expect(m.snapshot().gaveUp).toEqual([]);
 });
 test('one partner waits for the other’s approach, and replacing either primary task cancels the paired greeting',()=>{
- const {w,a,b,first,second,tick,settle}=setup();w.taskGreetPartner!(first,second,.5,2);settle();a.order=undefined;tick();expect(b.order.kind).toBe('goToPoint');expect(a.order).toBeUndefined();b.order=undefined;tick();expect(a.order.kind).toBe('achieveHeading');w.givePedScriptedTask!(first,{kind:'standStill',time:1000},0x5ba);expect(w.scriptTaskStatus!(second,0x823)).toBe(7);expect(b.order).toBeUndefined();expect(a.order.kind).toBe('standStill');
+ const {w,a,b,first,second,tick,settle}=setup();w.taskGreetPartner!(first,second,.5,2);settle();
+ a.order=undefined;tick();expect(b.order.kind).toBe('goToPoint');expect(a.order.kind).toBe('achieveHeading');
+ a.order=undefined;tick();expect(a.order).toEqual({kind:'standStill',seconds:.05});
+ b.order=undefined;tick();expect(b.order.kind).toBe('achieveHeading');
+ w.givePedScriptedTask!(first,{kind:'standStill',time:1000},0x5ba);expect(w.scriptTaskStatus!(second,0x823)).toBe(7);expect(b.order).toBeUndefined();expect(a.order.kind).toBe('standStill');
+});
+test.each([0,1])('the actor waiting first (%i) holds still while the partner corrects and a blocked step retries',firstWaiting=>{
+ const {w,a,b,first,second,tick,settle}=setup(),p=[a,b][firstWaiting],q=[b,a][firstWaiting];
+ w.taskGreetPartner!(first,second,.5,5);settle();
+ // Let one ped finish walking and turning before its peer.
+ for(let i=0;i<3;i++){p.order=undefined;tick();}
+ p.position={x:1,y:1,z:2};q.position={x:1,y:2.2,z:1};
+ for(let i=0;i<4;i++)settle();
+ expect(p.order).toEqual({kind:'standStill',seconds:.05});
+ expect(q.order.partnerShift.y).toBeCloseTo(-.02,7);
+ // Staying blocked for over 151 ticks cannot trigger the walking timeout.
+ for(let i=0;i<110;i++)settle();
+ expect(q.order.partnerShift.y).toBeCloseTo(-.02,7);
+ p.position.y=1.4;settle();expect(q.order.partnerShift.y).toBeCloseTo(.02,7);
+ w.clearPedTasks!(second);
+ expect([a.order,b.order]).toEqual([undefined,undefined]);
+ expect(w.scriptTaskStatus!(first,0x823)).toBe(7);
 });
 test('an approach timeout or dead partner ends both records, while player participation fails explicitly',()=>{
  const {w,a,b,first,second,tick,settle}=setup();w.taskGreetPartner!(first,second,.5,5);settle();tick(5.1);expect(a.order).toBeUndefined();expect(b.order).toBeUndefined();expect(w.scriptTaskStatus!(first,0x823)).toBe(7);w.taskGreetPartner!(first,second,.5,5);a.health=0;tick();expect(w.scriptTaskStatus!(second,0x823)).toBe(7);expect(()=>w.taskGreetPartner!(1,second,.5,5)).toThrow('PLAYER_PARTNER_GREETING_NOT_PORTED');

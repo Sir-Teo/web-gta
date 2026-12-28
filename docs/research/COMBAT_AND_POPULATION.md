@@ -23,6 +23,28 @@ Stationary police and gang shooters turn toward the live target between shots, a
 
 The browser keeps a rate-based attack pause when an NPC briefly loses its firing line. Interrupting a partly fired burst also starts that pause, so breaking and regaining sight does not let the shooter fire fresh opening bursts back to back. Weapon accuracy and scripted burst commands are unchanged.
 
+On foot, the script query `IS_CHAR_SHOOTING` reports a successful
+weapon discharge during the current game frame (0x58ab34–60,
+0x6fa0dc–108). Pulling up the gun, taking a photo and rejecting a
+rocket launch leave the bit clear. NPC launchers check the target's
+distance from the shooter and a separate eight-metre line from the
+muzzle against buildings (0x6f9d64–df0, 0x6fc70c–7c8). A rejected
+launch preserves the round. The [carrier test](../../tests/browser/mansion2-guard-duck.spec.ts)
+checks a nearby target, a shot into the deck and an unobstructed shot
+with the same launcher.
+
+An accepted shot advances the launch point one metre along the
+shooter’s heading. The short probe also considers vehicles and objects.
+An obstruction here causes an immediate explosion at the advanced
+point (0x6fc970–9ac, 0x6f808c–b4). A full 32-slot pool still accepts
+the shot and leaves the active projectiles alone.
+
+For NPC launcher 36, the hearing event uses that advanced point, while
+the missile starts at the shooter’s origin and heading (0x6f7d14–3c).
+The missile follows an assigned entity. A coordinate alone gives it
+no target, so it coasts at 10 m/s. The [guided launcher test](../../tests/browser/npc-guided-launcher.spec.ts)
+moves the same pedestrian after launch to distinguish these commands.
+
 `CWanted::WorkOutPolicePresence` counts living cop-type pedestrians independently of their AI task. The browser now counts nearby scripted cops on foot or riding, even if they are not running ambient pursuit AI. A witnessed shot can raise the wanted floor to one star without hitting anyone; unobserved shots still do not raise it.
 
 Population creation uses an expanded camera frustum test. Pedestrians use the visible and hidden creation bands; police vehicles and traffic wait off camera and repeat the test immediately before creating the car, after asset loading. Police also recheck proximity. Visible distant pedestrians fade, while generated-car, police and traffic cleanup waits off camera. Vehicle placement remains a conservative browser policy, not a port of the unreversed population generator. In the playable world, reinforcements arrive as police-car crews; the independent wanted-triggered sidewalk cop filler is disabled. Ambient foot patrols come from the zone's popcycle cop allowance. Car crews stepping out and carjack victims remain visible transitions, not ambient spawns.
@@ -171,9 +193,9 @@ the native model-request counter; it does not include world geometry requests
 or a separate renderer loading-priority flag. Ordinary police model requests
 also share the roster's exterior, cutscene, script-disable, and 50-unit camera
 height gates. These gates defer requests, not dispatch with resident assets.
-The wanted helicopter now preloads POLMAV through that same pass before air
-support can appear. The pinned helicopter generation routine is unreversed;
-the orbit and placement remain browser approximations.
+The same pass preloads POLMAV and, when eligible, the VCN Maverick.
+[Wanted helicopters](NATIVE_POLICE.md#wanted-helicopters) covers the
+Android dispatch timer, airborne placement and pursuit steering.
 When a new district pair is ready, the old cruiser and officer models are
 released separately. Seated, exiting, and on-foot peds (including corpses)
 keep their referenced model resident. This is a reference-based approximation
@@ -192,13 +214,25 @@ The player's response to a witnessed stealth death requests a half-second IK
 look at the victim's head inside 0.75 horizontal units, unless fighting, using
 a first-person weapon camera, or already looking. The native blend duration
 also equals 500 ms, so the blend-out takes effect before any visible head turn.
-`CEventGunShotWhizzedBy` (49) uses the squared length of a componentwise
-product to choose a point, then a strict two-unit planar radius from that
-point. This differs from ordinary shot hearing and camera whizz audio.
-`FireSniper` supplies the active camera origin and an endpoint 640 units
-along its forward vector, independently of the bullet's collision.
-Other browser shot producers still use the same geometry, but the retail
-instant-hit producer paths and stock duck decisions remain unverified.
+
+Android 2.11.311 projects the pedestrian's position onto the forward
+shot ray in 3D. A positive projection and a horizontal miss of less than
+two units trigger `CEventGunShotWhizzedBy` (49, 0x4ed724–7f0). The ray
+continues past the first impact. Shotguns send one event for the central
+line. `FireSniper` uses the camera position and a 40-unit vector for the
+near miss after normalizing the velocity a second time (0x6fbd54).
+Hearing uses the same origin with a 640-unit vector. Projectile launches
+can be heard but do not generate a passing-bullet event.
+
+Near misses have priority 36, above ordinary gunfire at 35. The five
+scripted decision entries for response 311 appear in DRUGS1, CASINO4,
+CASIN10, HEIST5 and GROVE1. A new response lasts 3,000–4,999 ms
+(0x4fbfd8–0x4fc010). A player shot can restart an NPC's reaction to
+another NPC's shot and keep the original duration. The
+[DRUGS1 test](../../tests/browser/script-whizz-duck.spec.ts) runs the
+original instruction at 917842, fires past the pedestrian and checks
+both the crouch and recovery without health loss.
+
 NPC witnesses ignore submerged bodies. A witness who flees screams, while one
 who investigates pauses its ordinary street and attractor scans. After the
 approach, the investigator turns at half its usual heading-change rate toward
@@ -236,6 +270,161 @@ Officers load their actual weapon's native skill/animation group (including `col
 At one star an unarmed player draws nightstick pursuit rather than gunfire, including the three-stage `BBALLBAT` combo. The native pursuit code selects the nightstick unless the player's weapon is instant-hit/projectile (with further state exceptions). Armed one-star and higher-star pursuits can use guns.
 
 Surviving ordinary bullet hits use a native hit reaction without forcing a knockdown. Explosions, melee and lethal hits retain knockdown/death behavior. Gun damage uses weapon damage without the unsupported universal ×3 multiplier; the existing melee multiplier remains. Civilians flee the remembered incident location. Punches now reduce health using the existing browser unarmed damage value (15), which remains approximate.
+
+### Armed pursuit on foot
+
+The Android 2.11.311 [armed attack](../../src/simulation/npcAttack.ts)
+uses separate timers for gun control, shot bursts and target searches.
+For a non-throwing gun, either stay flag keeps the shooter from pursuing
+the target. [Vertical Bird](VERTICAL_BIRD.md#guard-movement-and-cover)
+sets soft stay. The [movement tests](../../tests/browser/mansion2-guard-movement.spec.ts)
+exercise both flags. A shooter free to move can take cover or start
+a [pursuit](../../src/simulation/armedSeek.ts) when the target is hidden
+or beyond half the weapon's target range (0x61ca34–cbc8).
+
+On a normal approach the shooter can interrupt the route strictly
+inside half range with clear sight. The target must be moving against
+the shooter's forward axis or the attack timer must exceed two seconds.
+The timer starts at game time zero and resets when gun control starts.
+A swimmer and a recruit in the player's firing line have
+separate checks (0x61e020–1f8, 0x61e474–528, 0x61e6c4–708 and
+0x61e7dc–7f8). In the outer half of the target range, the guard can
+resume pursuit after 2,500 ms from the start of gun control. Each shot
+leaves that deadline intact. Beyond full range the guard can end the
+attack immediately (0x61e588–61c). The [carrier tests](../../tests/browser/npc-armed-pursuit.spec.ts)
+check the M4's 22.5 m threshold, the ammunition count throughout a
+second approach and a target hidden on another deck.
+
+The route refreshes its destination once a second. A guard who arrives
+without a clear shot first retries with a six-metre stopping radius.
+After three seconds of failed approaches that radius shrinks one metre
+per second until it reaches one metre. Beyond eight seconds a new
+approach tests positions 1.5 m to either side of the target
+(0x61d0d4–1fc and 0x61d288–554). A clear side point becomes a fixed
+destination with a half-metre arrival radius. Only the moving-target
+route refreshes every second and times out after 50 seconds. The
+timeout starts a one-second rest. A concurrent hit or choking
+reaction retains its pose.
+
+A clear view can still leave the gun obstructed. The
+[contact probes](../../src/simulation/armedObstruction.ts) check two
+right-hand spheres while standing and a lower sphere while crouched.
+The standing check skips weapons with the `aimWithArm` flag. The browser tests the other pedestrian's original three
+collision spheres, with stance exemptions from 0x58c604–6d8.
+An interrupted burst enters its usual cooldown without spending the
+blocked round. The [container test](../../tests/browser/armed-obstruction.spec.ts)
+keeps the obstacle in place, releases the hard stay flag and checks
+that the guard backs clear before firing.
+
+The [speech packager](../../scripts/content/package-armed-speech.py)
+selects 2,017 spoken clips across the emergency, gang and player
+banks. The [playback test](../../tests/browser/armed-speech.spec.ts)
+checks an officer's challenge, CJ's 3,500 ms reply and a scripted
+repeat of the challenge after the seven-second cooldown. Scripted officers use their
+assigned pedestrian type. An accepted police challenge can queue CJ's
+answer (0x61d314–350 and 0x61d420–4f4). Other gang members using
+the same context cannot trigger that reply.
+
+### On-foot firing time
+
+Android 2.11.311 `CTaskSimpleUseGun` tests the fire marker plus 10 ms
+before restarting the animation at the loop start (0x615328–374 and
+0x6155e8–61c). The [on-foot task](../../src/simulation/npcGun.ts) uses
+float32 time and the crouched loop even when the two stances share a clip.
+For an uninterrupted standard M4 burst at 60 Hz, shots occur on steps
+15, 22 and 29. A [scripted change of stance](../../tests/browser/npc-stance-fire.spec.ts)
+restarts the firing animation while retaining the current burst, ammo
+and attack delay. Carrying the old time past the end of a shorter
+crouched clip could stop a TEC9 burst indefinitely. The
+[magazine check](../../tests/browser/npc-gun-markers.spec.ts) follows
+the M4 through a 50-round magazine, reload and three-round refill.
+The [timing tests](../../tests/npc-gun.test.ts) cover all
+44 non-throwing rows with a magazine, standing and crouching at 30 and
+60 Hz. Vehicle drive-bys retain their existing timing.
+
+The player trigger for weapon IDs 22–38, 41 and 42 and the NPC gun task
+share [the marker calculation](../../src/weapons/nativeUseGunStep.ts).
+The three short `flame` loops and the spray can run at 30 Hz. Only the
+spray can uses the continuous firing window. [Scoped weapons](PLAYABLE_WEAPONS.md#scoped-shots-and-photographs)
+require a fresh press even if the previous shot has finished.
+The four Hitman rows have a second marker half a loop after the first
+(0x615378–3cc). A tap runs through the left marker, with no renewal at
+the end. In a long frame, the right hand gets the first available round
+(0x616c48–80). A [verified contact](../../tests/guard-gun-contact.test.ts)
+with piece 5 suppresses the left marker. The [player test](../../tests/browser/player-twin-fire.spec.ts)
+introduces and removes solid blockers during play. Piece 8 stops both
+hands when crouched, and piece 6 stops a standing shooter unless the
+weapon uses arm aim. The [NPC test](../../tests/browser/npc-dual-wield.spec.ts)
+follows the paired shotguns through the end of the magazine.
+
+An empty clip can be ready to fire when a script has just supplied ammo.
+At the next marker, `CWeapon::Fire` (0x6f9c98–ccc) fills the clip and
+fires in the same call. A [scripted pistol test](../../tests/browser/npc-resupplied-gun.spec.ts)
+removes all ammo, adds five rounds and orders a shot. Four rounds remain
+after the first shot and the weapon never enters the reload state.
+
+Each hand has a [separate muzzle flash](../../src/weapons/nativeGunFlash.ts).
+The 250 ms blend starts only if the shot leaves the weapon in its firing
+state (0x616e54–74). A shot that begins reloading still counts for
+`IS_CHAR_SHOOTING`. The [mission check](../../tests/browser/player-shooting-flag.spec.ts)
+samples the player flag on entry to each script frame. The flag survives
+both physics steps and clears after the scripts run (0x496190, 0x496268,
+0x58ab34–60). The driver uses `FireFromCar`, which bypasses the flag.
+A passenger firing through `CWeapon::Fire` sets it. The [weapon notes](PLAYABLE_WEAPONS.md)
+cover camera modes, the country rifle, reload timing and stance changes.
+
+### Thrown weapons
+
+These checks use the supplied Android 2.11.311 ARM64 library, animation
+table, weapon data and script. The gameplay tests run in Chromium.
+
+| Android task | Browser behavior |
+| --- | --- |
+| KillPedOnFootArmed, 0x61cb68 and 0x61d260 | The first throw requires sight and half target range. A stationary attacker can retry after 100 ms within full range. |
+| ThrowControl, 0x618594–738 | The attacker stands and faces the entity or point. A new attack waits for completion of the previous throw. |
+| ThrowProjectile, 0x617ec8–618170 | A fall ends the attempt. A standing hit can fade the pose, so a late interruption can still release the projectile. |
+| FireProjectile, 0x6fc3c4–490 and 0x6fc980–cb08 | The hand advances to at least 0.3 m ahead. The release test includes buildings, vehicles and objects. |
+
+The [secondary task](../../src/simulation/npcThrowTask.ts) starts with
+12 frames at 60 Hz. It chooses the release clip at the end of that windup.
+A target beyond ten metres selects the overarm clip. Closer NPC satchels
+use the underarm clip. A tap also selects underarm for CJ. The overarm
+release uses frames 8, 10, 8 and 9 at 30 Hz for grenades, tear gas,
+Molotovs and satchels respectively. Underarm uses frame 6 for all four.
+The marker must be crossed. Reaching it exactly leaves the charge in hand.
+
+At release, bone 24 supplies the hand point. The target's current position
+sets the force through the three-dimensional distance from the thrower
+(0x6f9f6c–6fa03c). Moving the target from 12 m to 14 m during windup
+doubles the force from 0.2 to 0.4. A [blocked release](../../tests/npc-throw-release.test.ts)
+can drop a grenade or satchel behind the thrower. If a pedestrian occupies
+that spot the charge bursts at the advanced hand. A blocked bottle breaks
+there and a blocked gas canister disappears. Submerged tear gas stops
+emitting smoke while its choking checks continue. Water contact uses the
+canister's launch orientation through bounces.
+
+The [mission checks](../../tests/browser/npc-thrown-weapons.spec.ts)
+use Pier 69's direct 500 ms coordinate order (SYN5, Android 1732008)
+and End of the Line's stay and attack sequence (FINALEC, 2784449).
+The direct order chooses a single throw when issued, so the gas marker
+can occur after 500 ms. Recording a sequence skips the weapon check
+(0x431850–8b4 and 0x43382c–85c). A change to the stay flag during
+recovery leaves the current throw intact.
+The two isolated coordinate cases disable random pedestrians to keep
+street gunfire from starting a new attack after the scripted task.
+
+The last satchel selects the detonator.
+Its use sets off all satchels while preserving each charge's original
+creator. The exact animation association for an NPC detonator remains
+unconfirmed. The browser uses the existing `bomber` clip.
+
+When an attack on a character or car exhausts the active weapon,
+[the inventory](../../src/simulation/ScmPedPool.ts) scans all thirteen
+slots in order (0x61af68–b0, 0x61b0bc–31c and 0x620be0–d24).
+[Browser tests](../../tests/browser/npc-depleted-weapon.spec.ts)
+verify that a partially spent magazine survives the switch and that
+an attacker without a backup resumes with fists. They also cover
+knockdowns on both sides of the release marker.
 
 ### Held weapon lighting and visibility
 
@@ -416,8 +605,7 @@ existing collision/reverse handling.
 
 For the stealth-death witness event, an NPC already looking at the body does
 not start a second response. A decision maker that chooses `DUCK_FOREVER`
-starts the native 57.599-second standalone crouch rather than a three-second
-gunshot reaction.
+starts a 65.535-second standalone crouch (0x4f6a94).
 
 | Type | Runtime source and behavior |
 |---|---|
@@ -483,12 +671,13 @@ delegates to retail code, so there is no verified timed switch while driving.
 When the damage handler weighs retaliation against flight, it checks both
 peds' active weapon fire modes. A delayed gun hit is not proof that the
 attacker is still armed; the damage weapon still governs the physical hit.
-Damage decisions can also start a stationary crouch: `TASK_SIMPLE_DUCK`
-keeps an existing duck task or samples 2–5 seconds, while
-`TASK_SIMPLE_DUCK_FOREVER` uses the native 57,599 ms timeout. The browser
-holds the wander route during the crouch.
+A short duck in response to damage checks the secondary duck slot
+before drawing a fresh duration of 2,000–4,999 ms (0x4fc5a8–ec).
+The corresponding response to CJ aiming a gun lasts 5,000 ms
+(0x4f90dc). The long duck lasts 65,535 ms in both cases. The browser
+holds the wander route through the crouch and lets the pose fade out.
 When CJ aims at a pedestrian, `Indoors.ped` can choose five seconds of
-hands up or a 38,527 ms standalone crouch; `Fireman.ped` can also select
+hands up or the long duck. `Fireman.ped` can also select
 hands up. The hands-up task stops movement without replacing the indoor
 route, and continued aim does not restart it.
 A plain flee response to CJ's gun starts quietly and tracks a three-second
@@ -507,7 +696,7 @@ source-bearing event. Low-aircraft `Danger` counts while the aircraft exists,
 including an aircraft with no pilot. Witnesses do not flee from the runner or inherit the
 runner's threat: the native primary response needs a lower-priority,
 source-bearing current event on the witness. When that condition holds, the selected
-task is a 57.599-second duck, a screaming direct flee, or a quiet smart flee. Both
+task is a 65.535-second duck, a screaming direct flee, or a quiet smart flee. Both
 flee tasks target the earlier event's entity at a safe distance of 45. Idle
 witnesses do not start a flee task. A configured quiet-sound investigation can
 supply that earlier event: it faces the live source, then goes to the sound's
@@ -533,10 +722,11 @@ crews, and officers making an arrest use the acting NPC as their source.
 Direct door adjustments and source-less animation finish callbacks are not
 attributed to a ped.
 
-Heard gunfire uses a different duration: the shipped `Indoors.ped` table
-selects a 38,527 ms standalone crouch. The short gunfire choice requires
-an existing secondary duck task in the original; the browser has no NPC
-secondary duck slot and no longer starts a fresh 3-second crouch for it.
+For heard gunfire the shipped `Indoors.ped` table selects a 65,535 ms
+standalone crouch (0x4f762c). The short choice starts a 3,000 ms
+primary duck when the secondary slot is empty (0x4f7540–70). An
+[armed guard](VERTICAL_BIRD.md#crouching-under-orders) can hold a
+secondary duck and keep firing.
 For the heard-gunfire turn decision, the observer stands and updates its
 heading toward the shooter at half the normal turn rate until facing them,
 instead of turning toward the original muzzle position for a fixed time.
@@ -620,6 +810,92 @@ immediately while turning, looking, or waiting instead of carrying momentum
 into the crosswalk.
 Patrol cops keep their crossing task at a wanted level unless a pursuit or
 another assignment actually interrupts the patrol.
+
+### Occupants of furnished burglary houses
+
+The supplied Android 2.11.311 build keeps a house’s residents separate from
+the entrance count. `InteriorGroup_c::SetupPeds` at `0x5267bc` checks the
+entrance and the interior pedestrian switch. `SetupHousePeds` at `0x527aac`
+selects one or two residents, or three or four members of a local gang when
+that draw succeeds. `StreamPedsForInterior` at `0x3b7d50` pairs the two
+household rosters by index with a clamped offset. The Android and web
+`pedgrp.dat` rows agree, including the repeated WFYRI entry.
+
+[Resident selection](../../src/simulation/houseResidents.ts) uses those
+rosters and free lounge tiles. The [population manager](../../src/simulation/WorldPedestrians.ts)
+checks collision, retains residents while their room stays active and
+discards delayed model loads after departure. Each resident starts the
+registered HOUSE script (`burg_brains.scm`) with a character handle in local
+zero. The [San Fierro test](../../tests/browser/side-missions.spec.ts) enters
+SFHSS1 with the switch off, enables the residents, checks their active
+scripts, leaves and returns, then expires the job timer inside. Both exits
+clear the residents and their scripts.
+
+Room placement uses the existing interior wander behavior. Native furniture
+interactions, sleep and the full set of reactions to intruders still need
+comparison. This pass covers burglary houses with a lounge. Procedural shop
+and office groups have separate setup routines.
+
+### Convenience stores and the planning office
+
+The supplied Android 2.11.311 build and the published IDE data describe
+seven 24/7 rooms across six layouts. The supplied map links three of those
+layouts to street doors (`X7_11S`, `X7_11B`, `X711S2`). The other three
+have interior endpoints only. The web game keeps the original door links.
+
+[Store layouts](../../src/simulation/interiorShop.ts) use the IT_SHOP pieces
+from `furnitur.dat`. The checkout follows the entrance, and each shelf run
+uses matching end pieces. In `Shop_PlaceCounter` at `0x52d3a0`, the basket
+uses the placement override that allows it in a reserved corner. This
+matters in the 11-tile-wide X711S2. `SetupShopPeds` at `0x527d40` picks one
+attendant from the shopkeeper roster and two to four customers per room.
+The remaining slots come from the street roster. If a cabinet blocks the
+register, the attendant tries the next free position behind the counter.
+The customer then stands opposite that position.
+
+`CTaskInteriorBeInShop::ScanForStuff` at `0x676d5c` considers the nearest
+free point within two metres. The same point gets one draw until a different
+point becomes nearest. Rolls of 51–99 start a shelf visit. Other shelf rolls
+produce a three-second glance. Rolls of 81–99 at the counter start payment.
+A shopper claims a stop during the approach, turns toward its target within
+20 cm, and uses `shop_shelf` or `shop_pay`. Payment starts `shop_cashier`
+on the attendant in the same simulation step. Interrupting either actor
+releases the pair. A shopper who has paid resumes walking without a second
+checkout. The browser uses short collision-checked approaches and can skip
+a blocked point.
+
+`CTaskInteriorUseInfo` requests speech contexts 188 and 189. The
+[local packager](../../scripts/content/package-shop-speech.py) reads the
+Android voice assignments, bank IDs and sound ranges. It copies 852 MP3s
+from SPC_GA into 93 small banks for 96 models. Run
+`python3 scripts/content/package-shop-speech.py /path/to/local.apk` with
+the matching Android 2.11.311 build. [Playback](../../src/audio/native/shopSpeech.ts)
+uses the individual model’s assigned voice, keeps silent for missing lines
+and fetches a bank on the first requested comment. Shelf and checkout
+comments each have a seven-second global cooldown plus random jitter.
+[Tests](../../tests/shop-speech.test.ts) cover sample indexing, cancellation
+of a pending line, slot ownership and the packaged bank hashes.
+
+[Office layouts](../../src/simulation/interiorOffice.ts) use the five room
+groups on `paperchase03`. Each desk has a chair and an access tile.
+`UpdateOfficePeds` at `0x528148` samples staffing when the group comes into
+view. The busiest shift runs from 09:00 to 18:00, lighter shifts cover
+06:00 to 09:00 and 18:00 to 22:00, and night visits have no workers.
+The browser assigns distinct seats, plays the INT_OFFICE typing, idle and
+bored loops, and removes workers when the camera leaves the group. The
+furniture remains until the floor unloads. Fixed pieces share textures and
+use the same ambient lighting as the room.
+
+[Layout tests](../../tests/interior-workplace.test.ts) exercise all twelve
+rooms. [Browser checks](../../tests/browser/interior-shops.spec.ts) cover
+the three street entrances, collision, shift changes between visits and
+cleanup. A staged BMYBU visit checks browsing, two payment attempts,
+an interruption, recovery and speech loading from a single bank. The [Architectural Espionage scenario](../../tests/browser/heist1-plans.spec.ts)
+also reaches the plans and completes delivery with scripted travel.
+Exact random placement, paths around blocked displays, desk transitions
+and behavior on a physical phone still need comparison.
+
+### Entrance population
 
 Door transitions now use the linked IPL entry's pedestrian count for a one-shot
 interior fill. `CPopulation::PopulateInterior` targets
@@ -737,6 +1013,99 @@ Known differences
 - Pedestrians are kinematic, so thrown and bonnet speeds only slide the body along the ground. Bonnet damage and the full hit task for a player on foot remain incomplete.
 
 Verification: ten unit tests cover the impact maths, the kill gate crossing, the clamp and each branch of the kill task. A browser test stands a civilian in front of the Grove Street car at 12 m/s: the pedestrian dies, and the car keeps more than 60 percent of its speed.
+
+## Aircraft striking pedestrians
+
+The aircraft hull, wings and [Andromada ramp](MOVABLE_VEHICLE_PARTS.md#upright-pedestrians)
+use the original vehicle collision shapes for both CJ and upright NPCs.
+The extra landing gear spheres only help the aircraft touch down.
+Rotor blades have their own contact and damage path. Turning character
+collision off suppresses the hull impulse and both damage records.
+When CJ jumps out as pilot or passenger, he ignores that aircraft until clear of it.
+The ordinary step out does not set this flag.
+
+The Android 2.11.311 checks at `0x5989d4–0x598a74` apply after the shove.
+
+- CJ standing on a vehicle is protected from a ram, including on a
+  kinematic vehicle. A moving prop can carry him but offers no such protection.
+- CJ and NPCs on foot can be shoved by the last fixed-wing plane they
+  occupied without being injured by it. A different plane of the same
+  model can hurt them, as can a helicopter they just left.
+- A pedestrian attacking a vehicle in melee is protected from that
+  vehicle below 7.5 m/s. At 7.5 m/s the ordinary injury checks apply.
+  Attacks with a gun receive no exemption.
+
+One aircraft damage record survives each game frame. The strongest raw
+contact wins, with the first retained on a tie. A fixed-wing plane
+discards a winning pedestrian source at `0x6cf528`. A helicopter uses
+the automobile path at `0x6a4cd4–0x6a4d30`. For a standing pedestrian,
+it projects the signed forward stride onto the normal pointing into the
+aircraft. A negative projection reduces intensity by its magnitude times
+pedestrian mass before the damage threshold. A hit by CJ on foot satisfies
+the player-only damage flag. It earns no vehicle damage credit or extra
+player-vehicle damage share.
+
+In the [live Rustler replay](../../tests/browser/aircraft-hull-contact.spec.ts),
+a 12 m/s nose strike reduces unarmoured CJ from 100 to 90.1 health once.
+After he boards and leaves the same plane, its nose pushes him along the
+street and his health stays at 100.
+
+The [player](../../tests/aircraft-player-impact.test.ts) and
+[NPC](../../tests/aircraft-npc-impact.test.ts) checks exercise the
+Rustler and Maverick, including collision toggles, support, seat history,
+damage timing and melee boundaries. The browser approximates the native
+pedestrian collision volumes with capsules and samples the forward stride
+from its own animation and locomotion step. The NPC test sets the previous
+ride directly. It does not cover every mission dismount or support type.
+
+## Bikes and boats striking pedestrians
+
+The Android 2.11.311 comparisons below use the supplied ARM64
+`libGame.so` with SHA-256
+`4c6a7445e30b27afdda781302e4db9bac89c28fc1181b68b1eef16f84d6a282e`.
+The addresses identify static code paths. The measurements come from the
+web simulation.
+
+Motorcycles, BMX bikes, quads and boats share the [contact query](../../src/simulation/vehiclePedContact.ts)
+with cars and aircraft. A bike contributes its authored collision shapes.
+The suspension and extra ground wheels do not count against pedestrians
+(`0x6bb208`). The explicit response handles horizontal separation, the
+pedestrian shove and vehicle recoil. Keeping the kinematic pedestrian out
+of the hull's solver contacts prevents a second stop against an immovable body.
+Motorcycles and BMX bikes use a recoil factor of −0.75 when CJ is rammed.
+Quads and boats use −0.5.
+
+`KillPedWithCar` at `0x5989d4–0x598a2c` checks support and seat history
+after the shove. A boat deck protects both CJ and civilians against other
+vehicles. Other vehicle support protects CJ and supersedes a civilian's
+former ride. Without that support, a boat or fixed-wing aircraft protects
+its own former occupant. The Vortex uses plane subtype 4 here. Changing to
+a second craft of the same model loses the exemption. Taking a seat clears
+the approach shove and overlap correction. An exit can supply fresh velocity.
+
+Swimming leaves the physical contact test active. A surviving swimmer takes
+the shove and injury while keeping the swim task and upright capsule
+(`CTaskSimpleSwim::MakeAbortable`, `0x68c078–0x68c0dc`). The player's next
+stroke absorbs the velocity change through swim resistance. A drowning
+civilian is already in state 54 and fails the live-victim check
+(`0x58d4dc`, `0x4e6998`). The hull can still push that body.
+
+- [NRG-500 and BMX replay](../../tests/browser/bike-player-contact.spec.ts)
+  checks one credited injury from a real model, with follow-up contact.
+- [Dinghy replay](../../tests/browser/boat-pedestrian-contact.spec.ts)
+  covers CJ and a civilian on land, then checks 2 and 12 m/s against
+  treading CJ. Both move him. Only the faster strike costs 9.9 health.
+- [Hull tests](../../tests/boat-pedestrian-impact.test.ts) cover frozen
+  decks, former rides, scripted swimming, drowning and boarding after a shove.
+  The [bike tests](../../tests/bike-player-impact.test.ts) cover the wheels,
+  mounting, strength thresholds and the damage credited to a prior weapon.
+
+Vehicles retain the strongest raw impact until the next 30 Hz control pass.
+The hull checks intensity times its handling damage multiplier against 25
+before player scaling (`0x6c1bb8–0x6c1d3c`). A hull below 250 HP skips the
+subtraction. [Bike damage and rider ejection](PLAYABLE_BIKES.md#collision-knock-offs)
+use separate tests. The browser still estimates support with a short ray,
+approximates ped shapes with capsules and uses its own contact solver.
 
 ## Melee input, combo swings and hit reactions
 
@@ -856,42 +1225,69 @@ Verification: a browser test floors CJ with a small blast, returns control after
 
 ## Cars striking the player
 
-Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166, with the Vice City
-reimplementation (reVC, `src/peds/PedFight.cpp`) for the retail stubs.
+The supplied Android 2.11.311 ARM64 library separates the physical shove,
+a direct wall impact and the later on-foot collision scan. The
+[contact query](../../src/simulation/vehiclePedContact.ts) takes the strongest
+closing point for each car. On a moving part, its signed surface velocity
+also contributes to that point. The car's linear velocity alone supplies
+the chassis speed checks.
 
-- `CPhysical::ProcessCollisionSectorList` (Entity/Physical.cpp) calls
-  `KillPedWithCar` for a player only when the player is stuck and the car moves
-  faster than 0.05 units per frame. Every other contact is the ped branch of
-  `ApplyCollision`, which the browser already ports as `carHitsPed`, plus a
-  `CEventVehicleCollision`.
-- `CEventHandler::ComputeVehicleCollisionResponse` (0x4BD6A0) answers the event
-  for the player:
-  - A car at 0.5 units per frame (25 m/s) or more starts
-    `CTaskComplexHitPedWithCar`. The intensity loses the player's own forward
-    walk into the car times its mass, and is capped at 20.
-  - A slower car makes a grounded player look at it. A standing player whose car
-    has a driver is annoyed instead, and shakes a fist with no weapon, knuckles,
-    a golf club or a knife (`CTaskSimpleShakeFist`, the `fucku` clip).
-  - A player in the air takes the hit task with the raw intensity.
-- The hit task's `CreateFirstSubTask` and `HitHurtsPed` and `KillPedWithCar`
-  (0x5F0360) are retail stubs. The Vice City `KillPedWithCar` gives the player
-  a non-lethal branch above an impulse of 10: 30 damage as `WEAPON_RAMMEDBYCAR`,
-  a fall away from the car, 0.75 of the car's speed unless the ped hit a wall,
-  and `ApplyMoveForce(-60 x min(1, mass / 1400))` on the car. The browser uses
-  that outcome for both the stuck case and the hit task.
-- Car and player colliders skip each other in the solver, like pedestrians, so
-  the car no longer meets a kinematic wall. The impulse stays in the player's
-  move speed on top of the walk animation and decays like pedestrian impulses.
-  The part of the impulse that only cancels the player's own walk into the car
-  is dropped, because the animation sets that speed again every frame.
+- `CPhysical::ProcessCollisionSectorList` at `0x4a475c–0x4a47a4` can send
+  the raw intensity to `KillPedWithCar` when CJ hit a wall and the vehicle
+  moves faster than 2.5 m/s. An accepted direct impact suppresses a second
+  injury in the scanner.
+- `CCollisionEventScanner` at `0x5afb7c–0x5afbec` reads the strongest
+  recorded hit. The squared chassis speed must exceed the float32 value
+  `0x3b23d70b`. Standing movement into the car reduces the intensity by the
+  inward animation speed in native units times CJ's mass. The result is
+  clamped to 0 through 20. A previous shove does not count as walking.
+- At `0x5b0290–0x5b042c` the car's rotated collision box selects a front,
+  rear or side approach. A front or rear hit uses the direction from the
+  vehicle origin to CJ, including height. A side hit uses the corresponding
+  right or left axis. The car must approach at more than **5 m/s** along
+  that direction. CJ's capsule centre changes when crouching. His origin
+  remains one metre above his feet.
+- `CPed::KillPedWithCar` checks for intensity above 10, or above 3 with
+  the normal on CJ pointing down more steeply than Z = −0.8. The ordinary
+  damage is 30 with weapon 49. In the unarmoured [browser fixture](../../tests/browser/native-car-player.spec.ts)
+  the 0.33 player multiplier leaves 90.1 health. A direct 12 m/s strike
+  hurts once. A 5 m/s car pushes CJ clear without injury.
+- At `0x598e3c–0x598ea8` an unpinned CJ inherits three quarters of the
+  vehicle's horizontal velocity. Vertical velocity is cleared. The
+  [reaction](../../src/combat/nativeCarPedHit.ts) at `0x5992c0–0x5993c0`
+  projects the lever into the car's plane, applies a downward bias of 0.2
+  to the direction after measuring signed speed, and uses one quarter of
+  the projected lever. The host measures torque about the centre of mass.
 
-Known differences:
+Ordinary on-foot player contacts bypass construction of the generic
+`CEventVehicleCollision` at `0x5b012c–0x5b0134`. Its own response routine
+uses a separate speed check. The [host checks](../../tests/player-car-response.test.ts)
+cover a real blocking wall, glancing contact, opposing cars in one step,
+crouching, recoil, frozen movement and disabled bodies. The [numeric checks](../../tests/player-car-scan.test.ts)
+cover strict speed boundaries and compensation for the player's movement.
 
-- `m_bIsStuck` is approximated as a push the character controller could not
-  carry out.
-- The damage passes through the existing player damage scaling, so CJ loses 12
-  health rather than 30.
-- The look-at is an IK request and is not drawn.
+### Train contacts
+
+For a train the direct test at `0x4a47f0–0x4a4838` reads the signed normal
+recorded on the pedestrian. The velocity toward that normal must exceed
+10 m/s to double the incoming intensity. A separate fallen-pedestrian test
+uses squared speed above 0.0005 in native units. The on-foot scanner can
+also accept a slower impact. A pinned, standing player without physical
+support has a separate on-rail check at `0x5afb18–0x5afb78`.
+
+An accepted train hit uses 150 base damage, including a scanner hit.
+An unpinned CJ keeps the speed perpendicular to the train's direction,
+gains 30% of the train's velocity along it and loses vertical speed.
+A player pinned against a wall loses all velocity. The [train tests](../../tests/player-train-response.test.ts)
+check both directions, the exact boundary, a pinned player and a receding
+train. The [Chromium fixture](../../tests/browser/train-pedestrian-contact.spec.ts)
+uses the Freight model and its collision mesh on the original track.
+At 9 m/s it gives CJ one damage event and about 2.7 m/s along the rail.
+
+The browser approximates wall and unresolved movement flags with a blocked
+controller push. Pedestrians use capsules. Ground contact with a carriage
+roof is inferred from its normal. Exact support, animation and collision
+ordering can still differ from the Android implementation.
 
 ## Police on foot: weapon choice, nightstick and arrest
 
@@ -934,8 +1330,8 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
 - `CTaskSimplePlayerOnFoot` raises `CEventGunAimedAt` on the locked-on ped
   while the player's weapon fires instant hits.
 - `CEventGunAimedAt::AffectsPed` needs the ped alive and not already reacting.
-  The aimer must be inside the ped's seeing range, 15 units by default, and in
-  front of it. The ped must not be in the player's group or riding in a driven
+  The aimer must be in front and within the ped's [seeing range](VEHICLE_SCANS.md#sense-ranges).
+  That starts at 15 units for civilians, 40 for gang members and 30 for mission actors. The ped must not be in the player's group or riding in a driven
   vehicle. An affected cop reports `CRIME_AIM_GUN`.
 - `CEventHandler::ComputeGunAimedAtResponse`:
   - A fleeing ped keeps fleeing.
@@ -1042,13 +1438,18 @@ Known differences:
 
 ## Dragged out of a car and seeking a fallen suspect
 
-- The explicit drag-out task still uses `CTaskComplexCarSlowBeDraggedOut`:
-  `CAR_jackedLHS` plays
-  through the door, and `CTaskSimpleCarSetPedSlowDraggedOut` sets the player
-  out at the clip's end offset, on the ground. The fall-and-get-up that follows
-  is the window in which a cop can arrest, as on foot.
+- During a [slow pullout](NATIVE_ARREST_TASK.md#a-pullout-after-lock-refusal)
+  the victim keeps the seat through the left or right jacked clip. After
+  1.7 seconds the victim stays in place while the officer can still move
+  with the door. The exit task checks the landing and the living victim
+  starts GetUpAndStandStill directly. An arrest on foot requires a
+  separate SimpleFall.
+- [Coach and Rhino drivers and the first passenger at a shared bus door](NATIVE_ARREST_TASK.md#coach-rhino-and-bus)
+  can instead receive a normal LeaveCar task. They step out upright.
 - `CTaskComplexArrestPed::ControlSubTask` replaces the attack with
   `CTaskComplexSeekEntity` when the suspect is falling but out of reach. A cop
   now runs in to arrest a fallen suspect instead of shooting him.
-- A stopped unit's crew pulling a suspect off a bike still uses a browser
-  proximity timer. It is not the upright-car arrest task.
+- [Pulling a rider off a bike](NATIVE_ARREST_TASK.md#pulling-a-rider-off-a-bike)
+  uses the same approach and elbow animation for a foot officer, a patrol
+  crew member and an officer acting on a script order. The rider must
+  leave the seat and enter the fall before the arrest can succeed.

@@ -80,8 +80,15 @@ export const hasWeaponFlag=(info:Pick<NativeWeaponInfo,'flags'>,flag:number)=>(i
 export function nativeWeaponReloadMs(data:NativeWeaponData,info:NativeWeaponInfo){
  if(hasWeaponFlag(info,WEAPON_FLAG.reload))return hasWeaponFlag(info,WEAPON_FLAG.twinPistol)?2000:1000;
  if(hasWeaponFlag(info,WEAPON_FLAG.longReload))return 1000;
+ // Android 0x703554–5dc probes the two A markers before either B marker.
  const ao=nativeAimOffset(data,info);
- return Math.max(400,Math.max(ao?.reloadA??0,ao?.reloadB??0,ao?.crouchReloadA??0,ao?.crouchReloadB??0)+100);
+ if(ao){
+  if(ao.reloadA>300)return ao.reloadA+100;
+  if(ao.crouchReloadA>300)return ao.crouchReloadA+100;
+  if(ao.reloadB>300)return ao.reloadB+100;
+  if(ao.crouchReloadB>300)return ao.crouchReloadB+100;
+ }
+ return 400;
 }
 /** m_nAimOffsetIndex is set for anim groups python..spraycan. */
 export function nativeAimOffset(data:NativeWeaponData,info:NativeWeaponInfo){return info.animGroup?data.aim.get(info.animGroup):undefined;}

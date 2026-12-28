@@ -9,6 +9,7 @@ beforeAll(async()=>{await RAPIER.init();});
 const money=(slot:number,position:[number,number,number]):ScmPickup=>({id:`money:${slot}`,command:'CREATE_PICKUP',section:'INITIAL',offset:slot,modelId:1212,
  model:'money',dictionary:'money',type:3,category:'money',ammo:10,position});
 const at=(pickup:ScmPickup)=>({x:pickup.position[0],y:pickup.position[2],z:-pickup.position[1]});
+const pickupSlots=(pickups:WorldPickups)=>new Map((pickups as unknown as {states:{pickup:ScmPickup;slot:number}[]}).states.map(s=>[s.pickup.id,s.slot]));
 
 test('CPickups::Update streams a thirty-second of the slots and collects a sixth of them each game frame, visible ones only',()=>{
  const sim=new Simulation(),pickups=new WorldPickups(sim,new Scene(),'slices-test:',{weaponForModel:()=>undefined,giveWeapon:()=>false,wantedLevel:()=>0,setWantedLevel:()=>{},armour:()=>0,setArmour:()=>{}});
@@ -34,7 +35,7 @@ test('CPickups::Update streams a thirty-second of the slots and collects a sixth
 
 test('CPickups::GenerateNewOne takes the first free slot, a removed pickup\'s slot again, however many there are',()=>{
  const sim=new Simulation(),pickups=new WorldPickups(sim,new Scene(),'slices-generate:',{weaponForModel:()=>undefined,giveWeapon:()=>false,wantedLevel:()=>0,setWantedLevel:()=>{},armour:()=>0,setArmour:()=>{}});
- const slots=()=>new Map((pickups as unknown as {states:{pickup:ScmPickup;slot:number}[]}).states.map(s=>[s.pickup.id,s.slot]));
+ const slots=()=>pickupSlots(pickups);
  const made=(n:number)=>({...money(0,[0,0,0]),id:`made:${n}`,command:'GENERATED'});
  try{
   pickups.setPickups([money(0,[0,0,0]),money(1,[1,0,0]),money(2,[2,0,0])]);
@@ -45,6 +46,41 @@ test('CPickups::GenerateNewOne takes the first free slot, a removed pickup\'s sl
   expect([slots().get('made:600'),slots().get('made:601'),slots().get('made:602')]).toEqual([7,13,603]);
   // A new script's list starts the slots again.
   pickups.setPickups([money(0,[0,0,0])]);pickups.generate(made(700));expect(slots().get('made:700')).toBe(1);
+ }finally{pickups.dispose();sim.dispose();}
+});
+
+const jetpack=(id:string):ScmPickup=>({id,command:'GENERATED',section:'jetpack',offset:0,modelId:370,
+ model:'jetpack',dictionary:'jetpack',type:5,category:'jetpack',ammo:0,position:[10,0,1]});
+const supplies=(id:string):ScmPickup=>({id,command:'GENERATED',section:'gangwar',offset:0,modelId:1240,
+ model:'health',dictionary:'icons5',type:5,category:'health',ammo:0,position:[15,0,.75]});
+
+// Android DropJetPack (0x681a08) passes the reverse-search flag. The two
+// gang war callers (0x3f05c8, 0x3f1978) leave it clear for the same type.
+test('type 5 pickups reuse high slots for dropped jetpacks and low slots for gang war supplies',()=>{
+ const sim=new Simulation(),pickups=new WorldPickups(sim,new Scene(),'slices-order:',{weaponForModel:()=>undefined,giveWeapon:()=>false,wantedLevel:()=>0,setWantedLevel:()=>{},armour:()=>0,setArmour:()=>{}});
+ try{
+  pickups.generate(jetpack('pack1'));
+  pickups.generate(supplies('health1'));
+  pickups.generate(jetpack('pack2'));
+  pickups.generate(supplies('health2'));
+  expect(Object.fromEntries(pickupSlots(pickups))).toEqual({pack1:619,pack2:618,health1:0,health2:1});
+  pickups.removeGenerated('pack1');pickups.removeGenerated('health1');
+  pickups.generate(supplies('health3'));pickups.generate(jetpack('pack3'));
+  expect(Object.fromEntries(pickupSlots(pickups))).toEqual({pack3:619,pack2:618,health3:0,health2:1});
+ }finally{pickups.dispose();sim.dispose();}
+});
+
+test('generated jetpack and gang war pickups expire strictly after 120000 ms',()=>{
+ const sim=new Simulation(),pickups=new WorldPickups(sim,new Scene(),'slices-deadline:',{weaponForModel:()=>undefined,giveWeapon:()=>false,wantedLevel:()=>0,setWantedLevel:()=>{},armour:()=>0,setArmour:()=>{}});
+ try{
+  sim.player.position={x:0,y:0,z:0};
+  pickups.render(sim.player.position,0);
+  pickups.generate(jetpack('pack'));
+  pickups.generate(supplies('health'));
+  pickups.step(120);
+  expect(pickups.snapshot().active).toBe(2);
+  pickups.step(.001);
+  expect(pickups.snapshot().pickups).toBe(0);
  }finally{pickups.dispose();sim.dispose();}
 });
 

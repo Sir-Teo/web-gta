@@ -77,6 +77,8 @@ export function vehicleModSlot(place:{place:number;dummy:boolean}|undefined){
 }
 const CHASSIS_SLOTS:Readonly<Record<number,number>>={0:0,1:1,2:1,6:2,8:3,9:3,10:4,11:5,12:6,14:7,15:8,16:9,17:10};
 const DUMMY_SLOTS:Readonly<Record<number,number>>={1:11,2:12,12:14,13:15,19:13,20:16,21:16,22:16};
+/** MI_HYDRAULICS in veh_mods.ide and its GET_CURRENT_CAR_MOD slot. */
+export const HYDRAULICS_MODEL=1087,HYDRAULICS_SLOT=CHASSIS_SLOTS[0x10];
 /** CVehicleModelInfo::AssignRemapTxd (reversed): a texture dictionary named a vehicle model's name and digits is one of
  * its paintjobs (AddRemap), in the archive's order, four at most. */
 export function vehicleRemaps(archiveNames:Iterable<string>,vehicleModels:ReadonlySet<string>){

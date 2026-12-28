@@ -4,6 +4,7 @@ import {graduationState} from './flySkydive';
 import {test,finishScenario,recordScenario,scenarioTimeout} from './recordScenario';
 import type {ScmCheckpoint} from '../../src/engine/ScmCheckpoints';
 import type {WorldPlane} from '../../src/simulation/WorldPlane';
+import {ENTRY_RANGE} from '../../src/simulation/nativeCarChoice';
 
 type Aircraft=ReturnType<WorldPlane['snapshot']>;
 const progressKey='web-gta.progress.v1';
@@ -16,7 +17,7 @@ async function boardRustler(page:Page,complete=false){
    flightSchool:{bestScores:Array(10).fill(85),unlocked:12,selected:12,introduced:true,licenceNoticeShown:true},
    flightSchoolStory:{stage:5,hasStoryMarker:true}}));
  },progressKey);
- await page.goto('/?area=verdant-meadows');
+ await page.goto('/?area=verdant-meadows&touch='+(complete?'0':'1'));
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
  await page.waitForFunction(()=>{
   const g=(window as any).__game,s=g?.state(),m=g?.missionForProfiling();
@@ -30,29 +31,36 @@ async function boardRustler(page:Page,complete=false){
   g.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,x,y,z);
  });
  await enterRustler(page,complete);
+ expect((await flight(page)).plane?.health).toBe(complete?1000:2000);
 }
 
 async function enterRustler(page:Page,complete:boolean){
  await page.waitForFunction(()=>(window as any).__game.missionForProfiling().runtime.game.cutscene.running);
- if(!complete||!process.env.SWEEP_SCENARIO_DIR)await page.keyboard.press('Enter',{delay:150});
+ if(!complete)await page.getByRole('button',{name:'Skip',exact:true}).tap({timeout:12000});
+ else if(!process.env.SWEEP_SCENARIO_DIR)await page.keyboard.press('Enter',{delay:150});
  await page.waitForFunction(()=>{
   const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
   const plane=m.vehicles.entity(r.missionLocals.getInt32(125*4,true));
-  return plane?.modelId===476&&plane.grounded&&m.playerControl&&!r.game.cutscene.running&&g.state().player.grounded;
+  // The cutscene releases control briefly before DESERT6 places CJ at
+  // the hangar (+10088). Wait for the script's actual handoff.
+  const s=g.state();
+  return plane?.modelId===476&&plane.grounded&&m.playerControl&&!r.game.cutscene.running&&s.player.grounded&&
+   s.fadeAlpha===0&&Math.abs(s.player.position.x-331.991)<1&&Math.abs(s.player.position.z+2533.767)<1;
  },undefined,{timeout:scenarioTimeout(30000)});
  await page.evaluate(()=>{
   const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
   const {x,y,z}=m.vehicles.entity(r.missionLocals.getInt32(125*4,true)).body.translation();
-  const ground=g.groundAt(x+2.5,z,y+.5);
+  // Stand clear of the wing, beside the nose of the south-facing Rustler.
+  const ground=g.groundAt(x+3.5,z+3.5,y+.5);
   if(ground===null)throw new Error('The Rustler has no supporting ground.');
-  r.world.setPedCoordinatesNoOffset(1,x+2.5,-z,ground);
+  r.world.setPedCoordinates(1,x+3.5,-z-3.5,ground);
  });
- await page.waitForFunction(()=>{
+ await page.waitForFunction(range=>{
   const g=(window as any).__game,p=g.fleet()?.nearestPlane(true),s=g.state();
-  // The staged position can touch the wing. Use the aircraft's actual boarding check.
-  return p?.modelId===476&&p.distance()<3.5&&p.enterCheck()===''&&!s.terrainHold;
- });
- await page.keyboard.press('KeyF',{delay:130});
+  return p?.modelId===476&&p.distance()<range&&p.enterCheck()===''&&s.player.grounded&&!s.terrainHold;
+ },ENTRY_RANGE,{timeout:12000});
+ if(complete)await page.keyboard.press('KeyF',{delay:130});
+ else await page.locator('.touch-button.enter:visible').tap({timeout:10000});
  await page.waitForFunction(()=>{
   const g=(window as any).__game;
   return g.fleet()?.occupiedPlane?.modelId===476&&g.missionForProfiling().runtime.game.checkpoints.count===1;
@@ -86,26 +94,29 @@ const releaseRustler=(page:Page,speed:number)=>page.evaluate(speed=>{
  world.setVehicleForwardSpeed(id,speed);
 },speed);
 
-test('N.O.E. raises the pursuer landing gear when the radar fills',async({page})=>{
- test.setTimeout(120000);
- const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
- await boardRustler(page);
- expect((await flight(page)).visibility).toBe(0);
- await positionRustler(page,220,2502.31,145,90);
- await page.waitForFunction(()=>{
-  const m=(window as any).__game.missionForProfiling(),{missionLocals,globals}=m.runtime;
-  const jet=[126,127].map(i=>m.vehicles.entity(missionLocals.getInt32(i*4,true))).find(p=>p?.modelId===520&&p.gearUp);
-  return globals.getInt32(7497*4,true)===100&&jet;
- },undefined,{timeout:30000});
- const pursuit=await page.evaluate(()=>{
-  const m=(window as any).__game.missionForProfiling(),{missionLocals}=m.runtime;
-  const jet=[126,127].map(i=>m.vehicles.entity(missionLocals.getInt32(i*4,true))).find(p=>p?.modelId===520&&p.gearUp);
-  return {mission:jet?.planePilot?.mission,gearStatus:jet?.gearStatus,wheels:jet?.wheels.map((wheel:any)=>wheel.isEnabled()),failed:m.gaveUp};
+test.describe('Touch flight',()=>{
+ test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
+ test('N.O.E. raises the pursuer landing gear when the radar fills',async({page})=>{
+  test.setTimeout(120000);
+  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+  await boardRustler(page);
+  expect((await flight(page)).visibility).toBe(0);
+  await positionRustler(page,220,2502.31,145,90);
+  await page.waitForFunction(()=>{
+   const m=(window as any).__game.missionForProfiling(),{missionLocals,globals}=m.runtime;
+   const jet=[126,127].map(i=>m.vehicles.entity(missionLocals.getInt32(i*4,true))).find(p=>p?.modelId===520&&p.gearUp);
+   return globals.getInt32(7497*4,true)===100&&jet;
+  },undefined,{timeout:30000});
+  const pursuit=await page.evaluate(()=>{
+   const m=(window as any).__game.missionForProfiling(),{missionLocals}=m.runtime;
+   const jet=[126,127].map(i=>m.vehicles.entity(missionLocals.getInt32(i*4,true))).find(p=>p?.modelId===520&&p.gearUp);
+   return {mission:jet?.planePilot?.mission,gearStatus:jet?.gearStatus,wheels:jet?.wheels.map((wheel:any)=>wheel.isEnabled()),failed:m.gaveUp};
+  });
+  expect(pursuit).toMatchObject({mission:35,gearStatus:1,failed:[]});
+  expect(pursuit.wheels.length).toBeGreaterThan(0);
+  expect(pursuit.wheels).not.toContain(true);
+  expect(errors).toEqual([]);
  });
- expect(pursuit).toMatchObject({mission:35,gearStatus:1,failed:[]});
- expect(pursuit.wheels.length).toBeGreaterThan(0);
- expect(pursuit.wheels).not.toContain(true);
- expect(errors).toEqual([]);
 });
 
 const clamp=(value:number,min:number,max:number)=>Math.max(min,Math.min(max,value));

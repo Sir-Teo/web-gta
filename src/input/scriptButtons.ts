@@ -5,13 +5,23 @@
  * the button that presses it when it is one they show only on call. */
 import type {ScmIntroRectangles,ScmIntroText} from '../engine/ScmMessages';
 import type {ScmMenu} from '../engine/ScmMenus';
-import {BUTTON} from '../engine/ScmPads';
+import {BUTTON,type ScmPads} from '../engine/ScmPads';
 
-type Picker='race'|'school'|'direction';
+type Picker='race'|'school'|'direction'|'drivingDirection'|'results'|'casino';
+const READ_WINDOW_MS=500;
+const lessonButtons=[
+ ['MenuSelect',BUTTON.cross],['MenuBack',BUTTON.triangle],
+ ['MenuLeft',BUTTON.dpadLeft],['MenuRight',BUTTON.dpadRight],
+] as const;
 
-/** The circuit tests draw a left/right choice inside the school picker. */
-export function flightSchoolPicker(text:Pick<ScmIntroText,'count'|'lines'>):Picker{
- for(let i=0;i<text.count;i++)if(text.lines[i].key==='DES5_FH')return 'direction';
+/** Only count lines drawn on this frame. A course question overlays the
+ * lesson picker, and a new best can leave just Continue on the results. */
+export function schoolPicker(text:Pick<ScmIntroText,'count'|'lines'>):Picker{
+ for(let i=0;i<text.count;i++)switch(text.lines[i].key){
+  case 'DES5_FH':return 'direction';
+  case 'DS1_59':return 'drivingDirection';
+  case 'DS1_66':case 'BS_Z_5':case 'BOAT_76':return 'results';
+ }
  return 'school';
 }
 
@@ -37,8 +47,23 @@ export class ScriptButtonReads {
    recent.delete(button);
   }
  }
+ /** These reads already control dedicated widgets. They must not also
+  * offer Look back or Enter for another half second after the action. */
+ consumeWidgets(recent:Set<number>,pads:Pick<ScmPads,'sideMission'|'loadLoot'>){
+  if(pads.sideMission){this.at[BUTTON.rightShock]=-Infinity;recent.delete(BUTTON.rightShock);}
+  if(pads.loadLoot){this.at[BUTTON.triangle]=-Infinity;recent.delete(BUTTON.triangle);}
+ }
+ /** A preview can suspend on the next vehicle (BSKOOL +22098) and
+  * resume at WAIT without polling the menu. Keep a tap only while the
+  * same picker still offers it, until the first script pass that reads it. */
+ unreadSchoolTap(pads:ScmPads,down:(code:string)=>boolean,now:number){
+  if(this.picker!=='school')return;
+  for(const [code,button] of lessonButtons){
+   if(now-(this.at[button]??-Infinity)<READ_WINDOW_MS&&pads.reads(0,button)===this.counts[button]&&down(code))return code;
+  }
+ }
  /** The buttons read within `windowMs` of `now`, given each button's count so far. */
- update(reads:(button:number)=>number,now:number,windowMs=500):Set<number>{
+ update(reads:(button:number)=>number,now:number,windowMs=READ_WINDOW_MS):Set<number>{
   const recent=new Set<number>();
   for(let button=0;button<20;button++){
    const count=reads(button);
@@ -63,8 +88,12 @@ export class ScriptButtonReads {
 export function touchMenuActions(menu:Pick<ScmMenu,'interactive'|'type'>|undefined,read:ReadonlySet<number>,held:boolean,picker?:Picker):string[]{
  if(!menu){
   if(held&&picker==='direction')return ['MENU_LEFT','MENU_RIGHT'];
-  // DESERT5 pairs Android widgets 76/77/75/78 with left/right/back/start.
-  // Its result screen reads only triangle and cross (back and retry/continue).
+  // DSKOOL still reads Back at the direction question. Its arrows already
+  // match the displayed directions, unlike the flight school's circuits.
+  if(held&&picker==='drivingDirection')return ['MENU_LEFT','MENU_RIGHT','MENU_BACK'];
+  if(held&&picker==='results'&&read.has(BUTTON.cross))
+   return read.has(BUTTON.triangle)?['MENU_BACK','MENU_SELECT']:['MENU_SELECT'];
+  // All four schools pair Android widgets 76/77/75/78 with left/right/back/start.
   if(held&&picker==='school'&&read.has(BUTTON.cross)&&read.has(BUTTON.triangle)){
    const directions=read.has(BUTTON.dpadLeft)&&read.has(BUTTON.dpadRight);
    return [...(directions?['MENU_LEFT','MENU_RIGHT']:[]),'MENU_BACK','MENU_SELECT'];

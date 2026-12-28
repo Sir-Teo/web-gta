@@ -2,6 +2,7 @@ import {describe,expect,test} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {ScmThread,type ScmThreadHost,type ScmWorldCommands} from '../src/engine/ScmThread';
 import {ScmGameState} from '../src/engine/ScmGameState';
+import {scmOpcode} from '../src/engine/scmOpcodes';
 import {PICKUP_TYPE,readInitialPickups} from '../src/assets/scmPickups';
 import {readScmHeader,decodeScmInstructions} from '../src/assets/scm';
 
@@ -65,19 +66,67 @@ describe('the pickups a script places',()=>{
   expect(game.pickups.hasBeenCollected(handle)).toBe(false);
  });
 
- test('pickup coordinates write the native fallback for an unset or removed handle',()=>{
-  const game=new ScmGameState();
-  const handle=game.pickups.createPickup(321,PICKUP_TYPE.once,{x:1.19,y:-2.19,z:3.31});
-  const coords=(pickup:number)=>{
-   const {thread}=threadAt(Uint8Array.of(0x5b,0x06,3,0,0,3,1,0,3,2,0,3,3,0,0x4e,0),0,game);
-   thread.locals.setInt32(0,pickup,true);
+ test('SCM can still read a removed pickup until its slot is reused',()=>{
+  const game=new ScmGameState(),pool=game.pickups;
+  const op=(name:string)=>{const code=scmOpcode(name);return [code&255,code>>8];};
+  const query=(handle:number,remove=false)=>{
+   const {thread}=threadAt(Uint8Array.of(
+    ...(remove?[...op('REMOVE_PICKUP'),3,0,0]:[]),
+    ...op('DOES_PICKUP_EXIST'),3,0,0,
+    ...op('GET_PICKUP_COORDINATES'),3,0,0,3,1,0,3,2,0,3,3,0,0x4e,0,
+   ),0,game);
+   thread.locals.setInt32(0,handle,true);
    expect(thread.run(0)).toBe('terminated');
-   return [4,8,12].map(offset=>thread.locals.getFloat32(offset,true));
+   return {exists:thread.condition,coords:[4,8,12].map(offset=>thread.locals.getFloat32(offset,true))};
   };
-  expect(coords(handle)).toEqual([1.125,-2.125,3.25]);
-  expect(coords(0)).toEqual([0,0,-100]);
-  game.pickups.remove(handle);
-  expect(coords(handle)).toEqual([0,0,-100]);
+  const missing={exists:false,coords:[0,0,-100]},first={exists:true,coords:[1.125,-2.125,3.25]};
+  const handle=pool.createPickup(321,PICKUP_TYPE.once,{x:1.19,y:-2.19,z:3.31});
+  expect(handle).toBe(0x20000);
+  expect(query(0)).toEqual(missing);
+  expect(query(-1)).toEqual(missing);
+  expect(query(handle)).toEqual(first);
+  expect(query(handle,true)).toEqual(first);
+  expect(pool.exists(handle)).toBe(false);
+  expect(pool.at(handle)).toBeUndefined();
+  expect(pool.hasBeenCollected(handle)).toBe(false);
+  const next=pool.createPickup(322,PICKUP_TYPE.once,{x:4,y:5,z:6});
+  expect(next).toBe(0x30000);
+  expect(query(handle,true)).toEqual(missing);
+  expect(query(next)).toEqual({exists:true,coords:[4,5,6]});
+  // Collection frees the same slot. Its one-shot report remains readable
+  // after the coordinates and existence query switch to the next owner.
+  pool.collect(next);
+  expect(query(next)).toEqual({exists:true,coords:[4,5,6]});
+  expect(pool.createPickup(323,PICKUP_TYPE.once,{x:7,y:8,z:9})).toBe(0x40000);
+  expect(query(next)).toEqual(missing);
+  expect(pool.hasBeenCollected(next)).toBe(true);
+  expect(pool.hasBeenCollected(next)).toBe(false);
+ });
+
+ test.each([[0,PICKUP_TYPE.money],[1,PICKUP_TYPE.moneyDoesntDisappear],[2,PICKUP_TYPE.moneyDoesntDisappear]])(
+  'CRASH1 cash uses the persistence operand %i to select pickup type %i', (flag,type)=>{
+   const bytes=file(),block=readScmHeader(bytes).missions[22];
+   const site=decodeScmInstructions(bytes,block.start,block.end).find(i=>i.name==='CREATE_MONEY_PICKUP')!;
+   expect(site.offset).toBe(717851);
+   // CRASH1 uses a byte flag of 1 followed by a seven-byte local array reference.
+   expect(site.parameters[4]).toMatchObject({type:4,value:1});
+   bytes[site.end-8]=flag;
+   const {thread,game}=threadAt(bytes,site.offset);
+   runOne(thread);
+   const handle=thread.locals.getInt32(136*4,true);
+   expect(game.pickups.at(handle)).toMatchObject({type,ammo:500});
+  });
+
+ test.each([[-101,3.625],[-100,3.625],[-99,-99]])('CREATE_MONEY_PICKUP resolves a height of %i before placement',(z,height)=>{
+  const op=scmOpcode('CREATE_MONEY_PICKUP');
+  const {thread,game}=threadAt(Uint8Array.of(op&255,op>>8,3,0,0,3,1,0,3,2,0,4,50,4,0,3,3,0,0x4e,0),0);
+  const queries:number[][]=[];
+  thread.host!.world!.groundZForCoord=(x,y)=>{queries.push([x,y]);return 3.125;};
+  [12.25,-15.5,z].forEach((value,i)=>thread.locals.setFloat32(i*4,value,true));
+  expect(thread.run(0)).toBe('terminated');
+  expect(queries).toEqual(z<=-100?[[12.25,-15.5]]:[]);
+  const handle=thread.locals.getInt32(12,true);
+  expect(game.pickups.at(handle)?.position).toEqual({x:12.25,y:-15.5,z:height});
  });
 
  test('the money, protection and collectable forms carry their own type',()=>{
@@ -141,12 +190,14 @@ test('HEIST1 with a camera queries a zero collection report before the photograp
  expect(pool.hasBeenCollected(handles[0])).toBe(true);
 });
 
-test('area cleanup removes only temporary items, including pending handles at the boundary',()=>{
+test('area cleanup removes temporary pickups strictly inside the sphere and keeps both types at the boundary',()=>{
  const {pickups}=new ScmGameState();
  const at={x:10,y:-15,z:2};
- const cash=pickups.createMoneyPickup({...at,z:6},37);
+ const cash=pickups.createMoneyPickup({...at,z:5.875},37);
  const pending=pickups.createPickup('health',PICKUP_TYPE.onceTimeout,at);
  const keep=[
+  pickups.createMoneyPickup({...at,z:6},37),
+  pickups.createPickup('health',PICKUP_TYPE.onceTimeout,{...at,x:14}),
   pickups.createMoneyPickup({...at,z:6.125},15),
   ...[PICKUP_TYPE.moneyDoesntDisappear,PICKUP_TYPE.onceForMission,PICKUP_TYPE.onceTimeoutSlow,
    PICKUP_TYPE.onStreet,PICKUP_TYPE.once].map(type=>pickups.createPickup('health',type,at)),

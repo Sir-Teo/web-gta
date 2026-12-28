@@ -82,6 +82,9 @@ export class NativeBicycleRider {
  readonly state:OrdinaryBikeRiderState={lean:0,forward:0};
  driveByShotReady=false;
  decision?:BicycleRiderDecision;crank:number|null=null;
+ // CBmx::ProcessDrivingAnims requests both hands before the hop
+ // branch. The right hand can be released before associations fade.
+ rightHandOnBar=true;
  private hopping=false;
  constructor(private duration:(identifier:number)=>number){const base=newBicycleAssociation(194,duration(194));base.amount=1;this.associations=[base];}
  get baseTime(){return this.associations.find(a=>a.identifier===194)?.time??0;}
@@ -97,7 +100,16 @@ export class NativeBicycleRider {
    this.associations.splice(this.associations.indexOf(hop),1);
   }
   this.hopping=hopActive;this.crank=null;
-  if(!hopActive){const timeStep=f(dt*50),result=controlBmxRider(this.associations,this.state,{...input,driveBy:this.associations.some(a=>a.identifier>=202&&a.identifier<=204),timeStep,unclippedTimeStep:timeStep},this.duration,previousCrank);this.decision=result.decision;this.crank=result.crank;}
+  this.rightHandOnBar=true;
+  if(!hopActive){
+   const timeStep=f(dt*50),driveBy=this.associations.some(a=>a.identifier>=202&&a.identifier<=204);
+   const pushing=this.associations.some(a=>a.identifier===200);
+   const result=controlBmxRider(this.associations,this.state,{...input,driveBy,timeStep,unclippedTimeStep:timeStep},this.duration,previousCrank);
+   // Only the ordinary bike fallback checks pushes (0x6bcd64).
+   // CBmx also releases the shooting hand when pedalling (0x6bf60c).
+   this.rightHandOnBar=!(driveBy||result.fallback&&pushing);
+   this.decision=result.decision;this.crank=result.crank;
+  }
   stepBicycleAssociations(this.associations,dt);
   return this.decision;
  }

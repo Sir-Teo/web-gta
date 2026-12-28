@@ -14,6 +14,45 @@ test('a group holds eight, of which the last slot is the leader’s',()=>{
  expect(group.isMember(999)).toBe(false);
 });
 
+test('mission and street recruits fill the lowest free slot without moving later followers',()=>{
+ const group=new NativePedGroup(),street=new Set([0,2,5]);
+ group.setLeader(100);
+ expect(group.addFollower(200,street)).toBe(true);
+ expect(group.addFollower(300,street)).toBe(true);
+ expect(group.followerSlot(200)).toBe(1);
+ expect(group.followerSlot(300)).toBe(3);
+ expect(group.memberAt(0)).toBeUndefined();
+ expect(group.countFollowers()).toBe(2);
+ expect(group.removeMember(200)).toBe(true);
+ expect(group.followerSlot(200)).toBeUndefined();
+ expect(group.addFollower(400,street)).toBe(true);
+ expect(group.followerSlot(400)).toBe(1);
+ street.delete(0);
+ expect(group.addFollower(300,street)).toBe(false);
+ expect(group.followerSlot(300)).toBe(3);
+ expect(group.addFollower(500,street)).toBe(true);
+ expect(group.followerSlot(500)).toBe(0);
+ expect(group.isFollower(500)).toBe(true);
+ expect(group.all()).toEqual([500,400,300,100]);
+});
+
+test('a full mixed group never borrows the leader slot even while it is vacant',()=>{
+ const group=new NativePedGroup(),street=new Set([0,1,2,3,4,5,6]);
+ expect(group.addFollower(200,street)).toBe(false);
+ expect(group.followerSlot(200)).toBeUndefined();
+ expect(group.leader).toBeUndefined();
+ street.delete(6);
+ expect(group.addFollower(200,street)).toBe(true);
+ expect(group.followerSlot(200)).toBe(6);
+ expect(group.addFollower(300,street)).toBe(false);
+ group.setLeader(200);
+ expect(group.memberAt(LEADER_MEM_ID)).toBe(200);
+ expect(group.followerSlot(200)).toBeUndefined();
+ expect(group.addFollower(200,street)).toBe(false);
+ expect(group.addFollower(300,street)).toBe(true);
+ expect(group.followerSlot(300)).toBe(6);
+});
+
 test('a ped already in the group is not added twice, as a follower or as the leader',()=>{
  const group=new NativePedGroup();
  group.setLeader(100);group.addFollower(200);

@@ -1,8 +1,107 @@
 import {expect,test} from 'vitest';
 import {readFileSync} from 'node:fs';
-import {readWeaponData,nativeWeaponInfo,nativeWeaponReloadMs} from '../src/weapons/weaponData';
-import {stepNpcCommandBurst,stepNpcGun,npcBurstLength,npcBurstPause,npcShotEnd,shotgunPelletCount,shotgunPelletOffset,shotgunPelletFrame,type NpcGunState} from '../src/simulation/npcGun';
+import {CHEATS} from '../src/simulation/nativeCheats';
+import {readWeaponData,nativeWeaponInfo,nativeWeaponReloadMs,WEAPON_FLAG} from '../src/weapons/weaponData';
+import {stepNpcCommandBurst,stepNpcGun,stepMountedNpcGun,stepObstructedGun,npcBurstLength,npcBurstPause,npcShotEnd,shotgunPelletCount,shotgunPelletOffset,shotgunPelletFrame,type NpcGunState} from '../src/simulation/npcGun';
 const data=readWeaponData(readFileSync('public/play/world/files/data/weapon.dat','utf8'));
+test('UseGun crosses fire + 10 ms strictly and resets a repeated loop only after passing its end',()=>{
+ const info=nativeWeaponInfo(data,22)!,{start,end,fire}=info.loop;
+ const state:NpcGunState={time:0,rounds:17,reload:0,active:false};
+ const tick=(dt:number)=>stepNpcGun(state,info,1,dt,true);
+ expect(tick(fire)).toBe(false);
+ expect(tick(.01)).toBe(false);
+ expect(tick(.001)).toBe(true);
+ expect(tick(end-state.time)).toBe(false);
+ expect(state.time).toBe(end);
+ expect(tick(.02)).toBe(false);
+ expect(state.time).toBe(start);
+ expect(tick(.011)).toBe(true);
+ expect(state.rounds).toBe(15);
+});
+test('on-foot M4 markers are independent of the existing mounted cadence',()=>{
+ const info=nativeWeaponInfo(data,31)!;
+ const state:NpcGunState={time:0,rounds:50,reload:0,active:false},mounted={...state};
+ const feet:number[]=[],car:number[]=[];
+ for(let frame=1;frame<=30;frame++){
+  if(stepNpcGun(state,info,1,1/60,true))feet.push(frame);
+  if(stepMountedNpcGun(mounted,info,1,1/60,true))car.push(frame);
+ }
+ expect(feet).toEqual([15,22,29]);
+ expect(car).toEqual([15,21,28]);
+});
+test.each([
+ [22,0,31],[22,2,34],[24,0,60],[24,1,55],[32,0,22],[32,1,22],[32,2,22],
+] as const)('weapon %i skill %i restarts its fire clip when ducking on standing frame %i', (type,skill,frames)=>{
+ const info=nativeWeaponInfo(data,type,skill)!;
+ const state:NpcGunState={time:0,rounds:info.clip,reload:0,active:false};
+ const tick=(duck:boolean)=>stepNpcGun(state,info,1,1/60,true,{rate:40,random:()=>0},duck);
+ for(let i=0;i<frames;i++)tick(false);
+ // The standing animation is already beyond the crouched loop's end.
+ // Reusing that time would miss every future marker and wrap.
+ expect(state.time).toBeGreaterThan(info.loop2.end);
+ expect(state.time).toBeLessThan(info.loop.end);
+ const {rounds,burstLeft}=state;
+ const first=Math.floor((info.loop2.fire+.01)*60)+1;
+ for(let i=1;i<first;i++)expect(tick(true)).toBe(false);
+ expect(state).toMatchObject({rounds,burstLeft,active:true,reload:0});
+ expect(tick(true)).toBe(true);
+ expect(state).toMatchObject({rounds:rounds-1,burstLeft:burstLeft!-1,reload:0});
+});
+test('the continuous spray window is strictly inside loop start and end, independent of the fire marker',()=>{
+ const info=nativeWeaponInfo(data,41)!,{start,end,fire}=info.loop;
+ const state:NpcGunState={time:0,rounds:500,reload:0,active:false};
+ const sample=(time:number)=>{
+  state.time=time-1/32;state.frameClock=.01;
+  return stepNpcGun(state,info,1,1/32,true);
+ };
+ expect(sample(start)).toBe(false);
+ expect(sample((start+fire)/2)).toBe(true);
+ expect(sample(end)).toBe(false);
+});
+test.each([
+ [37,false,12],[38,false,12],[41,false,13],[41,true,12],[42,false,12],
+] as const)('on-foot weapon %i duck=%s has the same warmup and cadence at 30 and 60 Hz',(type,duck,first)=>{
+ const info=nativeWeaponInfo(data,type)!;
+ const expected=Array.from({length:61-first},(_,i)=>i+first).filter(frame=>type!==41||frame!==58);
+ for(const substeps of [1,2]){
+  const state:NpcGunState={time:0,rounds:500,reload:0,active:false};
+  const shots:number[]=[];
+  for(let i=1;i<=60*substeps;i++){
+   if(stepNpcGun(state,info,1,1/(30*substeps),true,{rate:100},duck))shots.push(i/substeps);
+   else expect(state.fireFlags).toBe(0);
+  }
+  expect(shots).toEqual(expected);
+  expect(state.rounds).toBe(500-shots.length);
+ }
+});
+test('a short NPC spray spends its requested count then waits for GunControl',()=>{
+ const info=nativeWeaponInfo(data,41)!;
+ const state:NpcGunState={time:0,rounds:500,reload:0,active:false,burstLeft:3};
+ const tick=()=>stepNpcGun(state,info,1,1/60,true,{rate:40,random:()=>0});
+ for(let i=1;i<=30;i++)expect(tick()).toBe(i===26||i===28||i===30);
+ expect(state).toMatchObject({rounds:497,active:false,burstLeft:0,pause:.937});
+ for(let i=0;i<50;i++)expect(tick()).toBe(false);
+ expect(state.rounds).toBe(497);
+});
+test('a partial game frame cannot precharge the next firing association',()=>{
+ const info=nativeWeaponInfo(data,38)!;
+ const state:NpcGunState={time:0,rounds:500,reload:0,active:false};
+ const tick=(engaged=true)=>stepNpcGun(state,info,1,1/60,engaged);
+ for(let i=1;i<=23;i++)expect(tick()).toBe(false);
+ expect(tick(false)).toBe(false);
+ for(let i=1;i<=23;i++)expect(tick()).toBe(false);
+ expect(tick()).toBe(true);
+});
+test.each([30,60])('all non-throw weapon.dat rows with ammunition reach UseGun markers at %i Hz',hz=>{
+ const rows=[...data.infos.values()].filter(i=>i.clip>0&&!(i.flags&WEAPON_FLAG.throw));
+ expect(rows).toHaveLength(44);
+ for(const info of rows)for(const duck of [false,true]){
+  const state:NpcGunState={time:0,rounds:info.clip,reload:0,active:false};
+  let shots=0;
+  for(let i=0;i<5*hz&&shots<2;i++)if(stepNpcGun(state,info,1,1/hz,true,undefined,duck))shots++;
+  expect(shots,`${info.name} skill=${info.skill} duck=${duck}`).toBe(2);
+ }
+});
 test('NPC shots cross native fire markers, consume magazines and pause for reload',()=>{
  const info=nativeWeaponInfo(data,22,3)!,state:NpcGunState={time:0,rounds:2,reload:0,active:false};
  const reload=nativeWeaponReloadMs(data,info)/1000;let shots=0,first=0;
@@ -11,8 +110,19 @@ test('NPC shots cross native fire markers, consume magazines and pause for reloa
  expect(state.rounds).toBe(0);expect(state.reload).toBe(reload);
  expect(stepNpcGun(state,info,reload,reload,true)).toBe(false);expect(state.rounds).toBe(info.clip);
 });
+test('an NPC firing with infinite ammo keeps the last round until the cheat ends',()=>{
+ const pistol=nativeWeaponInfo(data,22)!,state:NpcGunState={time:pistol.loop.fire,rounds:1,reload:0,active:true};
+ CHEATS.enable('infiniteAmmo');
+ try{
+  expect(stepNpcGun(state,pistol,1,.02,true)).toBe(true);
+  expect(state).toMatchObject({rounds:1,reload:0});
+ }finally{CHEATS.disable('infiniteAmmo');}
+ state.time=pistol.loop.fire;
+ expect(stepNpcGun(state,pistol,1,.02,true)).toBe(true);
+ expect(state).toMatchObject({rounds:0,reload:1});
+});
 test('an NPC camera reaches its flash marker without spending a round or starting a reload',()=>{
- const camera=nativeWeaponInfo(data,43)!,state:NpcGunState={time:camera.loop.fire-.01,rounds:1,reload:0,active:true};
+ const camera=nativeWeaponInfo(data,43)!,state:NpcGunState={time:camera.loop.fire,rounds:1,reload:0,active:true};
  expect(stepNpcGun(state,camera,1,.02,true)).toBe(true);
  expect(state.rounds).toBe(1);
  expect(state.reload).toBe(0);
@@ -43,12 +153,31 @@ test('ending FIREBURST during reload discards rounds that cannot be fired',()=>{
  for(let i=0;i<180;i++)stepNpcCommandBurst(state,command,info,1,1/60,true,false);
  expect(command.shotsLeft).toBe(0);expect(state.rounds).toBe(info.clip);
 });
+test('Android checks the minimum burst length with a separate draw from the one selecting the count',()=>{
+ const draws=[0,.99,.99,0,.99,0,.99,0];
+ const roll=()=>draws.shift()!;
+ expect(npcBurstLength(17,40,roll)).toBe(4);
+ expect(npcBurstLength(17,40,roll)).toBe(5);
+ expect(npcBurstLength(17,10,roll)).toBe(1); // First draw clamps, no second draw.
+ expect(draws).toHaveLength(3);
+ expect(npcBurstLength(17,10,roll)).toBe(1); // A zero counter still fires the first shot.
+ expect(npcBurstLength(1,30,roll)).toBe(1);
+ expect(npcBurstLength(17,100,roll)).toBe(17);
+ expect(draws).toEqual([0]);
+});
+test('the attack deadline truncates float32 milliseconds after scaling the full mobile random sample',()=>{
+ expect(npcBurstPause(false,40,()=>0)).toBe(.937);
+ expect(npcBurstPause(false,40,()=>.116)).toBe(1.009);
+ expect(npcBurstPause(false,30,()=>.354)).toBe(1.544);
+ expect(npcBurstPause(true,40,()=>0)).toBe(1.875);
+ expect(npcBurstPause(false,40,()=>0x7fffffff/0x80000000)).toBe(1.562);
+ expect(npcBurstPause(false,0,()=>.5)).toBe(0);
+});
 test('CTaskSimpleGunControl bursts: 4-5 rounds at the default rate 40, 3-4 for a city cop, paused in between',()=>{
  expect([npcBurstLength(17,40,()=>0),npcBurstLength(17,40,()=>.99)]).toEqual([5,4]);
  expect([npcBurstLength(17,30,()=>0),npcBurstLength(17,30,()=>.99)]).toEqual([4,3]);
  expect(npcBurstLength(2,40,()=>0)).toBe(2);expect(npcBurstLength(1,40,()=>.99)).toBe(1);expect(npcBurstLength(30,100,()=>.99)).toBe(30);
- // The pause scales with 1 / (rate × 0.04) around the attack period (2000 ms, iOS 0x100652e78), twice it for
- // projectiles.
+ // The pause scales with 1 / (rate × 0.04) around the attack period, twice it for projectiles.
  expect(npcBurstPause(false,40,()=>.5)).toBeCloseTo(1.25,6);expect(npcBurstPause(true,40,()=>.5)).toBeCloseTo(2.5,6);
  const state:NpcGunState={time:0,rounds:17,reload:0,active:false};let shots=0,paused=0;
  const info=nativeWeaponInfo(data,22,1)!;
@@ -76,6 +205,51 @@ test.each([1,5])('briefly losing a line after %i shots does not let the NPC skip
  for(let i=0;i<45;i++)expect(step(true)).toBe(false);
  for(let i=0;i<60&&state.rounds===17-shotCount;i++)step(true);
  expect(state.rounds).toBe(16-shotCount);
+});
+test('a blocked M4 samples one due burst and one cooldown while the shot is held',()=>{
+ const info=nativeWeaponInfo(data,31,1)!,state:NpcGunState={rounds:30,time:0,active:false,reload:0,pause:.125};
+ let draws=0;
+ const blocked=()=>stepObstructedGun(state,info,.125,40,()=>{draws++;return .5;});
+ expect(blocked()).toBe(false);
+ expect(draws).toBe(0);
+ expect(state.pause).toBe(0);
+ expect(blocked()).toBe(false);
+ expect(draws).toBe(2); // Length draws precede the obstruction test.
+ expect(blocked()).toBe(false);
+ expect(draws).toBe(3);
+ expect(state.pause).toBe(1.25);
+ for(let i=0;i<10;i++)expect(blocked()).toBe(false);
+ expect(draws).toBe(3);
+ expect(state).toMatchObject({active:false,rounds:30,time:0,pause:0,burstLeft:0});
+ expect(blocked()).toBe(false);
+ expect(draws).toBe(5);
+});
+test.each([false,true])('reopening after one blocked frame waits for a fresh burst, previously fired=%s',fired=>{
+ const info=nativeWeaponInfo(data,31,1)!;
+ const state:NpcGunState={rounds:15,time:info.loop.fire+.005,active:true,reload:0,burstLeft:3,burstFired:fired};
+ const unobstructed={...state};
+ let draws=0;
+ const burst={rate:40,random:()=>{draws++;return .5;}};
+ expect(stepNpcGun(unobstructed,info,1,.01,true,burst)).toBe(true);
+ expect(stepObstructedGun(state,info,.01,burst.rate,burst.random)).toBe(false);
+ expect(draws).toBe(0);
+ expect(state).toMatchObject({active:false,time:0,rounds:15,burstLeft:0,burstFired:false});
+ expect(stepNpcGun(state,info,1,.01,true,burst)).toBe(false);
+ expect(state.pause).toBe(1.25);
+ expect(draws).toBe(1);
+ for(let i=0;i<10;i++)expect(stepNpcGun(state,info,1,.125,true,burst)).toBe(false);
+ expect(state.rounds).toBe(15);
+ expect(stepNpcGun(state,info,1,info.loop.fire,true,burst)).toBe(false);
+ expect(draws).toBe(3);
+ expect(stepNpcGun(state,info,1,.011,true,burst)).toBe(true);
+ expect(state.rounds).toBe(14);
+});
+test('a blocked launcher uses the longer projectile cooldown without spending its last round',()=>{
+ const info=nativeWeaponInfo(data,35)!,state:NpcGunState={rounds:1,time:0,active:false,reload:0};
+ const blocked=()=>stepObstructedGun(state,info,1/30,40,()=>0);
+ expect(blocked()).toBe(false);
+ expect(blocked()).toBe(false);
+ expect(state).toMatchObject({active:false,rounds:1,reload:0,pause:1.875});
 });
 test('FireInstantHit sends an AI round to the weapon\'s range, its end moved by (100 - accuracy) over the weapon\'s',()=>{
  const pistol=nativeWeaponInfo(data,22,1)!,from={x:0,y:1,z:0};
@@ -114,25 +288,25 @@ test('SetUpPelletCol: eight pellets for the SPAS 12, fifteen for the other shotg
  expect([shotgunPelletCount(25),shotgunPelletCount(26),shotgunPelletCount(27)]).toEqual([15,15,8]);
  for(const r of [0,.25,.5,.999]){const o=shotgunPelletOffset(2,()=>r),d=Math.hypot(o.across,o.up);expect(d).toBeGreaterThanOrEqual(.4-1e-9);expect(d).toBeLessThanOrEqual(2+1e-9);}
 });
-test('crouched firing uses loop2 timing when weapon.dat sets WEAPON_FLAG.crouchFire',()=>{
- const base=nativeWeaponInfo(data,31,1)!;
- const info={...base,loop:{start:.2,end:.4,fire:.22},loop2:{start:.1,end:.7,fire:.55}};
+test('ducking selects the second timing even for a camera sharing its standing clip',()=>{
+ const info=nativeWeaponInfo(data,43)!;
+ expect(info.flags&WEAPON_FLAG.crouchFire).toBe(0);
  const stand:NpcGunState={time:0,rounds:50,reload:0,active:false},crouch:NpcGunState={time:0,rounds:50,reload:0,active:false};
  let standFire=-1,crouchFire=-1;
  for(let i=0;i<120&&(standFire<0||crouchFire<0);i++){
   if(standFire<0&&stepNpcGun(stand,info,1,1/60,true,undefined,false))standFire=(i+1)/60;
   if(crouchFire<0&&stepNpcGun(crouch,info,1,1/60,true,undefined,true))crouchFire=(i+1)/60;
  }
- expect(standFire).toBeCloseTo(.22,1);
- expect(crouchFire).toBeCloseTo(.55,1);
+ expect(standFire).toBe(23/60);
+ expect(crouchFire).toBe(31/60);
 });
 
 test('the last shot of a burst emptying the clip schedules only one pause',()=>{
  const pistol=nativeWeaponInfo(data,22,1)!;
- const state:NpcGunState={rounds:1,burstLeft:1,time:pistol.loop.fire-.005,active:true,reload:0};
+ const state:NpcGunState={rounds:1,burstLeft:1,time:pistol.loop.fire+.005,active:true,reload:0};
  let draws=0;
  expect(stepNpcGun(state,pistol,1,.01,true,{rate:30,random:()=>{draws++;return .5;}})).toBe(true);
  expect(draws).toBe(1);
  expect(state).toMatchObject({rounds:0,reload:1,burstLeft:0,burstFired:false,active:false});
- expect(state.pause).toBeCloseTo(2/1.2);
+ expect(state.pause).toBe(1.666);
 });

@@ -8,7 +8,7 @@ test.beforeEach(async({page})=>{
 });
 
 for(const [model,seat] of [[481,'driver'],[492,'passenger']] as const)
- test(`scripts test the motion of the entire vehicle for a ${model} ${seat} and companion`,async({page})=>{
+ test(`speed changes leave the last physical travel intact for a ${model} ${seat} and companion`,async({page})=>{
   const car=await page.evaluate(model=>(window as any).__game.missionForProfiling().vehicles.create(model,{x:2483,y:-1682,z:16},35),model);
   await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),car);
   // BMX riders each have their own bike. In the car they share a body.
@@ -17,10 +17,16 @@ for(const [model,seat] of [[481,'driver'],[492,'passenger']] as const)
   await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),other);
   const rider=await page.evaluate(h=>(window as any).__game.missionForProfiling().peds.createInCar(4,'MALE01',h,'driver'),other);
   await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),rider);
-  const rows=await page.evaluate(({car,seat,rider,other})=>{
+  const rows=await page.evaluate(async({car,seat,rider,other})=>{
    const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,body=m.vehicles.entity(car).car.body;
    if(seat==='driver')w.warpPedIntoCar(1,car);
    else w.warpPedIntoCarAsPassenger(1,car,0);
+   // Start with a complete stationary collision pass on both vehicles.
+   const vehicles=new Set([car,other]);
+   for(const id of vehicles)w.freezeVehiclePosition(id,true);
+   const first=g.gameFrame();
+   while(g.gameFrame()<first+2)await new Promise(requestAnimationFrame);
+   for(const id of vehicles)w.freezeVehiclePosition(id,false);
    return [[0,0,0],[.5,0,0],[.51,0,0],[0,2,0],[3,4,0]].map(([x,y,z])=>{
     body.setLinvel({x,y,z},true);
     if(other!==car)m.vehicles.entity(other).car.body.setLinvel({x,y,z},true);
@@ -29,8 +35,7 @@ for(const [model,seat] of [[481,'driver'],[492,'passenger']] as const)
    });
   },{car,seat,rider,other});
   for(const [i,speed] of [0,.5,.51,2,5].entries()){
-   const stopped=speed<=.5;
-   expect(rows[i]).toMatchObject({vehicle:stopped,player:stopped,rider:stopped,otherVehicle:other,mounted:car});
+   expect(rows[i]).toMatchObject({vehicle:true,player:true,rider:true,otherVehicle:other,mounted:car});
    expect(rows[i].speed).toBeCloseTo(speed,5);
    expect(rows[i].riderSpeed).toBeCloseTo(speed,5);
   }

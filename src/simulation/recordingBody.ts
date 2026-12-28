@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import type {CarRecordingMatrix,CarRecordingVehicle} from '../engine/carRecordingPlayback';
-import {setFrozenVehiclePlaybackMode,setScriptVehicleAngularVelocity,setScriptVehicleLinearVelocity} from './nativeFrozenVehicle';
+import {isDirectPlayback,setPositionedPlaybackMode,setScriptVehicleAngularVelocity,setScriptVehicleLinearVelocity} from './nativeFrozenVehicle';
 /* A vehicle body as CVehicleRecording sees it. Native is x east, y north, z up; the renderer is (x, z, -y). A vehicle
  * body's front is its local -z, its right local +x and its up local +y, so the native rows are right-handed
  * (up = right x forward), as CMatrix's are.
@@ -41,23 +41,28 @@ export interface RecordedVehicle {
  readonly body:RAPIER.RigidBody;
  readonly wrecked?:boolean;
  readonly frozen?:boolean;
+ fixedPedCollision?:boolean;
  /** m_fSteerAngle, m_GasPedal, m_BrakePedal and bIsHandbrakeOn as the recording sets them; undefined gives the car
   * back to its own controls. */
  recordingControls?:{steerAngle:number;gas:number;brake:number;handbrake:boolean};
  /** m_autoPilot.m_vehicleRecordingId. */
  recordingSlot:number;
+ scriptStatus?:number;
 }
-/** Direct playback advances a kinematic body independently of the player's vehicle physics range. */
+/** CWorld::Process applies direct recording poses after collision (4cd1d4), even under a physical hold.
+ * AI playback also owns a slot, but keeps ordinary physics and distance checks. */
 export function usesRecordingMotion(body:RAPIER.RigidBody,slot:number){
- return slot>=0&&body.bodyType()===RAPIER.RigidBodyType.KinematicVelocityBased;
+ return slot>=0&&isDirectPlayback(body);
 }
-const recordingAdapters=new WeakMap<RecordedVehicle,{releasedType:RAPIER.RigidBodyType;vehicle:CarRecordingVehicle}>();
+type CollisionCheck=(vehicle:RecordedVehicle)=>void;
+const recordingAdapters=new WeakMap<RecordedVehicle,{releasedType:RAPIER.RigidBodyType;check?:CollisionCheck;vehicle:CarRecordingVehicle}>();
 /** CVehicle's members, as CVehicleRecording reads and writes them. Move speeds are native units per 50 fps frame. */
-export function recordingVehicle(v:RecordedVehicle,releasedType=RAPIER.RigidBodyType.Dynamic):CarRecordingVehicle{
+export function recordingVehicle(v:RecordedVehicle,releasedType=RAPIER.RigidBodyType.Dynamic,check?:CollisionCheck):CarRecordingVehicle{
  const cached=recordingAdapters.get(v);
- if(cached?.releasedType===releasedType)return cached.vehicle;
+ if(cached?.releasedType===releasedType&&cached.check===check)return cached.vehicle;
  const controls=()=>v.recordingControls??={steerAngle:0,gas:0,brake:0,handbrake:false};
  const vehicle:CarRecordingVehicle={
+  processControlCollisionCheck:check?()=>check(v):undefined,
   getMatrix:()=>nativeMatrixOf(v.body.rotation(),v.body.translation()),
   setMatrix:matrix=>{v.body.setTranslation(toBrowser(matrix.position),true);v.body.setRotation(rotationFromNativeRows(matrix.right,matrix.forward),true);},
   getMoveSpeed:()=>{const s=toNative(v.body.linvel());return [s[0]/50,s[1]/50,s[2]/50];},
@@ -75,8 +80,10 @@ export function recordingVehicle(v:RecordedVehicle,releasedType=RAPIER.RigidBody
   setBrakePedal:power=>{controls().brake=power;},
   setHandbrake:on=>{controls().handbrake=on;},
   get renderScorched(){return !!v.wrecked;},
+  // CVehicleRecording::StartPlaybackRecordedCar (40880c) clears bit 3.
+  setCollidable:on=>{if(v.fixedPedCollision!==undefined)v.fixedPedCollision=on;},
   setDisableCollisionForce:on=>{
-   if(setFrozenVehiclePlaybackMode(v.body,on,releasedType)){if(!on)v.recordingControls=undefined;return;}
+   if(setPositionedPlaybackMode(v.body,on,releasedType)){if(!on)v.recordingControls=undefined;return;}
    const kinematic=v.body.bodyType()===RAPIER.RigidBodyType.KinematicVelocityBased;
    if(on&&!kinematic)v.body.setBodyType(RAPIER.RigidBodyType.KinematicVelocityBased,true);
    else if(!on&&kinematic){
@@ -87,7 +94,10 @@ export function recordingVehicle(v:RecordedVehicle,releasedType=RAPIER.RigidBody
    }
   },
   setRecordingId:slot=>{v.recordingSlot=slot;if(slot<0)v.recordingControls=undefined;},
+  // ChangeCarPlaybackToUseAI writes 3 after restoring collision (4095d4–e0).
+  // Starting playback in AI mode only assigns mission 34 (408774).
+  setStatusPhysics:()=>{v.scriptStatus=3;},
  };
- recordingAdapters.set(v,{releasedType,vehicle});
+ recordingAdapters.set(v,{releasedType,vehicle,check});
  return vehicle;
 }

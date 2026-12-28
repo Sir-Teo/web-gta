@@ -18,14 +18,16 @@ export class AircraftBailout {
   if(this.leaving(aircraft))return;
   this.task={aircraft,passengerSeat:aircraft.playerPassengerSeat,startedMs:nowMs};
  }
+ /** A warp or immediate task flush can replace this task without changing seats. */
+ cancel(){this.task=undefined;}
  /** Advance after script queries, using simulation time. A forced removal,
   * seat change or player death cancels the old exit instead of ejecting a new rider. */
  step(vehicle:unknown,nowMs:number,interrupted:boolean){
   const t=this.task;if(!t)return;
-  if(interrupted||!this.leaving(vehicle)||nowMs<t.startedMs){this.task=undefined;return;}
+  if(interrupted||!this.leaving(vehicle)||nowMs<t.startedMs){this.cancel();return;}
   if(nowMs-t.startedMs<=(t.aircraft.helicopter?70:150))return;
-  this.task=undefined;
-  t.aircraft.exitAir();
+  this.cancel();
+  t.aircraft.exitAir('jump');
   return t.aircraft;
  }
 }

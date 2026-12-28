@@ -1,4 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
+import {scannerDistanceSquared} from './nativePedScanner';
 
 type Point={x:number;y:number;z:number};
 export interface HeardGunshot {
@@ -19,22 +20,25 @@ export function gunshotSenseRange(mission:boolean,override:number,fovRange:numbe
 /** Native entity-origin distance and inclusive radius, in native x/y/z order. The executable rejects only `>`;
  * unordered float comparisons therefore pass as well. */
 export function gunshotWithinRange(from:{x:number;y:number;z:number},to:{x:number;y:number;z:number},range:number){
- const f=Math.fround,dx=f(f(from.x)-f(to.x)),dy=f(f(from.y)-f(to.y)),dz=f(f(from.z)-f(to.z)),sq=f(f(f(dx*dx)+f(dy*dy))+f(dz*dz)),r=f(range);
- return !(sq>f(r*r));
+ // Android 0x4e48ac–4950 uses the same two fused multiplies as the entity scanner.
+ const r=Math.fround(range);
+ return !(scannerDistanceSquared(from,to)>Math.fround(r*r));
 }
 
-/** CEventGunShotWhizzedBy::AffectsPed uses a squared componentwise product, not a dot product. */
+/** Android CEventGunShotWhizzedBy::AffectsPed (0x4ed738–0x4ed7f0) projects onto the
+ * forward ray in 3D, then measures only the horizontal miss. Inputs use native axes. */
 export function gunshotWhizzedBy(start:Point,end:Point,ped:Point){
  const f=Math.fround;
  const x=f(f(end.x)-f(start.x)),y=f(f(end.y)-f(start.y)),z=f(f(end.z)-f(start.z));
- const lengthSquared=f(f(f(x*x)+f(y*y))+f(z*z));
+ // CVector::Normalise and the dot product both accumulate Y, X, Z, using fused multiply-adds.
+ const lengthSquared=f(z*z+f(x*x+f(y*y)));
  const scale=lengthSquared<=0?1:f(1/f(Math.sqrt(lengthSquared)));
  const dx=lengthSquared<=0?1:f(x*scale),dy=f(y*scale),dz=f(z*scale);
- const px=f(f(f(ped.x)-f(start.x))*dx),py=f(f(f(ped.y)-f(start.y))*dy),pz=f(f(f(ped.z)-f(start.z))*dz);
- const along=f(f(f(px*px)+f(py*py))+f(pz*pz));
+ const px=f(f(ped.x)-f(start.x)),py=f(f(ped.y)-f(start.y)),pz=f(f(ped.z)-f(start.z));
+ const along=f(pz*dz+f(px*dx+f(py*dy)));
  if(!(along>0))return false;
  const missX=f(f(ped.x)-f(f(dx*along)+f(start.x))),missY=f(f(ped.y)-f(f(dy*along)+f(start.y)));
- return f(f(missX*missX)+f(missY*missY))<4;
+ return f(missX*missX+f(missY*missY))<4;
 }
 
 /** Silenced fire requires a forward-facing listener and an unobstructed muzzle in renderer coordinates. */

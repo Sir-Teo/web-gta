@@ -62,7 +62,8 @@ export function ropeHookModel(type:number){
 /** The crane arms CObject::ProcessControlLogic registers a rope for, by model name. */
 export const CRANE_ARM_MODELS={magno:'MAGNOCRANE_03',trolley:'TWRCRANE_M_02',quarry:'QUARRY_CRANEARM'} as const;
 /** The objects each crane's hook takes (MI_OBJECTFORMAGNOCRANE1-5, MI_OBJECTFORBUILDINGSITECRANE1, the quarry's rocks and
- * MI_DEAD_TIED_COP, the RC magnet's MI_WONG_DISH; its other three ids are never given models on iOS). */
+ * MI_DEAD_TIED_COP, the RC magnet's MI_WONG_DISH. Android MatchAllModelStrings also leaves the three other
+ * RC entries (MI_KMB_ROCK, MI_KMB_PLANK, MI_KMB_BOMB) unassigned. */
 const PICKUP_OBJECTS:Readonly<Record<number,readonly string[]>>={
  [ROPE_CRANE_MAGNO]:['KMB_CONTAINER_RED','KMB_CONTAINER_YEL','KMB_CONTAINER_BLUE','BARREL4','KMB_CONTAINER_OPEN'],
  [ROPE_CRANE_TROLLEY]:['BLOCKPALLET'],
@@ -113,12 +114,14 @@ export function forceUpVector(m:RopeMatrix,up:Vec3):RopeMatrix{
 
 /** CRopes::RegisterRope (iOS 0x10025f220). A rope already there takes the new top: it and the `wound` nodes after it
  * are put at it at rest, and the rope counts as registered this frame. Otherwise the first free one of the eight is
- * made, its nodes hanging straight down from the top (the cranes) or laid out along x (the rest, which drop into
+ * made, its nodes hanging straight down from the top (the cranes) or folded along x (the rest, which drop into
  * place), its height 0.9 under a vehicle and 0.5 under anything else. Nothing when all eight are taken. The caller
  * then gives a rope without a hook its hook (CreateHookObjectForRope). */
 export function registerRope<E>(ropes:(Rope<E>|undefined)[],id:number,type:number,top:Vec3,expires:boolean,wound:number,
  groundClamp:boolean,holder:E|undefined,holderIsVehicle:boolean,expireMs:number,now:number):Rope<E>|undefined{
- const existing=ropes.find(r=>r&&r.type&&r.id===id);
+ // Native crane IDs are pointers. Browser object handles can coincide with a
+ // script SWAT ID (100..355), so keep these two sets of IDs distinct.
+ const existing=ropes.find(r=>r&&r.type&&r.id===id&&(r.type===ROPE_SWAT)===(type===ROPE_SWAT));
  if(existing){
   existing.registered=true;existing.wound=wound;
   for(let i=0;i<=wound&&i<ROPE_SEGMENTS;i++){existing.segments[i]={...top};existing.speeds[i]=zero();}
@@ -126,17 +129,26 @@ export function registerRope<E>(ropes:(Rope<E>|undefined)[],id:number,type:numbe
  }
  let slot=-1;for(let i=0;i<MAX_ROPES;i++)if(!ropes[i]?.type){slot=i;break;}
  if(slot<0)return undefined;
- const length=ropeLength(type),spacing=length/31,segments=[{...top}],speeds=[zero()];
+ const length=ropeLength(type),spacing=Math.fround(length/31),segments=[{...top}],speeds=[zero()];
  const hangs=type>=ROPE_CRANE_MAGNO&&type<=ROPE_CRANE_TROLLEY;
  for(let i=1;i<ROPE_SEGMENTS;i++){
   const prev=segments[i-1];
-  segments.push(hangs?{x:prev.x,y:prev.y,z:prev.z-spacing}:{x:i===1?prev.x+spacing:prev.x-spacing,y:prev.y,z:prev.z});
+  // Android 0x4b9a20–88 tests the node index's low bit on every iteration.
+  segments.push(hangs?{x:prev.x,y:prev.y,z:prev.z-spacing}:{x:prev.x+(i&1?spacing:-spacing),y:prev.y,z:prev.z});
   speeds.push(zero());
  }
  const rope:Rope<E>={id,type,segments,speeds,groundZ:0,length,spacing,height:holderIsVehicle?ROPE_HEIGHT_VEHICLE:ROPE_HEIGHT_OBJECT,
   holder,expires:expires?now+expireMs:0,wound,pickupDelay:0,registered:true,groundClamp};
  ropes[slot]=rope;
  return rope;
+}
+
+/** CRopes::FindCoorsAlongRope (Android 0x4ba0e0–0x4ba158) interpolates between
+ * neighboring nodes in native coordinates. The upper clamp keeps node 31 in bounds. */
+export function ropePoint(rope:Pick<Rope<unknown>,'segments'>,share:number):Vec3{
+ const along=Math.fround(Math.fround(Math.max(0,Math.min(.999,share)))*31);
+ const i=Math.trunc(along),t=along-i,a=rope.segments[i],b=rope.segments[i+1];
+ return {x:(1-t)*a.x+t*b.x,y:(1-t)*a.y+t*b.y,z:(1-t)*a.z+t*b.z};
 }
 
 /** CObject::ProcessControlLogic's rope for a crane arm (reversed): the nodes wound up are the height's share of 32,
@@ -263,20 +275,20 @@ export function blendLoadMatrix(m:RopeMatrix,up:Vec3):RopeMatrix{
 /** What a hook may take, as CRope::Update's scan reads it. `top` is the bounds' top in the body's own axes. */
 export interface RopeCandidate<E> {
  entity:E;kind:'vehicle'|'ped'|'object';model:number|string;position:Vec3;matrix:RopeMatrix;top:number;
- /** Vehicles: the subtype (0 automobile, 1 monster truck, 9 bike), a rider on a bike, bWinchCanPickMeUp, scorched. */
- vehicleType?:number;ridden?:boolean;winchCanPickUp?:boolean;scorched?:boolean;
- /** Peds: dead or in a vehicle. */
- dead?:boolean;inVehicle?:boolean;
+ /** Vehicles: subtype (0 car, 1 monster truck, 9 motorcycle), a driver on a bike, and the vehicle's own
+  * two-bit winch type from CVehicle::InitWinch (Android 0x6e5ad4). */
+ vehicleType?:number;ridden?:boolean;winchType?:number;winchCanPickUp?:boolean;scorched?:boolean;
+ /** Peds: PEDSTATE_DEAD, seated or player-controlled. */
+ pedType?:number;dead?:boolean;inVehicle?:boolean;player?:boolean;
  /** Objects: objectFlags.bCanBeAttachedToMagnet (on unless WINCH_CAN_PICK_OBJECT_UP takes it off), hanging from
   * something. */
  magnetic?:boolean;attached?:boolean;
 }
 const VEHICLE_AUTOMOBILE=0,VEHICLE_MTRUCK=1,VEHICLE_BIKE=9;
-/** CRope::Update's pickup scan from the hook point (iOS 0x10025e2c8 on): the vehicles for the dock, quarry and
- * Leviathan's magnets (cars, unridden bikes, the Vortex and the Dinghy, a script having let the winch take them; only
- * the RC Tiger for the RC magnet), the peds for the harness, and the objects each crane takes, whose bounds' top is
- * within 2.5 of the hook. A container is taken by its uppermost face, and `turns` says how many quarter turns about its
- * forward axis bring that face up. The vehicles are scanned first, then the peds, then the objects. */
+/** Android CRope::Update (0x4b86fc–0x4b8fd4). Candidates arrive in descending pool order. Take the first
+ * eligible vehicle before checking objects. Both probe the COL top within 2.5 m of node 31. A container uses
+ * its uppermost face and `turns` quarter turns about its forward axis bring that face up. The harness instead
+ * probes the ped origin, then places the hook at the COL top. */
 export function findRopePickup<E>(type:number,hook:Vec3,candidates:readonly RopeCandidate<E>[]):{candidate:RopeCandidate<E>;point:Vec3;turns:number}|undefined{
  const vehicles=type===ROPE_CRANE_MAGNET1||type===ROPE_CRANE_MAGNO||type===ROPE_QUARRY_CRANE_ARM||type===ROPE_MAGNET;
  const objects=PICKUP_OBJECTS[type];
@@ -285,12 +297,12 @@ export function findRopePickup<E>(type:number,hook:Vec3,candidates:readonly Rope
   if(c.kind!=='vehicle')continue;
   const t=c.vehicleType??VEHICLE_AUTOMOBILE;
   const kind=t===VEHICLE_AUTOMOBILE||t===VEHICLE_MTRUCK||t===VEHICLE_BIKE&&!c.ridden||c.model===MODEL_VORTEX||c.model===MODEL_DINGHY;
-  if(!kind||c.scorched||!c.winchCanPickUp||type===ROPE_MAGNET&&c.model!==MODEL_RCTIGER)continue;
+  if(!kind||c.scorched||!c.winchCanPickUp||c.winchType||type===ROPE_MAGNET&&c.model!==MODEL_RCTIGER)continue;
   const point=pointAbove(c.position,c.matrix,c.top);
   if(near(point))return {candidate:c,point,turns:0};
  }
  if(type===ROPE_CRANE_HARNESS)for(const c of candidates){
-  if(c.kind!=='ped'||c.dead||c.inVehicle)continue;
+  if(c.kind!=='ped'||c.dead||c.player||c.inVehicle)continue;
   if(near(c.position))return {candidate:c,point:pointAbove(c.position,c.matrix,c.top),turns:0};
  }
  if(objects)for(const c of candidates){

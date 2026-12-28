@@ -25,6 +25,24 @@ test('independent entry/exit poses keep drawing, and seated render ownership cle
  withHiddenVehicle(vehicle,()=>expect(character.root.visible).toBe(false));
  character.update(sim,1);withHiddenVehicle(vehicle,()=>expect(character.root.visible).toBe(true));
 });
+test('a pickup starting on the same step as a walk stop blends from the walking pose',()=>{
+ setup();
+ character.step(.7,controls,sim);
+ character.update(sim,1);
+ const tip=character.root.getObjectByName('Tip')!;
+ const walk=tip.matrix.clone();
+ character.installVehicleClips({pickup:source().clip});
+ character.step(1/60,{...controls,y:0},sim);
+ // No on-foot render between the action change and the first vehicle pose.
+ const sample=(blend:number)=>character.updateVehicle({position:sim.player.position},{clip:'pickup',seconds:0,blend});
+ sample(0);
+ expect(tip.matrix.elements).toEqual(walk.elements);
+ sample(.5);
+ const halfway=tip.matrix.clone();
+ sample(1);
+ expect(halfway.equals(walk)).toBe(false);
+ expect(halfway.equals(tip.matrix)).toBe(false);
+});
 test('the script-owned animation advances and poses a seated character',()=>{
  setup();
  const vehicle=new Object3D(),frame={vehicle,local:{x:0,y:0,z:0}},clip=source().clip,pose={clip:'seat',seconds:0};
@@ -599,4 +617,27 @@ test('script animation flags extract Y first, then X, respecting speed, pause an
  character.playReaction(name);
  expect(character.scriptedReactionMotion(.5)).toBeUndefined();
  expect(character.scriptedReactionMotion(.5,['y'])).toEqual({x:0,y:1.5});
+});
+
+test('the throw windup blends for 1/16 s and both release clips reach full weight in one tick',()=>{
+ setup();
+ const clip=source().clip,tip=character.root.getObjectByName('Tip')!;
+ const track=clip.tracks[1];
+ track.translations=new Float32Array(track.times.length*3);
+ for(let i=0;i<track.times.length;i++)track.translations[i*3]=4;
+ character.installReactions({weapon_start_throw:clip,weapon_throw:clip,weapon_throwu:clip});
+ character.update(sim,1);
+ const start=tip.matrix.elements[12];
+ character.playReaction('weapon_start_throw');
+ character.update(sim,1);expect(tip.matrix.elements[12]).toBeCloseTo(start);
+ character.stepReaction(1/32);character.update(sim,1);
+ const half=tip.matrix.elements[12];
+ character.stepReaction(1/32);character.update(sim,1);
+ const full=tip.matrix.elements[12];
+ expect(full).not.toBeCloseTo(start);
+ expect(half).toBeCloseTo((start+full)/2);
+ for(const name of ['weapon_throw','weapon_throwu']){
+  character.playReaction(name);character.stepReaction(1/60);character.update(sim,1);
+  expect(tip.matrix.elements[12]).toBeCloseTo(full);
+ }
 });

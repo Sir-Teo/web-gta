@@ -12,7 +12,8 @@ leaves this opcode unimplemented.
 
 The mission adapter now uses the same player selection path as
 [SET_CURRENT_CHAR_WEAPON](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/script2.cpp#L609-L631).
-It adds the weapon immediately and defers a driver's selection until exit.
+It adds the weapon immediately. While CJ drives or rides as a passenger,
+the game records the chosen slot and keeps the active weapon in hand.
 Shopping and world pickups keep their own selection rules.
 
 The [vehicle entry and exit routines](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Peds/Ped.cpp#L3338-L3405)
@@ -21,20 +22,27 @@ save the earlier weapon only when the player has a usable drive-by gun.
 and Android agree on when to restore the saved weapon. On Android the
 entry routine stores the weapon at 0x58e02c. The exit routine checks
 the saved value at 0x58e100, selects at 0x58e14c and clears it at
-0x58e154.
+0x58e154. The passenger and driver entry paths call the same routine
+at 0x646624 and 0x646e84. The saved slot takes precedence over a later
+script choice, even if a different weapon now occupies the slot.
+GetOut restores the selection at clip start (0x64728c). A jumping
+occupant keeps the drive-by weapon until set-out (0x647948).
+A warp or immediate task clear also runs SetPedOut, which calls the
+restore routine at 0x646998 on both the driver and passenger paths.
 
 | Player transition | Expected result with a newly issued satchel |
 | --- | --- |
 | Armed on foot | The satchel is selected and the earlier gun stays in inventory. |
-| Enter, receive and warp out in one tick | The satchel is selected after the warp. |
-| Driving with an SMG, then warped out | The SMG stays active during the ride. The deferred choice takes effect on foot. |
+| Enter with a loaded SMG and a pistol selected, receive and warp out in one tick | The pistol returns. The satchel stays in inventory. |
+| Driving with an SMG, then warped out | The SMG stays active during the ride. The saved weapon returns at set-out. |
 | Normal exit after the SMG replaced a pistol | The pistol returns. |
 | Normal exit without a drive-by weapon | The satchel is selected. |
 
 The [browser tests](../../tests/browser/script-player-weapon.spec.ts)
-exercise these transitions. The browser tracks the weapon type for an
-outstanding choice. Replacing its slot with another weapon before exit
-still needs a separate comparison.
+exercise these transitions. [Passenger tests](../../tests/browser/passenger-weapon.spec.ts)
+also cover empty magazines with no reserve, disabled drive-bys, immediate
+task clearing and replacing a saved M4 with an AK-47 while aboard. The
+replacement rifle and all 165 rounds remain available on exit.
 
 ## Boarding the Andromada
 

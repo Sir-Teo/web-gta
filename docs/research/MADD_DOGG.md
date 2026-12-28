@@ -17,6 +17,14 @@ The aircraft instruments now disappear during the widescreen boarding
 sequence. The [aircraft test](../../tests/browser/casino9-aircraft.spec.ts)
 checks the return to flight as well.
 
+The touch replay uses the APK's Freefall approach. In block 91 the APK
+sets the jet's speed to 14 at +1209 and 28 at +11835. Its checkpoint
+has radius 10 and accepts a 20-unit difference per axis at +1485. Any
+heading works. Desktop keeps radius 3, a four-unit tolerance and the
+southbound heading check. The stored checkpoint position now moves with
+the drawn ring in both modes. The touch test stages the approach and
+landing, assists aim and verifies the reward after reload.
+
 After loading that slot I caught Madd Dogg. Traffic blocked the pickup
 on the Strip near (2048, 1460). I reversed, changed lanes and arrived
 at the hospital with about 12 of the 40 damage points left. DOC_2

@@ -54,6 +54,16 @@ describe('the sequences a script records',()=>{
   expect(handles.map(h=>game.sequences.sequenceFor(h)!.sequence.tasks)).toEqual([[task(0)],[task(1)],[task(2)]]);
  });
 
+ test('072A and 072B store both warp tasks on -1 without touching a ped',()=>{
+  const game=new ScmGameState();game.sequences.open();
+  run(build(0x72a,[int(-1),int(32)]),game);
+  run(build(0x72b,[int(-1),int(34),int(-1)]),game);
+  expect(game.sequences.at(0).tasks).toEqual([
+   {kind:'warpIntoCar',vehicle:32,seat:'driver'},
+   {kind:'warpIntoCar',vehicle:34,seat:-1},
+  ]);
+ });
+
  test('CLEAR_LOOK_AT on -1 records CTaskSimpleClearLookAt in the open sequence, and touches no ped',()=>{
   // INTRO2 records it for CJ between his walk and the look at Sweet; the browser took -1 as a ped it does not hold.
   const game=new ScmGameState();game.sequences.open();

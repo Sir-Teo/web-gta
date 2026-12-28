@@ -119,6 +119,36 @@ test.each([0,.75])('ped aim keeps the script matrix for sight but only an explic
   expect(from.y+t*direction.y).toBeCloseTo(expected.y,6);
  }finally{sim.dispose();}
 });
+test('an unqueried ped uses entity sight and spine aim and can change bodies without losing the drive-by',()=>{
+ const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed()),car={car:{body}} as any;
+ const position={x:1,y:.2,z:-20},bone={x:1,y:1.2,z:-20};
+ let pending=true,present=true,seated=true;
+ const spine=vi.fn(()=>bone),entityTarget=vi.fn(()=>null),buildingSightClear=vi.fn(()=>true);
+ const task=newScriptDriveBy({kind:'scannedPed',pending:()=>pending,spine,
+  resolve:()=>!present||pending?undefined:{position,health:100,rayRangeMultiplier:seated?3:1}},40,100,true);
+ const bulletLine=vi.fn<NonNullable<ScriptDriveByWorld['bulletLine']>>(()=>null);
+ const world={sim,cars:()=>[],entityTarget,buildingSightClear,hitPed:()=>false,bulletLine,random:()=>.5};
+ const step=()=>stepScriptDriveBy(task,car,info,1,1/30,world,{accuracy:100});
+ try{
+  for(const expected of [3,1]){
+   const shots=task.shots;
+   for(let i=0;i<40;i++)step();
+   expect(task.shots).toBe(shots);expect(task.finished).toBe(false);
+   pending=false;
+   for(let i=0;i<120&&shots===task.shots;i++)step();
+   expect(task.shots).toBe(shots+1);
+   expect(buildingSightClear).toHaveBeenCalledWith({x:0,y:.5,z:0},position);
+   expect(task.aimPoint).toEqual(position);
+   const [from,direction,length]=bulletLine.mock.calls[shots];
+   expect(length).toBeCloseTo(info.weaponRange*expected,5);
+   expect(from.y+(bone.z-from.z)/direction.z*direction.y).toBeCloseTo(bone.y,6);
+   pending=true;seated=false;
+  }
+  pending=false;present=false;step();
+  expect(task.finished).toBe(true);
+  expect(entityTarget).not.toHaveBeenCalled();expect(spine).toHaveBeenCalledTimes(2);
+ }finally{sim.dispose();}
+});
 test.each([1,3] as const)('a ped target can have %i× hitscan reach without extending the firing gate',rayRangeMultiplier=>{
  const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
  const car={car:{body}} as Parameters<typeof stepScriptDriveBy>[1];
@@ -368,6 +398,22 @@ test('invalid drive-by shooters finish before resolving a target',()=>{
  expect(step(13,0,1).finished).toBe(false);
  expect(step(0,2).finished).toBe(false);
  expect(entityTarget).toHaveBeenCalledTimes(3);
+});
+
+test('an attached gunner uses the issue clock and can still attack at the exact deadline',()=>{
+ const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+ const car={car:{body}} as any;
+ let now=12400;
+ const world:ScriptDriveByWorld={...pointOnly,sim,cars:()=>[],hitPed:()=>false,random:()=>.5,
+  gameTimeMs:()=>now,entityTarget:()=>({position:{x:13,y:4,z:5},health:100})};
+ const attack=newScriptDriveBy({kind:'ped',handle:1,offset:{x:0,y:0,z:0}},Infinity,90,false);
+ attack.attachedSeconds=4;
+ attack.attachedStartedMs=8400;
+ const step=()=>stepScriptDriveBy(attack,car,info,1,1/30,world);
+ try{
+  step();expect(attack.finished).toBe(false);
+  now++;step();expect(attack.finished).toBe(true);
+ }finally{sim.dispose();}
 });
 
 test('a timed attached gunner fires from the attachment and stops when the script timer expires',()=>{

@@ -18,6 +18,7 @@ import {ryder3CargoAim} from './ryder3CargoAim';
  * record how far each gets and why it stops. Skipped unless a mission list or a strict replay is requested:
  *
  *   SWEEP=11,12,13 SWEEP_SECONDS=120 npx playwright test tests/browser/mission-sweep.spec.ts --project=parallel
+ *   SWEEP_TOUCH=1 ... use the touch mission settings on every page. The bot still assists input.
  *   SWEEP=story ...   every mission in the census's launch order (docs/port/census.json)
  *   SWEEP_VERIFY_SWEET4=1 ...   require the actual SWEET_4 pass and its exact rewards
  *   SWEEP_VERIFY_EARLY_SWEET_CHAIN=1 ...   replay INTRO2 and SWEET1 on one page through the original SWEET contact
@@ -345,7 +346,8 @@ test(block!==undefined?'behavior block '+block:earlySweetChain?'INTRO2 and SWEET
    if(message.startsWith('Removed Rapier'))errors.push(message);
    if(message.includes('installed without support confirmation'))terrainWarnings.push({sample:lastSample,message});
   });
-  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
+  await page.goto(process.env.SWEEP_TOUCH==='1'?'/?touch=1':'/');
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
   if(freshIntro1){
    await skipPrologueScene(page,'PROLOG1');
    await page.waitForFunction(()=>{
@@ -1671,8 +1673,13 @@ test(block!==undefined?'behavior block '+block:earlySweetChain?'INTRO2 and SWEET
      const waypoints=leg==='outbound'?sweep.intro1FirstRoute:leg==='return'?sweep.intro1ReturnRoute:undefined;
      try{botAction=doneShopping?{action:'menu back'}:(window as any).__missionBotTick((sweep.botSampleMs??500)/1000,id===17&&sweet4Standoff,recoverBike,coastalReturn,id===15&&sweet3CrewOnly,verifySweet3,waypoints&&{leg,waypoints},intro1Reverse);}catch(error){botAction={error:String(error)};}
      const decision=botAction as {action?:string;keys?:string[]}|null;
-     if(decision?.action?.startsWith('assist burglary stair')&&sweep.guns1Crates)
-      (sweep.guns1Crates.floorChanges??=[]).push({at:g.gameTimeMs(),action:decision.action});
+     if(decision?.action?.endsWith('the burglary stairs')&&sweep.guns1Crates){
+      const p=r.world.pedPosition(1);
+      if(p.z>1026.5&&p.z<1028.5){
+       const leg=decision.action.startsWith('walk up')?'ascent':'descent';
+       sweep.guns1Crates[leg]??={at:g.gameTimeMs(),position:p,carrying:t.locals.getInt32(60*4,true)===1};
+      }
+     }
      if(decision?.action==='reverse INTRO1 BMX away from a blocked contact')intro1Keys=decision.keys;
     }
     if(traceSweet4&&id===17){
@@ -1978,10 +1985,12 @@ test(block!==undefined?'behavior block '+block:earlySweetChain?'INTRO2 and SWEET
   if(behaviorDir){
    const visits=assistTravel?await page.evaluate(()=>(window as any).__sweep.visits):undefined;
    const travel=assistTravel?await page.evaluate(()=>(window as any).__missionBot.travel):undefined;
+   const touchControls=await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.touchControls);
+   if(process.env.SWEEP_TOUCH==='1')expect(touchControls).toBe(true);
    const trace:BehaviorTrace=await page.evaluate(()=>(window as any).__sweep.stopBehavior());
    const {events,...summary}=trace,file=join(behaviorDir,id+'.json');
    mkdirSync(behaviorDir,{recursive:true});
-   writeFileSync(file,JSON.stringify({id,name,started:start,ended,setup,playerOnly,bot,nativeState,teleports,travel,visits,race,stats,sampleMs,skipInput,alignment,gaveUp,skipped,pageErrors,...trace})+'\n');
+   writeFileSync(file,JSON.stringify({id,name,started:start,ended,setup,touchControls,playerOnly,bot,nativeState,teleports,travel,visits,race,stats,sampleMs,skipInput,alignment,gaveUp,skipped,pageErrors,...trace})+'\n');
    behavior={...summary,file,events:events.length};
    if(verifyBehavior){
     expect.soft(start,'Mission '+id+' failed to launch').toBe(true);
@@ -2015,6 +2024,9 @@ test(block!==undefined?'behavior block '+block:earlySweetChain?'INTRO2 and SWEET
   if(guns1Before&&guns1After&&process.env.SWEEP_REQUIRE_RYDER1_PASS==='1'){
    expect(result).toMatchObject({started:true,ended:true,passed:'RYDER_1',gaveUp:[],skipped:[],pageErrors:[]});
    expect(guns1Crates).toMatchObject({firstCarry:{area:8},outdoorCarry:{crate:expect.any(Number)}});
+   if(process.env.SWEEP_TOUCH==='1'&&nativeState){
+    expect(guns1Crates).toMatchObject({ascent:{carrying:false},descent:{carrying:true}});
+   }
    expect(guns1Crates.loaded).toBeGreaterThanOrEqual(4);
    expect(guns1After).toMatchObject({passes:guns1Before.passes+1,respect:guns1Before.respect+3,
     control:true,area:0,wanted:0,missionRunning:false,storyStage:guns1Before.storyStage+1});

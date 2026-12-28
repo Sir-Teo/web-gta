@@ -33,6 +33,13 @@ test('a touch screen reads the reworded help while the HUD names the touch butto
  setControlNaming({pad:'xbox'});expect(text.get(key)).toBe(original);
 });
 
+test('the TRAINS prompt names Next station on touch and accelerator on keyboard',()=>{
+ const text=new NativeText(pc);
+ setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);
+ expect(gxtHudText(text.get('TRAINS'))).toBe('Tap NEXT STATION to skip to the next station.');
+ setControlNaming({keys:true});
+ expect(gxtHudText(text.get('TRAINS'))).toBe('Press W to skip to the next station.');
+});
 test('the haircut preview tells the player that Select will spend money',()=>{
  const text=new NativeText(pc);
  setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);setControlNaming({menu:true});
@@ -186,14 +193,42 @@ test('both package prompts follow the active control on foot and on a bike',()=>
  }
 });
 
-test('the circuit prompt names both touch arrows and leaves the keyboard bindings intact',()=>{
+test.each([['DSERT5','DES5_FK'],['DS','DS1_62'],['BOAT','BOAT_72'],['BS','BS_X03']])(
+ '%s shows a navigation hint in the script font for each input mode',(table,key)=>{
  const text=new NativeText(pc);
- text.loadMissionText('DSERT5');
- const left=text.get('DES5_FI'),right=text.get('DES5_FJ');
+ text.loadMissionText(table);
+ expect(text.get(key)).toBe('~<~~>~');
+ expect(gxtHudText(text.get(key),true)).toBe('ARROWS');
+ setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);
+ expect(gxtHudText(text.get(key),true)).toBe('ARROWS');
+ setControlNaming({pad:'xbox'});
+ expect(gxtHudText(text.get(key),true)).toBe('D-PAD');
+});
+
+test.each([['DSERT5','DES5_FI','DES5_FJ'],['DS','DS1_60','DS1_61']])(
+ '%s names both touch arrows and leaves the keyboard bindings intact',(table,leftKey,rightKey)=>{
+ const text=new NativeText(pc);
+ text.loadMissionText(table);
+ const left=text.get(leftKey),right=text.get(rightKey);
  expect(left).toContain('~k~~GO_LEFT~');expect(right).toContain('~k~~GO_RIGHT~');
  setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);
- expect(text.get('DES5_FI')).toMatch(/^Left\s+Counterclockwise$/);
- expect(text.get('DES5_FJ')).toMatch(/^Right\s+Clockwise$/);
+ expect(text.get(leftKey)).toMatch(/^Left\s+Counterclockwise$/);
+ expect(text.get(rightKey)).toMatch(/^Right\s+Clockwise$/);
  setControlNaming({keys:true});
- expect([text.get('DES5_FI'),text.get('DES5_FJ')]).toEqual([left,right]);
+ expect([text.get(leftKey),text.get(rightKey)]).toEqual([left,right]);
+});
+
+test('touch burglary distinguishes the van load tap from Home Invasion proximity delivery',()=>{
+ const text=new NativeText(pc);setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);
+ text.loadMissionText('BURGLAR');
+ expect(text.get('BURG23')).toContain('Move close');
+ expect(text.get('BURG24')).toContain('Tap LOAD');
+ text.loadMissionText('RYDER1');
+ expect(gxtHudText(text.get('RYD1_93'))).toContain('Tap CROUCH');
+ expect(text.get('RYD1_30')).toContain('Walk to the back');
+ useTouchControlNames(false);
+ expect(gxtHudText(text.get('RYD1_30'))).toContain('Press F');
+ text.loadMissionText('BURGLAR');
+ expect(gxtHudText(text.get('BURG23'))).toContain('Press F');
+ expect(gxtHudText(text.get('BURG24'))).toContain('Press F');
 });

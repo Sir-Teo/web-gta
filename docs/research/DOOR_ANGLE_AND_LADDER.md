@@ -67,8 +67,10 @@ an explicit deadline.
 
 At 2691584 and 2707988 the script issues TASK_DRIVE_BY for CJ with style 8 and both targets set
 to −1. The passenger can use the camera crosshair and Fire while Sweet drives. This path uses
-the existing camera-directed weapon ray. It does not reproduce the original passenger's exact
-lean and hand placement. [Short checks](../../tests/browser/script-player-passenger.spec.ts) verify
+the [passenger shooting task](PLAYER_BIKE_PASSENGERS.md#scripted-passenger-fire).
+The passenger's actual seat chooses the right-side car animations, including a cross-roof
+gesture for leftward shots. The visible tracer uses the animated right hand.
+[Short checks](../../tests/browser/script-player-passenger.spec.ts) verify
 the two animations, control lock and task clearing. The [touch check](../../tests/browser/touch-passenger.spec.ts)
 runs the first drive-by instruction from the packaged script and checks ammunition and exit.
 

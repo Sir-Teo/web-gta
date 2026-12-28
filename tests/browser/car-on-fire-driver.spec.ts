@@ -189,10 +189,12 @@ test('a traffic driver flees his burning car 15 units; on-foot bystanders withou
    let evicted=0,exitDistance:number|undefined,immediate:any=null,firePoint={x:0,z:0};const fired:number[]=[];
    traffic.onFire=(c:any)=>{
     const at=c.body.translation(),vehicle=()=>c.disposed?undefined:c.body.translation();
+    // This standalone simulation mirrors main.ts fleeTrafficCar. A driver
+    // escaping a fire leaves the unlocked door open after GetOut.
     evicted+=entry.evictDriver(c,(position:{x:number;y:number;z:number},heading:number)=>{
      const stoppedAt=c.body.translation();exitDistance=Math.hypot(position.x-stoppedAt.x,position.z-stoppedAt.z);
      return crowd.spawnFleeing(0,position,heading,undefined,{from:at,safe:15,vehicle});
-    })?1:0;
+    },{...traffic.driverOf(c),skipClose:true})?1:0;
    };
    traffic.driverFireTask=()=>makeDecision(crowd.defaultDecisionMaker(2),EVENT.vehicleOnFire,RELATIONSHIP.neutral,true,()=>0);
    car.onIgnition=(c:any)=>{fired.push(c.body.handle);const at=c.body.translation();firePoint={x:at.x,z:at.z};
@@ -280,12 +282,15 @@ for(const mode of ['escape','forced death','death exit','forced explosion','stop
   if(!t||!crowd?.catalog)return false;
   const car=t.drivers.find((d:any)=>{
    const c=d.car;
-   return !d.gone&&d.health>0&&!c.disposed&&!c.occupied&&!c.wrecked&&!c.driverOut&&c.autopilot&&c.onIgnition&&t.driverFireTask(c)===leaveTask;
+   return !d.gone&&d.health>0&&!c.disposed&&!c.occupied&&!c.wrecked&&!c.driverOut&&c.autopilot&&c.onIgnition&&t.driverFireTask(c)===leaveTask&&
+    // These counters isolate the driver. traffic-passenger-events covers a populated blast.
+    !Array.from({length:c.maximumPassengers},(_,i)=>i).some(i=>g.missionForProfiling().world.scriptVehiclePassengerPed(c,i,true));
   })?.car;
   if(!car)return false;
   const m=g.missionForProfiling(),game=m.runtime.game;
   if(mode==='unborrowed explosion'){
-   const ref=g.occupants().driverModel(car),model=typeof ref==='number'?ref:crowd.modelIdByName(ref);
+   // The resident roster index used for rendering is not an IDE model ID.
+   const ref=g.occupants().driverModel(car),name=crowd.modelNameForRef(ref),model=name&&crowd.modelIdByName(name);
    if(model===undefined||model<0)throw new Error('Expected an unborrowed traffic driver model ID');
    const counts=()=>[game.stats.get(wasted),game.stats.get(checkpoint),game.modelsKilledByPlayer(model)];
    const before=counts();
@@ -334,7 +339,8 @@ for(const mode of ['escape','forced death','death exit','forced explosion','stop
   return true;
  },{mode,leaveTask:PED_TASK.leaveCarAndFlee,wasted:STAT_PEOPLE_YOUVE_WASTED,checkpoint:STAT_KILLS_SINCE_LAST_CHECKPOINT},{timeout:60000});
  if(mode==='unborrowed explosion'){
-  expect(await page.evaluate(()=>[(window as any).__game.__trafficWreckCredits,(window as any).__game.__unborrowedTrafficDead])).toEqual([[1,1,1],true]);
+  const result=await page.evaluate(()=>[(window as any).__game.__trafficWreckCredits,(window as any).__game.__unborrowedTrafficDead]);
+  expect(result).toEqual([[1,1,1],true]);
   return;
  }
  if(mode==='forced explosion'||mode==='stopped explosion'){

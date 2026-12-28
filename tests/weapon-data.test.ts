@@ -1,7 +1,18 @@
 import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {readWorldWeaponData} from '../src/weapons/assets';
 import {expect,test} from 'vitest';
 import {WEAPON_FLAG,WEAPON_ANIM_GROUPS,hasWeaponFlag,nativeAnimLoop,nativeShotDelayMs,nativeWeaponInfo,nativeWeaponRadiusOnScreen,nativeWeaponReloadMs,playerWeaponSkill,readWeaponData} from '../src/weapons/weaponData';
 const native=()=>readWeaponData(new TextDecoder('windows-1252').decode(readFileSync('public/play/world/files/data/weapon.dat')));
+test('the bundled table receives only the Android melee ranges and extinguisher radius',()=>{
+ const bytes=readFileSync('public/play/world/files/data/weapon.dat'),text=new TextDecoder('windows-1252').decode(bytes);
+ const mobile=readWorldWeaponData(text,createHash('sha256').update(bytes).digest('hex')),expected=readWeaponData(text);
+ expect(readWorldWeaponData(text,'0'.repeat(64))).toEqual(expected);
+ for(const type of [0,1,2,3,4,5,7,8,9,10,11,12,13,14,15,46])nativeWeaponInfo(expected,type)!.weaponRange=Math.fround(1.76);
+ nativeWeaponInfo(expected,42)!.radius=Math.fround(.55);
+ expect(mobile).toEqual(expected);
+ expect(nativeWeaponInfo(mobile,6)?.weaponRange).toBe(Math.fround(1.6));
+});
 test('synthetic rows follow CWeaponInfo::LoadWeaponData field order and flag layout',()=>{
  const data=readWeaponData('£ KNIFE MELEE 10.0 1.6 335 -1 1 KNIFE 1 1 stealth_kn\n$ PISTOL INSTANT_HIT 25.0 30.0 346 -1 2 colt45 17 25 0.25 0.05 0.09 0 0 0.75 1.0 6 17 6 6 16 6 99 3033\n% colt45 0.2 0.6 0.1 0.1 254 633 254 633\nENDWEAPONDATA\n$ MINIGUN INSTANT_HIT 1 1 1 1 1 flame 1 1 0 0 0 1 0 1 1 1 1 1 1 1 1 1 0');
  const knife=nativeWeaponInfo(data,4)!,pistol=nativeWeaponInfo(data,22,0)!;

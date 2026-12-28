@@ -22,16 +22,34 @@ test('all fourteen bike groups blend loaded drive-by poses and release back to t
     try{
      const block=await clips.block(assets.vehicle.animation);view.installVehicleClips(Object.fromEntries(block));
      const tick=(fire:number,left=false,right=false,ammo=100)=>{bike.beforeStep(1/60,{throttle:1,steer:.25,brake:false,driveBy:{enabled:true,fire,left,right,ammo,bicycle}});sim.world.step();bike.afterStep();bike.update(1);};
-     const pose=()=>{const p=bike.riderPose();view.updateVehicle({vehicle:bike.root,local:p.seat!},{clip:p.idle,seconds:p.baseTime??p.time,partials:p.partials});return p;};
+     const pose=()=>{
+      const {hands,...p}=bike.riderPose();
+      view.updateVehicle({vehicle:bike.root,local:p.seat!},{clip:p.idle,seconds:p.baseTime??p.time,partials:p.partials,hands});
+      if(!bicycle)return p;
+      // FixHandsToBars mirrors the adjusted right grip even while the gun arm is free.
+      const chassis=bike.root.getObjectByName('chassis_dummy'),grip=assets.model.frames.find((f:any)=>f.name==='bargrip');
+      const right=view.bonePosition(24),left=view.bonePosition(34);
+      const offset=right.clone().set(-.075,-.03,0).applyMatrix4(view.boneMatrix(24)).sub(right);
+      const target=chassis.localToWorld(right.clone().fromArray(grip.matrix,12)).add(offset);
+      const mirror=chassis.worldToLocal(target.clone());
+      mirror.x=-mirror.x;
+      return {...p,grip:{rightHeld:hands?.right,right:right.distanceTo(target),left:left.distanceTo(chassis.localToWorld(mirror))}};
+     };
      bike.finishEnter();for(let i=0;i<40;i++)tick(0);
-     for(let i=0;i<24;i++)tick(1,true);const left=pose(),leftActive=bike.riderDriveByActive,leftReady=bike.riderDriveByShotReady,leftMode=(bike as any).bicycleRider?.decision?.mode;
+     tick(1,true);const starting=bicycle?pose():undefined;
+     for(let i=1;i<24;i++)tick(1,true);const left=pose(),leftActive=bike.riderDriveByActive,leftReady=bike.riderDriveByShotReady,leftMode=(bike as any).bicycleRider?.decision?.mode;
      for(let i=0;i<24;i++)tick(1,false,true);const right=pose(),rightReady=bike.riderDriveByShotReady;
      for(let i=0;i<24;i++)tick(1);const forward=pose(),forwardReady=bike.riderDriveByShotReady;
      const owner=(bike as any).bicycleRider??(bike as any).riderAnimation,beforeFreeze=structuredClone(owner.associations);bike.frozen=true;tick(1);pose();const afterFreeze=structuredClone(owner.associations),frozenReady=bike.riderDriveByShotReady;bike.frozen=false;
-     for(let i=0;i<12;i++)tick(0);const released=pose(),releasedActive=bike.riderDriveByActive;
+     tick(0);const fading=bicycle?pose():undefined;
+     // -8/s reaches zero on the eighth 60 Hz step. The hand decision
+     // still uses the association as it was at the start of that step.
+     for(let i=1;i<8;i++)tick(0);const faded=bicycle?pose():undefined;
+     tick(0);const regrip=bicycle?pose():undefined;
+     for(let i=9;i<12;i++)tick(0);const released=pose(),releasedActive=bike.riderDriveByActive;
      for(let i=0;i<24;i++)tick(1,true);for(let i=0;i<12;i++)tick(1,true,false,0);const empty=pose();
      for(let i=0;i<24;i++)tick(1,true);bike.occupied=false;WorldBike.hasDriverPed=(b:any)=>b===bike;tick(0);const handoff=pose();WorldBike.hasDriverPed=undefined;
-     models.push({id,handoff,bicycle,left,leftActive,leftReady,leftMode,right,rightReady,forward,forwardReady,frozenReady,released,releasedActive,empty,beforeFreeze,afterFreeze,visible:view.root.visible});
+     models.push({id,handoff,bicycle,starting,left,leftActive,leftReady,leftMode,right,rightReady,forward,forwardReady,frozenReady,fading,faded,regrip,released,releasedActive,empty,beforeFreeze,afterFreeze,visible:view.root.visible});
     }finally{bike.dispose();sim.dispose();}
    }
   }finally{view.dispose();WorldBike.hasDriverPed=undefined;WorldBike.riderClipSeconds=undefined;NativeBikeRiderController.prototype.step=originalBike;NativeBicycleRider.prototype.step=originalBmx;}
@@ -42,6 +60,24 @@ test('all fourteen bike groups blend loaded drive-by poses and release back to t
   const driveBy=(p:any)=>p.partials?.filter((a:any)=>/driveby/.test(a.clip))??[];
   expect(r.visible).toBe(true);expect(r.leftActive).toBe(true);expect(r.leftReady).toBe(true);expect(r.rightReady).toBe(true);expect(r.forwardReady).toBe(true);expect(r.frozenReady).toBe(false);expect(driveBy(r.left).some((a:any)=>/lhs$/.test(a.clip)&&a.amount===1)).toBe(true);expect(driveBy(r.right).some((a:any)=>/rhs$/.test(a.clip)&&a.amount===1)).toBe(true);expect(driveBy(r.forward).some((a:any)=>/ft$/.test(a.clip)&&a.amount===1)).toBe(true);
   expect(r.afterFreeze).toEqual(r.beforeFreeze);expect(r.releasedActive).toBe(false);expect(driveBy(r.released)).toEqual([]);expect(driveBy(r.empty)).toEqual([]);expect(driveBy(r.handoff)).toEqual([]);if(r.bicycle)expect(r.leftMode).toBe('ride');
+  if(r.bicycle){
+   console.log(r.id,'drive-by wrist distances in metres',JSON.stringify({starting:r.starting.grip,left:r.left.grip,right:r.right.grip,forward:r.forward.grip,fading:r.fading.grip,faded:r.faded.grip,regrip:r.regrip.grip,released:r.released.grip}));
+   // 0x6bcdc4 checks the association pointer through both partial blends.
+   for(const p of [r.starting,r.fading])expect(driveBy(p).some((a:any)=>a.amount>0&&a.amount<1)).toBe(true);
+   for(const p of [r.starting,r.left,r.right,r.forward,r.fading]){
+    expect(p.grip.rightHeld).toBe(false);
+    expect(p.grip.right).toBeGreaterThan(.05);
+    expect(p.grip.left).toBeLessThan(.001);
+   }
+   expect(driveBy(r.faded)).toEqual([]);
+   expect(r.faded.grip.rightHeld).toBe(false);
+   expect(r.faded.grip.left).toBeLessThan(.001);
+   for(const p of [r.regrip,r.released,r.empty,r.handoff]){
+    expect(p.grip.rightHeld).toBe(true);
+    expect(p.grip.right).toBeLessThan(.001);
+    expect(p.grip.left).toBeLessThan(.001);
+   }
+  }
  }
  expect(errors).toEqual([]);
 });

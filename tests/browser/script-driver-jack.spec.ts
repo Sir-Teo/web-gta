@@ -31,20 +31,32 @@ for(const side of ['left','right'] as const)test(`car entry from the ${side} pre
   g.placePlayer(x,y,z);
  },setup);
  await page.waitForFunction(()=>(window as any).__game.state().player.grounded);
- if(side==='left'){
+ {
   const protect=(enabled:boolean)=>page.evaluate(({driver,enabled})=>{
    (window as any).__game.missionForProfiling().runtime.world.setPedCantBeDraggedOut(driver,enabled);
   },{driver,enabled});
   await protect(true);
+  expect(await page.evaluate(({car})=>{
+   const g=(window as any).__game;
+   return g.carEntry().entrySide(g.missionForProfiling().vehicles.entity(car))??null;
+  },setup)).toBeNull();
+  // A script may also change protection after CJ has committed to either door.
+  await protect(false);
   await page.keyboard.press('KeyF');
-  await page.waitForFunction(()=>(window as any).__game.carEntry().phase==='open');
+  await page.waitForFunction(({driver,side})=>{
+   const g=(window as any).__game,entry=g.carEntry();
+   if(entry.phase!=='open'||entry.side!==side)return false;
+   g.missionForProfiling().runtime.world.setPedCantBeDraggedOut(driver,true);
+   return true;
+  },setup);
   await page.waitForFunction(()=>{
    const entry=(window as any).__game.carEntry();return !entry.active||entry.seated;
   });
-  expect(await page.evaluate(({car,driver})=>{
+  expect(await page.evaluate(({car,driver,passenger})=>{
    const g=(window as any).__game,m=g.missionForProfiling();
-   return {seated:g.carEntry().seated,protectedDriver:m.runtime.world.pedVehicle(driver)===car};
-  },setup)).toEqual({seated:false,protectedDriver:true});
+   return {seated:g.carEntry().seated,protectedDriver:m.runtime.world.pedVehicle(driver)===car,
+    passengerHeld:passenger===null||m.runtime.world.pedInPassengerSeat(car,0)===passenger};
+  },setup)).toEqual({seated:false,protectedDriver:true,passengerHeld:true});
   await protect(false);
  }
  await page.keyboard.press('KeyF');

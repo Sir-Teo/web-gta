@@ -28,7 +28,8 @@ test('script visibility follows the camera, the ped origin and the object collis
   const p=g.sim.player.position,z=p.y+1,source={x:p.x+18,y:-p.z,z};
   const look=async(x:number)=>{
    camera.setCamPositionForFixedMode(source,{x:0,y:0,z:0});
-   camera.takeControlNoEntity({x,y:-p.z,z},1,2);
+   // Measure each completed view, using a jump cut to reverse the camera.
+   camera.takeControlNoEntity({x,y:-p.z,z},2,1);
    for(let i=0;i<5;i++)await new Promise(requestAnimationFrame);
    return r.world.pedIsOnScreen(1);
   };
