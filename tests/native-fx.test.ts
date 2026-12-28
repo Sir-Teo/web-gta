@@ -137,6 +137,65 @@ test('the 1000-particle pool caps emission and distant systems skip emission thr
  run(far,[0,-5,0],1);
  expect(far.freeParticles).toBeLessThan(FX_PARTICLE_POOL);
 });
+test('a hidden boat propeller freezes its clock and warms the first visible interval only',async()=>{
+ const visible=vi.fn(()=>false),fx=new NativeFxManager(await blueprints(),{random:seeded(),sphereVisible:visible});
+ const prop=fx.create('boat_prop',[2,3,4],undefined,true)!.play();
+ const tick=(x=2)=>fx.update([x,3,4],.05);
+ tick(22); // exactly at the 20 m limit
+ expect(visible).not.toHaveBeenCalled();
+ tick();
+ expect(visible).toHaveBeenCalledWith(2,1.5,4,4);
+ expect(prop.currentTime).toBe(0);
+ const spray=prop.emitters[0].prim.particles;
+ expect(spray).toHaveLength(0);
+ visible.mockReturnValue(true);
+ tick();
+ expect(prop.currentTime).toBeCloseTo(.05);
+ expect(spray).toHaveLength(6); // 20/s × (.05 + .25)
+ expect(spray[5].currentLife).toBeCloseTo(.25);
+ tick();
+ expect(prop.currentTime).toBeCloseTo(.1);
+ expect(spray).toHaveLength(7);
+ prop.currentTime=1;
+ tick();
+ expect(prop.currentTime).toBeCloseTo(.05);
+});
+
+test('mode 1 holds the last key, including constant time, and continues to emit',async()=>{
+ const fx=new NativeFxManager(await blueprints(),{random:seeded()});
+ const gas=fx.create('teargasAD',[0,0,0])!.play();
+ gas.currentTime=gas.bp.length;
+ fx.update([0,0,0],.1);
+ expect(gas.currentTime).toBe(5);
+ expect(gas.emitters[0].prim.particles).toHaveLength(1);
+ gas.setConstTime(true,300);
+ expect(gas.constTime).toBe(65535/256);
+ fx.update([0,0,0],.1);
+ expect(gas.currentTime).toBe(5);
+ expect(gas.emitters[0].prim.particles).toHaveLength(3); // 15/s × .2 s, including the first half-particle.
+ gas.setConstTime(true,-.5);
+ expect(gas.constTime).toBe(0);
+ gas.setRateMult(50);gas.setTimeMult(40);
+ expect([gas.rateMult,gas.timeMult]).toEqual([32.767,32.767]);
+});
+
+test('a delayed loop emits at the end key and resumes only after the sampled interval',async()=>{
+ const boat=(await blueprints()).find(s=>s.name==='boat_prop')!;
+ const fx=new NativeFxManager([{...boat,loopIntervalMin:.25,loopLength:.75}],{random:()=>.5});
+ const prop=fx.create(boat.name,[0,0,0])!.play();
+ prop.currentTime=.875;
+ const tick=()=>fx.update([0,0,0],.125);
+ tick();
+ expect(prop.currentTime).toBe(1);
+ expect(prop.stopCreation).toBe(false);
+ tick();tick();tick();tick();
+ expect(prop.currentTime).toBe(1.5);
+ expect(prop.stopCreation).toBe(true);
+ tick();
+ expect(prop.currentTime).toBe(.125);
+ expect(prop.stopCreation).toBe(false);
+});
+
 test('overheat smoke uses constant time from health and stops at 250 or above 650',async()=>{
  const fx=new NativeFxManager(await blueprints(),{random:seeded(5)}),effects=new NativeFxEffects(fx,()=>[0,-5,0]),modelling=fxMatFromVec([10,0,0],[0,1,0]);
  let system=effects.overheat(undefined,700,false,[0,2,.5],modelling,[0,0,0],false);expect(system).toBeUndefined();

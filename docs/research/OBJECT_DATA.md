@@ -46,11 +46,15 @@ Cars hitting OBJECT.DAT props now follow two fully reversed routines at the pinn
 
 - **People on foot.** The movement sweep of CJ, and of anyone else a prop holds up, reports the props it runs into, and the ped branch of `ApplyCollision` decides the response. A static prop unfreezes when 70 times the closing speed, in units per frame, beats its uproot limit: any walk knocks bags and boxes loose, and only a sprint moves a traffic cone. A moving prop counts ten times its mass against a ped and takes the common-speed push, so CJ shoves loose boxes along.
 
+- **Blast impulses.** A newly released object uses its OBJECT.DAT mass and turn mass before the first impulse. A 150 kg hydrant can settle and become fixed again. A second grenade uses the position where it landed, even outside the original blast radius.
+- **Hydrant spray.** The collision and blast paths both set the exploded flag on the first release, even when the camera rejects the effect. The [vertical jet and both sounds](NATIVE_FX.md#android-particle-timing-and-water-sounds) stay at the original position. The [Grove Street tests](../../tests/browser/native-prop-smash.spec.ts) check both releases and the two sound layers.
+
+See the [fidelity audit](../FIDELITY_AUDIT.md) for the later work on change-model props, parking meters and glass.
+
 Known differences:
 
 - After uprooting, the prop's motion, its later contacts and its rest are Rapier's, not `CPhysical`'s. The speed-dependent air resistance used at 0.1 and below is replaced by no damping. `GetHasHitWall` is not tracked, so the elasticity term always applies.
-- Change-model props do not swap to their damaged atomic; only their health and destroyed flag change.
-- The fire hydrant water jet (`Fx_c::TriggerWaterHydrant` is still a retail stub), parking-meter money and glass window responses are not wired. Neither is the greenhouse's two-stage glass sound, the lamppost flag that flattens the normal, or the havoc and property-damage stats.
+- The greenhouse's two-stage glass sound and the lamppost flag that flattens the contact normal remain unverified.
 - Effects at a fixed offset use the rotated offset plus the object position. The reversed source adds the position a second time, which would place the effect at twice the object's coordinates, so it is treated as a transcription slip.
 - Break pieces are drawn without fog and without the draw-last pass split. Other props and people on foot do not damage props yet.
 

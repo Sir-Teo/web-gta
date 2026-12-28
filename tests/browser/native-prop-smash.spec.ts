@@ -105,11 +105,62 @@ test('a car uproots a fire hydrant and keeps most of its speed',async({page})=>{
  await expect.poll(async()=>await page.evaluate(()=>(window as any).__game.fx().snapshot().active??[]),{timeout:5000}).toContain('water_hydrant');
  const moved=async()=>(await page.evaluate(()=>(window as any).__game.movedProps()))[0];
  await expect.poll(async()=>(await moved())?.dynamic).toBe(true);
+ // The two emitters use local +Z. Rotating that axis into the road still produces an active system.
+ const origin=[2495.265625,-1653.671875,12.9140625];
+ const spray=()=>page.evaluate(()=>{
+  const g=(window as any).__game,fx=g.fx().manager;
+  const system=fx.systems.find((s:any)=>s.name==='water_hydrant');
+  const rising=system?.emitters.map(({prim}:any)=>prim.particles.some((p:any)=>p.system===system&&p.vel[2]>8));
+  const high=system?.emitters.some(({prim}:any)=>prim.particles.some((p:any)=>p.system===system&&p.pos[2]>system.local[11]+2));
+  return {matrix:system?Array.from(system.composite()):null,rising,high,audio:g.state().audio.native.hydrants};
+ });
+ const matrix=[1,0,0,0,1,0,0,0,1,...origin];
+ await expect.poll(spray,{timeout:5000}).toEqual({matrix,rising:[true,true],high:true,audio:{systems:1,voices:2}});
  await page.waitForTimeout(3000);
  // Knocked off its spot, and still there after any streaming window replacement.
  const after=await moved();
  expect(after.key).toBe('fire_hydrant:2495.27:-1653.67:12.91');
  // Once it has lain still for ten game frames CObject::ProcessControl makes it static again, where it rests.
  expect(Math.hypot(after.at.x-2495.27,after.at.z-1653.67)).toBeGreaterThan(2);
+ expect((await spray()).matrix).toEqual(matrix);
+ // Emission ends at ten seconds. Let the remaining splash particles drain as well.
+ await expect.poll(spray,{timeout:20000}).toMatchObject({matrix:null,audio:{systems:0,voices:0}});
  expect(errors).toEqual([]);
+});
+
+test('a grenade uses the hydrant mass immediately and its resting position on a later blast',async({page})=>{
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return g.state().objectKinds.includes('dummy')&&g.sim.collisionLoaded(2495,1654);
+ });
+ const blast=()=>page.evaluate(()=>{
+  const g=(window as any).__game;
+  const prop=g.propsNamed('fire_hydrant').find((p:any)=>p.position[0]===2495.265625&&p.position[1]===-1653.671875);
+  const body=g.sim.world.getCollider(prop.handle).parent(),at=body.translation();
+  // Put the second blast between the original location and the settled object. Using the
+  // original centre would either miss the prop or push it in the opposite direction.
+  const dx=at.x-prop.position[0],dz=at.z+prop.position[1],distance=Math.hypot(dx,dz);
+  const x=distance?dx/distance:-1,z=distance?dz/distance:0;
+  g.explodeAt(at.x-.75*x,at.y,at.z-.75*z,0);
+  const v=body.linvel();
+  return {distance,dynamic:body.isDynamic(),mass:body.mass(),along:v.x*x+v.z*z,up:v.y};
+ });
+ const first=await blast();
+ expect(first.distance).toBe(0);
+ // Full-strength grenade at rest. Read before the next physics tick can update mass or damp speed.
+ const check=(hit:typeof first)=>{
+  expect(hit.dynamic).toBe(true);
+  expect(hit.mass).toBeCloseTo(150,3);
+  expect(hit.along).toBeCloseTo(300*50/1400,3);
+  expect(hit.up).toBeCloseTo(.2*300*50/1400,3);
+ };
+ check(first);
+ await page.waitForFunction(()=>(window as any).__game.movedProps().some((p:any)=>
+  p.key==='fire_hydrant:2495.27:-1653.67:12.91'&&p.at&&!p.dynamic),undefined,{timeout:20000});
+ const second=await blast();
+ expect(second.distance).toBeGreaterThan(.75);
+ check(second);
 });

@@ -10,7 +10,7 @@ import {NativeCollisionAudio} from './NativeCollisionAudio';
 import {AE_FRONTEND,NativeFrontendAudio} from './NativeFrontendAudio';
 import type {SurfaceAudioFlags} from '../../assets/surfaceAudio';
 import {NativeSoundManager,type NativeChannelRenderer} from './NativeSoundManager';
-import {NativeFireAudio} from './NativeFireAudio';
+import {NativeFireAudio,type HydrantPlayState} from './NativeFireAudio';
 import {BANK,SLOT,type NativeBankLoader} from './NativeBankLoader';
 import {AE_VEHICLE,NativeVehicleAudio,type NativeVehicleAudioContext,type NativeVehicleAudioInput} from './NativeVehicleAudio';
 import {NativeWeatherAudio,type NativeWeatherAudioInput} from './NativeWeatherAudio';
@@ -60,6 +60,8 @@ export interface NativeAudioFrame {
  camera:NativeCamera;vehicles:Iterable<readonly [object,number,NativeVehicleAudioInput]>;weather?:NativeWeatherAudioInput;ambient?:NativeAmbientInput;
  /** Active fires (burning cars, flame hazards) for CAEFireAudioEntity, keyed by owner. */
  fires?:Iterable<readonly [object,NativeVec]>;
+ /** Water sounds are owned by the FX system, independently of the uprooted prop. */
+ hydrants?:Iterable<readonly [object,NativeVec,HydrantPlayState]>;
  /** The player's active weapon for CAEPedWeaponAudioEntity::Service and chainsaw idle/attack events. */
  player?:{weapon:number;onFoot:boolean;attacking:boolean;radio?:boolean;swimming?:boolean;
   /** The player drives a vehicle: TurnOnRadioForVehicle has set s_pVehicleAudioSettingsForRadio, radio or not. */
@@ -109,6 +111,7 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
   private entities=new Map<object,NativeVehicleAudio>();
   /** CAEFireAudioEntity per burning fire (cars on fire, flame hazards). */
   private fires=new Map<object,NativeFireAudio>();
+  private hydrants=new Map<object,NativeFireAudio>();
  /** CAEPedAudioEntity per pedestrian, with the position its sounds follow. */
  private peds=new WeakMap<object,{audio:NativePedAudio;state:{position:NativeVec};voice:SpeechVoice}>();
  /** CAEVehicleAudioEntity::s_pVehicleAudioSettingsForRadio is set: the player drives a vehicle (TurnOnRadioForVehicle
@@ -686,6 +689,18 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
      seenFires.add(key);e.service(position);
     }
     for(const [key,e] of this.fires)if(!seenFires.has(key)){e.terminate();this.fires.delete(key);}
+   const seenHydrants=new Set<object>();
+   if(input.hydrants)for(const [key,position,state] of input.hydrants){
+    let audio=this.hydrants.get(key);
+    if(!audio){
+     if(state!=='playing')continue;
+     audio=new NativeFireAudio(this.manager,this.bank,ev=>this.defaultVolume(ev));
+     this.hydrants.set(key,audio);
+    }
+    seenHydrants.add(key);
+    audio.serviceHydrant(position,state);
+   }
+   for(const [key,audio] of this.hydrants)if(!seenHydrants.has(key)){audio.terminate();this.hydrants.delete(key);}
    if(input.weather){this.weather.service(input.weather);if(this.pendingThunder)this.weather.thunder();}
    if(input.ambient)this.globalWeapon.serviceAmbient(input.ambient);
    this.playerInVehicle=!!input.player?.inVehicle;
@@ -705,6 +720,6 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
   return frames;
  }
   /** Stop everything (CAESoundManager::Reset). */
-  reset(){this.clearPedSpeech();this.doors.reset();for(const e of this.entities.values())e.terminate();this.entities.clear();for(const e of this.fires.values())e.terminate();this.fires.clear();this.policeScanner.reset();this.radioTracks.reset();this.manager.reset();}
-  snapshot(){const slots:Record<number,number>={};for(const sound of this.manager.sounds)if(sound.inUse)slots[sound.slot]=(slots[sound.slot]??0)+1;return {entryDoors:{started:this.doors.movingSoundsStarted},waterCannon:this.waterCannon.snapshot(),...this.manager.snapshot(),slots,footsteps:this.playerPed?.footstepsPlayed??0,painCries:this.painCries,shopComments:this.shopComments,gangComments:this.gangComments,passengerComments:this.passengerComments,druggedComments:this.druggedComments,swatComments:this.swatComments,casinoComments:this.casinoComments,conversationComments:this.conversationComments,groupComments:this.groupComments,armedComments:this.armedComments,clerkComments:this.clerkComments,dealerComments:this.dealerComments,scanner:this.policeScanner.snapshot(),script:this.scriptAudio.snapshot(),garageDoors:Object.fromEntries([...this.garageDoors].map(([name,door])=>[name,Object.fromEntries(door.told)])),radio:{...this.radioTracks.snapshot(),stream:this.radioStream?.snapshot?.()??null},banks:this.bank.snapshot(),vehicles:[...this.entities.values()].map(e=>e.snapshot()),fires:this.fires.size,weather:this.weather.snapshot()};}
+  reset(){this.clearPedSpeech();this.doors.reset();for(const e of this.entities.values())e.terminate();this.entities.clear();for(const e of this.fires.values())e.terminate();this.fires.clear();for(const e of this.hydrants.values())e.terminate();this.hydrants.clear();this.policeScanner.reset();this.radioTracks.reset();this.manager.reset();}
+  snapshot(){const slots:Record<number,number>={};for(const sound of this.manager.sounds)if(sound.inUse)slots[sound.slot]=(slots[sound.slot]??0)+1;return {entryDoors:{started:this.doors.movingSoundsStarted},waterCannon:this.waterCannon.snapshot(),...this.manager.snapshot(),slots,footsteps:this.playerPed?.footstepsPlayed??0,painCries:this.painCries,shopComments:this.shopComments,gangComments:this.gangComments,passengerComments:this.passengerComments,druggedComments:this.druggedComments,swatComments:this.swatComments,casinoComments:this.casinoComments,conversationComments:this.conversationComments,groupComments:this.groupComments,armedComments:this.armedComments,clerkComments:this.clerkComments,dealerComments:this.dealerComments,scanner:this.policeScanner.snapshot(),script:this.scriptAudio.snapshot(),garageDoors:Object.fromEntries([...this.garageDoors].map(([name,door])=>[name,Object.fromEntries(door.told)])),radio:{...this.radioTracks.snapshot(),stream:this.radioStream?.snapshot?.()??null},banks:this.bank.snapshot(),vehicles:[...this.entities.values()].map(e=>e.snapshot()),fires:this.fires.size,hydrants:{systems:this.hydrants.size,voices:[...this.hydrants.values()].reduce((sum,e)=>sum+e.hydrantVoices,0)},weather:this.weather.snapshot()};}
 }

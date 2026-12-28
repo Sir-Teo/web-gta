@@ -950,6 +950,8 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
     owner.object.uprooted=true;
     // CObject's centre of mass is its origin, which is where the fixed body was placed.
     body.setAdditionalMassProperties(o.mass,{x:0,y:0,z:0},{x:o.turnMass,y:o.turnMass,z:o.turnMass},{x:0,y:0,z:0,w:1},true);
+    // A blast applies its impulse in this same call stack, before the next Rapier step updates inertia.
+    body.recomputeMassPropertiesFromColliders();
     body.setLinearDamping(o.damping);body.setAngularDamping(o.damping);
     body.setLinvel(o.linvel,true);body.setAngvel(o.angvel,true);
     const motion={part:owner.part,placement:owner.placement,handle,local:rotationOnly(parts[owner.part].placements[owner.placement])};

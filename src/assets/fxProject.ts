@@ -111,6 +111,25 @@ export function readFxProject(text:string):FxSystemBlueprint[]{
  }
  return systems;
 }
+/** The packaged desktop project and Android 2.11.311 differ only in the two gas systems.
+ * Each load owns its keys. Keep the raw file reader independent of the playing device. */
+export function readWorldFxProject(text:string,mobile:boolean){
+ const systems=readFxProject(text);
+ if(mobile)for(const system of systems){
+  if(system.name!=='teargas'&&system.name!=='teargasAD')continue;
+  for(const {type,interp} of system.prims[0].infos){
+   if(type===FX_INFO.emRate){
+    const rate=interp.keys[0];
+    rate[rate.length-1]=system.name==='teargasAD'?6:10;
+   }else if(system.name==='teargas'&&type===FX_INFO.colour){
+    // Alpha is loaded last, so its second timestamp also replaces the RGB key time.
+    interp.times[1]=0;
+    interp.keys[3][1]=30;
+   }
+  }
+ }
+ return systems;
+}
 /** FxInterpInfo*_c::GetVal(values, time): piecewise-linear keys; a single key is constant, times past the last key hold it
  * and times before the second key extrapolate from the first segment, as the native search starts at key 1. */
 export function fxInterpolate(interp:FxInterp,time:number,out:number[]){
@@ -124,11 +143,25 @@ export function fxInterpolate(interp:FxInterp,time:number,out:number[]){
  for(let c=0;c<interp.keys.length;c++){const k=interp.keys[c];out[c]=(k[key]-k[key-1])*amount+k[key-1];}
  return out;
 }
-/** FxInterpInfoFloat_c::GetVal(attrib, time, delta): the channel integrated over [time - delta, time]. */
+/** FxInterpInfoFloat_c::GetVal(attrib, time, delta), Android 0x4de7f4.
+ * Integrate through each key in file order. Two keys at the same quantized time give the
+ * left and right sides of a jump, so sampling fxInterpolate at the boundary loses area. */
 export function fxIntegrate(interp:FxInterp,channel:number,time:number,delta:number){
  if(!(delta>0))return 0;
- const start=time-delta,value=(t:number)=>fxInterpolate(interp,t,[])[channel];
- const points=[start,...interp.times.filter(t=>t>start&&t<time),time];
- let sum=0;for(let i=1;i<points.length;i++)sum+=(value(points[i-1])+value(points[i]))*.5*(points[i]-points[i-1]);
+ const {times}=interp,values=interp.keys[channel],last=times.length-1;
+ const end=f(time),start=f(end-f(delta));
+ if(last===0||start>=times[last])return f(values[last]*f(delta));
+ let i=0;
+ while(times[i]<=start)i++;
+ const between=(t:number)=>i===0?values[0]:f(f(values[i]-values[i-1])*f(f(t-times[i-1])/f(times[i]-times[i-1]))+values[i-1]);
+ let t=start,v=between(t),sum=0;
+ for(;i<=last;i++){
+  const next=Math.min(times[i],end),value=next===times[i]?values[i]:between(next);
+  const average=f(v+f(value-v)*.5);
+  sum=f(sum+average*f(next-t));
+  if(next===end)break;
+  t=next;v=value;
+ }
+ // A span crossing the final key stops there. Only a span starting at or past it holds the value.
  return sum;
 }

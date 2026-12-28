@@ -1,6 +1,6 @@
 import {readFile} from 'node:fs/promises';
 import {expect,test} from 'vitest';
-import {FX_INFO,fxIntegrate,fxInterpolate,readFxProject} from '../src/assets/fxProject';
+import {FX_INFO,fxIntegrate,fxInterpolate,readFxProject,readWorldFxProject} from '../src/assets/fxProject';
 const project=async()=>readFxProject(await readFile('public/play/world/files/models/effects.fxp','utf8'));
 test('effects.fxp loads all 82 systems with native field order and quantized keys',async()=>{
  const systems=await project();
@@ -36,4 +36,36 @@ test('key interpolation holds, extrapolates and integrates emission rates',()=>{
  expect(fxIntegrate(burst,0,.5,.1)).toBe(0);
  expect(fxIntegrate({looped:false,times:[0],keys:[[3]]},0,2,.5)).toBeCloseTo(1.5);
  expect(fxInterpolate({looped:true,times:[0,1],keys:[[0,10]]},2.5,[])[0]).toBeCloseTo(5);
+});
+
+test('gunflash and tank fire preserve the step where two authored keys quantize to the same time',async()=>{
+ const effects=await project();
+ for(const [name,index,rate] of [['gunflash',0,1200],['tank_fire',1,2200]] as const){
+  const prim=effects.find(s=>s.name===name)!.prims[index];
+  const curve=prim.infos.find(i=>i.type===FX_INFO.emRate)!.interp;
+  const edge=25/256;
+  expect(curve.times.slice(0,3)).toEqual([0,edge,edge]);
+  expect(fxIntegrate(curve,0,edge,1/32)).toBe(rate/32);
+  expect(fxInterpolate(curve,edge,[])[0]).toBe(0);
+  if(name==='gunflash')expect(fxIntegrate(curve,0,.125,.0625)).toBe(42.1875);
+ }
+});
+
+test('a tick crossing the last rate key ends the integral there, subsequent ticks hold the last value',()=>{
+ const curve={looped:false,times:[0,1],keys:[[0,8]]};
+ expect(fxIntegrate(curve,0,1.25,.5)).toBe(1.75);
+ expect(fxIntegrate(curve,0,1.25,.25)).toBe(2);
+});
+
+test('touch mode uses the two Android gas curves without changing desktop rates or colours',async()=>{
+ const text=await readFile('public/play/world/files/models/effects.fxp','utf8');
+ for(const mobile of [true,false]){
+  const systems=readWorldFxProject(text,mobile);
+  const info=(name:string,type:number)=>systems.find(s=>s.name===name)!.prims[0].infos.find(i=>i.type===type)!.interp;
+  expect(info('teargasAD',FX_INFO.emRate).keys[0]).toEqual([0,0,mobile?6:15]);
+  expect(info('teargas',FX_INFO.emRate).keys[0]).toEqual([mobile?10:30]);
+  const colour=info('teargas',FX_INFO.colour);
+  expect(fxInterpolate(colour,0,[])).toEqual(mobile?[128,128,128,30]:[64,64,64,255]);
+  expect(fxInterpolate(colour,1,[])).toEqual([128,128,128,mobile?30:0]);
+ }
 });

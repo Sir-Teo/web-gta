@@ -1384,9 +1384,8 @@ available. Vehicle, boat, population and wanted work already draws on them.
   Destruction sounds, causes-explosion props and OBJECT.DAT effects follow the
   same routines. Breakable props such as lampposts throw their
   breakable-plugin pieces through a port of `BreakObject_c`.
-- An uprooted prop's later motion is Rapier's. Damaged-model swaps, hydrant
-  jets and parking-meter money are not reproduced. See
-  [the object data notes](research/OBJECT_DATA.md).
+- Rapier handles an uprooted prop's later motion. See [the object data notes](research/OBJECT_DATA.md)
+  for the current impact, damage and blast behaviour.
 - Verification: 1,287 unit tests passed, including the damage, impact,
   two-body, effect, sound, plugin reader and piece simulation cases. Browser
   drives through three Grove Street props and into a fire hydrant pass. The
@@ -6701,8 +6700,10 @@ Left as they are, on purpose or for want of a reference:
 ## Props that come loose
 
 - **Hydrants, parking meters and fences.** When a prop comes loose, CPhysical::ApplyCollision's static-object branch
-  and CWorld::TriggerExplosionSectorList now apply the special cases. A fire hydrant bursts: Fx_c::TriggerWaterHydrant
-  is unreversed, so the water_hydrant system plays at its base, pointing up. A parking meter hit loose drops
+  and CWorld::TriggerExplosionSectorList apply the special cases. Fx_c::TriggerWaterHydrant (Android 0x4d78d0)
+  creates a vertical water_hydrant jet within 25 m of the camera if its bounding sphere is visible. The
+  [two streams and their sounds](research/NATIVE_FX.md#android-particle-timing-and-water-sounds) stay at
+  the base as the prop moves. A parking meter hit loose drops
   CreateSomeMoney(rand % 100). Any other prop that does not cause explosions is marked exploded, and all of these
   happen once, on bIsExploded. An explosion always frees bar_barrier10 and bar_barrier12 (MI_FENCE, MI_FENCE2),
   whatever their uproot limit.

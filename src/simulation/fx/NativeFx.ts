@@ -1,5 +1,6 @@
-import {canAddParticle} from './fxQuality';
+import {canAddParticle,fxQuality} from './fxQuality';
 import {FX_INFO,fxIntegrate,fxInterpolate,type FxInfoBlueprint,type FxPrimBlueprint,type FxSystemBlueprint} from '../../assets/fxProject';
+const f=Math.fround;
 /** RwMatrix in native Z-up space: right (0-2), up (3-5), at (6-8), pos (9-11). */
 export type FxMatrix=Float64Array;
 export type FxVec=[number,number,number];
@@ -48,7 +49,8 @@ export interface RenderInfo {
 }
 export const FX_PARTICLE_POOL=1000;
 const uint8=(v:number)=>((Math.trunc(v)%256)+256)%256;
-const uint16=(v:number)=>((Math.trunc(v)%65536)+65536)%65536;
+// SetRateMult and SetTimeMult saturate as int16, then the emitter and system load the bits unsigned.
+const storedMultiplier=(v:number)=>(Math.max(-32768,Math.min(32767,f(f(v)*1000)))&0xffff)/1000;
 const values:number[]=[];
 /** FxInfoManager_c::ProcessEmissionInfo. */
 export function processEmission(prim:FxPrimBlueprint,currentTime:number,mult:number,totalTime:number,useConst:boolean):EmissionInfo{
@@ -57,7 +59,12 @@ export function processEmission(prim:FxPrimBlueprint,currentTime:number,mult:num
   const info=prim.infos[i];if(!(info.type&0x1000))continue;
   const v=fxInterpolate(info.interp,currentTime,values);
   switch(info.type){
-   case FX_INFO.emRate:{const before=currentTime-mult;e.count=useConst?v[0]*mult:before>=0?fxIntegrate(info.interp,0,currentTime,mult):fxIntegrate(info.interp,0,totalTime,-before)+fxIntegrate(info.interp,0,currentTime,before+mult);break;}
+   case FX_INFO.emRate:{
+    const before=f(currentTime-mult);
+    e.count=useConst?f(f(v[0])*mult):before>=0?fxIntegrate(info.interp,0,currentTime,mult)
+     :f(fxIntegrate(info.interp,0,totalTime,-before)+fxIntegrate(info.interp,0,currentTime,f(before+mult)));
+    break;
+   }
    case FX_INFO.emSize:e.radius=v[0];e.sizeMin=[v[1],v[3],v[5]];e.sizeMax=[v[2],v[4],v[6]];break;
    case FX_INFO.emSpeed:e.speed=v[0];e.speedBias=v[1];break;
    case FX_INFO.emDir:e.direction=[v[0],v[1],v[2]];break;
@@ -171,15 +178,21 @@ export class NativeFxSystem {
  createLocal=false;mustCreate=false;stopCreation=false;loopInterval=0;velAdd:FxVec=[0,0,0];
  readonly emitters:Emitter[];
  destroyed=false;
+ private culled=false;
  constructor(readonly manager:NativeFxManager,readonly bp:FxSystemBlueprint,prims:NativeFxPrim[],local:FxMatrix,parent?:FxMatrix){
   this.local=Float64Array.from(local);this.parent=parent;this.emitters=prims.map(prim=>({prim,enabled:true,intensity:0}));
  }
  get name(){return this.bp.name;}
+ private sampleLoopInterval(){
+  const {loopLength,loopIntervalMin}=this.bp;
+  const sample=f(Math.trunc(this.manager.world.random()*10000)*f(.0001));
+  return f(sample*f(loopLength-loopIntervalMin)+loopIntervalMin);
+ }
  /** FxSystem_c::Play. */
  play(){
   if(this.playStatus!==FX_PLAY.paused){this.currentTime=0;for(const e of this.emitters)e.intensity=0;}
   this.killStatus=FX_KILL.alive;this.playStatus=FX_PLAY.playing;this.stopCreation=false;
-  this.loopInterval=Math.trunc(this.manager.world.random()*10000)/10000*(this.bp.loopLength-this.bp.loopIntervalMin)+this.bp.loopIntervalMin;
+  this.culled=false;this.loopInterval=this.sampleLoopInterval();
   return this;
  }
  /** FxSystem_c::PlayAndKill: only one-shot (play mode 0) systems destroy themselves when finished. */
@@ -193,9 +206,9 @@ export class NativeFxSystem {
  setMatrix(matrix:FxMatrix){if(this.ownsParent&&this.parent)this.parent.set(matrix);else this.parent=matrix;}
  private ownsParent=false;
  copyParentMatrix(){if(this.parent){this.parent=Float64Array.from(this.parent);this.ownsParent=true;}}
- setConstTime(on:boolean,time:number){this.useConstTime=on;this.constTime=uint16(Math.fround(time*256))/256;}
- setRateMult(mult:number){this.rateMult=uint16(Math.fround(mult*1000))/1000;}
- setTimeMult(mult:number){this.timeMult=uint16(Math.fround(mult*1000))/1000;}
+ setConstTime(on:boolean,time:number){this.useConstTime=on;this.constTime=Math.max(0,Math.min(65535,Math.trunc(f(time)*256)))/256;}
+ setRateMult(mult:number){this.rateMult=storedMultiplier(mult);}
+ setTimeMult(mult:number){this.timeMult=storedMultiplier(mult);}
  setVelAdd(x:number,y:number,z:number){this.velAdd=[x,y,z];}
  setLocalParticles(enabled:boolean){this.createLocal=enabled;}
  setMustCreatePrts(enabled:boolean){this.mustCreate=enabled;}
@@ -219,34 +232,53 @@ export class NativeFxSystem {
  private emit(emitter:Emitter,currentTime:number,dt:number){
   const prim=emitter.prim.bp,emission=processEmission(prim,currentTime,dt,this.bp.length,this.useConstTime);
   const lodStart=prim.lodStart/64,lodEnd=prim.lodEnd/64;
-  const visibility=this.cameraDistance<lodStart?1:this.cameraDistance<=lodEnd?1-(this.cameraDistance-lodStart)/(lodEnd-lodStart):0;
-  emitter.intensity+=emission.count*(Number.isFinite(visibility)?visibility:0)*this.rateMult;
+  const visibility=this.cameraDistance<lodStart?1:this.cameraDistance<lodEnd?f(1-f(f(this.cameraDistance-lodStart)/(lodEnd-lodStart))):0;
+  // Android 0x4da2e8: the mobile Visual Effects multiplier is live, independent of SetRateMult.
+  const quality=fxQuality(),rate=f(f(this.rateMult)*(quality==='low'?.5:quality==='medium'?.75:1));
+  emitter.intensity=f(f(f(emission.count)*visibility)*rate+emitter.intensity);
   const m=this.manager;
   if(!(m.wind>=emission.minWind&&m.wind<=emission.maxWind&&m.rain>=emission.minRain&&m.rain<=emission.maxRain&&emitter.intensity>=1))return;
   const system=this.composite(),world=prim.matrix?fxMultiply(primMatrix(prim),system):system;
   const count=Math.trunc(emitter.intensity);
-  for(let step=0;step<count;step++)m.createParticle(emitter.prim,this,emission,world,undefined,step/emitter.intensity*dt,FX_PRT_MULT,1.2,this.createLocal);
-  // The native accumulator is cleared rather than keeping the fractional particle.
-  emitter.intensity=0;
+  for(let step=0;step<count;step++)m.createParticle(emitter.prim,this,emission,world,undefined,f(f(dt*step)/emitter.intensity),FX_PRT_MULT,1.2,this.createLocal);
+  // 0x4da4c8 spends only whole particles. Dropping the remainder makes the rate frame-dependent.
+  emitter.intensity-=count;
  }
- /** FxSystem_c::Update port (0x4AAF70): time, looping, culling, emission and kill bookkeeping. */
+ /** FxSystem_c::Update (Android 0x4e1738): hold the last key, loop, or finish the one-shot. */
+ private advanceTime(scaled:number){
+  const {length,playMode,loopIntervalMin}=this.bp;
+  this.currentTime=this.useConstTime?this.constTime:f(this.currentTime+scaled);
+  if(this.currentTime<=length)return;
+  if(playMode===1)this.currentTime=length;
+  else if(playMode===2){
+   if(loopIntervalMin>0){
+    const end=f(length+this.loopInterval);
+    this.stopCreation=this.currentTime<=end;
+    if(this.stopCreation)return;
+    this.currentTime=f(this.currentTime-end);
+    this.loopInterval=this.sampleLoopInterval();
+   }else this.currentTime=f(this.currentTime-length);
+  }else if(playMode===0&&this.killStatus===FX_KILL.playAndKill)this.kill();
+  else this.stop();
+ }
+ /** FxSystem_c::Update (Android 0x4e1500). Live particles move waiting back to killed before this check. */
  update(camera:FxVec,dt:number){
-  const composite=this.composite(),scaled=dt*this.timeMult;
-  this.cameraDistance=Math.hypot(composite[9]-camera[0],composite[10]-camera[1],composite[11]-camera[2]);
-  if(this.playStatus===FX_PLAY.playing){
-   if(this.useConstTime)this.currentTime=this.constTime;
-   else this.currentTime+=scaled;
-   let emitting=!this.stopCreation;
-   if(!this.useConstTime&&this.currentTime>this.bp.length){
-    if(this.bp.playMode===0){if(this.killStatus===FX_KILL.playAndKill)this.kill();else this.stop();emitting=false;}
-    else if(this.currentTime>this.bp.length+this.loopInterval){this.currentTime-=this.bp.length+this.loopInterval;this.loopInterval=Math.trunc(this.manager.world.random()*10000)/10000*(this.bp.loopLength-this.bp.loopIntervalMin)+this.bp.loopIntervalMin;}
-    else emitting=false;
-   }
-   if(this.playStatus===FX_PLAY.playing&&emitting&&this.cameraDistance<=this.bp.cullDistance/256)
-    for(const emitter of this.emitters)if(emitter.enabled)this.emit(emitter,this.currentTime,scaled);
-  }
+  if(this.killStatus===FX_KILL.waiting)return true;
   if(this.killStatus===FX_KILL.killed){this.killStatus=FX_KILL.waiting;return false;}
-  return this.killStatus===FX_KILL.waiting;
+  const composite=this.composite(),previousDistance=this.cameraDistance,limit=this.bp.cullDistance/256;
+  this.cameraDistance=f(Math.hypot(composite[9]-camera[0],composite[10]-camera[1],composite[11]-camera[2]));
+  const wasCulled=this.culled;
+  this.culled=this.bp.playMode!==0&&(this.cameraDistance>=limit||!this.manager.isVisible(this.bp,composite));
+  if(this.playStatus!==FX_PLAY.playing||this.culled){
+   if(this.bp.playMode===3&&this.playStatus===FX_PLAY.stopped&&previousDistance>=limit&&this.cameraDistance<limit)this.play();
+   return false;
+  }
+  const scaled=f(f(dt)*f(this.timeMult));
+  this.advanceTime(scaled);
+  // The crossing tick still samples a stopped one-shot at time zero. Re-entry warms only the emitter.
+  const interval=wasCulled?f(scaled+.25):scaled;
+  if(!this.stopCreation)for(const emitter of this.emitters)if(emitter.enabled)this.emit(emitter,this.currentTime,interval);
+  return false;
  }
 }
 const primMatrices=new WeakMap<FxPrimBlueprint,FxMatrix>();
@@ -273,12 +305,17 @@ export class NativeFxManager {
  }
  get freeParticles(){return this.free;}
  has(name:string){return this.blueprints.has(name.toLowerCase());}
+ isVisible(bp:FxSystemBlueprint,composite:FxMatrix){
+  const sphere=bp.boundingSphere;
+  if(!sphere||!this.world.sphereVisible)return true;
+  const center=fxTransformPoint(composite,sphere.x,sphere.y,sphere.z);
+  return this.world.sphereVisible(...center,sphere.radius);
+ }
  /** FxManager_c::CreateFxSystem with ShouldCreate's bounding-sphere frustum test. */
  create(name:string,transform:FxMatrix|FxVec,parent?:FxMatrix,ignoreBounding=false){
   const entry=this.blueprints.get(name.toLowerCase());if(!entry)return undefined;
   const local=transform.length===3?fxTranslation(...(transform as FxVec)):transform as FxMatrix;
-  const sphere=entry.bp.boundingSphere;
-  if(!ignoreBounding&&sphere&&this.world.sphereVisible){const m=parent?fxMultiply(local,parent):local,c=fxTransformPoint(m,sphere.x,sphere.y,sphere.z);if(!this.world.sphereVisible(c[0],c[1],c[2],sphere.radius))return undefined;}
+  if(!ignoreBounding&&!this.isVisible(entry.bp,parent?fxMultiply(local,parent):local))return undefined;
   const system=new NativeFxSystem(this,entry.bp,entry.prims,local,parent);this.systems.push(system);return system;
  }
  /** FxManager_c::GetParticle / FreeUpParticle. */

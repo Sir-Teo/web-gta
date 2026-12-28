@@ -3906,7 +3906,7 @@ async function boot() {
   const scriptShadows=new NativeScriptShadows(render.scene);
   worldFx.collisionSources=()=>importedScene?.sources;weapons.fires.onSteam=(p,rise)=>worldFx.fireSteam([p.x,p.y,p.z],rise);weapons.fires.waterMultiplier=()=>iosWaterExtinguishMultiplier(mission?.runtime.headName,mission?.runtime.secondName);weapons.fires.frameCounter=()=>gameFrameCounter;worldFx.waterLevel=(x,y)=>render.lighting.water.levels?.level(x,y);
   weapons.waterLevel=(x,y,z,touchingWater)=>render.lighting.water.levels?.level(x,y,z,touchingWater);
-  void afterStartPackage.then(()=>worldFx.load(new URL(`${import.meta.env.BASE_URL}play/world/`,location.href).href)).then(()=>{if(alive&&worldFx.ready)weapons.fx=worldFx;}).catch(error=>{worldFx.error=String(error);});
+  void afterStartPackage.then(()=>worldFx.load(new URL(`${import.meta.env.BASE_URL}play/world/`,location.href).href,touchScreen)).then(()=>{if(alive&&worldFx.ready)weapons.fx=worldFx;}).catch(error=>{worldFx.error=String(error);});
   // CCamera::Find3rdPersonCamTargetVector: third-person shots go through the crosshair at (0.53, 0.4) of the screen;
   // the sniper scope aims down the middle.
   // A script's aim (TASK_AIM_GUN_AT_COORD) points from his chest at its point.
@@ -5504,11 +5504,11 @@ async function boot() {
     uproot:(linvel,angvel,cause='collision')=>{
       if(!source.placement||!scene.uprootPlacement(other.handle,{...physics,linvel,angvel}))return false;
       // CPhysical::ApplyCollision's static-object branch and CWorld::TriggerExplosionSectorList as a prop comes loose:
-      // a fire hydrant bursts (Fx_c::TriggerWaterHydrant, unreversed: the water_hydrant system at its base, pointing
-      // up), a parking meter knocked loose by a collision drops CreateSomeMoney(rand % 100), and any other prop that
+      // a hydrant bursts at its original position even as its body moves away. A parking meter knocked
+      // loose by a collision drops CreateSomeMoney(rand % 100), and any other prop that
       // does not cause explosions is marked exploded. Each happens once, on bIsExploded.
       {const model=source.modelName.toLowerCase(),[x,y,z]=source.placement.position;
-       if(model==='fire_hydrant'&&!state.exploded){worldFx.objectFx('water_hydrant',[x,y,z],[0,0,1]);state.exploded=true;}
+       if(model==='fire_hydrant'&&!state.exploded){worldFx.effects?.waterHydrant([x,y,z]);state.exploded=true;}
        else if(cause==='collision'&&(model==='parkingmeter'||model==='parkingmeterg')&&!state.exploded){moneyDrops.drop({x,y:z,z:-y},Math.floor(Math.random()*32768)%100);state.exploded=true;}
        else if(!values.causesExplosion)state.exploded=true;}
       const t=other.parent()!.translation(),r=other.parent()!.rotation();
@@ -6091,7 +6091,8 @@ async function boot() {
     for(const [handle,source] of [...scene.sources]){
       if(!source.placement)continue;
       const collider=sim.world.getCollider(handle),body=collider?.parent();if(!collider||!body||!body.isEnabled()||seen.has(body.handle))continue;
-      const at=body.isDynamic()?body.translation():(()=>{const [x,y,z]=source.placement!.position;return {x,y:z,z:-y};})();
+      // A placement's body starts at its IPL origin but can become fixed again wherever it lands.
+      const at=body.translation();
       const falloff=explosionFalloff(params.radius,Math.hypot(at.x-point.x,at.y-point.y,at.z-point.z));if(!falloff)continue;
       // TriggerExplosionSectorList: a static glass object inside the blast whose uproot limit the explosion beats
       // answers with CGlass::WindowRespondsToExplosion instead of coming loose.
@@ -9272,7 +9273,7 @@ async function boot() {
           city:{camPos:audioCamera.position,camRight:audioCamera.right,camForward:audioCamera.forward,playerPos:{x:sim.player.position.x,y:-sim.player.position.z,z:sim.player.position.y},inVehicle:!!ride,moveSpeed:cityLin?{x:cityLin.x/50,y:-cityLin.z/50,z:cityLin.y/50}:{x:0,y:0,z:0},
             los:cityLos}}:undefined,
         ambient:weatherStarted?{region:nativeWeatherRegion(render.camera.position.x,-render.camera.position.z),camera:{x:render.camera.position.x,y:-render.camera.position.z,z:render.camera.position.y},player:{x:sim.player.position.x,y:-sim.player.position.z,z:sim.player.position.y},foggynessSF:weather.foggynessSF}:undefined,
-        fires:fires.map(f=>[f.key,f.at] as const),
+        fires:fires.map(f=>[f.key,f.at] as const),hydrants:worldFx.hydrantAudio(),
         widescreen:!!mission?.runtime.game.widescreenOn,
         // The radio's: CClock's date and hour, a mission line playing (it ducks the radio) and the riots where CJ is.
         clock:{days:mission?.runtime.game.clock.days??1,month:mission?.runtime.game.clock.month??1,hours:Math.floor(sim.timeMinutes/60)%24},

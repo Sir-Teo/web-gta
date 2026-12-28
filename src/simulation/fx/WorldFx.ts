@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {openStaticWorld} from '../../assets/staticWorldArchive';
-import {readFxProject} from '../../assets/fxProject';
+import {readWorldFxProject} from '../../assets/fxProject';
 import {decodeNamedTextures} from '../../assets/modelTextures';
 import {nativeTexture} from '../../assets/nativeTexture';
 import type {SurfaceInfoRecord} from '../../assets/surfaceInfo';
@@ -15,7 +15,7 @@ import type {WorldBoat} from '../WorldBoat';
 import type {InstalledCollisionSource} from '../nativeScene';
 import {nativeCollisionSurface} from '../nativeWheelSurface';
 import {nativeContactBrightness} from '../../assets/collisionLighting';
-import {NativeFxManager,fxPrtMult,fxTranslation,type FxMatrix,type FxVec,type NativeFxSystem} from './NativeFx';
+import {FX_PLAY,NativeFxManager,fxPrtMult,fxTranslation,type FxMatrix,type FxVec,type NativeFxSystem} from './NativeFx';
 import {EXPLOSION,NativeFxEffects,SPARK,fxMatFromVec,type BulletFx} from './nativeFxEffects';
 /** Browser (x, y up, z) to native (x, y north, z up). */
 export const toNative=(v:Vec3):FxVec=>[v.x,-v.z,v.y];
@@ -81,17 +81,27 @@ export class WorldFx implements WeaponFxHost {
  private frame=0;
  /** CEventDanger from a low aircraft (DoHeliDustEffect). */
  onDanger?:(plane:WorldPlane,radius:number)=>void;
- private visible(x:number,y:number,z:number,radius:number){this.projection.multiplyMatrices(this.camera.projectionMatrix,this.camera.matrixWorldInverse);this.frustum.setFromProjectionMatrix(this.projection);this.sphere.set(new THREE.Vector3(x,y,z),radius);return this.frustum.intersectsSphere(this.sphere);}
+ private updatingSystems=false;
+ private refreshFrustum(){
+  this.camera.updateMatrixWorld();
+  this.projection.multiplyMatrices(this.camera.projectionMatrix,this.camera.matrixWorldInverse);
+  this.frustum.setFromProjectionMatrix(this.projection);
+ }
+ private visible(x:number,y:number,z:number,radius:number){
+  if(!this.updatingSystems)this.refreshFrustum();
+  this.sphere.center.set(x,y,z);this.sphere.radius=radius;
+  return this.frustum.intersectsSphere(this.sphere);
+ }
  constructor(private scene:THREE.Scene,private sim:Simulation,private camera:THREE.PerspectiveCamera){}
  get ready(){return !!this.effects;}
  /** Fx_c::CreateEntityFx: a 2d effect particle's FX system at `position` under the entity's modelling matrix,
   * created regardless of its bounds and played until the entity goes (DestroyEntityFx kills it). */
  entityFx(name:string,position:FxVec,matrix:FxMatrix){return this.manager?.create(name,position,matrix,true)?.play();}
- async load(base:string){
+ async load(base:string,mobile=false){
   const source=await openStaticWorld(base),find=(path:string)=>{const r=source.manifest.resources.find(r=>r.path===path);if(!r)throw new Error(`Missing ${path}.`);return r;};
   const [text,txd]=await Promise.all([(await source.resource(find('models/effects.fxp'))).text(),(async()=>new Uint8Array(await (await source.resource(find('models/effectsPC.txd'))).arrayBuffer()))()]);
   if(this.disposed)return;
-  const blueprints=readFxProject(text),names=new Set(blueprints.flatMap(s=>s.prims.flatMap(p=>p.textures.filter((t):t is string=>!!t))));
+  const blueprints=readWorldFxProject(text,mobile),names=new Set(blueprints.flatMap(s=>s.prims.flatMap(p=>p.textures.filter((t):t is string=>!!t))));
   names.add('wincrack_32');
   const textures=new Map(decodeNamedTextures(names,txd).map(t=>[t.name.toLowerCase(),nativeTexture(t)]));this.textures=textures;
   const manager=new NativeFxManager(blueprints,{
@@ -105,7 +115,7 @@ export class WorldFx implements WeaponFxHost {
     return hit?40-hit.timeOfImpact:undefined;
    },
    waterLevel:(x,y)=>this.waterLevel(x,y),
-   sphereVisible:(x,y,z,radius)=>{this.camera.updateMatrixWorld();this.projection.multiplyMatrices(this.camera.projectionMatrix,this.camera.matrixWorldInverse);this.frustum.setFromProjectionMatrix(this.projection);this.sphere.set(new THREE.Vector3(x,z,-y),radius);return this.frustum.intersectsSphere(this.sphere);},
+   sphereVisible:(x,y,z,radius)=>this.visible(x,z,-y,radius),
   });
   this.manager=manager;this.effects=new NativeFxEffects(manager,()=>toNative(this.camera.position));
   this.renderer=new NativeFxRenderer(this.scene,manager,textures);
@@ -121,6 +131,15 @@ export class WorldFx implements WeaponFxHost {
  objectFx(name:string,at:FxVec,direction?:FxVec){
   const fx=this.effects?.fx;if(!fx)return false;
   return !!fx.create(name,direction?fxMatFromVec(at,direction):at)?.playAndKill();
+ }
+ /** FxSystem_c::DoFxAudio keeps each hydrant or fountain voice pair at the effect's composite position.
+  * Stopped systems remain until the last particle drains and the FX manager destroys them. */
+ *hydrantAudio(){
+  if(!this.manager)return;
+  for(const system of this.manager.systems)if(system.name==='water_hydrant'||system.name==='water_fountain'||system.name==='water_fnt_tme'){
+   const m=system.composite();
+   yield [system,{x:m[9],y:m[10],z:m[11]},system.playStatus===FX_PLAY.playing?'playing':system.playStatus===FX_PLAY.paused?'paused':'stopped'] as const;
+  }
  }
  /** CWaterCannon: the splash where a section's line of sight is blocked and the smoke around a pushed ped. */
  readonly waterCannon={
@@ -142,8 +161,8 @@ export class WorldFx implements WeaponFxHost {
   effects.gunshot(toNative(origin),d,flash);
   // CWeapon::AddGunshell: the casing leaves to the right of the shot.
   if(options?.shell){
-   const shell=options.shell,c=shell.creator;this.camera.updateMatrixWorld();this.projection.multiplyMatrices(this.camera.projectionMatrix,this.camera.matrixWorldInverse);this.frustum.setFromProjectionMatrix(this.projection);this.sphere.center.set(c.center.x,c.center.y,c.center.z);this.sphere.radius=c.radius;
-   if(this.frustum.intersectsSphere(this.sphere))effects.gunshell(toNative(origin),shell.direction,shell.size,false,toNative(c.position));return;
+   const shell=options.shell,c=shell.creator;
+   if(this.visible(c.center.x,c.center.y,c.center.z,c.radius))effects.gunshell(toNative(origin),shell.direction,shell.size,false,toNative(c.position));return;
   }
   const side=Math.hypot(d[0],d[1])>1e-4?[d[1]/Math.hypot(d[0],d[1]),-d[0]/Math.hypot(d[0],d[1])]:[1,0];
   if(weapon>=22&&weapon<=34||weapon===38)effects.gunshell(toNative(origin),[side[0]*.6,side[1]*.6],weapon===38?.5:.1,weapon>=25&&weapon<=27);
@@ -322,7 +341,9 @@ export class WorldFx implements WeaponFxHost {
   if(this.area){this.area.seconds+=dt;if(this.area.seconds>.2){this.area.system.kill();this.area=undefined;}}
   for(const burst of this.fuel){burst.timer+=dt*1000;if(burst.timer<=200)for(const b of burst.bursts)this.effects!.stepFuelBurst(b,burst.timer);}
   this.fuel=this.fuel.filter(b=>b.timer<=200);
-  manager.update(toNative(this.camera.position),dt);
+  // Share the camera planes across all looping effects in this update.
+  this.refreshFrustum();this.updatingSystems=true;
+  try{manager.update(toNative(this.camera.position),dt);}finally{this.updatingSystems=false;}
  }
   /** Wading feet, player plus pedestrians (authored TriggerFootSplash): small
    * splashes while walking through shallow water, one big splash per airborne entry. */

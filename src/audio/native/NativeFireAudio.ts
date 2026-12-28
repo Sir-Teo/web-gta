@@ -2,17 +2,19 @@ import {SOUND,type NativeAudioEntity,type NativeSound,type NativeVec} from './Na
 import type {NativeSoundManager} from './NativeSoundManager';
 import {BANK,SLOT,type NativeBankLoader} from './NativeBankLoader';
 /** Default volumes index (eAudioEvents, verified against plugin-sdk). */
-const AE_FIRE=130;
-/** AE_FRONTEND_SELECT/BACK reused as loop state markers, as in the source. */
-const EVENT={select:1,back:2} as const;
+const AE_FIRE=130,AE_HYDRANT=137;
+/** CAEFireAudioEntity uses the sound event field for its loop states. */
+const EVENT={select:1,back:2,hiss:3,jet:4} as const;
+export type HydrantPlayState='playing'|'paused'|'stopped';
 /** CAEFireAudioEntity (gta-reversed 7beed6d04d; event IDs verified against plugin-sdk):
  * per-fire crackle (explosions bank) plus low loop (vehicle-gen bank) with the
  * SELECT→BACK volume envelope. gfFireFrequencyVariations lives at a static
- * address upstream, so the base pitch is unity (authored). The hydrant
- * and water branches are omitted. */
+ * address upstream, so the base pitch is unity (authored). */
 export class NativeFireAudio implements NativeAudioEntity {
- /** m_SoundLeft: the crackle. A new pair starts only once it has gone. */
+ /** m_SoundLeft holds the fire crackle or water hiss. Only water tracks the second layer. */
  private soundLeft?:NativeSound;
+ private soundRight?:NativeSound;
+ private hydrantStopped=false;
  private position?:NativeVec;
  constructor(private manager:NativeSoundManager,private bank:NativeBankLoader,private defaultVolume:(event:number)=>number){}
  /** AddAudioEvent(AE_FIRE_*): start the pair unless the crackle (m_SoundLeft) still plays. */
@@ -32,11 +34,30 @@ export class NativeFireAudio implements NativeAudioEntity {
   }
   this.manager.playSound({slot:SLOT.vehicleGen,sound:26,entity:this,position,volume:volume-17,rollOff:2,speed:.6,doppler:1,flags:SOUND.requestUpdates,event:EVENT.select,clientVariable:volume+3});
  }
- /** Terminate (CAudioEngine pruning): cancel this fire's sounds. */
- terminate(){this.manager.cancelSoundsOwnedByAudioEntity(this,true);this.position=undefined;this.soundLeft=undefined;}
+ get hydrantVoices(){return Number(this.soundLeft?.event===EVENT.hiss)+Number(!!this.soundRight);}
+ /** Android 0x37c5a4–37c704: start both layers only when neither is still playing.
+  * The engine preloads both banks. Wait for asynchronous loading before taking sound slots. */
+ serviceHydrant(position:NativeVec,state:HydrantPlayState){
+  this.position=position;
+  this.hydrantStopped=state==='stopped';
+  if(state!=='playing'||this.soundLeft||this.soundRight)return;
+  if(!this.bank.isSoundBankLoaded(BANK.collisions,SLOT.collisions)||!this.bank.isSoundBankLoaded(BANK.frontendGame,SLOT.frontendGame))return;
+  const volume=this.defaultVolume(AE_HYDRANT);
+  const params={entity:this,position,rollOff:2,doppler:.6,speedVariance:.06,flags:SOUND.requestUpdates};
+  this.soundLeft=this.manager.playSound({...params,slot:SLOT.collisions,sound:3,volume,speed:.75,event:EVENT.hiss});
+  this.soundRight=this.manager.playSound({...params,slot:SLOT.frontendGame,sound:0,volume:volume+20,speed:1.78,event:EVENT.jet});
+ }
+ /** Terminate (CAudioEngine pruning): cancel all sounds owned by this effect. */
+ terminate(){this.manager.cancelSoundsOwnedByAudioEntity(this,true);this.position=undefined;this.soundLeft=this.soundRight=undefined;}
  /** UpdateParameters (0x4DCF60): the low loop ramps to its ceiling, then fades. */
  updateParameters(sound:NativeSound,playPosition:number){
-  if(playPosition<=0){if(playPosition===-1&&sound===this.soundLeft)this.soundLeft=undefined;return;}
+  if(playPosition<=0){
+   if(playPosition===-1){
+    if(sound===this.soundLeft)this.soundLeft=undefined;
+    if(sound===this.soundRight)this.soundRight=undefined;
+   }
+   return;
+  }
   // CAEFireAudioEntity::UpdateParameters uses the effect's current transform for both sounds.
   if(this.position)sound.setPosition(this.position);
   if(sound.event===EVENT.select){
@@ -45,6 +66,10 @@ export class NativeFireAudio implements NativeAudioEntity {
   }else if(sound.event===EVENT.back){
    if(sound.volume<=-30)sound.stopSoundAndForget();
    else sound.volume-=.75;
+  }else if(this.hydrantStopped){
+   // Android 0x37c9e8–37ca6c: mute the jet immediately and fade the hiss once per update.
+   if(sound.event===EVENT.jet)sound.volume=-100;
+   else if(sound.event===EVENT.hiss&&sound.volume>-100)sound.volume--;
   }
  }
 }

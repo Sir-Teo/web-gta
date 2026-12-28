@@ -38,6 +38,13 @@ export class NativeFxEffects {
   this.statics.prt_smoke_huge?.addParticle(position.map(f) as FxVec,velocity.map(f) as FxVec,0,fxPrtMult(f(r),f(g),f(b),f(a),f(size),1,f(life)),-1,f(1.2),f(.6),false);
  }
  private withinCamera(position:FxVec,rangeSquared:number){const c=this.camera();return (c[0]-position[0])**2+(c[1]-position[1])**2+(c[2]-position[2])**2<=rangeSquared;}
+ /** Fx_c::TriggerWaterHydrant (Android 0x4d78d0). The emitter already points up in native space. */
+ waterHydrant(position:FxVec){
+  const camera=this.camera(),dx=f(f(camera[0])-f(position[0])),dy=f(f(camera[1])-f(position[1])),dz=f(f(camera[2])-f(position[2]));
+  // The float multiply and two fused multiply-adds precede the usual creation frustum test.
+  if(f(dz*dz+f(dx*dx+f(dy*dy)))>625)return;
+  return this.fx.create('water_hydrant',position)?.playAndKill();
+ }
  /** CExplosion::AddExplosion FX (CreateAndPlayFxWithSound). Returns the system name played. */
  explosion(type:number,position:FxVec){
   const name=type===EXPLOSION.molotov?'explosion_molotov':type===EXPLOSION.car||type===EXPLOSION.quickCar?'explosion_medium':type===EXPLOSION.boat||type===EXPLOSION.aircraft||type===EXPLOSION.tankFire?'explosion_large':type===EXPLOSION.rcVehicle?'explosion_tiny':type===EXPLOSION.mine||type===EXPLOSION.object?undefined:'explosion_small';
