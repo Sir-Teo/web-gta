@@ -1,5 +1,5 @@
 import {MISSION_CLEANUP_FIRE_GENERATIONS} from '../combat/fireQueries';
-import {androidMissionOrders,androidSideMissionLauncher,androidStreamedOrders} from './androidMissionOrders';
+import {androidMissionOrders,androidSideMissionLauncher,androidStreamedOrders,canSuspendActivity,restoreOddJobScripts} from './androidMissionOrders';
 import {AndroidMissionAutosave} from './androidMissionAutosave';
 import {wholeFrameMs} from '../core/nativeTimeStep';
 import {MISSION_AUDIO_COUNT} from './ScmMissionAudio';
@@ -314,6 +314,10 @@ export class ScmRuntime {
  onOddJobSave?:(kind:1|2,script:string)=>void;
  get oddJobPending(){return this.missionAutosave.oddJobPending;}
  get oddJobMode(){return this.missionAutosave.oddJobMode;}
+ // Keep checkpoint logic behind the same lazy boundary as the mission
+ // interpreter. Imported scenes can wait at the menu without loading SCM.
+ canSuspendActivity(){return canSuspendActivity(this);}
+ restoreOddJobScripts(script:string,job:1|2|false,area:number){restoreOddJobScripts(this,script,job,area);}
  restoreOddJob(kind:1|2=2){this.missionAutosave.sideJob(kind);}
  saveOddJob(kind:1|2,script:string){
   const name=script.toUpperCase();

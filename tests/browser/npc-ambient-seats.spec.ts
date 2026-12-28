@@ -44,9 +44,13 @@ for(const borrowed of [true,false])test(`an ambient driver flees an attack on th
  const handles=await page.waitForFunction(borrowed=>{
   const g=(window as any).__game,m=g.missionForProfiling();
   const d=g.traffic()?.drivers.find((d:any)=>g.traffic().damageResponseDriver(d.car)?.canRespond&&d.car.autopilot&&d.car.scriptPassengerCapacity>0&&
+   !m.world.scriptPassengerSeatTaken(d.car,0)&&
    (borrowed||g.pedestrians()?.pedModelStats(g.traffic().driverOf(d.car).model)?.decisionMaker!==undefined));
   if(!d||!g.pedestrians()?.snapshot().ready)return;
   const p=g.sim.player.position,car=d.car;
+  // Relocation can trigger a new road link and a parking task while the passenger model loads.
+  g.__seatParking=g.traffic().scriptParkingActive;
+  g.traffic().scriptParkingActive=()=>true;
   g.placeFleetCar(`handle:${car.body.handle}`,p.x+8,p.y+.7,p.z,0);
   const vehicle=m.vehicles.handleFor(car,car.modelId),w=m.runtime.world;
   w.freezeVehiclePosition(vehicle,true);
@@ -58,7 +62,7 @@ for(const borrowed of [true,false])test(`an ambient driver flees an attack on th
   const defaultDecision=m.decisionMaker.bind(m);
   m.decisionMaker=(slot:number)=>slot===decisionSlot?new Map([[9,[{task:911,chances:[100,100,100,100],inVehicle:true,onFoot:false}]]]):defaultDecision(slot);
   if(rider)rider.decisionMaker=99;
-  return {vehicle,driver,passenger:m.peds.createInCar(4,'MALE01',vehicle,0)};
+  return {vehicle,driver,passenger:w.createCharInsideCar(vehicle,4,7,0)};
  },borrowed,{timeout:45000}).then(handle=>handle.jsonValue());
  const {driver,passenger,vehicle}=handles!;
  await page.waitForFunction(passenger=>{
@@ -69,6 +73,8 @@ for(const borrowed of [true,false])test(`an ambient driver flees an attack on th
  const observed=await page.evaluate(({driver,passenger,vehicle})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,car=m.vehicles.entity(vehicle);
   const victim=m.peds.entity(passenger),ref=driver===null?undefined:m.peds.entity(driver);
+  g.traffic().scriptParkingActive=g.__seatParking;
+  if(!g.traffic().damageResponseDriver(car)?.canRespond)throw Error('Driver became unavailable during staging');
   w.setPedSuffersCriticalHits(passenger,false);
   const target=g.weapons().seatedPeds().find((t:any)=>t.rider===victim&&t.head);
   g.weapons().onSeatedShot(target,5,28,3,'ped',5);
@@ -90,11 +96,15 @@ for(const hitDriver of [false,true])test(`an ambient driver pursues the NPC who 
  await endStoryMission(page);
  const handles=await page.waitForFunction(()=>{
   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
-  const d=g.traffic()?.drivers.find((d:any)=>g.traffic().damageResponseDriver(d.car)?.canRespond&&d.car.autopilot&&d.car.scriptPassengerCapacity>0);
+  // Traffic may already have a front passenger. Two riders at the same head would make the first one absorb every ray.
+  const d=g.traffic()?.drivers.find((d:any)=>g.traffic().damageResponseDriver(d.car)?.canRespond&&d.car.autopilot&&d.car.scriptPassengerCapacity>0&&
+   !m.world.scriptPassengerSeatTaken(d.car,0));
   if(!d||!g.pedestrians()?.snapshot().ready)return;
   const x=2510,z=1680,y=g.groundAt(x,z,30),sourceY=g.groundAt(x,z-30,30);
   if(y===null||sourceY===null)return;
   const car=d.car,vehicle=m.vehicles.handleFor(car,car.modelId);
+  g.__seatParking=g.traffic().scriptParkingActive;
+  g.traffic().scriptParkingActive=()=>true;
   g.placeFleetCar(`handle:${car.body.handle}`,x,y+.7,z,0);
   w.freezeVehiclePosition(vehicle,true);
   const driver=w.vehicleDriver(vehicle),rider=m.peds.entity(driver);
@@ -103,7 +113,7 @@ for(const hitDriver of [false,true])test(`an ambient driver pursues the NPC who 
   w.setPedRelationship(driver,4,7);
   const base=m.decisionMaker.bind(m);
   m.decisionMaker=(slot:number)=>slot===99?new Map([[9,[{task:726,chances:[0,100,0,0],inVehicle:true,onFoot:false}]]]):base(slot);
-  return {vehicle,driver,passenger:m.peds.createInCar(4,'MALE01',vehicle,0),attacker:m.peds.create(7,'MALE01',{x,y:-z+30,z:sourceY})};
+  return {vehicle,driver,passenger:w.createCharInsideCar(vehicle,4,7,0),attacker:m.peds.create(7,'MALE01',{x,y:-z+30,z:sourceY})};
  },undefined,{timeout:45000}).then(handle=>handle.jsonValue());
  await page.waitForFunction(({vehicle,passenger,attacker})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),rider=m.peds.entity(passenger);
@@ -115,8 +125,13 @@ for(const hitDriver of [false,true])test(`an ambient driver pursues the NPC who 
  const observed=await page.evaluate(({vehicle,driver,passenger,attacker,hitDriver})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,weapons=g.weapons(),car=m.vehicles.entity(vehicle);
   const victim=m.peds.entity(passenger),ref=m.peds.entity(driver),shooter=m.peds.entity(attacker);
+  g.traffic().scriptParkingActive=g.__seatParking;
+  if(!g.traffic().damageResponseDriver(car)?.canRespond)throw Error('Driver became unavailable during staging');
   w.setPedSuffersCriticalHits(hitDriver?driver:passenger,false);
-  const target=weapons.seatedPeds().find((t:any)=>t.head&&(hitDriver?t.car===car&&t.kind==='traffic':t.rider===victim));
+  const seats=weapons.seatedPeds(false,car.body.handle);
+  const front=seats.filter((t:any)=>t.seat===1);
+  if(front.length!==1||front[0].rider!==victim)throw Error('Expected the scripted passenger alone in the front seat');
+  const target=seats.find((t:any)=>t.head&&(hitDriver?t.car===car&&t.kind==='traffic':t.rider===victim));
   const {head}=target;
   const identity=hitDriver?`traffic:${car.body.handle}:0`:victim;
   let contact;

@@ -56,7 +56,6 @@ import {Progression,readCheckpointSlot,type CheckpointSlot} from './simulation/P
 import {captureShoppingCheckpoint,restoreShoppingCheckpoint} from './simulation/shoppingCheckpoint';
 import {captureGarageCheckpoint,restoreGarageCheckpoint,restoreLegacyGarageAccess} from './simulation/garageCheckpoint';
 import {checkpointVehicleSlots,hasCheckpointVehicle} from './simulation/campaignVehicles';
-import {canSuspendActivity,restoreOddJobScripts} from './engine/androidMissionOrders';
 import {captureCampaign,restoreCampaign} from './simulation/campaignCheckpoint';
 import {captureIntroCheckpoint,hasIntroStoryProgress,restoreIntroCheckpoint} from './simulation/introCheckpoint';
 import type {RoadTrafficHazards,WeavePed,WeaveTraffic,WeaveVehicle} from './vehicle/nativeCarCtrl';
@@ -6729,7 +6728,7 @@ async function boot() {
        scriptAreaHold||playerAreaCode!==render.lighting.area||saveDialog.open)return;
     // The web campaign snapshot omits external scripts. Do not replace
     // a pre-wager save with an interaction we cannot resume.
-    if(playerControlsDisabled()||!canSuspendActivity(mission.runtime)||playerPassenger||
+    if(playerControlsDisabled()||!mission.runtime.canSuspendActivity()||playerPassenger||
        remoteMode()||playerAttached||sim.playerFrozen)return;
     if(progression.canSaveOnSuspend)mission.runtime.saveForPause('SUSPEND');
   }
@@ -7466,7 +7465,7 @@ async function boot() {
                 const {script,silent,kind}=progression.resumed;
                 // Like silent snapshots, the visible train request carries the prior job state.
                 const job=(silent||script==='TRAIN')&&!checkpoint.location.oddJobPending?false:kind;
-                restoreOddJobScripts(runtime,script,job,checkpoint.location.area??0);
+                runtime.restoreOddJobScripts(script,job,checkpoint.location.area??0);
                 mission.resumeDealer=progression.resumed.dealer;
               }
               // The restored stack bypasses TransitionFinished. INTMAN reads
