@@ -11456,7 +11456,7 @@ async function boot() {
             };
             police.onHeliShot=(heli,{from,to,intensity})=>{
              weapons.fireInstantHitRound({x:from.x,y:from.z,z:-from.y},{x:to.x,y:to.z,z:-to.y},intensity);
-             weapons.onSound?.('fire',31,heli.body.translation(),'aircraft');
+             weapons.reportVehicleGun(heli.body,31,'vehicle');
             };
             police.onHeliRappel=drop=>mission&&pedestrians?pedestrians.spawnRappelOfficer(drop,mission.ropes):false;
             police.onDoorSound=recordNpcDoorSound;

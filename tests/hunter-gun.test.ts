@@ -40,7 +40,7 @@ test('script fire hits CJ with enemy attribution, emits native shell parameters,
   expect(f.weapons.fireHunterGun(vehicle,f.body,matrix,151,1,false,{center:[0,0,0],radius:6})).toBe(true);
   expect(hurt).toHaveBeenCalledWith(expect.any(Number),false,expect.objectContaining({weapon:38}));expect(f.weapons.aircraftShots).toBe(1);
   expect(f.gunshot.mock.calls[0][4]).toMatchObject({shell:{direction:[0,Math.fround(.1)],size:Math.fround(.025),creator:{radius:6}}});
-  expect(f.sound).toHaveBeenCalledWith('fire',38,expect.anything(),'aircraft');expect(f.crime).not.toHaveBeenCalled();expect(f.shake).not.toHaveBeenCalled();
+  expect(f.sound).toHaveBeenCalledWith('fire',38,f.body.translation(),'aircraft',expect.anything());expect(f.crime).not.toHaveBeenCalled();expect(f.shake).not.toHaveBeenCalled();
   expect(f.weapons.fireHunterGun(vehicle,f.body,matrix,301,1,false)).toBe(false);expect(f.weapons.fireHunterGun(vehicle,f.body,matrix,302,1,false)).toBe(true);
  }finally{f.dispose();}
 });

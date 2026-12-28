@@ -16,28 +16,32 @@ test('ZERO2 original RC gun combat reaches its reward and delayed cleanup',async
  // Controlled checkpoints move the player-operated aircraft; its health is maintained. NPCs and mission state follow normal gameplay.
  const all:any[]=[];
  for(let index=0;index<5;index++){
-  const initial=await page.evaluate(index=>{const g=(window as any).__game,m=g.missionForProfiling(),t=m.runtime.active.find((s:any)=>s.thread.name==='ZERO2').thread,target=t.locals.getInt32((46+index)*4,true),driver=t.locals.getInt32((36+index)*4,true),p=m.vehicles.positionOf(target);m.runtime.world.setVehicleCoordinates(m.remote.vehicle,p.x,p.y-22,p.z+4);return{target,driver,model:m.vehicles.entity(target)?.modelId,health:m.runtime.world.vehicleHealth(target),count:t.locals.getInt32(121*4,true)};},index);
+  const initial=await page.evaluate(index=>{const g=(window as any).__game,m=g.missionForProfiling(),t=m.runtime.active.find((s:any)=>s.thread.name==='ZERO2').thread,target=t.locals.getInt32((46+index)*4,true),driver=t.locals.getInt32((36+index)*4,true),p=m.vehicles.positionOf(target);m.runtime.world.setVehicleCoordinates(m.remote.vehicle,p.x,p.y-22,p.z+15);return{target,driver,model:m.vehicles.entity(target)?.modelId,health:m.runtime.world.vehicleHealth(target),count:t.locals.getInt32(121*4,true)};},index);
   await expect.poll(()=>page.evaluate(target=>{
    const g=(window as any).__game,body=g.missionForProfiling().vehicles.entity(target)?.car.body;
-   return {terrainHold:g.state().terrainHold,targetEnabled:body?.isEnabled(),at:body?.translation(),focus:g.sim.worldFocus};
-  },initial.target),{timeout:30_000}).toMatchObject({terrainHold:false,targetEnabled:true});
+   const enabled=body?.isEnabled(),hold=g.state().terrainHold;
+   if(hold||!enabled)return {terrainHold:hold,targetEnabled:enabled,at:body?.translation(),focus:g.sim.worldFocus};
+   return {terrainHold:false,targetEnabled:true};
+  },initial.target),{timeout:30_000}).toEqual({terrainHold:false,targetEnabled:true});
   const shotsBefore=await page.evaluate(()=> (window as any).__game.weapons().aircraftShots);
   const timeline:any[]=[];await page.keyboard.down('ControlLeft');
   for(let tick=0;tick<400;tick++){
    const state=await page.evaluate(({initial,index})=>{const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,t=m.runtime.active.find((s:any)=>s.thread.name==='ZERO2')?.thread,a=m.vehicles.entity(m.remote.vehicle),v=m.vehicles.entity(initial.target),ped=m.peds.entity(initial.driver);if(!t||!a)return{ended:true,passed:m.runtime.game.missionPassedKey,money:g.sim.money,ownHealth:a?.health,ownWrecked:a?.wrecked,remote:{vehicle:m.remote.vehicle,after:m.remote.afterExplosion}};
     // A lethal burst can land between samples. Keep its damage evidence on the terminal frame too.
     if(m.peds.isDead(initial.driver))return{dead:true,count:t.locals.getInt32(121*4,true),shots:g.weapons().aircraftShots,
-     weapon:v?.lastWeaponDamage,byPlayer:!!v&&w.vehicleWasDamagedByPed(initial.target,1),riderWeapon:ped&&w.pedLastWeaponDamage(initial.driver)};
-    const ride=m.peds.rideOf(initial.driver),p=!ride&&ped?ped.collider?.translation():v?.car.body.collider(0).translation();if(!p)return{missing:true};
+     weapon:v?.lastWeaponDamage,byBaron:!!v&&w.vehicleWasDamagedByVehicle(initial.target,m.remote.vehicle),riderWeapon:ped&&w.pedLastWeaponDamage(initial.driver)};
+    // Use the same vehicle origin as the gun's auto-aim. On the San Fierro
+    // slope the van's first collision sphere can be almost under the road.
+    const ride=m.peds.rideOf(initial.driver),p=!ride&&ped?ped.collider?.translation():v?.car.body.translation();if(!p)return{missing:true};
     let from={x:p.x,y:p.y+3,z:p.z+22},clear=false,hitBody:any,hitCollider:any;
-    for(const height of[3,8,15]){for(let side=0;side<8;side++){const angle=side*Math.PI/4,candidate={x:p.x+22*Math.sin(angle),y:p.y+height,z:p.z+22*Math.cos(angle)},length=Math.hypot(p.x-candidate.x,p.y-candidate.y,p.z-candidate.z),direction={x:(p.x-candidate.x)/length,y:(p.y-candidate.y)/length,z:(p.z-candidate.z)/length},hit=g.weapons().ray(candidate,direction,length+1,a.body,undefined,true);hitBody=hit?.collider.parent()?.handle;hitCollider=hit?.collider.handle;if((!ride&&ped?.collider&&hitCollider===ped.collider.handle)||(ride&&hitBody===v?.car.body.handle)){from=candidate;clear=true;break;}}if(clear)break;}
+    for(const height of[8,15,3]){for(let side=0;side<8;side++){const angle=side*Math.PI/4,candidate={x:p.x+22*Math.sin(angle),y:p.y+height,z:p.z+22*Math.cos(angle)},length=Math.hypot(p.x-candidate.x,p.y-candidate.y,p.z-candidate.z),direction={x:(p.x-candidate.x)/length,y:(p.y-candidate.y)/length,z:(p.z-candidate.z)/length},hit=g.weapons().ray(candidate,direction,length+1,a.body,undefined,true);hitBody=hit?.collider.parent()?.handle;hitCollider=hit?.collider.handle;if((!ride&&ped?.collider&&hitCollider===ped.collider.handle)||(ride&&hitBody===v?.car.body.handle)){from=candidate;clear=true;break;}}if(clear)break;}
     const dx=p.x-from.x,dy=p.y-from.y,dz=p.z-from.z,l=Math.hypot(dx,dy,dz),qx=dy/l,qy=-dx/l,qw=1-dz/l,qn=Math.hypot(qx,qy,qw),q={x:qx/qn,y:qy/qn,z:0,w:qw/qn};a.body.setTranslation(from,true);a.body.setNextKinematicTranslation(from);a.body.setRotation(q,true);a.body.setNextKinematicRotation(q);w.setVehicleHealth(m.remote.vehicle,1100);
-    return{aimPoint:{...p},from,clear,hitBody,hitCollider,actor:ped?.actor?.player.position,ownHealth:a.health,ownWrecked:a.wrecked,health:v?.health,wrecked:v?.wrecked,weapon:v?.lastWeaponDamage,byPlayer:w.vehicleWasDamagedByPed(initial.target,1),shots:g.weapons().aircraftShots,driver:m.peds.healthOf(initial.driver),ride,order:ped?.order?.kind,targetEnabled:v?.car.body.isEnabled(),pedEnabled:ped?.collider?.isEnabled(),reaction:t.locals.getInt32((103+index)*4,true),count:t.locals.getInt32(121*4,true)};
+    return{aimPoint:{...p},from,clear,hitBody,hitCollider,actor:ped?.actor?.player.position,ownHealth:a.health,ownWrecked:a.wrecked,health:v?.health,wrecked:v?.wrecked,weapon:v?.lastWeaponDamage,byBaron:w.vehicleWasDamagedByVehicle(initial.target,m.remote.vehicle),shots:g.weapons().aircraftShots,driver:m.peds.healthOf(initial.driver),ride,order:ped?.order?.kind,targetEnabled:v?.car.body.isEnabled(),pedEnabled:ped?.collider?.isEnabled(),reaction:t.locals.getInt32((103+index)*4,true),count:t.locals.getInt32(121*4,true)};
    },{initial,index});timeline.push({tick,...state});if(state.dead||state.ended)break;await page.waitForTimeout(100);
   }
   await page.keyboard.up('ControlLeft');all.push({index,initial,timeline});writeFileSync('artifacts/zero2-combat.json',JSON.stringify({before,all,errors},null,2));
   expect(timeline.some(s=>s.dead),`courier ${index} dies through normal gunfire`).toBe(true);
-  expect(timeline.some(s=>s.shots>shotsBefore&&(s.riderWeapon===31||s.weapon===31&&s.byPlayer)),`courier ${index} takes a Baron gun hit`).toBe(true);
+  expect(timeline.some(s=>s.shots>shotsBefore&&(s.riderWeapon===31||s.weapon===31&&s.byBaron)),`courier ${index} takes a Baron gun hit`).toBe(true);
   await expect.poll(()=>page.evaluate(()=>{const t=(window as any).__game.missionForProfiling().runtime.active.find((s:any)=>s.thread.name==='ZERO2')?.thread;return t?.locals.getInt32(121*4,true);}),{timeout:30000}).toBe(index+1);
  }
  const heldCJ=await page.evaluate(()=>{const m=(window as any).__game.missionForProfiling();return{cj:m.runtime.world.pedPosition(1),ride:m.runtime.world.pedVehicle(1)};});expect(heldCJ.cj).toEqual(before.cj);expect(heldCJ.ride).toBe(before.ride);

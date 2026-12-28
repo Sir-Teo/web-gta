@@ -66,7 +66,8 @@ export class NativeWeaponAudio implements NativeAudioEntity {
   else if(event===AE_WEAPON.fireMinigunPlane){rollOff=1.8;speed=primarySpeed*.7937;}
   const minigun=event===AE_WEAPON.fireMinigunPlane||event===AE_WEAPON.fireMinigunAmmo,plane=event===AE_WEAPON.firePlane||event===AE_WEAPON.fireMinigunPlane;
   const tied=SOUND.lifespanTiedToEntity|SOUND.requestUpdates;
-  if(dry!==-1)this.play(entity,{sound:dry,volume,rollOff:rollOff*(2/3),speed,doppler:0,flags:tied,event:minigun?CAT.minigunFire:-1});
+  // PlayGunSounds 0x3a5f94–0x3a5fd0 scales the dry layer by 0x3f28f5c3.
+  if(dry!==-1)this.play(entity,{sound:dry,volume,rollOff:Math.fround(Math.fround(rollOff)*Math.fround(.66)),speed,doppler:0,flags:tied,event:minigun?CAT.minigunFire:-1});
   if(sub!==-1)this.play(entity,{sound:sub,volume,rollOff:rollOff*.9,speed,doppler:0,flags:tied,event:minigun?CAT.minigunFire:-1});
   let frontEnd=-100;
   if(!plane){

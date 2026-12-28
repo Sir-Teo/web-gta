@@ -28,7 +28,7 @@ test('a scripted attacking Hunter flies and fires enemy guns and unguided rocket
   const trace=weapons.onTrace;weapons.onTrace=(from:any,to:any,source:string)=>{if(source==='aircraft'&&probe.gunLines.length<5)probe.gunLines.push({from:{...from},to:{...to}});trace?.(from,to,source);};
   const sound=weapons.onSound;weapons.onSound=(event:any,weapon:number,...args:any[])=>{
    if(event==='fire'&&args[1]==='aircraft'){
-    if(weapon===35){probe.rockets++;probe.launches.push({weapon,position:{...args[0]}});}else if(weapon===38)probe.guns++;
+    if(weapon===35){probe.rockets++;probe.launches.push({weapon,position:{...args[0]}});}else if(weapon===31)probe.guns++;
    }sound?.(event,weapon,...args);
   };
   const damage=t.damage.bind(t);t.damage=(amount:number,weapon:number,byPlayer:boolean,...args:any[])=>{if(byPlayer===false)probe.enemyDamage++;return damage(amount,weapon,byPlayer,...args);};

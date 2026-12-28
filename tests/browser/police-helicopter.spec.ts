@@ -20,9 +20,9 @@ test('the nighttime Police Maverick pursues CJ, lights the ground, opens fire an
   weapons.fireInstantHitRound=(from:any,to:any,amount:number)=>{
    readings.rounds++;readings.damage.push(amount);return fire(from,to,amount);
   };
-  weapons.onSound=(event:string,weapon:number,at:any,source:string)=>{
-   if(event==='fire'&&weapon===31&&source==='aircraft')readings.reports++;
-   return sound(event,weapon,at,source);
+  weapons.onSound=(event:string,weapon:number,at:any,source:string,owner:any)=>{
+   if(event==='fire'&&weapon===31&&source==='vehicle'&&owner?.position())readings.reports++;
+   return sound(event,weapon,at,source,owner);
   };
   p.law.setLevel(3);
   return readings;

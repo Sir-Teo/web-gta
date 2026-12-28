@@ -45,11 +45,11 @@ test(hydra?'a scripted dogfight triggers a Hydra warning and a successful decoy'
   };
   const sound=g.weapons().onSound;
   g.weapons().onSound=(event:any,weapon:number,...args:any[])=>{
-   if(event==='fire'&&args[1]==='aircraft'){if(weapon===36)probe.missiles++;else if(weapon===38)probe.guns++;}
+   if(event==='fire'&&args[1]==='aircraft'){if(weapon===36)probe.missiles++;else if(weapon===31)probe.guns++;}
    sound?.(event,weapon,...args);
   };
-  const damage=t.damage.bind(t);t.damage=(amount:number,weapon:number,byPlayer:boolean)=>{
-   if(byPlayer===false)probe.enemyDamage++;return damage(amount,weapon,byPlayer);
+  const damage=t.damage.bind(t);t.damage=(amount:number,weapon:number,byPlayer:boolean,...args:any[])=>{
+   if(byPlayer===false)probe.enemyDamage++;return damage(amount,weapon,byPlayer,...args);
   };
   // The dogfight order inherits the flight state from the preceding pursuit.
   m.runtime.world.setVehicleStatus(enemy,3);

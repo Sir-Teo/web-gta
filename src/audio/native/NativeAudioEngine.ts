@@ -643,10 +643,9 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
   else if(event==='reloadA'||event==='reloadB')this.playerWeapon.addAudioEvent(event==='reloadA'?AE_WEAPON.reloadA:AE_WEAPON.reloadB,weapon,shooter);
   else if(event==='fire'){
    if(weapon===35||weapon===36)this.globalWeapon.projectileFire(weapon,source==='player'?shooter:fixed);
-   // CVehicle::FireFixedMachineGuns reports AE_WEAPON_FIRE_PLANE with the minigun swapped for the M4.
-   else if(source==='aircraft')this.globalWeapon.weaponFire(weapon===38?31:weapon,fixed,AE_WEAPON.firePlane);
-   // TankControl reports AE_WEAPON_FIRE (145) on the remote car itself.
-   else if(source==='vehicle')this.globalWeapon.weaponFire(weapon,shooterEntity??fixed,AE_WEAPON.fire);
+   // 0541 requests the airborne minigun. Ordinary plane guns choose the M4 at the caller.
+   else if(source==='aircraft'||source==='vehicle')
+    this.globalWeapon.weaponFire(weapon,shooterEntity??fixed,source==='aircraft'?AE_WEAPON.firePlane:AE_WEAPON.fire);
    // Each ped keeps its own CAEPedWeaponAudioEntity: the 25 ms repeat limit, the minigun and flamethrower states and
    // sounds tied to the ped carry from shot to shot.
    else if(source==='npc'){

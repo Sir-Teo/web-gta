@@ -15,7 +15,7 @@ import {createSwingingChassis,type NativeSwingingChassis} from './nativeSwinging
 import {NativeMovingComponent,movingComponentSpeed,movingComponentSpec,movingComponentCollision,movingComponentPivot,stepCementDrum,applyMovingCollisionShapes,MOVING_COMPONENT_SURFACE} from './nativeMovingComponent';
 import {crashShake} from '../engine/nativePadShakes';
 import {physicalCanBeDamaged} from '../combat/nativePhysicalProofs';
-import {blastBombTimerMs,carDamageHost,refusesCollisionDamage,firesExplodesOrShoots,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage} from './carDamageHost';
+import {blastBombTimerMs,carDamageHost,refusesCollisionDamage,firesExplodesOrShoots,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,type VehicleDamager} from './carDamageHost';
 import type {AircraftImpactFrame} from './AircraftImpactFrame';
 import {strongestAircraftVehicleImpact} from './nativeAircraftImpact';
 import {isVehicleCollisionPart} from './nativeVehicleBody';
@@ -66,7 +66,6 @@ import {hovercraftFlightReady,hovercraftInput,hovercraftPropeller} from './nativ
 import {FLIGHT_MODEL,heightAboveCeiling,planeFlyingControl,type FlyingInputs} from './nativeFlyingControl';
 import type {CarWheel} from './nativeDriveContacts';
 import type {WorldTrain} from './WorldTrain';
-import type {WorldPlane} from './WorldPlane';
 const MODEL_VORTEX=539;
 /** What CAutomobile::BlowUpCarsInPath needs of a vehicle it touches. */
 export interface CrushableVehicle {modelId:number;wrecked:boolean;blowUp():void;crimeKey:string}
@@ -129,7 +128,7 @@ export const carRefusesDamage=(car:{canBeDamaged:boolean;proofs?:{bullet:boolean
  return !car.canBeDamaged||!!car.proofs?.[k];
 };
 /** Who hurt a car: the player's ped, another ped, or a vehicle. */
-export type CarDamager={player?:true;ped?:unknown;car?:WorldCar|WorldTrain|WorldPlane};
+export type CarDamager=VehicleDamager;
 const IDLE_PHYSICS_CONTROLS={steerAngle:0,gas:0,brake:.5,handbrake:true} as const;
 const WRECKED_CONTROLS={steerAngle:0,gas:0,brake:.05,handbrake:true} as const;
 const FORCED_STOP_CONTROLS={steerAngle:0,gas:0,brake:1,handbrake:true} as const;
@@ -534,7 +533,10 @@ export class WorldCar extends DrivableVehicle {
   // petrolcap dummy deals min(health, 1100), so a car of 1100 or less blows up at once (BlowUpCar, no fire first) and
   // a sturdier one loses 1100 (SWEET2: "shoot the car's gas tank"). Other shooters' rounds treat it as any other spot.
   // The hit goes on to dent the panel like any other (CAutomobile::VehicleDamage runs apart from InflictDamage).
-  if(kind==='bullet'&&options.point&&options.byPlayer===true&&this.petrolTankIsWeakPoint&&this.health>0&&this.hitsPetrolTank(options.point))
+  // InflictDamage 0x6db85c–880 and 0x6db790–7a0 check the actual shooter.
+  // Player credit alone does not turn a vehicle into a ped.
+  const playerPed=options.byPlayer===true&&options.by?.car===undefined;
+  if(kind==='bullet'&&options.point&&playerPed&&this.petrolTankIsWeakPoint&&this.health>0&&this.hitsPetrolTank(options.point))
    amount=Math.min(this.health,PETROL_TANK_DAMAGE);
   // Only a car with health left takes the damage: one already at 0 waits out its fire or bomb timer. Damage that takes
   // the last of it destroys the car, which returns true. A blast (WEAPON_EXPLOSION) sets m_wBombTimer to
@@ -547,7 +549,7 @@ export class WorldCar extends DrivableVehicle {
   let destroyed=false;
   // A ped's weapon harm that the car survives raises CEventVehicleDamageWeapon (41) on its occupants, while it is
   // STATUS_PLAYER, SIMPLE or PHYSICS (driven, not abandoned): the driver's decision maker answers it as for a tyre shot.
-  if(before>0&&this.health>0&&(options.byPlayer===true||options.by?.ped!==undefined)&&(this.occupied||!!this.autopilot&&!this.driverOut))
+  if(before>0&&this.health>0&&(playerPed||options.by?.ped!==undefined)&&(this.occupied||!!this.autopilot&&!this.driverOut))
    this.onWeaponDamage?.(options.byPlayer===true?'player':'ped');
   if(before>0&&this.health===0){
    if(explosive){this.bombTimerMs=blastBombTimerMs();this.bombDetonatedByPlayer=options.byPlayer===true;}

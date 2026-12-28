@@ -193,3 +193,36 @@ This distinguishes damage-event crime from the host's existing player-input
 fire-weapon/explosion notifications. It does not establish complete native
 mounted weapon effects, barrel positions, all kill/stat attribution or
 retail pursuit behavior.
+
+## Vehicle gun sound, damage and impulse on Android 2.11.311
+
+The arm64 calls to `ReportWeaponEvent` carry the live vehicle. The audio
+weapon can differ from the one used to calculate damage.
+
+| Source | Android call | Event | Audio weapon |
+| --- | --- | ---: | ---: |
+| Plane guns, once per volley | 0x6e721c | 149 | 31 |
+| Predator fixed guns | 0x701cd8 | 149 | 31 |
+| Scripted Hunter gun 0541 | 0x42928c | 149 | 38 |
+| Remote Tiger | 0x6a99e0 | 145 | 38 |
+| Police helicopter | 0x6c8274 | 145 | 31 |
+
+The airborne minigun selects event 152 for playback. The dry layer scales
+the distance factor by 0.66f (0x3a5f94–0x3a5fd0). The browser tests check
+the sound requests and the audio tests check their layers and source.
+
+For a mounted bullet that reaches vehicle bodywork, `DoBulletImpact`
+(0x6ffa10–0x6ffbbc) passes the vehicle that fired it into `InflictDamage`.
+Player credit still gates damage and statistics. Script command 051D can
+identify the firing vehicle. The occupant weapon event (0x6db790) and
+player petrol-cap bonus (0x6db85c) require a ped. The hit does not run a
+panel collision. ZERO2's [controlled combat test](../../tests/browser/zero2-combat.spec.ts)
+checks the RC Baron's handle on vehicle hits.
+
+Normal impulse is applied at the contact point even on bullet-proof
+bodywork. The M4 coefficient is −10 and the minigun coefficient is −20,
+both scaled by min(1, mass / 1000). The browser uses Android's normal-load
+case. It has no equivalent of the load monitor guard at 0x6ffb3c. Tyres,
+riders and the separate 06BC single round keep their own handling.
+[Regression tests](../../tests/mounted-car-impulse.test.ts) cover a
+Greenwood, a Rustler and a Tampa.

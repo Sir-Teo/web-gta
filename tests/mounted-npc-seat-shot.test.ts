@@ -11,7 +11,7 @@ function fixture(bike=false){
  const sim=new Simulation();sim.playerCollider.setEnabled(false);sim.player.health=100;sim.player.armour=50;
  const shooter=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed()),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,1,-8));
  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(1,bike ? .3 : 1.2,1),body);sim.world.step();
- const damage=vi.fn(()=>false),burstTyre=vi.fn(()=>true),wheels:unknown[]=[],car={car:{body},health:1000,modelId:492,wrecked:false,damage,burstTyre,wheelSpheres:()=>wheels};
+ const damage=vi.fn(()=>false),burstTyre=vi.fn(()=>true),wheels:unknown[]=[],car={car:{body},nativeBody:{mass:1100,turnMass:2000},health:1000,modelId:492,wrecked:false,damage,burstTyre,wheelSpheres:()=>wheels};
  const weapons=new WeaponSystem(sim,()=>undefined,()=>({cars:[car]}) as any),crime=vi.fn(),practice=vi.fn(),hitFx=vi.fn();weapons.onCrime=crime;weapons.onHit=practice;weapons.fx={ready:true,bulletHit:hitFx,gunshot:vi.fn(),explosion:vi.fn(),areaEffect:vi.fn()};
  // Isolate the chosen line of fire from random vehicle dispersion.
  weapons.vehicleGunRandom=()=>.5;

@@ -675,7 +675,7 @@ export class WeaponSystem {
  private playerFireSince?:number;
  /** Whether the last damage() hit trains the weapon skill (see DoBulletImpact). */
  private hitTrains=false;
- private damage(handle:number,amount:number,direction:Vec3,explosive=false,kind:DamageKind=explosive?'explosion':'bullet',hit?:{weapon?:number;point?:Vec3;piece?:number;fight?:import('../combat/nativeDamageAnim').MeleeFight;pistolWhip?:boolean;push?:{x:number;z:number};byPlayer?:boolean;sourcePed?:Pedestrian;sniper?:boolean;creator?:ShotCreator}){
+ private damage(handle:number,amount:number,direction:Vec3,explosive=false,kind:DamageKind=explosive?'explosion':'bullet',hit?:{weapon?:number;point?:Vec3;piece?:number;fight?:import('../combat/nativeDamageAnim').MeleeFight;pistolWhip?:boolean;push?:{x:number;z:number};byPlayer?:boolean;sourcePed?:Pedestrian;sniper?:boolean;creator?:ShotCreator;sourceVehicle?:object}){
   // CWeapon::DoBulletImpact's test before CStats::UpdateStatsWhenWeaponHit, taken before the damage lands: a ped alive
   // and not in the player's group, a vehicle that can be damaged, is not bullet-proof and is not wrecked.
   this.hitTrains=false;
@@ -702,14 +702,22 @@ export class WeaponSystem {
    }
    return true;
   }
-  const vehicleHit={kind:kind==='melee'?'melee' as const:kind==='fire'?'fire' as const:'bullet' as const,byPlayer:hit?.byPlayer??(kind!=='explosion'),weapon:hit?.weapon};
-   for(const car of this.fleet()?.cars??[]){for(let i=0;i<car.car.body.numColliders();i++)if(car.car.body.collider(i).handle===handle&&!car.wrecked){this.hits++;const trains=vehicleTrainsSkill(car);if(car.damage(amount,handle,explosive,kind==='bullet'?direction:undefined,{kind:kind==='melee'?'melee':kind==='fire'?'fire':'bullet',byPlayer:hit?.byPlayer??(kind!=='explosion'),weapon:hit?.weapon,point:kind==='bullet'?hit?.point:undefined})&&vehicleHit.byPlayer)this.onCrime?.(CRIME.destroyVehicle,`car:${car.car.body.handle}`);this.releaseExplosions();this.hitTrains=trains;return true;}}
+  const vehicleHit={...(hit?.sourceVehicle?{by:{car:hit.sourceVehicle}}:{}),kind:kind==='melee'?'melee' as const:kind==='fire'?'fire' as const:'bullet' as const,byPlayer:hit?.byPlayer??(kind!=='explosion'),weapon:hit?.weapon};
+  for(const car of this.fleet()?.cars??[])for(let i=0;i<car.car.body.numColliders();i++)if(car.car.body.collider(i).handle===handle&&!car.wrecked){
+   this.hits++;const trains=vehicleTrainsSkill(car);
+   // A mounted round calls InflictDamage and ApplyForce. Passing the COL
+   // piece as a collision would also crush the panel or open the boot.
+   const mounted=hit?.sourceVehicle!==undefined;
+   if(car.damage(amount,mounted?undefined:handle,explosive,kind==='bullet'?direction:undefined,{...vehicleHit,point:kind==='bullet'?hit?.point:undefined})&&vehicleHit.byPlayer)
+    this.onCrime?.(CRIME.destroyVehicle,`car:${car.car.body.handle}`);
+   this.releaseExplosions();this.hitTrains=trains;return true;
+  }
    for(const boat of this.fleet()?.boats??[])if(!boat.wrecked&&boat.body.numColliders()&&[...Array(boat.body.numColliders()).keys()].some(i=>boat.body.collider(i).handle===handle)){this.hits++;this.hitTrains=vehicleTrainsSkill(boat);if(boat.damage(amount,handle,explosive,undefined,vehicleHit)&&vehicleHit.byPlayer)this.onCrime?.(CRIME.destroyVehicle,`boat:${boat.body.handle}`);return true;}
    // CWeapon::DoBulletImpact harms a bike as any vehicle (CVehicle::InflictDamage).
    for(const bike of this.fleet()?.bikes??[])if(!bike.wrecked&&[...Array(bike.body.numColliders()).keys()].some(i=>bike.body.collider(i).handle===handle)){this.hits++;this.hitTrains=vehicleTrainsSkill(bike);if(bike.damage(amount,handle,explosive,undefined,vehicleHit)&&vehicleHit.byPlayer)this.onCrime?.(CRIME.destroyVehicle,`bike:${bike.body.handle}`);return true;}
   for(const plane of this.fleet()?.planes??[])for(let i=0;i<plane.body.numColliders();i++)if(plane.body.collider(i).handle===handle&&plane.health>0){
    this.hits++;const trains=vehicleTrainsSkill(plane);
-   const destroyed=plane.damage(amount,explosive?51:hit?.weapon??-1,vehicleHit.byPlayer);
+   const destroyed=plane.damage(amount,explosive?51:hit?.weapon??-1,vehicleHit.byPlayer,vehicleHit.by);
    // InflictDamage reports the lethal hit before starting mission 57 or 58 or arming the blast timer.
    if(vehicleHit.byPlayer&&(destroyed||plane.crashing))this.onCrime?.(aircraftDestructionCrime(plane),`plane:${plane.body.handle}`);
    if(destroyed&&!plane.bombTimerMs)this.aircraftExplosion(plane,vehicleHit.byPlayer);
@@ -1231,7 +1239,8 @@ export class WeaponSystem {
    if(guided){if(pod===1)this.guidedLeft.add(plane);else this.guidedLeft.delete(plane);}
   }
   else this.fireAircraftGun(plane,true);
-  this.onSound?.('fire',guided?36:rocket?35:38,from,'aircraft');if(!rocket)this.onCrime?.(CRIME.fireWeapon,'player');
+  if(rocket)this.onSound?.('fire',guided?36:35,from,'aircraft');
+  else this.onCrime?.(CRIME.fireWeapon,'player');
   // FireUnguidedMissile shakes the player's pad 240 ms at 160; FireFixedMachineGuns 240 at the model's GetModelGunInfo
   // frequency (the Hunter and Cargobob 160, the Seasparrow, RC Baron and Mavericks 92, the Rustler 225, the Hydra 123).
   const gunFrequency=PLANE_GUN_SHAKE[plane.modelId];
@@ -1254,8 +1263,14 @@ export class WeaponSystem {
    const direction=new Vector3(0,0,-1).applyQuaternion(q);
    this.muzzleLights.aircraft(from);
    const barrel=cycle*2+i;
-   this.fireMountedGun(plane.body,from,direction,weapon,byPlayer,{aircraft:{plane,barrel,offset:[i===0?x:-x,y,z]}},plane.occupied,plane.modelId,plane.helicopter?3:4);
+   this.fireMountedGun(plane,plane.body,from,direction,weapon,byPlayer,{aircraft:{plane,barrel,offset:[i===0?x:-x,y,z]}},plane.occupied,plane.modelId,plane.helicopter?3:4);
   }
+  // FirePlaneGuns reports one M4 event per volley, including the minigun models.
+  this.reportVehicleGun(plane.body,31,'aircraft');
+ }
+ /** ReportWeaponEvent uses the moving vehicle as the source for both 145 and 149. */
+ reportVehicleGun(body:RAPIER.RigidBody,weapon:31|38,source:'vehicle'|'aircraft'){
+  this.onSound?.('fire',weapon,body.translation(),source,{id:'vehicle:'+body.handle,position:()=>body.isValid()?body.translation():undefined});
  }
  /** Player-status Predator guns; independent of the driver's drive-by permission and inventory. */
  fireBoatFixedGuns(boat:import('../simulation/WorldBoat').WorldBoat,pressed:boolean,forward:boolean,gunOff=false,nowMs=this.nowMs){
@@ -1273,9 +1288,9 @@ export class WeaponSystem {
    for(const train of fleet?.trains??[])if(!train.disposed&&train.body.isEnabled()&&this.sim.vehicleInArea?.(train)!==false)candidates.push({position:native(train.body.translation()),radius:train.asset.collision?.bounds.radius??0,status:6});
    const end=aimFixedMachineGun(position,shot.start,shot.end,candidates);this.fireInstantHitRound({x:shot.start[0],y:shot.start[2],z:-shot.start[1]},{x:end[0],y:end[2],z:-end[1]},shot.intensity);
   });if(!shots.length)return false;
-  this.fixedGunVolleys++;this.onSound?.('fire',31,boat.body.translation(),'aircraft');return true;
+  this.fixedGunVolleys++;this.reportVehicleGun(boat.body,31,'aircraft');return true;
  }
- private fireMountedGun(body:RAPIER.RigidBody,from:Vector3,forward:Vector3,weapon:number,byPlayer:boolean,fxOptions:Parameters<WeaponFxHost['gunshot']>[4],playerDriver:boolean,model:number,subtype:0|3|4){
+ private fireMountedGun(sourceVehicle:object,body:RAPIER.RigidBody,from:Vector3,forward:Vector3,weapon:number,byPlayer:boolean,fxOptions:Parameters<WeaponFxHost['gunshot']>[4],playerDriver:boolean,model:number,subtype:0|3|4){
   const info=this.inventory.info(weapon),amount=info?.damage??35,range=info?.weaponRange??400;
   // FireInstantHit (0x6fa710–0x6fa9ec) adjusts the line before dispersion.
   // Only aircraft acquire vehicles. The RC car scores pedestrians against CJ.
@@ -1307,7 +1322,11 @@ export class WeaponSystem {
   else if(hit){
    const blood=this.hitFx(hit,end,8,weapon,direction,{byPlayer,playerPedCreator:false});
    if(!byPlayer&&hit.collider.handle===this.sim.playerCollider.handle){const accepted=this.sim.damagePlayer(amount,false,{weapon,from,piece:hit.pedPiece});blood?.(accepted);}
-   else{const accepted=this.damage(hit.collider.handle,amount,direction,false,'bullet',{weapon,point:end,piece:hit.pedPiece,byPlayer,creator:byPlayer?(playerDriver?'vehicle':'remote'):undefined});blood?.(accepted);}
+   else{
+    const accepted=this.damage(hit.collider.handle,amount,direction,false,'bullet',{weapon,point:end,piece:hit.pedPiece,byPlayer,sourceVehicle,creator:byPlayer&&!playerDriver?'remote':'vehicle'});
+    // DoBulletImpact 0x6ffa58–6ffbbc pushes bodywork even when damage is refused.
+    this.pushShotVehicle(hit,end,weapon);blood?.(accepted);
+   }
   }
  }
  /** The SCM command creates a fresh minigun, independent of the held weapon and its ammo; timestamp is shared
@@ -1338,13 +1357,12 @@ export class WeaponSystem {
   // Both routines fire an ordinary minigun round and independently eject a small shell.
   const flash=this.muzzleLights.instantHit(38,from,this.inventory.info(38)?.loop);
   const creator={position:{x:matrix.position.x,y:matrix.position.z,z:-matrix.position.y},center,radius:bounds?.radius??0};
-  this.fireMountedGun(body,from,direction,38,byPlayer,{
+  this.fireMountedGun(vehicle,body,from,direction,38,byPlayer,{
    hunter:{body,flash,forward:matrix.forward,right:matrix.right},
    shell:{direction:[0,Math.fround(.1)],size:Math.fround(.025),creator},
   },byPlayer&&(vehicle as {occupied?:boolean}).occupied===true,model,subtype);
   this.vehicleGunTimes.set(vehicle,nowMs>>>0);
-  if(tiger)this.onSound?.('fire',38,body.translation(),'vehicle',{id:'vehicle:'+body.handle,position:()=>body.isValid()?body.translation():undefined});
-  else this.onSound?.('fire',38,from,'aircraft');
+  this.reportVehicleGun(body,38,tiger?'vehicle':'aircraft');
  }
 
  private playerVehicleBody(f=this.fleet()){
@@ -1376,7 +1394,6 @@ export class WeaponSystem {
    const rate=({447:40,476:80,520:17} as Record<number,number>)[plane.modelId]??60;
    if(request.guns&&plane.armed&&vehicleGunReady(this.nowMs,this.vehicleGunTimes.get(plane)??0,rate)){
     this.vehicleGunTimes.set(plane,this.nowMs>>>0);this.fireAircraftGun(plane,false);this.aircraftShots++;
-    this.onSound?.('fire',plane.modelId===476||plane.modelId===447||plane.modelId===464?31:38,position,'aircraft');
    }
    if(request.missile&&target&&this.projectiles.length<MAX_PROJECTILES){
     const origin=new Vector3().copy(position).addScaledVector(forward,4).addScaledVector(new Vector3(0,1,0).applyQuaternion(q),-3);
@@ -1403,7 +1420,6 @@ export class WeaponSystem {
    const request=heliWeaponRequests(native(position),native(right),native(forward),native(target),heli.weaponSelection,this.nowMs,previousMs),rate=heli.modelId===447?40:60;
    if(request.guns&&heli.armed&&vehicleGunReady(this.nowMs,this.vehicleGunTimes.get(heli)??0,rate)){
     this.vehicleGunTimes.set(heli,this.nowMs>>>0);this.fireAircraftGun(heli,false);this.aircraftShots++;
-    this.onSound?.('fire',heli.modelId===447?31:38,position,'aircraft');
    }
    if(request.rocket&&this.projectiles.length<MAX_PROJECTILES){
     const r=request.rocket,origin=new Vector3(r.origin.x,r.origin.z,-r.origin.y),direction={x:r.direction.x,y:r.direction.z,z:-r.direction.y},v=heli.body.linvel();
@@ -1963,9 +1979,14 @@ export class WeaponSystem {
   }
   return true;
  }
- /** CWeapon::DoBulletImpact's vehicle push on the car a ray hit (see bulletVehicle). */
+ /** DoBulletImpact applies the impulse at the point of contact, including on proofed vehicles. */
  private pushShotVehicle(hit:RAPIER.RayColliderIntersection,point:Vec3,weapon:number){
-  const car=[...(this.fleet()?.cars??[])].find(c=>hit.collider.parent()?.handle===c.car.body.handle);if(car)pushShotVehicle(car,hit.normal,point,weapon);
+  const fleet=this.fleet(),body=hit.collider.parent();
+  if(!fleet||!body)return;
+  for(const car of fleet.cars)if(car.car.body.handle===body.handle)return pushShotVehicle(car,hit.normal,point,weapon);
+  for(const pool of [fleet.bikes,fleet.boats,fleet.planes])for(const v of pool??[]){
+   if(v.body.handle===body.handle&&v.nativeBody)return pushShotVehicle(v,hit.normal,point,weapon);
+  }
  }
  private tyreHit(source:Vec3,direction:Vec3,reach:number,exclude?:RAPIER.RigidBody,hitCollider?:number){
   const fleet=this.fleet();

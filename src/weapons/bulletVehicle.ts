@@ -39,7 +39,7 @@ export function bulletTyreHit(cars:Iterable<WorldCar>,source:Vec3,direction:Vec3
 
 /** CWeapon::DoBulletImpact's vehicle push: ApplyForce(normal x k x min(1, mass / 1000)) at the hit point, k -20 for
  * the Desert Eagle and minigun, -4 for the shotgun and SPAS-12, -10 otherwise. */
-export function pushShotVehicle(car:WorldCar,normal:Vec3,point:Vec3,weapon:number){
+export function pushShotVehicle(car:{nativeBody:{mass:number;turnMass:number};car:{body:WorldCar['body']}},normal:Vec3,point:Vec3,weapon:number){
  const k=weapon===24||weapon===38?-20:weapon===25||weapon===27?-4:-10,{mass,turnMass}=car.nativeBody,f=k*Math.min(1,mass/1000);
  const force={x:normal.x*f,y:normal.y*f,z:normal.z*f},body=car.car.body,com=body.worldCom(),v=body.linvel(),w=body.angvel();
  const r={x:point.x-com.x,y:point.y-com.y,z:point.z-com.z},torque={x:r.y*force.z-r.z*force.y,y:r.z*force.x-r.x*force.z,z:r.x*force.y-r.y*force.x};

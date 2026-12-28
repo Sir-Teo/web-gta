@@ -17,7 +17,7 @@ function setup(){
 test('Predator twin guns use their own clock/clip and do not consume the held weapon or add gunshot FX/crime',()=>{
  const f=setup(),random=vi.spyOn(Math,'random').mockReturnValue(128/32768);try{
   const ammo=JSON.stringify([...f.weapons.inventory.ammo]);expect(f.weapons.fireBoatFixedGuns(f.boat,true,true,false,150)).toBe(false);expect(f.weapons.fireBoatFixedGuns(f.boat,true,true,false,151)).toBe(true);
-  expect(f.trace).toHaveBeenCalledTimes(2);expect(f.trace.mock.calls[0]).toEqual([{x:2,y:1,z:-2.5},expect.objectContaining({x:2,y:1,z:-62.5}),'aircraft']);expect(f.trace.mock.calls[1][0]).toEqual({x:-2,y:1,z:-2.5});expect(f.sound).toHaveBeenCalledWith('fire',31,expect.anything(),'aircraft');
+  expect(f.trace).toHaveBeenCalledTimes(2);expect(f.trace.mock.calls[0]).toEqual([{x:2,y:1,z:-2.5},expect.objectContaining({x:2,y:1,z:-62.5}),'aircraft']);expect(f.trace.mock.calls[1][0]).toEqual({x:-2,y:1,z:-2.5});expect(f.sound).toHaveBeenCalledWith('fire',31,f.body.translation(),'aircraft',expect.anything());
   expect(JSON.stringify([...f.weapons.inventory.ammo])).toBe(ammo);expect(f.use).not.toHaveBeenCalled();expect(f.crime).not.toHaveBeenCalled();expect(f.shake).not.toHaveBeenCalled();expect(f.gunshot).not.toHaveBeenCalled();expect(f.blood).not.toHaveBeenCalled();expect(f.weapons.snapshot().fixedGunVolleys).toBe(1);
  }finally{random.mockRestore();f.dispose();}
 });
