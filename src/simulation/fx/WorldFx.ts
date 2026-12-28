@@ -103,6 +103,8 @@ export class WorldFx implements WeaponFxHost {
  glassLanding(position:FxVec){this.effects?.glassLanding(position);}
  surfaces?:ReadonlyMap<number,SurfaceInfoRecord>;
  collisionSources:()=>ReadonlyMap<number,InstalledCollisionSource>|undefined=()=>undefined;
+ /** Mission objects can have the same collision surfaces as map placements. */
+ bulletSource?:(handle:number)=>InstalledCollisionSource['source']|undefined;
  waterLevel:(x:number,y:number)=>number|undefined=()=>undefined;
  private cars=new Map<WorldCar,CarFx>();
  private bikes=new Map<WorldBike,BikeFx>();
@@ -284,7 +286,7 @@ export class WorldFx implements WeaponFxHost {
   const point=toNative(hit.point),normal=toNative(hit.normal);
   if(hit.ped){effects.blood(point,normal,hit.ped.head?hit.ped.dead?32:16:amount,hit.ped.light??1);return;}
   let bulletFx:BulletFx='SPARKS',light=1,glass=false;
-  const source=hit.vehicle?undefined:this.collisionSources()?.get(hit.collider)?.source;
+  const source=hit.vehicle?undefined:this.bulletSource?.(hit.collider)??this.collisionSources()?.get(hit.collider)?.source;
   if(source){const surface=nativeCollisionSurface(source,{featureType:hit.featureType as RAPIER.FeatureType,featureId:hit.featureId});if(surface){bulletFx=(this.surfaces?.get(surface.material)?.bulletFx as BulletFx|undefined)??'SPARKS';light=nativeContactBrightness(surface.light,this.dayNight);glass=this.surfaces?.get(surface.material)?.values.glass===1;}}
   effects.bulletImpact(point,normal,bulletFx,amount,light,glass);
  }

@@ -462,7 +462,7 @@ import {radarRange,regroupInstruction} from './ui/nativeRadar';
 import {carsStrikePlayer} from './simulation/playerCarHit';
 import {WeaponSystem,SEATED_HEAD_OFFSET,seatedHeadPoint,type AttachedTarget,type ShotCreator,type SeatedTarget,type SeatedVehicle} from './weapons/WeaponSystem';
 import type {NpcBulletShooter} from './weapons/skinnedPedBulletLine';
-import {bulletLine} from './weapons/bulletLine';
+import {bulletLine,type PelletContact} from './weapons/bulletLine';
 import {aimVisible} from './input/aimVisibility';
 import {AIM_CROSSHAIR_NDC,pickAimTarget} from './input/aimAssist';
 import {WeaponView} from './weapons/WeaponView';
@@ -3968,6 +3968,7 @@ async function boot() {
    for(const {vehicle} of fleet?.nativeVehicles()??[])if(vehicle.car.body.handle===body)return vehicle;
   };
   const collisionSourceAt=(handle:number)=>importedScene?.sources.get(handle)?.source??scriptObjectViews?.collisionSource(handle);
+  worldFx.bulletSource=collisionSourceAt;
   const aircraftImpacts=new AircraftImpactFrame();
   const rotorTarget:NonNullable<WorldPlane['rotorTarget']>=collider=>{
    const vehicle=isVehicleCollisionPart(collider)?vehicleAtContact(collider):undefined;
@@ -5862,12 +5863,12 @@ async function boot() {
     return objectBulletImpacts(object,info,pellets,()=>apply(damage),lockTraining);
   };
   /** CWeapon::DoBulletImpact on an OBJECT.DAT prop: a push that can unfreeze it, or ObjectDamage for breakables. */
-  const shootProp=(hit:import('@dimforge/rapier3d-compat').RayColliderIntersection,point:{x:number;y:number;z:number},incremental:boolean,sniper:boolean,weapon:number,byPlayer=true,pelletPoints?:readonly {x:number;y:number;z:number}[],lockTraining?:boolean)=>{
-    const pellets=pelletPoints?.length;
+  const shootProp=(hit:import('@dimforge/rapier3d-compat').RayColliderIntersection,point:{x:number;y:number;z:number},incremental:boolean,sniper:boolean,weapon:number,byPlayer=true,pelletHits?:readonly PelletContact[],lockTraining?:boolean)=>{
+    const pellets=pelletHits?.length;
     // CGlass::WasGlassHitByBullet: the first round cracks a window, later ones break it one time in four.
     const window=glassWindowAt(hit.collider.handle);
     if(window){
-      const {count,shatter}=glassBulletImpacts(window.state,point,pelletPoints);
+      const {count,shatter}=glassBulletImpacts(window.state,point,pelletHits?.map(hit=>hit.point));
       if(shatter)breakWindow(window,0,[0,0,0],[shatter.x,-shatter.z,shatter.y],false);
       // All eight window models have zero collision damage effect. Only a lock can award practice.
       return lockTraining?count:0;
@@ -5887,13 +5888,16 @@ async function boot() {
      return;
     }
     const info={...prop,gunBreakMode:values?.gunBreakMode,smashMultiplier:values?.smashMultiplier};
+    let nextPellet=0;
     return objectBulletImpacts(prop.state,info,pellets,pellet=>{
+     const contact=pellet?pelletHits?.[nextPellet++]:undefined;
+     const at=contact?.point??point,n=contact?.normal??normal;
      const out=bulletHitsObject(info,!body.isDynamic(),incremental||pellet);
      if(out.unfreeze)prop.uproot({x:0,y:0,z:0},{x:0,y:0,z:0});
      // ApplyForce (kg m/s) falls through to ObjectDamage(50), Android 0x6ff9e8–a08.
-     if(out.force!==undefined&&body.isDynamic())body.applyImpulseAtPoint({x:normal.x*out.force*50,y:normal.y*out.force*50,z:normal.z*out.force*50},point,true);
+     if(out.force!==undefined&&body.isDynamic())body.applyImpulseAtPoint({x:n.x*out.force*50,y:n.y*out.force*50,z:n.z*out.force*50},at,true);
      const damage=out.damage??50;
-     prop.damaged({result:objectDamage(prop.state,damage,prop.effect,prop.colDamageMultiplier),damage,point,normal});
+     prop.damaged({result:objectDamage(prop.state,damage,prop.effect,prop.colDamageMultiplier),damage,point:at,normal:n});
     },lockTraining);
   };
   weapons.onObjectShot=shootProp;
@@ -11712,7 +11716,8 @@ async function boot() {
             scriptCars.driverSlowing=car=>mission?.isScriptDriverSlowing(car)===true;
             traffic.scriptDriverSlowing=scriptCars.driverSlowing;
             sim.scriptDriverActive=car=>scriptCars.hasScriptDriver(car);
-            sim.isObjectCollider=handle=>isObjectCollider(handle)||!!importedScene?.placementInfo(handle)?.uprooted;
+            sim.isObjectCollider=(handle,includeDummies)=>isObjectCollider(handle)||
+              !!includeDummies&&importedScene?.sources.get(handle)?.entityKind==='dummy'||!!importedScene?.placementInfo(handle)?.uprooted;
             sim.promoteSimpleVehicle=car=>{traffic?.switchToRealPhysics(car);scriptCars.switchToRealPhysics(car);};
             traffic.roadStandoff=scriptCars.roadStandoff;
             traffic.scriptParkingActive=()=>scriptCars.hasActiveParking();
@@ -12389,7 +12394,11 @@ async function boot() {
              pedestrians.pedPlacementSurface=isScriptGround;
              carEntry.crowd=pedestrians;
            }
-          }).catch(error=>{if(alive)hud.message(`Vehicle could not load: ${error.message}`);});
+          }).catch(error=>{
+            // The starter car and saved terrain both need the world manifest.
+            // A late vehicle failure must leave the checkpoint recovery prompt visible.
+            if(alive&&checkpoint?.terrain!==false)hud.message(`Vehicle could not load: ${error.message}`);
+          });
           if(import.meta.env.DEV&&directPlay&&navigation)navigation.onFly=modelId=>{
             if(remoteMode())return Promise.reject(new Error('Finish remote control before choosing an aircraft.'));
             // Any vehicle, and any entry or exit under way: the player can only be put in the new aircraft from on foot.

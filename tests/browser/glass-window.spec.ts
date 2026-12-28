@@ -80,7 +80,7 @@ test('a single shell breaks fresh glass at the winning pellet and plays the brea
    w.aimSpread=(direction:any)=>direction;
    w.onObjectShot=function(...args:any[]){
     if(args[0].collider.handle!==handle)return original.apply(this,args);
-    points=args[6];
+    points=args[6].map((hit:any)=>hit.point);
     // The first pellet cracks it. Fail the second and break on the third.
     const draw=Math.random;
     try{

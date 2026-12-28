@@ -89,7 +89,8 @@ import {nextChainIndex} from '../combat/meleeChain';
 import {playerMeleeModifier,playerMeleePower} from '../ped/damage';
 import {meleeCarContacts,meleeColliderContact,meleeObjectContacts,meleeStrikeProbes,type MeleeObjectContact} from '../combat/meleeContact';
 import {NativeFireManager,explosionFireCount,type FireTarget,type FireWorld} from '../combat/nativeFire';
-import {bulletLine} from './bulletLine';
+import {shotgunObjectContacts} from './shotgunObject';
+import {bulletLine,pelletContact,type PelletContact} from './bulletLine';
 import {pedBulletBoxHit,type PedBulletIntersection,type SkinnedPedBulletTarget} from './skinnedPedBulletLine';
 import {EXPLOSION,NativeExplosionSlots,explosionDirection,explosionFalloff,explosionOnPed,explosionOnVehicle,explosionParams,type ExplosionParams} from '../combat/nativeExplosion';
 import type {MeleeSwing,NativeMeleeStage} from '../simulation/nativeMelee';
@@ -537,7 +538,7 @@ export class WeaponSystem {
  onScorch?:(point:Vec3)=>void;
  /** DoBulletImpact on a prop. The host returns the number of skill-eligible contacts
   * sampled before each ObjectDamage, which can remove the prop partway through a shell. */
- onObjectShot?:(hit:RAPIER.RayColliderIntersection,point:Vec3,incremental:boolean,sniper:boolean,weapon:number,byPlayer?:boolean,pelletPoints?:readonly Vec3[],lockTraining?:boolean)=>number|void;
+ onObjectShot?:(hit:RAPIER.RayColliderIntersection,point:Vec3,incremental:boolean,sniper:boolean,weapon:number,byPlayer?:boolean,pelletHits?:readonly PelletContact[],lockTraining?:boolean)=>number|void;
  /** DoBulletImpact 0x6ff2ec–f4 tests the shooter's registered target for practice.
   * Return undefined to use the actual victim, including a direct hit on the locked prop. */
  lockedTargetTrains?:(hitColliderHandle?:number)=>boolean|undefined;
@@ -1835,27 +1836,32 @@ export class WeaponSystem {
  /** Notify a bullet impact, drawing non-ped surfaces at once. Ped blood is returned for emission after damage:
   * DoBulletImpact requires GenerateDamageEvent to accept it and samples the resulting health; CBulletInfo always
   * emits eight blood particles. Keep object/audio notifications before damage. */
- prepareNpcBulletImpact(hit:PedBulletIntersection,point:Vec3,weapon:number,direction:Vec3,shooter?:Acquainted,pelletPoints?:readonly Vec3[]){
+ prepareNpcBulletImpact(hit:PedBulletIntersection,point:Vec3,weapon:number,direction:Vec3,shooter?:Acquainted,pelletHits?:readonly PelletContact[]){
   // DoBulletImpact's ped-type exclusion precedes audio, not just GenerateDamageEvent and its blood result.
   if(shooter){const victim=this.pedestrians()?.bulletImpact?.(hit.collider.handle,point,hit.pedPiece);if(victim&&sameNonCivilianPedType(victim,shooter))return undefined;}
-  return this.hitFx(hit,point,8,weapon,direction,{byPlayer:false,deferObjectDamage:true,strictAcceptance:true,pelletPoints});
+  return this.hitFx(hit,point,8,weapon,direction,{byPlayer:false,deferObjectDamage:true,strictAcceptance:true,pelletHits});
  }
- private hitFx(hit:PedBulletIntersection,point:Vec3,amount:number,weapon:number,direction?:Vec3,options:{sniper?:boolean;byPlayer?:boolean;playerPedCreator?:boolean;deferObjectDamage?:boolean;strictAcceptance?:boolean;pelletPoints?:readonly Vec3[];lockTraining?:boolean}={}){
+ private hitFx(hit:PedBulletIntersection,point:Vec3,amount:number,weapon:number,direction?:Vec3,options:{sniper?:boolean;byPlayer?:boolean;playerPedCreator?:boolean;deferObjectDamage?:boolean;strictAcceptance?:boolean;pelletHits?:readonly PelletContact[];lockTraining?:boolean}={}){
   const handle=hit.collider.handle,sniper=!!options.sniper,byPlayer=options.byPlayer??true,playerPedCreator=options.playerPedCreator??byPlayer;
   if(playerPedCreator)this.onPlayerBulletImpact?.(handle);
   if(direction)this.onBulletHit?.(hit,point,Math.asin(Math.max(-1,Math.min(1,-(direction.x*hit.normal.x+direction.y*hit.normal.y+direction.z*hit.normal.z))))*180/Math.PI);
   const crowd=this.pedestrians(),player=handle===this.sim.playerCollider?.handle;
   const state=()=>player?{head:(hit.pedPiece??pedPieceAt(this.sim.player.position,this.sim.player.heading,point))===9,dead:this.sim.player.health<=0}:crowd?.bulletImpact?.(handle,point,hit.pedPiece);
   const ped=state()??(crowd?.targets(true).some(t=>t.handle===handle)?{head:false,dead:false}:undefined);
+  // DoBulletImpact (0x6ff5bc–634) asks for two particles per pellet on an
+  // object, then eight at the main impact. Keep each struck surface's material.
+  if(!ped&&options.pelletHits&&this.fx?.ready&&this.sim.isObjectCollider?.(handle,true)){
+   for(const contact of options.pelletHits)this.fx.bulletHit(contact,2);
+  }
   const objectShot=()=>{
    if(options.deferObjectDamage&&ped)return;
-   const contacts=this.onObjectShot?.(hit,point,amount<8,sniper,weapon,byPlayer,options.pelletPoints,options.lockTraining);
+   const contacts=this.onObjectShot?.(hit,point,amount<8,sniper,weapon,byPlayer,options.pelletHits,options.lockTraining);
    if(!playerPedCreator||sniper||weapon<22||weapon>32)return;
    if(contacts!==undefined)this.trainHits(weapon,contacts);
    else if(options.lockTraining){
     // FireInstantHit 0x6fb070–7c sends a final centre impact on buildings too.
     // A lock can make that hit eligible even when the surface itself never trains.
-    const pellets=options.pelletPoints?.length;
+    const pellets=options.pelletHits?.length;
     this.trainHits(weapon,pellets===undefined?1:pellets+(ped||isVehicleCollisionPart(hit.collider)?0:1));
    }
   };
@@ -2000,18 +2006,21 @@ export class WeaponSystem {
    const accepted=this.damage(hit.collider.handle,pointBlankDamage(w.id,muzzle,target,info.damage),direction,false,'bullet',{weapon:w.id,point:end,piece:hit.pedPiece});blood?.(accepted);
    if(lockTraining===undefined&&this.hitTrains)this.onHit?.(w.id);return true;
   }
-  // Retain individual contact points so a window can break at the pellet that shattered it.
-  const pelletPoints:Vec3[]=[];
-  const pellets=pelletContacts(end,hit?.timeOfImpact??info.weaponRange,(dir,reach,i)=>{
+  // All shapes on a prop share its damage state. Ped and vehicle hits keep
+  // their existing piece and panel rules.
+  const prop=hit&&this.sim.isObjectCollider?.(hit.collider.handle,true)?
+   shotgunObjectContacts(hit,end,direction,this.sim.player.heading,info,at=>this.tracer(muzzle,at,'player',.065)):undefined;
+  const pelletHits:PelletContact[]=prop??[];
+  const pellets=prop?.length??pelletContacts(end,hit?.timeOfImpact??info.weaponRange,(dir,reach,i)=>{
    const pellet=this.ray(source,dir,reach,exclude),stop=add(source,dir,pellet?.timeOfImpact??Math.min(reach,info.weaponRange));
    if(i<8)this.tracer(muzzle,stop,'player',.065);
    if(!pellet||!hit||pellet.collider.handle!==hit.collider.handle)return false;
-   pelletPoints.push(stop);return true;
+   pelletHits.push(pelletContact(pellet,stop));return true;
   });
   // Only the sawn-off can receive the point-blank bonus among shotguns.
   const victim=w.id===26&&hit?this.pedestrians()?.targets(true,'origin').find(t=>t.handle===hit.collider.handle):undefined;
   if(hit){
-   this.effect('impact',end);const blood=this.hitFx(hit,end,8,w.id,direction,{pelletPoints,lockTraining});
+   this.effect('impact',end);const blood=this.hitFx(hit,end,8,w.id,direction,{pelletHits,lockTraining});
    if(pellets)this.pushShotVehicle(hit,end,w.id);
    const accepted=!!pellets&&this.damage(hit.collider.handle,pointBlankDamage(w.id,muzzle,victim,pellets*info.damage),direction,false,'bullet',{weapon:w.id,point:end,piece:hit.pedPiece});
    blood?.(accepted);

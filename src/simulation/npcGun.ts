@@ -202,7 +202,9 @@ type Position={x:number;y:number;z:number};
 export function shotgunPelletFrame(direction:Position,heading:number){
  const {x,y,z}=direction;
  const steep=Math.abs(y)>.9;
- const ax=steep?Math.sin(heading):0,ay=steep?0:1,az=steep?Math.cos(heading):0;
+ // Android 0x6ff008–070 uses shooter forward × shot for a steep shot,
+ // and shot × world up otherwise. Negate the latter reference axis.
+ const ax=steep?Math.sin(heading):0,ay=steep?0:-1,az=steep?Math.cos(heading):0;
  const rx=ay*z-az*y,ry=az*x-ax*z,rz=ax*y-ay*x,len=Math.hypot(rx,ry,rz)||1;
  const right={x:rx/len,y:ry/len,z:rz/len};
  return {right,up:{x:right.y*z-right.z*y,y:right.z*x-right.x*z,z:right.x*y-right.y*x}};

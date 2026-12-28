@@ -87,8 +87,8 @@ test.each([[22,1],[25,15],[26,15],[27,8]])('NPC %i sends only same-object pellet
   if(rays===1)expect(points).toBeUndefined();
   else{
    expect(points).toHaveLength(rays-1);
-   expect(points![0]).toEqual(centre);
-   expect(points![1]).not.toEqual(centre);
+   expect(points![0].point).toEqual(centre);
+   expect(points![1].point).not.toEqual(centre);
   }
   return objectBulletImpacts({health:1000},{effect:1,colDamageMultiplier:1},points?.length,pellet=>impacts.push(pellet));
  };

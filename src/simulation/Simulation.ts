@@ -193,7 +193,8 @@ export class Simulation {
   scriptDriverActive?:(car:import('./ScriptCarMissions').ScriptDrivable)=>boolean;
   /** SwitchVehicleToRealPhysics resets the road and script controllers after contact. */
   promoteSimpleVehicle?:(car:import('./WorldCar').WorldCar)=>void;
-  isObjectCollider?:(handle:number)=>boolean;
+  /** Static map props can retain their dummy body while receiving gunfire. */
+  isObjectCollider?:(handle:number,includeDummies?:boolean)=>boolean;
   /** Recordings and trains can move without streamed terrain, but their
    * bodies still belong to the active area or the shared area. */
   vehicleInArea?:(vehicle:import('./vehicleVisibility').VehicleVisibility)=>boolean;

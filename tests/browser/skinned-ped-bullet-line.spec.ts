@@ -17,7 +17,12 @@ test('original on-foot models take native body-piece shots and capsule gaps stay
    const sample=()=>{if(pose==='handsup'){if(!p.view.hasReaction('handsup'))throw Error('No handsup clip');p.view.playReaction('handsup',Infinity);}else p.view.clearReaction();p.view.step(.5,{x:0,y:0,cameraYaw:p.actor.player.heading,walk:true,sprint:false,jump:false},p.actor);};
    const axes=[{x:0,y:0,z:1},{x:0,y:0,z:-1},{x:1,y:0,z:0},{x:-1,y:0,z:0},{x:0,y:-1,z:0},{x:0,y:1,z:0}];
    const find=(piece:number)=>{for(const s of p.view.hitSpheres().filter((s:any)=>s.piece===piece))for(const direction of axes)for(const dx of [0,-.6,.6])for(const dy of [0,-.6,.6]){const at={x:s.center.x+dx*s.radius,y:s.center.y+dy*s.radius,z:s.center.z},source={x:at.x-direction.x*4,y:at.y-direction.y*4,z:at.z-direction.z*4},hit=w.ray(source,direction,8,g.sim.playerBody);if(hit?.collider.handle===p.collider.handle&&hit.pedPiece===piece)return {source,direction,piece,hitY:source.y+direction.y*hit.timeOfImpact-q.y};}throw Error(`No exposed piece ${piece} on ${model}/${pose}`);};
-   const fire=(ray:any,weapon=22)=>{g.placePlayer(ray.source.x,ray.source.y-1.3,ray.source.z);w.muzzle=()=>ray.source;w.inventory.give(weapon,100);w.inventory.select(weapon);w.inventory.cooldown=0;w.firstPerson=weapon===34?'sniper':undefined;w.aiming=true;const fired=w.fire({origin:ray.source,direction:ray.direction});if(weapon===34)for(let i=0;i<3;i++)w.tick(1/60);w.firstPerson=undefined;return fired;};
+   const fire=(ray:any,weapon=22)=>{g.placePlayer(ray.source.x,ray.source.y-1.3,ray.source.z);w.muzzle=()=>ray.source;w.inventory.give(weapon,100);w.inventory.select(weapon);w.inventory.cooldown=0;w.firstPerson=weapon===34?'sniper':undefined;w.aiming=true;
+    // A passer-by beside the staged muzzle can turn an untargeted shot into a gun butt.
+    // Limit that reach check to the intended actor. The ray still decides what is struck.
+    const shots=w.inventory.shots,fired=w.fire({origin:ray.source,direction:ray.direction},g.sim.player.heading,p.collider.handle);
+    if(w.inventory.shots!==shots+1)throw Error(`No round fired with ${weapon} on ${model}/${pose}`);
+    if(weapon===34)for(let i=0;i<3;i++)w.tick(1/60);w.firstPerson=undefined;return fired;};
    try{
     sample();const sphereCount=p.view.hitSpheres().length,rows:any[]=[];
     for(const piece of [3,5,8]){host.setPedHealth(handle,1000);sample();const ray=find(piece),before=damages.length,fired=fire(ray);rows.push({...ray,fired,after:p.health,damage:damages.slice(before)});}

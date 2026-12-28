@@ -274,6 +274,8 @@ test('FireInstantHit sends an AI round to the weapon\'s range, its end moved by 
  expect(npcShotEnd(from,{x:0,y:1,z:-10},shotgun,60,{},edge).x).toBeCloseTo(0,6);
 });
 test('steep shotgun patterns stay perpendicular to the shot and rotate with the shooter',()=>{
+ const {right,up}=shotgunPelletFrame({x:0,y:0,z:-1},0);
+ expect(right.x).toBe(1);expect(up.y).toBe(1);
  const dot=(a:{x:number;y:number;z:number},b:typeof a)=>a.x*b.x+a.y*b.y+a.z*b.z;
  for(const direction of [{x:0,y:1,z:0},{x:0,y:-1,z:0},{x:.2,y:Math.sqrt(.95),z:.1},{x:0,y:0,z:-1}]){
   const {right,up}=shotgunPelletFrame(direction,.78);

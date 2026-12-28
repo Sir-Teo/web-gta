@@ -5,6 +5,13 @@ import RAPIER from '@dimforge/rapier3d-compat';
  * the line; stepping a hundredth past it began the next test inside the box, which met it again at once, and the bullet
  * died in the fence. A mesh's shoot-through face is stepped past, and the line goes on to the next face. */
 type V={x:number;y:number;z:number};
+/** One spread ray can touch several shapes of a single prop. ProcessColModels
+ * (0x3bcb70–3bcbf4) keeps the nearest contact per line across the whole model. */
+export type PelletContact={point:V;normal:V;collider:number;featureType?:number;featureId?:number};
+export function pelletContact(hit:RAPIER.RayColliderIntersection,point:V):PelletContact{
+ return {point,normal:hit.normal,collider:hit.collider.handle,featureType:hit.featureType,featureId:hit.featureId};
+}
+
 export interface BulletLineOptions {isShootThrough?:(hit:RAPIER.RayColliderIntersection)=>boolean;excludeCollider?:RAPIER.Collider;excludeBody?:RAPIER.RigidBody;filter?:(c:RAPIER.Collider)=>boolean}
 export function bulletLine(world:RAPIER.World,from:V,direction:V,range:number,o:BulletLineOptions){
  let start=from,left=range,travelled=0;const passed=new Set<number>();

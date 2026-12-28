@@ -53,7 +53,11 @@ test.each([[22,1],[25,16],[27,9]])('weapon %i awards training once per ATM impac
    expect(hit.collider.handle).toBe(box.handle);
    if(weapon===25||weapon===27){
     expect(pellets).toHaveLength(count-1);
-    for(const impact of pellets!)expect(impact.z).toBeCloseTo(-4.6,4);
+    for(const impact of pellets!){
+     expect(impact.point.z).toBeCloseTo(-4.6,4);
+     expect(impact.normal.z).toBeCloseTo(1,4);
+     expect(impact.collider).toBe(box.handle);
+    }
    }else expect(pellets).toBeUndefined();
    return objectBulletImpacts(o,info,pellets?.length,pellet=>{
     impacts.push(pellet);

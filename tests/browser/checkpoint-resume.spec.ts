@@ -55,6 +55,27 @@ test('a world download failure releases the player on the bundled street and kee
   expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation)).toEqual(location);
 });
 
+test('a late starter car error preserves the checkpoint recovery prompt',async({page,context})=>{
+  test.setTimeout(90000);
+  await context.route('**/play/world/manifest.json',route=>route.fulfill({status:404,body:'unavailable'}));
+  // Both loaders can fail on the same missing manifest. Force the car to
+  // finish second, once the game has handed control back to the player.
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  await context.route('**/src/assets/includedGreenwood.ts*',async route=>{await gate;await route.abort('failed');});
+  const prompt=page.locator('.prompt'),message='Your save point could not be loaded.';
+  try{
+    await begin(page);
+    await expect(prompt).toContainText(message,{timeout:30000});
+    await expect(page.locator('.screen-fade')).toHaveCSS('opacity','0');
+    const failed=page.waitForEvent('requestfailed',req=>req.url().includes('/src/assets/includedGreenwood.ts'));
+    release();
+    await failed;
+    await holdMovement(page,'KeyD',700);
+    await expect(prompt).toContainText(message);
+  }finally{release();}
+});
+
 test('a checkpoint loads if the story scheduler becomes empty before the opening',async({page})=>{
   await page.addInitScript(save=>localStorage.setItem('web-gta.progress.v1',save),checkpoint);
   await page.goto('/');

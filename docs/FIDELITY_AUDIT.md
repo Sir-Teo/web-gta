@@ -625,8 +625,9 @@ Placed glass windows have IDE flags 0x200 or 0x400 and an OBJECT.DAT entry. The 
 - [Gunfire](../tests/browser/glass-window.spec.ts) cracks a window silently on the first impact. Each later contact
   has a one-in-four chance to break it. A shotgun shell tests the pellets that hit the window in order and then the
   centre impact (`0x6fb020–7c`). The pellet that breaks the glass determines the centre of the falling pattern.
-  [An NPC firing at coordinates](../tests/browser/npc-shotgun-glass.spec.ts) follows the same sequence. Contacts
-  are collected on the first collider. All eight glass object models use a single two-triangle mesh.
+  [An NPC firing at coordinates](../tests/browser/npc-shotgun-glass.spec.ts) follows the same sequence.
+  Contacts belong to the first object across all its collision shapes. All eight glass object models use a
+  single two-triangle mesh.
 - [Map windows](../tests/browser/glass-streaming.spec.ts) keep damage during short trips. Beyond 80 units a clear
   placement can revert to its intact dummy, restoring visibility and collision. It becomes breakable again inside
   80 units. Nearby vehicles can block either transition. Pedestrians can block the conversion to a dummy.
@@ -7664,7 +7665,16 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
 
 - **First burst:** CTaskSimpleGunControl starts with m_nextAtkTimeMs at 0, so each engagement opens with a burst at once. The port had waited a burst pause first, and kept a pause left over from an earlier engagement.
 - **Reload:** a reload in the middle of a burst drops the rest of it. Back in FIREBURST the last command was RELOAD, so the attack timer restarts and a fresh pause follows the reload. The port had finished the old burst straight after reloading.
-- **Shotguns:** SetUpPelletCol is reversed and does not depend on the shooter, so an NPC shotgun now sends fifteen pellet lines. Each pellet on the first line's victim adds the weapon's damage, as the player's shotgun does. FireInstantHit, which would confirm the pellet count for AI shooters, is unreversed; it only declares SHOTGUN_NUM_PELLETS = 15.
+- **Shotguns.** Android `FireInstantHit` at `0x6faec8–6faf08` sets up fifteen pellets for the pump and
+  sawn-off and eight for the SPAS 12. This applies to the player and to NPCs.
+  [Shots against props](../tests/multipart-shotgun.test.ts) use parallel side segments on the first object.
+  Each segment supplies its nearest hit across all enabled solid shapes. The radius ranges from a fifth of
+  the spread depth to the full depth, where depth is distance × 0.065 / weapon accuracy. For stability at
+  thin surfaces the browser reuses the first ray's contact for the central pellet. Android retests that line.
+  Each contact supplies its own position, material and normal for the surface effect and any impulse.
+  One final ordinary hit at the centre can damage a surviving object. Damage and skill checks stop when the
+  object loses collision. A [cardboard box](../tests/browser/shotgun-props.spec.ts) has nine spheres and
+  a cuboid sharing 1000 health. Each 50-point hit removes 125 health, so the eighth destroys the box.
 - **Matches:** burst length, the pause formula, each cop class's accuracy and rate, the default rate 40 and accuracy 60, the COP/STD skill rows, the ammo rule and the engage/disengage rules.
 - **Authored:** the AI aim spread (FireInstantHit is unreversed; the class multipliers are the port's own; since ported
   from the iOS executable, see "An AI round now goes where SA's goes"), and the drive-by fire rate

@@ -93,7 +93,8 @@ export {pedPieceAt} from '../combat/nativePedHitSpheres';
 export {setCharacterAnim} from '../animation/pedReactionMotion';
 import {type CannonSection,waterCannonContact,waterCannonResponse} from './nativeWaterCannon';
 import {PED_ORIGIN_HEIGHT,SWIM,SWIM_STOP_TIME,aiSwimStroke,pedFloatDepth,swimSubmergeZ,type SwimState} from './nativeSwim';
-import {bulletLine,type BulletLineOptions} from '../weapons/bulletLine';
+import {shotgunObjectContacts} from '../weapons/shotgunObject';
+import {bulletLine,pelletContact,type BulletLineOptions,type PelletContact} from '../weapons/bulletLine';
 import {attackSight} from './npcAttackSight';
 import {skinnedPedBulletLine,type SkinnedPedBulletTarget,type NpcBulletImpact,type NpcBulletShooter} from '../weapons/skinnedPedBulletLine';
 import {WEAPON_FLAG,hasWeaponFlag,weaponHasSkills} from '../weapons/weaponData';
@@ -9420,22 +9421,27 @@ export class WorldPedestrians {
     // SetUpPelletCol (iOS 0x100499000): a shotgun's pellet lines (eight for the SPAS 12, fifteen otherwise) spread with
     // the distance to what the first line hit, and every pellet on that same victim adds the weapon's damage.
     let pellets=1;
-    let pelletPoints:Vec3[]|undefined;
+    let contacts:PelletContact[]|undefined;
     if((shot&&!tyre&&!seated||seated?.direct)&&SHOTGUN_TYPES.has(weapon.info.type)){
      // FireInstantHit (0x6fb020–7c) processes object contacts in pellet order,
      // then the centre once more. A pane can break at any of these points.
-     if(shot&&!seated&&shot.pedPiece===undefined&&shot.collider.handle!==this.sim.playerCollider.handle&&!isVehicleCollisionPart(shot.collider))pelletPoints=[end];
-     const depth=Math.max(.05,(seated?.t??reach)*(.05/weapon.info.accuracy)*1.3),{right,up}=shotgunPelletFrame(direction,state.heading);
-     for(let i=1;i<shotgunPelletCount(weapon.info.type);i++){
-      const o=shotgunPelletOffset(depth),target=end.clone().addScaledVector(right,o.across).addScaledVector(up,o.up);
-      const dir=target.sub(muzzle),length=dir.length();dir.divideScalar(length||1);
-      const pellet=this.bulletLine(muzzle,dir,length+.5,{isShootThrough:this.isShootThrough,excludeCollider:p.collider,excludeBody:p.body});
-      if(seated?.direct){
-       const stop=pellet?.timeOfImpact??length+.5,pelletTyre=bulletTyreHit(cars,muzzle,dir,stop,{bikes:this.bikes?.(),hitCollider:pellet?.collider.handle}),rider=this.seatedShot?.(muzzle,dir,length+.5,p.body,pellet?.collider.parent(),{distance:pelletTyre?.t??stop,tyre:!!pelletTyre,shooter:p});
-       if(rider?.direct&&rider.victim===seated.victim)pellets++;
-      }else if(pellet&&pellet.collider.handle===shot?.collider.handle){
-       pellets++;
-       pelletPoints?.push(muzzle.clone().addScaledVector(dir,pellet.timeOfImpact));
+     const object=shot&&!seated&&shot.pedPiece===undefined&&shot.collider.handle!==this.sim.playerCollider.handle&&!isVehicleCollisionPart(shot.collider);
+     if(object&&this.sim.isObjectCollider?.(shot.collider.handle,true))contacts=shotgunObjectContacts(shot,end,direction,state.heading,weapon.info);
+     if(contacts)pellets=contacts.length;
+     else{
+      if(object)contacts=[pelletContact(shot,end)];
+      const depth=Math.max(.05,(seated?.t??reach)*(.05/weapon.info.accuracy)*1.3),{right,up}=shotgunPelletFrame(direction,state.heading);
+      for(let i=1;i<shotgunPelletCount(weapon.info.type);i++){
+       const o=shotgunPelletOffset(depth),target=end.clone().addScaledVector(right,o.across).addScaledVector(up,o.up);
+       const dir=target.sub(muzzle),length=dir.length();dir.divideScalar(length||1);
+       const pellet=this.bulletLine(muzzle,dir,length+.5,{isShootThrough:this.isShootThrough,excludeCollider:p.collider,excludeBody:p.body});
+       if(seated?.direct){
+        const stop=pellet?.timeOfImpact??length+.5,pelletTyre=bulletTyreHit(cars,muzzle,dir,stop,{bikes:this.bikes?.(),hitCollider:pellet?.collider.handle}),rider=this.seatedShot?.(muzzle,dir,length+.5,p.body,pellet?.collider.parent(),{distance:pelletTyre?.t??stop,tyre:!!pelletTyre,shooter:p});
+        if(rider?.direct&&rider.victim===seated.victim)pellets++;
+       }else if(pellet&&pellet.collider.handle===shot?.collider.handle){
+        pellets++;
+        contacts?.push(pelletContact(pellet,muzzle.clone().addScaledVector(dir,pellet.timeOfImpact)));
+       }
       }
      }
     }
@@ -9445,7 +9451,7 @@ export class WorldPedestrians {
      pose:{origin:{...state.position,y:state.position.y+PED_ORIGIN_HEIGHT},right:{x:-Math.cos(state.heading),y:0,z:Math.sin(state.heading)},start,aim,
       parent:()=>p.body.isValid()?{origin:{...state.position,y:state.position.y+PED_ORIGIN_HEIGHT},heading:state.heading}:undefined},
     });
-    const finish=shot&&!tyre&&!seated?this.prepareBulletImpact?.(shot,end,weapon.info.type,direction,p,pelletPoints):undefined;let accepted=false;
+    const finish=shot&&!tyre&&!seated?this.prepareBulletImpact?.(shot,end,weapon.info.type,direction,p,contacts):undefined;let accepted=false;
     if(seated)seated.hit(seated.direct?shotDamage:weapon.info.damage,weapon.info.type);
     else if(tyre)tyre.car.burstTyre(tyre.wheel,true,'ped');
     else if(shot?.collider.handle===this.sim.playerCollider.handle)accepted=hitPlayer(shotDamage,weapon.info.type,shot.pedPiece??pedPieceAt(this.sim.player.position,this.sim.player.heading,end));

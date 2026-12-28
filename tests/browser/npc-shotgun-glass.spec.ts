@@ -42,7 +42,7 @@ test("an NPC's single shell shatters Otto's front window at the winning pellet",
    weapon.onObjectShot=function(...args:any[]){
     if(args[0].collider.handle!==pane.handle)return original.apply(this,args);
     const draw=Math.random;
-    contacts.push({weapon:args[4],byPlayer:args[5],pellets:args[6]});
+    contacts.push({weapon:args[4],byPlayer:args[5],pellets:args[6].map((hit:any)=>hit.point)});
     // Only fix the glass draws. The actual shotgun rays must supply all contacts.
     try{Math.random=()=>++rolls===1?0:.6;return original.apply(this,args);}finally{Math.random=draw;}
    };
