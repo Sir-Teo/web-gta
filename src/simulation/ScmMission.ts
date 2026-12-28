@@ -43,7 +43,8 @@ import type {ScmScriptedTask,ScmThread,ScmWorldCommands} from '../engine/ScmThre
 import {ScmEntityPending,ScmScenePending,UnsupportedScmCommand} from '../engine/scmErrors';
 import {BRAIN_CODE,BRAIN_OBJECT,BRAIN_RANDOM_PED,BRAIN_ATTRACTOR,brainChancePasses} from '../engine/ScmScriptBrains';
 import {GARAGE_DOOR_REACH,garageCentre,garageDoorHeight,garageDoorPose,type ScmGarage} from '../engine/ScmGarages';
-import {globalSoundLevel,type SoundEvent} from '../ped/nativeSoundEvents';
+import {globalSoundLevel} from '../ped/nativeSoundEvents';
+import type {GlobalSoundEvents} from '../ped/globalSoundEvents';
 import {RANDOM_SAMPLE_MAX} from '../engine/nativeRandomRange';
 import {findZone,worldZoneAt,type WorldZones} from '../assets/worldZones';
 import {PLAYER_VEHICLE_HANDLE,ScmVehiclePool,type ScriptVehiclePlacement} from './ScmVehiclePool';
@@ -141,6 +142,8 @@ export interface ScmCarComponents {
  readonly damageState:{readonly doors:readonly number[]};petrolTankIsWeakPoint:boolean;
 }
 export interface ScmMissionWorld {
+ /** The group shared by ped hearing and 0855 until CWorld::Process. */
+ globalSounds?:GlobalSoundEvents;
  /** The frontend checkpoint prompt opened by the active script. */
  activateSaveMenu?():void;
  hasSaveGameFinished?():boolean;
@@ -2245,8 +2248,7 @@ export class ScmMission {
    setObjectAnimProgress:(handle,name,progress)=>{this.runtime.game.objects.setAnimProgress(handle,name,progress);},
    objectAnimProgress:(handle,name)=>this.runtime.game.objects.animProgress(handle,name),
    objectHasBeenDamaged:handle=>this.runtime.game.objects.hasBeenDamaged(handle),
-   // CTaskSimpleHoldEntity::DropEntity with the operand as its second argument, and the held entity against the object.
-   setPedDropsObject:(handle,quietly)=>{if(handle!==PLAYER_PED_HANDLE)this.livePed(handle);this.dropHeldObject(handle,quietly);},
+   setPedDropsObject:(handle,drop)=>this.scriptDropObject(handle,drop,false),
    // SLIDE_OBJECT's collision check (Vice City's handler, the move undone when the object meets something): whether the
    // object at the next point would overlap a movable thing, the player, a ped or a vehicle.
    objectBlockedAt:(handle,position)=>{const object=this.runtime.game.objects.at(handle);return object.usesCollision&&!!this.world.scriptObjectBlockedAt?.(handle,object.position,position);},
@@ -2299,7 +2301,7 @@ export class ScmMission {
    // TASK_PICK_UP_SECOND_OBJECT and DROP_SECOND_OBJECT: CTaskSimpleHoldEntity on the ped's second partial slot, so a
    // ped holds one object with each (the gym's two dumbbells).
    taskPickUpSecondObject:(handle,task)=>{this.pickUpObject(handle,task,true);},
-   setPedDropsSecondObject:(handle,quietly)=>{if(handle!==PLAYER_PED_HANDLE)this.livePed(handle);this.dropHeldObject(handle,quietly,true);},
+   setPedDropsSecondObject:(handle,drop)=>this.scriptDropObject(handle,drop,true),
    // SetCharAnimPlayingFlag (CharacterCommands.cpp:2864): ANIMATION_IS_PLAYING on the named clip. A stopped clip holds
    // its frame; one started again runs at the usual rate (the rate it had before is not kept here).
    // SetCharAnimPlayingFlag (CharacterCommands.cpp:2864): ANIMATION_IS_PLAYING on the clip, its speed left as it is.
@@ -4257,7 +4259,7 @@ export class ScmMission {
  private readonly garageDoors=new Map<string,{garage:ScmGarage;handle:number;home:{x:number;y:number;z:number};heading:number;height?:number;applied?:number;taken:boolean}>();
  private nextGarageDoorScan=0;
  /** 0855 samples the global sound group while the scripts run (native axes). */
- soundEvents:readonly SoundEvent[]=[];
+ get soundEvents(){return this.world.globalSounds?.events??[];}
  /** vehicleFlags.bHasBeenResprayed, set on a vehicle a Pay 'n' Spray did. */
  private readonly resprayedCars=new WeakSet<object>();
  /** What the host calls on the vehicle a Pay 'n' Spray resprays. */
@@ -5059,7 +5061,7 @@ export class ScmMission {
   if(r.step?.kind==='driveBy'||r.step?.kind==='seatShuffle'||r.step?.kind==='jumpingCar')r.step.task.cancel();
   if(r.step?.kind==='objectPickup'){
    const step=r.step,objects=this.runtime.game.objects;
-   if(step.attached&&this.heldObjectOf(handle)?.handle===step.object)this.dropHeldObject(handle,true);
+   if(step.attached&&this.heldObjectOf(handle)?.handle===step.object)this.releaseHeldObject(handle);
    else if(objects.exists(step.object))objects.at(step.object).usesCollision=step.collision;
   }
   if(r.step?.kind==='held')r.step.drive?.cancel();
@@ -6340,7 +6342,7 @@ export class ScmMission {
   }
   for(const [ped,object] of this.complexCarriers){
    if(this.peds.exists(ped)&&!this.peds.isDead(ped)&&this.heldObjectOf(ped)?.handle===object)continue;
-   const entity=this.peds.entity(ped);this.dropHeldObject(ped,true);this.complexCarriers.delete(ped);if(entity!==undefined)this.world.setScriptPedCarryPose?.(entity,undefined);
+   const entity=this.peds.entity(ped);this.releaseHeldObject(ped);this.complexCarriers.delete(ped);if(entity!==undefined)this.world.setScriptPedCarryPose?.(entity,undefined);
   }
   for(const object of this.runtime.game.objects.all){
    const attached=object.attachedTo;if(!attached)continue;
@@ -6542,7 +6544,7 @@ export class ScmMission {
  private pickUpObject(handle:number,task:Extract<ScmScriptedTask,{kind:'pickUpObject'}>,second=false){
   if(handle!==PLAYER_PED_HANDLE)this.livePed(handle);
   const objects=this.runtime.game.objects,object=objects.at(task.object);
-  if(this.heldObjectOf(handle,second))this.dropHeldObject(handle,true,second);
+  if(this.heldObjectOf(handle,second))this.releaseHeldObject(handle,second);
   const pedHeading=this.pedHeadingRadians(handle);
   object.usesCollision=false;object.isStatic=false;
   object.heldBy={ped:handle,offset:{...task.offset},node:task.bone,flags:task.orientation,rotation:object.heading-pedHeading,...(second?{second:true}:{})};
@@ -6903,10 +6905,6 @@ export class ScmMission {
   const degrees=handle===PLAYER_PED_HANDLE?this.world.playerPed().heading??0:this.peds.headingOf(handle);
   return degrees*Math.PI/180;
  }
- /** CTaskSimpleHoldEntity::DropEntity (0x6930F0). Collision comes back. Dropped quietly off (the operand false) the
-  * object stays where the hand left it; dropped on, a heavy one (99998 or more, so collision force off) is set down
-  * static under the ped, and a light one gets a push and falls, which here, with no fall to run, ends on the ground
-  * under the ped too. */
  /** CREATE_CHAR's ped about to be spawned is a mission script's, and waits for its collision. */
  private nextPedWaitsForCollision=false;
  /** The player's put-down under way: the object, when it leaves his hands, and the way he faced. */
@@ -6929,16 +6927,27 @@ export class ScmMission {
   this.puttingDown=undefined;
   // Keep the last heading, but release the hand's pitch and roll before seating the base.
   held.matrix=undefined;held.rotation={x:0,y:0,z:0};
-  this.dropHeldObject(PLAYER_PED_HANDLE,true);
+  this.releaseHeldObject(PLAYER_PED_HANDLE);
   if(this.runtime.touchControls)this.placedLoot=held;
   held.position={x:held.position.x+p.forward.x*STEAL_PUT_DOWN_AHEAD,y:held.position.y+p.forward.y*STEAL_PUT_DOWN_AHEAD,z:held.position.z};
  }
- private dropHeldObject(handle:number,quietly:boolean,second=false){
+ /** 070B and 09A1 pass the second operand directly to DropEntity. Only
+  * a forced drop of a held liftable posts 62, before the hand lets go
+  * (Android 0x69509c–0x695170). PutDownEntity releases silently. */
+ private scriptDropObject(handle:number,drop:boolean,second:boolean){
+  if(handle!==PLAYER_PED_HANDLE)this.livePed(handle);
+  this.releaseHeldObject(handle,second,drop?'drop':'detach');
+ }
+ /** Detach leaves the item at the hand. Placement and forced drops use
+  * the ground under the holder pending a simulation of light-item falls. */
+ private releaseHeldObject(handle:number,second=false,mode:'place'|'drop'|'detach'='place'){
   const object=this.heldObjectOf(handle,second);if(!object)return;
+  const player=handle===PLAYER_PED_HANDLE;
+  const at=mode==='detach'?undefined:player?this.world.playerPed().position:this.peds.exists(handle)?this.peds.positionOf(handle):object.position;
+  if(mode==='drop'&&player&&object.stealable&&at)this.world.globalSounds?.postQuiet({source:'player',level:60,position:at});
   if(this.complexCarriers.get(handle)===object.handle){this.complexCarriers.delete(handle);const entity=this.peds.entity(handle);if(entity!==undefined)this.world.setScriptPedCarryPose?.(entity,undefined);}
   object.heldBy=undefined;object.usesCollision=true;
-  if(!quietly){object.isStatic=true;return;}
-  const at=handle===PLAYER_PED_HANDLE?this.world.playerPed().position:this.peds.exists(handle)?this.peds.positionOf(handle):object.position;
+  if(!at){object.isStatic=true;return;}
   const base=this.world.scriptObjectBaseOffset?.(object.handle)??0;
   object.position={x:at.x,y:at.y,z:at.z-1+base};object.isStatic=true;object.velocity={x:0,y:0,z:0};
  }
@@ -6947,7 +6956,7 @@ export class ScmMission {
   * ped's axes, turned from the ped's matrix by m_fRotation. A holder that has gone lets it drop. */
  private poseHeldObject(object:import('../engine/ScmObjects').ScmObject){
   const held=object.heldBy!;
-  if(held.ped!==PLAYER_PED_HANDLE&&!this.peds.exists(held.ped)){this.dropHeldObject(held.ped,true,!!held.second);return;}
+  if(held.ped!==PLAYER_PED_HANDLE&&!this.peds.exists(held.ped)){this.releaseHeldObject(held.ped,!!held.second);return;}
   const tag=PED_NODE_BONE_TAG[held.node];if(tag===undefined)return;
   const entity=held.ped===PLAYER_PED_HANDLE?'player':this.peds.entity(held.ped);if(entity===undefined)return;
   const bone=this.world.scriptPedBoneMatrix?.(entity,tag);if(!bone)return;

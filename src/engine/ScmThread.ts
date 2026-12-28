@@ -450,7 +450,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  /** Damage dealt to a ped, which may or may not go through its armour. */
  damagePed?(handle:number,amount:number,damageArmour:boolean):void;
  /** Whether the ped drops what it holds, listens to the player's group commands, or is kept by the streamer. */
- setPedDropsObject?(handle:number,state:boolean):void;
+ setPedDropsObject?(handle:number,drop:boolean):void;
  setPedListensToPlayerGroupCommands?(handle:number,state:boolean):void;
  setPedDontRemove?(handle:number):void;
  setPedDeathWeaponsPersist?(handle:number,state:boolean):void;
@@ -967,7 +967,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  createCharAtAttractor?(pedType:number,model:number|string,attractor:number,taskCommand:number):number;
  /** TASK_PICK_UP_SECOND_OBJECT and DROP_SECOND_OBJECT: the ped's second held object. */
  taskPickUpSecondObject?(handle:number,task:Extract<ScmScriptedTask,{kind:'pickUpObject'}>):void;
- setPedDropsSecondObject?(handle:number,quietly:boolean):void;
+ setPedDropsSecondObject?(handle:number,drop:boolean):void;
  hasObjectBeenUprooted?(handle:number):boolean;
  /** CWeaponInfo::GetWeaponInfo(type)'s slot and first model. */
  weaponTypeSlot?(weaponType:number):number;

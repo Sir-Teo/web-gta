@@ -21,13 +21,21 @@ const LOUD_GUNSHOT=160; // CEventGunShot::GetLocalSoundLevel, also inherited by 
 export class GlobalSoundEvents{
  private pending:GlobalSound[]=[];
  private draining=false;
+ constructor(private readonly nowMs?:()=>number){}
 
  /** 0855 sees the same group until the world sweep, including 0541
   * posts made earlier in this script pass. */
  get events():readonly SoundEvent[]{return this.pending;}
 
  postQuiet(sound:SoundQuietEvent){
-  if(this.pending.length<CAPACITY)this.pending.push({kind:'quiet',...sound,position:{...sound.position}});
+  if(this.pending.length<CAPACITY)this.pending.push({kind:'quiet',...sound,
+   timeMs:sound.timeMs??this.nowMs?.(),position:{...sound.position}});
+ }
+
+ /** Deleting the emitter clears the registered reference (0x591ea8).
+  * AffectsPed rejects it (0x4ed86c), but 0855 can still read the sample. */
+ forgetQuietSource(source:object){
+  for(const event of this.pending)if(event.kind==='quiet'&&event.source===source)event.source=undefined;
  }
 
  /** Pedestrian fire already delivers its reactions at the call site.

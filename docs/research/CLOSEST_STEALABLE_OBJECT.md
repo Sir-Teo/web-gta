@@ -258,7 +258,45 @@ subtracts 20 and applies its 0.99 decay. With an empty meter, the displayed
 value reaches **91**. The [jump test](../../tests/browser/landing-sound.spec.ts)
 also checks a nearby witness and the next script read.
 
+The [same house](../../tests/browser/side-missions.spec.ts) also gives a
+reading of 39.99 dB for a missed punch. The empty meter reaches **43**.
+The [melee check](../../tests/browser/melee-noise.spec.ts) verifies the
+strike frame, the single script read and the following silent tick.
+
 The [browser checks](../../tests/browser/player-uniform.spec.ts)
 verify the live head mesh, the restored haircut and the footstep events that
 reach pedestrians and the mission. The [Burglary check](../../tests/browser/side-missions.spec.ts)
 uses the job's own equip and cancellation commands.
+
+## Forced drops and collisions
+
+On Android 2.11.311, a nonzero second argument to `070B` or `09A1` forces
+a drop. At 0x69509c–0x695170 the hold task tests the object's current
+`08E9` bit and the holder's player data. CJ posts 60 dB at his origin
+before releasing a marked item, with either hand. This reaches a following
+`0855` query in the same script pass. A zero argument, NPC release, normal
+put-down or repeated drop with an empty hand stays quiet. The bundled
+explicit CJ drop sites use zero. The [command tests](../../tests/script-drop-noise.test.ts)
+and [live hand checks](../../tests/browser/held-object-noise.spec.ts) also
+exercise nonzero arguments. Light items still settle directly on the
+ground in the browser.
+
+When CJ wears the balaclava, Android's collision scanner reads the strongest
+impact from the preceding physics update (0x4a1040–84, 0x5b0430–0x5b05b4).
+A building or ordinary object gives 30 dB above intensity 1 and 40 dB
+above 3. More than one second must elapse between these sounds. A hinged
+door has a separate two-second timer and requires positive contact and
+spin faster than 2 radians per second at the scan. A moving door alone
+makes no such sound. The scanner posts after the global group drains,
+so the next script pass can sample it at CJ's current position.
+
+For fixed surfaces the [calculation](../../src/ped/nativeImpactSound.ts)
+uses the component of incoming speed directed into the obstruction. A
+slide can stay quiet even when CJ moves fast. The browser excludes
+walkable surfaces and low tread edges under the native body spheres
+(0x55c254–310). The [wall test](../../tests/browser/masked-impact-sound.spec.ts)
+holds the same walking input with and without the mask. The
+[crate route](../../tests/browser/stealable-crate.spec.ts) checks every
+script pass for false alarms on the stairs. The browser approximates
+contacts with a capsule. Attached, supported and breakable props can
+have additional native collision responses.

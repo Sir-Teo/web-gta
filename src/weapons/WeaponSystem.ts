@@ -533,6 +533,8 @@ export class WeaponSystem {
  lockedTargetTrains?:(hitColliderHandle?:number)=>boolean|undefined;
  onObjectFireDamage?:FireWorld['damageObjects'];
  /** The melee swing CTaskSimpleFight plays: a combo stage, the ground attack or the moving attack. */
+ /** FightStrike's quiet event is independent of audible playback and damage acceptance. */
+ onMeleeNoise?:(level:40|55,position:Vec3)=>void;
  onMeleeSwing?:(w:WeaponDefinition,swing:MeleeSwing,combo?:string)=>void;
  onHit?:(weapon:number)=>void;
  /** CCrime::ReportCrime (`queued` false) and CWanted::RegisterCrime from CEventDamage::ReportCriminalEvent (`queued` true). */
@@ -2325,7 +2327,13 @@ export class WeaponSystem {
   const fight=s.whip?undefined:{combo:s.combo,move:s.move,group:clips?.group,hits:clips?.hits};
   const probes=meleeStrikeProbes(p,heading,s.stage,s.move===4?add(p,previous,-1):undefined);
   const contacts=crowd?.meleePedContacts?.(source,probes,s.stage.radius,s.target)??[];
+  // FightStrike (0x6124e4, 0x61261c) clears its miss flag on any ped
+  // contact. FightHitPed (0x612ec4) posts once per unblocked victim,
+  // even when GenerateDamageEvent refused the wound. Both use CJ's origin.
+  const origin={x:p.x,y:-p.z,z:p.y+PED_ORIGIN_HEIGHT};
+  if(!contacts.length)this.onMeleeNoise?.(40,origin);
   for(const {handle,point} of contacts){
+   this.onMeleeNoise?.(55,origin);
    if(this.damage(handle,s.damage,direction,false,'melee',{weapon:s.weapon,point,piece:PED_PIECE.torso,fight,pistolWhip:s.whip})){
     this.onSound?.('impact',s.whip?0:s.weapon,point);this.effect('impact',point);
    }

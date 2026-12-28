@@ -108,7 +108,7 @@ import {getUpObstruction,getUpSupport,pedWithinVehicleBounds,getUpPedTouchesVehi
 import {GANG_TALK_CLIPS,gangAbuseContext,stareInRange,stareStandSeconds,stareTalkClip,stareTimeoutSeconds,stepStare,type StareState} from '../ped/nativeStareAtPed';
 import {WindowsCrtRandom} from '../core/WindowsCrtRandom';
 import {playerCollisionWithPedResponse} from '../ped/nativePlayerBump';
-import { NATIVE_UNARMED_STAGES, NATIVE_UNARMED_RANGE, NATIVE_MELEE_COMBOS, NATIVE_PISTOL_WHIP_STAGE, MELEE_SWING_CLIPS, attackLineDistance, fightingStyleCombo, giveScriptMeleeAttack, npcMeleeOpener, type NpcMeleeMove } from './nativeMelee';
+import { NATIVE_UNARMED_STAGES, NATIVE_UNARMED_RANGE, NATIVE_MELEE_COMBOS, NATIVE_PISTOL_WHIP_STAGE, MELEE_SWING_CLIPS, attackLineDistance, fightingStyleCombo, giveScriptMeleeAttack, npcMeleeOpener, type NativeMeleeStage, type NpcMeleeMove } from './nativeMelee';
 import { nextChainIndex, resolveStrike, chainCooldown, inStrikeCone } from '../combat/meleeChain';
 import { groundMeleeTargetWithinReach, meleePathClear, meleeSphereContact, meleeStrikeProbes } from '../combat/meleeContact';
 import { decideDamageResponse, applyDamageResponse } from '../ped/brain';
@@ -126,7 +126,7 @@ import {DOOR,MODEL_FLAG} from './nativeDoor';
 import {canBoardBus,isStoppedForBusBoarding} from './nativeVehiclePassengers';
 import {ANIM_GROUP,VEHICLE_ANIM_SPECIAL} from '../assets/vehicleAnimGroups';
 import {ReactToGunAimedAt,GANG_SEEING_RANGE,gunAimedAtAffects,gunAimedAtResponse} from '../ped/nativeGunAimedAt';
-import {eventSoundLevel} from '../ped/nativeSoundEvents';
+import {eventSoundLevel,quietSoundAhead,quietSoundChanged,type SoundQuietEvent} from '../ped/nativeSoundEvents';
 import {GlobalSoundEvents} from '../ped/globalSoundEvents';
 import {hearsMountedGun,mountedGunSignal,type MountedGunSignal} from '../ped/mountedGunListener';
 import {canSeeGunshot,gunshotSenseRange,gunshotWhizzedBy,gunshotWithinRange,type HeardGunshot} from '../ped/nativeGunshotSense';
@@ -741,7 +741,7 @@ export interface Pedestrian {
    * the ROADCROSS gesture, then walk back to where the ped started. */
   investigate?:{phase:'stand'|'go'|'face'|'look'|'signal'|'shocked'|'back';time:number;body:Pedestrian;start:{x:number;z:number};target?:NativeV3;heading?:number;lookMs:number;signalClip?:string};
   disturbance?:{phase:'face'|'seek'|'cross'|'scratch';remaining:number;target:NativeV3;source:FleeSourcePosition;duckUntil:number;
-   sample:import('../ped/nativeSoundEvents').SoundQuietEvent;heardAt:number};
+   sample:SoundQuietEvent;heardAtMs:number};
   /** A jacked driver stealing his car back (CEventDraggedOutCar's KILL_PED_ON_FOOT answer): a pause or a fist shake at
    * the jacker, then CTaskComplexStealCar's 10 s run at the car (`time` counts each phase down). */
   stealBack?:{phase:'pause'|'face'|'shake'|'go';time:number;car:{position:()=>NativeV3};jacker:FleeSourcePosition;entry?:DriverEntry};
@@ -2414,6 +2414,7 @@ export class WorldPedestrians {
    if(!this.globalSounds)return;
    type Answer={signal:MountedGunSignal;vehicle:FleeSourcePosition;task:number};
    let responses:Map<Pedestrian,Answer>|undefined;
+   let quiet:Map<Pedestrian,()=>void>|undefined;
    this.globalSounds.drain(event=>{
     const signal=mountedGunSignal(event);if(!signal)return;
     const body=event.source,vehicle=()=>body.isValid()?body.translation():undefined;
@@ -2451,7 +2452,10 @@ export class WorldPedestrians {
      if(!current||EVENT_PRIORITY[signal.type]>=EVENT_PRIORITY[current.signal.type])
       (responses??=new Map()).set(p,{signal,vehicle,task});
     }
-   },event=>this.hearSoundQuiet(event));
+   },event=>this.hearSoundQuiet(event,quiet??=new Map()));
+   // CEventGroup chooses the last qualifying tie before starting a task
+   // (0x4e29e4). Both mounted responses outrank SoundQuiet.
+   if(quiet)for(const [p,respond] of quiet)if(!responses?.has(p))respond();
    if(responses)for(const [p,{signal,vehicle,task}] of responses){
     if(signal.type===EVENT.shotFiredWhizzedBy){
      this.startEventDuck(p,undefined,signal.type,whizzDuckResponse(p.eventDuck,undefined,()=>Math.floor(Math.random()*65536)),vehicle);
@@ -2913,6 +2917,7 @@ export class WorldPedestrians {
  /** CPopulation::RemovePed; CPedGroupMembership drops a deleted member, which breaks up a party left without its leader
   * or with one member. */
  private remove(p:Pedestrian,boarding=false){
+  if(!boarding)this.globalSounds?.forgetQuietSource(p);
   if(p.trainBoarding)this.cancelTrainBoarding(p.trainBoarding.train,p);
   if(p.bikeRoll)this.cancelBikeRoll(p,p.bikeRoll);
   this.onPedDeparture?.(p,boarding);
@@ -6190,31 +6195,34 @@ export class WorldPedestrians {
  }
  /** CEventSoundQuiet::AffectsPed for a quiet sound in the global group: a living ped where it
   * is heard at 30 or more (native axes). */
- hearSoundQuiet(event:import('../ped/nativeSoundEvents').SoundQuietEvent){
+ hearSoundQuiet(event:SoundQuietEvent,pending?:Map<Pedestrian,()=>void>){
   if(event.source==null)return;
   const playerSource=event.source==='player';
   const source=playerSource?undefined:this.people.find(p=>p===event.source);
   const response={type:EVENT.soundQuiet,source,playerSource};
   const sourcePosition=this.currentEventPosition(response);
+  const heardAtMs=event.timeMs??this.gameTimeMs?.()??Math.round(this.clock*1000);
   for(const p of this.people){
-   if(p.health<=0)continue;const q=p.actor.player.position;
-   const listener={x:q.x,y:-q.z,z:q.y+PED_ORIGIN_HEIGHT},level=eventSoundLevel(event,listener);
+   if(p.health<=0||p.outsideArea)continue;
+   const listener=this.nativeOrigin(p),level=eventSoundLevel(event,listener);
    if(level<30)continue;
-   const prior=p.disturbance;
-   if(p.event?.type===EVENT.soundQuiet&&prior&&prior.sample.source===event.source){
-    const a=event.position,b=prior.sample.position;
-    const moved=(a.x-b.x)**2+(a.y-b.y)**2+(a.z-b.z)**2>=1;
-    if(!(this.clock-prior.heardAt>=2&&moved)&&level-eventSoundLevel(prior.sample,listener)<3)continue;
-   }
+   const prior=p.event?.type===EVENT.soundQuiet?p.disturbance:undefined;
+   if(prior&&!quietSoundChanged(prior.sample,event,heardAtMs-prior.heardAtMs,listener,level))continue;
    this.noteEvent(p,EVENT.soundQuiet);
    if(!sourcePosition||p.down>0||p.view.inVehiclePose||!this.takesPriority(p,EVENT.soundQuiet,source))continue;
-   if(this.decide(p,EVENT.soundQuiet,this.relationshipTo(p,source))!==TASK.investigateDisturbance)continue;
-   const target={x:event.position.x,y:event.position.z,z:-event.position.y};
-   const heading=p.actor.player.heading;
-   const ahead=(target.x-q.x)*Math.sin(heading)+(target.z-q.z)*Math.cos(heading)>=Math.SQRT1_2;
-   p.event=response;p.disturbance={phase:'face',remaining:50,target,source:sourcePosition,duckUntil:ahead?this.clock+5:0,sample:event,heardAt:this.clock};
-   p.loiter=false;
-   if(!ahead)this.startTrackedLook(p,5000,()=>target);
+   // AchieveHeading resists an urgent abort until the guard starts seeking.
+   if(prior?.phase==='face'||this.decide(p,EVENT.soundQuiet,this.relationshipTo(p,source))!==TASK.investigateDisturbance)continue;
+   const respond=()=>{
+    const target={x:event.position.x,y:event.position.z,z:-event.position.y};
+    const ahead=quietSoundAhead(listener,p.actor.player.heading,event.position);
+    // The short duck is secondary and retains its own expiry on a retarget.
+    const duckUntil=ahead?this.clock+5:prior?.duckUntil??0;
+    if(prior?.phase==='cross'&&p.view.reactionName==='roadcross'||prior?.phase==='scratch'&&p.view.reactionName==='xpressscratch')p.view.clearReaction();
+    p.event=response;p.disturbance={phase:'face',remaining:50,target,source:sourcePosition,duckUntil,sample:event,heardAtMs};
+    p.loiter=false;
+    if(!ahead)this.startTrackedLook(p,5000,()=>target);
+   };
+   if(pending)pending.set(p,respond);else respond();
   }
  }
  private stepDisturbance(p:Pedestrian,dt:number):{x:number;z:number;speed:number}|undefined{
@@ -6228,7 +6236,9 @@ export class WorldPedestrians {
   if(task.duckUntil){state.crouched=this.clock<task.duckUntil;if(!state.crouched)task.duckUntil=0;}
   switch(task.phase){
    case 'face':{
-    const at=task.source()??task.target;
+    // TurnToFace uses the live emitter. Losing it completes the turn at
+    // the current heading (0x671f78), then the search uses the saved point.
+    const at=task.source();if(!at){task.phase='seek';break;}
     const turned=achieveHeadingStep(state.heading,Math.atan2(at.x-state.position.x,at.z-state.position.z),p.headingChange*3,dt);
     state.heading=turned.heading;if(turned.done)task.phase='seek';
     break;
@@ -6236,7 +6246,7 @@ export class WorldPedestrians {
    case 'seek':{
     task.remaining-=dt;
     const x=task.target.x-state.position.x,z=task.target.z-state.position.z,live=!!task.source();
-    if(task.remaining>0&&(Math.hypot(x,z)>(live ? .5 : 1.5)||Math.abs(task.target.y-state.position.y)>2))return {x,z,speed:live?p.runSpeed:p.walkSpeed};
+    if(task.remaining>0&&(Math.hypot(x,z)>.5||Math.abs(task.target.y-state.position.y)>2))return {x,z,speed:live?p.runSpeed:p.walkSpeed};
     task.phase='cross';task.remaining=this.playRoadCross(p);break;
    }
    case 'cross':task.remaining-=dt;if(task.remaining<=0){task.phase='scratch';task.remaining=this.playScratchHead(p);}break;
@@ -8132,6 +8142,25 @@ export class WorldPedestrians {
     default:p.gunReact=undefined;return undefined;
    }
   }
+  /** FightHitPed (Android 0x612ec4–f44) posts from the attacker even if
+   * GenerateDamageEvent rejects the hit. Only CJ makes noise on a miss. */
+  private npcStrikeSound(p:Pedestrian){
+   this.soundEvents.postQuiet({source:p,position:this.nativeOrigin(p),level:55});
+  }
+  private npcStrikeContact(p:Pedestrian,target:NpcMeleeTarget,stage:NativeMeleeStage){
+   const {ped,body,position}=target,state=p.actor.player;
+   let point={...position,y:position.y+.9};
+   if(ped?.view){
+    // FightHitPed rejects CJ during TASK_SIMPLE_GET_UP.
+    if(ped.view.inVehiclePose||body===this.sim.playerBody&&ped.gettingUp)return false;
+    ped.view.update(ped.actor,1);
+    const probes=meleeStrikeProbes(state.position,state.heading,stage);
+    const contact=meleeSphereContact(probes,stage.radius,ped.view.hitSpheres());
+    if(!contact)return false;
+    point=contact;
+   }
+   return meleePathClear(this.sim.world,{...state.position,y:state.position.y+.9},point,p.body,body);
+  }
   /** CTaskSimpleFight on a melee.dat combo. ChooseAttackAI picks an opener, then ProcessPed advances through
    * standing moves on their chain frames while fighting control is still asking for an attack. The final clip finishes
    * before the browser's half-second recovery. Each move needs a clear path to its target on the hit frame.
@@ -8176,19 +8205,7 @@ export class WorldPedestrians {
    if(!fight.struck&&fight.time>=stage.hit){
     fight.struck=true;
     const aimed=reachable&&distance<=reach&&inStrikeCone(dx,dz,Math.sin(state.heading),Math.cos(state.heading));
-    let contact=false;
-    if(aimed){
-     if(ped?.view){
-      // FightStrike samples body spheres at the selected hit level. FightHitPed rejects CJ during TASK_SIMPLE_GET_UP.
-      if(!ped.view.inVehiclePose&&!(targetBody===this.sim.playerBody&&ped.gettingUp)){
-       ped.view.update(ped.actor,1);
-       const probes=meleeStrikeProbes(state.position,state.heading,stage);
-       const point=meleeSphereContact(probes,stage.radius,ped.view.hitSpheres());
-       contact=!!point&&pathClear(point);
-      }
-     }else contact=pathClear();
-    }
-    if(contact){
+    if(aimed&&this.npcStrikeContact(p,target,stage)){
      strike(fight.stage,stage.damage);
      if(p.fight!==fight)return false;
     }
@@ -8208,6 +8225,7 @@ export class WorldPedestrians {
    // fight, and the fight task it comes back to starts its combo afresh (he stands meanwhile).
    if(p.stagger>0){p.fight=undefined;return true;}
    return this.stepFight(p,'BBALLBAT',['cop_bat_1','cop_bat_2','cop_bat_3','cop_bat_g'],this.playerMeleeTarget(visible),dt,(stage,damage)=>{
+    this.npcStrikeSound(p);
     const from={x:p.actor.player.position.x,z:p.actor.player.position.z};
     const melee=this.catalog?.nightstick?.melee,fight={combo:'BBALLBAT',move:stage,group:melee?.file,hits:melee?.hits};
     // The group answers only a CEventDamage the player took (MakeGroupRespondToPlayerTakingDamage).
@@ -8227,17 +8245,21 @@ export class WorldPedestrians {
   /** A fist or a nightstick lands only on the ped's collision: a player shut inside a car, boat or aircraft has none
    * to reach (his capsule is off from the entry until he is set out). A bike's rider stays exposed. */
   private playerOnFoot(){return this.sim.playerCollider.isEnabled()&&this.sim.playerBody.isEnabled()||!!this.playerRide?.()?.bike;}
+  private npcMeleeTarget(foe:Pedestrian|undefined):NpcMeleeTarget{
+   return foe?{position:foe.actor.player.position,body:foe.body,reachable:foe.health>0&&foe.collider.isEnabled()&&foe.body.isEnabled(),
+    ped:{actor:foe.actor,view:foe.view,down:foe.down>0,gettingUp:foe.down>0&&foe.view.reactionName===getUpClip(foe.fallClip)}}:this.playerMeleeTarget();
+  }
   /** A street ped's melee combo on the player or another ped: uses its held melee weapon's combo (knife, bat, golf
    * club, shovel, katana, dildo, flowers, chainsaw) when carrying one, otherwise its fist combo. */
   private stepBrawl(p:Pedestrian,foe:Pedestrian|undefined,dt:number){
-   const target=foe?{position:foe.actor.player.position,body:foe.body,reachable:foe.health>0&&foe.collider.isEnabled()&&foe.body.isEnabled(),
-    ped:{actor:foe.actor,view:foe.view,down:foe.down>0,gettingUp:foe.down>0&&foe.view.reactionName===getUpClip(foe.fallClip)}}:this.playerMeleeTarget();
+   const target=this.npcMeleeTarget(foe);
    const heldMelee=!this.holdsGun(p)&&p.weapon?.melee&&p.weapon.info.baseCombo&&NATIVE_MELEE_COMBOS[p.weapon.info.baseCombo]?p.weapon:undefined;
    const fists=this.fists(p);
    const combo=heldMelee?heldMelee.info.baseCombo!:fists.combo;
    const clips:NpcMeleeClips=heldMelee?['wpn_melee_1','wpn_melee_2','wpn_melee_3','wpn_melee_g']:fists.clips;
    const weaponType=heldMelee?heldMelee.info.type:WEAPON.unarmed;
    return this.stepFight(p,combo,clips,target,dt,(stage,damage)=>{
+    this.npcStrikeSound(p);
     const q=p.actor.player.position,from={x:q.x,z:q.z};this.onThreat?.(p,{...q});
     const fight=heldMelee?{combo,move:stage,group:heldMelee.melee!.file,hits:heldMelee.melee!.hits}:{combo,move:stage,group:MELEE_SWING_CLIPS[combo].file,hits:this.fightingStyleHits.get(combo)};
     if(foe){this.strikeFoe(p,foe,fight,damage,weaponType);return;}
@@ -8284,6 +8306,10 @@ export class WorldPedestrians {
     whip.struck=true;
     const dist=Math.hypot(dx,targetPos.y-state.position.y,dz),reach=1.6+NATIVE_PISTOL_WHIP_STAGE.radius;
     if(dist<=reach&&inStrikeCone(dx,dz,Math.sin(state.heading),Math.cos(state.heading))){
+     // UseGun also calls FightStrike (0x615148). Limit hearing to that
+     // contact, preserving the existing range-based damage below.
+     const target=this.npcMeleeTarget(foe);
+     if(target.reachable&&this.npcStrikeContact(p,target,NATIVE_PISTOL_WHIP_STAGE))this.npcStrikeSound(p);
      const weaponType=p.weapon?.info.type??WEAPON.pistol,damage=NATIVE_PISTOL_WHIP_STAGE.damage;
      const fight={combo:'UNARMED',move:1 as NpcMeleeMove,group:undefined,hits:undefined};
      if(foe)this.strikeFoe(p,foe,fight,damage,weaponType);

@@ -90,14 +90,16 @@ export function wantsInformGroup(dm:DecisionMaker|undefined,event:number,relatio
 }
 type EventRef={type:number;source?:unknown;vehicleSource?:unknown};
 /** CEventHandler::HandleEvents (0x4C3F10) for a new event against the one a ped answers (undefined for none):
- * - an event of the current event's type is dropped, except a player's gunshot over an NPC's gunshot;
+ * - repeated events are dropped except qualifying quiet sounds and a player shot over a nonplayer shot;
  * - otherwise it takes over by CEvent::TakesPriorityOver, which compares priorities;
  * - CEventGunAimedAt::TakesPriorityOver also lets the player's aimed gun override damage from someone else.
  * `source` is the event's source ped, undefined for the player. */
 export function takesPriorityOverCurrentEvent(current:(EventRef&{stored?:EventRef})|undefined,type:number,source?:unknown){
  if(!current)return true;
  // WhizzedBy inherits CEventGunShot::TakesPriorityOver (Android 0x4e4698).
- if(current.type===type)return (type===EVENT.shotFired||type===EVENT.shotFiredWhizzedBy)&&source===undefined&&(current.source!==undefined||current.vehicleSource!==undefined);
+ // SoundQuiet allows repeats (0x591e2c). AffectsPed already filters
+ // unchanged sounds from the same source before the priority comparison.
+ if(current.type===type&&type!==EVENT.soundQuiet)return (type===EVENT.shotFired||type===EVENT.shotFiredWhizzedBy)&&source===undefined&&(current.source!==undefined||current.vehicleSource!==undefined);
  if(!outranks(current,type,source))return false;
  // CEventHandlerHistory::TakesPriorityOverCurrentEvent checks the suspended
  // response too, except for another temporary event. Duplicate filtering

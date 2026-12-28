@@ -47,6 +47,10 @@ export function registerSwingDoor(body:RAPIER.RigidBody) {
   swingBodies.add(body);
 }
 
+export function isSwingDoor(body:RAPIER.RigidBody) {
+  return swingBodies.has(body);
+}
+
 export function pushSwingDoor(hit:RAPIER.CharacterCollision, desired:RAPIER.Vector3) {
   const body = hit.collider?.parent();
   if (!body || !swingBodies.has(body) || !body.isDynamic()) return;

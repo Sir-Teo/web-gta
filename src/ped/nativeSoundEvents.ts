@@ -1,8 +1,28 @@
 import type {Vec3} from '../core/math';
+import {nativeDelta} from '../core/nativeDistance';
 import {scannerDistanceSquared} from './nativePedScanner';
 
 export interface SoundEvent<E=unknown>{source:E;level:number;position:Vec3|(()=>Vec3|undefined)}
-export interface SoundQuietEvent<E=unknown> extends SoundEvent<E>{position:Vec3}
+export interface SoundQuietEvent<E=unknown> extends SoundEvent<E>{position:Vec3;timeMs?:number}
+
+/** CTaskComplexInvestigateDisturbance, 0x673f24–0x673f6c. Compare the
+ * unit vector to the captured sound with an upright listener's forward
+ * axis. Native axes are X, -Z, Y. Normalise maps a zero vector to +X. */
+export function quietSoundAhead(listener:Vec3,heading:number,point:Vec3){
+ const f=Math.fround,n2=scannerDistanceSquared(listener,point);
+ const scale=n2>0?f(1/f(Math.sqrt(n2))):0;
+ const x=n2>0?f(nativeDelta(point.x,listener.x)*scale):1;
+ const y=f(nativeDelta(point.y,listener.y)*scale);
+ return f(x*f(Math.sin(heading))+f(y*f(-Math.cos(heading))))>=f(.707);
+}
+
+/** Android 0x4ed910–0x4ed988 compares the event timestamps and captured
+ * points, then measures the level increase at the listener's current position. */
+export function quietSoundChanged(previous:SoundQuietEvent,current:SoundQuietEvent,elapsedMs:number,listener:Vec3,level:number){
+ if(previous.source!==current.source)return true;
+ if((elapsedMs|0)>=2000&&scannerDistanceSquared(previous.position,current.position)>=1)return true;
+ return Math.fround(level-eventSoundLevel(previous,listener))>=3;
+}
 
 /** Android CEvent::GetSoundLevel, 0x4e2eec–0x4e2fc4. Only a quiet
  * sound retains its original coordinates. A missing emitter uses 1000 m. */

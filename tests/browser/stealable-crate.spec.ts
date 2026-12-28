@@ -132,6 +132,16 @@ test.describe('touch with no active tutorial',()=>{
    return o.handle;
   });
   await page.waitForFunction(h=>!!(window as any).__game.scriptObjectViews()?.groupFor(h),handle);
+  // The global group is emptied at the world sweep. Watch every script
+  // pass instead of trying to sample a single-frame sound between redraws.
+  await page.evaluate(()=>{
+   const g=(window as any).__game,m=g.missionForProfiling(),step=m.step.bind(m);
+   g.crateNoise=false;
+   m.step=(...args:any[])=>{
+    if(m.soundEvents.some((event:any)=>event.source==='player'&&event.level>0))g.crateNoise=true;
+    return step(...args);
+   };
+  });
   const client=await page.context().newCDPSession(page),thumb={id:1,x:110,y:281};
   const radius=Number(await page.locator('.touch-stick-zone').getAttribute('data-travel'))*.44;
   const walk=async(x:number,y:number,z:number,loaded=false)=>{
@@ -141,7 +151,7 @@ test.describe('touch with no active tutorial',()=>{
      const {p,yaw,held,sound}=await page.evaluate(h=>{
       const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
       return {p:r.world.pedPosition(1),yaw:g.render().yaw,held:r.game.objects.at(h).heldBy?.ped===1,
-       sound:m.soundEvents.some((event:any)=>event.source==='player')};
+       sound:g.crateNoise};
      },handle);
      if(sound||held!==loaded)throw Error('Unexpected noise or lost crate at '+JSON.stringify(p));
      const dx=x-p.x,dz=p.y-y,distance=Math.hypot(dx,dz);

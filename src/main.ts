@@ -6033,12 +6033,28 @@ async function boot() {
   let playerIdleClips:Awaited<ReturnType<typeof loadPlayerIdles>>|undefined,playerIdleRefused:object|undefined,playerIdleTouches=0,playerUntouchedMs=0;const playerIdles=new PlayerIdles();
   void afterStartPackage.then(()=>loadPlayerIdles(new URL(`${import.meta.env.BASE_URL}play/world/`,location.href).href)).then(clips=>{playerIdleClips=clips;}).catch(()=>{});
   sim.onHitHead=()=>{const view=render.nativeCharacter;if(!view?.hasReaction('hit_wall'))return undefined;view.playReaction('hit_wall');return view.reactionDuration('hit_wall');};
-  const worldSounds=new GlobalSoundEvents();
+  const worldSounds=new GlobalSoundEvents(()=>gameTimeMs);
   const recordPlayerSound=(level:number,position:{x:number;y:number;z:number})=>worldSounds.postQuiet({source:'player',level,position});
   const recordNpcDoorSound=(source:object,level:number,origin:{x:number;y:number;z:number})=>
    worldSounds.postQuiet({source:borrowedPopulationSeats.get(source)?.rider??source,level,position:toNative(origin)});
   sim.onPlayerMovementSound=recordPlayerSound;
+  weapons.onMeleeNoise=recordPlayerSound;
   sim.playerWearsBalaclava=()=>!!mission?.runtime.game.clothes.wearingBalaclava;
+  sim.playerImpactSurface=collider=>{
+    const handle=scriptObjectViews?.objectForCollider(collider.handle),objects=mission?.runtime.game.objects;
+    if(handle!==undefined&&objects?.exists(handle)){
+      const object=objects.at(handle),values=objectDefValues(object.model);
+      return {kind:'object',mass:object.mass,turnMass:object.turnMass??values?.turnMass,elasticity:values?.elasticity,
+        uprootLimit:values?.uprootLimit,hinge:!!object.door,immovable:object.dontApplySpeed||object.doorLocked};
+    }
+    const source=importedScene?.sources.get(collider.handle);
+    if(source?.entityKind==='building')return {kind:'building'};
+    if(source?.entityKind!=='object'&&source?.entityKind!=='dummy')return;
+    const values=objectDefValues(source.modelName);
+    if(!values&&source.entityKind==='dummy')return;
+    return {kind:'object',mass:values?.mass,turnMass:values?.turnMass,elasticity:values?.elasticity,
+      uprootLimit:values?.uprootLimit,hinge:values?.specialCollisionResponse===6||values?.specialCollisionResponse===7};
+  };
   carEntry.onPlayerDoorSound=level=>{
    const p=sim.player.position;recordPlayerSound(level,{x:p.x,y:-p.z,z:p.y+PED_ORIGIN_HEIGHT});
   };
@@ -7289,6 +7305,8 @@ async function boot() {
     // CWorld::Process 0x4ccb98 delivers global events after scripts have
     // read the previous ones, including 0541 rounds posted by this pass.
     guard('pedestrians.soundEvents',()=>{if(pedestrians)pedestrians.flushSoundEvents();else worldSounds.clear();});
+    // ProcessFirst posts into the next group, still visible to 0855 before delivery.
+    sim.scanPlayerImpacts(now);
     guard('traffic.update',()=>traffic?.update(now));
     guard('police.update',()=>police?.update(now));
     guard('driveby.update',()=>driveby?.update(now));
@@ -7352,8 +7370,6 @@ async function boot() {
       updateScriptPad(mission.runtime.game.pads,input,driving?'driving':scopeControls()?'firstPerson':'thirdPerson',cycling,lookInverted(),padsAfterPause);
       padsAfterPause=false;
       mission.runtime.updateTrainCheckpoint(fleet?.occupiedTrain?.modelId);
-      // 0855 reads the live group, including shots posted by scripts.
-      mission.soundEvents=worldSounds.events;
       // The script's FORCE_WEATHER, FORCE_WEATHER_NOW and RELEASE_WEATHER reach the one CWeather, as the cheats' do.
       mission.runtime.game.weatherHost??={forceWeather:w=>weather.forceWeather(w),forceWeatherNow:w=>weather.forceWeatherNow(w),releaseWeather:()=>weather.releaseWeather()};
       const clock=mission.runtime.game.clock;if(clock.follow(sim.timeMinutes,sim.weekDay))mission.runtime.game.stats.increment(STAT_DAYS_PASSED_IN_GAME,1);
@@ -8787,7 +8803,7 @@ async function boot() {
           }
           // A script can request a transfer partway through a catch-up frame.
           if(savedTransfer||scriptAreaHold||streamingPaused()||interiorTransfer){
-            if(savedTransfer||scriptAreaHold||interiorTransfer)worldSounds.clear();
+            if(savedTransfer||scriptAreaHold||interiorTransfer){worldSounds.clear();sim.clearPlayerImpacts();}
             clock.reset();
           }
           else stepWorldFrame();
@@ -12350,6 +12366,7 @@ async function boot() {
                void import('./simulation/ScmMission').then(({ScmMission})=>{
                 if (!alive) return;
                 mission=new ScmMission(new Uint8Array(data.script),zones,{
+                  globalSounds:worldSounds,
                   prepareObjectClearance:object=>scriptObjectViews&&fleet?
                    scriptObjectViews.prepareClearance(object,source=>fleet?.clearSpaceForObject(source)):null,
                   wakeCargoNearObject:(moved,to)=>scriptObjectViews?.wakeCargoNearObject(moved,to,mission?.scriptObjects()??[]),

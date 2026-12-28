@@ -2,6 +2,8 @@ import {passTime} from './nativeGameLogic';
 import { CHEATS, megaPunchBlow } from './nativeCheats';
 import {bikeFallResponse,healthAfterFloat32,pedDamageFactor,scriptPedDamage,spendPedArmourFloat32} from '../ped/damage';
 import type {MeleeFight} from '../combat/nativeDamageAnim';
+import { MaskedImpactSounds } from '../ped/nativeImpactSound';
+import { offerPlayerImpact, type PlayerImpactSurface } from './playerImpactSounds';
 import { characterMovement, liftedCharacterCenter, shiftedCharacterCenter, type PedPlacement } from './characterMovement';
 import { currentShapeCast } from './currentShapeCast';
 import { SimulationWorld } from './SimulationWorld';
@@ -97,7 +99,7 @@ export class Simulation {
   readonly playerCollider: RAPIER.Collider;
   /** The last on-foot sweep: colliders it ran into and the requested horizontal velocity (m/s). */
   lastMove: { hits: number[]; velocity: { x: number; z: number }; walk?: { x: number; z: number } } = { hits: [], velocity: { x: 0, z: 0 } };
-  private clearPlayerSweep() { this.lastMove = { hits: [], velocity: { x: 0, z: 0 } }; }
+  private clearPlayerSweep() { this.clearPlayerImpacts(); this.lastMove = { hits: [], velocity: { x: 0, z: 0 } }; }
   forgetPlayerSweepHit(handle: number) {
     const hit = this.lastMove.hits.indexOf(handle);
     if (hit !== -1) this.lastMove.hits.splice(hit, 1);
@@ -483,6 +485,7 @@ export class Simulation {
   get playerCenterHeight() { return this.player.crouched ? 0.65 : 0.9; }
   /** Place the feet and the current stance's capsule together. Reads and casts can run before the next physics tick. */
   placePlayerFeet(x:number,y:number,z:number) {
+    this.clearPlayerImpacts();
     this.attachedVelocity=undefined;
     this.player.position={x,y,z};
     this.player.previous={x,y,z};
@@ -646,6 +649,14 @@ export class Simulation {
   /** Quiet movement events carry the native ped origin at the instant the task emits them. */
   onPlayerMovementSound?: (level: number, position: Vec3) => void;
   playerWearsBalaclava = () => false;
+  playerImpactSurface?: (collider: RAPIER.Collider) => PlayerImpactSurface | undefined;
+  private readonly playerImpacts = new MaskedImpactSounds();
+  clearPlayerImpacts() { this.playerImpacts.clear(); }
+  /** Scan one strongest contact across physics substeps after the previous global group has drained. */
+  scanPlayerImpacts(nowMs: number) {
+    const level = this.playerImpacts.consume(nowMs, !this.playerStuck && this.player.health > 0 && this.playerWearsBalaclava());
+    if (level) this.onPlayerMovementSound?.(level, this.nativePed().position);
+  }
   /** Horizontal move speed a vehicle collision left on the player, in m/s. */
   collisionPush = { x: 0, z: 0 };
   /** CPed::bIsInTheAir for the player: set by a jump's launch or a drop with no ground near below, cleared on the ground. */
@@ -1019,9 +1030,17 @@ export class Simulation {
     // CPhysical::ApplyCollision's impulse from a vehicle stays in the ped's move speed on top of its animation.
     const push = this.collisionPush, pushSpeed = Math.hypot(push.x, push.z);
     if (pushSpeed > 1e-3) { requested.x += push.x * dt; requested.z += push.z * dt; }
-    const shift = this.collisionShift; requested.x += shift.x; requested.z += shift.z; shift.x = 0; shift.z = 0;
+    const shift = this.collisionShift; requested.x += shift.x; requested.z += shift.z;
     let carryY = 0;
     if (wasGrounded) { const carry = this.carrySpeed(); if (carry) { requested.x += carry.x * dt; requested.z += carry.z * dt; carryY = Math.max(0, carry.y) * dt; } }
+    // Keep the closing velocity before sliding. Separation shifts and the
+    // controller's downward snap on a support are not physical impacts.
+    const surface = this.playerImpactSurface;
+    const incoming = surface && allowedMotion && dt > 0 && this.playerWearsBalaclava() ? {
+      x: (requested.x - shift.x) / dt, z: (requested.z - shift.z) / dt,
+      y: (airborne ? this.player.verticalSpeed : 0) + carryY / dt,
+    } : undefined;
+    shift.x = shift.z = 0;
     this.releaseExitIgnored();
     // A stationary gravity sweep can pick up another walker's velocity. During movement
     // retain standing capsules, but step over the low ball used by setFallenCollider.
@@ -1034,7 +1053,16 @@ export class Simulation {
       if (pushing.has(parent.handle) || this.playerPairs.has(parent)) return false;
       return !pedestrians?.has(parent.handle) || (!stationary && collider.shape.type !== RAPIER.ShapeType.Ball);
     } : undefined;
-    const resolved = characterMovement(this.character, this.playerCollider, { x: requested.x, y: this.player.verticalSpeed * dt + carryY, z: requested.z }, filter);
+    const resolved = characterMovement(this.character, this.playerCollider,
+      { x: requested.x, y: this.player.verticalSpeed * dt + carryY, z: requested.z }, filter, true,
+      incoming && surface ? hit => {
+        if (!hit.collider || hit.normal1.y >= Math.fround(Math.SQRT1_2)) return;
+        // A tread under the rounded capsule can produce a steep normal.
+        // The native ground probe reaches below the body spheres, whose
+        // lowest edge is .8 - .35 m above the feet (0x55c254–310).
+        if (hit.normal1.y > .05 && hit.witness1.y < this.player.position.y + .45) return;
+        offerPlayerImpact(this.playerImpacts, hit, incoming, surface(hit.collider));
+      } : undefined);
     this.lastMove = { hits: [...resolved.hits], walk, velocity: { x: dt > 0 ? requested.x / dt : 0, z: dt > 0 ? requested.z / dt : 0 } };
     const movement = resolved.movement;
     if(wasGrounded&&!launched&&!this.knockdown&&dt>0&&Math.hypot(requested.x,requested.z)>.5*dt&&
@@ -1474,6 +1502,7 @@ export class Simulation {
   /** CWorld::RemoveFallenPeds for the player: fallen through the map, he is put 2 units over the nearest pedestrian node
    * (or at -95 where there is none) with his speed reset. Health, armour and the rest stay as they were. */
   private removeFallenPlayer() {
+    this.clearPlayerImpacts();
     const p = this.player.position, node = this.nearestPedNode?.({ ...p });
     const to = node ? { x: node.x, y: node.y + 2, z: node.z } : { x: p.x, y: -95, z: p.z };
     this.playerBody.setTranslation({ x: to.x, y: to.y + this.playerCenterHeight, z: to.z }, true);
@@ -1485,6 +1514,7 @@ export class Simulation {
     if (node) this.onPlayerTeleport?.();
   }
   resetPlayer() {
+    this.clearPlayerImpacts();
     this.clearPlayerVehiclePairs();
     this.lastVehicleBody=undefined;
     // A wasted or busted player loses the pack.

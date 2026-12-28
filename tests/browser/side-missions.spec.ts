@@ -157,7 +157,8 @@ async function touchBurglaryDoor(page:Page,index:number,leaveCar?:number){
  },{index,leaveCar});
 }
 
-test('BURGJB raises the Noise meter to 91 for one masked jump inside the house',async({page})=>{
+for(const [action,level,expected] of [['jump',69.99,91],['missed punch',39.99,43]] as const)
+test(`BURGJB raises the Noise meter to ${expected} for one masked ${action} inside the house`,async({page})=>{
  test.setTimeout(120000);
  const {house,car}=await startSanFierroBurglary(page);
  await touchBurglaryDoor(page,house.outside,car);
@@ -172,7 +173,7 @@ test('BURGJB raises the Noise meter to 91 for one masked jump inside the house',
   // the next browser redraw on a slow frame.
   const meter=()=>r.globals.getInt32(21172,true);
   const step=m.step.bind(m),read=r.world.getSoundLevelAtCoords;
-  const trace=g.burglarJump={airborne:false,peak:0,samples:[] as number[]};
+  const trace=g.burglarNoise={airborne:false,peak:0,samples:[] as number[]};
   r.world.getSoundLevelAtCoords=(...args:any[])=>{
    const value=read(...args);
    if(value>0)trace.samples.push(value);
@@ -187,12 +188,13 @@ test('BURGJB raises the Noise meter to 91 for one masked jump inside the house',
   return {mask:r.game.clothes.wearingBalaclava,meter:meter()};
  });
  expect(before).toEqual({mask:true,meter:0});
- await page.keyboard.press('Space');
- await page.waitForFunction(()=>(window as any).__game.burglarJump.peak>0,null,{timeout:10000});
- const jump=await page.evaluate(()=>(window as any).__game.burglarJump);
- expect(jump.airborne).toBe(true);
- expect(jump.samples).toEqual([expect.closeTo(69.99,3)]);
- expect(jump.peak).toBe(91);
+ if(action==='jump')await page.keyboard.press('Space');
+ else await page.mouse.click(700,450);
+ await page.waitForFunction(()=>(window as any).__game.burglarNoise.peak>0,null,{timeout:10000});
+ const noise=await page.evaluate(()=>(window as any).__game.burglarNoise);
+ expect(noise.airborne).toBe(action==='jump');
+ expect(noise.samples).toEqual([expect.closeTo(level,3)]);
+ expect(noise.peak).toBe(expected);
 });
 
 test('BURGJB tracks a house across both doors and returns CJ outside when the indoor timer expires',async({page},testInfo)=>{

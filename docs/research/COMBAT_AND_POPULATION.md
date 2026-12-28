@@ -701,9 +701,25 @@ flee tasks target the earlier event's entity at a safe distance of 45. Idle
 witnesses do not start a flee task. A configured quiet-sound investigation can
 supply that earlier event: it faces the live source, then goes to the sound's
 original position for the road-crossing look and scratch-head animations.
-The stock decision files do not select this response. Investigation speech,
-full seek routing, unmaterialized seated sound sources, and seated/group panic
+The shipped `m_steal.ped` table and burglary house scripts select
+investigation for on-foot threats. Investigation speech, full seek
+routing, unmaterialized seated sound sources and seated/group panic
 delivery are still outside this implementation.
+
+[Quiet investigations](../../tests/browser/quiet-guard.spec.ts) use the
+direction from the listener's origin to the sound in three dimensions
+(0x673ef8–0x673f6c). A forward projection of at least 0.707 starts a
+five-second duck. Other directions start a five-second look. Losing the
+emitter during the turn preserves the current heading. The pedestrian
+can still walk to within half a metre of the saved location.
+
+A repeat from the same source during a search must be at least 3 dB
+louder at the listener or move at least one metre after two seconds
+(0x4ed8b8–0x4ed988). The turn itself resists interruption. Each listener
+selects the last qualifying tie in the same event group before turning.
+A deleted emitter leaves the sampled coordinates for a wildcard script
+read but cannot initiate a new investigation. The [listener tests](../../tests/quiet-investigation.test.ts)
+also cover time wraparound and an emitter disappearing during a search.
 
 An active rival-gang fight keeps its `AcquaintancePedHate` response (priority
 26) over a low-aircraft `Danger` event (priority 20). A higher-priority threat
@@ -1108,6 +1124,15 @@ use separate tests. The browser still estimates support with a short ray,
 approximates ped shapes with capsules and uses its own contact solver.
 
 ## Melee input, combo swings and hit reactions
+
+Android `FightStrike` (0x6124e4–0x6126c4) posts a 40 dB quiet sound when
+CJ's strike misses all pedestrians. A vehicle or prop alone counts as
+a miss. `FightHitPed` (0x612ec4–0x612f44) posts 55 dB at the attacker's
+origin per unblocked pedestrian contact, even if the wound is rejected.
+[Pistol whips](../../tests/npc-melee-noise.test.ts) also call this code.
+NPCs produce no miss sound. These events reach the script meter and
+[nearby listeners](../../tests/browser/melee-noise.spec.ts) independently
+of playback. The browser lacks the native active parry task.
 
 - **Left click attacks.** SA's left button fires or swings. The browser also uses a left drag to turn the camera when the pointer is not locked, and a left press only attacked while aiming, so fists and melee weapons could not be used from the mouse at all. A short, nearly still left click (under 6 px and 350 ms) now attacks; under pointer lock the held left button fires.
 - **Combo swings.** Each swing plays its stage's clip from the native melee group tables (`aMelee_1Animations` and the rest in `Animation/AnimAssocAnimations.h`): FightA_1 to FightA_3 for fists, Bat_1 to Bat_3 for bats and clubs, and likewise for knives, swords, chainsaws, dildos and flowers. Before this, every swing replayed the first clip.
