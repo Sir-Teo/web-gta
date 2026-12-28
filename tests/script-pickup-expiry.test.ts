@@ -8,13 +8,17 @@ import {WorldPickups} from '../src/simulation/WorldPickups';
 
 beforeAll(async()=>{await RAPIER.init();});
 const point={x:8,y:-11,z:2},atPickup={x:8,y:1,z:11};
-function setup(){
+function setup(authoredStreetType?:number){
  const sim=new Simulation(),scripts=new ScmPickups();
  sim.player.position={x:0,y:0,z:0};sim.player.health=100;sim.money=0;
  const world=new WorldPickups(sim,new Scene(),'script-expiry:',{
   weaponForModel:()=>undefined,giveWeapon:()=>false,wantedLevel:()=>0,setWantedLevel(){},armour:()=>0,setArmour(){},
   onCollect(pickup){if(pickup.section==='script')scripts.collect(Number(pickup.id.slice('script:'.length)));},
  });
+ if(authoredStreetType!==undefined)world.setPickups([{
+  id:'existing',command:'CREATE_PICKUP',section:'INITIAL',offset:0,modelId:1240,
+  model:'health',dictionary:'icons5',type:authoredStreetType,category:'health',position:[8,-11,2],ammo:0,
+ }]);
  world.bindScripts(scripts,model=>model==='money'
   ?{id:1212,model:'money',dictionary:'dyn_cash',section:'objs'}
   :{id:1240,model:'health',dictionary:'icons5',section:'objs'});
@@ -22,6 +26,66 @@ function setup(){
  onTestFinished(()=>{world.dispose();sim.dispose();});
  return {sim,scripts,world};
 }
+
+test.each([[2,30],[15,360]])('type %i retains its disabled state across two checkpoints and clears it on rearm',(type,delay)=>{
+ const original=setup(),resumed=setup(),again=setup();
+ const handle=original.scripts.createPickup('health',type,point);
+ original.sim.player.position={...atPickup};original.sim.player.health=30;
+ original.world.step(0);
+ expect(original.scripts.hasBeenCollected(handle)).toBe(true);
+ expect(original.scripts.at(handle)?.collected).toBe(false);
+ original.world.step(5);
+ const saved=original.scripts.checkpoint();
+ expect(saved.rows[0].secondsLeft).toBe(delay-5);
+ // The game clock restarts. Pass through an unbound SCM snapshot first.
+ const pending=new ScmPickups();pending.restoreCheckpoint(structuredClone(saved));
+ resumed.world.step(9);
+ resumed.scripts.restoreCheckpoint(structuredClone(pending.checkpoint()));
+ resumed.sim.player.position={...atPickup};resumed.sim.player.health=20;
+ resumed.world.step(1);
+ expect(resumed.sim.player.health).toBe(20);
+ expect(resumed.scripts.hasBeenCollected(handle)).toBe(false);
+ again.scripts.restoreCheckpoint(structuredClone(resumed.scripts.checkpoint()));
+ again.sim.player.position={...atPickup,x:atPickup.x+11};
+ again.world.step(delay-6);
+ expect(again.scripts.checkpoint().rows[0].secondsLeft).toBe(0);
+ again.sim.player.position.x=atPickup.x+10;
+ again.world.step(1);
+ expect(again.scripts.checkpoint().rows[0].secondsLeft).toBe(-1);
+ again.sim.player.position.x+=.125;
+ again.world.step(0);
+ const ready=again.scripts.checkpoint();
+ expect(ready.rows[0].secondsLeft).toBeUndefined();
+ again.scripts.restoreCheckpoint(structuredClone(ready));
+ again.sim.player.position={...atPickup};again.sim.player.health=30;
+ again.world.step(0);
+ expect(again.sim.player.health).toBe(100);
+ expect(again.scripts.hasBeenCollected(handle)).toBe(true);
+ expect(again.scripts.hasBeenCollected(handle)).toBe(false);
+});
+
+test('six saved hours advance an aliased street pickup without bypassing its distance test',()=>{
+ const type=PICKUP_TYPE.onStreetSlow;
+ const original=setup(type),resumed=setup(type);
+ const handle=original.scripts.createPickup('health',type,point);
+ original.sim.player.position={...atPickup};original.sim.player.health=10;
+ original.world.step(0);
+ const saved=original.scripts.checkpoint(360);
+ expect(saved.rows[0].secondsLeft).toBe(0);
+ expect(original.scripts.checkpoint().rows[0].secondsLeft).toBe(360);
+ resumed.scripts.restoreCheckpoint(structuredClone(saved));
+ resumed.sim.player.position={...atPickup};resumed.sim.player.health=10;
+ resumed.world.step(1);
+ expect(resumed.sim.player.health).toBe(10);
+ expect(resumed.scripts.hasBeenCollected(handle)).toBe(true); // original report
+ expect(resumed.scripts.hasBeenCollected(handle)).toBe(false);
+ resumed.sim.player.position.x+=11;
+ resumed.world.step(0);
+ resumed.sim.player.position={...atPickup};
+ resumed.world.step(0);
+ expect(resumed.sim.player.health).toBe(100);
+ expect(resumed.scripts.hasBeenCollected(handle)).toBe(true);
+});
 
 // Android GenerateNewOne at 0x404e8c–0x404eb8 sets the type-specific deadlines.
 test.each([

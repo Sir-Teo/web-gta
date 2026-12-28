@@ -287,6 +287,33 @@ test('a scripted street location and its initial placement share one cooldown',(
  }finally{pickups.dispose();sim.dispose();}
 });
 
+test.each([2,4,22])('type %i cannot pay out ammo or repeat the exchange help after a checkpoint',type=>{
+ const model={id:350,model:'sawnoff',dictionary:'sawnoff',section:'weap'};
+ const source=setup({weapon:25,ammo:3}),target=setup({weapon:25,ammo:13});
+ const before=new ScmPickups(),after=new ScmPickups();
+ try{
+  source.pickups.bindScripts(before,()=>model);
+  target.pickups.bindScripts(after,()=>model);
+  const h=before.createPickup(model.id,type,{x:10,y:20,z:5},10);
+  source.sim.player.position=at(gun({}));source.pickups.step(1);
+  expect(source.granted).toEqual([[26,10]]);
+  expect(source.notices).toHaveLength(1);
+  const saved=JSON.parse(JSON.stringify(before.checkpoint()));
+  expect(saved.rows[0]).toMatchObject({handle:h,ammo:0,empty:true,helpShown:true});
+  if(type===4)expect(saved.rows[0].secondsLeft).toBe(19);
+  after.restoreCheckpoint(saved);
+  target.sim.player.position=at(gun({}));target.pickups.step(1);
+  expect(target.granted).toEqual([]);
+  expect(target.notices).toEqual([]);
+  expect(target.given).toEqual([]);
+  target.pickups.collectJustDown();target.pickups.step(1/30);
+  expect(target.given).toEqual([[26,0]]);
+  expect(target.granted).toEqual([]);
+ }finally{
+  for(const {pickups,sim} of [source,target]){pickups.dispose();sim.dispose();}
+ }
+});
+
 test('recreating a removed street gun restores its new ammo and exchange prompt exactly once',()=>{
  const model={id:350,model:'sawnoff',dictionary:'sawnoff',section:'weap'};
  const site=gun({modelId:model.id,model:model.model,dictionary:model.dictionary,ammo:10});

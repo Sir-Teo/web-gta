@@ -255,8 +255,22 @@ export class WorldPickups {
    const lease=state.lease!;
    pickup.id='script:'+(saved??lease.handle);
    state.onEvict=evict;
-   const remaining=()=>state.expiresAt!==undefined&&Number.isFinite(state.expiresAt)?state.expiresAt-this.seconds:undefined;
-   return {...lease,remaining,release:(restoring=false)=>{
+   // Android saves the slot's deadline and disabled, empty and help bits.
+   // Restore after insert so a script linked to an authored site shares the
+   // same cooldown. A street pickup never has a permanent expiry deadline.
+   const street=regenerationSeconds(row.type,pickup.category)!==undefined;
+   if(street&&row.secondsLeft!==undefined){
+    state.disabled=true;state.regenerateAt=this.seconds+row.secondsLeft;
+    this.despawn(state);
+   }
+   if(row.empty){state.empty=true;state.pickup={...state.pickup,ammo:0};}
+   if(row.helpShown)state.helpShown=true;
+   const capture=()=>{
+    const deadline=street&&state.disabled?state.regenerateAt:state.expiresAt;
+    return {secondsLeft:deadline!==undefined&&Number.isFinite(deadline)?deadline-this.seconds:undefined,
+     empty:state.empty||undefined,helpShown:state.helpShown||undefined};
+   };
+   return {...lease,capture,release:(restoring=false)=>{
     if(state.removed||state.onEvict!==evict)return;
     state.onEvict=undefined;
     if(state.scriptPlacement===pickup){state.scriptPlacement=undefined;this.suppress(state);}

@@ -64,6 +64,22 @@ test('invalid campaign data is rejected before any running script or global chan
  expect(captureCampaign(r,0,true)).toBeUndefined();
 });
 
+test('pickup state validation accepts legacy records and rejects malformed flags before replacing live slots',()=>{
+ const {r}=setup(),handle=r.game.pickups.createPickup(370,15,{x:431,y:2537.75,z:16.125});
+ const saved=JSON.parse(JSON.stringify(captureCampaign(r,0,false)));
+ const row=saved.pickups.rows.find((p:{handle:number})=>p.handle===handle);
+ expect(row.empty).toBeUndefined();expect(row.helpShown).toBeUndefined();
+ const next=setup().r;restoreCampaign(next,saved,0);
+ const live=next.game.pickups.at(handle);
+ expect(live).toBeDefined();
+ for(const patch of [{empty:1},{helpShown:'false'},{secondsLeft:Infinity}]){
+  const invalid=structuredClone(saved);
+  Object.assign(invalid.pickups.rows.find((p:{handle:number})=>p.handle===handle),patch);
+  expect(()=>restoreCampaign(next,invalid,0)).toThrow();
+  expect(next.game.pickups.at(handle)).toBe(live);
+ }
+});
+
 function doors(second=50){
  const row=(x:number,area:number):IplEntryExit=>({
   name:'SHOP',position:[x,0,0],exit:[x,0,0],angle:0,exitAngle:0,size:[2,2],area,

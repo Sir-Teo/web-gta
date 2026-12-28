@@ -86,3 +86,28 @@ The [weapon tests](../../tests/weapon-reload.test.ts) distinguish that
 state from animation timing and reloading. The [collection tests](../../tests/pickup-collect.test.ts)
 check the boundary, clock wrap and transfer order. The [browser tests](../../tests/browser/weapon-pickup-gates.spec.ts)
 exercise the slot prompts and a rifle refill on the jetpack.
+
+## Street pickups in campaign saves
+
+Android saves the pickup pool after saving the game clock. Each slot
+keeps its deadline, disabled flag, ammo extraction flag and help flag
+(`0x56c4e4–0x56c534`, `0x56c5d0–0x56c610`). A pause save leaves the
+clock alone. A manual save advances pickup timers by 360 seconds
+(`0x606a48`, `0x3eb2d4–0x3eb2ec`).
+
+The browser's full campaign checkpoint stores time relative to its own
+clock. For type 2 and 15, the presence of `secondsLeft` means the street
+pickup is disabled. Reaching zero or a negative value still requires the
+next eligible check to find CJ more than 10 horizontal metres away and
+the deadline strictly past. After rearming, the next checkpoint clears
+the deadline. Timed one-off pickups keep their existing expiry rules.
+An emptied gun can still be exchanged after Resume without granting its
+rounds twice or repeating the help message.
+
+Older saves without the flags remain readable. Location-only and short
+intro checkpoints reconstruct the world without a saved pickup pool.
+The [deadline tests](../../tests/script-pickup-expiry.test.ts) cover
+clock changes and linked map placements. Browser checks exercise the
+[airstrip jetpack](../../tests/browser/jetpack-pickup-resume.spec.ts)
+and [shotgun exchange](../../tests/browser/weapon-pickup-resume.spec.ts)
+through suspension, a page reload and Resume.

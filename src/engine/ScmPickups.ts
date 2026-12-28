@@ -9,15 +9,21 @@ export interface ScmPickup {
  position:{x:number;y:number;z:number};
  /** The money a protection pickup pays a day, and the price or label a property pickup carries. */
  moneyPerDay?:number;price?:number;text?:string;
- /** Signed time to the next expiry check when restoring a timed pickup.
-  * A negative deadline still permits the final collection attempt. */
+ /** Signed time to expiry, or to regeneration for a disabled street pickup.
+  * A street pickup with zero or negative time still needs the player to leave. */
  secondsLeft?:number;
+ /** Ammo extraction and the exchange prompt belong to the pickup slot. */
+ empty?:boolean;helpShown?:boolean;
  /** Taken for good: a one-time pickup the player has had. */
  collected:boolean;
 }
 /** PICKUP_ON_STREET and PICKUP_ON_STREET_SLOW come back after their regeneration time instead of going for good. */
 const regenerates=(type:number)=>type===PICKUP_TYPE.onStreet||type===PICKUP_TYPE.onStreetSlow;
-interface ScriptSlot extends PickupSlot {collected?:boolean;release(restoring?:boolean):void;remaining?():number|undefined}
+interface ScriptSlot extends PickupSlot {
+ collected?:boolean;
+ release(restoring?:boolean):void;
+ capture?():Pick<ScmPickup,'secondsLeft'|'empty'|'helpShown'>;
+}
 export type PlacePickup=(pickup:ScmPickup,evict:()=>void)=>ScriptSlot|undefined;
 interface SavedPickups {
  next:number;rows:readonly ScmPickup[];reports:number[];nextReport:number;
@@ -47,8 +53,11 @@ export class ScmPickups {
    if(!this.active.has(handle)&&slot.current())vacant.push({handle,slot:slot.slot,position});
   }
   const rows=this.all.map(row=>{
-   const seconds=this.active.get(row.handle)?.remaining?.()??row.secondsLeft;
-   return seconds===undefined?row:{...row,secondsLeft:seconds-Math.max(0,passedMinutes)};
+   // An unbound script snapshot can be saved again before the world loads.
+   // Once bound, an absent live deadline means the pickup has rearmed.
+   const {secondsLeft,empty,helpShown}=this.active.get(row.handle)?.capture?.()??row;
+   return {...row,ammo:empty?0:row.ammo,empty,helpShown,
+    secondsLeft:secondsLeft===undefined?undefined:secondsLeft-Math.max(0,passedMinutes)};
   });
   return {next:this.next,rows,reports:Array.from(this.reports),nextReport:this.nextReport,vacant,counters:this.slots.counters()};
  }

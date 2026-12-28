@@ -111,6 +111,7 @@ function validate(runtime:ScmRuntime,data:CampaignCheckpoint,restoring:boolean,e
   check(reference(row.handle)&&!handles.has(row.handle)&&model(row.model)&&byte(row.type)&&word(row.ammo)&&
    position(row.position)&&typeof row.collected==='boolean'&&(row.price===undefined||word(row.price))&&
    (row.moneyPerDay===undefined||finite(row.moneyPerDay))&&(row.text===undefined||label(row.text))&&
+   (row.empty===undefined||typeof row.empty==='boolean')&&(row.helpShown===undefined||typeof row.helpShown==='boolean')&&
    (row.secondsLeft===undefined||finite(row.secondsLeft)));
   handles.add(row.handle);
  }
