@@ -10,7 +10,7 @@ test('script armour absorbs live on-foot hits, reports its remainder and follows
  const result=await page.evaluate(async h=>{
   const dep='/tests/fixtures/native-render-dependencies.ts',{RAPIER}=await import(/* @vite-ignore */ dep),probe='/tests/fixtures/fireNpcMountedAt.ts',{fireMountedAt}=await import(/* @vite-ignore */ probe),g=(window as any).__game,m=g.missionForProfiling(),a=m.adapterRef,p=m.peds.entity(h),crowd=g.pedestrians(),w=g.weapons();
   m.runtime.world.freezePedPosition(h,true);const states:any[]=[];
-  const reset=(armour=100)=>{p.health=500;p.armour=0;p.defendMult=1;p.follow=false;p.proofs=undefined;p.down=0;p.stealth=undefined;p.noCriticalHits=false;a.addArmourToPed(h,armour);};
+  const reset=(armour=100)=>{p.health=500;p.armour=0;p.defendMult=1;p.follow=false;p.proofs=undefined;p.down=0;p.stealth=undefined;a.addArmourToPed(h,armour);};
   const state=(name:string)=>states.push({name,health:p.health,armour:a.pedArmour(h),pool:m.peds.armourOf(h),weapon:p.lastWeaponDamage});
   const hit=(damage:number,weapon:number,piece=3,kind='bullet')=>crowd.damageCollider(p.collider.handle,damage,{x:0,z:1},kind,{weapon,piece,byPlayer:true});
   reset();hit(25,22);state('absorbed');hit(100,22);state('overflow');
@@ -19,12 +19,17 @@ test('script armour absorbs live on-foot hits, reports its remainder and follows
   reset();hit(25,54,3,'collision');state('fall');
   reset();hit(25,53,3,'collision');state('drowning');
   reset();p.proofs={bullet:true};hit(25,22);state('proof');
-  reset();hit(25,22,9);state('forcedHead');
+  // A free-aim pistol head hit overrides the one-in-eight roll, but never 0446.
+  for(const suffers of [false,true]){
+   reset();m.runtime.world.setPedSuffersCriticalHits(h,suffers);
+   crowd.damageCollider(p.collider.handle,25,{x:0,z:1},'bullet',{weapon:22,piece:9,byPlayer:true,aimed:true});
+   state(suffers?'forcedHead':'protectedHead');
+  }
   // Use the real scripted mounted-gun path, physical line query, accepted blood, and the script's armour getter.
-  reset();p.noCriticalHits=true;const sphere=p.view.hitSpheres().find((s:any)=>s.piece===3),center=sphere.center;
+  reset();m.runtime.world.setPedSuffersCriticalHits(h,false);const sphere=p.view.hitSpheres().find((s:any)=>s.piece===3),center=sphere.center;
   const ray=[{x:1,y:0,z:0},{x:-1,y:0,z:0},{x:0,y:0,z:1},{x:0,y:0,z:-1}].map(direction=>({direction,source:{x:center.x-direction.x*6,y:center.y,z:center.z-direction.z*6}})).find(r=>w.npcBulletLine(r.source,r.direction,20,g.sim.playerBody)?.collider.handle===p.collider.handle);
   if(!ray)throw Error('No live armour body line');const fx=w.fx.effects,old=fx.blood,blood:any[]=[];fx.blood=function(...args:any[]){blood.push({health:p.health,armour:a.pedArmour(h),count:args[2]});return old.apply(this,args);};
-  let fired=false;try{fired=fireMountedAt(g,ray.source,ray.direction,RAPIER,false);}finally{fx.blood=old;}state('mounted');
+  let fired=false;try{fired=fireMountedAt(g,ray.source,ray.direction,RAPIER,false);}finally{fx.blood=old;m.runtime.world.setPedSuffersCriticalHits(h,true);}state('mounted');
   reset(75);p.defendMult=1.8;hit(25,22);state('beforeRide');return {states,fired,blood,damage:w.inventory.info(38).damage};
  },h);
  const car=await page.evaluate(()=>{const g=(window as any).__game,p=g.sim.player.position;return g.missionForProfiling().vehicles.create(492,{x:p.x+15,y:-p.z,z:p.y+1},0);});
@@ -37,7 +42,7 @@ test('script armour absorbs live on-foot hits, reports its remainder and follows
  const returned=await page.evaluate(h=>{const m=(window as any).__game.missionForProfiling();return {armour:m.adapterRef.pedArmour(h),health:m.peds.healthOf(h),defend:m.peds.entity(h).defendMult};},h);
  await page.evaluate(({h,car})=>{const host=(window as any).__game.missionForProfiling().runtime.world;host.deletePed(h);host.deleteVehicle(car);},{h,car});
  writeFileSync('artifacts/script-ped-armour.json',JSON.stringify({result,seated,returned,errors},null,2));
- const expected=[['absorbed',500,75],['overflow',475,0],['weakness',500,40],['friendly',500,87.5],['fall',475,100],['drowning',475,100],['proof',500,100],['forcedHead',0,75],['mounted',500-(result.damage-100),0],['beforeRide',500,30]];
+ const expected=[['absorbed',500,75],['overflow',475,0],['weakness',500,40],['friendly',500,87.5],['fall',475,100],['drowning',475,100],['proof',500,100],['protectedHead',500,75],['forcedHead',0,75],['mounted',500-(result.damage-100),0],['beforeRide',500,30]];
  expect(result.states.map((s:any)=>[s.name,s.health,s.armour])).toEqual(expected);expect(result.states.every((s:any)=>s.armour===s.pool)).toBe(true);
  expect(result.fired).toBe(true);expect(result.blood).toEqual([{health:500-(result.damage-100),armour:0,count:8}]);expect(seated).toEqual({armour:30,defend:1.8});expect(returned).toEqual({armour:30,health:500,defend:1.8});expect(errors).toEqual([]);
 });
