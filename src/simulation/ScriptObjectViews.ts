@@ -17,7 +17,7 @@ import {rotationFromNativeRows} from './recordingBody';
 import {nativePoolBallStep,type PoolPoint,type PoolTable} from './nativePoolBall';
 import {nativePoolContactFriction,nativePoolControl,type PoolFrictionState} from './nativePoolFriction';
 import {POOL_BALL_ROLLING_SOLVER_GROUPS,POOL_BALL_FALLING_SOLVER_GROUPS,SCRIPT_OBJECT_SOLVER_GROUPS,SCRIPT_OBJECT_MESH_SOLVER_GROUPS} from './solverGroups';
-import {objectIntersectsWorld,objectQueryGeometry,type ObjectQueryGeometry,type ObjectClearance} from './nativeObjectIntersection';
+import {objectIntersectsObject,objectIntersectsWorld,objectQueryGeometry,type ObjectQueryGeometry,type ObjectClearance} from './nativeObjectIntersection';
 import {isRoadBarrierModel,weaveObjectOffsets,type RoadBarrier,type WeaveObject} from '../vehicle/nativeCarCtrl';
 import {objectWalkRoundFootprint} from '../ped/nativeWalkRoundObject';
 import {colChunkNames,readCol,type ColModel} from '../assets/col';
@@ -582,8 +582,20 @@ export class ScriptObjectViews{
  intersectsWorld(object:ScmObject,ignore:(candidate:RAPIER.Collider)=>boolean=()=>false):boolean|undefined{
   if(!this.world)return false;
   const geometry=this.queryGeometry(object);if(geometry===undefined)return undefined;if(geometry===null)return false;
-  const own=this.bodyOf(object.handle)?.handle,q=ScriptObjectViews.orientation(object,new Quaternion()),p=object.position;
-  return objectIntersectsWorld(this.world,geometry,{x:p.x,y:p.z,z:-p.y},q,c=>own!==undefined&&c.parent()?.handle===own||ignore(c));
+  const q=ScriptObjectViews.orientation(object,new Quaternion()),p=object.position,position={x:p.x,y:p.z,z:-p.y};
+  // 0681 and DETACH_OBJECT can both run before the next Rapier step.
+  // Exclude the old shape from the broad phase and test its new pose below.
+  if(objectIntersectsWorld(this.world,geometry,position,q,c=>this.owners.has(c.handle)||ignore(c)))return true;
+  for(const [handle,view] of this.views){
+   const other=view.object,body=view.physical?.body;
+   if(handle===object.handle||!other.usesCollision||!body?.isEnabled()||!body.numColliders())continue;
+   const b=other.position,g=this.queryGeometry(other);
+   if(!g||(p.x-b.x)**2+(p.y-b.y)**2+(p.z-b.z)**2>(geometry.radius+g.radius)**2||ignore(body.collider(0)))continue;
+   if(objectIntersectsObject({geometry,position,rotation:q},{
+    geometry:g,position:{x:b.x,y:b.z,z:-b.y},rotation:ScriptObjectViews.orientation(other,new Quaternion())
+   }))return true;
+  }
+  return false;
  }
  /** The model's COL: its chunk alone, decoded from the collection the index names (the first holding the name). */
  private collision(name:string){

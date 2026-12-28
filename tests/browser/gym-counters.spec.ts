@@ -18,6 +18,13 @@ test('the Ganton bench shows the chosen weight and zero reps before CJ completes
   const g=(window as any).__game,s=g.state(),bench=g.missionForProfiling().runtime.active.find((a:any)=>a.thread.name==='GYMBENC');
   return s.lighting.area!==0&&!s.entryExits.loading&&s.player.grounded&&!!bench;
  },undefined,{timeout:60000});
+ // GYMBENCH +570 attaches the bar at 90°, 180°, 270°. Its local forward
+ // axis points up when racked. Check the actual rendered pose before use.
+ await expect.poll(()=>page.evaluate(()=>{
+  const g=(window as any).__game,t=g.missionForProfiling().runtime.active.find((a:any)=>a.thread.name==='GYMBENC').thread;
+  const bar=g.scriptObjectViews().groupFor(t.locals.getInt32(30*4,true));
+  return bar?.visible?bar.position.clone().set(0,0,-1).applyQuaternion(bar.quaternion).y:0;
+ }),{timeout:20000}).toBeCloseTo(1,4);
  await page.evaluate(()=>{
   const g=(window as any).__game,t=g.missionForProfiling().runtime.active.find((a:any)=>a.thread.name==='GYMBENC').thread;
   const x=t.locals.getFloat32(20,true),z=-t.locals.getFloat32(24,true),y=g.state().player.position.y;

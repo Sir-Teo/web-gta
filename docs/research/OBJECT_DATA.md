@@ -60,6 +60,29 @@ Known differences:
 
 Verification: unit tests cover ObjectDamage thresholds and effects, the impact, response and two-body maths against retail OBJECT.DAT rows, the effect rule, the destruction sounds, the breakable plugin reader against the retail `lamppost3.dff`, and the break-piece simulation. Browser tests drive the Grove Street car north into a bag, a cardboard box and `lamppost3`, and separately into a fire hydrant. The car keeps going past the kerb, the lamppost throws three pieces that land and fade, and no smashed prop returns after the streaming window is replaced. The hydrant is uprooted, the car keeps more than 80 percent of its speed, and the hydrant stays dynamic and displaced after a window replacement. The start package `world-start.scene.bin` was rebuilt so its models carry the breakable plugin; apart from that field and its old warning, it matches the previous build. No retail capture was compared.
 
+## Script attachments
+
+The Android ARM64 handlers for 0681 (vehicle), 069A (object) and 069B
+(character) share 0x4331cc–220. They convert local X, Y and Z angles from
+degrees to radians and place the child immediately. The parent's full
+matrix transforms the offset. The orientation is the parent multiplied
+by the local rotation in Z, X, Y order. This lets a Rustler's ammunition
+follow its bank and puts the gym weights back on their racks at the
+authored angles. A bike supplies its lean and a forklift uses its moving
+frame. Hanging props keep their independent orientation.
+
+At 0x4aadb8 a live object parent losing collision releases only model 363.
+CASINO2 disables collision on a dynamite bundle before attaching two
+sticks to it. Those sticks stay attached. A script-created satchel model
+also remains separate from the [thrown charge pool](AGAINST_ALL_ODDS.md).
+
+The [script tests](../../tests/script-attached-charge.test.ts) replay
+instructions from DESERT6, CASINO2, GYMBENCH and GYMDUMB. The
+[gym check](../../tests/browser/gym-counters.spec.ts) samples the visible
+bar's forward axis. The [collision check](../../tests/browser/object-world-intersection.spec.ts)
+moves each participant before the next physics step and verifies that the
+new poses take effect without moving a physics body.
+
 ## Detached dynamite in Explosive Situation
 
 In CASINO2, damaging the forklift with the quarry truck releases the last bundle.

@@ -114,3 +114,138 @@ for(const removal of ['removed','disabled'])test('a charge keeps its last positi
   weapons.useDetonator();expect(explosion.mock.calls[0][0]).toEqual(last);
  }finally{weapons.dispose();sim.dispose();}
 });
+
+// CPhysical::PositionAttachedEntity (4aad0c, 4aadb8–4aae0c, 4ab05c–78)
+// updates the pose before checking collision, and speeds only on the supported path.
+test.each([false,true])('a released charge keeps the last contact speed unless force was disabled at planting (%s)',disabled=>{
+ const {sim,weapons,surface,launch}=setup();
+ try{
+  surface.setBodyType(RAPIER.RigidBodyType.KinematicVelocityBased,true);
+  surface.setLinvel({x:2,y:0,z:0},true);
+  surface.setAngvel({x:0,y:0,z:1},true);
+  let solid=true,forceDisabled=disabled;
+  weapons.satchelObject=()=>({usesCollision:()=>solid,collisionForceDisabled:forceDisabled});
+  const p=launch(1,.5);
+  weapons.projectiles.push(p);weapons.tick(.1);
+  expect(p.stuck).toBe(true);
+  expect(p.velocity.x).toBeCloseTo(2-(p.position.y-100));
+  expect(p.velocity.y).toBeCloseTo(.5);
+  const speed={...p.velocity},fuse=p.fuse;
+  // A script may suppress contacts to avoid pushing a carrier. That alone
+  // does not turn off bUsesCollision on the attached object.
+  surface.collider(0).setEnabled(false);
+  weapons.syncAttachedProjectiles();
+  expect(p.attachment?.handle).toBe(surface.handle);
+  solid=false;forceDisabled=!disabled;
+  surface.setLinvel({x:27,y:6,z:9},true);
+  surface.setAngvel({x:1,y:2,z:3},true);
+  const turn=new Quaternion().setFromAxisAngle(new Vector3(0,1,0),Math.PI/2);
+  surface.setRotation(turn,true);surface.setTranslation({x:4,y:105,z:3},true);
+  weapons.syncAttachedProjectiles();
+  expect(p.position.z).toBeCloseTo(2.5);
+  expect(p.rotation!.angleTo(turn)).toBeLessThan(.001);
+  expect(p.stuck).toBe(false);expect(p.attachment).toBeUndefined();
+  expect(p.fuse).toBe(fuse);
+  expect(p.velocity).toEqual(disabled?{x:0,y:0,z:0}:speed);
+  expect(p.turnSpeed).toEqual(disabled?undefined:{x:0,y:0,z:1});
+  const release={...p.position};
+  weapons.tick(.05);
+  expect(p.position.y).toBeLessThan(release.y);
+  expect(p.position.x-release.x).toBeCloseTo(disabled?0:speed.x*.05,4);
+  expect(p.rotation!.angleTo(turn)).toBeCloseTo(disabled?0:.05,3);
+  expect(p.elasticity).toBeCloseTo(.1);
+  expect(weapons.explosions).toBe(0);
+ }finally{weapons.dispose();sim.dispose();}
+});
+
+test.each([false,true])('losing a smashed prop preserves the original attachment deadline (overdue %s)',overdue=>{
+ const {sim,weapons,surface,launch}=setup();
+ try{
+  weapons.inventory.give(40,1,false);
+  const floor=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,98,0));
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(5,.1,5),floor);
+  sim.world.step();
+  weapons.satchelObject=c=>c.parent()===surface?{usesCollision:()=>surface.isEnabled(),collisionForceDisabled:false}:undefined;
+  const p=launch(1,0);weapons.projectiles.push(p);weapons.tick(.1);
+  expect(p.attachment?.handle).toBe(surface.handle);
+  if(overdue)for(let i=0;i<20;i++)weapons.tick(.1);
+  const turn=new Quaternion().setFromAxisAngle(new Vector3(0,1,0),.7);
+  surface.setRotation(turn,true);surface.setEnabled(false);
+  weapons.syncAttachedProjectiles();
+  expect(p.stuck).toBe(false);
+  for(let i=0;i<36;i++)weapons.tick(1/60);
+  expect(p.position.y).toBeCloseTo(98.1,0);
+  expect(p.attachment?.handle).toBe(overdue?undefined:floor.handle);
+  expect(p.stuck).toBe(!overdue);
+  expect(p.rotation!.angleTo(turn)).toBeLessThan(.001);
+  expect(weapons.explosions).toBe(0);
+  const at={...p.position},explode=vi.fn();weapons.onExplosion=explode;
+  weapons.useDetonator();
+  expect(explode).toHaveBeenCalledTimes(1);expect(explode.mock.calls[0][0]).toEqual(at);
+ }finally{weapons.dispose();sim.dispose();}
+});
+
+// weapons.col model 363 has a single off-centre sphere. Its solid physical
+// contacts are independent of the gun's shoot-through material filter.
+test('a satchel can catch a shoot-through edge even when the centre line misses',()=>{
+ const {sim,weapons,surface,launch}=setup();
+ try{
+  const shootThrough=vi.fn(()=>true);
+  weapons.fx={isShootThrough:shootThrough} as unknown as NonNullable<WeaponSystem['fx']>;
+  const edge=launch(1,1.15),miss=launch(2,1.21),face=launch(3,0);
+  weapons.projectiles.push(edge,miss,face);weapons.tick(.1);
+  expect(edge.attachment?.handle).toBe(surface.handle);
+  expect(edge.position.z).toBeCloseTo(1+Math.sqrt(.201**2-.15**2),3);
+  expect(miss.stuck).toBe(false);
+  expect(face.position.z).toBeCloseTo(1.201,3);
+  expect(shootThrough).not.toHaveBeenCalled();
+ }finally{weapons.dispose();sim.dispose();}
+});
+
+test('the contact sphere follows a rotating charge and leaves the model origin above a flat roof',()=>{
+ const {sim,weapons,launch}=setup();
+ try{
+  const upright=launch(1,-.5),upsideDown=launch(2,.5);
+  upsideDown.rotation=new Quaternion().setFromAxisAngle(new Vector3(1,0,0),Math.PI);
+  for(const charge of [upright,upsideDown]){
+   charge.position={x:charge.position.x,y:102,z:0};charge.velocity={x:0,y:-10,z:0};
+   weapons.projectiles.push(charge);
+  }
+  weapons.tick(.1);
+  expect(upright.position.y).toBeCloseTo(101+.201+.05451876,3);
+  expect(upsideDown.position.y).toBeCloseTo(101+.201-.05451876,3);
+ }finally{weapons.dispose();sim.dispose();}
+});
+
+test('a bike binds a charge against the chassis, then places it with its lean even on the hit frame',()=>{
+ const {sim,weapons,launch}=setup();
+ try{
+  const q=new Quaternion().setFromAxisAngle(new Vector3(0,0,1),Math.PI/2);
+  weapons.satchelVehicleFrame=()=>initial=>initial?undefined:{position:{x:2,y:100,z:0},rotation:q};
+  const p=launch(1,.5);weapons.projectiles.push(p);weapons.tick(.1);
+  expect(p.position.y).toBeCloseTo(100.5);
+  expect(p.rotation!.angleTo(q)).toBeLessThan(.001);
+  q.identity();weapons.syncAttachedProjectiles();
+  expect(p.position.x).toBeCloseTo(2.5);
+  expect(p.rotation!.angleTo(q)).toBeLessThan(.001);
+ }finally{weapons.dispose();sim.dispose();}
+});
+
+test('a fork binds at its current height and ejects without restoring projectile collision',()=>{
+ const {sim,weapons,launch}=setup();
+ try{
+  const position={x:0,y:100.5,z:0},rotation=new Quaternion();
+  let ejected=false;
+  weapons.satchelVehicleFrame=()=>()=>({position,rotation,ejected});
+  const p=launch(1,.5);weapons.projectiles.push(p);weapons.tick(.1);
+  const planted=p.position.y;
+  expect(planted).toBeLessThan(100);
+  position.y+=.75;weapons.syncAttachedProjectiles();
+  expect(p.position.y).toBeCloseTo(planted+.75);
+  position.y=100;ejected=true;weapons.syncAttachedProjectiles();
+  expect(p.attachment).toBeUndefined();expect(p.stuck).toBe(true);
+  position.y=101;weapons.tick(.1);
+  expect(p.position.y).toBeCloseTo(planted-.5);
+  expect(weapons.explosions).toBe(0);
+ }finally{weapons.dispose();sim.dispose();}
+});

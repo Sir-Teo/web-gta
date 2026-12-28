@@ -862,7 +862,8 @@ export interface ScmMissionWorld {
  scriptVehicleDoorAngle?(car:unknown,door:number):number;
  fireScriptHunterGun?(car:unknown,matrix:import('./nativeHunterGun').HunterGunMatrix,nowMs:number,timeStep:number):void;
  setScriptVehicleQuaternion?(car:unknown,q:{x:number;y:number;z:number;w:number}):void;
- scriptVehicleMatrix(car:unknown):{right:{x:number;y:number;z:number};forward:{x:number;y:number;z:number};up:{x:number;y:number;z:number};position:{x:number;y:number;z:number}};
+ scriptVehicleMatrix(car:unknown,forAttachedObject?:boolean):{right:{x:number;y:number;z:number};forward:{x:number;y:number;z:number};up:{x:number;y:number;z:number};position:{x:number;y:number;z:number}};
+ scriptVehicleObjectMotion?(car:unknown,object:ScmObject):void;
  setScriptVehicleFrozen(car:unknown,frozen:boolean,preserveVelocity?:boolean):void;
  isHeldBicycle?(vehicle:unknown):boolean|undefined;
  /** ANCHOR_BOAT: false for a vehicle that is not a boat. */
@@ -2389,9 +2390,9 @@ export class ScmMission {
    objectIsInWater:handle=>this.world.pointUnderWater(this.runtime.game.objects.at(handle).position),
    // CEntity's attachment: the object hangs from a car, a ped or another object at an offset in that entity's
    // own axes, and stays where it had got to when it is let go.
-   attachObjectToVehicle:(object,vehicle,offset,rotation)=>{this.runtime.game.objects.attach(object,'vehicle',vehicle,offset,rotation);},
-   attachObjectToChar:(object,ped,x,y,z,rx,ry,rz)=>{this.runtime.game.objects.attach(object,'ped',ped,{x,y,z},{x:rx,y:ry,z:rz});},
-   attachObjectToObject:(object,other,offset,rotation)=>{this.runtime.game.objects.attach(object,'object',other,offset,rotation);},
+   attachObjectToVehicle:(object,vehicle,offset,rotation)=>this.attachObject(object,'vehicle',vehicle,offset,rotation),
+   attachObjectToChar:(object,ped,x,y,z,rx,ry,rz)=>this.attachObject(object,'ped',ped,{x,y,z},{x:rx,y:ry,z:rz}),
+   attachObjectToObject:(object,other,offset,rotation)=>this.attachObject(object,'object',other,offset,rotation),
    detachObject:(handle,x,y,speed,turn)=>{
     const objects=this.runtime.game.objects,parent=objects.attachment(handle);if(!parent)return;
     const frame=parent.kind==='object'?(objects.exists(parent.handle)?objects.matrix(parent.handle):undefined):this.attachmentFrame(parent);
@@ -6344,6 +6345,25 @@ export class ScmMission {
   this.poseHeldObject(object);
   return object;
  }
+ private attachObject(handle:number,kind:'vehicle'|'object'|'ped',other:number,offset:ScmObject['position'],rotation:ScmObject['rotation']){
+  const objects=this.runtime.game.objects;
+  objects.attach(handle,kind,other,offset,rotation);
+  this.positionAttachedObject(objects.at(handle),true);
+ }
+ private positionAttachedObject(object:ScmObject,initial=false){
+  const link=object.attachedTo,objects=this.runtime.game.objects;
+  if(!link)return;
+  if(link.kind==='object')return objects.positionOnObject(object,initial);
+  if(link.kind==='ped'){
+   if(link.handle===PLAYER_PED_HANDLE||this.peds.exists(link.handle))objects.positionAttached(object,this.pedMatrixOf(link.handle));
+   return;
+  }
+  if(link.handle!==PLAYER_VEHICLE_HANDLE&&!this.vehicles.exists(link.handle))return;
+  const car=this.vehicleByHandle(link.handle);
+  if(!car)return;
+  objects.positionAttached(object,this.world.scriptVehicleMatrix(car,true));
+  if(!object.hanging)this.world.scriptVehicleObjectMotion?.(car,object);
+ }
  private followAttachments(){
   if(this.liftingLoot)this.updateLootLift();
   if(this.carriedLoot&&(this.carriedLoot.heldBy?.ped!==PLAYER_PED_HANDLE||!this.runtime.game.objects.exists(this.carriedLoot.handle))){
@@ -6354,18 +6374,7 @@ export class ScmMission {
    if(this.peds.exists(ped)&&!this.peds.isDead(ped)&&this.heldObjectOf(ped)?.handle===object)continue;
    const entity=this.peds.entity(ped);this.releaseHeldObject(ped);this.complexCarriers.delete(ped);if(entity!==undefined)this.world.setScriptPedCarryPose?.(entity,undefined);
   }
-  for(const object of this.runtime.game.objects.all){
-   const attached=object.attachedTo;if(!attached)continue;
-   const frame=this.attachmentFrame(attached);if(!frame)continue;
-   const {offset}=attached;
-   object.position={
-    x:frame.position.x+frame.right.x*offset.x+frame.forward.x*offset.y+frame.up.x*offset.z,
-    y:frame.position.y+frame.right.y*offset.x+frame.forward.y*offset.y+frame.up.y*offset.z,
-    z:frame.position.z+frame.right.z*offset.x+frame.forward.z*offset.y+frame.up.z*offset.z,
-   };
-   object.heading=frame.heading+attached.rotation.z;
-   object.rotation={x:attached.rotation.x,y:attached.rotation.y,z:0};
-  }
+  for(const object of this.runtime.game.objects.values())if(object.attachedTo)this.positionAttachedObject(object);
   for(const object of this.runtime.game.objects.all)if(object.heldBy)this.poseHeldObject(object);
   // FxSystem_c::SetMatrix for the systems that hang from something, which is what keeps them with it.
   for(const record of this.scriptFx.values()){

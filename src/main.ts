@@ -425,7 +425,7 @@ import {AircraftImpactFrame} from './simulation/AircraftImpactFrame';
 import {rotorContacts} from './simulation/nativeRotorContacts';
 import {rotorPedContact,rotorSphereHit,type RotorDisk} from './simulation/nativeRotorDisk';
 import {NativeRotorEffects} from './simulation/nativeRotorEffects';
-import {OBJECT_TEMPORARY} from './engine/ScmObjects';
+import {OBJECT_TEMPORARY,objectCollisionForceDisabled} from './engine/ScmObjects';
 import {HELI_ROTOR_FULL} from './simulation/nativeFlyingControl';
 import {ambientHeliFollow} from './simulation/ambientAircraftTarget';
 import {WorldPolice,DEFAULT_COP_MODEL,COP_BIKE_MODEL,COP_BIKER_MODEL,policeCruiseSpeed} from './simulation/WorldPolice';
@@ -3969,6 +3969,33 @@ async function boot() {
    if(worldCar&&!worldCar.disposed&&worldCar.car.body.handle===body)return worldCar;
    for(const {vehicle} of fleet?.nativeVehicles()??[])if(vehicle.car.body.handle===body)return vehicle;
   };
+  // 4aab58–bec places attached objects on the bike's lean matrix or
+  // forklift's live misc_a. Use the local fork frame so interpolation
+  // never moves a physical charge or a script object.
+  function specialObjectFrame(car:unknown,initial=false){
+   if(isScriptBike(car)&&car.lean&&!car.quad&&!initial)return nativeRowsOf(car.body,car);
+   if(!isScriptCar(car)||car.modelId!==530)return;
+   const fork=car.car.nativeFrameMatrix('misc_a');
+   if(!fork)return;
+   const e=fork.elements,body=car.car.body,p=body.translation(),axes=scriptQuaternionBasisOf(car)??nativeRowsOf(body);
+   const column=(i:number)=>inFrame(axes,{x:e[i],y:e[i+1],z:e[i+2]});
+   const d=column(12);
+   return {right:column(0),forward:column(4),up:column(8),position:{x:p.x+d.x,y:-p.z+d.y,z:p.y+d.z}};
+  }
+  weapons.satchelVehicleFrame=collider=>{
+   const car=vehicleAtContact(collider);
+   if(!isScriptBike(car)&&!(isScriptCar(car)&&(car.modelId===530||car.modelId===406)))return;
+   return initial=>{
+    let ejected=false;
+    if(isScriptCar(car)){
+     const {angle,previous}=car.movingComponent;
+     ejected=car.modelId===530?angle===0&&previous!==0:angle!==0&&angle!==previous;
+    }
+    const frame=specialObjectFrame(car,initial)??(ejected?nativeRowsOf(car.car.body):undefined);if(!frame)return;
+    const {x,y,z}=frame.position;
+    return {position:{x,y:z,z:-y},rotation:rowsToPortQuaternion(frame).normalize(),ejected};
+   };
+  };
   const collisionSourceAt=(handle:number)=>importedScene?.sources.get(handle)?.source??scriptObjectViews?.collisionSource(handle);
   worldFx.bulletSource=collisionSourceAt;
   const aircraftImpacts=new AircraftImpactFrame();
@@ -5813,6 +5840,20 @@ async function boot() {
   };
   const isObjectCollider=(handle:number)=>scriptObjectViews?.objectForCollider(handle)!==undefined||
     importedScene?.sources.get(handle)?.entityKind==='object';
+  weapons.satchelObject=collider=>{
+    const handle=scriptObjectViews?.objectForCollider(collider.handle),objects=mission?.runtime.game.objects;
+    if(handle!==undefined&&objects?.exists(handle)){
+      const object=objects.at(handle);
+      return {usesCollision:()=>object.usesCollision,collisionForceDisabled:objectCollisionForceDisabled(object)};
+    }
+    const source=importedScene?.sources.get(collider.handle),body=collider.parent();
+    if(!body||!source||source.entityKind!=='object'&&source.entityKind!=='dummy')return;
+    // Map collision toggles disable the shapes. ObjectDamage hides a smashed
+    // placement by disabling its entire body while it remains in this window.
+    const info=objectDefValues(source.modelName);
+    return {usesCollision:()=>body.isEnabled()&&collider.isEnabled(),
+      collisionForceDisabled:(info?.mass??99999)>=99998||info?.specialCollisionResponse===7};
+  };
   const scriptPropFor=(collider:import('@dimforge/rapier3d-compat').Collider,source:'vehicle'|'playerVehicle'|'load',vehicleModel?:number)=>{
     const handle=scriptObjectViews?.objectForCollider(collider.handle),objects=mission?.runtime.game.objects;
     if(handle===undefined||!objects?.exists(handle))return;
@@ -13761,7 +13802,19 @@ async function boot() {
                   body.setRotation(rotation,true);if(body.isKinematic())body.setNextKinematicRotation(rotation);
                   (scriptQuaternionMatrices??=new WeakMap()).set(car as object,{basis,rotation:{...body.rotation()}});
                  },
-                 scriptVehicleMatrix:car=>{
+                 scriptVehicleObjectMotion:(car,object)=>{
+                  // PositionAttachedEntity 4ab05c–78 samples the parent's
+                  // velocity at the child about the physical centre of mass.
+                  const body=attachedBody(car)!,c=toNative(body.worldCom()),p=object.position;
+                  const v=scriptVehicleVelocity(car),w=toNative(vehicleAngularVelocity(body));
+                  const x=p.x-c.x,y=p.y-c.y,z=p.z-c.z;
+                  object.velocity={x:(v.x+w.y*z-w.z*y)/50,y:(v.y+w.z*x-w.x*z)/50,z:(v.z+w.x*y-w.y*x)/50};
+                  object.turnSpeed={x:w.x/50,y:w.y/50,z:w.z/50};
+                 },
+                 scriptVehicleMatrix:(car,forAttachedObject)=>{
+                  if(forAttachedObject){
+                   const frame=specialObjectFrame(car);if(frame)return frame;
+                  }
                   const body=(car as ScriptCar).car.body,q=body.rotation(),p=body.translation(),raw=scriptQuaternionBasisOf(car);
                   if(raw)return {...raw,position:{x:p.x,y:-p.z,z:p.y}};
                   const rotate=(v:{x:number;y:number;z:number})=>{

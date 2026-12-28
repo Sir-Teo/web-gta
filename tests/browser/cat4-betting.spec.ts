@@ -47,10 +47,13 @@ test('CAT4 breaks the betting shop door and safe separately, loses the police an
   const garage=r.game.garages.garages.find((v:any)=>v.name==='CEspray'),cat=a(147);
   const charges=g.weapons().projectiles.filter((p:any)=>p.weapon===39);
   const p=charges.length===1&&charges[0].stuck&&charges[0].position;
-  return {active:r.active.some(({thread}:any)=>thread.name==='CAT4'),now:g.gameTimeMs(),area:r.game.currentArea,
+  const attachedTo=(n:number)=>!!p&&!!charges[0].attachment&&charges[0].attachment.handle===g.scriptObjectViews().bodyOf(i(n))?.handle;
+  const cat4=r.active.find(({thread}:any)=>thread.name==='CAT4')?.thread;
+  return {active:!!cat4,now:g.gameTimeMs(),area:r.game.currentArea,
    ready:m.playerControl&&!state.terrainHold&&!state.entryExits.active&&state.fadeAlpha===0,control:m.playerControl,
    step:i(108),door:object(39)?.broken,safe:object(40)?.model,opened:a(6990),blown:i(103),taken:i(117),
    ammo:w.pedWeaponAmmo(1,39),weapon:g.weapons().inventory.selected,charges:charges.length,stuck:p&&[p.x,-p.z,p.y],
+   onDoor:attachedTo(39),onSafe:attachedTo(40),blastLoop:!!cat4&&cat4.ip-cat4.base===1307651-1298607,
    pos:w.pedPosition(1),ride:w.pedVehicle(1),passenger:m.peds.exists(cat)?w.pedVehicle(cat):null,escape:i(98),wanted:r.game.wanted.level,
    garage:garage?.doorState,sprayed:garage?.usedRespray,money:r.game.money,resprays:r.game.stats.get(stats.resprays),
    pass:r.game.missionPassedKey,jobs:a(64),robbery:a(1520),passes:r.game.stats.get(stats.passes),progress:r.game.stats.get(stats.progress),
@@ -76,27 +79,31 @@ test('CAT4 breaks the betting shop door and safe separately, loses the police an
   const g=(window as any).__game,w=g.missionForProfiling().runtime.world;
   w.setVehicleForwardSpeed(car,0);w.setVehicleCoordinates(car,x,y,z);w.setVehicleHeading(car,heading);g.render().yaw=heading*Math.PI/180;
  },{car,x,y,z,heading});
- const blast=async(label:string,x:number,ammo:number,min:number[],max:number[])=>{
-  const start=await walk(x,10.1,1003.19,90,39);
+ const blast=async(label:'door'|'safe',x:number,y:number,ammo:number,min:number[],max:number[])=>{
+  const start=await walk(x,y,1003.19,90,39);
   await wait(label+' ready',s=>s.ready&&s.weapon===39&&s.now>start+1200);
   await page.keyboard.press('ControlLeft',{delay:125});
   const s=await wait(label+' planted',s=>s.ready&&!!s.stuck);
   expect(s.ammo).toBe(ammo);
+  expect(label==='safe'?s.onSafe:s.onDoor).toBe(true);
   for(let j=0;j<3;j++){
    expect(s.stuck[j]).toBeGreaterThan(min[j]);expect(s.stuck[j]).toBeLessThan(max[j]);
   }
   const retreat=await walk(833.135,6.1,1003.19,70,40);
-  await wait(label+' detonator',s=>s.ready&&s.weapon===40&&s.now>retreat+1200);
+  // Dialogue waits (e.g. 1308825) can outlast the explosion. Press only after
+  // CAT4 returns to the WAIT 0 at 1307647 that precedes both blast checks.
+  await wait(label+' detonator',s=>s.ready&&s.weapon===40&&s.now>retreat+1200&&s.blastLoop);
   await page.keyboard.press('ControlLeft',{delay:125});
  };
  await wait('shop entrance',s=>s.ready&&s.area===0&&s.ammo===10);
  await walk(1288.8,271.002,18.555,90);
  await wait('inside GENOTB',s=>s.ready&&s.area===3&&s.step>=1);
  // CAT4 IS_EXPLOSION_IN_AREA, PC 1309530/1309780 and Android 1368007/1368257.
- await blast('door',827.3,9,[823.89,8.99,1000.4],[826.18,11.98,1009.72]);
+ await blast('door',826.55,9.65,9,[823.89,8.99,1000.4],[826.18,11.98,1009.72]);
  const door=await wait('door broken',s=>s.ready&&s.blown===1&&s.step>=6);
  expect(door).toMatchObject({door:true,safe:'KEV_SAFE',opened:0,charges:0});
- await blast('safe',823.3,8,[819.55,8.09,1003.4],[822.27,10.98,1005.72]);
+ // KEV_SAFE spans Y 9.28–10.14. Facing west CJ releases about 0.44 m north of his feet.
+ await blast('safe',823,9.27,8,[819.55,8.09,1003.4],[822.27,10.98,1005.72]);
  await wait('safe opened',s=>s.safe==='MAN_SAFENEW'&&s.opened===1&&s.charges===0);
  await wait('police outside',s=>s.ready&&s.area===0&&s.taken===1&&s.wanted===4);
  const stage=await walk(1298.54,277.13,18.54,150);

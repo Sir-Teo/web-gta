@@ -37,5 +37,24 @@ test('ZERO4 barrel queries its current COL pose even with collision and collisio
  expect(result.position).toEqual(result.before);expect(result.usesCollision).toBe(false);expect(result.records).toBe(false);
  await page.waitForTimeout(100);expect(await query()).toBe(true);
  await page.evaluate(f=>{(window as any).__game.sim.world.removeCollider((window as any).__game.sim.world.getCollider(f),true);},fixture);
- await expect.poll(query,{timeout:10000}).toBe(false);expect(errors).toEqual([]);
+ await expect.poll(query,{timeout:10000}).toBe(false);
+ // The other object can move in the same script turn too. Probe both
+ // locations without a world step and leave the Rapier body untouched.
+ const other=await page.evaluate(h=>{
+  const o=(window as any).__game.missionForProfiling().runtime.game.objects;
+  return o.create('barrel2',o.at(h).position,{external:false,missionCleanup:false}).handle as number;
+ },h);
+ await page.waitForFunction(other=>!!(window as any).__game.scriptObjectViews().bodyOf(other)?.isEnabled(),other);
+ const current=await page.evaluate(({h,other})=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime,o=r.game.objects;
+  const body=g.scriptObjectViews().bodyOf(other),start=body.translation().x,at=o.at(h).position;
+  const hit=()=>r.world.isObjectIntersectingWorld(h);
+  const near=hit();
+  o.setPosition(other,{...at,x:at.x+30});const moved=hit();
+  o.setPosition(other,at);const back=hit();
+  o.setUsesCollision(other,false);
+  return {near,moved,back,disabled:hit(),unchanged:body.translation().x===start};
+ },{h,other});
+ expect(current).toEqual({near:true,moved:false,back:true,disabled:false,unchanged:true});
+ expect(errors).toEqual([]);
 });

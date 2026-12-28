@@ -35,6 +35,20 @@ export function objectQueryGeometry(col:ColModel):ObjectQueryGeometry{
  const extents=col.bounds.min.map((n,i)=>Math.max(Math.abs(n),Math.abs(col.bounds.max[i])));
  return {shapes,boundRadius:col.bounds.radius,radius:Math.max(col.bounds.radius,Math.hypot(...extents))};
 }
+/** Script objects can both move between world steps. Test their current COL
+ * transforms directly, retaining ProcessColModels' sphere-pair rule. */
+export function objectIntersectsObject(a:ObjectClearance,b:ObjectClearance){
+ const centerA=new Vector3(),centerB=new Vector3();
+ for(const left of a.geometry.shapes){
+  centerA.copy(left.center).applyQuaternion(a.rotation).add(a.position);
+  for(const right of b.geometry.shapes){
+   if(!left.sphere&&!right.sphere)continue;
+   centerB.copy(right.center).applyQuaternion(b.rotation).add(b.position);
+   if(left.shape.intersectsShape(centerA,a.rotation,right.shape,centerB,b.rotation))return true;
+  }
+ }
+ return false;
+}
 /** A current-pose shape query, independent of cached contact records and of the querying object's collision bit.
  * Gather candidates before shape tests so no nested physics query runs in a Rapier callback. */
 export function objectIntersectsWorld(world:RAPIER.World,geometry:ObjectQueryGeometry,position:{x:number;y:number;z:number},rotation:RAPIER.Rotation,

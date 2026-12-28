@@ -94,7 +94,7 @@ import {bulletLine,pelletContact,type PelletContact} from './bulletLine';
 import {pedBulletBoxHit,type PedBulletIntersection,type SkinnedPedBulletTarget} from './skinnedPedBulletLine';
 import {EXPLOSION,NativeExplosionSlots,explosionDirection,explosionFalloff,explosionOnPed,explosionOnVehicle,explosionParams,type ExplosionParams} from '../combat/nativeExplosion';
 import type {MeleeSwing,NativeMeleeStage} from '../simulation/nativeMelee';
-import {launchVelocity,projectileTuning,stepFallingVelocity,WEAPON_FLARE} from './nativeProjectile';
+import {launchVelocity,projectileAirResistance,projectileTuning,stepFallingVelocity,WEAPON_FLARE} from './nativeProjectile';
 import {bounceVelocity,molotovArmed,settledElasticity,stepRocketVelocity,type SeekTarget} from './nativeProjectile';
 import type {WeaponFxHost} from '../simulation/fx/WorldFx';
 import {firstPersonMode,firstPersonHitWithinRange,isRocketMode,usesTargetingButton,type FirstPersonMode} from './nativeFirstPerson';
@@ -126,16 +126,24 @@ export function criminalEventCrime(weapon:number,cop:boolean){
 }
 /** CProjectileInfo::MAX_PROJECTILES. */
 const MAX_PROJECTILES=32;
+// weapons.col model 363. AddProjectile 6f79b4 keeps the model's existing
+// sphere. Its centre is below the model origin along the charge's local up.
+const SATCHEL_SPHERE=new RAPIER.Ball(.201000005);
+const SATCHEL_CENTRE_Y=-.05451875925;
+const IDENTITY={x:0,y:0,z:0,w:1};
 export type DamageKind='melee'|'bullet'|'explosion'|'fire'|'spray';
 /** A pedestrian hit reported back to the weapon system. */
 export interface PedestrianVictim {id:number;officer:boolean;pedType?:string}
 export type ShotCreator='ped'|'vehicle'|'remote';
 export interface WeaponEffect {id:number;kind:'tracer'|'impact'|'explosion'|'flame'|'gas'|'spray'|'extinguisher';from:Vec3;to:Vec3;life:number;radius:number;}
+type SatchelVehicleFrame=(initial:boolean)=>{position:Vec3;rotation:Quaternion;ejected?:boolean}|undefined;
 export interface Projectile {id:number;slot?:number;weapon:number;position:Vec3;velocity:Vec3;fuse:number;stuck:boolean;target?:number;owner?:number;
  /** A scripted launcher can track a ped directly, even when that ped rides in a car. */
  pedTarget?:boolean;
- /** The hit body's local contact point and inverse rotation at the time the charge stuck. */
- attachment?:{handle:number;offset:Vector3;inverse:Quaternion};
+ /** Local contact pose. Only object parents release a charge on collision loss. */
+ attachment?:{handle:number;offset:Vector3;rotation:Quaternion;objectCollision?:()=>boolean;vehicleFrame?:SatchelVehicleFrame};
+ collisionForceDisabled?:boolean;
+ turnSpeed?:Vec3;
  rotation?:Quaternion;
  /** The launcher's crime and damage attribution, separate from the body excluded by collision tests. */
  byPlayer:boolean;
@@ -909,14 +917,41 @@ export class WeaponSystem {
  /** Development: add an explosion of a native type at a renderer-frame point. */
  /** CExplosion::AddExplosion from the script: no creator; `makeSound` false leaves out only the blast's sound. */
  debugExplosion(position:Vec3,type:number,makeSound=true,cameraShake=-1){this.explode(position,type,undefined,false,makeSound,cameraShake);}
- // CProjectileInfo::Update (Android 0x6f8958) calls CPhysical::AttachEntityToEntity with null offsets.
- // Keep the charge's initial world pose relative to the surface, including on scripted moving objects.
- private attachSatchel(p:Projectile,body:RAPIER.RigidBody|null){
-  p.stuck=true;p.velocity={x:0,y:0,z:0};
+ /** A script can suppress Rapier contacts without clearing the object's usesCollision flag. */
+ satchelObject?:(collider:RAPIER.Collider)=>{usesCollision:()=>boolean;collisionForceDisabled:boolean}|undefined;
+ satchelVehicleFrame?:(collider:RAPIER.Collider)=>SatchelVehicleFrame|undefined;
+ // Sweep the physical sphere over the step in place of Android's substeps.
+ // Bullet penetration flags have no bearing on physical contacts. A smashed
+ // prop can still be in the broad phase until the next world step.
+ private moveSatchel(p:Projectile,dir:Vec3,length:number,overdue:boolean){
+  const center=new Vector3(0,SATCHEL_CENTRE_Y,0);
+  if(p.rotation)center.applyQuaternion(p.rotation);
+  center.add(p.position);
+  const hit=this.sim.world.castShape(center,IDENTITY,dir,SATCHEL_SPHERE,0,length,false,
+   RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,p.byPlayer?this.sim.playerCollider:undefined,
+   this.projectileOwner(p)??undefined,c=>c.isEnabled()&&c.parent()?.isEnabled()!==false);
+  p.position=add(p.position,dir,hit?.time_of_impact??length);
+  if(!hit)return;
+  if(!overdue)this.attachSatchel(p,hit.collider);
+  else p.velocity=bounceVelocity(p.velocity,hit.normal1,p.elasticity!);
+ }
+ // CProjectileInfo::Update (Android 0x6f8958) supplies null offsets. Preserve
+ // the current orientation even if the charge fell from a different object.
+ private attachSatchel(p:Projectile,collider:RAPIER.Collider){
+  p.stuck=true;p.velocity={x:0,y:0,z:0};p.turnSpeed=undefined;
+  const body=collider.parent();
   if(!body)return;
-  const inverse=new Quaternion().copy(body.rotation()).invert();
-  const offset=new Vector3().copy(p.position).sub(body.translation()).applyQuaternion(inverse);
-  p.attachment={handle:body.handle,offset,inverse};
+  const object=this.satchelObject?.(collider);
+  // 4ab740–784 inherits disabled collision force at attachment, independently of bIsStatic.
+  if(object?.collisionForceDisabled)p.collisionForceDisabled=true;
+  // 4ab6bc–714 binds in the fork frame but uses the unleaned bike.
+  const vehicleFrame=!object&&!body.isFixed()?this.satchelVehicleFrame?.(collider):undefined;
+  const frame=vehicleFrame?.(true);
+  const rotation=new Quaternion().copy(frame?.rotation??body.rotation()).invert();
+  const offset=new Vector3().copy(p.position).sub(frame?.position??body.translation()).applyQuaternion(rotation);
+  if(p.rotation)rotation.multiply(p.rotation);
+  p.attachment={handle:body.handle,offset,rotation,objectCollision:object?.usesCollision,vehicleFrame};
+  this.syncSatchel(p);
  }
  /** CWorld::ProcessAttachedEntities (0x5647F0) places attached objects again
   * after their carriers have moved. This does not advance projectile time. */
@@ -926,12 +961,29 @@ export class WeaponSystem {
  private syncSatchel(p:Projectile){
   const a=p.attachment;if(!a)return;
   const body=this.sim.world.getRigidBody(a.handle);
-  // Keep the last pose if the surface despawns. A recycled slot may belong to a different entity.
-  if(!body||body.handle!==a.handle||!body.isEnabled()){p.attachment=undefined;return;}
-  const rotation=body.rotation();
-  const {x,y,z}=a.offset.clone().applyQuaternion(rotation).add(body.translation());
+  // A deleted parent loses its reference without restoring child collision.
+  if(!body||body.handle!==a.handle){p.attachment=undefined;return;}
+  const release=a.objectCollision?.()===false;
+  if(!release&&!body.isEnabled()){p.attachment=undefined;return;}
+  const frame=a.vehicleFrame?.(false),rotation=frame?.rotation??body.rotation();
+  const {x,y,z}=a.offset.clone().applyQuaternion(rotation).add(frame?.position??body.translation());
   p.position={x,y,z};
-  (p.rotation??=new Quaternion()).copy(rotation).multiply(a.inverse);
+  (p.rotation??=new Quaternion()).copy(rotation).multiply(a.rotation);
+  // PositionAttachedEntity writes the final pose first (4aad0c). A live
+  // object losing collision releases model 363 with its previous speeds
+  // (4aadb8–4aae0c, 4ab30c–370). Disabled collision force zeros both.
+  if(release){
+   p.attachment=undefined;p.stuck=false;
+   if(p.collisionForceDisabled){p.velocity={x:0,y:0,z:0};p.turnSpeed=undefined;}
+   p.elasticity=.1; // 4ab358 restores profile 4, exactly the settling threshold.
+  }else if(frame?.ejected){
+   // 4ab404–428 clears the link without restoring projectile collision.
+   p.attachment=undefined;p.elasticity=.1;
+  }else if(a.objectCollision){
+   p.velocity=body.velocityAtPoint(p.position);
+   const spin=body.angvel();
+   p.turnSpeed=spin.x||spin.y||spin.z?spin:undefined;
+  }
  }
  /** Android UseDetonator (0x4d1a10) primes the caller's vehicle bombs.
   * RemoveDetonatorProjectiles (0x6f7da8) sets off every satchel, retaining each creator. */
@@ -2679,9 +2731,20 @@ export class WeaponSystem {
   else{
    p.velocity=stepFallingVelocity(p.velocity,tune,dt);
    p.elasticity=settledElasticity(kind,p.velocity,p.elasticity??tune.bounce);
+   if(p.turnSpeed&&p.rotation){
+    // ApplyAirResistance also damps the world-space angular velocity.
+    const spin=new Vector3().copy(p.turnSpeed).multiplyScalar(projectileAirResistance(dt,tune.airResistance));
+    const angle=spin.length()*dt;
+    p.turnSpeed=spin;
+    p.rotation.premultiply(new Quaternion().setFromAxisAngle(spin.clone().normalize(),angle));
+   }
   }
   const length=Math.hypot(p.velocity.x,p.velocity.y,p.velocity.z)*dt;
   if(!length)return true;
+  if(kind==='satchel'){
+   this.moveSatchel(p,normalize(p.velocity),length,overdue);
+   return true;
+  }
   // The LOS test for a rocket or armed bottle uses the actual segment. For a bouncing
   // object the small contact offset approximates the collision volume in Rapier.
   const burst=rocket||armed,dir=normalize(p.velocity);
@@ -2689,11 +2752,8 @@ export class WeaponSystem {
   if(!hit){p.position=add(p.position,p.velocity,dt);return true;}
   p.position=add(p.position,dir,burst?hit.timeOfImpact:Math.max(0,hit.timeOfImpact-.07));
   if(burst){this.burstProjectile(p,kind);return false;}
-  if(kind==='satchel'&&!overdue)this.attachSatchel(p,hit.collider.parent());
-  else{
-   p.velocity=bounceVelocity(p.velocity,hit.normal,p.elasticity??tune.bounce);
-   if(kind!=='satchel'&&Math.hypot(p.velocity.x,p.velocity.y,p.velocity.z)<1)p.stuck=true;
-  }
+  p.velocity=bounceVelocity(p.velocity,hit.normal,p.elasticity??tune.bounce);
+  if(Math.hypot(p.velocity.x,p.velocity.y,p.velocity.z)<1)p.stuck=true;
   return true;
  }
  /** RemoveProjectile (0x6f7ec0–7fe0) uses the object's position. A guided round gets

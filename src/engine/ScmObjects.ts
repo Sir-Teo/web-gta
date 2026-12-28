@@ -188,6 +188,10 @@ export function fixAngleDegrees(degrees:number){
  if(degrees>360)return degrees-360;
  return degrees;
 }
+/** Physical bit 2. A lock overrides the model, and 0550 can explicitly clear the heavy default. */
+export function objectCollisionForceDisabled(object:ScmObject){
+ return !!object.doorLocked||(object.collisionForceDisabled??object.mass>=99998);
+}
 const DEG=Math.PI/180;
 // These names are part of the checkpoint format. Preserve explicit false for
 // optional flags whose model defaults may be true (magnets and locked doors).
@@ -429,6 +433,53 @@ export class ScmObjects {
   requireAsset([offset.x,offset.y,offset.z,rotation.x,rotation.y,rotation.z].every(Number.isFinite),'Invalid script object attachment.');
   this.vehicleLoads.get(object)?.release();
   object.attachedTo={kind,handle:other,offset:{...offset},rotation:{...rotation}};
+ }
+ /** 0681, 069A and 069B converge at 4331cc–220. Rotate the child in
+  * degrees about the parent's axes. Only the parent transforms the offset. */
+ positionAttached(child:ScmObject,frame:DetachBasis&{position:DetachVector}){
+  const {offset,rotation:r}=child.attachedTo!;
+  child.position=transformFromObjectSpace(frame,offset);
+  if(child.isStatic)this.setDynamic(child.handle,true);
+  child.attachedToEntity=true;
+  // A hanging child (bit 6) keeps its own orientation (4ab238).
+  if(child.hanging)return;
+  const local=rotationRows({x:r.x*DEG,y:r.y*DEG,z:r.z*DEG});
+  child.matrix={right:worldSpin(frame,local.right),forward:worldSpin(frame,local.forward),up:worldSpin(frame,local.up)};
+  child.heading=Math.atan2(-child.matrix.forward.x,child.matrix.forward.y);
+ }
+ positionOnObject(child:ScmObject,initial=false){
+  const link=child.attachedTo;
+  if(link?.kind!=='object')return;
+  const parent=this.objects.get(link.handle);
+  if(!parent){
+   // A deleted parent loses its registered reference without a release impulse.
+   child.attachedTo=child.ignoredAttachment=undefined;
+   child.attachedToEntity=false;
+   return;
+  }
+  const frame=this.matrix(parent.handle),{offset}=link;
+  this.positionAttached(child,frame);
+  if(child.hanging)return;
+  // AttachEntityToEntity 4aaa8c–d4 propagates disabled collision force only on attachment.
+  if(initial&&!objectCollisionForceDisabled(child)&&objectCollisionForceDisabled(parent)){
+   child.collisionForceDisabled=true;child.mass=child.turnMass=Math.fround(99999.9);
+  }
+  // Only model 363 (satchel) releases on parent collision loss. SetMatrix
+  // precedes the check (4aad0c, 4aadb8–4aae0c), GetSpeed follows it. Keep
+  // the last motion unless bit 2 zeroes it. No DETACH_OBJECT ignored pair.
+  if(!parent.usesCollision&&(child.model===363||typeof child.model==='string'&&child.model.toLowerCase()==='satchel')){
+   if(objectCollisionForceDisabled(child)){
+    child.velocity={x:0,y:0,z:0};child.turnSpeed={x:0,y:0,z:0};
+   }
+   child.attachedTo=child.ignoredAttachment=undefined;
+   child.attachedToEntity=false;child.usesCollision=true;
+   return;
+  }
+  // 4ab05c–78: GetSpeed at the child about the parent's centre of mass.
+  const c=parent.hanging?undefined:parent.centreOfMass,v=parent.velocity,w=parent.turnSpeed;
+  const arm=worldSpin(frame,c?{x:offset.x-c.x,y:offset.y-c.y,z:offset.z-c.z}:offset);
+  child.velocity={x:v.x+w.y*arm.z-w.z*arm.y,y:v.y+w.z*arm.x-w.x*arm.z,z:v.z+w.x*arm.y-w.y*arm.x};
+  child.turnSpeed={...w};
  }
  /** DETACH_OBJECT activates physics at its current pose and inherits the physical parent's native move speed. */
  detach(handle:number,motion?:{basis:DetachBasis;velocity:DetachVector;x:number;y:number;speed:number;turn:boolean}){
