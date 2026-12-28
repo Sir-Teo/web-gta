@@ -159,7 +159,7 @@ type BusEntryClips=Partial<Record<BusEntryPhase,BusEntryClip>>;
 type BusBoarding={phase?:BusEntryPhase|'stand'|'falling';clips?:BusEntryClips;time:number;finishing?:boolean};
 type TrainBoarding={
  train:WorldTrain;board:(ped:Pedestrian)=>boolean;phase:'seek'|'face'|'stand'|'door'|'getIn';standAfterTurn?:boolean;
- key:string;clip?:NativeAnimation;time:number;offset:Vec3;target?:Vec3;nextCheck:number;detour?:Vec3[];
+ key:string;clip?:NativeAnimation;time:number;offset:Vec3;target?:Vec3;nextCheck:number;detour?:Vec3[];outsideZ?:number;
 };
 type EscapeEntryPhase=BusEntryPhase|'pullout';
 type DriverEntry={vehicle:WorldCar;remaining:number;route?:CarDoorRoute;scriptOrder?:Extract<Pedestrian['order'],{kind:'enterCar'}>};
@@ -2820,7 +2820,7 @@ export class WorldPedestrians {
  /** CPopulation::RemovePed; CPedGroupMembership drops a deleted member, which breaks up a party left without its leader
   * or with one member. */
  private remove(p:Pedestrian,boarding=false){
-  p.trainBoarding=undefined;
+  if(p.trainBoarding)this.cancelTrainBoarding(p.trainBoarding.train,p);
   if(p.bikeRoll)this.cancelBikeRoll(p,p.bikeRoll);
   this.onPedDeparture?.(p,boarding);
   if(p.shopVisit?.stop)this.endShopStop(p);
@@ -3857,7 +3857,10 @@ export class WorldPedestrians {
    }
    cancelTrainBoarding(train:WorldTrain,p:Pedestrian){
     if(p.trainBoarding?.train!==train)return;
-    if(p.trainBoarding.phase==='getIn'&&p.view.inVehiclePose)p.view.endVehicle();
+    if(p.trainBoarding.phase==='getIn'){
+     if(!train.disposed)train.setCoachDoor(train.carriage.clockwise?'right':'left',0);
+     if(p.view.inVehiclePose)p.view.endVehicle();
+    }
     p.trainBoarding=undefined;p.seekRoute=undefined;
    }
    /** SeekEntityXYOffset adds the mixed-space offset directly (698708).
@@ -3886,6 +3889,7 @@ export class WorldPedestrians {
     entry.time+=dt;
     if(phase==='getIn'){
      if(entry.clip&&entry.time>=entry.clip.duration){
+      train.setCoachDoor(c.clockwise?'right':'left',0);
       if(entry.board(p))return 'boarded';
       this.cancelTrainBoarding(train,p);
      }
@@ -3939,7 +3943,11 @@ export class WorldPedestrians {
      const direction=this.roundCarsFrom(q,entry.detour?.[0]??door,cars);
      return {dx:direction.x,dz:direction.z,speed:distance<ENTER_CAR_SLOW_DOWN_DISTANCE?p.walkSpeed:p.runSpeed};
     }
-    if(entry.clip){entry.phase='getIn';entry.time=0;}
+    if(entry.clip){
+     train.setCoachDoor(c.clockwise?'right':'left',1);
+     entry.outsideZ=q.y+PED_ORIGIN_HEIGHT-c.position[2];
+     entry.phase='getIn';entry.time=0;
+    }
    }
    /** CPopulation::ChooseCivilianOccupationForVehicle: prefer models not already seated, then reference tier and slot. */
    rosterDriver(vehicleClass:string|undefined,modelsInside?:ReadonlySet<string>){
@@ -11284,7 +11292,7 @@ export class WorldPedestrians {
    const boarding=p.trainBoarding;
    if(boarding?.phase==='getIn'&&boarding.clip&&!boarding.train.disposed&&p.health>0&&p.down<=0){
     const seconds=Math.max(0,boarding.time-(1-alpha)*this.stepDt);
-    const local=boarding.train.coachClipAnchor(boarding.clip,1-seconds/boarding.clip.duration);
+    const local=boarding.train.coachClipAnchor(boarding.clip,1-seconds/boarding.clip.duration,undefined,boarding.outsideZ);
     p.view.updateVehicle({vehicle:boarding.train.root,local,renderWithVehicle:false},
      {clip:boarding.key,seconds,blend:Math.min(1,seconds*4)});
     continue;

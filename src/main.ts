@@ -98,7 +98,7 @@ interface ScriptRider extends ScriptRiderDamageState,RiderFlags,OverturnState{ri
  populationSeat?:PopulationScriptSeat;
  trafficDriver?:ReturnType<WorldTraffic['scriptDriverInSeat']>;
  ambientPassenger?:true;
- coachExit?:{clip:import('./assets/ifp').NativeAnimation;elapsed:number};
+ coachExit?:TrainCabExit;
  hidden?:boolean;
  passengerExit?:ScriptCarTaskHandle;
  leaveTrafficAt?:number;
@@ -217,9 +217,9 @@ function scriptOccupantPoses(retire:(rider:ScriptRider)=>void,entry:CarEntry,dri
    }
   }
   if(rider.coachExit&&coach instanceof WorldTrain){
-   const {clip,elapsed}=rider.coachExit;
+   const pose=rider.coachExit.pose();
    add({key:scriptRiderPoseKey(rider),car:rider.car,model:rider.model,
-    local:coach.coachClipAnchor(clip,elapsed/clip.duration),clip:clip.name.toLowerCase(),animation:clip,seconds:elapsed});
+    local:pose.local,clip:pose.key,animation:pose.clip,seconds:pose.seconds});
    continue;
   }
   // A jump keeps the rider in the seat while the rollout owns its pose.
@@ -678,6 +678,7 @@ import {ScriptCarRecordingStore} from './simulation/scriptCarRecordings';
 import {recordingVehicle,nativeMatrixOf,usesRecordingMotion,type RecordedVehicle} from './simulation/recordingBody';
 import {startPlaybackRecordedCar} from './engine/carRecordingPlayback';
 import {WorldTrain} from './simulation/WorldTrain';
+import {TrainCabExit} from './simulation/nativeTrainCab';
 import {WorldBoat} from './simulation/WorldBoat';
 import {layoutMenu,menuItemAt} from './ui/nativeHudMenus';
 import {PlayerPassengerDriveBy,passengerAimClip,passengerCameraPoint,stepPassengerTorso,canLeanOut} from './simulation/passengerDriveBy';
@@ -902,7 +903,7 @@ async function boot() {
   };
   /** The exit button was pressed in a passenger seat: he gets out once the car is slow enough. */
   let passengerExitPending=false;
-  const playerLeavingVehicle=()=>passengerExitPending||fleet?.occupiedTrain?.jumpSeconds!==undefined||carEntry.phase==='waitSlow'||carEntry.phase==='getOut'||carEntry.phase==='closeOutside'||carEntry.phase==='jumpOut'||carEntry.phase==='getUp'||carEntry.phase==='crawlOut'
+  const playerLeavingVehicle=()=>passengerExitPending||!!fleet?.occupiedTrain?.cabExit||fleet?.occupiedTrain?.jumpSeconds!==undefined||carEntry.phase==='waitSlow'||carEntry.phase==='getOut'||carEntry.phase==='closeOutside'||carEntry.phase==='jumpOut'||carEntry.phase==='getUp'||carEntry.phase==='crawlOut'
     ||bikeMount.active&&!bikeMount.entering&&bikeMount.phase!=='jacked';
   const aircraftBailout=new AircraftBailout();
   // Cab and aircraft clips can run while CJ has no occupied seat. Flush them
@@ -2628,24 +2629,24 @@ async function boot() {
   const releaseCoachRider=(train:WorldTrain,rider:ScriptRider,crowd:WorldPedestrians)=>{
    rider.coachExit=undefined;
    if(ownsCoachRider(train,rider))
-    placeTrafficPassenger(rider,train.coachExitFoot(sim.world),train.heading(),ped=>crowd.markTrainAlighter(ped));
+    placeTrafficPassenger(rider,fleet?.trainExitLanding(train)??train.coachExitFoot(sim.world),train.heading(),ped=>crowd.markTrainAlighter(ped));
   };
   const trainPassengers:import('./simulation/nativeTrainPassengers').TrainPassengerHost={
    alight(train){
     const crowd=pedestrians;if(!crowd||!coachSeatFree(train))return;
-    const clip=carEntry.clips.peek('coach',train.carriage.clockwise?'coach_outr':'coach_outl');
-    if(!clip?.duration)return;
+    const exit=TrainCabExit.create(train,carEntry.clips,train.carriage.clockwise?'right':'left');
+    if(!exit)return;
+    exit.setGround(train.coachExitFoot(sim.world).y);
     const rider=coachRider(train,crowd,crowd.trainCivilian()??'male01');
-    const exit=rider.coachExit={clip,elapsed:0};
+    rider.coachExit=exit;
     registerRider(rider);
     return {kind:'alight',actor:rider,advance(seconds){
-     if(!ownsCoachRider(train,rider)||rider.health<=0){rider.coachExit=undefined;return 'gone';}
-     exit.elapsed+=seconds;
-     if(exit.elapsed<clip.duration)return 'waiting';
+     if(!ownsCoachRider(train,rider)||rider.health<=0){exit.cancel();rider.coachExit=undefined;return 'gone';}
+     if(!exit.advance(seconds))return 'waiting';
      releaseCoachRider(train,rider,crowd);
      return 'gone';
     },cancel(reason){
-     rider.coachExit=undefined;
+     exit.cancel();rider.coachExit=undefined;
      if(reason==='player')releaseCoachRider(train,rider,crowd);
      else removeCoachRider(train,rider);
     }};
@@ -7225,7 +7226,7 @@ async function boot() {
      ?mission?.runtime.hasNamedThread('LOWGAME')?'lowrider':held&&game?.help.message==='S6_37'?'wager':undefined
      :undefined;
     const coach=fleet?.occupiedTrain?.passengerCoach?fleet.occupiedTrain:undefined;
-    touch.setPassenger(!!playerPassenger||!!coach,coach?(!held&&coach.jumpSeconds===undefined&&mission?.runtime.trainSkipOffered?'next':'waiting'):undefined);
+    touch.setPassenger(!!playerPassenger||!!coach,coach?(!held&&!coach.cabExit&&coach.jumpSeconds===undefined&&mission?.runtime.trainSkipOffered?'next':'waiting'):undefined);
     touch.setPrompts(table??(out?[]:asked),table?'casino':activity,!out&&picker==='direction');
     if(fleet)fleet.trafficScale=touchPopulation();
     const skippable=!!game&&(game.cutscene.running||game.widescreenOn&&mission!.runtime.offersSceneSkip)
@@ -7749,8 +7750,11 @@ async function boot() {
         else if(fleet?.occupiedTrain){
           const t=fleet.occupiedTrain;
           const exit=t.carriage.exitMode();
-          if(t.carriage.notOnARailRoad||exit==='step')fleet.leaveTrain();
-          else if(exit==='jump')t.jumpSeconds??=0;
+          if(t.carriage.notOnARailRoad)fleet.leaveTrain();
+          else if(!t.cabExit&&exit==='step'){
+           const leaving=fleet.beginTrainExit(passengerSeatTaken(t,0));
+           if(leaving)render.nativeCharacter?.installVehicleClips(leaving.animations);
+          }else if(!t.cabExit&&exit==='jump')t.jumpSeconds??=0;
         }
         else if(fleet?.entryTrain){
           if(fleet.entryTrain.cabEntry?.phase==='approach')fleet.cancelTrainEntry();
@@ -7787,7 +7791,7 @@ async function boot() {
           else if(target&&sim.knockdown===0){
            // Only the car approach can wait for the player to stand up.
            if(target.kind==='train'){
-            if(fleet?.beginTrainEntry(target.vehicle,passengerSeatTaken(target.vehicle,0))){
+            if(fleet?.beginTrainEntry(target.vehicle,!target.vehicle.passengerCoach&&passengerSeatTaken(target.vehicle,0))){
              if(target.vehicle.cabEntry)render.nativeCharacter?.installVehicleClips(target.vehicle.cabEntry.animations);
              else if(!target.vehicle.passengerCoach)hud.message("Train · W/S drive and brake · F exit when stopped",3500);
              else if(!touchScreen)hud.message("Streak · F to exit when stopped",3500);
@@ -8322,7 +8326,10 @@ async function boot() {
           const move=fleet.stepTrainEntry(step,{x:axes.x,y:axes.y,cameraYaw:controls.cameraYaw},
            playerOutOfAction()||sim.player.swimming||approach&&(controls.jump||firing||!!sim.knockdown));
           if(move)controls={...controls,...move,sprint:false,jump:false,facing:undefined};
-          if(wasPinned&&fleet.occupiedTrain)hud.message("Train · W/S drive and brake · F exit when stopped",3500);
+          if(wasPinned&&fleet.occupiedTrain){
+           if(!fleet.occupiedTrain.passengerCoach)hud.message("Train · W/S drive and brake · F exit when stopped",3500);
+           else if(!touchScreen)hud.message("Streak · F to exit when stopped",3500);
+          }
         }
         // The walk up to a bike the enter button chose from further off than the boarding reach, as the go-to-door
         // part of CTaskComplexEnterCar brings CJ to a car. Steering away, jumping or firing gives it up.
@@ -8427,9 +8434,11 @@ async function boot() {
         // CPad +147 blocks GetAccelerate and GetBrake on a Streak coach.
         // Scripts still see the raw Cross button for skipping a station.
         stepTrainJump(step);
+        if(fleet?.occupiedTrain?.cabExit)fleet.stepTrainExit(step,!playerControlsDisabled()&&
+         (!!axes.x||!!axes.y||input.down('MouseAim')||input.down('MouseFire')));
         const engine=fleet?.occupiedTrain?.carriage.isFront&&!fleet.occupiedTrain.passengerCoach?fleet.occupiedTrain:undefined;
         const scriptedBrake=!!mission?.runtime.game.pads.applyBrakes[0];
-        const driveTrain=engine&&!scriptedBrake&&!playerControlsDisabled()&&!law.arrested&&!remoteMode();
+        const driveTrain=engine&&!engine.cabExit&&!scriptedBrake&&!playerControlsDisabled()&&!law.arrested&&!remoteMode();
         fleet?.stepTrains(step*50,gameTimeMs,cityUnlocked(),engine?{
           accelerate:driveTrain&&input.down('KeyW')?255:0,brake:scriptedBrake||driveTrain&&input.down('KeyS')?255:0,
         }:undefined);
@@ -8991,6 +9000,7 @@ async function boot() {
     const entryPose=carEntry.pose(),entryClips=entryPose&&carEntry.requiredClips();
     const entryPlane=fleet?.entryPlane;
     const cab=fleet?.entryTrain?.cabEntry?.playerPose();
+    const steppingOut=fleet?.occupiedTrain?.cabExit?.pose();
     if(entryClips&&render.nativeCharacter)render.nativeCharacter.installVehicleClips(entryClips,['car_rollout_lhs','car_rollout_rhs']);
     // The climb's clip lengths come from ped.ifp; climbing waits for them.
     if(!sim.climbDurations){const clips=CLIMB_CLIPS.map(name=>carEntry.clips.peek('ped',name));if(clips.every(clip=>clip))sim.climbDurations=Object.fromEntries(CLIMB_CLIPS.map((name,i)=>[name,clips[i]!.duration])) as Record<typeof CLIMB_CLIPS[number],number>;}
@@ -9056,6 +9066,9 @@ async function boot() {
       const e=entryPlane.entry,step=e.steps[e.index],seat=entryPlane.seat();
       if(e.phase==='getin'&&seat)render.vehiclePose={frame:{vehicle:entryPlane.root,local:seat,renderWithVehicle:false},pose:{clip:step.clipName,seconds:e.time,blend:1}};
       else{const p=sim.player.position;render.vehiclePose={frame:{position:{x:p.x,y:p.y+1,z:p.z},heading:sim.player.heading},pose:{clip:step.clipName,seconds:e.time,blend:1}};}
+    }else if(steppingOut&&fleet?.occupiedTrain&&render.nativeCharacter){
+      render.vehiclePose={frame:{vehicle:fleet.occupiedTrain.root,local:steppingOut.local,renderWithVehicle:false},
+       pose:{clip:steppingOut.key,seconds:steppingOut.seconds,blend:1}};
     }else if(fleet?.occupiedTrain&&render.nativeCharacter){
       const train=fleet.occupiedTrain;
       const clip=train.jumpSeconds===undefined?sitClip(train.modelFlags,true):'car_rollout_lhs';
@@ -11362,8 +11375,12 @@ async function boot() {
             fleet.createTrainDriver=createTrainDriver;
             fleet.trainClips=carEntry.clips;
             fleet.trainDriverPending=train=>{
-             const handle=mission?.vehicles.handleOf(train);
-             return handle!==undefined&&!!mission?.peds.seatTaken(handle,'driver')&&!train.engineDriver;
+             if(!mission||train.engineDriver)return false;
+             const handle=mission.vehicles.handleOf(train);
+             const driver=handle===undefined?undefined:mission.peds.driverOf(handle);
+             // A coach's population reference can yield its seat. Once
+             // a script claims it, turnover no longer owns that actor.
+             return driver!==undefined&&(!train.passengerCoach||mission.peds.isMissionRider(driver));
             };
             fleet.ambientWanted=()=>law.level;
             fleet.ambientNoRain=()=>cullZones.playerNoRain;
@@ -14190,7 +14207,7 @@ async function boot() {
                    // 0448/0449 ask for the active driving task. A pending
                    // F press still sits until LeaveCar actually starts.
                    sittingInCar:!!vehicle&&!aircraftBailout.leaving(vehicle)&&!playerTasks.leavingCar&&
-                    !(vehicle instanceof WorldTrain&&vehicle.jumpSeconds!==undefined)&&
+                    !(vehicle instanceof WorldTrain&&(vehicle.cabExit||vehicle.jumpSeconds!==undefined))&&
                     !(bikeMount.active&&!bikeMount.entering&&bikeMount.bike===vehicle)&&
                     !(carEntry.car===vehicle&&carEntry.active&&!carEntry.seated),
                   };

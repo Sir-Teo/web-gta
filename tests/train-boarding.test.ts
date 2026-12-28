@@ -191,3 +191,21 @@ test.each(['depart','claimed','refused'])('entry interrupted by %s leaves a live
  expect(p.body.isValid()).toBe(true);
  expect(p.view.inVehiclePose).toBe(false);
 });
+
+test('removing a walker during get-in closes just the selected panel and cancels the handoff',async()=>{
+ const {crowd,train,walker,tick}=await platform(true);
+ const p=await walker(4,-6),board=vi.fn(()=>true);
+ const left=train.root.getObjectByName('door_lf_dummy')!,right=train.root.getObjectByName('door_rf_dummy')!;
+ const original=left.matrix.clone();
+ tick();tick();
+ expect(crowd.beginTrainBoarding(train,board)===p).toBe(true);
+ await Promise.resolve();
+ for(let i=0;i<600&&p.trainBoarding?.phase!=='getIn';i++)tick();
+ expect(p.trainBoarding?.phase).toBe('getIn');
+ expect(right.matrix.elements[13]).toBeCloseTo(1.25);
+ expect(crowd.removeCollider(p.collider.handle)).toBe(true);
+ expect(right.matrix.elements[13]).toBeCloseTo(.25);
+ expect(left.matrix.equals(original)).toBe(true);
+ expect(p.trainBoarding).toBeUndefined();
+ expect(board).not.toHaveBeenCalled();
+});

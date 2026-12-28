@@ -1,5 +1,5 @@
 import type {NativeAnimation} from '../assets/ifp';
-import type {CabDriver,TrainCabEntry} from './nativeTrainCab';
+import type {CabDriver,TrainCabEntry,TrainCabExit} from './nativeTrainCab';
 import {TrainPassengerTurnover} from './nativeTrainPassengers';
 import {NativeClumpAlpha} from './nativeClumpAlpha';
 import {bindClumpAlpha} from '../render/nativeClumpAlpha';
@@ -59,34 +59,40 @@ export class WorldTrain {
   * shuffle can finish while that driver is still stepping out. */
  engineDriver?:CabDriver;
  cabEntry?:TrainCabEntry;
+ cabExit?:TrainCabExit;
  readonly turnover=new TrainPassengerTurnover();
  // GetPositionToOpenCarDoor (ARM64 64d1d0–64d328) uses COACH_inL's
  // final root on both sides, and the collision floor for the height.
- coachDoorLocal(){
-  const seat=this.seatPose('driver').local,side=this.carriage.clockwise?1:-1;
+ coachDoorLocal(side=this.carriage.clockwise?1:-1){
+  const seat=this.seatPose('driver').local;
   return {x:side*(Math.abs(seat.x)+this.asset.handling.values.seatOffset+1.462890625),
    y:seat.y-2.015625,z:this.carriage.model.boxMinZ+.95};
  }
  /** Line up around the same inL endpoint on both sides (64fe44–6500c8).
   * The live side-specific root contributes the rest. Only the height
   * interpolates to the sill during the outer half of the clip. */
- coachClipAnchor(clip:NativeAnimation,fractionOutside:number){
-  const seat=this.seatPose('driver').local,door=this.coachDoorLocal();
+ coachClipAnchor(clip:NativeAnimation,fractionOutside:number,side=this.carriage.clockwise?1:-1,outsideZ?:number){
+  const seat=this.seatPose('driver').local,door=this.coachDoorLocal(side);
   const root=clip.tracks.find(t=>t.boneId===0&&t.translations)?.translations;
   if(!root?.length)return seat;
   const entry=clip.name.toLowerCase().includes('_in'),a=entry?root.length-3:0,b=entry?0:root.length-3;
   const f=Math.min(1,Math.max(0,fractionOutside)),inside=Math.min(1,2*(1-f));
-  const side=this.carriage.clockwise?1:-1;
   return {x:door.x-side*this.asset.handling.values.seatOffset*(1-f),y:door.y,
-   z:(seat.z-root[a+2])*inside+(door.z-root[b+2])*(1-inside)};
+   z:(seat.z-root[a+2])*inside+((outsideZ??door.z)-root[b+2])*(1-inside)};
  }
- coachExitFoot(world:RAPIER.World){
-  const local=this.coachDoorLocal(),c=this.carriage;
+ coachExitFoot(world:RAPIER.World,side?:number){
+  return this.doorFoot(world,this.coachDoorLocal(side));
+ }
+ doorFoot(world:RAPIER.World,local:{x:number;y:number;z:number}){
+  return this.doorSurface(world,local).foot;
+ }
+ doorSurface(world:RAPIER.World,local:{x:number;y:number;z:number}){
+  const c=this.carriage;
   const at=(i:number)=>c.position[i]+c.right[i]*local.x+c.forward[i]*local.y+c.up[i]*local.z;
   const x=at(0),z=-at(1),from=at(2)+.5;
   const ray=new RAPIER.Ray({x,y:from,z},{x:0,y:-1,z:0});
   const hit=world.castRay(ray,5,true,RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
-  return {x,y:hit?from-hit.timeOfImpact:at(2)-.95,z};
+  return {foot:{x,y:hit?from-hit.timeOfImpact:at(2)-.95,z},supported:!!hit};
  }
  jumpSeconds?:number;
  // CTrain's constructor overrides the generic door count at +0x5ec (ARM64 0x6d3640–4c).
@@ -107,6 +113,15 @@ export class WorldTrain {
   const e=frame.matrix.elements,x=e[12],y=e[13],z=e[14];
   const angle=(left?-1:1)*.4*Math.PI*Math.min(1,ratio);
   frame.matrix.makeRotationZ(angle).setPosition(x,y,z);
+  frame.matrixWorldNeedsUpdate=true;
+ }
+ /** CTrain::OpenDoor 6d63dc–63f8. The passenger car translates along
+  * native Y to the absolute position, preserving the dummy's X and Z. */
+ setCoachDoor(side:'left'|'right',ratio:number){
+  if(!this.passengerCoach)return;
+  const frame=this.visual?.root.getObjectByName(side==='left'?'door_lf_dummy':'door_rf_dummy');
+  if(!frame)return;
+  frame.matrix.elements[13]=.25+Math.max(0,Math.min(1,ratio));
   frame.matrixWorldNeedsUpdate=true;
  }
  get name(){return this.asset.vehicle.gameName;}

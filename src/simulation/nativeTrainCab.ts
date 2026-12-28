@@ -1,5 +1,5 @@
 import type {NativeAnimation} from '../assets/ifp';
-import {VEHICLE_ANIM as slot,nativeDoorAnimRatio,type VehicleAnimGroupData} from '../assets/vehicleAnimGroups';
+import {VEHICLE_ANIM as slot,VEHICLE_ANIM_SPECIAL as flags,nativeDoorAnimRatio,type VehicleAnimGroupData} from '../assets/vehicleAnimGroups';
 import type {VehicleAnimationLibrary} from '../assets/vehicleAnimations';
 import {dragLineUpFraction,exitHeightWeight} from '../vehicle/nativeExitLineUp';
 import {PLAYER_ENTER_SPEED_LIMIT,steeringQuitsEntry} from '../vehicle/entry';
@@ -42,12 +42,15 @@ export class TrainCabEntry{
  }
  static create(train:WorldTrain,feet:Point,clips:Pick<VehicleAnimationLibrary,'slot'>,rightBlocked=false){
   const group=train.asset.animGroup;
-  if(!group||group.id!==2||(train.modelId!==537&&train.modelId!==538))return;
+  const locomotive=train.modelId===537||train.modelId===538;
+  if(!group||(train.passengerCoach?group.id!==21:!locomotive||group.id!==2))return;
   const c=train.carriage;
   const left=rightBlocked||(feet.x-c.position[0])*c.right[0]-(feet.z+c.position[1])*c.right[1]<=0;
-  const phases:[Phase,number][]=[['align',left?slot.alignLHS:slot.alignRHS],['open',left?slot.openLHS:slot.openRHS]];
+  const phases:[Phase,number][]=[['align',left?slot.alignLHS:slot.alignRHS]];
+  if(!(group.special&flags.noOpenDoor))phases.push(['open',left?slot.openLHS:slot.openRHS]);
   if(left&&train.engineDriver)phases.push(['pullout',slot.pulloutLHS]);
-  phases.push(['getIn',left?slot.getinLHS:slot.getinRHS],['closeInside',left?slot.closedoorLHS:slot.closedoorRHS]);
+  phases.push(['getIn',left?slot.getinLHS:slot.getinRHS]);
+  if(!(group.special&flags.noCloseAfterIn))phases.push(['closeInside',left?slot.closedoorLHS:slot.closedoorRHS]);
   if(!left)phases.push(['shuffle',slot.shuffle]);
   const steps:Step[]=[];
   for(const [phase,id] of phases){
@@ -101,7 +104,8 @@ export class TrainCabEntry{
  }
  private angle(side:Side,value:number){
   this.ratio[side]=value;
-  this.train.setCabDoor(side,value);
+  if(this.train.passengerCoach)this.train.setCoachDoor(side,value);
+  else this.train.setCabDoor(side,value);
  }
  private swing(side:Side,kind:'open'|'closeInside'|'getOut',seconds:number){
   const value=nativeDoorAnimRatio(this.group,kind,seconds,this.ratio[side]);
@@ -133,8 +137,10 @@ export class TrainCabEntry{
    this.advanceDriver(delta);
    if(step.phase==='open'||step.phase==='closeInside')this.swing(this.side,step.phase,this.elapsed);
    if(this.elapsed+1e-6<step.clip.duration)return;
-   if(step.phase==='open')this.angle(this.side,1);
-   if(step.phase==='closeInside')this.angle(this.side,0);
+   // Group 21 skips the body animations for 802 and 805, but each
+   // still issues ProcessOpenDoor at time 1 on its way to the next task.
+   if(step.phase==='open'||step.phase==='align'&&this.group.special&flags.noOpenDoor)this.angle(this.side,1);
+   if(step.phase==='closeInside'||step.phase==='getIn'&&this.group.special&flags.noCloseAfterIn)this.angle(this.side,0);
    this.index++;this.elapsed=0;
    if(this.phase==='pullout'&&!this.train.engineDriver)this.index++;
    if((this.phase==='pullout'||this.phase==='shuffle')&&this.driver&&this.driver===this.train.engineDriver)this.leaving=true;
@@ -144,6 +150,10 @@ export class TrainCabEntry{
   const step=this.steps[this.index];if(!step)return;
   const {phase,clip,key}=step,t=this.elapsed/clip.duration;
   const outside=phase==='getIn'?1-t:phase==='closeInside'||phase==='shuffle'?0:1;
+  if(phase==='getIn'&&this.train.passengerCoach){
+   const local=this.train.coachClipAnchor(clip,outside,this.side==='left'?-1:1,this.outsideZ);
+   return {local,key,clip,seconds:this.elapsed};
+  }
   const local=this.local(this.side,outside);
   // LineUpPedWithCar grounds the outside clips, then blends to the
   // door anchor over the first half of the climb.
@@ -168,6 +178,66 @@ export class TrainCabEntry{
   if(this.train.disposed)return;
   if(this.leaving)this.setOut();
   this.angle(this.side,0);
-  if(this.side==='right')this.angle('left',0);
+  if(this.side==='right'&&this.driver)this.angle('left',0);
+ }
+}
+
+/** Tasks 813 → 806 → 816. Unlike the forced driver exit during a
+ * right-hand shuffle, a normal step out keeps the driver pointer until
+ * the outside close completes. Both coach passengers and CJ use this. */
+export class TrainCabExit{
+ private closing=false;
+ private ratio=0;
+ private outsideZ:number;
+ elapsed=0;
+ private constructor(readonly train:WorldTrain,readonly side:Side,private group:VehicleAnimGroupData,
+  private front:Point,private out:Motion,private close:Motion){
+  this.outsideZ=train.carriage.model.boxMinZ+1;
+ }
+ static create(train:WorldTrain,clips:Pick<VehicleAnimationLibrary,'slot'>,side:Side='left'){
+  const group=train.asset.animGroup;
+  if(!group||!train.passengerCoach&&train.modelId!==537&&train.modelId!==538)return;
+  const left=side==='left';
+  const getIn=clips.slot(group,slot.getinLHS),out=clips.slot(group,left?slot.getoutLHS:slot.getoutRHS);
+  const close=clips.slot(group,left?slot.closeLHS:slot.closeRHS);
+  if(!getIn||!out?.clip.duration||!close?.clip.duration)return;
+  return new TrainCabExit(train,side,group,clipRootEnd(getIn.clip),out,close);
+ }
+ get animations(){return {[this.out.key]:this.out.clip,[this.close.key]:this.close.clip};}
+ get phase(){return this.closing?'closeOutside':'getOut';}
+ private at(fraction:number){
+  return nativeDoorPoint(this.train.seatPose('driver').local,this.front,this.train.asset.handling.values.seatOffset,this.side,fraction);
+ }
+ doorPoint(){return {...this.at(1),z:this.train.carriage.model.boxMinZ+.95};}
+ setGround(y:number){this.outsideZ=y+1-this.train.carriage.position[2];}
+ private angle(value:number){
+  this.ratio=value;
+  if(this.train.passengerCoach)this.train.setCoachDoor(this.side,value);
+  else this.train.setCabDoor(this.side,value);
+ }
+ cancel(){if(!this.train.disposed)this.angle(0);}
+ /** Return true on the 816 handoff. Keep animation time in seconds,
+  * as CVehicle::ProcessOpenDoor uses raw handling.cfg windows. */
+ advance(dt:number,skipClose=false){
+  while(dt>0){
+   const clip=this.closing?this.close.clip:this.out.clip;
+   const delta=Math.min(dt,clip.duration-this.elapsed);
+   this.elapsed+=delta;dt-=delta;
+   const ratio=nativeDoorAnimRatio(this.group,this.phase,this.elapsed,this.ratio);
+   if(ratio!==undefined)this.angle(ratio);
+   if(this.elapsed+1e-6<clip.duration)return false;
+   this.angle(this.closing?0:1);
+   if(this.closing||skipClose||this.group.special&flags.noCloseAfterOut)return true;
+   this.closing=true;this.elapsed=0;
+  }
+  return false;
+ }
+ pose(){
+  const {clip,key}=this.closing?this.close:this.out;
+  const t=this.closing?1:Math.min(1,this.elapsed/clip.duration);
+  const local=this.at(t);
+  const weight=exitHeightWeight(t,this.group.times.getOut);
+  local.z+=(this.outsideZ-local.z)*(1-weight);
+  return {key,clip,seconds:this.elapsed,local};
  }
 }

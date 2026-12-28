@@ -40,7 +40,9 @@ export class TrainPassengerTurnover {
   // entry stays in the seat until the population releases that pedestrian.
   const status=this.current?.advance(seconds);
   if(status==='gone')this.current=undefined;
-  if(!open||this.phase===4)return;
+  // Both population helpers reject CJ's active EnterCar target, even
+  // before +708 has settled into a fully occupied driver seat.
+  if(!open||this.phase===4||train.cabEntry)return;
   if(this.phase===0){
    this.remaining=train.occupied?0:(random()&3)+1;
    this.phase=1;

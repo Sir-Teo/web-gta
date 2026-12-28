@@ -86,7 +86,14 @@ test(occupied?'CJ blocks turnover on his 570 while a scripted passenger keeps a 
  const result=await page.evaluate(async()=>{
   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,f=g.fleet(),crowd=g.pedestrians();
   const {head,cars,handles,walkers,guest,refs}=g.unityStop,frame=()=>new Promise(requestAnimationFrame);
-  const traces=[0,1].map(()=>({out:new Set<any>(),released:new Set<any>(),incoming:new Set<any>(),clips:new Set<string>(),states:[] as string[]}));
+  // CTrain::OpenDoor moves a single 570 panel along native Y. The untouched
+  // side keeps its authored DFF translation (slightly different from .25).
+  const traces=[0,1].map(i=>{
+   const panel=(side:string)=>cars[i].root.getObjectByName('door_'+side+'f_dummy').matrix.elements;
+   const active=panel(head.clockwise?'r':'l'),other=panel(head.clockwise?'l':'r');
+   return {out:new Set<any>(),released:new Set<any>(),incoming:new Set<any>(),clips:new Set<string>(),states:[] as string[],
+    active,other,original:other[13],door:{sliding:false,exitY:0,closed:false,entryOpen:true,oppositeMoved:false}};
+  });
   const script=guest&&m.peds.entity(guest);
   let intact=true,opened=false;
   const approach:number[]=[];
@@ -101,18 +108,33 @@ test(occupied?'CJ blocks turnover on his 570 while a scripted passenger keeps a 
     f.occupiedTrain===cars[0]&&w.vehicleDriver(handles[0])===1&&!g.sim.playerCollider.isEnabled();
    for(const [i,t] of cars.entries()){
     const s=t.turnover,a=s?.current?.actor,h=traces[i];
+    const y=h.active[13];
+    h.door.oppositeMoved||=h.other[13]!==h.original;
     const id=[s?.phase,s?.remaining,s?.assigned,s?.target,s?.current?.kind,a?.trainBoarding?.phase,w.vehiclePassengerCount(handles[i])].join('/');
     if(h.states.at(-1)!==id)h.states.push(id);
     if(s?.current?.kind==='alight'&&a?.rider){
      h.out.add(a);
      const view=g.occupants().views.get('script:'+t.body.handle+':'+a.seat)?.view;
-     if(view?.root.visible&&view.inVehiclePose)h.clips.add(view.snapshot().vehicleClip);
+     if(view?.root.visible&&view.inVehiclePose){
+      const clip=view.snapshot().vehicleClip;
+      h.clips.add(clip);
+      if(clip?.startsWith('coach_out')){
+       h.door.sliding||=y>.25&&y<1.25;
+       h.door.exitY=Math.max(h.door.exitY,y);
+      }
+      if(clip?.startsWith('car_close_'))h.door.closed||=y===.25;
+     }
     }
     for(const p of crowd.people)if(p.lastVehicle===t&&p.health>0&&!p.mission&&p.trainAlighter)h.released.add(p);
     if(s?.current?.kind==='board'&&a?.actor){
      h.incoming.add(a);
      const clip=a.view.snapshot().vehicleClip??a.view.reactionName;
-     if(clip&&a.view.root.visible)h.clips.add(clip);
+     if(clip&&a.view.root.visible){
+      h.clips.add(clip);
+      // Group 21 skips both door animations on entry, applying their
+      // end positions immediately around the full COACH_in clip.
+      if(clip.startsWith('coach_in'))h.door.entryOpen&&=y===1.25;
+     }
     }
    }
    await frame();
@@ -126,6 +148,7 @@ test(occupied?'CJ blocks turnover on his 570 while a scripted passenger keeps a 
    const count=w.vehiclePassengerCount(car),lookup=()=>head.clockwise?w.pedInPassengerSeat(car,0):w.vehicleDriver(car),id=lookup();
    return {states:h.states,open:t.carriage.passengersCanEnterAndLeave,phase:s?.phase,target:s?.target,assigned:s?.assigned,
     alight:[...h.out].map(model),released:out.map(model),incoming:incoming.map(p=>walkers.indexOf(p)),clips:[...h.clips],
+    door:{...h.door,finalY:h.active[13]},
     alightersReused:out.some(p=>h.incoming.has(p)),presentOnFoot:incoming.filter(p=>crowd.people.includes(p)).length,
     count,after:w.vehiclePassengerCount(car),free:w.vehiclePassengerSeatIsFree(car,0),heads:seats.filter((p:any)=>p.head).length,
     borrowed:id>1&&lookup()===id&&w.pedVehicle(id)===car&&m.peds.entity(id)===target?.rider,
@@ -151,7 +174,9 @@ test(occupied?'CJ blocks turnover on his 570 while a scripted passenger keeps a 
   expect(c.incoming).toHaveLength(2);expect(c.incoming).not.toContain(-1);
   riders.push(...c.incoming);
   expect(c.clips).toContain(clockwise?'coach_outr':'coach_outl');
+  expect(c.clips).toContain(clockwise?'car_close_rhs':'car_close_lhs');
   expect(c.clips).toContain(clockwise?'coach_inr':'coach_inl');
+  expect(c.door).toEqual({sliding:true,exitY:1.25,closed:true,entryOpen:true,oppositeMoved:false,finalY:.25});
   const count=occupied?2:clockwise?1:0;
   expect(c).toMatchObject({phase:4,assigned:2,target:2,alightersReused:false,presentOnFoot:0,borrowed:true,
    count,after:count,free:!clockwise,heads:occupied?2:1,lastRider:true,open:false});

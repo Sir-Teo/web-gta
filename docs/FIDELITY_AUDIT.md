@@ -9099,8 +9099,14 @@ Each is now answered:
   exit as CJ slides across. The [replacement tests](../tests/browser/train-script-driver.spec.ts)
   check that a script-assigned driver retains his identity on foot and respects drag protection.
   [Cab timing](../tests/train-cab-entry.test.ts) uses the handling group and the packaged TRUCK clips.
-- Remaining gaps include the 570 coach panels and CJ’s coach boarding animation, full pedestrian
-  routing, interrupted door animations on slopes and the special prop branches of `TrainHitStuff`.
+- **Streak coach panels and standing exits.** [Keyboard and touch trips](../tests/browser/train-passenger.spec.ts)
+  check the climb, shuffle, step down and outside close. Each 570 door slides along local Y from
+  0.25 to 1.25. The [platform tests](../tests/browser/train-turnover.spec.ts) cover both doors and
+  [passenger removal](../tests/train-boarding.test.ts) during entry. On a 537 or 538, the
+  [normal exit](../tests/train-engine-step-out.test.ts) returns control to the timetable while
+  CJ still occupies the driver slot. The slot clears when the exit finishes.
+- Remaining gaps include full pedestrian routing, interrupted exits on slopes and the special prop
+  branches of `TrainHitStuff`.
 - **Slowdown evidence:** The pinned [GameLogic27 crossing comparison](https://github.com/pedrokilo/ReSA/tree/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/reversing/GameLogic27)
   reports 1,024 matching retail/candidate pairs for the crossing lookup. The separate
   [TrainWave3 comparison](https://github.com/pedrokilo/ReSA/tree/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/reversing/TrainWave3)

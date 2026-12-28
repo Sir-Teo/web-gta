@@ -154,6 +154,12 @@ test.each([true,false])('the Streak coach can be boarded from the platform and f
  c.stoppedAtStation=c.passengersCanEnterAndLeave=true;
  expect(fleet.trainForEntry()?.modelId).toBe(570);
  expect(fleet.trainForEntry(engine)).toBeUndefined();
+ // An ambient rider can give CJ the seat until a mission claims it.
+ fleet.trainDriverPending=t=>t===coach;
+ expect(fleet.trainForEntry(coach)).toBeUndefined();
+ expect(fleet.boardTrain(coach)).toBe(false);
+ expect(sim.playerCollider.isEnabled()).toBe(true);
+ fleet.trainDriverPending=undefined;
  coach.locked=true;
  expect(fleet.trainForEntry()).toBeUndefined();
  coach.locked=false;

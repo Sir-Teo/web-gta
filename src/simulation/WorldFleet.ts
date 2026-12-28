@@ -44,7 +44,7 @@ import {ScmCarGenerators} from '../engine/ScmCarGenerators';
 import type {GeneratorTiming,WorldCarGenerator} from '../assets/worldCarGenerators';
 import {PLAYER_ENTER_SPEED_LIMIT} from '../vehicle/entry';
 import type {TrainPassengerHost} from './nativeTrainPassengers';
-import {TrainCabEntry} from './nativeTrainCab';
+import {TrainCabEntry,TrainCabExit} from './nativeTrainCab';
 import {WorldTrain,trainCarriageModel} from './WorldTrain';
 import type {ScriptVehiclePlacement} from './ScmVehiclePool';
 import {TRAIN_TYPES,TRAIN_TRACK_FILES,readTrainTrack,stationDistances,type TrainTrack} from './nativeTrainTracks';
@@ -1878,8 +1878,9 @@ export class WorldFleet {
  private async loadTrainAssets(layout:readonly number[]){
   const catalog=await this.catalogReady;
   const models=new Map(await Promise.all([...new Set(layout)].map(async id=>[id,await catalog.load(id)] as const)));
-  const group=(models.get(537)??models.get(538))?.animGroup;
-  if(group&&this.trainClips)await this.trainClips.load(group).catch(error=>this.failures.set('train-entry',String(error)));
+  const clips=this.trainClips;
+  if(clips)await Promise.all([(models.get(537)??models.get(538))?.animGroup,models.get(570)?.animGroup]
+   .map(group=>group&&clips.load(group).catch(error=>this.failures.set('train-entry',String(error)))));
   return {catalog,models};
  }
  private installTrainCarriage(c:NativeTrainCarriage,track:TrainTrack,{catalog,models}:Awaited<ReturnType<WorldFleet['loadTrainAssets']>>,reservation?:VehicleReservation,colours?:readonly number[]){
@@ -2046,6 +2047,7 @@ export class WorldFleet {
    const move=entry.approach(dt,this.sim.player,input);
    if(!move){this.cancelTrainEntry();return;}
    if(entry.pinned){
+    if(train.passengerCoach)train.turnover.clear('player');
     this.sim.setCrouched(false);this.sim.seatPlayer(train.body);
     this.sim.player.speed=this.sim.player.moveBlend=0;
    }
@@ -2076,7 +2078,7 @@ export class WorldFleet {
     if(shown&&shown!==t||t.disposed||!c.isFront&&!t.passengerCoach||c.notOnARailRoad||c.trackId!==0||
        t.locked||t.frozen||t.wrecked||t.onFire||t.health<=0||t.recordingSlot>=0||!t.body.isEnabled())continue;
     if(c.up[2]<=.3||Math.abs(p.y-(c.position[2]+c.model.boxMinZ))>=2)continue;
-    if(t.engineDriver&&!t.engineDriver.canDisplace()||!t.passengerCoach&&this.trainDriverPending?.(t))continue;
+    if(t.engineDriver&&!t.engineDriver.canDisplace()||this.trainDriverPending?.(t))continue;
     // EnterCar 635710–734 takes XY move speed, independent of vertical travel or rail sign.
     if(c.planarSpeed>Math.fround(PLAYER_ENTER_SPEED_LIMIT))continue;
     const dx=p.x-c.position[0],dy=-p.z-c.position[1];
@@ -2090,7 +2092,7 @@ export class WorldFleet {
  }
  boardTrain(train=this.trainForEntry(),warp=false){
   if(this.occupiedTrain||!train||train.disposed||!train.carriage.isFront&&!train.passengerCoach||train.carriage.notOnARailRoad||!this.trains.has(train))return false;
-  if(!warp&&!train.passengerCoach&&this.trainDriverPending?.(train))return false;
+  if(!warp&&this.trainDriverPending?.(train))return false;
   if(train.engineDriver){
    if(!warp&&!train.engineDriver.canDisplace())return false;
    // A right-hand entry finishes the shuffle before the old driver's
@@ -2111,9 +2113,63 @@ export class WorldFleet {
   p.moveBlend=0;p.speed=p.verticalSpeed=0;p.jumpMomentum={x:0,z:0};
   this.sim.playerBody.setTranslation(t,true);this.sim.playerBody.setNextKinematicTranslation(t);
  }
+ private trainExitClear(train:WorldTrain,p:{x:number;y:number;z:number}){
+  return !this.sim.world.intersectionWithShape({...p,y:p.y+.95},{x:0,y:0,z:0,w:1},
+   new RAPIER.Capsule(.6,.3),RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,train.body);
+ }
+ trainExitLanding(t:WorldTrain,exit?:TrainCabExit){
+  // The timetable can move a cab past a platform edge during the exit.
+  // Recheck the current doorway at release, then look immediately beside
+  // it on the same side. Prefer supported ground over a missing ray.
+  const origin=exit?.doorPoint()??t.coachDoorLocal(),side=origin.x<0?-1:1;
+  const {foot,supported}=t.doorSurface(this.sim.world,origin);
+  // An alighter can materialize while CJ is approaching or already
+  // climbing through this door. Keep the walker off that shared point.
+  const player=this.sim.player.position;
+  const clear=(p:typeof foot)=>(exit||Math.hypot(p.x-player.x,p.z-player.z)>.85)&&this.trainExitClear(t,p);
+  const reserved=!exit&&t.cabEntry?.side===(side<0?'left':'right');
+  if(!reserved&&supported&&clear(foot))return foot;
+  for(const step of exit?[.65,1.3]:[1,1.6]){
+   for(const [out,along] of [[0,-step],[0,step],[step,0],[step,-step],[step,step]]){
+    const q=t.doorSurface(this.sim.world,{...origin,x:origin.x+side*out,y:origin.y+along});
+    if(q.supported&&clear(q.foot)&&(!supported||Math.abs(q.foot.y-foot.y)<.5))return q.foot;
+   }
+  }
+  return clear(foot)?foot:t.exitFoot(this.sim.world,side);
+ }
+ beginTrainExit(rightBlocked:boolean){
+  const t=this.occupiedTrain;
+  if(!t||t.cabExit||t.jumpSeconds!==undefined)return;
+  if(this.entryTrain===t)this.cancelTrainEntry();
+  if(!t.carriage.notOnARailRoad&&this.trainClips){
+   // ComputeTargetDoorToExit tests driver door 10 first, then 8.
+   for(const side of ['left','right'] as const){
+    if(side==='right'&&rightBlocked)break;
+    const exit=TrainCabExit.create(t,this.trainClips,side);
+    if(!exit)break;
+    const p=t.doorFoot(this.sim.world,exit.doorPoint());
+    if(!this.trainExitClear(t,p))continue;
+    exit.setGround(p.y);
+    t.cabExit=exit;
+    return exit;
+   }
+  }
+  this.leaveTrain();
+ }
+ stepTrainExit(dt:number,skipClose:boolean){
+  const t=this.occupiedTrain,exit=t?.cabExit;
+  if(!t||!exit)return;
+  if(t.carriage.notOnARailRoad||this.sim.player.health<=0){
+   exit.cancel();t.cabExit=undefined;return;
+  }
+  if(exit.advance(dt,skipClose)){
+   t.cabExit=undefined;this.leaveTrain(this.trainExitLanding(t,exit));
+  }
+ }
  leaveTrain(at?:{x:number;y:number;z:number}){
   const train=this.occupiedTrain;if(!train)return;
   if(this.entryTrain===train)this.cancelTrainEntry();
+  train.cabExit?.cancel();train.cabExit=undefined;
   const foot=at??train.exitFoot(this.sim.world);
   this.occupiedTrain=undefined;train.occupied=false;train.jumpSeconds=undefined;
   this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);
@@ -2142,8 +2198,11 @@ export class WorldFleet {
      c.position=pose.position;c.right=pose.right;c.forward=pose.forward;c.up=pose.up;
      c.moveSpeed=[v.x/50,-v.z/50,v.y/50];c.turnSpeed=train.body.angvel().y/50;continue;
     }
+    // PrepareVehicleForPedExit (63a6d8) returns train control to the
+    // timetable at 813. Its CJ driver pointer remains until 816.
+    const driving=train.occupied&&c.isFront&&!train.cabExit;
     const derailing=!train.frozen&&c.processControl(tracks,timeStep,nowMs,cityUnlocked,this.stationDist,lighting,
-     train.occupied&&c.isFront?controls:undefined,train.occupied&&c.isFront?()=>this.trainInTunnel(train.carriage):undefined);
+     driving?controls:undefined,driving?()=>this.trainInTunnel(train.carriage):undefined);
     if(derailing){
      for(let car:NativeTrainCarriage|undefined=c;car;car=car.next)this.trainOf.get(car)?.derail();
      break;
