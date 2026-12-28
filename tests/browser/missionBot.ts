@@ -1686,11 +1686,18 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
     return {action:'drive out of the burglary driveway'};
    }
    mem.burglaryDriveway=vehicle;
-   const bay={x:2741.241,y:-2011.274,z:13.587},apron={x:bay.x,y:-1995,z:bay.z};
-   if(distance(bay)>35)mem.burglaryLineup=undefined;
-   if(mem.burglaryLineup!==vehicle&&distance(apron)>2){
-    glide(apron,2,false,true,undefined,{cruise:distance(apron)>40?22:8});
+   // Turn before reaching the centreline so the long van straightens out
+   // ahead of the 4.1 m opening, whichever direction it came down the street.
+   const bay={x:2741.241,y:-2011.274,z:13.587},apron={...bay,y:-1990},entrance={...bay,y:-2003};
+   if(distance(bay)>35){mem.burglaryTurn=undefined;mem.burglaryLineup=undefined;}
+   if(mem.burglaryTurn!==vehicle&&distance(apron)>10){
+    glide(apron,10,false,true,undefined,{cruise:distance(apron)>40?22:5});
     return {action:'line up with the burglary lockup'};
+   }
+   mem.burglaryTurn=vehicle;
+   if(mem.burglaryLineup!==vehicle&&distance(entrance)>4.5){
+    glide(entrance,4.5,false,true,'direct',{cruise:5});
+    return {action:'turn into the burglary lockup'};
    }
    mem.burglaryLineup=vehicle;
    glide(bay,1,false,true,'direct',{cruise:5});
