@@ -23,6 +23,14 @@ The Android 2.11.311 project agrees with the packaged desktop data except for tw
 
 The [project](../../tests/fx-project.test.ts), [system](../../tests/native-fx.test.ts), [hydrant](../../tests/native-hydrant-fx.test.ts) and [audio](../../tests/native-hydrant-audio.test.ts) checks cover these behaviours. The Android reference is static code and data, without a device capture.
 
+## Motorcycle and quad fires
+
+At `0x6b8e24–0x6b8eac`, a motorcycle below 250 health attaches `fire_bike` to the model's engine dummy. A quad uses the automobile branch and `fire_car`, including the vehicle velocity. Pedal cycles skip both. Between 250 inclusive and 650 exclusive, a motorbike can show engine smoke. Drowning suppresses the smoke. Shallow water alone leaves it visible.
+
+The burn timer still advances on a sleeping motorcycle. It adds whole milliseconds per game frame and triggers a single explosion after passing 5,000 ms. Frozen vehicles and direct playback retain their previous holds. Each new flame posts the vehicle warning once. A scripted rider on a motorcycle or quad already at zero health can be thrown off without taking damage from that warning. The direction-zero launch keeps the actor's prior velocity. For seated script actors the host assumes zero independent velocity, while the player keeps the vehicle velocity.
+
+The [burn timer and launch tests](../../tests/bike-burn.test.ts) cover those boundaries. The [vehicle effects tests](../../tests/vehicle-fire-fx.test.ts) and [browser audio check](../../tests/browser/native-vehicle-fire-audio.spec.ts) verify attachments, sound ownership and cleanup.
+
 ## Reconstructed (not reversed upstream)
 
 These addresses are still `plugin::Call` in gta-reversed; the browser behaviour is a documented reconstruction that feeds the native blueprints:

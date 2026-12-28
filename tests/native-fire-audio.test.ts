@@ -29,7 +29,8 @@ test('burning fires start the crackle pair at the EVENTVOL fire volume',{timeout
  expect(crackle).toHaveLength(1);expect(low).toHaveLength(1);
  expect(crackle[0].volume).toBe(-4);
  expect(low[0].clientVariable).toBe(-1);
- expect(low[0].speed).toBeCloseTo(.6,10);
+ expect(crackle[0].speed).toBe(Math.fround(1.08));
+ expect(low[0].speed).toBeCloseTo(.648,6);
  // The low loop ramps +2 dB per frame toward its ceiling, then fades.
  for(let i=0;i<12;i++){fireFrame(fire)(e);await flush();}
  expect(low[0].event).toBe(2);

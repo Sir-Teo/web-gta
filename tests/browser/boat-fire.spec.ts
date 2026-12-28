@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {writeFileSync} from 'node:fs';
 import type {WorldBoat as Boat} from '../../src/simulation/WorldBoat';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stageGroveStreet} from './freeRoam';
 
 test('native boat fire uses PC model offsets and survives partial repairs until the boat recovery boundary',async({page})=>{
  test.setTimeout(180000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/models.html');
@@ -38,18 +38,25 @@ test('native boat fire uses PC model offsets and survives partial repairs until 
  expect(result.geometries).toBe(0);expect(result.children).toBe(0);expect(errors).toEqual([]);
 });
 
-test('a burning boat warns nearby pedestrians through the live game loop',async({page})=>{
+const bikes=[['motorcycle',522],['quad',471]] as const;
+for(const [kind,model] of [['boat',452],...bikes] as const)test(`a burning ${kind} warns nearby pedestrians through the live game loop`,async({page})=>{
   test.setTimeout(120000);
   await page.goto('/');
   await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
   await endStoryMission(page);
   await expect.poll(()=>page.evaluate(()=>!!(window as any).__game.pedestrians()?.catalog)).toBe(true);
-  const staged=await page.evaluate(async()=>{
+  const staged=await page.evaluate(async model=>{
    const g=(window as any).__game,crowd=g.pedestrians(),fleet=g.fleet(),x=2480,z=1668,y=g.groundAt(x,z,40);
    g.placePlayer(x+8,y+.1,z);
-   const boat=await fleet.spawnBoat(452,2600,2601,0);
-   if(!boat)throw new Error('Could not spawn the boat');
-   boat.frozen=true;boat.body.setTranslation({x,y:y+1,z},true);
+   const vehicle=model===452?await fleet.spawnBoat(model,2600,2601,0):await fleet.spawnBike(model,x,z,0,y+1);
+   if(!vehicle)throw new Error('Could not spawn the burning vehicle');
+   if(model===452){vehicle.frozen=true;vehicle.body.setTranslation({x,y:y+1,z},true);}
+   else{
+    const camera=g.missionForProfiling().runtime.game.camera;
+    camera.setCamPositionForFixedMode({x:x+6,y:-z-2,z:y+2},{x:0,y:0,z:0});
+    camera.takeControlNoEntity({x,y:-z,z:y+1},2,2);
+   }
+   // Keep a different last vehicle to distinguish the source of SmartFleeEntity.
    const car=await fleet.spawnTrafficCar(492,{x:x+8,y,z:z+6},0);
    if(!car)throw new Error('Could not spawn the retained vehicle');
    car.driverOut=true;
@@ -60,30 +67,35 @@ test('a burning boat warns nearby pedestrians through the live game loop',async(
    crowd.releaseCrew(unit);
    ped.decisionMaker=0;
    const start={...ped.actor.player.position};
-   g.__boatFireWitness={boat,car,ped,start};boat.health=249;
+   g.__boatFireWitness={vehicle,car,ped,start};vehicle.health=249;
    return id;
-  });
+  },model);
   await expect.poll(()=>page.evaluate(()=>{
-   const {car,ped,start}=(window as any).__game.__boatFireWitness;
-   const at=ped.actor.player.position,origin=ped.fleePlayer?.tracked?.origin,source=car.body.translation();
+   const {vehicle,ped,start}=(window as any).__game.__boatFireWitness;
+   const at=ped.actor.player.position,origin=ped.fleePlayer?.tracked?.origin,source=vehicle.body.translation();
    return {id:ped.id,warning:ped.event?.type===79,safe:ped.fleePlayer?.safe,
-    retainedCar:!!origin&&Math.hypot(origin.x-source.x,origin.y-source.y,origin.z-source.z)<1,
+    burningVehicle:!!origin&&Math.hypot(origin.x-source.x,origin.y-source.y,origin.z-source.z)<1,
     moved:Math.hypot(at.x-start.x,at.z-start.z)>2};
-  }),{timeout:10000}).toEqual({id:staged,warning:true,safe:15,retainedCar:true,moved:true});
+  }),{timeout:10000}).toEqual({id:staged,warning:true,safe:15,burningVehicle:true,moved:true});
 });
-for(const [kind,model] of [['boat',452],['car',412]] as const)test(`a scripted ${kind} driver flees while a seated group follower stays aboard`,async({page})=>{
+for(const [kind,model] of [['boat',452],['car',412],...bikes] as const)test(`a scripted ${kind} driver flees while a seated group follower stays aboard`,async({page})=>{
  test.setTimeout(120000);
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
  await endStoryMission(page);
  const vehicle=await page.evaluate(model=>{
   const g=(window as any).__game,w=g.missionForProfiling().runtime.world,p=w.pedPosition(1);
+  if(model===522||model===471){
+   const camera=g.missionForProfiling().runtime.game.camera;
+   camera.setCamPositionForFixedMode({x:p.x+18,y:p.y-2,z:p.z+2},{x:0,y:0,z:0});
+   camera.takeControlNoEntity({x:p.x+12,y:p.y,z:p.z},2,2);
+  }
   return w.createCar(model,p.x+12,p.y,p.z);
  },model);
  await page.waitForFunction(id=>!!(window as any).__game.missionForProfiling().vehicles.entity(id),vehicle);
  const handles=await page.evaluate(vehicle=>{
   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,car=m.vehicles.entity(vehicle);
-  g.__scriptFireVehicle=car;if(car.exitFoot)car.frozen=true;
+  g.__scriptFireVehicle=car;if(car.modelId===452)car.frozen=true;
   const driver=w.createCharInsideCar(vehicle,8,'FAM1','driver');
   const follower=w.createCharInsideCar(vehicle,8,'FAM2',0);
   return {vehicle,driver,follower};
@@ -95,7 +107,7 @@ for(const [kind,model] of [['boat',452],['car',412]] as const)test(`a scripted $
  await page.evaluate(({driver,follower})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),a=m.adapterRef,car=g.__scriptFireVehicle;
   const group=a.createGroup(0);a.setGroupLeader(group,driver);a.setGroupMember(group,follower);
-  if(car.exitFoot&&!car.exitFoot())throw new Error('The staged boat needs an unobstructed shore exit');
+  if(car.modelId===452&&!car.exitFoot())throw new Error('The staged boat needs an unobstructed shore exit');
   car.health=249;
  },handles);
  await expect.poll(()=>page.evaluate(({driver,follower,vehicle})=>{
@@ -105,4 +117,42 @@ for(const [kind,model] of [['boat',452],['car',412]] as const)test(`a scripted $
    moved:!!start&&Math.hypot(at.x-start.x,at.z-start.z)>2,
    followerStillSeated:m.peds.rideOf(follower)?.vehicle===vehicle};
  },handles),{timeout:10000}).toEqual({driverOut:true,driverFleeing:true,moved:true,followerStillSeated:true});
+});
+
+for(const [kind,model] of bikes)test(`a zero-health ${kind} knocks off its scripted rider alive before the explosion`,async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);await stageGroveStreet(page);
+ const result=await page.evaluate(async model=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,cam=m.runtime.game.camera;
+  cam.setCamPositionForFixedMode({x:2507,y:-1682,z:15},{x:0,y:0,z:0});
+  cam.takeControlNoEntity({x:2501,y:-1680,z:13},2,2);
+  const id=m.vehicles.create(model,{x:2501,y:-1680,z:-100},0);
+  await m.vehicles.whenSettled(id);
+  const bike=m.vehicles.entity(id),driver=m.peds.createInCar(8,'FAM1',id,'driver');
+  const ready=g.gameTimeMs()+8000;
+  while(!bike.body.isEnabled()||!bike.canStepOut()||!m.peds.entity(driver)?.rider){
+   if(g.gameTimeMs()>ready)throw Error('Bike and driver did not settle');
+   await new Promise(requestAnimationFrame);
+  }
+  // Trigger only the fire event. Holding the bike prevents its explosion timer advancing.
+  w.freezeVehiclePosition(id,true);
+  w.setPedHealth(driver,81);
+  const r=m.peds.entity(driver);
+  const before={seated:w.vehicleDriver(id)===driver,health:r.health,invulnerable:r.invulnerable,
+   protected:!!r.bulletProofVest||Object.values(r.proofs??{}).some(Boolean)};
+  w.setVehicleHealth(id,0);
+  const start=g.gameTimeMs();
+  while(g.gameTimeMs()-start<2500){
+   await new Promise(requestAnimationFrame);
+   const p=m.peds.entity(driver);
+   if(p?.down>0||p?.health===0)break;
+  }
+  const p=m.peds.entity(driver);
+  return {before,health:p?.health,seated:!!m.peds.rideOf(driver),down:p?.down>0,source:p?.lastVehicle===bike,
+   burning:bike.onFire,wrecked:bike.wrecked,blast:!!bike.pendingExplosion,damage:p?.lastWeaponDamage===54};
+ },model);
+ expect(result).toEqual({before:{seated:true,health:81,invulnerable:false,protected:false},health:81,seated:false,down:true,
+  source:true,burning:true,wrecked:false,blast:false,damage:false});
 });

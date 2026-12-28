@@ -3130,7 +3130,8 @@ async function boot() {
    const decision=mission?.decisionMaker(slot)??pedestrians?.defaultDecisionMaker(slot);
    return makeDecision(decision,EVENT.vehicleOnFire,RELATIONSHIP.neutral,true,Math.random);
   };
-  const evacuateScriptOccupants=(car:WorldBoat|ScriptCar)=>{
+  type IgnitedVehicle=WorldBoat|ScriptCar|EntryBike;
+  const evacuateScriptOccupants=(car:IgnitedVehicle)=>{
    const owner=mission,crowd=pedestrians;
    if(!crowd)return;
    for(const {rider,ride,handle} of seatedOccupants(car)){
@@ -3141,6 +3142,7 @@ async function boot() {
     if(response===TASK.none)continue;
     recordRiderVehicleEvent(rider,EVENT.vehicleOnFire);
     if(car.wrecked||car.health<=0){
+     if(isScriptBike(car)){car.knockOffBurningRider(rider.seat==='driver'?'driver':0);continue;}
      rider.health=0;
      prepareScriptRiderDeath(rider,true);
      continue;
@@ -3158,8 +3160,8 @@ async function boot() {
      ped.lastVehicle=car;
      crowd.startVehicleFireFlee(ped,car);
     };
+    if(ride.seat==='driver'&&isScriptDrivable(car))scriptCars.clear(car);
     if(isScriptCar(car)){
-     if(ride.seat==='driver')scriptCars.clear(car);
      const stillSeated=()=>owner.peds.rideOf(handle)===ride&&owner.peds.entity(handle)===rider&&rider.health>0;
      if(animateScriptOccupantExit(car,rider,ride.seat,stillSeated,flee))continue;
      if(ride.seat==='driver'){car.restoreDriverStatus();car.driverOut=true;}
@@ -3888,9 +3890,10 @@ async function boot() {
     (typeof object.model==='number'?object.model:scriptObjectViews?.modelId(object.model))!==345;
   };
   const wadeWalkers:WadeWalker[]=[];
-  let ignitionEvents:(WorldBoat|ScriptCar)[]=[];
-  const queueVehicleIgnition=(vehicle:WorldBoat|ScriptCar)=>{ignitionEvents.push(vehicle);};
+  let ignitionEvents:IgnitedVehicle[]=[];
+  const queueVehicleIgnition=(vehicle:IgnitedVehicle)=>{ignitionEvents.push(vehicle);};
   worldFx.onBoatIgnition=queueVehicleIgnition;
+  worldFx.onBikeIgnition=queueVehicleIgnition;
   const deliverVehicleIgnitions=()=>{
    if(!ignitionEvents.length)return;
    const events=ignitionEvents;ignitionEvents=[];
@@ -9123,7 +9126,7 @@ async function boot() {
         if(pedestrians)pedestrians.walkers(wadeWalkers,1);
         else wadeWalkers.length=1;
       }else wadeWalkers.length=0;
-      worldFx.step(simulatedSeconds,fleet?.cars??[],weapons.hazards,fleet?.planes??[],wadeWalkers,fleet?.boats??[]);
+      worldFx.step(simulatedSeconds,fleet?.cars??[],weapons.hazards,fleet?.planes??[],wadeWalkers,fleet?.boats??[],fleet?.bikes??[]);
     }
     frameProfile.between+=performance.now()-tBetween;const tRender=performance.now();
     // Held by an overlay, the start screen or a blocking load, the world does not move: it is drawn a few times, then again
@@ -9261,10 +9264,6 @@ async function boot() {
       for(const car of cars)if(car.splashReport){const p=car.car.body.translation(),[x,y,z]=car.splashReport;engine?.vehicleWaterSplash(car,{x:p.x,y:-p.z,z:p.y},{x,y,z});car.splashReport=undefined;}
       for(const boat of fleet?.boats??[])if(boat.splashReport){const p=boat.body.translation(),[x,y,z]=boat.splashReport;engine?.vehicleWaterSplash(boat,{x:p.x,y:-p.z,z:p.y},{x,y,z});boat.splashReport=undefined;}
       for(const boat of fleet?.boats??[])if(boat.waveVolume>0){const p=boat.body.translation();engine?.collisions.reportBoatWaveHit(boat,{x:p.x,y:-p.z,z:p.y},boat.waveVolume);}
-      // CAEFireAudioEntity per burning car and flame hazard.
-      const fires:{key:object;at:{x:number;y:number;z:number}}[]=[];
-      for(const car of cars)if(car.onFire){const p=car.car.body.translation();fires.push({key:car,at:{x:p.x,y:-p.z,z:p.y}});}
-      for(const fire of weapons.fires.active)fires.push({key:fire,at:{...fire.position}});
       const audioCamera=nativeAudioCamera(render.camera,sim.player.position,render.scoped);
       const cityLin=rideVelocity;
       return {camera:audioCamera,
@@ -9273,7 +9272,7 @@ async function boot() {
           city:{camPos:audioCamera.position,camRight:audioCamera.right,camForward:audioCamera.forward,playerPos:{x:sim.player.position.x,y:-sim.player.position.z,z:sim.player.position.y},inVehicle:!!ride,moveSpeed:cityLin?{x:cityLin.x/50,y:-cityLin.z/50,z:cityLin.y/50}:{x:0,y:0,z:0},
             los:cityLos}}:undefined,
         ambient:weatherStarted?{region:nativeWeatherRegion(render.camera.position.x,-render.camera.position.z),camera:{x:render.camera.position.x,y:-render.camera.position.z,z:render.camera.position.y},player:{x:sim.player.position.x,y:-sim.player.position.z,z:sim.player.position.y},foggynessSF:weather.foggynessSF}:undefined,
-        fires:fires.map(f=>[f.key,f.at] as const),hydrants:worldFx.hydrantAudio(),
+        fires:worldFx.fireAudio(),hydrants:worldFx.hydrantAudio(),
         widescreen:!!mission?.runtime.game.widescreenOn,
         // The radio's: CClock's date and hour, a mission line playing (it ducks the radio) and the riots where CJ is.
         clock:{days:mission?.runtime.game.clock.days??1,month:mission?.runtime.game.clock.month??1,hours:Math.floor(sim.timeMinutes/60)%24},
@@ -11232,7 +11231,7 @@ async function boot() {
               const exit=new BikeMount(sim,bikeMount.clips);
               if(!exit.jackedScripted(bike,opener,{
                rear,secondFall,stillSeated:()=>rider.health>0&&!rider.gone&&riderAt(bike,seat)===rider,
-               release:clip=>WorldBike.onScriptRiderKnockedOff?.(bike,seat,clip,{...bike.body.linvel()},undefined,lieMs,secondFall),
+               release:clip=>WorldBike.onScriptRiderKnockedOff?.(bike,seat,clip,{...bike.body.linvel()},{kind:'jack',lieMs,secondFall}),
                finish(){
                 scriptBikeExits.delete(exit);
                 if(rider.bikeExit===exit){rider.bikeExit=undefined;rider.exitingSeat=false;}
@@ -11296,14 +11295,16 @@ async function boot() {
                 return true;
                }};
              };
-             WorldBike.onScriptRiderKnockedOff=(bike,seat,clip,velocity,fall,lieMs,secondFall)=>{
+             WorldBike.onScriptRiderKnockedOff=(bike,seat,clip,velocity,cause)=>{
               const trafficDriver=seat==='driver'&&bike.ambientRider;
               const m=mission,rider=trafficDriver?trafficRider(bike):scriptRiderInSeat(bike,seat);
               if(!rider||rider.health<=0)return;
-              if(fall)scriptRiderBikeFall(rider,bike,fall);
-              const release=lieMs===undefined?undefined:bike.jackedPosition(seat===0,secondFall);
-              if(lieMs!==undefined&&!release)return;
-              const jack=release&&lieMs!==undefined?{heading:release.heading,lieMs}:undefined;
+              if(cause&&'damage' in cause)scriptRiderBikeFall(rider,bike,cause);
+              const exit=cause&&'kind' in cause?cause:undefined;
+              const release=exit?.kind==='jack'?bike.jackedPosition(seat===0,exit.secondFall):undefined;
+              if(exit?.kind==='jack'&&!release)return;
+              const jack=exit?.kind==='ignition'?{heading:bike.heading(),lieMs:0}
+               :release&&exit?.kind==='jack'?{heading:release.heading,lieMs:exit.lieMs}:undefined;
               if(trafficDriver){
                const foot=release?.foot??bike.knockOffSpot();
                if(foot){

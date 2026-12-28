@@ -14,7 +14,7 @@ The [script scan](../port/CENSUS.md) initially queued 36 commands, eight with re
 | CharacterCommands.cpp, PedAttractorManager.cpp | Map registration now includes scripted approaches. Arrival still requires the head to reach the effect. Native multi-user queues remain partial. |
 | TaskSimpleGangDriveBy.cpp, Vehicle.cpp | Non-instant weapons, health below one and forbidden handling groups or van seats terminate the car or bike task before a target lookup. |
 | TaskSimpleGetUp.cpp | The timing helper uses the float32 three-quarter comparison. The standing probe exempts quads alongside bikes. This pass does not model every IK or collision-ignore state. |
-| AEFireAudioEntity.cpp | Active layers track their owner after playback starts. The crackle can start while the low bank loads. The original pitch table and hydrant branches remain outside this implementation. |
+| AEFireAudioEntity.cpp | Active layers track their owner after playback starts. The crackle can start while the low bank loads. The [Android comparison](NATIVE_AUDIO.md) supplies the five pitch choices and the hydrant branches. |
 
 ## Paired simulation timings
 

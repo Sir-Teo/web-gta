@@ -164,7 +164,7 @@ for(const mode of ['escape','terminal','moving wreck','stopped wreck','wrecked w
  },driver),{timeout:15000}).toEqual({out:true,route:false,shooting:false,driverHealth:74,crew:[[62,0,79,15],[74,0,79,15]],event:79});
 });
 
-test('a traffic driver flees his burning car 15 units; on-foot bystanders without a vehicle stay',async({page})=>{
+test('a driver and a gang bystander flee the burning car while a civilian stays',async({page})=>{
  test.setTimeout(180000);await page.goto('/models.html');
  const result=await page.evaluate(async()=>{
   const [{WorldTraffic},{WorldFleet},{WorldPedestrians},{WantedSystem},{CarEntry},{VehicleAnimationLibrary},{Simulation},{loadWorldRoadMaterials},{THREE,RAPIER},{EVENT,RELATIONSHIP,makeDecision}]=await Promise.all(['/src/simulation/WorldTraffic.ts','/src/simulation/WorldFleet.ts','/src/simulation/WorldPedestrians.ts','/src/simulation/WantedSystem.ts','/src/simulation/CarEntry.ts','/src/assets/vehicleAnimations.ts','/src/simulation/Simulation.ts','/src/assets/worldRoadMaterials.ts','/tests/fixtures/native-render-dependencies.ts','/src/ped/nativeDecisionMaker.ts'].map(p=>import(/* @vite-ignore */ p)));
@@ -200,7 +200,9 @@ test('a traffic driver flees his burning car 15 units; on-foot bystanders withou
    car.onIgnition=(c:any)=>{fired.push(c.body.handle);const at=c.body.translation();firePoint={x:at.x,z:at.z};
     traffic.vehicleOnFire(c);
     const front=c.worldPoint({x:5,y:3,z:0}),rear=c.worldPoint({x:5,y:-3,z:0});stand(gangster,front.x,front.z);stand(civilian,rear.x,rear.z);stand(upstairs,front.x,front.z,at.y+12);
-    crowd.vehicleOnFire(at);immediate={gangFlee:gangster.flee,civFlee:civilian.flee,upstairsFlee:upstairs.flee,
+    crowd.vehicleOnFire(at,()=>c.disposed?undefined:c.body.translation());immediate={
+     previousRide:!!gangster.lastVehicle,burning:at,origin:gangster.fleePlayer?.tracked?.origin,safe:gangster.fleePlayer?.safe,
+     gangFlee:gangster.flee,civFlee:civilian.flee,upstairsFlee:upstairs.flee,
      gangEvent:gangster.highestEvent?.type??null,civEvent:civilian.highestEvent?.type??null,upstairsEvent:upstairs.highestEvent?.type??null};
     crowd.removeCollider(upstairs.collider.handle);
    };
@@ -217,10 +219,10 @@ test('a traffic driver flees his burning car 15 units; on-foot bystanders withou
    const dist=(p:any)=>Math.hypot(p.actor.player.position.x-firePoint.x,p.actor.player.position.z-firePoint.z);
    const start={driver:driver?dist(driver):null,flee:driver?.flee??null,safe:driver?.fleePlayer?.safe??null,civFlee:civilian.flee};
    const travelled=(p:any)=>{const from=p?.fleePlayer?.tracked?.start;return ()=>from?Math.hypot(p.actor.player.position.x-from.x,p.actor.player.position.z-from.z):null;};
-   const driverTravel=travelled(driver);
+   const driverTravel=travelled(driver),gangTravel=travelled(gangster);
    let driverFleeEnded=-1;
    for(let i=0;i<600;i++){tick();if(driver&&driver.flee<=0&&driverFleeEnded<0)driverFleeEnded=i;if(driverFleeEnded>=0&&gangster.flee<=0)break;}
-   const end={driver:driver?dist(driver):null,gangFlee:gangster.flee,civ:dist(civilian),driverFleeEnded,driverTravel:driverTravel()};
+   const end={driver:driver?dist(driver):null,gangFlee:gangster.flee,gangTravel:gangTravel(),civ:dist(civilian),driverFleeEnded,driverTravel:driverTravel()};
    const empty=await fleet.spawnTrafficCar(492,{...sim.player.position},0);
    if(!empty)throw new Error('Could not spawn the empty automobile');
    let emptyIgnitions=0;
@@ -241,8 +243,8 @@ test('a traffic driver flees his burning car 15 units; on-foot bystanders withou
    const afterDamage=gangster.highestEvent;
    gangster.event=undefined;gangster.retaliate=0;
    crowd.vehicleOnFire(at);
-   const trackedFormerCar=gangster.fleePlayer?.tracked?.origin;
-   return {before,frozenFire,during,start,end,immediate,interrupted,afterDamage,fired:fired.length,emptyFire,trackedFormerCar,formerCar,exitDistance,
+   const trackedBurningCar=gangster.fleePlayer?.tracked?.origin;
+   return {before,frozenFire,during,start,end,immediate,interrupted,afterDamage,fired:fired.length,emptyFire,trackedBurningCar,burning:at,exitDistance,
     formerCarDistance:Math.hypot(formerCar.x-at.x,formerCar.z-at.z)};
   }finally{entry.dispose?.();crowd.dispose();traffic.dispose();fleet.dispose();sim.dispose();}
  });
@@ -252,14 +254,15 @@ test('a traffic driver flees his burning car 15 units; on-foot bystanders withou
  expect(result.during.fired).toBe(1);expect(result.fired).toBe(1);expect(result.during.evicted).toBe(1);
  expect(result.emptyFire).toEqual([0,1,1,1,2]);
  expect(result.formerCarDistance).toBeGreaterThan(1);
- expect(result.trackedFormerCar).toEqual(result.formerCar);
+ expect(result.trackedBurningCar).toEqual(result.burning);
  expect(result.during.driverOut).toBe(true);expect(result.during.autopilot).toBe(false);
  expect(result.during.exitFrames).toBeGreaterThan(20);expect(result.during.exitClip?.toLowerCase()).toContain('getout');
  expect(result.during.speed).toBeLessThan(0.5);
- // The exit task supplies the burning car as its flee source; the on-foot tasks lack a vehicle reference.
+ // SmartFleeEntity tracks the same source even if the witness has never ridden.
  expect(result.start.driver).not.toBeNull();expect(result.exitDistance).toBeLessThan(6);
  expect(result.start.flee).toBeGreaterThan(100);expect(result.start.safe).toBe(15);
- expect(result.immediate.gangFlee).toBe(0);expect(result.immediate.civFlee).toBe(0);expect(result.start.civFlee).toBe(0);
+ expect(result.immediate).toMatchObject({previousRide:false,origin:result.immediate.burning,safe:15});
+ expect(result.immediate.gangFlee).toBeGreaterThan(100);expect(result.immediate.civFlee).toBe(0);expect(result.start.civFlee).toBe(0);
  expect(result.immediate.upstairsFlee).toBe(0);
  expect(result.immediate).toMatchObject({gangEvent:79,civEvent:null,upstairsEvent:null});
  expect(result.interrupted).toEqual({flee:0,active:9,recorded:{type:79,priority:54}});
@@ -267,6 +270,7 @@ test('a traffic driver flees his burning car 15 units; on-foot bystanders withou
  // The driver runs past 15 units and stops fleeing there.
  expect(result.end.driverFleeEnded).toBeGreaterThanOrEqual(0);expect(result.end.driver!).toBeGreaterThan(14);
  expect(result.end.gangFlee).toBe(0);
+ expect(result.end.gangTravel).toBeGreaterThan(15);
  expect(result.end.driverTravel!).toBeGreaterThan(15);
  expect(Math.abs(result.end.civ-6)).toBeLessThan(1);
 });

@@ -398,7 +398,7 @@ test('a corpse investigator holds the 3D approach point until it moves more than
 
 const fireDecision=(index:number)=>readDecisionMaker(readFileSync(new URL(`../public/play/world/files/data/decision/allowed/${DEFAULT_DECISION_MAKER_FILES[index]}`,import.meta.url),'utf8'));
 
-test('a burning car admits on-foot responses at the inclusive 3D range but does not supply the flee source',()=>{
+test('smart flee tracks the burning car at the inclusive 3D range with or without a previous ride',()=>{
  const {crowd}=population();
  const car={body:{translation:()=>({x:14,y:0,z:0})}};
  const ped=(x:number,y:number,decisionMaker=0)=>({
@@ -410,18 +410,28 @@ test('a burning car admits on-foot responses at the inclusive 3D range but does 
  crowd.catalog.decisionMakers=[0,1,2].map(fireDecision);
  crowd.damageRandom={next:()=>0};
  crowd.vehicleOnFire({x:0,y:0,z:0});
- for(const actor of [edge,cop])expect(actor).toMatchObject({fleePlayer:{safe:15,point:{x:14,z:0}}});
- expect([outside,upstairs,civilian,neverDrove,fighting].map(p=>p.flee)).toEqual([0,0,0,0,0]);
+ for(const actor of [edge,cop,neverDrove])expect(actor).toMatchObject({fleePlayer:{safe:15,point:{x:0,z:0}}});
+ expect([outside,upstairs,civilian,fighting].map(p=>p.flee)).toEqual([0,0,0,0]);
  expect(fighting.retaliate).toBe(1);
+});
+
+test('only the on-foot drive-flee fallback needs a previous ride, 60 units away',()=>{
+ const {crowd}=population();
+ const rider={health:100,flee:0,lastVehicle:{body:{translation:()=>({x:14,y:1,z:0})}},actor:{player:{position:{x:6,y:0,z:0}}}};
+ const neverDrove={...rider,lastVehicle:undefined},removed={...rider,lastVehicle:{...rider.lastVehicle,disposed:true}};
+ crowd.people=[rider,neverDrove,removed];crowd.decide=()=>TASK.carDriveMissionFleeScene;
+ crowd.vehicleOnFire({x:0,y:1,z:0});
+ expect(rider).toMatchObject({fleePlayer:{safe:60,point:{x:14,z:0}}});
+ expect([neverDrove.flee,removed.flee]).toEqual([0,0]);
 });
 
 test('a fire response retargets after more than one metre and requires leaving both origins',()=>{
  const {crowd}=population();
  let car:{x:number;y:number;z:number}|undefined={x:0,y:1,z:0};
- const ped={health:100,flee:0,decisionMaker:1,lastVehicle:{get disposed(){return !car;},body:{translation:()=>car}},
+ const ped={health:100,flee:0,decisionMaker:1,
   actor:{player:{position:{x:6,y:0,z:0}}}};
  crowd.people=[ped];crowd.catalog.decisionMakers=[undefined,fireDecision(1)];crowd.damageRandom={next:()=>0};
- crowd.vehicleOnFire({x:6,y:1,z:0});
+ crowd.vehicleOnFire({...car},()=>car);
  const step=(dt:number)=>{const flee=Reflect.get(ped,'fleePlayer');crowd.stepTrackedFlee(ped,flee,flee.tracked,dt);return flee.tracked.origin.x;};
  car.x=-.99;
  expect(step(1)).toBe(0);
@@ -435,7 +445,7 @@ test('a fire response retargets after more than one metre and requires leaving b
  ped.actor.player.position.x=21.01;
  step(.1);expect(ped.flee).toBe(0);
  ped.actor.player.position.x=6;
- crowd.vehicleOnFire({x:6,y:1,z:0});
+ crowd.vehicleOnFire({...car},()=>car);
  car=undefined;
  step(.1);expect(ped.flee).toBe(0);
 });

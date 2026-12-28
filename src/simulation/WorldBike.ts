@@ -122,6 +122,7 @@ const BANK_SUPPORT_Y=.35,TYRE_CONTACT_MARGIN=.002;
 const BICYCLE_AXLES=['front','rear'] as const;
 type WorldPoint={x:number;y:number;z:number};
 type RiderFall={damage:number;playerDriver:boolean};
+type RiderRelease=RiderFall|{kind:'jack';lieMs:number;secondFall:boolean}|{kind:'ignition'};
 export type BikeJackFall={heading:number;lieMs:number};
 export type MotorcycleEjection={foot:WorldPoint;clip:string;velocity:WorldPoint;jack?:BikeJackFall};
 type RoadMaterials=Pick<Awaited<ReturnType<typeof loadWorldRoadMaterials>>,'records'|'rows'>;
@@ -168,7 +169,7 @@ export class WorldBike extends DrivableVehicle {
  static onKnockedOff?:(clip:string,lieMs?:number)=>void;
  /** A protected pillion suppresses the crash event for both riders. */
  static scriptPassengerStaysOn?:(bike:WorldBike)=>boolean;
- static onScriptRiderKnockedOff?:(bike:WorldBike,seat:0|'driver',clip:string,velocity:WorldPoint,fall?:RiderFall,lieMs?:number,secondFall?:boolean)=>void;
+ static onScriptRiderKnockedOff?:(bike:WorldBike,seat:0|'driver',clip:string,velocity:WorldPoint,cause?:RiderRelease)=>void;
  private nativeBodyCache?:{mass:number;turnMass:number;boundsMin:{x:number;y:number;z:number};boundsMax:{x:number;y:number;z:number};
   sources:ReadonlyMap<number,import('./nativeCollision').NativeCollisionSource>};
  /** Handling mass and turn mass with the collision model's bounds (native units), as WorldCar gives them: the ped
@@ -861,6 +862,14 @@ export class WorldBike extends DrivableVehicle {
   // A playback without car AI owns the body (bDisableCollisionForce, a velocity-driven body here): the bike's own
   // pedals and balance would fight the recording's speeds.
   if(recorded){this.clearSuspensionContacts();return;}
+  // SkipPhysics still reaches the fire clock (CBike 6b714c/71f4, quad 6a804c).
+  // Keep burnTimer in seconds for the host, but count whole ms per game frame.
+  if(!this.onFire)this.burnTimer=0;
+  else if(gameFrameDue!==false){
+   const ms=Math.round(this.burnTimer*1000)+Math.trunc((gameFrameDue===undefined?dt:1/30)*1000);
+   this.burnTimer=ms/1000;
+   if(ms>5000)this.blowUp();
+  }
   if(this.skipPhysics(dt)){this.parkedBeforeStep=true;this.standLean(dt);return;}
   this.playerPedals=this.wrecked||input.disabled?undefined:input.pedals;
   this.throttle=this.wrecked||input.disabled?0:input.throttle;
@@ -889,7 +898,6 @@ export class WorldBike extends DrivableVehicle {
    this.hopRear=stepNativeBikeContactTimer(this.hopRear,!!tyres.rear,dt*50);
   }
   const hopCutsDrive=this.bunnyHop(dt,!!input.hop,input.disabled);
-  if(this.onFire){this.burnTimer+=dt;if(this.burnTimer>5)this.blowUp();}else this.burnTimer=0;
   const h=this.assets.handling.values,rotation=this.body.rotation(),v=this.body.linvel();
   // A jump-on keeps the unoccupied bike awake. Its rear wheel
   // still gets the abandoned BMX handbrake until it picks up speed.
@@ -2201,6 +2209,26 @@ export class WorldBike extends DrivableVehicle {
   const foot=this.probeKnockOffSpot(at,false)??new CarExitSpace(this.sim,this).forcedBikeFoot(at,local);
   if(foot)return {foot,heading};
  }
+ /** CEventVehicleOnFire on a zero-health bike or quad delegates to type 51 (Android 0x4f8504).
+  * Dispatch only the responding seat. This event carries no impact damage. */
+ knockOffBurningRider(seat:'driver'|0){
+  const {velocity,clip}=this.explosionFall(Math.floor(Math.random()*4),true);
+  WorldBike.onScriptRiderKnockedOff?.(this,seat,clip,velocity,{kind:'ignition'});
+ }
+ /** CEventKnockOffBike::CalcForcesAndAnims (0x4eacf8). Directions 1 and 2 share a side. */
+ private explosionFall(direction:number,scripted=false){
+  const v=this.body.linvel(),q=this.body.rotation(),f=Math.fround;
+  const x=f(v.x/50),y=f(v.y/50),z=f(v.z/50);
+  const speedSq=f(y*y+f(x*x+f(z*z))),limit=f(.09);
+  const slow=speedSq<=limit;
+  const side=direction===3?-1:1;
+  const clip=direction===0?'bike_fallr':slow?(side>0?'kd_left':'kd_right'):(side>0?'ko_spin_r':'ko_spin_l');
+  const force=direction===0?{x:0,y:5,z:6}:{x:side*(slow?8:6),y:slow?4:5,z:0};
+  const pulse=rotate(q,force),k=direction===0&&speedSq>=limit?0:50/PED_MASS;
+  // Direction zero retains the ped's prior velocity. Script riders are lined up with no independent motion.
+  const scale=direction===0?(scripted?0:1):slow?1:.3;
+  return {clip,velocity:{x:v.x*scale+pulse.x*k,y:v.y*scale+pulse.y*k,z:v.z*scale+pulse.z*k}};
+ }
  /** CEventKnockOffBike with KNOCK_OFF_TYPE_EXPLOSION, which CWorld::TriggerExplosionSectorList gives a BMX's rider.
   * Its knock-off direction is 0: BIKE_FALLR, and on a bike moving under 0.3 units a frame a push of 6 back along the
   * bike and 5 up it over his 70 kg (ApplyMoveForce); faster, he keeps the ride's speed. It is not forced, so a rider
@@ -2208,13 +2236,9 @@ export class WorldBike extends DrivableVehicle {
  explosionKnockOff(){
   if(!this.playersVehicle||WorldBike.playerKnockOffMode?.()===BIKE_KNOCK_OFF.never)return false;
   const spot=this.knockOffSpot();if(!spot)return false;
-  const v={...this.body.linvel()};this.leave(spot);
-  if(Math.hypot(v.x,v.y,v.z)/50<.3){
-   const q=this.body.rotation(),forward=rotate(q,{x:0,y:0,z:-1}),up=rotate(q,{x:0,y:1,z:0}),k=50/70;
-   v.x+=(forward.x*-6+up.x*5)*k;v.y+=(forward.y*-6+up.y*5)*k;v.z+=(forward.z*-6+up.z*5)*k;
-  }
-  this.launchRider(v);
-  WorldBike.onKnockedOff?.('bike_fallr');
+  const {velocity,clip}=this.explosionFall(0);
+  this.leave(spot);this.launchRider(velocity);
+  WorldBike.onKnockedOff?.(clip);
   this.message='Knocked off the bike!';
   return true;
  }

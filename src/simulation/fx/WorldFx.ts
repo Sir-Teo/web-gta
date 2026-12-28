@@ -10,6 +10,9 @@ import type {NativeWeather} from '../../world/nativeWeather';
 import {NativeFxRenderer} from '../../render/NativeFxRenderer';
 import type {Simulation} from '../Simulation';
 import type {WorldCar} from '../WorldCar';
+import type {WorldBike} from '../WorldBike';
+import {nativeMatrixOf} from '../recordingBody';
+import type {FireAudioEvent} from '../../audio/native/NativeFireAudio';
 import type {WorldPlane} from '../WorldPlane';
 import type {WorldBoat} from '../WorldBoat';
 import type {InstalledCollisionSource} from '../nativeScene';
@@ -51,6 +54,20 @@ export interface WeaponFxHost {
 /** CVehicleModelInfo model flags NO_EXHAUST and DOUBLE_EXHAUST. */
 const MODEL_FLAG_NO_EXHAUST=0x1000,MODEL_FLAG_DOUBLE_EXHAUST=0x2000;
 interface CarFx {overheat?:NativeFxSystem;fire?:NativeFxSystem;matrix:FxMatrix}
+interface BikeFx extends CarFx {engine:FxVec}
+function vehicleMatrix(out:FxMatrix,body:RAPIER.RigidBody,p=body.translation()){
+ const m=nativeMatrixOf(body.rotation(),p);
+ out.set(m.right);out.set(m.forward,3);out.set(m.up,6);out.set(m.position,9);
+}
+// FxSystem_c::DoFxAudio (Android 0x4e19a0–0x4e1c9c), keyed by the loaded system name.
+const fireEvents=new Map<string,FireAudioEvent>([
+ ['fire',130],['fire_med',131],['fire_large',132],['fire_car',133],['fire_bike',134],['Flame',135],['molotov_flame',136],
+]);
+function audioSource(system:NativeFxSystem){
+ const m=system.composite();
+ const state=system.playStatus===FX_PLAY.playing?'playing':system.playStatus===FX_PLAY.paused?'paused':'stopped';
+ return {position:{x:m[9],y:m[10],z:m[11]},state} as const;
+}
 interface BoatFx {fire?:NativeFxSystem;matrix:Float64Array;propellers:{system?:NativeFxSystem;matrix:Float64Array}[]}
 /** Per-ejector damage systems for one airframe. */
 interface PlaneDamage {matrix:Float64Array;systems:{overheat?:NativeFxSystem;fire?:NativeFxSystem}[]}
@@ -70,6 +87,7 @@ export class WorldFx implements WeaponFxHost {
  collisionSources:()=>ReadonlyMap<number,InstalledCollisionSource>|undefined=()=>undefined;
  waterLevel:(x:number,y:number)=>number|undefined=()=>undefined;
  private cars=new Map<WorldCar,CarFx>();
+ private bikes=new Map<WorldBike,BikeFx>();
  private hazards=new Map<GasCanister,NativeFxSystem|undefined>();
  private area?:{system:NativeFxSystem;weapon:number;seconds:number};
  private fuel:FuelBurst[]=[];
@@ -132,13 +150,22 @@ export class WorldFx implements WeaponFxHost {
   const fx=this.effects?.fx;if(!fx)return false;
   return !!fx.create(name,direction?fxMatFromVec(at,direction):at)?.playAndKill();
  }
+ /** Each live effect owns its sounds, including the tail after emission stops. */
+ *fireAudio(){
+  if(!this.manager)return;
+  for(const system of this.manager.systems){
+   const event=fireEvents.get(system.name);if(!event)continue;
+   const {position,state}=audioSource(system);
+   yield [system,position,event,state] as const;
+  }
+ }
  /** FxSystem_c::DoFxAudio keeps each hydrant or fountain voice pair at the effect's composite position.
   * Stopped systems remain until the last particle drains and the FX manager destroys them. */
  *hydrantAudio(){
   if(!this.manager)return;
   for(const system of this.manager.systems)if(system.name==='water_hydrant'||system.name==='water_fountain'||system.name==='water_fnt_tme'){
-   const m=system.composite();
-   yield [system,{x:m[9],y:m[10],z:m[11]},system.playStatus===FX_PLAY.playing?'playing':system.playStatus===FX_PLAY.paused?'paused':'stopped'] as const;
+   const {position,state}=audioSource(system);
+   yield [system,position,state] as const;
   }
  }
  /** CWaterCannon: the splash where a section's line of sight is blocked and the smoke around a pushed ped. */
@@ -230,10 +257,8 @@ export class WorldFx implements WeaponFxHost {
   const effects=this.effects!,live=new Set<WorldCar>();
   for(const car of cars){
    live.add(car);let state=this.cars.get(car);if(!state){state={matrix:new Float64Array(12)};this.cars.set(car,state);}
-   const body=car.car.body,p=body.translation(),q=new THREE.Quaternion(body.rotation().x,body.rotation().y,body.rotation().z,body.rotation().w);
-   const axis=(x:number,y:number,z:number)=>new THREE.Vector3(x,z,-y).applyQuaternion(q);
-   const r=axis(1,0,0),f=axis(0,1,0),u=axis(0,0,1);
-   state.matrix.set([r.x,-r.z,r.y,f.x,-f.z,f.y,u.x,-u.z,u.y,p.x,-p.z,p.y]);
+   const body=car.car.body,p=body.translation();
+   vehicleMatrix(state.matrix,body,p);
    const v=body.linvel(),velocity:FxVec=[v.x,-v.z,v.y],engine=car.car.nativeFramePosition('engine'),dummy:FxVec=engine?[engine.x,engine.y,engine.z]:[0,1.5,.3];
    // CAutomobile::dmgDrawCarCollidingParticles at the last crash, for a car on screen (GetIsOnScreen).
    const crash=car.collisionFx;car.collisionFx=undefined;
@@ -251,6 +276,37 @@ export class WorldFx implements WeaponFxHost {
    }
   }
   for(const [car,state] of this.cars)if(!live.has(car)){state.overheat?.kill();state.fire?.kill();this.cars.delete(car);}
+ }
+ /** CBike::ProcessControl (0x6b8de8) attaches fire_bike to the engine. Pedal bikes have neither effect. */
+ onBikeIgnition?:(bike:WorldBike)=>void;
+ private updateBikes(bikes:Iterable<WorldBike>){
+  const effects=this.effects!,live=new Set<WorldBike>();
+  for(const bike of bikes){
+   if(!bike.motorbike||bike.disposed)continue;
+   let state=this.bikes.get(bike);
+   if(!state){
+    if(bike.wrecked||bike.health>=650)continue;
+    const frame=bike.assets.model.frames.find(f=>f.name.toLowerCase()==='engine');
+    const engine:FxVec=frame?[frame.matrix[12],frame.matrix[13],frame.matrix[14]]:[0,0,0];
+    state={matrix:new Float64Array(12),engine};this.bikes.set(bike,state);
+   }
+   live.add(bike);
+   vehicleMatrix(state.matrix,bike.body);
+   const velocity=toNative(bike.body.linvel()),previous=state.fire;
+   // CQuadBike uses CAutomobile's fire and velocity offset. CBike retains only the clump matrix.
+   if(bike.quad)state.fire=effects.carFire(state.fire,bike.onFire,state.engine,state.matrix,velocity);
+   else if(bike.onFire){
+    if(!state.fire||state.fire.destroyed)state.fire=effects.fx.create('fire_bike',state.engine,state.matrix)?.play();
+   }else if(state.fire){state.fire.kill();state.fire=undefined;}
+   if(state.fire&&state.fire!==previous)this.onBikeIgnition?.(bike);
+   state.overheat=effects.overheat(state.overheat,bike.wrecked?0:bike.health,bike.assets.handling.values.engineType==='E',
+    state.engine,state.matrix,velocity,bike.drowning);
+  }
+  for(const [bike,state] of this.bikes)if(!live.has(bike)){
+   if(state.fire)effects.fx.destroy(state.fire);
+   if(state.overheat)effects.fx.destroy(state.overheat);
+   this.bikes.delete(bike);
+  }
  }
   private dust=new Map<WorldPlane,{system?:NativeFxSystem;timeConst:number}>();
   private planeDamage=new Map<WorldPlane,PlaneDamage>();
@@ -335,9 +391,9 @@ export class WorldFx implements WeaponFxHost {
   effects.weatherParticles(toNative(this.camera.position),toNative(forward),input.rain,input.wind,wind);
  }
   /** Fx_c::Update once per draw with the game time completed since the previous draw. */
-  step(dt:number,cars:Iterable<WorldCar>,hazards:readonly GasCanister[],planes:Iterable<WorldPlane>=[],walkers:readonly WadeWalker[]=[],boats:Iterable<WorldBoat>=[]){
+  step(dt:number,cars:Iterable<WorldCar>,hazards:readonly GasCanister[],planes:Iterable<WorldPlane>=[],walkers:readonly WadeWalker[]=[],boats:Iterable<WorldBoat>=[],bikes:Iterable<WorldBike>=[]){
    const manager=this.manager;if(!manager||!(dt>0))return;
-   this.frame++;this.syncHazards(hazards);this.updateCars(cars,dt);this.updateAircraft(planes);this.updateBoats(boats);this.updateWade(walkers,dt);
+   this.frame++;this.syncHazards(hazards);this.updateCars(cars,dt);this.updateBikes(bikes);this.updateAircraft(planes);this.updateBoats(boats);this.updateWade(walkers,dt);
   if(this.area){this.area.seconds+=dt;if(this.area.seconds>.2){this.area.system.kill();this.area=undefined;}}
   for(const burst of this.fuel){burst.timer+=dt*1000;if(burst.timer<=200)for(const b of burst.bursts)this.effects!.stepFuelBurst(b,burst.timer);}
   this.fuel=this.fuel.filter(b=>b.timer<=200);
@@ -371,5 +427,5 @@ export class WorldFx implements WeaponFxHost {
   /** Fx_c::Render after the camera is placed; `dayNightBalance` is 1 at night. */
  draw(dayNightBalance:number){this.dayNight=dayNightBalance;this.renderer?.update(this.camera,dayNightBalance);}
  snapshot(){return this.manager?{...this.manager.snapshot(),...this.renderer!.snapshot(),cars:[...this.cars.values()].filter(c=>c.overheat||c.fire).length,hazards:[...this.hazards.values()].filter(Boolean).length,area:this.area?.system.name??null}:{error:this.error??null,loading:true};}
- dispose(){this.disposed=true;this.renderer?.dispose();this.manager?.clear();this.cars.clear();this.hazards.clear();this.fireSystems.clear();for(const state of this.boatDamage.values()){state.fire?.kill();for(const slot of state.propellers)slot.system?.kill();}this.boatDamage.clear();}
+ dispose(){this.disposed=true;this.renderer?.dispose();this.manager?.clear();this.cars.clear();this.bikes.clear();this.hazards.clear();this.fireSystems.clear();for(const state of this.boatDamage.values()){state.fire?.kill();for(const slot of state.propellers)slot.system?.kill();}this.boatDamage.clear();}
 }

@@ -4832,7 +4832,8 @@ export class WorldPedestrians {
    }
   }
  }
- /** The burning vehicle supplies the direct flee target; smart flee instead uses the ped's last vehicle. */
+ /** Android 4faf38 and 4fb0bc pass the burning vehicle to both flee tasks.
+  * Only the on-foot fallback for driving away reads the ped's last ride (4fb0fc). */
  vehicleOnFire(at:NativeV3,position:FleeSourcePosition=()=>at){
   for(const p of this.people){
    if(p.health<=0)continue;
@@ -4843,10 +4844,13 @@ export class WorldPedestrians {
    this.noteEvent(p,EVENT.vehicleOnFire);
    // Priority 54: a ped answering damage (65) keeps fighting.
    if(!this.takesPriority(p,EVENT.vehicleOnFire))continue;
-   if(task===TASK.fleeEntity){this.replaceResponse(p,{type:EVENT.vehicleOnFire});this.startDirectFlee(p,15,at,position);continue;}
-   const car=p.lastVehicle;
-   if(!car||car.disposed)continue; // SmartFleeEntity has no first subtask without a source.
-   this.startVehicleFireFlee(p,car,task===TASK.carDriveMissionFleeScene?60:15);
+   if(task===TASK.carDriveMissionFleeScene){
+    if(p.lastVehicle)this.startVehicleFireFlee(p,p.lastVehicle,60);
+    continue;
+   }
+   this.replaceResponse(p,{type:EVENT.vehicleOnFire});
+   if(task===TASK.fleeEntity)this.startDirectFlee(p,15,at,position);
+   else{p.retaliate=0;this.startTrackedFlee(p,15,at,position);}
   }
  }
  /** SmartFleeEntity following a fire response. A seated crew supplies the burning car on exit. */

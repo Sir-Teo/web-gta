@@ -5,11 +5,13 @@ import {BANK,SLOT,type NativeBankLoader} from './NativeBankLoader';
 const AE_FIRE=130,AE_HYDRANT=137;
 /** CAEFireAudioEntity uses the sound event field for its loop states. */
 const EVENT={select:1,back:2,hiss:3,jet:4} as const;
-export type HydrantPlayState='playing'|'paused'|'stopped';
-/** CAEFireAudioEntity (gta-reversed 7beed6d04d; event IDs verified against plugin-sdk):
- * per-fire crackle (explosions bank) plus low loop (vehicle-gen bank) with the
- * SELECT→BACK volume envelope. gfFireFrequencyVariations lives at a static
- * address upstream, so the base pitch is unity (authored). */
+export type FxAudioState='playing'|'paused'|'stopped';
+export type FireAudioEvent=130|131|132|133|134|135|136;
+// Android 0x37c7a0–e8 increments the shared index before reading gfFireFrequencyVariations.
+const firePitches=Float32Array.of(1.16,1.08,1,.92,.84);
+const lastPitch=new WeakMap<NativeSoundManager,number>();
+/** CAEFireAudioEntity: per-fire crackle (explosions bank) plus low loop
+ * (vehicle-gen bank) with the SELECT→BACK volume envelope. */
 export class NativeFireAudio implements NativeAudioEntity {
  /** m_SoundLeft holds the fire crackle or water hiss. Only water tracks the second layer. */
  private soundLeft?:NativeSound;
@@ -18,26 +20,28 @@ export class NativeFireAudio implements NativeAudioEntity {
  private position?:NativeVec;
  constructor(private manager:NativeSoundManager,private bank:NativeBankLoader,private defaultVolume:(event:number)=>number){}
  /** AddAudioEvent(AE_FIRE_*): start the pair unless the crackle (m_SoundLeft) still plays. */
- service(position:NativeVec){
+ service(position:NativeVec,event:FireAudioEvent=AE_FIRE,state:FxAudioState='playing'){
   this.position=position;
-  if(this.soundLeft)return;
+  if(state!=='playing'||this.soundLeft)return;
   if(!this.bank.isSoundBankLoaded(BANK.explosions,SLOT.explosions)){
    this.bank.loadSoundBank(BANK.explosions,SLOT.explosions);
    if(!this.bank.isSoundBankLoaded(BANK.vehicleGen,SLOT.vehicleGen))this.bank.loadSoundBank(BANK.vehicleGen,SLOT.vehicleGen);
    return;
   }
-  const volume=this.defaultVolume(AE_FIRE);
-  this.soundLeft=this.manager.playSound({slot:SLOT.explosions,sound:0,entity:this,position,volume,rollOff:2,speed:1,flags:SOUND.requestUpdates})??undefined;
+  const index=((lastPitch.get(this.manager)??0)+1)%firePitches.length;
+  lastPitch.set(this.manager,index);
+  const volume=this.defaultVolume(event),speed=firePitches[index];
+  this.soundLeft=this.manager.playSound({slot:SLOT.explosions,sound:0,entity:this,position,volume,rollOff:2,speed,flags:SOUND.requestUpdates})??undefined;
   // CAEFireAudioEntity::PlayFireSounds checks the low layer's bank after starting the crackle.
   if(!this.bank.isSoundBankLoaded(BANK.vehicleGen,SLOT.vehicleGen)){
    this.bank.loadSoundBank(BANK.vehicleGen,SLOT.vehicleGen);return;
   }
-  this.manager.playSound({slot:SLOT.vehicleGen,sound:26,entity:this,position,volume:volume-17,rollOff:2,speed:.6,doppler:1,flags:SOUND.requestUpdates,event:EVENT.select,clientVariable:volume+3});
+  this.manager.playSound({slot:SLOT.vehicleGen,sound:26,entity:this,position,volume:volume-17,rollOff:2,speed:Math.fround(speed*Math.fround(.6)),doppler:1,flags:SOUND.requestUpdates,event:EVENT.select,clientVariable:volume+3});
  }
  get hydrantVoices(){return Number(this.soundLeft?.event===EVENT.hiss)+Number(!!this.soundRight);}
  /** Android 0x37c5a4–37c704: start both layers only when neither is still playing.
   * The engine preloads both banks. Wait for asynchronous loading before taking sound slots. */
- serviceHydrant(position:NativeVec,state:HydrantPlayState){
+ serviceHydrant(position:NativeVec,state:FxAudioState){
   this.position=position;
   this.hydrantStopped=state==='stopped';
   if(state!=='playing'||this.soundLeft||this.soundRight)return;
