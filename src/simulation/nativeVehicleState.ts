@@ -1,5 +1,14 @@
-import {emptyWheelContacts,type WheelValues} from './nativeDriveContacts';
+import {emptyWheelContacts,NATIVE_CAR_WHEELS,type WheelValues} from './nativeDriveContacts';
 import type {NativeWheelFrameState} from './nativeWheelFrame';
+
+/** CAutomobile::ResetSuspension (Android 0x6ad318). A teleport ends the
+ * previous road's contact timers without shifting gear or changing inertia. */
+export function resetNativeWheelContacts(frame:NativeWheelFrameState){
+  for(const wheel of NATIVE_CAR_WHEELS){
+    frame.drivetrain.contacts[wheel]=0;
+    frame.wheels[wheel]='normal';
+  }
+}
 
 /** Initial fields from CPhysical, CVehicle and CAutomobile constructors. This is
  * mechanical state only, not model loading, driver status, or a complete vehicle. */

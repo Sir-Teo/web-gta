@@ -26,6 +26,23 @@ test('controller carries tire heat and retained wheel state across physical upda
   const second=controller.step(input,false);expect(second.tires.parameters.rearLeft.adhesion).toBeCloseTo(.0008*1.001,9);
   expect(controller.snapshot().wheelFrame.drivetrain.contacts.rearLeft).toBe(3);expect(controller.snapshot().tireTemperature).toBeLessThan(1.001);
 });
+test('a teleport ends the burnout and contact timers without resetting the drivetrain or driver inputs',()=>{
+  const {controller,input}=setup();
+  const driver=controls();driver.pedals.brake=255;
+  controller.stepPlayer({...input,...driver},false);
+  controller.fitEndlessNitro();
+  const before=controller.snapshot();
+  expect(before.wheelFrame.wheels.rearLeft).toBe('spinning');
+  expect(before.wheelFrame.drivetrain.contacts.rearLeft).toBe(4);
+  controller.resetSuspension();
+  const {wheelFrame:after,...rest}=controller.snapshot();
+  for(const wheel of NATIVE_CAR_WHEELS){
+    expect(after.drivetrain.contacts[wheel]).toBe(0);
+    expect(after.wheels[wheel]).toBe('normal');
+  }
+  expect(after.drivetrain.transmission).toEqual(before.wheelFrame.drivetrain.transmission);
+  expect(before).toMatchObject(rest);
+});
 test('failed frame leaves body velocities and committed state unchanged',()=>{
   const {body,controller,input}=setup();controller.step(input,false);const before=controller.snapshot(),linear=body.linvel(),angular=body.angvel();
   input.tires.compression.frontLeft=.6;expect(()=>controller.step(input,false)).toThrow(/disagrees/);
@@ -245,4 +262,35 @@ test('wheel counts retain the synthetic road surface across a switch to empty re
   expect(physical.contacts.frontLeft!.right.x).toBeCloseTo(1,6);
   expect(physical.tires.responses.frontLeft).toBeDefined();
   rig.dispose();
+});
+
+test('teleporting off the synthetic road clears tyre responses until the next real hit',async()=>{
+  const rig=await nativeRoad(60);
+  try{
+    rig.c.pedals.accelerate=255;
+    expect(rig.step(rig.resolveWheel,{ghostRoadHeight:0}).tires.contactCount).toBe(4);
+    rig.controller.resetSuspension();
+    const air=rig.step(rig.resolveWheel,{filter:()=>false});
+    expect(air.tires.contactCount).toBe(0);
+    expect(air.tires.responses).toEqual({});
+    expect(air.tires.motions).toEqual([]);
+    expect(rig.step().tires.contactCount).toBe(4);
+  }finally{rig.dispose();}
+});
+
+test('both pedals in midair use the rear line end even without a cached road',async()=>{
+  const rig=await nativeRoad(60);
+  try{
+    const resolve=()=>({...rig.resolveWheel(),fallback:undefined});
+    rig.step(resolve,{ghostRoadHeight:0});
+    rig.controller.resetSuspension();
+    rig.c.pedals.accelerate=rig.c.pedals.brake=255;
+    rig.c.steering.steeringAxis=128;
+    const air=rig.step(resolve,{filter:()=>false});
+    expect(air.pedals.burnout).toBe(true);
+    expect(air.tires.contactCount).toBe(0);
+    expect(air.tires.responses).toEqual({});
+    expect(air.tires.motions).toHaveLength(1);
+    expect(air.tires.motions[0].angular.z).not.toBe(0);
+  }finally{rig.dispose();}
 });

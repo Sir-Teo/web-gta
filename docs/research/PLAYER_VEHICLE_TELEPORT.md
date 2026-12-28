@@ -74,3 +74,29 @@ uses the destination, while the exact collision test at `0x423880` uses
 the ped's current pose. The [clearance test](../../tests/browser/cheat-clear-space.spec.ts)
 runs Black Project's `00A1` at web offset 2005928 and checks which parked
 vehicles survive both moves, including one protected by a mission driver.
+
+## Wheel contact after relocation
+
+During a normal jump the tyres can use their last road surface for up to
+four native time units. Applying that rule to a teleport left a car with
+four active tyre responses on the first airborne step. In a Chromium check
+with the accelerator held, a Greenwood moved 10 m up still had 3.167 units
+on every timer at 60 Hz. No tyre impulse occurred in that sample.
+
+Android ARM64 `CAutomobile::Teleport` calls `ResetSuspension` at
+`0x6ad318`. The quad uses that routine through `0x6d1094`. The motorcycle
+performs equivalent writes at `0x6ba2c4`. These clear the current suspension
+contacts, wheel angles and slip states. Wheel speeds, previous compression
+and transmission history survive. The browser resets both visual angle
+samples so interpolation cannot bring the old wheel pose back.
+
+The [car](../../tests/browser/script-player-vehicle-teleport.spec.ts) and
+[motorcycle and quad](../../tests/browser/bike-cornering.spec.ts) tests
+check the script commands with rolling vehicles. The [force tests](../../tests/native-vehicle-forces.test.ts)
+compare the first step after relocation with ordinary airborne contact
+retention and verify that traction can return on the next real hit.
+
+Holding both pedals can trigger the burnout turn before the wheel contact
+test. With the road cache empty, that turn needs the transformed end of
+the rear-left suspension line. The raycast controller supplies the point
+separately so it can apply the turn without inventing a tyre contact.

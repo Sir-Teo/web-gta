@@ -4483,6 +4483,7 @@ async function boot() {
      const body=ride.car.body,yaw=scriptCarRotation(headingDegrees);
      fleet?.clearSpaceFor(ride,arrival);
      // Teleport and SetHeading, then PlaceOnRoadProperly before giving the vehicle its forward speed.
+     ride.resetAfterTeleport();
      body.setTranslation(arrival,true);body.setRotation({x:0,y:Math.sin(yaw/2),z:0,w:Math.cos(yaw/2)},true);
      ride.placeOnRoadProperly(collider=>{
       const kind=scriptGroundSurfaceKind(collider);
@@ -14089,7 +14090,7 @@ async function boot() {
                    const body=vehicle.car.body,lift=scriptVehicleBaseOffset(vehicle);
                    // A later command can name the exact same height as a pending ground lookup's fallback.
                    vehicle.settleSpawnGround=undefined;
-                   if(isScriptCar(vehicle))vehicle.resetRestAfterMove();
+                   if(isScriptDrivable(vehicle))vehicle.resetAfterTeleport();
                    const point={x,y:y+lift,z};
                    body.setTranslation(point,true);if(body.isKinematic())body.setNextKinematicTranslation(point);
                    body.setLinvel({x:0,y:0,z:0},true);body.setAngvel({x:0,y:0,z:0},true);
@@ -14208,7 +14209,7 @@ async function boot() {
                    return;
                   }
                   target.settleSpawnGround=undefined;
-                  if(isScriptCar(car))car.resetRestAfterMove();
+                  if(isScriptCar(car))car.resetAfterTeleport();
                   // A bike places itself: one at rest is put there without waking (its physics stay skipped).
                   if(isScriptBike(car))car.place({x:position.x,y:position.z,z:-position.y},rotation);
                   else{

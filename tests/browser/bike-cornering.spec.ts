@@ -1,4 +1,50 @@
 import {expect,test} from '@playwright/test';
+import {endStoryMission,stageGroveStreet} from './freeRoam';
+
+test('teleporting a rolling motorcycle or quad clears tyre contacts and angles but preserves spin and gearing',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);
+ for(const model of [461,471]){
+  await stageGroveStreet(page);
+  const result=await page.evaluate(async model=>{
+   const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+   const h=w.createCar(model,2514,-1680,-100);
+   await m.vehicles.whenSettled(h);
+   const bike=m.vehicles.entity(h),quad=model===471;
+   w.warpPedIntoCar(1,h);
+   w.setVehicleForwardSpeed(h,7);
+   const wheels=()=>({
+    contacts:quad?Object.values(bike.quadDrive.wheelFrame.drivetrain.contacts):[...bike.suspensionTimers],
+    angles:bike.wheelPoses.map((p:any)=>p.rotation),previous:[...bike.previousWheelAngles],
+    speeds:bike.wheelPoses.map((p:any)=>p.speed),quadSpeeds:quad?Object.values(bike.quadDrive.wheelSpeed):[],
+   });
+   const until=performance.now()+5000;
+   while(performance.now()<until){
+    await new Promise(requestAnimationFrame);
+    if((!quad||bike.quadDrive)&&wheels().contacts.some(Number)&&bike.previousWheelAngles.some(Number))break;
+   }
+   const before=wheels(),gearbox=bike.quadDrive?.wheelFrame.drivetrain.transmission;
+   // Inspect the script turn itself, before any new suspension or wheel integration.
+   if(quad)w.setVehicleCoordinates(h,2514,-1680,30);
+   else w.setPedCoordinates(1,2514,-1680,30);
+   const after=wheels(),sameGearbox=!quad||!!gearbox&&bike.quadDrive?.wheelFrame.drivetrain.transmission===gearbox;
+   w.deleteVehicle(h);
+   return {before,after,sameGearbox};
+  },model);
+  expect(result.before.contacts.some(Number)).toBe(true);
+  expect(result.before.angles.some(Number)).toBe(true);
+  expect(result.before.previous.some(Number)).toBe(true);
+  expect(result.before.speeds.some(Number)).toBe(true);
+  expect(result.after.contacts).toEqual([0,0,0,0]);
+  expect(result.after.angles).toEqual(model===471?[0,0,0,0]:[0,0]);
+  expect(result.after.previous).toEqual(result.after.angles);
+  expect(result.after.speeds).toEqual(result.before.speeds);
+  if(model===471)expect(result.after.quadSpeeds).toEqual(result.before.quadSpeeds);
+  expect(result.sameGearbox).toBe(true);
+ }
+});
 
 test('ground lean follows tyre correction, with separate airborne, damaged tyre and stopped rider responses',async({page})=>{
  await page.goto('/models.html');

@@ -8,7 +8,7 @@ import {createNativeWheelRays} from './nativeWheelRays';
 import {sampleNativeWheelGeometry} from './nativeWheelContact';
 import {sampleNativeChassis,sampleNativeForwardSpeed} from './nativeChassis';
 import {sampleNativeSuspensionWheels} from './nativeSuspensionContacts';
-import {sampleNativeWheelFallbacks} from './nativeWheelFallback';
+import {sampleNativeWheelFallbacks,suspensionEndpoint} from './nativeWheelFallback';
 import {NATIVE_CAR_WHEELS,type CarWheel,type WheelValues} from './nativeDriveContacts';
 import {sampleNativeSuspensionHitFraction,type NativeSuspensionLine,type NativeSuspensionGroundState} from './nativeSuspension';
 import {HOVER_WATER_SURFACE,type HoverWheelContact,type HoverWheelLine} from './nativeHoverSuspension';
@@ -24,7 +24,7 @@ export interface NativeResolvedRoadWheel {
   surface:WheelSurfaceInput;
   fallback?:RoadSurfaceMotion;
 }
-export interface NativeRaycastPlayerInput extends Omit<NativeVehiclePlayerInput,'suspension'|'tires'|'fallback'> {
+export interface NativeRaycastPlayerInput extends Omit<NativeVehiclePlayerInput,'suspension'|'tires'|'fallback'|'rearLeftEndpoint'> {
   suspension:Omit<NativeVehiclePlayerInput['suspension'],'wheels'|'timeStep'>;
   tires:Omit<NativeVehiclePlayerInput['tires'],'compression'|'timeStep'|'wheelParameters'>&{wheelParameters:Omit<NativeVehiclePlayerInput['tires']['wheelParameters'],'surfaces'>};
   resolveWheel:(wheel:CarWheel,contact:RoadWheelContact|undefined,material?:number)=>NativeResolvedRoadWheel;
@@ -43,6 +43,10 @@ export class NativeRaycastVehicle {
     this.forces=new NativeVehicleForces(body,handling);this.rays=createNativeWheelRays(world,body,this.lines);
   }
   snapshot(){return this.forces.snapshot();}
+  resetSuspension(){
+    this.forces.resetSuspension();
+    this.planeSurfaces={};
+  }
   /** CAutomobile::NitrousControl and the fitting's state. */
   nitrousControl(...args:Parameters<NativeVehicleForces['nitrousControl']>){this.forces.nitrousControl(...args);}
   fitEndlessNitro(){this.forces.fitEndlessNitro();}
@@ -124,6 +128,7 @@ export class NativeRaycastVehicle {
     // Capture after the wheel resolver has run. Pedals, fallback points and forces then share that body state.
     const forceChassis=sampleNativeChassis(this.body);
     const result=this.forces.stepPlayer({...input,suspension:{...input.suspension,timeStep,wheels:sampled.wheels},
+      rearLeftEndpoint:sampled.wheels.rearLeft||fallbackSurfaces.rearLeft?undefined:suspensionEndpoint(this.lines.rearLeft,forceChassis),
       tires:{...input.tires,timeStep,compression:sampled.compression,wheelParameters:{...input.tires.wheelParameters,surfaces}},
       fallback:sampleNativeWheelFallbacks(this.body,this.lines,fallbackSurfaces,forceChassis)},alreadySkidding,forceChassis);
     // Ghost roads and hover planes can refresh the wheel counters before a Rapier ray ever hits.

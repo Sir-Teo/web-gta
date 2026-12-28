@@ -24,6 +24,8 @@ export interface NativeSuspendedWheelInput {
   /** Current contacts come from suspension. Retained airborne contacts require
    * explicit fallback geometry and ground speed, never a cached ray hit. */
   fallback:Partial<Record<CarWheel,{point:Vec3;normal:Vec3;groundSpeed:Vec3}>>;
+  /** A burnout needs a lever arm even on a fresh, airborne car with no retained surface. */
+  rearLeftEndpoint?:Vec3;
 }
 /** Compose one ordinary suspension pass and resolved tire pass without physical
  * writes. Tire speeds are resampled after all suspension forces. */
@@ -60,9 +62,9 @@ export function stepNativeSuspendedWheelFrame(handling:ReturnType<typeof prepare
   if(input.steeringControl&&burnout){
     // ProcessCarWheelPair uses the primary, attenuated angle, even for rear steer.
     // Its turn force precedes the rear contact gate, so airborne fallback is needed.
-    const rear=s.wheels.rearLeft??input.fallback.rearLeft;
-    requireAsset(rear,'Burnout requires current or fallback rear-left geometry.');
-    burnoutGeometry={right:input.steeringControl.right,steerAngle:resolvedSteering!.angle,rearLeftPoint:rear.point,centerOfMass:s.centerOfMass};
+    const rearLeftPoint=s.wheels.rearLeft?.point??input.fallback.rearLeft?.point??input.rearLeftEndpoint;
+    requireAsset(rearLeftPoint,'Burnout requires current or fallback rear-left geometry.');
+    burnoutGeometry={right:input.steeringControl.right,steerAngle:resolvedSteering!.angle,rearLeftPoint,centerOfMass:s.centerOfMass};
   }
   const tires=stepNativeResolvedWheelFrame(handling,previous,{...t,velocity,contacts,burnoutGeometry},alreadySkidding);
   return {suspension,tires,contacts,velocity,steering,resolvedSteering,state:tires.state,alreadySkidding:tires.alreadySkidding,motions:[...suspension.motions,...tires.motions]};

@@ -5,7 +5,7 @@ import {nativeGravity,type NativeGravityFlags} from './nativeGravity';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type {prepareHandling} from './nativeHandling';
 import {requireAsset} from '../assets/binary';
-import {initialNativeVehicleState} from './nativeVehicleState';
+import {initialNativeVehicleState,resetNativeWheelContacts} from './nativeVehicleState';
 import {sampleNativeChassis} from './nativeChassis';
 import {stepNativeSuspendedWheelFrame,type NativeSuspendedWheelInput} from './nativeSuspendedWheelFrame';
 import {applyNativeWheelDeltas} from './nativeWheelMotion';
@@ -19,6 +19,7 @@ export interface NativeVehicleForceInput {
   tires:Omit<Tires,'velocity'|'burnoutGeometry'|'wheelParameters'>&{wheelParameters:Omit<Tires['wheelParameters'],'tireTemperature'>};
   steeringControl:Omit<NonNullable<NativeSuspendedWheelInput['steeringControl']>,'right'>;
   fallback:NativeSuspendedWheelInput['fallback'];
+  rearLeftEndpoint?:NativeSuspendedWheelInput['rearLeftEndpoint'];
 }
 export interface NativeVehiclePlayerInput extends Omit<NativeVehicleForceInput,'tires'|'steeringControl'> {
   tires:Omit<NativeVehicleForceInput['tires'],'throttle'|'engineEnabled'|'wheelParameters'>&{wheelParameters:Omit<NativeVehicleForceInput['tires']['wheelParameters'],'brakePedal'|'handbrake'|'burnout'>};
@@ -44,6 +45,7 @@ export class NativeVehicleForces {
     this.handling=structuredClone(handling);
   }
   snapshot(){return structuredClone({wheelFrame:this.wheelFrame,tireTemperature:this.tireTemperature,previousGas:this.previousGas,steering:this.steering,nitroBoosts:this.nitroBoosts});}
+  resetSuspension(){resetNativeWheelContacts(this.wheelFrame);}
   /** CAutomobile::m_nNitroBoosts; 101 or more is endless. */
   nitroBoosts=0;
   /** handlingFlags.bNosInst (0x80000). */
@@ -98,6 +100,7 @@ export class NativeVehicleForces {
       suspension:{...input.suspension,...chassis,linear,angular:air?.angular??chassis.angular,mass:h.values.mass,turnMass:h.values.turnMass},
       tires:{...input.tires,wheelParameters:{...input.tires.wheelParameters,tireTemperature:this.tireTemperature}},
       forward:chassis.forward,steeringControl:{...input.steeringControl,right:chassis.right},fallback:input.fallback,
+      rearLeftEndpoint:input.rearLeftEndpoint,
     },alreadySkidding);
     // Prepare owned state before writes. A rejected computation leaves body/history
     // unchanged; callers cannot mutate committed history through returned results.

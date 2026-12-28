@@ -1363,6 +1363,14 @@ export class WorldCar extends DrivableVehicle {
   }
   /** physicalFlags.bCarriedByRope: a crane's hook holds it. */
   carriedByRope=false;
+  /** CAutomobile::Teleport clears suspension even when orientation is retained.
+   * The previous compression sample and aggregate count still describe the last step. */
+  resetAfterTeleport(){
+   this.resetRestAfterMove();
+   this.car.resetSuspension();
+   this.lastRoad.clear();
+   this.wheelSurfaces.clear();
+  }
   /** Time at rest at the old position or on a carrier cannot put the car
    * to sleep before gravity acts at its new position. */
   resetRestAfterMove(){

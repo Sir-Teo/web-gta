@@ -3,6 +3,71 @@ import {writeFileSync} from 'node:fs';
 import {endStoryMission} from './freeRoam';
 import {scmOpcode} from '../../src/engine/scmOpcodes';
 
+test('a grounded car keeps wheel contact through a heading change but loses it on teleport',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);
+ const handle=await page.evaluate(async()=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  const h=w.createCar(492,2489,-1672,-100);
+  await m.vehicles.whenSettled(h);
+  w.warpPedIntoCar(1,h);
+  return h as number;
+ });
+ const settled=(driving=false)=>page.waitForFunction(({h,driving})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),c=m.vehicles.entity(h);
+  return !g.sceneForProfiling().terrainPause&&m.runtime.world.pedVehicle(1)===h&&
+   c.wheelsOnGround===4&&Math.abs(c.body.linvel().y)<.1&&
+   (!driving||c.gasPedal>0&&Math.hypot(c.body.linvel().x,c.body.linvel().z)>.5);
+ },{h:handle,driving});
+ await settled();
+ const first=await page.evaluate(h=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world,c=m.vehicles.entity(h);
+  const contacts=()=>Object.values(c.car.snapshot().wheelFrame.drivetrain.contacts);
+  const before=contacts(),p=w.vehiclePosition(h);
+  w.setVehicleHeading(h,90);
+  const turned=contacts(),heading=w.vehicleHeading(h);
+  w.setVehicleCoordinates(h,p.x+2,p.y,p.z);
+  return {before,turned,heading,moved:contacts()};
+ },handle);
+ await page.keyboard.down('w');
+ await settled(true);
+ const air=await page.evaluate(async h=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world,c=m.vehicles.entity(h);
+  const car=c.car,contacts=()=>Object.values(car.snapshot().wheelFrame.drivetrain.contacts);
+  const rolls=()=>Object.values(car.wheelSnapshot()).map(({rotation,speed}:any)=>({rotation,speed}));
+  const before=contacts(),rolling=rolls(),p=w.vehiclePosition(h);
+  // 00A1 takes the occupied vehicle up with CJ. Observe its very next tyre pass,
+  // before ordinary airborne contact retention could expire between browser polls.
+  w.setPedCoordinates(1,p.x,p.y,p.z+10);
+  const moved=contacts(),wheels=rolls(),rise=c.body.translation().y-p.z;
+  const firstStep=await new Promise(resolve=>{
+   const step=car.stepPlayer;
+   car.stepPlayer=(...args:unknown[])=>{
+    car.stepPlayer=step;
+    const result=step.apply(car,args);
+    resolve({after:contacts(),compression:Object.values(result.sampled.compression),accelerating:result.pedals.gas>0,
+     responses:Object.keys(result.tires.responses),motions:result.tires.motions.length});
+    return result;
+   };
+  });
+  return {before,rolling,moved,wheels,rise,firstStep};
+ },handle);
+ await page.keyboard.up('w');
+ const grounded=[4,4,4,4],clear=[0,0,0,0];
+ expect(first.before).toEqual(grounded);
+ expect(first.heading).toBeCloseTo(90,3);
+ expect(first.turned).toEqual(grounded);
+ expect(first.moved).toEqual(clear);
+ expect(air.rise).toBeGreaterThan(9);
+ expect(air.before).toEqual(grounded);
+ expect(air.moved).toEqual(clear);
+ expect(air.rolling.some(wheel=>wheel.rotation!==0&&wheel.speed!==0)).toBe(true);
+ expect(air.wheels).toEqual(air.rolling.map(({speed})=>({rotation:0,speed})));
+ expect(air.firstStep).toEqual({after:clear,compression:[1,1,1,1],accelerating:true,responses:[],motions:0});
+});
+
 test('teleporting CJ on a frozen BMX then deleting it in the same script step keeps the destination',async({page})=>{
  test.setTimeout(240000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));

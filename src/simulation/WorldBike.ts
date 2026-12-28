@@ -24,7 +24,7 @@ import {stepNativeBikeContactTimer,stepNativeBikeContactTimers,stepNativeBikeSus
 import {motorcycleWheelBasis,motorcycleWheelSpeed,stepMotorcycleTyre,type MotorcycleMotion,type MotorcycleTyreState} from './nativeMotorcycleTires';
 import {bicycleHeadingRate,bicycleOverPivot,bicycleRoadDirection,bicycleWheelieYaw,bicycleMassShift,bicycleLeanImpulse,bicycleBalanceImpulse} from './nativeBicycleBalance';
 import {dampMotorcycleTurn} from './nativeMotorcycleTurnDamping';
-import {initialNativeVehicleState} from './nativeVehicleState';
+import {initialNativeVehicleState,resetNativeWheelContacts} from './nativeVehicleState';
 import {sampleNativeChassis} from './nativeChassis';
 import {NATIVE_CAR_WHEELS,type CarWheel} from './nativeDriveContacts';
 import {nativeGroundCompression,burstCompressionRandomUpper} from './nativeGroundCompression';
@@ -1437,8 +1437,8 @@ export class WorldBike extends DrivableVehicle {
   this.tyreContacts[1]=rear?contacts[ratios[2]<ratios[3]?2:3]??this.tyreContacts[1]:undefined;
   return contacts;
  }
- private clearSuspensionContacts(){
-  this.quadDrive=undefined;
+ private clearSuspensionContacts(keepDrive=false){
+  if(!keepDrive)this.quadDrive=undefined;
   this.hopFront=this.hopRear=0;
   // Pedal bikes use wheel rays without a motorcycle suspension frame.
   // Placement must discard the last contact's lock and grip on either chassis.
@@ -1640,13 +1640,28 @@ export class WorldBike extends DrivableVehicle {
   this.body.setRotation(rotation,false);
   if(resting)this.settleAfterPlacement();
  }
- /** CBike::Teleport clears motion and suspension. */
- place(position:{x:number;y:number;z:number},rotation:{x:number;y:number;z:number;w:number}){
-  const body=this.body;
-  this.clearSuspensionContacts();
+ /** CBike::Teleport (Android 0x6ba2c4) resets tyre state and angles while the
+  * wheels keep spinning. The quad uses the automobile suspension. */
+ resetAfterTeleport(){
+  this.clearSuspensionContacts(true);
+  this.previousWheelAngles.fill(0);
+  for(const pose of this.wheelPoses)pose.rotation=0;
+  if(this.quad){
+   this.quadWheels.counts.fill(0);
+   this.quadWheels.states.fill('normal');
+   const drive=this.quadDrive;
+   if(drive){
+    resetNativeWheelContacts(drive.wheelFrame);
+    for(const wheel of NATIVE_CAR_WHEELS){drive.compression[wheel]=1;drive.rotation[wheel]=0;}
+   }
+  }
   this.kerbTravel=this.previousKerbTravel=0;
   this.groundCheck.seconds=0;
   this.stepTurn=undefined;// Do not reuse a pre-impact turn after relocation.
+ }
+ place(position:{x:number;y:number;z:number},rotation:{x:number;y:number;z:number;w:number}){
+  const body=this.body;
+  this.resetAfterTeleport();
   body.setTranslation(position,false);body.setRotation(rotation,false);body.setLinvel({x:0,y:0,z:0},false);body.setAngvel({x:0,y:0,z:0},false);
   this.settleAfterPlacement();
  }

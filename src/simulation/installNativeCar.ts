@@ -357,6 +357,12 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
     restoreSuspensionLines(){for(const wheel of NATIVE_CAR_WHEELS){const r=restLines[wheel];this.setSuspensionLine(wheel,r.startZ,r.spring,r.lineLength);}},
     fitEndlessNitro(){requireAsset(!disposed,'Native car is disposed.');controller!.fitEndlessNitro();},
     wheelSnapshot(){return structuredClone(wheelCurrent);},
+    resetSuspension(){
+      requireAsset(!disposed,'Native car is disposed.');
+      controller!.resetSuspension();
+      // Reset both ends of the rendered turn. Wheel speed survives the teleport.
+      for(const wheel of NATIVE_CAR_WHEELS)wheelPrevious[wheel].rotation=wheelCurrent[wheel].rotation=0;
+    },
     combineSuspension(){
      const {x,y}=lines.frontRight.start;
      return {front:{x,y,z:restWheelZ.frontRight},leftZ:wheelCurrent.frontLeft.height,rightZ:wheelCurrent.frontRight.height};
