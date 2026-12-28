@@ -639,7 +639,18 @@ using `wincrack_32`. For impacts at or below 300 each triangle waits 100 ms per 
 Its highlight ramps up over 500 ms. On landing it plays a sound and ordinary panes request four shards if the camera
 is within 25 units. The browser uses its existing random source for the spread and a 30 Hz step for tumbling.
 
-Car windscreens follow: when CAutomobile::SetPanelDamage takes the windscreen to DAMSTATE_OPENED_DAMAGED,
+[Burning Desire](../tests/browser/crash1-glass.spec.ts) creates its own windows. The script's `BD_WINDOW` panes
+share the contact, gunfire and explosion rules above. An explosion-proof pane keeps its collision. Shattering
+a window clears visibility and collision while preserving its handle. The mission can read that change through
+`0366`. A separate `0723` command sets the flag queried by `07F0` and shatters any remaining glass once. The
+`BD_WINDOW_SHATTER` model lacks the glass flags and still uses the ordinary break manager. [Checkpoints](../tests/scm-object-damage.test.ts)
+retain each mission window's cracked and shattered states independently of the command flag. An immediate
+break can use a loaded collision model before the new instance has a view. A missing collision model leaves
+the object hidden without a shard effect. [Forklift and car contacts](../tests/browser/forklift-glass.spec.ts)
+break the same windows while the forklift's ordinary cargo stays on the load path. The mission checks use
+the placement subroutine and controlled interactions, without running the full mission.
+
+When CAutomobile::SetPanelDamage takes the windscreen to DAMSTATE_OPENED_DAMAGED,
 CGlass::CarWindscreenShatters finds the collision's first two glass-surfaced triangles, projects their corners on
 the pane's forward (right × normal) and right (up × normal), takes the bottom-left corner and the extents, and
 throws CAR-type panes (two sections an axis, the slow kind) with the car's move speed; the browser's car does the

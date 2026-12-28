@@ -1,3 +1,4 @@
+import type {GlassState} from '../simulation/nativeGlass';
 import {NativePoolSlots} from './NativePoolSlots';
 import {SHARED_AREA} from './areaCode';
 import {requireAsset} from '../assets/binary';
@@ -76,8 +77,9 @@ export interface ScmObject {
  contactSurfaceBrightness?:number;
  /** CEntity::bDrawLast: draw through the distance-sorted alpha entity list. Unset keeps the model's default. */
  drawLast?:boolean;
- /** objectFlags.bIsBroken: the break manager took it. */
+ /** objectFlags bit 10 for HAS_OBJECT_OF_TYPE_BEEN_SMASHED, distinct from CGlass bits 4 and 5. */
  broken:boolean;
+ glass?:GlassState;
  /** objectFlags.bIsTargetable, which MAKE_OBJECT_TARGETTABLE sets. */
  targetable:boolean;
  /** physicalFlags.bInvulnerable, which SET_OBJECT_ONLY_DAMAGED_BY_PLAYER sets: only the player's ped or vehicle
@@ -168,6 +170,8 @@ const proofNames=['bullet','fire','explosion','collision','melee'] as const;
 function savedObject(o:ScmObject,slot?:number){
  const {handle,model,position,rotation,heading,matrix,scale,areaCode,colDamageEffect,health,lod,pendingBaseLift}=o;
  return {handle,slot,model,position,rotation,heading,matrix,scale,areaCode,colDamageEffect,health,lod,pendingBaseLift,
+  // Android 0x563ee4 preserves the whole object flag word. Keep older flag arrays readable.
+  ...(o.glass?{glass:{...o.glass}}:{}),
   flags:savedFlags.map(key=>o[key]??null),proofs:proofNames.map(key=>o.proofs[key])};
 }
 type ObjectCheckpoint={next:number;rows:(Omit<ReturnType<typeof savedObject>,'slot'>&{slot?:number})[]};
@@ -188,6 +192,8 @@ export class ScmObjects {
  /** Release streamed placements before saved objects can reuse their handles. */
  beforeRestore?:()=>void;
  onRemove?:(object:ScmObject)=>void;
+ /** 0723 dispatches atomic glass to CGlass before setting the independent broken flag. */
+ breakGlass?:(object:ScmObject)=>boolean;
  /** Automatic forklift and dumper attachments share the SCM parent
   * queries. Physics updates their poses. */
  private readonly vehicleLoads=new WeakMap<ScmObject,{kind:'vehicle';handle:number;release:()=>void}>();
@@ -244,6 +250,10 @@ export class ScmObjects {
    const o=pool.create(model,position,{external:false,missionCleanup:false});
    // 567224 saves the full pool ref, 5674e0 restores the indexed object.
    if(row.slot!==undefined)check(slots.restore(o,row.slot));
+   if(row.glass!==undefined){
+    check(row.glass&&typeof row.glass.hasBrokenGlass==='boolean'&&typeof row.glass.brokenAltogether==='boolean');
+    o.glass={hasBrokenGlass:row.glass.hasBrokenGlass,brokenAltogether:row.glass.brokenAltogether};
+   }
    Object.assign(o,{rotation,heading,matrix,scale,areaCode,colDamageEffect,health,lod,pendingBaseLift});
    savedFlags.forEach((key,i)=>{
     const value=flags[i];
@@ -348,12 +358,11 @@ export class ScmObjects {
   if(!object.usesCollision&&!object.visible)object.health=0;
   return out;
  }
- /** BREAK_OBJECT: ObjectDamage's breakable branch whatever the model's effect (WUZI5 breaks a padlock and CRASH1 a
-  * window whose OBJECT.DAT rows have none, and DECON loops until HAS_OBJECT_BEEN_DAMAGED says it went), with the
-  * command's second operand as bJustFaces. The handler is not in the reversed sources; this is what the scripts rely on. An object
-  * already broken has no model left to break. */
+ /** BREAK_OBJECT uses WindowRespondsToCollision on glass (Android 0x43a3ac–408).
+  * Other objects, including WUZI5's padlock, use the break manager with the second operand as bJustFaces. */
  breakObject(handle:number,justFaces:boolean){
   const object=this.at(handle);
+  if(this.breakGlass?.(object)){object.broken=true;return;}
   if(!object.broken)this.broken.push({handle,justFaces});
   object.usesCollision=false;object.visible=false;object.isStatic=true;object.proofs.explosion=true;object.velocity={x:0,y:0,z:0};
   object.broken=true;object.health=0;

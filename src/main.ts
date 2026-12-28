@@ -5576,16 +5576,24 @@ async function boot() {
   // CGlass: the world's glass windows crack and shatter into falling panes.
   const glass=new GlassPanes(),glassStates=new Map<number,GlassState>(),glassView=new GlassPanesView(render.scene);let glassTextured=false;
   const glassWindowAt=(handle:number)=>{
-    const info=importedScene?.placementInfo(handle);if(!info||!isGlassDefinition(info.part.definition?.flags))return undefined;
+    const info=importedScene?.placementInfo(handle);
+    if(!info){
+      const id=scriptObjectViews?.objectForCollider(handle),objects=mission?.runtime.game.objects;
+      if(id!==undefined&&objects?.exists(id))return scriptObjectViews?.glassWindow(objects.at(id),handle);
+      return;
+    }
+    if(!isGlassDefinition(info.part.definition?.flags))return;
     // CGlass::IsObjectGlass wants a CObject: a glass-flagged model without an OBJECT.DAT entry loads as a CBuilding.
     if(importedScene?.sources.get(handle)?.entityKind==='building')return undefined;
     let state=glassStates.get(handle);if(!state){state=newGlassState();glassStates.set(handle,state);}
-    return {info,state};
+    return {state,handle,position:info.placement.position,mesh:info.part.collision?.mesh,
+      matrix:()=>nativePlacementMatrix(info.placement).elements,remove:()=>importedScene?.removePlacement(handle)};
   };
-  /** CGlass::WindowRespondsToCollision for the placement behind `handle` (native move speed and point). */
-  const breakWindow=(handle:number,damageIntensity:number,moveSpeed:[number,number,number],point:[number,number,number],max1Section:boolean)=>{
-    const window=glassWindowAt(handle);if(!window||window.state.brokenAltogether)return false;
-    const {info}=window,mesh=info.part.collision?.mesh,m=nativePlacementMatrix(info.placement).elements;
+  /** CGlass::WindowRespondsToCollision for a map placement or a live mission object. */
+  type GlassWindow=NonNullable<ReturnType<typeof glassWindowAt>>;
+  const breakWindow=(window:GlassWindow,damageIntensity:number,moveSpeed:[number,number,number],point:[number,number,number],max1Section:boolean)=>{
+    if(window.state.brokenAltogether)return false;
+    const {mesh,handle}=window,m=window.matrix();
     const transform=(v:[number,number,number]):[number,number,number]=>[m[0]*v[0]+m[4]*v[1]+m[8]*v[2]+m[12],m[1]*v[0]+m[5]*v[1]+m[9]*v[2]+m[13],m[2]*v[0]+m[6]*v[1]+m[10]*v[2]+m[14]];
     const vertices:[number,number,number][]=[];if(mesh)for(let i=0;i<Math.min(4,mesh.positions.length/3);i++)vertices.push([mesh.positions[i*3],mesh.positions[i*3+1],mesh.positions[i*3+2]]);
     const frame=mesh&&mesh.indices.length===6?windowFrame(vertices,transform):undefined;
@@ -5593,10 +5601,15 @@ async function boot() {
     const hit=sim.world.castRay(new RAPIER.Ray({x:base[0],y:base[2]+.5,z:-base[1]},{x:0,y:-1,z:0}),60,true,RAPIER.QueryFilterFlags.ONLY_FIXED,undefined,undefined,undefined,c=>c.handle!==handle);
     const groundZ=hit?base[2]+.5-hit.timeOfImpact:base[2]-2;
     if(!windowRespondsToCollision(window.state,glass,frame,damageIntensity,moveSpeed,point,max1Section,gameTimeMs,groundZ))return false;
-    importedScene?.removePlacement(handle);
-    const [x,y,z]=info.placement.position;
-    sound.nativeEngine?.collisions?.reportGlassCollisionEvent('breakFast',{x,y,z});
+    window.remove();
+    const [x,y,z]=window.position;
+    if(frame)sound.nativeEngine?.collisions?.reportGlassCollisionEvent('breakFast',{x,y,z});
     return true;
+  };
+  const blastWindow=(pane:GlassWindow,point:{x:number;y:number;z:number})=>{
+    const [x,y,z]=pane.position,response=windowRespondsToExplosion([x,y,z],[point.x,-point.z,point.y]);
+    if(response==='crack')pane.state.hasBrokenGlass=true;
+    else if(response)breakWindow(pane,response.damageIntensity,response.moveSpeed,response.point,response.max1Section);
   };
   // CGlass::CarWindscreenShatters: the windscreen's panes fly off the car's glass quad.
   const shatterWindscreen:NonNullable<ScriptCar['onWindscreenShatter']>=(frame,moveSpeed)=>{
@@ -5605,15 +5618,14 @@ async function boot() {
   };
   weapons.onMeleeGlass=(probe,radius)=>{
     const windows=meleeGlassContacts(sim.world,probe,radius,handle=>{
-      const source=importedScene?.sources.get(handle)?.source;
+      const source=collisionSourceAt(handle);
       if(source?.kind!=='mesh'||source.mesh.indices.length<6)return;
-      const window=glassWindowAt(handle);
-      if(window)return {handle,state:window.state,position:window.info.placement.position};
+      return glassWindowAt(handle);
     });
-    glass.breakPhysically(gameTimeMs,windows,({handle,position},event)=>{
-      const [x,y,z]=position;
+    glass.breakPhysically(gameTimeMs,windows,(window,event)=>{
+      const [x,y,z]=window.position;
       if(event==='hit')sound.nativeEngine?.collisions?.reportGlassCollisionEvent('hit',{x,y,z});
-      else breakWindow(handle,0,[0,0,0],[probe.x,-probe.z,probe.y],false);
+      else breakWindow(window,0,[0,0,0],[probe.x,-probe.z,probe.y],false);
     });
   };
   let explodedClock=0,breakClock=0,glassClock=0,glassShown=false;
@@ -5731,18 +5743,22 @@ async function boot() {
     return values&&scriptVehicleProp(objects,handle,values,source,scriptObjectViews?.incomingMotion(objects.at(handle)),vehicleModel);
   };
   const vehiclePropFor=(collider:import('@dimforge/rapier3d-compat').Collider,vehicle:{modelId:number;occupied:boolean})=>{
-    const prop=scenePropFor(collider);
-    if(!prop)return scriptPropFor(collider,vehicle.occupied?'playerVehicle':'vehicle',vehicle.modelId);
+    const placed=scenePropFor(collider);
+    if(!placed&&scriptObjectViews?.objectForCollider(collider.handle)===undefined)return;
     const window=glassWindowAt(collider.handle);
+    // Stock panes have damage effect zero. They still receive chassis hits from a
+    // forklift, whose model-specific filter normally leaves such objects for its forks.
+    const prop=placed??scriptPropFor(collider,vehicle.occupied?'playerVehicle':'vehicle',window?undefined:vehicle.modelId);
+    if(!prop)return;
     if(window)prop.hitGlass=(intensity,shatter,point,v)=>{
-      if(shatter)return breakWindow(collider.handle,intensity,[v.x,-v.z,v.y],[point.x,-point.z,point.y],false);
+      if(shatter)return breakWindow(window,intensity,[v.x,-v.z,v.y],[point.x,-point.z,point.y],false);
       if(windowRespondsToSoftCollision(window.state,intensity)){
-        const [x,y,z]=window.info.placement.position;
+        const [x,y,z]=window.position;
         sound.nativeEngine?.collisions?.reportGlassCollisionEvent('hit',{x,y,z});
       }
       return false;
     };
-    if(vehicle.modelId===530){
+    if(placed&&vehicle.modelId===530){
       // A forklift can reduce health, but ObjectDamage returns before the
       // model change, impact effects or destruction (Android 0x53a634).
       prop.applyDamage=damage=>objectDamage(prop.state,damage,0,prop.colDamageMultiplier);
@@ -5754,7 +5770,10 @@ async function boot() {
    if(!mission)return;
    return scriptObjectViews?.supportVehicleLoad(collider,mission.runtime.game.objects,attach?mission.vehicles.handleFor(car,car.modelId):undefined);
   };
-  const loadObjectFor:NonNullable<ScriptCar['loadObjectFor']>=collider=>scriptPropFor(collider,'load');
+  const loadObjectFor:NonNullable<ScriptCar['loadObjectFor']>=collider=>{
+    const prop=scriptPropFor(collider,'load');
+    return prop&&!glassWindowAt(collider.handle)?prop:undefined;
+  };
   /** CWeapon::DoBulletImpact (and CBulletInfo::Update for the sniper) on a script object:
    * Fixed objects still take 50 when the gun-break branch does not provide its own damage
    * (Android 2.11.311, 0x6ff8f8 to 0x6ffaf0 and 0x6ffbe8). The push a lighter
@@ -5772,16 +5791,16 @@ async function boot() {
   /** CWeapon::DoBulletImpact on an OBJECT.DAT prop: a push that can unfreeze it, or ObjectDamage for breakables. */
   const shootProp=(hit:import('@dimforge/rapier3d-compat').RayColliderIntersection,point:{x:number;y:number;z:number},incremental:boolean,sniper:boolean,weapon:number,byPlayer=true,pelletPoints?:readonly {x:number;y:number;z:number}[],lockTraining?:boolean)=>{
     const pellets=pelletPoints?.length;
-    const scriptObject=scriptObjectViews?.objectForCollider(hit.collider.handle);
-    if(scriptObject!==undefined)return shootScriptObject(scriptObject,sniper,weapon,byPlayer,pellets,lockTraining);
     // CGlass::WasGlassHitByBullet: the first round cracks a window, later ones break it one time in four.
     const window=glassWindowAt(hit.collider.handle);
     if(window){
       const {count,shatter}=glassBulletImpacts(window.state,point,pelletPoints);
-      if(shatter)breakWindow(hit.collider.handle,0,[0,0,0],[shatter.x,-shatter.z,shatter.y],false);
-      // All eight placed windows have zero collision damage effect. Only a lock can award practice.
+      if(shatter)breakWindow(window,0,[0,0,0],[shatter.x,-shatter.z,shatter.y],false);
+      // All eight window models have zero collision damage effect. Only a lock can award practice.
       return lockTraining?count:0;
     }
+    const scriptObject=scriptObjectViews?.objectForCollider(hit.collider.handle);
+    if(scriptObject!==undefined)return shootScriptObject(scriptObject,sniper,weapon,byPlayer,pellets,lockTraining);
     const collider=hit.collider,prop=scenePropFor(collider),body=collider.parent();if(!prop||!body||prop.state.destroyed)return;
     const record=importedScene?.sources.get(collider.handle),values=record&&(localObjectDefs??resolvedObjectDefs)?.get(record.modelName.toLowerCase())?.values;
     const normal={x:hit.normal.x,y:hit.normal.y,z:hit.normal.z};
@@ -6223,6 +6242,11 @@ async function boot() {
         if(!object.usesCollision||!scriptObjectViews.bodyOf(object.handle))continue;
         const falloff=explosionFalloff(params.radius,Math.hypot(object.position.x-point.x,object.position.z-point.y,-object.position.y-point.z));if(!falloff)continue;
         const values=objectDefValues(object.model),freed=!object.isStatic||explosionUnfreezes(params.force,values?.uprootLimit??0);
+        const pane=scriptObjectViews.glassWindow(object);
+        if(pane){
+          if(object.isStatic&&!object.proofs.explosion&&freed)blastWindow(pane,point);
+          continue;
+        }
         objects.damage(object.handle,freed?300*falloff:falloff,51,byPlayer?'player':'other');
       }
     }
@@ -6242,9 +6266,7 @@ async function boot() {
         seen.add(body.handle);
         const limit=(localObjectDefs??resolvedObjectDefs)?.get(source.modelName.toLowerCase())?.values.uprootLimit??0;
         if(pane.state.brokenAltogether||body.isDynamic()||!explosionUnfreezes(params.force,limit))continue;
-        const blast=toNative(point),[x,y,z]=source.placement.position,response=windowRespondsToExplosion([x,y,z],[blast.x,blast.y,blast.z]);
-        if(response==='crack')pane.state.hasBrokenGlass=true;
-        else if(response)breakWindow(handle,response.damageIntensity,response.moveSpeed,response.point,response.max1Section);
+        blastWindow(pane,point);
         continue;
       }
       const prop=scenePropFor(collider);if(!prop||prop.state.destroyed)continue;
@@ -14712,8 +14734,15 @@ async function boot() {
                  law.native.stats=game.stats;
                  game.stats.bind(137,{get:()=>cheats.timesCheated,set:v=>{cheats.timesCheated=v;}});
                  for(let stat=69;stat<=78;stat++)game.stats.bind(stat,{get:()=>weapons.inventory.practice.get(stat-47)??0,set:v=>{weapons.inventory.practice.set(stat-47,v);}});}
-                // CObjectData::SetObjectData for the script's objects: the model's OBJECT.DAT row, by the dff name the
-                // IDE gives its id.
+                // 0723 uses the object origin and always requests an immediate shatter on glass.
+                mission.runtime.game.objects.breakGlass=object=>{
+                  const pane=scriptObjectViews?.glassWindow(object);
+                  if(!pane)return false;
+                  const [x,y,z]=pane.position;
+                  breakWindow(pane,Math.fround(99999.9),[0,0,0],[x,y,z],false);
+                  return true;
+                };
+                // CObjectData::SetObjectData reads the OBJECT.DAT row by the model's DFF name.
                 mission.runtime.game.objects.objectInfo=model=>{
                   const name=typeof model==='number'?scriptPickupModels?.byId.get(model)?.model:model,values=name?(localObjectDefs??resolvedObjectDefs)?.get(name.toLowerCase())?.values:undefined;
                   return values&&{colDamageEffect:values.collisionDamageEffect??0,colDamageMultiplier:values.collisionDamageMultiplier??1,smashMultiplier:values.smashMultiplier??1,mass:values.mass??99999,specialCollisionResponse:values.specialCollisionResponse};

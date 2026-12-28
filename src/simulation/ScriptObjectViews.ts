@@ -8,6 +8,7 @@ import {stepDoorHinge} from './doorHinge';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Group,Matrix4,Quaternion,Vector3,type Scene} from 'three';
 import {installNativeCollisionMatrix} from './nativeCollision';
+import {isGlassDefinition,newGlassState} from './nativeGlass';
 import {rotationFromNativeRows} from './recordingBody';
 import {nativePoolBallStep,type PoolPoint,type PoolTable} from './nativePoolBall';
 import {nativePoolContactFriction,nativePoolGroundFriction,type PoolFrictionState} from './nativePoolFriction';
@@ -316,6 +317,27 @@ export class ScriptObjectViews{
  collisionSource(collider:number){
   const owner=this.objectForCollider(collider);
   return owner===undefined?undefined:this.views.get(owner)?.physical?.sources.get(collider);
+ }
+ /** Mission windows keep their handle when CGlass hides the original model. The
+  * script can invoke BREAK_OBJECT again even after the collider has gone away. */
+ glassWindow(object:ScmObject,handle?:number){
+  if(object.worldPlacement||!isGlassDefinition(this.association(object.model)?.flags))return;
+  const installed=this.views.get(object.handle);
+  const view=installed?.object===object&&installed.model===object.model?installed:undefined;
+  if(handle!==undefined&&(!object.usesCollision||view?.physical?.sources.get(handle)?.kind!=='mesh'))return;
+  const state=object.glass??=newGlassState();
+  const {x,y,z}=object.position;
+  // 0723 can immediately follow CREATE_OBJECT, before the first view update.
+  const col=view?.col??this.modelCollision(object.model)?.col;
+  return {state,handle,position:[x,y,z] as const,mesh:col?.mesh,
+   matrix:()=>{
+    const m=new Matrix4().makeRotationFromQuaternion(ScriptObjectViews.orientation(object,new Quaternion()));
+    return FROM_RENDERER.clone().multiply(m).multiply(NATIVE_AXES).setPosition(x,y,z).elements;
+   },
+   remove:()=>{
+    object.visible=false;object.usesCollision=false;
+    if(view){view.group.visible=false;view.shown=false;this.updateCollision(object,view);}
+   }};
  }
  /** The current collision footprint of a solid script object met by a pedestrian. */
  walkRoundFootprint(collider:number,originY:number){

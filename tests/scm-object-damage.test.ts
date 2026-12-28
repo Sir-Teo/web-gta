@@ -75,6 +75,25 @@ describe('ObjectDamage on a script object',()=>{
   expect(objects.broken).toEqual([{handle:a,justFaces:false},{handle:b,justFaces:true}]);
  });
 
+ test('window flags survive checkpoints independently of visibility and the 0723 flag',()=>{
+  const {objects,make}=pool(),crack=make(3034),shatter=make(3034),untouched=make(3034);
+  objects.at(crack).glass={hasBrokenGlass:true,brokenAltogether:false};
+  Object.assign(objects.at(shatter),{glass:{hasBrokenGlass:true,brokenAltogether:true},visible:false,usesCollision:false});
+  const saved=objects.checkpoint();
+  objects.at(crack).glass!.brokenAltogether=true;
+  const decoded=JSON.parse(JSON.stringify(saved));
+  objects.prepareRestore(decoded)();
+  expect(objects.at(crack)).toMatchObject({visible:true,usesCollision:true,broken:false,glass:{hasBrokenGlass:true,brokenAltogether:false}});
+  expect(objects.at(shatter)).toMatchObject({visible:false,usesCollision:false,broken:false,glass:{hasBrokenGlass:true,brokenAltogether:true}});
+  expect(objects.at(untouched).glass).toBeUndefined();
+  decoded.rows[0].glass.hasBrokenGlass=0;
+  expect(()=>objects.prepareRestore(decoded)).toThrow(/object checkpoint/);
+  expect(objects.at(crack).glass?.hasBrokenGlass).toBe(true);
+  for(const row of decoded.rows)delete row.glass;
+  objects.prepareRestore(decoded)();
+  expect(objects.at(crack).glass).toBeUndefined();
+  expect(objects.at(shatter).visible).toBe(false);
+ });
  test('BREAK_OBJECT breaks and hides an object whatever its effect, and queues its pieces once',()=>{
   // WUZI5 breaks a padlock whose row has no effect; DECON waits on HAS_OBJECT_BEEN_DAMAGED.
   const {objects,make}=pool({1:{colDamageEffect:0}});
