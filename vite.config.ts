@@ -131,7 +131,7 @@ const worldPackedOnly = (): Plugin => {
 };
 
 export default defineConfig({
-  base: process.env.BASE_PATH || '/',
+  base: process.env.BASE_PATH || '/boared-gta/',
   // Only offer the movie when the owner has provided a local copy.
   define: {
     'import.meta.env.MENU_ART': JSON.stringify(useMobileTitle),
