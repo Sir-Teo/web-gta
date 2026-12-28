@@ -1,3 +1,4 @@
+import {applyHangingGravity,hangingCentre,hangingInertia} from './hangingObject';
 import {registerSwingDoor,stepDoorHinge,type DoorHinge} from './doorHinge';
 import {DOOR_FRAME_SOLVER_GROUPS,SWING_DOOR_SOLVER_GROUPS} from './solverGroups';
 import {nativeAmbientState,type NativeAmbientState} from '../assets/nativeMaterial';
@@ -155,6 +156,8 @@ export interface InstalledNativeScene {
   syncMoving:()=>{handle:number;translation:{x:number;y:number;z:number};rotation:{x:number;y:number;z:number;w:number}}[];
   /** CObject::ProcessControl's settling, once a game frame: returns the handles that went static again. */
   settleMoving:()=>number[];
+  /** Apply the weight of hanging IPL objects about their fixed pivots. */
+  stepHangingObjects:(seconds:number)=>void;
   /** The collision bounding-sphere radius of the placement owning a collider. */
   placementRadius:(handle:number)=>number|undefined;
   vegetation:()=>ReturnType<WalkingVegetation['snapshot']>|undefined;
@@ -278,9 +281,13 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
     if(ownsPool){ownsPool=false;sourcePool.dispose();}
     // A caller may keep the disposed handle. Do not let its root or closures
     // retain the retired scene's meshes, decoded models and texture payloads.
-    root.clear();visuals.length=0;moving.clear();swingDoors.clear();retainedMotion.clear();uprootedPlacements.clear();placementPartsByModel.clear();placementBodies.length=0;regularPlacementIndices=[];takenWithoutBody.clear();litStatic.clear();parts=[];visibility=undefined;attractorParts=undefined;interiorGroups=undefined;retainedInteriorLayouts=undefined;
+    root.clear();visuals.length=0;moving.clear();swingDoors.clear();hangingObjects.clear();retainedMotion.clear();uprootedPlacements.clear();placementPartsByModel.clear();placementBodies.length=0;regularPlacementIndices=[];takenWithoutBody.clear();litStatic.clear();parts=[];visibility=undefined;attractorParts=undefined;interiorGroups=undefined;retainedInteriorLayouts=undefined;
   };
   const swingDoors=new Map<PhysicalObject,DoorHinge>();
+  const hangingObjects=new Map<PhysicalObject,Vector3>();
+  const stepHangingObjects=(seconds:number)=>{
+    for(const [object,centre] of hangingObjects)if(object.body.isValid())applyHangingGravity(object.body,centre,seconds);
+  };
   const smashed:[number,number][]=[],moving=new Map<PhysicalObject,PlacementMotion>();
   const retainedMotion=new Map<PhysicalObject,PlacementMotion>();
   const bodyMatrix=new Matrix4(),bodyPosition=new Vector3(),bodyRotation=new Quaternion(),unit=new Vector3(1,1,1),visualMatrix=new Matrix4();
@@ -388,32 +395,42 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
     // An interior swing door is a placed object, even when no script has
     // requested a handle. Keep its IPL body and visual together. Response 7
     // doors remain solid until their own unlock command.
-    if(area!==0&&area!==13&&definitions)for(const [model,indices] of placementPartsByModel){
+    // Hanging bags and lamps share the fixed pivot, with all rotation axes free.
+    if(definitions)for(const [model,indices] of placementPartsByModel){
       const data=definitions.get(model)?.values;
-      if(data?.specialCollisionResponse!==6)continue;
+      if(!data)continue;
+      const hanging=data.specialCollisionResponse===8;
+      if(!hanging&&(data.specialCollisionResponse!==6||area===0||area===13))continue;
       for(const part of indices)placementBodies[part].forEach((object,placement)=>{
         const body=object.body,handle=object.sources.keys().next().value;
-        if(handle===undefined||!body.isValid()||object.uprooted||swingDoors.has(object))return;
+        if(handle===undefined||!body.isValid()||object.uprooted||swingDoors.has(object)||hangingObjects.has(object))return;
+        const local=rotationOnly(parts[part].placements[placement]);
+        const height=hanging?hangingCentre(parts[part].collision!.bounds.min[2]):0;
         if(!body.isDynamic()){
           for(const h of object.sources.keys()){
             const collider=world.getCollider(h);
             collider?.setDensity(0);
-            collider?.setSolverGroups(SWING_DOOR_SOLVER_GROUPS);
+            if(hanging)collider?.setRestitution(data.elasticity??0);
+            else collider?.setSolverGroups(SWING_DOOR_SOLVER_GROUPS);
           }
           body.setBodyType(RAPIER.RigidBodyType.Dynamic,true);
           forgetColliderReach(world,object.sources.keys());
-          const inertia=data.turnMass??5;
-          body.setAdditionalMassProperties(data.mass??5,{x:0,y:0,z:0},{x:inertia,y:inertia,z:inertia},{x:0,y:0,z:0,w:1},true);
+          const mass=data.mass??5,inertia=hangingInertia(mass,data.turnMass??5,height);
+          body.setAdditionalMassProperties(mass,{x:0,y:0,z:0},{x:inertia,y:inertia,z:inertia},{x:0,y:0,z:0,w:1},true);
           const air=data.airResistance??.99;
           body.setAngularDamping(air>.1&&air<1?-50*Math.log(air):0);
           body.lockTranslations(true,true);
-          body.setEnabledRotations(false,true,false,true);
+          if(!hanging)body.setEnabledRotations(false,true,false,true);
+          body.recomputeMassPropertiesFromColliders();
           body.sleep();
           shadowReceiversPending=true;
         }
-        registerSwingDoor(body);
-        swingDoors.set(object,{startAngle:0,moving:false,open:false});
-        moving.set(object,{part,placement,handle,local:rotationOnly(parts[part].placements[placement])});
+        if(hanging)hangingObjects.set(object,new Vector3(0,0,height).applyMatrix4(local));
+        else{
+          registerSwingDoor(body);
+          swingDoors.set(object,{startAngle:0,moving:false,open:false});
+        }
+        moving.set(object,{part,placement,handle,local});
       });
     }
     // Some jambs use a box at the hinge instead of triangles. The panel
@@ -982,6 +999,7 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
     const limit=50/30*.003;
     for(const [object,entry] of moving){
       const body=object.body;if(!body.isValid()||!body.isDynamic())continue;
+      if(hangingObjects.has(object))continue;
       const hinge=swingDoors.get(object);
       if(hinge){stepDoorHinge(body,hinge,0,1/30);continue;}
       const v=body.linvel(),w=body.angvel(),f=entry.force??{x:0,y:0,z:0},t=entry.torque??{x:0,y:0,z:0};
@@ -1041,6 +1059,6 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
     const owner=placementOf.get(handle);if(disposed||!owner||!visibility)return false;
     visibility.setDrawLast(owner.part,owner.placement,on);return true;
   };
-  const installed:InstalledNativeScene={ get parts(){return parts;},datasetIdentity:options.datasetIdentity, area:area!, root, sources, shadowReceivers, get shadowReceiverRevision(){return shadowReceiverRevision;}, syncShadowReceiverRevision, missingCollision, setObjectData, setTime, updateView, updateInteriorGroups, isProceduralInteriorActive:groupType=>interiorGroups?.hasType(groupType)??false, activeInteriorRooms:()=>interiorGroups?.activeRooms()??EMPTY_INTERIOR_ROOMS,  occludedCount:()=>visibility?.stats.occluded??0, escalatorPlacements, coverPointsNear, buildingCoverForPlayer:(x,y,z)=>coverPointsNear(x,y,z), removePlacement, setPlacementHidden, setPlacementCollision, setPlacementScorched, setPlacementDrawLast, placementInfo, weaveObjects, roadBarriers, uprootPlacement, syncMoving, settleMoving, placementRadius:(handle:number)=>{const owner=placementOf.get(handle);return owner&&!disposed?parts[owner.part].collision?.bounds.radius:undefined;}, vegetation:()=>vegetation?.snapshot(), litPlacements, attractorsNear, mapAttractorExists, mapAttractorsNear:(x,y,z,radius)=>attractorsNear(x,y,radius,z), doorApproach, modelPlacementsNear, populationPlacement, objectSearchPlacements, physicalObjectSearchPlacements, uprootedObjectOrigins, hasModelPlacement:key=>!disposed&&(catalog?.entries.has(key)??!!scriptPlacementOwner(key)), modelTriggerPoint, setModelPlacementDamaged, setModelPlacementTaken, setModelPlacementHidden, setModelPlacementCollision, setModelPlacementMaterialFlag, particlePlacements, tagKeys:()=>[...tagPlacements.keys()], setTagAlpha, get effectsVersion(){return effectsVersion;}, partNames, supplyEffects, visibleModels: () => disposed ? [] : visibility!.models(), placementsNear:(x:number,z:number,radius:number)=>disposed?[]:visibility!.near(x,z,radius), get visibleInstanceCount() { return disposed ? 0 : visibility!.count; }, instanceCount: instances, colliderCount: colliders, reusedColliderCount,reusedPlacementCount,get pooledModelCount(){return sourcePool.size;},get retiredModelCount(){return sourcePool.retiredCount;},get retiredModelMB(){return sourcePool.retiredMB;},retiredModels:()=>sourcePool.retiredModels(),buildStages:stages,prebuild,previewHandles,advanceUvAnimations,get uvAnimatorCount(){return uvAnimators.size;},setNight, dispose, replace };
+  const installed:InstalledNativeScene={ get parts(){return parts;},datasetIdentity:options.datasetIdentity, area:area!, root, sources, shadowReceivers, get shadowReceiverRevision(){return shadowReceiverRevision;}, syncShadowReceiverRevision, missingCollision, setObjectData, setTime, updateView, updateInteriorGroups, isProceduralInteriorActive:groupType=>interiorGroups?.hasType(groupType)??false, activeInteriorRooms:()=>interiorGroups?.activeRooms()??EMPTY_INTERIOR_ROOMS,  occludedCount:()=>visibility?.stats.occluded??0, escalatorPlacements, coverPointsNear, buildingCoverForPlayer:(x,y,z)=>coverPointsNear(x,y,z), removePlacement, setPlacementHidden, setPlacementCollision, setPlacementScorched, setPlacementDrawLast, placementInfo, weaveObjects, roadBarriers, uprootPlacement, syncMoving, settleMoving, stepHangingObjects, placementRadius:(handle:number)=>{const owner=placementOf.get(handle);return owner&&!disposed?parts[owner.part].collision?.bounds.radius:undefined;}, vegetation:()=>vegetation?.snapshot(), litPlacements, attractorsNear, mapAttractorExists, mapAttractorsNear:(x,y,z,radius)=>attractorsNear(x,y,radius,z), doorApproach, modelPlacementsNear, populationPlacement, objectSearchPlacements, physicalObjectSearchPlacements, uprootedObjectOrigins, hasModelPlacement:key=>!disposed&&(catalog?.entries.has(key)??!!scriptPlacementOwner(key)), modelTriggerPoint, setModelPlacementDamaged, setModelPlacementTaken, setModelPlacementHidden, setModelPlacementCollision, setModelPlacementMaterialFlag, particlePlacements, tagKeys:()=>[...tagPlacements.keys()], setTagAlpha, get effectsVersion(){return effectsVersion;}, partNames, supplyEffects, visibleModels: () => disposed ? [] : visibility!.models(), placementsNear:(x:number,z:number,radius:number)=>disposed?[]:visibility!.near(x,z,radius), get visibleInstanceCount() { return disposed ? 0 : visibility!.count; }, instanceCount: instances, colliderCount: colliders, reusedColliderCount,reusedPlacementCount,get pooledModelCount(){return sourcePool.size;},get retiredModelCount(){return sourcePool.retiredCount;},get retiredModelMB(){return sourcePool.retiredMB;},retiredModels:()=>sourcePool.retiredModels(),buildStages:stages,prebuild,previewHandles,advanceUvAnimations,get uvAnimatorCount(){return uvAnimators.size;},setNight, dispose, replace };
   physicsOwnership.set(installed,{owned:physical,active:()=>!disposed});poolOwnership.set(installed,{adopt:()=>{ownsPool=true;}});return installed;
 }

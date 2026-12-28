@@ -17,7 +17,9 @@ test('the den back room has a route out and its map door swings on contact in bo
  });
  await page.waitForFunction(()=>{
   const g=(window as any).__game;
-  return g.missionForProfiling().runtime.game.currentArea===5&&g.state().fadeAlpha===0&&g.sim.player.grounded;
+  // The mission changes area before the streamed interior replaces the street.
+  return g.missionForProfiling().runtime.game.currentArea===5&&g.terrainForProfiling()?.area===5&&
+   g.entryExits().state===0&&g.state().fadeAlpha===0&&g.sim.player.grounded;
  },undefined,{timeout:45000});
  const inspect=()=>page.evaluate(()=>{
   const g=(window as any).__game,w=g.missionForProfiling().runtime.world;

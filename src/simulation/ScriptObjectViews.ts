@@ -1,9 +1,12 @@
+import {applyHangingGravity,hangingCentre,hangingInertia} from './hangingObject';
 import {cargoSphere,trainScanContains,trainScanWindow,type TrainScanWindow} from './nativeTrainScan';
 import type {PropMotion} from './vehiclePropContacts';
 import type {AimCandidate} from '../input/aimAssist';
 import type {ResidentModel} from '../assets/residentModels';
 import type {ScriptModel} from '../engine/ScmModelRequests';
 import {inArea} from '../engine/areaCode';
+import type {ObjectDataRecord} from '../assets/objectData';
+import {shootObject,type ObjectShot} from './objectGunfire';
 import {stepDoorHinge} from './doorHinge';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Group,Matrix4,Quaternion,Vector3,type Scene} from 'three';
@@ -145,7 +148,10 @@ export class ScriptObjectViews{
     // The moving surface needs incoming motion even on breakable props.
     if(!object.isStatic&&object.usesCollision&&!object.carriedByRope&&!object.door&&ScriptObjectViews.moves(object)){
      const body=this.views.get(object.handle)?.physical?.body;
-     if(body?.isEnabled()&&body.isDynamic())this.propMotions.set(object,{move:body.linvel(),turn:body.angvel()});
+     if(body?.isEnabled()&&body.isDynamic()){
+      if(object.hanging&&object.centreOfMass)applyHangingGravity(body,{x:0,y:object.centreOfMass.z,z:0},seconds);
+      this.propMotions.set(object,{move:body.linvel(),turn:body.angvel()});
+     }
     }
     continue;
    }
@@ -158,7 +164,7 @@ export class ScriptObjectViews{
    if(!this.syncBodyArea(object,view))continue;
    this.syncMoving(object,view,0);
    const body=view.physical.body,p=body.translation();
-   // Awake before it is hit, a resting ball takes the blow in the same step. A rolling one stops by the native settling
+   // Awake before it is hit, a resting ball takes the blow in the same step. A rolling one stops by the host settling
    // or by the script, not by the physics engine's sleep, which would take it from up to .4 metres a second to none.
    if(this.poolRolling)body.wakeUp();
    body.setGravityScale(object.usesCollision&&object.poolBall.applyGravity?1:0,false);
@@ -271,25 +277,54 @@ export class ScriptObjectViews{
  }
  /** The script object a collider belongs to, for a shot or blast that met it. */
  objectForCollider(collider:number){return this.owners.get(collider);}
- /** FightHitObj has already checked the damage effect, force flags and uproot limit.
-  * Only a live, freely moving prop can accept the contact impulse before this physics step. */
- wakeForMelee(object:ScmObject):RAPIER.RigidBody|undefined{
+ /** The impact has already passed its damage effect, force flag and uproot tests.
+  * A shot can also drive the existing door, pendulum or pool-ball constraints. */
+ wakeForImpact(object:ScmObject,kind:'melee'|'shot'):RAPIER.RigidBody|undefined{
   if(this.disposed||object.worldPlacement||object.interiorFixture||!object.usesCollision||object.attachedToEntity||
-   object.carriedByRope||object.door||object.poolBall||!ScriptObjectViews.moves({...object,isStatic:false}))return;
+   object.carriedByRope||kind==='melee'&&(object.door||object.poolBall||object.hanging)||!ScriptObjectViews.moves({...object,isStatic:false}))return;
   const view=this.views.get(object.handle);
   if(!view?.physical||view.object!==object||view.model!==object.model||view.collision!=='solid'||view.dyn?.releaseVehicleLoad)return;
   const body=view.physical.body;
   if(!body.isValid()||!body.isEnabled())return;
   object.isStatic=false;
   if(!view.dyn)this.startMoving(object,view);
-  else view.dyn.still=0;
+  else{view.dyn.still=0;this.setImpactMass(object,body);}
   if(!this.syncBodyArea(object,view))return;
-  this.syncMoving(object,view,0);
+  if(object.door&&object.door.startAngle < -1000)object.door.startAngle=object.heading;
+  this.syncMoving(object,view,0,true);
   // Even an earlier SET_OBJECT_DYNAMIC this tick can leave the old collider
   // mass and inertia in effect until Rapier steps. The strike acts now.
   body.recomputeMassPropertiesFromColliders();
   body.wakeUp();
   return body;
+ }
+ /** Synchronize only an actual impulse. A damage-only hit must leave
+  * pending SET_OBJECT_VELOCITY and SET_OBJECT_ROTATION_VELOCITY writes intact. */
+ shoot(object:ScmObject,shot:ObjectShot,values:ObjectDataRecord['values']|undefined,damage:(amount:number)=>void){
+  let pushed:RAPIER.RigidBody|undefined;
+  const result=shootObject(shot,{
+   state:object,isStatic:object.isStatic,damage,
+   info:{effect:object.colDamageEffect,colDamageMultiplier:object.colDamageMultiplier,uprootLimit:values?.uprootLimit??0,
+    mass:values?.mass??99999,collisionForceDisabled:object.collisionForceDisabled,specialCollisionResponse:values?.specialCollisionResponse,
+    gunBreakMode:values?.gunBreakMode,smashMultiplier:object.smashMultiplier},
+   wake:()=>pushed=this.wakeForImpact(object,'shot'),
+  });
+  const view=this.views.get(object.handle);
+  if(view?.object===object&&view.physical?.body.isValid()){
+   if(!object.usesCollision){
+    // A pellet may have broken a prop with multiple collision shapes.
+    if(view.dyn&&object.isStatic)this.stopMoving(object,view);
+    this.updateCollision(object,view);
+   }else if(pushed&&view.dyn&&!object.isStatic)this.readSpeeds(object,view);
+  }
+  return result;
+ }
+ /** Expose both speeds without advancing the hinge controller again. */
+ private readSpeeds(object:ScmObject,view:NonNullable<ReturnType<ScriptObjectViews['views']['get']>>){
+  const body=view.physical!.body,d=view.dyn!,lv=body.linvel(),av=body.angvel();
+  object.velocity=object.isStatic?{x:0,y:0,z:0}:{x:lv.x/50,y:-lv.z/50,z:lv.y/50};
+  object.turnSpeed=object.isStatic?{x:0,y:0,z:0}:{x:av.x/50,y:-av.z/50,z:av.y/50};
+  d.vel={...object.velocity};d.turn={...object.turnSpeed};d.isStatic=object.isStatic;
  }
  /** CObject::ProcessControl clears the still-frame count on upward
   * moving-component contact, even before the load settles on its carrier. */
@@ -750,7 +785,7 @@ export class ScriptObjectViews{
      physical=installNativeCollisionMatrix(this.world,col,NATIVE_AXES);
      physical.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased,true);
      ScriptObjectViews.pose(physical.body,object,true);
-     ScriptObjectViews.applyCollision(physical.body,collision,object.poolBall?.applyGravity);
+     ScriptObjectViews.applyCollision(physical.body,collision,object);
      for(const collider of physical.sources.keys())this.owners.set(collider,object.handle);
     }catch(error){physical?.dispose();physical=undefined;this.error=String(error);}
    }
@@ -785,18 +820,27 @@ export class ScriptObjectViews{
  /** Whether CPhysical moves the object: not static (SET_OBJECT_DYNAMIC), speed applied (not FREEZE_OBJECT_POSITION),
   * and neither hanging from nor held by anything, which place it themselves. */
  private static moves(object:ScmObject){return (!object.isStatic||!!object.door||!!object.poolBall)&&!object.doorLocked&&!object.dontApplySpeed&&!object.attachedTo&&!object.heldBy&&!object.broken;}
+ /** 0906/0908 may change mass and inertia between shots on a moving prop.
+  * An infinitely heavy pivot adds half m × h² to the native scalar turn mass. */
+ private setImpactMass(object:ScmObject,body:RAPIER.RigidBody){
+  const mass=Math.min(object.mass,99999),height=object.hanging?object.centreOfMass?.z??0:0;
+  const turn=hangingInertia(mass,object.turnMass??this.physicsOf?.(object.model)?.turnMass??mass,height);
+  body.setAdditionalMassProperties(mass,{x:0,y:0,z:0},{x:turn,y:turn,z:turn},{x:0,y:0,z:0,w:1},true);
+ }
  /** The body becomes a dynamic one with the object's mass, OBJECT.DAT's turn mass, elasticity and air resistance, as
   * an uprooted world prop does, moving off at the record's speed. */
  private startMoving(object:ScmObject,view:NonNullable<ReturnType<ScriptObjectViews['views']['get']>>){
-  const body=view.physical!.body,info=this.physicsOf?.(object.model),mass=Math.min(object.mass,99999),turn=object.turnMass??info?.turnMass??mass;
+  const body=view.physical!.body,info=this.physicsOf?.(object.model);
   for(let i=0;i<body.numColliders();i++){const c=body.collider(i);c.setDensity(0);c.setRestitution(info?.elasticity??0);}
   ScriptObjectViews.pose(body,object,true);
   body.setBodyType(RAPIER.RigidBodyType.Dynamic,true);
-  body.setAdditionalMassProperties(mass,{x:0,y:0,z:0},{x:turn,y:turn,z:turn},{x:0,y:0,z:0,w:1},true);
+  // SetObjectData (0x53cffc–d020) uses the model bottom for hanging props.
+  if(object.hanging&&view.col)object.centreOfMass={x:0,y:0,z:hangingCentre(view.col.bounds.min[2])};
+  this.setImpactMass(object,body);
   body.setLinearDamping(info?.damping??0);body.setAngularDamping(info?.damping??0);
   // Door model origins are hinges. Native bDisableMoveForce retains translation and only turns about Z.
-  body.lockTranslations(!!object.door,true);body.setEnabledRotations(!object.door,true,!object.door,true);
-  body.setGravityScale(object.usesCollision&&object.poolBall?.applyGravity!==false?1:0,true);
+  body.lockTranslations(!!object.door||!!object.hanging,true);body.setEnabledRotations(!object.door,true,!object.door,true);
+  body.setGravityScale(object.usesCollision&&!object.gravityDisabled&&object.poolBall?.applyGravity!==false?1:0,true);
   if(object.poolBall){body.setEnabledTranslations(true,object.poolBall.applyGravity||object.velocity.z!==0,true,true);body.enableCcd(true);}
   const v=object.velocity,w=object.turnSpeed;body.setLinvel({x:v.x*50,y:v.z*50,z:-v.y*50},true);body.setAngvel({x:w.x*50,y:w.z*50,z:-w.y*50},true);
   view.dyn={pos:{...object.position},vel:{...v},turn:{...w},heading:object.heading,rot:{...object.rotation},force:{x:0,y:0,z:0},torque:{x:0,y:0,z:0},still:0,clock:0,isStatic:object.isStatic,staticRevision:object.staticRevision};
@@ -814,7 +858,7 @@ export class ScriptObjectViews{
   * turn), CObject::ProcessControl's settling runs once a 30 fps game frame (move and turn speed averaged into
   * m_vecForce and m_vecTorque; under TimeStep x 0.003 for more than 10 frames and it goes static with its speed
   * gone), and the body's pose and speed are written back into the record the script reads. */
- private syncMoving(object:ScmObject,view:NonNullable<ReturnType<ScriptObjectViews['views']['get']>>,seconds:number){
+ private syncMoving(object:ScmObject,view:NonNullable<ReturnType<ScriptObjectViews['views']['get']>>,seconds:number,beforeImpact=false){
   const body=view.physical!.body,d=view.dyn!;
   // A paused script may write a new pose before the next vehicle tick.
   // Release before syncMoving accepts that write as the new reference.
@@ -843,7 +887,9 @@ export class ScriptObjectViews{
   if(v.x!==d.vel.x||v.y!==d.vel.y||v.z!==d.vel.z)body.setLinvel({x:v.x*50,y:v.z*50,z:-v.y*50},true);
   // The turn speed is an axial vector; the native-to-renderer swap of axes is a proper rotation, so it maps as a point.
   const w=object.turnSpeed;if(w.x!==d.turn.x||w.y!==d.turn.y||w.z!==d.turn.z)body.setAngvel({x:w.x*50,y:w.z*50,z:-w.y*50},true);
-  if(object.door){
+  // A second hit before integration still sees the closed angle. Running
+  // the hinge controller here would cancel the first hit and re-lock it.
+  if(object.door&&!beforeImpact){
    const door=object.door;
    const awake=!body.isSleeping();
    stepDoorHinge(body,door,d.heading,seconds,()=>this.onDoorMovement?.(object.position));
@@ -854,7 +900,10 @@ export class ScriptObjectViews{
    }
   }
   if(object.poolBall)object.isStatic=body.isSleeping();
-  d.clock+=object.door?0:seconds;
+  // CObject::ProcessControl 0x539dac skips this test for constrained
+  // props. Keep the host's pool settling guard since poolRolling wakes
+  // the whole rack every step while any ball still moves.
+  d.clock+=object.door||object.hanging?0:seconds;
   for(;d.clock>=1/30;d.clock-=1/30){
    const lv=body.linvel(),av=body.angvel(),limit=50/30*.003;
    d.force={x:(d.force.x+lv.x/50)/2,y:(d.force.y+lv.y/50)/2,z:(d.force.z+lv.z/50)/2};
@@ -866,14 +915,13 @@ export class ScriptObjectViews{
    if(d.still>10){object.isStatic=true;break;}
   }
   if(object.poolBall&&object.isStatic&&!body.isSleeping()){body.setLinvel({x:0,y:0,z:0},false);body.setAngvel({x:0,y:0,z:0},false);body.sleep();}
-  const t=body.translation(),q=body.rotation(),lv=body.linvel(),av=body.angvel();
+  const t=body.translation(),q=body.rotation();
   object.position={x:t.x,y:-t.z,z:t.y};
-  object.velocity=object.isStatic?{x:0,y:0,z:0}:{x:lv.x/50,y:-lv.z/50,z:lv.y/50};
-  object.turnSpeed=object.isStatic?{x:0,y:0,z:0}:{x:av.x/50,y:-av.z/50,z:av.y/50};
+  this.readSpeeds(object,view);
   const quat=POSE.set(q.x,q.y,q.z,q.w),right=EAST.clone().applyQuaternion(quat),forward=NORTH.clone().negate().applyQuaternion(quat),up=UP.clone().applyQuaternion(quat);
   object.matrix={right:{x:right.x,y:-right.z,z:right.y},forward:{x:forward.x,y:-forward.z,z:forward.y},up:{x:up.x,y:-up.z,z:up.y}};
   object.heading=Math.atan2(-object.matrix.forward.x,object.matrix.forward.y);
-  d.pos={...object.position};d.vel={...object.velocity};d.turn={...object.turnSpeed};d.heading=object.heading;d.rot={...object.rotation};d.matrix=object.matrix;d.isStatic=object.isStatic;d.staticRevision=object.staticRevision;
+  d.pos={...object.position};d.heading=object.heading;d.rot={...object.rotation};d.matrix=object.matrix;d.staticRevision=object.staticRevision;
   if(object.isStatic&&!object.poolBall&&(!object.door||object.doorLocked))this.stopMoving(object,view);
  }
  /* Native axes to the renderer's: x stays, the script's z is up here and its y runs the other way. CEntity's
@@ -915,10 +963,11 @@ export class ScriptObjectViews{
   if(!object.attachedTo)return 'solid';
   return object.targetable?'attached-target':'off';
  }
- private static applyCollision(body:RAPIER.RigidBody,collision:ObjectCollision,poolGravity?:boolean){
+ private static applyCollision(body:RAPIER.RigidBody,collision:ObjectCollision,object:ScmObject){
+  const poolGravity=object.poolBall?.applyGravity;
   // CPhysical::ApplyGravity checks bUsesCollision for finite mass. Leave
   // velocity intact so a detached object can coast while collision is off.
-  body.setGravityScale(collision!=='off'&&poolGravity!==false?1:0,true);
+  body.setGravityScale(collision!=='off'&&!object.gravityDisabled&&poolGravity!==false?1:0,true);
   for(let i=0;i<body.numColliders();i++){
    const collider=body.collider(i);
    const groups=collision==='attached-target'?0:poolGravity===true?POOL_BALL_FALLING_SOLVER_GROUPS:
@@ -934,7 +983,7 @@ export class ScriptObjectViews{
   const collision=ScriptObjectViews.collisionMode(object);
   if(collision===view.collision)return;
   const sleeping=!!object.poolBall&&body.isSleeping();
-  ScriptObjectViews.applyCollision(body,collision,object.poolBall?.applyGravity);
+  ScriptObjectViews.applyCollision(body,collision,object);
   view.collision=collision;
   if(sleeping)body.sleep();
  }

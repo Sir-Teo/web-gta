@@ -223,18 +223,31 @@ export function objectBulletImpacts(state:{health:number;usesCollision?:boolean;
  return practice;
 }
 
+export interface ObjectShotInfo {
+ effect:number;colDamageMultiplier:number;uprootLimit:number;mass?:number;
+ gunBreakMode?:number;smashMultiplier?:number;collisionForceDisabled?:boolean;specialCollisionResponse?:number;
+}
+/** SetObjectData initializes the force flag from model mass. Changing
+ * mass alone later (0906) does not change that flag. */
+function objectResistsShotForce(object:ObjectShotInfo){
+ return (object.collisionForceDisabled??(object.mass??0)>=99998)||f32(object.colDamageMultiplier)>=f32(99.9);
+}
+
 /** The object branch of CWeapon::DoBulletImpact (Weapon.cpp). Props below the
  * breakable effects are pushed: a static prop with no uproot limit unfreezes, and a
  * moving one takes ApplyForce(normal x -2) at the hit point, a fifth of that for
  * shotgun pellets. The caller applies the default 50 damage after the push.
  * Breakables take ObjectDamage by OBJECT.DAT gun-break mode:
  * 50, 151, or 151 x smash multiplier. */
-export function bulletHitsObject(object:{effect:number;colDamageMultiplier:number;uprootLimit:number;mass?:number;gunBreakMode?:number;smashMultiplier?:number},isStatic:boolean,incremental:boolean):{damage?:number;unfreeze:boolean;force?:number}{
+export function bulletHitsObject(object:ObjectShotInfo,isStatic:boolean,incremental:boolean):{damage?:number;unfreeze:boolean;force?:number}{
  if(object.effect<COL_DAMAGE_EFFECT.breakable){
   // bDisableCollisionForce comes with an OBJECT.DAT mass of 99998 or more.
-  if((object.mass??0)>=99998||object.colDamageMultiplier>=99.9)return {unfreeze:false};
+  if(objectResistsShotForce(object))return {unfreeze:false};
   const unfreeze=isStatic&&object.uprootLimit<=0;
-  return {unfreeze,force:!isStatic||unfreeze?(incremental?-2*.2:-2):undefined};
+  // Physical flags 0xa0 (Android 0x6ff964–9e8) reduce ordinary
+  // impacts on swing/lock doors and pool balls by a factor of ten.
+  const response=object.specialCollisionResponse,force=response===6||response===7||response===9?-.2:-2;
+  return {unfreeze,force:!isStatic||unfreeze?(incremental?force*.2:force):undefined};
  }
  const mode=object.gunBreakMode??0;
  return {unfreeze:false,damage:mode===1?151:mode===2?151*(object.smashMultiplier??1):50};
@@ -243,9 +256,9 @@ export function bulletHitsObject(object:{effect:number;colDamageMultiplier:numbe
 /** CBulletInfo::Update on an OBJECT.DAT prop (the sniper's bullet): a non-breakable prop is unfrozen as for an
  * instant hit and pushed by ApplyMoveForce(normal x -7.5), with no turn; a breakable one takes its gun-break
  * damage; and every prop then takes ObjectDamage(50). */
-export function sniperHitsObject(object:{effect:number;colDamageMultiplier:number;uprootLimit:number;mass?:number;gunBreakMode?:number;smashMultiplier?:number},isStatic:boolean):{damages:number[];unfreeze:boolean;moveForce?:number}{
+export function sniperHitsObject(object:ObjectShotInfo,isStatic:boolean):{damages:number[];unfreeze:boolean;moveForce?:number}{
  if(object.effect<COL_DAMAGE_EFFECT.breakable){
-  if((object.mass??0)>=99998||object.colDamageMultiplier>=99.9)return {damages:[50],unfreeze:false};
+  if(objectResistsShotForce(object))return {damages:[50],unfreeze:false};
   const unfreeze=isStatic&&object.uprootLimit<=0;
   return {damages:[50],unfreeze,moveForce:!isStatic||unfreeze?-7.5:undefined};
  }

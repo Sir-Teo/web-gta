@@ -29,8 +29,14 @@ for(const across of [true,false])test('shotgun pellets '+(across?'hit a second s
   const body=g.scriptObjectViews().bodyOf(handle),target=body.collider(across?1:2),at=target.translation();
   const draw=Math.random,impact=w.onObjectShot;
   const fx=Object.getPrototypeOf(w.fx.effects),bulletImpact=fx.bulletImpact,materials:[string,number][]=[];
+  const proto=Object.getPrototypeOf(body),apply=proto.applyImpulseAtPoint,origin={...box.position};
+  const vec=(p:any)=>[p.x,p.y,p.z],contacts:{normal:number[];point:number[]}[]=[],impulses:{force:number[];point:number[]}[]=[];
   let pellets=0,onCuboid=0;
   try{
+   proto.applyImpulseAtPoint=function(force:any,point:any,wake:boolean){
+    if(this.handle===body.handle)impulses.push({force:vec(force),point:vec(point)});
+    return apply.call(this,force,point,wake);
+   };
    fx.bulletImpact=function(...args:any[]){
     materials.push([args[2],args[3]]);
     return bulletImpact.apply(this,args);
@@ -39,14 +45,18 @@ for(const across of [true,false])test('shotgun pellets '+(across?'hit a second s
     if(args[0].collider.handle===target.handle){
      pellets=args[6].length;
      onCuboid=args[6].filter((hit:any)=>hit.collider===body.collider(9).handle).length;
+     for(const c of args[6])contacts.push({normal:vec(c.normal),point:vec(c.point)});
+     contacts.push({normal:vec(args[0].normal),point:vec(args[1])});
     }
     return impact.apply(this,args);
    };
    Math.random=()=>.5;
    const fired=g.fireAt(at.x,at.y,at.z);
-   return {fired,pellets,onCuboid,materials,skill:r.game.stats.get(72),health:box.health,weapon:box.lastWeaponDamage,
+   const velocity=r.game.objects.getVelocity(handle);
+   const enabled=Array.from({length:body.numColliders()},(_,i)=>body.collider(i).isEnabled());
+   return {fired,pellets,onCuboid,materials,contacts,impulses,enabled,velocity,origin,skill:r.game.stats.get(72),health:box.health,weapon:box.lastWeaponDamage,
     visible:box.visible,collision:box.usesCollision};
-  }finally{fx.bulletImpact=bulletImpact;w.onObjectShot=impact;Math.random=draw;}
+  }finally{proto.applyImpulseAtPoint=apply;fx.bulletImpact=bulletImpact;w.onObjectShot=impact;Math.random=draw;}
  },{handle,across});
  // Each 50 × 2.5 contact costs 125 HP. Stop training at destruction. A
  // surviving object receives the final centre impact in addition to pellets.
@@ -55,6 +65,24 @@ for(const across of [true,false])test('shotgun pellets '+(across?'hit a second s
  expect(shot.skill).toBeCloseTo(.6*(across?8:2),4);
  // CARDBOARDBOX maps to WOOD for each pellet and the final centre impact.
  expect(shot.materials).toEqual([...Array(shot.pellets).fill(['WOOD',2]),['WOOD',8]]);
+ expect(shot.enabled).toEqual(Array(10).fill(!across));
+ expect(shot.impulses).toHaveLength(across?8:2);
+ for(const [i,impulse] of shot.impulses.entries()){
+  const contact=shot.contacts[i],scale=i<shot.pellets?-20:-100;
+  expect(impulse.point).toEqual(contact.point);
+  for(let axis=0;axis<3;axis++)expect(impulse.force[axis]).toBeCloseTo(scale*contact.normal[axis],5);
+ }
+ if(across)expect(shot.velocity).toEqual({x:0,y:0,z:0});
+ else{
+  // OBJECT.DAT mass 10 kg. SCM reports native axes immediately, before gravity or drag.
+  const {velocity:v,origin:p}=shot;
+  for(const [axis,speed] of [v.x,v.z,-v.y].entries())
+   expect(speed).toBeCloseTo((shot.impulses[0].force[axis]+shot.impulses[1].force[axis])/10,4);
+  await page.waitForFunction(({handle,p,v})=>{
+   const q=(window as any).__game.missionForProfiling().runtime.game.objects.at(handle).position;
+   return (q.x-p.x)*v.x+(q.y-p.y)*v.y>.2*Math.hypot(v.x,v.y);
+  },{handle,p,v},{timeout:5000});
+ }
 });
 
 test('Grove cardboard box receives the first eight pellets at their actual surface normals and points',async({page})=>{

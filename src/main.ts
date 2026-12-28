@@ -515,6 +515,7 @@ import {ScriptCarMissions,TEMPACT,type ScriptCarTaskHandle,type ScriptVehicleTar
 import {EVENT,EVENT_PRIORITY,RELATIONSHIP,TASK,makeDecision,type SeatedVehicleEvent} from './ped/nativeDecisionMaker';
 import {NativeDriveTargetScan,type DriveTargetScanWorld} from './ped/nativeDriveTargetScan';
 import {PedScanIndex} from './simulation/PedScanIndex';
+import {shootObject} from './simulation/objectGunfire';
 import {ScriptObjectViews} from './simulation/ScriptObjectViews';
 import {ScmEntityPending,ScmScenePending,UnsupportedScmCommand} from './engine/scmErrors';
 import type {ScmThread} from './engine/ScmThread';
@@ -582,7 +583,7 @@ import {nativeCollisionSurface} from './simulation/nativeWheelSurface';
 import {explosionDirection,explosionFalloff,explosionOnObject,explosionUnfreezes} from './combat/nativeExplosion';
 import {ANIM_ID,PED_PIECE,PEDMOVE,WEAPON,browserLocalDirection,computeDamageEventAnim,computeDeathAnim,damageSourceFight,isPartialShotHit,PISTOL_WHIP_HIT} from './combat/nativeDamageAnim';
 import {WindowsCrtRandom} from './core/WindowsCrtRandom';
-import {COL_DAMAGE_EFFECT,OBJECT_FX,bulletHitsObject,sniperHitsObject,pedHitsObject,newObjectState,objectBulletImpacts,objectTrainsSkill,objectDamage,objectDamagePlaysFx,meleeObjectPush,objectBreaksJustFaces,type NativeObjectState} from './simulation/nativeObjectDamage';
+import {COL_DAMAGE_EFFECT,OBJECT_FX,pedHitsObject,newObjectState,objectTrainsSkill,objectDamage,objectDamagePlaysFx,meleeObjectPush,objectBreaksJustFaces,type NativeObjectState} from './simulation/nativeObjectDamage';
 import {meleeGlassContacts} from './combat/meleeContact';
 import {GlassPanes,PANE_TYPE,GLASS_TYPE_2,isGlassDefinition,newGlassState,glassBulletImpacts,windowFrame,windowRespondsToCollision,windowRespondsToExplosion,windowRespondsToSoftCollision,type GlassState} from './simulation/nativeGlass';
 import {GlassPanesView} from './render/GlassPanesView';
@@ -4367,6 +4368,7 @@ async function boot() {
    if(fleet){
     for(const {vehicle} of fleet.nativeVehicles())vehicleTravel.capture(vehicle.car.body,'scriptStatus' in vehicle?vehicle.scriptStatus:undefined);
    }else if(worldCar&&!worldCar.disposed)vehicleTravel.capture(worldCar.car.body,worldCar.scriptStatus);
+   importedScene?.stepHangingObjects(sim.world.timestep);
    if(scriptObjectViews&&mission)scriptObjectViews.beforePhysics(mission.scriptObjects(),sim.world.timestep);
    aircraftImpacts.capture(fleet,worldCar,sim.world.specialCollision.inUse?sim.world:undefined);
   };
@@ -5481,13 +5483,14 @@ async function boot() {
   /** The last props removed by collisions, newest last, for the dev probe. */
   const smashedProps:{model:string;position:number[]}[]=[];
   /** OBJECT.DAT props a car can damage through CPhysical::ApplyCollision's static-object branch. */
-  const scenePropFor:NonNullable<ScriptCar['propFor']>=other=>{
+  const scenePropFor=(other:import('@dimforge/rapier3d-compat').Collider,shot=false):ReturnType<NonNullable<ScriptCar['propFor']>>=>{
     const scene=importedScene,source=scene?.sources.get(other.handle),record=source&&(localObjectDefs??resolvedObjectDefs)?.get(source.modelName.toLowerCase());
     if(!scene||!record)return undefined;
     const values=record.values,effect=values.collisionDamageEffect??0,uprootLimit=values.uprootLimit??0,mass=values.mass??99999;
     // Hinges have disabled move force. A loose-prop push sets linear
     // velocity explicitly and would carry the door away from its jamb.
-    if(values.specialCollisionResponse===6||values.specialCollisionResponse===7)return undefined;
+    const response=values.specialCollisionResponse;
+    if((response===6||response===7||response===8)&&(!shot||!other.parent()?.isDynamic()))return undefined;
     // Neither damageable nor movable: an ordinary wall to ApplyCollision.
     if(!effect&&(mass>=99998||uprootLimit>=9999))return undefined;
     let state=propStates.get(other.handle);
@@ -5848,23 +5851,8 @@ async function boot() {
     const prop=scriptPropFor(collider,'load');
     return prop&&!glassWindowAt(collider.handle)?prop:undefined;
   };
-  /** CWeapon::DoBulletImpact (and CBulletInfo::Update for the sniper) on a script object:
-   * Fixed objects still take 50 when the gun-break branch does not provide its own damage
-   * (Android 2.11.311, 0x6ff8f8 to 0x6ffaf0 and 0x6ffbe8). The push a lighter
-   * object takes is not applied: the record holds the object where the script put it. */
-  const shootScriptObject=(handle:number,sniper:boolean,weapon:number,byPlayer:boolean,pellets?:number,lockTraining?:boolean)=>{
-    const objects=mission?.runtime.game.objects;if(!objects?.exists(handle))return;
-    const object=objects.at(handle),values=objectDefValues(object.model);
-    const info={effect:object.colDamageEffect,colDamageMultiplier:object.colDamageMultiplier,uprootLimit:values?.uprootLimit??0,mass:object.mass,gunBreakMode:values?.gunBreakMode,smashMultiplier:object.smashMultiplier};
-    const apply=(damage:number)=>objects.damage(handle,damage,weapon,byPlayer?'player':'other',byPlayer?nonTrainRide()?.modelId:undefined);
-    if(sniper){for(const damage of sniperHitsObject(info,object.isStatic).damages)apply(damage);return;}
-    // Accumulating the shell into one call would incorrectly exceed the per-hit smash threshold.
-    const damage=bulletHitsObject(info,object.isStatic,false).damage??50;
-    return objectBulletImpacts(object,info,pellets,()=>apply(damage),lockTraining);
-  };
   /** CWeapon::DoBulletImpact on an OBJECT.DAT prop: a push that can unfreeze it, or ObjectDamage for breakables. */
   const shootProp=(hit:import('@dimforge/rapier3d-compat').RayColliderIntersection,point:{x:number;y:number;z:number},incremental:boolean,sniper:boolean,weapon:number,byPlayer=true,pelletHits?:readonly PelletContact[],lockTraining?:boolean)=>{
-    const pellets=pelletHits?.length;
     // CGlass::WasGlassHitByBullet: the first round cracks a window, later ones break it one time in four.
     const window=glassWindowAt(hit.collider.handle);
     if(window){
@@ -5874,31 +5862,24 @@ async function boot() {
       return lockTraining?count:0;
     }
     if(glassDummies.has(hit.collider.handle))return 0;
-    const scriptObject=scriptObjectViews?.objectForCollider(hit.collider.handle);
-    if(scriptObject!==undefined)return shootScriptObject(scriptObject,sniper,weapon,byPlayer,pellets,lockTraining);
-    const collider=hit.collider,prop=scenePropFor(collider),body=collider.parent();if(!prop||!body||prop.state.destroyed)return;
-    const record=importedScene?.sources.get(collider.handle),values=record&&(localObjectDefs??resolvedObjectDefs)?.get(record.modelName.toLowerCase())?.values;
-    const normal={x:hit.normal.x,y:hit.normal.y,z:hit.normal.z};
-    if(sniper){
-     const out=sniperHitsObject({...prop,gunBreakMode:values?.gunBreakMode,smashMultiplier:values?.smashMultiplier},!body.isDynamic());
-     if(out.unfreeze&&!prop.uproot({x:0,y:0,z:0},{x:0,y:0,z:0}))return;
-     // ApplyMoveForce: speed only, no turn.
-     if(out.moveForce!==undefined&&body.isDynamic())body.applyImpulse({x:normal.x*out.moveForce*50,y:normal.y*out.moveForce*50,z:normal.z*out.moveForce*50},true);
-     for(const damage of out.damages){if(prop.state.destroyed)break;prop.damaged({result:objectDamage(prop.state,damage,prop.effect,prop.colDamageMultiplier),damage,point,normal});}
-     return;
+    const shot={point,normal:hit.normal,incremental,sniper,pelletHits,lockTraining};
+    const views=scriptObjectViews,handle=views?.objectForCollider(hit.collider.handle);
+    if(views&&handle!==undefined){
+     const objects=mission?.runtime.game.objects;if(!objects?.exists(handle))return;
+     const object=objects.at(handle),values=objectDefValues(object.model);
+     return views.shoot(object,shot,values,damage=>objects.damage(handle,damage,weapon,byPlayer?'player':'other',byPlayer?nonTrainRide()?.modelId:undefined));
     }
-    const info={...prop,gunBreakMode:values?.gunBreakMode,smashMultiplier:values?.smashMultiplier};
-    let nextPellet=0;
-    return objectBulletImpacts(prop.state,info,pellets,pellet=>{
-     const contact=pellet?pelletHits?.[nextPellet++]:undefined;
-     const at=contact?.point??point,n=contact?.normal??normal;
-     const out=bulletHitsObject(info,!body.isDynamic(),incremental||pellet);
-     if(out.unfreeze)prop.uproot({x:0,y:0,z:0},{x:0,y:0,z:0});
-     // ApplyForce (kg m/s) falls through to ObjectDamage(50), Android 0x6ff9e8–a08.
-     if(out.force!==undefined&&body.isDynamic())body.applyImpulseAtPoint({x:n.x*out.force*50,y:n.y*out.force*50,z:n.z*out.force*50},at,true);
-     const damage=out.damage??50;
-     prop.damaged({result:objectDamage(prop.state,damage,prop.effect,prop.colDamageMultiplier),damage,point:at,normal:n});
-    },lockTraining);
+    const collider=hit.collider,prop=scenePropFor(collider,true),body=collider.parent();if(!prop||!body||prop.state.destroyed)return;
+    const record=importedScene?.sources.get(collider.handle),values=record&&objectDefValues(record.modelName);
+    return shootObject(shot,{
+     state:prop.state,isStatic:!body.isDynamic(),
+     info:{...prop,specialCollisionResponse:values?.specialCollisionResponse,gunBreakMode:values?.gunBreakMode,smashMultiplier:values?.smashMultiplier},
+     wake:()=>{
+      if(!body.isDynamic())prop.uproot({x:0,y:0,z:0},{x:0,y:0,z:0});
+      return body.isDynamic()?body:undefined;
+     },
+     damage:(damage,{point,normal})=>prop.damaged({result:objectDamage(prop.state,damage,prop.effect,prop.colDamageMultiplier),damage,point,normal}),
+    });
   };
   weapons.onObjectShot=shootProp;
   // Static OBJECT.DAT props remain dummies in the streamed scene until uprooted.
@@ -5916,7 +5897,7 @@ async function boot() {
       if(!o.usesCollision)return false;
       const values=objectDefValues(o.model);
       if(meleeObjectPush(o.colDamageEffect,o.colDamageMultiplier,o.mass,o.isStatic,values?.uprootLimit??0,values?.specialCollisionResponse)){
-        scriptObjectViews?.wakeForMelee(o)?.applyImpulseAtPoint(impulse,point,true);
+        scriptObjectViews?.wakeForImpact(o,'melee')?.applyImpulseAtPoint(impulse,point,true);
       }
       objects.damage(handle,damage,weapon,'player');
       return true;

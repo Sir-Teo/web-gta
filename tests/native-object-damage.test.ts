@@ -193,6 +193,26 @@ describe('CWeapon::DoBulletImpact on an object',()=>{
  it('ignores infinite-mass props',()=>{
   expect(bulletHitsObject({...BIN1,mass:99999},false,false)).toEqual({unfreeze:false});
  });
+ it('uses the collision-force bit and a float32 multiplier threshold for both bullet paths',()=>{
+  const blocked=[{collisionForceDisabled:true},{colDamageMultiplier:99.8999999},{mass:99998}];
+  for(const flags of blocked){
+   const info={...BIN1,...flags};
+   expect(bulletHitsObject(info,false,false).force).toBeUndefined();
+   expect(sniperHitsObject(info,false)).toEqual({unfreeze:false,damages:[50]});
+  }
+  const enabled={...BIN1,mass:99999,collisionForceDisabled:false,colDamageMultiplier:99.89999};
+  expect(bulletHitsObject(enabled,false,false).force).toBe(-2);
+  expect(sniperHitsObject(enabled,false).moveForce).toBe(-7.5);
+ });
+ it('reduces bullet and pellet impulses only on hinge and pool responses, leaving sniper force unchanged',()=>{
+  for(const response of [4,5,6,7,8,9]){
+   const info={...BIN1,specialCollisionResponse:response};
+   const force=[6,7,9].includes(response)?-.2:-2;
+   expect(bulletHitsObject(info,false,false).force).toBe(force);
+   expect(bulletHitsObject(info,false,true).force).toBeCloseTo(force/5,9);
+   expect(sniperHitsObject(info,false).moveForce).toBe(-7.5);
+  }
+ });
  it('damages breakables by gun-break mode',()=>{
   expect(bulletHitsObject({...LAMPPOST3,gunBreakMode:0},true,false).damage).toBe(50);
   expect(bulletHitsObject({...ROADBARRIER,gunBreakMode:1},true,false).damage).toBe(151);

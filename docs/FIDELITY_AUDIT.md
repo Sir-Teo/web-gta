@@ -1531,6 +1531,30 @@ available. Vehicle, boat, population and wanted work already draws on them.
 - Verification: 1,301 unit tests passed; the weapon, traffic, car, prop,
   pedestrian, drive-by and navigation browser tests passed.
 
+### Gunfire on mission objects and map placements
+
+In Android 2.11.311, `DoBulletImpact` at `0x6ff8f8–6ffa08` and the sniper path at
+`0x6f58a0–6f5970` apply force before `ObjectDamage` checks weapon proofs. Both kinds of prop
+now use [one impact path](../src/simulation/objectGunfire.ts). The original model mass, the freeze
+command, the damage effect and the float32 multiplier threshold determine eligibility. A positive
+uproot limit protects a stationary prop. A moving prop keeps its existing velocity.
+
+- A [scripted box](../tests/browser/script-prop-shots.spec.ts) weighing 10 units gains 10 m/s
+  opposite the hit normal and turns on an off-centre shot. A sniper hit adds 37.5 m/s with no spin.
+  Bullet proofing protects health. Freezing prevents motion, while the box still loses 125 health.
+  The original [DRUGS4 vent commands](../tests/browser/script-vent-shot.spec.ts) clear the force
+  restriction and set a spin. The heavy vent keeps gravity off even when hit after thawing.
+- Each [shotgun pellet](../tests/browser/shotgun-props.spec.ts) applies a fifth of an ordinary impulse
+  at its own contact. A surviving prop takes a final full impulse. Breaking it disables every shape
+  immediately, before the next physics tick.
+- [Mission doors](../tests/browser/script-door-shots.spec.ts), [map swing doors](../tests/browser/map-door-shot.spec.ts)
+  and [pool balls](../tests/browser/script-pool-shot.spec.ts) take a tenth of the ordinary impulse.
+  Unlocked hinges turn about the vertical axis. Balls stay on the table plane until pocketed.
+- [Hanging mission objects](../tests/browser/script-hanging-shot.spec.ts) and [placed gym bags](../tests/browser/map-hanging-shot.spec.ts)
+  keep a fixed pivot. Their centre of mass lies at 80% of the lower COL bound. Gravity supplies
+  restoring torque and the inertia includes half the mass times the squared offset. Rapier integrates
+  that torque and drag at browser physics intervals. A full map unload resets the swing.
+
 ## Explosions
 
 - Explosions now use the reversed `CExplosion::AddExplosion` parameters and
@@ -9297,7 +9321,8 @@ Each is now answered:
   seconds.
   - An object hanging from a car, ped or object goes without collision while attached, so it does not push what it
     hangs from.
-  - The push a shot or blast gives a light object is not applied: the record holds the object in place.
+  - [Gunfire](#gunfire-on-mission-objects-and-map-placements) can wake the body and write its velocity
+    straight back to the script. Existing attachments and vehicle loads keep their own motion control.
 - CObject::Init's SetObjectData now gives a script object its model's OBJECT.DAT effect, damage and smash
   multipliers and mass. A model without a row gets 99999 of mass and is explosion proof, as is a heavy row with no
   effect.
@@ -16835,9 +16860,10 @@ the ball the cue reached bounced off the ones behind it and the other fourteen n
 lone ball, and the browser test had accepted two moving balls as the whole of a break. While any ball rolls, the resting
 ones now stay awake and answer in the same step.
 
-Rolling balls also stop by `CObject::ProcessControl`'s settling, as other script objects do, and by POOL2, which watches
-each ball's speed and spin and damps it from two seconds on. The physics engine's sleep did it before, and could take a
-ball from .4 metres a second to none.
+Android `CObject::ProcessControl` at `0x539da8` excludes pool balls from its ordinary settling counter.
+POOL2 watches speed and spin and damps slow balls after two seconds. The browser also keeps a low-speed
+settling guard because it wakes the entire rack while any ball rolls. Without that guard, the
+[isolated break test](../tests/script-pool-physics.test.ts) never settles outside the POOL2 script.
 
 ## People freezing against each other (December 23, 2026)
 

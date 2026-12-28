@@ -21,6 +21,24 @@ test('unlocking keeps a hinge asleep until contact, permits angular motion and r
  expect(Math.abs(object.heading)).toBeGreaterThan(.05);expect(object.door!.startAngle).toBeCloseTo(0);expect(body.translation()).toEqual({x:0,y:0,z:0});expect(body.collider(0).isEnabled()).toBe(true);
  objects.lockDoor(object.handle,true);tick();expect(object.heading).toBeCloseTo(0);expect(object.velocity).toEqual({x:0,y:0,z:0});expect(object.turnSpeed).toEqual({x:0,y:0,z:0});expect(body.isKinematic()).toBe(true);
 });
+test('two hits before the next step add at the hinge, and the last lock or thaw controls force',()=>{
+ const {objects,object,views,body,tick}=fixture(7);
+ const shot={point:{x:1,y:1,z:.08},normal:{x:0,y:0,z:1},sniper:false,incremental:false};
+ const fire=()=>views.shoot(object,shot,{mass:5,specialCollisionResponse:7},damage=>objects.damage(object.handle,damage,22,'player'));
+ tick();
+ objects.freezePosition(object.handle,false);
+ objects.lockDoor(object.handle,true);
+ fire();
+ expect(body.isKinematic()).toBe(true);
+ objects.freezePosition(object.handle,false);
+ fire();
+ expect(body.angvel().y).toBeCloseTo(2);
+ fire();
+ expect(body.angvel().y).toBeCloseTo(4);
+ expect(object.turnSpeed.z*50).toBeCloseTo(4);
+ expect(object.health).toBe(850);
+ expect(body.linvel()).toEqual({x:0,y:0,z:0});
+});
 test('an opened lock door closes under its native spring and relocks; a swing door stays unlocked',()=>{
  for(const response of [7,6]){
   const {objects,object,body,tick}=fixture(response);objects.lockDoor(object.handle,false);tick();object.door!.startAngle=0;body.setRotation({x:0,y:Math.sin(.8/2),z:0,w:Math.cos(.8/2)},true);tick();expect(object.door!.open).toBe(true);expect(body.angvel().y).toBeLessThan(0);tick(1200);

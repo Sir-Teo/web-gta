@@ -46,6 +46,8 @@ export interface ScmObject {
  handle:number;model:number|string;
  /** OBJECT.DAT response 9: bDisableZ, initially without gravity; a pocket enables it. */
  poolBall?:{applyGravity:boolean};
+ /** Response 8 pivots about the model origin, with its centre of mass below the hook. */
+ hanging?:boolean;
  /** Host observes explicit SET_OBJECT_DYNAMIC writes even if the value repeats a sleeping body's state. */
  staticRevision?:number;
  /** Native SWINGDOOR/LOCKDOOR state. Start angle is captured when the static door first moves. */
@@ -112,7 +114,11 @@ export interface ScmObject {
  /** CObject::m_nColDamageEffect: what a collision does to the object; smashing starts at twenty. */
  colDamageEffect:number;
  savedColDamageEffect?:number;
- /** CPhysical::physicalFlags.bDontApplySpeed, which FREEZE_CHAR_POSITION sets for a ped. */
+ /** 0550 overrides bDisableCollisionForce as well as bDontApplySpeed.
+  * Before that command the model's original mass determines the flag. */
+ collisionForceDisabled?:boolean;
+ /** Heavy models start with gravity off. 0550 and 0906 leave that bit alone. */
+ gravityDisabled?:boolean;
  dontApplySpeed:boolean;
  /** CEntity::m_bIsStatic, the inverse of what SET_OBJECT_DYNAMIC asks for. */
  isStatic:boolean;
@@ -296,9 +302,11 @@ export class ScmObjects {
    if(info){
     object.colDamageEffect=info.colDamageEffect;object.colDamageMultiplier=info.colDamageMultiplier;object.smashMultiplier=info.smashMultiplier;object.mass=info.mass;
     if(info.specialCollisionResponse===6||info.specialCollisionResponse===7){object.door={startAngle:-1001,open:false,moving:info.specialCollisionResponse===7};object.doorLocked=info.specialCollisionResponse===7;}
+    if(info.specialCollisionResponse===8)object.hanging=true;
     if(info.specialCollisionResponse===9)object.poolBall={applyGravity:false};
     if(info.mass>=99998&&!info.colDamageEffect)object.proofs.explosion=true;
    }else object.proofs.explosion=true;
+   if(object.mass>=99998)object.gravityDisabled=true;
   }
   this.objects.set(handle,object);this.slots.add(object);
   return object;
@@ -499,8 +507,13 @@ export class ScmObjects {
    object.savedColDamageEffect=undefined;
   }
  }
- /** FREEZE_OBJECT_POSITION: bDontApplySpeed, as the reversed FREEZE_CHAR_POSITION sets it for a ped. */
- freezePosition(handle:number,frozen:boolean){this.at(handle).dontApplySpeed=frozen;}
+ /** FREEZE_OBJECT_POSITION (0x4295b4) writes both bits of mask 0x2004. */
+ freezePosition(handle:number,frozen:boolean){
+  const object=this.at(handle);object.dontApplySpeed=object.collisionForceDisabled=frozen;
+  // LOCK_DOOR also sets bit 2. Thawing last releases that restriction
+  // without resetting the angle or speed as an explicit unlock would.
+  if(!frozen&&object.door)object.doorLocked=false;
+ }
  /** SET_OBJECT_DYNAMIC: CEntity::SetIsStatic with the opposite of what the script asks for. */
  setDynamic(handle:number,dynamic:boolean){const object=this.at(handle);object.isStatic=!dynamic;object.staticRevision=(object.staticRevision??0)+1;if(dynamic&&object.door&&object.door.startAngle < -1000)object.door.startAngle=object.heading;}
  /** PC CObject::LockDoor/ResetDoorAngle and inspected iOS 0905 unlock tail. */
