@@ -1,6 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {PerspectiveCamera,Scene} from 'three';
 import {expect,onTestFinished,test} from 'vitest';
+import {NativeFireManager} from '../src/combat/nativeFire';
 import {readFxProject} from '../src/assets/fxProject';
 import type {WorldBike} from '../src/simulation/WorldBike';
 import {FX_KILL,NativeFxManager} from '../src/simulation/fx/NativeFx';
@@ -86,6 +87,28 @@ test('fire audio follows FX serial, strength and offset, including the stopped o
  manager.create('flamethrower',[0,0,0])!.play();
  manager.create('fire',[0,0,0])!.play();
  expect(sources().map(s=>s[2])).toEqual([131,132,135,136,130]);
+});
+
+test('replacement flames and their audio start at the new fire position before resuming vehicle motion',()=>{
+ const {host,sources}=fixture(),fires=new NativeFireManager();
+ const clock={nowMs:0,random:()=>.5},point={x:5,y:1,z:0};
+ const ground=fires.startFire({...point,x:3},20000,0,clock)!;
+ fires.extinguishPointWithWater(ground.position,1,1,.5);
+ const flame=fires.startFireOn({kind:'vehicle',key:'car'},point,7000,100,clock)!;
+ const move=(nowMs:number,random=()=>.5)=>{
+  fires.update({nowMs,random,timeStep:1,cameraPosition:point,targetPosition:()=>point,targetMoveSpeed:()=>({x:.5,y:0,z:0})});
+  host.syncFires(fires.active);
+  const [system,at]=sources().find(source=>source[3]==='playing')!;
+  return {name:system.name,x:at.x};
+ };
+ // Roll slot zero for the merge. The replacement begins at 70% of the car point and 30% of the ground point.
+ const merged=move(20,()=>0);
+ expect(ground.active).toBe(false);
+ expect(merged.name).toBe('fire_large');expect(merged.x).toBeCloseTo(4.4,5);
+ expect(move(40)).toEqual({name:'fire_large',x:6});
+ const deadline=flame.timeToBurn;
+ expect(move(deadline)).toEqual({name:'fire_med',x:5});
+ expect(move(deadline+20)).toEqual({name:'fire_med',x:6});
 });
 
 test('fractional strength changes sample the same FX owner until the serial changes',()=>{

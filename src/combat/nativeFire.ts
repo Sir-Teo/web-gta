@@ -24,7 +24,8 @@ export class NativeFire {
  fxName:'fire'|'fire_med'|'fire_large'='fire';
  restartFx(){
   this.fxName=this.strength>2?'fire_large':this.strength>1?'fire_med':'fire';
-  this.fxTime=undefined;this.fxSerial++;
+  // The new system starts at the current fire position. SetOffsetPos runs on the next update (493e74, 494230).
+  this.fxPosition=undefined;this.fxTime=undefined;this.fxSerial++;
  }
  extinguish(){if(!this.active)return;this.timeToBurn=0;this.active=false;this.beingExtinguished=false;this.firstGeneration=true;this.target=undefined;this.fxPosition=undefined;this.fxTime=undefined;}
 }
