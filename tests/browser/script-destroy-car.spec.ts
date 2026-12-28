@@ -35,17 +35,25 @@ test('a script ped shoots a car to a wreck, and an unarmed one punches another',
   return {car:m.vehicles.create(596,{x:p.x+12,y:-p.z+10,z:-100},0),ped:m.peds.create(4,'MALE01',{x:p.x+6,y:-p.z+3,z:p.y})};
  });
  await page.waitForFunction(({car,ped})=>{const m=(window as any).__game.missionForProfiling();return !!m.vehicles.entity(car)&&!!m.peds.entity(ped);},second,{timeout:60000});
- await page.evaluate(({ped,car})=>{
-  const {world,game}=(window as any).__game.missionForProfiling().runtime;
+ const before=await page.evaluate(({ped,car})=>{
+  const m=(window as any).__game.missionForProfiling(),{world,game}=m.runtime;
   // Grove Street can still be trading shots after the wreck. Use m_empty.ped so a gunshot
   // cannot send this unarmed attacker fleeing instead of walking up to punch the second car.
   world.setPedDecisionMaker(ped,game.decisionMakers.load(0,false));
   world.setPedProofs(ped,{bullet:true,fire:true,explosion:true,collision:false,melee:true});
+  // Keep stray bullets from damaging the second car or overwriting the punch record.
+  world.setVehicleProofs(car,{bullet:true,fire:false,explosion:false,collision:false,melee:false});
+  const health=m.vehicles.entity(car).health;
   world.givePedScriptedTask(ped,{kind:'destroyCar',vehicle:car},0x0672);
+  return health;
  },second);
- const punched=()=>page.evaluate(({ped,car})=>{const m=(window as any).__game.missionForProfiling(),e=m.peds.entity(ped),c=m.vehicles.entity(car);return {melee:e.order?.melee??null,health:c.health};},second);
+ const punched=()=>page.evaluate(({ped,car,before})=>{
+  const m=(window as any).__game.missionForProfiling(),{world}=m.runtime;
+  return {melee:m.peds.entity(ped).order?.melee,lostHealth:m.vehicles.entity(car).health<before,
+   byAttacker:world.vehicleWasDamagedByPed(car,ped),weapon:world.vehicleLastWeaponDamage(car)};
+ },{...second,before});
  expect((await punched()).melee).toBe(true);
- await expect.poll(async()=>(await punched()).health,{timeout:60000}).toBeLessThan(1000);
+ await expect.poll(punched,{timeout:60000}).toMatchObject({melee:true,byAttacker:true,weapon:0,lostHealth:true});
  expect(errors).toEqual([]);
 });
 

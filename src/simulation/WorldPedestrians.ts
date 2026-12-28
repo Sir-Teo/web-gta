@@ -111,7 +111,7 @@ import {playerCollisionWithPedResponse} from '../ped/nativePlayerBump';
 import {NpcFightingControl,fightingRate,FIGHT_CONTROL_ANGLE} from './npcFightingControl';
 import { NATIVE_UNARMED_STAGES, NATIVE_UNARMED_RANGE, NATIVE_MELEE_COMBOS, NATIVE_PISTOL_WHIP_STAGE, MELEE_SWING_CLIPS, attackLineDistance, fightingStyleCombo, giveScriptMeleeAttack, meleeBlockClip, meleeIdleClip, npcMeleeOpener, type NativeMeleeStage, type NpcMeleeMove } from './nativeMelee';
 import { nextChainIndex, resolveStrike, chainCooldown, inStrikeCone } from '../combat/meleeChain';
-import { groundMeleeTargetWithinReach, meleeCarContact, meleePathClear, meleeSphereContact, meleeStrikeProbes } from '../combat/meleeContact';
+import { STRIKE_FORWARD, groundMeleeTargetWithinReach, meleeCarContact, meleePathClear, meleeSphereContact, meleeStrikeProbes } from '../combat/meleeContact';
 import { decideDamageResponse, applyDamageResponse } from '../ped/brain';
 import { playerMeleeModifier,playerMeleeDamage,npcMeleePower,npcMeleeDamage,healthAfter,healthAfterFloat32,pedDamageFactor,spendPedArmour,spendPedArmourFloat32 } from '../ped/damage';
 import {copArmour,copGunProfile,type PedVitals} from '../ped/nativeCopVitals';
@@ -4153,7 +4153,7 @@ export class WorldPedestrians {
    }
   }
   private readonly gangLeaningCars=new WeakMap<WorldCar,Pedestrian>();
-  private gangLeanTarget(p:Pedestrian,car:WorldCar){
+  private nearestCarSide(p:Pedestrian,car:WorldCar){
    const foot=p.actor.player.position,origin=car.car.body.translation();
    const right=car.worldPoint({x:1,y:0,z:0}).sub(origin);
    const side=right.dot({x:foot.x-origin.x,y:foot.y+PED_ORIGIN_HEIGHT-origin.y,z:foot.z-origin.z})>0?1:-1;
@@ -4173,7 +4173,7 @@ export class WorldPedestrians {
    }
    if(!chosen)return;
    task.scanAt=this.clock+60;
-   const {car,duration}=chosen,target=this.gangLeanTarget(p,car).point;
+   const {car,duration}=chosen,target=this.nearestCarSide(p,car).point;
    if(target.distanceToSquared({x:at.x,y:at.y+PED_ORIGIN_HEIGHT,z:at.z})<1||
     !p.view.hasReaction('leanin')||!p.view.hasReaction('leanidle')||!p.view.hasReaction('leanout'))return;
    this.gangLeaningCars.set(car,p);
@@ -4189,7 +4189,7 @@ export class WorldPedestrians {
    const task=p.gangLean!;
    const {car,target}=task,at=p.actor.player.position;
    if(car.disposed){this.stopGangLean(p);return;}
-   const {right,point}=this.gangLeanTarget(p,car),body=car.car.body,origin=body.translation();
+   const {right,point}=this.nearestCarSide(p,car),body=car.car.body,origin=body.translation();
    const offset=new Vector3(at.x-origin.x,at.y+PED_ORIGIN_HEIGHT-origin.y,at.z-origin.z);
    const velocity=new Vector3().crossVectors(body.angvel(),offset).add(body.linvel());
    if(car.occupied||WorldCar.hasDriverPed?.(car)||!car.abandoned||velocity.lengthSq()>.5**2||point.distanceToSquared(target)>.1**2){
@@ -8489,8 +8489,14 @@ export class WorldPedestrians {
        // The control range alone can leave a fist outside the body forever.
        // Close on the face before starting, then recheck the actual hit frame.
        const stage=NATIVE_MELEE_COMBOS[this.carMeleeMoves(p).combo].stages[0];
-       if(gap>stage.radius&&!meleeCarContact(car.car.body,meleeStrikeProbes(q,Math.atan2(x,z),stage)[0],stage.radius)){
-        o.face=undefined;dx=x;dz=z;orderSpeed=p.walkSpeed;
+       const probe=meleeStrikeProbes(q,Math.atan2(x,z),stage)[0];
+       if(!meleeCarContact(car.car.body,probe,stage.radius)){
+        o.face=undefined;orderSpeed=p.walkSpeed;
+        // At a low bumper a punch can pass above the body even at point
+        // blank range. Walk around to the nearer side and recheck each step.
+        if(gap<=STRIKE_FORWARD+stage.radius){
+         ({x:dx,z:dz}=this.roundCarsFrom(q,this.nearestCarSide(p,car).point,[car]));
+        }else{dx=x;dz=z;}
        }
       }else if(gap>NATIVE_UNARMED_RANGE*.8){dx=x;dz=z;orderSpeed=p.walkSpeed;}
      }

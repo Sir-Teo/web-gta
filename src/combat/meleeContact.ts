@@ -5,7 +5,7 @@ import { MELEE_HIT_LEVELS, type NativeMeleeStage } from '../simulation/nativeMel
 import { PED_ORIGIN_HEIGHT } from '../simulation/nativeSwim';
 import type { PedHitSphere } from './nativePedHitSpheres';
 
-const STRIKE_FORWARD = .7; // START_LEVELS, melee.dat
+export const STRIKE_FORWARD = .7; // START_LEVELS, melee.dat
 const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
 
 /** FindTargetOnGround bounds an explicit target in that ped's forward and right axes. */

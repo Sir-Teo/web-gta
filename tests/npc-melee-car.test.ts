@@ -2,8 +2,8 @@ import {expect,test,vi} from 'vitest';
 import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 import {parkedCarEntry} from './carEntryFixture';
 
-async function fixture(){
- const {sim,car}=await parkedCarEntry(492,5);
+async function fixture(model=492){
+ const {sim,car}=await parkedCarEntry(model,5);
  const position={x:-1.62,y:4.35,z:-.25};
  const attacker={
   actor:{player:{position,heading:Math.PI/2}},attackMult:1.25,
@@ -67,4 +67,22 @@ test('a car moving vertically clear after the swing begins takes no damage or im
  expect(car.health).toBe(1000);
  expect(car.lastWeaponDamage).toBe(-1);
  expect(crowd.onMeleeHit).not.toHaveBeenCalled();
+});
+
+test.each([
+ [-1.4641,2.4989,.663], // Grove Street rear corner, piece 4 below the jab
+ [0,3.27,.74757],
+ [0,-2.84,.74757],
+])('a low bumper at x=%f z=%f sends the attacker around to a reachable side',async(x,z,height)=>{
+ const {position,order,attacker,approach,car}=await fixture(596);
+ Object.assign(position,{x,y:5-height,z});
+ const command=approach();
+ expect(command.speed).toBe(attacker.walkSpeed);
+ expect(order.face).toBeUndefined();
+ expect(car.health).toBe(1000);
+ if(x===0)expect(Math.abs(command.dx)).toBeGreaterThan(.5);
+ else expect(command.dz).toBeLessThan(0);
+ Object.assign(position,{x:-1.6,z:0});
+ expect(approach().speed).toBe(0);
+ expect(order.face).toBeDefined();
 });
