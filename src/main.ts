@@ -12245,6 +12245,7 @@ async function boot() {
               // which dff and txd each model id stands for.
               if(Array.isArray(data.ideRecords)&&!scriptObjectViews){
                scriptObjectViews=new ScriptObjectViews(render.scene,new URL(`${import.meta.env.BASE_URL}play/world/`,location.href).href,data.ideRecords,sim.world);
+               scriptObjectViews.trainCollisionWindows=()=>fleet?.trainObjectWindows;
                scriptObjectViews.onDoorMovement=position=>sound.nativeEngine?.reportDoorMovement(position);
                scriptObjectViews.worldModel=name=>residentModels.get(name);
                scriptObjectViews.poolTable=()=>mission?.runtime.game.objects.poolTable;
@@ -12328,6 +12329,7 @@ async function boot() {
                void import('./simulation/ScmMission').then(({ScmMission})=>{
                 if (!alive) return;
                 mission=new ScmMission(new Uint8Array(data.script),zones,{
+                  wakeCargoNearObject:(moved,to)=>scriptObjectViews?.wakeCargoNearObject(moved,to,mission?.scriptObjects()??[]),
                   frontendAudioEvent:event=>sound.frontend(event),
                   retuneRadio:station=>{sound.nativeEngine?.retuneRadio(station);},
                   radioListenTimes:()=>sound.nativeEngine?.radioTracks.listenTimes,

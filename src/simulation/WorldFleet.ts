@@ -1,5 +1,5 @@
-import {VehicleScanIndex,vehicleSectorCenter} from './VehicleScanIndex';
-import {nativeVehicleSector} from './nativeVehicleSectors';
+import {VehicleScanIndex} from './VehicleScanIndex';
+import {trainScanContains,trainScanWindow,type TrainScanWindow} from './nativeTrainScan';
 import {VehicleMembers,VehiclePool} from './VehiclePool';
 import {NativeVehicleSlots,VEHICLE_SLOT_CAPACITY} from './nativeVehicleSlots';
 import {vehicleInsideFireSphere} from './nativeVehicleFire';
@@ -84,7 +84,7 @@ const CHEAT_ROAD_TURNS=[0,-Math.PI/4,Math.PI/4,-Math.PI/2,Math.PI/2,-3*Math.PI/4
 const vehicleCollision=(vehicle:FleetVehicle)=>(vehicle instanceof WorldTrain?vehicle.asset:vehicle.assets)?.collision;
 /** CCarCtrl::PruneVehiclesOfInterest drops a vehicle of interest 180000 ms after it was last registered. */
 const VEHICLE_OF_INTEREST_MS=180000;
-const TRAIN_SCAN_RADIUS=3,WORLD_LAST_SECTOR=119;
+const TRAIN_SCAN_RADIUS=3;
 // MarkSurroundingEntitiesForCollisionWithTrain predicts each coordinate in float32.
 function predictedNose(origin:number,nose:number,forward:number,timeStep:number,speed:number){
  const f=Math.fround;
@@ -297,7 +297,7 @@ export class WorldFleet {
  readonly trains:Set<WorldTrain>=new VehicleMembers<WorldTrain>(this.slots,this.vehicleSectors);
  railLightingSources?:()=>RailGroundSources|undefined;
  private readonly trainGround:RailGroundQuery;
- private readonly trainCollisionWindows:{minX:number;maxX:number;minY:number;maxY:number}[]=[];
+ private readonly trainCollisionWindows:TrainScanWindow[]=[];
  private tracks?:Promise<TrainTrack[]>;
  private loadedTracks?:TrainTrack[];
  private nextAmbientTrackLoadMs=0;
@@ -759,14 +759,10 @@ export class WorldFleet {
   this.cars.add(car);
  }
  private readonly trainCollisionActive=(car:WorldCar,{x,z}:{x:number;z:number})=>{
-  const windows=this.trainCollisionWindows;if(!windows.length)return false;
-  const {center,radius}=car.assets.collision.bounds;
-  const {x:bx,y:by}=vehicleSectorCenter({x,z},car.car.body.rotation(),center);
-  const left=nativeVehicleSector(bx-radius),right=nativeVehicleSector(bx+radius),bottom=nativeVehicleSector(by-radius),top=nativeVehicleSector(by+radius);
-  // Use local 50-unit sectors rather than wrapping distant coordinates onto the same repeat list.
-  return windows.some(w=>left<=w.maxX&&right>=w.minX&&bottom<=w.maxY&&top>=w.minY)&&
+  return trainScanContains(this.trainCollisionWindows,car.assets.collision.bounds,{x,z},car.car.body.rotation())&&
    (this.sim.collisionLoaded?.(x,z)??true);
  };
+ get trainObjectWindows():readonly TrainScanWindow[]{return this.trainCollisionWindows;}
  canChangePopulation:(point:{x:number;y:number;z:number},radius:number)=>boolean=()=>true;
  /** The centres of the peds around, for CCarGenerator::CheckForBlockage (main wires the pedestrians). */
  pedCentres:()=>readonly {x:number;y:number;z:number}[]=()=>[];
@@ -2215,9 +2211,8 @@ export class WorldFleet {
     const nose=train.nativeBody.boundsMax.y;
     const x=predictedNose(c.position[0],nose,c.forward[0],timeStep,c.moveSpeed[0]);
     const y=predictedNose(c.position[1],nose,c.forward[1],timeStep,c.moveSpeed[1]),r=TRAIN_SCAN_RADIUS;
-    const minX=Math.max(0,nativeVehicleSector(x-r)),maxX=Math.min(WORLD_LAST_SECTOR,nativeVehicleSector(x+r));
-    const minY=Math.max(0,nativeVehicleSector(y-r)),maxY=Math.min(WORLD_LAST_SECTOR,nativeVehicleSector(y+r));
-    if(minX<=maxX&&minY<=maxY)this.trainCollisionWindows.push({minX,maxX,minY,maxY});
+    const window=trainScanWindow(x,y,r);
+    if(window)this.trainCollisionWindows.push(window);
    }
   }
  }

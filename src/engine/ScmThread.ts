@@ -532,6 +532,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  /** The object commands: a slide to a point at a speed, and its health. */
  /** SLIDE_OBJECT's collision check: whether the object would collide at a native position. */
  objectBlockedAt?(handle:number,position:{x:number;y:number;z:number}):boolean;
+ wakeCargoNearObject?(handle:number,to:{x:number;y:number;z:number}):void;
  setObjectHealth?(handle:number,health:number):void;
  /** The particle system a script plays, and a one-off sound at a point. */
  playFxSystem?(handle:number):void;

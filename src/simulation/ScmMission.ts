@@ -202,6 +202,8 @@ export interface ScmMissionWorld {
  objectSearchPlacements?(model:number|string,point:{x:number;y:number;z:number},radius:number):Iterable<ObjectSearchPlacement>;
  physicalObjectSearchPlacements?(point:V3,radius:number):Iterable<ObjectSearchPlacement>|undefined;
  scriptObjectSectorBounds?(object:ScmObject):ObjectSectorBounds|undefined;
+ /** 0815 scans the destination in native coordinates, excluding the object being moved. */
+ wakeCargoNearObject?(moved:ScmObject,to:V3):void;
  scriptObjectOnScreen(object:ScmObject):boolean;
  /** Whether any map object of the model within `radius` (inclusive) has been smashed. */
  worldObjectOfTypeSmashedWithin?(point:{x:number;y:number;z:number},radius:number,model:number|string):boolean;
@@ -2245,6 +2247,7 @@ export class ScmMission {
    // SLIDE_OBJECT's collision check (Vice City's handler, the move undone when the object meets something): whether the
    // object at the next point would overlap a movable thing, the player, a ped or a vehicle.
    objectBlockedAt:(handle,position)=>{const object=this.runtime.game.objects.at(handle);return object.usesCollision&&!!this.world.scriptObjectBlockedAt?.(handle,object.position,position);},
+   wakeCargoNearObject:(handle,to)=>this.world.wakeCargoNearObject?.(this.runtime.game.objects.at(handle),to),
    // The carry clips (carry.ifp) are streamed in with the first stealable object, as the hold task needs them at once.
    setObjectAsStealable:(handle,state)=>{this.runtime.game.objects.at(handle).stealable=state;if(state)this.world.preloadAnimationBlock?.('CARRY');},
    // iOS 0x1001eed70: CPhysical flag bit 29; CObject::SetupLighting selects grey ambient .18 with no normal lights.

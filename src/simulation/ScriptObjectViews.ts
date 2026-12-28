@@ -1,3 +1,4 @@
+import {cargoSphere,trainScanContains,trainScanWindow,type TrainScanWindow} from './nativeTrainScan';
 import type {PropMotion} from './vehiclePropContacts';
 import type {AimCandidate} from '../input/aimAssist';
 import type {ResidentModel} from '../assets/residentModels';
@@ -107,12 +108,39 @@ export class ScriptObjectViews{
  private readonly poolSteps=new Map<ScmObject,{position:PoolPoint;seconds:number}>();
  private readonly propMotions=new Map<ScmObject,PropMotion>();
  incomingMotion(object:ScmObject){return this.propMotions.get(object);}
+ trainCollisionWindows?:()=>readonly TrainScanWindow[]|undefined;
+ /** The object branch at 6d60bc–613c clears the static bit of the
+  * three closed crane containers. No impulse or damage is applied. */
+ private wakeCargo(object:ScmObject,windows:readonly TrainScanWindow[]){
+  if(!object.isStatic||object.worldPlacement)return;
+  const id=typeof object.model==='number'?object.model:this.modelId(object.model);
+  const fallback=id===undefined?undefined:cargoSphere(id);
+  if(!fallback)return;
+  const view=this.views.get(object.handle);
+  const installed=view?.object===object&&view.model===object.model;
+  const bounds=installed&&view.col?view.col.bounds:fallback,p=object.position;
+  // Earlier commands in the same thread can move a container before its body catches up.
+  if(!trainScanContains(windows,bounds,{x:p.x,z:-p.y},ScriptObjectViews.orientation(object,POSE)))return;
+  object.isStatic=false;
+  if(!installed||!view.physical||!ScriptObjectViews.moves(object))return;
+  if(!view.dyn)this.startMoving(object,view);
+  else view.dyn.still=0;
+  this.syncBodyArea(object,view);
+ }
+ wakeCargoNearObject(moved:ScmObject,to:{x:number;y:number},objects:readonly ScmObject[]){
+  const window=trainScanWindow(to.x,to.y,25);
+  if(!window||this.disposed)return;
+  const windows=[window];
+  for(const object of objects)if(object!==moved)this.wakeCargo(object,windows);
+ }
  /** Snapshot moving script props and pool balls immediately before Rapier contacts. Scripts may have written a shot since rendering. */
  beforePhysics(objects:readonly ScmObject[],seconds:number){
   this.propMotions.clear();this.poolSteps.clear();if(this.disposed||seconds<=0)return;
+  const windows=this.trainCollisionWindows?.();
   this.poolRolling=false;for(const object of objects)if(object.poolBall&&!object.isStatic&&ScriptObjectViews.moves(object)){this.poolRolling=true;break;}
   for(const object of objects){
    if(!object.poolBall){
+    if(windows?.length)this.wakeCargo(object,windows);
     // The moving surface needs incoming motion even on breakable props.
     if(!object.isStatic&&object.usesCollision&&!object.carriedByRope&&!object.door&&ScriptObjectViews.moves(object)){
      const body=this.views.get(object.handle)?.physical?.body;

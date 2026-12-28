@@ -2225,6 +2225,8 @@ const handlers:Record<string,ScmCommandHandler>={
   const from=objects.at(handle).position,f=Math.fround,inverse=f(1/Math.max(f(t.timeStep),1e-3));
   const speed=(d:number)=>Math.min(1,Math.max(-1,f(f(d)*inverse)));
   objects.at(handle).velocity={x:speed(to.x-from.x),y:speed(to.y-from.y),z:speed(to.z-from.z)};
+  // Android 43f274 marks the destination's sectors just before teleporting the object.
+  t.host?.world?.wakeCargoNearObject?.(handle,to);
   objects.setPosition(handle,to);
  },
  FORCE_CAR_LIGHTS:(t,p,i)=>{world(t,i,'forceVehicleLights')(t.readInt(p[0]),t.readInt(p[1]));},

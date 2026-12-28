@@ -8662,8 +8662,8 @@ the first ones now implemented:
   - CPopCycle::FindNewPedType reads them. While gang members are not to be made, the gang chance is -10, and the
     port's turf roll that stands in without popcycle targets makes none either.
   - The port makes no random foot cops, so the cop switch is stored only.
-- SWITCH_RANDOM_TRAINS sets CTrain::bDisableRandomTrains in the engine. The port runs no trains, so DELETE_MISSION_TRAINS
-  and MARK_MISSION_TRAINS_AS_NO_LONGER_NEEDED, which walk the train pool, have none to act on.
+- At the time of this pass the train pool was empty. [Mission train tests](../tests/browser/script-mission-train.spec.ts)
+  now exercise random generation, scripted trains, release and deletion.
 - Spec fix: native-heat-seeker picked up streaming traffic far up the street before its own car was placed. Once
   marked, a car stays preferred at a quarter of its rating, as PickTargetForHeatSeekingMissile does, and a building
   hid that car. The spec now aims first, parks its car on the camera's line and makes other vehicles untargetable, as
@@ -9105,8 +9105,14 @@ Each is now answered:
   [passenger removal](../tests/train-boarding.test.ts) during entry. On a 537 or 538, the
   [normal exit](../tests/train-engine-step-out.test.ts) returns control to the timetable while
   CJ still occupies the driver slot. The slot clears when the exit finishes.
-- Remaining gaps include full pedestrian routing, interrupted exits on slopes and the special prop
-  branches of `TrainHitStuff`.
+- **Closed cargo containers.** [A stopped Freight](../tests/browser/train-container-wake.spec.ts) activates
+  the red, yellow and blue containers in sectors near its ends. The [STEAL4 crane](../tests/browser/script-cargo-wake.spec.ts)
+  applies the same rule at the destination of 0815, excluding the moved object. Both paths use the
+  [collision sphere](../src/simulation/nativeTrainScan.ts) at the current script coordinates, even
+  before the model loads. Neither applies a new impulse. Open containers and barrels stay static.
+- Remaining gaps include full pedestrian routing, interrupted exits on slopes, and general prop
+  collisions. The scan uses local sectors, so a distant sector sharing the same Android repeat-list
+  index does not activate a container 800 metres away.
 - **Slowdown evidence:** The pinned [GameLogic27 crossing comparison](https://github.com/pedrokilo/ReSA/tree/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/reversing/GameLogic27)
   reports 1,024 matching retail/candidate pairs for the crossing lookup. The separate
   [TrainWave3 comparison](https://github.com/pedrokilo/ReSA/tree/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/reversing/TrainWave3)
