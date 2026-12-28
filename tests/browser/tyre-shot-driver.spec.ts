@@ -11,7 +11,10 @@ test('a tyre shot out makes the driver flee the scene at 40, or a weak driver le
   crowd.pedTargets=()=>({dealers:0,gangs:0,cops:0,other:0,gangStrengths:Array(10).fill(0)});
   const entry=new CarEntry(sim,new VehicleAnimationLibrary(base));
   try{
-   for(let i=0;i<300&&(traffic.snapshot().cars.length<2||!crowd.snapshot().ready);i++){traffic.update(i*2100);crowd.update(i*1600);await new Promise(r=>setTimeout(r,20));}
+   for(let i=0;i<300&&(traffic.snapshot().cars.length<2||!crowd.snapshot().ready);i++){
+    if(traffic.snapshot().cars.length<2)traffic.update(i*2100);
+    crowd.update(i*1600);await new Promise(r=>setTimeout(r,20));
+   }
    if(fleet.cars.size<2)throw new Error(JSON.stringify(traffic.snapshot()));
    const [first,second]=traffic.drivers;const car=first.car,other=second.car;await entry.clips.load(other.animGroup);
    let watched:any;const tick=()=>{crowd.update(performance.now());const at=watched?watched.actor.player.position:other.car.body.translation();sim.player.position={x:at.x+10,y:at.y,z:at.z+10};traffic.beforeStep(1/60);entry.step(1/60,{pedal:false,moving:false});crowd.beforeStep(1/60,[...fleet.cars]);for(const c of fleet.cars)c.beforeStep(1/60,{x:0,y:0},false);sim.world.step();for(const c of fleet.cars)c.afterStep(1/60);crowd.afterStep();};
@@ -21,6 +24,8 @@ test('a tyre shot out makes the driver flee the scene at 40, or a weak driver le
    const before={cruise:first.cruiseSpeed,avoid:first.avoidCars};
    const burst=car.burstTyre(0,false,'player');
    const flee={burst,cruise:first.cruiseSpeed,avoid:first.avoidCars,fleeScene:!!first.fleeScene,fled:!!first.fled};
+   // The fleeing car can run over the second driver on intersecting routes.
+   fleet.removeTrafficCar(car);
    // A weak driver's tyre (the draw at .9): CTaskComplexLeaveCarAndFlee, out at once and 60 units away for good.
    let evicted=0,firePoint={x:0,z:0};
    traffic.onLeaveCarAndFlee=(c:any)=>{const at=c.worldPoint(c.seatPose('driver').local);firePoint={x:at.x,z:at.z};evicted+=entry.evictDriver(c,(position:any,heading:number)=>crowd.spawnFleeing(0,position,heading,undefined,{from:at,safe:60}))?1:0;};
@@ -36,7 +41,7 @@ test('a tyre shot out makes the driver flee the scene at 40, or a weak driver le
    let ended=-1;for(let i=0;i<900;i++){tick();if(runner&&runner.flee<=0){ended=i;break;}}
    const dist=runner?Math.hypot(runner.actor.player.position.x-firePoint.x,runner.actor.player.position.z-firePoint.z):null;
    const travel=runner&&start?Math.hypot(runner.actor.player.position.x-start.x,runner.actor.player.position.z-start.z):null;
-   // A second shot on the same car changes nothing; a ped's bullet on the first car is a neutral-column draw.
+   // A second shot on the same car changes nothing.
    const again=other.burstTyre(2,false,'player');
    return {before,flee,left,exitFrames,runnerStart,ended,dist,travel,again,evicted};
   }finally{crowd.dispose();traffic.dispose();fleet.dispose();sim.dispose();}

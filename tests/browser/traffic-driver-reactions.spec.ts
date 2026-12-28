@@ -102,7 +102,9 @@ test('a fleeing NPC runs toward the car’s original position and resumes flight
     car.car.body.setLinvel({x:0,y:0,z:0},true);
     const step=()=>{crowd.beforeStep(1/60,[car]);sim.world.step();crowd.afterStep();};
     const shooting=runner.fleePlayer.shooting;
-    for(let i=0;i<4&&!shooting.approach;i++)step();
+    // The car can settle between spawn and the first 30 Hz vehicle scan.
+    let original=at;
+    for(let i=0;i<4&&!shooting.approach;i++){original=car.car.body.translation();step();}
     const first=shooting.approach,position={...runner.actor.player.position};
     if(!first)throw new Error(JSON.stringify({position,at,dot:runner.actor.player.heading,canApproach:crowd.canApproachFleeVehicle(runner),
      scanned:runner.vehicleScanner?.entities[0]===car,near:car.car.body.translation(),flee:runner.flee,wrecked:car.wrecked}));
@@ -110,7 +112,7 @@ test('a fleeing NPC runs toward the car’s original position and resumes flight
     for(let i=0;i<24;i++)step();
     const after=runner.actor.player.position;
     const motion={forward:after.z-position.z,lateral:Math.abs(after.x-position.x),running:runner.gait<=runner.runSpeed};
-    const snapshot=shooting.approach===first&&first.point.x===at.x&&first.point.z===at.z;
+    const snapshot=shooting.approach===first&&first.point.x===original.x&&first.point.z===original.z;
     car.wrecked=true;
     step();
     return {snapshot,motion,resumed:!shooting.approach&&runner.flee>0,
