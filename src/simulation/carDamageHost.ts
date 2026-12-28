@@ -1,3 +1,4 @@
+import {fightHitHealth,fightHitIntensity} from './nativeCarDamage';
 import {physicalCanBeDamaged,type PhysicalProofs} from '../combat/nativePhysicalProofs';
 export type VehicleDamager={player?:true;ped?:unknown;car?:unknown};
 export interface VehicleDamageState {health:number;occupied:boolean;canBeDamaged?:boolean;onlyDamagedByPlayer?:boolean;proofs?:PhysicalProofs;lastWeaponDamage?:number;lastDamagedBy?:VehicleDamager}
@@ -17,6 +18,23 @@ export function recordVehicleDamage(vehicle:VehicleDamageState,weapon:number,byP
  if(by===null)return;
  if(by!==undefined)vehicle.lastDamagedBy=by;
  else if(byPlayer!==undefined)vehicle.lastDamagedBy=byPlayer?{player:true}:undefined;
+}
+export type MeleeVehicleSource={player:true;attached?:boolean}|{ped:unknown};
+/** Direct FightHitCar input to CAutomobile::VehicleDamage. Quads and helicopters
+ * share this health path even though they use different physics hosts. */
+export function applyMeleeVehicleDamage(
+ vehicle:VehicleDamageState & {wrecked:boolean;modelId:number;playersVehicle:boolean;takeLessDamage:boolean},
+ handling:{mass:number;collisionDamageMultiplier:number},attack:number,weapon:number,source:MeleeVehicleSource,
+ components?:(intensity:number)=>void,
+){
+ const f=Math.fround,byPlayer='player' in source;
+ let intensity=fightHitIntensity(attack,handling.mass,weapon);
+ if(vehicle.occupied)intensity=f(intensity*f(playerVehicleDamage(1)));
+ if(vehicle.wrecked||intensity<=25||vehicleRefusesWeaponDamage(vehicle,weapon,byPlayer,byPlayer&&source.attached))return;
+ components?.(intensity);
+ const after=fightHitHealth(vehicle.health,intensity,handling.collisionDamageMultiplier,vehicle.modelId,vehicle.playersVehicle,vehicle.takeLessDamage);
+ if(after<f(vehicle.health))recordVehicleDamage(vehicle,weapon,byPlayer,byPlayer?undefined:source);
+ vehicle.health=after;
 }
 /** What CVehicle::InflictDamage asks of the game beyond the car:
  * - whether CStats::GetPercentageProgress has reached 100, which takes the player's own car's share of the damage

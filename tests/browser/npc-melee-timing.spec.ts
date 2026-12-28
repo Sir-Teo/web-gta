@@ -306,8 +306,8 @@ for (const [name, block] of [
       if (event.source === ped) levels.push(event.level);
       return post.call(this, event);
     };
-    crowd.npcStrikeContact = function (attacker: any, target: any, stage: any) {
-      const hit = contact.call(this, attacker, target, stage);
+    crowd.npcStrikeContact = function (attacker: any, target: any, ...args: any[]) {
+      const hit = contact.call(this, attacker, target, ...args);
       if (hit && attacker === ped && target.body === g.sim.playerBody && !first) {
         const p = g.sim.player, q = ped.actor.player.position, pad = m.runtime.game.pads.pads[0];
         first = { clip: ped.fight.clip, grounded: p.grounded, armour: p.armour, weapon: g.weapons().inventory.weapon.id,

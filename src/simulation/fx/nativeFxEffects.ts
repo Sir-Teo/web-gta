@@ -38,12 +38,23 @@ export class NativeFxEffects {
   this.statics.prt_smoke_huge?.addParticle(position.map(f) as FxVec,velocity.map(f) as FxVec,0,fxPrtMult(f(r),f(g),f(b),f(a),f(size),1,f(life)),-1,f(1.2),f(.6),false);
  }
  private withinCamera(position:FxVec,rangeSquared:number){const c=this.camera();return (c[0]-position[0])**2+(c[1]-position[1])**2+(c[2]-position[2])**2<=rangeSquared;}
+ private within25Metres(position:FxVec){
+  const camera=this.camera(),dx=f(f(camera[0])-f(position[0])),dy=f(f(camera[1])-f(position[1])),dz=f(f(camera[2])-f(position[2]));
+  // Native float multiply followed by two fused multiply-adds.
+  return f(dz*dz+f(dx*dx+f(dy*dy)))<=625;
+ }
  /** Fx_c::TriggerWaterHydrant (Android 0x4d78d0). The emitter already points up in native space. */
  waterHydrant(position:FxVec){
-  const camera=this.camera(),dx=f(f(camera[0])-f(position[0])),dy=f(f(camera[1])-f(position[1])),dz=f(f(camera[2])-f(position[2]));
-  // The float multiply and two fused multiply-adds precede the usual creation frustum test.
-  if(f(dz*dz+f(dx*dx+f(dy*dy)))>625)return;
+  if(!this.within25Metres(position))return;
   return this.fx.create('water_hydrant',position)?.playAndKill();
+ }
+ /** FightHitCar calls Fx_c::AddPunchImpact with 4, but Android 0x4d5fe8 always requests two puffs. */
+ punchImpact(position:FxVec,normal:FxVec){
+  const smoke=this.statics.prt_smokeII_3_expand;
+  if(!smoke||!this.within25Metres(position))return;
+  const mult=fxPrtMult(1,1,1,f(.4),f(.1),0,f(.1));
+  smoke.addParticle(position,normal,0,mult,-1,f(1.2),f(.6),false);
+  smoke.addParticle(position,normal,f(.05),mult,-1,f(1.2),f(.6),false);
  }
  /** CExplosion::AddExplosion FX (CreateAndPlayFxWithSound). Returns the system name played. */
  explosion(type:number,position:FxVec){
@@ -88,8 +99,7 @@ export class NativeFxEffects {
  }
  /** Fx_c::TriggerGunshot (Android 0x4d7990–4d79dc) tests the muzzle against TheCamera before creating either system. */
  gunshot(origin:FxVec,direction:FxVec,flash:boolean,parent?:FxMatrix){
-  const camera=this.camera(),dx=f(f(camera[0])-f(origin[0])),dy=f(f(camera[1])-f(origin[1])),dz=f(f(camera[2])-f(origin[2]));
-  if(f(dz*dz+f(dx*dx+f(dy*dy)))>625)return;
+  if(!this.within25Metres(origin))return;
   // 0x4d79e4–4d7b14: with a creator, only the emitter follows the clump.
   // Use its inverse basis for the offset. Already emitted particles stay in world space.
   let local:FxVec|FxMatrix;

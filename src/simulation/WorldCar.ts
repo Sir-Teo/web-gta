@@ -15,7 +15,7 @@ import {createSwingingChassis,type NativeSwingingChassis} from './nativeSwinging
 import {NativeMovingComponent,movingComponentSpeed,movingComponentSpec,movingComponentCollision,movingComponentPivot,stepCementDrum,applyMovingCollisionShapes,MOVING_COMPONENT_SURFACE} from './nativeMovingComponent';
 import {crashShake} from '../engine/nativePadShakes';
 import {physicalCanBeDamaged} from '../combat/nativePhysicalProofs';
-import {blastBombTimerMs,carDamageHost,refusesCollisionDamage,firesExplodesOrShoots,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,vehicleRefusesWeaponDamage,type VehicleDamager} from './carDamageHost';
+import {blastBombTimerMs,carDamageHost,refusesCollisionDamage,firesExplodesOrShoots,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,applyMeleeVehicleDamage,type MeleeVehicleSource,type VehicleDamager} from './carDamageHost';
 import type {AircraftImpactFrame} from './AircraftImpactFrame';
 import {strongestAircraftVehicleImpact} from './nativeAircraftImpact';
 import {isVehicleCollisionPart} from './nativeVehicleBody';
@@ -83,7 +83,7 @@ import type {TakeVehicleExtraSlots} from '../vehicle/nativeVehicleExtras';
 import type {NativeRaycastPlayerInput} from './NativeRaycastVehicle';
 import type {NativeCollisionSource} from './nativeCollision';
 import {CAR_DOOR_FRAMES,maximumPassengersFromDoors} from './nativeVehiclePassengers';
-import {CAR_BURN_SECONDS,CAR_FIRE_HEALTH,COLLISION_COMPONENT,DAMSTATE,DOOR_FRAMES,PANEL_FRAMES,applyCollisionComponents,collisionHealthLoss,collisionHealthLossRaw,createCarDamage,fightHitHealth,fightHitIntensity,type ComponentChange,type NativeCarDamage} from './nativeCarDamage';
+import {CAR_BURN_SECONDS,CAR_FIRE_HEALTH,COLLISION_COMPONENT,DAMSTATE,DOOR_FRAMES,PANEL_FRAMES,applyCollisionComponents,collisionHealthLoss,collisionHealthLossRaw,createCarDamage,type ComponentChange,type NativeCarDamage} from './nativeCarDamage';
 import {carWindscreenFrame,findGlassTriangles} from './nativeGlass';
 import {DOOR,MODEL_FLAG,createCarDoors,type CarAxes,type Vec} from './nativeDoor';
 import {NativeBouncingPanel} from './nativeBouncingPanel';
@@ -120,6 +120,8 @@ const pointVelocity=(linear:V3,angular:V3,offset:V3):V3=>({
 });
 /** Native car lifecycle in the streamed world. Entry and exit sequencing lives in CarEntry; `interact` is the direct seat warp. */
 export type CarDamageKind='bullet'|'explosion'|'melee'|'fire';
+/** Event 41 retains the attacker and active weapon even on a proofed car. */
+export type VehicleMeleeHit={weapon:number;source:MeleeVehicleSource};
 /** Whether a car takes nothing from a blow. CAutomobile::BlowUpCar_Impl leaves at once without
  * vehicleFlags.bCanBeDamaged, and CPhysical::CanPhysicalBeDamaged refuses the weapon's own class: the explosion,
  * melee, fire (the flamethrower) or bullet proof. */
@@ -509,11 +511,9 @@ export class WorldCar extends DrivableVehicle {
  }
  /** FightHitCar calls VehicleDamage with the active weapon and contact piece.
   * A ped strike bypasses the road collision record and the firearm's immediate wreck path. */
- fightHit(collider:number,point:V3,normal:V3,attack:number,weapon:number,source:{player:true;attached?:boolean}|{ped:unknown}){
-  const f=Math.fround,byPlayer='player' in source;
-  let intensity=fightHitIntensity(attack,this.mass,weapon);
-  if(this.occupied)intensity=f(intensity*f(playerVehicleDamage(1)));
-  if(!this.wrecked&&intensity>25&&!vehicleRefusesWeaponDamage(this,weapon,byPlayer,byPlayer&&source.attached)){
+ fightHit(collider:number,point:V3,normal:V3,attack:number,weapon:number,source:MeleeVehicleSource){
+  const f=Math.fround;
+  applyMeleeVehicleDamage(this,this.assets.handling.values,attack,weapon,source,intensity=>{
    const piece=this.pieceOf(collider);
    if(piece!==undefined&&this.canBeVisiblyDamaged){
     const q=this.car.body.rotation(),v=this.car.body.linvel();
@@ -523,12 +523,9 @@ export class WorldCar extends DrivableVehicle {
      this.applyComponents(applyCollisionComponents(this.damageState,piece,intensity,this.mass,side,Math.random));
     }
    }
-   const after=fightHitHealth(this.health,intensity,this.collisionDamageMultiplier,this.modelId,this.playersVehicle,this.takeLessDamage);
-   if(after<f(this.health))recordVehicleDamage(this,weapon,byPlayer,byPlayer?undefined:source);
-   this.health=after;
-  }
+  });
   // Occupants are offered event 41 even when the damage was refused (0x61331c–3d0).
-  this.onWeaponDamage?.(byPlayer?'player':'ped');
+  this.onWeaponDamage?.('player' in source?'player':'ped',{weapon,source});
  }
  /** Weapon damage: CVehicle::InflictDamage (unreversed in gta-reversed; iOS 0x1004781b4), the weapon's damage off the
   * health one for one (the player's own car takes 0.95 of it, 0.42 once progress reaches 100%), plus
@@ -1973,7 +1970,7 @@ export class WorldCar extends DrivableVehicle {
  /** CWeapon::DoBulletImpact's CEventVehicleDamageWeapon: a ped's bullet burst a tyre (the occupants hear it). */
  onTyreShot?:(shooter:'player'|'ped')=>void;
  /** CVehicle::InflictDamage's CEventVehicleDamageWeapon on the occupants of a car a ped's weapon harmed and left with health. */
- onWeaponDamage?:(shooter:'player'|'ped')=>void;
+ onWeaponDamage?:(shooter:'player'|'ped',melee?:VehicleMeleeHit)=>void;
  burstTyre(wheel:number,physicalEffect=true,shotBy?:'player'|'ped'){
   if(this.modelId===432||this.wrecked||this.tyresDontBurst)return false;
   if(this.damageState.wheels[wheel])return false;

@@ -35,7 +35,7 @@ test.each([
  expect(car.damageState.doors).toEqual([0,0,2,0,0,0]);
  expect(car.lastWeaponDamage).toBe(weapon);
  expect(car.lastDamagedBy).toEqual({player:true});
- expect(weaponEvent.mock.calls).toEqual([['player']]);
+ expect(weaponEvent.mock.calls).toEqual([['player',{weapon,source:{player:true}}]]);
  expect(collisionEvent).not.toHaveBeenCalled();
 });
 
@@ -58,7 +58,7 @@ test('a strong car divides by twelve, invisible dents do not suppress NPC damage
  expect(car.health).toBe(999.2020263671875);
  expect(car.damageState.doors[2]).toBe(0);
  expect(car.lastDamagedBy?.ped).toBe(ped);
- expect(weaponEvent.mock.calls).toEqual([['ped']]);
+ expect(weaponEvent.mock.calls).toEqual([['ped',{weapon:0,source:{ped}}]]);
 });
 
 test('the player driver takes scaled intensity and the player share of an NPC hit',async()=>{
@@ -96,7 +96,7 @@ test('a formerly positive car burns at one HP and an equal-HP hit preserves prio
  expect(car.onFire).toBe(true);
  expect(car.lastWeaponDamage).toBe(0);
  expect(car.lastDamagedBy?.ped).toBe(ped);
- expect(weaponEvent.mock.calls).toEqual([['ped'],['player']]);
+ expect(weaponEvent.mock.calls).toEqual([['ped',{weapon:0,source:{ped}}],['player',{weapon:5,source:{player:true}}]]);
 });
 
 test('only the selected weapon proof applies, including the pistol used to whip',async()=>{
@@ -123,7 +123,7 @@ test('protected contacts still offer the occupant event without assigning a dama
  expect(car.health).toBe(1000);
  expect(car.lastWeaponDamage).toBe(-1);
  expect(car.lastDamagedBy).toBeUndefined();
- expect(weaponEvent.mock.calls).toEqual([['player'],['ped']]);
+ expect(weaponEvent.mock.calls).toEqual([['player',{weapon:0,source:{player:true}}],['ped',{weapon:0,source:{ped:{}}}]]);
  hitDoor();
  expect(car.health).toBe(997.6061401367188);
 });

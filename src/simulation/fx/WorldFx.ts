@@ -277,6 +277,7 @@ export class WorldFx implements WeaponFxHost {
   const surface=source&&nativeCollisionSurface(source,hit);
   return surface&&this.surfaces?.get(surface.material)?.values;
  }
+ meleeCarImpact(point:Vec3,normal:Vec3){this.effects?.punchImpact(toNative(point),toNative(normal));}
  /** CWeapon::DoBulletImpact: blood on peds, sparks on vehicles, the surface BULLET_FX elsewhere. */
  bulletHit(hit:FxHit,amount:number){
   const effects=this.effects;if(!effects)return;

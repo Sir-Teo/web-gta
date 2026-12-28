@@ -47,7 +47,7 @@ import {interpolateVehiclePose} from '../render/vehiclePose';
 import {FLIGHT_MODEL,applyGravityAndAirResistance,heightAboveCeiling as nativeHeightAboveCeiling,planeFlyingControl,smoothPlaneInput,stepPropSpeed,HELI_FLIGHT_MODEL,HELI_ROTOR_FLY,HELI_ROTOR_FULL,HYDRA_NOZZLE_MAX,HYDRA_NOZZLE_RATE,HYDRA_VTOL_NOZZLE,heliFlyingControl,heliHoverInputs,hydraThrustAxis,stepHeliRotor,type FlyingBody,type NativeVec as NV,type PlaneControls} from './nativeFlyingControl';
 import {requireAsset} from '../assets/binary';
 import {flyAIHeliInCertainDirection,MISSION_HELI_FLYINDIRECTION,MISSION_HELI_ATTACK_PLAYER,MISSION_HELI_ATTACK_PLAYER_FLY_AWAY,MISSION_HELI_CRASH_AND_BURN,MISSION_HELI_FLYTOCOORS,MISSION_HELI_FLY_AWAY_FROM_PLAYER,MISSION_HELI_FOLLOW_ENTITY,MISSION_HELI_KEEP_ENTITY_IN_VIEW,MISSION_HELI_POLICE_BEHAVIOUR,MISSION_HELI_NEWS_BEHAVIOUR,MISSION_HELI_LAND,MISSION_HELI_LAND_TOUCHING_DOWN,configureResponseHeli,heliCrashYaw,heliForcedOrientation,heliProbeDue,newHeliAI,steerAIHeliAsPoliceHeli,steerAIHeliToAttackPlayer,steerAIHeliFlyingAwayFromPlayer,steerAIHeliToCrashAndBurn,steerAIHeliToFollowEntity,steerAIHeliToKeepEntityInView,steerAIHeliToLand,steerAIHeliTowardsTargetCoors,type HeliAI,type HeliPilot} from './nativeHeliAI';
-import {blastBombTimerMs,carDamageHost,refusesCollisionDamage,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,vehicleRefusesWeaponDamage,type VehicleDamager} from './carDamageHost';
+import {blastBombTimerMs,carDamageHost,refusesCollisionDamage,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,vehicleRefusesWeaponDamage,applyMeleeVehicleDamage,type MeleeVehicleSource,type VehicleDamager} from './carDamageHost';
 import type {PhysicalProofs} from '../combat/nativePhysicalProofs';
 import {stepBombTimer} from '../vehicle/nativeCarBomb';
 import {controlsOffSpeedScale} from './nativeQuadSteer';
@@ -158,6 +158,14 @@ export class WorldPlane extends DrivableVehicle {
  ordnancePosition():[number,number,number]{return this.modelId===425?[2.17,1,-.8]:[3.7,.98,-1.02];}
  canBeDamaged=true;onlyDamagedByPlayer=false;proofs?:PhysicalProofs;
  lastWeaponDamage=-1;lastDamagedBy?:VehicleDamager;
+ /** CPlane::VehicleDamage (0x6cf2fc–33c, 0x6cf41c–46c) forwards the Vortex
+  * to CAutomobile. Other planes reject the supplied melee weapon. */
+ fightHit(_collider:number,_point:RAPIER.Vector,_normal:RAPIER.Vector,attack:number,weapon:number,source:MeleeVehicleSource){
+  if(!this.helicopter&&this.modelId!==539)return;
+  const prior=this.health;
+  applyMeleeVehicleDamage(this,this.handling.values,attack,weapon,source);
+  if(prior>=250&&this.health<250){this.fireByPlayer='player' in source;this.burnTimer=0;}
+ }
  /** True on an actual wreck or when a lethal blast arms the bomb timer.
   * Aircraft entering missions 57 or 58 are still in flight. With a weapon it is CVehicle::InflictDamage's:
   * - the player's own aircraft refuses blasts, rounds and the molotov once burning under 250, and otherwise takes

@@ -87,7 +87,7 @@ import {MELEE_MOVE_FLAG,NATIVE_MELEE_COMBOS,NATIVE_PISTOL_WHIP_STAGE,meleeComboF
 import {PED_SOLVER_GROUPS} from '../simulation/solverGroups';
 import {nextChainIndex} from '../combat/meleeChain';
 import {playerMeleeModifier,playerMeleePower} from '../ped/damage';
-import {meleeCarContact,meleeColliderContact,meleeObjectContacts,meleeStrikeProbes,type MeleeObjectContact} from '../combat/meleeContact';
+import {meleeCarContacts,meleeColliderContact,meleeObjectContacts,meleeStrikeProbes,type MeleeObjectContact} from '../combat/meleeContact';
 import {NativeFireManager,explosionFireCount,type FireTarget,type FireWorld} from '../combat/nativeFire';
 import {bulletLine} from './bulletLine';
 import {pedBulletBoxHit,type PedBulletIntersection,type SkinnedPedBulletTarget} from './skinnedPedBulletLine';
@@ -533,6 +533,7 @@ export class WeaponSystem {
   * Return undefined to use the actual victim, including a direct hit on the locked prop. */
  lockedTargetTrains?:(hitColliderHandle?:number)=>boolean|undefined;
  onObjectFireDamage?:FireWorld['damageObjects'];
+ onMeleeCarImpact?:(point:Vec3,normal:Vec3)=>void;
  meleeVehicles?:()=>readonly (FleetVehicle|undefined)[];
  meleeAttachedTo?:(vehicle:FleetVehicle)=>boolean;
  playerBuild?:()=>{fat:number;muscle:number}|undefined;
@@ -2351,17 +2352,14 @@ export class WeaponSystem {
   // (0x61226c–32c) tests the vehicle scanner independently for each car.
   const vehicles=this.meleeVehicles?.()??this.fleet()?.cars??[];
   let hitCar=false;
-  for(const car of vehicles){
-   if(!car||!('fightHit' in car)||car.disposed||car.assets.vehicle.type!=='car')continue;
-   const hit=meleeCarContact(car.body,probes[0],s.stage.radius);
-   if(!hit)continue;
+  for(const {car,hit} of meleeCarContacts(vehicles,probes[0],s.stage.radius)){
    hitCar=true;
    const build=this.playerBuild?.(),modifier=build?playerMeleeModifier(build.fat,build.muscle):1;
    const attack=playerMeleePower(s.damage,modifier,this.sim.player.adrenaline>0);
    car.fightHit(hit.collider.handle,hit.point,hit.normal,attack,s.weapon,{player:true,attached:this.meleeAttachedTo?.(car)});
    this.hits++;
    this.onCrime?.(CRIME.hitCar,`car:${car.body.handle}`);
-   this.onSound?.('impact',s.weapon,hit.point,'object');this.effect('impact',hit.point);
+   this.onSound?.('impact',s.weapon,hit.point,'object');this.onMeleeCarImpact?.(hit.point,hit.normal);
   }
   let hitObject=false;
   if(this.isMeleeObject&&this.onMeleeObject){

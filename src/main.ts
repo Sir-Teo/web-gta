@@ -3889,6 +3889,7 @@ async function boot() {
   };
   weapons.playerMove=()=>{const view=render.nativeCharacter;return view&&{blendRatio:view.moveBlendRatio,sprinting:view.sprinting};};
   const worldFx=new WorldFx(render.scene,sim,render.camera);
+  weapons.onMeleeCarImpact=(point,normal)=>worldFx.meleeCarImpact(point,normal);
   const waterCannonSmoke=(p:CannonPoint,v:CannonPoint)=>worldFx.waterCannon.pedSmoke([p.x,p.y,p.z],[v.x,v.y,v.z]);
   const rotorEffects=new NativeRotorEffects();
   // BladeColSectorList ignores temporary objects and model 345 (missile).
@@ -10995,6 +10996,7 @@ async function boot() {
           pedestrians.onCameraFlash=at=>worldFx.objectFx('camflash',[at.x,-at.z,at.y]);
           pedestrians.onMeleeBlock=(attacker,position,combo,move,weapon)=>sound.nativeEngine?.meleeBlock(attacker,position,combo,move,weapon);
           pedestrians.onMeleeHit=(position,byPlayer,vehicleWeapon)=>sound.combat('impact',vehicleWeapon??0,position,vehicleWeapon!==undefined?'object':byPlayer?'player':'npc');
+          pedestrians.onMeleeCarImpact=weapons.onMeleeCarImpact;
           // CPed::CreateDeadPedWeaponPickups: each gun lands at CreateDeadPedPickupCoors round the body, 0.3 higher.
           pedestrians.onDetonator=()=>weapons.useDetonator(false);
           pedestrians.afterSatchel=(ped,before)=>{
@@ -11804,6 +11806,15 @@ async function boot() {
             traffic.driverGunshotRelationship=(type,shot)=>pedestrians?.driverGunshotRelationship(type,shot);
             traffic.playerOnMission=()=>!!mission?.playerOnAMission();if(pedestrians)pedestrians.onGunShot=shot=>traffic?.gunShot(shot);
             traffic.onRoadRage=car=>{const driver=traffic?.driverOf(car);return carEntry.evictDriver(car,(position,heading)=>spawnTrafficDriverOnFoot(car,position,settled=>pedestrians?.spawnRoadRage(driver?.model??occupants.driverModel(car),position,heading,undefined,driver?.vitals,settled)));};
+            traffic.fightTargetActive=source=>'player' in source?sim.player.health>0:!!pedestrians?.scanPeds.some(p=>p===source.ped&&p.health>0);
+            traffic.onLeaveCarAndFight=(car,source)=>{
+             const driver=traffic?.driverOf(car),identity=traffic?.scriptDriverInSeat(car);
+             if(!driver||driver.dead||!identity)return;
+             carEntry.evictDriver(car,(position,heading)=>{
+              spawnTrafficDriverOnFoot(car,position,settled=>pedestrians?.spawnFightingDriver(driver.model,position,heading,source,driver.vitals,settled));
+              if(car.driverOut&&traffic?.hasDriver(car,identity))traffic.removeScriptDriver(car);
+             },{...driver,skipClose:!car.locked});
+            };
             // CTaskComplexDieInCar: the shot driver leaves and dies once the car rests, or dies in his seat while it rolls.
             const spawnTrafficCorpse=(car:ScriptCar,position:{x:number;y:number;z:number},heading:number,corpse?:{armour:number;accounted:boolean;scorched?:boolean})=>
              spawnTrafficDriverOnFoot(car,position,settled=>pedestrians?.spawnDead(occupants.driverModel(car),position,heading,undefined,false,!!corpse?.scorched,corpse,settled));

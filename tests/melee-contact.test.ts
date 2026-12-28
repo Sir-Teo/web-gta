@@ -259,7 +259,7 @@ test.each(['open', 'wall', 'above', 'behind'] as const)('NPC punches use hit-fra
   const hit = vi.fn();
   try {
     sim.world.step();
-    const step = () => crowd.stepFight(attacker, 'UNARMED', ['jab', 'cross', 'hook', 'stomp'], { position: target, body: sim.playerBody, reachable: true }, 1 / 60, hit);
+    const step = () => crowd.stepFight(attacker, 'UNARMED', ['jab', 'cross', 'hook', 'stomp'], { position: target, body: sim.playerBody, reachable: true }, 1 / 60, 0, hit);
     step();
     if (scenario === 'wall') {
       sim.world.createCollider(RAPIER.ColliderDesc.cuboid(2, 2, .08).setTranslation(0, 1, .6));

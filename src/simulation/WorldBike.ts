@@ -93,7 +93,7 @@ import {applyNativeBikeBuoyancy,type NativeBuoyancyBody,type NativeVec} from './
 import {NATIVE_GRAVITY_MS2} from './nativeGravity';
 import {cullAirResistance,nativeAirResistance,nativeCarAirResistance} from './nativeAirResistance';
 import type {PhysicalProofs} from '../combat/nativePhysicalProofs';
-import {carDamageHost,blastBombTimerMs,refusesCollisionDamage,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,vehicleRefusesWeaponDamage,type VehicleDamager} from './carDamageHost';
+import {carDamageHost,blastBombTimerMs,refusesCollisionDamage,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,vehicleRefusesWeaponDamage,applyMeleeVehicleDamage,type MeleeVehicleSource,type VehicleDamager} from './carDamageHost';
 import {stepBombTimer} from '../vehicle/nativeCarBomb';
 import type {NativeBikeAssets} from '../assets/fixedWorldBike';
 /** Rideable bike/quad models by ID with HUD names. */
@@ -628,6 +628,10 @@ export class WorldBike extends DrivableVehicle {
   this.burnTimer=0;this.audio.burst.fill(false);this.quadWheels.burst.fill(false);
  }
  lastWeaponDamage=-1;lastDamagedBy?:VehicleDamager;
+ /** CQuadBike derives from CAutomobile. Ordinary bikes and bicycles skip FightHitCar. */
+ fightHit(_collider:number,_point:RAPIER.Vector,_normal:RAPIER.Vector,attack:number,weapon:number,source:MeleeVehicleSource){
+  if(this.quad)applyMeleeVehicleDamage(this,this.assets.handling.values,attack,weapon,source);
+ }
  /** CVehicle::InflictDamage (iOS 0x1004781b4) for a bike (a BMX too, though CBmx's BlowUpCar does nothing), with WorldCar.damage's arguments:
   * - the player's own one, once burning under 250, refuses blasts, rounds and the molotov (CanVehicleBeDamaged), and
   *   otherwise takes playerVehicleDamage's share;

@@ -20,7 +20,7 @@ import {GAME_SPEED_TO_CARAI_SPEED,DISTANCE_TO_SCAN_FOR_DANGER,SWIRVE_STOP_WAIT_M
  RoadTrafficStandoff,blendTrafficSpeedLimit,newCarAIJamState,physicsLanePoint,shouldPickNextNode,slowCarDownForBarriers,slowCarDownForCars,slowCarDownForPeds,steerFollowPath,steerHeadingForTarget,tempActionPedals,weaveForTraffic,type CarAIJamState,type FollowPathCar,type TrafficDangerView,type NextCandidate,type RoadTrafficHazards,type TempAction,type WeaveTraffic} from '../vehicle/nativeCarCtrl';
 import type {Simulation} from './Simulation';
 import type {WorldFleet} from './WorldFleet';
-import type {WorldCar} from './WorldCar';
+import type {VehicleMeleeHit,WorldCar} from './WorldCar';
 import type {MotorcycleEjection,WorldBike} from './WorldBike';
 import {playCarHorn} from './nativeCarHorn';
 import {collisionDamageResponse,damageDriverResponse,gunShotDriverResponse,weaponDamageResponse,FLEE_SCENE_CRUISE_SPEED,RELATIONSHIP} from '../vehicle/nativeCollisionDecision';
@@ -63,6 +63,8 @@ export interface ScriptRailDriver extends Pick<RoadDriver,'current'|'next'|'prev
  rails?:Rails;
 }
 interface Driver extends RoadDriver,CarAIJamState,ScriptRailDriver {/** The chase CTaskComplexCarDriveMissionKillPed runs after the player. */chase?:{until:number};/** Road rage waiting for the car to slow before he gets out. */rageWait?:boolean;
+ /** Event 41 retains the actual assailant while LeaveCar waits for a safe speed. */
+ fightWait?:VehicleMeleeHit['source'];
  /** DRIVINGSTYLE_AVOID_CARS once a jam has turned the car. */
  avoidCars:boolean;
  /** CAutoPilot::m_fMaxTrafficSpeed, the limit a car on rails eases towards, refreshed every 4th frame. */
@@ -177,6 +179,8 @@ export class WorldTraffic {
   driverForcedToDieInCar?:(car:WorldCar)=>boolean;
   /** CTaskComplexRoadRage: the rammed driver gets out to have it out with the player; the host evicts him. */
   onRoadRage?:(car:WorldCar)=>void;
+  fightTargetActive?:(source:VehicleMeleeHit['source'])=>boolean;
+  onLeaveCarAndFight?:(car:WorldCar,source:VehicleMeleeHit['source'])=>void;
   /** CTaskComplexLeaveCarAndFlee: the driver leaves at once and runs 60 units from where he was; the host evicts him. */
   onLeaveCarAndFlee?:(car:WorldCar)=>void;
   /** Parking completes with CTaskComplexLeaveAnyCar for the occupants. */
@@ -291,7 +295,8 @@ export class WorldTraffic {
     if(driver.dead||driver.dying||driver.rails||driver.occupantDriving)return;
     driver.temp={action:'headOn',from:'impact',until:this.elapsed*1000+4000};
    };
-   car.onTyreShot=shooter=>this.tyreShot(driver,shooter);car.onWeaponDamage=car.onTyreShot;
+   car.onTyreShot=shooter=>this.tyreShot(driver,shooter);
+   car.onWeaponDamage=(shooter,hit)=>this.respondToVehicleWeaponEvent(driver,shooter==='player'?RELATIONSHIP.player:RELATIONSHIP.neutral,hit);
    car.onBlowUp=()=>this.driverVehicleDied(driver);
   }
   scriptDriverInSeat(car:WorldCar):Pick<Driver,'health'|'armour'|'dead'>|undefined{
@@ -833,6 +838,8 @@ export class WorldTraffic {
   for(const driver of this.drivers){
    if(driver.gone)continue;
    const car=driver.car;if(car.disposed){driver.gone=true;continue;}car.honkAtCar=car.honkAtPed=false;car.pedDangerScan=undefined;
+   if(driver.fightWait&&(car.occupied||car.driverOut||car.wrecked||!car.autopilot||driver.dying||driver.dead||driver.rageWait||
+      driver.occupantDriving||this.fightTargetActive?.(driver.fightWait)===false))driver.fightWait=undefined;
    if(car.wrecked){
     if(driver.parking)this.cancelParking(driver);
     if(!car.occupied&&!car.driverOut)this.finishDriverDeath(driver,now);
@@ -842,7 +849,7 @@ export class WorldTraffic {
     if(!car.driverLeaving)car.parkingManeuver=false;
     continue;
    }
-   if(driver.parking&&(car.occupied||!car.autopilot||driver.chase||driver.fleeScene||driver.rageWait||driver.dying||driver.dead))this.cancelParking(driver);
+   if(driver.parking&&(car.occupied||!car.autopilot||driver.chase||driver.fleeScene||driver.rageWait||driver.fightWait||driver.dying||driver.dead))this.cancelParking(driver);
    if(car.occupied)continue;
    // A dead driver: the car brakes and holds where it stopped (its status is no longer driven).
    if(driver.dead){if(car.autopilot){const v=car.car.body.linvel(),speed=Math.hypot(v.x,v.z);car.autopilot={steering:0,throttle:0,brake:1,handbrake:speed<.3};}continue;}
@@ -879,9 +886,14 @@ export class WorldTraffic {
     }
    }
    if(!car.autopilot)continue;
-   if(driver.rageWait){
+   // KillPedOnFoot also starts with LeaveCar(...,true,true) and WaitToSlowDown.
+   if(driver.rageWait||driver.fightWait){
     const v=car.car.body.linvel(),w=car.car.body.angvel(),r=car.car.body.rotation(),upZ=1-2*(r.x*r.x+r.z*r.z);
-    if(canPedStepOutCar(upZ,{x:v.x/50,y:-v.z/50,z:v.y/50},{x:w.x/50,y:-w.z/50,z:w.y/50})){driver.rageWait=false;this.onRoadRage?.(car);}
+    if(canPedStepOutCar(upZ,{x:v.x/50,y:-v.z/50,z:v.y/50},{x:w.x/50,y:-w.z/50,z:w.y/50})){
+     if(driver.fightWait){
+      const source=driver.fightWait;driver.fightWait=undefined;this.onLeaveCarAndFight?.(car,source);
+     }else{driver.rageWait=false;this.onRoadRage?.(car);}
+    }
     else car.autopilot={steering:0,throttle:0,brake:1,handbrake:Math.hypot(v.x,v.z)<.3};
     continue;
    }
@@ -1088,16 +1100,22 @@ export class WorldTraffic {
   const driver=this.driverRecord(car);
   if(driver&&driver.health>0&&!driver.dead)this.respondToVehicleWeaponEvent(driver,relationship);
  }
- private respondToVehicleWeaponEvent(driver:Driver,relationship:Relationship){
+ private respondToVehicleWeaponEvent(driver:Driver,relationship:Relationship,hit?:VehicleMeleeHit){
   const car=driver.car;
-  if(car.occupied||!car.autopilot||car.driverOut||car.wrecked||driver.raged||driver.fled||driver.health<=0)return;
+  if(car.occupied||!car.autopilot||car.driverOut||car.wrecked||driver.gone||driver.raged||driver.fled||driver.health<=0)return;
+  // IsKillTaskAppropriate checks the weapon's fire type. A gun butt is still a gun.
+  const melee=!!hit&&((hit.weapon>=0&&hit.weapon<=15)||hit.weapon===46);
+  if(melee&&driver.fightWait)return;
   const response=weaponDamageResponse(this.driverDecisionMaker?.(car),relationship,this.random);
   if(response!=='none')this.onDriverVehicleEvent?.(car,EVENT.vehicleDamageWeapon);
   if(driver.occupantDriving)return;
-  const fleeScene=()=>{driver.fleeScene=true;driver.cruiseSpeed=FLEE_SCENE_CRUISE_SPEED;driver.avoidCars=true;};
+  const fleeScene=()=>{driver.fightWait=undefined;driver.fleeScene=true;driver.cruiseSpeed=FLEE_SCENE_CRUISE_SPEED;driver.avoidCars=true;};
   if(response==='fleeScene')fleeScene();
-  else if(response==='killPedOnFoot'){if(!isKillTaskAppropriate({holdsGun:false,attackerHoldsGun:true}))fleeScene();}
-  else if(response==='leaveCarAndFlee'){driver.fled=true;this.onLeaveCarAndFlee?.(car);}
+  else if(response==='killPedOnFoot'){
+   if(!isKillTaskAppropriate({holdsGun:false,attackerHoldsGun:!melee}))fleeScene();
+   else if(hit&&this.onLeaveCarAndFight)driver.fightWait=hit.source;
+  }
+  else if(response==='leaveCarAndFlee'){driver.fightWait=undefined;driver.fled=true;this.onLeaveCarAndFlee?.(car);}
  }
  /** Loaded land vehicle nodes within a horizontal radius, nearest first in browser coordinates. */
  roadNodesNear(point:{x:number;z:number},maxDistance:number,limit=Infinity){

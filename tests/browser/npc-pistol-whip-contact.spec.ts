@@ -38,8 +38,8 @@ for (const wall of [false, true]) test(`an NPC pistol whip ${wall ? 'cannot hurt
       if (event.source === ped) levels.push(event.level);
       return post.call(this, event);
     };
-    crowd.npcStrikeContact = function (attacker: any, target: any, stage: any) {
-      const hit = contact.call(this, attacker, target, stage);
+    crowd.npcStrikeContact = function (attacker: any, target: any, ...args: any[]) {
+      const hit = contact.call(this, attacker, target, ...args);
       if (attacker === ped && target.body === g.sim.playerBody) touched = hit;
       return hit;
     };

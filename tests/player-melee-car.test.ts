@@ -30,19 +30,22 @@ test('the cached car list controls contact even when the world query still sees 
  strike('UNARMED',0,123);
  expect(car.health).toBe(997.6061401367188);
  expect(crime.mock.calls).toEqual([[21,`car:${car.body.handle}`]]);
- expect(event.mock.calls).toEqual([['player']]);
+ expect(event.mock.calls).toEqual([['player',{weapon:0,source:{player:true}}]]);
  expect(noise.mock.calls.map(call=>call[0])).toEqual([40,40]);
 });
 
 test('the attached player cannot wound the car but still generates the hit event and crime',async()=>{
  const {car,weapons,crime,event,strike}=await fixture();
+ const impact=vi.fn();weapons.onMeleeCarImpact=impact;
  weapons.meleeAttachedTo=vehicle=>vehicle===car;
  strike();
  expect(car.health).toBe(1000);
  expect(car.lastWeaponDamage).toBe(-1);
  expect(car.damageState.doors[2]).toBe(0);
+ expect(impact).toHaveBeenCalledOnce();
+ expect(impact.mock.calls[0][1].x).toBeLessThan(0);
  expect(crime.mock.calls).toEqual([[21,`car:${car.body.handle}`]]);
- expect(event.mock.calls).toEqual([['player']]);
+ expect(event.mock.calls).toEqual([['player',{weapon:0,source:{player:true,attached:true}}]]);
 });
 
 test('the player strike keeps fractional strength through vehicle contact and samples adrenaline again on the next swing',async()=>{

@@ -1,4 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
+import { scannerDistanceSquared } from '../ped/nativePedScanner';
+import type { FleetVehicle } from '../simulation/WorldFleet';
 import { nativePlanarDistanceSquared } from '../simulation/nativeObjectSearch';
 import { PED_SOLVER_GROUPS } from '../simulation/solverGroups';
 import { MELEE_HIT_LEVELS, type NativeMeleeStage } from '../simulation/nativeMelee';
@@ -91,6 +93,24 @@ function firstBodyContact(body: RAPIER.RigidBody, probe: RAPIER.Vector, sphere: 
 export function meleeCarContact(body: RAPIER.RigidBody, probe: RAPIER.Vector, radius: number) {
   if (!body.isValid() || !body.isEnabled()) return;
   return firstBodyContact(body, probe, new RAPIER.Ball(radius));
+}
+
+/** FightStrike (0x612248–32c) walks the cached slots in order, including
+ * past deleted references. Vehicle class +0x734 is zero for CAutomobile
+ * subclasses too. The narrower subtype field is at +0x738. */
+export function* meleeCarContacts(vehicles: Iterable<FleetVehicle | undefined>, probe: RAPIER.Vector, radius: number) {
+  const f = Math.fround, origin = {x:probe.x, y:-probe.z, z:probe.y}, sphere = new RAPIER.Ball(radius);
+  for (const car of vehicles) {
+    if (!car || !('fightHit' in car) || car.disposed || ('quad' in car && !car.quad)) continue;
+    const body = car.body, bounds = car.assets.collision?.bounds;
+    if (!bounds || !body.isValid() || !body.isEnabled()) continue;
+    // 0x6122c4–2d0 and 0x61250c–53c use the model sphere, including its local offset.
+    const [x,y,z] = bounds.center, at = car.worldPoint({x,y,z});
+    const reach = f(f(radius) + f(bounds.radius));
+    if (!(scannerDistanceSquared(origin, {x:at.x, y:-at.z, z:at.y}) < f(reach*reach))) continue;
+    const hit = firstBodyContact(body, probe, sphere);
+    if (hit) yield { car, hit };
+  }
 }
 
 /** Bystanders don't block this line, but world geometry and props do. */

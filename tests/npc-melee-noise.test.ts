@@ -203,8 +203,9 @@ test('the gun butt also needs clear contact with the other ped on frame seven',(
 
 test('a scripted DestroyCar blow damages the car without an NPC quiet event',()=>{
  const {attacker,foe,crowd,events}=fixture();
- const car=Object.assign(Object.create(WorldCar.prototype),{assets:{vehicle:{type:'car'}},car:{body:foe.body},health:1000,fightHit:vi.fn()});
+ const car=Object.assign(Object.create(WorldCar.prototype),{assets:{vehicle:{type:'car'},collision:{bounds:{center:[0,0,0],radius:1}}},car:{body:foe.body},health:1000,fightHit:vi.fn()});
  crowd.tryPlayerMeleeBlock=vi.fn(()=>true);
+ Object.assign(attacker,{vehicleScanner:{entities:[car]}});
  crowd.stepCarBrawl(attacker,{car},foe.actor.player.position,.2);
  expect(crowd.tryPlayerMeleeBlock).not.toHaveBeenCalled();
  expect(car.fightHit).toHaveBeenCalledOnce();
