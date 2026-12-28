@@ -2566,9 +2566,15 @@ export class ScmMission {
    },
    damageVehiclePanel:(handle,panel)=>{this.carComponents(handle)?.damagePanel(panel);},
    vehicleTyreIsBurst:(handle,wheel)=>this.world.scriptBikeTyreBurst?.(this.liveVehicle(handle),wheel)??this.carComponents(handle)?.tyreBurst(wheel)??false,
-   // Visibly damaged: crumpled, crumpled and open, or gone.
-   isCarDoorDamaged:(handle,door)=>{const state=this.carComponents(handle)?.damageState.doors[door];return state===2||state===3||state===4;},
-   isCarDoorFullyOpen:(handle,door)=>this.carComponents(handle)?.doorFullyOpen(door)??false,
+   // 09BB compares the raw status with zero (Android 0x4469dc). An open door counts,
+   // and GetDoorStatus returns NOT_PRESENT for indices outside the six doors.
+   isCarDoorDamaged:(handle,door)=>{
+    const car=this.carComponents(handle);
+    return !!car&&(door<0||door>=6||car.damageState.doors[door]!==0);
+   },
+   // 08A7 maps doors to nodes first. Only the four side nodes reach the hinge
+   // or missing-door check (Android 0x44300c, CAutomobile at 0x6b4dc4).
+   isCarDoorFullyOpen:(handle,door)=>door>=2&&door<6&&(this.carComponents(handle)?.doorFullyOpen(door)??false),
    // vehicleFlags.bPetrolTankIsWeakPoint (CVehicle's constructor sets it); kept for the shot that reads it.
    setVehiclePetrolTankWeakpoint:(handle,weak)=>{const car=this.carComponents(handle);if(car)car.petrolTankIsWeakPoint=weak;},
    setVehicleRotationVelocity:(handle,x,y,z)=>{this.host('setScriptVehicleTurnSpeed','SET_CAR_ROTATION_VELOCITY')(this.liveVehicle(handle),{x,y,z},false);},

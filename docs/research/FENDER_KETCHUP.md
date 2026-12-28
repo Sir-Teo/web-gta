@@ -23,6 +23,7 @@ A comparison of MAIN and the mission blocks found 73 calls in each build, across
 | Lower the door during departure | 2073974, 2074210 | 2125913, 2126149 |
 | Drive to the street and poll the driving task | 2074338, 2074397 | 2126277, 2126336 |
 | Return control | 2074588 | 2126527 |
+| Check the bonnet with `09BB` | 2076382 | 2128321 |
 | Check the scare meter and award handbrake points | 2076662, 2076991 | 2128601, 2128930 |
 | Register the pass and award respect | 2089764–2089806 | 2141699–2141741 |
 
@@ -77,4 +78,24 @@ SWEEP_DOHERTY_FROM=/path/to/doherty.json npx playwright test doherty.spec.ts
 SWEEP_DRAGONS_FROM=/path/to/goo.json npx playwright test las-venturas-call.spec.ts --workers=1
 ```
 
-Unassisted driving in traffic, the bonnet-damage failure branch and live Android timing remain unverified.
+## Bonnet failure
+
+The mission checks door 0 on the Feltzer. In the supplied Android ARM64 binary,
+`09BB` calls `GetDoorStatus` at `0x4469e4` and compares its result with zero.
+The getter at `0x6c4830` reads one of six status bytes and returns 4 for an
+out-of-range index. An intact open bonnet (status 1) therefore triggers the
+same branch as a crumpled or missing one. The hinge angle and vehicle health
+do not enter this check. The [mission test](../../tests/script-door-angle.test.ts)
+executes the original condition for all five states. The [browser test](../../tests/browser/script-car-components.spec.ts)
+partially opens and repairs a real bonnet.
+
+In two assisted Chromium runs we skipped the introduction and observed the
+condition while Johnny still had 600 health. Opening the intact bonnet on a
+1,000-health car used to leave the mission running. With the fix it immediately
+triggered the failure. A separate 29 m/s impact with a staged barrier crumpled
+the bonnet (status 2) and left the car at 814 health. In both runs the script
+killed and detached Johnny, printed `CAS1_04` and `M_FAIL`, returned control
+and awarded nothing. As a control we opened and closed the driver's door while
+leaving the bonnet shut. All 105 bonnet checks stayed false and play continued.
+
+Unassisted driving in traffic and live Android timing remain unverified.

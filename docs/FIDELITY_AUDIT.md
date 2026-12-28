@@ -9387,12 +9387,16 @@ Each is now answered:
   POP_CAR_BOOT springs a shut boot fully open.
 - FIX_CAR_DOOR shuts and restores a door (not on a doorless model). FIX_CAR_PANEL restores a panel and stops its
   bounce. FIX_CAR_TYRE mends a tyre.
-- IS_CAR_TYRE_BURST reads WHEEL_STATUS_BURST, with 4 for any wheel. IS_CAR_DOOR_FULLY_OPEN counts a missing door as
-  open, as CAutomobile does.
+- IS_CAR_TYRE_BURST reads WHEEL_STATUS_BURST, with 4 for any wheel.
+- IS_CAR_DOOR_FULLY_OPEN (`08A7`) maps the door to a node. On Android ARM64, `0x44300c` and `0x6b4dc4` route
+  only side doors 2–5 to the hinge or missing-door check. The bonnet, boot and invalid indices return false.
+  Highjack negates this query for door 2 at web offset 1934214 and Android offset 1987059.
+- IS_CAR_DOOR_DAMAGED (`09BB`) compares the status byte with zero on Android at `0x4469e8`. This includes an
+  intact open door. [Fender Ketchup](research/FENDER_KETCHUP.md#bonnet-failure) checks the bonnet. CASINO6
+  loops over all six doors at web offset 2187899 and Android offset 2239655 to record damage before repair.
 - Authored, since nothing reversed says more:
   - DAMAGE_CAR_DOOR and DAMAGE_CAR_PANEL crumple the component in place, as CDamageManager's first step of damage
     leaves it.
-  - IS_CAR_DOOR_DAMAGED answers for a crumpled, crumpled-open or missing door.
 - Both turn-speed commands transform a vehicle-local vector into its world axes. The iOS setter at
   `0x1001fc880` scales the vector by `CTimer::ms_fTimeStep` before writing `m_vecTurnSpeed`. The additive
   handler at `0x1001fb678` adds the transformed rate directly. The browser uses the same-frame script

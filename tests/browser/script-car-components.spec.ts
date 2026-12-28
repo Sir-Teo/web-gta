@@ -13,6 +13,9 @@ test('the script pops, damages and fixes a car’s doors, panels and tyres',asyn
  const out=await page.evaluate(c=>{
   const m=(window as any).__game.missionForProfiling(),w=m.runtime.world,entity=m.vehicles.entity(c),d=entity.damageState;
   const r:Record<string,unknown>={};
+  w.controlVehicleDoor(c,0,1,.1);
+  r.bonnet=[d.doors[0],w.isCarDoorDamaged(c,0),w.isCarDoorFullyOpen(c,0)];
+  w.fixVehicleDoor(c,0);r.repaired=w.isCarDoorDamaged(c,0);
   w.popVehicleDoor(c,2,true);r.popped=d.doors[2];
   w.damageVehicleDoor(c,3);r.damaged=d.doors[3];r.askDamaged=w.isCarDoorDamaged(c,3);r.askOk=w.isCarDoorDamaged(c,4);
   w.fixVehicleDoor(c,3);r.fixed=d.doors[3];
@@ -21,11 +24,13 @@ test('the script pops, damages and fixes a car’s doors, panels and tyres',asyn
   w.burstVehicleTyre(c,1);r.burst=[w.vehicleTyreIsBurst(c,1),w.vehicleTyreIsBurst(c,0),w.vehicleTyreIsBurst(c,4)];
   w.fixCarTyre(c,1);r.fixedTyre=w.vehicleTyreIsBurst(c,4);
   w.setVehiclePetrolTankWeakpoint(c,false);r.weak=entity.petrolTankIsWeakPoint;
-  w.popVehicleBoot(c);r.bootOpen=w.isCarDoorFullyOpen(c,1);
+  w.popVehicleBoot(c);r.bootOpen=entity.doorFullyOpen(1);
+  r.scriptOpen=[-1,0,1,2,3,6].map(door=>w.isCarDoorFullyOpen(c,door));
   w.setVehicleRotationVelocity(c,0,0,2);const a=entity.car.body.angvel();r.spin=[a.x,a.y,a.z];
   w.addExplosionNoSound(0,0,-50,0);
   return r;
  },car);
+ expect(out).toMatchObject({bonnet:[1,true,false],repaired:false,scriptOpen:[false,false,false,true,false,false]});
  expect(out).toMatchObject({popped:4,damaged:2,askDamaged:true,askOk:false,fixed:0,panel:3,panelFixed:0,wing:2,burst:[true,false,true],fixedTyre:false,weak:false,bootOpen:true});
  // Two radians a second about native z is the renderer's y.
  expect((out.spin as number[])[1]).toBeCloseTo(2,3);
