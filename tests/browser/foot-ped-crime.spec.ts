@@ -13,13 +13,14 @@ test('foot script victims retain actual types through handheld and real mounted 
    const dep='/tests/fixtures/native-render-dependencies.ts',{THREE}=await import(/* @vite-ignore */ dep),g=(window as any).__game,m=g.missionForProfiling(),w=g.weapons(),crowd=g.pedestrians(),p=m.peds.entity(handles.ped),plane=m.vehicles.entity(handles.plane),aim=p.body.translation(),point={...aim};
    const q=[{x:-1,y:0,z:0},{x:1,y:0,z:0},{x:0,y:0,z:-1},{x:0,y:0,z:1}].map(direction=>({direction,source:{x:aim.x-direction.x*8,y:aim.y,z:aim.z-direction.z*8}})).find(q=>w.ray(q.source,q.direction,20,plane.body)?.collider.handle===p.collider.handle);if(!q)throw Error('No foot victim ray');
    const rotation=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,0,-1),new THREE.Vector3(q.direction.x,0,q.direction.z)),[gx,gy,gz]=plane.gunPosition(),offset=new THREE.Vector3(gx,gz,-gy).applyQuaternion(rotation);plane.body.setRotation(rotation,true);plane.body.setTranslation({x:q.source.x-offset.x,y:q.source.y-offset.y,z:q.source.z-offset.z},true);plane.body.setLinvel({x:0,y:0,z:0},true);
+   const random=w.vehicleGunRandom;w.vehicleGunRandom=()=>.5; // Keep the selected victim line.
    const oldCrime=w.onCrime,oldKill=crowd.onKill,crimes:any[]=[],kills:any[]=[];w.onCrime=(...args:any[])=>{crimes.push(args);oldCrime?.(...args);};crowd.onKill=(event:any)=>{kills.push(event);oldKill?.(event);};
    try{
     m.runtime.world.setPedHealth(handles.ped,1000);const weakness=p.defendMult;w.damage(p.collider.handle,10,q.direction,false,'bullet',{weapon:22,point});const handheld={health:p.health,calls:[...crimes]};crimes.length=0;
     m.runtime.world.setPedHealth(handles.ped,1000);const fired=w.fireAircraft(plane),mounted={fired,health:p.health,calls:[...crimes]};crimes.length=0;
     m.runtime.world.setPedHealth(handles.ped,1);w.damage(p.collider.handle,10,q.direction,false,'bullet',{weapon:22,point});
     return {...c,id:p.id,weakness,handheld,mounted,kills,dead:p.health===0};
-   }finally{w.onCrime=oldCrime;crowd.onKill=oldKill;}
+   }finally{w.vehicleGunRandom=random;w.onCrime=oldCrime;crowd.onKill=oldKill;}
   },{handles,c}));
   await page.evaluate(h=>{const w=(window as any).__game.missionForProfiling().runtime.world;w.warpPedFromCarToCoord(1,2495,-1687,13.3);w.deletePed(h.ped);w.deleteVehicle(h.plane);},handles);
  }

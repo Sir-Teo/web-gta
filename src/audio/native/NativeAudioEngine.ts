@@ -75,7 +75,7 @@ export interface NativeAudioFrame {
  /** CGameLogic::LaRiotsActiveHere: the emergency channel's dispatcher talks of the riots. */
  laRiots?:boolean;
 }
-export type NativeCombatSource='player'|'npc'|'aircraft'|'stealth';
+export type NativeCombatSource='player'|'npc'|'aircraft'|'vehicle'|'stealth';
 /** CAudioEngine subset: CAESoundManager, vehicle entities (serviced from CAutomobile::ProcessControl), CAEWeatherAudioEntity, CAEPedAudioEntity::HandlePedHit vocals, vehicle radio stations and CAEPedSpeech comments. */
 export class NativeAudioEngine implements NativeVehicleAudioContext {
  readonly env=new NativeAudioEnvironment();
@@ -645,6 +645,8 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
    if(weapon===35||weapon===36)this.globalWeapon.projectileFire(weapon,source==='player'?shooter:fixed);
    // CVehicle::FireFixedMachineGuns reports AE_WEAPON_FIRE_PLANE with the minigun swapped for the M4.
    else if(source==='aircraft')this.globalWeapon.weaponFire(weapon===38?31:weapon,fixed,AE_WEAPON.firePlane);
+   // TankControl reports AE_WEAPON_FIRE (145) on the remote car itself.
+   else if(source==='vehicle')this.globalWeapon.weaponFire(weapon,shooterEntity??fixed,AE_WEAPON.fire);
    // Each ped keeps its own CAEPedWeaponAudioEntity: the 25 ms repeat limit, the minigun and flamethrower states and
    // sounds tied to the ped carry from shot to shot.
    else if(source==='npc'){

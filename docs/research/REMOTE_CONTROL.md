@@ -62,6 +62,19 @@ remote automobile on a fresh car-gun press when manual detonation is enabled. RC
 submersion or a native wheel hit when contact detonation is enabled. Destruction keeps player attribution without
 using the occupied-vehicle path that directly kills CJ.
 
+On the RC Tiger (564), Android arm64 `CAutomobile::ProcessAI` checks detonation before
+`TankControl` (`0x6a98b8–0x6a99ec`). With manual detonation disabled, holding the car-gun
+button fires weapon 38 when `now > uint32(lastShot + 60)`. The firing clock is shared
+with 0541. The local muzzle is `(0, .5, .2)` plus one frame of vehicle travel after
+transformation. The car owns the damage and the moving sound source for audio event 145.
+Each round ejects the small casing. The ordinary light, smoke and larger casing alternate.
+
+The web host checks the active remote car and its control flag at 30 Hz. Native status 8
+corresponds to the controlled web car, whose pedal code uses status 0. The supplied
+mission scripts place three Tiger opponents in ZERO4. They use 06BC for their shots while
+CJ controls the RC Goblin. The separate player path is covered by
+[`rc-tiger.spec.ts`](../../tests/browser/rc-tiger.spec.ts) using script commands 048A and 046E.
+
 `RcbanditCheckHitWheels` (0x1004476a4) scans nearby sectors; contrary to the current reversed reference, it returns
 false when no wheel hits. `RcbanditCheck1CarWheels` (0x10044cf30) skips self, non-automobiles, other RC Bandits and
 already-scanned cars, and requires each horizontal separation below 10. It reads the **other car's** suspension

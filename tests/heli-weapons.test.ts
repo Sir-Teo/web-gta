@@ -20,6 +20,8 @@ function setup(){
  const heli={body,modelId:425,occupied:false,remoteControlled:false,health:1000,armed:true,helicopter:true,frozen:false,weaponSelection:0,assets:{collision:{bounds:{radius:6}}},heliPilot:{mission:23}}as unknown as WorldPlane;
  const planes=new Set([heli]),boats:any[]=[],cars:any[]=[],crowd={damageCollider:vi.fn(()=>false),targets:()=>[],frighten(){}};
  const weapons=new WeaponSystem(sim,()=>crowd as any,()=>({cars,boats,planes}as any));(weapons as any).nowMs=1000;
+ // Isolate the chosen line of fire from random vehicle dispersion.
+ weapons.vehicleGunRandom=()=>.5;
  const crime=vi.fn(),shake=vi.fn(),sound=vi.fn();weapons.onCrime=crime;weapons.onPadShakeDirect=shake;weapons.onSound=sound;sim.world.step();
  return{sim,heli,planes,boats,weapons,crime,shake,sound,dispose(){weapons.dispose();sim.dispose();}};
 }

@@ -13,12 +13,13 @@ test('0541 fires the Hunter offset through the live vehicle host, shares its tim
   body.setEnabled(true);body.setRotation({x:0,y:0,z:0,w:1},true);body.setLinvel({x:0,y:0,z:0},true);body.setAngvel({x:0,y:0,z:0},true);
   const p={...body.translation()},target=g.sim.world.createCollider(RAPIER.ColliderDesc.ball(2).setTranslation(p.x,p.y-1.3,p.z-30));
   g.sim.world.step();body.setTranslation(p,true);body.setLinvel({x:0,y:0,z:0},true);body.setAngvel({x:0,y:0,z:0},true);body.setRotation({x:0,y:0,z:0,w:1},true);
+  const random=weapons.vehicleGunRandom;weapons.vehicleGunRandom=()=>.5; // Keep the fixed target in the line of fire.
   const hits:any[]=[],flashes:any[]=[],oldHit=weapons.onObjectShot,oldFlash=weapons.fx.gunshot.bind(weapons.fx),ammo=JSON.stringify([...weapons.inventory.ammo]);
   weapons.onObjectShot=(hit:any,point:any,incremental:boolean,sniper:boolean,weapon:number,byPlayer:boolean)=>{if(hit.collider.handle===target.handle)hits.push({weapon,byPlayer,point});else oldHit?.(hit,point,incremental,sniper,weapon,byPlayer);};
   weapons.fx.gunshot=(origin:any,direction:any,weapon:number,flash:boolean,options:any)=>{flashes.push({origin:{...origin},direction:{...direction},weapon,options:{shell:options.shell,source:options.hunter?.body===body}});oldFlash(origin,direction,weapon,flash,options);};
   const shots=weapons.aircraftShots,code=new Uint8Array([0x41,5,1,0,0,0,0,0x4e,0]);new DataView(code.buffer).setInt32(3,h,true);
   for(let i=0;i<2;i++)m.runtime.start(0,[],{space:code}).thread.run(g.gameTimeMs(),1000,1);
-  weapons.onObjectShot=oldHit;weapons.fx.gunshot=oldFlash;g.sim.world.removeCollider(target,true);
+  weapons.vehicleGunRandom=random;weapons.onObjectShot=oldHit;weapons.fx.gunshot=oldFlash;g.sim.world.removeCollider(target,true);
   return {shots:weapons.aircraftShots-shots,hits,flashes,p,ammoUnchanged:JSON.stringify([...weapons.inventory.ammo])===ammo,skipped:m.snapshot().skipped,gaveUp:m.snapshot().gaveUp};
  },h);
  expect(result.shots).toBe(1);expect(result.hits).toHaveLength(1);expect(result.hits[0]).toMatchObject({weapon:38,byPlayer:false});expect(result.flashes).toHaveLength(1);

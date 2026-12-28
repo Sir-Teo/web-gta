@@ -27,6 +27,8 @@ function setup(){
  const body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,101.3,0));sim.world.createCollider(RAPIER.ColliderDesc.cuboid(2,1,4),body);
  const plane={body,modelId:425,occupied:false,remoteControlled:false,health:1000,armed:true,rocketsArmed:true,helicopter:true,assets:{collision:{bounds:{radius:6}}},ordnancePosition:()=>[2.17,1,-.8]} as unknown as WorldPlane;
  const weapons=new WeaponSystem(sim,()=>undefined,()=>({cars:[],boats:[],planes:new Set([plane])}) as any),sound=vi.fn(),crime=vi.fn(),shake=vi.fn(),gunshot=vi.fn();
+ // Isolate the chosen line of fire from random vehicle dispersion.
+ weapons.vehicleGunRandom=()=>.5;
  weapons.onSound=sound;weapons.onCrime=crime;weapons.onPadShakeDirect=shake;weapons.fx={ready:true,gunshot,explosion:vi.fn(),bulletHit:vi.fn(),areaEffect:vi.fn()};sim.world.step();
  return {sim,body,plane,weapons,sound,crime,shake,gunshot,dispose(){weapons.dispose();sim.dispose();}};
 }

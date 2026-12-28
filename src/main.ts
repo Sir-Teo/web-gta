@@ -3940,7 +3940,7 @@ async function boot() {
    view?.playMeleeReaction(clip);
    return view?.reactionDuration(clip);
   };
-  weapons.onSound=(event,id,position,source)=>sound.combat(event,id,position,source);
+  weapons.onSound=(event,id,position,source,shooter)=>sound.combat(event,id,position,source,shooter);
   weapons.onMissileLock=()=>sound.frontend(AE_FRONTEND.missileLock);
   NativeWeaponAudio.canSeeOutside=()=>render.lighting.area===0;
   // CEventDamage::AffectsPed's MAKE_PLAYER_FIRE_PROOF and ComputeWillKillPed's CHEAT_NO_ONE_CAN_STOP_US (the AK recruit cheat).
@@ -8401,10 +8401,16 @@ async function boot() {
            pitch:hovercraftStick?-(input.stickFromPad?hovercraftStick.y:stickSteering(hovercraftStick.y)):steerUpDown,
            gas:input.down('KeyW')?255:0,brake:input.down('KeyS')?255:0}:undefined};hornHeldLast=horn;}
         {const pressed=carPad.carGun&&!playerControlsDisabled(),fresh=pressed&&!remoteGunWasDown;remoteGunWasDown=pressed;
+         // The remote detonation check runs before TankControl. Android's car
+         // gun widget stays down across frames, so an armed Tiger can repeat.
          if(fleet?.remoteVehicle&&fresh)mission?.detonateRemote();
-         const bandit=fleet?.remoteVehicle;
-         if(bandit&&isScriptCar(bandit)&&bandit.modelId===441&&!mission?.remote.contactDetonateDisabled&&
-          (bandit.drowning||fleet!.remoteBanditTouchesWheels(car=>traffic?.isOnRails(car)??false)))mission?.detonateRemote(true);
+         const remote=fleet?.remoteVehicle;
+         if(remote&&isScriptCar(remote)){
+          if(remote.modelId===564&&pressed&&gameFrameDue&&mission?.remote.detonateDisabled&&!mission.remote.afterExplosion)
+           weapons.fireTigerGun(remote,gameTimeMs,GAME_FRAME_MS/1000);
+          if(remote.modelId===441&&!mission?.remote.contactDetonateDisabled&&
+           (remote.drowning||fleet!.remoteBanditTouchesWheels(car=>traffic?.isOnRails(car)??false)))mission?.detonateRemote(true);
+         }
         }
 
         // CObject::ProcessControl once a 30 fps game frame: the exploded props' roll and loose props settling static again.

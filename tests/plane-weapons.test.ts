@@ -51,6 +51,8 @@ function setup(){
  const planes=new Set([plane]),boats:any[]=[],cars:any[]=[],crowd={damageCollider:vi.fn((_handle:number)=>false as any),targets:()=>[],frighten(){}};
  const trains:{body:RAPIER.RigidBody;occupied:boolean}[]=[];
  const weapons=new WeaponSystem(sim,()=>crowd,()=>({cars,boats,planes,trains} as any));
+ // Isolate the chosen line of fire from random vehicle dispersion.
+ weapons.vehicleGunRandom=()=>.5;
  // Start past the native initial gun gate; each vehicle's timestamp still starts at zero.
  (weapons as any).nowMs=1000;
  const crime=vi.fn(),shake=vi.fn();weapons.onCrime=crime;weapons.onPadShakeDirect=shake;

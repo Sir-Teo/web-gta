@@ -13,6 +13,8 @@ function fixture(bike=false){
  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(1,bike ? .3 : 1.2,1),body);sim.world.step();
  const damage=vi.fn(()=>false),burstTyre=vi.fn(()=>true),wheels:unknown[]=[],car={car:{body},health:1000,modelId:492,wrecked:false,damage,burstTyre,wheelSpheres:()=>wheels};
  const weapons=new WeaponSystem(sim,()=>undefined,()=>({cars:[car]}) as any),crime=vi.fn(),practice=vi.fn(),hitFx=vi.fn();weapons.onCrime=crime;weapons.onHit=practice;weapons.fx={ready:true,bulletHit:hitFx,gunshot:vi.fn(),explosion:vi.fn(),areaEffect:vi.fn()};
+ // Isolate the chosen line of fire from random vehicle dispersion.
+ weapons.vehicleGunRandom=()=>.5;
  let protectedPlayer=false;
  weapons.npcSeatedShot=(from,direction,range,own,hitBody,first)=>{
   const target={body,canBeShot:!protectedPlayer},hit=bike?playerBikeHit({...target,spheres:()=>[{center:{x:0,y:2,z:-8},radius:.2,piece:3}]},from,direction,first?.distance??range,own):!first?.tyre?playerSeatHeadHit({...target,head:{x:0,y:1.9,z:-8}},from,direction,range,hitBody,own):undefined;

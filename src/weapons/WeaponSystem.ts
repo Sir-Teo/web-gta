@@ -1,5 +1,6 @@
 import {canLeanOut,driveByRayOrigin,passengerCameraPoint,type PassengerCamera,type DriveByFace} from '../simulation/passengerDriveBy';
-import {hunterGunOrigin,vehicleGunReady,type HunterGunMatrix} from '../simulation/nativeHunterGun';
+import {vehicleGunDirection} from './nativeVehicleGun';
+import {hunterGunOrigin,tigerGunOrigin,vehicleGunReady,type HunterGunMatrix} from '../simulation/nativeHunterGun';
 import {nativeMatrixOf} from '../simulation/recordingBody';
 import {isVehicleCollisionPart} from '../simulation/nativeVehicleBody';
 import type {VehicleVisibility} from '../simulation/vehicleVisibility';
@@ -312,6 +313,7 @@ export class WeaponSystem {
  private aircraftScope?:{plane:WorldPlane;lock:HeatSeekLock<number>;red:boolean};
  aircraftLock?:{plane:WorldPlane;target:number;since:number;locked:boolean;point:Vec3};
  private vehicleGunTimes=new WeakMap<object,number>();
+ vehicleGunRandom=()=>Math.random();
  private fixedBoatGuns=new WeakMap<object,NativeFixedMachineGuns>();
  fixedGunVolleys=0;
  private planeGunCycles=new WeakMap<object,number>();private planeGunStepSeconds=NATIVE_STEP;
@@ -500,7 +502,7 @@ export class WeaponSystem {
  onMissileLock?:()=>void;
  /** CPed::bInVehicle is independent of collision, e.g. while attached to a moving object. */
  playerInVehicle?:()=>boolean;
- onSound?:(event:import('../assets/nativeCombatAudio').CombatSound,weapon:number,position:Vec3,source?:'player'|'npc'|'aircraft'|'stealth')=>void;
+ onSound?:(event:import('../assets/nativeCombatAudio').CombatSound,weapon:number,position:Vec3,source?:import('../audio/native/NativeAudioEngine').NativeCombatSource,shooter?:{id:string;position:()=>Vec3|undefined})=>void;
  private reloadSoundId=-1;private reloadSoundA=false;private reloadSoundB=false;
  onUse?:(w:WeaponDefinition)=>void;
  /** CWeapon::TakePhotograph counts the accepted shutter press before checking subjects. */
@@ -1252,7 +1254,7 @@ export class WeaponSystem {
    const direction=new Vector3(0,0,-1).applyQuaternion(q);
    this.muzzleLights.aircraft(from);
    const barrel=cycle*2+i;
-   this.fireMountedGun(plane.body,from,direction,weapon,byPlayer,{aircraft:{plane,barrel,offset:[i===0?x:-x,y,z]}},plane.occupied,plane);
+   this.fireMountedGun(plane.body,from,direction,weapon,byPlayer,{aircraft:{plane,barrel,offset:[i===0?x:-x,y,z]}},plane.occupied,plane.modelId,plane.helicopter?3:4);
   }
  }
  /** Player-status Predator guns; independent of the driver's drive-by permission and inventory. */
@@ -1273,17 +1275,19 @@ export class WeaponSystem {
   });if(!shots.length)return false;
   this.fixedGunVolleys++;this.onSound?.('fire',31,boat.body.translation(),'aircraft');return true;
  }
- private fireMountedGun(body:RAPIER.RigidBody,from:Vector3,direction:Vector3,weapon:number,byPlayer:boolean,fxOptions?:Parameters<WeaponFxHost['gunshot']>[4],playerDriver=false,aircraft?:Pick<WorldPlane,'modelId'|'helicopter'>){
+ private fireMountedGun(body:RAPIER.RigidBody,from:Vector3,forward:Vector3,weapon:number,byPlayer:boolean,fxOptions:Parameters<WeaponFxHost['gunshot']>[4],playerDriver:boolean,model:number,subtype:0|3|4){
   const info=this.inventory.info(weapon),amount=info?.damage??35,range=info?.weaponRange??400;
-  // FireInstantHit (Android arm64 0x6fa710–0x6fa918) adjusts the endpoint for
-  // player and remote aircraft. The ordinary ray still determines the first impact.
-  if(byPlayer&&aircraft){
+  // FireInstantHit (0x6fa710–0x6fa9ec) adjusts the line before dispersion.
+  // Only aircraft acquire vehicles. The RC car scores pedestrians against CJ.
+  const direction=forward.clone();
+  if(byPlayer&&model){
    const native=(p:Vec3)=>[Math.fround(p.x),Math.fround(-p.z),Math.fround(p.y)];
    const vehicle=native(body.translation()),start=native(from),end=native(from.clone().addScaledVector(direction,range));
-   const aim=driveByAutoAim({start,end,vehicle,owner:vehicle,hasOwner:true,subtype:aircraft.helicopter?3:4,
-    model:aircraft.modelId,...this.driveByAimQuery(start,end,body,true)});
+   const aim=driveByAutoAim({start,end,vehicle,owner:native(this.playerOrigin()),hasOwner:true,subtype,model,
+    ...this.driveByAimQuery(start,end,body,subtype===3||subtype===4)});
    if(aim.index!==undefined)direction.set(aim.end[0]-start[0],aim.end[2]-start[2],start[1]-aim.end[1]).normalize();
   }
+  direction.copy(vehicleGunDirection(direction,model,byPlayer,this.vehicleGunRandom));
   const hit=this.ray(from,direction,range,body,undefined,byPlayer),reach=hit?.timeOfImpact??range;
   const direct=byPlayer&&(this.onSeatedShot||this.onAttachedShot)?this.directRiderHit(from,direction,reach,body):undefined;
   const tyre=this.tyreHit(from,direction,direct?.t??reach,body,direct?undefined:hit?.collider.handle);
@@ -1291,7 +1295,7 @@ export class WeaponSystem {
   const occupant=tyre?undefined:direct??seatedPlayer;
   const seated=!byPlayer?this.npcSeatedShot?.(from,direction,range,body,hit?.collider.parent(),{distance:tyre?.t??reach,tyre:!!tyre}):undefined;
   const end=from.clone().addScaledVector(direction,occupant?.t??seated?.t??tyre?.t??reach);
-  this.tracer(from,end,'aircraft',.1);this.fx?.gunshot(from,direction,weapon,true,fxOptions);
+  this.tracer(from,end,'aircraft',.1);this.fx?.gunshot(from,forward,weapon,true,fxOptions);
   if(occupant){
    const piece='piece' in occupant?occupant.piece:9;
    const normal='normal' in occupant?occupant.normal:normalize(add(end,add(seatedHeadPoint(occupant.target),{x:0,y:OCCUPANT_HEAD_LIFT,z:0}),-1));
@@ -1310,19 +1314,37 @@ export class WeaponSystem {
   * with regular plane guns, and script gunfire itself adds no player-input crime or controller shake. */
  fireHunterGun(vehicle:object,body:RAPIER.RigidBody,matrix:HunterGunMatrix,nowMs:number,timeStep:number,byPlayer:boolean,bounds?:{center:readonly number[];radius:number}){
   if(!vehicleGunReady(nowMs,this.vehicleGunTimes.get(vehicle)??0,150))return false;
-  const v=body.linvel(),origin=hunterGunOrigin(matrix,{x:Math.fround(v.x/50),y:Math.fround(-v.z/50),z:Math.fround(v.y/50)},timeStep);
+  this.fireVehicleMinigun(vehicle,body,matrix,nowMs,timeStep,byPlayer,bounds,false);
+  this.aircraftShots++;return true;
+ }
+ /** 0x6a98b8: a remotely controlled Tiger shares its last shot time with 0541.
+  * The opponents in ZERO4 fire through the script's independent 06BC command. */
+ fireTigerGun(car:import('../simulation/WorldCar').WorldCar,nowMs:number,stepSeconds:number){
+  if(car.modelId!==564||!car.remoteControlled||car.disposed||car.wrecked||car.health<=0||
+   !vehicleGunReady(nowMs,this.vehicleGunTimes.get(car)??0,60))return false;
+  const body=car.car.body,m=nativeMatrixOf(body.rotation(),body.translation());
+  const vec=([x,y,z]:readonly number[])=>({x,y,z});
+  const matrix={right:vec(m.right),forward:vec(m.forward),up:vec(m.up),position:vec(m.position)};
+  this.fireVehicleMinigun(car,body,matrix,nowMs,stepSeconds*50,true,car.assets.collision?.bounds??undefined,true);
+  return true;
+ }
+ private fireVehicleMinigun(vehicle:object,body:RAPIER.RigidBody,matrix:HunterGunMatrix,nowMs:number,timeStep:number,byPlayer:boolean,bounds:{center:readonly number[];radius:number}|undefined,tiger:boolean){
+  const v=body.linvel(),moveSpeed={x:Math.fround(v.x/50),y:Math.fround(-v.z/50),z:Math.fround(v.y/50)};
+  const origin=(tiger?tigerGunOrigin:hunterGunOrigin)(matrix,moveSpeed,timeStep);
   const from=new Vector3(origin.x,origin.z,-origin.y),direction=new Vector3(matrix.forward.x,matrix.forward.z,-matrix.forward.y).normalize();
   const c=bounds?.center??[0,0,0],center={x:matrix.position.x+matrix.right.x*c[0]+matrix.forward.x*c[1]+matrix.up.x*c[2],y:matrix.position.z+matrix.right.z*c[0]+matrix.forward.z*c[1]+matrix.up.z*c[2],z:-(matrix.position.y+matrix.right.y*c[0]+matrix.forward.y*c[1]+matrix.up.y*c[2])};
-  const aircraft=byPlayer&&'modelId' in vehicle&&typeof vehicle.modelId==='number'&&'helicopter' in vehicle&&typeof vehicle.helicopter==='boolean'
-   ?{modelId:vehicle.modelId,helicopter:vehicle.helicopter}:undefined;
-  // 0541 fires an ordinary minigun round and independently ejects a small shell.
+  const model='modelId' in vehicle&&typeof vehicle.modelId==='number'?vehicle.modelId:0;
+  const subtype='helicopter' in vehicle&&typeof vehicle.helicopter==='boolean'?(vehicle.helicopter?3:4):0;
+  // Both routines fire an ordinary minigun round and independently eject a small shell.
   const flash=this.muzzleLights.instantHit(38,from,this.inventory.info(38)?.loop);
   const creator={position:{x:matrix.position.x,y:matrix.position.z,z:-matrix.position.y},center,radius:bounds?.radius??0};
   this.fireMountedGun(body,from,direction,38,byPlayer,{
    hunter:{body,flash,forward:matrix.forward,right:matrix.right},
    shell:{direction:[0,Math.fround(.1)],size:Math.fround(.025),creator},
-  },byPlayer&&(vehicle as {occupied?:boolean}).occupied===true,aircraft);
-  this.vehicleGunTimes.set(vehicle,nowMs>>>0);this.aircraftShots++;this.onSound?.('fire',38,from,'aircraft');return true;
+  },byPlayer&&(vehicle as {occupied?:boolean}).occupied===true,model,subtype);
+  this.vehicleGunTimes.set(vehicle,nowMs>>>0);
+  if(tiger)this.onSound?.('fire',38,body.translation(),'vehicle',{id:'vehicle:'+body.handle,position:()=>body.isValid()?body.translation():undefined});
+  else this.onSound?.('fire',38,from,'aircraft');
  }
 
  private playerVehicleBody(f=this.fleet()){

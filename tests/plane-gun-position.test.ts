@@ -30,8 +30,13 @@ function fixture(model=476,dummy?:[number,number,number]){
  const plane={body,modelId:model,occupied:true,health:1000,armed:true,helicopter:model===425||model===447,gunPosition:(cycle:number)=>planeGunPosition(model,cycle,dummy),assets:{collision:{bounds:{radius:6}}}} as unknown as WorldPlane;
  const boats:{body:RAPIER.RigidBody}[]=[];
  const weapons=new WeaponSystem(sim,()=>undefined,()=>({cars:[],boats,planes:new Set([plane])} as any)),gunshot=vi.fn();weapons.fx={ready:true,gunshot,bulletHit:vi.fn(),areaEffect:vi.fn(),explosion:vi.fn()};
+ // Isolate the chosen line of fire from random vehicle dispersion.
+ weapons.vehicleGunRandom=()=>.5;
  (weapons as any).nowMs=1000;
- return {sim,weapons,plane,body,boats,gunshot,position,rotation,dispose(){weapons.dispose();sim.dispose();}};
+ // FX follow the airframe. Measure aim along the actual bullet traces.
+ const traces:Vector3[]=[];
+ weapons.onTrace=(from,to)=>traces.push(new Vector3().copy(to).sub(from).normalize());
+ return {sim,weapons,plane,body,boats,gunshot,traces,position,rotation,dispose(){weapons.dispose();sim.dispose();}};
 }
 test('Rustler cycles advance on accepted shots, persist across cooldowns, and remain local to each aircraft',()=>{
  const f=fixture();try{
@@ -69,7 +74,7 @@ test.each([
   f.boats.push({body});
   if(model===464){f.plane.occupied=false;f.plane.remoteControlled=true;}
   expect(f.weapons.fireAircraft(f.plane)).toBe(true);
-  const [from,direction]=f.gunshot.mock.calls[0];
+  const [from]=f.gunshot.mock.calls[0],direction=f.traces[0];
   const expected=aim?target.sub(from).normalize():new Vector3(0,0,-1).applyQuaternion(f.rotation);
   expect(direction.distanceTo(expected)).toBeLessThan(.00001);
  }finally{f.dispose();}
@@ -85,7 +90,7 @@ test('a pair of Hydra rounds chooses a target independently from each muzzle',()
   expect(f.weapons.fireAircraft(f.plane)).toBe(true);
   expect(f.gunshot).toHaveBeenCalledTimes(2);
   for(const [i,side] of [1,-1].entries()){
-   const [from,direction]=f.gunshot.mock.calls[i];
+   const [from]=f.gunshot.mock.calls[i],direction=f.traces[i];
    const hit=new Vector3(5*side,0,-50).applyQuaternion(f.rotation).add(f.position);
    expect(direction.distanceTo(hit.sub(from).normalize())).toBeLessThan(.00001);
   }

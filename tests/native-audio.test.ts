@@ -681,6 +681,17 @@ test('a keycard from a ONCE pickup plays the weapon chime; an on-street one play
  e.pickup('keycard',2);expect(frontend()).toBe(0);
  e.pickup('keycard',3);expect(frontend()).toBe(2);
 });
+test('the RC Tiger starts the minigun on its own moving audio source',async()=>{
+ const e=engine();await flush();
+ e.frame(NATIVE_AUDIO_FRAME_MS,()=>({camera:camera(),vehicles:[]}));
+ const origin={x:0,y:8,z:0},body={position:()=>origin};
+ e.combat('fire',38,origin,'vehicle','vehicle:1',body);
+ const layers=()=>e.manager.sounds.filter(s=>s.inUse&&s.slot===SLOT.weaponGen&&s.physical===body);
+ expect(layers().map(s=>s.sound)).toEqual(expect.arrayContaining([15,16]));
+ const count=layers().length;
+ e.combat('fire',38,origin,'vehicle','vehicle:1',body);
+ expect(layers()).toHaveLength(count);
+});
 test('each NPC keeps its own weapon audio entity, so a second shot inside 25 ms is dropped for that ped only',async()=>{
  const e=engine();await flush();
  const shots=()=>e.manager.sounds.filter(s=>s.inUse&&s.slot===SLOT.weaponGen&&s.sound===6).length;

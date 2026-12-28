@@ -89,8 +89,9 @@ The vehicle timer also replaces the port's separate AI and global player gun clo
 each aircraft's timer intact and entering an AI aircraft does not reset its gun.
 
 The shell path uses the creator's bound sphere for the camera-frustum check and the creator position for the
-native ten-metre camera-distance gate (`CWeapon::AddGunshell`, PC `0x73a3e0`). It does not use muzzle distance for
-that gate or emit the ordinary aircraft casing a second time.
+native ten-metre camera-distance gate (`CWeapon::AddGunshell`, Android `0x6febb8–0x6fed24`).
+Every accepted 0541 shot ejects the explicit small casing. When the ordinary minigun effect is active,
+a second, larger casing leaves 0.65 units behind the muzzle along the creator's right axis.
 
 The unit checks cover strict and wrapping timing, rotated/velocity-offset origins, enemy hits on CJ, shared
 pilot/script timing, independent vehicles, ammo preservation and the shell camera boundary. Actual 0541 bytecode
@@ -98,8 +99,26 @@ in the browser fires the original Hunter model into a collision target, emits th
 parameters, preserves enemy attribution and suppresses a second call in the same frame. The existing live Hydra
 dogfight check covers AI guns and missiles after the shared-timer change.
 
-This does not establish a complete DESERT5 pass. The mounted-gun trace still inherits the port's collision,
-weapon spread and impact-force coverage; native `FireInstantHit` has not been completely reproduced by this work.
+The focused checks cover firing and impact behavior. A complete DESERT5 run and parity for all impact forces remain open.
+
+## Android aim, dispersion and muzzle lighting
+
+In the supplied 2.11.311 arm64 build, `FireInstantHit` (`0x6fa708–0x6fa9ec`) retains the vehicle forward
+axis for effects. Player and remote guns adjust the line of fire through drive-by aiming. Aircraft can
+acquire vehicles as well as pedestrians. The [RC Tiger](REMOTE_CONTROL.md) only acquires pedestrians.
+
+Each barrel then draws a separate offset for each native world axis. The horizontal offsets range from
+−0.2 to 0.2 and the vertical offset from −0.1 to 0.1 before scaling. The scale is 0.1 for controlled
+models 447, 469 and 564, 0.3 for other controlled vehicles and 0.6 for AI. Normalize the resulting vector
+before tracing. The web implementation matches the float32 arithmetic for supplied draws. The random
+sequence comes from the browser. [Integration tests](../../tests/vehicle-gun-spread.test.ts) check both
+barrels independently, including their unchanged visual axes.
+
+Ordinary aircraft guns use `DoPlaneGunFireFX` (`0x6e8364–0x6e8528`). Each barrel reuses a flash
+attached to the aircraft and supplies a brighter radius-three light at its motion-adjusted muzzle.
+The scripted 0541 minigun follows the alternating ordinary weapon effect, with a dimmer light.
+The web renderer retains a shot over two 60 Hz physics steps to bridge the 30 Hz game frame.
+Particles already emitted stay in world space when the creator moves.
 
 ## Enemy mounted guns and seated occupants (October 25)
 
@@ -123,7 +142,7 @@ handoff and an exposed bike torso, check armour/piece and tracer endpoint, and
 cover wall, protection, nearer tyre and creator attribution. Existing timer,
 shell, aircraft and helicopter units pass alongside them. Player-owned mounted
 guns retain vehicle-creator attribution; the next section adds their occupant
-transfer. Complete impact FX, spread and multi-barrel equivalence remain open.
+transfer. Complete impact effects and coverage of every vehicle variant remain open.
 
 Live original Greenwood driver/rear passenger, Burrito rear passenger and
 BMX/PCJ driver/pillion checks invoke the public Hunter-gun path along measured
@@ -172,5 +191,5 @@ Existing incoming-player and civilian/cop/gang handheld crime cases also pass.
 
 This distinguishes damage-event crime from the host's existing player-input
 fire-weapon/explosion notifications. It does not establish complete native
-mounted weapon FX, barrel positions, spread, all kill/stat attribution or
+mounted weapon effects, barrel positions, all kill/stat attribution or
 retail pursuit behavior.
