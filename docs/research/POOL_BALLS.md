@@ -109,8 +109,11 @@ POOL2 bytecode. Its 106 instructions for the timer, settling scan and turn advan
 match the corresponding Android operations after accounting for local indices and
 branch offsets. Once elapsed time exceeds 2,000 ms, a scan multiplies velocity by
 0.9 for speeds at least 0.005 and below 0.05 m/s. Below 0.005 m/s it clears both
-velocities if each local spin component has magnitude at most 2 rad/s. All 16
-stop flags must be set before a further delay of over 700 ms and the scoring stage.
+velocities if all three local spin components are in range. Each scan starts with
+limits of −2 and +2 rad/s. The script reuses the lower limit's variable (web g292,
+Android g288) for the damped X velocity. A positive value there can make a later
+stationary ball count as moving for that scan. All 16 stop flags must be set before
+a further delay of over 700 ms and the scoring stage.
 Script-static balls can receive a hit while the rack moves. Once the rack stops,
 sleeping bodies retain their script state.
 

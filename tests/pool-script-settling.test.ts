@@ -87,3 +87,15 @@ test('05A6 keeps the first float above the POOL2 spin limit on a diagonal axis',
  expect(objects.getRotationVelocity(h).x).toBe(2.000000238418579);
  expect(tick(2001)[0]).toBe(0);
 });
+
+test('POOL2 reuses the damped X speed as the lower spin bound until the next scan',()=>{
+ const {objects,ball,tick}=fixture();
+ const first=ball(.01),second=ball(0);
+ // The first pass leaves +.009 in g292, so even zero spin is below the lower bound.
+ expect(tick(2001).slice(0,2)).toEqual([0,0]);
+ expect(objects.getVelocity(first).x).toBeCloseTo(.009,7);
+ expect(objects.getTurnSpeed(second)).toEqual(zero);
+ // Without a damping write, the fresh scan keeps its original -2 rad/s lower bound.
+ objects.setVelocity(first,zero);
+ expect(tick(2034).slice(0,2)).toEqual([1,1]);
+});
