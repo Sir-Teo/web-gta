@@ -12,6 +12,8 @@ test('local timecycle changes visible sky, selects weather, rejects bad replacem
   await expect.poll(()=>page.evaluate(()=>(window as any).__game.state().camera.pitch)).toBeLessThan(-.15);
   await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'Lighting',exact:true}).click();
+  // Freeze both blends at a sample boundary. Float32 interpolation can truncate even a flat 255 to 254.
+  await page.evaluate(()=>{const g=(window as any).__game;g.setTime(12*60);g.weather().interpolation=0;});
   const state=()=>page.evaluate(()=>(window as any).__game.state().lighting);
   // Read through the game's own render so the frame limiter's skipped, cleared buffers never answer; a quarter in
   // from the left near the top is clear sky.
