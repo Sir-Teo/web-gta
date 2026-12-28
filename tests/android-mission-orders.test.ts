@@ -6,6 +6,7 @@ import {ScmMission,PLAYER_PED_HANDLE} from '../src/simulation/ScmMission';
 import {STAT_MAX_HEALTH,STAT_PROGRESS_MADE} from '../src/engine/ScmGameState';
 import {androidMissionOrders} from '../src/engine/androidMissionOrders';
 import {scmOpcode} from '../src/engine/scmOpcodes';
+import {updateScriptPad} from '../src/input/nativePadState';
 import {ScmEntityPending,type ScmWorldCommands} from '../src/engine/ScmThread';
 
 // @ts-expect-error The offline comparison script runs directly in Node.
@@ -402,6 +403,45 @@ test.each([false,true])('Freefall checks the moving ring, three tolerances and h
  for(const stop of [1746,1569])t.scriptSpace.set([1,0,4,0],t.base+stop);
  t.ip=t.base+1509;t.run(0,10);
  expect(t.ip-t.base).toBe((touch?1746:1569)+4);
+});
+
+test.each([false,true])('Freefall checks the held movement widget separately from stick deflection (touch %s)',touch=>{
+ const turn=vi.fn();
+ const {t,runtime}=fixture(91,{setHeadingForAttachedPlayer:turn},touch);
+ const {objects,pads}=runtime.game;
+ const seat=objects.create(1337,{x:Math.fround(1.7),y:32.4,z:1198.1},{external:false,missionCleanup:true});
+ t.locals.setInt32(164*4,seat.handle,true);
+ const step=(x?:number,stickFromPad=false)=>{
+  const input={stick:x===undefined?undefined:{x,y:0},stickFromPad,scriptDown:()=>false,scriptMouseMovement:{x:0,y:0},bicycleLean:0};
+  updateScriptPad(pads,input,'thirdPerson',false,false,false);
+  turn.mockClear();
+  t.ip=t.base+6020; // Run the entire cover subroutine, stopping before the help update.
+  t.run(0,100);
+  return {x:objects.at(seat.handle).position.x,manual:t.locals.getInt32(180*4,true),heading:turn.mock.calls[0]?.[1]};
+ };
+ t.scriptSpace.set([1,0,4,0],t.base+6027);
+ expect(step(0)).toEqual({x:expect.closeTo(touch?1.61:1.7),manual:Number(touch),heading:undefined});
+ expect(step(-1)).toEqual({x:expect.closeTo(touch?1.7:1.79),manual:Number(touch),heading:touch?undefined:30});
+ expect(step(1,true)).toMatchObject({manual:0,heading:150});
+ pads.controlMethod=1;
+ expect(step(-1)).toEqual({x:expect.closeTo(1.7),manual:Number(touch),heading:undefined});
+ expect(step()).toMatchObject({manual:0});
+});
+
+test.each([false,true])('Freefall offers the cover prompt for the input method without repeating joypad help on touch (touch %s)',touch=>{
+ const {t,runtime}=fixture(91,{fade:vi.fn()},touch);
+ runtime.game.pads.controlMethod=1;
+ const show=vi.spyOn(runtime.game.help,'set');
+ for(const stop of [5863,6034])t.scriptSpace.set([1,0,4,0],t.base+stop);
+ t.ip=t.base+5814;t.run(0,10);
+ expect(show.mock.calls.map(([key])=>key)).toEqual([touch?'CAS9_H4':'CAS9_H2']);
+ show.mockClear();
+ t.locals.setInt32(179*4,1,true);
+ t.locals.setInt32(178*4,20001,true);
+ t.ip=t.base+6027;t.run(0,30);
+ expect(show.mock.calls.map(([key])=>key)).toEqual(touch?[]:['CAS9_H2']);
+ expect(t.locals.getInt32(179*4,true)).toBe(2);
+ expect(t.locals.getInt32(178*4,true)).toBe(0);
 });
 
 test('the bistro adds armour once when the last loading condition clears, respecting the earned cap',()=>{

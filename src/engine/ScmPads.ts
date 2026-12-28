@@ -27,6 +27,8 @@ export class ScmPads {
  craneEntry=false;
  /** BURGJB polls the drop-item widget only inside the loading zone. */
  loadLoot=false;
+ /** Android widget 167 is touched even when the thumb is inside the stick dead zone. */
+ moveTouched=false;
  readonly pads:ScmPadState[]=[emptyPadState(),emptyPadState()];
  /** CPad::JustOutOfFrontEnd: a button held while the menu closed does not count as pressed. */
  justOutOfFrontEnd=false;

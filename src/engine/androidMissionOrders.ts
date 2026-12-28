@@ -461,6 +461,16 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    literal('CREATE_CHECKPOINT',[1324],7,10);
    literal('LOCATE_CHAR_IN_CAR_3D',[1471],[4,5,6],20);
    rules.set(1509,(t,i)=>{if(i.name==='GET_CAR_HEADING')i.end=t.base+1548;});
+   // The cabin shows CAS9_H4 once. Android omits the later joypad
+   // reminder but still advances its help timer and state.
+   rules.set(5814,(t,i)=>{if(i.name==='DO_FADE')i.end=t.base+5852;});
+   rules.set(10230,(t,i)=>{if(i.name==='GOTO_IF_FALSE'&&t.condition)i.end=t.base+10248;});
+   // Android +9328 reads the movement region once for this script pass.
+   // A held thumb inhibits automatic turns and selects the analogue
+   // cover branch even with a joypad connected or zero horizontal input.
+   for(const at of [9347,9381,9810])rules.set(at,(t,i)=>{
+    if(i.name==='GOTO_IF_FALSE'&&t.host?.game?.pads.moveTouched)t.condition=at===9347;
+   });
    literal('SET_CAR_FORWARD_SPEED',[11798],1,28);
    break;
   case 92:

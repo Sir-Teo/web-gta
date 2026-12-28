@@ -150,6 +150,7 @@ async function freefall(page:Page,testInfo:TestInfo,initial:{progress:number;res
  },{timeout:50000}).toEqual({ready:true,cabinActors:4,onFoot:true,sceneArea:1,paused:false,gaveUp:[],skipped:[]});
  if(skipBoarding){
   expect((await inspect()).clock-attached.clock).toBeLessThan(6000);
+  await checkCabinCover(page);
   return;
  }
 
@@ -224,4 +225,26 @@ async function freefall(page:Page,testInfo:TestInfo,initial:{progress:number;res
   passed:'CASINO9',active:false,control:true,progress:initial.progress+1,respect:initial.respect+30,money:initial.money+15000,gaveUp:[],skipped:[],
  });
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.groundAt(1476.219,-1463.623,25)??0),{timeout:15000}).toBeGreaterThan(7);
+}
+
+async function checkCabinCover(page:Page){
+ const cover=()=>page.evaluate(()=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime;
+  const locals=r.active.find(({thread}:any)=>thread.name==='CASINO9').thread.locals;
+  return {x:r.game.objects.at(locals.getInt32(164*4,true)).position.x,manual:locals.getInt32(180*4,true),
+   turning:!r.world.isAttachedPlayerHeadingAchieved(0)};
+ });
+ const stick=page.locator('.touch-stick-zone');
+ const box=(await stick.boundingBox())!;
+ const finger=(type:string,dx=0)=>stick.dispatchEvent(type,{pointerType:'touch',pointerId:7,
+  clientX:box.x+box.width/2+dx,clientY:box.y+box.height/2});
+ const travel=Number(await stick.getAttribute('data-travel'))+10;
+ // A held thumb with zero X still has cover. Changing sides must not turn the gun.
+ await finger('pointerdown');
+ try{
+  await expect.poll(cover).toEqual({x:.5,manual:1,turning:false});
+  await finger('pointermove',-travel);
+  await expect.poll(cover).toEqual({x:Math.fround(2.9),manual:1,turning:false});
+ }finally{await finger('pointerup');}
+ await expect.poll(cover).toEqual({x:Math.fround(1.7),manual:0,turning:false});
 }

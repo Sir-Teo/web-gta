@@ -119,7 +119,7 @@ export function heldPadActions(down:(code:string)=>boolean,cycling=false):PadAct
  * to the next pass only, even when several passes share a redraw. */
 export function updateScriptPad(
  pads:import('../engine/ScmPads').ScmPads,
- input:Pick<import('./Input').Input,'scriptDown'|'scriptMouseMovement'|'stick'|'bicycleLean'|'tilt'|'loaderAxis'>,
+ input:Pick<import('./Input').Input,'scriptDown'|'scriptMouseMovement'|'stick'|'bicycleLean'|'tilt'|'loaderAxis'>&{stickFromPad?:boolean},
  controls:PadControls,cycling:boolean,invertY:boolean,afterPause:boolean,
 ){
  const {x,y}=input.scriptMouseMovement;
@@ -127,6 +127,7 @@ export function updateScriptPad(
  pads.mouseMoved={x:afterPause?0:Math.fround(x),y:afterPause?0:Math.fround(invertY?-y:y)};
  pads.justOutOfFrontEnd=afterPause;
  const pad=pads.pads[0],stick=input.stick;
+ pads.moveTouched=!!stick&&!input.stickFromPad;
  padStateFromActions(heldPadActions(code=>input.scriptDown(code),cycling),controls,false,pad);
  // While a mobile job offers Cancel on foot, the shared pad button
  // belongs to that widget. Looking behind must not abandon the job.
