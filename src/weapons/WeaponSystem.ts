@@ -488,6 +488,15 @@ export class WeaponSystem {
   const found=occupantHeadHit(source,direction,heads,range);
   return found&&{target:targets[found.index],t:found.t};
  }
+ /** The windscreen part of CheckForShootingVehicleOccupant runs once for the
+  * first vehicle on a fired line, even when no head was hit. Aim queries stay read-only. */
+ private shootWindscreen(source:Vec3,direction:Vec3,range:number,body:number|undefined){
+  if(body===undefined)return;
+  for(const car of this.fleet()?.cars??[])if(car.car.body.handle===body){
+   car.shootWindscreen(source,direction,range);
+   return;
+  }
+ }
  /** The damage a head hit on an occupant does: CPedDamageResponseCalculator::ComputeWillForceDeath kills outright with an
   * instant-hit gun unless the ped is spared critical hits. */
  static occupantDamage(target:Pick<SeatedTarget<SeatedVehicle>,'noCriticalHits'>,damage:number,weapon:number,piece=9){return piece===9&&!target.noCriticalHits&&isInstantHitGun(weapon)?Math.max(damage,1000):damage;}
@@ -1777,6 +1786,7 @@ export class WeaponSystem {
    const direct=this.onSeatedShot||this.onAttachedShot?this.directRiderHit(b.position,b.direction,hit?.timeOfImpact??reach,this.sim.playerBody,b.passed):undefined;
    const tyre=this.tyreHit(b.position,b.direction,direct?.t??hit?.timeOfImpact??reach,undefined,direct?undefined:hit?.collider.handle);
    const seated=!tyre&&!direct&&hit&&this.onSeatedShot?this.seatedHit(b.position,b.direction,reach,hit.collider.parent(),this.sim.playerBody,b.passed):undefined;
+   this.shootWindscreen(b.position,b.direction,reach,tyre?.car.car.body.handle??(direct?undefined:hit?.collider.parent()?.handle));
    if(tyre){const at=add(b.position,b.direction,tyre.t);if(tyre.car.burstTyre(tyre.wheel,true,'player'))this.onHit?.(b.weapon);this.effect('impact',at);}
    else if(direct){
     const point=add(b.position,b.direction,direct.t);b.passed.add(this.seatKey(direct.target));next=point;
@@ -1825,10 +1835,10 @@ export class WeaponSystem {
  /** Notify a bullet impact, drawing non-ped surfaces at once. Ped blood is returned for emission after damage:
   * DoBulletImpact requires GenerateDamageEvent to accept it and samples the resulting health; CBulletInfo always
   * emits eight blood particles. Keep object/audio notifications before damage. */
- prepareNpcBulletImpact(hit:PedBulletIntersection,point:Vec3,weapon:number,direction:Vec3,shooter?:Acquainted){
+ prepareNpcBulletImpact(hit:PedBulletIntersection,point:Vec3,weapon:number,direction:Vec3,shooter?:Acquainted,pelletPoints?:readonly Vec3[]){
   // DoBulletImpact's ped-type exclusion precedes audio, not just GenerateDamageEvent and its blood result.
   if(shooter){const victim=this.pedestrians()?.bulletImpact?.(hit.collider.handle,point,hit.pedPiece);if(victim&&sameNonCivilianPedType(victim,shooter))return undefined;}
-  return this.hitFx(hit,point,8,weapon,direction,{byPlayer:false,deferObjectDamage:true,strictAcceptance:true});
+  return this.hitFx(hit,point,8,weapon,direction,{byPlayer:false,deferObjectDamage:true,strictAcceptance:true,pelletPoints});
  }
  private hitFx(hit:PedBulletIntersection,point:Vec3,amount:number,weapon:number,direction?:Vec3,options:{sniper?:boolean;byPlayer?:boolean;playerPedCreator?:boolean;deferObjectDamage?:boolean;strictAcceptance?:boolean;pelletPoints?:readonly Vec3[];lockTraining?:boolean}={}){
   const handle=hit.collider.handle,sniper=!!options.sniper,byPlayer=options.byPlayer??true,playerPedCreator=options.playerPedCreator??byPlayer;
@@ -1887,7 +1897,15 @@ export class WeaponSystem {
   const fxDirection=event&&this.fx?normalize(add(event.end,event.start,-1)):aim;
   // The player's shot shakes his pad (StartShake_Distance at the player, 240 ms at 128).
   if(path!=='mounted')this.onPadShake?.(240,128,source);
-  const shotgun=w.id===25||w.id===26||w.id===27,direction=path==='onFoot'?this.aimSpread(aim,info,event):aim,hit=this.ray(source,direction,reach,exclude),end=add(source,direction,hit?.timeOfImpact??reach);
+  const shotgun=w.id===25||w.id===26||w.id===27,direction=path==='onFoot'?this.aimSpread(aim,info,event):aim;
+  // Android 0x6fb120–52c uses the full 3 × weapon range for the windscreen.
+  // Share one first blocker with the physical round, which keeps its authored reach.
+  // Shotguns still call FireInstantHit in forced modes 34 and 45, outside its camera branch.
+  const forcedShotgun=path==='onFoot'&&shotgun&&(this.firstPerson==='m16'||this.firstPerson==='heliCannon');
+  const screenReach=path==='driveBy'||forcedShotgun?0:path==='onFoot'?3*info.weaponRange:reach;
+  const lineReach=Math.max(reach,screenReach);
+  const contact=this.ray(source,direction,lineReach,exclude);
+  const hit=contact&&contact.timeOfImpact<=reach?contact:undefined,end=add(source,direction,hit?.timeOfImpact??reach);
   // One hearing/whizz pair per round (0x6faaa4 and 0x6faad8), before impacts and pellets.
   if(event)this.pedestrians()?.gunShot?.(event.start,w.id===23,undefined,event.end);
   // FireInstantHitFromCar2 supplies its own light. FireM16_1stPerson skips both effects.
@@ -1899,9 +1917,15 @@ export class WeaponSystem {
    const parent=path==='passenger'?exclude:this.playerGunParent;
    this.fx.gunshot(muzzle,fxDirection,w.id,false,{ped:{origin:this.playerOrigin(),right,parent}});
   }
-  const direct=this.onSeatedShot||this.onAttachedShot?this.directRiderHit(source,direction,hit?.timeOfImpact??reach,exclude):undefined;
-  const tyre=this.tyreHit(source,direction,direct?.t??hit?.timeOfImpact??reach,exclude,direct?undefined:hit?.collider.handle);
+  const rider=this.onSeatedShot||this.onAttachedShot?this.directRiderHit(source,direction,contact?.timeOfImpact??lineReach,exclude):undefined;
+  const wheel=this.tyreHit(source,direction,rider?.t??contact?.timeOfImpact??lineReach,exclude,rider?undefined:contact?.collider.handle);
+  const direct=rider&&rider.t<=reach?rider:undefined,tyre=wheel&&wheel.t<=reach?wheel:undefined;
   const seated=!tyre&&!direct&&this.onSeatedShot&&hit?this.seatedHit(source,direction,reach,hit.collider.parent(),exclude):undefined;
+  // FireInstantHitFromCar2 skips this check. Pellets never repeat it.
+  if(screenReach>0){
+   const first=wheel?.t??(rider?undefined:contact?.timeOfImpact);
+   if(first!==undefined&&first<=screenReach)this.shootWindscreen(source,direction,screenReach,wheel?.car.car.body.handle??contact?.collider.parent()?.handle);
+  }
   // Sample once before damage, and only for an on-foot round with a real contact.
   // A clean miss exits at 0x6ff1e0–f8 even while the player has a lock.
   const lockTraining=path==='onFoot'&&event&&w.id>=22&&w.id<=32&&(tyre||direct||hit)?

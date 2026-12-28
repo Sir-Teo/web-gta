@@ -21,6 +21,13 @@ export function progressPanel(damage:NativeCarDamage,panel:number,random:()=>num
  if(state===DAMSTATE.damaged){if(Math.floor(random()*(panel===4?2:8))!==0)return false;damage.panels[panel]=DAMSTATE.openedDamaged;return true;}
  damage.panels[panel]=state+1;return true;
 }
+/** 0x6fe120–15c advances the windscreen once per crossing. On entering
+ * DAMSTATE_DAMAGED it rolls for a shatter on the same round. */
+export function progressShotWindscreen(damage:NativeCarDamage,random:()=>number){
+ if(!progressPanel(damage,4,random))return false;
+ if(damage.panels[4]===DAMSTATE.damaged)progressPanel(damage,4,random);
+ return true;
+}
 /** CDamageManager::ProgressDoorDamage. */
 export function progressDoor(damage:NativeCarDamage,door:number,random:()=>number){
  const state=damage.doors[door];
@@ -70,7 +77,9 @@ export function applyCollisionComponents(damage:NativeCarDamage,piece:number,int
    if(localDir>.7||localDir>.5&&dirDotRight< -.5&&mass*.35<intensity)apply(COMPONENT.wingRF);
    else if(localDir>-.7||localDir>-.5&&dirDotRight>.5&&mass*.35<intensity)apply(COMPONENT.wingLF);
    if(damage.panels[5]!==DAMSTATE.ok&&mass*.2<intensity||weapon&&Math.floor(random()*3)===0)apply(COMPONENT.bonnet);
-   if(damage.panels[5]>=DAMSTATE.damaged&&mass*.2<intensity)apply(COMPONENT.windscreen);
+   // A weapon line tests the windscreen triangles independently. The body hit must
+   // not advance the panel a second time, or shatter it through the bumper.
+   if(!weapon&&damage.panels[5]>=DAMSTATE.damaged&&mass*.2<intensity)apply(COMPONENT.windscreen);
    break;
   }
   case COLLISION_COMPONENT.bumpRear:
@@ -85,7 +94,7 @@ export function applyCollisionComponents(damage:NativeCarDamage,piece:number,int
   case COLLISION_COMPONENT.doorRR:apply(COMPONENT.doorRR);break;
   case COLLISION_COMPONENT.wingLF:apply(COMPONENT.wingLF);break;
   case COLLISION_COMPONENT.wingRF:apply(COMPONENT.wingRF);break;
-  case COLLISION_COMPONENT.windscreen:apply(COMPONENT.windscreen);break;
+  case COLLISION_COMPONENT.windscreen:if(!weapon)apply(COMPONENT.windscreen);break;
  }
  return changes;
 }

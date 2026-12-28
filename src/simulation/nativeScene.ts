@@ -37,7 +37,7 @@ export type InstalledCollisionSource = {
  matrix:Matrix4;
 } & ({placement:IplInstance;procedural?:false}|{placement?:never;procedural:true});
 type VisibilityCamera = Parameters<ReturnType<typeof sceneVisibility>['update']>[0];
-type PhysicalObject=ReturnType<typeof installNativeCollision>&{uprooted?:boolean};
+type PhysicalObject=ReturnType<typeof installNativeCollision>&{uprooted?:boolean;taken?:boolean};
 interface PlacementMotion {part:number;placement:number;handle:number;local:Matrix4;
  /** m_vecForce, m_vecTorque (averaged movement per native frame) and m_nFakePhysics. */
  force?:{x:number;y:number;z:number};torque?:{x:number;y:number;z:number};still?:number;
@@ -145,7 +145,7 @@ export interface InstalledNativeScene {
   setPlacementScorched:(handle:number,on:boolean)=>boolean;
   setPlacementDrawLast:(handle:number,on:boolean)=>boolean;
   /** The part, placement and collision sources behind a collider handle, without touching them. */
-  placementInfo:(handle:number)=>{part:ScenePart;placement:IplInstance;sources:readonly NativeCollisionSource[];uprooted:boolean}|undefined;
+  placementInfo:(handle:number)=>{part:ScenePart;placement:IplInstance;sources:readonly NativeCollisionSource[];uprooted:boolean;key:string;taken:boolean}|undefined;
   weaveObjects:(center:{x:number;y:number;z:number})=>WeaveObject[];
   roadBarriers:()=>RoadBarrier[];
   /** Unfreezes a placement's fixed body into a dynamic one with OBJECT.DAT mass, as
@@ -685,8 +685,13 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
    * CObject made from it draws and collides its own copy meanwhile. */
   const setModelPlacementTaken=(key:string,taken:boolean)=>{
     const owner=scriptPlacementOwner(key);if(!owner)return false;const {part,placement}=owner;
-    const body=placementBodies[part][placement]?.body;
-    if(body?.isValid())body.setEnabled(!taken);
+    const object=placementBodies[part][placement];
+    if(object?.body.isValid()){
+      object.taken=taken;
+      const enabled=object.body.isEnabled();
+      object.body.setEnabled(!taken);
+      if(!taken&&!enabled&&hasFixedShadowMesh(object))shadowReceiversPending=true;
+    }
     else if(taken)takenWithoutBody.add(key);else takenWithoutBody.delete(key);
     visibility?.setHidden(part,placement,taken);
     return true;
@@ -993,7 +998,8 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
   };
   const placementInfo=(handle:number)=>{
     const owner=placementOf.get(handle);if(disposed||!owner)return undefined;
-    const part=parts[owner.part];return {part,placement:part.placements[owner.placement],sources:[...owner.object.sources.values()],uprooted:!!owner.object.uprooted};
+    const part=parts[owner.part];return {part,placement:part.placements[owner.placement],sources:[...owner.object.sources.values()],uprooted:!!owner.object.uprooted,
+      taken:!!owner.object.taken,key:scriptPlacementKey(part,owner.part,owner.placement)};
   };
   const removePlacement=(handle:number)=>{
     const owner=placementOf.get(handle);if(disposed||!owner||!owner.object.body.isValid()||!owner.object.body.isEnabled())return undefined;

@@ -4,6 +4,7 @@ import {Vector3} from 'three';
 import {beforeAll,expect,test,vi} from 'vitest';
 import {Simulation} from '../src/simulation/Simulation';
 import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
+import {objectBulletImpacts} from '../src/simulation/nativeObjectDamage';
 import {WeaponSystem} from '../src/weapons/WeaponSystem';
 import {nativeWeaponInfo,nativeWeaponReloadMs,readWeaponData} from '../src/weapons/weaponData';
 
@@ -70,6 +71,33 @@ test.each([[22,1],[23,1],[25,15],[26,15],[27,8]])('NPC %i reports one full hand-
  expect(onShot.mock.calls[0][4].pose.origin.x).toBe(10);
  expect(onShot.mock.calls[0][4].pose.parent()).toEqual({origin:{x:11,y:3,z:30},heading:Math.PI/2});
  expect(onShot.mock.calls[0][1].distanceTo(flash)).toBeCloseTo(2);
+});
+
+test.each([[22,1],[25,15],[26,15],[27,8]])('NPC %i sends only same-object pellets, then the centre hit, without training CJ', (type,rays)=>{
+ const {host,shoot,bulletLine,gunShot}=shooter(type);
+ const sim=new Simulation(),weapons=new WeaponSystem(sim,()=>undefined,()=>undefined);
+ const practice=vi.fn(),impacts:boolean[]=[];
+ weapons.onHit=practice;
+ host.prepareBulletImpact=weapons.prepareNpcBulletImpact.bind(weapons);
+ // One spread ray hits a different collider. Only the original target is processed.
+ if(rays>1)bulletLine.mockImplementationOnce(()=>({timeOfImpact:2,collider:{handle:77,parent:()=>null}}))
+  .mockImplementationOnce(()=>({timeOfImpact:1,collider:{handle:88,parent:()=>null}}));
+ weapons.onObjectShot=(hit,centre,_incremental,_sniper,id,player,points)=>{
+  expect(hit.collider.handle).toBe(77);expect(id).toBe(type);expect(player).toBe(false);
+  if(rays===1)expect(points).toBeUndefined();
+  else{
+   expect(points).toHaveLength(rays-1);
+   expect(points![0]).toEqual(centre);
+   expect(points![1]).not.toEqual(centre);
+  }
+  return objectBulletImpacts({health:1000},{effect:1,colDamageMultiplier:1},points?.length,pellet=>impacts.push(pellet));
+ };
+ try{
+  shoot();
+  expect(gunShot).toHaveBeenCalledOnce();expect(bulletLine).toHaveBeenCalledTimes(rays);
+  expect(impacts).toEqual([...Array(rays-1).fill(true),false]);
+  expect(practice).not.toHaveBeenCalled();
+ }finally{weapons.dispose();sim.dispose();}
 });
 
 test('a short flamethrower loop can return to the same animation time on successive shots',()=>{

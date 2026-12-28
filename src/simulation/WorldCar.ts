@@ -83,8 +83,8 @@ import type {TakeVehicleExtraSlots} from '../vehicle/nativeVehicleExtras';
 import type {NativeRaycastPlayerInput} from './NativeRaycastVehicle';
 import type {NativeCollisionSource} from './nativeCollision';
 import {CAR_DOOR_FRAMES,maximumPassengersFromDoors} from './nativeVehiclePassengers';
-import {CAR_BURN_SECONDS,CAR_FIRE_HEALTH,COLLISION_COMPONENT,DAMSTATE,DOOR_FRAMES,PANEL_FRAMES,applyCollisionComponents,collisionHealthLoss,collisionHealthLossRaw,createCarDamage,type ComponentChange,type NativeCarDamage} from './nativeCarDamage';
-import {carWindscreenFrame,findGlassTriangles} from './nativeGlass';
+import {CAR_BURN_SECONDS,CAR_FIRE_HEALTH,COLLISION_COMPONENT,DAMSTATE,DOOR_FRAMES,PANEL_FRAMES,applyCollisionComponents,collisionHealthLoss,collisionHealthLossRaw,createCarDamage,progressShotWindscreen,type ComponentChange,type NativeCarDamage} from './nativeCarDamage';
+import {carWindscreenFrame,findGlassTriangles,shotCrossesWindscreen} from './nativeGlass';
 import {DOOR,MODEL_FLAG,createCarDoors,type CarAxes,type Vec} from './nativeDoor';
 import {NativeBouncingPanel} from './nativeBouncingPanel';
 import {FLYING,FlyingComponents} from './flyingComponents';
@@ -373,10 +373,27 @@ export class WorldCar extends DrivableVehicle {
    * collision), 8 s for the authored break-in rattle; nearby foot officers investigate. */
   alarm=0;
   private surfaces:Map<number,{values:{glass:number;roughness?:number};adhesionGroup?:string}>;
-  /** CGlass::CarWindscreenShatters when the windscreen panel reaches DAMSTATE_OPENED_DAMAGED: the pane's frame in
-   * native world space (point, fwd, right, center) and the car's move speed in units a frame; unset, the panel flies
-   * off as any other. */
-  onWindscreenShatter?:(frame:{point:[number,number,number];fwd:[number,number,number];right:[number,number,number];center:[number,number,number]},moveSpeed:[number,number,number])=>void;
+  onWindscreenCrack?:()=>void;
+  /** CarWindscreenShatters reports the sound at the vehicle origin before releasing the panes. */
+  onWindscreenShatter?:(frame:NonNullable<ReturnType<typeof carWindscreenFrame>>,moveSpeed:Vec,origin:Vec)=>void;
+  private hasDamageableWindscreen(){
+   return this.car.hasFrame('windscreen_dummy')&&this.car.hasFrame('windscreen_ok')&&this.car.hasFrame('windscreen_dam');
+  }
+  /** 0x6fdfd4 checks the automobile base class, including monster trucks.
+   * The glass test is independent of vehicle health damage and of seat occupancy. */
+  shootWindscreen(from:V3,direction:V3,range:number,random:()=>number=Math.random){
+   if(this.disposed||this.damageState.panels[4]===DAMSTATE.openedDamaged)return;
+   const {vehicle,collision}=this.assets;
+   if(vehicle.type!=='car'&&vehicle.type!=='mtruck'&&vehicle.id!==539)return;
+   const body=this.car.body,inverse=new Quaternion().copy(body.rotation()).invert();
+   const travel=native(new Vector3().copy(direction).multiplyScalar(range).applyQuaternion(inverse));
+   const start=native(new Vector3().copy(from).sub(body.translation()).applyQuaternion(inverse));
+   if(!shotCrossesWindscreen(collision.mesh,id=>!!this.surfaces.get(id)?.values.glass,start,travel,!!(this.modelFlags&MODEL_FLAG.big)))return;
+   if(!progressShotWindscreen(this.damageState,random))return;
+   // SetPanelDamage requires a damageable node, even though the panel status already changed.
+   if(!this.hasDamageableWindscreen())return;
+   this.applyComponents([{kind:'panel',index:4,state:this.damageState.panels[4]}],true);
+  }
   /** The windscreen's glass quad in native world space from the collision's glass triangles and the car's matrix. */
   windscreenGlassFrame(){
    const glass=findGlassTriangles(this.assets.collision.mesh,material=>(this.surfaces.get(material)?.values.glass??0)!==0);
@@ -565,7 +582,7 @@ export class WorldCar extends DrivableVehicle {
   const before=this.health;
   if(before>0)this.health=before>amount?before-amount:0;
   const piece=collider===undefined?undefined:this.pieceOf(collider);
-  if(piece!==undefined&&amount>25&&this.canBeVisiblyDamaged)this.applyComponents(applyCollisionComponents(this.damageState,piece,amount,this.mass,{localDir:0,dirDotRight:0},Math.random,true),true);
+  if(piece!==undefined&&amount>25&&this.canBeVisiblyDamaged)this.applyComponents(applyCollisionComponents(this.damageState,piece,amount,this.mass,{localDir:0,dirDotRight:0},Math.random,true));
   let destroyed=false;
   // A ped's weapon harm that the car survives raises CEventVehicleDamageWeapon (41) on its occupants, while it is
   // STATUS_PLAYER, SIMPLE or PHYSICS (driven, not abandoned): the driver's decision maker answers it as for a tyre shot.
@@ -614,13 +631,15 @@ export class WorldCar extends DrivableVehicle {
   body.setAngvel({x:w.x+turn.x*k,y:w.y+turn.y*k,z:w.z+turn.z*k},true);
  }
  /** CAutomobile::SetBumperDamage/SetPanelDamage/SetDoorDamage visual responses to component state changes. */
- private applyComponents(changes:readonly (ComponentChange|true)[],weapon=false,spawnDebris=true){
+ private applyComponents(changes:readonly (ComponentChange|true)[],windscreenShot=false,spawnDebris=true){
   if(!changes.length)return;
   for(const change of changes){
    if(change===true)continue;
    if(change.kind==='panel'){
     const frame=PANEL_FRAMES[change.index],node=`${frame}_dummy`;
-    if(change.state===DAMSTATE.damaged&&!(this.modelFlags&MODEL_FLAG.bouncePanels)&&this.car.hasFrame(node)&&!this.panels.some(p=>p.frame===node)&&this.panels.length<3){
+    const shotGlass=windscreenShot&&frame==='windscreen';
+    if(shotGlass&&change.state===DAMSTATE.opened)this.onWindscreenCrack?.();
+    if(!shotGlass&&change.state===DAMSTATE.damaged&&!(this.modelFlags&MODEL_FLAG.bouncePanels)&&this.car.hasFrame(node)&&!this.panels.some(p=>p.frame===node)&&this.panels.length<3){
      // ApplyDamage sends the panel group (windscreen and bumpers) to SetBumperDamage, a type 0 bouncing panel, and
      // the wings to SetPanelDamage, type 1 for the rear two.
      if(change.index>=4)this.panels.push(new NativeBouncingPanel(node,0,-.5+Math.random()*.3));
@@ -628,11 +647,11 @@ export class WorldCar extends DrivableVehicle {
     }
     if(change.state===DAMSTATE.openedDamaged&&(this.visual[frame]??0)!==DAMSTATE.openedDamaged){
      // SetBumperDamage throws the windscreen and bumpers off as flying component type 0 (SpawnFlyingComponent gives
-     // the windscreen the bonnet's collision); SetPanelDamage throws the wings as panels. A gunshot windscreen
-     // (CVehicle::InflictDamage, unreversed) shatters into glass panes instead.
-     const glass=weapon&&frame==='windscreen'&&this.onWindscreenShatter?this.windscreenGlassFrame():undefined;
-     if(glass){const v=this.car.body.linvel();this.onWindscreenShatter!(glass,[v.x/50,-v.z/50,v.y/50]);}
-     else this.spawnFlying(node,change.index>=4?FLYING.bumper:FLYING.panel);
+     // the windscreen the bonnet's collision). SetPanelDamage uses the glass quad for a shot.
+     if(shotGlass){
+      const glass=this.windscreenGlassFrame(),body=this.car.body;
+      if(glass)this.onWindscreenShatter?.(glass,native(new Vector3().copy(body.linvel()).divideScalar(50)),native(body.translation()));
+     }else this.spawnFlying(node,change.index>=4?FLYING.bumper:FLYING.panel);
     }
    }else if(change.kind==='door'){
     const door=this.doors[change.index],frame=DOOR_FRAMES[change.index];
@@ -664,7 +683,11 @@ export class WorldCar extends DrivableVehicle {
  }
  private refreshVisuals(all=false){
   const p=this.damageState.panels;
-  if(p.some((s,i)=>PANEL_FRAMES[i].startsWith('bump_')?s===DAMSTATE.opened:s===DAMSTATE.opened||s===DAMSTATE.damaged)||this.damageState.doors.some(s=>s===DAMSTATE.damaged))this.visiblyDamaged=true;
+  if(p.some((s,i)=>{
+   if(s!==DAMSTATE.opened&&s!==DAMSTATE.damaged)return false;
+   if(PANEL_FRAMES[i]==='windscreen')return this.hasDamageableWindscreen();
+   return s===DAMSTATE.opened||!PANEL_FRAMES[i].startsWith('bump_');
+  })||this.damageState.doors.some(s=>s===DAMSTATE.damaged))this.visiblyDamaged=true;
   const states:Record<string,number>={...this.visual};
   PANEL_FRAMES.forEach((name,i)=>{if(all||this.damageState.panels[i]!==DAMSTATE.ok)states[name]=this.damageState.panels[i];});
   DOOR_FRAMES.forEach((name,i)=>{states[name]=this.damageState.doors[i];});

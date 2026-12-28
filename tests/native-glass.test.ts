@@ -1,5 +1,5 @@
 import {expect,test} from 'vitest';
-import {carWindscreenFrame,findGlassTriangles,GlassPanes,PANE_POLY_CENTERS,PANE_TYPE,isGlassDefinition,newGlassState,glassBulletImpacts,wasGlassHitByBullet,windowFrame,windowRespondsToCollision,windowRespondsToExplosion,windowRespondsToSoftCollision,glassAlphaWithNormal,paneHighlightAlpha,paneShatterAlpha,MAX_PANES} from '../src/simulation/nativeGlass';
+import {carWindscreenFrame,findGlassTriangles,shotCrossesWindscreen,GlassPanes,PANE_POLY_CENTERS,PANE_TYPE,isGlassDefinition,newGlassState,glassBulletImpacts,wasGlassHitByBullet,windowFrame,windowRespondsToCollision,windowRespondsToExplosion,windowRespondsToSoftCollision,glassAlphaWithNormal,paneHighlightAlpha,paneShatterAlpha,MAX_PANES} from '../src/simulation/nativeGlass';
 
 test('glass windows are IDE flags 0x200 and 0x400, and their piece centres average the corners',()=>{
  expect(isGlassDefinition(0x200)).toBe(true);expect(isGlassDefinition(0x400|0x1)).toBe(true);expect(isGlassDefinition(0x100)).toBe(false);expect(isGlassDefinition(undefined)).toBe(false);
@@ -80,6 +80,38 @@ test('the Android light and its 500 ms highlight ramp truncate both alpha bytes'
  }
 });
 
+test('windscreen shots test each glass triangle in the full forward-facing segment',()=>{
+ const mesh={
+  positions:new Float32Array([-1,1,0, 1,1,0, 1,1,1, -1,1,1, 2,1,1]),
+  indices:new Uint32Array([0,1,2, 1,4,2, 0,2,3]),materials:new Uint8Array([45,0,45])
+ };
+ const glass=(m:number)=>m===45;
+ expect(findGlassTriangles(mesh,glass)?.vertices.slice(3)).toEqual([[-1,1,0],[1,1,1],[-1,1,1]]);
+ expect(findGlassTriangles({...mesh,materials:new Uint8Array([45,0,0])},glass)).toBeUndefined();
+ for(const x of [-.75,0,.75])expect(shotCrossesWindscreen(mesh,glass,[x,4,.5],[0,-3,0],false)).toBe(true);
+ expect(shotCrossesWindscreen(mesh,glass,[0,4,.5],[0,-2.99,0],false)).toBe(false);
+ expect(shotCrossesWindscreen(mesh,glass,[1.2,4,.5],[0,-6,0],false)).toBe(false);
+ expect(shotCrossesWindscreen(mesh,glass,[0,-2,.5],[0,6,0],true)).toBe(false);
+ expect(shotCrossesWindscreen(mesh,glass,[0,4,1],[0,-6,-1],false)).toBe(true);
+ for(const big of [false,true])expect(shotCrossesWindscreen(mesh,glass,[0,4,0],[0,-6,1],big)).toBe(big);
+});
+test('the Patriot’s first two horizontal glass faces retain width at level pitch',()=>{
+ const positions=new Float32Array([.8984375,-2.3984375,-.390625, -.8984375,2.1015625,-.390625, -.8984375,-2.3984375,-.390625, .8984375,2.1015625,-.390625]);
+ const glass=findGlassTriangles({positions,indices:new Uint32Array([0,1,2,0,3,1]),materials:new Uint8Array([45,45])},m=>m===45)!;
+ const frame=carWindscreenFrame(glass.vertices,glass.normal,[1,0,0],[0,0,1])!;
+ expect(frame.point).toEqual([-.8984375,-2.3984375,-.390625]);
+ expect(frame.right).toEqual([1.796875,0,0]);
+ expect(frame.center).toEqual([0,-.1484375,-.390625]);
+});
+test('a Greenwood shatters from its bottom left corner with rising panes',()=>{
+ const positions=new Float32Array([-.9296875,1.0390625,.328125, .9296875,1.0390625,.328125, .7265625,.390625,.828125, -.7265625,.390625,.828125]);
+ const glass=findGlassTriangles({positions,indices:new Uint32Array([0,1,2,3,0,2]),materials:new Uint8Array([45,45])},m=>m===45)!;
+ const frame=carWindscreenFrame(glass.vertices,glass.normal,[1,0,0],[0,0,1])!;
+ expect(frame.point).toEqual([-.9296875,1.0390625,.328125]);
+ expect(frame.fwd[2]).toBeCloseTo(.5);
+ expect(frame.fwd[1]).toBeCloseTo(-.6484375);
+ expect(frame.right[0]).toBeCloseTo(1.859375);
+});
 test('a car windscreen frame comes from the first two glass triangles projected on the vehicle axes',()=>{
  // A collision mesh: a road triangle (material 0) then the windscreen quad (material 45) leaning back.
  const positions=new Float32Array([0,0,0, 1,0,0, 0,1,0, -0.8,0.5,1.0, 0.8,0.5,1.0, 0.8,0.9,1.4, -0.8,0.9,1.4]);

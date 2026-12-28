@@ -64,7 +64,7 @@ test('a lock and a living pedestrian still train just once for each pellet',()=>
 
 test.each([true,false])('a tyre still bursts when practice uses a different lock (%s)',eligible=>{
  const f=setup(25,'wall'),burstTyre=vi.fn(()=>true);
- f.cars.add({car:{body:f.box.parent()},canBeDamaged:true,health:1000,proofs:{bullet:eligible},burstTyre,
+ f.cars.add({car:{body:f.box.parent()},canBeDamaged:true,health:1000,proofs:{bullet:eligible},burstTyre,shootWindscreen:vi.fn(),
   wheelSpheres:()=>[{center:{...origin,z:-2},radius:.4,wheel:0}]} as unknown as WorldCar);
  f.gun.lockedTargetTrains=()=>eligible;f.fire();
  expect(burstTyre).toHaveBeenCalledExactlyOnceWith(0,true,'player');

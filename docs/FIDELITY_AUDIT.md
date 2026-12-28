@@ -625,6 +625,13 @@ Placed glass windows have IDE flags 0x200 or 0x400 and an OBJECT.DAT entry. The 
 - [Gunfire](../tests/browser/glass-window.spec.ts) cracks a window silently on the first impact. Each later contact
   has a one-in-four chance to break it. A shotgun shell tests the pellets that hit the window in order and then the
   centre impact (`0x6fb020–7c`). The pellet that breaks the glass determines the centre of the falling pattern.
+  [An NPC firing at coordinates](../tests/browser/npc-shotgun-glass.spec.ts) follows the same sequence. Contacts
+  are collected on the first collider. All eight glass object models use a single two-triangle mesh.
+- [Map windows](../tests/browser/glass-streaming.spec.ts) keep damage during short trips. Beyond 80 units a clear
+  placement can revert to its intact dummy, restoring visibility and collision. It becomes breakable again inside
+  80 units. Nearby vehicles can block either transition. Pedestrians can block the conversion to a dummy.
+  The browser checks tracked windows together every 32 game frames and immediately on `0A13`. Android staggers
+  the regular checks by pool slot. Mission-owned windows keep their own state.
 - [CJ's bat](../tests/browser/player-melee-glass.spec.ts) cracks and then breaks glass on a shared one-second timer.
 - [Car and bike impacts](../tests/browser/vehicle-glass.spec.ts) use the incoming velocity at contact. Above 50
   the glass cracks. Above the eight models' uproot limit of 125 it shatters and stays fixed, with collision off.
@@ -656,11 +663,22 @@ the object hidden without a shard effect. [Forklift and car contacts](../tests/b
 break the same windows while the forklift's ordinary cargo stays on the load path. The mission checks use
 the placement subroutine and controlled interactions, without running the full mission.
 
-When CAutomobile::SetPanelDamage takes the windscreen to DAMSTATE_OPENED_DAMAGED,
-CGlass::CarWindscreenShatters finds the collision's first two glass-surfaced triangles, projects their corners on
-the pane's forward (right × normal) and right (up × normal), takes the bottom-left corner and the extents, and
-throws CAR-type panes (two sections an axis, the slow kind) with the car's move speed; the browser's car does the
-same through `windscreenGlassFrame` and hands the frame to the pane system instead of a flying panel.
+[Windscreen hits](../tests/browser/windscreen-shots.spec.ts) use the first vehicle on the shot line. A front shot
+must cross a glass triangle. Upward shots require the big-vehicle flag. A shot can crack an empty car's window
+or continue into an occupant. The camera check runs once per shotgun shell. Passenger free aim, first-person
+rifles and sniper segments qualify. Driver drive-by shots use a separate path. The browser uses the existing
+on-foot muzzle direction and [three times the weapon range](../tests/windscreen-range.test.ts) for the glass
+check. Android projects the hand onto the camera line. The browser's ordinary damage range remains unchanged.
+
+The first hit sets panel 4 to state 1. The second advances to 2 and immediately rolls for 3. Each later hit has
+a one-in-two chance of reaching 3. Models with both intact and damaged windscreen parts request vehicle audio
+event 91 on the first hit and a fast glass break at the vehicle origin on shattering. Models such as the Regina
+retain the logical panel state without changing the visible part, including after restoring a save.
+
+`CarWindscreenShatters` uses the first two glass triangles. The pane axes are vehicle right × normal and
+normal × vehicle up. Their projections give the lower corner and the extents. The slow car pieces inherit the
+vehicle's speed. Collision damage still uses the separate flying-component path and the existing PC group
+multiplier of 2.5. Android groups the windscreen with the wings and uses 2.8 before the windscreen factor.
 
 ## Parked car generators
 
@@ -7040,7 +7058,8 @@ CStuntJumpManager::Update already matches the reference. The pieces around it no
 - **Explosions:** they reach glass only through TriggerExplosionSectorList. The window must be static and inside the blast radius, and the explosion's force must beat its uproot limit. Before, every explosion cracked everything within 30 units.
 
 **Not changed**
-- In the reversed code, type-1 glass objects are hidden (CPopulation's dummy conversion and PreRenderForGlassWindow) and nothing draws them. How that maps onto the port's dummy and object handling needs checking before any window is hidden.
+- Android hides type-1 glass at dummy conversion and in PreRenderForGlassWindow. All 103 glass object placements
+  found in the supplied Android and web IPL files use type 2 and keep their intact meshes visible.
 
 ## Game frames versus the 60 Hz step
 
@@ -13155,8 +13174,8 @@ Bugs and mission gaps closed one at a time against the iOS executable (Google61/
     hits. SWEET3 spares its Ballas, who take the drive-by's 20 a hit.
   - The shooter's own car is passed by the shot, not left out for everyone, so a drive-by at CJ's car can hit script
     peds riding with him.
-  - Bike riders (the bTestForShotInVehicle path) are as they were. The windscreen smash on a front hit (automobiles,
-    +0x734) is not ported.
+  - Bike riders use the bTestForShotInVehicle path. Automobile front hits can also break the
+    [windscreen](#glass-windows), including when the shot transfers to an occupant.
 - A boat's driver stands at the model's ped_frontseat as it is. GetSeatPositionInVehicle (iOS 0x10032bdd0) mirrors a
   driver's seat to the left for every vehicle type but a boat or a bike (5 or 9 at +0x734); the port mirrored boats as
   cars, so on the Squalo (+0.688), Speeder, Predator, Reefer and Launch CJ stood across the deck from the wheel.

@@ -374,6 +374,7 @@ export interface ScmMissionWorld {
  /** The streamed-in placements of the named models (lower case) within `radius` of a native point, for the script
   * brains allocated to object models. */
  populationCenter?():{x:number;y:number;z:number};
+ manageMapGlass?(focus:V3):void;
  /** TestSafeForRealObject tests vehicle contact. ConvertToDummyObject checks vehicle and ped spheres. */
  populationPlacementBlocked?(key:string,conversion:'adopt'|'release'):boolean;
  worldObjectsNear?(models:ReadonlySet<string>,x:number,y:number,radius:number):PopulationPlacement[];
@@ -1901,6 +1902,7 @@ export class ScmMission {
     if(!this.world.worldObjectsNear)return;
     // Android 0x5c1b4c: release distant objects before allocating any new ones, at one shared focus.
     const focus=this.populationFocus();
+    this.world.manageMapGlass?.(focus);
     this.releasePlacements(this.brainObjects,focus,OBJECT_DUMMY_DISTANCE);
     this.releasePlacements(this.samSites,focus,SAM_SITE_DUMMY_DISTANCE);
     this.releasePlacements(this.garageDoors,focus,OBJECT_DUMMY_DISTANCE);

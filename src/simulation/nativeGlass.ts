@@ -175,26 +175,56 @@ export function windowRespondsToExplosion(windowPos:Vec3,blast:Vec3){
  return {damageIntensity:10000,moveSpeed:scale(dir,0.3/Math.max(1e-6,d)),point:windowPos,max1Section:true};
 }
 
-/** The two collision triangles of a car's glass (CGlass::CarWindscreenShatters): the first triangle whose material
- * the surface table marks as glass and the one after it. Returns their six model-space vertices in triangle order
- * and the first triangle's plane normal, or undefined. */
-export function findGlassTriangles(mesh:{positions:Float32Array;indices:Uint32Array;materials:Uint8Array},isGlass:(material:number)=>boolean){
- const count=mesh.materials.length;let first=-1;
- for(let i=0;i<count;i++)if(isGlass(mesh.materials[i])){first=i;break;}
- if(first<0||first+1>=count)return undefined;
+type GlassMesh={positions:Float32Array;indices:Uint32Array;materials:Uint8Array};
+function meshVertex(mesh:GlassMesh,corner:number):Vec3{
+ const i=mesh.indices[corner]*3;
+ return [mesh.positions[i],mesh.positions[i+1],mesh.positions[i+2]];
+}
+const subtract=(a:Vec3,b:Vec3):Vec3=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
+const dot=(a:Vec3,b:Vec3)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+
+/** CheckForShootingVehicleOccupant (0x6fdfd4–6fe11c). The entire shot segment in
+ * car space can cross any glass face, even if an occupant took the bullet. */
+export function shotCrossesWindscreen(mesh:GlassMesh,isGlass:(material:number)=>boolean,start:Vec3,travel:Vec3,big:boolean){
+ if(travel[1]>=0||travel[2]>0&&!big)return false;
+ for(let i=0;i<mesh.materials.length;i++){
+  if(!isGlass(mesh.materials[i]))continue;
+  // Two-sided segment/triangle intersection. Edges shared by two faces still count once.
+  const a=meshVertex(mesh,i*3),ab=subtract(meshVertex(mesh,i*3+1),a),ac=subtract(meshVertex(mesh,i*3+2),a);
+  const p=cross(travel,ac),det=dot(ab,p);
+  if(det===0)continue;
+  const offset=subtract(start,a),u=dot(offset,p)/det;
+  if(u<0||u>1)continue;
+  const q=cross(offset,ab),v=dot(travel,q)/det;
+  if(v<0||u+v>1)continue;
+  const t=dot(ac,q)/det;
+  if(t>=0&&t<=1)return true;
+ }
+ return false;
+}
+
+/** CarWindscreenShatters (0x5d9d98–5d9dd4) selects the first two glass faces,
+ * even if another material lies between them. The first face supplies the plane normal. */
+export function findGlassTriangles(mesh:GlassMesh,isGlass:(material:number)=>boolean){
  const vertices:Vec3[]=[];
- for(let t=0;t<2;t++)for(let v=0;v<3;v++){const i=mesh.indices[(first+t)*3+v];vertices.push([mesh.positions[i*3],mesh.positions[i*3+1],mesh.positions[i*3+2]]);}
- const e1:Vec3=[vertices[1][0]-vertices[0][0],vertices[1][1]-vertices[0][1],vertices[1][2]-vertices[0][2]],e2:Vec3=[vertices[2][0]-vertices[0][0],vertices[2][1]-vertices[0][1],vertices[2][2]-vertices[0][2]];
- return {vertices,normal:norm(cross(e1,e2))};
+ for(let i=0;i<mesh.materials.length&&vertices.length<6;i++){
+  if(isGlass(mesh.materials[i]))for(let v=0;v<3;v++)vertices.push(meshVertex(mesh,i*3+v));
+ }
+ if(vertices.length<6)return undefined;
+ const e1=subtract(vertices[1],vertices[0]),e2=subtract(vertices[2],vertices[0]);
+ // CColTrianglePlane::Set (0x3c2fc4–2fe4) puts C−A before B−A.
+ return {vertices,normal:norm(cross(e2,e1))};
 }
 /** CGlass::CarWindscreenShatters' frame: with the glass triangles' six world-space vertices, the pane's world
  * normal and the vehicle's right and up axes, the pane's forward runs along right × normal and its right along
- * up × normal; each vertex projects onto both, the top right is the greatest of each, the bottom left the vertex
+ * normal × up. Each vertex projects onto both, the top right is the greatest of each, the bottom left the vertex
  * with the least sum, and the extents their differences. */
 export function carWindscreenFrame(vertices:readonly Vec3[],normal:Vec3,vehicleRight:Vec3,vehicleUp:Vec3){
  if(vertices.length<6)return undefined;
- const fwd=norm(cross(vehicleRight,normal)),right=norm(cross(vehicleUp,normal));
- const dot=(v:Vec3,d:Vec3)=>v[0]*d[0]+v[1]*d[1]+v[2]*d[2];
+ // The Patriot tags two horizontal faces first. CVector::Normalise
+ // (0x52fb0c–30) returns the world X axis for a zero cross product.
+ const axis=(v:Vec3):Vec3=>v[0]||v[1]||v[2]?norm(v):[1,0,0];
+ const fwd=axis(cross(vehicleRight,normal)),right=axis(cross(normal,vehicleUp));
  const rightDots=vertices.map(v=>dot(v,right)),fwdDots=vertices.map(v=>dot(v,fwd));
  const maxFwd=Math.max(...fwdDots),maxRight=Math.max(...rightDots);
  let minSum=Infinity,minIdx=0;for(let i=0;i<vertices.length;i++){const s=rightDots[i]+fwdDots[i];if(s<minSum){minSum=s;minIdx=i;}}

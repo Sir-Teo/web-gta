@@ -34,7 +34,7 @@ function fixture(mode:Mode,target:Target,range:number,rise=0){
   frighten(){},gunShot,
  };
  const vehicle={body,car:{body},nativeBody:{mass:1000,turnMass:2000},health:1000,canBeDamaged:true,
-  modelId:target==='car'?492:522,motorbike:target==='bike',damage,wheelSpheres:()=>[]};
+  modelId:target==='car'?492:522,motorbike:target==='bike',damage,shootWindscreen:vi.fn(),wheelSpheres:()=>[]};
  const fleet={cars:new Set(target==='car'?[vehicle as unknown as WorldCar]:[]),
   bikes:new Set(target==='bike'?[vehicle as unknown as WorldBike]:[]),boats:new Set<never>()};
  const weapons=new WeaponSystem(sim,()=>crowd,()=>fleet);

@@ -11,7 +11,7 @@ const data=readWeaponData(readFileSync('public/play/world/files/data/weapon.dat'
 function fixture(){
  const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,1,-5));
  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(1,.8,1),body);sim.world.step();
- const damage=vi.fn(()=>false),car={car:{body},health:1000,wrecked:false,canBeDamaged:true,tyresDontBurst:true,damage};
+ const damage=vi.fn(()=>false),car={car:{body},health:1000,wrecked:false,canBeDamaged:true,tyresDontBurst:true,damage,shootWindscreen:vi.fn()};
  const weapons=new WeaponSystem(sim,()=>undefined,()=>({cars:[car],boats:[]} as any));weapons.installNative(data);weapons.inventory.refill();weapons.inventory.select(34);weapons.firstPerson='sniper';weapons.aiming=true;
  const target:SeatedTarget<any>={car,seat:0,local:{x:0,y:0,z:0},kind:'traffic',head:{x:0,y:1,z:-5},noCriticalHits:true},seated=vi.fn((_target:SeatedTarget<any>,_damage:number,_weapon:number)=> 'hit' as const),crime=vi.fn(),practice=vi.fn();
  weapons.seatedPeds=()=>[target];weapons.onSeatedShot=seated;weapons.onCrime=crime;weapons.onHit=practice;
@@ -51,7 +51,7 @@ test('shot-proof occupants, a nearer building and a nearer tyre keep their exist
    const burst=vi.fn(()=>true);
    if(kind==='proof')f.target.canBeShot=false;
    if(kind==='wall'){f.sim.world.createCollider(RAPIER.ColliderDesc.cuboid(2,2,.2).setTranslation(0,1,-2));f.sim.world.step();}
-   if(kind==='tyre')(f.weapons as any).tyreHit=()=>({t:2,wheel:0,car:{burstTyre:burst}});
+   if(kind==='tyre')(f.weapons as any).tyreHit=()=>({t:2,wheel:0,car:{...f.car,burstTyre:burst}});
    f.fire();f.weapons.tick(1/60);expect(f.seated,kind).not.toHaveBeenCalled();
    if(kind==='tyre')expect(burst).toHaveBeenCalledExactlyOnceWith(0,true,'player');
    if(kind==='proof')expect(f.damage).toHaveBeenCalledOnce();

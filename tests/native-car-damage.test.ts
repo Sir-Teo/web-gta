@@ -1,5 +1,26 @@
 import {expect,test} from 'vitest';
-import {COLLISION_COMPONENT,COMPONENT,DAMSTATE,applyCollisionComponents,applyComponentDamage,collisionHealthLoss,createCarDamage,fixedCarImpactIntensity,progressDoor,progressPanel} from '../src/simulation/nativeCarDamage';
+import {COLLISION_COMPONENT,COMPONENT,DAMSTATE,applyCollisionComponents,applyComponentDamage,collisionHealthLoss,createCarDamage,fixedCarImpactIntensity,progressDoor,progressPanel,progressShotWindscreen} from '../src/simulation/nativeCarDamage';
+test('only the second windscreen hit rolls immediately for a break, later shots make a single attempt',()=>{
+ const damage=createCarDamage(),draws=[.75,.5,.25];
+ const roll=()=>draws.shift()!;
+ expect(progressShotWindscreen(damage,roll)).toBe(true);expect(damage.panels[4]).toBe(1);
+ expect(draws).toHaveLength(3);
+ expect(progressShotWindscreen(damage,roll)).toBe(true);expect(damage.panels[4]).toBe(2);
+ expect(draws).toHaveLength(2);
+ expect(progressShotWindscreen(damage,roll)).toBe(false);expect(damage.panels[4]).toBe(2);
+ expect(progressShotWindscreen(damage,roll)).toBe(true);expect(damage.panels[4]).toBe(3);
+ expect(progressShotWindscreen(damage,()=>{throw Error('extra roll');})).toBe(false);
+ const fresh=createCarDamage();
+ progressShotWindscreen(fresh,()=>0);progressShotWindscreen(fresh,()=>0);
+ expect(fresh.panels[4]).toBe(3);
+});
+test('a high damage body hit cannot advance the separate windscreen shot twice',()=>{
+ const d=createCarDamage();d.panels[4]=1;d.panels[5]=2;
+ for(const piece of [COLLISION_COMPONENT.windscreen,COLLISION_COMPONENT.bumpFront]){
+  applyCollisionComponents(d,piece,700,1600,{localDir:0,dirDotRight:0},()=>0,true);
+  expect(d.panels[4]).toBe(1);
+ }
+});
 test('panels and doors follow CDamageManager progression and random fall-off gates',()=>{
  const d=createCarDamage();expect(progressPanel(d,5,()=>0)).toBe(true);expect(d.panels[5]).toBe(DAMSTATE.opened);progressPanel(d,5,()=>0);expect(d.panels[5]).toBe(DAMSTATE.damaged);
  expect(progressPanel(d,5,()=>.5)).toBe(false);expect(progressPanel(d,5,()=>0)).toBe(true);expect(d.panels[5]).toBe(DAMSTATE.openedDamaged);expect(progressPanel(d,5,()=>0)).toBe(false);

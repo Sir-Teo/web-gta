@@ -584,7 +584,7 @@ import {ANIM_ID,PED_PIECE,PEDMOVE,WEAPON,browserLocalDirection,computeDamageEven
 import {WindowsCrtRandom} from './core/WindowsCrtRandom';
 import {COL_DAMAGE_EFFECT,OBJECT_FX,bulletHitsObject,sniperHitsObject,pedHitsObject,newObjectState,objectBulletImpacts,objectTrainsSkill,objectDamage,objectDamagePlaysFx,meleeObjectPush,objectBreaksJustFaces,type NativeObjectState} from './simulation/nativeObjectDamage';
 import {meleeGlassContacts} from './combat/meleeContact';
-import {GlassPanes,PANE_TYPE,isGlassDefinition,newGlassState,glassBulletImpacts,windowFrame,windowRespondsToCollision,windowRespondsToExplosion,windowRespondsToSoftCollision,type GlassState} from './simulation/nativeGlass';
+import {GlassPanes,PANE_TYPE,GLASS_TYPE_2,isGlassDefinition,newGlassState,glassBulletImpacts,windowFrame,windowRespondsToCollision,windowRespondsToExplosion,windowRespondsToSoftCollision,type GlassState} from './simulation/nativeGlass';
 import {GlassPanesView} from './render/GlassPanesView';
 import {NativeBreakManager,rwMatrix} from './simulation/nativeBreakObject';
 import {BreakPieces} from './render/BreakPieces';
@@ -5475,7 +5475,7 @@ async function boot() {
    * retired would stay for the rest of the session: keep only those the installed window still owns. */
   const prunePropStates=(scene:NonNullable<typeof importedScene>)=>{
     for(const handle of propStates.keys())if(!scene.sources.has(handle))propStates.delete(handle);
-    for(const handle of glassStates.keys())if(!scene.sources.has(handle))glassStates.delete(handle);
+    for(const handle of glassStates.keys())if(!scene.sources.has(handle)){glassStates.delete(handle);glassDummies.delete(handle);}
   };
   /** The last props removed by collisions, newest last, for the dev probe. */
   const smashedProps:{model:string;position:number[]}[]=[];
@@ -5575,7 +5575,74 @@ async function boot() {
   const breakManager=new NativeBreakManager(),breakPieces=new BreakPieces(render.scene);
   // CGlass: the world's glass windows crack and shatter into falling panes.
   const glass=new GlassPanes(),glassStates=new Map<number,GlassState>(),glassView=new GlassPanesView(render.scene);let glassTextured=false;
-  const glassWindowAt=(handle:number)=>{
+  const populationCenter=()=>{
+   // FindPlayerCentreOfWorld: remote vehicle, current ride, then CJ's origin (not feet).
+   const remote=sim.streamingFocus?.();if(remote)return toNative(remote);
+   const ride=playerRide();if(ride&&!ride.disposed)return toNative(ride.car.body.translation());
+   const p=toNative(sim.player.position);p.z+=PED_ORIGIN_HEIGHT;return p;
+  };
+  const populationPlacementBlocked=(key:string,conversion:'adopt'|'release')=>{
+   const placement=importedScene?.populationPlacement(key);if(!placement)return false;
+   const release=conversion==='release';
+   if(!release&&placement.hidden)return true;
+   const {center,radius,body}=placement;if(!center)return false;
+   // ConvertToDummyObject (0x5c1544) protects the original sphere, even when
+   // a script has already moved the live door or object far from it.
+   if(release){
+    const pedOverlaps=(p:NativeV3)=>nativeDistance(center,{x:p.x,y:p.y+PED_ORIGIN_HEIGHT,z:p.z})<Math.fround(radius+PED_BOUND_RADIUS);
+    if(pedOverlaps(sim.player.position)||pedestrians?.scanPeds.some(p=>pedOverlaps(p.actor.player.position)))return true;
+   }
+   const point=new Vector3(),rotation=new Quaternion();
+   const blockedBy=(vehicle:import('./simulation/WorldFleet').FleetVehicle)=>{
+    const bounds=(vehicle instanceof WorldTrain?vehicle.asset:vehicle.assets).collision?.bounds;
+    if(!bounds)return false;
+    const b=vehicle.car.body,[x,y,z]=bounds.center;
+    point.set(x,z,-y).applyQuaternion(rotation.copy(b.rotation())).add(b.translation());
+    const reach=Math.fround(radius+bounds.radius);
+    if(release)return nativeDistance(center,point)<reach;
+    // GetIsTouching and ProcessColModels (0x5c2180/2150) test the models
+    // even when the original map body was disabled while the door was open.
+    if(nativeDistanceSquared(center,point)>=Math.fround(reach*reach)||!body?.isValid())return false;
+    sim.world.propagateModifiedBodyPositionsToColliders();
+    for(let i=0;i<body.numColliders();i++){
+     const c=body.collider(i);if(c.isSensor())continue;
+     for(let j=0;j<b.numColliders();j++){
+      const other=b.collider(j);if(other.isSensor())continue;
+      try{if(c.contactCollider(other,0))return true;}catch{/* Unsupported mesh pair. */}
+     }
+    }
+    return false;
+   };
+   if(worldCar&&!worldCar.disposed&&!fleet?.cars.has(worldCar)&&blockedBy(worldCar))return true;
+   for(const {vehicle} of fleet?.nativeVehicles()??[])if(blockedBy(vehicle))return true;
+   return false;
+  };
+  // A smashed CObject and its intact CDummy share one map body here. Only stock type-2
+  // windows keep the dummy visible. Script objects have their own state and lifetime.
+  const glassDummies=new Set<number>();
+  const glassDistance=(position:readonly number[],focus:NativeV3)=>{
+    const [x,y,z]=position;return nativeDistance(focus,{x,y,z});
+  };
+  const manageMapGlass=(focus:NativeV3)=>{
+    const scene=importedScene;if(!scene)return;
+    for(const [handle,state] of glassStates){
+      const info=scene.placementInfo(handle);
+      if(!info||info.taken||info.uprooted||scene.sources.get(handle)?.entityKind!=='dummy'||!((info.part.definition?.flags??0)&GLASS_TYPE_2))continue;
+      const key=info.key;
+      if(hiddenPlacements.has(key)||solidlessPlacements.has(key))continue;
+      const distance=glassDistance(info.placement.position,focus);
+      if(glassDummies.has(handle)){
+        if(distance<80&&!populationPlacementBlocked(key,'adopt'))glassDummies.delete(handle);
+      }else if(distance>80&&!populationPlacementBlocked(key,'release')){
+        // ManageObject 0x5c1408 and UpdateFromObject 0x538824: restore the original
+        // collision and visibility now. The next real object starts uncracked.
+        if(state.brokenAltogether)scene.setModelPlacementTaken(key,false);
+        state.hasBrokenGlass=state.brokenAltogether=false;
+        glassDummies.add(handle);
+      }
+    }
+  };
+  const glassWindowAt=(handle:number,inspect=false)=>{
     const info=importedScene?.placementInfo(handle);
     if(!info){
       const id=scriptObjectViews?.objectForCollider(handle),objects=mission?.runtime.game.objects;
@@ -5585,7 +5652,13 @@ async function boot() {
     if(!isGlassDefinition(info.part.definition?.flags))return;
     // CGlass::IsObjectGlass wants a CObject: a glass-flagged model without an OBJECT.DAT entry loads as a CBuilding.
     if(importedScene?.sources.get(handle)?.entityKind==='building')return undefined;
-    let state=glassStates.get(handle);if(!state){state=newGlassState();glassStates.set(handle,state);}
+    let state=glassStates.get(handle);
+    if(!state){
+      state=newGlassState();glassStates.set(handle,state);
+      if(importedScene?.sources.get(handle)?.entityKind==='dummy'&&!info.uprooted&&((info.part.definition?.flags??0)&GLASS_TYPE_2)&&
+        glassDistance(info.placement.position,populationCenter())>=80)glassDummies.add(handle);
+    }
+    if(!inspect&&glassDummies.has(handle))return;
     return {state,position:info.placement.position,mesh:info.part.collision?.mesh,
       matrix:()=>nativePlacementMatrix(info.placement).elements,remove:()=>importedScene?.removePlacement(handle)};
   };
@@ -5611,7 +5684,8 @@ async function boot() {
     else if(response)breakWindow(pane,response.damageIntensity,response.moveSpeed,response.point,response.max1Section);
   };
   // CGlass::CarWindscreenShatters: the windscreen's panes fly off the car's glass quad.
-  const shatterWindscreen:NonNullable<ScriptCar['onWindscreenShatter']>=(frame,moveSpeed)=>{
+  const shatterWindscreen:NonNullable<ScriptCar['onWindscreenShatter']>=(frame,moveSpeed,[x,y,z])=>{
+    sound.nativeEngine?.collisions?.reportGlassCollisionEvent('breakFast',{x,y,z});
     glass.generatePanesForWindow(PANE_TYPE.car,frame.point,frame.fwd,frame.right,moveSpeed,frame.center,0.1,false,false,2,true,gameTimeMs,glassGround(frame.point));
   };
   weapons.onMeleeGlass=(probe,radius)=>{
@@ -5744,6 +5818,7 @@ async function boot() {
     const placed=scenePropFor(collider);
     if(!placed&&scriptObjectViews?.objectForCollider(collider.handle)===undefined)return;
     const window=glassWindowAt(collider.handle);
+    if(glassDummies.has(collider.handle))return;
     // Stock panes have damage effect zero. They still receive chassis hits from a
     // forklift, whose model-specific filter normally leaves such objects for its forks.
     const prop=placed??scriptPropFor(collider,vehicle.occupied?'playerVehicle':'vehicle',window?undefined:vehicle.modelId);
@@ -5797,6 +5872,7 @@ async function boot() {
       // All eight window models have zero collision damage effect. Only a lock can award practice.
       return lockTraining?count:0;
     }
+    if(glassDummies.has(hit.collider.handle))return 0;
     const scriptObject=scriptObjectViews?.objectForCollider(hit.collider.handle);
     if(scriptObject!==undefined)return shootScriptObject(scriptObject,sniper,weapon,byPlayer,pellets,lockTraining);
     const collider=hit.collider,prop=scenePropFor(collider),body=collider.parent();if(!prop||!body||prop.state.destroyed)return;
@@ -6267,6 +6343,7 @@ async function boot() {
         blastWindow(pane,point);
         continue;
       }
+      if(glassDummies.has(handle))continue;
       const prop=scenePropFor(collider);if(!prop||prop.state.destroyed)continue;
       seen.add(body.handle);
       // CObject::TryToExplode for causes-explosion props (petrol pumps), once.
@@ -7050,7 +7127,7 @@ async function boot() {
     sim,
     /** Placements within a radius of the player with their visibility and LOD state. */
     placementsNear:(radius=40)=>importedScene?.placementsNear(sim.player.position.x,sim.player.position.z,radius)??[],
-    glassNear:(radius=60)=>{const p=sim.player.position,out:{handle:number;model:string;position:number[];state:GlassState|null}[]=[];for(const [handle,source] of importedScene?.sources??[]){if(!source.placement)continue;const [x,y,z]=source.placement.position;if(Math.hypot(x-p.x,y+p.z)>radius)continue;const window=glassWindowAt(handle);if(window)out.push({handle,model:source.modelName,position:[x,y,z],state:glassStates.get(handle)??null});}return out;},
+    glassNear:(radius=60)=>{const p=sim.player.position,out:{handle:number;model:string;position:number[];state:GlassState|null}[]=[];for(const [handle,source] of importedScene?.sources??[]){if(!source.placement)continue;const [x,y,z]=source.placement.position;if(Math.hypot(x-p.x,y+p.z)>radius)continue;const window=glassWindowAt(handle,true);if(window)out.push({handle,model:source.modelName,position:[x,y,z],state:glassStates.get(handle)??null});}return out;},
     glass:()=>({panes:glass.panes.length,cracked:[...glassStates.values()].filter(s=>s.hasBrokenGlass&&!s.brokenAltogether).length,broken:[...glassStates.values()].filter(s=>s.brokenAltogether).length}),
     attractorsNear:(radius=60)=>importedScene?.attractorsNear(sim.player.position.x,-sim.player.position.z,radius)??[],
     placePlayer:(x:number,y:number,z:number)=>{
@@ -8596,6 +8673,7 @@ async function boot() {
         for(const car of fleet?.cars??[]){car.wetRoads=weatherStarted?weather.wetRoads:0;car.propFor??=other=>vehiclePropFor(other,car);car.firstPersonCamera=!!render.firstPerson;car.widescreenOn=mission?.runtime.game.widescreenOn??false;
           car.aircraftImpacts=aircraftImpacts;
           car.onIgnition??=queueVehicleIgnition;
+          car.onWindscreenCrack??=()=>sound.nativeEngine?.vehicle(car,car.modelId)?.addAudioEvent(AE.windscreenShatter);
           car.onWindscreenShatter??=shatterWindscreen;
           if(car.modelId===530||car.modelId===406){car.loadObjectFor??=loadObjectFor;car.supportVehicleLoad??=supportVehicleLoad;}
           if(car.modelId===530)car.isForkObjectCollider??=isObjectCollider;
@@ -8776,6 +8854,9 @@ async function boot() {
         // BreakManager_c::Update once per native frame at the PC frame limiter's 30 fps (APP_MAX_FPS).
         for(breakClock+=step;breakClock>=1/30;breakClock-=1/30)breakManager.update(50/30,worldFx.breakFx);
         if(gameFrameDue)render.drunkCamera.advance(mission?.runtime.game.playerInfo.stepDrunkenness(mission.runtime.world)??0);
+        // ManagePopulation visits each pool slot once per 32 native frames. Map windows
+        // have no CObject pool index, so check the small resident set in a single batch.
+        if(gameFrameDue&&(gameFrameCounter&31)===0&&glassStates.size)manageMapGlass(populationCenter());
         // CGlass::Update and Render once per native frame at the PC frame limiter's 30 fps, CTimer's step 50/30: the
         // fall is scaled by it, the tumble is not.
         if(glass.panes.length||glassShown){
@@ -10871,7 +10952,7 @@ async function boot() {
         localLighting.setModifiers(data.timecycleBoxes??[]);
         importedScene = installNativeScene(sim.world, render.scene, data.parts,{datasetIdentity:'datasetIdentity' in data?data.datasetIdentity as string|undefined:undefined,vegetation,roadsigns,occlusion});
         residentModels=residentModelsOf(data.parts);
-        smashedPlacements.clear();movedPlacements.clear();
+        smashedPlacements.clear();movedPlacements.clear();glassStates.clear();glassDummies.clear();
         render.lighting.area=importedScene.area;
         applySceneObjectData();
         importedScene.setTime(sim.timeMinutes,localLighting.sample(sim.timeMinutes)?.ambient);
@@ -14489,48 +14570,7 @@ async function boot() {
                  },
                  pedModelId:name=>pedestrians?.modelIdByName(name),
                  modelInArchive:id=>!!pedestrians?.hasModelId(id),
-                 populationCenter:()=>{
-                  // FindPlayerCentreOfWorld: remote vehicle, current ride, then CJ's origin (not feet).
-                  const remote=sim.streamingFocus?.();if(remote)return toNative(remote);
-                  const ride=playerRide();if(ride&&!ride.disposed)return toNative(ride.car.body.translation());
-                  const p=toNative(sim.player.position);p.z+=PED_ORIGIN_HEIGHT;return p;
-                 },
-                 populationPlacementBlocked:(key,conversion)=>{
-                  const placement=importedScene?.populationPlacement(key);if(!placement)return false;
-                  const release=conversion==='release';
-                  if(!release&&placement.hidden)return true;
-                  const {center,radius,body}=placement;if(!center)return false;
-                  // ConvertToDummyObject (0x5c1544) protects the original sphere, even when
-                  // a script has already moved the live door or object far from it.
-                  if(release){
-                   const pedOverlaps=(p:NativeV3)=>nativeDistance(center,{x:p.x,y:p.y+PED_ORIGIN_HEIGHT,z:p.z})<Math.fround(radius+PED_BOUND_RADIUS);
-                   if(pedOverlaps(sim.player.position)||pedestrians?.scanPeds.some(p=>pedOverlaps(p.actor.player.position)))return true;
-                  }
-                  const point=new Vector3(),rotation=new Quaternion();
-                  const blockedBy=(vehicle:import('./simulation/WorldFleet').FleetVehicle)=>{
-                   const bounds=(vehicle instanceof WorldTrain?vehicle.asset:vehicle.assets).collision?.bounds;
-                   if(!bounds)return false;
-                   const b=vehicle.car.body,[x,y,z]=bounds.center;
-                   point.set(x,z,-y).applyQuaternion(rotation.copy(b.rotation())).add(b.translation());
-                   const reach=Math.fround(radius+bounds.radius);
-                   if(release)return nativeDistance(center,point)<reach;
-                   // GetIsTouching and ProcessColModels (0x5c2180/2150) test the models
-                   // even when the original map body was disabled while the door was open.
-                   if(nativeDistanceSquared(center,point)>=Math.fround(reach*reach)||!body?.isValid())return false;
-                   sim.world.propagateModifiedBodyPositionsToColliders();
-                   for(let i=0;i<body.numColliders();i++){
-                    const c=body.collider(i);if(c.isSensor())continue;
-                    for(let j=0;j<b.numColliders();j++){
-                     const other=b.collider(j);if(other.isSensor())continue;
-                     try{if(c.contactCollider(other,0))return true;}catch{/* Unsupported mesh pair. */}
-                    }
-                   }
-                   return false;
-                  };
-                  if(worldCar&&!worldCar.disposed&&!fleet?.cars.has(worldCar)&&blockedBy(worldCar))return true;
-                  for(const {vehicle} of fleet?.nativeVehicles()??[])if(blockedBy(vehicle))return true;
-                  return false;
-                 },
+                 populationCenter,populationPlacementBlocked,manageMapGlass,
                  worldObjectsNear:(models,x,y,radius)=>importedScene?.modelPlacementsNear(models,x,y,radius)??[],
                  garageDoorModels:()=>garageDoorModels,
                  mapAttractorExists:key=>importedScene?.mapAttractorExists(key)??false,

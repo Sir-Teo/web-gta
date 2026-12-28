@@ -33,7 +33,7 @@ test('native shotgun pellets use the same carrier exclusion as their central sho
 });
 
 test('an ignored vehicle’s analytic wheel spheres cannot intercept a shot after its body is excluded',()=>{
- const f=fixture(),burst=vi.fn(()=>true);try{f.fleet.cars.push({car:{body:f.carrier.body},modelId:400,wrecked:false,wheelSpheres:()=>[{wheel:0,center:{x:0,y:1.3,z:-2},radius:.4}],burstTyre:burst});f.weapons.inventory.select(22);
+ const f=fixture(),burst=vi.fn(()=>true);try{f.fleet.cars.push({car:{body:f.carrier.body},modelId:400,wrecked:false,shootWindscreen:vi.fn(),wheelSpheres:()=>[{wheel:0,center:{x:0,y:1.3,z:-2},radius:.4}],burstTyre:burst});f.weapons.inventory.select(22);
   expect(f.weapons.fire(camera)).toBe(true);expect(f.damage()).toBeGreaterThan(0);expect(burst).not.toHaveBeenCalled();const first=f.damage();
   f.weapons.inventory.tick(2);f.carrier.pedTargetable=true;expect(f.weapons.fire(camera)).toBe(true);expect(f.damage()).toBe(first);expect(burst).toHaveBeenCalledWith(0,true,'player');
  }finally{f.dispose();}

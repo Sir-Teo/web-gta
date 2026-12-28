@@ -22,7 +22,9 @@ async function showroom(page:Page,weapon:number){
   const windows=g.glassNear(40).filter((w:any)=>w.position[2]<10);
   for(const w of windows){
    const c=world.getCollider(w.handle);if(!c)continue;const t=c.translation();
-   for(const [dx,dz] of [[-6,0],[6,0],[0,-6],[0,6],[-4,-4],[4,4],[-4,4],[4,-4]]){
+   // At x - 6 CJ stands on a desk. The eye ray clears the monitor but the
+   // animated shotgun muzzle can hit ottos_bits before it reaches the pane.
+   for(const [dx,dz] of [[6,0],[0,-6],[0,6],[-4,-4],[4,4],[-4,4],[4,-4]]){
     const x=t.x+dx,z=t.z+dz,y=g.groundAt(x,z,t.y+4);
     if(!(y>t.y-3&&y<t.y+3))continue;
     const from={x,y:y+1.2,z},dir={x:t.x-x,y:t.y-(y+1.2),z:t.z-z},l=Math.hypot(dir.x,dir.y,dir.z);

@@ -83,7 +83,7 @@ test('a shotgun accumulates pellets on the same exposed rider instead of treatin
 });
 test('a nearer tyre takes the shot before an exposed rider',()=>{
  const f=fixture();try{
-  const burstTyre=vi.fn(()=>true);(f.weapons as any).tyreHit=()=>({t:2,wheel:0,car:{burstTyre}});f.fire();
+  const burstTyre=vi.fn(()=>true);(f.weapons as any).tyreHit=()=>({t:2,wheel:0,car:{car:{body:f.body},burstTyre}});f.fire();
   expect(burstTyre).toHaveBeenCalledExactlyOnceWith(0,true,'player');expect(f.seated).not.toHaveBeenCalled();
  }finally{f.dispose();}
 });
