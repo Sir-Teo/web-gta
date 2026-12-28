@@ -552,6 +552,10 @@ export class NativeCharacter {
   }
   /** The reaction clip playing, if any. */
   get reactionName(){return this.reaction?.name;}
+  /** Preserve association identity. A script can replace a fight pose with a clip of the same name. */
+  get meleeReaction():Readonly<{name:string;time:number;stopped?:boolean}>|undefined{
+    return this.reaction?.keepMovingLegs===undefined?undefined:this.reaction;
+  }
   /** A CTaskSimpleBeHit owns the character until its animation finishes. */
   get gettingHit(){return !!this.reaction?.hitTask;}
   get hitAttacker(){return this.reaction?.hitAttacker;}

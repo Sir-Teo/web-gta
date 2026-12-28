@@ -97,6 +97,23 @@ export type MeleeSwing={kind:'attack';stage:0|1|2}|{kind:'ground'}|{kind:'moving
  * FALL_1 (1), FALL_2 (2) and FALL_3 (4), the combo moves whose hit knocks the victim
  * down; then FALL_RUN, BLOCK and OWN_IDLE; then NOFALL_1..3. */
 export const MELEE_COMBO_FLAGS:Record<string,number>={UNARMED:0x60f,UNARMED_2:0x64f,UNARMED_3:0x64f,UNARMED_4:0x264f,BBALLBAT:0x64f,KNIFE:0x64f,GOLFCLUB:0x00f,SWORD:0x64f,CHAINSAW:0x44f,DILDO:0x607,FLOWERS:0x00};
+/** ABLOCK (association slot 8). The combo's IFP can differ from the held
+ * model's default pack, e.g. CANE uses SWORD and VIBE2 uses KNIFE. */
+const MELEE_BLOCKS:Record<string,{file:string;clip:string}>={
+ UNARMED:{file:'ped',clip:'fighta_block'},
+ UNARMED_2:{file:'fight_b',clip:'fightb_block'},
+ UNARMED_3:{file:'fight_c',clip:'fightc_block'},
+ UNARMED_4:{file:'fight_d',clip:'fightd_block'},
+ BBALLBAT:{file:'baseball',clip:'bat_block'},
+ KNIFE:{file:'knife',clip:'knife_block'},
+ SWORD:{file:'sword',clip:'sword_block'},
+ DILDO:{file:'dildo',clip:'dildo_block'},
+};
+export function meleeBlockCombo(combo:string){
+ return MELEE_COMBO_FLAGS[combo]&0x200&&MELEE_BLOCKS[combo]?combo:'UNARMED';
+}
+export function meleeBlockAnimation(combo:string){return MELEE_BLOCKS[meleeBlockCombo(combo)];}
+export function meleeBlockClip(combo:string):string{return meleeBlockAnimation(combo).clip;}
 export const MELEE_MOVE_FLAG = { attack2: 1, attack3: 2, ground: 4, moving: 8 } as const;
 /** GIVE_MELEE_ATTACK_TO_CHAR takes a move command (07FE, iOS 0x1001fcb18 and 0x1001fd054). */
 export function applyScriptMeleeMove(mask:number,command:number){

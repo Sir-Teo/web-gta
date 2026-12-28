@@ -1030,6 +1030,9 @@ export class WorldPedestrians {
   onCameraFlash?:(at:{x:number;y:number;z:number})=>void;
   /** Landed fist/nightstick blows (combat bank unarmed impact sample). */
   onMeleeHit?:(position:{x:number;y:number;z:number},byPlayer:boolean)=>void;
+  /** FightHitPed checks CJ's guard on contact, before both damage and the quiet event. */
+  tryPlayerMeleeBlock?:(combo:string,move:number,attacker:{x:number;z:number})=>boolean;
+  onMeleeBlock?:(attacker:Pedestrian,position:{x:number;y:number;z:number},combo:string,move:number,weapon:number)=>void;
   /** Dead armed peds drop their gun with leftover rounds (one-shot pickup). */
   onDropWeapon?:(position:{x:number;y:number;z:number},weapon:number,rounds:number,persist?:boolean)=>void;
  afterSatchel?:(ped:Pedestrian,beforeAmmo:number)=>ScriptPedWeapon|undefined;
@@ -8149,6 +8152,13 @@ export class WorldPedestrians {
   }
   /** FightHitPed (Android 0x612ec4–f44) posts from the attacker even if
    * GenerateDamageEvent rejects the hit. Only CJ makes noise on a miss. */
+  private playerBlocked(p:Pedestrian,combo:string,move:number,weapon:number){
+   if(!this.tryPlayerMeleeBlock?.(combo,move,p.actor.player.position))return false;
+   // The reduced impact sample is audible even though FightHitPed
+   // skips damage and the AI hearing event (Android 0x612b70).
+   this.onMeleeBlock?.(p,this.nativeOrigin(p),combo,move,weapon);
+   return true;
+  }
   private npcStrikeSound(p:Pedestrian){
    this.soundEvents.postQuiet({source:p,position:this.nativeOrigin(p),level:55});
   }
@@ -8211,7 +8221,9 @@ export class WorldPedestrians {
     fight.struck=true;
     const aimed=reachable&&distance<=reach&&inStrikeCone(dx,dz,Math.sin(state.heading),Math.cos(state.heading));
     if(aimed&&this.npcStrikeContact(p,target,stage)){
-     strike(fight.stage,stage.damage);
+     const blocked=targetBody===this.sim.playerBody&&this.playerBlocked(p,combo,fight.stage,
+      p.copWeapon==='nightstick'?WEAPON.nightstick:p.weapon?.info.type??WEAPON.unarmed);
+     if(!blocked)strike(fight.stage,stage.damage);
      if(p.fight!==fight)return false;
     }
    }
@@ -8311,14 +8323,16 @@ export class WorldPedestrians {
     whip.struck=true;
     const dist=Math.hypot(dx,targetPos.y-state.position.y,dz),reach=1.6+NATIVE_PISTOL_WHIP_STAGE.radius;
     if(dist<=reach&&inStrikeCone(dx,dz,Math.sin(state.heading),Math.cos(state.heading))){
-     // UseGun also calls FightStrike (0x615148). Limit hearing to that
-     // contact, preserving the existing range-based damage below.
+     // UseGun also calls FightStrike (0x615148). Only real contact can
+     // consume a guard or post sound. Unblocked damage still uses range.
      const target=this.npcMeleeTarget(foe);
-     if(target.reachable&&this.npcStrikeContact(p,target,NATIVE_PISTOL_WHIP_STAGE))this.npcStrikeSound(p);
+     const contact=target.reachable&&this.npcStrikeContact(p,target,NATIVE_PISTOL_WHIP_STAGE);
      const weaponType=p.weapon?.info.type??WEAPON.pistol,damage=NATIVE_PISTOL_WHIP_STAGE.damage;
+     const blocked=contact&&target.body===this.sim.playerBody&&this.playerBlocked(p,'PISTOL_WHIP',0,weaponType);
+     if(contact&&!blocked)this.npcStrikeSound(p);
      const fight={combo:'UNARMED',move:1 as NpcMeleeMove,group:undefined,hits:undefined};
      if(foe)this.strikeFoe(p,foe,fight,damage,weaponType);
-     else if(this.playerOnFoot()&&this.damagesPlayer(p,weaponType)&&this.sim.damagePlayer(npcPunchDamage(damage,p.attackMult),false,{weapon:weaponType,from:{x:state.position.x,z:state.position.z},attackerHandle:p.collider.handle,fight,friendly:this.friendlyWithPlayer(p)},{ped:p})){
+     else if(!blocked&&this.playerOnFoot()&&this.damagesPlayer(p,weaponType)&&this.sim.damagePlayer(npcPunchDamage(damage,p.attackMult),false,{weapon:weaponType,from:{x:state.position.x,z:state.position.z},attackerHandle:p.collider.handle,fight,friendly:this.friendlyWithPlayer(p)},{ped:p})){
       this.defendPlayer(p);this.onMeleeHit?.({...this.sim.player.position},false);
      }
     }

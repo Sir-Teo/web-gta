@@ -1174,7 +1174,30 @@ origin per unblocked pedestrian contact, even if the wound is rejected.
 [Pistol whips](../../tests/npc-melee-noise.test.ts) also call this code.
 NPCs produce no miss sound. These events reach the script meter and
 [nearby listeners](../../tests/browser/melee-noise.spec.ts) independently
-of playback. The browser lacks the native active parry task.
+of playback.
+
+### Blocking with a controller
+
+On foot with fists or a melee weapon, hold target and jump together
+(R1 and Square, or RB and X). Android `GetBlock` (0x49e63c) checks both
+buttons on the controller. CJ can raise his guard without locking onto
+a pedestrian. Attacking, backing away, sprinting or ducking takes priority.
+
+The [guard](../../src/simulation/playerMeleeBlock.ts) pauses its actual
+animation at 6/30 s. At contact, `BeHitWhileBlocking` (0x6128fc) requires
+the paused pose, a compatible move and at least 0.3 m of forward separation
+along CJ's heading. The second kickboxing move cannot be blocked. A knife
+can defend against another knife but cannot stop a bat or sword. Weapons
+without the block flag use the standard fist guard.
+
+The [first blocked punch](../../tests/browser/npc-melee-timing.spec.ts)
+resumes playback immediately. Standard fists and boxing can pause again
+at 11/30 s, returning to the original guard pose. A block prevents damage
+and the 55 dB event, while the [audible impact](../../tests/native-melee-block-audio.test.ts)
+uses the attacker's alternate hit sample with a −9 dB adjustment.
+The browser implements player defense. NPCs do not yet time their own guards.
+
+### Attacks and reactions
 
 - **Left click attacks.** SA's left button fires or swings. The browser also uses a left drag to turn the camera when the pointer is not locked, and a left press only attacked while aiming, so fists and melee weapons could not be used from the mouse at all. A short, nearly still left click (under 6 px and 350 ms) now attacks; under pointer lock the held left button fires.
 - **Combo swings.** Each swing plays its stage's clip from the native melee group tables (`aMelee_1Animations` and the rest in `Animation/AnimAssocAnimations.h`): FightA_1 to FightA_3 for fists, Bat_1 to Bat_3 for bats and clubs, and likewise for knives, swords, chainsaws, dildos and flowers. Before this, every swing replayed the first clip.

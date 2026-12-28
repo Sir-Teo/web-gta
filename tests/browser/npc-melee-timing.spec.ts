@@ -234,10 +234,8 @@ test('standing punches require contact with the victim’s pose for CJ and oppon
   });
 });
 
-test('a scripted brawler closes the gap before throwing a punch', async ({ page }, testInfo) => {
-  test.setTimeout(120000);
-  const { boxer, foe } = await loadBrawlers(page);
-  const before = await page.evaluate(({ boxer, foe }) => {
+function attackPlayer(page: Page, handles: { boxer: number; foe: number }) {
+  return page.evaluate(({ boxer, foe }) => {
     const g = (window as any).__game, m = g.missionForProfiling(), world = m.runtime.world, ped = m.peds.entity(boxer);
     const { position } = g.sim.player, feet = { ...position, z: position.z - 1.48 };
     world.deletePed(foe);
@@ -250,14 +248,96 @@ test('a scripted brawler closes the gap before throwing a punch', async ({ page 
     world.givePedScriptedTask(boxer, { kind: 'killPedOnFoot', target: 1, time: -1, flags: 0,
       actionDelay: 0, actionChance: 0, mustBeOnFoot: true }, 0x05be);
     return g.sim.player.health;
-  }, { boxer, foe });
+  }, handles);
+}
+
+test('a scripted brawler closes the gap before throwing a punch', async ({ page }, testInfo) => {
+  test.setTimeout(120000);
+  const handles = await loadBrawlers(page);
+  const before = await attackPlayer(page, handles);
   const state = () => page.evaluate(id => {
     const g = (window as any).__game, player = g.sim.player, npc = g.missionForProfiling().peds.entity(id).actor.player.position;
     return { health: player.health, distance: Math.hypot(player.position.x - npc.x, player.position.z - npc.z) };
-  }, boxer);
+  }, handles.boxer);
   await expect.poll(async () => (await state()).distance).toBeLessThan(1.1);
   await expect.poll(async () => (await state()).health).toBeLessThan(before);
   await page.screenshot({ path: testInfo.outputPath('brawler-closes-distance.png') });
+});
+
+for (const [name, block] of [
+  ['a boxer’s first punch is blocked with gamepad target and Square', true],
+  ['a boxer’s first punch damages CJ with gamepad target alone', false],
+] as const) test(name, async ({ page }) => {
+  test.setTimeout(120000);
+  await page.addInitScript(() => {
+    const pad = { connected: true, mapping: 'standard', axes: [0, 0, 0, 0],
+      buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [pad] });
+  });
+  const handles = await loadBrawlers(page);
+  await page.evaluate(() => {
+    const g = (window as any).__game;
+    g.turnPlayer(Math.PI);
+    g.sim.player.armour = 0;
+    Object.assign(navigator.getGamepads()[0]!.buttons[5], { pressed: true, value: 1 });
+  });
+  // Square outside the targeting stance would jump.
+  await page.waitForFunction(() => (window as any).__game.render().nativeCharacter.action === 'fightMove');
+  if (block) {
+    await page.evaluate(() => { Object.assign(navigator.getGamepads()[0]!.buttons[2], { pressed: true, value: 1 }); });
+    await page.waitForFunction(() => {
+      const ch = (window as any).__game.render().nativeCharacter;
+      return ch.meleeReaction?.name === 'fighta_block' && ch.meleeReaction.stopped;
+    }, undefined, { timeout: 10000 });
+  }
+
+  // fight.struck also becomes true on a miss. Sample the first confirmed
+  // sphere contact and its outcome in the same physics step, before a combo.
+  await page.evaluate(id => {
+    const g = (window as any).__game, m = g.missionForProfiling(), ped = m.peds.entity(id);
+    const crowd = g.pedestrians(), sounds = crowd.soundEvents, ch = g.render().nativeCharacter;
+    const contact = crowd.npcStrikeContact, step = crowd.stepBrawl, post = sounds.postQuiet;
+    const levels: number[] = [];
+    let first: object | undefined;
+    sounds.postQuiet = function (event: any) {
+      if (event.source === ped) levels.push(event.level);
+      return post.call(this, event);
+    };
+    crowd.npcStrikeContact = function (attacker: any, target: any, stage: any) {
+      const hit = contact.call(this, attacker, target, stage);
+      if (hit && attacker === ped && target.body === g.sim.playerBody && !first) {
+        const p = g.sim.player, q = ped.actor.player.position, pad = m.runtime.game.pads.pads[0];
+        first = { clip: ped.fight.clip, grounded: p.grounded, armour: p.armour, weapon: g.weapons().inventory.weapon.id,
+          forward: (q.x - p.position.x) * Math.sin(p.heading) + (q.z - p.position.z) * Math.cos(p.heading),
+          target: pad.rightShoulder1, square: pad.square, pose: ch.reactionName, paused: ch.meleeReaction?.stopped, time: ch.meleeReaction?.time };
+      }
+      return hit;
+    };
+    crowd.stepBrawl = function (...args: any[]) {
+      const result = step.apply(this, args);
+      if (first) {
+        g.firstPunch = { ...first, health: g.sim.player.health, levels, afterPose: ch.reactionName,
+          resumed: ch.meleeReaction?.stopped === false, errors: g.state().subsystemFaults };
+        crowd.stepBrawl = step;
+        crowd.npcStrikeContact = contact;
+        sounds.postQuiet = post;
+      }
+      return result;
+    };
+  }, handles.boxer);
+  const before = await attackPlayer(page, handles);
+  const impact = await page.waitForFunction(() => (window as any).__game.firstPunch, undefined, { timeout: 10000 });
+  const hit = await impact.jsonValue();
+  expect(hit).toMatchObject({ clip: 'fightb_1', grounded: true, armour: 0, weapon: 0, target: 255, square: block ? 255 : 0, errors: [] });
+  expect(hit.forward).toBeGreaterThan(.3);
+  if (block) {
+    expect(hit).toMatchObject({ pose: 'fighta_block', paused: true, afterPose: 'fighta_block', resumed: true, health: before });
+    expect(hit.time).toBeCloseTo(.2, 3);
+    expect(hit.levels).not.toContain(55);
+  } else {
+    expect(hit.health).toBeLessThan(before);
+    expect(hit.levels).toContain(55);
+  }
 });
 
 for (const { name, armed, opener, clip } of [

@@ -17,6 +17,7 @@ import {objectAttachmentsIgnore} from './simulation/nativeObjectIntersection';
 import {STAT_TOTAL_SHOPPING_BUDGET} from './engine/ScmShopping';
 import {ScmGarages,garageFootprint,isCarSprayable,STAT_VEHICLE_RESPRAYS,type StoredCar} from './engine/ScmGarages';
 import {giveScriptMeleeAttack} from './simulation/nativeMelee';
+import {padBlockHeld,PlayerMeleeBlock} from './simulation/playerMeleeBlock';
 import {carBombEvents} from './vehicle/nativeCarBomb';
 import {restoreStoredParts,storedPlacement,storeVehicle} from './simulation/storedVehicles';
 import {unpackStoredPaintjob} from './vehicle/nativeVehicleRemap';
@@ -3449,6 +3450,7 @@ async function boot() {
   /** The model of the vehicle the player is in, and of the one whose radio is on. */
   let radioDriven:object|undefined,radioModel:number|undefined;
   const weapons=new WeaponSystem(sim,()=>pedestrians,()=>fleet);
+  const meleeBlock=new PlayerMeleeBlock();
   weapons.cameraPosition=()=>render.camera.position;
   weapons.playerInVehicle=()=>!!playerRide();
   weapons.npcSeatedShot=scriptDriveByWorld.seatedShot;
@@ -5809,6 +5811,7 @@ async function boot() {
   // The parachute script owns these airborne poses and its landing. Keep the ordinary fall state clear.
   sim.playerFallHeld=()=>playerTasks.uninterruptable||parachuteOwnsPose();
   const abortPlayerAttack=()=>{
+    meleeBlock.cancel();
     weapons.interruptMelee();
     weapons.interruptThrow();
     weapons.interruptGunTask();
@@ -8100,6 +8103,15 @@ async function boot() {
           weapons.fire({origin:render.camera.position,direction:aimDirection()},targetFacing,aimAssistHandle,'trigger');
          }
         }
+        // An attack takes priority over command 2. A scripted aim or Space
+        // on its own must never turn into a guard.
+        const blockRequested=canFireOnFoot&&weapons.aiming&&padBlockHeld(input)&&!padSwitchedOff('jump')&&
+         !scriptAim&&!playerTasks.animation&&!playerAttached&&!carEntry.active&&sim.player.grounded&&!sim.player.crouched&&
+         !sim.player.swimming&&!playerDown&&!firing&&!weapons.fireHeld&&weapons.ready&&
+         weapons.inventory.weapon.kind==='melee'&&weapons.inventory.cooldown<=0;
+        meleeBlock.step(render.nativeCharacter,weapons.inventory.selected,
+         blockRequested?weapons.inventory.meleeCombo(weapons.inventory.selected):undefined,
+         gameTimeMs-previousGameTimeMs);
         // Drive-by: Ctrl fires the selected one-handed weapon from the driven car or boat (CTaskSimpleGangDriveBy port).
         // CPad::GetCarGunFired and CarGunJustDown answer false while DisablePlayerControls is set: no vehicle weapon fires.
         const carGunOff=playerControlsDisabled();
@@ -10918,6 +10930,7 @@ async function boot() {
            }
            return c.y-populationCameraGround>=50;
           };
+          pedestrians.tryPlayerMeleeBlock=(combo,move,attacker)=>meleeBlock.hit(render.nativeCharacter,sim.player,combo,move,attacker);
           pedestrians.playerCorpseLookBlocked=()=>!!render.firstPerson||weapons.fightStance||weapons.aiming&&weapons.inventory.weapon.kind==='melee';
           pedestrians.onShot=(from,to,weapon,hit,shooter)=>{weapons.npcShot(from,to,weapon,hit,shooter.pose);sound.combat('fire',weapon,from,'npc',shooter);};
           pedestrians.prepareBulletImpact=scriptDriveByWorld.prepareBulletImpact;
@@ -10934,6 +10947,7 @@ async function boot() {
           };
           pedestrians.noPoliceZone=()=>cullZones.noPolice;
           pedestrians.onCameraFlash=at=>worldFx.objectFx('camflash',[at.x,-at.z,at.y]);
+          pedestrians.onMeleeBlock=(attacker,position,combo,move,weapon)=>sound.nativeEngine?.meleeBlock(attacker,position,combo,move,weapon);
           pedestrians.onMeleeHit=(position,byPlayer)=>sound.combat('impact',0,position,byPlayer?'player':'npc');
           // CPed::CreateDeadPedWeaponPickups: each gun lands at CreateDeadPedPickupCoors round the body, 0.3 higher.
           pedestrians.onDetonator=()=>weapons.useDetonator(false);

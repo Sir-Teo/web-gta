@@ -206,7 +206,7 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
   if(!ped){
    const state={position},owner=new WeakRef(key);
    const voice:SpeechVoice=new SpeechVoice(()=>{const who=voice.owner?.deref();return who?this.pedSpeechPosition?.(who)??state.position:undefined;},owner);
-   ped={audio:new NativePedAudio(this.manager,this.bank,this.random,e=>this.defaultVolume(e),{player:false,position:()=>state.position}),state,voice};
+   ped={audio:new NativePedAudio(this.manager,this.bank,this.random,e=>this.defaultVolume(e),{player:false,position:()=>state.position},()=>this.speechClock()),state,voice};
    this.peds.set(key,ped);
   }
   ped.state.position=position;
@@ -238,6 +238,11 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
  /** CAEPedAudioEntity::HandlePedHit pain/block vocals. */
  pedHit(key:object,position:NativeVec,blocked:boolean,weapon=0){
   const ped=this.pedAudio(key,position);ped.audio.pedHit(blocked,weapon);
+ }
+ /** Bind to the attacker's live ped position, with the reported origin as fallback. */
+ meleeBlock(key:object,position:NativeVec,combo:string,move:number,weapon:number){
+  const ped=this.pedAudio(key,position);
+  ped.audio.meleeBlock(combo,move,weapon,ped.voice);
  }
  /** CAERadioTrackManager's requested eRadioID while the radio is on: 0 the emergency channel, 1-11 the stations, 13
   * off. */

@@ -137,7 +137,8 @@ export class WeaponView {
    for(const clip of [assets.clip,assets.crouchClip])if(clip)this.owner.installReactions({[clip.name.toLowerCase()]:clip},upper);
    for(const clip of [assets.reloadClip,assets.crouchReloadClip])if(clip)this.owner.installReactions({[clip.name.toLowerCase()]:clip},true);
    for(const clip of [assets.throwStart,assets.throwUp])if(clip)this.owner.installReactions({[clip.name.toLowerCase()]:clip},true);
-   // The combo's swings (the style's own block for the fists): each attack, the ground and the moving one.
+   // ABLOCK may use a different group from the swings (e.g. chainsaw uses FightA_Block).
+   if(assets.block)this.owner.installReactions({[assets.block.name.toLowerCase()]:assets.block});
    for(const melee of [assets.melee,assets.standardMelee])if(melee)for(const clip of [...melee.attacks,melee.ground,melee.moving])if(clip)this.owner.installReactions({[clip.name.toLowerCase()]:clip});
    if(assets.asset){
     const parachute=w.kind==='parachute',bone=this.owner.hand(parachute?PARACHUTE_PACK_BONE:undefined);

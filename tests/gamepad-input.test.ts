@@ -3,6 +3,7 @@ import {GamepadInput,LOOK_PIXELS_PER_SECOND,PAD,padCodes,padFamily} from '../src
 import {ScmPads} from '../src/engine/ScmPads';
 import {updateScriptPad} from '../src/input/nativePadState';
 import {Input} from '../src/input/Input';
+import {padBlockHeld} from '../src/simulation/playerMeleeBlock';
 /** A standard-mapping pad whose buttons and sticks the test sets. */
 function fakePad(){
  const pad={connected:true,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},()=>({pressed:false,value:0}))};
@@ -15,6 +16,20 @@ function setup(){
  const input=new Input(target as unknown as HTMLCanvasElement,()=>{}),{pad,press}=fakePad();
  return {input,pad,press,gamepad:new GamepadInput(input,()=>[null,pad])};
 }
+test('target and Square must both come from the controller to guard',()=>{
+ const {input,pad,press,gamepad}=setup();
+ const frame=()=>{input.frameStart();gamepad.poll(1/60,'foot');return padBlockHeld(input);};
+ input.hold('Space');input.hold('MouseAim');
+ expect(frame()).toBe(false);
+ press('r1',true);expect(frame()).toBe(false);
+ press('square',true);expect(frame()).toBe(true);expect(frame()).toBe(true);
+ pad.axes[1]=.9;expect(frame()).toBe(false);
+ pad.axes[1]=-.9;expect(frame()).toBe(true);
+ press('cross',true);expect(frame()).toBe(false);press('cross',false);
+ press('l3',true);expect(frame()).toBe(false);press('l3',false);
+ press('r1',false);expect(frame()).toBe(false);
+});
+
 test('the PS2 layout holds the keys the PC binds to the same actions, on foot and at the wheel',()=>{
  const pressed=(...names:(keyof typeof PAD)[])=>{const p:boolean[]=[];for(const n of names)p[PAD[n]]=true;return p;};
  expect([...padCodes(pressed('cross','square','triangle','circle','r1'),'foot')].sort()).toEqual(['ControlLeft','KeyF','MouseAim','ShiftLeft','Space']);

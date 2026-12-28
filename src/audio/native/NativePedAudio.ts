@@ -7,6 +7,16 @@ import type {SurfaceAudioFlags} from '../../assets/surfaceAudio';
 /** eSoundBankSlot and eSoundBank values for ped sounds. */
 const SLOT_FOOTSTEPS_PLAYER=30,SLOT_SWIMMING=32,SLOT_FOOTSTEPS_GENERIC=41;
 const FEET={generic:0,grass:1,gravel:2,metal:3,sand:4,tile:5,wood:6} as const,BANK_SWIMMING=128;
+// LoadMeleeData (Android 0x55eee4–ef30) stores 60 + melee.dat's altHit
+// at combo +0x70 for attacks 1–3, ground and moving, in that order.
+const BLOCK_EVENTS:Record<string,readonly number[]>={
+ UNARMED:[66,66,62,64,66],UNARMED_2:[68,68,68,64,68],UNARMED_3:[68,68,68,64,68],UNARMED_4:[68,68,68,64,68],
+ BBALLBAT:[62,62,62,63,62],KNIFE:[62,62,62,63,62],GOLFCLUB:[62,62,62,63,62],SWORD:[62,62,62,63,62],
+ CHAINSAW:[62,62,62,63,62],DILDO:[62,62,62,62,62],FLOWERS:[62,62,62,64,62],
+ KICK_STD:[68,68,68,64,68],PISTOL_WHIP:[62,62,62,64,62],
+};
+// HandlePedHit's weapon switch (0x26039a) chooses the first layer.
+const MELEE_SAMPLE=[58,44,48,35,57,34,75,67,56,-1,50,50,50,50,54,46] as const;
 export const AE_PED={crunch:119,knockDown:121,footstepLeft:54,footstepRight:55,landOnFeetAfterFall:58,collapseAfterFall:59,swimStrokeSplash:74,swimDiveSplash:75,swimWake:76} as const;
 /** CPed::DoFootLanded footstep event volume and speed by movement. */
 export function nativeFootstepLevel(move:'walk'|'run'|'sprint',ducking:boolean,sneaking=false):[number,number]{
@@ -16,7 +26,7 @@ export function nativeFootstepLevel(move:'walk'|'run'|'sprint',ducking:boolean,s
 }
 /** CAEPedAudioEntity footstep and landing events (gta-reversed 0076f901, 0x4E13A0 and 0x4E18E0). */
 export class NativePedAudio implements NativeAudioEntity {
- constructor(private manager:NativeSoundManager,private bank:NativeBankLoader,private random:AudioRandom,private defaultVolume:(event:number)=>number,private ped:NativePhysicalEntity&{player:boolean}){
+ constructor(private manager:NativeSoundManager,private bank:NativeBankLoader,private random:AudioRandom,private defaultVolume:(event:number)=>number,private ped:NativePhysicalEntity&{player:boolean},private gameTime:()=>number=()=>manager.clock.timeMs){
   // CAEPedAudioEntity::StaticInitialise
   bank.loadSoundBank(FEET.generic,SLOT_FOOTSTEPS_GENERIC);bank.loadSoundBank(BANK_SWIMMING,SLOT_SWIMMING);
  }
@@ -85,6 +95,39 @@ export class NativePedAudio implements NativeAudioEntity {
   const position=this.ped.position();if(!position)return;
   if(this.bank.isSoundBankLoaded(BANK.weapons,SLOT.weaponGen))this.manager.playSound({slot:SLOT.weaponGen,sound:30+(weapon%6)+(blocked?5:0),entity:this,position,volume:this.defaultVolume(blocked?112:110),speed:1,physical:this.ped});
  }
+ /** FightHitPed's successful BeHitWhileBlocking path (0x612b68–bf4)
+  * sends the attacker's alternate hit to HandlePedHit with a −9 dB offset.
+  * The defender selects the ped branch, both sounds follow the attacker. */
+ meleeBlock(combo:string,move:number,weapon:number,physical:NativePhysicalEntity){
+  const event=BLOCK_EVENTS[combo]?.[move],position=this.ped.position();
+  if(!event||!position)return;
+  if(!this.bank.isSoundBankLoaded(BANK.weapons,SLOT.weaponGen)){this.bank.loadSoundBank(BANK.weapons,SLOT.weaponGen);return;}
+  const base=this.defaultVolume(event)-9;
+  const play=(sound:number,offset:number,variance=.0588,slot:number=SLOT.weaponGen,delay=0)=>{
+   this.manager.playSound({slot,sound,entity:this,position,volume:base+offset,physical,
+    speed:delay?0:1,speedVariance:delay?0:variance,flags:delay?SOUND.requestUpdates:0,event,
+    clientVariable:delay?Math.trunc(this.gameTime())+delay:-1});
+  };
+  // 0x3802e0–394. The boxing combo repeats the sound on a game-time deadline.
+  if(event===68){
+   play(randomInt(this.random,59,62),-3);
+   if(combo==='UNARMED_2'&&move<3)play(randomInt(this.random,59,62),-3,.0588,SLOT.weaponGen,300+100*move);
+   return;
+  }
+  if(event===66){const hit=randomInt(this.random,36,39);play(58,0);play(hit,-3);return;}
+  if(event===64){play(82,-6);return;}
+  // 0x38018c–1c0 and 0x38057c–71c. Blades and saws replace both layers.
+  if(weapon===4||weapon===8){play(81,-9);return;}
+  if(weapon===9){
+   if(this.bank.isSoundBankLoaded(BANK.bulletHits,SLOT.bulletHits))play(randomInt(this.random,7,9),-3,.0588,SLOT.bulletHits);
+   return;
+  }
+  if(weapon===14){play(54,0,.07);return;}
+  const hit=event===63?82:randomInt(this.random,36,39);
+  const first=MELEE_SAMPLE[weapon]??44;
+  play(first,weapon===5?-10:weapon===1&&event===62?1:-15);
+  play(hit,event===63?-6:-3);
+ }
  /** HandleSwimWake (0x4E2790): the sprint wake loop on the collisions bank, tied to the ped, started at default − 20;
   * each call marks the wake as triggered (m_LastSwimWakeTriggerTimeMs). */
  private lastSwimWake=0;
@@ -99,6 +142,8 @@ export class NativePedAudio implements NativeAudioEntity {
   * an update to the default volume, otherwise it sinks 0.6 dB an update and stops at default − 20. The reversed code
   * snaps to the default within 0.6 but loses the plain rise; its fall mirrors it, so the rise is kept. */
  updateParameters(sound:NativeSound,playPosition:number){
+  // 0x380cc0–d00 resumes a delayed hit at exactly its due time.
+  if(playPosition>=0&&sound.event===68&&this.gameTime()>=sound.clientVariable){sound.speed=1;return;}
   if(playPosition===-1||sound.event!==AE_PED.swimWake)return;
   const volume=this.defaultVolume(AE_PED.swimWake);
   if(this.manager.clock.timeMs<=this.lastSwimWake+100){if(sound.volume<volume)sound.volume=Math.min(volume,sound.volume+.6);}

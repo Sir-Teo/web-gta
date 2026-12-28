@@ -71,15 +71,72 @@ test('a scripted knife hit produces one quiet event alongside damage and impact 
  expect(events.events[0].level).toBe(55);
 });
 
+for(const blocked of [true,false])test.each([
+ ['UNARMED',5],['BBALLBAT',11],['PISTOL_WHIP',7],
+] as const)(`%s checks CJ's guard once at contact (${blocked?'blocked':'rejected'})`,(combo,frame)=>{
+ const {attacker,crowd,events}=fixture();
+ const block=vi.fn(()=>blocked),impact=vi.fn();
+ if(combo==='BBALLBAT')Object.assign(attacker,{copWeapon:'nightstick'});
+ Object.assign(crowd,{tryPlayerMeleeBlock:block,onMeleeBlock:impact,damagesPlayer:()=>true,friendlyWithPlayer:()=>false});
+ if(combo==='PISTOL_WHIP')Object.assign(attacker,{pistolWhip:{time:0,struck:false,duration:.65,crouched:false}});
+ const step=(dt:number)=>{
+  if(combo==='UNARMED')crowd.stepBrawl(attacker,undefined,dt);
+  else if(combo==='BBALLBAT')crowd.stepNightstick(attacker,true,dt);
+  else crowd.stepNpcPistolWhip(attacker,dt);
+ };
+ step((frame-.5)/30);
+ expect(block).not.toHaveBeenCalled();
+ step(1/30);step(1/30);
+ expect(block.mock.calls).toEqual([[combo,0,attacker.actor.player.position]]);
+ expect(impact).toHaveBeenCalledTimes(blocked?1:0);
+ if(blocked)expect(impact).toHaveBeenCalledWith(attacker,expect.any(Object),combo,0,combo==='UNARMED'?0:combo==='BBALLBAT'?3:22);
+ expect(sim.damageEvents).toHaveLength(blocked?0:1);
+ expect(crowd.onMeleeHit).toHaveBeenCalledTimes(blocked?0:1);
+ expect(events.events).toHaveLength(blocked?0:1);
+});
+
+test('a blocked opener still chains and checks the next move independently',()=>{
+ const {attacker,crowd,events}=fixture();
+ const block=vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
+ crowd.tryPlayerMeleeBlock=block;
+ crowd.stepBrawl(attacker,undefined,11/30);
+ expect(events.events).toHaveLength(0);
+ crowd.stepBrawl(attacker,undefined,9/30);
+ expect(block.mock.calls).toEqual([['UNARMED',0,attacker.actor.player.position],['UNARMED',1,attacker.actor.player.position]]);
+ expect(events.events).toHaveLength(1);
+});
+
 test.each(['wall','miss','getup'] as const)('no NPC hit or player miss noise on a %s at contact',reason=>{
  const {attacker,crowd,view,events,wall}=fixture();
+ crowd.tryPlayerMeleeBlock=vi.fn(()=>true);
  crowd.stepBrawl(attacker,undefined,.1);
  expect(attacker.view.playMeleeReaction).toHaveBeenCalledOnce();
  if(reason==='wall')wall();
  if(reason==='miss')view.hitSpheres=()=>[];
  if(reason==='getup'){sim.knockdown=.25;view.reactionName='getup_front';}
  crowd.stepBrawl(attacker,undefined,.1);
+ expect(crowd.tryPlayerMeleeBlock).not.toHaveBeenCalled();
  expect(events.events).toHaveLength(0);
+});
+
+test('a gun butt in range without sphere contact leaves the guard alone',()=>{
+ const {attacker,crowd,view,events}=fixture();
+ crowd.tryPlayerMeleeBlock=vi.fn(()=>true);
+ Object.assign(attacker,{pistolWhip:{time:.2,struck:false,duration:.65,crouched:false}});
+ view.hitSpheres=()=>[];
+ crowd.stepNpcPistolWhip(attacker,.05);
+ expect(crowd.tryPlayerMeleeBlock).not.toHaveBeenCalled();
+ expect(events.events).toHaveLength(0);
+});
+
+test('fists and a gun butt hitting another ped never consume CJ’s guard',()=>{
+ const {attacker,foe,crowd,events}=fixture();
+ crowd.tryPlayerMeleeBlock=vi.fn(()=>true);
+ crowd.stepBrawl(attacker,foe,.2);
+ Object.assign(attacker,{pistolWhip:{time:.2,struck:false,duration:.65,crouched:false,target:foe}});
+ crowd.stepNpcPistolWhip(attacker,.05);
+ expect(crowd.tryPlayerMeleeBlock).not.toHaveBeenCalled();
+ expect(events.events).toHaveLength(2);
 });
 
 test('the gun butt also needs clear contact with the other ped on frame seven',()=>{
@@ -93,7 +150,9 @@ test('the gun butt also needs clear contact with the other ped on frame seven',(
 test('a scripted DestroyCar blow damages the car without an NPC quiet event',()=>{
  const {attacker,foe,crowd,events}=fixture();
  const car={car:{body:foe.body},health:1000,damage:vi.fn()};
+ crowd.tryPlayerMeleeBlock=vi.fn(()=>true);
  crowd.stepCarBrawl(attacker,{car},foe.actor.player.position,.2);
+ expect(crowd.tryPlayerMeleeBlock).not.toHaveBeenCalled();
  expect(car.damage).toHaveBeenCalledOnce();
  expect(crowd.onMeleeHit).toHaveBeenCalledOnce();
  expect(events.events).toHaveLength(0);

@@ -1,4 +1,4 @@
-import {MELEE_MOVE_FLAG,MELEE_SWING_CLIPS,playerMeleeMoves} from '../simulation/nativeMelee';
+import {MELEE_MOVE_FLAG,MELEE_SWING_CLIPS,meleeBlockAnimation,playerMeleeMoves} from '../simulation/nativeMelee';
 import {openStaticWorld} from '../assets/staticWorldArchive';
 import {readModel,ModelReadCache} from '../assets/readModel';
 import {resolveTrackBones,type NativeAnimation} from '../assets/ifp';
@@ -33,6 +33,12 @@ export async function openWeaponAssets(base:string){
   return resolveTrackBones(clip,await loadWorldPedAnimations(source));
  };
  const clipFrom=async(file:string,name:string)=>{const found=(await pack(file)).animations.find(c=>c.name.toLowerCase()===name.toLowerCase());return found&&resolveBones(found);};
+ const loadBlock=async(combo:string)=>{
+  const {file,clip}=meleeBlockAnimation(combo);
+  // Reduced archives can supply the weapon's own animations but omit its guard group.
+  const available=file==='ped'?source.manifest.resources.some(r=>r.path==='animations/ped.ifp'):entries.has(file+'.ifp');
+  return available?clipFrom(file,clip):undefined;
+ };
  const loadMelee=async(combo:string,defaultFile='')=>{
   const swings=MELEE_SWING_CLIPS[combo];if(!swings)return undefined;
   const file=swings.file??defaultFile;
@@ -65,10 +71,11 @@ export async function openWeaponAssets(base:string){
   // Before WEAPON.DAT is installed, the pack names the same combo its baseCombo would.
   const combo=baseCombo??({'':'UNARMED',baseball:'BBALLBAT',knife:'KNIFE',sword:'SWORD',chainsaw:'CHAINSAW',dildo:'DILDO',flowers:'FLOWERS'} as Record<string,string>)[w.pack??''];
   const melee=w.kind==='melee'&&combo?await loadMelee(combo,w.pack):undefined;
+  const block=w.kind==='melee'?await loadBlock(combo??'UNARMED'):undefined;
   // ChooseAttackPlayer switches to standard fists for a running or ground strike unavailable in the held combo.
   const mayUseStandard=combo&&combo!=='UNARMED'&&(playerMeleeMoves(combo,0)&specialMoves)!==specialMoves;
   const standardMelee=melee&&mayUseStandard?await loadMelee('UNARMED'):undefined;
-  const clips={clip:clip!,crouchClip,reloadClip,crouchReloadClip,throwStart,throwUp,melee,standardMelee,animGroup:group?animGroup:undefined};
+  const clips={clip:clip!,crouchClip,reloadClip,crouchReloadClip,throwStart,throwUp,melee,standardMelee,block,animGroup:group?animGroup:undefined};
   if(!w.model)return {...clips,asset:undefined,icon:undefined,crosshair:undefined,projectileAsset:undefined};
   const entry=entries.get(w.model+'.dff'),textureEntry=entries.get(w.model+'.txd');if(!entry||!textureEntry)throw new Error(`Missing native ${w.name} model or textures.`);
   const asset=await readModel({file:source.file,entry,textureEntry},cache);
