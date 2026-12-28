@@ -203,3 +203,35 @@ test('a live script object remains a source for a later mission after cache evic
   model.release(owner);
  }finally{views.dispose();}
 });
+
+test('trigger queries share a DFF read across model names and IDs and cache confirmed absence',async()=>{
+ const {views,read}=fixture();
+ try{
+  expect(views.modelTriggerPoint(102,1)).toBeUndefined();
+  expect(views.modelTriggerPoint('DIAGNOSTIC_COL2',2)).toBeUndefined();
+  await vi.waitFor(()=>expect(views.modelTriggerPoint(102,1)).toBeNull());
+  expect(views.modelTriggerPoint('diagnostic_col2',3)).toBeNull();
+  expect(views.modelTriggerPoint(103,1)).toBeUndefined();
+  await vi.waitFor(()=>expect(views.modelTriggerPoint(103,1)).toBeNull());
+  expect(views.modelTriggerPoint('no_such_model',2)).toBeNull();
+  expect(read).toHaveBeenCalledTimes(1);
+ }finally{views.dispose();}
+});
+
+test('a failed trigger read retries without reporting a missing point',async()=>{
+ vi.useFakeTimers();
+ const {views,read}=fixture();
+ read.mockRejectedValueOnce(new TypeError('lost connection'));
+ try{
+  expect(views.modelTriggerPoint(102,1)).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(views.error).toContain('lost connection');
+  expect(views.modelTriggerPoint(102,1)).toBeUndefined();
+  expect(read).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(views.modelTriggerPoint(102,2)).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(views.modelTriggerPoint(102,1)).toBeNull();
+  expect(read).toHaveBeenCalledTimes(2);
+ }finally{views.dispose();}
+});

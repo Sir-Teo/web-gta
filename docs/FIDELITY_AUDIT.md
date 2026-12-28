@@ -10823,8 +10823,14 @@ that did anything.
 - **A map object a script moves.** A brain's object stands for a placement the map draws. Once its script moves,
   turns or animates it (an automatic gate sliding open), the map's copy is taken out and the object is drawn and
   collided as the script's own; the map has it back when the object goes.
-- **Trigger points.** `GET_LEVEL_DESIGN_COORDS_FOR_OBJECT` is `CEntity::FindTriggerPointCoors` (0x533380): the
-  model's EFFECT_TRIGGER_POINT of that index under the object's matrix (here its heading about the vertical).
+- **Trigger points.** `GET_LEVEL_DESIGN_COORDS_FOR_OBJECT` (`080A`) uses the first matching
+  `EFFECT_TRIGGER_POINT` and the object's current matrix. Android `CEntity::FindTriggerPointCoors`
+  at `0x48e91c` returns the world origin for an absent index. The bundled start scene can
+  supply a mesh before its effects arrive. In that window BBALL used to spawn the only
+  basketball at (0, 0, 1) and mark Grove Street's court occupied. A missing point now
+  starts one DFF read per model. Only the requesting script waits. Subsequent lookups
+  share the result, including confirmed absences. The [delayed-effects regression](../tests/browser/basketball-trigger-load.spec.ts)
+  checks the ball at the court and the pickup prompt while the bulk response is held.
 - **`GET_RANDOM_CHAR_IN_SPHERE`** (disabled in gta-reversed) follows the iOS handler (0x1001f6ad4), not the zone form
   it had been AUTHORED after. It takes the nearest street ped (PED_GAME) of an asked-for kind strictly within the
   sphere, in 3D, passing over peds being removed, fading out, dying, dead or arrested, or in a group. There is no

@@ -22,6 +22,7 @@ import {isRoadBarrierModel,weaveObjectOffsets,type RoadBarrier,type WeaveObject}
 import {objectWalkRoundFootprint} from '../ped/nativeWalkRoundObject';
 import {colChunkNames,readCol,type ColModel} from '../assets/col';
 import {readImgEntry,type ImgEntry} from '../assets/img';
+import {readDff} from '../assets/dff';
 import {orderedConcurrent} from '../assets/orderedConcurrent';
 /** Native Z-up model space into the renderer's axes: the colliders are baked in the model's own frame, and the body
  * then carries the object's turn and position. */
@@ -465,6 +466,33 @@ export class ScriptObjectViews{
  /** GET_MODEL_DIMENSIONS for an object model. Undefined while loading, null for an absent COL. */
  modelBounds(model:number|string){
   const data=this.modelCollision(model);return data?data.box:data;
+ }
+ private readonly triggerReads=new Map<string,Promise<void>>();
+ private readonly triggerPoints=new Map<string,Map<number,[number,number,number]>>();
+ /** A bundled mesh may be resident before the worker supplies its 2d effects.
+  * Read only the requested DFF, keeping all its indexed points for later calls.
+  * Undefined means the read is pending, null means the point really is absent. */
+ modelTriggerPoint(model:number|string,index:number){
+  const record=this.association(model);if(!record)return null;
+  const name=record.model.toLowerCase(),known=this.triggerPoints.get(name);
+  if(known)return known.get(index)??null;
+  if(!this.triggerReads.has(name)){
+   const read=(async()=>{
+    const source=await this.openSource(),entry=source.entry(name+'.dff');
+    const points=new Map<number,[number,number,number]>();
+    if(entry){
+     const dff=readDff(await readImgEntry(source.file,entry));
+     for(const g of dff.geometries)for(const effect of g.effects??[]){
+      const id=effect.triggerPoint;
+      if(id!==undefined&&!points.has(id))points.set(id,effect.position);
+     }
+    }
+    this.triggerPoints.set(name,points);
+    this.triggerReads.delete(name);
+   })();
+   this.triggerReads.set(name,read);this.forgetOnFailure(this.triggerReads,name,read);
+  }
+  return undefined;
  }
  private queryGeometry(object:ScmObject){
   const data=this.modelCollision(object.model);if(!data)return data;

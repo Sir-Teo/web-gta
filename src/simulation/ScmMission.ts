@@ -59,7 +59,7 @@ import {missionDecisionTemplate} from '../ped/missionDecisions';
 import {MAX_DECISION_CHOICES,type DecisionChoice,type DecisionMaker} from '../ped/nativeDecisionMaker';
 import {PED_SIGHT_TARGET_RAISE,pedSightAngleAndRange} from '../ped/nativePedSight';
 import {attachmentRadians} from '../engine/nativeObjectDetach';
-import {isMissionObjectType,MAX_SCRIPT_OBJECTS,OBJECT_TEMPORARY,OBJECT_TYPE_DECORATION,type ScmObject} from '../engine/ScmObjects';
+import {isMissionObjectType,transformFromObjectSpace,MAX_SCRIPT_OBJECTS,OBJECT_TEMPORARY,OBJECT_TYPE_DECORATION,type ScmObject} from '../engine/ScmObjects';
 import {furnitureFootprint,type FurnitureItem,type FurnitureSubgroup} from '../assets/furniture';
 import {officeLayouts,planOffice} from './interiorOffice';
 import {planShop,shopLayouts} from './interiorShop';
@@ -410,13 +410,13 @@ export interface ScmMissionWorld {
  scriptEmergencyServicesCar?(model:number,point:{x:number;y:number;z:number}):void;
  /** Fx_c::AddBlood (native axes). */
  addBlood?(position:{x:number;y:number;z:number},direction:{x:number;y:number;z:number},amount:number):void;
- /** A model's EFFECT_TRIGGER_POINT of that index, in the model's space. */
  mapAttractorExists?(key:string):boolean;
  mapAttractorsNear?(x:number,y:number,z:number,radius:number):WorldAttractor[];
  scriptAttractorScanDistance?(ped:unknown,effect:ScriptedAttractorScan,limit:number):number|undefined;
  nominateScriptAttractorPed?(ped:unknown,effect:ScriptedAttractorScan,distance:number):ScriptedAttractorCandidate|undefined;
  acceptsScriptAttractor?(ped:unknown):boolean;
- modelTriggerPoint?(model:string,index:number):[number,number,number]|undefined;
+ /** Local EFFECT_TRIGGER_POINT. Undefined while loading, null for an absent index. */
+ modelTriggerPoint?(model:number|string,index:number):[number,number,number]|null|undefined;
  /** CWeaponInfo::GetWeaponInfo(type): m_nSlot and m_nModelId1, or nothing before weapon.dat is in. */
  weaponTypeInfo?(weaponType:number):{slot:number;model:number;throwing?:boolean}|undefined;
  /** The cutscene data the script asks for (CCutsceneMgr::LoadCutsceneData). A host that plays the cutscene answers
@@ -3117,13 +3117,14 @@ export class ScmMission {
     // iOS 0x1001f082c compares a null pointer for a stale/invalid ped; an empty valid attractor then compares equal.
     return (ped===PLAYER_PED_HANDLE||this.peds.exists(ped)?ped:undefined)===head;
    },
-   // CEntity::FindTriggerPointCoors (0x533380): the model's trigger point of that index under the object's matrix,
-   // or the origin when it has none. The matrix here is the object's heading about the vertical.
+   // 080A / CEntity::FindTriggerPointCoors (Android 0x48e91c). BBALL
+   // permanently claims a ball at the origin if a pending read returns zero.
    getLevelDesignCoordsForObject:(handle,nth)=>{
-    const object=this.runtime.game.objects.at(handle),local=typeof object.model==='string'?this.world.modelTriggerPoint?.(object.model,nth):undefined;
-    if(!local)return {x:0,y:0,z:0};
-    const c=Math.cos(object.heading),s=Math.sin(object.heading);
-    return {x:object.position.x+local[0]*c-local[1]*s,y:object.position.y+local[0]*s+local[1]*c,z:object.position.z+local[2]};
+    const objects=this.runtime.game.objects,model=objects.at(handle).model;
+    const local=this.world.modelTriggerPoint?this.world.modelTriggerPoint(model,nth):null;
+    if(local===undefined)throw new ScmEntityPending(`trigger ${nth} on model ${model}`);
+    if(local===null)return {x:0,y:0,z:0};
+    return transformFromObjectSpace(objects.matrix(handle),{x:local[0],y:local[1],z:local[2]});
    },
    // HAS_OBJECT_BEEN_UPROOTED (the iOS handler, 0x100202630): the object is neither bIsStatic nor
    // bIsStaticWaitingForCollision, so something knocked it loose. A brain's object stands for its map placement, which the

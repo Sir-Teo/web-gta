@@ -20,6 +20,15 @@ export function rotationRows({x,y,z}:DetachVector):DetachBasis{
  };
 }
 
+/** CEntity::TransformFromObjectSpace (0x5334F0): an offset in an entity's own space taken into the world. */
+export function transformFromObjectSpace(matrix:DetachBasis&{position:DetachVector},offset:DetachVector){
+ return {
+  x:matrix.right.x*offset.x+matrix.forward.x*offset.y+matrix.up.x*offset.z+matrix.position.x,
+  y:matrix.right.y*offset.x+matrix.forward.y*offset.y+matrix.up.y*offset.z+matrix.position.y,
+  z:matrix.right.z*offset.x+matrix.forward.z*offset.y+matrix.up.z*offset.z+matrix.position.z,
+ };
+}
+
 // Android Multiply3x3 (0x52f92c and 0x52f96c) multiplies Y first, then
 // accumulates X and Z with one rounding each. POOL2 tests a strict spin limit.
 function spinComponent(v:DetachVector,x:number,y:number,z:number){

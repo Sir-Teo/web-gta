@@ -18,7 +18,7 @@ import {MENU_TYPE_DEFAULT,MENU_TYPE_GRID} from './ScmMenus';
 import {missionAudioSlot} from './ScmMissionAudio';
 import {switchArea} from './ScmNodeSwitches';
 import {MODE_CAM_ON_A_STRING,ScmCamera} from './ScmCamera';
-import {fixAngleDegrees} from './ScmObjects';
+import {fixAngleDegrees,transformFromObjectSpace} from './ScmObjects';
 import type {ScmScriptedTask,ScmThread,ScmWorldCommands} from './ScmThread';
 import {MissingWorldAdapter,ScmEntityPending,UnsupportedScmCommand} from './scmErrors';
 import {scriptPlateText} from '../vehicle/nativeCarPlates';
@@ -50,14 +50,6 @@ const varBitSet=(t:ScmThread,p:ScmParameter,bit:number)=>(t.readInt(p)&varBit(bi
 const setVarBit=(t:ScmThread,p:ScmParameter,bit:number,on:boolean)=>{
  const value=t.readInt(p);t.writeInt(p,on?value|varBit(bit):value&~varBit(bit));
 };
-/** CEntity::TransformFromObjectSpace (0x5334F0): an offset in an entity's own space taken into the world. */
-function transformFromObjectSpace(matrix:{right:{x:number;y:number;z:number};forward:{x:number;y:number;z:number};up:{x:number;y:number;z:number};position:{x:number;y:number;z:number}},offset:{x:number;y:number;z:number}){
- return {
-  x:matrix.right.x*offset.x+matrix.forward.x*offset.y+matrix.up.x*offset.z+matrix.position.x,
-  y:matrix.right.y*offset.x+matrix.forward.y*offset.y+matrix.up.y*offset.z+matrix.position.y,
-  z:matrix.right.z*offset.x+matrix.forward.z*offset.y+matrix.up.z*offset.z+matrix.position.z,
- };
-}
 /** StoreCarCharIsIn: the car a ped rides, which a ped on foot does not have. */
 const storeCarCharIsIn:ScmCommandHandler=(t,p,i)=>{
  const vehicle=world(t,i,'pedVehicle')(t.readInt(p[0]));

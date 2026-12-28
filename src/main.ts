@@ -14556,7 +14556,9 @@ async function boot() {
                  scriptAttractorScanDistance:(entity,effect,limit)=>{const ped=onFoot(entity);return ped&&pedestrians?.scriptAttractorScanDistance(ped,effect,limit);},
                  nominateScriptAttractorPed:(entity,effect,distance)=>{const ped=onFoot(entity);return ped&&pedestrians?.nominateScriptAttractorPed(ped,effect,distance);},
                  acceptsScriptAttractor:ped=>{const p=onFoot(ped);return p!==undefined&&!!pedestrians?.acceptsScriptAttractor(p);},
-                 modelTriggerPoint:(model,index)=>importedScene?.modelTriggerPoint(model,index),
+                 modelTriggerPoint:(model,index)=>
+                   (typeof model==='string'?importedScene?.modelTriggerPoint(model,index):undefined)
+                   ??scriptObjectViews?.modelTriggerPoint(model,index),
                  takeWorldObject:(key,taken)=>importedScene?.setModelPlacementTaken(key,taken)??false,
                  weaponTypeInfo:type=>{const info=weapons.native&&nativeWeaponInfo(weapons.native,type);return info?{slot:info.slot,model:info.models[0],throwing:!!(info.flags&WEAPON_FLAG.throw)}:undefined;},
                  // CText::LoadMissionText: the mission's table replaces the loaded one, so its subtitles and briefs read as
