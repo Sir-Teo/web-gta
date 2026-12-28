@@ -39,6 +39,6 @@ test('landed fist blows report the unarmed impact hook once per strike',async({p
   }finally{weapons.dispose();crowd.dispose();sim.dispose();}
  });
  expect(result.swung).toBe(true);expect(result.hits).toBe(1);expect(result.jabbed).toBeLessThan(100);
- // Staged bat damage survives where the authored flat 35 (×3 attack) would kill.
- expect(result.batSwung).toBe(true);expect(result.batted).toBeGreaterThan(0);expect(result.batted).toBeLessThan(100);
+ // A bat opener deals 18 before MALE01's weakness multiplier in this neutral fixture.
+ expect(result.batSwung).toBe(true);expect(result.batted).toBeCloseTo(100-18*1.1,4);
 });

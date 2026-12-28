@@ -94,6 +94,11 @@ Rustler takeoff and landing gear, with no page errors or failed requests.
 
 ## Player melee and shared foot damage responses (October 26, 2026)
 
+The values below record the October run with its former fixed attack
+multiplier. The [current ground-kick check](../../tests/browser/ped-melee-float32.spec.ts)
+uses fat 200 and muscle 1000. A 25-point move produces 50 at contact, 55
+after weakness and 5.5 on a recruit. The one-HP boundary still applies.
+
 The physical player-melee entry still used double arithmetic after the earlier
 bullet work. In particular, its retained native 0.1 friendly factor was
 multiplied in double: an 82.5 factor became 8.250000122929 rather than the

@@ -1,13 +1,26 @@
 # NPC fist armour and native float response
 
+## Android attack calculation
+
+Android 2.11.311 `FightHitPed` at `0x612c1c–0x612ce8` selects the attack
+before the victim's response. Bare fists multiply the move byte by the
+attacker's float attack stat. Knuckles multiply by 1.5 and other NPC weapons
+keep the move byte. The game truncates that product before victim weakness,
+group protection and armour. The [browser test](../../tests/browser/npc-melee-armour.spec.ts)
+covers all three branches against CJ and a civilian. With attack 1.25, a
+six-point fist opener reaches the calculator as seven, a knuckle opener as
+nine and an 18-point bat opener as 18.
+
+## Earlier armour correction
+
 NPC-to-NPC brawls previously subtracted `base * attack * weakness` directly
 from health. They bypassed armour, used double arithmetic and supplied that
 factor as the animation response even on death. A 28.5-HP victim hit with a
 25-damage blow at weakness 1.1 incorrectly died just below one HP. A victim
 with 40 armour lost health instead of retaining 12.5 armour.
 
-`WorldPedestrians.strikeFoe` now reads and multiplies native float attack and
-weakness fields, spends armour, then applies the ordinary native health
+`WorldPedestrians.strikeFoe` multiplies the resulting attack by the victim's
+float weakness, spends armour, then applies the ordinary native health
 boundary. The animation receives the factor left after armour on survival,
 or stored pre-hit health on death, plus the absorbed armour amount. A positive
 response can survive even when HP quantization hides field loss. Mega punch

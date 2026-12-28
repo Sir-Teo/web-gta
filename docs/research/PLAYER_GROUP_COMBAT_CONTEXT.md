@@ -66,7 +66,9 @@ All six cases pass without page errors:
 - A removed member takes 27.5 and grants the native 0.8 pistol-skill increment.
 - An immediately removed following member still has follow true, but takes
   27.5, grants practice and passes incoming source acceptance.
-- A waiting member takes 8.25 from the player's ground kick.
+- A waiting member took 8.25 in this run. With the Android build modifier,
+  the [current fixture](../../tests/browser/player-group-context.spec.ts)
+  gives the member 5.5 damage from a ground kick at fat 200 and muscle 1000.
 - A player kill retains recruited-member credit, one player kill and minus
   five respect, while granting no practice.
 - An NPC kill retains recruited-member credit, one nonplayer kill and minus

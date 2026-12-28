@@ -6,7 +6,8 @@ import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 beforeAll(async()=>RAPIER.init());
 for(const friendly of [false,true])for(const allowed of [false,true])test(`nightstick combo applies friendly=${friendly} only after allowed=${allowed}`,()=>{
  const sim=new Simulation();sim.player.position={x:0,y:0,z:0};sim.player.health=5000;sim.player.armour=0;
- const p={pedType:'COP',collider:{handle:21},stagger:0,meleeCooldown:0,headingChange:10,attackMult:1,actor:{player:{position:{x:0,y:0,z:-1},heading:0}},view:{playMeleeReaction:vi.fn(),reactionDuration:()=>10}},proto=WorldPedestrians.prototype as any,friendlyWithPlayer=vi.fn(()=>friendly);
+ // The baton supplies its own move damage regardless of the cop's attack stat.
+ const p={pedType:'COP',collider:{handle:21},stagger:0,meleeCooldown:0,headingChange:10,attackMult:1.3,actor:{player:{position:{x:0,y:0,z:-1},heading:0}},view:{playMeleeReaction:vi.fn(),reactionDuration:()=>10}},proto=WorldPedestrians.prototype as any,friendlyWithPlayer=vi.fn(()=>friendly);
  const host=Object.assign(Object.create(proto),{sim,meleeRandom:()=>.25,damagesPlayer:()=>allowed,friendlyWithPlayer,defendPlayer:vi.fn()});
  try{
   for(let i=0;i<100;i++)proto.stepNightstick.call(host,p,true,1/30);

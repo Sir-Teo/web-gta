@@ -11,7 +11,7 @@ for(const row of reference.cases)test(`native armour capture weapon=${row.weapon
 function fixture(health:number,armour:number){
  const source={id:11,pedType:'CIVMALE',attackMult:1,actor:{player:{position:{x:0,y:0,z:-1}}}},victim={id:7,pedType:'CIVFEMALE',health,armour,defendMult:1.1,actor:{player:{position:{x:0,y:0,z:0},heading:0}},view:{hasReaction:()=>false},down:0,retaliate:0};
  const host=Object.assign(Object.create(WorldPedestrians.prototype),{people:[source,victim],sameScriptGroup:()=>false,onKill:vi.fn(),onMeleeHit:vi.fn(),damageReaction:vi.fn(()=>({})),applyReaction:vi.fn(()=>false)});
- return {source,victim,host,hit:(damage=25)=>host.strikeFoe(source,victim,{combo:'UNARMED_4',move:2},damage)};
+ return {source,victim,host,hit:(damage=25,weapon=0)=>host.strikeFoe(source,victim,{combo:'UNARMED_4',move:2},damage,weapon)};
 }
 test.each([
  {mode:'one',health:28.5,armour:0,expectedHealth:1,expectedArmour:0,healthResponse:27.5,armourResponse:0},
@@ -25,11 +25,31 @@ test.each([
 test.each(['proof','only player'])('NPC fist rejection for %s spends neither armour nor health',mode=>{
  const f=fixture(100,40);Object.assign(f.victim,mode==='proof'?{proofs:{melee:true}}:{onlyDamagedByPlayer:true});f.hit();expect(f.victim.health).toBe(100);expect(f.victim.armour).toBe(40);expect(f.host.damageReaction).not.toHaveBeenCalled();expect(f.host.onKill).not.toHaveBeenCalled();
 });
-test('NPC fist strength is rounded before weakness and partial armour',()=>{
- const f=fixture(100,1);f.source.attackMult=1.3;f.hit(6);const damage=Math.fround(Math.fround(6*Math.fround(1.3))*Math.fround(1.1)),remaining=Math.fround(damage-1);expect(f.victim.health).toBe(Math.fround(100-remaining));expect(f.victim.armour).toBe(0);expect(f.host.damageReaction.mock.calls[0][2]).toBe(remaining);expect(f.host.damageReaction.mock.calls[0][9]).toBe(1);
+test('NPC fist strength is truncated before weakness and partial armour',()=>{
+ const f=fixture(100,1);f.source.attackMult=1.3;f.hit(6);
+ const damage=Math.fround(7*Math.fround(1.1)),remaining=Math.fround(damage-1);
+ expect(f.victim.health).toBe(Math.fround(100-remaining));expect(f.victim.armour).toBe(0);
+ expect(f.host.damageReaction.mock.calls[0][2]).toBe(remaining);expect(f.host.damageReaction.mock.calls[0][9]).toBe(1);
 });
-test('NPC fist reads the native attack-strength float before multiplication',()=>{
- const f=fixture(100,0);f.source.attackMult=1.3;f.victim.defendMult=1;f.hit(6);expect(f.host.damageReaction.mock.calls[0][2]).toBe(Math.fround(Math.fround(6)*Math.fround(1.3)));
+test('NPC fist reads the native attack-strength float and rounds the product before truncation',()=>{
+ const f=fixture(100,0);f.source.attackMult=Math.fround(1.3);f.victim.defendMult=1;
+ // The binary64 product is just below 13. FMUL S rounds it to exactly 13.
+ f.hit(10);expect(f.host.damageReaction.mock.calls[0][2]).toBe(13);
+});
+test.each([
+ {weapon:0,base:6,factor:7},
+ {weapon:1,base:9,factor:13},
+ {weapon:3,base:18,factor:18},
+ {weapon:5,base:25,factor:25},
+])('NPC weapon $weapon spends its integer factor on armour before the one-HP check',({weapon,base,factor})=>{
+ const f=fixture(2,factor-1);
+ f.source.attackMult=1.3;f.victim.defendMult=1;
+ f.hit(base,weapon);
+ expect(f.victim.health).toBe(1);expect(f.victim.armour).toBe(0);
+ expect(f.host.onKill).not.toHaveBeenCalled();
+ expect(f.host.damageReaction.mock.calls[0][2]).toBe(1);
+ expect(f.host.damageReaction.mock.calls[0][9]).toBe(factor-1);
+ expect(f.victim).toHaveProperty('lastWeaponDamage',weapon);
 });
 test.each(['street','script'])('NPC fist on a protected %s groupmate is rejected before armour',kind=>{
  const f=fixture(100,40);if(kind==='street'){Object.assign(f.source,{follow:true});Object.assign(f.victim,{follow:true});}else f.host.sameScriptGroup=()=>true;
@@ -45,7 +65,7 @@ test('mega punch spends the ordinary armour factor before forcing the whole heal
  const f=fixture(100,40);CHEATS.enable('megaPunch');try{f.hit();expect(f.victim.health).toBe(0);expect(f.victim.armour).toBe(12.5);expect(f.host.onKill).toHaveBeenCalledOnce();expect(f.host.damageReaction.mock.calls[0][2]).toBe(100);expect(f.host.damageReaction.mock.calls[0][9]).toBe(27.5);}finally{CHEATS.disable('megaPunch');}
 });
 test('a sub-ULP fist retains a positive response when stored native HP does not change',()=>{
- const f=fixture(100,0);f.hit(1e-8);expect(f.victim.health).toBe(100);expect(f.host.damageReaction.mock.calls[0][2]).toBe(Math.fround(Math.fround(1e-8)*Math.fround(1.1)));expect(f.host.onKill).not.toHaveBeenCalled();
+ const f=fixture(100,0);f.victim.defendMult=1e-8;f.hit(6);expect(f.victim.health).toBe(100);expect(f.host.damageReaction.mock.calls[0][2]).toBe(Math.fround(6*Math.fround(1e-8)));expect(f.host.onKill).not.toHaveBeenCalled();
 });
 test('a zero-response fist still triggers a reaction and only the next damaging blow changes the attacker',()=>{
  const f=fixture(100,40),prior={player:true};

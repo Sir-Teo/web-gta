@@ -9,7 +9,7 @@ function fixture(member=true,follow=false){
  return {p,host,inPlayerGroup};
 }
 for(const kind of ['bullet','melee'] as const)test(`a script group member without follow receives native friendly ${kind} scaling`,()=>{
- const f=fixture(),factor=kind==='bullet'?2.75:8.25;f.p.health=Math.fround(factor+1);f.host.damageCollider(12,25,{x:0,z:1},kind,{weapon:kind==='bullet'?22:5,piece:3});expect(f.p.health).toBe(1);expect(f.host.damageReaction.mock.calls[0][2]).toBe(factor);expect(f.inPlayerGroup).toHaveBeenCalledWith(f.p);expect(f.host.onKill).not.toHaveBeenCalled();
+ const f=fixture(),factor=kind==='bullet'?2.75:5.5;f.host.playerBuild=()=>({fat:200,muscle:1000});f.p.health=Math.fround(factor+1);f.host.damageCollider(12,25,{x:0,z:1},kind,{weapon:kind==='bullet'?22:5,piece:3});expect(f.p.health).toBe(1);expect(f.host.damageReaction.mock.calls[0][2]).toBe(factor);expect(f.inPlayerGroup).toHaveBeenCalledWith(f.p);expect(f.host.onKill).not.toHaveBeenCalled();
 });
 test('an actual script-group member without follow supplies no weapon practice',()=>{
  const f=fixture();expect(f.host.trainsSkill(12)).toBe(false);expect(f.inPlayerGroup).toHaveBeenCalledWith(f.p);

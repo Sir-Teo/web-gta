@@ -1,11 +1,4 @@
-/** Ped damage math — Module 3 of the full-engine rewrite.
- *
- * Provenance: `pedstats.dat` rows via `scripts/content/world-sources.json`
- * (STAT_PLAYER attack 3.0x / defend 0.4x, ordinary peds 1.0/1.0, temper
- * threshold 60). Mirrors `CPedDamageResponseCalculator` order: attacker
- * strength scales the blow, victim defend scales what lands, then armour absorbs it.
- */
-export const PLAYER_ATTACK_MULT = 3.0;
+import {WEAPON} from '../combat/nativeDamageAnim';
 
 /** ComputeWillKillPed's ordinary branch (PC 0x4B3210): below one HP is a death, while exactly one survives. */
 export function healthAfter(health:number,damage:number){const remaining=health-damage;return remaining<1?0:remaining;}
@@ -48,16 +41,6 @@ export function scriptPedDamage(health:number,armour:number,amount:number,damage
  return {health:remainingHealth>0?remainingHealth:0,armour:remainingArmour};
 }
 
-/** Scale an outgoing blow: base * attackerAttack * victimDefend. */
-export function scaleBlow(base: number, attackerAttack: number, victimDefend: number): number {
-  return base * attackerAttack * victimDefend;
-}
-
-/** Player punch damage after victim defend (melee.dat ground rows bypass scaling at the call site). */
-export function playerPunchDamage(base: number, victimDefend: number): number {
-  return scaleBlow(base, PLAYER_ATTACK_MULT, victimDefend);
-}
-
 /** CStats::GetFatAndMuscleModifier(4), Android 0x4bfbdc. Add the
  * two contributions in order before capping the result at 2. */
 export function playerMeleeModifier(fat:number,muscle:number){
@@ -66,15 +49,14 @@ export function playerMeleeModifier(fat:number,muscle:number){
  return Math.min(2,f(f(size+1)+power));
 }
 
-/** FightHitPed (0x612c40–ac) truncates CJ's result before applying
- * the victim's defence. An NPC gun butt passes the original 10. */
-export function playerPistolWhipDamage(base:number,build:{fat:number;muscle:number}|undefined,adrenaline:boolean){
- if(adrenaline)return 50;
- const scale=build?playerMeleeModifier(build.fat,build.muscle):1;
- return Math.trunc(Math.fround(base*scale));
+/** FightHitPed (Android 0x612c1c–ac) reads a melee.dat damage byte.
+ * Convert the attack to an integer before the victim's defence or armour.
+ * CJ's branch precedes the weapon check, including for a pistol whip. */
+export function playerMeleeDamage(base:number,modifier:number,adrenaline:boolean){
+ return adrenaline?50:Math.trunc(Math.fround(base*modifier));
 }
 
-/** NPC punch damage before Simulation.damagePlayer applies its native player scaling. */
-export function npcPunchDamage(base: number, npcAttack: number): number {
-  return base * npcAttack;
+export function npcMeleeDamage(base:number,weapon:number,attack:number){
+ const strength=weapon===WEAPON.unarmed?attack:weapon===WEAPON.brassKnuckle?1.5:1;
+ return Math.trunc(Math.fround(base*Math.fround(strength)));
 }

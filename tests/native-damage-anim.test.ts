@@ -175,3 +175,15 @@ test('bUpperBodyDamageAnimsOnly: a shotgun to the torso of a standing ped no lon
  const kept=hit(true);
  expect(kept.fallDown).toBe(false);expect(kept.force).toBe(0);
 });
+
+test.each([
+ [0.8223684430122375,4.5559210777282715,2.0559210777282715],
+ [1.1999999284744263,5.499999523162842,2.999999761581421],
+ [2,7.5,5],
+])('CJ melee strength %f scales fall and death force, with a fixed 15 HP threshold',(fatMuscleModifier,fall,death)=>{
+ const input=base({weapon:WEAPON.unarmed,pedPiece:PED_PIECE.torso,fatMuscleModifier});
+ expect(computeDamageEventAnim({...input,health:15})).toMatchObject({fallDown:false,force:0});
+ expect(computeDamageEventAnim({...input,health:14})).toMatchObject({fallDown:true,force:fall});
+ expect(computeDamageEventAnim({...input,health:0})).toMatchObject({force:death});
+ expect(computeDamageEventAnim({...input,health:14,source:{ped:true,player:false}})).toMatchObject({force:5});
+});

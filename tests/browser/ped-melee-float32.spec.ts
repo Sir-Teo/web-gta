@@ -17,7 +17,10 @@ test('real player ground kicks retain native one HP, armour, friendly scaling an
   const setup=await page.evaluate(({handle,mode})=>{
    const g=(window as any).__game,m=g.missionForProfiling(),host=m.runtime.world,crowd=g.pedestrians(),p=m.peds.entity(handle),w=g.weapons();host.freezePedPosition(handle,true);p.decisionMaker=6;
    let joined:string|undefined;if(mode==='friendly'){const stats=m.runtime.game.stats,old=stats.get(64);stats.set(64,1000);try{joined=crowd.groupControl('forward',{handle:p.collider.handle,range:100});}finally{stats.set(64,old);}}
-   const rawFactor=Math.fround(Math.fround(25*3)*Math.fround(p.defendMult)),factor=mode==='friendly'?Math.min(Math.fround(rawFactor*Math.fround(.1)),12.5):rawFactor,armour=mode==='partial'?80:mode==='armour'?100:0,health=mode==='one'||mode==='friendly'?Math.fround(factor+1):mode==='partial'?Math.fround(factor-armour+1):mode==='armour'?1000:mode==='response'?2**30:Math.fround(factor+.5);
+   // At fat 200 and max muscle, AGROUND's 25 becomes 50 before the
+   // victim's defence. Keep the partial vest just below the incoming blow.
+   m.runtime.game.stats.set(21,200);m.runtime.game.stats.set(23,1000);
+   const rawFactor=Math.fround(50*Math.fround(p.defendMult)),factor=mode==='friendly'?Math.min(Math.fround(rawFactor*Math.fround(.1)),12.5):rawFactor,armour=mode==='partial'?52:mode==='armour'?100:0,health=mode==='one'||mode==='friendly'?Math.fround(factor+1):mode==='partial'?Math.fround(factor-armour+1):mode==='armour'?1000:mode==='response'?2**30:Math.fround(factor+.5);
    const feetHeight=p.actor.player.position.y;
    host.setPedHealth(handle,health);m.peds.setArmour(handle,armour);crowd.scriptFall(p,'ko_skid_front',5000);
    const s={p,oldReaction:crowd.damageReaction,oldKill:crowd.onKill,oldSwing:w.onMeleeSwing,responses:[] as any[],kills:[] as any[],swings:[] as any[]};g.__playerMeleeFloat=s;

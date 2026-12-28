@@ -11,6 +11,8 @@ test('native police baton combo carries script friendship after player-group pro
  const rows=await page.evaluate(async handle=>{
   const dep='/src/simulation/Simulation.ts',{NATIVE_PLAYER_DAMAGE_MULT}=await import(/* @vite-ignore */ dep),g=(window as any).__game,m=g.missionForProfiling(),host=m.runtime.world,crowd=g.pedestrians(),p=m.peds.entity(handle),sim=g.sim,group=m.adapterRef.createGroup(0),rows:any[]=[],start=sim.damageEvents.length;
   host.freezePedPosition(handle,true);m.adapterRef.setGroupLeader(group,1);sim.playerCanBeDamaged=true;sim.playerProofs=undefined;
+  // Weapon 3 uses the move's base damage even when the attacker's fist stat is high.
+  p.attackMult=2;
   const meleeRandom=crowd.meleeRandom;crowd.meleeRandom=()=>.25;
   try{for(const mode of ['hostile','respect','cleared','grouped']){
    if(mode==='cleared')host.clearPedRelationship(handle,0,0);else host.setPedRelationship(handle,mode==='hostile'?4:0,0);
@@ -24,6 +26,6 @@ test('native police baton combo carries script friendship after player-group pro
  },handle);
  writeFileSync('artifacts/npc-nightstick-friendly.json',JSON.stringify({rows,errors},null,2));
  for(const r of rows){expect(r.completed).toBe(true);expect(r.friendly).toBe(r.mode==='respect'||r.mode==='grouped');expect(r.grouped).toBe(r.mode==='grouped');if(r.grouped){expect(r.health).toBe(5000);expect(r.events).toEqual([]);continue;}
-  const damage=[18,18,25].map(base=>{const scaled=Math.fround(Math.fround(base*r.attack)*r.mult);return r.friendly?Math.min(Math.fround(scaled*Math.fround(.1)),12.5):scaled;});let health=5000;for(const d of damage)health=Math.fround(health-d);expect(r.health).toBe(health);expect(r.events).toEqual(damage.map((health,i)=>({weapon:3,health,armour:0,combo:'BBALLBAT',move:i,clip:`bat_hit_${i+1}`,died:false})));
+  const damage=[18,18,25].map(base=>{const scaled=Math.fround(base*r.mult);return r.friendly?Math.min(Math.fround(scaled*Math.fround(.1)),12.5):scaled;});let health=5000;for(const d of damage)health=Math.fround(health-d);expect(r.health).toBe(health);expect(r.events).toEqual(damage.map((health,i)=>({weapon:3,health,armour:0,combo:'BBALLBAT',move:i,clip:`bat_hit_${i+1}`,died:false})));
  }expect(errors).toEqual([]);
 });

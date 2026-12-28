@@ -113,7 +113,7 @@ import { NATIVE_UNARMED_STAGES, NATIVE_UNARMED_RANGE, NATIVE_MELEE_COMBOS, NATIV
 import { nextChainIndex, resolveStrike, chainCooldown, inStrikeCone } from '../combat/meleeChain';
 import { groundMeleeTargetWithinReach, meleePathClear, meleeSphereContact, meleeStrikeProbes } from '../combat/meleeContact';
 import { decideDamageResponse, applyDamageResponse } from '../ped/brain';
-import { PLAYER_ATTACK_MULT,playerPistolWhipDamage,playerPunchDamage,npcPunchDamage,healthAfter,healthAfterFloat32,pedDamageFactor,spendPedArmour,spendPedArmourFloat32 } from '../ped/damage';
+import { playerMeleeModifier,playerMeleeDamage,npcMeleeDamage,healthAfter,healthAfterFloat32,pedDamageFactor,spendPedArmour,spendPedArmourFloat32 } from '../ped/damage';
 import {copArmour,copGunProfile,type PedVitals} from '../ped/nativeCopVitals';
 export {copArmour,copHealth} from '../ped/nativeCopVitals';
 export {healthAfter} from '../ped/damage';
@@ -1041,6 +1041,10 @@ export class WorldPedestrians {
   /** FightHitPed checks CJ's guard on contact, before both damage and the quiet event. */
   tryPlayerMeleeBlock?:(combo:string,move:number,attacker:{x:number;z:number})=>boolean;
   playerBuild?:()=>{fat:number;muscle:number}|undefined;
+  private playerStrength(){
+   const build=this.playerBuild?.();
+   return build?playerMeleeModifier(build.fat,build.muscle):1;
+  }
   onMeleeBlock?:(attacker:Pedestrian|'player',position:{x:number;y:number;z:number},combo:string,move:number,weapon:number)=>void;
   /** Dead armed peds drop their gun with leftover rounds (one-shot pickup). */
   onDropWeapon?:(position:{x:number;y:number;z:number},weapon:number,rounds:number,persist?:boolean)=>void;
@@ -2020,9 +2024,8 @@ export class WorldPedestrians {
     // pedstats defend weakness (a player melee blow first reads his native attack strength); then the player's own blow on a member of his
     // group, short of a flamethrower or a blast, is cut to a tenth and to 12.5 at most.
     const nativeFields=kind==='bullet'||kind==='melee';
-    const factor=kind!=='melee'?damage:hit?.pistolWhip?
-     playerPistolWhipDamage(damage,this.playerBuild?.(),this.sim.player.adrenaline>0):
-     pedDamageFactor(damage,PLAYER_ATTACK_MULT);
+    const strength=kind==='melee'&&byPlayer?this.playerStrength():undefined;
+    const factor=strength===undefined?damage:playerMeleeDamage(damage,strength,this.sim.player.adrenaline>0);
     let applied=nativeFields?pedDamageFactor(factor,p.defendMult):damage*p.defendMult;
     const weaponType=hit?.weapon??(kind==='explosion'?WEAPON.explosion:undefined);
     if(byPlayer&&wasRecruit&&weaponType!==WEAPON.flamethrower&&weaponType!==WEAPON.explosion)applied=Math.min(nativeFields?pedDamageFactor(applied,FRIENDLY_DAMAGE_FACTOR):applied*FRIENDLY_DAMAGE_FACTOR,FRIENDLY_DAMAGE_CAP);
@@ -2047,7 +2050,7 @@ export class WorldPedestrians {
     // victims fall with the knockout clip for the hit direction at the push CWorld::TriggerExplosionSectorList
     // computed (explosionOnPed in the weapon system).
     const fight=kind==='melee'?hit?.fight:undefined;
-    const reaction=this.damageReaction(p,weapon,applied,from,hit?.point,byPlayer,fight,hit?.pistolWhip,hit?.piece,response.damageArmour);
+    const reaction=this.damageReaction(p,weapon,applied,from,hit?.point,byPlayer,fight,hit?.pistolWhip,hit?.piece,response.damageArmour,{forceDeath:sword,fatMuscleModifier:strength});
     if(p.health>0&&kind==='explosion'){
      const knockout=computeDeathAnim({weapon:WEAPON.explosion,pedPiece:PED_PIECE.torso,direction:browserLocalDirection(p.actor.player.heading,q.x-from.x,q.z-from.z),health:0,damageArmour:0,damageHealth:applied,victim:{player:false,inVehicle:false,moveState:PEDMOVE.still},source:{ped:true,player:true}});
      // An explosion's ApplyMoveForce sets the push; other blows keep the authored strength.
@@ -2155,7 +2158,7 @@ export class WorldPedestrians {
   return !p.fight&&this.moveState(p)<=PEDMOVE.walk&&(!!p.mission||p.order?.kind!=='chat');
  }
  /** CEventDamage::ComputeAnim for a pedestrian struck from `from`. */
- private damageReaction(p:Pedestrian,weapon:number,damage:number,from:{x:number;z:number},point:{x:number;y:number;z:number}|undefined,attackerIsPlayer:boolean,fight?:MeleeFight,pistolWhip=false,piece?:number,damageArmour=0){
+ private damageReaction(p:Pedestrian,weapon:number,damage:number,from:{x:number;z:number},point:{x:number;y:number;z:number}|undefined,attackerIsPlayer:boolean,fight?:MeleeFight,pistolWhip=false,piece?:number,damageArmour=0,melee?:{forceDeath?:boolean;fatMuscleModifier:number|undefined}){
   // MakeAbortable rejects ordinary damage at exactly 20 HP too (0x659bdc–e8, b.pl).
   if(p.order?.kind==='abseil'&&p.health<20)this.interruptAbseil(p);
   const q=p.actor.player.position;
@@ -2164,7 +2167,7 @@ export class WorldPedestrians {
    :browserLocalDirection(p.actor.player.heading,from.x-q.x,from.z-q.z);
   const sourceFight=damageSourceFight(fight);
   const result=computeDamageEventAnim({weapon,pedPiece:piece??(point?this.hitPiece(p,point):fight?PED_PIECE.torso:this.hitPiece(p,point)),direction,
-   health:p.health,damageArmour,damageHealth:damage,
+   health:p.health,damageArmour,damageHealth:damage,forceDeath:melee?.forceDeath,fatMuscleModifier:melee?.fatMuscleModifier,
    victim:{player:false,inVehicle:false,taskRefusesAbort:p.order?.kind==='abseil'||this.fallRefusesDamage(p),moveState:this.moveState(p),upperBodyOnly:!!p.flags?.upperBodyDamageAnimsOnly,fallingOrGettingUp:p.down>0,headBelowRoot:this.headBelowRoot(p),lyingOnFront:isFrontClip(p.fallClip)},
    source:{ped:true,player:attackerIsPlayer,adrenaline:attackerIsPlayer&&this.sim.player.adrenaline>0,fight:sourceFight,pistolWhip:pistolWhip?PISTOL_WHIP_HIT:undefined},megaPunch:megaPunchBlow(weapon),previousAnimId:p.damageAnimId,nextRandom:()=>this.damageRandom.next()});
   const hitClip=fight?.hits?.[fight.move];
@@ -7495,7 +7498,7 @@ export class WorldPedestrians {
    // CEventDamage::AffectsPed's group gate also applies to fists; unlike DoBulletImpact, equal ped types alone do not reject a blow.
    const sourceType=nativePedType(pedTypeName(p));
    if(sourceType!==0&&sourceType!==1&&(p.follow&&foe.follow||this.sameScriptGroup?.(foe,p)))return;
-   const factor=attack==='pistolWhip'?damage:pedDamageFactor(damage,p.attackMult);
+   const factor=npcMeleeDamage(damage,weapon,p.attackMult);
    const dealt=pedDamageFactor(factor,foe.defendMult),response=spendPedArmourFloat32(dealt,foe.armour,weapon),before=Math.fround(foe.health);
    foe.armour=response.armour;foe.health=megaPunchBlow(weapon)?0:healthAfterFloat32(before,response.damageHealth);
    const applied=foe.health===0?before:response.damageHealth;
@@ -7950,12 +7953,17 @@ export class WorldPedestrians {
    if(flat>1e-4&&(dx*hx+dz*hz)/flat<=.35)return;
     // GenerateDamageEvent reports DAMAGED_PED at once; CEventDamage queues the cop variant for a cop.
     const dontCare=this.policeDontCare(`ped:${target.id}`);this.law?.crime(CRIME.damagedPed,`ped:${target.id}`,dontCare);this.law?.registerCrime(pedTypeInfo(target).officer?CRIME.damagedCop:CRIME.damagedPed,`ped:${target.id}`,dontCare);
-    if(!pedProofedAgainst(target,'melee'))target.health=healthAfter(target.health,playerPunchDamage(s.damage,target.defendMult));
-   // CDarkel::RegisterKillByPlayer asks IsMember before the member is let go: whether he was a recruit when hit.
-   const wasRecruit=playerGroupMember(this,target);
+   if(pedProofedAgainst(target,'melee'))return;
+   const wasRecruit=playerGroupMember(this,target),before=Math.fround(target.health),strength=this.playerStrength();
+   const raw=playerMeleeDamage(s.damage,strength,this.sim.player.adrenaline>0);
+   const scaled=pedDamageFactor(raw,target.defendMult);
+   const applied=wasRecruit?Math.min(pedDamageFactor(scaled,FRIENDLY_DAMAGE_FACTOR),FRIENDLY_DAMAGE_CAP):scaled;
+   const response=spendPedArmourFloat32(applied,target.armour,WEAPON.unarmed);
+   target.armour=response.armour;
+   target.health=healthAfterFloat32(before,response.damageHealth);
    if(target.follow){target.follow=false;target.foe=undefined;}
    if(!target.health)this.onKill?.({id:target.id,...pedTypeInfo(target),recruit:wasRecruit,byPlayer:true},target);
-   if(!target.health){const tq=target.actor.player.position,tfrom={x:tq.x-Math.sin(s.heading),z:tq.z-Math.cos(s.heading)};this.applyReaction(target,this.damageReaction(target,WEAPON.unarmed,s.damage,tfrom,undefined,true),tfrom);}
+   if(!target.health){const tq=target.actor.player.position,tfrom={x:tq.x-Math.sin(s.heading),z:tq.z-Math.cos(s.heading)};this.applyReaction(target,this.damageReaction(target,WEAPON.unarmed,before,tfrom,undefined,true,undefined,false,PED_PIECE.torso,response.damageArmour,{fatMuscleModifier:strength}),tfrom);}
    else if(s.combo===2||s.ground)this.hit(target,Math.sin(s.heading),Math.cos(s.heading),4);
    else{this.hits++;target.view.playReaction('hit_front');target.stagger=0.5;if(!this.catalog?.decisionMakers[target.decisionMaker])this.frighten(target.actor.player.position,12);this.onPain?.(target,{...target.actor.player.position});}
     this.onMeleeHit?.({...target.actor.player.position},true);
@@ -8350,7 +8358,7 @@ export class WorldPedestrians {
     const melee=this.catalog?.nightstick?.melee,fight={combo:'BBALLBAT',move:stage,group:melee?.file,hits:melee?.hits};
     // The group answers only a CEventDamage the player took (MakeGroupRespondToPlayerTakingDamage).
     // The cop's fight task is the source (CEventDamage::ComputeDamageAnim's combo branch), as a street ped's fists are.
-    if(this.damagesPlayer(p,WEAPON.nightstick)&&this.sim.damagePlayer(npcPunchDamage(damage,p.attackMult),false,{weapon:WEAPON.nightstick,from,attackerHandle:p.collider.handle,fight,friendly:this.friendlyWithPlayer(p)},{ped:p})){
+    if(this.damagesPlayer(p,WEAPON.nightstick)&&this.sim.damagePlayer(npcMeleeDamage(damage,WEAPON.nightstick,p.attackMult),false,{weapon:WEAPON.nightstick,from,attackerHandle:p.collider.handle,fight,friendly:this.friendlyWithPlayer(p)},{ped:p})){
      this.defendPlayer(p);
      this.onMeleeHit?.({...this.sim.player.position},false);
     }
@@ -8383,7 +8391,7 @@ export class WorldPedestrians {
     const q=p.actor.player.position,from={x:q.x,z:q.z};this.onThreat?.(p,{...q});
     const fight=heldMelee?{combo,move:stage,group:heldMelee.melee!.file,hits:heldMelee.melee!.hits}:{combo,move:stage,group:MELEE_SWING_CLIPS[combo].file,hits:this.fightingStyleHits.get(combo)};
     if(foe){this.strikeFoe(p,foe,fight,damage,weaponType);return;}
-    if(this.damagesPlayer(p,weaponType)&&this.sim.damagePlayer(npcPunchDamage(damage,p.attackMult),false,{weapon:weaponType,from,attackerHandle:p.collider.handle,fight,friendly:this.friendlyWithPlayer(p)},{ped:p})){
+    if(this.damagesPlayer(p,weaponType)&&this.sim.damagePlayer(npcMeleeDamage(damage,weaponType,p.attackMult),false,{weapon:weaponType,from,attackerHandle:p.collider.handle,fight,friendly:this.friendlyWithPlayer(p)},{ped:p})){
      this.defendPlayer(p);
      this.onMeleeHit?.({...this.sim.player.position},false);
     }
@@ -8508,7 +8516,7 @@ export class WorldPedestrians {
    const car=this.carAttackTarget(attack);if(!destroyCarTargetActive(car))return;
    const q=p.actor.player.position,fists=this.fists(p);
    this.stepFight(p,fists.combo,fists.clips,{position:{...face,y:q.y},body:car.car.body,reachable:true},dt,(_stage,damage)=>{
-    car.damage(npcPunchDamage(damage,p.attackMult),undefined,false,undefined,{kind:'melee',weapon:WEAPON.unarmed,byPlayer:false,by:{ped:p}});
+    car.damage(damage*p.attackMult,undefined,false,undefined,{kind:'melee',weapon:WEAPON.unarmed,byPlayer:false,by:{ped:p}});
     this.onMeleeHit?.({x:face.x,y:q.y+PED_ORIGIN_HEIGHT,z:face.z},false);
    });
   }

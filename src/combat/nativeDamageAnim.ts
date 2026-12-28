@@ -8,11 +8,8 @@ import {MELEE_COMBO_FLAGS,meleeAttackFalls} from '../simulation/nativeMelee';
  * CPed::GetLocalDirection (Ped.cpp). Clip names come from aStdAnimations
  * (Animation/AnimAssocAnimations.h), indexed by animation id.
  *
- * Pure: the caller describes the victim, the source and the damage. Three
- * inputs stand in for routines that are still retail stubs upstream and
- * default to neutral values: CStats::GetFatAndMuscleModifier(STAT_MOD_4)
- * (knockback only), CPedDamageResponseCalculator::ComputeWillForceDeath (the
- * forceDeath flag) and the victim task's MakeAbortable result. */
+ * The caller supplies the victim, damage, source, current build modifier,
+ * forced-death flag and the active task's MakeAbortable result. */
 
 /** ePedPieceTypes. Zero is the generic piece used when no body part is known. */
 export const PED_PIECE={generic:0,torso:3,ass:4,leftArm:5,rightArm:6,leftLeg:7,rightLeg:8,head:9} as const;
@@ -105,7 +102,7 @@ export interface DamageAnimInput {
  /** CGeneral random samples, 0..32767, for the re-pick. */
  nextRandom?:()=>number;
  nowMs?:number;
- /** CStats::GetFatAndMuscleModifier(STAT_MOD_4), a retail stub. */
+ /** CStats::GetFatAndMuscleModifier(STAT_MOD_4) at the time of impact. */
  fatMuscleModifier?:number;
  megaPunch?:boolean;
  /** CWeaponInfo for the in-vehicle branch: fire type 0 is melee. */
@@ -166,7 +163,7 @@ export function computeDeathAnim(input:DamageAnimInput):DamageAnimResult{
  }
  if(extraForce){
   if(input.forceDeath){id=ANIM_ID.koShotFace;force=0;}else knockOut=true;
-  if(source?.ped&&source.player)force=source.adrenaline?force*5:(input.fatMuscleModifier??1)*force;
+  if(source?.ped&&source.player)force=Math.fround(force*(source.adrenaline?5:input.fatMuscleModifier??1));
  }
  if(shotFront){
   if(input.forceDeath){id=ANIM_ID.koShotFront0;force=0;}
@@ -179,7 +176,7 @@ export function computeDeathAnim(input:DamageAnimInput):DamageAnimResult{
 function finishDeathForce(out:DamageAnimResult,force:number,input:DamageAnimInput){
  if(input.megaPunch&&(!input.weapon||input.weapon===WEAPON.brassKnuckle||input.weapon===WEAPON.parachute))force*=20;
  // ApplyMoveForce((source - ped).normalized * force * -5, z = 5): away from the source.
- if(force>0&&input.source)out.force=force*5;
+ if(force>0&&input.source)out.force=Math.fround(force*5);
  return out;
 }
 
@@ -193,12 +190,11 @@ export function computeDamageAnim(input:DamageAnimInput):DamageAnimResult{
  }
  let heavyHit=weapon===WEAPON.spas12||weapon===WEAPON.shotgun||weapon===WEAPON.sawnoff||weapon===WEAPON.desertEagle||weapon===WEAPON.countryRifle;
  if(victim.upperBodyOnly)heavyHit=false;
- let strength=1,healthThreshold=15,force=0,fallDown=false;
+ let force=0,fallDown=false;
  const fight=source?.ped?source.fight:undefined,pistolWhip=source?.ped&&!fight?source.pistolWhip:undefined;
- if(source?.ped&&source.player){
-  if(source.adrenaline)strength=2;
-  else{strength=((input.fatMuscleModifier??1)+1)*.5;healthThreshold=10*.5+10;}
- }
+ // 0x4e7a58–74, 0x4e7aec–b18. Build affects the push, not the health check.
+ const strength=source?.ped&&source.player?
+  source.adrenaline?2:Math.fround(.5*(input.fatMuscleModifier??1)+.5):1;
  let id:number=ANIM_ID.noAnimation,group='ped',blend=8,speed=1,hitAnimDelayUntil:number|undefined;
  if(victim.headBelowRoot&&!player&&victim.fallingOrGettingUp){
   fallDown=true;id=victim.lyingOnFront?ANIM_ID.floorHitF:ANIM_ID.floorHit;
@@ -207,11 +203,11 @@ export function computeDamageAnim(input:DamageAnimInput):DamageAnimResult{
   if(pistolWhip){scaled=!!direction&&!player;}
   else if(heavyHit&&!player)scaled=true;
   if(victim.upperBodyOnly||victim.ducking||victim.attached||!scaled||!source){
-   if(weapon>=WEAPON.chainsaw||input.health>=healthThreshold){
+   if(weapon>=WEAPON.chainsaw||input.health>=15){
     if(weapon!==WEAPON.fall||!source||!source.object){
      if(fight&&fight.currentMove===FIGHT_ATTACK_FIGHTIDLE&&!player&&victim.moveState>PEDMOVE.walk)fallDown=true;
     }else fallDown=true;
-   }else{fallDown=true;force=strength*5;}
+   }else{fallDown=true;force=Math.fround(strength*5);}
   }else{fallDown=true;force=5;}
  }
  let playHitAnim=true,noComboHit=false;

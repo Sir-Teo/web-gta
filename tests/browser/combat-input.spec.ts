@@ -577,7 +577,10 @@ test('flowers use the standard kick on a downed pedestrian and stay equipped', a
   await page.evaluate(id => {
     const g = (window as any).__game, m = g.missionForProfiling(), target = m.peds.entity(id);
     m.runtime.world.freezePedPosition(id, true);
-    target.defendMult = 1;
+    // Neutral build leaves the standard ground move at 25 before defence.
+    m.runtime.game.stats.set(21,200);
+    m.runtime.game.stats.set(23,50);
+    Object.assign(target,{health:100,armour:0,defendMult:1});
     const {position,heading}=g.sim.player;
     const feet={...position,x:position.x+Math.sin(heading)*.82,z:position.z+Math.cos(heading)*.82};
     Object.assign(target.actor.player,{position:feet,heading:heading+Math.PI/2});
@@ -603,7 +606,7 @@ test('flowers use the standard kick on a downed pedestrian and stay equipped', a
   await expect.poll(() => page.evaluate(() => (window as any).__game.groundKick), { timeout: 5000 })
     .toEqual({ clip: 'fighta_g', selected: 14, combo: 'UNARMED', held: true });
   await expect.poll(() => page.evaluate(id => (window as any).__game.missionForProfiling().peds.entity(id).health, id),
-    { timeout: 5000 }).toBe(25);
+    { timeout: 5000 }).toBe(75);
   await page.screenshot({ path: testInfo.outputPath('standard-ground-kick.png') });
 });
 
