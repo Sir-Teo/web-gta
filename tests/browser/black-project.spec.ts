@@ -76,6 +76,9 @@ async function completeProject(page:Page,cash?:number){
   const {active,game}=(window as any).__game.missionForProfiling().runtime;
   return game.cutscene.running&&active.some(({thread}:any)=>thread.name==='MAF4');
  },undefined,{timeout:30000});
+ // MAF4 places the occupied Camper above the road and loads a second scene
+ // before physics can run. Both windows must accept the same scripted pose.
+ const before=await page.evaluate(()=>(window as any).__game.state().following.supportOverrides);
  if(!process.env.SWEEP_SCENARIO_DIR)await page.keyboard.press('Enter',{delay:150});
  const skipBriefing=async()=>{
   if(process.env.SWEEP_SCENARIO_DIR)return;
@@ -90,6 +93,7 @@ async function completeProject(page:Page,cash?:number){
   const g=(window as any).__game,m=g.missionForProfiling(),s=g.state();
   return m.playerControl&&!s.terrainHold&&s.fadeAlpha===0&&m.runtime.missionLocals.getInt32(164*4,true)===5;
  },undefined,{timeout:process.env.SWEEP_SCENARIO_DIR?255000:15000});
+ expect(await page.evaluate(()=>(window as any).__game.state().following.supportOverrides)).toBe(before);
 
  const waitForLocal=(index:number,value:number)=>page.waitForFunction(({index,value})=>{
   const m=(window as any).__game.missionForProfiling();

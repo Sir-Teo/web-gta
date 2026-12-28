@@ -41,3 +41,36 @@ pending installations clear. The existing house/street transfer passes in the
 same run. No skipped commands, give-ups or page errors occur in the focused
 check. Full ZERO4 route/result/return evidence is recorded separately in
 [the mission validation](ZERO4_VALIDATION.md).
+
+## Black Project and consecutive terrain loads
+
+Mission 81 puts CJ in a Camper, moves him to (36.09, 1921.04, 18.93) and
+requests a scene at (106.90, **−1923.21**, 18.35) before the next wait. The
+signed Y matches in the web and Android scripts at mission offset +1708.
+In Android 2.11.311 ARM64, `03CB` passes the three coordinates through at
+`0x41eb7c`. Streaming also loads collision around the player at `0x3aebec`.
+
+The two windows installed during one hold in Chromium. A seated CJ already
+reported grounded, so the second check expected wheel contact before physics
+had resumed. The Camper's base offset put its origin at Z 19.77517. All four
+wheel rays started 2.82 m above the floor at Z 16.6406 and reached only 1.08 m.
+Both installs now check the scripted pose for hull obstruction. The ordinary
+wheel test resumes after the hold. The [mission replay](../../tests/browser/black-project.spec.ts)
+checks that the briefing needs no terrain support override.
+
+## Which move owns the ground lookup
+
+A script Z at or below −100 requests the ground. While collision loads the
+temporary height is 20, which a later command can also specify explicitly.
+The [placement tests](../../tests/browser/script-player-vehicle-teleport.spec.ts)
+cover replacing that lookup at identical coordinates and boarding another
+vehicle. A seated lookup stays with the vehicle moved by the command. A
+pending on-foot lookup cannot change a vehicle's height.
+
+The order of clearance depends on the seat. Android `SetCharCoordinates`
+at `0x41605c` moves the vehicle first and clears traffic intersecting its
+hull. On foot, `0x4160d8` calls clearance before moving the ped. The search
+uses the destination, while the exact collision test at `0x423880` uses
+the ped's current pose. The [clearance test](../../tests/browser/cheat-clear-space.spec.ts)
+runs Black Project's `00A1` at web offset 2005928 and checks which parked
+vehicles survive both moves, including one protected by a mission driver.

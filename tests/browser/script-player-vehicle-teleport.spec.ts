@@ -168,6 +168,60 @@ test('an occupied car placed above unloaded terrain keeps its height until physi
  },{car,spot},{timeout:20000});
  expect(errors).toEqual([]);
 });
+for(const owner of ['car','ped','previous ride'] as const){
+ test(`a pending ${owner} ground lookup cannot override a later occupied vehicle placement`,async({page})=>{
+  test.setTimeout(120000);
+  await page.goto('/');
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+  await endStoryMission(page);
+  await page.waitForFunction(()=>{
+   const s=(window as any).__game.state();
+   return s.player.grounded&&s.following?.pending===null&&!s.terrainHold;
+  });
+  const result=await page.evaluate(async owner=>{
+   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+   const {x:here,y:height,z:depth}=g.sim.player.position,x=36.09,y=1921.04;
+   w.setPlayerControl(0,false);
+   const handles=(owner==='previous ride'?[8,15]:[8]).map(dx=>w.createCar(400,here+dx,-depth,height));
+   await Promise.all(handles.map(h=>m.vehicles.whenSettled(h)));
+   for(const h of handles)w.freezeVehiclePosition(h,true);
+   const [handle,previous]=handles;
+   const car=m.vehicles.entity(handle),body=car.car.body;
+   const floorBefore=g.groundAt(x,-y,1000),before=g.state().following.supportOverrides;
+   if(owner==='car'){
+    w.warpPedIntoCar(1,handle);
+    w.setVehicleCoordinates(handle,x,y,-100);
+    // Same position as the temporary fallback. The second command owns its explicit height.
+    w.setPedCoordinates(1,x,y,20);
+   }else{
+    w.setVehicleCoordinates(handle,x,y,20);
+    if(previous!==undefined)w.warpPedIntoCarAsPassenger(1,previous,0);
+    w.setPedCoordinates(1,x,y,-100);
+    w.warpPedIntoCar(1,handle);
+   }
+   const held=g.sceneForProfiling().terrainPause,initial=body.translation().y;
+   const deadline=performance.now()+30000;
+   while(g.sceneForProfiling().terrainPause&&performance.now()<deadline)await new Promise(requestAnimationFrame);
+   const released=body.translation().y,player=g.sim.player.position.y;
+   let previousBase:number|undefined;
+   if(previous!==undefined){
+    const old=m.vehicles.entity(previous);
+    while(old.settleSpawnGround&&performance.now()<deadline)await new Promise(requestAnimationFrame);
+    previousBase=old.car.body.translation().y+old.nativeBody.boundsMin.z;
+   }
+   return {held,stillHeld:g.sceneForProfiling().terrainPause,seated:w.pedVehicle(1)===handle,floorBefore,
+    floor:g.groundAt(x,-y,1000),initial,released,player,previousBase,
+    overrides:g.state().following.supportOverrides-before};
+  },owner);
+  expect(result).toMatchObject({held:true,stillHeld:false,seated:true,floorBefore:null,overrides:0});
+  expect(result.floor).toBeCloseTo(16.64,2);
+  expect(result.initial).toBeGreaterThan(20);
+  expect(result.released).toBeCloseTo(result.initial,3);
+  expect(result.player).toBeCloseTo(result.initial,3);
+  if(owner==='previous ride')expect(result.previousBase).toBeCloseTo(result.floor,3);
+ });
+}
+
 test('seated characters move loaded and pending vehicles to the floor in a newly streamed scene',async({page})=>{
  test.setTimeout(180000);
  await page.goto('/');

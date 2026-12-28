@@ -10397,7 +10397,7 @@ async function boot() {
    * he falls (m_bIsStaticWaitingForCollision). Waiting out the jump allowance let him drop through the unloaded ground
    * first and land below it once the window came in. */
   let scriptTeleported=false;
-  /** Deferred ground lookup for a script teleport at this point and its offset from the resulting floor. */
+  /** Only on-foot lookups follow CJ. A seated teleport leaves the lookup on the moved vehicle. */
   let groundAfterStream:DeferredScriptGround|undefined;
   function requestScriptTeleportTerrain(groundPending?:DeferredScriptGround){
     fleet?.generateEvenIfClose();
@@ -10409,30 +10409,20 @@ async function boot() {
     if(installed!==undefined&&wanted!==undefined&&installed!==wanted)scriptAreaHold=true;
     else requestFollowingTerrain(true);
   }
-  const seatedScriptVehicle=()=>{
-   const vehicle=worldCar?.occupied?worldCar:fleet?.occupied??playerPassenger?.car??fleet?.occupiedBike??fleet?.occupiedBoat??fleet?.occupiedPlane;
-   if(!vehicle)return;
-   return {vehicle,body:isScriptCar(vehicle)?vehicle.car.body:vehicle.body,lift:scriptVehicleBaseOffset(vehicle)};
-  };
   const settleGroundAfterStream=()=>{
    const at=groundAfterStream;if(!at)return;
-   const seated=seatedScriptVehicle();
-   const p=seated?.body.translation()??sim.player.position;
-   if(Math.hypot(p.x-at.x,p.z-at.z)>1.5){groundAfterStream=undefined;return;}
+   const p=sim.player.position;
+   if(playerRide()||Math.hypot(p.x-at.x,p.z-at.z)>1.5){groundAfterStream=undefined;return;}
    const y=resolveDeferredScriptGround(sim.world,at);
    if(y===undefined)return;
    groundAfterStream=undefined;
-   if(seated){
-    const {body,lift}=seated,point={x:p.x,y:y+lift,z:p.z};
-    body.setTranslation(point,true);if(body.isKinematic())body.setNextKinematicTranslation(point);
-    body.setLinvel({x:0,y:0,z:0},true);
-    sim.player.position={...point};sim.player.previous={...point};return;
-   }
    sim.placePlayerFeet(p.x,y,p.z);sim.player.verticalSpeed=0;
   };
   const playerMayTakeTerrain=()=>{
     const now=performance.now();
-    if(scriptTeleported&&follower?.covers(terrainFocus())===false)return true;
+    // A seated player reports grounded even while the car is suspended at its scripted height.
+    // LOAD_SCENE can install a second window in the same hold, before the wheels have moved.
+    if(scriptTeleported&&(terrainPause||follower?.covers(terrainFocus())===false))return true;
     if(sim.player.grounded||!!playerAircraft()){airborneSince=0;scriptTeleported=false;return true;}
     if(scriptTeleported)return true;
     if(!airborneSince)airborneSince=now;
@@ -10486,7 +10476,7 @@ async function boot() {
       const remoteScene=exteriorFollow&&sim.playerHeld&&!!cutsceneFocus&&!follower!.pendingCovers(sim.player.position);
       const at=groundAfterStream,p=sim.player.position;
       // A pending ground lookup still has the native fallback height. Install collision before testing it.
-      const settling=exteriorFollow&&(at!==undefined&&Math.hypot(p.x-at.x,p.z-at.z)<=1.5||terrainPause&&!!nonTrainRide()?.settleSpawnGround);
+      const settling=exteriorFollow&&(at!==undefined&&!playerRide()&&Math.hypot(p.x-at.x,p.z-at.z)<=1.5||terrainPause&&!!nonTrainRide()?.settleSpawnGround);
       // A scripted destination loads collision at the authored pose, then the ped or vehicle settles in physics.
       const scriptArrival=exteriorFollow&&terrainPause&&scriptTeleported;
       // An attachment, a frozen pose or a crane cab fixes the player's height.
@@ -14094,24 +14084,32 @@ async function boot() {
                   }
                  },
                  teleportPlayer:position=>{
-                  const x=position.x,z=-position.y,y=position.z,seated=seatedScriptVehicle();
-                  if(seated){
-                   const {body,lift}=seated;
+                  const x=position.x,z=-position.y,y=position.z,vehicle=nonTrainRide();
+                  if(vehicle){
+                   const body=vehicle.car.body,lift=scriptVehicleBaseOffset(vehicle);
+                   // A later command can name the exact same height as a pending ground lookup's fallback.
+                   vehicle.settleSpawnGround=undefined;
+                   if(isScriptCar(vehicle))vehicle.resetRestAfterMove();
                    const point={x,y:y+lift,z};
                    body.setTranslation(point,true);if(body.isKinematic())body.setNextKinematicTranslation(point);
                    body.setLinvel({x:0,y:0,z:0},true);body.setAngvel({x:0,y:0,z:0},true);
-                   fleet?.vehicleSectors.teleport(seated.vehicle);
+                   fleet?.vehicleSectors.teleport(vehicle);
+                   // SetCharCoordinates (Android 0x41605c) moves the vehicle before clearing its hull.
+                   if(position.groundPending)fleet?.deferScriptVehicleGround(vehicle,lift,position.groundPending);
+                   else fleet?.clearSpaceFor(vehicle);
                    // The script can delete the occupied vehicle before another physics step (ZERO4's frozen BMX).
                    // Its passenger position and the streaming destination must already name the teleported vehicle.
                    sim.player.position={...point};sim.player.previous={...point};
                   }else{
                    carEntry.cancel();sim.flushPlayerTasks();
+                   // On foot (0x4160d8), search around the destination but test the ped at the old pose.
+                   fleet?.clearSpaceFor(sim.playerBody,{x,y:y+PED_ORIGIN_HEIGHT,z});
                    sim.pendingPedPlacement=position.recoverFromOverlap?'origin':'feet';
                    sim.placePlayerFeet(x,y,z);sim.player.speed=0;sim.player.verticalSpeed=0;sim.player.jumpMomentum={x:0,z:0};
                    pedSectors.teleport('player');
                    sim.player.grounded=false;
                   }
-                  requestScriptTeleportTerrain(position.groundPending);
+                  requestScriptTeleportTerrain(vehicle?undefined:position.groundPending);
                   return true;
                  },
                  // CTaskSimpleCarSetPedInAsPassenger for the player: SA's seat 0 is the front right, 1 and 2 the rear; -1 the

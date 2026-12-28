@@ -1,4 +1,6 @@
+import {readFileSync} from 'node:fs';
 import {test,expect} from '@playwright/test';
+import {decodeScmInstruction} from '../../src/assets/scm';
 import {endStoryMission} from './freeRoam';
 
 test('a vehicle cheat clears the car and the ped standing where it lands (ClearSpaceForMissionEntity)',async({page})=>{
@@ -100,4 +102,71 @@ test('mission clearance tests the current collision shape after finding nearby c
   return {removed,overlaps:overlaps.handle,corner:corner.handle,distant:distant.handle};
  });
  expect(result.removed).toEqual([result.overlaps]);
+});
+
+test('Black Project 00A1 checks CJ before the move on foot and the whole Camper after a seated move',async({page})=>{
+ test.setTimeout(90000);
+ const main=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const site=decodeScmInstruction(main,2005928);
+ expect(site.opcode).toBe(0x00a1);
+ const [,x,y,z]=site.parameters.map(p=>Number(p.value));
+ const target={x,y,z};
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);
+ await page.evaluate(({x,y,z})=>(window as any).__game.placePlayer(x-16,z,-y),target);
+ await page.waitForFunction(()=>{const s=(window as any).__game.state();return s.player.grounded&&!s.terrainHold;});
+ const setup=await page.evaluate(async({x,y,z})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  const camper=w.createCar(483,x+9,y,z);
+  // One parked car at the start, one at the destination and two at opposite ends of the Camper.
+  const points=[[x-10,y],[x,y],[x,y+3.5],[x,y-3.5]].map(([x,y])=>({x,y:z+.6,z:-y}));
+  const cars=points.map((_,i)=>w.createCar(492,x+15+i*5,y,z));
+  await Promise.all([camper,...cars].map(h=>m.vehicles.whenSettled(h)));
+  w.setVehicleHeading(camper,0);
+  const bodies=cars.map((h,i)=>{
+   w.freezeVehiclePosition(h,true);
+   const car=m.vehicles.entity(h);
+   car.missionCar=false;
+   car.body.setTranslation(points[i],true);car.body.setNextKinematicTranslation(points[i]);
+   return car.body.handle as number;
+  });
+  const rider=m.peds.createInCar(4,'MALE01',cars[3],'driver');
+  return {camper,cars,bodies,points,rider};
+ },target);
+ await page.waitForFunction(({bodies,points,rider})=>{
+  const g=(window as any).__game;
+  if(!g.missionForProfiling().peds.entity(rider))return false;
+  return bodies.every((h,i)=>{
+   let seen=false;
+   g.sim.world.collidersWithAabbIntersectingAabb(points[i],{x:.5,y:.5,z:.5},(c:any)=>{if(c.parent()?.handle===h)seen=true;return true;});
+   return seen;
+  });
+ },setup);
+ const result=await page.evaluate(({target:{x,y,z},setup,code})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,w=r.world;
+  const cars=setup.cars.map(h=>m.vehicles.entity(h)),camper=m.vehicles.entity(setup.camper);
+  const move=()=>{
+   const run=r.start(0,[],{space:new Uint8Array([...code,0x4e,0])}).thread.run(0,5,.5);
+   return {run,removed:cars.map(car=>car.disposed),player:{...g.sim.player.position}};
+  };
+  // No physics step between placing CJ and running the real instruction. The distant move
+  // excludes the departure car from the search and the destination car from the old capsule.
+  g.placePlayer(x-10,z,-y);
+  const far=move();
+  g.placePlayer(x-.5,z,-y);
+  const near=move();
+  w.warpPedIntoCar(1,setup.camper);
+  const seated=move();
+  return {far,near,seated,body:{...camper.body.translation()},lift:-camper.nativeBody.boundsMin.z,
+   driver:w.vehicleDriver(setup.camper),rider:w.pedVehicle(setup.rider)};
+ },{target,setup,code:Array.from(main.subarray(site.offset,site.end))});
+ const player={x,y:z,z:-y};
+ expect(result.far).toEqual({run:'terminated',removed:[false,false,false,false],player});
+ expect(result.near).toEqual({run:'terminated',removed:[false,true,false,false],player});
+ expect(result.seated).toMatchObject({run:'terminated',removed:[false,true,true,false]});
+ expect(result.body).toEqual({x,y:Math.fround(z+result.lift),z:-y});
+ expect(result.seated.player).toEqual({...player,y:z+result.lift});
+ expect(result.driver).toBe(1);
+ expect(result.rider).toBe(setup.cars[3]);
 });
