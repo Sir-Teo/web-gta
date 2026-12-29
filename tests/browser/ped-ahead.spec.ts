@@ -2,21 +2,23 @@ import {test,expect} from '@playwright/test';
 import {scmOpcode} from '../../src/engine/scmOpcodes';
 import {endStoryMission,stageGroveStreet} from './freeRoam';
 
-for(const [wander,cleared] of [[false,false],[false,true],[true,true]])
-test(wander?'a wanderer with event 13 cleared goes around a standing pedestrian on contact':
+for(const [wander,cleared,player] of [[false,false,false],[false,true,false],[true,true,false],[false,true,true]])
+test(player?'a walker with event 13 cleared reports a collision with CJ and walks around him':
+ wander?'a wanderer with event 13 cleared goes around a standing pedestrian on contact':
  cleared?'clearing event 13 leaves the walker to go around after contact':
  'a scripted walker steers past a stationary pedestrian before contact',async({page})=>{
  test.setTimeout(70000);
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
  await endStoryMission(page);await stageGroveStreet(page);
- const result=await page.evaluate(async({wander,cleared,opcode})=>{
+ const result=await page.evaluate(async({wander,cleared,player,opcode})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,w=r.world;
   const x=2506,y=-1681,z=g.groundAt(x,-y,18);
   w.clearExcitingStuffFromArea({x,y,z},20,true,true);
-  const h=m.peds.create(4,7,{x:x-4,y,z:z+1}),other=m.peds.create(4,7,{x,y,z:z+1});
-  while(!m.peds.entity(h)?.actor||!m.peds.entity(other)?.actor)await new Promise(requestAnimationFrame);
-  const entity=m.peds.entity(h),blocker=m.peds.entity(other),dm=r.game.decisionMakers.load(1,false);
+  if(player){w.setPedCoordinatesNoOffset(1,x,y,z+1);w.setCharHeading(1,90);}
+  const h=m.peds.create(4,7,{x:x-4,y,z:z+1}),other=player?1:m.peds.create(4,7,{x,y,z:z+1});
+  while(!m.peds.entity(h)?.actor||!player&&!m.peds.entity(other)?.actor)await new Promise(requestAnimationFrame);
+  const entity=m.peds.entity(h),blocker=player?'player':m.peds.entity(other),dm=r.game.decisionMakers.load(1,false);
   while(!entity.pedScanner?.entities.includes(blocker))await new Promise(requestAnimationFrame);
   if(cleared)w.clearPedDecisionMakerEventResponse(dm,13);
   w.setPedDecisionMaker(h,dm);
@@ -36,18 +38,19 @@ test(wander?'a wanderer with event 13 cleared goes around a standing pedestrian 
   while(g.gameTimeMs()-at<9000){
    const q=w.pedPosition(h);
    if(entity.avoid?.ped===blocker&&!route)route=q;
-   if(entity.walkRoundObject?.collider===blocker.collider.handle&&!contact)contact=q;
+   if(entity.walkRoundObject?.collider===(player?g.sim.playerCollider:blocker.collider).handle&&!contact)contact=q;
    side=Math.max(side,Math.abs(q.y-y));
    if(wander?q.x>x+3.2:w.scriptTaskStatus(h,0x05d3)===7)break;
    await new Promise(requestAnimationFrame);
   }
   const events=Array.from({length:210},(_,i)=>reader.locals.getInt32((513+i)*4,true)).filter(Boolean);
   return {events,route,contact,side,final:w.pedPosition(h),other:w.pedPosition(other),status:w.scriptTaskStatus(h,0x05d3),wandering:entity.scriptWanders};
- },{wander,cleared,opcode:scmOpcode('TASK_WANDER_STANDARD')});
+ },{wander,cleared,player,opcode:scmOpcode('TASK_WANDER_STANDARD')});
  expect(result.events).toContain(13);
  if(cleared){
   expect(result.route).toBeUndefined();
-  expect(result.events).toContain(2);
+  expect(result.events).toContain(player?3:2);
+  expect(result.events).not.toContain(player?2:3);
   expect(result.contact.x).toBeGreaterThan(2505.2);
  }else{
   expect(result.events).not.toContain(2);

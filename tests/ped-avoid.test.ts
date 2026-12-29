@@ -257,3 +257,25 @@ test('a wandering walker at contact turns before stepping and drops the detour o
  walker.target={position:[-8,0,0]};
  expect(step()).toBeUndefined();expect(walker.walkRoundObject).toBeUndefined();
 });
+
+test('frontal contact with stationary CJ records event 3 and a walk around his body',()=>{
+ const walker=ped(0,0),target={kind:'goToPoint',moveState:4,x:0,z:8};
+ walker.order=target;walker.walkSpeed=1.5;walker.pedScanner={entities:['player']};
+ walker.controller={offset:()=>.025};
+ walker.collider.contactCollider=vi.fn(()=>({normal1:{x:0,z:1}}));
+ const player={position:{x:0,y:0,z:.67},heading:Math.PI,speed:0,health:100,grounded:true};
+ const sim={player,playerBody:collidable(),playerCollider:{...collidable(),handle:7,collisionGroups:()=>1},
+  playerUsesCollision:true,character:{offset:()=>.025},knockdown:0};
+ const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{
+  sim,routePastObstacle:vi.fn(()=>true),relationshipTo:()=>3,decide:()=>200,
+ });
+ const step=()=>{walker.highestEvent=undefined;return crowd.avoidOtherPeds(walker,1/60,{x:0,z:1},target,true);};
+ expect(step()).toEqual({x:0,z:0});
+ expect(walker.highestEvent).toEqual({type:3,priority:60});
+ expect(crowd.routePastObstacle).toHaveBeenCalledWith(walker,target,target,1.5,7,sim.playerBody,expect.anything(),true);
+ player.speed=3;expect(step()).toBeUndefined();
+ expect(walker.highestEvent.type).toBe(13);
+ player.speed=0;sim.playerUsesCollision=false;expect(step()).toBeUndefined();
+ expect(walker.highestEvent).toBeUndefined();
+ expect(crowd.routePastObstacle).toHaveBeenCalledOnce();
+});

@@ -7242,19 +7242,24 @@ export class WorldPedestrians {
  }
  /** Android 0x4f3208 and 0x4f35c0. A walker who collides with a standing pedestrian
   * takes a short point route, independent of the anticipatory decision on event 13. */
- private walkPastStandingPed(p:Pedestrian,other:Pedestrian,target:V2,dt:number){
+ private walkPastStandingPed(p:Pedestrian,other:Pedestrian|'player',target:V2,dt:number){
   const order=p.order??p.wanderLeg;
   if(!order||(order.kind!=='wander'&&order.kind!=='goToPoint'&&order.kind!=='followRoute'&&order.kind!=='followNodeRoute')||
-     order.moveState!==4||other.order?.kind!=='standStill'||other.down>0||p.party||playerGroupMember(this,p))return;
-  const {position:q,heading,speed}=p.actor.player,{position:center,heading:facing}=other.actor.player;
+     order.moveState!==4||p.party||playerGroupMember(this,p))return;
+  const player=other==='player';
+  if(player?this.sim.player.speed>=.1||this.sim.knockdown>0||!this.sim.player.grounded:other.order?.kind!=='standStill'||other.down>0)return;
+  const {position:q,heading,speed}=p.actor.player,{position:center,heading:facing}=player?this.sim.player:other.actor.player;
   if(speed<=0||(center.x-q.x)**2+(center.z-q.z)**2>1)return;
   // Both character controllers keep a skin outside the capsule. Test the
   // arriving step against the facing normal (AffectsPed, Android 0x4e5014).
-  const reach=p.controller.offset()+other.controller.offset()+speed*dt;
-  const normal=p.collider.contactCollider(other.collider,reach)?.normal1;
+  const collider=player?this.sim.playerCollider:other.collider;
+  const reach=p.controller.offset()+(player?this.sim.character:other.controller).offset()+speed*dt;
+  const normal=p.collider.contactCollider(collider,reach)?.normal1;
   if(!normal||normal.x*Math.sin(heading)+normal.z*Math.cos(heading)<.5)return;
-  this.noteEvent(p,EVENT.pedCollision);
-  return this.routePastObstacle(p,order,target,p.walkSpeed,other.collider.handle,other.body,
+  // The walker gets PedCollisionWithPlayer (3) when CJ blocks the path.
+  // Its handler also follows a point route around him (Android 0x4f41fc, 0x4f43c0).
+  this.noteEvent(p,player?EVENT.pedCollisionWithPlayer:EVENT.pedCollision);
+  return this.routePastObstacle(p,order,target,p.walkSpeed,collider.handle,player?this.sim.playerBody:other.body,
    {center,forward:{x:Math.sin(facing),z:Math.cos(facing)},halfWidth:.3,halfLength:.3},true);
  }
  private routePastObstacle(p:Pedestrian,order:ObstacleOrder,target:V2,speed:number,collider:number,body:RAPIER.RigidBody,box:BoxFootprint,turnFirst:boolean){
@@ -7948,7 +7953,7 @@ export class WorldPedestrians {
    // Cache only the advance warning. Contact still has to be tested on
    // the arriving step, even when this wanderer saw the blocker earlier.
    if(!avoid){
-    if(blocker!=='player'&&(relation??this.relationshipTo(p,blocker))!==RELATIONSHIP.threat&&
+    if((relation??this.relationshipTo(p,blocker==='player'?undefined:blocker))!==RELATIONSHIP.threat&&
        this.walkPastStandingPed(p,blocker,target,dt))return {x:0,z:0};
     return;
    }
