@@ -1517,7 +1517,15 @@ export class WorldPedestrians {
   if(!target&&this.playerVisibleInLight&&!this.playerVisibleInLight(origin,at))return false;
   const from={x:q.x,y:origin.z+ACQUAINTANCE_EYE_HEIGHT,z:q.z},to={x:eye.x,y:eye.z,z:-eye.y};
   const dx=to.x-from.x,dy=to.y-from.y,dz=to.z-from.z,length=Math.hypot(dx,dy,dz);
-  return length<1e-3||!this.sim.world.castRay(new RAPIER.Ray(from,{x:dx/length,y:dy/length,z:dz/length}),length,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
+  if(length<1e-3)return true;
+  const direction={x:dx/length,y:dy/length,z:dz/length};
+  if(!this.isSeeThrough)return !this.sim.world.castRay(new RAPIER.Ray(from,direction),length,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
+  // CanPedTargetPed (Android 0x59d158–184) tests buildings and objects with
+  // see-through enabled. Vehicles, other peds and dummies do not hide the target.
+  return !bulletLine(this.sim.world,from,direction,length,{
+   isShootThrough:this.isSeeThrough,
+   filter:c=>!isVehicleCollisionPart(c)&&(this.armedMoveObstacle?.(c,true)??(c.parent()?.isFixed()??true)),
+  });
  }
  /** CGroupEventHandler::IsKillTaskAppropriate (0x5F7A60): true if the attacker uses melee or ANY living member of the
   * group holds a gun (not melee). */

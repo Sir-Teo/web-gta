@@ -1,4 +1,5 @@
 import {expect,test} from 'vitest';
+import RAPIER from '@dimforge/rapier3d-compat';
 import {Ray,Vector3} from 'three';
 import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 import {NativeAcquaintance,ACQUAINTANCE_HATE,ACQUAINTANCE_RESPECT,ACQUAINTANCE_LIKE} from '../src/ped/nativeAcquaintance';
@@ -65,6 +66,38 @@ test('VCRASH1 guards see the driver of the spare Maverick through the pueblo ope
  expect(sees()).toBe(true); // +2059 to +2076
  q.x=-1312.43757;q.z=-2538.56831;
  expect(sees()).toBe(false); // +2076 to +2093
+});
+
+test('Black Project guards see through the gate mesh until a solid object blocks it',async()=>{
+ await RAPIER.init();
+ const world=new RAPIER.World({x:0,y:0,z:0});
+ try{
+  // MAF4 patrol l114 (Android l122) returns east toward +5049. The
+  // intervening face of a51_gatecon_a uses TRANSPARENT_CLOTH, surface 66.
+  const gate=world.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array([
+   204.9765625,20.8671875,-1808.265625,204.9765625,17.6640625,-1804.484375,204.9765625,16.6640625,-1804.484375,
+  ]),new Uint32Array([0,1,2])));
+  const q={x:191.535,y:16.640625,z:-1809.588},t={x:207,y:16.640625,z:-1805};
+  const guard={actor:{player:{position:q}},scriptPedType:24,ranges:{sense:30}};
+  const body={isEnabled:()=>true};
+  let transparent=true;
+  const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{
+   sim:{player:{position:t,crouched:false},playerCollider:body,playerBody:body,world},
+   isSeeThrough:(hit:RAPIER.RayColliderIntersection)=>transparent&&hit.collider.handle===gate.handle,
+   armedMoveObstacle:(c:RAPIER.Collider,objects:boolean)=>c.handle===gate.handle||objects,
+  });
+  const heading=Math.atan2(q.x-131.24,q.z+1811.194);
+  const sees=()=>crowd.seesForAcquaintance(guard,heading,Math.hypot(t.x-q.x,t.z-q.z));
+  world.step();
+  expect(sees()).toBe(true);
+  transparent=false;
+  expect(sees()).toBe(false);
+  transparent=true;
+  const object=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(206,18.3,-1805.3));
+  world.createCollider(RAPIER.ColliderDesc.cuboid(.1,1,1),object);
+  world.step();
+  expect(sees()).toBe(false);
+ }finally{world.free();}
 });
 
 test('a threat reaches only the first six respected friends after the delay and does not spread again',()=>{
