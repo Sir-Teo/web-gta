@@ -23,7 +23,7 @@ export interface ScmDecisionMaker {
  /** Whether the thread that loaded it uses mission cleanup, which decides whether it is freed with the mission. */
  forMission:boolean;
  group:boolean;referenceIndex:number;loaded:boolean;
- /** A copy's source: the default decision maker whose decisions it took (-1 for none). */
+ /** A copy's source slot, or -1 for a default template or invalid handle. */
  copiedFrom?:number;
 }
 export class ScmDecisionMakers {
@@ -45,14 +45,14 @@ export class ScmDecisionMakers {
   const file=ScmDecisionMakers.fileFor(type,group);
   return this.allocate({type,file:file??'',forMission,group,loaded:file!==undefined});
  }
- /** COPY_CHAR_DECISION_MAKER: a new slot holding a copy of a default decision maker (a script handle whose low half
-  * is the default's index, or -1 for none). CDecisionMakerTypes' copy is not in the reference; the new slot is
-  * allocated as a load's is, and the host fills it with the source's decisions. */
- copy(source:number,forMission:boolean){
+ /** Android CopyDecisionMaker (0x5aeb10) copies m_norm.ped or MISSION.grp for a literal -1.
+  * A stale handle also resolves to slot -1, but must not acquire a new template or its slot's new owner. */
+ copy(source:number,forMission:boolean,group=false){
   requireAsset(Number.isInteger(source),'Invalid decision maker source.');
   // Resolve the generation before allocation so a stale handle cannot copy a new owner of the same slot.
   const from=this.actualIndex(source);
-  return {handle:this.allocate({type:-1,file:'',forMission,group:false,loaded:true,copiedFrom:from}),from};
+  const file=source===-1?(group?'MISSION.grp':'m_norm.ped'):'';
+  return {handle:this.allocate({type:-1,file,forMission,group,loaded:true,copiedFrom:from}),from};
  }
  /** COPY_SHARED_CHAR_DECISION_MAKER (unreversed in gta-reversed; the iOS handler, 0x100203cec): when the variable the
   * copy is to be stored in already names a live decision maker (GetActualScriptThingIndex, type 7), that one is

@@ -1779,8 +1779,10 @@ export class ScmMission {
    // SetCharDecisionMaker (reversed): the ped wears the slot CTheScripts::GetActualScriptThingIndex gives, -1 for none.
    setPedDecisionMaker:(handle,decisionMaker)=>{this.world.setScriptPedDecisionMaker(this.livePed(handle),this.runtime.game.decisionMakers.actualIndex(decisionMaker));},
    seedDecisionMaker:(handle,source)=>{
-    const rows=this.decisionsFor(handle);if(!rows)return;rows.clear();
-    const from=source<0?undefined:this.decisionMaker(source)??this.world.defaultDecisionMaker?.(source);
+    // decisionsFor already made a private copy of the default file, or an empty table for a stale handle.
+    const rows=this.decisionsFor(handle);if(!rows||source<0)return;
+    rows.clear();
+    const from=this.decisionMaker(source)??this.world.defaultDecisionMaker?.(source);
     if(from)for(const [event,choices] of from)rows.set(event,choices.map(choice=>({...choice})));
    },
    setPedMaxHealth:(handle,health)=>{this.peds.setMaxHealth(handle,health);},

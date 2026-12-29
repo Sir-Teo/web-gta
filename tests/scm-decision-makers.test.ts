@@ -28,6 +28,20 @@ function run(game:ScmGameState,missionCleanup:boolean,...instructions:number[][]
  return {thread,global:(offset:number)=>new DataView(space.buffer).getInt32(offset,true)};
 }
 
+function copyScene(){
+ const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const mission=new ScmMission(script,{infoLabels:['TEST'],population:[]} as any,{} as any);
+ const {game,world}=mission.runtime,dm=game.decisionMakers;
+ const copy=(command:'COPY_CHAR_DECISION_MAKER'|'COPY_GROUP_DECISION_MAKER'|'COPY_SHARED_CHAR_DECISION_MAKER',source:number,current=0)=>{
+  const space=new Uint8Array(2048),globals=new DataView(space.buffer);
+  globals.setInt32(40,current,true);
+  space.set([...instruction(scmOpcode(command),[int(source),gvar(40)]),0x4e,0],CODE);
+  new ScmThread(space,CODE,0,undefined,{startScript(){},game,world}).run(0,4);
+  return globals.getInt32(40,true);
+ };
+ return {copy,table:(handle:number)=>mission.decisionMaker(dm.actualIndex(handle)),dm,world:world!};
+}
+
 describe('the decision makers a script loads',()=>{
  test('script edits retain other responses, stay private and cannot reach a reused slot',()=>{
   const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
@@ -61,6 +75,48 @@ describe('the decision makers a script loads',()=>{
   dm.cleanUpMissionMakers();
   expect(mission.decisionMaker(slot)).toBeUndefined();
  });
+ test('VCRASH1 copies the normal mission decisions and removes only the response to an aimed gun',()=>{
+  const {copy,table,world}=copyScene();
+  const target=copy('COPY_CHAR_DECISION_MAKER',-1);
+  world.clearPedDecisionMakerEventResponse!(target,EVENT.gunAimedAt);
+  const other=copy('COPY_CHAR_DECISION_MAKER',-1);
+  expect(table(target)?.has(EVENT.gunAimedAt)).toBe(false);
+  expect(table(other)?.has(EVENT.gunAimedAt)).toBe(true);
+  expect(table(target)?.get(EVENT.shotFired)).toContainEqual(expect.objectContaining({task:TASK.lookAt}));
+  expect(makeDecision(table(target),EVENT.shotFired,RELATIONSHIP.threat,false,()=>0)).toBe(TASK.killPedOnFoot);
+  expect(makeDecision(table(target),EVENT.damage,RELATIONSHIP.threat,false,()=>0)).toBe(TASK.killPedOnFoot);
+ });
+
+ test('COPCAR copies separate ped and group defaults and a stale group handle copies neither',()=>{
+  const {copy,table,dm}=copyScene();
+  const ped=copy('COPY_CHAR_DECISION_MAKER',-1),group=copy('COPY_GROUP_DECISION_MAKER',-1);
+  const response=(h:number,seat:boolean)=>makeDecision(table(h),EVENT.acquaintancePedHate,RELATIONSHIP.threat,seat,()=>0);
+  expect(response(ped,false)).toBe(TASK.killPedOnFoot);
+  expect(response(group,false)).toBe(TASK.groupKillThreatsBasic);
+  expect(response(group,true)).toBe(TASK.groupDriveBy);
+  dm.remove(group);
+  const replacement=copy('COPY_GROUP_DECISION_MAKER',-1);
+  expect(dm.actualIndex(group)).toBe(-1);
+  expect(response(copy('COPY_GROUP_DECISION_MAKER',group),false)).toBe(TASK.none);
+  expect(response(replacement,false)).toBe(TASK.groupKillThreatsBasic);
+ });
+
+ test('a shared default keeps edits until the destination expires and a stale source stays empty',()=>{
+  const {copy,table,dm,world}=copyScene();
+  const shared=(current:number)=>copy('COPY_SHARED_CHAR_DECISION_MAKER',-1,current);
+  const first=shared(0);
+  expect(table(first)?.has(EVENT.shotFired)).toBe(true);
+  world.clearPedDecisionMakerEventResponse!(first,EVENT.shotFired);
+  expect(shared(first)).toBe(first);
+  expect(table(first)?.has(EVENT.shotFired)).toBe(false);
+  dm.remove(first);
+  const next=shared(first);
+  expect(next).not.toBe(first);
+  expect(table(next)?.has(EVENT.shotFired)).toBe(true);
+  expect(table(copy('COPY_CHAR_DECISION_MAKER',first))?.size).toBe(0);
+  expect(table(copy('COPY_SHARED_CHAR_DECISION_MAKER',first))?.size).toBe(0);
+ });
+
  test('mission actor tables distinguish the attacker, the selected personality and the vehicle seat',()=>{
   const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
   const mission=new ScmMission(script,{infoLabels:['TEST'],population:[]} as any,{} as any);

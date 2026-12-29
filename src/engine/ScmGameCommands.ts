@@ -2923,7 +2923,7 @@ const handlers:Record<string,ScmCommandHandler>={
  START_CREDITS:(t,_p,i,now)=>{game(t,i).credits.start(now);},
  ARE_CREDITS_FINISHED:(t,_p,i)=>{t.updateCompareFlag(game(t,i).credits.finished,negated(i));},
  // The group form copies a decision maker the same way the char form does (CDecisionMakerTypes::CopyDecisionMaker).
- COPY_GROUP_DECISION_MAKER:(t,p,i)=>{const {handle,from}=game(t,i).decisionMakers.copy(t.readInt(p[0]),t.usesMissionCleanup);t.writeInt(p[1],handle);t.host?.world?.seedDecisionMaker?.(handle,from);},
+ COPY_GROUP_DECISION_MAKER:(t,p,i)=>{const {handle,from}=game(t,i).decisionMakers.copy(t.readInt(p[0]),t.usesMissionCleanup,true);t.writeInt(p[1],handle);t.host?.world?.seedDecisionMaker?.(handle,from);},
  IS_MODEL_IN_CDIMAGE:(t,p,i)=>{t.updateCompareFlag(world(t,i,'isModelInCdimage')(model(t,i,p[0])),negated(i));},
  GET_RANDOM_CAR_OF_TYPE_IN_AREA:(t,p,i)=>{t.writeInt(p[5],world(t,i,'getRandomCarOfTypeInArea')(t.readFloat(p[0]),t.readFloat(p[1]),t.readFloat(p[2]),t.readFloat(p[3]),model(t,i,p[4])));},
  // iOS 0x1001fddac asks InteriorManager for a group type, such as house (0), rather than an area code.
