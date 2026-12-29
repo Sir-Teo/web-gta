@@ -955,6 +955,24 @@ test('R3 offers widget 70 only during the fourteen start and release reads',()=>
  expect(runtime.game.pads.sideMission).toBeUndefined();
 });
 
+test.each([false,true])('QUARRY job two detonates the last barrel beyond twenty metres with the platform blast (%s)',touch=>{
+ const addExplosion=vi.fn(),point={x:632,y:810,z:-44};
+ let distance=20;
+ const {t,runtime}=fixture(118,{addExplosion,pedPosition:()=>({...point,x:point.x+distance})},touch);
+ const objects=runtime.game.objects;
+ const barrel=objects.create('KB_BARREL',point,{external:false,missionCleanup:true});
+ t.locals.setInt32(104*4,barrel.handle,true);
+ runtime.scriptSpace.set([1,0,4,0],t.base+9408);
+ t.ip=t.base+9278;t.run(10);
+ expect(addExplosion).not.toHaveBeenCalled();
+ expect(objects.exists(barrel.handle)).toBe(true);
+ distance=21;
+ t.ip=t.base+9278;t.run(20);
+ expect(addExplosion).toHaveBeenCalledWith(632,810,-44,touch?10:7);
+ expect(objects.exists(barrel.handle)).toBe(false);
+ expect(t.locals.getInt32(35*4,true)).toBe(99);
+});
+
 test.each([false,true])('QUARRY job two moves only the fourth barrel on touch (%s)',touch=>{
  const {run,t,runtime}=fixture(118,{modelBaseOffset:()=>.5},touch);
  const barrels=[22573,22607,22641,22675].map((at,n)=>{

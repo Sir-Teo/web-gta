@@ -646,7 +646,11 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    rules.set(52433,(_,i)=>{if(i.name==='SKIP_CUTSCENE_START_INTERNAL')i.opcode=0;});
    before(57523,'RETURN','SWITCH_ENTRY_EXIT',{type:9,value:'CARLS'},1);
    break;
-  case 118: // QUARRY, Android +22671 moves the fourth bomb in the second job.
+  case 118: // QUARRY
+   // Android +9364 uses the same 10 m blast as the earlier barrels.
+   // A 25 m aircraft blast can still hit CJ past the 20 m escape trigger.
+   literal('ADD_EXPLOSION',[9368],3,10);
+   // +22671 moves the fourth bomb in the second job.
    rules.set(22675,(_,i)=>{
     if(i.name!=='CREATE_OBJECT')return;
     i.parameters[1].value=664;i.parameters[2].value=847;
