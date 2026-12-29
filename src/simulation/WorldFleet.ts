@@ -1653,7 +1653,7 @@ export class WorldFleet {
  /** CGame::CanSeeOutSideFromCurrArea: nothing generates inside an interior. */
  outside:()=>boolean=()=>true;
  /** Standalone scenes without a camera use unscaled generator ranges. */
- generationMultiplier:()=>number=()=>1;
+ generationMultiplier():number{return 1;}
  cameraFrontZ?:()=>number;
  /** TheCamera.IsSphereVisible for a boat generator's origin (browser coordinates), for the 240-unit visible range. */
  sphereVisible?:(x:number,y:number,z:number)=>boolean;
