@@ -680,6 +680,35 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    });
    break;
   case 120:{ // BSKOOL
+   // Android graduates after 360, 180, Wheelie and Jump & Stop.
+   // Keep the six-test path for saves that already unlocked the stoppies.
+   const fourTests=(t:ScmThread)=>t.readInt({type:2,value:8648})<=4;
+   // +1559 at the picker checks those four records, skipping the other two.
+   literal('IF',[1480],0,3,fourTests);
+   for(const at of [1491,1519])rules.set(at,(t,i)=>{
+    if(i.name==='IS_INT_VAR_GREATER_THAN_NUMBER'&&fourTests(t))i.opcode=0;
+   });
+   // +9945..10016 awards completion without selecting a fifth lesson.
+   rules.set(9739,(t,i)=>{
+    if(i.name==='IF'&&fourTests(t)&&t.readInt({type:2,value:8680})){i.opcode=0;i.end=t.base+9823;}
+   });
+   rules.set(9782,(t,i)=>{
+    if(i.name==='SET_VAR_INT'&&fourTests(t)){i.parameters[0].value=8680;i.parameters[1].value=1;}
+   });
+   rules.set(9816,(t,i)=>{if(i.name==='ADD_VAL_TO_INT_LVAR'&&fourTests(t))i.opcode=0;});
+   // +3477, +4881, +6706, +8487 and +10076 poll Back even after
+   // a new unlock. The retained sixth test still requires Continue.
+   for(const at of [3308,4733,6501,8277,9870])rules.set(at,(_,i)=>{
+    if(i.name==='GOTO_IF_FALSE')i.opcode=0;
+   });
+   // Display Continue and Exit instead of announcing a nonexistent test.
+   rules.set(20022,(t,i)=>{
+    if(i.name==='GOTO_IF_FALSE'&&fourTests(t)&&t.readInt({type:2,value:988})===4)i.opcode=0;
+   });
+   // Android +12157, +12268 and +12372 also count only four medals.
+   for(const at of [12117,12153,12300,12336,12458,12494])rules.set(at,(t,i)=>{
+    if(i.name==='GOTO_IF_FALSE'&&t.condition&&fourTests(t))i.end=t.base+at+25;
+   });
    literal('SET_VAR_INT',[3487],1,16000);
    // Android +2040 and +2168 split the burnout and steering instructions.
    // The second hint is a one-shot even if the player waits on the bike.

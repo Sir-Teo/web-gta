@@ -1311,6 +1311,62 @@ test.each([false,true])('ZERO2 skips the desktop-only rudder message on touch (%
  expect(runtime.game.help.message).toBe(touch?'':'ZER2_2');
 });
 
+test.each([3308,4733,6501,8277,9870,11606])('Bike School touch results +%i offer Back except on the sixth certificate',at=>{
+ for(const touch of [true,false]){
+  const {t,runtime}=fixture(120,{},touch),pads=runtime.game.pads;
+  pads.pads[0].triangle=255;
+  // Bound both ways out of the results screen before the redraw.
+  for(const end of [at+31,at+38])runtime.scriptSpace.set([1,0,4,0],t.base+end);
+  for(const unlocked of [true,false]){
+   const reads=pads.reads(0,15),back=!unlocked||touch&&at!==11606;
+   t.locals.setInt32(59*4,unlocked?2:0,true);
+   t.locals.setInt32(48*4,0,true);
+   t.ip=t.base+at-11;t.run(unlocked?0:1);
+   expect(pads.reads(0,15)-reads).toBe(back?1:0);
+   expect(t.locals.getInt32(48*4,true)).toBe(back?2:0);
+  }
+ }
+});
+
+test.each([[true,4],[false,4],[true,5],[true,6]] as const)('Bike School touch=%s unlocked=%i checks the matching records and medals',(touch,unlocked)=>{
+ const {t,runtime}=fixture(120,{},touch);
+ const set=(at:number,v:number)=>t.writeInt({type:2,value:at},v);
+ const get=(at:number)=>t.readInt({type:2,value:at});
+ const mobile=touch&&unlocked===4;
+ set(8648,unlocked);
+ for(const at of [1540,9823,12526])runtime.scriptSpace.set([1,0,4,0],t.base+at);
+ t.locals.setInt32(37*4,4,true);
+ set(1084,69);
+ t.ip=t.base+9739;t.run(0);
+ expect(get(8680)).toBe(0);expect(get(8648)).toBe(unlocked);
+ set(1084,70);
+ t.ip=t.base+9739;t.run(1);
+ expect(get(8680)).toBe(+mobile);
+ expect(get(8648)).toBe(!touch?5:unlocked);
+ expect(t.locals.getInt32(37*4,true)).toBe(!touch?5:4);
+ set(8680,0);
+ for(const at of [8664,8668,8656,8672])set(at,70);
+ for(const missing of [8664,8668,8656,8672]){
+  set(missing,69);
+  t.ip=t.base+1480;t.run(2);
+  expect(get(8680)).toBe(0);
+  set(missing,70);
+ }
+ t.ip=t.base+1480;t.run(3);
+ expect(get(8680)).toBe(+mobile);
+ set(8660,70);set(8676,70);
+ t.ip=t.base+1480;t.run(4);
+ expect(get(8680)).toBe(1);
+ for(const offset of [0,4,8]){
+  for(const at of [8684,8696,8708,8720])set(at+offset,1);
+  t.ip=t.base+12052;t.run(5);
+  expect(get(8756+offset)).toBe(+mobile);
+ }
+ for(const at of [8732,8744])for(const offset of [0,4,8])set(at+offset,1);
+ t.ip=t.base+12052;t.run(6);
+ for(const at of [8756,8760,8764])expect(get(at)).toBe(1);
+});
+
 test.each([false,true])('Boat School introduces reverse at launch only on touch (%s)',touch=>{
  const {run,runtime,t}=fixture(119,{},touch);
  t.locals.setInt32(32*4,100,true);

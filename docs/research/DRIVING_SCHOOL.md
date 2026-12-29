@@ -33,6 +33,19 @@ preview and selected lesson in sync when browsing either way. An earlier
 save whose last unlock is 13 can still finish that lesson. Both modes
 use the same save slots.
 
+On touch, the five cones around the turn in The 180 follow an 8.8 m arc
+radius (Android block 71, +35401). The desktop radius is 6 m.
+
+### Bike School graduation
+
+On Android 2.11.311 the rider completes The 360, The 180, Wheelie and
+Jump & Stop. Block 120 checks those four scores at +1559 and awards
+completion at +10002. Back and Continue both work on the fourth result.
+The three prize checks at +12157, +12268 and +12372 count the same four
+medals. Desktop and saves that already unlocked Stoppie or Jump & Stoppie
+keep the six-lesson path. The [riding tests](../../tests/browser/school-balance.spec.ts)
+exercise both paths with touch controls.
+
 ## Yard placement
 
 Leaving the interior puts CJ at the scripted foot height of 33.2 m.
@@ -79,8 +92,12 @@ the school. The test checks both the mission counter and story progress.
 
 The assisted journey takes about three seconds and produces an inflated
 score. This verifies the two marker checks and the graduation branch.
-The full route, normal damage and timing, earlier lessons, campaign
-entry and persistence after reload remain open.
+A separate connected browser run used assisted travel to the school and
+automated touch controls for the drive. The route followed the streets
+north past the tram tracks, turned east at the top of the hill, crossed
+the waterfront checkpoint and returned to the school. The script timed
+116.424 seconds, applied no damage penalty and scored 76%. A fresh load
+retained all eleven touch scores, the bronze certificate and FAR_1.
 
 ## Reference points
 

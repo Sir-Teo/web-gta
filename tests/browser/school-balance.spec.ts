@@ -6,7 +6,7 @@ test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
 for(const [lesson,name,hint,steering='arrows'] of [
  [3,'Wheelie','double-tap and hold GAS'],[4,'Jump & Stop',''],[5,'Stoppie','hold BRAKE'],[6,'Jump & Stoppie',''],
  [5,'Stoppie with stick steering','hold BRAKE','stick'],
-] as const)test(lesson===6?'Touch Bike School completes with Jump & Stoppie':'Touch Bike School unlocks the next lesson after '+name,async({page})=>{
+] as const)test(lesson===6?'Touch Bike School completes a six-test save with Jump & Stoppie':lesson===4?'Touch Bike School graduates after Jump & Stop':'Touch Bike School unlocks the next lesson after '+name,async({page})=>{
  test.setTimeout(85000);
  await page.addInitScript(steering=>localStorage.setItem('grove-touch-v1',JSON.stringify({steering,steeringChosen:true})),steering);
  await page.goto('/?touch=1');
@@ -15,7 +15,9 @@ for(const [lesson,name,hint,steering='arrows'] of [
  await page.waitForFunction(()=>{const g=(window as any).__game;return g.sim.player.grounded&&!g.state().terrainHold;});
  await page.evaluate(({city,lesson})=>{
   const r=(window as any).__game.missionForProfiling().runtime;
-  r.game.stats.set(city,3);r.globals.setInt32(2162*4,lesson,true);r.loadAndLaunchMission(120);
+  r.game.stats.set(city,3);r.globals.setInt32(2162*4,lesson,true);
+  if(lesson===4)for(const at of [8664,8668,8656])r.globals.setInt32(at,70,true);
+  r.loadAndLaunchMission(120);
  },{city:STAT_CITY_UNLOCKED,lesson});
  const read=()=>page.evaluate(lesson=>{
   const g=(window as any).__game,r=g.missionForProfiling().runtime;
@@ -108,6 +110,12 @@ for(const [lesson,name,hint,steering='arrows'] of [
   await release();
  }finally{
   await session.detach();
+ }
+ if(lesson===4){
+  await expect.poll(read,{timeout:7000}).toMatchObject({completed:1,unlocked:4,faults:[]});
+  await page.locator('[data-code=MenuBack]').tap({timeout:9000});
+  await page.waitForFunction(()=>(window as any).__game.missionForProfiling().runtime.globals.getInt32(8804,true)===1,undefined,{timeout:18000});
+  return;
  }
  await expect.poll(read,{timeout:7000}).toMatchObject(lesson===6?{completed:1,faults:[]}:{unlocked:lesson+1,faults:[]});
 });
