@@ -58,3 +58,22 @@ test('an overturned, drowning or wrecked Vortex cannot use hovercraft support',a
  car.drowning=false;car.wrecked=true;
  expect(over()).toBe(false);
 });
+
+test('the Vortex accelerates on water without the car wheel coast brake',async()=>{
+ const {sim,car}=await overWater();
+ car.frozen=false;
+ car.body.setBodyType(RAPIER.RigidBodyType.Dynamic,true);
+ car.body.setTranslation({x:0,y:.4,z:300},true);
+ car.waterLevel=()=>0;
+ car.setPedInAsDriver();
+ for(let i=0;i<720;i++){
+  car.beforeStep(1/60,{x:0,y:1},false);
+  sim.world.step();
+  car.afterStep(1/60);
+ }
+ // At full throttle the propeller settles near 27.7 m/s on flat water.
+ // Treating its idle wheels as car wheels held the hull under 26 m/s.
+ expect(car.wheelGround.map(g=>g?.material)).toEqual([39,39,39,39]);
+ expect(-car.body.linvel().z).toBeGreaterThan(27);
+ expect(-car.body.linvel().z).toBeLessThan(28);
+});

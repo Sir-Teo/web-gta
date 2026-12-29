@@ -497,13 +497,16 @@ export class WorldCar extends DrivableVehicle {
   this.modelFlags=h.modelFlags;this.animGroup=assets.animGroup??DEFAULT_VEHICLE_ANIM_GROUP;this.doors=createCarDoors(h.modelFlags,this.modelId);this.debris=new FlyingComponents(sim.world,scene);
   // CAutomobile::SetupModelNodes: cars without doors have every side door not present.
   if(h.modelFlags&MODEL_FLAG.noDoors){for(const door of [DOOR.leftFront,DOOR.rightFront,DOOR.leftRear,DOOR.rightRear])this.damageState.doors[door]=DAMSTATE.notPresent;this.refreshVisuals(true);}
+  // A Vortex is subtype plane even on its suspension. ProcessWheel
+  // (0x6da74c) leaves the wheels free while the propeller drives it.
+  const wheelKind=assets.vehicle.id===MODEL_VORTEX?'plane':assets.vehicle.id===MODEL_RC_BANDIT?'rcBandit':'car';
   this.input={gravity:{applyGravity:true,disableMoveForce:false,usesCollision:true},airResistance:{},
    pedals:{accelerate:0,brake:0,automaticallyHandbrake:false,handbrake:true,engineOn:true,drowning:false,driveByAim:false,rightShoulder:0,leftShoulder:0,unloadModel:false,forwardAllowed:true,reverseAllowed:true},
    steering:{steeringAxis:0,mouseDeltaX:0,mouseThirdPerson:false,mouseSteeringEnabled:false,vehicleMouseLook:false},// ProcessControlInputs' speed-sensitive steering lock reads GetAdhesiveLimit for the wheelbase on SURFACE_TARMAC.
    steeringControl:{playerStatus:true,tarmacAdhesion:surfaceAdhesiveLimit(road.rows,road.records.get(NATIVE_WHEELBASE_SURFACE)!,road.records.get(1)!)},
    // ProcessSuspension: the Vortex (and the unused CARS_ON_WATER cheat) springs along the car's down axis (ApplySpringCollision), other cars along the contact normal (Alt).
    suspension:{mode:assets.vehicle.id===MODEL_VORTEX?'direction':'normal',makeMassTwiceAsBig:false,frameLimit:1,springLimitMultiplier:2},
-   tires:{velocityFrequency:1,playerControlled:true,vehicleGrip:{physicsStatus:false,get perfectHandling(){return CHEATS.isActive('perfectHandling');},extraPerfectHandling:false,extraHandlingNitros:false,isPlayerVehicle:true,vortex:assets.vehicle.id===MODEL_VORTEX,get vortexAccelerationBrakeStatus(){return self.hovercraftDrive?.input.accel??0;}},wheelParameters:{coastBrake:nativeCoastBrake(WHEEL_FRICTION,h.mass,assets.vehicle.id===MODEL_RC_BANDIT?'rcBandit':'car'),wheelDamageEffect:.5,playerCollisions:false}},
+   tires:{velocityFrequency:1,playerControlled:true,vehicleGrip:{physicsStatus:false,get perfectHandling(){return CHEATS.isActive('perfectHandling');},extraPerfectHandling:false,extraHandlingNitros:false,isPlayerVehicle:true,vortex:assets.vehicle.id===MODEL_VORTEX,get vortexAccelerationBrakeStatus(){return self.hovercraftDrive?.input.accel??0;}},wheelParameters:{coastBrake:nativeCoastBrake(WHEEL_FRICTION,h.mass,wheelKind),wheelDamageEffect:.5,playerCollisions:false}},
    // Exact native collision material and adhesion matrix. DoBurstAndSoftGroundRatios sinks non-Rhino wheels on SAND surfaces
    // (less as CWeather::WetRoads rises), and the player's wet multiplier comes from the road's SURFINFO.DAT wet grip.
    resolveWheel:(wheel,contact,planeMaterial)=>{
