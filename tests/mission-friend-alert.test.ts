@@ -378,3 +378,20 @@ for(const [type,event] of [[24,36],[25,37],[26,0]] as const)test('MANSIO1 civili
   expect((sender as any).fleePlayer.shooting.source).toBe(enemy);
  }else expect(sender.flee).toBe(0);
 });
+
+test('a glance follows the disliked actor for two seconds without replacing its main response',()=>{
+ const {crowd,sender,enemy,scan}=scene();
+ crowd.clock=3;
+ enemy.scriptPedType=26;
+ sender.acquaintance.set(3,1<<26);
+ sender.pedScanner.entities=[enemy];
+ Object.assign(enemy,{view:{headPosition:()=>enemy.actor.player.position}});
+ crowd.scriptDecisionMaker=()=>new Map([[37,[300,927].map(task=>({task,chances:[0,100,0,0],inVehicle:false,onFoot:true}))]]);
+ scan();
+ expect(sender).toMatchObject({highestEvent:{type:37},flee:1000,look:{endTime:5000,blendMs:500}});
+ const look=(sender as any).trackedLook;
+ enemy.actor.player.position.x=5;
+ expect(look.position().x).toBe(5);
+ crowd.people=[sender];
+ expect(look.position()).toBeUndefined();
+});

@@ -1337,6 +1337,9 @@ export class WorldPedestrians {
    const notify=p.ranges?.informFriendLimit&&hasResponseTask(dm,event,RELATIONSHIP.threat,false,TASK.informRespectedFriends);
    if(fighting&&!notify)return;
    if(notify)this.informFriends(p,foe,fighting,{type:event});
+   // HEIST9 gives casino staff a two-second glance at CJ. Android's
+   // CEventGroup::Add (0x4e2474, 0x4e2558) requests task 300 separately.
+   if(!p.look&&hasResponseTask(dm,event,RELATIONSHIP.threat,false,TASK.lookAt))this.glanceAtSource(p,foe);
    this.noteEvent(p,event);
    if(!busy&&!fighting)this.respondToThreat(p,foe,dm,RELATIONSHIP.threat,event);
    p.acquaintanceScan=ACQUAINTANCE_RAISED_SCAN_SECONDS;
@@ -2709,6 +2712,9 @@ export class WorldPedestrians {
    if(p.look||p.view?.inVehiclePose||!dm?.get(EVENT.shotFired)?.some(choice=>choice.task===TASK.lookAt))return;
    if(!hasResponseTask(dm,EVENT.shotFired,vehicleSource?RELATIONSHIP.neutral:this.relationshipTo(p,source),false,TASK.lookAt))return;
    if(vehicleSource){this.startTrackedLook(p,2000,vehicleSource);return;}
+   this.glanceAtSource(p,source);
+ }
+ private glanceAtSource(p:Pedestrian,source?:Pedestrian){
    this.startTrackedLook(p,2000,()=>{
     if(source&&!this.people.includes(source))return undefined;
     const q=(source?.actor.player??this.sim.player).position;
