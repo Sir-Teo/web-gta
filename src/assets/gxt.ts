@@ -70,6 +70,14 @@ export class NativeText {
   const hash=gxtKeyHash(key),touch=touchText&&controlNaming()==='touch'?touchText:undefined;
   if(touch&&key==='TRAINS')return 'Tap NEXT STATION to skip to the next station.';
   if(touch&&naming.winch&&key==='WINCH_V')return 'Drag ~k~~PED_FIREWEAPON~ up or down to move the magnet close to a vehicle. Tap ~k~~PED_FIREWEAPON~ to release.';
+  if(this.mission?.name==='ZERO2'&&key==='ZER2_4'){
+   if(touch)return 'Tap CANCEL to self-destruct.';
+   if(controlNaming()==='keys')return 'Press B to self-destruct.';
+  }
+  if(touch&&this.mission?.name==='ZERO4'){
+   if(key==='Z4_H13')return 'Tap MAGNET to pick up the object.';
+   if(key==='Z4_H14')return 'Tap MAGNET to drop the object.';
+  }
   // Android uses widget_grab. On PC the same script button (L1)
   // comes from alternate fire while riding and the action key on foot.
   if(this.mission?.name==='FARLIE2'&&(key==='DRV3_H'||key==='DRV3_3')){

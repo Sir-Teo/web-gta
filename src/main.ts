@@ -686,6 +686,7 @@ import {NativeScriptShadows} from './render/NativeScriptShadows';
 import {NativeCullZones,fewerPedsLimits,ZONE as CULL_ZONE} from './world/nativeCullZones';
 import {fixedCameraPosition} from './simulation/fixedCameraCollision';
 import {updateScriptPad} from './input/nativePadState';
+import {BUTTON} from './engine/ScmPads';
 import {schoolPicker,ScriptButtonReads,touchActionsForReads,touchMenuActions} from './input/scriptButtons';
 import {touchBlackjackResult,touchCasinoActions,touchCasinoHelp} from './input/casinoControls';
 import {NativeHudBigMessages} from './ui/nativeHudBigMessages';
@@ -6658,6 +6659,13 @@ async function boot() {
   const loaderLabels:Readonly<Partial<Record<number,string>>>={530:'Lift',486:'Blade',443:'Ramp',406:'Tipper',524:'Drum',544:'Ladder'};
   const loaderControl=()=>worldCar?.occupied?loaderLabels[worldCar.modelId]:undefined;
   const aircraftWeapons=(disabled:boolean)=>!disabled&&(!fleet?.remoteVehicle||mission?.remote.detonateDisabled)?fleet?.controlledPlane:undefined;
+  // ZERO2 and ZERO4 disable ordinary RC detonation and use Circle for a script action.
+  const remoteAircraftAction=()=>{
+   const plane=fleet?.controlledPlane;
+   if(!plane?.remoteControlled||!mission?.remote.detonateDisabled||mission.remote.afterExplosion)return;
+   if(plane.modelId===464&&mission.missionText==='ZERO2')return 'cancel';
+   if(plane.modelId===501&&mission.missionText==='ZERO4')return 'magnet';
+  };
   const offersWinch=()=>{
    const aircraft=fleet?.controlledPlane;
    const handle=aircraft&&mission?.vehicles.handleOf(aircraft);
@@ -7466,6 +7474,10 @@ async function boot() {
     const picker=scriptReads.syncPicker(game?.introRectangles,table?'casino':school);
     const read=scriptReads.update(button=>game?.pads.reads(0,button)??0,performance.now());
     if(game)scriptReads.consumeWidgets(read,game.pads);
+    if(!held&&read.has(BUTTON.circle)){
+     const action=remoteAircraftAction();
+     if(action)asked.push(action==='cancel'?'RC_CANCEL':'RC_MAGNET');
+    }
     // A read-only store preview stops polling during the purchase animation.
     // Do not offer a Back tap that the script will ignore during that gap.
     const spent=game?.stats.get(STAT_TOTAL_SHOPPING_BUDGET)??0;
@@ -7644,7 +7656,7 @@ async function boot() {
       const cycling=driving&&!!fleet?.occupiedBike&&!fleet.occupiedBike.motorbike;
       // CControllerConfigManager::UseFirstPersonControls excludes the gun
       // mount. Keep triangle (F) available for the script's dismount check.
-      updateScriptPad(mission.runtime.game.pads,input,driving?'driving':scopeControls()?'firstPerson':'thirdPerson',cycling,lookInverted(),padsAfterPause);
+      updateScriptPad(mission.runtime.game.pads,input,driving?'driving':scopeControls()?'firstPerson':'thirdPerson',cycling,lookInverted(),padsAfterPause,remoteAircraftAction());
       padsAfterPause=false;
       mission.runtime.updateTrainCheckpoint(fleet?.occupiedTrain?.modelId);
       // The script's FORCE_WEATHER, FORCE_WEATHER_NOW and RELEASE_WEATHER reach the one CWeather, as the cheats' do.

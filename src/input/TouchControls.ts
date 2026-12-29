@@ -262,6 +262,7 @@ const CONTEXT:readonly {action:string;label:string;code:string;name?:string;widg
  // (low in the middle on a phone, high on an iPad's 4:3).
  {action:'CONVERSATION_YES',label:'Yes',code:'KeyY',widget:{className:'reply-yes',icon:'thumbUp',art:'Yes'}},{action:'CONVERSATION_NO',label:'No',code:'KeyN',widget:{className:'reply-no',icon:'thumbDown',art:'No'}},
  {action:'GRAB',label:'Grab',code:'Grab'},
+ {action:'RC_CANCEL',label:'Cancel',code:'RemoteAction'},{action:'RC_MAGNET',label:'Magnet',code:'RemoteAction'},
  {action:'PED_ANSWER_PHONE',label:'Action',code:'Tab'},{action:'TOGGLE_SUBMISSIONS',label:'Mission',code:'Digit2'},
  {action:'GROUP_CONTROL_FWD',label:'Follow',code:'KeyG'},{action:'GROUP_CONTROL_BWD',label:'Stay',code:'KeyH'},
  // Targeting a Families member who would join: the port's GANG_RECRUIT (the same button as Follow).

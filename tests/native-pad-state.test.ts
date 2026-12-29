@@ -94,3 +94,22 @@ test('on-foot Cancel is a separate action from Look back while a touch job is ac
  pads.sideMission=undefined;
  expect(press('MouseMiddle')).toBe(255);
 });
+
+test('the RC Baron keeps the gun separate from Circle while the RC Goblin retains its cargo controls',()=>{
+ const pads=new ScmPads();
+ const circle=(code:string,action?:'cancel'|'magnet')=>{
+  updateScriptPad(pads,{scriptDown:key=>key===code,scriptMouseMovement:{x:0,y:0},stick:undefined,tilt:undefined,bicycleLean:0},
+   'driving',false,false,false,action);
+  return pads.state(0,BUTTON.circle);
+ };
+ for(const key of ['MouseFire','ControlLeft','ControlRight']){
+  expect(circle(key,'cancel')).toBe(0);
+  expect(circle(key,'magnet')).toBe(255);
+  expect(circle(key)).toBe(255);
+ }
+ for(const key of ['RemoteAction','KeyB']){
+  expect(circle(key,'cancel')).toBe(255);
+  expect(circle(key,'magnet')).toBe(255);
+  expect(circle(key)).toBe(0);
+ }
+});

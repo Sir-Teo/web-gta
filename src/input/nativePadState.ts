@@ -120,7 +120,7 @@ export function heldPadActions(down:(code:string)=>boolean,cycling=false):PadAct
 export function updateScriptPad(
  pads:import('../engine/ScmPads').ScmPads,
  input:Pick<import('./Input').Input,'scriptDown'|'scriptMouseMovement'|'stick'|'bicycleLean'|'tilt'|'loaderAxis'>&{stickFromPad?:boolean},
- controls:PadControls,cycling:boolean,invertY:boolean,afterPause:boolean,
+ controls:PadControls,cycling:boolean,invertY:boolean,afterPause:boolean,remoteAction?:'cancel'|'magnet',
 ){
  const {x,y}=input.scriptMouseMovement;
  pads.invertMouseY=invertY;
@@ -144,6 +144,13 @@ export function updateScriptPad(
  }
  if(controls==='driving'&&!pad.rightStickY&&input.loaderAxis)pad.rightStickY=input.loaderAxis;
  if(cycling&&input.bicycleLean&&!pad.leftStickY)pad.leftStickY=Math.min(127,Math.round(-input.bicycleLean*128));
+ // The flight pad's Circle maps to B. ZERO2 checks it only when the Baron is stuck.
+ // Keep the gun (Ctrl / mouse / LB) separate from self-destruct. ZERO4 also accepts Ctrl for cargo.
+ if(remoteAction){
+  const action=input.scriptDown('RemoteAction')||input.scriptDown('KeyB');
+  if(remoteAction==='cancel')pad.circle=action?255:0;
+  else if(action)pad.circle=255;
+ }
  // A package grab has no gun, aim or drive-by side effect.
  if(input.scriptDown('Grab'))pad.leftShoulder1=255;
  if(input.scriptDown('MenuUp'))pad.dpadUp=255;
