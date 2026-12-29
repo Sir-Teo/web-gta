@@ -1,4 +1,5 @@
 import {expect,test,vi} from 'vitest';
+import {fireAvoidanceRadius,fireDetour} from '../src/ped/nativeWalkRoundFire';
 import {NativeFire} from '../src/combat/nativeFire';
 import {EVENT,TASK} from '../src/ped/nativeDecisionMaker';
 import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
@@ -56,4 +57,23 @@ test('a lost target ends the response without extinguishing a distant fire',()=>
  const target=fire(1),{crowd,ped,step,scan}=scene(target);
  scan(0);step(1);target.position.x=21;step(1);
  expect(target.active).toBe(true);expect(crowd.isRespondingToEvent(ped,59)).toBe(false);
+});
+
+test('potential fire uses the short range, strength and the finite go-to segment',()=>{
+ const hazard=fire(4),{crowd,ped,scan}=scene(hazard);
+ crowd.decide.mockReturnValue(TASK.none);
+ ped.order={kind:'goToPoint',moveState:4,x:8,z:0};
+ scan(0);expect(ped.highestEvent.type).toBe(59);
+ hazard.position.x=3.9;hazard.position.y=1.1;
+ scan(.2);expect(ped.highestEvent.type).toBe(59);
+ hazard.position.x=3;hazard.strength=.99;
+ scan(.4);expect(ped.highestEvent.type).toBe(59);
+ hazard.strength=1;
+ scan(.6);expect(ped.highestEvent).toEqual({type:46,priority:31});
+ expect(ped.walkRoundFire).toBeUndefined();
+ expect([.99,1,1.99,2].map(fireAvoidanceRadius)).toEqual([1.05,1.35,1.35,1.85]);
+ const at={x:0,y:0,z:0},to={x:4,y:0,z:0};
+ expect(fireDetour(at,to,{x:6,y:0,z:0},1)).toBeUndefined();
+ expect(fireDetour(at,to,{x:2,y:0,z:2},1)).toBeUndefined();
+ expect(fireDetour(at,to,{x:2,y:.2,z:0},1)).toEqual({x:2,y:-.8});
 });

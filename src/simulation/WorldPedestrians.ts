@@ -72,6 +72,7 @@ import {armedAttack,npcTargetOptions,type ShotTarget,npcShotEnd,shotgunPelletCou
 import type {DamageKind,ShotCreator} from '../weapons/WeaponSystem';
 import type {PedShotPose} from '../weapons/nativeGunshell';
 import {WALK_ROUND_PAD,crossesObject,routePastCoveredPoint,routeRoundObject,stepCarDoorRoute,walkRoundCar,walkRoundFootprint,type BoxFootprint,type CarDoorRoute,type V2} from '../ped/nativeWalkRoundCar';
+import {fireAvoidanceRadius,fireDetour} from '../ped/nativeWalkRoundFire';
 import {walkRoundObjectPoseChanged} from '../ped/nativeWalkRoundObject';
 import {WalkRoundBuildingRoute,buildingCollisionFacing,type V3 as NativeV3} from '../ped/nativeWalkRoundBuilding';
 import {followersToRemove} from '../ped/nativePedGroup';
@@ -621,6 +622,7 @@ export interface Pedestrian {
  /** Temporary CTaskComplexWalkRoundObject, while the original go-to order is suspended. */
  walkRoundObject?:WalkRoundObject;
  nextObjectScan?:number;
+ walkRoundFire?:{order:PointOrder;center:NativeV3;radius:number;target:NativeV3};
  /** Something held up the last walked step: the next one records what it touches. */
  impeded?:boolean;
  /** CTaskComplexSmartFleeEntity from the player (or `from`, another ped): the safe distance and the seconds to the next
@@ -6538,12 +6540,29 @@ export class WorldPedestrians {
   for(const p of this.people){
    if(p.outsideArea||p.health<=0||p.event?.extinguish||p.event?.stored?.extinguish)continue;
    const at=this.nativeOrigin(p),fire=this.nearestFire(at);
-   if(!fire||nativeDistanceSquared(at,fire.position)>=400||Math.abs(nativeDelta(at.z,fire.position.z))>=2)continue;
+   if(!fire||Math.abs(nativeDelta(at.z,fire.position.z))>=2)continue;
+   const distance2=nativeDistanceSquared(at,fire.position);
+   if(distance2>=400)continue;
    this.noteEvent(p,EVENT.fireNearby);
    // CEventFireNearby always takes priority when the decision maker
    // supplies this response. ZERO1 installs it on Zero for the air raid.
-   if(this.decide(p,EVENT.fireNearby,RELATIONSHIP.neutral)!==TASK.extinguishFires)continue;
-   this.replaceResponse(p,{type:EVENT.fireNearby,extinguish:{fire}});
+   if(this.decide(p,EVENT.fireNearby,RELATIONSHIP.neutral)===TASK.extinguishFires){
+    this.replaceResponse(p,{type:EVENT.fireNearby,extinguish:{fire}});
+    continue;
+   }
+   // CNearbyFireScanner (Android 0x5ad9bc) separately checks a much
+   // shorter range before warning a walker about fire on his path.
+   const order=p.order;
+   if(p.walkRoundFire||p.walkRoundObject||p.air||p.frozen||p.down>0||distance2>=16||
+      !order||(order.kind!=='goToPoint'&&order.kind!=='followNodeRoute'&&order.kind!=='followRoute')||order.moveState===1)continue;
+   const point=order.kind==='goToPoint'?order:order.points[order.at];
+   if(!point)continue;
+   const target={x:point.x,y:-point.z,z:point.y!==undefined&&point.y>MAP_Z_LOW_LIMIT?point.y:at.z};
+   const radius=fireAvoidanceRadius(fire.strength);
+   if(!fireDetour(at,target,fire.position,radius))continue;
+   this.noteEvent(p,EVENT.potentialWalkIntoFire);
+   if(this.decide(p,EVENT.potentialWalkIntoFire,RELATIONSHIP.neutral)===TASK.walkRoundFire)
+    p.walkRoundFire={order,center:{...fire.position},radius,target};
   }
  }
  /** The approach ends 1.5 m away. Use one extinguisher command, or stand
@@ -10797,13 +10816,21 @@ export class WorldPedestrians {
     if(this.wanderNodeBlocked(p,to))p.allNodesBlocked=true;
     dx=to.x-state.position.x;dz=to.z-state.position.z;
    }
+   if(p.walkRoundFire){
+    const {order,target,center,radius}=p.walkRoundFire,at=this.nativeOrigin(p);
+    const point=order.kind==='goToPoint'?order:order.points[order.at];
+    const detour=p.order===order&&point?.x===target.x&&point.z===-target.y&&orderSpeed&&
+     !p.walkRoundObject&&!p.air&&!p.frozen&&!p.down&&!extinguish&&!hassle&&fireDetour(at,target,center,radius);
+    if(detour){dx=detour.x-at.x;dz=at.y-detour.y;}
+    else p.walkRoundFire=undefined;
+   }
    if(p.loiter&&!hassle&&p.flee<=0&&p.down===0&&p.retaliate<=0){dx=0;dz=0;}
    if(!pursuingVehicle&&!p.order&&!p.loiter&&!fleeing&&!p.attract&&!p.admiredVehicle&&!p.crossing&&!copAssigned&&!p.follow&&!p.party&&!p.investigate&&!p.disturbance&&!holdingEventPose&&p.health>0&&p.down===0){
     p.attractScan-=dt;if(p.attractScan<=0){p.attractScan=ATTRACTOR_SCAN_SECONDS;this.noticeAttractor(p);}
    }
    const goTo=p.order?.kind==='goToPoint'||p.order?.kind==='followNodeRoute'||p.order?.kind==='followRoute'?p.order:undefined;
    const waypoint=goTo?.kind==='goToPoint'?goTo:goTo?.points[goTo.at];
-   if(p.mission&&waypoint&&goTo?.moveState!==1&&!p.frozen&&!p.air&&!p.walkRound&&!objectSteer&&!hassle&&!extinguish&&orderSpeed&&(dx||dz)){
+   if(p.mission&&waypoint&&!p.walkRoundFire&&goTo?.moveState!==1&&!p.frozen&&!p.air&&!p.walkRound&&!objectSteer&&!hassle&&!extinguish&&orderSpeed&&(dx||dz)){
     const step=this.avoidOtherPeds(p,dt,{x:dx,z:dz},waypoint,true);if(step){dx=step.x;dz=step.z;}
    }else if(!pursuingVehicle&&!p.order&&!p.loiter&&!fleeing&&!p.attract&&!p.crossing&&!p.admiredVehicle&&p.health>0&&p.down===0&&(p.avoid||dx||dz)){
     const step=this.avoidOtherPeds(p,dt,{x:dx,z:dz},to);if(step){dx=step.x;dz=step.z;}
@@ -11896,7 +11923,7 @@ export class WorldPedestrians {
      if(this.startWalkRoundObject(p,pointOrder,collider,requestedPace))break;
     }
    }
-   if(canWalkRoundObject&&!p.walkRoundObject)this.scanWalkRoundObject(p,pointOrder,requestedPace);
+   if(canWalkRoundObject&&!p.walkRoundObject&&!p.walkRoundFire)this.scanWalkRoundObject(p,pointOrder,requestedPace);
    let pushedPed=false;
    // GoToCarDoorAndStandStill sets bPushOtherPeds on the direct approach. Physical weights the walker four to one.
    // The kinematic bodies receive that share of the speed lost at an actual pedestrian contact.
