@@ -112,7 +112,11 @@ for(const [id,name,objective] of [
    if(!target&&!step&&now-Math.max(h.since,h.first,h.second)>6500){
     // Search another street inside the same zone when the nearby patrol has dispersed.
     if(id===104)move(h.turn++%2?2509:2431,-1673,12.4);
-    else if(id===106)move(h.turn++%2?2038:1970,-1144,23.45);
+    else if(id===106){
+     // Glen Park rises to the west. Using the eastern height here puts CJ under the road.
+     if(h.turn++%2)move(2038,-1144,23.45);
+     else move(1970,-1144,24.82);
+    }
     else if(h.second)move(h.turn++%2?1982:2042,-1582,12.52);
     else move(h.turn++%2?2002:2064,-1614,12.42);
     h.since=now;
