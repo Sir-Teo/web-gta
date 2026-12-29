@@ -41,6 +41,32 @@ test.each(['window','body','wall'])('NPC sight of CJ in a car with a %s along th
  expect((WorldPedestrians.prototype as any).spotTarget.call(owner,ped,{x:20,y:0,z:0},cars).visible).toBe(obstacle!=='wall');
 });
 
+test.each(['CJ','glass','dummy','wall','other car','wall behind panel','wall behind glass'])('House Party driver sight with %s in the line of fire',obstacle=>{
+ world=new RAPIER.World({x:0,y:0,z:0});
+ const bodyAt=(x:number)=>world!.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x,1,0));
+ const body=bodyAt(0),playerBody=bodyAt(obstacle==='CJ'?7:-7),vehicle=bodyAt(14);
+ const collider=world.createCollider(RAPIER.ColliderDesc.capsule(.6,.3),body);
+ const playerCollider=world.createCollider(RAPIER.ColliderDesc.capsule(.6,.3),playerBody);
+ world.createCollider(RAPIER.ColliderDesc.cuboid(2,1,1),vehicle);
+ // A barrier after the near panel of the target vehicle still hides its driver.
+ const at=obstacle==='wall behind panel'?13:obstacle==='CJ'?-2:10;
+ const barrier=world.createCollider(RAPIER.ColliderDesc.cuboid(.05,1,1),obstacle==='wall'?undefined:bodyAt(at));
+ if(obstacle==='wall')barrier.setTranslation({x:at,y:1,z:0});
+ if(obstacle==='wall behind glass')world.createCollider(RAPIER.ColliderDesc.cuboid(.05,1,1),bodyAt(11));
+ world.step();
+ const owner={sim:{world,playerBody,playerCollider},bodyHandles:new Set([body.handle]),
+  isSeeThrough:(hit:RAPIER.RayColliderIntersection)=>obstacle.endsWith('glass')&&hit.collider===barrier,
+  armedMoveObstacle:(c:RAPIER.Collider)=>obstacle!=='dummy'||c!==barrier};
+ const ped={actor:{player:{position:{x:0,y:0,z:0}}},body,collider};
+ const spot=(WorldPedestrians.prototype as any).spotTarget.call(owner,ped,{x:14,y:0,z:0},[],undefined,vehicle);
+ expect(spot.visible).toBe(['CJ','glass','dummy'].includes(obstacle));
+ expect(spot.targetHandle).toBe(vehicle.handle);
+ if(obstacle==='CJ'){
+  const foe={body:bodyAt(11)};
+  expect((WorldPedestrians.prototype as any).spotTarget.call(owner,ped,{x:11,y:0,z:0},[],foe).visible).toBe(true);
+ }
+});
+
 for(const Vehicle of[WorldBike,WorldBoat,WorldPlane])for(const protectedNow of[false,true])test(`${Vehicle.name}: ordinary NPC bullet impacts dispatch damage with their creator, player protection ${protectedNow}`,()=>{
  const v=Object.assign(Object.create(Vehicle.prototype),{assets:{collision:{bounds:{radius:3}}},body:{handle:123},health:1000,disposed:false,occupied:false,modelId:487,canBeDamaged:true,onlyDamagedByPlayer:protectedNow})as any,target=scriptVehicleAttackTarget(v),shooter={id:8},owner={otherVehicleForBody:(handle:number)=>handle===123?target:undefined},collider={handle:77,parent:()=>({handle:123})};
  expect((WorldPedestrians.prototype as any).damageOtherVehicle.call(owner,collider,50,22,shooter)).toBe(true);expect(v.health).toBe(protectedNow?1000:Vehicle===WorldPlane?1000-50*Math.fround(.4):950);if(!protectedNow){expect(v.lastWeaponDamage).toBe(22);expect(v.lastDamagedBy).toEqual({ped:shooter});}

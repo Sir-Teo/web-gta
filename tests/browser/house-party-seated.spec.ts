@@ -20,7 +20,9 @@ test('House Party ally tracks the driver through dismount and never redirects to
   const driver=m.peds.createInCar(24,103,car,'driver');
   const leader=m.peds.create(26,107,{x:2465.3,y:-1654.6,z:12.2});
   const ally=m.peds.create(26,106,{x:2467.4,y:-1657.7,z:12.2});
-  g.placePlayer(2469.7,g.groundAt(2469.7,1657,25)+.025,1657);
+  // CJ stands in the line of fire until the first shot.
+  g.placePlayer(2460.495,g.groundAt(2460.495,1660.223,25)+.025,1660.223);
+  w.setPedProofs(1,{bullet:true,fire:false,explosion:false,collision:false,melee:false});
   return {car,driver,leader,ally};
  });
  await page.waitForFunction(({driver,ally,leader})=>{
@@ -80,6 +82,7 @@ test('House Party ally tracks the driver through dismount and never redirects to
    await wait(6500,()=>shots.length>0);
    tracked.push({phase,retaliate:p.retaliate,event:p.event?.type,rider:!!p.event?.rider,driverHealth:m.peds.entity(driver)?.health,initialAmmo,playerHealth:g.sim.player.health,ammo:w.pedWeaponAmmo(ally,32),busy:crowd.hasScriptTask(p)});
    phase='dismount';
+   g.placePlayer(2469.7,g.groundAt(2469.7,1657,25)+.025,1657);
    w.warpPedFromCarToCoord(driver,2456.5,-1662,-100);
    await wait(5000,()=>{const t=m.peds.entity(driver);return !!t&&!t.rider&&!t.collisionWait;});
    phase='walking';

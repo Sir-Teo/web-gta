@@ -9823,13 +9823,6 @@ export class WorldPedestrians {
     const check=()=>this.guardSight(p,foe,guard,cars);
     return {eye,aim,offset,distance,get visible(){return check();},targetHandle:foe?.body.handle};
    }
-   // LineOfSightClearForAttack passes peds=false: bystanders do not block the line.
-   const bodies=this.bodyHandles;
-   const hit=distance>0?this.sim.world.castRay(
-    new RAPIER.Ray(eye,offset.clone().normalize()),distance+.5,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,p.collider,p.body,c=>{
-     const body=c.parent();
-     return !body||!bodies.has(body.handle);
-    }):null;
    let targetBody=vehicleBody;
    if(!targetBody&&!foe){
     targetBody=this.playerRide?.()?.body;
@@ -9841,14 +9834,34 @@ export class WorldPedestrians {
      }
     }
    }
-   // Bystander filtering skips the foe's collider, and seated players disable their own collider. A ray through a
-   // gap in the target vehicle, such as a car window, can reach them without hitting the body.
-   const unobstructed=!hit||hit.timeOfImpact>=distance;
-   // At arm's length Rapier can miss a nearly axis-aligned capsule ray
-   // even with the endpoint inside CJ. Keep any closer obstruction.
-   const visible=targetBody?unobstructed||hit.collider.parent()?.handle===targetBody.handle:
-    foe?unobstructed:hit?.collider.handle===this.sim.playerCollider.handle||
-     unobstructed&&this.sim.playerBody.isEnabled()&&this.sim.playerCollider.isEnabled()&&this.sim.playerCollider.containsPoint(aim);
+   const bodies=this.bodyHandles;
+   let visible:boolean;
+   if(targetBody||foe){
+    // LineOfSightClearForAttack (0x61ce2c–80) ignores the occupant's
+    // vehicle and all pedestrians. Actual shots still hit bystanders and panels.
+    const hit=distance>0?bulletLine(this.sim.world,eye,offset.clone().normalize(),distance,{
+     excludeCollider:p.collider,excludeBody:p.body,isShootThrough:this.isSeeThrough,
+     filter:c=>{
+      const body=c.parent();
+      // Unattached static colliders also block sight. Placed objects and
+      // dummies have rigid bodies and can use the world classification.
+      if(!body)return true;
+      if(body.handle===this.sim.playerBody?.handle||body.handle===targetBody?.handle||bodies.has(body.handle))return false;
+      return this.armedMoveObstacle?.(c,true)??true;
+     },
+    }):null;
+    visible=!hit||hit.timeOfImpact>=distance;
+   }else{
+    const hit=distance>0?this.sim.world.castRay(
+     new RAPIER.Ray(eye,offset.clone().normalize()),distance+.5,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,p.collider,p.body,c=>{
+      const body=c.parent();
+      return !body||!bodies.has(body.handle);
+     }):null;
+    // At arm's length Rapier can miss a nearly axis-aligned capsule ray
+    // even with the endpoint inside CJ. Keep any closer obstruction.
+    visible=hit?.collider.handle===this.sim.playerCollider.handle||
+     (!hit||hit.timeOfImpact>=distance)&&this.sim.playerBody.isEnabled()&&this.sim.playerCollider.isEnabled()&&this.sim.playerCollider.containsPoint(aim);
+   }
    // Only an explicit vehicle target is a vehicle lock. The ride used in
    // the visibility test does not replace a pedestrian targeted by name.
    return {eye,aim,offset,distance,visible,targetHandle:vehicleBody?.handle??foe?.body.handle};
