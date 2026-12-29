@@ -347,3 +347,28 @@ test('aircraft and boats retain scripted paint and independent damage restrictio
   expect(extra).toHaveBeenCalledWith(handle,colours.tertiary,colours.quaternary);
  }
 });
+
+test('campaign restores strong vehicles and unburstable tyres independently of collision proofs',async()=>{
+ const a=fixture(async model=>({modelId:model,takeLessDamage:true,tyresDontBurst:false}));
+ a.runtime.world!.vehicleHasDriver=()=>false;
+ a.runtime.world!.vehiclePassengerCount=()=>0;
+ const parked=a.pool.create(468,position);
+ await a.pool.whenSettled(parked);
+ const driver=a.pool.nextHandle;
+ const saved=captureVehicles(a.runtime,a.pool,{entity:{modelId:560,tyresDontBurst:true,takeLessDamage:false}});
+ expect(saved.rows).toMatchObject([{handle:parked,takeLessDamage:true},{handle:driver,tyresDontBurst:true}]);
+ expect(saved.rows[0]).not.toHaveProperty('tyresDontBurst');
+ expect(saved.rows[1]).not.toHaveProperty('takeLessDamage');
+ const b=fixture(),w=b.runtime.world!;
+ const strong=w.setVehicleStrong=vi.fn(),burst=w.setVehicleCanBurstTyres=vi.fn();
+ for(const invalid of [{takeLessDamage:1},{tyresDontBurst:'false'}]){
+  const data={...saved,rows:[{...saved.rows[0],...invalid},saved.rows[1]]} as unknown as typeof saved;
+  expect(()=>prepareVehicles(b.runtime,b.pool,data,true)).toThrow('Invalid campaign vehicle table');
+ }
+ prepareVehicles(b.runtime,b.pool,JSON.parse(JSON.stringify(saved)),true)();
+ expect(strong).not.toHaveBeenCalled();
+ expect(burst).not.toHaveBeenCalled();
+ await Promise.all([parked,driver].map(h=>b.pool.whenSettled(h)));
+ expect(strong.mock.calls).toEqual([[parked,true]]);
+ expect(burst.mock.calls).toEqual([[driver,false]]);
+});

@@ -29,6 +29,8 @@ interface SavedVehicle {
  proofs?:PhysicalProofs;
  onlyDamagedByPlayer?:true;
  canBeDamaged?:false;
+ takeLessDamage?:true;
+ tyresDontBurst?:true;
  damage?:SavedDamage;
  train?:SavedTrainPlacement;
 }
@@ -105,7 +107,8 @@ export function captureVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
    if(prior)rows.push({...prior});
    continue;
   }
-  const entity=(synthetic?driver?.entity:pool.entity(handle)) as {modelId?:number;dirtLevel?:number;proofs?:PhysicalProofs;onlyDamagedByPlayer?:boolean;canBeDamaged?:boolean;damageState?:NativeCarDamage;visiblyDamaged?:boolean;upgradedStereo?:boolean;
+  const entity=(synthetic?driver?.entity:pool.entity(handle)) as {modelId?:number;dirtLevel?:number;proofs?:PhysicalProofs;onlyDamagedByPlayer?:boolean;canBeDamaged?:boolean;
+   takeLessDamage?:boolean;tyresDontBurst?:boolean;damageState?:NativeCarDamage;visiblyDamaged?:boolean;upgradedStereo?:boolean;
    freebies?:boolean;freebieModelRequested?:boolean;train?:boolean;occupied?:boolean;carriage?:NativeTrainCarriage;colourIndices?:readonly number[]}|undefined;
   if(!entity)continue;
   const model=entity.modelId??(synthetic?undefined:pool.modelOf(handle));
@@ -134,6 +137,10 @@ export function captureVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
    // vehicleFlags (0x425144) independently of the five proof bits.
    ...(entity.onlyDamagedByPlayer?{onlyDamagedByPlayer:true as const}:{}),
    ...(entity.canBeDamaged===false?{canBeDamaged:false as const}:{}),
+   // SET_CAR_STRONG (0x41edd0) and SET_CAN_BURST_CAR_TYRES
+   // (0x429190, inverted) use bits 15 and 31 in the same saved vehicleFlags.
+   ...(entity.takeLessDamage?{takeLessDamage:true as const}:{}),
+   ...(entity.tyresDontBurst?{tyresDontBurst:true as const}:{}),
    // CVehicle::Save (0x565e68) keeps vehicleFlags, including bUpgradedStereo.
    // The fitted parts, remap and nitro in a garage's CStoredCar are separate.
    ...(entity.upgradedStereo?{upgradedStereo:true as const}:{}),
@@ -190,6 +197,8 @@ export function prepareVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
   check(row.pendingClub===undefined||(row.pendingClub===true&&model===FREEBIE_MODEL.caddy&&row.freebies!==undefined));
   check(row.onlyDamagedByPlayer===undefined||row.onlyDamagedByPlayer===true);
   check(row.canBeDamaged===undefined||row.canBeDamaged===false);
+  check(row.takeLessDamage===undefined||row.takeLessDamage===true);
+  check(row.tyresDontBurst===undefined||row.tyresDontBurst===true);
   const flags=row.proofs;
   if(flags!==undefined)check(flags&&[flags.bullet,flags.fire,flags.explosion,flags.collision,flags.melee].every(v=>typeof v==='boolean'));
   const d=row.damage;
@@ -223,6 +232,8 @@ export function prepareVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
     if(row.proofs)w?.setVehicleProofs?.(handle,{...row.proofs});
     if(row.onlyDamagedByPlayer)w?.setVehicleOnlyDamagedByPlayer?.(handle,true);
     if(row.canBeDamaged===false)w?.setVehicleCanBeDamaged?.(handle,false);
+    if(row.takeLessDamage)w?.setVehicleStrong?.(handle,true);
+    if(row.tyresDontBurst)w?.setVehicleCanBurstTyres?.(handle,false);
     if(row.train){w?.setVehicleHealth?.(handle,health);return;}
     // Extract restores vehicleFlags (+0x568) before LoadVehiclePool
     // seats CJ. Older driver saves already include entry rewards in
