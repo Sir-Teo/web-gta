@@ -7227,9 +7227,11 @@ export class WorldPedestrians {
    return {point:{x:o.target.x,y:-o.target.z,z:o.target.y},moveState:o.moveState,kill:false};
   // SeekEntity passes the entity and a zero offset to the detour (Android
   // 0x4f5438, 0x4f55c4). The seek resumes its own offset on the other side.
-  if(o?.kind==='gotoPed'&&!o.follow&&!o.alongside&&!o.point){
+  // SeekEntityAiming also runs SeekEntity, alternating with a stand
+  // (Android 0x699cc0). Only the former can trigger a detour.
+  if(o?.kind==='gotoPed'&&!o.follow&&!o.alongside&&!o.point||o?.kind==='seekAiming'&&o.phase==='seek'){
    const target=o.target??'player',holder=o.target?.actor.player??this.sim.player;
-   const to=goToPedDestination(holder,o.offset),q=p.actor.player.position;
+   const to=goToPedDestination(holder,o.kind==='gotoPed'?o.offset:undefined),q=p.actor.player.position;
    const moveState=goToPointMoveState(6,Math.hypot(to.x-q.x,to.z-q.z),GO_TO_PED_WALK_DISTANCE);
    return {point:this.nativeOrigin(target),target,moveState,kill:false};
   }
