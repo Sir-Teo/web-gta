@@ -183,6 +183,30 @@ test.each([
  }finally{f.sim.dispose();}
 });
 
+test('basketball keeps the displayed high score and beats it only with a higher score after a compact save',()=>{
+ const f=fixture();
+ try{
+  const run=(v:ReturnType<typeof f.load>,offset:number,count:number)=>{
+   const t=new ScmThread(file,offset,0,undefined,{game:v.r.game,startScript(){}},v.r.scriptSpace);
+   expect(()=>t.run(0,count)).toThrow(/watchdog/);
+   return t.ip;
+  };
+  const a=f.load();
+  a.globals.setInt32(7696,750,true);
+  run(a,105261,4); // BBCHAL compares the running score and updates the display.
+  run(a,106396,1); // REGISTER_INT_STAT 215 at the end of the game.
+  expect([a.at(7688),a.stats.get(215)]).toEqual([750,750]);
+  expect(a.p.save()).toBe(true);
+  const b=f.load();
+  expect([b.at(7688),b.stats.get(215),b.at(7696),b.at(7692)]).toEqual([750,750,0,0]);
+  b.globals.setInt32(7696,749,true);
+  expect(run(b,105261,3)).toBe(105295);
+  b.globals.setInt32(7696,751,true);
+  run(b,105261,4);
+  expect(b.at(7688)).toBe(751);
+ }finally{f.sim.dispose();}
+});
+
 test('the BMX and NRG-500 challenges keep independent first-clear awards and fastest times',()=>{
  const f=fixture();
  try{

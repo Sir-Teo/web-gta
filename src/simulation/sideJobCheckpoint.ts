@@ -9,7 +9,8 @@ const BURGLARY=5960,TAXI=5964,TRUCKING=5968,PIMP=7964;
 // fastest lap. The script writes the same values to the corresponding stats.
 // STUNT compares times in seconds against the BMX and NRG-500 globals
 // at +1850 after registering the same times as stats 49 and 222.
-const mirroredRecords=[[11188,49],[11192,222],[8940,172],[9060,48],[9180,212],[8944,221],[9064,220],[9184,219]] as const;
+// At the end of basketball, BBCHAL records the best score as stat 215.
+const mirroredRecords=[[7688,215],[11188,49],[11192,222],[8940,172],[9060,48],[9180,212],[8944,221],[9064,220],[9184,219]] as const;
 // SHRANGE opens two, three or four weapon classes as cities unlock.
 const RANGE_SIZE=21092,RANGE_HINT=21096;
 // MTBIKER indexes its three finish timers by course, independently of
