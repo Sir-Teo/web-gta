@@ -1,3 +1,4 @@
+import {nativeSpeedSquared} from './nativeVehicleTraining';
 import type {ExerciseMessage} from './nativeBodyExercise';
 const f=Math.fround;
 const uFloat=(n:number)=>Math.min(0xffffffff,Math.max(0,Math.trunc(n)))>>>0;
@@ -35,7 +36,7 @@ export class NativeCyclingTraining {
    if(gain>0){skill=iFloat(Math.min(1000,f((skill+iFloat(gain))|0)));store.set(230,skill);checks++;}
    if(showUpdates&&gain>1&&skill<1000)messages.push({increase:true,stat:230,value:gain,max:1000});
   }else{
-   const [x,y,z]=input.velocity.map(f),speedSquared=f(f(f(x*x)+f(y*y))+f(z*z));
+   const speedSquared=nativeSpeedSquared(input.velocity);
    const scale=(input.contactWheels&255)<2&&speedSquared>f(f(.05)*f(.05))?3:speedSquared>f(f(.2)*f(.2))?(input.boost?1.5:1):0;
    if(scale)this.skillCounter=(this.skillCounter+uFloat(Math.ceil(f(f(ms)*scale))))>>>0;
   }

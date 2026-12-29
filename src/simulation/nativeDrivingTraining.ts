@@ -1,3 +1,4 @@
+import {nativeSpeedSquared} from './nativeVehicleTraining';
 const f=Math.fround;
 const unsignedFloat=(n:number)=>Math.min(0xffffffff,Math.max(0,Math.trunc(n)))>>>0;
 const signedFloat=(n:number)=>Math.min(0x7fffffff,Math.max(-0x80000000,Math.trunc(n)))|0;
@@ -29,7 +30,7 @@ export class NativeDrivingTraining {
    if(gain>0){skill=signedFloat(Math.min(1000,f((skill+signedFloat(gain))|0)));checks++;}
    if(showUpdates&&gain>1&&skill<1000)messages.push({increase:true,stat:160,value:gain,max:1000});
   }else{
-   const [x,y,z]=input.velocity.map(f),speed=f(Math.sqrt(f(f(f(x*x)+f(y*y))+f(z*z))));
+   const speed=f(Math.sqrt(nativeSpeedSquared(input.velocity)));
    const scale=speed>f(.8)||input.automobile&&input.contactWheels===0?1.5:speed>f(.2)?.5:0;
    if(scale){const ms=unsignedFloat(f(f(f(timeStep)/50)*1000));this.counter=unsignedFloat(f(f(this.counter)+f(f(ms)*scale)));}
   }

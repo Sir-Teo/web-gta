@@ -1,7 +1,7 @@
+import {nativeSpeedSquared} from './nativeVehicleTraining';
 const f=Math.fround;
 const uFloat=(n:number)=>Math.min(0xffffffff,Math.max(0,Math.trunc(n)))>>>0;
 const iFloat=(n:number)=>Math.min(0x7fffffff,Math.max(-0x80000000,Math.trunc(n)))|0;
-const nativeSpeedSquared=(velocity:readonly [number,number,number])=>{const [x,y,z]=velocity.map(f);return f(f(f(x*x)+f(y*y))+f(z*z));};
 /** Selected CPlayerInfo dispatch compares native squared speed with exact zero, including float32 underflow. */
 export function motorbikeTrainingMoving(velocity:readonly [number,number,number]){return nativeSpeedSquared(velocity)>0;}
 export interface MotorbikeTrainingInput {

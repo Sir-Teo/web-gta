@@ -52,10 +52,11 @@ import {NativeStatReactions,readActionReactionStats,STAT_BIKE_SKILL,swimTraining
 import {NativeBodyExercise,applyBodyExercise} from './simulation/nativeBodyExercise';
 import {NativeDrivingTraining,nativeCarAirControlModifier} from './simulation/nativeDrivingTraining';
 import {NativeCyclingTraining} from './simulation/nativeCyclingTraining';
-import {NativeMotorbikeTraining,motorbikeTrainingMoving} from './simulation/nativeMotorbikeTraining';
+import {NativeFlyingTraining,nativeSpeedSquared,trainingVelocity} from './simulation/nativeVehicleTraining';
+import {NativeMotorbikeTraining} from './simulation/nativeMotorbikeTraining';
 import {bikeContactPointCount,touchBikeBurnout} from './simulation/nativeBikeControls';
 import {androidPlayerMaxHealth} from './engine/ScmPlayerInfo';
-import {STAT_CALORIES,STAT_CITY_UNLOCKED,STAT_FIRES_STARTED,STAT_PHOTOGRAPHS_TAKEN,STAT_COST_OF_PROPERTY_DAMAGED,STAT_KILLS_SINCE_LAST_CHECKPOINT,STAT_MONEY_SPENT_ON_PROPERTY,STAT_MAX_HEALTH,STAT_PEOPLE_YOUVE_WASTED,STAT_PROGRESS_MADE,STAT_TOTAL_RESPECT,ScmStats} from './engine/ScmGameState';
+import {STAT_CALORIES,STAT_CITY_UNLOCKED,STAT_FLYING_SKILL,STAT_FIRES_STARTED,STAT_PHOTOGRAPHS_TAKEN,STAT_COST_OF_PROPERTY_DAMAGED,STAT_KILLS_SINCE_LAST_CHECKPOINT,STAT_MONEY_SPENT_ON_PROPERTY,STAT_MAX_HEALTH,STAT_PEOPLE_YOUVE_WASTED,STAT_PROGRESS_MADE,STAT_TOTAL_RESPECT,ScmStats} from './engine/ScmGameState';
 import {NativeShinyTexts} from './render/NativeShinyTexts';
 import {pedSignalQuad,type ShinyQuad} from './world/nativeShinyTexts';
 import {nativeWeaponMovement} from './weapons/nativeWeaponMovement';
@@ -4187,6 +4188,7 @@ async function boot() {
   // AR_STATS.DAT and the reversed CStats::UpdateStatsWhen* routines that read it.
   let statReactions:NativeStatReactions|undefined;
   let reactionValues:readonly number[]|undefined;
+  let flyingTraining:NativeFlyingTraining|undefined;
   let drivingTraining:NativeDrivingTraining|undefined;
   let cyclingTraining:NativeCyclingTraining|undefined;
   let motorbikeTraining:NativeMotorbikeTraining|undefined;
@@ -4194,6 +4196,7 @@ async function boot() {
    const values=readActionReactionStats(text);
    reactionValues=values;
    mission?.runtime.game.stats.configureFood(values);
+   flyingTraining=new NativeFlyingTraining(values);
    drivingTraining=new NativeDrivingTraining(values);
    cyclingTraining=new NativeCyclingTraining(values);
    motorbikeTraining=new NativeMotorbikeTraining(values);
@@ -8353,25 +8356,29 @@ async function boot() {
           const bike=fleet?.occupiedBike,onFoot=!worldCar?.occupied&&!fleet?.occupied&&!bike&&!fleet?.occupiedBoat&&!fleet?.occupiedPlane&&!playerPassenger;
           if(gameFrameDue&&onFoot&&!sim.player.swimming&&sim.footMove==='sprint')statReactions.sprinting(1000/30);
           else if(gameFrameDue&&onFoot&&!sim.player.swimming&&sim.footMove==='run')statReactions.running(1000/30);
-          // CBike counts four wheel contact points; the quad's native appearance routes to automobile driving skill.
-          if(gameFrameDue&&motorbikeTraining&&bike?.motorbike&&!bike.quad){
-           const v=bike.body.linvel(),f=Math.fround,velocity:[number,number,number]=[f(v.x/50),f(-v.z/50),f(v.y/50)];
-           // The captured CPlayerInfo dispatch skips exact zero native squared speed.
-           if(motorbikeTrainingMoving(velocity)){
-            const result=motorbikeTraining.step(50/30,{velocity,contactWheels:bike.wheelContactPoints,skill:progression.bikeSkill},game.showUpdateStats);
-            if(result.skill!==progression.bikeSkill)game.stats.set(229,result.skill);
-            for(const message of result.messages)displayStatUpdate(message.increase,message.stat,message.value);
-           }
-          }
-          const car=worldCar?.occupied?worldCar:fleet?.occupied,quad=bike?.quad?bike:undefined;
-          if(gameFrameDue&&drivingTraining&&!law.arrested&&(car||quad)){
-           const v=(car?car.car.body:quad!.body).linvel(),f=Math.fround,velocity:[number,number,number]=[f(v.x/50),f(-v.z/50),f(v.y/50)];
-           // The selected CPlayerInfo caller skips zero native squared speed; partial work pauses in a stopped car.
-           if(f(f(f(velocity[0]*velocity[0])+f(velocity[1]*velocity[1]))+f(velocity[2]*velocity[2]))>0){
-            const wheels=car?car.wheelsOnGround:quad!.wheelContactPoints;
-            const result=drivingTraining.step(50/30,{velocity,automobile:true,contactWheels:wheels,skill:progression.drivingSkill},game.showUpdateStats);
-            if(result.skill!==progression.drivingSkill)game.stats.set(160,result.skill);
-            for(const message of result.messages)displayStatUpdate(message.increase,message.stat,message.value);
+          // CPlayerInfo 0x4ae804 uses CJ's physical seat, including passengers.
+          // The focused vehicle can be a remote model. It earns no skill by itself.
+          const ride=gameFrameDue?nonTrainRide():undefined;
+          if(ride){
+           const velocity=trainingVelocity(ride.body.linvel()),appearance=nativeVehicleAppearance(ride.modelFlags);
+           if(nativeSpeedSquared(velocity)>0){
+            const cycle=isScriptBike(ride),plane=ride instanceof WorldPlane;
+            if(appearance===2&&cycle&&ride.motorbike&&motorbikeTraining){
+             const result=motorbikeTraining.step(50/30,{velocity,contactWheels:ride.wheelContactPoints,skill:progression.bikeSkill},game.showUpdateStats);
+             if(result.skill!==progression.bikeSkill)game.stats.set(STAT_BIKE_SKILL,result.skill);
+             for(const message of result.messages)displayStatUpdate(message.increase,message.stat,message.value);
+            }else if((appearance===3||appearance===5)&&plane&&flyingTraining){
+             const q=ride.body.rotation(),upZ=1-2*(q.x*q.x+q.z*q.z),skill=game.stats.get(STAT_FLYING_SKILL);
+             const result=flyingTraining.step(50/30,{velocity,grounded:ride.grounded,upZ,skill},game.showUpdateStats);
+             if(result.skill!==skill)game.stats.set(STAT_FLYING_SKILL,result.skill);
+             for(const message of result.messages)displayStatUpdate(message.increase,message.stat,message.value);
+            }else if(appearance===1&&drivingTraining&&!law.arrested&&(isScriptCar(ride)||cycle||plane)){
+             // Quad and Vortex have automobile appearance despite their specialised bodies.
+             const wheels=cycle?ride.wheelContactPoints:plane?Number(ride.grounded):ride.wheelsOnGround;
+             const result=drivingTraining.step(50/30,{velocity,automobile:true,contactWheels:wheels,skill:progression.drivingSkill},game.showUpdateStats);
+             if(result.skill!==progression.drivingSkill)game.stats.set(160,result.skill);
+             for(const message of result.messages)displayStatUpdate(message.increase,message.stat,message.value);
+            }
            }
           }
          }
