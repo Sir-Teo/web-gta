@@ -211,9 +211,6 @@ export class ScmStats {
  static isCapped(stat:number){return CAPPED_STATS.has(stat);}
 }
 
-/** CWanted::SetMaximumWantedLevel (0x561E70) chaos table. */
-const MAXIMUM_CHAOS=[0,115,365,875,1800,3500,6900];
-
 interface PendingCustomPlate {text?:string;design?:number;spawn?:Promise<void>}
 
 export type PedRelationshipEdit=[from:number,to:number,set:number,cleared:number];
@@ -234,8 +231,6 @@ export class ScmGameState {
  /** CPlayerInfo's two-wheel, wheelie and stoppie counters, which the host runs each frame (CPlayerInfo::Process). */
  readonly wheelStats=new NativePlayerWheelStats((stat,value)=>this.stats.setNewRecord(stat,value));
  readonly clock=new ScmClock();
- // CWanted static initialisers (Wanted.cpp 0x561E70 region): level 6, chaos 9200.
- maximumWantedLevel=6;maximumChaosLevel=9200;
  /** CTheScripts::UnknownDebugStuff, which the debug command counts and nothing reads. */
  debugStuff=0;
  /** How many times the script dressed the player away from a shop. */
@@ -561,6 +556,10 @@ export class ScmGameState {
  /** CWanted for the player the script alters. A host hands over the player's own with useWanted; until then the
   * runtime keeps one of its own. */
  wanted=new NativeWanted();
+ // Android CWanted::CheatWantedLevel (0x4c63a4) raises the same limits
+ // read by scripts and saved by CSimpleVariablesSaveStructure.
+ get maximumWantedLevel(){return this.wanted.maximumWantedLevel;}
+ get maximumChaosLevel(){return this.wanted.maximumChaos;}
  /** Adopt the player's CWanted, carrying over what the script has set on it so far. */
  useWanted(wanted:NativeWanted){
   wanted.setMaximumWantedLevel(this.wanted.maximumWantedLevel);wanted.maximumChaos=this.wanted.maximumChaos;wanted.multiplier=this.wanted.multiplier;
@@ -618,7 +617,7 @@ export class ScmGameState {
  }
  setMaximumWantedLevel(level:number){
   requireAsset(Number.isInteger(level)&&level>=0&&level<=6,'SET_MAX_WANTED_LEVEL outside 0..6 is unreachable in the source.');
-  this.maximumWantedLevel=level;this.maximumChaosLevel=MAXIMUM_CHAOS[level];this.wanted.setMaximumWantedLevel(level);
+  this.wanted.setMaximumWantedLevel(level);
  }
  /** The one CWeather: the world's weather, which the script's forcing and releasing reach as the cheats' do. */
  weatherHost?:{forceWeather(type:number):void;forceWeatherNow(type:number):void;releaseWeather():void};

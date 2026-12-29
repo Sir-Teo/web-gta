@@ -1,4 +1,5 @@
-import {captureIntroCheckpoint} from '../src/simulation/introCheckpoint';
+import {NativeWanted} from '../src/simulation/nativeWanted';
+import {captureIntroCheckpoint,readIntroCheckpoint,restoreIntroCheckpoint} from '../src/simulation/introCheckpoint';
 import {readScmHeader} from '../src/assets/scm';
 import {ScmThread} from '../src/engine/ScmThread';
 import {BLIP_COORD,BLIP_CONTACT_POINT,BLIP_CAR,BLIP_CHAR,BLIP_OBJECT,BLIP_PICKUP,BLIP_SPOTLIGHT,BLIP_DISPLAY_BOTH} from '../src/engine/ScmRadar';
@@ -746,4 +747,42 @@ test('inactive airport flags and a terminated KEYCARD pair leave the user marker
  for(let i=0;i<5;i++)b.markers.userMarkerSet(i,i,i,[0,0,0]);
  restoreCampaign(b.r,captureCampaign(a.r,0,true)!,100);
  expect(b.markers.drawUserMarkers()).toEqual([]);
+});
+
+test.each([5,6])('SWEET4 reads and restores the live %i-star limit after a cheat',cap=>{
+ const {r}=setup(),player=new NativeWanted();
+ r.game.setMaximumWantedLevel(4);r.game.useWanted(player);
+ player.setMaximumWantedLevel(cap); // CWanted::CheatWantedLevel
+ const base=readScmHeader(file).missions[17].start,locals=new DataView(new ArrayBuffer(4096));
+ const run=(ip:number,n:number)=>{
+  const t=new ScmThread(file,base+ip,base,locals,{game:r.game,startScript(){}},r.scriptSpace);
+  expect(()=>t.run(0,n)).toThrow(/watchdog/);
+ };
+ run(7461,2); // GET_MAX_WANTED_LEVEL, then SET_MAX_WANTED_LEVEL 0
+ expect(player.maximumWantedLevel).toBe(0);
+ run(24113,1);
+ expect([player.maximumWantedLevel,r.game.maximumChaosLevel]).toEqual([cap,cap===5?3500:6900]);
+});
+
+test.each([5,6])('an early save and a full campaign both preserve the raised %i-star limit',cap=>{
+ const a=setup();
+ for(const [offset,value] of [[260,3],[1792,2],[1808,1]])a.g.setInt32(offset,value,true);
+ for(const [stat,value] of [[147,3],[0,3],[224,9]])a.r.game.stats.set(stat,value);
+ a.r.game.setMaximumWantedLevel(4);
+ const live=new NativeWanted();a.r.game.useWanted(live);
+ live.setMaximumWantedLevel(cap);
+ const campaign=JSON.parse(JSON.stringify(captureCampaign(a.r,0,true)));
+ const intro=JSON.parse(JSON.stringify(captureIntroCheckpoint(a.r,true)));
+ for(const full of [true,false]){
+  const {r}=setup();r.game.setMaximumWantedLevel(4);
+  if(full)restoreCampaign(r,campaign,0);
+  else restoreIntroCheckpoint(r,readIntroCheckpoint(intro)!);
+  r.game.wanted.setWantedLevel(6);
+  expect(r.game.wanted.level).toBe(cap);
+ }
+ for(const maximumWantedLevel of [undefined,0,5.5,7]){
+  const {r}=setup();r.game.setMaximumWantedLevel(4);
+  restoreIntroCheckpoint(r,readIntroCheckpoint({...intro,maximumWantedLevel})!);
+  expect(r.game.maximumWantedLevel).toBe(4);
+ }
 });

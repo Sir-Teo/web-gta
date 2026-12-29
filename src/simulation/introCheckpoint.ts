@@ -4,6 +4,7 @@ import {BLIP_CONTACT_POINT,BLIP_COORD,BLIP_DISPLAY_BLIPONLY,BLIP_DISPLAY_BOTH} f
 import type {ScmRuntime} from '../engine/ScmRuntime';
 import {requireAsset} from '../assets/binary';
 import {GENERATE_ALWAYS} from '../engine/ScmCarGenerators';
+import {MAXIMUM_CHAOS} from './nativeWanted';
 import {compactPathSwitches,readPathSwitches,restorePathSwitches} from './pathCheckpoint';
 import {parkedSwitches,readParkedSwitches} from './parkedCarCheckpoint';
 import {pendingPhoneAge,restorePhoneTimer} from './phoneCheckpoint';
@@ -34,6 +35,7 @@ const flagNames=Object.keys(OPENING_FLAGS) as (keyof typeof OPENING_FLAGS)[];
 export interface IntroCheckpoint {
  flags?:OpeningFlag[];
  swimmingLesson?:number;
+ maximumWantedLevel?:5|6;
  ogLocDrive?:1|2;
  denise?:{rating:number;progress:number;carHelp:boolean};
  oysterDates?:[rating:number,progress:number][];
@@ -168,6 +170,10 @@ export function readIntroCheckpoint(value:unknown):IntroCheckpoint|undefined{
   ...(kept.length?{flags:kept}:{}),
   ...(ryder?{ryder}:{}),...(smoke?{smoke}:{}),...(loc?{loc}:{}),...(crash?{crash}:{}),
  };
+ // MAIN +3838 caps the opening region at four stars. A cheat can
+ // raise that cap before the story opens the next region.
+ const {maximumWantedLevel}=value as Partial<IntroCheckpoint>;
+ if(maximumWantedLevel===5||maximumWantedLevel===6)saved.maximumWantedLevel=maximumWantedLevel;
  // GFINIT starts Denise at 15. GFAGNT can give her a negative rating
  // even though the displayed relationship stat stops at zero.
  if(crash&&denise){
@@ -243,6 +249,9 @@ export function captureIntroCheckpoint(runtime:ScmRuntime,scriptedSave:boolean,n
     g.getInt32(1964,true)!==0||g.getInt32(1968,true)!==0||runtime.game.stats.get(STAT_CITY_UNLOCKED)!==1))return;
  const stage=intro===2&&sweet>=0&&sweet<=9?2+sweet+finale+badlands:sweet===0&&intro===1?1:undefined;
  if(stage===undefined||(race===1&&stage<9))return;
+ // The initial 6-star/9200 pair precedes MAIN. Only a level set
+ // through CWanted matches the table used to reconstruct its limit.
+ const {maximumWantedLevel,maximumChaosLevel}=runtime.game;
  const stats=runtime.game.stats;
  const flags:OpeningFlag[]=flagNames.filter(key=>g.getInt32(OPENING_FLAGS[key],true)===1);
  // CRASH_1 sets one pending event bit. Other events share this word.
@@ -250,6 +259,7 @@ export function captureIntroCheckpoint(runtime:ScmRuntime,scriptedSave:boolean,n
  return readIntroCheckpoint({flags,pedRelationships:capturePedRelationships(runtime),nodeSwitches:compactPathSwitches(runtime),parked:parkedSwitches(runtime.game.carGenerators,nowMs),
   phoneTimerAge:nowMs===undefined?undefined:pendingPhoneAge(g,nowMs),
   missionPassedAge:nowMs===undefined?undefined:runtime.game.missionPassedAge(nowMs),
+  maximumWantedLevel:maximumChaosLevel===MAXIMUM_CHAOS[maximumWantedLevel]?maximumWantedLevel:undefined,
   swimmingLesson:g.getInt32(248*4,true),attempts:stats.get(STAT_MISSION_ATTEMPTS),lastPassed:runtime.game.missionPassedKey,
   oysterDates:flags.includes('oystersAwarded')?[0,1,2,3].map(i=>{
    // GF_DATE can award points above 100. GFAGNT 150899 caps that bonus
@@ -371,6 +381,7 @@ export function restoreIntroCheckpoint(runtime:ScmRuntime,saved:IntroCheckpoint,
  // otherwise send the player back to CJ's marker over INTROST's directions to Ryder.
  put(24,1);put(84,1);put(54,2);put(248,saved.swimmingLesson??0);
  put(65,saved.tutorial);put(448,Math.min(stage,2));put(452,Math.min(9,Math.max(0,stage-2)));put(458,Math.min(2,Math.max(0,stage-11)));
+ if(saved.maximumWantedLevel!==undefined)runtime.game.setMaximumWantedLevel(saved.maximumWantedLevel);
  if(saved.attempts!==undefined)stats.set(STAT_MISSION_ATTEMPTS,saved.attempts);
  runtime.game.missionPassedKey=saved.lastPassed;
  if(saved.missionPassedAge!==undefined)runtime.game.restoreMissionPassedAge(nowMs,saved.missionPassedAge);
