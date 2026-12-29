@@ -1,5 +1,6 @@
-import {expect,it} from 'vitest';
-import {WANTED_BLINK_MS,wantedStarsDrawn} from '../src/ui/WantedHud';
+import {WantedSystem} from '../src/simulation/WantedSystem';
+import {expect,it,vi} from 'vitest';
+import {WantedHud,WANTED_BLINK_MS,wantedStarsDrawn} from '../src/ui/WantedHud';
 
 it('blinks the wanted stars on the frame counter for 2 s after a change, then holds them',()=>{
  // Frames 0-3 of each eight at 30 fps are off, 4-7 on.
@@ -16,4 +17,22 @@ it('uses the 350 ms mobile pulse until strictly after the two-second warning',()
   expect(wantedStarsDrawn(2100,100,frame,true)).toBe(false);
   expect(wantedStarsDrawn(2101,100,frame,true)).toBe(true);
  }
+});
+
+it('the mobile stars follow the wanted timestamp even when the last rendered level is unchanged',()=>{
+ const stars={style:{visibility:''}},classList={toggle(){}};
+ const element={classList,setAttribute(){},querySelector:(selector:string)=>selector==='b'?stars:{classList}};
+ vi.stubGlobal('document',{createElement:()=>element});
+ try{
+  const hud=new WantedHud({append(){}} as HTMLElement),law=new WantedSystem();
+  law.native.onPassiveDecay=()=>{law.setLevel(4);law.native.lastLevelChange=0;};
+  law.tick(5.25,true); // a forbidden territory detected during passive decay skips the warning
+  hud.update(law,5250,0,true);
+  expect(stars.style.visibility).toBe('visible');
+  law.setLevel(0);law.setLevel(4); // a real change between two draws starts a new warning
+  hud.update(law,5250,0,true);
+  expect(stars.style.visibility).toBe('hidden');
+  hud.update(law,7350,0,true);
+  expect(stars.style.visibility).toBe('visible');
+ }finally{vi.unstubAllGlobals();}
 });

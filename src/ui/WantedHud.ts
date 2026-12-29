@@ -28,7 +28,9 @@ export class WantedHud {
   const dimmed=parole>0&&!flashHidden(nowMs);
   if(dimmed!==this.shownDim){this.shownDim=dimmed;dim.classList.toggle('lit',dimmed);}
   if(searching!==this.shownSearching){this.shownSearching=searching;this.element.classList.toggle('searching',searching);}
-  const drawn=wantedStarsDrawn(nowMs,this.changedAt,frame,mobile);
+  // DrawWanted reads CWanted +0x0c. The passive territory check
+  // clears that timestamp so an enforced level need not flash again.
+  const drawn=wantedStarsDrawn(nowMs,mobile?law.native.lastLevelChange:this.changedAt,frame,mobile);
   if(drawn!==this.shownDrawn){this.shownDrawn=drawn;on.style.visibility=drawn?'visible':'hidden';}
  }
  dispose(){this.element.remove();}
