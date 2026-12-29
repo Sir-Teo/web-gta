@@ -161,6 +161,8 @@ export class NativeText {
    }
   }
   if(naming.touch&&naming.jetpack&&this.mission?.name==='HEIST5'&&key==='HM5_20')return 'Drop the jetpack before using the gun.';
+  // Android combines movement and camera help in one box, without a separate ST4_H08.
+  if(touch&&this.mission?.name==='STEAL4'&&key==='ST4_H05')return 'Move the stick to steer the crane. Tap ~k~~CAMERA_CHANGE_VIEW_ALL_SITUATIONS~ to switch views.';
   if(touch&&this.mission?.name==='STEAL5'&&key==='STE5_03')return 'Tap STINGER to drop a spike strip.';
   if(touch&&this.mission?.name==='BCOU'&&key==='BCOU_84')return 'Tap ◀ THROW or THROW ▶ to launch an item. Ride over a missed item to reclaim it.';
   if(touch&&this.mission?.name==='QUARRY'&&key==='QUAR_H1')return "Drag TIPPER down to raise the Dumper's loader or up to lower it.";
@@ -258,7 +260,7 @@ const TOUCH_MENU:Readonly<Record<string,string>>={GO_FORWARD:'▲',GO_BACK:'▼'
 /** How the HUD's text names controls: by the keys, the touch buttons (the steering as the settings give it, a script
  * menu's own while one is up), or a game controller's buttons while one is played; flying, by an aircraft's buttons.
  * A touch screen whose keyboard is being played (`keys`, a tablet's) names the keys. */
-interface ControlNaming{touch:boolean;steering:'stick'|'arrows'|'tilt';flying:boolean;winch?:boolean;loader?:boolean;bicycle?:boolean;vehicle?:boolean;jetpack?:boolean;swimming?:boolean;menu?:boolean;pad?:'playstation'|'xbox';keys?:boolean}
+interface ControlNaming{touch:boolean;steering:'stick'|'arrows'|'tilt';flying:boolean;winch?:boolean;loader?:boolean;bicycle?:boolean;vehicle?:boolean;crane?:boolean;jetpack?:boolean;swimming?:boolean;menu?:boolean;pad?:'playstation'|'xbox';keys?:boolean}
 let naming:ControlNaming={touch:false,steering:'stick',flying:false},controlNames=BROWSER_CONTROLS,touchNames=false;
 function rebuildControlNames(){
  const touch=naming.touch&&!naming.keys;
@@ -268,7 +270,7 @@ function rebuildControlNames(){
    ...naming.winch?{VEHICLE_TURRETUP:'D-PAD DOWN',VEHICLE_TURRETDOWN:'D-PAD UP'}:{}}
   :touch?{...BROWSER_CONTROLS,...TOUCH_CONTROLS,...TOUCH_STEERING[naming.steering],...naming.flying?TOUCH_FLYING:{},...naming.winch?{PED_FIREWEAPON:'WINCH'}:{},
    ...naming.swimming?{PED_FIREWEAPON:'DIVE',PED_SPRINT:'SWIM'}:{},
-   ...naming.bicycle&&!naming.flying?{VEHICLE_FIREWEAPON_ALT:'BUNNY HOP'}:{},...naming.vehicle?{VEHICLE_ENTER_EXIT:'EXIT'}:{},...naming.menu?TOUCH_MENU:{}}:BROWSER_CONTROLS;
+   ...naming.bicycle&&!naming.flying?{VEHICLE_FIREWEAPON_ALT:'BUNNY HOP'}:{},...naming.crane?{VEHICLE_ENTER_EXIT:'BACK'}:naming.vehicle?{VEHICLE_ENTER_EXIT:'EXIT'}:{},...naming.menu?TOUCH_MENU:{}}:BROWSER_CONTROLS;
 }
 /** Name the controls in HUD text by the touch buttons rather than the keys: the steering as the settings give it, and
  * the buttons an aircraft has while flying. Left out, the steering and the flying stay as they were; off, the keys

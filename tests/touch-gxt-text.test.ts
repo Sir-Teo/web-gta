@@ -1,6 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {afterEach,expect,test} from 'vitest';
-import {NativeText,gxtHudText,gxtKeyHash,readGxt,setControlNaming,setTouchText,useTouchControlNames} from '../src/assets/gxt';
+import {NativeText,controlsNamedIn,gxtHudText,gxtKeyHash,readGxt,setControlNaming,setTouchText,useTouchControlNames} from '../src/assets/gxt';
 import {TOUCH_GXT_TEXT} from '../src/assets/touchGxtText';
 afterEach(()=>{useTouchControlNames(false);setControlNaming({pad:undefined,keys:false});setTouchText(undefined);});
 const pc=readGxt(readFileSync('public/play/world/files/text/american.gxt'));
@@ -57,6 +57,32 @@ test('forklift help names the Lift drag on touch and keeps the physical keys on 
  expect(gxtHudText(text.get('RY2_68'))).toMatch(/LIFT down to raise.*up to lower/);
  setControlNaming({keys:true});
  expect(gxtHudText(text.get('RY2_68'))).toMatch(/NUM 2.*NUM 8/);
+});
+
+test('Customs Fast Track teaches the camera switch in its touch movement hint',()=>{
+ const text=new NativeText(pc),hint=()=>gxtHudText(text.get('ST4_H05'));
+ text.loadMissionText('STEAL4');setTouchText(TOUCH_GXT_TEXT);
+ const keyboard=hint();
+ useTouchControlNames(true);
+ expect(hint()).toContain('Move the stick');
+ expect(hint()).toContain('Tap CAMERA');
+ expect(controlsNamedIn(hint())).toEqual(['CAMERA_CHANGE_VIEW_ALL_SITUATIONS']);
+ setControlNaming({keys:true});expect(hint()).toBe(keyboard);
+ setControlNaming({keys:false,pad:'playstation'});expect(hint()).toBe(keyboard);
+});
+
+test('the crane exit hints use the same cross as Back while still requesting the Enter action',()=>{
+ const text=new NativeText(pc),hint=(key:string)=>gxtHudText(text.get(key));
+ text.loadMissionText('STEAL4');setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);
+ expect(hint('CR_2')).toContain('Tap ENTER');
+ setControlNaming({crane:true});
+ for(const key of ['CR_3','ST4_H09']){
+  expect(hint(key)).toContain('Tap BACK to exit the crane.');
+  expect(controlsNamedIn(hint(key))).toEqual(['VEHICLE_ENTER_EXIT']);
+ }
+ setControlNaming({keys:true});expect(hint('ST4_H09')).toContain('Press F');
+ setControlNaming({keys:false,pad:'playstation'});expect(hint('ST4_H09')).toContain('TRIANGLE');
+ setControlNaming({pad:undefined,crane:false});expect(hint('CR_2')).toContain('Tap ENTER');
 });
 
 test('the same action names Enter on foot, Exit in a vehicle and Back inside a menu',()=>{
