@@ -1291,6 +1291,31 @@ test.each([false,true])('ZERO2 skips the desktop-only rudder message on touch (%
  expect(runtime.game.help.message).toBe(touch?'':'ZER2_2');
 });
 
+test.each([[2852,2971],[4372,4456],[7150,7250],[11485,11656],[13448,13555]])(
+ 'Boat School +%i starts on either pedal and adds motion above one on touch',(at,wait)=>{
+  for(const touch of [false,true]){
+   let speed=0;
+   const vehicleSpeed=vi.fn(()=>speed);
+   const {t,runtime}=fixture(119,{vehicleSpeed},touch);
+   const start=at+23,pad=runtime.game.pads.pads[0];
+   t.locals.setInt32(37*4,42,true);
+   for(const end of [start,wait])runtime.scriptSpace.set([1,0,4,0],t.base+end);
+   function check(now:number,value:number,button?:'square'|'cross'){
+    speed=value;pad.cross=button==='cross'?255:0;pad.square=button==='square'?255:0;
+    t.ip=t.base+at;t.run(now);
+    return t.ip-t.base-4;
+   }
+   expect(check(0,1)).toBe(wait);
+   expect(check(1,1.01)).toBe(touch?start:wait);
+   if(touch){
+    expect(vehicleSpeed).toHaveBeenCalledWith(42);
+    expect(t.locals.getFloat32(49*4,true)).toBe(Math.fround(1.01));
+   }else expect(vehicleSpeed).not.toHaveBeenCalled();
+   expect(check(2,0,'cross')).toBe(start);
+   expect(check(3,0,'square')).toBe(start);
+  }
+ });
+
 test('touch Driving School starts timing on motion above one without either pedal',()=>{
  for(const [touch,speed,expected] of [[true,1,31533],[true,1.01,31302],[false,2,31533]] as const){
   const {t,runtime}=fixture(71,{},touch);

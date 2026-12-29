@@ -664,6 +664,15 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
     i.parameters[1].value=664;i.parameters[2].value=847;
    });
    break;
+  case 119: // BOAT +2954, +4537, +7353, +11715, +13698
+   // Keep both pedal checks. Android also starts timing a moving boat.
+   for(const at of [2868,4388,7166,11501,13464])rules.set(at,(t,i)=>{
+    if(i.name!=='GOTO_IF_FALSE')return;
+    const speed=Math.fround(world(t,i,'vehicleSpeed')(t.locals.getInt32(37*4,true)));
+    t.locals.setFloat32(49*4,speed,true);
+    if(speed>1)t.condition=true;
+   });
+   break;
   case 120:{ // BSKOOL
    literal('SET_VAR_INT',[3487],1,16000);
    // Android +2040 and +2168 split the burnout and steering instructions.
