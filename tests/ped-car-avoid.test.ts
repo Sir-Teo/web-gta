@@ -78,3 +78,23 @@ test('a contact on the destination side of the vehicle leaves the original task 
  expect(walker.highestEvent).toBeUndefined();
  expect(walker.order.carRoute).toBeUndefined();
 });
+
+test('a wandering pedestrian keeps the car route between scans and drops it when the car moves',()=>{
+ const {q,center,car,crowd,walker}=fixture();
+ walker.order=undefined;
+ const target={x:5,z:0},wander={kind:'wander',moveState:4,node:{},target,carRoute:undefined};
+ const step=(time:number)=>{crowd.clock=time;return crowd.roundCarsFrom(q,target,[car],undefined,wander,0,walker);};
+ const footprint=vi.spyOn(crowd,'carFootprint');
+ expect(step(0)).toEqual({x:9,z:0});
+ expect(step(.499)).toEqual({x:9,z:0});
+ expect(footprint).not.toHaveBeenCalled();
+ const first=step(.5);
+ expect(first.z).not.toBe(0);
+ expect(wander.carRoute).toMatchObject({car});
+ expect(walker.highestEvent).toEqual({type:56,priority:29});
+ expect(step(.51)).toEqual(first);
+ expect(footprint).toHaveBeenCalledOnce();
+ car.car.body.translation=()=>({...center,z:12});
+ expect(step(.52)).toEqual({x:9,z:0});
+ expect(wander.carRoute).toBeUndefined();
+});

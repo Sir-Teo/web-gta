@@ -391,6 +391,7 @@ export interface Pedestrian {
  sexiness?:number;nextSexyPedScanMs?:number;
  vehicleScanner?:NativeEntityScanner<ScanVehicle>;
  nextVehicleScan?:number;walkCarContact?:number;
+ wanderCar?:{kind:'wander';node:PathNode;target:V2;moveState:4;carRoute?:NodeCarRoute};
  standardScanAt?:number;
  admiredVehicle?:{vehicle:ScanVehicle;until:number;look?:LookAtTask};
  /** The death animation finished before the first corpse hit; independent of the removal timer a medic refreshes.
@@ -6047,7 +6048,7 @@ export class WorldPedestrians {
   return this.decide(p,EVENT.potentialWalkIntoVehicle,RELATIONSHIP.neutral)===TASK.walkRoundCar;
  }
  roundCarsFrom(q:{x:number;y:number;z:number},target:{x:number;z:number},cars:Iterable<WorldCar>,ignored?:ScriptVehicleAttackTarget,
-  order?:PointOrder,blockedSeconds=0,ped?:Pedestrian){
+  order?:PointOrder|Pedestrian['wanderCar'],blockedSeconds=0,ped?:Pedestrian){
   const route=order?.carRoute;
   // WalkRoundCar follows the chosen point route. Picking a corner every frame
   // can send a runner back around the same forklift as soon as he turns.
@@ -6067,6 +6068,7 @@ export class WorldPedestrians {
   }
   const due=ped&&order?.moveState!==1&&!ped.frozen&&!ped.air&&!ped.walkRoundFire&&this.clock>=(ped.nextVehicleScan??=this.clock+.5);
   if(due)ped.nextVehicleScan=this.clock+.5;
+  if(order?.kind==='wander'&&!due&&ped?.walkCarContact===undefined)return {x:target.x-q.x,z:target.z-q.z};
   let aim:{x:number;z:number}=target,nearest=Infinity;
   for(const car of cars){
    if(car===ignored||car.disposed||this.sim.vehicleInArea?.(car)===false)continue;
@@ -8329,7 +8331,7 @@ export class WorldPedestrians {
    const kind=trainKills||contact.powered||vehicleKillsPeds(speedSquared)?pedVehicleImpact(impact.pedIntensity*(trainKills?2:1),-normal.y):'push';
    // A walker can be pushed clear before the controller sweep records the car.
    // Use the actual closing contact and its facing threshold (Android 0x4e4bb0).
-   if(p.mission&&kind==='push'&&!vehicleKillsPeds(speedSquared)&&
+   if((p.mission||p.wanderCar)&&kind==='push'&&!vehicleKillsPeds(speedSquared)&&
       normal.x*Math.sin(heading)+normal.z*Math.cos(heading)>=.35)p.walkCarContact=body.handle;
    // KillPedWithCar 0x598a30–74. DestroyCarMelee protects the attacker
    // only against their own target below 7.5 m/s. The push still applies.
@@ -10884,6 +10886,12 @@ export class WorldPedestrians {
     if(this.wanderNodeBlocked(p,to))p.allNodesBlocked=true;
     dx=to.x-state.position.x;dz=to.z-state.position.z;
    }
+   // CTaskComplexWander's go-to also runs CVehiclePotentialCollisionScanner
+   // (Android 0x5b082c). Keep the chosen corners only while following this node.
+   if(wandering&&p.target&&!p.admiredVehicle&&this.activeWanderer(p)){
+    if(p.wanderCar?.node!==p.target)p.wanderCar={kind:'wander',node:p.target,target:to,moveState:4};
+    if(!p.avoid)({x:dx,z:dz}=this.roundCarsFrom(state.position,p.wanderCar.target,cars,undefined,p.wanderCar,p.blocked,p));
+   }else p.wanderCar=undefined;
    if(p.walkRoundFire){
     const {order,target,center,radius}=p.walkRoundFire,at=this.nativeOrigin(p);
     const point=order.kind==='goToPoint'?order:order.points[order.at];
@@ -10901,7 +10909,8 @@ export class WorldPedestrians {
    if(p.mission&&waypoint&&!p.walkRoundFire&&goTo?.moveState!==1&&!p.frozen&&!p.air&&!p.walkRound&&!objectSteer&&!hassle&&!extinguish&&orderSpeed&&(dx||dz)){
     const step=this.avoidOtherPeds(p,dt,{x:dx,z:dz},waypoint,true);if(step){dx=step.x;dz=step.z;}
    }else if(!pursuingVehicle&&!p.order&&!p.loiter&&!fleeing&&!p.attract&&!p.crossing&&!p.admiredVehicle&&p.health>0&&p.down===0&&(p.avoid||dx||dz)){
-    const step=this.avoidOtherPeds(p,dt,{x:dx,z:dz},to);if(step){dx=step.x;dz=step.z;}
+    const route=p.wanderCar?.carRoute;
+    const step=this.avoidOtherPeds(p,dt,{x:dx,z:dz},route?.points[route.at]??to);if(step){dx=step.x;dz=step.z;}
    }else p.avoid=undefined;
    if(p.trainBoarding&&!p.frozen){
     const step=this.stepTrainBoarding(p,p.trainBoarding,dt,cars);
