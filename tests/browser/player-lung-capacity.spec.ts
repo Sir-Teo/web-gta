@@ -10,8 +10,16 @@ test('native lung stats reach swimming, recovery, reset and the visible breath b
  const bar=page.getByRole('progressbar',{name:'Breath',exact:true});
  const read=()=>page.evaluate(()=>{const g=(window as any).__game,e=document.querySelector('.breath-bar') as HTMLElement;return {breath:g.sim.player.breath,capacity:g.sim.playerLungCapacity(),health:g.sim.player.health,swimming:g.sim.player.swimming,state:g.sim.player.swimState,minute:g.sim.timeMinutes,max:e.getAttribute('aria-valuemax'),fill:parseFloat((e.querySelector('i') as HTMLElement).style.width),hidden:e.hidden};});
  try{
+  await page.evaluate(()=>(window as any).__game.placePlayer(2600,2,2600));
+  await expect(bar).toBeVisible({timeout:60000});
   await page.evaluate(()=>{const g=(window as any).__game;g.sim.player.breath=575;g.sim.player.requireHandleBreath=false;});
-  await expect(bar).toBeVisible();await expect(bar).toHaveAttribute('aria-valuemax','1150');const half=await read();rows.push({mode:'initial half',...half});expect(half.fill).toBeGreaterThanOrEqual(50);expect(half.fill).toBeLessThan(60);
+  await expect(bar).toBeVisible();await expect(bar).toHaveAttribute('aria-valuemax','1150');
+  await expect.poll(async()=>(await read()).fill).toBeLessThan(60);
+  const half=await read();rows.push({mode:'initial half',...half});expect(half.fill).toBeGreaterThanOrEqual(50);expect(half.fill).toBeLessThan(60);
+  // Start a new swim task below the surface. Moving an existing surface
+  // task does not change its swimming state to underwater.
+  await page.evaluate(p=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,p.x,-p.z,p.y),initial.position);
+  await page.waitForFunction(()=>{const g=(window as any).__game;return !g.state().terrainHold&&!g.sim.player.swimming;},undefined,{timeout:60000});
   await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,2600,-2600,-4));
   await page.waitForFunction(()=>{const g=(window as any).__game;return !g.state().terrainHold&&g.sim.player.swimming&&g.sim.player.swimState===4;},undefined,{timeout:60000});
   const start=await page.evaluate(()=>{const g=(window as any).__game;g.sim.resetPlayerBreath();return {minute:g.sim.timeMinutes,health:g.sim.player.health};});

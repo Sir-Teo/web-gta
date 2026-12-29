@@ -21,3 +21,10 @@ export const HUD_ITEM={none:-1,armour:3,health:4,radar:8,breath:10} as const;
 export function hudFlashOff(item:number|undefined,gameTimeMs:number){
  return flashHidden(gameTimeMs)?item??HUD_ITEM.none:HUD_ITEM.none;
 }
+
+/** CWidgetPlayerInfo::Draw (0x35094c–988, 0x350a78–ac8). A displayed
+ * bar renews its own timestamp until the player catches their breath.
+ * Increasing capacity on land alone does not start this sequence. */
+export function showBreathBar(inWater:boolean,breath:number,capacity:number,now:number,lastDraw:number){
+ return inWater||breath<capacity&&now<lastDraw+500;
+}

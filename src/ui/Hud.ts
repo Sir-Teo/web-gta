@@ -1,6 +1,6 @@
 import type { DisplaySettings } from '../core/frameLimiter';
 import type { AudioSettings } from '../audio/settings';
-import {HUD_ITEM,healthBarHidden,armourBarHidden,hudMoney,healthBarWidth,armourBarWidth,barFill} from './nativeHudBars';
+import {HUD_ITEM,showBreathBar,healthBarHidden,armourBarHidden,hudMoney,healthBarWidth,armourBarWidth,barFill} from './nativeHudBars';
 import { NativeHudNames, type NativeHudNameFrame } from './nativeHudNames';
 import type { DrawnHudBigMessages } from './nativeHudBigMessages';
 import {elementSize} from './elementSize';
@@ -616,10 +616,11 @@ export class Hud {
    * CHud's big message, or the prompt line the text commands write. */
   get messageShowing(){return !!this.photoUntil||!!this.messageText||!this.element.querySelector<HTMLElement>('.big-message')!.hidden;}
   /** Last values written to the DOM, so a frame that changes nothing writes nothing. */
+  private lastBreathDraw=0;
   private written=new Map<string,string>();
   private put(key:string,value:string,write:(value:string)=>void){if(this.written.get(key)!==value){this.written.set(key,value);write(value);}}
   private els?:{help:HTMLElement;stat:HTMLElement;health:HTMLElement;healthFill:HTMLElement;armour:HTMLElement;armourFill:HTMLElement;breath:HTMLElement;breathFill:HTMLElement};
-  update(sim: Simulation, bars:{maxHealth:number;healthStat:number;maxArmour:number;flashOff:number;gameTimeMs:number}) {
+  update(sim: Simulation, bars:{maxHealth:number;healthStat:number;maxArmour:number;flashOff:number;gameTimeMs:number;submerged:boolean}) {
     const {flashOff,gameTimeMs}=bars;
     const q=(selector:string)=>this.element.querySelector<HTMLElement>(selector)!;
     const e=this.els??=(()=>{const health=q('.health-bar'),armour=q('.armour-bar'),breath=q('.breath-bar');
@@ -650,7 +651,9 @@ export class Hud {
     // CWidgetPlayerInfo::Draw calls RenderBreathBar for the entire swim
     // task, even at the surface with full lungs (0x350948–978).
     const capacity=sim.playerLungCapacity();
-    this.put('breath.hidden',String(!sim.player.swimming&&sim.player.breath>=capacity),v=>{e.breath.hidden=v==='true';});
+    const showAir=showBreathBar(sim.player.swimming||bars.submerged,sim.player.breath,capacity,gameTimeMs,this.lastBreathDraw);
+    if(showAir)this.lastBreathDraw=gameTimeMs;
+    this.put('breath.hidden',String(!showAir),v=>{e.breath.hidden=v==='true';});
     this.put('breath.now',String(Math.ceil(sim.player.breath)),v=>e.breath.setAttribute('aria-valuenow',v));
     this.put('breath.max',String(Math.ceil(capacity)),v=>e.breath.setAttribute('aria-valuemax',v));
     this.put('breath.fill',`${barFill(sim.player.breath,capacity)}%`,v=>{e.breathFill.style.width=v;});

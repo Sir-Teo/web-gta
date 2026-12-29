@@ -3,6 +3,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import {beginPlayerBreathFrame,handlePlayerBreath,boatDriverNeedsBreath} from '../src/simulation/playerBreath';
 import {updatePlayerSwim,type SwimPlayer} from '../src/simulation/playerSwim';
 import {SWIM} from '../src/simulation/nativeSwim';
+import {WorldBoat} from '../src/simulation/WorldBoat';
 import {Simulation} from '../src/simulation/Simulation';
 
 beforeAll(async()=>{await RAPIER.init();});
@@ -74,4 +75,38 @@ test('HandlePlayerBreath drowns at (int32)(timeStep x 3) per 30 fps frame: 150 a
  // Surfacing resets the countdown, so the next dive's first frame hits at once.
  breathStep(p,false,1,50/60,100,false);p.breath=0;
  expect(breathStep(p,true,1,50/60,100,false).damage).toBe(5);
+});
+
+test('boat drowning compares native floats at the water, inversion and speed thresholds',()=>{
+ const needs=(force=2,up=-1,x=0,y=0)=>boatDriverNeedsBreath(force,1000,1,up,x,y);
+ expect(needs(Math.fround(.8))).toBe(false);
+ expect(needs(.8000001)).toBe(true);
+ expect(needs(2,-.60000001)).toBe(false);
+ expect(needs(2,-.6000001)).toBe(true);
+ expect(needs(2,-1,.049999999)).toBe(false);
+ expect(needs(2,-1,0,-.049999999)).toBe(false);
+});
+
+test('an inverted submerged boat exposes its occupant state before the driver check and clears it on recovery',()=>{
+ const zero=()=>({x:0,y:0,z:0});
+ let speed=0,upsideDown=true,ticks=0;
+ const boat=Object.assign(Object.create(WorldBoat.prototype),{
+  sim:{player:{health:125},handlePlayerBreath(){ticks++;}},
+  body:{translation:zero,rotation:()=>upsideDown?{x:1,y:0,z:0,w:0}:{x:0,y:0,z:0,w:1},linvel:()=>({...zero(),x:speed}),angvel:zero},
+  assets:{collision:{bounds:{min:[-1,-2,-.5],max:[1,2,.5]}}},
+  handling:{values:{mass:1000,turnMass:2500,centerOfMassX:0,centerOfMassY:0,centerOfMassZ:0,suspensionDamping:.5}},
+  modelId:473,water:{touching:true,buoyancy:15},waterLevel:()=>1,occupied:false,splashClock:0,splashes:[],
+ });
+ const step=()=>{boat.floatOnWater(1/100,true);return [boat.submergedInWater,boat.occupantsUnderwater,ticks];};
+ expect(step()).toEqual([true,true,0]);
+ boat.occupied=true;
+ expect(step()).toEqual([true,true,1]);
+ speed=2.5;
+ expect(step()).toEqual([true,false,1]);
+ speed=0;upsideDown=false;
+ expect(step()).toEqual([true,false,1]);
+ upsideDown=true;
+ expect(step()).toEqual([true,true,2]);
+ boat.waterLevel=undefined;
+ expect(step()).toEqual([false,false,2]);
 });

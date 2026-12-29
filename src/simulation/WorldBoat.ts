@@ -19,7 +19,7 @@ import {carriedByRecording,syncFrozenVehicle} from './nativeFrozenVehicle';
 import {usesRecordingMotion,type RecordedVehicle} from './recordingBody';
 import {NativeDrivingAnims} from './nativeDrivingAnims';
 import {vehicleDestroyed} from './vehicleDestroyed';
-import {boatDriverNeedsBreath} from './playerBreath';
+import {boatDriverNeedsBreath,boatSubmerged} from './playerBreath';
 import {splitThrottle,type VehiclePedals} from '../input/vehiclePedals';
 import {padSteeringAxis} from './nativeSteeringInput';
 import {Group,Quaternion,Vector3,type Scene} from 'three';
@@ -369,8 +369,11 @@ export class WorldBoat extends DrivableVehicle {
  gunSwitchedOff=false;
  /** bOnWater from the last ProcessBoatControl. */
  private onWater=false;
+ private underwater=false;
  /** ProcessBoatControl's physical submerged flag: buoyancy exceeds its native mass/timestep threshold. */
  get submergedInWater(){return this.onWater;}
+ /** CWidgetPlayerInfo checks both vehicle flags, independent of the occupied seat. */
+ get occupantsUnderwater(){return this.underwater;}
  /** Actual drawn static-propeller origins, retaining primary/secondary slots when a frame is missing. */
  propellerPositions(){return this.components?.propellerPositions()??[undefined,undefined];}
  /** m_GasPedal, m_BrakePedal, m_fRawSteerAngle and m_fSteerAngle as CBoat::ProcessControlInputs keeps them. */
@@ -412,7 +415,7 @@ export class WorldBoat extends DrivableVehicle {
   this.steerAngle=f(this.rawSteer*lock);
  }
  private floatOnWater(dt:number,recorded:boolean){
-  this.onWater=false;
+  this.onWater=false;this.underwater=false;
   // cBuoyancy asks GetWaterLevel at the body's own height with its bTouchingWater (iOS 0x10045f9f0), so
   // limited-depth water far over it, or water far under it, is none.
   const hook=this.waterLevel;if(!hook){this.inWater=false;return;}
@@ -427,7 +430,8 @@ export class WorldBoat extends DrivableVehicle {
   // FindWaterLevelNorm asks each hull point's water with its swell normal, at the hull's height, touching.
   state.waterNormal=(x,y,out)=>{hook(x,y,waterHeight,true,out);};
   const result=applyNativeBoatBuoyancy(state,level,dt*50,sample,1,this.hitWall);
-  if(this.occupied&&this.sim.player.health>0&&result.inWater&&boatDriverNeedsBreath(result.force,state.mass,dt*50,state.up[2],moveSpeed[0],moveSpeed[1]))this.sim.handlePlayerBreath(dt);
+  this.underwater=result.inWater&&boatDriverNeedsBreath(result.force,state.mass,dt*50,state.up[2],moveSpeed[0],moveSpeed[1]);
+  if(this.underwater&&this.occupied&&this.sim.player.health>0)this.sim.handlePlayerBreath(dt);
   // Bow spray from partly submerged edges once per native 30 fps frame.
   this.splashClock+=dt;
   if(sample.sample&&this.splashClock>=1/30){
@@ -435,7 +439,7 @@ export class WorldBoat extends DrivableVehicle {
    for(const edge of nativeBuoyancySplashEdges(sample.sample)){const particles=nativeSplashParticles({...state,moveSpeed},edge.from,edge.to);if(particles){this.splashes.push(...particles);this.splashReport=moveSpeed;}}
   }
   this.water.touching=state.touchingWater;this.inWater=result.inWater;this.immersion=result.inWater?result.immersion:0;
-  const onWater=result.inWater&&result.force>dt*50*state.mass*.0008;this.onWater=onWater;
+  const onWater=result.inWater&&boatSubmerged(result.force,state.mass,dt*50);this.onWater=onWater;
   // Recorded velocity owns the hull's motion. The buoyancy sample still drives the spray and wake.
   if(recorded){this.lastImmersion=this.immersion;return;}
   // cBuoyancy::ProcessBuoyancyBoat answers for a boat whenever the water level is known, with no force when no hull

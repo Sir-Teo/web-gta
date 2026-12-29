@@ -33,9 +33,17 @@ export function handlePlayerBreath(player:PlayerBreathState,decrease:boolean,mul
  return {...result,damage};
 }
 
-/** CVehicle::ProcessBoatControl's occupied-driver breath branch. Input is the
- * pre-response velocity and unscaled native buoyancy force. bIsDrowning is
- * cleared later in that routine, so its final value is not a breath trigger. */
+// Android CVehicle::ProcessBoatControl 0x6e0488–d8 sets the physical
+// submerged flag from the vertical force before applying water resistance.
+export function boatSubmerged(forceZ:number,mass:number,timeStep:number){
+ const f=Math.fround;
+ const threshold=f(f(timeStep)*f(f(f(mass)*f(.1))*f(.008)));
+ return f(forceZ)>threshold;
+}
+
+/** The boat's drowning flag is set before the driver check (0x6e04dc–0534).
+ * Both horizontal speeds use the pre-response float widened for a double comparison. */
 export function boatDriverNeedsBreath(forceZ:number,mass:number,timeStep:number,upZ:number,moveX:number,moveY:number){
- return forceZ>timeStep*mass*.0008&&upZ<-.6&&Math.abs(moveX)<.05&&Math.abs(moveY)<.05;
+ const f=Math.fround;
+ return boatSubmerged(forceZ,mass,timeStep)&&f(upZ)<f(-.6)&&Math.abs(f(moveX))<.05&&Math.abs(f(moveY))<.05;
 }

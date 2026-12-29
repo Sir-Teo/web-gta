@@ -1,5 +1,5 @@
 import {expect,test} from 'vitest';
-import {HUD_ITEM,hudFlashOff,healthBarHidden,armourBarHidden,hudMoney,healthBarWidth,armourBarWidth,barFill} from '../src/ui/nativeHudBars';
+import {HUD_ITEM,showBreathBar,hudFlashOff,healthBarHidden,armourBarHidden,hudMoney,healthBarWidth,armourBarWidth,barFill} from '../src/ui/nativeHudBars';
 test('the health bar blinks on the mobile 350 ms cycle under 10 health; the armour bar shows only above 1',()=>{
  for(const start of [0,350,35000]){
   for(const ms of [0,1,150,151,349,350]){
@@ -30,4 +30,12 @@ test('a script can flash a full bar and clear it without affecting low health',(
  expect(hudFlashOff(none,0)).toBe(none);
  expect(healthBarHidden(9,0)).toBe(true);
  expect(healthBarHidden(100,0)).toBe(false);
+});
+
+test('swimming and submerged vehicles start the bar, then recovery keeps it active until full',()=>{
+ expect(showBreathBar(true,1150,1150,9000,0)).toBe(true);
+ expect(showBreathBar(false,1150,1150,9010,9000)).toBe(false);
+ expect(showBreathBar(false,1149,1150,9499,9000)).toBe(true);
+ expect(showBreathBar(false,1149,1150,9500,9000)).toBe(false);
+ expect(showBreathBar(false,1150,4000,9501,0)).toBe(false);
 });

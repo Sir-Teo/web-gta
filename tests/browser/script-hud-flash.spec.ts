@@ -8,6 +8,9 @@ test('Ryder health cue and other script flashes follow the mobile game clock and
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:60000});
  await endStoryMission(page);
  await expect(page.locator('.health-bar')).toBeVisible();
+ // All four widgets need to be visible before a flash can hide them.
+ await page.evaluate(()=>(window as any).__game.placePlayer(2600,2,2600));
+ await expect(page.getByRole('progressbar',{name:'Breath',exact:true})).toBeVisible({timeout:30000});
  const samples=await page.evaluate(async()=>{
   const path='/src/engine/scmOpcodes.ts',{scmOpcode}=await import(/* @vite-ignore */ path);
   const g=(window as any).__game,r=g.missionForProfiling().runtime;
