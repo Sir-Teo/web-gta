@@ -344,7 +344,7 @@ test('a Drive-Thru checkpoint captures the original campaign counters and restor
  const stats=runtime.game.stats;
  stats.set(STAT_MISSIONS_PASSED,5);stats.set(STAT_PROGRESS_MADE,5);stats.set(STAT_RESPECT_MISSION,17);
  const checkpoint=captureIntroCheckpoint(runtime,true);
- expect(checkpoint).toEqual({stage:5,tutorial:3,passes:5,progress:5,respect:17});
+ expect(checkpoint).toEqual({stage:5,tutorial:3,passes:5,progress:5,respect:17,nodeSwitches:[]});
  const {runtime:loaded}=ScmRuntime.load(file);
  loaded.game.zones.load(['GAN1','GAN2']);
  restoreIntroCheckpoint(loaded,checkpoint!);
@@ -366,7 +366,7 @@ test('an OG Loc checkpoint retains independent contact progress and rejects unsu
  const stats=runtime.game.stats;
  stats.set(STAT_MISSIONS_PASSED,7);stats.set(STAT_PROGRESS_MADE,7);stats.set(STAT_RESPECT_MISSION,26);
  const checkpoint=captureIntroCheckpoint(runtime,true);
- expect(checkpoint).toEqual({stage:6,smoke:1,tutorial:3,passes:7,progress:7,respect:26});
+ expect(checkpoint).toEqual({stage:6,smoke:1,tutorial:3,passes:7,progress:7,respect:26,nodeSwitches:[]});
  const {runtime:loaded}=ScmRuntime.load(file);
  restoreIntroCheckpoint(loaded,checkpoint!);
  const restored=new DataView(loaded.scriptSpace.buffer);
@@ -374,7 +374,7 @@ test('an OG Loc checkpoint retains independent contact progress and rejects unsu
  for(const [id,value] of [[452,5],[454,2],[455,1]])globals.setInt32(id*4,value,true);
  stats.set(STAT_MISSIONS_PASSED,10);stats.set(STAT_PROGRESS_MADE,10);stats.set(STAT_RESPECT_MISSION,38);
  const branched=captureIntroCheckpoint(runtime,true);
- expect(branched).toEqual({stage:7,smoke:2,loc:1,tutorial:3,passes:10,progress:10,respect:38});
+ expect(branched).toEqual({stage:7,smoke:2,loc:1,tutorial:3,passes:10,progress:10,respect:38,nodeSwitches:[]});
  const {runtime:branchLoad}=ScmRuntime.load(file);
  restoreIntroCheckpoint(branchLoad,branched!);
  const branchGlobals=new DataView(branchLoad.scriptSpace.buffer);
@@ -383,7 +383,7 @@ test('an OG Loc checkpoint retains independent contact progress and rejects unsu
  expect(captureIntroCheckpoint(runtime,true)).toBeUndefined();
  stats.set(STAT_MISSIONS_PASSED,11);stats.set(STAT_PROGRESS_MADE,11);stats.set(STAT_RESPECT_MISSION,41);
  const afterBurglary=captureIntroCheckpoint(runtime,true);
- expect(afterBurglary).toEqual({stage:7,ryder:1,smoke:2,loc:1,tutorial:3,passes:11,progress:11,respect:41});
+ expect(afterBurglary).toEqual({stage:7,ryder:1,smoke:2,loc:1,tutorial:3,passes:11,progress:11,respect:41,nodeSwitches:[]});
  const {runtime:burglaryLoad}=ScmRuntime.load(file);
  restoreIntroCheckpoint(burglaryLoad,afterBurglary!);
  const burglaryGlobals=new DataView(burglaryLoad.scriptSpace.buffer);
@@ -406,7 +406,7 @@ test('an OG Loc checkpoint retains independent contact progress and rejects unsu
  globals.setInt32(454*4,4,true);
  stats.set(STAT_MISSIONS_PASSED,12);stats.set(STAT_PROGRESS_MADE,12);stats.set(STAT_RESPECT_MISSION,53);
  const afterSmoke=captureIntroCheckpoint(runtime,true);
- expect(afterSmoke).toEqual({stage:7,smoke:4,loc:1,tutorial:3,passes:12,progress:12,respect:53});
+ expect(afterSmoke).toEqual({stage:7,smoke:4,loc:1,tutorial:3,passes:12,progress:12,respect:53,nodeSwitches:[]});
  const {runtime:smokeLoad}=ScmRuntime.load(file);
  restoreIntroCheckpoint(smokeLoad,afterSmoke!);
  expect(smokeLoad.active.some(({thread})=>thread.ip===63471)).toBe(false);
