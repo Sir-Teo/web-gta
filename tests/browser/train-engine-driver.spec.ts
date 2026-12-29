@@ -10,6 +10,37 @@ for(const phase of ['open','closeInside'] as const)
 
 test.describe('touch',()=>{
  test.use({viewport:{width:844,height:390},hasTouch:true,isMobile:true});
+ test('rail controls keep the pedals and defer steering choices until CJ drives a car',async({page})=>{
+  test.setTimeout(90000);
+  await page.goto('/?touch=1');
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:60000});
+  await endStoryMission(page);
+  const train=await page.evaluate(async()=>{
+   const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+   const h=w.createMissionTrain(10,2278.18,-1144.88,27.51,true);
+   await m.vehicles.whenSettled(h);
+   w.setTrainSpeed(h,0);w.setTrainCruiseSpeed(h,0);w.warpPedIntoCar(1,h);
+   return h;
+  });
+  const choice=page.locator('.touch-steering-choice'),stick=page.locator('.touch-stick-zone');
+  const left=page.getByRole('button',{name:'Steer left',exact:true});
+  await expect(page.getByRole('button',{name:'Gas',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Brake',exact:true})).toBeVisible();
+  await expect(choice).toBeHidden();
+  await expect(stick).toBeHidden();
+  await expect(left).toBeHidden();
+  const car=await page.evaluate(async()=>{
+   const m=(window as any).__game.missionForProfiling(),h=m.vehicles.create(420,{x:2285,y:-1134,z:28},90);
+   await m.vehicles.whenSettled(h);m.runtime.world.warpPedIntoCar(1,h);return h;
+  });
+  await expect(choice).toBeVisible();
+  await choice.locator('[data-steering=arrows]').tap();
+  await expect(left).toBeVisible();
+  const switchTo=(h:number)=>page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(1,h),h);
+  await switchTo(train);await expect(left).toBeHidden();
+  await switchTo(car);await expect(left).toBeVisible();
+  await expect(choice).toBeHidden();
+ });
  test('a protected Streak driver can be replaced from the left once 039E clears',({page})=>driverCase(page,15,538,'touch after 039E'));
 });
 

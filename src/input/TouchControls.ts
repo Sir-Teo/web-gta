@@ -663,10 +663,14 @@ export class TouchControls {
  // The Vortex uses car pedals, but CPad::GetSteeringMode (0x49c7a0)
  // always chooses the two-axis steering widget for plane subtypes.
  private hovercraft=false;
- private get steering(){return this.hovercraft&&!this.editing?'stick':this.settings.steering;}
- setMode(mode:TouchMode,hovercraft=false){
-  const changed=this.hovercraft!==hovercraft;
-  this.hovercraft=hovercraft;
+ private train=false;
+ private get steering(){
+  if(!this.editing&&this.train)return 'none';
+  return this.hovercraft&&!this.editing?'stick':this.settings.steering;
+ }
+ setMode(mode:TouchMode,hovercraft=false,train=false){
+  const changed=this.hovercraft!==hovercraft||this.train!==train;
+  this.hovercraft=hovercraft;this.train=train;
   // Adjusting the layout, the game's mode waits until Done.
   if(this.editing){this.editing.mode=mode;return;}
   if(mode===this.mode&&!changed)return;
@@ -795,13 +799,13 @@ export class TouchControls {
   const scriptButtons=!!activity||this.element.dataset.menu==='on'||this.element.dataset.rhythm==='on';
   if(scriptButtons||this.editing)this.sprintJump.reset();
   const coach=mode==='vehicle'&&!this.editing&&this.coach;
-  // A passenger aims with a swipe. The driver's stick must not intercept the left thumb.
-  const hideStick=mode==='vehicle'&&!this.editing&&this.passenger;
+  // Passengers and drivers on rails have no steering axis. Keep the train's pedals.
+  const hideStick=mode==='vehicle'&&!this.editing&&(this.passenger||this.train);
   if(hideStick!==this.stickZone.hidden){
    if(hideStick)this.releaseStick();
    this.stickZone.hidden=hideStick;
   }
-  const hideChoice=mode!=='vehicle'||this.hovercraft||this.passenger||scriptButtons||this.settings.steeringChosen||!!this.editing;
+  const hideChoice=mode!=='vehicle'||this.hovercraft||hideStick||scriptButtons||this.settings.steeringChosen||!!this.editing;
   if(this.steeringPopup.hidden!==hideChoice){
    this.steeringPopup.hidden=hideChoice;
    this.steeringPress=undefined;
@@ -977,7 +981,7 @@ export class TouchControls {
   const editing=this.editing;if(!editing)return;
   this.editing=undefined;this.element.classList.remove('editing');this.adjustBar.hidden=true;this.element.hidden=true;
   for(const {element} of this.buttons)element.classList.remove('on','selected');
-  this.mode=undefined;this.setMode(editing.mode,this.hovercraft);
+  this.mode=undefined;this.setMode(editing.mode,this.hovercraft,this.train);
   if(keep){const next={...this.settings,layout:editing.layout};this.apply(next);this.changeSettings(next);}else this.place();
   editing.done();
  }
