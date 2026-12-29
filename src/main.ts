@@ -4250,9 +4250,9 @@ async function boot() {
   const displayStatUpdate=(increase:boolean,stat:number,value:number)=>{
     const game=mission?.runtime.game;if(!game||!game.showUpdateStats||game.pads.justOutOfFrontEnd||padsAfterPause||game.menus.numInUse)return;
     let current=0;try{current=game.stats.get(stat);}catch{return;}
-    const bar=statUpdateBar({stat,value,widescreen:game.widescreenOn,helpShowing:hud.helpShowing()||game.help.state!==0,capped:ScmStats.isCapped(stat),current,maxGroup:Math.min(playerMaxGroupMembers(),pedestrians?.scriptGangLimit??99)});
+    const bar=statUpdateBar({stat,value,widescreen:game.widescreenOn,helpShowing:!hud.canShowStat()||game.help.state!==0,capped:ScmStats.isCapped(stat),current,maxGroup:Math.min(playerMaxGroupMembers(),pedestrians?.scriptGangLimit??99)});
     if(bar===undefined||!game.help.setStatUpdate(increase,stat,value,bar))return;
-    hud.statUpdate(gxtHudText(gxtText(statNameKey(stat),`Stat ${stat}`)),increase,current,bar);
+    hud.statUpdate(gxtHudText(gxtText(statNameKey(stat),`Stat ${stat}`)),increase,touchScreen?()=>game.stats.get(stat):current,bar);
   };
   /** CPlayerInfo::AddHealth: up to the maximum, never lower. */
   const addPlayerHealth=(amount:number)=>{const max=mission?.runtime.game.playerInfo.maxHealth??100;sim.player.health=Math.max(sim.player.health,Math.min(max,sim.player.health+amount));};

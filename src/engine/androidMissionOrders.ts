@@ -290,6 +290,14 @@ function schoolVelocityChanged(t:ScmThread,i:ScmInstruction,handle:number,first:
 function offerCancel(t:ScmThread){if(t.host?.game)t.host.game.pads.sideMission='cancel';}
 /** Touch-only changes to threads in MAIN. The entry can also be a saved instruction pointer. */
 export function androidMainOrders(space:Uint8Array,entry:number):MissionOrderRules|undefined{
+ // Android MAIN +17 and +5731 suppress the initial body-stat notices,
+ // then enable them again after INTRO releases the weather.
+ if(entry>=55976&&entry<60023&&fingerprint(space.subarray(55976,60023))===4290890414){
+  return new Map<number,Adjustment>([
+   [55993,t=>{if(t.host?.game)t.host.game.showUpdateStats=false;}],
+   [60016,t=>{if(t.host?.game)t.host.game.showUpdateStats=true;}],
+  ]);
+ }
  // IMPEXPM, Android MAIN +136081…+136263. The crane is idle during
  // delivery. The camera waits for both five seconds and widget 69's
  // release, then restores the crane before the fade.

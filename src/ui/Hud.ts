@@ -189,12 +189,15 @@ export class Hud {
     // (CWidgetHelpText::ProcessTopStyle, 0x3644b0). Keep buttons above it.
     const help = this.element.querySelector<HTMLElement>('.help-box')!;
     this.element.addEventListener('pointerdown', e => {
-      if (e.pointerType !== 'touch' || !this.allowHelpTap || help.hidden || !Number.isFinite(this.helpUntil)) return;
+      if (e.pointerType !== 'touch' || !this.allowHelpTap) return;
+      const stat = this.statQueue.length > 0;
+      if (!stat && (help.hidden || !Number.isFinite(this.helpUntil))) return;
       if (!(e.target instanceof Element) || !e.target.matches('.touch-look,.touch-stick-zone')) return;
-      const b = help.getBoundingClientRect();
+      const b = (stat ? this.statBox : help).getBoundingClientRect();
       if (e.clientX < b.left || e.clientX >= b.right || e.clientY < b.top || e.clientY >= b.bottom) return;
       e.preventDefault();
       e.stopPropagation();
+      if (stat) { this.advanceStat(this.messageClock()); return; }
       this.helpUntil = 0;
       help.hidden = true;
     }, true);
@@ -355,7 +358,8 @@ export class Hud {
     this.drawHelp(shown);
     this.helpUntil = shown ? this.messageClock() + milliseconds : 0;
     // The help line and the stat box are one box (m_pHelpMessage): either replaces the other.
-    this.element.querySelector<HTMLElement>('.stat-update')!.hidden = true;this.statUpdateUntil = 0;
+    this.statQueue.length = 0;
+    this.statBox.hidden = true;this.statUpdateUntil = 0;
   }
   private helpText?: () => string;
   /** Re-label help and the current script prompt without restarting either timer. */
@@ -395,13 +399,38 @@ export class Hud {
   helpShowing() { return this.helpDrawn; }
   private helpDrawn = false;
   private statUpdateUntil = 0;
-  /** CHud::SetHelpMessageStatUpdate: the stat's name, "+" or "-", and a bar of its value out of `max`. */
-  statUpdate(name: string, increase: boolean, value: number, max = 1000, milliseconds = 3000) {
-    const box = this.element.querySelector<HTMLElement>('.stat-update')!;
-    box.querySelector('.stat-name')!.textContent = name;box.querySelector('.stat-sign')!.textContent = increase ? '+' : '-';
-    box.querySelector<HTMLElement>('.stat-bar i')!.style.width = `${Math.max(0, Math.min(100, value / max * 100))}%`;
-    box.hidden = false; this.statUpdateUntil = this.messageClock() + milliseconds;
+  // CWidgetHelpText::AddMessageToQueue (Android 0x364014) counts the current entry
+  // among ten slots. Stat signs can repeat, including two awards on one gym tick.
+  private statQueue: { name:string; increase:boolean; read:()=>number; max:number }[] = [];
+  private get statBox() { return this.element.querySelector<HTMLElement>('.stat-update')!; }
+  private static readonly statSlots = 10;
+  canShowStat() { return this.statQueue.length ? this.statQueue.length < Hud.statSlots : !this.helpShowing(); }
+  statUpdate(name:string, increase:boolean, value:number | (()=>number), max=1000) {
+    if (typeof value === 'function') {
+      if (this.statQueue.length >= Hud.statSlots) return;
+      this.statQueue.push({name,increase,read:value,max});
+      if (this.statQueue.length > 1) return;
+    }
+    this.showStat(name,increase,this.messageClock() + (typeof value === 'function' ? 5000 : 3000));
+    this.drawStatValue(typeof value === 'function' ? value() : value,max);
+  }
+  private showStat(name:string, increase:boolean, until:number) {
+    const box = this.statBox;
+    box.querySelector('.stat-name')!.textContent = name;
+    box.querySelector('.stat-sign')!.textContent = increase ? '+' : '-';
+    box.hidden = false; this.statUpdateUntil = until;
     this.element.querySelector<HTMLElement>('.help-box')!.hidden = true;this.helpUntil = 0;
+  }
+  private drawStatValue(value:number, max:number) {
+    const width = Math.max(0, Math.min(100, value / max * 100));
+    this.put('stat.width',width+'%',v=>{this.statBox.querySelector<HTMLElement>('.stat-bar i')!.style.width=v;});
+  }
+  private advanceStat(now:number) {
+    this.statQueue.shift();
+    const next = this.statQueue[0];
+    if (!next) { this.statUpdateUntil = 0; this.statBox.hidden = true; return; }
+    this.showStat(next.name,next.increase,now+5000);
+    this.drawStatValue(next.read(),next.max);
   }
   /** The script's mission clock and counters (COnscreenTimer::ProcessForDisplay's text).
    * The browser positions the rows under the wanted level and fills a bar counter out of 100. */
@@ -624,18 +653,22 @@ export class Hud {
   private lastBreathDraw=0;
   private written=new Map<string,string>();
   private put(key:string,value:string,write:(value:string)=>void){if(this.written.get(key)!==value){this.written.set(key,value);write(value);}}
-  private els?:{help:HTMLElement;stat:HTMLElement;health:HTMLElement;healthFill:HTMLElement;armour:HTMLElement;armourFill:HTMLElement;breath:HTMLElement;breathFill:HTMLElement};
+  private els?:{help:HTMLElement;health:HTMLElement;healthFill:HTMLElement;armour:HTMLElement;armourFill:HTMLElement;breath:HTMLElement;breathFill:HTMLElement};
   update(sim: Simulation, bars:{mobile:boolean;maxHealth:number;healthStat:number;maxArmour:number;flashOff:number;flashArmour:boolean;gameTimeMs:number;submerged:boolean}) {
     const {flashOff,gameTimeMs}=bars;
     const q=(selector:string)=>this.element.querySelector<HTMLElement>(selector)!;
     const e=this.els??=(()=>{const health=q('.health-bar'),armour=q('.armour-bar'),breath=q('.breath-bar');
-      return {help:q('.help-box'),stat:q('.stat-update'),health,healthFill:health.querySelector<HTMLElement>('i')!,armour,armourFill:armour.querySelector<HTMLElement>('i')!,breath,breathFill:breath.querySelector<HTMLElement>('i')!};})();
+      return {help:q('.help-box'),health,healthFill:health.querySelector<HTMLElement>('i')!,armour,armourFill:armour.querySelector<HTMLElement>('i')!,breath,breathFill:breath.querySelector<HTMLElement>('i')!};})();
     const now=this.messageClock();
     if(this.graphicsNotice&&now>this.graphicsUntil){this.graphicsNotice='';this.drawPrompt();}
     if(this.messageText&&now>this.messageUntil){this.messageText='';this.promptLabel=undefined;this.drawPrompt();}
     if(this.photoUntil&&now>this.photoUntil){this.photoUntil=0;this.drawPrompt();}
     if(this.helpUntil&&now>this.helpUntil){this.helpUntil=0;e.help.hidden=true;}
-    if(this.statUpdateUntil&&now>this.statUpdateUntil){this.statUpdateUntil=0;e.stat.hidden=true;}
+    if(this.statUpdateUntil&&(now>this.statUpdateUntil||this.statQueue.length&&now===this.statUpdateUntil))this.advanceStat(now);
+    else if(this.statQueue.length){
+      // RenderStat (0x364f28) looks up the current value at draw time.
+      const stat=this.statQueue[0];this.drawStatValue(stat.read(),stat.max);
+    }
     this.helpDrawn=!!this.helpUntil||!!this.statUpdateUntil;
     if(this.bigMessageUntil||this.bigSubtitleUntil)this.updateBigMessage(now);
     if(this.whiteMiddleUntil&&now>this.whiteMiddleUntil)this.whiteMiddleMessage('');

@@ -1924,3 +1924,29 @@ test.each([false,true])('MTBIKER chooses the rival speed before counting CJ on t
  expect(speed(2,16)).toBe(23);
  expect(speed(3,17)).toBe(touch?23:31);
 });
+
+test.each(['touch','desktop','modified'])('opening stat writes obey the mobile help toggle on recognized MAIN (%s)',mode=>{
+ const {runtime:r}=ScmRuntime.load(file);
+ r.touchControls=mode!=='desktop';
+ if(mode==='modified')r.scriptSpace[header.entry+50]^=1;
+ const t=r.start(header.entry).thread,game=r.game;
+ const drawn:number[]=[];
+ game.stats.onUpdateMessage=(_,id)=>{if(game.showUpdateStats)drawn.push(id);};
+ // MAIN +17 sets the mission total, +75..126 initializes CJ's body.
+ const run=(at:number,end:number)=>{
+  const next=r.scriptSpace.slice(header.entry+end,header.entry+end+4);
+  r.scriptSpace.set([1,0,4,0],header.entry+end);
+  t.ip=header.entry+at;
+  try{t.run(0);}finally{r.scriptSpace.set(next,header.entry+end);}
+ };
+ run(17,22);
+ expect(game.showUpdateStats).toBe(mode!=='touch');
+ run(75,126);
+ expect([game.stats.get(21),game.stats.get(23)]).toEqual([200,50]);
+ expect(drawn.includes(21)).toBe(mode!=='touch');
+ game.showUpdateStats=false;
+ t.ip=header.entry+4040;
+ t.run(0);
+ expect(t.ip).toBe(header.entry+4058);
+ expect(game.showUpdateStats).toBe(mode==='touch');
+});
