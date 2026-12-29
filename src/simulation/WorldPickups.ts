@@ -28,8 +28,9 @@ export interface PickupHost {
  giveWeapon(weapon:number,ammo:number):boolean;
  wantedLevel():number;setWantedLevel(level:number):void;
  armour():number;setArmour(value:number):void;
- /** CPlayerInfo::m_nMaxHealth and m_nMaxArmour (100 each until a script raises them). */
+ /** CPlayerInfo::m_nMaxHealth and m_nMaxArmour. */
  maxHealth?():number;maxArmour?():number;
+ onHealthRestored?(amount:number):void;
  onCollect?(pickup:ScmPickup,message?:string):void;
  /** A help text a pickup shows without being taken (CHud::SetHelpMessage). */
  onNotice?(pickup:ScmPickup,text:string):void;
@@ -540,8 +541,14 @@ export class WorldPickups {
   const {pickup}=state,host=this.host;let message:string|undefined;
   switch(pickup.category){
    // CPickups::GivePlayerGoodiesWithPickUpMI fills to the player's maximum, and CPickup::Update refuses within 0.2 of it.
-   case 'armour':{const max=host.maxArmour?.()??100;if(host.armour()>max-.2)return;host.setArmour(max);break;}
-   case 'health':{const max=host.maxHealth?.()??100;if(this.sim.player.health>max-.2)return;this.sim.player.health=max;break;}
+   case 'armour':{const max=host.maxArmour?.()??100;if(Math.fround(host.armour())>Math.fround(max-.2))return;host.setArmour(max);break;}
+   case 'health':{
+    const max=host.maxHealth?.()??100,health=Math.fround(this.sim.player.health);
+    if(health>Math.fround(max-.2))return;
+    // GivePlayerGoodiesWithPickUpMI (Android 0x405a48) counts the gap before refilling.
+    host.onHealthRestored?.(Math.fround(max-health));
+    this.sim.player.health=max;break;
+   }
    // PICKUP_MONEY and MONEY_DOESNTDISAPPEAR pay the pickup's amount.
    case 'money':this.sim.money+=pickup.ammo;break;
    // GivePlayerGoodiesWithPickUpMI's bribe: one star off and STAT_NUMBER_OF_POLICE_BRIBES up one.

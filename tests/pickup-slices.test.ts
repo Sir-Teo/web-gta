@@ -1,6 +1,7 @@
 import {beforeAll,expect,test,vi} from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Scene} from 'three';
+import {ScmGameState,STAT_CALORIES} from '../src/engine/ScmGameState';
 import {Simulation} from '../src/simulation/Simulation';
 import {WorldPickups,PICKUP_SLOTS} from '../src/simulation/WorldPickups';
 import type {ScmPickup} from '../src/assets/scmPickups';
@@ -110,5 +111,59 @@ test.each(['removed','replaced','streamed out'] as const)('a pickup %s during mo
    expect(dispose).toHaveBeenCalledOnce();
    expect(scene.children).toHaveLength(0);
   }
+ }finally{pickups.dispose();sim.dispose();}
+});
+
+test('a heart and a meal share whole health points without spending hunger or healing to the next cap',()=>{
+ const sim=new Simulation(),game=new ScmGameState(),{stats,playerInfo}=game,hunger={hoursDidntEat:24};
+ const messages:number[]=[],taken:string[]=[];
+ stats.player={body:sim.player,hunger,info:playerInfo};
+ stats.onUpdateMessage=(_increase,stat)=>messages.push(stat);
+ playerInfo.updateMaxHealth(stats.get(24));
+ const pickups=new WorldPickups(sim,new Scene(),'hearts:',{
+  weaponForModel:()=>undefined,giveWeapon:()=>false,wantedLevel:()=>0,setWantedLevel(){},armour:()=>0,setArmour(){},
+  maxHealth:()=>playerInfo.maxHealth,onHealthRestored:amount=>stats.creditHealthRestored(amount),onCollect:item=>taken.push(item.id),
+ });
+ try{
+  sim.player.position=at(supplies('heart'));
+  sim.player.health=50;
+  stats.foodHealthCredit=940;
+  stats.increment(STAT_CALORIES,10);
+  expect([sim.player.health,hunger.hoursDidntEat,stats.foodHealthCredit]).toEqual([60,19,950]);
+  pickups.generate(supplies('first'));
+  sim.player.health=74.75;
+  pickups.step(1/60);
+  expect([sim.player.health,stats.foodHealthCredit,stats.get(24)]).toEqual([125,1000,569]);
+  expect(messages).toEqual([]);
+  pickups.generate(supplies('second'));
+  sim.player.health=124;
+  pickups.step(1/60);
+  pickups.step(1/60);
+  expect(taken).toEqual(['first','second']);
+  expect([hunger.hoursDidntEat,stats.foodHealthCredit,stats.get(24)]).toEqual([19,0,589]);
+  expect(messages).toEqual([24]);
+  playerInfo.updateMaxHealth(stats.get(24));
+  expect([sim.player.health,playerInfo.maxHealth]).toEqual([125,129]);
+ }finally{pickups.dispose();sim.dispose();}
+});
+
+test.each(['health','armour'] as const)('%s stays available until CJ reaches the inclusive float32 boundary',category=>{
+ const sim=new Simulation(),taken:string[]=[],credits:number[]=[];
+ const pickups=new WorldPickups(sim,new Scene(),'supply-limit:',{
+  weaponForModel:()=>undefined,giveWeapon:()=>false,wantedLevel:()=>0,setWantedLevel(){},
+  armour:()=>sim.player.armour,setArmour:value=>{sim.player.armour=value;},maxHealth:()=>125,
+  onHealthRestored:amount=>credits.push(amount),onCollect:item=>taken.push(item.id),
+ });
+ try{
+  const pickup=supplies(category),max=category==='health'?125:100;
+  if(category==='armour')Object.assign(pickup,{category,modelId:1242,model:'bodyarmour'});
+  sim.player.position=at(pickup);pickups.generate(pickup);
+  sim.player[category]=Math.fround(max-.19999);pickups.step(1/60);
+  expect(taken).toEqual([]);
+  const boundary=Math.fround(max-.2);
+  sim.player[category]=boundary;pickups.step(1/60);
+  expect(taken).toEqual([category]);
+  expect(sim.player[category]).toBe(max);
+  expect(credits).toEqual(category==='health'?[max-boundary]:[]);
  }finally{pickups.dispose();sim.dispose();}
 });

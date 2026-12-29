@@ -154,14 +154,18 @@ export class ScmStats {
   const restored=Math.min(gap,amount);
   hunger.hoursDidntEat=amount>=gap?0:Math.trunc(Math.max(0,Math.min(36,f(hunger.hoursDidntEat-f(amount/2)))));
   body.health=f(health+restored);
+  this.creditHealthRestored(restored);
+  if(calories&&amount>gap)this.increment(STAT_FAT,f(amount-gap)/2);
+ }
+ /** Android 0x4bb158 and 0x4bb4bc share m_AddToHealthCounter between meals and heart pickups. */
+ creditHealthRestored(restored:number){
   this.foodHealthCredit=(this.foodHealthCredit+Math.max(0,Math.trunc(restored)))>>>0;
-  if(f(this.foodHealthCredit)>this.foodHealthLimit){
+  if(Math.fround(this.foodHealthCredit)>this.foodHealthLimit){
    this.foodHealthCredit=0;
    const increase=this.foodHealthIncrease;
    this.increment(STAT_MAX_HEALTH,increase);
    if(increase>1&&this.get(STAT_MAX_HEALTH)<1000)this.onUpdateMessage?.(true,STAT_MAX_HEALTH,increase);
   }
-  if(calories&&amount>gap)this.increment(STAT_FAT,f(amount-gap)/2);
  }
  /** CStats::IncrementStat (0x55C1B0). Nonpositive amounts have no effect. */
  increment(stat:number,value:number){
