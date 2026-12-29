@@ -759,8 +759,7 @@ export interface Pedestrian {
   air?:{vz:number;minVz:number;clip?:'fall_glide'|'fall_fall';seconds:number;
    /** A jump's horizontal speed (m/s, renderer frame), carried through the air. */
    h?:{x:number;z:number};
-   /** The jump task's forced climb, and an edge without room to stand already met (CTaskSimpleInAir's m_bInvalidClimb). */
-   forceClimb?:boolean;invalidClimb?:boolean;fromBike?:boolean;fromCar?:boolean;inAir?:boolean};
+   fromBike?:boolean;fromCar?:boolean;inAir?:boolean};
  /** A clip's root movement for this frame (CTaskSimpleRunAnim's moving shift), taken by the next movement step. */
  animShift?:{x:number;z:number};
   /** CTaskSimpleClimb under a jump task: the climb moves the ped (kinematic) until it stands on top or drops. */
@@ -6825,17 +6824,21 @@ export class WorldPedestrians {
  }
  /** CTaskSimpleJump::Launch (0x679B80). Test the ledge at takeoff, after the moving launch clip. */
  private launchJump(ped:Pedestrian,launch:PedJumpLaunch){
-  const world=this.sim.climbWorld,durations=this.sim.climbDurations,native=this.pedClimbState(ped);
-  const found=world&&durations?testForClimb(world,native,true):undefined;
-  if(found&&found!=='invalid'&&durations){
-   ped.climb=new NativeClimbTask(found.entity,found.hold,initialClimbHeight(found.hold.position,native.position,false),launch.forceClimb,durations);
-   return;
+  // Android 0x67c770: a non-player can scan only on a forced climb in the exterior.
+  // The in-air retry at 0x67b5a0 is player-only, even after a missed TASK_CLIMB.
+  const {climbWorld,climbDurations}=this.sim;
+  if(launch.forceClimb&&climbWorld&&climbDurations&&!this.sim.indoors?.()){
+   const native=this.pedClimbState(ped),found=testForClimb(climbWorld,native,true);
+   if(found&&found!=='invalid'){
+    ped.climb=new NativeClimbTask(found.entity,found.hold,initialClimbHeight(found.hold.position,native.position,false),true,climbDurations);
+    return;
+   }
   }
   // NPC locomotion uses a single WALK, RUN or SPRINT clip.
   const jump=nativeJumpStatLaunch({player:false,modifier:1,highJump:launch.highJump||!!ped.follow,
    run:launch.action==='run'?1:undefined,sprint:launch.action==='sprint'?1:undefined});
   const h=ped.actor.player.heading,speed=jump.forwardSpeed*50;
-  ped.air={vz:jump.upVelocity*50,minVz:0,seconds:0,h:{x:Math.sin(h)*speed,z:Math.cos(h)*speed},forceClimb:launch.forceClimb};
+  ped.air={vz:jump.upVelocity*50,minVz:0,seconds:0,h:{x:Math.sin(h)*speed,z:Math.cos(h)*speed}};
  }
  /** A ped as CTaskSimpleClimb sees it: the native collision centre a unit above the feet and a heading whose forward
   * is (−sin, cos), as the player's (Simulation.nativePed). */
@@ -6867,8 +6870,8 @@ export class WorldPedestrians {
   if(p.view.reactionName?.startsWith('climb:'))p.view.clearReaction();
   // CTaskComplexJump::CreateNextSubTask after the climb: CLIMB_FINISHED_V clears bIsInTheAir, so a vault ends the jump
   // and the ped drops under its own control (only a deep drop turns into a fall); an abort is still in the air and
-  // goes on through CTaskComplexInAirAndLand with the climb's validity.
-  if(!task.standing&&task.heightForPos!==CLIMB.FINISHED_V)p.air={vz:ped.moveSpeed.z*50,minVz:Math.min(0,ped.moveSpeed.z*50),seconds:0,h:{x:ped.moveSpeed.x*50,z:-ped.moveSpeed.y*50},invalidClimb:task.invalid};
+  // goes on through CTaskComplexInAirAndLand.
+  if(!task.standing&&task.heightForPos!==CLIMB.FINISHED_V)p.air={vz:ped.moveSpeed.z*50,minVz:Math.min(0,ped.moveSpeed.z*50),seconds:0,h:{x:ped.moveSpeed.x*50,z:-ped.moveSpeed.y*50}};
  }
  /** The civilian model the zone's own roster would have used, which is what CREATE_RANDOM_CHAR asks the game
   * to pick. Nothing while the roster has not streamed a model yet. */
@@ -7506,7 +7509,7 @@ export class WorldPedestrians {
   const vz=velocity.y??0,h={x:velocity.x,z:velocity.z};
   const inAir=!p.frozen&&!this.jumpGroundNear(p);
   const lifted=inAir||!p.frozen&&vz>NATIVE_JUMP_GRAVITY*this.stepDt;
-  p.air=lifted?{vz,minVz:Math.min(0,vz),seconds:0,h,invalidClimb:true,fromCar:true,inAir}:undefined;
+  p.air=lifted?{vz,minVz:Math.min(0,vz),seconds:0,h,fromCar:true,inAir}:undefined;
   p.impulse=lifted?{x:0,z:0}:h;
   const fall=p.view.reactionDuration(clip);if(fall===undefined)return;
   const getUp=p.view.reactionDuration(getUpClip(clip))??1.37;
@@ -7525,7 +7528,7 @@ export class WorldPedestrians {
   p.view.installReactions({[use.key]:use.clip});
   p.view.playReaction(use.key,use.clip.duration,false,exit.time);
   p.bikeRoll=exit;p.fallClip=use.key;p.down=use.clip.duration-exit.time;p.stuckUnderCar=false;
-  p.air={vz:velocity.y,minVz:Math.min(0,velocity.y),seconds:0,h:{x:velocity.x,z:velocity.z},invalidClimb:true,fromBike:true};
+  p.air={vz:velocity.y,minVz:Math.min(0,velocity.y),seconds:0,h:{x:velocity.x,z:velocity.z},fromBike:true};
   if(!bike.disposed)this.ignoreVehicleOnJump(p,bike);
   p.air.inAir=!this.jumpGroundNear(p);
   setFallenCollider(p);
@@ -7548,7 +7551,7 @@ export class WorldPedestrians {
   p.actor.player.heading=jack?.heading??bike.heading();
   this.scriptFall(p,clip,jack?.lieMs??500);
   if(isBikeFallClip(clip)&&p.fallClip===clip)p.vehicleFall={kind:'bike',clip,elapsed:0};
-  p.air={vz:velocity.y,minVz:Math.min(0,velocity.y),seconds:0,h:{x:velocity.x,z:velocity.z},invalidClimb:true,fromBike:true};
+  p.air={vz:velocity.y,minVz:Math.min(0,velocity.y),seconds:0,h:{x:velocity.x,z:velocity.z},fromBike:true};
   this.ignoreVehicleOnJump(p,bike);
  }
  /** CarJumpOut 0x647a04 and successful SetPedSafePosition 0x4eb3fc
@@ -8349,7 +8352,7 @@ export class WorldPedestrians {
      p.air=undefined;p.scriptVelocity=undefined;p.impulse={x:0,z:0};
     }else{
      p.groundContactDue=false;p.landing=undefined;
-     p.air={vz,h,minVz:p.air?.minVz??Math.min(0,vz),seconds:p.air?.seconds??0,invalidClimb:true};
+     p.air={vz,h,minVz:p.air?.minVz??Math.min(0,vz),seconds:p.air?.seconds??0};
     }
     // The FX call follows event delivery even when the hit dealt no damage (0x6dfe04–90).
     if(this.onRotorBlood&&this.onScreen(p))this.onRotorBlood(position,velocity,16);
@@ -10158,7 +10161,7 @@ export class WorldPedestrians {
    if(v.y!==0||p.air){
     p.impulse={x:0,z:0};p.landing=undefined;
     p.air={vz:v.y,minVz:Math.min(0,v.y),seconds:p.air?.seconds??0,clip:p.air?.clip,
-     h:{x:v.x,z:v.z},invalidClimb:true};
+     h:{x:v.x,z:v.z}};
    }else p.impulse={x:v.x,z:v.z};
   }
   /** CPhysical::m_vecMoveSpeed of a ped on foot, from its last step's travel: renderer axes, units a second. */
@@ -11917,14 +11920,6 @@ export class WorldPedestrians {
     if(h){h.x*=drag;h.z*=drag;}
     air.vz*=drag;air.seconds+=dt;
    }
-   // CTaskSimpleInAir in a jump's glide: TestForClimb each frame while it falls no faster than 0.2 a frame and still moves
-   // over 0.05 a frame across the ground, unless an edge without room to stand was met; a hold found is climbed.
-   const climbWorld=this.sim.climbWorld,climbDurations=this.sim.climbDurations;
-   if(p.air?.h&&!p.air.invalidClimb&&p.health>0&&p.air.vz>-.2*50&&Math.hypot(p.air.h.x,p.air.h.z)>.05*50&&climbWorld&&climbDurations){
-    const native=this.pedClimbState(p),found=testForClimb(climbWorld,native,false);
-    if(found==='invalid')p.air.invalidClimb=true;
-    else if(found){p.climb=new NativeClimbTask(found.entity,found.hold,initialClimbHeight(found.hold.position,native.position,true),!!p.air.forceClimb,climbDurations);p.air=undefined;this.stepPedClimb(p,dt);continue;}
-   }
    // `position` is the collider centre, 0.9 above the feet standing and 0.3 down; the target is the feet under the origin.
    // physicalFlags.bDontApplySpeed (FREEZE_CHAR_POSITION): CPhysical::ApplyMoveSpeed moves a frozen ped not at all, so
    // it does not fall either.
@@ -12050,7 +12045,7 @@ export class WorldPedestrians {
      const vz=-NATIVE_JUMP_GRAVITY*dt;
      movement.y=vz*dt;
      const bike=p.vehicleFall?.kind==='bike';
-     p.air={vz,minVz:vz,seconds:dt,h:p.impulse,invalidClimb:true,fromCar:!bike,fromBike:bike,inAir:false};
+     p.air={vz,minVz:vz,seconds:dt,h:p.impulse,fromCar:!bike,fromBike:bike,inAir:false};
      p.impulse={x:0,z:0};
     }
    }

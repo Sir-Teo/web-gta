@@ -12848,9 +12848,9 @@ Bugs and mission gaps closed one at a time against the iOS executable (Google61/
   and TASK_AIM_GUN_AT stand), which is where the flag would otherwise matter.
 - TASK_CLIMB and TASK_JUMP (CTaskComplexJump with its forced or disabled climb) run for script peds, alone or as a sequence
   step (SWEET7's cemetery wall, SMOKE2, WUZI5, MUSIC5, RIOT2; 43 uses). The jump launches as CTaskSimpleJump does (4.5 up, or
-  8.5 for TASK_JUMP's high jump, and 0.1 a frame forward), tests for a climb at the launch and every frame of the glide
-  (CTaskSimpleInAir, while the fall is under 0.2 a frame and the ped still moves), and climbs the hold with the player's
-  CTaskSimpleClimb on the ped's own CLIMB_* clips. A vault ends the jump (CLIMB_FINISHED_V clears bIsInTheAir); an abort
+  8.5 for a high jump, and 0.1 a frame forward). Only TASK_CLIMB lets an NPC grab a ledge, and only outdoors at
+  takeoff (Android 0x42a7ec, 0x43afd4, 0x67d6ac and 0x67c770). The glide checks for a hold only for a player
+  (0x67b5a0). A successful climb plays the ped's own CLIMB_* clips. A vault ends the jump (CLIMB_FINISHED_V clears bIsInTheAir). An abort
   falls on through CTaskComplexInAirAndLand. A ped's fall now goes into FALL_FALL only with nothing within CTaskSimpleInAir's
   4-unit line under its centre, as the player's does, so a drop off a wall lands with FALL_LAND, not a collapse.
 - The same orders now run on CJ. `TASK_CLIMB` forces the existing ledge task without pad input, while `TASK_JUMP`

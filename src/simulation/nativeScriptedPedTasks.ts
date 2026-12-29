@@ -118,10 +118,9 @@ export type ScriptedPedOrder=
  /** CTaskSimpleSetCharIgnoreWeaponRangeFlag (TASK_SET_IGNORE_WEAPON_RANGE_FLAG, reversed): bIgnoreWeaponRange, and the
   * task is over at once. */
  |{kind:'ignoreWeaponRange';state:boolean}
- /** CTaskComplexJump (TASK_JUMP) and CTaskComplexClimb (TASK_CLIMB, the climb forced), reversed: CTaskSimpleJump tests
-  * for a hold ahead at the launch (CTaskSimpleClimb::TestForClimb); with one the ped climbs it, else it jumps (a force of
-  * 4.5, or 8.5 for a high jump, over its mass) and the task is over once it has landed. `highJump` is
-  * m_UsePlayerLaunchForce, the script's flag for both. */
+ /** A scripted NPC tests for a hold on TASK_CLIMB at takeoff outdoors. TASK_JUMP and a missed
+  * climb launch with a force of 4.5, or 8.5 for a high jump, over the ped's mass. Both commands
+  * use the script flag to set m_UsePlayerLaunchForce. */
  |{kind:'jump';forceClimb:boolean;highJump:boolean}
  /** CTaskComplexFallAndGetUp(direction, downTime) for TASK_FALL_AND_GET_UP: CTaskSimpleFall's KO clip, `lieMs` on the
   * ground, then CTaskSimpleGetUp; the task is over once the ped stands. */
