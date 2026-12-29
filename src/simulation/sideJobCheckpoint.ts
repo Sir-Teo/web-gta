@@ -7,7 +7,9 @@ import type {ScmStats} from '../engine/ScmGameState';
 const BURGLARY=5960,TAXI=5964,TRUCKING=5968,PIMP=7964;
 // CPRACE indices 25/26 use parallel arrays for place, total time and
 // fastest lap. The script writes the same values to the corresponding stats.
-const stadiumRecords=[[8940,172],[9060,48],[9180,212],[8944,221],[9064,220],[9184,219]] as const;
+// STUNT compares times in seconds against the BMX and NRG-500 globals
+// at +1850 after registering the same times as stats 49 and 222.
+const mirroredRecords=[[11188,49],[11192,222],[8940,172],[9060,48],[9180,212],[8944,221],[9064,220],[9184,219]] as const;
 // SHRANGE opens two, three or four weapon classes as cities unlock.
 const RANGE_SIZE=21092,RANGE_HINT=21096;
 // MTBIKER indexes its three finish timers by course, independently of
@@ -29,7 +31,7 @@ const LAST_DANCE=156;
 // Casino games share wagers, winnings and fractional skill. BLACKJ +444
 // reads skill when the first dealer chooses its limit on the next visit.
 const casinoRecords=[35,37,81];
-const records=[...gymRecords,...casinoRecords,LAST_DANCE,40,41,191,194,36,171,210,161,162,149,150,154,49,222,178,179,211,198,174,...stadiumRecords.map(([,id])=>id)];
+const records=[...gymRecords,...casinoRecords,LAST_DANCE,40,41,191,194,36,171,210,161,162,149,150,154,178,179,211,198,174,...mirroredRecords.map(([,id])=>id)];
 export interface SideJobCheckpoint {globals:Record<number,number>;stats:Record<number,number>}
 const positiveInt=(n:number)=>Number.isInteger(n)&&n>0&&n<=0x7fffffff;
 
@@ -52,7 +54,7 @@ export function readSideJobCheckpoint(input:unknown,legacy?:{doesNotGetTired:boo
   if(id===46&&![40,60,80,100,120,160,200,240,280,320].includes(value))continue;
   if(id===47&&(value<20||value>110||value%10!==0))continue;
   if(id===174&&value>12)continue;
-  if(stadiumRecords.some(([,stat])=>stat===id)&&(!positiveInt(value)||value>=999999999))continue;
+  if(mirroredRecords.some(([,stat])=>stat===id)&&(!positiveInt(value)||value>=999999999))continue;
   if(id<120){
    if(Number.isFinite(value)&&value>0&&Number.isFinite(Math.fround(value)))stats[id]=Math.fround(value);
   }else if(positiveInt(value)&&(id!==210||value<=10))stats[id]=value;
@@ -85,5 +87,5 @@ export function restoreSideJobCheckpoint(space:DataView,stats:ScmStats,saved:Sid
   space.setInt32(7444,saved.stats[174],true);
   if(saved.stats[174]===12)space.setInt32(21088,1,true);
  }
- for(const [at,id] of stadiumRecords)if(at+4<=space.byteLength&&saved.stats[id])space.setInt32(at,saved.stats[id],true);
+ for(const [at,id] of mirroredRecords)if(at+4<=space.byteLength&&saved.stats[id])space.setInt32(at,saved.stats[id],true);
 }

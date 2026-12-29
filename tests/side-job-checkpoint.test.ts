@@ -30,6 +30,7 @@ function fixture(){
    return thread.ip-base;
   };
   if(sports){
+   run(0,22124,4); // INITIAL resets both STUNT completion flags and best times.
    run(0,6096,6); // INITIAL starts the Chiliad series at race one.
    run(0,8272,120); // INITIAL seeds best times and places, then completion flags.
    run(0,21072,9);run(1,17791,2);run(1,21902,2);
@@ -185,17 +186,29 @@ test.each([
 test('the BMX and NRG-500 challenges keep independent first-clear awards and fastest times',()=>{
  const f=fixture();
  try{
-  const a=f.load(),locals=new DataView(new ArrayBuffer(4096));
-  locals.setInt32(124*4,72000,true);a.run(133,1716,2,locals);
+  const a=f.load(false,true),locals=new DataView(new ArrayBuffer(4096));
+  locals.setInt32(124*4,72,true);a.run(133,1716,2,locals);
   expect(a.p.save()).toBe(true);
-  const b=f.load();
-  expect([b.at(11180),b.at(11184),b.stats.get(49),b.stats.get(222)]).toEqual([1,0,72000,0]);
+  const b=f.load(false,true);
+  expect([b.at(11180),b.at(11184),b.stats.get(49),b.stats.get(222)]).toEqual([1,0,72,0]);
+  expect([b.at(11188),b.at(11192)]).toEqual([72,999999999]);
   expect(b.run(133,1679,3)).toBe(1723);
-  locals.setInt32(124*4,80100,true);b.run(133,1723,1,locals);b.run(133,1785,2,locals);
+  locals.setInt32(124*4,80,true);b.run(133,1723,1,locals);b.run(133,1785,2,locals);
   expect(b.p.save()).toBe(true);
-  const c=f.load();
+  const c=f.load(false,true);
   expect(c.run(133,1748,3)).toBe(1792);
-  expect([c.stats.get(49),c.stats.get(222)]).toEqual([72000,80100]);
+  expect([c.stats.get(49),c.stats.get(222)]).toEqual([72,80]);
+  // Only faster runs should show the new record message.
+  for(const [variant,seconds] of [[0,72],[1,80]] as const){
+   c.globals.setInt32(2904,variant,true);
+   locals.setInt32(124*4,seconds+1,true);
+   expect(c.run(133,1850,2,locals)).toBe(1957);
+   locals.setInt32(124*4,seconds-1,true);
+   expect(c.run(133,1850,2,locals)).toBe(1869);
+  }
+  f.edit({sideJobs:{stats:{49:37.5,222:999999999}}});
+  const d=f.load(false,true);
+  expect([d.at(11188),d.at(11192),d.stats.get(49),d.stats.get(222)]).toEqual([999999999,999999999,0,0]);
  }finally{f.sim.dispose();}
 });
 
