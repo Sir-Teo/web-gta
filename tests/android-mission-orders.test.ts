@@ -338,6 +338,17 @@ test('N.O.E. waits for the Rustler, then sets health before the original heading
  expect(events).toEqual([[1234,2000],[1234,180]]);
 });
 
+test.each([false,true])('Burn and Lap announces the final lap, accepts a stop and grades the same race length (touch %s)',touch=>{
+ const {t,run}=fixture(71,{},touch);
+ const laps=touch?3:5;
+ for(const completed of [1,2,3,4,5]){
+  t.writeInt({type:2,value:1016},completed);
+  run(11072);expect(t.condition).toBe(completed<laps-1);
+  run(11152);expect(t.condition).toBe(completed===laps);
+  run(11255);expect(t.condition).toBe(completed<laps);
+ }
+});
+
 test.each([false,true])('driving school advances the preview and unlock together after lesson 11 (touch %s)',touch=>{
  const {t}=fixture(71,{},touch);
  const unlock={type:2,value:212},selection={type:2,value:988},preview={type:3,value:50};

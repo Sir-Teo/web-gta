@@ -100,6 +100,8 @@ export class NativeText {
   // The script font has no triangle glyphs for the touch menu's left and right arrows.
   if(touch&&this.mission){
    const table=this.mission.name;
+   if(table==='DS'&&(key==='DS1_29'||key==='DS1_73'))
+    return (this.mission.table.get(hash)??'').replace(/\b5\b/,'3');
    if(table==='BURGLAR'&&key==='BURG23')return 'Move close to the item to pick it up.';
    if(table==='BURGLAR'&&key==='BURG24')return 'Tap LOAD at the back of the truck to stow the item.';
    if(table==='RYDER1'&&key==='RYD1_93')return 'Tap ~k~~PED_DUCK~ to sneak quietly through the house.';

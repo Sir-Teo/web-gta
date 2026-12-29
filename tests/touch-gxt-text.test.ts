@@ -319,3 +319,16 @@ test('the casino rooftop offers the parachute gesture for touch and the Fire con
  setControlNaming({keys:true});expect(hint()).toBe(keyboard);
  setControlNaming({keys:false,pad:'xbox'});expect(hint()).toBe(keyboard);
 });
+
+test('Burn and Lap instructions and lap numbers match the touch course',()=>{
+ const text=new NativeText(pc);
+ text.loadMissionText('DS');
+ const read=()=>[text.get('DS1_29'),text.get('DS1_73')];
+ const desktop=read();
+ expect(desktop[0]).toContain('5 laps');
+ expect(desktop[1]).toBe('Lap ~1~ of 5');
+ setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);
+ expect(read()).toEqual(desktop.map(s=>s.replace('5','3')));
+ setControlNaming({keys:true});
+ expect(read()).toEqual(desktop);
+});
