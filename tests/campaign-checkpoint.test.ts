@@ -547,3 +547,34 @@ test('regular saves keep coordinate and contact blips without attaching old targ
   expect(restored.traces.some(t=>t.tracking&&t.type===BLIP_CHAR&&t.entityHandle===1056)).toBe(false);
  }
 });
+
+test('older radar tables extend with empty slots and new high handles survive a round trip',()=>{
+ const {r}=setup(),position={x:1,y:2,z:3};
+ const place=()=>r.game.radar.setCoordBlip(BLIP_COORD,position,BLIP_DISPLAY_BOTH);
+ for(let i=0;i<175;i++)place();
+ const old=captureCampaign(r,1000,false)!;
+ expect(old.radar).toHaveLength(175);
+ restoreCampaign(r,old,2000);
+ expect(r.game.radar.traces).toHaveLength(250);
+ expect(r.game.radar.tracked).toBe(175);
+ const released=place();
+ expect(released).toBe(0x10000+175);
+ r.game.radar.clearBlip(released);
+ const used=captureCampaign(r,3000,false)!;
+ expect(used.radar).toHaveLength(250);
+ restoreCampaign(r,used,4000);
+ const replacement=place();
+ expect(replacement).toBe(released+0x10000);
+ r.game.radar.clearBlip(released);
+ expect(r.game.radar.index(replacement)).toBe(175);
+ const last=Array.from({length:74},place).at(-1)!;
+ expect(last).toBe(0x10000+249);
+ const full=captureCampaign(r,5000,false)!;
+ restoreCampaign(r,full,6000);
+ expect(r.game.radar.index(last)).toBe(249);
+ expect(place()).toBe(-1);
+ expect(()=>restoreCampaign(r,{...full,radar:full.radar.slice(0,249)},7000)).toThrow();
+ restoreCampaign(r,old,8000);
+ expect(r.game.radar.index(last)).toBe(-1);
+ expect(old.radar).toHaveLength(175);
+});

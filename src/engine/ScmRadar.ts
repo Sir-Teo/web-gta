@@ -6,7 +6,9 @@ import {propertyKey} from '../assets/pickupTypes';
  * airstrip blips are not reproduced. Entity handles are opaque integers
  * supplied by the world adapter. */
 
-export const MAX_RADAR_TRACES=175;
+// Android CRadar::Initialise, SetCoordBlip and SetEntityBlip all use
+// 250 slots (0x5180f8, 0x51cfbc, 0x51d100). Older browser slots use 175.
+export const MAX_RADAR_TRACES=250,LEGACY_RADAR_TRACES=175;
 export const BLIP_NONE=0,BLIP_CAR=1,BLIP_CHAR=2,BLIP_OBJECT=3,BLIP_COORD=4,BLIP_CONTACT_POINT=5,BLIP_SPOTLIGHT=6,BLIP_PICKUP=7,BLIP_AIRSTRIP=8;
 export const BLIP_DISPLAY_NEITHER=0,BLIP_DISPLAY_MARKERONLY=1,BLIP_DISPLAY_BLIPONLY=2,BLIP_DISPLAY_BOTH=3;
 export const BLIP_COLOUR_GREEN=1,BLIP_COLOUR_THREAT=7,BLIP_COLOUR_DESTINATION=8;
@@ -26,6 +28,16 @@ function cleared():ScmRadarTrace{
 
 export class ScmRadar {
  readonly traces:ScmRadarTrace[]=Array.from({length:MAX_RADAR_TRACES},cleared);
+ /** Keep the old compact save length until the extra slots have been used.
+  * Even an inactive slot retains its counter to reject stale script handles. */
+ checkpoint(){
+  return this.traces.some((t,i)=>i>=LEGACY_RADAR_TRACES&&(t.tracking||t.counter!==0))
+   ?this.traces:this.traces.slice(0,LEGACY_RADAR_TRACES);
+ }
+ restoreCheckpoint(saved:ScmRadarTrace[]){
+  this.traces.splice(0,Infinity,...saved);
+  while(this.traces.length<MAX_RADAR_TRACES)this.traces.push(cleared());
+ }
  /** FrontEndMenuManager.m_bDrawingMap: scale changes collapse to 1 while the map is open. */
  isDrawingMap?:()=>boolean;
  /** CRadar::ClearActualBlip: the unique counter survives, as in the source. */

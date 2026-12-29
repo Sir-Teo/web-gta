@@ -5,7 +5,7 @@ import {captureVehicles,prepareVehicles} from './campaignVehicles';
 import type {ScmVehiclePool} from './ScmVehiclePool';
 import {STAT_CITY_UNLOCKED} from '../engine/ScmGameState';
 import type {ScmRuntime} from '../engine/ScmRuntime';
-import {BLIP_COORD,BLIP_CONTACT_POINT} from '../engine/ScmRadar';
+import {BLIP_COORD,BLIP_CONTACT_POINT,LEGACY_RADAR_TRACES,MAX_RADAR_TRACES} from '../engine/ScmRadar';
 import {MAX_SCRIPT_OBJECTS} from '../engine/ScmObjects';
 import {NUM_SCRIPT_BRAINS} from '../engine/ScmScriptBrains';
 import {ZONE_GANG_COUNT} from '../engine/ScmZones';
@@ -54,7 +54,7 @@ function snapshot(runtime:ScmRuntime,now:number,gangWars:boolean,nextAttackMs?:n
   floats:Array.from(game.stats.floats),ints:Array.from(game.stats.ints),brains:game.scriptBrains.brains,
   iplGroups:[...game.iplGroups].filter(([,group])=>group.requested).map(([name])=>name).sort(),
   parked:captureParkedCars(game.carGenerators,now),vehicles:vehicles&&captureVehicles(runtime,vehicles,driver),
-  objects:game.objects.checkpoint(),pickups:game.pickups.checkpoint(passedMinutes),radar:game.radar.traces,zones:game.zones.all,gangWars,nextAttackMs,
+  objects:game.objects.checkpoint(),pickups:game.pickups.checkpoint(passedMinutes),radar:game.radar.checkpoint(),zones:game.zones.all,gangWars,nextAttackMs,
   laRiots:runtime.world?.laRiotsActive?.(),
   entrances:entryExits?.checkpoint(),gangWeapons:DEFAULT_GANG_WEAPONS.map((_,i)=>gangWeapons(i))};
 }
@@ -125,7 +125,7 @@ function validate(runtime:ScmRuntime,data:CampaignCheckpoint,restoring:boolean,e
    slots.add(row.slot);vacant.add(row.handle);
   }
  }
- check(Array.isArray(data.radar)&&data.radar.length===game.radar.traces.length);
+ check(Array.isArray(data.radar)&&(data.radar.length===LEGACY_RADAR_TRACES||data.radar.length===MAX_RADAR_TRACES));
  for(const r of data.radar)check(position(r.position)&&int(r.counter,65535)&&int(r.type,8)&&
   [r.entityHandle,r.colour,r.sprite,r.blipSize,r.display,r.coordAppearance,r.appearance,r.sphereRadius].every(finite)&&
   (r.entryExit===null||word(r.entryExit))&&[r.bright,r.tracking,r.shortRange,r.friendly,r.remain,r.fade].every(v=>typeof v==='boolean'));
@@ -265,7 +265,7 @@ export function restoreCampaign(runtime:ScmRuntime,saved:CampaignCheckpoint,now:
  }
  game.pickups.restoreCheckpoint(data.pickups);
  prepareCampaignRadar(data);
- game.radar.traces.splice(0,Infinity,...data.radar);
+ game.radar.restoreCheckpoint(data.radar);
  data.zones.forEach(({gangStrength,dealerStrength,popType,radarMode,noCops,races,colour},i)=>{
   Object.assign(game.zones.all[i],{gangStrength,dealerStrength,popType,radarMode,noCops,races,colour});
  });

@@ -19,10 +19,11 @@ test('blip handles encode slot and counter, go stale on clear and wrap the count
  expect(radar.traces[0]).toMatchObject({colour:7,entityHandle:77,type:BLIP_CHAR});
  expect(radar.setEntityBlip(BLIP_PICKUP,5,BLIP_DISPLAY_BLIPONLY)).toBe(0x10001);expect(radar.traces[1].colour).toBe(1);
  radar.traces[2].counter=0xfffe;expect(radar.setCoordBlip(BLIP_COORD,{x:0,y:0,z:0},1)).toBe(0x10002);
- expect(radar.index(-1)).toBe(-1);expect(()=>radar.index(0x10000|200)).toThrow('past');
+ expect(radar.index(-1)).toBe(-1);expect(()=>radar.index(0x10000|250)).toThrow('past');
 });
 
-test('the table holds 175 traces and attribute changes ignore stale handles',()=>{
+test('the table holds 250 traces and attribute changes ignore stale handles',()=>{
+ expect(MAX_RADAR_TRACES).toBe(250);
  const radar=new ScmRadar();const handles:number[]=[];
  for(let i=0;i<MAX_RADAR_TRACES;i++)handles.push(radar.setCoordBlip(BLIP_COORD,{x:i,y:0,z:0},BLIP_DISPLAY_BOTH));
  expect(radar.tracked).toBe(MAX_RADAR_TRACES);expect(radar.setCoordBlip(BLIP_COORD,{x:0,y:0,z:0},3)).toBe(-1);
