@@ -242,6 +242,15 @@ function offerStart(t:ScmThread){if(t.host?.game)t.host.game.pads.sideMission='s
 function offerCancel(t:ScmThread){if(t.host?.game)t.host.game.pads.sideMission='cancel';}
 /** Touch-only changes to threads in MAIN. The entry can also be a saved instruction pointer. */
 export function androidMainOrders(space:Uint8Array,entry:number):MissionOrderRules|undefined{
+ // Android MOB_SF +195864 offers call 32 after passing Driving School.
+ // Keep the existing school and one-shot checks, skipping only the
+ // desktop prerequisite to have bought Verdant Meadows.
+ if(entry>=183092&&entry<185154&&fingerprint(space.subarray(183092,185154))===3692582948){
+  return new Map<number,Adjustment>([
+   [183973,(_,i)=>{i.parameters[0].value=0;}],
+   [183977,(_,i)=>{i.end=183991;}],
+  ]);
+ }
  // MOB_RAN +200682 on Android marks call 2 handled and falls through to
  // call 3 without starting a ring or consuming an answer. Keep both tests
  // above +188798 and let an already ringing call finish normally.

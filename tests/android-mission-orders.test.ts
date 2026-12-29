@@ -1049,6 +1049,26 @@ test.each([[126,2145,2773],[127,37316,37455]])('job %i resumes its touch cancell
 });
 
 test.each([
+ // mode, school completed, desert stage, already unlocked, eligible
+ ['touch',1,0,0,true],['restore',1,3,0,true],['touch',0,9,0,false],['touch',1,9,1,false],
+ ['desktop',1,3,0,false],['desktop',1,4,0,true],['modified',1,3,0,false],
+] as const)('MOB_SF race invitation on %s with school %i, desert %i and unlock %i',(mode,school,stage,unlock,eligible)=>{
+ const {runtime}=ScmRuntime.load(file);
+ runtime.touchControls=mode!=='desktop';
+ const bytes=runtime.scriptSpace,g=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+ if(mode==='modified')bytes[185153]^=1;
+ const t=mode==='restore'?runtime.replaceMainThreads([{id:95,ip:183112}])[0]:runtime.start(183092).thread;
+ g.setInt32(344,school,true);g.setInt32(2372,stage,true);g.setInt32(5592,unlock,true);
+ // Pause on the ringing routine or the next caller.
+ bytes.set([1,0,4,0],191599);bytes.set([1,0,4,0],184185);
+ t.ip=183973;t.run(0);
+ expect(t.ip).toBe(eligible?191603:184189);
+ expect(g.getInt32(5648,true)).toBe(eligible?32:0);
+ expect(g.getInt32(5592,true)).toBe(unlock);
+ expect(g.getInt32(2372,true)).toBe(stage);
+});
+
+test.each([
  // eligibility global, value, next call
  [2388,6,3],[2504,3,4],[2516,5,5],
 ])('touch MOB_RAN retires call 2 and continues to the next eligible call at global %i',(offset,value,call)=>{
