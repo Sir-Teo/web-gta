@@ -36,8 +36,12 @@ for(const passenger of [false,true])test(`a moving ${passenger?'Maverick passeng
    vehicle.body.setLinvel({x:0,y:0,z:-40},true);
    const before=g.gameTimeMs();
    while(stats.get(223)===150&&g.gameTimeMs()-before<1500)await new Promise(requestAnimationFrame);
-   return {credit,flying:stats.get(223),passenger:!!vehicle.playerPassengerSeat,errors:g.state().subsystemFaults};
+   return {credit,flying:stats.get(223),passenger:!!vehicle.playerPassengerSeat,errors:g.state().subsystemFaults,
+    distance:stats.get(vehicle.helicopter?8:9),flightTime:stats.get(169)};
   }finally{NativeFlyingTraining.prototype.step=original;}
  },id);
- expect(result).toEqual({credit:16,flying:200,passenger,errors:[]});
+ expect(result).toMatchObject({credit:16,flying:200,passenger,errors:[]});
+ expect(result.distance).toBeGreaterThan(0);
+ expect(result.flightTime).toBeGreaterThanOrEqual(52);
+ expect(result.flightTime%26).toBe(0);
 });

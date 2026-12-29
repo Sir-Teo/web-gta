@@ -975,14 +975,14 @@ test('legacy and malformed calendars do not invalidate the rest of a checkpoint'
  }finally{sim.dispose();}
 });
 
-test('wheel records and garage spending survive reload, but the last run is never replayed',()=>{
+test('vehicle travel, wheel records and garage spending survive reload, but the last run is never replayed',()=>{
  const sim=new Simulation();
  try{
   let raw='';
   const storage={getItem:()=>raw||null,setItem:(_:string,v:string)=>{raw=v;}};
   const first=new Progression(new WeaponInventory(),sim,storage),game=new ScmGameState();
   first.bindHistoryStats(game.stats);
-  const ids=[10,11,12,17,18,19,16,138],values=[58.25,17.5,32.75,7,3,4,200,3];
+  const ids=[4,5,6,7,8,9,27,169,10,11,12,17,18,19,16,138],values=[1.5,2,3,4.75,99.5,100,13,156,58.25,17.5,32.75,7,3,4,200,3];
   ids.forEach((id,i)=>game.stats.set(id,values[i]));
   expect(first.save()).toBe(true);
   const second=new Progression(new WeaponInventory(),sim,storage),loaded=new ScmGameState();
@@ -993,6 +993,10 @@ test('wheel records and garage spending survive reload, but the last run is neve
   loaded.stats.setNewRecord(11,28.25);
   expect(second.save()).toBe(true);
   expect(JSON.parse(raw).vehicleStats).toMatchObject({10:58.25,11:28.25});
+  loaded.stats.set(169,16_777_217);
+  second.bindHistoryStats(loaded.stats);
+  expect(second.save()).toBe(true);
+  expect(JSON.parse(raw).vehicleStats[169]).toBe(16_777_217);
  }finally{sim.dispose();}
 });
 
@@ -1000,12 +1004,12 @@ test('a legacy jump list restores its totals once and invalid vehicle records st
  const sim=new Simulation();
  try{
   const raw=JSON.stringify({version:1,stuntJumpsFound:['jump:212669','jump:212669','jump:212720','garbage'],
-   stuntJumpsDone:['jump:212669'],vehicleStats:{10:1.25,11:-1,12:1e100,17:'7',138:3.5,147:27}});
+   stuntJumpsDone:['jump:212669'],vehicleStats:{9:-3,169:8.75,10:1.25,11:-1,12:1e100,17:'7',138:3.5,147:27}});
   const progress=new Progression(new WeaponInventory(),sim,{getItem:()=>raw,setItem:()=>{}});
   const game=new ScmGameState();
   progress.bindHistoryStats(game.stats);
   progress.bindHistoryStats(game.stats);
-  expect([144,145,10,11,12,17,138,147].map(id=>game.stats.get(id))).toEqual([2,1,1.25,0,0,0,0,0]);
+  expect([144,145,9,169,10,11,12,17,138,147].map(id=>game.stats.get(id))).toEqual([2,1,0,0,1.25,0,0,0,0,0]);
  }finally{sim.dispose();}
 });
 

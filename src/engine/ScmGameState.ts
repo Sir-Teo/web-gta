@@ -129,8 +129,10 @@ export class ScmStats {
  private check(stat:number){
   requireAsset(Number.isInteger(stat)&&stat>=0&&(stat<STAT_FIRST_UNUSED||stat>=STAT_FIRST_INT&&stat<STAT_FIRST_INT+STAT_INT_COUNT),`Stat ${stat} has no PC 1.0 storage.`);
  }
+ /** Keep integer counters exact for saves, including values above 2^24. */
+ storedValue(stat:number){this.check(stat);return ScmStats.isFloat(stat)?this.float(stat):this.int(stat);}
  /** CStats::GetStatValue (0x558E40): integers are returned through float. */
- get(stat:number){this.check(stat);return ScmStats.isFloat(stat)?this.float(stat):Math.fround(this.int(stat));}
+ get(stat:number){return Math.fround(this.storedValue(stat));}
  /** CStats::SetStatValue (0x55A070). CheckForStatsMessage is HUD-only. */
  set(stat:number,value:number){
   this.check(stat);requireAsset(Number.isFinite(value),'Stat values must be finite.');

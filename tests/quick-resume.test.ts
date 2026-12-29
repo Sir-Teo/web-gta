@@ -5,7 +5,8 @@ import {restoreOddJobScripts} from '../src/engine/androidMissionOrders';
 import {ScmRuntime} from '../src/engine/ScmRuntime';
 import {STAT_KILLS_SINCE_LAST_CHECKPOINT,STAT_TOTAL_LEGITIMATE_KILLS} from '../src/engine/ScmGameState';
 import {Progression,readCheckpointSlot} from '../src/simulation/Progression';
-import {captureCampaign} from '../src/simulation/campaignCheckpoint';
+import {updateVehicleTravelStats} from '../src/simulation/nativeVehicleTravel';
+import {captureCampaign,restoreCampaign} from '../src/simulation/campaignCheckpoint';
 import {NativeWanted} from '../src/simulation/nativeWanted';
 import {Simulation} from '../src/simulation/Simulation';
 import {WeaponInventory} from '../src/weapons/Inventory';
@@ -25,6 +26,23 @@ function setup(){
  const checkpoint={location:{...location,campaign:captureCampaign(r,1000,true)!}};
  return {r,records,storage,sim,inv,p,checkpoint};
 }
+
+test('travel continues across quick resume after restoring the campaign stat arrays',()=>{
+ const {r,sim,storage}=setup();
+ try{
+  const ride={modelId:460,modelFlags:0x4000400},v=[0,.25,0] as const;
+  updateVehicleTravelStats(r.game.stats,50/30,ride,14.25,v);
+  // A prior build stored only the campaign arrays, without compact travel history.
+  const legacy=new Progression(new WeaponInventory(),sim,storage,true,true);
+  expect(legacy.saveQuickResume({location:{...location,campaign:captureCampaign(r,1000,true)!}},quick)).toBe(true);
+  const loaded=new Progression(new WeaponInventory(),sim,storage,false,true,'resume');
+  const {runtime}=ScmRuntime.load(file),stats=runtime.game.stats;
+  loaded.bindHistoryStats(stats);
+  restoreCampaign(runtime,loaded.savedLocation!.campaign!,2000);
+  updateVehicleTravelStats(stats,50/30,ride,1.5,v);
+  expect([stats.get(9),stats.get(169)]).toEqual([15.75,52]);
+ }finally{sim.dispose();}
+});
 
 test('the reserved resume slot carries a full campaign without manual save effects',()=>{
  const {r,records,storage,sim,inv,p,checkpoint}=setup();

@@ -17,6 +17,7 @@ import type {ScmRuntime} from '../engine/ScmRuntime';
 import type {ScmPickups} from '../engine/ScmPickups';
 import {bindFlightSchoolStory,parseFlightSchoolStory,type FlightSchoolStoryProgress} from './flightSchoolStory';
 import {NativeZonesVisited} from '../world/nativeZonesVisited';
+import {STAT_FLIGHT_TIME,VEHICLE_TRAVEL_STATS} from './nativeVehicleTravel';
 import {STAT_LONGEST_WHEELIE_DISTANCE,STAT_LONGEST_STOPPIE_DISTANCE,STAT_LONGEST_2_WHEELS_DISTANCE,
  STAT_LONGEST_WHEELIE_TIME,STAT_LONGEST_STOPPIE_TIME,STAT_LONGEST_2_WHEELS_TIME} from './nativeWheelStats';
 import {STAT_AUTO_REPAIR_AND_PAINTING_BUDGET,STAT_VEHICLE_RESPRAYS,HIDEOUT_SLOT_COUNT,STORED_CARS_PER_GARAGE,readStoredCar,type StoredCar} from '../engine/ScmGarages';
@@ -190,6 +191,7 @@ export class Progression {
  private sideJobs?:SideJobCheckpoint;
  private scriptBinding?:{game:ScmRuntime['game'];globals:DataView};
  private readonly vehicleStats:Record<number,number>={};
+ private travelStats?:ScmStats;
  private photographsTaken?:number;
  private visits={arrests:0,days:0,hospital:0,safehouse:0};
  private killStats={people:0,pending:0,career:0};
@@ -310,11 +312,12 @@ export class Progression {
     if(int32(value)&&value>=0)this.visits[key]=value;
    }
    if(data.vehicleStats&&typeof data.vehicleStats==='object'&&!Array.isArray(data.vehicleStats)){
-    for(const id of VEHICLE_STATS){
+    for(const id of [...VEHICLE_STATS,...VEHICLE_TRAVEL_STATS]){
      const value=data.vehicleStats[id];
      if(typeof value!=='number'||value<0||!Number.isFinite(Math.fround(value)))continue;
-     if(id===STAT_VEHICLE_RESPRAYS&&!int32(value))continue;
-     this.vehicleStats[id]=id===STAT_VEHICLE_RESPRAYS?value:Math.fround(value);
+     const integer=id===STAT_VEHICLE_RESPRAYS||id===STAT_FLIGHT_TIME;
+     if(integer&&!int32(value))continue;
+     this.vehicleStats[id]=integer?value:Math.fround(value);
     }
    }
    const kills=data.killStats;
@@ -431,6 +434,13 @@ export class Progression {
   // survive separately and cannot tell us how many photos CJ has taken.
   this.photographsTaken??=stats.get(STAT_PHOTOGRAPHS_TAKEN);
   stats.bind(STAT_PHOTOGRAPHS_TAKEN,{get:()=>this.photographsTaken??0,set:value=>{this.photographsTaken=value;}});
+  // Keep travel in the native arrays. A full campaign restores them after
+  // this binding, and an older slot may have no compact copy of these stats.
+  for(const id of VEHICLE_TRAVEL_STATS){
+   const value=this.travelStats?this.travelStats.storedValue(id):this.vehicleStats[id];
+   if(value!==undefined)stats.set(id,value);
+  }
+  this.travelStats=stats;
   // GET_WHEELIE_STATS consumes the last run. Only the permanent records
   // in CStats survive a save, so loading cannot announce the stunt again.
   for(const id of VEHICLE_STATS){
@@ -597,6 +607,11 @@ export class Progression {
    const mapVisibility=checkpoint?.mapVisibility??this.savedMapVisibility;
    const buildingSwaps=checkpoint?checkpoint.buildingSwaps:this.savedBuildingSwaps;
    const script=this.scriptBinding;
+   const vehicleStats={...this.vehicleStats};
+   if(this.travelStats)for(const id of VEHICLE_TRAVEL_STATS){
+    const value=this.travelStats.storedValue(id);
+    if(value)vehicleStats[id]=value;else delete vehicleStats[id];
+   }
    // Open hideouts have empty slots while their cars stand in the world. A periodic or
    // page-hide save needs the same snapshot as a save disc, without committing its removals.
    const garages=script?.game.garages;
@@ -633,7 +648,7 @@ export class Progression {
     vigilanteCompleted:(script?script.globals.getInt32(VIGILANTE_COMPLETED,true)===1:this.vigilanteCompleted)||undefined,
     vigilanteKills:this.vigilanteKills||undefined,highestVigilanteLevel:this.highestVigilanteLevel||undefined,
     photographsTaken:this.photographsTaken||undefined,
-    vehicleStats:this.vehicleStats,visits,killStats:kills.people||kills.pending||kills.career||byType?{...kills,byType}:undefined,
+    vehicleStats,visits,killStats:kills.people||kills.pending||kills.career||byType?{...kills,byType}:undefined,
     flyingSkill:this.flyingSkill,flightSchool:this.savedFlightSchool(),
     flightSchoolStory:this.readFlightSchoolStory?this.readFlightSchoolStory()??null:this.flightSchoolStory,
     tags:this.tags,zonesVisited:this.zones.save(),storedCars,mapVisibility,buildingSwaps,

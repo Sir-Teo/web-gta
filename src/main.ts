@@ -52,6 +52,7 @@ import {NativeStatReactions,readActionReactionStats,STAT_BIKE_SKILL,swimTraining
 import {NativeBodyExercise,applyBodyExercise} from './simulation/nativeBodyExercise';
 import {NativeDrivingTraining,nativeCarAirControlModifier} from './simulation/nativeDrivingTraining';
 import {NativeCyclingTraining} from './simulation/nativeCyclingTraining';
+import {updateVehicleTravelStats} from './simulation/nativeVehicleTravel';
 import {NativeFlyingTraining,nativeSpeedSquared,trainingVelocity} from './simulation/nativeVehicleTraining';
 import {NativeMotorbikeTraining} from './simulation/nativeMotorbikeTraining';
 import {bikeContactPointCount,touchBikeBurnout} from './simulation/nativeBikeControls';
@@ -8358,10 +8359,11 @@ async function boot() {
           else if(gameFrameDue&&onFoot&&!sim.player.swimming&&sim.footMove==='run')statReactions.running(1000/30);
           // CPlayerInfo 0x4ae804 uses CJ's physical seat, including passengers.
           // The focused vehicle can be a remote model. It earns no skill by itself.
-          const ride=gameFrameDue?nonTrainRide():undefined;
+          const ride=gameFrameDue?playerRide():undefined;
           if(ride){
            const velocity=trainingVelocity(ride.body.linvel()),appearance=nativeVehicleAppearance(ride.modelFlags);
-           if(nativeSpeedSquared(velocity)>0){
+           updateVehicleTravelStats(game.stats,50/30,ride,vehicleTravel.distance(ride.body),velocity,appearance);
+           if(!(ride instanceof WorldTrain)&&nativeSpeedSquared(velocity)>0){
             const cycle=isScriptBike(ride),plane=ride instanceof WorldPlane;
             if(appearance===2&&cycle&&ride.motorbike&&motorbikeTraining){
              const result=motorbikeTraining.step(50/30,{velocity,contactWheels:ride.wheelContactPoints,skill:progression.bikeSkill},game.showUpdateStats);
