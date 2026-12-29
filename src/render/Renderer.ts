@@ -71,7 +71,6 @@ export class GameRenderer {
   passengerAim=false;
   /** 0858 shares its heading request with the passenger camera. */
   passengerHeading?:{yaw:number;step:number};
-  private targetDown=false;
   private passengerTargetTap=-Infinity;
   bikeView=false;
   touchBikeView=false;
@@ -305,13 +304,12 @@ export class GameRenderer {
     if (this.glance !== 'none' || previousGlance !== 'none') this.lastLook = elapsed;
     // A passenger can turn to cover the other end of the car by tapping
     // Target twice. A moving mouse takes precedence over the tap.
-    const targetDown=input.down('MouseAim');
+    const targetPressed=input.consume('MouseAim');
     if(!this.passengerAim)this.passengerTargetTap=-Infinity;
-    else if(!paused&&this.glance==='none'&&targetDown&&!this.targetDown&&!input.lookX&&!input.lookY){
+    else if(!paused&&this.glance==='none'&&targetPressed&&!input.lookX&&!input.lookY){
       if(elapsed-this.passengerTargetTap<.5)this.yaw+=Math.PI;
       else this.passengerTargetTap=elapsed;
     }
-    this.targetDown=targetDown;
     if (paused) {
       input.lookX = input.lookY = 0;
     } else if (this.glance !== 'none') {

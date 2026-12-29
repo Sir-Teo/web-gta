@@ -319,6 +319,19 @@ test('passenger free aim holds a side shot until the drive-by task ends',async({
  await tap();
  await expect.poll(async()=>Math.cos((await view()).yaw-aimed.yaw)).toBeCloseTo(-1,3);
  expect((await view()).pitch).toBeCloseTo(aimed.pitch,2);
+ // A right click can begin and end between camera updates. Count one press, even without a held frame.
+ const rear=await view();
+ await page.waitForFunction(t=>(window as any).__game.gameTimeMs()>t+600,rear.t);
+ const quickTap=async()=>{
+  await page.locator('canvas.world').evaluate(canvas=>{
+   for(const type of ['mousedown','mouseup'])canvas.dispatchEvent(new MouseEvent(type,{button:2,bubbles:true}));
+  });
+  await frame();
+ };
+ await quickTap();
+ expect((await view()).yaw).toBeCloseTo(rear.yaw,2);
+ await quickTap();
+ await expect.poll(async()=>Math.cos((await view()).yaw-rear.yaw)).toBeCloseTo(-1,3);
  await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.clearPedTasks(1));
  await expect.poll(async()=>(await view()).bumper).toBe(true);
  expect((await view()).pitch).toBeCloseTo(-.18,3);
