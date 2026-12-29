@@ -7540,6 +7540,7 @@ async function boot() {
     const picker=scriptReads.syncPicker(game?.introRectangles,table?'casino':school);
     const read=scriptReads.update(button=>game?.pads.reads(0,button)??0,performance.now());
     if(game)scriptReads.consumeWidgets(read,game.pads);
+    if(!held&&inVehicle&&!playerPassenger&&game?.pads.stinger)asked.push('DROP_STINGER');
     if(!held&&read.has(BUTTON.circle)){
      const action=remoteAircraftAction();
      if(action)asked.push(action==='cancel'?'RC_CANCEL':'RC_MAGNET');

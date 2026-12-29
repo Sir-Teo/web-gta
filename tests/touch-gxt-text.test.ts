@@ -349,3 +349,11 @@ test('Alley Oop only advertises pitch with the two-axis stick',()=>{
  setControlNaming({keys:true});expect(text.get('DS1_33')).toBe(original);
  setControlNaming({keys:false,pad:'xbox'});expect(text.get('DS1_33')).toBe(original);
 });
+
+test('the Stinger hint names the release widget and keeps physical fire controls',()=>{
+ const text=new NativeText(pc),help=()=>gxtHudText(text.get('STE5_03'));
+ text.loadMissionText('STEAL5');setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);
+ setControlNaming({vehicle:true});expect(help()).toContain('Tap STINGER');
+ setControlNaming({keys:true});expect(help()).toContain('LEFT MOUSE');
+ setControlNaming({keys:false,pad:'xbox'});expect(help()).toContain('B');
+});

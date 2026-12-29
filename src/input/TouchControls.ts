@@ -264,6 +264,7 @@ const CONTEXT:readonly {action:string;label:string;code:string;name?:string;widg
  // A yes or a no (a question, a word to a ped): the port's POSITIVE and NEGATIVE widgets, a thumb each, at their places
  // (low in the middle on a phone, high on an iPad's 4:3).
  {action:'CONVERSATION_YES',label:'Yes',code:'KeyY',widget:{className:'reply-yes',icon:'thumbUp',art:'Yes'}},{action:'CONVERSATION_NO',label:'No',code:'KeyN',widget:{className:'reply-no',icon:'thumbDown',art:'No'}},
+ {action:'DROP_STINGER',label:'Stinger',code:'DropStinger'},
  {action:'GRAB',label:'Grab',code:'Grab'},
  {action:'RC_CANCEL',label:'Cancel',code:'RemoteAction'},{action:'RC_MAGNET',label:'Magnet',code:'RemoteAction'},
  {action:'PED_ANSWER_PHONE',label:'Action',code:'Tab'},{action:'TOGGLE_SUBMISSIONS',label:'Mission',code:'Digit2'},
@@ -443,7 +444,8 @@ export class TouchControls {
    const button=document.createElement('button');button.type='button';button.dataset.code=code;button.hidden=true;
    if(widget){button.className=`touch-button ${widget.className} art`;button.innerHTML=touchWidgetArtHtml(widget.art);button.setAttribute('aria-label',label);}
    else{button.textContent=label;button.className='touch-button small';if(name)button.setAttribute('aria-label',name);}
-   button.addEventListener('pointerdown',e=>{
+   if(action==='DROP_STINGER')this.releaseAction({label,code,className:'stinger'},button,options);
+   else button.addEventListener('pointerdown',e=>{
     e.preventDefault();e.stopPropagation();capture(button,e.pointerId);
     // DESERT5 swaps the two course branches between PC and Android. On touch,
     // left must take the southerly first turn (counterclockwise) as the prompt says.
@@ -710,7 +712,7 @@ export class TouchControls {
   this.cancelSticks.set(button,()=>{if(finger){finger=undefined;button.classList.remove('on');stick(0,0,true);}});
  }
  private readonly cancelSticks=new Map<HTMLButtonElement,()=>void>();
- /** Android TRAINS reads widget 42 on release. Radio also decides on release, with a left swipe tuning back. */
+ /** TRAINS and STEAL5 read their widgets on release. Radio also accepts a left swipe to tune back. */
  private releaseAction(spec:ButtonSpec,button:HTMLButtonElement,options:AddEventListenerOptions){
   const fingers=new Map<number,{x:number;y:number}>();
   this.swipeCancels.set(button,()=>{fingers.clear();button.classList.remove('on');});

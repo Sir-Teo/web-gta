@@ -127,6 +127,37 @@ test.each([false,true])('STEAL4 keeps the dock Skip release latch and uses the m
  expect(t.ip-t.base).toBe((touch?5143:5024)+4);
 });
 
+test.each([false,true])('Puncture Wounds offers the Stinger for the assigned driver after the cooldown (touch %s)',touch=>{
+ let ride:number|undefined;
+ const {runtime,t}=fixture(70,{pedVehicle:()=>ride},touch);
+ const pads=runtime.game.pads,bytes=runtime.scriptSpace;
+ t.locals.setInt32(39*4,501,true);
+ for(const end of [5494,5620,5627,5632,5652])bytes.set([1,0,4,0],t.base+end);
+ for(const [car,time,left] of [[501,5000,3],[0,5001,3],[501,5001,0],[501,5001,3]]){
+  ride=car||undefined;t.locals.setInt32(32*4,time,true);t.writeInt({type:2,value:29664},left);
+  t.ip=t.base+5421;t.run(0,20);
+  expect(pads.stinger).toBe(touch&&!!ride&&time>5000&&left>0);
+ }
+ pads.pads[0].circle=255;t.ip=t.base+5421;t.run(0,20);
+ expect(t.ip-t.base).toBe(5498);
+ runtime.scriptSpace.set([1,0,4,0],t.ip);runtime.process(10,10);
+ expect(pads.stinger).toBe(false);
+});
+
+test.each([false,true])('Puncture Wounds leaves other mobile help intact after its first Stinger hint (touch %s)',touch=>{
+ let ride:number|undefined=501;
+ const {runtime,t}=fixture(70,{pedVehicle:()=>ride},touch);
+ const help=runtime.game.help;
+ t.locals.setInt32(39*4,501,true);
+ runtime.scriptSpace.set([1,0,4,0],t.base+1386);
+ const poll=()=>{t.ip=t.base+1327;t.run(0,16);return help.message;};
+ expect(poll()).toBe('STE5_03');
+ help.set(undefined,true,false,false,runtime.game.messages);
+ expect(poll()).toBe(touch?'':'STE5_03');
+ ride=undefined;help.set('OTHER',true,false,false,runtime.game.messages);
+ expect(poll()).toBe(touch?'OTHER':'');
+});
+
 test.each([false,true])('HEIST1 lets CJ retry the clerk after the mobile delay or desktop shoulder press (touch %s)',touch=>{
  const {t,runtime,run}=fixture(96,{},touch);
  const local=(n:number)=>t.locals.getInt32(n*4,true);

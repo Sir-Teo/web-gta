@@ -27,6 +27,8 @@ export class ScmPads {
  craneEntry=false;
  /** BURGJB polls the drop-item widget only inside the loading zone. */
  loadLoot=false;
+ /** Puncture Wounds polls the drop-strip widget while the car is ready. */
+ stinger=false;
  /** Android widget 167 is touched even when the thumb is inside the stick dead zone. */
  moveTouched=false;
  readonly pads:ScmPadState[]=[emptyPadState(),emptyPadState()];

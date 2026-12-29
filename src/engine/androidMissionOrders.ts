@@ -484,6 +484,19 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    literal('GOSUB',[472],0,-5143);
    rules.set(5349,(_,i)=>{if(i.name==='PRINT_HELP_FOREVER')i.opcode=0;});
    break;
+  case 70: // STEAL5
+   // Android +1339 offers the first-use hint once, leaving other help
+   // alone when CJ is outside the car or the tutorial has already run.
+   rules.set(1339,(t,i)=>{
+    if(i.name==='GOTO_IF_FALSE'&&(!t.condition||t.locals.getInt32(47*4,true))){
+     i.opcode=0;i.end=t.base+1379;
+    }
+   });
+   // Android +5489 accepts widget 68 on release alongside Circle.
+   rules.set(5481,(t,i)=>{
+    if(i.name==='IS_BUTTON_PRESSED'&&t.host?.game)t.host.game.pads.stinger=true;
+   });
+   break;
   case 71:{ // DSKOOL
    literal('DO_FADE',[1713],0,1000);
    literal('DO_FADE',[3304,3661],0,150);

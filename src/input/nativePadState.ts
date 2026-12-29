@@ -155,6 +155,7 @@ export function updateScriptPad(
  // BCOUR reads a shoulder and Circle together, then waits for release.
  // Keep the tap on the script pad so it cannot charge a BMX hop.
  if(controls==='driving'){
+  if(pads.stinger&&input.scriptDown('DropStinger'))pad.circle=255;
   if(input.scriptDown('ThrowLeft'))pad.leftShoulder2=pad.circle=255;
   if(input.scriptDown('ThrowRight'))pad.rightShoulder2=pad.circle=255;
  }

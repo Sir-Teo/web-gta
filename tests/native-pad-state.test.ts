@@ -126,3 +126,12 @@ test('the courier widgets use the driving pad shoulders and Circle without the h
   }
  }
 });
+
+test('the Stinger release presses Circle only for a driving pad polling the widget',()=>{
+ const pads=new ScmPads();
+ for(const mode of ['driving','thirdPerson'] as const)for(const offered of [true,false]){
+  pads.stinger=offered;
+  updateScriptPad(pads,{scriptDown:code=>code==='DropStinger',scriptMouseMovement:{x:0,y:0},tilt:undefined,stick:undefined,bicycleLean:0},mode,false,false,false);
+  expect(pads.pads[0]).toMatchObject({leftShoulder1:0,circle:mode==='driving'&&offered?255:0});
+ }
+});
