@@ -1,9 +1,12 @@
 import {expect,test} from 'vitest';
 import {HUD_ITEM,hudFlashOff,healthBarHidden,armourBarHidden,hudMoney,healthBarWidth,armourBarWidth,barFill} from '../src/ui/nativeHudBars';
-test('the health bar blinks every eight frames under 10 health; the armour bar shows only above 1',()=>{
- expect(healthBarHidden(50,0)).toBe(false);expect(healthBarHidden(9.9,8)).toBe(false);
- expect(healthBarHidden(9.9,0)).toBe(true);expect(healthBarHidden(9.9,7)).toBe(true);expect(healthBarHidden(9.9,16)).toBe(true);expect(healthBarHidden(9.9,15)).toBe(false);
- expect(healthBarHidden(10,8)).toBe(false);
+test('the health bar blinks on the mobile 350 ms cycle under 10 health; the armour bar shows only above 1',()=>{
+ for(const start of [0,350,35000]){
+  for(const ms of [0,1,150,151,349,350]){
+   expect(healthBarHidden(9.99,start+ms)).toBe(ms<151||ms===350);
+   expect(healthBarHidden(10,start+ms)).toBe(false);
+  }
+ }
  expect(armourBarHidden(1)).toBe(true);expect(armourBarHidden(1.5)).toBe(false);
 });
 
@@ -22,7 +25,7 @@ test('money prints $%08d, or -$%07d when owed; the bars fill against their curre
 
 test('a script can flash a full bar and clear it without affecting low health',()=>{
  const {health,none}=HUD_ITEM;
- expect([0,7,8,15,16].map(frame=>hudFlashOff(health,frame))).toEqual([health,health,none,none,health]);
+ expect([0,150,151,349,350].map(ms=>hudFlashOff(health,ms))).toEqual([health,health,none,none,health]);
  expect(hudFlashOff(undefined,0)).toBe(none);
  expect(hudFlashOff(none,0)).toBe(none);
  expect(healthBarHidden(9,0)).toBe(true);

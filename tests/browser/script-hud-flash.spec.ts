@@ -2,7 +2,7 @@ import {expect,test} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 
 test.use({viewport:{width:844,height:390},hasTouch:true,isMobile:true});
-test('Ryder health cue and other script flashes follow game frames and clear without changing the bars',async({page})=>{
+test('Ryder health cue and other script flashes follow the mobile game clock and clear without changing the bars',async({page})=>{
  test.setTimeout(90000);
  await page.goto('/?touch=1');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:60000});
@@ -28,15 +28,15 @@ test('Ryder health cue and other script flashes follow game frames and clear wit
     g.sim.player.breath=1;
     if(g.gameTimeMs()===start)continue;
     const hidden=elements.map(el=>!el.getClientRects().length||getComputedStyle(el).visibility==='hidden'||getComputedStyle(el).opacity==='0');
-    rows.push({item,script:r.game.hudItemToFlash,frame:g.gameFrame(),hidden});
+    rows.push({item,script:r.game.hudItemToFlash,ms:g.gameTimeMs(),hidden});
    }
   }
   return rows;
  });
  for(const item of [4,3,10,8,-1]){
   const frames=samples.filter(r=>r.item===item);
-  expect(new Set(frames.map(r=>r.frame&8)).size).toBe(2);
-  const bad=frames.find(r=>r.script!==item||r.hidden.some((hidden,i)=>hidden!==([4,3,10,8][i]===item&&(r.frame&8)===0)));
+  expect(new Set(frames.map(r=>r.ms%350<151)).size).toBe(2);
+  const bad=frames.find(r=>r.script!==item||r.hidden.some((hidden,i)=>hidden!==([4,3,10,8][i]===item&&r.ms%350<151)));
   expect(bad).toBeUndefined();
  }
  await expect(page.locator('.health-bar')).toHaveAttribute('aria-valuenow','125');

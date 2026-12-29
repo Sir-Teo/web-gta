@@ -9697,10 +9697,10 @@ async function boot() {
         player:{weapon:weapons.inventory.selected,swimming:sim.player.swimming,onFoot:!playerRide()&&!carEntry.active,inVehicle:!!playerRide(),attacking:input.down('MouseFire')||input.down('ControlLeft')||input.down('ControlRight'),radio:radioModel!==undefined}};
     });
     hud.audioStatus(sound.status());
-    const hudGame=mission?.runtime.game,flashOff=hudFlashOff(hudGame?.hudItemToFlash,gameFrameCounter);
+    const hudGame=mission?.runtime.game,flashOff=hudFlashOff(hudGame?.hudItemToFlash,gameTimeMs);
     hud.update(sim,{
       healthStat:hudGame?.stats.get(STAT_MAX_HEALTH)??569,maxHealth:hudGame?.playerInfo.maxHealth??100,maxArmour:hudGame?.playerInfo.maxArmour??100,
-      flashOff,frame:gameFrameCounter,
+      flashOff,gameTimeMs,
     });
     // CGarages::PrintMessages, drawn by CHud::Draw each frame while its time runs.
     {const m=mission?.runtime.game.garageMessage.current(gameTimeMs);hud.garageMessage(m&&garageMessageText(m.id,m.number,m.number2));}

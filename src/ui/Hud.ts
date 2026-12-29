@@ -619,8 +619,8 @@ export class Hud {
   private written=new Map<string,string>();
   private put(key:string,value:string,write:(value:string)=>void){if(this.written.get(key)!==value){this.written.set(key,value);write(value);}}
   private els?:{help:HTMLElement;stat:HTMLElement;health:HTMLElement;healthFill:HTMLElement;armour:HTMLElement;armourFill:HTMLElement;breath:HTMLElement;breathFill:HTMLElement};
-  update(sim: Simulation, bars:{maxHealth:number;healthStat:number;maxArmour:number;flashOff:number;frame:number}) {
-    const {flashOff,frame}=bars;
+  update(sim: Simulation, bars:{maxHealth:number;healthStat:number;maxArmour:number;flashOff:number;gameTimeMs:number}) {
+    const {flashOff,gameTimeMs}=bars;
     const q=(selector:string)=>this.element.querySelector<HTMLElement>(selector)!;
     const e=this.els??=(()=>{const health=q('.health-bar'),armour=q('.armour-bar'),breath=q('.breath-bar');
       return {help:q('.help-box'),stat:q('.stat-update'),health,healthFill:health.querySelector<HTMLElement>('i')!,armour,armourFill:armour.querySelector<HTMLElement>('i')!,breath,breathFill:breath.querySelector<HTMLElement>('i')!};})();
@@ -633,14 +633,12 @@ export class Hud {
     this.helpDrawn=!!this.helpUntil||!!this.statUpdateUntil;
     if(this.bigMessageUntil||this.bigSubtitleUntil)this.updateBigMessage(now);
     if(this.whiteMiddleUntil&&now>this.whiteMiddleUntil)this.whiteMiddleMessage('');
-    // CHud::RenderHealthBar: under 10 health the bar blinks with bit 3 of CTimer::m_FrameCounter, which counts the
-    // game's 30 fps frames (and stops while paused).
     this.put('health.now',String(Math.min(bars.maxHealth,Math.ceil(sim.player.health))),v=>e.health.setAttribute('aria-valuenow',v));
     this.put('health.max',String(Math.ceil(bars.maxHealth)),v=>e.health.setAttribute('aria-valuemax',v));
     this.put('health.width',`${healthBarWidth(bars.healthStat)}px`,v=>{e.health.style.width=v;});
     this.put('health.fill',`${barFill(sim.player.health,bars.maxHealth)}%`,v=>{e.healthFill.style.width=v;});
     // Hide the whole bar without reflowing its neighbours or removing the accessible value.
-    this.put('health.blink',flashOff===HUD_ITEM.health||healthBarHidden(sim.player.health,frame)?'0':'',v=>{e.health.style.opacity=v;});
+    this.put('health.blink',flashOff===HUD_ITEM.health||healthBarHidden(sim.player.health,gameTimeMs)?'0':'',v=>{e.health.style.opacity=v;});
     this.put('armour.blink',flashOff===HUD_ITEM.armour?'0':'',v=>{e.armour.style.opacity=v;});
     this.put('breath.blink',flashOff===HUD_ITEM.breath?'0':'',v=>{e.breath.style.opacity=v;});
     // CHud::RenderArmorBar shows armour only above 1.
