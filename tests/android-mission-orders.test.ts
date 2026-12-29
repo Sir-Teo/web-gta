@@ -41,11 +41,12 @@ function fixture(id:number,host:Partial<ScmWorldCommands>={},touch=false){
 }
 
 test.each([false,true])('scripted scenes poll Skip on touch and Cross on desktop (touch %s)',touch=>{
- for(const [id,count] of [[50,2],[54,2],[59,6],[61,8],[67,1],[74,1],[84,1],[85,22],[86,4],[95,19],[96,5],[97,3],[101,36],[104,7],[107,6]]){
+ for(const [id,count] of [[50,2],[54,2],[59,6],[61,8],[67,1],[69,6],[74,1],[84,1],[85,22],[86,4],[95,19],[96,5],[97,3],[101,36],[104,7],[107,6]]){
   const {start,end}=header.missions[id];
   const sites=decodeScmInstructions(file,start,end).filter(i=>i.opcode===0xe1&&i.parameters[1].value===16)
    .map(i=>i.offset-start).filter(at=>{
     if(id===61)return at!==8834; // Both paths jump to the same instruction.
+    if(id===69)return at!==5071; // Android bypasses the crane shortcut.
     if(id===84)return at===3381; // Later polls are driving controls.
     if(id===86)return ![3539,3681,3758,3835].includes(at); // Cross release loops.
     if(id===101)return at<26068||at>26796; // Android keeps Cross for these four checks.
@@ -104,6 +105,26 @@ test.each([false,true])('Zeroing In sets the garage return heading before the mo
  expect(setCharHeading.mock.calls).toEqual([[1,91]]);
  expect(t.wakeTime).toBe(touch?600:100);
  expect(t.ip-t.base).toBe(touch?7209:7213);
+});
+
+test.each([false,true])('STEAL4 keeps the dock Skip release latch and uses the mobile crane sequence (touch %s)',touch=>{
+ let down=false;
+ const {run,t,runtime}=fixture(69,{isCutsceneSkipButtonBeingPressed:()=>down},touch);
+ const pad=runtime.game.pads.pads[0];
+ for(const pressed of [true,false]){
+  down=pressed;pad.cross=pressed?0:255;
+  run(4644);
+  expect(t.condition).toBe(touch?!pressed:pressed);
+ }
+ for(const stage of [5,6,7]){
+  t.locals.setInt32(35*4,stage,true);run(4563);
+  expect(t.condition).toBe(stage<(touch?7:6));
+ }
+ run(5349);
+ expect(runtime.game.help.message).toBe(touch?'':'ST4_H08');
+ for(const at of [5024,5143])runtime.scriptSpace.set([1,0,4,0],t.base+at);
+ t.ip=t.base+472;t.run(0,2);
+ expect(t.ip-t.base).toBe((touch?5143:5024)+4);
 });
 
 test.each([false,true])('HEIST1 lets CJ retry the clerk after the mobile delay or desktop shoulder press (touch %s)',touch=>{

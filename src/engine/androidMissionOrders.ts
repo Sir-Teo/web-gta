@@ -25,7 +25,7 @@ const fingerprints=new Map([
 const touchFingerprints=new Map([
  [11,601572919],[15,4270780613],[19,2990547164],[20,1133871053],[24,2176424862],[26,1304264308],
  [30,1292958570],[42,735529435],[46,431450034],[50,445992139],[51,4229748021],[54,3382797051],
- [67,3940185833],
+ [67,3940185833],[69,2637293877],
  [71,267086188],[72,1692535997],[74,784192230],[79,1182635220],[83,406663187],[86,3728804385],[89,3455721928],
  [95,462338663],[99,3152048766],[100,1799003219],[101,2615967010],[103,340270204],[104,3339885904],[112,4026314660],[118,3096637395],[120,1718407992],
  [121,1582349971],[122,1992403539],[123,3198738449],[124,3443513559],[125,1530288699],[126,3995867285],[127,3227412983],
@@ -297,7 +297,7 @@ const cancelChecks=new Map([
  [118,[1565,1681]],[121,[964]],[122,[8305,11151]],[123,[6132,8500]],[124,[19074]],[125,[7980]],[126,[2128]],[127,[4132]],[131,[2923]]
 ]);
 
-// Positive Cross queries whose Android 08D0 branch skips a scripted scene.
+// Cross queries whose Android 08D0 branch skips a scripted scene.
 // SYND4 +8834 has identical outcomes. CASINO1's later checks are driving inputs.
 const sceneSkipChecks=new Map([
  [50,[5306,8081]], // DECON
@@ -305,6 +305,7 @@ const sceneSkipChecks=new Map([
  [59,[3936,8401,13841,17383,19078,28436]], // SYN2
  [61,[2829,2956,3083,3151,3322,6585,13583,13651]], // SYND4
  [67,[2841]], // STEAL1
+ [69,[4599,4644,7323,9875,10370,12586,12899]], // STEAL4, including the release check at 4644
  [74,[9024]], // ZERO4
  [84,[3381]], // CASINO1
  [85,[5056,5206,5304,5484,5612,6938,7066,7148,7230,7358,7469,7591,7702,7824,
@@ -320,10 +321,10 @@ const sceneSkipChecks=new Map([
  [107,[4431,4604,4718,4909,5153,5259]], // GROVE2
 ]);
 function pollSceneSkip(_t:ScmThread,i:ScmInstruction){
- if(i.opcode!==0xe1||i.parameters[0].value!==0||i.parameters[1].value!==BUTTON.cross)return;
+ if((i.opcode&0x7fff)!==0xe1||i.parameters[0].value!==0||i.parameters[1].value!==BUTTON.cross)return;
  // Retain the original instruction end and use the ordinary Skip handler,
  // including compound IF guards and the touch button visibility check.
- i.name='IS_SKIP_CUTSCENE_BUTTON_PRESSED';i.opcode=scmOpcode(i.name);i.parameters=[];
+ i.name='IS_SKIP_CUTSCENE_BUTTON_PRESSED';i.opcode=(i.opcode&0x8000)|scmOpcode(i.name);i.parameters=[];
 }
 
 export function androidMissionOrders(id:number,block:Uint8Array,touch=false):MissionOrderRules|undefined{
@@ -474,6 +475,14 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
     SCM_GAME_COMMANDS.get(i.opcode)!(t,i.parameters,i,0);
     i.name='WAIT';i.opcode=1;i.parameters=[{type:5,value:500}];
    });
+   break;
+  case 69: // STEAL4
+   // Android +4563 leaves Skip available in stage 6 of the dock briefing.
+   literal('IS_NUMBER_GREATER_THAN_INT_LVAR',[4563],0,7);
+   // The crane sequence goes directly to its stage switch at +5016.
+   // Omit the separate desktop Cross shortcut and its help prompt.
+   literal('GOSUB',[472],0,-5143);
+   rules.set(5349,(_,i)=>{if(i.name==='PRINT_HELP_FOREVER')i.opcode=0;});
    break;
   case 71:{ // DSKOOL
    literal('DO_FADE',[1713],0,1000);
