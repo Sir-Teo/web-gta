@@ -144,3 +144,35 @@ test('resetting a mission walker to -1 restores the normal obstacle responses wi
   expect(decide(-1,event,false)).toBeUndefined();
  }
 });
+
+test('a cleared warning lets a walk into a stationary neutral ped generate a separate collision',()=>{
+ const walker=solidPed(0,0),other=solidPed(0,.67);
+ const target={kind:'goToPoint',x:0,z:10,moveState:4};
+ walker.order=target;other.order={kind:'standStill'};walker.walkSpeed=1.5;
+ walker.pedScanner={entities:[other]};
+ walker.controller=other.controller={offset:()=>.025};
+ const contact=vi.fn(()=>({normal1:{x:0,z:.5}}));
+ walker.collider.contactCollider=contact;
+ const route=vi.fn(()=>true),relation=vi.fn(()=>3);
+ const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{
+  routePastObstacle:route,relationshipTo:relation,decide:()=>200,
+ });
+ const step=()=>{
+  walker.highestEvent=undefined;
+  return crowd.avoidOtherPeds(walker,1/60,{x:0,z:1},target,true);
+ };
+ expect(step()).toEqual({x:0,z:0});
+ expect(contact).toHaveBeenCalledWith(other.collider,expect.closeTo(.075));
+ expect(route).toHaveBeenCalledOnce();
+ expect(walker.highestEvent).toEqual({type:2,priority:60});
+ contact.mockReturnValueOnce({normal1:{x:0,z:.49}});
+ expect(step()).toBeUndefined();
+ expect(walker.highestEvent.type).toBe(13);
+ relation.mockReturnValueOnce(1);
+ expect(step()).toBeUndefined();
+ expect(walker.highestEvent.type).toBe(13);
+ other.order={kind:'goToPoint'};
+ expect(step()).toBeUndefined();
+ expect(walker.highestEvent.type).toBe(13);
+ expect(route).toHaveBeenCalledOnce();
+});

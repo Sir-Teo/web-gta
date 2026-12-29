@@ -933,7 +933,7 @@ interface WalkRound {route:WalkRoundBuildingRoute;point:NativeV3;target?:Pedestr
  phase:'first'|'look'|'follow'|'abort';clip?:string;time:number;at:number;still:{x:number;z:number;seconds:number}}
 interface WalkRoundObject {
  order:PointOrder;collider:number;points:V2[];at:number;speed:number;until:number;
- position:RAPIER.Vector3;rotation:RAPIER.Rotation;pauseUntil?:number;
+ position:RAPIER.Vector3;rotation:RAPIER.Rotation;pauseUntil?:number;pedestrian?:boolean;
 }
 export type NodeCarRoute={car:WorldCar;position:RAPIER.Vector3;rotation:RAPIER.Rotation;target:V2;points:V2[];at:number;until:number};
 type PointOrder=Extract<NonNullable<Pedestrian['order']>,{kind:'goToPoint'|'followNodeRoute'|'followRoute'}>;
@@ -7229,16 +7229,37 @@ export class WorldPedestrians {
    // even if the escort cannot find a clear route around the object.
    this.noteEvent(p,EVENT.objectCollision);
   }
-  const clearOfObstacle=(candidate:RAPIER.Collider)=>candidate.parent()?.handle!==obstacle.body&&candidate.solverGroups()!==PED_SOLVER_GROUPS;
+  return this.routePastObstacle(p,order,target,speed,collider,body,obstacle.box);
+ }
+ /** Android 0x4f3208 and 0x4f35c0. A walker who collides with a standing pedestrian
+  * takes a short point route, independent of the anticipatory decision on event 13. */
+ private walkPastStandingPed(p:Pedestrian,other:Pedestrian,target:V2,dt:number){
+  const order=p.order;
+  if(!order||(order.kind!=='goToPoint'&&order.kind!=='followRoute'&&order.kind!=='followNodeRoute')||
+     order.moveState!==4||other.order?.kind!=='standStill'||other.down>0||p.party||playerGroupMember(this,p))return;
+  const {position:q,heading,speed}=p.actor.player,{position:center,heading:facing}=other.actor.player;
+  if(speed<=0||(center.x-q.x)**2+(center.z-q.z)**2>1)return;
+  // Both character controllers keep a skin outside the capsule. Test the
+  // arriving step against the facing normal (AffectsPed, Android 0x4e5014).
+  const reach=p.controller.offset()+other.controller.offset()+speed*dt;
+  const normal=p.collider.contactCollider(other.collider,reach)?.normal1;
+  if(!normal||normal.x*Math.sin(heading)+normal.z*Math.cos(heading)<.5)return;
+  this.noteEvent(p,EVENT.pedCollision);
+  return this.routePastObstacle(p,order,target,p.walkSpeed,other.collider.handle,other.body,
+   {center,forward:{x:Math.sin(facing),z:Math.cos(facing)},halfWidth:.3,halfLength:.3},true);
+ }
+ private routePastObstacle(p:Pedestrian,order:PointOrder,target:V2,speed:number,collider:number,body:RAPIER.RigidBody,box:BoxFootprint,pedestrian=false){
+  const feet=p.actor.player.position;
+  const clearOfObstacle=(candidate:RAPIER.Collider)=>candidate.parent()?.handle!==body.handle&&candidate.solverGroups()!==PED_SOLVER_GROUPS;
   const blocked=(from:V2,to:V2)=>!!this.sim.world.castShape({x:from.x,y:feet.y+.96,z:from.z},INTERIOR_ROUTE_ROTATION,
    {x:to.x-from.x,y:0,z:to.z-from.z},INTERIOR_ROUTE_PROBE,0,1,false,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
    undefined,this.sim.playerCollider,p.body,clearOfObstacle);
   // The original uses a nominal 0.175 radius for the outline. The wider browser capsule and its
   // controller offset must fit even when a corner is considered reached just before its centre.
   const pad=Math.max(.175,INTERIOR_ROUTE_PROBE.radius+p.controller.offset()+.05);
-  const points=routeRoundObject(feet,target,obstacle.box,pad,blocked);
+  const points=routeRoundObject(feet,target,box,pad,blocked);
   if(!points)return false;
-  p.walkRoundObject={order,collider,points,at:0,speed,until:this.clock+(speed<=p.walkSpeed?8:4),
+  p.walkRoundObject={order,collider,points,at:0,speed,pedestrian,until:this.clock+(speed<=p.walkSpeed?8:4),
    position:body.translation(),rotation:body.rotation()};
   p.blocked=0;
   return true;
@@ -7260,7 +7281,17 @@ export class WorldPedestrians {
      while(point&&(point.x-feet.x)**2+(point.z-feet.z)**2<.15**2)point=route.points[++route.at];
      if(point){
       if(timer)timer.remaining-=dt;
-      return {dx:point.x-feet.x,dz:point.z-feet.z,speed:route.speed};
+      const dx=point.x-feet.x,dz=point.z-feet.z;
+      // At contact the blocker is already within one stride. Turning before
+      // the first leg keeps forward locomotion from shoving both bodies along.
+      if(route.pedestrian&&route.at===0){
+       const heading=p.actor.player.heading,desired=Math.atan2(dx,dz);
+       if(Math.cos(heading-desired)<.998){
+        p.actor.player.heading=turnToward(heading,desired,dt,p.headingChange);
+        return {dx:0,dz:0,speed:0};
+       }
+      }
+      return {dx,dz,speed:route.speed};
      }
     }
    }
@@ -7898,7 +7929,11 @@ export class WorldPedestrians {
   // no response (R_Tough's neutral column is half and half). The draw is made once for each ped met.
   if(!retry&&scripted){
    this.noteEvent(p,EVENT.potentialWalkIntoPed);
-   if(this.decide(p,EVENT.potentialWalkIntoPed,this.relationshipTo(p,blocker==='player'?undefined:blocker))!==TASK.avoidOtherPed)return;
+   const relation=this.relationshipTo(p,blocker==='player'?undefined:blocker);
+   if(this.decide(p,EVENT.potentialWalkIntoPed,relation)!==TASK.avoidOtherPed){
+    if(blocker!=='player'&&relation!==RELATIONSHIP.threat&&this.walkPastStandingPed(p,blocker,target,dt))return {x:0,z:0};
+    return;
+   }
   }else if(!retry&&blocker!=='player'){
    if(p.walkIntoDecision?.ped!==blocker){
     this.noteEvent(p,EVENT.potentialWalkIntoPed);

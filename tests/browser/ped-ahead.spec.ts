@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission,stageGroveStreet} from './freeRoam';
 
-for(const cleared of [false,true])test(cleared?'clearing event 13 suppresses the detour but leaves the report':
+for(const cleared of [false,true])test(cleared?'clearing event 13 leaves the walker to go around after contact':
  'a scripted walker steers past a stationary pedestrian before contact',async({page})=>{
  test.setTimeout(70000);
  await page.goto('/');
@@ -25,25 +25,31 @@ for(const cleared of [false,true])test(cleared?'clearing event 13 suppresses the
   reader.usesMissionCleanup=false;reader.locals.setInt32(512*4,h,true);
   w.givePedScriptedTask(h,{kind:'goStraightToCoord',x:x+4,y,z:-100,speed:4,time:-1},0x05d3);
   const at=g.gameTimeMs();
-  let route,side=0;
+  let route,contact,side=0;
   while(g.gameTimeMs()-at<9000){
    const q=w.pedPosition(h);
    if(entity.avoid?.ped===blocker&&!route)route=q;
+   if(entity.walkRoundObject?.collider===blocker.collider.handle&&!contact)contact=q;
    side=Math.max(side,Math.abs(q.y-y));
    if(w.scriptTaskStatus(h,0x05d3)===7)break;
    await new Promise(requestAnimationFrame);
   }
   const events=Array.from({length:210},(_,i)=>reader.locals.getInt32((513+i)*4,true)).filter(Boolean);
-  return {events,route,side,final:w.pedPosition(h),other:w.pedPosition(other),status:w.scriptTaskStatus(h,0x05d3)};
+  return {events,route,contact,side,final:w.pedPosition(h),other:w.pedPosition(other),status:w.scriptTaskStatus(h,0x05d3)};
  },cleared);
  expect(result.events).toContain(13);
- if(cleared)expect(result.route).toBeUndefined();
- else{
+ if(cleared){
+  expect(result.route).toBeUndefined();
+  expect(result.events).toContain(2);
+  expect(result.contact.x).toBeGreaterThan(2505.2);
+ }else{
+  expect(result.events).not.toContain(2);
+  expect(result.contact).toBeUndefined();
   expect(result.route.x).toBeGreaterThanOrEqual(2503.5);
   expect(result.route.x).toBeLessThan(2505);
-  expect(result.side).toBeGreaterThan(.6);
-  expect(result.other.x).toBeCloseTo(2506,1);
-  expect(result.final.x).toBeGreaterThan(2509);
-  expect(result.status).toBe(7);
  }
+ expect(result.side).toBeGreaterThan(.6);
+ expect(Math.abs(result.other.x-2506)).toBeLessThan(cleared?.15:.05);
+ expect(result.final.x).toBeGreaterThan(2509);
+ expect(result.status).toBe(7);
 });
