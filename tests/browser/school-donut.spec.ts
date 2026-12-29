@@ -44,7 +44,7 @@ for(const side of ['left','right'])test('Bike School completes a touch 360 steer
  expect((await read()).score).toBeGreaterThanOrEqual(70);
 });
 
-test('Driving School scores the touch 360 when the car settles and unlocks the 180',async({page})=>{
+for(const pedals of [['Gas','Brake'],['H-brake']])test('Driving School scores the touch 360 when the car settles and unlocks the 180 with '+pedals.join(' and '),async({page})=>{
  test.setTimeout(85000);
  await page.addInitScript(()=>localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'arrows',steeringChosen:true})));
  await page.goto('/?touch=1');
@@ -66,7 +66,7 @@ test('Driving School scores the touch 360 when the car settles and unlocks the 1
  });
  await page.locator('[data-code=MenuSelect]').tap({timeout:24000});
  await expect.poll(read,{timeout:22000}).toMatchObject({lesson:1,control:true,unlocked:1});
- const fingers=await Promise.all(['Gas','Brake','Steer right'].map(async(name,index)=>{
+ const fingers=await Promise.all([...pedals,'Steer right'].map(async(name,index)=>{
   const box=(await page.getByRole('button',{name,exact:true}).boundingBox({timeout:6500}))!;
   return {id:index+1,x:box.x+box.width/2,y:box.y+box.height/2};
  }));

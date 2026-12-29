@@ -50,6 +50,7 @@ import {usesRecordingMotion} from './recordingBody';
 import {skidmarkContact} from './skidmarkContact';
 import {Quaternion,Vector3,type Scene} from 'three';
 import {placeAutomobileOnRoad} from './nativeAutomobileRoadPlacement';
+import {touchCarBurnout} from './nativePedals';
 import {sampleNativeChassis} from './nativeChassis';
 import {applyNativeWheelDeltas} from './nativeWheelMotion';
 import {nativeVehicleSuspension} from './nativeVehicleSuspension';
@@ -180,7 +181,7 @@ export class WorldCar extends DrivableVehicle {
   * horn press. The host sets it for the player's car. */
  pad:{carGun:boolean;carGunPressed?:boolean;looking:boolean;hornJustDown:boolean;stick?:{leftRight:number;upDown:number};hydraulicJump?:boolean;
   /** GetSteeringUpDown (−1 pushed forward, +1 pulled back) and GetAccelerate, for the mid-air control. */
-  steerUpDown?:number;accelerate?:boolean;
+  steerUpDown?:number;accelerate?:boolean;touchHandbrake?:boolean;
   /** The hovercraft's yoke and independent accelerator and brake buttons. */
   hovercraft?:{pitch:number;gas:number;brake:number}}={carGun:false,looking:false,hornJustDown:false};
  /** handlingFlags.bHydraulicInst's control, when the car is fitted with hydraulics. */
@@ -1087,6 +1088,7 @@ export class WorldCar extends DrivableVehicle {
   this.nativeBodyCache=undefined;this.car.body.wakeUp();
  }
  movingComponentOffset(){const spec=movingComponentSpec(this.modelId);return this.movingComponent.offset(!!spec&&!!movingComponentPivot(this.assets.model,spec.frame));}
+  private touchBurnoutPedals=false;
   beforeStep(seconds:number,axes:{x:number;y:number;forward?:boolean;back?:boolean},handbrake:boolean,sources?:WorldCollisionSources){
    // Both participants need the incoming motion until the last car has processed contacts.
    this.stepVelocity=this.stepTurn=this.simplePose=undefined;
@@ -1194,6 +1196,9 @@ export class WorldCar extends DrivableVehicle {
   // ProcessControlInputs' automaticallyHandBrake: while the driver waits to slow down, is dragged out or holds exit,
   // the gas is 0 and the brake full, not the handbrake alone.
   p.automaticallyHandbrake=playerControl&&(this.exitHandbrake||this.exitHeld);
+  this.touchBurnoutPedals=driving&&this.occupied&&handbrake&&!!this.pad.touchHandbrake&&!p.automaticallyHandbrake&&this.modelId!==539&&
+   touchCarBurnout(this.forwardSpeedUnits(),this.assets.handling.values.handlingFlags,this.assets.handling.values.driveType,this.touchBurnoutPedals);
+  if(this.touchBurnoutPedals){p.handbrake=false;p.accelerate=p.brake=255;}
   // CAutomobile::ProcessControl's STATUS_ABANDONED branch: no handbrake, gas or steering, and a 0.2 brake once
   // |v|² < 0.01 units/frame (0.5 on a physical object is not modelled), else none: a car left on a slope settles.
   // These are the native pedals themselves (the S key's brake-then-reverse must not drive an empty car backwards).

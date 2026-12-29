@@ -8814,7 +8814,7 @@ async function boot() {
          const steerUpDown=input.vehiclePitch();
          carPad={carGun:input.down('ControlLeft')||input.down('ControlRight')||input.down('MouseFire'),carGunPressed:mouse||key,looking,hornJustDown:horn&&!hornHeldLast,stick,hydraulicJump:input.down('Digit2')||input.down('NumpadAdd'),
           // VEHICLE_STEERUP / STEERDOWN are the arrow keys on the PC; GetAccelerate is W (the port's arrows also drive).
-          steerUpDown,accelerate:input.down('KeyW'),hovercraft:fleet?.occupied?.modelId===539?{
+          steerUpDown,accelerate:input.down('KeyW'),touchHandbrake:input.touchHandbrake,hovercraft:fleet?.occupied?.modelId===539?{
            pitch:steerUpDown,
            gas:input.down('KeyW')?255:0,brake:input.down('KeyS')?255:0}:undefined};hornHeldLast=horn;}
         {const pressed=carPad.carGun&&!playerControlsDisabled(),fresh=pressed&&!remoteGunWasDown;remoteGunWasDown=pressed;

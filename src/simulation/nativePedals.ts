@@ -32,3 +32,12 @@ export function nativePedals(input:NativePedalInput){
   if(gas>0&&!input.forwardAllowed||gas<0&&!input.reverseAllowed)gas=0;
   return {gas,brake,burnout,handbrake:input.automaticallyHandbrake||input.handbrake};
 }
+
+/** Android GetHandBrake (0x49da3c–0x49db3c) sets both pedal flags on a
+ * stopped touch press. Keep the gesture engaged through the small forward
+ * oscillations of a spin, only within ProcessControlInputs' burnout range. */
+export function touchCarBurnout(forwardSpeed:number,handlingFlags:number,driveType:string,active=false){
+  if((handlingFlags&0x40)!==0&&driveType!=='R')return false;
+  const speed=Math.abs(Math.fround(forwardSpeed));
+  return active?speed<Math.fround(.01):Math.fround(speed/Math.fround(.00555556))<.42;
+}

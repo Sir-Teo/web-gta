@@ -362,6 +362,17 @@ test('Driving School keeps the mobile course counts with a keyboard or controlle
  useTouchControlNames(false);expect(read()).toEqual(desktop);
 });
 
+test('the 360 uses the touch handbrake and retains both pedals on keyboard and controller',()=>{
+ const text=new NativeText(pc);
+ text.loadMissionText('DS');setTouchText(TOUCH_GXT_TEXT);
+ const keyboard=text.get('DS1_88');
+ expect(keyboard).toContain('~k~~VEHICLE_ACCELERATE~ and ~k~~VEHICLE_BRAKE~');
+ useTouchControlNames(true);
+ expect(gxtHudText(text.get('DS1_88'))).toContain('Hold H-BRAKE and steer left or right');
+ setControlNaming({keys:true});expect(text.get('DS1_88')).toBe(keyboard);
+ setControlNaming({keys:false,pad:'xbox'});expect(text.get('DS1_88')).toBe(keyboard);
+});
+
 test('Alley Oop only advertises pitch with the two-axis stick',()=>{
  const text=new NativeText(pc);
  text.loadMissionText('DS');

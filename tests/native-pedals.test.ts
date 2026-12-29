@@ -1,5 +1,5 @@
 import {expect,test} from 'vitest';
-import {nativePedals,type NativePedalInput} from '../src/simulation/nativePedals';
+import {nativePedals,touchCarBurnout,type NativePedalInput} from '../src/simulation/nativePedals';
 const input=():NativePedalInput=>({accelerate:255,brake:0,forwardSpeed:0,previousGas:0,automaticallyHandbrake:false,handbrake:false,engineOn:true,drowning:false,driveByAim:false,rightShoulder:0,leftShoulder:0,unloadModel:false,forwardAllowed:true,reverseAllowed:true});
 test('reverse input brakes a forward-moving car but becomes reverse gas below the strict threshold',()=>{
   const i={...input(),accelerate:0,brake:255};
@@ -35,4 +35,17 @@ test('drive-by fallback only replaces zero demand and sentinel-model reverse sca
 test('invalid values reject without mutating input',()=>{
   const i=input(),before=structuredClone(i);nativePedals(i);expect(i).toEqual(before);
   for(const patch of [{accelerate:256},{brake:.5},{previousGas:2},{forwardSpeed:NaN}])expect(()=>nativePedals({...i,...patch})).toThrow();
+});
+
+test('a stopped touch handbrake drives both pedals below the native speed threshold',()=>{
+  for(const sign of [-1,1]){
+    expect(touchCarBurnout(sign*.116/50,0,'R')).toBe(true);
+    expect(touchCarBurnout(sign*.117/50,0,'R')).toBe(false);
+    expect(touchCarBurnout(sign*.117/50,0,'R',true)).toBe(true);
+    expect(touchCarBurnout(sign*.01,0,'R',true)).toBe(false);
+    expect(touchCarBurnout(sign*.02,0,'R',true)).toBe(false);
+  }
+  expect(touchCarBurnout(0,0x40,'R')).toBe(true);
+  expect(touchCarBurnout(0,0x40,'F')).toBe(false);
+  expect(touchCarBurnout(0,0x40,'4')).toBe(false);
 });

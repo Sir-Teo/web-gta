@@ -106,6 +106,7 @@ export class NativeText {
   // The script font has no triangle glyphs for the touch menu's left and right arrows.
   if(touch&&this.mission){
    const table=this.mission.name;
+   if(table==='DS'&&key==='DS1_88')return 'Hold ~k~~VEHICLE_HANDBRAKE~ and steer left or right to start the burnout.';
    if(table==='DS'&&key==='DS1_33'){
     const control=naming.steering==='stick'?'Move the STICK up or down to adjust pitch.':
      naming.steering==='arrows'?'Use the ARROWS to control the roll.':'Use TILT to control the roll.';
