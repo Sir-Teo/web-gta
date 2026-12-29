@@ -23,7 +23,7 @@ const fingerprints=new Map([
 ]);
 
 const touchFingerprints=new Map([
- [11,601572919],[15,4270780613],[18,367503023],[19,2990547164],[20,1133871053],[24,2176424862],[26,1304264308],
+ [11,601572919],[15,4270780613],[18,367503023],[19,2990547164],[20,1133871053],[22,2183753496],[24,2176424862],[26,1304264308],
  [30,1292958570],[42,735529435],[46,431450034],[50,445992139],[51,4229748021],[54,3382797051],
  [67,3940185833],[69,2637293877],
  [71,267086188],[72,1692535997],[74,784192230],[79,1182635220],[83,406663187],[86,3728804385],[89,3455721928],
@@ -432,6 +432,8 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    rules.set(36094,(t,i)=>{if(i.name==='PLAYER_MADE_PROGRESS')i.end=t.base+36103;});
    break;
   case 20:literal('SET_VAR_INT',[1282],1,270000);break;
+  case 22: // CRASH1 +16577, +20895 and +20973. The empty placeholder and direct weapon grant stay unchanged.
+   literal('CREATE_PICKUP_WITH_AMMO',[16494,20812,20890],2,25);break;
   case 24: // Home Invasion clears the pursuit on arrival at the house.
    before(8370,'SET_POLICE_IGNORE_PLAYER','CLEAR_WANTED_LEVEL',{type:2,value:8});
    // GUNS118 and the Enter check are absent on Android. The delivery
@@ -871,7 +873,8 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
   case 133: // Stunt challenge, intro deadline, both start paths and checkpoint bonus
    literal('ADD_VAL_TO_INT_VAR',[324],1,1500);
    literal('SET_VAR_INT',[450,580],1,16000);
-   literal('ADD_VAL_TO_INT_VAR',[1115],1,15000);break;
+   literal('ADD_VAL_TO_INT_VAR',[1115],1,15000);
+   literal('PRINT_WITH_NUMBER_NOW',[1123],1,15);break;
  }
  switch(id){
   // INTRO, the two motel recoveries and roof in LA1FIN1, and WUZI4's

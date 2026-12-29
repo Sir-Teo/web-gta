@@ -1018,16 +1018,18 @@ test(block!==undefined?'behavior block '+block:earlySweetChain?'INTRO2 and SWEET
        return compare.call(this,value,negated);
       };
      }
+     // The Android mission stocks 25 bottles at each pickup.
+     const supply=r.touchControls?25:20;
      // Bypass the first drive only; keep the actual pickup, window hits and doors.
      if(stageCrash1Pickup&&!trace.placement&&m.playerControl&&r.game.currentArea===0&&!r.world.pedVehicle(1)){
       const pickup=r.game.pickups.at(t.locals.getInt32(132*4,true));
-      if(pickup?.model===344&&pickup.ammo===20){
+      if(pickup?.model===344&&pickup.ammo===supply){
        const {x,y,z}=pickup.position;
        r.world.setPedCoordinates(1,x,y,z);
        trace.placement={x,y,z};
       }
      }
-     if(stageCrash1House&&!trace.housePlacement&&trace.molotovs===20&&m.playerControl&&r.game.currentArea===0&&!r.world.pedVehicle(1)){
+     if(stageCrash1House&&!trace.housePlacement&&trace.molotovs===supply&&m.playerControl&&r.game.currentArea===0&&!r.world.pedVehicle(1)){
       const at={x:2323,y:-1164,z:27};
       r.world.setPedCoordinates(1,at.x,at.y,at.z);
       trace.housePlacement=at;

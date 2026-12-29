@@ -406,6 +406,17 @@ test.each([
  }
 });
 
+test.each([false,true])('BMX and NRG-500 announce the same time they add per checkpoint (touch %s)',touch=>{
+ const {runtime,t,run}=fixture(133,{},touch),seconds=touch?15:10;
+ const timer=decodeScmInstruction(t.scriptSpace,t.base+1115).parameters[0];
+ t.writeInt(timer,45000);
+ run(1115);run(1123);
+ expect(t.readInt(timer)).toBe(45000+seconds*1000);
+ const message=runtime.game.messages.briefs[0];
+ expect(message).toMatchObject({key:'STUNT_3',visibleTime:1500});
+ expect(message?.numbers[0]).toBe(seconds);
+});
+
 test('N.O.E. waits for the Rustler, then sets health before the original heading',()=>{
  const events:number[][]=[];
  let ready=false;
@@ -606,6 +617,17 @@ test.each([
   expect(score(gold+1)).toBeLessThan(100);
   expect(score(bronze)).toBe(70);
   expect(score(bronze+1)).toBeLessThan(70);
+ }
+});
+
+test.each([false,true])('CRASH1 stocks the initial and both replacement pickups (touch %s)',touch=>{
+ const {runtime,run,t}=fixture(22,{},touch);
+ const pickups=runtime.game.pickups;
+ for(const [at,index] of [[1117,0],[16494,0],[20812,0],[20890,1]]){
+  t.locals.setInt32(214*4,index,true);
+  run(at);
+  const id=t.locals.getInt32((at<20000?132:133+index)*4,true);
+  expect(pickups.at(id)).toMatchObject({model:344,ammo:at===1117?0:touch?25:20});
  }
 });
 
