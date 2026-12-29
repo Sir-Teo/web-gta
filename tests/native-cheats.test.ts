@@ -106,7 +106,7 @@ test('the stamina cheat also raises lung capacity without granting infinite oxyg
 
 test.each([['bike',461],['quad',471]] as const)('HESOYAM repairs burst %s tyres from a passenger seat',async(type,id)=>{
  const {WorldBike}=await import('../src/simulation/WorldBike');
- const bike:WorldBike=Object.assign(Object.create(WorldBike.prototype),{modelId:id,assets:{vehicle:{type}},
+ const bike:InstanceType<typeof WorldBike>=Object.assign(Object.create(WorldBike.prototype),{modelId:id,assets:{vehicle:{type}},
   occupied:false,playerPassengerSeat:1,disposed:false,wrecked:false,health:125,burnTimer:2,
   audio:{burst:[false,false]},quadWheels:{burst:[false,false,false,false]}});
  for(let wheel=0;wheel<(type==='quad'?4:2);wheel++)expect(bike.burstTyre(wheel,false)).toBe(true);
