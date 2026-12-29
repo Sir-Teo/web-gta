@@ -2740,7 +2740,24 @@ async function boot() {
         foot.actor.player.heading=heading;
         if(foot.health>0){
          if(onFootExit)onFootExit(foot);
-         else pedestrians?.layDragged(foot,lying);
+         else if(clearTask&&seat==='driver'&&!jacker&&isScriptCar(car)&&rider.decisionMaker!==undefined){
+          const vehicle=owner.vehicles.handleOf(car);
+          const valid=()=>owner===mission&&vehicle!==undefined&&owner.vehicles.exists(vehicle)&&owner.vehicles.entity(vehicle)===car&&
+           owner.peds.exists(handle)&&owner.peds.entity(handle)===foot;
+          pedestrians?.layDragged(foot,lying,()=>{
+           if(!valid())return;
+           pedestrians?.reclaimScriptCar(foot,car,next=>{
+            if(!valid()||vehicle===undefined)return;
+            const world=owner.runtime.world;
+            if(next==='destroy'){world?.givePedScriptedTask?.(handle,{kind:'destroyCar',vehicle},0);return;}
+            const enter={kind:'enterCarAsDriver',vehicle,time:-1} as const;
+            if(next==='board')world?.givePedScriptedTask?.(handle,enter,0);
+            else world?.givePedSequence?.(handle,[
+             {kind:'killPedOnFoot',target:1,time:-1,flags:0,actionDelay:0,actionChance:0,mustBeOnFoot:true},enter,
+            ],false,0);
+           });
+          });
+         }else pedestrians?.layDragged(foot,lying);
         }
        }
        release();

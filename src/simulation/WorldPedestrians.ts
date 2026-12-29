@@ -239,6 +239,7 @@ interface ScriptArrestRider {
 type GuardAttack=ArmedFootAttack&{cover?:CoverReservation;motion?:ArmedSeekStep;gunBlocked?:boolean;didFire?:boolean};
 /** ArrestPed owns the remembered refusal (+38) and wait independently
  * of the current door animation. Each cop has a separate task. */
+type JackResponse='fight'|'destroy'|'board';
 interface ArrestDoors {
  door?:CarArrestTask;
  bike?:BikeArrestTask;
@@ -765,7 +766,9 @@ export interface Pedestrian {
    sample:SoundQuietEvent;heardAtMs:number};
   /** A jacked driver stealing his car back (CEventDraggedOutCar's KILL_PED_ON_FOOT answer): a pause or a fist shake at
    * the jacker, then CTaskComplexStealCar's 10 s run at the car (`time` counts each phase down). */
-  stealBack?:{phase:'pause'|'face'|'shake'|'go';time:number;car:{position:()=>NativeV3};jacker:FleeSourcePosition;entry?:DriverEntry};
+  stealBack?:{phase:'pause'|'face'|'shake'|'go';time:number;car:{position:()=>NativeV3};jacker:FleeSourcePosition;entry?:DriverEntry;reclaim?:{
+   vehicle:WorldCar;attack:boolean;finish:(next:JackResponse)=>void;doors:ArrestDoors;
+  }};
   /** CGangWars' bPartOfAttackWave: a gang war attacker (PED_MISSION, never culled, hostile until released). */
   attackWave?:boolean;
   /** A gang party (CPedGroup): its leader and members; `hangout` on the leader is CTaskComplexGangLeader's subtask
@@ -1003,7 +1006,7 @@ export class WorldPedestrians {
  forgetVehicle(vehicle:ScanVehicle){
   for(const ped of this.people){
    ped.vehicleScanner?.forget(vehicle);
-   const arrest=ped.order?.kind==='arrestPed'?ped.order:this.pursuitDoors.get(ped);
+   const arrest=this.activeDoorTask(ped);
    if(arrest?.door?.car===vehicle||arrest?.bike?.bike===vehicle)endArrestDoor(arrest);
    if(arrest?.refusedCar===vehicle)arrest.refusedCar=undefined;
    if(ped.lastVehicle===vehicle)ped.lastVehicle=undefined;
@@ -4953,6 +4956,18 @@ export class WorldPedestrians {
    p.onStood=then;
   }else then?.();
  }
+ /** Android 0x4f57d8 branches to 0x4f5d80 for task 1000 (CRASH3 and TRUTH1).
+  * The driver attacks the jacker before re-entering. Task 702 goes straight
+  * to stealing the car back at 0x4f5a64. */
+ reclaimScriptCar(p:Pedestrian,vehicle:WorldCar,finish:(next:JackResponse)=>void){
+  if(!p.mission||this.hasScriptTask(p)||vehicle.disposed||vehicle.wrecked)return;
+  const dm=this.scriptDecisionMaker?.(p.decisionMaker);
+  const response=makeDecision(dm,EVENT.draggedOutCar,this.relationshipTo(p),false,this.jackedRandom);
+  if(response===TASK.smartFleeEntity){this.fleeFromPlayer(p,60,undefined,false);return;}
+  if(response!==TASK.killPedOnFoot&&response!==TASK.stealCar)return;
+  const task=this.startStealBack(p,{position:()=>vehicle.body.translation()},()=>this.sim.player.position);
+  task.reclaim={vehicle,attack:response===TASK.killPedOnFoot,finish,doors:{refusedCar:vehicle}};
+ }
  /** ComputeDraggedOutCarResponse once the driver is back on his feet. */
  private jackedResponse(p:Pedestrian,modelRef:number|string,car:{position:()=>{x:number;y:number;z:number}},coach:boolean,jacker?:NpcCarJacker){
    const source=jacker?.position??(()=>this.sim.player.position);
@@ -4968,8 +4983,12 @@ export class WorldPedestrians {
    const task=this.decide(p,EVENT.draggedOutCar,relationship,this.jackedRandom)??draggedOutDecisionTask(this.decisionMakerOf(modelRef)??p.decisionMaker,relationship,this.jackedRandom);
    if(task!==TASK.killPedOnFoot)return;
    if(!isKillTaskAppropriate({createdByMission:!!p.mission,holdsGun:this.holdsGun(p),attackerHoldsGun:jacker?this.holdsGun(jacker.ped):this.playerArmed()})){flee(100000);return;}
+   this.startStealBack(p,car,source,jacker);
+ }
+ private startStealBack(p:Pedestrian,car:{position:()=>NativeV3},source:FleeSourcePosition,jacker?:NpcCarJacker):NonNullable<Pedestrian['stealBack']>{
    const pause=this.jackedRandom()<.5;
-   p.loiter=false;p.stealBack={phase:pause?'pause':'face',time:pause ? .5+this.jackedRandom() : 0,car,jacker:source,
+   p.loiter=false;
+   return p.stealBack={phase:pause?'pause':'face',time:pause ? .5+this.jackedRandom() : 0,car,jacker:source,
     entry:jacker&&!p.mission&&!p.follow&&!p.crew?{vehicle:jacker.car,remaining:10}:undefined};
  }
  /** CTaskComplexRoadRage::CreateFirstSubTask (0x62E170): gangsters draw a pistol (2000 rounds); other drivers flip a
@@ -7197,6 +7216,11 @@ export class WorldPedestrians {
   ped.decisionMaker=this.pedModelStats(ped.modelRef)?.decisionMaker??(ped.officer?1:2);
   // bKeepTasksAfterCleanUp: the ped carries on with what it was doing.
   if(keepTask)return;
+  // A released driver must not reserve or pull open the door after cleanup.
+  if(ped.stealBack?.reclaim){
+   endArrestDoor(ped.stealBack.reclaim.doors);
+   ped.stealBack=undefined;
+  }
   // CleanUpThisPed on foot: a ped already wandering keeps it; any other primary task gives way to the wander.
   endThrow(ped);endKillOrder(ped);
   endArmedDuck(ped);endScriptDuck(ped);
@@ -8862,12 +8886,15 @@ export class WorldPedestrians {
    const car=this.playerArrestVehicle?this.playerArrestVehicle():this.playerCarEntry?.car;
    return car?.playersVehicle&&!car.disposed?car:undefined;
   }
+  private activeDoorTask(p:Pedestrian){
+   return p.order?.kind==='arrestPed'?p.order:p.stealBack?.reclaim?.doors??this.pursuitDoors.get(p);
+  }
   /** EnterCar owns its chosen door during the align/open/locked
    * sequence. A waiter has no reservation of its own. Derive ownership
    * from live tasks so cancellation or deletion frees it immediately. */
   arrestDoorInUse(car:WorldCar,door:number){
    return this.people.some(p=>{
-    const task=p.order?.kind==='arrestPed'?p.order.door:this.pursuitDoors.get(p)?.door;
+    const task=this.activeDoorTask(p)?.door;
     return task?.car===car&&p.health>0&&p.down===0&&door===this.arrestDoorIndex(task)&&
      (task.phase==='align'||task.phase==='open'||task.phase==='locked'||task.phase==='pullout'||task.phase==='waitForPullout');
    });
@@ -9033,7 +9060,7 @@ export class WorldPedestrians {
   }
   private canTryPullout(p:Pedestrian,car:WorldCar,seat:'driver'|number,actor:'player'|ScriptArrestRider){
    return !p.flags?.stayInSamePlace&&!this.npcDoorLocked(car)&&!arrestDoorTooFast(car.body.linvel())&&
-    this.canPullOccupant(p)&&this.playerCarEntry?.canDragOccupant(car,seat,actor);
+    (p.stealBack?.reclaim?.vehicle===car||this.canPullOccupant(p))&&this.playerCarEntry?.canDragOccupant(car,seat,actor);
   }
   private arrestDoorStep(state:ArrestDoors,p:Pedestrian,car:WorldCar,seat:'driver'|number,leaving:boolean,
    dt:number,cars:Iterable<WorldCar>,visible:boolean,actor:'player'|ScriptArrestRider){
@@ -10667,10 +10694,11 @@ export class WorldPedestrians {
    // (CTaskComplexSignalAtPed is a retail stub), the ROADCROSS gesture with CTX_GLOBAL_SHOCKED, then
    // CTaskSimpleGoToPoint back to where the ped started at a walk.
    // CreateStealCarBackSeq then CTaskComplexStealCar: a pause or a fist shake before trying the driver's door.
-   // A player-owned seat only supports the approach, not the NPC takeover.
+   // A script driver keeps his handle through both the pullout and the new entry.
    let stealSpeed:number|undefined;
    if(p.stealBack){
-    if(p.health<=0||p.down>0||p.flee>0||p.retaliate>0||p.gunReact||p.evade||p.carReact||p.fight||p.stagger>0){
+    if(p.health<=0||p.down>0||p.flee>0||p.retaliate>0||p.gunReact||p.evade||p.carReact||p.fight||p.stagger>0||p.stealBack.reclaim&&this.hasScriptTask(p)){
+     if(p.stealBack.reclaim)endArrestDoor(p.stealBack.reclaim.doors);
      if(p.stealBack.entry&&p.escapeBoarding?.entry===p.stealBack.entry)this.cancelEscapeBoarding(p);
      p.stealBack=undefined;
     }
@@ -10682,7 +10710,25 @@ export class WorldPedestrians {
        if(Math.abs(delta)<=.2){sb.phase='shake';sb.time=p.view.hasReaction('fucku')?p.view.reactionDuration('fucku')??1.3:1.3;if(p.view.hasReaction('fucku'))p.view.playReaction('fucku');}break;}
       case 'shake':sb.time-=dt;if(sb.time<=0){sb.phase='go';sb.time=10;}break;
       case 'go':{
-       if(sb.entry){
+       if(sb.reclaim){
+        const {vehicle,doors,attack,finish}=sb.reclaim;
+        sb.time-=dt;
+        const pulling=doors.door?.phase==='pullout'||doors.door?.phase==='waitForPullout';
+        if(vehicle.disposed||vehicle.wrecked||!pulling&&(sb.time<=0||vehicle.occupied&&this.playerCarEntry?.car!==vehicle)){
+         endArrestDoor(doors);p.stealBack=undefined;
+        }else if(!vehicle.occupied&&!pulling){
+         endArrestDoor(doors);p.stealBack=undefined;finish(attack?'fight':'board');
+        }else if(attack&&!pulling&&!doors.door&&this.playerCarEntry?.seated&&(
+         this.npcDoorLocked(vehicle)||arrestDoorTooFast(vehicle.body.linvel())||this.playerCarEntry.playerCantBeDraggedOut?.()||
+         !this.playerCarEntry.roomAtSeat(vehicle,'driver',c=>!this.people.some(other=>other.collider.handle===c.handle)))){
+         // KillPedOnFoot 0x61aa08..0x61aaec attacks the car if the
+         // jacker cannot be pulled out at the driver's door.
+         p.stealBack=undefined;finish('destroy');
+        }else{
+         const step=this.arrestDoorStep(doors,p,vehicle,'driver',false,dt,cars,true,'player');
+         if(step&&step!=='arrest'){dx=step.dx;dz=step.dz;orderSpeed=step.speed;}
+        }
+       }else if(sb.entry){
         const entry=this.stepDriverEntry(p,sb.entry,dt,cars);
         if(entry==='boarded'){this.remove(p);this.people.splice(index--,1);continue;}
         if(entry){({x:dx,z:dz,speed:stealSpeed}=entry);}
@@ -11471,7 +11517,7 @@ export class WorldPedestrians {
     else p.animShift={x:m.x,z:m.z};
    }
    const footstep=p.health>0&&p.down===0?p.view.footstep():undefined;if(footstep)this.onFootstep?.(p,{...state.position,y:state.position.y+1},footstep.move,footstep.foot);
-   const arrest=p.order?.kind==='arrestPed'?p.order:this.pursuitDoors.get(p);
+   const arrest=this.activeDoorTask(p);
    const arrestDoor=arrest?.door;
    const bikeLineUp=p.order?.kind==='enterCar'?p.order.bikeEntry:arrest?.bike?.phase==='pullout'?arrest.bike:undefined;
    if(bikeLineUp&&!p.frozen&&!gettingHit&&!p.air&&!p.drowning&&p.down<=0&&p.health>0&&this.lineUpBikePed(p,bikeLineUp))continue;
