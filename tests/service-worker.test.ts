@@ -145,6 +145,27 @@ test('the game\'s data is the network\'s and kept, so a start without a connecti
  expect(await sw.request(SCOPE+'play/audio/bank-2.bin')).toBe('failed');
 });
 
+test('a temporary asset outage serves the last whole face and retries the network on the next visit',async()=>{
+ const face=SCOPE+'play/uniforms/player_face.dxt1';
+ let status=200,body='original';
+ const sw=worker(['index.html'],url=>url.endsWith('.html')?page('page'):
+  status===200?new Response(body):new Response('unavailable',{status}));
+ await sw.lifecycle('install');await sw.lifecycle('activate');
+ const get=async(url=face)=>await sw.request(url) as Response;
+ expect(await (await get()).text()).toBe('original');
+ for(status of [500,502,503,504]){
+  const cached=await get();
+  expect(cached.status).toBe(200);
+  expect(await cached.text()).toBe('original');
+  expect((await get(SCOPE+'play/uniforms/new.bin')).status).toBe(status);
+ }
+ for(status of [403,404,410])expect((await get()).status).toBe(status);
+ status=200;body='recovered';
+ expect(await (await get()).text()).toBe('recovered');
+ status=503;
+ expect(await (await get()).text()).toBe('recovered');
+});
+
 test('a kept copy of the game\'s data is asked after by its ETag: unchanged, it answers without its bytes coming again',async()=>{
  let online=true,version='v1';const asked:{conditional:string|null;since:string|null;cache?:string}[]=[];let bodies=0;
  const sw=worker(['index.html'],(url,request)=>{if(!online)return undefined;if(url.endsWith('.html'))return page('page');

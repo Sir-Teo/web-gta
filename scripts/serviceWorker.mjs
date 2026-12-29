@@ -69,7 +69,9 @@ self.addEventListener('fetch',event=>{
    const headers=new Headers(request.headers),tag=kept?.headers.get('etag'),modified=kept?.headers.get('last-modified');
    if(tag)headers.set('if-none-match',tag);else if(modified)headers.set('if-modified-since',modified);
    return fetch(new Request(request.url,{headers,cache:'no-store',credentials:request.credentials,signal:request.signal})).then(response=>{
-    if(response.status===304&&kept)return kept;
+    // Keep the last complete asset during a server outage. Revalidate again next time.
+    // Missing or denied resources still return the server's status.
+    if(kept&&[304,500,502,503,504].includes(response.status))return kept;
     if(response.status===200){const copy=response.clone();event.waitUntil(caches.open(PLAY_CACHE).then(cache=>cache.put(key,copy)).catch(()=>{}));}
     return response;
    }).catch(error=>kept??Promise.reject(error));
