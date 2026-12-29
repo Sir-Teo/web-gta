@@ -96,3 +96,16 @@ test('a downward-facing slope can trigger a detour, then a scrape on the same bu
  p.highestEvent=undefined;p.actor.player.heading=Math.acos(.5);
  touch(4);expect(p.highestEvent).toEqual({type:6,priority:59});
 });
+
+test('a replacement walk or immediate clear drops the old building detour and only its own reaction',()=>{
+ const crowd=Object.create(WorldPedestrians.prototype);
+ const go=(x:number)=>({kind:'goToPoint',x,y:0,z:1,moveState:4,radius:.5,moveStateRadius:.5,seconds:10});
+ for(const clear of [true,false]){
+  const view={reactionName:clear?'hit_wall':'handscower',clearReaction(){this.reactionName='';}};
+  const p={health:100,mission:true,view,walkRound:{clip:'hit_wall'},order:{kind:'goToPoint',x:-4}};
+  if(clear)crowd.clearTasks(p,'immediate');else crowd.giveOrder(p,go(4));
+  expect(p.walkRound).toBeUndefined();
+  expect(view.reactionName).toBe(clear?'':'handscower');
+  if(!clear)expect(p.order).toMatchObject({kind:'goToPoint',x:4});
+ }
+});

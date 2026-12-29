@@ -300,9 +300,12 @@ function armedDuckControls(duck:Pedestrian['armedDuck'],now:number,moving:boolea
  if(((now-duck.startMs)>>>0)*.004<=.99)return {clip:'stop' as const,speed:0};
  return {clip:cmd.clip,speed:cmd.rolling?1:cmd.speed};
 }
-function stopGuardTravel(p:Pedestrian){
+function stopBuildingDetour(p:Pedestrian){
  if(p.walkRound?.clip&&p.view.reactionName===p.walkRound.clip)p.view.clearReaction();
- p.walkRound=undefined;p.seekRoute=undefined;
+ p.walkRound=undefined;
+}
+function stopGuardTravel(p:Pedestrian){
+ stopBuildingDetour(p);p.seekRoute=undefined;
  p.armedDuck?.move?.forceStopMove();
 }
 function endThrow(p:Pedestrian,interrupted=false){
@@ -5596,6 +5599,9 @@ export class WorldPedestrians {
    if(ped.order.phase==='idle')ped.order.until=0;
    return;
   }
+  // ClearTaskEventResponse precedes SetTask (Android 0x4f93b8, 0x4f9410).
+  // A new destination must not inherit the old walk around a wall.
+  stopBuildingDetour(ped);
   this.startNextOrder(ped);
  }
  /** CTaskComplexSequence::m_CurrentTaskIndex of the ped's script sequence (GET_SEQUENCE_PROGRESS), -1 with none: a
@@ -6421,6 +6427,7 @@ export class WorldPedestrians {
    }
   }
   clearScriptArrest(ped);
+  stopBuildingDetour(ped);
   ped.routeStop=undefined;
   // A named clip the task was running goes with it, and so does one held on its last frame.
   const order=ped.order,clip=order?.kind==='playAnim'||order?.kind==='rolling'?order.clip:order?.kind==='chat'?CHAT_CLIP:ped.heldScriptClip;
@@ -7196,6 +7203,12 @@ export class WorldPedestrians {
   }
   const o=p.order;
   if(o?.kind==='goToPoint')return {point:{x:o.x,y:-o.z,z:o.y??p.actor.player.position.y+PED_ORIGIN_HEIGHT},moveState:o.moveState,kill:false};
+  // FollowPointRoute and FollowPatrolRoute issue a go-to for each leg.
+  // ComputeBuildingCollisionResponse reads the active point (Android 0x4f5194).
+  if(o?.kind==='followRoute'){
+   const point=o.points[o.at];if(!point)return;
+   return {point:{x:point.x,y:-point.z,z:point.y>MAP_Z_LOW_LIMIT?point.y:p.actor.player.position.y+PED_ORIGIN_HEIGHT},moveState:o.moveState,kill:false};
+  }
   if(o?.kind==='followNodeRoute'&&o.lastIsTarget&&o.at===o.points.length-1)
    return {point:{x:o.target.x,y:-o.target.z,z:o.target.y},moveState:o.moveState,kill:false};
   if(o?.kind==='enterCar'&&o.approach)return {...o.approach,kill:false};
@@ -7361,7 +7374,7 @@ export class WorldPedestrians {
   * a target that has moved four units from where it was ends it with a second's stand. */
  private stepWalkRound(p:Pedestrian,dt:number):{dx:number;dz:number;speed:number}|undefined{
   const w=p.walkRound!,q=p.actor.player.position;
-  const end=()=>{if(w.clip&&p.view.reactionName===w.clip)p.view.clearReaction();p.walkRound=undefined;return undefined;};
+  const end=()=>{stopBuildingDetour(p);return undefined;};
   if(p.health<=0||p.down>0||p.flee>0||!this.walkRoundGoal(p))return end();
   if(w.phase!=='abort'&&w.target){
    const now=this.nativeOrigin(w.target);
