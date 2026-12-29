@@ -5057,8 +5057,12 @@ async function boot() {
     for(const plane of fleet?.planes??[])plane.setLighting(nativeObjectAmbient,sunLightMultiplier,night,localLights,nativeWorldAmbient);
     for(const train of fleet?.trains??[])train.setLighting(nativeObjectAmbient,sunLightMultiplier,night,localLights,nativeWorldAmbient);
     scriptObjectViews?.setLighting(nativeWorldAmbient,nativeObjectAmbient,sunLightMultiplier,night,localLights);
-    for(const bike of fleet?.bikes??[])bike.setViewDistance(bike.root.position.distanceToSquared(camera.position),1);
-    for(const car of renderCars){car.car.setViewDistance(car.car.root.position.distanceToSquared(camera.position),1);car.setLighting(nativeWorldAmbient,nativeObjectAmbient,sunLightMultiplier,night,localLights);}
+    // SetRenderWareCamera scales both vehicle LOD thresholds with the
+    // generation multiplier. Films without camera LOD use the reference lens.
+    const film=cutscenes?.running||mission?.runtime.game.cutscene.running;
+    const vehicleGeneration=cameraGenerationMultiplier(film?GAME_CAMERA_FOV:render.drawFov);
+    for(const bike of fleet?.bikes??[])bike.setViewDistance(bike.root.position.distanceToSquared(camera.position),vehicleGeneration);
+    for(const car of renderCars){car.car.setViewDistance(car.car.root.position.distanceToSquared(camera.position),vehicleGeneration);car.setLighting(nativeWorldAmbient,nativeObjectAmbient,sunLightMultiplier,night,localLights);}
     // Render the same three rings serviced by physics. Paused/repeated draws retain the mesh without extra particles.
     if(lastCannonRender!==gameFrameCounter){
      lastCannonRender=gameFrameCounter;
