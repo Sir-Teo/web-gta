@@ -9,10 +9,13 @@ const BURGLARY=5960,TAXI=5964,TRUCKING=5968,PIMP=7964;
 // fastest lap. The script writes the same values to the corresponding stats.
 const stadiumRecords=[[8940,172],[9060,48],[9180,212],[8944,221],[9064,220],[9184,219]] as const;
 const counters=[7160,7164,32636,720,7216];
+// GYMLS, GYMSF and GYMLV track first victories separately from CJ’s
+// current style. The second column is the active-style switch for each gym.
+const trainers=[[32612,32624],[32616,32620],[32632,32628]] as const;
 // STUNT always compares the new time with the record but only credits each
 // challenge once (+1679 BMX and +1748 NRG-500).
-const flags=[BURGLARY,TRUCKING,PIMP,TAXI,11180,11184,9300,9304,7764,360];
-const records=[40,41,191,194,36,171,210,161,162,149,150,154,49,222,178,179,211,...stadiumRecords.map(([,id])=>id)];
+const flags=[BURGLARY,TRUCKING,PIMP,TAXI,11180,11184,9300,9304,7764,360,...trainers.map(([won])=>won)];
+const records=[40,41,191,194,36,171,210,161,162,149,150,154,49,222,178,179,211,198,...stadiumRecords.map(([,id])=>id)];
 export interface SideJobCheckpoint {globals:Record<number,number>;stats:Record<number,number>}
 const positiveInt=(n:number)=>Number.isInteger(n)&&n>0&&n<=0x7fffffff;
 
@@ -42,7 +45,16 @@ export function captureSideJobCheckpoint(space:DataView,stats:ScmStats){
  return readSideJobCheckpoint(data);
 }
 
-export function restoreSideJobCheckpoint(space:DataView,stats:ScmStats,saved:SideJobCheckpoint){
+export function restoreSideJobCheckpoint(space:DataView,stats:ScmStats,saved:SideJobCheckpoint|undefined,style:number){
+ // Only the three trainers teach CJ styles 5–7. The equipment save runs
+ // before their scripts swap the active switches. Older saves also kept
+ // the equipped style, so recover that one victory without guessing others.
+ const trainer=trainers[style-5];
+ if(trainer&&space.byteLength>=32636){
+  space.setInt32(trainer[0],1,true);
+  for(const [,at] of trainers)space.setInt32(at,Number(at===trainer[1]),true);
+ }
+ if(!saved)return;
  for(const at of [...flags,...counters])if(at+4<=space.byteLength&&saved.globals[at])space.setInt32(at,saved.globals[at],true);
  for(const id of records)if(saved.stats[id])stats.set(id,saved.stats[id]);
  for(const [at,id] of stadiumRecords)if(at+4<=space.byteLength&&saved.stats[id])space.setInt32(at,saved.stats[id],true);

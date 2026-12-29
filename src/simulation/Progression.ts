@@ -384,7 +384,7 @@ export class Progression {
   const globals=new DataView(space.buffer,space.byteOffset,space.byteLength);
   this.scriptBinding={game,globals};
   if(this.gym)restoreGymCheckpoint(globals,this.gym);
-  if(this.sideJobs)restoreSideJobCheckpoint(globals,game.stats,this.sideJobs);
+  if(this.hadSave)restoreSideJobCheckpoint(globals,game.stats,this.sideJobs,this.inventory.fightingStyle);
   if(this.rewards){
    const {doesNotGetTired,fireProof,fastReload,taxiBoost,pimp}=this.rewards;
    Object.assign(game.playerInfo,{doesNotGetTired,fireProof,fastReload});

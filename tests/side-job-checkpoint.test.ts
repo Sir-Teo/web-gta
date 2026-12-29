@@ -3,7 +3,8 @@ import {readFileSync} from 'node:fs';
 import {beforeAll,expect,test} from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {ScmRuntime} from '../src/engine/ScmRuntime';
-import {ScmThread} from '../src/engine/ScmThread';
+import {giveScriptMeleeAttack} from '../src/simulation/nativeMelee';
+import {ScmThread,type ScmWorldCommands} from '../src/engine/ScmThread';
 import {captureCampaign,restoreCampaign} from '../src/simulation/campaignCheckpoint';
 import {Progression} from '../src/simulation/Progression';
 import {Simulation} from '../src/simulation/Simulation';
@@ -14,13 +15,16 @@ const file=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm
 function fixture(){
  let raw:string|null=null;
  const sim=new Simulation(),storage={getItem:()=>raw,setItem:(_:string,value:string)=>{raw=value;}};
- const progress=(fresh=false)=>new Progression(new WeaponInventory(),sim,storage,fresh);
+ const progress=(fresh=false,inventory=new WeaponInventory())=>new Progression(inventory,sim,storage,fresh);
  const load=(fresh=false,stadium=false)=>{
-  const p=progress(fresh),{runtime:r,header}=ScmRuntime.load(file);
+  const inventory=new WeaponInventory(),p=progress(fresh,inventory),{runtime:r,header}=ScmRuntime.load(file);
+  const world={givePedMeleeAttack:(_handle:number,style:number,move:number)=>{
+   giveScriptMeleeAttack(inventory,style,move);p.save();
+  }} as ScmWorldCommands;
   r.game.zones.load(['GAN1','GAN2']);r.start(header.entry).thread.name='MAIN';
   const run=(id:number,offset:number,count:number,locals=new DataView(new ArrayBuffer(4096)))=>{
    const base=header.missions[id].start;
-   const thread=new ScmThread(file,base+offset,base,locals,{game:r.game,startScript(){}},r.scriptSpace);
+   const thread=new ScmThread(file,base+offset,base,locals,{game:r.game,world,startScript(){}},r.scriptSpace);
    expect(()=>thread.run(0,count)).toThrow(/watchdog/);
    return thread.ip-base;
   };
@@ -261,5 +265,44 @@ test('Dirt Track, Blood Bowl and Kickstart keep records independently of Los San
   expect([9300,9304,360,7764,7216].map(b.at)).toEqual([0,1,1,1,45]);
   expect([8944,9064,9184].map(b.at)).toEqual([1,191,21]);
   expect([221,220,219,178,179,211].map(id=>b.stats.get(id))).toEqual([1,191,21,8,3,45]);
+ }finally{f.sim.dispose();}
+});
+
+test('trainer victories and gym visits survive changing style and converting a compact save to a campaign',()=>{
+ const f=fixture();
+ try{
+  const a=f.load();
+  for(const [at,value] of [[260,3],[1792,2],[1808,3]])a.globals.setInt32(at,value,true);
+  a.stats.set(147,6);a.stats.set(0,6);a.stats.set(224,17);
+  a.run(114,94,1);a.run(114,5755,6);a.run(114,5827,3);
+  const intro=captureIntroCheckpoint(a.r,true)!;
+  expect(a.p.save({location:{x:1,y:2,z:3,heading:0,timeMinutes:600,intro}})).toBe(true);
+  const b=f.load();restoreIntroCheckpoint(b.r,b.p.savedLocation!.intro!,500);
+  expect(b.run(114,5755,3)).toBe(5784); // Skip the first-time progress award.
+  expect([b.at(32620),b.at(32624),b.at(32628),b.stats.get(198)]).toEqual([0,1,0,1]);
+  b.run(115,107,1);b.run(115,5221,5);b.run(115,5284,1);b.run(115,5300,3);
+  b.run(116,94,1);b.run(116,4854,5);b.run(116,5122,1);
+  // GIVE_MELEE_ATTACK_TO_CHAR saves before the script changes its active-style switches.
+  const c=f.load();
+  const check=(v:typeof a)=>{
+   expect([v.run(114,5755,3),v.run(115,5221,3),v.run(116,4854,3)]).toEqual([5784,5250,4883]);
+   expect([v.at(32620),v.at(32624),v.at(32628),v.stats.get(198)]).toEqual([0,0,1,3]);
+  };
+  check(c);
+  const story=captureCampaign(c.r,600,true)!;
+  const d=f.load(true);restoreCampaign(d.r,JSON.parse(JSON.stringify(story)),1100);check(d);
+ }finally{f.sim.dispose();}
+});
+
+test('an old compact save identifies only the trainer who taught the equipped fighting style',()=>{
+ const f=fixture();
+ try{
+  expect(f.load().p.save()).toBe(true);
+  for(const [fightingStyle,expected] of [[5,[1,0,0,0,1,0]],[6,[0,1,0,1,0,0]],[7,[0,0,1,0,0,1]],[15,[0,0,0,0,0,0]]] as const){
+   f.edit({fightingStyle,sideJobs:undefined});
+   const b=f.load();
+   expect([32612,32616,32632,32620,32624,32628].map(b.at)).toEqual(expected);
+   expect(b.stats.get(198)).toBe(0);
+  }
  }finally{f.sim.dispose();}
 });
