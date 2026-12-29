@@ -2234,7 +2234,7 @@ async function boot() {
   // Starting a vehicle approach clears IS_CHAR_ON_FOOT before the
   // crane can read Triangle. The marker and the cab own that input.
   const craneOwnsEnter=()=>mission?.runtime.game.pads.craneEntry||!!mission?.runtime.game.playerInfo.controlsCrane;
-  let exitJustDown=false;
+  let exitJustDown=false,jetpackOwnsEnter=false;
   let surfaceAudio: ReturnType<typeof readSurfaceAudio> | undefined;
   let roadSurfaces:Awaited<ReturnType<typeof import('./assets/worldRoadMaterials').loadWorldRoadMaterials>>|undefined;
   const render = new GameRenderer(canvas, sim);
@@ -3836,7 +3836,9 @@ async function boot() {
     incrementStat:(stat,value)=>{mission?.runtime.game.stats.increment(stat,value);},statValue:stat=>{try{return mission?.runtime.game.stats.get(stat)??0;}catch{return 0;}},
     // CPickups::GivePlayerGoodiesWithPickUpMI: the jetpack hands the player its task, unless he already wears one.
     // CPickup::Update leaves the jetpack where it is while ArePlayerControlsDisabled.
-    onJetPack:()=>{if(sim.jetPack||playerControlsDisabled())return false;sim.startJetPack();sound.frontend(AE_FRONTEND.pickupInfo);return true;},
+    // Mounting the depot gun moves CJ into reach of the pack just dropped.
+    // Leave it on the ground until the gun has released him.
+    onJetPack:()=>{if(sim.jetPack||playerAttached?.gun||playerControlsDisabled())return false;sim.startJetPack();sound.frontend(AE_FRONTEND.pickupInfo);return true;},
     // A scripted save disc reports collection to PSAVE1, which opens the frontend and owns the return from it.
     onSave:pickup=>{
       if(paused||playerControlsDisabled()||mission?.playerOnAMission())return;
@@ -7710,6 +7712,7 @@ async function boot() {
 
   // Catch-up frames see their own world state. A redraw alone cannot wake WAIT 0.
   function stepMissionFrame(){
+    let turretTap:{reads:number;revision:number}|undefined;
     const skipPressed=input.consume('SceneSkip');
     cutsceneSkipNow=false;
     if(mission&&missionCanStep()){
@@ -7719,6 +7722,12 @@ async function boot() {
       // CControllerConfigManager::UseFirstPersonControls excludes the gun
       // mount. Keep triangle (F) available for the script's dismount check.
       updateScriptPad(mission.runtime.game.pads,input,driving?'driving':scopeControls()?'firstPerson':'thirdPerson',cycling,lookInverted(),padsAfterPause,remoteAircraftAction());
+      if(!input.scriptDown('KeyF'))jetpackOwnsEnter=false;
+      if(touch&&mission.missionText==='HEIST5'&&mission.runtime.game.pads.pads[0].triangle){
+       const {help,pads}=mission.runtime.game;
+       if(help.message==='HM5_20'&&(jetpackOwnsEnter||sim.jetPack))pads.pads[0].triangle=0;
+       else if(help.message==='HM5_20'||help.message==='HM5_21')turretTap={reads:pads.reads(0,BUTTON.triangle),revision:help.revision};
+      }
       padsAfterPause=false;
       mission.runtime.updateTrainCheckpoint(fleet?.occupiedTrain?.modelId);
       // The script's FORCE_WEATHER, FORCE_WEATHER_NOW and RELEASE_WEATHER reach the one CWeather, as the cheats' do.
@@ -7945,7 +7954,11 @@ async function boot() {
     }
     const unread=touch&&mission&&schoolMenu()&&schoolPicker(mission.runtime.game.introText)==='school'
      ?scriptReads.unreadSchoolTap(mission.runtime.game.pads,code=>input.scriptDown(code),performance.now()):undefined;
-    input.finishScriptFrame(unread);
+    // The gun's entry and release checks can spend several ticks waiting for
+    // mission audio. Keep one tap while that prompt is still active, until read.
+    const gunTap=turretTap&&mission?.runtime.game.help.revision===turretTap.revision&&
+     mission.runtime.game.pads.reads(0,BUTTON.triangle)===turretTap.reads&&mission.runtime.hasNamedThread('HEIST5');
+    input.finishScriptFrame(gunTap?'KeyF':unread);
   }
   function animate(now: number) {
     if (!alive) return;
@@ -8108,6 +8121,9 @@ async function boot() {
       // A ledge drop uses the held level below. Retire the press here so it cannot board a vehicle on landing.
       const clickBeforeEntry=input.pressedBefore('MouseClick','KeyF');
       exitJustDown=input.consumeVehicleButton(!!phones.get('player')?.onCall)&&!sim.climbing&&!remoteMode()&&!playerControlsDisabled()&&!padSwitchedOff('enterCar');
+      // HEIST5's drop and gun-mount widgets are separate on Android. The
+      // physical drop can finish before this same press reaches the script.
+      if(exitJustDown)jetpackOwnsEnter=!!sim.jetPack;
       if(!sim.climbing&&!lockedInside&&!aircraftBailout.active&&(exitJustDown&&!craneOwnsEnter()||planeExitReady)&&!fleet?.entryPlane){
         // CTaskSimpleJetPack reads the exit-vehicle button itself, to drop the pack.
         if(sim.jetPack){/* the jetpack task owns the button */}

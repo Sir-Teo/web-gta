@@ -146,6 +146,7 @@ export class NativeText {
     return gear+(key==='MAN2_72'?' to lower the landing gear.':' to raise or lower the landing gear.');
    }
   }
+  if(naming.touch&&naming.jetpack&&this.mission?.name==='HEIST5'&&key==='HM5_20')return 'Drop the jetpack before using the gun.';
   if(touch&&this.mission?.name==='BCOU'&&key==='BCOU_84')return 'Tap ◀ THROW or THROW ▶ to launch an item. Ride over a missed item to reclaim it.';
   if(touch&&this.mission?.name==='QUARRY'&&key==='QUAR_H1')return "Drag TIPPER down to raise the Dumper's loader or up to lower it.";
   // HEIST1 chooses the retry timer at mission start, even if a keyboard or pad takes over.
