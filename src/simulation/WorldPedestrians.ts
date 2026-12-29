@@ -597,7 +597,7 @@ export interface Pedestrian {
  pursuitCarSeek?:{car:Pick<WorldCar,'body'|'disposed'|'boundRadius'>;point:NativeV3;seconds:number;refresh:number;finish?:'face'|'tired'};
  controller:RAPIER.KinematicCharacterController; view:NativeCharacter; target?:PathNode; previousNode?:PathNode;
  /** The decision maker's answer to the last ped this one was about to walk into (event 13). */
- walkIntoDecision?:{ped:Pedestrian;avoid:boolean};
+ walkIntoDecision?:{ped:Pedestrian|'player';avoid:boolean};
  weapon?:NonNullable<Catalog['weapon']>;gunState?:NpcGunState;aimPoint?:{x:number;y:number;z:number};flash:number;
  leftGun?:ReturnType<typeof modelObject>;leftFlash?:number;
  /** CPed::bFiringWeapon, observed by scripts once per game frame. */
@@ -7812,11 +7812,11 @@ export class WorldPedestrians {
   p.taunt-=dt;
   if(p.taunt<=0&&Math.abs(delta)<=.2){const shake=p.view.hasReaction('fucku')?p.view.reactionDuration('fucku')??1:1;if(p.view.hasReaction('fucku'))p.view.playReaction('fucku');p.taunt=shake+2;}
  }
- /** The ped's point beside its target node (TakeWidthIntoAccountForWandering), in browser x and z. */
+ /** TakeWidthIntoAccountForWandering, plus the 1 m origin height for the go-to (Android 0x66cbec). */
  private wanderPoint(p:Pedestrian){
   const node=p.target;if(!node)return p.actor.player.position;
   const offset=wanderTargetOffset(node.width,p.seed);
-  return {x:node.position[0]+offset.x,z:-(node.position[1]+offset.y)};
+  return {x:node.position[0]+offset.x,y:node.position[2]+PED_ORIGIN_HEIGHT,z:-(node.position[1]+offset.y)};
  }
  /** CEventAttractor::AffectsPed (0x4AF4B0) for a wandering civilian passing a 2dfx attractor: it rolls under the effect's
   * ped-existing probability or ignores it; then under the second byte it only turns its head to it for 2 to 4 s, and
@@ -7862,7 +7862,7 @@ export class WorldPedestrians {
  }
  /** CPedPotentialCollisionScanner (Android 0x5ab6d4) picks the nearest collidable ped in
   * front whose 0.7 m sphere intersects the segment from the walker to the go-to point. */
- private pedBlockingGoTo(p:Pedestrian,target:V2&{y?:number}){
+ private pedBlockingGoTo(p:Pedestrian,target:V2&{y?:number},ignore?:(other:Pedestrian|'player')=>boolean){
   const {position:q,heading,speed}=p.actor.player;
   const x=target.x-q.x,z=target.z-q.z,y=target.y!==undefined&&target.y>MAP_Z_LOW_LIMIT?target.y-q.y-PED_ORIGIN_HEIGHT:0;
   const length2=x*x+y*y+z*z;
@@ -7876,6 +7876,7 @@ export class WorldPedestrians {
    if(d2>=nearest||dx*fx+dz*fz<=0)continue;
    const t=Math.max(0,Math.min(1,(dx*x+dy*y+dz*z)/length2));
    if((dx-t*x)**2+(dy-t*y)**2+(dz-t*z)**2>.7**2)continue;
+   if(ignore?.(other))continue;
    if(other==='player'?this.sim.player.health<=0||!this.playerUsesCollision():
       other.health<=0||!other.body.isEnabled()||!other.collider.isEnabled())continue;
    nearest=d2;blocker=other;
@@ -7883,7 +7884,7 @@ export class WorldPedestrians {
   // When the nearest walker is keeping pace on the same heading, let it lead.
   if(blocker&&blocker!=='player'&&nearest>1){
    const o=blocker.order,other=blocker.actor.player;
-   if((o?.kind==='goToPoint'||o?.kind==='followNodeRoute'||o?.kind==='followRoute')&&
+   if((o?.kind==='goToPoint'||o?.kind==='followNodeRoute'||o?.kind==='followRoute'||this.activeWanderer(blocker))&&
       Math.cos(heading-other.heading)>=Math.cos(Math.PI/8)&&other.speed**2+.25>speed**2)return;
   }
   return blocker;
@@ -7916,15 +7917,10 @@ export class WorldPedestrians {
   const ux=dir.x/len,uz=dir.z/len;
   const recruited=playerGroupMember(this,p);
   const sameGroup=(o:Pedestrian)=>!!p.party&&o.party===p.party||recruited&&playerGroupMember(this,o)||!!this.sameScriptGroup?.(p,o);
-  let blocker=retry,nearest=2.5;
-  if(scripted)blocker??=this.pedBlockingGoTo(p,target);
-  else for(const o of retry?[]:this.people){
-   if(o===p||o.health<=0||sameGroup(o))continue;
-   const r=o.actor.player.position,rx=r.x-q.x,rz=r.z-q.z,along=rx*ux+rz*uz;
-   if(along<=0||along>=nearest||Math.abs(r.y-q.y)>=3)continue;
-   if(Math.abs(rx*uz-rz*ux)<1.05+.35){nearest=along;blocker=o;}
-  }
-  if(!blocker)return undefined;
+  // CTaskComplexWander creates a go-to (Android 0x66cc20). The same scanner
+  // checks collision flags and the finite path before either kind of walk detours.
+  const blocker=retry??this.pedBlockingGoTo(p,target,scripted?undefined:o=>o==='player'?recruited:sameGroup(o));
+  if(!blocker){p.walkIntoDecision=undefined;return undefined;}
   // CEventPotentialWalkIntoPed goes to the decision maker (event 13): TASK_COMPLEX_AVOID_OTHER_PED_WHILE_WANDERING, or
   // no response (R_Tough's neutral column is half and half). The draw is made once for each ped met.
   if(!retry&&scripted){
@@ -7934,10 +7930,10 @@ export class WorldPedestrians {
     if(blocker!=='player'&&relation!==RELATIONSHIP.threat&&this.walkPastStandingPed(p,blocker,target,dt))return {x:0,z:0};
     return;
    }
-  }else if(!retry&&blocker!=='player'){
+  }else if(!retry){
    if(p.walkIntoDecision?.ped!==blocker){
     this.noteEvent(p,EVENT.potentialWalkIntoPed);
-    const task=this.decide(p,EVENT.potentialWalkIntoPed,this.relationshipTo(p,blocker));
+    const task=this.decide(p,EVENT.potentialWalkIntoPed,this.relationshipTo(p,blocker==='player'?undefined:blocker));
     p.walkIntoDecision={ped:blocker,avoid:task===undefined||task===TASK.avoidOtherPed};
    }
    if(!p.walkIntoDecision.avoid)return undefined;
@@ -10267,6 +10263,7 @@ export class WorldPedestrians {
    this.installPlayerReactions();
    const canSeparate=(p:Pedestrian)=>!p.outsideArea&&p.health>0&&p.down===0&&p.body.isEnabled()&&p.collider.isEnabled();
    const bodies=this.people.filter(canSeparate).map(p=>p.actor.player.position);
+   let pedColliders:Set<number>|undefined;
    this.stepSwatRopes(dt);
    const attractorClockMs=Math.round(this.clock*1000);
    for(let index=0;index<this.people.length;index++){
@@ -11839,17 +11836,20 @@ export class WorldPedestrians {
    const requestedPace=orderSpeed??0;
    const canWalkRoundObject=pointOrder&&!p.walkRoundObject&&!p.walkRound&&!held&&!p.frozen&&p.health>0&&p.down===0&&speed>.05&&
     requestedPace>0&&!!this.scriptObjectWalkRoundFootprint;
-   // The rider and pillion can be thrown into the same space. Their character sweeps must still reach the ground.
+   // Ejected riders can share a landing spot. SET_CHAR_COLLISION also
+   // disables contact with other characters while the sweep still finds ground.
+   // Cache handles before Rapier borrows the colliders for the sweep.
    const bikeEjection=!!p.air?.fromBike;
-   const thrownThrough=bikeEjection?new Set([this.sim.playerCollider.handle,...this.people.map(other=>other.collider.handle)]):undefined;
+   const ignorePeds=bikeEjection||!p.collider.isEnabled()?
+    pedColliders??=new Set([this.sim.playerCollider.handle,...this.people.map(other=>other.collider.handle)]):undefined;
    const leanApproach=p.gangLean?.phase==='approach'?p.gangLean:undefined;
    const leanBody=p.gangLean&&!leanApproach&&p.gangLean.phase!=='face'?p.gangLean.car.car.body.handle:undefined;
    const contactFilter=p.down>0?notCarCollider:held?undefined:walkingFilter;
    const ignoredBody=leanBody??(order?.kind==='enterCar'?order.seatOverlap:undefined);
-   const filter=p.ignoredColliders||p.jumpVehicle||ignoredVehicle||bikeEjection||ignoredBody!==undefined?(c:RAPIER.Collider)=>!p.ignoredColliders?.has(c.handle)
+   const filter=p.ignoredColliders||p.jumpVehicle||ignoredVehicle||ignorePeds||ignoredBody!==undefined?(c:RAPIER.Collider)=>!p.ignoredColliders?.has(c.handle)
     &&(ignoredBody===undefined||c.parent()?.handle!==ignoredBody)
     &&(!p.jumpVehicle||c.parent()!==p.jumpVehicle.body)
-    &&!ignoredVehicle?.colliders.has(c.handle)&&!thrownThrough?.has(c.handle)
+    &&!ignoredVehicle?.colliders.has(c.handle)&&!ignorePeds?.has(c.handle)
     &&(!contactFilter||contactFilter(c))
     :contactFilter;
    // Preserve the incoming velocity on the release step and during

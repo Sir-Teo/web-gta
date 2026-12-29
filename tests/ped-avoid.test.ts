@@ -1,10 +1,11 @@
 import {expect,test,vi} from 'vitest';
 import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 
-const ped=(x:number,z:number,heading=0)=>({actor:{player:{position:{x,y:0,z},heading,speed:1.5}},health:100,blocked:0} as any);
-const avoid=(self:any,people:any[],dir:{x:number;z:number},target:{x:number;z:number},scanned=people)=>
- (WorldPedestrians.prototype as any).avoidOtherPeds.call({noteEvent:WorldPedestrians.prototype.noteEvent,people,decide:()=>undefined,relationshipTo:()=>3},
-  Object.assign(self,{pedScanner:{entities:scanned}}),1/60,dir,target);
+const collidable=()=>({isEnabled:()=>true});
+const ped=(x:number,z:number,heading=0)=>({actor:{player:{position:{x,y:0,z},heading,speed:1.5}},health:100,blocked:0,body:collidable(),collider:collidable()} as any);
+const avoid=(self:any,people:any[],dir:{x:number;z:number},target:{x:number;z:number},scanned=people,decide=():number|undefined=>undefined)=>
+ Object.assign(Object.create(WorldPedestrians.prototype),{people,decide,relationshipTo:()=>3})
+  .avoidOtherPeds(Object.assign(self,{pedScanner:{entities:scanned}}),1/60,dir,target);
 
 test('a wanderer steers round a ped ahead on its line and ignores one off to the side (CTaskComplexAvoidOtherPedWhileWandering)',()=>{
  const walker=ped(0,0),ahead=ped(0,2),aside=ped(3,2);
@@ -16,6 +17,37 @@ test('a wanderer steers round a ped ahead on its line and ignores one off to the
  // The detour clears the 1.05 sphere by another 1.05 across the line.
  expect(Math.abs(walker.avoid.detour.x)).toBeCloseTo(2.1,5);
  const free=ped(0,0);expect(avoid(free,[free,aside],{x:0,z:1},{x:0,z:10})).toBeUndefined();
+});
+
+test('a wandering pedestrian reports only collidable pedestrians intersecting the current path in the scanner',()=>{
+ const walker=ped(0,0),ahead=ped(0,2),aside=ped(.71,2),above=ped(0,1);
+ above.actor.player.position.y=1;
+ const step=(scanned=[ahead,aside,above])=>avoid(walker,[walker,ahead,aside,above],{x:0,z:1},{x:0,z:10},scanned);
+ expect(step([aside,above])).toBeUndefined();
+ ahead.collider.isEnabled=()=>false;
+ expect(step()).toBeUndefined();
+ ahead.collider=collidable();walker.collider.isEnabled=()=>false;
+ expect(step()).toBeUndefined();
+ expect(walker.highestEvent).toBeUndefined();
+ walker.collider=collidable();
+ expect(step()).toBeDefined();
+ expect(walker.highestEvent).toEqual({type:13,priority:28});
+});
+
+test('a wanderer checks the grade of the node route and uses the player relationship for CJ',()=>{
+ const walker=ped(0,0),crowd=Object.assign(Object.create(WorldPedestrians.prototype),{
+  sim:{player:{position:{x:0,y:1,z:1},health:100},playerUsesCollision:true,
+   playerCollider:{...collidable(),collisionGroups:()=>1},playerBody:collidable()},
+  relationshipTo:vi.fn(()=>2),decide:()=>917,
+ });
+ walker.target={position:[0,-10,0],width:0};walker.seed=1;
+ walker.pedScanner={entities:['player']};
+ const step=()=>crowd.avoidOtherPeds(walker,1/60,{x:0,z:1},crowd.wanderPoint(walker));
+ expect(step()).toBeUndefined();
+ walker.target.position[2]=10;
+ expect(step()).toBeDefined();
+ expect(walker.avoid.ped).toBe('player');
+ expect(crowd.relationshipTo).toHaveBeenCalledWith(walker,undefined);
 });
 
 test('a cluster in the way grows the avoid sphere, and the detour lasts one 200 ms timer',()=>{
@@ -46,14 +78,14 @@ test('uncached, grouped, and vertically separated pedestrians do not enlarge a s
 
 test('the decision maker may leave the walker to walk on: a tough ped drawing no response does not sidestep (event 13)',()=>{
  const walker=ped(0,0),ahead=ped(0,2);
- const call=(task:number)=>(WorldPedestrians.prototype as any).avoidOtherPeds.call({noteEvent:WorldPedestrians.prototype.noteEvent,people:[walker,ahead],decide:()=>task,relationshipTo:()=>3},walker,1/60,{x:0,z:1},{x:0,z:10});
+ const call=(task:number,self=walker)=>avoid(self,[self,ahead],{x:0,z:1},{x:0,z:10},[ahead],()=>task);
  // TASK_NONE (200): no detour, and the draw holds for this ped until another is met.
  expect(call(200)).toBeUndefined();
  expect(walker.highestEvent).toEqual({type:13,priority:28});
  walker.highestEvent=undefined;
  expect(call(917)).toBeUndefined();
  expect(walker.highestEvent).toBeUndefined();
- const other=ped(0,0);expect((WorldPedestrians.prototype as any).avoidOtherPeds.call({noteEvent:WorldPedestrians.prototype.noteEvent,people:[other,ahead],decide:()=>917,relationshipTo:()=>3},other,1/60,{x:0,z:1},{x:0,z:10})).toBeDefined();
+ expect(call(917,ped(0,0))).toBeDefined();
 });
 
 test('a stalled detour waits, then recalculates for the same pedestrian without a fresh event',()=>{
@@ -83,14 +115,12 @@ test('a detour keeps its target until removal, even if the pedestrian dies durin
  expect(walker.avoid).toBeUndefined();
 });
 
-const collidable=()=>({isEnabled:()=>true});
-const solidPed=(x:number,z:number)=>Object.assign(ped(x,z),{body:collidable(),collider:collidable()});
 test('the scripted go-to scanner tests the finite 3D segment and the front half-space within 2.5 m',()=>{
- const walker=solidPed(0,0),ahead=solidPed(.69,2),behind=solidPed(0,-1),up=solidPed(0,1),disabled=solidPed(0,1);
+ const walker=ped(0,0),ahead=ped(.69,2),behind=ped(0,-1),up=ped(0,1),disabled=ped(0,1);
  up.actor.player.position.y=.8;
  disabled.collider.isEnabled=()=>false;
  const scan=(x:number,y:number,z:number)=>(WorldPedestrians.prototype as any).pedBlockingGoTo(walker,{x,y,z});
- walker.pedScanner={entities:[behind,disabled,up,solidPed(0,2.5),solidPed(.701,1),undefined]};
+ walker.pedScanner={entities:[behind,disabled,up,ped(0,2.5),ped(.701,1),undefined]};
  expect(scan(0,1,10)).toBeUndefined();
  expect(scan(0,9,10)).toBe(up);
  walker.pedScanner.entities.push(ahead);
@@ -102,7 +132,7 @@ test('the scripted go-to scanner tests the finite 3D segment and the front half-
 });
 
 test('a walker keeping pace takes precedence over a farther stationary blocker',()=>{
- const walker=solidPed(0,0),ahead=solidPed(0,1.5),farther=solidPed(0,2);
+ const walker=ped(0,0),ahead=ped(0,1.5),farther=ped(0,2);
  walker.pedScanner={entities:[farther,ahead]};
  ahead.order={kind:'goToPoint'};
  const scan=()=>(WorldPedestrians.prototype as any).pedBlockingGoTo(walker,{x:0,z:10});
@@ -115,8 +145,20 @@ test('a walker keeping pace takes precedence over a farther stationary blocker',
  expect(scan()).toBe(ahead);
 });
 
+test('a wanderer keeping pace can lead, while one stopped at a crossing still blocks the path',()=>{
+ const walker=ped(0,0),leader=ped(0,2);
+ Object.assign(leader,{target:{position:[0,-8,0]},down:0,retaliate:0,flee:0,scratch:0,stagger:0});
+ walker.pedScanner={entities:[leader]};
+ const scan=()=>(WorldPedestrians.prototype as any).pedBlockingGoTo(walker,{x:0,z:10});
+ expect(scan()).toBeUndefined();
+ leader.crossing={phase:'stand'};
+ expect(scan()).toBe(leader);
+ leader.crossing=undefined;leader.actor.player.speed=.5;
+ expect(scan()).toBe(leader);
+});
+
 test('the player can block an active script walk, and replacing the waypoint drops the detour',()=>{
- const walker=solidPed(0,0),target={x:0,z:10};
+ const walker=ped(0,0),target={x:0,z:10};
  const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{
   sim:{player:{position:{x:0,y:0,z:2},health:100},playerUsesCollision:true,
    playerCollider:{...collidable(),collisionGroups:()=>1},playerBody:collidable()},
@@ -146,7 +188,7 @@ test('resetting a mission walker to -1 restores the normal obstacle responses wi
 });
 
 test('a cleared warning lets a walk into a stationary neutral ped generate a separate collision',()=>{
- const walker=solidPed(0,0),other=solidPed(0,.67);
+ const walker=ped(0,0),other=ped(0,.67);
  const target={kind:'goToPoint',x:0,z:10,moveState:4};
  walker.order=target;other.order={kind:'standStill'};walker.walkSpeed=1.5;
  walker.pedScanner={entities:[other]};
