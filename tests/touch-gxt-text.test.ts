@@ -245,3 +245,24 @@ test('swimming help names the same fire and sprint bindings as the active contro
  setControlNaming({keys:false,pad:'xbox'});expect(labels()).toBe('B / A');
  setControlNaming({pad:undefined,swimming:false});expect(labels()).toBe('FIRE / SPRINT');
 });
+
+test('flight school keeps the two bank directions and uses aircraft controls on each device',()=>{
+ const text=new NativeText(pc);
+ text.loadMissionText('DSERT5');
+ setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true,'tilt',true);
+ const hint=(key:string)=>gxtHudText(text.get(key));
+ expect(hint('DES5_3F')).toContain('STICK DOWN and STICK RIGHT');
+ expect(hint('DES5_BB')).toContain('STICK LEFT');
+ expect(hint('DES5_2J')).toContain('GEAR');
+ expect(hint('DES5_8C')).toContain('BRAKE');
+ expect(hint('DES5_9B')).toMatch(/ROCKET.*rockets.*FIRE.*guns/);
+ setControlNaming({pad:'xbox'});
+ expect(hint('DES5_3F')).toContain('LEFT STICK DOWN and LEFT STICK RIGHT');
+ expect(hint('DES5_8C')).toContain('RB');
+ expect(hint('DES5_9B')).toMatch(/LB.*guns.* B .*rockets/);
+ setControlNaming({pad:undefined,keys:true});
+ expect(hint('DES5_8C')).toContain('SPACE');
+ expect(hint('DES5_9B')).toMatch(/LEFT CTRL.*guns.* B .*rockets/);
+ setControlNaming({keys:false,flying:false});
+ expect(gxtHudText('~k~~VEHICLE_STEERLEFT~ / ~k~~VEHICLE_BRAKE~')).toBe('TILT LEFT / BRAKE');
+});

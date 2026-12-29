@@ -101,6 +101,17 @@ export class NativeText {
    if(key==='S6_41')return 'Tap HYDRAULICS to raise or lower the car.';
    if(key==='S6_39')return 'When an arrow reaches the circle, drag HYDRAULICS in that direction.';
   }
+  if(this.mission?.name==='DSERT5'){
+   // Flight school uses the yoke and the aircraft controls, even with arrows or tilt selected for driving.
+   // The hover control is the handbrake. Gear has its own widget and the Hunter fires rockets with B.
+   const original=this.mission.table.get(hash)??'';
+   if(key==='DES5_8C')return original.replace('~k~~VEHICLE_HORN~','~k~~VEHICLE_HANDBRAKE~');
+   if(touch&&(key==='DES5_1I'||key==='DES5_2J'))return original.replace('~k~~TOGGLE_SUBMISSIONS~','GEAR');
+   if(key==='DES5_9B'){
+    if(touch)return 'Tap ~k~~PED_FIREWEAPON~ to fire rockets. Hold ~k~~VEHICLE_FIREWEAPON_ALT~ to fire the guns.';
+    if(controlNaming()==='keys')return original.replace('~k~~PED_FIREWEAPON~','B');
+   }
+  }
   // The Hydra has a two-position nozzle switch. The original help describes a continuous turret axis.
   if(this.mission?.name==='MAN_2'){
    const device=controlNaming(),phone=device==='touch',keys=device==='keys';
@@ -167,7 +178,8 @@ const TOUCH_CONTROLS:Readonly<Record<string,string>>={VEHICLE_ENTER_EXIT:'ENTER'
  // Sneaking is the stick pushed part way (the touch stick holds the walk key under half way): see SNEAK_PHRASE.
  SNEAK_ABOUT:'STICK'};
 /** Flying, the look keys are the rudder (the touch controls' Yaw buttons) and the on-foot fire the rockets (Rocket). */
-const TOUCH_FLYING:Readonly<Record<string,string>>={VEHICLE_LOOKLEFT:'◀ YAW',VEHICLE_LOOKRIGHT:'YAW ▶',PED_FIREWEAPON:'ROCKET'};
+const TOUCH_FLYING:Readonly<Record<string,string>>={VEHICLE_LOOKLEFT:'◀ YAW',VEHICLE_LOOKRIGHT:'YAW ▶',PED_FIREWEAPON:'ROCKET',
+ VEHICLE_ACCELERATE:'THRUST',VEHICLE_BRAKE:'SLOW',VEHICLE_HANDBRAKE:'BRAKE',VEHICLE_STEERLEFT:'STICK LEFT',VEHICLE_STEERRIGHT:'STICK RIGHT'};
 /** A vehicle's left and right by the steering the touch settings chose: the stick, the arrow buttons or the tilt. */
 const TOUCH_STEERING:Readonly<Record<'stick'|'arrows'|'tilt',Readonly<Record<string,string>>>>={
  stick:{},arrows:{VEHICLE_STEERLEFT:'LEFT ARROW',VEHICLE_STEERRIGHT:'RIGHT ARROW'},tilt:{VEHICLE_STEERLEFT:'TILT LEFT',VEHICLE_STEERRIGHT:'TILT RIGHT'}};
@@ -262,7 +274,11 @@ export function gxtHudText(text:string,preserveColours=false){
   out=out.replace(/Push STICK UP and STICK DOWN,? to shift your weight on the bike\./,
    naming.steering==='arrows'?'Slide up or down above the arrows to shift your weight.':'Push the STICK up or down to shift your weight.');
  }
- if(touchNames){for(const [run,name] of DIRECTION_RUNS)out=out.replace(run,name);out=out.replace(...SNEAK_PHRASE);
+ if(touchNames){
+  // A bank requires pitch and roll together. Preserve both directions in the flight lesson.
+  const bank=naming.flying&&named.includes('VEHICLE_STEERDOWN')&&(named.includes('VEHICLE_STEERLEFT')||named.includes('VEHICLE_STEERRIGHT'));
+  if(!bank)for(const [run,name] of DIRECTION_RUNS)out=out.replace(run,name);
+  out=out.replace(...SNEAK_PHRASE);
   // Two controls one button stands for ("RADIO and RADIO", "FIRE or FIRE") are named once.
   out=out.replace(/(?<![A-Z0-9+−◀▶-]|[A-Z0-9+−◀▶-] )([A-Z][A-Z0-9 +−◀▶-]*[A-Z0-9+−◀▶])(?:,? (?:and|or) |\/)\1(?![A-Za-z0-9+−◀▶-]| [A-Z0-9+−◀▶-])/g,'$1');}
  if(named.length){NAMED.delete(out);NAMED.set(out,named);if(NAMED.size>64)NAMED.delete(NAMED.keys().next().value!);}

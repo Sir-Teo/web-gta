@@ -44,13 +44,13 @@ export function offerInstall(button:HTMLButtonElement,target:EventTarget=window)
 }
 /** The touch buttons' glyphs by the name help text gives them (gxt's touch naming): the mobile ports draw a widget's own
  * symbol in the help text where the PC prints its key. Fire shows the weapon in hand, so it keeps its word alone. */
-const HELP_ICONS:Readonly<Record<string,TouchIcon>>={ENTER:'car',SPRINT:'run',SWIM:'swim',DIVE:'dive',JUMP:'jump','BUNNY HOP':'jump',CROUCH:'crouch',AIM:'target',GAS:'up',BRAKE:'down',
+const HELP_ICONS:Readonly<Record<string,TouchIcon>>={ENTER:'car',SPRINT:'run',SWIM:'swim',DIVE:'dive',JUMP:'jump','BUNNY HOP':'jump',CROUCH:'crouch',AIM:'target',GAS:'up',BRAKE:'down',THRUST:'up',SLOW:'down',
  'H-BRAKE':'parking',HORN:'horn',RADIO:'music','LOOK BACK':'eye',CAMERA:'camera','ZOOM +':'zoomIn','ZOOM −':'zoomOut',ROCKET:'rocket',WINCH:'winch',
  '◀ YAW':'left','YAW ▶':'right','◀ LOOK':'shootLeft','LOOK ▶':'shootRight','LEFT ARROW':'left','RIGHT ARROW':'right',YES:'thumbUp',NO:'thumbDown',SELECT:'check',BACK:'close',
  // The stick, one direction or the whole of it (a run of its directions is "the STICK").
  STICK:'stick','STICK UP':'stick','STICK DOWN':'stick','STICK LEFT':'stick','STICK RIGHT':'stick'};
 /** The help names whose buttons are the port's widgets, drawn with their art in place of the glyph. */
-const HELP_ART:Readonly<Record<string,TouchWidgetArt>>={ENTER:'hud_car',SPRINT:'sprint',SWIM:'hud_swim',DIVE:'hud_dive',CROUCH:'hud_crouch',AIM:'hud_lockon',GAS:'accelerate',BRAKE:'brake',
+const HELP_ART:Readonly<Record<string,TouchWidgetArt>>={ENTER:'hud_car',SPRINT:'sprint',SWIM:'hud_swim',DIVE:'hud_dive',CROUCH:'hud_crouch',AIM:'hud_lockon',GAS:'accelerate',BRAKE:'brake',THRUST:'accelerate',SLOW:'brake',
  'H-BRAKE':'handbrake',HORN:'horn',RADIO:'radiostation',CAMERA:'cam-toggle','ZOOM +':'hud_plus','ZOOM −':'hud_minus',ROCKET:'hud_rockets',
  '◀ LOOK':'leftshoot','LOOK ▶':'shoot','LEFT ARROW':'hud_left','RIGHT ARROW':'hud_right',YES:'Yes',NO:'No',SELECT:'hud_check',BACK:'hud_x'};
 /** A played pad's buttons as the PS2 original's help drew them: the face buttons a symbol in the button's colour (a
@@ -82,7 +82,7 @@ export function showHelpIcons(box:HTMLElement,text:string,named:readonly string[
   if(pad){const {glyph,colour}=pad[part];key.className='help-key pad';key.textContent=glyph;key.style.color=colour;key.setAttribute('role','img');key.setAttribute('aria-label',part);return key;}
   key.className='help-key';
   if(HELP_ICONS[part]==='stick')key.dataset.control='stick';
-  const art=HELP_ART[part];key.innerHTML=art?touchWidgetArtHtml(art):touchIconSvg(HELP_ICONS[part]);key.append(part);return key;
+  const art=part==='BRAKE'&&named.includes('VEHICLE_HANDBRAKE')?'handbrake':HELP_ART[part];key.innerHTML=art?touchWidgetArtHtml(art):touchIconSvg(HELP_ICONS[part]);key.append(part);return key;
  }));
 }
 /** What the player is doing, which picks the buttons shown. */
