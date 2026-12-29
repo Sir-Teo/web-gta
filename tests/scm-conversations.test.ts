@@ -188,8 +188,11 @@ describe('CConversationForPed::Update (iOS 0x1001a541c)',()=>{
   expect(log).toEqual(['clear','now DEAL1 1','ped says 192']);expect(conversation.status).toBe(CONVERSATION_PED_SPEAKING);
   // Too soon after the change, a Yes is not taken.
   c.answer('yes');c.update(20400,w);expect(log.length).toBe(3);
+  expect(c.waitingForInput).toBe(false);
+  c.update(20401,w);expect(c.waitingForInput).toBe(true);
   // The ped's line need not have ended: from 400 ms on, a Yes is the player's line.
   expect(c.answer('yes')).toBe(true);c.update(20500,w);
+  expect(c.waitingForInput).toBe(false);
   expect(log.slice(3)).toEqual(['clear','now DEAL1Y 3','player says 77','queue DEAL2 1']);
   expect(conversation.status).toBe(CONVERSATION_PLAYER_SPEAKING);expect(c.isAtNode(7,'DEAL2')).toBe(false);
   c.update(24500,w);expect(conversation.status).toBe(CONVERSATION_PLAYER_SPEAKING);
@@ -232,7 +235,9 @@ describe('CConversationForPed::Update (iOS 0x1001a541c)',()=>{
   c.update(20000,w);expect(audio.preloaded).toEqual([[1800,7]]);expect(c.awkwardSayStatus).toBe(AWKWARD_SAY_LOADING);
   c.answer('yes');c.update(20500,w);expect(c.forPed(7)!.currentNode).toBe('Q');
   audio.loaded=true;c.update(20600,w);expect(audio.played).toBe(1);expect(c.awkwardSayStatus).toBe(AWKWARD_SAY_PLAYING);
-  audio.finished=true;c.answer('yes');c.update(20700,w);expect(c.awkwardSayStatus).toBe(AWKWARD_SAY_LOADING);
+  expect(c.waitingForInput).toBe(false);
+  audio.finished=true;c.update(20699,w);expect(c.waitingForInput).toBe(true);
+  c.answer('yes');c.update(20700,w);expect(c.awkwardSayStatus).toBe(AWKWARD_SAY_LOADING);
   expect(audio.preloaded.at(-1)).toEqual([1801,undefined]);expect(c.forPed(7)!.currentNode).toBe('A');
   expect(log).toEqual([]);expect(AWKWARD_SAY_INACTIVE).toBe(0);
  });

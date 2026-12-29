@@ -135,8 +135,16 @@ export class ScmConversations {
  clearAll(){this.conversations.length=0;this.temp=[];this.settingUpFor=undefined;this.awkwardSayStatus=AWKWARD_SAY_INACTIVE;}
  /** CConversations::IsConversationGoingOn, which GET_CONVERSATION_STATUS reads. */
  get goingOn(){return this.conversations.some(conversation=>conversation.status!==CONVERSATION_INACTIVE);}
- /** A conversation would take a yes or a no now: the player in position, not speaking, at a node with an answer. */
- get waitingForInput(){return this.conversations.some(c=>c.ped!==undefined&&c.inPosition&&c.status!==CONVERSATION_PLAYER_SPEAKING&&!!c.nodes[c.current]&&(c.nodes[c.current].yesIndex>=0||c.nodes[c.current].noIndex>=0));}
+ /** Offer the touch replies only when Update can read them. Mission audio
+  * suspends all conversations (Android 0x3e3380), and even an ordinary
+  * greeting must be over 400 ms old (0x3e363c). */
+ get waitingForInput(){
+  return this.awkwardSayStatus===AWKWARD_SAY_INACTIVE&&this.conversations.some(c=>{
+   const node=c.nodes[c.current];
+   return c.ped!==undefined&&c.enabled&&c.inPosition&&c.status!==CONVERSATION_PLAYER_SPEAKING&&
+    c.lastCloseEnough>c.lastChange+CONVERSATION_ANSWER_DELAY_MS&&!!node&&(node.yesIndex>=0||node.noIndex>=0);
+  });
+ }
  /** CPad::ConversationYesJustPressed and ConversationNoJustPressed this frame, which every conversation's update reads. */
  private pressed={yes:false,no:false};
  /** The button reaches the conversations at their next update. Whether one would take it (the button then says
