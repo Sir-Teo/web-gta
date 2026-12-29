@@ -1,3 +1,4 @@
+import RAPIER from '@dimforge/rapier3d-compat';
 import {readFileSync} from 'node:fs';
 import {Scene} from 'three';
 import {expect,onTestFinished,test} from 'vitest';
@@ -50,5 +51,26 @@ test.each([539,492])('only the Vortex counts front-left contact on a shallow wat
  car.inWater=true;
  expect(scriptVehicleInWater(car)).toBe(false);
  car.drowning=true;
+ expect(scriptVehicleInWater(car)).toBe(true);
+});
+
+test('a Vortex loses its shallow-water contact as soon as it teleports',async()=>{
+ const {sim,car}=await parkedCarEntry(539,.6);
+ car.body.setBodyType(RAPIER.RigidBodyType.Dynamic,true);
+ car.waterLevel=x=>x<5?0:undefined;
+ const step=()=>car.beforeStep(sim.world.timestep,{x:0,y:0},false);
+ step();
+ const previous=car.suspensionCompression;
+ expect(previous[0]).toBeLessThan(1);
+ expect(scriptVehicleInWater(car)).toBe(true);
+ car.resetAfterTeleport();
+ car.body.setTranslation({x:10,y:2,z:0},true);
+ expect(car.suspensionCompression).toEqual(previous);
+ expect(scriptVehicleInWater(car)).toBe(false);
+ step();
+ expect(scriptVehicleInWater(car)).toBe(false);
+ car.resetAfterTeleport();
+ car.body.setTranslation({x:-10,y:.6,z:0},true);
+ step();
  expect(scriptVehicleInWater(car)).toBe(true);
 });

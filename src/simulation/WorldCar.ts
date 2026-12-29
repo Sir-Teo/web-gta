@@ -1394,6 +1394,9 @@ export class WorldCar extends DrivableVehicle {
   resetAfterTeleport(){
    this.resetRestAfterMove();
    this.car.resetSuspension();
+   // 0x6ad330 resets current compression (+0x9f0), keeping the previous
+   // samples (+0xa00). A Vortex must not report its old water contact.
+   if(this.modelId===MODEL_VORTEX)this.wheelGround.fill(null);
    this.lastRoad.clear();
    this.wheelSurfaces.clear();
   }
