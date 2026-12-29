@@ -10,7 +10,7 @@ export const JET_PACK={
  full:.6,
  /** THRUST_STRAFE. */
  strafe:.3,
- /** THRUST_STOP, the hover brake of the pad's look-behind button. */
+ /** THRUST_STOP, the hover brake. */
  stop:.5,
  /** THRUST_MAX_ANGLE: 75° of tilt. */
  maxAngle:1.309,
@@ -24,7 +24,7 @@ export const JET_PACK={
 type Vec3={x:number;y:number;z:number};
 /** What CPad gives ProcessControlInput. The stick axes are the pad's ±128 units; the PC's keys are the extremes. */
 export interface JetPackInput {
- walkUpDown:number;walkLeftRight:number;accelerate:boolean;brake:boolean;
+ walkUpDown:number;walkLeftRight:number;accelerate:boolean;brake:boolean;hover?:boolean;
  /** TheCamera.GetActiveCam().m_vecFront.Heading(), the native heading the player faces with the mouse camera. */
  cameraHeading:number;
  /** CPad::GetExitVehicle, which drops the pack while standing still. */
@@ -37,7 +37,7 @@ export class NativeJetPack {
  thrustFwd=0;
  /** m_ThrustStrafe and m_ThrustAngle. */
  thrustStrafe=0;thrustAngle=0;
- /** m_ThrustStop, which only the pad's look-behind button sets. */
+ /** m_ThrustStop, the pad's hover command. */
  thrustStop=false;
  /** m_LegSwing* and m_LegTwist. */
  legSwingFwd=0;legSwingSide=0;legSwingFwdSpeed=0;legSwingSideSpeed=0;legTwist=0;
@@ -79,10 +79,10 @@ export class NativeJetPack {
    else if(this.thrustStrafe>0)updateStrafe(-.05);
    else if(this.thrustStrafe<0)updateStrafe(.05);
   }
-  // Nothing updated the thrust before this: the hover brake is on the pad's look-behind button, which the PC's
-  // on-foot keys do not carry.
-  this.thrustStop=false;
-  this.thrustFwd=input.brake?-1:input.accelerate||input.walkUpDown!==0?1:0;
+  // Android ProcessControlInput clears the side thrust before applying the two thrust buttons.
+  this.thrustStop=!!input.hover;
+  if(this.thrustStop)this.thrustStrafe=0;
+  this.thrustFwd=input.brake?-1:input.accelerate||!this.thrustStop&&input.walkUpDown!==0?1:0;
   if(this.thrustStrafe>0)updateStrafe(-.05,0);
   else if(this.thrustStrafe<0)updateStrafe(.05,0);
   this.moveBlend=magnitude<=0?0:Math.min(magnitude,this.moveBlend+timeStep*.07);
@@ -120,9 +120,9 @@ export class NativeJetPack {
    const speedSq=velocity.x**2+velocity.y**2+velocity.z**2;
    let stopForce=timeStep*JET_PACK.stop*MAGIC;
    if(stopForce*stopForce>speedSq)stopForce*=.75;
-   if(stopForce*stopForce<=speedSq){
-    // The braking force alone is passed to ApplyMoveForce, so unlike the thrust it is divided by the ped's 70 mass.
-    const speed=Math.sqrt(speedSq),scale=stopForce/(70*speed);
+   if(speedSq>0&&stopForce*stopForce<=speedSq){
+    // Android multiplies the braking force by the ped's mass before ApplyMoveForce divides it back out.
+    const scale=stopForce/Math.sqrt(speedSq);
     velocity.x-=velocity.x*scale;velocity.y-=velocity.y*scale;velocity.z-=velocity.z*scale;
    }else{velocity.x=0;velocity.y=0;velocity.z=0;}
   }else{

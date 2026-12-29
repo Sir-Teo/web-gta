@@ -118,3 +118,18 @@ test('a dead flier spins out on the pack', () => {
  expect(pack.thrustStrafe).toBe(-3);
  expect(pack.moveBlend).toBe(0);
 });
+
+test('the hover brake counters gravity and removes .004 speed per native step before damping',()=>{
+ const pack=new NativeJetPack(),fly=(speed:number,timeStep=1)=>{
+  const v={x:speed,y:0,z:-.008*timeStep};
+  pack.processThrust(v,{x:0,y:0,z:10},0,false,false,timeStep);
+  expect(v.z).toBe(0);
+  return v.x;
+ };
+ pack.thrustStop=true;
+ expect(fly(.02)).toBeCloseTo(.016*(1-.016*.02),8);
+ expect(fly(.0035)).toBeCloseTo(.0005*(1-.0005*.02),8);
+ expect(fly(.002)).toBe(0);
+ expect(fly(.02,.5)).toBeCloseTo(.018*Math.sqrt(1-.018*.02),8);
+ expect(fly(0,0)).toBe(0);
+});

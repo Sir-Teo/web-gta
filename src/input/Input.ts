@@ -177,6 +177,18 @@ export class Input {
     }
     return false;
   }
+  /** CPad::GetJetpackHover checks the paired thrust buttons or look-left and look-right.
+   * A quick tap kept for physics must not join the next button after it was lifted. */
+  jetPackInput(disabled:boolean) {
+    if(disabled)return {accelerate:false,brake:false,hover:false};
+    return {accelerate:this.down('Space'),brake:this.down('ShiftLeft')||this.down('ShiftRight'),
+      hover:this.hoverHeld('touch')||this.hoverHeld('gamepad')||this.hoverHeld('physical')};
+  }
+  private hoverHeld(source:'touch'|'physical'|'gamepad') {
+    const keys=this.buttons[source];
+    return keys.get('Space')?.pendingRelease===false&&(keys.get('ShiftLeft')?.pendingRelease===false||keys.get('ShiftRight')?.pendingRelease===false)
+      || source!=='touch'&&keys.get('KeyQ')?.pendingRelease===false&&keys.get('KeyE')?.pendingRelease===false;
+  }
   private physicallyHeld(code: string) {
     return this.buttons.physical.get(code)?.pendingRelease === false;
   }

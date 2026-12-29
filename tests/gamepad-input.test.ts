@@ -271,3 +271,20 @@ test('Android ledge controls distinguish left-stick and touch-widget travel',()=
  expect(tilt(0)).toBeUndefined();
  input.hold('KeyS');expect(input.climbStick(true)).toBeUndefined();
 });
+
+test('jetpack hover requires two simultaneous holds from one input source',()=>{
+ const {input,press,gamepad}=setup();
+ const poll=()=>{input.frameStart();gamepad.poll(1/60,'foot');return input.jetPackInput(false);};
+ input.hold('Space');press('cross',true);
+ expect(poll()).toEqual({accelerate:true,brake:true,hover:false});
+ input.hold('ShiftLeft');expect(poll().hover).toBe(true);
+ expect(input.jetPackInput(true)).toEqual({accelerate:false,brake:false,hover:false});
+ input.release('ShiftLeft');expect(poll().hover).toBe(false);
+ press('square',true);expect(poll().hover).toBe(true);
+ input.release('Space');press('square',false);press('cross',false);
+ press('r2',true);expect(poll().hover).toBe(false);
+ press('l2',true);expect(poll()).toEqual({accelerate:false,brake:false,hover:true});
+ press('l2',false);expect(poll().hover).toBe(false);
+ input.hold('Space');input.releaseAfterFrame('Space');input.hold('ShiftLeft');
+ expect(input.jetPackInput(false).hover).toBe(false);
+});

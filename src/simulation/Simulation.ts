@@ -81,7 +81,7 @@ export interface Controls { x: number; y: number; sprint: boolean; walk?: boolea
   /** CTaskSimpleJetPack owns the ped: it flies on the pack's thrust and hangs in the idle pose. */
   jetPack?: boolean;
   /** CPad::GetAccelerate / GetBrake are separate buttons from the jetpack's walk/tilt axes. */
-  jetPackInput?: {accelerate:boolean;brake:boolean};
+  jetPackInput?: {accelerate:boolean;brake:boolean;hover?:boolean};
   /** A reaction clip's extracted world-space shift, independent of the pad while knocked down. */
   reactionMotion?: {x:number;z:number};
   vehicleFall?: boolean|'train';
@@ -1468,7 +1468,7 @@ export class Simulation {
     }else{
       // Walk axes tilt the pack. Cross/Square supply separate ascent/brake buttons (PC defaults Space/Shift).
       const dropped=pack.processControlInput({walkUpDown:-128*clamp(controls.y,-1,1),walkLeftRight:128*clamp(controls.x,-1,1),
-        accelerate:!!controls.jetPackInput?.accelerate,brake:!!controls.jetPackInput?.brake,cameraHeading:controls.cameraYaw,exitVehicle:controls.exitVehicle},wasGrounded,timeStep);
+        accelerate:!!controls.jetPackInput?.accelerate,brake:!!controls.jetPackInput?.brake,hover:controls.jetPackInput?.hover,cameraHeading:controls.cameraYaw,exitVehicle:controls.exitVehicle},wasGrounded,timeStep);
       // The frame the pack is dropped the ped stands still; the next one walks again.
       if(dropped==='drop'){this.dropJetPack();return;}
     }

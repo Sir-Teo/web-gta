@@ -22,3 +22,20 @@ test('jetpack ascent and braking are independent of the forward/backward tilt ax
  const coasting=frame(0),ascending=frame(0,true),descending=frame(0,false,true),backwards=frame(-1);
  expect(coasting.thrust).toBe(0);expect(ascending.thrust).toBe(1);expect(ascending.angle).toBe(0);expect(ascending.vz).toBeGreaterThan(0);expect(descending.thrust).toBe(-1);expect(descending.vz).toBeLessThan(coasting.vz);expect(backwards.thrust).toBe(1);expect(backwards.angle).toBeGreaterThan(0);
 });
+
+test('holding hover arrests a moving jetpack even on the stick, then descent resumes on release',()=>{
+ const sim=new Simulation();
+ try{
+  sim.player.position={x:0,y:60,z:0};sim.player.grounded=false;sim.playerBody.setTranslation({x:0,y:60.9,z:0},true);
+  sim.startJetPack();(sim as any).jetVelocity={x:.02,y:0,z:.01};
+  const tick=(hover:boolean)=>sim.step(1/50,{x:1,y:1,jump:false,sprint:false,cameraYaw:0,jetPackInput:{accelerate:hover,brake:true,hover}});
+  for(let i=0;i<10;i++)tick(true);
+  expect(sim.jetPack!.thrustStop).toBe(true);expect(sim.jetPack!.thrustStrafe).toBe(0);
+  expect(sim.player.speed).toBe(0);expect(sim.player.verticalSpeed).toBe(0);
+  const height=sim.player.position.y;
+  for(let i=0;i<50;i++)tick(true);
+  expect(sim.player.position.y).toBeCloseTo(height,5);
+  tick(false);expect(sim.jetPack!.thrustStop).toBe(false);
+  expect(sim.jetPack!.thrustFwd).toBe(-1);expect(sim.player.verticalSpeed).toBeLessThan(0);
+ }finally{sim.dispose();}
+});

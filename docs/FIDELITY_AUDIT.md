@@ -3163,7 +3163,7 @@ ancestor (reVC), in `weapons/nativeFirstPerson.ts`.
   the player `CTaskSimpleJetPack` (reversed) unless he already wears one. It
   is not a toggle.
 - The task flies him on its own thrust, in native units a frame:
-  - The nominal 0.8 lift always runs, halved while braking. Gravity is a full
+  - Outside hover the nominal lift is 0.8, halved while braking. Gravity is a full
     0.008, so a coasting pack cannot hold him up; the ground does, until the
     thrust lifts him.
   - The forward key leans the thrust toward 75° at `0.9 ^ TimeStep` and adds
@@ -3182,8 +3182,13 @@ ancestor (reVC), in `weapons/nativeFirstPerson.ts`.
   - The camera aims the flight (`m_bUseMouse3rdPerson`, the PC's default
     control method). With the pad the standing player's walk axes would steer
     him through a stick heading instead; on foot the walk still steers here.
-    The hover brake is on the pad's look-behind button, which the PC's on-foot
-    keys do not carry, so `m_ThrustStop` never engages.
+  - Android `CPad::GetJetpackHover` (0x49d4c4) accepts both thrust buttons
+    or the paired look controls. Hold Jump and Sprint together on touch,
+    Space and Shift or Q and E on a keyboard, or Square and Cross or both
+    triggers on a pad. The two buttons must be held on the same device.
+    Hover cancels gravity, clears strafe and slows the flier by up to 0.004
+    per native step. `ProcessThrust` (0x681454, 0x681714) scales both lift
+    and braking by the mass that `ApplyMoveForce` (0x4a1160) divides out.
   - `CTaskSimpleJetPack::ProcessAnims` blends the idle animation while the
     pack carries him, and leaves him to `SetRealMoveAnim` on the ground.
   - Standing still, the exit-vehicle key drops the pack, which
