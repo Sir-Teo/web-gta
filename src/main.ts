@@ -49,7 +49,7 @@ import {NativeParachuteTimer,WEAPON_PARACHUTE} from './simulation/nativeParachut
 import {sphereTouchingVehicle} from './vehicle/sphereTouchingVehicle';
 import {NativeStatReactions,readActionReactionStats,STAT_BIKE_SKILL,swimTrainingActive} from './simulation/nativeStatReactions';
 import {NativeBodyExercise,applyBodyExercise} from './simulation/nativeBodyExercise';
-import {NativeDrivingTraining} from './simulation/nativeDrivingTraining';
+import {NativeDrivingTraining,nativeCarAirControlModifier} from './simulation/nativeDrivingTraining';
 import {NativeCyclingTraining} from './simulation/nativeCyclingTraining';
 import {NativeMotorbikeTraining,motorbikeTrainingMoving} from './simulation/nativeMotorbikeTraining';
 import {bikeContactPointCount,touchBikeBurnout} from './simulation/nativeBikeControls';
@@ -14972,6 +14972,7 @@ async function boot() {
                  sim.playerLungCapacity=()=>nativeLungCapacity(game.stats.get(225),game.stats.get(22));
                  sim.playerSprintCapacity=()=>nativeSprintCapacity(game.stats.get(22));
                  sim.playerBodyMovementModifier=()=>nativeBodyMovementModifier(game.stats.get(21),game.stats.get(23));
+                 sim.playerCarAirControlModifier=()=>nativeCarAirControlModifier(game.stats.get(160),game.stats.get(21));
                  sim.resetSprintEnergy();
                  // MAIN initializes once: restore its saved stat capacity before initializing player breath.
                  sim.resetPlayerBreath();

@@ -1541,10 +1541,11 @@ export class WorldCar extends DrivableVehicle {
   * car by ApplyTurnForce(dir × stick × k × timestep, CoM + lever), k = 0.0007 (0.0025 for a monster truck) ×
   * min(1, 3000 / turnMass) × turnMass. The handbrake and left/right yaw it about its up axis; left/right with the gas
   * off roll it about its forward axis; up/down with the gas off pitch it. Each stops once that turn speed passes
-  * 0.02 a frame the same way. The driving-skill modifier (GetFatAndMuscleModifier) is a stub, taken as 1. */
+  * 0.02 a frame the same way. Monster trucks bypass CStats mode 14 (Android 0x6ac1dc, 0x6ac2a4). */
  private airControl(seconds:number,steer:number,handbrake:boolean){
   if(!this.occupied||this.audio.contactWheels!==0)return;
-  const k=(MONSTER_TRUCKS.has(this.modelId)?.0025:.0007)*Math.min(1,3000/this.turnMass)*this.turnMass,ts=seconds*50;
+  const torque=MONSTER_TRUCKS.has(this.modelId)?.0025:.0007*this.sim.playerCarAirControlModifier();
+  const k=torque*Math.min(1,3000/this.turnMass)*this.turnMass,ts=seconds*50;
   const r=this.car.body.rotation(),q=new Quaternion(r.x,r.y,r.z,r.w);
   const right=new Vector3(1,0,0).applyQuaternion(q),forward=new Vector3(0,0,-1).applyQuaternion(q),up=new Vector3(0,1,0).applyQuaternion(q);
   const w=this.car.body.angvel(),turn=new Vector3(w.x/50,w.y/50,w.z/50),updown=this.pad.steerUpDown??0,accelerate=!!this.pad.accelerate;

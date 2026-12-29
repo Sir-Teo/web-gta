@@ -1,6 +1,14 @@
 const f=Math.fround;
 const unsignedFloat=(n:number)=>Math.min(0xffffffff,Math.max(0,Math.trunc(n)))>>>0;
 const signedFloat=(n:number)=>Math.min(0x7fffffff,Math.max(-0x80000000,Math.trunc(n)))|0;
+/** CStats::GetFatAndMuscleModifier(14), Android 0x4bfb6c.
+ * Integer driving skill (160) and float fat (21), capped after adding both. */
+export function nativeCarAirControlModifier(skill:number,fat:number){
+ const driving=f(1+f(f(skill|0)/1000)*.5);
+ const build=f(f(f(fat)-200)*.5/800);
+ return Math.min(1,f(driving+build));
+}
+
 export interface DrivingTrainingInput {
  /** CPhysical::m_vecMoveSpeed, in native x/y/z and units per 50-Hz frame. */
  velocity:readonly [number,number,number];

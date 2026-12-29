@@ -13,6 +13,7 @@ import { MIN_SWIM_ORIGIN_Z, PED_ORIGIN_HEIGHT, pedFloatDepth, swimResistance, sw
 import { NativeJetPack } from './nativeJetPack';
 import {beginPlayerBreathFrame,handlePlayerBreath} from './playerBreath';
 import {DEFAULT_LUNG_CAPACITY} from './nativeLungCapacity';
+import {nativeCarAirControlModifier} from './nativeDrivingTraining';
 import {DEFAULT_BODY_MOVEMENT_MODIFIER} from './nativeBodyMovement';
 import {nativeJumpStatLaunch} from './nativePlayerJump';
 import {controlNativeSprint,handleNativeSprintEnergy,nativeButtonSprintResult,DEFAULT_SPRINT_CAPACITY,SPRINT_MODE,type SprintMode} from './nativePlayerSprint';
@@ -223,6 +224,7 @@ export class Simulation {
   playerLungCapacity=()=>DEFAULT_LUNG_CAPACITY;
   /** CStats mode 2. Jump animation start, physical launch and landing each read current body stats. */
   playerBodyMovementModifier=()=>DEFAULT_BODY_MOVEMENT_MODIFIER;
+  playerCarAirControlModifier=()=>nativeCarAirControlModifier(0,0);
   /** CPlayerPed::ResetPlayerBreath (PC 0x60A8A0, selected iOS 0x100366508). */
   resetPlayerBreath(){this.player.breath=this.playerLungCapacity();this.player.requireHandleBreath=false;this.player.drownClock=0;}
   /** CStats mode 7, supplied from current stamina stat 22 by the live host. */
