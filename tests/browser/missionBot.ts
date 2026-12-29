@@ -1488,7 +1488,10 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
    const f=(n:number)=>crash1.locals.getFloat32(n*4,true);
    const box=[0,1,2,3,4].map(i=>({x:(f(222+i)+f(227+i))/2,y:(f(232+i)+f(237+i))/2,z:(f(242+i)+f(247+i))/2})).sort((a,b)=>Math.hypot(a.x-w.position.x,a.y-w.position.y)-Math.hypot(b.x-w.position.x,b.y-w.position.y))[0];
    const ox=w.position.x-box.x,oy=w.position.y-box.y,l=Math.hypot(ox,oy)||1;
-   aim=box;stand={x:w.position.x+ox/l*3.5,y:w.position.y+oy/l*3.5,z:w.position.z-1};
+   // The bot taps Fire, giving a short arc. From the lower yard the
+   // bottle is already below the sill at four metres. Step closer and
+   // keep the release point consistent on both sides of the house.
+   aim=box;stand={x:w.position.x+ox/l*2.4,y:w.position.y+oy/l*2.4,z:w.position.z-1};
   }
   const spots=mem.windowSpots??={};
   if(!stand&&!(w.handle in spots))spots[w.handle]=vantageOn(w.position)??null;
@@ -1506,7 +1509,7 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
    if(path.next<path.stops.length&&glide(path.stops[path.next],1))
     return {action:'go around burning house',target:w.handle,leg:path.next};
   }
-  if(spot&&glide(spot,1))return {action:'go to window',target:w.handle};
+  if(spot&&glide(spot,stand ? .25 : 1))return {action:'go to window',target:w.handle};
   // At the spot but under its floor (in the yard below CRASH1's porch, where the throws break on the porch's edge), a
   // player would be up on the porch: the bot is set on the floor found from just over the window's height.
   if(spot&&stand&&Math.hypot(spot.x-me.x,spot.y-me.y)<1.5){
