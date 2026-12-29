@@ -28,3 +28,34 @@ test('the mobile HUD grows both bars with their own stats without healing the pl
  await expect(page.locator('.armour-bar')).toBeVisible();
  expect(await page.locator('.armour-bar i').evaluate(e=>e.style.width)).toBe('50%');
 });
+
+test('surface swimming shows a full breath bar below armour without covering the radar',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/?touch=1');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:60000});
+ await endStoryMission(page);
+ await stageGroveStreet(page);
+ const breath=page.getByRole('progressbar',{name:'Breath',exact:true});
+ await expect(breath).toBeHidden();
+ await page.evaluate(()=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime;
+  r.game.stats.set(24,1000);r.game.playerInfo.maxArmour=150;
+  g.sim.player.armour=150;
+  g.placePlayer(2600,2,2600);
+ });
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,p=g.sim.player;
+  return !g.state().terrainHold&&p.swimming&&p.swimState<3&&p.breath>=g.sim.playerLungCapacity();
+ },undefined,{timeout:60000});
+ await expect(breath).toBeVisible({timeout:4000});
+ await expect(breath.locator('i')).toHaveCSS('width','131px');
+ for(const [width,height] of [[568,320],[390,844],[844,390]]){
+  await page.setViewportSize({width,height});
+  await expect.poll(()=>page.evaluate(()=>{
+   const rect=(name:string)=>document.querySelector(name)!.getBoundingClientRect();
+   const health=rect('.health-bar'),armour=rect('.armour-bar'),air=rect('.breath-bar');
+   return health.bottom<=armour.top&&armour.bottom<=air.top&&health.right===air.right
+    &&armour.right===air.right&&air.width===137&&air.left>rect('.minimap-button').right;
+  })).toBe(true);
+ }
+});
