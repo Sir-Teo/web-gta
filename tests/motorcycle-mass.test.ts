@@ -57,9 +57,16 @@ test.each([
  expect(bike.baseOffset).toBe(-bike.assets.collision.bounds.min[2]);
 });
 
-test.each([471,481,509,510])('script placement leaves bike %i with solid wheels on its usual base',async id=>{
+test.each([
+ [471,.575,.199592,.48125],[481,.608776,.508776,.515026],
+ [509,.599797,.500169,.511562],[510,.695842,.595842,.607606],
+])('model %i extends the script lift without changing the usual bike base',async(id,lift,base,rest)=>{
  const {bike}=await parked(id);
- expect(bike.scriptBaseOffset).toBe(bike.baseOffset);
+ expect(bike.scriptBaseOffset).toBeCloseTo(lift,5);
+ expect(bike.baseOffset).toBeCloseTo(base,5);
+ bike.place({x:0,y:lift,z:0},{x:0,y:0,z:0,w:1});
+ expect(bike.placeOnRoadProperly()).toBe(true);
+ expect(bike.body.translation().y).toBeCloseTo(rest,5);
 });
 
 test.each([true,false])('a parked FCR-900 retains its previous height on entry (stand %s)',async stand=>{

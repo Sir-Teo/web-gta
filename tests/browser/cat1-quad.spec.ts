@@ -63,7 +63,7 @@ test('CAT1 recovers the three couriers’ cases and brings Catalina home',async(
      // sometimes inside the abandoned quad. Place the seated character
      // above the case within CAT1's 1 x 1 x 2 collection bounds instead.
      bag=r.game.pickups.at(pickup.bag).position;
-     w.setPedCoordinates(1,bag.x,bag.y,bag.z+1.55-ride.baseOffset);
+     w.setPedCoordinates(1,bag.x,bag.y,bag.z+1.55-ride.scriptBaseOffset);
      w.setVehicleHeading(v,0);action='case';
     }else if(target){
      q=w.vehiclePosition(target.car);

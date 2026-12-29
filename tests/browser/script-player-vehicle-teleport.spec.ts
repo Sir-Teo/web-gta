@@ -92,9 +92,8 @@ test('teleporting CJ on a frozen BMX then deleting it in the same script step ke
   const vehicleLift=w.vehiclePosition(h).z-before.z;
   w.setPedCoordinates(1,destination.x,destination.y,destination.z);
   const bike=m.vehicles.entity(h),body={...bike.body.translation()},seated=w.pedPosition(1);
-  // The BMX frame ends above both solid tyres. Measure the clearance independently
-  // of the offset selected by the coordinate command, before the solver can lift it.
-  const clearance=Math.max(...bike.wheelSupports.map((wheel:any)=>wheel.radius-wheel.center.z));
+  // Android BMX front axle Z -0.238776, tyre radius 0.27 and suspension droop 0.10.
+  const clearance=.608776;
   w.deleteVehicle(h);
   return{before,body,clearance,vehicleLift,seated,after:w.pedPosition(1),ride:w.pedVehicle(1)};
  },{h,destination});

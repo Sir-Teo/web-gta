@@ -2256,7 +2256,9 @@ export class WorldCar extends DrivableVehicle {
  /** The script reads the extended model bounds before any road alignment. */
  get scriptBaseOffset(){
   const bottom=this.collisionBounds.min[2];
-  return this.assets.vehicle.type==='car'?-Math.min(bottom,this.car.frontSuspensionBottom):-bottom;
+  // Trailers and the Vortex also use the front line. Monster trucks compare
+  // against ride height minus wheel radius, inside the hull on all five models.
+  return this.assets.vehicle.type==='mtruck'?-bottom:-Math.min(bottom,this.car.frontSuspensionBottom);
  }
  /** Hot per-ped checks reuse this until a moving component changes the box. */
  get nativeBody(){if(!this.nativeBodyCache){const b=this.collisionBounds;this.nativeBodyCache={mass:this.mass,turnMass:this.turnMass,boundsMin:{x:b.min[0],y:b.min[1],z:b.min[2]},boundsMax:{x:b.max[0],y:b.max[1],z:b.max[2]}};}return this.nativeBodyCache;}

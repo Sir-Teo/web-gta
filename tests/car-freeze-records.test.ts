@@ -6,6 +6,8 @@ import {parkedCarEntry} from './carEntryFixture';
 test.each([
  [400,1.136111],[432,1.099337],[441,.175],[483,1.095596],
  [492,.9],[596,.82],[609,1.21],
+ [435,1.654183],[450,1.654183],[539,.65],[591,1.654183],[606,1.093706],
+ [607,1.1],[608,1.573013],[610,.400358],[611,.69189],
 ])('a frozen model %i uses the front suspension endpoint for script floor coordinates',async(id,lift)=>{
  const {car}=await parkedCarEntry(id,2);
  const hull=car.nativeBody.boundsMin.z;
@@ -14,9 +16,21 @@ test.each([
  expect(car.scriptBaseOffset).toBeGreaterThan(-hull);
 });
 
-test.each([406,435,539])('model %i keeps its non-automobile script placement',async id=>{
+test.each([
+ [406,1.751325],[444,.391744],[556,.391744],[557,.391744],[573,1.215448],
+])('monster truck %i keeps the collision hull for script placement',async(id,lift)=>{
  const {car}=await parkedCarEntry(id,2);
+ expect(car.scriptBaseOffset).toBeCloseTo(lift,5);
  expect(car.scriptBaseOffset).toBe(-car.nativeBody.boundsMin.z);
+});
+
+test.each([[435,1.596851],[539,.36]])('model %i settles to its road height after a script placement',async(id,rest)=>{
+ const {car,sim}=await parkedCarEntry(id,2);
+ sim.world.createCollider(RAPIER.ColliderDesc.cuboid(6,.5,6).setTranslation(0,-.5,0));
+ sim.world.step();
+ car.body.setTranslation({x:0,y:car.scriptBaseOffset,z:0},true);
+ expect(car.placeOnRoadProperly()).toBe(true);
+ expect(car.body.translation().y).toBeCloseTo(rest,5);
 });
 
 test('BURGJB aligns the van with the San Fierro lockup floor under a low roof',async()=>{

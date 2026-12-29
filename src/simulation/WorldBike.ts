@@ -363,7 +363,9 @@ export class WorldBike extends DrivableVehicle {
  /** CBike::SetupSuspensionLines (Android 0x6b57d0) extends the collision
   * bounds to the first line's end before a script reads the model lift. */
  get scriptBaseOffset(){
-  const front=this.suspensionLines[0];
+  // The quad uses automobile suspension. BMX shares the two-wheeled bike setup.
+  if(this.quad)return Math.max(this.baseOffset,-this.quadSuspension().frontLeft.end.z);
+  const front=this.suspensionLines[0]??this.bicycleRays[0];
   return front?Math.max(this.baseOffset,Math.fround(front.length-front.z)):this.baseOffset;
  }
  private canUseGhostRoad(){
