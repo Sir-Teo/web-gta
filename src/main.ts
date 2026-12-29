@@ -7579,6 +7579,7 @@ async function boot() {
     // help names it only the first time (scriptButtons): the phone's Action for a call or camera.scm's picture, Enter at
     // a machine or a blackjack table, the arrows for a gym machine's level or the roulette chip, Look back for a hoop.
     if(!carEntry.active)asked.push(...touchActionsForReads(read,{inVehicle,menu:menuActions.length>0,asked,held,
+     basketball:game?.miniGameInProgress&&(game.miniGameOwner as ScmThread|undefined)?.name==='BBALL',
      packageChase:mission?.missionText==='FARLIE2'&&mission.runtime.active.some(({thread})=>thread.name==='DRIV2'),
      onBike:!!fleet?.occupiedBike}));
     // A plane with retracting gear puts up Gear in the air, and the Hydra VTOL.
