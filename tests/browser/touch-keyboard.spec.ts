@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stageGroveStreet} from './freeRoam';
 /** A keyboard played on a touch screen (a tablet's, or one paired with a phone): the touch buttons give way to the keys
  * and the help names the keys, as for a played pad; a finger dragging on the right still looks without bringing them
  * back, while a tap there, or a touch elsewhere, does. */
@@ -43,4 +43,58 @@ test('a tablet played with its keyboard puts the touch buttons away until it is 
  // A volume or media key leaves the touch buttons as they are.
  await page.keyboard.press('AudioVolumeUp');await page.waitForTimeout(300);await expect(fire).toBeVisible();
  expect(errors).toEqual([]);
+});
+
+test('a paired tablet mouse looks behind and fires from the car at Ganton',async({page})=>{
+ test.setTimeout(90000);
+ await page.addInitScript(()=>localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'stick',steeringChosen:true})));
+ await page.goto('/?touch=1');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await stageGroveStreet(page);
+ await page.evaluate(async()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),inv=g.weapons().inventory;
+  inv.give(28,500);inv.select(28);
+  const car=m.vehicles.create(540,{x:2514.461,y:-1674.104,z:13.25},90);
+  await m.vehicles.whenSettled(car);
+  m.runtime.world.warpPedIntoCar(1,car);
+ });
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return !g.state().terrainHold&&g.weapons().ready&&g.render().nativeCharacter.hasVehicleClip('driveby_l');
+ });
+ const controls=page.locator('.touch-controls');
+ await expect(controls).toHaveAttribute('data-mode','vehicle');
+ await page.keyboard.press('KeyW');
+ await expect(controls).toHaveClass(/keys/);
+ const glance=()=>page.evaluate(()=>(window as any).__game.render().glance);
+ await page.mouse.move(512,384);
+ await page.mouse.down({button:'middle'});
+ try{await expect.poll(glance).toBe('behind');}
+ finally{await page.mouse.up({button:'middle'});}
+ await expect.poll(glance).toBe('none');
+ const rounds=()=>page.evaluate(()=>{
+  const ammo=(window as any).__game.weapons().inventory.ammo.get(28);
+  return ammo.clip+ammo.reserve;
+ });
+ const before=await rounds();
+ await page.keyboard.down('KeyQ');
+ try{
+  await expect.poll(glance).toBe('left');
+  await page.mouse.down();
+  await expect.poll(rounds,{timeout:10000}).toBeLessThan(before);
+ }finally{await page.mouse.up();await page.keyboard.up('KeyQ');}
+ // Returning to touch restores the steering stick and releasing it centers the wheel.
+ await page.touchscreen.tap(512,384);
+ await expect(controls).not.toHaveClass(/keys/);
+ const stick=page.locator('.touch-stick-zone'),zone=(await stick.boundingBox())!;
+ const x=zone.x+zone.width/2,y=zone.y+zone.height*.68,travel=Number(await stick.getAttribute('data-travel'))+20;
+ const cdp=await page.context().newCDPSession(page);
+ const steer=()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.pads.state(0,0));
+ await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:7}]});
+ try{
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+travel,y,id:7}]});
+  await expect.poll(steer).toBeGreaterThan(100);
+ }finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
+ await expect.poll(steer).toBe(0);
 });
