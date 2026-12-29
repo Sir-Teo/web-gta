@@ -207,3 +207,18 @@ test('invisible cars keep the wheels, replacement rims and normal distance culli
   expect(view()).toEqual(normal);
  }finally{CHEATS.disable('invisibleCar');car.dispose();}
 });
+
+test('the Vortex uses car suspension but keeps its CPlane body when invisible cars is active',()=>{
+ world=new RAPIER.World({x:0,y:0,z:0});
+ const model=assets();
+ model.vehicle.id=539;model.vehicle.type='plane';
+ model.model.atomics.pop(); // Vortex has suspension dummies but no wheel atomics.
+ const car=installNativeCar(world,new Scene(),model,pose,response);
+ try{
+  CHEATS.enable('invisibleCar');
+  car.setViewDistance(0,1);
+  const meshes:Mesh[]=[];
+  car.root.traverseVisible(o=>{if(o instanceof Mesh)meshes.push(o);});
+  expect(meshes).toHaveLength(1);
+ }finally{CHEATS.disable('invisibleCar');car.dispose();}
+});

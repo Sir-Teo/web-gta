@@ -121,6 +121,8 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
   const physical=installNativeVehicleBody(world,collision,assets.handling,pose,contact,assets.vehicle.id===530),root=new CarRoot();root.name=assets.vehicle.model;
   const ambient=nativePhysicalAmbientState(),reflection=new NativeCarReflection(),carEnv=reflection.state;let scorched=false;
   let lod:ReturnType<typeof bindNativeCarLod>|undefined;
+  // Vortex uses this suspension adapter but CPlane::Render draws its hull (Android 0x6cf208).
+  const wheelsOnly=()=>assets.vehicle.id!==539&&CHEATS.isActive('invisibleCar');
   let hovercraftVisuals:ReturnType<typeof bindNativeHovercraftVisuals>|undefined;
   let paint:ReturnType<typeof bindNativeCarPaint>|undefined;
   let lights:ReturnType<typeof bindNativeCarLightMaterials>|undefined;
@@ -163,7 +165,7 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
    const drawn:DrawnPart={paint:bindNativeCarPaint(part.materialBindings,assets.lightTexture),ok,dam,component,role,replaced,everyDetail};
    if(currentColors)drawn.paint.setColors(currentColors);
    part.setNight(currentNight);parts.set(part,drawn);applyPartDamage(drawn);if(currentAlpha<1)setAlpha(currentAlpha);
-   part.root.visible=everyDetail||!lod||!CHEATS.isActive('invisibleCar')&&lod.detail==='high';
+   part.root.visible=everyDetail||!lod||!wheelsOnly()&&lod.detail==='high';
    return part;
   };
   let currentColors=assets.colors,currentNight=0,currentAlpha=1;
@@ -309,9 +311,9 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
     setViewDistance(distanceSquared:number,generationMultiplier:number){
      requireAsset(!disposed,'Native car is disposed.');
      // Android CAutomobile::Render (0x6afbe4) draws only the wheel atomics.
-     const wheelsOnly=CHEATS.isActive('invisibleCar'),result=lod!.update(distanceSquared,generationMultiplier,wheelsOnly);
+     const hide=wheelsOnly(),result=lod!.update(distanceSquared,generationMultiplier,hide);
      // The parts are high-detail atomics: the far _vlo model draws without them.
-     for(const [part,drawn] of parts)part.root.visible=drawn.everyDetail?result.detail!=='culled':!wheelsOnly&&result.detail==='high';
+     for(const [part,drawn] of parts)part.root.visible=drawn.everyDetail?result.detail!=='culled':!hide&&result.detail==='high';
      return result;},
     setColors(colors:NativeCarColors){requireAsset(!disposed,'Native car is disposed.');paint!.setColors(colors);currentColors=colors;for(const part of parts.values())part.paint.setColors(colors);},
     /** Accepted pedal braking lights the rear lamps; night lights enable both front and rear slots. */
