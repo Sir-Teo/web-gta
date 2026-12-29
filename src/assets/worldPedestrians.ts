@@ -15,7 +15,7 @@ import type {CharacterSource} from '../render/NativeCharacter';
  * parties through the gang roster, never in the civilian round-robin. */
 const CIVILIAN_ROSTER=['bmydj','wmybmx','wfyri'] as const;
 const EXTENDED_ROSTER=['omokung','wfost'] as const;
-export interface PedDamageStats {attack:number;defend:number;temper:number;
+export interface PedDamageStats {attack:number;defend:number;temper:number;sexiness?:number;
  /** peds.ide ped type (CIVMALE, GANG1, DEALER, CRIMINAL...). */
  pedType?:string;
  /** In a business or casual-rich ped group (pedgrp.dat). */
@@ -75,7 +75,7 @@ async function readCivilianCatalog(source:WorldSource){
  const decisionMakers=DEFAULT_DECISION_MAKER_FILES.map(decisionMakerFile);
  const acquaintances=readPedRelationships(relationshipText);
  // CPedStats::GetPedStatType gives STAT_SENSIBLE_GUY for a name pedstats.dat does not list.
- const statsFor=(name:string):PedDamageStats=>{const stat=pedStats.get(pedIde.get(name.toLowerCase())?.stat??'')??pedStats.get('STAT_SENSIBLE_GUY');const pedType=pedIde.get(name.toLowerCase())?.pedType,rich=pedGroups.rich.has(name.toLowerCase());return stat?{attack:stat.attack,defend:stat.defend,temper:stat.temper,decisionMaker:stat.decisionMaker,flags:stat.shootingRate,headingChange:stat.headingChange,pedType,rich}:{attack:1,defend:1,temper:50,decisionMaker:2,flags:40,headingChange:7.5,pedType,rich};};
+ const statsFor=(name:string):PedDamageStats=>{const stat=pedStats.get(pedIde.get(name.toLowerCase())?.stat??'')??pedStats.get('STAT_SENSIBLE_GUY');const pedType=pedIde.get(name.toLowerCase())?.pedType,rich=pedGroups.rich.has(name.toLowerCase());return stat?{attack:stat.attack,defend:stat.defend,temper:stat.temper,sexiness:stat.sexiness,decisionMaker:stat.decisionMaker,flags:stat.shootingRate,headingChange:stat.headingChange,pedType,rich}:{attack:1,defend:1,temper:50,decisionMaker:2,flags:40,headingChange:7.5,pedType,rich};};
  const locomotionFor=(name:string)=>pedLocomotion(pack,animGroups.get(pedIde.get(name)?.animGroup??'man')??man);
  /** A walkcycle's moves by its animgrp.dat name, for a ped a script gives another group; nothing for one ped.ifp
   * cannot play (the player's and the ones in other blocks). */

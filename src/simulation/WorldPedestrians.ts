@@ -27,7 +27,7 @@ import type {NativePointLights} from '../world/nativePointLights';
 import {DEFAULT_CONTACT_SURFACE_BRIGHTNESS} from '../world/nativePostEffects';
 import {nativeContactLightMultiplier} from './nativeContactLighting';
 import {isBikeFallClip,pedReactionMotion,setCharacterAnim} from '../animation/pedReactionMotion';
-import {NativeEntityScanner,NativePedScanner,PED_BOUND_RADIUS,pedScanDistanceSquared} from '../ped/nativePedScanner';
+import {NativeEntityScanner,NativePedScanner,PED_BOUND_RADIUS,pedScanDistanceSquared,scannerDistanceSquared} from '../ped/nativePedScanner';
 import {attackWaveWeapon} from './GangWars';
 import {runOverShake} from '../engine/nativePadShakes';
 import {deadPedWeaponDrops} from './WeaponDrops';
@@ -381,6 +381,7 @@ export interface Pedestrian {
  /** Browser death-task phase; latched after the actual death association finishes, independent of removal age. */
  deathState?:'dying'|'dead';
  pedScanner?:WalkerScan;
+ sexiness?:number;nextSexyPedScanMs?:number;
  vehicleScanner?:NativeEntityScanner<ScanVehicle>;
  standardScanAt?:number;
  admiredVehicle?:{vehicle:ScanVehicle;until:number;look?:LookAtTask};
@@ -1028,6 +1029,7 @@ export class WorldPedestrians {
   this.playerPedScanner.tick('player',this.sim.player.health>0,true,this.playerSenseRange,candidates,state);
   for(const p of this.people){if(p.collisionWait)continue;const range=senseRange(nativePedType(pedTypeName(p)),p.ranges?.sense);
    (p.pedScanner??=this.createPedScanner?.(p)??new NativePedScanner<Pedestrian|'player'>()).tick(p,p.health>0,false,range,candidates,state);
+   if(p.sexiness!==undefined)this.scanForSexyPed(p,p.sexiness);
    if(p.health>0)(p.vehicleScanner??=new NativeEntityScanner()).scan(()=>state(p).position,range,
     (origin,range)=>this.scanVehicles?.(origin,range)??(fallbackCars??=[...cars]),vehicle=>{
      if(vehicle.disposed)return undefined;
@@ -1086,6 +1088,7 @@ export class WorldPedestrians {
   /** The ped (or the player) a script's handle names, for the tasks that target one. */
   resolveScriptPed?:(handle:number)=>Pedestrian|'player'|undefined;
   gameTimeMs?:()=>number;
+  lookAtCamera?:()=>NativeV3|undefined;
   /** Script objects can have kinematic bodies and still obstruct a walk through an interior. */
   isScriptObjectCollider?:(handle:number)=>boolean;
   wanderSightObstacle?:(collider:RAPIER.Collider)=>boolean;
@@ -4682,7 +4685,7 @@ export class WorldPedestrians {
     if(ground)view.installReactions({wpn_melee_g:ground});
    }
   }
-  private createPed(o:{position:{x:number;y:number;z:number};heading:number;source:import('../render/NativeCharacter').CharacterSource;officer:boolean;node?:PathNode;weapon?:Awaited<Catalog['weapon']>;flee?:number;speed?:number;speeds?:{walk:number;run:number;sprint:number};stats?:{attack:number;defend:number;temper?:number;decisionMaker?:number;flags?:number;headingChange?:number;pedType?:string;rich?:boolean};gang?:number;modelRef:number|string;loiter?:boolean;dealer?:boolean;gunAccuracy?:number},deferVoice=false){
+  private createPed(o:{position:{x:number;y:number;z:number};heading:number;source:import('../render/NativeCharacter').CharacterSource;officer:boolean;node?:PathNode;weapon?:Awaited<Catalog['weapon']>;flee?:number;speed?:number;speeds?:{walk:number;run:number;sprint:number};stats?:{attack:number;defend:number;temper?:number;sexiness?:number;decisionMaker?:number;flags?:number;headingChange?:number;pedType?:string;rich?:boolean};gang?:number;modelRef:number|string;loiter?:boolean;dealer?:boolean;gunAccuracy?:number},deferVoice=false){
   const catalog=this.catalog!,body=this.sim.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(o.position.x,o.position.y+.9,o.position.z));this.bodyHandles.add(body.handle);
   const collider=this.sim.world.createCollider(RAPIER.ColliderDesc.capsule(.6,.3).setSolverGroups(PED_SOLVER_GROUPS),body),controller=this.sim.world.createCharacterController(.025);
   controller.enableAutostep(.3,.2,false);controller.enableSnapToGround(.25);
@@ -4709,6 +4712,7 @@ export class WorldPedestrians {
   const p:Pedestrian={areaCode:0,pedType:resolvedPedType,hasNightstick,attractScan:Math.random()*ATTRACTOR_SCAN_SECONDS,copScan:0,criminalsAt:0,wanderDir:Math.floor(Math.random()*8),seed:Math.floor(Math.random()*32768),scratch:0,money:pedMoneyCount(Math.random,!!o.stats?.rich),copWeapon:initialCopWeapon,stick,id:this.nextId++,weapon:o.weapon,gunState:o.weapon?{time:0,rounds:o.weapon.info.clip,reload:0,active:false}:undefined,flash:0,deadTime:0,officer:o.officer,arrest:0,health:100,armour:o.officer?copArmour(String(o.modelRef)):0,actor:{player:{...this.sim.player,tilt:undefined,position:{...o.position},previous:{...o.position},heading:o.heading,health:100,stamina:100,crouched:false,grounded:true,speed:o.speed??0}},body,collider,controller,view,target:o.node,down:0,flee:o.flee??0,impulse:{x:0,z:0},blocked:0,retaliate:0,retaliateCooldown:0,meleeCooldown:0,walkSpeed:o.speeds?.walk??NATIVE_PED_WALK_SPEED,runSpeed:o.speeds?.run??NATIVE_PED_RUN_SPEED,sprintSpeed:o.speeds?.sprint??NATIVE_PED_SPRINT_SPEED,onFire:0,onFireSpeech:0,attackMult:o.stats?.attack??1,decisionMaker:o.stats?.decisionMaker??(o.officer?1:2),statFlags:o.stats?.flags??40,headingChange:o.stats?.headingChange??7.5,defendMult:o.stats?.defend??1,temper:o.stats?.temper??50,gunAccuracy:o.gunAccuracy??profile?.accuracy??60,shootingRate:profile?.rate,stagger:0,bumpCooldown:0,dropped:false,gait:o.speed??0,gang:o.gang,modelRef:o.modelRef,loiter:!!o.loiter,dealer:!!o.dealer,
    // CPed starts with no retention deadline; ManagePed grants one after a near or visible frame.
    neededUntil:0,alpha:0,fadeOut:false,follow:false,foe:undefined,fightStage:0};
+  p.sexiness=o.stats?.sexiness;
   this.attachGuns(p);
   // The model and any held prop can be rendered before the first fade step.
   view.setAlpha(p.alpha/255);
@@ -7448,6 +7452,41 @@ export class WorldPedestrians {
  private wanderSightClear(from:RAPIER.Vector3,to:RAPIER.Vector3,distance:number){
   return !this.sim.world.castRay(new RAPIER.Ray(from,{x:(to.x-from.x)/distance,y:(to.y-from.y)/distance,z:(to.z-from.z)/distance}),
    distance,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,undefined,this.wanderSightObstacle??this.pedRouteObstacle);
+ }
+ /** CSexyPedScanner (Android 0x5ad0a4) checks the 16 cached scanner slots
+  * every 500 ms. A find, even one later rejected by AffectsPed, delays the next scan by 3 s. */
+ private scanForSexyPed(p:Pedestrian,sexiness:number){
+  if(!p.pedScanner||p.health<=0||p.outsideArea)return;
+  const now=this.pedClockMs();
+  if(now<(p.nextSexyPedScanMs??=(now+500)>>>0))return;
+  p.nextSexyPedScanMs=(now+500)>>>0;
+  const seated=p.view.inVehiclePose;
+  if(seated&&!p.mission&&!p.attackWave)return;
+  const {position:q,heading}=p.actor.player,origin=this.nativeOrigin(p);
+  let nearest:Pedestrian|undefined,best=100*100;
+  for(const other of p.pedScanner.entities){
+   if(!other||other==='player'||other.outsideArea||pedTypeName(other)!=='CIVFEMALE'||other.view.inVehiclePose||
+    other.sexiness===undefined||other.sexiness<=sexiness)continue;
+   const target=this.nativeOrigin(other),distance=scannerDistanceSquared(origin,target);
+   if(distance>=best)continue;
+   const t=other.actor.player.position;
+   if((t.x-q.x)*Math.sin(heading)+(t.z-q.z)*Math.cos(heading)<=0)continue;
+   if(!this.wanderSightClear({x:q.x,y:origin.z,z:q.z},{x:t.x,y:target.z,z:t.z},Math.sqrt(distance)))continue;
+   nearest=other;best=distance;
+  }
+  if(!nearest)return;
+  p.nextSexyPedScanMs=(now+3000)>>>0;
+  if(nearest.health<=0||p.look&&p.lookTarget===nearest)return;
+  this.noteEvent(p,EVENT.sexyPed);
+  // IKChainManager_c::CanAcceptLookAt checks visibility and camera range
+  // separately from the event. A scripted look keeps control of the head.
+  if(p.look||p.down>0||!this.onScreen(p))return;
+  const camera=this.lookAtCamera?.();
+  if(camera&&nativeDistanceSquared({x:q.x,y:origin.z,z:q.z},camera)>400)return;
+  const dm=this.scriptDecisionMaker?.(p.decisionMaker)??this.catalog?.decisionMakers?.[p.decisionMaker];
+  if(hasResponseTask(dm,EVENT.sexyPed,this.relationshipTo(p,nearest),seated,TASK.lookAt)){
+   this.startTrackedLook(p,2000,()=>this.people.includes(nearest)?nearest.view.headPosition():undefined,nearest);
+  }
  }
  private holdWanderScan(observer:Pedestrian,ped:Pedestrian){
   // The inherited prostitute scan uses its own virtual GetWanderType when setting the delay.

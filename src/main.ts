@@ -11216,6 +11216,7 @@ async function boot() {
            return pedestrians?.bodyHandles.has(body.handle)?{...lock.position,y:lock.position.y+PED_ORIGIN_HEIGHT}:lock.position;
           };
           pedestrians.playerHasNonMeleeWeapon=()=>{const fire=weapons.inventory.info()?.fire;return fire!==undefined&&fire!=='melee';};
+          pedestrians.lookAtCamera=()=>render.firstPerson==='sniper'?undefined:render.camera.position;
           pedestrians.canSpawn=(point,radius)=>populationOutsideView(render.camera,point,radius);
           pedestrians.ambientCreationBlocked=()=>cutscenes?.state==='loading'||cutscenes?.state==='loaded';
           pedestrians.gangResidencyBlocked=()=>{
