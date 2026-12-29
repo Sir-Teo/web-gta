@@ -297,3 +297,21 @@ test('a second report of the same hit does not refresh an ongoing damage respons
  hit();deliver(1700);
  expect(near.retaliate).toBe(2);
 });
+
+// MANSIO1 +1373/+1407 give MISSION3 a FleeAnyMeans response to both
+// MISSION1 (hate) and MISSION2 (dislike). The second group is not an ally.
+for(const [type,event] of [[24,36],[25,37],[26,0]] as const)test('MANSIO1 civilian sees ped type '+type,()=>{
+ const {crowd,sender,enemy,scan}=scene();
+ sender.scriptPedType=26;enemy.scriptPedType=type;
+ sender.acquaintance.set(3,1<<25);
+ sender.pedScanner.entities=[enemy];
+ const choices=[{task:927,chances:[0,100,0,0],inVehicle:false,onFoot:true}];
+ crowd.scriptDecisionMaker=()=>new Map([[36,choices],[37,choices]]);
+ scan();
+ expect(crowd.isRespondingToEvent(sender,-1)).toBe(!!event);
+ if(event){
+  expect(crowd.isRespondingToEvent(sender,event)).toBe(true);
+  expect(sender).toMatchObject({highestEvent:{type:event},flee:1000,fleePlayer:{safe:60,scream:true}});
+  expect((sender as any).fleePlayer.shooting.source).toBe(enemy);
+ }else expect(sender.flee).toBe(0);
+});

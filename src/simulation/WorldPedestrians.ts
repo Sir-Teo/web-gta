@@ -160,7 +160,8 @@ import type {WorldTrain} from './WorldTrain';
 import type {NativeAnimation} from '../assets/ifp';
 import {pedPlacementGround} from './nativePedPlacement';
 
-type FriendAlert={type:typeof EVENT.acquaintancePedHate|typeof EVENT.gunAimedAt}
+type ThreatEvent=typeof EVENT.acquaintancePedHate|typeof EVENT.acquaintancePedDislike;
+type FriendAlert={type:ThreatEvent|typeof EVENT.gunAimedAt}
  |{type:typeof EVENT.damage;kind:'bullet'|'melee';weapon:number;piece:number};
 type BusEntryPhase='align'|'locked'|'open'|'getIn'|'closeInside';
 type BusEntryClip={key:string;clip:NativeAnimation;group:number};
@@ -1309,30 +1310,34 @@ export class WorldPedestrians {
   if(p.follow||p.flee>0||!allowsScriptThreatScan(p.threatScanner,false,busy))return;
   // A guard on a scripted route can alert nearby friends without abandoning that route.
   if((busy||fighting)&&!p.ranges?.informFriendLimit)return;
-  if(fighting&&p.event?.type!==EVENT.acquaintancePedHate)return;
+  if(fighting&&p.event?.type!==EVENT.acquaintancePedHate&&p.event?.type!==EVENT.acquaintancePedDislike)return;
   p.acquaintanceScan=(p.acquaintanceScan??0)-dt;
   if(p.acquaintanceScan>0)return;
   p.acquaintanceScan=ACQUAINTANCE_SCAN_SECONDS;
-  const hate=(p.acquaintance??this.pedTypeTable(pedTypeName(p))).get(ACQUAINTANCE_HATE);
-  if(!hate)return;
+  const table=p.acquaintance??this.pedTypeTable(pedTypeName(p));
+  const hate=table.get(ACQUAINTANCE_HATE),dislike=table.get(ACQUAINTANCE_DISLIKE);
+  if(!hate&&!dislike)return;
   const state=p.actor.player;
   for(const candidate of p.pedScanner?.entities??[]){
    if(!candidate||candidate===p)continue;
    const foe=candidate==='player'?undefined:candidate;
    const type=foe?nativePedType(pedTypeName(foe)):PED_TYPE_PLAYER1;
-   if(type===undefined||!(hate&(1<<type))||(foe?foe.health:this.sim.player.health)<=0)continue;
+   if(type===undefined||!((hate|dislike)&(1<<type))||(foe?foe.health:this.sim.player.health)<=0)continue;
    if(foe&&(this.sameScriptGroup?.(p,foe)||p.party&&p.party===foe.party))continue;
    const q=foe?foe.actor.player.position:this.sim.player.position;
    if(!this.seesForAcquaintance(p,state.heading,Math.hypot(q.x-state.position.x,q.z-state.position.z),foe))continue;
    const dm=this.threatDecisionMaker(p);
    if(!dm)return;
+   // MANSIO1 assigns separate rows to the two groups its civilians fear.
+   const event=hate&(1<<type)?EVENT.acquaintancePedHate:EVENT.acquaintancePedDislike;
+   if(event===EVENT.acquaintancePedDislike&&!dm.has(event))continue;
    // ComputeResponseTaskOfType selects an eligible requested task before
    // the weighted draw (Android 0x5ae27c). Informing does not replace fighting.
-   const notify=p.ranges?.informFriendLimit&&hasResponseTask(dm,EVENT.acquaintancePedHate,RELATIONSHIP.threat,false,TASK.informRespectedFriends);
+   const notify=p.ranges?.informFriendLimit&&hasResponseTask(dm,event,RELATIONSHIP.threat,false,TASK.informRespectedFriends);
    if(fighting&&!notify)return;
-   if(notify)this.informFriends(p,foe,fighting);
-   this.noteEvent(p,EVENT.acquaintancePedHate);
-   if(!busy&&!fighting)this.respondToThreat(p,foe,dm,RELATIONSHIP.threat);
+   if(notify)this.informFriends(p,foe,fighting,{type:event});
+   this.noteEvent(p,event);
+   if(!busy&&!fighting)this.respondToThreat(p,foe,dm,RELATIONSHIP.threat,event);
    p.acquaintanceScan=ACQUAINTANCE_RAISED_SCAN_SECONDS;
    return;
   }
@@ -1346,11 +1351,15 @@ export class WorldPedestrians {
   if(reason!=='alert'&&!p.ranges?.informFriendLimit&&!(reason==='shot'&&this.friendAlerts?.some(a=>a.recipient===p)))return dm;
   return missionDecisionTemplate('m_norm.ped');
  }
- private respondToThreat(p:Pedestrian,foe:Pedestrian|undefined,dm:DecisionMaker,relation:Relationship){
-  const task=makeDecision(dm,EVENT.acquaintancePedHate,relation,false,()=>this.damageRandom.next()/32768);
-  if(task===TASK.killPedOnFoot||task===TASK.killPedOnFootStealth)this.killPedOnFoot(p,foe,EVENT.acquaintancePedHate);
-  else if(task===TASK.smartFleeEntity||task===TASK.fleeEntity){
-   this.replaceResponse(p,{type:EVENT.acquaintancePedHate,source:foe});
+ private respondToThreat(p:Pedestrian,foe:Pedestrian|undefined,dm:DecisionMaker,relation:Relationship,event:ThreatEvent){
+  const task=makeDecision(dm,event,relation,false,()=>this.damageRandom.next()/32768);
+  if(task===TASK.killPedOnFoot||task===TASK.killPedOnFootStealth)this.killPedOnFoot(p,foe,event);
+  else if(task===TASK.fleeAnyMeans){
+   // Android 0x4f9964 passes the source and enables screaming.
+   this.replaceResponse(p,{type:event,source:foe});
+   this.startFleeShooting(p,foe,true);
+  }else if(task===TASK.smartFleeEntity||task===TASK.fleeEntity){
+   this.replaceResponse(p,{type:event,source:foe});
    this.fleeFromAttacker(p,foe,false);
   }
  }
@@ -1422,10 +1431,10 @@ export class WorldPedestrians {
     this.receiveGunAim(p,this.sim.player.position,true);
     continue;
    }
-   this.noteEvent(p,EVENT.acquaintancePedHate);
+   this.noteEvent(p,alert.type);
    if(p.follow||p.retaliate>0||p.flee>0||this.hasScriptTask(p))continue;
    const dm=this.threatDecisionMaker(p,'alert')??this.catalog?.decisionMakers?.[p.decisionMaker];
-   if(dm&&this.takesPriority(p,EVENT.acquaintancePedHate,foe))this.respondToThreat(p,foe,dm,this.relationshipTo(p,foe));
+   if(dm&&this.takesPriority(p,alert.type,foe))this.respondToThreat(p,foe,dm,this.relationshipTo(p,foe),alert.type);
   }
  }
  /** The observer's native XYZ origin for CPedIntelligence::CanSeeEntityWithLights. */
@@ -1634,8 +1643,8 @@ export class WorldPedestrians {
   else this.startTrackedPlayerFlee(p,60,SMART_FLEE_SECONDS,scream);
  }
  /** The on-foot FleeAnyMeans subtask keeps smart flee active while an arm-aimable gun fires a separate burst. */
- private startFleeShooting(p:Pedestrian,source?:Pedestrian){
-  this.fleeFromAttacker(p,source,false);
+ private startFleeShooting(p:Pedestrian,source?:Pedestrian,scream=false){
+  this.fleeFromAttacker(p,source,scream);
   if(p.fleePlayer)p.fleePlayer.shooting={source,phase:'ready',remaining:0,shotsLeft:0};
  }
  private stepFleeShooting(p:Pedestrian,shooting:FleeShooting,dt:number){
