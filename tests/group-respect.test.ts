@@ -10,6 +10,18 @@ test('total respect combines the native stats, turf share, cash and percentage t
  expect(stats.get(64)).toBe(452.5);
 });
 
+test.each([
+ [380000,0,270,10,2],
+ [940000,68.5,930,59.999996185302734,2],
+])('Android respect at $%i lands on the correct side of the recruitment threshold',(cash,street,muscle,expected,room)=>{
+ const stats=new ScmStats(),crowd=Object.create(WorldPedestrians.prototype) as any;
+ crowd.totalRespect=()=>stats.get(64);crowd.scriptGangLimit=99;crowd.cityUnlocked=()=>0;
+ stats.set(68,street);stats.set(23,muscle);
+ stats.updateRespect(cash,0,0,false);
+ expect(stats.get(64)).toBe(expected);
+ expect(crowd.groupRoom()).toBe(room);
+});
+
 test('total respect floors the mission divisor, caps the cash contribution and honors the cheat toggle',()=>{
  const stats=new ScmStats();
  stats.set(224,3);

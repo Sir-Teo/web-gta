@@ -96,19 +96,22 @@ export class ScmStats {
  private setInt(stat:number,value:number){const b=this.bound.get(stat);if(b)b.set(value);else this.ints[stat-STAT_FIRST_INT]=value;}
  private respectPrevious=RESPECT_UNSEEN;
  private respectThreshold=RESPECT_UNSEEN;
- /** CStats::UpdateRespectStat (PC 0x55BC50): round the native 24-bit arithmetic before comparing whole points. */
+ /** CStats::UpdateRespectStat (Android 0x4be400). Each FMADD rounds once, after
+  * adding the weighted contribution. A single float step can change recruitment. */
  updateRespect(money:number,territory:number,taggedPercent:number,maxRespect:boolean){
   const f=Math.fround;
-  const missionShare=f(f(this.int(STAT_RESPECT_MISSION)*1000)/Math.max(1,this.int(STAT_RESPECT_MISSION_TOTAL)));
+  const missionShare=f(f(f(this.int(STAT_RESPECT_MISSION))*1000)/Math.max(1,f(this.int(STAT_RESPECT_MISSION_TOTAL))));
   const extraTerritory=Math.max(0,f(f(territory)-f(.2)));
-  const street=f(this.float(STAT_RESPECT)*f(.4)),story=f(missionShare*f(.36));
-  const dating=f(this.float(STAT_GIRLFRIEND_RESPECT)*f(.03)),turf=f(f(extraTerritory*1250)*f(.05));
-  const partial=f(f(f(street+story)+dating)+turf);
-  const cashShare=Math.min(1,f(money*f(1e-7)));
-  const cashAndPartial=f(f(f(cashShare*1000)*f(.05))+partial);
-  const muscle=f(this.float(STAT_MUSCLE)*f(.03)),clothes=f(this.float(STAT_CLOTHES_RESPECT)*f(.03));
-  const tags=f((taggedPercent*10)*f(.05));
-  const total=maxRespect?1000:Math.max(0,f(f(f(cashAndPartial+muscle)+clothes)+tags));
+  const turfShare=f(f(extraTerritory*1000)/f(.8));
+  const cashShare=f(Math.min(1,f(f(money)/10_000_000))*1000);
+  let score=f(this.float(STAT_RESPECT)*f(.4));
+  score=f(score+missionShare*f(.36));
+  score=f(score+this.float(STAT_GIRLFRIEND_RESPECT)*f(.03));
+  score=f(score+turfShare*f(.05));
+  score=f(score+cashShare*f(.05));
+  score=f(score+this.float(STAT_MUSCLE)*f(.03));
+  score=f(score+this.float(STAT_CLOTHES_RESPECT)*f(.03));
+  const total=maxRespect?1000:Math.max(0,f(score+f(taggedPercent*10)*f(.05)));
   const previous=this.respectPrevious,threshold=this.respectThreshold;
   if(Math.trunc(previous)===Math.trunc(total))return;
   this.set(STAT_TOTAL_RESPECT,total);
