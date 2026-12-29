@@ -159,7 +159,8 @@ import type {WorldTrain} from './WorldTrain';
 import type {NativeAnimation} from '../assets/ifp';
 import {pedPlacementGround} from './nativePedPlacement';
 
-type FriendAlertType=typeof EVENT.acquaintancePedHate|typeof EVENT.gunAimedAt;
+type FriendAlert={type:typeof EVENT.acquaintancePedHate|typeof EVENT.gunAimedAt}
+ |{type:typeof EVENT.damage;kind:'bullet'|'melee';weapon:number;piece:number};
 type BusEntryPhase='align'|'locked'|'open'|'getIn'|'closeInside';
 type BusEntryClip={key:string;clip:NativeAnimation;group:number};
 type BusEntryClips=Partial<Record<BusEntryPhase,BusEntryClip>>;
@@ -1353,8 +1354,8 @@ export class WorldPedestrians {
  }
  /** CEventEditableResponse::InformRespectedFriends (Android 0x4e40dc).
   * The limit counts successful inserts, not candidates in the 16 scanner slots. */
- private friendAlerts?:{recipient:Pedestrian;foe?:Pedestrian;due:number;type:FriendAlertType}[];
- private informFriends(p:Pedestrian,foe:Pedestrian|undefined,needsNearbyFriend:boolean,event:FriendAlertType=EVENT.acquaintancePedHate){
+ private friendAlerts?:(FriendAlert&{recipient:Pedestrian;foe?:Pedestrian;due:number})[];
+ private informFriends(p:Pedestrian,foe:Pedestrian|undefined,needsNearbyFriend:boolean,event:FriendAlert={type:EVENT.acquaintancePedHate}){
   const {informFriends:radius=0,informFriendLimit:limit=0}=p.ranges??{};
   if(limit<=0||!radius||!p.pedScanner)return;
   const type=pedTypeName(p),cop=nativePedType(type)===6;
@@ -1373,9 +1374,18 @@ export class WorldPedestrians {
    if((to.x-from.x)**2+(to.y-from.y)**2+(to.z-from.z)**2>=radius*radius)continue;
    needsNearbyFriend=false;
    // Android 0x4e4294 compares event types as well as recipients.
-   if(alerts.some(a=>a.recipient===recipient&&a.type===event))continue;
-   alerts.push({recipient,foe,type:event,due:(this.pedClockMs()+300+Math.floor(this.damageRandom.next()*500/32768))>>>0});
+   if(alerts.some(a=>a.recipient===recipient&&a.type===event.type))continue;
+   alerts.push({recipient,foe,...event,due:(this.pedClockMs()+300+Math.floor(this.damageRandom.next()*500/32768))>>>0});
    sent++;
+  }
+ }
+ /** CWeapon::GenerateDamageEvent (Android 0x700038) marks silenced and stealth hits
+  * to skip 1700. Stealth kills here have their own victim task, outside the ordinary hit path. */
+ private informDamage(p:Pedestrian,source:Pedestrian|undefined,kind:'bullet'|'melee',weapon:number,piece:number){
+  if(!p.ranges?.informFriendLimit||weapon===WEAPON.pistolSilenced)return;
+  const dm=this.threatDecisionMaker(p)??this.catalog?.decisionMakers?.[p.decisionMaker];
+  if(hasResponseTask(dm,EVENT.damage,this.relationshipTo(p,source),false,TASK.informRespectedFriends)){
+   this.informFriends(p,source,false,{type:EVENT.damage,kind,weapon,piece});
   }
  }
  /** The copy retains the original target and cannot notify a second wave.
@@ -1385,7 +1395,7 @@ export class WorldPedestrians {
   if(!alerts?.length)return;
   const now=this.pedClockMs();
   for(let i=0;i<alerts.length;){
-   const {recipient:p,foe,due,type}=alerts[i];
+   const alert=alerts[i],{recipient:p,foe,due}=alert;
    if(now<=due){i++;continue;}
    alerts.splice(i,1);
    if(!this.people.includes(p)||p.health<=0||p.outsideArea)continue;
@@ -1393,7 +1403,19 @@ export class WorldPedestrians {
     if(foe===p||!this.people.includes(foe)||foe.health<=0||foe.outsideArea)continue;
     if(this.sameScriptGroup?.(p,foe)||p.party&&p.party===foe.party)continue;
    }else if(this.sim.player.health<=0)continue;
-   if(type===EVENT.gunAimedAt){
+   if(alert.type===EVENT.damage){
+    // CEventDamage::AffectsPed (Android 0x4e6a3c) rechecks the recipient's protections.
+    // An ordinary hit needs no sight of the attacker. Only the original victim took the hit.
+    const {kind,weapon,piece}=alert;
+    if(pedProofedAgainst(p,kind)||bulletProofVestStops(p,weapon,piece))continue;
+    if(foe&&(p.onlyDamagedByPlayer||p.follow&&foe.follow))continue;
+    this.noteEvent(p,EVENT.damage);
+    const dm=this.threatDecisionMaker(p,'alert')??this.catalog?.decisionMakers?.[p.decisionMaker];
+    const task=makeDecision(dm,EVENT.damage,this.relationshipTo(p,foe),false,()=>this.damageRandom.next()/32768);
+    if(task!==TASK.none)this.damageResponse(p,weapon,foe,task);
+    continue;
+   }
+   if(alert.type===EVENT.gunAimedAt){
     // Add the clone at delivery time. Its source is still the player, whose position can change.
     this.receiveGunAim(p,this.sim.player.position,true);
     continue;
@@ -1540,26 +1562,27 @@ export class WorldPedestrians {
   p.retaliate=Math.max(p.retaliate,KILL_PED_ON_FOOT_SECONDS);p.flee=0;p.fleePlayer=undefined;p.turnToFace=undefined;p.foe=source;}
  /** CEventHandler::ComputePersonalityResponseToDamage (0x4BF9B0) for weapon damage from `source` (the player when
   * undefined). Returns false when the decision files are missing. */
- private damageResponse(p:Pedestrian,weapon:number,source?:Pedestrian){
+ private damageResponse(p:Pedestrian,weapon:number,source?:Pedestrian,forwardedTask?:number){
   if(p.health<=0)return true;
   if(p.officer){
    if(source&&!this.activePursuitArrest(p)&&!p.goTo&&!p.arrest){
     // An active KillCriminal task handles damage through MakeAbortable, not its initial decision.
     // Cop.ped row 9 starts that task only for a threat or neutral source.
     const task=p.criminalTarget&&p.criminalTarget.health>0?TASK.killCriminal:
-     this.decide(p,EVENT.damage,this.relationshipTo(p,source));
+     forwardedTask??this.decide(p,EVENT.damage,this.relationshipTo(p,source));
     if(task===undefined||task===TASK.killCriminal)this.respondToCopCriminalTask(p,source,EVENT.damage,weapon);
    }
    return true;
   }
   // ComputeDamageResponse keeps the running CTaskComplexKillPedOnFoot for a repeat of the damage event, and that task
   // never times out: every blow the attacker lands while the ped fights him renews the authored fight window.
-  if(p.event?.type===EVENT.damage&&p.retaliate>0&&p.foe===source){p.retaliate=Math.max(p.retaliate,KILL_PED_ON_FOOT_SECONDS);return true;}
+  // A forwarded report of the same hit skips this renewal (Android 0x4f5fd4).
+  if(forwardedTask===undefined&&p.event?.type===EVENT.damage&&p.retaliate>0&&p.foe===source){p.retaliate=Math.max(p.retaliate,KILL_PED_ON_FOOT_SECONDS);return true;}
   if(!this.takesPriority(p,EVENT.damage,source))return true;
   const relationship=this.relationshipTo(p,source);
   const attackerHoldsGun=source?this.hasActiveNonMeleeWeapon(source):!!this.playerHasNonMeleeWeapon?.();
-  if(this.informPartyEvent(p,EVENT.damage,relationship,source,attackerHoldsGun))return true;
-  const task=this.decide(p,EVENT.damage,relationship);if(task===undefined)return false;
+  if(forwardedTask===undefined&&this.informPartyEvent(p,EVENT.damage,relationship,source,attackerHoldsGun))return true;
+  const task=forwardedTask??this.decide(p,EVENT.damage,relationship);if(task===undefined)return false;
   this.replaceResponse(p,{type:EVENT.damage,source,weapon,playerSource:!source});
   const fleeDamage=()=>{if(p.wantedByPolice&&source&&pedTypeInfo(source).officer)this.startFleeShooting(p,source);else this.fleeFromAttacker(p,source,false);};
   switch(task){
@@ -2136,6 +2159,9 @@ export class WorldPedestrians {
     // FightHitPed passes the attacker's position to the victim's GetLocalDirection (iOS 0x1003ab4cc–0x1003ab50c).
     const from=kind==='melee'&&byPlayer?this.sim.player.position:{x:q.x-direction.x,z:q.z-direction.z};
     const weapon=hit?.weapon??(kind==='melee'?WEAPON.unarmed:kind==='explosion'?WEAPON.explosion:kind==='spray'?WEAPON.spraycan:WEAPON.pistol);
+    if((kind==='bullet'||kind==='melee')&&!hit?.noSource&&(byPlayer||hit?.sourcePed)){
+     this.informDamage(p,byPlayer?undefined:hit?.sourcePed,kind,weapon,piece);
+    }
     recordPedDamage(p,weapon,healthResponse+response.damageArmour,source);
     if(this.keepCPRAfterDamage(p))return {id:p.id,...pedTypeInfo(p)};
     // Retain the existing immediate follow-field response; SCM owns actual script membership.
@@ -5402,6 +5428,7 @@ export class WorldPedestrians {
   const dealt=shooter?this.pedOnPedDamage(victim,shooter,damage,weapon):pedDamageFactor(damage,victim.defendMult);
   const response=spendPedArmourFloat32(dealt,victim.armour,weapon),beforeHealth=Math.fround(victim.health);
   const bodyPiece=piece??this.hitPiece(victim,end),forced=npcFootBulletCritical(victim,weapon,bodyPiece);
+  if(shooter)this.informDamage(victim,shooter,'bullet',weapon,bodyPiece);
   victim.armour=response.armour;victim.health=forced?0:healthAfterFloat32(victim.health,response.damageHealth);
   if(firearmHeadLoss(weapon,bodyPiece,forced))victim.missingBodyPart=2;
   const healthResponse=victim.health===0?beforeHealth:response.damageHealth;
@@ -7621,6 +7648,7 @@ export class WorldPedestrians {
    // CEventDamage::AffectsPed's group gate also applies to fists; unlike DoBulletImpact, equal ped types alone do not reject a blow.
    const sourceType=nativePedType(pedTypeName(p));
    if(sourceType!==0&&sourceType!==1&&(p.follow&&foe.follow||this.sameScriptGroup?.(foe,p)))return;
+   this.informDamage(foe,p,'melee',weapon,PED_PIECE.torso);
    const factor=npcMeleeDamage(damage,weapon,p.attackMult);
    const dealt=pedDamageFactor(factor,foe.defendMult),response=spendPedArmourFloat32(dealt,foe.armour,weapon),before=Math.fround(foe.health);
    foe.armour=response.armour;foe.health=megaPunchBlow(weapon)?0:healthAfterFloat32(before,response.damageHealth);
@@ -8251,7 +8279,7 @@ export class WorldPedestrians {
    // The clone clears the inform flag (Android 0x4e4258). The original can warn
    // friends even when an active response has higher priority.
    if(!forwarded&&p.ranges?.informFriendLimit&&hasResponseTask(dm,EVENT.gunAimedAt,relationship,false,TASK.informRespectedFriends)){
-    this.informFriends(p,undefined,false,EVENT.gunAimedAt);
+    this.informFriends(p,undefined,false,{type:EVENT.gunAimedAt});
    }
    if(!this.takesPriority(p,EVENT.gunAimedAt))return officer;
    const smartFleeing=p.flee>0&&!!p.fleePlayer&&!p.fleePlayer.direct&&(!!p.fleePlayer.tracked||p.event?.type!==EVENT.gunAimedAt);

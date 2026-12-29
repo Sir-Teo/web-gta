@@ -220,3 +220,80 @@ test('clearing the aimed-gun row suppresses the warning as well as the primary r
  expect(sender).toMatchObject({retaliate:0,highestEvent:{type:EVENT.gunAimedAt}});
  expect(near).not.toHaveProperty('highestEvent');
 });
+
+function damageScene(){
+ const {crowd,sender,enemy,friends,deliver}=scene();
+ const [near,relay]=friends;
+ const player={position:{x:0,y:0,z:-60},health:100};
+ const reactions:unknown[]=[];
+ Object.assign(crowd,{sim:{player},damageReaction:()=>({}),applyReaction:(p:unknown)=>{reactions.push(p);return true;}});
+ for(const [handle,p] of [sender,enemy,...friends].entries()){
+  Object.assign(p,{collider:{handle},defendMult:1,decisionMaker:-1});
+  p.acquaintance.setAs(ACQUAINTANCE_HATE,1);
+ }
+ sender.pedScanner.entities=[near];
+ near.pedScanner.entities=[relay];
+ const hit=(weapon=22,sourcePed?:typeof enemy)=>sourcePed
+  ?crowd.applyNpcBullet(sender,5,weapon,{x:1,z:0},sender.actor.player.position,3,sourcePed)
+  :crowd.damageCollider(0,5,{x:1,z:0},'bullet',{weapon,piece:3,byPlayer:true});
+ return {crowd,sender,enemy,near,relay,deliver,hit,reactions};
+}
+
+test('a guard hears about a hit without being hit or needing sight of the shooter',()=>{
+ const {sender,near,relay,deliver,hit,reactions}=damageScene();
+ Object.assign(near,{armour:100});
+ hit();deliver(1300);
+ expect(sender).toMatchObject({health:95,retaliate:10});
+ expect(near.retaliate).toBe(0);
+ deliver(1301);deliver(2300);
+ expect(near).toMatchObject({highestEvent:{type:9},event:{type:9},retaliate:10,health:100,armour:100});
+ expect(near).not.toHaveProperty('lastDamagedBy');
+ expect(near).not.toHaveProperty('lastWeaponDamage');
+ expect(reactions).toEqual([sender]);
+ expect(relay).not.toHaveProperty('highestEvent');
+});
+
+test('a silenced round still hurts the target but cannot notify a friend',()=>{
+ const {sender,near,deliver,hit}=damageScene();
+ hit(23);deliver(2000);
+ expect(sender).toMatchObject({health:95,highestEvent:{type:9}});
+ expect(near).not.toHaveProperty('highestEvent');
+});
+
+test('a damage alert keeps the actual attacker and rechecks the friend’s protections on delivery',()=>{
+ const {crowd,enemy,sender,near,deliver,hit}=damageScene();
+ hit(22,enemy);crowd.people.splice(crowd.people.indexOf(sender),1);
+ deliver(2000);
+ expect((near as any).foe).toBe(enemy);
+ for(const protection of [{bulletProofVest:true},{proofs:{bullet:true}},{onlyDamagedByPlayer:true}]){
+  const s=damageScene();
+  s.hit(22,s.enemy);Object.assign(s.near,protection);s.deliver(2000);
+  expect(s.near).not.toHaveProperty('highestEvent');
+ }
+});
+
+test('an invalidated damage source is never replaced with the player',()=>{
+ const {crowd,enemy,near,deliver,hit}=damageScene();
+ hit(22,enemy);crowd.people.splice(crowd.people.indexOf(enemy),1);
+ deliver(2000);
+ expect(near).not.toHaveProperty('highestEvent');
+});
+
+test('a friend with a cleared damage response records the alert without reacting',()=>{
+ const {crowd,near,hit,deliver}=damageScene();
+ hit();
+ Object.assign(near,{decisionMaker:10});
+ crowd.scriptDecisionMaker=(slot:number)=>slot===10?new Map():undefined;
+ deliver(2000);
+ expect(near).toMatchObject({highestEvent:{type:9},retaliate:0});
+ expect(near).not.toHaveProperty('event');
+});
+
+test('a second report of the same hit does not refresh an ongoing damage response',()=>{
+ const {near,hit,deliver}=damageScene();
+ hit();deliver(1301);
+ expect(near.retaliate).toBeGreaterThan(0);
+ near.retaliate=2;
+ hit();deliver(1700);
+ expect(near.retaliate).toBe(2);
+});
