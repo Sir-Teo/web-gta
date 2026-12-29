@@ -159,6 +159,7 @@ import type {WorldTrain} from './WorldTrain';
 import type {NativeAnimation} from '../assets/ifp';
 import {pedPlacementGround} from './nativePedPlacement';
 
+type FriendAlertType=typeof EVENT.acquaintancePedHate|typeof EVENT.gunAimedAt;
 type BusEntryPhase='align'|'locked'|'open'|'getIn'|'closeInside';
 type BusEntryClip={key:string;clip:NativeAnimation;group:number};
 type BusEntryClips=Partial<Record<BusEntryPhase,BusEntryClip>>;
@@ -1352,8 +1353,8 @@ export class WorldPedestrians {
  }
  /** CEventEditableResponse::InformRespectedFriends (Android 0x4e40dc).
   * The limit counts successful inserts, not candidates in the 16 scanner slots. */
- private friendAlerts?:{recipient:Pedestrian;foe?:Pedestrian;due:number}[];
- private informFriends(p:Pedestrian,foe:Pedestrian|undefined,needsNearbyFriend:boolean){
+ private friendAlerts?:{recipient:Pedestrian;foe?:Pedestrian;due:number;type:FriendAlertType}[];
+ private informFriends(p:Pedestrian,foe:Pedestrian|undefined,needsNearbyFriend:boolean,event:FriendAlertType=EVENT.acquaintancePedHate){
   const {informFriends:radius=0,informFriendLimit:limit=0}=p.ranges??{};
   if(limit<=0||!radius||!p.pedScanner)return;
   const type=pedTypeName(p),cop=nativePedType(type)===6;
@@ -1371,8 +1372,9 @@ export class WorldPedestrians {
    const to=recipient.actor.player.position;
    if((to.x-from.x)**2+(to.y-from.y)**2+(to.z-from.z)**2>=radius*radius)continue;
    needsNearbyFriend=false;
-   if(alerts.some(a=>a.recipient===recipient))continue;
-   alerts.push({recipient,foe,due:(this.pedClockMs()+300+Math.floor(this.damageRandom.next()*500/32768))>>>0});
+   // Android 0x4e4294 compares event types as well as recipients.
+   if(alerts.some(a=>a.recipient===recipient&&a.type===event))continue;
+   alerts.push({recipient,foe,type:event,due:(this.pedClockMs()+300+Math.floor(this.damageRandom.next()*500/32768))>>>0});
    sent++;
   }
  }
@@ -1383,7 +1385,7 @@ export class WorldPedestrians {
   if(!alerts?.length)return;
   const now=this.pedClockMs();
   for(let i=0;i<alerts.length;){
-   const {recipient:p,foe,due}=alerts[i];
+   const {recipient:p,foe,due,type}=alerts[i];
    if(now<=due){i++;continue;}
    alerts.splice(i,1);
    if(!this.people.includes(p)||p.health<=0||p.outsideArea)continue;
@@ -1391,6 +1393,11 @@ export class WorldPedestrians {
     if(foe===p||!this.people.includes(foe)||foe.health<=0||foe.outsideArea)continue;
     if(this.sameScriptGroup?.(p,foe)||p.party&&p.party===foe.party)continue;
    }else if(this.sim.player.health<=0)continue;
+   if(type===EVENT.gunAimedAt){
+    // Add the clone at delivery time. Its source is still the player, whose position can change.
+    this.receiveGunAim(p,this.sim.player.position,true);
+    continue;
+   }
    this.noteEvent(p,EVENT.acquaintancePedHate);
    if(p.follow||p.retaliate>0||p.flee>0||this.hasScriptTask(p))continue;
    const dm=this.threatDecisionMaker(p,'alert')??this.catalog?.decisionMakers?.[p.decisionMaker];
@@ -8226,6 +8233,9 @@ export class WorldPedestrians {
   /** CEventGunAimedAt from the player's lock-on (see ped/nativeGunAimedAt). Returns whether the ped was affected. */
   gunAimedAt(handle:number,aimer:{x:number;y:number;z:number}){
    const p=this.people.find(q=>q.collider.handle===handle);if(!p)return false;
+   return this.receiveGunAim(p,aimer,false);
+  }
+  private receiveGunAim(p:Pedestrian,aimer:NativeV3,forwarded:boolean){
    const state=p.actor.player,forward={x:Math.sin(state.heading),z:Math.cos(state.heading)};
    if(!gunAimedAtAffects({ped:state.position,forward,aimer,alive:p.health>0&&p.down===0&&p.stealth===undefined,reacting:!!p.gunReact,sameGroup:playerGroupMember(this,p),
     // SET_SENSE_RANGE changes seeing as well as hearing; otherwise gang types see farther.
@@ -8235,8 +8245,14 @@ export class WorldPedestrians {
    // AffectsPed: a cop reports CRIME_AIM_GUN and answers from its own decision maker.
    const officer=pedTypeInfo(p).officer;
    if(officer)this.law?.crime(CRIME.aimGun,`ped:${p.id}`);
-   if(!this.takesPriority(p,EVENT.gunAimedAt))return officer;
    const relationship=this.relationshipTo(p);
+   const dm=this.threatDecisionMaker(p,forwarded?'alert':'scan')??this.catalog?.decisionMakers?.[p.decisionMaker];
+   // The clone clears the inform flag (Android 0x4e4258). The original can warn
+   // friends even when an active response has higher priority.
+   if(!forwarded&&p.ranges?.informFriendLimit&&hasResponseTask(dm,EVENT.gunAimedAt,relationship,false,TASK.informRespectedFriends)){
+    this.informFriends(p,undefined,false,EVENT.gunAimedAt);
+   }
+   if(!this.takesPriority(p,EVENT.gunAimedAt))return officer;
    const smartFleeing=p.flee>0&&!!p.fleePlayer&&!p.fleePlayer.direct&&(!!p.fleePlayer.tracked||p.event?.type!==EVENT.gunAimedAt);
    const holdsGun=p.officer?this.hasActiveNonMeleeWeapon(p):this.holdsGun(p);
    const response=gunAimedAtResponse({fleeing:smartFleeing,createdByGame:!p.mission,inVehicle:false,holdsGun,friendly:this.friendlyWithPlayer(p)});
@@ -8247,7 +8263,7 @@ export class WorldPedestrians {
    if(this.informPartyEvent(p,EVENT.gunAimedAt,relationship,undefined,true))return true;
    // Friendly solo gangsters (e.g. Grove Families not in a party) never surrender to CJ either.
    if(p.gang!==undefined&&relationship===RELATIONSHIP.friend)return false;
-   const task=this.decide(p,EVENT.gunAimedAt,relationship);
+   const task=dm?makeDecision(dm,EVENT.gunAimedAt,relationship,false,()=>this.damageRandom.next()/32768):undefined;
    if(officer&&task===undefined)return true;
    // Without the decision files: street peds on the rand_norm and rand_weak makers react, rand_tough peds keep going.
    if(task===undefined?p.decisionMaker!==2&&p.decisionMaker!==4:task!==TASK.reactToGunAimedAt){

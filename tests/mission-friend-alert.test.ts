@@ -170,3 +170,53 @@ test('an unassigned recipient can hear the sender and act without being configur
  expect((guard as any).foe).toBe(enemy);
  expect(guard.retaliate).toBeGreaterThan(0);
 });
+
+function aimScene(){
+ const {crowd,sender,friends,deliver}=scene();
+ const [near,turned,outside,relay]=friends;
+ const player={position:{x:0,y:0,z:6},health:100};
+ Object.assign(crowd,{sim:{player},friendlyWithPlayer:()=>false});
+ for(const [handle,guard] of [sender,...friends].entries()){
+  guard.acquaintance.setAs(ACQUAINTANCE_HATE,1);
+  Object.assign(guard,{collider:{handle},decisionMaker:-1});
+ }
+ sender.pedScanner.entities=[near,turned,outside];
+ near.pedScanner.entities=[relay];
+ return {crowd,sender,near,turned,outside,relay,deliver,aim:()=>crowd.gunAimedAt(0,player.position)};
+}
+
+test('a copied gun aim checks the friend’s own sight at delivery and never relays twice',()=>{
+ const {sender,near,turned,outside,relay,deliver,aim}=aimScene();
+ aim();aim();
+ expect(sender).toMatchObject({event:{type:EVENT.gunAimedAt}});
+ deliver(1300);
+ expect(near.retaliate).toBe(0);
+ turned.actor.player.heading=Math.PI;
+ outside.actor.player.position.x=20;
+ deliver(1301);
+ expect(near).toMatchObject({event:{type:EVENT.gunAimedAt},highestEvent:{type:EVENT.gunAimedAt}});
+ expect(near.retaliate).toBeGreaterThan(0);
+ deliver(2500);
+ for(const p of [turned,outside,relay])expect(p).not.toHaveProperty('highestEvent');
+});
+
+test('a gun aim and an enemy sighting can both reach the same guard, even with a cleared response',()=>{
+ const {crowd,sender,near,deliver,aim}=aimScene();
+ Object.assign(near,{decisionMaker:10});
+ crowd.scriptDecisionMaker=(slot:number)=>slot===10?new Map():undefined;
+ aim();aim();
+ expect(sender.retaliate).toBeGreaterThan(0);
+ crowd.informFriends(sender,undefined,false);
+ expect(crowd.friendAlerts.filter((a:any)=>a.recipient===near)).toHaveLength(2);
+ deliver(1301);
+ expect(near).toMatchObject({retaliate:0,highestEvent:{type:EVENT.gunAimedAt}});
+});
+
+test('clearing the aimed-gun row suppresses the warning as well as the primary response',()=>{
+ const {crowd,sender,near,deliver,aim}=aimScene();
+ const dm=new Map(missionDecisionTemplate('m_norm.ped')!);
+ dm.delete(EVENT.gunAimedAt);crowd.scriptDecisionMaker=()=>dm;
+ aim();deliver(2000);
+ expect(sender).toMatchObject({retaliate:0,highestEvent:{type:EVENT.gunAimedAt}});
+ expect(near).not.toHaveProperty('highestEvent');
+});
