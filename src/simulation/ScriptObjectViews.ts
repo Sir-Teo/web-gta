@@ -863,6 +863,18 @@ export class ScriptObjectViews{
    if(this.world&&col&&(col.spheres.length||col.boxes.length||col.mesh.indices.length)){
     try{
      physical=installNativeCollisionMatrix(this.world,col,NATIVE_AXES);
+     // WATERJUMPX2 and the Vortex hull both have HARD adhesion. The upward
+     // impact caps tangent impulse at 2 per native frame (0x4a3b04, 0x4a20ac).
+     // At a 5 m/s normal hit on the 1900 kg hull (190 native impulse),
+     // .01 approximates that cap. The default .45 pair absorbs the run-up.
+     if(record.model.toLowerCase()==='waterjumpx2'){
+      const elasticity=this.physicsOf?.(object.model)?.elasticity??0;
+      for(let i=0;i<physical.body.numColliders();i++){
+       const c=physical.body.collider(i);
+       c.setFriction(.01);c.setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min);
+       c.setRestitution(elasticity);
+      }
+     }
      physical.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased,true);
      ScriptObjectViews.pose(physical.body,object,true);
      ScriptObjectViews.applyCollision(physical.body,collision,object);
