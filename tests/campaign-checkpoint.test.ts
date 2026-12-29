@@ -1,3 +1,4 @@
+import {BLIP_COORD,BLIP_CONTACT_POINT,BLIP_CAR,BLIP_CHAR,BLIP_OBJECT,BLIP_PICKUP,BLIP_SPOTLIGHT,BLIP_DISPLAY_BOTH} from '../src/engine/ScmRadar';
 import {expect,test} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {ScmVehiclePool} from '../src/simulation/ScmVehiclePool';
@@ -515,5 +516,34 @@ test('legacy saves recover Los Santos riots between RIOT1 and the end of FINALEC
   const {laRiots,...legacy}=captureCampaign(r,100,true)!;
   restoreCampaign(next.r,legacy,200);
   expect(riots).toBe(stage>=1&&stage<=4);
+ }
+});
+
+test('regular saves keep coordinate and contact blips without attaching old targets to a new patient',()=>{
+ const {r}=setup(),radar=r.game.radar,position={x:25,y:32,z:12};
+ const contact=radar.setCoordBlip(BLIP_CONTACT_POINT,position,BLIP_DISPLAY_BOTH);
+ radar.setEntryExit(contact,0);
+ const coord=radar.setCoordBlip(BLIP_COORD,position,BLIP_DISPLAY_BOTH);
+ const targets=[BLIP_CHAR,BLIP_CAR,BLIP_OBJECT,BLIP_PICKUP,BLIP_SPOTLIGHT].map(type=>
+  radar.setEntityBlip(type,1056,BLIP_DISPLAY_BOTH));
+ const old=targets[0],original=structuredClone(radar.traces);
+ const data=captureCampaign(r,1000,false)!;
+ expect(radar.traces).toEqual(original);
+ for(const handle of targets)expect(data.radar[radar.index(handle)]).toEqual({...original[radar.index(handle)],tracking:false});
+ for(const legacy of [false,true]){
+  const saved=structuredClone(data);
+  if(legacy)saved.radar=structuredClone(original);
+  const next=setup().r;
+  restoreCampaign(next,saved,2000);
+  if(legacy)expect(saved.radar).toEqual(original);
+  const restored=next.game.radar;
+  expect(restored.tracked).toBe(2);
+  for(const handle of [coord,contact])expect(restored.traces[restored.index(handle)]).toEqual(original[radar.index(handle)]);
+  const patient=restored.setEntityBlip(BLIP_CHAR,1056,BLIP_DISPLAY_BOTH);
+  expect(patient).toBe(old+0x10000);
+  restored.clearBlip(old);
+  expect(restored.index(patient)).toBe(radar.index(old));
+  restored.clearBlip(patient);
+  expect(restored.traces.some(t=>t.tracking&&t.type===BLIP_CHAR&&t.entityHandle===1056)).toBe(false);
  }
 });

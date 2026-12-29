@@ -5,6 +5,7 @@ import {captureVehicles,prepareVehicles} from './campaignVehicles';
 import type {ScmVehiclePool} from './ScmVehiclePool';
 import {STAT_CITY_UNLOCKED} from '../engine/ScmGameState';
 import type {ScmRuntime} from '../engine/ScmRuntime';
+import {BLIP_COORD,BLIP_CONTACT_POINT} from '../engine/ScmRadar';
 import {MAX_SCRIPT_OBJECTS} from '../engine/ScmObjects';
 import {NUM_SCRIPT_BRAINS} from '../engine/ScmScriptBrains';
 import {ZONE_GANG_COUNT} from '../engine/ScmZones';
@@ -174,10 +175,19 @@ function validate(runtime:ScmRuntime,data:CampaignCheckpoint,restoring:boolean,e
  const restoreParked=data.parked===undefined?undefined:prepareParkedCars(data.parked);
  return {globals,locals,restoreEntrances,restoreObjects,restoreVehicles,restoreParked};
 }
+// CRadar::Save (Android 0x56ceb8–cef0) clears only the tracking bit
+// of non-coordinate and non-contact traces on a regular save. Retain
+// counters so a stale handle cannot clear a newly allocated blip.
+// Both callers operate on a clone, including when loading older slots.
+function prepareCampaignRadar(data:CampaignCheckpoint){
+ for(const t of data.radar)if(t.type!==BLIP_COORD&&t.type!==BLIP_CONTACT_POINT)t.tracking=false;
+}
+
 export function captureCampaign(runtime:ScmRuntime,now:number,scripted:boolean,gangWars=false,nextAttackMs?:number,entryExits?:EntryExitManager,vehicles?:ScmVehiclePool<unknown>,passedMinutes=0,driver?:Driver){
  if(!runtime.scriptArchive||runtime.game.alreadyRunningAMissionScript||runtime.missionRunning||(!scripted&&runtime.playerOnAMission()))return;
  const data=structuredClone(snapshot(runtime,now,gangWars,nextAttackMs,entryExits,vehicles,passedMinutes,driver));
  validate(runtime,data,false,entryExits,vehicles);
+ prepareCampaignRadar(data);
  return data;
 }
 export function restoreCampaign(runtime:ScmRuntime,saved:CampaignCheckpoint,now:number,entryExits?:EntryExitManager,vehicles?:ScmVehiclePool<unknown>){
@@ -254,6 +264,7 @@ export function restoreCampaign(runtime:ScmRuntime,saved:CampaignCheckpoint,now:
   g.setInt32(IMPORT_CAR,-1,true);
  }
  game.pickups.restoreCheckpoint(data.pickups);
+ prepareCampaignRadar(data);
  game.radar.traces.splice(0,Infinity,...data.radar);
  data.zones.forEach(({gangStrength,dealerStrength,popType,radarMode,noCops,races,colour},i)=>{
   Object.assign(game.zones.all[i],{gangStrength,dealerStrength,popType,radarMode,noCops,races,colour});
