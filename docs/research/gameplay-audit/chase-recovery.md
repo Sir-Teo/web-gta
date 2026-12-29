@@ -34,6 +34,8 @@ The [seat release](../../../src/main.ts#L2721) also enabled the player capsule a
 
 ## Health after Load Game
 
+The table records the earlier desktop-based behavior. The [Android health comparison](../TRAINING_STAT_PERSISTENCE.md#player-health-in-android-211311) supersedes its 176-point limit and 200-point save clamp. The current house-disc and slot 4 tests expect 220 at full training.
+
 The [save routine](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/GenericGameStorage.cpp#L172-L186) fills health to the player's maximum up to 200. Browser slots carry training stats, so the health limit becomes reliable only after startup binds those stats. The [checkpoint handoff](../../../src/main.ts#L6899) now applies the same health rule as saving. It leaves time and other save effects alone. No save conversion is needed.
 
 | Check | Before | After |

@@ -3,7 +3,9 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import {readFileSync} from 'node:fs';
 import {Progression} from '../src/simulation/Progression';
 import {Simulation} from '../src/simulation/Simulation';
-import {ScmStats} from '../src/engine/ScmGameState';
+import {ScmGameState,ScmStats} from '../src/engine/ScmGameState';
+import {androidPlayerMaxHealth} from '../src/engine/ScmPlayerInfo';
+import {checkpointHealth} from '../src/simulation/nativeSaveEffects';
 import {WeaponInventory} from '../src/weapons/Inventory';
 import {NativeBodyExercise,applyBodyExercise} from '../src/simulation/nativeBodyExercise';
 import {readActionReactionStats} from '../src/simulation/nativeStatReactions';
@@ -44,4 +46,23 @@ for(const maxHealth of [undefined,null,'789',1e100])test(`missing/invalid health
 test('fresh New Game and older saves retain the native initial health stat',()=>{
  const f=fixture({maxHealth:900});try{const {progression,stats}=f.load(true);progression.bindBodyStats(stats);expect(stats.get(24)).toBe(569);}finally{f.sim.dispose();}
  const old=fixture({stamina:350});try{const {progression,stats}=old.load();progression.bindBodyStats(stats);expect(stats.get(24)).toBe(569);}finally{old.sim.dispose();}
+});
+
+test('Android creation retains fractional health while player info truncates and saturates the cap',()=>{
+ const info=new ScmGameState().playerInfo;
+ expect(info.maxHealth).toBe(100);
+ expect(androidPlayerMaxHealth(569)).toBe(125.18000030517578);
+ for(const [raw,cap] of [[569,125],[589,129],[750,165],[1000,220],[1500,255],[-1,0],[577.272705078125,127]]){
+  info.updateMaxHealth(raw);
+  expect(info.maxHealth).toBe(cap);
+ }
+});
+
+test.each([[undefined,125],[750,165],[1000,220]])('a manual slot with raw health %s restores its earned cap', (raw,expected)=>{
+ const f=fixture({maxHealth:raw});
+ try{
+  const {progression,stats}=f.load(),info=new ScmGameState().playerInfo;
+  progression.bindBodyStats(stats);info.updateMaxHealth(stats.get(24));
+  expect(checkpointHealth(info.maxHealth)).toBe(expected);
+ }finally{f.sim.dispose();}
 });

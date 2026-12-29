@@ -6,6 +6,17 @@ import {requireAsset} from '../assets/binary';
  * script reaches are kept; the ped those fields belong to is a host's. */
 /** eControlledCrane. */
 export const CRANE_NONE=0,CRANE_MAGNO=1,CRANE_WRECKING_BALL=2,CRANE_LAS_VEGAS=3,CRANE_QUARRY=4;
+/** Android CStats::GetFatAndMuscleModifier 9 and 10 (0x4bfc70, 0x4bffec).
+ * CPlayerPed's constructor stores the float in both health fields (0x5b5658). */
+export const ANDROID_HEALTH_SCALE=220;
+export function androidPlayerMaxHealth(stat:number){
+ return Math.fround(Math.fround(Math.fround(stat)/1000)*ANDROID_HEALTH_SCALE);
+}
+/** CPlayerInfo::Process (0x4ad6c8–f0) converts the ped's float to an unsigned
+ * integer and limits it to the max health byte. The current health stays unchanged. */
+export function playerHealthByte(value:number){
+ return Math.max(0,Math.min(255,Math.trunc(value)));
+}
 export class ScmPlayerInfo {
  /** m_bDoesNotGetTired, m_bFastReload and m_bFireProof, all off after a clear. */
  doesNotGetTired=false;fastReload=false;fireProof=false;
@@ -39,10 +50,8 @@ export class ScmPlayerInfo {
  readonly lastBuildingModelsShot=new Int32Array([-1,-1]);
  /** CCutsceneMgr::ms_cutsceneProcessing, which the cutscene-safe command sets. */
  cutsceneProcessing=false;
- /** CPlayerInfo::Process takes modifier 9 and truncates it to m_nMaxHealth (iOS 0x100253d70).
-  * The stat fraction uses the PC health ceiling of 176. */
  updateMaxHealth(stat:number){
-  this.maxHealth=Math.fround(Math.fround(stat/1000)*176)&0xff;
+  this.maxHealth=playerHealthByte(androidPlayerMaxHealth(stat));
  }
  /** INCREASE_PLAYER_MAX_HEALTH: the maximum goes up by the amount and the ped is filled to it. The command
   * takes a byte, so the field wraps as the byte it is. */

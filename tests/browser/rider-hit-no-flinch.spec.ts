@@ -13,10 +13,11 @@ test('a shot rider plays no on-foot reaction',async({page})=>{
  await page.keyboard.press('KeyF');
  await expect.poll(()=>page.evaluate(()=>!!(window as any).__game.fleet().occupiedBike),{timeout:60000}).toBe(true);
  await page.waitForTimeout(500);
+ const initialHealth=await page.evaluate(()=>(window as any).__game.sim.player.health);
  const seen=await page.evaluate(()=>new Promise<{reactions:string[];knockdown:number;health:number;riding:boolean}>(resolve=>{const g=(window as any).__game,s=g.sim,p=s.player.position,h=s.player.heading,out:string[]=[];
   s.damagePlayer(10,true,{weapon:22,from:{x:p.x+Math.sin(h)*5,z:p.z+Math.cos(h)*5}});let knock=0;
   const t=performance.now(),f=()=>{out.push(g.state().nativeCharacter?.reaction??'');knock=Math.max(knock,s.knockdown);if(performance.now()-t<2500)requestAnimationFrame(f);else resolve({reactions:out,knockdown:knock,health:s.player.health,riding:!!g.fleet().occupiedBike});};requestAnimationFrame(f);}));
- expect(seen.health).toBeLessThan(100);
+ expect(seen.health).toBeLessThan(initialHealth);
  expect(seen.riding).toBe(true);
  expect(seen.reactions.some(r=>/^(hit_|shot_|ko_|kd_)/.test(r))).toBe(false);
  expect(seen.knockdown).toBe(0);

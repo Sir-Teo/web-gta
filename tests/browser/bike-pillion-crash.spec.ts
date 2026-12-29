@@ -48,10 +48,11 @@ test('a hard motorcycle crash throws the scripted pillion clear and he can reboa
    smokeHit:w.pedLastWeaponDamage(smoke),smokeSource:w.pedLastDamagedBy(smoke)?.vehicle,
    weapon:p?w.pedActiveWeapon(smoke).type:null,x:ride.body.translation().x,speed:Math.abs(ride.body.linvel().x)};
  },{bike,smoke});
+ const initialHealth=(await read()).playerHp;
  await crash();
  await expect.poll(async()=>{const s=await read();return s.x>start.x+3&&s.speed<2;}).toBe(true);
  const protectedPair=await read();
- expect(protectedPair).toMatchObject({player:bike,smoke:bike,health:135,armour:25,playerHp:100,playerArmour:35});
+ expect(protectedPair).toMatchObject({player:bike,smoke:bike,health:135,armour:25,playerHp:initialHealth,playerArmour:35});
  expect(protectedPair.smokeHit).not.toBe(54);
  expect(protectedPair.playerHit).not.toBe(54);
 
@@ -63,10 +64,10 @@ test('a hard motorcycle crash throws the scripted pillion clear and he can reboa
  expect(thrown.down).toBeGreaterThan(0);
  expect(thrown).toMatchObject({playerArmour:35,playerSource:bike,smokeSource:bike,playerHit:54,smokeHit:54});
  expect(thrown.health).toBeLessThan(135);
- expect(thrown.playerHp).toBeLessThan(100);
+ expect(thrown.playerHp).toBeLessThan(initialHealth);
  // Both seats receive the same knock-off event score, then each rider's
  // own defence stat scales it. FALL bypasses the armour on both riders.
- expect((135-thrown.health)/thrown.defend).toBeCloseTo((100-thrown.playerHp)/.33,3);
+ expect((135-thrown.health)/thrown.defend).toBeCloseTo((initialHealth-thrown.playerHp)/.33,3);
  expect(thrown.clip).toMatch(/^(ko_skid_back|ko_skid_front|kd_left|kd_right)$/);
 
  await page.evaluate(bike=>{

@@ -285,3 +285,17 @@ test('stale or rejected mission writes leave both records usable and an invalid 
   }
  }finally{sim.dispose();}
 });
+
+test.each([63.5,176,219.75])('pause preserves current health %s independently of a trained maximum',health=>{
+ const {r,storage,sim,p,checkpoint}=setup();
+ try{
+  p.bindBodyStats(r.game.stats);r.game.stats.set(24,1000);
+  expect(p.saveQuickResume(checkpoint,{...quick,health})).toBe(true);
+  const loaded=new Progression(new WeaponInventory(),sim,storage,false,true,'resume');
+  const {runtime}=ScmRuntime.load(file);
+  loaded.bindBodyStats(runtime.game.stats);
+  runtime.game.playerInfo.updateMaxHealth(runtime.game.stats.get(24));
+  expect(runtime.game.playerInfo.maxHealth).toBe(220);
+  expect(loaded.resumed?.health).toBe(health);
+ }finally{sim.dispose();}
+});

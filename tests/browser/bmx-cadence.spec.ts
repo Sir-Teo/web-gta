@@ -112,8 +112,8 @@ for(const hz of [20,30,60,120])test('opening BMX accelerates and brakes at '+hz+
  expect(correction.steer).toBeCloseTo(remaining-(1-(5/6)**3)*(5/6)**2,6);
  expect(turn.tick).toBe(126);
  expect(turn.steer).toBeCloseTo((1/6)*(5/6)**5,6);
- expect(fast).toMatchObject({tick:90,frame:45,ms:1500,occupied:true,health:100});
- expect(braking).toMatchObject({tick:120,frame:60,ms:2000,occupied:true,health:100});
+ expect(fast).toMatchObject({tick:90,frame:45,ms:1500,occupied:true,health:125});
+ expect(braking).toMatchObject({tick:120,frame:60,ms:2000,occupied:true,health:125});
  for(const sample of [fast,braking])expect(Math.abs(sample.ped-sample.ms)).toBeLessThan(2);
  // Allow for the small roll while the bike settles on the alley slope.
  expect(Math.abs(fast.travel-14.36)).toBeLessThan(.5);

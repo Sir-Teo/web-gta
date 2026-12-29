@@ -53,6 +53,7 @@ import {NativeDrivingTraining,nativeCarAirControlModifier} from './simulation/na
 import {NativeCyclingTraining} from './simulation/nativeCyclingTraining';
 import {NativeMotorbikeTraining,motorbikeTrainingMoving} from './simulation/nativeMotorbikeTraining';
 import {bikeContactPointCount,touchBikeBurnout} from './simulation/nativeBikeControls';
+import {androidPlayerMaxHealth} from './engine/ScmPlayerInfo';
 import {STAT_CALORIES,STAT_CITY_UNLOCKED,STAT_FIRES_STARTED,STAT_PHOTOGRAPHS_TAKEN,STAT_COST_OF_PROPERTY_DAMAGED,STAT_KILLS_SINCE_LAST_CHECKPOINT,STAT_MONEY_SPENT_ON_PROPERTY,STAT_MAX_HEALTH,STAT_PEOPLE_YOUVE_WASTED,STAT_PROGRESS_MADE,STAT_TOTAL_RESPECT,ScmStats} from './engine/ScmGameState';
 import {NativeShinyTexts} from './render/NativeShinyTexts';
 import {pedSignalQuad,type ShinyQuad} from './world/nativeShinyTexts';
@@ -9698,7 +9699,7 @@ async function boot() {
     hud.audioStatus(sound.status());
     const hudGame=mission?.runtime.game,flashOff=hudFlashOff(hudGame?.hudItemToFlash,gameFrameCounter);
     hud.update(sim,{
-      maxHealth:hudGame?.playerInfo.maxHealth??100,maxArmour:hudGame?.playerInfo.maxArmour??100,
+      healthStat:hudGame?.stats.get(STAT_MAX_HEALTH)??569,maxHealth:hudGame?.playerInfo.maxHealth??100,maxArmour:hudGame?.playerInfo.maxArmour??100,
       flashOff,frame:gameFrameCounter,
     });
     // CGarages::PrintMessages, drawn by CHud::Draw each frame while its time runs.
@@ -12827,7 +12828,12 @@ async function boot() {
                  startExtraColour:(colour,fade)=>localLighting.startExtraColour(colour,fade),stopExtraColour:fade=>localLighting.stopExtraColour(fade),
                  // The browser has already placed the player by the time the script runs, from its own start,
                  // a restart point or a save, so the script's creation point is recorded rather than applied.
-                 playerCreatedAt:()=>{if(pedestrians)pedestrians.playerSenseRange=MISSION_SENSE_RANGE;},
+                 playerCreatedAt:()=>{
+                  // CPlayerPed's constructor keeps the full float. CPlayerInfo
+                  // truncates its own cap on the next process tick.
+                  if(mission)sim.player.health=androidPlayerMaxHealth(mission.runtime.game.stats.get(STAT_MAX_HEALTH));
+                  if(pedestrians)pedestrians.playerSenseRange=MISSION_SENSE_RANGE;
+                 },
                  explodeRemoteVehicle:vehicle=>{
                   const v=vehicle as import('./simulation/WorldCar').WorldCar|import('./simulation/WorldPlane').WorldPlane;
                   if(isScriptCar(v)){v.explosionByPlayer=true;v.blowUp();}

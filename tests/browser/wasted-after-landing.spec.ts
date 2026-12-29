@@ -43,7 +43,7 @@ for(const {unlocked,hospital} of [
  await expect(page.locator('.white-middle-message')).toHaveText('wasted',{timeout:15000});
  await expect.poll(()=>page.evaluate(([x,z])=>{
   const s=(window as any).__game.state(),p=s.player.position;
-  return s.player.health===100&&s.player.grounded&&!s.terrainHold&&Math.hypot(p.x-x,p.z-z)<2;
+  return s.player.health===125&&s.player.grounded&&!s.terrainHold&&Math.hypot(p.x-x,p.z-z)<2;
  },hospital),{timeout:60000}).toBe(true);
  expect(errors).toEqual([]);
 });

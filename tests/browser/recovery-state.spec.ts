@@ -90,7 +90,7 @@ test('a living reset does not count toward the seventh death and the next hospit
  expect(stats).toEqual([569,569,569,569,569,569,579]);
  await page.waitForFunction(()=>{
   const g=(window as any).__game;
-  return g.sim.player.grounded&&g.missionForProfiling().runtime.game.playerInfo.maxHealth===101;
+  return g.sim.player.grounded&&g.missionForProfiling().runtime.game.playerInfo.maxHealth===127;
  });
  await page.evaluate(()=>{
   const g=(window as any).__game,m=g.missionForProfiling();
@@ -104,7 +104,7 @@ test('a living reset does not count toward the seventh death and the next hospit
  expect(await page.evaluate(()=>{
   const g=(window as any).__game,b=g.missionForProfiling().runtime.game;
   return [g.sim.player.health,b.playerInfo.maxHealth,b.stats.get(24),b.stats.get(135)];
- })).toEqual([101,101,579,1]);
+ })).toEqual([127,127,579,1]);
 });
 
 for(const exiting of [false,true]){

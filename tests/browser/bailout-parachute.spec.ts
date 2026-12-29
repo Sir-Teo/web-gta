@@ -54,7 +54,8 @@ async function bailAndLand(page:import('@playwright/test').Page,touch:boolean){
    reaction:game.render().nativeCharacter?.reactionName??null,grounded:player.grounded,health:player.health,
    knockdown:game.sim.knockdown};
  });
- expect(await read()).toMatchObject({vehicle:handle,hasChute:false});
+ const airborne=await read();
+ expect(airborne).toMatchObject({vehicle:handle,hasChute:false});
  if(touch)await page.getByRole('button',{name:'Exit',exact:true}).tap();
  else await page.keyboard.press('KeyF');
  await expect.poll(read,{timeout:5000}).toMatchObject({vehicle:null,weapon:46,hasChute:true,grounded:false,knockdown:0});
@@ -71,7 +72,7 @@ async function bailAndLand(page:import('@playwright/test').Page,touch:boolean){
  }finally{
   if(!touch)await page.keyboard.up('ControlLeft');
  }
- await expect.poll(read,{timeout:40000}).toMatchObject({grounded:true,hasChute:false,health:100,knockdown:0});
+ await expect.poll(read,{timeout:40000}).toMatchObject({grounded:true,hasChute:false,health:airborne.health,knockdown:0});
  expect(errors).toEqual([]);
 }
 

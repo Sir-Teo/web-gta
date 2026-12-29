@@ -48,9 +48,7 @@ The captured body routine can raise raw stat 24 from its native initial 569
 to 589. This value now follows the same deferred ownership as fat and muscle:
 valid loaded values survive MAIN's temporary store, missing/invalid fields
 adopt completed setup, and early saves retain only established fields.
-Direct script changes and exercise writes share the binding. Restoration
-does not heal, emit gain notifications or change CPlayerInfo's separate
-maximum-health field. Native health-cap propagation remains separate work.
+Direct script changes and exercise writes share the binding. Binding the stat does not heal or emit gain notifications. The next player update reads it to calculate the health cap.
 
 Ten new checks cover captured exercise gains across a save/new store,
 float32 precision and uncapped script values, early saves, temporary setup
@@ -60,8 +58,7 @@ save/exercise/progression checks pass.
 
 The real-key exercise browser check also reloads after its running,
 sprinting and underwater awards. Ordinary pagehide writes fat 0, muscle 55
-and raw maximum health 589; a fresh MAIN/world restores all three. The
-separate CPlayerInfo maximum remains 100. The same run verifies the native
+and raw maximum health 589; a fresh MAIN/world restores all three. The original run predated the mobile health conversion below. The same run verifies the native
 exercise profiles and idle pause behavior without page errors. Distant
 water transfer emits terrain-support warnings.
 The existing stamina/lung/body-save regression also passes, including a
@@ -138,3 +135,14 @@ build and production smoke pass. The production check returns from an older
 version-1 save and verifies movement, car entry, map/waypoint, pause/resume,
 takeoff and landing gear with no page errors or failed requests
 (`artifacts/body-stats-save-production.log`).
+
+
+## Player health in Android 2.11.311
+
+The supplied arm64 build initializes stat 24 to 569 at `0x4ba6a0`. Modifier 9 at `0x4bfc70` divides the stat by 1000 and multiplies by 220, rounding both operations to single precision. The player constructor stores the float in both health fields at `0x5b5658`. The player info update at `0x4ad6c8` truncates the cap to an unsigned byte, saturating at 255. Normal training ranges from a cap of 125 at the start to 220 at stat 1000. Stat 589 gives 129.
+
+Heart pickups and meals credit whole health points toward the same counter. Passing the threshold increases the stat without refilling the newly added capacity. [Heart pickup coverage](../../tests/browser/health-hearts.spec.ts) checks both sides of the threshold.
+
+A [manual save](../../src/simulation/nativeSaveEffects.ts) refills health from that byte at `0x606a28`. Loading an older manual slot computes the refill from its training stat. The pause path at `0x368d84` preserves current health, including fractional values. Neither path needs a new save format.
+
+The [mobile bars](../../src/ui/nativeHudBars.ts) scale their widths with stat 24 divided by 1000 and armour capacity divided by 150 (`0x350c94` and `0x350e70`). The browser uses a 250-pixel logical widget to keep the starting health width at 78 pixels. Current points determine the fill within each bar. The [touch test](../../tests/browser/mobile-life-bars.spec.ts) checks the two widths and verifies that 110 of 220 points fills half the bar.

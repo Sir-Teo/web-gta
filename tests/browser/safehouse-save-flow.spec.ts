@@ -764,7 +764,7 @@ test('walking into the original house save disc applies save effects and reloads
   await page.waitForFunction(()=>{const g=(window as any).__game,s=g.state(),saved=JSON.parse(localStorage.getItem('web-gta.progress.v1')??'null');return g.missionForProfiling().playerControl&&s.player.grounded&&s.fadeAlpha===0&&saved?.savedLocation?.area===3;},undefined,{timeout:15000});
   const saved=await page.evaluate(()=>{const g=(window as any).__game,s=g.state();return {passes:(window as any).__safehouseSave.passes,save:JSON.parse(localStorage.getItem('web-gta.progress.v1')??'null'),position:{...g.sim.player.position},health:g.sim.player.health,stamina:g.sim.player.stamina,capacity:g.sim.playerSprintCapacity(),grounded:g.sim.player.grounded,stack:s.entryExits.stack,area:s.lighting.area};});
   rows.push({mode:'saved',...saved});expect(saved.passes).toHaveLength(1);expect(saved.passes[0].minutes).toBe(360);expect(saved.passes[0].after).toBe((Math.floor(saved.passes[0].before)+360)%1440);
-  expect(saved.health).toBe(176);expect(saved.stamina).toBe(saved.capacity);expect(saved.area).toBe(3);expect(saved.stack).toEqual(['CARLS']);expect(saved.grounded).toBe(true);
+  expect(saved.health).toBe(220);expect(saved.stamina).toBe(saved.capacity);expect(saved.area).toBe(3);expect(saved.stack).toEqual(['CARLS']);expect(saved.grounded).toBe(true);
   const location=saved.save.savedLocation;expect([location.x,location.y,location.z]).toEqual(point.respawn);expect(location.area).toBe(3);expect(location.enexStack).toHaveLength(1);
   expect(saved.save.cityUnlocked).toBe(1);
   expect(Math.hypot(saved.position.x-point.respawn[0],saved.position.z+point.respawn[1])).toBeLessThan(.75);
@@ -782,7 +782,7 @@ test('walking into the original house save disc applies save effects and reloads
    health:g.sim.player.health,maxHealth:g.missionForProfiling().runtime.game.playerInfo.maxHealth,armour:g.sim.player.armour,cityUnlocked:stats.get(181),kills:stats.get(121),pendingKills:stats.get(176),careerKills:stats.get(177),criminal:stats.pedsKilledOfThisType[20]};
  });
  rows.push({mode:'restored',...restored});expect(restored.stack).toEqual(['CARLS']);expect(Math.hypot(restored.position.x-point.respawn[0],restored.position.z+point.respawn[1])).toBeLessThan(1);
- expect(restored).toMatchObject({health:176,maxHealth:176,armour:37});
+ expect(restored).toMatchObject({health:220,maxHealth:220,armour:37});
  expect(restored).toMatchObject({kills:6,pendingKills:0,careerKills:6,criminal:2});
  writeFileSync('artifacts/safehouse-save-flow.json',JSON.stringify({rows,errors},null,2));expect(errors).toEqual([]);
 });
@@ -931,7 +931,7 @@ test('DESERT4 opens the Verdant Meadows offer and ownership survives through the
  await inSafehouse();
  const saved=await page.evaluate(()=>({health:(window as any).__game.sim.player.health,
   location:JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation}));
- expect(saved.health).toBe(100);
+ expect(saved.health).toBe(125);
  expect(saved.location).toMatchObject({area:10,enexStack:[expect.any(Number)]});
  expect([saved.location.x,saved.location.y,saved.location.z]).toEqual(point.respawn);
 
@@ -1034,7 +1034,7 @@ test('a rejected checkpoint preserves the player state and can be retried from t
   return {health:g.sim.player.health,attempts:t.attempts,minutes:t.minutes,checkpoint:JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation,
    pendingKills:stats.get(176),careerKills:stats.get(177)};});
  expect(await readDate()).toEqual([30,2,4,5]);
- expect(saved).toMatchObject({health:100,attempts:2,minutes:[360],checkpoint:{timeMinutes:885,calendar:{days:30,month:2},area:3,enexStack:[expect.any(Number)]},pendingKills:0,careerKills:6});
+ expect(saved).toMatchObject({health:125,attempts:2,minutes:[360],checkpoint:{timeMinutes:885,calendar:{days:30,month:2},area:3,enexStack:[expect.any(Number)]},pendingKills:0,careerKills:6});
 });
 
 test('safehouse reload keeps the outfit and receipt when shopping.dat arrives late',async({page})=>{

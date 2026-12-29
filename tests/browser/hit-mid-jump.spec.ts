@@ -9,6 +9,7 @@ test('a knockdown blow mid-jump hurts CJ without flooring him',async({page})=>{
  await expect.poll(async()=>(await state()).grounded,{timeout:60000}).toBe(true);
  // Keep this check about health even if a saved game or a script had given CJ armour.
  await page.evaluate(()=>{(window as any).__game.sim.player.armour=0;});
+ const initialHealth=(await state()).health;
  // The blow lands while the jump's task runs (a press a slow frame misses is pressed again).
  let hit=false;
  for(let i=0;i<20&&!hit;i++){
@@ -18,6 +19,6 @@ test('a knockdown blow mid-jump hurts CJ without flooring him',async({page})=>{
  expect(hit).toBe(true);
  await page.waitForTimeout(300);
  const after=await state();
- expect(after.health).toBeLessThan(100);expect(after.knockdown).toBe(0);expect(after.reaction??null).toBeNull();
+ expect(after.health).toBeLessThan(initialHealth);expect(after.knockdown).toBe(0);expect(after.reaction??null).toBeNull();
  expect(errors).toEqual([]);
 });

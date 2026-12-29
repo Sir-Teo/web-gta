@@ -58,8 +58,7 @@ selects muscle loss. Hidden feedback does not freeze that state change.
 An independent counter adds unweighted native milliseconds. Above AR 45 ×
 1,000 (600,000), stat 24 gains AR 11 (20), capped at 1,000, and the counter
 resets. This is the raw maximum-health stat (initially 569), not a claim that
-the player health cap increases by 20. Player-cap propagation and native
-stat-condition-check side effects remain separate work. Raw stat 24 now also
+the player health cap increases by 20. The [mobile cap calculation](TRAINING_STAT_PERSISTENCE.md#player-health-in-android-211311) makes that increase worth four points at the initial stat. Raw stat 24 now also
 uses the [saved training-stat binding](TRAINING_STAT_PERSISTENCE.md).
 
 ## Integration and checks

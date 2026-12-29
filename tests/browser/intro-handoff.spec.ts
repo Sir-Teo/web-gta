@@ -48,7 +48,7 @@ for(const scene of ['PROLOG1','PROLOG3',undefined] as const)test(`${scene?`skipp
   const bike=r.globals.getInt32(60*4,true),at=r.world.vehiclePosition(bike),cj=r.world.pedPosition(1);
   return {bike,at,cj,area:r.game.currentArea,mission:r.playerOnAMission(),health:g.sim.player.health,branch:r.globals.getInt32(5353*4,true)};
  });
- expect(start).toMatchObject({area:0,mission:true,health:100,branch:scene?1:0});
+ expect(start).toMatchObject({area:0,mission:true,health:125,branch:scene?1:0});
  if(!scene){
   const frames=await page.evaluate(()=>(window as any).__game.introShakeFrames());
   console.log('Opening camera motion by duration',frames);

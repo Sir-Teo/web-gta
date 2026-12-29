@@ -17,11 +17,12 @@ test('a nearby blast that throws CJ plays no flinch, and one that kills him drop
  // A small blast (radius 3, force 90) near its edge: about 30 damage. WEAPON_EXPLOSION is no weapon to
  // CWeaponInfo::TypeIsWeapon, so ComputeDamageResponse gives it no hit reaction: only TriggerExplosionSectorList's push
  // lifts him off his feet.
+ const initialHealth=(await state()).player.health;
  // No armour: Explore's CJ wears some, which would take the blast before his health (AccountForPedArmour).
  await page.evaluate(()=>{const g=(window as any).__game;g.sim.player.armour=0;g.sim.player.heading=Math.PI/2;g.explodeAt(2482.7,13.5,1668,11);});
- await expect.poll(async()=>(await state()).player.health,{timeout:5000}).toBeLessThan(100);
+ await expect.poll(async()=>(await state()).player.health,{timeout:5000}).toBeLessThan(initialHealth);
  for(let i=0;i<8;i++){expect((await state()).nativeCharacter?.reaction??'').not.toMatch(/^hit_/);await page.waitForTimeout(100);}
- const down=await state();expect(down.player.health).toBeGreaterThan(0);expect(down.player.health).toBeLessThan(100);
+ const down=await state();expect(down.player.health).toBeGreaterThan(0);expect(down.player.health).toBeLessThan(initialHealth);
  expect(down.knockdown??0).toBe(0);
  await page.waitForTimeout(1500);
  await page.keyboard.down('KeyW');await page.waitForTimeout(600);await page.keyboard.up('KeyW');

@@ -141,13 +141,13 @@ test('pizza at the counter raises earned health capacity and the HUD keeps it af
   for(let i=0;i<25;i++){g.sim.player.health=50;stats.increment(335,40);}
   g.sim.player.health=50;stats.player.hunger.hoursDidntEat=47;
  });
- expect(await read()).toMatchObject({stat:569,credit:1000,hours:47,max:100,health:50,cash:5000});
+ expect(await read()).toMatchObject({stat:569,credit:1000,hours:47,max:125,health:50,cash:5000});
  for(let tries=0;tries<4&&(await shop(page)).money===5000;tries++){await tap(page,'ShiftLeft');await page.waitForTimeout(2200);}
- await expect.poll(read).toMatchObject({stat:589,credit:0,hours:36,max:103,health:70,cash:4998,fat:200});
+ await expect.poll(read).toMatchObject({stat:589,credit:0,hours:36,max:129,health:70,cash:4998,fat:200});
  const bar=page.getByRole('progressbar',{name:'Health',exact:true});
  await tap(page,'KeyF');
  await expect.poll(async()=>(await shop(page)).menu).toBe(false);
- await expect(bar).toHaveAttribute('aria-valuemax','103');
+ await expect(bar).toHaveAttribute('aria-valuemax','129');
  // Reproduce INTRO2's scripted exit from this interior before saving.
  await page.waitForFunction(()=>(window as any).__game.missionForProfiling().playerControl);
  await page.evaluate(()=>{
@@ -185,8 +185,8 @@ test('pizza at the counter raises earned health capacity and the HUD keeps it af
  await page.reload();
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
  await endStoryMission(page);
- await expect.poll(read).toMatchObject({stat:589,max:103,credit:0});
- await expect(bar).toHaveAttribute('aria-valuemax','103');
+ await expect.poll(read).toMatchObject({stat:589,max:129,credit:0});
+ await expect(bar).toHaveAttribute('aria-valuemax','129');
  expect(errors).toEqual([]);
 });
 

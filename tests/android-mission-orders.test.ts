@@ -220,7 +220,7 @@ test.each([[2,9080],[37,19168],[37,22870],[37,31894],[57,16032]])(
   expect(op.name).toBe('SET_CHAR_HEALTH');
   expect(op.parameters.map(p=>p.value)).toEqual([12,100]);
   r.scriptSpace.set([1,0,4,0],op.end);
-  for(const [stat,expected] of [[569,100],[1000,176],[750,132]]){
+  for(const [stat,expected] of [[569,125],[1000,220],[750,165]]){
    r.game.stats.set(STAT_MAX_HEALTH,stat);
    r.game.playerInfo.updateMaxHealth(stat);
    t.ip=ip;t.run(0,2);

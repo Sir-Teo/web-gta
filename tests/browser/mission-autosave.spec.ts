@@ -206,7 +206,7 @@ test('the failed ranch mission returns through M_FAIL and does not autosave',asy
  await expect.poll(()=>read(page),{intervals:[50],timeout:15000}).toMatchObject({failed:true,stage:3,running:0,mission:false,
   flag:false,passes:initial.passes,progress:initial.progress,attempts:initial.attempts+1,seller:0,stat:0,faults:[]});
  console.log('failed',JSON.stringify(await read(page)));
- await expect.poll(()=>read(page),{timeout:60000}).toMatchObject({ready:true,hp:100,control:true,stage:3,running:0,mission:false,faults:[]});
+ await expect.poll(()=>read(page),{timeout:60000}).toMatchObject({ready:true,hp:125,control:true,stage:3,running:0,mission:false,faults:[]});
  expect(await saved(page,auto)).toBeNull();
  expect(await saved(page,root)).toBe(manual);
  expect(await saved(page,root+'.slot8')).toBe(manual);

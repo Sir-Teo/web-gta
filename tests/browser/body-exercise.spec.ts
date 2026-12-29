@@ -44,8 +44,8 @@ test('ordinary exercise applies captured body changes, pauses while idle and sav
  expect(stored).toMatchObject({fat:0,muscle:55,maxHealth:589});
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});await endStoryMission(page);
  const readRestored=()=>page.evaluate(()=>{const game=(window as any).__game.missionForProfiling().runtime.game;return {stats:[21,23,24].map(id=>game.stats.get(id)),playerInfoMaxHealth:game.playerInfo.maxHealth};});
- // CPlayerInfo::Process scales the restored 589 by the native 176/1000 ceiling, then truncates.
- await expect.poll(readRestored).toEqual({stats:[0,55,589],playerInfoMaxHealth:103});
+ // CPlayerInfo::Process scales the restored 589 by the Android 220/1000 ceiling, then truncates.
+ await expect.poll(readRestored).toEqual({stats:[0,55,589],playerInfoMaxHealth:129});
  const restored=await readRestored();
  writeFileSync('artifacts/body-exercise.json',JSON.stringify({result,stored,restored,errors},null,2));
  expect(errors).toEqual([]);

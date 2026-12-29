@@ -11,7 +11,7 @@ The PICKUPSAVE discs from the original script now save the game (`src/assets/scm
 
 ## Behaviour
 
-- Walking into a disc (never from a vehicle: the pickup reach only applies on foot) saves: health rises to `min(200, max health)`, six hours pass on the clock with pickup regeneration moved forward with it, the wanted level clears and sprint energy is restored. The screen fades to black for a second, the player is put back on the disc's respawn spot facing its heading, the camera goes behind the player and the screen fades back in.
+- Confirming a disc save on foot fills health to the [mobile player cap](TRAINING_STAT_PERSISTENCE.md#player-health-in-android-211311), including all 220 points at full training. Six hours pass on the clock and on pickup timers. The wanted level clears and sprint energy is restored. The screen fades to black for a second, the player is put back on the disc's respawn spot facing its heading, the camera goes behind the player and the screen fades back in.
 - The disc is not consumed: the script removes and immediately re-creates it, so walking back in saves again.
 - The save keeps the browser's own progress (money, weapons, ammo, practice, collected pickups, stunt jumps) and now the location and clock, so a reload starts at the last save point. Loading a save outside the starting region streams that region first, as the flight transfer does.
 - The safehouse checkpoint also captures CWeather's two weather types, force, hourly list position, interpolation and rain, and CTimeCycle's extra-colour row and fade. The browser applies them after MAIN and terrain initialization and before handing control back. The gameplay timer phase for wind and rain carries across sessions. Weather effects and wet-road grip resume from the restored blend. Older checkpoints with no extra-colour row use the door's extra colour for interiors. The live check runs the original rain and lighting opcodes, saves at CJ's house and checks the restored weather timer, rain, water, ambient light and post-effect colours.
@@ -27,7 +27,7 @@ The PICKUPSAVE discs from the original script now save the game (`src/assets/scm
 
 ## Verification
 
-- `tests/save-points.test.ts` checks the thirteen new-game discs, their respawn spots and headings, the 200 health cap and the six-hour clock roll.
+- `tests/save-points.test.ts` checks the thirteen new-game discs, their respawn spots and headings, the mobile health cap and the six-hour clock roll.
 - `tests/verdant-save-disc.test.ts` checks pickup reach from the safehouse floor and from the strip about six metres above it.
 - `tests/browser/safehouse-save-flow.spec.ts` seeds an exterior checkpoint and the preceding story counter, then launches `DESERT4` and skips its cutscene once it runs. The original mission creates the offer. The test reloads before and after buying, exercises the real disc and reloads inside, then returns to the airstrip and enters the flying-school trigger.
 - `tests/browser/flying-school.spec.ts` passes all three takeoff checkpoints through keyboard flight controls, reloads the grade and skill award, and completes the unlocked landing exercise. The second score must preserve the first and unlock the circle exercise.

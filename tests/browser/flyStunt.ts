@@ -1,6 +1,7 @@
 import {expect,type Page} from '@playwright/test';
 
 export async function flyStunt(page:Page,roll:boolean){
+ const initialHealth=await page.evaluate(()=>(window as any).__game.sim.player.health);
  const keys=new Set<string>();
  const hold=async(k:string,on:boolean)=>{
   if(on===keys.has(k))return;
@@ -20,7 +21,7 @@ export async function flyStunt(page:Page,roll:boolean){
      falling:w.pedIsInAir(1),chute:r.globals.getInt32(1513*4,true),pitch:w.getCarPitch(i(35)),bank:w.vehicleRoll(i(35)),accum:r.globals.getFloat32(roll?30080:30064,true),
      active:i(173),complete:i(174),target:f(i(173)?115:112),height:f(114),health,grounded};
    },roll);
-   if(s.done){expect(s).toMatchObject({failed:0,complete:1,hp:100,control:false,errors:[],faults:[]});return;}
+   if(s.done){expect(s).toMatchObject({failed:0,complete:1,hp:initialHealth,control:false,errors:[],faults:[]});return;}
    if(s.falling||s.chute)throw new Error('Parachute script active while flying '+JSON.stringify(s));
    start ||= s.time;
    const t=s.time-start;

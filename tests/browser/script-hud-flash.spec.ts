@@ -39,6 +39,6 @@ test('Ryder health cue and other script flashes follow game frames and clear wit
   const bad=frames.find(r=>r.script!==item||r.hidden.some((hidden,i)=>hidden!==([4,3,10,8][i]===item&&(r.frame&8)===0)));
   expect(bad).toBeUndefined();
  }
- await expect(page.locator('.health-bar')).toHaveAttribute('aria-valuenow','100');
+ await expect(page.locator('.health-bar')).toHaveAttribute('aria-valuenow','125');
  await expect(page.locator('.armour-bar')).toHaveAttribute('aria-valuenow','50');
 });

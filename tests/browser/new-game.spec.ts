@@ -89,7 +89,7 @@ test('Load Game restores only the selected slot and consumes the request once',a
   const g=(window as any).__game;
   return {health:g.sim.player.health,maxHealth:g.missionForProfiling().runtime.game.playerInfo.maxHealth,
    energy:g.sim.player.stamina,capacity:g.sim.playerSprintCapacity()};
- })).toEqual({health:176,maxHealth:176,energy:3150,capacity:3150});
+ })).toEqual({health:220,maxHealth:220,energy:3150,capacity:3150});
  expect(page.url()).not.toContain('load-slot');
  expect(await page.evaluate(key=>localStorage.getItem(key),first)).toBe(save);
  await page.reload();
@@ -134,7 +134,10 @@ test.describe('compact phone campaign',()=>{
     console.log('Campaign slots',width,name,JSON.stringify(boxes));
     if(name==='Load Game')await page.screenshot({path:info.outputPath('slots-'+width+'.jpg')});
     expect.soft(boxes.overflow).toBeLessThanOrEqual(1);
-    expect.soft(boxes.buttons).toHaveLength(9);
+    const expectedSlots=Array.from({length:8},(_,i)=>expect.stringMatching(new RegExp('^Slot '+(i+1))));
+    expect.soft(boxes.buttons.map(b=>b[0])).toEqual([
+     ...(name==='Load Game'?[expect.stringMatching(/^Autosave:/)]:[]),...expectedSlots,'Back',
+    ]);
     expect.soft(boxes.buttons.every(b=>b[1]&&b[2])).toBe(true);
     await dialog.getByRole('button',{name:'Back'}).tap();
    }

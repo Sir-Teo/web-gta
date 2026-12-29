@@ -79,7 +79,7 @@ test('The Da Nang Thang rescues the captives and ends the Woozie contact',async(
    return {now,active:!!t,ip,p,stage,action,ready,guard,captain,friends,lock:lock?{hp:lock.health,x:lock.position.x,mark:lock.targetable}:null,
     blocker,lockId:i(79),tec:w.pedHasWeapon(1,32),rounds:inv.ammo.get(32)?.reserve,armour:g.sim.player.armour,car:w.pedVehicle(1),control:m.playerControl,hold:state.terrainHold,cue:r.game.messages.briefs[0]?.key,
     phase:i(91),leg:i(95),pilot:i(35),id,at:heli?w.vehiclePosition(id):null,health:heli?w.vehicleHealth(id):null,slot:heli?.recordingSlot,
-    hp:g.sim.player.health,swim:g.sim.player.swimming,selected:inv.selected,knife:w.pedHasWeapon(1,4),gun:w.pedHasWeapon(1,38),
+    hp:g.sim.player.health,maxHealth:r.game.playerInfo.maxHealth,swim:g.sim.player.swimming,selected:inv.selected,knife:w.pedHasWeapon(1,4),gun:w.pedHasWeapon(1,38),
     faults:[...m.snapshot().gaveUp,...m.snapshot().skipped,...state.subsystemFaults]};
   });
   const key=[s.active,s.stage,s.guard?.hp,s.lock?.hp,s.captain?.hp,s.phase,s.leg,s.selected,s.cue,s.control,s.hold,s.swim,s.health].join('/');
@@ -93,7 +93,7 @@ test('The Da Nang Thang rescues the captives and ends the Woozie contact',async(
   if(s.stage===4&&s.tec&&s.armour>0)seen.add('supplies');
   if(s.action==='shot'&&s.blocker===s.lockId&&s.selected===32&&s.lock?.mark&&s.lock.hp<999)seen.add('lock');
   if(s.stage===4&&s.phase>=5&&s.guard?.hp===0&&s.lock?.hp===0)seen.add('opened');
-  if(s.stage===5&&s.hp===100&&s.captain?.hp>0)seen.add('captain');
+  if(s.stage===5&&s.hp===s.maxHealth&&s.captain?.hp>0)seen.add('captain');
   if(s.stage===6&&s.captain?.hp===0&&s.friends.every(q=>q&&q.hp>0))seen.add('freed');
   if(s.stage===6&&s.car)seen.add('escape');
   return !s.active;
