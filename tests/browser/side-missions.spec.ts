@@ -148,7 +148,7 @@ test('the Boxville burglary job opens only tagged doors and closes them when tim
 async function startSanFierroBurglary(page:Page,touch=false){
  // A checkpoint near the real San Fierro house keeps the fixture out of the opening mission and the drive across town.
  await page.addInitScript(()=>localStorage.setItem('web-gta.progress.v1',JSON.stringify({version:1,cityUnlocked:3,
-  savedLocation:{x:-1747,y:1169,z:24.3,heading:0,timeMinutes:1320}})));
+  savedLocation:{x:-1750,y:1177,z:24.2,heading:0,timeMinutes:1320}})));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
  await page.waitForFunction(()=>{const s=(window as any).__game?.state();return s?.player.position.x < -1700&&s.player.grounded&&!s.terrainHold&&s.entryExits?.count===376;},undefined,{timeout:90000});
  const house=await page.evaluate(()=>{
@@ -159,9 +159,22 @@ async function startSanFierroBurglary(page:Page,touch=false){
  const car=await page.evaluate(()=>{
   const g=(window as any).__game,m=g.missionForProfiling();
   g.sim.timeMinutes=1320;m.runtime.game.clock.setGameClock(22,0,0,g.gameTimeMs());
-  return m.vehicles.create(609,{x:-1747,y:1169,z:-100},90);
+  // The low-Z query finds the roof of vicstuff_sfe6000 south of the pavement.
+  // Park on road10_sfe, with the house exit outside the 3.5m delivery box behind the van.
+  return m.vehicles.create(609,{x:-1742,y:1182,z:-100},90);
  });
- await page.waitForFunction(car=>{const g=(window as any).__game;return g.missionForProfiling().vehicles.entity(car)&&!g.state().terrainHold;},car,{timeout:60000});
+ await page.waitForFunction(car=>{
+  const g=(window as any).__game,van=g.missionForProfiling().vehicles.entity(car);
+  return van&&!van.settleSpawnGround&&!g.state().terrainHold;
+ },car,{timeout:60000});
+ const start=await page.evaluate(car=>{
+  const g=(window as any).__game,p=g.sim.player.position,v=g.missionForProfiling().vehicles.positionOf(car);
+  return {feet:p.y,van:v.z,distance:Math.hypot(p.x-v.x,p.z+v.y)};
+ },car);
+ expect(start.feet).toBeCloseTo(24.125,0);
+ expect(start.van).toBeGreaterThan(24);
+ expect(start.van).toBeLessThan(26);
+ expect(start.distance).toBeGreaterThan(6);
  await page.evaluate(car=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(1,car),car);
  await page.waitForFunction(()=>(window as any).__game.state().fleet?.cars.some((c:any)=>c.modelId===609&&c.occupied));
  if(touch)await page.locator('.touch-context button[data-code=Digit2]').tap({timeout:15000});
