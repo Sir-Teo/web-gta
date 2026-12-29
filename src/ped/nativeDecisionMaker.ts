@@ -28,7 +28,7 @@ export const EVENT_PRIORITY:Readonly<Record<number,number>>={[EVENT.knockOffBike
 export type SeatedVehicleEvent=typeof EVENT.carUpsideDown|typeof EVENT.vehicleOnFire|typeof EVENT.vehicleDied|typeof EVENT.damage|typeof EVENT.vehicleDamageCollision|typeof EVENT.vehicleDamageWeapon;
 /** eTaskType values the responses use (Enums/eTaskType.h). */
 export const TASK={invalid:-1,none:200,standStill:203,useEffect:233,lookAt:300,duckWhileShotsWhizzing:311,cower:412,handsUp:413,duck:415,duckForever:427,beDamaged:251,
- walkRoundCar:508,walkRoundObject:510,walkRoundFire:514,enterCarAsPassenger:700,
+ walkRoundCar:508,walkRoundObject:510,walkRoundFire:514,enterCarAsPassenger:700,leaveCar:704,
  investigateDeadPed:600,reactToGunAimedAt:601,getOutOfWayOfCar:603,extinguishFires:604,fleeEntity:909,smartFleeEntity:911,avoidOtherPed:917,turnToFaceEntity:920,fleeAnyMeans:927,investigateDisturbance:935,
  groupKillThreatsBasic:1502,groupUseMemberDecision:1510,groupExitCar:1511,groupEnterCar:1512,groupRespondToLeaderCommand:1514,groupDriveBy:1516,
  killPedOnFoot:1000,killPedIfAppropriate:1024,killPedOnFootStealth:1028,killCriminal:1105,informGroup:1200,informRespectedFriends:1700,

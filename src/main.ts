@@ -3403,6 +3403,18 @@ async function boot() {
     if(rider.car!==car||rider.seat==='driver'||rider.seat<0||rider.offset||rider.gone||rider.health<=0||rider.exitingSeat||rider.stayInCarOnJack)continue;
     recordRiderVehicleEvent(rider,EVENT.pedEnteredMyVehicle);
     if(rider.ambientPassenger)rider.leaveTrafficAt=gameTimeMs+pedEnteredVehicleLeaveDelay(Math.floor(Math.random()*65536))*1000;
+    else if(mission&&rider.decisionMaker!==undefined){
+     // FARLIE4 gives its drive-by passengers task 704 for a player jack.
+     // CEventHandler::ComputePedEnteredVehicleResponse (Android 0x4f80dc)
+     // delays the ordinary leave task by 300–599 ms.
+     const dm=mission.decisionMaker(rider.decisionMaker)??pedestrians?.defaultDecisionMaker(rider.decisionMaker);
+     if(makeDecision(dm,EVENT.pedEnteredMyVehicle,RELATIONSHIP.player,true,Math.random)!==TASK.leaveCar)continue;
+     const handle=mission.peds.handleOf(rider);
+     if(handle===undefined)continue;
+     const ride=mission.peds.rideOf(handle);if(!ride)continue;
+     const delay=pedEnteredVehicleLeaveDelay(Math.floor(Math.random()*65536))*1000;
+     mission.runtime.world?.givePedScriptedTask?.(handle,{kind:'leaveCar',vehicle:ride.vehicle,delay},0);
+    }
    }
    // A drive-by shooter has no exit of his own: the entry plays it, after ComputePedEnteredVehicleResponse's 300 to
    // 600 ms as the crews wait, and he stands up a gang member by the door.
