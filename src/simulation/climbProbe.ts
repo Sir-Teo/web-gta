@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Quaternion,Vector3} from 'three';
+import {objectCollisionForceDisabled,type ScmObject} from '../engine/ScmObjects';
 import type {ClimbContact,ClimbEntity,ClimbHold,ClimbSphere,ClimbWorld,V3} from '../ped/nativeClimb';
 import type {NativeCollisionSource} from './nativeCollision';
 import {nativeCollisionSurface} from './nativeWheelSurface';
@@ -11,6 +12,8 @@ export interface ClimbProbeOptions{
  /** The entity list a collider's body belongs to, or undefined for bodies ScanToGrab never sees (peds, loose objects,
   * objects with infinite mass). */
  kind(collider:RAPIER.Collider):ClimbEntity['kind']|undefined;
+ /** ScriptObjectViews uses kinematic bodies even for static objects. */
+ scriptObject?(collider:RAPIER.Collider):ScmObject|undefined;
  /** Kinematic rail bodies store their per-step move speed on the carriage. */
  train?(body:RAPIER.RigidBody):Carriage|undefined;
  source(collider:RAPIER.Collider):NativeCollisionSource|undefined;
@@ -21,12 +24,17 @@ const IDENTITY={x:0,y:0,z:0,w:1};
 const toBrowser=(v:V3)=>({x:v.x,y:v.z,z:-v.y});
 const toNative=(v:{x:number;y:number;z:number}):V3=>({x:v.x,y:-v.z,z:v.y});
 
+// Android ScanToGrabSectorList 0x6800d4 and ProcessPed 0x67da24.
+// Attached targets can retain a shot collider after losing physical contact.
+function supportsHold(o:ScmObject){
+ return !o.attachedTo&&!o.hanging&&(o.isStatic||objectCollisionForceDisabled(o));
+}
 function trainSpeed(train:Carriage){
  const f=Math.fround,v=train.moveSpeed,x=f(v[0]),y=f(v[1]),z=f(v[2]);
  return f(Math.sqrt(f(z*z+f(x*x+f(y*y)))));
 }
 /** TaskJumpFall.cpp stores a physical handhold and heading relative to the entity. */
-function vehicleHold(body:RAPIER.RigidBody,hold:ClimbHold,train?:Carriage){
+function physicalHold(body:RAPIER.RigidBody,hold:ClimbHold,eligible?:()=>boolean){
  const q=new Quaternion().copy(body.rotation());
  const yaw=()=>Math.atan2(2*(q.x*q.z+q.w*q.y),1-2*(q.x*q.x+q.y*q.y));
  const angle=hold.heading-yaw();
@@ -34,15 +42,14 @@ function vehicleHold(body:RAPIER.RigidBody,hold:ClimbHold,train?:Carriage){
  const at=new Vector3();
  return {
   update(){
-   // ProcessPed (Android 0x67da48) keeps an existing hold at exactly 0.1.
-   if(!body.isValid()||!body.isEnabled()||train&&trainSpeed(train)>Math.fround(.1))return false;
+   if(!body.isValid()||!body.isEnabled()||eligible&&!eligible())return false;
    q.copy(body.rotation());
    hold.position=toNative(at.copy(local).applyQuaternion(q).add(body.translation()));
    hold.heading=angle+yaw();
    return true;
   },
   speedAt(target:V3){
-   // Rapier includes angular velocity about the vehicle's centre of mass.
+   // Rapier includes angular velocity about the body's centre of mass.
    const v=body.velocityAtPoint(toBrowser(target));
    return {x:v.x/50,y:-v.z/50,z:v.y/50};
   },
@@ -68,14 +75,21 @@ export function rapierClimbWorld(world:RAPIER.World,options:ClimbProbeOptions):C
    world.intersectionsWithShape(toBrowser(center),IDENTITY,ball(radius),collider=>{hits.push(collider);return true;});
    for(const collider of hits){
     const body=collider.parent();if(!body||bodies.has(body.handle)||collider.isSensor())continue;
+    const object=options.scriptObject?.(collider);
+    if(object){
+     if(object.usesCollision&&supportsHold(object))bodies.set(body.handle,{kind:'object',body,
+      trackHold:hold=>physicalHold(body,hold,()=>options.scriptObject?.(collider)===object&&supportsHold(object))});
+     continue;
+    }
     const kind=options.kind(collider);
-    if(kind)bodies.set(body.handle,{kind,body,trackHold:kind==='boat'?hold=>vehicleHold(body,hold):undefined});
+    if(kind==='object')bodies.set(body.handle,{kind,body,trackHold:hold=>physicalHold(body,hold,()=>body.isFixed())});
+    else if(kind)bodies.set(body.handle,{kind,body,trackHold:kind==='boat'?hold=>physicalHold(body,hold):undefined});
     else if(!body.isFixed()){
      const train=options.train?.(body);
      // ScanToGrabSectorList (Android 0x680260) requires <0.1 to start.
-     // Faster trains still block the stand-up and vault scans.
+     // ProcessPed (0x67da48) keeps the hold at exactly 0.1. Faster trains still block clearance.
      if(train)bodies.set(body.handle,trainSpeed(train)<Math.fround(.1)?
-      {kind:'train',body,trackHold:hold=>vehicleHold(body,hold,train)}:{kind:'vehicle',body});
+      {kind:'train',body,trackHold:hold=>physicalHold(body,hold,()=>trainSpeed(train)<=Math.fround(.1))}:{kind:'vehicle',body});
     }
    }
    return bodies.values();

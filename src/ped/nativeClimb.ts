@@ -13,8 +13,7 @@
  * feet. Approximations, recorded in docs/FIDELITY_AUDIT.md:
  * - ProcessPed eases toward the next hold by a quarter of the gap per frame; the browser steps at 60 Hz, so the quarter
  *   is applied at the PC frame limiter's 30 fps rate.
- * - Entities are scanned in the collision query's order rather than the sector lists' order. Moving objects cannot
- *   be grabbed. */
+ * - Entities are scanned in the collision query's order rather than the sector lists' order. */
 
 /** CStats::GetFatAndMuscleModifier modes 0 and 1 (Android 0x4bfb30, 0x4bfe04). */
 export function climbReachTier(fat:number){return fat>800?2:fat>400?1:0;}

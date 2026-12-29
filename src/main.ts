@@ -5131,6 +5131,10 @@ async function boot() {
   // CTaskSimpleClimb::ScanToGrabSectorList's entities: buildings, static objects without infinite mass (object.dat's
   // hanging response, CObjectData::SetObjectData) and vehicles. Peds and loose objects are never scanned.
   sim.climbWorld=rapierClimbWorld(sim.world,{
+   scriptObject:collider=>{
+    const h=scriptObjectViews?.objectForCollider(collider.handle),objects=mission?.runtime.game.objects;
+    return h!==undefined&&objects?.exists(h)?objects.at(h):undefined;
+   },
    train:body=>{for(const train of fleet?.trains??[])if(!train.disposed&&train.body.handle===body.handle)return train.carriage;},
    kind:collider=>{
     const body=collider.parent();if(!body||collider.handle===sim.playerCollider.handle)return undefined;
@@ -5144,7 +5148,7 @@ async function boot() {
     if(source?.entityKind!=='dummy'&&source?.entityKind!=='object')return 'building';
     return (localObjectDefs??resolvedObjectDefs)?.get(source.modelName.toLowerCase())?.values.specialCollisionResponse===8?undefined:'object';
    },
-   source:collider=>importedScene?.sources.get(collider.handle)?.source,
+   source:collider=>collisionSourceAt(collider.handle),
    climbable:()=>surfaceClimbable,
   });
   const disposeObjectData=import.meta.env.DEV?bindLocalObjectData(hud.element,sim.imported,definitions=>{

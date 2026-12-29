@@ -3575,8 +3575,9 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
     their order can differ. The hold chosen between two candidates can
     depend on that order.
   - Swimmers can grab boats. Trains below 0.1 units per step can be
-    grabbed and release the hold above that speed. Moving objects are
-    still excluded. Objects with object.dat's hanging response
+    grabbed and release the hold above that speed. Script objects support
+    a grip while static or while collision force is disabled. A grip follows
+    the object's orientation and position. Objects with object.dat's hanging response
     (infinite mass) are left out of every scan, as in the game.
   - The triangle surface under a contact comes from a ray toward the
     contact point.
