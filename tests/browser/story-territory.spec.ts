@@ -12,6 +12,7 @@ for(const [id,name,objective] of [
  test.skip(process.env['SWEEP_VERIFY_'+name]!=='full','Full territory replay');
  test.setTimeout(540000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ if(id===104)page.on('console',m=>{if(m.text().includes('without support confirmation'))errors.push(m.text());});
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
  await endStoryMission(page);await page.waitForFunction(()=>(window as any).__game.sim.player.grounded);
  await recordScenario(page,id,'Direct launch with city access. CJ travel, vehicle entry, minigun, armour and aim assisted. Unskipped scenes. Script and simulation control Sweet, gang spawns, waves, captures and rewards.');
@@ -60,7 +61,20 @@ for(const [id,name,objective] of [
      const {n,q,d}=closest;
      if(w.pedActiveWeapon(1)?.type!==38)w.setPedCurrentWeapon(1,38);
      if(n!==h.aim){h.aim=n;h.since=now;}
-     if(d>(guardsReady?54:22)||now-h.since>(guardsReady?700:2600)){if(guardsReady)move(q.x-8,q.y-4,q.z-1);else move(q.x-6,q.y,q.z-1);h.since=now;}
+     if(d>(guardsReady?54:22)||now-h.since>(guardsReady?700:2600)){
+      if(guardsReady)move(q.x-8,q.y-4,q.z-1);
+      else{
+       // Six metres west of dealer 45 is inside a building. Pick a nearby
+       // street-level surface with headroom before staging CJ for the shot.
+       const z=q.z-1;
+       for(const [dx,dy] of [[-6,0],[6,0],[0,-6],[0,6],[-3,0],[3,0],[0,-3],[0,3]]){
+        const x=q.x+dx,y=q.y+dy,floor=g.groundAt(x,-y,z+2);
+        if(floor==null||Math.abs(floor-z)>=.35)continue;
+        move(x,y,floor+.01);break;
+       }
+      }
+      h.since=now;
+     }
      else{
       const angle=Math.atan2(p.x-q.x,q.y-p.y);
       w.setCharHeading(1,angle*180/Math.PI);g.render().yaw=angle;
