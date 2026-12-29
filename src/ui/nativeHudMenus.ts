@@ -13,7 +13,7 @@ export interface MenuDraw {
 }
 /** `bright` is the current menu's (Process draws the others dimmed by 120). `text` is TheText.Get with the numbers
  * inserted, `carColour` the carcols colour table. */
-export function layoutMenu(menu:ScmMenu,bright:boolean,text:(key:string,first:number,second:number)=>string,carColour:(index:number)=>Rgb=()=>[0,0,0]):MenuDraw{
+export function layoutMenu(menu:ScmMenu,bright:boolean,text:(key:string,first:number,second:number)=>string,carColour:(index:number)=>Rgb=()=>[0,0,0],touchView?:{width:number;height:number}):MenuDraw{
  const draw:MenuDraw={texts:[],rects:[]};
  if(menu.type===MENU_TYPE_GRID){
   const cell=menu.widths[0],n=menu.numColumns;
@@ -26,9 +26,19 @@ export function layoutMenu(menu:ScmMenu,bright:boolean,text:(key:string,first:nu
   }
   return draw;
  }
- const dim=bright?0:120;let baseY=20;
+ // BCOUR +11033: Android widget 178 shows just three payout rows.
+ // Keep the passive panel between the radar and cash in landscape,
+ // or below the gauges in portrait. Short phones only have space
+ // between the steering pad and pedals above the subtitle.
+ const courier=touchView&&!menu.interactive[0]&&/^BCOU_8[012]$/.test(menu.title);
+ if(courier){
+  const portrait=touchView.height>touchView.width;
+  const y=portrait?(touchView.height<780?332:96):6;
+  menu={...menu,title:'',headers:[],x:portrait?211:158,y};
+ }
+ const dim=bright?0:120;let baseY=courier?10:20;
  if(menu.background){
-  let width=0,height=50;
+  let width=0,height=courier?20:50;
   for(let i=0;i<menu.numColumns;i++){width+=menu.widths[i];if(menu.headers[i]){height=70;baseY=40;}}
   width+=20;height+=menu.numRows*16;
   draw.box={x:menu.x,y:menu.y,width,height,title:menu.title?text(menu.title,-1,-1):undefined,titleColour:[225-dim,225-dim,225-dim]};

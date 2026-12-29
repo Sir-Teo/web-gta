@@ -17,3 +17,33 @@ test('a tap finds the menu line drawn under it, and nothing outside the box',()=
  // Cell (column 1, row 2 down) is index 2*4+1, as layoutMenu counts them.
  expect(menuItemAt(grid,25,45)).toBe(9);expect(menuItemAt(grid,85,5)).toBeUndefined();
 });
+
+test.each(['BCOU_80','BCOU_81','BCOU_82'])('touch courier payouts show three rows clear of the gauges (%s)',title=>{
+ const menus=new ScmMenus(),id=menus.create(MENU_TYPE_DEFAULT,title,31,80,99,2,false,true,1);
+ menus.insertMenu(id,0,'BCOU_21',['BCOU_22','BCOU_23','BCOU_24']);
+ for(let row=0;row<3;row++)menus.insertOneMenuItemWithNumber(id,1,row,'DOLLAR',100*(row+1),-1);
+ const menu=menus.menus[id]!,text=(key:string,n:number)=>key==='DOLLAR'?'$'+n:key;
+ for(const [width,height] of [[844,390],[568,320],[480,320],[320,568],[375,667],[390,844],[414,896],[1024,768]]){
+  const draw=layoutMenu(menu,true,text,undefined,{width,height}),box=draw.box!;
+  expect(box.title).toBeUndefined();
+  expect(draw.texts.map(t=>t.text)).toEqual(['BCOU_22','$100','BCOU_23','$200','BCOU_24','$300']);
+  const left=box.x*width/640,right=(box.x+box.width)*width/640;
+  const top=box.y*height/448,bottom=(box.y+box.height)*height/448;
+  if(width>height){
+   expect(left).toBeGreaterThan(20+Math.min(116,height*.24)+8); // Radar
+   expect(right).toBeLessThan(width*.954-(width<=900?169:230)); // Clock and cash
+   // Even at 137 pixels apiece, both bars clear the panel on one axis.
+   const barsLeft=width*.954-(width<=900?50:71)-279;
+   expect(bottom<height*.043+64||right<barsLeft).toBe(true);
+  }else if(height<780){
+   expect(top).toBeGreaterThan(height*.43+45);
+   expect(bottom).toBeLessThan(height-50);
+  }else{
+   expect(top).toBeGreaterThan(height*.043+125);
+   expect(bottom).toBeLessThan(height*.43-45);
+  }
+ }
+ const desktop=layoutMenu(menu,true,text);
+ expect(desktop.box).toMatchObject({title,x:31,y:80});
+ expect(desktop.texts[0]).toMatchObject({text:'BCOU_21',header:true});
+});
