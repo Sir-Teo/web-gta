@@ -7591,7 +7591,7 @@ async function boot() {
     const skippable=!!game&&(game.cutscene.running||game.widescreenOn&&mission!.runtime.offersSceneSkip)
      &&!iosCutsceneSkipBlocked(mission!.runtime.headName);
     touch.setSkydiving(weapons.inventory.selected===WEAPON_PARACHUTE&&render.nativeCharacter?.reactionName==='fall_skydive');
-    touch.setMode(scene||out?'cutscene':fleet?.controlledPlane?'aircraft':inVehicle?'vehicle':scopeControls()?'scope':sim.player.swimming?'swim':'foot');
+    touch.setMode(scene||out?'cutscene':fleet?.controlledPlane?'aircraft':inVehicle?'vehicle':scopeControls()?'scope':sim.player.swimming?'swim':'foot',fleet?.occupied?.modelId===539);
     // Keep the selected vehicle's art through the approach. Resume the
     // on-foot search immediately on cancellation or dismount. A scripted
     // Enter prompt can force the button on but must not freeze its icon.

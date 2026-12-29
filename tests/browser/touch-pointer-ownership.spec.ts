@@ -18,6 +18,40 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+test('a Vortex uses the steering stick for pitch and leaves road steering unchanged', async ({ page }) => {
+  for (const steering of ['arrows', 'tilt']) {
+    await page.evaluate(steering => {
+      const { controls } = (window as any).touchOwnership;
+      controls.apply({ ...controls.settings, steering, steeringChosen: steering === 'tilt' });
+      controls.setMode('vehicle', true);
+    }, steering);
+    const root = page.locator('.touch-controls');
+    await expect(root).toHaveAttribute('data-steering', 'stick');
+    await expect(page.locator('.touch-steering-choice')).toBeHidden();
+    await expect(page.locator('.steer-left')).toBeHidden();
+    const stick = page.locator('.touch-stick-zone');
+    await expect(stick).toBeVisible();
+    const value = await stick.evaluate(zone => {
+      const { controls, input } = (window as any).touchOwnership;
+      const send = (type: string, y: number) => zone.dispatchEvent(new PointerEvent(type, {
+        pointerType: 'touch', pointerId: 5, clientX: 100, clientY: y, bubbles: true,
+      }));
+      send('pointerdown', 220);
+      send('pointermove', 320);
+      const pitch = input.activeStick?.y;
+      const tilt = input.tilt;
+      controls.setMode('vehicle');
+      return { pitch, tilt, released: !input.activeStick, restored: controls.settings.steering };
+    });
+    expect(value).toEqual({ pitch: -1, tilt: undefined, released: true, restored: steering });
+    await expect(root).toHaveAttribute('data-steering', steering);
+    if (steering === 'arrows') {
+      await expect(page.locator('.steer-left')).toBeVisible();
+      await expect(page.locator('.touch-steering-choice')).toBeVisible();
+    }
+  }
+});
+
 test('focus loss cancels held gestures and permits a fresh stick and aim gesture', async ({ page }) => {
   const states = await page.evaluate(() => {
     const { input, controls } = (window as any).touchOwnership;

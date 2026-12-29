@@ -654,16 +654,22 @@ export class TouchControls {
   this.skydiving=active;
   if(!active)this.chuteTap=undefined;
  }
- setMode(mode:TouchMode){
+ // The Vortex uses car pedals, but CPad::GetSteeringMode (0x49c7a0)
+ // always chooses the two-axis steering widget for plane subtypes.
+ private hovercraft=false;
+ private get steering(){return this.hovercraft&&!this.editing?'stick':this.settings.steering;}
+ setMode(mode:TouchMode,hovercraft=false){
+  const changed=this.hovercraft!==hovercraft;
+  this.hovercraft=hovercraft;
   // Adjusting the layout, the game's mode waits until Done.
   if(this.editing){this.editing.mode=mode;return;}
-  if(mode===this.mode)return;
+  if(mode===this.mode&&!changed)return;
   this.mode=mode;this.element.dataset.mode=mode;
   const entry=this.buttons.find(({spec})=>spec.className==='enter');
   entry?.element.setAttribute('aria-label',mode==='vehicle'||mode==='aircraft'?'Exit':'Enter');
   if(mode!=='foot'&&mode!=='scope')this.cancelWeaponPress();
   if(mode==='cutscene'){this.releaseStick();this.releaseLook();}
-  else if(mode==='vehicle'&&this.settings.steering==='arrows')this.releaseStick();
+  else if(changed||mode==='vehicle'&&this.steering==='arrows')this.releaseStick();
   this.showButtons();this.steer();this.place();
   // A cutscene's camera is the script's, and a scope's is the weapon's own.
   this.cameraButton.hidden=mode==='cutscene'||mode==='scope';
@@ -772,6 +778,7 @@ export class TouchControls {
  private grabOffered=false;
  private courseChoice=false;
  private showButtons(){
+  this.element.dataset.steering=this.steering;
   const mode=this.mode??'foot';
   const activity=mode==='vehicle'||this.element.dataset.activity==='casino'?this.element.dataset.activity:undefined;
   const scriptButtons=!!activity||this.element.dataset.menu==='on'||this.element.dataset.rhythm==='on';
@@ -782,13 +789,13 @@ export class TouchControls {
    if(hideStick)this.releaseStick();
    this.stickZone.hidden=hideStick;
   }
-  const hideChoice=mode!=='vehicle'||this.passenger||scriptButtons||this.settings.steeringChosen||!!this.editing;
+  const hideChoice=mode!=='vehicle'||this.hovercraft||this.passenger||scriptButtons||this.settings.steeringChosen||!!this.editing;
   if(this.steeringPopup.hidden!==hideChoice){
    this.steeringPopup.hidden=hideChoice;
    this.steeringPress=undefined;
    this.steeringRequest++;
   }
-  const leanOnly=mode==='vehicle'&&!this.passenger&&!scriptButtons&&(this.offered.has('hop')||this.offered.has('lean'))&&this.settings.steering==='arrows';
+  const leanOnly=mode==='vehicle'&&!this.passenger&&!scriptButtons&&(this.offered.has('hop')||this.offered.has('lean'))&&this.steering==='arrows';
   if(leanOnly!==this.leanOnly){
    this.releaseStick();
    this.leanOnly=leanOnly;
@@ -801,7 +808,7 @@ export class TouchControls {
    const hidden=activity==='wager'?!['Jump','Fire','Sprint','Pause'].includes(spec.label):
     activity==='lowrider'?!['enter','hydraulics','pause'].includes(spec.className):
     scriptButtons||(spec.className==='next-station'?coach!=='next':!!coach&&spec.className!=='enter')||
-    (spec.modes?!spec.modes.includes(mode):mode==='cutscene')||!!spec.contextual&&!this.offered.has(spec.className)||!!spec.steering&&spec.steering!==this.settings.steering||!!spec.driver&&this.passenger||!!spec.givesWayTo&&this.offered.has(spec.givesWayTo);
+    (spec.modes?!spec.modes.includes(mode):mode==='cutscene')||!!spec.contextual&&!this.offered.has(spec.className)||!!spec.steering&&spec.steering!==this.steering||!!spec.driver&&this.passenger||!!spec.givesWayTo&&this.offered.has(spec.givesWayTo);
    if(element.hidden===hidden)continue;element.hidden=hidden;
    if(hidden){
     if(spec.carGun)this.cancelSticks.get(element)?.();
@@ -845,14 +852,14 @@ export class TouchControls {
  }
  /** The settings now in force: the button size, and tilt steering on or off. */
  apply(settings:TouchSettings){
-  this.settings=settings;this.element.dataset.steering=settings.steering;
-  if(this.mode==='vehicle'&&settings.steering==='arrows')this.releaseStick();
+  this.settings=settings;
+  if(this.mode==='vehicle'&&this.steering==='arrows')this.releaseStick();
   document.documentElement.style.setProperty('--touch-scale',String(settings.buttonScale));
   this.showButtons();this.steer();this.place();
  }
  /** Feeds the tilt to the input while it steers: in a car, on a bike or in a boat with tilt steering chosen. */
  private steer(sample?:DeviceOrientationEvent){
-  if(this.settings.steering!=='tilt'||this.mode!=='vehicle'||this.passenger||this.element.hidden||
+  if(this.steering!=='tilt'||this.mode!=='vehicle'||this.passenger||this.element.hidden||
      this.keyboard||this.editing||this.element.dataset.activity||this.element.dataset.menu==='on'||this.element.dataset.rhythm==='on'){
    this.input.tilt=undefined;return;
   }
@@ -958,7 +965,7 @@ export class TouchControls {
   const editing=this.editing;if(!editing)return;
   this.editing=undefined;this.element.classList.remove('editing');this.adjustBar.hidden=true;this.element.hidden=true;
   for(const {element} of this.buttons)element.classList.remove('on','selected');
-  this.mode=undefined;this.setMode(editing.mode);
+  this.mode=undefined;this.setMode(editing.mode,this.hovercraft);
   if(keep){const next={...this.settings,layout:editing.layout};this.apply(next);this.changeSettings(next);}else this.place();
   editing.done();
  }
