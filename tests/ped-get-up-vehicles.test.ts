@@ -869,3 +869,20 @@ test.each([.31,.48,.53,4])('a %f m passive drop only enters the air beyond the s
  expect(crowd.isPedInAir(ped)).toBe(false);
  expect(ped.actor.player.position.y).toBeCloseTo(0,1);
 });
+
+test('deep water interrupts a passive drop and records the transition once',async()=>{
+ const {crowd,ped,tick,uncover}=await setup(492,.2,'standing');
+ uncover();ped.frozen=false;crowd.waterLevel=()=>0;
+ crowd.placeScriptedPed(ped,{x:0,y:4,z:0});
+ tick();
+ expect(crowd.isPedInAir(ped)).toBe(true);
+ expect(ped.highestEvent?.type).toBe(33);
+ for(let i=0;i<60&&!ped.drowning;i++)tick();
+ expect(ped.drowning).toBeDefined();
+ expect(ped.highestEvent).toEqual({type:66,priority:62});
+ expect(crowd.isPedInAir(ped)).toBe(false);
+ expect(ped.landing).toBeUndefined();
+ crowd.clearMissionEvents();tick();
+ expect(ped.highestEvent).toBeUndefined();
+ expect(crowd.isPedInAir(ped)).toBe(false);
+});

@@ -10036,6 +10036,11 @@ export class WorldPedestrians {
       if(water!==undefined&&q.y+PED_ORIGIN_HEIGHT+0.6<water){
        this.abortCPR(p);
        if(p.order?.kind==='abseil')this.interruptAbseil(p);
+       // ProcessBuoyancy posts InWater (0x58a5a4). SimpleDrown clears
+       // the airborne flag before its first animation frame (0x627138).
+       this.noteEvent(p,EVENT.inWater);
+       p.air=undefined;p.landing=undefined;
+       if(p.view.reactionName?.startsWith('fall_'))p.view.clearReaction();
        const duration=p.view.reactionDuration('drown')??4;
        if(p.view.hasReaction('drown'))p.view.playReaction('drown',duration);
        p.drowning={until:clock+duration};p.flee=0;p.retaliate=0;
