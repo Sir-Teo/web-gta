@@ -31,7 +31,7 @@ export const TASK={invalid:-1,none:200,standStill:203,useEffect:233,lookAt:300,d
  walkRoundCar:508,walkRoundObject:510,walkRoundFire:514,enterCarAsPassenger:700,
  investigateDeadPed:600,reactToGunAimedAt:601,getOutOfWayOfCar:603,extinguishFires:604,fleeEntity:909,smartFleeEntity:911,avoidOtherPed:917,turnToFaceEntity:920,fleeAnyMeans:927,investigateDisturbance:935,
  groupKillThreatsBasic:1502,groupUseMemberDecision:1510,groupExitCar:1511,groupEnterCar:1512,groupRespondToLeaderCommand:1514,groupDriveBy:1516,
- killPedOnFoot:1000,killPedOnFootStealth:1028,killCriminal:1105,informGroup:1200,informRespectedFriends:1700,
+ killPedOnFoot:1000,killPedIfAppropriate:1024,killPedOnFootStealth:1028,killCriminal:1105,informGroup:1200,informRespectedFriends:1700,
  carDriveMissionFleeScene:726,carDriveMissionKillPed:729,gangHasslePed:1212,leaveCarAndFlee:706,roadRage:1031,stealCar:702} as const;
 /** The chance columns, in file order. */
 export const RELATIONSHIP={friend:0,threat:1,player:2,neutral:3} as const;

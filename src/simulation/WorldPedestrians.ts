@@ -1353,7 +1353,17 @@ export class WorldPedestrians {
  }
  private respondToThreat(p:Pedestrian,foe:Pedestrian|undefined,dm:DecisionMaker,relation:Relationship,event:ThreatEvent){
   const task=makeDecision(dm,event,relation,false,()=>this.damageRandom.next()/32768);
-  if(task===TASK.killPedOnFoot||task===TASK.killPedOnFootStealth)this.killPedOnFoot(p,foe,event);
+  // MANSIO1 assigns task 1024. ComputePedThreatResponse (Android 0x4f9d08)
+  // always sends mission actors into combat, including an outgunned guard.
+  if(task===TASK.killPedIfAppropriate){
+   const attackerHoldsGun=foe?this.hasActiveNonMeleeWeapon(foe):!!this.playerHasNonMeleeWeapon?.();
+   if(isKillTaskAppropriate({createdByMission:p.mission,holdsGun:this.hasActiveNonMeleeWeapon(p),attackerHoldsGun}))this.killPedOnFoot(p,foe,event);
+   else{
+    this.replaceResponse(p,{type:event,source:foe});
+    if(p.wantedByPolice&&foe&&pedTypeInfo(foe).officer)this.startFleeShooting(p,foe);
+    else this.fleeFromAttacker(p,foe,false);
+   }
+  }else if(task===TASK.killPedOnFoot||task===TASK.killPedOnFootStealth)this.killPedOnFoot(p,foe,event);
   else if(task===TASK.fleeAnyMeans){
    // Android 0x4f9964 passes the source and enables screaming.
    this.replaceResponse(p,{type:event,source:foe});
