@@ -475,6 +475,7 @@ export class NativeCharacter {
   /** The script or reaction clip on top of the move: CAnimBlendAssociation's m_fCurrentTime and m_fSpeed, with the
    * clip time it is let go at (Infinity while held). */
   private reaction?: ReactionPose & {end:number;speed:number;
+    pendingScriptStart?:boolean;
     finishBlend?:number;
     heldBlend?:number;
     shuffleBlend?:number;
@@ -550,9 +551,13 @@ export class NativeCharacter {
     if(reaction.shuffleBlend!==undefined)reaction.shuffleBlend=Math.min(1,reaction.shuffleBlend+FIGHT_ATTACK_BLEND_RATE*dt);
     if(reaction.heldBlend!==undefined)reaction.heldBlend=Math.min(1,reaction.heldBlend+4*dt);
     if(reaction.forwardBlend!==undefined)reaction.forwardBlend=Math.min(1,reaction.forwardBlend+(reaction.hitTask?BE_HIT_BLEND_RATE:FIGHT_ATTACK_BLEND_RATE)*dt);
-    if(!this.reactionPaused&&!reaction.stopped)reaction.time+=dt*reaction.speed;
+    if(!this.reactionPaused&&!reaction.stopped&&!reaction.pendingScriptStart)reaction.time+=dt*reaction.speed;
     if(reaction.finishBlend!==undefined)reaction.finishBlend=Math.max(0,reaction.finishBlend-4*dt);
     if(reaction.time>=reaction.end||reaction.finishBlend===0)this.clearReaction();
+  }
+  /** End the initial pose hold after the scripts had a chance to pause or seek the clip. */
+  finishScriptAnimationFrame(){
+    if(this.reaction?.pendingScriptStart)this.reaction.pendingScriptStart=false;
   }
   /** The reaction clip playing, if any. */
   get reactionName(){return this.reaction?.name;}
@@ -666,13 +671,16 @@ export class NativeCharacter {
     return this.boneMatrix(bone);
   }
   /** `loop` wraps the clip (an ANIMATION_LOOPED association); otherwise it stops on its last frame. */
-  playReaction(name:string,duration?:number,fitDuration=false,startSeconds=0,loop=false,rate=1,script?:{lockX?:boolean;lockY?:boolean}) {
+  playReaction(name:string,duration?:number,fitDuration=false,startSeconds=0,loop=false,rate=1,script?:{lockX?:boolean;lockY?:boolean;holdFirstFrame?:boolean}) {
     const binding=this.reactions.get(name);if(!binding)return;
     // `rate` is the association's m_Speed (CTaskSimpleSitIdle plays its clip at 0.9 to 1.5).
     const speed=(fitDuration&&duration?binding.duration/duration:1)*rate;
     this.reaction={name,time:startSeconds*speed,end:(duration??binding.duration)*speed,speed,loop};
     // PlayAnimScriptCommand calls the operands lockX/lockY. The first enables
     // velocity extraction (forward Y), the second additionally extracts X.
+    // A fixed-step slice can advance a new loop before its first script read.
+    // GYMBIKE waits for the initial frame of GYM_BIKE_SLOW to pause the pedals.
+    if(script?.holdFirstFrame&&!script.lockX&&loop&&startSeconds===0)this.reaction.pendingScriptStart=true;
     if(script)this.reaction.extract=script.lockX?(script.lockY?['x','y']:['y']):[];
   }
   /** A forward swing blends its footwork with the standing pose or shuffle. */

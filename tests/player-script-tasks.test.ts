@@ -225,13 +225,13 @@ test('a scripted slide moves and turns together before advancing its sequence',(
 
 test('a clip plays once and the task ends with it; clearing drops it',async()=>{
  // The clip's own clock, 0.1 long, which the character advances as it draws; a script can stop it.
- const played:unknown[]=[];let reaction:string|undefined,time=0,speed=1;
+ const played:unknown[][]=[];let reaction:string|undefined,time=0,speed=1;
  const view={hasReaction:()=>true,installReactions:()=>{},playReaction:(name:string,...rest:unknown[])=>{played.push([name,...rest]);reaction=name;time=0;},
   clearReaction:()=>{reaction=undefined;},get reactionName(){return reaction;},reactionDuration:()=>.1,get reactionProgress(){return reaction?Math.min(1,time/.1):undefined;}};
  const tasks=new PlayerScriptTasks(world),b={...body(),view};
  const step=(dt:number)=>{time+=dt*speed;tasks.step(dt,b);};
  tasks.give({kind:'playAnim',file:'PED',name:'IDLE_chat',loop:false,keepLastFrame:false,seconds:Infinity},b);
- tasks.step(1/30,b);expect(played).toEqual([['idle_chat',Infinity,false,0,false,1,expect.objectContaining({clip:'idle_chat'})]]);
+ tasks.step(1/30,b);expect(played).toEqual([['idle_chat',Infinity,false,0,false,1,expect.objectContaining({holdFirstFrame:false})]]);
  step(.05);expect(tasks.active).toBe(true);
  // Stopped by SET_CHAR_ANIM_SPEED, the clip holds the task past its length.
  speed=0;step(.2);expect(tasks.active).toBe(true);
@@ -240,6 +240,7 @@ test('a clip plays once and the task ends with it; clearing drops it',async()=>{
  tasks.releaseFinishedAnimation(view);expect(reaction).toBeUndefined();
  tasks.give({kind:'playAnim',file:'PED',name:'IDLE_chat',loop:true,keepLastFrame:false,seconds:Infinity},b);
  tasks.step(1/30,b);expect(reaction).toBe('idle_chat');
+ expect(played.at(-1)?.[6]).toMatchObject({holdFirstFrame:true});
  tasks.clear(b);expect(reaction).toBeUndefined();expect(tasks.active).toBe(false);
  // A reaction carried in from the foot task clears on boarding.
  tasks.give({kind:'playAnim',file:'PED',name:'IDLE_chat',loop:true,keepLastFrame:false,seconds:Infinity},b);

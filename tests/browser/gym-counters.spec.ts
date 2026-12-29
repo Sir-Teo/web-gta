@@ -50,3 +50,41 @@ test('the Ganton bench shows the chosen weight and zero reps before CJ completes
  await expect(timer).toBeHidden();
  expect(errors).toEqual([]);
 });
+
+test('the Ganton exercise bike pauses at frame zero and starts counting pedal strokes',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/?touch=1');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:60000});
+ await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true);
+ await endStoryMission(page);
+ await prepareGymVisitor(page);
+ await page.evaluate(()=>{
+  const g=(window as any).__game,door=g.entryExits().pool.find((p:any)=>p.name==='GYM1'&&p.area===0);
+  g.missionForProfiling().runtime.world.setPedCoordinates(1,(door.rect[0]+door.rect[2])/2,(door.rect[1]+door.rect[3])/2,door.entranceZ-1);
+ });
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,s=g.state();
+  return s.lighting.area!==0&&!s.entryExits.loading&&s.player.grounded&&g.missionForProfiling().runtime.hasNamedThread('GYMBIKE');
+ },undefined,{timeout:45000});
+ await page.evaluate(()=>{
+  const g=(window as any).__game,t=g.missionForProfiling().runtime.active.find((a:any)=>a.thread.name==='GYMBIKE').thread;
+  const x=t.locals.getFloat32(20,true),z=-t.locals.getFloat32(24,true),y=g.state().player.position.y;
+  g.placePlayer(x,g.groundAt(x,z,y+1.5)??y,z);
+ });
+ await page.getByRole('button',{name:'Enter',exact:true}).tap({timeout:12000});
+ await page.getByRole('button',{name:'Select',exact:true}).tap({timeout:12000});
+ const reading=()=>page.evaluate(()=>{
+  const m=(window as any).__game.missionForProfiling();
+  // GYMBIKE +2442 keeps the observed progress in local 15. Once the meter
+  // opens the rider can switch from the paused slow clip to GYM_BIKE_STILL.
+  const bike=m.runtime.active.find((a:any)=>a.thread.name==='GYMBIKE')?.thread;
+  const counters=m.onscreenDisplay()?.counters??[];
+  return {progress:bike?.locals.getFloat32(15*4,true),distance:counters.find((v:any)=>v.key==='GYM1_3')?.value};
+ });
+ await expect.poll(reading,{timeout:12000}).toMatchObject({progress:0,distance:0});
+ for(let i=0;i<6;i++){
+  await page.keyboard.press('ShiftLeft',{delay:90});
+  await page.waitForTimeout(80);
+ }
+ await expect.poll(async()=>(await reading()).distance).toBeGreaterThan(0);
+});

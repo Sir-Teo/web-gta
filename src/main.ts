@@ -7819,6 +7819,7 @@ async function boot() {
     }else finishMissionFrame();
   }
   function finishMissionFrame(set?:readonly number[],turretTap?:{reads:number;revision:number}){
+    render.nativeCharacter?.finishScriptAnimationFrame();
     if(mission&&set){
       const clock=mission.runtime.game.clock;
       streamMissionCollision(mission);

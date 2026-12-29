@@ -641,3 +641,38 @@ test('the throw windup blends for 1/16 s and both release clips reach full weigh
   expect(tip.matrix.elements[12]).toBeCloseTo(full);
  }
 });
+
+test('a stationary scripted loop exposes frame zero through the first script tick',()=>{
+ setup();
+ const name='gym_bike_slow';
+ character.installReactions({[name]:source().clip});
+ const duration=character.reactionDuration(name)!;
+ character.playReaction(name,Infinity,false,0,true,1,{lockX:false,holdFirstFrame:true});
+ for(let i=0;i<3;i++)character.stepReaction(duration/10);
+ expect(character.reactionProgress).toBe(0);
+ character.setReactionPlaying(name,false);
+ character.finishScriptAnimationFrame();
+ character.stepReaction(duration/4);
+ expect(character.reactionProgress).toBe(0);
+ character.setReactionPlaying(name,true);
+ character.stepReaction(duration/4);
+ expect(character.reactionProgress).toBeCloseTo(.25);
+ character.playReaction(name,Infinity,false,0,true,1,{holdFirstFrame:true});
+ character.setReactionProgress(name,.5);
+ character.finishScriptAnimationFrame();
+ character.stepReaction(duration/4);
+ expect(character.reactionProgress).toBeCloseTo(.75);
+});
+
+test('moving, one-shot, NPC script and ordinary looping poses still advance on their first slice',()=>{
+ setup();
+ const name='scripted';
+ character.installReactions({[name]:source().clip});
+ const duration=character.reactionDuration(name)!;
+ for(const [loop,options] of [[true,{lockX:true,holdFirstFrame:true}],[false,{holdFirstFrame:true}],[true,{lockX:false}],[true,undefined]] as const){
+  character.playReaction(name,Infinity,false,0,true,1,{holdFirstFrame:true});
+  character.playReaction(name,Infinity,false,0,loop,1,options);
+  character.stepReaction(duration/4);
+  expect(character.reactionProgress).toBeCloseTo(.25);
+ }
+});

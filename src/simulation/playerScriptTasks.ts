@@ -70,7 +70,7 @@ export interface PlayerTaskBody{
  view?:{
   hasReaction(name:string):boolean;
   installReactions(clips:Record<string,NativeAnimation>):void;
-  playReaction(name:string,duration?:number,fitDuration?:boolean,startSeconds?:number,loop?:boolean,rate?:number,script?:{lockX?:boolean;lockY?:boolean}):void;
+  playReaction(name:string,duration?:number,fitDuration?:boolean,startSeconds?:number,loop?:boolean,rate?:number,script?:{lockX?:boolean;lockY?:boolean;holdFirstFrame?:boolean}):void;
   scriptedReactionMotion?(dt:number):{x:number;y:number}|undefined;
   clearReaction():void;
   readonly reactionName:string|undefined;
@@ -780,7 +780,7 @@ export class PlayerScriptTasks{
     if(starting){
      this.releaseFinishedAnimation(view);
      // Let the task observe the last frame, even when several physics slices run before SCM.
-     view.playReaction(o.clip,Number.POSITIVE_INFINITY,false,0,o.loop,1,o.startedOnFoot?o:undefined);
+     view.playReaction(o.clip,Number.POSITIVE_INFINITY,false,0,o.loop,1,o.startedOnFoot?{lockX:o.lockX,lockY:o.lockY,holdFirstFrame:o.loop&&!o.lockX}:undefined);
      o.phase='playing';o.elapsed=0;
     }else{
      o.elapsed+=dt;o.remaining-=dt;
