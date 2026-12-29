@@ -9891,7 +9891,7 @@ async function boot() {
      const choosingCourse=shown&&controlNaming()==='touch'&&inSchoolMenu&&schoolPicker(game.introText)==='direction';
      const tattooLayout=shown&&game.introRectangles.spriteBindings[0]?.dictionary==='ld_tatt'&&controlNaming()==='touch'
       ?portLayoutFile(innerWidth,innerHeight,isTabletScreen()):undefined;
-     const raceLayout=shown&&game.introText.count&&controlNaming()==='touch'&&mission?.runtime.hasNamedThread('CPRACE')
+     const raceLayout=shown&&game.introText.count&&controlNaming()==='touch'&&(mission?.runtime.hasNamedThread('CPRACE')||mission?.runtime.hasNamedThread('MTBIKER'))
       ?portLayoutFile(innerWidth,innerHeight,isTabletScreen()):undefined;
      scriptText.draw(shown?{tattooLayout,raceLayout,lines:game.introText.lines,count:game.introText.count,rectangles:game.introRectangles.rectangles,rectangleCount:game.introRectangles.count,sprites:game.introRectangles.spriteBindings}:undefined,
       (key,first,second)=>{
