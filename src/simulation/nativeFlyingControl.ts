@@ -21,7 +21,7 @@ const scale=(a:NativeVec,k:number):NativeVec=>[a[0]*k,a[1]*k,a[2]*k];
 const length=(a:NativeVec)=>Math.hypot(a[0],a[1],a[2]);
 
 /** CVehicle::FlyingControl's flight models (eFlightModel): the RC Baron, and every other plane. */
-export const FLIGHT_MODEL={baron:1,plane:3} as const;
+export const FLIGHT_MODEL={baron:1,plane:3,boat:5} as const;
 /** CVehicle::HeightAboveCeiling (iOS 0x10047a004): 800 for planes; the RC Baron's band starts at 500. */
 export function heightAboveCeiling(z:number,model:number){
  if(model===1||model===2)return z<500?-1:z<950?z-500:z<1500?-1:z-500;
@@ -59,7 +59,7 @@ export function applyGravityAndAirResistance(body:FlyingBody,airResistance:numbe
  body.turnSpeed=scale(body.turnSpeed,.99);
 }
 
-/** FlyingControl's plane branch and common tail for `model` 3 (planes) or 1 (the RC Baron). `vortex` is the hovercraft
+/** FlyingControl's plane branch and common tail for model 3 (planes), 5 (flying boats) or 1 (the RC Baron). `vortex` is the hovercraft
  * (539), whose thrust steers and which never counts as airborne. `wind` is −CWeather::WindDir × fWindMult (none for a
  * mission vehicle). Returns the stall time FlyingControl adds for the audio, in ms. */
 export function planeFlyingControl(body:FlyingBody,flight:FlyingHandling['values'],input:FlyingInputs,model:number,ts:number,o:{vortex?:boolean;wind?:NativeVec;thrustAxis?:NativeVec}={}){
@@ -85,6 +85,9 @@ export function planeFlyingControl(body:FlyingBody,flight:FlyingHandling['values
   thrust=0;
   if(accel<0&&dot(F,body.moveSpeed)<.02)thrust=Math.min(accel-7.76*fwd,0)*flight.thrust;
  }
+ // Flying boats use model 5. Android 0x6de854 scales only the thrust
+ // to one tenth, leaving lift, control torques and resistance unchanged.
+ if(model===FLIGHT_MODEL.boat)thrust*=Math.fround(.1);
  body.moveSpeed=add(body.moveSpeed,o.thrustAxis??F,.008*thrust*ts);
  // Quadratic side slip.
  const side=dot(vel,R);

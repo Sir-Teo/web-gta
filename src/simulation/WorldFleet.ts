@@ -445,6 +445,7 @@ export class WorldFleet {
   vehicleByBody(handle:number){for(const b of this.bikes)if(!b.disposed&&b.body.handle===handle)return b;for(const b of this.boats)if(b.body.handle===handle)return b;return undefined;}
   /** VEHICLES.IDE class of a model (normal, poorfamily, executive, big, ...), once the catalog has loaded. */
   vehicleClass(modelId:number){return this.catalog?.definitions.find(v=>v.id===modelId)?.vehicleClass;}
+  get cheatFlightHandling(){return this.catalog?.flyingHandling.get('SEAPLANE')?.values;}
   /** The catalog's upgrade tables by vehicle model id, for the mod shops' script questions; undefined until it is in. */
   upgradeTables(){
    const catalog=this.catalog;if(!catalog)return undefined;

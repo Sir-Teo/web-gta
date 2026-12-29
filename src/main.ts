@@ -464,6 +464,7 @@ import {initialTankTurret,stepTankTurret,stepTankTurretPad,tankShotDirection,tan
 import {carLightPools} from './render/carLightPools';
 import {pedTypeAtLeastDealer,playerKilledADealer,updateDealerStrengths} from './simulation/nativePopCycleEvents';
 import {NativeSexAppeal} from './simulation/nativeSexAppeal';
+import {cheatFlightPad} from './simulation/nativeCheatFlight';
 import {CHEATS,applyStaminaCheat,applyVehicleHealthCheat,megaPunchBlow,playerWeaponProofCheat,type CheatName,type PopulationTheme} from './simulation/nativeCheats';
 import {rightDoorAlignSlot,vehicleAnimation,VEHICLE_ANIM,VEHICLE_ANIM_GROUP_TABLES} from './assets/vehicleAnimGroups';
 import {stepFogReduction} from './world/nativeFogReduction';
@@ -8889,6 +8890,9 @@ async function boot() {
         bindIgnoredAttachments();
         // Sample once per physics step after vehicle events, including a remote detonation.
         const vehicleControlsOff=playerControlsDisabled(),brakeHeld=!vehicleControlsOff&&input.down('Space');
+        const flight=(CHEATS.isActive('carsFly')||CHEATS.isActive('boatsFly'))&&fleet?.cheatFlightHandling;
+        sim.cheatFlight=flight?{flight,wind:weatherStarted?weather.windDir:undefined,
+         pad:vehicleControlsOff?undefined:cheatFlightPad(steerAxes.x,carPad.steerUpDown??0,carPad.stick?.upDown??0,input.vehiclePedals())}:undefined;
         for(const car of fleet?.cars??[]){car.wetRoads=weatherStarted?weather.wetRoads:0;car.propFor??=other=>vehiclePropFor(other,car);car.firstPersonCamera=!!render.firstPerson;car.widescreenOn=mission?.runtime.game.widescreenOn??false;
           car.aircraftImpacts=aircraftImpacts;
           car.onIgnition??=queueVehicleIgnition;

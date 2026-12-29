@@ -1,3 +1,4 @@
+import {stepCheatFlight} from './nativeCheatFlight';
 import {nativeForceVelocityDelta} from './nativeSpring';
 import {BIKE_KNOCK_OFF,type BikeKnockOffMode} from '../engine/bikeKnockOffMode';
 import {nativeSeatPosition} from '../vehicle/nativeSeatPosition';
@@ -1243,6 +1244,10 @@ export class WorldBike extends DrivableVehicle {
   if(quadPhysics){
    const wheelSteer=this.driveQuad(dt,steerAngle,player,this.brake||!!input.disabled||this.parkingBrake,burnout,sources);
    this.steer=lock>0?-wheelSteer/lock:0;
+   if(this.sim.cheatFlight){
+    const status=this.scriptStatus??(player?0:hasDriver?3:4),airborne=Object.values(this.quadDrive!.compression).every(n=>n===1);
+    stepCheatFlight(this.sim.cheatFlight,this,dt,'car',status,airborne,input.disabled);
+   }
    want=this.speed();
   }
   // CPhysical::ApplySpeed: an abandoned bike lying on its side (|up.z| < 0.707) that is all but still (move speed

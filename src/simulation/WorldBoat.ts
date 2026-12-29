@@ -1,3 +1,4 @@
+import {stepCheatFlight} from './nativeCheatFlight';
 import {CHEATS} from './nativeCheats';
 import type {Vec3} from '../core/math';
 import type {PedestrianHit} from './vehiclePedContact';
@@ -359,6 +360,7 @@ export class WorldBoat extends DrivableVehicle {
   if(this.wrecked){const mass=this.handling.values.mass,floor=mass*.008*100/125;if(floor<this.water.buoyancy)this.water.buoyancy=Math.max(floor,this.water.buoyancy-mass*.001*.008*dt*30);}
   this.processFire(dt,camera);
   this.floatOnWater(dt,recorded);
+  if(this.sim.cheatFlight&&!recorded)stepCheatFlight(this.sim.cheatFlight,this,dt,'boat',this.occupied?0:3,true);
   if(!recorded)this.holdAnchor();
   this.stepVelocity=recorded?undefined:{...this.body.linvel()};
   const v=this.body.linvel(),speed=Math.hypot(v.x,v.z)/50;

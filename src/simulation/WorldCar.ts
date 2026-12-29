@@ -1,3 +1,4 @@
+import {stepCheatFlight} from './nativeCheatFlight';
 import {componentVelocityAt,poweredSurface,solveContactPair,type MovingContactFrame} from './movingContact';
 import type {InstalledCollisionSource} from './nativeScene';
 import type {LoadDamage} from './scriptVehicleProp';
@@ -1299,6 +1300,7 @@ export class WorldCar extends DrivableVehicle {
   this.steerAngle=result.steeringInput.angle;this.gasPedal=result.pedals.gas;this.gear=result.state.drivetrain.transmission.gear;
   this.updateAudioState(seconds*50,result.state.drivetrain.contacts,result.state.wheels,result.pedals);
   if(this.hovercraftDrive)this.flyHovercraft(seconds,p.engineOn);
+  else if(this.sim.cheatFlight&&ghostRoad===undefined)stepCheatFlight(this.sim.cheatFlight,this,seconds,'car',status,!this.wheelsOnGround,this.controlsDisabled);
   if(ghostRoad!==undefined){
    // CPhysical::ProcessCollision locks the up axis to the synthetic road and applies horizontal speed and yaw.
    // The body stays outside Rapier's active set, so integrate that motion here.

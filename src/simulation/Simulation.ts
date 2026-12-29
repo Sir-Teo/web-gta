@@ -214,6 +214,7 @@ export class Simulation {
   /** Recordings and trains can move without streamed terrain, but their
    * bodies still belong to the active area or the shared area. */
   vehicleInArea?:(vehicle:import('./vehicleVisibility').VehicleVisibility)=>boolean;
+  cheatFlight?:import('./nativeCheatFlight').CheatFlightFrame;
   /** Interiors and cutscenes can replace the ground under a vehicle even
    * when the player stays within its ordinary physics range. */
   holdVehicleForScene?:(at:Vec3,playersVehicle:boolean,vehicle:import('./vehicleVisibility').VehicleVisibility)=>boolean;

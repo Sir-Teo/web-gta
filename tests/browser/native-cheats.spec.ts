@@ -120,3 +120,35 @@ test('the typed invisible car toggle keeps fitted wheels and restores the body a
  await page.keyboard.type('XICWMD',{delay:30});
  await expect.poll(visible).toEqual(before);
 });
+
+test('typed flying cars adds lift to the moving car and switches off again',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const id=await page.evaluate(async()=>{
+  const m=(window as any).__game.missionForProfiling(),id=m.vehicles.create(492,{x:2512,y:-1680,z:-100},0);
+  await m.vehicles.whenSettled(id);
+  m.runtime.world.warpPedIntoCar(1,id);
+  return id;
+ });
+ await page.waitForFunction(id=>(window as any).__game.missionForProfiling().vehicles.entity(id)?.occupied,id);
+ const probe=()=>page.evaluate(async id=>{
+  const g=(window as any).__game,car=g.missionForProfiling().vehicles.entity(id),body=car.body;
+  // Start both samples clear of the road, with identical forward speed and pitch.
+  body.setTranslation({x:2512,y:60,z:1680},true);
+  body.setRotation({x:0,y:0,z:0,w:1},true);
+  body.setLinvel({x:0,y:0,z:-40},true);
+  body.setAngvel({x:0,y:0,z:0},true);
+  for(let i=0;i<30&&body.linvel().y===0;i++)await new Promise(requestAnimationFrame);
+  return body.linvel().y;
+ },id);
+ const toggle=async(active:boolean)=>{
+  await page.keyboard.type('CHITTYCHITTYBANGBANG',{delay:25});
+  await expect.poll(()=>page.evaluate(()=>(window as any).__game.state().cheats.active.includes('carsFly'))).toBe(active);
+ };
+ await toggle(true);
+ expect(await probe()).toBeGreaterThan(0);
+ await toggle(false);
+ expect(await probe()).toBeLessThan(0);
+});
