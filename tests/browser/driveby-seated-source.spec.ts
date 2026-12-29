@@ -119,10 +119,11 @@ test('a passenger witnesses an accepted NPC hit on CJ without taking the wound',
   world.warpPedIntoCar(1,car);
   return m.peds.createInCar(4,'MALE01',car,0);
  },car);
- await page.waitForFunction(witness=>{
-  const g=(window as any).__game;
-  return !g.sim.playerCollider.isEnabled()&&!!g.missionForProfiling().peds.entity(witness);
- },witness);
+ // The shot traces CJ's rendered head. The warp can disable his collider one frame before the seat pose.
+ await page.waitForFunction(({car,witness})=>{
+  const g=(window as any).__game,m=g.missionForProfiling();
+  return !g.sim.playerCollider.isEnabled()&&!!m.peds.entity(witness)&&g.render().vehiclePose?.frame.vehicle===m.vehicles.entity(car).car.root;
+ },{car,witness});
  const result=await page.evaluate(({car,witness})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),world=m.runtime.world,w=g.weapons(),vehicle=m.vehicles.entity(car);
   const other=m.peds.entity(witness);other.decisionMaker=4;other.armour=40;
