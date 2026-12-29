@@ -242,7 +242,12 @@ export function captureIntroCheckpoint(runtime:ScmRuntime,scriptedSave:boolean,n
   phoneTimerAge:nowMs===undefined?undefined:pendingPhoneAge(g,nowMs),
   missionPassedAge:nowMs===undefined?undefined:runtime.game.missionPassedAge(nowMs),
   swimmingLesson:g.getInt32(248*4,true),attempts:stats.get(STAT_MISSION_ATTEMPTS),lastPassed:runtime.game.missionPassedKey,
-  oysterDates:flags.includes('oystersAwarded')?[0,1,2,3].map(i=>[g.getInt32(1440+4*i,true),stats.get(253+i)]):undefined,
+  oysterDates:flags.includes('oystersAwarded')?[0,1,2,3].map(i=>{
+   // GF_DATE can award points above 100. GFAGNT 150899 caps that bonus
+   // while syncing the stat, but a compact load skips the active date.
+   const rating=g.getInt32(1440+4*i,true);
+   return rating>100?[100,100]:[rating,stats.get(253+i)];
+  }):undefined,
   denise:{rating:g.getInt32(1436,true),progress:stats.get(252),
    carHelp:!!(g.getUint32(1624,true)&(1<<25))},
   lowriderRace:{position:g.getInt32(LOWRIDER_POSITION,true),seconds:g.getInt32(LOWRIDER_TIME,true)},
@@ -375,6 +380,9 @@ export function restoreIntroCheckpoint(runtime:ScmRuntime,saved:IntroCheckpoint,
  // but changes just the four optional ratings, and only if nonpositive.
  // Keep later dates and breakups. Older slots retained only the award bit.
  if(flags.has('oystersAwarded')){
+  // GFAGNT +88874 (Android +95209) checks COLLS's last count when
+  // reviving an optional relationship. The award guard stops new polls.
+  g.setInt32(3192,50,true);
   stats.set(225,1000);
   for(let i=0;i<6;i++){
    g.setInt32(1412+4*i,1,true);

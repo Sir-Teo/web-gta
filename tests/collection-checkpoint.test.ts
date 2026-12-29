@@ -1,5 +1,6 @@
 import {expect,test} from 'vitest';
 import {readFileSync} from 'node:fs';
+import {readImgEntry,readImgIndex} from '../src/assets/img';
 import {ScmRuntime} from '../src/engine/ScmRuntime';
 import {ScmThread} from '../src/engine/ScmThread';
 import {STAT_MISSIONS_PASSED,STAT_PROGRESS_MADE,STAT_RESPECT_MISSION} from '../src/engine/ScmGameState';
@@ -78,4 +79,42 @@ test('a pending oyster reward stays eligible and malformed optional history cann
  expect(b.values(1440,4)).toEqual([45,45,45,45]);
  const saved=copy(captureIntroCheckpoint(b.r,true)!);
  expect(readIntroCheckpoint({...saved,oysterDates:[[5,101],[0,0],[0,0],[0,0]]})?.oysterDates).toBeUndefined();
+});
+
+test('saving after the GF_DATE bonus keeps the other oyster ratings and respects GFAGNT’s cap',async()=>{
+ const a=setup(),b=setup();
+ a.awards();
+ a.g.setInt32(1556,1,true);a.g.setInt32(1440,100,true);
+ a.g.setInt32(1444,87,true);a.g.setInt32(1448,-999,true);
+ const img=new Blob([new Uint8Array(readFileSync('public/play/world/files/scripts/script.img'))]);
+ const stream=await readImgEntry(img,(await readImgIndex(img)).find(e=>e.name.toLowerCase()==='gf_date.scm')!);
+ stream.set([1,0,4,0],14093);
+ const date=new ScmThread(stream,14082,0,undefined,{game:a.r.game,startScript(){}},a.r.scriptSpace);
+ expect(date.run(0,5)).toBe('waiting');
+ expect(a.g.getInt32(1440,true)).toBe(105);
+ const saved=copy(captureIntroCheckpoint(a.r,true)!);
+ const code=a.r.scriptSpace.slice();code.set([1,0,4,0],152228);
+ const agent=new ScmThread(code,150899,0,undefined,{game:a.r.game,startScript(){}},a.r.scriptSpace);
+ expect(agent.run(0,100)).toBe('waiting');
+ expect(a.g.getInt32(1440,true)).toBe(100);
+ expect(a.stats.get(253)).toBe(100);
+ restoreIntroCheckpoint(b.r,readIntroCheckpoint(saved)!);
+ expect(b.values(1440,4)).toEqual(a.values(1440,4));
+ expect(b.stats.get(253)).toBe(100);
+});
+
+test('GFAGNT still sees the last oyster after COLLS stops polling that stat',()=>{
+ const a=setup(),b=setup();
+ a.awards();
+ expect(a.g.getInt32(3192,true)).toBe(50);
+ restoreIntroCheckpoint(b.r,readIntroCheckpoint(copy(captureIntroCheckpoint(a.r,true)!))!);
+ b.awards(); // Pickup totals alone cannot refill the cache after the award.
+ const code=b.r.scriptSpace.slice();code.set([1,0,4,0],144911);
+ for(const partner of [0,1,2,3,4,5]){
+  const rating=1436+partner*4;
+  b.g.setInt32(1556,partner,true);b.g.setInt32(rating,-99,true);
+  const agent=new ScmThread(code,144846,0,undefined,{game:b.r.game,startScript(){}},b.r.scriptSpace);
+  expect(agent.run(0,20)).toBe('waiting');
+  expect(b.g.getInt32(rating,true)).toBe(partner===0||partner===5?-99:45);
+ }
 });
