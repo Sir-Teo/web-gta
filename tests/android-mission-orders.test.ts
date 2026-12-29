@@ -338,6 +338,22 @@ test('N.O.E. waits for the Rustler, then sets health before the original heading
  expect(events).toEqual([[1234,2000],[1234,180]]);
 });
 
+test.each([false,true])('The 90 parks both Banshees either side of the gap (touch %s)',touch=>{
+ const createCar=vi.fn().mockReturnValueOnce(10).mockReturnValueOnce(11).mockReturnValueOnce(12);
+ const freezeVehiclePosition=vi.fn();
+ const {t}=fixture(71,{createCar,freezeVehiclePosition,setVehicleHeading:()=>{}},touch);
+ t.writeFloat({type:2,value:1020},-2048);
+ t.writeFloat({type:2,value:1024},-100);
+ t.writeFloat({type:2,value:1028},35);
+ t.scriptSpace.set([1,0,4,0],t.base+13652);
+ t.ip=t.base+13473;t.run(0,20);
+ const offset=touch?7:6;
+ expect(createCar.mock.calls.map(call=>call.slice(0,4))).toEqual([
+  [429,-2048+offset,-175,35],[429,-2048-offset,-175,35],[429,-2048,-100,35]
+ ]);
+ expect(freezeVehiclePosition.mock.calls).toEqual([[10,true],[11,true]]);
+});
+
 test.each([false,true])('Burn and Lap announces and scores the final crossing while still moving (touch %s)',touch=>{
  let stopped=false;
  const {t,run}=fixture(71,{vehicleIsStopped:()=>stopped},touch);
@@ -353,6 +369,25 @@ test.each([false,true])('Burn and Lap announces and scores the final crossing wh
    expect(t.ip-t.base-4).toBe(stopped||completed===laps?score:drive);
   }
   run(11255);expect(t.condition).toBe(completed<laps);
+ }
+});
+
+test.each([false,true])('Wheelie Weave scores the centre of its highlighted box (touch %s)',touch=>{
+ const highlightArea=vi.fn(),car={x:-2048,y:-200,z:35};
+ const {t,run}=fixture(71,{highlightArea,pedVehicle:()=>12,pedPosition:()=>car,vehiclePosition:()=>car},touch);
+ t.writeFloat({type:2,value:1220},car.x);
+ t.writeFloat({type:2,value:1224},-200);
+ t.writeFloat({type:2,value:1028},car.z);
+ t.scriptSpace.set([1,0,4,0],t.base+16191);
+ const target=touch?-190:-200;
+ for(car.y of [-200,-190,target-3]){
+  run(15860);
+  expect(highlightArea).toHaveBeenLastCalledWith(expect.any(Number),{...car,y:target},4);
+  expect(t.condition).toBe(Math.abs(car.y-target)<=4);
+  t.ip=t.base+16031;t.run(0,20);
+  expect(t.readInt({type:2,value:1068})).toBe(car.y===target?100:car.y===target-3?78:0);
+  expect(t.readFloat({type:2,value:1024})).toBe(-200);
+  expect(t.readFloat({type:2,value:1224})).toBe(-200);
  }
 });
 

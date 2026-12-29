@@ -483,11 +483,19 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    // Driving school shares the timer between the two course directions.
    literal('SET_VAR_INT',[8357,16967],1,7000);
    literal('SET_VAR_INT',[12001],1,13000);
+   // The 90 (Android +14071, +14139) parks the two Banshees 14 m apart.
+   literal('ADD_VAL_TO_FLOAT_VAR',[13481],1,7);
+   literal('SUB_VAL_FROM_FLOAT_VAR',[13549],1,7);
    // Burn and Lap (Android +11609, +11689, +11792) announces the
    // final lap after two circuits and finishes on the third crossing.
    literal('IS_NUMBER_GREATER_THAN_INT_VAR',[11072],0,2);
    literal('IS_INT_VAR_EQUAL_TO_NUMBER',[11152],1,3);
    literal('IS_NUMBER_GREATER_THAN_INT_VAR',[11255],0,3);
+   // Wheelie Weave adds 10 m to the target Y for both the highlighted
+   // box and the distance grade (Android +16558…+16580, +16781).
+   for(const [at,index] of [[15860,2],[16061,3]])rules.set(at,(t,i)=>{
+    i.parameters[index]={type:6,value:t.readFloat(i.parameters[index])+10};
+   });
    // Android checks 11 grades for each reward car. After global 101
    // passes, go straight to 102. Keep global 92's lesson and score.
    for(const [at,next] of [[24773,24798],[25021,25046],[25269,25294]]){
