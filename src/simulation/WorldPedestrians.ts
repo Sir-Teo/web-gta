@@ -7386,7 +7386,7 @@ export class WorldPedestrians {
   const speedOf=(moveState:number)=>moveState>=7?p.sprintSpeed:moveState>=5?p.runSpeed:p.walkSpeed;
   switch(w.phase){
    case 'first':case 'look':{
-    if(!w.route.routeHasPoints)w.route.compute(this.nativeOrigin(p),w.point,this.buildingHit);
+    if(!w.route.routeHasPoints)w.route.compute(this.nativeOrigin(p),w.point,this.buildingHit,Math.random,p.actor.player.heading);
     if(w.route.routeHasPoints){
      if(w.clip&&p.view.reactionName===w.clip)p.view.clearReaction();
      w.clip=undefined;w.phase='follow';w.at=0;w.still={x:q.x,z:q.z,seconds:0};

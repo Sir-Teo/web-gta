@@ -1,9 +1,9 @@
 /* CTaskComplexWalkRoundBuildingAttempt's route (TaskComplexWalkRoundBuildingAttempt.cpp, reversed: ComputeMoveDir
  * 0x654B80, ComputeCrapRoute 0x656F80, ComputeRoute 0x657BA0). A ped that walks into a building while seeking a
  * point or a ped gets a route of one or two points along the wall toward the side its target lies on (both sides
- * head on), each tried with growing reach, one attempt a frame; past twenty attempts, or when the first finds the
- * wall goes on, it takes the "crap" route: a random step back off the wall. Native axes (x east, y north, z up);
- * a ped's position is its origin, half a unit over which the lines are cast from its feet. */
+ * head on), each tried with growing reach, one attempt a frame. On attempt twenty, or when it cannot
+ * even move along the wall on its first try, it takes the fallback route. Native axes
+ * (x east, y north, z up). Sight lines start half a unit below the ped's origin. */
 export interface V3 {x:number;y:number;z:number}
 /** CPointRoute's capacity. */
 export const POINT_ROUTE_CAPACITY=8;
@@ -26,10 +26,13 @@ export class WalkRoundBuildingRoute {
  constructor(readonly impactPos:V3,normal:V3,readonly headOn:boolean){
   const l=Math.hypot(normal.x,normal.y)||1;this.normal={x:normal.x/l,y:normal.y/l,z:0};
  }
- /** ComputeMoveDir: the target's offset from the impact, less its part along the wall's normal. */
- moveDir(target:V3):V3{
-  const t={x:target.x-this.impactPos.x,y:target.y-this.impactPos.y},along=t.x*this.normal.x+t.y*this.normal.y;
-  return {x:t.x-this.normal.x*along,y:t.y-this.normal.y*along,z:0};
+ /** Android 0x653b28. Project the destination from the walker onto the wall's tangent.
+  * When the target is straight ahead the walker tries its own right first. */
+ moveDir(origin:V3,target:V3,heading?:number):V3{
+  const offset={x:target.x-origin.x,y:target.y-origin.y},along=offset.x*this.normal.x+offset.y*this.normal.y;
+  const x=offset.x-this.normal.x*along,y=offset.y-this.normal.y*along,d=Math.hypot(x,y);
+  if(d<.0001)return heading===undefined?{x:-this.normal.y,y:this.normal.x,z:0}:{x:-Math.cos(heading),y:-Math.sin(heading),z:0};
+  return {x:x/d,y:y/d,z:0};
  }
  /** ComputeCrapRoute: a point one to two units off the wall and up to one to either side, short of whatever it
   * hits by 0.35; nothing when that is under 0.35 away. */
@@ -46,28 +49,27 @@ export class WalkRoundBuildingRoute {
   }
   this.crapHasPoints=true;
  }
- /** ComputeRoute: one attempt. Each side (the target's, then head on the other) is tried at the target's offset along
-  * the wall times the attempt number (±0.2), 0.35 off the wall: a point that sees the target is the route; one from
-  * which the wall's end can be rounded (two units back toward it is clear, from it and from 0.7 short of it) makes a
-  * two-point route when that point sees the target, and the first such is kept as the crap route. A first attempt
-  * that tries every side and returns nothing jumps to the crap route. */
- compute(origin:V3,target:V3,hit:BuildingHit,random=Math.random){
+ /** ComputeRoute (Android 0x653c00): probe one metre farther along the wall
+  * per attempt, from the impact point. Test the target side first, then the
+  * opposite side on a head-on hit. A second point may be needed past a corner. */
+ compute(origin:V3,target:V3,hit:BuildingHit,random=Math.random,heading?:number){
   this.attempts++;
-  if(this.attempts+1>=WALK_ROUND_ATTEMPTS){
+  this.route.length=0;
+  if(this.attempts>=WALK_ROUND_ATTEMPTS){
    if(!this.crapHasPoints)this.computeCrapRoute(origin,hit,random);
-   this.route.length=0;this.route.push(...this.crap);this.routeHasPoints=true;
+   this.route.push(...this.crap);this.routeHasPoints=true;
    return;
   }
   const clear=(a:V3,b:V3)=>!hit(a,b),normal2=scale(this.normal,2);
-  let generated=0;
-  for(let num=1;num>=-1;generated++,num-=this.headOn?2:3){
-   let dir=this.moveDir(target);
-   dir=scale(dir,rangeOf(random,-.2,.2)+this.attempts);
-   dir=scale(dir,num);
-   dir=add(dir,scale(this.normal,.35));
-   const feet={x:origin.x,y:origin.y,z:origin.z-.5},point=add(feet,dir),l=length(dir)||1;
-   const behind=sub(point,scale(dir,.7/l));
-   if(!clear(feet,point))continue;
+  const tangent=this.moveDir(origin,target,heading),feet={x:origin.x,y:origin.y,z:origin.z-.5};
+  const impact={x:this.impactPos.x,y:this.impactPos.y,z:this.impactPos.z-.5};
+  let blocked=0;
+  for(let num=1;num>=-1;num-=this.headOn?2:3){
+   const dir=add(scale(tangent,num*(this.attempts+rangeOf(random,-.2,.2))),scale(this.normal,.35));
+   const point=add(impact,dir),behind=sub(point,scale(dir,.7/length(dir)));
+   // Only failure of the approach (0x653e88) counts. A wall that
+   // continues past this point is a reason to try farther next frame.
+   if(!clear(feet,point)){blocked++;continue;}
    if(clear(point,target)){if(this.route.length<POINT_ROUTE_CAPACITY)this.route.push(point);this.routeHasPoints=true;return;}
    const round=sub(point,normal2);
    if(!clear(point,round))continue;
@@ -75,7 +77,7 @@ export class WalkRoundBuildingRoute {
    if(!this.crapHasPoints){if(this.crap.length+2<=POINT_ROUTE_CAPACITY)this.crap.push(point,round);this.crapHasPoints=true;}
    if(clear(round,target)){if(this.route.length+2<=POINT_ROUTE_CAPACITY)this.route.push(point,round);this.routeHasPoints=true;}
   }
-  if(this.attempts===1&&generated===(this.headOn?2:1))this.attempts=WALK_ROUND_ATTEMPTS;
+  if(this.attempts===1&&blocked===(this.headOn?2:1))this.attempts=WALK_ROUND_ATTEMPTS;
  }
 }
 
