@@ -95,17 +95,18 @@ test('a failed model load frees only its own reservation, once',()=>{
 test('clearing a generator while its model loads still holds the site when the vehicle pool fills',()=>{
  const slots=new NativeVehicleSlots<object>(),id='driveway';
  const pending={cleared:false},timing={nextGenTime:0,waitUntilFarFromPlayer:false};
+ const record={id,position:[0,0,10],timing};
  const fleet=Object.assign(Object.create(WorldFleet.prototype),{
-  slots,pendingGenerators:new Map([[id,pending]]),generatorState:new Map([[id,timing]]),
+  slots,outside:()=>true,pendingGenerators:new Map([[id,pending]]),generatorState:new Map([[id,timing]]),
  });
  const last={};
  for(let i=0;i<109;i++)slots.allocate({});
- expect(fleet.canPublishGenerator({id,timing},500)).toBe(true);
+ expect(fleet.canPublishGenerator(record,500)).toBe(true);
  slots.allocate(last);
- expect(fleet.canPublishGenerator({id,timing},500)).toBe(false);
+ expect(fleet.canPublishGenerator(record,500)).toBe(false);
  expect(timing.waitUntilFarFromPlayer).toBe(false);
  pending.cleared=true;
- expect(fleet.canPublishGenerator({id,timing},500)).toBe(false);
+ expect(fleet.canPublishGenerator(record,500)).toBe(false);
  slots.release(last);
  expect(timing).toEqual({nextGenTime:500+GENERATOR_TAKEN_WAIT_MS,waitUntilFarFromPlayer:true});
 });
