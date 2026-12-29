@@ -202,3 +202,41 @@ test.each([[Math.PI/2,0],[-Math.PI/2,0],[Math.PI/4,0],[Math.PI/2,4]])(
  expect(Math.hypot(turn.x,turn.y,turn.z)).toBeLessThanOrEqual(2);
  expect(Math.abs(turn.x)).toBeLessThan(.001);
 });
+
+test('a crane can lower or release a police bike more than 40 m above a loaded quarry floor',async()=>{
+ const {bike,before,sim}=await rider(523);
+ bike.finishExit({x:3,y:0,z:0});
+ const body=bike.body,top={x:0,y:52,z:0};
+ sim.collisionLoaded=()=>true;
+ body.setTranslation(top,true);
+ before(false);
+ expect(body.isEnabled()).toBe(false);
+ bike.carriedByRope=true;
+ before(false);
+ expect(body.isEnabled()).toBe(true);
+ bike.carriedByRope=false;
+ for(let i=0;i<100;i++){before(false);sim.world.step();}
+ expect(body.translation().y).toBeLessThan(30);
+ // Once the bike gets near the ground, later jumps use the short ray again.
+ body.setTranslation(top,true);
+ for(let i=0;i<35;i++)before(false);
+ expect(body.isEnabled()).toBe(false);
+});
+
+test('a crane lift does not bypass unloaded terrain or survive teleport',async()=>{
+ const {bike,before,sim}=await rider(523);
+ bike.finishExit({x:3,y:0,z:0});
+ const body=bike.body;
+ body.setTranslation({x:0,y:52,z:0},true);
+ sim.collisionLoaded=()=>false;
+ bike.carriedByRope=true;
+ before(false);
+ expect(body.isEnabled()).toBe(false);
+ sim.collisionLoaded=()=>true;
+ for(let i=0;i<35;i++)before(false);
+ expect(body.isEnabled()).toBe(true);
+ bike.carriedByRope=false;
+ bike.resetAfterTeleport();
+ before(false);
+ expect(body.isEnabled()).toBe(false);
+});

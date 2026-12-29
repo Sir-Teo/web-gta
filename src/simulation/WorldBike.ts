@@ -1431,6 +1431,7 @@ export class WorldBike extends DrivableVehicle {
  }
  /** Fixed ground or water under the bike. An unloaded area uses the autopilot's road height when available. */
  private groundCheck={seconds:0,loaded:true};
+ private raisedByRope=false;
  settleSpawnGround?:()=>boolean;
  private collisionLoaded(dt:number){
   // Looked at every tenth of a second while it moves (a ridden bike covers six units in half a second), and only forty
@@ -1438,10 +1439,16 @@ export class WorldBike extends DrivableVehicle {
   // rode off the window's edge and fell to it. Water under it counts as somewhere to be. The player's own bike is
   // always inside the window (the terrain hold sees to that) and may fall far off a roof, so it looks all the way.
   const g=this.groundCheck;
+  if(this.carriedByRope&&!this.raisedByRope){this.raisedByRope=true;g.seconds=0;}
   g.seconds-=dt;if(g.seconds>0)return g.loaded;
   const v=this.body.linvel();g.seconds=Math.hypot(v.x,v.z)>1?.1:.5;
   const p=this.body.translation();
-  g.loaded=!!this.sim.world.castRay(new RAPIER.Ray({x:p.x,y:p.y+2,z:p.z},{x:0,y:-1,z:0}),this.occupied?500:40,true,RAPIER.QueryFilterFlags.ONLY_FIXED)||this.waterLevel?.(p.x,-p.z)!==undefined;
+  // The Quarry crane can lift a bike over 40 m. Keep it falling when
+  // the cable pays out or releases it high above loaded terrain.
+  const deep=this.occupied||this.raisedByRope&&this.sim.collisionLoaded?.(p.x,p.z)!==false;
+  const hit=this.sim.world.castRay(new RAPIER.Ray({x:p.x,y:p.y+2,z:p.z},{x:0,y:-1,z:0}),deep?500:40,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
+  if(!this.carriedByRope&&hit&&hit.timeOfImpact<=40)this.raisedByRope=false;
+  g.loaded=!!hit||this.waterLevel?.(p.x,-p.z)!==undefined;
   // A quad can straddle a gap with the centre ray over empty space.
   // Only a real fixed support may stand in for the terrain check.
   if(!g.loaded&&this.quad)g.loaded=NATIVE_CAR_WHEELS.some(this.quadProbes(true));
@@ -1718,7 +1725,7 @@ export class WorldBike extends DrivableVehicle {
    }
   }
   this.kerbTravel=this.previousKerbTravel=0;
-  this.groundCheck.seconds=0;
+  this.groundCheck.seconds=0;this.raisedByRope=false;
   this.stepTurn=undefined;// Do not reuse a pre-impact turn after relocation.
  }
  place(position:{x:number;y:number;z:number},rotation:{x:number;y:number;z:number;w:number}){
