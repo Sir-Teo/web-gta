@@ -301,6 +301,12 @@ export class WorldCar extends DrivableVehicle {
  carTraction=1;
  /** vehicleFlags.bTakeLessDamage (SET_CAR_STRONG). */
  takeLessDamage=false;
+ /** IS_CAR_IN_WATER also accepts the Vortex's front-left suspension on shallow water. */
+ get vortexOnWater(){
+  if(this.modelId!==MODEL_VORTEX)return false;
+  const wheel=this.wheelGround[CAR_WHEEL_INDEX.frontLeft];
+  return (this.lastCompression?.frontLeft??1)<1&&!!wheel&&!!this.surfaces.get(wheel.material)?.values.shallowWater;
+ }
  /** CAutomobile::m_nNumContactWheels: the wheels whose suspension line touched something last step. */
  get wheelsOnGround(){const c=this.lastCompression;return c?Object.values(c).filter(x=>x<1).length:0;}
  /** m_fWheelsSuspensionCompressionPrev, front left, rear left, front right, rear right (1 off the ground). */
@@ -380,7 +386,7 @@ export class WorldCar extends DrivableVehicle {
   /** Alarm horn, seconds remaining: 15 s when an armed alarm goes off (CPhysical::AddCollisionRecord on a vehicle
    * collision), 8 s for the authored break-in rattle; nearby foot officers investigate. */
   alarm=0;
-  private surfaces:Map<number,{values:{glass:number;roughness?:number};adhesionGroup?:string}>;
+  private surfaces:Awaited<ReturnType<typeof loadWorldRoadMaterials>>['records'];
   onWindscreenCrack?:()=>void;
   /** CarWindscreenShatters reports the sound at the vehicle origin before releasing the panes. */
   onWindscreenShatter?:(frame:NonNullable<ReturnType<typeof carWindscreenFrame>>,moveSpeed:Vec,origin:Vec)=>void;

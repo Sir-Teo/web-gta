@@ -1,4 +1,5 @@
 import {BIKE_KNOCK_OFF} from './engine/bikeKnockOffMode';
+import {scriptVehicleInWater} from './simulation/nativeBuoyancy';
 import {scriptVehicleProp} from './simulation/scriptVehicleProp';
 import {playScriptRiderDeath,scriptRiderDeath} from './vehicle/scriptRiderDeath';
 import {CHEAT_ALL_TAXIS_NITRO} from './engine/ScmCheats';
@@ -14533,7 +14534,7 @@ async function boot() {
                  scriptVehicleStopped,
                  scriptVehicleOnFire:car=>(car as ScriptCar).onFire,
                  scriptVehicleEntryFire:vehicleEntryFire,
-                 scriptVehicleInWater:car=>!!(car as {inWater?:boolean}).inWater,
+                 scriptVehicleInWater,
                  waterLevelAt:(x,y,waves)=>{const levels=render.lighting.water.levels;return waves?levels?.level(x,y,0):levels?.levelNoWaves(x,y,0);},
                  scriptVehicleOnScreen:vehicleOnScreen,
                  explodeScriptVehicle:car=>{(car as {blowUp?:()=>void}).blowUp?.();},

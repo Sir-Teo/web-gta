@@ -23,6 +23,15 @@ export interface NativeBuoyancyBody {
 }
 const MODEL_LEVIATHAN=417,MODEL_SKIMMER=460,MODEL_SEASPARROW=447,MODEL_VORTEX=539;
 const f=Math.fround;
+
+/** IS_CAR_IN_WATER (Android 0x41a018–58) tests physicalFlags bit 8. Car and bike
+ * buoyancy set it with bIsDrowning, boat control uses lift. Bit 27 also covers
+ * light contact. The Vortex gets a separate shallow-water wheel check. */
+export function scriptVehicleInWater(vehicle:unknown){
+ const v=vehicle as {drowning?:boolean;submergedInWater?:boolean;vortexOnWater?:boolean};
+ return !!(v.drowning||v.submergedInWater||v.vortexOnWater);
+}
+
 export interface SavedVehicleWater {touching:boolean;scale:number}
 interface VehicleWater {touching:boolean;buoyancy:number}
 
