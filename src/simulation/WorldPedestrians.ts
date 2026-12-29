@@ -1324,6 +1324,7 @@ export class WorldPedestrians {
    const type=foe?nativePedType(pedTypeName(foe)):PED_TYPE_PLAYER1;
    if(type===undefined||!((hate|dislike)&(1<<type))||(foe?foe.health:this.sim.player.health)<=0)continue;
    if(foe&&(this.sameScriptGroup?.(p,foe)||p.party&&p.party===foe.party))continue;
+   if(this.sharesPlayerGroup(p,foe))continue;
    const q=foe?foe.actor.player.position:this.sim.player.position;
    if(!this.seesForAcquaintance(p,state.heading,Math.hypot(q.x-state.position.x,q.z-state.position.z),foe))continue;
    const dm=this.threatDecisionMaker(p);
@@ -1341,6 +1342,11 @@ export class WorldPedestrians {
    p.acquaintanceScan=ACQUAINTANCE_RAISED_SCAN_SECONDS;
    return;
   }
+ }
+ // CPedGroups::AreInSameGroup (Android 0x5a697c) reads membership slots.
+ // SET_GROUP_MEMBER takes effect before the follow task starts.
+ private sharesPlayerGroup(p:Pedestrian,other?:Pedestrian){
+  return playerGroupMember(this,p)&&(!other||playerGroupMember(this,other));
  }
  private threatDecisionMaker(p:Pedestrian,reason:'scan'|'shot'|'alert'='scan'){
   const dm=this.scriptDecisionMaker?.(p.decisionMaker);
@@ -1442,7 +1448,7 @@ export class WorldPedestrians {
     continue;
    }
    // CEventAcquaintancePed::AffectsPed (Android 0x4ea1fc) checks the recipient's fire at delivery.
-   if(p.onFire>0)continue;
+   if(p.onFire>0||this.sharesPlayerGroup(p,foe))continue;
    this.noteEvent(p,alert.type);
    if(p.follow||p.retaliate>0||p.flee>0||this.hasScriptTask(p))continue;
    const dm=this.threatDecisionMaker(p,'alert')??this.catalog?.decisionMakers?.[p.decisionMaker];

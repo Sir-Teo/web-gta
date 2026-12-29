@@ -208,6 +208,46 @@ function aimScene(){
  return {crowd,sender,near,turned,outside,relay,deliver,aim:()=>crowd.gunAimedAt(0,player.position)};
 }
 
+test('a guard joining CJ’s group cannot raise an acquaintance alert against him before the follow task starts',()=>{
+ const {crowd,sender,near,deliver}=aimScene();
+ sender.pedScanner.entities.unshift('player');
+ crowd.inPlayerGroup=(p:unknown)=>p===sender;
+ crowd.scanMissionEnemies(sender,.1);deliver(1800);
+ expect(sender).not.toHaveProperty('highestEvent');
+ expect(near).not.toHaveProperty('highestEvent');
+ crowd.inPlayerGroup=()=>false;
+ crowd.scanMissionEnemies(sender,4);deliver(2700);
+ expect(sender).toMatchObject({highestEvent:{type:EVENT.acquaintancePedHate}});
+ expect(near).toMatchObject({highestEvent:{type:EVENT.acquaintancePedHate}});
+});
+
+test('a copied sighting rechecks membership in the source’s group at delivery',()=>{
+ const {crowd,sender,near,turned,deliver}=aimScene();
+ sender.pedScanner.entities.unshift('player');
+ crowd.inPlayerGroup=(p:unknown)=>p===turned;
+ crowd.scanMissionEnemies(sender,.1);
+ crowd.inPlayerGroup=(p:unknown)=>p===near;
+ deliver(1800);
+ expect(near).not.toHaveProperty('highestEvent');
+ expect(turned).toMatchObject({highestEvent:{type:EVENT.acquaintancePedHate}});
+});
+
+test('a guard rejects a copied sighting of another player group member',()=>{
+ const {crowd,enemy,friends,scan,deliver}=scene();
+ scan();
+ crowd.inPlayerGroup=(p:unknown)=>p===friends[0]||p===enemy;
+ deliver(1800);
+ expect(friends[0]).not.toHaveProperty('highestEvent');
+ expect(friends[1]).toMatchObject({highestEvent:{type:EVENT.acquaintancePedHate}});
+});
+
+test('the group exemption for damage by the player still permits a copied damage event',()=>{
+ const {crowd,near,hit,deliver}=damageScene();
+ hit();crowd.inPlayerGroup=(p:unknown)=>p===near;
+ deliver(1800);
+ expect(near).toMatchObject({highestEvent:{type:EVENT.damage}});
+});
+
 test('a copied gun aim checks the friend’s own sight at delivery and never relays twice',()=>{
  const {sender,near,turned,outside,relay,deliver,aim}=aimScene();
  aim();aim();
