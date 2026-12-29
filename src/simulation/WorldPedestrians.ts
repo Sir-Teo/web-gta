@@ -890,6 +890,13 @@ const ATTRACTOR_SCAN_RANGE=3,ATTRACTOR_SCAN_SECONDS=1;
  * inside 4 units, and giving the door up after 30 s of seeking it. */
 const ENTER_CAR_DOOR_RADIUS=.5,ENTER_CAR_SLOW_DOWN_DISTANCE=4;
 const GO_TO_PED_WALK_DISTANCE=2;
+/** CEntitySeekPosCalculatorRadiusAngleOffset. The target's native heading is its
+ * yaw less half a turn. Use the same point to choose the pace on a detour. */
+function goToPedDestination(holder:{position:RAPIER.Vector;heading:number},offset?:{angle:number;radius:number}){
+ if(!offset)return holder.position;
+ const angle=holder.heading-Math.PI+offset.angle,q=holder.position;
+ return {x:q.x-Math.sin(angle)*offset.radius,y:q.y,z:q.z-Math.cos(angle)*offset.radius};
+}
 /** CTaskSimpleGunControl's leisure time as CTaskComplexGoToPointAiming makes it: 600000 ms. */
 const GUN_CONTROL_AIM_SECONDS=600;
 /** CTaskComplexSeekEntityAiming's subtasks: CTaskComplexSeekEntity's 50,000 ms at most, and CTaskSimpleStandStill's
@@ -7218,6 +7225,14 @@ export class WorldPedestrians {
   }
   if(o?.kind==='followNodeRoute'&&o.lastIsTarget&&o.at===o.points.length-1)
    return {point:{x:o.target.x,y:-o.target.z,z:o.target.y},moveState:o.moveState,kill:false};
+  // SeekEntity passes the entity and a zero offset to the detour (Android
+  // 0x4f5438, 0x4f55c4). The seek resumes its own offset on the other side.
+  if(o?.kind==='gotoPed'&&!o.follow&&!o.alongside&&!o.point){
+   const target=o.target??'player',holder=o.target?.actor.player??this.sim.player;
+   const to=goToPedDestination(holder,o.offset),q=p.actor.player.position;
+   const moveState=goToPointMoveState(6,Math.hypot(to.x-q.x,to.z-q.z),GO_TO_PED_WALK_DISTANCE);
+   return {point:this.nativeOrigin(target),target,moveState,kill:false};
+  }
   if(o?.kind==='enterCar'&&o.approach)return {...o.approach,kill:false};
   return undefined;
  }
@@ -10818,9 +10833,7 @@ export class WorldPedestrians {
     }else if(p.order.kind==='gotoPed'){
      const o=p.order,q=p.actor.player.position;dx=0;dz=0;
      const point=o.point?.(),holder=o.point?(point&&{position:{x:point.x,y:point.z,z:-point.y},heading:0}):o.target?((o.alongside||o.target.health>0)&&this.people.includes(o.target)?o.target.actor.player:undefined):this.sim.player;
-     // The offset point: the target's native heading is its yaw less half a turn; the native offset (-sin a, cos a)
-     // runs (-sin a, -cos a) here.
-     const target=holder&&(o.offset?(()=>{const a=holder.heading-Math.PI+o.offset!.angle;return {x:holder.position.x-Math.sin(a)*o.offset!.radius,y:holder.position.y,z:holder.position.z-Math.cos(a)*o.offset!.radius};})():holder.position);
+     const target=holder&&goToPedDestination(holder,o.offset);
      if(o.remaining!==Number.POSITIVE_INFINITY)o.remaining-=dt;
      if(!target||o.remaining<=0||(o.footsteps&&!o.target&&this.sim.player.health<=0))this.startNextOrder(p);
      else if(o.alongside){
