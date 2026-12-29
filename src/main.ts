@@ -6807,7 +6807,8 @@ async function boot() {
   }
   // The help box draws the buttons it names: a touch button's glyph beside its name, as the mobile ports' help shows the
   // widget itself, and a played pad's face buttons as their symbols, as the PS2 original's did.
-  hud.decorateHelp=(box,text)=>showHelpIcons(box,text,controlsNamedIn(text),controlNameOf,controlNaming());
+  hud.decorateHelp=(box,text)=>showHelpIcons(box,text,controlsNamedIn(text),controlNameOf,controlNaming(),
+   mission?.runtime.game.help.message==='CR_2'?'mission_start':undefined);
   // A phone keeps less of the streamed world it has left behind, textures counted (ModelObjects RETAINED_MODELS), and
   // one that says it has 2 GB or less half that again.
   // It keeps fewer of the world's decoded chunks too, in the page and in the streaming worker: 24 MB each (16 at 2 GB or
@@ -7627,6 +7628,7 @@ async function boot() {
     if(onCall)touch.setEnterArt('hud_Cellphone','End call');
     // CRANE1, CRANE2 and CRANE3 switch from widget 69 to 71 in the cab.
     else if(touchEnterNear&&game?.playerInfo.controlsCrane)touch.setEnterArt('hud_x',undefined,'Exit crane');
+    else if(touchEnterNear&&game?.pads.craneEntry)touch.setEnterArt('mission_start');
     else if(touchEnterNear){
      touch.setEnterArt(enterWidgetArt(target&&{type:fleet?.vehicleIdeType(target.modelId),modelId:target.modelId,
       hydraulics:'hydraulics' in target&&!!target.hydraulics},!inVehicle&&!sim.jetPack,!!sim.jetPack),

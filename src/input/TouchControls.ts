@@ -69,7 +69,7 @@ const PAD_GLYPHS:Readonly<Record<'playstation'|'xbox',Readonly<Record<string,{gl
 /** The help box's text with each button it names drawn as the button: with the touch controls a button's glyph before its
  * name, with a pad its face buttons' symbols in place of their names. Only the names the text's ~k~ tokens put there
  * (`named`, their actions; `nameOf`, what each is called now) are drawn, so a capitalised word of its own stays. */
-export function showHelpIcons(box:HTMLElement,text:string,named:readonly string[],nameOf:(action:string)=>string|undefined,naming:'keys'|'touch'|'playstation'|'xbox'='touch'){
+export function showHelpIcons(box:HTMLElement,text:string,named:readonly string[],nameOf:(action:string)=>string|undefined,naming:'keys'|'touch'|'playstation'|'xbox'='touch',enterArt?:TouchWidgetArt){
  const pad=naming==='playstation'||naming==='xbox'?PAD_GLYPHS[naming]:undefined,drawn=pad??(naming==='touch'?HELP_ICONS:{});
  const called=named.map(nameOf).filter((n):n is string=>!!n);
  // A run of the stick's directions reads "the STICK" (gxt's DIRECTION_RUNS).
@@ -84,7 +84,8 @@ export function showHelpIcons(box:HTMLElement,text:string,named:readonly string[
   if(pad){const {glyph,colour}=pad[part];key.className='help-key pad';key.textContent=glyph;key.style.color=colour;key.setAttribute('role','img');key.setAttribute('aria-label',part);return key;}
   key.className='help-key';
   if(HELP_ICONS[part]==='stick')key.dataset.control='stick';
-  const art=part==='BRAKE'&&named.includes('VEHICLE_HANDBRAKE')?'handbrake':HELP_ART[part];key.innerHTML=art?touchWidgetArtHtml(art):touchIconSvg(HELP_ICONS[part]);key.append(part);return key;
+  const art=part==='ENTER'&&enterArt?enterArt:part==='BRAKE'&&named.includes('VEHICLE_HANDBRAKE')?'handbrake':HELP_ART[part];
+  key.innerHTML=art?touchWidgetArtHtml(art):touchIconSvg(HELP_ICONS[part]);key.append(part);return key;
  }));
 }
 /** What the player is doing, which picks the buttons shown. */

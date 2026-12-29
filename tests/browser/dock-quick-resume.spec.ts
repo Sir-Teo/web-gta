@@ -133,7 +133,8 @@ test.describe('touch crane controls',()=>{
    const g=(window as any).__game,r=g.missionForProfiling().runtime;
    return !g.state().terrainHold&&(script==='CRANE3'?r.globals.getInt32(41968,true)===1:r.game.help.message==='CR_2');
   },site.script,{timeout:20000});
-  await expect(enter.locator('.widget-art')).toHaveAttribute('data-art','hud_car');
+  await expect(enter.locator('.widget-art')).toHaveAttribute('data-art','mission_start');
+  if(site.script!=='CRANE3')await expect(page.locator('.help-box .help-key .widget-art')).toHaveAttribute('data-art','mission_start');
   await enter.tap();
   await page.waitForFunction(script=>{
    const g=(window as any).__game,r=g.missionForProfiling().runtime;
@@ -146,7 +147,7 @@ test.describe('touch crane controls',()=>{
   await exit.tap();
   await expect.poll(crane,{timeout:15000}).toBe(0);
   await walk();
-  await expect(enter.locator('.widget-art')).toHaveAttribute('data-art','hud_car',{timeout:15000});
+  await expect(enter.locator('.widget-art')).toHaveAttribute('data-art','mission_start',{timeout:15000});
   await expect(exit).toHaveCount(0);
  });
 });
