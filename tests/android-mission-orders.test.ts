@@ -1004,3 +1004,40 @@ test.each([[126,2145,2773],[127,37316,37455]])('job %i resumes its touch cancell
  expect(t.missionOrders?.has(at)).toBe(true);
  expect(fixture(id).t.missionOrders?.has(at)).toBeFalsy();
 });
+
+test.each([
+ // eligibility global, value, next call
+ [2388,6,3],[2504,3,4],[2516,5,5],
+])('touch MOB_RAN retires call 2 and continues to the next eligible call at global %i',(offset,value,call)=>{
+ for(const restore of [false,true]){
+  const {runtime}=ScmRuntime.load(file);
+  runtime.touchControls=true;
+  const t=restore?runtime.replaceMainThreads([{id:95,ip:188253}])[0]:runtime.start(188238).thread;
+  const bytes=runtime.scriptSpace,globals=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  // Stop at the shared ringing routine to inspect the call the real scheduler chose.
+  bytes.set([1,0,4,0],191599);
+  globals.setInt32(2372,6,true);
+  globals.setInt32(offset,value,true);
+  t.ip=188762;t.run(0);
+  expect(t.ip).toBe(191603);
+  expect(globals.getInt32(5468,true)).toBe(1);
+  expect(globals.getInt32(5648,true)).toBe(call);
+  expect(globals.getInt32(5656,true)).toBe(0);
+  expect(bytes.subarray(188238,190512)).toEqual(file.subarray(188238,190512));
+ }
+});
+
+test.each(['desktop','modified','ineligible'])('MOB_RAN leaves the %s branch intact',mode=>{
+ const {runtime}=ScmRuntime.load(file);
+ runtime.touchControls=mode!=='desktop';
+ const bytes=runtime.scriptSpace,globals=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+ if(mode==='modified')bytes[190511]^=1;
+ const t=runtime.start(188238).thread;
+ bytes.set([1,0,4,0],191599);
+ globals.setInt32(2372,mode==='ineligible'?5:6,true);
+ globals.setInt32(2388,6,true);
+ t.ip=188762;t.run(0);
+ expect(t.ip).toBe(191603);
+ expect(globals.getInt32(5468,true)).toBe(0);
+ expect(globals.getInt32(5648,true)).toBe(mode==='ineligible'?3:2);
+});

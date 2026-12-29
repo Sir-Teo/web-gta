@@ -1,5 +1,5 @@
 import {MISSION_CLEANUP_FIRE_GENERATIONS} from '../combat/fireQueries';
-import {androidMissionOrders,androidSideMissionLauncher,androidStreamedOrders,canSuspendActivity,restoreOddJobScripts} from './androidMissionOrders';
+import {androidMissionOrders,androidMainOrders,androidStreamedOrders,canSuspendActivity,restoreOddJobScripts} from './androidMissionOrders';
 import {AndroidMissionAutosave} from './androidMissionAutosave';
 import {wholeFrameMs} from '../core/nativeTimeStep';
 import {MISSION_AUDIO_COUNT} from './ScmMissionAudio';
@@ -162,7 +162,7 @@ export class ScmRuntime {
    this.missionAutosave.launch();
    thread.missionAutosave=this.missionAutosave;
   }
-  if(this.touchControls&&!options.space&&!options.mission&&!thread.base)thread.missionOrders=androidSideMissionLauncher(this.scriptSpace,entry);
+  if(this.touchControls&&!options.space&&!options.mission&&!thread.base)thread.missionOrders=androidMainOrders(this.scriptSpace,entry);
   const slot:Slot={id:this.idle.shift()!,thread,timers:own,next:this.head};
   if(this.head)this.head.previous=slot;
   this.head=slot;

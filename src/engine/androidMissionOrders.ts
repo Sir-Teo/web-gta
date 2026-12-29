@@ -240,6 +240,18 @@ export function androidStreamedOrders(bytes:Uint8Array):MissionOrderRules|undefi
 // original script decide eligibility (vehicle, unlocks and mission flags).
 function offerStart(t:ScmThread){if(t.host?.game)t.host.game.pads.sideMission='start';}
 function offerCancel(t:ScmThread){if(t.host?.game)t.host.game.pads.sideMission='cancel';}
+/** Touch-only changes to threads in MAIN. The entry can also be a saved instruction pointer. */
+export function androidMainOrders(space:Uint8Array,entry:number):MissionOrderRules|undefined{
+ // MOB_RAN +200682 on Android marks call 2 handled and falls through to
+ // call 3 without starting a ring or consuming an answer. Keep both tests
+ // above +188798 and let an already ringing call finish normally.
+ if(entry>=188238&&entry<190512&&fingerprint(space.subarray(188238,190512))===2717164601){
+  return new Map<number,Adjustment>([[188798,(_,i)=>{
+   i.parameters[0].value=5468;i.parameters[1].value=1;i.end=188883;
+  }]]);
+ }
+ return androidSideMissionLauncher(space,entry);
+}
 export function androidSideMissionLauncher(space:Uint8Array,entry:number):MissionOrderRules|undefined{
  // A restored thread can resume anywhere in R3, including its cooldown.
  const start=76381,end=80532;
