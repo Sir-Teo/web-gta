@@ -126,3 +126,24 @@ describe('the radio and the ambience track, which share the original’s stream'
   e.restartRadioAfterAmbience();expect(e.radioId).toBe(RADIO_ID.emergency);expect(e.radioTracks.requested.stationId).toBe(0);
  });
 });
+
+test('civilian listening time follows station changes, exits and interruptions, excluding emergency and off',()=>{
+ const e=engine(),times=e.radioTracks.listenTimes;
+ // Use the same millisecond clock as the emergency channel's pause timer.
+ const at=(timeMs:number)=>Object.assign(e,{timeMs});
+ e.startRadio(400,0,12,1);
+ at(250);e.retuneRadio(8); // requesting the same station must not discard time
+ at(900);e.tuneRadio(1);
+ expect(times[8]).toBe(900);
+ at(1700);e.stopRadioForTrack();
+ expect(times[9]).toBe(800);
+ at(5000);e.restartRadioAfterTrack(true);
+ at(5300);e.stopRadioForAmbience();
+ at(6000);e.restartRadioAfterAmbience();
+ at(6200);e.stopRadio(6200,12,1);
+ expect(times[9]).toBe(1300);
+ at(6400);e.stopRadio(6400,12,1);
+ at(6500);e.startRadio(596,6500,12,1);
+ at(8000);e.stopRadio(8000,12,1);
+ expect(times.reduce((a,b)=>a+b,0)).toBe(2200);
+});

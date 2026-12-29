@@ -5230,7 +5230,7 @@ async function boot() {
   // same two banks itself: fetch it only if the engine could not load, instead of downloading them twice.
   // The engine's banks (about 5 MB) are needed once play starts, not to show the menu: download them after the start
   // package has arrived instead of alongside it.
-  void afterMenuReady.then(()=>sound.loadNativeAudio(new URL(`${import.meta.env.BASE_URL}play/audio/`,location.href).href)).then(loaded=>{if(!loaded)void sound.loadNativeCombat(new URL(`${import.meta.env.BASE_URL}play/audio/`,location.href).href);
+  void afterMenuReady.then(()=>sound.loadNativeAudio(new URL(`${import.meta.env.BASE_URL}play/audio/`,location.href).href,times=>progression.bindRadioStats(times))).then(loaded=>{if(!loaded)void sound.loadNativeCombat(new URL(`${import.meta.env.BASE_URL}play/audio/`,location.href).href);
    // The radio waits while a beat track holds the stream (GetBeatTrackStatus), and its name shows when it comes back;
    // it starts as the ambience track lets it (CAERadioTrackManager::StartRadio).
    const engine=sound.nativeEngine;if(engine){

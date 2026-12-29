@@ -59,7 +59,7 @@ export class AudioSystem {
   private nativeChannels?:WebAudioChannels;
   private nativeFrames=0;
   private nativePlayer?:()=>Vec3;
-  async loadNativeAudio(base:string){
+  async loadNativeAudio(base:string,bindRadioStats?:(times:number[])=>void){
     try{
       const bank=await NativeBankLoader.open(base);if(this.disposed)return false;
       const pain=this.createSpeech(new URL('pain/',base).href,{manifest:'pain.json',firstBank:PAIN_BANKS[0],linesKept:24});
@@ -103,6 +103,7 @@ export class AudioSystem {
         return local===undefined?this.scriptSound(id,sound):this.bankSpeechSound(shoppers,id,local);
       };
       this.native=new NativeAudioEngine(bank);
+      bindRadioStats?.(this.native.radioTracks.listenTimes);
       try{
         const manifest=await (await fetch(new URL('eventvol.json',base))).json(),response=await fetch(new URL('eventvol.dat',base));
         if(response.ok){

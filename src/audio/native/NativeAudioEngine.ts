@@ -250,7 +250,23 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
  }
  /** CAERadioTrackManager's requested eRadioID while the radio is on: 0 the emergency channel, 1-11 the stations, 13
   * off. */
- radioId:number=RADIO_ID.off;
+ private currentStation:number=RADIO_ID.off;
+ private stationStartedMs=0;
+ get radioId(){return this.currentStation;}
+ set radioId(next:number){
+  const previous=this.currentStation;
+  if(previous===next)return;
+  // Civilian stations bypass the emergency channel's track manager.
+  // Account for the outgoing station on StopRadio, including retunes
+  // and interruptions. The manager's pause clock uses this same time.
+  if(previous>RADIO_ID.emergency&&previous<RADIO_ID.userTracks){
+   const times=this.radioTracks.listenTimes;
+   const elapsed=Math.max(0,Math.round(this.timeMs)-this.stationStartedMs);
+   times[previous]=Math.min(0x7fffffff,times[previous]+elapsed);
+  }
+  this.currentStation=next;
+  this.stationStartedMs=Math.round(this.timeMs);
+ }
  /** m_RequestedSettings.StationID, which StopRadio leaves: the station last asked for (GetCurrentRadioStationID, off
   * before any). */
  private requestedRadioId:number=RADIO_ID.off;

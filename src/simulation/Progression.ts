@@ -193,6 +193,7 @@ export class Progression {
  private visits={arrests:0,days:0,hospital:0,safehouse:0};
  private killStats={people:0,pending:0,career:0};
  private killsByPedType=new Int32Array(32);
+ private radioListenTimes?:number[];
  /** CStats::Save/Load (PC 0x5D3B40/0x5D3BF0) store fat/stamina/muscle/raw max health (21–24) as floats and lungs (225) as int.
   * This browser-save subset keeps their current values; native training counters are not serialized. */
  readonly trainingStats={stamina:100,lungCapacity:0,fat:0,muscle:0,maxHealth:569};
@@ -318,6 +319,9 @@ export class Progression {
    for(const [key] of KILL_STATS)if(int32(kills?.[key]))this.killStats[key]=kills[key];
    const byType=kills?.byType;
    if(Array.isArray(byType)&&byType.length===this.killsByPedType.length&&byType.every(int32))this.killsByPedType.set(byType);
+   // CStats::Load (Android 0x56d95c) reads fourteen 32-bit station timers.
+   const radio=data.radioListenTimes;
+   if(Array.isArray(radio)&&radio.length===14&&radio.every((ms:unknown)=>int32(ms)&&ms>=0))this.radioListenTimes=radio;
    const training=data.trainingStats,lung=training?.lungCapacity;
    for(const field of ['stamina','fat','muscle','maxHealth'] as const){const value=training?.[field];if(typeof value==='number'&&Number.isFinite(value)&&Number.isFinite(Math.fround(value))){this.trainingStats[field]=Math.fround(value);if(field!=='stamina')this.bodyStatsOwned.add(field);}}
    if(Number.isInteger(lung)&&lung>=-2147483648&&lung<=2147483647)this.trainingStats.lungCapacity=lung;
@@ -425,6 +429,11 @@ export class Progression {
   for(const [key,id] of KILL_STATS)stats.bind(id,{get:()=>this.killStats[key],set:value=>{this.killStats[key]=value;}});
   stats.pedsKilledOfThisType.set(this.killsByPedType);
   this.killsByPedType=stats.pedsKilledOfThisType;
+ }
+ /** Audio may load after the first save. Restore the counters before the first station starts. */
+ bindRadioStats(times:number[]){
+  if(this.radioListenTimes)for(let i=0;i<times.length;i++)times[i]=this.radioListenTimes[i];
+  this.radioListenTimes=times;
  }
  /** Restore just the asset pickups present in the saved game, rebinding globals to the new pool handles. */
  bindScriptAssetRevenue(runtime:ScmRuntime){
@@ -590,6 +599,7 @@ export class Progression {
     ownedProperties:this.ownedProperties.size?[...this.ownedProperties]:undefined,
     propertyOffers:this.propertyOffers.size?[...this.propertyOffers]:undefined,
     assetRevenue:this.savedAssetRevenue(),
+    radioListenTimes:this.radioListenTimes?.some(Boolean)?this.radioListenTimes:undefined,
     scriptAssetRevenue:this.savedScriptAssetRevenue(),
     stuntJumpsFound:[...this.stuntJumpsFound],stuntJumpsDone:[...this.stuntJumpsDone],savedLocation:checkpoint?.location??this.savedLocation,
     drivingSkill:this.drivingSkill,cyclingSkill:this.cyclingSkill,bikeSkill:this.bikeSkill,cityUnlocked:this.cityUnlocked,trainingStats:this.savedTrainingStats(),
