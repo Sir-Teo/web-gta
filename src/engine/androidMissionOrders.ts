@@ -533,7 +533,7 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    literal('SET_VAR_INT',[3487],1,16000);
    // Android +2040 and +2168 split the burnout and steering instructions.
    // The second hint is a one-shot even if the player waits on the bike.
-   for(const at of [1970,2078,3722,3798])rules.set(at,(t,i)=>{
+   for(const at of [1970,2078,3722,3798,5147,5223,6915,6991])rules.set(at,(t,i)=>{
     if(i.name!=='PRINT_NOW')return;
     if(at===1970)t.locals.setInt32(82*4,0,true);
     if(at===2078){

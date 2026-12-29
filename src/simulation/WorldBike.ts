@@ -23,7 +23,7 @@ import {nativeSuspensionCompression,nativeSuspensionLine} from './nativeSuspensi
 import {nativeSuspensionRestHeight} from './nativeSuspensionRestPose';
 import {stepNativeBikeContactTimer,stepNativeBikeContactTimers,stepNativeBikeSuspension,type BikeSuspensionContact,type BikeSuspensionLines} from './nativeBikeSuspension';
 import {motorcycleWheelBasis,motorcycleWheelSpeed,stepMotorcycleTyre,type MotorcycleMotion,type MotorcycleTyreState} from './nativeMotorcycleTires';
-import {bicycleHeadingRate,bicycleOverPivot,bicycleRoadDirection,bicycleWheelieYaw,bicycleMassShift,bicycleLeanImpulse,bicycleBalanceImpulse} from './nativeBicycleBalance';
+import {bicycleHeadingRate,bicycleOverPivot,bicycleRoadDirection,bicycleWheelieYaw,bicycleMassShift,bicycleLeanImpulse,bicycleBalanceImpulse,motorcycleLeanImpulse} from './nativeBicycleBalance';
 import {dampMotorcycleTurn} from './nativeMotorcycleTurnDamping';
 import {initialNativeVehicleState,resetNativeWheelContacts} from './nativeVehicleState';
 import {sampleNativeChassis} from './nativeChassis';
@@ -57,7 +57,7 @@ import {bmxPedalPoseBlocksPower,bmxPedalVelocityDelta,bmxPlayerPedalPower,stepBm
 import type {TrafficControls} from './WorldCar';
 import {NativeBicycleRider} from './nativeBicycleRider';
 import type {BikeDriveByInput} from './nativeBikeDriveBy';
-import {NativeBikeRiderController,bikeRiderClipName} from './nativeBikeRiderController';
+import {NativeBikeRiderController,bikeRiderClipName,bikeRiderTuck} from './nativeBikeRiderController';
 import {stepBicycleCrank} from './bicycleCrank';
 import {bicycleHopPower,type BicycleHopStats,stepNativeBicycleHop,type BicycleHopState} from './nativeBicycleHop';
 import {stepBikeWheelRoll,type BikeWheelRoll} from './bikeWheelRoll';
@@ -849,7 +849,7 @@ export class WorldBike extends DrivableVehicle {
   setVehicleRenderRange(this,nearby||recorded);
   // CBike::ProcessControlInputs (iOS 0x1004563f0–0x100456420) eases
   // forward lean with the same time step and gain as horizontal steering.
-  if(bicycle&&active&&!frozen&&!recorded&&this.occupied&&!this.scriptDriven&&!input.disabled&&!this.wrecked&&this.sim.player.health>0){
+  if(!this.quad&&active&&!frozen&&!recorded&&this.occupied&&!this.scriptDriven&&!input.disabled&&!this.wrecked&&this.sim.player.health>0){
    this.setRiderForward(rawSteerTowards(this.riderForward,input.leanForward??0,dt));
   }else if(this.riderForward)this.setRiderForward(0);
   if(!active||frozen||!this.occupied||input.disabled)this.hopFront=this.hopRear=0;
@@ -913,7 +913,19 @@ export class WorldBike extends DrivableVehicle {
   // controls disabled is held to 0.28 units a frame.
   if(input.disabled){const f=controlsOffSpeedScale(Math.hypot(v.x,v.y,v.z));if(f<1){v.x*=f;v.y*=f;v.z*=f;}}
   const nativeMotorcycle=ghostRoad===undefined&&this.suspensionLines.length>0;
-  const airCoefficient=this.scriptAirResistance??(ghostRoad===undefined?this.bikeAirResistance:undefined);
+  const forward=rotate(q,{x:0,y:0,z:-1});
+  const pressures=this.pedalPressures,accelerate=Math.round(pressures.accelerate*255),brake=Math.round(pressures.reverse*255);
+  let airCoefficient=this.scriptAirResistance??(ghostRoad===undefined?this.bikeAirResistance:undefined);
+  if(nativeMotorcycle&&this.occupied&&!this.scriptDriven&&this.riderAnimation&&airCoefficient!==undefined){
+   const speed=(v.x*forward.x+v.y*forward.y+v.z*forward.z)/50;
+   const gas=bikePedals({accelerate,brake,forwardSpeed:speed,bmx:false,controlsDisabled:!!input.disabled}).gas;
+   const tuck=bikeRiderTuck(this.riderAnimation.associations,speed,gas,dt*50,cullAirResistance.multiplier>1);
+   if(tuck){
+    airCoefficient=Math.fround(airCoefficient*tuck.drag);
+    const delta=tuck.thrust*50;
+    v.x+=forward.x*delta;v.y+=forward.y*delta;v.z+=forward.z*delta;
+   }
+  }
   const gravity=this.scriptGravityDisabled?0:NATIVE_GRAVITY_MS2;
   let verticalSpeed=ghostRoad===undefined?v.y-gravity*dt:0,airTurn:WorldPoint|undefined;
   if(airCoefficient!==undefined){
@@ -926,7 +938,6 @@ export class WorldBike extends DrivableVehicle {
    const air=nativeAirResistance({x:v.x/50,y:-v.z/50,z:verticalSpeed/50},damped,dt*50,airCoefficient,cullAirResistance.multiplier);
    v.x=air.linear.x*50;v.z=-air.linear.y*50;v.y=verticalSpeed=air.linear.z*50;airTurn=browserBikeSpeed(air.angular);
   }
-  const forward=rotate(q,{x:0,y:0,z:-1});
   // Turning out from alongside a kerb, the tyre surface touches the
   // pavement before the axle is above it. Keep that support while
   // climbing or gravity pushes the bike back against the vertical face.
@@ -967,7 +978,6 @@ export class WorldBike extends DrivableVehicle {
   // Prepared native per-step magnitudes become browser per-second rates at 50 Hz (×50 units × 50 steps).
   const top=this.assets.handling.maxFlatVelocity*50,reverse=this.assets.handling.maxReverseVelocity*50;
   const accelRate=h.engineAcceleration*2500,brakeRate=h.brakeDeceleration*2500;
-  const pressures=this.pedalPressures,accelerate=Math.round(pressures.accelerate*255),brake=Math.round(pressures.reverse*255);
   let want=speed,gas=this.throttle,braking=this.brake?1:0,nativeBrake=0,burnout=false;
   const engineOn=this.engineOn;
   const ai=this.wrecked||input.disabled?undefined:input.native;
@@ -1180,6 +1190,17 @@ export class WorldBike extends DrivableVehicle {
     // CBike applies both tyre forces to the motion already updated by the springs.
     if(drivenMotorcycle)motion=this.stepBikeTyres(dt,q,forward,motion,centerOfMass,drivenMotorcycle,
      {steering:steerAngle,thrust,brake:nativeBrake,handbrake:this.brake||!!input.disabled,burnout:burnout&&!this.brake,player});
+    if(player&&drivenMotorcycle&&this.riderForward){
+     // The suspension already contributed pitch. Keep just the additional
+     // torque from the tyres around the rider's shifted centre of mass.
+     const {front,rear}=drivenMotorcycle,skill=WorldBike.ridingSkill?.()??0;
+     const velocity=Math.hypot(v.x,v.y,v.z);
+     const delta=browserBikeSpeed(motion.angular);
+     let impulse=(delta.x-angular.x)*right.x+(delta.y-angular.y)*right.y+(delta.z-angular.z)*right.z;
+     impulse+=motorcycleLeanImpulse(this.assets.bike,this.riderForward,velocity,gas,nativeBrake,this.brake,!!(front||rear),skill,dt);
+     impulse+=this.balancePitch(!!front,!!rear,forward.y,velocity,skill,dt);
+     angular.x+=right.x*impulse;angular.y+=right.y*impulse;angular.z+=right.z*impulse;
+    }
     if(pivot)angular.y=motion.angular.z*50;
     Object.assign(linear,browserBikeSpeed(motion.linear));
    }
@@ -1262,12 +1283,13 @@ export class WorldBike extends DrivableVehicle {
    pitch+=brakingDelta*(radius+com.y-axle.y)*h.mass/h.turnMass;
   }
   pitch+=bicycleLeanImpulse(handling,this.riderForward,speed,gas,brake,this.brake,front||rear,dt);
-  if(front!==rear&&(rear?forward.y>0:forward.y<0)){
-   const target=rear?this.pitchTargets.wheelie:this.pitchTargets.stoppie;
-   const stability=rear?handling.wheelieStabMult:handling.stoppieStabMult;
-   pitch+=bicycleBalanceImpulse(target-forward.y,rear,stability,speed,WorldBike.ridingSkill?.()??0,dt);
-  }
-  return pitch;
+  return pitch+this.balancePitch(front,rear,forward.y,speed,WorldBike.ridingSkill?.()??0,dt);
+ }
+ private balancePitch(front:boolean,rear:boolean,nose:number,speed:number,skill:number,dt:number){
+  if(front===rear||(rear?nose<=0:nose>=0))return 0;
+  const target=rear?this.pitchTargets.wheelie:this.pitchTargets.stoppie;
+  const stability=rear?this.assets.bike.wheelieStabMult:this.assets.bike.stoppieStabMult;
+  return bicycleBalanceImpulse(target-nose,rear,stability,speed,skill,dt);
  }
  // CQuadBike::ProcessControl delegates to CAutomobile. Keep the same
  // FL, RL, FR, RR order as the damage manager throughout the tyre pass.
@@ -1840,7 +1862,7 @@ export class WorldBike extends DrivableVehicle {
      const block=this.assets.vehicle.animation,duration=(id:number)=>WorldBike.riderClipSeconds?.(block,bikeRiderClipName(block,id));
      if(this.riderAnimation||[194,195,196,197,198,199,200,202,203,204].every(id=>(duration(id)??0)>0)){
       const owner=this.riderAnimation??=new NativeBikeRiderController(id=>duration(id)!),full=Math.fround(Math.fround(this.assets.bike.fullAnimLean)*Math.fround(Math.PI/180));
-      owner.step(dt,{speed:this.speed()/50,lean:this.quad?this.riderLean:this.lean,leanFwd:0,fullAnimLean:full,maxFlatVelocity:this.assets.handling.maxFlatVelocity,maxReverseVelocity:this.assets.handling.maxReverseVelocity,gas:this.gasPedal,brake:this.brakePedal,player:this.occupied,passenger:!!this.pillion||!!WorldBike.hasPassengerPed?.(this),quad:this.quad},this.riderDriveBy);
+      owner.step(dt,{speed:this.speed()/50,lean:this.quad?this.riderLean:this.lean,leanFwd:this.riderForward,fullAnimLean:full,maxFlatVelocity:this.assets.handling.maxFlatVelocity,maxReverseVelocity:this.assets.handling.maxReverseVelocity,gas:this.gasPedal,brake:this.brakePedal,player:this.occupied,passenger:!!this.pillion||!!WorldBike.hasPassengerPed?.(this),quad:this.quad},this.riderDriveBy);
       this.riderDriveByReady=owner.driveByShotReady;this.rideTime=owner.time;
      }
     }

@@ -75,6 +75,8 @@ export class NativeText {
    if(naming.pad)return 'Use the RIGHT STICK to aim. Press ~k~~PED_FIREWEAPON~ to fire.';
   }
   if(touch&&this.mission?.name==='BS'){
+   if(key==='BS_C_1')return 'Build up speed, then double-tap and hold GAS to wheelie through the cones.';
+   if(key==='BS_D_1')return 'Build up speed, drag up on the left to lean forward, then hold BRAKE for a stoppie.';
    if(key==='BS_A_1')return 'Hold H-BRAKE while stopped to start a burnout.';
    if(key==='BS_A_2')return 'Keep holding H-BRAKE and steer left or right to spin the bike.';
    if(key==='BS_B_1')return 'Build up speed, then hold H-BRAKE to slide around the cone and ride back.';

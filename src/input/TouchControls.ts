@@ -1,3 +1,4 @@
+import {TouchBikeBalance} from './touchBikeBalance';
 import {fitTouchRows,type TouchBox} from './touchRows';
 import type {Input} from './Input';
 import {gyroLook} from './gyroAim';
@@ -376,6 +377,7 @@ export class TouchControls {
     // During the chase Fire keeps the gun input only. Left Ctrl on the
     // driving pad also presses L1, which belongs to Grab on touch.
     const code=this.grabOffered&&spec.className==='fire'?'ControlRight':spec.code;
+    if(this.offered.has('lean'))this.bikeBalance.press(code,e.timeStamp);
     this.holdButton(e.pointerId,button,code,e.timeStamp);},options);
    if(spec.slide)button.addEventListener('pointermove',e=>{if(!this.editing)this.slide(e);},options);
    if(spec.looksIn){const last=new Map<number,{x:number;y:number}>();
@@ -586,6 +588,7 @@ export class TouchControls {
  // Arrow steering leaves the left thumb area above the arrows free for
  // vertical weight shifts. Never let that drag take over the steering axis.
  private leanOnly=false;
+ readonly bikeBalance=new TouchBikeBalance();
  private moveStick(x:number,y:number){
   let dx=this.leanOnly?0:x-this.stickOrigin.x,dy=y-this.stickOrigin.y;const length=Math.hypot(dx,dy);
   const travel=this.stickTravel;
@@ -607,6 +610,7 @@ export class TouchControls {
    if(other.code===held.code)codeHeld=true;
    if(other.element===held.element)elementHeld=true;
   }
+  if(!codeHeld)this.bikeBalance.release(held.code,completed);
   if(!codeHeld){if(completed)this.input.releaseAfterFrame(held.code,'touch',held.element,at);else this.input.cancel(held.code,'touch',at);}
   if(!elementHeld)held.element.classList.remove('on');
  }
@@ -726,6 +730,7 @@ export class TouchControls {
  setOffered(classNames:Iterable<string>){
   const next=new Set(classNames);
   if(next.size===this.offered.size&&[...next].every(c=>this.offered.has(c)))return;
+  if(!next.has('lean'))this.bikeBalance.reset();
   const swapped=next.has('hydraulics')!==this.offered.has('hydraulics');
   this.offered=next;this.showButtons();if(swapped)this.place();
  }
@@ -748,7 +753,7 @@ export class TouchControls {
    this.steeringPress=undefined;
    this.steeringRequest++;
   }
-  const leanOnly=mode==='vehicle'&&!this.passenger&&!scriptButtons&&this.offered.has('hop')&&this.settings.steering==='arrows';
+  const leanOnly=mode==='vehicle'&&!this.passenger&&!scriptButtons&&(this.offered.has('hop')||this.offered.has('lean'))&&this.settings.steering==='arrows';
   if(leanOnly!==this.leanOnly){
    this.releaseStick();
    this.leanOnly=leanOnly;
@@ -847,6 +852,7 @@ export class TouchControls {
   this.input.cancel('AltLeft');
  }
  private releaseButtonsAndStick(){
+  this.bikeBalance.reset();
   this.steeringPress=undefined;this.input.tilt=undefined;
   this.input.cancelTouchTaps();
   for(const cancel of this.cancelSticks.values())cancel();

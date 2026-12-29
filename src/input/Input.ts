@@ -302,6 +302,13 @@ export class Input {
     const lean=this.activeStick?.y??(this.bicycleLean||Number(this.down('ArrowUp'))-Number(this.down('ArrowDown')));
     return {lean,pedals:{accelerate:Number(forward),reverse:Number(back)}};
   }
+  /** Use the separate weight axis with explicit pedals. Keep the single
+   * stick and arrow-only throttle shortcuts for ordinary riding. */
+  motorcycleControls(){
+    const controls=this.bicycleControls();
+    if(controls.pedals.accelerate||controls.pedals.reverse)return controls;
+    return {lean:this.bicycleLean,pedals:this.vehiclePedals()};
+  }
   bicycleLean=0;
   /** Forward pushes the nose down. Only touch uses the nonlinear steering curve. */
   aircraftControls(brake:boolean){

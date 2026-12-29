@@ -74,3 +74,14 @@ export class NativeBikeRiderController {
   stepBicycleAssociations(this.associations,dt);return result;
  }
 }
+
+/** CBike::ProcessControl (Android 0x6b722c–0x6b7364) checks the rider's
+ * forward pose in seconds before applying gravity and air resistance.
+ * The tuck changes drag for this step, even when coasting. */
+export function bikeRiderTuck(associations:readonly Pick<BicycleAssociation,'identifier'|'amount'|'time'>[],
+ forwardSpeed:number,gas:number,timeStep:number,extraAir:boolean){
+ const pose=associations.find(a=>a.identifier===199);
+ if(!pose||f(pose.amount)<=.5||f(pose.time)<=f(.06)||f(pose.time)>=f(.14))return;
+ const thrust=f(gas)>.5&&f(forwardSpeed)>.25?f(f(f(.2)*f(.008))*f(timeStep)):0;
+ return {thrust,drag:f(extraAir?.85:.6)};
+}

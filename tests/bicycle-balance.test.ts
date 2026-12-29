@@ -3,7 +3,7 @@ import {expect,test} from 'vitest';
 import {readHandling} from '../src/assets/handling';
 import {readBikeHandling} from '../src/assets/bikeHandling';
 import {
- bicycleBalanceImpulse,bicycleHeadingRate,bicycleLeanImpulse,bicycleMassShift,bicycleOverPivot,bicycleRoadDirection,bicycleWheelieYaw,
+ bicycleBalanceImpulse,bicycleHeadingRate,bicycleLeanImpulse,motorcycleLeanImpulse,bicycleMassShift,bicycleOverPivot,bicycleRoadDirection,bicycleWheelieYaw,
 } from '../src/simulation/nativeBicycleBalance';
 
 const handling=readHandling(readFileSync('public/play/world/files/vehicles/handling.cfg','utf8'));
@@ -100,4 +100,18 @@ test('a new impact cannot be magnified into steering by a steep bicycle pitch',(
   }
   expect(bicycleHeadingRate(forward,prior,prior)).toBeCloseTo(start,8);
  }
+});
+
+test('CBike weights the rider impulse by speed, pedal, brake contact and skill',()=>{
+ const bike=readBikeHandling(handling.supplements).get('FCR900')!;
+ const pitch=(lean:number,speed:number,gas:number,brake:number,grounded=true,skill=0,handbrake=false)=>
+  motorcycleLeanImpulse(bike,lean,speed,gas,brake,handbrake,grounded,skill,.02);
+ expect(pitch(-1,20,1,0)).toBeCloseTo(.75);
+ expect(pitch(-1,20,1,0,true,1)).toBeCloseTo(1.125);
+ expect(pitch(-1,2.5,0,0)).toBeCloseTo(.09375);
+ expect(pitch(-1,20,1,1)).toBe(0);
+ expect(pitch(-1,20,1,0,true,0,true)).toBe(0);
+ expect(pitch(1,20,0,1)).toBe(0);
+ expect(pitch(1,20,0,1,false)).toBeCloseTo(-.75);
+ expect(pitch(1,20,0,0,false)).toBeCloseTo(-.375);
 });

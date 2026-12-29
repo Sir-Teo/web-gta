@@ -7623,7 +7623,7 @@ async function boot() {
     const loader=loaderControl();touch.setCarGunLabel(loader??'Hydraulics');
     // Only Hunter and Hydra request the Rocket widget (0x6e6b84–98, 0x6e6c64).
     const aircraft=aircraftWeapons(playerControlsDisabled());
-    touch.setOffered([...offersWinch()?['winch']:[],...aircraft?.rocketsArmed&&aircraft.health>0?['rocket']:[],...touchEnterNear?['enter']:[],...worldCar?.occupied&&worldCar.car.nitro.installed?['nitro']:[],...worldCar?.occupied&&(worldCar.hydraulics||loader)?['hydraulics']:[],...offersBunnyHop()?['hop']:[],...radioModel!==undefined?['radio']:[],...skippable?['skip']:[]]);
+    touch.setOffered([...offersWinch()?['winch']:[],...aircraft?.rocketsArmed&&aircraft.health>0?['rocket']:[],...touchEnterNear?['enter']:[],...worldCar?.occupied&&worldCar.car.nitro.installed?['nitro']:[],...worldCar?.occupied&&(worldCar.hydraulics||loader)?['hydraulics']:[],...offersBunnyHop()?['hop']:fleet?.occupiedBike?.motorbike&&!fleet.occupiedBike.quad?['lean']:[],...radioModel!==undefined?['radio']:[],...skippable?['skip']:[]]);
   }
   function missionCanStep(){
     // The model can settle between frames. MAIN must see the driver in
@@ -8874,7 +8874,8 @@ async function boot() {
         }
         for(const plane of fleet?.planes??[])if(plane.entry&&advancePlaneEntry(plane.entry,step)){const {phase,foot}=plane.entry;plane.entry=undefined;if(phase==='getin')plane.finishEnter();else plane.finishExit(foot);}
         const canDriveBoatOrBike=!vehicleControlsOff&&!remoteMode();
-        const cycling=fleet?.occupiedBike&&!fleet.occupiedBike.motorbike?input.bicycleControls():undefined;
+        const balanceBike=fleet?.occupiedBike;
+        const cycling=balanceBike&&!balanceBike.quad?(balanceBike.motorbike?input.motorcycleControls():input.bicycleControls()):undefined;
         const pedals=canDriveBoatOrBike&&(fleet?.occupiedBoat||fleet?.occupiedBike)?cycling?.pedals??input.vehiclePedals():undefined;
         const boatOrBikeInput=pedals?{throttle:pedals.accelerate-pedals.reverse,steer:steerAxes.x,brake:brakeHeld,pedals}:undefined;
         const acceleratePressed=input.consume('KeyW');
@@ -8907,6 +8908,11 @@ async function boot() {
          bike.aircraftImpacts=aircraftImpacts;
          bike.wetRoads=weatherStarted?weather.wetRoads:0;
          if(!bike.occupied||bike.scriptDriven){bike.beforeStep(step,bike.autopilotInput(),importedScene?.sources,gameFrameDue);continue;}
+         let leanForward=cycling?.lean;
+         if(touch?.bikeBalance.held&&bike.motorbike&&!bike.quad&&boatOrBikeInput){
+          const q=bike.body.rotation(),tilt=2*(q.w*q.x-q.y*q.z);
+          leanForward=touch.bikeBalance.step(bike.speed(),tilt,step)||leanForward;
+         }
          const burnout=boatOrBikeInput&&input.touchHandbrake&&touchBikeBurnout(bike.motorbike,bike.quad,bike.speed());
          const bikeInput=burnout?{throttle:0,steer:steerAxes.x,brake:false,pedals:{accelerate:1,reverse:1}}:boatOrBikeInput;
          const held=!bikeInput||bikeMount.active&&bikeMount.bike===bike;
@@ -8916,7 +8922,7 @@ async function boot() {
          const pedalPressed=!bike.motorbike&&acceleratePressed;
          // The hop is VEHICLE_FIREWEAPON_ALT, Left Ctrl (CBmx::ProcessBunnyHop reads LeftShoulder1): the mouse and Right Ctrl only fire.
          bike.beforeStep(step,held?{throttle:0,steer:0,brake:true,disabled:!canDriveBoatOrBike,driveBy:bikeDriveBy}
-          :{...bikeInput,leanForward:cycling?.lean,hop:input.down('ControlLeft'),sprint:controls.sprint||pedalHeld,sprintJustPressed:controls.sprintJustPressed||pedalPressed,sprintDisabled:controls.playerSprintDisabled,driveBy:bikeDriveBy},importedScene?.sources,gameFrameDue);
+          :{...bikeInput,leanForward,hop:input.down('ControlLeft'),sprint:controls.sprint||pedalHeld,sprintJustPressed:controls.sprintJustPressed||pedalPressed,sprintDisabled:controls.playerSprintDisabled,driveBy:bikeDriveBy},importedScene?.sources,gameFrameDue);
         }
         // CBmx::ProcessAI calls cycling immediately after its player pedal/boost decision. Preserve that frame's
         // gas and pre-integration velocity, and native 30-Hz counter scheduling shared by other training tasks.
@@ -9830,7 +9836,7 @@ async function boot() {
        if(!game.help.statId){
         const [key,number]=(blackjackResult?'BJ_H4':help).split('#');
         // CWidgetHelpText::AddMessageToQueue gives Android's 0A6D help nine seconds.
-        const duration=game.help.permanent?Infinity:game.help.quick?3000:touch&&(key==='HM9_49'||key==='BS_A_1'||key==='BS_A_2'||key==='BS_B_1')?9000:5000;
+        const duration=game.help.permanent?Infinity:game.help.quick?3000:touch&&(key==='HM9_49'||key==='BS_A_1'||key==='BS_A_2'||key==='BS_B_1'||key==='BS_C_1'||key==='BS_D_1')?9000:5000;
         hud.help(key?()=>{
          if(controlNaming()==='touch'&&game.miniGameInProgress){
           const table=touchCasinoActions(game.miniGameOwner as ScmThread|undefined);

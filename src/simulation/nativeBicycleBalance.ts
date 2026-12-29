@@ -16,6 +16,17 @@ export function bicycleLeanImpulse(handling:BikeHandlingData,lean:number,speed:n
  return -lean*force*Math.min(.1,speed/50)*dt*2500;
 }
 
+// CBike::ProcessAI (Android 0x6b9a48, 0x6b9d0c). Unlike pedal bikes
+// the engine and service brake each scale their own end of the lean
+// axis. The stat modifier at 0x4bfbd0 uses normalized bike skill.
+export function motorcycleLeanImpulse(handling:BikeHandlingData,lean:number,speed:number,gas:number,brake:number,handbrake:boolean,grounded:boolean,skill:number,dt:number){
+ const back=lean<0,pedal=back?gas:brake;
+ if(grounded&&(back?brake!==0||handbrake:brake>=0))return 0;
+ const force=back?handling.leanBackForce:handling.leanFwdForce;
+ const motion=Math.min(.1,speed/50);
+ return -lean*force*motion*(Math.max(motion/.1,pedal)+pedal)*.5*(1+.5*Math.min(1,skill))*dt*2500;
+}
+
 /** CBike::ProcessControl, 0x100453fd8. With one axle loaded the balance
  * correction is strongest just around the handling angle and falls to zero
  * far away from it. Both the target and current pitch are vertical components. */
