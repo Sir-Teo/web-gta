@@ -2557,7 +2557,7 @@ export class WorldPedestrians {
   private globalSounds?:GlobalSoundEvents;
   get soundEvents(){return this.globalSounds??=new GlobalSoundEvents();}
   set soundEvents(group:GlobalSoundEvents){this.globalSounds=group;}
-  onMountedGunForSeats?:(signal:MountedGunSignal)=>void;
+  onGunForSeats?:(signal:MountedGunSignal,shot?:{source?:Pedestrian;muzzle:NativeV3;silent:boolean})=>void;
   /** FireInstantHit posts both events even when the shot misses or skips FX. */
   mountedGunShot(start:NativeV3,end:NativeV3,body:RAPIER.RigidBody){
    this.soundEvents.postMounted(start,end,body);
@@ -2578,7 +2578,7 @@ export class WorldPedestrians {
      const {x,y,z}=signal.origin;
      this.onGunShot?.({muzzle:event.start,origin:{x,y:z,z:-y},silent:false,byPlayer:false,sourceVehicle:true,sourceBody:body});
     }
-    this.onMountedGunForSeats?.(signal);
+    this.onGunForSeats?.(signal);
     const override=this.gunshotSenseRangeForRiot2();
     for(const p of this.people){
      if(p.health<=0||p.outsideArea)continue;
@@ -2629,6 +2629,7 @@ export class WorldPedestrians {
    if(!admitted)return;
    if(end&&admitted===2){
     const from={x:start.x,y:-start.z,z:start.y},to={x:end.x,y:-end.z,z:end.y};
+    this.onGunForSeats?.({type:EVENT.shotFiredWhizzedBy,start:from,end:to});
     for(const p of this.people)if(p.health>0&&gunshotWhizzedBy(from,to,this.nativeOrigin(p))){
      // The ray event is recorded even without a response. Its decision
      // precedes the lower-priority hearing event and is independent of FOV.
@@ -2643,6 +2644,7 @@ export class WorldPedestrians {
    }
    const origin=this.nativeOrigin(source??'player');
    const sourceBody=source?.body??this.sim.playerBody;
+   this.onGunForSeats?.({type:EVENT.shotFired,origin},{source,muzzle:start,silent});
    this.onGunShot?.({muzzle:start,origin:{x:origin.x,y:origin.z,z:-origin.y},silent,byPlayer:shooter===undefined,sourcePedType:source&&pedTypeName(source),sourceBody});
    for(const p of this.people){
     // Not the shooter itself, nor anyone in its group (the player's recruits when the player fires).

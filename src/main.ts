@@ -23,6 +23,7 @@ import {restoreStoredParts,storedPlacement,storeVehicle} from './simulation/stor
 import {unpackStoredPaintjob} from './vehicle/nativeVehicleRemap';
 import {HYDRAULICS_MODEL,HYDRAULICS_SLOT,nitroBoostsFor,vehicleModSlot} from './vehicle/nativeVehicleUpgrades';
 import {hearsMountedGun} from './ped/mountedGunListener';
+import {canSeeGunshot} from './ped/nativeGunshotSense';
 import {playerFootstepSoundLevel} from './ped/nativeSoundEvents';
 import {GlobalSoundEvents} from './ped/globalSoundEvents';
 import {NativeWeaponAudio} from './audio/native/NativeWeaponAudio';
@@ -11111,24 +11112,31 @@ async function boot() {
           pedestrians.gunshotSenseRangeForRiot2=()=>mission?.runtime.game.gunshotSenseRangeForRiot2??-1;
           // 080E covers both mission riders and ambient drivers borrowed
           // by 046C. Neither needs a walking body to record an event.
-          pedestrians.onMountedGunForSeats=signal=>{
+          pedestrians.onGunForSeats=(signal,shot)=>{
            const m=mission,crowd=pedestrians;if(!m||!crowd)return;
            for(const handle of m.peds.handles){
             const rider=asRider(m.peds.entity(handle));
             if(!rider||rider.health<=0||!riderPresent(rider))continue;
             const car=rider.car,vehicle:unknown=car;
             if(car.disposed||!vehicleInArea(car))continue;
-            const at=riderPedOrigin(rider);if(!at)continue;
-            const audible=signal.type===EVENT.shotFired;
+            const matrix=riderPedMatrix(rider);if(!matrix)continue;
+            const at=matrix.position,audible=signal.type===EVENT.shotFired;
+            // Only hearing checks the shooter. A near miss uses the ray even for group members.
+            if(shot?.source&&crowd.sameScriptGroup?.(shot.source,rider))continue;
+            if(shot&&(!shot.source||npcInPlayerGroup(shot.source))&&npcInPlayerGroup(rider))continue;
             const passenger=audible&&!rider.offset&&rider.seat!=='driver';
             const driven=passenger&&(car.occupied||!!scriptRiderInSeat(car,'driver')||
              (isScriptBike(vehicle)?vehicle.hasDriver:isScriptCar(vehicle)&&scriptVehicleDriverSeated(vehicle)));
-            const policeDuty=audible&&!!law.level&&pedTypeInfo(rider).officer&&
+            const policeDuty=audible&&(!shot||!!shot.source)&&!!law.level&&pedTypeInfo(rider).officer&&
              (!!rider.populationSeat&&police?.driverSeated(car)===true||
               !m.hasActiveScriptTask(handle)&&crowd.canJoinPursuitAt({x:at.x,y:at.z,z:-at.y}));
-            if(hearsMountedGun(signal,at,m.peds.isMissionRider(handle),crowd.gunshotSenseRangeForRiot2(),
-               senseRange(nativePedType(pedTypeName(rider)),rider.ranges?.sense),driven,policeDuty))
-             m.recordSeatedPedEvent(handle,signal.type,EVENT_PRIORITY[signal.type]);
+            if(!hearsMountedGun(signal,at,m.peds.isMissionRider(handle),crowd.gunshotSenseRangeForRiot2(),
+               senseRange(nativePedType(pedTypeName(rider)),rider.ranges?.sense),driven,policeDuty))continue;
+            if(shot?.silent){
+             const body=attachedBody(car),heading=Math.atan2(matrix.forward.x,-matrix.forward.y);
+             if(!body||!canSeeGunshot(sim.world,{x:at.x,y:at.z,z:-at.y},heading,shot.muzzle,body,shot.source?.body??sim.playerBody))continue;
+            }
+            m.recordSeatedPedEvent(handle,signal.type,EVENT_PRIORITY[signal.type]);
            }
           };
           sim.nearestPedNode=position=>pedestrians?.nearestPedNode(position);
