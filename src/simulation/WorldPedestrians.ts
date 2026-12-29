@@ -71,7 +71,7 @@ import {GUN_FLASH_START,gunFlashAlpha,stepGunFlash} from '../weapons/nativeGunFl
 import {armedAttack,npcTargetOptions,type ShotTarget,npcShotEnd,shotgunPelletCount,shotgunPelletFrame,shotgunPelletOffset,SHOTGUN_TYPES} from './npcGun';
 import type {DamageKind,ShotCreator} from '../weapons/WeaponSystem';
 import type {PedShotPose} from '../weapons/nativeGunshell';
-import {WALK_ROUND_PAD,crossesObject,routePastCoveredPoint,routeRoundObject,stepCarDoorRoute,walkRoundCar,walkRoundFootprint,type BoxFootprint,type CarDoorRoute,type V2} from '../ped/nativeWalkRoundCar';
+import {WALK_ROUND_PAD,crossesObject,crossesVehicle,routePastCoveredPoint,routeRoundObject,stepCarDoorRoute,walkRoundCar,walkRoundFootprint,type BoxFootprint,type CarDoorRoute,type V2} from '../ped/nativeWalkRoundCar';
 import {fireAvoidanceRadius,fireDetour} from '../ped/nativeWalkRoundFire';
 import {walkRoundObjectPoseChanged} from '../ped/nativeWalkRoundObject';
 import {WalkRoundBuildingRoute,buildingCollisionFacing,type V3 as NativeV3} from '../ped/nativeWalkRoundBuilding';
@@ -390,6 +390,7 @@ export interface Pedestrian {
  pedScanner?:WalkerScan;
  sexiness?:number;nextSexyPedScanMs?:number;
  vehicleScanner?:NativeEntityScanner<ScanVehicle>;
+ nextVehicleScan?:number;walkCarContact?:number;
  standardScanAt?:number;
  admiredVehicle?:{vehicle:ScanVehicle;until:number;look?:LookAtTask};
  /** The death animation finished before the first corpse hit; independent of the removal timer a medic refreshes.
@@ -514,7 +515,7 @@ export interface Pedestrian {
    * and CTaskComplexGoToCarDoorAndStandStill's 30 s of seeking the door. */
   |{kind:'enterCar';vehicle:number;seat:'driver'|number;automatic?:boolean;remaining:number;detour?:CarDoorRoute;retryDistance?:number;moveState:number;waitingSeat?:'driver'|number;doorRoute?:CarDoorRoute;seatOverlap?:number;bikeSide?:Side;bikeFront?:boolean;bikeEntry?:BikeEntry;approach?:{point:NativeV3;moveState:number}}
   /** CTaskComplexFollowPointRoute over renderer points (x, z, and the origin height y). */
-  |PointRoute
+  |(PointRoute&{carRoute?:NodeCarRoute})
   /** CTaskComplexSeekEntity after a ped (undefined for the player), to within the radius. */
   |{kind:'gotoPed';target?:Pedestrian;radius:number;remaining:number;offset?:{radius:number;angle:number};follow?:boolean;alongside?:NativeWalkAlongside;footsteps?:NativeFollowFootsteps;
    /** A script object's position (native axes) to seek instead of a ped (TASK_GO_TO_OBJECT). */
@@ -1266,8 +1267,13 @@ export class WorldPedestrians {
  private decide(p:Pedestrian,event:number,relationship:Relationship,random=()=>this.damageRandom.next()/32768){
   // A decision maker a script built itself answers before the ones the files carry, which is what wearing it
   // means; CDecisionMakerTypes holds both in the one table.
-  const dm=(event===EVENT.shotFired?this.threatDecisionMaker(p,'shot'):this.scriptDecisionMaker?.(p.decisionMaker))
+  let dm=(event===EVENT.shotFired?this.threatDecisionMaker(p,'shot'):this.scriptDecisionMaker?.(p.decisionMaker))
    ??this.catalog?.decisionMakers?.[p.decisionMaker];
+  // CDecisionMakerTypes::MakeDecision (Android 0x5ae638) resolves slot -1
+  // to m_norm.ped for a mission actor. An edited table keeps its own empty rows.
+  if(!dm&&p.mission&&p.decisionMaker===-1&&
+     (event===EVENT.potentialWalkIntoVehicle||event===EVENT.potentialWalkIntoPed||
+      event===EVENT.potentialWalkIntoObject||event===EVENT.potentialWalkIntoFire))dm=missionDecisionTemplate('m_norm.ped');
   return dm?makeDecision(dm,event,relationship,false,random):undefined;
  }
  /** The decision column for an event `source` raised (the player when undefined). The Families respect the player: the
@@ -6024,11 +6030,24 @@ export class WorldPedestrians {
  /** The way a script ped walks toward `target` this frame, as a direction: straight, or round the nearest car in the
   * way by its corners (CTaskComplexWalkRoundCar, see nativeWalkRoundCar). Cars more than 10 units off are not looked at. */
  private roundCars(p:Pedestrian,target:{x:number;z:number},cars:Iterable<WorldCar>){
-  const order=p.mission&&(p.order?.kind==='followNodeRoute'||p.order?.kind==='goToPoint')?p.order:undefined;
-  return this.roundCarsFrom(p.actor.player.position,target,cars,undefined,order,p.blocked);
+  const order=p.mission&&(p.order?.kind==='followNodeRoute'||p.order?.kind==='followRoute'||p.order?.kind==='goToPoint')?p.order:undefined;
+  return this.roundCarsFrom(p.actor.player.position,target,cars,undefined,order,p.blocked,order?p:undefined);
+ }
+ /** CVehiclePotentialCollisionScanner, Android 0x5aba20. Test the nearest vehicle in
+  * its own vertical axis and the go-to segment against the padded collision box. */
+ private scanWalkRoundCar(p:Pedestrian,target:V2&{y?:number},car:WorldCar,c:Vec3,box:BoxFootprint){
+  const q=p.actor.player.position,origin=q.y+PED_ORIGIN_HEIGHT,dx=q.x-c.x,dy=origin-c.y,dz=q.z-c.z;
+  if(dx*dx+dy*dy+dz*dz>=25)return false;
+  const up=car.worldPoint({x:0,y:0,z:1}),height=dx*(up.x-c.x)+dy*(up.y-c.y)+dz*(up.z-c.z);
+  const {boundsMin,boundsMax}=car.nativeBody;
+  if(height>=boundsMax.z+.5||height<=boundsMin.z-.5)return false;
+  const rise=target.y!==undefined&&target.y>MAP_Z_LOW_LIMIT?target.y-origin:0;
+  if(!crossesVehicle(q,target,box,rise))return false;
+  this.noteEvent(p,EVENT.potentialWalkIntoVehicle);
+  return this.decide(p,EVENT.potentialWalkIntoVehicle,RELATIONSHIP.neutral)===TASK.walkRoundCar;
  }
  roundCarsFrom(q:{x:number;y:number;z:number},target:{x:number;z:number},cars:Iterable<WorldCar>,ignored?:ScriptVehicleAttackTarget,
-  order?:Extract<PointOrder,{kind:'followNodeRoute'|'goToPoint'}>,blockedSeconds=0){
+  order?:PointOrder,blockedSeconds=0,ped?:Pedestrian){
   const route=order?.carRoute;
   // WalkRoundCar follows the chosen point route. Picking a corner every frame
   // can send a runner back around the same forklift as soon as he turns.
@@ -6046,6 +6065,8 @@ export class WorldPedestrians {
    }
    order.carRoute=undefined;
   }
+  const due=ped&&order?.moveState!==1&&!ped.frozen&&!ped.air&&!ped.walkRoundFire&&this.clock>=(ped.nextVehicleScan??=this.clock+.5);
+  if(due)ped.nextVehicleScan=this.clock+.5;
   let aim:{x:number;z:number}=target,nearest=Infinity;
   for(const car of cars){
    if(car===ignored||car.disposed||this.sim.vehicleInArea?.(car)===false)continue;
@@ -6056,10 +6077,14 @@ export class WorldPedestrians {
    const footprint=this.carFootprint(car,c);if(!footprint)continue;
    const covered=order?.kind==='goToPoint'&&target===order?routePastCoveredPoint(q,target,footprint,
     (a,b)=>this.fixedAcrossWalk(a,b,q.y)):undefined;
+   // A cleared response still allows ComputeVehicleCollisionResponse (0x4f2d84)
+   // to start WalkRoundCar after actual contact. A covered waypoint needs its exit route.
+   if(ped&&!covered&&ped.walkCarContact!==body.handle&&
+      (!due||ped.vehicleScanner?.entities[0]!==car||!this.scanWalkRoundCar(ped,target,car,c,footprint)))continue;
    const via=covered?.[0]??walkRoundCar(q,target,footprint,WALK_ROUND_PAD,(from,to)=>this.fixedBetween(from,to,q.y+.5));
    if(!via)continue;
    aim=via;nearest=d2;
-   if(order&&(order.kind==='followNodeRoute'||covered)){
+   if(order&&(ped||order.kind==='followNodeRoute'||covered)){
     const points=covered??routeRoundObject(q,target,footprint,WALK_ROUND_PAD,(a,b)=>this.fixedAcrossWalk(a,b,q.y));
     order.carRoute=points?{car,position:c,rotation:body.rotation(),target:covered?{x:target.x,z:target.z}:target,points,at:0,until:this.clock+(order.moveState===4?20:15)}:undefined;
     if(points)aim=points[0];
@@ -8266,6 +8291,9 @@ export class WorldPedestrians {
    // An advancing blade can strike an NPC even on a stationary chassis.
    const speedSquared=moveSpeed.x**2+moveSpeed.y**2+moveSpeed.z**2;
    const kind=trainKills||contact.powered||vehicleKillsPeds(speedSquared)?pedVehicleImpact(impact.pedIntensity*(trainKills?2:1),-normal.y):'push';
+   // A walker can be pushed clear before the controller sweep records the car.
+   // Use the actual closing contact and its facing threshold (Android 0x4e4bb0).
+   if(p.mission&&kind==='push'&&normal.x*Math.sin(heading)+normal.z*Math.cos(heading)>=.35)p.walkCarContact=body.handle;
    // KillPedWithCar 0x598a30–74. DestroyCarMelee protects the attacker
    // only against their own target below 7.5 m/s. The push still applies.
    const attack=this.carAttack(p);
@@ -10299,6 +10327,7 @@ export class WorldPedestrians {
    }
    // This probe bypasses Rapier's group tests. Respect SET_CHAR_COLLISION
    // and PreparePedForVehicleEnter once the door choreography starts.
+   p.walkCarContact=undefined;
    if(strikers.length&&p.health>0&&!p.escapeBoarding?.phase&&!currentBikeEntry(p)&&p.body.isEnabled()&&p.collider.isEnabled()){
     const falling=recovering(p)&&this.fallRefusesDamage(p);
     if(p.down<=0||falling)for(const {vehicle,position,reachSquared} of strikers){
@@ -10829,7 +10858,7 @@ export class WorldPedestrians {
     p.attractScan-=dt;if(p.attractScan<=0){p.attractScan=ATTRACTOR_SCAN_SECONDS;this.noticeAttractor(p);}
    }
    const goTo=p.order?.kind==='goToPoint'||p.order?.kind==='followNodeRoute'||p.order?.kind==='followRoute'?p.order:undefined;
-   const waypoint=goTo?.kind==='goToPoint'?goTo:goTo?.points[goTo.at];
+   const waypoint=goTo?.carRoute?.points[goTo.carRoute.at]??(goTo?.kind==='goToPoint'?goTo:goTo?.points[goTo.at]);
    if(p.mission&&waypoint&&!p.walkRoundFire&&goTo?.moveState!==1&&!p.frozen&&!p.air&&!p.walkRound&&!objectSteer&&!hassle&&!extinguish&&orderSpeed&&(dx||dz)){
     const step=this.avoidOtherPeds(p,dt,{x:dx,z:dz},waypoint,true);if(step){dx=step.x;dz=step.z;}
    }else if(!pursuingVehicle&&!p.order&&!p.loiter&&!fleeing&&!p.attract&&!p.crossing&&!p.admiredVehicle&&p.health>0&&p.down===0&&(p.avoid||dx||dz)){

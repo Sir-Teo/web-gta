@@ -134,3 +134,13 @@ test('the player can block an active script walk, and replacing the waypoint dro
  expect(step(target)).toBeUndefined();
  expect(walker.highestEvent).toBeUndefined();
 });
+
+test('resetting a mission walker to -1 restores the normal obstacle responses without filling cleared rows',()=>{
+ const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{scriptDecisionMaker:(slot:number)=>slot===10?new Map():undefined});
+ const decide=(slot:number,event:number,mission=true)=>crowd.decide({mission,decisionMaker:slot},event,3,()=>.5);
+ for(const [event,task] of [[13,917],[44,510],[46,514],[56,508]]){
+  expect(decide(-1,event)).toBe(task);
+  expect(decide(10,event)).toBe(200);
+  expect(decide(-1,event,false)).toBeUndefined();
+ }
+});
