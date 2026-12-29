@@ -84,3 +84,42 @@ test('a script object collides, follows its record and smashes in a blast',async
  expect(await aimX()).toBeNull();
  expect(errors).toEqual([]);
 });
+
+test('the range can turn on bullet hits for an attached target without enabling aim assist',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const head=await page.evaluate(()=>{
+  const r=(window as any).__game.missionForProfiling().runtime,objects=r.game.objects;
+  const p=r.world.pedPosition(1),at={x:p.x+5,y:p.y,z:p.z+30},zero={x:0,y:0,z:0};
+  const make=(model:string)=>objects.create(model,at,{external:false,missionCleanup:false}).handle;
+  const frame=make('TARGET_FRAME'),piece=make('TARGET_HEAD');
+  // SHRANGE +14216, +14304. Collision stays off while the target unfolds.
+  objects.attach(piece,'object',frame,zero,zero);
+  objects.setUsesCollision(piece,false);
+  return piece as number;
+ });
+ await page.waitForFunction(h=>(window as any).__game.scriptObjectViews().bodyOf(h)?.numColliders()>0,head);
+ const disabled=await page.evaluate(h=>{
+  const g=(window as any).__game,c=g.scriptObjectViews().bodyOf(h).collider(0);
+  const off=!c.isEnabled();
+  g.missionForProfiling().runtime.game.objects.setUsesCollision(h,true);
+  return off;
+ },head);
+ expect(disabled).toBe(true);
+ await page.waitForFunction(h=>(window as any).__game.scriptObjectViews().bodyOf(h)?.collider(0).isEnabled(),head,{timeout:5000});
+ const result=await page.evaluate(h=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime,views=g.scriptObjectViews();
+  g.sim.refreshCollisionQueries();
+  const c=views.bodyOf(h)?.collider(0);
+  const p=c.translation(),from={...p,z:p.z+3},direction={x:0,y:0,z:-1};
+  const crowd=g.pedestrians(),hit=crowd.bulletLine(from,direction,4,{isShootThrough:crowd.isShootThrough});
+  if(hit?.collider.handle!==c.handle)throw Error('The head was not the first ray hit');
+  const aim=g.weapons().automaticAimTargets().some((v:any)=>v.handle===c.handle);
+  const groups=c.solverGroups();
+  g.weapons().onObjectShot(hit,{...from,z:from.z-hit.timeOfImpact},false,false,22,false);
+  return {aim,groups,damaged:r.world.objectHasBeenDamaged(h)};
+ },head);
+ expect(result).toEqual({aim:false,groups:0,damaged:true});
+});

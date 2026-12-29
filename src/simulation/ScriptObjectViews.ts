@@ -9,6 +9,7 @@ import {inArea} from '../engine/areaCode';
 import type {ObjectDataRecord} from '../assets/objectData';
 import {blastObject,type ObjectBlast} from './objectBlast';
 import {shootObject,type ObjectShot} from './objectGunfire';
+import {COL_DAMAGE_EFFECT} from './nativeObjectDamage';
 import {stepDoorHinge} from './doorHinge';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Group,Matrix4,Quaternion,Vector3,type Scene} from 'three';
@@ -1089,7 +1090,10 @@ export class ScriptObjectViews{
  private static collisionMode(object:ScmObject):ObjectCollision{
   if(!object.usesCollision)return 'off';
   if(!object.attachedTo)return 'solid';
-  return object.targetable?'attached-target':'off';
+  // SHRANGE enables collision on breakable pieces attached to a frame
+  // without marking them for aim assist. Shots must still reach those pieces.
+  const breakablePart=object.attachedTo.kind==='object'&&object.colDamageEffect>=COL_DAMAGE_EFFECT.breakable;
+  return object.targetable||breakablePart?'attached-target':'off';
  }
  private static applyCollision(body:RAPIER.RigidBody,collision:ObjectCollision,object:ScmObject){
   const poolGravity=object.poolBall?.applyGravity;
