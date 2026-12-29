@@ -3182,8 +3182,8 @@ export class ScmMission {
    setPedShootRate:(handle,rate)=>{this.peds.setShootingRate(handle,rate);},
    setRadioChannel:station=>{this.world.retuneRadio?.(station);},
    // SET_RADIO_TO_PLAYERS_FAVOURITE_STATION (iOS 0x1002067a8): RetuneRadio(CStats::FindMostFavoriteRadioStation()).
-   // The game's list is the radio's listening times as last copied, when saving or drawing the stats screen; the port
-   // has neither, so the times are read as they stand.
+   // The host restores saved listening times before the first station starts.
+   // Include any station changes since that save when the script asks.
    setRadioToPlayersFavouriteStation:()=>{const times=this.world.radioListenTimes?.();if(times)this.world.retuneRadio?.(findMostFavoriteRadioStation(times));},
    // GET_RADIO_CHANNEL: CAudioEngine::GetCurrentRadioStationID; gf_date steps through the stations from it.
    getRadioChannel:()=>this.world.radioStationId?.()??RADIO_OFF,
