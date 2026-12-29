@@ -36,6 +36,7 @@ export interface IntroCheckpoint {
  swimmingLesson?:number;
  ogLocDrive?:1|2;
  denise?:{rating:number;progress:number;carHelp:boolean};
+ oysterDates?:[rating:number,progress:number][];
  lowriderRace?:{position:number;seconds:number};
  stage?:1|2|3|4|5|6|7|8|9|10|11|12|13|14;
  attempts?:number;
@@ -177,7 +178,12 @@ export function readIntroCheckpoint(value:unknown):IntroCheckpoint|undefined{
    saved.denise={rating,progress,carHelp:carHelp===true};
   }
  }
- const {pedRelationships}=value as Partial<IntroCheckpoint>;
+ const {oysterDates,pedRelationships}=value as Partial<IntroCheckpoint>;
+ if(kept.includes('oystersAwarded')&&Array.isArray(oysterDates)&&oysterDates.length===4&&
+    oysterDates.every(row=>Array.isArray(row)&&row.length===2&&Number.isInteger(row[0])&&
+     (row[0]===-999||row[0]>=-100&&row[0]<=100)&&Number.isInteger(row[1])&&row[1]>=0&&row[1]<=100)){
+  saved.oysterDates=oysterDates.map(([rating,progress])=>[rating,progress]);
+ }
  if(validPedRelationships(pedRelationships))saved.pedRelationships=structuredClone(pedRelationships);
  const nodeSwitches=readPathSwitches((value as Partial<IntroCheckpoint>).nodeSwitches);
  if(nodeSwitches)saved.nodeSwitches=nodeSwitches;
@@ -236,6 +242,7 @@ export function captureIntroCheckpoint(runtime:ScmRuntime,scriptedSave:boolean,n
   phoneTimerAge:nowMs===undefined?undefined:pendingPhoneAge(g,nowMs),
   missionPassedAge:nowMs===undefined?undefined:runtime.game.missionPassedAge(nowMs),
   swimmingLesson:g.getInt32(248*4,true),attempts:stats.get(STAT_MISSION_ATTEMPTS),lastPassed:runtime.game.missionPassedKey,
+  oysterDates:flags.includes('oystersAwarded')?[0,1,2,3].map(i=>[g.getInt32(1440+4*i,true),stats.get(253+i)]):undefined,
   denise:{rating:g.getInt32(1436,true),progress:stats.get(252),
    carHelp:!!(g.getUint32(1624,true)&(1<<25))},
   lowriderRace:{position:g.getInt32(LOWRIDER_POSITION,true),seconds:g.getInt32(LOWRIDER_TIME,true)},
@@ -363,6 +370,21 @@ export function restoreIntroCheckpoint(runtime:ScmRuntime,saved:IntroCheckpoint,
  for(const key of flags){
   if(key==='denisePending')g.setUint32(1624,g.getUint32(1624,true)|1,true);
   else g.setInt32(OPENING_FLAGS[key],1,true);
+ }
+ // COLLS +29687 (Android +29855) relaxes all six partners' requirements
+ // but changes just the four optional ratings, and only if nonpositive.
+ // Keep later dates and breakups. Older slots retained only the award bit.
+ if(flags.has('oystersAwarded')){
+  stats.set(225,1000);
+  for(let i=0;i<6;i++){
+   g.setInt32(1412+4*i,1,true);
+   g.setInt32(1460+4*i,-100,true);
+  }
+  for(let i=0;i<4;i++){
+   const at=1440+4*i,date=saved.oysterDates?.[i];
+   if(date){g.setInt32(at,date[0],true);stats.set(253+i,date[1]);}
+   else if(g.getInt32(at,true)<=0)g.setInt32(at,45,true);
+  }
  }
  // GFAGNT +90712 (Android +97047) chooses the HOMEGIRL car at 50%.
  // Keep the relationship and one-time help without reviving an active date.
