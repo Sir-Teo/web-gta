@@ -135,3 +135,23 @@ test('a front passenger keeps the corner until clear and drops it if the vehicle
  expect(stepCarDoorRoute({x:2,z:3.8},door,van,route)).toBeUndefined();
  expect(stepCarDoorRoute(from,{...door,x:.95},{...van,center:{...van.center,x:-1.006}},route)).toBeUndefined();
 });
+
+test('a Ranger passenger approaching along the body stays outside the capsule margin',()=>{
+ const ranger={center:{x:0,z:-.128},forward:{x:0,z:-1},halfLength:2.954,halfWidth:1.461};
+ const door={x:1.72,z:.574};
+ const route=stepCarDoorRoute({x:1.9,z:2.2},door,ranger)!;
+ expect(route.points[route.at].x).toBeCloseTo(1.786);
+ expect(route.points[route.at].z).toBeCloseTo(door.z);
+ expect(route.door).toEqual(door);
+ expect(stepCarDoorRoute({x:3,z:door.z},door,ranger)).toBeUndefined();
+ expect(stepCarDoorRoute({x:1.786,z:1},door,ranger,route)).toBeUndefined();
+});
+
+test('an Enforcer back door inside the capsule margin still routes past the bumper',()=>{
+ const enforcer={center:{x:.006,z:.275},forward:{x:0,z:-1},halfLength:3.822,halfWidth:1.314};
+ const door={x:-.307,z:4.41};
+ const route=stepCarDoorRoute({x:3.818,z:3.818},door,enforcer)!;
+ expect(route.points[route.at].x).toBeCloseTo(2.07);
+ expect(route.points[route.at].z).toBeCloseTo(4.847);
+ expect(stepCarDoorRoute({x:door.x,z:5.9},door,enforcer)).toBeUndefined();
+});

@@ -135,12 +135,26 @@ export function stepCarDoorRoute(from:V2,door:V2,box:CarFootprint,route?:CarDoor
  // clears the vehicle. A centre line can clear a bumper while the browser's
  // pedestrian capsule still catches on it. Include its radius and controller
  // offset when deciding whether to leave an existing approach early.
- const clearance=route ? .3+.025 : 0;
- if(!segmentCrosses(local(box,from),local(box,door),box.halfLength+clearance,box.halfWidth+clearance))return undefined;
+ const radius=.3+.025,p=local(box,door),a=local(box,from);
+ const endGap=Math.abs(p.u)-box.halfLength,sideGap=Math.abs(p.v)-box.halfWidth;
+ const gap=Math.max(endGap,sideGap);
+ // Some door points (the Ranger's front passenger and Enforcer's back
+ // doors) are closer than one capsule radius to the body. Approach along
+ // its edge. Arrival still uses the authored door and its 0.5 m radius.
+ let approach:CarDoorRoute|undefined;
+ if(gap>=0&&gap<radius&&Math.abs(sideGap>endGap?a.u-p.u:a.v-p.v)>.5){
+  const extra=radius-gap;
+  const point=sideGap>endGap?world(box,p.u,p.v+Math.sign(p.v)*extra):world(box,p.u+Math.sign(p.u)*extra,p.v);
+  approach={door:{x:door.x,z:door.z},points:[point],at:0};
+ }
+ const clearance=route?radius:approach?gap:0;
+ if(!segmentCrosses(a,p,box.halfLength+clearance,box.halfWidth+clearance))return approach;
  if(!route){
+  // Test a close-fitting door against its face without moving the corner waypoints.
+  if(approach)box={...box,halfWidth:box.halfWidth+gap,halfLength:box.halfLength+gap};
   let points:V2[]|undefined;
-  for(const test of [...blocked,undefined])if(points=routeRoundObject(from,door,box,WALK_ROUND_PAD,test))break;
-  if(!points)return undefined;
+  for(const test of [...blocked,undefined])if(points=routeRoundObject(from,door,box,WALK_ROUND_PAD-clearance,test))break;
+  if(!points)return approach;
   route={door:{x:door.x,z:door.z},points,at:0};
  }
  while(route.at<route.points.length){
@@ -148,7 +162,7 @@ export function stepCarDoorRoute(from:V2,door:V2,box:CarFootprint,route?:CarDoor
   if((point.x-from.x)**2+(point.z-from.z)**2>.25)return route;
   route.at++;
  }
- return undefined;
+ return approach;
 }
 /** The next corner of the shortest clear route around the padded obstacle, when it blocks the straight path.
  * A ped inside the padding steps out across the nearest side before following the corners. */
