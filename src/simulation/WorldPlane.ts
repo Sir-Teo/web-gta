@@ -1319,7 +1319,7 @@ export class WorldPlane extends DrivableVehicle {
   }
   this.water.touching=state.touchingWater;this.water.buoyancy=state.buoyancyConstant;this.inWater=result.inWater;this.drowning=result.drowning;
   if(!result.inWater)return;
-  if(result.drowning&&this.occupied&&this.sim.player.health>0)this.sim.handlePlayerBreath(dt);
+  if(result.drowning&&this.playersVehicle&&this.sim.player.health>0)this.sim.handlePlayerBreath(dt);
   const [mx,my,mz]=state.moveSpeed,[tx,ty,tz]=state.turnSpeed;
   this.body.setLinvel({x:mx*50,y:mz*50,z:-my*50},true);this.body.setAngvel({x:tx*50,y:tz*50,z:-ty*50},true);
   if(this.helicopter)this.rotorSpeed=rotor.rotorSpeed;

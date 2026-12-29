@@ -1625,7 +1625,7 @@ export class WorldCar extends DrivableVehicle {
    const hovering=!!state.hovers&&state.up[2]>.3;
    this.water.touching=state.touchingWater;this.water.buoyancy=state.buoyancyConstant;this.inWater=result.inWater;this.drowning=result.drowning;
    if(!result.inWater)return;
-   if(result.drowning&&this.occupied&&this.sim.player.health>0)this.sim.handlePlayerBreath(dt);
+   if(result.drowning&&this.playersVehicle&&this.sim.player.health>0)this.sim.handlePlayerBreath(dt);
    const [mx,my,mz]=state.moveSpeed,[tx,ty,tz]=state.turnSpeed;
    this.car.body.setLinvel({x:mx*50,y:mz*50,z:-my*50},true);this.car.body.setAngvel({x:tx*50,y:tz*50,z:-ty*50},true);
    if(result.blowUp&&this.health>0&&!hovering){this.health=0;this.blowUp();}
