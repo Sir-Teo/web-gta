@@ -35,11 +35,11 @@ for(const former of [false,true])test(`a Rustler nose strikes CJ on foot, former
   a.setAngvel(zero,true);
   a.setLinvel({...zero,z:-12},true);
   sim.world.propagateModifiedBodyPositionsToColliders();
-  const start=g.gameTimeMs(),last=sim.lastVehicleBody===a;
+  const start=g.gameTimeMs(),last=sim.lastVehicleBody===a,initial=g.state().player.health;
   while(g.gameTimeMs()===start)await new Promise(requestAnimationFrame);
   const first=g.state(),s=first.playerCarHits,source=sim.lastDamageSource?.car===plane;
   while(g.gameTimeMs()<start+250)await new Promise(requestAnimationFrame);
-  return {last,contacts:s.contacts-before.contacts,hurt:s.hurt-before.hurt,source,event:s.hurtBy,
+  return {last,initial,contacts:s.contacts-before.contacts,hurt:s.hurt-before.hurt,source,event:s.hurtBy,
    push:s.push.z,health:first.player.health,down:first.knockdown,later:g.state().playerCarHits.hurt-before.hurt,
    moved:sim.player.position.z-p.z};
  },handle);
@@ -52,7 +52,8 @@ for(const former of [false,true])test(`a Rustler nose strikes CJ on foot, former
  expect(hit.source).toBe(!former);
  if(!former)expect(hit.event).toBe('hit');
  expect(hit.push).toBeLessThan(-3);
- expect(hit.health).toBeCloseTo(former?100:100-30*.33,3);
+ expect(hit.initial).toBeCloseTo(125.18,3);
+ expect(hit.initial-hit.health).toBeCloseTo(former?0:30*.33,3);
  expect(hit.down>0).toBe(!former);
  expect(hit.moved).toBeLessThan(-.5);
 });

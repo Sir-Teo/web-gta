@@ -155,6 +155,16 @@ test('DRUGS4 attached SWAT reacts to a hated player through the foot decision ta
  await page.screenshot({path:info.outputPath('gunner.png')});
  expect((await read()).target).toBeUndefined();
  await toggle(true);
+ // The gunner faces north. CJ starts 1.3 m behind him, within the
+ // turret arc but outside the on-foot scanner's forward half-plane.
+ await page.waitForFunction(h=>(window as any).__game.missionForProfiling().peds.entity(h).threatScanner?.onFoot,gunner);
+ const behind=await read();
+ await page.waitForFunction(t=>(window as any).__game.gameTimeMs()>t+1000,behind.step);
+ expect((await read()).target).toBeUndefined();
+ await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.sim.player.position;
+  g.placePlayer(p.x,p.y,p.z-5);
+ });
  await expect.poll(read,{timeout:10000}).toMatchObject({target:1,attached:true,failed:[],skipped:[]});
  await expect.poll(read,{timeout:10000}).toMatchObject({target:1,shot:true,ammo:30000,rate:70});
  await page.waitForFunction(h=>{
