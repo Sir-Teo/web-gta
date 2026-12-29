@@ -5,11 +5,14 @@ import type {ScmStats} from '../engine/ScmGameState';
 // TRUCK +16579 advances the route counter, including on repeat deliveries.
 // TAXIODD +18329 counts lifetime fares independently from the current shift.
 const BURGLARY=5960,TAXI=5964,TRUCKING=5968,PIMP=7964;
-const counters=[7160,7164,32636,720];
+// CPRACE indices 25/26 use parallel arrays for place, total time and
+// fastest lap. The script writes the same values to the corresponding stats.
+const stadiumRecords=[[8940,172],[9060,48],[9180,212],[8944,221],[9064,220],[9184,219]] as const;
+const counters=[7160,7164,32636,720,7216];
 // STUNT always compares the new time with the record but only credits each
 // challenge once (+1679 BMX and +1748 NRG-500).
-const flags=[BURGLARY,TRUCKING,PIMP,TAXI,11180,11184];
-const records=[40,41,191,194,36,171,210,161,162,149,150,154,49,222];
+const flags=[BURGLARY,TRUCKING,PIMP,TAXI,11180,11184,9300,9304,7764,360];
+const records=[40,41,191,194,36,171,210,161,162,149,150,154,49,222,178,179,211,...stadiumRecords.map(([,id])=>id)];
 export interface SideJobCheckpoint {globals:Record<number,number>;stats:Record<number,number>}
 const positiveInt=(n:number)=>Number.isInteger(n)&&n>0&&n<=0x7fffffff;
 
@@ -24,6 +27,7 @@ export function readSideJobCheckpoint(input:unknown,legacy?:{doesNotGetTired:boo
  for(const at of counters)if(positiveInt(data.globals?.[at]))globals[at]=data.globals[at];
  for(const id of records){
   const value=data.stats?.[id];
+  if(stadiumRecords.some(([,stat])=>stat===id)&&(!positiveInt(value)||value>=999999999))continue;
   if(id<120){
    if(Number.isFinite(value)&&value>0&&Number.isFinite(Math.fround(value)))stats[id]=Math.fround(value);
   }else if(positiveInt(value)&&(id!==210||value<=10))stats[id]=value;
@@ -41,4 +45,5 @@ export function captureSideJobCheckpoint(space:DataView,stats:ScmStats){
 export function restoreSideJobCheckpoint(space:DataView,stats:ScmStats,saved:SideJobCheckpoint){
  for(const at of [...flags,...counters])if(at+4<=space.byteLength&&saved.globals[at])space.setInt32(at,saved.globals[at],true);
  for(const id of records)if(saved.stats[id])stats.set(id,saved.stats[id]);
+ for(const [at,id] of stadiumRecords)if(at+4<=space.byteLength&&saved.stats[id])space.setInt32(at,saved.stats[id],true);
 }

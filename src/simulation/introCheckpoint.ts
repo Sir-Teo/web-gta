@@ -2,6 +2,7 @@ import {STAT_CITY_UNLOCKED,STAT_MISSION_ATTEMPTS,STAT_MISSIONS_PASSED,STAT_PROGR
 import {BLIP_CONTACT_POINT,BLIP_COORD,BLIP_DISPLAY_BLIPONLY,BLIP_DISPLAY_BOTH} from '../engine/ScmRadar';
 import type {ScmRuntime} from '../engine/ScmRuntime';
 import {requireAsset} from '../assets/binary';
+import {GENERATE_ALWAYS} from '../engine/ScmCarGenerators';
 import {parkedSwitches,readParkedSwitches} from './parkedCarCheckpoint';
 import {pendingPhoneAge,restorePhoneTimer} from './phoneCheckpoint';
 import {captureTerritory,readTerritory,restoreTerritory,restoreTerritoryIncome,type TerritoryCheckpoint} from './territoryCheckpoint';
@@ -447,9 +448,11 @@ export function restoreIntroCheckpoint(runtime:ScmRuntime,saved:IntroCheckpoint,
   }
  }else if(saved.tutorial===2)runtime.start(94414); // INTROST recreates INT once CJ goes outside.
  else contact(61770,439,465,443);
+ const prizes=new Map<number,number>();
  for(const [slot,model,count,owned,waitFar,remaining] of saved.parked??[]){
   const generator=runtime.game.carGenerators.generators[slot];
   if(!generator?.used||generator.iplId||generator.modelId!==model)continue;
+  if(count===GENERATE_ALWAYS&&owned===generator.playerHasAlreadyOwnedCar)prizes.set(slot,model);
   generator.generateCount=count;
   generator.playerHasAlreadyOwnedCar=owned;
   if(remaining!==undefined){
@@ -457,4 +460,11 @@ export function restoreIntroCheckpoint(runtime:ScmRuntime,saved:IntroCheckpoint,
    generator.waitUntilFarFromPlayer=!!waitFar;
   }
  }
+ // Older compact saves kept the stadium prizes without the progress guards.
+ // Only the four first wins enable these specific starter slots.
+ const won=(handle:number,model:number)=>prizes.get(g.getInt32(handle,true))===model;
+ if(won(11144,556)&&won(11148,494))g.setInt32(9300,1,true);
+ if(won(11152,424))g.setInt32(9304,1,true);
+ if(won(20752,504))g.setInt32(7764,1,true);
+ if(won(21100,573))g.setInt32(360,1,true);
 }

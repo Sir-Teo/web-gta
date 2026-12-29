@@ -1,3 +1,4 @@
+import {captureIntroCheckpoint,restoreIntroCheckpoint} from '../src/simulation/introCheckpoint';
 import {readFileSync} from 'node:fs';
 import {beforeAll,expect,test} from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
@@ -14,15 +15,20 @@ function fixture(){
  let raw:string|null=null;
  const sim=new Simulation(),storage={getItem:()=>raw,setItem:(_:string,value:string)=>{raw=value;}};
  const progress=(fresh=false)=>new Progression(new WeaponInventory(),sim,storage,fresh);
- const load=(fresh=false)=>{
+ const load=(fresh=false,stadium=false)=>{
   const p=progress(fresh),{runtime:r,header}=ScmRuntime.load(file);
-  r.game.zones.load(['TEST']);r.start(header.entry).thread.name='MAIN';p.bindScriptProgress(r);
+  r.game.zones.load(['GAN1','GAN2']);r.start(header.entry).thread.name='MAIN';
   const run=(id:number,offset:number,count:number,locals=new DataView(new ArrayBuffer(4096)))=>{
    const base=header.missions[id].start;
    const thread=new ScmThread(file,base+offset,base,locals,{game:r.game,startScript(){}},r.scriptSpace);
    expect(()=>thread.run(0,count)).toThrow(/watchdog/);
    return thread.ip-base;
   };
+  if(stadium){
+   run(0,8272,120); // INITIAL seeds best times and places, then completion flags.
+   run(0,21072,9);run(1,17791,2);run(1,21902,2);
+  }
+  p.bindScriptProgress(r);
   const globals=new DataView(r.scriptSpace.buffer,r.scriptSpace.byteOffset,r.scriptSpace.byteLength);
   return {p,r,run,stats:r.game.stats,globals,at:(offset:number)=>globals.getInt32(offset,true)};
  };
@@ -184,5 +190,76 @@ test('the BMX and NRG-500 challenges keep independent first-clear awards and fas
   const c=f.load();
   expect(c.run(133,1748,3)).toBe(1792);
   expect([c.stats.get(49),c.stats.get(222)]).toEqual([72000,80100]);
+ }finally{f.sim.dispose();}
+});
+
+test('8-Track results and prizes survive an opening slot followed by a full campaign save',()=>{
+ const f=fixture();
+ try{
+  const a=f.load(false,true),locals=new DataView(new ArrayBuffer(4096));
+  for(const [at,value] of [[260,3],[1792,2],[1808,3],[1408,25]])a.globals.setInt32(at,value,true);
+  a.stats.set(147,6);a.stats.set(0,6);a.stats.set(224,17);
+  // CPRACE: initialize stat numbers, then store lap, total and finish position.
+  for(const offset of [2276,2443])a.run(35,offset,1,locals);
+  locals.setInt32(448*4,31,true);locals.setInt32(451*4,425,true);locals.setInt32(450*4,1,true);
+  a.run(35,16102,1,locals);a.run(35,16132,1,locals);
+  a.run(35,19875,2,locals);a.run(35,19947,2,locals);
+  a.run(35,50486,3);
+  const intro=captureIntroCheckpoint(a.r,true);
+  expect(intro?.parked).toHaveLength(5);
+  expect(a.p.save({location:{x:1,y:2,z:3,heading:0,timeMinutes:600,intro}})).toBe(true);
+  const check=(b:ReturnType<typeof f.load>)=>{
+   expect([b.at(9300),b.at(9304),b.at(8940),b.at(9060),b.at(9180)]).toEqual([1,0,1,425,31]);
+   expect([172,48,212].map(id=>b.stats.get(id))).toEqual([1,425,31]);
+   expect(b.run(35,50431,3)).toBe(50507); // Skip the $10,000 and progress increment.
+   expect([11144,11148,11152].map(at=>b.r.game.carGenerators.at(b.at(at)).generateCount)).toEqual([65535,65535,0]);
+  };
+  check(a);
+  const b=f.load(false,true);restoreIntroCheckpoint(b.r,b.p.savedLocation!.intro!,500);check(b);
+  const story=captureCampaign(b.r,600,true)!;
+  const c=f.load(false,true);restoreCampaign(c.r,JSON.parse(JSON.stringify(story)),1100);check(c);
+ }finally{f.sim.dispose();}
+});
+
+test('legacy compact stadium switches recover only matching prizes, and 8-Track needs both vehicles',()=>{
+ const f=fixture();
+ try{
+  const a=f.load(false,true);
+  a.run(35,50486,3);a.run(35,50569,2);a.run(128,13153,1);a.run(129,5240,1);
+  for(const [at,value] of [[260,3],[1792,2],[1808,3]])a.globals.setInt32(at,value,true);
+  a.stats.set(147,9);a.stats.set(0,9);a.stats.set(224,17);
+  const intro=captureIntroCheckpoint(a.r,true)!;
+  const b=f.load(false,true);restoreIntroCheckpoint(b.r,intro);
+  const guards=(s:ReturnType<typeof f.load>)=>[9300,9304,7764,360].map(s.at);
+  expect(guards(b)).toEqual([1,1,1,1]);
+  const c=f.load(false,true);
+  // One prize missing, stale handle, mismatched model and wrong ownership.
+  intro.parked=intro.parked!.filter(([,model])=>model!==494);
+  c.globals.setInt32(11152,1,true);
+  c.r.game.carGenerators.at(c.at(20752)).modelId=505;
+  intro.parked.find(([,model])=>model===573)![3]=true;
+  restoreIntroCheckpoint(c.r,intro);
+  expect(guards(c)).toEqual([0,0,0,0]);
+ }finally{f.sim.dispose();}
+});
+
+test('Dirt Track, Blood Bowl and Kickstart keep records independently of Los Santos',()=>{
+ const f=fixture();
+ try{
+  const a=f.load(false,true),locals=new DataView(new ArrayBuffer(4096));
+  a.globals.setInt32(1408,26,true);
+  for(const offset of [2283,2451])a.run(35,offset,1,locals);
+  locals.setInt32(448*4,21,true);locals.setInt32(451*4,191,true);locals.setInt32(450*4,1,true);
+  a.run(35,16102,1,locals);a.run(35,16158,1,locals);
+  a.run(35,19875,2,locals);a.run(35,19947,2,locals);a.run(35,50569,2);
+  locals.setInt32(109*4,3,true);locals.setInt32(111*4,8,true);
+  a.run(128,12480,2,locals);a.run(128,13191,1);
+  a.globals.setInt32(33048,45,true);
+  a.run(129,5167,1);a.run(129,5210,1);a.run(129,7534,1);
+  expect(a.p.save()).toBe(true);
+  const b=f.load();
+  expect([9300,9304,360,7764,7216].map(b.at)).toEqual([0,1,1,1,45]);
+  expect([8944,9064,9184].map(b.at)).toEqual([1,191,21]);
+  expect([221,220,219,178,179,211].map(id=>b.stats.get(id))).toEqual([1,191,21,8,3,45]);
  }finally{f.sim.dispose();}
 });
