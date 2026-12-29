@@ -40,3 +40,24 @@ test('DoHeliDustEffect gives the height it raises CEventDanger from only near th
  // Over water deeper than the ground the height is from the surface.
  expect(effects.heliDust(state,{camera:[0,0,0],position:[0,0,12],rotorOn:true,groundZ:-5,waterLevel:2,sand:false})).toBe(10);
 });
+
+test('scripts see the aircraft danger even when no flee task was chosen',()=>{
+ const cop=ped(12,16,{decisionMaker:1}),recruit=ped(3,4,{follow:true}),outside=ped(12,16.01),dead=ped(2,3,{health:0});
+ danger([cop,recruit,outside,dead],()=>({x:0,y:40,z:0}),20);
+ for(const witness of [cop,recruit]){
+  expect(witness.highestEvent).toEqual({type:EVENT.danger,priority:20});
+  expect(witness.flee).toBe(0);
+  expect(witness.event).toBeUndefined();
+ }
+ for(const other of [outside,dead])expect(other.highestEvent).toBeUndefined();
+});
+
+test('a nearby burning car reaches an idle witness with an empty response table',()=>{
+ const guard=ped(0,9.99),outside=ped(0,10.01),dead=ped(0,1,{health:0});
+ const crowd=Object.assign(Object.create(proto),{people:[guard,outside,dead],decide:()=>TASK.none});
+ crowd.vehicleOnFire({x:0,y:1,z:0});
+ expect(guard.highestEvent).toEqual({type:EVENT.vehicleOnFire,priority:54});
+ expect(guard.flee).toBe(0);
+ expect(guard.event).toBeUndefined();
+ for(const other of [outside,dead])expect(other.highestEvent).toBeUndefined();
+});

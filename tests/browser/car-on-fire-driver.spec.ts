@@ -264,7 +264,8 @@ test('a driver and a gang bystander flee the burning car while a civilian stays'
  expect(result.immediate).toMatchObject({previousRide:false,origin:result.immediate.burning,safe:15});
  expect(result.immediate.gangFlee).toBeGreaterThan(100);expect(result.immediate.civFlee).toBe(0);expect(result.start.civFlee).toBe(0);
  expect(result.immediate.upstairsFlee).toBe(0);
- expect(result.immediate).toMatchObject({gangEvent:79,civEvent:null,upstairsEvent:null});
+ // Both nearby pedestrians notice the fire. Only the gang member chooses to flee.
+ expect(result.immediate).toMatchObject({gangEvent:79,civEvent:79,upstairsEvent:null});
  expect(result.interrupted).toEqual({flee:0,active:9,recorded:{type:79,priority:54}});
  expect(result.afterDamage).toEqual({type:9,priority:65});
  // The driver runs past 15 units and stops fleeing there.

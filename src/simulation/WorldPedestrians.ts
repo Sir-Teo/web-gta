@@ -2816,7 +2816,10 @@ export class WorldPedestrians {
    if(p.follow||p.party||!this.helicopterTargetEligible(p))return;
    const c=at();if(!c)return;
    const q=p.actor.player.position,x=nativeDelta(q.x,c.x),y=nativeDelta(q.z,c.z);
-   if(Math.fround(x*x+Math.fround(y*y))<=200*200)this.fleeAircraft(p,c,at);
+   if(Math.fround(x*x+Math.fround(y*y))<=200*200){
+    this.noteEvent(p,EVENT.danger);
+    this.fleeAircraft(p,c,at);
+   }
   }
   /** The one close pass (0x3d8fe0–900c) checks the active task again.
    * Only a target that has since started wandering changes pace. */
@@ -2824,7 +2827,6 @@ export class WorldPedestrians {
    if(!p.outsideArea&&this.helicopterTargetWandering(p))p.evacuating=true;
   }
   private fleeAircraft(p:Pedestrian,c:NativeV3,at:FleeSourcePosition){
-   this.noteEvent(p,EVENT.danger);
    if(!this.takesPriority(p,EVENT.danger))return;
    p.event={type:EVENT.danger,vehicleSource:at};this.startTrackedFlee(p,100000,c,at,SMART_FLEE_SECONDS,undefined,true);
    p.retaliate=0;p.gunReact=undefined;p.investigate=undefined;
@@ -2838,8 +2840,12 @@ export class WorldPedestrians {
   danger(at:FleeSourcePosition,radius:number,pilot:'player'|'cop'|undefined){
    const c=at();if(!c)return;
    for(const p of this.people){
-    if(p.health<=0||p.follow)continue;
+    if(p.health<=0)continue;
     const q=p.actor.player.position;if((q.x-c.x)**2+(q.z-c.z)**2>radius*radius)continue;
+    // AffectsPed checks horizontal range (Android 0x4ee304). A group member
+    // still receives the event when the group owns the response.
+    this.noteEvent(p,EVENT.danger);
+    if(p.follow)continue;
     const relationship=pilot==='player'?this.relationshipTo(p):pilot==='cop'?this.relationshipTo(p,{pedType:'COP'} as Pedestrian):RELATIONSHIP.neutral;
     const task=this.decide(p,EVENT.danger,relationship);
     // CAR_DRIVE_MISSION_FLEE_SCENE falls through to the smart flee for a ped on foot.
@@ -5128,9 +5134,10 @@ export class WorldPedestrians {
    if(p.health<=0)continue;
    const q=p.actor.player.position;
    if((q.x-at.x)**2+(q.y+PED_ORIGIN_HEIGHT-at.y)**2+(q.z-at.z)**2>100)continue;
+   // AffectsPed uses a 3D range here (Android 0x4ec528), before selecting a response.
+   this.noteEvent(p,EVENT.vehicleOnFire);
    const task=this.decide(p,EVENT.vehicleOnFire,RELATIONSHIP.neutral);
    if(task!==TASK.fleeEntity&&task!==TASK.smartFleeEntity&&task!==TASK.carDriveMissionFleeScene)continue;
-   this.noteEvent(p,EVENT.vehicleOnFire);
    // Priority 54: a ped answering damage (65) keeps fighting.
    if(!this.takesPriority(p,EVENT.vehicleOnFire))continue;
    if(task===TASK.carDriveMissionFleeScene){
