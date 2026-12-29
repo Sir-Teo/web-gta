@@ -59,7 +59,13 @@ export class ScmRadar {
   const trace=this.traces[index];
   return counter!==trace.counter||!trace.tracking?-1:index;
  }
- private free(){return this.traces.findIndex(trace=>!trace.tracking);}
+ // Android SetCoordBlip and SetEntityBlip (0x51cfc4, 0x51d110) reset
+ // display flags even on a save slot that only lost its tracking bit.
+ private free(){
+  const index=this.traces.findIndex(trace=>!trace.tracking);
+  if(index>=0&&this.traces[index].type!==BLIP_NONE)ScmRadar.clear(this.traces[index]);
+  return index;
+ }
  /** CRadar::SetCoordBlip (0x583820). The colour argument is ignored: coordinate
   * blips always start as BLIP_COLOUR_DESTINATION. Returns -1 when the table is full. */
  setCoordBlip(type:number,position:{x:number;y:number;z:number},display:number){
@@ -89,10 +95,10 @@ export class ScmRadar {
  setSprite(blip:number,sprite:number){const t=this.trace(blip);if(t&&t.tracking)t.sprite=sprite;}
  setAlwaysDisplayInZoom(blip:number,display:boolean){const t=this.trace(blip);if(t&&t.tracking)t.remain=display;}
  setFade(blip:number,fade:boolean){const t=this.trace(blip);if(t)t.fade=fade;}
- /** CRadar::SetCoordBlipAppearance (0x583E50): only car blips accept an appearance. */
+ /** Android CRadar::SetCoordBlipAppearance (0x51d498–b4) writes bits 6–7 on coordinate blips. */
  setCoordBlipAppearance(blip:number,appearance:number){
-  const t=this.trace(blip);if(!t||t.type!==BLIP_CAR)return;
-  if(appearance===BLIP_FLAG_FRIEND||appearance===BLIP_FLAG_THREAT||appearance===BLIP_FLAG_UNK)t.appearance=appearance;
+  const t=this.trace(blip);if(!t||t.type!==BLIP_COORD)return;
+  if(appearance===BLIP_FLAG_FRIEND||appearance===BLIP_FLAG_THREAT||appearance===BLIP_FLAG_UNK)t.coordAppearance=appearance;
  }
  setFriendly(blip:number,friendly:boolean){const t=this.trace(blip);if(t)t.friendly=friendly;}
  setEntryExit(blip:number,entryExit:number|null){const t=this.trace(blip);if(t&&t.tracking)t.entryExit=entryExit;}

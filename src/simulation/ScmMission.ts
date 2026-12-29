@@ -7337,7 +7337,7 @@ export class ScmMission {
    // Coordinate blips take a static colour by appearance instead of the friendly flag.
    const colour=zoom?.height==='level'? `rgb(${radarTraceRgb(trace.colour,trace.bright,trace.friendly)})`
     :entity?radarTraceColour(trace.colour,trace.bright,trace.friendly)
-    :trace.appearance===BLIP_FLAG_THREAT?hud(HUD_COLOUR_BLUE):trace.appearance===BLIP_FLAG_UNK?hud(HUD_COLOUR_RED):radarTraceColour(trace.colour,trace.bright,false);
+    :trace.coordAppearance===BLIP_FLAG_THREAT?hud(HUD_COLOUR_BLUE):trace.coordAppearance===BLIP_FLAG_UNK?hud(HUD_COLOUR_RED):radarTraceColour(trace.colour,trace.bright,false);
    blips.push({x:at.x,z:-at.y,sprite:trace.sprite||undefined,colour,size:trace.blipSize,dz:at.z-player.z,waitingRider,zoom,
     street:mapOffset?{x:street.x,z:-street.y,dz:street.z-streetHeight}:undefined,
     shortRange:trace.shortRange,fade:trace.fade,friendly:entity&&trace.friendly});

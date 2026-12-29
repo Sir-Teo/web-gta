@@ -1,4 +1,6 @@
 import {expect,test} from 'vitest';
+import {readScmHeader} from '../src/assets/scm';
+import {ScmThread} from '../src/engine/ScmThread';
 import {readFileSync} from 'node:fs';
 import {BLIP_CAR,BLIP_CHAR,BLIP_OBJECT,BLIP_COORD,BLIP_CONTACT_POINT,BLIP_DISPLAY_BOTH} from '../src/engine/ScmRadar';
 import {PLAYER_PED_HANDLE,ScmMission,type ScmMissionWorld} from '../src/simulation/ScmMission';
@@ -130,4 +132,20 @@ test('the map skips an untracked blip when a patient reuses the original pedestr
  expect(m.radarBlips().map(b=>b.friendly)).toEqual([true]);
  radar.clearBlip(patient);
  expect(m.radarBlips({x:0,y:0,z:0})).toEqual([]);
+});
+
+test('scripted coordinate blips show the requested red and blue on the map',()=>{
+ const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const m=new ScmMission(script,{infoLabels:['TEST'],navigation:[],map:[]},{
+  playerPed:()=>radarPlayer({x:0,y:0,z:0}),
+ } as ScmMissionWorld);
+ const {missions}=readScmHeader(script);
+ // ADD_BLIP_FOR_COORD through SET_COORD_BLIP_APPEARANCE in the shipped missions.
+ for(const [id,from,to] of [[47,1618,1652],[65,1238,1265]]){
+  const start=missions[id].start;
+  const code=new Uint8Array([...script.subarray(start+from,start+to),0x4e,0]);
+  const thread=new ScmThread(code,0,0,new DataView(new ArrayBuffer(256*4)),{startScript(){},game:m.runtime.game});
+  expect(thread.run(0)).toBe('terminated');
+ }
+ expect(m.radarBlips().map(b=>b.colour)).toEqual(['rgb(180,25,29)','rgb(20,25,200)']);
 });
