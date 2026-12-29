@@ -1,12 +1,14 @@
 import {expect,test} from '@playwright/test';
 
 // HEIST5 asks for a walk within 1.3 m of CJ. RIOT2 uses a point 1.5 m forward.
-// impound.scm +10955 seeks CJ while aiming.
+// impound.scm +10955 seeks CJ while aiming. +11967 aims at a waypoint.
+// VCRASH1 +6423 sends a gunman to a waypoint while shooting.
 for(const [task,diagonal,weapon,radius] of [
  ['CJ',false,0,1.3],['a point ahead of CJ',false,0,.5],['CJ',true,0,1.3],['a waypoint',true,0,.5],
  ['CJ',false,22,5],
+ ['a waypoint',false,22,.5],['a waypoint',false,28,.5],['a waypoint',false,30,1],
 ] as const){
-const how=diagonal?' diagonally':weapon===22?' while aiming':'';
+const how=diagonal?' diagonally':weapon===22?' while aiming':weapon===28?' while shooting':weapon===30?' with a rifle':'';
 test('a guard approaches '+task+how+' behind a wall',async({page})=>{
  await page.goto('/models.html');
  const result=await page.evaluate(async ({task,diagonal,weapon})=>{
@@ -40,13 +42,16 @@ test('a guard approaches '+task+how+' behind a wall',async({page})=>{
    crowd.resolveScriptPed=h=>h===1?'player':undefined;
    const goal={x:x+10,y:-z-side,z:feet+1};
    const order=scriptedPedOrder(aiming?{kind:'gotoPedAiming',target:1,seekRadius:5,aimRadius:10}:
+    weapon===28?{kind:'goToCoordWhileShooting',...goal,speed:6,turnRadius:1,stopRadius:.5,target:1}:
+    weapon?{kind:'goToCoordWhileAiming',...goal,speed:6,targetRadius:1,slowDownDistance:5,aimPed:-1,aimX:goal.x,aimY:goal.y,aimZ:goal.z}:
     waypoint?{kind:'goStraightToCoord',...goal,speed:4,time:-1}:
     offset?{kind:'gotoPedOffset',target:1,offsetX:1.5,offsetY:0,time:-1}:
     {kind:'gotoPed',target:1,radius:1.3,time:-1},{self:()=>({x,y:-z,z:feet}),ped:()=>waypoint?{x:x+17,y:-z,z:feet+1}:goal});
    if(!order)throw new Error('Could not create seek task');
    crowd.giveOrder(walker,order);
+   const branch=walker.order?.kind==='goToPointShooting'?walker.order.aimBranch:undefined;
    const seeking=()=>aiming?walker.order?.kind==='seekAiming'&&walker.order.phase==='seek':
-    walker.order?.kind===(waypoint?'goToPoint':'gotoPed');
+    walker.order?.kind===(weapon?'goToPointShooting':waypoint?'goToPoint':'gotoPed');
    let headOn:boolean|undefined,maxSide=0,contact=false;
    for(let i=0;i<1200&&seeking();i++){
     tick();
@@ -58,12 +63,21 @@ test('a guard approaches '+task+how+' behind a wall',async({page})=>{
     maxSide=Math.max(maxSide,Math.abs(walker.actor.player.position.z-z));
    }
    const end=walker.actor.player.position;
-   return {headOn,maxSide,contact,distance:Math.hypot(end.x-(x+10-(offset?1.5:0)),end.z-z-side),ammo:walker.totalAmmo,
+   return {headOn,maxSide,contact,distance:Math.hypot(end.x-(x+10-(offset?1.5:0)),end.z-z-side),branch,ammo:walker.totalAmmo,
     done:aiming?walker.order?.kind==='seekAiming'&&walker.order.phase==='stand':!seeking()};
   }finally{crowd.dispose();sim.dispose();}
  },{task,diagonal,weapon});
  expect(result.contact).toBe(true);
- if(weapon)expect(result.ammo).toBe(100);
+ if(weapon===30){
+  // CTaskSimpleGunControl is not a go-to, even while moving.
+  expect(result.branch).toBe('gunControl');
+  expect(result.headOn).toBeUndefined();
+  expect(result.ammo).toBe(100);
+  return;
+ }
+ if(weapon&&task==='a waypoint')expect(result.branch).toBe('arm');
+ if(weapon===28)expect(result.ammo).toBeLessThan(100);
+ else if(weapon)expect(result.ammo).toBe(100);
  expect(result.headOn).toBe(!diagonal);
  if(!diagonal)expect(result.maxSide).toBeGreaterThan(3.2);
  expect(result.distance).toBeLessThan(radius+.1);

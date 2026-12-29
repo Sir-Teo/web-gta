@@ -7215,7 +7215,10 @@ export class WorldPedestrians {
    const q=leg.target;
    return {point:{x:q.x,y:-q.z,z:q.y??leg.node.position[2]+PED_ORIGIN_HEIGHT},moveState:leg.moveState,kill:false};
   }
-  if(o?.kind==='goToPoint')return {point:{x:o.x,y:-o.z,z:o.y??p.actor.player.position.y+PED_ORIGIN_HEIGHT},moveState:o.moveState,kill:false};
+  // GoToPointAiming uses GoToPointAndStandStill with an arm-aimed
+  // weapon or no gun (Android 0x668f30, 0x668fcc). GunControl is separate.
+  if(o?.kind==='goToPoint'||o?.kind==='goToPointShooting'&&o.aimBranch!=='gunControl')
+   return {point:{x:o.x,y:-o.z,z:o.y??p.actor.player.position.y+PED_ORIGIN_HEIGHT},moveState:o.moveState,kill:false};
   // Point and patrol legs, and intermediate path nodes (Android 0x66baa0,
   // 0x66bb24), issue a go-to. The collision handler reads its active point
   // (0x4f5194). Keep the local pathfinder's own detour steps separate.
