@@ -1246,7 +1246,7 @@ export class WorldPedestrians {
  private decide(p:Pedestrian,event:number,relationship:Relationship,random=()=>this.damageRandom.next()/32768){
   // A decision maker a script built itself answers before the ones the files carry, which is what wearing it
   // means; CDecisionMakerTypes holds both in the one table.
-  const dm=(event===EVENT.shotFired?this.threatDecisionMaker(p):this.scriptDecisionMaker?.(p.decisionMaker))
+  const dm=(event===EVENT.shotFired?this.threatDecisionMaker(p,'shot'):this.scriptDecisionMaker?.(p.decisionMaker))
    ??this.catalog?.decisionMakers?.[p.decisionMaker];
   return dm?makeDecision(dm,event,relationship,false,random):undefined;
  }
@@ -1334,11 +1334,13 @@ export class WorldPedestrians {
    return;
   }
  }
- private threatDecisionMaker(p:Pedestrian){
+ private threatDecisionMaker(p:Pedestrian,reason:'scan'|'shot'|'alert'='scan'){
   const dm=this.scriptDecisionMaker?.(p.decisionMaker);
   // Mission creation resets the model's slot to -1 on Android (0x5879e0).
   // For 074E use the normal mission table (0x5ae638) until an explicit assignment.
-  if(dm||!p.mission||p.assignedDecisionMaker||!p.ranges?.informFriendLimit)return dm;
+  if(dm||!p.mission||p.assignedDecisionMaker)return dm;
+  // Only the sender needs an inform range. A friend's shot can arrive before the alert.
+  if(reason!=='alert'&&!p.ranges?.informFriendLimit&&!(reason==='shot'&&this.friendAlerts?.some(a=>a.recipient===p)))return dm;
   return missionDecisionTemplate('m_norm.ped');
  }
  private respondToThreat(p:Pedestrian,foe:Pedestrian|undefined,dm:DecisionMaker,relation:Relationship){
@@ -1392,7 +1394,7 @@ export class WorldPedestrians {
    }else if(this.sim.player.health<=0)continue;
    this.noteEvent(p,EVENT.acquaintancePedHate);
    if(p.follow||p.retaliate>0||p.flee>0||this.hasScriptTask(p))continue;
-   const dm=this.threatDecisionMaker(p)??this.catalog?.decisionMakers?.[p.decisionMaker];
+   const dm=this.threatDecisionMaker(p,'alert')??this.catalog?.decisionMakers?.[p.decisionMaker];
    if(dm&&this.takesPriority(p,EVENT.acquaintancePedHate,foe))this.respondToThreat(p,foe,dm,this.relationshipTo(p,foe));
   }
  }
@@ -2634,7 +2636,7 @@ export class WorldPedestrians {
   return true;
  }
  private glanceAtGunshot(p:Pedestrian,source?:Pedestrian,vehicleSource?:FleeSourcePosition){
-   const dm=this.threatDecisionMaker(p)??this.catalog?.decisionMakers[p.decisionMaker];
+   const dm=this.threatDecisionMaker(p,'shot')??this.catalog?.decisionMakers[p.decisionMaker];
    if(p.look||p.view?.inVehiclePose||!dm?.get(EVENT.shotFired)?.some(choice=>choice.task===TASK.lookAt))return;
    if(makeDecision(dm,EVENT.shotFired,vehicleSource?RELATIONSHIP.neutral:this.relationshipTo(p,source),false,()=>this.damageRandom.next()/32768,[])!==TASK.lookAt)return;
    if(vehicleSource){this.startTrackedLook(p,2000,vehicleSource);return;}

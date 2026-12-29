@@ -158,3 +158,15 @@ test('releasing and re-adopting a guard removes the old decision assignment',()=
  crowd.adoptForScript(sender);
  expect(crowd.threatDecisionMaker(sender)).toBe(missionDecisionTemplate('m_norm.ped'));
 });
+
+test('an unassigned recipient can hear the sender and act without being configured to send alerts',()=>{
+ const {crowd,sender,friends,scan,deliver,enemy}=scene();
+ crowd.scriptDecisionMaker=()=>undefined;
+ const guard=friends[0];
+ Object.assign(guard,{decisionMaker:-1,ranges:{sense:30}});
+ scan();
+ expect(crowd.shotFiredResponse(guard,sender)).toBe(true);
+ deliver(1800);
+ expect((guard as any).foe).toBe(enemy);
+ expect(guard.retaliate).toBeGreaterThan(0);
+});
