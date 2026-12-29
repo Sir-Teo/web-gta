@@ -1,3 +1,5 @@
+import {ScmThread} from '../src/engine/ScmThread';
+import {captureIntroCheckpoint,readIntroCheckpoint,restoreIntroCheckpoint} from '../src/simulation/introCheckpoint';
 import {readFileSync} from 'node:fs';
 import {expect,test} from 'vitest';
 import {readImgEntry,readImgIndex} from '../src/assets/img';
@@ -60,4 +62,66 @@ test.each([0,1])('GFAGNT releases the omitted stream after a silent checkpoint, 
  restored.r.process(1020,10); // +143267 now branches into +143281/288.
  expect(state()).toEqual([2,0,before]);
  expect(restored.r.active).toHaveLength(1);
+});
+
+function losSantos(){
+ const {r,header,flags}=setup();
+ r.game.zones.load(['GAN1','GAN2']);r.start(header.entry).thread.name='MAIN';
+ const at=(offset:number)=>flags.getInt32(offset,true);
+ const run=(offset:number,count:number,id?:number)=>{
+  const base=id===undefined?0:header.missions[id].start;
+  const t=new ScmThread(id===undefined?r.scriptSpace:main,(base||header.entry)+offset,base,
+   undefined,{game:r.game,startScript(){}},r.scriptSpace);
+  expect(()=>t.run(0,count)).toThrow(/watchdog/);
+  return t.ip-header.entry;
+ };
+ run(83819,3); // GFINIT sets Denise’s rating to 15.
+ for(const offset of [23599,23857,24175,24217,24259])run(offset,1,0);
+ return {r,flags,at,run};
+}
+
+test('Denise keeps her rating, car access and one-time help when an early save becomes a campaign',()=>{
+ const a=losSantos();
+ for(const [at,value] of [[260,3],[1792,2],[1808,8],[1816,1],[1820,2],[1824,1],[5372,1],[5384,1]])a.flags.setInt32(at,value,true);
+ a.r.game.stats.set(147,14);a.r.game.stats.set(0,14);a.r.game.stats.set(224,86);
+ a.run(41340,1,22); // Burning Desire
+ for(let i=0;i<7;i++)a.run(93843,1); // GFAGNT +5 after a good date.
+ a.run(94986,13);a.run(90952,1);
+ expect([a.at(1436),a.r.game.stats.get(252)]).toEqual([50,50]);
+ const intro=captureIntroCheckpoint(a.r,true)!;
+ expect(readIntroCheckpoint({...intro,denise:undefined})?.denise).toBeUndefined();
+ for(const bad of [{rating:101},{rating:-101},{rating:50.5},{progress:101},{progress:-1}]){
+  const saved=readIntroCheckpoint({...intro,denise:{...intro.denise,...bad}});
+  expect(saved?.stage).toBe(10);expect(saved?.denise).toBeUndefined();
+ }
+ const b=losSantos();
+ restoreIntroCheckpoint(b.r,JSON.parse(JSON.stringify(intro)),100);
+ expect([b.at(1436),b.r.game.stats.get(252)]).toEqual([50,50]);
+ expect(b.run(90923,3)).toBe(90959);
+ b.run(90708,8); // The 50% branch switches on the HOMEGIRL generator.
+ const count=(at:number)=>b.r.game.carGenerators.at(b.at(at)).generateCount;
+ expect([count(11272),count(11296)]).toEqual([0,65535]);
+ const c=losSantos();
+ restoreCampaign(c.r,JSON.parse(JSON.stringify(captureCampaign(b.r,100,true))),200);
+ expect([c.at(1436),c.r.game.stats.get(252)]).toEqual([50,50]);
+ // A one-point loss restores the ordinary generator on the next visit.
+ a.run(93927,1);a.r.game.stats.set(252,49);
+ const low=losSantos();
+ restoreIntroCheckpoint(low.r,captureIntroCheckpoint(a.r,true)!,300);
+ expect([low.at(1436),low.r.game.stats.get(252)]).toEqual([49,49]);
+ low.run(90708,8);
+ expect(low.r.game.carGenerators.at(low.at(11272)).generateCount).toBe(65535);
+ expect(low.r.game.carGenerators.at(low.at(11296)).generateCount).toBe(0);
+ a.run(94119,1);a.r.game.stats.set(252,0);
+ expect(captureIntroCheckpoint(a.r,true)?.denise).toMatchObject({rating:-99,progress:0});
+ a.flags.setInt32(1436,100,true);a.run(94986,13);
+ const high=losSantos();
+ high.flags.setUint32(1624,1<<23,true);
+ restoreIntroCheckpoint(high.r,captureIntroCheckpoint(a.r,true)!,400);
+ expect([high.at(1436),high.r.game.stats.get(252)]).toEqual([100,100]);
+ expect(high.at(1624)).toBe((1<<23)|(1<<25)|1);
+ a.flags.setInt32(1436,-100,true);a.r.game.stats.set(252,0);a.run(87481,1);
+ const ended=losSantos();
+ restoreIntroCheckpoint(ended.r,captureIntroCheckpoint(a.r,true)!,500);
+ expect([ended.at(1436),ended.at(1624)&1]).toEqual([-100,0]);
 });

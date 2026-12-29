@@ -33,6 +33,7 @@ export interface IntroCheckpoint {
  flags?:OpeningFlag[];
  swimmingLesson?:number;
  ogLocDrive?:1|2;
+ denise?:{rating:number;progress:number;carHelp:boolean};
  lowriderRace?:{position:number;seconds:number};
  stage?:1|2|3|4|5|6|7|8|9|10|11|12|13|14;
  attempts?:number;
@@ -111,7 +112,7 @@ export function hasIntroStoryProgress(runtime:ScmRuntime){
 
 export function readIntroCheckpoint(value:unknown):IntroCheckpoint|undefined{
  if(!value||typeof value!=='object')return;
- const {stage,ryder,smoke,loc,crash,attempts,lastPassed,ogLocDrive:drive,lowriderRace,tutorial,passes,progress,respect,flags,swimmingLesson,streetRespect,territory}=value as Partial<IntroCheckpoint>;
+ const {stage,ryder,smoke,loc,crash,attempts,lastPassed,ogLocDrive:drive,lowriderRace,denise,tutorial,passes,progress,respect,flags,swimmingLesson,streetRespect,territory}=value as Partial<IntroCheckpoint>;
  const completed=stage===undefined?1:stage;
  const turf=completed>=10?readTerritory(territory):undefined;
  if(completed>=10&&(!crash||!turf))return;
@@ -162,6 +163,16 @@ export function readIntroCheckpoint(value:unknown):IntroCheckpoint|undefined{
   ...(kept.length?{flags:kept}:{}),
   ...(ryder?{ryder}:{}),...(smoke?{smoke}:{}),...(loc?{loc}:{}),...(crash?{crash}:{}),
  };
+ // GFINIT starts Denise at 15. GFAGNT can give her a negative rating
+ // even though the displayed relationship stat stops at zero.
+ if(crash&&denise){
+  const {rating,progress,carHelp}=denise;
+  const ended=rating===-100||rating===-999;
+  if((kept.includes('denisePending')||ended)&&Number.isInteger(rating)&&(ended||rating>=-99&&rating<=100)&&
+     Number.isInteger(progress)&&progress>=0&&progress<=100){
+   saved.denise={rating,progress,carHelp:carHelp===true};
+  }
+ }
  const parked=readParkedSwitches((value as Partial<IntroCheckpoint>).parked);
  if(parked)saved.parked=parked;
  // Legacy slots lack both ages. A bad optional timer must not discard story progress.
@@ -214,6 +225,8 @@ export function captureIntroCheckpoint(runtime:ScmRuntime,scriptedSave:boolean,n
   phoneTimerAge:nowMs===undefined?undefined:pendingPhoneAge(g,nowMs),
   missionPassedAge:nowMs===undefined?undefined:runtime.game.missionPassedAge(nowMs),
   swimmingLesson:g.getInt32(248*4,true),attempts:stats.get(STAT_MISSION_ATTEMPTS),lastPassed:runtime.game.missionPassedKey,
+  denise:{rating:g.getInt32(1436,true),progress:stats.get(252),
+   carHelp:!!(g.getUint32(1624,true)&(1<<25))},
   lowriderRace:{position:g.getInt32(LOWRIDER_POSITION,true),seconds:g.getInt32(LOWRIDER_TIME,true)},
   ogLocDrive:g.getInt32(OG_LOC_DRIVE,true),crash:crash||undefined,streetRespect:stats.get(68),
   territory:stage>=10?captureTerritory(runtime,nextAttackMs):undefined,stage:stage===1?undefined:stage,ryder:ryder||undefined,smoke:smoke||undefined,loc:loc||undefined,
@@ -339,6 +352,12 @@ export function restoreIntroCheckpoint(runtime:ScmRuntime,saved:IntroCheckpoint,
  for(const key of flags){
   if(key==='denisePending')g.setUint32(1624,g.getUint32(1624,true)|1,true);
   else g.setInt32(OPENING_FLAGS[key],1,true);
+ }
+ // GFAGNT +90712 (Android +97047) chooses the HOMEGIRL car at 50%.
+ // Keep the relationship and one-time help without reviving an active date.
+ if(saved.denise){
+  g.setInt32(1436,saved.denise.rating,true);stats.set(252,saved.denise.progress);
+  if(saved.denise.carHelp)g.setUint32(1624,g.getUint32(1624,true)|(1<<25),true);
  }
  // MAIN creates new handles on every launch. Mirror HELP's REMOVE_PICKUP for
  // completed encounters, leaving both hospitals available until the first visit.
