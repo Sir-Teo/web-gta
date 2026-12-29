@@ -73,6 +73,17 @@ export function populationThemeActive(){
  for(const cheat of CHEATS.active)if(isPopulationTheme(cheat))return true;
  return false;
 }
+/** CCheat::HealthCheat (Android 0x3e1828). FindPlayerVehicle(-1,false)
+ * accepts passengers. Bikes and automobiles dispatch Fix via slot 0x198. */
+export function applyVehicleHealthCheat(ride:{
+ disposed:boolean;wrecked:boolean;health:number;burnTimer?:number;fix?():void;repairBike?():void;
+}|undefined){
+ if(!ride||ride.disposed||ride.wrecked)return;
+ ride.health=1000;
+ if('burnTimer' in ride)ride.burnTimer=0;
+ if(ride.repairBike)ride.repairBike();
+ else ride.fix?.();
+}
 /** CCheat::StaminaCheat, Android 0x3e0bfc. */
 export function applyStaminaCheat(stats:{set(stat:number,value:number):void}){
  stats.set(22,1000);

@@ -464,7 +464,7 @@ import {initialTankTurret,stepTankTurret,stepTankTurretPad,tankShotDirection,tan
 import {carLightPools} from './render/carLightPools';
 import {pedTypeAtLeastDealer,playerKilledADealer,updateDealerStrengths} from './simulation/nativePopCycleEvents';
 import {NativeSexAppeal} from './simulation/nativeSexAppeal';
-import {CHEATS,applyStaminaCheat,megaPunchBlow,playerWeaponProofCheat,type CheatName,type PopulationTheme} from './simulation/nativeCheats';
+import {CHEATS,applyStaminaCheat,applyVehicleHealthCheat,megaPunchBlow,playerWeaponProofCheat,type CheatName,type PopulationTheme} from './simulation/nativeCheats';
 import {rightDoorAlignSlot,vehicleAnimation,VEHICLE_ANIM,VEHICLE_ANIM_GROUP_TABLES} from './assets/vehicleAnimGroups';
 import {stepFogReduction} from './world/nativeFogReduction';
 import {VehicleAnimationLibrary} from './assets/vehicleAnimations';
@@ -6902,11 +6902,7 @@ async function boot() {
       case 'moneyArmourHealth':{
         // m_nMaxArmour and m_nMaxHealth, which the paramedic and vigilante rewards raise.
         const info=mission?.runtime.game.playerInfo;sim.money+=250000;player.armour=info?.maxArmour??100;player.health=info?.maxHealth??100;
-        const car=worldCar?.occupied?worldCar:fleet?.occupied;if(car){car.health=1000;car.burnTimer=0;car.fix();}
-        const bike=fleet?.occupiedBike;if(bike){bike.health=1000;bike.burnTimer=0;}
-        // FindPlayerVehicle() of any type takes 1000 health: aircraft (CAutomobiles, their burn timer cleared) and boats too.
-        const plane=fleet?.occupiedPlane;if(plane&&plane.health>0){plane.health=1000;plane.burnTimer=0;}
-        const boat=fleet?.occupiedBoat;if(boat&&!boat.wrecked){boat.health=1000;boat.burnTimer=0;}
+        applyVehicleHealthCheat(playerRide());
         break;
       }
       // CWanted::CheatWantedLevel: past the script's maximum it first raises the maximum.

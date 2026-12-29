@@ -1,7 +1,7 @@
 import {afterEach,expect,test} from 'vitest';
 import {ScmStats} from '../src/engine/ScmGameState';
 import {nativeLungCapacity} from '../src/simulation/nativeLungCapacity';
-import {CHEATS,CHEAT_HASHES,applyStaminaCheat,NativeCheats,nativeKey,megaPunchBlow,type CheatName} from '../src/simulation/nativeCheats';
+import {CHEATS,CHEAT_HASHES,applyStaminaCheat,applyVehicleHealthCheat,NativeCheats,nativeKey,megaPunchBlow,type CheatName} from '../src/simulation/nativeCheats';
 import {nativeTrafficLights,TRAFFIC_LIGHT} from '../src/world/nativeTrafficLights';
 import {chooseVehicleColors,readCarColors} from '../src/assets/carColors';
 import {NativeWanted} from '../src/simulation/nativeWanted';
@@ -102,4 +102,32 @@ test('the stamina cheat also raises lung capacity without granting infinite oxyg
  const player={breath:capacity,requireHandleBreath:false};
  handlePlayerBreath(player,true,1,1,capacity);
  expect(player.breath).toBe(capacity-1);
+});
+
+test.each([['bike',461],['quad',471]] as const)('HESOYAM repairs burst %s tyres from a passenger seat',async(type,id)=>{
+ const {WorldBike}=await import('../src/simulation/WorldBike');
+ const bike:WorldBike=Object.assign(Object.create(WorldBike.prototype),{modelId:id,assets:{vehicle:{type}},
+  occupied:false,playerPassengerSeat:1,disposed:false,wrecked:false,health:125,burnTimer:2,
+  audio:{burst:[false,false]},quadWheels:{burst:[false,false,false,false]}});
+ for(let wheel=0;wheel<(type==='quad'?4:2);wheel++)expect(bike.burstTyre(wheel,false)).toBe(true);
+ expect(bike.playersVehicle).toBe(true);
+ expect(bike.tyreBurst(4)).toBe(true);
+ applyVehicleHealthCheat(bike);
+ expect([bike.health,bike.burnTimer,bike.tyreBurst(4)]).toEqual([1000,0,false]);
+ expect([bike.occupied,bike.playerPassengerSeat]).toEqual([false,1]);
+});
+
+test('health cheat repairs the current seat without adding a burn timer to a train or reviving a wreck',()=>{
+ let fixed=0;
+ const car={disposed:false,wrecked:false,health:225,burnTimer:3,fix:()=>{fixed++;}};
+ const train={disposed:false,wrecked:false,health:0};
+ applyVehicleHealthCheat(car);
+ expect([car.health,car.burnTimer,fixed]).toEqual([1000,0,1]);
+ applyVehicleHealthCheat(train);
+ expect(train.health).toBe(1000);
+ expect('burnTimer' in train).toBe(false);
+ car.wrecked=true;car.health=0;
+ applyVehicleHealthCheat(car);
+ applyVehicleHealthCheat(undefined);
+ expect([car.health,fixed]).toEqual([0,1]);
 });
