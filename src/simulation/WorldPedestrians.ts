@@ -402,7 +402,7 @@ export interface Pedestrian {
  /** peds.ide ped type. */
  pedType?:string;
  /** CTaskComplexAvoidOtherPedWhileWandering: the ped in the way, the detour point, its time and any stand-still left. */
- avoid?:{ped:Pedestrian;detour:{x:number;z:number};time:number;stand:number};
+ avoid?:{ped:Pedestrian|'player';target?:V2;detour:{x:number;z:number};time:number;stand:number};
  /** The attractor scan's countdown, the attractors already rolled, and whether the head-look is one. */
  attractScan:number;lookAtAttractor?:boolean;
  scriptedAttractorTimer?:NativeAttractorScanTimer;
@@ -2404,7 +2404,7 @@ export class WorldPedestrians {
   const {position,heading}=p.actor.player;
   return armedLeftObstruction(position,heading,this.gunContactProbe(p));
  }
- private playerCanProbeGun(){
+ private playerUsesCollision(){
   const sim=this.sim;
   return sim.playerUsesCollision&&sim.playerCollider.isEnabled()&&sim.playerBody.isEnabled()&&!!sim.playerCollider.collisionGroups();
  }
@@ -2412,10 +2412,10 @@ export class WorldPedestrians {
   * excludes b1stPerson weapons (0x614e54–6c). Only arm-aimed weapons in
   * mode 53 use camera heading (0x58b8a0–d4, 0x58ca00–30). */
  playerGunBlocked(position:Vec3,heading:number,crouched:boolean,aimWithArm:boolean){
-  return this.playerCanProbeGun()&&armedObstruction(position,heading,crouched,aimWithArm,this.gunContactProbe());
+  return this.playerUsesCollision()&&armedObstruction(position,heading,crouched,aimWithArm,this.gunContactProbe());
  }
  playerLeftGunBlocked(position:Vec3,heading:number){
-  return this.playerCanProbeGun()&&armedLeftObstruction(position,heading,this.gunContactProbe());
+  return this.playerUsesCollision()&&armedLeftObstruction(position,heading,this.gunContactProbe());
  }
  private gunContactProbe(p?:Pedestrian){
   const sim=this.sim,collider=p?.collider??sim.playerCollider,body=p?.body??sim.playerBody;
@@ -7780,19 +7780,44 @@ export class WorldPedestrians {
    return;
   }
  }
- /** CTaskComplexAvoidOtherPedWhileWandering for a wanderer (its target does not move, so the task quits when its first
-  * 200 ms timer runs out or the detour point is reached, and the wander takes over again). The avoid sphere starts
-  * at 1.05 around the blocker, then grows over overlapping scanner entries outside the walker's group. Native quits
-  * include 3 units in height and 2.5 (+1 squared) in range; a stall produces a 0.5–2.5 s stand. What starts it
-  * (CEventPotentialWalkIntoPed) and the route round the sphere (CPedGeometryAnalyser::ComputeRouteRoundSphere) are
-  * unreversed: a ped closer than 2.5 ahead on the walking line starts it, and the detour is the point past the
-  * sphere on the side the walker already leans to. Returns the direction to walk, a zero vector to stand, or undefined. */
- private avoidOtherPeds(p:Pedestrian,dt:number,dir:{x:number;z:number},target:{x:number;z:number}):{x:number;z:number}|undefined{
+ /** CPedPotentialCollisionScanner (Android 0x5ab6d4) picks the nearest collidable ped in
+  * front whose 0.7 m sphere intersects the segment from the walker to the go-to point. */
+ private pedBlockingGoTo(p:Pedestrian,target:V2&{y?:number}){
+  const {position:q,heading,speed}=p.actor.player;
+  const x=target.x-q.x,z=target.z-q.z,y=target.y!==undefined&&target.y>MAP_Z_LOW_LIMIT?target.y-q.y-PED_ORIGIN_HEIGHT:0;
+  const length2=x*x+y*y+z*z;
+  if(!length2||!p.collider.isEnabled())return;
+  const fx=Math.sin(heading),fz=Math.cos(heading);
+  let nearest=2.5**2,blocker:Pedestrian|'player'|undefined;
+  for(const other of p.pedScanner?.entities??[]){
+   if(!other||other===p)continue;
+   const r=other==='player'?this.sim.player.position:other.actor.player.position;
+   const dx=r.x-q.x,dy=r.y-q.y,dz=r.z-q.z,d2=dx*dx+dy*dy+dz*dz;
+   if(d2>=nearest||dx*fx+dz*fz<=0)continue;
+   const t=Math.max(0,Math.min(1,(dx*x+dy*y+dz*z)/length2));
+   if((dx-t*x)**2+(dy-t*y)**2+(dz-t*z)**2>.7**2)continue;
+   if(other==='player'?this.sim.player.health<=0||!this.playerUsesCollision():
+      other.health<=0||!other.body.isEnabled()||!other.collider.isEnabled())continue;
+   nearest=d2;blocker=other;
+  }
+  // When the nearest walker is keeping pace on the same heading, let it lead.
+  if(blocker&&blocker!=='player'&&nearest>1){
+   const o=blocker.order,other=blocker.actor.player;
+   if((o?.kind==='goToPoint'||o?.kind==='followNodeRoute'||o?.kind==='followRoute')&&
+      Math.cos(heading-other.heading)>=Math.cos(Math.PI/8)&&other.speed**2+.25>speed**2)return;
+  }
+  return blocker;
+ }
+ /** CTaskComplexAvoidOtherPedWhileWandering also handles scripted go-to tasks (Android
+  * 0x4f7f78). The detour lasts 200 ms, then the underlying order resumes. The avoid sphere
+  * starts at 1.05 m and grows over overlapping scanner entries outside the walker's group. */
+ private avoidOtherPeds(p:Pedestrian,dt:number,dir:{x:number;z:number},target:V2&{y?:number},scripted=false):V2|undefined{
   const q=p.actor.player.position;
-  let retry:Pedestrian|undefined;
+  let retry:Pedestrian|'player'|undefined;
+  if(p.avoid&&p.avoid.target!==(scripted?target:undefined))p.avoid=undefined;
   if(p.avoid){
    const a=p.avoid;
-   if(!this.people.includes(a.ped)){p.avoid=undefined;return undefined;}
+   if(a.ped==='player'?!this.playerUsesCollision():!this.people.includes(a.ped)){p.avoid=undefined;return undefined;}
    if(a.stand>0){
     a.stand-=dt;
     if(a.stand>0)return {x:0,z:0};
@@ -7801,7 +7826,7 @@ export class WorldPedestrians {
     // The native static counter also requires recent contact, which is not modelled here.
     if((p.stuck?.seconds??0)>WANDER_STUCK_SECONDS){a.stand=Math.floor(500+Math.random()*2000)/1000;p.stuck=undefined;return {x:0,z:0};}
     a.time+=dt;
-    const o=a.ped.actor.player.position,d2=(o.x-q.x)**2+(o.z-q.z)**2;
+    const o=a.ped==='player'?this.sim.player.position:a.ped.actor.player.position,d2=(o.x-q.x)**2+(o.z-q.z)**2;
     const dx=a.detour.x-q.x,dz=a.detour.z-q.z;
     if(Math.abs(o.y-q.y)>=3||d2>=2.5**2+1||a.time>=.2||dx*dx+dz*dz<.25){p.avoid=undefined;return undefined;}
     return {x:dx,z:dz};
@@ -7812,7 +7837,8 @@ export class WorldPedestrians {
   const recruited=playerGroupMember(this,p);
   const sameGroup=(o:Pedestrian)=>!!p.party&&o.party===p.party||recruited&&playerGroupMember(this,o)||!!this.sameScriptGroup?.(p,o);
   let blocker=retry,nearest=2.5;
-  for(const o of retry?[]:this.people){
+  if(scripted)blocker??=this.pedBlockingGoTo(p,target);
+  else for(const o of retry?[]:this.people){
    if(o===p||o.health<=0||sameGroup(o))continue;
    const r=o.actor.player.position,rx=r.x-q.x,rz=r.z-q.z,along=rx*ux+rz*uz;
    if(along<=0||along>=nearest||Math.abs(r.y-q.y)>=3)continue;
@@ -7821,7 +7847,10 @@ export class WorldPedestrians {
   if(!blocker)return undefined;
   // CEventPotentialWalkIntoPed goes to the decision maker (event 13): TASK_COMPLEX_AVOID_OTHER_PED_WHILE_WANDERING, or
   // no response (R_Tough's neutral column is half and half). The draw is made once for each ped met.
-  if(!retry){
+  if(!retry&&scripted){
+   this.noteEvent(p,EVENT.potentialWalkIntoPed);
+   if(this.decide(p,EVENT.potentialWalkIntoPed,this.relationshipTo(p,blocker==='player'?undefined:blocker))!==TASK.avoidOtherPed)return;
+  }else if(!retry&&blocker!=='player'){
    if(p.walkIntoDecision?.ped!==blocker){
     this.noteEvent(p,EVENT.potentialWalkIntoPed);
     const task=this.decide(p,EVENT.potentialWalkIntoPed,this.relationshipTo(p,blocker));
@@ -7831,9 +7860,9 @@ export class WorldPedestrians {
   }
   // ComputeAvoidSphere uses 3D overlaps, but ComputeSphere measures the cluster's new radius on the ground plane.
   const points=(p.pedScanner?.entities??[]).flatMap(o=>o==='player'
-   ?recruited?[]:[this.sim.player.position]
+   ?recruited||blocker==='player'?[]:[this.sim.player.position]
    :!o||o===p||o===blocker||sameGroup(o)?[]:[o.actor.player.position]);
-  const members=[blocker.actor.player.position];let centre={...members[0]},radius=1.05;
+  const members=[blocker==='player'?this.sim.player.position:blocker.actor.player.position];let centre={...members[0]},radius=1.05;
   for(let grew=true;grew;){
    grew=false;
    const limit=(radius+1.05)**2;
@@ -7851,7 +7880,7 @@ export class WorldPedestrians {
   const across=(q.x-centre.x)*uz-(q.z-centre.z)*ux,targetAcross=(target.x-centre.x)*uz-(target.z-centre.z)*ux;
   const side=Math.sign(across||targetAcross||1),clear=radius+1.05;
   const detour={x:centre.x+uz*side*clear+ux*.5,z:centre.z-ux*side*clear+uz*.5};
-  p.avoid={ped:blocker,detour,time:0,stand:0};
+  p.avoid={ped:blocker,target:scripted?target:undefined,detour,time:0,stand:0};
   return {x:detour.x-q.x,z:detour.z-q.z};
  }
  /** CTaskSimpleGoToPoint::ProcessPed's arrival: within the 0.5 radius on the same level (under 2 in height from the
@@ -10772,7 +10801,11 @@ export class WorldPedestrians {
    if(!pursuingVehicle&&!p.order&&!p.loiter&&!fleeing&&!p.attract&&!p.admiredVehicle&&!p.crossing&&!copAssigned&&!p.follow&&!p.party&&!p.investigate&&!p.disturbance&&!holdingEventPose&&p.health>0&&p.down===0){
     p.attractScan-=dt;if(p.attractScan<=0){p.attractScan=ATTRACTOR_SCAN_SECONDS;this.noticeAttractor(p);}
    }
-   if(!pursuingVehicle&&!p.order&&!p.loiter&&!fleeing&&!p.attract&&!p.crossing&&!p.admiredVehicle&&p.health>0&&p.down===0&&(p.avoid||dx||dz)){
+   const goTo=p.order?.kind==='goToPoint'||p.order?.kind==='followNodeRoute'||p.order?.kind==='followRoute'?p.order:undefined;
+   const waypoint=goTo?.kind==='goToPoint'?goTo:goTo?.points[goTo.at];
+   if(p.mission&&waypoint&&goTo?.moveState!==1&&!p.frozen&&!p.air&&!p.walkRound&&!objectSteer&&!hassle&&!extinguish&&orderSpeed&&(dx||dz)){
+    const step=this.avoidOtherPeds(p,dt,{x:dx,z:dz},waypoint,true);if(step){dx=step.x;dz=step.z;}
+   }else if(!pursuingVehicle&&!p.order&&!p.loiter&&!fleeing&&!p.attract&&!p.crossing&&!p.admiredVehicle&&p.health>0&&p.down===0&&(p.avoid||dx||dz)){
     const step=this.avoidOtherPeds(p,dt,{x:dx,z:dz},to);if(step){dx=step.x;dz=step.z;}
    }else p.avoid=undefined;
    if(p.trainBoarding&&!p.frozen){

@@ -82,3 +82,55 @@ test('a detour keeps its target until removal, even if the pedestrian dies durin
  expect(avoid(walker,[walker],dir,target)).toBeUndefined();
  expect(walker.avoid).toBeUndefined();
 });
+
+const collidable=()=>({isEnabled:()=>true});
+const solidPed=(x:number,z:number)=>Object.assign(ped(x,z),{body:collidable(),collider:collidable()});
+test('the scripted go-to scanner tests the finite 3D segment and the front half-space within 2.5 m',()=>{
+ const walker=solidPed(0,0),ahead=solidPed(.69,2),behind=solidPed(0,-1),up=solidPed(0,1),disabled=solidPed(0,1);
+ up.actor.player.position.y=.8;
+ disabled.collider.isEnabled=()=>false;
+ const scan=(x:number,y:number,z:number)=>(WorldPedestrians.prototype as any).pedBlockingGoTo(walker,{x,y,z});
+ walker.pedScanner={entities:[behind,disabled,up,solidPed(0,2.5),solidPed(.701,1),undefined]};
+ expect(scan(0,1,10)).toBeUndefined();
+ expect(scan(0,9,10)).toBe(up);
+ walker.pedScanner.entities.push(ahead);
+ expect(scan(0,1,1)).toBeUndefined();
+ expect(scan(0,1,10)).toBe(ahead);
+ walker.actor.player.heading=Math.PI;
+ expect(scan(0,1,10)).toBeUndefined();
+ expect(scan(0,1,-10)).toBe(behind);
+});
+
+test('a walker keeping pace takes precedence over a farther stationary blocker',()=>{
+ const walker=solidPed(0,0),ahead=solidPed(0,1.5),farther=solidPed(0,2);
+ walker.pedScanner={entities:[farther,ahead]};
+ ahead.order={kind:'goToPoint'};
+ const scan=()=>(WorldPedestrians.prototype as any).pedBlockingGoTo(walker,{x:0,z:10});
+ expect(scan()).toBeUndefined();
+ ahead.actor.player.speed=1;
+ expect(scan()).toBe(ahead);
+ ahead.actor.player.speed=1.5;ahead.actor.player.heading=Math.PI/2;
+ expect(scan()).toBe(ahead);
+ ahead.actor.player.heading=0;ahead.actor.player.position.z=1;
+ expect(scan()).toBe(ahead);
+});
+
+test('the player can block an active script walk, and replacing the waypoint drops the detour',()=>{
+ const walker=solidPed(0,0),target={x:0,z:10};
+ const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{
+  sim:{player:{position:{x:0,y:0,z:2},health:100},playerUsesCollision:true,
+   playerCollider:{...collidable(),collisionGroups:()=>1},playerBody:collidable()},
+  relationshipTo:vi.fn(()=>2),decide:()=>917,
+ });
+ walker.pedScanner={entities:['player']};
+ const step=(at:{x:number;z:number})=>crowd.avoidOtherPeds(walker,1/60,{x:at.x,z:at.z},at,true);
+ expect(step(target)).toBeDefined();
+ expect(walker.avoid.ped).toBe('player');
+ expect(walker.highestEvent).toEqual({type:13,priority:28});
+ expect(crowd.relationshipTo).toHaveBeenCalledWith(walker,undefined);
+ expect(step({x:10,z:0})).toBeUndefined();
+ expect(walker.avoid).toBeUndefined();
+ crowd.sim.playerUsesCollision=false;walker.highestEvent=undefined;
+ expect(step(target)).toBeUndefined();
+ expect(walker.highestEvent).toBeUndefined();
+});
