@@ -118,11 +118,12 @@ export function touchMenuActions(menu:Pick<ScmMenu,'interactive'|'type'>|undefin
  * same direction is already asked for under another name (a conversation's Yes and No, the group's Follow and Stay).
  * At the wheel the shoulder twos look left and right. The rest are on screen already: Fire, Jump, Sprint, Crouch, the
  * weapon on foot, the pedals, handbrake and horn at the wheel. */
-export function touchActionsForReads(read:ReadonlySet<number>,{inVehicle,menu,asked,held=false,basketball=false,packageChase=false,onBike=false}:{inVehicle:boolean;menu:boolean;asked:readonly string[];held?:boolean;basketball?:boolean;packageChase?:boolean;onBike?:boolean}):string[]{
+export function touchActionsForReads(read:ReadonlySet<number>,{inVehicle,menu,asked,held=false,stickGame,packageChase=false,onBike=false}:{inVehicle:boolean;menu:boolean;asked:readonly string[];held?:boolean;stickGame?:'BBALL'|'POOL2';packageChase?:boolean;onBike?:boolean}):string[]{
  const out:string[]=[];
  // BBALL +18228 also reads the left stick with controls disabled. It
  // needs movement and shooting together (Android +18480 and +18982).
- if(!inVehicle&&held&&!menu&&!basketball&&(read.has(BUTTON.leftStickX)||read.has(BUTTON.leftStickY)))out.push('RHYTHM_UP','RHYTHM_DOWN','RHYTHM_LEFT','RHYTHM_RIGHT');
+ // POOL2 +11514 similarly reads stick movement while positioning the cue.
+ if(!inVehicle&&held&&!menu&&!stickGame&&(read.has(BUTTON.leftStickX)||read.has(BUTTON.leftStickY)))out.push('RHYTHM_UP','RHYTHM_DOWN','RHYTHM_LEFT','RHYTHM_RIGHT');
  if(read.has(BUTTON.triangle))out.push('VEHICLE_ENTER_EXIT');
  // DRIV2 polls L1 for the entire chase, even between packages (the release
  // latch). Android uses widget 66 for the actual snatch, on foot or on a bike.

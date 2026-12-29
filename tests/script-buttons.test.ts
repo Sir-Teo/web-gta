@@ -44,8 +44,8 @@ test('a rhythm game reading the left stick while CJ is held puts up the port’s
  expect(touchActionsForReads(stick,{inVehicle:false,menu:true,asked:[],held:true})).toEqual([]);
 });
 
-test('basketball keeps movement, shoot and quit available while CJ is under script control',()=>{
- const held={inVehicle:false,menu:false,asked:[],held:true,basketball:true};
+test.each(['BBALL','POOL2'] as const)('%s keeps movement, shoot and quit available while CJ is under script control',stickGame=>{
+ const held={inVehicle:false,menu:false,asked:[],held:true,stickGame};
  const stick=[BUTTON.leftStickX,BUTTON.leftStickY];
  expect(touchActionsForReads(new Set([...stick,BUTTON.cross]),held)).toEqual([]);
  expect(touchActionsForReads(new Set([...stick,BUTTON.triangle,BUTTON.rightShock]),held))
