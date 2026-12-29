@@ -1,3 +1,7 @@
+import {readFileSync} from 'node:fs';
+import {readScmHeader} from '../src/assets/scm';
+import {readIdeAssociations} from '../src/assets/ide';
+import {ScmThread} from '../src/engine/ScmThread';
 import {expect,test} from 'vitest';
 import {NativeTagManager,ALPHA_TAGGED,tagKey} from '../src/world/nativeTagManager';
 import {iplForward,readWorldTags} from '../src/assets/worldTags';
@@ -68,4 +72,35 @@ test('the 15-building buffer includes ordinary scenery before filtering for tags
  expect(manager.sprayPaint([10,0,1.5001],.5,buildings,()=>{})).toBe('notFound');
  expect(manager.sprayPaint([10,0,1],.5,[],()=>{})).toBe('notFound');
  expect(manager.alpha(wall.key)).toBe(8);
+});
+
+test('SWEET1 resets the six mission tags even while their buildings are outside the streamed area',()=>{
+ const path='public/play/world/files/',names=['LAe.ipl','LAe2.ipl'];
+ const ipls=new Map(names.map(name=>[name.toLowerCase(),readFileSync(path+'ipl/LA/'+name)]));
+ const ide=readIdeAssociations(readFileSync(path+'ide/generic/dynamic2.ide','utf8'));
+ const sites=readWorldTags(names,ipls,ide),manager=new NativeTagManager(sites);
+ const mission=manager.tags.filter(tag=>tag.modelId===1490);
+ expect(mission).toHaveLength(6);
+ for(const tag of manager.tags)manager.setAlpha(tag.key,255);
+ const file=new Uint8Array(readFileSync(path+'scripts/main.scm')),base=readScmHeader(file).missions[13].start;
+ const changed:string[]=[];
+ const t=new ScmThread(file,base,base,new DataView(new ArrayBuffer(4096)),{startScript(){},world:{fade(){},
+  setTagStatusInArea:(x1,y1,x2,y2,status)=>manager.setAlphaInArea(x1,y1,x2,y2,status?255:0,
+   key=>changed.push(key),key=>key===mission[0].key),
+ }});
+ const run=(offset:number,count:number)=>{
+  t.ip=base+offset;expect(()=>t.run(0,count)).toThrow(/watchdog/);
+ };
+ run(784,16); // the mission's own four rectangles
+ run(1639,4);
+ expect(manager.numTagged).toBe(sites.length-6);
+ expect(changed).toEqual([mission[0].key]);
+ run(6031,1); // Sweet finishes his tag before control returns
+ expect(manager.numTagged).toBe(sites.length-5);
+ expect(changed).toEqual([mission[0].key]);
+ const resumed=new NativeTagManager(sites);
+ resumed.load(manager.saved());
+ expect(resumed.numTagged).toBe(sites.length-5);
+ run(14591,4); // failure clears the tags for a retry
+ expect(manager.numTagged).toBe(sites.length-6);
 });
