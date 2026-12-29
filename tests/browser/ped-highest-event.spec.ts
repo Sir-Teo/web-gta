@@ -1,4 +1,49 @@
 import {test,expect} from '@playwright/test';
+import {endStoryMission,stageGroveStreet} from './freeRoam';
+
+test('VCRASH1 clears the aimed-gun response but its target still records the event',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);await stageGroveStreet(page);
+ const handles=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position;
+  return [4,7].map(x=>m.peds.create(24,147,{x:p.x+x,y:-p.z,z:p.y}));
+ });
+ await page.waitForFunction(ids=>ids.every(h=>{
+  const p=(window as any).__game.missionForProfiling().peds.entity(h);
+  return p?.view&&!p.collisionWait&&p.actor.player.grounded;
+ }),handles);
+ const result=await page.evaluate(async ([target,control])=>{
+  const {readScmHeader}=await import('/src/assets/scm.ts' as string);
+  const g=(window as any).__game,m=g.missionForProfiling(),world=m.runtime.world,crowd=g.pedestrians();
+  const bytes=new Uint8Array(await(await fetch('/play/world/files/scripts/main.scm')).arrayBuffer());
+  const {start}=readScmHeader(bytes).missions[93];
+  // VCRASH1 copies m_norm, clears event 31, then assigns the copy to local 80.
+  const setup=new Uint8Array([...bytes.subarray(start+1551,start+1573),0x4e,0]);
+  const {thread}=m.runtime.start(0,[],{space:setup,mission:true});
+  thread.usesMissionCleanup=false;
+  thread.locals.setInt32(80*4,target,true);
+  thread.run(g.gameTimeMs(),100,1);
+  world.setPedDecisionMaker(control,m.runtime.game.decisionMakers.load(1,false));
+  const aim=(h:number,heading:number)=>{
+   world.setCharHeading(h,heading);
+   crowd.gunAimedAt(m.peds.entity(h).collider.handle,g.sim.player.position);
+   return {highest:world.getCharHighestPriorityEvent(h),responding:world.pedIsRespondingToEvent(h,31)};
+  };
+  crowd.clearMissionEvents();
+  const behind=aim(target,270),facing=aim(target,90),normal=aim(control,90);
+  crowd.clearMissionEvents();
+  const cleared=world.getCharHighestPriorityEvent(target);
+  crowd.damageCollider(m.peds.entity(target).collider.handle,5,{x:1,z:0},'bullet',{weapon:22,byPlayer:true,piece:3});
+  return {behind,facing,normal,cleared,injured:aim(target,90)};
+ },handles);
+ expect(result).toEqual({
+  behind:{highest:0,responding:false},facing:{highest:31,responding:false},
+  normal:{highest:31,responding:true},cleared:0,injured:{highest:9,responding:false},
+ });
+});
+
 // GET_CHAR_HIGHEST_PRIORITY_EVENT (iOS 0x1001fb880) reads what CEventGroup::Add recorded (0x10035ca24): the received
 // event of highest priority, a quiet sound (8) under a shot heard (35) under one whizzing by (36) under damage (65);
 // the script loop clears a mission ped's once the scripts have run. impound.scm's guards wake on 15, 49 and 9, or on 62

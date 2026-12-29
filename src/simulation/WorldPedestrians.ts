@@ -8224,6 +8224,8 @@ export class WorldPedestrians {
    if(!gunAimedAtAffects({ped:state.position,forward,aimer,alive:p.health>0&&p.down===0&&p.stealth===undefined,reacting:!!p.gunReact,sameGroup:playerGroupMember(this,p),
     // SET_SENSE_RANGE changes seeing as well as hearing; otherwise gang types see farther.
     seeingRange:senseRange(nativePedType(pedTypeName(p)),p.ranges?.sense)}))return false;
+   // CEventGroup::Add (Android 0x4e25a0) records an accepted event even if the script cleared its response.
+   this.noteEvent(p,EVENT.gunAimedAt);
    // AffectsPed: a cop reports CRIME_AIM_GUN and answers from its own decision maker.
    const officer=pedTypeInfo(p).officer;
    if(officer)this.law?.crime(CRIME.aimGun,`ped:${p.id}`);
