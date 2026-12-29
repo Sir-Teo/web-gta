@@ -195,3 +195,37 @@ test('taking a script car carries its delay and distance check through a save an
  });
  expect(result).toEqual({taken:60204,remaining:59004,early:false,waiting:true,nearby:false,cleared:true,model:549,next:61404,unchanged:true,stale:false});
 });
+
+test('stadium rewards spawn the Monster and Dune only after their script generators switch on',async({page})=>{
+ await page.goto('/models.html');
+ const result=await page.evaluate(async()=>{
+  const [{WorldFleet},{Simulation},{loadWorldRoadMaterials},{THREE,RAPIER},{ScmCarGenerators},{ScmMission},{isBuildableCar}]=await Promise.all([
+   '/src/simulation/WorldFleet.ts','/src/simulation/Simulation.ts','/src/assets/worldRoadMaterials.ts','/tests/fixtures/native-render-dependencies.ts',
+   '/src/engine/ScmCarGenerators.ts','/src/simulation/ScmMission.ts','/src/assets/fixedWorldCar.ts'
+  ].map(path=>import(/* @vite-ignore */ path)));
+  await RAPIER.init();
+  const sim=new Simulation(),base=new URL('/play/world/',location.href).href;
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(160,.5,160).setTranslation(0,-.5,0));
+  sim.respawn={x:0,y:.05,z:0};sim.resetPlayer();sim.world.step();
+  const fleet=new WorldFleet(sim,new THREE.Scene(),await loadWorldRoadMaterials(base),undefined,base);
+  const pool=new ScmCarGenerators();
+  const ids=[556,573].map((modelId,i)=>pool.create({modelId,position:[25+25*i,0,0],angle:0,primaryColour:-1,secondaryColour:-1,
+   forceSpawn:true,alarmChance:0,doorLockChance:0,minDelay:0,maxDelay:10000},0));
+  pool.at(ids[0]).playerHasAlreadyOwnedCar=true;
+  const step=async(now:number)=>{
+   fleet.update(now);
+   while(fleet.busy)await new Promise(resolve=>setTimeout(resolve,5));
+   return ids.map(i=>fleet.carById('script:'+i));
+  };
+  try{
+   const catalog=await fleet.catalogReady;
+   const traffic=ids.map(i=>isBuildableCar(catalog,catalog.definitions.find((v:any)=>v.id===pool.at(i).modelId)));
+   fleet.setGenerators(ScmMission.prototype.scriptCarGenerators.call({runtime:{game:{carGenerators:pool}}}));
+   const before=(await step(200)).filter(Boolean).length;
+   for(const id of ids)pool.switch(id,101,200);
+   const after=(await step(500)).map(v=>({model:v?.modelId,unowned:!!v?.onFirstPlayerEntry}));
+   return {before,after,traffic};
+  }finally{fleet.dispose();sim.dispose();}
+ });
+ expect(result).toEqual({before:0,after:[{model:556,unowned:false},{model:573,unowned:true}],traffic:[false,false]});
+});

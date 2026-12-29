@@ -80,9 +80,9 @@ export function handlingIdOf(catalog:Pick<Awaited<ReturnType<typeof openStaticWo
  return index>=0?index:undefined;
 }
 /** Whether a vehicles.ide record is an ordinary car the fleet can build: a car with a handling line. */
-export function isBuildableCar(catalog:Pick<Awaited<ReturnType<typeof openStaticWorldVehicles>>,'handling'>,vehicle:{type:string;handling:string;id?:number}|undefined){
+export function isBuildableCar(catalog:Pick<Awaited<ReturnType<typeof openStaticWorldVehicles>>,'handling'>,vehicle:{type:string;handling:string;id?:number}|undefined,allowMonsterTruck=false){
  // The Vortex (539) is a plane-typed CPlane that drives as an automobile on its suspension lines (hover ratios).
- return !!vehicle&&(vehicle.type==='car'||vehicle.id===539)&&handlingIdOf(catalog,vehicle.handling)!==undefined;
+ return !!vehicle&&(vehicle.type==='car'||vehicle.id===539||allowMonsterTruck&&vehicle.type==='mtruck')&&handlingIdOf(catalog,vehicle.handling)!==undefined;
 }
 export async function loadFixedWorldCar(catalog:Awaited<ReturnType<typeof openStaticWorldVehicles>>,generator:Pick<WorldCarGenerator,'modelId'|'primaryColor'|'secondaryColor'>&{plateRegion?:number;raining?:boolean;playerColours?:{model:string;indices:readonly number[]}}):Promise<NativeCarAssets>{
  const asset=await catalog.load(generator.modelId,{plateRegion:generator.plateRegion}),id=handlingIdOf(catalog,asset.vehicle.handling);

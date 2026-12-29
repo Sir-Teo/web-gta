@@ -1733,7 +1733,9 @@ export class WorldFleet {
    if(PLAYABLE_PLANES[model]){
     if(aircraftGeneratorBase(chosen,groundAt)===undefined)continue;
    }else if(!PLAYABLE_BIKES[model]&&!PLAYABLE_BOATS[model]&&candidate.modelId!==-1){
-    if(!isBuildableCar(catalog,catalog.definitions.find(v=>v.id===model))||!groundAt(chosen))continue;
+    // Fixed generators include the Monster and Dune stadium prizes. Keep
+    // monster trucks out of random parking and traffic selection.
+    if(!isBuildableCar(catalog,catalog.definitions.find(v=>v.id===model),true)||!groundAt(chosen))continue;
    }
    parked++;
    void this.generateVehicle(chosen,groundAt,now);
