@@ -168,6 +168,29 @@ test.each([
  expect(events.events).toHaveLength(hit?1:0);
 });
 
+test.each(['bike','empty pose','wall','outside seat range','car'])('a gun butt uses the exposed rider pose and seat position (%s)',scenario=>{
+ const {attacker,crowd,view,wall}=fixture();
+ sim.playerCollider.setEnabled(false);sim.playerBody.setEnabled(false);
+ const body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(3,2.6,-4.2));
+ sim.world.createCollider(RAPIER.ColliderDesc.cuboid(.3,.3,.5),body);
+ sim.world.step();
+ Object.assign(view,{inVehiclePose:true,headPosition:()=>({x:3,y:3.5,z:-4.2})});
+ Object.assign(crowd,{playerRide:()=>({body,bike:scenario!=='car'}),
+  playerSeatOrigin:()=>({x:3,y:scenario==='outside seat range'?4:4.2,z:2.9}),
+  damagesPlayer:()=>true,friendlyWithPlayer:()=>false});
+ const allowed=crowd.canNpcPistolWhip(attacker,undefined);
+ expect(allowed).toBe(scenario!=='car'&&scenario!=='outside seat range');
+ if(!allowed)return;
+ Object.assign(attacker,{pistolWhip:{time:0,struck:false,duration:.65,crouched:false}});
+ crowd.stepNpcPistolWhip(attacker,6/30);
+ expect(sim.damageEvents).toHaveLength(0);
+ if(scenario==='wall')wall();
+ if(scenario==='empty pose')view.hitSpheres=()=>[];
+ crowd.stepNpcPistolWhip(attacker,1/30);
+ expect(sim.damageEvents).toHaveLength(scenario==='bike'?1:0);
+ expect(view.update).not.toHaveBeenCalled();
+});
+
 test('a crouched pistol whip checks move 1 against CJ’s guard on contact',()=>{
  const {attacker,crowd,events}=fixture();
  const block=vi.fn(()=>true);

@@ -86,3 +86,50 @@ for (const wall of [false, true]) test(`an NPC pistol whip ${wall ? 'cannot hurt
     expect(hit).toMatchObject({ reaction: 'hita_2', tracksGuard: true });
   }
 });
+
+for (const bike of [461,481]) test(`an NPC pistol whip hits CJ on the exposed ${bike} seat`, async ({ page }) => {
+  test.setTimeout(90000);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Explore San Andreas', exact: true }).click({ timeout: 60000 });
+  await endStoryMission(page);
+  await page.waitForFunction(() => {
+    const g = (window as any).__game;
+    return g.sim.player.grounded && !g.state().terrainHold && g.render().nativeCharacter?.hasHitSpheres;
+  });
+  const ride = await page.evaluate(async bike=>{
+   const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position;
+   const id=m.vehicles.create(bike,{x:p.x+3,y:-p.z,z:-100},0);await m.vehicles.whenSettled(id);
+   m.runtime.world.setVehicleHeading(id,0);
+   m.runtime.world.warpPedIntoCar(1,id);return id;
+  },bike);
+  await page.waitForFunction(id=>{
+   const g=(window as any).__game,m=g.missionForProfiling();
+   return m.runtime.world.pedVehicle(1)===id&&g.render().nativeCharacter.inVehiclePose&&g.pedestrians().playerRide()?.bike;
+  },ride,{timeout:10000});
+  await page.waitForTimeout(400);
+  const guard = await page.evaluate(() => {
+    const g = (window as any).__game, m = g.missionForProfiling(), p = g.sim.player.position;
+    return m.peds.create(4, 'MALE01', { x: p.x + 2, y: -p.z, z: p.y });
+  });
+  await page.waitForFunction(id => !!(window as any).__game.missionForProfiling().peds.entity(id)?.actor, guard);
+  await page.evaluate(id => (window as any).__game.missionForProfiling().runtime.world.givePedWeapon(id, 22, 30), guard);
+  await page.waitForFunction(id => {
+    const p = (window as any).__game.missionForProfiling().peds.entity(id);
+    return p?.weapon?.info.type === 22 && p.view.hasReaction('gun_butt') && !p.collisionWait;
+  }, guard);
+
+  const result=await page.evaluate(async ({guard,ride})=>{
+    const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,crowd=g.pedestrians(),ped=m.peds.entity(guard);
+    const cj=g.sim.player,view=g.render().nativeCharacter,feet={...cj.position};
+    const x=feet.x+.89,z=feet.z,ground=g.groundAt(x,z,feet.y+3);
+    w.freezeVehiclePosition(ride,true);w.freezePedPosition(guard,true);
+    crowd.placeScriptedPed(ped,{x,y:ground+.025,z,groundPending:false});ped.actor.player.heading=-Math.PI/2;
+    const start=g.gameTimeMs(),health=cj.health;
+    w.givePedScriptedTask(guard,{kind:'killPedOnFoot',target:1,time:-1,flags:0,actionDelay:0,actionChance:0,mustBeOnFoot:true},0x05be);
+    while(g.gameTimeMs()-start<2100&&health===cj.health&&w.pedWeaponAmmo(guard,22)===30)await new Promise(requestAnimationFrame);
+    return {ammo:w.pedWeaponAmmo(guard,22),healthLoss:health-cj.health,clip:ped.view.reactionName,
+      ride:w.pedVehicle(1)===ride&&view.inVehiclePose,errors:g.state().subsystemFaults};
+  },{guard,ride});
+  expect(result).toMatchObject({ammo:30,clip:'gun_butt',errors:[],ride:true});
+  expect(result.healthLoss).toBeCloseTo(3.3,3);
+});

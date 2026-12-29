@@ -186,6 +186,7 @@ type PedStriker={body:RAPIER.RigidBody;nativeBody:WorldCar['nativeBody'];occupie
 type Catalog=Awaited<ReturnType<typeof openWorldPedestrians>>;
 type NpcMeleeClips=readonly [string,string,string,string];
 type NpcMeleeTarget={
+ riderView?:NativeCharacter;
  foe?:Pedestrian;
  position:RAPIER.Vector;body:RAPIER.RigidBody;reachable:boolean;protectWantedPlayer?:boolean;
  ped?:{actor:Pick<Simulation,'player'>;view?:NativeCharacter;down:boolean;gettingUp:boolean};
@@ -8937,7 +8938,12 @@ export class WorldPedestrians {
     // FightHitPed rejects CJ during TASK_SIMPLE_GET_UP.
     if(ped.view.inVehiclePose||body===this.sim.playerBody&&ped.gettingUp)return false;
     ped.view.update(ped.actor,1);
-    const contact=meleeSphereContact(probes,stage.radius,ped.view.hitSpheres());
+   }
+   // FightStrike (0x6122f8–310, 0x61236c) also checks the mounted
+   // spheres of a bike rider. Re-running the walker pose would unseat him.
+   const view=ped?.view??target.riderView;
+   if(view){
+    const contact=meleeSphereContact(probes,stage.radius,view.hitSpheres());
     if(!contact)return false;
     point=contact;
    }
@@ -9079,6 +9085,7 @@ export class WorldPedestrians {
    const ride=this.playerRide?.(),view=this.playerView?.(),{player}=this.sim;
    return {position:player.position,body:ride?.body??this.sim.playerBody,reachable:visible&&player.health>0&&this.playerOnFoot(),
     protectWantedPlayer:(this.law?.level??0)>0&&player.health>20,
+    riderView:ride?.bike&&view?.inVehiclePose?view:undefined,
     ped:ride?undefined:{actor:this.sim,view,down:this.sim.knockdown>0,gettingUp:this.sim.knockdown>0&&(view?.reactionName==='getup'||view?.reactionName==='getup_front')}};
   }
   /** A fist or a nightstick lands only on the ped's collision: a player shut inside a car, boat or aircraft has none
@@ -9109,6 +9116,10 @@ export class WorldPedestrians {
     }
    });
   }
+  private pistolWhipPlayerPosition(){
+   const seat=this.playerRide?.()?.bike&&this.playerSeatOrigin?.();
+   return seat?{x:seat.x,y:seat.z-PED_ORIGIN_HEIGHT,z:-seat.y}:this.sim.player.position;
+  }
   /** CTaskSimpleUseGun::RequirePistolWhip (TaskSimpleUseGun.cpp:193-227) for an NPC gunner: target alive, within 1
    * unit horizontally in front ±30°, head height between ped origin and ped origin + 1.5, and not floored. */
   private canNpcPistolWhip(p:Pedestrian,foe:Pedestrian|undefined){
@@ -9122,8 +9133,10 @@ export class WorldPedestrians {
     foe.view.update(foe.actor,1);const head=foe.view.headPosition();
     return !!head&&head.y>rootHeight&&head.y<rootHeight+1.5;
    }
-   if(this.sim.player.health<=0||this.sim.knockdown>0||!this.playerOnFoot()||!this.sim.playerCollider.isEnabled())return false;
-   const q=this.sim.player.position,dx=q.x-feet.x,dz=q.z-feet.z;
+   // RequirePistolWhip (0x617034–148) tests the target head and origin.
+   // A bike turns off the foot capsule without concealing the rider.
+   if(this.sim.player.health<=0||this.sim.knockdown>0||!this.playerOnFoot())return false;
+   const q=this.pistolWhipPlayerPosition(),dx=q.x-feet.x,dz=q.z-feet.z;
    if(dx*dx+dz*dz>=1)return false;
    const sin=Math.sin(state.heading),cos=Math.cos(state.heading),forward=dx*sin+dz*cos;
    if(forward<=0||Math.abs(dx*cos-dz*sin)>=forward/Math.sqrt(3))return false;
@@ -9138,7 +9151,7 @@ export class WorldPedestrians {
    p.view.setWeaponAim();p.view.setWeaponPose();
    const foe=whip.target&&whip.target.health>0&&this.people.includes(whip.target)?whip.target:undefined;
    if(whip.target&&!foe){p.pistolWhip=undefined;return false;}
-   const targetPos=foe?foe.actor.player.position:this.sim.player.position;
+   const targetPos=foe?foe.actor.player.position:this.pistolWhipPlayerPosition();
    const state=p.actor.player,dx=targetPos.x-state.position.x,dz=targetPos.z-state.position.z;
    if(dx||dz)state.heading=turnToward(state.heading,Math.atan2(dx,dz),dt,p.headingChange);
    whip.time+=dt;
@@ -11784,7 +11797,7 @@ export class WorldPedestrians {
      if(p.pistolWhip){this.stepNpcPistolWhip(p,dt);policeSpeed=0;engaged=false;}
      else if(shooting&&p.weapon&&distance<p.weapon.info.weaponRange){
       const readyForBurst=!p.gunState?.reload&&!(p.gunState?.pause&&p.gunState.pause>0);
-      if(readyForBurst&&onFoot&&this.canNpcPistolWhip(p,undefined)){
+      if(readyForBurst&&this.canNpcPistolWhip(p,undefined)){
        const clip=state.crouched?'gun_butt_crouch':'gun_butt';
        if(p.view.hasReaction(clip)){
         p.view.setWeaponAim();p.view.setWeaponPose();p.view.playMeleeReaction(clip);
