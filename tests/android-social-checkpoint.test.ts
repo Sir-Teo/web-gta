@@ -125,3 +125,54 @@ test('Denise keeps her rating, car access and one-time help when an early save b
  restoreIntroCheckpoint(ended.r,captureIntroCheckpoint(a.r,true)!,500);
  expect([ended.at(1436),ended.at(1624)&1]).toEqual([-100,0]);
 });
+
+test.each([3,4])('an early save keeps optional partner %i, her home blip and restart benefit',async partner=>{
+ const a=losSantos(),b=losSantos();
+ for(const [at,value] of [[260,3],[1792,2],[1808,1]])a.flags.setInt32(at,value,true);
+ const stats=a.r.game.stats;
+ stats.set(147,3);stats.set(0,3);stats.set(224,9);
+ expect(captureIntroCheckpoint(a.r,true)).toBeDefined();
+ const img=new Blob([bytes('script.img')]);
+ const stream=await readImgEntry(img,(await readImgIndex(img)).find(e=>e.name.toLowerCase()==='gf_meeting.scm')!);
+ stream.set([1,0,4,0],1223); // accepting her offer sets bit l0
+ const meeting=new ScmThread(stream,1196,0,undefined,{game:a.r.game,startScript(){}},a.r.scriptSpace);
+ meeting.locals.setInt32(0,partner,true);
+ expect(meeting.run(0,8)).toBe('waiting');
+ expect(a.at(1624)).toBe(1<<partner);
+ expect(captureIntroCheckpoint(a.r,true)).toBeUndefined(); // before GFAGNT awards the benefit
+ const benefits:boolean[]=[];
+ for(const r of [a.r,b.r])Object.assign(r.world!,{switchArrestPenalties:(on:boolean)=>benefits.push(on),switchDeathPenalties:(on:boolean)=>benefits.push(on)});
+ a.flags.setInt32(1556,partner,true);
+ const code=a.r.scriptSpace.slice();code.set([1,0,4,0],144844);
+ const grant=(r:ScmRuntime)=>{
+  const agent=new ScmThread(code,144025,0,undefined,{game:r.game,world:r.world,startScript(){}},r.scriptSpace);
+  expect(agent.run(0,80)).toBe('waiting');
+ };
+ grant(a.r);
+ const flags=(1<<partner)|(1<<(20+partner));
+ expect(a.at(1624)).toBe(flags);
+ expect(stats.get(184)).toBe(1);expect(stats.get(186)).toBe(1);
+ expect(captureIntroCheckpoint(a.r,true)).toBeUndefined();
+ restoreCampaign(b.r,JSON.parse(JSON.stringify(captureCampaign(a.r,0,true))),100);
+ expect(b.at(1624)).toBe(flags);
+ grant(b.r); // already owns a home blip and benefits, so no duplicate counters
+ const restart=b.r.game.restart;
+ expect((partner===3?restart.extraPolice:restart.extraHospital).radius).toBe(1500);
+ expect(benefits).toEqual([false,false]);
+ const handle=b.at(1592+4*partner);
+ expect(b.r.game.radar.index(handle)).toBeGreaterThanOrEqual(0);
+ expect(b.r.game.stats.get(184)).toBe(1);expect(b.r.game.stats.get(186)).toBe(1);
+});
+
+test('the optional partner reward and one-time hint survive between GFAGNT visits',()=>{
+ const a=losSantos();
+ for(const [at,value] of [[260,3],[1792,2],[1808,1]])a.flags.setInt32(at,value,true);
+ const stats=a.r.game.stats;
+ stats.set(147,3);stats.set(0,3);stats.set(224,9);
+ for(const partner of [1,2,3,4])for(const base of [0,20,25]){
+  a.flags.setInt32(1624,1<<(base+partner),true);
+  expect(captureIntroCheckpoint(a.r,true)).toBeUndefined();
+ }
+ a.flags.setInt32(1624,0,true);
+ expect(captureIntroCheckpoint(a.r,true)).toBeDefined();
+});

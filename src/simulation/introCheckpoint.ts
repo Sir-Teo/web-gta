@@ -222,6 +222,11 @@ export function captureIntroCheckpoint(runtime:ScmRuntime,scriptedSave:boolean,n
  // The short format cannot represent Wang Cars progression or the
  // modification shop unlock. Keep those in the full campaign snapshot.
  if(g.getInt32(544*4,true)>0||g.getInt32(1499*4,true)===1)return;
+ // GF_MEETING sets bits 1–4 for the optional partners. GFAGNT owns
+ // their home blips, rewards (21–24) and car hints (26–29). Keep these
+ // in one campaign snapshot. Denise has her own compact record.
+ const partners=g.getUint32(1624,true);
+ if(partners&(0x1e|(0x1e<<20)|(0x1e<<25)))return;
  // Missions 3–6 seed their arcade leaderboards on first use. Keep each
  // switch with its score, level and initials arrays in the full save.
  if([21416,21700,24636,25620].some(at=>at+4<=g.byteLength&&g.getInt32(at,true)===1))return;
