@@ -19,12 +19,13 @@ test(full?'MANSIO1 clears the mansion and stops the getaway car':roof?'MANSIO1 l
   const g=(window as any).__game,r=g.missionForProfiling().runtime;
   const start={story:r.globals.getInt32(626*4,true),passes:r.game.stats.get(stats.passes),progress:r.game.stats.get(stats.progress),respect:r.game.stats.get(stats.respect)};
   r.game.stats.set(stats.city,3);r.world.setPedCoordinates(1,2175.412,1681.548,9.820);
-  if(stats.full){r.world.givePedWeapon(1,31,900);r.world.givePedWeapon(1,38,1500);r.world.setPedCurrentWeapon(1,0);}
+  if(stats.roof){r.world.givePedWeapon(1,31,900);r.world.givePedWeapon(1,38,1500);r.world.setPedCurrentWeapon(1,0);}
   r.loadAndLaunchMission(102);
   return start;
- },{...stats,full});
+ },{...stats,roof});
  await page.waitForFunction(()=>(window as any).__game.missionForProfiling().runtime.active.some(({thread}:any)=>thread.name==='MANSIO1'));
 
+ const touchedDown=new Set<number>(),landed=new Set<number>();
  const checks={launch:false,deployed:false,squad:false,landed:false,reinforcements:false,door:false};
  let last='',key='',skip=0,finish,deadline=0;
  try{
@@ -39,10 +40,29 @@ test(full?'MANSIO1 clears the mansion and stops the getaway car':roof?'MANSIO1 l
      return {p:w.pedPosition(id),hp:m.peds.healthOf(id),wet:w.pedIsInWater(id),air:w.pedIsInAir(id)};
     };
     const door=g.entryExits().pool.find((e:any)=>e.name==='MADDOGS'&&e.area===0);
-    return {now:g.gameTimeMs(),step:i(157),wave:i(169),zone:i(210),squad:[131,132,133,134].map(actor),
+    const step=i(157),p=w.pedPosition(1);
+    // The roof guards keep attacking until the backup squad lands. Defend
+    // the roof with the same assisted aim used inside the mansion.
+    if(step>=6&&step<9&&m.playerControl&&g.sim.player.grounded&&g.weapons().inventory.selected!==46){
+     let target,distance=50;
+     for(let slot=170;slot<=175;slot++){
+      const guard=actor(slot);
+      if(!guard||guard.hp<=0||guard.p.z<93||guard.p.z>101)continue;
+      const d=Math.hypot(guard.p.x-p.x,guard.p.y-p.y);
+      if(d<distance){distance=d;target=guard.p;}
+     }
+     if(target){
+      const gun=w.pedWeaponAmmo(1,38)>0?38:31;
+      if(g.weapons().inventory.selected!==gun)w.setPedCurrentWeapon(1,gun);
+      const yaw=Math.atan2(p.x-target.x,target.y-p.y);
+      w.setCharHeading(1,yaw*180/Math.PI);g.render().yaw=yaw;
+      g.fireAt(target.x,target.z+.28,-target.y);
+     }
+    }
+    return {now:g.gameTimeMs(),step,wave:i(169),zone:i(210),squad:[131,132,133,134].map(actor),
      jumps:[135,136,137,138].map(i),backup:[143,144,145].map(actor),open:!!(door?.flags&access),
      active:r.active.some(({thread}:any)=>thread.name==='MANSIO1'),skip:r.offersSceneSkip&&!r.game.cutscene.running,
-     p:w.pedPosition(1),control:m.playerControl,ground:g.sim.player.grounded,hp:g.sim.player.health,
+     p,control:m.playerControl,ground:g.sim.player.grounded,hp:g.sim.player.health,
      weapon:g.weapons().inventory.selected,chute:r.globals.getInt32(1513*4,true),cue:r.game.messages.briefs[0]?.key,
      failed:m.snapshot().gaveUp,skipped:m.snapshot().skipped,faults:g.state().subsystemFaults};
    },ENEX.ENABLE_ACCESS);
@@ -57,8 +77,14 @@ test(full?'MANSIO1 clears the mansion and stops the getaway car':roof?'MANSIO1 l
 
    checks.launch||=s.jumps.every(stage=>stage===4)&&s.squad.every(a=>a&&a.air&&a.p.x<1582&&a.p.z<342&&a.hp===100);
    checks.deployed||=s.control&&s.chute===3&&s.weapon===46;
-   // Check before MANSIO1 sets 20/40/30/25 after CJ lands.
-   checks.squad||=s.jumps.every(stage=>stage===11)&&s.squad.every(a=>a&&a.hp===100&&!a.wet&&a.p.z>94.5&&a.p.z<98);
+   // At +11493 the first landing activates the guards. Each Triad loses
+   // bulletproof status at +11500, before the next one finishes landing.
+   s.squad.forEach((a,n)=>{
+    if(!a||a.wet||a.p.z<=94.5||a.p.z>=98)return;
+    if(s.jumps[n]>=6&&a.hp===100)touchedDown.add(n);
+    if(s.jumps[n]===11&&!a.air&&touchedDown.has(n))landed.add(n);
+   });
+   checks.squad||=landed.size===4;
    checks.landed||=s.step===6&&s.ground&&s.zone>=0&&s.zone<6&&s.hp>0;
    checks.reinforcements||=s.backup.every(a=>a&&a.air&&a.p.x>1070&&a.p.x<1230&&a.p.z<195);
    checks.door||=s.wave===3&&s.step===9&&s.open;
