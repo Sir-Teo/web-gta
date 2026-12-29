@@ -2096,10 +2096,11 @@ export class WorldPedestrians {
     const proofed=hit?.weapon===WEAPON.drowning?false:hit?.weapon===WEAPON.fall?!!p.proofs?.collision:pedProofedAgainst(p,kind);
     if(!ignoreProofs&&proofed)return false;
     const piece=hit?.piece??this.hitPiece(p,hit?.point);
-    if(hit?.byPlayer===false&&!npcDamageReaches(p,{},hit.weapon??(kind==='explosion'?WEAPON.explosion:WEAPON.pistol),kind==='bullet',piece))return false;
+    // Both landing paths call AffectsPed before applying fall damage (Android 0x58c3e8, 0x58c504).
+    const byPlayer=!hit?.noSource&&hit?.byPlayer!==false;
+    if(!byPlayer&&!npcDamageReaches(p,{},hit?.weapon??(kind==='explosion'?WEAPON.explosion:WEAPON.pistol),kind==='bullet',piece))return false;
     if(kind==='bullet'&&bulletProofVestStops(p,hit?.weapon,piece))return false;
     this.noteEvent(p,EVENT.damage);
-    const byPlayer=!hit?.noSource&&hit?.byPlayer!==false;
     const source:Pedestrian['lastDamagedBy']=byPlayer
      ?{player:true,playerHitMs:(hit?.creator??'ped')==='ped'?this.lightClock?.():undefined}
      :!hit?.noSource&&hit?.sourcePed?{ped:hit.sourcePed}:undefined;

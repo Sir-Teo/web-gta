@@ -30,6 +30,11 @@ test('a street ped off the ground falls under gravity, glides then falls, and la
    const mid=drop(2,p);for(let i=0;i<60;i++)tick();
    const high=drop(12,p);
    // A second ped for the five metres, so its injury does not colour the first one's falls.
+   // Misappropriation protects its target with SET_CHAR_ONLY_DAMAGED_BY_PLAYER.
+   // Both branches of CPed::ProcessEntityCollision check AffectsPed for a fall.
+   q.onlyDamagedByPlayer=true;q.highestEvent=undefined;
+   const guarded={...drop(5,q),damageRecorded:q.highestEvent?.type===9};
+   q.onlyDamagedByPlayer=false;
    const five=drop(5,q);
    // The rescue script sees the landed body before accepting or missing the
    // catch. An attachment retires the old pedestrian, leaving a new rider.
@@ -46,7 +51,7 @@ test('a street ped off the ground falls under gravity, glides then falls, and la
     return {contact,health:ped.health,down:ped.down};
    };
    const missed=impact(p,false),caught=impact(q,true);
-   return {low,mid,five,high,rest,missed,caught};
+   return {low,mid,guarded,five,high,rest,missed,caught};
   }finally{crowd.dispose();sim.dispose();}
  });
  // Half a metre: a glide under 0.1 units a frame, a soft FALL_land, no damage; the fall's speed is gravity's.
@@ -63,6 +68,8 @@ test('a street ped off the ground falls under gravity, glides then falls, and la
  // under 0.375 units a frame in it costs the ped collision's 15 (landingDamage).
  expect(result.five.clips.slice(0,2)).toEqual(['fall_glide','fall_fall']);
  expect(result.five.peakFall).toBeLessThan(-10);expect(result.five.peakFall).toBeGreaterThan(-20);
+ expect(result.guarded.clips.slice(0,2)).toEqual(['fall_glide','fall_fall']);
+ expect(result.guarded).toMatchObject({health:100,damageRecorded:false});
  expect(result.five.health).toBe(85);
  // Twelve metres: over 0.4 units a frame the impact knocks him down (KO_skid_back) and costs (−0.25 − down) × 400
  // (down in units a frame): about 68 at 21 a second.
