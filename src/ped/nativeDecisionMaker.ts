@@ -140,6 +140,9 @@ export function sourceRelationship(acquaintances:ReadonlyMap<string,PedAcquainta
   if(a.hate.has(target)||a.dislike.has(target))return RELATIONSHIP.threat;
   if(a.respect.has(target)||a.like.has(target))return RELATIONSHIP.friend;
  }
+ // CPedIntelligence::IsFriendlyWith (Android 0x5b2794) also accepts
+ // identical types, including mission types absent from ped.dat.
+ if(target&&target===observer)return RELATIONSHIP.friend;
  if(source==='PLAYER')return RELATIONSHIP.player;
  return RELATIONSHIP.neutral;
 }

@@ -1,5 +1,6 @@
 import {expect,test} from 'vitest';
 import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
+import {missionDecisionTemplate} from '../src/ped/missionDecisions';
 import {EVENT,TASK} from '../src/ped/nativeDecisionMaker';
 
 const ped=(x:number,y:number,z:number,heading:number,extra:object={})=>({actor:{player:{position:{x,y,z},heading}},health:100,down:0,decisionMaker:2,...extra} as any);
@@ -92,4 +93,18 @@ test('an empty script table records a visible body without inheriting a gang gla
  expect(guard.highestEvent?.type).toBe(11);
  expect(guard.look).toBeUndefined();
  expect(guard.event).toBeUndefined();
+});
+
+// VCRASH1 +1466/+1580 uses type MISSION1 for both the target and his guards.
+// The target's normal mission table has a 4% investigation chance for a friend.
+test('a mission witness can investigate a fallen peer even without an explicit respect row',()=>{
+ const body=ped(0,0,0,0,{health:0,scriptPedType:24,pedType:'COP'});
+ const peer=ped(0,0,-3,0,{scriptPedType:24,pedType:'CIVMALE'});
+ const other=ped(1,0,-3,0,{scriptPedType:25,pedType:'COP'});
+ const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{people:[body,peer,other],playerView:()=>undefined,
+  scriptDecisionMaker:()=>missionDecisionTemplate('m_norm.ped'),deadPedRandom:()=>.02});
+ crowd.deadPedEvent(body);
+ expect(peer.investigate?.body).toBe(body);
+ expect(other.highestEvent?.type).toBe(EVENT.deadPed);
+ expect(other.investigate).toBeUndefined();
 });

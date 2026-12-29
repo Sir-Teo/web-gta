@@ -61,6 +61,14 @@ test('ped.dat acquaintances pick threat/friend before player (CEventSource::Comp
  expect(sourceRelationship(a,'CIVMALE','PLAYER')).toBe(RELATIONSHIP.player);
  expect(sourceRelationship(a,undefined,undefined)).toBe(RELATIONSHIP.neutral);
 });
+test('matching ped types count as friends unless dislike or hate makes the source a threat',()=>{
+ const a=readPedRelationships('CIVMALE\n Respect CIVFEMALE\nMISSION2\n Dislike MISSION2\nMISSION3\n Hate MISSION3\n');
+ expect(sourceRelationship(a,'CIVMALE','CIVMALE')).toBe(RELATIONSHIP.friend);
+ expect(sourceRelationship(a,'MISSION1','MISSION1')).toBe(RELATIONSHIP.friend);
+ expect(sourceRelationship(a,'MISSION1','MISSION2')).toBe(RELATIONSHIP.neutral);
+ expect(sourceRelationship(a,'MISSION2','MISSION2')).toBe(RELATIONSHIP.threat);
+ expect(sourceRelationship(a,'MISSION3','MISSION3')).toBe(RELATIONSHIP.threat);
+});
 test('an eligible group notification accompanies the selected primary task, even with a low weight',()=>{
  const dm=readDecisionMaker('data values2:\n31,4,1000,0,100,100,100,0,1,0,0,0,0,0,0,1200,0,1,0,0,0,1,0,0,0,0,0,0\n');
  expect(hasResponseTask(dm,EVENT.gunAimedAt,RELATIONSHIP.threat,false,TASK.informGroup)).toBe(true);
