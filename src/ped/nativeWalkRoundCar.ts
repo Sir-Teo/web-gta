@@ -130,8 +130,14 @@ export interface CarDoorRoute{door:V2;points:V2[];at:number}
  * The first test in `blocked` that leaves a way round decides it. With none, the ped goes round regardless: something
  * in the way may give, and the car it would otherwise walk into will not. */
 export function stepCarDoorRoute(from:V2,door:V2,box:CarFootprint,route?:CarDoorRoute,blocked:readonly BlockedLeg[]=[]):CarDoorRoute|undefined{
- if(!segmentCrosses(local(box,from),local(box,door),box.halfLength,box.halfWidth))return undefined;
- if(!route||(door.x-route.door.x)**2+(door.z-route.door.z)**2>=.01){
+ if(route&&(door.x-route.door.x)**2+(door.z-route.door.z)**2>=.01)route=undefined;
+ // ControlSubTask (Android 0x643278) abandons the route once the door path
+ // clears the vehicle. A centre line can clear a bumper while the browser's
+ // pedestrian capsule still catches on it. Include its radius and controller
+ // offset when deciding whether to leave an existing approach early.
+ const clearance=route ? .3+.025 : 0;
+ if(!segmentCrosses(local(box,from),local(box,door),box.halfLength+clearance,box.halfWidth+clearance))return undefined;
+ if(!route){
   let points:V2[]|undefined;
   for(const test of [...blocked,undefined])if(points=routeRoundObject(from,door,box,WALK_ROUND_PAD,test))break;
   if(!points)return undefined;
