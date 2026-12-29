@@ -79,12 +79,36 @@ export function readParkedSwitches(rows:unknown):SavedSwitch[]|undefined{
  return rows as SavedSwitch[];
 }
 
-// Pre-table campaign slots still have TRUTH1's counter and the eight original
-// handles. Only these model-532 slots are exclusively enabled by that reward.
-export function restoreLegacyCombines(pool:ScmCarGenerators,globals:DataView,now:number){
- if(globals.byteLength<11492||![1,2].includes(globals.getInt32(1964,true)))return;
- for(let at=11460;at<=11488;at+=4){
-  const index=globals.getInt32(at,true),g=pool.generators[index];
-  if(g?.used&&g.modelId===532&&!g.iplId)pool.switch(index,101,now);
+// Pre-table campaigns still have the script's reward flags and generator
+// handles. Only change dedicated reward slots that match the startup model.
+export function restoreLegacyParkedRewards(pool:ScmCarGenerators,globals:DataView,now:number){
+ const read=(at:number)=>globals.getInt32(at,true);
+ const enable=(at:number,model:number,owned=false)=>{
+  const index=read(at),g=pool.generators[index];
+  if(!g?.used||g.modelId!==model||g.iplId)return;
+  pool.switch(index,101,now);
+  if(owned)pool.setHasBeenOwned(index,true);
+ };
+ if(globals.byteLength>=11492&&[1,2].includes(read(1964))){
+  for(let at=11460;at<=11488;at+=4)enable(at,532); // TRUTH1
+ }
+ // DSKOOL +24852, +25100, +25348 leaves its three owned flags clear.
+ if(globals.byteLength>=29680){
+  if(read(29668)===1)enable(20712,506);
+  if(read(29672)===1)enable(20732,541);
+  if(read(29676)===1)enable(20736,434);
+ }
+ // BSKOOL +12544 and BOAT +38391 both set the ownership bit. A 1 is
+ // pending. BOAT sets lower tiers to 99 and grants their boats itself.
+ if(globals.byteLength>=8780){
+  if(read(8756)===2)enable(8768,463,true);
+  if(read(8760)===2)enable(8772,521,true);
+  if(read(8764)===2)enable(8776,522,true);
+ }
+ if(globals.byteLength>=7964){
+  const gold=read(7948)===2,silver=gold||read(7944)===2;
+  if(gold)enable(7960,493,true);
+  if(silver)enable(7956,446,true);
+  if(silver||read(7940)===2)enable(7952,484,true);
  }
 }

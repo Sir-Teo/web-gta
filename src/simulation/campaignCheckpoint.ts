@@ -1,6 +1,6 @@
 import {requireAsset} from '../assets/binary';
 import {PICKUP_SLOTS} from '../assets/pickupTypes';
-import {captureParkedCars,prepareParkedCars,restoreLegacyCombines} from './parkedCarCheckpoint';
+import {captureParkedCars,prepareParkedCars,restoreLegacyParkedRewards} from './parkedCarCheckpoint';
 import {captureVehicles,prepareVehicles} from './campaignVehicles';
 import type {ScmVehiclePool} from './ScmVehiclePool';
 import {STAT_CITY_UNLOCKED} from '../engine/ScmGameState';
@@ -205,7 +205,7 @@ export function restoreCampaign(runtime:ScmRuntime,saved:CampaignCheckpoint,now:
  // Old saves have no session clock. Restart an outstanding delay on this clock.
  if(phoneTimerRunning(g))restorePhoneTimer(g,now,data.phoneTimerAge??0);
  if(restoreParked)restoreParked(game.carGenerators,now);
- else restoreLegacyCombines(game.carGenerators,g,now);
+ else restoreLegacyParkedRewards(game.carGenerators,g,now);
  if(data.maximumWantedLevel!==undefined)game.setMaximumWantedLevel(data.maximumWantedLevel);
  else if(g.getInt32(5644,true)&&game.maximumWantedLevel<5)game.setMaximumWantedLevel(5);
  threads.forEach((t,i)=>{

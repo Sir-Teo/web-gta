@@ -1,3 +1,5 @@
+import {readScmHeader} from '../src/assets/scm';
+import {ScmThread} from '../src/engine/ScmThread';
 import {BLIP_COORD,BLIP_CONTACT_POINT,BLIP_CAR,BLIP_CHAR,BLIP_OBJECT,BLIP_PICKUP,BLIP_SPOTLIGHT,BLIP_DISPLAY_BOTH} from '../src/engine/ScmRadar';
 import {expect,test} from 'vitest';
 import {readFileSync} from 'node:fs';
@@ -577,4 +579,45 @@ test('older radar tables extend with empty slots and new high handles survive a 
  restoreCampaign(r,old,8000);
  expect(r.game.radar.index(last)).toBe(-1);
  expect(old.radar).toHaveLength(175);
+});
+
+function schoolCampaign(){
+ const {r,g}=setup(),header=readScmHeader(file);
+ const run=(id:number,offset:number,count:number)=>{
+  const base=header.missions[id].start;
+  const thread=new ScmThread(file,base+offset,base,undefined,{game:r.game,startScript(){}},r.scriptSpace);
+  expect(()=>thread.run(0,count)).toThrow(/watchdog/);
+ };
+ // INITIAL and INITIL2 create each reward and switch it off.
+ run(0,7351,6);run(0,7770,6);run(1,17511,6);
+ const rewards=()=>r.game.carGenerators.generators.map(v=>[v.modelId,v.generateCount!==0,v.playerHasAlreadyOwnedCar]);
+ return {r,g,run,rewards};
+}
+
+test('pre-table slots recover earned school vehicles and ownership from the original reward scripts',()=>{
+ const {r,run,rewards}=schoolCampaign();
+ for(const offset of [24852,25100,25348])run(71,offset,2); // DSKOOL
+ run(119,38115,3);run(119,38391,7); // BOAT gold also enables both lower tiers.
+ for(const offset of [12544,12593])run(120,offset,4); // BSKOOL
+ run(120,12642,3);
+ expect(rewards()).toEqual([[484,true,true],[446,true,true],[493,true,true],[463,true,true],[521,true,true],[522,true,true],
+  [506,true,false],[541,true,false],[434,true,false]]);
+ const saved=captureCampaign(r,100,true)!;
+ const next=schoolCampaign();restoreCampaign(next.r,{...saved,parked:undefined},500);
+ expect(next.rewards()).toEqual(rewards());
+ expect(next.r.game.carGenerators.plateFor(8)).toBe(r.game.carGenerators.plateFor(8));
+});
+
+test('legacy school recovery ignores unearned tiers, pending awards, stale handles and authoritative modern tables',()=>{
+ const {r,g,run}=schoolCampaign();
+ run(119,38244,2);run(119,38458,5); // BOAT silver enables bronze.
+ run(120,12642,3); // BSKOOL bronze
+ g.setInt32(8760,1,true); // Pending only
+ run(71,24852,2);g.setInt32(20712,7,true); // Stale Super GT handle points at the Bullet.
+ const saved=captureCampaign(r,100,true)!;
+ const next=schoolCampaign();restoreCampaign(next.r,{...saved,parked:undefined},500);
+ expect(next.rewards().filter(([,on])=>on)).toEqual([[484,true,true],[446,true,true],[463,true,true]]);
+ r.game.carGenerators.switch(0,0,200);
+ const modern=schoolCampaign();restoreCampaign(modern.r,captureCampaign(r,200,true)!,500);
+ expect(modern.rewards()).toEqual(r.game.carGenerators.generators.map(v=>[v.modelId,v.generateCount!==0,v.playerHasAlreadyOwnedCar]));
 });
