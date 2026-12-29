@@ -614,7 +614,9 @@ export class TouchControls {
   if(length>travel){dx*=travel/length;dy*=travel/length;}
   this.stickKnob.style.transform=`translate(${dx}px,${dy}px)`;
   if(this.leanOnly){this.input.bicycleLean=Math.abs(dy/travel)>.12?-dy/travel:0;return;}
-  const stick={x:dx/travel,y:-dy/travel};this.input.stick=stick;this.input.stickFromPad=false;
+  const previous=this.input.stick,stick={x:dx/travel,y:-dy/travel};
+  this.input.stick=previous?.bikeLean&&Math.abs(stick.y)>.12&&previous.y*stick.y>0?{...stick,bikeLean:true}:stick;
+  this.input.stickFromPad=false;
   // A light push walks (the PC's walk key); past half way CJ runs.
   if(Math.hypot(stick.x,stick.y)<.55)this.input.hold('AltLeft');else this.input.release('AltLeft');
  }
@@ -630,6 +632,13 @@ export class TouchControls {
    if(other.element===held.element)elementHeld=true;
   }
   if(!codeHeld)this.bikeBalance.release(held.code,completed);
+  // CBike reads weight and pedals separately (Android 0x6bb8d4, 0x6bb934).
+  // Releasing Brake during a stoppie must not turn a held forward lean
+  // into full throttle. A fresh drag or returning to centre ends the lean.
+  if(!codeHeld&&completed&&(held.code==='KeyS'||held.code==='KeyW')&&this.offered.has('lean')&&this.stickPointer!==undefined){
+   const stick=this.input.stick;
+   if(stick&&!this.input.stickFromPad&&Math.abs(stick.y)>.12)stick.bikeLean=true;
+  }
   if(!codeHeld){if(completed)this.input.releaseAfterFrame(held.code,'touch',held.element,at);else this.input.cancel(held.code,'touch',at);}
   if(!elementHeld)held.element.classList.remove('on');
  }
@@ -753,7 +762,10 @@ export class TouchControls {
  setOffered(classNames:Iterable<string>){
   const next=new Set(classNames);
   if(next.size===this.offered.size&&[...next].every(c=>this.offered.has(c)))return;
-  if(!next.has('lean'))this.bikeBalance.reset();
+  if(!next.has('lean')){
+   this.bikeBalance.reset();
+   if(this.input.stick?.bikeLean)delete this.input.stick.bikeLean;
+  }
   const swapped=next.has('hydraulics')!==this.offered.has('hydraulics');
   this.offered=next;this.showButtons();if(swapped)this.place();
  }

@@ -3,11 +3,12 @@ import {STAT_CITY_UNLOCKED} from '../../src/engine/ScmGameState';
 import {endStoryMission} from './freeRoam';
 
 test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
-for(const [lesson,name,hint] of [
+for(const [lesson,name,hint,steering='arrows'] of [
  [3,'Wheelie','double-tap and hold GAS'],[4,'Jump & Stop',''],[5,'Stoppie','hold BRAKE'],[6,'Jump & Stoppie',''],
+ [5,'Stoppie with stick steering','hold BRAKE','stick'],
 ] as const)test(lesson===6?'Touch Bike School completes with Jump & Stoppie':'Touch Bike School unlocks the next lesson after '+name,async({page})=>{
  test.setTimeout(85000);
- await page.addInitScript(()=>localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'arrows',steeringChosen:true})));
+ await page.addInitScript(steering=>localStorage.setItem('grove-touch-v1',JSON.stringify({steering,steeringChosen:true})),steering);
  await page.goto('/?touch=1');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:60000});
  await endStoryMission(page);
@@ -50,8 +51,8 @@ for(const [lesson,name,hint] of [
    await travel(61);
    expect(await page.evaluate(()=>(window as any).__game.fleet().occupiedBike?.airborne)).toBe(true);
   }else{
-   const zone=page.locator('.touch-stick-zone.lean-only'),box=(await zone.boundingBox())!;
-   const finger={id:2,x:box.x+box.width*.45,y:box.y+box.height*.2};
+   const zone=page.locator(steering==='stick'?'.touch-stick-zone':'.touch-stick-zone.lean-only'),box=(await zone.boundingBox())!;
+   const finger={id:2,x:box.x+box.width*.45,y:box.y+box.height*(steering==='stick'?.65:.2)};
    const range=Number(await zone.getAttribute('data-travel'));
    const lean=async(amount:number,pedal?:typeof gas)=>{
     const pedals=pedal?[pedal]:[];
@@ -77,7 +78,12 @@ for(const [lesson,name,hint] of [
     const q=(window as any).__game.fleet().occupiedBike?.body.rotation();
     return q&&2*(q.w*q.x-q.y*q.z)<limit;
    },lesson===6?-.38:-.438,{timeout:4500});
-   await release();await lean(1);
+   if(steering==='stick'){
+    // Lift just the brake finger. The thumb still holds the rider forward.
+    await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[brake]});
+    await travel(68);
+    expect(await page.evaluate(()=>(window as any).__game.fleet().occupiedBike.pedalPressures)).toMatchObject({accelerate:0,reverse:0});
+   }else{await release();await lean(1);}
    if(lesson===6){
     await travel(104);
     expect((await read()).stoppie).toBeGreaterThan(250);

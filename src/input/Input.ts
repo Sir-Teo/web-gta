@@ -140,7 +140,7 @@ export class Input {
   /** The touch controls' tilt steering, -1 (left) to 1 (right), while it steers a vehicle; undefined otherwise. */
   tilt?: number;
   /** A touch screen's analog stick, x right and y forward in -1..1; undefined while no thumb is on it. */
-  stick?: { x: number; y: number };
+  stick?: { x: number; y: number; bikeLean?: boolean };
   /** The stick is a game controller's left stick (GamepadInput) rather than the touch screen's. */
   stickFromPad = false;
   /** The car-gun stick (CPad::GetCarGunLeftRight / UpDown) from the touch screen's Hydraulics button, x right and y down
@@ -306,7 +306,7 @@ export class Input {
    * stick and arrow-only throttle shortcuts for ordinary riding. */
   motorcycleControls(){
     const controls=this.bicycleControls();
-    if(controls.pedals.accelerate||controls.pedals.reverse)return controls;
+    if(controls.pedals.accelerate||controls.pedals.reverse||this.stick?.bikeLean)return controls;
     return {lean:this.bicycleLean,pedals:this.vehiclePedals()};
   }
   bicycleLean=0;
