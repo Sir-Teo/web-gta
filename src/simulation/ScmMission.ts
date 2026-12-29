@@ -7505,8 +7505,8 @@ export class ScmMission {
   for(const [index,generator] of this.runtime.game.carGenerators.generators.entries()){
    if(!generator.used)continue;
    out.push({id:`script:${index}`,source:'script',sourceIndex:index,
-    // The record keeps the angle packed to a byte (CCarGenerator::Setup); the fleet reads IPL radians.
-    position:generator.position,angle:generator.angle*Math.PI*2/256,modelId:generator.modelId,
+    // DoInternalProcessing (Android 0x6c3638) expands the unsigned heading byte once.
+    position:generator.position,angle:Math.fround((generator.angle&255)*Math.fround(Math.PI/128)),modelId:generator.modelId,
     // DoInternalProcessing's decrement compares the unsigned count with a signed -1 and so never runs.
     generateCount:()=>generator.generateCount,timing:generator,alreadyOwned:()=>generator.playerHasAlreadyOwnedCar,
     // CSpecialPlateHandler::Find retrieves the text from CREATE_CAR_GENERATOR_WITH_PLATE.

@@ -12,7 +12,7 @@ export const GENERATOR_MODEL_FIRST=400,GENERATOR_MODEL_LAST=630;
 export const GENERATE_ALWAYS=0xffff,SCRIPT_GENERATE_ALWAYS=101;
 export interface ScmCarGenerator {
  position:[number,number,number];
- /** m_nAngle: the heading packed into a signed byte, angle × 256/360. */
+ /** m_nAngle: the heading packed into a signed byte, read back as unsigned for the vehicle heading. */
  angle:number;
  modelId:number;primaryColour:number;secondaryColour:number;
  waitUntilFarFromPlayer:boolean;highPriority:boolean;playerHasAlreadyOwnedCar:boolean;ignorePopulationLimit:boolean;
@@ -20,6 +20,17 @@ export interface ScmCarGenerator {
  vehicleHandle:number;nextGenTime:number;generateCount:number;used:boolean;
 }
 const byte=(value:number)=>{const wrapped=Math.trunc(value)&255;return wrapped>127?wrapped-256:wrapped;};
+// Android CCarGenerator::Setup 0x6c41f0 and CreateCarGenerator 0x6c443c
+// truncate the three coordinates to signed eighths before checking the spawn.
+export function storedGeneratorPosition([x,y,z]:readonly [number,number,number]):[number,number,number]{
+ const store=(n:number)=>Math.max(-32768,Math.min(32767,Math.trunc(Math.fround(n)*8)))/8||0;
+ return [store(x),store(y),store(z)];
+}
+function storedHeading(angle:number){
+ // Normalize degrees, then round after each float multiplication (0x6c423c–4324).
+ const f=Math.fround,wrapped=f(angle)%360,degrees=wrapped<0?f(wrapped+360):wrapped;
+ return byte(f(f(degrees*f(Math.PI/180))*f(128/Math.PI)));
+}
 /** CTheCarGenerators: five hundred slots, of which a script fills the ones no IPL took. */
 export class ScmCarGenerators {
  readonly generators:ScmCarGenerator[]=[];
@@ -39,8 +50,7 @@ export class ScmCarGenerators {
   const index=this.generators.findIndex(g=>!g.used);
   if(index<0&&this.generators.length>=NUM_CAR_GENERATORS)return -1;
   const record:ScmCarGenerator={
-   position:[options.position[0],options.position[1],options.position[2]],
-   angle:byte(options.angle*256/360),
+   position:storedGeneratorPosition(options.position),angle:storedHeading(options.angle),
    modelId,primaryColour:byte(options.primaryColour),secondaryColour:byte(options.secondaryColour),
    waitUntilFarFromPlayer:false,highPriority:options.forceSpawn,playerHasAlreadyOwnedCar:false,
    ignorePopulationLimit:!!options.ignorePopulationLimit,

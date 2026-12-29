@@ -1,5 +1,5 @@
 import {requireAsset} from '../assets/binary';
-import {GENERATOR_MODEL_FIRST,GENERATOR_MODEL_LAST,NUM_CAR_GENERATORS,ScmCarGenerators} from '../engine/ScmCarGenerators';
+import {GENERATOR_MODEL_FIRST,GENERATOR_MODEL_LAST,NUM_CAR_GENERATORS,ScmCarGenerators,storedGeneratorPosition} from '../engine/ScmCarGenerators';
 
 // The slot is a script handle. IPL generators come from the map separately.
 // Keep records compact because all eight save slots share browser storage.
@@ -41,7 +41,7 @@ export function prepareParkedCars(saved:ParkedCars){
    int(alarmChance,255)&&int(doorLockChance,255)&&int(minDelay,65535)&&int(maxDelay,65535)&&int(nextGenTime,0xffffffff));
   // Keep holes available for the next CREATE_CAR_GENERATOR.
   while(pool.generators.length<=slot)pool.generators.push(pool.at(pool.generators.length));
-  pool.generators[slot]={position:[x,y,z],angle,modelId,primaryColour,secondaryColour,generateCount,playerHasAlreadyOwnedCar,
+  pool.generators[slot]={position:storedGeneratorPosition([x,y,z]),angle,modelId,primaryColour,secondaryColour,generateCount,playerHasAlreadyOwnedCar,
    highPriority,ignorePopulationLimit,alarmChance,doorLockChance,minDelay,maxDelay,waitUntilFarFromPlayer,nextGenTime,
    used:true,iplId:0,vehicleHandle:-1};
  }

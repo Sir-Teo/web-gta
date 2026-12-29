@@ -57,7 +57,7 @@ describe('CTheCarGenerators script commands',()=>{
   for(const [slot,command] of script.entries()){
    const record=game.carGenerators.at(slot);
    expect(record.modelId).toBe(command.parameters[4].value);
-   expect(record.position[0]).toBeCloseTo(command.parameters[0].value as number,3);
+   expect(record.position).toEqual(command.parameters.slice(0,3).map(p=>Math.trunc((p.value as number)*8)/8));
    // The handle each command wrote back is its own slot number, counting up from zero.
    expect(globals.getInt32(command.parameters[12].value as number,true)).toBe(slot);
   }

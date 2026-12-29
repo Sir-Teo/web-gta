@@ -128,6 +128,12 @@ function inGeneratorRange(focus:{x:number;y:number;z:number},x:number,y:number,z
  return Math.abs(y-focus.y)<=GENERATOR_HEIGHT+5&&Math.hypot(x-focus.x,z-focus.z)<radius*multiplier+5;
 }
 
+// Script generator headings have already been expanded from the packed byte.
+// Truncating those radians again can turn a boat by an extra 1/256 of a circle.
+export function parkedHeading({source,angle}:WorldCarGenerator){
+ return source==='script'?angle:Math.trunc(angle*256/(Math.PI*2))*Math.PI*2/256;
+}
+
 /** CCarGenerator::DoInternalProcessing uses the surface below the recorded
  * elevation, even under a hangar. The two amphibious helicopters use the
  * boat rule and keep their authored water level. */
@@ -1603,7 +1609,7 @@ export class WorldFleet {
   if(!inGeneratorRange(this.sim.worldFocus,x,nativeZ,z,this.generationMultiplier(),this.visibleBoat(record)))return;
   const bounds=assets.collision?.bounds;if(!bounds)throw new Error('Generated vehicle has no collision bounds.');
   if(this.blocked(record.position,bounds)){this.deferGenerator(record.id,4);return;}
-  const angle=Math.trunc(record.angle*256/(Math.PI*2))*Math.PI*2/256;
+  const angle=parkedHeading(record);
   let base:number;
   if(boat&&nativeZ>-100)base=nativeZ;
   else{const hit=groundAt(record);if(!hit)return;base=(nativeZ>-100?nativeZ+1:1000)-hit.timeOfImpact;}
@@ -1821,7 +1827,7 @@ export class WorldFleet {
     if(!inGeneratorRange(this.sim.worldFocus,x,y,z,this.generationMultiplier()))return;
     // Something stands where the car would go: try again 4 ms on, once the player has been far away.
     if(this.blocked(chosen.position,assets.collision.bounds)){this.deferGenerator(chosen.id,4);return;}
-    const angle=Math.trunc(chosen.angle*256/(Math.PI*2))*Math.PI*2/256;
+    const angle=parkedHeading(chosen);
     this.installCustomPlate(assets,undefined,chosen.plateText?.());
     const car=new WorldCar(this.sim,this.scene,assets,{x,y,z},this.road,angle);car.fadeIn();car.otherCar=handle=>this.carByBody(handle);car.otherVehicle=handle=>this.vehicleByBody(handle);
     car.driverless=true;car.playerVehicle=()=>this.occupied;car.playerBikeBody=()=>this.occupiedBike?.body.handle;
