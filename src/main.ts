@@ -11243,6 +11243,19 @@ async function boot() {
           pedestrians.playerOnGoTo=()=>playerTasks.onGoTo;
           pedestrians.pedSlotOf=pedSlotOf;
           pedestrians.onPedAdded=ped=>pedSectors.add(driveScanRef(ped));
+          pedestrians.riderMeleeHead=({ped})=>{
+           const rider=asRider(ped),vehicle:unknown=rider?.car;
+           if(rider&&isScriptBike(vehicle)&&vehicle.isBike)return scannedRiderBone(rider,5);
+          };
+          pedestrians.riderMeleeContact=({ped,body},attacker)=>{
+           // FightStrike 0x6122f8–310 permits exposed CBike occupants. Damage
+           // only this scanned character, never the next rider in the seat.
+           const rider=asRider(ped),target=weapons.seatedPeds?.(true,body.handle).find(t=>t.kind==='script'&&t.bike&&t.rider===ped);
+           if(!rider||!target)return;
+           return {hitSpheres:()=>target.hitSpheres?.()??[],
+            hit:(damage,weapon)=>!!hitScriptRider(attacker,rider,damage,weapon,false,
+             ()=>scriptRiderKilled(target,'remote'),{piece:PED_PIECE.torso,source:{ped:attacker}})};
+          };
           pedestrians.scannedRider=(observer,index)=>{
            const ref=driveScanRefs.get(observer)?.walk?.references[index];
            if(!ref||ref==='player'||!('rider' in ref.body)||!isMissionRider(ref.body))return;

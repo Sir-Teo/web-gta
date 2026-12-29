@@ -191,6 +191,30 @@ test.each(['bike','empty pose','wall','outside seat range','car'])('a gun butt u
  expect(view.update).not.toHaveBeenCalled();
 });
 
+test.each(['hit','gone','new occupant','other bike','missing pose','wall','closed car'])('a rider pistol whip retains its original target (%s)',mode=>{
+ const {attacker,foe,crowd,wall,view}=fixture();
+ // Leave CJ directly in reach, so a miss cannot pass by redirecting to him.
+ const rider={kind:'seat',ped:{},pedType:24,body:foe.body,origin:{x:3,y:4.2,z:2.9}};
+ Object.assign(view,{headPosition:()=>({x:3,y:3.5,z:-4.2})});
+ const hit=vi.fn(()=>true),hitPlayer=vi.spyOn(sim,'damagePlayer');
+ Object.assign(crowd,{damagesPlayer:()=>true,friendlyWithPlayer:()=>false,
+  riderMeleeHead:()=>mode==='closed car'?undefined:{x:3,y:3.5,z:-4.2},
+  riderMeleeContact:()=>({hit,hitSpheres:()=>mode==='missing pose'?[]:view.hitSpheres()})});
+ expect(crowd.canNpcPistolWhip(attacker,undefined,rider)).toBe(mode!=='closed car');
+ if(mode==='closed car')return;
+ Object.assign(attacker,{weaponType:28,pistolWhip:{time:0,struck:false,duration:.65,crouched:false,rider}});
+ crowd.stepNpcPistolWhip(attacker,6/30,rider);
+ expect(hit).not.toHaveBeenCalled();
+ if(mode==='wall')wall();
+ const current=mode==='gone'?undefined:mode==='new occupant'?{...rider,ped:{}}:
+  mode==='other bike'?{...rider,body:sim.playerBody}:rider;
+ crowd.stepNpcPistolWhip(attacker,1/30,current);
+ expect(hit).toHaveBeenCalledTimes(mode==='hit'?1:0);
+ if(mode==='hit')expect(hit).toHaveBeenCalledWith(10,28);
+ expect(hitPlayer).not.toHaveBeenCalled();
+ expect(sim.damageEvents).toHaveLength(0);
+});
+
 test('a crouched pistol whip checks move 1 against CJ’s guard on contact',()=>{
  const {attacker,crowd,events}=fixture();
  const block=vi.fn(()=>true);
