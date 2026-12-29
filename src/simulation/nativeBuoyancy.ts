@@ -29,7 +29,8 @@ const cross=(a:NativeVec,c:NativeVec):NativeVec=>[a[1]*c[2]-a[2]*c[1],a[2]*c[0]-
 export function nativeWaterLevel(level:(x:number,y:number)=>number|undefined,x:number,y:number,z:number,touching:boolean){
  const water=level(x,y);if(water===undefined)return undefined;if(water-z>3&&!touching)return undefined;return water;
 }
-export function processNativeBuoyancy(body:NativeBuoyancyBody,level:(x:number,y:number)=>number|undefined){
+type BuoyancyShape=Pick<NativeBuoyancyBody,'position'|'right'|'forward'|'up'|'boundsMin'|'boundsMax'|'modelId'|'heli'|'touchingWater'>;
+export function processNativeBuoyancy(body:BuoyancyShape,level:(x:number,y:number)=>number|undefined){
  const [px,py,pz]=body.position;
  if(nativeWaterLevel(level,px,py,pz,body.touchingWater)===undefined)return undefined;
  // PreCalcSetup bounding adjustments for non-boats.

@@ -12707,10 +12707,11 @@ async function boot() {
                scriptObjectViews.poolTable=()=>mission?.runtime.game.objects.poolTable;
                scriptObjectViews.onPoolCushion=position=>sound.missionAudioEvent(1016,{position});
                scriptObjectViews.visibleArea=()=>render.lighting.area;
+               scriptObjectViews.waterLevel=(x,y,z)=>render.lighting.water.levels?.level(x,y,z);
                scriptObjectViews.cameraPosition=()=>render.camera.position;
                scriptObjectViews.collisionLoaded=(x,z)=>sim.collisionLoaded?.(x,z)??true;
                // CObjectData's physics for a script object CPhysical moves, as an uprooted prop takes them.
-               scriptObjectViews.physicsOf=model=>{const values=objectDefValues(model);if(!values)return undefined;const air=values.airResistance??.99;return {airResistance:air,turnMass:values.turnMass,elasticity:values.elasticity??0,damping:air>.1&&air<1?-50*Math.log(air):0};};
+               scriptObjectViews.physicsOf=model=>{const values=objectDefValues(model);if(!values)return undefined;const air=values.airResistance??.99;return {airResistance:air,percentSubmerged:values.percentSubmerged,turnMass:values.turnMass,elasticity:values.elasticity??0,damping:air>.1&&air<1?-50*Math.log(air):0};};
                scriptObjectViews.animation=(block,name)=>pedestrians?.scriptAnimation(block,name)??Promise.resolve(undefined);
                // The cutscenes' player. csplay is CJ in the clothes the browser dresses him in, blended by his fat and muscle,
                // on csplay's 61-bone skeleton with his cs_head and cs_hands (CClothes::RebuildCutscenePlayer), so the clips'

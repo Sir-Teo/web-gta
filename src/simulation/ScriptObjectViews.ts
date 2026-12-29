@@ -1,3 +1,4 @@
+import {processNativeBuoyancy,type NativeVec} from './nativeBuoyancy';
 import {applyHangingGravity,hangingCentre,hangingInertia} from './hangingObject';
 import {cargoSphere,trainScanContains,trainScanWindow,type TrainScanWindow} from './nativeTrainScan';
 import type {PropMotion} from './vehiclePropContacts';
@@ -89,6 +90,7 @@ function bindObjectAnimation(root:import('three').Object3D,clip:NativeAnimation)
   restore(){for(const b of bindings){b.target.matrix.copy(b.rest);b.target.matrixWorldNeedsUpdate=true;}root.updateMatrixWorld(true);},
  };
 }
+type FloatingBuoy={modelId:number;percent:number;turnMass?:number;touching:boolean};
 export class ScriptObjectViews{
  private readonly views=new Map<number,{group:Group;dispose:()=>void;model:number|string;object:ScmObject;applied:Float64Array;shown:boolean;
   physical?:ReturnType<typeof installNativeCollisionMatrix>;collision:ObjectCollision;col?:ColModel;poolGravity?:boolean;poolPending?:{move:PoolPoint;turn:PoolPoint};
@@ -102,6 +104,7 @@ export class ScriptObjectViews{
   waiting?:boolean;
   dyn?:{pos:{x:number;y:number;z:number};vel:{x:number;y:number;z:number};turn:{x:number;y:number;z:number};heading:number;rot:{x:number;y:number;z:number};
    releaseVehicleLoad?:()=>void;
+   buoy?:FloatingBuoy;
    force:{x:number;y:number;z:number};torque:{x:number;y:number;z:number};still:number;clock:number;isStatic:boolean;staticRevision?:number;
    /** The matrix this host last wrote into the record: another one there was set by the runtime (a rope). */
    matrix?:ScmObject['matrix']}}>();
@@ -159,8 +162,9 @@ export class ScriptObjectViews{
     if(windows?.length)this.wakeCargo(object,windows);
     // The moving surface needs incoming motion even on breakable props.
     if(!object.isStatic&&object.usesCollision&&!object.carriedByRope&&!object.door&&ScriptObjectViews.moves(object)){
-     const body=this.views.get(object.handle)?.physical?.body;
+     const view=this.views.get(object.handle),body=view?.physical?.body;
      if(body?.isEnabled()&&body.isDynamic()){
+      if(view?.dyn?.buoy&&view.col&&!object.gravityDisabled)this.floatBuoy(object,body,view.col.bounds,seconds,view.dyn.buoy);
       if(object.hanging&&object.centreOfMass)applyHangingGravity(body,{x:0,y:object.centreOfMass.z,z:0},seconds);
       this.propMotions.set(object,{move:body.linvel(),turn:body.angvel()});
      }
@@ -236,7 +240,8 @@ export class ScriptObjectViews{
   for(let i=0;i<body.numColliders();i++)body.collider(i).setSolverGroups(applyGravity?POOL_BALL_FALLING_SOLVER_GROUPS:POOL_BALL_ROLLING_SOLVER_GROUPS);
   if(sleeping)body.sleep();
  }
- physicsOf?:(model:number|string)=>{turnMass?:number;elasticity:number;damping:number;airResistance?:number}|undefined;
+ waterLevel?:(x:number,y:number,z:number)=>number|undefined;
+ physicsOf?:(model:number|string)=>{percentSubmerged?:number;turnMass?:number;elasticity:number;damping:number;airResistance?:number}|undefined;
  /** A clip from a script's animation block, which PLAY_OBJECT_ANIM names. */
  animation?:(block:string,name:string)=>Promise<NativeAnimation|undefined>;
  /** Which script object each of the colliders belongs to. */
@@ -892,6 +897,28 @@ export class ScriptObjectViews{
   }
   if(state.binding&&state.time!==anim.time){state.binding.sample(anim.time);state.time=anim.time;}
  }
+ /** CObject::ProcessControl 0x539e7c–0x539f30. MI_BUOY keeps its
+  * touching-water flag between samples, even when a wave lifts it clear. */
+ private floatBuoy(o:ScmObject,b:RAPIER.RigidBody,bounds:ColModel['bounds'],seconds:number,
+  buoy:FloatingBuoy){
+  const level=this.waterLevel;
+  if(!level||!this.world)return;
+  const p=b.translation(),q=b.rotation(),pose=POSE.set(q.x,q.y,q.z,q.w);
+  const axis=(x:number,y:number,z:number):NativeVec=>{
+   const a=new Vector3(x,y,z).applyQuaternion(pose);
+   return [a.x,-a.z,a.y];
+  };
+  const sample=processNativeBuoyancy({position:[p.x,-p.z,p.y],right:axis(1,0,0),forward:axis(0,0,-1),up:axis(0,1,0),
+   boundsMin:[...bounds.min],boundsMax:[...bounds.max],modelId:buoy.modelId,heli:false,touchingWater:buoy.touching},
+   (x,y)=>level(x,y,p.y));
+  if(!sample)return;
+  buoy.touching=true;
+  // Scale to Rapier gravity so the OBJECT.DAT submerged fraction sets the waterline.
+  const v=b.linvel(),w=b.angvel(),lift=-this.world.gravity.y*seconds*100/buoy.percent*sample.immersion;
+  const delta=v.y>4*lift?0:lift,drag=.97**(50*seconds),turn=delta*o.mass/(o.turnMass??buoy.turnMass??o.mass);
+  b.setLinvel({x:v.x*drag,y:(v.y+delta)*drag,z:v.z*drag},true);
+  b.setAngvel({x:(w.x+sample.turnPoint[1]*turn)*drag,y:w.y*drag,z:(w.z+sample.turnPoint[0]*turn)*drag},true);
+ }
  /** Whether CPhysical moves the object: not static (SET_OBJECT_DYNAMIC), speed applied (not FREEZE_OBJECT_POSITION),
   * and neither hanging from nor held by anything, which place it themselves. */
  private static moves(object:ScmObject){return (!object.isStatic||!!object.door||!!object.poolBall)&&!object.doorLocked&&!object.dontApplySpeed&&!object.attachedTo&&!object.heldBy&&!object.broken;}
@@ -921,6 +948,10 @@ export class ScriptObjectViews{
   if(object.poolBall){body.setEnabledTranslations(true,object.poolBall.applyGravity||object.velocity.z!==0,true,true);body.enableCcd(true);}
   const v=object.velocity,w=object.turnSpeed;body.setLinvel({x:v.x*50,y:v.z*50,z:-v.y*50},true);body.setAngvel({x:w.x*50,y:w.z*50,z:-w.y*50},true);
   view.dyn={pos:{...object.position},vel:{...v},turn:{...w},heading:object.heading,rot:{...object.rotation},force:{x:0,y:0,z:0},torque:{x:0,y:0,z:0},still:0,clock:0,isStatic:object.isStatic,staticRevision:object.staticRevision};
+  const record=this.association(object.model);
+  if(record?.model.toLowerCase()==='bouy'&&info?.percentSubmerged){
+   view.dyn.buoy={modelId:record.id,percent:info.percentSubmerged,turnMass:info.turnMass,touching:false};
+  }
   if((object.door||object.poolBall)&&object.isStatic)body.sleep();
  }
  /** Back to a body the record places: the object keeps the pose it came to rest in. */

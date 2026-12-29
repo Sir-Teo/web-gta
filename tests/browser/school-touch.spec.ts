@@ -81,6 +81,25 @@ for(const school of [
  await expect(page.locator('.rhythm-up')).toBeHidden();
  const choice=page.locator('button[data-steering="stick"]');
  if(await choice.isVisible())await choice.tap();
+ if(school.id===119){
+  // BOAT's first dynamic gate used to fall to the bottom while the
+  // radar blips stayed up. Allow both markers time to settle.
+  expect(started).toBe(2);
+  const begin=await page.evaluate(()=>(window as any).__game.gameTimeMs());
+  await page.waitForFunction(start=>(window as any).__game.gameTimeMs()-start>3200,begin);
+  const immersion=await page.evaluate(()=>{
+   const g=(window as any).__game,r=g.missionForProfiling().runtime;
+   const {min,max}=g.scriptObjectViews().modelBounds('BOUY');
+   return [56,57].map(n=>{
+    const marker=r.game.objects.at(r.missionLocals.getInt32(n*4,true));
+    return -(marker.position.z+min.z)/(max.z-min.z);
+   });
+  });
+  for(const fraction of immersion){
+   expect(fraction).toBeGreaterThan(.1);
+   expect(fraction).toBeLessThan(.5);
+  }
+ }
  if(school.id===120){
   // Stop short in The 180. The school should offer a retry on the
   // results screen and start another timed attempt on Select.
