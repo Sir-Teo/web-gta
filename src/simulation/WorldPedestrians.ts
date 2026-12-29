@@ -5093,6 +5093,8 @@ export class WorldPedestrians {
     if(witness===source||witness.health<=0)continue;
     const b=witness.actor.player.position;
     if((a.x-b.x)**2+(a.y-b.y)**2+(a.z-b.z)**2>=100)continue;
+    // CEventSeenPanickedPed::AffectsPed (Android 0x4edb2c) does not require a response.
+    this.noteEvent(witness,EVENT.seenPanickedPed);
     const dm=this.scriptDecisionMaker?.(witness.decisionMaker)??this.catalog?.decisionMakers[witness.decisionMaker];
     const relationship=this.relationshipTo(witness,source),inVehicle=witness.view.inVehiclePose;
     const random=()=>this.damageRandom.next()/32768;
@@ -5101,7 +5103,6 @@ export class WorldPedestrians {
     }
     const task=makeDecision(dm,EVENT.seenPanickedPed,relationship,inVehicle,random);
     if(task===TASK.none)continue;
-    this.noteEvent(witness,EVENT.seenPanickedPed);
     if(!this.answering(witness)||!this.takesPriority(witness,EVENT.seenPanickedPed,source))continue;
     const target=this.currentEventPosition(witness.event),at=target?.();
     if(!target||!at)continue;
@@ -8182,9 +8183,12 @@ export class WorldPedestrians {
    // Its AffectsPed has no combat test: a ped fighting over a shot (35) or a hated sighting (26) still gets out of the
    // way, the kill task (the non-temporary response) resuming after the dodge.
    // The vehicle-collision scan raises the event once a 30 fps game frame, so its random response rolls that often.
-   if(this.frameDue&&!p.evade&&!p.carReact&&this.runOverVehicles.length){
+   if(this.frameDue&&this.runOverVehicles.length){
     for(const v of this.runOverVehicles){
      if(v.body===p.jumpVehicle?.body||v.body===p.ignoredVehicle?.body||!potentialGetRunOver({x:state.position.x,z:state.position.z,height:state.position.y},v))continue;
+     // A warning still reaches the script when the ped is already dodging or keeps a stronger task.
+     this.noteEvent(p,EVENT.potentialGetRunOver);
+     if(p.evade||p.carReact)break;
      const previous=this.currentResponse(p);
      if(!takesPriorityOverCurrentEvent(previous,EVENT.potentialGetRunOver))break;
      const r=vehiclePotentialCollisionResponse({ped:state.position,isCop:p.officer,createdByGame:!p.mission,vehicle:v,random01:this.damageRandom.next()/32768,randomInt1000:this.damageRandom.next()%1000,respondingToRunOver:false,randomRange:(a,b)=>a+this.damageRandom.next()%(b-a)});
@@ -8202,7 +8206,6 @@ export class WorldPedestrians {
       p.carReact={time:0,duration:0,face,turned:false,fromFarHorn:true};
      }else if(r.task==='flee'){p.flee=Math.max(p.flee,r.seconds);p.fleeFrom={...v.position};}
      if(r.task!=='none'){
-      this.noteEvent(p,EVENT.potentialGetRunOver);
       p.event={type:EVENT.potentialGetRunOver,stored:previous,hornFlee:r.task==='flee'?r.seconds:undefined};
       break;
      }

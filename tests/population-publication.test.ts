@@ -143,6 +143,21 @@ test('panic witnesses receive a deferred event only inside the 3D radius and do 
  expect(near.highestEvent).toBeUndefined();
 });
 
+test('a witness can record a panicked pedestrian without a configured reaction',()=>{
+ const {crowd}=population();
+ const ped=(x:number)=>({actor:{player:{position:{x,y:0,z:0}}},view:{inVehiclePose:false},mission:true,health:100,flee:0});
+ const runner={...ped(0),flee:2,event:{type:EVENT.damage,playerSource:true}};
+ const near=ped(9),edge=ped(10);
+ crowd.people=[runner,near,edge];
+ crowd.sim.player.position={x:-10,y:0,z:0};
+ crowd.relationshipTo=()=>3;
+ crowd.scriptDecisionMaker=()=>new Map();
+ crowd.pendingPanic.add(runner);crowd.deliverSeenPanickedPeds();
+ expect(near).toMatchObject({highestEvent:{type:EVENT.seenPanickedPed,priority:13},flee:0});
+ expect(near).not.toHaveProperty('event');
+ expect(edge).not.toHaveProperty('highestEvent');
+});
+
 test.each([TASK.duckForever,TASK.fleeEntity,TASK.smartFleeEntity])('panic task %s uses the witness’s own lower-priority live source',task=>{
  const {crowd}=population();
  const ped=(x:number)=>({actor:{player:{position:{x,y:0,z:0}}},view:{inVehiclePose:false},decisionMaker:2,health:100,flee:0});

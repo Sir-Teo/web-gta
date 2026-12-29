@@ -32,6 +32,22 @@ test('a three-second horn reaction suspends the fight and restores its original 
  expect(crowd.takesPriority(ped,EVENT.shotFired,shot.source)).toBe(false);
  expect(crowd.takesPriority(ped,EVENT.shotFired)).toBe(true);
 });
+test('a mission guard records a horn warning over a near miss even without a new response',()=>{
+ for(const fighting of [false,true]){
+  const {crowd,ped}=encounter();
+  ped.mission=true;ped.retaliate=fighting?5:0;
+  crowd.replaceResponse(ped,{type:EVENT.damage,weapon:22});
+  crowd.noteEvent(ped,EVENT.shotFiredWhizzedBy);
+  crowd.stepGetRunOver(ped,.1);
+  expect(ped).toMatchObject({highestEvent:{type:EVENT.potentialGetRunOver,priority:51}});
+  expect(crowd.isRespondingToEvent(ped,EVENT.damage)).toBe(fighting);
+  expect(crowd.isRespondingToEvent(ped,EVENT.potentialGetRunOver)).toBe(false);
+  crowd.clearMissionEvents();
+  ped.actor.player.position.z=-7;
+  crowd.stepGetRunOver(ped,.1);
+  expect(ped).toHaveProperty('highestEvent',undefined);
+ }
+});
 test('074F ignores a temporary horn reaction with no stored event',()=>{
  const {crowd,ped}=encounter();
  ped.retaliate=0;
