@@ -9,7 +9,7 @@ const shop=(page:Page)=>page.evaluate(()=>{const m=(window as any).__game.missio
 
 // CGarage::Update's bomb shop case (iOS): CJ parks a car in it with $1000; the door comes down, two seconds on it goes
 // up with the timed bomb fitted, $500 gone and GA_6 shown ("Park it, prime it ... and LEG IT!"); the car-gun button arms it (GA_12), and it blows the car up.
-test('the Los Santos bomb shop fits a timed bomb for $500, and the car-gun button sets it going',async({page})=>{
+for(const trigger of ['held Ctrl','short mouse click'])test('the Los Santos bomb shop fits a timed bomb for $500 and a '+trigger+' primes it',async({page},info)=>{
  test.setTimeout(420000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
@@ -42,11 +42,19 @@ test('the Los Santos bomb shop fits a timed bomb for $500, and the car-gun butto
  expect(fitted).toMatchObject({bomb:1,timer:0,byPlayer:true,wrecked:false});
  expect((await state(page)).money).toBe(500);
  await expect(page.locator('.help-box')).toContainText('prime it');
- await page.screenshot({path:'artifacts/bomb-shop-fitted.png'});
+ await expect(page.locator('.help-box')).toContainText('LEFT MOUSE');
+ await page.screenshot({path:trigger==='held Ctrl'?'artifacts/bomb-shop-fitted.png':info.outputPath('bomb-shop-fitted.png')});
  // Once the door is up (his controls back from half way) it waits for him to leave; the car-gun button arms the
  // bomb: GA_12 and 7 s on the timer.
  await expect.poll(async()=>(await shop(page)).doorState,{timeout:30000,intervals:[200]}).toBe(4);
- await page.keyboard.down('ControlLeft');await page.waitForTimeout(150);await page.keyboard.up('ControlLeft');
+ if(trigger==='held Ctrl'){
+  await page.keyboard.down('ControlLeft');await page.waitForTimeout(150);await page.keyboard.up('ControlLeft');
+ }else{
+  // A full click between physics steps still has to reach ActivateBomb.
+  await page.locator('canvas.world').evaluate(canvas=>{
+   for(const type of ['mousedown','mouseup'])canvas.dispatchEvent(new MouseEvent(type,{button:0,bubbles:true}));
+  });
+ }
  await expect.poll(async()=>(await landstalker(page))?.bomb,{timeout:10000}).toBe(4);
  const armed=(await landstalker(page))!;expect(armed.timer).toBeGreaterThan(0);expect(armed.timer).toBeLessThanOrEqual(7000);
  expect((await shop(page)).message).toBe('GA_12');

@@ -747,7 +747,7 @@ export class WorldCar extends DrivableVehicle {
   * ProcessCarOnFireAndExplode's ProcessDelayedExplosion counts the timer down to BlowUpCar. (FindPlayerVehicle is
   * also his car as a passenger; the passenger seat's pad does not reach the car here.) */
  private processBomb(seconds:number){
-  const carGun=this.occupied&&this.pad.carGun,justDown=carGun&&!this.carGunLast;this.carGunLast=carGun;
+  const carGun=this.occupied&&(this.pad.carGun||!!this.pad.carGunPressed),justDown=carGun&&!this.carGunLast;this.carGunLast=carGun;
   if(justDown&&activateBomb(this)){if(this.bombOnBoard===BOMB.timedActivated)this.bombDetonatedByPlayer=true;carBombEvents.armed?.();}
   const driver=this.occupied||!!this.autopilot&&!this.driverOut;
   if(driver&&!this.driverLastFrame&&bombDriverEntered(this))this.bombDetonatedByPlayer=this.bombInstalledByPlayer;
