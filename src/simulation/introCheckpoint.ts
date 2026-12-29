@@ -208,6 +208,9 @@ export function captureIntroCheckpoint(runtime:ScmRuntime,scriptedSave:boolean,n
  // The short format cannot represent Wang Cars progression or the
  // modification shop unlock. Keep those in the full campaign snapshot.
  if(g.getInt32(544*4,true)>0||g.getInt32(1499*4,true)===1)return;
+ // Missions 3–6 seed their arcade leaderboards on first use. Keep each
+ // switch with its score, level and initials arrays in the full save.
+ if([21416,21700,24636,25620].some(at=>at+4<=g.byteLength&&g.getInt32(at,true)===1))return;
  // Sweet's counter stops at nine. The two finale missions and the
  // Angel Pine contact have separate counters. Never roll a later save
  // back to the first Catalina contact.

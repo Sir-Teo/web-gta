@@ -1,3 +1,4 @@
+import {captureIntroCheckpoint} from '../src/simulation/introCheckpoint';
 import {readScmHeader} from '../src/assets/scm';
 import {ScmThread} from '../src/engine/ScmThread';
 import {BLIP_COORD,BLIP_CONTACT_POINT,BLIP_CAR,BLIP_CHAR,BLIP_OBJECT,BLIP_PICKUP,BLIP_SPOTLIGHT,BLIP_DISPLAY_BOTH} from '../src/engine/ScmRadar';
@@ -19,6 +20,45 @@ function setup(world?:Parameters<typeof ScmRuntime.load>[1]){
  main.name='MAIN';
  return {r,main,entry:header.entry,g:new DataView(r.scriptSpace.buffer)};
 }
+
+test.each([
+ [3,1448,2319,21416,21420,250000],[4,1638,2819,21700,21704,-10000],
+ [5,15794,17444,24636,8248,1000],[6,412,2062,25620,8568,1000],
+])('arcade mission %i keeps its high scores after an early manual save', (id,from,to,guard,top,initial)=>{
+ const a=setup(),{start,end}=readScmHeader(file).missions[id];
+ const code=file.slice(start,end),randomNames=id>=5;
+ let draws=0;
+ const run=(r:ScmRuntime,at:number,until:number)=>{
+  code.set([1,0,4,0],until);
+  const t=new ScmThread(code,at,0,new DataView(new ArrayBuffer(4096)),
+   {game:r.game,startScript(){},nextRandom:()=>draws++*1200},r.scriptSpace);
+  expect(t.run(0,1500)).toBe('waiting');
+  expect(t.ip).toBe(until+4);
+ };
+ for(const [offset,value] of [[260,3],[1792,2],[1808,3]])a.g.setInt32(offset,value,true);
+ for(const [stat,value] of [[147,6],[0,6],[224,17]])a.r.game.stats.set(stat,value);
+ expect(captureIntroCheckpoint(a.r,true)?.stage).toBe(5);
+ run(a.r,from,to);
+ expect(a.g.getInt32(guard,true)).toBe(1);
+ expect(a.g.getInt32(top,true)).toBe(initial);
+ expect(draws).toBe(randomNames?9:0);
+ if(id===5){
+  // SHTR inserts the winning score and level ahead of the stock first entry.
+  a.g.setInt32(22600,1700,true);a.g.setInt32(24628,13,true);
+  run(a.r,11097,11412);
+  expect(a.g.getInt32(top+4,true)).toBe(1000);
+ }else a.g.setInt32(top,initial+100,true);
+ expect(captureIntroCheckpoint(a.r,true)).toBeUndefined();
+ const b=setup();
+ restoreCampaign(b.r,JSON.parse(JSON.stringify(captureCampaign(a.r,600,true))),1100);
+ run(b.r,from,to);
+ expect(draws).toBe(randomNames?9:0);
+ expect(b.g.getInt32(top,true)).toBe(id===5?1700:initial+100);
+ if(id===5){
+  expect([22604,8288,8292].map(at=>b.g.getInt32(at,true))).toEqual([1700,13,10]);
+  expect(new TextDecoder().decode(b.r.scriptSpace.slice(8016,8022))).toBe('SHTR_C');
+ }
+});
 
 test('late progress round trips byte-exact globals, locals, MAIN slots and handles without external scripts',()=>{
  const {r,main,entry,g}=setup();
