@@ -15058,7 +15058,7 @@ async function boot() {
                  // Weapon skills (GetSkillStatIndex: pistol 22 to M4 31 on stats 69-78, the Tec-9 sharing machine pistol).
                  // Driving stat ownership waits until MAIN's initial zero write has completed.
                  law.native.stats=game.stats;
-                 game.stats.bind(137,{get:()=>cheats.timesCheated,set:v=>{cheats.timesCheated=v;}});
+                 progression.bindCheatHistory(game.stats,cheats);
                  for(let stat=69;stat<=78;stat++)game.stats.bind(stat,{get:()=>weapons.inventory.practice.get(stat-47)??0,set:v=>{weapons.inventory.practice.set(stat-47,v);}});}
                 // 0723 uses the object origin and always requests an immediate shatter on glass.
                 mission.runtime.game.objects.breakGlass=object=>{

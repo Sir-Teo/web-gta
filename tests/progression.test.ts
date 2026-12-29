@@ -1,6 +1,7 @@
 import {beforeAll,expect,test} from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {GARAGE_DOOR_OPEN,GARAGE_DOOR_CLOSING,GARAGE_DOOR_OPENING} from '../src/engine/ScmGarages';
+import {NativeCheats} from '../src/simulation/nativeCheats';
 import {Progression} from '../src/simulation/Progression';
 import {Simulation} from '../src/simulation/Simulation';
 import {WeaponInventory} from '../src/weapons/Inventory';
@@ -1235,5 +1236,39 @@ test('Firefighter keeps records through background saves without awarding firepr
   const earned=legacy.credit();legacy.finish();expect(legacy.credit()).toEqual(earned);
   raw=JSON.stringify({version:1,firefighterCompleted:1,firesExtinguished:-1,highestFirefighterLevel:13});
   expect(load().record()).toEqual([0,0,0,false]);
+ }finally{sim.dispose();}
+});
+
+test('a save keeps cheat history without restoring active codes or a partial input',()=>{
+ const sim=new Simulation();
+ try{
+  let raw='';
+  const storage={getItem:()=>raw||null,setItem:(_:string,v:string)=>{raw=v;}};
+  const progress=()=>new Progression(new WeaponInventory(),sim,storage);
+  const load=()=>{
+   const p=progress(),game=new ScmGameState(),cheats=new NativeCheats();
+   p.bindCheatHistory(game.stats,cheats);
+   return {p,game,cheats};
+  };
+  const a=load();
+  for(const key of 'AEZAKMIHESOYAMJUMP')a.cheats.add(key);
+  a.cheats.enable('neverWanted');
+  expect([a.game.stats.get(137),a.cheats.hasCheated]).toEqual([2,true]);
+  expect(a.p.save()).toBe(true);
+  expect(JSON.parse(raw).cheatHistory).toEqual({timesCheated:2,hasCheated:true});
+  expect(progress().save()).toBe(true); // before the script binding is installed
+  const b=load();
+  expect([b.game.stats.get(137),b.cheats.hasCheated]).toEqual([2,true]);
+  expect(b.cheats.isActive('neverWanted')).toBe(false);
+  for(const key of 'JET')expect(b.cheats.add(key)).toBeUndefined();
+  b.cheats.reset();
+  expect(b.p.save()).toBe(true);
+  const c=load();
+  expect([c.game.stats.get(137),c.cheats.hasCheated]).toEqual([2,false]);
+  for(const history of [undefined,{timesCheated:-1,hasCheated:true},{timesCheated:1,hasCheated:1}]){
+   raw=JSON.stringify({version:1,cheatHistory:history});
+   const d=load();
+   expect([d.game.stats.get(137),d.cheats.hasCheated]).toEqual([0,false]);
+  }
  }finally{sim.dispose();}
 });

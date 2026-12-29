@@ -1,4 +1,5 @@
 import {captureSideJobCheckpoint,readSideJobCheckpoint,restoreSideJobCheckpoint,type SideJobCheckpoint} from './sideJobCheckpoint';
+import type {NativeCheats} from './nativeCheats';
 import {captureGymCheckpoint,readGymCheckpoint,restoreGymCheckpoint,type GymCheckpoint} from './gymCheckpoint';
 import {readSavedCalendar,type SavedCalendar} from '../engine/ScmClock';
 import {STAT_DAYS_PASSED_IN_GAME,STAT_NUMBER_OF_HOSPITAL_VISITS,STAT_TIMES_BUSTED} from './nativeGameLogic';
@@ -193,6 +194,7 @@ export class Progression {
  private visits={arrests:0,days:0,hospital:0,safehouse:0};
  private killStats={people:0,pending:0,career:0};
  private killsByPedType=new Int32Array(32);
+ private cheatHistory?:Pick<NativeCheats,'timesCheated'|'hasCheated'>;
  private radioListenTimes?:number[];
  /** CStats::Save/Load (PC 0x5D3B40/0x5D3BF0) store fat/stamina/muscle/raw max health (21–24) as floats and lungs (225) as int.
   * This browser-save subset keeps their current values; native training counters are not serialized. */
@@ -320,6 +322,9 @@ export class Progression {
    const byType=kills?.byType;
    if(Array.isArray(byType)&&byType.length===this.killsByPedType.length&&byType.every(int32))this.killsByPedType.set(byType);
    // CStats::Load (Android 0x56d95c) reads fourteen 32-bit station timers.
+   const history=data.cheatHistory;
+   if(int32(history?.timesCheated)&&history.timesCheated>=0&&typeof history.hasCheated==='boolean')
+    this.cheatHistory={timesCheated:history.timesCheated,hasCheated:history.hasCheated};
    const radio=data.radioListenTimes;
    if(Array.isArray(radio)&&radio.length===14&&radio.every((ms:unknown)=>int32(ms)&&ms>=0))this.radioListenTimes=radio;
    const training=data.trainingStats,lung=training?.lungCapacity;
@@ -409,6 +414,16 @@ export class Progression {
   if(this.vigilanteCompleted)globals.setInt32(VIGILANTE_COMPLETED,1,true);
   game.stats.bind(STAT_CRIMINALS_KILLED_ON_VIGILANTE_MISSION,{get:()=>this.vigilanteKills,set:value=>{this.vigilanteKills=value;}});
   game.stats.bind(STAT_HIGHEST_VIGILANTE_MISSION_LEVEL,{get:()=>this.highestVigilanteLevel,set:value=>{this.highestVigilanteLevel=value;}});
+ }
+ /** Android saves stat 137 separately from m_bHasPlayerCheated.
+  * ResetCheats clears the flag while preserving the lifetime count. */
+ bindCheatHistory(stats:ScmStats,cheats:NativeCheats){
+  if(this.cheatHistory){
+   cheats.timesCheated=this.cheatHistory.timesCheated;
+   cheats.hasCheated=this.cheatHistory.hasCheated;
+  }
+  this.cheatHistory=cheats;
+  stats.bind(137,{get:()=>cheats.timesCheated,set:v=>{cheats.timesCheated=v;}});
  }
  /** CStats::Save persists recovery history alongside kill totals and counts by pedestrian type. */
  bindHistoryStats(stats:ScmStats){
@@ -599,6 +614,8 @@ export class Progression {
     ownedProperties:this.ownedProperties.size?[...this.ownedProperties]:undefined,
     propertyOffers:this.propertyOffers.size?[...this.propertyOffers]:undefined,
     assetRevenue:this.savedAssetRevenue(),
+    cheatHistory:this.cheatHistory&&(this.cheatHistory.hasCheated||this.cheatHistory.timesCheated)?
+     {timesCheated:this.cheatHistory.timesCheated,hasCheated:this.cheatHistory.hasCheated}:undefined,
     radioListenTimes:this.radioListenTimes?.some(Boolean)?this.radioListenTimes:undefined,
     scriptAssetRevenue:this.savedScriptAssetRevenue(),
     stuntJumpsFound:[...this.stuntJumpsFound],stuntJumpsDone:[...this.stuntJumpsDone],savedLocation:checkpoint?.location??this.savedLocation,
