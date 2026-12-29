@@ -1307,7 +1307,7 @@ export class WorldPedestrians {
   * orders alone, including the sequences that position the two sides. */
  private scanMissionEnemies(p:Pedestrian,dt:number){
   const busy=this.hasScriptTask(p),fighting=p.retaliate>0;
-  if(p.follow||p.flee>0||!allowsScriptThreatScan(p.threatScanner,false,busy))return;
+  if(p.follow||p.flee>0||p.onFire>0||!allowsScriptThreatScan(p.threatScanner,false,busy))return;
   // A guard on a scripted route can alert nearby friends without abandoning that route.
   if((busy||fighting)&&!p.ranges?.informFriendLimit)return;
   if(fighting&&p.event?.type!==EVENT.acquaintancePedHate&&p.event?.type!==EVENT.acquaintancePedDislike)return;
@@ -1441,6 +1441,8 @@ export class WorldPedestrians {
     this.receiveGunAim(p,this.sim.player.position,true);
     continue;
    }
+   // CEventAcquaintancePed::AffectsPed (Android 0x4ea1fc) checks the recipient's fire at delivery.
+   if(p.onFire>0)continue;
    this.noteEvent(p,alert.type);
    if(p.follow||p.retaliate>0||p.flee>0||this.hasScriptTask(p))continue;
    const dm=this.threatDecisionMaker(p,'alert')??this.catalog?.decisionMakers?.[p.decisionMaker];

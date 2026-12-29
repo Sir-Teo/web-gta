@@ -10,7 +10,7 @@ function scene(){
   const acquaintance=new NativeAcquaintance();
   acquaintance.set(ACQUAINTANCE_RESPECT,1<<25);
   acquaintance.set(ACQUAINTANCE_HATE,1<<24);
-  return {actor:{player:{position:{x,y:0,z:0},heading:0}},health:100,mission:true,scriptPedType:type,
+  return {actor:{player:{position:{x,y:0,z:0},heading:0}},health:100,onFire:0,mission:true,scriptPedType:type,
    acquaintance,ranges:{informFriends:8,informFriendLimit:6},retaliate:0,down:0,flee:0,pedScanner:{entities:[] as unknown[]}};
  };
  const enemy=guard(-2,24),sender=guard(0),friends=Array.from({length:10},(_,i)=>guard(1+i*.5));
@@ -38,6 +38,29 @@ test('a threat reaches only the first six respected friends after the delay and 
  }
  deliver(2200);
  expect(friends.slice(6).every(p=>!p.retaliate)).toBe(true);
+});
+
+test('a burning observer cannot raise an acquaintance alert, but a burning enemy is still visible',()=>{
+ const {sender,enemy,friends,scan,deliver}=scene();
+ sender.onFire=2;scan();deliver(1600);
+ expect(sender.retaliate).toBe(0);
+ expect(sender).not.toHaveProperty('highestEvent');
+ expect(friends.every(p=>!p.retaliate)).toBe(true);
+ sender.onFire=0;enemy.onFire=2;scan();deliver(2200);
+ expect(sender.retaliate).toBeGreaterThan(0);
+ expect(friends[0].retaliate).toBeGreaterThan(0);
+});
+
+test('a copied acquaintance alert checks the recipient for fire at delivery',()=>{
+ const {friends,scan,deliver}=scene();
+ friends[1].onFire=2;
+ scan();
+ friends[0].onFire=2;friends[1].onFire=0;
+ deliver(1800);
+ expect(friends[0]).not.toHaveProperty('highestEvent');
+ expect(friends[0].retaliate).toBe(0);
+ expect(friends[1]).toMatchObject({highestEvent:{type:EVENT.acquaintancePedHate}});
+ expect(friends[1].retaliate).toBeGreaterThan(0);
 });
 
 test('alerts use the full 3D radius and respect mask and keep a copied source after the sender leaves',()=>{
