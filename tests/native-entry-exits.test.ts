@@ -394,3 +394,31 @@ test('a default travel destination is not a visit to the street entrance',()=>{
  const travel=enex.update({position:entryExitPosition(fromShop[0].link!),canStartMission:true},12);
  expect(travel?.spawn).toBe(fromShop[0]);
 });
+
+test('leaving the Johnson House wardrobe restores the house stack and street map offset',()=>{
+ const rows=worldRows(),enex=new EntryExitManager(rows,()=>.9);
+ enex.switchAccess('CARLS',true);enex.switchAccess('CHANGER',true);
+ const home=enex.pool.find(e=>e.name==='CARLS'&&e.area===0)!;
+ const wardrobe=enex.pool.find(e=>e.name==='CHANGER'&&e.area===3&&e.link?.area===14)!;
+ const cross=(manager:EntryExitManager,index:number)=>{
+  const door=manager.pool[index];
+  expect(manager.update({position:entryExitPosition(door),canStartMission:true},12)?.enex).toBe(door);
+  manager.finishStep(false);expect(manager.finishStep(false)).toBe('teleport');manager.arrived();
+  for(let i=0;i<2;i++)manager.update({position:[0,0,0],canStartMission:true},12);
+ };
+ cross(enex,home.index);
+ const house=enex.mapOffset();
+ cross(enex,wardrobe.index);
+ expect(enex.stack.map(e=>e.name)).toEqual(['CARLS','CHANGER']);
+ const restored=new EntryExitManager(rows,()=>.9);
+ restored.prepareRestore(enex.checkpoint())();
+ restored.restoreStack(enex.stack.map(e=>e.index),enex.saveStackLinks());
+ for(const manager of [enex,restored]){
+  cross(manager,wardrobe.link!.index);
+  expect(manager.stack.map(e=>e.name)).toEqual(['CARLS']);
+  expect(manager.enteredBy?.name).toBe('CHANGER');
+  expect(manager.mapOffset()).toEqual(house);
+  cross(manager,home.link!.index);
+  expect(manager.stack).toEqual([]);expect(manager.enteredBy).toBeUndefined();
+ }
+});

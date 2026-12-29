@@ -339,7 +339,10 @@ export class EntryExitManager {
   let offset={x:0,y:0,z:0};
   for(let i=this.stack.length-1;i>=0;i--){
    const inside=this.stack[i];
-   const source=i===this.stack.length-1&&this.enteredBy?this.enteredBy:inside.link??inside;
+   const entered=i===this.stack.length-1?this.enteredBy:undefined;
+   // After backing out of a nested room the ped remembers that last door,
+   // while the stack again describes the parent room.
+   const source=entered&&(entered.link??entered)===inside?entered:inside.link??inside;
    offset=this.throughDoor(source,offset);
   }
   return offset;
@@ -397,9 +400,11 @@ export class EntryExitManager {
  }
  /** CEntryExitManager::AddEntryExitToStack (0x43E410). */
  private push(e:EntryExit){
-  const top=e.link??e;
-  if(this.stack.length&&this.stack[this.stack.length-1]===top)this.stack.pop();
-  else if(top.area!==0)this.stack.push(top);
+  // Android 0x3e9f28 compares the destination to the previous source, then
+  // stores the source. Here the stack stores destinations for checkpoints.
+  const destination=e.link??e,previous=this.stack.at(-1);
+  if(previous&&(previous.link??previous)===destination)this.stack.pop();
+  else if(destination.area!==0)this.stack.push(destination);
   else this.stack.length=0;
  }
 }
