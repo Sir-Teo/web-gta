@@ -8,6 +8,17 @@ import {requireAsset} from '../assets/binary';
 
 export const RANDOM_SAMPLE_MAX=32767;
 
+/** SCM 0209 on Android (0x418f44) scales by the entire width and
+ * truncates before adding the lower bound. Feed the same fraction from
+ * one 15-bit CRT draw as a 16-bit mobile roll with its low bit clear.
+ * Using the PC interpolation here makes the last PIMP customer almost
+ * unreachable once all the other locations in a district are used. */
+export function scriptRandomIntInRange(sample:number,minimum:number,maximum:number){
+ requireAsset(Number.isInteger(sample)&&sample>=0&&sample<=RANDOM_SAMPLE_MAX,'Invalid native random sample.');
+ const span=Math.fround((maximum-minimum)|0);
+ return (minimum+Math.trunc(Math.fround(span*(sample/32768))))|0;
+}
+
 /** The iOS range selector truncates the low 16 random bits scaled by the full, exclusive range width. */
 export function iosRandomIntInRange(random:()=>number,minimum:number,maximum:number){
  const roll=Math.min(65535,Math.max(0,Math.trunc(random()*65536)));

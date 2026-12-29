@@ -40,3 +40,28 @@ test('the MUSIC3 random float command interpolates from its first operand to its
  expect(thread.locals.getFloat32(8,true)).toBe(Math.fround(second));
  expect(samples).toEqual([]);
 });
+
+test('0209 gives each of the four PIMP customers a quarter of the shared stream',()=>{
+ const bytes=new Uint8Array(300);
+ bytes.set([...op(521,int(4),int(8),local(0)),...op(1,int(0))],128);
+ let sample=0;
+ const thread=new ScmThread(bytes,128,0,undefined,{nextRandom:()=>sample,startScript(){}});
+ const totals=[0,0,0,0];
+ for(;sample<32768;sample++){
+  thread.ip=128;
+  thread.run(0,2);
+  totals[thread.locals.getInt32(0,true)-4]++;
+ }
+ expect(totals).toEqual([8192,8192,8192,8192]);
+});
+
+test('0209 truncates the scaled span before adding the signed lower bound',()=>{
+ const bytes=new Uint8Array(300);
+ bytes.set([...op(521,int(-4),int(0),local(0)),...op(521,int(0),int(2),local(1)),...op(0x4e)],128);
+ const samples=[8191,16384],runtime=new ScmRuntime(bytes,undefined,{next:()=>samples.shift()!});
+ const thread=runtime.start(128).thread;
+ runtime.process(0,20);
+ expect(thread.locals.getInt32(0,true)).toBe(-4);
+ expect(thread.locals.getInt32(4,true)).toBe(1);
+ expect(samples).toEqual([]);
+});

@@ -5,7 +5,7 @@ import {createScmDecodeBuffer,decodeScmInstructionInto,type ScmInstruction,type 
 import {requireAsset} from '../assets/binary';
 import {ScmStrings} from './ScmStrings';
 import {NATIVE_NOP_OPCODES} from './ScmNativeNops';
-import {RANDOM_SAMPLE_MAX,randomFloatInRange,randomIntInRange} from './nativeRandomRange';
+import {RANDOM_SAMPLE_MAX,randomFloatInRange,scriptRandomIntInRange} from './nativeRandomRange';
 import {SCM_GAME_COMMANDS} from './ScmGameCommands';
 import {SCM_COMMAND_OUTPUTS,SCM_CONDITION_COMMANDS} from './scmCommandSignatures';
 import type {ScmGameState} from './ScmGameState';
@@ -1465,10 +1465,9 @@ export class ScmThread {
     const destination=p[op===153?0:2];this.variable(destination);
     const kind:NumericKind=op===520?'float':'int';
     const sample=this.host.nextRandom();
-    // GENERATE_RANDOM_INT stores the raw sample; the range commands share
-    // the CGeneral interpolation with the rest of the engine.
+    // GENERATE_RANDOM_INT stores the raw sample. Only 0209 uses the mobile integer scaling.
     const value=op===153?sample
-     :kind==='int'?randomIntInRange(sample,this.read(p[0],'int'),this.read(p[1],'int'))
+     :kind==='int'?scriptRandomIntInRange(sample,this.read(p[0],'int'),this.read(p[1],'int'))
      :randomFloatInRange(sample,this.read(p[0],'float'),this.read(p[1],'float'));
     if(op===153)requireAsset(Number.isInteger(sample)&&sample>=0&&sample<=RANDOM_SAMPLE_MAX,'Invalid native random sample.');
     this.write(destination,value,kind);
