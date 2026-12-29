@@ -21,6 +21,8 @@ for(const police of [false,true])test(police?'the first arrest after the BMX res
    const g=(window as any).__game,r=g.missionForProfiling().runtime;
    return !g.bikeMount().active&&!r.playerOnAMission()&&!r.game.alreadyRunningAMissionScript;
   });
+  // The BMX is still rolling when the mission releases control. Wait until the rider can step off.
+  await page.waitForFunction(()=>(window as any).__game.fleet().occupiedBike?.canStepOut());
   await tap('Exit');
   await page.waitForFunction(()=>{
    const g=(window as any).__game;
