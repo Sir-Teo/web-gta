@@ -24,7 +24,9 @@ const savedOffsets=[...flags,...counters,RANGE_SIZE,MTB_COURSE];
 // GYMTREAD/GYMBIKE add distance and whole seconds at dismount. The
 // two strength machines compare each completed lift against its own best.
 const gymRecords=[28,29,44,45,46,47];
-const records=[...gymRecords,40,41,191,194,36,171,210,161,162,149,150,154,49,222,178,179,211,198,174,...stadiumRecords.map(([,id])=>id)];
+// BAR +113 selects the initial tier from the latest score written by DANCE.
+const LAST_DANCE=156;
+const records=[...gymRecords,LAST_DANCE,40,41,191,194,36,171,210,161,162,149,150,154,49,222,178,179,211,198,174,...stadiumRecords.map(([,id])=>id)];
 export interface SideJobCheckpoint {globals:Record<number,number>;stats:Record<number,number>}
 const positiveInt=(n:number)=>Number.isInteger(n)&&n>0&&n<=0x7fffffff;
 

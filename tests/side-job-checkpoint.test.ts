@@ -403,12 +403,16 @@ test('the Chiliad challenge keeps all three finish timers, the next course and o
  }finally{f.sim.dispose();}
 });
 
+async function streams(){
+ const file=new Blob([new Uint8Array(readFileSync('public/play/world/files/scripts/script.img'))]);
+ const index=await readImgIndex(file);
+ return async(name:string)=>readImgEntry(file,index.find(e=>e.name.toLowerCase()===name+'.scm')!);
+}
+
 test('lighter workouts cannot replace a personal best after a compact save',async()=>{
  const f=fixture();
  try{
-  const file=new Blob([new Uint8Array(readFileSync('public/play/world/files/scripts/script.img'))]);
-  const index=await readImgIndex(file);
-  const stream=async(name:string)=>readImgEntry(file,index.find(e=>e.name.toLowerCase()===name+'.scm')!);
+  const stream=await streams();
   const bench=await stream('gymbench'),dumb=await stream('gymdumb');
   const bike=await stream('gymbike'),tread=await stream('gymtread');
   const workout=(v:ReturnType<typeof f.load>,lighter:boolean)=>{
@@ -441,5 +445,30 @@ test('lighter workouts cannot replace a personal best after a compact save',asyn
   f.edit({sideJobs:{stats:{46:321,47:115}}});
   const bad=f.load();
   expect([bad.stats.get(46),bad.stats.get(47)]).toEqual([0,0]);
+ }finally{f.sim.dispose();}
+});
+
+test('BAR sees the most recent dance score after a compact save without replaying an active round',async()=>{
+ const f=fixture();
+ try{
+  const stream=await streams(),dance=await stream('dance'),bar=await stream('bar_ambience');
+  const finish=(v:ReturnType<typeof f.load>,score:number)=>{
+   v.globals.setInt32(21184,score,true);
+   const t=new ScmThread(dance,16915,0,undefined,{game:v.r.game,startScript(){}},v.r.scriptSpace);
+   expect(()=>t.run(0,4)).toThrow(/watchdog/);
+   expect(v.p.save()).toBe(true);
+  };
+  const tier=(v:ReturnType<typeof f.load>)=>{
+   const t=new ScmThread(bar,113,0,undefined,{game:v.r.game,startScript(){}},v.r.scriptSpace);
+   expect(()=>t.run(0,5)).toThrow(/watchdog/);
+   return [t.locals.getInt32(0,true),t.locals.getInt32(15*4,true),v.at(21184)];
+  };
+  finish(f.load(),7500);
+  const b=f.load();expect(tier(b)).toEqual([7500,3,0]);
+  const story=captureCampaign(b.r,600,true)!;
+  finish(b,7499);
+  const c=f.load();expect(tier(c)).toEqual([7499,0,0]);
+  restoreCampaign(c.r,JSON.parse(JSON.stringify(story)),1100);
+  expect(tier(c)).toEqual([7500,3,0]);
  }finally{f.sim.dispose();}
 });
