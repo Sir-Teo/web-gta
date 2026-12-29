@@ -88,6 +88,29 @@ test('Android lock uses target range at the seat, class 9 and the arm-aim descen
  }finally{weapons.dispose();sim.dispose();}
 });
 
+test('touch aim follows the rider when seats change and does not transfer to a replacement driver',()=>{
+ const sim=new Simulation(),weapons=new WeaponSystem(sim,()=>undefined,()=>undefined);
+ sim.placePlayerFeet(0,0,0);
+ const origin={x:0,y:1,z:0},ray={origin,direction:{x:0,y:0,z:-1}};
+ const car:SeatedVehicle={car:{body:{handle:99,translation:()=>({x:0,y:1,z:-10}),rotation:()=>({x:0,y:0,z:0,w:1})}}};
+ const original={},replacement={};
+ const driver:SeatedTarget<SeatedVehicle>={car,seat:0,kind:'script',rider:original,local:{x:1,y:0,z:0},pedSlot:5};
+ const passenger={...driver,rider:{},seat:1,local:{x:0,y:0,z:0},targetPriority:true,pedSlot:6};
+ const scan=()=>weapons.automaticAimTargets({targetRange:30,flags:0});
+ try{
+  weapons.seatedPeds=()=>[{...driver},{...passenger}];
+  const held=scan().find(c=>c.pedSlot===5)!.handle;
+  expect(pickAimTarget(scan(),ray,origin,30,held)?.pedSlot).toBe(5);
+  // Delete and re-create a driver before the next scan, even reusing the pool slot.
+  driver.rider=replacement;
+  expect(pickAimTarget(scan(),ray,origin,30,held)?.pedSlot).toBe(6);
+  expect(scan().find(c=>c.pedSlot===5)!.handle).not.toBe(held);
+  // The same actor changing seats keeps a registered CPed reference.
+  driver.rider=original;driver.seat=2;
+  expect(pickAimTarget(scan(),ray,origin,30,held)?.pedSlot).toBe(5);
+ }finally{weapons.dispose();sim.dispose();}
+});
+
 test('a marked seat takes priority over a centred passenger without stealing an active lock or seeing through cover',()=>{
  const sim=new Simulation(),weapons=new WeaponSystem(sim,()=>undefined,()=>undefined);
  sim.placePlayerFeet(0,0,0);

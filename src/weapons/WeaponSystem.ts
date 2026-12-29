@@ -382,6 +382,17 @@ export class WeaponSystem {
   let seats=this.aimSeatKeys.get(target.car);if(!seats){seats=new Map();this.aimSeatKeys.set(target.car,seats);}
   let key=seats.get(slot);if(key===undefined){key=this.nextAimSeatKey--;seats.set(slot,key);}return key;
  }
+ // SetWeaponLockOnTarget (0x591ba8–b8) registers the pedestrian.
+ // Its deletion clears the reference (0x4b3c04), even if another actor
+ // occupies that seat immediately. Bullet tracing still uses seatKey.
+ private aimRiderKeys=new WeakMap<object,number>();
+ private riderLockKey(target:BulletRiderTarget){
+  const rider=target.rider;
+  if(!rider||typeof rider!=='object')return this.seatKey(target);
+  let key=this.aimRiderKeys.get(rider);
+  if(key===undefined){key=this.nextAimSeatKey--;this.aimRiderKeys.set(rider,key);}
+  return key;
+ }
  appendObjectTargets?:(targets:AimCandidate[])=>void;
  /** The touch camera supplies the active weapon. Android's PedCanBeTargettedVehicleWise
   * (0x5b8fe0) always succeeds. Without it, retain the PC flag query for the same seats. */
@@ -391,7 +402,7 @@ export class WeaponSystem {
    if(t.neverTargeted||t.car.occupied||t.car.disposed||t.car.wrecked||t.seat===0&&t.car.driverDead)continue;
    if(touchWeapon?t.hidden:!pedCanBeTargettedVehicleWise(true,{bike:t.bike,pedTargetable:t.car.pedTargetable}))continue;
    // TargetWeaponRangeMultiplier triples reach for occupants except class 9.
-   targets.push({handle:this.seatKey(t),position:{...seatedHeadPoint(t)},crew:t.crew,vehicleBody:t.car.car.body.handle,
+   targets.push({handle:this.riderLockKey(t),position:{...seatedHeadPoint(t)},crew:t.crew,vehicleBody:t.car.car.body.handle,
     seated:true,pedSlot:t.pedSlot,inTrain:t.car.train,origin:seatWorldPoint(t.car,t.local),neck:t.neck,rangeMultiplier:t.bike?1:3,targetPriority:touchWeapon&&t.targetPriority});
   }
   // Attached characters remain pedestrians. Their support changes the range
@@ -400,7 +411,7 @@ export class WeaponSystem {
    if(t.crew||t.neverTargeted||t.hidden||t.car.disposed||t.car.wrecked)continue;
    const origin=t.aimOrigin??t.hitOrigin?.();
    if(!origin)continue;
-   targets.push({handle:this.seatKey(t),position:t.hitBounds()?.center??origin,origin,neck:t.neck,
+   targets.push({handle:this.riderLockKey(t),position:t.hitBounds()?.center??origin,origin,neck:t.neck,
     vehicleBody:t.car.car.body.handle,attached:true,pedSlot:t.pedSlot,rangeMultiplier:t.attachedToBike?1:3,
     mission:true,pedType:nativePedType(t.pedType),targetPriority:t.targetPriority});
   }
