@@ -1,5 +1,6 @@
 import {describe,expect,test} from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
+import {Simulation} from '../src/simulation/Simulation';
 import {rapierClimbWorld} from '../src/simulation/climbProbe';
 import {CLIMB,CLIMB_OFFSETS,NativeClimbTask,climbOffset3D,initialClimbHeight,scanToGrab,testForClimb,type ClimbClip,type ClimbEntity,type ClimbWorld,type V3} from '../src/ped/nativeClimb';
 
@@ -90,6 +91,69 @@ function run(world:ClimbWorld<Box>,task:NativeClimbTask<Box>,state:{position:V3;
  return {clips,t,ped:moved,speech};
 }
 describe('CTaskSimpleClimb::ProcessPed',()=>{
+ test('CJ loses the highest two rows of holds in stages, with a swimming exception',async()=>{
+  await RAPIER.init();
+  const sim=new Simulation(),controls={x:0,y:0,cameraYaw:0,sprint:false,jump:true,handbrake:false};
+  try{
+   sim.climbDurations=DURATIONS;
+   const canReach=(fat:number,height:number,launch=true,swimming=false)=>{
+    sim.playerBuild=()=>({fat,muscle:50});
+    sim.player.position={x:0,y:0,z:0};sim.player.heading=Math.PI;sim.player.swimming=swimming;
+    sim.climbWorld=boxWorld([box({x:-3,y:.6,z:0},{x:3,y:1.6,z:height})]);
+    const probe=sim.testClimb(launch);
+    const started=sim['startClimb'](launch,1/60,controls);
+    expect(started).toBe(!!probe&&probe!=='invalid');
+    if(height===2)expect(sim.climb?.anim).toMatchObject({clip:'CLIMB_Stand',speed:1});
+    sim.cancelClimb();
+    return started;
+   };
+   // First contact on sphere 5 at 3.3 m, sphere 6 at 2.8 m.
+   expect(canReach(400,3.3)).toBe(true);
+   expect(canReach(401,3.3)).toBe(false);
+   expect(canReach(800,2.8)).toBe(true);
+   expect(canReach(801,2.8)).toBe(false);
+   expect(canReach(400,2.8,false)).toBe(true);
+   expect(canReach(401,2.8,false)).toBe(false);
+   expect(canReach(1000,3.3,true,true)).toBe(true);
+   expect(canReach(1000,2)).toBe(true);
+   // A jump starts with an ordinary reach. Changes while hanging
+   // affect the next clip, even though the existing hold stays valid.
+   let fat=0;
+   sim.playerBuild=()=>({fat,muscle:50});
+   sim.climbWorld=boxWorld([box({x:-3,y:.6,z:0},{x:3,y:1.6,z:3.3})]);
+   sim.player.grounded=true;
+   sim.step(1/60,controls);
+   expect(sim.climb?.anim?.clip).toBe('CLIMB_jump');
+   fat=1000;
+   for(let i=0;i<75&&sim.climb?.anim?.clip!=='CLIMB_Pull';i++)sim.step(1/60,{...controls,jump:false,jumpHeld:true});
+   expect(sim.climb?.anim).toMatchObject({clip:'CLIMB_Pull',speed:Math.fround(.7)});
+  }finally{sim.dispose();}
+ });
+ test('a player samples body stats for each playing pull, stand or vault, leaving other clips and NPCs alone',()=>{
+  const world=boxWorld([box({x:-3,y:.6,z:0},{x:3,y:1.6,z:3})]);
+  const found=testForClimb(world,ped,true);if(!found||found==='invalid')throw new Error('no hold');
+  const task=new NativeClimbTask(found.entity,found.hold,CLIMB.GRAB,false,DURATIONS);
+  let build={fat:1000,muscle:50},reads=0;
+  task.playerBuild=()=>{reads++;return build;};
+  const seen=new Map<ClimbClip,number>();
+  run(world,task,ped,()=>{
+   const anim=task.anim;
+   if(anim&&!seen.has(anim.clip)){
+    seen.set(anim.clip,anim.speed);
+    if(anim.clip==='CLIMB_Pull')build={fat:200,muscle:1000};
+   }
+   return true;
+  },5);
+  expect(task.finished).toBe(true);
+  expect(reads).toBe(2);
+  expect([...seen]).toEqual([['CLIMB_jump',1],['CLIMB_Pull',Math.fround(.7)],['CLIMB_Stand',Math.fround(1.2)],['CLIMB_Stand_finish',1]]);
+  for(const isPlayer of [false,true]){
+   const vault=new NativeClimbTask(found.entity,found.hold,CLIMB.VAULT,false,DURATIONS);
+   vault.playerBuild=()=>({fat:600,muscle:525});
+   vault.process({...ped,isPlayer,moveSpeed:{x:0,y:0,z:0}},undefined,world,1);
+   expect(vault.anim?.speed).toBeCloseTo(isPlayer?.9:1,6);
+  }
+ });
  test('a turning boat carries the offset climb target in addition to the capped correction',async()=>{
   await RAPIER.init();
   const physics=new RAPIER.World({x:0,y:0,z:0});

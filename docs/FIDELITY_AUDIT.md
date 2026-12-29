@@ -3564,10 +3564,11 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
     and their root offsets match the hold offsets above.
   - `GetCameraTargetPos` moves the camera's follow point with the body
     during CLIMB_Pull, CLIMB_Stand and CLIMB_jump_B.
+  - Android 2.11.311 reads player fat for climb reach unless swimming
+    (0x67ffe0). The launch loses one row of holds above 400 and another
+    above 800. In midair the first row is always out of reach. The playing
+    pull, stand and vault clips sample fat and muscle as they start (0x67e704).
 - Known differences:
-  - `CStats::GetFatAndMuscleModifier` is a retail stub. The browser uses the
-    values for an unmodified body: 0 for STAT_MOD_0 (no reach restriction)
-    and 1 for STAT_MOD_1 (climb clip speed).
   - The quarter-of-the-gap ease is per frame. The browser steps at 60 Hz
     and applies it at the PC frame limiter's 30 fps rate.
   - Entities come from a physics query rather than the sector lists, so

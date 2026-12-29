@@ -580,7 +580,7 @@ import {firstPersonMode,scopeCanDuck,usesTargetingButton} from './weapons/native
 import {areaAimElevation} from './weapons/nativeAreaAim';
 import {loadHudSprites,spriteUrls} from './ui/nativeHudSprites';
 import {PLAYER_IDLE_CLIPS,PlayerIdles,loadPlayerIdles} from './assets/playerIdles';
-import {CLIMB_CLIPS,testForClimb} from './ped/nativeClimb';
+import {CLIMB_CLIPS} from './ped/nativeClimb';
 import {SpeechFaces} from './ped/speechFaces';
 import {worldZoneAt} from './assets/worldZones';
 import {zoneText} from './ui/nativeZoneText';
@@ -2269,6 +2269,7 @@ async function boot() {
    const stats=mission?.runtime.game.stats;
    return stats?{fat:stats.get(21),muscle:stats.get(23)}:undefined;
   };
+  sim.playerBuild=playerBuild;
   const rebuildPlayerIfNeeded=()=>{
    const game=mission?.runtime.game;if(!game)return;
    const fat=game.stats.get(21),muscle=game.stats.get(23);
@@ -7195,7 +7196,7 @@ async function boot() {
     /** Turn CJ to a renderer-frame heading (0 faces +z), with the camera behind him. */
     turnPlayer:(heading:number)=>{sim.player.heading=heading;render.yaw=heading+Math.PI;return true;},
     /** CTaskSimpleClimb::TestForClimb from where CJ stands: the native-frame hold, 'invalid', or null. */
-    testClimb:(launch=true)=>{const p=sim.player.position;if(!sim.climbWorld)return null;const found=testForClimb(sim.climbWorld,{position:{x:p.x,y:-p.z,z:p.y+1},heading:sim.player.heading-Math.PI,swimming:sim.player.swimming},launch);return found===undefined?null:found==='invalid'?'invalid':{kind:found.entity.kind,...found.hold};},
+    testClimb:(launch=true)=>{const found=sim.testClimb(launch);return found===undefined?null:found==='invalid'?'invalid':{kind:found.entity.kind,...found.hold};},
     /** Height of the fixed collision under a renderer-frame point, searching down from `top`. */
     /** Dev probe: renderer-frame centroids of the loaded collision faces carrying a material id (first `limit`). */
     collisionFacesOf:(material:number,limit=20)=>{const out:{x:number;y:number;z:number;model:string}[]=[];for(const [handle,record] of importedScene?.sources??[]){const s=record.source;if(s.kind!=='mesh')continue;const c=sim.world.getCollider(handle);if(!c)continue;const v=c.vertices(),t=c.translation(),q=c.rotation(),rot=new Quaternion(q.x,q.y,q.z,q.w);for(let i=0;i<s.mesh.materials.length&&out.length<limit;i++){if(s.mesh.materials[i]!==material)continue;const a=s.mesh.indices[i*3],b=s.mesh.indices[i*3+1],d=s.mesh.indices[i*3+2];const p=new Vector3((v[a*3]+v[b*3]+v[d*3])/3,(v[a*3+1]+v[b*3+1]+v[d*3+1])/3,(v[a*3+2]+v[b*3+2]+v[d*3+2])/3).applyQuaternion(rot);out.push({x:+(p.x+t.x).toFixed(1),y:+(p.y+t.y).toFixed(1),z:+(p.z+t.z).toFixed(1),model:record.modelName});}}return out;},

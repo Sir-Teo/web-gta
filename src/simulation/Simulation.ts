@@ -27,7 +27,7 @@ import {pedWithinVehicleBounds} from './getUpVehicles';
 import type {FleetVehicle} from './WorldFleet';
 import { physicalCanBeDamaged, type PhysicalProofs } from '../combat/nativePhysicalProofs';
 import { angleDelta, clamp, type Vec3 } from '../core/math';
-import { CLIMB, NativeClimbTask, initialClimbHeight, testForClimb, type ClimbClip, type ClimbEntity, type ClimbWorld, type ClimbPedState } from '../ped/nativeClimb';
+import { CLIMB, NativeClimbTask, climbReachTier, initialClimbHeight, testForClimb, type ClimbClip, type ClimbEntity, type ClimbWorld, type ClimbPedState } from '../ped/nativeClimb';
 
 const SPAWN = {x:0,y:0,z:0};
 const CAMERA_SHAPE_ROTATION = { x: 0, y: 0, z: 0, w: 1 };
@@ -141,6 +141,7 @@ export class Simulation {
   deathRemaining = 0;
   /** ScanToGrab's view of the world and the CLIMB_* clip lengths; climbing needs both. */
   climbWorld?: ClimbWorld<ClimbEntity & { body?: RAPIER.RigidBody }>;
+  playerBuild?:NativeClimbTask['playerBuild'];
   climbDurations?: Readonly<Record<ClimbClip, number>>;
   /** The player's CTaskSimpleClimb. */
   climb?: NativeClimbTask<ClimbEntity>;
@@ -1196,11 +1197,17 @@ export class Simulation {
     this.jumpGlide = undefined;
     this.playerInAir = true;
   }
+  testClimb(launch:boolean,ped=this.nativePed()){
+    if(!this.climbWorld)return;
+    // ScanToGrabSectorList skips mode 0 for a swimmer (Android 0x67ffc0).
+    const tier=ped.swimming?0:climbReachTier(this.playerBuild?.()?.fat??0);
+    return testForClimb(this.climbWorld,ped,launch,tier);
+  }
   private startClimb(launch: boolean, dt: number, controls: Controls) {
     const world = this.climbWorld, durations = this.climbDurations;
     // Both the launch and the in-air test need CGame::CanSeeOutSideFromCurrArea: no climbing inside interiors.
     if (!world || !durations || this.indoors?.()) return false;
-    const ped = this.nativePed(), found = testForClimb(world, ped, launch);
+    const ped = this.nativePed(), found = this.testClimb(launch,ped);
     // Only the in-air test records an edge without room to stand (heading −9999.9) against later tests.
     if (found === 'invalid') { if (!launch && this.jumpGlide) this.jumpGlide.invalidClimb = true; return false; }
     if (!found) return false;
@@ -1208,6 +1215,7 @@ export class Simulation {
     // Without the contact filter the kinematic pull-up can capsize a lightweight hull.
     if (found.entity.kind === 'boat' && found.entity.body) this.ignorePlayerVehicleContact(found.entity.body,true);
     this.climb = new NativeClimbTask(found.entity, found.hold, initialClimbHeight(found.hold.position, ped.position, !launch), !!controls.forceClimb, durations);
+    this.climb.playerBuild = this.playerBuild;
     // The climb replaces the in-air task, and a new one starts its fall afresh (TaskSimpleInAir's m_fMinZSpeed = 0).
     this.fall = { minVz: 0, falling: false };
     this.player.jumpMomentum = { x: 0, z: 0 }; this.player.verticalSpeed = 0; this.player.grounded = false;
