@@ -630,3 +630,32 @@ test('destruction and casualty totals carry forward once when a compact slot bec
   expect(totals(f.load())).toEqual(totals(b));
  }finally{f.sim.dispose();}
 });
+
+test('club spending survives compact saves without repeating either purchase',async()=>{
+ const f=fixture();
+ try{
+  const stream=await streams(),code=await stream('strip_ambience');
+  const load=()=>{
+   f.sim.money=0;
+   const v=f.load();
+   v.r.game.bindMoney({get:()=>f.sim.money,set:value=>{f.sim.money=value;}});
+   return v;
+  };
+  const pay=(v:ReturnType<typeof load>,offset:number)=>{
+   const t=new ScmThread(code,offset,0,undefined,{game:v.r.game,startScript(){}},v.r.scriptSpace);
+   expect(()=>t.run(0,2)).toThrow(/watchdog/);
+   expect(v.p.save()).toBe(true);
+  };
+  const a=load();a.r.game.money=300;
+  pay(a,1200);
+  expect([a.r.game.money,a.stats.get(54)]).toEqual([200,100]);
+  const b=load();
+  expect([b.r.game.money,b.stats.get(54)]).toEqual([200,100]);
+  pay(b,5726);
+  expect([b.r.game.money,b.stats.get(54)]).toEqual([180,120]);
+  const c=load();
+  expect([c.r.game.money,c.stats.get(54)]).toEqual([180,120]);
+  f.edit({sideJobs:{stats:{54:99.5}}});
+  expect(f.load().stats.get(54)).toBe(0);
+ }finally{f.sim.dispose();}
+});

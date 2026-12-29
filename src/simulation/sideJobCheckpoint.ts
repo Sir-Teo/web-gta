@@ -42,7 +42,9 @@ const chaseTimes=[51,52],policeRecords=[...chaseTimes,131,132,182];
 // Keep wrecks, property damage, fires and casualties separately from
 // the player's own kill count and the gang territory table.
 const incidentRecords=[120,122,123,124,125,163,216,239,240];
-const records=[...policeRecords,...incidentRecords,...gymRecords,...casinoRecords,2,...stuntRecords,LAST_DANCE,40,41,191,194,36,171,210,161,162,149,150,154,178,179,211,198,174,...mirroredRecords.map(([,id])=>id)];
+// STRIP_AMBIENCE charges cash and increments a separate float budget.
+const CLUB_SPENDING=54;
+const records=[CLUB_SPENDING,...policeRecords,...incidentRecords,...gymRecords,...casinoRecords,2,...stuntRecords,LAST_DANCE,40,41,191,194,36,171,210,161,162,149,150,154,178,179,211,198,174,...mirroredRecords.map(([,id])=>id)];
 export interface SideJobCheckpoint {globals:Record<number,number>;stats:Record<number,number>}
 const positiveInt=(n:number)=>Number.isInteger(n)&&n>0&&n<=0x7fffffff;
 
@@ -64,7 +66,7 @@ export function readSideJobCheckpoint(input:unknown,legacy?:{doesNotGetTired:boo
   if(gymRecords.includes(id)&&!Number.isInteger(value))continue;
   if(id===46&&![40,60,80,100,120,160,200,240,280,320].includes(value))continue;
   if(id===47&&(value<20||value>110||value%10!==0))continue;
-  if((id===38||id===39||chaseTimes.includes(id))&&!positiveInt(value))continue;
+  if((id===38||id===39||id===CLUB_SPENDING||chaseTimes.includes(id))&&!positiveInt(value))continue;
   if(id===143&&![1,3,5,7].includes(value))continue;
   if(id===174&&value>12)continue;
   if(mirroredRecords.some(([,stat])=>stat===id)&&(!positiveInt(value)||value>=999999999))continue;
