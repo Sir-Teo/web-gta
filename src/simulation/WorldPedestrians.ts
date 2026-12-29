@@ -11,7 +11,8 @@ import {inArea} from '../engine/areaCode';
 import {createPartnerChat,stepPartnerChat,type PartnerChatState} from './nativePartnerChat';
 import {armedTaskAction,armedTaskDistanceSq} from './nativeArmedTaskAction';
 import {iosRandomIntInRange} from '../engine/nativeRandomRange';
-import {nativeDelta} from '../core/nativeDistance';
+import {nativeDelta,nativeDistanceSquared,nativeDistanceSquared2D} from '../core/nativeDistance';
+import type {NativeFire} from '../combat/nativeFire';
 import {fadingNpcThrowPose,stepNpcThrow,type NpcThrowTask} from './npcThrowTask';
 import type {ScriptPedWeapon} from './ScmPedPool';
 import {armedFootArrived,armedFootAttack,armedFootMovement,type ArmedFootAttack,type ArmedSeekRequest} from './npcAttack';
@@ -367,7 +368,8 @@ interface PedJumpLaunch {
  forceClimb:boolean;
  action:NativeCharacter['currentAction'];
 }
-type PedResponse={type:number;source?:Pedestrian;enemies?:Pedestrian['party'];vehicleSource?:FleeSourcePosition;playerSource?:boolean;weapon?:number};
+type ExtinguishTask={fire:NativeFire;stand?:number;command?:{shotsLeft:number}};
+type PedResponse={type:number;extinguish?:ExtinguishTask;source?:Pedestrian;enemies?:Pedestrian['party'];vehicleSource?:FleeSourcePosition;playerSource?:boolean;weapon?:number};
 export interface Pedestrian {
  /** Decoded brightness from the most recent ground contact. */
  contactBrightness?:number;
@@ -1501,6 +1503,7 @@ export class WorldPedestrians {
  }
  private answering(p:Pedestrian){return !!p.evade||!!p.carReact||this.persistentResponse(p);}
  private persistentResponse(p:Pedestrian){
+  if(p.event?.extinguish)return p.health>0;
   if(p.event?.type===EVENT.onFire)return p.health>0&&p.onFire>0;
   return !!p.partyCover||p.retaliate>0||p.flee>0||!!p.gunReact||!!p.duckTimer||!!p.gunAimPose||!!p.turnToFace||!!p.investigate||!!p.disturbance;
  }
@@ -6428,6 +6431,56 @@ export class WorldPedestrians {
    if(pending)pending.set(p,respond);else respond();
   }
  }
+ /** CNearbyFireScanner and CTaskComplexExtinguishFires both ask for the
+  * nearest fire in XY, including script fires but excluding burning people.
+  * The scanner then checks 3D distance and height (Android 0x5ad914). */
+ fires:readonly NativeFire[]=[];
+ private nextFireScan=0;
+ private nearestFire(at:Vec3){
+  let best:NativeFire|undefined,min=Infinity;
+  for(const fire of this.fires){
+   if(!fire.active||fire.target?.kind==='ped'||fire.target?.kind==='player')continue;
+   const d=nativeDistanceSquared2D(at,fire.position);
+   if(d<min){best=fire;min=d;}
+  }
+  return best;
+ }
+ private scanNearbyFires(){
+  if(!this.fires||this.clock<this.nextFireScan)return;
+  this.nextFireScan=this.clock+.1;
+  if(!this.fires.some(f=>f.active))return;
+  for(const p of this.people){
+   if(p.outsideArea||p.health<=0||p.event?.extinguish||p.event?.stored?.extinguish)continue;
+   const at=this.nativeOrigin(p),fire=this.nearestFire(at);
+   if(!fire||nativeDistanceSquared(at,fire.position)>=400||Math.abs(nativeDelta(at.z,fire.position.z))>=2)continue;
+   this.noteEvent(p,EVENT.fireNearby);
+   // CEventFireNearby always takes priority when the decision maker
+   // supplies this response. ZERO1 installs it on Zero for the air raid.
+   if(this.decide(p,EVENT.fireNearby,RELATIONSHIP.neutral)!==TASK.extinguishFires)continue;
+   this.replaceResponse(p,{type:EVENT.fireNearby,extinguish:{fire}});
+  }
+ }
+ /** The approach ends 1.5 m away. Use one extinguisher command, or stand
+  * for two seconds without one. Only put out the same nearest fire when
+  * that subtask finishes (Android 0x69caa0, 0x69cae8, 0x69ccd8). */
+ private stepExtinguish(p:Pedestrian,dt:number){
+  const task=p.event?.extinguish;if(!task)return;
+  const at=this.nativeOrigin(p),fire=this.nearestFire(at);
+  if(!fire||p.health<=0||nativeDistanceSquared(at,fire.position)>400){p.event=undefined;return;}
+  if(task.fire!==fire){task.fire=fire;task.command=undefined;task.stand=undefined;}
+  const x=fire.position.x-at.x,z=at.y-fire.position.y,d=Math.hypot(x,z);
+  if(!task.command&&task.stand===undefined){
+   if(d>1.5)return {x,z,speed:d>2?p.runSpeed:p.walkSpeed};
+   if(p.weapon?.info.type===WEAPON.extinguisher&&p.gunState)task.command={shotsLeft:1};
+   else task.stand=2;
+  }
+  if(task.stand!==undefined)task.stand-=dt;
+  const done=task.command?task.command.shotsLeft===0||p.weapon?.info.type!==WEAPON.extinguisher:(task.stand??0)<=0;
+  if(done){
+   fire.extinguish();p.event=undefined;return;
+  }
+  return {x:0,z:0,speed:0,command:task.command,point:{x:fire.position.x,y:fire.position.z,z:-fire.position.y}};
+ }
  private stepDisturbance(p:Pedestrian,dt:number):{x:number;z:number;speed:number}|undefined{
   const task=p.disturbance;if(!task)return;
   const state=p.actor.player;
@@ -9803,6 +9856,7 @@ export class WorldPedestrians {
    for(const p of this.people)if(p.down>0&&p.collider.shape.type===RAPIER.ShapeType.Ball)fallen.add(p.collider.handle);
    const walkingFilter=fallen.size?(c:RAPIER.Collider)=>!fallen.has(c.handle):undefined;
    this.clock+=dt;
+   this.scanNearbyFires();
    this.stepPlayerLook(dt,this.clock);
    {const pl=this.sim.player.position,clock=this.clock;
     for(const p of this.people){
@@ -10156,8 +10210,10 @@ export class WorldPedestrians {
    }
    let orderSpeed:number|undefined,walkingStraightToDoor=false,busStanding=false,attractorSlide:{x:number;z:number}|undefined;
    let attractorCollisionGoal:{x:number;z:number}|undefined;
+   const extinguish=this.stepExtinguish(p,dt);
    const objectSteer=p.walkRoundObject&&this.stepWalkRoundObject(p,dt);
    if(objectSteer){dx=objectSteer.dx;dz=objectSteer.dz;orderSpeed=objectSteer.speed;}
+   else if(extinguish){dx=extinguish.x;dz=extinguish.z;orderSpeed=extinguish.speed;}
    else if(p.order&&!p.eventDuck&&p.health>0&&p.down===0){
     if(p.order.kind==='dive'){dx=0;dz=0;if(!p.evade)this.startNextOrder(p);}
     else if(p.order.kind==='smartFlee'){
@@ -10891,7 +10947,9 @@ export class WorldPedestrians {
    const seekAim=p.order?.kind==='seekAiming'?p.order:undefined;
    const seekAimHolder=seekAim&&(seekAim.target?seekAim.target.actor.player:this.sim.player);
    const seekAiming=!!seekAim&&!!seekAimHolder&&(seekAim.phase==='stand'||Math.hypot(seekAimHolder.position.x-state.position.x,seekAimHolder.position.z-state.position.z)<seekAim.aimRadius);
-   const gunOrder=p.order?.kind==='gunAt'||p.order?.kind==='goToPointShooting'&&p.order.aimBranch!=='walk'||seekAiming&&p.order?.kind==='seekAiming'?p.order:undefined;
+   const spray:Extract<NonNullable<Pedestrian['order']>,{kind:'gunAt'}>|undefined=extinguish?.command?
+    {kind:'gunAt',point:extinguish.point,player:false,fire:true,remaining:0}:undefined;
+   const gunOrder=extinguish?spray:p.order?.kind==='gunAt'||p.order?.kind==='goToPointShooting'&&p.order.aimBranch!=='walk'||seekAiming&&p.order?.kind==='seekAiming'?p.order:undefined;
    const vehicleTask=this.carAttack(p);
    const carAttack=vehicleTask?.melee?undefined:vehicleTask;
    const carToShoot=carAttack?.phase==='attack'?this.carAttackTarget(carAttack):undefined;
@@ -11230,7 +11288,7 @@ export class WorldPedestrians {
      if(!activeGuard?.finishing)stepObstructedGun(p.gunState,p.weapon!.info,dt,p.shootingRate??40);
      clearDuckGunAnim(p);
     }else{
-     this.stepPedGun(p,p.weapon!,spot.eye,spot.aim,cars,dt,gunEngaged&&!obstructed,fleeDriveUp?.approach.command??fleeShooting,!fleeDriveUp&&fleeShooting?.phase==='burst',shotTarget,spot.targetHandle,!!activeGuard);
+     this.stepPedGun(p,p.weapon!,spot.eye,spot.aim,cars,dt,gunEngaged&&!obstructed,extinguish?.command??fleeDriveUp?.approach.command??fleeShooting,!fleeDriveUp&&fleeShooting?.phase==='burst',shotTarget,spot.targetHandle,!!activeGuard);
      if(activeGuard&&p.gunFight?.lastAttack===this.clock)activeGuard.didFire=true;
     }
    }else{
@@ -11316,7 +11374,7 @@ export class WorldPedestrians {
      const retaliating=!carMeleeOrder&&!p.officer&&p.retaliate>0&&p.health>0&&p.down===0&&(!p.follow||(p.foe?.health??0)>0)&&p.taunt===undefined;
      const retaliateDist=retaliating?Math.hypot((p.foe&&p.foe.health>0?p.foe.actor.player.position:this.sim.player.position).x-state.position.x,(p.foe&&p.foe.health>0?p.foe.actor.player.position:this.sim.player.position).z-state.position.z):Infinity;
      const wanderSpeed=seekingClient?(this.solicitation.current?.waiting?0:p.walkSpeed):p.target||interiorGoal?(p.evacuating?p.sprintSpeed:p.walkSpeed):0;
-     const length=Math.hypot(dx,dz),target=p.down>0||p.stagger>0||p.scratch>0||p.taunt!==undefined||p.drowning||p.landing!==undefined||p.air||p.rage||p.chat||p.loiter&&!p.partyCover&&p.flee<=0&&p.retaliate<=0?0:walkRoundSpeed??reactionHold??coverSpeed??(fleeing||retaliating?undefined:orderSpeed)??policeSpeed??gunHold??followSpeed??reactSpeed??investigateSpeed??stealSpeed??hangoutSpeed??fleeEntry?.speed??fleeDriveUp?.speed??(retaliating?(retaliateDist>MELEE_SEEK_REACH&&!p.fight&&canSeekInCombat?p.runSpeed:0):(p.flee>0?p.sprintSpeed:wanderSpeed));
+     const length=Math.hypot(dx,dz),target=p.down>0||p.stagger>0||p.scratch>0||p.taunt!==undefined||p.drowning||p.landing!==undefined||p.air||p.rage||p.chat||p.loiter&&!extinguish&&!p.partyCover&&p.flee<=0&&p.retaliate<=0?0:walkRoundSpeed??reactionHold??coverSpeed??(fleeing||retaliating?undefined:orderSpeed)??policeSpeed??gunHold??followSpeed??reactSpeed??investigateSpeed??stealSpeed??hangoutSpeed??fleeEntry?.speed??fleeDriveUp?.speed??(retaliating?(retaliateDist>MELEE_SEEK_REACH&&!p.fight&&canSeekInCombat?p.runSpeed:0):(p.flee>0?p.sprintSpeed:wanderSpeed));
     // Eased gait: peds burst from their current pace instead of teleporting
     // to full sprint, so hit-frame strikes still connect mid-exchange.
     // TASK_STAY_IN_SAME_PLACE can interrupt a route and turn a guard in

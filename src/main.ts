@@ -11167,6 +11167,7 @@ async function boot() {
           pedestrians.playerCorpseLookBlocked=()=>!!render.firstPerson||weapons.fightStance||weapons.aiming&&weapons.inventory.weapon.kind==='melee';
           pedestrians.onShot=(from,to,weapon,hit,shooter)=>{weapons.npcShot(from,to,weapon,hit,shooter.pose);sound.combat('fire',weapon,from,'npc',shooter);};
           pedestrians.prepareBulletImpact=scriptDriveByWorld.prepareBulletImpact;
+          pedestrians.fires=weapons.fires.fires;
           pedestrians.onAreaShot=(weapon,from,at,shooter)=>{weapons.pedAreaShot(weapon,from,at,shooter);sound.combat('fire',weapon,from,'npc');};
           pedestrians.buildingCover=player=>importedScene?.buildingCoverForPlayer(player.x,player.y,player.z)??[];
           pedestrians.armedMoveObstacle=(c,objects,dummies=false)=>{
