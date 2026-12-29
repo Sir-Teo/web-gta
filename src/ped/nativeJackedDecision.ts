@@ -12,9 +12,8 @@ export const DRAGGED_OUT_DECISION_ROWS:readonly (readonly DecisionChoice[])[]=[
  [row(TASK.smartFleeEntity,[100,100,100,100])],
 ];
 const makers:DecisionMaker[]=DRAGGED_OUT_DECISION_ROWS.map(choices=>new Map([[DRAGGED_OUT_CAR_EVENT,choices]]));
-/** The drawn task. CEventHandler::ComputeDraggedOutCarResponse (reversed) only acts on KILL_PED_ON_FOOT (the steal-
- * the-car-back sequence when IsKillTaskAppropriate, else a smart flee for good), KILL_CRIMINAL, DESTROY_CAR,
- * HIT_HEAD and EVASIVE_STEP; a drawn SMART_FLEE_ENTITY or STEAL_CAR falls to its default and leaves no task. */
+// ComputeDraggedOutCarResponse on Android dispatches 702 at 0x4f5768,
+// 911 at 0x4f5770 and 1000 at 0x4f57d8.
 export function draggedOutDecisionTask(decisionMaker:number|undefined,relationship:Relationship,random:()=>number){
  return makeDecision(makers[decisionMaker??2]??makers[2],DRAGGED_OUT_CAR_EVENT,relationship,true,random);
 }

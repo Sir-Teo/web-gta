@@ -1489,7 +1489,7 @@ async function boot() {
     const o=p.order;
     const killing=o?.kind==='killPed'&&(!o.foe||memberEntities.has(o.foe))||p.retaliate>0&&(!p.foe||memberEntities.has(p.foe))||
      (o?.kind==='gunAt'&&o.fire||o?.kind==='goToPointShooting')&&(o.player||!!o.target&&memberEntities.has(o.target))||
-     o?.kind==='destroyCar'&&(o.vehicle===1||m.vehicles.exists(o.vehicle)&&m.vehicles.entity(o.vehicle)===leaderCar);
+     o?.kind==='destroyCar'&&('car' in o?o.car===leaderCar:o.vehicle===1||m.vehicles.exists(o.vehicle)&&m.vehicles.entity(o.vehicle)===leaderCar);
     if(killing)threats.push({key:`ped:${h}`,position:()=>p.health>0&&pedestrians?.hasPed(p)?p.actor.player.position:undefined,group:groupOf(h)});
    }
    for(const p of pedestrians?.attackersOf(memberEntities)??[]){
@@ -3458,7 +3458,7 @@ async function boot() {
    }
    // A cop dragged out of his car gets up a cop, armed, and goes on as any officer on foot (CCopPed).
    if(who?.officer&&typeof model==='string'&&pedestrians){void spawnPoliceOfficer(who.populationSeat,model,who.officer.weapon,position,heading,undefined,who.officer.accuracy,lying,vitals,undefined,car).catch(()=>false).finally(release);return;}
-   const spawn=(settled?:(ped:Pedestrian|undefined)=>void)=>pedestrians?.spawnJacked(model,position,heading,who?.gang,{position:()=>{const t=car.car.body.translation();return {x:t.x,y:t.y,z:t.z};}},VEHICLE_ANIM_GROUP_TABLES[car.animGroup.id]?.file==='coach',lying,release,vitals,settled,who?.jacker);
+   const spawn=(settled?:(ped:Pedestrian|undefined)=>void)=>pedestrians?.spawnJacked(model,position,heading,who?.gang,{vehicle:seat?undefined:car,position:()=>{if(car.disposed)return position;const t=car.car.body.translation();return {x:t.x,y:t.y,z:t.z};}},VEHICLE_ANIM_GROUP_TABLES[car.animGroup.id]?.file==='coach',lying,release,vitals,settled,who?.jacker);
    const settled=seat?bindGangShooterExit(who?.damageSource,position):undefined;
    if(who?.populationSeat){
     void spawnPopulationFromSeat(who.populationSeat,position,()=>new Promise(resolve=>{if(!spawn(resolve))resolve(undefined);})).then(settled).finally(release);

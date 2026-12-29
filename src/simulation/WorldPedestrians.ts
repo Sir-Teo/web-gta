@@ -239,6 +239,7 @@ interface ScriptArrestRider {
 type GuardAttack=ArmedFootAttack&{cover?:CoverReservation;motion?:ArmedSeekStep;gunBlocked?:boolean;didFire?:boolean};
 /** ArrestPed owns the remembered refusal (+38) and wait independently
  * of the current door animation. Each cop has a separate task. */
+type JackedCar={position:()=>NativeV3;vehicle?:WorldCar};
 type JackResponse='fight'|'destroy'|'board';
 interface ArrestDoors {
  door?:CarArrestTask;
@@ -257,7 +258,7 @@ interface CarAttackState {
  /** Closest point on the car's collision for melee attacks. */
  face?:{x:number;z:number};
 }
-type DestroyCarOrder=CarAttackState&{kind:'destroyCar';vehicle:number};
+type DestroyCarOrder=CarAttackState&{kind:'destroyCar'}&({vehicle:number}|{car:WorldCar});
 type ArrestCarAttack=CarAttackState&{car:ScriptVehicleAttackTarget;checkDoorAt?:number};
 interface ScriptArrestOrder extends ArrestDoors {
  attack?:ArrestCarAttack;
@@ -4948,7 +4949,7 @@ export class WorldPedestrians {
   if(!catalog)throw new Error('Pedestrian catalog is not ready.');
   await catalog.retainCharacter(model);
  }
- spawnJacked(modelRef:number|string,position:{x:number;y:number;z:number},heading:number,gang:number|undefined,car:{position:()=>{x:number;y:number;z:number}},coach=false,lying?:{key:string;clip:import('../assets/ifp').NativeAnimation},onCreated?:()=>void,vitals?:PedVitals,onSettled?:(ped:Pedestrian|undefined)=>void,jacker?:NpcCarJacker){
+ spawnJacked(modelRef:number|string,position:{x:number;y:number;z:number},heading:number,gang:number|undefined,car:JackedCar,coach=false,lying?:{key:string;clip:import('../assets/ifp').NativeAnimation},onCreated?:()=>void,vitals?:PedVitals,onSettled?:(ped:Pedestrian|undefined)=>void,jacker?:NpcCarJacker){
   return this.spawnFromCar(modelRef,position,heading,gang,0,p=>{
    onCreated?.();
    // His response (flee, or come back for the car) once he is on his feet.
@@ -4978,7 +4979,7 @@ export class WorldPedestrians {
   task.reclaim={vehicle,attack:response===TASK.killPedOnFoot,finish,doors:{refusedCar:vehicle}};
  }
  /** ComputeDraggedOutCarResponse once the driver is back on his feet. */
- private jackedResponse(p:Pedestrian,modelRef:number|string,car:{position:()=>{x:number;y:number;z:number}},coach:boolean,jacker?:NpcCarJacker){
+ private jackedResponse(p:Pedestrian,modelRef:number|string,car:JackedCar,coach:boolean,jacker?:NpcCarJacker){
    const source=jacker?.position??(()=>this.sim.player.position);
    const flee=(safe:number)=>{
     if(jacker){
@@ -4990,9 +4991,27 @@ export class WorldPedestrians {
    if(coach){flee(60);return;}
    const relationship=this.relationshipTo(p,jacker?.ped);
    const task=this.decide(p,EVENT.draggedOutCar,relationship,this.jackedRandom)??draggedOutDecisionTask(this.decisionMakerOf(modelRef)??p.decisionMaker,relationship,this.jackedRandom);
-   if(task!==TASK.killPedOnFoot)return;
-   if(!isKillTaskAppropriate({createdByMission:!!p.mission,holdsGun:this.holdsGun(p),attackerHoldsGun:jacker?this.holdsGun(jacker.ped):this.playerArmed()})){flee(100000);return;}
-   this.startStealBack(p,car,source,jacker);
+   // Android routes 911 and an inappropriate 1000 to the same
+   // default 60 m flee (0x4f5778 and 0x4f5ba0). Task 702 skips the gun check.
+   if(task===TASK.smartFleeEntity){flee(60);return;}
+   if(task!==TASK.stealCar){
+    if(task!==TASK.killPedOnFoot)return;
+    if(!isKillTaskAppropriate({createdByMission:!!p.mission,holdsGun:this.holdsGun(p),attackerHoldsGun:jacker?this.holdsGun(jacker.ped):this.playerArmed()})){flee(60);return;}
+   }
+   const attempt=this.startStealBack(p,car,source,jacker);
+   const vehicle=car.vehicle;
+   if(!vehicle||jacker||p.mission||p.follow||p.crew)return;
+   attempt.reclaim={vehicle,doors:{refusedCar:vehicle},attack:task===TASK.killPedOnFoot,finish:next=>{
+    if(next==='board'){
+     attempt.reclaim=undefined;
+     attempt.entry={vehicle,remaining:10};
+     p.stealBack=attempt;
+    }else if(next==='destroy'){
+     // Traffic vehicles do not need a mission handle. Keep the original
+     // vehicle as the target even if the player switches cars.
+     p.order={kind:'destroyCar',car:vehicle,melee:!this.hasActiveNonMeleeWeapon(p),phase:'first',remaining:0};
+    }else this.killPedOnFoot(p,undefined,EVENT.draggedOutCar);
+   }};
  }
  private startStealBack(p:Pedestrian,car:{position:()=>NativeV3},source:FleeSourcePosition,jacker?:NpcCarJacker):NonNullable<Pedestrian['stealBack']>{
    const pause=this.jackedRandom()<.5;

@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 
-test('a jacked driver draws his decision: a kill answer becomes the steal-the-car-back sequence or a flee from an armed jacker; flee and steal draws leave him to walk off',async({page})=>{
+test('a dragged driver can flee, retaliate or try to take the car back',async({page})=>{
  test.setTimeout(180000);await page.goto('/models.html');const result=await page.evaluate(async()=>{
   const [{WorldPedestrians},{WantedSystem},{WorldFleet},{loadWorldRoadMaterials},{Simulation},{THREE,RAPIER}]=await Promise.all(['/src/simulation/WorldPedestrians.ts','/src/simulation/WantedSystem.ts','/src/simulation/WorldFleet.ts','/src/assets/worldRoadMaterials.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(/* @vite-ignore */ p)));
   await RAPIER.init();const sim=new Simulation(),scene=new THREE.Scene(),base=new URL('/play/world/',location.href).href;
@@ -26,13 +26,15 @@ test('a jacked driver draws his decision: a kill answer becomes the steal-the-ca
    const fist=await spawn([.05,.7]);const fistRun=run(fist,900);
    // A kill draw with the coin at .2: a pause of 0.5 to 1.5 s, then the run.
    const pause=await spawn([.05,.2,.5]);const pauseRun=run(pause,900);
-   // Flee (.5) and steal (.9) draws leave no task; the ped stands free with no flight.
-   const fleeDraw=await spawn([.5]);const stealDraw=await spawn([.9]);for(let i=0;i<30;i++)tick();
-   const noTask={flee:{stealBack:fleeDraw.stealBack?.phase??null,flee:fleeDraw.flee,fleePlayer:!!fleeDraw.fleePlayer},steal:{stealBack:stealDraw.stealBack?.phase??null,flee:stealDraw.flee,fleePlayer:!!stealDraw.fleePlayer}};
-   // An armed jacker: the kill is not appropriate, so the victim flees the player for good.
+   // On Android task 911 runs immediately. Task 702 starts another
+   // recovery sequence, even if the person taking the car has a gun.
+   const fleeDraw=await spawn([.5]);
+   const flight={reclaim:!!fleeDraw.stealBack,safe:fleeDraw.fleePlayer?.safe,scream:fleeDraw.fleePlayer?.scream,flee:fleeDraw.flee};
    crowd.playerArmed=()=>true;const scared=await spawn([.05]);for(let i=0;i<5;i++)tick();
    const armed={stealBack:scared.stealBack?.phase??null,flee:scared.flee,safe:scared.fleePlayer?.safe??null};
-   return {fistRun,pauseRun,noTask,armed};
+   const steal=await spawn([.9,.2,.5]);
+   const returnTrip={phase:steal.stealBack?.phase,delay:steal.stealBack?.time,flee:steal.flee};
+   return {fistRun,pauseRun,flight,returnTrip,armed};
   }finally{crowd.dispose();fleet.dispose();sim.dispose();}
  });
  // The runner supplies the closing speed. The parked car must not knock him down or injure him.
@@ -41,8 +43,11 @@ test('a jacked driver draws his decision: a kill answer becomes the steal-the-ca
  expect(result.fistRun.phases).toEqual(['face','shake','go','done']);expect(result.fistRun.fist).toBe(true);
  expect(result.fistRun.dist).toBeLessThan(4.5);expect(result.fistRun.flee).toBe(0);
  expect(result.pauseRun.phases).toEqual(['pause','go','done']);expect(result.pauseRun.fist).toBe(false);expect(result.pauseRun.dist).toBeLessThan(4.5);
- expect(result.noTask.flee).toEqual({stealBack:null,flee:0,fleePlayer:false});expect(result.noTask.steal).toEqual({stealBack:null,flee:0,fleePlayer:false});
- expect(result.armed.stealBack).toBeNull();expect(result.armed.flee).toBeGreaterThan(100);expect(result.armed.safe).toBe(100000);
+ expect(result.flight).toMatchObject({reclaim:false,safe:60,scream:false});
+ expect(result.flight.flee).toBeGreaterThan(990);
+ expect(result.returnTrip).toMatchObject({phase:'pause',flee:0});
+ expect(result.returnTrip.delay).toBeGreaterThan(.9);
+ expect(result.armed.stealBack).toBeNull();expect(result.armed.flee).toBeGreaterThan(100);expect(result.armed.safe).toBe(60);
 });
 
 test('a dragged-out driver lies where the jacked clip leaves him, gets up from the front, and only then answers',async({page})=>{
