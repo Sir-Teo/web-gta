@@ -71,3 +71,25 @@ test('script ammo writes preserve the magazine and address the held weapon in th
  expect(result).toEqual({partial:{clip:3,reserve:37},shared:{clip:3,reserve:22},reduced:{clip:1,reserve:0},
   stowed:24,drawn:99999,other:0,active:24});
 });
+
+test('an empty launcher still occupies the heavy slot when ZERO1 borrows it',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);
+ const result=await page.evaluate(()=>{
+  const g=(window as any).__game,w=g.missionForProfiling().runtime.world,inv=g.weapons().inventory;
+  inv.strip();
+  return [35,36].map(id=>{
+   inv.give(id,1);
+   w.setPedAmmo(1,id,0);
+   const saved=w.pedWeaponInSlot(1,7);
+   w.removeWeaponFromPed(1,id);
+   return {saved,empty:w.pedWeaponInSlot(1,7).type};
+  });
+ });
+ expect(result).toEqual([
+  {saved:{type:35,model:359,ammo:0},empty:0},
+  {saved:{type:36,model:360,ammo:0},empty:0},
+ ]);
+});

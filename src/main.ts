@@ -14205,7 +14205,9 @@ async function boot() {
                  pedWeaponInSlot:(ped,slot)=>{
                   const inv=weapons.inventory,model=(type:number)=>inv.info(type)?.models[0]??-1;
                   if(ped===undefined){
-                   const type=[...inv.owned].find(id=>id!==0&&inv.slotOf(id)===slot&&((inv.ammo.get(id)?.clip??0)+(inv.ammo.get(id)?.reserve??0)>0||!weaponById(id)?.reload));
+                   // 04B8 reads the weapon type even after the last round.
+                   // ZERO1 uses this snapshot to return CJ's heavy weapon.
+                   const type=inv.inSlot(slot);
                    if(type===undefined)return {type:0,ammo:0,model:model(0)};
                    const a=inv.ammo.get(type)!;return {type,ammo:a.clip+a.reserve,model:model(type)};
                   }
